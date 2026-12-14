@@ -7,6 +7,9 @@
 //! the root view turns [`Update`]s into views.
 
 use std::collections::HashMap;
+use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::thread;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 use zookeepr_proto::frame::CloseReason;
@@ -17,7 +20,7 @@ use zookeepr_proto::msg::{
     Rgb, Settings, TERMINAL_ATTACH, TERMINAL_CLOSE, TERMINAL_LIST, TERMINAL_NEW, TerminalInfo,
 };
 
-use super::{Inbox, Item, Launch, Link, StreamFrame, Wire};
+use super::{Inbox, Incoming, Item, Launch, Link, StreamFrame, THREAD_STACK, Wire};
 use crate::vm::attach_plan::AttachPlan;
 use crate::vm::close::StopResult;
 use crate::vm::conn_state::{ConnState, EnvView};
@@ -140,6 +143,8 @@ pub struct EnvConn {
     pub plan: AttachPlan,
     link: Option<Link>,
     link_no: u64,
+    /// Dropping it stops the running attempt's deadline thread: the attempt was answered or is over.
+    watchdog: Option<Sender<()>>,
     next_id: u64,
     pending: HashMap<u64, Pending>,
     /// Stream → terminal, on the current link.
@@ -163,6 +168,7 @@ impl EnvConn {
             plan: AttachPlan::default(),
             link: None,
             link_no: 0,
+            watchdog: None,
             next_id: 1,
             pending: HashMap::new(),
             streams: HashMap::new(),
@@ -204,12 +210,42 @@ impl EnvConn {
             Ok(link) => {
                 link.wire.hello(Role::App);
                 self.link = Some(link);
+                self.watch(inbox, now);
                 Ok(())
             }
             Err(err) => {
                 self.state.lost(now);
                 Err(format!("cannot start {}: {err}", launch.program.display()))
             }
+        }
+    }
+
+    /// Queues [`Item::NoWelcome`] for the current link at the attempt's connect deadline, unless the attempt is
+    /// answered or over first (then the thread ends at once). A thread rather than a UI timer: a cancelled timer
+    /// still wakes the idle app once it elapses (AC-BUD idle wakeups).
+    fn watch(&mut self, inbox: &Inbox, now: u64) {
+        let Some(at) = self.state.welcome_deadline() else {
+            return;
+        };
+        let (tx, rx) = mpsc::channel::<()>();
+        let wait = Duration::from_millis(at.saturating_sub(now));
+        let item = Incoming {
+            env: self.index,
+            link: self.link_no,
+            item: Item::NoWelcome,
+        };
+        let inbox = inbox.clone();
+        let spawned = thread::Builder::new()
+            .name(format!("zk-conn-d{}", self.index))
+            .stack_size(THREAD_STACK)
+            .spawn(move || {
+                if rx.recv_timeout(wait) == Err(RecvTimeoutError::Timeout) {
+                    inbox.push(item);
+                }
+            });
+        match spawned {
+            Ok(_) => self.watchdog = Some(tx),
+            Err(err) => eprintln!("zookeepr-app: ERROR no connect deadline for {}: {err}", self.spec.id),
         }
     }
 
@@ -362,30 +398,39 @@ impl EnvConn {
                 }
                 vec![Update::Stream { terminal, frame }]
             }
-            Item::Ended(_) => {
-                let stopping = self.pending.values().any(|p| *p == Pending::Stop);
-                self.link = None;
-                self.welcome = None;
-                self.pending.clear();
-                self.streams.clear();
-                self.state.lost(now);
-                let mut updates = vec![
-                    Update::Lost {
-                        freed: self.plan.lost(),
-                    },
-                    Update::Phase,
-                ];
-                if stopping {
-                    updates.push(Update::Stopped(StopResult::Unreachable));
-                }
-                updates
-            }
+            Item::Ended(_) => self.end_link(now),
+            // Dropping the link closes the bridge's stdin, which ends it; its reader's late `Ended` is stale. A
+            // `welcome` queued before the deadline item cleared the deadline: then nothing ends.
+            Item::NoWelcome if self.state.timed_out(now) => self.end_link(now),
+            Item::NoWelcome => Vec::new(),
         }
+    }
+
+    /// The current link is over: every stream and request with it.
+    fn end_link(&mut self, now: u64) -> Vec<Update> {
+        let stopping = self.pending.values().any(|p| *p == Pending::Stop);
+        self.watchdog = None;
+        self.link = None;
+        self.welcome = None;
+        self.pending.clear();
+        self.streams.clear();
+        self.state.lost(now);
+        let mut updates = vec![
+            Update::Lost {
+                freed: self.plan.lost(),
+            },
+            Update::Phase,
+        ];
+        if stopping {
+            updates.push(Update::Stopped(StopResult::Unreachable));
+        }
+        updates
     }
 
     fn on_msg(&mut self, msg: DaemonMsg) -> Vec<Update> {
         match msg {
             DaemonMsg::Welcome(welcome) => {
+                self.watchdog = None;
                 self.state.welcomed(welcome.persistence == Persistence::Degraded);
                 self.welcome = Some(*welcome);
                 let settings = serde_json::to_value(&self.settings).unwrap_or(Value::Null);
@@ -396,6 +441,7 @@ impl EnvConn {
                 vec![Update::Phase]
             }
             DaemonMsg::Refused(refused) => {
+                self.watchdog = None;
                 self.state.refused(refused.live_terminals);
                 vec![Update::Phase]
             }
@@ -559,7 +605,7 @@ mod tests {
     use zookeepr_proto::msg::{ClientMsg, Event, Response, decode_client_msg};
 
     use super::*;
-    use crate::vm::conn_state::Phase;
+    use crate::vm::conn_state::{CONNECT_TIMEOUT_MS, Phase};
 
     fn conn() -> (EnvConn, Receiver<Vec<u8>>, u64) {
         let spec = EnvSpec {
@@ -697,7 +743,69 @@ mod tests {
     fn stale_links_are_ignored() {
         let (mut c, _rx, link) = conn();
         assert!(c.on_item(link + 1, welcome(Persistence::Durable), 1).is_empty());
-        assert_eq!(c.state.phase(), Phase::Connecting);
+        assert_eq!(c.state.phase(), Phase::Starting);
+    }
+
+    /// M1.W3: the deadline item ends a link that got no `welcome` within 45 s; the next attempt backs off.
+    #[test]
+    fn no_welcome_within_45s_ends_attempt() {
+        let (mut c, rx, link) = conn();
+        let at = c.state.welcome_deadline().expect("the attempt waits for its welcome");
+        assert_eq!(at, CONNECT_TIMEOUT_MS);
+        assert!(
+            c.on_item(link, Item::NoWelcome, at - 1).is_empty(),
+            "early timers do nothing"
+        );
+        assert_eq!(c.state.phase(), Phase::Starting);
+        assert_eq!(
+            c.on_item(link, Item::NoWelcome, at),
+            [Update::Lost { freed: vec![] }, Update::Phase]
+        );
+        assert!(c.wire().is_none(), "the link is dropped, closing the bridge's stdin");
+        assert_eq!(c.state.phase(), Phase::Disconnected { since: at });
+        assert_eq!(c.state.retry_at(at), Some(at + 1_000));
+        assert!(
+            c.on_item(link, Item::Ended("eof".into()), at + 1).is_empty(),
+            "the bridge's own end is stale"
+        );
+        drop(rx);
+
+        // A welcomed attempt ignores its deadline.
+        let (tx, _rx) = mpsc::channel();
+        let link = c.adopt(Wire::new(tx), 2 * CONNECT_TIMEOUT_MS);
+        c.on_item(link, welcome(Persistence::Durable), 2 * CONNECT_TIMEOUT_MS + 1);
+        assert!(c.on_item(link, Item::NoWelcome, 4 * CONNECT_TIMEOUT_MS).is_empty());
+        assert_eq!(c.state.phase(), Phase::Connected);
+    }
+
+    /// The deadline thread of a spawned attempt queues `NoWelcome` for its link once the deadline passes; a
+    /// `welcome` stops it, so a connected app keeps no deadline running.
+    #[test]
+    fn the_deadline_thread_queues_no_welcome_or_stops() {
+        let spec = EnvSpec {
+            id: "native".into(),
+            name: "Linux".into(),
+            launch: None,
+        };
+        let mut c = EnvConn::new(3, spec, Settings::default(), display((8, 17), (80, 24)));
+        let inbox = Inbox::default();
+        c.state.attempt(0);
+        c.link_no = 7;
+        c.watch(&inbox, CONNECT_TIMEOUT_MS);
+        let got = loop {
+            let mut batch = inbox.drain();
+            if let Some(got) = batch.pop() {
+                break got;
+            }
+            thread::sleep(Duration::from_millis(1));
+        };
+        assert_eq!((got.env, got.link, got.item), (3, 7, Item::NoWelcome));
+
+        let (mut c, _rx, link) = conn();
+        c.watch(&inbox, 0);
+        assert!(c.watchdog.is_some());
+        c.on_item(link, welcome(Persistence::Durable), 1);
+        assert!(c.watchdog.is_none(), "the welcome stops the deadline thread");
     }
 
     /// Attach with LRU: the plan's steps go out as `terminal.attach` and `CLOSE`; frames are routed by stream.

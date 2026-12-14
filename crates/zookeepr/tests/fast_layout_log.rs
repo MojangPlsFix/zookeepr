@@ -95,6 +95,60 @@ fn cli_logs_stderr_only() {
         "{err}"
     );
     assert!(!err.contains("zk-info-line"), "{err}");
+
+    // The real CLI installs that logger: `ZOOKEEPR_LOG=debug` shows its debug record on stderr, stdout stays the
+    // bare envelope, and the isolated home gains no log file.
+    let home = TempRoot::new();
+    let out = Command::new(env!("CARGO_BIN_EXE_zookeepr"))
+        .args(["core", "status"])
+        .env("ZOOKEEPR_HOME", &home.0)
+        .env("ZOOKEEPR_LOG", "debug")
+        .env_remove("ZOOKEEPR_SOCKET")
+        .current_dir(&home.0)
+        .output()
+        .expect("zookeepr core status");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{err}");
+    assert!(
+        err.contains("DEBUG") && err.contains("core management command"),
+        "{err}"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "{\"ok\":true,\"result\":{\"running\":false}}\n"
+    );
+    assert_eq!(log_files(&home.0), Vec::<PathBuf>::new(), "the CLI writes no log file");
+
+    let out = Command::new(env!("CARGO_BIN_EXE_zookeepr"))
+        .args(["core", "status"])
+        .env("ZOOKEEPR_HOME", &home.0)
+        .env_remove("ZOOKEEPR_LOG")
+        .env_remove("ZOOKEEPR_SOCKET")
+        .current_dir(&home.0)
+        .output()
+        .expect("zookeepr core status");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !err.contains("core management command"),
+        "the CLI default is warn: {err}"
+    );
+}
+
+/// Every `*.log` file under `dir`, recursively.
+fn log_files(dir: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut todo = vec![dir.to_path_buf()];
+    while let Some(d) = todo.pop() {
+        for entry in fs::read_dir(&d).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                todo.push(path);
+            } else if path.extension().is_some_and(|e| e == "log") {
+                found.push(path);
+            }
+        }
+    }
+    found
 }
 
 #[test]

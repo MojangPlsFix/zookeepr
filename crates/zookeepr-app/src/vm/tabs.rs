@@ -235,6 +235,24 @@ pub enum TabsEvent {
     ShowPanel,
     /// The caption close button (Linux CSD; on Windows the OS sends the close request).
     CloseWindow,
+    /// A drag or `tab.move_left`/`tab.move_right` moved a tab and sent its order; the host's tab list follows the
+    /// strip ([`follow_strip`]), since the daemon sends no event for an order change.
+    Moved,
+}
+
+/// The host's tab list after the strip moved its tabs: the tabs the strip shows (ids in `strip`, in its order)
+/// take the list positions they held, in the strip's order; every other tab keeps its place.
+pub fn follow_strip<T: Clone>(list: &mut [T], id: impl Fn(&T) -> &str, strip: &[String]) {
+    let slots: Vec<usize> = (0..list.len())
+        .filter(|&i| strip.iter().any(|s| s == id(&list[i])))
+        .collect();
+    let moved: Vec<T> = strip
+        .iter()
+        .filter_map(|s| list.iter().find(|t| id(t) == s).cloned())
+        .collect();
+    for (slot, item) in slots.into_iter().zip(moved) {
+        list[slot] = item;
+    }
 }
 
 /// The new-tab chooser: entries and the preselected one (Enter creates it).
@@ -1360,6 +1378,19 @@ mod tests {
         assert!(m.move_active(Move::Right, &mut sent));
         let widths: Vec<f32> = m.spans().into_iter().map(|(_, s)| s.w).collect();
         assert_eq!(widths, [88.0, 179.0, 88.0]);
+    }
+
+    /// AC-TABS-24: the host's list follows a move made in the strip; tabs the strip does not show keep their place.
+    #[test]
+    fn the_tab_list_follows_the_strip_order() {
+        let strip = |ids: &[&str]| ids.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        let mut list = ["a", "x", "b", "y", "c"];
+        follow_strip(&mut list, |t: &&str| *t, &strip(&["c", "a", "b"]));
+        assert_eq!(list, ["c", "x", "a", "y", "b"]);
+        follow_strip(&mut list, |t: &&str| *t, &strip(&["c", "a", "b"]));
+        assert_eq!(list, ["c", "x", "a", "y", "b"], "unchanged order: unchanged list");
+        follow_strip(&mut list, |t: &&str| *t, &strip(&["y", "gone", "x"]));
+        assert_eq!(list, ["c", "y", "a", "x", "b"], "an id the list lacks is skipped");
     }
 
     #[test]

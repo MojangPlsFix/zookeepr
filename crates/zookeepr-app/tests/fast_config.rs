@@ -10,8 +10,11 @@ use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
 use zookeepr_app::vm::config::{
-    Applied, CodexNoDaemon, Config, ConfigDiff, ConfigError, ConfigFs, ConfigLoader, ConfigPaths, Reload, Section,
-    StdFs, TEMPLATE, Trigger, Warning, parse, should_reload,
+    Applied, CodexNoDaemon, Config, ConfigDiff, ConfigError, ConfigFs, ConfigLoader, ConfigPaths, CoreOs, Reload,
+    Section, StdFs, TEMPLATE, Trigger, Warning, parse, should_reload,
+};
+use zookeepr_proto::msg::{
+    AgentSettings, AutoBool, ClaudeUsage, ProviderUsage, ResumeSettings, Scrollback, Settings, UsageSwitches,
 };
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -707,6 +710,118 @@ fn paths_resolve_from_the_layout_directories() {
     let (loader, _) = started(&FakeFs::default());
     assert_eq!(loader.logs_dir(), Path::new("/h/state"));
     assert_eq!(loader.paths(), &p);
+}
+
+/// The app keeps one loader over a boxed disk: the box forwards the template write, the read and the stamp.
+#[test]
+fn boxed_fs_forwards_to_the_disk() {
+    let fs = FakeFs::default();
+    let (mut loader, first) = ConfigLoader::start(Box::new(fs.clone()) as Box<dyn ConfigFs>, paths());
+    assert!(matches!(first, Reload::Applied(_)));
+    assert_eq!(
+        (fs.creates(), fs.text(&file()).as_deref()),
+        (1, Some(TEMPLATE)),
+        "template written"
+    );
+    assert_eq!(
+        loader.on_focus(),
+        Reload::Skipped,
+        "the box reports the template's stamp"
+    );
+    fs.put(&file(), 9, "[log]\nlevel = \"debug\"\n");
+    assert_eq!(applied(loader.on_focus()).diff.changed, vec![Section::Log]);
+    assert_eq!(loader.config().log.level, "debug");
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// `core.settings` from the config (AC-PROTO-41)
+
+/// The daemon-relevant keys reach `core.settings`: defaults equal the wire defaults, each key maps to its field,
+/// and `[shell]` follows the core's OS.
+#[test]
+fn core_settings_follow_config() {
+    for os in [CoreOs::Windows, CoreOs::Unix] {
+        assert_eq!(Config::default().core_settings(os), Settings::default());
+    }
+    let (config, warnings) = parse(
+        r#"
+        [terminal]
+        scrollback_lines = 100
+        scrollback_max_bytes = 4096
+        [shell]
+        windows = 'C:\pwsh.exe'
+        unix = "/bin/fish"
+        [shell_integration]
+        enabled = false
+        [resume]
+        enabled = false
+        max_parallel_agents = 5
+        [agents]
+        codex_no_daemon = true
+        [usage.claude]
+        enabled = false
+        poll = false
+        statusline = false
+        [usage.codex]
+        enabled = false
+        [usage.copilot]
+        enabled = false
+        "#,
+    )
+    .expect("parse");
+    assert_eq!(warnings, vec![]);
+    let unix = config.core_settings(CoreOs::Unix);
+    assert_eq!(
+        unix,
+        Settings {
+            shell: "/bin/fish".to_owned(),
+            shell_integration: false,
+            scrollback: Scrollback {
+                lines: 100,
+                max_bytes: 4096
+            },
+            resume: ResumeSettings {
+                enabled: false,
+                max_parallel_agents: 5
+            },
+            agents: AgentSettings {
+                codex_no_daemon: AutoBool::Fixed(true)
+            },
+            usage: UsageSwitches {
+                claude: ClaudeUsage {
+                    enabled: false,
+                    poll: false,
+                    statusline: false
+                },
+                codex: ProviderUsage { enabled: false },
+                copilot: ProviderUsage { enabled: false },
+            },
+        }
+    );
+    let windows = config.core_settings(CoreOs::Windows);
+    assert_eq!(windows.shell, r"C:\pwsh.exe");
+    assert_eq!(
+        Settings {
+            shell: unix.shell.clone(),
+            ..windows
+        },
+        unix,
+        "only the shell depends on the OS"
+    );
+
+    let (off, _) = parse("[agents]\ncodex_no_daemon = false\n").expect("parse");
+    assert_eq!(
+        off.core_settings(CoreOs::Unix).agents.codex_no_daemon,
+        AutoBool::Fixed(false)
+    );
+    // Only `[usage.claude]` switched: the other providers stay on.
+    let (claude, _) = parse("[usage.claude]\npoll = false\n").expect("parse");
+    let usage = claude.core_settings(CoreOs::Unix).usage;
+    assert_eq!(
+        (usage.claude.enabled, usage.claude.poll, usage.claude.statusline),
+        (true, false, true)
+    );
+    assert!(usage.codex.enabled && usage.copilot.enabled);
 }
 
 // ---------------------------------------------------------------------------------------------------------------

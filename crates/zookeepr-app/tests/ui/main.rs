@@ -18,6 +18,7 @@ mod panel;
 mod perf;
 mod projects;
 mod rail;
+mod root_wiring;
 mod smoke;
 mod tabs;
 mod term;

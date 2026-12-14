@@ -10,8 +10,6 @@
 //! cursor (no blink) → scroll thumb. Every quad edge rounds to device pixels, so cells side by side meet without
 //! seams at fractional scales.
 
-#![cfg(target_os = "linux")]
-
 use gpui::{
     App, BorderStyle, Bounds, FontId, GlyphId, Hsla, Pixels, Point, ShapedLine, Size, TextAlign, TextRun,
     UnderlineStyle, Window, fill, outline, point, px, size,

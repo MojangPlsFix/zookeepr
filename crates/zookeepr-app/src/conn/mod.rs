@@ -11,16 +11,18 @@
 //! The `zookeepr` binary is the one next to the app's executable, else the first on `PATH` (PLAN §Repository
 //! layout: both ship side by side). WSL environments are reached with `wsl.exe -d <distro> --exec <deployed
 //! zookeepr> core connect` once their core is deployed (M1.W2); until then they stay "not deployed".
+//!
+//! Every bridge (and the `app.activate` helper) starts through [`Launch::start`]: its stderr lines go to `app.log`
+//! as `bridge[<env>] <line>` (M1.D2), and on Windows it runs windowless in the app's bridge job (M1.T13).
 
 pub mod env;
 pub mod instance;
-#[cfg(target_os = "linux")]
 pub mod mirror;
 
 use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::future::poll_fn;
-use std::io::{BufReader, BufWriter, Write as _};
+use std::io::{BufRead as _, BufReader, BufWriter, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Sender};
@@ -60,6 +62,8 @@ pub fn locate_zookeepr(app_exe: Option<&Path>, path: Option<OsString>) -> Option
 /// How to start one environment's bridge.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Launch {
+    /// The environment's name in `app.log` (`bridge[<label>]`): `native` or the distro.
+    pub label: String,
     pub program: PathBuf,
     pub args: Vec<OsString>,
     /// Variables set on top of (or, with `clear_env`, instead of) the app's environment.
@@ -71,6 +75,7 @@ impl Launch {
     /// `<zookeepr> core connect` for the native environment.
     pub fn native(zookeepr: PathBuf) -> Launch {
         Launch {
+            label: "native".to_owned(),
             program: zookeepr,
             args: vec!["core".into(), "connect".into()],
             env: Vec::new(),
@@ -81,6 +86,7 @@ impl Launch {
     /// `wsl.exe -d <distro> --exec <zookeepr> core connect`, for a distro whose core is deployed at `zookeepr`.
     pub fn wsl(distro: &str, zookeepr: &str) -> Launch {
         Launch {
+            label: distro.to_owned(),
             program: "wsl.exe".into(),
             args: ["-d", distro, "--exec", zookeepr, "core", "connect"]
                 .into_iter()
@@ -91,7 +97,7 @@ impl Launch {
         }
     }
 
-    /// The command, with piped stdin and stdout.
+    /// The command, with piped stdio.
     pub fn command(&self) -> Command {
         let mut cmd = Command::new(&self.program);
         cmd.args(&self.args);
@@ -101,8 +107,43 @@ impl Launch {
         cmd.envs(self.env.iter().map(|(k, v)| (k, v)))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::inherit());
+            .stderr(Stdio::piped());
         cmd
+    }
+
+    /// Starts the bridge: windowless in the app's bridge job on Windows (M1.T13), its stderr forwarded line by line
+    /// to `app.log` as `bridge[<label>]` until the bridge (and every process holding its stderr) is gone.
+    pub fn start(&self) -> std::io::Result<Child> {
+        let mut cmd = self.command();
+        #[cfg(windows)]
+        let mut child = crate::win_job::spawn(&mut cmd)?;
+        #[cfg(not(windows))]
+        let mut child = cmd.spawn()?;
+        if let Some(stderr) = child.stderr.take() {
+            let label = self.label.clone();
+            let forwarded = thread::Builder::new()
+                .name(format!("zk-conn-e-{label}"))
+                .stack_size(THREAD_STACK)
+                .spawn(move || forward_stderr(&label, stderr));
+            if let Err(err) = forwarded {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(err);
+            }
+        }
+        Ok(child)
+    }
+}
+
+/// Logs each line of a bridge's stderr (lossy UTF-8) at `warn` under the `bridge` target.
+fn forward_stderr(label: &str, stderr: std::process::ChildStderr) {
+    let mut reader = BufReader::new(stderr);
+    let mut line = Vec::new();
+    while matches!(reader.read_until(b'\n', &mut line), Ok(n) if n > 0) {
+        if let Some(text) = crate::applog::bridge_line(label, &String::from_utf8_lossy(&line)) {
+            tracing::warn!(target: "bridge", "{text}");
+        }
+        line.clear();
     }
 }
 
@@ -126,6 +167,9 @@ pub enum Item {
     },
     /// EOF, a read error or an undecodable frame: the link is over.
     Ended(String),
+    /// The connect deadline of the link's attempt passed (a UI timer, not a reader thread); the link ends unless
+    /// it was answered meanwhile.
+    NoWelcome,
 }
 
 /// One item from environment `env`'s link number `link`.
@@ -258,7 +302,7 @@ pub struct Link {
 impl Link {
     /// Spawns `launch` and its reader and writer threads; items reach `inbox` tagged `env`/`link`.
     pub fn spawn(launch: &Launch, inbox: &Inbox, env: usize, link: u64) -> std::io::Result<Link> {
-        let mut child = launch.command().spawn()?;
+        let mut child = launch.start()?;
         let pid = child.id();
         let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
             let _ = child.kill();

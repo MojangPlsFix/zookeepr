@@ -7,12 +7,15 @@
 //! daemon's terminals, `terminal.*` and the attach frames of every connection).
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Instant;
 
 use zookeepr_proto::error::ErrorBody;
 use zookeepr_proto::handshake::Persistence;
-use zookeepr_proto::model::{EnvId, TermId, TermState, TerminalRec};
+use zookeepr_proto::model::{EnvId, EnvPath, TermId, TermState, TerminalRec};
 use zookeepr_proto::msg::EventBody;
+
+use crate::env::Probe;
 
 pub mod attach;
 pub mod coalesce;
@@ -44,8 +47,9 @@ pub trait Host: Send + Sync {
 pub trait Records: Send + Sync {
     /// The persisted records in list order.
     fn terminals(&self) -> Vec<TerminalRec>;
-    /// Records a new terminal; durable.
-    fn add(&self, rec: TerminalRec) -> Result<(), ErrorBody>;
+    /// Records a new terminal; durable. Returns the worktree it joined: the deepest project worktree at or above
+    /// its start cwd, else that cwd.
+    fn add(&self, rec: TerminalRec) -> Result<EnvPath, ErrorBody>;
     /// Forgets a closed terminal; durable.
     fn remove(&self, id: &TermId) -> Result<(), ErrorBody>;
     /// A running terminal ended (exit, kill) and its record takes `state`; durable. A record that is no longer
@@ -71,9 +75,9 @@ pub struct Facts {
     pub bin_dir: PathBuf,
     /// The versioned shell-integration dir (M1.T12); `None` runs shells without integration.
     pub shell_dir: Option<PathBuf>,
-    /// Terminals get the user's login-shell `PATH` (`env::Probe`, probed once, on the first `terminal.new`)
-    /// instead of the daemon's own; off for servers that are not `core serve`.
-    pub login_path: bool,
+    /// The environment probe `core serve` ran once at its start: terminals get the user's login-shell `PATH`
+    /// from it instead of the daemon's own. `None` for servers that are not `core serve`.
+    pub probe: Option<Arc<Probe>>,
     pub persistence: Persistence,
 }
 

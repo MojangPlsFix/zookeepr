@@ -19,6 +19,16 @@
 //! `Ctrl+0`), `Ctrl+wheel` over a terminal and the palette's `Zoom: N %` rows; the chrome level follows the
 //! `UI zoom: N %` rows and reaches the rail, panel and tab strip through the [`UiZoom`] global. Both are stored in
 //! [`UiState`] and written to `ui.json` like the panel.
+//!
+//! Config (M1.U19, M1.U20): the keymap comes from `[keys]` of the [`AppConfig`] global and is rebuilt, with the
+//! rail, after every applied reload (`config.reload`, or a focus with a changed file). The rail lists the
+//! discovered distros; a stopped one is never connected until the user confirms its start from the panel notice
+//! (M1.U16, M1.U17, D37), and a connecting one shows `Starting <env>` (AC-STATE-07). Without the global (fixtures,
+//! tests) the defaults apply and only the given environments exist.
+//!
+//! Tabs (M1.U13, M1.U14): the selected project's tabs are those started in its worktree, wherever they `cd`
+//! since; `tab.rename` opens a palette text step, `tab.move_left`/`tab.move_right` move the visible tab, and a tab
+//! whose program exited non-zero keeps its screen under an `Exited with code N` bar with Restart and Close tab.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -38,27 +48,31 @@ use crate::conn::{Inbox, Incoming, Wire};
 use crate::ui::{
     actions,
     close_confirm::{ConfirmEvent, ConfirmView},
+    env_chooser::notice_row,
     fonts,
     palette::PaletteView,
     panel,
-    projects::{AddProjectView, ProjectsEvent, ProjectsView, PromptEvent},
+    projects::{PROMPT_PATH, ProjectsEvent, ProjectsView, PromptEvent, TextPrompt},
     rail::Rail,
     tabs::{Tabs, TabsEvent},
     test_ids::ui_id,
     theme, titlebar,
+    window::AppConfig,
 };
 use crate::vm::close::{
-    Action, Dialog, DialogKey, ExitOutcome, QuitProgress, QuitStop, Resolution, StopResult, TabClose, TabFacts,
-    on_exit, quit_stop_dialog, tab_close,
+    ACTION_CLOSE_TAB, ACTION_RESTART, Action, Dialog, DialogKey, ExitOutcome, ExitedBanner, QuitProgress, QuitStop,
+    Resolution, StopResult, TabClose, TabFacts, on_exit, quit_stop_dialog, tab_close,
 };
+use crate::vm::config::Trigger;
 use crate::vm::conn_state::{Banner, DISCONNECTED_GLYPH, OPEN_LOGS, Phase, ViewInput, view_for};
+use crate::vm::env_chooser::{self, Chooser, Command, EnvOp, StartPrompt};
 use crate::vm::keymap::{self, Chord, Focus, Key, Keymap, Route};
 use crate::vm::metrics::{CellMetrics, TERMINAL_FONT_PX, ZoomAction, ZoomPick, ZoomState, ZoomStep, ZoomTarget};
 use crate::vm::palette::{Mode, Outcome, Palette};
 use crate::vm::panel::{self as panel_vm, Press};
-use crate::vm::projects::{PathPrompt, ProjectsSource};
-use crate::vm::rail::{EnvState, NATIVE_ID, RailAction, RailInput, RailModel, env_label};
-use crate::vm::tabs::{Chrome, Harness, StripInput, TabInput, TabRequests};
+use crate::vm::projects::{PathPrompt, ProjectsSource, tab_worktree};
+use crate::vm::rail::{Distro, EnvState, NATIVE_ID, RailAction, RailInput, RailModel, env_label, wsl_env_id};
+use crate::vm::tabs::{self as tabs_vm, Chrome, Harness, Move, StripInput, TabInput, TabRequests};
 use crate::vm::ui_state::{self, Rect, SAVE_DEBOUNCE_MS, UiState, UiStore};
 
 /// Closing the window without dropping the root (M1.U23): binding to a window, tray-only event handling.
@@ -96,6 +110,11 @@ const TAB_NEW: &str = "tab.new";
 const TAB_CLOSE: &str = "tab.close";
 const TAB_NEXT: &str = "tab.next";
 const TAB_PREV: &str = "tab.prev";
+const TAB_RENAME: &str = "tab.rename";
+const TAB_MOVE_LEFT: &str = "tab.move_left";
+const TAB_MOVE_RIGHT: &str = "tab.move_right";
+const CONFIG_OPEN: &str = "config.open";
+const CONFIG_RELOAD: &str = "config.reload";
 const LOGS_OPEN: &str = "logs.open";
 const CORE_STOP: &str = "core.stop";
 /// The grid an attach asks for before any terminal view has fitted the window.
@@ -135,9 +154,7 @@ pub enum RootEvent {
     ShowWindow,
 }
 
-/// The attached tabs' mirrors: a [`TerminalView`] per attachment, fed by its [`StreamPort`] (Linux, where the
-/// terminal view exists; elsewhere tabs have no mirror yet).
-#[cfg(target_os = "linux")]
+/// The attached tabs' mirrors: a [`TerminalView`] per attachment, fed by its [`StreamPort`].
 mod mirrors {
     use std::cell::Cell;
     use std::collections::HashMap;
@@ -315,52 +332,6 @@ mod mirrors {
     }
 }
 
-/// Without a terminal view (Windows until `ghostty-vt-sys` binds it, M0.B5b) tabs have no mirror.
-#[cfg(not(target_os = "linux"))]
-mod mirrors {
-    use std::cell::Cell;
-    use std::rc::Rc;
-
-    use gpui::{AnyElement, Context, Window};
-
-    use super::RootView;
-    use crate::conn::{StreamFrame, Wire};
-    use crate::vm::attach_plan::AttachPlan;
-    use crate::vm::keymap::Keymap;
-    use crate::vm::metrics::ZoomStep;
-
-    /// No terminal mirrors off Linux until the VT render path builds there (M1.T6 follow-up).
-    #[derive(Default)]
-    pub struct Mirrors(());
-
-    impl Mirrors {
-        pub fn ensure(
-            &mut self,
-            _: &str,
-            _: &Keymap,
-            _: ZoomStep,
-            _: &Rc<Cell<(u16, u16)>>,
-            _: &mut Window,
-            _: &mut Context<RootView>,
-        ) {
-        }
-        pub fn set_zoom(&mut self, _: ZoomStep, _: &mut Context<RootView>) {}
-        pub fn drop_ids(&mut self, _: &[String]) {}
-        pub fn retain(&mut self, _: impl Fn(&str) -> bool) {}
-        pub fn attached(&mut self, _: &str, _: Wire, _: u32, _: bool) {}
-        pub fn frame(&mut self, _: &str, _: StreamFrame, _: &mut Context<RootView>) {}
-        pub fn detached(&mut self, _: &str) {}
-        pub fn lost_all(&mut self) {}
-        pub fn set_open(&mut self, _: bool) {}
-        pub fn show(&mut self, _: &AttachPlan, _: &mut Context<RootView>) {}
-        pub fn focus(&self, _: &str, _: &mut Window, _: &mut Context<RootView>) {}
-        pub fn element(&self, _: &str) -> Option<AnyElement> {
-            None
-        }
-        pub fn set_keymap(&mut self, _: &Keymap, _: &mut Context<RootView>) {}
-    }
-}
-
 use mirrors::Mirrors;
 
 /// `terminal.update {id, order|title}` from the tab strip, on the selected environment's current link.
@@ -417,6 +388,9 @@ struct Session {
     quit: Option<QuitStop>,
     /// Exited tabs already sent `terminal.close` (exit 0 closes the tab, AC-STATE-16).
     closing: Vec<String>,
+    /// Per environment: whether the app connects its core ([`env_chooser::connects`]); a stopped distro only
+    /// after its confirmed start.
+    linked: Vec<bool>,
     _pump: Task<()>,
 }
 
@@ -424,6 +398,34 @@ impl Session {
     fn env(&self) -> &EnvConn {
         &self.envs[self.selected]
     }
+
+    /// The rail's state of environment `id`, while the rail lists it.
+    fn rail_state(&self, id: &str, cx: &gpui::App) -> Option<EnvState> {
+        self.rail
+            .read(cx)
+            .model()
+            .envs
+            .iter()
+            .find(|e| e.id == id)
+            .map(|e| e.state)
+    }
+}
+
+/// What discovery reported for environment `id` (M1.W1): the native environment is always up, and so is a distro
+/// discovery did not list (no [`AppConfig`]: fixtures and tests that bring their own environments).
+fn discovered(id: &str, cx: &gpui::App) -> EnvState {
+    cx.try_global::<AppConfig>()
+        .and_then(|c| c.distros().iter().find(|d| wsl_env_id(&d.name) == id))
+        .map_or(EnvState::Connected, |d| d.state)
+}
+
+/// What a submitted palette text step does.
+#[derive(Clone, Debug)]
+enum Step {
+    /// `project.add {path}`.
+    AddProject,
+    /// `terminal.update {id, title}` for this tab.
+    RenameTab(String),
 }
 
 /// One core's answer to the quit-and-stop's `core.stop`: the app exits once every core answered.
@@ -464,8 +466,8 @@ pub struct RootView {
     /// The panel's edge drag (M1.U25); its width shows until release.
     resize: panel_vm::Resize,
     projects: Entity<ProjectsView>,
-    /// The add-project path prompt while it is open.
-    prompt: Option<Entity<AddProjectView>>,
+    /// The open palette text step (add project, rename tab).
+    prompt: Option<Entity<TextPrompt>>,
     /// The state last written (or loaded); `flush` writes only when `ui` differs.
     saved: UiState,
     store: Option<UiStore>,
@@ -478,6 +480,15 @@ pub struct RootView {
     palette: Option<Entity<PaletteView>>,
     /// The open destructive confirmation (close a busy tab, quit and stop).
     dialog: Option<Entity<ConfirmView>>,
+    /// The `Environment: <name>` rows of the open command palette.
+    chooser: Option<Chooser>,
+    /// The open palette confirmation to start a stopped distro.
+    start_prompt: Option<StartPrompt>,
+    /// The panel notice's action (`Start Arch`).
+    notice_focus: FocusHandle,
+    /// The [`AppConfig::generation`] the keymap and the rail were built from; `None` without the global.
+    config_generation: Option<u64>,
+    _config: Option<Subscription>,
     session: Option<Session>,
     /// The window the root is shown in; `None` while tray-only (M1.U23).
     window: Option<AnyWindowHandle>,
@@ -500,6 +511,12 @@ impl RootView {
         ui.panel.width = panel_vm::restore(ui.panel.width);
         cx.set_global(UiZoom(ui.zoom_state().ui));
         let projects = cx.new(ProjectsView::new);
+        let config = cx.try_global::<AppConfig>();
+        let keymap = config.map_or_else(Keymap::defaults, |c| c.keymap(actions::ids()));
+        let config_generation = config.map(AppConfig::generation);
+        let observer = config_generation
+            .is_some()
+            .then(|| cx.observe_global::<AppConfig>(Self::config_changed));
         Self {
             saved: ui.clone(),
             ui,
@@ -509,10 +526,15 @@ impl RootView {
             store,
             save_task: None,
             snapshot: false,
-            keymap: Keymap::defaults(),
+            keymap,
             focus,
             palette: None,
             dialog: None,
+            chooser: None,
+            start_prompt: None,
+            notice_focus: cx.focus_handle(),
+            config_generation,
+            _config: observer,
             session: None,
             window: None,
             window_subs: Vec::new(),
@@ -529,6 +551,15 @@ impl RootView {
     /// [`RootView::connect`] without a window: the connections run tray-only until a window is attached.
     pub fn connect_detached(&mut self, envs: Vec<EnvSpec>, settings: Settings, cx: &mut Context<Self>) {
         self.start_session(envs, settings, tray_life::DETACHED_CHROME, cx);
+    }
+
+    /// After a config reload: `core.settings` from `config` once to every connected core; the others get it
+    /// with their next connect (AC-PROTO-41, AC-PROTO-46).
+    pub fn push_settings(&mut self, config: &AppConfig) {
+        let Some(s) = self.session.as_mut() else { return };
+        for conn in &mut s.envs {
+            conn.push_settings(config.settings_for(&conn.spec.id));
+        }
     }
 
     fn start_session(&mut self, envs: Vec<EnvSpec>, settings: Settings, chrome: Chrome, cx: &mut Context<Self>) {
@@ -549,6 +580,10 @@ impl RootView {
         let rail = cx.new(|cx| Rail::new(RailModel::build(&RailInput::default()), cx));
         let pump = tray_life::pump(inbox.clone(), cx);
         let retry = conns.iter().map(|_| None).collect();
+        let linked = conns
+            .iter()
+            .map(|c| env_chooser::connects(discovered(&c.spec.id, cx), false))
+            .collect();
         self.session = Some(Session {
             inbox,
             envs: conns,
@@ -566,13 +601,59 @@ impl RootView {
             activations: 0,
             quit: None,
             closing: Vec::new(),
+            linked,
             _pump: pump,
         });
+        self.add_distro_envs(cx);
         let count = self.session.as_ref().map_or(0, |s| s.envs.len());
         for env in 0..count {
             self.spawn_link(env, cx);
         }
         self.show_layout(cx);
+    }
+
+    /// Every discovered distro gets a connection, hidden ones included, so a reload that shows one again can
+    /// select it; one without a deployed core (M1.W2) never connects.
+    fn add_distro_envs(&mut self, cx: &mut Context<Self>) {
+        let cell = self.terminal_cell().map_or((8, 17), |(w, h)| (to_u16(w), to_u16(h)));
+        let Some(config) = cx.try_global::<AppConfig>() else {
+            return;
+        };
+        let Some(s) = self.session.as_mut() else { return };
+        for distro in config.distros() {
+            let id = wsl_env_id(&distro.name);
+            if s.envs.iter().any(|e| e.spec.id == id) {
+                continue;
+            }
+            let settings = config.settings_for(&id);
+            let spec = EnvSpec {
+                id,
+                name: distro.name.clone(),
+                launch: None,
+            };
+            s.envs
+                .push(EnvConn::new(s.envs.len(), spec, settings, display(cell, DEFAULT_GRID)));
+            s.retry.push(None);
+            s.linked.push(env_chooser::connects(distro.state, false));
+        }
+    }
+
+    /// A reload put new settings in force: the keymap follows `[keys]` (AC-PAL-07, AC-STATE-26) and the rail
+    /// `[environments] hidden`. Reload checks that changed nothing leave both alone.
+    fn config_changed(&mut self, cx: &mut Context<Self>) {
+        let Some(config) = cx.try_global::<AppConfig>() else {
+            return;
+        };
+        let generation = config.generation();
+        if self.config_generation == Some(generation) {
+            return;
+        }
+        self.config_generation = Some(generation);
+        let keymap = config.keymap(actions::ids());
+        self.set_keymap(keymap, cx);
+        self.add_distro_envs(cx);
+        self.refresh_rail(cx);
+        cx.notify();
     }
 
     fn now_ms(&self, cx: &Context<Self>) -> u64 {
@@ -587,7 +668,7 @@ impl RootView {
         let now = self.now_ms(cx);
         let Some(s) = self.session.as_mut() else { return };
         s.retry[env] = None;
-        if s.envs[env].spec.launch.is_none() {
+        if s.envs[env].spec.launch.is_none() || !s.linked[env] {
             return;
         }
         if let Err(e) = s.envs[env].connect(&s.inbox, now) {
@@ -759,8 +840,29 @@ impl RootView {
         })
     }
 
+    /// The open palette (commands, settings, a confirmation).
+    pub fn palette(&self) -> Option<&Entity<PaletteView>> {
+        self.palette.as_ref()
+    }
+
+    /// The open palette text step (add project, rename tab).
+    pub fn prompt(&self) -> Option<&Entity<TextPrompt>> {
+        self.prompt.as_ref()
+    }
+
+    /// The selected environment's tabs as the daemon lists them, in order.
+    pub fn terminals(&self) -> &[TerminalInfo] {
+        self.session.as_ref().map_or(&[], |s| &s.env().terminals)
+    }
+
+    /// The rail's environments (visible ones, in rail order).
+    pub fn rail_envs(&self, cx: &gpui::App) -> Vec<crate::vm::rail::EnvButton> {
+        self.session
+            .as_ref()
+            .map_or_else(Vec::new, |s| s.rail.read(cx).model().envs.clone())
+    }
+
     /// The terminal view of tab `id`, while it is attached.
-    #[cfg(target_os = "linux")]
     pub fn terminal_view(&self, id: &str) -> Option<Entity<crate::ui::terminal_view::TerminalView>> {
         self.session.as_ref().and_then(|s| s.mirrors.view(id))
     }
@@ -768,20 +870,45 @@ impl RootView {
     /// Title, rail, banner timer and input gating after a phase change.
     fn refresh_phase(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = self.now_ms(cx);
+        self.refresh_rail(cx);
         let Some(s) = self.session.as_mut() else { return };
         let conn = &s.envs[s.selected];
         window.set_window_title(conn.state.title());
         s.mirrors.set_open(conn.state.accepts_input());
+        s.fallback = conn.state.banner_changes_at(now).map(|at| {
+            let wait = Duration::from_millis(at - now);
+            cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor().timer(wait).await;
+                let _ = this.update_in(cx, |this, window, cx| this.refresh_phase(window, cx));
+            })
+        });
+        cx.notify();
+    }
+
+    /// The rail from the environments' connections and discovery (M1.U16): native, then the discovered distros
+    /// minus `[environments] hidden`, each with the state its connection and discovery give
+    /// ([`env_chooser::env_state`]); degraded ones carry their note.
+    fn refresh_rail(&mut self, cx: &mut Context<Self>) {
+        let now = self.now_ms(cx);
+        let Some(s) = self.session.as_ref() else { return };
+        let state = |id: &str, discovered: EnvState| {
+            let i = s.envs.iter().position(|e| e.spec.id == id)?;
+            Some(env_chooser::env_state(discovered, s.envs[i].state.phase(), s.linked[i]))
+        };
+        let config = cx.try_global::<AppConfig>();
         let input = RailInput {
-            native: s
-                .envs
-                .iter()
-                .find(|e| e.spec.id == NATIVE_ID)
-                .map(|e| match e.state.phase() {
-                    Phase::Connected => EnvState::Connected,
-                    _ => EnvState::Starting,
-                }),
-            selected: Some(conn.spec.id.clone()),
+            native: state(NATIVE_ID, EnvState::Connected),
+            distros: config.map_or_else(Vec::new, |c| {
+                c.distros()
+                    .iter()
+                    .map(|d| Distro {
+                        name: d.name.clone(),
+                        state: state(&wsl_env_id(&d.name), d.state).unwrap_or(d.state),
+                    })
+                    .collect()
+            }),
+            hidden: config.map_or_else(Vec::new, |c| c.hidden().to_vec()),
+            selected: Some(s.env().spec.id.clone()),
             notes: s
                 .envs
                 .iter()
@@ -794,14 +921,6 @@ impl RootView {
         };
         let model = RailModel::build(&input);
         s.rail.update(cx, |rail, cx| rail.set_model(model, cx));
-        s.fallback = conn.state.banner_changes_at(now).map(|at| {
-            let wait = Duration::from_millis(at - now);
-            cx.spawn_in(window, async move |this, cx| {
-                cx.background_executor().timer(wait).await;
-                let _ = this.update_in(cx, |this, window, cx| this.refresh_phase(window, cx));
-            })
-        });
-        cx.notify();
     }
 
     /// The selected project's tabs (every tab while there is no project).
@@ -814,7 +933,7 @@ impl RootView {
         if list.rows().is_empty() {
             return terminals.clone();
         }
-        list.tabs_of_selected(terminals, |t| t.cwd.as_str())
+        list.tabs_of_selected(terminals, |t| tab_worktree(&t.worktree, &t.cwd))
             .into_iter()
             .cloned()
             .collect()
@@ -1026,7 +1145,101 @@ impl RootView {
             TabsEvent::NewTab(_) | TabsEvent::Choose(_) => self.new_tab(cx),
             TabsEvent::ShowPanel => self.toggle_panel(cx),
             TabsEvent::CloseWindow => window.remove_window(),
+            TabsEvent::Moved => self.follow_strip(cx),
         }
+    }
+
+    /// A tab moved in the strip (drag, `tab.move_left/right`): the environment's tab list takes the strip's order,
+    /// since the daemon sends no event for it and the next refresh rebuilds the strip from that list.
+    fn follow_strip(&mut self, cx: &mut Context<Self>) {
+        let ids = self.tab_ids(cx);
+        if let Some(s) = self.session.as_mut() {
+            let terminals = &mut s.envs[s.selected].terminals;
+            tabs_vm::follow_strip(terminals, |t: &TerminalInfo| t.id.as_str(), &ids);
+        }
+    }
+
+    /// `tab.move_left` / `tab.move_right` on the visible tab (AC-TABS-24).
+    fn move_tab(&mut self, direction: Move, cx: &mut Context<Self>) {
+        if let Some(s) = &self.session {
+            s.tabs.update(cx, |tabs, cx| tabs.move_active(direction, cx));
+        }
+    }
+
+    /// `tab.rename`: the palette text step over the visible tab's title, selected (AC-TABS-23).
+    fn open_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = &self.session else { return };
+        let Some(prompt) = s.active.as_deref().and_then(|id| s.tabs.read(cx).rename_prompt(id)) else {
+            return;
+        };
+        let text = PathPrompt::with_text(&prompt.query);
+        self.open_prompt(prompt.path, text, true, Step::RenameTab(prompt.id), window, cx);
+    }
+
+    /// The exited bar's action `label` on tab `id` (AC-STATE-16).
+    fn exited_action(&mut self, label: &str, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        match label {
+            ACTION_CLOSE_TAB => self.close_tab(id, window, cx),
+            ACTION_RESTART => self.restart_tab(id),
+            _ => {}
+        }
+    }
+
+    /// Restart of an exited tab: a new shell where the tab belongs (its worktree), replacing the exited one.
+    fn restart_tab(&mut self, id: &str) {
+        let Some(s) = self.session.as_mut() else { return };
+        let conn = &mut s.envs[s.selected];
+        let Some(info) = conn.terminals.iter().find(|t| t.id.as_str() == id) else {
+            return;
+        };
+        let cwd = tab_worktree(&info.worktree, &info.cwd).to_owned();
+        if conn.new_terminal(Some(&cwd)) {
+            conn.close_terminal(id);
+        }
+    }
+
+    /// The panel notice's `Start <distro>`: the palette confirmation, never the start itself (AC-STATE-06).
+    fn ask_to_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = &self.session else { return };
+        let envs = &s.rail.read(cx).model().envs;
+        let Some((palette, prompt)) = env_chooser::start_confirmation(envs, &s.env().spec.id) else {
+            return;
+        };
+        self.open_palette(palette, window, cx);
+        self.start_prompt = Some(prompt);
+    }
+
+    /// What a chosen palette row of the chooser or the start confirmation stands for.
+    fn palette_command(&self, id: &str) -> Option<Command> {
+        let chooser = self.chooser.as_ref().and_then(|c| c.resolve(id));
+        chooser.or_else(|| self.start_prompt.as_ref().and_then(|p| p.resolve(id)))
+    }
+
+    fn env_command(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
+        match command {
+            Command::Select(id) => self.rail_action(RailAction::SelectEnv(id), window, cx),
+            Command::Start(id) => self.start_env(&id, window, cx),
+        }
+    }
+
+    /// The confirmed start of a stopped distro: its core connects from now on, which boots it (D37).
+    fn start_env(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = self.session.as_mut() else { return };
+        let Some(env) = s.envs.iter().position(|e| e.spec.id == id) else {
+            return;
+        };
+        if !s
+            .rail_state(id, cx)
+            .is_some_and(|state| env_chooser::allows(state, EnvOp::Start, true))
+        {
+            return;
+        }
+        if s.envs[env].spec.launch.is_none() {
+            tracing::warn!("cannot start {id}: its core is not deployed");
+        }
+        s.linked[env] = true;
+        self.spawn_link(env, cx);
+        self.refresh_phase(window, cx);
     }
 
     fn rail_action(&mut self, action: RailAction, window: &mut Window, cx: &mut Context<Self>) {
@@ -1096,6 +1309,8 @@ impl RootView {
     }
 
     fn open_palette(&mut self, palette: Palette, window: &mut Window, cx: &mut Context<Self>) {
+        self.chooser = None;
+        self.start_prompt = None;
         let view = cx.new(|cx| PaletteView::new(palette, cx));
         window.focus(&view.focus_handle(cx), cx);
         self.palette = Some(view);
@@ -1104,6 +1319,8 @@ impl RootView {
 
     fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.palette = None;
+        self.chooser = None;
+        self.start_prompt = None;
         self.focus_terminal(window, cx);
         cx.notify();
     }
@@ -1129,8 +1346,9 @@ impl RootView {
     }
 
     /// The palette action `id` when the root owns it: `palette.open`, `sidebar.toggle`, `panel.reset_width`,
-    /// `project.add`, `logs.open`, the zoom actions and rows, and once connected `tab.new`, `tab.close`,
-    /// `tab.next`, `tab.prev`.
+    /// `project.add`, `logs.open`, the zoom actions and rows, with the [`AppConfig`] global `config.open` and
+    /// `config.reload`, and once connected `tab.new`, `tab.close`, `tab.next`, `tab.prev`, `tab.rename`,
+    /// `tab.move_left`, `tab.move_right` and `core.stop`.
     pub fn run_action(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if let Some(action) = ZoomAction::from_id(id) {
             self.change_zoom(cx, |zoom| zoom.apply(ZoomTarget::Terminal, action));
@@ -1142,8 +1360,22 @@ impl RootView {
         }
         match id {
             actions::PALETTE_OPEN => {
-                let items = actions::command_items(&self.keymap);
+                let chooser = match &self.session {
+                    Some(s) => Chooser::new(&s.rail.read(cx).model().envs),
+                    None => Chooser::new(&[]),
+                };
+                let items = actions::command_items_with_envs(&self.keymap, &chooser);
                 self.open_palette(Palette::open(Mode::Commands, items), window, cx);
+                self.chooser = Some(chooser);
+            }
+            CONFIG_OPEN if cx.has_global::<AppConfig>() => match AppConfig::get(cx).config_path() {
+                Ok(path) => cx.open_with_system(&path),
+                Err(e) => tracing::error!("config.open: {e}"),
+            },
+            CONFIG_RELOAD if cx.has_global::<AppConfig>() => {
+                if AppConfig::reload(cx, Trigger::Action) {
+                    self.push_settings(AppConfig::get(cx));
+                }
             }
             SIDEBAR_TOGGLE => self.toggle_panel(cx),
             PANEL_RESET_WIDTH => self.reset_panel_width(cx),
@@ -1158,6 +1390,9 @@ impl RootView {
             }
             TAB_NEXT if self.session.is_some() => self.cycle_tab(true, window, cx),
             TAB_PREV if self.session.is_some() => self.cycle_tab(false, window, cx),
+            TAB_RENAME if self.session.is_some() => self.open_rename(window, cx),
+            TAB_MOVE_LEFT if self.session.is_some() => self.move_tab(Move::Left, cx),
+            TAB_MOVE_RIGHT if self.session.is_some() => self.move_tab(Move::Right, cx),
             _ => return false,
         }
         true
@@ -1255,15 +1490,24 @@ impl RootView {
 
     /// Opens the add-project path prompt and focuses its field.
     fn open_add_project(&mut self, prompt: PathPrompt, window: &mut Window, cx: &mut Context<Self>) {
-        let view = cx.new(|cx| AddProjectView::new(prompt, window, cx));
-        cx.subscribe_in(&view, window, |this, _, event: &PromptEvent, window, cx| {
-            if let PromptEvent::Submit(path) = event {
-                match this.session.as_mut() {
-                    Some(s) => {
-                        s.envs[s.selected].add_project(path);
-                    }
-                    None => cx.emit(RootEvent::AddProject(path.clone())),
-                }
+        self.open_prompt(PROMPT_PATH, prompt, false, Step::AddProject, window, cx);
+    }
+
+    /// Opens a palette text step (`path`, `prompt`'s text, selected when `select`) and focuses its field; a
+    /// submitted text goes to `step`.
+    fn open_prompt(
+        &mut self,
+        path: &'static str,
+        prompt: PathPrompt,
+        select: bool,
+        step: Step,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let view = cx.new(|cx| TextPrompt::new(path, prompt, select, window, cx));
+        cx.subscribe_in(&view, window, move |this, _, event: &PromptEvent, window, cx| {
+            if let PromptEvent::Submit(text) = event {
+                this.submit_step(&step, text, cx);
             }
             this.close_prompt(window, cx);
         })
@@ -1271,6 +1515,19 @@ impl RootView {
         window.focus(&gpui::Focusable::focus_handle(&view, cx), cx);
         self.prompt = Some(view);
         cx.notify();
+    }
+
+    fn submit_step(&mut self, step: &Step, text: &str, cx: &mut Context<Self>) {
+        match (step, self.session.as_mut()) {
+            (Step::AddProject, Some(s)) => {
+                s.envs[s.selected].add_project(text);
+            }
+            (Step::AddProject, None) => cx.emit(RootEvent::AddProject(text.to_owned())),
+            (Step::RenameTab(id), Some(s)) => {
+                s.tabs.update(cx, |tabs, cx| tabs.rename(id, text, cx));
+            }
+            (Step::RenameTab(_), None) => {}
+        }
     }
 
     /// Closes the prompt and returns focus to the invoker of the palette step (the terminal, else the root).
@@ -1400,8 +1657,14 @@ impl RootView {
                 Outcome::Stay => {}
                 Outcome::Close => self.close_palette(window, cx),
                 Outcome::Run(id) => {
+                    let command = self.palette_command(id);
                     self.close_palette(window, cx);
-                    self.run_action(id, window, cx);
+                    match command {
+                        Some(command) => self.env_command(command, window, cx),
+                        None => {
+                            self.run_action(id, window, cx);
+                        }
+                    }
                 }
             },
             Route::Global(id) => {
@@ -1421,48 +1684,64 @@ impl RootView {
             .map(|label| {
                 let id = format!("term.banner.action:{label}");
                 let action = label.clone();
-                ui_id(
-                    div()
-                        .id(gpui::SharedString::from(id.clone()))
-                        .flex_none()
-                        .text_color(theme::FG)
-                        .child(label)
-                        .on_click(cx.listener(move |this, _, _, cx| this.banner_action(&action, cx))),
+                bar_action(
                     id,
+                    label,
+                    cx.listener(move |this, _, _, cx| this.banner_action(&action, cx)),
                 )
-                .into_any_element()
             })
             .collect();
+        let glyph = div()
+            .font(fonts::ui_font(400))
+            .text_size(px(ICON_BOX))
+            .text_color(theme::ERROR.color)
+            .child(DISCONNECTED_GLYPH.to_string());
         ui_id(
-            div()
-                .w_full()
-                .h(px(BANNER_HEIGHT))
-                .flex_none()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(8.0))
-                .px(px(TERM_PADDING_X))
-                .border_b(px(theme::HAIRLINE))
-                .border_color(theme::LINE)
-                .child(
-                    div()
-                        .font(fonts::ui_font(400))
-                        .text_size(px(ICON_BOX))
-                        .text_color(theme::ERROR.color)
-                        .child(DISCONNECTED_GLYPH.to_string()),
-                )
+            bar()
+                .child(glyph)
                 .child(div().flex_1().text_color(theme::FG).child(banner.text()))
                 .children(actions),
             format!("term.banner:{}", banner.key()),
         )
     }
 
-    /// The work column's terminal slot once connected: the banner, then the visible tab's view.
+    /// The exited tab's bar (`term.exited`, AC-STATE-16): `Exited with code N`, then Restart and Close tab.
+    fn exited_row(&self, id: &str, exited: ExitedBanner, cx: &mut Context<Self>) -> impl IntoElement {
+        let actions: Vec<AnyElement> = exited
+            .actions
+            .into_iter()
+            .map(|label| {
+                let tab = id.to_owned();
+                bar_action(
+                    format!("term.exited.action:{label}"),
+                    label.to_owned(),
+                    cx.listener(move |this, _, window, cx| this.exited_action(label, &tab, window, cx)),
+                )
+            })
+            .collect();
+        ui_id(
+            bar()
+                .child(div().flex_1().text_color(theme::FG).child(exited.text))
+                .children(actions),
+            "term.exited",
+        )
+    }
+
+    /// The work column's terminal slot once connected: the connection banner, the exited bar of the visible tab
+    /// when its program exited non-zero, then the tab's view (its last screen stays).
     fn connected_term(&self, s: &Session, banner: Option<Banner>, cx: &mut Context<Self>) -> impl IntoElement {
         let mut term = div().flex_1().min_h_0().w_full().flex().flex_col();
         if let Some(banner) = &banner {
             term = term.child(self.banner_row(banner, cx));
+        }
+        let visible = s
+            .active
+            .as_deref()
+            .and_then(|id| s.env().terminals.iter().find(|t| t.id.as_str() == id));
+        if let Some(info) = visible.filter(|t| !t.running)
+            && let ExitOutcome::Keep(exited) = on_exit(info.exit_code)
+        {
+            term = term.child(self.exited_row(info.id.as_str(), exited, cx));
         }
         let body = div().flex_1().min_h_0().w_full();
         let body = match s.active.as_deref().and_then(|id| s.mirrors.element(id)) {
@@ -1496,15 +1775,34 @@ impl RootView {
         )
     }
 
-    /// The panel; `env` is the selected environment's label for the head (AC-PANEL-02), `None` before connecting.
-    fn panel(&self, env: Option<SharedString>, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The panel; `env` is the selected environment's label for the head (AC-PANEL-02), `None` before connecting;
+    /// `body` is the project list or the environment's notice.
+    fn panel(&self, env: Option<SharedString>, body: AnyElement, cx: &mut Context<Self>) -> impl IntoElement {
         panel::slot(
             self.panel_width(),
             UiZoom::get(cx),
             env,
             self.tool("panel.head.hide", PANEL_TOOL, cx),
-            self.projects.clone(),
+            body,
         )
+    }
+
+    /// The panel body of the selected environment: the notice of a stopped or starting distro (`Arch is stopped`
+    /// with `Start Arch`, `Starting Arch`; AC-STATE-06, AC-STATE-07), else the project list.
+    fn panel_body(&self, s: &Session, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let id = &s.env().spec.id;
+        let notice = s.rail_state(id, cx).and_then(|state| env_chooser::notice(id, state));
+        match notice {
+            Some(notice) => {
+                let root = cx.entity().downgrade();
+                notice_row(&notice, &self.notice_focus, window, move |window, cx| {
+                    // The root may be gone with its window; then nothing is asked.
+                    let _ = root.update(cx, |root, cx| root.ask_to_start(window, cx));
+                })
+                .into_any_element()
+            }
+            None => self.projects.clone().into_any_element(),
+        }
     }
 
     fn strip(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1541,6 +1839,39 @@ fn to_u16(v: u32) -> u16 {
     u16::try_from(v).unwrap_or(u16::MAX)
 }
 
+/// A bar above the terminal (`metrics.strip.height`): the connection banner, the exited bar.
+fn bar() -> gpui::Div {
+    div()
+        .w_full()
+        .h(px(BANNER_HEIGHT))
+        .flex_none()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(8.0))
+        .px(px(TERM_PADDING_X))
+        .border_b(px(theme::HAIRLINE))
+        .border_color(theme::LINE)
+}
+
+/// One text action of a [`bar`], with element and `ui_id` `id`, run by `on_click`.
+fn bar_action(
+    id: String,
+    label: String,
+    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+) -> AnyElement {
+    ui_id(
+        div()
+            .id(SharedString::from(id.clone()))
+            .flex_none()
+            .text_color(theme::FG)
+            .child(label)
+            .on_click(on_click),
+        id,
+    )
+    .into_any_element()
+}
+
 /// A full-size overlay that dims what is under it to base × (1 − `colors.disconnected_dim_opacity`).
 fn dim() -> impl IntoElement {
     div()
@@ -1550,7 +1881,15 @@ fn dim() -> impl IntoElement {
 }
 
 impl Render for RootView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let tree = self.render_tree(window, cx);
+        // Linux client-side decorations resize from the window edges (M1.U5).
+        titlebar::resize_frame(tree, window)
+    }
+}
+
+impl RootView {
+    fn render_tree(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let root = div()
             .id("window.root")
             .track_focus(&self.focus)
@@ -1562,7 +1901,7 @@ impl Render for RootView {
             return ui_id(root, "window.root").into_any_element();
         }
         if let Some(s) = self.session.take() {
-            let element = self.render_connected(root, &s, cx);
+            let element = self.render_connected(root, &s, window, cx);
             self.session = Some(s);
             return element;
         }
@@ -1578,7 +1917,8 @@ impl Render for RootView {
             .child(ui_id(div().w(px(RAIL_WIDTH)).h_full().flex_none(), "rail"))
             .child(div().w(px(theme::HAIRLINE)).h_full().flex_none().bg(theme::LINE));
         if self.ui.panel.visible {
-            row = row.child(self.panel(None, cx));
+            let body = self.projects.clone().into_any_element();
+            row = row.child(self.panel(None, body, cx));
         }
         let work = div()
             .flex_1()
@@ -1616,7 +1956,13 @@ impl Render for RootView {
 impl RootView {
     /// The layout once connected: the rail view, the panel, the tab strip view over the terminal; frozen and
     /// dimmed while the selected environment is disconnected.
-    fn render_connected(&mut self, root: gpui::Stateful<gpui::Div>, s: &Session, cx: &mut Context<Self>) -> AnyElement {
+    fn render_connected(
+        &mut self,
+        root: gpui::Stateful<gpui::Div>,
+        s: &Session,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let now = self.now_ms_at(s, cx);
         let state = &s.env().state;
         let banner = state.banner(now, &s.env().spec.name);
@@ -1633,11 +1979,11 @@ impl RootView {
             .child(s.rail.clone());
         if self.ui.panel.visible {
             let env = env_label(&s.env().spec.id, &s.env().spec.name);
-            let mut slot = div()
-                .relative()
-                .h_full()
-                .flex_none()
-                .child(self.panel(Some(env.into()), cx));
+            let mut slot = div().relative().h_full().flex_none().child(self.panel(
+                Some(env.into()),
+                self.panel_body(s, window, cx),
+                cx,
+            ));
             if frozen {
                 slot = slot.child(dim());
             }

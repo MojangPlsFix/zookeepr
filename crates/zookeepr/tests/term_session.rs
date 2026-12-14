@@ -21,7 +21,7 @@ use zookeepr::term::queue::{INPUT_CAP, MAX_INPUT, send_error};
 use zookeepr::term::{Session, Sink};
 use zookeepr_proto::error::ErrorCode;
 use zookeepr_proto::ids::TerminalId;
-use zookeepr_proto::msg::{InputRejected, RejectReason};
+use zookeepr_proto::msg::{InputRejected, RejectReason, Scrollback, Settings};
 use zookeepr_vt::Hooks;
 
 const SIZE: Size = Size { cols: 80, rows: 24 };
@@ -159,10 +159,14 @@ impl Term {
     }
 
     fn with_hooks(temp: &Temp, script: &str, extra: &[(&str, &str)], hooks: Hooks) -> Term {
+        Term::spawn(temp, script, extra, Scrollback::default(), hooks)
+    }
+
+    fn spawn(temp: &Temp, script: &str, extra: &[(&str, &str)], scrollback: Scrollback, hooks: Hooks) -> Term {
         static NEXT: AtomicU32 = AtomicU32::new(1);
         let id = TerminalId::from_u32(NEXT.fetch_add(1, Ordering::Relaxed));
         let events = Arc::new(Events::default());
-        let session = Session::spawn(id, &temp.spec(script, extra), hooks, events.clone()).unwrap();
+        let session = Session::spawn(id, &temp.spec(script, extra), scrollback, hooks, events.clone()).unwrap();
         Term { session, events }
     }
 
@@ -484,6 +488,38 @@ fn reader_panic_ends_only_its_terminal() {
     healthy.session.send(b"ping\n".to_vec()).unwrap();
     healthy.wait_screen("echo and copy", |screen| screen.matches("ping").count() == 2);
     assert_eq!(healthy.session.exit(), None);
+}
+
+/// M1.D9: the `core.settings` scrollback limit is the VT's. Of 3000 printed lines the default keeps every one;
+/// `scrollback.lines = 1000` keeps at most 1000; `scrollback.lines = 100` keeps at most one libghostty page (its
+/// floor for the line limit, 215×215 cells: under 600 rows at 80 columns).
+#[test]
+fn settings_scrollback_lines_cap_the_vt() {
+    const PAGE_ROWS_AT_80_COLS: usize = 215 * 215 / 80;
+    let temp = Temp::new();
+    let script = "i=0; while [ $i -lt 3000 ]; do echo line-$i; i=$((i+1)); done";
+    let pushed = |lines: u32| {
+        let settings: Settings = serde_json::from_value(serde_json::json!({"scrollback":{"lines":lines}})).unwrap();
+        settings.scrollback
+    };
+    let default = Term::start(&temp, script);
+    let thousand = Term::spawn(&temp, script, &[], pushed(1000), Hooks::new());
+    let hundred = Term::spawn(&temp, script, &[], pushed(100), Hooks::new());
+    let rows = |term: &Term| {
+        assert_eq!(term.exit().code, Some(0));
+        assert!(term.screen().contains("line-2999"), "{}", term.screen());
+        term.session.vt().scrollback_rows().unwrap()
+    };
+    let (default, thousand, hundred) = (rows(&default), rows(&thousand), rows(&hundred));
+    assert!(default >= 2900, "{default} scrollback rows under the default limit");
+    assert!(
+        (1000 - PAGE_ROWS_AT_80_COLS..=1000).contains(&thousand),
+        "{thousand} scrollback rows under a 1000-line limit"
+    );
+    assert!(
+        hundred <= PAGE_ROWS_AT_80_COLS,
+        "{hundred} scrollback rows under a 100-line limit"
+    );
 }
 
 /// AC-VT-28 (session level): screen and scrollback stay in memory; the session writes no file.

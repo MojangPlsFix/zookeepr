@@ -26,7 +26,8 @@ toml = "1"
 [target.'cfg(unix)'.dependencies]
 # Process identity and cleanup without `unsafe`: `/proc` start times are read as files, but SIGKILL, the child
 # subreaper, `waitpid` of reparented orphans, FIFOs (`mknodat`) and the fake harness's raw mode need syscalls.
-rustix = { version = "1.1", features = ["fs", "process", "termios"] }
+# `pty`: the raw PTY ceiling of the `cat` 100 MB perf row (`tests/perf_m1.rs`); the daemon enables it already.
+rustix = { version = "1.1", features = ["fs", "process", "pty", "termios"] }
 # `zk-test-block` and the fake harness exit 0 on SIGTERM/SIGHUP and ignore SIGHUP with `--ignore-hup`: safe signal
 # registration (the registry it wraps is already in the tree through the daemon).
 signal-hook = { version = "0.3", default-features = false, features = ["iterator"] }
@@ -75,6 +76,11 @@ required-features = ["test-hooks"]
 name = "int_protocol"
 path = "tests/int_protocol.rs"
 required-features = ["test-hooks"]
+
+# The M1 performance budget rows on release binaries (M1.X2; `just perf` writes docs/perf.md). `#[ignore]`.
+[[test]]
+name = "perf_m1"
+path = "tests/perf_m1.rs"
 
 # E2E journeys (testing/E2E.md §3), wire level in M1; they drive `target/e2e/bin/` (`just e2e`).
 [[test]]

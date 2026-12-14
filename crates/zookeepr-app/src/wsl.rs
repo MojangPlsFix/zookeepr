@@ -13,6 +13,8 @@
 
 use std::fmt;
 
+use crate::vm::rail;
+
 #[cfg(windows)]
 #[path = "wsl_sys.rs"]
 mod wsl_sys;
@@ -86,6 +88,15 @@ pub struct Discovery {
 }
 
 impl Discovery {
+    /// No WSL: nothing listed (a host without WSL, or one that is not Windows).
+    pub fn absent() -> Discovery {
+        Discovery {
+            source: Source::Absent,
+            distros: Vec::new(),
+            error: None,
+        }
+    }
+
     /// The default distro, if it is visible.
     pub fn default_distro(&self) -> Option<&Distro> {
         self.distros.iter().find(|d| d.is_default)
@@ -296,11 +307,7 @@ pub fn discover(host: &impl WslHost, hidden: &[String]) -> Discovery {
         };
     }
     if !host.service_present() {
-        return Discovery {
-            source: Source::Absent,
-            distros: Vec::new(),
-            error: None,
-        };
+        return Discovery::absent();
     }
     match host.list_quiet() {
         Ok(bytes) => Discovery {
@@ -314,6 +321,41 @@ pub fn discover(host: &impl WslHost, hidden: &[String]) -> Discovery {
             error: Some(e),
         },
     }
+}
+
+/// The rail's view of discovered distros (`RailInput::distros`): `Running` is usable (`Connected`); `Stopped`
+/// and `Unknown` are `Stopped`, since finding out would mean booting it (D37).
+pub fn rail_distros(distros: &[Distro]) -> Vec<rail::Distro> {
+    distros
+        .iter()
+        .map(|d| rail::Distro {
+            name: d.name.clone(),
+            state: match d.state {
+                DistroState::Running => rail::EnvState::Connected,
+                DistroState::Stopped | DistroState::Unknown => rail::EnvState::Stopped,
+            },
+        })
+        .collect()
+}
+
+/// App start (M1.W1): the registered distros (`docker-desktop*` removed, `[environments] hidden` NOT applied,
+/// so a config reload can change it) with their running state from one `wsl.exe -l --running -q`. Never boots
+/// a distro; problems are logged and leave the list empty or the states `Stopped`. No WSL outside Windows.
+pub fn discover_app() -> Vec<rail::Distro> {
+    #[cfg(windows)]
+    {
+        let host = SystemHost;
+        let mut discovery = discover(&host, &[]);
+        if let Some(e) = &discovery.error {
+            tracing::warn!("WSL discovery: {e}");
+        }
+        if let Err(e) = refresh_running(&host, &mut discovery.distros) {
+            tracing::warn!("WSL running state: {e}");
+        }
+        rail_distros(&discovery.distros)
+    }
+    #[cfg(not(windows))]
+    Vec::new()
 }
 
 /// Queries running state with exactly one `wsl.exe -l --running -q` (none when there is nothing to
@@ -659,6 +701,34 @@ mod tests {
         assert_eq!(d.default_distro().map(|x| x.name.as_str()), Some("Ubuntu"));
         assert!(host.spawns.borrow().is_empty(), "registry discovery spawns nothing");
         assert_eq!(host.service_checks.get(), 0);
+    }
+
+    /// The rail sees a running distro as usable and every other one as stopped: an unknown state is never
+    /// resolved by booting it (D37).
+    #[test]
+    fn rail_distros_map_running_to_connected_and_the_rest_to_stopped() {
+        let distro = |name: &str, state| Distro {
+            name: name.to_owned(),
+            guid: None,
+            version: None,
+            is_default: false,
+            state,
+        };
+        let got = rail_distros(&[
+            distro("Ubuntu", DistroState::Running),
+            distro("Debian", DistroState::Stopped),
+            distro("Arch", DistroState::Unknown),
+        ]);
+        let want = [
+            ("Ubuntu", rail::EnvState::Connected),
+            ("Debian", rail::EnvState::Stopped),
+            ("Arch", rail::EnvState::Stopped),
+        ]
+        .map(|(name, state)| rail::Distro {
+            name: name.to_owned(),
+            state,
+        });
+        assert_eq!(got, want);
     }
 
     #[test]

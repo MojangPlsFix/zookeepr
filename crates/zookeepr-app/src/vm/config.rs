@@ -10,6 +10,9 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
+use zookeepr_proto::msg::{
+    AgentSettings, AutoBool, ClaudeUsage, ProviderUsage, ResumeSettings, Scrollback, Settings, UsageSwitches,
+};
 
 /// File name inside the config directory (PLAN §Paths).
 pub const FILE_NAME: &str = "config.toml";
@@ -344,7 +347,57 @@ impl ConfigDiff {
     }
 }
 
+/// The OS a core runs on, which picks its `[shell]` entry (D24): `windows` for the native Windows core, `unix`
+/// for a Linux core (native Linux or a WSL distro).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CoreOs {
+    Windows,
+    Unix,
+}
+
 impl Config {
+    /// The daemon-relevant keys as `core.settings` (D9, AC-PROTO-41) for a core running on `os`: its `[shell]`
+    /// entry, `[shell_integration]`, `[terminal]` scrollback, `[resume]`, `[agents]` and the `[usage.*]` switches.
+    pub fn core_settings(&self, os: CoreOs) -> Settings {
+        let shell = match os {
+            CoreOs::Windows => &self.shell.windows,
+            CoreOs::Unix => &self.shell.unix,
+        };
+        let usage = &self.usage;
+        Settings {
+            shell: shell.clone(),
+            shell_integration: self.shell_integration.enabled,
+            scrollback: Scrollback {
+                lines: self.terminal.scrollback_lines,
+                max_bytes: self.terminal.scrollback_max_bytes,
+            },
+            resume: ResumeSettings {
+                enabled: self.resume.enabled,
+                max_parallel_agents: self.resume.max_parallel_agents,
+            },
+            agents: AgentSettings {
+                codex_no_daemon: match self.agents.codex_no_daemon {
+                    CodexNoDaemon::Auto => AutoBool::Auto,
+                    CodexNoDaemon::On => AutoBool::Fixed(true),
+                    CodexNoDaemon::Off => AutoBool::Fixed(false),
+                },
+            },
+            usage: UsageSwitches {
+                claude: ClaudeUsage {
+                    enabled: usage.claude.enabled,
+                    poll: usage.claude.poll,
+                    statusline: usage.claude.statusline,
+                },
+                codex: ProviderUsage {
+                    enabled: usage.codex.enabled,
+                },
+                copilot: ProviderUsage {
+                    enabled: usage.copilot.enabled,
+                },
+            },
+        }
+    }
+
     /// Which sections differ between `self` (the config in force) and `new`.
     pub fn diff(&self, new: &Config) -> ConfigDiff {
         let changed = Section::ALL
@@ -452,6 +505,21 @@ pub trait ConfigFs {
     fn read(&self, path: &Path) -> io::Result<Option<String>>;
     /// Creates parent directories and the file, failing with `AlreadyExists` when it exists.
     fn create_new(&self, path: &Path, contents: &str) -> io::Result<()>;
+}
+
+/// A boxed file system, so the app can keep one loader type whatever disk it reads (the real one or a test's).
+impl<T: ConfigFs + ?Sized> ConfigFs for Box<T> {
+    fn mtime(&self, path: &Path) -> io::Result<Stamp> {
+        (**self).mtime(path)
+    }
+
+    fn read(&self, path: &Path) -> io::Result<Option<String>> {
+        (**self).read(path)
+    }
+
+    fn create_new(&self, path: &Path, contents: &str) -> io::Result<()> {
+        (**self).create_new(path, contents)
+    }
 }
 
 /// [`ConfigFs`] over `std::fs`.

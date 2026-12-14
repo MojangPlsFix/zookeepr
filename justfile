@@ -597,3 +597,22 @@ boundary-check:
 [group('check')]
 ci-lint:
     python3 ci/ci-lint.py
+
+# ---- performance (M1.X2) ----------------------------------------------------------------------------------------
+
+# Release run of the `#[ignore]` M1 budget rows (perf_m1.rs): writes the Linux block of docs/perf.md, fails over budget.
+[group('test')]
+perf *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    just build-musl
+    cargo build --release --locked -p zookeepr-app
+    cargo build --release --locked -p zookeepr-testkit --bins
+    out=target/perf/bin
+    mkdir -p "$out"
+    cp -f target/x86_64-unknown-linux-musl/release/zookeepr "$out/zookeepr.tmp" && mv -f "$out/zookeepr.tmp" "$out/zookeepr"
+    for bin in zookeepr-app zk-test-block zk-emit zk-fake-harness; do
+        cp -f "target/release/$bin" "$out/$bin.tmp" && mv -f "$out/$bin.tmp" "$out/$bin"
+    done
+    ZOOKEEPR_TEST_BIN_DIR="$PWD/$out" ZOOKEEPR_PERF_BUILD="release; zookeepr static musl (zig cc)" \
+        cargo test --release --locked -p zookeepr-testkit --test perf_m1 -- --ignored --nocapture {{ args }}

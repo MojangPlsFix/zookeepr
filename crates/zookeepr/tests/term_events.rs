@@ -22,7 +22,7 @@ use zookeepr::term::spawn::{self, EnvFacts, Lookup, Os, Program, ShellFacts};
 use zookeepr::term::{Clock, Mark, Session, Sink, VtEvent};
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::EnvId;
-use zookeepr_proto::msg::{InputRejected, Notify};
+use zookeepr_proto::msg::{InputRejected, Notify, Scrollback};
 use zookeepr_vt::Hooks;
 
 const SIZE: Size = Size { cols: 80, rows: 24 };
@@ -148,7 +148,15 @@ impl Term {
             base: Instant::now(),
             ms: AtomicU64::new(0),
         });
-        let session = Session::spawn_with_clock(next_id(), &spec, Hooks::new(), events.clone(), clock.clone()).unwrap();
+        let session = Session::spawn_with_clock(
+            next_id(),
+            &spec,
+            Scrollback::default(),
+            Hooks::new(),
+            events.clone(),
+            clock.clone(),
+        )
+        .unwrap();
         let term = Term {
             session,
             events,
@@ -462,6 +470,7 @@ fn env_in_terminal(temp: &Temp, base: &[(&str, &str)]) -> (HashMap<String, Strin
     let session = Session::spawn(
         terminal.clone(),
         &spec(temp, ["sh", "-c", script.as_str()], spawn::env(daemon, &facts)),
+        Scrollback::default(),
         Hooks::new(),
         events.clone(),
     )
@@ -582,7 +591,7 @@ fn default_unix_login_shell() {
         env,
         size: SIZE,
     };
-    let session = Session::spawn(next_id(), &spec, Hooks::new(), events).unwrap();
+    let session = Session::spawn(next_id(), &spec, Scrollback::default(), Hooks::new(), events).unwrap();
     session.send(probe.as_bytes().to_vec()).unwrap();
     wait_screen(&session, "LOGIN_OK_42", |screen| screen.contains("LOGIN_OK_42"));
 }

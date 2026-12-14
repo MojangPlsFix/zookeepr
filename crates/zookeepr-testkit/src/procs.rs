@@ -43,9 +43,28 @@ pub fn start_time(pid: u32) -> Option<u64> {
     stat(pid).map(|s| s.start)
 }
 
-/// Whether `pid` still is the process that started at `start` and has not exited (a zombie has).
+/// Whether `pid` still is the process that started at `start` and has not exited. A zombie has exited, but only
+/// once all its threads have: after SIGKILL the group leader turns `Z` first while the other threads still exit,
+/// and until the last one does the process keeps its files (its listening socket keeps accepting connections).
 pub fn alive(pid: u32, start: u64) -> bool {
-    stat(pid).is_some_and(|s| s.start == start && !matches!(s.state, 'Z' | 'X'))
+    match stat(pid) {
+        Some(s) if s.start == start => !matches!(s.state, 'Z' | 'X') || threads_alive(pid),
+        _ => false,
+    }
+}
+
+/// Whether some thread of `pid` (in `/proc/<pid>/task/`) has not exited yet.
+fn threads_alive(pid: u32) -> bool {
+    std::fs::read_dir(format!("/proc/{pid}/task"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|task| {
+            std::fs::read_to_string(task.path().join("stat"))
+                .ok()
+                .and_then(|text| parse_stat(&text))
+                .is_some_and(|s| !matches!(s.state, 'Z' | 'X'))
+        })
 }
 
 fn pid(pid: u32) -> Option<Pid> {
@@ -319,9 +338,14 @@ mod tests {
         // An owned child that exits stays for its owner's `wait`.
         let mut owned = std::process::Command::new("true").spawn().unwrap();
         own(owned.id());
+        let owned_start = start_time(owned.id()).unwrap();
         crate::wait_for("the owned child to exit", LOADED, || {
             stat(owned.id()).is_some_and(|s| s.state == 'Z').then_some(())
         });
+        assert!(
+            !alive(owned.id(), owned_start),
+            "a zombie whose threads are gone has exited"
+        );
         assert!(!reap_orphans().contains(&owned.id()));
         assert!(
             stat(owned.id()).is_some_and(|s| s.state == 'Z'),

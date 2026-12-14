@@ -27,7 +27,7 @@ use std::time::Instant;
 
 use zookeepr_proto::frame::{CloseReason, SizeMsg};
 use zookeepr_proto::ids::TerminalId;
-use zookeepr_proto::msg::{InputRejected, Notify, RejectReason};
+use zookeepr_proto::msg::{InputRejected, Notify, RejectReason, Scrollback};
 use zookeepr_vt::{Hooks, Mode, Notification, ProgramStatus, ReportedCwd, SemanticPrompt, Terminal};
 
 use super::attach::{Key, OnWritten, Outlet, Streams};
@@ -152,20 +152,28 @@ struct Input {
 struct Writer(Arc<Input>);
 
 impl Session {
-    /// Starts `spec` on a new terminal with a `spec.size` VT using `hooks`, on the system clock. The session sets
-    /// the VT's `write_pty` hook itself (replies go to the PTY even when no client is attached) and its `title`,
+    /// Starts `spec` on a new terminal with a `spec.size` VT that keeps `scrollback` (the `core.settings` limits)
+    /// using `hooks`, on the system clock. The session sets the VT's `write_pty` hook itself (replies go to the
+    /// PTY even when no client is attached) and its `title`,
     /// `cwd`, `semantic_prompt`, `notification` and `reset` hooks (they become [`VtEvent`]s), replacing those set
     /// in `hooks`; set `program_status` there for the terminal to answer the `OSC 7501;?` probe.
     ///
     /// Fails, with no process left running, when the VT cannot be created or the program cannot be spawned.
-    pub fn spawn(terminal: TerminalId, spec: &Spawn, hooks: Hooks, sink: Arc<dyn Sink>) -> io::Result<Session> {
-        Session::spawn_with_clock(terminal, spec, hooks, sink, Arc::new(SystemClock))
+    pub fn spawn(
+        terminal: TerminalId,
+        spec: &Spawn,
+        scrollback: Scrollback,
+        hooks: Hooks,
+        sink: Arc<dyn Sink>,
+    ) -> io::Result<Session> {
+        Session::spawn_with_clock(terminal, spec, scrollback, hooks, sink, Arc::new(SystemClock))
     }
 
     /// [`Session::spawn`] with the time source for coalescing.
     pub fn spawn_with_clock(
         terminal: TerminalId,
         spec: &Spawn,
+        scrollback: Scrollback,
         hooks: Hooks,
         sink: Arc<dyn Sink>,
         clock: Arc<dyn Clock>,
@@ -181,7 +189,14 @@ impl Session {
             let input = Arc::clone(&input);
             move |reply| input.reply(reply)
         });
-        let vt = Terminal::new(spec.size.cols, spec.size.rows, hooks).map_err(io::Error::other)?;
+        let vt = Terminal::with_scrollback(
+            spec.size.cols,
+            spec.size.rows,
+            hooks,
+            usize::try_from(scrollback.lines).unwrap_or(usize::MAX),
+            usize::try_from(scrollback.max_bytes).unwrap_or(usize::MAX),
+        )
+        .map_err(io::Error::other)?;
         let shared = Arc::new_cyclic(|weak: &Weak<Shared>| {
             let weak = weak.clone();
             let on_written: OnWritten = Arc::new(move |key, seq| {

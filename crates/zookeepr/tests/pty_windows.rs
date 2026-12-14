@@ -20,7 +20,7 @@ use zookeepr::term::{Facts, Host, Records};
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::frame::{Frame, Kind, Origin, read_frame};
 use zookeepr_proto::handshake::{Persistence, Role};
-use zookeepr_proto::model::{Creator, EnvId, TermId, TermState, TerminalRec};
+use zookeepr_proto::model::{Creator, EnvId, EnvPath, TermId, TermState, TerminalRec};
 use zookeepr_proto::msg::{EventBody, Settings, TerminalAttach, TerminalNew, TerminalRead, TerminalTarget};
 
 const SIZE: Size = Size { cols: 120, rows: 30 };
@@ -377,9 +377,10 @@ impl Records for Book {
         self.0.lock().unwrap().clone()
     }
 
-    fn add(&self, rec: TerminalRec) -> Result<(), ErrorBody> {
+    fn add(&self, rec: TerminalRec) -> Result<EnvPath, ErrorBody> {
+        let worktree = rec.worktree.clone();
         self.0.lock().unwrap().push(rec);
-        Ok(())
+        Ok(worktree)
     }
 
     fn remove(&self, id: &TermId) -> Result<(), ErrorBody> {
@@ -457,7 +458,7 @@ fn terminals(temp: &Temp) -> Terminals {
             socket: temp.path().join("core.sock"),
             bin_dir: bin,
             shell_dir: None,
-            login_path: false,
+            probe: None,
             persistence: Persistence::Durable,
         },
         Arc::new(Book::default()),

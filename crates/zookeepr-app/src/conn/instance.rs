@@ -58,8 +58,7 @@ pub fn acquire(state_dir: &Path) -> io::Result<Instance> {
 /// attached to receive it).
 pub fn activate(launch: &Launch, timeout: Duration) -> Result<bool, String> {
     let mut child = launch
-        .command()
-        .spawn()
+        .start()
         .map_err(|e| format!("cannot start {}: {e}", launch.program.display()))?;
     let (Some(stdin), Some(mut stdout)) = (child.stdin.take(), child.stdout.take()) else {
         let _ = child.kill();

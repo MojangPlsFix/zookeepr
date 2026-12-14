@@ -7,8 +7,6 @@
 //! Option handling, win32 Enter/Escape records or links; keys route through the zookeepr keymap (D29); a fitted icon
 //! keeps a 1-device-pixel inset inside its cells (docs/spikes/b-gpui.md §9.5 `icon_ink_inside_cells`).
 
-#![cfg(target_os = "linux")]
-
 use std::time::{Duration, Instant};
 
 use zookeepr_vt::{

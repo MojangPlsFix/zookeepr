@@ -5,8 +5,6 @@
 //! Apache-2.0; modified: no bidi, links, images, search, ligatures or icon fitting; colours stay plain RGB; the row
 //! cache keys on `zookeepr_vt` row allocations and their dirty bit; the cursor and the thumb are pure functions.
 
-#![cfg(target_os = "linux")]
-
 use std::{collections::HashMap, sync::Arc};
 
 use zookeepr_vt::{

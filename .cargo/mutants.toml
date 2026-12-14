@@ -29,6 +29,7 @@ examine_globs = [                      # in scope: pure logic (deciding code, no
   "crates/zookeepr/src/term/owner.rs",     # size ownership: owner role, valid geometry, supersede/demote
   "crates/zookeepr-app/src/wsl.rs",        # WSL path conversion and refusal rules (registry IO lives in wsl_sys.rs)
   "crates/zookeepr-app/src/vm/**/*.rs",    # view models: tree order, tabs, attention queue, palette ranking, usage text (no `gpui` import)
+  "crates/zookeepr-app/src/applog.rs",    # app.log rotation, ZOOKEEPR_LOG filter, bridge line prefixing
 ]
 exclude_globs = [                      # out of scope (D18a); exclusion wins over examine_globs
   "crates/ghostty-vt-sys/**",              # FFI
@@ -73,4 +74,5 @@ exclude_re = [                         # out-of-scope code inside in-scope files
   "test_hook_route",                       # compiled only with `test-hooks`; the mutation suite builds without it
   "<impl Debug for .*>::fmt",              # formatting only, no behaviour contract
   "replace sys_[a-z0-9_]+ ",               # thin syscall wrappers named `sys_*` (platform code is otherwise confined to pty/ and ipc/platform/)
+  "replace discover_app ",                 # wsl.rs IO shell over SystemHost (Windows only); constant empty elsewhere, logic lives in discover/rail_distros
 ]

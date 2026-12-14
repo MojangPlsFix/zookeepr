@@ -8,6 +8,9 @@
 //!   Losing an established connection freezes and dims the frames, gates input and shows the reconnect banner;
 //!   after `limits.disconnected_fallback_s` the banner becomes "Core not running" (AC-STATE-08, AC-STATE-09). A
 //!   `welcome` clears both (AC-STATE-10); `persistence:"degraded"` keeps the degraded banner (AC-STATE-11).
+//! - **Connect deadline** (M1.W3, AC-STATE-07): an attempt without `welcome` within
+//!   `limits.wsl_connect_timeout_s` ends its link and backs off like any failed attempt. Until then the first
+//!   attempt reports [`Phase::Starting`].
 //! - **`app.view`** (AC-PROTO-38): `visible` is true only on the selected environment's connection while the
 //!   window is shown; a push is sent only when it differs from the last one on that connection.
 //!
@@ -23,6 +26,8 @@ pub const CAP_ATTEMPTS: usize = 5;
 pub const CAP_WINDOW_MS: u64 = 60_000;
 /// `limits.disconnected_fallback_s`: the reconnect banner becomes "Core not running".
 pub const FALLBACK_MS: u64 = 30_000;
+/// `limits.wsl_connect_timeout_s`: an attempt without `welcome` by then is over.
+pub const CONNECT_TIMEOUT_MS: u64 = 45_000;
 
 /// `copy.window_title` (D30).
 pub const WINDOW_TITLE: &str = "zookeepr";
@@ -79,8 +84,9 @@ impl Backoff {
 pub enum Phase {
     /// A WSL environment whose core is not deployed yet: nothing is spawned.
     NotDeployed,
-    /// The first attempt since the app started is running; nothing was ever shown, so nothing is frozen.
-    Connecting,
+    /// The first attempt since the app started is running, until its `welcome` or its deadline; nothing was ever
+    /// shown, so nothing is frozen (`Starting <env>`, AC-STATE-07).
+    Starting,
     /// Welcomed and subscribed.
     Connected,
     /// No connection since `since` (the loss, or the first failed attempt); reconnecting with backoff.
@@ -184,20 +190,19 @@ pub struct ConnState {
     degraded: bool,
     /// The last `app.view` sent on the current connection.
     sent_view: Option<EnvView>,
+    /// When the running attempt is over without a `welcome`; `None` once it was answered or ended.
+    deadline: Option<u64>,
 }
 
 impl ConnState {
     /// A connection that is attempted at once; `deployed` is false for a WSL environment without its core.
     pub fn new(deployed: bool) -> ConnState {
         ConnState {
-            phase: if deployed {
-                Phase::Connecting
-            } else {
-                Phase::NotDeployed
-            },
+            phase: if deployed { Phase::Starting } else { Phase::NotDeployed },
             backoff: Backoff::default(),
             degraded: false,
             sent_view: None,
+            deadline: None,
         }
     }
 
@@ -205,13 +210,25 @@ impl ConnState {
         self.phase
     }
 
-    /// An attempt (a `core connect` spawn) starts at `now`.
+    /// An attempt (a `core connect` spawn) starts at `now`; it must be welcomed by [`ConnState::welcome_deadline`].
     pub fn attempt(&mut self, now: u64) {
         self.backoff.attempted(now);
+        self.deadline = Some(now.saturating_add(CONNECT_TIMEOUT_MS));
+    }
+
+    /// When the running attempt ends unless welcomed, so the caller arms one timer; `None` when no attempt waits.
+    pub fn welcome_deadline(&self) -> Option<u64> {
+        self.deadline
+    }
+
+    /// The running attempt got no `welcome` by `now` and is to be ended with [`ConnState::lost`].
+    pub fn timed_out(&self, now: u64) -> bool {
+        self.deadline.is_some_and(|at| now >= at)
     }
 
     /// The core said `welcome`.
     pub fn welcomed(&mut self, degraded: bool) {
+        self.deadline = None;
         self.phase = Phase::Connected;
         self.degraded = degraded;
         self.backoff.succeeded();
@@ -220,6 +237,7 @@ impl ConnState {
 
     /// The core refused the handshake.
     pub fn refused(&mut self, live_terminals: u32) {
+        self.deadline = None;
         self.phase = Phase::Refused { live_terminals };
         self.sent_view = None;
     }
@@ -233,6 +251,7 @@ impl ConnState {
     /// failed attempt: its first reconnect waits 0 s.
     pub fn lost(&mut self, now: u64) {
         self.sent_view = None;
+        self.deadline = None;
         if self.phase != Phase::Connected {
             self.backoff.failed();
         }
@@ -240,7 +259,7 @@ impl ConnState {
             Phase::NotDeployed => Phase::NotDeployed,
             Phase::Refused { live_terminals } => Phase::Refused { live_terminals },
             Phase::Disconnected { since } => Phase::Disconnected { since },
-            Phase::Connecting | Phase::Connected => Phase::Disconnected { since: now },
+            Phase::Starting | Phase::Connected => Phase::Disconnected { since: now },
         };
     }
 
@@ -254,7 +273,7 @@ impl ConnState {
     pub fn retry_at(&self, now: u64) -> Option<u64> {
         match self.phase {
             Phase::Disconnected { .. } => Some(self.backoff.next_at(now)),
-            Phase::NotDeployed | Phase::Connecting | Phase::Connected | Phase::Refused { .. } => None,
+            Phase::NotDeployed | Phase::Starting | Phase::Connected | Phase::Refused { .. } => None,
         }
     }
 
@@ -275,7 +294,7 @@ impl ConnState {
             Phase::Disconnected { .. } => Some(Banner::Disconnected),
             Phase::Refused { live_terminals } => Some(Banner::Update { live_terminals }),
             Phase::Connected if self.degraded => Some(Banner::Degraded { env: env.to_owned() }),
-            Phase::NotDeployed | Phase::Connecting | Phase::Connected => None,
+            Phase::NotDeployed | Phase::Starting | Phase::Connected => None,
         }
     }
 
@@ -363,7 +382,7 @@ mod tests {
     #[test]
     fn disconnect_banner_fallback_and_recovery() {
         let mut c = ConnState::new(true);
-        assert_eq!(c.phase(), Phase::Connecting);
+        assert_eq!(c.phase(), Phase::Starting);
         assert!(!c.frozen() && !c.accepts_input());
         assert_eq!(c.banner(0, "Linux"), None);
         assert_eq!(c.retry_at(0), None);
@@ -411,6 +430,56 @@ mod tests {
             at = c.retry_at(at).expect("retrying");
         }
         assert_eq!(times, [0, S, 3 * S, 8 * S, 18 * S, 60 * S]);
+    }
+
+    /// M1.W3: an attempt without `welcome` within `limits.wsl_connect_timeout_s` (45 s) ends and backs off; a
+    /// retry gets a fresh deadline.
+    #[test]
+    fn no_welcome_within_45s_ends_attempt() {
+        let mut c = ConnState::new(true);
+        assert_eq!(c.welcome_deadline(), None, "no attempt yet");
+        assert!(!c.timed_out(u64::MAX));
+        c.attempt(2 * S);
+        assert_eq!(c.welcome_deadline(), Some(47 * S));
+        assert!(!c.timed_out(47 * S - 1));
+        assert!(c.timed_out(47 * S));
+        c.lost(47 * S);
+        assert_eq!(c.phase(), Phase::Disconnected { since: 47 * S });
+        assert_eq!(c.welcome_deadline(), None, "the ended attempt no longer waits");
+        assert!(!c.timed_out(u64::MAX));
+        assert_eq!(c.retry_at(47 * S), Some(48 * S), "a timed-out attempt is a failed one");
+
+        c.attempt(48 * S);
+        assert_eq!(c.welcome_deadline(), Some(93 * S));
+        c.refused(0);
+        assert_eq!(c.welcome_deadline(), None, "a refusal answers the attempt");
+    }
+
+    /// AC-STATE-07: the first attempt reports `Starting` until its `welcome`, or until its deadline ends it.
+    #[test]
+    fn phase_is_starting_until_welcome_or_deadline() {
+        let mut c = ConnState::new(true);
+        c.attempt(0);
+        for now in [0, 44 * S, CONNECT_TIMEOUT_MS - 1] {
+            assert!(!c.timed_out(now));
+            assert_eq!(c.phase(), Phase::Starting);
+            assert_eq!(c.banner(now, "Arch"), None);
+            assert!(!c.frozen() && !c.accepts_input());
+        }
+        c.welcomed(false);
+        assert_eq!(c.phase(), Phase::Connected);
+        assert!(!c.timed_out(u64::MAX), "a welcomed attempt never times out");
+
+        let mut c = ConnState::new(true);
+        c.attempt(0);
+        assert!(c.timed_out(CONNECT_TIMEOUT_MS));
+        c.lost(CONNECT_TIMEOUT_MS);
+        assert_eq!(
+            c.phase(),
+            Phase::Disconnected {
+                since: CONNECT_TIMEOUT_MS
+            }
+        );
     }
 
     #[test]

@@ -117,6 +117,8 @@ impl RootView {
         self.window = None;
         self.window_subs.clear();
         self.palette = None;
+        self.chooser = None;
+        self.start_prompt = None;
         self.prompt = None;
         self.dialog = None;
         if let Some(s) = self.session.as_mut() {

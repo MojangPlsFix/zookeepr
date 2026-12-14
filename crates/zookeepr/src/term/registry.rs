@@ -34,7 +34,7 @@ use super::{Facts, Host, Records, owner};
 use crate::core::dispatch::TerminalUpdate;
 use crate::core::lifecycle::STOPPED_BY_USER;
 use crate::core::settings;
-use crate::env::{Probe, shell_integration};
+use crate::env::shell_integration;
 use crate::model::random_ids;
 use crate::pty::{Exit, Size, Spawn};
 
@@ -51,8 +51,6 @@ pub struct Terminals {
     running: Arc<AtomicU32>,
     /// The shell-integration dir once its scripts were written (first shell of the run).
     scripts: OnceLock<Option<PathBuf>>,
-    /// The login-shell `PATH`, once probed.
-    login_path: OnceLock<Option<String>>,
 }
 
 #[derive(Default)]
@@ -82,6 +80,8 @@ struct Info {
     /// The program's file name, shown when there is no other title.
     program: String,
     cwd: String,
+    /// The worktree its record joined at the start (the project worktree, else the start cwd).
+    worktree: String,
     kind: TerminalKind,
     exit: Option<Exit>,
     /// `terminal.close` removed it: its end publishes nothing.
@@ -111,7 +111,6 @@ impl Terminals {
             inner: Mutex::default(),
             running: Arc::new(AtomicU32::new(0)),
             scripts: OnceLock::new(),
-            login_path: OnceLock::new(),
         }
     }
 
@@ -167,7 +166,8 @@ impl Terminals {
             configured: settings::configured_shell(settings),
             passwd_shell: passwd.as_deref(),
         };
-        let base = spawn::with_login_path(Os::HOST, crate::pty::base_env(), self.login_path().map(OsStr::new));
+        let login_path = self.facts.probe.as_deref().and_then(|probe| probe.login_path());
+        let base = spawn::with_login_path(Os::HOST, crate::pty::base_env(), login_path.map(OsStr::new));
         let mut env = spawn::env(
             base,
             &EnvFacts {
@@ -194,7 +194,7 @@ impl Terminals {
         let program = program_name(&launch.argv);
         let (cols, rows) = settings::new_grid(display);
         let start_cwd = EnvPath(cwd.to_string_lossy().into_owned());
-        self.records.add(TerminalRec {
+        let worktree = self.records.add(TerminalRec {
             id: id.clone(),
             worktree: start_cwd.clone(),
             kind: match kind {
@@ -229,6 +229,7 @@ impl Terminals {
             vt_title: String::new(),
             program,
             cwd: cwd.to_string_lossy().into_owned(),
+            worktree: worktree.0,
             kind,
             exit: None,
             removed: false,
@@ -253,7 +254,7 @@ impl Terminals {
             let (sink, id) = (Arc::clone(&sink), id.clone());
             move |status| sink.event(&id, VtEvent::Status(owned(status)))
         });
-        let session = Session::spawn(id.clone(), &spec, hooks, sink).map_err(|err| {
+        let session = Session::spawn(id.clone(), &spec, settings.scrollback, hooks, sink).map_err(|err| {
             self.running.fetch_sub(1, Ordering::AcqRel);
             if let Err(forget) = self.records.remove(&id) {
                 tracing::error!(terminal = %id, error = %forget.message, "cannot forget a terminal that never started");
@@ -283,13 +284,6 @@ impl Terminals {
                 return id;
             }
         }
-    }
-
-    /// The user's login-shell `PATH`, probed on first use when the facts ask for it.
-    fn login_path(&self) -> Option<&str> {
-        self.login_path
-            .get_or_init(|| self.facts.login_path.then(|| Probe::detect().login_path).flatten())
-            .as_deref()
     }
 
     fn scripts(&self) -> Option<&Path> {
@@ -577,6 +571,7 @@ fn record(id: &TerminalId, info: &Info, facts: &Facts) -> TerminalInfo {
         title: title.to_owned(),
         env: facts.env.to_string(),
         cwd: info.cwd.clone(),
+        worktree: info.worktree.clone(),
         kind: info.kind,
         running: info.exit.is_none(),
         exit_code: info.exit.and_then(|exit| exit.code),
@@ -601,6 +596,7 @@ fn dormant(rec: &TerminalRec, facts: &Facts) -> TerminalInfo {
         title: rec.title_user.clone().unwrap_or(program),
         env: facts.env.to_string(),
         cwd: rec.last_cwd.as_ref().unwrap_or(&rec.start_cwd).as_str().to_owned(),
+        worktree: rec.worktree.as_str().to_owned(),
         kind,
         running: false,
         exit_code: match rec.state {

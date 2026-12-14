@@ -24,11 +24,13 @@ use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
 };
 use windows_sys::Win32::System::JobObjects::{
-    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_BREAKAWAY_OK, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, SetInformationJobObject,
+    AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob, JOB_OBJECT_LIMIT_BREAKAWAY_OK,
+    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+    QueryInformationJobObject, SetInformationJobObject,
 };
 use windows_sys::Win32::System::Threading::{
-    CREATE_NO_WINDOW, CREATE_SUSPENDED, OpenThread, ResumeThread, THREAD_SUSPEND_RESUME,
+    CREATE_NO_WINDOW, CREATE_SUSPENDED, OpenProcess, OpenThread, PROCESS_QUERY_LIMITED_INFORMATION, ResumeThread,
+    THREAD_SUSPEND_RESUME,
 };
 
 /// The limits of the bridge job.
@@ -70,10 +72,52 @@ pub fn bridge_job() -> io::Result<OwnedHandle> {
     Ok(job)
 }
 
-/// Starts `command` with no window in the app's bridge job (a bridge or a disposable helper).
+/// The limit flags of `job` (`QueryInformationJobObject`).
+pub fn limits(job: &OwnedHandle) -> io::Result<u32> {
+    // SAFETY: an all-zero struct is a valid out-parameter of the given size.
+    let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { zeroed() };
+    // SAFETY: a valid job handle and a writable struct of the given size.
+    let ok = unsafe {
+        QueryInformationJobObject(
+            job.as_raw_handle(),
+            JobObjectExtendedLimitInformation,
+            (&raw mut info).cast(),
+            size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            std::ptr::null_mut(),
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(info.BasicLimitInformation.LimitFlags)
+}
+
+/// Whether process `pid` runs in `job`.
+pub fn contains(job: &OwnedHandle, pid: u32) -> io::Result<bool> {
+    // SAFETY: plain call; a non-null result is a new handle owned below.
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if process.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: as above.
+    let process = unsafe { OwnedHandle::from_raw_handle(process) };
+    let mut result = 0;
+    // SAFETY: valid handles and a writable BOOL.
+    if unsafe { IsProcessInJob(process.as_raw_handle(), job.as_raw_handle(), &raw mut result) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(result != 0)
+}
+
+/// The app's bridge job, created on first use.
+pub fn bridge() -> io::Result<&'static OwnedHandle> {
+    BRIDGE.as_ref().map_err(|error| io::Error::other(error.clone()))
+}
+
+/// Starts `command` with no window in the app's bridge job (a bridge or a disposable helper). Every `core connect`
+/// bridge and the `app.activate` helper start here (`conn::Launch::start`).
 pub fn spawn(command: &mut Command) -> io::Result<Child> {
-    let job = BRIDGE.as_ref().map_err(|error| io::Error::other(error.clone()))?;
-    spawn_in(job, command)
+    spawn_in(bridge()?, command)
 }
 
 /// Starts `command` with no window, suspended; puts it in `job`; then resumes it. A child that cannot join is
@@ -141,14 +185,9 @@ mod tests {
     use super::*;
     use std::process::Stdio;
     use std::time::{Duration, Instant};
-    use windows_sys::Win32::System::JobObjects::{IsProcessInJob, QueryInformationJobObject};
 
     fn in_job(job: &OwnedHandle, child: &Child) -> bool {
-        let mut result = 0;
-        // SAFETY: valid handles and a writable BOOL.
-        let ok = unsafe { IsProcessInJob(child.as_raw_handle(), job.as_raw_handle(), &raw mut result) };
-        assert_ne!(ok, 0);
-        result != 0
+        contains(job, child.id()).unwrap()
     }
 
     fn ping(seconds: u32) -> Command {
@@ -164,20 +203,7 @@ mod tests {
     #[test]
     fn the_bridge_job_kills_on_close_and_allows_breakaway() {
         let job = bridge_job().unwrap();
-        // SAFETY: an all-zero struct is a valid out-parameter of the given size.
-        let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { zeroed() };
-        // SAFETY: as above.
-        let ok = unsafe {
-            QueryInformationJobObject(
-                job.as_raw_handle(),
-                JobObjectExtendedLimitInformation,
-                (&raw mut limits).cast(),
-                size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-                std::ptr::null_mut(),
-            )
-        };
-        assert_ne!(ok, 0);
-        assert_eq!(limits.BasicLimitInformation.LimitFlags, BRIDGE_LIMITS);
+        assert_eq!(limits(&job).unwrap(), BRIDGE_LIMITS);
     }
 
     #[test]

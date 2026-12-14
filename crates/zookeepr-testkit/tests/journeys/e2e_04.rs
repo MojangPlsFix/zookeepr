@@ -31,7 +31,8 @@ zk_journey! {
                 let program = format!("exec {} {}", sh_quote(inst.helper("zk-test-block").to_str().unwrap()), sh_quote(&block.arg()));
                 let id = app.terminal(&["sh", "-c", &program], None);
                 before.kill9();
-                before.wait_exit(ONE_SECOND);
+                // How fast SIGKILL takes effect is the OS's, not under test.
+                before.wait_exit(zookeepr_testkit::PATIENCE);
                 assert_eq!(app.wait_closed(ONE_SECOND), Some(0), "the bridge exits 0 at the daemon's EOF");
                 let socket = std::fs::symlink_metadata(inst.socket()).expect("the stale socket remains");
                 assert!(socket.file_type().is_socket());

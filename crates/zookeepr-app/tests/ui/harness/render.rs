@@ -109,7 +109,6 @@ pub struct Driver {
     #[allow(dead_code)]
     pub home: PathBuf,
     /// The FakeCore the root is connected to (scenarios on `app-root` with a data base).
-    #[cfg(target_os = "linux")]
     pub core: Option<super::fake_core::Connected>,
 }
 
@@ -201,7 +200,6 @@ impl Driver {
             missing,
             root_notifies,
             home: scenario_home(&fixture.id),
-            #[cfg(target_os = "linux")]
             core: None,
         }
     }

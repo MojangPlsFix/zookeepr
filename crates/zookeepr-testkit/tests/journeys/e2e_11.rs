@@ -126,7 +126,7 @@ zk_journey! {
         j.step("control: unmanaged over a stale socket autostarts exactly one daemon", &["AC-CORE-03", "AC-CORE-06"], || {
             let mut old = control.daemon();
             old.kill9();
-            old.wait_exit(std::time::Duration::from_secs(1));
+            old.wait_exit(zookeepr_testkit::PATIENCE);
             assert_eq!(socket_kind(control.socket()), Some(true), "the stale socket remains");
             assert_eq!(control.cli().args(["project", "list"]).run().assert_ok(), &json!([]));
             assert_eq!(control.serve_processes().len(), 1);

@@ -99,6 +99,13 @@ impl ProjectList {
     }
 }
 
+/// The path that places a tab in a project ([`ProjectList::tabs_of_selected`]): the worktree it started in, fixed
+/// for its life, so a `cd` never moves the tab out of its project; a record without one (written before the field
+/// existed) falls back to its cwd.
+pub fn tab_worktree<'a>(worktree: &'a str, cwd: &'a str) -> &'a str {
+    if worktree.is_empty() { cwd } else { worktree }
+}
+
 /// What a key did in the add-project prompt.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PromptOutcome {
@@ -109,7 +116,8 @@ pub enum PromptOutcome {
     Add(String),
 }
 
-/// The add-project path prompt: one line of text. Completions (M2.U2) will list under it.
+/// A palette text step: one line of text (the add-project path, a tab's new name). Completions (M2.U2) will list
+/// under the add-project path.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PathPrompt {
     text: String,
@@ -120,6 +128,14 @@ impl PathPrompt {
     /// An empty prompt.
     pub fn new() -> PathPrompt {
         PathPrompt::default()
+    }
+
+    /// A prompt holding `text` (a rename starts from the current name).
+    pub fn with_text(text: &str) -> PathPrompt {
+        PathPrompt {
+            text: text.to_owned(),
+            error: None,
+        }
     }
 
     /// The prompt reopened after `project.add` refused `path` with `message`.
@@ -250,6 +266,13 @@ mod tests {
         assert_eq!(ids(&list), ["t2"]);
     }
 
+    /// M1.U22: a tab stays in the project it started in after `cd /tmp`; a record without a worktree uses its cwd.
+    #[test]
+    fn a_tab_belongs_to_its_start_worktree_not_its_cwd() {
+        assert_eq!(tab_worktree("/src/p_a", "/tmp"), "/src/p_a");
+        assert_eq!(tab_worktree("", "/src/p_b"), "/src/p_b");
+    }
+
     #[test]
     fn project_list_sources_are_slices_and_vecs() {
         let fixed = rows(&["p_a"]);
@@ -286,5 +309,7 @@ mod tests {
         p.set_text("/nop");
         assert_eq!((p.text(), p.error()), ("/nop", None));
         assert_eq!(PathPrompt::new().error(), None);
+        let renamed = PathPrompt::with_text("zsh");
+        assert_eq!((renamed.text(), renamed.error()), ("zsh", None));
     }
 }

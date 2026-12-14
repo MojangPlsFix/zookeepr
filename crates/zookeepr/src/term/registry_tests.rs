@@ -20,13 +20,14 @@ impl Records for Book {
         lock(&self.recs).clone()
     }
 
-    fn add(&self, rec: TerminalRec) -> Result<(), ErrorBody> {
+    fn add(&self, rec: TerminalRec) -> Result<EnvPath, ErrorBody> {
         if let Some(err) = &self.refuse {
             return Err(err.clone());
         }
         lock(&self.log).push("add".to_owned());
+        let worktree = rec.worktree.clone();
         lock(&self.recs).push(rec);
-        Ok(())
+        Ok(worktree)
     }
 
     fn remove(&self, id: &TermId) -> Result<(), ErrorBody> {
@@ -112,7 +113,7 @@ fn fixture(recs: Vec<TerminalRec>, refuse: Option<ErrorBody>) -> Fixture {
         socket: PathBuf::from("/nonexistent/core.sock"),
         bin_dir: PathBuf::new(),
         shell_dir: None,
-        login_path: false,
+        probe: None,
         persistence: zookeepr_proto::handshake::Persistence::Durable,
     };
     let terms = Terminals::new(

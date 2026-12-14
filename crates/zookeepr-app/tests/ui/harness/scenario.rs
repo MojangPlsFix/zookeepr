@@ -185,7 +185,6 @@ impl Scenario {
         let connected = self.fixture.scene == "app-root" && self.connect(&mut driver);
         let settle = |driver: &mut Driver| {
             driver.cx.run_until_parked();
-            #[cfg(target_os = "linux")]
             if connected {
                 super::fake_core::settle(driver);
             }
@@ -201,25 +200,20 @@ impl Scenario {
         driver
     }
 
-    /// Connects the root to the FakeCore of the fixture's data base; false without one.
-    #[cfg(target_os = "linux")]
+    /// Connects the root to the FakeCore of the fixture's data base; false without one. FakeCore's tabs run POSIX
+    /// shell programs, so elsewhere such a scenario is skipped.
     fn connect(&self, driver: &mut Driver) -> bool {
         let Some(base) = self.fixture.data_base() else {
             return false;
         };
+        if !cfg!(target_os = "linux") {
+            panic!(
+                "skipped(backend): {} needs FakeCore, whose tabs run POSIX shell programs",
+                self.fixture.id
+            );
+        }
         super::fake_core::connect(driver, &base);
         true
-    }
-
-    /// FakeCore paints through the terminal mirror, which exists on Linux only (`ui/root.rs` `mirrors`).
-    #[cfg(not(target_os = "linux"))]
-    fn connect(&self, _: &mut Driver) -> bool {
-        assert!(
-            self.fixture.data_base().is_none(),
-            "skipped(backend): {} needs FakeCore, which needs the Linux terminal mirror",
-            self.fixture.id
-        );
-        false
     }
 
     /// Renders (or reuses) the shot of this scenario.

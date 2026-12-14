@@ -555,7 +555,12 @@ pub struct TerminalInfo {
     pub title: String,
     /// The environment id (`native`, `wsl:<distro>`).
     pub env: String,
+    /// The live working directory (moves with OSC 7).
     pub cwd: String,
+    /// The worktree the terminal belongs to, fixed at its start: the deepest project worktree at or above its
+    /// start cwd, else that cwd. Empty from a daemon that predates the field.
+    #[serde(default)]
+    pub worktree: String,
     pub kind: TerminalKind,
     pub running: bool,
     /// Set once the program exited with a code.
@@ -840,18 +845,18 @@ mod tests {
             id: TerminalId::from_u32(1),
             title: "sh".into(),
             env: "native".into(),
-            cwd: "/".into(),
+            cwd: "/tmp".into(),
+            worktree: "/w/app".into(),
             kind: TerminalKind::Command,
             running: false,
             exit_code: Some(3),
             persistence: Persistence::Durable,
             foreground: None,
         };
-        assert_eq!(
-            serde_json::to_value(&info).unwrap(),
-            json!({"id":"t_00000001","title":"sh","env":"native","cwd":"/","kind":"command","running":false,
-                   "exit_code":3,"persistence":"durable"})
-        );
+        let value = json!({"id":"t_00000001","title":"sh","env":"native","cwd":"/tmp","worktree":"/w/app",
+                           "kind":"command","running":false,"exit_code":3,"persistence":"durable"});
+        assert_eq!(serde_json::to_value(&info).unwrap(), value);
+        assert_eq!(serde_json::from_value::<TerminalInfo>(value).unwrap(), info);
         let busy = TerminalInfo {
             running: true,
             exit_code: None,
@@ -861,5 +866,36 @@ mod tests {
         let value = serde_json::to_value(&busy).unwrap();
         assert_eq!(value["foreground"], "sleep");
         assert_eq!(serde_json::from_value::<TerminalInfo>(value).unwrap(), busy);
+    }
+
+    #[test]
+    fn terminal_info_worktree_round_trips_and_defaults_when_absent() {
+        // The envelope an app sees: a `terminal` upsert event carrying the record, then the same record from an
+        // older daemon without the field.
+        let info = TerminalInfo {
+            id: TerminalId::from_u32(2),
+            title: "bash".into(),
+            env: "native".into(),
+            cwd: "/tmp".into(),
+            worktree: "/home/u/app".into(),
+            kind: TerminalKind::Shell,
+            running: true,
+            exit_code: None,
+            persistence: Persistence::Durable,
+            foreground: None,
+        };
+        let event = EventBody::Upsert {
+            kind: RecordKind::Terminal,
+            value: serde_json::to_value(&info).unwrap(),
+        };
+        let wire = serde_json::to_value(&event).unwrap();
+        let EventBody::Upsert { value, .. } = serde_json::from_value::<EventBody>(wire).unwrap() else {
+            panic!("not an upsert");
+        };
+        assert_eq!(value["worktree"], "/home/u/app");
+        assert_eq!(serde_json::from_value::<TerminalInfo>(value.clone()).unwrap(), info);
+        let mut old = value;
+        old.as_object_mut().unwrap().remove("worktree");
+        assert_eq!(serde_json::from_value::<TerminalInfo>(old).unwrap().worktree, "");
     }
 }

@@ -2,8 +2,6 @@
 //! (AC-KEY-03, AC-KEY-04, AC-TERM-10), mouse ownership, selection gestures, wheel routing, the 6 ms drain budget,
 //! the grid fit, and Nerd Font icon fitting checked against the M0.B9 font fixture (AC-TERM-06).
 
-#![cfg(target_os = "linux")]
-
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},

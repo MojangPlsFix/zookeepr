@@ -1,10 +1,10 @@
 //! The minimal project list (M1.U22; R1, R8, R9, R16; `layout-c3.html`, `flows-v3.html` f3-empty) and the palette
-//! "Add project" path prompt.
+//! text step ("Add project" path, "Rename tab" name).
 //!
 //! [`ProjectsView`] paints a [`ProjectList`] as the panel body: the `Projects` header with its count, one 24 px row
 //! per project with the current one filled (R1), or the empty state (one muted line and the `Add project…` text
 //! action, R16). Text sizes and row heights follow the UI zoom ([`UiZoom`]); widths and icons do not. It emits
-//! [`ProjectsEvent`]s; the root view decides what they do. [`AddProjectView`] is the path prompt overlay in the
+//! [`ProjectsEvent`]s; the root view decides what they do. [`TextPrompt`] is the one-line text step overlay in the
 //! palette's geometry; it emits [`PromptEvent`]s. Which project is selected and what a key does in the prompt are
 //! decided in `vm/projects.rs`.
 
@@ -269,31 +269,46 @@ const ROW_SIZE: f32 = 13.0;
 /// What the prompt asks of the root view.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PromptEvent {
-    /// Enter on a non-empty path: request `project.add {path}`.
+    /// Enter on a non-empty text, trimmed (the `project.add` path, the tab's new name).
     Submit(String),
     /// Escape: close and return focus to the invoker.
     Cancel,
 }
 
-pub struct AddProjectView {
+/// A palette text step: the step `path` before a one-line field.
+pub struct TextPrompt {
     prompt: PathPrompt,
+    path: &'static str,
     input: Entity<TextInput>,
 }
 
-impl EventEmitter<PromptEvent> for AddProjectView {}
+impl EventEmitter<PromptEvent> for TextPrompt {}
 
-impl AddProjectView {
-    /// An empty prompt, or `prompt`'s text and refusal; the host focuses [`Focusable::focus_handle`] after opening.
-    pub fn new(prompt: PathPrompt, window: &mut Window, cx: &mut Context<Self>) -> Self {
+impl TextPrompt {
+    /// The step `path` ([`PROMPT_PATH`], `Rename tab ›`) over `prompt`'s text and refusal; `select` selects that
+    /// text, so typing replaces it (a rename's current name). The host focuses [`Focusable::focus_handle`] after
+    /// opening.
+    pub fn new(
+        path: &'static str,
+        prompt: PathPrompt,
+        select: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let input = cx.new(|cx| TextInput::new("", TextInputStyle::palette(), cx));
         let text = prompt.text().to_owned();
-        input.update(cx, |input, cx| input.set_text(&text, window, cx));
+        input.update(cx, |input, cx| {
+            input.set_text(&text, window, cx);
+            if select {
+                input.select_all_text(window, cx);
+            }
+        });
         cx.subscribe(&input, |this, input, _: &TextInputEvent, cx| {
             this.prompt.set_text(input.read(cx).text());
             cx.notify();
         })
         .detach();
-        Self { prompt, input }
+        Self { prompt, path, input }
     }
 
     pub fn prompt(&self) -> &PathPrompt {
@@ -321,13 +336,13 @@ impl AddProjectView {
     }
 }
 
-impl Focusable for AddProjectView {
+impl Focusable for TextPrompt {
     fn focus_handle(&self, cx: &gpui::App) -> FocusHandle {
         self.input.focus_handle(cx)
     }
 }
 
-impl Render for AddProjectView {
+impl Render for TextPrompt {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.input.focus_handle(cx).is_focused(window);
         let query = div()
@@ -344,7 +359,7 @@ impl Render for AddProjectView {
                     .mr(px(PATH_MARGIN))
                     .flex_none()
                     .text_color(theme::MUTED)
-                    .child(PROMPT_PATH),
+                    .child(self.path),
                 "palette.query.path",
             ))
             .child(ui_id(div().flex_1().child(self.input.clone()), "palette.query.input"));

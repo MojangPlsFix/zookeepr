@@ -11,8 +11,6 @@ use zookeepr_testkit::clock::VIRTUAL_EPOCH_MS;
 use zookeepr_testkit::journey::panic_text;
 use zookeepr_testkit::{Cli, Instance, TestApp, procs};
 
-const ONE_SECOND: Duration = Duration::from_secs(1);
-
 #[test]
 fn layout_bootstrap_and_fake_home() {
     let inst = Instance::builder()
@@ -69,7 +67,7 @@ fn direct_daemon_virtual_clock_and_exit() {
     assert_eq!(clock.advance(Duration::from_secs(30)), VIRTUAL_EPOCH_MS + 30_000);
     // No client and no terminal: idle exit 60 s after start, on virtual time.
     assert_eq!(clock.advance(Duration::from_secs(30)), VIRTUAL_EPOCH_MS + 60_000);
-    assert_eq!(daemon.wait_exit(ONE_SECOND * 5), Some(0));
+    assert_eq!(daemon.wait_exit(zookeepr_testkit::PATIENCE), Some(0));
     assert!(!daemon.is_alive());
     // The next daemon starts where the clock was left.
     let again = inst.start_daemon_direct();
@@ -99,14 +97,18 @@ fn cli_environments() {
     );
     let usage = inst.cli().args(["project", "nope"]).run();
     assert_eq!(usage.exit, 2);
-    // A run that outlives its deadline is killed and reported (and logged with exit -1).
-    let late = inst
-        .cli()
+    // A run that outlives its deadline is killed and reported (and logged with exit -1). It talks to a socket
+    // that accepts nothing and never answers, so it cannot finish before its deadline however loaded the host is.
+    let silent_path = inst.path("test/silent.sock");
+    let silent = std::os::unix::net::UnixListener::bind(&silent_path).unwrap();
+    let late = Cli::managed(&inst, &env)
+        .socket(&silent_path)
         .args(["project", "list"])
-        .deadline(Duration::ZERO)
+        .deadline(Duration::from_millis(300))
         .try_run()
         .unwrap_err();
     assert!(late.contains("still running after"), "{late}");
+    drop(silent);
     let cli_log: Vec<serde_json::Value> = std::fs::read_to_string(inst.path("artifacts/cli.jsonl"))
         .unwrap()
         .lines()

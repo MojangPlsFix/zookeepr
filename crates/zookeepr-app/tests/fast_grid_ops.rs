@@ -1,8 +1,6 @@
 //! `vm/grid_ops.rs` (M1.U7): background and text runs, wide characters, sprites, decorations, the row cache, the
 //! cursor box and the scroll thumb.
 
-#![cfg(target_os = "linux")]
-
 use std::{cell::Cell as Counter, sync::Arc};
 
 use zookeepr_app::vm::grid_ops::{

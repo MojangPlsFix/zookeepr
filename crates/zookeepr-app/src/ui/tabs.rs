@@ -176,10 +176,12 @@ impl Tabs {
         sent
     }
 
-    /// `tab.move_left` / `tab.move_right`; true when a `terminal.update {id, order}` went out.
+    /// `tab.move_left` / `tab.move_right`; true when a `terminal.update {id, order}` went out (then
+    /// [`TabsEvent::Moved`] follows).
     pub fn move_active(&mut self, direction: Move, cx: &mut Context<Self>) -> bool {
         let sent = self.model.move_active(direction, &mut *self.requests);
         if sent {
+            cx.emit(TabsEvent::Moved);
             cx.notify();
         }
         sent
@@ -187,7 +189,9 @@ impl Tabs {
 
     fn finish_drag(&mut self, cx: &mut Context<Self>) {
         if self.model.dragging() {
-            self.model.end_drag(&mut *self.requests);
+            if self.model.end_drag(&mut *self.requests) {
+                cx.emit(TabsEvent::Moved);
+            }
             cx.notify();
         }
     }

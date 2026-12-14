@@ -12,14 +12,19 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Poll, Waker};
 
 use gpui::{AnyWindowHandle, App, AppContext as _, Context, Entity, Subscription, Window, WindowHandle, WindowOptions};
-use zookeepr_proto::msg::Settings;
 
 use crate::conn::env::EnvSpec;
 use crate::tray_sys::TrayEvent;
 use crate::ui::root::{RootEvent, RootView};
+use crate::ui::window::AppConfig;
 use crate::vm::close::TrayHost;
+use crate::vm::config::Trigger;
+use crate::vm::rail::NATIVE_ID;
 use crate::vm::tray::{Effect, Event, Lifecycle};
 use crate::vm::ui_state::UiState;
+
+/// Whether this process logged its first presented frame (`zookeepr::perf`, AC-BUD-04): later windows never do.
+static FIRST_FRAME_LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Tray events from the tray's thread to the UI thread: one wake per burst, no polling.
 #[derive(Clone, Default)]
@@ -71,8 +76,9 @@ pub struct Launch {
     pub options: fn(&UiState, &App) -> WindowOptions,
     /// The shown tray icon, removed when the app quits. `None` with no host or in tests.
     pub icon: Option<Box<dyn std::any::Any>>,
-    /// Runs when a window gains focus (the config reload check of `app.start_at_login`, M1.U24).
-    pub on_focus: Option<Box<dyn FnMut()>>,
+    /// `config.toml` and the WSL distros, installed as the app's [`AppConfig`] global before the root exists.
+    /// The cores get its `core.settings`; a window gaining focus reloads it when the file changed (AC-PROTO-46).
+    pub config: AppConfig,
 }
 
 /// The app's window/tray owner.
@@ -84,7 +90,6 @@ pub struct TrayApp {
     /// Connections not yet started: a normal start connects after the first (all-bg) frame (AC-TOK-16).
     pending: Option<Vec<EnvSpec>>,
     icon: Option<Box<dyn std::any::Any>>,
-    on_focus: Option<Box<dyn FnMut()>>,
     window_subs: Vec<Subscription>,
     _subs: Vec<Subscription>,
 }
@@ -100,9 +105,10 @@ impl TrayApp {
             envs,
             options,
             icon,
-            on_focus,
+            config,
             ..
         } = launch;
+        cx.set_global(config);
         let tray_only = !lifecycle.window_open();
         let root = cx.new(|cx| {
             let mut root = RootView::detached(ui, store, cx);
@@ -112,7 +118,8 @@ impl TrayApp {
             root
         });
         let pending = if tray_only {
-            root.update(cx, |root, cx| root.connect_detached(envs, Settings::default(), cx));
+            let settings = AppConfig::get(cx).settings_for(NATIVE_ID);
+            root.update(cx, |root, cx| root.connect_detached(envs, settings, cx));
             None
         } else {
             Some(envs)
@@ -147,7 +154,6 @@ impl TrayApp {
                 options,
                 pending,
                 icon,
-                on_focus,
                 window_subs: Vec::new(),
                 _subs: subs,
             };
@@ -199,6 +205,14 @@ impl TrayApp {
 
     pub fn lifecycle(&self) -> Lifecycle {
         self.lifecycle
+    }
+
+    /// A window gained focus: reload `config.toml` when its mtime changed since the last load, and then push
+    /// `core.settings` once to every core (AC-PROTO-46, AC-STATE-26).
+    pub fn on_window_focus(&mut self, cx: &mut Context<Self>) {
+        if AppConfig::reload(cx, Trigger::Focus) {
+            self.root.update(cx, |root, cx| root.push_settings(AppConfig::get(cx)));
+        }
     }
 
     fn perform(&mut self, effects: &[Effect], cx: &mut Context<Self>) {
@@ -255,15 +269,22 @@ impl TrayApp {
                 // The first frame is the all-bg one; the connected layout follows on the next.
                 let first = root.downgrade();
                 window.on_next_frame(move |window, cx| {
-                    let _ = first.update(cx, |root, cx| root.connect(envs, Settings::default(), window, cx));
+                    let _ = first.update(cx, |root, cx| {
+                        let settings = AppConfig::get(cx).settings_for(NATIVE_ID);
+                        root.connect(envs, settings, window, cx)
+                    });
+                });
+            }
+            // The second next-frame callback runs once the first frame was presented: the AC-BUD-04 trace point.
+            if !FIRST_FRAME_LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                window.on_next_frame(|window, _| {
+                    window.on_next_frame(|_, _| tracing::info!(target: "zookeepr::perf", "first frame presented"));
                 });
             }
             let _ = this.update(cx, |this, cx| {
-                this.window_subs = vec![cx.observe_window_activation(window, |this, window, _| {
-                    if window.is_window_active()
-                        && let Some(hook) = this.on_focus.as_mut()
-                    {
-                        hook();
+                this.window_subs = vec![cx.observe_window_activation(window, |this, window, cx| {
+                    if window.is_window_active() {
+                        this.on_window_focus(cx);
                     }
                 })];
             });

@@ -5,8 +5,10 @@ pub mod shell_integration;
 pub mod sys;
 
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Duration;
+
+use crate::exec::Pending;
 
 /// Bound on the one login-shell run at daemon start.
 pub const LOGIN_SHELL_TIMEOUT: Duration = Duration::from_secs(5);
@@ -26,10 +28,12 @@ type GitLoader = Box<dyn Fn(Option<&str>) -> Option<GitFacts> + Send + Sync>;
 pub struct Probe {
     pub home: Option<PathBuf>,
     pub shell: Option<PathBuf>,
-    /// PATH reported by the login shell; `None` if it failed or timed out.
-    pub login_path: Option<String>,
     /// Always ends in `/`.
     pub automount_root: String,
+    /// The login shell queued at start, until its PATH is first asked for.
+    login: Mutex<Option<Pending>>,
+    /// PATH reported by the login shell; `None` if it failed or timed out.
+    login_path: OnceLock<Option<String>>,
     git: OnceLock<Option<GitFacts>>,
     git_loader: GitLoader,
 }
@@ -39,28 +43,31 @@ impl std::fmt::Debug for Probe {
         f.debug_struct("Probe")
             .field("home", &self.home)
             .field("shell", &self.shell)
-            .field("login_path", &self.login_path)
+            .field("login_path", &self.login_path.get())
             .field("automount_root", &self.automount_root)
             .finish_non_exhaustive()
     }
 }
 
 impl Probe {
-    /// Probe the real system (runs the login shell once).
+    /// Probes the real system: reads home, shell and automount root now and queues the one login-shell run on
+    /// the runner (M1.D10) without waiting for it; [`Probe::login_path`] waits on first use.
     #[must_use]
     pub fn detect() -> Self {
         let shell = sys::shell();
-        let login_path = shell.as_deref().and_then(|s| sys::login_path(s, LOGIN_SHELL_TIMEOUT));
-        Self::from_parts(
-            sys::home(),
+        let login = shell.as_deref().and_then(|s| sys::login_shell(s, LOGIN_SHELL_TIMEOUT));
+        Self {
+            home: sys::home(),
             shell,
-            login_path,
-            sys::automount_root(),
-            Box::new(|lp| sys::git_facts(lp, GIT_TIMEOUT)),
-        )
+            automount_root: sys::automount_root(),
+            login: Mutex::new(login),
+            login_path: OnceLock::new(),
+            git: OnceLock::new(),
+            git_loader: Box::new(|lp| sys::git_facts(lp, GIT_TIMEOUT)),
+        }
     }
 
-    /// Assemble a probe from known facts and a git loader (used by `detect` and tests).
+    /// Assemble a probe from known facts and a git loader (tests).
     #[must_use]
     pub fn from_parts(
         home: Option<PathBuf>,
@@ -72,17 +79,26 @@ impl Probe {
         Self {
             home,
             shell,
-            login_path,
             automount_root,
+            login: Mutex::new(None),
+            login_path: OnceLock::from(login_path),
             git: OnceLock::new(),
             git_loader,
         }
     }
 
+    /// The PATH the login shell reported; waits for the queued run on the first call, cached after.
+    pub fn login_path(&self) -> Option<&str> {
+        self.login_path
+            .get_or_init(|| {
+                let queued = self.login.lock().unwrap_or_else(PoisonError::into_inner).take();
+                queued.and_then(sys::login_path)
+            })
+            .as_deref()
+    }
+
     /// Git path and version; computed on first call, cached after.
     pub fn git(&self) -> Option<&GitFacts> {
-        self.git
-            .get_or_init(|| (self.git_loader)(self.login_path.as_deref()))
-            .as_ref()
+        self.git.get_or_init(|| (self.git_loader)(self.login_path())).as_ref()
     }
 }

@@ -21,7 +21,7 @@ use zookeepr::term::attach::{Key, Outlet};
 use zookeepr::term::{Session, Sink, VtEvent};
 use zookeepr_proto::frame::{CREDIT_WINDOW, CloseReason, Decoder, Kind, Origin};
 use zookeepr_proto::ids::TerminalId;
-use zookeepr_proto::msg::InputRejected;
+use zookeepr_proto::msg::{InputRejected, Scrollback};
 use zookeepr_vt::{CONTINUATION_MAX_BYTES, Hooks};
 
 #[test]
@@ -407,7 +407,14 @@ fn close_reasons() {
     };
     let hooks = Hooks::new().on_unknown_osc(|_: zookeepr_vt::UnknownOsc<'_>| panic!("injected reader fault"));
     let sink = Arc::new(Quiet::default());
-    let session = Session::spawn(TerminalId::from_u32(7), &spec, hooks, sink.clone()).expect("spawn");
+    let session = Session::spawn(
+        TerminalId::from_u32(7),
+        &spec,
+        Scrollback::default(),
+        hooks,
+        sink.clone(),
+    )
+    .expect("spawn");
     let frames = Arc::new(Frames::default());
     let key = Key { conn: 1, stream: 1 };
     session.attach(key, frames.clone(), true, Size { cols: 80, rows: 24 }, (0, 0));

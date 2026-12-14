@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use zookeepr_proto::handshake::Persistence;
-use zookeepr_proto::layout::{Layout, Platform};
+use zookeepr_proto::layout::{Inputs, Layout, Platform, SocketSource, resolve};
 use zookeepr_proto::mgmt::StartClass;
 use zookeepr_proto::model::EnvId;
 
@@ -21,7 +21,8 @@ use crate::core::info::{BUILD, DaemonInfo, PROTO_HOOK, env_info, layout_paths, p
 use crate::core::lifecycle::{self, Drain, final_state, load_of};
 use crate::core::queue::{QUEUE_CAP_HOOK, queue_cap};
 use crate::core::startup::{self, CORE_VERSION, CoreRecord, Facts, StartIo, reconcile_state};
-use crate::env::shell_integration;
+use crate::env::{Probe, shell_integration};
+use crate::layout::{RealFacts, current_platform, process_env};
 use crate::model::{Service, random_ids};
 use crate::store::{self, RealFs, Schema, Writer, to_bytes};
 
@@ -35,6 +36,39 @@ pub(crate) fn hook(name: &str) -> Option<String> {
         std::env::var(name).ok()
     } else {
         None
+    }
+}
+
+/// The socket this process's layout resolves with `ZOOKEEPR_SOCKET` ignored: the one its `ZOOKEEPR_HOME` /
+/// `ZOOKEEPR_STATE_DIR` (or the platform defaults) give.
+fn own_socket() -> Result<PathBuf, String> {
+    let env = process_env().map_err(|err| err.to_string())?.without("ZOOKEEPR_SOCKET");
+    let cwd = std::env::current_dir().map_err(|err| format!("the working directory: {err}"))?;
+    let cwd = cwd.to_str().ok_or("the working directory is not valid Unicode")?;
+    resolve(&Inputs {
+        platform: current_platform(),
+        env: &env,
+        cwd,
+        facts: &RealFacts::new(),
+    })
+    .map(|layout| layout.socket)
+    .map_err(|err| err.to_string())
+}
+
+/// The socket self-check (AC-CORE-28, D10): the socket `core serve` was given must be the one its layout
+/// resolves for the same instance (`own`), else it would serve another instance's socket. The error names both.
+fn socket_check(given: &Path, own: Result<PathBuf, String>) -> Result<(), String> {
+    match own {
+        Ok(own) if own == given => Ok(()),
+        Ok(own) => Err(format!(
+            "ZOOKEEPR_SOCKET {} is not this instance's socket {}; refusing to serve",
+            given.display(),
+            own.display()
+        )),
+        Err(err) => Err(format!(
+            "ZOOKEEPR_SOCKET {} cannot be checked against this instance's socket ({err}); refusing to serve",
+            given.display()
+        )),
     }
 }
 
@@ -111,6 +145,8 @@ struct RealStart {
     socket: PathBuf,
     /// The versioned core dir's shell-integration scripts (M1.T12).
     shell_dir: PathBuf,
+    /// The environment probe of this start (M1.W6).
+    probe: Arc<Probe>,
     info: DaemonInfo,
     clock: Arc<DaemonClock>,
 }
@@ -187,8 +223,17 @@ impl StartIo for RealStart {
         };
         let core_file = Arc::new(CoreFile::new(core.clone(), Arc::clone(&self.core_writer)));
         self.core_file = Some(Arc::clone(&core_file));
-        Server::start_core(lock, config, life, core_file, self.shell_dir.clone(), service)
-            .map_err(|err| format!("{}: {err}", self.socket.display()))
+        let shell_dir = self.shell_dir.clone();
+        Server::start_core(
+            lock,
+            config,
+            life,
+            core_file,
+            shell_dir,
+            Arc::clone(&self.probe),
+            service,
+        )
+        .map_err(|err| format!("{}: {err}", self.socket.display()))
     }
 }
 
@@ -247,6 +292,12 @@ pub fn run() -> i32 {
             return 1;
         }
     };
+    if layout.socket_source == SocketSource::Explicit
+        && let Err(err) = socket_check(&layout.socket, own_socket())
+    {
+        eprintln!("zookeepr core serve: {err}");
+        return 1;
+    }
     if let Err(err) = std::fs::create_dir_all(&layout.state) {
         eprintln!("zookeepr core serve: {}: {err}", layout.state.display());
         return 1;
@@ -267,6 +318,8 @@ pub fn run() -> i32 {
         eprintln!("zookeepr core serve: {err}");
         return 1;
     }
+    // Once per start, before the store work so the login shell overlaps it; terminals wait for it on first use.
+    let probe = Arc::new(Probe::detect());
     let clock = Arc::new(daemon_clock(&layout));
     let env = store::Env {
         fs: Arc::new(RealFs),
@@ -295,6 +348,7 @@ pub fn run() -> i32 {
         lock: Some(lock),
         socket: layout.socket.clone(),
         shell_dir: shell_integration::shell_dir(&layout.core_version_dir(BUILD)),
+        probe,
         info,
         clock,
     };
@@ -344,6 +398,22 @@ pub fn run() -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn socket_check_refuses_any_other_socket_naming_both() {
+        let given = Path::new("/h/other/core.sock");
+        assert_eq!(socket_check(given, Ok(PathBuf::from("/h/other/core.sock"))), Ok(()));
+        let refused = socket_check(given, Ok(PathBuf::from("/h/run/core.sock"))).unwrap_err();
+        assert!(
+            refused.contains("/h/other/core.sock") && refused.contains("/h/run/core.sock"),
+            "{refused}"
+        );
+        let unresolved = socket_check(given, Err("$HOME must be set".to_owned())).unwrap_err();
+        assert!(
+            unresolved.contains("/h/other/core.sock") && unresolved.contains("$HOME must be set"),
+            "{unresolved}"
+        );
+    }
 
     #[test]
     fn hooks_are_ignored_without_the_feature() {

@@ -3,7 +3,8 @@
 //! `args` is the grammar and the argument → request mapping, `outcome` the envelope, the exit codes and the
 //! wait for a reply, [`deadline_for`] the per-method deadlines (PLAN §Conventions); all three are pure.
 //! `session` is the connection IO. Usage errors exit 2 before any socket is touched; `core status|stop|restart`
-//! go through the management-envelope client and never autostart.
+//! go through the management-envelope client and never autostart. Logs go to stderr only (`warn` unless
+//! `ZOOKEEPR_LOG` says otherwise, M1.D2); stdout carries only the envelope.
 
 pub mod args;
 pub mod outcome;
@@ -74,6 +75,8 @@ where
     I: IntoIterator<Item = T>,
     T: Into<OsString> + Clone,
 {
+    // The only failure is a subscriber already installed, and `run` is this process's one entry point.
+    let _ = crate::log::init_cli();
     let cli = match Cli::try_parse_from(args) {
         Ok(cli) => cli,
         Err(err) => return usage(&err),
@@ -84,8 +87,12 @@ where
         Err(err) => return print(&Err(ErrorBody::new(ErrorCode::Unavailable, err.to_string()))),
     };
     match args::plan(cli.noun, cwd.as_deref().unwrap_or(&PathBuf::new())) {
-        Plan::Core(cmd) => client::run(&layout, cmd),
+        Plan::Core(cmd) => {
+            tracing::debug!(?cmd, socket = %layout.socket.display(), "core management command");
+            client::run(&layout, cmd)
+        }
         Plan::Wire(call) => {
+            tracing::debug!(method = call.method, socket = %layout.socket.display(), "request");
             let terminal = std::env::var("ZOOKEEPR_TERMINAL_ID").ok();
             let caller = outcome::caller(terminal.as_deref(), cwd.as_deref());
             let outcome = std::env::current_exe()

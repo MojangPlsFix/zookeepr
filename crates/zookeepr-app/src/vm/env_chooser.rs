@@ -16,6 +16,7 @@
 use std::borrow::Cow;
 
 use crate::vm::{
+    conn_state::Phase,
     palette::{Palette, PaletteItem},
     rail::{EnvButton, EnvState},
 };
@@ -198,6 +199,25 @@ pub fn start_confirmation(envs: &[EnvButton], env_id: &str) -> Option<(Palette, 
             env_id: env_id.to_string(),
         },
     ))
+}
+
+/// Whether the app connects an environment's core: one discovery reported running (the native one always is), or
+/// a stopped distro once the user confirmed its start. Connecting boots a distro, so a stopped one never is
+/// connected on its own (D37).
+pub fn connects(discovered: EnvState, started: bool) -> bool {
+    discovered == EnvState::Connected || started
+}
+
+/// The rail state of an environment from what discovery reported and its connection `phase`; `linked` is whether
+/// the app connects it ([`connects`]). Welcomed is connected; a linked one in any other phase is starting (its
+/// core connects, reconnects or waits for an update); otherwise discovery's state stands.
+pub fn env_state(discovered: EnvState, phase: Phase, linked: bool) -> EnvState {
+    match phase {
+        Phase::Connected => EnvState::Connected,
+        Phase::NotDeployed => discovered,
+        Phase::Starting | Phase::Disconnected { .. } | Phase::Refused { .. } if linked => EnvState::Starting,
+        Phase::Starting | Phase::Disconnected { .. } | Phase::Refused { .. } => discovered,
+    }
 }
 
 /// Something the app does to an environment.
@@ -472,5 +492,32 @@ mod tests {
         assert_eq!(chooser.resolve(arch.id), Some(Command::Select("wsl:Arch".into())));
         assert_eq!(content(EnvState::Stopped), Content::Cached);
         assert!(!allows(EnvState::Stopped, EnvOp::Start, false));
+    }
+
+    /// D37: a stopped distro is connected only after a confirmed start; a running one (and native) always.
+    #[test]
+    fn only_running_or_started_environments_connect() {
+        assert!(connects(EnvState::Connected, false));
+        assert!(connects(EnvState::Connected, true));
+        assert!(!connects(EnvState::Stopped, false));
+        assert!(connects(EnvState::Stopped, true));
+        assert!(!connects(EnvState::Starting, false));
+    }
+
+    /// AC-STATE-06/07: the rail state follows the connection of a linked environment and discovery otherwise.
+    #[test]
+    fn env_state_follows_the_link_then_discovery() {
+        let lost = Phase::Disconnected { since: 5 };
+        let refused = Phase::Refused { live_terminals: 2 };
+        for discovered in [EnvState::Connected, EnvState::Stopped, EnvState::Starting] {
+            for linked in [false, true] {
+                assert_eq!(env_state(discovered, Phase::Connected, linked), EnvState::Connected);
+                assert_eq!(env_state(discovered, Phase::NotDeployed, linked), discovered);
+            }
+            for phase in [Phase::Starting, lost, refused] {
+                assert_eq!(env_state(discovered, phase, true), EnvState::Starting, "{phase:?}");
+                assert_eq!(env_state(discovered, phase, false), discovered, "{phase:?}");
+            }
+        }
     }
 }

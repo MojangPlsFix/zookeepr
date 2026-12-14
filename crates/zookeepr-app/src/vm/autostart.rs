@@ -308,30 +308,45 @@ mod tests {
     /// AC-PKG-19: isolated, only `<h>/autostart/`; otherwise XDG, then `~/.config`.
     #[test]
     fn location_follows_isolation_and_xdg() {
-        let h = Path::new("/tmp/zk/h");
-        let home = Path::new("/home/u");
-        let xdg = Path::new("/xc");
+        // Absolute on the host running the test (`Path::is_absolute` follows the host's rules).
+        let root = PathBuf::from(if cfg!(windows) { "C:\\" } else { "/" });
+        let h = root.join("zk").join("h");
+        let home = root.join("home").join("u");
+        let xdg = root.join("xc");
         let isolated = Facts {
-            zookeepr_home: Some(h),
-            xdg_config_home: Some(xdg),
-            home: Some(home),
+            zookeepr_home: Some(&h),
+            xdg_config_home: Some(&xdg),
+            home: Some(&home),
         };
-        assert_eq!(
-            location(Os::Linux, &isolated),
-            Some(Location::File("/tmp/zk/h/autostart/zookeepr.desktop".into()))
-        );
-        assert_eq!(
-            location(Os::Windows, &isolated),
-            Some(Location::File("/tmp/zk/h/autostart/zookeepr.run".into()))
-        );
         let real = Facts {
             zookeepr_home: None,
             ..isolated
         };
+        let relative_home = Facts {
+            zookeepr_home: Some(Path::new("h")),
+            home: Some(Path::new("u")),
+            xdg_config_home: Some(Path::new("x")),
+        };
+
+        // Windows: the HKCU Run value, or `<h>\autostart\zookeepr.run` when isolated; a relative
+        // `ZOOKEEPR_HOME` is not an isolated home.
+        assert_eq!(
+            location(Os::Windows, &isolated),
+            Some(Location::File(h.join("autostart").join("zookeepr.run")))
+        );
         assert_eq!(location(Os::Windows, &real), Some(Location::RunValue));
+        assert_eq!(location(Os::Windows, &Facts::default()), Some(Location::RunValue));
+        assert_eq!(location(Os::Windows, &relative_home), Some(Location::RunValue));
+
+        // Linux: `<h>/autostart/zookeepr.desktop` when isolated, else XDG, else `~/.config`; nothing without an
+        // absolute home.
+        assert_eq!(
+            location(Os::Linux, &isolated),
+            Some(Location::File(h.join("autostart").join("zookeepr.desktop")))
+        );
         assert_eq!(
             location(Os::Linux, &real),
-            Some(Location::File("/xc/autostart/zookeepr.desktop".into()))
+            Some(Location::File(xdg.join("autostart").join("zookeepr.desktop")))
         );
         let no_xdg = Facts {
             xdg_config_home: Some(Path::new("rel")),
@@ -339,14 +354,11 @@ mod tests {
         };
         assert_eq!(
             location(Os::Linux, &no_xdg),
-            Some(Location::File("/home/u/.config/autostart/zookeepr.desktop".into()))
+            Some(Location::File(
+                home.join(".config").join("autostart").join("zookeepr.desktop")
+            ))
         );
         assert_eq!(location(Os::Linux, &Facts::default()), None);
-        let relative_home = Facts {
-            zookeepr_home: Some(Path::new("h")),
-            home: Some(Path::new("u")),
-            xdg_config_home: None,
-        };
         assert_eq!(location(Os::Linux, &relative_home), None);
     }
 

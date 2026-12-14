@@ -9,11 +9,14 @@
 //! These scenarios wait on process start-up and shell output, so they are plain tests outside the per-case
 //! `max_test_ms` budget (TEST-PLAN §8); every wait has a deadline and polls in 10 ms steps.
 
-use std::path::PathBuf;
+use std::cell::Cell;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use gpui::{
     AnyWindowHandle, App, Bounds, Entity, HeadlessAppContext, Keystroke, WindowBounds, WindowOptions, point, px, size,
@@ -24,9 +27,12 @@ use zookeepr_app::conn::instance;
 use zookeepr_app::tray_sys::TrayEvent;
 use zookeepr_app::ui::root::RootView;
 use zookeepr_app::ui::tray::{self, TrayApp};
+use zookeepr_app::ui::window::AppConfig;
 use zookeepr_app::vm::close::{QuitProgress, TrayCommand, TrayHost};
+use zookeepr_app::vm::config::{ConfigFs, ConfigPaths, Stamp, StdFs};
 use zookeepr_app::vm::conn_state::Phase;
 use zookeepr_app::vm::ui_state::UiState;
+use zookeepr_proto::layout::{self, Platform};
 
 use crate::harness::{Backend, render::new_context, zookeepr_bin};
 
@@ -105,6 +111,42 @@ impl Home {
     fn core_status(&self) -> serde_json::Value {
         self.cli(&["core", "status"])
     }
+
+    /// This home's `config.toml` folder (the app's config in these tests) and state dir.
+    fn config_paths(&self) -> ConfigPaths {
+        ConfigPaths::new(&self.root.join("app-config"), &self.root.join("app-state"))
+    }
+
+    /// The core's `core.json` (`settings` is the last `core.settings` it got).
+    fn core_json(&self) -> serde_json::Value {
+        let mut env = layout::Env::new();
+        let home = self.root.to_str().expect("utf-8 home");
+        env.insert("ZOOKEEPR_HOME", home);
+        let state = layout::state_dir(Platform::Linux, &env, home).expect("state dir");
+        std::fs::read(state.join("core.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or(serde_json::Value::Null)
+    }
+}
+
+/// [`StdFs`] counting the reads of `config.toml`.
+#[derive(Clone, Default)]
+struct CountingFs(Rc<Cell<usize>>);
+
+impl ConfigFs for CountingFs {
+    fn mtime(&self, path: &Path) -> io::Result<Stamp> {
+        StdFs.mtime(path)
+    }
+
+    fn read(&self, path: &Path) -> io::Result<Option<String>> {
+        self.0.set(self.0.get() + 1);
+        StdFs.read(path)
+    }
+
+    fn create_new(&self, path: &Path, contents: &str) -> io::Result<()> {
+        StdFs.create_new(path, contents)
+    }
 }
 
 impl Drop for Home {
@@ -150,6 +192,11 @@ struct Tray {
 
 impl Tray {
     fn start(home: &Home, background: bool, host: TrayHost) -> Tray {
+        let config = AppConfig::new(Box::new(StdFs), home.config_paths(), Vec::new());
+        Tray::start_with(home, background, host, config)
+    }
+
+    fn start_with(home: &Home, background: bool, host: TrayHost, config: AppConfig) -> Tray {
         let (mut cx, _) = new_context(Backend::NoGpu);
         let exited = Arc::new(AtomicBool::new(false));
         let icon = Icon(exited.clone());
@@ -166,7 +213,7 @@ impl Tray {
                     envs: vec![spec],
                     options,
                     icon: Some(Box::new(icon)),
-                    on_focus: None,
+                    config,
                 },
             )
         });
@@ -224,6 +271,13 @@ impl Tray {
         let pid = self.read(|r, _| r.core_pid()).expect("core pid");
         home.pids.push(pid);
         pid
+    }
+
+    /// The window gained focus.
+    fn focus(&mut self) {
+        let app = self.app.clone();
+        self.cx.update(|cx| app.update(cx, |app, cx| app.on_window_focus(cx)));
+        self.cx.run_until_parked();
     }
 
     fn tray(&mut self, command: TrayCommand) {
@@ -382,6 +436,41 @@ fn ac_tray_03_quit_and_stop_all_from_the_tray() {
         assert!(start.elapsed() < PATIENCE, "the core did not exit");
         std::thread::sleep(POLL);
     }
+}
+
+/// AC-PROTO-46 (app form), AC-PROTO-41: the core gets `core.settings` from `config.toml` on connect; a focus gain
+/// with the file unchanged reads nothing; after the file changed (new mtime) one focus gain reads it once and the
+/// core gets the new settings; the next focus gain reads nothing again.
+#[test]
+fn ac_proto_46_focus_reload_pushes_core_settings_once() {
+    let mut home = Home::new();
+    let paths = home.config_paths();
+    std::fs::create_dir_all(paths.file().parent().expect("config dir")).expect("config dir");
+    std::fs::write(paths.file(), "[terminal]\nscrollback_lines = 1000\n").expect("config.toml");
+    let reads = CountingFs::default();
+    let config = AppConfig::new(Box::new(reads.clone()), paths.clone(), Vec::new());
+    let mut t = Tray::start_with(&home, true, TrayHost::Present, config);
+    t.connected(&mut home);
+    let lines = |home: &Home| home.core_json()["settings"]["scrollback"]["lines"].as_u64();
+    t.wait("the connect push", |_| lines(&home) == Some(1000));
+    assert_eq!(reads.0.get(), 1, "read once at start");
+
+    t.focus();
+    assert_eq!(reads.0.get(), 1, "unchanged mtime: nothing read");
+
+    std::fs::write(paths.file(), "[terminal]\nscrollback_lines = 2000\n").expect("config.toml");
+    let later = SystemTime::now() + Duration::from_secs(5);
+    std::fs::File::options()
+        .write(true)
+        .open(paths.file())
+        .and_then(|f| f.set_modified(later))
+        .expect("mtime");
+    t.focus();
+    assert_eq!(reads.0.get(), 2, "one reload");
+    t.wait("the reload push", |_| lines(&home) == Some(2000));
+    t.focus();
+    assert_eq!(reads.0.get(), 2, "the reloaded mtime is the last load's");
+    assert_eq!(home.core_json()["settings"]["scrollback"]["lines"], 2000);
 }
 
 /// AC-TRAY-04, AC-CORE-40 (e), AC-CORE-44 (headless form): once the tray host is gone, closing the window quits the

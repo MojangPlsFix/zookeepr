@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 use zookeepr_proto::error::ErrorBody;
 use zookeepr_proto::ids::{ProjectId, TerminalId, WorktreeId};
-use zookeepr_proto::model::{EnvId, ProjectEvent, TermId, TermState, TerminalRec};
+use zookeepr_proto::model::{EnvId, EnvPath, ProjectEvent, TermId, TermState, TerminalRec};
 use zookeepr_proto::msg::{Display, EventBody, RecordKind, Settings};
 
 use super::clock::DaemonClock;
@@ -31,6 +31,7 @@ use crate::core::info::DaemonInfo;
 use crate::core::lifecycle::hang_up_reason;
 use crate::core::settings::{self, Prefs, Push};
 use crate::core::timer::{self, Cmd, Inbox, Recv};
+use crate::env::Probe;
 use crate::model::{Outcome, Service};
 use crate::term::registry::Terminals;
 use crate::term::{Facts, Host, Records};
@@ -221,8 +222,17 @@ impl Records for Model {
             .unwrap_or_default()
     }
 
-    fn add(&self, rec: TerminalRec) -> Result<(), ErrorBody> {
-        self.change(false, |model| model.record_terminal(rec)).unwrap_or(Ok(()))
+    fn add(&self, rec: TerminalRec) -> Result<EnvPath, ErrorBody> {
+        let (id, start) = (rec.id.clone(), rec.worktree.clone());
+        self.change(false, |model| {
+            let added = model.record_terminal(rec)?;
+            let joined = model.workspace().terminals.iter().find(|t| t.id == id);
+            Ok(Outcome {
+                value: joined.map_or_else(|| start.clone(), |t| t.worktree.clone()),
+                events: added.events,
+            })
+        })
+        .unwrap_or(Ok(start))
     }
 
     fn remove(&self, id: &TermId) -> Result<(), ErrorBody> {
@@ -290,9 +300,10 @@ pub(crate) struct Shared {
     pub(crate) projects: Arc<Model>,
 }
 
-/// The facts the terminals of a daemon described by `info` and serving `socket` need.
-fn term_facts(info: &DaemonInfo, socket: &Path, shell_dir: Option<PathBuf>) -> Facts {
-    let login_path = shell_dir.is_some();
+/// The facts the terminals of a daemon described by `info` and serving `socket` need; `core` is `core serve`'s
+/// shell-integration dir and start-time probe.
+fn term_facts(info: &DaemonInfo, socket: &Path, core: Option<(PathBuf, Arc<Probe>)>) -> Facts {
+    let (shell_dir, probe) = core.unzip();
     let bin_dir = std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(Path::to_path_buf))
@@ -303,7 +314,7 @@ fn term_facts(info: &DaemonInfo, socket: &Path, shell_dir: Option<PathBuf>) -> F
         socket: socket.to_path_buf(),
         bin_dir,
         shell_dir,
-        login_path,
+        probe,
         persistence: info.persistence,
     }
 }
@@ -314,10 +325,10 @@ impl Shared {
         config: Config,
         clock: Arc<DaemonClock>,
         timer: Option<Sender<Cmd<Deadline>>>,
-        shell_dir: Option<PathBuf>,
+        terminals: Option<(PathBuf, Arc<Probe>)>,
     ) -> Self {
         let hub = Arc::new(hub);
-        let facts = term_facts(&config.info, &config.socket, shell_dir);
+        let facts = term_facts(&config.info, &config.socket, terminals);
         let projects = Arc::new(Model::new(Arc::clone(&hub)));
         Shared {
             terminals: Terminals::new(
@@ -485,17 +496,18 @@ impl Server {
     }
 
     /// [`Server::start_persisted`] for `core serve`: new shells get the shell integration in `shell_dir` (the
-    /// versioned core dir's, M1.T12) while the setting is on, terminals get the user's login-shell `PATH`, and
-    /// `project.*` runs on `projects` until [`Server::take_projects`].
+    /// versioned core dir's, M1.T12) while the setting is on, terminals get the login-shell `PATH` of `probe` (run
+    /// once at the daemon's start), and `project.*` runs on `projects` until [`Server::take_projects`].
     pub fn start_core(
         lock: CoreLock,
         config: Config,
         life: Lifecycle,
         core: Arc<CoreFile>,
         shell_dir: PathBuf,
+        probe: Arc<Probe>,
         projects: Projects,
     ) -> io::Result<Server> {
-        Self::daemon(lock, config, life, Some(core), Some(shell_dir), Some(projects))
+        Self::daemon(lock, config, life, Some(core), Some((shell_dir, probe)), Some(projects))
     }
 
     fn daemon(
@@ -503,7 +515,7 @@ impl Server {
         config: Config,
         life: Lifecycle,
         core: Option<Arc<CoreFile>>,
-        shell_dir: Option<PathBuf>,
+        terminals: Option<(PathBuf, Arc<Probe>)>,
         projects: Option<Projects>,
     ) -> io::Result<Server> {
         let listener = bind(&lock, &config.socket)?;
@@ -518,7 +530,7 @@ impl Server {
             config,
             Arc::clone(&life.clock),
             Some(tx),
-            shell_dir,
+            terminals,
         );
         if let Some(core) = core {
             let (prefs, warnings) = core.prefs();

@@ -14,7 +14,7 @@ workspace = true
 default = ["gui"]
 # The GPUI views (`ui/`) and the binary. Off (`--no-default-features`), the crate is the gpui-free `vm/`, `wsl` and
 # `font_files`: what cargo-mutants builds, so a mutant relinks no GPUI (`.cargo/mutants.toml`).
-gui = ["dep:gpui", "dep:gpui_platform", "dep:zookeepr-proto", "dep:zbus"]
+gui = ["dep:gpui", "dep:gpui_platform", "dep:zbus"]
 # UI test hooks (ui/TEST-PLAN.md §2): GPUI's test platform, `--fixture`, `ui_id` recording. Never in release builds.
 # Also the harness's wgpu text system, a normal dependency only because dev-dependencies cannot be optional.
 ui-test = ["gui", "gpui/test-support", "gpui_platform/test-support", "dep:gpui_renderer_wgpu"]
@@ -35,9 +35,17 @@ toml = "1"
 unicode-segmentation = "1"
 
 # The app state dir (`ui.json`, M1.U3) from the shared instance layout (D52); pure, no I/O (D14). Read by `ui/window.rs`.
-zookeepr-proto = { workspace = true, optional = true }
+# Also `vm/config.rs` (`Config::core_settings` → the `core.settings` wire type), so it is not behind `gui`.
+zookeepr-proto.workspace = true
 # ui.json (M1.U3, PLAN §State shapes).
 serde_json = "1"
+# vm/grid_ops.rs, ui/grid_paint.rs, ui/terminal_view.rs (M1.U7, M1.U10): the mirror VT and the `render::Frame` the
+# grid paints from (D14 allows the app this crate). Linux links the static lib, Windows the prebuilt DLL (S2).
+zookeepr-vt.workspace = true
+# `applog.rs` (M1.D2): `app.log` with the same records, rotation and `ZOOKEEPR_LOG` filter as the daemon's `core.log`;
+# the same pins as `zookeepr`, so nothing new enters the tree.
+tracing = { version = "0.1.44", default-features = false, features = ["std"] }
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "std"] }
 
 [dev-dependencies]
 zookeepr-testkit.workspace = true
@@ -53,9 +61,6 @@ futures = { version = "0.3.34", default-features = false, features = ["std"] }
 sha2 = "0.11"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-# vm/grid_ops.rs, ui/grid_paint.rs (M1.U7): the `render::Frame` the grid paints from (D14 allows the app this crate).
-# Linux-only like those modules until `ghostty-vt-sys` binds Windows (M0.B5b).
-zookeepr-vt.workspace = true
 # UI harness (`ui-test` only): the embedded-fonts-only text system (`new_without_system_fonts`, TEST-PLAN §1.2 rule 1).
 gpui_renderer_wgpu = { version = "=0.3.0", features = ["test-support"], optional = true }
 # The StatusNotifierItem tray (M1.U23, `tray_sys/linux.rs`) in blocking mode: already in the tree through GPUI's
@@ -122,6 +127,24 @@ required-features = ["gui"]
 [[test]]
 name = "autostart"
 path = "tests/autostart.rs"
+required-features = ["gui"]
+
+# `applog::init` (M1.D2): records, `ZOOKEEPR_LOG` and panics reach `app.log` in re-executed children; joins the
+# mutation suite.
+[[test]]
+name = "fast_applog"
+path = "tests/fast_applog.rs"
+
+# `app.log` (M1.D2, AC-PERSIST-19): a fake bridge's stderr line lands in `app.log` as `bridge[<env>]`.
+[[test]]
+name = "app_log"
+path = "tests/app_log.rs"
+required-features = ["gui"]
+
+# The bridge job (M1.T13, AC-CORE-34, Windows): flags, bridges die with the app, the daemon survives.
+[[test]]
+name = "windows_job"
+path = "tests/windows_job.rs"
 required-features = ["gui"]
 
 # The Linux StatusNotifierItem (M1.U23) on a private `dbus-daemon --session` with a fake watcher.

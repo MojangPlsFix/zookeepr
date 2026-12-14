@@ -1,9 +1,9 @@
 //! One libghostty-vt terminal: creation with zookeepr's fixed options, writes, resize and state readback.
 //!
-//! Options (D23, D46, PLAN §`zookeepr-vt` usage), applied in `Terminal::new` before any byte is written:
-//! continuation tracking ([`CONTINUATION_MAX_BYTES`]), scrollback [`SCROLLBACK_MAX_LINES`] /
-//! [`SCROLLBACK_MAX_BYTES`], kitty image storage 0, grapheme clustering (mode 2027) on by default and across RIS,
-//! and the "zookeepr-oled" colours.
+//! Options (D23, D46, PLAN §`zookeepr-vt` usage), applied in `Terminal::with_scrollback` before any byte is
+//! written: continuation tracking ([`CONTINUATION_MAX_BYTES`]), the scrollback limits (`Terminal::new`: the
+//! [`SCROLLBACK_MAX_LINES`] / [`SCROLLBACK_MAX_BYTES`] defaults), kitty image storage 0, grapheme clustering
+//! (mode 2027) on by default and across RIS, and the "zookeepr-oled" colours.
 
 // bindgen names C enum values `<Enum>_<VARIANT>`; they are matched as patterns here.
 #![allow(non_upper_case_globals)]
@@ -14,10 +14,10 @@ use std::fmt;
 use std::panic::resume_unwind;
 use std::ptr;
 
-/// Physical scrollback lines kept per terminal (D23). libghostty prunes whole pages once the limit is passed, so up
-/// to a page's worth fewer may remain.
+/// Default physical scrollback lines kept per terminal (D23). libghostty prunes whole pages once the limit is
+/// passed, so up to a page's worth fewer may remain.
 pub const SCROLLBACK_MAX_LINES: usize = 10_000;
-/// Scrollback memory per terminal (D23), page-granular in libghostty.
+/// Default scrollback memory per terminal (D23), page-granular in libghostty.
 pub const SCROLLBACK_MAX_BYTES: usize = 8 * 1024 * 1024;
 /// Bytes of an unfinished escape or UTF-8 sequence kept for a repaint (D46). A longer unfinished sequence has no
 /// continuation until the stream reaches ground again.
@@ -248,8 +248,21 @@ pub struct Terminal {
 unsafe impl Send for Terminal {}
 
 impl Terminal {
-    /// A `cols`×`rows` terminal with zookeepr's options and the given hooks, ready for its first PTY byte.
+    /// A `cols`×`rows` terminal with zookeepr's options, the default scrollback limits and the given hooks, ready
+    /// for its first PTY byte.
     pub fn new(cols: u16, rows: u16, hooks: Hooks) -> Result<Terminal, Error> {
+        Terminal::with_scrollback(cols, rows, hooks, SCROLLBACK_MAX_LINES, SCROLLBACK_MAX_BYTES)
+    }
+
+    /// [`Terminal::new`] keeping at most `max_lines` physical scrollback lines in at most `max_bytes` (both
+    /// page-granular, D23).
+    pub fn with_scrollback(
+        cols: u16,
+        rows: u16,
+        hooks: Hooks,
+        max_lines: usize,
+        max_bytes: usize,
+    ) -> Result<Terminal, Error> {
         let mut raw = ptr::null_mut();
         // SAFETY: NULL selects the default allocator and `raw` is a valid out pointer.
         check("ghostty_terminal_new", unsafe {
@@ -264,11 +277,11 @@ impl Terminal {
         let state = Box::into_raw(Box::new(HookState::new(hooks)));
         // From here `Drop` frees both, also when configuring fails.
         let mut terminal = Terminal { raw, state };
-        terminal.configure()?;
+        terminal.configure(max_lines, max_bytes)?;
         Ok(terminal)
     }
 
-    fn configure(&mut self) -> Result<(), Error> {
+    fn configure(&mut self, max_lines: usize, max_bytes: usize) -> Result<(), Error> {
         // Continuation tracking first: it only covers bytes written after it is on (terminal.h).
         self.set_size_t(
             GhosttyTerminalOption_GHOSTTY_TERMINAL_OPT_CONTINUATION_MAX_BYTES,
@@ -276,11 +289,11 @@ impl Terminal {
         )?;
         self.set_size_t(
             GhosttyTerminalOption_GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_LINES,
-            SCROLLBACK_MAX_LINES,
+            max_lines,
         )?;
         self.set_size_t(
             GhosttyTerminalOption_GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES,
-            SCROLLBACK_MAX_BYTES,
+            max_bytes,
         )?;
         let no_images: u64 = 0;
         // SAFETY: `raw` is live; the option takes a uint64_t pointer to a local.

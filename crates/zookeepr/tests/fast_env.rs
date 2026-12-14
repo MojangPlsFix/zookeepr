@@ -1,9 +1,7 @@
-#[cfg(unix)]
-use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 #[cfg(unix)]
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use zookeepr::env::probe::{self, MARKER};
 #[cfg(unix)]
@@ -54,20 +52,6 @@ fn passwd_and_git_version() {
 
 #[cfg(unix)]
 #[test]
-fn run_bounded_times_out_and_returns_output() {
-    let mut slow = Command::new("sh");
-    slow.args(["-c", "sleep 5; echo late"]);
-    let t = Instant::now();
-    assert_eq!(sys::run_bounded(slow, Duration::from_millis(100)), None);
-    assert!(t.elapsed() < Duration::from_secs(3));
-
-    let mut fast = Command::new("sh");
-    fast.args(["-c", "echo hi"]);
-    assert_eq!(sys::run_bounded(fast, Duration::from_secs(5)).as_deref(), Some("hi\n"));
-}
-
-#[cfg(unix)]
-#[test]
 fn login_path_parses_through_noisy_shell() {
     let dir = std::env::temp_dir().join(format!("zk-env-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -75,12 +59,14 @@ fn login_path_parses_through_noisy_shell() {
     std::fs::write(&sh, "#!/bin/sh\necho motd\nshift; shift\neval \"$1\"\necho bye\n").unwrap();
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(&sh, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let got = sys::login_path(&sh, Duration::from_secs(5));
+    let queued = sys::login_shell(&sh, Duration::from_secs(5)).expect("queued");
+    let got = sys::login_path(queued);
     assert!(got.is_some_and(|p| !p.is_empty()));
     let hang = dir.join("hangsh");
     std::fs::write(&hang, "#!/bin/sh\nsleep 5\n").unwrap();
     std::fs::set_permissions(&hang, std::fs::Permissions::from_mode(0o755)).unwrap();
-    assert_eq!(sys::login_path(&hang, Duration::from_millis(100)), None);
+    let queued = sys::login_shell(&hang, Duration::from_millis(100)).expect("queued");
+    assert_eq!(sys::login_path(queued), None);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -103,6 +89,7 @@ fn git_facts_are_lazy_and_computed_once() {
         }),
     );
     assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert_eq!(probe.login_path(), Some("/lp"));
     assert_eq!(probe.git().map(|g| g.version.as_str()), Some("2.0"));
     assert_eq!(probe.git().map(|g| g.version.as_str()), Some("2.0"));
     assert_eq!(calls.load(Ordering::SeqCst), 1);

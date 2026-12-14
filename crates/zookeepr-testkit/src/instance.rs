@@ -173,17 +173,22 @@ const OWNER: &str = ".owner";
 /// the record right after `mkdir`).
 const UNOWNED_GRACE: Duration = Duration::from_secs(60);
 
-/// Whether the root `base` belongs to no live test process (a test killed before its `Drop` ran).
+/// `pid start` of an owner record.
+fn parse_owner(text: &str) -> Option<(u32, u64)> {
+    let mut fields = text.split_whitespace();
+    Some((fields.next()?.parse().ok()?, fields.next()?.parse().ok()?))
+}
+
+/// Whether the root `base` belongs to no live test process (a test killed before its `Drop` ran). A root without
+/// a readable record is someone's being created unless it is older than [`UNOWNED_GRACE`].
 fn abandoned(base: &Path) -> bool {
-    match fs::read_to_string(base.join(OWNER)) {
-        Ok(text) => {
-            let mut fields = text.split_whitespace().map(str::parse::<u64>);
-            match (fields.next(), fields.next()) {
-                (Some(Ok(pid)), Some(Ok(start))) => !u32::try_from(pid).is_ok_and(|pid| procs::alive(pid, start)),
-                _ => true,
-            }
-        }
-        Err(_) => fs::metadata(base)
+    match fs::read_to_string(base.join(OWNER))
+        .ok()
+        .as_deref()
+        .and_then(parse_owner)
+    {
+        Some((pid, start)) => !procs::alive(pid, start),
+        None => fs::metadata(base)
             .and_then(|m| m.modified())
             .is_ok_and(|t| t.elapsed().unwrap_or_default() > UNOWNED_GRACE),
     }
@@ -224,7 +229,10 @@ fn unique_base(name: Option<&str>) -> PathBuf {
         let base = parent.join(format!("{:08x}", fnv64(salt.as_bytes()) as u32));
         match fs::create_dir(&base) {
             Ok(()) => {
-                fs::write(base.join(OWNER), &owner).must("write the root's owner");
+                // Renamed into place, so a concurrent prune never reads a half-written record.
+                let tmp = base.join(format!("{OWNER}.tmp"));
+                fs::write(&tmp, &owner).must("write the root's owner");
+                fs::rename(&tmp, base.join(OWNER)).must("record the root's owner");
                 return base;
             }
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
@@ -429,7 +437,7 @@ impl TestHome {
     pub fn serve_processes(&self) -> Vec<ProcInfo> {
         procs::scan(&self.0.base, false)
             .into_iter()
-            .filter(|p| p.why == "exe" && p.stat.state != 'Z' && p.cmdline.ends_with(" core serve"))
+            .filter(|p| p.why == "exe" && procs::alive(p.pid, p.stat.start) && p.cmdline.ends_with(" core serve"))
             .collect()
     }
 }
@@ -565,7 +573,7 @@ impl Instance {
             procs::reap_orphans();
             procs::scan(&self.home.0.base, tree)
                 .into_iter()
-                .filter(|p| p.stat.state != 'Z')
+                .filter(|p| procs::alive(p.pid, p.stat.start))
                 .filter(|p| p.why != "descendant" || !others.iter().any(|o| procs::refers(p.pid, o).is_some()))
                 .collect()
         };
@@ -711,17 +719,17 @@ mod tests {
         };
         let live = root("live", Some(format!("{me} {start}\n")));
         let dead = root("dead", Some(format!("{me} {}\n", start + 1)));
-        let garbled = root("garbled", Some("x".to_owned()));
+        let half_written = root("half", Some(String::new()));
         let fresh = root("fresh", None);
         prune_abandoned(&parent);
         assert!(
-            live.exists() && fresh.exists(),
+            live.exists() && fresh.exists() && half_written.exists(),
             "a live owner, or a root being created, is kept"
         );
-        assert!(
-            !dead.exists() && !garbled.exists(),
-            "an owner that is gone (or unreadable) is pruned"
-        );
+        assert!(!dead.exists(), "an owner that is gone is pruned");
+        assert_eq!(parse_owner("12 345\n"), Some((12, 345)));
+        assert_eq!(parse_owner("12"), None);
+        assert_eq!(parse_owner("x 1"), None);
         remove_tree(&parent);
     }
 

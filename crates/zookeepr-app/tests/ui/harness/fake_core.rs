@@ -272,7 +272,7 @@ fn wait_for<T>(inbox: &Inbox, what: &str, mut pick: impl FnMut(&DaemonMsg) -> Op
                     }
                 }
                 Item::Ended(why) => panic!("FakeCore link ended waiting for {what}: {why}"),
-                Item::Stream { .. } => {}
+                Item::Stream { .. } | Item::NoWelcome => {}
             }
         }
         assert!(start.elapsed() < PATIENCE, "FakeCore: timed out waiting for {what}");
@@ -305,8 +305,7 @@ pub struct Connected {
 pub fn connect(driver: &mut Driver, base: &str) {
     let core = FakeCore::get(base);
     let one = lock(&APP);
-    let mut spec = environments().remove(0);
-    spec.launch = Some(core.launch.clone());
+    let spec = environments(core.launch.clone(), &[]).remove(0);
     let root = driver
         .cx
         .update_window(driver.window, |view, window, cx| {

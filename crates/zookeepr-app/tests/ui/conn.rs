@@ -188,9 +188,9 @@ fn fixture(id: &str) -> Fixture {
 }
 
 /// A temp `ZOOKEEPR_HOME` (short, for the socket path limit) with a fake `HOME`; its core is killed on drop.
-struct Home {
-    root: PathBuf,
-    pids: Vec<u32>,
+pub(crate) struct Home {
+    pub(crate) root: PathBuf,
+    pub(crate) pids: Vec<u32>,
     _one: MutexGuard<'static, ()>,
 }
 
@@ -198,7 +198,7 @@ struct Home {
 static ONE_CORE: Mutex<()> = Mutex::new(());
 
 impl Home {
-    fn new() -> Home {
+    pub(crate) fn new() -> Home {
         let guard = ONE_CORE.lock().unwrap_or_else(PoisonError::into_inner);
         static N: AtomicU32 = AtomicU32::new(0);
         let root = std::env::temp_dir().join(format!(
@@ -215,12 +215,12 @@ impl Home {
         }
     }
 
-    fn state(&self) -> PathBuf {
+    pub(crate) fn state(&self) -> PathBuf {
         self.root.join("state")
     }
 
     /// The child environment: this home only, no systemd user manager (the core starts detached with `setsid`).
-    fn env(&self) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+    pub(crate) fn env(&self) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
         vec![
             ("ZOOKEEPR_HOME".into(), self.root.clone().into()),
             ("HOME".into(), self.root.join("fakehome").into()),
@@ -230,7 +230,7 @@ impl Home {
         ]
     }
 
-    fn spec(&self) -> EnvSpec {
+    pub(crate) fn spec(&self) -> EnvSpec {
         let mut launch = Launch::native(zookeepr_bin());
         launch.env = self.env();
         launch.clear_env = true;
@@ -260,15 +260,17 @@ fn kill9(pid: u32) {
 }
 
 /// The connected root view in a headless window.
-struct App {
-    driver: Driver,
-    root: Entity<RootView>,
+pub(crate) struct App {
+    pub(crate) driver: Driver,
+    pub(crate) root: Entity<RootView>,
 }
 
 impl App {
-    fn open(home: &Home) -> App {
+    pub(crate) fn open(home: &Home) -> App {
         let backend = Backend::NoGpu;
         let (mut cx, missing) = new_context(backend);
+        // The palette text steps edit with the app's key bindings, as in production.
+        cx.update(|cx| zookeepr_app::ui::text_input::bind_keys(cx).unwrap_or_else(|e| panic!("bind_keys: {e:?}")));
         let notifies = Rc::new(std::cell::Cell::new(0));
         let mut root = None;
         let logical = (1000.0, 600.0);
@@ -288,13 +290,13 @@ impl App {
         App { driver, root }
     }
 
-    fn read<R>(&mut self, f: impl FnOnce(&RootView, &gpui::App) -> R) -> R {
+    pub(crate) fn read<R>(&mut self, f: impl FnOnce(&RootView, &gpui::App) -> R) -> R {
         let root = self.root.clone();
         self.driver.cx.update(|cx| f(root.read(cx), cx))
     }
 
     /// Draws frames and lets the reader threads deliver until `done` holds.
-    fn wait(&mut self, what: &str, mut done: impl FnMut(&mut App) -> bool) {
+    pub(crate) fn wait(&mut self, what: &str, mut done: impl FnMut(&mut App) -> bool) {
         let start = Instant::now();
         loop {
             self.driver.capture();
@@ -321,7 +323,7 @@ impl App {
         }
     }
 
-    fn phase(&mut self) -> Option<Phase> {
+    pub(crate) fn phase(&mut self) -> Option<Phase> {
         self.read(|r, _| r.phase())
     }
 
@@ -333,7 +335,7 @@ impl App {
             .expect("banner")
     }
 
-    fn connected(&mut self, home: &mut Home) -> u32 {
+    pub(crate) fn connected(&mut self, home: &mut Home) -> u32 {
         self.wait("the core's welcome and snapshot", |a| {
             a.phase() == Some(Phase::Connected)
         });
@@ -343,7 +345,7 @@ impl App {
     }
 
     /// The mirror text of the visible tab.
-    fn screen(&mut self) -> Option<String> {
+    pub(crate) fn screen(&mut self) -> Option<String> {
         self.read(|r, cx| {
             let id = r.active_tab()?;
             let view = r.terminal_view(id)?;
@@ -361,7 +363,7 @@ impl App {
 
     /// Opens a tab with `Ctrl+Shift+T`, waits for its paint, types `command` and waits for `want` on a line of
     /// its own.
-    fn new_tab_and_run(&mut self, command: &str, want: &str) {
+    pub(crate) fn new_tab_and_run(&mut self, command: &str, want: &str) {
         let before = self.read(|r, cx| r.tab_ids(cx));
         self.driver.keys("ctrl-shift-t");
         self.wait("the new tab", |a| {

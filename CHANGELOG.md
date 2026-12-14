@@ -17,6 +17,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `zookeepr-app` starts at login in the tray (`app.start_at_login`, on by default): a `HKCU\…\Run` entry on
   Windows, `~/.config/autostart/zookeepr.desktop` on Linux. Turning the setting off removes the entry; an autostart
   file you wrote yourself is never changed. `zookeepr-app --background` starts without a window.
+- `config.toml` now applies to the app and its cores: `[keys]` rebindings, shell and scrollback settings, and
+  hidden environments. Changes are picked up on window focus or with "Reload config"; "Open config" opens the file.
+- `zookeepr-app` writes `app.log` in its state directory (5 MiB, one rotation, filtered by `ZOOKEEPR_LOG`),
+  including each `core connect` bridge's errors; the CLI logs to stderr only.
+- Tabs can be renamed and moved from the palette. A program that exits with a non-zero code keeps its tab with
+  "Exited with code N" and Restart / Close tab.
+- On Windows, the rail lists your WSL distros (except `docker-desktop*` and `[environments] hidden`); a stopped
+  distro asks before starting.
+- A tab stays in its project after `cd` to another directory.
 - Cargo workspace skeleton: `ghostty-vt-sys`, `zookeepr-vt`, `zookeepr-proto`, `zookeepr`, `zookeepr-app` and the
   test-only `zookeepr-testkit`.
 - `zookeepr core serve` runs the per-environment core daemon (Linux): single instance per home, owner-only socket,

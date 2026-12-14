@@ -3,7 +3,6 @@
 
 pub mod a11y;
 pub mod contrast;
-#[cfg(target_os = "linux")]
 pub mod fake_core;
 pub mod fonts;
 pub mod golden;

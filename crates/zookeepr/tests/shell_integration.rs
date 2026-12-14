@@ -740,21 +740,41 @@ fn pwsh_user_prompt_preserved() {
     );
 }
 
+/// The files a first interactive start of `shell` leaves under a temp `HOME` that has `existing`, relative to it.
+/// Shells write some on their own (history, completion caches and dumps, fish's `config.fish` and
+/// `fish_variables`); which ones depends on the version, so the plain run is the baseline.
+fn files_after_start(shell: Shell, integrated: bool) -> (Rig, std::collections::BTreeSet<PathBuf>) {
+    let temp = Temp::new();
+    temp.write_home("existing.txt", "keep me\n");
+    if shell == Shell::Zsh {
+        temp.write_home(".zshenv", "# existing\n");
+        temp.write_home(".zshrc", "# existing\n");
+    }
+    let mut options = Options::new(shell.path().unwrap());
+    options.integrated = integrated;
+    let mut rig = Rig::start(temp, &options);
+    if integrated {
+        rig.first_prompt();
+    } else {
+        rig.run_until("echo READY_42", "READY_42");
+    }
+    assert_eq!(rig.exit().code, Some(0));
+    let home = rig.temp.home();
+    let files = rig
+        .temp
+        .home_files()
+        .into_keys()
+        .map(|path| path.strip_prefix(&home).unwrap().to_owned())
+        .collect();
+    (rig, files)
+}
+
 /// AC-SHELL-11: scripts in the versioned dir, user files untouched.
 #[test]
 fn scripts_in_versioned_dir_rc_untouched() {
     for shell in installed() {
-        let temp = Temp::new();
-        // Only these exist: nothing here may change, and no rc file may appear next to them.
-        temp.write_home("existing.txt", "keep me\n");
-        if shell == Shell::Zsh {
-            temp.write_home(".zshenv", "# existing\n");
-            temp.write_home(".zshrc", "# existing\n");
-        }
-        let before = temp.home_files();
-        let mut rig = Rig::start(temp, &Options::new(shell.path().unwrap()));
-        rig.first_prompt();
-        assert_eq!(rig.exit().code, Some(0));
+        let (_plain, baseline) = files_after_start(shell, false);
+        let (rig, after) = files_after_start(shell, true);
         let shell_dir = rig.temp.shell_dir();
         for script in shell_integration::SCRIPTS {
             assert_eq!(
@@ -765,27 +785,22 @@ fn scripts_in_versioned_dir_rc_untouched() {
             );
         }
         assert!(shell_dir.starts_with(rig.temp.core()));
-        let after = rig.temp.home_files();
-        for (path, bytes) in &before {
-            assert_eq!(after.get(path), Some(bytes), "{shell:?}: {} changed", path.display());
+        // The pre-existing files are byte-identical.
+        let home = rig.temp.home();
+        assert_eq!(fs::read_to_string(home.join("existing.txt")).unwrap(), "keep me\n");
+        if shell == Shell::Zsh {
+            assert_eq!(fs::read_to_string(home.join(".zshenv")).unwrap(), "# existing\n");
+            assert_eq!(fs::read_to_string(home.join(".zshrc")).unwrap(), "# existing\n");
         }
-        // What the shells write for themselves: history, completion caches and dumps.
-        let is_shell_own = |path: &Path| {
-            let text = path.to_string_lossy();
-            text.contains("history")
-                || text.contains("/.zcompdump")
-                || text.contains("/.cache/fish/")
-                || text.contains("/.local/share/fish/")
-                // fish 4 writes its own empty config on the first start, with or without us.
-                || (fish_marks_itself(shell) && text.ends_with("/.config/fish/config.fish"))
-        };
-        let created: Vec<&PathBuf> = after
-            .keys()
-            .filter(|path| !before.contains_key(*path) && !is_shell_own(path))
-            .collect();
-        assert_eq!(created, Vec::<&PathBuf>::new(), "{shell:?}: files created under HOME");
+        // Nothing appears that the same shell does not write by itself: no rc file, no cache entry of ours.
+        let extra: Vec<&PathBuf> = after.difference(&baseline).collect();
+        assert_eq!(
+            extra,
+            Vec::<&PathBuf>::new(),
+            "{shell:?}: files created because of the integration"
+        );
         let ours: Vec<&PathBuf> = after
-            .keys()
+            .iter()
             .filter(|path| path.to_string_lossy().contains("zookeepr"))
             .collect();
         assert_eq!(
