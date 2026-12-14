@@ -31,15 +31,15 @@ Everything above is PASS from run [49239191976](https://github.com/MojangPlsFix/
 | 1 GiB, 64 KiB chunks | on, no exclusions | PASS | 0.696 s | 1471 / 2942 MiB/s |
 | 1 GiB, jitter ≤ 256 KiB | on, no exclusions | PASS | 0.651 s | 1573 / 3146 MiB/s |
 
-Two earlier runs on other runner VMs gave 0.65–1.4 s for the 1 GiB runs (about 730–1580 MiB/s each way), so treat the numbers as "≥ 700 MiB/s on a shared runner". The core's real traffic is PTY output, orders of magnitude below this. Defender real-time scanning made no measurable difference to the socket path (it scans the 0-byte reparse file, not the stream).
+Two earlier runs on other runner VMs gave 0.65–1.4 s for the 1 GiB runs (about 730–1580 MiB/s each way), so treat the numbers as "≥ 700 MiB/s on a shared runner". The core's real traffic is PTY output, orders of magnitude below this. Defender real-time scanning showed no consistent difference (on: 1471 and 1573 MiB/s; as found: 1424 and 1500 MiB/s; an earlier run had 1000 and 732 on versus 1170 and 1236 off, which is runner noise of the same size).
 
 ## Path length (D45, PLAN §IPC)
 
 - `uds_windows 1.2.1` copies the path into `sockaddr_un.sun_path[108]` and rejects `bytes.len() >= 108`: at most **107 UTF-8 bytes plus the NUL**. Windows takes `sun_path` as UTF-8 (a path with `é`, `日`, `😀` binds, and `read_dir` returns the name unchanged).
 - Fixed suffix `\zookeepr\run\core.sock` is 23 bytes, so **`%LOCALAPPDATA%` ≤ 84 bytes** (83 with the PLAN's "≤ 106 bytes + NUL" rule, which stays as the conservative limit; the measured boundary is one byte higher).
-- For the standard layout `C:\Users\<name>\AppData\Local`, the username can be at most **61 bytes** (60 under the PLAN rule): 61 ASCII characters, 20 CJK characters (3 bytes each, plus one ASCII), or 15 emoji. 62 bytes failed (`日` × 21 = 63 bytes failed, `日` × 20 + `a` = 61 passed).
+- For the standard layout `C:\Users\<name>\AppData\Local`, the username can be at most **61 bytes** (60 under the PLAN rule): 61 ASCII characters, 20 CJK characters (3 bytes each, plus one ASCII), or 15 emoji. `日` × 20 + `a` (61 bytes) passed, `日` × 21 (63 bytes) was rejected.
 - Cases run (all `as-expected`): `C:\Users\<non-ASCII pad>\AppData\Local\zookeepr\run\core.sock` at 100, 105, 106, 107 (bind OK) and 108, 109, 110 bytes (rejected); the same under `%LOCALAPPDATA%\zk-s6-sim\<non-ASCII pad>\zookeepr\run\core.sock` at 105–107 (OK) and 108–109 (rejected); `C:\Users\zk-s6-Zoë-日本語-😀\…` (71 bytes, OK).
-- A longer `%LOCALAPPDATA%` (redirected profiles, long or CJK usernames) must fail at resolution with a clear message, as PLAN says. Sockets on the machine-wide `%TEMP%` are not an alternative (same limit, shared location).
+- A longer `%LOCALAPPDATA%` (redirected profiles, long or CJK usernames) must fail at resolution with a clear message, as PLAN says.
 
 ## ACL (D45, PLAN §IPC)
 
@@ -72,7 +72,7 @@ So the D43 mapping on Windows is: `ConnectionRefused` → "not running" (spawn p
 
 ## D45 decision
 
-Keep D45: Windows uses AF_UNIX via `uds_windows =1.2.1` at `%LOCALAPPDATA%\zookeepr\run\core.sock`; the named-pipe-with-overlapped-I/O fallback is **not triggered** (NOT-RUN, nothing failed). Sign-off needed from the user: none for the fallback. Two refinements to record in D45/PLAN: (a) the measured limit is 107 bytes (PLAN's 106 is a safe margin, keep it); (b) ACL creation is "DACL at `CreateDirectoryW` time, only the user's SID, compare by SID".
+Keep D45: Windows uses AF_UNIX via `uds_windows =1.2.1` at `%LOCALAPPDATA%\zookeepr\run\core.sock`; the named-pipe-with-overlapped-I/O fallback is **not triggered** (NOT-RUN, nothing failed). No user sign-off is needed (the gate passed on the primary). Two refinements to record in D45/PLAN: (a) the measured limit is 107 bytes (PLAN's 106 is a safe margin, keep it); (b) ACL creation is "DACL at `CreateDirectoryW` time, only the user's SID, compare by SID".
 
 ## Pins
 
@@ -89,6 +89,6 @@ Keep D45: Windows uses AF_UNIX via `uds_windows =1.2.1` at `%LOCALAPPDATA%\zooke
 
 | Item | Why | Where |
 |---|---|---|
-| Defender on a real desktop (Defender with the default exclusions-free policy, SmartScreen, a third-party AV/EDR) | CI proves Defender real-time protection with no exclusions on Server 2022; a desktop SKU with cloud protection and behaviour monitoring in a user session was not available | manual: run `s6-uds echo` and the gate on the Windows 11 box |
+| Defender on a real desktop (Defender with the default exclusions-free policy, SmartScreen, a third-party AV/EDR) | CI proves Defender real-time protection with no exclusions on Server 2022; a desktop SKU with cloud protection and behaviour monitoring in a user session was not available | manual: run `s6-uds echo` and `run-gate.ps1` on the local Windows machine once it has a toolchain, or the built `s6-uds.exe` from the run artifact build |
 | Second user in a real interactive session (fast user switching), and a non-elevated token of the same user | CI used a created local user started through `Start-Process -Credential`; a standard (non-admin) interactive second user and UAC's filtered token of the *same* SID (should be allowed: same SID) were not exercised | manual, same checklist |
 | Named-pipe fallback with overlapped I/O | not triggered; nothing in this gate failed | only if D45 is reopened |
