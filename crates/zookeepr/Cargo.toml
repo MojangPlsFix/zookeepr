@@ -41,7 +41,9 @@ libc = "0.2"
 # conpty.dll), `IO` (`CancelSynchronousIo`), `Environment` (registry env refresh), `SystemInformation` (System32
 # `cmd.exe`), `Wdk_System_Threading` + `Kernel` + `Diagnostics_Debug` (the foreground's parent, command line, cwd).
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Registry", "Wdk_System_SystemInformation", "Win32_System_Threading", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Console", "Win32_System_Pipes", "Win32_System_LibraryLoader", "Win32_System_IO", "Win32_System_Environment", "Win32_System_SystemInformation", "Wdk_System_Threading", "Win32_System_Kernel", "Win32_System_Diagnostics_Debug"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Registry", "Wdk_System_SystemInformation", "Win32_System_Threading", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Console", "Win32_System_Pipes", "Win32_System_LibraryLoader", "Win32_System_IO", "Win32_System_Environment", "Win32_System_SystemInformation", "Wdk_System_Threading", "Win32_System_Kernel", "Win32_System_Diagnostics_Debug", "Win32_Security_Authorization"] }
+# The core socket (D45, S6): AF_UNIX on Windows; user-only DACLs via `Win32_Security_Authorization` above.
+uds_windows = "=1.2.1"
 
 [features]
 test-hooks = []

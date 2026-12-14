@@ -33,6 +33,9 @@ jobs:
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: just@1.59.0
+      - uses: ./.github/actions/cargo-tools
+        with:
+          crates: cargo-nextest@=0.9.152
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: windows-msvc-ghostty-${{ env.GHOSTTY_VT_VERSION }}
@@ -43,6 +46,6 @@ jobs:
           cargo clippy --locked -p zookeepr --all-targets -- -D warnings
           cargo clippy --locked -p zookeepr-app --no-default-features --all-targets -- -D warnings
       - name: test zookeepr
-        run: cargo test --locked -p zookeepr --no-fail-fast
+        run: cargo nextest run --locked -p zookeepr
       - name: test zookeepr-app (win_job)
-        run: cargo test --locked -p zookeepr-app --no-default-features --lib -- win_job
+        run: cargo nextest run --locked -p zookeepr-app --no-default-features --lib -E 'test(/win_job/)'
