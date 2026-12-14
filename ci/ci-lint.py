@@ -9,7 +9,7 @@ Needs python3 and `yq` (mikefarah, preinstalled on GitHub runners) to read YAML;
 Rules:
   yaml-parses            every workflow and action file parses (and passes actionlint when available)
   pinned-actions         every `uses:` is owner/repo[/path]@<40 hex> (local ./ paths and digest-pinned docker:// excepted)
-  no-continue-on-error   `continue-on-error` appears only on the ci.yml `windows` job, with a comment naming M0.B5b
+  no-continue-on-error   no workflow or action uses `continue-on-error` (M0.B5b removed the windows job's)
   no-22.04-runner        no job runs on ubuntu-22.04
   concurrency            every workflow cancels in-progress runs
   no-retries             no `--retries` flag, no nextest profile with retries > 0
@@ -105,26 +105,15 @@ def check_uses(rel: str, doc) -> None:
             err("pinned-actions", f"{rel}: `uses: {v}` is not pinned by a 40-hex commit SHA")
 
 
-def check_continue_on_error(rel: str, text: str, doc) -> None:
-    jobs = doc.get("jobs") or {}
-    for p, k, v in walk(doc):
-        if k != "continue-on-error":
-            continue
-        job = p[1] if len(p) >= 2 and p[0] == "jobs" else None
-        at_job_level = len(p) == 2
-        if not (rel.endswith("workflows/ci.yml") and job == "windows" and at_job_level and v is True):
-            err("no-continue-on-error", f"{rel}: `continue-on-error` outside the documented ci.yml `windows` job ({'/'.join(map(str, p)) or 'top level'})")
-    if rel.endswith("workflows/ci.yml") and jobs.get("windows", {}).get("continue-on-error") is True:
-        lines = text.splitlines()
-        idx = next((i for i, l in enumerate(lines) if "continue-on-error" in l and not l.lstrip().startswith("#")), None)
-        window = "\n".join(lines[max(0, (idx or 0) - 6): idx]) if idx is not None else ""
-        if "M0.B5b" not in window:
-            err("no-continue-on-error", f"{rel}: the windows job's `continue-on-error` needs a comment above it naming M0.B5b")
+def check_continue_on_error(rel: str, doc) -> None:
+    for p, k, _ in walk(doc):
+        if k == "continue-on-error":
+            err("no-continue-on-error", f"{rel}: `continue-on-error` at {'/'.join(map(str, p)) or 'top level'}")
 
 
 def check_workflow_generic(rel: str, text: str, doc, recipes: set) -> None:
     check_uses(rel, doc)
-    check_continue_on_error(rel, text, doc)
+    check_continue_on_error(rel, doc)
     conc = doc.get("concurrency")
     if not isinstance(conc, dict) or conc.get("cancel-in-progress") is not True:
         err("concurrency", f"{rel}: needs top-level `concurrency` with `cancel-in-progress: true`")
@@ -268,7 +257,7 @@ def main() -> int:
         doc = load_yaml(path)
         if doc is not None:
             check_uses(str(path.relative_to(ROOT)), doc)
-            check_continue_on_error(str(path.relative_to(ROOT)), path.read_text(), doc)
+            check_continue_on_error(str(path.relative_to(ROOT)), doc)
     check_nextest()
     jf = (ROOT / "justfile").read_text()
     if re.search(r"--retries\b", jf):

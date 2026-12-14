@@ -1,7 +1,7 @@
 # M0.S1 + S2: libghostty-vt on Linux and Windows
 
 Date: 2026-12-14. Box: Fedora 45 on WSL2 (kernel 6.18.58.1-microsoft-standard-WSL2), AMD Ryzen 7 9800X3D (16 threads), glibc 2.44.
-Scope: ROADMAP M0.S1 and the Linux half of M0.B5 (M0.B5a). S2 is not run (see [S2](#s2-libghostty-vt-on-windows)).
+Scope: ROADMAP M0.S1 and the Linux half of M0.B5 (M0.B5a); S2 and M0.B5b ran on GitHub `windows-2022` runners (see [S2 Windows](#s2-windows)).
 
 ## Verdict
 
@@ -128,8 +128,77 @@ cd ../.. && cargo test -p ghostty-vt-sys && cargo build -p ghostty-vt-sys --targ
    with Rust's `compiler_builtins` on gnu or musl.
 7. `GhosttyTerminalProgramStatus` is 80 bytes on x86_64 as the header states (asserted at compile time in the spike's hand-written FFI).
 
-## S2: libghostty-vt on Windows
+## S2 Windows
 
-**NOT-RUN.** Blocked on the MSVC Build Tools (M0.B2: VS 2022 Build Tools with the C++ workload and Windows SDK are not installed on the
-Windows side), so neither the import-lib/DLL mode nor the Zig-built static MSVC library can be linked or run. D16's Windows link mode stays
-open; M0.B5b follows S2.
+Scope: ROADMAP M0.S2 and M0.B5b. Run on GitHub-hosted `windows-2022` (no MSVC on the local Windows side), workflow
+`.github/workflows/spike-s2.yml`, branch `spike/s2`. Passing run: https://github.com/MojangPlsFix/zookeepr/actions/runs/49237562070
+(artifact `s2-results`). Earlier runs on the same branch:
+[49234273763](https://github.com/MojangPlsFix/zookeepr/actions/runs/49234273763) and
+[49235949264](https://github.com/MojangPlsFix/zookeepr/actions/runs/49235949264) (failures fixed below).
+
+**S2: PASS with try 1** (official prebuilt `ghostty-vt.dll` + import lib, linked by MSVC). Try 2 (Zig-built
+`x86_64-windows-msvc` static lib) was not needed and not run.
+
+### Gate
+
+| S2 gate item (ROADMAP §M0) | Verdict | Measured |
+|---|---|---|
+| chosen mode links `zookeepr.exe` and `zookeepr-app.exe` with `+crt-static`, no unresolved symbols | PASS | `spikes/s2-ghostty-win` builds both exes (console + `windows_subsystem = "windows"`) in release (`lto = "fat"`, `codegen-units = 1`) with `-C target-feature=+crt-static` from `.cargo/config.toml` (visible in the `rustc` lines of `spike-build.txt`); link.exe succeeded with `ghostty-vt.lib` |
+| at runtime both exes pass the S1 parse test | PASS | both: `h`/`i` at (0,0)/(1,0) with fg `Palette(1)`, (2,0) empty; exit 0; wall 23 ms (`zookeepr.exe`, cold) / 6 ms (`zookeepr-app.exe`) |
+| at runtime both exes pass the `OSC 7501;?` probe/reply | PASS | both: exactly 1 `WRITE_PTY` reply, 80 bytes, byte-equal to `crates/zookeepr-vt/tests/fixtures/osc7501_probe_reply.bin`; 0 program-status callbacks |
+| `dumpbin /dependents`: no `vcruntime140` | PASS | none in either exe, nor in `ghostty-vt.dll` |
+| DLL mode: only `ghostty-vt.dll` beyond system DLLs | PASS | spike exes: `ghostty-vt.dll`, `KERNEL32.dll`, `ntdll.dll`, `api-ms-win-core-synch-l1-2-0.dll` (264 192 bytes each) |
+| exes run from a directory holding only the exe + `ghostty-vt.dll` | PASS | staged in `$RUNNER_TEMP\s2-stage`; with the DLL removed `zookeepr.exe` exits `0xC0000135` (STATUS_DLL_NOT_FOUND), so the DLL beside the exe is the one loaded |
+| fresh Windows desktop / Defender / SmartScreen on the unsigned DLL | NOT-RUN (manual) | needs a real desktop session |
+
+The spike exes are stand-ins named like the real ones: the workspace `zookeepr.exe`/`zookeepr-app.exe` do not call
+libghostty-vt yet, so link.exe drops the import and their `dumpbin /dependents` lists only system DLLs
+(`kernel32`, `ntdll`, `bcryptprimitives`, `api-ms-win-core-synch-l1-2-0`; 482 304 / 292 352 bytes). The stand-ins
+link the same `zookeepr-vt` → `ghostty-vt-sys` path the daemon and app will use.
+
+`ghostty-vt.dll` (2 655 744 bytes) imports `ntdll`, `KERNEL32` and the UCRT API sets
+(`api-ms-win-crt-{heap,runtime,environment,private,stdio,string}-l1-1-0`). These are system DLLs on Windows 10+
+(the UCRT is an OS component), so the zip needs no redistributable. It is a Zig `windows-gnu` build, but the C ABI
+is the same and MSVC link.exe accepts its import lib.
+
+### Pins
+
+| What | Pin |
+|---|---|
+| Runner | `windows-2022`, MSVC 14.29.30133 (`dumpbin` path), VS 2022 Enterprise |
+| Rust | 1.100.1, `x86_64-pc-windows-msvc`, `+crt-static` |
+| ghostty-vt Windows zip | `ghostty-vt-1.1.0-x86_64-windows-gnu.zip` SHA-256 `60682358c929102311e06f73581359bbf2f14deeb6aa146ceb56d013755a2d7c` (justfile `GHOSTTY_VT_WIN_SHA256`) |
+| `bin/ghostty-vt.dll` | SHA-256 `ee214517b438c068ef941d7c60cba24b92df00bc61b5810118756c66bac040a1` |
+| `lib/ghostty-vt.lib` (import lib, 57 796 bytes) | SHA-256 `937450db3857c0aa3adb11d0fc88ac54b9c3ee48b42410c6beb85d728627c493` |
+| Actions | same SHAs as `ci.yml`: checkout `3d3c42e5…` v7.0.1, install-action `062d8285…` v2.91.1, rust-cache `d1527c8f…` v2.9.3, upload-artifact `cf430e03…` v7.0.2 |
+
+### M0.B5b: `ghostty-vt-sys` on Windows
+
+- `build.rs` Windows branch (x86_64 MSVC only, other Windows targets panic): links `dylib=ghostty-vt` against
+  `third_party/ghostty-vt-1.1.0-x86_64-windows-gnu/lib/ghostty-vt.lib` (or `$GHOSTTY_VT_WIN_DIR`), panicking with
+  "run `just fetch`" when the zip is not unpacked. It copies the import lib and `ghostty-vt.dll` into `OUT_DIR` and
+  links from there: cargo adds in-target link-search dirs to `PATH` for `cargo test`/`cargo run`, so test binaries
+  find the DLL. It also copies the DLL into `target/<profile>/` beside the built exes.
+- Finding (run 49234273763): Rust 1.100's build-dir layout puts test binaries in
+  `target\debug\build\<pkg>\<hash>\out\`, not `deps\`, so copying the DLL beside them by path does not work
+  (STATUS_DLL_NOT_FOUND). The `PATH` route above works in both layouts.
+- `src/lib.rs` exposes the committed `bindings_windows.rs` on `target_os = "windows"`. `tests/smoke.rs` and every
+  `zookeepr-vt` module and test file now build on Linux and Windows. The stale-bindings check (`just bindgen` via
+  `ci/bindgen.sh`) already regenerates both `bindings_linux.rs` and `bindings_windows.rs`.
+- Finding: on MSVC, bindgen types C enums as `i32` (`c_int`), not `u32`. So `zookeepr-vt::Key` is `repr(i32)` on
+  Windows and `repr(u32)` elsewhere, and the style-tag and underline matches convert to the binding's enum type alias.
+- Linux-only test pieces (they read `/proc`): `zookeepr-vt/tests/drop.rs` (RSS) and `hooks.rs::osc7_9_9_1337_cwd_decoding`
+  (hostname). Windows equivalents are not written yet.
+- `cargo test --locked -p ghostty-vt-sys -p zookeepr-vt` on windows-2022: 0 failures (smoke 1, unit 16, hooks 11,
+  input 25, options 7, parse 9, render 21, render_hold 8, text 26), 8 s with a warm cache. `cargo clippy --workspace
+  --all-targets -D warnings` and `cargo test --workspace` are clean on Windows, so `continue-on-error` is removed from
+  the `ci.yml` `windows` job and `ci-lint`'s `no-continue-on-error` rule now forbids it everywhere.
+
+### Decisions to record (orchestrator edits DECISIONS)
+
+- **D16**: the Windows link mode is the **official prebuilt `ghostty-vt.dll` + import lib** from
+  `ghostty-vt-1.1.0-x86_64-windows-gnu.zip`, linked by MSVC with `+crt-static` (try 1 passed, so no Zig-built MSVC static
+  lib, and Zig is not needed on Windows). The DLL sits beside both exes.
+- **D55**: the Windows zip ships `ghostty-vt.dll` next to `zookeepr.exe` and `zookeepr-app.exe` (the "if used" case
+  applies). It needs no VC++ redistributable: the exes link the CRT statically and the DLL uses only the OS UCRT.
+  M5.B1's `vcruntime140` import check should also cover `ghostty-vt.dll`.

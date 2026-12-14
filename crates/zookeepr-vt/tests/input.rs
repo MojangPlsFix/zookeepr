@@ -1,5 +1,5 @@
 //! Input encoders (M1.T3): key (legacy, kitty, modifyOtherKeys, win32-input), mouse, focus and paste (AC-VT-25).
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", target_os = "windows"))]
 
 use zookeepr_vt::input::*;
 use zookeepr_vt::{Hooks, Terminal};

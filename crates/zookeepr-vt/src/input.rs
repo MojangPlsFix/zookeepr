@@ -4,7 +4,7 @@
 //! what the program in the PTY asked for (DECCKM, kitty flags, modifyOtherKeys, mouse tracking and format,
 //! bracketed paste, win32-input mode 9001). Each `encode` appends to a caller-owned `Vec<u8>` and returns the
 //! number of bytes appended (0 when the event produces no output, e.g. a mouse motion inside the same cell).
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", target_os = "windows"))]
 // bindgen names C enum values `<Enum>_<VARIANT>`; they are used as constants here.
 #![allow(non_upper_case_globals)]
 
@@ -101,7 +101,9 @@ impl KeyAction {
 
 /// A physical key (W3C `KeyboardEvent.code` naming), independent of layout and modifiers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(u32)]
+// `GhosttyKey` is `u32` on Linux and `i32` on MSVC (C enums are `int` there).
+#[cfg_attr(target_os = "windows", repr(i32))]
+#[cfg_attr(not(target_os = "windows"), repr(u32))]
 pub enum Key {
     Unidentified = GhosttyKey_GHOSTTY_KEY_UNIDENTIFIED,
     Backquote = GhosttyKey_GHOSTTY_KEY_BACKQUOTE,

@@ -1,13 +1,11 @@
 //! Every hook fires with the right payload (AC-VT-03, AC-VT-15, AC-VT-16, AC-VT-19; OSC 52 per D44).
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", target_os = "windows"))]
 
 mod common;
 
 use common::{Event, Prompt, Recorder, Status, recorded, row_text};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use zookeepr_vt::{
-    Hooks, OscTerminator, PromptKind, ReportedCwd, StatusKind, StatusState, Terminal, UNKNOWN_OSC_MAX_PAYLOAD,
-};
+use zookeepr_vt::{Hooks, OscTerminator, PromptKind, StatusKind, StatusState, Terminal, UNKNOWN_OSC_MAX_PAYLOAD};
 
 const REPORT: &[u8] = include_bytes!("fixtures/osc7501_report.bin");
 const PROBE_REPLY: &[u8] = include_bytes!("fixtures/osc7501_probe_reply.bin");
@@ -108,6 +106,8 @@ fn osc7501_working_progress_and_ris_clear() {
     );
 }
 
+// `/proc` hostname: the OSC 7 local-host cases run on Linux only.
+#[cfg(target_os = "linux")]
 fn hostname() -> String {
     std::fs::read_to_string("/proc/sys/kernel/hostname")
         .unwrap()
@@ -116,11 +116,12 @@ fn hostname() -> String {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn osc7_9_9_1337_cwd_decoding() {
     let host = hostname();
     let (mut t, rec) = recorded();
     let cwd = |host: Option<&str>, path: &str| {
-        Event::Cwd(ReportedCwd {
+        Event::Cwd(zookeepr_vt::ReportedCwd {
             host: host.map(str::to_owned),
             path: path.to_owned(),
         })

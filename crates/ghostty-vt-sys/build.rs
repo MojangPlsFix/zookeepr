@@ -5,8 +5,16 @@
 //!
 //! Linux: links `target/ghostty-vt/<zig-target>/lib/libghostty-vt.a` when `just vt-lib <zig-target>` already built
 //! it; otherwise runs the same offline `zig build` (`--system` deps from `third_party/`) into `OUT_DIR`. Only the
-//! static archive is ever linked. The Windows link mode is decided by spike S2 and is not handled here yet: on
-//! other targets this script links nothing and the crate exposes no bindings.
+//! static archive is ever linked.
+//!
+//! Windows (MSVC, spike S2 / D16 DLL mode): links the import lib `lib/ghostty-vt.lib` from the official prebuilt
+//! zip `third_party/ghostty-vt-<v>-x86_64-windows-gnu/` (`just fetch`). The import lib and `bin/ghostty-vt.dll` are
+//! copied into `OUT_DIR`, which is the link search path: cargo puts in-target search paths on `PATH` for
+//! `cargo test`/`cargo run`, so test binaries find the DLL wherever the build-dir layout puts them. The DLL is also
+//! copied into the profile directory (`target/<profile>/`) beside the built exes. `GHOSTTY_VT_WIN_DIR` points at an
+//! unpacked zip elsewhere (scratch copies of the tree).
+//!
+//! Other targets link nothing and the crate exposes no bindings.
 
 use std::env;
 use std::path::{Path, PathBuf};
@@ -18,9 +26,64 @@ fn main() {
     println!("cargo::rerun-if-changed=build.rs");
     println!("cargo::rerun-if-env-changed=ZIG");
     println!("cargo::rerun-if-env-changed=GHOSTTY_VT_LIB_DIR");
-    if var("CARGO_CFG_TARGET_OS") == "linux" {
-        link_linux();
+    println!("cargo::rerun-if-env-changed=GHOSTTY_VT_WIN_DIR");
+    match var("CARGO_CFG_TARGET_OS").as_str() {
+        "linux" => link_linux(),
+        "windows" => link_windows(),
+        _ => {}
     }
+}
+
+fn link_windows() {
+    let abi = var("CARGO_CFG_TARGET_ENV");
+    let arch = var("CARGO_CFG_TARGET_ARCH");
+    assert!(
+        abi == "msvc" && arch == "x86_64",
+        "ghostty-vt-sys: unsupported Windows target {arch}-{abi} (x86_64-pc-windows-msvc only)"
+    );
+    let zip_dir = match env::var("GHOSTTY_VT_WIN_DIR") {
+        Ok(dir) => PathBuf::from(dir),
+        Err(_) => PathBuf::from(var("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(2)
+            .expect("crates/ghostty-vt-sys sits two levels below the workspace")
+            .join(format!(
+                "third_party/ghostty-vt-{GHOSTTY_VT_VERSION}-x86_64-windows-gnu"
+            )),
+    };
+    let lib_dir = zip_dir.join("lib");
+    let dll = zip_dir.join("bin").join("ghostty-vt.dll");
+    if !lib_dir.join("ghostty-vt.lib").is_file() || !dll.is_file() {
+        panic!(
+            "ghostty-vt-sys: {} has no lib\\ghostty-vt.lib and bin\\ghostty-vt.dll: run `just fetch`",
+            zip_dir.display()
+        );
+    }
+    println!("cargo::rerun-if-changed={}", dll.display());
+
+    let out = PathBuf::from(var("OUT_DIR"));
+    // OUT_DIR is `<target>/<profile>/build/ghostty-vt-sys[-/]<hash>/out` in both cargo build-dir layouts.
+    let profile_dir = out
+        .ancestors()
+        .find(|p| p.file_name().is_some_and(|n| n == "build"))
+        .and_then(Path::parent)
+        .expect("OUT_DIR lies under <target>/<profile>/build");
+    let copies = [
+        (lib_dir.join("ghostty-vt.lib"), out.join("ghostty-vt.lib")),
+        (dll.clone(), out.join("ghostty-vt.dll")),
+        (dll, profile_dir.join("ghostty-vt.dll")),
+    ];
+    for (from, to) in copies {
+        std::fs::copy(&from, &to).unwrap_or_else(|e| {
+            panic!(
+                "ghostty-vt-sys: cannot copy {} to {}: {e}",
+                from.display(),
+                to.display()
+            )
+        });
+    }
+    println!("cargo::rustc-link-search=native={}", out.display());
+    println!("cargo::rustc-link-lib=dylib=ghostty-vt");
 }
 
 fn var(key: &str) -> String {

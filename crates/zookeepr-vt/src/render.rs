@@ -17,7 +17,7 @@
 //! The terminal is only touched in [`RenderState::update`] (libghostty's `begin_update`), so a caller that shares the
 //! terminal behind a lock can release it before [`RenderState::frame`] reads the rows.
 
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", target_os = "windows"))]
 // bindgen names C enum values `<Enum>_<VARIANT>`; they are matched as patterns here.
 #![allow(non_upper_case_globals)]
 
@@ -588,7 +588,9 @@ impl RenderState {
             self.read_text()?
         };
 
-        let underline = match (u32::from(style.flags) & GHOSTTY_STYLE_UNDERLINE_MASK) >> GHOSTTY_STYLE_UNDERLINE_SHIFT {
+        let underline = match ((u32::from(style.flags) & GHOSTTY_STYLE_UNDERLINE_MASK) >> GHOSTTY_STYLE_UNDERLINE_SHIFT)
+            as GhosttySgrUnderline
+        {
             GhosttySgrUnderline_GHOSTTY_SGR_UNDERLINE_NONE => Underline::None,
             GhosttySgrUnderline_GHOSTTY_SGR_UNDERLINE_DOUBLE => Underline::Double,
             GhosttySgrUnderline_GHOSTTY_SGR_UNDERLINE_CURLY => Underline::Curly,
@@ -673,7 +675,7 @@ fn rgb(c: GhosttyColorRgb) -> Rgb {
 }
 
 fn style_color(c: GhosttyStyleColor, palette: &[Rgb; 256]) -> Option<Rgb> {
-    match u32::from(c.tag) {
+    match GhosttyStyleColorTag::from(c.tag) {
         // SAFETY: the tag says `palette` is the active union field (style.h).
         GhosttyStyleColorTag_GHOSTTY_STYLE_COLOR_PALETTE => Some(palette[usize::from(unsafe { c.value.palette })]),
         // SAFETY: the tag says `rgb` is the active union field (style.h).

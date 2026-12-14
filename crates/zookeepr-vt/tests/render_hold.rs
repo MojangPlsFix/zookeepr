@@ -1,5 +1,5 @@
 //! Render hold (synchronized output, mode 2026) and its 1 s cap, with an injected clock (M1.T2).
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", target_os = "windows"))]
 
 use std::time::{Duration, Instant};
 use zookeepr_vt::render::{Dirty, Frame, RENDER_HOLD_CAP, RenderState, Row};
