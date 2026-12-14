@@ -43,11 +43,31 @@ fn osc7501_reply(s: &Seq) -> bool {
 }
 
 const QUERIES: &[Query] = &[
-    Query { name: "da1", bytes: b"\x1b[c", is_reply: da1_reply },
-    Query { name: "dsr", bytes: b"\x1b[5n", is_reply: dsr_reply },
-    Query { name: "cpr", bytes: b"\x1b[6n", is_reply: cpr_reply },
-    Query { name: "osc7501", bytes: b"\x1b]7501;?\x1b\\", is_reply: osc7501_reply },
-    Query { name: "osc7501-bel", bytes: b"\x1b]7501;?\x07", is_reply: osc7501_reply },
+    Query {
+        name: "da1",
+        bytes: b"\x1b[c",
+        is_reply: da1_reply,
+    },
+    Query {
+        name: "dsr",
+        bytes: b"\x1b[5n",
+        is_reply: dsr_reply,
+    },
+    Query {
+        name: "cpr",
+        bytes: b"\x1b[6n",
+        is_reply: cpr_reply,
+    },
+    Query {
+        name: "osc7501",
+        bytes: b"\x1b]7501;?\x1b\\",
+        is_reply: osc7501_reply,
+    },
+    Query {
+        name: "osc7501-bel",
+        bytes: b"\x1b]7501;?\x07",
+        is_reply: osc7501_reply,
+    },
 ];
 
 struct Args {
@@ -71,7 +91,12 @@ fn parse_args() -> Result<Args, String> {
             "--queries" => {
                 a.queries = val()?
                     .split(',')
-                    .map(|n| QUERIES.iter().find(|q| q.name == n).ok_or_else(|| format!("unknown query {n}")))
+                    .map(|n| {
+                        QUERIES
+                            .iter()
+                            .find(|q| q.name == n)
+                            .ok_or_else(|| format!("unknown query {n}"))
+                    })
                     .collect::<Result<_, _>>()?;
             }
             "--timeout-ms" => a.timeout = Duration::from_millis(val()?.parse().map_err(|e| format!("{e}"))?),
@@ -203,8 +228,18 @@ mod term {
                 if SetConsoleMode(hin, ENABLE_VIRTUAL_TERMINAL_INPUT) == 0 {
                     return Err(last_error("SetConsoleMode(stdin)"));
                 }
-                let t = Self { hin, hout, in_mode, out_mode, pending: Vec::new() };
-                if SetConsoleMode(hout, out_mode | ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING) == 0 {
+                let t = Self {
+                    hin,
+                    hout,
+                    in_mode,
+                    out_mode,
+                    pending: Vec::new(),
+                };
+                if SetConsoleMode(
+                    hout,
+                    out_mode | ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING,
+                ) == 0
+                {
                     return Err(last_error("SetConsoleMode(stdout)"));
                 }
                 // Typeahead (the Enter that started us) is not a reply.
@@ -302,13 +337,18 @@ mod term {
 
         pub fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
             let mut out = std::io::stdout().lock();
-            out.write_all(bytes).and_then(|()| out.flush()).map_err(|e| format!("write stdout: {e}"))
+            out.write_all(bytes)
+                .and_then(|()| out.flush())
+                .map_err(|e| format!("write stdout: {e}"))
         }
 
         pub fn read(&mut self, deadline: Instant) -> Result<Vec<u8>, String> {
             let mut buf = [0u8; 4096];
             while Instant::now() < deadline {
-                let n = std::io::stdin().lock().read(&mut buf).map_err(|e| format!("read stdin: {e}"))?;
+                let n = std::io::stdin()
+                    .lock()
+                    .read(&mut buf)
+                    .map_err(|e| format!("read stdin: {e}"))?;
                 if n > 0 {
                     return Ok(buf[..n].to_vec());
                 }

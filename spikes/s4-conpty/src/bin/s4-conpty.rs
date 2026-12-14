@@ -111,16 +111,66 @@ function global:prompt {
         required: bool,
     }
     const OSC_GATES: &[OscGate] = &[
-        OscGate { name: "osc7", data: b"7;file://", exact: false, required: true },
-        OscGate { name: "osc133-A", data: b"133;A", exact: true, required: true },
-        OscGate { name: "osc133-B", data: b"133;B", exact: true, required: true },
-        OscGate { name: "osc133-C", data: b"133;C", exact: true, required: true },
-        OscGate { name: "osc133-D", data: b"133;D;", exact: false, required: true },
-        OscGate { name: "osc7501-working-st", data: b"7501;state=working:app=zk-s4", exact: true, required: true },
-        OscGate { name: "osc7501-done-bel", data: b"7501;state=done:app=zk-s4:msg=ZG9uZQ==", exact: true, required: true },
-        OscGate { name: "osc9-notify", data: b"9;zk-s4 notify", exact: true, required: true },
-        OscGate { name: "osc9;4-progress", data: b"9;4;1;42", exact: true, required: false },
-        OscGate { name: "osc9;9-cwd", data: b"9;9;C:\\zk-s4", exact: true, required: false },
+        OscGate {
+            name: "osc7",
+            data: b"7;file://",
+            exact: false,
+            required: true,
+        },
+        OscGate {
+            name: "osc133-A",
+            data: b"133;A",
+            exact: true,
+            required: true,
+        },
+        OscGate {
+            name: "osc133-B",
+            data: b"133;B",
+            exact: true,
+            required: true,
+        },
+        OscGate {
+            name: "osc133-C",
+            data: b"133;C",
+            exact: true,
+            required: true,
+        },
+        OscGate {
+            name: "osc133-D",
+            data: b"133;D;",
+            exact: false,
+            required: true,
+        },
+        OscGate {
+            name: "osc7501-working-st",
+            data: b"7501;state=working:app=zk-s4",
+            exact: true,
+            required: true,
+        },
+        OscGate {
+            name: "osc7501-done-bel",
+            data: b"7501;state=done:app=zk-s4:msg=ZG9uZQ==",
+            exact: true,
+            required: true,
+        },
+        OscGate {
+            name: "osc9-notify",
+            data: b"9;zk-s4 notify",
+            exact: true,
+            required: true,
+        },
+        OscGate {
+            name: "osc9;4-progress",
+            data: b"9;4;1;42",
+            exact: true,
+            required: false,
+        },
+        OscGate {
+            name: "osc9;9-cwd",
+            data: b"9;9;C:\\zk-s4",
+            exact: true,
+            required: false,
+        },
     ];
 
     #[derive(Clone, Copy)]
@@ -220,7 +270,10 @@ function global:prompt {
                 Mode::Bundled(dir) => {
                     let console = dir.join("x64").join("OpenConsole.exe");
                     if !console.is_file() {
-                        return Err(format!("{} is missing (conpty.dll would fall back silently)", console.display()));
+                        return Err(format!(
+                            "{} is missing (conpty.dll would fall back silently)",
+                            console.display()
+                        ));
                     }
                     LoadLibraryExW(
                         wide(dir.join("conpty.dll")).as_ptr(),
@@ -315,7 +368,9 @@ function global:prompt {
             Seq::Csi { body, fin: b'n' } if body == b"5" => Some(("dsr", DSR_REPLY.to_vec())),
             Seq::Csi { body, fin: b'n' } if body == b"6" => Some(("cpr", CPR_REPLY.to_vec())),
             Seq::Osc { data, st: true } if data == b"7501;?" => Some(("osc7501", [OSC7501_REPLY, b"\x1b\\"].concat())),
-            Seq::Osc { data, st: false } if data == b"7501;?" => Some(("osc7501-bel", [OSC7501_REPLY, b"\x07"].concat())),
+            Seq::Osc { data, st: false } if data == b"7501;?" => {
+                Some(("osc7501-bel", [OSC7501_REPLY, b"\x07"].concat()))
+            }
             _ => None,
         };
         if let Some((_, r)) = &reply
@@ -325,13 +380,12 @@ function global:prompt {
         }
         let mut log = sh.log.lock().unwrap();
         let query_like = match &s {
-            Seq::Csi { body, fin } => {
-                matches!(fin, b'c' | b'n' | b't') || (*fin == b'p' && body.ends_with(b"$"))
-            }
+            Seq::Csi { body, fin } => matches!(fin, b'c' | b'n' | b't') || (*fin == b'p' && body.ends_with(b"$")),
             Seq::Osc { .. } => reply.is_some(),
         };
         if query_like {
-            log.queries.push((ms, vt::escape(&vt::encode(&s)), reply.as_ref().map_or("-", |r| r.0)));
+            log.queries
+                .push((ms, vt::escape(&vt::encode(&s)), reply.as_ref().map_or("-", |r| r.0)));
         }
         match s {
             Seq::Osc { data, st } => {
@@ -483,7 +537,11 @@ function global:prompt {
             }
             ResumeThread(pi.hThread);
             CloseHandle(pi.hThread);
-            Ok(Child { process: pi.hProcess, job, pid: pi.dwProcessId })
+            Ok(Child {
+                process: pi.hProcess,
+                job,
+                pid: pi.dwProcessId,
+            })
         }
     }
 
@@ -508,7 +566,11 @@ function global:prompt {
             Mode::Inbox => "inbox",
             Mode::Bundled(_) => "bundled",
         };
-        let scenario_name = if args.scenario == Scenario::Pwsh { "pwsh" } else { "direct" };
+        let scenario_name = if args.scenario == Scenario::Pwsh {
+            "pwsh"
+        } else {
+            "direct"
+        };
         let _ = writeln!(
             rep,
             "s4 label={} mode={mode_name} scenario={scenario_name} module={} size={COLS}x{ROWS} flags=0",
@@ -538,7 +600,11 @@ function global:prompt {
             let _ = writeln!(rep, "s4 console_host pid={pid} image={}", vt::escape(image.as_bytes()));
         }
 
-        let sh = Arc::new(Shared { t0, input: Mutex::new(H(in_w)), log: Mutex::new(Log::default()) });
+        let sh = Arc::new(Shared {
+            t0,
+            input: Mutex::new(H(in_w)),
+            log: Mutex::new(Log::default()),
+        });
         let (tx, rx) = mpsc::channel();
         let reader_thread = {
             let (sh, out) = (Arc::clone(&sh), H(out_r));
@@ -642,7 +708,12 @@ function global:prompt {
             log.first_output_ms.map_or("-".into(), |m| format!("{m:.1}"))
         );
         for (ms, data, st) in &log.oscs {
-            let _ = writeln!(rep, "s4 osc t_ms={ms:.1} term={} data={}", if *st { "ST" } else { "BEL" }, vt::escape(data));
+            let _ = writeln!(
+                rep,
+                "s4 osc t_ms={ms:.1} term={} data={}",
+                if *st { "ST" } else { "BEL" },
+                vt::escape(data)
+            );
         }
         for (ms, seq, answered) in &log.queries {
             let _ = writeln!(rep, "s4 query t_ms={ms:.1} seq={seq} answered={answered}");
@@ -690,7 +761,11 @@ function global:prompt {
             let replies: usize = f.get("replies").and_then(|v| v.parse().ok()).unwrap_or(0);
             let first: Option<f64> = f.get("first_ms").and_then(|v| v.parse().ok());
             let reply = f.get("reply").map(|v| vt::unescape(v)).unwrap_or_default();
-            let forwarded = log.queries.iter().filter(|(ms, _, kind)| *ms >= start && *kind == q).count();
+            let forwarded = log
+                .queries
+                .iter()
+                .filter(|(ms, _, kind)| *ms >= start && *kind == q)
+                .count();
             let ours: Vec<u8> = match q {
                 "da1" => DA1_REPLY.to_vec(),
                 "dsr" => DSR_REPLY.to_vec(),
@@ -716,9 +791,18 @@ function global:prompt {
         }
         if probe_lines == 0 {
             pass = false;
-            let _ = writeln!(rep, "gate roundtrip FAIL no zk-probe result at {}", vt::escape(probe_out.display().to_string().as_bytes()));
+            let _ = writeln!(
+                rep,
+                "gate roundtrip FAIL no zk-probe result at {}",
+                vt::escape(probe_out.display().to_string().as_bytes())
+            );
         }
-        let _ = writeln!(rep, "s4 verdict={} label={}", if pass { "PASS" } else { "FAIL" }, args.label);
+        let _ = writeln!(
+            rep,
+            "s4 verdict={} label={}",
+            if pass { "PASS" } else { "FAIL" },
+            args.label
+        );
         print!("{rep}");
         std::fs::write(args.out.join(format!("{}.report.txt", args.label)), &rep).map_err(|e| e.to_string())?;
         Ok(pass)

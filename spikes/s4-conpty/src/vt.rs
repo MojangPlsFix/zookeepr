@@ -39,7 +39,11 @@ impl Default for Scanner {
 
 impl Scanner {
     pub fn new() -> Self {
-        Self { state: State::Ground, buf: Vec::new(), overflow: false }
+        Self {
+            state: State::Ground,
+            buf: Vec::new(),
+            overflow: false,
+        }
     }
 
     /// True when the scanner is between sequences.
@@ -80,7 +84,10 @@ impl Scanner {
     fn emit_osc(&mut self, st: bool, out: &mut impl FnMut(Seq)) {
         self.state = State::Ground;
         if !self.overflow {
-            out(Seq::Osc { data: std::mem::take(&mut self.buf), st });
+            out(Seq::Osc {
+                data: std::mem::take(&mut self.buf),
+                st,
+            });
         }
     }
 
@@ -96,7 +103,10 @@ impl Scanner {
                 0x40..=0x7e => {
                     self.state = State::Ground;
                     if !self.overflow {
-                        out(Seq::Csi { body: std::mem::take(&mut self.buf), fin: b });
+                        out(Seq::Csi {
+                            body: std::mem::take(&mut self.buf),
+                            fin: b,
+                        });
                     }
                 }
                 0x20..=0x3f => self.push(b),
@@ -140,9 +150,12 @@ impl Scanner {
 pub fn encode(seq: &Seq) -> Vec<u8> {
     match seq {
         Seq::Csi { body, fin } => [b"\x1b[".as_slice(), body, &[*fin]].concat(),
-        Seq::Osc { data, st } => {
-            [b"\x1b]".as_slice(), data, if *st { b"\x1b\\".as_slice() } else { b"\x07".as_slice() }].concat()
-        }
+        Seq::Osc { data, st } => [
+            b"\x1b]".as_slice(),
+            data,
+            if *st { b"\x1b\\".as_slice() } else { b"\x07".as_slice() },
+        ]
+        .concat(),
     }
 }
 
@@ -181,7 +194,10 @@ pub fn unescape(s: &str) -> Vec<u8> {
                     continue;
                 }
                 b'x' if i + 4 <= b.len() => {
-                    if let Some(v) = std::str::from_utf8(&b[i + 2..i + 4]).ok().and_then(|h| u8::from_str_radix(h, 16).ok()) {
+                    if let Some(v) = std::str::from_utf8(&b[i + 2..i + 4])
+                        .ok()
+                        .and_then(|h| u8::from_str_radix(h, 16).ok())
+                    {
                         out.push(v);
                         i += 4;
                         continue;
@@ -220,9 +236,18 @@ mod tests {
         assert_eq!(
             v,
             vec![
-                Seq::Osc { data: b"7501;?".to_vec(), st: true },
-                Seq::Csi { body: b"?62;22".to_vec(), fin: b'c' },
-                Seq::Osc { data: b"133;A".to_vec(), st: false },
+                Seq::Osc {
+                    data: b"7501;?".to_vec(),
+                    st: true
+                },
+                Seq::Csi {
+                    body: b"?62;22".to_vec(),
+                    fin: b'c'
+                },
+                Seq::Osc {
+                    data: b"133;A".to_vec(),
+                    st: false
+                },
             ]
         );
     }
@@ -230,13 +255,25 @@ mod tests {
     #[test]
     fn esc_inside_osc_aborts_and_starts_csi() {
         let v = scan(&[b"\x1b]7;file://x\x1b[6n"]);
-        assert_eq!(v, vec![Seq::Csi { body: b"6".to_vec(), fin: b'n' }]);
+        assert_eq!(
+            v,
+            vec![Seq::Csi {
+                body: b"6".to_vec(),
+                fin: b'n'
+            }]
+        );
     }
 
     #[test]
     fn dcs_string_is_skipped() {
         let v = scan(&[b"\x1bP1$r0m\x1b\\\x1b[c"]);
-        assert_eq!(v, vec![Seq::Csi { body: vec![], fin: b'c' }]);
+        assert_eq!(
+            v,
+            vec![Seq::Csi {
+                body: vec![],
+                fin: b'c'
+            }]
+        );
     }
 
     #[test]
