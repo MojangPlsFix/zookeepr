@@ -9,11 +9,11 @@ use std::ptr::{null, null_mut};
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, LocalFree};
 use windows_sys::Win32::Security::Authorization::{
     ConvertSecurityDescriptorToStringSecurityDescriptorW, ConvertSidToStringSidW,
-    ConvertStringSecurityDescriptorToSecurityDescriptorW, GetNamedSecurityInfoW, SDDL_REVISION_1,
-    SE_FILE_OBJECT, SetNamedSecurityInfoW,
+    ConvertStringSecurityDescriptorToSecurityDescriptorW, ConvertStringSidToSidW, GetNamedSecurityInfoW,
+    SDDL_REVISION_1, SE_FILE_OBJECT, SetNamedSecurityInfoW,
 };
 use windows_sys::Win32::Security::{
-    ACL, DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, OWNER_SECURITY_INFORMATION,
+    ACL, DACL_SECURITY_INFORMATION, EqualSid, GetSecurityDescriptorDacl, OWNER_SECURITY_INFORMATION,
     PROTECTED_DACL_SECURITY_INFORMATION, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
 };
 use windows_sys::Win32::Storage::FileSystem::CreateDirectoryW;
@@ -188,6 +188,27 @@ pub fn sddl_of(path: &Path) -> io::Result<String> {
     Ok(unsafe { take_wide(s) })
 }
 
+/// SDDL prints some SIDs as aliases (the built-in Administrator, RID 500, comes back as `LA`), so compare the SIDs
+/// themselves, not the strings.
+fn sid_eq(a: &str, b: &str) -> bool {
+    if a == b {
+        return true;
+    }
+    unsafe {
+        let (wa, wb) = (wide(OsStr::new(a)), wide(OsStr::new(b)));
+        let (mut pa, mut pb) = (null_mut(), null_mut());
+        let mut eq = false;
+        if ConvertStringSidToSidW(wa.as_ptr(), &mut pa) != 0 {
+            if ConvertStringSidToSidW(wb.as_ptr(), &mut pb) != 0 {
+                eq = EqualSid(pa, pb) != 0;
+                LocalFree(pb);
+            }
+            LocalFree(pa);
+        }
+        eq
+    }
+}
+
 /// Verdict on an SDDL: the DACL has at least one ACE and every ACE is an Allow for `sid` alone.
 /// `need_protected` additionally demands the `P` (no inheritance) flag, which a directory we created must carry.
 pub fn verify_owner_only(sddl: &str, sid: &str, need_protected: bool) -> Result<(), String> {
@@ -208,7 +229,7 @@ pub fn verify_owner_only(sddl: &str, sid: &str, need_protected: bool) -> Result<
         if f[0] != "A" {
             return Err(format!("ACE `{ace}` is not a plain Allow"));
         }
-        if f[5] != sid {
+        if !sid_eq(f[5], sid) {
             return Err(format!("ACE `{ace}` grants a principal other than {sid}"));
         }
         n += 1;

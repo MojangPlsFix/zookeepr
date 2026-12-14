@@ -85,10 +85,25 @@ try {
     Write-Host 'Set-MpPreference ok'
 } catch { Write-Host "Set-MpPreference failed: $_" }
 try { Start-Service WinDefend -ErrorAction Stop } catch { Write-Host "Start-Service WinDefend: $_" }
+# The runner image excludes C:\ and D:\ from scanning; remove the exclusions so Defender really inspects the test files.
+$exBefore = @((Get-MpPreference).ExclusionPath)
+try { Remove-MpPreference -ExclusionPath $exBefore -ErrorAction Stop; Write-Host "removed exclusions: $($exBefore -join ', ')" } catch { Write-Host "Remove-MpPreference failed: $_" }
 Start-Sleep -Seconds 5
 $def1 = Defender-Status 'forced-on'
-$defOn = $def1 -and $def1.RealTimeProtectionEnabled -and $def1.AntivirusEnabled
-$defForced = if ($def1) { "AM=$($def1.AMServiceEnabled) RTP=$($def1.RealTimeProtectionEnabled) IOAV=$($def1.IoavProtectionEnabled) Behavior=$($def1.BehaviorMonitorEnabled) sig=$($def1.AntivirusSignatureVersion)" } else { 'unavailable' }
+$exAfter = @((Get-MpPreference).ExclusionPath)
+# Proof that real-time scanning is live: the EICAR test string (split so this file itself is not flagged) must be removed.
+$eicar = 'X5O!P%@AP[4\PZX54(P^)7CC)7}' + '$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*'
+$eicarPath = "$work\eicar-probe.txt"
+$eicarBlocked = $false
+try {
+    [IO.File]::WriteAllText($eicarPath, $eicar)
+    for ($i = 0; $i -lt 30; $i++) { Start-Sleep -Milliseconds 500; if (-not (Test-Path $eicarPath)) { $eicarBlocked = $true; break } }
+    if (-not $eicarBlocked) { try { $null = Get-Content $eicarPath -ErrorAction Stop } catch { $eicarBlocked = $true } }
+} catch { $eicarBlocked = $true; Write-Host "EICAR write refused: $_" }
+Remove-Item $eicarPath -Force -ErrorAction SilentlyContinue
+"EICAR probe blocked by Defender: $eicarBlocked; exclusions before: $($exBefore -join ', '); after: $($exAfter -join ', ')" | Tee-Object -FilePath "$Results\defender-eicar.txt" | Out-Host
+$defOn = $def1 -and $def1.RealTimeProtectionEnabled -and $def1.AntivirusEnabled -and $eicarBlocked
+$defForced = if ($def1) { "exclusions=[$($exAfter -join ',')] eicar_blocked=$eicarBlocked AM=$($def1.AMServiceEnabled) RTP=$($def1.RealTimeProtectionEnabled) IOAV=$($def1.IoavProtectionEnabled) Behavior=$($def1.BehaviorMonitorEnabled) sig=$($def1.AntivirusSignatureVersion)" } else { 'unavailable' }
 Section 'G1 echo, Defender real-time protection on'
 $g1on = $true
 $g1on = (Echo-Run 'defon-1GiB-64KiB' @('--bytes', '1073741824', '--chunk', '65536')) -and $g1on
@@ -235,7 +250,9 @@ if (-not $secondUser) {
     $rows = @()
     foreach ($k in $targets.Keys) { $rows += "$k=" + $(if (-not $res[$k]) { 'no-run' } elseif ($res[$k].Out -match 'RESULT ok') { 'connected' } elseif ($res[$k].Out -match 'RESULT denied-or-failed') { ($res[$k].Out -split "`n" | Select-String 'RESULT denied' | Select-Object -First 1).ToString().Trim() } else { 'unknown' }) }
     $g4Detail = $rows -join '; '
-    $ranAsU2 = $res['open'] -and ($res['open'].Out -match 'zkspike2')
+    $u2sid = (Get-LocalUser -Name $u2).SID.Value
+    Write-Host "second user SID: $u2sid; this process: $((Get-LocalUser | Where-Object { $_.SID.Value -like '*-500' }).Name)"
+    $ranAsU2 = $res['open'] -and ($res['open'].Out -match [regex]::Escape("token-sid=$u2sid"))
     if (-not $res['open']) { $g4 = 'NOT-RUN'; $g4Detail = "could not start a process as $u2 by any method (Start-Process -Credential, powershell.exe 5.1, schtasks); $g4Detail" }
     elseif (-not $ranAsU2) { $g4 = 'NOT-RUN'; $g4Detail = "ran, but not as ${u2}: $g4Detail" }
     elseif ($res['open'].Out -notmatch 'RESULT ok') { $g4 = 'NOT-RUN'; $g4Detail = "control (open dir) did not connect, so a denial proves nothing: $g4Detail" }
@@ -251,6 +268,11 @@ $serveSaw | Out-File "$Results\serve-accepted.txt" -Encoding utf8
 
 # ---------------------------------------------------------------- Defender after
 Section 'Defender after'
+try {
+    $t = Get-Date
+    Start-MpScan -ScanType CustomScan -ScanPath $work -ErrorAction Stop
+    "custom scan of $work completed in $([int]((Get-Date) - $t).TotalSeconds) s" | Tee-Object -FilePath "$Results\defender-scan.txt" | Out-Host
+} catch { "Start-MpScan failed: $_" | Tee-Object -FilePath "$Results\defender-scan.txt" | Out-Host }
 $def2 = Defender-Status 'after'
 try {
     Get-MpThreatDetection -ErrorAction Stop | Select-Object ThreatID, InitialDetectionTime, Resources | Format-List | Out-String | Tee-Object -FilePath "$Results\defender-detections.txt" | Out-Host

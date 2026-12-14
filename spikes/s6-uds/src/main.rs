@@ -95,11 +95,11 @@ mod win {
         std::process::exit(code);
     }
 
+    /// The token's SID is authoritative; `USERNAME` is inherited from the parent when launched with `-Credential`.
     fn who() -> String {
         let user = std::env::var("USERNAME").unwrap_or_default();
-        let dom = std::env::var("USERDOMAIN").unwrap_or_default();
         let sid = acl::current_user_sid().unwrap_or_else(|e| format!("<{e}>"));
-        format!("{dom}\\{user} sid={sid}")
+        format!("env-user={user} token-sid={sid}")
     }
 
     fn info() -> i32 {
