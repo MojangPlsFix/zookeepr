@@ -544,6 +544,14 @@ jobs:
           path: test-bins
       - name: int
         run: ci/run-archived.sh test-bins test-int
+      - name: DIAG-TEMP
+        if: failure()
+        run: |
+          ls -la target/debug | head -60; ls -R target/debug/conpty | head
+          export ZOOKEEPR_HOME="$RUNNER_TEMP/zkh"; mkdir -p "$ZOOKEEPR_HOME"
+          echo "--- status"; target/debug/zookeepr.exe core status 2>&1 | head -20 || true
+          echo "--- connect"; echo '' | timeout 20 target/debug/zookeepr.exe core connect 2>&1 | head -20 || true
+          ls -R "$ZOOKEEPR_HOME" | head -40
       - name: budget
         env:
           GITHUB_TOKEN: ${{ github.token }}
