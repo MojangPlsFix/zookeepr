@@ -1,6 +1,6 @@
 //! `read_text`, selection gestures, select-all and viewport scrolling (M1.T4; feeds AC-CLI-24 `terminal read` and
 //! AC-PERSIST-23).
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", target_os = "windows"))]
 
 mod common;
 

@@ -5,8 +5,14 @@
 //!
 //! Linux: links `target/ghostty-vt/<zig-target>/lib/libghostty-vt.a` when `just vt-lib <zig-target>` already built
 //! it; otherwise runs the same offline `zig build` (`--system` deps from `third_party/`) into `OUT_DIR`. Only the
-//! static archive is ever linked. The Windows link mode is decided by spike S2 and is not handled here yet: on
-//! other targets this script links nothing and the crate exposes no bindings.
+//! static archive is ever linked.
+//!
+//! Windows (MSVC, spike S2 / D16 DLL mode): links the import lib `lib/ghostty-vt.lib` from the official prebuilt
+//! zip `third_party/ghostty-vt-<v>-x86_64-windows-gnu/` (`just fetch`) and copies `bin/ghostty-vt.dll` into the
+//! profile directory (`target/<profile>/`) and its `deps/` and `examples/`, so built exes, tests and examples find
+//! it beside them. `GHOSTTY_VT_WIN_DIR` points at an unpacked zip elsewhere (scratch copies of the tree).
+//!
+//! Other targets link nothing and the crate exposes no bindings.
 
 use std::env;
 use std::path::{Path, PathBuf};
@@ -18,8 +24,62 @@ fn main() {
     println!("cargo::rerun-if-changed=build.rs");
     println!("cargo::rerun-if-env-changed=ZIG");
     println!("cargo::rerun-if-env-changed=GHOSTTY_VT_LIB_DIR");
-    if var("CARGO_CFG_TARGET_OS") == "linux" {
-        link_linux();
+    println!("cargo::rerun-if-env-changed=GHOSTTY_VT_WIN_DIR");
+    match var("CARGO_CFG_TARGET_OS").as_str() {
+        "linux" => link_linux(),
+        "windows" => link_windows(),
+        _ => {}
+    }
+}
+
+fn link_windows() {
+    let abi = var("CARGO_CFG_TARGET_ENV");
+    let arch = var("CARGO_CFG_TARGET_ARCH");
+    assert!(
+        abi == "msvc" && arch == "x86_64",
+        "ghostty-vt-sys: unsupported Windows target {arch}-{abi} (x86_64-pc-windows-msvc only)"
+    );
+    let zip_dir = match env::var("GHOSTTY_VT_WIN_DIR") {
+        Ok(dir) => PathBuf::from(dir),
+        Err(_) => PathBuf::from(var("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(2)
+            .expect("crates/ghostty-vt-sys sits two levels below the workspace")
+            .join(format!(
+                "third_party/ghostty-vt-{GHOSTTY_VT_VERSION}-x86_64-windows-gnu"
+            )),
+    };
+    let lib_dir = zip_dir.join("lib");
+    let dll = zip_dir.join("bin").join("ghostty-vt.dll");
+    if !lib_dir.join("ghostty-vt.lib").is_file() || !dll.is_file() {
+        panic!(
+            "ghostty-vt-sys: {} has no lib\\ghostty-vt.lib and bin\\ghostty-vt.dll: run `just fetch`",
+            zip_dir.display()
+        );
+    }
+    println!("cargo::rerun-if-changed={}", dll.display());
+    println!("cargo::rustc-link-search=native={}", lib_dir.display());
+    println!("cargo::rustc-link-lib=dylib=ghostty-vt");
+
+    // OUT_DIR is `<target>/<profile>/build/ghostty-vt-sys-<hash>/out`.
+    let out = PathBuf::from(var("OUT_DIR"));
+    let profile_dir = out
+        .ancestors()
+        .nth(3)
+        .expect("OUT_DIR sits three levels below the profile directory");
+    for dir in [
+        profile_dir.to_path_buf(),
+        profile_dir.join("deps"),
+        profile_dir.join("examples"),
+    ] {
+        std::fs::create_dir_all(&dir)
+            .and_then(|()| std::fs::copy(&dll, dir.join("ghostty-vt.dll")))
+            .unwrap_or_else(|e| {
+                panic!(
+                    "ghostty-vt-sys: cannot stage ghostty-vt.dll into {}: {e}",
+                    dir.display()
+                )
+            });
     }
 }
 

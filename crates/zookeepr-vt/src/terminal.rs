@@ -571,7 +571,7 @@ fn graphemes(grid: &GhosttyGridRef) -> Result<Vec<u32>, Error> {
 }
 
 fn color(c: GhosttyStyleColor) -> Color {
-    match u32::from(c.tag) {
+    match GhosttyStyleColorTag::from(c.tag) {
         // SAFETY: the tag says `palette` is the active union field (style.h).
         GhosttyStyleColorTag_GHOSTTY_STYLE_COLOR_PALETTE => Color::Palette(unsafe { c.value.palette }),
         GhosttyStyleColorTag_GHOSTTY_STYLE_COLOR_RGB => {

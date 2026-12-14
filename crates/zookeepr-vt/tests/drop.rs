@@ -1,6 +1,6 @@
 //! Drop safety: repeated create/write/free leaks neither libghostty memory nor hook state. Its own test binary so
 //! the RSS figures see no other test's allocations.
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", target_os = "windows"))]
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;

@@ -1,5 +1,5 @@
 //! S1 parse check through the crate's generated bindings (AC-VT-02).
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", target_os = "windows"))]
 
 use ghostty_vt_sys::*;
 use std::ptr;
@@ -72,7 +72,7 @@ fn cell(terminal: GhosttyTerminal, x: u16, y: u32) -> Cell {
 
 fn fg_palette(c: &Cell) -> Option<u8> {
     let fg = c.style.fg_color;
-    if u32::from(fg.tag) == GhosttyStyleColorTag_GHOSTTY_STYLE_COLOR_PALETTE {
+    if GhosttyStyleColorTag::from(fg.tag) == GhosttyStyleColorTag_GHOSTTY_STYLE_COLOR_PALETTE {
         // SAFETY: `palette` is the active union field when the tag says PALETTE (style.h).
         Some(unsafe { fg.value.palette })
     } else {
@@ -100,7 +100,7 @@ fn parse_red_cell() {
     assert_eq!((i.codepoint, i.has_text, fg_palette(&i)), ('i' as u32, true, Some(1)));
     assert_eq!((empty.codepoint, empty.has_text), (0, false));
     assert_eq!(
-        u32::from(empty.style.fg_color.tag),
+        GhosttyStyleColorTag::from(empty.style.fg_color.tag),
         GhosttyStyleColorTag_GHOSTTY_STYLE_COLOR_NONE
     );
 }

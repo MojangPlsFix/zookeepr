@@ -1,5 +1,5 @@
 //! Every hook fires with the right payload (AC-VT-03, AC-VT-15, AC-VT-16, AC-VT-19; OSC 52 per D44).
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", target_os = "windows"))]
 
 mod common;
 
