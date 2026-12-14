@@ -1473,7 +1473,7 @@ The method, profiles (P1 potato, P2 software), fixtures, warm/cold definitions a
 #### AC-BUD-19 — WSL pump (S5 gate)
 - **Statement:** The `core connect` pump over `wsl.exe` round-trips 1 GiB with 0 corrupt bytes at ≥ 50 MB/s. The small-message round trip has p95 ≤ 5 ms.
 - **Verify:** wsl (automatable from the Windows host)
-- **Test:** `crates/zookeepr/tests/perf_budgets.rs::wsl_pump_throughput_latency` (`docs/spikes/d-wsl-detach.md` verdict)
+- **Test:** `crates/zookeepr/tests/perf_budgets.rs::wsl_pump_throughput_latency` (`docs/spikes/d-wsl.md` verdict)
 - **Source:** D7; ROADMAP M0 S5 gate
 - **Milestone:** M0
 
@@ -1593,5 +1593,5 @@ The method, profiles (P1 potato, P2 software), fixtures, warm/cold definitions a
 | `dist/tests/install_ps1.Tests.ps1` (Pester, windows-2025) | PKG-07, PKG-08, PKG-09, PKG-11, PKG-12, PKG-13, PKG-17, PKG-25 | M5.B2 |
 | `dist/tests/install_sh.sh` (clean `ubuntu:22.04` container) | PKG-14, PKG-15, PKG-25 | M5.B2 |
 | `docs/checklists/release-evidence.md` (manual rows) | SEC-13, BUILD-11, BUILD-17, PKG-06, PKG-10, PKG-21, PKG-23, PKG-24, PKG-26, LIC-07, BUD-18, BUD-22 | M5.O2 (the single release and manual evidence file, created by M5); the BUILD-11 and BUILD-17 rows are performed in M0.B6/M0.B2 and carried into it |
-| `docs/spikes/a-ghostty.md`, `b-gpui.md`, `d-wsl-detach.md` | BUD-13, BUD-20, BUD-21, BUD-19 | M0.S1, M0.S3, M0.S5 |
+| `docs/spikes/a-ghostty.md`, `b-gpui.md`, `d-wsl.md` | BUD-13, BUD-20, BUD-21, BUD-19 | M0.S1, M0.S3, M0.S5 |
 | `docs/perf.md` | BUD-02 to BUD-22 (recorded results) | M1.X2, M5.X5 |

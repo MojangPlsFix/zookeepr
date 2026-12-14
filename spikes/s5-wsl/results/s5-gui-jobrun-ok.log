@@ -1,0 +1,43 @@
+== jobrun-ok-init-1639741: launch s5-gui.exe from jobrun-ok
+-- report /mnt/c/dev/zk-s5/reports/gui-16084.txt (gui pid 16084)
+   gui: pid 16084, chain 16084 (s5-gui.exe) <- 31264 (s5-win.exe) <- 30404 (wslhost.exe) <- 24712 (<gone>)
+   gui: in a job at start: yes
+   gui: outer job limits 0x00002800 [KILL_ON_JOB_CLOSE|BREAKAWAY_OK]
+   gui: app job limits 0x00002800 [KILL_ON_JOB_CLOSE|BREAKAWAY_OK]
+   native: bridge pid 21104
+   native: first frame kind 0 after 380 ms: {"welcome":{"proto":1,"build":"0.1.0","pid":26752,"started_ms":1797281016507,"env":{"id":"native","kind":"native","home":"C:\\Users\\fabro","shell":"powershell.exe","uid":null},"ghostty":"1.1.0","features":[],"safe_mode":false,"live_terminals":0,"persistence":"durable","warnings":[]}}
+   native: daemon pid 26752 (child of the bridge) | in app job: no | in any job: no
+   wsl: bridge pid 29260
+   wsl: first frame kind 0 after 1636 ms: {"welcome":{"proto":1,"build":"0.1.0","pid":246,"started_ms":1797281018189,"env":{"id":"wsl:zk-s5-test","kind":"wsl","home":"/home/zk","shell":"/bin/bash","uid":1000},"ghostty":"1.1.0","features":[],"safe_mode":false,"live_terminals":0,"persistence":"durable","warnings":[]}}
+   up: app job members: 32608 (conhost.exe), 29260 (wsl.exe), 26548 (conhost.exe), 34760 (wslhost.exe), 30212 (conhost.exe), 24988 (wsl.exe), 0 ([System Process])
+   up: 21104 (zookeepr.exe) <- 16084 (s5-gui.exe) <- 31264 (s5-win.exe) <- 30404 (wslhost.exe) | in app job: yes | in any job: yes
+   up: 26752 (zookeepr.exe) <- 21104 (zookeepr.exe) <- 16084 (s5-gui.exe) <- 31264 (s5-win.exe) | in app job: no | in any job: no
+   gui: chain up
+-- open a terminal in each daemon through the CLI
+{"ok":true,"result":{"cwd":"C:\\dev\\zk-s5","env":"native","id":"t_e7383e72","kind":"command","persistence":"durable","running":true,"title":"PING.EXE","worktre
+{"ok":true,"result":{"cwd":"/tmp","env":"wsl:zk-s5-test","id":"t_724b2a03","kind":"command","persistence":"durable","run
+wsl daemon 246, pty child 278
+1797281018.102 keeperd: pid 238 distro zk-s5-test mode init interop Some("/run/WSL/1_interop") (inherited WSL_INTEROP Some("/run/WSL/195_interop"))
+1797281018.206 keeperd: persistence=durable; keeper 255 245 connected 102 ms after launch
+native daemon 26752 children: 35644:OpenConsole.exe 26824:PING.EXE 
+keeper wsl.exe: 2520 22480 
+   jobrun: pid 16084 in a job with limits 0x00002800 [KILL_ON_JOB_CLOSE|BREAKAWAY_OK]
+   jobrun: closing the job while the child runs (the launcher goes away)
+== GUI 16084 exited at 1797281026204; after it:
+   bridge 21104: gone
+   bridge 29260: gone
+   native daemon 26752: alive; its children: 35644:OpenConsole.exe=alive 26824:PING.EXE=alive 
+   native core: {"ok":true,"result":{"app_attached":false,"build":"0.1.0","env":{"home":"C:\\Users\\fabro","id":"native","kind":"native"
+   keepers: 2520=alive 22480=alive 
+1797281018.102 keeperd: pid 238 distro zk-s5-test mode init interop Some("/run/WSL/1_interop") (inherited WSL_INTEROP Some("/run/WSL/195_interop"))
+1797281018.206 keeperd: persistence=durable; keeper 255 245 connected 102 ms after launch
+== wait 30 s (past the idle timeout) with no WSL window
+   distro running: 1
+before: wsl daemon 246, pty child 278
+after: wsl daemon 246, pty child 278
+1797281018.102 keeperd: pid 238 distro zk-s5-test mode init interop Some("/run/WSL/1_interop") (inherited WSL_INTEROP Some("/run/WSL/195_interop"))
+1797281018.206 keeperd: persistence=durable; keeper 255 245 connected 102 ms after launch
+   keepers: 2520=alive 22480=alive 
+== cleanup: stop both daemons and the keeper launcher; measure the distro stop
+{"ok":true,"result":{"stopped":true,"terminals":1}}
+{"ok":true,"result":{"stopped":true,"terminals":1}}

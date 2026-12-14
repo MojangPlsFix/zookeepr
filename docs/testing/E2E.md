@@ -668,7 +668,7 @@ Runs on `windows-2025` with `ZOOKEEPR_ALLOW_ELEVATED=1`.
   - (c) **Close a tab.** Closing a tab whose pwsh started a `zk-test-block` grandchild kills that job tree only; the other tab lives (AC-PTY-23). Ctrl+C reaches the foreground program only (AC-PTY-25).
   - (d) **App killed.** `TerminateProcess` on the app: the app's job closes, the bridges die, and the daemon and terminals live (AC-CORE-34, AC-PROTO-35). The bridge's handles do not keep pipes open (AC-CORE-32).
   - (e) **Daemon killed.** `TerminateProcess` on the daemon: every terminal tree is gone (AC-CORE-33, AC-PTY-24). The next start resumes without a duplicate `claude.exe` (AC-RESUME-24).
-  - (f) **Breakaway denied.** The app runs inside a test job without `BREAKAWAY_OK`. The daemon start fails with `breakaway_denied`, the daemon is terminated rather than left in the kill job (AC-CORE-31, AC-WSL-11), and the app shows the breakaway banner (AC-STATE-18).
+  - (f) **Launcher jobs.** The app runs inside a test outer job with `KILL_ON_JOB_CLOSE` and without `BREAKAWAY_OK`: the native core still starts, outside the app's job but inside the outer one, and reports `persistence:"degraded"` with "won't survive closing" (AC-WSL-11). A bridge started directly in a job without `BREAKAWAY_OK` fails with `breakaway_denied` and never leaves a daemon running (AC-CORE-31); the app's banner for that error is AC-STATE-18.
   - (g) **Harness resolution (M3).** A real `.exe` is preferred over `.cmd` (AC-AGENT-36). An npm shim resolves to its node entry (AC-AGENT-37). Shim-only prompt limits fail closed (AC-AGENT-38). A long prompt works with a real exe (AC-AGENT-39).
   - (h) **Install dir.** The install-dir exe can be replaced while the daemon runs (AC-UPG-02).
 - **PR:** a, c, e. **Nightly:** all.

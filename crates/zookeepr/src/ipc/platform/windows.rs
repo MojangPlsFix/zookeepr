@@ -17,7 +17,8 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_REPARSE_POINT, FindClose, FindFirstFileW, WIN32_FIND_DATAW,
 };
 use windows_sys::Win32::System::JobObjects::{
-    IsProcessInJob, JOBOBJECT_BASIC_PROCESS_ID_LIST, JobObjectBasicProcessIdList, QueryInformationJobObject,
+    IsProcessInJob, JOBOBJECT_BASIC_PROCESS_ID_LIST, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectBasicProcessIdList,
+    JobObjectExtendedLimitInformation, QueryInformationJobObject,
 };
 use windows_sys::Win32::System::Threading::{
     CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT,
@@ -344,6 +345,26 @@ fn in_job(process: HANDLE) -> io::Result<bool> {
         return Err(io::Error::last_os_error());
     }
     Ok(result != 0)
+}
+
+/// The limit flags of this process's immediate job; `None` when it is in no job or they cannot be read.
+pub fn sys_job_limits() -> Option<u32> {
+    if !in_job(current_process()).ok()? {
+        return None;
+    }
+    // SAFETY: an all-zero JOBOBJECT_EXTENDED_LIMIT_INFORMATION is a valid plain-data value.
+    let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: `info` is writable for the size passed; a null job handle names the caller's job.
+    let ok = unsafe {
+        QueryInformationJobObject(
+            std::ptr::null_mut(),
+            JobObjectExtendedLimitInformation,
+            (&raw mut info).cast(),
+            std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            std::ptr::null_mut(),
+        )
+    };
+    (ok != 0).then_some(info.BasicLimitInformation.LimitFlags)
 }
 
 /// The process ids of this process's immediate job (`QueryInformationJobObject(NULL, …)` names the innermost

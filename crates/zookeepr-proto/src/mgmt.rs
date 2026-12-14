@@ -43,6 +43,9 @@ pub struct CoreStatus {
     pub safe_mode: bool,
     pub live_terminals: u32,
     pub persistence: Persistence,
+    /// Why `persistence` is `degraded`, as user-facing text (e.g. an outer kill-on-close job on Windows).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub persistence_note: Option<String>,
     pub app_attached: bool,
     #[serde(default)]
     pub warnings: Vec<String>,

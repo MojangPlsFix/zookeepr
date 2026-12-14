@@ -17,7 +17,10 @@ use super::platform;
 use super::server::{Config, CoreLock, Lifecycle, Server};
 use crate::core::boot::{BOOT_ID_HOOK, BootFacts, parse_hook};
 use crate::core::dispatch::StopKind;
-use crate::core::info::{BUILD, DaemonInfo, PROTO_HOOK, env_info, layout_paths, proto_override};
+use crate::core::info::{
+    BUILD, DaemonInfo, OUTER_KILL_JOB, OUTER_KILL_JOB_NOTE, PROTO_HOOK, env_info, kills_on_close, layout_paths,
+    proto_override,
+};
 use crate::core::lifecycle::{self, Drain, final_state, load_of};
 use crate::core::queue::{QUEUE_CAP_HOOK, queue_cap};
 use crate::core::startup::{self, CORE_VERSION, CoreRecord, Facts, StartIo, reconcile_state};
@@ -108,7 +111,7 @@ fn boot_facts() -> BootFacts {
 fn daemon_info(layout: &Layout) -> DaemonInfo {
     let var = |key: &str| std::env::var(key).ok();
     let home = var("HOME").or_else(|| var("USERPROFILE")).unwrap_or_default();
-    DaemonInfo {
+    let mut info = DaemonInfo {
         proto: proto_override(hook(PROTO_HOOK).as_deref()),
         build: BUILD.to_owned(),
         pid: std::process::id(),
@@ -127,7 +130,17 @@ fn daemon_info(layout: &Layout) -> DaemonInfo {
         // `conpty_inbox` (D20) on Windows without the bundled ConPTY; loading it here also logs why.
         warnings: crate::pty::warnings(),
         paths: layout_paths(layout),
+    };
+    // Windows: the launcher left the app's job, but a host's kill-on-close job it could not leave still holds the
+    // daemon (RA-F8). Logged once, here; reported in `welcome`, `core.status` and the `core` banner.
+    if kills_on_close(platform::sys_job_limits()) {
+        info.in_outer_kill_job();
+        tracing::warn!(
+            code = OUTER_KILL_JOB,
+            "{OUTER_KILL_JOB_NOTE} The core runs in a kill-on-close job it could not leave; start zookeepr from the Start menu for durable terminals"
+        );
     }
+    info
 }
 
 /// The start IO over the real store.

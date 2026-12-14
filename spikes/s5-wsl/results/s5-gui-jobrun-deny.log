@@ -1,0 +1,50 @@
+== jobrun-deny-init-1638489: launch s5-gui.exe from jobrun-deny
+-- report /mnt/c/dev/zk-s5/reports/gui-37068.txt (gui pid 37068)
+   gui: pid 37068, chain 37068 (s5-gui.exe) <- 24352 (s5-win.exe) <- 30404 (wslhost.exe) <- 24712 (<gone>)
+   gui: in a job at start: yes
+   gui: outer job limits 0x00002000 [KILL_ON_JOB_CLOSE]
+   gui: app job limits 0x00002800 [KILL_ON_JOB_CLOSE|BREAKAWAY_OK]
+   native: bridge pid 15492
+   native: first frame kind 0 after 354 ms: {"welcome":{"proto":1,"build":"0.1.0","pid":25696,"started_ms":1797280891102,"env":{"id":"native","kind":"native","home":"C:\\Users\\fabro","shell":"powershell.exe","uid":null},"ghostty":"1.1.0","features":[],"safe_mode":false,"live_terminals":0,"persistence":"durable","warnings":[]}}
+   native: daemon pid 25696 (child of the bridge) | in app job: no | in any job: yes
+   wsl: bridge pid 23116
+   wsl: first frame kind 0 after 1737 ms: {"welcome":{"proto":1,"build":"0.1.0","pid":246,"started_ms":1797280892888,"env":{"id":"wsl:zk-s5-test","kind":"wsl","home":"/home/zk","shell":"/bin/bash","uid":1000},"ghostty":"1.1.0","features":[],"safe_mode":false,"live_terminals":0,"persistence":"durable","warnings":[]}}
+   up: app job members: 29816 (conhost.exe), 23116 (wsl.exe), 36436 (conhost.exe), 37412 (wslhost.exe), 31412 (conhost.exe), 23428 (wsl.exe), 0 ([System Process])
+   up: 15492 (zookeepr.exe) <- 37068 (s5-gui.exe) <- 24352 (s5-win.exe) <- 30404 (wslhost.exe) | in app job: yes | in any job: yes
+   up: 25696 (zookeepr.exe) <- 15492 (zookeepr.exe) <- 37068 (s5-gui.exe) <- 24352 (s5-win.exe) | in app job: no | in any job: yes
+   up: 23116 (wsl.exe) <- 37068 (s5-gui.exe) <- 24352 (s5-win.exe) <- 30404 (wslhost.exe) | in app job: yes | in any job: yes
+   up: 23428 (wsl.exe) <- 23116 (wsl.exe) <- 37068 (s5-gui.exe) <- 24352 (s5-win.exe) | in app job: yes | in any job: yes
+   up: 27800 (wsl.exe) <- 9360 (wslhost.exe) <- 5472 (wslservice.exe) <- 1728 (services.exe) | in app job: no | in any job: yes
+   up: 22364 (wsl.exe) <- 27800 (wsl.exe) <- 9360 (wslhost.exe) <- 5472 (wslservice.exe) | in app job: no | in any job: yes
+   gui: chain up
+-- open a terminal in each daemon through the CLI
+{"ok":true,"result":{"cwd":"C:\\dev\\zk-s5","env":"native","id":"t_f1cbcde7","kind":"command","persistence":"durable","running":true,"title":"PING.EXE","worktre
+{"ok":true,"result":{"cwd":"/tmp","env":"wsl:zk-s5-test","id":"t_410cd294","kind":"command","persistence":"durable","run
+wsl daemon 246, pty child 279
+1797280892.806 keeperd: pid 238 distro zk-s5-test mode init interop Some("/run/WSL/1_interop") (inherited WSL_INTEROP Some("/run/WSL/195_interop"))
+1797280892.909 keeperd: persistence=durable; keeper 256 245 connected 102 ms after launch
+native daemon 25696 children: 4532:OpenConsole.exe 34440:PING.EXE 
+keeper wsl.exe: 27800 22364 
+27800 (wsl.exe) <- 9360 (wslhost.exe) <- 5472 (wslservice.exe) <- 1728 (services.exe) <- 1648 (wininit.exe) | in any job: yes | visible windows: none
+22364 (wsl.exe) <- 27800 (wsl.exe) <- 9360 (wslhost.exe) <- 5472 (wslservice.exe) <- 1728 (services.exe) | in any job: yes | visible windows: none
+   jobrun: pid 37068 in a job with limits 0x00002000 [KILL_ON_JOB_CLOSE]
+   jobrun: closing the job while the child runs (the launcher goes away)
+== GUI 37068 exited at 1797280900902; after it:
+   bridge 15492: gone
+   bridge 23116: gone
+   native daemon 25696: gone; its children: 4532:OpenConsole.exe=gone 34440:PING.EXE=gone 
+   native core: {"ok":true,"result":{"running":false}}
+   keepers: 27800=alive 22364=alive 
+1797280892.806 keeperd: pid 238 distro zk-s5-test mode init interop Some("/run/WSL/1_interop") (inherited WSL_INTEROP Some("/run/WSL/195_interop"))
+1797280892.909 keeperd: persistence=durable; keeper 256 245 connected 102 ms after launch
+== wait 60 s (past the idle timeout) with no WSL window
+   distro running: 1
+before: wsl daemon 246, pty child 279
+after: wsl daemon 246, pty child 279
+1797280892.806 keeperd: pid 238 distro zk-s5-test mode init interop Some("/run/WSL/1_interop") (inherited WSL_INTEROP Some("/run/WSL/195_interop"))
+1797280892.909 keeperd: persistence=durable; keeper 256 245 connected 102 ms after launch
+   keepers: 27800=alive 22364=alive 
+== cleanup: stop both daemons and the keeper launcher; measure the distro stop
+{"error":{"code":"unavailable","message":"no core is running (No connection could be made because th
+{"ok":true,"result":{"stopped":true,"terminals":1}}
+zk-s5-test stopped 15570 ms after the reference point (resolution 0.5 s + one wsl.exe -l call)

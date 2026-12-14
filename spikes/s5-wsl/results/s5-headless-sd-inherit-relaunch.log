@@ -1,0 +1,23 @@
+== mode inherit: open a standalone WSL console window (conhost) that starts the daemon and the keeper launcher
+conhost pid 36440
+1797279263.006 keeperd: pid 263 distro zk-s5-test mode inherit interop Some("/run/WSL/195_interop") (inherited WSL_INTEROP Some("/run/WSL/195_interop"))
+1797279263.109 keeperd: persistence=durable; keeper 270 269 connected 102 ms after launch
+daemon 241, pty child 258
+keeper wsl.exe pids: 21848 34672 
+21848 (wsl.exe) <- 28680 (wsl.exe) <- 33992 (wsl.exe) <- 36440 (conhost.exe) <- 18960 (<gone>) | in any job: yes | visible windows: none
+34672 (wsl.exe) <- 21848 (wsl.exe) <- 28680 (wsl.exe) <- 33992 (wsl.exe) <- 36440 (conhost.exe) | in any job: yes | visible windows: none
+36440 (conhost.exe) <- 18960 (<gone>) | in any job: yes | visible windows: 33992:ConsoleWindowClass
+== close every WSL window of zk-s5-test (WM_CLOSE to the console window)
+WM_CLOSE -> 0x570d48 (pid 33992, ConsoleWindowClass)
+console window process 36440 after WM_CLOSE: gone
+keepers after close: 21848 34672 
+21848 (wsl.exe) <- 28680 (<gone>) | in any job: yes | visible windows: none
+34672 (wsl.exe) <- 21848 (wsl.exe) <- 28680 (<gone>) | in any job: yes | visible windows: none
+== kill the keeper wsl.exe 21848 (Stop-Process by PID) while the daemon lives: it must be relaunched
+keepers now: 
+1797279273.530 keeperd: persistence=degraded (keeper disconnected); relaunching
+1797279274.530 keeperd: persistence=degraded (interop socket /run/WSL/195_interop is gone)
+1797279276.530 keeperd: persistence=degraded (interop socket /run/WSL/195_interop is gone)
+after 16 s with no WSL window: distro running: no
+cat: /tmp/s5-headless-inherit/keeperd.log: No such file or directory
+daemon: {"ok":true,"result":{"running":false}}

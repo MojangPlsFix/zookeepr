@@ -1,0 +1,26 @@
+== mode init: open a standalone WSL console window (conhost) that starts the daemon and the keeper launcher
+conhost pid 3764
+1797278472.829 keeperd: pid 37 distro zk-s5-test mode init interop Some("/run/WSL/1_interop") (inherited WSL_INTEROP Some("/run/WSL/9_interop"))
+1797278472.931 keeperd: persistence=durable; keeper 43 42 connected 101 ms after launch
+daemon 15, pty child 32
+46
+53
+keeper wsl.exe pids: 4948 10056 
+4948 (wsl.exe) <- 33552 (wslhost.exe) <- 5472 (wslservice.exe) <- 1728 (services.exe) <- 1648 (wininit.exe) | in any job: yes | visible windows: none
+10056 (wsl.exe) <- 4948 (wsl.exe) <- 33552 (wslhost.exe) <- 5472 (wslservice.exe) <- 1728 (services.exe) | in any job: yes | visible windows: none
+3764 (conhost.exe) <- 26100 (<gone>) | in any job: yes | visible windows: 24004:ConsoleWindowClass
+== close every WSL window of zk-s5-test (WM_CLOSE to the console window)
+WM_CLOSE -> 0x2e0494 (pid 24004, ConsoleWindowClass)
+keepers after close: 4948 10056 
+4948 (wsl.exe) <- 33552 (wslhost.exe) <- 5472 (wslservice.exe) <- 1728 (services.exe) <- 1648 (wininit.exe) | in any job: yes | visible windows: none
+10056 (wsl.exe) <- 4948 (wsl.exe) <- 33552 (wslhost.exe) <- 5472 (wslservice.exe) <- 1728 (services.exe) | in any job: yes | visible windows: none
+after 202 s with no WSL window: distro running: yes
+before: daemon 15, pty child 32 46 53
+after: daemon 15, pty child 32 58
+1797278472.829 keeperd: pid 37 distro zk-s5-test mode init interop Some("/run/WSL/1_interop") (inherited WSL_INTEROP Some("/run/WSL/9_interop"))
+1797278472.931 keeperd: persistence=durable; keeper 43 42 connected 101 ms after launch
+== stop the daemon and the keeper launcher (the daemon's exit, as in production); the keeper sees EOF and
+   exits; measure the distro stop
+{"ok":true,"result":{"stopped":true,"terminals":1}}
+keepers 1 s later: 
+zk-s5-test stopped 15563 ms after the reference point (resolution 0.5 s + one wsl.exe -l call)
