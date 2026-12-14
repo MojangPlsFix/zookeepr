@@ -237,7 +237,7 @@ if (-not $secondUser) {
     $g4Detail = $rows -join '; '
     $ranAsU2 = $res['open'] -and ($res['open'].Out -match 'zkspike2')
     if (-not $res['open']) { $g4 = 'NOT-RUN'; $g4Detail = "could not start a process as $u2 by any method (Start-Process -Credential, powershell.exe 5.1, schtasks); $g4Detail" }
-    elseif (-not $ranAsU2) { $g4 = 'NOT-RUN'; $g4Detail = "ran, but not as $u2: $g4Detail" }
+    elseif (-not $ranAsU2) { $g4 = 'NOT-RUN'; $g4Detail = "ran, but not as ${u2}: $g4Detail" }
     elseif ($res['open'].Out -notmatch 'RESULT ok') { $g4 = 'NOT-RUN'; $g4Detail = "control (open dir) did not connect, so a denial proves nothing: $g4Detail" }
     elseif ($res['private'].Out -match 'RESULT ok') { $g4 = 'FAIL'; $g4Detail = "second user CONNECTED to the user-only socket: $g4Detail" }
     elseif ($res['private'].Out -match 'RESULT denied-or-failed') { $g4 = 'PASS'; $g4Detail = "methods: $($methodLog -join ', '); $g4Detail" }
