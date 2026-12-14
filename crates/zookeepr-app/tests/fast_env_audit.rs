@@ -41,7 +41,12 @@ const FORBIDDEN: [&str; 9] = [
 
 /// `(line number, line)` of every forbidden mention in the shipped code of `source`.
 fn violations(source: &str) -> Vec<(usize, String)> {
-    let shipped = source.split("#[cfg(test)]\nmod ").next().unwrap_or(source);
+    // A Windows checkout may have CRLF line ends; the test-tail marker must match either way.
+    let shipped = [source.find("#[cfg(test)]\nmod "), source.find("#[cfg(test)]\r\nmod ")]
+        .into_iter()
+        .flatten()
+        .min()
+        .map_or(source, |end| &source[..end]);
     shipped
         .lines()
         .enumerate()
@@ -101,4 +106,5 @@ mod tests { fn t() { let _ = \"wsl.exe\"; } }
     let found: Vec<usize> = violations(source).into_iter().map(|(n, _)| n).collect();
     assert_eq!(found, [4, 5, 6, 7]);
     assert!(violations("fn f() { /* nothing */ }\n").is_empty());
+    assert!(violations("fn f() {}\r\n#[cfg(test)]\r\nmod tests { fn t() { let _ = \"wsl.exe\"; } }\r\n").is_empty());
 }
