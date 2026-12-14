@@ -1,0 +1,67 @@
+//! The UI pixel suite (docs/ui/TEST-PLAN.md): one test binary, one shared GPU device. Run with `just ui-test`.
+//!
+//! Test names carry their AC id (`ac_<area>_<nn>_…`) once an area lands; harness self-tests are `harness_*`,
+//! M0.S3 gate scenes are `smoke_*`. The `#[ignore]` tests below are recipe entry points, not tests.
+
+mod harness;
+
+mod a11y;
+mod harness_selftest;
+mod perf;
+mod smoke;
+
+use harness::{Scenario, golden, report, scenario::Fixture};
+
+/// Scenario ids selected by a comma list (`all` selects every fixture).
+fn selected(list: &str) -> Vec<Fixture> {
+    let ids: Vec<&str> = list.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
+    let all = Fixture::all();
+    if ids.iter().any(|id| *id == "all" || *id == "--all") {
+        return all;
+    }
+    ids.iter().map(|id| Fixture::load(id)).collect()
+}
+
+/// `just ui-shots [scenario…]`: renders scenarios at every fixture scale to target/ui-shots/<platform>/.
+#[test]
+#[ignore = "recipe entry point: just ui-shots"]
+fn ui_shots() {
+    let list = harness::env_var("ZOOKEEPR_TEST_UI_SHOTS").unwrap_or_else(|| "all".into());
+    for fixture in selected(&list) {
+        for &scale in &fixture.scales {
+            let shot = Scenario::new(&fixture.id).scale(scale).render();
+            match shot.save(&report::shots_dir()) {
+                Some(path) => println!("{}", path.display()),
+                None => println!("{}@{scale}: skipped(backend) {}", fixture.id, shot.backend.name()),
+            }
+        }
+    }
+}
+
+/// `just ui-golden-update <scenario…|--all>`: writes candidates to tests/ui/golden/pending/<platform>/.
+#[test]
+#[ignore = "recipe entry point: just ui-golden-update"]
+fn ui_golden_update() {
+    let list = harness::env_var("ZOOKEEPR_TEST_UI_GOLDEN_UPDATE").expect("ZOOKEEPR_TEST_UI_GOLDEN_UPDATE=<ids|all>");
+    for fixture in selected(&list) {
+        for &scale in &fixture.scales {
+            let shot = Scenario::new(&fixture.id).scale(scale).render();
+            let outcome = shot.golden();
+            println!(
+                "{}: {outcome:?}",
+                golden::golden_dir()
+                    .join("pending")
+                    .join(harness::platform())
+                    .join(shot.file_name())
+                    .display()
+            );
+        }
+    }
+}
+
+/// `just ui-report`: merges the recorded cases into target/ui-report/{results.json,index.html}.
+#[test]
+#[ignore = "recipe entry point: just ui-report"]
+fn ui_report_index() {
+    println!("{}", report::build_index().display());
+}

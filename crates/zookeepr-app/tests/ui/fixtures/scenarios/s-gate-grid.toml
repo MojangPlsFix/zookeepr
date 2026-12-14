@@ -1,0 +1,5 @@
+# docs/ui/FIXTURES.md `s-gate-grid`: the M0.S3 gate scene. The window size is computed from the cell metrics.
+id = "s-gate-grid"
+available = "M0"
+scene = "gate-grid"
+scales = [1.0]

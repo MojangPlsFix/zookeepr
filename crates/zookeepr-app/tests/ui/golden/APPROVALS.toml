@@ -1,0 +1,2 @@
+# Approved golden baselines (ui/TEST-PLAN.md §5). Written only by `just ui-golden-approve` (user only).
+# [[approval]] scenario, platform, scale, sha256, approved_by = "user", date, decision

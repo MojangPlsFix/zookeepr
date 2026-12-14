@@ -1,0 +1,7 @@
+# docs/ui/FIXTURES.md `s-font-fixture`: terminal-only 1280×800 `#000` window at every `a11y.scales` value.
+# Rows (1)-(9) as listed there. Sprites (box, block, braille, powerline) arrive with M1.U6; until then they are text.
+id = "s-font-fixture"
+available = "M0"
+scene = "font-fixture"
+size = [1280.0, 800.0]
+scales = [1.0, 1.25, 1.5, 2.0]

@@ -2,6 +2,8 @@
 
 [graph]
 all-features = true
+# Shipped targets only: gpui pulls tokio solely on wasm32 (gpui_platform_web), which zookeepr never builds.
+targets = ["x86_64-unknown-linux-gnu", "x86_64-unknown-linux-musl", "x86_64-pc-windows-msvc"]
 
 [advisories]
 version = 2

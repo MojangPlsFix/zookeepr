@@ -39,6 +39,9 @@ use rustix::termios::{InputModes, OptionalActions, Winsize};
 
 use super::{EXIT_DRAIN, Exit, Foreground, KILL_GRACE, READ_BUFFER, Size, Spawn};
 
+/// Stack size of the reader, writer and waiter threads.
+const THREAD_STACK: usize = 128 * 1024;
+
 /// A program running on its own terminal. Dropping it cancels the terminal's IO and hangs up the program; the
 /// waiter still reports the exit.
 pub struct Pty {
@@ -118,8 +121,10 @@ impl Pty {
             state: Mutex::new(State::default()),
             changed: Condvar::new(),
         });
+        // 128 KiB stacks (PLAN §Threading model, M1.T7); the reader's 64 KiB buffer is on the heap.
         let reader = thread::Builder::new()
             .name(format!("pty-r-{pid}"))
+            .stack_size(THREAD_STACK)
             .spawn({
                 let shared = Arc::clone(&shared);
                 move || read(shared, output)
@@ -127,6 +132,7 @@ impl Pty {
             .map_err(|error| shared.abort(error))?;
         thread::Builder::new()
             .name(format!("pty-w-{pid}"))
+            .stack_size(THREAD_STACK)
             .spawn({
                 let shared = Arc::clone(&shared);
                 move || write(&shared, input)
@@ -134,6 +140,7 @@ impl Pty {
             .map_err(|error| shared.abort(error))?;
         thread::Builder::new()
             .name(format!("pty-x-{pid}"))
+            .stack_size(THREAD_STACK)
             .spawn({
                 let shared = Arc::clone(&shared);
                 move || wait(&shared, child, reader, exited)

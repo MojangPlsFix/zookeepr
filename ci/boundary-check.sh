@@ -23,10 +23,15 @@ fail() {
 
 # names ARGS…: the sorted unique package names of `cargo tree ARGS…` (one `name vX (path)` line per package).
 names() {
-    local out
-    # shellcheck disable=SC2086 # $flags is a word list on purpose
-    out=$(cargo tree $flags --target all --all-features --prefix none --format '{p}' "$@") \
-        || { echo "boundary-check: \`cargo tree $*\` failed" >&2; exit 2; }
+    local out="" t
+    # Each shipped target separately (as deny.toml does): `--target all` would union target-gated edges that never
+    # coexist, e.g. zbus's Windows-only uds_windows under the Linux-only gpui_platform_linux, or wasm-only tokio.
+    for t in x86_64-unknown-linux-gnu x86_64-unknown-linux-musl x86_64-pc-windows-msvc; do
+        # shellcheck disable=SC2086 # $flags is a word list on purpose
+        out+=$(cargo tree $flags --target "$t" --all-features --prefix none --format '{p}' "$@") \
+            || { echo "boundary-check: \`cargo tree $*\` failed" >&2; exit 2; }
+        out+=$'\n'
+    done
     awk 'NF { print $1 }' <<<"$out" | sort -u
 }
 

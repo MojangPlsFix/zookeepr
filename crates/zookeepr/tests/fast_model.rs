@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use serde_json::Value;
-use zookeepr::model::{OpenError, Service};
+use zookeepr::model::{OpenError, PathStyle, Service, normalize};
 use zookeepr::store::{Env, RealFs, Source, SystemClock, bak_path};
 use zookeepr_proto::error::ErrorCode;
 use zookeepr_proto::model::{Creator, EnvId, ProjectEvent, ProjectKind, TermId, TermKind, TermState, TerminalRec};
@@ -32,9 +32,15 @@ impl TempDir {
 
     /// Creates `<tmp>/<rel>` as a directory and returns its path.
     fn dir(&self, rel: &str) -> String {
-        let p = self.0.join("dirs").join(rel);
+        let p = rel.split('/').fold(self.0.join("dirs"), |acc, part| acc.join(part));
         fs::create_dir_all(&p).expect("mkdir");
-        p.to_string_lossy().into_owned()
+        let style = PathStyle::of(&EnvId::Native, cfg!(windows));
+        normalize(style, &p.to_string_lossy()).expect("absolute temp path")
+    }
+
+    /// `<dir>/<name>` as a native path string, built with `Path::join`.
+    fn child(dir: &str, name: &str) -> String {
+        Path::new(dir).join(name).to_string_lossy().into_owned()
     }
 }
 
@@ -67,7 +73,9 @@ fn open(tmp: &TempDir) -> Service<impl FnMut() -> u32> {
 fn open_with(tmp: &TempDir, env: EnvId) -> Service<impl FnMut() -> u32> {
     let file = tmp.state();
     fs::create_dir_all(file.parent().unwrap()).expect("mkdir state");
-    Service::open(store_env(), file, env, false, ids()).expect("open").0
+    Service::open(store_env(), file, env, cfg!(windows), ids())
+        .expect("open")
+        .0
 }
 
 fn json(path: &Path) -> Value {
@@ -123,7 +131,9 @@ fn add_is_idempotent_and_persists_once() {
     let notes = tmp.dir("notes");
     let first = svc.add_project(&notes, None, true).unwrap();
     let before = fs::read(tmp.state()).unwrap();
-    let again = svc.add_project(&format!("{notes}/"), Some("x"), true).unwrap();
+    let again = svc
+        .add_project(&format!("{notes}{}", std::path::MAIN_SEPARATOR), Some("x"), true)
+        .unwrap();
     assert!(again.events.is_empty());
     assert_eq!(again.value, first.value);
     assert_eq!(fs::read(tmp.state()).unwrap(), before);
@@ -134,9 +144,9 @@ fn add_is_idempotent_and_persists_once() {
 fn missing_or_file_path_rejected() {
     let tmp = TempDir::new();
     let mut svc = open(&tmp);
-    let file = format!("{}/file.txt", tmp.dir("d"));
+    let file = TempDir::child(&tmp.dir("d"), "file.txt");
     fs::write(&file, b"x").unwrap();
-    let missing = format!("{}/does-not-exist", tmp.dir("d"));
+    let missing = TempDir::child(&tmp.dir("d"), "does-not-exist");
     let before = fs::read(tmp.state()).unwrap();
     for path in [&missing, &file] {
         for folder in [true, false] {
@@ -209,7 +219,7 @@ fn remove_forgets_projects_and_terminals_but_touches_no_directory() {
     let tmp = TempDir::new();
     let mut svc = open(&tmp);
     let (a, b) = (tmp.dir("a"), tmp.dir("b"));
-    fs::write(format!("{a}/keep.txt"), b"keep").unwrap();
+    fs::write(TempDir::child(&a, "keep.txt"), b"keep").unwrap();
     svc.add_project(&a, None, true).unwrap();
     svc.add_project(&b, None, true).unwrap();
     for n in 1..=3 {
@@ -219,7 +229,7 @@ fn remove_forgets_projects_and_terminals_but_touches_no_directory() {
     let out = svc.remove_project("a").unwrap();
     assert_eq!(out.value, [1, 2, 3].map(TermId::from_u32));
     assert!(matches!(out.events[0], ProjectEvent::Remove { .. }));
-    assert_eq!(fs::read(format!("{a}/keep.txt")).unwrap(), b"keep");
+    assert_eq!(fs::read(TempDir::child(&a, "keep.txt")).unwrap(), b"keep");
     let doc = json(&tmp.state());
     assert_eq!(doc["projects"].as_array().unwrap().len(), 1);
     assert_eq!(doc["terminals"].as_array().unwrap().len(), 1);
@@ -294,7 +304,7 @@ fn deleted_workspace_recovered_from_bak() {
     fs::remove_file(tmp.state()).unwrap();
     assert!(bak_path(&tmp.state()).exists());
     let (mut svc, report) =
-        Service::open(store_env(), tmp.state(), EnvId::Native, false, ids()).expect("open from bak");
+        Service::open(store_env(), tmp.state(), EnvId::Native, cfg!(windows), ids()).expect("open from bak");
     assert_eq!(report.source, Source::Backup);
     // `.bak` holds the version before the last write.
     assert_eq!(svc.list_projects().len(), 1);
@@ -310,7 +320,7 @@ fn both_files_bad_starts_empty_and_publishes_a_fresh_file() {
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     fs::write(&file, b"{ not json").unwrap();
     fs::write(bak_path(&file), b"also bad").unwrap();
-    let (svc, report) = Service::open(store_env(), file.clone(), EnvId::Native, false, ids()).unwrap();
+    let (svc, report) = Service::open(store_env(), file.clone(), EnvId::Native, cfg!(windows), ids()).unwrap();
     assert_eq!(report.source, Source::Empty);
     assert!(!report.problems.is_empty());
     assert!(svc.list_projects().is_empty());
@@ -328,7 +338,7 @@ fn newer_version_refuses_to_open() {
     let file = tmp.state();
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     fs::write(&file, br#"{"version": 99, "env": "native", "projects": []}"#).unwrap();
-    let err = Service::open(store_env(), file.clone(), EnvId::Native, false, ids())
+    let err = Service::open(store_env(), file.clone(), EnvId::Native, cfg!(windows), ids())
         .err()
         .expect("error");
     assert!(matches!(err, OpenError::Load(_)));
@@ -339,6 +349,8 @@ fn newer_version_refuses_to_open() {
     );
 }
 
+// WSL daemons run on Linux, so the Linux temp paths only exist on Unix hosts.
+#[cfg(unix)]
 #[test]
 fn workspace_json_linux_paths_only() {
     let tmp = TempDir::new();

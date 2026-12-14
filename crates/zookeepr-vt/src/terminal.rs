@@ -538,6 +538,13 @@ impl Terminal {
     }
 }
 
+impl Terminal {
+    /// The libghostty handle, for the encoders in `input.rs`. Valid while `self` is borrowed.
+    pub(crate) fn raw_terminal(&self) -> GhosttyTerminal {
+        self.raw
+    }
+}
+
 impl Drop for Terminal {
     fn drop(&mut self) {
         // SAFETY: `raw` is live and freed exactly once, here; freeing runs no callbacks.

@@ -18,6 +18,7 @@ examine_globs = [                      # in scope: pure logic (deciding code, no
   "crates/zookeepr/src/log.rs",            # log rotation and filter decisions
   "crates/zookeepr/src/layout/**/*.rs",    # instance layout, socket path resolution and length rules
   "crates/zookeepr/src/model/**/*.rs",     # workspace model: dedupe, ordering, records
+  "crates/zookeepr/src/term/queue.rs",     # input admission and reply reservation
   "crates/zookeepr-app/src/wsl.rs",        # WSL path conversion and refusal rules (registry IO lives in wsl_sys.rs)
   "crates/zookeepr-app/src/vm/**/*.rs",    # view models: tree order, tabs, attention queue, palette ranking, usage text (no `gpui` import)
 ]
@@ -26,11 +27,18 @@ exclude_globs = [                      # out of scope (D18a); exclusion wins ove
   "crates/zookeepr-vt/**",                 # glue over the C API; covered by recorded-stream snapshots
   "crates/zookeepr/src/pty/**",            # platform syscalls (rustix, ConPTY, job objects)
   "crates/zookeepr/src/ipc/platform/**",   # platform syscalls (sockets, peer credentials, detach)
+  "crates/zookeepr/src/ipc/*.rs",          # IO shell; decisions live in core/
+  "crates/zookeepr/src/term/session.rs",   # IO shell; admission logic lives in term/queue.rs
+  "crates/zookeepr/src/layout/sys.rs",     # platform syscalls
+  "crates/zookeepr/src/store/memfs.rs",    # test-only in-memory fs
   "crates/zookeepr/src/store/sys.rs",      # platform syscalls (fsync, rename, ReplaceFileW)
   "crates/zookeepr/src/env/sys.rs",        # platform syscalls
   "crates/zookeepr-app/src/wsl_sys.rs",    # registry and wsl.exe IO (Windows)
   "crates/zookeepr-app/src/ui/**",         # GPUI rendering; covered by the UI pixel tests
   "**/bindings_*.rs",                      # generated bindings
+  "**/tests.rs",                           # unit-test modules
+  "**/*_tests.rs",                         # unit-test modules
+  "crates/zookeepr-app/src/dozen.rs",      # process bootstrap: WSL-only self re-exec (D25a)
   "**/build.rs",                           # build scripts
   "crates/*/src/main.rs",                  # entry points hand off to modules
 ]

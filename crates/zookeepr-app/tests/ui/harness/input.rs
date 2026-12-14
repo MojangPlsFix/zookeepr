@@ -1,0 +1,127 @@
+//! Scripted input (TEST-PLAN §3.4): keystrokes in GPUI syntax and mouse events at element centres, dispatched
+//! through the window so the root dispatcher sees them as in production. Each call runs until parked.
+
+use gpui::{
+    Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, OperatingSystem, PlatformInput,
+    Point, ScrollDelta, ScrollEvent, px,
+};
+
+use super::{ids::Rect, render::Driver};
+
+fn host_os() -> OperatingSystem {
+    if cfg!(windows) {
+        OperatingSystem::Windows
+    } else if cfg!(target_os = "macos") {
+        OperatingSystem::Mac
+    } else {
+        OperatingSystem::Linux
+    }
+}
+
+impl Driver {
+    /// `keys("ctrl-shift-p")`, or several space-separated keystrokes (`"ctrl-k down enter"`).
+    pub fn keys(&mut self, chords: &str) -> &mut Self {
+        for chord in chords.split_whitespace() {
+            let keystroke =
+                Keystroke::parse_with_os(chord, host_os()).unwrap_or_else(|e| panic!("keystroke {chord:?}: {e}"));
+            self.cx
+                .update_window(self.window, |_, window, cx| {
+                    window.dispatch_keystroke(keystroke, cx);
+                })
+                .unwrap_or_else(|e| panic!("dispatch {chord:?}: {e:#}"));
+            self.cx.run_until_parked();
+        }
+        self
+    }
+
+    /// Types `text` one character at a time as key events carrying the character.
+    pub fn type_text(&mut self, text: &str) -> &mut Self {
+        for ch in text.chars() {
+            let source = if ch == ' ' {
+                "space".to_string()
+            } else {
+                format!("{}->{ch}", ch.to_lowercase())
+            };
+            let keystroke =
+                Keystroke::parse_with_os(&source, host_os()).unwrap_or_else(|e| panic!("keystroke {source:?}: {e}"));
+            let keystroke = if ch.is_uppercase() {
+                Keystroke {
+                    modifiers: Modifiers {
+                        shift: true,
+                        ..keystroke.modifiers
+                    },
+                    ..keystroke
+                }
+            } else {
+                keystroke
+            };
+            self.cx
+                .update_window(self.window, |_, window, cx| {
+                    window.dispatch_keystroke(keystroke, cx);
+                })
+                .unwrap_or_else(|e| panic!("type {ch:?}: {e:#}"));
+        }
+        self.cx.run_until_parked();
+        self
+    }
+
+    fn dispatch(&mut self, event: PlatformInput) {
+        self.cx
+            .update_window(self.window, |_, window, cx| {
+                window.dispatch_event(event, cx);
+            })
+            .unwrap_or_else(|e| panic!("dispatch mouse event: {e:#}"));
+        self.cx.run_until_parked();
+    }
+
+    /// Logical bounds of `id` in the current frame (draws one frame to record ids).
+    pub fn bounds_now(&mut self, id: &str) -> Rect {
+        self.capture().bounds_of(id)
+    }
+
+    fn point(&mut self, id: &str) -> Point<gpui::Pixels> {
+        let (x, y) = self.bounds_now(id).center();
+        Point { x: px(x), y: px(y) }
+    }
+
+    pub fn hover(&mut self, id: &str) -> &mut Self {
+        let position = self.point(id);
+        self.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+            position,
+            ..Default::default()
+        }));
+        self
+    }
+
+    pub fn click(&mut self, id: &str) -> &mut Self {
+        let position = self.point(id);
+        self.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
+            position,
+            ..Default::default()
+        }));
+        self.dispatch(PlatformInput::MouseDown(MouseDownEvent {
+            button: MouseButton::Left,
+            position,
+            click_count: 1,
+            ..Default::default()
+        }));
+        self.dispatch(PlatformInput::MouseUp(MouseUpEvent {
+            button: MouseButton::Left,
+            position,
+            click_count: 1,
+            ..Default::default()
+        }));
+        self
+    }
+
+    /// A pixel-precise wheel scroll of `dy` logical px over `id`.
+    pub fn wheel(&mut self, id: &str, dy: f32) -> &mut Self {
+        let position = self.point(id);
+        self.dispatch(PlatformInput::Scroll(ScrollEvent {
+            position,
+            delta: ScrollDelta::Pixels(Point { x: px(0.0), y: px(dy) }),
+            ..Default::default()
+        }));
+        self
+    }
+}

@@ -1,0 +1,2 @@
+# Quarantined UI tests (ui/TEST-PLAN.md §8). Empty by default. Each entry: ac, reason, issue, owner,
+# expiry (<= 14 days), approved_by = "user". Token-colour probe/scan ACs and no_accent_bar/no_hue never qualify.

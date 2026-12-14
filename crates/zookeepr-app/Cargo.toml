@@ -10,9 +10,48 @@ license.workspace = true
 [lints]
 workspace = true
 
+[features]
+# UI test hooks (ui/TEST-PLAN.md §2): GPUI's test platform, `--fixture`, `ui_id` recording. Never in release builds.
+ui-test = ["gpui/test-support", "dep:gpui_platform", "gpui_platform/test-support"]
+
+[dependencies]
+# GUI toolkit, exact D25 pins. `gpui_platform`'s default is only `multithreaded`, so `x11` + `wayland` are explicit.
+gpui = { version = "=0.3.0", default-features = false, features = ["font-kit"] }
+# Only the `--fixture` window opens a platform window so far; it becomes unconditional with the real window (M1.U3).
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["x11", "wayland"], optional = true }
+
 [dev-dependencies]
 zookeepr-testkit.workspace = true
+# UI harness (tests/ui): scenario fixtures and ui-spec.toml values (TEST-PLAN §2.1).
+serde = { version = "1", features = ["derive"] }
+toml = "1"
+# UI harness: target/ui-report/results.json (TEST-PLAN §6).
+serde_json = "1"
+# UI harness: PNG shots, goldens and diffs (the `RgbaImage` type GPUI's readback returns).
+image = { version = "0.25", default-features = false, features = ["png"] }
+# UI harness: captures the wgpu "Selected GPU adapter" log line for the report and the backend assert (TEST-PLAN §1.2 rule 8).
+log = { version = "0.4", features = ["std"] }
+# UI harness: cross-thread event channel for fake-daemon pumps (AppDriver pattern, docs/spikes/b-gpui.md §5).
+futures = { version = "0.3.34", default-features = false, features = ["std"] }
+# UI harness: golden approval hashes in APPROVALS.toml (TEST-PLAN §5).
+sha2 = "0.11"
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# UI harness: the embedded-fonts-only text system (`new_without_system_fonts`, TEST-PLAN §1.2 rule 1).
+gpui_renderer_wgpu = { version = "=0.3.0", features = ["test-support"] }
 
 [target.'cfg(windows)'.dependencies]
 # Lxss registry enumeration and WSL service probe for discovery without spawning a process (M1.W1).
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Registry", "Win32_System_Services", "Win32_System_Threading"] }
+
+# The pixel/UI suite: one binary, one shared GPU device (TEST-PLAN §2.1). `just ui-test` runs it.
+[[test]]
+name = "ui"
+path = "tests/ui/main.rs"
+required-features = ["ui-test"]
+harness = true
+
+# `src/vm/` imports no gpui (AGENTS.md crate boundaries); hermetic, so it joins the mutation suite.
+[[test]]
+name = "fast_vm_boundary"
+path = "tests/vm_boundary.rs"

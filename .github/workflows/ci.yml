@@ -184,7 +184,7 @@ jobs:
       - name: clippy
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: test
-        run: cargo test --locked --workspace
+        run: cargo test --locked --workspace --no-fail-fast
       - name: release build
         run: cargo build --release --locked -p zookeepr-app -p zookeepr
 

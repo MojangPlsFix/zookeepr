@@ -17,3 +17,11 @@ libwayland-dev
 libvulkan-dev
 libfontconfig-dev
 libfreetype-dev
+rsync
+# GPUI (zookeepr-app, M1.U0): the X11/Wayland/Vulkan/fontconfig headers above cover the build (as in Herdr's CI);
+# these are the headless UI suite's software renderers, lavapipe (Vulkan) and llvmpipe GL through EGL (ui/TEST-PLAN.md §7).
+mesa-vulkan-drivers
+libvulkan1
+libegl1
+libegl-mesa0
+libgl1-mesa-dri

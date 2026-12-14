@@ -260,10 +260,22 @@ fn sched(tid: &str) -> (char, u64) {
     (state, switches)
 }
 
+/// A new thread sets its own name once it first runs, which under load can be well after `spawn` returned.
+fn started_thread(name: &str) -> String {
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        if let Some(tid) = thread_named(name) {
+            return tid;
+        }
+        assert!(Instant::now() < deadline, "thread {name} never started");
+        thread::sleep(Duration::from_millis(1));
+    }
+}
+
 fn pty_threads(pid: u32) -> Vec<String> {
     ["r", "w", "x"]
         .iter()
-        .map(|kind| thread_named(&format!("pty-{kind}-{pid}")).expect("pty thread running"))
+        .map(|kind| started_thread(&format!("pty-{kind}-{pid}")))
         .collect()
 }
 
@@ -280,6 +292,23 @@ fn settle(tids: &[String]) -> Vec<(char, u64)> {
         assert!(Instant::now() < deadline, "threads never settled: {now:?}");
         last = now;
     }
+}
+
+/// This process's descriptors without close-on-exec (fd → link target), from `/proc/self/fdinfo`.
+fn inheritable_fds() -> std::collections::BTreeMap<u32, String> {
+    const O_CLOEXEC: u32 = 0o2_000_000;
+    fs::read_dir("/proc/self/fdinfo")
+        .unwrap()
+        .flatten()
+        .filter_map(|entry| {
+            let fd: u32 = entry.file_name().to_str()?.parse().ok()?;
+            let info = fs::read_to_string(entry.path()).ok()?;
+            let flags = info.lines().find_map(|line| line.strip_prefix("flags:"))?.trim();
+            let cloexec = u32::from_str_radix(flags, 8).ok()? & O_CLOEXEC != 0;
+            let target = fs::read_link(format!("/proc/self/fd/{fd}")).ok()?;
+            (fd > 2 && !cloexec).then(|| (fd, target.to_string_lossy().into_owned()))
+        })
+        .collect()
 }
 
 fn lines(text: &str) -> Vec<&str> {
@@ -345,21 +374,40 @@ fn child_is_session_leader_with_ctty_and_iutf8() {
 fn child_inherits_only_stdio() {
     let temp = Temp::new();
     let others = [Term::start(&temp.spec(&["cat"])), Term::start(&temp.spec(&["cat"]))];
+    // The test runner may hand this process inheritable descriptors (a jobserver pipe, say); they pass to any child
+    // and are not ours. Everything zookeepr opens is close-on-exec.
+    let inherited = inheritable_fds();
     let term = Term::start(&temp.spec(&["sh", "-c", "ls -l /proc/$$/fd; exit 0"]));
     assert_eq!(term.wait_exit(PATIENCE).code, Some(0));
     let text = term.output.text();
-    let fds: Vec<(&str, &str)> = lines(&text)
+    let fds: Vec<(u32, &str)> = lines(&text)
         .into_iter()
         .filter_map(|line| line.split_once(" -> "))
-        .map(|(left, target)| (left.rsplit(' ').next().unwrap(), target))
+        // `ls` quotes targets such as 'pipe:[123]'.
+        .map(|(left, target)| {
+            (
+                left.rsplit(' ').next().unwrap().parse().unwrap(),
+                target.trim_matches('\''),
+            )
+        })
         .collect();
-    assert_eq!(
-        fds.iter().map(|(fd, _)| *fd).collect::<Vec<_>>(),
-        ["0", "1", "2"],
-        "{text}"
-    );
-    for (_, target) in fds {
+    let stdio: Vec<_> = fds.iter().filter(|(fd, _)| *fd <= 2).collect();
+    assert_eq!(stdio.iter().map(|(fd, _)| *fd).collect::<Vec<_>>(), [0, 1, 2], "{text}");
+    for (_, target) in stdio {
         assert_eq!(Path::new(target), term.pty().tty(), "{text}");
+    }
+    let foreign: Vec<_> = others.iter().map(|other| other.pty().tty().to_str().unwrap()).collect();
+    for (fd, target) in fds.iter().filter(|(fd, _)| *fd > 2) {
+        assert_eq!(
+            inherited.get(fd).map(String::as_str),
+            Some(*target),
+            "fd {fd} leaked: {text}"
+        );
+        assert!(
+            *target != "/dev/ptmx" && !target.starts_with("/dev/pts/"),
+            "fd {fd}: {text}"
+        );
+        assert!(!foreign.contains(target), "fd {fd}: {text}");
     }
     for other in others {
         other.close();
@@ -418,7 +466,7 @@ fn blocked_writer_cancelled_on_close() {
     for _ in 0..16 {
         term.send(&chunk);
     }
-    settle(&[thread_named(&writer).unwrap()]);
+    settle(&[started_thread(&writer)]);
 
     let now = Instant::now();
     term.release(now);

@@ -848,10 +848,13 @@ fn status_shape() {
         ops: vec![],
     };
     let value = to_json(&status);
-    assert_eq!(
-        value.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>()),
-        Some(vec!["caller".into(), "core".into(), "ops".into()])
-    );
+    // Key order depends on serde_json's `preserve_order`, which workspace feature unification (gpui) can enable.
+    let mut keys = value
+        .as_object()
+        .map(|o| o.keys().cloned().collect::<Vec<_>>())
+        .unwrap_or_default();
+    keys.sort();
+    assert_eq!(keys, vec!["caller".to_string(), "core".into(), "ops".into()]);
     assert_eq!(value["core"], to_json(&core));
     assert_eq!(value["caller"], json!({}));
 

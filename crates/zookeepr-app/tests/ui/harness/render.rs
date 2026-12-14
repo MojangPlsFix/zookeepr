@@ -1,0 +1,402 @@
+//! Backends, the deterministic driver and `Shot` (TEST-PLAN §2.5).
+
+use std::{
+    cell::{Cell, RefCell},
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::{Arc, LazyLock},
+    time::Duration,
+};
+
+use gpui::{AnyWindowHandle, App, Entity, HeadlessAppContext, Render, Window, px, size};
+use image::RgbaImage;
+use zookeepr_app::ui::test_ids::{UiIdRecord, UiIds};
+
+use super::{
+    env_var,
+    ids::{IdBox, Rect},
+    logger,
+    scenario::Fixture,
+    scenes,
+};
+
+/// `ZOOKEEPR_TEST_UI_BACKEND=auto|gpu-headless|gpu-native-hidden|no-gpu`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Backend {
+    /// `HeadlessAppContext` + `gpui_platform::current_headless_renderer` (Linux: wgpu; lavapipe/llvmpipe in CI).
+    GpuHeadless,
+    /// Real platform window, `show: false` (Windows WARP / macOS). Not available on Linux.
+    GpuNativeHidden,
+    /// No renderer: layout, interact, text, a11y and perf run; pixel methods report `skipped(backend)`.
+    NoGpu,
+}
+
+impl Backend {
+    pub fn name(self) -> &'static str {
+        match self {
+            Backend::GpuHeadless => "gpu-headless",
+            Backend::GpuNativeHidden => "gpu-native-hidden",
+            Backend::NoGpu => "no-gpu",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Option<Backend>> {
+        match value {
+            "auto" => Some(None),
+            "gpu-headless" => Some(Some(Backend::GpuHeadless)),
+            "gpu-native-hidden" => Some(Some(Backend::GpuNativeHidden)),
+            "no-gpu" => Some(Some(Backend::NoGpu)),
+            _ => None,
+        }
+    }
+
+    pub fn has_pixels(self) -> bool {
+        self != Backend::NoGpu
+    }
+
+    /// The backend for this run: the variable when set, else `auto` (a GPU headless renderer when one can be
+    /// created, else `no-gpu`). Decided once per test binary.
+    pub fn selected() -> Backend {
+        static SELECTED: LazyLock<Backend> = LazyLock::new(|| {
+            // The `auto` probe creates the cached GPU device, which logs the adapter line once.
+            logger::init();
+            let value = env_var("ZOOKEEPR_TEST_UI_BACKEND").unwrap_or_else(|| "auto".into());
+            let choice = Backend::parse(&value).unwrap_or_else(|| {
+                panic!("ZOOKEEPR_TEST_UI_BACKEND={value}: expected auto|gpu-headless|gpu-native-hidden|no-gpu")
+            });
+            choice.unwrap_or_else(|| match gpui_platform::current_headless_renderer() {
+                Ok(Some(_)) => Backend::GpuHeadless,
+                Ok(None) | Err(_) => Backend::NoGpu,
+            })
+        });
+        *SELECTED
+    }
+}
+
+/// Environment that changes glyph rasterization or adapter choice; it must be unset (TEST-PLAN §1.2 rule 3).
+/// The `just ui-*` recipes unset it; a direct `cargo test` with any of them set fails here.
+pub const PINNED_ENV: [&str; 4] = [
+    "GPUI_FONTS_GAMMA",
+    "GPUI_FONTS_GRAYSCALE_ENHANCED_CONTRAST",
+    "GPUI_FONTS_SUBPIXEL_ENHANCED_CONTRAST",
+    "GPUI_DEVICE_ID",
+];
+
+#[cfg(target_os = "linux")]
+fn text_system() -> Arc<dyn gpui::PlatformTextSystem> {
+    Arc::new(gpui_renderer_wgpu::CosmicTextSystem::new_without_system_fonts("Geist"))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn text_system() -> Arc<dyn gpui::PlatformTextSystem> {
+    gpui_platform::current_platform(true).text_system()
+}
+
+/// A deterministic app context with one open window.
+pub struct Driver {
+    pub cx: HeadlessAppContext,
+    pub window: AnyWindowHandle,
+    pub backend: Backend,
+    pub scenario: String,
+    pub scale: f32,
+    pub logical: (f32, f32),
+    /// Graphemes reported by `on_missing_glyphs`.
+    pub missing: Rc<RefCell<Vec<String>>>,
+    /// `cx.notify()` calls on the root view (TEST-PLAN §3.7 render counter).
+    pub root_notifies: Rc<Cell<u64>>,
+    /// Isolated `ZOOKEEPR_HOME` of this scenario (TEST-PLAN §1.2 rule 6); FakeCore writes the fixture's
+    /// `ui.json`/`config.toml` here once the app reads them (M1.U3).
+    #[allow(dead_code)]
+    pub home: PathBuf,
+}
+
+/// A fresh per-scenario home under the cargo tmp dir.
+fn scenario_home(id: &str) -> PathBuf {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("ui-homes")
+        .join(format!(
+            "{id}-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+    std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("create {}: {e}", dir.display()));
+    dir
+}
+
+/// Creates the deterministic context: embedded fonts only, a missing-glyph sink, and the backend's renderer.
+pub fn new_context(backend: Backend) -> (HeadlessAppContext, Rc<RefCell<Vec<String>>>) {
+    logger::init();
+    let set: Vec<&str> = PINNED_ENV
+        .iter()
+        .copied()
+        .filter(|key| std::env::var_os(key).is_some())
+        .collect();
+    assert!(
+        set.is_empty(),
+        "unset {set:?} before running the UI suite (TEST-PLAN §1.2 rule 3; `just ui-test` does)"
+    );
+    let mut cx = match backend {
+        Backend::GpuHeadless => {
+            HeadlessAppContext::with_platform(text_system(), Arc::new(()), gpui_platform::current_headless_renderer)
+        }
+        Backend::NoGpu => HeadlessAppContext::with_platform(text_system(), Arc::new(()), || Ok(None)),
+        Backend::GpuNativeHidden => panic!(
+            "gpu-native-hidden is the Windows/macOS pixel backend (TEST-PLAN §1.1 fallback 1, MAN-WARP); \
+             use gpu-headless or no-gpu on {}",
+            std::env::consts::OS
+        ),
+    };
+    let missing: Rc<RefCell<Vec<String>>> = Rc::default();
+    let sink = missing.clone();
+    cx.update(move |cx: &mut App| {
+        cx.text_system()
+            .add_fonts(super::fonts::embedded())
+            .unwrap_or_else(|e| panic!("embedded fonts: {e}"));
+        cx.on_missing_glyphs(move |glyphs, _| {
+            sink.borrow_mut()
+                .extend(glyphs.iter().map(|g| g.grapheme().to_string()));
+        })
+        .detach();
+    });
+    (cx, missing)
+}
+
+impl Driver {
+    /// Opens the fixture's scene at `scale`.
+    pub fn open(fixture: &Fixture, scale: f32, size: Option<(f32, f32)>, backend: Backend) -> Driver {
+        let (mut cx, missing) = new_context(backend);
+        let logical = scenes::logical_size(fixture, size, &cx);
+        let root_notifies = Rc::new(Cell::new(0));
+        let window = scenes::open(fixture, logical, &mut cx, root_notifies.clone());
+        Driver::from_parts(cx, window, backend, fixture, scale, logical, missing, root_notifies)
+    }
+
+    /// A driver over a context and window opened by the caller (harness self-tests open their own scenes).
+    /// Sets the window's scale: the TestWindow default is 2.0 (TEST-PLAN §1.2 rule 2).
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_parts(
+        mut cx: HeadlessAppContext,
+        window: AnyWindowHandle,
+        backend: Backend,
+        fixture: &Fixture,
+        scale: f32,
+        logical: (f32, f32),
+        missing: Rc<RefCell<Vec<String>>>,
+        root_notifies: Rc<Cell<u64>>,
+    ) -> Driver {
+        cx.simulate_window_scale_factor_change(window, scale);
+        cx.run_until_parked();
+        Driver {
+            cx,
+            window,
+            backend,
+            scenario: fixture.id.clone(),
+            scale,
+            logical,
+            missing,
+            root_notifies,
+            home: scenario_home(&fixture.id),
+        }
+    }
+
+    /// Opens `build`'s view in a window of `logical` size and counts its notifies.
+    pub fn open_view<V: Render + 'static>(
+        cx: &mut HeadlessAppContext,
+        logical: (f32, f32),
+        notifies: Rc<Cell<u64>>,
+        build: impl FnOnce(&mut Window, &mut App) -> Entity<V>,
+    ) -> AnyWindowHandle {
+        let mut root = None;
+        let handle = cx
+            .open_window(size(px(logical.0), px(logical.1)), |window, cx| {
+                let entity = build(window, cx);
+                root = Some(entity.clone());
+                entity
+            })
+            .unwrap_or_else(|e| panic!("open_window: {e:#}"));
+        if let Some(root) = root {
+            cx.update(|cx| {
+                cx.observe(&root, move |_, _| notifies.set(notifies.get() + 1)).detach();
+            });
+        }
+        handle.into()
+    }
+
+    /// Moves the fake clock (timers due by then become ready) and runs until parked.
+    pub fn advance(&mut self, by: Duration) {
+        self.cx.advance_clock(by);
+        self.cx.run_until_parked();
+    }
+
+    /// Advances the fake clock to the next pending timer; false when no timer is armed.
+    pub fn advance_to_next_timer(&mut self) -> bool {
+        let fired = self
+            .cx
+            .background_executor()
+            .dispatcher()
+            .as_test()
+            .map(|dispatcher| dispatcher.advance_clock_to_next_timer())
+            .unwrap_or(false);
+        self.cx.run_until_parked();
+        fired
+    }
+
+    /// Open windows in this context.
+    pub fn window_count(&mut self) -> usize {
+        self.cx.update(|cx| cx.windows().len())
+    }
+
+    /// Closes the scenario window the way the caption × does (`Window::remove_window`).
+    pub fn close_window(&mut self) {
+        // The window may already be gone; a closed window is the state this step asks for.
+        let _ = self
+            .cx
+            .update_window(self.window, |_, window, _| window.remove_window());
+        self.cx.run_until_parked();
+    }
+
+    fn device_size(&self) -> (u32, u32) {
+        (
+            (self.logical.0 * self.scale).round() as u32,
+            (self.logical.1 * self.scale).round() as u32,
+        )
+    }
+
+    fn draw(&mut self) -> (Vec<UiIdRecord>, Option<RgbaImage>) {
+        let pixels = self.backend.has_pixels();
+        self.cx
+            .update_window(self.window, |_, window, cx| {
+                UiIds::clear(cx);
+                window.refresh();
+                window.draw(cx).clear(cx);
+                let ids = UiIds::take(cx);
+                let image = pixels.then(|| {
+                    window
+                        .render_to_image()
+                        .unwrap_or_else(|e| panic!("render_to_image: {e:#}"))
+                });
+                (ids, image)
+            })
+            .unwrap_or_else(|e| panic!("draw {}: {e:#}", self.scenario))
+    }
+
+    /// Runs until parked, draws one frame and reads it back (TEST-PLAN §2.5 steps 3-6).
+    pub fn capture(&mut self) -> Shot {
+        self.cx.run_until_parked();
+        let want = self.device_size();
+        let (mut records, mut image) = self.draw();
+        // 0.3.0 has no rendered-frame-size guard: redraw once if the readback has a stale size.
+        if image.as_ref().is_some_and(|image| image.dimensions() != want) {
+            (records, image) = self.draw();
+        }
+        if let Some(image) = &image {
+            assert_eq!(
+                image.dimensions(),
+                want,
+                "{}: readback size != round(logical × scale)",
+                self.scenario
+            );
+        }
+        // Missing-glyph reports arrive on the foreground executor.
+        self.cx.run_until_parked();
+        let adapter = if self.backend.has_pixels() {
+            logger::adapter().unwrap_or_default()
+        } else {
+            String::new()
+        };
+        if let (Some(expected), true) = (env_var("ZOOKEEPR_TEST_UI_ADAPTER"), self.backend.has_pixels()) {
+            assert!(
+                logger::adapter_matches(&adapter, &expected),
+                "adapter {adapter:?} does not match ZOOKEEPR_TEST_UI_ADAPTER={expected:?}"
+            );
+        }
+        super::report::record_adapter(self.backend, &adapter);
+        let ids = IdBox::from_records(&self.scenario, records);
+        Shot {
+            scenario: self.scenario.clone(),
+            scale: self.scale,
+            logical: self.logical,
+            image,
+            ids,
+            missing_glyphs: self.missing.borrow().clone(),
+            adapter,
+            backend: self.backend,
+        }
+    }
+}
+
+/// One captured frame (TEST-PLAN §2.2).
+#[derive(Clone, Debug)]
+pub struct Shot {
+    pub scenario: String,
+    pub scale: f32,
+    pub logical: (f32, f32),
+    /// Device pixels; `None` on `no-gpu`.
+    pub image: Option<RgbaImage>,
+    pub ids: Vec<IdBox>,
+    pub missing_glyphs: Vec<String>,
+    pub adapter: String,
+    pub backend: Backend,
+}
+
+impl Shot {
+    /// The image, or a panic that names the backend; pixel methods call it.
+    pub fn pixels(&self) -> &RgbaImage {
+        self.image.as_ref().unwrap_or_else(|| {
+            panic!(
+                "skipped(backend): {} has no pixels on {}",
+                self.scenario,
+                self.backend.name()
+            )
+        })
+    }
+
+    /// `<scenario>@<scale>.png`, the name goldens and shot dumps use.
+    pub fn file_name(&self) -> String {
+        format!("{}@{}.png", self.scenario, scale_label(self.scale))
+    }
+
+    /// Writes the image into `dir` and returns the path; `None` without pixels.
+    pub fn save(&self, dir: &Path) -> Option<PathBuf> {
+        let image = self.image.as_ref()?;
+        std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("create {}: {e}", dir.display()));
+        let path = dir.join(self.file_name());
+        image
+            .save(&path)
+            .unwrap_or_else(|e| panic!("write {}: {e}", path.display()));
+        Some(path)
+    }
+
+    /// Logical rect → device-pixel rect `(x0, y0, x1, y1)` (exclusive), clamped to the image.
+    pub fn device_rect(&self, rect: Rect) -> (u32, u32, u32, u32) {
+        let (w, h) = (
+            (self.logical.0 * self.scale).round() as u32,
+            (self.logical.1 * self.scale).round() as u32,
+        );
+        let clamp = |v: f32, max: u32| (v.max(0.0) as u32).min(max);
+        (
+            clamp((rect.x * self.scale).floor(), w),
+            clamp((rect.y * self.scale).floor(), h),
+            clamp(((rect.x + rect.w) * self.scale).ceil(), w),
+            clamp(((rect.y + rect.h) * self.scale).ceil(), h),
+        )
+    }
+
+    /// The whole window as a logical rect.
+    pub fn window_rect(&self) -> Rect {
+        Rect {
+            x: 0.0,
+            y: 0.0,
+            w: self.logical.0,
+            h: self.logical.1,
+        }
+    }
+}
+
+/// `1`, `1.25`, `1.5`, `2`.
+pub fn scale_label(scale: f32) -> String {
+    let text = format!("{scale:.2}");
+    text.trim_end_matches('0').trim_end_matches('.').to_string()
+}

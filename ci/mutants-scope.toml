@@ -13,6 +13,13 @@ must_include = [
   "crates/zookeepr/src/worktree/**/*.rs",
   "crates/zookeepr/src/cli/**/*.rs",
   "crates/zookeepr-app/src/vm/**/*.rs",
+  "crates/zookeepr/src/store/**/*.rs",
+  "crates/zookeepr/src/env/**/*.rs",
+  "crates/zookeepr/src/layout/**/*.rs",
+  "crates/zookeepr/src/model/**/*.rs",
+  "crates/zookeepr/src/log.rs",
+  "crates/zookeepr/src/term/queue.rs",
+  "crates/zookeepr-app/src/wsl.rs",
 ]
 
 must_exclude = [
@@ -21,10 +28,21 @@ must_exclude = [
   "crates/zookeepr-testkit/**",            # test-only crate
   "crates/zookeepr/src/pty/**",            # platform syscalls
   "crates/zookeepr/src/ipc/platform/**",   # platform syscalls
+  "crates/zookeepr/src/ipc/*.rs",          # IO shell: accept/read/write threads; decisions live in core/
+  "crates/zookeepr/src/term/mod.rs",       # module declarations only
+  "crates/zookeepr/src/term/session.rs",   # IO shell: PTY/VT threads; admission logic lives in term/queue.rs
+  "crates/zookeepr/src/store/sys.rs",      # platform syscalls
+  "crates/zookeepr/src/store/memfs.rs",    # test-only in-memory fs
+  "crates/zookeepr/src/layout/sys.rs",     # platform syscalls
+  "crates/zookeepr/src/env/sys.rs",        # platform syscalls
+  "crates/zookeepr-app/src/wsl_sys.rs",    # registry and wsl.exe IO
   "crates/zookeepr-app/src/ui/**",         # GPUI rendering
   "crates/zookeepr/src/lib.rs",            # module declarations only
   "crates/zookeepr-app/src/lib.rs",        # module declarations only
   "**/bindings_*.rs",                      # generated bindings
+  "**/tests.rs",                           # unit-test modules
+  "**/*_tests.rs",                         # unit-test modules
+  "crates/zookeepr-app/src/dozen.rs",      # process bootstrap: WSL-only self re-exec before any thread (D25a)
   "**/build.rs",                           # build scripts
   "crates/*/src/main.rs",                  # entry points hand off to modules
 ]

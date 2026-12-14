@@ -64,21 +64,36 @@ fn posix(raw: &str) -> Result<String, String> {
 
 fn windows(raw: &str) -> Result<String, String> {
     let s = raw.replace('/', "\\");
+    if let Some(verbatim) = s.strip_prefix("\\\\?\\") {
+        // `\\?\C:\a` is the drive path `C:\a`; `\\?\UNC\srv\share` is `\\srv\share`.
+        return match verbatim.get(..4).filter(|p| p.eq_ignore_ascii_case("UNC\\")) {
+            Some(_) => unc(raw, &verbatim[4..]),
+            None => drive(raw, verbatim),
+        };
+    }
     if let Some(rest) = s.strip_prefix("\\\\") {
-        if rest.starts_with('?') || rest.starts_with('.') {
+        if rest.starts_with('.') {
             return Err(format!("{raw:?} is a device path"));
         }
-        let parts = clean(rest.split('\\'), 2);
-        if parts.len() < 2 {
-            return Err(format!("{raw:?} has no UNC share"));
-        }
-        return Ok(format!("\\\\{}", parts.join("\\")));
+        return unc(raw, rest);
     }
+    drive(raw, &s)
+}
+
+fn unc(raw: &str, rest: &str) -> Result<String, String> {
+    let parts = clean(rest.split('\\'), 2);
+    if parts.len() < 2 {
+        return Err(format!("{raw:?} has no UNC share"));
+    }
+    Ok(format!("\\\\{}", parts.join("\\")))
+}
+
+fn drive(raw: &str, s: &str) -> Result<String, String> {
     let bytes = s.as_bytes();
     if bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'\\' {
-        let drive = char::from(bytes[0]).to_ascii_uppercase();
+        let letter = char::from(bytes[0]).to_ascii_uppercase();
         let parts = clean(s[3..].split('\\'), 0);
-        return Ok(format!("{drive}:\\{}", parts.join("\\")));
+        return Ok(format!("{letter}:\\{}", parts.join("\\")));
     }
     Err(format!("{raw:?} is not an absolute path"))
 }
@@ -157,8 +172,37 @@ mod tests {
         );
         assert_eq!(normalize(Windows, "//srv/share/..").as_deref(), Ok("\\\\srv\\share"));
         assert!(normalize(Windows, "\\\\srv").is_err());
-        assert!(normalize(Windows, "\\\\?\\C:\\a").is_err());
+        assert!(normalize(Windows, "\\\\.\\C:\\a").is_err());
         assert!(normalize(Windows, "\\\\.\\pipe").is_err());
+    }
+
+    #[test]
+    fn windows_verbatim_forms_collapse_to_plain_paths() {
+        assert_eq!(
+            normalize(Windows, "\\\\?\\C:\\Users\\a\\").as_deref(),
+            Ok("C:\\Users\\a")
+        );
+        assert_eq!(normalize(Windows, "//?/c:/x").as_deref(), Ok("C:\\x"));
+        assert_eq!(
+            normalize(Windows, "\\\\?\\UNC\\srv\\share\\a").as_deref(),
+            Ok("\\\\srv\\share\\a")
+        );
+        assert_eq!(
+            normalize(Windows, "\\\\?\\unc\\srv\\share").as_deref(),
+            Ok("\\\\srv\\share")
+        );
+        for bad in ["\\\\?\\", "\\\\?\\UNC\\srv", "\\\\?\\a", "\\\\?\\C:", "\\\\?\\UNC"] {
+            assert!(normalize(Windows, bad).is_err(), "{bad:?}");
+        }
+        let plain = normalize(Windows, "C:\\Users\\a").unwrap();
+        let verbatim = normalize(Windows, "\\\\?\\C:\\USERS\\a").unwrap();
+        assert_eq!(dedupe_key(Windows, &plain), dedupe_key(Windows, &verbatim));
+    }
+
+    #[test]
+    fn posix_rejects_verbatim_and_drive_forms() {
+        assert!(normalize(Posix, "\\\\?\\C:\\a").is_err());
+        assert!(normalize(Posix, "C:/a").is_err());
     }
 
     #[test]

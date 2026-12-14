@@ -133,25 +133,182 @@ e2e-build:
 e2e-wsl *args:
     @echo 'available from M3.B2 (WSL e2e job and distro provisioning)'; exit 1
 
-# Pixel/UI suite (ui-test feature of zookeepr-app).
+# Shell preamble of every UI recipe: unsets the variables that change glyph rasterization or adapter choice
+# (ui/TEST-PLAN.md §1.2 rule 3), and on WSL skips the Dozen Vulkan ICD the way the app's re-exec does (D25a).
+UI_PREAMBLE := '''
+unset GPUI_FONTS_GAMMA GPUI_FONTS_GRAYSCALE_ENHANCED_CONTRAST GPUI_FONTS_SUBPIXEL_ENHANCED_CONTRAST GPUI_DEVICE_ID
+if [[ -n ${WSL_DISTRO_NAME:-} || -e /proc/sys/fs/binfmt_misc/WSLInterop ]] \
+   && [[ -z ${VK_LOADER_DRIVERS_DISABLE:-}${VK_LOADER_DRIVERS_SELECT:-}${VK_DRIVER_FILES:-}${VK_ICD_FILENAMES:-} ]]; then
+    export VK_LOADER_DRIVERS_DISABLE='*dzn*'
+fi
+ui_cargo=(cargo test --locked -p zookeepr-app --features ui-test --test ui)
+'''
+
+# Prints the backend/adapter line and the 10 slowest tests; the whole suite must finish within `limits.suite_budget_s`.
+# Pixel/UI suite: `just ui-test [area|ac_id…] [--repeat N]` (area = tok, type, rail, …, smoke, perf).
 [group('ui')]
 ui-test *args:
-    @echo 'available from M1.U0 (UI test harness)'; exit 1
+    #!/usr/bin/env bash
+    set -euo pipefail
+    {{ UI_PREAMBLE }}
+    filters=() repeat=1 elapsed=0
+    set -- {{ args }}
+    while (($#)); do
+        case $1 in
+            --repeat) repeat=$2; shift 2 ;;
+            ac_*|harness_*|smoke_*|perf_*|a11y_*) filters+=("$1"); shift ;;
+            type) filters+=("type_::"); shift ;;
+            *) filters+=("$1::"); shift ;;
+        esac
+    done
+    "${ui_cargo[@]}" --no-run
+    rm -rf target/ui-timings
+    budget=$(sed -n 's/^suite_budget_s *= *\([0-9]*\).*/\1/p' docs/ui/ui-spec.toml)
+    status=0
+    for ((run = 1; run <= repeat; run++)); do
+        start=$(date +%s)
+        "${ui_cargo[@]}" -- --test-threads 4 "${filters[@]}" || status=$?
+        elapsed=$(( $(date +%s) - start ))
+        ((status == 0)) || break
+    done
+    # The `unit` ACs live in src/ (TEST-PLAN §2.1); none exist before the first area lands.
+    cargo test --locked -p zookeepr-app --features ui-test --lib -- ac_ || status=$?
+    if just --summary | tr ' ' '\n' | grep -qx ui-coverage; then just ui-coverage || status=$?; fi
+    echo "--- $(cat target/ui-timings/adapter.txt 2>/dev/null || echo 'backend=unknown (no shot rendered)')"
+    echo "--- 10 slowest (ms):"
+    find target/ui-timings -type f ! -name adapter.txt -exec cat {} + 2>/dev/null | sort -rn | head -10
+    if ((status == 0 && ${#filters[@]} == 0 && elapsed > budget)); then
+        echo "UI suite took ${elapsed} s > suite_budget_s ${budget} (TEST-PLAN §8)" >&2; status=1
+    fi
+    exit "$status"
 
-# Render UI scenarios to target/ui-shots/ without asserting.
+# Render UI scenarios (default: all) at every fixture scale to target/ui-shots/<platform>/ without asserting.
 [group('ui')]
-ui-shots *args:
-    @echo 'available from M1.U0 (UI test harness)'; exit 1
+ui-shots *scenarios:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    {{ UI_PREAMBLE }}
+    list=$(echo {{ scenarios }} | tr ' ' ',')
+    ZOOKEEPR_TEST_UI_SHOTS=${list:-all} "${ui_cargo[@]}" -- --ignored --exact ui_shots --nocapture
 
-# Run ui-test with the report on: target/ui-report/index.html (mockup ↔ render ↔ diff).
+# Run ui-test with the report on: target/ui-report/index.html + results.json (mockup ↔ render ↔ diff).
 [group('ui')]
 ui-report *args:
-    @echo 'available from M1.U0 (UI test harness)'; exit 1
+    #!/usr/bin/env bash
+    set -euo pipefail
+    {{ UI_PREAMBLE }}
+    rm -rf target/ui-report
+    status=0
+    ZOOKEEPR_TEST_UI_REPORT=1 just ui-test {{ args }} || status=$?
+    ZOOKEEPR_TEST_UI_REPORT=1 "${ui_cargo[@]}" -- --ignored --exact ui_report_index --nocapture --quiet | grep index.html
+    echo "results: $PWD/target/ui-report/results.json"
+    exit "$status"
 
 # Write candidate goldens to tests/ui/golden/pending/<platform>/ (approval is the user's, never an agent's).
 [group('ui')]
-ui-golden-update *args:
-    @echo 'available from M1.U0 (UI test harness)'; exit 1
+ui-golden-update +scenarios:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    {{ UI_PREAMBLE }}
+    list=$(echo {{ scenarios }} | tr ' ' ',')
+    ZOOKEEPR_TEST_UI_GOLDEN_UPDATE=$list "${ui_cargo[@]}" -- --ignored --exact ui_golden_update --nocapture
+
+# DECISION=<D/R ref> for a design change (default "initial"). Refuses to run without an interactive confirmation.
+# USER ONLY: promote pending goldens to tests/ui/golden/<platform>/ and record them in APPROVALS.toml.
+[group('ui')]
+ui-golden-approve +scenarios:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case $(uname -s) in Linux) platform=linux ;; Darwin) platform=macos ;; *) platform=windows ;; esac
+    dir=crates/zookeepr-app/tests/ui/golden
+    [[ -t 0 ]] || { echo "ui-golden-approve is user-only and needs an interactive terminal" >&2; exit 1; }
+    read -r -p "Approve goldens for '{{ scenarios }}' as the user? Type 'approve': " answer
+    [[ $answer == approve ]] || { echo "not approved" >&2; exit 1; }
+    mkdir -p "$dir/$platform"
+    for scenario in {{ scenarios }}; do
+        shopt -s nullglob
+        files=("$dir/pending/$platform/$scenario@"*.png)
+        ((${#files[@]})) || { echo "no pending golden for $scenario (run just ui-golden-update $scenario)" >&2; exit 1; }
+        for file in "${files[@]}"; do
+            name=$(basename "$file")
+            scale=${name#"$scenario@"}; scale=${scale%.png}
+            mv "$file" "$dir/$platform/$name"
+            sha=$(sha256sum "$dir/$platform/$name" | cut -d' ' -f1)
+            printf '\n[[approval]]\nscenario = "%s"\nplatform = "%s"\nscale = %s\nsha256 = "%s"\napproved_by = "user"\ndate = "%s"\ndecision = "%s"\n' \
+                "$scenario" "$platform" "$( [[ $scale == *.* ]] && echo "$scale" || echo "$scale.0" )" "$sha" "$(date +%F)" "${DECISION:-initial}" \
+                >> "$dir/APPROVALS.toml"
+            echo "approved $platform/$name ($sha)"
+        done
+    done
+
+# ACs in scope for a task (M1.U4), an area (rail) or a milestone (M1), with scenario and method (TEST-PLAN §6).
+[group('ui')]
+ui-acs target:
+    #!/usr/bin/env python3
+    import re, sys
+    target = "{{ target }}"
+    acc = open("docs/ui/ACCEPTANCE.md", encoding="utf-8").read().splitlines()
+    plan = open("docs/ui/TEST-PLAN.md", encoding="utf-8").read().splitlines()
+    cells = lambda line: [c.strip() for c in line.strip().strip("|").split("|")]
+    mnum = lambda m: int(m[1:]) if re.fullmatch(r"M\d+", m or "") else 99
+    acs, scenarios, section = [], {}, ""
+    for line in acc:
+        if line.startswith("### "):
+            section = line
+        if line.startswith("| AC-"):
+            c = cells(line)
+            acs.append(dict(id=c[0], text=c[1], scen=c[2], method=c[3], refs=c[4], ms=c[5], area=c[0].split("-")[1].lower()))
+        elif line.startswith("| `") and "Scenarios" not in section:
+            c = cells(line)
+            avail = next((x for x in c[1:] if re.fullmatch(r"M\d+", x)), None)
+            if avail:
+                scenarios[c[0].strip("`")] = (avail, "Mockup scenarios" in section)
+    def task_areas(task):
+        for line in plan:
+            if line.startswith("| **" + task + "**") or line.startswith("| " + task + " "):
+                return set(re.findall(r"`(\w+?)_?\.rs`", cells(line)[1]))
+        return set()
+    if re.fullmatch(r"M\d+", target):
+        scope, milestone = [a for a in acs if a["ms"] == target], target
+    elif re.fullmatch(r"M\d+\.\w+", target):
+        milestone, areas = target.split(".")[0], task_areas(target)
+        scope = [a for a in acs if re.search(re.escape(target) + r"\b", a["refs"]) or (a["area"] in areas and a["ms"] == milestone)]
+    else:
+        milestone = None
+        scope = [a for a in acs if a["area"] == target.lower()]
+    if not scope:
+        sys.exit(f"no ACs for {target!r}")
+    for a in scope:
+        print(f"{a['id']:<13} {a['ms']:<4} {a['method']:<22} {a['scen']}")
+        if milestone and a["scen"].startswith("all mockup scenarios"):
+            excluded = set(re.findall(r"`([^`]+)`", a["scen"]))
+            runs = sorted(s for s, (av, mock) in scenarios.items() if mock and mnum(av) <= mnum(milestone) and s not in excluded)
+            print(f"{'':<13} runs on ({milestone}): {', '.join(runs) or 'none yet'}")
+    print(f"{len(scope)} AC(s)")
+
+# Local UI run forced onto lavapipe (Vulkan on llvmpipe), asserting that adapter.
+[group('ui')]
+ui-soft-vk *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    icd=$(ls /usr/share/vulkan/icd.d/lvp_icd.*.json 2>/dev/null | head -n1)
+    [[ -n $icd ]] || { echo "lavapipe ICD not found: install mesa-vulkan-drivers" >&2; exit 1; }
+    VK_DRIVER_FILES=$icd ZOOKEEPR_TEST_UI_BACKEND=gpu-headless ZOOKEEPR_TEST_UI_ADAPTER='llvmpipe,(vulkan)' just ui-test {{ args }}
+
+# Without a system libEGL, EGL_DIR=<dir with usr/lib64 + usr/share/glvnd> points at an extracted copy (b-gpui.md §4.5).
+# Local UI run forced onto llvmpipe GL through headless EGL (no display, no Vulkan), asserting that adapter.
+[group('ui')]
+ui-soft-gl *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if ! ldconfig -p 2>/dev/null | grep -q 'libEGL\.so\.1'; then
+        egl=${EGL_DIR:-spikes/s3-gpui/.egl}
+        [[ -e $egl/usr/lib64/libEGL.so.1 ]] || { echo "libEGL.so.1 missing: install libegl1 libegl-mesa0 (or mesa-libEGL libglvnd-egl), or set EGL_DIR" >&2; exit 1; }
+        export LD_LIBRARY_PATH=$PWD/$egl/usr/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
+        export __EGL_VENDOR_LIBRARY_DIRS=$PWD/$egl/usr/share/glvnd/egl_vendor.d
+    fi
+    env -u WAYLAND_DISPLAY -u DISPLAY VK_LOADER_DRIVERS_DISABLE='*' LIBGL_ALWAYS_SOFTWARE=1 \
+        ZOOKEEPR_TEST_UI_BACKEND=gpu-headless ZOOKEEPR_TEST_UI_ADAPTER='llvmpipe,(gl)' just ui-test {{ args }}
 
 # Format check, clippy with warnings denied, cargo-deny.
 [group('check')]
