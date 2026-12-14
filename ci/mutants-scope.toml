@@ -8,7 +8,8 @@ must_include = [
   "crates/zookeepr-proto/src/**/*.rs",
   "crates/zookeepr/src/core/**/*.rs",
   "crates/zookeepr/src/ipc/launch/**/*.rs", # launcher policy, versions, detach plan, backoff (copy.rs is IO, excluded)
-  "crates/zookeepr/src/ipc/bridge_plan.rs",  # bridge EOF/exit/JSON-line decisions
+  "crates/zookeepr/src/ipc/bridge_plan.rs",
+  "crates/zookeepr/src/pty/win_plan.rs",  # bridge EOF/exit/JSON-line decisions
   "crates/zookeepr/src/agent/**/*.rs",
   "crates/zookeepr/src/usage/**/*.rs",
   "crates/zookeepr/src/git/**/*.rs",
@@ -33,7 +34,9 @@ must_exclude = [
   "crates/ghostty-vt-sys/**",              # FFI
   "crates/zookeepr-vt/**",                 # glue over the C API
   "crates/zookeepr-testkit/**",            # test-only crate
-  "crates/zookeepr/src/pty/**",            # platform syscalls
+  "crates/zookeepr/src/pty/mod.rs",         # platform syscalls
+  "crates/zookeepr/src/pty/unix.rs",
+  "crates/zookeepr/src/pty/windows.rs",
   "crates/zookeepr/src/ipc/platform/**",   # platform syscalls
   "crates/zookeepr/src/ipc/bridge.rs",            # IO shell; decisions live in core/
   "crates/zookeepr/src/ipc/client.rs",
@@ -65,6 +68,7 @@ must_exclude = [
   "**/tests.rs",                           # unit-test modules
   "**/*_tests.rs",                         # unit-test modules
   "crates/zookeepr-app/src/font_files.rs", # embedded font bytes, hashes and licence table (data, tested by hash checks)
+  "crates/zookeepr-app/src/win_job.rs",    # Windows job objects and CREATE_NO_WINDOW spawn (syscalls)
   "crates/zookeepr-app/src/dozen.rs",      # process bootstrap: WSL-only self re-exec before any thread (D25a)
   "**/build.rs",                           # build scripts
   "crates/*/src/main.rs",                  # entry points hand off to modules

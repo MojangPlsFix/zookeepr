@@ -33,7 +33,9 @@ examine_globs = [                      # in scope: pure logic (deciding code, no
 exclude_globs = [                      # out of scope (D18a); exclusion wins over examine_globs
   "crates/ghostty-vt-sys/**",              # FFI
   "crates/zookeepr-vt/**",                 # glue over the C API; covered by recorded-stream snapshots
-  "crates/zookeepr/src/pty/**",            # platform syscalls (rustix, ConPTY, job objects)
+  "crates/zookeepr/src/pty/mod.rs",         # platform syscalls (rustix, ConPTY, job objects)
+  "crates/zookeepr/src/pty/unix.rs",
+  "crates/zookeepr/src/pty/windows.rs",
   "crates/zookeepr/src/ipc/platform/**",   # platform syscalls (sockets, peer credentials, detach)
   "crates/zookeepr/src/ipc/bridge.rs",            # IO shell; decisions live in core/
   "crates/zookeepr/src/ipc/client.rs",
@@ -61,6 +63,7 @@ exclude_globs = [                      # out of scope (D18a); exclusion wins ove
   "**/tests.rs",                           # unit-test modules
   "**/*_tests.rs",                         # unit-test modules
   "crates/zookeepr-app/src/font_files.rs", # embedded font data and licence table
+  "crates/zookeepr-app/src/win_job.rs",    # Windows job objects and CREATE_NO_WINDOW spawn (syscalls)
   "crates/zookeepr-app/src/dozen.rs",      # process bootstrap: WSL-only self re-exec (D25a)
   "**/build.rs",                           # build scripts
   "crates/*/src/main.rs",                  # entry points hand off to modules
