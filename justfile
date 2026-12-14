@@ -111,7 +111,20 @@ test *args:
 # Unit tests and `fast_*` targets, the tier mutation testing runs (E2E.md §6).
 [group('test')]
 test-unit crate="":
-    cargo nextest run --locked --profile default --no-tests=pass -E '{{ UNIT_FILTER }}' {{ if crate == "" { "--workspace" } else { "-p " + crate } }}
+    #!/usr/bin/env bash
+    set -euo pipefail
+    expr='{{ UNIT_FILTER }}'
+    if [[ -n '{{ crate }}' ]]; then expr="($expr) & package({{ crate }})"; fi
+    if [[ -n ${ZOOKEEPR_NEXTEST_ARCHIVE:-} ]]; then
+        # CI (ci/run-archived.sh): the unit and `fast_*` binaries of the build job's archive (built with the `test-hooks`
+        # features, a superset of the plain build); nothing is compiled.
+        cargo nextest run --archive-file "$ZOOKEEPR_NEXTEST_ARCHIVE" --extract-to . --extract-overwrite --workspace-remap . \
+            --profile default --no-tests=pass -E "$expr"
+    else
+        scope=(--workspace)
+        if [[ -n '{{ crate }}' ]]; then scope=(-p '{{ crate }}'); fi
+        cargo nextest run --locked --profile default --no-tests=pass -E "$expr" "${scope[@]}"
+    fi
 
 # Integration suites against real PTYs, sockets and git (INT-nn / area / nextest filter; --seed S, --partition P).
 # Areas: core, pty, cli, git, agent, usage, wsl, app (testing/E2E.md §4, §6). No argument: every int suite.
