@@ -100,20 +100,24 @@ fn conpty() -> io::Result<&'static ConPty> {
 }
 
 fn load() -> Result<ConPty, String> {
-    let dir = std::env::current_exe()
+    let beside = std::env::current_exe()
         .map_err(|error| format!("no executable path: {error}"))
         .and_then(|exe| {
             exe.parent()
                 .map(|dir| dir.join("conpty"))
                 .ok_or_else(|| "no executable dir".to_owned())
         });
-    match dir.and_then(|dir| load_bundled(&dir)) {
-        Ok(api) => Ok(api),
-        Err(why) => {
-            tracing::warn!(%why, "bundled ConPTY unavailable; using the inbox ConPTY (conpty_inbox, status degraded)");
-            load_inbox()
-        }
-    }
+    let result = beside.and_then(|dir| load_bundled(&dir));
+    // Debug builds only: test binaries have no `conpty\` beside them, so they use the fetched bundle (build.rs).
+    #[cfg(debug_assertions)]
+    let result = match (result, option_env!("ZOOKEEPR_CONPTY_DEV_DIR")) {
+        (Err(_), Some(dev)) => load_bundled(Path::new(dev)),
+        (result, _) => result,
+    };
+    result.or_else(|why| {
+        tracing::warn!(%why, "bundled ConPTY unavailable; using the inbox ConPTY (conpty_inbox, status degraded)");
+        load_inbox()
+    })
 }
 
 fn load_bundled(dir: &Path) -> Result<ConPty, String> {

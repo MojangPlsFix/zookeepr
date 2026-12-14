@@ -365,8 +365,9 @@ impl zookeepr::term::attach::Outlet for Collect {
         true
     }
 
+    /// Runs `done` on another thread, as a client writer would: the session calls this under its own locks.
     fn after_written(&self, done: Box<dyn FnOnce() + Send>) -> bool {
-        done();
+        thread::spawn(done);
         true
     }
 }

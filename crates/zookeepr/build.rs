@@ -1,7 +1,8 @@
 //! Windows only: puts the bundled ConPTY (`third_party/conpty/`, from `just fetch`) where a built `zookeepr.exe`
-//! and the test binaries load it from, `conpty\` beside the executable: `target/<profile>/conpty/` and
-//! `target/<profile>/deps/conpty/` (M1.T6). Releases get it from `ci/stage-win.ps1`. A file already equal is not
-//! rewritten, so a test holding `conpty.dll` open never fails the build. Other targets do nothing.
+//! loads it from, `conpty\` beside the executable (`target/<profile>/conpty/`, M1.T6), and names that source dir
+//! in `ZOOKEEPR_CONPTY_DEV_DIR` for debug builds whose executable has no `conpty\` beside it (test binaries, which
+//! the build-dir layout puts in per-unit dirs). Releases get it from `ci/stage-win.ps1`. A file already equal is
+//! not rewritten, so a process holding `conpty.dll` open never fails the build. Other targets do nothing.
 
 use std::env;
 use std::fs;
@@ -37,11 +38,10 @@ fn main() {
         .find(|dir| dir.file_name().is_some_and(|name| name == "build"))
         .and_then(Path::parent)
         .expect("OUT_DIR lies under <target>/<profile>/build");
-    for dir in [profile.join("conpty"), profile.join("deps").join("conpty")] {
-        for file in FILES {
-            copy(&source.join(file), &dir.join(file));
-        }
+    for file in FILES {
+        copy(&source.join(file), &profile.join("conpty").join(file));
     }
+    println!("cargo::rustc-env=ZOOKEEPR_CONPTY_DEV_DIR={}", source.display());
 }
 
 fn copy(from: &Path, to: &Path) {
