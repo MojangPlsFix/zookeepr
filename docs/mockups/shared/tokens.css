@@ -1,0 +1,68 @@
+/* zookeepr mockups — shared design tokens (from PLAN.md §UI / DECISIONS D27, D28).
+   Every mockup links this file. Fonts load from CDNs for mockups only; the app embeds them. */
+@import url("https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=JetBrains+Mono:ital,wght@0,400;0,700;1,400&display=block");
+
+@font-face {
+  font-family: "Symbols Nerd Font Mono";
+  src: url("https://cdn.jsdelivr.net/gh/ryanoasis/nerd-fonts@v3.5.1/patched-fonts/NerdFontsSymbolsOnly/SymbolsNerdFontMono-Regular.ttf") format("truetype");
+  font-display: block;
+}
+
+:root {
+  /* Round 3 tokens (DESIGN-NOTES.md R0): the only values new mockups may use. */
+  --line: #1c1c1c;
+  --line-strong: #3a3a3a;
+  --fill-hover: #0f0f0f;
+  --fill-selected: #1a1a1a;
+  --input-selection: #3a3a3a;
+  /* --faint is #6b6b6b in round 3 (icons / stopped only); --fg-strong, --fg, --muted below are shared. */
+
+  /* Legacy tokens: used by round 1-2 mockups only. Do not use in new mockups. */
+  --bg: #000000;
+  --surface: #0c0c0c;
+  --surface-hi: #161616;
+  --border: #1c1c1c;
+  --border-focus: #3a3a3a;
+  --fg: #d0d0d0;
+  --fg-strong: #f0f0f0;
+  --muted: #8a8a8a;
+  --faint: #4a4a4a;
+  /* Status: "Signal" palette (DECISIONS D27) */
+  --working: #55c7ff;
+  --blocked: #ffc044;
+  --done: #65de9a;
+  --idle: #a4a4a4;
+  --error: #ff727c;
+  --resuming: #c89aff;
+  --warn: #e5c07b;
+  --crit: #f0705f;
+  --selection-bg: #26344a;
+
+  --ui: "Geist", "Symbols Nerd Font Mono", system-ui, sans-serif;
+  --mono: "JetBrains Mono", "Symbols Nerd Font Mono", ui-monospace, monospace;
+  --icon: "Symbols Nerd Font Mono";
+
+  /* ANSI palette "zookeepr-oled" */
+  --ansi-black: #1e1e1e;  --ansi-red: #e06c75;   --ansi-green: #98c379; --ansi-yellow: #e5c07b;
+  --ansi-blue: #61afef;   --ansi-magenta: #c678dd; --ansi-cyan: #56b6c2; --ansi-white: #d0d0d0;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { background: var(--bg); color: var(--fg); font-family: var(--ui); font-size: 13px; }
+body { -webkit-font-smoothing: antialiased; }
+
+/* Fixed-size window frame: one mockup = one window. */
+.window { position: relative; width: 1280px; height: 800px; background: var(--bg); overflow: hidden; border: 1px solid var(--border); }
+.window.narrow { width: 900px; height: 700px; }
+
+.ico { font-family: var(--icon); font-style: normal; display: inline-block; width: 14px; text-align: center; line-height: 1; }
+.term { font-family: var(--mono); font-size: 13px; line-height: 15px; white-space: pre; color: var(--fg); }
+
+.c-working { color: var(--working); } .c-blocked { color: var(--blocked); } .c-done { color: var(--done); }
+.c-idle { color: var(--idle); } .c-muted { color: var(--muted); } .c-faint { color: var(--faint); }
+.c-strong { color: var(--fg-strong); } .c-warn { color: var(--warn); } .c-crit { color: var(--crit); }
+.a-red { color: var(--ansi-red); } .a-green { color: var(--ansi-green); } .a-yellow { color: var(--ansi-yellow); }
+.a-blue { color: var(--ansi-blue); } .a-magenta { color: var(--ansi-magenta); } .a-cyan { color: var(--ansi-cyan); }
+
+/* Mockup annotation (outside the window frame). */
+.caption { font-family: var(--ui); color: var(--muted); font-size: 12px; margin: 8px 0 24px; max-width: 1280px; }

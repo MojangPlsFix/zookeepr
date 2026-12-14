@@ -1,0 +1,507 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>zookeepr · Rail, round 3</title>
+<link rel="stylesheet" href="shared/tokens.css">
+<style>
+/* Round 3: R0 tokens only. --faint is #6b6b6b in round 3 (icons and stopped states only). */
+:root { --faint: #6b6b6b; }
+
+/* Project and group colours (D31, R6). They tint only the project or group icon, never text or status glyphs.
+   Muted HSL swatches (saturation 0.15–0.36 against the Signal palette's 0.65–1.0), each 7.0–8.1:1 on #000
+   and 5.8–6.7:1 on --fill-selected:
+   clay #be8874 · sand #b69d7c · olive #9fa578 · sage #84a484 · teal #76a7a7 · slate #8696bb · iris #9992bf · rose #b889a1 */
+:root {
+  --sw-clay: #be8874; --sw-sand: #b69d7c; --sw-olive: #9fa578; --sw-sage: #84a484;
+  --sw-teal: #76a7a7; --sw-slate: #8696bb; --sw-iris: #9992bf; --sw-rose: #b889a1;
+}
+
+body { padding: 24px; }
+.window { display: flex; border: 1px solid var(--line); }
+.caption { margin: 8px 0 24px; }
+
+i.ico { font-size: 14px; width: 14px; height: 14px; line-height: 14px; flex: none; }
+.num { font-variant-numeric: tabular-nums; }
+.mono { font-family: var(--mono); font-size: 12px; }
+
+/* Status glyphs (D27, R10): one glyph in a 14 px box, colour on the glyph only. */
+.st { display: inline-block; width: 14px; height: 14px; line-height: 14px; text-align: center; flex: none; }
+.st.blocked { font: 400 14px/14px var(--ui); color: var(--blocked); }
+.st.working { color: var(--working); }
+.st.done { color: var(--done); }
+.st.idle { color: var(--idle); }
+.st.error { color: var(--error); }
+.spin { animation: spin 1s steps(8) infinite; transform-origin: 50% 50%; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
+
+/* Rail (D26, R11) */
+.rail { width: 45px; flex: none; border-right: 1px solid var(--line); display: flex; flex-direction: column; align-items: center; padding: 4px 0 8px; gap: 4px; }
+.rbtn { position: relative; width: 32px; height: 32px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; border-radius: 2px; color: var(--muted); }
+.rbtn i.ico { font-size: 16px; width: 16px; height: 16px; line-height: 16px; }
+.rbtn.on { background: var(--fill-selected); color: var(--fg-strong); }
+.rbtn.stopped { color: var(--faint); }
+.rbtn .badge { position: absolute; right: 2px; bottom: 1px; font: 500 11px/12px var(--ui); font-variant-numeric: tabular-nums; color: var(--blocked); }
+.rail .spacer { flex: 1; }
+.rbtn.usage { height: 40px; }
+.rbtn.usage i.ico { font-size: 14px; width: 14px; height: 14px; line-height: 14px; }
+.rbtn.usage span { font: 400 11px/12px var(--ui); font-variant-numeric: tabular-nums; }
+.rbtn.usage.warn span { color: var(--blocked); }
+.rbtn.usage.crit span { color: var(--error); }
+.rail .gap { height: 4px; }
+
+/* Panel */
+.panel { width: 264px; flex: none; border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+.phead { height: 32px; flex: none; border-bottom: 1px solid var(--line); display: flex; align-items: center; padding: 0 4px 0 12px; color: var(--fg-strong); font-weight: 500; }
+.phead .tool { margin-left: auto; }
+.tool { width: 24px; height: 24px; display: grid; place-items: center; color: var(--muted); flex: none; }
+
+.filter { height: 28px; margin: 4px 12px 8px; display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--line); color: var(--muted); flex: none; }
+.filter.focus { border-bottom-color: var(--fg); }
+.filter .q { color: var(--fg-strong); }
+.caret { display: inline-block; width: 1px; height: 16px; background: var(--fg-strong); vertical-align: -3px; margin-left: 1px; }
+
+.sh { height: 24px; display: flex; align-items: center; gap: 4px; padding: 0 12px; font: 500 12px var(--ui); color: var(--muted); flex: none; }
+.section { margin-bottom: 12px; }
+
+.att { display: grid; grid-template-columns: 16px 1fr auto; column-gap: 4px; align-items: center; padding: 4px 12px; }
+.att .who { display: flex; align-items: center; gap: 8px; color: var(--fg); min-width: 0; }
+.att .who i.ico { color: var(--muted); }
+.att .time { font-size: 12px; color: var(--muted); }
+.att .msg { grid-column: 2 / 4; font-size: 12px; color: var(--muted); padding-top: 4px; }
+
+.tree { flex: 1; min-height: 0; }
+.row { height: 24px; display: flex; align-items: center; padding-right: 12px; white-space: nowrap; color: var(--fg); }
+.row .lead { width: 16px; height: 16px; display: grid; place-items: center; flex: none; margin-right: 4px; }
+.row .chev { color: var(--muted); font-size: 12px; }
+.row .pico { color: var(--muted); margin-right: 8px; }
+.row .name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.row .branch { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); margin-left: 8px; }
+.row .git { margin-left: auto; padding-left: 8px; color: var(--muted); flex: none; }
+.row.project .name { font-weight: 500; }
+.row.ancestor, .row.ancestor .name { color: var(--muted); }
+.row.selected { background: var(--fill-selected); }
+.row.selected .name { color: var(--fg-strong); }
+.row.cursor { outline: 1px solid var(--muted); outline-offset: -1px; }
+.m { color: var(--fg-strong); font-weight: 600; }
+
+.agents { border-top: 1px solid var(--line); padding: 4px 0 8px; flex: none; }
+.row .harness { color: var(--muted); margin-right: 8px; }
+.row .time { margin-left: auto; padding-left: 8px; font-size: 12px; color: var(--muted); flex: none; }
+
+/* Work column */
+.work { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.strip { height: 32px; flex: none; display: flex; border-bottom: 1px solid var(--line); }
+.tab { height: 32px; min-width: 88px; max-width: 200px; display: flex; align-items: center; gap: 8px; padding: 0 12px; color: var(--muted); border-right: 1px solid var(--line); white-space: nowrap; flex: none; }
+.tab .title { overflow: hidden; text-overflow: ellipsis; }
+.tab .close { margin-left: auto; color: var(--muted); }
+.tab .close i.ico, .strip .ctl i.ico { font-size: 12px; }
+.tab.active { color: var(--fg-strong); border-left: 1px solid var(--line); margin-left: -1px; height: 32px; margin-bottom: -1px; background: var(--bg); position: relative; }
+.strip .add { width: 32px; height: 32px; display: grid; place-items: center; color: var(--muted); flex: none; }
+.strip .drag { flex: 1; }
+.strip .ctl { width: 46px; height: 32px; display: grid; place-items: center; color: var(--muted); flex: none; }
+.strip .wt { display: flex; align-items: center; gap: 4px; padding: 0 12px 0 4px; color: var(--muted); border-right: 1px solid var(--line); flex: none; }
+.strip .wt .tool { width: 32px; }
+
+.terminal { flex: 1; padding: 12px 16px; overflow: hidden; }
+.terminal .term { line-height: 18px; }
+.terminal .cell { display: inline-block; width: 1ch; text-align: center; }
+.t-dim { color: var(--muted); }
+.t-strong { color: var(--fg-strong); font-weight: 700; }
+
+/* Usage popover (D51, R12) */
+.pop { position: absolute; left: 49px; width: 320px; background: var(--bg); border: 1px solid var(--line-strong); border-radius: 2px; padding: 12px; z-index: 5; display: flex; flex-direction: column; gap: 12px; }
+.pop .hd { display: flex; align-items: center; gap: 8px; height: 24px; margin: -4px -4px 0 0; }
+.pop .hd b { font-weight: 500; color: var(--fg-strong); }
+.pop .hd .ago { margin-left: auto; font-size: 12px; color: var(--muted); }
+.prov .pt { display: flex; align-items: center; gap: 8px; height: 24px; color: var(--fg); }
+.prov .acct { margin-left: auto; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.prov .ln { display: grid; grid-template-columns: 1fr 40px 112px; align-items: center; height: 24px; padding-left: 22px; }
+.prov .ln .k { color: var(--muted); }
+.prov .ln .v { text-align: right; color: var(--fg); font-variant-numeric: tabular-nums; }
+.prov .ln .v.warn { color: var(--blocked); }
+.prov .ln .v.crit { color: var(--error); }
+.prov .ln .r { text-align: right; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* Edit modal (D31, R6): name field, then labelled Icon and Colour sections for projects and groups. */
+.scrim { position: absolute; inset: 0; background: rgba(0, 0, 0, .6); z-index: 9; }
+.modal { position: absolute; top: 160px; left: 430px; width: 420px; padding: 16px; background: var(--bg); border: 1px solid var(--line-strong); border-radius: 2px; z-index: 10; }
+.modal h2 { font-size: 15px; line-height: 20px; font-weight: 600; color: var(--fg-strong); margin-bottom: 8px; }
+.field { height: 28px; display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--line); color: var(--fg-strong); white-space: nowrap; }
+.field.focus { border-bottom-color: var(--fg); }
+.field.invalid { border-bottom-color: var(--error); }
+.field .ph { color: var(--muted); }
+.field i.ico { color: var(--muted); }
+.field .sel { background: var(--input-selection); }
+.modal .info { height: 24px; display: flex; align-items: center; gap: 8px; color: var(--muted); margin-top: 4px; }
+.modal .err { font-size: 12px; line-height: 16px; color: var(--error); padding-top: 4px; }
+.modal .styled ~ .info, .modal .styled ~ .err { padding-left: 22px; } /* under the name, past the 14 px icon and 8 px gap */
+.lbl { height: 24px; margin-top: 16px; display: flex; align-items: center; gap: 4px; font: 500 12px var(--ui); color: var(--muted); }
+.lbl i.ico { font-size: 12px; }
+.pick { display: grid; place-items: center; color: var(--muted); border-radius: 2px; }
+.pick.cur { color: var(--fg-strong); outline: 1px solid var(--fg-strong); outline-offset: -1px; }
+.dot { display: inline-block; width: 14px; height: 14px; border-radius: 50%; flex: none; }
+.icons { display: grid; grid-template-columns: repeat(10, 1fr); gap: 4px; margin-top: 4px; }
+.icons .pick { height: 32px; }
+.icons .pick i.ico { font-size: 16px; width: 16px; height: 16px; line-height: 16px; }
+.icons .custom { grid-column: span 2; }
+.colors { display: flex; gap: 4px; margin-top: 4px; }
+.colors .pick { width: 28px; height: 28px; }
+.colors .custom { width: auto; padding: 0 8px; }
+/* Custom colour picker: the only multi-colour area in the app. Flat: no shadow, no radius. */
+.picker { display: flex; gap: 16px; margin-top: 12px; }
+.picker .sv-col { width: 200px; flex: none; }
+.picker .sv { position: relative; height: 120px; }
+.picker .hue { position: relative; height: 8px; margin-top: 8px; background: linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00); }
+.picker .ring { position: absolute; width: 10px; height: 10px; margin: -5px 0 0 -5px; border: 1px solid #fff; border-radius: 50%; }
+.picker .bar { position: absolute; top: -2px; width: 4px; height: 12px; margin-left: -2px; border: 1px solid #fff; }
+.picker .field { flex: 1; min-width: 0; }
+.glyphs { margin-top: 4px; }
+.glyph { height: 28px; display: flex; align-items: center; gap: 8px; padding: 0 16px; margin: 0 -16px; color: var(--fg); }
+.glyph i.ico { font-size: 16px; width: 16px; height: 16px; line-height: 16px; }
+.glyph.cur { background: var(--fill-selected); color: var(--fg-strong); }
+.glyph .end { margin-left: auto; color: var(--muted); }
+.glyph.action { margin-top: 4px; }
+.glyph.action i.ico { color: var(--muted); }
+.btns { margin-top: 24px; display: flex; justify-content: flex-end; gap: 8px; }
+.btn { height: 28px; padding: 0 12px; display: flex; align-items: center; border: 1px solid var(--line-strong); border-radius: 2px; color: var(--muted); }
+.btn.primary { color: var(--fg-strong); font-weight: 500; }
+</style>
+</head>
+<body>
+
+<div class="window" id="c3-main"></div>
+<p class="caption">Default state: the terminal has focus, ui-mockups is the current worktree, and its Claude Code session is waiting for permission.</p>
+
+<div class="window" id="c3-filter"></div>
+<p class="caption">Filtering the tree for “log”: only matching worktrees remain, their projects and group stay as muted context, and matched characters are bright.</p>
+
+<div class="window" id="c3-edit-project"></div>
+<p class="caption">Edit project, opened on zookeepr: the name field has focus, and the current icon and colour are outlined.</p>
+
+<div class="window" id="c3-edit-custom-icon"></div>
+<p class="caption">Custom… opens a search over every Symbols Nerd Font glyph by name or codepoint, with an image file as the last option.</p>
+
+<div class="window" id="c3-edit-custom-color"></div>
+<p class="caption">Custom colour: a hex field whose swatch, and the project icon above it, follow what is typed.</p>
+
+<div class="window" id="c3-edit-worktree"></div>
+<p class="caption">Rename worktree, opened on Login rework: the alias is selected, and the branch stays visible below it.</p>
+
+<div class="window" id="c3-rename"></div>
+<p class="caption">New group in zookeepr: the name is already taken, so the field’s hairline and its one-line error turn red.</p>
+
+<div class="window" id="c3-usage"></div>
+<p class="caption">Usage detail, opened from the Claude percentage in the rail.</p>
+
+<div class="window narrow" id="c3-collapsed"></div>
+<p class="caption">Panel collapsed: the rail stays, and the current worktree’s name sits at the left of the tab strip.</p>
+
+<div class="window" id="c3-keyboard"></div>
+<p class="caption">The panel has keyboard focus: the outlined row is the cursor, the filled row is still the current worktree.</p>
+
+<script>
+const ico = (cp, cls = '', title = '') => `<i class="ico ${cls}"${title ? ` title="${title}"` : ''}>&#x${cp};</i>`;
+const H = { claude: 'ec82', codex: 'ec81', pi: 'f03ff', omp: 'f0400', shell: 'ea85', copilot: 'ec1e' };
+const harnessName = { claude: 'Claude Code', codex: 'Codex', pi: 'Pi', omp: 'omp', shell: 'Shell' };
+const glyph = (s) => !s ? '' :
+  s === 'blocked' ? `<span class="st blocked" title="Blocked">!</span>` :
+  `<i class="ico st ${s}${s === 'working' ? ' spin' : ''}" title="${s[0].toUpperCase() + s.slice(1)}">&#x${{ working: 'eb19', done: 'eab2', idle: 'ebb5', error: 'ea87', resuming: 'eb37' }[s]};</i>`;
+const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+
+/* Sample data: WSL · Ubuntu */
+const wt = (id, name, status, o = {}) => ({ kind: 'wt', id, name, status, ...o });
+const TREE = [
+  { kind: 'project', id: 'zookeepr', name: 'zookeepr', icon: 'owl', color: 'clay', path: '~/src/zookeepr', open: true, children: [
+    wt('main', 'main', 'done', { path: '~/src/zookeepr' }),
+    wt('ui-mockups', 'ui-mockups', 'blocked', { git: '* ↑2 ↓1' }),
+    wt('fix-pty', 'fix-pty', null, { git: '↓1' }),
+    wt('login', 'Login rework', 'working', { branch: 'feat/login', git: '* ↑2' }),
+    { kind: 'group', id: 'experiments', name: 'Experiments', icon: 'flask', color: 'teal', open: true, children: [
+      wt('pty-spike', 'pty-spike', null),
+      wt('log-replay', 'log-replay', null, { git: '↑4' }),
+    ] },
+  ] },
+  { kind: 'project', id: 'herdr-app', name: 'herdr-app', icon: 'horse', color: 'slate', open: true, children: [
+    wt('herdr-main', 'main', 'working', { git: '↓3' }),
+    wt('scrollback-log', 'scrollback-log', null, { git: '*' }),
+  ] },
+  { kind: 'project', id: 'dotfiles', name: 'dotfiles', open: false, children: [
+    wt('dot-main', 'main', 'idle'),
+  ] },
+];
+const AGENTS = [
+  ['blocked', 'claude', 'ui-mockups', '2m'],
+  ['working', 'codex', 'Login rework', '11m'],
+  ['working', 'omp', 'herdr-app', '4m'],
+  ['done', 'codex', 'zookeepr', '38m'],
+  ['idle', 'pi', 'dotfiles', '2h'],
+];
+
+/* The curated project and group icons (D31), all Material Design glyphs from Symbols Nerd Font so they share
+   one style: animals first (every project is an animal in the zoo), then general glyphs. The grid ends with
+   Custom…, which searches the full Symbols Nerd Font set. */
+const ICONS = [
+  ['owl', 'f03d2'], ['horse', 'f15bf'], ['cat', 'f011b'], ['dog', 'f0a43'], ['penguin', 'f0ec0'],
+  ['turtle', 'f0cd7'], ['rabbit', 'f0907'], ['elephant', 'f07c6'], ['snake', 'f150e'], ['bee', 'f0fa1'],
+  ['butterfly', 'f1589'], ['duck', 'f01e5'], ['fish', 'f023a'], ['jellyfish', 'f0f01'], ['kangaroo', 'f1558'],
+  ['spider', 'f11ea'], ['bird', 'f15c6'], ['unicorn', 'f15c2'], ['koala', 'f173f'], ['panda', 'f03da'],
+  ['pig', 'f0401'], ['cow', 'f019a'], ['sheep', 'f0cc6'], ['dolphin', 'f18b4'], ['shark', 'f18ba'],
+  ['bat', 'f0b5f'], ['ladybug', 'f082d'], ['snail', 'f1677'], ['rodent', 'f1327'], ['seal', 'f047a'],
+  ['folder', 'f0256'], ['code', 'f0169'], ['flask', 'f0096'], ['globe', 'f01e7'], ['terminal', 'f018d'],
+  ['rocket', 'f14df'], ['package', 'f03d7'], ['book', 'f14f7'], ['database', 'f1632'], ['server', 'f048b'],
+  ['cloud', 'f0163'], ['home', 'f06a1'], ['heart', 'f02d5'], ['star', 'f04d2'], ['lightbulb', 'f0336'],
+  ['key', 'f030b'], ['palette', 'f0e0c'], ['briefcase', 'f0814'],
+];
+const ICON = Object.fromEntries(ICONS);
+const COLORS = ['clay', 'sand', 'olive', 'sage', 'teal', 'slate', 'iris', 'rose'];
+const cap = (s) => s[0].toUpperCase() + s.slice(1);
+/* A colour is a swatch name or a custom hex. */
+const tint = (c) => c.startsWith('#') ? c : `var(--sw-${c})`;
+/* A project or group without a chosen icon shows the folder; without a colour it stays --muted. */
+const nodeIcon = (n, cls) => `<i class="ico ${cls}"${n.color ? ` style="color:${tint(n.color)}"` : ''}>&#x${ICON[n.icon || 'folder']};</i>`;
+/* Full-set search for "rust" (Symbols Nerd Font 3.5.1 glyph names), best match first. */
+const GLYPH_HITS = [['dev-rust', 'e7a8'], ['seti-rust', 'e68b'], ['md-language_rust', 'f1617'], ['cod-workspace_trusted', 'ebc1'], ['cod-workspace_untrusted', 'ebc2']];
+
+const hl = (text, q) => {
+  if (!q) return esc(text);
+  const i = text.toLowerCase().indexOf(q);
+  return i < 0 ? esc(text) : esc(text.slice(0, i)) + `<span class="m">${esc(text.slice(i, i + q.length))}</span>` + esc(text.slice(i + q.length));
+};
+const matches = (n, q) => n.kind === 'wt'
+  ? (n.name + ' ' + (n.branch || '')).toLowerCase().includes(q)
+  : n.children.some((c) => matches(c, q));
+
+function treeRows(nodes, level, st) {
+  let out = '';
+  for (const n of nodes) {
+    if (st.q && !matches(n, st.q)) continue;
+    const pad = 12 + level * 16;
+    const cls = ['row', n.kind];
+    if (st.q && n.kind !== 'wt') cls.push('ancestor');
+    if (n.id === st.selected) cls.push('selected');
+    if (n.id === st.cursor) cls.push('cursor');
+    const name = hl(n.name, st.q && n.kind === 'wt' ? st.q : '');
+    if (n.kind === 'wt') {
+      const title = [n.branch || n.name, n.path || `~/src/${st.project}.worktrees/${n.id}`].join(' · ');
+      out += `<div class="${cls.join(' ')}" style="padding-left:${pad}px" title="${title}"><span class="lead">${glyph(n.status)}</span><span class="name">${name}</span>${n.branch ? `<span class="branch mono">${hl(n.branch, st.q)}</span>` : ''}${n.git ? `<span class="git mono">${n.git}</span>` : ''}</div>`;
+    } else {
+      out += `<div class="${cls.join(' ')}" style="padding-left:${pad}px"><span class="lead chev">${ico(n.open ? 'eab4' : 'eab6')}</span>${nodeIcon(n, 'pico')}<span class="name">${name}</span></div>`;
+      if (n.open) out += treeRows(n.children, level + 1, { ...st, project: n.kind === 'project' ? n.id : st.project });
+    }
+  }
+  return out;
+}
+
+function rail({ usageOpen = false } = {}) {
+  return `<nav class="rail" aria-label="Environments">
+    <div class="rbtn" title="Windows">${ico('e70f')}</div>
+    <div class="rbtn on" title="WSL · Ubuntu">${ico('f17c')}<span class="badge" aria-label="1 blocked">1</span></div>
+    <div class="rbtn stopped" title="WSL · Arch (stopped)">${ico('f303')}</div>
+    <div class="spacer"></div>
+    <div class="rbtn" title="Go to session  Ctrl+Shift+O">${ico('ea6d')}</div>
+    <div class="gap"></div>
+    <div class="rbtn usage${usageOpen ? ' on' : ''}" data-usage="claude" title="Claude: 5-hour 42% · weekly 18%">${ico(H.claude)}<span>42%</span></div>
+    <div class="rbtn usage warn" title="Codex: 5-hour 82% · weekly 47%">${ico(H.codex)}<span>82%</span></div>
+    <div class="rbtn usage crit" title="Copilot: premium requests 93%">${ico(H.copilot)}<span>93%</span></div>
+    <div class="gap"></div>
+    <div class="rbtn" title="Open config">${ico('eb51')}</div>
+  </nav>`;
+}
+
+function panel(st = {}) {
+  const q = st.q || '';
+  const filter = q
+    ? `<div class="filter focus">${ico('eaf1')}<span class="q">${esc(q)}<span class="caret"></span></span></div>`
+    : `<div class="filter" title="Filter projects  Ctrl+Shift+F">${ico('eaf1')}<span>Filter projects</span></div>`;
+  const agents = AGENTS.map(([s, h, label, t]) =>
+    `<div class="row" style="padding-left:12px" title="${harnessName[h]} · ${label}"><span class="lead">${glyph(s)}</span>${ico(H[h], 'harness')}<span class="name">${label}</span><span class="time num">${t}</span></div>`).join('');
+  return `<aside class="panel">
+    <div class="phead">WSL · Ubuntu<span class="tool" title="Hide panel  Ctrl+Shift+B">${ico('ebf3')}</span></div>
+    ${filter}
+    <section class="section">
+      <div class="sh">Attention <span class="num">1</span></div>
+      <div class="att" title="Open ui-mockups · Claude Code">
+        ${glyph('blocked')}
+        <span class="who">${ico(H.claude)}<span>ui-mockups</span></span><span class="time num">2m</span>
+        <span class="msg">Allow edit to docs/PLAN.md?</span>
+      </div>
+    </section>
+    <section class="tree">
+      <div class="sh">Projects <span class="num">3</span></div>
+      ${treeRows(TREE, 0, { selected: 'ui-mockups', ...st, q })}
+    </section>
+    <section class="agents">
+      <div class="sh">Agents <span class="num">5</span></div>
+      ${agents}
+    </section>
+  </aside>`;
+}
+
+/* Claude Code permission prompt, laid out on an 84-column grid. */
+function claudeScreen() {
+  const W = 84;
+  /* Box-drawing glyphs come from fallback fonts with slightly different advances, and bold runs round
+     differently; pin every character to one 1ch cell so the borders form straight columns, as on a terminal grid. */
+  const cells = (t) => [...t].map((ch) => `<span class="cell">${ch === ' ' ? '&nbsp;' : esc(ch)}</span>`).join('');
+  const L = (...parts) => parts.map(([t, c]) => c ? `<span class="${c}">${cells(t)}</span>` : cells(t)).join('');
+  const plain = (parts) => parts.map(([t]) => t).join('');
+  const boxed = (parts, inner = false) => {
+    const width = inner ? W - 8 : W - 4;
+    const fill = ' '.repeat(Math.max(0, width - [...plain(parts)].length));
+    return inner
+      ? L(['│ ', 't-dim'], ['│ ', 't-dim'], ...parts, [fill], [' │', 't-dim'], [' │', 't-dim'])
+      : L(['│ ', 't-dim'], ...parts, [fill], [' │', 't-dim']);
+  };
+  const rule = (l, r, inner = false) => inner
+    ? L(['│ ' + l + '─'.repeat(W - 6) + r + ' │', 't-dim'])
+    : L([l + '─'.repeat(W - 2) + r, 't-dim']);
+  return [
+    L(['> ', 't-dim'], ['Update the UI section of docs/PLAN.md to match the round 3 design notes']),
+    '',
+    L(['● ', 'a-green'], ['Read', 't-strong'], ['(docs/mockups/DESIGN-NOTES.md)']),
+    L(['  └  ', 't-dim'], ['Read 212 lines', 't-dim']),
+    '',
+    L(['● ', 'a-green'], ['Update', 't-strong'], ['(docs/PLAN.md)']),
+    '',
+    rule('╭', '╮'),
+    boxed([['Edit file', 't-strong']]),
+    rule('╭', '╮', true),
+    boxed([['docs/PLAN.md']], true),
+    boxed([['']], true),
+    boxed([['581   ', 't-dim'], ['Status is always glyph + distinct Signal colour; resuming uses']], true),
+    boxed([['582 - ', 'a-red'], ['Metrics: rows 24 px, labels 22 px (11 px Geist 500 uppercase),', 'a-red']], true),
+    boxed([['582 + ', 'a-green'], ['Metrics: rows 24 px, section headers 24 px (12 px Geist 500,', 'a-green']], true),
+    boxed([['583 + ', 'a-green'], ['sentence case), tab 32 px, UI text Geist 13/12 px,', 'a-green']], true),
+    boxed([['584   ', 't-dim'], ['terminal JetBrains Mono 13 px, padding 4/8/12/16 px.']], true),
+    rule('╰', '╯', true),
+    boxed([['Do you want to make this edit to PLAN.md?']]),
+    boxed([['› 1. Yes', 'a-blue']]),
+    boxed([['  2. Yes, and don\'t ask again this session (shift+tab)']]),
+    boxed([['  3. No, and tell Claude what to do differently (esc)']]),
+    rule('╰', '╯'),
+  ].join('\n');
+}
+
+function work({ collapsed = false } = {}) {
+  const tabs = [
+    { h: 'claude', title: 'Update UI plan', s: 'blocked', active: true },
+    { h: 'shell', title: 'zsh' },
+    { h: 'shell', title: 'nvim' },
+  ].map((t) => `<div class="tab${t.active ? ' active' : ''}" title="${t.title}">${ico(H[t.h])}<span class="title">${t.title}</span>${glyph(t.s)}${t.active ? `<span class="close" title="Close tab  Ctrl+Shift+W">${ico('ea76')}</span>` : ''}</div>`).join('');
+  return `<main class="work">
+    <div class="strip">
+      ${collapsed ? `<div class="wt"><span class="tool" title="Show panel  Ctrl+Shift+B">${ico('ebf3')}</span><span>ui-mockups</span></div>` : ''}
+      ${tabs}
+      <span class="add" title="New tab">${ico('ea60')}</span>
+      <span class="drag"></span>
+      <span class="ctl" title="Minimize">${ico('eaba')}</span><span class="ctl" title="Maximize">${ico('eab9')}</span><span class="ctl" title="Close">${ico('eab8')}</span>
+    </div>
+    <div class="terminal"><div class="term">${claudeScreen()}</div></div>
+  </main>`;
+}
+
+const USAGE = [
+  { h: 'claude', name: 'Claude', acct: 'n.okafor@fastmail.com', lines: [['5-hour', 42, 'resets in 2h 13m'], ['Weekly', 18, 'resets Thu 09:00'], ['Weekly · Sonnet', 31, 'resets Thu 09:00']] },
+  { h: 'codex', name: 'Codex', acct: 'n.okafor@fastmail.com', lines: [['5-hour', 82, 'resets in 38m'], ['Weekly', 47, 'resets Mon 14:20']] },
+  { h: 'copilot', name: 'Copilot', acct: 'mojangplsfix', lines: [['Premium requests', 93, 'resets Jan 1']] },
+];
+const popover = () => `<div class="pop" role="dialog" aria-label="Usage">
+  <div class="hd"><b>Usage</b><span class="ago num">3m ago</span><span class="tool" title="Refresh">${ico('eb37')}</span></div>
+  ${USAGE.map((p) => `<div class="prov"><div class="pt">${ico(H[p.h])}<span>${p.name}</span><span class="acct">${p.acct}</span></div>
+    ${p.lines.map(([k, v, r]) => `<div class="ln"><span class="k">${k}</span><span class="v${v >= 90 ? ' crit' : v >= 80 ? ' warn' : ''}">${v}%</span><span class="r">${r}</span></div>`).join('')}</div>`).join('')}
+</div>`;
+
+/* Custom colour: saturation/value square, hue strip, and the hex field with its preview dot, all showing `hex`. */
+function colorPicker(hex) {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  const max = Math.max(r, g, b), d = max - Math.min(r, g, b);
+  const h = d === 0 ? 0 : 60 * (max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4);
+  const s = max === 0 ? 0 : d / max;
+  return `<div class="picker">
+    <div class="sv-col">
+      <div class="sv" role="slider" aria-label="Saturation and brightness" style="background:linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, hsl(${h.toFixed(1)} 100% 50%))"><span class="ring" style="left:${(s * 200).toFixed(1)}px;top:${((1 - max) * 120).toFixed(1)}px"></span></div>
+      <div class="hue" role="slider" aria-label="Hue"><span class="bar" style="left:${(h / 360 * 200).toFixed(1)}px"></span></div>
+    </div>
+    <div class="field focus" aria-label="Hex colour"><span class="dot" style="background:${hex}"></span><span>${hex}${caret}</span></div>
+  </div>`;
+}
+
+/* Edit modal (R6). `node` carries the current name, icon and colour; worktrees get no icon or colour.
+   `focus` is 'name', 'glyph' (the Custom… icon search, showing `glyphQuery`) or 'hex' (the custom colour field). */
+const caret = '<span class="caret"></span>';
+function editModal({ title, action, node, value, info = '', error = '', focus = 'name', glyphQuery = '' }) {
+  const styled = node.kind !== 'wt';
+  const id = `m-${title.toLowerCase().replace(/\W+/g, '-')}`;
+  const hex = node.color && node.color.startsWith('#') ? node.color : '';
+  const iconSection = focus === 'glyph' ? `
+    <div class="lbl" title="Back to icons">${ico('eab5')}Custom icon</div>
+    <div class="field focus" aria-label="Glyph name or codepoint">${ico('ea6d')}<span>${esc(glyphQuery)}${caret}</span></div>
+    <div class="glyphs" role="listbox" aria-label="Glyphs">
+      ${GLYPH_HITS.map(([name, cp], i) => `<div class="glyph${i === 0 ? ' cur' : ''}" role="option">${ico(cp)}<span>${hl(name, glyphQuery)}</span><span class="end mono">${cp}</span></div>`).join('')}
+      <div class="glyph action">${ico('eaea')}<span>Choose image…</span></div>
+    </div>` : `
+    <div class="lbl">Icon</div>
+    <div class="icons" role="listbox" aria-label="Icon">${ICONS.map(([name, cp]) =>
+      `<div class="pick${(node.icon || 'folder') === name ? ' cur' : ''}" role="option" title="${name}">${ico(cp)}</div>`).join('')}<div class="pick custom" role="option">Custom…</div></div>`;
+  const pickers = !styled ? '' : `${iconSection}
+    <div class="lbl">Colour</div>
+    <div class="colors" role="listbox" aria-label="Colour">
+      <div class="pick${node.color ? '' : ' cur'}" role="option" title="None">${ico('eabd')}</div>
+      ${COLORS.map((c) => `<div class="pick${node.color === c ? ' cur' : ''}" role="option" title="${cap(c)}"><span class="dot" style="background:var(--sw-${c})"></span></div>`).join('')}
+      <div class="pick custom${hex ? ' cur' : ''}" role="option">Custom</div>
+    </div>
+    ${hex ? colorPicker(hex) : ''}`;
+  const nameState = error ? 'invalid' : focus === 'name' ? 'focus' : '';
+  return `<div class="scrim"></div>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="${id}">
+    <h2 id="${id}">${title}</h2>
+    <div class="field ${nameState}${styled ? ' styled' : ''}" aria-label="Name">${styled ? nodeIcon(node, '') : ''}<span>${value}${focus === 'name' ? caret : ''}</span></div>
+    ${error ? `<div class="err" role="alert">${error}</div>` : ''}
+    ${info ? `<div class="info">${info}</div>` : ''}
+    ${pickers}
+    <div class="btns"><div class="btn">Cancel</div><div class="btn primary">${action}</div></div>
+  </div>`;
+}
+
+const [zk] = TREE;
+const login = zk.children.find((n) => n.id === 'login');
+const frames = {
+  'c3-main': () => rail() + panel() + work(),
+  'c3-filter': () => rail() + panel({ q: 'log' }) + work(),
+  'c3-edit-project': () => rail() + panel() + work() + editModal({
+    title: 'Edit project', action: 'Save', node: zk, value: 'zookeepr', info: `<span class="mono">${zk.path}</span>`,
+  }),
+  'c3-edit-custom-icon': () => rail() + panel() + work() + editModal({
+    title: 'Edit project', action: 'Save', node: zk, value: 'zookeepr', info: `<span class="mono">${zk.path}</span>`,
+    focus: 'glyph', glyphQuery: 'rust',
+  }),
+  'c3-edit-custom-color': () => rail() + panel() + work() + editModal({
+    title: 'Edit project', action: 'Save', node: { ...zk, color: '#7fb4ca' }, value: 'zookeepr', info: `<span class="mono">${zk.path}</span>`,
+    focus: 'hex',
+  }),
+  'c3-edit-worktree': () => rail() + panel() + work() + editModal({
+    title: 'Rename worktree', action: 'Save', node: login, value: `<span class="sel">${esc(login.name)}</span>`,
+    info: `${ico('ec6f')}<span class="mono">${login.branch}</span>`,
+  }),
+  'c3-rename': () => rail() + panel() + work() + editModal({
+    title: 'New group in zookeepr', action: 'Create group', node: { kind: 'group' }, value: 'Experiments',
+    error: 'Experiments already exists',
+  }),
+  'c3-usage': () => rail({ usageOpen: true }) + panel() + work() + popover(),
+  'c3-collapsed': () => rail() + work({ collapsed: true }),
+  'c3-keyboard': () => rail() + panel({ cursor: 'fix-pty' }) + work(),
+};
+
+for (const [id, render] of Object.entries(frames)) document.getElementById(id).innerHTML = render();
+
+/* Anchor the usage popover to its rail trigger: bottom edges aligned. */
+const uw = document.getElementById('c3-usage');
+const trig = uw.querySelector('[data-usage="claude"]').getBoundingClientRect();
+const box = uw.getBoundingClientRect();
+const pop = uw.querySelector('.pop');
+pop.style.top = `${trig.bottom - box.top - 1 - pop.offsetHeight}px`;
+</script>
+</body>
+</html>

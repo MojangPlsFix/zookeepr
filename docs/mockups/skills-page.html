@@ -1,0 +1,357 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>zookeepr · Agent skills</title>
+<link rel="stylesheet" href="shared/tokens.css">
+<style>
+/* Round 3: R0 tokens only. --faint is #6b6b6b in round 3 (icons and stopped states only). */
+:root { --faint: #6b6b6b; }
+/* Project and group swatches, copied from layout-c3.html (D31, R6). */
+:root { --sw-clay: #be8874; --sw-teal: #76a7a7; --sw-slate: #8696bb; }
+
+body { padding: 24px; }
+.window { display: flex; border: 1px solid var(--line); }
+.caption { margin: 8px 0 24px; }
+
+i.ico { font-size: 14px; width: 14px; height: 14px; line-height: 14px; flex: none; }
+.num { font-variant-numeric: tabular-nums; }
+.mono { font-family: var(--mono); font-size: 12px; }
+
+/* ---- Chrome, copied from layout-c3.html (panel at the D26 default of 220 px) ---- */
+.st { display: inline-block; width: 14px; height: 14px; line-height: 14px; text-align: center; flex: none; }
+.st.blocked { font: 400 14px/14px var(--ui); color: var(--blocked); }
+.st.working { color: var(--working); }
+.st.done { color: var(--done); }
+.st.idle { color: var(--idle); }
+.st.error { color: var(--error); }
+.spin { animation: spin 1s steps(8) infinite; transform-origin: 50% 50%; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
+
+.rail { width: 45px; flex: none; border-right: 1px solid var(--line); display: flex; flex-direction: column; align-items: center; padding: 4px 0 8px; gap: 4px; }
+.rbtn { position: relative; width: 32px; height: 32px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; border-radius: 2px; color: var(--muted); }
+.rbtn i.ico { font-size: 16px; width: 16px; height: 16px; line-height: 16px; }
+.rbtn.on { background: var(--fill-selected); color: var(--fg-strong); }
+.rbtn.stopped { color: var(--faint); }
+.rbtn .badge { position: absolute; right: 2px; bottom: 1px; font: 500 11px/12px var(--ui); font-variant-numeric: tabular-nums; color: var(--blocked); }
+.rail .spacer { flex: 1; }
+.rbtn.usage { height: 40px; }
+.rbtn.usage i.ico { font-size: 14px; width: 14px; height: 14px; line-height: 14px; }
+.rbtn.usage span { font: 400 11px/12px var(--ui); font-variant-numeric: tabular-nums; }
+.rbtn.usage.warn span { color: var(--blocked); }
+.rbtn.usage.crit span { color: var(--error); }
+.rail .gap { height: 4px; }
+
+.panel { width: 220px; flex: none; border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+.phead { height: 32px; flex: none; border-bottom: 1px solid var(--line); display: flex; align-items: center; padding: 0 4px 0 12px; color: var(--fg-strong); font-weight: 500; }
+.phead .tool { margin-left: auto; }
+.tool { width: 24px; height: 24px; display: grid; place-items: center; color: var(--muted); flex: none; }
+.filter { height: 28px; margin: 4px 12px 8px; display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--line); color: var(--muted); flex: none; }
+
+.sh { height: 24px; display: flex; align-items: center; gap: 4px; padding: 0 12px; font: 500 12px var(--ui); color: var(--muted); flex: none; }
+.section { margin-bottom: 12px; }
+.att { display: grid; grid-template-columns: 16px 1fr auto; column-gap: 4px; align-items: center; padding: 4px 12px; }
+.att .who { display: flex; align-items: center; gap: 8px; color: var(--fg); min-width: 0; }
+.att .who i.ico { color: var(--muted); }
+.att .time { font-size: 12px; color: var(--muted); }
+.att .msg { grid-column: 2 / 4; font-size: 12px; color: var(--muted); padding-top: 4px; }
+
+.tree { flex: 1; min-height: 0; }
+.row { height: 24px; display: flex; align-items: center; padding-right: 12px; white-space: nowrap; color: var(--fg); }
+.row .lead { width: 16px; height: 16px; display: grid; place-items: center; flex: none; margin-right: 4px; }
+.row .chev { color: var(--muted); font-size: 12px; }
+.row .pico { color: var(--muted); margin-right: 8px; }
+.row .name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.row .branch { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); margin-left: 8px; }
+.row .git { margin-left: auto; padding-left: 8px; color: var(--muted); flex: none; }
+.row.project .name { font-weight: 500; }
+.row.selected { background: var(--fill-selected); }
+.row.selected .name { color: var(--fg-strong); }
+.agents { border-top: 1px solid var(--line); padding: 4px 0 8px; flex: none; }
+.row .harness { color: var(--muted); margin-right: 8px; }
+.row .time { margin-left: auto; padding-left: 8px; font-size: 12px; color: var(--muted); flex: none; }
+
+.work { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.strip { height: 32px; flex: none; display: flex; border-bottom: 1px solid var(--line); }
+.tab { height: 32px; min-width: 88px; max-width: 200px; display: flex; align-items: center; gap: 8px; padding: 0 12px; color: var(--muted); border-right: 1px solid var(--line); white-space: nowrap; flex: none; }
+.tab .title { overflow: hidden; text-overflow: ellipsis; }
+.tab .close { margin-left: auto; color: var(--muted); }
+.tab .close i.ico, .strip .ctl i.ico { font-size: 12px; }
+.tab.active { color: var(--fg-strong); border-left: 1px solid var(--line); margin-left: -1px; height: 32px; margin-bottom: -1px; background: var(--bg); position: relative; }
+.strip .add { width: 32px; height: 32px; display: grid; place-items: center; color: var(--muted); flex: none; }
+.strip .drag { flex: 1; }
+.strip .ctl { width: 46px; height: 32px; display: grid; place-items: center; color: var(--muted); flex: none; }
+.terminal { flex: 1; padding: 12px 16px; overflow: hidden; }
+.terminal .term { line-height: 18px; }
+.terminal .cell { display: inline-block; width: 1ch; text-align: center; }
+.t-dim { color: var(--muted); }
+.t-strong { color: var(--fg-strong); font-weight: 700; }
+
+.scrim { position: absolute; inset: 0; background: rgba(0, 0, 0, .6); z-index: 9; }
+.modal { position: absolute; top: 160px; left: 430px; width: 420px; padding: 16px; background: var(--bg); border: 1px solid var(--line-strong); border-radius: 2px; z-index: 10; }
+.modal h2 { font-size: 15px; line-height: 20px; font-weight: 600; color: var(--fg-strong); margin-bottom: 8px; }
+.btn { height: 28px; padding: 0 12px; display: flex; align-items: center; border: 1px solid var(--line-strong); border-radius: 2px; color: var(--muted); }
+
+/* ---- Agent skills (D47) ---- */
+.modal.skills { left: 272px; top: 160px; width: 736px; }
+.skills .x { position: absolute; top: 14px; right: 12px; }
+.skills .about { color: var(--muted); line-height: 20px; }
+.skills .link { color: var(--fg); text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; margin-left: 8px; }
+.skills .body { display: grid; grid-template-columns: 200px 1fr; column-gap: 24px; margin-top: 16px; }
+
+/* Environment switcher: one list, R1 fill on the environment shown at the right. */
+.env { display: grid; grid-template-columns: 14px 1fr; column-gap: 8px; align-items: center; min-height: 28px; padding: 4px 8px; border-radius: 2px; color: var(--fg); }
+.env i.ico { color: var(--muted); }
+.env.on { background: var(--fill-selected); color: var(--fg-strong); }
+.env.on i.ico { color: var(--fg-strong); }
+.env.stopped, .env.stopped i.ico { color: var(--faint); }
+.env.stopped span { color: var(--muted); }
+.env .sub { grid-column: 2; font-size: 12px; line-height: 16px; color: var(--muted); }
+
+/* Targets of the selected environment: icons · name over path · status · one action. */
+.target { display: grid; grid-template-columns: 50px 1fr 136px 76px; column-gap: 8px; align-items: center; padding: 4px 0; }
+.target + .target { margin-top: 8px; }
+.target .icons { display: flex; justify-content: flex-end; gap: 4px; color: var(--muted); }
+.target .name { color: var(--fg); line-height: 20px; }
+.target .path { grid-column: 2; color: var(--muted); line-height: 16px; }
+.target .status { grid-column: 3; grid-row: 1 / 3; display: flex; align-items: center; gap: 8px; color: var(--fg); white-space: nowrap; }
+.target .status.none { color: var(--muted); }
+.target .status .v { color: var(--muted); font-variant-numeric: tabular-nums; }
+.target .btn { grid-column: 4; grid-row: 1 / 3; justify-content: center; color: var(--fg); }
+.target .btn.focus { border-color: var(--fg-strong); color: var(--fg-strong); }
+.sk.installed { color: var(--done); }
+.sk.update { color: var(--blocked); }
+.sk.modified { color: var(--muted); }
+</style>
+</head>
+<body>
+
+<div class="window" id="s4-skills"></div>
+<p class="caption">Agent skills opens as a modal over the dimmed window, the calmer choice because the terminal and its tab stay where they are; nothing is installed in WSL · Ubuntu yet, and keyboard focus is on Install for Claude Code.</p>
+
+<div class="window" id="s4-skills-installed"></div>
+<p class="caption">After installing for Claude Code: the shared ~/.agents target holds an older copy that Update replaces, and the stopped Arch environment has to be started before its skills can be managed.</p>
+
+<script>
+const ico = (cp, cls = '', title = '') => `<i class="ico ${cls}"${title ? ` title="${title}"` : ''}>&#x${cp};</i>`;
+const H = { claude: 'ec82', codex: 'ec81', pi: 'f03ff', omp: 'f0400', shell: 'ea85', copilot: 'ec1e' };
+const harnessName = { claude: 'Claude Code', codex: 'Codex', pi: 'Pi', omp: 'omp', shell: 'Shell' };
+const glyph = (s) => !s ? '' :
+  s === 'blocked' ? `<span class="st blocked" title="Blocked">!</span>` :
+  `<i class="ico st ${s}${s === 'working' ? ' spin' : ''}" title="${s[0].toUpperCase() + s.slice(1)}">&#x${{ working: 'eb19', done: 'eab2', idle: 'ebb5', error: 'ea87', resuming: 'eb37' }[s]};</i>`;
+const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+
+/* ---- Chrome sample data and markup, copied from layout-c3.html ---- */
+const wt = (id, name, status, o = {}) => ({ kind: 'wt', id, name, status, ...o });
+const TREE = [
+  { kind: 'project', id: 'zookeepr', name: 'zookeepr', icon: 'owl', color: 'clay', open: true, children: [
+    wt('main', 'main', 'done', { path: '~/src/zookeepr' }),
+    wt('ui-mockups', 'ui-mockups', 'blocked', { git: '* ↑2 ↓1' }),
+    wt('fix-pty', 'fix-pty', null, { git: '↓1' }),
+    wt('login', 'Login rework', 'working', { branch: 'feat/login', git: '* ↑2' }),
+    { kind: 'group', id: 'experiments', name: 'Experiments', icon: 'flask', color: 'teal', open: true, children: [
+      wt('pty-spike', 'pty-spike', null),
+      wt('log-replay', 'log-replay', null, { git: '↑4' }),
+    ] },
+  ] },
+  { kind: 'project', id: 'herdr-app', name: 'herdr-app', icon: 'horse', color: 'slate', open: true, children: [
+    wt('herdr-main', 'main', 'working', { git: '↓3' }),
+    wt('scrollback-log', 'scrollback-log', null, { git: '*' }),
+  ] },
+  { kind: 'project', id: 'dotfiles', name: 'dotfiles', open: false, children: [
+    wt('dot-main', 'main', 'idle'),
+  ] },
+];
+const AGENTS = [
+  ['blocked', 'claude', 'ui-mockups', '2m'],
+  ['working', 'codex', 'Login rework', '11m'],
+  ['working', 'omp', 'herdr-app', '4m'],
+  ['done', 'codex', 'zookeepr', '38m'],
+  ['idle', 'pi', 'dotfiles', '2h'],
+];
+const ICON = { owl: 'f03d2', horse: 'f15bf', flask: 'f0096', folder: 'f0256' };
+const nodeIcon = (n, cls) => `<i class="ico ${cls}"${n.color ? ` style="color:var(--sw-${n.color})"` : ''}>&#x${ICON[n.icon || 'folder']};</i>`;
+
+function treeRows(nodes, level, st) {
+  let out = '';
+  for (const n of nodes) {
+    const pad = 12 + level * 16;
+    const cls = ['row', n.kind];
+    if (n.id === st.selected) cls.push('selected');
+    if (n.kind === 'wt') {
+      out += `<div class="${cls.join(' ')}" style="padding-left:${pad}px"><span class="lead">${glyph(n.status)}</span><span class="name">${esc(n.name)}</span>${n.branch ? `<span class="branch mono">${n.branch}</span>` : ''}${n.git ? `<span class="git mono">${n.git}</span>` : ''}</div>`;
+    } else {
+      out += `<div class="${cls.join(' ')}" style="padding-left:${pad}px"><span class="lead chev">${ico(n.open ? 'eab4' : 'eab6')}</span>${nodeIcon(n, 'pico')}<span class="name">${esc(n.name)}</span></div>`;
+      if (n.open) out += treeRows(n.children, level + 1, st);
+    }
+  }
+  return out;
+}
+
+function rail({ settingsOpen = false } = {}) {
+  return `<nav class="rail" aria-label="Environments">
+    <div class="rbtn" title="Windows">${ico('e70f')}</div>
+    <div class="rbtn on" title="WSL · Ubuntu">${ico('f17c')}<span class="badge" aria-label="1 blocked">1</span></div>
+    <div class="rbtn stopped" title="WSL · Arch (stopped)">${ico('f303')}</div>
+    <div class="spacer"></div>
+    <div class="rbtn" title="Go to session  Ctrl+Shift+O">${ico('ea6d')}</div>
+    <div class="gap"></div>
+    <div class="rbtn usage" title="Claude: 5-hour 42% · weekly 18%">${ico(H.claude)}<span>42%</span></div>
+    <div class="rbtn usage warn" title="Codex: 5-hour 82% · weekly 47%">${ico(H.codex)}<span>82%</span></div>
+    <div class="rbtn usage crit" title="Copilot: premium requests 93%">${ico(H.copilot)}<span>93%</span></div>
+    <div class="gap"></div>
+    <div class="rbtn${settingsOpen ? ' on' : ''}" title="Settings">${ico('eb51')}</div>
+  </nav>`;
+}
+
+function panel() {
+  const agents = AGENTS.map(([s, h, label, t]) =>
+    `<div class="row" style="padding-left:12px" title="${harnessName[h]} · ${label}"><span class="lead">${glyph(s)}</span>${ico(H[h], 'harness')}<span class="name">${label}</span><span class="time num">${t}</span></div>`).join('');
+  return `<aside class="panel">
+    <div class="phead">WSL · Ubuntu<span class="tool" title="Hide panel  Ctrl+Shift+B">${ico('ebf3')}</span></div>
+    <div class="filter" title="Filter projects  Ctrl+Shift+F">${ico('eaf1')}<span>Filter projects</span></div>
+    <section class="section">
+      <div class="sh">Attention <span class="num">1</span></div>
+      <div class="att" title="Open ui-mockups · Claude Code">
+        ${glyph('blocked')}
+        <span class="who">${ico(H.claude)}<span>ui-mockups</span></span><span class="time num">2m</span>
+        <span class="msg">Allow edit to docs/PLAN.md?</span>
+      </div>
+    </section>
+    <section class="tree">
+      <div class="sh">Projects <span class="num">3</span></div>
+      ${treeRows(TREE, 0, { selected: 'ui-mockups' })}
+    </section>
+    <section class="agents">
+      <div class="sh">Agents <span class="num">5</span></div>
+      ${agents}
+    </section>
+  </aside>`;
+}
+
+/* Claude Code permission prompt, laid out on an 84-column grid. */
+function claudeScreen() {
+  const W = 84;
+  const cells = (t) => [...t].map((ch) => `<span class="cell">${ch === ' ' ? '&nbsp;' : esc(ch)}</span>`).join('');
+  const L = (...parts) => parts.map(([t, c]) => c ? `<span class="${c}">${cells(t)}</span>` : cells(t)).join('');
+  const plain = (parts) => parts.map(([t]) => t).join('');
+  const boxed = (parts, inner = false) => {
+    const width = inner ? W - 8 : W - 4;
+    const fill = ' '.repeat(Math.max(0, width - [...plain(parts)].length));
+    return inner
+      ? L(['│ ', 't-dim'], ['│ ', 't-dim'], ...parts, [fill], [' │', 't-dim'], [' │', 't-dim'])
+      : L(['│ ', 't-dim'], ...parts, [fill], [' │', 't-dim']);
+  };
+  const rule = (l, r, inner = false) => inner
+    ? L(['│ ' + l + '─'.repeat(W - 6) + r + ' │', 't-dim'])
+    : L([l + '─'.repeat(W - 2) + r, 't-dim']);
+  return [
+    L(['> ', 't-dim'], ['Update the UI section of docs/PLAN.md to match the round 3 design notes']),
+    '',
+    L(['● ', 'a-green'], ['Read', 't-strong'], ['(docs/mockups/DESIGN-NOTES.md)']),
+    L(['  └  ', 't-dim'], ['Read 212 lines', 't-dim']),
+    '',
+    L(['● ', 'a-green'], ['Update', 't-strong'], ['(docs/PLAN.md)']),
+    '',
+    rule('╭', '╮'),
+    boxed([['Edit file', 't-strong']]),
+    rule('╭', '╮', true),
+    boxed([['docs/PLAN.md']], true),
+    boxed([['']], true),
+    boxed([['581   ', 't-dim'], ['Status is always glyph + distinct Signal colour; resuming uses']], true),
+    boxed([['582 - ', 'a-red'], ['Metrics: rows 24 px, labels 22 px (11 px Geist 500 uppercase),', 'a-red']], true),
+    boxed([['582 + ', 'a-green'], ['Metrics: rows 24 px, section headers 24 px (12 px Geist 500,', 'a-green']], true),
+    boxed([['583 + ', 'a-green'], ['sentence case), tab 32 px, UI text Geist 13/12 px,', 'a-green']], true),
+    boxed([['584   ', 't-dim'], ['terminal JetBrains Mono 13 px, padding 4/8/12/16 px.']], true),
+    rule('╰', '╯', true),
+    boxed([['Do you want to make this edit to PLAN.md?']]),
+    boxed([['› 1. Yes', 'a-blue']]),
+    boxed([['  2. Yes, and don\'t ask again this session (shift+tab)']]),
+    boxed([['  3. No, and tell Claude what to do differently (esc)']]),
+    rule('╰', '╯'),
+  ].join('\n');
+}
+
+function work() {
+  const tabs = [
+    { h: 'claude', title: 'Update UI plan', s: 'blocked', active: true },
+    { h: 'shell', title: 'zsh' },
+    { h: 'shell', title: 'nvim' },
+  ].map((t) => `<div class="tab${t.active ? ' active' : ''}" title="${t.title}">${ico(H[t.h])}<span class="title">${t.title}</span>${glyph(t.s)}${t.active ? `<span class="close" title="Close tab  Ctrl+Shift+W">${ico('ea76')}</span>` : ''}</div>`).join('');
+  return `<main class="work">
+    <div class="strip">
+      ${tabs}
+      <span class="add" title="New tab">${ico('ea60')}</span>
+      <span class="drag"></span>
+      <span class="ctl" title="Minimize">${ico('eaba')}</span><span class="ctl" title="Maximize">${ico('eab9')}</span><span class="ctl" title="Close">${ico('eab8')}</span>
+    </div>
+    <div class="terminal"><div class="term">${claudeScreen()}</div></div>
+  </main>`;
+}
+
+/* ---- Agent skills page (D47) ---- */
+const ENVS = [
+  { id: 'windows', name: 'Windows', icon: 'e70f' },
+  { id: 'ubuntu', name: 'WSL · Ubuntu', icon: 'f17c' },
+  { id: 'arch', name: 'WSL · Arch', icon: 'f303', stopped: true },
+];
+/* Claude Code reads ~/.claude/skills; Codex, Pi and omp share ~/.agents/skills. */
+const TARGETS = [
+  { id: 'claude', name: 'Claude Code', harnesses: ['claude'], path: '~/.claude/skills/zookeepr' },
+  { id: 'agents', name: 'Codex, Pi, omp', harnesses: ['codex', 'pi', 'omp'], path: '~/.agents/skills/zookeepr' },
+];
+/* Each status has exactly one action. A copy the user changed is never overwritten: Remove only. */
+const STATUS = {
+  none: { text: 'Not installed', action: 'Install' },
+  installed: { glyph: 'eab2', text: 'Installed', action: 'Remove' },
+  update: { glyph: 'ebff', text: 'Update available', action: 'Update' },
+  modified: { glyph: 'ea73', text: 'Modified by you', action: 'Remove' },
+};
+
+function targetRow(t, { status, version = '', tip = '', focus = false }) {
+  const s = STATUS[status];
+  const mark = s.glyph ? `<i class="ico sk ${status}">&#x${s.glyph};</i>` : '';
+  return `<div class="target" role="listitem">
+    <span class="icons">${t.harnesses.map((h) => ico(H[h], '', harnessName[h])).join('')}</span>
+    <span class="name">${t.name}</span>
+    <span class="path mono">${t.path}</span>
+    <span class="status${s.glyph ? '' : ' none'}"${tip ? ` title="${tip}"` : ''}>${mark}<span>${s.text}${version ? ` <span class="v">${version}</span>` : ''}</span></span>
+    <span class="btn${focus ? ' focus' : ''}" role="button">${s.action}</span>
+  </div>`;
+}
+
+function skillsPage({ env, targets }) {
+  const envs = ENVS.map((e) => `<div class="env${e.id === env ? ' on' : ''}${e.stopped ? ' stopped' : ''}" role="option"${e.id === env ? ' aria-selected="true"' : ''}>
+      ${ico(e.icon)}<span>${e.name}</span>${e.stopped ? `<span class="sub">Start Arch to manage skills</span>` : ''}
+    </div>`).join('');
+  return `<div class="scrim"></div>
+  <div class="modal skills" role="dialog" aria-modal="true" aria-labelledby="skills-title">
+    <h2 id="skills-title">Agent skills</h2>
+    <span class="tool x" title="Close  Esc">${ico('ea76')}</span>
+    <p class="about">Lets agents run zookeepr commands: worktrees, terminals, agents.<span class="link" role="link">Preview SKILL.md</span></p>
+    <div class="body">
+      <div class="envs" role="listbox" aria-label="Environment">${envs}</div>
+      <div class="targets" role="list">${TARGETS.map((t) => targetRow(t, targets[t.id])).join('')}</div>
+    </div>
+  </div>`;
+}
+
+const frames = {
+  's4-skills': () => rail({ settingsOpen: true }) + panel() + work() + skillsPage({
+    env: 'ubuntu',
+    targets: { claude: { status: 'none', focus: true }, agents: { status: 'none' } },
+  }),
+  's4-skills-installed': () => rail({ settingsOpen: true }) + panel() + work() + skillsPage({
+    env: 'ubuntu',
+    targets: {
+      claude: { status: 'installed', version: 'v0.1.0' },
+      agents: { status: 'update', tip: 'v0.0.9 installed · v0.1.0 available' },
+    },
+  }),
+};
+
+for (const [id, render] of Object.entries(frames)) document.getElementById(id).innerHTML = render();
+</script>
+</body>
+</html>

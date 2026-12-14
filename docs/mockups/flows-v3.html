@@ -1,0 +1,350 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>zookeepr · flows, round 3</title>
+<link rel="stylesheet" href="shared/tokens.css">
+<style>
+:root{--faint:#6b6b6b}
+body{padding:24px}
+.frame{position:relative;width:1280px;height:800px;overflow:hidden;background:var(--bg);border:1px solid var(--line);display:flex;font-size:13px;line-height:16px;color:var(--fg);white-space:nowrap}
+.caption{margin:8px 0 24px}
+.ico{font-size:14px;width:14px;height:14px;line-height:14px;flex:none}
+.num{font-variant-numeric:tabular-nums}
+.mono{font-family:var(--mono);font-size:12px}
+.mu{color:var(--muted)}
+.working{color:var(--working)}.blocked{color:var(--blocked)}.done{color:var(--done)}.idle{color:var(--idle)}.error{color:var(--error)}
+.spin{animation:spin 1s steps(8) infinite;transform:rotate(45deg)}
+@keyframes spin{from{transform:rotate(0)}to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.spin{animation:none}}
+.bang{font-family:var(--ui);font-weight:400;font-size:14px;text-align:center}
+.ico.x{font-size:12px}
+.slot{width:14px;flex:none}
+.m{color:var(--fg-strong);font-weight:600}
+
+/* rail */
+.rail{width:44px;flex:none;border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:center;padding:8px 0}
+.rb{position:relative;width:32px;height:32px;margin-bottom:4px;display:flex;align-items:center;justify-content:center;color:var(--muted);border-radius:2px}
+.rb .ico{font-size:16px;width:16px;height:16px;line-height:16px}
+.rb.sel{background:var(--fill-selected);color:var(--fg-strong)}
+.rb.stopped{color:var(--faint)}
+.rb .count{position:absolute;right:0;bottom:0;font-size:11px;line-height:12px;color:var(--blocked)}
+.rail .gap{flex:1}
+.use{width:32px;height:40px;margin-bottom:4px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;color:var(--muted);font-size:11px;line-height:12px}
+.use .v{color:var(--fg)}.use.hi .v{color:var(--blocked)}.use.crit .v{color:var(--error)}
+
+/* panel */
+.panel{width:220px;flex:none;border-right:1px solid var(--line);display:flex;flex-direction:column}
+.phead{height:32px;flex:none;border-bottom:1px solid var(--line);display:flex;align-items:center;padding:0 12px;font-weight:500;color:var(--fg)}
+.filter{height:28px;margin:4px 12px 0;display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--line);color:var(--muted)}
+.sh{height:24px;margin-top:8px;display:flex;align-items:center;gap:4px;padding:0 12px;font-size:12px;font-weight:500;color:var(--muted)}
+.sh .n{font-weight:400}
+.r{height:24px;display:flex;align-items:center;gap:8px;padding:0 12px;min-width:0}
+.r .nm{overflow:hidden;text-overflow:ellipsis;flex:none}
+.r .br{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--muted)}
+.r .ctr{margin-left:auto;flex:none;color:var(--muted)}
+.r .t{margin-left:auto;flex:none;font-size:12px;color:var(--muted)}
+.r.p{gap:4px;font-weight:500}.r .chev{color:var(--muted)}
+.r.g{gap:4px}
+.l1{padding-left:28px}.l2{padding-left:44px}
+.r.sel{background:var(--fill-selected)}.r.sel .nm{color:var(--fg-strong)}
+.att{display:flex;gap:8px;padding:4px 12px}
+.att .ico{margin-top:1px}
+.att .sub{font-size:12px;color:var(--muted)}
+.empty-line{height:24px;display:flex;align-items:center;padding:0 12px;color:var(--muted)}
+
+/* work column */
+.work{flex:1;min-width:0;display:flex;flex-direction:column}
+.tabs{height:32px;flex:none;display:flex}
+.tab{display:flex;align-items:center;gap:8px;padding:0 12px;min-width:88px;max-width:200px;border-right:1px solid var(--line);border-bottom:1px solid var(--line);color:var(--muted)}
+.tab.act{color:var(--fg-strong);border-bottom-color:transparent}
+.tab .x{margin-left:4px;color:var(--muted)}
+.tab .tt{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.tabs .plus{width:32px;display:flex;align-items:center;justify-content:center;color:var(--muted);border-bottom:1px solid var(--line)}
+.tabs .drag{flex:1;border-bottom:1px solid var(--line)}
+.tabs .ctl{width:46px;display:flex;align-items:center;justify-content:center;color:var(--muted);border-bottom:1px solid var(--line)}
+.term{flex:1;padding:12px 16px;overflow:hidden}
+.term .dim{color:var(--muted)}.term .hi{color:var(--fg-strong)}
+.cur{background:var(--fg)}
+
+/* overlays */
+.scrim{position:absolute;inset:0;background:rgba(0,0,0,.6)}
+.pal{position:absolute;top:64px;left:360px;width:560px;background:var(--bg);border:1px solid var(--line-strong);border-radius:2px}
+.q{height:36px;display:flex;align-items:center;padding:0 12px;font-size:15px;line-height:20px;color:var(--fg-strong);border-bottom:1px solid var(--fg)}
+.q .path{color:var(--muted);margin-right:8px}
+.q .ph{color:var(--muted)}
+.caret{display:inline-block;width:1px;height:18px;background:var(--fg-strong);margin-left:1px;vertical-align:-3px}
+.list{padding:4px 0}
+.gh{height:24px;margin-top:4px;display:flex;align-items:center;padding:0 12px;font-size:12px;font-weight:500;color:var(--muted)}
+.pr{display:flex;align-items:center;gap:8px;padding:0 12px;height:28px;min-width:0}
+.pr.two{height:44px}
+.pr .ico:not(.st){color:var(--muted)}
+.pr .tx{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+.pr .ln{display:flex;align-items:baseline;gap:8px;min-width:0}
+.pr .ti{overflow:hidden;text-overflow:ellipsis}
+.pr .sub{font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis}
+.pr .end{margin-left:auto;flex:none;font-size:12px;color:var(--muted)}
+.pr.sel{background:var(--fill-selected)}.pr.sel .ti{color:var(--fg-strong)}
+.pr .st{flex:none}
+
+.dlg{position:absolute;top:248px;left:430px;width:420px;padding:16px;background:var(--bg);border:1px solid var(--line-strong);border-radius:2px;white-space:normal}
+.dlg h2{font-size:15px;line-height:20px;font-weight:600;color:var(--fg-strong)}
+.dlg p{margin-top:8px;line-height:20px;color:var(--fg)}
+.btns{margin-top:24px;display:flex;justify-content:flex-end;gap:8px}
+.btn{height:28px;padding:0 12px;display:flex;align-items:center;border:1px solid var(--line-strong);border-radius:2px;color:var(--fg)}
+.btn.focus{border-color:var(--fg-strong);color:var(--fg-strong)}
+.btn.danger{color:var(--error)}
+
+/* desktop */
+.desk{flex-direction:column}
+.desk .space{flex:1}
+.taskbar{height:48px;flex:none;border-top:1px solid var(--line);display:flex;align-items:center;justify-content:flex-end;padding:0 12px;gap:4px;color:var(--fg)}
+.tray{width:32px;height:32px;display:flex;align-items:center;justify-content:center;border-radius:2px;color:var(--fg)}
+.tray .ico{font-size:16px;width:16px;height:16px;line-height:16px}
+.tray.open{background:var(--fill-selected)}
+.logo{display:block;filter:invert(1)}
+.pin{width:40px;height:40px;margin-right:auto;display:flex;align-items:center;justify-content:center;border-radius:2px}
+.toast .hd .logo{margin-right:8px}
+.clock{margin-left:8px;display:flex;flex-direction:column;align-items:flex-end;font-size:12px;line-height:16px}
+#f3-tray-toast{width:1280px;display:flex;flex-direction:column;gap:24px}
+.menu{position:absolute;right:182px;bottom:56px;width:248px;padding:4px 0;background:var(--bg);border:1px solid var(--line-strong);border-radius:2px}
+.menu .it{height:28px;display:flex;align-items:center;padding:0 12px;color:var(--fg)}
+.menu .it.def{font-weight:500;color:var(--fg-strong)}
+.menu .it.hov{background:var(--fill-hover)}
+.menu .sep{height:1px;margin:4px 0;background:var(--line)}
+.toast{position:absolute;right:12px;bottom:60px;width:364px;padding:12px 16px 16px;background:var(--bg);border:1px solid var(--line-strong);border-radius:2px;white-space:normal}
+.toast .hd{display:flex;align-items:center;font-size:12px;color:var(--muted)}
+.toast .hd .x{margin-left:auto}
+.toast .tt{margin-top:12px;font-weight:500;color:var(--fg-strong)}
+.toast .bd{margin-top:4px;color:var(--fg)}
+.toast .at{margin-top:4px;font-size:12px;color:var(--muted)}
+</style></head><body>
+
+<div class="frame" id="f3-palette"></div>
+<p class="caption">Command palette filtered by “work”: worktree actions with their chords, then the one worktree whose name matches.</p>
+
+<div class="frame" id="f3-new-worktree"></div>
+<p class="caption">New worktree: the typed name becomes the first row, and matching local and remote branches follow in the same list; a branch that is already checked out opens its worktree.</p>
+
+<div class="frame" id="f3-new-worktree-agent"></div>
+<p class="caption">After choosing the branch, the same palette takes an optional prompt and the program to start in the new worktree.</p>
+
+<div class="frame" id="f3-reuse"></div>
+<p class="caption">Choosing feat/login, which is already checked out in ~/src/zookeepr-login, opens that worktree instead of creating one.</p>
+
+<div class="frame" id="f3-go-to-session"></div>
+<p class="caption">Go to session (Ctrl+Shift+O) matches tab titles and agent messages across all environments.</p>
+
+<div class="frame" id="f3-confirm"></div>
+<p class="caption">Closing a tab whose agent is working asks once; Cancel has focus, so Enter keeps the tab.</p>
+
+<div class="frame" id="f3-empty"></div>
+<p class="caption">First run with no projects: the panel says so and offers one action.</p>
+
+<div id="f3-tray-toast">
+<div class="frame desk" id="f3-tray"></div>
+<div class="frame desk" id="f3-toast"></div>
+</div>
+<p class="caption">With the window closed, zookeepr stays in the notification area: its menu reopens or quits the app, and a toast for an agent that needs input opens that tab when clicked.</p>
+
+<script>
+const I = (c, cls = '') => `<i class="ico ${cls}">&#x${c};</i>`;
+const ST = {
+  working: `<i class="ico st working spin">&#xeb19;</i>`,
+  blocked: `<i class="ico st blocked bang">!</i>`,
+  done: I('eab2', 'st done'),
+  idle: I('eabc', 'st idle'),
+  none: `<span class="slot"></span>`,
+};
+const H = { claude: 'ec82', codex: 'ec81', pi: 'f03ff', omp: 'f0400', shell: 'ea85' };
+
+const rail = ({ usage = true } = {}) => `<nav class="rail" aria-label="Environments">
+  <div class="rb" title="Windows">${I('e70f')}</div>
+  <div class="rb sel" title="WSL · Ubuntu">${I('f31b')}${usage ? '<span class="count num">1</span>' : ''}</div>
+  <div class="rb stopped" title="WSL · Arch (stopped)">${I('f303')}</div>
+  <div class="gap"></div>
+  <div class="rb" title="Go to session  Ctrl+Shift+O">${I('ea6d')}</div>
+  ${usage ? `<div class="use" title="Claude usage">${I('ec82')}<span class="v num">42%</span></div>
+  <div class="use hi" title="Codex usage">${I('ec81')}<span class="v num">82%</span></div>` : ''}
+  <div class="rb" title="Open config">${I('eb51')}</div>
+</nav>`;
+
+const wt = (lvl, st, name, { br = '', ctr = '', sel = false } = {}) =>
+  `<div class="r ${lvl} ${sel ? 'sel' : ''}">${ST[st]}<span class="nm">${name}</span>${br ? `<span class="br mono">${br}</span>` : ''}${ctr ? `<span class="ctr mono">${ctr}</span>` : ''}</div>`;
+const proj = (name, open = true) => `<div class="r p">${I(open ? 'eab4' : 'eab6', 'chev')}<span class="nm">${name}</span></div>`;
+const grp = (name) => `<div class="r g l1">${I('eab4', 'chev')}<span class="nm">${name}</span></div>`;
+const agent = (st, h, name, t) => `<div class="r">${ST[st]}${I(H[h], 'mu')}<span class="nm">${name}</span><span class="t num">${t}</span></div>`;
+
+const panel = (sel) => `<aside class="panel">
+  <div class="phead">WSL · Ubuntu</div>
+  <div class="filter" title="Filter projects  Ctrl+Shift+F">${I('ea6d')}<span>Filter projects</span></div>
+  <div class="sh">Attention <span class="n num">2</span></div>
+  <div class="att">${ST.blocked}<div><div>ui-mockups</div><div class="sub">Allow edit to docs/PLAN.md?</div></div></div>
+  <div class="att">${ST.done}<div><div>zookeepr</div><div class="sub">Tests pass, ready for review</div></div></div>
+  <div class="sh">Projects</div>
+  ${proj('zookeepr')}
+  ${wt('l1', 'done', 'main')}
+  ${wt('l1', 'blocked', 'ui-mockups', { ctr: '* ↑2 ↓1', sel: sel === 'ui-mockups' })}
+  ${wt('l1', 'working', 'Login rework', { br: 'feat/login', ctr: '* ↑2', sel: sel === 'Login rework' })}
+  ${wt('l1', 'none', 'fix-pty', { ctr: '↓1' })}
+  ${wt('l1', 'none', 'login-firefox', { ctr: '↑1' })}
+  ${grp('Experiments')}
+  ${wt('l2', 'none', 'pty-spike')}
+  ${proj('herdr-app')}
+  ${wt('l1', 'working', 'main')}
+  ${proj('dotfiles')}
+  ${wt('l1', 'idle', 'main', { ctr: '*' })}
+  <div class="sh">Agents <span class="n num">6</span></div>
+  ${agent('done', 'codex', 'zookeepr', '4m')}
+  ${agent('blocked', 'claude', 'ui-mockups', '2m')}
+  ${agent('working', 'codex', 'Login rework', '12m')}
+  ${agent('working', 'omp', 'herdr-app', '6m')}
+  ${agent('idle', 'pi', 'dotfiles', '1h')}
+  ${agent('working', 'claude', 'mc-modpack', '25m')}
+</aside>`;
+
+const emptyPanel = `<aside class="panel">
+  <div class="phead">WSL · Ubuntu</div>
+  <div class="sh">Projects</div>
+  <div class="empty-line">No projects added.</div>
+  <div class="r">Add project…</div>
+</aside>`;
+
+const controls = `<div class="drag"></div><div class="ctl" title="Minimize">${I('eaba')}</div><div class="ctl" title="Maximize">${I('eab9')}</div><div class="ctl" title="Close">${I('eab8')}</div>`;
+const tab = (h, title, st, act) => `<div class="tab ${act ? 'act' : ''}">${I(H[h])}<span class="tt">${title}</span>${st ? ST[st] : ''}${act ? I('ea76', 'x') : ''}</div>`;
+
+const termClaude = `<div class="term" style="font-family:var(--mono);font-size:13px;line-height:18px;white-space:pre"><span class="dim">~/src/zookeepr.worktrees/ui-mockups</span>
+
+<span class="a-magenta">✻</span> <span class="hi">Claude Code</span> <span class="dim">· zookeepr</span>
+
+<span class="hi">&gt; Update the UI section of the plan for the round 3 mockups.</span>
+
+  I'll replace the uppercase label metric with the round 3
+  header rule and point the theme section at DESIGN-NOTES.
+
+  <span class="dim">Update(docs/PLAN.md)</span>
+  <span class="a-red">- 583  Metrics: rows 24 px, labels 22 px (11 px Geist 500 uppercase),</span>
+  <span class="a-green">+ 583  Metrics: rows 24 px, section headers 24 px (12 px Geist 500),</span>
+    584  tab 32 px, UI text Geist 13/12 px, terminal JetBrains Mono 13 px.
+
+  Do you want to make this edit to PLAN.md?
+  <span class="a-cyan">❯ 1. Yes</span>
+    2. Yes, allow all edits during this session
+    3. No, and tell Claude what to do differently
+</div>`;
+
+const termCodex = `<div class="term" style="font-family:var(--mono);font-size:13px;line-height:18px;white-space:pre"><span class="dim">~/src/zookeepr-login</span>
+
+<span class="hi">&gt;_ OpenAI Codex</span> <span class="dim">· gpt-5-codex · ~/src/zookeepr-login</span>
+
+<span class="hi">› Rework the login flow to use the device-code endpoint.</span>
+
+• Explored
+  <span class="dim">└ Read src/auth/session.rs, src/auth/device.rs</span>
+• Edited src/auth/device.rs <span class="a-green">+48</span> <span class="a-red">-12</span>
+• Edited src/auth/session.rs <span class="a-green">+9</span> <span class="a-red">-21</span>
+• Ran cargo test -p auth
+  <span class="dim">└ test result: ok. 31 passed; 0 failed</span>
+
+<span class="dim">◦ Updating the token refresh path (1m 12s · esc to interrupt)</span>
+</div>`;
+
+const app = ({ sel = 'ui-mockups', overlay = '' } = {}) => {
+  const tabs = sel === 'Login rework'
+    ? tab('codex', 'codex', 'working', true) + tab('shell', 'cargo watch', '', false)
+    : tab('claude', 'Update PLAN.md', 'blocked', true) + tab('shell', 'shell', '', false);
+  const term = sel === 'Login rework' ? termCodex : termClaude;
+  return rail() + panel(sel) + `<main class="work"><div class="tabs">${tabs}<div class="plus" title="New tab  Ctrl+Shift+T">${I('ea60')}</div>${controls}</div>${term}</main>` + overlay;
+};
+
+const pal = (q, rows) => `<div class="scrim"></div><div class="pal" role="dialog" aria-label="Command palette"><div class="q">${q}</div><div class="list">${rows}</div></div>`;
+const caret = `<span class="caret"></span>`;
+const row = ({ st = '', icon = '', title, sub = '', end = '', sel = false }) =>
+  `<div class="pr ${sub ? 'two' : ''} ${sel ? 'sel' : ''}">${st}${icon}<div class="tx"><div class="ln"><span class="ti">${title}</span></div>${sub ? `<div class="sub">${sub}</div>` : ''}</div>${end ? `<span class="end num">${end}</span>` : ''}</div>`;
+const gh = (t) => `<div class="gh">${t}</div>`;
+const mono = (t) => `<span class="mono">${t}</span>`;
+const BR = I('f418');
+
+// 1 · command palette
+document.getElementById('f3-palette').innerHTML = app({ overlay: pal(`<span>work</span>${caret}`,
+  gh('Actions') +
+  row({ title: 'New <span class="m">work</span>tree…', end: 'Ctrl+Shift+N', sel: true }) +
+  row({ title: 'Next <span class="m">work</span>tree', end: 'Ctrl+Shift+]' }) +
+  row({ title: 'Previous <span class="m">work</span>tree', end: 'Ctrl+Shift+[' }) +
+  row({ title: 'Rename <span class="m">work</span>tree…' }) +
+  row({ title: 'Move <span class="m">work</span>tree to group…' }) +
+  row({ title: 'Remove <span class="m">work</span>tree…' }) +
+  row({ title: 'Prune <span class="m">work</span>trees' }) +
+  gh('Worktrees') +
+  `<div class="pr">${ST.working}<div class="tx"><div class="ln"><span class="ti">Login re<span class="m">work</span></span><span class="mono mu">feat/login</span></div></div><span class="end">zookeepr</span></div>`
+) });
+
+// 2 · new worktree: name, local and remote branches in one list
+document.getElementById('f3-new-worktree').innerHTML = app({ overlay: pal(`<span class="path">New worktree ›</span><span>login-fix</span>${caret}`,
+  row({ icon: I('ea60'), title: `Create branch ${mono('login-fix')} from ${mono('origin/main')}`, sub: mono('~/src/zookeepr.worktrees/login-fix'), sel: true }) +
+  row({ icon: I('ea60'), title: `Create branch ${mono('login-fix')} from…` }) +
+  gh('Local branches') +
+  row({ icon: BR, title: mono('fix/<span class="m">login-fi</span>refo<span class="m">x</span>'), sub: mono('~/src/zookeepr.worktrees/login-firefox'), end: 'Open worktree' }) +
+  gh('Remote branches') +
+  row({ icon: BR, title: mono('origin/hotfix/<span class="m">login-fix</span>'), end: '2d' })
+) });
+
+// 3 · follow-up step: optional prompt + program
+document.getElementById('f3-new-worktree-agent').innerHTML = app({ overlay: pal(`<span class="path">New worktree › login-fix ›</span><span>Fix the redirect loop after the session expires</span>${caret}`,
+  row({ icon: I(H.claude), title: 'Claude Code', sel: true }) +
+  row({ icon: I(H.codex), title: 'Codex' }) +
+  row({ icon: I(H.omp), title: 'omp' }) +
+  row({ icon: I(H.pi), title: 'Pi' }) +
+  row({ icon: I(H.shell), title: 'Shell' })
+) });
+
+// 4 · reuse an existing checkout
+document.getElementById('f3-reuse').innerHTML = app({ overlay: pal(`<span class="path">New worktree ›</span><span>feat/login</span>${caret}`,
+  gh('Local branches') +
+  row({ icon: BR, title: mono('<span class="m">feat/login</span>'), sub: `Login rework · ${mono('~/src/zookeepr-login')}`, end: 'Open worktree', sel: true }) +
+  row({ icon: BR, title: mono('<span class="m">feat/login</span>-sso'), end: `${mono('↓3')}&nbsp;&nbsp;5d` }) +
+  gh('Remote branches') +
+  row({ icon: BR, title: mono('origin/<span class="m">feat/login</span>-magic-link'), end: '1w' })
+) });
+
+// 5 · go to session
+const sess = (st, h, title, sub, t, sel) => row({ st: ST[st], icon: I(H[h]), title, sub, end: t, sel });
+document.getElementById('f3-go-to-session').innerHTML = app({ overlay: pal(`<span>plan</span>${caret}`,
+  sess('blocked', 'claude', 'Update <span class="m">PLAN</span>.md', 'WSL · Ubuntu › zookeepr › ui-mockups · Allow edit to docs/<span class="m">PLAN</span>.md?', '2m', true) +
+  sess('working', 'omp', '<span class="m">Plan</span> split-pane layout', 'WSL · Ubuntu › herdr-app › main · Reading src/layout/tree.rs', '6m') +
+  sess('working', 'claude', 'Upgrade to 1.21.4', 'Windows › mc-modpack › main · Writing the upgrade <span class="m">plan</span> to NOTES.md', '25m') +
+  sess('none', 'shell', 'nvim docs/<span class="m">PLAN</span>.md', 'WSL · Ubuntu › zookeepr › main', '1d')
+) });
+
+// 6 · confirm closing a working agent
+document.getElementById('f3-confirm').innerHTML = app({ sel: 'Login rework', overlay: `<div class="scrim"></div>
+  <div class="dlg" role="alertdialog" aria-modal="true" aria-labelledby="cf-t" aria-describedby="cf-d">
+    <h2 id="cf-t">Close a working agent?</h2>
+    <p id="cf-d">Codex is still working in Login rework. Closing the tab stops it.</p>
+    <div class="btns"><div class="btn focus">Cancel</div><div class="btn danger">Close tab</div></div>
+  </div>` });
+
+// 7 · first run
+document.getElementById('f3-empty').innerHTML = rail({ usage: false }) + emptyPanel +
+  `<main class="work"><div class="tabs">${controls}</div><div class="term"></div></main>`;
+
+// 8 · Windows tray menu and toast
+const taskbar = (open) => `<div class="space"></div><div class="taskbar">
+  <div class="pin" title="zookeepr"><img class="logo" src="logo/zookeepr-mark.svg" width="24" height="24" alt="zookeepr"></div>
+  <div class="tray">${I('eab7')}</div>
+  <div class="tray ${open ? 'open' : ''}" title="zookeepr"><img class="logo" src="logo/zookeepr-tray-16.svg" width="16" height="16" alt="zookeepr"></div>
+  <div class="tray">${I('f05a9')}</div>
+  <div class="tray">${I('f057e')}</div>
+  <div class="clock num"><span>14:32</span><span>13/12/2026</span></div>
+</div>`;
+document.getElementById('f3-tray').innerHTML = taskbar(true) + `<div class="menu" role="menu">
+  <div class="it def">Open zookeepr</div>
+  <div class="sep"></div>
+  <div class="it hov">Quit</div>
+  <div class="it">Quit and stop all terminals</div>
+</div>`;
+document.getElementById('f3-toast').innerHTML = taskbar(false) + `<div class="toast" role="alert">
+  <div class="hd"><img class="logo" src="logo/zookeepr-tray-16.svg" width="16" height="16" alt=""><span>zookeepr</span>${I('ea76', 'x')}</div>
+  <div class="tt">ui-mockups needs input</div>
+  <div class="bd">Allow edit to docs/PLAN.md?</div>
+  <div class="at">Claude Code · zookeepr · WSL · Ubuntu</div>
+</div>`;
+</script>
+</body></html>

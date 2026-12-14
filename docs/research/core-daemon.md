@@ -1,3 +1,5 @@
+> Non-authoritative research. Superseded by docs/DECISIONS.md wherever they conflict.
+
 # Core daemon: terminals that outlive the app
 
 > **Research input, not authoritative.** This was written during planning on 2026-12-13. Where it disagrees with [`../DECISIONS.md`](../DECISIONS.md), the decision record wins. Superseded topics include: PTYs in the GUI process, the `zk`/`ZK_*` names, the `zk guest`/`zk-host` relay, passive-only usage, the right agent panel and `~/.cache` deploy paths. See [`../PLAN.md`](../PLAN.md) for the current design.

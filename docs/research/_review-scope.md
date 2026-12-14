@@ -1,3 +1,5 @@
+> Non-authoritative research. Superseded by docs/DECISIONS.md wherever they conflict.
+
 # Review: goals, scope & consistency (gpt-6.3-astra)
 
 > Review of DECISIONS/PLAN/ROADMAP, 2026-12-13. Resolutions were folded into DECISIONS.md; PLAN/ROADMAP were updated afterwards.

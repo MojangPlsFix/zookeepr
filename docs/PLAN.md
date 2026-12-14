@@ -7,6 +7,7 @@ zookeepr is a local, terminal-first multiplexer for coding agents (Claude Code, 
 | [`DECISIONS.md`](DECISIONS.md) | Authoritative decision record, cited here as `D<n>`. This plan follows it; where they disagree, DECISIONS wins. |
 | `PLAN.md` (this) | Technical design: how D1–D55 are built. |
 | [`ROADMAP.md`](ROADMAP.md) | Milestones M0–M5 and tasks. Milestone tags in this doc (M0…M5) refer to it. |
+| [`testing/E2E.md`](testing/E2E.md) | End-to-end and complex integration test plan (D18b): tiers, the `zookeepr-testkit` harness, journey catalogue, CI jobs, flake policy. [Testing strategy](#testing-strategy) summarises it. |
 | [`research/`](research/) | Non-authoritative inputs, cited as `research/<file>.md §section`. Newest and aligned: `core-daemon.md`, `ui-layout-v2.md`, `usage-orca-parity.md`, `other-ades.md`. Older chunk docs predate the daemon decision; where they say `zk`, `zk guest`, `zk host`, `ZK_*`, `state.json` or `~/.cache` deploy paths, read `zookeepr`, `zookeepr core connect`, `ZOOKEEPR_*`, `workspace.json`/`core.json`/`ui.json` and `~/.local/share/zookeepr/core/…` (renamed per D13, D22, D52, D54). |
 
 ---
@@ -24,7 +25,7 @@ zookeepr is a local, terminal-first multiplexer for coding agents (Claude Code, 
 | G5 | Minimal OLED-black look; Geist + JetBrains Mono + Nerd Font icons in tabs | D27, D28 | [UI › Theme](#theme-tokens), [Fonts](#fonts) |
 | G6 | Harnesses Claude Code, Codex, omp, pi (+ shell) | D4, D40 | [Agents › Harness table](#harness-table) |
 | G7 | Reliable agent status (working/blocked/done/idle) | D38, D39 | [Agents › Status](#status-pipeline-and-lifecycle) |
-| G8 | Projects + git worktrees grouped per environment; env tabs in the sidebar | D26, D31–D37 | [Projects & worktrees](#projects--worktrees) |
+| G8 | Projects + git worktrees grouped per environment; environment rail | D26, D31–D37 | [Projects & worktrees](#projects--worktrees) |
 | G9 | Agents can drive the app (create worktrees, start agents, read/send) | D43–D47 | [Agent control CLI](#agent-control-cli) |
 | G10 | Usage display "like Orca" plus manual reload | D48–D51 | [Usage](#usage) |
 | G11 | Terminals survive closing the app; agents auto-resume | D6, D10, D41, D42 | [Core daemon](#core-daemon) |
@@ -40,7 +41,7 @@ zookeepr is a local, terminal-first multiplexer for coding agents (Claude Code, 
 
 ### Non-goals (D2)
 
-Chat view, ACP, remoting (SSH, mobile, cloud, bots), MCP server, split panes, mods/plugins, in-app diff/review, $-cost estimates, automatic worktree cleanup. Also out of v1: OS toasts by default (D30), settings UI (D29), arm64 (D3), signing and package managers (D55), and everything in [Deferred past v1](#deferred-past-v1).
+Chat view, ACP, remoting (SSH, mobile, cloud, bots), MCP server, split panes, mods/plugins, in-app diff/review, $-cost estimates, automatic worktree cleanup. Also out of v1: settings UI (D29), arm64 (D3), signing and package managers (D55), and everything in [Deferred past v1](#deferred-past-v1).
 
 ### Priorities (D5)
 
@@ -89,21 +90,26 @@ flowchart LR
 |---|---|---|---|
 | PTYs, child processes, Job Objects | daemon | — | die with the daemon (D10) |
 | Authoritative VT screen + scrollback | daemon | — | answers DA/DSR/OSC with no GUI (D8) |
-| Title, cwd (OSC 7), OSC 133 marks, OSC 7501 status, bell, notify | daemon | `last_cwd` | sent as events |
+| Title, cwd (OSC 7), OSC 133 marks, OSC 7501 status, notify | daemon | `last_cwd` | sent as events |
 | Terminal records (kind, argv, harness, session id, cwd, order, size, state, exit) | daemon | `workspace.json` | drives resume (D41) |
-| Projects, worktree metadata (ports, setup approval), tab order | daemon | `workspace.json` | worktree list re-read from git (D31) |
+| Projects, groups, icon and colour choices, worktree metadata and tab order | daemon | `workspace.json` | worktree list re-read from git (D31) |
 | Agent status, completion generation, seen generation | daemon | `workspace.json` (seen) | D38, D39 |
-| Pending setup approvals (`PendingSetup`) and their agent launch intent | daemon | `workspace.json` (synchronous) | D44 |
 | App view (`visible`, `focused`, `selected_project`, `visible_terminal`) | app → daemon (`app.view`) | — (connection-scoped, cleared on EOF) | D36, D50 |
 | Usage readings (token-free) | daemon | `usage.json` | D49 |
 | Display facts (fg/bg/cursor colour, cell px, last grid) | app → daemon | `core.json` | used for query replies while headless |
-| Daemon settings (shell, scrollback, resume, skills, worktrees, agents, usage switches + `usage.notice_shown`, known environments) | app → daemon (`core.settings`) | `core.json` | D9, D50 |
+| Daemon settings (shell, scrollback, resume, agents, per-provider usage switches) | app → daemon (`core.settings`) | `core.json` | D9, D50 |
 | Environment list, order, hidden envs | app | `config.toml`, `ui.json` | D9, D37 |
-| Selection, collapse, sidebar width, window geometry, MRU, notices shown | app | `ui.json` | D9, D52 |
+| Selection, collapse, panel width, window geometry | app | `ui.json` | D9, D52 |
 | Single-instance lock | app | `app.lock` | D9 |
 | Cached per-env snapshot (projects, agent rows, live-agent flag) for stopped distros | app | `envs/native.json`, `envs/wsl-<hash8>.json` | lazy connect, D42 boot rule (D9) |
 | Mirror VTs, render state, fonts | app | — | visible tab + LRU 2 (D8) |
 | `config.toml` | user (app reads) | `config.toml` | D29, D52 |
+
+### Tray and login lifecycle (D12, D42)
+
+Closing the window destroys the window and GPU resources but leaves `zookeepr-app` running as a tray client connected to daemon events. Open recreates the window; Quit exits the app without stopping cores; Quit and stop all terminals stops the cores and exits. The latter is also a palette action. Windows uses `Shell_NotifyIconW` through `windows-sys`; Linux implements StatusNotifierItem over D-Bus with `ksni`, assessing its transitive dependency and runtime cost without introducing a second async runtime. If no Linux tray host exists, close quits the app and cores keep running. GPUI must keep its event loop alive with zero windows; M0 S3 gates this and the tray-only RSS budget.
+
+`app.start_at_login` defaults to true: register a Windows `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` entry or Linux `~/.config/autostart/zookeepr.desktop` to launch the app in the background without opening a window. On startup, including login, the app boots only WSL distros whose cached snapshots had live agent terminals, plus the selected environment; daemons never register themselves for autostart. Disabling the setting removes the registration.
 
 ### Threading model (D15)
 
@@ -145,34 +151,37 @@ zookeepr/
 ├─ THIRD-PARTY-NOTICES     # generated; CI checks freshness
 ├─ LICENSE                 # Apache-2.0
 ├─ licenses/               # Geist OFL, JetBrains Mono OFL, Nerd Fonts (audited), libghostty-vt MIT + deps, ConPTY MIT
-├─ justfile                # fetch, dev, build, test, lint, win, win-check, win-preflight, build-win, bindgen, notices, notices-check, dist
+├─ justfile                # every recipe, with its owning ROADMAP task, is in the canonical table under Build/CI › Recipes
+├─ ci/                     # test-hook-names.txt (M1.X7, read by `just no-test-hooks`), mutants-gate.sh (M0.B10), images, wsl provisioning, lint fixtures
 ├─ AGENTS.md               # contributor + coding-agent rules; CLAUDE.md = "@AGENTS.md"
 ├─ CHANGELOG.md
 ├─ PATCHES.md              # created only when a vendored crate patch is needed (D25)
 ├─ assets/fonts/           # Geist[wght].ttf, JetBrainsMono[wght].ttf, JetBrainsMono-Italic[wght].ttf, SymbolsNerdFontMono-Regular.ttf (≥ v3.5.1)
-├─ assets/icons/           # zookeepr.svg, .ico
+├─ assets/icons/           # selected zookeepr mark and platform icon assets (D28a)
 ├─ dist/                   # install.sh, install.ps1, zookeepr.desktop
 ├─ third_party/            # gitignored; `just fetch` drops sha-pinned ghostty tarballs/zip + ConPTY nupkg here
 ├─ vendor/                 # only if PATCHES.md has entries
-├─ .github/workflows/      # ci.yml, release.yml
-├─ docs/                   # DECISIONS.md, PLAN.md, ROADMAP.md, security.md, research/
+├─ .github/workflows/      # ci.yml, mutants-nightly.yml, e2e-nightly.yml, test-weekly.yml, release.yml
+├─ docs/                   # DECISIONS.md, PLAN.md, ROADMAP.md, security.md, testing/E2E.md, research/
 └─ crates/
    ├─ ghostty-vt-sys/      # links="ghostty-vt"; build.rs only links; committed bindings per target
    ├─ zookeepr-vt/         # safe wrapper; the ONLY crate using ghostty-vt-sys
    ├─ zookeepr-proto/      # frames + message/record types, serde only, no I/O deps
    ├─ zookeepr/            # bin: CLI + core serve|connect|keepalive|stop|restart|status
-   └─ zookeepr-app/        # bin: GUI (windows subsystem)
+   ├─ zookeepr-app/        # bin: GUI (windows subsystem); src/vm/ = gpui-free view models, src/ui/ = GPUI rendering (D14)
+   └─ zookeepr-testkit/    # TEST-ONLY harness (publish = false): dev-dependency only, never linked into a release binary (D14, D18b)
 ```
 
 | Crate | Key modules | Responsibility |
 |---|---|---|
 | `ghostty-vt-sys` | `build.rs`, `bindings_linux.rs`, `bindings_windows.rs` | Link libghostty-vt 1.1.0 (static on Linux, per-M0 on Windows). Bindings regenerated by `just bindgen` (maintainer-only, libclang) and committed; normal builds need no libclang. |
-| `zookeepr-vt` | `terminal.rs` (new/resize/write/options), `callbacks.rs` (WRITE_PTY, TITLE, PWD, SEMANTIC_PROMPT, PROGRAM_STATUS, BELL, DESKTOP_NOTIFICATION, SIZE, COLOR_SCHEME, XTVERSION, RENDER_HOLD, RESET), `paint.rs` (port of Herdr `paint_with_reflow` + continuation export; mode 9001 read from ghostty's own mode state), `render.rs` (RenderState rows/cells, dirty bits, row ids), `input.rs` (key/mouse/focus/paste encoders incl. win32-input), `text.rs` (plain formatter for `read`, selection) | Safe API used by daemon (authoritative VT) and app (mirror). |
+| `zookeepr-vt` | `terminal.rs` (new/resize/write/options), `callbacks.rs` (WRITE_PTY, TITLE, PWD, SEMANTIC_PROMPT, PROGRAM_STATUS, DESKTOP_NOTIFICATION, SIZE, COLOR_SCHEME, XTVERSION, RENDER_HOLD, RESET), `paint.rs` (port of Herdr `paint_with_reflow` + continuation export; mode 9001 read from ghostty's own mode state), `render.rs` (RenderState rows/cells, dirty bits, row ids), `input.rs` (key/mouse/focus/paste encoders incl. win32-input), `text.rs` (plain formatter for `read`, selection) | Safe API used by daemon (authoritative VT) and app (mirror). |
 | `zookeepr-proto` | `frame.rs` (codec, 16 MiB cap), `msg.rs` (management envelope, hello/welcome, requests, events), `model.rs` (`EnvId`, `ProjectId`, `WorktreeId`, `TermId`, records), `status.rs`, `usage.rs`, `error.rs` | Shared by CLI, daemon and app. Pure types + codec over byte slices: no I/O deps and no optional I/O feature (CI check). |
-| `zookeepr` | `cli/` (clap verbs), `ipc/` (server, client, endpoint resolution, autostart launcher, versioned copy, bridge, keepalive, systemd-run / detached spawn; the only place these exist), `pty/` (`unix.rs` rustix, `conpty.rs`, `job.rs`), `env/` (shell detection, terminal env, shell-integration scripts), `git/` (only spawner of git, parsers), `worktree/` (create/remove/prune, `.worktreeinclude`, setup/teardown, ports), `agent/` (status store, harness table, wait, skill + `GUIDE.md`), `usage/` (scheduler, claude/codex/copilot, http), `store/` (workspace.json, core.json, usage.json, atomic writes), `core/` (lifecycle, start classification, resume engine, pending setups, idle exit, `restart_if_idle`) | D14 modules plus `cli` and `core`. Platform `#[cfg]` only in `pty/`, `ipc/platform/`. |
-| `zookeepr-app` | `conn/` (per-env connection over a `core connect` child for every env, reconnect backoff, WSL deploy over the `wsl.exe` pipe), `wsl.rs` (registry discovery, UNC↔Linux path strings), `mirror.rs` (attach/LRU 2), `ui/` (`root.rs`, `topbar.rs`, `tabs.rs`, `sidebar/{envs,attention,tree,agents,usage}.rs`, `palette.rs`, `text_input.rs`, `terminal_view.rs`, `grid_paint.rs`, `sprites.rs`, `fonts.rs`, `theme.rs`, `actions.rs`), `config.rs`, `ui_state.rs` (`ui.json`, `envs/*.json`, `app.lock`), `notify.rs` | GUI only. Never depends on `zookeepr`; no socket code (D14). |
+| `zookeepr` | `cli/` (clap verbs), `ipc/` (server, client, endpoint resolution, autostart launcher, versioned copy, bridge, keepalive, systemd-run / detached spawn), `pty/` (`unix.rs` rustix, `conpty.rs`, `job.rs`), `env/` (shell detection, terminal env, shell integration), `git/` (git spawner and parsers), `worktree/` (create/remove, groups and aliases), `agent/` (status, harnesses, wait, skill + `GUIDE.md`), `usage/` (scheduler, providers, HTTP), `store/` (atomic state), `core/` (lifecycle, resume, idle exit, `restart_if_idle`) | D14 modules plus `cli` and `core`. Platform `#[cfg]` only in `pty/`, `ipc/platform/`. |
+| `zookeepr-app` | `conn/` (per-env connection over a `core connect` child for every env, connection IO and WSL deploy over the `wsl.exe` pipe), `wsl.rs` (registry discovery, UNC↔Linux path strings), `mirror.rs` (attach IO), `vm/` (**gpui-free** view models and app logic, every file `src/vm/*.rs`: tree order, tab strip, `attention.rs` (attention queue), `reconnect.rs` (reconnect backoff), `mirror_lru.rs` (attach/LRU-2 policy), palette ranking, usage text; no `gpui` import, checked; in mutation scope), `ui/` (**GPUI rendering only**: `root.rs`, `topbar.rs`, `tabs.rs`, `sidebar/{envs,attention,tree,agents,usage}.rs`, `palette.rs`, `text_input.rs`, `terminal_view.rs`, `grid_paint.rs`, `sprites.rs`, `fonts.rs`, `theme.rs`, `actions.rs`; excluded from mutation, covered by the UI pixel suite), `config.rs`, `ui_state.rs` (`ui.json`, `envs/*.json`, `app.lock`), `notify.rs`; cargo features `ui-test` (headless window) and `test-hooks` (e.g. `--e2e-control stdio`), neither in release builds | GUI only. Never depends on `zookeepr`; no socket code (D14). |
+| `zookeepr-testkit` | `instance.rs`, `daemon.rs`, `wire.rs` (`TestApp`), `mirror.rs`, `repo.rs`, `fake.rs`, `cli.rs`, `app.rs` (`AppDriver`), `clock.rs`, `journey.rs`, `procs.rs`, `wsl.rs`; helper bins `zk-fake-harness`, `zk-test-block`, `zk-probe`, `zk-emit`, `git-shim`; `tests/e2e_*.rs`, `tests/int_storms.rs` (details: `testing/E2E.md §2.1`) | **Test-only**, `publish = false`. Depends on `zookeepr-proto` and `zookeepr-vt`; drives the `zookeepr` and `zookeepr-app` **binaries**, never their crates. Only a `[dev-dependencies]` entry; no async runtime. |
 
-Dependency rules (CI-enforced with `cargo tree`): `zookeepr-app` ↛ `zookeepr`; `zookeepr-proto` ↛ `ghostty-vt-sys`/`zookeepr-vt`/`ureq`; only `zookeepr-vt` uses `ghostty-vt-sys`. Copied Herdr files carry "Derived from herdr-… <path>, Apache-2.0; modified" headers (D19). `AGENTS.md` carries Herdr-core's rules: deciding code separate from IO, platform code only in `platform/`, no abstraction before a second caller, files < 32 KB, tests isolated via `ZOOKEEPR_HOME`, no tokio, no new dependency without a stated reason (`research/architecture.md §12`).
+Dependency rules (CI-enforced with `cargo tree`): `zookeepr-app` ↛ `zookeepr`; `zookeepr-proto` ↛ `ghostty-vt-sys`/`zookeepr-vt`/`ureq`; only `zookeepr-vt` uses `ghostty-vt-sys`; `zookeepr-testkit` appears in no `[dependencies]` table and in no normal or build edge (`cargo tree --workspace -e normal,build -i zookeepr-testkit` prints nothing), so no release dependency graph contains it; `zookeepr-app/src/vm/` imports no `gpui`. Copied Herdr files carry "Derived from herdr-… <path>, Apache-2.0; modified" headers (D19). `AGENTS.md` carries Herdr-core's rules: deciding code separate from IO, platform code only in `platform/`, no abstraction before a second caller, files < 32 KB, tests isolated via `ZOOKEEPR_HOME`, no tokio, no new dependency without a stated reason (`research/architecture.md §12`).
 
 ---
 
@@ -204,17 +213,17 @@ stateDiagram-v2
 
 ### Autostart, locks, idle exit (D10)
 
-1. A client (`core connect` or the CLI; the statusline reporter never autostarts) resolves the endpoint in `zookeepr::ipc` and connects. On `ENOENT`/`ECONNREFUSED`: take `spawn.lock` (blocking, 15 s), retry connect, ensure the versioned copy, spawn `core serve` detached ([Detaching per OS](#detaching-per-os)), wait ≤ 15 s for the socket (the app's WSL hello timeout is 45 s to cover a cold VM, `research/core-daemon.md §Start, connect, stop`). `core status` and `core stop` never autostart; `core restart` autostarts only the new build after the old one exits.
+1. A client (`core connect` or the CLI; the statusline reporter never autostarts) resolves the endpoint in `zookeepr::ipc` and connects. Inside a managed terminal (`ZOOKEEPR_SOCKET` set), the CLI never autostarts. `ENOENT`, `ECONNREFUSED`, `EACCES` and `EPERM` all exit 3 with `sandbox_denied` and nothing is spawned (D43). For unmanaged callers, on `ENOENT`/`ECONNREFUSED`: take `spawn.lock` (blocking, 15 s), retry connect, ensure the versioned copy, spawn `core serve` detached ([Detaching per OS](#detaching-per-os)), wait ≤ 15 s for the socket (the app's WSL hello timeout is 45 s to cover a cold VM, `research/core-daemon.md §Start, connect, stop`). `core status` and `core stop` never autostart; `core restart` autostarts only the new build after the old one exits.
 2. `core serve` takes `core.lock` with `File::try_lock`. Busy → exit 0. Only the lock holder may unlink a stale socket and bind (Orca's rule).
 3. Startup order (crash-loop protection must be durable before anything can crash again):
    1. Read the previous `core.json` and `workspace.json` (with `.bak` recovery, [Atomic writes](#atomic-writes-d53)).
    2. Classify the start ([table](#persistence-and-auto-resume-d41)).
    3. **Synchronously** commit the new `core.json`: pid, build, proto, boot id, start time, `clean_exit=false`, and the updated `unclean_starts_ms` window. Nothing is spawned before this write (and its directory fsync) returns.
-   4. Reconcile every persisted terminal state explicitly: `Running`, `Pending` and `Backoff` from the previous run become `Lost` (or `Stopped{…}` if not resumable); `Exited` and `Stopped` stay. Reconcile `PendingSetup` records: `setup_running` becomes `setup_failed{interrupted}` (setup is never silently re-run); `agent_pending` re-queues its agent once.
+   4. Reconcile every persisted terminal state explicitly: `Running`, `Pending` and `Backoff` from the previous run become `Lost` (or `Stopped{…}` if not resumable); `Exited` and `Stopped` stay.
    5. Bind the socket, then resume (unless safe mode), then serve.
-4. Idle exit: 0 live terminals **and** 0 pending recoveries/launches/mutations **and** 0 counted clients for 60 s → clean exit. Connections whose handshake `client` is `keepalive` or `reporter` are not counted; the roles exist for lifecycle accounting, not security (D10). A `PendingSetup` in `needs_approval` does not keep the daemon alive: it is durable and reappears on the next start.
+4. Idle exit: 0 live terminals **and** 0 pending recoveries/launches/mutations **and** 0 counted clients for 60 s → clean exit. Connections whose handshake `client` is `keepalive` or `reporter` are not counted; the roles exist for lifecycle accounting, not security (D10).
 5. Shutdown: `core.stop` → terminals marked `Stopped{user}` (no resume). `core.restart`, an accepted `restart_if_idle`, SIGTERM and logout are **planned resumable shutdowns** → terminals marked `Lost`. All paths first close admission (new requests get `busy`), hang up PTYs (close jobs on Windows), flush state synchronously, set `clean_exit=true`, exit; the socket file is left for the next lock holder.
-6. Crash: no handler. Lifecycle state that affects resume eligibility was already committed synchronously; only cosmetic metadata (titles, cwd, seen) can be ≤ 500 ms stale. The app sees EOF, reconnects with backoff 0, 1, 2, 5, 10, 30 s (≤ 5 attempts/60 s); reconnecting autostarts.
+6. Crash: no handler. Lifecycle state that affects resume eligibility was already committed synchronously; only cosmetic metadata (titles, cwd, seen) can be ≤ 500 ms stale. The app sees EOF, reconnects with backoff 0, 1, 2, 5, 10, 30 s, capped at 5 attempts per rolling 60 s (the cap wins: attempts at 0, 1, 3, 8, 18, 60 s); reconnecting autostarts.
 
 ### Detaching per OS
 
@@ -233,7 +242,7 @@ stateDiagram-v2
     <versioned bin> core serve
   ```
 
-  The env is an explicit **allowlist** resolved by the launcher (instance paths, env id, and the session facts the daemon needs: `HOME`, `USER`, `SHELL`, `XDG_RUNTIME_DIR`, `LANG`, `WSL_DISTRO_NAME`, `WSL_INTEROP`); the caller's environment is never copied wholesale. `<instance8>` is a hash of the resolved instance root, so two isolated `ZOOKEEPR_HOME`s of the same build get different units. No `KillMode=process`: the default control-group cleanup ends every descendant when the service stops, and the launcher waits for an old unit to be inactive before a replacement recovers. The daemon verifies on start that the socket path it was given equals the one it resolves; a mismatch exits with an error rather than serving the wrong instance.
+  The env is an explicit **allowlist** resolved by the launcher (instance paths, env id, and the session facts the daemon needs: `HOME`, `USER`, `SHELL`, `XDG_RUNTIME_DIR`, `LANG`, `WSL_DISTRO_NAME`, `WSL_INTEROP`); the caller's environment is never copied wholesale. Test builds only (`test-hooks` cargo feature) also pass through an explicit bootstrap file `<h>/test/bootstrap.toml`; release builds ignore it, and a release-build test proves the allowlist. `<instance8>` is a hash of the resolved instance root, so two isolated `ZOOKEEPR_HOME`s of the same build get different units. No `KillMode=process`: the default control-group cleanup ends every descendant when the service stops, and the launcher waits for an old unit to be inactive before a replacement recovers. The daemon verifies on start that the socket path it was given equals the one it resolves; a mismatch exits with an error rather than serving the wrong instance.
 - **Linux / WSL without systemd:** double-fork + `setsid`, stdio → `/dev/null` + `core.log`, same allowlisted env. Weaker cleanup guarantee (see [Architecture](#processes)).
 - No env capture on Unix: shells are login shells and agents run through a login-shell wrapper (D40). Linger is documented, never enabled by us.
 
@@ -261,13 +270,13 @@ Connect sequence for `wsl:<D>`, run only when the distro is already running (`ws
 4. Keepalive (D7) is **the daemon's job**, the same whether the first client was the app or a headless CLI. On start, the WSL daemon launches its Windows-side keeper through WSL interop: `setsid <wsl.exe via $WSL_INTEROP / /mnt/c/Windows/System32/wsl.exe> -d "$WSL_DISTRO_NAME" --exec <bin> core keepalive`, detached from the daemon's session so it survives the CLI's shell. The keeper connects back as `client:"keepalive"`, blocks, and exits on daemon EOF; the daemon accepts one and refuses a second with `refused{already}`. If the keeper disconnects while the daemon lives, the daemon relaunches it with backoff. Until a keeper is connected, and whenever interop is unavailable (`WSL_INTEROP` unset, binfmt lost), the daemon reports `persistence:"degraded"` in `welcome`, `status` and every terminal-creating result (`terminal new`, `agent spawn`, `worktree create`); the UI shows `⚠ not durable` on the environment segment. A terminal is reported durable only after the keeper is connected. Effect: the distro lives exactly as long as its daemon; after idle exit the distro stops ~15 s later, the VM ~60 s later (`instanceIdleTimeout`/`vmIdleTimeout` defaults). Windows-side detachment of the interop-launched `wsl.exe` is verified in M0.S5 (CLI start, close every WSL window, wait past the idle timeout, reconnect to the same PTY).
 5. Isolated instances: when the Windows app runs with `ZOOKEEPR_HOME=<h>`, the WSL-side instance root is `$HOME/.zookeepr-home/<hash8 of the full normalized Windows path of h>`, passed as `ZOOKEEPR_HOME` via `--exec env …` to deploy, connect and (through the daemon) keepalive alike (D52). Two Windows dev homes with the same basename never share WSL state.
 
-Headless D42: the app is the only writer of `envs/*.json`, so a WSL agent created while the app is closed only triggers the post-reboot boot rule if the app saw it before shutdown. This is accepted for v1 (no login autostart, open question 1); `zookeepr status` inside the distro and the reconnect snapshot show everything that did resume.
+Headless D42: the app is the only writer of `envs/*.json`, so a WSL agent created while the app is closed only triggers the post-reboot boot rule if the app saw it before shutdown. This limitation remains if the app was quit or never saw the agent; `zookeepr status` inside the distro and the reconnect snapshot show everything that did resume.
 
 ### Upgrades and versioned copies (D11)
 
 - Daemons only run from `…/zookeepr/core/<ver>-<hash8>/` (Windows `%LOCALAPPDATA%\zookeepr\core\<ver>-<hash8>\{zookeepr.exe, conpty\, ghostty-vt.dll?}`, Linux `$XDG_DATA_HOME/zookeepr/core/<ver>-<hash8>/zookeepr`, WSL per D54). The launcher in `zookeepr::ipc` copies from the install dir (tmp + rename, idempotent). This sidesteps Windows exe/DLL locks and Linux `ETXTBSY` during app updates; terminals' `ZOOKEEPR_BIN_DIR` points into it.
-- **Stable management envelope.** `hello`/`welcome`/`refused`, `core.status`, `core.stop` and `core.restart` use a small envelope that every protocol version accepts and that never changes shape ([Protocol](#handshake-and-versioning)). A client of any version can therefore stop or restart a mismatched core, even outside N/N−1.
-- Handshake outcomes in the app: daemon proto ∈ {N−1, N} → connected; if daemon build ≠ app build, mark "core update pending". The app then calls **`core.restart {if_idle:true}`** (`restart_if_idle`), an atomic daemon-side transition: the daemon first stops admitting new work (new spawns/mutations get `busy`), then returns `busy` (and reopens admission) if any live terminal, pending recovery, pending launch or in-flight mutation exists; otherwise it acknowledges and drains. The app never decides from a `live_terminals` snapshot. On `busy`: banner **"Restart core (N terminals; agents resume)"**, never automatic; the user's confirmation sends `core.restart {if_idle:false}`. Daemon proto outside {N−1, N} → `mismatch` state with the same banner; the restart goes through the management envelope; nothing else works until then.
+- **Stable management envelope.** `hello`/`welcome`/`refused`, `core.status`, `core.stop` and `core.restart` use a small envelope that every protocol version accepts and that never changes shape ([Protocol](#handshake-and-versioning)). A client of any version can therefore stop or restart a mismatched core.
+- Handshake outcomes in the app (exact protocol match only, no N−1 support, D11): daemon proto = N → connected; if daemon build ≠ app build, mark "core update pending". The app then calls **`core.restart {if_idle:true}`** (`restart_if_idle`), an atomic daemon-side transition: the daemon first stops admitting new work (new spawns/mutations get `busy`), then returns `busy` (and reopens admission) if any live terminal, pending recovery, pending launch or in-flight mutation exists; otherwise it acknowledges and drains. The app never decides from a `live_terminals` snapshot. On `busy`: banner **"Restart core (N terminals; agents resume)"**, never automatic; the user's confirmation sends `core.restart {if_idle:false}`. Daemon proto ≠ N → `mismatch` state with the same banner; the restart goes through the management envelope; nothing else works until then.
 - No holder processes, no live handover (deferred). The PTY module sits behind a seam so a Herdr-style holder can be added later (`research/core-daemon.md §3`).
 
 ### Persistence and auto-resume (D41)
@@ -277,13 +286,13 @@ Start classification from the previous `core.json` (read before anything is writ
 | Class | Condition | Resume? |
 |---|---|---|
 | `clean` | previous run set `clean_exit=true` (planned restart/stop, SIGTERM) | `Lost` terminals yes; `Stopped` no |
-| `reboot` | boot id changed: Linux `/proc/sys/kernel/random/boot_id`; Windows the persisted boot time (`now − GetTickCount64()`) differs by more than 30 s, never exact equality | yes |
+| `reboot` | boot id changed: Linux `/proc/sys/kernel/random/boot_id`; Windows a stable boot identifier (`LastBootUpTime` from WMI / the registry boot id), never `GetTickCount64` arithmetic; the rolling crash window does not depend on boot-id equality | yes |
 | `crash` | unclean, same boot | yes |
 | `crash_loop` | ≥ 3 entries in `unclean_starts_ms` within the last 5 min | **safe mode**: nothing resumes; UI banner "crashed repeatedly — Resume all" |
 
 The crash-loop window is a rolling list of wall-clock start times of unclean starts and does not depend on boot-id equality, so a misclassified reboot cannot hide a crash loop; a `reboot` only clears entries older than the boot.
 
-**Write discipline.** Synchronous (temp + fsync + replace, before the call returns or the next spawn): the startup marker and crash window, terminal creation, every terminal state transition that changes resume eligibility (`Running`, `Exited`, `Stopped`, `Lost`, backoff counters, retry eligibility), session-id capture, `PendingSetup` transitions, project add/remove. Debounced 300–500 ms: titles, cwd, order, seen, display facts.
+**Write discipline.** Synchronous (temp + fsync + replace, before the call returns or the next spawn): the startup marker and crash window, terminal creation, every terminal state transition that changes resume eligibility (`Running`, `Exited`, `Stopped`, `Lost`, backoff counters, retry eligibility), session-id capture, project add/remove. Debounced 300–500 ms: titles, cwd, order, seen, display facts.
 
 ```mermaid
 stateDiagram-v2
@@ -311,7 +320,7 @@ Retry rules (D41): only **spawn failures** and **unsuccessful early resume exits
 |---|---|---|
 | `shell` | login shell with shell integration | `last_cwd` → start cwd → home |
 | `agent` | harness resume argv with stored session id, via login-shell wrapper; resume argv comes **only** from the built-in harness table (D41) | worktree path (Codex resume is cwd-scoped) |
-| `command`, `setup` | fresh login shell with a dim line "previous command `…` ended; not re-run" | `last_cwd` |
+| `command` | fresh login shell with a dim line "previous command `…` ended; not re-run" | `last_cwd` |
 
 Order: all shells, then agents most-recently-active first, `max_parallel_agents = 2` at once; the next starts after the previous emits output or after 3 s. A missing worktree → `Stopped{worktree_missing}`. Only `Lost` terminals resume; `Exited` never auto-resume (D41). CLI-spawned terminals while the app is closed use the last grid the app reported for that env, else 120×32.
 
@@ -319,13 +328,13 @@ Order: all shells, then agents most-recently-active first, `max_parallel_agents 
 
 - Same OS user only (D45). Unix: socket dir 0700 + owner check, `SO_PEERCRED` uid must equal ours; reject otherwise. Windows: `%LOCALAPPDATA%\zookeepr\run\` created with an explicit owner-only DACL (do not rely on inheritance), and the socket file's own ACL is checked too; M0 tests that a second local user is denied (`research/_factcheck-stack.md`).
 - Never TCP, no token. **Trust model, stated plainly in `docs/security.md`:** access to the socket is **full terminal control**: anything running as you (including every agent in every tab) can create terminals, type into any terminal, read any screen and run commands as you. Agents are **not isolated from each other**: one agent can read or drive another's terminal. The `client` role in the handshake is lifecycle accounting, not authentication. `workspace.json` contains argv/cwd/status text; scrollback stays in memory and is never written to disk (D23).
-- Tokens never leave the daemon process or get logged (D51). Repo-supplied commands need SHA-256 approval (D34). Resume argv never comes from repo or user strings, nor from terminal output (Codex OSC 7577 yields only a validated UUID); terminal env is never persisted. OSC 52 clipboard **writes** and reads are disabled in v1 (D44).
+- Tokens never leave the daemon process or get logged (D51). zookeepr never runs commands from a repository (D34). Resume argv never comes from repo or user strings, nor from terminal output (Codex OSC 7577 yields only a validated UUID); terminal env is never persisted. OSC 52 clipboard **writes** and reads are disabled in v1 (D44).
 
 ---
 
 ## Protocol
 
-Crate `zookeepr-proto`; one protocol for app, bridge, keepalive, CLI and statusline reporter (D46). **This section and the [CLI command table](#command-table) are the canonical implementation contract**; research docs are background only.
+Crate `zookeepr-proto`; one protocol for the app, the CLI, the keepalive and the statusline reporter (D46); the `core connect` bridge is a transparent pump, not a protocol role. **This section and the [CLI command table](#command-table) are the canonical implementation contract**; research docs are background only.
 
 ### Frames
 
@@ -346,7 +355,7 @@ Crate `zookeepr-proto`; one protocol for app, bridge, keepalive, CLI and statusl
 ### Handshake and versioning
 
 ```json
-→ {"hello":{"proto_min":3,"proto_max":4,"client":"app|cli|bridge|keepalive|reporter","build":"0.4.0+1a2b3c4d","caller":{"terminal":"t_9f2c1a00","cwd":"/home/u/app"}}}
+→ {"hello":{"proto":4,"client":"app|cli|keepalive|reporter","build":"0.4.0+1a2b3c4d","caller":{"terminal":"t_9f2c1a00","cwd":"/home/u/app"}}}
 ← {"welcome":{"proto":4,"build":"0.4.0+1a2b3c4d","pid":4242,"started_ms":1765612345123,
    "env":{"id":"wsl:Ubuntu","kind":"wsl","home":"/home/u","shell":"/bin/zsh","uid":1000},
    "ghostty":"1.1.0","features":[],"safe_mode":false,"live_terminals":5,"persistence":"durable","warnings":[]}}
@@ -354,8 +363,8 @@ Crate `zookeepr-proto`; one protocol for app, bridge, keepalive, CLI and statusl
 ```
 
 - **Stable management envelope (D11).** `hello`, `welcome`, `refused` and the three management requests `core.status`, `core.stop {}` and `core.restart {if_idle}` have a frozen shape: they are accepted by every daemon regardless of negotiated `proto`, even after `refused`. Only fields are ever added. This is how a client of any version stops or restarts a mismatched core.
-- A daemon speaks exactly one `proto`. The app sends `[N−1, N]` and accepts either (D11); CLIs send their own `[N, N]` (in-terminal CLIs always match; a global install may not — then exit 3 with hint "run `zookeepr core restart`").
-- Within a `proto`, changes are additive: `#[serde(default)]`, unknown fields ignored, optional behaviour behind `features`. Breaking change → bump `proto`. CI runs a pinned earlier-protocol daemon fixture (the previous release once one exists) against the new app, including an N−2 daemon driven only through the management envelope.
+- A daemon speaks exactly one `proto`. Every client sends its single `"proto": N` and requires an exact match (D11), with no range; in-terminal CLIs always match, a global install may not — then exit 3 with hint "run `zookeepr core restart`". Only the management envelope works across a mismatch.
+- Within a `proto`, changes are additive: `#[serde(default)]`, unknown fields ignored, optional behaviour behind `features`. Breaking change → bump `proto`. There is no N−1 support and no compat CI job in v1: a mismatch shows "Restart core", and only the management envelope works across it.
 
 ### Attach, repaint, resize, input (D8, D23, D46)
 
@@ -388,37 +397,39 @@ The app creates a fresh mirror VT per paint, registers **no** `WRITE_PTY` callba
 
 ### Requests (stream 0)
 
-`{"id":7,"m":"worktree.create","p":{…}}` → `{"id":7,"ok":{…}}` or `{"id":7,"err":{"code":"dirty_worktree","message":"…","hint":"…"}}`. CLI verbs map to methods (`zookeepr worktree create` ⇔ `worktree.create`) and to palette action ids (D29); the exceptions are listed in the [command table](#command-table). There is **no generic `exec` method**: git, setup/teardown and helper subprocesses run only through the daemon-internal runner.
+`{"id":7,"m":"worktree.create","p":{…}}` → `{"id":7,"ok":{…}}` or `{"id":7,"err":{"code":"dirty_worktree","message":"…","hint":"…"}}`. CLI verbs map to methods (`zookeepr worktree create` ⇔ `worktree.create`) and to palette action ids (D29); the exceptions are listed in the [command table](#command-table). There is **no generic `exec` method**: git and helper subprocesses run only through the daemon-internal runner.
 
-**Long operations.** `worktree.create`, `worktree.remove`, `worktree.prune`, `usage.refresh` and `core.restart` return an operation id immediately on request (`{"id":7,"op":"op_3f1a"}` progress frame) and their final result later on the same request id. The operation continues if the client disconnects; its final result is kept for 10 min and can be fetched with `op.result {op}` (also emitted as an `op.done` event), so a CLI that timed out reports `timeout` with the op id in `hint` instead of encouraging a blind retry.
+**Long operations.** `worktree.create`, `worktree.remove`, `usage.refresh` and `core.restart` return an operation id immediately on request (`{"id":7,"op":"op_3f1a"}` progress frame) and their final result later on the same request id. The operation continues if the client disconnects; its final result is kept for 10 min and can be fetched with `op.result {op}` (also emitted as an `op.done` event), so a CLI that timed out reports `timeout` with the op id in `hint` instead of encouraging a blind retry.
 
 | Method | Params → result | Used by |
 |---|---|---|
-| `core.status` | management envelope → `{running:true, build, proto, pid, env, started_ms, start_class, safe_mode, live_terminals, persistence, app_attached, warnings, paths}` | app, `status`, `core status` |
+| `status` | `{}` → the CLI `status` shape (see the [command table](#command-table)): `{core, caller, app?, ops}`. A distinct request from `core.status`, **outside** the management envelope: a client of a mismatched `proto` cannot use it. `core` is the `core.status` result; `caller` comes from the handshake; `app` from the attached app's `app.view`; `ops` = long operations of the last 10 min | CLI `status`, tests |
+| `core.status` | management envelope → `{running:true, build, proto, pid, env, started_ms, start_class, safe_mode, live_terminals, persistence, app_attached, warnings, paths}` | app, `core status` |
 | `core.stop` | management envelope → `{stopped, terminals}` (terminals `Stopped{user}`) | `core stop`, "Quit and stop all terminals" (D12) |
 | `core.restart` | management envelope, `{if_idle}` → ok (draining; terminals `Lost`) \| `busy {live_terminals, pending}` | app upgrade flow (`if_idle:true`), `core restart`, restart banner (`if_idle:false`) (D11) |
-| `core.settings` | `{shell, shell_integration, scrollback, resume, skills, worktrees, agents, usage:{…, notice_shown}, envs_known}` → ok | app on connect and on change (D9, D50) |
+| `core.settings` | `{shell, shell_integration, scrollback, resume, agents, usage}` → ok | app on connect and on change (D9, D50) |
+| `skill.status` | `{}` → `{targets:[{target:"claude"\|"agents", path, state:"not_installed"\|"installed"\|"update_available"\|"modified"}]}` for the daemon's own environment; read-only | Agent skills page, `skill install\|remove` (D47) |
+| `skill.install` | `{target?:"claude"\|"agents"}` (omitted = both) → the `skill.status` shape after the write; installs or updates; `conflict` for a `modified` target | Agent skills page Install / Update, `skill install` (D47) |
+| `skill.remove` | `{target?}` → the `skill.status` shape after the delete; removes only marker-managed files, `conflict` for a `modified` target | Agent skills page Remove, `skill remove` (D47) |
 | `core.resume_all` | → ok, leaves safe mode, resumes every `Lost`/`Stopped{safe_mode}` terminal | app banner, `agent resume --all` |
 | `op.result` | `{op}` → final result or `pending` | CLI after a timeout |
 | `display.set` | `{fg, bg, cursor, palette, cell:[w,h], grid:[cols,rows]}` → ok | app on connect / theme / font change |
-| `events.subscribe` | → `{seq, projects, worktrees, terminals, agents, pending_setups, usage, core}`; events follow | app |
+| `events.subscribe` | → `{seq, projects, worktrees, terminals, agents, usage, core}`; events follow | app |
 | `app.view` | `{visible, focused, selected_project?, visible_terminal?}` → ok; `visible` is true only on the connection of the **selected** environment while the window is shown; connection-scoped, cleared on EOF | app on every change (git refresh D36, seen D39, usage predicate D50) |
 | `app.activate` | `{project?, worktree?, terminal?}` → `{shown:bool}` | second `zookeepr-app` launch, via the native core (D9) |
-| `env.list` | → `[Env]` (own env + `envs_known` last pushed by the app, marked `reachable:false`) | `env list` |
 | `fs.complete` | `{prefix}` → `[path]` | palette add-project prompt |
-| `project.add` / `project.list` / `project.remove` / `project.update` | see CLI; `update` = rename/order | CLI, app |
-| `worktree.list` / `worktree.current` / `worktree.create` / `worktree.remove` / `worktree.prune` | see CLI | CLI, app |
-| `worktree.approve_setup` | `{worktree, sha256}` → `PendingSetup`; hash revalidated against the current `.zookeepr.toml`, then setup and any agent intent run exactly once | app approval prompt (D34, D44) |
-| `worktree.cancel_setup` | `{worktree}` → ok (record `completed{cancelled}`, agent intent dropped) | app approval prompt |
+| `project.add` / `project.list` / `project.remove` / `project.rename` / `project.update` | see CLI; `rename` accepts optional name, icon and color; `update` = order | CLI, app |
+| `worktree.list` / `worktree.current` / `worktree.create` / `worktree.rename` / `worktree.move` / `worktree.remove` / `worktree.update` | see CLI; `update` = order (app only, mirrors `project.update`) | CLI, app |
+| `group.create` / `group.rename` / `group.remove` | see CLI; `create` and `rename` accept icon and color; `rename` accepts optional name | CLI, app |
 | `git.refresh` | `{project?, worktree?}` → ok (status events follow) | app focus / triggers (D36) |
 | `terminal.new` / `terminal.list` / `terminal.send` / `terminal.read` / `terminal.close` | see CLI | CLI, app |
 | `terminal.attach` | `{id, cols, rows, owner}` → `{stream}` | app |
 | `terminal.update` | `{id, title?, order?, seen?}` → record | app (rename, reorder, seen) |
 | `terminal.resume` | `{id}` → record (`conflict` if running) | app Resume button, `agent resume <id>` |
 | `terminal.kill` | `{id, signal}` → ok (record → Exited, tab stays) | app |
-| `agent.spawn` / `agent.list` / `agent.send` / `agent.output` / `agent.wait` / `agent.clear` | see CLI | CLI, app |
+| `agent.spawn` / `agent.list` / `agent.send` / `agent.output` / `agent.wait` | see CLI | CLI, app |
 | `notify` | `{title?, body}` → `{shown}` | CLI |
-| `usage.show` / `usage.refresh` | see CLI | CLI, app ↻ |
+| `usage.show` / `usage.refresh` | `show` = cached readings; `refresh` = long operation, throttled | app (↻, palette), no CLI verb |
 | `usage.claude_statusline` | `{terminal, config_dir?, five_hour?, seven_day?}` → ok | reporter (D48) |
 
 Requests that create entities accept `focus:bool`; on success with `focus:true` the daemon routes a `focus_requested` event to the attached app.
@@ -427,11 +438,11 @@ Requests that create entities accept `focus:bool`; on success with `focus:true` 
 
 | `ev` | Data | Notes |
 |---|---|---|
-| `upsert` | `{kind:"project"\|"worktree"\|"terminal"\|"pending_setup", value}` | full record; title/cwd/state coalesced ≤ 4 Hz per terminal; never implies focus |
+| `upsert` | `{kind:"project"\|"worktree"\|"terminal", value}` | full record; title/cwd/state coalesced ≤ 4 Hz per terminal; never implies focus |
 | `remove` | `{kind, id}` | |
 | `status` | `{terminal, status}` | OSC 7501 root record + display state + generations (D38, D39) |
 | `activity` | `{terminal}` | unseen output, ≤ 1 Hz |
-| `bell` / `notify` | `{terminal?, title?, body}` | BEL, OSC 9/777, `zookeepr notify` |
+| `notify` | `{terminal?, title?, body}` | OSC 9/777, `zookeepr notify` |
 | `focus_requested` | `{env, project?, worktree?, terminal?}` | sent only to the current app connection; dropped (result `shown:false`) when no app is attached, never queued for later |
 | `app.activate` | `{project?, worktree?, terminal?}` | native core → attached app: raise and focus the window |
 | `input_rejected` | `{terminal, stream, bytes, reason}` | raw input refused whole (D46) |
@@ -466,7 +477,7 @@ Requests that create entities accept `focus:bool`; on success with `focus:true` 
 |---|---|---|
 | Options | scrollback 10,000 lines / 8 MiB, kitty image storage 0, mode 2027 default on, `#000` bg, **continuation tracking on** (bounded) before the first write | same scrollback cap (paint never exceeds it) |
 | `WRITE_PTY` | registered: DA1/DA2, DSR, XTVERSION `zookeepr <ver>`, OSC 10/11 (from display facts), CSI 14/16/18 t, mode 2048, `OSC 7501;?` | **not registered** (replies dropped) |
-| Callbacks | TITLE, PWD (OSC 7, 9;9, 1337 CurrentDir), SEMANTIC_PROMPT (133 + exit code), PROGRAM_STATUS, BELL, DESKTOP_NOTIFICATION (9/777), RESET, bounded unknown-OSC callback for Codex OSC 7577 (D40); CLIPBOARD_WRITE and CLIPBOARD_READ **denied** (OSC 52 off in v1, D44) | none needed |
+| Callbacks | TITLE, PWD (OSC 7, 9;9, 1337 CurrentDir), SEMANTIC_PROMPT (133 + exit code), PROGRAM_STATUS, DESKTOP_NOTIFICATION (9/777), RESET, bounded unknown-OSC callback for Codex OSC 7577 (D40); CLIPBOARD_WRITE and CLIPBOARD_READ **denied** (OSC 52 off in v1, D44) | none needed |
 | Output | paint (`paint_with_reflow` port) + continuation appended last, plain formatter for `terminal.read` | RenderState rows/cells, selection, key/mouse/focus/paste encoders |
 | Mode 9001 (win32-input) | tracked by ghostty | read from the mirror's ghostty mode state; because `ghostty_key_encoder_set_from_terminal` resets the win32-input option, the app re-applies it explicitly after every `set_from_terminal`; no separate mode scanner or second 7501 parser |
 
@@ -488,11 +499,11 @@ Scripts are embedded in `zookeepr` and written to the versioned core dir (`…/c
 | pwsh / Windows PowerShell | `-NoLogo -NoExit -EncodedCommand <b64>` wrapping `prompt` after profiles load; UTF-8 console (works under Restricted policy) | 7, 133 |
 | cmd | `PROMPT=$e]9;9;$P$e\$P$G` | OSC 9;9 cwd |
 
-Per-environment opt-out: `shell_integration.disabled_envs`. `ZOOKEEPR_BIN_DIR` is re-prepended to `PATH` after rc files (some `/etc/profile`s reset PATH).
+One global switch (`shell_integration.enabled`) turns it off; there is no per-environment opt-out. `ZOOKEEPR_BIN_DIR` is re-prepended to `PATH` after rc files (some `/etc/profile`s reset PATH).
 
 ### Terminal environment (D22, D24)
 
-Set: `TERM=xterm-256color`, `COLORTERM=truecolor`, `TERM_PROGRAM=zookeepr`, `TERM_PROGRAM_VERSION`, `ZOOKEEPR_TERMINAL_ID`, `ZOOKEEPR_ENV` (`native` \| `wsl:<distro>`), `ZOOKEEPR_SOCKET`, `ZOOKEEPR_BIN_DIR` (prepended to PATH), `ZOOKEEPR_ROOT_PATH`, `ZOOKEEPR_WORKTREE_PATH`, `ZOOKEEPR_WORKTREE_NAME`, `ZOOKEEPR_PORT`. Stripped: `TERM_PROGRAM*`, `TMUX*`, `WT_SESSION`, `WT_PROFILE_ID`, `VTE_VERSION`, `KITTY_*`, `GHOSTTY_*`. Default shell: Windows pwsh 7 if found, else Windows PowerShell; Unix login shell from passwd. Non-terminal vars: `ZOOKEEPR_HOME` (isolation, D52), `ZOOKEEPR_LOG` (filter), `ZOOKEEPR_ALLOW_ELEVATED`.
+Set: `TERM=xterm-256color`, `COLORTERM=truecolor`, `TERM_PROGRAM=zookeepr`, `TERM_PROGRAM_VERSION`, `ZOOKEEPR_TERMINAL_ID`, `ZOOKEEPR_ENV` (`native` \| `wsl:<distro>`), `ZOOKEEPR_SOCKET`, `ZOOKEEPR_BIN_DIR` (prepended to PATH); no worktree path variables (`zookeepr worktree current` answers that, D22). Stripped: `TERM_PROGRAM*`, `TMUX*`, `WT_SESSION`, `WT_PROFILE_ID`, `VTE_VERSION`, `KITTY_*`, `GHOSTTY_*`. Default shell: Windows pwsh 7 if found, else Windows PowerShell; Unix login shell from passwd. Non-terminal vars: `ZOOKEEPR_HOME` (isolation, D52), `ZOOKEEPR_LOG` (filter), `ZOOKEEPR_ALLOW_ELEVATED`.
 
 ### Rendering pipeline (app)
 
@@ -503,7 +514,7 @@ Set: `TERM=xterm-256color`, `COLORTERM=truecolor`, `TERM_PROGRAM=zookeepr`, `TER
 
 ### Performance defaults (D23)
 
-Scrollback 10,000 lines / 8 MiB per terminal in the daemon; kitty graphics off; no cursor blink; no ligatures; 64 KiB read buffer; 1 MiB credit window; repaint past 4 MiB; 128 KiB thread stacks; `max_fps = 60`.
+Scrollback 10,000 lines / 8 MiB per terminal in the daemon; kitty graphics off; no cursor blink; no ligatures (fixed, not configurable); 64 KiB read buffer; 1 MiB credit window; repaint past 4 MiB; 128 KiB thread stacks; 60 fps cap (fixed).
 
 ---
 
@@ -511,104 +522,83 @@ Scrollback 10,000 lines / 8 MiB per terminal in the daemon; kitty graphics off; 
 
 ### Layout
 
-One left sidebar, a terminal tab strip, one terminal; no splits, no right panel (D26; `research/ui-layout-v2.md §Mockups A`, Attention strip inserted per D26):
+Layout C · Rail (D26): see [`mockups/layout-c3.html`](mockups/layout-c3.html). A persistent 44 px environment rail contains environment icon buttons and attention badges, with stopped environments dimmed; search, settings and usage icons sit at the bottom. Beside it, a collapsible, resizable panel (default 220 px, min 180, max 400; dragged at its right edge; width persisted in `ui.json`) holds search, Attention, PROJECTS and AGENTS. The work column has boxed tabs (option 02) over one terminal; on Windows the tab strip doubles as titlebar. No splits or right panel. Panel width and visibility are persisted; the rail remains when the panel collapses.
 
-```
-┌──────────────────────────────┬────────────────────────────────────────────────────────────────────────────────────────┐
-│ ⊞ Win  │ ◆ Ubuntu !1 │ ◆ Arch │ C claude    ! │ $ pwsh       │ X codex     ● │ +                         ─   □   ✕ │ 32px: env segments | tab strip + caption buttons
-│        ▔▔▔▔▔▔▔▔▔▔▔             │ ▔▔▔▔▔▔▔▔▔▔▔▔▔▔                                                                         │
-├──────────────────────────────┼────────────────────────────────────────────────────────────────────────────────────────┤
-│ ! C zookeepr/ui-layout   2m  │ ╭───────────────────────────────────────────────╮                                     │ Attention strip (hidden when empty)
-│   approve Bash: cargo test   │ │ ✻ Welcome to Claude Code                      │                                     │
-├──────────────────────────────┤ ╰───────────────────────────────────────────────╯                                     │
-│ PROJECTS                   + │                                                                                        │
-│ ▾ zookeepr                   │  Do you want to make this edit to ui-layout-v2.md?                                     │
-│▌  ui-layout*  ↑2        ! ●  │  ❯ 1. Yes                                                                              │
-│   main                    ✓  │    2. No                                                                               │
-│   fix-pty        ↓1          │                                                                                        │
-│ ▸ herdr-app               ●  │                         (terminal: ~130 cols × 48 rows)                               │
-│ ▸ dotfiles                   │                                                                                        │
-├──────────────────────────────┤                                                                                        │
-│ AGENTS                     4 │                                                                                        │
-│ ! C zookeepr/ui-layout   2m  │                                                                                        │
-│ ✓ X zookeepr/main       41m  │                                                                                        │
-│ ● Ω herdr-app/main  Arch 14m │                                                                                        │
-│ ○ π dotfiles/main            │                                                                                        │
-├──────────────────────────────┤                                                                                        │
-│ USAGE                      ↻ │                                                                                        │
-│ C  5h 42% · wk 18%   2h13m   │                                                                                        │
-│ X  5h 12% · wk 48%   4d      │                                                                                        │
-│ G  31%               18d     │                                                                                        │
-└──────────────────────────────┴────────────────────────────────────────────────────────────────────────────────────────┘
-  248 px sidebar + 1 px hairline | work column 1031 px.  C claude · X codex · π pi · Ω omp · $ shell (Nerd Font glyphs in the app)
-```
+### Panel and rail (D26, D30b, D31)
 
-Narrow (< 1024 px): sidebar 208 px, idle agents fold to `+n idle`, USAGE becomes one line `C 42 · X 12 · G 31 ↻`. < 720 px or `Ctrl+Shift+B`: sidebar hidden; the tab strip gains `≡`, a breadcrumb (click → jump palette), a `!n` chip when anything is blocked, and a usage chip only when a provider is ≥ 80 % (`research/ui-layout-v2.md §Mockups B, C`). Sidebar width drag 200–360 px, persisted.
+The panel search filters projects, groups and worktrees by name, alias or branch. Attention shows blocked and done-unseen agents, with click or Enter jumping to the target. PROJECTS is a keyboard-navigable virtualized tree: projects contain optional manual folders, one level deep, and worktrees. Rows show alias or name, status glyph, branch, dirty and ahead/behind information. Project and worktree order is user-controlled and persisted. AGENTS lists terminal agents across environments in stable order, including cached stopped-environment data, with urgency in Attention. The panel's right edge is a drag handle: width is clamped to 180–400 px, defaults to 220 px, is written to `ui.json` (`panel.width`) on drag end and restored at start; double-click on the handle resets it to 220. The rail's selected-environment usage icons open detail popovers. The rail's settings button and the palette action "Agent skills" open the **Agent skills page** (D47): for the selected environment it lists the Claude Code target (`~/.claude/skills`) and the Codex / Pi / omp target (`~/.agents/skills`), shows each target's state from `skill.status` (Not installed / Installed / Update available / Modified by you) and offers Install, Update and Remove (`skill.install`, `skill.remove`); Modified targets offer no write action. A stopped WSL environment is listed dimmed with its actions disabled until it is started; the page never boots a distro. At short heights preserve accessible search and project navigation, and scroll the panel rather than hiding controls.
 
-### Sidebar sections (top → bottom, D26)
+### Edit modal (D31; design notes R6)
 
-1. **Environment segmented control** (32 px, shares the top row): `icon label [!n]`; Windows `md-microsoft_windows` U+F05B3, WSL `linux-tux` U+F31A or distro logo; active = `fg_strong` + 1 px underline; stopped = `faint`; starting = `…`; hidden with one environment; overflow → icon-only, then active + `▾ n` (palette "Environment:" mode). Order: `Win`, then `wsl -l` order (D37).
-2. **Attention strip**: blocked terminals oldest-first, then done-unseen; then pending setup approvals (`⚑ approve setup · project/branch`); row = glyph · harness icon · `project/branch` · age, second line the sanitized 7501 `msg` (≤ 1 line). Covers all connected environments. **Bounded to 2 visible alerts**; more → a third one-line row `+N more` that opens the palette filtered to attention items. Click/Enter jumps. Hidden when empty (`research/other-ades.md §Implications D7`).
-3. **PROJECTS tree** (virtualized `uniform_list`): label row with `+` (`project.add`); project rows (chevron, name; collapsed rows show a roll-up glyph of the most urgent state); worktree rows indented 16 px: branch (short SHA if detached), `*` dirty, `↑n↓m` when non-zero (vs upstream, else base), right-aligned roll-up badges (`!n`, `✓n`, `●`), main checkout first. Order is the user's: the `project.move_up/down` and `worktree.move_up/down` actions (palette, or `Ctrl+Shift+↑/↓` while the list is focused) persist it through `project.update` / worktree metadata order; no drag-and-drop in v1. Selection `▌` 2 px marker, keyboard cursor `surface_hi`, hover `surface`. Non-git folders: no chevron, single pseudo-worktree (D37). PROJECTS always keeps a **minimum of 5 rows** (≈ 120 px); the other sections shrink first.
-4. **AGENTS list**: every agent terminal across environments in **stable** tree order (env → project → worktree → tab), never re-sorted by urgency or recency, so positions don't jump under keyboard navigation; urgency lives in the Attention strip. Row: glyph, harness icon, `project/branch` (middle-truncated), `faint` env tag when not the active env, time since last change (recomputed on repaint or a 60 s tick while focused). Capped at 40 % height. Agents of unconnected environments come from the cached snapshot in `faint`.
-5. **USAGE footer**: one 18 px JetBrains Mono row per account of the **selected** environment (D49), at most 3 rows; more accounts collapse into the palette usage mode. See [Usage › Display](#display-spec).
+Project, group and worktree rename opens a small Edit modal, not an inline editor. Focus starts in the name field; Enter saves, Esc cancels, and validation errors appear beneath the field. Project and group modals have separate labelled icon and colour rows. Icons include about 60 curated Symbols Nerd Font glyphs and custom choices: any glyph via full-set name search or a pasted codepoint, or a PNG/SVG image displayed untinted at 16 px. Colours include eight muted swatches, none and a custom colour chosen with a compact picker (saturation/value square plus hue strip) linked to a hex field. The curated icons lead with animals (each project is an animal in your zoo). Colour tints only a glyph icon, never an image, text, status glyph or row background. Worktrees have a name field only. New groups use the same modal pattern.
 
-Height priority when the window is short: Attention (≤ 3 rows) and PROJECTS' minimum are kept; AGENTS shrinks to its header, then USAGE to one line, then the sidebar scrolls. Verified at short heights and 125–200 % scaling.
+Embed a compressed glyph-name-to-codepoint table generated from the exact bundled Symbols Nerd Font release; decompress it lazily when full-set search is first opened and reuse it for that session. Budget approximately 100–300 KiB compressed in the app binary, an estimate to measure against the selected font metadata in M2; the font itself is already bundled. No network lookup is needed.
+
+### Logo (D28a)
+
+Logo (D28a, chosen): **"On the terminal"** (`mockups/logo/zookeepr-mark.svg` with the hand-drawn `zookeepr-mark-16.svg`) is the app icon, Start-menu/`.desktop` icon, installer and README mark. **"Huddle"** (`zookeepr-tray.svg` with `zookeepr-tray-16.svg`) is the tray icon and the toast app icon. Windows toast route: a registry AUMID `IconUri` set to Huddle is tried first (verified in M3); otherwise Huddle goes in as `appLogoOverride` (`icons\zookeepr-toast.png`), and the header keeps the shortcut icon. Linux uses Huddle as `app_icon`. Both are monochrome. The tray icon has a white variant for dark taskbars and a black one for light. Ship Windows ICO (16–256) and PNG assets and Linux hicolor sizes. The 16 px sizes use the hand-drawn pixel versions, never downscales.
 
 ### Tab strip
 
-32 px; on Windows also the custom titlebar: 46×32 caption buttons with GPUI window-control areas (Snap Layouts), drag in gaps (port of Herdr `titlebar.rs`); Linux requests SSD, CSD fallback draws buttons. Tab = harness icon (14 px Symbols NF span) · title (user rename > sanitized OSC title without spinner glyphs, ≤ 40 chars > harness/shell name) · status glyph · `✕` on hover/active. Width 88–200 px, overflow scrolls with a `+N` chip (palette filtered to this worktree). `+` opens the new-tab chooser (Shell, Claude Code, Codex, omp, Pi; last-used preselected; not-on-PATH entries `faint`). Reorder by drag or `tab.move_left/right`; order lives in the daemon. Close (`✕`, middle-click, `Ctrl+Shift+W`) kills the terminal; confirmation only for an agent in working/blocked or a shell with a foreground child (D12). Exit 0 closes the tab; non-zero keeps `[exited N] · Enter restart · Ctrl+Shift+W close`.
+32 px, boxed option 02; on Windows also the custom titlebar: 46×32 caption buttons with GPUI window-control areas (Snap Layouts), drag in gaps (port of Herdr `titlebar.rs`); Linux requests SSD, CSD fallback draws buttons. Tab = harness icon (14 px Symbols NF span) · title (user rename > sanitized OSC title without spinner glyphs, ≤ 40 chars > harness/shell name) · status glyph · `✕` on hover/active. Width 88–200 px; overflow scrolls horizontally, keeping the active tab in view (Go to session reaches the rest). `+` opens the new-tab chooser (Shell, Claude Code, Codex, omp, Pi; last-used preselected; not-on-PATH entries `faint`). Reorder by drag or `tab.move_left/right`; order lives in the daemon. Close (`✕`, middle-click, `Ctrl+Shift+W`) kills the terminal; confirmation only for an agent in working/blocked or a shell with a foreground child (D12). Exit 0 closes the tab; non-zero keeps `[exited N] · Enter restart · Ctrl+Shift+W close`.
 
 ### Palette and action registry (D29)
 
-`Ctrl+Shift+P`, 560 px, top-centred, the only overlay: actions (with key hints), jump (`env › project › worktree › tab`, agents, attention items), prompts (new worktree name/base, add project with path completion via `fs.complete`, rename tab, confirmations, start stopped distro, setup approval per pending worktree showing the command and its SHA-256, with Approve / Cancel), new-tab chooser, usage details, reorder project/worktree, `Send next chord to terminal` (`terminal.send_next_chord`), `Open config`, `Reload config`, `Open logs folder`, `Quit and stop all terminals`. Registry: `struct ActionDef { id: &'static str, title, keys: &'static [&'static str], ctx: Global|Terminal|List|Palette }`; ids equal CLI method names where a CLI verb exists (`worktree.create`, `agent.clear`, `usage.refresh`); keys rebindable or `"none"` in `[keys]`. Dispatch: palette → global → focused list → terminal; one root `on_key_down` matcher (avoid GPUI keymap pitfalls, Herdr G11).
+`Ctrl+Shift+P`, 560 px, top-centred, with a black modal scrim: actions (with key hints), jump (`env › project › worktree › tab`, agents, attention items), prompts (new worktree source and name, add project with path completion via `fs.complete`, rename tab, confirmations, start stopped distro), new-tab chooser, usage details, reorder project/worktree, `Open config`, `Reload config`, `Open logs folder`, `Quit and stop all terminals`. Registry: `struct ActionDef { id: &'static str, title, keys: &'static [&'static str], ctx: Global|Terminal|List|Palette }`; ids equal CLI method names where a CLI verb exists (`worktree.create`, `agent.wait`, `usage.refresh`); keys rebindable or `"none"` in `[keys]`. Dispatch: palette → global → focused list → terminal; one root `on_key_down` matcher (avoid GPUI keymap pitfalls, Herdr G11).
+
+**Search views (D30b):** Go to project matches projects across environments; Go to session matches terminal and agent tabs across all environments by title, harness, worktree or agent status message. `Ctrl+Shift+F` focuses panel search; `Ctrl+Shift+O` opens Go to session. The palette and new-worktree flow expose new, local and remote branch sources and reuse existing checkouts.
 
 ### Keybindings
 
-This table is the canonical keymap. Only `Ctrl+Shift+<key>`, `Ctrl+Tab`/`Ctrl+Shift+Tab` and `Alt+<digit>` are global; never bare `Ctrl+<key>`, `Alt+<letter>`, `Esc`, `Shift+Tab`, F-keys or `Ctrl+Shift+-` (= `Ctrl+_` undo). Every chord is rebindable or disabled (`"none"`) under `[keys]` (D29).
+This table is the canonical keymap. Only `Ctrl+Shift+<key>`, `Ctrl+Tab`/`Ctrl+Shift+Tab` are global; never bare `Ctrl+<key>`, `Alt+<letter>`, `Esc`, `Shift+Tab`, F-keys or `Ctrl+Shift+-` (= `Ctrl+_` undo). Every chord is rebindable or disabled (`"none"`) under `[keys]` (D29).
 
-**Known harness collisions.** Pi on native Linux uses `Ctrl+Shift+P` (previous model) and `Ctrl+Shift+O` (reverse tree filter), which are zookeepr's `palette.open` and `project.add`. Remedies: the palette action **Send next chord to terminal** (the next chord bypasses global dispatch and goes to the focused terminal once), or rebinding, e.g. `[keys] "project.add" = "none"`. Claude's `Shift+Tab` and `Ctrl+_` undo, readline digit arguments (`Alt+<digit>`, open question 3) and Codex/omp defaults are checked against this table in M1/M3 manual tests.
+**Known harness collisions.** Pi on native Linux uses `Ctrl+Shift+P` and `Ctrl+Shift+O`, which are zookeepr's palette and Go to session shortcuts. Rebind the affected action under `[keys]`; that is the only fix. Claude's `Shift+Tab` and `Ctrl+_` undo, readline digit arguments and Codex/omp defaults are checked in M1/M3 manual tests.
 
 | Action | Keys | Notes |
 |---|---|---|
 | `palette.open` | `Ctrl+Shift+P` | |
 | `tab.new` | `Ctrl+Shift+T` | chooser; Enter = last kind |
 | `tab.close` | `Ctrl+Shift+W` | D12 confirmation rule |
-| `tab.mru_next` / `tab.mru_prev` | `Ctrl+Tab` / `Ctrl+Shift+Tab` | MRU across all tabs (D29), hold Ctrl to keep cycling |
-| `tab.next` / `tab.prev` | `Ctrl+Shift+PageDown` / `Ctrl+Shift+PageUp` | positional, within the worktree |
-| `tab.select_n` | `Alt+1…8`, `Alt+9` = last | rebindable (readline digit-argument clash, DECISIONS open question 3) |
+| `tab.next` / `tab.prev` | `Ctrl+Tab` / `Ctrl+Shift+Tab` | positional, left to right within the worktree, like a browser (D29); no MRU, no second scheme |
+| `tab.move_left` / `tab.move_right` | palette; drag in the strip | persisted tab order (daemon) |
 | `worktree.next` / `worktree.prev` | `Ctrl+Shift+]` / `Ctrl+Shift+[` | visible tree order |
 | `worktree.create` | `Ctrl+Shift+N` | palette prompt |
-| `project.add` | `Ctrl+Shift+O` | path prompt with completion |
+| `project.add` | palette only | path prompt with completion |
+| `panel.search` | `Ctrl+Shift+F` | focus PROJECTS filter |
+| `session.goto` | `Ctrl+Shift+O` | Go to session across environments |
+| `project.goto` | palette only | Go to project |
 | `sidebar.focus` / `agents.focus` | `Ctrl+Shift+E` / `Ctrl+Shift+A` | list keys: ↑↓ ←→ Enter Esc, `[`/`]` env, Delete remove |
-| `agent.next_attention` | `Ctrl+Shift+J` | blocked oldest-first, then done-unseen; independent of list order |
-| `agent.clear` | `Ctrl+Shift+K` | Clear status (D39) |
 | `sidebar.toggle` | `Ctrl+Shift+B` | layout C |
 | `project.move_up` / `project.move_down`, `worktree.move_up` / `worktree.move_down` | `Ctrl+Shift+↑` / `Ctrl+Shift+↓` in a focused list | persisted user order (D26) |
-| `terminal.send_next_chord` | palette only | next chord goes to the terminal (Pi collisions) |
-| `edit.copy` / `edit.paste` | `Ctrl+Shift+C` / `Ctrl+Shift+V` | right-click copy/paste too |
+| `edit.copy` / `edit.paste` | `Ctrl+Shift+C` / `Ctrl+Shift+V` | no right-click copy/paste |
 | `zoom.in/out/reset` | `Ctrl+wheel`, palette | no chord |
 
 ### Theme tokens
 
-OLED, true `#000`, 1 px hairlines, radius 0 (palette 2), no gradients/shadows/animations/spinners (D27):
+OLED, true `#000`, 1 px hairlines, no gradients or shadows (D27). The theme, harness icons, fonts and terminal rendering features are fixed: no `[theme]`, icon or font overrides. Follow `docs/mockups/DESIGN-NOTES.md` for interaction styles: no left accent bars or tinted highlight blocks, including in input editors; use restrained outlines and text contrast. Palette and modals dim the background with a black scrim. Working is the only animation: the codicon loading arc advances in eight steps per second only while visible, respecting OS reduced motion and `ui.reduce_motion`.
 
 | Token | Hex | Use |
 |---|---|---|
 | `bg` | `#000000` | everything |
-| `surface` | `#0c0c0c` | palette, row hover |
-| `surface_hi` | `#161616` | keyboard-cursor row only |
-| `border` / `border_focus` | `#1c1c1c` / `#3a3a3a` | hairlines / palette border |
-| `fg` / `fg_strong` | `#d0d0d0` / `#f0f0f0` | text / active tab, active segment, `▌`, `accent` |
-| `muted` / `faint` | `#8a8a8a` / `#4a4a4a` | inactive, labels, times / ↑↓, separators, stale, stopped env |
-| `working` | `#e5c07b` | `●` (U+EA71) |
-| `blocked` | `#f0705f` | `!`, `✗` error (U+EA87), `!n`, title count |
-| `done` | `#76a8ff` | `✓` (U+EAB2) |
-| `idle` | `#5c5c5c` | `○` (U+EABC) |
-| `warn` / `crit` | `#e5c07b` / `#f0705f` | usage ≥ 80 % / ≥ 90 % (D51); disconnected text |
-| `selection_bg` / `scroll_thumb` | `#26344a` / `#2a2a2a` | |
+| `line` / `line_strong` | `#1c1c1c` / `#3a3a3a` | hairlines / popover, dialog and control edges |
+| `fill_hover` / `fill_selected` | `#0f0f0f` / `#1a1a1a` | row hover / current row (no accent bar, no hue) |
+| `input_selection` | `#3a3a3a` | text selection inside inputs |
+| `fg` / `fg_strong` | `#d0d0d0` / `#f0f0f0` | text / current row, active tab, matched characters (weight 600) |
+| `muted` / `faint` | `#8a8a8a` / `#6b6b6b` | meaningful secondary text / icons and stopped states only |
+| `working` | `#55c7ff` | stepped spinning arc |
+| `blocked` | `#ffc044` | blocked glyph and count |
+| `error` | `#ff727c` | error glyph |
+| `done` | `#65de9a` | done glyph |
+| `idle` | `#a4a4a4` | idle glyph: the thin circle U+EBB5 (D27) |
+| `resuming` | `#c89aff` | resuming glyph |
+| (usage thresholds) | `blocked` / `error` | usage ≥ 80 % / ≥ 90 % (D51); no extra warn/crit colours |
+| `scroll_thumb` | `#2a2a2a` | scroll indicator |
 
-Status is always glyph + colour; resuming = static `↻` (U+EA77) in `muted`. Terminal palette "zookeepr-oled" (One Dark-derived, colour 0 = `#1e1e1e`, bright black `#6b6b6b`) per `research/ui-stack.md §5`. Metrics: rows 24 px, labels 22 px (11 px Geist 500 uppercase), tab 32 px, UI text Geist 13/12 px, terminal JetBrains Mono 13 px, padding 6/4 px.
+Status is always glyph + distinct Signal colour; resuming uses a static `↻` glyph. A worktree with no agent shows no status glyph (D27). Terminal palette "zookeepr-oled" (One Dark-derived, colour 0 = `#1e1e1e`, bright black `#6b6b6b`) per `research/ui-stack.md §5`. Metrics: all exact values (rows, section headers in sentence case Geist 12/500, tab 32 px, text sizes, paddings) live in `docs/ui/ui-spec.toml`; tests and code read them from there.
+
+### Accessibility (D30a)
+
+Meet WCAG AA text contrast on black, draw a visible 1 px focus ring on every focusable element, and support keyboard access throughout. Status is never colour alone. UI and terminal font sizes are adjustable; honour OS reduced motion and `ui.reduce_motion`. Give controls accessible names where the toolkit exposes them. M0 S3 checks GPUI screen-reader support; M5 verifies the complete experience.
 
 ### Fonts
 
@@ -618,11 +608,10 @@ Embedded unmodified with `include_bytes!` and registered via `add_fonts` (D28): 
 
 | State | UI |
 |---|---|
-| Empty | sidebar: switcher + `PROJECTS +` + `No projects — Ctrl+Shift+O`; centre: `Add project Ctrl+Shift+O`, `Command palette Ctrl+Shift+P`, `zookeepr --help (agents can drive the app)` |
+| Empty | rail and panel show `PROJECTS +` and `No projects`; centre offers Add project via palette and `Ctrl+Shift+P` |
 | Worktree without tabs | strip shows `+`; centre `New tab Ctrl+Shift+T` |
-| WSL distro stopped | segment `faint`; tree from `envs/wsl-<hash8>.json` in `faint`, no git counts; notice `Ubuntu is stopped · Enter to start`. Nothing boots implicitly (D37, D42) |
+| WSL distro stopped | rail icon dimmed; cached tree from `envs/wsl-<hash8>.json` uses accessible muted text, no git counts; notice `Ubuntu is stopped · Enter to start`. Nothing boots implicitly (D37, D42) |
 | Persistence degraded | segment tooltip and banner `⚠ terminals in Ubuntu won't survive closing WSL windows (no keepalive: interop unavailable)` (D7) |
-| Setup awaiting approval | Attention row `⚑ approve setup`; worktree row `⚑`; shown again on every reconnect until approved or cancelled (D44) |
 | Daemon disconnected | frames frozen, dimmed 60 %, input gated; tab-row banner `⚠ core disconnected — reconnecting` (`crit`, U+EAD0); title `zookeepr — reconnecting`; after 30 s `core not running · Enter: restart · see logs` |
 | Core update pending / mismatch | banner `Restart core (N terminals; agents resume)` (D11) |
 | Safe mode | banner `core crashed repeatedly — Resume all` (D41) |
@@ -630,11 +619,10 @@ Embedded unmodified with `include_bytes!` and registered via `add_fonts` (D28): 
 | ConPTY degraded | `faint` `status degraded (inbox ConPTY)` on the Windows segment tooltip and in `zookeepr status` (D20) |
 | Breakaway denied | banner `can't start a persistent core from inside <launcher> — start zookeepr from the Start menu`; the core is not started inside our own kill job (D10) |
 | Second launch | a second `zookeepr-app` sends `app.activate` through the native core and exits; the running app raises its window (D9) |
-| No 7501 status | known harness without a report after 30 s: tooltip "no status — update <harness> / not inside tmux" |
 
 ### Attention and notifications (D30)
 
-Window title `(N) zookeepr` (N = blocked agents across connected envs); `FlashWindowEx(FLASHW_TRAY | FLASHW_TIMERNOFG)` / X11 urgency / xdg-activation once per newly blocked agent when the window is unfocused or the tab hidden; `!n` badges. `focus_requested` (CLI `--focus`) and `app.activate` select the target and raise the window; ordinary `upsert`s never move focus. BEL in an unfocused terminal with no 7501 status raises the same lightweight attention. OS toasts opt-in (`notify.os_toasts`, M5; Windows needs an AUMID). The daemon has no notifier while no GUI is attached (DECISIONS open question 2).
+Window title `(N) zookeepr` (N = blocked agents across connected envs); `!n` badges. There is no taskbar flash or urgency hint (D30). `focus_requested` (CLI `--focus`) and `app.activate` select the target and raise the window; ordinary `upsert`s never move focus. BEL never raises attention (D30). The app raises OS notifications by default (`notify.os_toasts = true`), including in tray-only mode: on entering blocked or error, or finishing while the tab is not focused, limited to one per terminal per 5 s; clicking opens the exact tab. Windows toast notifications require an AppUserModelID (AUMID) on the Start-menu shortcut created by `install.ps1`; an uninstalled dev build without that shortcut may not show toasts, so use a dev shortcut with the same AUMID to test. Linux uses `org.freedesktop.Notifications`. When the app is quit, daemons do not raise OS notifications.
 
 ---
 
@@ -648,23 +636,29 @@ pub struct EnvPath(pub String);                            // env-native syntax;
 pub struct Project {
     pub id: ProjectId,                                     // "p_<8 hex>", random
     pub name: String,                                      // unique in env; "-2" on clash
+    pub alias: Option<String>,                             // custom display name (D31)
+    pub icon: Option<Icon>, pub color: Option<String>,     // swatch name or #rrggbb
+    pub groups: Vec<Group>,                                // manual folders, one level
     pub root: EnvPath,                                     // main checkout or folder
     pub kind: ProjectKind,                                 // Git | Folder (D37)
     pub order: u32,
-    pub setup_approved: Option<[u8; 32]>,                  // sha256 of .zookeepr.toml commands (D34)
     pub worktrees: Vec<WorktreeMeta>,                      // metadata only, keyed by path
 }
-pub struct WorktreeMeta { pub path: EnvPath, pub port_base: u16, pub tab_order: Vec<TermId> }
+pub enum Icon { Nf(String), Image(EnvPath) }               // JSON: {"nf": "..."} | {"image": "..."}
+pub struct Group { pub name: String, pub icon: Option<Icon>, pub color: Option<String> }
+pub struct WorktreeMeta {
+    pub path: EnvPath, pub alias: Option<String>, pub group: Option<String>,
+    pub tab_order: Vec<TermId>,
+}
 pub struct Worktree {                                      // runtime, rebuilt from `git worktree list --porcelain` (D31)
     pub id: WorktreeId,                                    // "w_<8 hex>" = fnv1a32(env + path): stable across re-lists
     pub path: EnvPath, pub is_main: bool, pub head: Head,  // Branch | Detached(sha) | Unborn
     pub locked: Option<String>, pub prunable: Option<String>,
-    pub base: Option<String>,                              // git config branch.<b>.base (D33)
-    pub status: Option<GitStatus>,                         // ahead/behind, staged/unstaged/untracked/conflicted, checked_at
+    pub status: Option<GitStatus>,                         // upstream ahead/behind, staged/unstaged/untracked/conflicted, checked_at
 }
 pub struct TerminalRec {
     pub id: TermId,                                        // "t_<8 hex>" = ZOOKEEPR_TERMINAL_ID
-    pub worktree: EnvPath, pub kind: TermKind,             // Shell | Agent{harness, session_id} | Command{argv} | Setup
+    pub worktree: EnvPath, pub kind: TermKind,             // Shell | Agent{harness, session_id} | Command{argv}
     pub argv: Vec<String>, pub start_cwd: EnvPath, pub last_cwd: Option<EnvPath>,
     pub title_user: Option<String>, pub size: (u16, u16),
     pub state: TermState,                                  // Pending | Running | Backoff | Exited{code} | Lost | Stopped{reason}
@@ -672,19 +666,10 @@ pub struct TerminalRec {
     pub pid_start: Option<(u32, u64)>,                     // direct child pid + start time, for duplicate checks before resume
     pub retry: Option<Retry>,                              // { failures, next_at_ms, eligible } (D41), persisted synchronously
 }
-pub struct PendingSetup {                                  // durable, keyed by worktree (D44)
-    pub worktree: EnvPath,
-    pub sha256: [u8; 32],                                  // hash of the commands that need approval
-    pub agent: Option<LaunchIntent>,                       // { harness, prompt, title, focus } requested at creation
-    pub state: SetupState,                                 // NeedsApproval | SetupRunning{term} | SetupFailed{code|interrupted}
-                                                           // | AgentPending | Completed{started|cancelled|stale}
-    pub created_ms: i64,
-}
 ```
 
-`PendingSetup` rules: approval of a project hash (`Project.setup_approved`) is shared, but execution is per record. On `worktree.approve_setup {worktree, sha256}` the daemon re-reads `.zookeepr.toml`; if the hash changed it stays `NeedsApproval` with the new hash. A record is consumed exactly once (state transitions are synchronous writes); a crash during `SetupRunning` becomes `SetupFailed{interrupted}` and setup is never silently re-run. If the worktree disappears the record becomes `Completed{stale}`. Records survive idle exit and are in the `events.subscribe` snapshot, so the app shows them on reconnect.
 
-`WorktreeMeta` entries whose path git no longer lists are dropped on the next successful listing (their terminals close); worktrees created outside zookeepr just appear. Folder projects have one pseudo-worktree and never call git.
+Project and worktree aliases, manual groups and assignments, and optional project/group icon and colour choices are stored in the environment's `workspace.json`. An icon is `{"nf":"<name or U+XXXX>"}` or `{"image":"<path>"}`; image paths use the environment's native path syntax. A colour is a swatch name or `#rrggbb`. Manual folders are one level deep; there is no automatic grouping. The branch remains visible alongside an alias. `WorktreeMeta` entries whose path git no longer lists are dropped on the next successful listing (their terminals close); worktrees created outside zookeepr just appear. Folder projects have one pseudo-worktree and never call git.
 
 ### Git command table (D32)
 
@@ -697,45 +682,33 @@ All git runs in the daemon's own environment through one function (`git/`): `git
 | G3 | list worktrees | `-C <root> worktree list --porcelain [-z]` | load, refresh, after mutations | 10 s |
 | G4 | branches | `-C <root> for-each-ref --format=%(refname)%00%(upstream:short)%00%(upstream:track,nobracket)%00%(committerdate:unix) refs/heads refs/remotes/origin` | with G3 | 10 s |
 | G5 | status | `-C <wt> --no-optional-locks status --porcelain=v2 --branch -z [--untracked-files=no]` | refresh triggers; > 1.5 s → project switches to `-uno` | 10 s |
-| G6 | base | `-C <wt> config --get branch.<b>.base` | with G5 | 5 s |
-| G7 | vs base | `-C <wt> rev-list --left-right --count <base>...HEAD` | with G5 | 5 s |
 | G8 | default branch | `-C <root> for-each-ref --format=%(refname)%00%(symref) refs/remotes/origin/HEAD refs/remotes/origin/main refs/remotes/origin/master refs/heads/main refs/heads/master` | create | 5 s |
 | G9 | validate branch | `check-ref-format --branch <b>` | create | 5 s |
-| G10 | fetch base | `-C <root> fetch --quiet --no-tags origin <default>` | create, best-effort (D33) | 10 s |
-| G11 | add | new: `worktree add --no-track -b <b> <path> <base>` + `config branch.<b>.base <base>`; local: `worktree add <path> <b>`; remote-only: `worktree add --track -b <b> <path> origin/<b>` | create | 600 s |
+| G10 | fetch base | `-C <root> fetch --quiet --no-tags origin <default>` | create, best-effort, fixed 10 s timeout (D33) | 10 s |
+| G11 | add | new: `worktree add --no-track -b <b> <path> <base>` (no git config is written, D33); local: `worktree add <path> <b>`; remote-only: `worktree add --track -b <b> <path> origin/<b>` | create | 600 s |
 | G12 | dirty | `-C <wt> --no-optional-locks status --porcelain -z` | remove | 30 s |
 | G13 | unpushed | `-C <wt> rev-list --count HEAD --not --remotes` (warning only) | remove | 10 s |
 | G14 | remove | `-C <root> worktree remove [--force] <path>` | remove | 600 s |
 | G15 | delete branch | `-C <root> branch -d <b>` (safe; refused for the default branch) | `--delete-branch` | 10 s |
-| G16 | prune | `-C <root> worktree prune [--dry-run] -v` | explicit only (D35) | 30 s |
-| G17 | include list | `-C <main> ls-files --others --ignored --exclude-from=.worktreeinclude` ∩ `ls-files --others --ignored --exclude-standard` | create, if `.worktreeinclude` exists | 30 s |
 
-On Linux/WSL a project refresh is one `sh -s` exec running G3+G4+G5–G7 for all worktrees with RS-separated sections (`research/projects-worktrees.md §3`); Windows runs per-worktree `git.exe` calls only for triggered worktrees. Index-lock collisions with agents: retry once after 500 ms, then `git_failed`.
+On Linux/WSL a project refresh is one `sh -s` exec running G3+G4+G5 for all worktrees with RS-separated sections (`research/projects-worktrees.md §3`); Windows runs per-worktree `git.exe` calls only for triggered worktrees. Index-lock collisions with agents: retry once after 500 ms, then `git_failed`.
 
 ### Create flow
 
-1. Resolve project; take its mutation lock; read `.zookeepr.toml` and `.worktreeinclude` from the main checkout.
-2. `slug = sanitize(name)` (Herdr rule: NFC, `[\p{L}\p{M}\p{N}._-]` kept, others → `-`, trimmed; native Windows also escapes device names and trailing dots/spaces); branch = name, no prefix (D33); validate with G9.
-3. Path = `<repo-parent>/<repo>.worktrees/<slug>`, or `<worktrees.root_override>/<repo>/<slug>` (D33). Existing registered worktree on the same branch → idempotent success (`created:false`); other existing path → `path_exists`.
-4. Base: `--base` → `.zookeepr.toml base` → G10 fetch (best-effort, 10 s; offline and remote-less repos fine) → `origin/<default>` if it exists → local default → `HEAD`.
-5. G11 (new/local/remote-only), record `branch.<b>.base`.
-6. Copy `.worktreeinclude` matches (G17) inside the env (`cp -a --parents` on Linux/WSL, `std::fs` on Windows); missing → `copy_missing`.
-7. Allocate the port block; release the lock; refresh; emit `upsert`.
-8. If `.zookeepr.toml` has `setup`/`setup_windows` (native Windows only): approved hash → spawn a visible `setup` tab (`$SHELL -lc '<setup>'` / `pwsh -Command`) with `ZOOKEEPR_ROOT_PATH`/`_WORKTREE_PATH`/`_WORKTREE_NAME`/`_PORT`; unapproved → write a `PendingSetup{NeedsApproval}` (with the agent intent, if any) synchronously and return `setup:"needs_approval"` immediately; the app shows the approval prompt (the CLI cannot self-approve; `worktree create` never blocks on approval).
-9. Requested agent (`--agent`): starts only after setup exits 0 (D34). With unapproved setup the result is `agent:"needs_approval"` and the agent starts after approval and a successful setup; on setup failure the record is `SetupFailed` and the palette offers "Start agent anyway". `--skip-setup` skips setup for this worktree and starts the agent immediately (`setup:"skipped"`). Focus only with `--focus` (via `focus_requested`); UI-initiated creates always focus (D44).
+1. Resolve the project and take its mutation lock.
+2. Choose a new branch (`--branch`), existing local branch, or remote branch (`--existing`). A remote `origin/x` creates tracking branch `x`; validate the local branch with G9.
+3. Re-read G3: if the selected branch is checked out anywhere, including outside the sibling `<repo>.worktrees` directory, add that worktree if unknown and open it (`created:false`). Otherwise sanitize the name into a slug (NFC, `[\p{L}\p{M}\p{N}._-]` kept, others → `-`; escape Windows device names and trailing dots/spaces) and use `<repo-parent>/<repo>.worktrees/<slug>` (no override setting); an unrelated existing path returns `path_exists`.
+4. For a new branch, use `--from <ref>` if given; otherwise best-effort G10 fetch (10 s), then `origin/<default>`, local default or `HEAD`.
+5. G11 creates the worktree; release the lock, refresh and emit `upsert`. Nothing is written to git config.
+6. Start any requested agent immediately with `--agent` and optional `--prompt`. Focus only with `--focus`; UI-initiated creates focus (D34, D44).
 
 ### Remove flow (D35)
 
 1. Refuse: main checkout (`is_main_worktree`), locked (`locked_worktree`), caller's own worktree (`caller_inside`, from `ZOOKEEPR_TERMINAL_ID`/cwd), dirty without `--force` (`dirty_worktree` with counts).
 2. G13 warning (branch is kept, so never blocking).
-3. Teardown (`teardown`/`teardown_windows`) if approved: headless, 60 s; failure → `teardown_failed` unless `--force`.
-4. Close the worktree's terminals and wait ≤ 10 s for exit (Windows can't delete an in-use cwd).
-5. G14 (`--force` only if forced). Branch kept unless `--delete-branch` → G15 (`-d` only; failure reported as `branch_kept_reason:"not_merged"`).
-6. Free the port block, refresh, save. Directory left behind (AV/editor locks) → `leftover_path`, no retry loop. Nothing is ever removed automatically.
-
-### Ports (D22)
-
-`ZOOKEEPR_PORT` = base of a 10-port block: lowest free multiple of 10 ≥ 20000 among this daemon's worktrees, persisted in `WorktreeMeta.port_base`, freed on removal. Not probed against live sockets (documented).
+3. Close the worktree's terminals and wait ≤ 10 s for exit (Windows can't delete an in-use cwd).
+4. G14 (`--force` only if forced). Branch kept unless `--delete-branch` → G15 (`-d` only; failure reported as `branch_kept_reason:"not_merged"`).
+5. Refresh and save. Directory left behind (AV/editor locks) → `leftover_path`, no retry loop. Nothing is ever removed automatically.
 
 ### Refresh policy (D36)
 
@@ -744,27 +717,16 @@ On Linux/WSL a project refresh is one `sh -s` exec running G3+G4+G5–G7 for all
 | OSC 133 D (command finished) | that terminal's worktree | 300 ms |
 | OSC 7 cwd change | that worktree; re-list if cwd left all known worktrees | 300 ms |
 | agent state change | agent's worktree | 300 ms |
-| any create/remove/prune | whole project | none |
+| any create/remove | whole project | none |
 | window focus (`app.view` focused, or `git.refresh` from app) | selected project | ≥ 5 s apart |
 | fallback while `app.view` says visible + focused | `app.view.selected_project` only | every 60 s; timer cleared when unfocused or on app EOF |
 | unfocused / minimized / stopped distro | nothing | — |
 
 Single-flight per project; no fs watchers.
 
-### Repo config files (D34)
+### Repository policy (D34)
 
-- `.worktreeinclude` (repo root, gitignore syntax): files that match **and** are git-ignored are copied from the main checkout into new worktrees (Claude Code/Conductor convention).
-- `.zookeepr.toml` (optional, committed):
-
-```toml
-base = "origin/main"                 # default base for new worktrees
-setup = "pnpm install"               # Linux/WSL (and Windows if setup_windows is absent)
-teardown = "docker compose down"
-setup_windows = "pnpm install"       # native Windows env only
-teardown_windows = "docker compose down"
-```
-
-Approval hash = `sha256(setup \0 teardown \0 setup_windows \0 teardown_windows)`, stored per project in `workspace.json`; any change re-prompts.
+There is no per-repository configuration file or execution of repository-provided commands in v1.
 
 ---
 
@@ -781,18 +743,18 @@ flowchart LR
   X["process exit or OSC 133 A"] --> S
   S --> E["event status to app and waiters"]
   S --> W["workspace.json completion and seen generations"]
-  E --> U["app: glyphs, Attention strip, title count, flash"]
+  E --> U["app: glyphs, Attention strip, title count"]
   E --> C["CLI agent wait and agent list"]
 ```
 
 - Source: **OSC 7501 only** (D38), parsed in the daemon; no hooks, no screen scraping, no process inspection. libghostty answers `OSC 7501;?` because the callback is registered (needed by Claude and pi).
 - Record: `AgentStatus { word: Option<Word /*idle|working|done|blocked|error*/>, kind: Option<Kind /*permission|question|auth*/>, app: Option<SmolStr>, msg: Option<String /*≤ 2 KiB, bidi/invisible chars stripped*/>, seq: u64, completion_gen: u32, completion: Option<Completion /*done|error|idle_after_working*/>, seen_gen: u32, last_reason: Option<Reason>, since_ms: u64 }`.
-  - `seq` advances on every accepted report (change sequence, used by `--until any`).
+  - `seq` advances on every accepted report (change sequence).
   - `completion_gen` advances **only on an actual result** (D38): `done`; `error`; or `idle` after `working` for harnesses that never report `done` (a per-harness flag in the harness table). It does **not** advance on `working → blocked`, `blocked → working`, a repeated identical report, or `working → idle` from a harness that does report `done` (that is an **interruption**).
-  - `last_reason` ∈ `done | error | interrupted | blocked | exited | cleared`, the reason of the latest turn-ending transition.
+  - `last_reason` ∈ `done | error | interrupted | blocked | exited`, the reason of the latest turn-ending transition.
 - Lifetime (spec + D38): `working`/`blocked` cleared on process exit or OSC 133 A; `done`/`error` survive until seen; `state=clear` with no id clears root. An omp-only 133 exemption is added only if M3 testing shows omp's own prompt marks wipe `working`.
-- Display (D39): `working` → working; `blocked` → blocked; `error` with `completion_gen > seen_gen` → blocked (glyph `✗`); `done` (or `idle_after_working` for no-done harnesses) with `completion_gen > seen_gen` → done; everything else, including an interrupted run and a **seen** `done`/`error`, → idle; `None` → no badge. Seen (`seen_gen = completion_gen`) is set by the daemon when `app.view` reports the tab visible in a focused window (or `terminal.update {seen}`), so CLI and app agree. `agent.clear` ("Clear status") sets word to `idle` and `seen_gen = completion_gen`.
-- `agent wait --until turn-end` waits until `completion_gen` advances past its value at call time, **or** the agent becomes blocked, is interrupted, is cleared, or exits, and returns `{reason}` (`done`, `error`, `interrupted`, `blocked`, `exited`, `cleared`) so a supervising agent can tell a permission prompt from a completed turn. `--until done` requires reason `done`; `--until blocked` and `--until exit` match only those; `--until any` wakes on any `seq` change. Tested with recorded real transitions for all four harnesses, incl. `working → blocked → working → done`, `blocked → done` after the blocked state was seen, cancellation, seen error and repeated identical reports.
+- Display (D39): `working` → working; `blocked` → blocked; `error` with `completion_gen > seen_gen` → blocked (glyph `✗`); `done` (or `idle_after_working` for no-done harnesses) with `completion_gen > seen_gen` → done; everything else, including an interrupted run and a **seen** `done`/`error`, → idle (thin circle U+EBB5, D27); `None` → no badge (a worktree with no agent shows no glyph). Seen (`seen_gen = completion_gen`) is set by the daemon when `app.view` reports the tab visible in a focused window (or `terminal.update {seen}`), so CLI and app agree. There is no "Clear status" action (D39).
+- `agent wait --until turn-end` waits until `completion_gen` advances past its value at call time, **or** the agent becomes blocked, is interrupted, or exits, and returns `{reason}` (`done`, `error`, `interrupted`, `blocked`, `exited`) so a supervising agent can tell a permission prompt from a completed turn. `turn-end` is the only mode (D44). Tested with recorded real transitions for all four harnesses, incl. `working → blocked → working → done`, `blocked → done` after the blocked state was seen, cancellation, seen error and repeated identical reports.
 - 7501 `app` → harness for hand-typed agents: `claude-code`→claude, `codex`→codex, `pi`→pi, `omp`/`oh-my-pi`→omp; others shown as generic.
 
 ### Harness table
@@ -818,7 +780,7 @@ Agents resume through the harness resume argv with the stored id (D41), with the
 
 ### Skill installation (D47)
 
-- On each daemon start (and on `core.settings` changes), if `skills.install = true`, the daemon writes a marker-managed stub to `~/.claude/skills/zookeepr/SKILL.md` (respecting `$CLAUDE_CONFIG_DIR/skills` when set) and `~/.agents/skills/zookeepr/SKILL.md` in **its own** environment's home. With `ZOOKEEPR_HOME` set these roots resolve under the instance layout (`<h>/skills/{claude,agents}/…`, D52) and the real homes are never touched. Written only if missing or still carrying `<!-- zookeepr:managed v1 -->` with different content (temp + rename). A file whose marker was removed is never touched. Opt-out removes marked files. Repos are never touched; WSL homes are handled by their own daemons, so nothing boots a distro.
+- **Nothing is written automatically**: not at daemon start, first run, settings change or harness launch. Files appear only through an explicit action: Install or Update on the Agent skills page (`skill.install`) or `zookeepr skill install [--target claude|agents]`; Remove is `skill.remove` or `zookeepr skill remove [--target …]`. Each acts on the daemon of the environment it was issued in (the page: the selected environment; the CLI: the caller's). The daemon writes the files for **its own** environment: a marker-managed stub at `~/.claude/skills/zookeepr/SKILL.md` (respecting `$CLAUDE_CONFIG_DIR/skills` when set; Claude Code target) and `~/.agents/skills/zookeepr/SKILL.md` (Codex / Pi / omp target) in that environment's home. With `ZOOKEEPR_HOME` set these roots resolve under the instance layout (`<h>/skills/{claude,agents}/…`, D52) and the real homes are never touched. `skill.status` classifies each target: `not_installed` (no file), `installed` (marker present, content equals the current stub), `update_available` (marker present, content equals an earlier shipped stub), `modified` (no marker, or marker with unrecognised content). Install writes a missing file or updates an `update_available` one (temp + rename; idempotent, an `installed` target is not rewritten); Remove deletes only marker-managed files that are not `modified` (idempotent on a missing file). A `modified` target is never overwritten or deleted and returns `conflict`; with both targets selected, each is processed independently (the other is still written or removed) and the call then returns `conflict`. A target whose directory cannot be written fails with `internal` (`hint` names the path) without affecting the other. `skill.status` never writes. Repos are never touched. WSL homes are handled by their own daemons, so nothing boots a distro: a stopped WSL environment cannot be managed until it is started.
 - Stub: name/description frontmatter (mentions worktrees, terminals, starting/checking agents, `ZOOKEEPR_TERMINAL_ID`), then: if `ZOOKEEPR_TERMINAL_ID` is unset, say you are not inside zookeepr; run `zookeepr skill` once and follow it; on `sandbox_denied`, re-run with escalated permissions.
 - `zookeepr skill` prints `agent/GUIDE.md` (`include_str!`, ~120 lines, version-matched): concepts, inspect-first commands, flows below, rules (no focus unless asked, never answer another agent's permission prompt, `agent wait` not sleep loops, close/remove only what you created, prompt via `--prompt`), error codes, WSL note (paths are in your own environment).
 
@@ -830,25 +792,32 @@ Agents resume through the harness resume argv with the stored id (D41), with the
 
 - Form `zookeepr <noun> <verb>`; transport = framed protocol to `$ZOOKEEPR_SOCKET` (else the D45 default). Addresses only the caller's own environment; works with the window closed; inside WSL it talks to the in-distro daemon directly.
 - Output: JSON on stdout for everything except `skill` and `--help`: `{"ok":true,"result":…}` / `{"ok":false,"error":{"code","message","hint"?}}`. Pretty when stdout is a TTY.
-- Exit codes: 0 ok · 1 command error · 2 usage error (clap) · 3 transport error (no socket, refused, timeout, sandbox).
+- Exit codes: 0 ok · 1 command error (including a method deadline, `timeout`) · 2 usage error (clap) · 3 transport error (no socket, refused, **connect timeout**, `sandbox_denied`).
 - IDs opaque `p_…`, `w_…`, `t_…`. Selectors: `<project>` = id \| name; `<worktree>` = id \| `<project>/<branch-or-slug>` \| path \| `current`; `<terminal>` = id \| `current`. Omitted project/worktree default from `ZOOKEEPR_TERMINAL_ID`. Paths are in the caller's environment syntax, relative to its cwd.
 - CLI-created tabs never take focus unless `--focus` (D44); `--focus` sends `focus_requested` to the attached app, and is a no-op (`focused:false`) with no app attached.
-- Deadlines are **per method** and cover the daemon's full bounded execution: 10 s default; `worktree create` 900 s (fetch 10 s + add 600 s + copy + setup spawn); `worktree remove` 760 s (dirty check 30 s + teardown 60 s + terminal exit 10 s + remove 600 s + branch 10 s, plus margin); `worktree prune` 60 s; `usage refresh` 30 s (HTTP 10 s per provider, providers in parallel); `core restart` 30 s; `agent wait` = `--timeout` + 5 s. Long operations return an op id first (see [Protocol › Requests](#requests-stream-0)); if the CLI deadline passes, it exits 1 with `timeout` and `hint:"op op_…: zookeepr status shows the result"` while the daemon finishes the operation.
+- Deadlines are **per method** and cover the daemon's full bounded execution: 10 s default; `worktree create` 900 s (fetch 10 s + add 600 s and margin); `worktree remove` 760 s (dirty check 30 s + terminal exit 10 s + remove 600 s + branch 10 s, plus margin); `core restart` 30 s; `agent wait` = `--timeout` + 5 s. Long operations return an op id first (see [Protocol › Requests](#requests-stream-0)); if the CLI deadline passes, it exits 1 with `timeout` and `hint:"op op_…: zookeepr status shows the result"` while the daemon finishes the operation.
 
 ### Command table
+
+For `project rename` and `group rename`, at least one of the name, `--icon` or `--color` is required. Omitted fields are unchanged; `--icon none` and `--color none` clear the respective choice. `--icon` accepts a Symbols Nerd Font glyph name, `U+XXXX` codepoint or PNG/SVG path; `--color` accepts a swatch name or `#rrggbb`. Invalid choices are rejected with `invalid_name`. The corresponding wire methods carry the same optional fields and clearing semantics.
+
 
 | Command | Args | Result (`result`) | Errors |
 |---|---|---|---|
 | `status` | — | `{core:{running, build, proto, pid, env, started_ms, start_class, safe_mode, live_terminals, persistence, app_attached, warnings}, caller:{terminal?, worktree?, project?}, app:{visible_terminal?, focused}?, ops:[{op, method, state, result?}]}` (`app` from the attached app's `app.view`; `ops` = long operations of the last 10 min) | — |
-| `env list` | — | `[{id, kind, distro?, home?, shell?, self, reachable}]`: own env (`self:true`, `reachable:true`) plus the known environments last pushed by the app (`self:false`, `reachable:false`; v1 commands address only the own env) | — |
 | `project add <path>` | `[--name N] [--folder] [--focus]` | `Project {id, name, env, root, kind, default_branch?}`; idempotent on root; path inside a linked worktree resolves to main | `not_a_repo` (hint `--folder`), `path_not_found`, `git_missing`, `git_too_old` |
 | `project list` | — | `[Project]` in user order | — |
 | `project remove <project>` | `[--force]` | `{removed, terminals_closed:[t]}`; forgets only, no disk changes | `project_not_found`, `busy` (agents working, needs `--force`) |
-| `worktree list` | `[--project P] [--refresh]` | `[Worktree {id, project, env, name, path, main, branch, detached?, locked?, prunable?, base?, port_base, status:{upstream, ahead, behind, base_ahead, base_behind, staged, unstaged, untracked?, conflicted, age_ms}, terminals:[{id, kind, harness?, agent_state?}]}]` | `project_not_found` |
+| `project rename <project> [<name>]` | `[--icon <name\|U+XXXX\|path>] [--color <swatch\|#rrggbb>]` | updated project alias and/or icon and colour | `project_not_found`, `invalid_name` |
+| `worktree list` | `[--project P] [--refresh]` | `[Worktree {id, project, env, name, path, main, branch, detached?, locked?, prunable?, status:{upstream, ahead, behind, staged, unstaged, untracked?, conflicted, age_ms}, terminals:[{id, kind, harness?, agent_state?}]}]` | `project_not_found` |
 | `worktree current` | — | `Worktree` | `not_in_worktree` |
-| `worktree create <name>` | `[--project P] [--base REF] [--no-fetch] [--agent claude\|codex\|omp\|pi] [--prompt TEXT \| --prompt-file F] [--skip-setup] [--focus]` | `{created, branch_created, base, fetched, worktree, copied:[], copy_missing:[], setup:"none"\|"started"\|"needs_approval"\|"skipped", setup_terminal?, agent_terminal?, agent:"started"\|"after_setup"\|"needs_approval"\|null, persistence, focused}` | `invalid_name`, `invalid_branch`, `path_exists`, `branch_checked_out`, `git_failed`, `timeout`, `harness_not_found` |
-| `worktree remove <worktree>` | `[--force] [--delete-branch]` | `{removed, terminals_closed, teardown:"none"\|"ok"\|"skipped_unapproved", branch, branch_deleted, branch_kept_reason?, warnings:[], leftover_path?}` | `is_main_worktree`, `locked_worktree`, `caller_inside`, `dirty_worktree`, `teardown_failed`, `git_failed` |
-| `worktree prune` | `[--project P] [--dry-run]` | `{pruned:[path]}` | — |
+| `worktree create <name>` | `[--project P] [--branch BRANCH \| --existing BRANCH] [--from REF] [--agent claude\|codex\|omp\|pi] [--prompt TEXT] [--focus]` | `{created, branch_created, base, fetched, worktree, agent_terminal?, persistence, focused}`; an existing checkout is reused (`created:false`) | `invalid_name`, `invalid_branch`, `path_exists`, `git_failed`, `timeout`, `harness_not_found` |
+| `worktree rename <worktree> <name>` | — | updated worktree alias | `worktree_not_found` |
+| `worktree move <worktree>` | `--group NAME` | updated manual group assignment | `worktree_not_found`, `group_not_found` |
+| `group create <name>` | `[--project P] [--icon <name\|U+XXXX\|path>] [--color <swatch\|#rrggbb>]` | created manual group | `project_not_found`, `invalid_name` |
+| `group rename <group> [<name>]` | `[--project P] [--icon <name\|U+XXXX\|path>] [--color <swatch\|#rrggbb>]` | updated manual group name and/or icon and colour | `group_not_found`, `invalid_name` |
+| `group remove <group>` | `[--project P]` | removes folder, not worktrees; members become unassigned | `group_not_found` |
+| `worktree remove <worktree>` | `[--force] [--delete-branch]` | `{removed, terminals_closed, branch, branch_deleted, branch_kept_reason?, warnings:[], leftover_path?}` | `is_main_worktree`, `locked_worktree`, `caller_inside`, `dirty_worktree`, `git_failed` |
 | `terminal new` | `[--worktree W \| --cwd DIR] [--title T] [--focus] [-- argv…]` | `Terminal {id, title, env, project?, worktree?, cwd, kind, harness?, running, exit_code?, persistence, focused}` (no argv = shell) | `worktree_not_found`, `spawn_failed` |
 | `terminal list` | `[--project P \| --worktree W]` | `[Terminal]` in tab order | — |
 | `terminal send <t> <text>` | `[--no-enter] [--force]` | `{sent:bytes}`; bracketed paste if mode 2004, Enter after 50 ms | `terminal_not_found`, `target_blocked` (needs `--force`), `not_running`, `input_overflow` |
@@ -858,13 +827,12 @@ Agents resume through the harness resume argv with the stored id (D41), with the
 | `agent list` | `[--project P \| --worktree W] [--state working\|blocked\|done\|idle]` | `[Agent {terminal, harness, app?, state, kind?, msg?, since_ms, seen, session_id?, project, worktree}]` | — |
 | `agent send <t> <text>` | `[--no-enter] [--force]` | as `terminal send`; target must be an agent | + `not_an_agent` |
 | `agent output <t>` | `[--lines N]` | as `terminal read` | + `not_an_agent` |
-| `agent wait <t>…` | `[--until turn-end\|blocked\|done\|exit\|any] [--timeout S=110]` | `{terminal, state, reason?:"done"\|"error"\|"interrupted"\|"blocked"\|"exited"\|"cleared", msg?, completion_gen, timed_out}`; conditions per [Status](#status-pipeline-and-lifecycle); first match wins; 110 s stays under Claude's 2-min Bash default; `timed_out` is a check-in, not a failure | `terminal_not_found` |
-| `agent clear <t>` | — | `{terminal, state:"idle"}` (D39) | `not_an_agent` |
+| `agent wait <t>…` | `--until turn-end` (the only mode) `[--timeout S=110]` | `{terminal, state, reason?:"done"\|"error"\|"interrupted"\|"blocked"\|"exited", msg?, completion_gen, timed_out}`; conditions per [Status](#status-pipeline-and-lifecycle); first match wins; 110 s stays under Claude's 2-min Bash default; `timed_out` is a check-in, not a failure | `terminal_not_found` |
 | `agent resume <t>` / `agent resume --all` | — | `<t>` → `terminal.resume` → `Terminal`; `--all` → `core.resume_all` → `{resumed:[t]}` (leaves safe mode) | `conflict` (running), `not_an_agent`, `worktree_not_found` |
 | `notify <text>` | `[--title T]` | `{shown:bool}`; app attention row tagged with the caller; no app → false | — |
-| `usage show` | `[--provider claude\|codex\|copilot]` | `{env, readings:[Reading]}`; cached, no network | — |
-| `usage refresh` | `[--provider …]` | `{readings, throttled:[{provider, until_ms, reason:"min_interval"\|"retry_after"\|"auth_hold"}]}` | `usage_disabled` |
-| `skill` | — | guide text (not JSON) | — |
+| `skill` | — | guide text (not JSON); never contacts the daemon | — |
+| `skill install` | `[--target claude\|agents]` | `skill.install` → `{targets:[{target, path, state}]}` for the caller's environment; both targets when omitted | `conflict` (target `modified`) |
+| `skill remove` | `[--target claude\|agents]` | `skill.remove` → `{targets:[{target, path, state}]}` | `conflict` (target `modified`) |
 | `core serve` | — | (daemon; internal) | — |
 | `core connect` | — | (stdio⇄socket pump; autostarts) | exit 3 |
 | `core keepalive` | — | (blocks until daemon EOF) | exit 3 |
@@ -876,7 +844,7 @@ Hidden internal: `zookeepr usage report-claude [--chain <b64 cmd>]`, the statusl
 
 ### Error codes
 
-`bad_request`, `not_found` family (`project_not_found`, `worktree_not_found`, `terminal_not_found`, `not_in_worktree`), `ambiguous` (`hint` lists candidates), `conflict`, `busy`, `target_blocked`, `not_running`, `not_an_agent`, `not_a_repo`, `path_not_found`, `path_exists`, `invalid_name`, `invalid_branch`, `branch_checked_out`, `dirty_worktree`, `locked_worktree`, `is_main_worktree`, `caller_inside`, `teardown_failed`, `git_missing`, `git_too_old`, `git_failed` (stderr ≤ 4 KiB in `message`), `harness_not_found`, `prompt_too_long`, `prompt_unencodable`, `spawn_failed`, `input_overflow`, `usage_disabled`, `timeout` (with op id in `hint` for long operations), `proto_mismatch`, `breakaway_denied`, `internal`; client-side: `unavailable` (no daemon and autostart failed), `sandbox_denied` (`EACCES`/`EPERM` on connect; hint: re-run with escalated permissions).
+`bad_request`, `not_found` family (`project_not_found`, `worktree_not_found`, `group_not_found`, `terminal_not_found`, `not_in_worktree`), `ambiguous` (`hint` lists candidates), `conflict`, `busy`, `target_blocked`, `not_running`, `not_an_agent`, `not_a_repo`, `path_not_found`, `path_exists`, `invalid_name`, `invalid_branch`, `dirty_worktree`, `locked_worktree`, `is_main_worktree`, `caller_inside`, `git_missing`, `git_too_old`, `git_failed` (stderr ≤ 4 KiB in `message`), `harness_not_found`, `prompt_too_long`, `prompt_unencodable`, `spawn_failed`, `input_overflow`, `usage_disabled`, `timeout` (with op id in `hint` for long operations), `proto_mismatch`, `breakaway_denied`, `internal`; client-side: `unavailable` (no daemon and autostart failed), `sandbox_denied` (`ENOENT`, `ECONNREFUSED`, `EACCES` or `EPERM` on connect inside a managed terminal, D43; exit 3; hint: re-run with escalated permissions).
 
 ### Examples
 
@@ -885,7 +853,7 @@ Hidden internal: `zookeepr usage report-claude [--chain <b64 cmd>]`, the statusl
 zookeepr worktree create login-fix --project app --agent claude \
   --prompt "Fix the login redirect bug and add a regression test; run cargo test."
 # → {"ok":true,"result":{"created":true,"worktree":{"id":"w_5d1c9a07","path":"/home/u/src/app.worktrees/login-fix",…},
-#     "setup":"started","agent_terminal":"t_7a01c3e2","agent":"after_setup"}}
+#     "agent_terminal":"t_7a01c3e2"}}
 
 zookeepr agent wait t_7a01c3e2 --until turn-end      # repeat while timed_out:true
 zookeepr agent output t_7a01c3e2 --lines 80
@@ -909,14 +877,13 @@ sequenceDiagram
   C->>D: worktree.create
   D->>G: fetch origin main, 10 s best effort
   D->>G: worktree add -b login-fix ../app.worktrees/login-fix origin/main
-  D->>D: copy .worktreeinclude matches, spawn setup tab
-  D-->>C: ok, agent after_setup, persistence durable
+  D->>D: spawn claude --session-id uuid with prompt argv
+  D-->>C: ok, agent started, persistence durable
   C-->>A: JSON result, exit 0
-  D->>D: setup exits 0, spawn claude --session-id uuid with prompt argv
   Note over D: next app attach sees new tabs via events.subscribe snapshot
 ```
 
-If the repo's setup is unapproved, the same call returns at once with `setup:"needs_approval", agent:"needs_approval"`; the `PendingSetup` survives the daemon's idle exit and both start after approval in the app. If the daemon was autostarted by this CLI call, it first launches its own Windows-side keeper; without interop the result says `persistence:"degraded"`. No relay through Windows and no TCP; the CLI itself never uses interop. A Windows-tab agent does the same against `%LOCALAPPDATA%\zookeepr\run\core.sock`. Agents in Codex/Claude sandboxes may be denied `connect()`; they get `sandbox_denied` and the skill tells them to escalate.
+If the daemon was autostarted by this CLI call, it first launches its own Windows-side keeper; without interop the result says `persistence:"degraded"`. No relay through Windows and no TCP; the CLI itself never uses interop. A Windows-tab agent does the same against `%LOCALAPPDATA%\zookeepr\run\core.sock`. Agents in Codex/Claude sandboxes may be denied `connect()`; they get `sandbox_denied` and the skill tells them to escalate.
 
 ---
 
@@ -928,7 +895,7 @@ Orca parity plus manual reload (D48), run per environment daemon on that environ
 
 | Provider | 1st | 2nd | Never |
 |---|---|---|---|
-| Claude | live `rate_limits` from a launch-scoped statusline: `--settings '{"statusLine":{"type":"command","command":"<bin> usage report-claude [--chain <b64>]"}}'` on every launch and resume. If the effective settings (user, project, local) already define a statusLine, the reporter **chains** it: same stdin in, the user's command's stdout passed through (D48). Reporter: stdin ≤ 1 MiB, no `"rate_limits"` → no send; 15 s per-terminal throttle (stamp file `<state>/run/sl-<terminal>` in the instance layout); `usage.claude_statusline` with 200 ms connect timeout, errors ignored | `GET https://api.anthropic.com/api/oauth/usage` with `Authorization: Bearer <claudeAiOauth.accessToken>` from `$CLAUDE_CONFIG_DIR`/`~/.claude/.credentials.json`, `anthropic-beta: oauth-2025-04-20`, 10 s. Skipped automatically while a statusline reading is < 5 min old; not sent when `expiresAt` is past (`stale_token`, "updates the next time Claude runs"). Maps `five_hour`, `seven_day`, every `limits[]` `weekly_scoped` | PTY `/usage` scraping, log token counting |
+| Claude | live `rate_limits` from a launch-scoped statusline: `--settings '{"statusLine":{"type":"command","command":"<bin> usage report-claude [--chain <b64>]"}}'` on every launch and resume. zookeepr only chains a statusline from **user-scoped** settings (`~/.claude/settings.json`). If project or local settings in the repo define a statusLine, zookeepr does **not** inject `--settings` (it never runs repo-defined commands, D34) and Claude usage for that project falls back to polling. When the user-scoped settings define one, the reporter **chains** it: same stdin in, the user's command's stdout passed through (D48). Reporter: stdin ≤ 1 MiB, no `"rate_limits"` → no send; 15 s per-terminal throttle (stamp file `<h>/run/sl-<terminal>`, in the resolved run dir of the instance layout); `usage.claude_statusline` with 200 ms connect timeout, errors ignored | `GET https://api.anthropic.com/api/oauth/usage` with `Authorization: Bearer <claudeAiOauth.accessToken>` from `$CLAUDE_CONFIG_DIR`/`~/.claude/.credentials.json`, `anthropic-beta: oauth-2025-04-20`, 10 s. Skipped automatically while a statusline reading is < 5 min old; not sent when `expiresAt` is past (`stale_token`, "updates the next time Claude runs"). Maps `five_hour`, `seven_day`, every `limits[]` `weekly_scoped` | PTY `/usage` scraping, log token counting |
 | Codex | `GET https://chatgpt.com/backend-api/wham/usage` (`Authorization`, `ChatGPT-Account-Id`, `OpenAI-Beta: codex-1`, `originator: zookeepr`) when `auth.json` has a ChatGPT token with `exp > now+60 s` and no `profile`/custom `chatgpt_base_url` override. Windows classified by duration (300/10080 min), plus monthly `individual_limit`. Expired, keyring-only or overridden credentials → `stale_token`/`unavailable` ("updates the next time Codex runs") | — (deliberately no `codex app-server`: it may refresh tokens, which D51 forbids; D48) | `codex app-server`, rollout `rate_limits` |
 | Copilot | `gh api --hostname <host> /copilot_internal/user` (8 s, `GH_HOST` unset) when `gh` is on PATH in this env and `.login` matches the Copilot CLI login | Copilot CLI `copilot-user-cache.json` (same login/host, < 7 days, reset in future) | — |
 
@@ -936,7 +903,7 @@ Buckets: Claude 5h/weekly/model-weekly; Codex 5h/weekly/monthly; Copilot `AIC` (
 
 ### Scheduler and triggers (D50)
 
-**Automatic predicate.** An automatic network fetch for provider *p* happens only when **all** hold: `usage.enabled`, `usage.network`, `usage.<p>.enabled` (and `usage.claude.poll` for the Claude OAuth source), **`usage.notice_shown`** (pushed in `core.settings`, default `false`), an app connection whose `app.view` is `visible && focused` with **this env selected**, and *p* is not inside a backoff/`Retry-After`/auth hold. The app sets `usage.notice_shown` only after it has displayed the one-time disclosure notice (persisted in `ui.json` and pushed to every daemon). The watch is connection-scoped: app EOF or `visible/focused:false` clears it and drops the timer.
+**Automatic predicate.** An automatic network fetch for provider *p* happens only when **all** hold: `usage.<p>.enabled` (and `usage.claude.poll` for the Claude OAuth source), an app connection whose `app.view` is `visible && focused` with **this env selected**, and *p* is not inside a backoff/`Retry-After`/auth hold. Polling is on by default (D50): there is no master switch, no `usage.network` and no disclosure notice. The watch is connection-scoped: app EOF or `visible/focused:false` clears it and drops the timer.
 
 | Trigger | Behaviour |
 |---|---|
@@ -946,11 +913,11 @@ Buckets: Claude 5h/weekly/model-weekly; Codex 5h/weekly/monthly; Copilot `AIC` (
 | regular | every 15 min while the predicate holds; no timer otherwise |
 | failure | per provider 30 s × 2^(n−1) up to 15 min; never before `Retry-After` (≤ 24 h); none for `missing_scope`, `no_subscription`, `unavailable` |
 | statusline post | ingested anytime (local, free); dedupe identical within 30 s |
-| manual (↻, palette `usage.refresh`, `zookeepr usage refresh`) | always allowed, including headless and before the disclosure: bypasses `notice_shown` and the visible/focused watch, **not** `usage.network`/provider switches (→ `usage_disabled`), the ≥ 30 s per-provider minimum (inside → re-read local sources, return `throttled_until`) or `Retry-After`; joins an in-flight fetch; one send per held token after a 401 |
+| manual (↻, palette `usage.refresh`; no CLI verb) | always allowed: bypasses the visible/focused watch, **not** the provider switches (→ `usage_disabled`), the ≥ 30 s per-provider minimum (inside → re-read local sources, return `throttled:[{provider,until_ms,reason}]`) or `Retry-After`; joins an in-flight fetch; one send per held token after a 401 |
 
 ### Display spec
 
-USAGE footer rows for the selected environment's accounts, deduplicated by `AccountKey`: provider icon (U+EC82 / U+EC81 / `cod-copilot` U+EC1E), windows (`5h 42% · wk 18%`; Copilot `31%`), countdown to the next reset of the most-used window (`47m`, `3h54m`, `6d7h`), short account label when ≥ 2 accounts of one provider. Tone: `muted`, `warn` ≥ 80 %, `crit` ≥ 90 % (D51); stale dims to `faint`; windows past reset dropped; errors hide the value and put the reason in the tooltip (D51). `↻` turns `faint` while fetching (no spinner, D27); tooltip "updated 3m ago". Row click → palette usage mode (each window, exact reset time, source, age, per-provider refresh). Keep-through-error: 30 min, or 24 h for `rate_limited`/`stale_token`; `unavailable`/signed-out clears. Usage stays local to the selected environment (no cross-environment substitution). Countdown repaint only just past minute/hour boundaries while the window is visible **and focused**; the countdown tick is paused when unfocused or minimized and the text is recomputed on refocus.
+For each selected-environment account, show its provider icon and the percentage of its most constrained window. When space permits, show a short line such as `5h 42% · wk 18%` instead. Clicking opens a detail popover with every window, reset times, account, last update and ↻ reload. Warn at ≥ 80 %, critical at ≥ 90 %. Errors hide the value and explain the reason in the tooltip. Keep-through-error: 30 min, or 24 h for `rate_limited`/`stale_token`; `unavailable`/signed-out clears. Never substitute another environment's readings. Countdown updates run only while visible and focused (D49–D51).
 
 ### Data structs (`zookeepr-proto::usage`)
 
@@ -977,7 +944,7 @@ pub struct Reading {
 
 - Tokens are read per request into `Zeroizing<String>`, never refreshed, stored, logged or sent to the app. Destinations are `const` hosts (`api.anthropic.com`, `chatgpt.com`); `gh` does its own auth. `ureq` 3 with `rustls` + **ring** (`rustls-no-provider`, platform verifier), `max_redirects(0)`, 10 s timeout, 256 KiB body cap, env `HTTPS_PROXY`, `User-Agent: zookeepr/<ver>`.
 - Credential roots and the reporter's stamp files (`<state>/run/sl-<terminal>`, never a shared `$TMPDIR`) come from the resolved instance layout (D52). In isolated mode (`ZOOKEEPR_HOME` set) providers read fixture roots under `<h>/providers/` and outbound usage calls are off unless `ZOOKEEPR_ALLOW_NETWORK=1` is set for a manual dev run.
-- Anthropic's endpoint is undocumented, per-IP throttled (observed `Retry-After` 257–2202 s) and Anthropic's terms forbid third parties intermediating Claude.ai credentials; local read-only use is grey. Mitigations: statusline first, skip poll while fresh, one watched poller, Retry-After binding even for manual reload, 3-strike auth hold, disclosure gate, off switches. If the honest User-Agent is rejected, fall back to statusline-only for Claude rather than impersonate (related: DECISIONS open question 4).
+- Anthropic's endpoint is undocumented, per-IP throttled (observed `Retry-After` 257–2202 s) and Anthropic's terms forbid third parties intermediating Claude.ai credentials; local read-only use is grey. Mitigations: statusline first, skip poll while fresh, one watched poller, Retry-After binding even for manual reload, 3-strike auth hold, per-provider off switches. If the honest User-Agent is rejected, fall back to statusline-only for Claude rather than impersonate .
 
 ---
 
@@ -998,7 +965,7 @@ pub struct Reading {
 
 `ZOOKEEPR_HOME` resolves **one instance layout**, defined once as pure functions in `zookeepr-proto::layout` (inputs: env-var values and OS facts; no I/O) and used by every process (app, CLI, daemon, bridge, keeper, reporter): state, sockets, systemd unit name, WSL deploy dir, skill roots, reporter stamps and provider credential roots (D52). In isolated mode, real-home harness discovery and outbound usage calls are off unless explicitly enabled (`ZOOKEEPR_ALLOW_NETWORK=1`, `ZOOKEEPR_ALLOW_REAL_HOME=1`) for a manual dev run; automated tests never set them. A sentinel test runs a full daemon with two isolated homes (incl. two same-basename Windows homes) and asserts nothing outside them is read or written.
 
-Sockets never on drvfs. The socket path must be **< 108 encoded bytes** (UTF-8, leaving room for the terminating NUL; `uds_windows` rejects ≥ 108); longer paths fail loudly at resolution. `envs/` filenames never contain the logical id (`:` is invalid on Windows): `native.json`, or `wsl-<hash8 of the registration GUID, else of the name>.json`, with the logical id `wsl:<distro>` and last-known name stored inside. Paths stored in their own environment's syntax (D53).
+Sockets never on drvfs. The socket path must be **at most 106 encoded bytes plus the terminating NUL** (UTF-8; a conservative margin under `uds_windows`'s ≥ 108 rejection); longer paths fail loudly at resolution. `envs/` filenames never contain the logical id (`:` is invalid on Windows): `native.json`, or `wsl-<hash8 of the registration GUID, else of the name>.json`, with the logical id `wsl:<distro>` and last-known name stored inside. Paths stored in their own environment's syntax (D53).
 
 ### `config.toml` (all keys, defaults shown)
 
@@ -1007,31 +974,19 @@ Sockets never on drvfs. The socket path must be **< 108 encoded bytes** (UTF-8, 
 # Daemon-relevant keys are pushed to every core with core.settings (D9).
 
 [terminal]
-font_family = "JetBrains Mono"     # bundled; installed families allowed
-font_size = 13                     # px
-line_height = 1.15
+font_size = 13                     # px (JetBrains Mono, bundled and fixed)
 scrollback_lines = 10000           # D23 (enforced in the daemon)
 scrollback_max_bytes = 8388608     # 8 MiB, D23
-cursor_blink = false               # D23
-ligatures = false                  # D23
-kitty_graphics = false             # D23
-right_click = "copy-paste"         # "copy-paste" | "none"
 
 [shell]
 windows = "auto"                   # auto = pwsh 7, else Windows PowerShell (D24); or a path
 unix = "auto"                      # auto = login shell from passwd (D24); or a path
 
 [shell_integration]                # D21
-enabled = true
-disabled_envs = []                 # e.g. ["wsl:Arch"]
+enabled = true                     # the one global switch
 
 [environments]
 hidden = []                        # env ids not shown; docker-desktop* always hidden (D37)
-
-[worktrees]
-root_override = ""                 # D33; "" = <repo-parent>/<repo>.worktrees/<slug>
-fetch_before_create = true         # D33
-fetch_timeout_s = 10
 
 [resume]
 enabled = true                     # D41
@@ -1040,17 +995,13 @@ max_parallel_agents = 2            # D41
 [agents]
 codex_no_daemon = "auto"           # D40: "auto" probes `codex --help`; true | false
 
-[skills]
-install = true                     # D47 opt-out
+[app]
+start_at_login = true              # D12: background tray client at login
 
 [notify]
-taskbar_flash = true               # D30
-bell_attention = true              # D30
-os_toasts = false                  # D30, M5
+os_toasts = true                   # D30, M3
 
 [usage]                            # D48–D51
-enabled = true
-network = true                     # D50 master switch
 show_remaining = false             # used % by default
 [usage.claude]
 enabled = true
@@ -1062,11 +1013,10 @@ enabled = true
 enabled = true
 
 [ui]
-max_fps = 60
-[ui.harness_icons]                 # e.g. claude = "\u{ec82}"
-[theme]                            # token overrides, e.g. bg = "#000000"
-[keys]                             # action id = chord | "none" (D29), e.g. "tab.select_n" = "none";
-                                   # Pi on Linux: "palette.open" = "ctrl+shift+space", "project.add" = "none"
+reduce_motion = false              # D27: also honour OS reduced-motion setting
+
+[keys]                             # action id = chord | "none" (D29), e.g. "tab.close" = "none";
+                                   # Pi on Linux: rebind "palette.open" and "session.goto" as needed
 
 [log]
 level = "info"                     # overridden by ZOOKEEPR_LOG
@@ -1079,9 +1029,9 @@ Unknown keys warn; missing keys default (`#[serde(default)]`). The app writes a 
 ```jsonc
 // workspace.json (per env, daemon-owned, D52)
 { "version": 1, "env": "wsl:Ubuntu",
-  "projects": [ { "id": "p_9f0c11aa", "name": "app", "root": "/home/u/src/app", "kind": "git", "order": 0,
-                  "setup_approved": "sha256:3b1f…",
-                  "worktrees": [ { "path": "/home/u/src/app.worktrees/login-fix", "port_base": 20010,
+  "projects": [ { "id": "p_9f0c11aa", "name": "app", "alias": "My app", "root": "/home/u/src/app", "kind": "git", "order": 0,
+                  "groups": [ { "name": "Features" } ],
+                  "worktrees": [ { "path": "/home/u/src/app.worktrees/login-fix", "alias": "Login rework", "group": "Features",
                                    "tab_order": ["t_7a01c3e2", "t_0b2f6c1e"] } ] } ],
   "terminals": [ { "id": "t_7a01c3e2", "worktree": "/home/u/src/app.worktrees/login-fix",
                    "kind": { "type": "agent", "harness": "claude", "session_id": "550e8400-…" },
@@ -1091,30 +1041,25 @@ Unknown keys warn; missing keys default (`#[serde(default)]`). The app writes a 
                    "status": { "word": "blocked", "kind": "permission", "msg": "approve Bash: cargo test",
                                "seq": 41, "completion_gen": 3, "seen_gen": 2, "last_reason": "blocked",
                                "since_ms": 1765612345123 },
-                   "created_by": { "type": "cli", "caller": "t_0b2f6c1e" } } ],
-  "pending_setups": [ { "worktree": "/home/u/src/app.worktrees/ui-fix", "sha256": "sha256:9c0e…",
-                        "agent": { "harness": "claude", "prompt": "Fix the sidebar overflow", "focus": false },
-                        "state": { "type": "needs_approval" }, "created_ms": 1765612350000 } ] }
+                   "created_by": { "type": "cli", "caller": "t_0b2f6c1e" } } ] }
 
 // core.json (per env, daemon-owned)
 { "version": 1, "pid": 4242, "build": "0.4.0+1a2b3c4d", "proto": 4, "started_ms": 1765612300000,
   "boot_id": "0b5c…", "boot_time_ms": 1765500000000, "clean_exit": false, "unclean_starts_ms": [1765612000000],
   "settings": { "shell": "auto", "scrollback_lines": 10000, "resume": { "enabled": true, "max_parallel_agents": 2 },
-                "shell_integration": true, "skills_install": true,
-                "worktrees": { "root_override": "", "fetch_before_create": true, "fetch_timeout_s": 10 },
+                "shell_integration": true,
                 "agents": { "codex_no_daemon": "auto" },
-                "usage": { "enabled": true, "network": true, "notice_shown": true, "claude": { "poll": true } },
-                "envs_known": [ { "id": "native" }, { "id": "wsl:Ubuntu" } ] },
+                "usage": { "claude": { "poll": true } } },
   "display": { "fg": "#d0d0d0", "bg": "#000000", "cursor": "#d0d0d0", "cell": [8, 15], "grid": [130, 48] } }
 
 // ui.json (app, D9)
 { "version": 1, "window": { "x": 120, "y": 80, "w": 1280, "h": 800, "maximized": false },
-  "sidebar": { "width": 248, "visible": true, "agents_collapsed": false },
+  "panel": { "width": 220, "visible": true, "agents_collapsed": false },
   "env_order": ["native", "wsl:Ubuntu", "wsl:Arch"], "selected_env": "wsl:Ubuntu",
   "selection": { "wsl:Ubuntu": { "project": "p_9f0c11aa", "worktree": "w_5d1c9a07",
                                  "tab_per_worktree": { "w_5d1c9a07": "t_7a01c3e2" } } },
-  "collapsed_projects": ["p_1c2d3e4f"], "mru_tabs": ["t_7a01c3e2", "t_0b2f6c1e"],
-  "zoom": 0, "last_new_tab_kind": "claude", "usage_notice_shown": true }
+  "collapsed_projects": ["p_1c2d3e4f"],
+  "zoom": 0, "last_new_tab_kind": "claude" }
 ```
 
 `envs/wsl-<hash8>.json` (app): `{ "version": 1, "env": "wsl:Ubuntu", "name": "Ubuntu", "guid": "{…}", "saved_ms": …, "had_live_agents": true, "projects": […], "agents": […] }`.
@@ -1142,11 +1087,12 @@ Load: a **missing** or unparsable primary → recover from `.bak` (a populated w
 |---|---|---|
 | Rust | 1.100.1, edition 2024 (D16) | `rust-toolchain.toml` (components rustfmt, clippy; targets gnu, musl, msvc) |
 | libghostty-vt | 1.1.0 source + deps tarballs, Windows GNU zip; sha256 (+ minisign when available) | `justfile fetch` → `third_party/` |
-| Zig | 0.17.x, exact patch pinned after the M0 spike | CI env `ZIG_VERSION`, `AGENTS.md` |
+| Zig | 0.17.x; candidate pin **0.17.1**, confirmed (or replaced) by S1 | CI env `ZIG_VERSION`, `AGENTS.md` |
 | GPUI | `gpui = "=0.3.0"` and `gpui_platform = { version = "=0.3.0", features = ["x11", "wayland"] }` (the published crate enables neither Linux backend by default) (D25) | `Cargo.toml` |
 | ConPTY | `Microsoft.Windows.Console.ConPTY` chosen in M0 (≥ 1.24.260710001), sha256 | `justfile fetch` |
 | Fonts | exact upstream files + sha256; Symbols NF ≥ v3.5.1 | `assets/fonts/`, `licenses/` |
 | Key crates | `rustix`, `windows-sys`, `uds_windows =1.2.1`, `ureq 3` + `rustls 0.23` (ring), `serde`, `serde_json`, `toml`, `clap`, `tracing`, `ttf-parser` | `Cargo.lock`, `--locked` |
+| Mutation testing (D18a) | `cargo-mutants` 27.1.0 and `cargo-nextest` 0.9.152 (M0.B10 pins), installed with `cargo install --locked <crate>@=<pin>`; the tiny `mutants` crate (≥ 0.0.3) for `#[mutants::skip]` | `justfile` (`CARGO_MUTANTS_VERSION`, `NEXTEST_VERSION`), `DECISIONS.md`, `Cargo.lock` |
 
 Release profile: `lto = "fat"`, `codegen-units = 1`, `strip = true`, `panic = "unwind"`; `[profile.dev.package."*"] opt-level = 2`; never `target-cpu=native` (D18). Windows `+crt-static`.
 
@@ -1159,12 +1105,40 @@ Release profile: `lto = "fat"`, `codegen-units = 1`, `strip = true`, `panic = "u
 Native MSVC on the Windows side, driven from WSL (D17). Rust MSVC toolchain + VS 2022 Build Tools (VC tools + Windows SDK, which provides `fxc.exe` for GPUI's D3D11 shaders). `just win` does, in order:
 
 1. **Preflight** (`just win-preflight`): through `/mnt/c/Windows/System32/cmd.exe` (absolute path: `appendWindowsPath` may be off) check that `cargo`, `rustup` (with `1.100.1-x86_64-pc-windows-msvc`), `just`, `git`, the Windows SDK and `fxc.exe` (via `vswhere` + the SDK bin dir), and `pwsh` 7 (needed by `install.ps1` tests) resolve **on the Windows side**; print exactly what is missing.
-2. **Sync**: a Windows-side clone at `C:\dev\zookeepr` (never built through `\\wsl$`) is updated to the **current WSL revision**: `git push` of the current `HEAD` to a local bare remote the Windows clone fetches from (`/mnt/c/dev/zookeepr.git`), then `git -C C:\dev\zookeepr checkout --force <sha>` via `cmd.exe`. Uncommitted WSL changes are synced as a temporary commit on a `wip/win-sync` ref, never by copying files.
+2. **Sync**: the Windows-side clone `C:\dev\zookeepr` (never built through `\\wsl$`, `/mnt/c` or a `\\wsl.localhost` clone) is updated to the **current WSL revision** through a bare remote created once from WSL (`git init --bare -b wip/win-sync /mnt/c/dev/zookeepr.git`, `git remote add win /mnt/c/dev/zookeepr.git`, first push, then `git clone C:\dev\zookeepr.git C:\dev\zookeepr` on Windows): `git push win <sha>:refs/heads/wip/win-sync` (the current `HEAD`, or a temporary commit holding uncommitted WSL changes), then `git -C C:\dev\zookeepr fetch origin` and `git -C C:\dev\zookeepr checkout --force <sha>` via `cmd.exe`. Files are never copied.
 3. **Linux artifact**: build `linux/zookeepr` (musl, static) in WSL and copy it to `C:\dev\zookeepr\target\stage\linux\zookeepr`, because the Windows zip and the WSL deploy need it and MSVC can't build it.
 4. **Build**: `cmd.exe /c "cd /d C:\dev\zookeepr && just build-win"`; the `build-win` recipe (defined in the justfile, Windows-only) runs `just fetch` on the Windows side (ghostty zip, ConPTY nupkg), `cargo build --release --target x86_64-pc-windows-msvc`, and stages `zookeepr-app.exe`, `zookeepr.exe`, `ghostty-vt.dll` (if DLL mode), `conpty\`, `linux\zookeepr` into `%LOCALAPPDATA%\zookeepr-dev\`.
 5. **Launch** with a dev `ZOOKEEPR_HOME` (whose WSL instance root is hashed from its full path, D52).
 
 `just win-check` = `cargo xwin clippy --target x86_64-pc-windows-msvc` for fast checks only (D17); xwin release builds would need a version-matched `GPUI_SHADERS_DIR` and are not used.
+
+### Recipes (`justfile`)
+
+The **one canonical recipe table**: every `just` recipe, what it does and the ROADMAP task that creates it. Other docs name recipes but never assign an owner; a later task that extends a recipe says so in its own text. `ci-lint` fails when a recipe used by a workflow is missing here.
+
+| Recipe | Does | Owner |
+|---|---|---|
+| `fetch` | libghostty-vt source + deps tarballs, Windows zip, ConPTY nupkg into `third_party/`, every SHA-256 pinned; fails on a wrong hash | M0.B4 |
+| `fetch-selftest` | proves `fetch` rejects a tampered artifact (AC-BUILD-04) | M0.B4 |
+| `dev`, `build`, `test`, `lint` | run the app under WSLg with `ZOOKEEPR_HOME=$PWD/.dev-home`; workspace build; `cargo test --locked --workspace`; fmt + clippy `-D warnings` | M0.B4 |
+| `win-preflight`, `win`, `build-win`, `win-check` | Windows-side toolchain check; sync + build + stage + launch (D17); the Windows-only MSVC build; `cargo xwin clippy` | M0.B4 |
+| `wslg-soft` | llvmpipe run: `LIBGL_ALWAYS_SOFTWARE=1 VK_LOADER_DRIVERS_DISABLE='*'` | M0.B4 |
+| `bindgen` | regenerate the committed `bindings_*.rs` (maintainer-only, needs libclang); the Linux file is committed by M0.B5a, the Windows file by M0.B5b | M0.B4 |
+| `perf`, `perf-win` | run the `#[ignore]` `perf_budgets` and `perf_parse` targets in release mode on Linux, and on the Windows side through the `win` sync; the spikes (S1, S3, S5), M1.X2 and M5.X5 add the measurements, results go to `docs/perf.md` or the spike docs | M0.B4 |
+| `notices`, `notices-check`, `licenses-check` | regenerate `THIRD-PARTY-NOTICES`; fail when `Cargo.lock` changed without it; licence texts and hashes present and matching (LIC rules; M4.O1 adds the Orca rule, M5.B3 the final set) | M0.B7 |
+| `boundary-check` | the `cargo tree` rules (app ↛ `zookeepr`, proto has no I/O/ghostty/`ureq`, only `zookeepr-vt` uses `ghostty-vt-sys`); M1.X7 adds the testkit rule | M0.B6 |
+| `ci-lint` | workflow-shape lints for `ci.yml` and later workflows; rules added by M0.B10 (`mutants-pr-shape`), M1.B1 (the E2E jobs), M2.X2 (`mutants-nightly-shape`), M5.X6 (`release-mutation-gate`) | M0.B6 |
+| `mutants-diff` | the implementation agent's self-check and the PR gate: `cargo mutants --in-diff` on the working tree | M0.B10 |
+| `mutants`, `mutants-report`, `mutants-skips-check`, `mutants-scope-check`, `mutants-filter-check`, `mutants-canary` | full local run, the 90 % report, the skip-reason grep, the scope and filter checks, the seeded-mutant fixture | M2.X2 |
+| `test-unit`, `test-int`, `e2e`, `e2e-build`, `e2e-acs`, `e2e-artifacts` | the test entry points of `testing/E2E.md` §6 | M1.X7 |
+| `no-test-hooks` | fails if a release build or source tree contains any name in `ci/test-hook-names.txt` (all `ZOOKEEPR_TEST_` names, the `test-hooks` and `ui-test` features, `--fixture`, `test.clock`, `test.release`, `test.screen_dump`, `--e2e-control`, `test/bootstrap.toml`); AC-ENV-18, AC-BUILD-19 and `release.yml` all run it | M1.X7 |
+| `win-test-int`, `win-e2e` | the Windows-side int and E2E runs through the `win` sync | M1.B1 |
+| `e2e-coverage`, `ui-coverage` | the traceability lints for journeys and UI criteria | M2.X5 |
+| `git-fixtures-record` | re-record the INT-06 porcelain fixtures with the current git | M2.X1 |
+| `e2e-wsl` | the WSL journeys on the Windows host (self-hosted runner or developer-safe subset) | M3.B2 |
+| `ui-test`, `ui-shots`, `ui-report`, `ui-golden-update`, `ui-golden-approve`, `ui-acs`, `ui-soft-vk`, `ui-soft-gl` | the UI test harness of `ui/TEST-PLAN.md` §6 (`ui-test` runs `ui-coverage` once M2.X5 adds it); `ui-golden-approve` is user-only | M1.U0 |
+| `icons-check` | icon assets present, sizes and 16 px hand-drawn sources (PKG rules) | M5.B5 |
+| `dist` | build the release archives (what `release.yml` runs) | M5.B1 |
 
 ### CI matrix (D18)
 
@@ -1173,16 +1147,28 @@ Hosted `ubuntu-22.04` runners retire on 2027-04-17, so every Linux job runs on `
 | Job | Runner | Steps |
 |---|---|---|
 | `deny` | ubuntu-24.04 | `cargo deny check` (advisories, licenses, bans, sources) |
-| `linux` | ubuntu-24.04, container `ubuntu:22.04@sha256:…` | setup Zig, rust-cache (key + Zig + ghostty versions), `just fetch`, apt deps, `cargo fmt --check`, `cargo clippy --locked --workspace --all-targets -- -D warnings`, `cargo test --locked --workspace`, musl `zookeepr` build, boundary checks (`cargo tree`: app ↛ `zookeepr`, proto ↛ ghostty/ureq/any I/O crate), `just notices-check`, bindings-freshness check |
+| `linux` | ubuntu-24.04, container `ubuntu:22.04@sha256:…` | setup Zig, rust-cache (key + Zig + ghostty versions), `just fetch`, apt deps, `cargo fmt --check`, `cargo clippy --locked --workspace --all-targets -- -D warnings`, `cargo test --locked --workspace`, musl `zookeepr` build, `just boundary-check` (`cargo tree`: app ↛ `zookeepr`, proto ↛ ghostty/ureq/any I/O crate), `just notices-check`, bindings-freshness check |
 | `smoke-2204` | ubuntu-24.04, clean `ubuntu:22.04` container with only runtime libs | unpack the built tarball, `zookeepr --version`, `zookeepr-app --smoke` under Xvfb, `ldd` shows no symbol newer than glibc 2.35 |
 | `windows` | windows-2022 | `just fetch` (ghostty zip + ConPTY), clippy `-D warnings`, tests (real ConPTY with the bundled DLL), build |
-| `compat` | ubuntu-24.04 | pinned earlier-protocol daemon fixture (the previous release once one exists) vs new client: N−1 handshake + smoke, N−2 stop/restart via the management envelope |
+| `mutants-pr` (D18a) | ubuntu-24.04, `pull_request` only | checkout with `fetch-depth: 0`; Zig and apt deps as in `linux`; the pinned `cargo-mutants` + `cargo-nextest` (`cargo install --locked`, cached on the pins); `just fetch`; (from M2.X2 also `just mutants-skips-check mutants-scope-check mutants-filter-check`); `ci/mutants-gate.sh pr <(git diff origin/main...)`, i.e. `cargo mutants --in-diff <(git diff origin/main...) --jobs 2`. **Any missed mutant in changed code fails the job**; a timeout counts as caught. Uploads `mutants.out` when it fails |
+| `mutants-canary` (D18a; added by **M2.X2**, not in M0) | ubuntu-24.04, when `ci/`, `justfile`, `.cargo/mutants.toml`, `.config/nextest.toml` or a workflow changes, and weekly | `just mutants-canary`: a seeded untested function must turn the gate red, its tested version green, and a hang-prone fixture must count as caught |
+| `int-linux` (D18b) | ubuntu-24.04, same pinned 22.04 container; `shard: [1, 2]` | `just test-int --partition hash:${shard}/2` at `ZOOKEEPR_TEST_SCALE=pr`, reusing the nextest archive built by `linux` (`just e2e-build`, `test-hooks` binaries). Required |
+| `e2e-linux` (D18b) | same container + lavapipe + `dbus-daemon`; `shard: [1, 2]` | `just e2e --tier fast --partition hash:${shard}/2`: the Linux fast tier (E2E-01 … E2E-12, E2E-14 at 10 MB, E2E-15 pseudo-WSL, E2E-16, E2E-17). Required |
+| `int-windows` (D18b) | windows-2022 | the Windows int suites (INT-16 and the Windows parts of INT-03/05/07/11) at `pr` scale, reusing the archive built by `windows` (extended with `just e2e-build`). Required |
+| `e2e-windows` (D18b) | windows-2022 | the Windows fast subset: E2E-03, E2E-04 (one crash), E2E-11, E2E-13 (a, c, e). Required |
+| `test-policy` (D18b) | ubuntu-24.04 | the no-retry check, `just no-test-hooks`, the testkit boundary rule (`just boundary-check`), and from M2 `just e2e-coverage`, `just ui-coverage` and the quarantine checks (M2.X5, M2.B1), and "no `fast_*` target imports the testkit". Required |
 
 Actions pinned by SHA; concurrency cancel-in-progress.
 
+The D18b jobs share one build: `linux` and `windows` additionally run `just test-unit`, `just e2e-build` (the `test-hooks` binaries, the app with `ui-test,test-hooks`, the testkit helpers) and `cargo nextest archive`, and upload the archive (`test-bins-linux`, `test-bins-windows`, 1 day) for `int-*` and `e2e-*`. A job over its runtime budget fails with `budget exceeded`, not a retry. Journeys join the fast tier as their milestone lands: M1 runs E2E-03, E2E-04 step 1 and E2E-11 at wire level (`TestApp`/`Mirror`/`Cli`); E2E-06, E2E-13, E2E-14, E2E-16, E2E-17, E2E-20 and E2E-21 arrive in M2 with `AppDriver` (M2.X3, M2.X4).
+
+**Nightly E2E workflow** (`e2e-nightly.yml`, D18b; full job list in `testing/E2E.md §5.1`): `schedule` (daily 02:30 UTC) + `workflow_dispatch` on `main`. Jobs: `int-linux-full` and `e2e-linux-full` (4 shards each, `ZOOKEEPR_TEST_SCALE=nightly`, E2E-14 at 100 MB), `systemd-linux`, `offline-guard`, `git-matrix` (git 2.31.8 / 2.36.6 / distro / latest), `shell-matrix`, `int-windows-full`, `e2e-windows-full` (every journey with a Windows column, E2E-13 complete), `flake-hunt` (fast tier × 5 seeds) and `e2e-wsl` on the self-hosted Windows + WSL2 runner (`[self-hosted, Windows, X64, wsl2, zk-e2e]`: E2E-20 … E2E-23 and the WSL variants of E2E-03/04/14/15). `test-weekly.yml` builds the flake review and refreshes the cached WSL distro images. `release.yml` gains `e2e-gate`: the tagged commit's `e2e-linux-full`, `e2e-windows-full` and `e2e-wsl` results must be green. The self-hosted runner is a **user action** (machine, autologon account, runner registration); until it exists the WSL journeys run manually and their criteria stay `human-pending`.
+
+**Nightly mutation workflow** (`mutants-nightly.yml`, D18a, delivered by M2.X2; details in [Mutation testing](#mutation-testing-d18a)): `schedule` (daily) + `workflow_dispatch` on `main`; a `shard` matrix job runs `cargo mutants --shard k/8` on ubuntu-24.04 and uploads each shard's `mutants.out`; a `report` job merges them, publishes `mutants-report.md` + `mutants-report.html` (job summary and artifact), and fails when the caught ratio is below 90 %. `release.yml` requires a passing report for the tagged commit (M5.X6).
+
 ### Release artifacts (D55)
 
-`release.yml` on tag `v*`: Linux job → `zookeepr-<ver>-linux-x86_64.tar.gz` (`bin/zookeepr-app`, `bin/zookeepr` musl, `share/applications/zookeepr.desktop`, icon, `install.sh`, LICENSE, THIRD-PARTY-NOTICES, `licenses/`) and the `linux/zookeepr` artifact; Windows job → `zookeepr-<ver>-windows-x86_64.zip` (`zookeepr-app.exe`, `zookeepr.exe`, `ghostty-vt.dll` if used, `conpty\conpty.dll`, `conpty\x64\OpenConsole.exe`, `linux\zookeepr`, notices, `install.ps1`). Smoke: `zookeepr --version`, `zookeepr-app --smoke`, no `vcruntime140` import. `SHA256SUMS`, GitHub Release. Unsigned (SmartScreen documented). `install.ps1` → `%LOCALAPPDATA%\Programs\zookeepr`, Start-menu shortcut, no PATH change unless `-AddToPath`; `install.sh` → `~/.local/share/zookeepr` + `.desktop`, `~/.local/bin` symlink only with `--global` (D55).
+`release.yml` on tag `v*`: Linux job → `zookeepr-<ver>-linux-x86_64.tar.gz` (`bin/zookeepr-app`, `bin/zookeepr` musl, `share/applications/zookeepr.desktop`, icon, `install.sh`, LICENSE, THIRD-PARTY-NOTICES, `licenses/`) and the `linux/zookeepr` artifact; Windows job → `zookeepr-<ver>-windows-x86_64.zip` (`zookeepr-app.exe`, `zookeepr.exe`, `ghostty-vt.dll` if used, `conpty\conpty.dll`, `conpty\x64\OpenConsole.exe`, `linux\zookeepr`, `icons\` (`zookeepr.ico` 16–256 "On the terminal", `tray-dark.png` and `tray-light.png` Huddle 16/20/24/32, `zookeepr-toast.png`), notices, `install.ps1`). Smoke: `zookeepr --version`, `zookeepr-app --smoke`, no `vcruntime140` import. `SHA256SUMS`, GitHub Release. Unsigned (SmartScreen documented). `install.ps1` → `%LOCALAPPDATA%\Programs\zookeepr`, Start-menu shortcut, no PATH change unless `-AddToPath`; `install.sh` → `~/.local/share/zookeepr` + `.desktop`, `~/.local/bin` symlink only with `--global` (D55).
 
 ### Dev setup from scratch (this box: Fedora 45 on WSL2, systemd on, WSLg)
 
@@ -1191,12 +1177,12 @@ Bootstrap order matters: the toolchain must exist before any `cargo` command, an
 ```sh
 # 1. Rust: install the pinned toolchain explicitly (works before rust-toolchain.toml exists)
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain 1.100.1 --profile minimal
-. "$HOME/.cargo/env"
+. "$HOME/.cargo/env"   # ~/.cargo/bin is not on PATH in non-login shells (agent tools, scripts): start every command batch with this line
 rustup component add rustfmt clippy && rustup target add x86_64-unknown-linux-musl x86_64-pc-windows-msvc
 cd ~/projects/zookeepr && rustup show   # once rust-toolchain.toml exists, it selects the same 1.100.1
 
 # 2. Zig 0.17.x (distro zig may be another minor; libghostty-vt refuses it)
-v=0.17.0   # replace with the M0 pin
+v=0.17.1   # candidate pin; S1 confirms or replaces it
 curl -LO https://ziglang.org/download/$v/zig-x86_64-linux-$v.tar.xz   # verify sha256 from download/index.json
 mkdir -p ~/.local/opt ~/.local/bin && tar -xJf zig-x86_64-linux-$v.tar.xz -C ~/.local/opt
 ln -sf ~/.local/opt/zig-x86_64-linux-$v/zig ~/.local/bin/zig && zig version
@@ -1205,14 +1191,19 @@ ln -sf ~/.local/opt/zig-x86_64-linux-$v/zig ~/.local/bin/zig && zig version
 sudo dnf install -y gcc clang lld llvm pkgconf-pkg-config git just \
   libxkbcommon-devel libxkbcommon-x11-devel wayland-devel libX11-devel libxcb-devel \
   vulkan-loader-devel mesa-vulkan-drivers mesa-dri-drivers fontconfig-devel freetype-devel \
-  glx-utils vulkan-tools google-noto-sans-cjk-fonts google-noto-emoji-fonts
+  glx-utils vulkan-tools google-noto-sans-cjk-fonts google-noto-emoji-fonts \
+  perf sysstat hyperfine fish dbus-daemon weston xorg-x11-server-Xvfb strace xz qemu-user
+# perf + sysstat: S3 idle wakeups (`perf stat`, `pidstat -w`); hyperfine: CLI round-trip budget; fish: M1 OSC 7 test;
+# dbus-daemon: FakeSessionBus (M2.X3); weston + Xvfb: `--smoke` and the AppDriver fallback; strace, xz, qemu-user: CI parity
 # 3b. Same on Ubuntu 22.04 / CI
 sudo apt-get install -y build-essential clang lld pkg-config git libxcb1-dev libxkbcommon-dev \
   libxkbcommon-x11-dev libwayland-dev libvulkan-dev mesa-vulkan-drivers libfontconfig-dev \
-  libfreetype-dev mesa-utils vulkan-tools fonts-noto-cjk fonts-noto-color-emoji
+  libfreetype-dev mesa-utils vulkan-tools fonts-noto-cjk fonts-noto-color-emoji \
+  linux-tools-generic sysstat fish dbus weston xvfb strace xz-utils qemu-user   # hyperfine: `cargo install --locked hyperfine`
 
 # 4. Cargo tools (needs step 1's toolchain on PATH)
 cargo install --locked cargo-deny cargo-about cargo-xwin
+cargo install --locked cargo-nextest@=0.9.152 cargo-mutants@=27.1.0   # M0.B10 pins, also in the justfile
 
 # 5. Fetch pinned artifacts, build, run under WSLg
 just fetch && just dev
@@ -1221,24 +1212,126 @@ just fetch && just dev
 just win-preflight && just win
 ```
 
-WSLg checks: `echo $WAYLAND_DISPLAY $DISPLAY` → `wayland-0 :0`; `glxinfo -B` → `D3D12 (<GPU>)` (llvmpipe = software, still usable and a good potato test). Force X11 with `WAYLAND_DISPLAY= just dev`; force GL with `VK_LOADER_DRIVERS_DISABLE='*'`; software with `LIBGL_ALWAYS_SOFTWARE=1`. Windows side (once): `winget install Rustlang.Rustup Microsoft.VisualStudio.2022.BuildTools Git.Git Casey.Just Microsoft.PowerShell` with the "Desktop development with C++" workload (MSVC + Windows SDK, incl. `fxc.exe`), then `rustup toolchain install 1.100.1`. Zig on Windows is installed **temporarily for the M0 S2 spike** when testing the static-lib option, and kept only if M0 picks it.
+WSLg checks: `echo $WAYLAND_DISPLAY $DISPLAY` → `wayland-0 :0`; `glxinfo -B` → `D3D12 (<GPU>)` (llvmpipe = software, still usable and a good potato test). Force X11 with `WAYLAND_DISPLAY= just dev`; force GL with `VK_LOADER_DRIVERS_DISABLE='*'`; software with `LIBGL_ALWAYS_SOFTWARE=1`. Windows clone (once, after the skeleton commit): from WSL create the bare remote (`git init --bare -b wip/win-sync /mnt/c/dev/zookeepr.git`, `git remote add win /mnt/c/dev/zookeepr.git`, `git push win HEAD:refs/heads/wip/win-sync`), then on Windows `git clone C:\dev\zookeepr.git C:\dev\zookeepr`; `just win` keeps it current. Windows side (once): `winget install Rustlang.Rustup Microsoft.VisualStudio.2022.BuildTools Git.Git Casey.Just Microsoft.PowerShell` with the "Desktop development with C++" workload (MSVC + Windows SDK, incl. `fxc.exe`), then `rustup toolchain install 1.100.1`. Zig on Windows is installed **temporarily for the M0 S2 spike** when testing the static-lib option, and kept only if M0 picks it.
 
 ### Testing strategy
 
 | Layer | What | How |
 |---|---|---|
-| `zookeepr-proto` | frame codec (split/partial frames, 16 MiB cap), serde round-trips, N−1 handshake selection, management envelope frozen-shape fixtures, layout resolution (two same-basename homes, socket length < 108 bytes, `/mnt/wslg` rejection, `envs/` filenames) | unit |
-| daemon logic | start classification (incl. Windows boot-time tolerance), crash window, safe mode, reconcile of `Running`/`Pending`/`Backoff`, retry rules (clean exit, close, stop vs failed resume), resume ordering, `restart_if_idle` vs concurrent spawn, `PendingSetup` lifecycle (two pending worktrees, idle exit, relaunch, approve, hash change, crash in `setup_running`), completion/seen generations and wait reasons, usage predicate timeline (new install, notice, focus changes, credential change, headless manual refresh) | pure unit tests (deciding code separate from IO) |
+| `zookeepr-proto` | frame codec (split/partial frames, 16 MiB cap), serde round-trips, exact-match handshake and `refused`, management envelope frozen-shape fixtures, layout resolution (two same-basename homes, socket length < 108 bytes, `/mnt/wslg` rejection, `envs/` filenames) | unit |
+| daemon logic | start classification (incl. Windows boot-time tolerance), crash window, safe mode, reconcile of `Running`/`Pending`/`Backoff`, retry rules, resume ordering, `restart_if_idle` vs concurrent spawn, completion/seen generations and wait reasons, usage predicate timeline | pure unit tests (deciding code separate from IO) |
 | `store/` | atomic publication with fault injection at every step; missing primary → `.bak`; quarantine | unit + temp dirs |
-| `git/`, `worktree/` | porcelain parsers (fixtures), create/remove/prune flows, `.worktreeinclude`, guards, slow teardown vs CLI deadline (op id) | integration with real `git` in temp dirs |
+| `git/`, `worktree/` | porcelain parsers (fixtures), create/reuse/remove flows, guards and CLI deadlines | integration with real `git` in temp dirs |
 | `pty/` | spawn `sh -c 'printf hi; exit 3'`, resize, kill, exit code; idle terminal (no wakeups), blocked writer, background descendant holding the slave (exit still reported); Windows `cmd /c echo` through bundled ConPTY | integration (Linux + windows-2022) |
-| daemon e2e | survive client exit, crash → resume, repeated immediate startup crashes → safe mode, normal exit then immediate daemon kill → not resumed, idle exit at 60 s (shortened via test hook), attach paint + credit + repeated overflow while output continues, split UTF-8/CSI/OSC/alt-screen across the paint boundary, resize ordering, large paste rejection, slow reader / XOFF, abrupt GUI death (bridge exits, client uncounted), raw-mode DA/DSR/7501 probe helper (canonical mode off, reads to the protocol terminator, exactly one reply detached and attached) | isolated `ZOOKEEPR_HOME`, real PTYs, never a real instance socket |
+| daemon e2e | survive client exit, crash → resume, repeated immediate startup crashes → safe mode, normal exit then immediate daemon kill → not resumed, idle exit at 60 s (on the virtual clock), attach paint + credit + repeated overflow while output continues, split UTF-8/CSI/OSC/alt-screen across the paint boundary, resize ordering, large paste rejection, slow reader / XOFF, abrupt GUI death (bridge exits, client uncounted), raw-mode DA/DSR/7501 probe helper (canonical mode off, reads to the protocol terminator, exactly one reply detached and attached) | isolated `ZOOKEEPR_HOME`, real PTYs, never a real instance socket |
 | `zookeepr-vt` | recorded byte streams (claude, codex, pi, omp, vim, htop) → screen text/attrs; paint + continuation → re-parse equals screen; mode 9001 survives repaint and `set_from_terminal`; font fixture | `insta` snapshots |
 | UI | `zookeepr-app --smoke` renders one frame and exits 0 | Linux under headless weston/Xvfb, Windows runner |
-| compat | earlier-protocol daemon fixture vs new client (N−1, N−2 via envelope) | CI `compat` job |
-| manual per release | harness × {Linux, WSL, Windows} status (working/blocked/done/interrupted); shortcut collisions incl. Pi `Ctrl+Shift+P/O`, Claude `Shift+Tab`, `Ctrl+Tab` MRU, readline digit args; IME/dead keys (US-Intl, DE, CJK) on Windows/X11/Wayland; WARP in a GPU-less Hyper-V VM; WSL fresh-home deploy, truncated deploy, link repair, headless CLI start with every WSL window closed, `wsl --shutdown` → resume; Windows GUI → bridge → daemon chain from Explorer/WT/VS Code; sandboxed agents | checklist in `docs/` |
+| mutation (D18a) | whether the unit tests above would notice a change in the logic they cover | `cargo-mutants` over the fast suites only (§Mutation testing); PR gate on changed code, nightly ratio ≥ 90 % |
+| manual per release | harness × {Linux, WSL, Windows} status (working/blocked/done/interrupted); shortcut collisions incl. Pi `Ctrl+Shift+P/O`, Claude `Shift+Tab`, positional `Ctrl+Tab`, readline digit args; IME/dead keys (US-Intl, DE, CJK) on Windows/X11/Wayland; WARP in a GPU-less Hyper-V VM; WSL fresh-home deploy, truncated deploy, link repair, headless CLI start with every WSL window closed, `wsl --shutdown` → resume; Windows GUI → bridge → daemon chain from Explorer/WT/VS Code; sandboxed agents | evidence in `docs/checklists/release-evidence.md` (created by M5) |
 
-Rules: every test sets `ZOOKEEPR_HOME` and never touches real harness homes or credentials; suite runs in seconds; no sleeps > 100 ms; real-agent tests are manual (they cost money).
+Rules: every test sets `ZOOKEEPR_HOME` and never touches real harness homes or credentials; suite runs in seconds; no sleeps > 100 ms; real-agent tests are manual (they cost money). In-scope logic tests assert exact values at both sides of every boundary, because mutation testing (below) judges them.
+
+#### Test tiers, E2E and integration (D18b)
+
+The table above lists what is tested; `testing/E2E.md` is the plan for the tests that cross process boundaries and is authoritative for their design. A test lives in the lowest tier that can observe the failure; a bug first found by a journey gets a unit or `fast_*` regression test in the same fix, so mutation testing sees it.
+
+| Tier | What | Build | Where it runs |
+|---|---|---|---|
+| unit + integration-fast (`fast_*`) | injected `Clock`, fakes, no process/socket/PTY/git; whole tier ≤ 60 s | default features | every PR job; the only tier mutation testing runs |
+| int | one subsystem against real dependencies: a real `zookeepr core serve` in a temp `ZOOKEEPR_HOME`, real PTYs, real git, real sockets, `core connect`, fake harnesses; INT-01 … INT-16; test ≤ 10 s | `test-hooks` | PR (`int-linux`, `int-windows`, `pr` scale); nightly (`nightly` scale, matrices) |
+| e2e | journeys E2E-01 … E2E-17 across `zookeepr-app` (headless, through `AppDriver`), bridges, daemons and the CLI called from managed terminals; crash, restart, upgrade, reboot simulation; ≤ 90 s per journey on PR | `test-hooks`; app also `ui-test` | PR fast tier on Linux and Windows; nightly full |
+| e2e (WSL) | E2E-20 … E2E-23 and WSL variants: real native + WSL topology | `test-hooks`; musl `linux/zookeepr` with `test-hooks` | self-hosted Windows + WSL2 runner (user action), nightly; until it exists, manual and `human-pending` |
+| manual | real harnesses, real reboots, real WSL idle timeouts as evidence, Explorer/WT/VS Code launch, IME | release build | per release (M5.X3, M5.X4) |
+
+- **Harness.** All helpers live in the test-only crate `zookeepr-testkit` (`Instance`, `TestApp`, `Mirror`, `Repo`, `Cli`, `AppDriver`, `Clock`, `Journey`, and the binaries `zk-fake-harness`, `zk-test-block`, `zk-probe`, `zk-emit`, `git-shim`). `just e2e-build` builds the binaries under test into `target/e2e/bin/`; a missing one fails, never skips.
+- **Fake harnesses.** `claude`, `codex`, `pi` and `omp` are one Rust binary, `zk-fake-harness`, driven by `.zkfake` scripts and a control channel; it replaces POSIX-sh fakes so it also runs on Windows. Real harnesses are never used in automated tests.
+- **`AppDriver`** launches the real `zookeepr-app` headless (`ui-test` + `test-hooks`, `--e2e-control stdio`) with the production `CoreTransport`. It is built in M2.X3 and depends on M0.S3 confirming that the headless window can be pumped by external IO; until then M1 journeys use the wire-level `TestApp`/`Mirror`; fallback: a hidden window (Windows) or `weston --backend=headless` (Linux) with the same control protocol.
+- **Scale and determinism.** `ZOOKEEPR_TEST_SCALE=pr|nightly` sets iteration counts; product timers run on virtual time; seeds come from `ZOOKEEPR_TEST_SEED`; nextest `retries = 0`; flaky tests are quarantined only with an issue link and the user's approval (cap 2 %), never retried.
+- **Runtime budgets.** PR fast tier: push to green on the required Linux checks ≤ 10 min warm; Windows PR ≤ 15 min.
+- **Test hooks.** Every hook exists only behind the cargo feature `test-hooks`, which release builds never enable; the release check `just no-test-hooks` (AC-ENV-18, AC-BUILD-19 and `release.yml` all run it) searches for every name in `ci/test-hook-names.txt`, the single list created in M1.X7: every `ZOOKEEPR_TEST_` name, the `test-hooks` and `ui-test` features, `--fixture`, `test.clock`, `test.release`, `test.screen_dump`, `--e2e-control` and `test/bootstrap.toml`. A task that adds a hook appends its name to that file in the same PR.
+  - Existing (acceptance files): the bootstrap file `<h>/test/bootstrap.toml` with direct `core serve`; `ZOOKEEPR_TEST_FAULT=<point>` (points include `connect.eperm`, the CLI's injected `EPERM` on connect, and `proto.reject`, the forced rejection), `ZOOKEEPR_TEST_CLIENT_QUEUE_CAP`, `ZOOKEEPR_TEST_PROTO`, `ZOOKEEPR_TEST_FS_AUDIT` (there is no `ZOOKEEPR_TEST_IDLE_MS`: the virtual clock below covers idle exit); wire `test.screen_dump`; the fixture HTTP transport (`<h>/test/http.json`, `http-requests.jsonl`, `ZOOKEEPR_TEST_HTTP_TIMEOUT_MS` for the shortened timeout, HOLD point `usage.after_provider` for the hold after provider completion); `ZOOKEEPR_TEST_INTEROP_LAUNCHER` (fake interop launcher), `ZOOKEEPR_TEST_REGISTRY_FILE` (registry reader), `ZOOKEEPR_TEST_SPAWN_LOG` (spawn recorder) and `ZOOKEEPR_TEST_PROC_ROOT` (`/proc` read counter).
+  - Adopted for D18b (eight): `ZOOKEEPR_TEST_CLOCK=virtual` + wire `test.clock {advance_ms}` (virtual time for every daemon timer, through the `Clock` seam); `ZOOKEEPR_TEST_BOOT_ID_FILE` (boot identity, for reboot simulation); `ZOOKEEPR_TEST_BUILD=<ver+hash>` (reported build and versioned-dir name, so an "old core" needs no old binary); `ZOOKEEPR_TEST_HOLD=<point>` + wire `test.release {point}` (holds `worktree.create`, `worktree.remove.wait_exit`, `usage.fetch`, `usage.after_provider`, `resume.spawn` open); `ZOOKEEPR_TEST_CONPTY=inbox` (forces the inbox ConPTY); `ZOOKEEPR_TEST_JOB=<name>` (Windows: the daemon joins a named test job after its breakaway check, for cleanup); the app's `--e2e-control stdio`; the app's `ZOOKEEPR_TEST_ENVS=<json>` (extra pseudo environments on Linux).
+  - UI test variables (only with the app's `ui-test` feature): `ZOOKEEPR_TEST_UI_BACKEND`, `ZOOKEEPR_TEST_UI_REPORT` and the app's `--fixture`.
+  - Testkit-only knobs: `ZOOKEEPR_TEST_SCALE`, `_SEED`, `_CAPS`, `_KEEP_ARTIFACTS`, `_BIN_DIR`, `_WSL_DISTRO`, `_ALLOW_WSL_SHUTDOWN` and the sentinels `ZOOKEEPR_TEST_REG_SENTINEL`, `ZOOKEEPR_TEST_CALLER_ONLY`, `ZOOKEEPR_TEST_SECRET_SENTINEL`. The testkit reads them and never passes them to the daemon unless a hook above explicitly says so.
+  - Hooks are thin IO-side switches outside the mutation scope; a decision that needs one (the virtual clock) goes through the existing `Clock` seam, so unit tests mutate the same code.
+
+### Mutation testing (D18a)
+
+Green tests show the code runs; mutation testing shows the assertions would notice a change. `cargo-mutants` rewrites one expression at a time in in-scope functions (a return value, an operator, a match arm, a call) and reruns the fast suites. A mutant that fails no test is *missed*. The implementation agent's self-check and the PR gate are the same command, so a task is not done while its changed code has a missed mutant.
+
+**Tools.** `cargo-mutants` and `cargo-nextest`, pinned in M0.B10 at `cargo-mutants` 27.1.0 and `cargo-nextest` 0.9.152 (checked on 2026-12-14; M0.B10 re-checks and records the pins in `DECISIONS.md`). `cargo install --locked cargo-mutants@=<pin> cargo-nextest@=<pin>` on the dev box and in every job that runs mutants; the installed binaries are cached on the pins. `#[mutants::skip]` needs the `mutants` crate (≥ 0.0.3, a regular dependency, no effect on compiled code) in each in-scope crate; `deny.toml`, the notices and the `zookeepr-proto` boundary check (no I/O dependency) allow it.
+
+**`.cargo/mutants.toml`** (the path cargo-mutants reads by default; D18a calls it `mutants.toml`). Every entry carries a `#` reason, checked by `just mutants-skips-check`. M0.B10 ships this file; each task that adds a logic module adds its glob in the same PR.
+
+```toml
+test_tool = "nextest"                  # fail-fast, one process per test; filtered to the fast suites by profile `mutants`
+additional_cargo_args = ["--locked"]
+additional_cargo_test_args = ["--profile=mutants"]   # the nextest profile in .config/nextest.toml; test-only args, so build invocations never see `--profile` (M0.B10 verifies this with cargo-mutants 27.1.0)
+timeout_multiplier = 3.0               # test timeout = 3 x the baseline test time; the floor is CARGO_MUTANTS_MINIMUM_TEST_TIMEOUT=10 (set by the justfile)
+
+examine_globs = [                      # in scope: pure logic (deciding code, not IO shells)
+  "crates/zookeepr-proto/src/**/*.rs",     # frame codec, layout/path/socket resolution, envelope shapes, usage/status types
+  "crates/zookeepr/src/core/**/*.rs",      # start classification, crash window, safe mode, reconcile, retry/backoff, resume order, idle exit
+  "crates/zookeepr/src/agent/**/*.rs",     # status machine, completion/seen generations, wait reasons, harness table
+  "crates/zookeepr/src/usage/**/*.rs",     # scheduler, merge/stale policy, backoff, provider mapping
+  "crates/zookeepr/src/git/**/*.rs",       # porcelain parsers, command table
+  "crates/zookeepr/src/worktree/**/*.rs",  # create/reuse/remove decisions
+  "crates/zookeepr/src/cli/**/*.rs",       # envelope and error mapping
+  "crates/zookeepr/src/store/**/*.rs",     # atomic publication order, `.bak` recovery, quarantine, migration ladder
+  "crates/zookeepr/src/env/**/*.rs",       # terminal env and strip list, shell detection, shell-integration selection
+  "crates/zookeepr-app/src/vm/**/*.rs",    # app logic and view models, all `src/vm/*.rs`: tree order, tabs, `attention.rs`, `reconnect.rs` backoff, `mirror_lru.rs` LRU policy, palette ranking, usage text (no `gpui` import)
+]
+exclude_globs = [                      # out of scope (D18a); exclusion wins over examine_globs
+  "crates/ghostty-vt-sys/**",              # FFI
+  "crates/zookeepr-vt/**",                 # glue over the C API; covered by recorded-stream snapshots
+  "crates/zookeepr/src/pty/**",            # platform syscalls (rustix, ConPTY, job objects)
+  "crates/zookeepr/src/ipc/platform/**",   # platform syscalls (sockets, peer credentials, detach)
+  "crates/zookeepr/src/store/sys.rs",      # platform syscalls inside an examined directory (fsync, ReplaceFileW)
+  "crates/zookeepr/src/env/sys.rs",        # platform syscalls inside an examined directory (registry, environment blocks)
+  "crates/zookeepr-app/src/ui/**",         # GPUI rendering; covered by the UI pixel tests
+  "**/bindings_*.rs",                      # generated bindings
+  "**/build.rs",                           # build scripts
+  "crates/*/src/main.rs",                  # entry points hand off to modules
+]
+exclude_re = [                         # out-of-scope code inside in-scope files
+  "<impl Debug for .*>::fmt",              # formatting only, no behaviour contract
+  "replace sys_[a-z0-9_]+ ",               # thin syscall wrappers named `sys_*` (platform code is otherwise confined to pty/ and ipc/platform/)
+]
+```
+
+The app keeps its view-model logic in `vm/` (no `gpui` import, checked) and its painting in `ui/`, so the rendering exclusion is a directory and the logic stays in scope. IO shells that sit beside deciding code in an examined directory are excluded file by file in the same list, each with a reason. `just mutants-scope-check` compares `cargo mutants --list-files --json` with `ci/mutants-scope.toml` (`must_include` and `must_exclude` globs; a top-level module of an in-scope crate that is in neither list fails), so a logic module cannot be dropped from scope and an out-of-scope one cannot sneak in.
+
+**Keeping runs fast.** Each mutant costs an incremental build plus one run of the suite, so the suite must be small and deterministic:
+- Deciding code is pure and unit-tested in `src/` (`#[cfg(test)]`) with an injected `Clock` and fakes (`HttpTransport`, `Runner`); the logic modules open no real PTY, socket or network. Timeouts are deadlines on bounded waits, never sleeps.
+- The mutation suite is nextest profile `mutants` in `.config/nextest.toml`: `default-filter = "kind(lib) | kind(bin) | binary(/^fast_/)"` and `fail-fast = true`, with a per-test `slow-timeout` (`terminate-after`) so a hang fails the test. It runs unit tests plus integration targets named `fast_*` (pure, in-memory, no spawn). **E2e, real-PTY, git/worktree integration, perf and UI pixel suites are not in it**, because a name not starting with `fast_` is excluded by default and the UI target has `required-features = ["ui-test"]`, which the mutation run never enables. Mutants therefore run only the fast suites. A `test-hooks` or `ui-test` feature is never added to `additional_cargo_args` or `additional_cargo_test_args`.
+- Budget: the profile's suite (build excluded) runs in at most 60 s, target ≤ 15 s on ubuntu-24.04; `just mutants-filter-check` fails above 60 s. M2.X2 records the real number.
+- No behaviour is asserted only in a doctest in an in-scope crate (nextest does not run doctests).
+- Each mutant is tested by its own package's suite (cargo-mutants' default), so `zookeepr-proto` must pin its contract with its own tests; a downstream crate's test does not count.
+- `--jobs 2` locally and in the PR job (one build tree per job; cargo-mutants warns above 8). Tests are parallel-safe: each sets its own temp `ZOOKEEPR_HOME` and binds no fixed port. Trees are copied with `third_party/` (cargo-mutants' `gitignore` default is off), and a shared `ZIG_GLOBAL_CACHE_DIR` keeps `ghostty-vt-sys` from redoing the Zig dependency fetch per tree.
+
+**Recipes** (`justfile`; scripts in `ci/`; `mutants-diff` ships in M0.B10 and every other row in M2.X2, see the canonical [recipe table](#recipes-justfile)):
+
+| Recipe | Does |
+|---|---|
+| `just mutants-diff [base=origin/main]` | The self-check. `git add -N .` (so new files appear), then `ci/mutants-gate.sh pr <(git diff $(git merge-base <base> HEAD))`, i.e. `cargo mutants --in-diff … --jobs 2` on the working tree. Exit 0 = no missed mutant in changed code |
+| `just mutants [cargo-mutants args…]` | Full local run, `--jobs 2`; accepts `--shard k/n`, `--file`, `--package` to narrow it |
+| `just mutants-report [dirs…]` | `ci/mutants-report.sh`: merge `mutants.out*` dirs, print the ratio, write `report.md` + `report.html` |
+| `just mutants-skips-check` | the skip-reason grep (below) |
+| `just mutants-scope-check`, `just mutants-filter-check` | the scope manifest and the test-filter checks above |
+| `just mutants-canary` | the seeded-mutant fixture: red / green / timeout cases |
+
+**Gate script exit rules** (`ci/mutants-gate.sh`, built on cargo-mutants' exit codes 0 clean, 2 missed, 3 timeouts only, 4 baseline failing, 5/6 bad diff, 1/70 usage or internal): `pr` mode passes on 0 and 3 when `outcomes.json` shows no missed mutant, so a timeout counts as caught; it fails on 2, 4, 5, 6, 1 and 70. A diff with no mutants (docs, tests, excluded code) exits 0. `shard` mode (nightly) passes on 0, 2 and 3 so that results are published, and fails on the rest.
+
+**CI.**
+- **PR** (`mutants-pr` in `ci.yml`, ubuntu-24.04): `cargo mutants --in-diff <(git diff origin/main...) --jobs 2` via the gate script. `fetch-depth: 0` makes `origin/main...` resolve. Only changed code is tested, so the cost scales with the PR.
+- **Nightly** (`mutants-nightly.yml`, M2.X2): `cargo mutants --shard k/8 --sharding round-robin --no-shuffle --jobs 2` for k = 0..7 (`fail-fast: false`, identical arguments in every shard), each uploading its `mutants.out` as `mutants-shard-k`. The baseline is not skipped, because `timeout_multiplier` needs it. `n` is chosen so every shard has ≥ 10 mutants and finishes in about 30 min; M2.X2 sets it from the measured mutant count. A `report` job (`if: always()`) downloads the shards, runs `ci/mutants-report.sh`, appends `report.md` to the job summary, uploads `mutants-report` (`report.md`, `report.html`, merged `outcomes`), and fails below 90 %.
+- **Release** (M5): `release.yml` job `mutation-gate` fetches the `mutants-report` of the tagged commit (dispatching the nightly workflow first if none exists) and requires ≥ 90 %.
+
+**The 90 % threshold** is computed only in `ci/mutants-report.sh`, over the in-scope mutants of all shards: `ratio = (caught + timeout) / (caught + timeout + missed)`. A timeout counts as caught (the mutation hung or looped, which a test would also notice), and unviable mutants (they do not compile) are excluded from both sides. Pass is `ratio ≥ 0.90`, checked in integers (`100 × (caught + timeout) ≥ 90 × (caught + timeout + missed)`); zero mutants is a pass with the ratio shown as n/a. The report also lists every missed mutant with its diff file and every skip with its reason (D18a).
+
+**Skips need a reason.** `#[mutants::skip]` (also inside `cfg_attr`, also `#![mutants::skip]` and `#[mutants::exclude_re(...)]`) is allowed only for a hang-prone function, a provably equivalent mutant, or code that cannot be tested in-process; a missed mutant is otherwise fixed by a better test. `just mutants-skips-check` greps `crates/**/*.rs` for those attributes and fails unless the line directly above each is `// mutants: <reason>` (reason ≥ 10 characters), and it fails on an `exclude_globs`/`exclude_re` entry in `.cargo/mutants.toml` without a `#` reason. `mutants-pr` runs it, and the report lists every skip with `file:line` and reason.
+
+**Writing tests that kill mutants.** Table-driven tests with the exact expected value; both sides of each boundary (a 29 s and a 31 s backoff, not only "grows"); each operand of `&&`/`||` flipped on its own; every `match` arm reached; return values asserted, never only `is_ok()`; state-machine tests assert the resulting state and emitted event, not "did not panic". A surviving mutant that looks equivalent is first treated as dead or redundant code and removed.
 
 ---
 
@@ -1259,9 +1352,11 @@ This is the **one canonical budget matrix**; M0 measures the GPUI-dependent rows
 
 | Metric | Target (P1 unless stated) | How measured |
 |---|---|---|
-| App-owned timers while idle | **0** registered timers/animation frames in app, daemon, bridge, keeper when no output, window unfocused, usage footer with countdowns visible (countdown tick paused when unfocused) | trace instrumentation of every timer/`recv_timeout` arm; this is a pass/fail code property |
+| App-owned timers while idle | **0** registered timers/animation frames in app, daemon, bridge, keeper when no output and window unfocused or hidden; no working-animation timer when unfocused, hidden, reduced motion is enabled, or no working agents are visible | trace instrumentation of every timer/`recv_timeout` arm; this is a pass/fail code property |
+| Working indicator | ≤ 8 fps only while a working agent is visible in the focused window; static under reduced motion | frame/timer traces across visibility, focus and reduced-motion transitions |
 | Observed idle wakeups (same scenario) | daemon, bridge, keeper: ≤ 0.1/s each; app: ≤ 1/s incl. GPUI, compositor and driver wakeups, reported separately | `perf stat -e sched:sched_switch` / `pidstat -w`; Windows ETW CSwitch |
 | First frame after launch | p95 < 300 ms warm, < 1 s cold; black from the first frame | process start → first present (trace log) |
+| App RSS, tray-only, zero windows | ≤ 40 MB | VmRSS / Windows private working set; after window and GPU resources are destroyed |
 | App RSS, 1 env, 1 visible terminal (10k lines) | ≤ 120 MB | VmRSS / Windows private working set |
 | App RSS, 4 terminals (1 visible + LRU 2 + 1 detached) | < 150 MB | same |
 | Daemon RSS | ≤ 15 MB idle + ≤ 10 MB per terminal at full scrollback | libghostty `MEMORY_USAGE` + RSS |
@@ -1277,12 +1372,20 @@ This is the **one canonical budget matrix**; M0 measures the GPUI-dependent rows
 
 ---
 
+## Open questions
+
+- Allow terminals outside projects (a scratch shell)? Default: **no**; add `~` as a plain-folder project instead.
+
 ## Risks
 
 Ranked by impact × likelihood.
 
 | # | Risk | Impact | Mitigation | Retired by |
 |---|---|---|---|---|
+| 0d | GPUI screen-reader support is incomplete | Medium: accessible names or navigation unavailable to assistive technology | M0 S3 investigates exposed accessibility APIs and screen-reader behaviour; record limitations and address supported controls in M5 | M0 S3 + M5 |
+| 0a | GPUI exits or retains GPU resources with zero windows | High: tray-only mode fails or wastes memory | M0 S3 verifies the event loop remains alive, window and GPU resources are destroyed, and tray-only RSS is ≤ 40 MB; fallback must pass the same gate | M0 S3 |
+| 0b | Linux has no StatusNotifierItem host | Medium: tray would be inaccessible | Detect no host and quit on close; cores keep running | M1 |
+| 0c | Windows toast AUMID or Start-menu shortcut missing | Medium: notifications fail | Install shortcut with matching AUMID; test installed and dev-shortcut paths, document uninstalled dev behavior | M3 + M5 |
 | 1 | GPUI fails the gate: idle wakeups (one audit: 743 ms CPU/idle min), no guaranteed WARP adapter (D3D11 path doesn't request WARP explicitly), WSLg/llvmpipe glitches | High: UI stack swap | explicit `x11` + `wayland` features; the spike logs compositor, adapter/backend and RSS and must meet the [budget matrix](#performance-budgets) incl. ≥ 30 fps on P2; prefer a small documented backend fix in `PATCHES.md`; the winit + wgpu + glyphon fallback (D25) shares GPUI's wgpu paths, so it is adopted only after it passes the same gate on the failing configuration | M0 GPUI spike |
 | 2 | OSC 7501 status breaks in transport or integration (callback wiring, probe reply path, ConPTY passthrough) although the 1.1.0 API exists | High: no status | M0 S1 callback + probe test on Linux; M0 S4 bidirectional ConPTY test; recorded harness streams in CI | M0 build + ConPTY spikes |
 | 3 | Zig 0.17 static musl and Windows MSVC builds unproven (Herdr used 0.16); `ring` cross-C for musl; musl malloc slows parsing | High: no daemon binary | spike both targets; DLL default on Windows; `zig cc` for ring; measure and add an allocator if needed | M0 build spike |
@@ -1294,21 +1397,20 @@ Ranked by impact × likelihood.
 | 6a | Crash loop resumes the crashing terminal forever, or resumes a normally exited one | Medium-High | synchronous marker + crash window before recovery; synchronous lifecycle writes; repeated-crash and exit-then-kill tests | M1 |
 | 6b | Mirror corruption across repaint/resize (orphaned escape suffix, old-width bytes parsed at new width) | Medium-High: garbled screens | `PAINT_BEGIN/END`, continuation tracking, size owner + `SIZE_APPLIED`, input gating; split-sequence and resize tests | M1 |
 | 6c | Non-systemd Linux: descendants that ignore SIGHUP outlive the daemon; resume duplicates a live agent | Medium | `killpg`, pid/start-time duplicate check before resume (`Stopped{still_running}`), documented weaker guarantee | M3 |
-| 7 | Claude OAuth endpoint 429s / ToS; honest UA rejected | Medium: Claude usage missing, account risk perception | statusline primary, skip when fresh, single watched poller, Retry-After binding, notice, switches; statusline-only fallback | M4 |
+| 7 | Claude OAuth endpoint 429s / ToS; honest UA rejected | Medium: Claude usage missing, account risk perception | statusline primary, skip when fresh, single watched poller, Retry-After binding, per-provider switches; statusline-only fallback | M4 |
 | 8 | Codex OSC 7577 not emitted (older versions, non-eligible launches incl. Windows); `resume --last` picks the wrong session | Medium: wrong conversation resumed | authenticated 7577 where available; otherwise labelled `session_ambiguous`, never two panes on one guessed id; backoff to Stopped | M3 |
 | 9 | Nerd Font licensing (aggregate incl. unlicensed Font Logos) | Medium: ship blocker | audit exact file; build without uncleared sets; `licenses/` | M0 audit, M5 notices |
 | 10 | IME / dead keys broken in GPUI (Herdr patches Win1, L3, L6) | Medium: unusable for non-US users | test matrix; vendor + `PATCHES.md` only when bitten | M1 |
 | 11 | Sandboxed agents (Claude bwrap, Codex workspace-write) can't `connect()` to the socket | Medium: CLI unusable inside sandboxes | `sandbox_denied` + skill hint to escalate; test Codex in WSL early | M3 |
 | 12 | Resume storm on weak PCs (several Node agents) | Medium | shells first, 2 agents at a time, output-or-3 s gating, backoff | M3 |
-| 13 | Old daemon / new app protocol drift during update windows; silent restart races a new spawn | Medium | one `proto` integer, additive-only within it, N/N−1, stable management envelope for any version, atomic `restart_if_idle`, CI `compat` job | M1 + CI |
+| 13 | Old daemon / new app protocol drift during update windows; silent restart races a new spawn | Medium | one `proto` integer, additive-only within it, exact match required, stable management envelope for any version, atomic `restart_if_idle` | M1 |
 | 14 | AF_UNIX on Windows: ACL inheritance, AV/EDR, long or non-ASCII `%LOCALAPPDATA%` paths (≥ 108 bytes) | Low-Medium | explicit owner DACL + socket ACL check + second-user denial test; < 108-byte check; named pipe fallback (overlapped I/O) only if needed | M0 AF_UNIX spike |
 | 15 | Windows `.cmd` shims: 8191-char prompt limit, escaping | Low-Medium | real `.exe`, then node entry point; `prompt_too_long`/`prompt_unencodable` (no paste fallback, D40) | M3 |
 | 15a | Hosted runner retirement (ubuntu-22.04 on 2027-04-17) silently raises the glibc baseline | Low-Medium | `ubuntu-24.04` runners + pinned 22.04 build container + clean 22.04 smoke job | CI setup |
-| 15b | Default chords collide with harness shortcuts (Pi `Ctrl+Shift+P/O`) | Low-Medium | `[keys]` rebinding, "Send next chord to terminal", documented collisions, manual checks per harness | M1 + M3 |
+| 15b | Default chords collide with harness shortcuts (Pi `Ctrl+Shift+P/O`) | Low-Medium | `[keys]` rebinding, documented collisions, manual checks per harness | M1 + M3 |
 | 15c | Same-user socket grants full terminal control; agents can drive each other | Low-Medium (accepted trust model) | owner-only socket, no elevated daemon by default, explicit `docs/security.md` | M5 docs |
 | 16 | Double parse (daemon + mirror) memory/CPU | Low | attach visible + LRU 2 only; measure paint cost and two busy hidden LRU tabs; reduce hidden attachment if the budget fails | M1 measurement |
 | 17 | GPUI Windows release needs `fxc.exe` on a Windows host | Low | native MSVC (D17); CI windows-2022 | M0 |
-| 18 | `.worktreeinclude` on huge ignored trees (`node_modules`) | Low | listing intersection, measure; document | M2 |
 | 19 | Git version spread (Ubuntu 20.04 git 2.25) | Low | `git_too_old` below 2.31; newline porcelain below 2.36 | M2 |
 | 20 | WSL registry discovery incomplete or WSL not installed | Low | `wsl -l -q` fallback after confirming the WSL service exists (no installer launch) | M1 |
 
@@ -1320,13 +1422,13 @@ Ranked by impact × likelihood.
 |---|---|---|
 | Herdr core (`hc`) | framing `wire.rs`; lock/autostart dance (`client.rs`, `server.rs`); detached spawn (`platform/windows.rs:778-860`); PTY code shape incl. the cancellable poll over master + stop fd (`platform/unix.rs`, `windows_pty.rs`, `windows_env.rs`); `paint_with_reflow` + continuation appended outside the painter, zero-history recovery paints (`viewers.rs`); 7501 status store (`status.rs`, but with a completion generation instead of "any departure from working"); restart backoff (`kept.rs`); bundled ConPTY pin; static musl release | holder processes, tails, adoption, DRAIN; machines/SSH/iroh; templates, notes, parent/child; `hc attach` multi-viewer; query stripping relay; stitch; file put/edit; labels/doc CAS; executing OSC 7577-reported resume argv/cwd (we take only the validated UUID); separate 9001 mode scanner (ghostty 1.1.0 tracks it); sweeps; env capture/handoff; 2 Hz foreground polling; sessions; OpenRPC/plain mode; self-update; tokio |
 | Herdr app | GPUI terminal painter (`RowOp`, `keep_rows`), sprites, Windows titlebar, sidebar arrangement (`defaults/layouts/main.json`), blocked > done > working > idle ranking, "seen" turn tracking, `hc connect` child-bridge pattern, `write_atomic` | ~40 vendored GPUI patches (start with none), QuickJS mods, right files panel, split layouts, one-global-distro WSL, keep-awake forever |
-| Orca | worktree base probe order + `branch.<b>.base`; setup SHA-256 trust; no focus steal from CLI; skill-stub pattern (`orca skills get`); `--no-daemon` for Codex; `sandbox_denied` hint; usage sources, 15 min/5 min/backoff rules, 80/90 tone, stopped-distro "never boot" rule; Job Object + `dwFlags = 0`; "only lock holder touches the endpoint" | Electron/xterm.js, TS daemon + live handover (74 protocol versions), hooks into agent configs, WSL Node runtime/relay, UNC credential reads, 13 providers, spend/credits, bottom status bar, kanban, `orca.yaml` |
-| Conductor | fetch-then-branch from `origin/<default>`, `.worktreeinclude`, 10-port block | Mac-only chat app, bundle size |
-| Paradev | "Quit and stop all terminals" vs window close (D12), wait-for-setup before agent, Clear Status | hooks/wrappers for status |
+| Orca | worktree base probe order; no focus steal from CLI; skill-stub pattern (`orca skills get`); `--no-daemon` for Codex; `sandbox_denied` hint; usage sources, polling and backoff rules, stopped-distro "never boot" rule; Job Object + `dwFlags = 0`; endpoint locking | Electron/xterm.js, TS daemon + live handover, hooks into agent configs, UNC credential reads, extra providers, spend/credits, bottom status bar, kanban, repository scripts |
+| Conductor | fetch-then-branch from `origin/<default>` | Mac-only chat app, bundle size |
+| Paradev | "Quit and stop all terminals" vs window close (D12) | Clear Status, hooks/wrappers for status |
 | Claude Code agent view / cmux | needs-input-first attention, show the question text (7501 `msg`) | LLM summaries, hook-based status |
-| Zed | BEL in unfocused terminal → attention (D30), MRU `Ctrl+Tab` | — |
+| Zed | — | BEL attention, MRU `Ctrl+Tab` (scope review) |
 | VS Code | sibling `<repo>.worktrees/<name>` default (D33) | — |
-| Cursor/Grok Build | per-OS setup keys (`setup_windows`) | count-based auto-deletion ignoring git status |
+| Cursor/Grok Build | — | repository scripts and count-based auto-deletion ignoring git status |
 | workmux / agent-deck | small CLI surface, `agent send/output` naming | tmux dependence, screen scraping |
 | Ecosystem-wide anti-patterns | — | worktrees in temp dirs or inside the repo, telemetry, permission-bypass defaults, chatty WSL probing, one web renderer per terminal |
 
@@ -1346,4 +1448,4 @@ Not v1 work (DECISIONS "Deferred past v1"); each needs its own decision to come 
 - Harness hook fallbacks for status.
 - A generic `exec` RPC (the subprocess runner stays daemon-internal).
 - Holder processes and live daemon handover.
-- Autostart at login.
+- `.worktreeinclude` copying of ignored files and `ZOOKEEPR_PORT` port blocks (D34).

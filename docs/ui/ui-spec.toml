@@ -1,0 +1,695 @@
+# zookeepr UI spec: machine-readable values for docs/ui/ACCEPTANCE.md.
+#
+# Tests load every colour, metric, font size/weight, swatch, timing and limit from this file and never
+# hard-code them. Units: px are logical pixels at scale 1; times in ms or s as named; colours are sRGB hex.
+# Source tags: D<n> = docs/DECISIONS.md, R<n> = docs/mockups/DESIGN-NOTES.md rules, PLAN §x = docs/PLAN.md,
+# M<n>.<id> = docs/ROADMAP.md task, c3:<line> = docs/mockups/layout-c3.html, f3:<line> = docs/mockups/flows-v3.html,
+# tok:<line> = docs/mockups/shared/tokens.css.
+# Values marked "accepted default" were PROPOSED and were accepted in the 2026-12-14 scope review.
+# Values marked PROPOSED have no source; they are test parameters or gaps listed in ACCEPTANCE.md §Conflicts and
+# gaps and need Main/user confirmation. Values marked CONFLICT differ between sources; the chosen value is first.
+
+spec_version = 1
+
+# ---------------------------------------------------------------------------------------------------------------
+[colors]
+# R0 token set; PLAN §Theme tokens. These are the only non-status chrome colours.
+bg = "#000000"              # D27 "true #000 everywhere"; R0 --bg; PLAN §Theme tokens
+line = "#1c1c1c"            # R0 --line (hairlines); tok:13
+line_strong = "#3a3a3a"     # R0 --line-strong (popover, dialog, control edges); tok:14
+fill_hover = "#0f0f0f"      # R0 --fill-hover; R2; tok:15
+fill_selected = "#1a1a1a"   # R0 --fill-selected; R1, R11; tok:16
+input_selection = "#3a3a3a" # R0 text selection inside inputs; tok:17; c3:136
+fg_strong = "#f0f0f0"       # R0 --fg-strong; tok:26
+fg = "#d0d0d0"              # R0 --fg; tok:25
+muted = "#8a8a8a"           # R0 --muted (6.1:1 on black, 5.0:1 on fill_selected); tok:27
+faint = "#6b6b6b"           # R0 --faint (3.9:1, icons and stopped states only); c3:9; f3:5 (tok:28 legacy #4a4a4a is superseded)
+scroll_thumb = "#2a2a2a"    # PLAN §Theme tokens (scroll indicator, terminal only)
+caret = "#f0f0f0"           # R5 caret is a 1 px fg_strong bar; c3:63; f3:73
+picker_handle = "#ffffff"   # custom colour picker ring and hue bar borders; c3:157-158 (only inside the picker)
+
+# Scrim: modals and the palette dim the background with black (D27 [user]; R14 "black scrim at 60 %").
+scrim = "#000000"           # D27; c3:128; f3:68
+scrim_opacity = 0.60        # R14; c3:128 rgba(0,0,0,.6); f3:68
+disconnected_dim_opacity = 0.60  # PLAN §States "frames frozen, dimmed 60 %"
+
+# Which tokens may colour text in chrome (R0: three text greys; R10: colour only on glyphs; R13 error action text).
+text_tokens = ["fg_strong", "fg", "muted"]                  # R0; Do/Don't "3 text greys"
+text_tokens_state = ["error", "blocked"]                     # R6 error line, R13 destructive action, R10 usage >= 80/90 %, rail badge
+icon_only_tokens = ["faint"]                                 # R0 "--faint … icons only"
+# Neutral chrome colours: anything else in a chrome region must be a status colour, swatch, or an exempt region.
+chrome_neutrals = ["bg", "line", "line_strong", "fill_hover", "fill_selected", "input_selection", "fg_strong", "fg", "muted", "faint"]
+
+# Colours that must never appear in chrome regions (R0 deleted tokens; DESIGN-NOTES §2 trope 13 off-palette hues;
+# flows-v2/layout-c2 fixes). Terminal grid pixels are exempt (ANSI palette may legitimately contain #e5c07b).
+forbidden = [
+  "#0c0c0c", "#161616",                                      # --surface, --surface-hi (R0 delete); tok:22-23
+  "#4a4a4a",                                                 # legacy --faint; tok:28
+  "#e5c07b", "#f0705f", "#26344a",                           # --warn, --crit, --selection-bg (R0 delete); tok:37-39
+  "#ffb454", "#58c6ff", "#72dfac", "#ff7979", "#ffbd66", "#a7a7a7",  # layout-c2 off-palette status (DESIGN-NOTES layout-c2 fix 11)
+  "#69c8ff", "#ff9870", "#83d6a0", "#ffb095", "#a9c8ff",     # flows-v2 off-palette (fix 7)
+  "#1b222a", "#101a17", "#485b55", "#4b4429", "#6e5725",     # tinted selection, callout, match blocks (tropes 2-3)
+  "#252525", "#111111", "#101010", "#545454", "#5b5b5b",     # ad-hoc greys (layout-c2 fixes 2, 8, 9; flows-v2 fix 7)
+]
+
+[colors.ansi]
+# Terminal palette "zookeepr-oled" (PLAN §Theme tokens; research/ui-stack.md §5); terminal grid only.
+black = "#1e1e1e"           # PLAN "colour 0 = #1e1e1e"; tok:45
+red = "#e06c75"             # tok:45
+green = "#98c379"           # tok:45
+yellow = "#e5c07b"          # tok:45
+blue = "#61afef"            # tok:46
+magenta = "#c678dd"         # tok:46
+cyan = "#56b6c2"            # tok:46
+white = "#d0d0d0"           # tok:46
+bright_black = "#6b6b6b"    # PLAN "bright black #6b6b6b"
+default_fg = "#d0d0d0"      # tok:61 .term color var(--fg)
+default_bg = "#000000"      # D27
+
+# ---------------------------------------------------------------------------------------------------------------
+[status]
+# D27 Signal palette [user]; R10; PLAN §Theme tokens. Glyphs are codicons from Symbols Nerd Font Mono (set 01,
+# archive/round-2/status-v2.html:83), except blocked, which is a Geist "!" at regular weight (R10).
+glyph_box = 14              # R10 "one glyph in a 14 px box"; c3:29
+lead_slot = 16              # tree/agents lead slot that holds the glyph; c3:76
+min_contrast_on_bg = 7.9    # D27 "each is >= 7.9:1 on black"
+# Display priority for roll-ups (worktree row from its tabs). PROPOSED: derived from Attention order (M3.U2: blocked first, then done-unseen).
+rollup_priority = ["blocked", "error", "done", "working", "resuming", "idle"]
+
+[status.working]
+color = "#55c7ff"           # D27
+glyph = "eb19"              # codicon loading; R10; c3:210; f3:150
+animated = true             # D27 "Working is animated", the only animation
+
+[status.blocked]
+color = "#ffc044"           # D27
+text = "!"                  # R10; c3:209-210; f3:151
+font = "ui"                 # c3:30 font: 400 14px/14px var(--ui)
+size = 14                   # c3:30
+weight = 400                # R10 "same weight as the codicons"; c3:30; f3:17
+
+[status.done]
+color = "#65de9a"           # D27
+glyph = "eab2"              # codicon check; c3:210; f3:152
+
+[status.idle]
+color = "#a4a4a4"           # D27
+glyph = "ebb5"              # D27 [user] "thin circle" U+EBB5 (c3:210); f3:153's eabc is superseded. Worktrees with no agent draw no glyph.
+
+[status.error]
+color = "#ff727c"           # D27
+glyph = "ea87"              # codicon error; c3:210; PLAN §Agents "blocked (glyph ✗)" for unseen error
+
+[status.resuming]
+color = "#c89aff"           # D27
+glyph = "eb37"              # codicon refresh, static (PLAN §Theme tokens "resuming uses a static ↻ glyph"); c3:210
+animated = false            # D27 working is the only animation
+
+# ---------------------------------------------------------------------------------------------------------------
+[swatches]
+# D31 [user]: 8 muted swatches + none + custom; tint only the project/group glyph icon. c3:11-17.
+# Each 7.0-8.1:1 on #000 and 5.8-6.7:1 on fill_selected (c3:12-13; recomputed in [a11y.measured]).
+order = ["clay", "sand", "olive", "sage", "teal", "slate", "iris", "rose"]   # c3:258
+clay = "#be8874"            # c3:16
+sand = "#b69d7c"            # c3:16
+olive = "#9fa578"           # c3:16
+sage = "#84a484"            # c3:16
+teal = "#76a7a7"            # c3:17
+slate = "#8696bb"           # c3:17
+iris = "#9992bf"            # c3:17
+rose = "#b889a1"            # c3:17
+none_glyph = "eabd"         # codicon circle-slash for "None"; c3:451
+default_icon_color = "muted"  # project/group icon without a colour stays --muted; R8; c3:262
+fixture_custom = "#7fb4ca"  # custom colour used by scenario c3-edit-custom-color; c3:481
+
+# ---------------------------------------------------------------------------------------------------------------
+[metrics]
+spacing = [4, 8, 12, 16, 24]   # R0 "Spacing: 4 / 8 / 12 / 16 / 24 px"; Do/Don't
+# Composite offsets that are not free paddings (allowed by the spacing audit, AC-TOK-12):
+spacing_exceptions = [0, 1, 2, 22, 28, 44]  # 1 hairline overlap (c3:100); 2 badge inset (c3:45); 22 = 14 icon + 8 gap (c3:139, c3:120); 28/44 indent levels 1/2 (12 + 16n; f3:46)
+hairline = 1                # D27 "1 px hairlines"; R0
+radius_max = 2              # R12 "no radius beyond 2 px"; c3:41, c3:114, c3:129; f3:69
+row_height = 24             # R0 "Rows are 24 px"; c3:75
+panel_side_padding = 12     # R0; c3:65, c3:75 (padding 0 12px)
+indent_step = 16            # R0, R8; c3:276 pad = 12 + level*16
+indent_base = 12            # c3:276
+icon_box = 14               # PLAN §Fonts "chrome icons … in a 14 px box"; c3:24; f3:9
+icon_box_large = 16         # rail env icons, icon grid, glyph list; c3:42, c3:147, c3:162
+icon_small = 12             # chevrons, close ×, caption glyphs, label icons; c3:77, c3:99, c3:141
+caret_width = 1             # R5; c3:63
+caret_height_field = 16     # c3:63 (panel filter, modal fields)
+caret_height_palette = 18   # f3:73 (15 px palette query)
+focus_outline = 1           # R3 "1 px inset --muted outline"; c3:86 (outline-offset -1px = inset)
+hairline_snap = "round"     # AC-TOK-07: hairline edges snap to device px; width = round(scale) solid device px (1 @1.25, 2 @1.5, 2 @2.0). TEST-PLAN §3.1 probe_hairline and MAN-DPI use the same rule
+
+[metrics.window]
+width = 1280                # R18; tok:56; f3:7 (scenario default)
+height = 800                # R18; tok:56; f3:7
+scale = 1.0                 # scenario contract
+narrow_width = 900          # tok:57 .window.narrow (scenario c3-collapsed)
+narrow_height = 700         # tok:57
+short_height = 480          # PROPOSED: s-short-window height for PLAN "At short heights … scroll the panel"
+
+[metrics.rail]
+width = 44                  # D26 "44 px environment rail"; PLAN §Layout. Excludes its 1 px right hairline (c3:40 width 45 incl. border; f3:23 draws 44 incl. border = CONFLICT, off by 1)
+padding_top = 4             # c3:40 padding 4px 0 8px (f3:23 uses 8: CONFLICT)
+padding_bottom = 8          # c3:40
+gap = 4                     # c3:40 gap 4px; f3:24 margin-bottom 4
+button = 32                 # R11 "32×32 --fill-selected square"; c3:41
+button_radius = 2           # c3:41
+env_icon = 16               # c3:42
+usage_button_width = 32     # c3:47
+usage_button_height = 40    # c3:47; f3:30
+usage_icon = 14             # c3:48
+usage_gap = 4               # c3:41 gap 4px (icon to value)
+group_gap = 4               # c3:52 .gap height 4px (between search, usage group, config)
+badge_right = 2             # c3:45 (f3:28 uses 0: CONFLICT)
+badge_bottom = 1            # c3:45
+popover_gap = 4             # c3:114 left 49 = rail 45 (incl. hairline) + 4
+
+[metrics.panel]
+width = 220                 # D26 [user] default width (resizable); PLAN §Layout; M1.U4; f3:34 (c3:55 draws 264, inside the range). Includes the right hairline.
+width_min = 180             # D26 [user] drag-resize lower clamp (AC-PANEL-32)
+width_max = 400             # D26 [user] drag-resize upper clamp (AC-PANEL-32)
+resize_hit = 4              # PROPOSED: drag hit area in px on each side of the right hairline (AC-PANEL-32)
+head_height = 32            # R0 "tab strip and panel head are both 32 px"; c3:56 (border-box, hairline at y = 31)
+head_padding_left = 12      # c3:56
+head_padding_right = 4      # c3:56
+tool = 24                   # c3:58 header tool button 24×24
+filter_height = 28          # R5 "28 px in the panel"; c3:60
+filter_margin_top = 4       # c3:60
+filter_margin_x = 12        # c3:60
+filter_margin_bottom = 8    # c3:60 (f3:36 uses 0 + section margin-top 8)
+filter_gap = 8              # c3:60
+section_header_height = 24  # R9; c3:65
+section_header_gap = 4      # c3:65 (title to count)
+section_gap = 12            # R12 "separated by 12 px of space"; c3:66
+agents_padding_top = 4      # c3:89
+agents_padding_bottom = 8   # c3:89
+
+[metrics.attention]
+padding_y = 4               # c3:68
+padding_x = 12              # c3:68
+lead = 16                   # c3:68 grid column 16px
+column_gap = 4              # c3:68
+who_gap = 8                 # c3:69
+msg_padding_top = 4         # c3:72
+
+[metrics.tree]
+lead = 16                   # c3:76 lead slot 16×16 (glyph or chevron)
+lead_margin = 4             # c3:76
+project_icon_margin = 8     # c3:78
+branch_margin = 8           # c3:80
+counters_padding = 8        # c3:81
+padding_right = 12          # c3:75
+harness_icon_margin = 8     # c3:90 (agents rows)
+time_padding = 8            # c3:91
+
+[metrics.strip]
+height = 32                 # R7; PLAN §Tab strip; c3:95 (hairline at y = 31 shared with the panel head)
+tab_padding_x = 12          # c3:96
+tab_gap = 8                 # c3:96
+tab_min_width = 88          # R7; PLAN §Tab strip; c3:96
+tab_max_width = 200         # R7; PLAN §Tab strip; c3:96
+add_button = 32             # c3:101 (32×32)
+caption_button_width = 46   # PLAN §Tab strip "46×32 caption buttons"; c3:103
+caption_button_height = 32  # c3:103
+collapsed_toggle_width = 32 # c3:105 (.wt .tool, shown when the panel is collapsed)
+collapsed_label_padding_left = 4   # c3:104
+collapsed_label_padding_right = 12 # c3:104
+collapsed_label_gap = 4     # c3:104
+
+[metrics.terminal]
+padding_y = 12              # c3:107; f3:63
+padding_x = 16              # c3:107; f3:63
+scroll_thumb_width = 3      # PLAN §Rendering pipeline "3 px scroll thumb only when scrolled"
+
+[metrics.popover]
+# R12 popovers and menus; the usage popover (D51).
+padding = 12                # R12; c3:114
+section_gap = 12            # R12; c3:114 gap 12px
+usage_width = 320           # c3:114
+header_height = 24          # c3:115
+provider_row_height = 24    # c3:118
+line_height = 24            # c3:120
+line_indent = 22            # c3:120 (14 px icon + 8 px gap)
+value_column = 40           # c3:120
+reset_column = 112          # c3:120
+anchor = "bottom-aligned to trigger, right of rail"   # c3:500-504
+
+[metrics.modal]
+# Edit modal (R6, D31) and the custom pickers.
+width = 420                 # R6 "≈ 420 px"; c3:129
+padding = 16                # c3:129
+top = 160                   # c3:129 (horizontally centred: left = (window.width - width) / 2 = 430)
+title_size = 15             # R0, R13; c3:130
+title_line_height = 20      # c3:130
+title_margin_bottom = 8     # c3:130
+field_height = 28           # R5; c3:131
+field_gap = 8               # c3:131
+info_height = 24            # c3:137
+info_margin_top = 4         # c3:137
+error_padding_top = 4       # c3:138
+error_line_height = 16      # c3:138
+styled_indent = 22          # c3:139 (14 px icon + 8 px gap)
+label_height = 24           # c3:140
+label_margin_top = 16       # c3:140
+icon_columns = 10           # c3:145
+icon_grid_gap = 4           # c3:145
+icon_cell_height = 32       # c3:146
+icon_cell_glyph = 16        # c3:147
+custom_cell_span = 2        # c3:148
+swatch_cell = 28            # c3:150
+swatch_dot = 14             # c3:144
+swatch_gap = 4              # c3:149
+custom_padding_x = 8        # c3:151
+glyph_row_height = 28       # c3:161
+glyph_row_padding_x = 16    # c3:161
+buttons_margin_top = 24     # c3:167
+buttons_gap = 8             # c3:167
+button_height = 28          # c3:168
+button_padding_x = 12       # c3:168
+
+[metrics.picker]
+gap = 16                    # c3:153
+margin_top = 12             # c3:153
+sv_width = 200              # c3:154
+sv_height = 120             # c3:155
+hue_height = 8              # c3:156
+hue_margin_top = 8          # c3:156
+ring = 10                   # c3:157
+bar_width = 4               # c3:158
+bar_height = 12             # c3:158
+
+[metrics.dialog]
+# Destructive confirmation (R13).
+width = 420                 # R13; f3:87
+padding = 16                # f3:87
+top = 248                   # f3:87 (horizontally centred, left 430)
+body_margin_top = 8         # f3:89
+body_line_height = 20       # f3:89
+buttons_margin_top = 24     # f3:90
+buttons_gap = 8             # f3:90
+button_height = 28          # f3:91
+
+[metrics.palette]
+width = 560                 # R14; PLAN §Palette; f3:69
+top = 64                    # f3:69 (top-centred: left = (window.width - width) / 2 = 360)
+query_height = 36           # R5 "36 px in the palette"; R14; f3:70
+query_padding_x = 12        # f3:70
+path_margin = 8             # f3:71
+list_padding_y = 4          # f3:74
+group_heading_height = 24   # R14 (R9 labels); f3:75
+group_heading_margin_top = 4 # f3:75
+row_height = 28             # R14 "Result rows are 28 px"; f3:76
+row_height_two_line = 44    # f3:77
+row_gap = 8                 # f3:76
+row_padding_x = 12          # f3:76
+two_line_gap = 2            # f3:79
+
+[metrics.tray]
+# Mockup-only geometry: the tray menu and the toast are drawn by the OS (D12, D30); tests check content, not these.
+menu_width = 248            # f3:107
+menu_item_height = 28       # f3:108
+toast_width = 364           # f3:112
+taskbar_logo = 24           # f3:330 app icon in the taskbar pin
+tray_icon = 16              # D28a 16 px tray icon; f3:332
+toast_icon = 16             # f3:344
+
+[metrics.logo]
+mark = "docs/mockups/logo/zookeepr-mark.svg"         # D28a "On the terminal": app icon, .desktop/Start menu, installer, README
+mark_16 = "docs/mockups/logo/zookeepr-mark-16.svg"   # D28a hand-drawn 16 px
+tray = "docs/mockups/logo/zookeepr-tray.svg"         # D28a "Huddle": tray and toast app icon
+tray_16 = "docs/mockups/logo/zookeepr-tray-16.svg"   # D28a hand-drawn 16 px
+ico_sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256]   # PLAN §Logo "Windows ICO (16–256)"; intermediate sizes PROPOSED
+hicolor_sizes = [16, 24, 32, 48, 64, 128, 256]       # PLAN §Logo "Linux hicolor sizes"; set PROPOSED
+tray_sizes = [16, 20, 24, 32]  # Huddle tray rasters in tray-dark.png / tray-light.png (D55; trace-audit ruling #32); 16 from tray_16
+windows_zip_icons = ["zookeepr.ico", "tray-dark.png", "tray-light.png", "zookeepr-toast.png"]  # D55 zip icons\ contents, exactly (AC-TRAY-26); tray-dark = white variant for dark taskbars
+toast_png = "icons/zookeepr-toast.png"  # D28a appLogoOverride image when no verified registry AUMID IconUri (AC-TRAY-19)
+hand_drawn_size = 16        # PLAN §Logo "16 px sizes use the hand-drawn pixel versions, never downscales"
+tray_variants = ["white", "black"]  # PLAN §Logo "white variant for dark taskbars and a black one for light"
+scales_checked = [1.0, 1.25, 1.5, 2.0]  # M5.B5 "100/125/150/200 % scale"
+
+# ---------------------------------------------------------------------------------------------------------------
+[type]
+ui = "Geist"                       # D28; R0
+mono = "JetBrains Mono"            # D28; R0
+icon = "Symbols Nerd Font Mono"    # D28
+icon_min_version = "3.5.1"         # D28; PLAN §Fonts
+sizes = [11, 12, 13, 15]           # R0 "Geist at 11 / 12 / 13 / 15 px"; Do/Don't "4 type sizes"
+weights = [400, 500]               # R0
+weight_emphasis = 600              # R0 "600 is only for matched characters and dialog titles"
+mono_size = 12                     # R0 "JetBrains Mono 12 px only for branch names, paths and git counters"
+size_exempt_roles = ["icon", "status_glyph"]  # AC-TYPE-02: glyph runs, not text; sized by metrics.icon_* and status.blocked.size
+tabular_numbers = "tnum"           # R0 "Times and percentages use Geist with tabular numbers"; c3:25
+terminal_size = 13                 # PLAN §config [terminal] font_size; PLAN §Theme metrics
+terminal_line_height = 1.15        # fixed, no override (scope review); PLAN §Rendering "line height ×1.15 rounded" (mockups draw 18 px: c3:108, f3:226)
+terminal_italic = true             # D28 "JetBrains Mono regular + italic"
+ligatures = false                  # D23; fixed, no switch (scope review)
+antialiasing = "grayscale"         # PLAN §Rendering pipeline 4
+
+# Per-role styles. size px, weight, family, colour token. A colour name resolves to colors.<name>, or to
+# status.<name>.color for "blocked" and "error" (the same rule applies to colors.text_tokens_state).
+[type.roles]
+rail_number = { size = 11, weight = 500, family = "ui", color = "blocked", tabular = true }       # R0; c3:45 badge
+rail_usage_value = { size = 11, weight = 400, family = "ui", color = "muted", tabular = true }    # c3:49; muted below 80 % confirmed by the user (f3:31's fg superseded)
+secondary = { size = 12, weight = 400, family = "ui", color = "muted" }                          # R0 secondary text, hints; c3:71-72
+section_header = { size = 12, weight = 500, family = "ui", color = "muted", letter_spacing = 0 } # R9; c3:65
+section_count = { size = 12, weight = 500, family = "ui", color = "muted", tabular = true }     # R9; c3:324 inherits 500 (f3:38 uses 400)
+palette_group_heading = { size = 12, weight = 500, family = "ui", color = "muted" }              # R14; f3:75
+row = { size = 13, weight = 400, family = "ui", color = "fg" }                                   # R0; c3:75
+row_current = { size = 13, weight = 400, family = "ui", color = "fg_strong" }                    # R1 no weight change; c3:85
+project_name = { size = 13, weight = 500, family = "ui", color = "fg" }                          # c3:82
+ancestor = { size = 13, weight = 400, family = "ui", color = "muted" }                           # R4; c3:83
+match = { weight = 600, color = "fg_strong" }                                                    # R4; c3:87; f3:20
+panel_head = { size = 13, weight = 500, family = "ui", color = "fg_strong" }                     # c3:56 (f3:35 uses fg)
+tab_active = { size = 13, weight = 400, family = "ui", color = "fg_strong" }                     # R7; c3:100
+tab_inactive = { size = 13, weight = 400, family = "ui", color = "muted" }                       # R7; c3:96
+time = { size = 12, weight = 400, family = "ui", color = "muted", tabular = true }               # R0; c3:91
+branch = { size = 12, weight = 400, family = "mono", color = "muted" }                           # R0, R8; c3:80
+git_counters = { size = 12, weight = 400, family = "mono", color = "muted" }                     # R8; c3:81
+path = { size = 12, weight = 400, family = "mono", color = "muted" }                             # R0; f3:281
+palette_query = { size = 15, weight = 400, family = "ui", color = "fg_strong", line_height = 20 } # R0, R14; f3:70
+palette_path = { size = 15, weight = 400, family = "ui", color = "muted" }                       # R14; f3:71
+placeholder = { weight = 400, color = "muted" }                                                  # R5; c3:134; f3:72
+dialog_title = { size = 15, weight = 600, family = "ui", color = "fg_strong", line_height = 20 } # R0, R13; c3:130; f3:88
+dialog_body = { size = 13, weight = 400, family = "ui", color = "fg", line_height = 20 }         # R13; f3:89
+modal_label = { size = 12, weight = 500, family = "ui", color = "muted" }                        # R6; c3:140
+modal_error = { size = 12, weight = 400, family = "ui", color = "error", line_height = 16 }      # R6; c3:138
+button = { size = 13, weight = 400, family = "ui", color = "muted" }                             # c3:168 (f3:91 dialog buttons use fg)
+button_primary = { size = 13, weight = 500, family = "ui", color = "fg_strong" }                 # c3:169
+button_destructive = { size = 13, weight = 400, family = "ui", color = "error" }                 # R13; f3:93
+button_focused = { size = 13, weight = 400, family = "ui", color = "fg_strong" }                 # R13; f3:92
+popover_title = { size = 13, weight = 500, family = "ui", color = "fg_strong" }                  # R12; c3:116
+usage_value = { size = 13, weight = 400, family = "ui", color = "fg", tabular = true }          # c3:122
+usage_reset = { size = 12, weight = 400, family = "ui", color = "muted", tabular = true }       # c3:125
+glyph_codepoint = { size = 12, weight = 400, family = "mono", color = "muted" }                   # c3:442 .end mono
+keyboard_hint = { size = 12, weight = 400, family = "ui", color = "muted" }                      # R15
+terminal = { size = 13, weight = 400, family = "mono", color = "fg" }                            # PLAN §Theme metrics
+status_glyph = { size = 14, weight = 400, family = "ui", color = "blocked" }                     # R10 blocked "!" (status.blocked); a glyph, exempt from type.sizes (AC-TYPE-02)
+
+# ---------------------------------------------------------------------------------------------------------------
+[motion]
+spinner_steps = 8              # D27 "8 positions per second"; R10
+spinner_fps = 8                # D27; PLAN §Performance budgets "≤ 8 fps"
+spinner_step_ms = 125          # 1000 / spinner_fps; c3:35 "1s steps(8)"
+spinner_step_deg = 45          # 360 / spinner_steps; DESIGN-NOTES layout-c2 fix 15
+spinner_period_ms = 1000       # c3:35; f3:14
+spinner_static_deg = 0         # reduced motion: static glyph. CONFLICT: c3:37 leaves 0°, f3:14 leaves 45°
+max_animation_fps = 8          # PLAN §Performance budgets "Working indicator ≤ 8 fps"
+animations = ["working_spinner"]  # D27 "it is the only animation"
+transition_ms = 0              # D27 no decorative motion; DESIGN-NOTES §2 "200–300 ms transitions" rejected
+caret_blink = false            # R5 "does not blink"
+cursor_blink = false           # D23; fixed, no switch (scope review)
+max_fps = 60                   # PLAN §Performance defaults: 60 fps cap (fixed)
+agents_time_tick_s = 60        # M3.U1 "time-since with a 60 s tick only while focused"
+status_coalesce_hz = 4         # M1.T8 "coalesced to ≤ 4 Hz per field"
+activity_hz = 1                # M1.T8
+drain_pacing_ms = 6            # M1.U10
+render_hold_cap_ms = 1000      # PLAN §Rendering pipeline 2
+reduce_motion_sources = ["os", "ui.reduce_motion"]  # D27; PLAN §config [ui] reduce_motion
+
+# ---------------------------------------------------------------------------------------------------------------
+[keys]
+# Default keymap, canonical in PLAN §Keybindings (D29, D30b). Every chord is rebindable or "none" under [keys].
+"palette.open" = "Ctrl+Shift+P"
+"tab.new" = "Ctrl+Shift+T"
+"tab.close" = "Ctrl+Shift+W"
+"tab.next" = "Ctrl+Tab"              # D29 positional, left to right within the worktree (scope review: no MRU, no PageUp/PageDown)
+"tab.prev" = "Ctrl+Shift+Tab"
+"worktree.next" = "Ctrl+Shift+]"
+"worktree.prev" = "Ctrl+Shift+["
+"worktree.create" = "Ctrl+Shift+N"
+"panel.search" = "Ctrl+Shift+F"
+"session.goto" = "Ctrl+Shift+O"
+"sidebar.focus" = "Ctrl+Shift+E"
+"agents.focus" = "Ctrl+Shift+A"
+"sidebar.toggle" = "Ctrl+Shift+B"
+"edit.copy" = "Ctrl+Shift+C"
+"edit.paste" = "Ctrl+Shift+V"
+"project.add" = "none"               # palette only
+"project.goto" = "none"              # palette only
+"tab.rename" = "none"                # palette only (AC-TABS-23)
+"tab.move_left" = "none"             # palette only; also drag in the strip (AC-TABS-24)
+"tab.move_right" = "none"
+"config.reload" = "none"             # palette only (AC-STATE-26)
+"zoom.in" = "none"                   # Ctrl+wheel and palette, no chord (M1.U8)
+"zoom.out" = "none"
+"zoom.reset" = "none"
+
+[keys.list]
+# Keys inside a focused list (tree, agents, palette, pickers); PLAN §Keybindings sidebar.focus notes.
+move = ["Up", "Down"]
+fold = ["Left", "Right"]
+activate = "Enter"
+leave = "Escape"
+env_prev = "["
+env_next = "]"
+remove = "Delete"
+reorder_up = "Ctrl+Shift+Up"          # palette ids project.move_up / worktree.move_up (AC-TREE-24)
+reorder_down = "Ctrl+Shift+Down"      # palette ids project.move_down / worktree.move_down
+
+[keys.modal]
+save = "Enter"                       # R6; PLAN §Edit modal
+cancel = "Escape"                    # R6; R14 palette
+confirm_default = "Cancel"           # R13 "Cancel (focused by default)"
+
+[keys.rules]
+global_patterns = ["Ctrl+Shift+*", "Ctrl+Tab", "Ctrl+Shift+Tab"]   # D29
+forbidden_global = ["Ctrl+<letter>", "Ctrl+<digit>", "Alt+<letter>", "Alt+<digit>", "Escape", "Shift+Tab", "F1-F24", "Ctrl+Shift+-"]  # D29; PLAN §Keybindings
+known_collisions = { pi_linux = ["Ctrl+Shift+P", "Ctrl+Shift+O"] }  # D29, D30b
+dispatch_order = ["palette", "global", "focused_list", "terminal"]  # PLAN §Palette and action registry
+chord_label_format = "Ctrl+Shift+F"  # R15 plain text, '+' separated, no keycaps
+
+# ---------------------------------------------------------------------------------------------------------------
+[environments]
+always_hidden_prefix = "docker-desktop"   # D37; PLAN §config [environments]: never listed even when `hidden` is empty (AC-RAIL-22)
+config_hidden_key = "hidden"              # `[environments] hidden = ["wsl:Arch"]` in config.toml; applied on load and on reload (AC-RAIL-22, AC-STATE-26)
+
+# ---------------------------------------------------------------------------------------------------------------
+[limits]
+tab_min_width = 88               # R7; PLAN §Tab strip
+tab_max_width = 200              # R7; PLAN §Tab strip
+tab_title_max_chars = 40         # PLAN §Tab strip "sanitized OSC title … ≤ 40 chars"
+attention_max_rows = 2           # M3.U2 "at most 2 visible rows plus a +N entry"
+agents_max_height_fraction = 0.40  # M3.U1 "40 % height cap + scroll"
+projects_min_visible_rows = 3    # PROPOSED: M3.U2 "a minimum PROJECTS area is reserved" gives no number
+tree_max_levels = 3              # R8 "the tree is at most 3 levels"
+group_depth = 1                  # D31 "one level deep"
+curated_icon_count = 48          # c3:245-256 (D31 says "about 60": CONFLICT, list in [icons].curated)
+custom_icon_px = 16              # D31 image icon "shown at 16 px and not tinted"
+glyph_table_max_kib = 300        # PLAN §Edit modal "approximately 100–300 KiB compressed"
+status_msg_max_bytes = 2048      # PLAN §Agents "msg ≤ 2 KiB"
+placeholder_max_chars = 24       # accepted default (scope review): R5 "short" placeholder, as a number (AC-PAL-21, AC-COPY-08, AC-COPY-14)
+lru_attached_tabs = 2            # D8
+notify_rate_limit_s = 5          # D30 "one per terminal per 5 s"
+usage_warn_pct = 80              # D51; R10
+usage_crit_pct = 90              # D51; R10
+usage_manual_min_interval_s = 30 # D50
+usage_poll_interval_s = 900      # D50 "every 15 min"
+usage_refetch_on_focus_s = 300   # D50 "≥ 5 min old"
+disconnected_fallback_s = 30     # PLAN §States "after 30 s core not running"
+wsl_connect_timeout_s = 45       # M1.W3 "waits up to 45 s for welcome"
+safe_mode_crashes = 3            # D41
+safe_mode_window_s = 300         # D41
+
+# Performance (PLAN §Performance budgets; D25 gate). P1 unless noted.
+idle_app_timers = 0              # "0 registered timers/animation frames … when no output and window unfocused or hidden"
+idle_app_wakeups_per_s = 1.0     # "app: ≤ 1/s"
+first_frame_ms_p95_warm = 300    # D25; PLAN
+first_frame_ms_cold = 1000       # PLAN
+rss_tray_only_mb = 40            # PLAN; D12
+rss_one_terminal_mb = 120        # PLAN
+software_redraw_fps_p5 = 30      # PLAN "Full redraw 200×60 on P2 ≥ 30 fps"
+ui_fps_during_flood = 30         # PLAN "UI keeps ≥ 30 fps while it runs"
+resume_max_frame_ms = 100        # PLAN "no UI frame > 100 ms"
+
+# Test tolerances (PROPOSED test parameters, not design values; shared with docs/ui/TEST-PLAN.md).
+probe_channel_tolerance = 1      # exact token colour, ±1 per 8-bit channel (sample flat interiors, never AA edges)
+text_fit_residual = 2            # max channel residual when fitting anti-aliased glyph pixels to the bg→token line
+text_min_coverage = 0.6          # max alpha that ink in a text run must reach; colour identity comes from the paint token and the coverage mask (TEST-PLAN §3.1), never from this alone
+layout_tolerance_px = 0.5        # logical px at 1x; ±1 device px at fractional scales
+scan_blend_distance = 2.5        # RGB distance from a blend of two allowed colours
+chroma_neutral_max = 8           # max−min channel; anything above counts as a hue
+golden_yiq_threshold = 0.10      # pixelmatch per-pixel threshold
+golden_max_diff_fraction = 0.001 # fraction of differing pixels allowed (advisory until baselines are approved)
+golden_max_cluster_px = 64       # largest 8-connected cluster of differing pixels
+max_test_ms = 2000               # per UI test
+suite_budget_s = 60              # whole UI suite
+area_budget_s = 15               # per AC area
+
+# ---------------------------------------------------------------------------------------------------------------
+[a11y]
+text_contrast_min = 4.5          # D30a WCAG AA (1.4.3) normal text
+large_text_contrast_min = 3.0    # WCAG AA large text (not used: the largest UI text is 15 px)
+non_text_contrast_min = 3.0      # WCAG 1.4.11: icons, status glyphs, focus indicators
+status_contrast_min = 7.9        # D27
+focus_ring_px = 1                # D30a "visible 1 px focus ring"; R3; R5; R13
+scales = [1.0, 1.25, 1.5, 2.0]   # M1.U9, M3.U2, M5.U2 "125–200 % scaling"
+text_backgrounds = ["bg", "fill_hover", "fill_selected"]  # every surface that carries text (R0)
+reduced_motion = ["os", "ui.reduce_motion"]  # D27; D30a
+
+# Contrast ratios computed from the hex values above (WCAG 2.x relative luminance), for reference.
+[a11y.measured]
+fg_strong = { bg = 18.43, fill_hover = 16.82, fill_selected = 15.27 }
+fg = { bg = 13.62, fill_hover = 12.43, fill_selected = 11.28 }
+muted = { bg = 6.08, fill_hover = 5.55, fill_selected = 5.04 }
+faint = { bg = 3.94, fill_hover = 3.60, fill_selected = 3.27 }        # icons only (non-text >= 3.0)
+working = { bg = 11.00, fill_hover = 10.04, fill_selected = 9.12 }
+blocked = { bg = 12.88, fill_hover = 11.75, fill_selected = 10.67 }
+done = { bg = 12.47, fill_hover = 11.38, fill_selected = 10.33 }
+idle = { bg = 8.42, fill_hover = 7.69, fill_selected = 6.98 }
+error = { bg = 7.95, fill_hover = 7.26, fill_selected = 6.59 }
+resuming = { bg = 9.52, fill_hover = 8.69, fill_selected = 7.89 }
+clay = { bg = 6.96, fill_selected = 5.77 }
+sand = { bg = 8.10, fill_selected = 6.72 }
+olive = { bg = 8.13, fill_selected = 6.74 }
+sage = { bg = 7.62, fill_selected = 6.32 }
+teal = { bg = 7.86, fill_selected = 6.51 }
+slate = { bg = 7.09, fill_selected = 5.88 }
+iris = { bg = 7.22, fill_selected = 5.98 }
+rose = { bg = 7.13, fill_selected = 5.91 }
+
+# ---------------------------------------------------------------------------------------------------------------
+[icons]
+# Codepoints (hex, Symbols Nerd Font Mono >= 3.5.1). Harness: c3:206, f3:156. Chrome: c3, f3 as noted.
+claude = "ec82"          # cod-claude; PLAN §Fonts
+codex = "ec81"           # cod-openai; PLAN §Fonts
+pi = "f03ff"             # c3:206
+omp = "f0400"            # c3:206
+shell = "ea85"           # codicon terminal; c3:206
+copilot = "ec1e"         # c3:206
+env_windows = "e70f"     # c3:299; f3:159
+env_ubuntu = "f31b"      # f3:160 (CONFLICT: c3:300 uses generic Linux f17c)
+env_linux = "f17c"       # c3:300, generic Linux distro
+env_arch = "f303"        # c3:301; f3:161
+search = "ea6d"          # rail Go to session; c3:303; f3:162; custom icon search field c3:440
+filter = "eaf1"          # panel filter; c3:317 (CONFLICT: f3:177 uses ea6d)
+config = "eb51"          # rail settings button (opens the settings palette, AC-RAIL-15); c3:309
+panel_toggle = "ebf3"    # Hide/Show panel; c3:321, c3:395
+chevron_down = "eab4"    # R8; c3:283
+chevron_right = "eab6"   # R8; c3:283
+chevron_left = "eab5"    # back to icons; c3:439
+close = "ea76"           # tab ×, toast ×; c3:393; f3:211
+add = "ea60"             # tab +, Create branch rows; c3:397; f3:281
+minimize = "eaba"        # PLAN chrome-minimize; c3:399
+maximize = "eab9"        # chrome-maximize; c3:399
+window_close = "eab8"    # chrome-close; c3:399
+refresh = "eb37"         # usage ↻ (tooltip "Refresh"); c3:411
+branch = "f418"          # palette branch rows; f3:263
+branch_info = "ec6f"     # Rename worktree info line; c3:486
+image = "eaea"           # Choose image…; c3:443
+none = "eabd"            # colour None; c3:451
+disconnected = "ead0"    # PLAN §States banner glyph (U+EAD0)
+
+curated = [              # D31 curated set, animals first; c3:245-256 (order is the grid order)
+  { name = "owl", cp = "f03d2" }, { name = "horse", cp = "f15bf" }, { name = "cat", cp = "f011b" }, { name = "dog", cp = "f0a43" },
+  { name = "penguin", cp = "f0ec0" }, { name = "turtle", cp = "f0cd7" }, { name = "rabbit", cp = "f0907" }, { name = "elephant", cp = "f07c6" },
+  { name = "snake", cp = "f150e" }, { name = "bee", cp = "f0fa1" }, { name = "butterfly", cp = "f1589" }, { name = "duck", cp = "f01e5" },
+  { name = "fish", cp = "f023a" }, { name = "jellyfish", cp = "f0f01" }, { name = "kangaroo", cp = "f1558" }, { name = "spider", cp = "f11ea" },
+  { name = "bird", cp = "f15c6" }, { name = "unicorn", cp = "f15c2" }, { name = "koala", cp = "f173f" }, { name = "panda", cp = "f03da" },
+  { name = "pig", cp = "f0401" }, { name = "cow", cp = "f019a" }, { name = "sheep", cp = "f0cc6" }, { name = "dolphin", cp = "f18b4" },
+  { name = "shark", cp = "f18ba" }, { name = "bat", cp = "f0b5f" }, { name = "ladybug", cp = "f082d" }, { name = "snail", cp = "f1677" },
+  { name = "rodent", cp = "f1327" }, { name = "seal", cp = "f047a" },
+  { name = "folder", cp = "f0256" }, { name = "code", cp = "f0169" }, { name = "flask", cp = "f0096" }, { name = "globe", cp = "f01e7" },
+  { name = "terminal", cp = "f018d" }, { name = "rocket", cp = "f14df" }, { name = "package", cp = "f03d7" }, { name = "book", cp = "f14f7" },
+  { name = "database", cp = "f1632" }, { name = "server", cp = "f048b" }, { name = "cloud", cp = "f0163" }, { name = "home", cp = "f06a1" },
+  { name = "heart", cp = "f02d5" }, { name = "star", cp = "f04d2" }, { name = "lightbulb", cp = "f0336" }, { name = "key", cp = "f030b" },
+  { name = "palette", cp = "f0e0c" }, { name = "briefcase", cp = "f0814" },
+]
+curated_animal_count = 30  # c3:246-251 (first 30 entries)
+default_project_icon = "folder"  # R8 "default: folder, --muted"; c3:262
+glyph_search_fixture = [   # c3:265, query "rust", best match first
+  { name = "dev-rust", cp = "e7a8" }, { name = "seti-rust", cp = "e68b" }, { name = "md-language_rust", cp = "f1617" },
+  { name = "cod-workspace_trusted", cp = "ebc1" }, { name = "cod-workspace_untrusted", cp = "ebc2" },
+]
+
+# ---------------------------------------------------------------------------------------------------------------
+[copy]
+# Exact strings from the current mockups (sentence case, R17). Tests compare painted text to these.
+panel_filter_placeholder = "Filter projects"   # R5; c3:317
+palette_session_placeholder = "Go to session"  # R5; DESIGN-NOTES flows-v2 fix 3
+branch_placeholder = "Branch name"             # R5; DESIGN-NOTES flows-v2 fix 1a
+prompt_placeholder = "Prompt (optional)"       # DESIGN-NOTES flows-v2 fix 1d
+section_attention = "Attention"                # R9; c3:324
+section_projects = "Projects"                  # R9; c3:332
+section_agents = "Agents"                      # R9; c3:336
+no_matches = "No matches"                      # R4
+empty_projects = "No projects added."          # R16; f3:206
+empty_projects_action = "Add project…"         # R16; f3:207
+tooltip_filter = "Filter projects  Ctrl+Shift+F"   # R15; c3:317
+tooltip_hide_panel = "Hide panel  Ctrl+Shift+B"    # c3:321
+tooltip_show_panel = "Show panel  Ctrl+Shift+B"    # c3:395
+tooltip_go_to_session = "Go to session  Ctrl+Shift+O"  # c3:303
+tooltip_settings = "Settings"                  # PROPOSED: rail settings button (AC-RAIL-13); c3:309 drew "Open config" when the button ran that action directly
+tooltip_close_tab = "Close tab  Ctrl+Shift+W"  # c3:393
+tooltip_new_tab = "New tab  Ctrl+Shift+T"      # f3:254 (c3:397 omits the chord)
+tooltip_refresh = "Refresh"                    # R12; c3:411
+tooltip_minimize = "Minimize"                  # c3:399
+tooltip_maximize = "Maximize"                  # c3:399
+tooltip_close = "Close"                        # c3:399
+usage_title = "Usage"                          # R12; c3:411
+usage_ago_fixture = "3m ago"                   # R12; c3:411
+usage_rows = ["5-hour", "Weekly", "Weekly · Sonnet", "Premium requests"]   # DESIGN-NOTES layout-c2 fix 12; c3:405-408
+modal_edit_project = "Edit project"            # R6; c3:474
+modal_edit_group = "Edit group"                # PROPOSED by symmetry with "Edit project" (D31 one Edit modal per project, group, worktree)
+modal_rename_worktree = "Rename worktree"      # c3:485
+modal_new_group = "New group in {project}"     # c3:489
+modal_save = "Save"                            # c3:474
+modal_create_group = "Create group"            # c3:489
+modal_cancel = "Cancel"                        # R6; c3:466
+modal_icon_label = "Icon"                      # R6; c3:445
+modal_colour_label = "Colour"                  # R6; c3:449
+modal_custom_icon = "Custom…"                  # R6; c3:447
+modal_custom_icon_label = "Custom icon"        # c3:439
+modal_choose_image = "Choose image…"           # R6; c3:443
+modal_custom_colour = "Custom"                 # R6; c3:454
+modal_back_tooltip = "Back to icons"           # c3:439
+error_duplicate_group = "{name} already exists"  # R6; c3:490
+confirm_title_working = "Close a working agent?"   # R13; f3:319
+confirm_body_working = "{harness} is still working in {worktree}. Closing the tab stops it."  # f3:320
+confirm_action_close_tab = "Close tab"         # R13; f3:321
+palette_new_worktree_path = "New worktree ›"   # R14; f3:280
+create_branch_row = "Create branch {name} from {base}"   # f3:281
+create_branch_from_row = "Create branch {name} from…"    # f3:282
+group_local = "Local branches"                 # R14; f3:283
+group_remote = "Remote branches"               # R14; f3:285
+group_actions = "Actions"                      # f3:267
+group_worktrees = "Worktrees"                  # f3:275
+open_worktree_end = "Open worktree"            # f3:284, f3:301
+harness_names = ["Claude Code", "Codex", "omp", "Pi", "Shell"]   # f3:291-295; PLAN §Tab strip order differs (Shell first): CONFLICT
+tray_open = "Open zookeepr"                    # D12; f3:338
+tray_quit = "Quit"                             # D12; f3:340
+tray_quit_stop = "Quit and stop all terminals" # D12; f3:341
+toast_title_blocked = "{worktree} needs input" # f3:345
+toast_attribution = "{harness} · {project} · {env}"  # f3:347
+window_title = "zookeepr"                      # D30
+window_title_attention = "({n}) zookeepr"      # D30
+window_title_reconnecting = "zookeepr — reconnecting"   # PLAN §States
+restart_core_action = "Restart core ({n} terminals; agents resume)"  # D11 (exact wording is a DECISIONS string); n may be 0 when only pending work makes the core busy
+update_pending_title = "Core update pending"   # PLAN §States (normalized copy approved by the user); pending and refused/mismatch banners (AC-STATE-12, AC-STATE-13)
+resumed_command_note = "Previous command {command} ended; not re-run"   # accepted default (scope review): PLAN §Persistence command row, normalized (AC-STATE-21)
+palette_command_placeholder = "Type a command" # accepted default (scope review): command-mode placeholder (AC-PAL-21); <= limits.placeholder_max_chars
+toast_body = "{msg}"                           # sanitized status message; the tab title when there is no message (AC-TRAY-17)
+toast_title_error = "{worktree} hit an error"  # accepted default (scope review; no mockup, only the blocked toast is drawn)
+toast_title_done = "{worktree} is done"        # accepted default (scope review)
+action_reset_panel_width = "Reset panel width" # PROPOSED: palette action panel.reset_width (AC-PANEL-33)
+action_agent_skills = "Manage agent skills"    # D47 palette action (AC-PANEL-34, AC-RAIL-15); verb-first, no AC-COPY-03 exemption
+settings_actions = ["Open config", "Manage agent skills", "Open logs folder"]  # D47: rows of the palette the rail settings button opens, in order (AC-RAIL-15)
+palette_rename_tab_path = "Rename tab ›"       # PROPOSED: palette step path, by symmetry with "New worktree ›" (AC-TABS-23)
+skills_statuses = ["Not installed", "Installed", "Update available", "Modified by you"]  # D47
+skills_actions = ["Install", "Update", "Remove"]  # D47; at most one per row (AC-PANEL-35)
+skills_start_env = "Start {distro} to manage skills"  # stopped environment on the Agent skills page (AC-PANEL-38)
+skills_target_claude = "Claude Code"           # D47 target ~/.claude/skills
+skills_target_agents = "Codex, Pi, omp"        # D47 target ~/.agents/skills
+fixture_accounts = ["n.okafor@fastmail.com", "mojangplsfix"]  # AC-COPY-07: the only accounts fixtures may use
+realism_forbidden = ["example.com", "alex", "lorem", "foo@", "user@"]  # PROPOSED: AC-COPY-07 placeholder-data markers
+forbidden_phrases = [                          # DESIGN-NOTES §2 tropes 8, 9, 15, 18; R15; R16; R17
+  "Enter to save", "Esc to cancel", "Cancel is the default action", "navigate", "Tab change field",
+  "matches", "clean", "auto", "most constrained", "Get started", "please", "Please",
+  "From ref · changeable", "Creates a local tracking branch", "will be added to this project",
+  "example.com", "alex", "Working indicator frames", "setup",
+]
+forbidden_characters = ["!"]                   # R17 "No exclamation marks" (status glyph "!" is a glyph, not copy)
+proper_nouns = ["zookeepr", "WSL", "Windows", "Linux", "Ubuntu", "Arch", "Claude", "Claude Code", "Codex", "Copilot", "Pi", "omp",
+                "Sonnet", "Symbols Nerd Font", "Nerd Font", "PNG", "SVG", "ConPTY", "Start", "Explorer", "Enter"]  # sentence-case check allow-list
