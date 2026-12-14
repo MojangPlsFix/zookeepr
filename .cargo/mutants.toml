@@ -1,6 +1,6 @@
 # cargo-mutants configuration (D18a, PLAN §Mutation testing). Every entry carries a `#` reason.
 test_tool = "nextest"                  # fail-fast, one process per test; filtered to the fast suites by profile `mutants`
-additional_cargo_args = ["--locked"]  # passed to every cargo invocation (build and test)
+additional_cargo_args = ["--locked", "--no-default-features"]  # every cargo invocation (build and test); no default features: zookeepr-app's `gui` (gpui) is the only one in the workspace, so app mutants build and link without GPUI
 additional_cargo_test_args = ["--profile=mutants"]  # test runs only: selects the nextest profile in .config/nextest.toml
 gitignore = true                       # never copy ignored trees (target/, third_party/, spikes/*/target) into scratch dirs
 timeout_multiplier = 3.0               # test timeout = 3 x the baseline test time; the floor is CARGO_MUTANTS_MINIMUM_TEST_TIMEOUT=10 (set by the justfile)
@@ -8,6 +8,8 @@ timeout_multiplier = 3.0               # test timeout = 3 x the baseline test ti
 examine_globs = [                      # in scope: pure logic (deciding code, not IO shells)
   "crates/zookeepr-proto/src/**/*.rs",     # frame codec, layout/path/socket resolution, envelope shapes, usage/status types
   "crates/zookeepr/src/core/**/*.rs",      # start classification, crash window, safe mode, reconcile, retry/backoff, resume order, idle exit
+  "crates/zookeepr/src/ipc/launch/**/*.rs", # launcher policy, versions, detach plan, backoff (copy.rs is IO, excluded)
+  "crates/zookeepr/src/ipc/bridge_plan.rs",  # bridge EOF/exit/JSON-line decisions
   "crates/zookeepr/src/agent/**/*.rs",     # status machine, completion/seen generations, wait reasons, harness table
   "crates/zookeepr/src/usage/**/*.rs",     # scheduler, merge/stale policy, backoff, provider mapping
   "crates/zookeepr/src/git/**/*.rs",       # porcelain parsers, command table
@@ -22,6 +24,8 @@ examine_globs = [                      # in scope: pure logic (deciding code, no
   "crates/zookeepr/src/term/queue.rs",     # input admission and reply reservation
   "crates/zookeepr/src/term/coalesce.rs",  # title/cwd ≤ 4 Hz and activity ≤ 1 Hz coalescing, local-host OSC 7 check
   "crates/zookeepr/src/term/spawn.rs",     # default shell choice, terminal env (set, strip, PATH prepend), login flag
+  "crates/zookeepr/src/term/flow.rs",      # attach stream flow: paint phases, 1 MiB credit window, 4 MiB backlog, markers, CLOSE
+  "crates/zookeepr/src/term/owner.rs",     # size ownership: owner role, valid geometry, supersede/demote
   "crates/zookeepr-app/src/wsl.rs",        # WSL path conversion and refusal rules (registry IO lives in wsl_sys.rs)
   "crates/zookeepr-app/src/vm/**/*.rs",    # view models: tree order, tabs, attention queue, palette ranking, usage text (no `gpui` import)
 ]
@@ -30,8 +34,20 @@ exclude_globs = [                      # out of scope (D18a); exclusion wins ove
   "crates/zookeepr-vt/**",                 # glue over the C API; covered by recorded-stream snapshots
   "crates/zookeepr/src/pty/**",            # platform syscalls (rustix, ConPTY, job objects)
   "crates/zookeepr/src/ipc/platform/**",   # platform syscalls (sockets, peer credentials, detach)
-  "crates/zookeepr/src/ipc/*.rs",          # IO shell; decisions live in core/
+  "crates/zookeepr/src/ipc/bridge.rs",            # IO shell; decisions live in core/
+  "crates/zookeepr/src/ipc/client.rs",
+  "crates/zookeepr/src/ipc/clock.rs",
+  "crates/zookeepr/src/ipc/conn.rs",
+  "crates/zookeepr/src/ipc/core_file.rs",
+  "crates/zookeepr/src/ipc/daemon.rs",
+  "crates/zookeepr/src/ipc/hub.rs",
+  "crates/zookeepr/src/ipc/launch.rs",
+  "crates/zookeepr/src/ipc/mod.rs",
+  "crates/zookeepr/src/ipc/server.rs",
+  "crates/zookeepr/src/ipc/launch/copy.rs",  # IO: versioned copy tmp+rename
   "crates/zookeepr/src/term/session.rs",   # IO shell; admission logic lives in term/queue.rs
+  "crates/zookeepr/src/term/attach.rs",    # IO shell; stream decisions live in term/flow.rs and term/owner.rs
+  "crates/zookeepr/src/term/registry.rs",  # IO shell; the daemon's sessions and `terminal.*`
   "crates/zookeepr/src/layout/sys.rs",     # platform syscalls
   "crates/zookeepr/src/store/memfs.rs",    # test-only in-memory fs
   "crates/zookeepr/src/store/sys.rs",      # platform syscalls (fsync, rename, ReplaceFileW)
@@ -42,6 +58,7 @@ exclude_globs = [                      # out of scope (D18a); exclusion wins ove
   "**/bindings_*.rs",                      # generated bindings
   "**/tests.rs",                           # unit-test modules
   "**/*_tests.rs",                         # unit-test modules
+  "crates/zookeepr-app/src/font_files.rs", # embedded font data and licence table
   "crates/zookeepr-app/src/dozen.rs",      # process bootstrap: WSL-only self re-exec (D25a)
   "**/build.rs",                           # build scripts
   "crates/*/src/main.rs",                  # entry points hand off to modules

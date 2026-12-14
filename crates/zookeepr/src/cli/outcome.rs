@@ -1,0 +1,127 @@
+//! What the CLI prints and returns (D43, PLAN §Conventions): the stdout envelope, the exit code of every
+//! outcome, the caller context of the handshake, and the wait for a request's final reply under its method
+//! deadline. Pure apart from the channel the connection's reader thread feeds.
+
+use std::path::Path;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+use zookeepr_proto::error::{ErrorBody, ErrorCode};
+use zookeepr_proto::handshake::Caller;
+use zookeepr_proto::ids::OpId;
+use zookeepr_proto::msg::{DaemonMsg, Reply};
+
+pub const EXIT_OK: i32 = 0;
+/// A command error, including a method deadline (`timeout`).
+pub const EXIT_COMMAND: i32 = 1;
+/// A usage error (clap); nothing was sent.
+pub const EXIT_USAGE: i32 = 2;
+/// A transport error: no socket, refused, connect timeout, `sandbox_denied`, `unavailable`, a protocol
+/// mismatch.
+pub const EXIT_TRANSPORT: i32 = 3;
+
+/// The id of the CLI's one request on its connection.
+pub const REQUEST_ID: u64 = 1;
+
+/// Whether an error is about reaching the daemon rather than the command itself.
+pub fn is_transport(code: ErrorCode) -> bool {
+    matches!(
+        code,
+        ErrorCode::Unavailable | ErrorCode::SandboxDenied | ErrorCode::ProtoMismatch | ErrorCode::BreakawayDenied
+    )
+}
+
+/// The exit code of an outcome.
+pub fn exit_code(outcome: &Result<Value, ErrorBody>) -> i32 {
+    match outcome {
+        Ok(_) => EXIT_OK,
+        Err(err) if is_transport(err.code) => EXIT_TRANSPORT,
+        Err(_) => EXIT_COMMAND,
+    }
+}
+
+/// `{"ok":true,"result":…}` / `{"ok":false,"error":{code,message,hint?}}`.
+pub fn envelope(outcome: &Result<Value, ErrorBody>) -> Value {
+    match outcome {
+        Ok(result) => json!({"ok": true, "result": result}),
+        Err(err) => {
+            let mut error = json!({"code": err.code, "message": err.message});
+            if let Some(hint) = &err.hint {
+                error["hint"] = Value::String(hint.clone());
+            }
+            json!({"ok": false, "error": error})
+        }
+    }
+}
+
+/// The stdout text: compact on one line for pipes, pretty for a terminal; always newline-terminated.
+pub fn render(value: &Value, pretty: bool) -> String {
+    let mut out = if pretty {
+        serde_json::to_string_pretty(value)
+    } else {
+        serde_json::to_string(value)
+    }
+    .unwrap_or_default();
+    out.push('\n');
+    out
+}
+
+/// `hello.caller`: the managed terminal (`ZOOKEEPR_TERMINAL_ID`, when it is a terminal id) and the cwd.
+pub fn caller(terminal: Option<&str>, cwd: Option<&Path>) -> Caller {
+    Caller {
+        terminal: terminal.and_then(|id| id.parse().ok()),
+        cwd: cwd.and_then(Path::to_str).map(str::to_owned),
+    }
+}
+
+/// The `timeout` of a method deadline; a long operation names its op id so the result can be fetched.
+pub fn timeout(method: &str, deadline: Duration, op: Option<&OpId>) -> ErrorBody {
+    let err = ErrorBody::new(
+        ErrorCode::Timeout,
+        format!("{method} did not finish within {} s", deadline.as_secs()),
+    );
+    match op {
+        Some(op) => err.with_hint(format!("op {op}: zookeepr status shows the result")),
+        None => err,
+    }
+}
+
+fn closed(message: impl Into<String>) -> ErrorBody {
+    ErrorBody::new(ErrorCode::Unavailable, message)
+}
+
+/// What the connection's reader thread passes on: a stream-0 message, or why the connection ended.
+pub type Inbound = Result<DaemonMsg, String>;
+
+/// Waits for the final reply to request [`REQUEST_ID`]: skips the handshake answer and events, remembers a long
+/// operation's op id, and gives up with `timeout` once `deadline` has passed since `start`.
+pub fn await_reply(
+    rx: &Receiver<Inbound>,
+    method: &str,
+    start: Instant,
+    deadline: Duration,
+) -> Result<Value, ErrorBody> {
+    let mut op = None;
+    loop {
+        let left = deadline.saturating_sub(start.elapsed());
+        let msg = match rx.recv_timeout(left) {
+            Ok(Ok(msg)) => msg,
+            Ok(Err(why)) => return Err(closed(why)),
+            Err(RecvTimeoutError::Timeout) => return Err(timeout(method, deadline, op.as_ref())),
+            Err(RecvTimeoutError::Disconnected) => return Err(closed("the core closed the connection")),
+        };
+        match msg {
+            DaemonMsg::Response(response) if response.id == REQUEST_ID => match response.reply {
+                Reply::Ok(result) => return Ok(result),
+                Reply::Err(err) => return Err(err),
+                Reply::Op(id) => op = Some(id),
+            },
+            DaemonMsg::Welcome(_) | DaemonMsg::Refused(_) | DaemonMsg::Response(_) | DaemonMsg::Event(_) => {}
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "outcome_tests.rs"]
+mod tests;

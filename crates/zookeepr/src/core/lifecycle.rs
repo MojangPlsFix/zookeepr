@@ -7,6 +7,7 @@
 //! `clean_exit:true`. The final states are committed before the hang-up, so the exits the hang-up causes never
 //! overwrite them (the terminal layer ignores exits once admission is closed).
 
+use zookeepr_proto::frame::CloseReason;
 use zookeepr_proto::model::{TermState, TerminalRec};
 
 use super::dispatch::StopKind;
@@ -23,6 +24,15 @@ pub fn final_state(kind: StopKind, state: &TermState) -> Option<TermState> {
         }),
         StopKind::Restart | StopKind::Signal | StopKind::Idle if live => Some(TermState::Lost),
         StopKind::Stop | StopKind::Restart | StopKind::Signal | StopKind::Idle => None,
+    }
+}
+
+/// The `CLOSE` reason attach streams get when the daemon hangs its terminals up: `killed` for the user's
+/// `core.stop`, `lost` for the resumable shutdowns (their terminals come back with the next daemon).
+pub fn hang_up_reason(kind: StopKind) -> CloseReason {
+    match kind {
+        StopKind::Stop => CloseReason::Killed,
+        StopKind::Restart | StopKind::Signal | StopKind::Idle => CloseReason::Lost,
     }
 }
 
@@ -76,6 +86,14 @@ mod tests {
     fn stopped(reason: &str) -> TermState {
         TermState::Stopped {
             reason: reason.to_owned(),
+        }
+    }
+
+    #[test]
+    fn hang_up_closes_streams_killed_only_for_core_stop() {
+        assert_eq!(hang_up_reason(StopKind::Stop), CloseReason::Killed);
+        for kind in [StopKind::Restart, StopKind::Signal, StopKind::Idle] {
+            assert_eq!(hang_up_reason(kind), CloseReason::Lost, "{kind:?}");
         }
     }
 

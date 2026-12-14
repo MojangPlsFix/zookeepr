@@ -1,0 +1,7 @@
+# docs/ui/FIXTURES.md `c3-collapsed`: base-c3, 900×700 @1, step `action sidebar.toggle` (applied by the scene).
+id = "c3-collapsed"
+available = "M1"
+base = "c3-main"
+scene = "app-root-collapsed"
+size = [900.0, 700.0]
+scales = [1.0]

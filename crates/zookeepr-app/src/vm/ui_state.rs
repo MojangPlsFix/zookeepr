@@ -1,0 +1,557 @@
+//! `ui.json`, the app's view state (M1.U3, M1.U4; D9, D52, D53; PLAN §State shapes, §Atomic writes): window
+//! geometry, panel visibility, collapsed projects and zoom.
+//!
+//! Pure decisions (the schema, the load recovery table, quarantine naming, window placement) plus the publication
+//! and load procedures, sequenced over the small [`UiFs`] trait so their order and fault handling are unit-tested.
+//! The real filesystem lives in `ui/window.rs`. Writes follow the daemon store's procedure (tmp + fsync, copy to
+//! `.bak`, rename, parent fsync); an unparsable file is quarantined as `<f>.corrupt-<unix>`, never overwritten.
+
+use std::ffi::OsString;
+use std::fmt;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::vm::metrics::{ZoomState, ZoomStep};
+
+/// The file name inside the app state dir (PLAN §Paths).
+pub const FILE_NAME: &str = "ui.json";
+/// The schema version this build reads and writes.
+pub const VERSION: u32 = 1;
+/// Cosmetic writes are debounced 300–500 ms (PLAN §Atomic writes, Timing).
+pub const SAVE_DEBOUNCE_MS: u64 = 400;
+/// First-run window size, logical px (`metrics.window`).
+pub const DEFAULT_WINDOW: (f32, f32) = (1280.0, 800.0);
+/// `metrics.panel.width`: the default panel width including its right hairline (D26).
+pub const DEFAULT_PANEL_WIDTH: u32 = 220;
+/// A restored window must overlap some display by this much in both axes, so its caption (the 32 px tab strip,
+/// `metrics.strip.height`) stays reachable; otherwise it opens centred.
+pub const MIN_VISIBLE: f32 = 32.0;
+
+/// The whole `ui.json` document. Missing keys take their defaults; `version` is checked before this is parsed.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UiState {
+    pub version: u32,
+    /// `None` until the window has been placed once.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window: Option<WindowGeometry>,
+    pub panel: PanelState,
+    pub collapsed_projects: Vec<String>,
+    /// The chrome's zoom step from 100 % ([`ZoomState::ui`]); read through [`UiState::zoom_state`], which clamps.
+    pub zoom: i32,
+    /// The terminal's zoom step from 100 % ([`ZoomState::terminal`]), independent of the chrome's (AC-A11Y-09).
+    pub terminal_zoom: i32,
+}
+
+impl Default for UiState {
+    fn default() -> Self {
+        Self {
+            version: VERSION,
+            window: None,
+            panel: PanelState::default(),
+            collapsed_projects: Vec::new(),
+            zoom: 0,
+            terminal_zoom: 0,
+        }
+    }
+}
+
+impl UiState {
+    /// Both zoom levels, each clamped to the zoom table (a hand-edited step out of range opens at the nearest end).
+    pub fn zoom_state(&self) -> ZoomState {
+        ZoomState {
+            ui: ZoomStep::new(self.zoom),
+            terminal: ZoomStep::new(self.terminal_zoom),
+        }
+    }
+
+    /// Records both zoom levels for the next save.
+    pub fn set_zoom_state(&mut self, zoom: ZoomState) {
+        self.zoom = zoom.ui.step();
+        self.terminal_zoom = zoom.terminal.step();
+    }
+}
+
+/// The restore bounds of the main window in logical px, and whether it was maximized.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WindowGeometry {
+    pub x: i32,
+    pub y: i32,
+    pub w: u32,
+    pub h: u32,
+    pub maximized: bool,
+}
+
+/// The collapsible panel (D26). Its width is resizable from M1.U25; until then it stays at the default.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PanelState {
+    pub width: u32,
+    pub visible: bool,
+    pub agents_collapsed: bool,
+}
+
+impl Default for PanelState {
+    fn default() -> Self {
+        Self {
+            width: DEFAULT_PANEL_WIDTH,
+            visible: true,
+            agents_collapsed: false,
+        }
+    }
+}
+
+impl PanelState {
+    /// Logical px the panel occupies in the root row: its width when shown, 0 when collapsed (the rail stays).
+    pub fn shown_width(&self) -> u32 {
+        if self.visible { self.width } else { 0 }
+    }
+}
+
+/// A logical-px rectangle (a display's visible bounds, a window's bounds).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rect {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+impl Rect {
+    fn overlaps_enough(&self, other: &Rect) -> bool {
+        let ox = (self.x + self.w).min(other.x + other.w) - self.x.max(other.x);
+        let oy = (self.y + self.h).min(other.y + other.h) - self.y.max(other.y);
+        ox >= MIN_VISIBLE && oy >= MIN_VISIBLE
+    }
+}
+
+/// Where the main window opens.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Placement {
+    /// Centred on the primary display at this size.
+    Centered { w: f32, h: f32 },
+    /// At the saved restore bounds, maximized or not.
+    At { bounds: Rect, maximized: bool },
+}
+
+/// The opening placement: the saved geometry when it is non-empty and still reachable on one of `displays`
+/// (an unknown display list trusts it), else centred at the saved size, else the first-run default.
+pub fn placement(saved: Option<&WindowGeometry>, displays: &[Rect]) -> Placement {
+    let Some(g) = saved.filter(|g| g.w > 0 && g.h > 0) else {
+        return Placement::Centered {
+            w: DEFAULT_WINDOW.0,
+            h: DEFAULT_WINDOW.1,
+        };
+    };
+    let bounds = Rect {
+        x: g.x as f32,
+        y: g.y as f32,
+        w: g.w as f32,
+        h: g.h as f32,
+    };
+    if displays.is_empty() || displays.iter().any(|d| d.overlaps_enough(&bounds)) {
+        Placement::At {
+            bounds,
+            maximized: g.maximized,
+        }
+    } else {
+        Placement::Centered {
+            w: bounds.w,
+            h: bounds.h,
+        }
+    }
+}
+
+/// The geometry to persist for restore bounds `bounds` (logical px, rounded).
+pub fn geometry(bounds: Rect, maximized: bool) -> WindowGeometry {
+    WindowGeometry {
+        x: bounds.x.round() as i32,
+        y: bounds.y.round() as i32,
+        // Float-to-int casts saturate: a negative size becomes 0, which `placement` ignores.
+        w: bounds.w.round() as u32,
+        h: bounds.h.round() as u32,
+        maximized,
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Schema and recovery decisions
+
+/// The verdict on one file.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Kind {
+    Missing,
+    /// Not JSON, no numeric `version`, an unknown version below this build's, or a shape that does not parse.
+    Unusable,
+    /// Written by a newer build.
+    TooNew(u32),
+    Ok(UiState),
+}
+
+/// The JSON object's numeric `version`, if it has one.
+fn version_of(bytes: &[u8]) -> Option<u64> {
+    let value: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+    value.as_object()?.get("version")?.as_u64()
+}
+
+/// Parses `ui.json` bytes into a verdict.
+pub fn parse(bytes: &[u8]) -> Kind {
+    match version_of(bytes) {
+        Some(v) if v > u64::from(VERSION) => Kind::TooNew(u32::try_from(v).unwrap_or(u32::MAX)),
+        Some(v) if v == u64::from(VERSION) => serde_json::from_slice(bytes).map_or(Kind::Unusable, Kind::Ok),
+        _ => Kind::Unusable,
+    }
+}
+
+/// The bytes written for `state`, always at this build's version.
+pub fn to_bytes(state: &UiState) -> Vec<u8> {
+    let current = UiState {
+        version: VERSION,
+        ..state.clone()
+    };
+    // Serializing plain structs of numbers, bools and strings cannot fail.
+    serde_json::to_vec_pretty(&current).unwrap_or_default()
+}
+
+/// What `load` does with the verdicts on the primary and `.bak`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Plan {
+    UsePrimary,
+    UseBackup {
+        quarantine_primary: bool,
+    },
+    /// Nothing usable: defaults; bad files are quarantined, never deleted.
+    Empty {
+        quarantine_primary: bool,
+        quarantine_bak: bool,
+    },
+    /// A newer build wrote a file: touch nothing, never save over it.
+    Refuse {
+        version: u32,
+    },
+}
+
+/// The recovery table (D53, the daemon store's): a usable primary wins, a newer primary refuses, otherwise a usable
+/// `.bak` is used (after quarantining an unusable primary), else defaults with every bad file quarantined.
+pub fn decide(primary: &Kind, bak: &Kind) -> Plan {
+    let quarantine_primary = match primary {
+        Kind::Ok(_) => return Plan::UsePrimary,
+        Kind::TooNew(version) => return Plan::Refuse { version: *version },
+        Kind::Unusable => true,
+        Kind::Missing => false,
+    };
+    match bak {
+        Kind::Ok(_) => Plan::UseBackup { quarantine_primary },
+        Kind::TooNew(version) => Plan::Refuse { version: *version },
+        Kind::Missing => Plan::Empty {
+            quarantine_primary,
+            quarantine_bak: false,
+        },
+        Kind::Unusable => Plan::Empty {
+            quarantine_primary,
+            quarantine_bak: true,
+        },
+    }
+}
+
+fn suffixed(path: &Path, suffix: &str) -> PathBuf {
+    let mut name: OsString = path.as_os_str().to_owned();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+/// `<path>.corrupt-<unix>`, then `<path>.corrupt-<unix>-<attempt>`.
+pub fn quarantine_name(path: &Path, unix_secs: u64, attempt: u32) -> PathBuf {
+    if attempt == 0 {
+        suffixed(path, &format!(".corrupt-{unix_secs}"))
+    } else {
+        suffixed(path, &format!(".corrupt-{unix_secs}-{attempt}"))
+    }
+}
+
+/// `<path>.bak`.
+pub fn bak_path(path: &Path) -> PathBuf {
+    suffixed(path, ".bak")
+}
+
+/// `<path>.tmp.<pid>`.
+pub fn tmp_path(path: &Path, pid: u32) -> PathBuf {
+    suffixed(path, &format!(".tmp.{pid}"))
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// IO procedures
+
+/// A step of the publication at which tests inject a fault (`store.<name>`, as in the daemon store).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FaultPoint {
+    AfterTmp,
+    AfterBak,
+    MidReplace,
+    BeforeDirSync,
+}
+
+impl FaultPoint {
+    pub const ALL: [FaultPoint; 4] = [
+        FaultPoint::AfterTmp,
+        FaultPoint::AfterBak,
+        FaultPoint::MidReplace,
+        FaultPoint::BeforeDirSync,
+    ];
+}
+
+/// The filesystem operations of the store. Thin: every decision is made above.
+pub trait UiFs {
+    /// The file's bytes, `None` when it does not exist.
+    fn read(&self, path: &Path) -> io::Result<Option<Vec<u8>>>;
+    fn create_dir_all(&self, dir: &Path) -> io::Result<()>;
+    /// `create_new` + write all + fsync; `AlreadyExists` when `path` exists.
+    fn create_new_synced(&self, path: &Path, bytes: &[u8]) -> io::Result<()>;
+    /// Atomic rename over an existing destination.
+    fn rename(&self, from: &Path, to: &Path) -> io::Result<()>;
+    /// Rename that fails with `AlreadyExists` instead of replacing.
+    fn rename_noreplace(&self, from: &Path, to: &Path) -> io::Result<()>;
+    fn sync_dir(&self, dir: &Path) -> io::Result<()>;
+    fn remove(&self, path: &Path) -> io::Result<()>;
+    /// Fault-injection seam; the real filesystem never fails here.
+    fn checkpoint(&self, point: FaultPoint) -> io::Result<()>;
+}
+
+/// Where a save failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    /// Creating the state dir or writing the temp file.
+    Temp,
+    Backup,
+    Replace,
+    /// The new content is published; only the directory fsync failed.
+    DirSync,
+    /// Load refused the files (a newer build's, or unreadable): saving would destroy them.
+    Blocked,
+}
+
+#[derive(Debug)]
+pub struct SaveError {
+    pub stage: Stage,
+    pub source: io::Error,
+}
+
+impl fmt::Display for SaveError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "ui.json write failed at {:?}: {}", self.stage, self.source)
+    }
+}
+
+impl std::error::Error for SaveError {}
+
+fn at(stage: Stage) -> impl Fn(io::Error) -> SaveError {
+    move |source| SaveError { stage, source }
+}
+
+/// Where the loaded state came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    Primary,
+    Backup,
+    /// Defaults: first run, or nothing usable (logged).
+    Empty,
+    /// Defaults, and saving is blocked (see [`Stage::Blocked`]).
+    Refused,
+}
+
+/// The result of [`UiStore::load`]: the state in force plus what happened, for the app log.
+#[derive(Debug)]
+pub struct Loaded {
+    pub state: UiState,
+    pub source: Source,
+    /// Files renamed to `*.corrupt-*`.
+    pub quarantined: Vec<PathBuf>,
+    /// Problems worth an error-level log line (each names the file).
+    pub problems: Vec<String>,
+}
+
+/// `ui.json` in one state dir, loaded and saved with the D53 procedures.
+pub struct UiStore {
+    fs: Box<dyn UiFs>,
+    file: PathBuf,
+    pid: u32,
+    blocked: bool,
+}
+
+impl UiStore {
+    /// `pid` names the temp files (`ui.json.tmp.<pid>`).
+    pub fn new(fs: Box<dyn UiFs>, state_dir: &Path, pid: u32) -> Self {
+        Self {
+            fs,
+            file: state_dir.join(FILE_NAME),
+            pid,
+            blocked: false,
+        }
+    }
+
+    pub fn file(&self) -> &Path {
+        &self.file
+    }
+
+    fn quarantine(&self, path: &Path, unix_secs: u64) -> io::Result<PathBuf> {
+        let mut attempt = 0;
+        loop {
+            let target = quarantine_name(path, unix_secs, attempt);
+            match self.fs.rename_noreplace(path, &target) {
+                Ok(()) => return Ok(target),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists && attempt < 999 => attempt += 1,
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
+    fn probe(&self, path: &Path) -> io::Result<Kind> {
+        Ok(self.fs.read(path)?.map_or(Kind::Missing, |bytes| parse(&bytes)))
+    }
+
+    /// Loads with `.bak` recovery and quarantine. A refused or unreadable file blocks every later save, so a
+    /// newer build's state is never overwritten.
+    pub fn load(&mut self, unix_secs: u64) -> Loaded {
+        let mut loaded = Loaded {
+            state: UiState::default(),
+            source: Source::Empty,
+            quarantined: Vec::new(),
+            problems: Vec::new(),
+        };
+        let bak = bak_path(&self.file);
+        let primary = match self.probe(&self.file) {
+            Ok(Kind::Ok(state)) => {
+                loaded.state = state;
+                loaded.source = Source::Primary;
+                return loaded;
+            }
+            Ok(kind) => kind,
+            Err(e) => {
+                loaded
+                    .problems
+                    .push(format!("{}: unreadable: {e}", self.file.display()));
+                return self.refuse(loaded);
+            }
+        };
+        // `.bak` is read only when the primary is not usable.
+        let bak_kind = match self.probe(&bak) {
+            Ok(kind) => kind,
+            Err(e) => {
+                loaded.problems.push(format!("{}: unreadable: {e}", bak.display()));
+                return self.refuse(loaded);
+            }
+        };
+        let (quarantine_primary, quarantine_bak) = match decide(&primary, &bak_kind) {
+            Plan::UsePrimary => (false, false),
+            Plan::UseBackup { quarantine_primary } => (quarantine_primary, false),
+            Plan::Empty {
+                quarantine_primary,
+                quarantine_bak,
+            } => (quarantine_primary, quarantine_bak),
+            Plan::Refuse { version } => {
+                loaded.problems.push(format!(
+                    "{}: version {version} is newer than {VERSION}",
+                    self.file.display()
+                ));
+                return self.refuse(loaded);
+            }
+        };
+        let file = self.file.clone();
+        for (bad, path) in [(quarantine_primary, &file), (quarantine_bak, &bak)] {
+            if !bad {
+                continue;
+            }
+            match self.quarantine(path, unix_secs) {
+                Ok(target) => {
+                    loaded
+                        .problems
+                        .push(format!("{}: unusable, kept as {}", path.display(), target.display()));
+                    loaded.quarantined.push(target);
+                }
+                Err(e) => {
+                    loaded
+                        .problems
+                        .push(format!("{}: unusable and not quarantined: {e}", path.display()));
+                    return self.refuse(loaded);
+                }
+            }
+        }
+        if let Kind::Ok(state) = bak_kind {
+            loaded.state = state;
+            loaded.source = Source::Backup;
+        }
+        loaded
+    }
+
+    fn refuse(&mut self, mut loaded: Loaded) -> Loaded {
+        self.blocked = true;
+        loaded.source = Source::Refused;
+        loaded
+    }
+
+    /// `create_new_synced`, replacing a stale leftover of a crashed run with the same pid.
+    fn write_fresh(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+        match self.fs.create_new_synced(path, bytes) {
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                self.fs.remove(path)?;
+                self.fs.create_new_synced(path, bytes)
+            }
+            other => other,
+        }
+    }
+
+    /// Copies the current file to `.bak` through its own temp; a current file without a `version` envelope is
+    /// quarantined instead, so it can never replace a good `.bak`.
+    fn backup(&self, bak_tmp: &Path, unix_secs: u64) -> io::Result<()> {
+        let Some(current) = self.fs.read(&self.file)? else {
+            return Ok(());
+        };
+        if version_of(&current).is_none() {
+            return self.quarantine(&self.file, unix_secs).map(drop);
+        }
+        self.write_fresh(bak_tmp, &current)?;
+        self.fs.rename(bak_tmp, &bak_path(&self.file))
+    }
+
+    fn publish_before_commit(&self, tmp: &Path, bak_tmp: &Path, bytes: &[u8], unix_secs: u64) -> Result<(), SaveError> {
+        let fs = &*self.fs;
+        if let Some(dir) = self.file.parent() {
+            fs.create_dir_all(dir).map_err(at(Stage::Temp))?;
+        }
+        self.write_fresh(tmp, bytes).map_err(at(Stage::Temp))?;
+        fs.checkpoint(FaultPoint::AfterTmp).map_err(at(Stage::Temp))?;
+        self.backup(bak_tmp, unix_secs).map_err(at(Stage::Backup))?;
+        fs.checkpoint(FaultPoint::AfterBak).map_err(at(Stage::Backup))?;
+        fs.checkpoint(FaultPoint::MidReplace).map_err(at(Stage::Replace))?;
+        fs.rename(tmp, &self.file).map_err(at(Stage::Replace))
+    }
+
+    /// Atomically publishes `state`: temp + fsync, copy the current file to `.bak`, rename over it, fsync the
+    /// directory. Before the commit any failure removes the temp files and leaves `ui.json` untouched.
+    pub fn save(&self, state: &UiState, unix_secs: u64) -> Result<(), SaveError> {
+        if self.blocked {
+            return Err(SaveError {
+                stage: Stage::Blocked,
+                source: io::Error::other("ui.json was not loaded; saving would overwrite it"),
+            });
+        }
+        let tmp = tmp_path(&self.file, self.pid);
+        let bak_tmp = tmp_path(&bak_path(&self.file), self.pid);
+        if let Err(e) = self.publish_before_commit(&tmp, &bak_tmp, &to_bytes(state), unix_secs) {
+            // Best effort: whichever temp the failure never reached does not exist.
+            let _ = self.fs.remove(&tmp);
+            let _ = self.fs.remove(&bak_tmp);
+            return Err(e);
+        }
+        let dir = self.file.parent().unwrap_or_else(|| Path::new("."));
+        self.fs
+            .checkpoint(FaultPoint::BeforeDirSync)
+            .and_then(|()| self.fs.sync_dir(dir))
+            .map_err(at(Stage::DirSync))
+    }
+}
+
+#[cfg(test)]
+mod tests;

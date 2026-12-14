@@ -16,6 +16,7 @@ use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::EnvId;
 
 use crate::core::info::BUILD;
+use crate::env::shell_integration;
 
 pub const TERM: &str = "xterm-256color";
 pub const COLORTERM: &str = "truecolor";
@@ -58,7 +59,7 @@ impl Os {
     }
 
     /// Whether the variable name `name` is `wanted` (Windows names ignore ASCII case).
-    fn is(self, name: &str, wanted: &str) -> bool {
+    pub(crate) fn is(self, name: &str, wanted: &str) -> bool {
         match self {
             Os::Unix => name == wanted,
             Os::Windows => name.eq_ignore_ascii_case(wanted),
@@ -166,6 +167,30 @@ pub fn launch(program: Program<'_>, facts: &ShellFacts<'_>, lookup: &dyn Lookup)
     }
 }
 
+/// [`launch`] with shell integration (M1.T12): when `shell_dir` is set (the switch is on and the scripts were
+/// written, [`shell_integration::ensure`]) and the terminal runs the default or configured shell of a kind that
+/// has an integration, the argv is rewritten and `env` (the [`env`] result) gets the variables it needs. An
+/// explicit argv and every other shell run unchanged.
+pub fn launch_integrated(
+    program: Program<'_>,
+    facts: &ShellFacts<'_>,
+    lookup: &dyn Lookup,
+    shell_dir: Option<&Path>,
+    env: &mut Vec<(OsString, OsString)>,
+) -> Result<Launch, ShellError> {
+    let mut launch = launch(program, facts, lookup)?;
+    if let (Program::Shell, Some(dir)) = (program, shell_dir)
+        && let Some(kind) = launch
+            .argv
+            .first()
+            .and_then(|shell| shell_integration::kind_of(facts.os, shell))
+    {
+        launch.argv =
+            shell_integration::inject(kind, facts.os, launch.login, dir, std::mem::take(&mut launch.argv), env);
+    }
+    Ok(launch)
+}
+
 /// The terminal facts the environment carries.
 #[derive(Clone, Copy, Debug)]
 pub struct EnvFacts<'a> {
@@ -187,6 +212,52 @@ pub fn is_stripped(os: Os, name: &str) -> bool {
         || ["WT_SESSION", "WT_PROFILE_ID", "VTE_VERSION"]
             .iter()
             .any(|wanted| os.is(name, wanted))
+}
+
+/// `base` with its `PATH` replaced by `login_path`, the PATH the user's login shell reported (probed once per
+/// daemon start), when there is one: a terminal finds what the user's own shell would (D22). [`env`] then puts
+/// `ZOOKEEPR_BIN_DIR` in front of it.
+pub fn with_login_path(
+    os: Os,
+    base: impl IntoIterator<Item = (OsString, OsString)>,
+    login_path: Option<&OsStr>,
+) -> Vec<(OsString, OsString)> {
+    let Some(login_path) = login_path else {
+        return base.into_iter().collect();
+    };
+    let mut out: Vec<_> = base
+        .into_iter()
+        .filter(|(key, _)| key.to_str().is_none_or(|name| !os.is(name, "PATH")))
+        .collect();
+    out.push(("PATH".into(), login_path.to_owned()));
+    out
+}
+
+/// The file `program` runs from in the child environment `env`: a name with a directory part as given, a bare
+/// name the first `executable` match along `env`'s `PATH` (so `ZOOKEEPR_BIN_DIR` wins, D22). `None` when a bare
+/// name is found nowhere.
+pub fn resolve(
+    os: Os,
+    program: &OsStr,
+    env: &[(OsString, OsString)],
+    executable: &dyn Fn(&Path) -> bool,
+) -> Option<PathBuf> {
+    let name = Path::new(program);
+    let separators: &[char] = match os {
+        Os::Unix => &['/'],
+        Os::Windows => &['/', '\\'],
+    };
+    if program.to_string_lossy().contains(separators) {
+        return Some(name.to_path_buf());
+    }
+    let path = env
+        .iter()
+        .find(|(key, _)| key.to_str().is_some_and(|key| os.is(key, "PATH")))
+        .map(|(_, value)| value.to_string_lossy().into_owned())?;
+    path.split(os.path_separator())
+        .filter(|dir| !dir.is_empty())
+        .map(|dir| Path::new(dir).join(name))
+        .find(|candidate| executable(candidate))
 }
 
 /// The child's whole environment: `base` (the daemon's env; on Windows the user's freshly built block) without
@@ -251,6 +322,62 @@ mod tests {
                 .find(|(n, _)| *n == name)
                 .map(|(_, path)| PathBuf::from(path))
         }
+    }
+
+    fn os(pairs: &[(&str, &str)]) -> Vec<(OsString, OsString)> {
+        pairs
+            .iter()
+            .map(|(k, v)| (OsString::from(k), OsString::from(v)))
+            .collect()
+    }
+
+    #[test]
+    fn the_login_path_replaces_every_path_of_the_base() {
+        let base = os(&[("HOME", "/h"), ("PATH", "/usr/bin"), ("Path", "/w")]);
+        assert_eq!(with_login_path(Os::Unix, base.clone(), None), base);
+        assert_eq!(
+            with_login_path(Os::Unix, base.clone(), Some(OsStr::new("/opt/bin:/usr/bin"))),
+            os(&[("HOME", "/h"), ("Path", "/w"), ("PATH", "/opt/bin:/usr/bin")])
+        );
+        assert_eq!(
+            with_login_path(Os::Windows, base, Some(OsStr::new(r"C:\x"))),
+            os(&[("HOME", "/h"), ("PATH", r"C:\x")])
+        );
+    }
+
+    #[test]
+    fn a_bare_program_is_found_along_the_child_path_in_order() {
+        let env = os(&[("HOME", "/h"), ("PATH", ":/zk/bin:/usr/bin:/bin")]);
+        let exists = |path: &Path| {
+            ["/usr/bin/cat", "/bin/cat", "/bin/ls", "/zk/bin/zookeepr"]
+                .iter()
+                .any(|f| Path::new(f) == path)
+        };
+        let find = |program: &str| resolve(Os::Unix, OsStr::new(program), &env, &exists);
+        assert_eq!(find("cat"), Some(PathBuf::from("/usr/bin/cat")));
+        assert_eq!(find("ls"), Some(PathBuf::from("/bin/ls")));
+        assert_eq!(find("zookeepr"), Some(PathBuf::from("/zk/bin/zookeepr")));
+        assert_eq!(find("nope"), None);
+        // A name with a directory part is taken as given, found or not.
+        assert_eq!(find("./run"), Some(PathBuf::from("./run")));
+        assert_eq!(find("/no/such"), Some(PathBuf::from("/no/such")));
+        assert_eq!(find("sub/cat"), Some(PathBuf::from("sub/cat")));
+        // A backslash is part of a Unix file name, a directory separator on Windows.
+        assert_eq!(find(r"a\cat"), None);
+        assert_eq!(
+            resolve(Os::Windows, OsStr::new(r"a\cat"), &env, &exists),
+            Some(PathBuf::from(r"a\cat"))
+        );
+        assert_eq!(
+            resolve(Os::Unix, OsStr::new("cat"), &os(&[("HOME", "/h")]), &exists),
+            None
+        );
+        let windows = os(&[("Path", r"C:\bin;D:\tools")]);
+        let tool = |path: &Path| path == Path::new(r"D:\tools").join("tool.exe");
+        assert_eq!(
+            resolve(Os::Windows, OsStr::new("tool.exe"), &windows, &tool),
+            Some(Path::new(r"D:\tools").join("tool.exe"))
+        );
     }
 
     const PWSH7: &str = r"C:\Program Files\PowerShell\7\pwsh.exe";

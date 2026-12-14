@@ -6,11 +6,21 @@
 mod harness;
 
 mod a11y;
+mod grid;
 mod harness_selftest;
+mod key;
+mod layout;
+mod palette;
+mod panel;
 mod perf;
+mod projects;
+mod rail;
 mod smoke;
+mod tabs;
 mod term;
+mod term_view;
 mod text_input;
+mod tok;
 mod type_;
 
 use harness::{Scenario, golden, report, scenario::Fixture};

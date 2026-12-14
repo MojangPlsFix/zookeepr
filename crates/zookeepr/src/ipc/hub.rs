@@ -4,6 +4,11 @@
 //!
 //! With idle exit enabled, every change of the load (a client added or removed, a role accepted, the terminal
 //! counts) re-evaluates the idle deadline under the lock and re-arms the timer thread when it moved.
+//!
+//! Each entry also keeps its connection's `app.view`, so removing the entry (EOF) clears it; app-only events go to
+//! the one connection `core::app` picks.
+//!
+//! The hub is also the terminals' [`Host`]: their events, their live count and their coalescing deadlines.
 
 use std::collections::HashMap;
 use std::sync::mpsc::Sender;
@@ -12,18 +17,22 @@ use std::time::Instant;
 
 use serde::Serialize;
 use zookeepr_proto::handshake::Role;
-use zookeepr_proto::msg::EventBody;
+use zookeepr_proto::msg::{AppView, EventBody};
 
 use super::clock::DaemonClock;
 use super::conn::{ClientQueue, encode};
+use crate::core::app::{self, AppConn};
 use crate::core::idle::{IdleTimer, Load, counted};
 use crate::core::info::Live;
 use crate::core::timer::Cmd;
+use crate::term::Host;
 
 /// The timer thread's deadlines.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Deadline {
     Idle,
+    /// A terminal's coalesced reports are due (its registry key).
+    Flush(u64),
 }
 
 /// Idle-exit wiring: the clock the deadline is measured on and the timer thread that sleeps until it.
@@ -53,6 +62,8 @@ struct Entry {
     queue: Arc<ClientQueue>,
     role: Option<Role>,
     subscribed: bool,
+    /// The connection's last `app.view`.
+    view: Option<AppView>,
 }
 
 #[derive(Default)]
@@ -69,6 +80,30 @@ struct Registry {
 impl Registry {
     fn has_role(&self, role: Role) -> bool {
         self.clients.values().any(|e| e.role == Some(role))
+    }
+
+    /// The current app connection.
+    fn app(&self) -> Option<AppConn<'_>> {
+        app::current(self.clients.iter().map(|(&id, e)| AppConn {
+            id,
+            role: e.role,
+            subscribed: e.subscribed,
+            view: e.view.as_ref(),
+        }))
+    }
+
+    /// Queues `body` under the next `seq` for client `id`; unsubscribes it when its queue refuses.
+    fn push_event(&mut self, id: ClientId, body: &EventBody) -> bool {
+        let seq = self.seq + 1;
+        let Some(entry) = self.clients.get_mut(&id) else {
+            return false;
+        };
+        let Some(frame) = encode(&EventRef { seq, body }) else {
+            return false;
+        };
+        self.seq = seq;
+        entry.subscribed = entry.queue.push(frame);
+        entry.subscribed
     }
 
     fn live(&self) -> Live {
@@ -147,6 +182,13 @@ impl Hub {
         reg.retime();
     }
 
+    /// Updates the live-terminal count only.
+    pub(crate) fn set_live(&self, live_terminals: u32) {
+        let mut reg = self.lock();
+        reg.live_terminals = live_terminals;
+        reg.retime();
+    }
+
     /// Whether the idle deadline has passed (checked again when the timer fires: a client may have connected).
     pub(crate) fn idle_expired(&self) -> bool {
         let reg = self.lock();
@@ -165,6 +207,7 @@ impl Hub {
                 queue,
                 role: None,
                 subscribed: false,
+                view: None,
             },
         );
         reg.retime();
@@ -179,11 +222,15 @@ impl Hub {
         self.changed.notify_all();
     }
 
-    /// Runs `decide` against the current live state under the registry lock and records the role it returns,
-    /// so two `keepalive` hellos can never both be welcomed.
-    pub(crate) fn decide<A>(&self, id: ClientId, decide: impl FnOnce(Live) -> (A, Option<Role>)) -> A {
+    /// Runs `decide` against the current live state and app connection under the registry lock and records the
+    /// role it returns, so two `keepalive` hellos can never both be welcomed.
+    pub(crate) fn decide<A>(
+        &self,
+        id: ClientId,
+        decide: impl FnOnce(Live, Option<AppConn<'_>>) -> (A, Option<Role>),
+    ) -> A {
         let mut reg = self.lock();
-        let (action, role) = decide(reg.live());
+        let (action, role) = decide(reg.live(), reg.app());
         if let Some(entry) = reg.clients.get_mut(&id)
             && entry.role != role
         {
@@ -206,6 +253,23 @@ impl Hub {
         }
     }
 
+    /// Keeps `view` as client `id`'s `app.view` until it sends another or disconnects.
+    pub(crate) fn set_view(&self, id: ClientId, view: AppView) {
+        if let Some(entry) = self.lock().clients.get_mut(&id) {
+            entry.view = Some(view);
+        }
+    }
+
+    /// Sends an app-only event to the attached app ([`app::target`]) under the next `seq`. Returns whether it was
+    /// queued; otherwise it is dropped, never kept for a later app.
+    pub(crate) fn to_app(&self, body: &EventBody) -> bool {
+        let mut reg = self.lock();
+        let Some(id) = app::target(reg.app().as_ref()) else {
+            return false;
+        };
+        reg.push_event(id, body)
+    }
+
     /// Publishes one event to every subscriber under the next `seq`, encoded once. A subscriber whose queue
     /// overflows is shut down and unsubscribed; the others are unaffected. Returns the event's `seq`.
     pub(crate) fn publish(&self, body: &EventBody) -> u64 {
@@ -219,6 +283,21 @@ impl Hub {
             entry.subscribed = entry.queue.push(Arc::clone(&frame));
         }
         seq
+    }
+
+    /// Arms `deadline` on the timer thread at `at`. Without a timer thread (a server without idle exit) nothing
+    /// fires.
+    fn arm(&self, deadline: Deadline, at: Instant) {
+        let reg = self.lock();
+        let Some(idle) = &reg.idle else { return };
+        let wait = at.saturating_duration_since(Instant::now());
+        let at_ms = idle
+            .hook
+            .clock
+            .mono_ms()
+            .saturating_add(u64::try_from(wait.as_millis()).unwrap_or(u64::MAX));
+        // A send fails only while the server shuts down.
+        let _ = idle.hook.timer.send(Cmd::Arm(deadline, at_ms));
     }
 
     pub(crate) fn queues(&self) -> Vec<Arc<ClientQueue>> {
@@ -239,5 +318,19 @@ impl Hub {
                 .0;
         }
         true
+    }
+}
+
+impl Host for Hub {
+    fn publish(&self, body: &EventBody) {
+        Hub::publish(self, body);
+    }
+
+    fn set_live(&self, live: u32) {
+        Hub::set_live(self, live);
+    }
+
+    fn flush_at(&self, key: u64, at: Instant) {
+        self.arm(Deadline::Flush(key), at);
     }
 }

@@ -7,6 +7,10 @@
 //!   written whole. Closing the session ends the queue, which stops the writer.
 //! - On exit (reported after the last output was parsed) the VT and the exit stay readable until the session is
 //!   dropped; input from then on is refused with `not_running`.
+//! - Attach streams (M1.T9, [`super::attach`]) are fed from the same VT critical section: a paint, its
+//!   continuation and the first live byte after it come from one byte boundary, and a resize (M1.T10) is applied
+//!   to the PTY and the VT, and marked on every stream, between two parsed chunks. The program's end closes the
+//!   streams with `exited`, `killed` (after [`Session::kill`]) or `lost` (after a reader panic).
 //! - What the VT reports becomes [`VtEvent`]s for the sink (M1.T8): title and cwd coalesced to ≤ 4 Hz per field
 //!   ([`super::coalesce`]), OSC 133 marks and OSC 9/777 notifications as they come, `activity` ≤ 1 Hz. A pending
 //!   coalesced change asks the sink for a [`Session::flush`] at the end of its window ([`Sink::flush_at`]); the
@@ -16,16 +20,21 @@
 
 use std::io;
 use std::path::Path;
-use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
+use std::thread;
 use std::time::Instant;
 
+use zookeepr_proto::frame::{CloseReason, SizeMsg};
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::msg::{InputRejected, Notify, RejectReason};
-use zookeepr_vt::{Hooks, Notification, ReportedCwd, SemanticPrompt, Terminal};
+use zookeepr_vt::{Hooks, Mode, Notification, ReportedCwd, SemanticPrompt, Terminal};
 
+use super::attach::{Key, OnWritten, Outlet, Streams};
 use super::coalesce::{self, Change, Coalescer};
 use super::queue::{Next, Queue};
-use crate::pty::{Exit, Kill, Pty, Spawn};
+use super::{flow, owner};
+use crate::pty::{Exit, Kill, Pty, Size, Spawn};
 
 /// Where a session reports what happens to it. Called from the session's PTY threads, from [`Session::input`]
 /// and from [`Session::flush`]. Calls from the reader thread ([`Sink::event`] other than from a flush, and
@@ -33,7 +42,8 @@ use crate::pty::{Exit, Kill, Pty, Spawn};
 pub trait Sink: Send + Sync {
     /// A raw input was refused whole; the PTY received none of its bytes.
     fn input_rejected(&self, rejected: InputRejected);
-    /// The program exited. Called once, after its last output was parsed into the VT.
+    /// The program exited. Called once, after its last output was parsed into the VT and before the attach
+    /// streams get their `CLOSE`.
     fn exited(&self, terminal: &TerminalId, exit: Exit);
     /// Something the VT reported, already rate-limited.
     fn event(&self, terminal: &TerminalId, event: VtEvent);
@@ -108,8 +118,25 @@ struct Reported {
 
 struct Shared {
     vt: Mutex<Terminal>,
+    /// Taken only while `vt` is held, or for what does not depend on the byte stream (credit, detach).
+    streams: Mutex<Streams>,
     input: Arc<Input>,
     exit: OnceLock<Exit>,
+    /// The reader panicked: the streams close with `lost`.
+    lost: AtomicBool,
+    /// [`Session::kill`] was called: the streams close with `killed`.
+    killed: AtomicBool,
+}
+
+/// Marks the terminal lost when the reader unwinds through it.
+struct LostOnPanic<'a>(&'a AtomicBool);
+
+impl Drop for LostOnPanic<'_> {
+    fn drop(&mut self) {
+        if thread::panicking() {
+            self.0.store(true, Ordering::Release);
+        }
+    }
 }
 
 /// The input queue and the writer's wakeup.
@@ -153,19 +180,32 @@ impl Session {
             move |reply| input.reply(reply)
         });
         let vt = Terminal::new(spec.size.cols, spec.size.rows, hooks).map_err(io::Error::other)?;
-        let shared = Arc::new(Shared {
-            vt: Mutex::new(vt),
-            input,
-            exit: OnceLock::new(),
+        let shared = Arc::new_cyclic(|weak: &Weak<Shared>| {
+            let weak = weak.clone();
+            let on_written: OnWritten = Arc::new(move |key, seq| {
+                if let Some(shared) = weak.upgrade() {
+                    shared.paint_written(key, seq);
+                }
+            });
+            Shared {
+                vt: Mutex::new(vt),
+                streams: Mutex::new(Streams::new(on_written)),
+                input,
+                exit: OnceLock::new(),
+                lost: AtomicBool::new(false),
+                killed: AtomicBool::new(false),
+            }
         });
         let output = {
             let shared = Arc::clone(&shared);
             let reporter = Arc::clone(&reporter);
             move |bytes: &[u8]| {
+                let _lost = LostOnPanic(&shared.lost);
                 let mut vt = shared.vt();
                 vt.write(bytes);
                 // Still under the VT lock: whoever sees the chunk on screen also sees its `activity` decision.
                 reporter.output();
+                shared.streams().output(&vt, bytes);
             }
         };
         let exited = {
@@ -175,7 +215,15 @@ impl Session {
                 // Recorded before the queue closes, so whoever sees `not_running` also sees the exit.
                 let _ = shared.exit.set(exit);
                 shared.input.close();
+                let reason = flow::ended(
+                    exit,
+                    shared.lost.load(Ordering::Acquire),
+                    shared.killed.load(Ordering::Acquire),
+                );
+                // The sink first: a client that sees the streams' CLOSE also sees the ended record.
                 reporter.sink.exited(&reporter.terminal, exit);
+                let vt = shared.vt();
+                shared.streams().ended(&vt, reason);
             }
         };
         let pty = Pty::spawn(spec, output, exited, Writer(Arc::clone(&shared.input)))?;
@@ -245,9 +293,99 @@ impl Session {
         Some(foreground.cwd.to_string_lossy().into_owned())
     }
 
-    /// Starts killing the program: hangup now, `SIGKILL` after the grace unless it exits.
+    /// Starts killing the program: hangup now, `SIGKILL` after the grace unless it exits. Its attach streams close
+    /// with `killed`.
     pub fn kill(&self, now: Instant) -> Kill {
+        self.shared.killed.store(true, Ordering::Release);
         self.pty.kill(now)
+    }
+
+    /// Attaches stream `key`, whose frames go to `outlet`. A size owner ([`owner::is_owner`]) first sets the
+    /// terminal to `size` when it is valid and differs; the other streams get `SIZE_APPLIED {seq:0}` for it. The
+    /// paint (full history) goes out now if the VT is at a boundary, else after the chunk that reaches one.
+    /// `cell` is the cell size in px, for the VT's size reports.
+    pub fn attach(&self, key: Key, outlet: Arc<dyn Outlet>, owner: bool, size: Size, cell: (u32, u32)) {
+        let mut vt = self.shared.vt();
+        if owner
+            && owner::valid(size.cols, size.rows)
+            && vt.size().is_ok_and(|current| current != (size.cols, size.rows))
+        {
+            let applied = SizeMsg {
+                seq: 0,
+                cols: size.cols,
+                rows: size.rows,
+            };
+            self.apply_size(&mut vt, applied, cell);
+        }
+        self.shared.streams().attach(&vt, key, outlet, owner);
+    }
+
+    /// A `RESIZE` on stream `key`: applied only when `key` owns the size and the size is valid. The PTY and the VT
+    /// are resized between two parsed chunks, and every stream gets `SIZE_APPLIED` behind the bytes parsed before.
+    /// Returns whether it applied.
+    pub fn resize(&self, key: Key, size: SizeMsg, cell: (u32, u32)) -> bool {
+        let mut vt = self.shared.vt();
+        let owns = self.shared.streams().owner(key) == Some(true);
+        owner::applies(owns, size.cols, size.rows) && self.apply_size(&mut vt, size, cell)
+    }
+
+    fn apply_size(&self, vt: &mut Terminal, size: SizeMsg, cell: (u32, u32)) -> bool {
+        let applied = self
+            .pty
+            .resize(Size {
+                cols: size.cols,
+                rows: size.rows,
+            })
+            .map_err(|err| err.to_string())
+            .and_then(|()| {
+                vt.resize(size.cols, size.rows, cell.0, cell.1)
+                    .map_err(|err| err.to_string())
+            });
+        match applied {
+            Ok(()) => {
+                self.shared.streams().resized(size);
+                true
+            }
+            Err(err) => {
+                tracing::warn!(terminal = %self.terminal(), %err, "resize failed; keeping the last geometry");
+                false
+            }
+        }
+    }
+
+    /// `CREDIT` on stream `key`.
+    pub fn credit(&self, key: Key, n: u32) {
+        self.shared.streams().credit(key, n);
+    }
+
+    /// `FOCUS` on an attached stream: `CSI I` / `CSI O` to the program when it asked for focus reports (mode 1004).
+    pub fn focus(&self, focused: bool) {
+        let wanted = self.vt().mode(Mode::dec(1004)).unwrap_or(false);
+        if wanted {
+            let report = if focused { b"\x1b[I" } else { b"\x1b[O" };
+            // Refused only when the program is gone or its input is full; a focus report is not worth more.
+            let _ = self.send(report.to_vec());
+        }
+    }
+
+    /// Whether stream `key` is attached, and if so whether it owns the size.
+    pub fn attached(&self, key: Key) -> Option<bool> {
+        self.shared.streams().owner(key)
+    }
+
+    /// The client detached stream `key`; returns whether it was attached.
+    pub fn detach(&self, key: Key) -> bool {
+        self.shared.streams().detach(key)
+    }
+
+    /// Connection `conn` is gone: its streams end.
+    pub fn detach_conn(&self, conn: u64) {
+        self.shared.streams().detach_conn(conn);
+    }
+
+    /// Ends every attach stream now with `reason`.
+    pub fn close_streams(&self, reason: &CloseReason) {
+        self.shared.streams().abort_all(reason);
     }
 }
 
@@ -262,6 +400,16 @@ impl Shared {
     /// A panic while parsing (a hook) poisons the mutex but leaves the VT valid; it stays readable.
     fn vt(&self) -> MutexGuard<'_, Terminal> {
         self.vt.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn streams(&self) -> MutexGuard<'_, Streams> {
+        self.streams.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A client's writer has written paint `seq` of `key`.
+    fn paint_written(&self, key: Key, seq: u64) {
+        let vt = self.vt();
+        self.streams().written(&vt, key, seq);
     }
 }
 

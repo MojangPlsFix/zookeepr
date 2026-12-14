@@ -508,7 +508,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 #### AC-SEC-01 — Unix socket directory is private
 - **Statement:** The daemon starts under `umask 000` with an isolated `ZOOKEEPR_HOME`. The resolved socket directory (`<h>/run`) has mode `0700` and is owned by the daemon's uid. The daemon's `stat` of `core.sock` shows owner = our uid.
 - **Verify:** integration
-- **Test:** `crates/zookeepr/tests/security_socket.rs::socket_dir_0700_under_umask_000`
+- **Test:** `crates/zookeepr/tests/serve_lock.rs::fresh_home_is_private_under_umask_000`
 - **Source:** D45; PLAN §Security; M1.D6
 - **Milestone:** M1
 
@@ -1291,7 +1291,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 #### AC-LIC-10 — Embedded fonts match the recorded hashes
 - **Statement:** In `zookeepr-app`, the SHA-256 of each `include_bytes!` font static equals the SHA-256 recorded in `licenses/fonts.toml` (the subset hash where AC-LIC-06's subset exception applies).
 - **Verify:** unit
-- **Test:** `crates/zookeepr-app/src/ui/fonts.rs::tests::embedded_fonts_match_recorded_hashes`
+- **Test:** `crates/zookeepr-app/src/font_files.rs::tests::embedded_fonts_match_recorded_hashes`
 - **Source:** D28; PLAN §Fonts; M1.U1
 - **Milestone:** M1
 
@@ -1568,7 +1568,7 @@ The method, profiles (P1 potato, P2 software), fixtures, warm/cold definitions a
 | `crates/zookeepr-app/tests/autostart.rs` | PKG-18, PKG-19, PKG-20 | M1.U24 |
 | `crates/zookeepr-app/tests/smoke_identity.rs` | PKG-16 | M5.B4 |
 | `crates/zookeepr-app/tests/notify_dbus.rs` | PKG-10 | M3.U9 |
-| `crates/zookeepr-app/src/ui/fonts.rs` (unit) | LIC-10 | M1.U1 |
+| `crates/zookeepr-app/src/font_files.rs` (unit) | LIC-10 | M1.U1 |
 | `crates/zookeepr-app/src/notify.rs` (unit) | PKG-10 | M3.U9 |
 | `justfile` recipes `boundary-check`, `ci-lint`, `fetch-selftest`, `icons-check`, `licenses-check`, `notices-check` | BUILD-02, BUILD-04, BUILD-08, BUILD-09, BUILD-10, BUILD-18, PKG-22, LIC-01, LIC-03, LIC-05, LIC-06 (hashes), LIC-07, LIC-08, LIC-09, LIC-02 | M0.B4, M0.B6, M0.B7 (licences), M1.X7 and M1.B1 (testkit boundary rule, E2E `ci-lint` rules), M4.O1 (Orca rule), M5.B3, M5.B5 (icons) |
 | `justfile` recipes `test-unit`, `test-int`, `e2e`, `e2e-build`, `e2e-acs`, `e2e-artifacts`, `e2e-coverage`, `e2e-wsl` (test entry points, not criteria) | the journey and suite mapping of `docs/testing/E2E.md` §7 | M1.X7 (`e2e-coverage`: M2; `e2e-wsl`: M3.B2) |

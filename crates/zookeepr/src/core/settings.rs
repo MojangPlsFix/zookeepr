@@ -1,0 +1,118 @@
+//! Daemon settings and display facts (D9; PLAN §State ownership, §State shapes): the app pushes `core.settings`
+//! and `display.set` on every connect; the daemon keeps the last of each in `core.json` (`settings`, `display`) so
+//! a headless run (no app attached, or after `core restart`) uses the same values.
+//!
+//! Pure: [`Prefs`] holds the current values, decides whether a push changes them (an unchanged push is not
+//! written again) and maps them to and from the `core.json` keys. The IO shell (`ipc`) commits `core.json`.
+
+use std::path::Path;
+
+use serde_json::{Map, Value};
+use zookeepr_proto::msg::{Display, Settings};
+
+use crate::term::owner;
+
+/// The `core.json` key of the last `core.settings` push.
+pub const SETTINGS_KEY: &str = "settings";
+/// The `core.json` key of the last `display.set` push.
+pub const DISPLAY_KEY: &str = "display";
+
+/// One push from the app.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Push {
+    Settings(Box<Settings>),
+    Display(Box<Display>),
+}
+
+/// The pushed values; `None` until the first push of that kind (in this run or a previous one).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Prefs {
+    pub settings: Option<Settings>,
+    pub display: Option<Display>,
+}
+
+impl Prefs {
+    /// The values a previous run left in `core.json`. A value this build cannot read is skipped with a warning:
+    /// the defaults apply until the app pushes again.
+    pub fn from_record(rest: &Map<String, Value>) -> (Prefs, Vec<String>) {
+        let mut warnings = Vec::new();
+        let prefs = Prefs {
+            settings: read(rest, SETTINGS_KEY, &mut warnings),
+            display: read(rest, DISPLAY_KEY, &mut warnings),
+        };
+        (prefs, warnings)
+    }
+
+    /// Applies a push. Returns whether anything changed (only then is `core.json` written).
+    pub fn apply(&mut self, push: Push) -> bool {
+        match push {
+            Push::Settings(settings) => replace(&mut self.settings, *settings),
+            Push::Display(display) => replace(&mut self.display, *display),
+        }
+    }
+
+    /// Writes the pushed values into `core.json`'s keys; keys never pushed are left as they are.
+    pub fn store(&self, rest: &mut Map<String, Value>) -> Result<(), String> {
+        write(rest, SETTINGS_KEY, self.settings.as_ref())?;
+        write(rest, DISPLAY_KEY, self.display.as_ref())
+    }
+
+    /// The settings in force: the last push, else the `config.toml` defaults.
+    pub fn effective_settings(&self) -> Settings {
+        self.settings.clone().unwrap_or_default()
+    }
+}
+
+fn replace<T: PartialEq>(slot: &mut Option<T>, value: T) -> bool {
+    if slot.as_ref() == Some(&value) {
+        return false;
+    }
+    *slot = Some(value);
+    true
+}
+
+fn read<T: serde::de::DeserializeOwned>(rest: &Map<String, Value>, key: &str, warnings: &mut Vec<String>) -> Option<T> {
+    let value = rest.get(key)?;
+    T::deserialize(value)
+        .inspect_err(|err| warnings.push(format!("core.json {key} is unreadable ({err}); using defaults")))
+        .ok()
+}
+
+fn write<T: serde::Serialize>(rest: &mut Map<String, Value>, key: &str, value: Option<&T>) -> Result<(), String> {
+    let Some(value) = value else { return Ok(()) };
+    let value = serde_json::to_value(value).map_err(|err| format!("core.json {key}: {err}"))?;
+    rest.insert(key.to_owned(), value);
+    Ok(())
+}
+
+/// The `[shell]` value meaning "the default shell" (D24).
+pub const AUTO_SHELL: &str = "auto";
+
+/// The grid of a terminal created before the app sent a valid one.
+pub const DEFAULT_GRID: (u16, u16) = (80, 24);
+
+/// The configured shell path; `None` for [`AUTO_SHELL`] (or an empty value).
+pub fn configured_shell(settings: &Settings) -> Option<&Path> {
+    let shell = settings.shell.as_str();
+    (!shell.is_empty() && shell != AUTO_SHELL).then(|| Path::new(shell))
+}
+
+/// The grid a new terminal starts with: the app's last grid when it is a valid size, else [`DEFAULT_GRID`]. The
+/// app's attach as size owner then sets the tab's real size.
+pub fn new_grid(display: Option<&Display>) -> (u16, u16) {
+    display
+        .map(|display| (display.grid[0], display.grid[1]))
+        .filter(|&(cols, rows)| owner::valid(cols, rows))
+        .unwrap_or(DEFAULT_GRID)
+}
+
+/// The cell size in px for the VT's size reports; 0×0 before the app sent its display facts.
+pub fn cell_px(display: Option<&Display>) -> (u32, u32) {
+    display.map_or((0, 0), |display| {
+        (u32::from(display.cell[0]), u32::from(display.cell[1]))
+    })
+}
+
+#[cfg(test)]
+#[path = "settings_tests.rs"]
+mod tests;

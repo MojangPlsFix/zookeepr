@@ -245,28 +245,28 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-PTY-31 · Logical input over 1 MiB is rejected whole
 - **Statement:** The terminal runs a byte-counting reader (`zk-probe --count`). `terminal.send` of 1,048,577 bytes returns `input_overflow` and 0 of those bytes reach the PTY. A following 1-byte send `Z` is counted, so the total is exactly 1.
 - **Verify:** integration (secondary: windows)
-- **Test:** `crates/zookeepr/tests/input_queue.rs::over_cap_send_rejected_whole`
+- **Test:** `crates/zookeepr/tests/term_session.rs::oversized_input_is_rejected_whole_with_an_event`
 - **Source:** D46; PLAN §Attach, repaint, resize, input; RA-F20
 - **Milestone:** M1
 
 #### AC-PTY-32 · A full queue admits or rejects each input whole
 - **Statement:** The counting reader is stopped (`SIGSTOP`). Bracketed pastes of 900 KiB (`ESC[200~` … `ESC[201~`) are sent until one returns `input_overflow`; the admitted total never exceeds 8 MiB. After `SIGCONT`, the bytes read equal exactly the sum of the admitted sends, and every admitted paste is received with both its `ESC[200~` and `ESC[201~` markers and nothing interleaved.
 - **Verify:** integration
-- **Test:** `crates/zookeepr/tests/input_queue.rs::full_queue_all_or_nothing_pastes_intact`
+- **Test:** `crates/zookeepr/tests/term_session.rs::full_queue_admits_or_rejects_each_paste_whole`
 - **Source:** D46; PLAN §Threading model; RA-F20
 - **Milestone:** M1
 
 #### AC-PTY-33 · Rejected raw input produces `input_rejected`
 - **Statement:** On an attached stream: a raw DATA frame of 1,048,577 bytes produces the event `input_rejected {terminal, stream, bytes:1048577, reason:"too_large"}`. A DATA frame sent while the queue is full produces `reason:"overflow"`. A DATA frame to an exited terminal produces `reason:"not_running"`. None of these bytes reach the PTY.
 - **Verify:** e2e
-- **Test:** `crates/zookeepr/tests/input_queue.rs::raw_data_rejection_events`
+- **Test:** `crates/zookeepr/tests/term_session.rs::oversized_input_is_rejected_whole_with_an_event`, `crates/zookeepr/tests/term_session.rs::full_queue_admits_or_rejects_each_paste_whole`
 - **Source:** D46; PLAN §Events; RA-F20
 - **Milestone:** M1
 
 #### AC-PTY-34 · Query replies have reserved capacity
 - **Statement:** A program that does not read stdin until `SIGUSR1` is the terminal's child. The input queue is filled until `input_overflow`, then `SIGUSR1` makes the program write `ESC[c` and start reading. It reads exactly one `ESC[?62;22c` among the queued input. The reply was not refused and did not displace admitted input.
 - **Verify:** integration
-- **Test:** `crates/zookeepr/tests/input_queue.rs::reply_enqueued_when_input_queue_full`
+- **Test:** `crates/zookeepr/tests/term_session.rs::reply_reservation_holds_under_a_full_queue`
 - **Source:** D8, D46; PLAN §Attach ("Reply capacity … reserved separately")
 - **Milestone:** M1
 
@@ -381,7 +381,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-VT-15 · OSC 7 and friends become the terminal's cwd
 - **Statement:** Writing `ESC]7;file://<hostname>/tmp/a%20b ESC\` sets the terminal's cwd (event `upsert` terminal `cwd`) to `/tmp/a b`, and `file://<hostname>/tmp/zk-%C3%BC` sets `/tmp/zk-ü`. `ESC]9;9;C:\x ESC\` sets `C:\x`, and `ESC]1337;CurrentDir=/srv ESC\` sets `/srv`. A malformed OSC 7 (`ESC]7;not a url ESC\`) leaves the cwd unchanged.
 - **Verify:** unit (`zookeepr-vt` hooks), secondary integration (daemon event)
-- **Test:** `crates/zookeepr-vt/tests/hooks.rs::osc7_9_9_1337_cwd_decoding`, `crates/zookeepr/tests/vt_events.rs::cwd_event_from_osc7`
+- **Test:** `crates/zookeepr-vt/tests/hooks.rs::osc7_9_9_1337_cwd_decoding`, `crates/zookeepr/tests/term_events.rs::cwd_event_from_osc7`
 - **Source:** D21, D36; PLAN §`zookeepr-vt` usage
 - **Milestone:** M1
 
@@ -395,7 +395,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-VT-17 · Title and notifications become coalesced events
 - **Statement:** OSC 2 `t1` → terminal `title` `t1`. BEL produces no event (BEL attention is cut). `ESC]9;hello ESC\` → `notify {body:"hello"}`. `ESC]777;notify;T;B ESC\` → `notify {title:"T", body:"B"}`. With the injected clock, 100 title changes within 1 s produce ≤ 4 `upsert` events for that terminal's title, the last carrying the final title. 1,000 output chunks within 1 s produce ≤ 1 `activity` event.
 - **Verify:** integration (injected clock)
-- **Test:** `crates/zookeepr/tests/vt_events.rs::title_notify_and_coalescing`
+- **Test:** `crates/zookeepr/tests/term_events.rs::title_notify_and_coalescing`
 - **Source:** D8; PLAN §Events; ROADMAP M1.T8
 - **Milestone:** M1
 
@@ -472,7 +472,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-VT-28 · Screens and scrollback never reach disk
 - **Statement:** A terminal prints `ZK-SCROLLBACK-SENTINEL-<uuid>` 100 times. After each of `core stop`, `kill -9` of the daemon followed by an autostart, and `core restart`, a byte search over every file under `ZOOKEEPR_HOME` (state, run, core, logs, `.bak`, quarantined files) and over files the daemon created in `$TMPDIR` finds 0 occurrences of the sentinel.
 - **Verify:** security
-- **Test:** `crates/zookeepr/tests/scrollback_privacy.rs::sentinel_never_persisted`
+- **Test:** `crates/zookeepr/tests/term_session.rs::screens_never_reach_disk`
 - **Source:** D23 (memory only, screens never on disk), deferred list (saved screens); PLAN §Security; RS-F18
 - **Milestone:** M1
 
@@ -644,7 +644,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-WSL-20 · Registry discovery lists user distros and spawns nothing
 - **Statement:** The injected `HKCU\…\Lxss` has subkeys GUID1 (`Ubuntu`, Version 2, the `DefaultDistribution`), GUID2 (`docker-desktop`), GUID3 (`docker-desktop-data`), GUID4 (`Debian`) and GUID5 (`my-docker-desktop`). Discovery returns `wsl:Ubuntu` (default, GUID1), `wsl:Debian` and `wsl:my-docker-desktop`, each with its GUID. The spawn recorder shows 0 processes started.
 - **Verify:** unit
-- **Test:** `crates/zookeepr-app/tests/wsl_discovery.rs::registry_lists_user_distros_filters_docker_desktop`
+- **Test:** `crates/zookeepr-app/src/wsl.rs::tests::registry_lists_user_distros_filters_docker_desktop`
 - **Source:** D37; PLAN §WSL deploy, connect, keepalive; ROADMAP M1.W1
 - **Milestone:** M1
 
@@ -658,28 +658,28 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-WSL-22 · Hidden environments
 - **Statement:** With `[environments] hidden = ["wsl:Debian"]`, discovery's visible list from the AC-WSL-20 registry is `wsl:Ubuntu` and `wsl:my-docker-desktop`. Removing the entry shows `wsl:Debian` again. `docker-desktop*` stays hidden even when `hidden = []`.
 - **Verify:** unit
-- **Test:** `crates/zookeepr-app/tests/wsl_discovery.rs::config_hidden_envs`
+- **Test:** `crates/zookeepr-app/src/wsl.rs::tests::config_hidden_envs`
 - **Source:** D37; PLAN §`config.toml` (`[environments]`)
 - **Milestone:** M1
 
 #### AC-WSL-23 · No WSL installed means no environments and no installer
 - **Statement:** With no `Lxss` key and no WSL service present (injected), discovery returns 0 WSL environments and the spawn recorder shows 0 `wsl.exe` invocations.
 - **Verify:** unit
-- **Test:** `crates/zookeepr-app/tests/wsl_discovery.rs::wsl_absent_no_spawn`
+- **Test:** `crates/zookeepr-app/src/wsl.rs::tests::wsl_absent_no_spawn`
 - **Source:** D37; PLAN Risks #20; research terminal-core §E
 - **Milestone:** M1
 
 #### AC-WSL-24 · `wsl.exe -l -q` fallback decodes UTF-16LE and UTF-8 the same
 - **Statement:** When the `Lxss` key cannot be enumerated but the WSL service exists, discovery runs `wsl.exe -l -q` with `WSL_UTF8=1`, `CREATE_NO_WINDOW` and a 5 s timeout. The outputs `Ubuntü-22.04\r\nDebian\r\n` in UTF-16LE with BOM, UTF-16LE without BOM, and UTF-8 all decode to `["Ubuntü-22.04","Debian"]`, with no stray NULs or `\r`. A timeout yields 0 environments and a logged error.
 - **Verify:** unit
-- **Test:** `crates/zookeepr-app/tests/wsl_discovery.rs::fallback_decodes_utf16_and_utf8`
+- **Test:** `crates/zookeepr-app/src/wsl.rs::tests::fallback_decodes_utf16_and_utf8`
 - **Source:** D37; PLAN §WSL deploy, connect, keepalive
 - **Milestone:** M1
 
 #### AC-WSL-25 · Running state is checked only at start and when the chooser opens
 - **Statement:** Over 10 min of injected time with no user action after app start, the spawn recorder shows exactly 1 `wsl.exe -l --running -q` (at start). Each opening of the environment chooser adds exactly 1.
 - **Verify:** unit
-- **Test:** `crates/zookeepr-app/tests/wsl_discovery.rs::running_state_never_polled`
+- **Test:** `crates/zookeepr-app/src/wsl.rs::tests::running_state_never_polled`
 - **Source:** D37; PLAN §WSL deploy, connect, keepalive
 - **Milestone:** M1
 
@@ -716,7 +716,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-WSL-30 · Old versioned dirs are garbage-collected
 - **Statement:** With versioned dirs `v1` to `v4` (`v4` current, `v2` in use by a running daemon whose pid is alive), GC leaves `v2`, `v3` and `v4` and removes `v1`. `bin/zookeepr` still points into `v4`.
 - **Verify:** integration
-- **Test:** `crates/zookeepr-app/tests/wsl_deploy.rs::gc_keeps_newest_two_and_in_use`
+- **Test:** `crates/zookeepr/src/ipc/launch/versions.rs::tests::gc_keeps_newest_two_and_in_use`
 - **Source:** D54; PLAN §WSL deploy (GC keeps the newest two dirs not in use); ROADMAP M1.W2
 - **Milestone:** M1
 
@@ -739,7 +739,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-WSL-33 · Either side's EOF ends the bridge
 - **Statement:** (a) When the app closes the bridge's stdin, the bridge exits within 1 s, and `core.status.app_attached` becomes false. (b) When the daemon closes the socket, the bridge closes stdout and exits within 1 s. (c) When the app process is killed, the bridge exits within 1 s, the daemon's counted clients drop to 0, and with 0 terminals the daemon idle-exits at 60 s of injected time.
 - **Verify:** integration (native bridge on Linux), secondary wsl (automatable)
-- **Test:** `crates/zookeepr/tests/bridge.rs::eof_either_side_exits`, `::app_death_allows_idle_exit`
+- **Test:** `crates/zookeepr/tests/bridge.rs::eof_either_side_exits`, `crates/zookeepr/tests/bridge.rs::app_death_allows_idle_exit`, `crates/zookeepr/tests/bridge_eof.rs::eof_either_side_ends_bridge`
 - **Source:** D7, D46 (bridge EOF), D10; PLAN §Attach (bridge EOF semantics); RA-F20
 - **Milestone:** M1
 
@@ -854,28 +854,28 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-WSL-48 · UNC paths map to the distro and a Linux path without spawning
 - **Statement:** `\\wsl.localhost\Ubuntu\home\u\app`, `\\wsl$\Ubuntu\home\u\app`, `\\?\UNC\wsl.localhost\Ubuntu\home\u\app` and `\\?\UNC\wsl$\Ubuntu\home\u\app` each map to (`wsl:Ubuntu`, `/home/u/app`). `\\wsl.localhost\Ubuntu\home\u\проект x` maps to `/home/u/проект x`. 0 processes are spawned.
 - **Verify:** unit
-- **Test:** `crates/zookeepr-app/tests/wsl_paths.rs::unc_to_guest_path`
+- **Test:** `crates/zookeepr-app/src/wsl.rs::tests::unc_to_guest_path`
 - **Source:** D53 (Linux paths for WSL), D32; ROADMAP M1.W5; research projects-worktrees (Herdr `guest_path`)
 - **Milestone:** M1
 
 #### AC-WSL-49 · Linux and drive paths map to Windows paths
 - **Statement:** For distro `Ubuntu` with automount root `/mnt/`: `/home/u/a b/проект` → `\\wsl.localhost\Ubuntu\home\u\a b\проект`, `/mnt/c/Users/u` → `C:\Users\u`, and `C:\x\y` → `/mnt/c/x/y`. Each round trip gives back the input.
 - **Verify:** unit
-- **Test:** `crates/zookeepr-app/tests/wsl_paths.rs::linux_drive_round_trip`
+- **Test:** `crates/zookeepr-app/src/wsl.rs::tests::linux_drive_round_trip`
 - **Source:** ROADMAP M1.W5; research terminal-core §path rules
 - **Milestone:** M1
 
 #### AC-WSL-50 · Unsafe paths are refused
 - **Statement:** Converting a Linux path with a `..` component, a component ending in `.` or a space, or a backslash inside a component returns an error and produces no path.
 - **Verify:** unit
-- **Test:** `crates/zookeepr-app/tests/wsl_paths.rs::refuses_dotdot_trailing_dot_space_backslash`
+- **Test:** `crates/zookeepr-app/src/wsl.rs::tests::refuses_dotdot_trailing_dot_space_backslash`
 - **Source:** ROADMAP M1.W5 ("refusal rules"); research terminal-core (Herdr `wsl.rs:648-673`)
 - **Milestone:** M1
 
 #### AC-WSL-51 · WSL state stores Linux paths only
 - **Statement:** A WSL daemon (`ZOOKEEPR_ENV=wsl:Test`), after `project.add {path:"<tmp>/app", folder:true}` and a terminal there, writes `workspace.json` in which `root`, `start_cwd` and `last_cwd` are absolute Linux paths. No string value in the file starts with `\\` or matches `^[A-Za-z]:\\`.
 - **Verify:** integration
-- **Test:** `crates/zookeepr/tests/wsl_paths_state.rs::workspace_json_linux_paths_only`
+- **Test:** `crates/zookeepr/tests/fast_model.rs::workspace_json_linux_paths_only`
 - **Source:** D53; PLAN §Paths
 - **Milestone:** M1
 
@@ -953,7 +953,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 - **Milestone:** M1
 
 #### AC-SHELL-03 · fish integration emits OSC 7 and 133
-- **Statement:** As AC-SHELL-01 for fish ≥ 3.1: `<versioned dir>/shell/fish` is the first entry of `XDG_DATA_DIRS`, and `vendor_conf.d/zookeepr.fish` produces A/B/C/D and the OSC 7 cwd.
+- **Statement:** As AC-SHELL-01 for fish ≥ 3.1: `<core>/shell` is the first entry of `XDG_DATA_DIRS` (as in AC-SHELL-11), fish reads `<entry>/fish/vendor_conf.d/zookeepr.fish` from it, and that file produces A/B/C/D and the OSC 7 cwd.
 - **Verify:** integration
 - **Test:** `crates/zookeepr/tests/shell_integration.rs::fish_osc7_133`
 - **Source:** D21; PLAN §Shell integration
@@ -995,7 +995,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 - **Milestone:** M1
 
 #### AC-SHELL-09 · fish keeps the user's prompt and data dirs
-- **Statement:** A user `~/.config/fish/config.fish` that defines `function fish_prompt; echo -n 'USERPROMPT> '; end` gives the prompt `USERPROMPT> ` with 133 A/B around it, and OSC 7 is emitted on `cd`. Inside the shell, `XDG_DATA_DIRS` still contains every entry the daemon env had, in the original order, after ours.
+- **Statement:** A user `~/.config/fish/config.fish` that defines `function fish_prompt; echo -n 'USERPROMPT> '; end` gives the prompt `USERPROMPT> ` with 133 A/B around it, and OSC 7 is emitted on `cd`. Inside the shell, `XDG_DATA_DIRS` still contains every entry the daemon env had, in the original order, after ours (`<core>/shell`; fish finds our script at `<entry>/fish/vendor_conf.d`).
 - **Verify:** integration
 - **Test:** `crates/zookeepr/tests/shell_integration.rs::fish_user_prompt_preserved`
 - **Source:** D21; PLAN §Shell integration
@@ -1062,14 +1062,14 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-SHELL-18 · Required variables are set
 - **Statement:** In a native Linux terminal created by `terminal.new`, `env` shows `TERM=xterm-256color`, `COLORTERM=truecolor`, `TERM_PROGRAM=zookeepr`, and `TERM_PROGRAM_VERSION` equal to the version `zookeepr --version` prints. It also shows `ZOOKEEPR_TERMINAL_ID` equal to the returned `t_…` id, `ZOOKEEPR_ENV=native`, `ZOOKEEPR_SOCKET` equal to the daemon's resolved socket (`core.status.paths`), and `ZOOKEEPR_BIN_DIR` equal to the daemon's versioned dir, which is also the first entry of `PATH`. On Windows (pwsh `$env:…`) the same holds. In WSL, `ZOOKEEPR_ENV` is `wsl:<$WSL_DISTRO_NAME>`. None of `ZOOKEEPR_ROOT_PATH`, `ZOOKEEPR_WORKTREE_PATH` or `ZOOKEEPR_WORKTREE_NAME` is set, in a linked worktree or anywhere else (`zookeepr worktree current` is the way to ask).
 - **Verify:** integration (secondary: windows; wsl, automatable)
-- **Test:** `crates/zookeepr/tests/terminal_env.rs::required_vars_set`
+- **Test:** `crates/zookeepr/tests/fast_spawn.rs::required_vars_set`
 - **Source:** D22, D7; PLAN §Terminal environment; ROADMAP M1.T11
 - **Milestone:** M1
 
 #### AC-SHELL-19 · Stale terminal variables are stripped
 - **Statement:** The daemon is launched with `TERM_PROGRAM=vscode`, `TERM_PROGRAM_VERSION=1.0`, `TMUX=/tmp/t,1,0`, `TMUX_PANE=%1`, `WT_SESSION=x`, `WT_PROFILE_ID=y`, `VTE_VERSION=7000`, `KITTY_WINDOW_ID=1`, `KITTY_PID=2`, `GHOSTTY_RESOURCES_DIR=/g` and `GHOSTTY_BIN_DIR=/h`. A new terminal's env contains no variable named `TMUX*`, `WT_SESSION`, `WT_PROFILE_ID`, `VTE_VERSION`, `KITTY_*` or `GHOSTTY_*`, and `TERM_PROGRAM`/`TERM_PROGRAM_VERSION` hold zookeepr's values. On Windows, a daemon started from inside Windows Terminal (`WT_SESSION` set) gives terminals without `WT_SESSION`.
 - **Verify:** integration (secondary: windows)
-- **Test:** `crates/zookeepr/tests/terminal_env.rs::stale_vars_stripped`
+- **Test:** `crates/zookeepr/tests/fast_spawn.rs::stale_vars_stripped`
 - **Source:** D22; PLAN §Terminal environment
 - **Milestone:** M1
 
@@ -1099,21 +1099,21 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-SHELL-23 · Windows default shell
 - **Statement:** The shell resolver (injected file lookup) picks `pwsh.exe` when PowerShell 7 is found and `powershell.exe` when it is not. `[shell] windows = "C:\Windows\System32\cmd.exe"` picks cmd. On the windows-2022 runner (pwsh 7 installed), `terminal.new` with no argv starts a process whose image name is `pwsh.exe` and where `$PSVersionTable.PSVersion.Major` ≥ 7.
 - **Verify:** unit (secondary: windows)
-- **Test:** `crates/zookeepr/src/env/shell.rs::tests::windows_default_pwsh7_then_windows_powershell`, `crates/zookeepr/tests/pty_conpty.rs::default_shell_is_pwsh7`
+- **Test:** `crates/zookeepr/src/term/spawn.rs::tests::windows_default_pwsh7_then_windows_powershell`, `crates/zookeepr/tests/pty_conpty.rs::default_shell_is_pwsh7`
 - **Source:** D24; PLAN §Terminal environment; ROADMAP M1.T11
 - **Milestone:** M1
 
 #### AC-SHELL-24 · Unix default shell is the passwd login shell
 - **Statement:** The resolver (injected passwd entry with shell `/usr/bin/zsh`, daemon env `SHELL=/bin/false`) picks `/usr/bin/zsh`. On a real system, `terminal.new` with no argv starts the shell named in field 7 of `getent passwd $(id -un)`, as a login shell (bash: `shopt -q login_shell` succeeds; otherwise `$0` starts with `-`). `[shell] unix = "/bin/sh"` overrides it.
 - **Verify:** unit (secondary: integration)
-- **Test:** `crates/zookeepr/src/env/shell.rs::tests::unix_default_from_passwd_not_env`, `crates/zookeepr/tests/terminal_env.rs::default_unix_login_shell`
+- **Test:** `crates/zookeepr/src/term/spawn.rs::tests::unix_default_from_passwd_not_env`, `crates/zookeepr/tests/term_events.rs::default_unix_login_shell`
 - **Source:** D24; PLAN §Terminal environment
 - **Milestone:** M1
 
 #### AC-SHELL-25 · A missing configured shell is a spawn error
 - **Statement:** With `[shell] unix = "/nonexistent/zsh"` (or `windows = "C:\nope\pwsh.exe"`), `terminal.new` with no argv returns `err.code == "spawn_failed"`, and no running record is created. With an injected passwd entry naming a missing shell, the result is the same.
 - **Verify:** integration (secondary: windows)
-- **Test:** `crates/zookeepr/tests/terminal_env.rs::missing_shell_spawn_failed`
+- **Test:** `crates/zookeepr/tests/fast_spawn.rs::missing_shell_spawn_failed`
 - **Source:** D24; PLAN §Command table (`spawn_failed`)
 - **Milestone:** M1
 

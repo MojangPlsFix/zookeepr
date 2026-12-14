@@ -1,0 +1,403 @@
+//! The environment rail (M1.U16, D26, R11): a 44 px column of environment buttons with attention badges, then
+//! search, usage and settings at the bottom, and a 1 px hairline on its right edge.
+//!
+//! Layout follows `docs/mockups/layout-c3.html`; every value comes from `vm::rail` (the `ui-spec` metrics) and
+//! `ui::theme`. This file only paints `RailModel` and forwards input: which buttons exist, their ink, the
+//! badge text and what a key does are decided in `vm/rail.rs`. The view emits [`RailAction`]s; the root view
+//! subscribes (the settings palette, Go to session and the usage popover are wired by their own tasks).
+
+use std::{collections::BTreeMap, sync::Arc};
+
+use gpui::{
+    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Font, FontFeatures,
+    HighlightStyle, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, StyledText, Window, div, prelude::FluentBuilder as _, px,
+};
+
+use crate::{
+    ui::{
+        fonts::ui_font,
+        test_ids::ui_id,
+        theme::{self, Color, RowState},
+    },
+    vm::rail::{
+        BADGE_BOTTOM, BADGE_RIGHT, BUTTON, BUTTON_RADIUS, ENV_ICON, GAP, GROUP_SPACING, Nav, NavKey, PADDING_BOTTOM,
+        PADDING_TOP, RailModel, Stop, Tone, Tooltip, USAGE_BUTTON_HEIGHT, USAGE_BUTTON_WIDTH, USAGE_GAP, USAGE_ICON,
+        WIDTH,
+    },
+};
+
+pub use crate::vm::rail::RailAction;
+
+/// Rail line height of the 11 px badge and usage numbers (`type.roles.rail_number`, c3:45).
+const NUMBER_LINE: f32 = 12.0;
+const NUMBER_SIZE: f32 = 11.0;
+/// Tooltip text (`type.roles.secondary` size) and padding (spacing scale 4/8).
+const TOOLTIP_SIZE: f32 = 12.0;
+
+/// `tone` as a theme colour.
+fn tone_color(tone: Tone) -> Color {
+    match tone {
+        Tone::FgStrong => theme::FG_STRONG,
+        Tone::Muted => theme::MUTED,
+        Tone::Faint => theme::FAINT,
+        Tone::Blocked => theme::BLOCKED.color,
+        Tone::Error => theme::ERROR.color,
+    }
+}
+
+/// Geist with tabular numbers (`type.tabular_numbers = "tnum"`).
+fn number_font(weight: u16) -> Font {
+    Font {
+        features: FontFeatures(Arc::new(vec![("tnum".to_string(), 1)])),
+        ..ui_font(weight)
+    }
+}
+
+/// The rail view. Owns one focus handle per button; the root owns the data and calls [`Rail::set_model`].
+pub struct Rail {
+    model: RailModel,
+    focus: BTreeMap<Stop, FocusHandle>,
+}
+
+impl EventEmitter<RailAction> for Rail {}
+
+impl Rail {
+    pub fn new(model: RailModel, cx: &mut Context<Self>) -> Rail {
+        let mut rail = Rail {
+            model,
+            focus: BTreeMap::new(),
+        };
+        rail.sync_focus_handles(cx);
+        rail
+    }
+
+    pub fn model(&self) -> &RailModel {
+        &self.model
+    }
+
+    /// Replaces what the rail shows (a status event, a selection change, discovery); focus handles of buttons
+    /// that survive are kept, so keyboard focus stays put.
+    pub fn set_model(&mut self, model: RailModel, cx: &mut Context<Self>) {
+        if self.model != model {
+            self.model = model;
+            self.sync_focus_handles(cx);
+            cx.notify();
+        }
+    }
+
+    /// Moves keyboard focus to `stop`, e.g. back to `rail.config` when the settings palette closes
+    /// (AC-RAIL-15). False when the rail has no such button.
+    pub fn focus_stop(&self, stop: &Stop, window: &mut Window, cx: &mut App) -> bool {
+        match self.focus.get(stop) {
+            Some(handle) => {
+                handle.focus(window, cx);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The button that has keyboard focus, if any (the keyboard-walk scenarios record it).
+    pub fn focused_stop(&self, window: &Window) -> Option<Stop> {
+        self.focus
+            .iter()
+            .find(|(_, handle)| handle.is_focused(window))
+            .map(|(stop, _)| stop.clone())
+    }
+
+    fn sync_focus_handles(&mut self, cx: &mut Context<Self>) {
+        let stops = self.model.stops();
+        self.focus.retain(|stop, _| stops.contains(stop));
+        for stop in stops {
+            self.focus
+                .entry(stop)
+                .or_insert_with(|| cx.focus_handle().tab_stop(true));
+        }
+    }
+
+    /// One 32-wide button of the rail: fill, keyboard ring, tooltip, click and key handling around `content`.
+    fn button(
+        &self,
+        stop: Stop,
+        size: (f32, f32),
+        selected: bool,
+        content: Vec<AnyElement>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let handle = self
+            .focus
+            .get(&stop)
+            .cloned()
+            .unwrap_or_else(|| cx.focus_handle().tab_stop(true));
+        let state = RowState {
+            selected,
+            hovered: false,
+            cursor: handle.is_focused(window) && window.last_input_was_keyboard(),
+        };
+        let id = stop.element_id();
+        let tooltip = self.model.tooltip(&stop);
+        let click_stop = stop.clone();
+        let key_stop = stop;
+        let button = div()
+            .id(SharedString::from(id.clone()))
+            .track_focus(&handle)
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .w(px(size.0))
+            .h(px(size.1))
+            .rounded(px(BUTTON_RADIUS))
+            .when_some(state.fill(), |d, fill| d.bg(fill))
+            .when(state.fill().is_none(), |d| d.hover(|s| s.bg(theme::FILL_HOVER)))
+            .children(content)
+            .when_some(state.outline(), |d, outline| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                        .rounded(px(BUTTON_RADIUS))
+                        .border_1()
+                        .border_color(outline),
+                )
+            })
+            .on_click(cx.listener(move |_, event: &ClickEvent, _, cx| {
+                // Enter and Space are handled on key down (so one press is one action); GPUI's own
+                // key-up click for them is ignored.
+                if !event.is_keyboard() {
+                    cx.emit(click_stop.action());
+                }
+            }))
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                let plain = !event.keystroke.modifiers.modified();
+                let Some(key) = NavKey::parse(&event.keystroke.key, plain) else {
+                    return;
+                };
+                cx.stop_propagation();
+                match this.model.navigate(&key_stop, key) {
+                    Nav::Focus(next) => {
+                        this.focus_stop(&next, window, cx);
+                    }
+                    Nav::Act(action) => cx.emit(action),
+                    Nav::Stay => {}
+                }
+            }))
+            .tooltip(move |_, cx| cx.new(|_| RailTooltip(tooltip.clone())).into());
+        ui_id(button, id).into_any_element()
+    }
+
+    fn icon(glyph: char, size: f32, tone: Tone, id: String) -> AnyElement {
+        ui_id(
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .w(px(size))
+                .h(px(size))
+                .font(ui_font(400))
+                .text_size(px(size))
+                .line_height(px(size))
+                .text_color(tone_color(tone))
+                .child(glyph.to_string()),
+            id,
+        )
+        .into_any_element()
+    }
+
+    fn env_buttons(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let envs = self.model.envs.clone();
+        envs.into_iter()
+            .map(|env| {
+                let mut content = vec![Self::icon(
+                    env.icon.glyph(),
+                    ENV_ICON,
+                    env.tone(),
+                    format!("rail.env.icon:{}", env.id),
+                )];
+                if let Some(badge) = env.badge() {
+                    content.push(
+                        ui_id(
+                            div()
+                                .absolute()
+                                .right(px(BADGE_RIGHT))
+                                .bottom(px(BADGE_BOTTOM))
+                                .h(px(NUMBER_LINE))
+                                .line_height(px(NUMBER_LINE))
+                                .font(number_font(500))
+                                .text_size(px(NUMBER_SIZE))
+                                .text_color(tone_color(Tone::Blocked))
+                                .child(badge),
+                            format!("rail.env.badge:{}", env.id),
+                        )
+                        .into_any_element(),
+                    );
+                }
+                self.button(
+                    Stop::Env(env.id.clone()),
+                    (BUTTON, BUTTON),
+                    env.selected,
+                    content,
+                    window,
+                    cx,
+                )
+            })
+            .collect()
+    }
+
+    fn usage_buttons(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let usage = self.model.usage.clone();
+        usage
+            .into_iter()
+            .map(|u| {
+                let mut content = vec![Self::icon(
+                    u.provider.glyph(),
+                    USAGE_ICON,
+                    u.icon_tone,
+                    format!("rail.usage.icon:{}", u.provider.id()),
+                )];
+                if let Some(value) = u.value {
+                    content.push(
+                        ui_id(
+                            div()
+                                .flex_none()
+                                .mt(px(USAGE_GAP))
+                                .h(px(NUMBER_LINE))
+                                .line_height(px(NUMBER_LINE))
+                                .font(number_font(400))
+                                .text_size(px(NUMBER_SIZE))
+                                .text_color(tone_color(u.value_tone))
+                                .child(value),
+                            format!("rail.usage.value:{}", u.provider.id()),
+                        )
+                        .into_any_element(),
+                    );
+                }
+                self.button(
+                    Stop::Usage(u.provider),
+                    (USAGE_BUTTON_WIDTH, USAGE_BUTTON_HEIGHT),
+                    u.open,
+                    content,
+                    window,
+                    cx,
+                )
+            })
+            .collect()
+    }
+
+    fn simple_button(&self, stop: Stop, glyph: char, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let icon = Self::icon(glyph, ENV_ICON, Tone::Muted, format!("{}.icon", stop.element_id()));
+        self.button(stop, (BUTTON, BUTTON), false, vec![icon], window, cx)
+    }
+}
+
+/// `ui-spec [icons] search` and `config`.
+const SEARCH_GLYPH: char = '\u{ea6d}';
+const CONFIG_GLYPH: char = '\u{eb51}';
+
+impl Render for Rail {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let envs = self.env_buttons(window, cx);
+        let usage = self.usage_buttons(window, cx);
+        let search = self.simple_button(Stop::Search, SEARCH_GLYPH, window, cx);
+        let config = self.simple_button(Stop::Config, CONFIG_GLYPH, window, cx);
+
+        // Bottom groups: search, the usage group (absent until a reading exists), settings.
+        let mut groups: Vec<AnyElement> = vec![search];
+        if !usage.is_empty() {
+            groups.push(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(GAP))
+                    .children(usage)
+                    .into_any_element(),
+            );
+        }
+        groups.push(config);
+        let mut bottom = div().flex().flex_col().items_center();
+        for (i, group) in groups.into_iter().enumerate() {
+            if i > 0 {
+                bottom = bottom.child(div().h(px(GROUP_SPACING)).flex_none());
+            }
+            bottom = bottom.child(group);
+        }
+
+        div()
+            .flex()
+            .flex_row()
+            .flex_none()
+            .h_full()
+            .w(px(WIDTH + theme::HAIRLINE))
+            .bg(theme::BG)
+            .child(ui_id(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_none()
+                    .items_center()
+                    .w(px(WIDTH))
+                    .h_full()
+                    .pt(px(PADDING_TOP))
+                    .pb(px(PADDING_BOTTOM))
+                    .bg(theme::BG)
+                    .child(div().flex().flex_col().items_center().gap(px(GAP)).children(envs))
+                    .child(div().flex_1())
+                    .child(bottom),
+                "rail",
+            ))
+            .child(div().flex_none().w(px(theme::HAIRLINE)).h_full().bg(theme::LINE))
+    }
+}
+
+/// The hover surface (R12 edge, R15 chord): `#000` with a 1 px `line_strong` edge, 12 px text, the chord and
+/// the optional note in `muted`.
+struct RailTooltip(Tooltip);
+
+impl Render for RailTooltip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let title = StyledText::new(self.0.title.clone()).with_highlights(self.0.chord().map(|range| {
+            (
+                range,
+                HighlightStyle {
+                    color: Some(theme::MUTED.into()),
+                    ..HighlightStyle::default()
+                },
+            )
+        }));
+        ui_id(
+            div()
+                .flex()
+                .flex_col()
+                .px(px(8.0))
+                .py(px(4.0))
+                .bg(theme::BG)
+                .border_1()
+                .border_color(theme::LINE_STRONG)
+                .rounded(px(theme::RADIUS_MAX))
+                .font(ui_font(400))
+                .text_size(px(TOOLTIP_SIZE))
+                .text_color(theme::FG)
+                .child(title)
+                .children(
+                    self.0
+                        .note
+                        .clone()
+                        .map(|note| div().text_color(theme::MUTED).child(note)),
+                ),
+            "tooltip",
+        )
+    }
+}
+
+/// Builds the view, for hosts that open it directly (`cx.new(|cx| Rail::new(model, cx))`).
+pub fn open(model: RailModel, cx: &mut App) -> Entity<Rail> {
+    cx.new(|cx| Rail::new(model, cx))
+}

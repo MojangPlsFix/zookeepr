@@ -590,7 +590,7 @@ Setup for all of them:
 | **M1.U0** UI test harness (M) ⟵ S3 | `harness/*` (render, probe, scan, layout, text, perf, report), `smoke.rs`, `perf.rs` (idle, tray-only); `perf_budgets.rs` (`bench`, `just perf`) | `s-gate-grid`, `s-font-fixture`, `s-tray-only` | Owns every helper in this plan and the `ui-*` just recipes (§6). Builds the CI jobs of §7 (`ui-coverage` joins in M2). |
 | M0.S7 | `a11y.rs` (tree availability; file lands with M1.U0) | `c3-main` | AccessKit coverage is recorded by the S3 spike. |
 | M0.B9 | `type_.rs` (font fixture) | `s-font-fixture` @ 1/1.25/1.5/2 | |
-| M1.U1 fonts | `type_.rs`, `src/ui/fonts.rs` unit | `s-font-fixture` | Missing-glyph hook, harness-glyph presence. |
+| M1.U1 fonts | `type_.rs`, `src/font_files.rs` unit | `s-font-fixture` | Missing-glyph hook, harness-glyph presence. |
 | M1.U2 theme | `tok.rs`, `src/ui/theme.rs` unit | `c3-main` | Tokens equal ui-spec; no theme, icon or font overrides exist. |
 | M1.U3 window | `tok.rs`, `perf.rs` | `c3-main` step 0 | First frame all bg. |
 | M1.U4 layout | `rail.rs`, `panel.rs`, `tabs.rs` (layout) | `c3-main`, `c3-collapsed`, `s-narrow`, `s-panel-resize` | Panel drag-resize clamps and persistence; palette Reset panel width. |

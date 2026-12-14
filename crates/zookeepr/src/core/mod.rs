@@ -9,12 +9,16 @@
 //! - `idle`: idle-exit accounting (roles, load, the 60 s deadline).
 //! - `timer`: the timer thread's deadline set and loop.
 //! - `lifecycle`: shutdown kinds, final record states and the drain order.
+//! - `settings`: the app's `core.settings` / `display.set` pushes and their `core.json` keys.
+//! - `app`: app routing (`app.view`, `app.activate`, `focus_requested`).
 
+pub mod app;
 pub mod boot;
 pub mod dispatch;
 pub mod idle;
 pub mod info;
 pub mod lifecycle;
 pub mod queue;
+pub mod settings;
 pub mod startup;
 pub mod timer;

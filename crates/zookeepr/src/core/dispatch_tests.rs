@@ -1,12 +1,17 @@
 //! Unit tests of stream-0 dispatch: handshake, management envelope across a refusal, the handler table,
-//! admission while draining and error shapes (AC-PROTO-06, AC-PROTO-11, AC-CORE-11 role admission).
+//! admission while draining and error shapes (AC-PROTO-06, AC-PROTO-11, AC-CORE-11 role admission), and the D9
+//! app methods: `core.settings`, `display.set`, `app.view`, `app.activate` and `status.app` (AC-PROTO-37,
+//! AC-PROTO-39, AC-PROTO-41 decision parts).
 
 use serde_json::{Map, Value, json};
 use zookeepr_proto::error::{ErrorBody, ErrorCode, PROTO_MISMATCH_HINT};
 use zookeepr_proto::handshake::{ConnState, Handshake, Persistence, RefusedCode, Role};
+use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::layout::Platform;
 use zookeepr_proto::mgmt::StartClass;
-use zookeepr_proto::msg::{Reply, Response, decode_client_msg};
+use zookeepr_proto::msg::{
+    AutoBool, Reply, Response, Rgb, TerminalAttach, TerminalNew, TerminalRead, TerminalTarget, decode_client_msg,
+};
 
 use super::*;
 use crate::core::info::{DaemonInfo, Live, env_info};
@@ -35,6 +40,8 @@ struct Harness {
     live: Live,
     draining: bool,
     test_clock: bool,
+    /// The current app connection's view: `None` = no app attached, `Some(None)` = attached without a view.
+    app: Option<Option<AppView>>,
 }
 
 impl Harness {
@@ -45,6 +52,7 @@ impl Harness {
             live: Live::default(),
             draining: false,
             test_clock: false,
+            app: None,
         }
     }
 
@@ -55,6 +63,12 @@ impl Harness {
             live: self.live,
             draining: self.draining,
             test_clock: self.test_clock,
+            app: self.app.as_ref().map(|view| AppConn {
+                id: 1,
+                role: Some(Role::App),
+                subscribed: true,
+                view: view.as_ref(),
+            }),
         };
         on_msg(&mut self.conn, decode_client_msg(&bytes), &ctx)
     }
@@ -102,6 +116,15 @@ fn stop(action: &Action, want_id: u64) -> (Value, StopKind) {
     }
 }
 
+fn reply_value(response: &Response, want_id: u64) -> Result<Value, ErrorBody> {
+    assert_eq!(response.id, want_id);
+    match &response.reply {
+        Reply::Ok(v) => Ok(v.clone()),
+        Reply::Err(e) => Err(e.clone()),
+        Reply::Op(op) => panic!("unexpected op {op:?}"),
+    }
+}
+
 fn nested(depth: usize) -> String {
     format!("{}{}", "[".repeat(depth), "]".repeat(depth))
 }
@@ -143,10 +166,95 @@ fn table_routes_exactly_the_skeleton_methods() {
     assert_eq!(Method::route("core.restart"), Some(Method::CoreRestart));
     assert_eq!(Method::route("status"), Some(Method::Status));
     assert_eq!(Method::route("events.subscribe"), Some(Method::EventsSubscribe));
+    assert_eq!(Method::route("core.settings"), Some(Method::CoreSettings));
+    assert_eq!(Method::route("display.set"), Some(Method::DisplaySet));
+    assert_eq!(Method::route("app.view"), Some(Method::AppView));
+    assert_eq!(Method::route("app.activate"), Some(Method::AppActivate));
     assert_eq!(Method::route("nope.nope"), None);
     assert_eq!(Method::route(""), None);
     assert_eq!(Method::route("test.clock"), Some(Method::TestClock));
-    assert_eq!(METHODS.len(), 6);
+    assert_eq!(Method::route("terminal.new"), Some(Method::TerminalNew));
+    assert_eq!(Method::route("terminal.list"), Some(Method::TerminalList));
+    assert_eq!(Method::route("terminal.read"), Some(Method::TerminalRead));
+    assert_eq!(Method::route("terminal.kill"), Some(Method::TerminalKill));
+    assert_eq!(Method::route("terminal.close"), Some(Method::TerminalClose));
+    assert_eq!(Method::route("terminal.attach"), Some(Method::TerminalAttach));
+    assert_eq!(Method::route("project.add"), Some(Method::ProjectAdd));
+    assert_eq!(Method::route("project.list"), Some(Method::ProjectList));
+    assert_eq!(Method::route("project.remove"), Some(Method::ProjectRemove));
+    assert_eq!(Method::route("project.update"), Some(Method::ProjectUpdate));
+    assert_eq!(METHODS.len(), 20);
+}
+
+#[test]
+fn project_methods_decode_their_params_for_the_model() {
+    let mut h = Harness::new();
+    h.hello(PROTO, "cli");
+    assert_eq!(
+        h.request(
+            1,
+            "project.add",
+            json!({"path":"/srv/app","folder":true,"name":"App","focus":true})
+        ),
+        Action::Project {
+            id: 1,
+            op: ProjectOp::Add(ProjectAdd {
+                path: "/srv/app".to_owned(),
+                name: Some("App".to_owned()),
+                folder: true,
+                focus: true,
+            }),
+        }
+    );
+    assert_eq!(
+        h.request(2, "project.add", json!({"path":"/srv/repo"})),
+        Action::Project {
+            id: 2,
+            op: ProjectOp::Add(ProjectAdd {
+                path: "/srv/repo".to_owned(),
+                name: None,
+                folder: false,
+                focus: false,
+            }),
+        }
+    );
+    assert_eq!(
+        h.request(3, "project.list", json!({})),
+        Action::Project {
+            id: 3,
+            op: ProjectOp::List
+        }
+    );
+    assert_eq!(
+        h.request(4, "project.remove", json!({"id":"p_1"})),
+        Action::Project {
+            id: 4,
+            op: ProjectOp::Remove(ProjectRemove {
+                id: "p_1".to_owned(),
+                force: false,
+            }),
+        }
+    );
+    assert_eq!(
+        h.request(5, "project.update", json!({"id":"app","order":2})),
+        Action::Project {
+            id: 5,
+            op: ProjectOp::Update(ProjectUpdate {
+                id: "app".to_owned(),
+                order: 2,
+            }),
+        }
+    );
+    for (n, m) in ["project.add", "project.remove", "project.update"]
+        .into_iter()
+        .enumerate()
+    {
+        let id = 10 + n as u64;
+        let e = err(&h.request(id, m, json!({"path":1,"id":2})), id);
+        assert_eq!(e.code, ErrorCode::BadRequest, "{m}");
+    }
+    h.draining = true;
+    assert_eq!(err(&h.request(20, "project.list", json!({})), 20).code, ErrorCode::Busy);
 }
 
 #[test]
@@ -296,6 +404,135 @@ fn status_wraps_core_status_and_the_handshake_caller() {
 }
 
 #[test]
+fn status_reports_the_attached_apps_view() {
+    let mut h = Harness::new();
+    h.hello(PROTO, "cli");
+    let t = TerminalId::from_u32(7);
+    h.app = Some(Some(AppView {
+        visible: true,
+        focused: true,
+        selected_project: None,
+        visible_terminal: Some(t.clone()),
+    }));
+    let v = ok(&h.request(1, "status", json!({})), 1);
+    assert_eq!(v["app"], json!({"focused":true,"visible_terminal":t.as_str()}));
+
+    h.app = Some(None);
+    assert_eq!(
+        ok(&h.request(2, "status", json!({})), 2)["app"],
+        json!({"focused":false})
+    );
+
+    h.app = None;
+    assert!(ok(&h.request(3, "status", json!({})), 3).get("app").is_none());
+}
+
+#[test]
+fn settings_push_is_handed_over_with_defaults_filled() {
+    let mut h = Harness::new();
+    h.hello(PROTO, "app");
+    let action = h.request(
+        4,
+        "core.settings",
+        json!({"scrollback":{"lines":1000},"agents":{"codex_no_daemon":false},"future_key":1}),
+    );
+    let Action::Prefs {
+        id: 4,
+        push: Push::Settings(settings),
+    } = action
+    else {
+        panic!("expected a settings push, got {action:?}");
+    };
+    assert_eq!(settings.scrollback.lines, 1000);
+    assert_eq!(settings.scrollback.max_bytes, 8 << 20);
+    assert_eq!(settings.agents.codex_no_daemon, AutoBool::Fixed(false));
+    assert_eq!(settings.shell, "auto");
+
+    let e = err(
+        &h.request(5, "core.settings", json!({"scrollback":{"lines":"many"}})),
+        5,
+    );
+    assert_eq!(e.code, ErrorCode::BadRequest);
+}
+
+#[test]
+fn display_push_is_validated() {
+    let mut h = Harness::new();
+    h.hello(PROTO, "app");
+    let display = json!({"fg":"#d0d0d0","bg":"#000000","cursor":"#D0D0D0","palette":["#010203"],
+                         "cell":[8,15],"grid":[130,48]});
+    let action = h.request(6, "display.set", display.clone());
+    let Action::Prefs {
+        id: 6,
+        push: Push::Display(d),
+    } = action
+    else {
+        panic!("expected a display push, got {action:?}");
+    };
+    assert_eq!((d.bg, d.cursor), (Rgb([0, 0, 0]), Rgb([0xd0, 0xd0, 0xd0])));
+    assert_eq!(
+        (d.palette.clone(), d.cell, d.grid),
+        (vec![Rgb([1, 2, 3])], [8, 15], [130, 48])
+    );
+
+    let mut bad = display;
+    bad["bg"] = json!("black");
+    assert_eq!(err(&h.request(7, "display.set", bad), 7).code, ErrorCode::BadRequest);
+}
+
+#[test]
+fn app_view_only_from_an_app_connection() {
+    let mut h = Harness::new();
+    h.hello(PROTO, "app");
+    let view = json!({"visible":true,"focused":false,"selected_project":"p_1"});
+    match h.request(8, "app.view", view.clone()) {
+        Action::View { id: 8, view } => {
+            assert!(view.visible && !view.focused);
+            assert_eq!(view.selected_project.as_ref().map(|p| p.as_str()), Some("p_1"));
+            assert_eq!(view.visible_terminal, None);
+        }
+        other => panic!("expected a view, got {other:?}"),
+    }
+    assert_eq!(
+        err(&h.request(9, "app.view", json!({"visible":1})), 9).code,
+        ErrorCode::BadRequest
+    );
+
+    let mut cli = Harness::new();
+    cli.hello(PROTO, "cli");
+    let e = err(&cli.request(10, "app.view", view), 10);
+    assert_eq!(e.code, ErrorCode::BadRequest);
+    assert!(e.message.contains("app connection"), "{}", e.message);
+}
+
+#[test]
+fn app_activate_is_handed_to_the_router() {
+    let mut h = Harness::new();
+    h.hello(PROTO, "cli");
+    match h.request(11, "app.activate", json!({"terminal":"t_00000001"})) {
+        Action::Activate { id: 11, target } => {
+            assert_eq!(target.terminal, Some(TerminalId::from_u32(1)));
+            assert_eq!((target.project, target.worktree), (None, None));
+        }
+        other => panic!("expected an activation, got {other:?}"),
+    }
+    assert_eq!(
+        err(&h.request(12, "app.activate", json!({"terminal":"x"})), 12).code,
+        ErrorCode::BadRequest
+    );
+}
+
+#[test]
+fn app_method_replies() {
+    assert_eq!(reply_value(&done(3), 3), Ok(json!({})));
+    assert_eq!(reply_value(&prefs_reply(4, Ok(())), 4), Ok(json!({})));
+    let e = reply_value(&prefs_reply(5, Err("disk full".to_owned())), 5).expect_err("an error");
+    assert_eq!((e.code, e.message.as_str()), (ErrorCode::Internal, "disk full"));
+    assert_eq!(reply_value(&activate_reply(6, true), 6), Ok(json!({"shown":true})));
+    assert_eq!(reply_value(&activate_reply(7, false), 7), Ok(json!({"shown":false})));
+}
+
+#[test]
 fn subscribe_is_handed_to_the_registry() {
     let mut h = Harness::new();
     h.hello(PROTO, "app");
@@ -392,4 +629,97 @@ fn outbound_serializes_as_the_wire_shapes() {
         reply: Reply::Ok(json!([])),
     });
     assert_eq!(serde_json::to_value(&resp).expect("json"), json!({"id":7,"ok":[]}));
+}
+
+#[test]
+fn terminal_methods_decode_their_params_for_the_registry() {
+    let mut h = Harness::new();
+    h.hello(PROTO, "app");
+    let id = TerminalId::from_u32(0x9f2c_1a00);
+    assert_eq!(
+        h.request(1, "terminal.new", json!({"argv":["sh","-c","exit 3"],"title":"t"})),
+        Action::Terminal {
+            id: 1,
+            op: TermOp::New(TerminalNew {
+                cwd: None,
+                title: Some("t".to_owned()),
+                argv: vec!["sh".to_owned(), "-c".to_owned(), "exit 3".to_owned()],
+                focus: false,
+            }),
+        }
+    );
+    assert_eq!(
+        h.request(2, "terminal.list", json!({"project":"p_1"})),
+        Action::Terminal {
+            id: 2,
+            op: TermOp::List
+        }
+    );
+    assert_eq!(
+        h.request(3, "terminal.read", json!({"id":"t_9f2c1a00","lines":5})),
+        Action::Terminal {
+            id: 3,
+            op: TermOp::Read(TerminalRead {
+                id: id.clone(),
+                lines: Some(5),
+            }),
+        }
+    );
+    let target = TerminalTarget { id: id.clone() };
+    assert_eq!(
+        h.request(4, "terminal.kill", json!({"id":"t_9f2c1a00","signal":"HUP"})),
+        Action::Terminal {
+            id: 4,
+            op: TermOp::Kill(target.clone()),
+        }
+    );
+    assert_eq!(
+        h.request(5, "terminal.close", json!({"id":"t_9f2c1a00"})),
+        Action::Terminal {
+            id: 5,
+            op: TermOp::Close(target),
+        }
+    );
+    assert_eq!(
+        h.request(
+            6,
+            "terminal.attach",
+            json!({"id":"t_9f2c1a00","cols":130,"rows":48,"owner":true})
+        ),
+        Action::Terminal {
+            id: 6,
+            op: TermOp::Attach(TerminalAttach {
+                id,
+                cols: 130,
+                rows: 48,
+                owner: true,
+            }),
+        }
+    );
+    for (n, m) in [
+        "terminal.new",
+        "terminal.read",
+        "terminal.kill",
+        "terminal.close",
+        "terminal.attach",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = 10 + n as u64;
+        let e = err(&h.request(id, m, json!({"id":"x_1","argv":"sh"})), id);
+        assert_eq!(e.code, ErrorCode::BadRequest, "{m}");
+    }
+    h.draining = true;
+    assert_eq!(err(&h.request(20, "terminal.new", json!({})), 20).code, ErrorCode::Busy);
+}
+
+#[test]
+fn performed_results_become_responses() {
+    assert_eq!(
+        serde_json::to_value(result(3, Ok(json!({"stream":1})))).expect("json"),
+        json!({"id":3,"ok":{"stream":1}})
+    );
+    let e = ErrorBody::new(ErrorCode::TerminalNotFound, "no terminal t_1");
+    assert_eq!(reply_value(&result::<Value>(4, Err(e.clone())), 4), Err(e));
 }

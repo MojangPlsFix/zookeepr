@@ -1,0 +1,661 @@
+//! `ui.json` store and decisions over an in-memory, fault-injecting filesystem (AC-PERSIST-20; the AC-PERSIST-02
+//! to 08 procedure for the app store), plus window placement and the panel column.
+
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
+
+use super::*;
+
+const PID: u32 = 4242;
+const NOW: u64 = 1_765_612_345;
+
+#[derive(Default)]
+struct Mem {
+    files: RefCell<BTreeMap<PathBuf, Vec<u8>>>,
+    dirs: RefCell<BTreeSet<PathBuf>>,
+    ops: RefCell<Vec<String>>,
+    /// A fault at this point is a crash: it and every later operation fail, so no cleanup happens.
+    crash_at: Cell<Option<FaultPoint>>,
+    /// A fault at this point fails only that step; the store's cleanup still runs.
+    fail_at: Cell<Option<FaultPoint>>,
+    dead: Cell<bool>,
+    unreadable: RefCell<Option<PathBuf>>,
+    /// The next `create_new_synced` of this path fails with this kind (once).
+    create_fails: RefCell<Option<(PathBuf, io::ErrorKind)>>,
+}
+
+#[derive(Clone, Default)]
+struct Fs(Rc<Mem>);
+
+fn name(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+impl Fs {
+    fn op(&self, text: String) -> io::Result<()> {
+        if self.0.dead.get() {
+            return Err(io::Error::other("crashed"));
+        }
+        self.0.ops.borrow_mut().push(text);
+        Ok(())
+    }
+
+    fn has_dir(&self, path: &Path) -> bool {
+        path.parent().is_some_and(|dir| self.0.dirs.borrow().contains(dir))
+    }
+
+    fn get(&self, file: &str) -> Option<Vec<u8>> {
+        self.0.files.borrow().get(&dir().join(file)).cloned()
+    }
+
+    fn put(&self, file: &str, bytes: &[u8]) {
+        self.0.dirs.borrow_mut().insert(dir());
+        self.0.files.borrow_mut().insert(dir().join(file), bytes.to_vec());
+    }
+
+    fn names(&self) -> Vec<String> {
+        self.0.files.borrow().keys().map(|p| name(p)).collect()
+    }
+
+    fn take_ops(&self) -> Vec<String> {
+        std::mem::take(&mut *self.0.ops.borrow_mut())
+    }
+
+    fn revive(&self) {
+        self.0.dead.set(false);
+        self.0.crash_at.set(None);
+        self.0.fail_at.set(None);
+    }
+}
+
+impl UiFs for Fs {
+    fn read(&self, path: &Path) -> io::Result<Option<Vec<u8>>> {
+        self.op(format!("read {}", name(path)))?;
+        if self.0.unreadable.borrow().as_deref() == Some(path) {
+            return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+        }
+        Ok(self.0.files.borrow().get(path).cloned())
+    }
+
+    fn create_dir_all(&self, dir: &Path) -> io::Result<()> {
+        self.op(format!("mkdir {}", name(dir)))?;
+        self.0.dirs.borrow_mut().insert(dir.to_path_buf());
+        Ok(())
+    }
+
+    fn create_new_synced(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+        self.op(format!("create {}", name(path)))?;
+        if let Some((_, kind)) = self.0.create_fails.borrow_mut().take_if(|(p, _)| p == path) {
+            return Err(io::Error::from(kind));
+        }
+        if !self.has_dir(path) {
+            return Err(io::Error::from(io::ErrorKind::NotFound));
+        }
+        let mut files = self.0.files.borrow_mut();
+        if files.contains_key(path) {
+            return Err(io::Error::from(io::ErrorKind::AlreadyExists));
+        }
+        files.insert(path.to_path_buf(), bytes.to_vec());
+        Ok(())
+    }
+
+    fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
+        self.op(format!("rename {} {}", name(from), name(to)))?;
+        let mut files = self.0.files.borrow_mut();
+        let bytes = files.remove(from).ok_or(io::ErrorKind::NotFound)?;
+        files.insert(to.to_path_buf(), bytes);
+        Ok(())
+    }
+
+    fn rename_noreplace(&self, from: &Path, to: &Path) -> io::Result<()> {
+        self.op(format!("rename_noreplace {} {}", name(from), name(to)))?;
+        let mut files = self.0.files.borrow_mut();
+        if files.contains_key(to) {
+            return Err(io::Error::from(io::ErrorKind::AlreadyExists));
+        }
+        let bytes = files.remove(from).ok_or(io::ErrorKind::NotFound)?;
+        files.insert(to.to_path_buf(), bytes);
+        Ok(())
+    }
+
+    fn sync_dir(&self, dir: &Path) -> io::Result<()> {
+        self.op(format!("sync_dir {}", name(dir)))
+    }
+
+    fn remove(&self, path: &Path) -> io::Result<()> {
+        self.op(format!("remove {}", name(path)))?;
+        self.0
+            .files
+            .borrow_mut()
+            .remove(path)
+            .map(drop)
+            .ok_or(io::ErrorKind::NotFound.into())
+    }
+
+    fn checkpoint(&self, point: FaultPoint) -> io::Result<()> {
+        self.op(format!("checkpoint {point:?}"))?;
+        if self.0.crash_at.get() == Some(point) {
+            self.0.dead.set(true);
+            return Err(io::Error::other("crash"));
+        }
+        if self.0.fail_at.get() == Some(point) {
+            return Err(io::Error::other("fault"));
+        }
+        Ok(())
+    }
+}
+
+fn dir() -> PathBuf {
+    PathBuf::from("/h/state")
+}
+
+fn store(fs: &Fs) -> UiStore {
+    UiStore::new(Box::new(fs.clone()), &dir(), PID)
+}
+
+fn loaded(fs: &Fs) -> Loaded {
+    store(fs).load(NOW)
+}
+
+fn old_state() -> UiState {
+    UiState {
+        window: Some(WindowGeometry {
+            x: 120,
+            y: 80,
+            w: 1280,
+            h: 800,
+            maximized: false,
+        }),
+        ..UiState::default()
+    }
+}
+
+fn new_state() -> UiState {
+    UiState {
+        version: VERSION,
+        window: Some(WindowGeometry {
+            x: -1900,
+            y: 12,
+            w: 1500,
+            h: 900,
+            maximized: true,
+        }),
+        panel: PanelState {
+            width: 220,
+            visible: false,
+            agents_collapsed: true,
+        },
+        collapsed_projects: vec!["p_1c2d3e4f".into()],
+        zoom: -2,
+        terminal_zoom: 3,
+    }
+}
+
+/// A store whose `ui.json` holds `old_state()` and whose `.bak` holds the defaults.
+fn published_old() -> Fs {
+    let fs = Fs::default();
+    let s = store(&fs);
+    s.save(&UiState::default(), NOW).expect("first save");
+    s.save(&old_state(), NOW).expect("second save");
+    fs.take_ops();
+    fs
+}
+
+fn tmp_files(fs: &Fs) -> Vec<String> {
+    fs.names().into_iter().filter(|n| n.contains(".tmp.")).collect()
+}
+
+#[test]
+fn ui_json_round_trip_and_faults() {
+    // AC-PERSIST-20: geometry, maximized, panel visibility, collapsed projects and zoom survive save and load.
+    let fs = Fs::default();
+    store(&fs).save(&new_state(), NOW).expect("save");
+    let back = loaded(&fs);
+    assert_eq!((back.state, back.source), (new_state(), Source::Primary));
+    assert!(back.problems.is_empty() && back.quarantined.is_empty());
+
+    // A crash at every step, then a load: exactly the old or exactly the new state, never the defaults.
+    for point in FaultPoint::ALL {
+        let fs = published_old();
+        let before = fs.get(FILE_NAME);
+        fs.0.crash_at.set(Some(point));
+        let err = store(&fs).save(&new_state(), NOW).expect_err("crash");
+        fs.revive();
+        let want = if point == FaultPoint::BeforeDirSync {
+            new_state()
+        } else {
+            old_state()
+        };
+        assert_eq!(loaded(&fs).state, want, "crash at {point:?}");
+        let committed = point == FaultPoint::BeforeDirSync;
+        assert_eq!(err.stage == Stage::DirSync, committed, "{point:?}: {err}");
+        if !committed {
+            assert_eq!(
+                fs.get(FILE_NAME),
+                before,
+                "{point:?}: ui.json changed before the commit"
+            );
+        }
+    }
+
+    // AC-PERSIST-04: a failure before the commit returns the stage, leaves ui.json byte-identical, no temp files.
+    for (point, stage) in [
+        (FaultPoint::AfterTmp, Stage::Temp),
+        (FaultPoint::AfterBak, Stage::Backup),
+        (FaultPoint::MidReplace, Stage::Replace),
+        (FaultPoint::BeforeDirSync, Stage::DirSync),
+    ] {
+        let fs = published_old();
+        let before = fs.get(FILE_NAME);
+        fs.0.fail_at.set(Some(point));
+        let err = store(&fs).save(&new_state(), NOW).expect_err("fault");
+        assert_eq!(err.stage, stage);
+        assert!(err.to_string().contains(&format!("{stage:?}")), "{err}");
+        assert!(tmp_files(&fs).is_empty(), "{point:?}: {:?}", fs.names());
+        if point != FaultPoint::BeforeDirSync {
+            assert_eq!(fs.get(FILE_NAME), before);
+        }
+    }
+}
+
+#[test]
+fn only_an_existing_temp_is_removed_and_retried() {
+    // A create that fails for another reason is the save's error as is: no remove, no second attempt.
+    let fs = published_old();
+    let before = fs.get(FILE_NAME);
+    let tmp = dir().join("ui.json.tmp.4242");
+    *fs.0.create_fails.borrow_mut() = Some((tmp, io::ErrorKind::PermissionDenied));
+    let err = store(&fs).save(&new_state(), NOW).expect_err("create fails");
+    assert_eq!(
+        (err.stage, err.source.kind()),
+        (Stage::Temp, io::ErrorKind::PermissionDenied)
+    );
+    let creates = fs
+        .take_ops()
+        .into_iter()
+        .filter(|op| op == "create ui.json.tmp.4242")
+        .count();
+    assert_eq!(creates, 1);
+    assert_eq!(fs.get(FILE_NAME), before);
+}
+
+#[test]
+fn publication_order() {
+    // AC-PERSIST-02 for the app store: tmp, fsync'd create, backup through its own temp, rename, dir fsync.
+    let fs = published_old();
+    store(&fs).save(&new_state(), NOW).expect("save");
+    assert_eq!(
+        fs.take_ops(),
+        [
+            "mkdir state",
+            "create ui.json.tmp.4242",
+            "checkpoint AfterTmp",
+            "read ui.json",
+            "create ui.json.bak.tmp.4242",
+            "rename ui.json.bak.tmp.4242 ui.json.bak",
+            "checkpoint AfterBak",
+            "checkpoint MidReplace",
+            "rename ui.json.tmp.4242 ui.json",
+            "checkpoint BeforeDirSync",
+            "sync_dir state",
+        ]
+    );
+    assert_eq!(fs.get("ui.json.bak"), Some(to_bytes(&old_state())));
+    assert_eq!(fs.get(FILE_NAME), Some(to_bytes(&new_state())));
+    assert_eq!(store(&fs).file(), dir().join("ui.json"));
+
+    // First run: nothing to back up, and the state dir is created.
+    let fs = Fs::default();
+    store(&fs).save(&old_state(), NOW).expect("first save");
+    assert_eq!(fs.names(), ["ui.json"]);
+    // A stale temp of a crashed run with the same pid is replaced.
+    fs.put("ui.json.tmp.4242", b"stale");
+    fs.put("ui.json.bak.tmp.4242", b"stale");
+    store(&fs).save(&new_state(), NOW).expect("save over stale temps");
+    assert_eq!(loaded(&fs).state, new_state());
+    assert!(tmp_files(&fs).is_empty(), "{:?}", fs.names());
+}
+
+#[test]
+fn garbage_current_file_is_quarantined_not_backed_up() {
+    let fs = published_old();
+    let bak = fs.get("ui.json.bak");
+    fs.put(FILE_NAME, b"garbage");
+    store(&fs).save(&new_state(), NOW).expect("save");
+    assert_eq!(fs.get("ui.json.bak"), bak, "garbage must not replace a good .bak");
+    assert_eq!(fs.get(&format!("ui.json.corrupt-{NOW}")), Some(b"garbage".to_vec()));
+    assert_eq!(loaded(&fs).state, new_state());
+}
+
+#[test]
+fn recovery_from_bak_and_quarantine() {
+    // AC-PERSIST-06: a missing primary loads `.bak`; the next save republishes ui.json.
+    let fs = published_old();
+    fs.0.files.borrow_mut().remove(&dir().join(FILE_NAME));
+    let got = loaded(&fs);
+    assert_eq!((got.state, got.source), (UiState::default(), Source::Backup));
+    assert!(got.quarantined.is_empty());
+
+    // AC-PERSIST-07: an unparsable primary is renamed with unchanged bytes; a second one in the same second gets
+    // a distinct name and the first quarantine file is kept.
+    let fs = published_old();
+    fs.put(FILE_NAME, b"{\"version\":1,\"panel\":5}");
+    let first = loaded(&fs);
+    assert_eq!(first.source, Source::Backup);
+    let q0 = dir().join(format!("ui.json.corrupt-{NOW}"));
+    assert_eq!(first.quarantined, std::slice::from_ref(&q0));
+    assert_eq!(fs.get(&name(&q0)), Some(b"{\"version\":1,\"panel\":5}".to_vec()));
+    assert!(first.problems[0].contains("ui.json"), "{:?}", first.problems);
+    fs.put(FILE_NAME, b"nope");
+    let second = loaded(&fs);
+    assert_eq!(second.quarantined, [dir().join(format!("ui.json.corrupt-{NOW}-1"))]);
+    assert_eq!(fs.get(&name(&q0)), Some(b"{\"version\":1,\"panel\":5}".to_vec()));
+
+    // AC-PERSIST-08: both unusable → defaults, both kept as quarantine files, problems name both.
+    let fs = Fs::default();
+    fs.put(FILE_NAME, b"x");
+    fs.put("ui.json.bak", b"y");
+    let both = loaded(&fs);
+    assert_eq!((both.state, both.source), (UiState::default(), Source::Empty));
+    assert_eq!(both.quarantined.len(), 2);
+    assert_eq!(fs.get(&format!("ui.json.corrupt-{NOW}")), Some(b"x".to_vec()));
+    assert_eq!(fs.get(&format!("ui.json.bak.corrupt-{NOW}")), Some(b"y".to_vec()));
+    let text = both.problems.join("\n");
+    assert!(text.contains("ui.json:") && text.contains("ui.json.bak:"), "{text}");
+
+    // Only a bad `.bak`: quarantined, defaults.
+    let fs = Fs::default();
+    fs.put("ui.json.bak", b"y");
+    assert_eq!(
+        loaded(&fs).quarantined,
+        [dir().join(format!("ui.json.bak.corrupt-{NOW}"))]
+    );
+
+    // First run: nothing at all, nothing touched, saving allowed.
+    let fs = Fs::default();
+    let mut s = store(&fs);
+    let empty = s.load(NOW);
+    assert_eq!((empty.source, empty.problems.len()), (Source::Empty, 0));
+    s.save(&old_state(), NOW).expect("first-run save");
+}
+
+#[test]
+fn newer_or_unreadable_files_block_saving() {
+    for (primary, bak) in [(Some("{\"version\":2}"), None), (None, Some("{\"version\":9}"))] {
+        let fs = Fs::default();
+        if let Some(p) = primary {
+            fs.put(FILE_NAME, p.as_bytes());
+        }
+        if let Some(b) = bak {
+            fs.put("ui.json.bak", b.as_bytes());
+        }
+        let before = fs.names();
+        let mut s = store(&fs);
+        let got = s.load(NOW);
+        assert_eq!((got.state, got.source), (UiState::default(), Source::Refused));
+        assert!(got.problems[0].contains("newer"), "{:?}", got.problems);
+        let err = s.save(&new_state(), NOW).expect_err("blocked");
+        assert_eq!(err.stage, Stage::Blocked);
+        assert_eq!(fs.names(), before);
+    }
+    for unreadable in ["ui.json", "ui.json.bak"] {
+        let fs = Fs::default();
+        fs.put("ui.json.bak", b"{\"version\":1}");
+        *fs.0.unreadable.borrow_mut() = Some(dir().join(unreadable));
+        let mut s = store(&fs);
+        let got = s.load(NOW);
+        assert_eq!(got.source, Source::Refused, "{unreadable}");
+        assert!(got.problems[0].contains("unreadable"), "{:?}", got.problems);
+        assert_eq!(s.save(&new_state(), NOW).expect_err("blocked").stage, Stage::Blocked);
+    }
+}
+
+#[test]
+fn quarantine_gives_up_after_1000_names() {
+    let fs = Fs::default();
+    fs.put(FILE_NAME, b"bad");
+    for attempt in 0..1000 {
+        fs.put(&name(&quarantine_name(Path::new(FILE_NAME), NOW, attempt)), b"old");
+    }
+    let mut s = store(&fs);
+    let got = s.load(NOW);
+    assert_eq!(got.source, Source::Refused);
+    assert!(got.problems[0].contains("not quarantined"), "{:?}", got.problems);
+    assert_eq!(fs.get(FILE_NAME), Some(b"bad".to_vec()));
+    assert!(s.save(&old_state(), NOW).is_err());
+}
+
+#[test]
+fn parse_verdicts_and_defaults() {
+    assert_eq!(parse(b"{\"version\":1}"), Kind::Ok(UiState::default()));
+    assert_eq!(parse(b"{\"version\":2}"), Kind::TooNew(2));
+    assert_eq!(parse(b"{\"version\":99999999999}"), Kind::TooNew(u32::MAX));
+    for bad in [
+        &b"{}"[..],
+        b"{\"version\":0}",
+        b"{\"version\":\"1\"}",
+        b"[1]",
+        b"",
+        b"{\"version\":1,\"zoom\":\"x\"}",
+    ] {
+        assert_eq!(parse(bad), Kind::Unusable, "{}", String::from_utf8_lossy(bad));
+    }
+    // Missing keys take their defaults; PLAN's full shape (later tasks' keys included) parses.
+    let plan = br#"{ "version": 1, "window": { "x": 120, "y": 80, "w": 1280, "h": 800, "maximized": false },
+        "panel": { "width": 220, "visible": true, "agents_collapsed": false },
+        "env_order": ["native"], "selected_env": "native", "collapsed_projects": ["p_1c2d3e4f"], "zoom": 0 }"#;
+    let Kind::Ok(state) = parse(plan) else {
+        panic!("PLAN shape must parse")
+    };
+    assert_eq!(state.window, old_state().window);
+    assert_eq!(state.collapsed_projects, ["p_1c2d3e4f"]);
+    assert_eq!(
+        parse(b"{\"version\":1,\"panel\":{\"visible\":false}}"),
+        Kind::Ok(UiState {
+            panel: PanelState {
+                visible: false,
+                ..PanelState::default()
+            },
+            ..UiState::default()
+        })
+    );
+    // Always written at this build's version, with `version` first-class in the file.
+    let odd = UiState {
+        version: 7,
+        ..new_state()
+    };
+    assert_eq!(parse(&to_bytes(&odd)), Kind::Ok(new_state()));
+    assert_eq!(version_of(&to_bytes(&UiState::default())), Some(1));
+    assert!(!String::from_utf8_lossy(&to_bytes(&UiState::default())).contains("window"));
+}
+
+#[test]
+fn recovery_table() {
+    let ok = Kind::Ok(UiState::default());
+    use Kind::{Missing, TooNew, Unusable};
+    assert_eq!(decide(&ok, &Unusable), Plan::UsePrimary);
+    assert_eq!(decide(&TooNew(3), &ok), Plan::Refuse { version: 3 });
+    assert_eq!(
+        decide(&Missing, &ok),
+        Plan::UseBackup {
+            quarantine_primary: false
+        }
+    );
+    assert_eq!(
+        decide(&Unusable, &ok),
+        Plan::UseBackup {
+            quarantine_primary: true
+        }
+    );
+    assert_eq!(decide(&Missing, &TooNew(4)), Plan::Refuse { version: 4 });
+    let empty = |quarantine_primary, quarantine_bak| Plan::Empty {
+        quarantine_primary,
+        quarantine_bak,
+    };
+    assert_eq!(decide(&Missing, &Missing), empty(false, false));
+    assert_eq!(decide(&Unusable, &Missing), empty(true, false));
+    assert_eq!(decide(&Missing, &Unusable), empty(false, true));
+    assert_eq!(decide(&Unusable, &Unusable), empty(true, true));
+}
+
+#[test]
+fn file_names() {
+    let f = Path::new("/s/ui.json");
+    assert_eq!(bak_path(f), Path::new("/s/ui.json.bak"));
+    assert_eq!(tmp_path(f, 7), Path::new("/s/ui.json.tmp.7"));
+    assert_eq!(quarantine_name(f, 5, 0), Path::new("/s/ui.json.corrupt-5"));
+    assert_eq!(quarantine_name(f, 5, 2), Path::new("/s/ui.json.corrupt-5-2"));
+}
+
+#[test]
+fn window_placement() {
+    let display = Rect {
+        x: 0.0,
+        y: 0.0,
+        w: 1920.0,
+        h: 1080.0,
+    };
+    let default = Placement::Centered { w: 1280.0, h: 800.0 };
+    assert_eq!(placement(None, &[display]), default);
+    let g = |x, y, w, h| WindowGeometry {
+        x,
+        y,
+        w,
+        h,
+        maximized: true,
+    };
+    for empty in [g(10, 10, 0, 500), g(10, 10, 500, 0)] {
+        assert_eq!(placement(Some(&empty), &[display]), default);
+    }
+    let at = |x: f32, y: f32| Placement::At {
+        bounds: Rect {
+            x,
+            y,
+            w: 800.0,
+            h: 600.0,
+        },
+        maximized: true,
+    };
+    assert_eq!(placement(Some(&g(100, 50, 800, 600)), &[display]), at(100.0, 50.0));
+    // Exactly MIN_VISIBLE px still on the display in both axes is reachable; one less is not.
+    assert_eq!(
+        placement(Some(&g(1888, 1048, 800, 600)), &[display]),
+        at(1888.0, 1048.0)
+    );
+    let centered = Placement::Centered { w: 800.0, h: 600.0 };
+    assert_eq!(placement(Some(&g(1889, 100, 800, 600)), &[display]), centered);
+    assert_eq!(placement(Some(&g(100, 1049, 800, 600)), &[display]), centered);
+    assert_eq!(
+        placement(Some(&g(-768, -568, 800, 600)), &[display]),
+        at(-768.0, -568.0)
+    );
+    assert_eq!(placement(Some(&g(-769, 100, 800, 600)), &[display]), centered);
+    assert_eq!(placement(Some(&g(100, -569, 800, 600)), &[display]), centered);
+    // A second display to the left keeps a window that was there.
+    let left = Rect {
+        x: -1920.0,
+        y: 0.0,
+        w: 1920.0,
+        h: 1080.0,
+    };
+    assert_eq!(
+        placement(Some(&g(-1800, 100, 800, 600)), &[display, left]),
+        at(-1800.0, 100.0)
+    );
+    // Unknown displays: trust the saved geometry.
+    assert_eq!(placement(Some(&g(-5000, 100, 800, 600)), &[]), at(-5000.0, 100.0));
+
+    let saved = geometry(
+        Rect {
+            x: 10.4,
+            y: -3.6,
+            w: 1279.5,
+            h: 799.4,
+        },
+        true,
+    );
+    assert_eq!(
+        saved,
+        WindowGeometry {
+            x: 10,
+            y: -4,
+            w: 1280,
+            h: 799,
+            maximized: true
+        }
+    );
+    assert_eq!(
+        geometry(
+            Rect {
+                x: 0.0,
+                y: 0.0,
+                w: -5.0,
+                h: 3.0
+            },
+            false
+        )
+        .w,
+        0
+    );
+}
+
+#[test]
+fn panel_column() {
+    let mut panel = PanelState::default();
+    assert_eq!((panel.width, panel.visible, panel.shown_width()), (220, true, 220));
+    panel.visible = false;
+    assert_eq!(panel.shown_width(), 0);
+    panel = PanelState {
+        width: 300,
+        visible: true,
+        agents_collapsed: false,
+    };
+    assert_eq!(panel.shown_width(), 300);
+}
+
+#[test]
+fn ui_and_terminal_zoom_persist_independently() {
+    // AC-A11Y-09 + AC-PERSIST-20: both levels survive a save and load, neither overwrites the other.
+    let mut state = UiState::default();
+    assert_eq!(state.zoom_state(), ZoomState::default());
+    let zoom = ZoomState {
+        ui: ZoomStep::new(2),
+        terminal: ZoomStep::new(-3),
+    };
+    state.set_zoom_state(zoom);
+    assert_eq!((state.zoom, state.terminal_zoom), (2, -3));
+    let fs = Fs::default();
+    store(&fs).save(&state, NOW).expect("save");
+    assert_eq!(loaded(&fs).state.zoom_state(), zoom);
+    let json: serde_json::Value = serde_json::from_slice(&to_bytes(&state)).expect("json");
+    assert_eq!(
+        (json["zoom"].as_i64(), json["terminal_zoom"].as_i64()),
+        (Some(2), Some(-3)),
+        "{json}"
+    );
+
+    // A file without `terminal_zoom` (PLAN's shape) keeps the terminal at 100 %; out-of-table steps clamp.
+    let Kind::Ok(old) = parse(b"{\"version\":1,\"zoom\":1}") else {
+        panic!("must parse")
+    };
+    assert_eq!(
+        old.zoom_state(),
+        ZoomState {
+            ui: ZoomStep::new(1),
+            terminal: ZoomStep::DEFAULT
+        }
+    );
+    let Kind::Ok(wild) = parse(b"{\"version\":1,\"zoom\":99,\"terminal_zoom\":-99}") else {
+        panic!("must parse")
+    };
+    assert_eq!(
+        wild.zoom_state(),
+        ZoomState {
+            ui: ZoomStep::MAX,
+            terminal: ZoomStep::MIN
+        }
+    );
+}

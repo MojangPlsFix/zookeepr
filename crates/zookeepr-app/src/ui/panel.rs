@@ -1,0 +1,72 @@
+//! The resizable side panel (M1.U4 slot, M1.U25; D26, `layout-c3.html`): the head over the body, a 1 px right
+//! hairline, and the drag handle straddling that hairline.
+//!
+//! Paints only. The width, the drag and its persistence are `vm::panel` and the root view's; the root passes the
+//! shown width and the press listener. The handle is a pointer affordance, not a focus stop (AC-PANEL-33): the
+//! keyboard reaches the width through the palette action `panel.reset_width`.
+
+use gpui::{
+    App, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement as _, Styled as _, Window,
+    div, px,
+};
+
+use crate::{
+    ui::{
+        root::{HEAD_HEIGHT, HEAD_PADDING_LEFT, HEAD_PADDING_RIGHT},
+        test_ids::ui_id,
+        theme,
+    },
+    vm::panel::{HANDLE_WIDTH, handle_left},
+};
+
+/// The `panel` slot, `width` px wide including its right hairline: the `panel.head` (with `tool` at its right end)
+/// over `body`.
+pub fn slot(width: u32, tool: impl IntoElement, body: impl IntoElement) -> impl IntoElement {
+    ui_id(
+        div()
+            .w(px(width as f32))
+            .h_full()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .border_r(px(theme::HAIRLINE))
+            .border_color(theme::LINE)
+            .child(ui_id(
+                div()
+                    .h(px(HEAD_HEIGHT))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .pl(px(HEAD_PADDING_LEFT))
+                    .pr(px(HEAD_PADDING_RIGHT))
+                    .border_b(px(theme::HAIRLINE))
+                    .border_color(theme::LINE)
+                    .child(div().flex_1())
+                    .child(tool),
+                "panel.head",
+            ))
+            .child(body),
+        "panel",
+    )
+}
+
+/// `panel.resize`: the full-height drag handle over the panel's right hairline, `HANDLE_WIDTH` wide, positioned
+/// in window coordinates (the root row is its containing block) so it sits above the work column. `on_press`
+/// receives the left press.
+pub fn resize_handle(
+    width: u32,
+    on_press: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    ui_id(
+        div()
+            .id("panel.resize")
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(px(handle_left(width)))
+            .w(px(HANDLE_WIDTH))
+            .cursor_col_resize()
+            .on_mouse_down(MouseButton::Left, on_press),
+        "panel.resize",
+    )
+}

@@ -301,14 +301,7 @@ pub fn resolve(inputs: &Inputs<'_>) -> Result<Layout, LayoutError> {
     let allow_real_home = env.get("ZOOKEEPR_ALLOW_REAL_HOME") == Some(ALLOW_VALUE);
     let allow_network = env.get("ZOOKEEPR_ALLOW_NETWORK") == Some(ALLOW_VALUE);
 
-    let roots = match &home {
-        Some(h) => Roots {
-            config: join(p, h, &["config"]),
-            state: join(p, h, &["state"]),
-            data: h.clone(),
-        },
-        None => platform_roots(p, env, inputs.cwd)?,
-    };
+    let roots = roots(p, env, inputs.cwd, home.as_deref())?;
 
     let (socket, socket_source) = if let Some(s) = env.get("ZOOKEEPR_SOCKET") {
         (absolutize(p, inputs.cwd, s), SocketSource::Explicit)
@@ -371,10 +364,30 @@ pub fn resolve(inputs: &Inputs<'_>) -> Result<Layout, LayoutError> {
     })
 }
 
+/// The state directory alone (the app's `ui.json`, `app.lock`, `envs/`): exactly [`Layout::state`], without the
+/// socket and root checks of [`resolve`] that need filesystem facts, so a socket problem never hides the app's
+/// view state.
+pub fn state_dir(platform: Platform, env: &Env, cwd: &str) -> Result<PathBuf, LayoutError> {
+    let home = env.get("ZOOKEEPR_HOME").map(|h| absolutize(platform, cwd, h));
+    Ok(roots(platform, env, cwd, home.as_deref())?.state.into())
+}
+
 struct Roots {
     config: String,
     state: String,
     data: String,
+}
+
+/// `<home>/{config,state}` when isolated, else the platform roots.
+fn roots(p: Platform, env: &Env, cwd: &str, home: Option<&str>) -> Result<Roots, LayoutError> {
+    match home {
+        Some(h) => Ok(Roots {
+            config: join(p, h, &["config"]),
+            state: join(p, h, &["state"]),
+            data: h.to_owned(),
+        }),
+        None => platform_roots(p, env, cwd),
+    }
 }
 
 fn platform_roots(p: Platform, env: &Env, cwd: &str) -> Result<Roots, LayoutError> {

@@ -1,0 +1,8 @@
+# docs/ui/FIXTURES.md `s-panel-resize`: c3-main + steps (drag panel.resize +240 then -300, restart, palette Reset panel
+# width), driven by tests/ui/panel.rs against a persisted `ui.json`.
+id = "s-panel-resize"
+available = "M1"
+base = "c3-main"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]

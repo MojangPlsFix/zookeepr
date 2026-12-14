@@ -11,6 +11,8 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+# CLI (M1.C1): `zookeepr <noun> <verb>` argument parsing, derive API; usage errors exit 2.
+clap = { version = "4.6", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Logging (M1.D2): structured events to core.log / stderr. `std` only; no proc-macro attributes.
@@ -28,11 +30,15 @@ zookeepr-vt.workspace = true
 rustix = { version = "1.1", features = ["event", "fs", "net", "process", "pty", "stdio", "termios"] }
 # Lifecycle (M1.D8): SIGTERM handler registration for the resumable planned shutdown; already in the tree via gpui.
 signal-hook-registry = "1.4"
+# Launcher (M1.D5): `fork` + `_exit` for the double-fork `setsid` detach without systemd; rustix offers `fork`
+# only through its unstable `runtime` module. Already in the tree.
+libc = "0.2"
 
 # `Win32_System_Registry` + `Wdk_System_SystemInformation` (M1.D7): the stable boot id and kernel boot time;
-# `Win32_System_Threading` (M1.D8): `DETACHED_PROCESS` for the `core restart` respawn.
+# `Win32_System_Threading` + `Win32_Security` + `Win32_System_JobObjects` (M1.D5): the launcher's breakaway
+# `CreateProcessW` with a handle list, and the `IsProcessInJob` membership check.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Registry", "Wdk_System_SystemInformation", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Registry", "Wdk_System_SystemInformation", "Win32_System_Threading", "Win32_Security", "Win32_System_JobObjects"] }
 
 [features]
 test-hooks = []

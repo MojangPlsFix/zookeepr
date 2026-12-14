@@ -3,31 +3,26 @@
 //! Boundary: owns PTYs, IPC, git, worktrees, agents, usage and the store. Platform `#[cfg]` code lives only in
 //! `pty/` and `ipc/platform/`; deciding code stays separate from IO. Never depended on by `zookeepr-app`.
 //!
-//! Argument handling stays minimal until the clap CLI (M1.C1).
+//! `core serve` (the daemon) and `core connect` (the stdio bridge) are dispatched here before any argument
+//! parsing; everything else is the `cli` grammar.
 
-use zookeepr::ipc::client::{self, CoreCmd};
+use std::process::ExitCode;
 
-fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let cmd = match args.as_slice() {
-        ["--version"] => {
-            println!("zookeepr {}", env!("CARGO_PKG_VERSION"));
-            return;
+/// A 0–255 process exit code.
+fn exit(code: i32) -> ExitCode {
+    ExitCode::from(u8::try_from(code).unwrap_or(1))
+}
+
+fn main() -> ExitCode {
+    let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    match args.get(1..3) {
+        Some([core, serve]) if core == "core" && serve == "serve" && args.len() == 3 => {
+            exit(zookeepr::ipc::daemon::run())
         }
-        ["core", "serve"] => std::process::exit(zookeepr::ipc::daemon::run()),
-        ["core", "status"] => CoreCmd::Status,
-        ["core", "stop"] => CoreCmd::Stop,
-        ["core", "restart"] => CoreCmd::Restart { if_idle: false },
-        ["core", "restart", "--if-idle"] => CoreCmd::Restart { if_idle: true },
-        _ => return,
-    };
-    let code = match zookeepr::layout::resolve_current() {
-        Ok(layout) => client::run(&layout, cmd),
-        Err(err) => {
-            eprintln!("zookeepr: {err}");
-            1
+        Some([core, connect]) if core == "core" && connect == "connect" => {
+            let rest: Vec<String> = args[3..].iter().map(|a| a.to_string_lossy().into_owned()).collect();
+            zookeepr::ipc::bridge::run(&rest)
         }
-    };
-    std::process::exit(code);
+        _ => exit(zookeepr::cli::run(args)),
+    }
 }

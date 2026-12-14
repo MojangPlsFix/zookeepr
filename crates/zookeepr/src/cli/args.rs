@@ -1,0 +1,656 @@
+//! The `zookeepr <noun> <verb>` grammar (D44, PLAN §Command table) and its mapping to wire requests. Pure: a
+//! parsed command and the caller's cwd become a [`Plan`]; relative paths resolve against that cwd because the
+//! daemon runs elsewhere. Argument errors are clap's and exit 2 before any socket is touched.
+//!
+//! `core serve` and `core connect` never reach this grammar (`main.rs` hands them to the daemon and the
+//! bridge); `core status|stop|restart` use the management envelope client. `usage report-claude` is not part of
+//! the public grammar.
+
+use std::path::Path;
+
+use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
+use serde_json::{Map, Value, json};
+
+use crate::core::dispatch::{PROJECT_ADD, PROJECT_LIST, PROJECT_REMOVE, ProjectAdd, ProjectRemove};
+use crate::core::info::BUILD;
+use crate::ipc::client::CoreCmd;
+
+/// The default `agent wait --timeout`, in seconds: under Claude's 2-min Bash default (PLAN §Command table).
+pub const WAIT_TIMEOUT_S: u64 = 110;
+
+/// The most lines `terminal read` / `agent output` return.
+pub const MAX_LINES: u32 = 2000;
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "zookeepr",
+    version = BUILD,
+    about = "Control zookeepr's projects, worktrees, terminals and agents from the command line.",
+    long_about = "Control zookeepr's projects, worktrees, terminals and agents from the command line.\n\n\
+        Every command prints one JSON envelope on stdout: {\"ok\":true,\"result\":…} or \
+        {\"ok\":false,\"error\":{\"code\",\"message\",\"hint\"?}}.\n\
+        Exit codes: 0 ok, 1 command error, 2 usage error, 3 transport error.",
+    disable_help_subcommand = true
+)]
+pub struct Cli {
+    #[command(subcommand)]
+    pub noun: Noun,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Noun {
+    /// The core, the caller's terminal context and recent long operations.
+    Status,
+    /// Projects: add, list, remove, rename.
+    #[command(subcommand)]
+    Project(ProjectCmd),
+    /// Worktrees of a project.
+    #[command(subcommand)]
+    Worktree(WorktreeCmd),
+    /// Manual worktree groups.
+    #[command(subcommand)]
+    Group(GroupCmd),
+    /// Terminal tabs.
+    #[command(subcommand)]
+    Terminal(TerminalCmd),
+    /// Coding agents running in terminals.
+    #[command(subcommand)]
+    Agent(AgentCmd),
+    /// Show a notification tagged with the calling terminal.
+    Notify {
+        text: String,
+        #[arg(long)]
+        title: Option<String>,
+    },
+    /// The agent skill guide.
+    #[command(subcommand)]
+    Skill(SkillCmd),
+    /// The core daemon: status, stop, restart.
+    #[command(subcommand)]
+    Core(CoreVerb),
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ProjectCmd {
+    /// Add a folder (with --folder) or, from M2, a git repository.
+    Add {
+        path: String,
+        #[arg(long)]
+        name: Option<String>,
+        /// Add a plain folder rather than a git repository.
+        #[arg(long)]
+        folder: bool,
+        /// Show the project in the app.
+        #[arg(long)]
+        focus: bool,
+    },
+    /// List projects in user order.
+    List,
+    /// Forget a project; nothing on disk changes.
+    Remove {
+        project: String,
+        #[arg(long)]
+        force: bool,
+    },
+    /// Change a project's alias, icon or colour.
+    #[command(group(ArgGroup::new("change").args(["name", "icon", "color"]).required(true).multiple(true)))]
+    Rename {
+        project: String,
+        name: Option<String>,
+        #[command(flatten)]
+        style: Style,
+    },
+}
+
+/// `--icon` / `--color` (`none` clears).
+#[derive(Debug, Args)]
+pub struct Style {
+    #[arg(long)]
+    pub icon: Option<String>,
+    #[arg(long)]
+    pub color: Option<String>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum WorktreeCmd {
+    /// List worktrees.
+    List {
+        #[arg(long)]
+        project: Option<String>,
+        #[arg(long)]
+        refresh: bool,
+    },
+    /// The caller's worktree.
+    Current,
+    /// Create (or reuse) a worktree.
+    Create {
+        name: String,
+        #[arg(long)]
+        project: Option<String>,
+        #[arg(long, conflicts_with = "existing")]
+        branch: Option<String>,
+        #[arg(long)]
+        existing: Option<String>,
+        #[arg(long)]
+        from: Option<String>,
+        #[arg(long, value_enum)]
+        agent: Option<Harness>,
+        #[arg(long, requires = "agent")]
+        prompt: Option<String>,
+        #[arg(long)]
+        focus: bool,
+    },
+    /// Rename a worktree's alias.
+    Rename { worktree: String, name: String },
+    /// Assign a worktree to a manual group.
+    Move {
+        worktree: String,
+        #[arg(long)]
+        group: String,
+    },
+    /// Remove a worktree; refuses a dirty one without --force.
+    Remove {
+        worktree: String,
+        #[arg(long)]
+        force: bool,
+        #[arg(long)]
+        delete_branch: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum GroupCmd {
+    /// Create a manual group.
+    Create {
+        name: String,
+        #[arg(long)]
+        project: Option<String>,
+        #[command(flatten)]
+        style: Style,
+    },
+    /// Change a group's name, icon or colour.
+    #[command(group(ArgGroup::new("change").args(["name", "icon", "color"]).required(true).multiple(true)))]
+    Rename {
+        group: String,
+        name: Option<String>,
+        #[arg(long)]
+        project: Option<String>,
+        #[command(flatten)]
+        style: Style,
+    },
+    /// Remove a group; its worktrees become unassigned.
+    Remove {
+        group: String,
+        #[arg(long)]
+        project: Option<String>,
+    },
+}
+
+/// Where a new terminal or agent runs.
+#[derive(Debug, Args)]
+pub struct Place {
+    #[arg(long, conflicts_with = "cwd")]
+    pub worktree: Option<String>,
+    #[arg(long)]
+    pub cwd: Option<String>,
+}
+
+/// `--project P | --worktree W`.
+#[derive(Debug, Args)]
+pub struct Scope {
+    #[arg(long, conflicts_with = "worktree")]
+    pub project: Option<String>,
+    #[arg(long)]
+    pub worktree: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct SendArgs {
+    pub terminal: String,
+    pub text: String,
+    /// Do not press Enter after the text.
+    #[arg(long)]
+    pub no_enter: bool,
+    /// Send even to a blocked agent.
+    #[arg(long)]
+    pub force: bool,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum TerminalCmd {
+    /// Open a terminal (a shell unless a command follows `--`).
+    New {
+        #[command(flatten)]
+        place: Place,
+        #[arg(long)]
+        title: Option<String>,
+        #[arg(long)]
+        focus: bool,
+        #[arg(last = true)]
+        argv: Vec<String>,
+    },
+    /// List terminals in tab order.
+    List {
+        #[command(flatten)]
+        scope: Scope,
+    },
+    /// Type text into a terminal (bracketed paste), then Enter.
+    Send(SendArgs),
+    /// Read a terminal's screen and recent scrollback.
+    Read {
+        terminal: String,
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..=i64::from(MAX_LINES)))]
+        lines: Option<u32>,
+    },
+    /// Close a terminal and kill its process tree.
+    Close {
+        terminal: String,
+        #[arg(long)]
+        force: bool,
+    },
+}
+
+/// The supported agent harnesses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum Harness {
+    Claude,
+    Codex,
+    Omp,
+    Pi,
+}
+
+/// Displayed agent states.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum AgentState {
+    Working,
+    Blocked,
+    Done,
+    Idle,
+}
+
+/// `agent wait --until` (one mode).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum Until {
+    TurnEnd,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum AgentCmd {
+    /// Start an agent harness in a new terminal.
+    Spawn {
+        #[arg(value_enum)]
+        harness: Harness,
+        #[command(flatten)]
+        place: Place,
+        #[arg(long, conflicts_with_all = ["worktree", "cwd"])]
+        project: Option<String>,
+        #[arg(long, conflicts_with = "prompt_file")]
+        prompt: Option<String>,
+        #[arg(long)]
+        prompt_file: Option<String>,
+        #[arg(long)]
+        title: Option<String>,
+        #[arg(long)]
+        focus: bool,
+        #[arg(last = true)]
+        extra: Vec<String>,
+    },
+    /// List agents.
+    List {
+        #[command(flatten)]
+        scope: Scope,
+        #[arg(long, value_enum)]
+        state: Option<AgentState>,
+    },
+    /// Type text into an agent, then Enter.
+    Send(SendArgs),
+    /// Read an agent's screen.
+    Output {
+        terminal: String,
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..=i64::from(MAX_LINES)))]
+        lines: Option<u32>,
+    },
+    /// Wait until one of the agents ends its turn.
+    Wait {
+        #[arg(required = true)]
+        terminals: Vec<String>,
+        #[arg(long, value_enum)]
+        until: Until,
+        /// Seconds before returning `timed_out:true`.
+        #[arg(long, default_value_t = WAIT_TIMEOUT_S)]
+        timeout: u64,
+    },
+    /// Resume a stopped agent, or every one with --all.
+    #[command(group(ArgGroup::new("which").args(["terminal", "all"]).required(true)))]
+    Resume {
+        terminal: Option<String>,
+        #[arg(long)]
+        all: bool,
+    },
+}
+
+/// Skill targets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum Target {
+    Claude,
+    Agents,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SkillCmd {
+    /// Install or update the agent skill.
+    Install {
+        #[arg(long, value_enum)]
+        target: Option<Target>,
+    },
+    /// Remove the agent skill.
+    Remove {
+        #[arg(long, value_enum)]
+        target: Option<Target>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum CoreVerb {
+    /// The daemon's status; `{"running":false}` when none runs (never starts one).
+    Status,
+    /// Stop the daemon; its terminals are not resumed.
+    Stop,
+    /// Restart the daemon with this build; its terminals resume.
+    Restart {
+        /// Refuse with `busy` while terminals or work are live.
+        #[arg(long)]
+        if_idle: bool,
+    },
+}
+
+/// One wire request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Call {
+    pub method: &'static str,
+    pub params: Value,
+}
+
+/// What a command does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Plan {
+    /// One request over a `cli` connection, autostarting the daemon for an unmanaged caller.
+    Wire(Call),
+    /// A management-envelope command; never autostarts.
+    Core(CoreCmd),
+}
+
+/// `path` as an absolute path in the caller's environment.
+pub fn absolute(cwd: &Path, path: &str) -> String {
+    if Path::new(path).is_absolute() {
+        path.to_owned()
+    } else {
+        cwd.join(path).to_string_lossy().into_owned()
+    }
+}
+
+/// An object of the present fields only.
+fn fields<const N: usize>(pairs: [(&str, Option<Value>); N]) -> Value {
+    let map: Map<String, Value> = pairs
+        .into_iter()
+        .filter_map(|(key, value)| value.map(|v| (key.to_owned(), v)))
+        .collect();
+    Value::Object(map)
+}
+
+fn text(value: Option<String>) -> Option<Value> {
+    value.map(Value::String)
+}
+
+fn wire(method: &'static str, params: Value) -> Plan {
+    Plan::Wire(Call { method, params })
+}
+
+fn to_value<T: serde::Serialize>(params: &T) -> Value {
+    serde_json::to_value(params).unwrap_or(Value::Null)
+}
+
+/// The value clap shows for a value enum.
+fn choice<T: ValueEnum>(value: T) -> Option<Value> {
+    value
+        .to_possible_value()
+        .map(|v| Value::String(v.get_name().to_owned()))
+}
+
+/// The request (or management command) for `noun`; relative paths resolve against `cwd`.
+pub fn plan(noun: Noun, cwd: &Path) -> Plan {
+    match noun {
+        Noun::Status => wire("status", json!({})),
+        Noun::Project(cmd) => project(cmd, cwd),
+        Noun::Worktree(cmd) => worktree(cmd),
+        Noun::Group(cmd) => group(cmd),
+        Noun::Terminal(cmd) => terminal(cmd, cwd),
+        Noun::Agent(cmd) => agent(cmd, cwd),
+        Noun::Notify { text: body, title } => wire(
+            "notify",
+            fields([("title", text(title)), ("body", Some(Value::String(body)))]),
+        ),
+        Noun::Skill(SkillCmd::Install { target }) => {
+            wire("skill.install", fields([("target", target.and_then(choice))]))
+        }
+        Noun::Skill(SkillCmd::Remove { target }) => wire("skill.remove", fields([("target", target.and_then(choice))])),
+        Noun::Core(CoreVerb::Status) => Plan::Core(CoreCmd::Status),
+        Noun::Core(CoreVerb::Stop) => Plan::Core(CoreCmd::Stop),
+        Noun::Core(CoreVerb::Restart { if_idle }) => Plan::Core(CoreCmd::Restart { if_idle }),
+    }
+}
+
+fn project(cmd: ProjectCmd, cwd: &Path) -> Plan {
+    match cmd {
+        ProjectCmd::Add {
+            path,
+            name,
+            folder,
+            focus,
+        } => wire(
+            PROJECT_ADD,
+            to_value(&ProjectAdd {
+                path: absolute(cwd, &path),
+                name,
+                folder,
+                focus,
+            }),
+        ),
+        ProjectCmd::List => wire(PROJECT_LIST, json!({})),
+        ProjectCmd::Remove { project, force } => wire(PROJECT_REMOVE, to_value(&ProjectRemove { id: project, force })),
+        ProjectCmd::Rename { project, name, style } => wire(
+            "project.rename",
+            fields([
+                ("id", Some(Value::String(project))),
+                ("name", text(name)),
+                ("icon", text(style.icon)),
+                ("color", text(style.color)),
+            ]),
+        ),
+    }
+}
+
+fn worktree(cmd: WorktreeCmd) -> Plan {
+    match cmd {
+        WorktreeCmd::List { project, refresh } => wire(
+            "worktree.list",
+            fields([("project", text(project)), ("refresh", Some(Value::Bool(refresh)))]),
+        ),
+        WorktreeCmd::Current => wire("worktree.current", json!({})),
+        WorktreeCmd::Create {
+            name,
+            project,
+            branch,
+            existing,
+            from,
+            agent,
+            prompt,
+            focus,
+        } => wire(
+            "worktree.create",
+            fields([
+                ("name", Some(Value::String(name))),
+                ("project", text(project)),
+                ("branch", text(branch)),
+                ("existing", text(existing)),
+                ("from", text(from)),
+                ("agent", agent.and_then(choice)),
+                ("prompt", text(prompt)),
+                ("focus", Some(Value::Bool(focus))),
+            ]),
+        ),
+        WorktreeCmd::Rename { worktree, name } => wire("worktree.rename", json!({"id": worktree, "name": name})),
+        WorktreeCmd::Move { worktree, group } => wire("worktree.move", json!({"id": worktree, "group": group})),
+        WorktreeCmd::Remove {
+            worktree,
+            force,
+            delete_branch,
+        } => wire(
+            "worktree.remove",
+            json!({"id": worktree, "force": force, "delete_branch": delete_branch}),
+        ),
+    }
+}
+
+fn group(cmd: GroupCmd) -> Plan {
+    match cmd {
+        GroupCmd::Create { name, project, style } => wire(
+            "group.create",
+            fields([
+                ("name", Some(Value::String(name))),
+                ("project", text(project)),
+                ("icon", text(style.icon)),
+                ("color", text(style.color)),
+            ]),
+        ),
+        GroupCmd::Rename {
+            group,
+            name,
+            project,
+            style,
+        } => wire(
+            "group.rename",
+            fields([
+                ("id", Some(Value::String(group))),
+                ("name", text(name)),
+                ("project", text(project)),
+                ("icon", text(style.icon)),
+                ("color", text(style.color)),
+            ]),
+        ),
+        GroupCmd::Remove { group, project } => wire(
+            "group.remove",
+            fields([("id", Some(Value::String(group))), ("project", text(project))]),
+        ),
+    }
+}
+
+fn place(place: Place, cwd: &Path) -> [(&'static str, Option<Value>); 2] {
+    [
+        ("worktree", text(place.worktree)),
+        ("cwd", text(place.cwd.map(|dir| absolute(cwd, &dir)))),
+    ]
+}
+
+fn scope(scope: Scope) -> [(&'static str, Option<Value>); 2] {
+    [("project", text(scope.project)), ("worktree", text(scope.worktree))]
+}
+
+fn send(method: &'static str, send: SendArgs) -> Plan {
+    wire(
+        method,
+        json!({"id": send.terminal, "text": send.text, "enter": !send.no_enter, "force": send.force}),
+    )
+}
+
+fn read(method: &'static str, terminal: String, lines: Option<u32>) -> Plan {
+    wire(
+        method,
+        fields([("id", Some(Value::String(terminal))), ("lines", lines.map(Value::from))]),
+    )
+}
+
+fn terminal(cmd: TerminalCmd, cwd: &Path) -> Plan {
+    match cmd {
+        TerminalCmd::New {
+            place: at,
+            title,
+            focus,
+            argv,
+        } => {
+            let [worktree, dir] = place(at, cwd);
+            wire(
+                "terminal.new",
+                fields([
+                    worktree,
+                    dir,
+                    ("title", text(title)),
+                    ("argv", (!argv.is_empty()).then(|| json!(argv))),
+                    ("focus", Some(Value::Bool(focus))),
+                ]),
+            )
+        }
+        TerminalCmd::List { scope: within } => wire("terminal.list", fields(scope(within))),
+        TerminalCmd::Send(args) => send("terminal.send", args),
+        TerminalCmd::Read { terminal, lines } => read("terminal.read", terminal, lines),
+        TerminalCmd::Close { terminal, force } => wire("terminal.close", json!({"id": terminal, "force": force})),
+    }
+}
+
+fn agent(cmd: AgentCmd, cwd: &Path) -> Plan {
+    match cmd {
+        AgentCmd::Spawn {
+            harness,
+            place: at,
+            project,
+            prompt,
+            prompt_file,
+            title,
+            focus,
+            extra,
+        } => {
+            let [worktree, dir] = place(at, cwd);
+            wire(
+                "agent.spawn",
+                fields([
+                    ("harness", choice(harness)),
+                    worktree,
+                    dir,
+                    ("project", text(project)),
+                    ("prompt", text(prompt)),
+                    ("prompt_file", text(prompt_file.map(|file| absolute(cwd, &file)))),
+                    ("title", text(title)),
+                    ("focus", Some(Value::Bool(focus))),
+                    ("extra", (!extra.is_empty()).then(|| json!(extra))),
+                ]),
+            )
+        }
+        AgentCmd::List { scope: within, state } => {
+            let [project, worktree] = scope(within);
+            wire(
+                "agent.list",
+                fields([project, worktree, ("state", state.and_then(choice))]),
+            )
+        }
+        AgentCmd::Send(args) => send("agent.send", args),
+        AgentCmd::Output { terminal, lines } => read("agent.output", terminal, lines),
+        AgentCmd::Wait {
+            terminals,
+            until,
+            timeout,
+        } => wire(
+            "agent.wait",
+            fields([
+                ("ids", Some(json!(terminals))),
+                ("until", choice(until)),
+                ("timeout_s", Some(Value::from(timeout))),
+            ]),
+        ),
+        AgentCmd::Resume { terminal: Some(id), .. } => wire("terminal.resume", json!({"id": id})),
+        AgentCmd::Resume { terminal: None, .. } => wire("core.resume_all", json!({})),
+    }
+}
+
+#[cfg(test)]
+#[path = "args_tests.rs"]
+mod tests;

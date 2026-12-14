@@ -11,6 +11,7 @@ pub use std::os::unix::net::{UnixListener as Listener, UnixStream as Stream};
 
 use super::PathKind;
 use crate::core::boot::{BootFacts, parse_btime_ms, parse_linux_boot_id};
+use crate::ipc::launch::{DaemonCommand, SpawnError};
 
 pub fn sys_euid() -> u32 {
     rustix::process::geteuid().as_raw()
@@ -99,9 +100,66 @@ pub fn sys_on_terminate(on_term: impl Fn() + Send + 'static) -> io::Result<()> {
         .map(drop)
 }
 
-/// Starts `cmd` detached from the caller's process group, so the caller's terminal job control and exit do not
-/// reach it.
-pub fn sys_spawn_detached(cmd: &mut std::process::Command) -> io::Result<std::process::Child> {
+/// Starts the daemon without systemd (AC-CORE-27): fork, fork again and let the middle process exit, then
+/// `setsid` in the grandchild, so the daemon leads its own session (sid = pid), is not the launcher's child and
+/// no SIGHUP of the caller's terminal or process group reaches it. Only `cmd.env` is its environment; fd 0 is
+/// `/dev/null`, fds 1 and 2 append to the log. An `exec` failure of the grandchild is still reported: std's
+/// close-on-exec error pipe is inherited through the second fork.
+pub fn sys_spawn_daemon(cmd: &DaemonCommand) -> Result<(), SpawnError> {
     use std::os::unix::process::CommandExt;
-    cmd.process_group(0).spawn()
+    let log = std::fs::OpenOptions::new().create(true).append(true).open(&cmd.log)?;
+    let mut command = std::process::Command::new(&cmd.bin);
+    command
+        .args(&cmd.args)
+        .current_dir(&cmd.cwd)
+        .env_clear()
+        .envs(cmd.env.iter().map(|(k, v)| (k, v)))
+        .stdin(std::process::Stdio::null())
+        .stdout(log.try_clone()?)
+        .stderr(log);
+    // SAFETY: the closure runs in the single-threaded forked child and calls only async-signal-safe functions:
+    // `fork`, `_exit` and `setsid`. It touches no memory shared with the parent and allocates nothing.
+    unsafe {
+        command.pre_exec(|| {
+            match libc::fork() {
+                -1 => return Err(io::Error::last_os_error()),
+                0 => {}
+                _ => libc::_exit(0),
+            }
+            if libc::setsid() == -1 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let mut middle = command.spawn()?;
+    // Reaps the middle process, which exits right after the second fork.
+    middle.wait()?;
+    Ok(())
+}
+
+/// Unix daemons unlink a stale socket themselves, as the `core.lock` holder.
+pub fn sys_unlink_stale_socket(_path: &Path) -> io::Result<()> {
+    Ok(())
+}
+
+/// The executables of the processes this user can inspect (`/proc/<pid>/exe`), to keep version dirs in use.
+#[cfg(target_os = "linux")]
+pub fn sys_running_exes() -> Vec<std::path::PathBuf> {
+    let Ok(dir) = std::fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    dir.filter_map(Result::ok)
+        .filter(|e| {
+            e.file_name()
+                .to_str()
+                .is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))
+        })
+        .filter_map(|e| std::fs::read_link(e.path().join("exe")).ok())
+        .collect()
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn sys_running_exes() -> Vec<std::path::PathBuf> {
+    Vec::new()
 }

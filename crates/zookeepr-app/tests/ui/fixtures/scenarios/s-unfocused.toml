@@ -1,8 +1,8 @@
-# docs/ui/FIXTURES.md / ACCEPTANCE `s-unfocused`: c3-main with the window visible but unfocused. Until the real
-# window (M1.U3) the app root is the `--fixture` root; HeadlessAppContext windows open unfocused.
+# docs/ui/FIXTURES.md / ACCEPTANCE `s-unfocused`: c3-main with the window visible but unfocused (HeadlessAppContext
+# windows open unfocused).
 id = "s-unfocused"
 available = "M1"
 base = "c3-main"
-scene = "app-fixture"
+scene = "app-root"
 size = [1280.0, 800.0]
 scales = [1.0]

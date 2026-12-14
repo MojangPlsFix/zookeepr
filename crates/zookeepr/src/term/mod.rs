@@ -1,11 +1,127 @@
 //! Terminal sessions in the daemon: PTY + VT, reader/writer threads, input admission (M1.T7), VT reports as
-//! coalesced events (M1.T8) and the spawn plan: default shell and terminal env (M1.T11).
+//! coalesced events (M1.T8), the spawn plan: default shell and terminal env (M1.T11), attach streams with ordered
+//! repaint (M1.T9) and size ownership (M1.T10).
+//!
+//! Deciding code: `queue`, `coalesce`, `spawn`, `flow` (one stream's paint phases, credit window and backlog) and
+//! `owner` (who sets the size). IO: `session` (one terminal), `attach` (its streams' frames) and `registry` (the
+//! daemon's terminals, `terminal.*` and the attach frames of every connection).
 
+use std::path::PathBuf;
+use std::time::Instant;
+
+use zookeepr_proto::handshake::Persistence;
+use zookeepr_proto::model::EnvId;
+use zookeepr_proto::msg::EventBody;
+
+pub mod attach;
 pub mod coalesce;
+pub mod flow;
+pub mod owner;
 pub mod queue;
+#[cfg(target_os = "linux")]
+pub mod registry;
 #[cfg(target_os = "linux")]
 pub mod session;
 pub mod spawn;
 
 #[cfg(target_os = "linux")]
 pub use session::{Clock, Mark, Session, Sink, SystemClock, VtEvent};
+
+/// What the daemon's terminals need from the server: events for subscribers, the live count for `core.status`
+/// and idle exit, and the timer for coalesced VT reports.
+pub trait Host: Send + Sync {
+    /// Publishes `body` to every subscriber.
+    fn publish(&self, body: &EventBody);
+    /// `live` terminals are running now.
+    fn set_live(&self, live: u32);
+    /// Calls [`registry::Terminals::flush`] for `key` at or after `at`.
+    fn flush_at(&self, key: u64, at: Instant);
+}
+
+/// The daemon facts every new terminal needs.
+#[derive(Clone, Debug)]
+pub struct Facts {
+    pub env: EnvId,
+    /// The user's home: the working directory of a terminal created without one.
+    pub home: PathBuf,
+    /// The daemon's socket (`ZOOKEEPR_SOCKET`).
+    pub socket: PathBuf,
+    /// The directory of the `zookeepr` the terminal's CLI calls, first in `PATH`.
+    pub bin_dir: PathBuf,
+    /// The versioned shell-integration dir (M1.T12); `None` runs shells without integration.
+    pub shell_dir: Option<PathBuf>,
+    /// Terminals get the user's login-shell `PATH` (`env::Probe`, probed once, on the first `terminal.new`)
+    /// instead of the daemon's own; off for servers that are not `core serve`.
+    pub login_path: bool,
+    pub persistence: Persistence,
+}
+
+/// Until the Windows PTY layer exists (M1.T6) a daemon on another OS runs no terminals: `terminal.new` and
+/// `terminal.attach` are refused with `spawn_failed`, and there is nothing to list, read or close.
+#[cfg(not(target_os = "linux"))]
+pub mod registry {
+    use std::sync::Arc;
+
+    use zookeepr_proto::error::{ErrorBody, ErrorCode};
+    use zookeepr_proto::frame::{CloseReason, Frame};
+    use zookeepr_proto::handshake::Role;
+    use zookeepr_proto::ids::TerminalId;
+    use zookeepr_proto::msg::{
+        AttachResult, Display, Settings, TerminalAttach, TerminalClosed, TerminalInfo, TerminalNew, TerminalRead,
+        TerminalTarget, TerminalText,
+    };
+
+    use super::attach::Outlet;
+    use super::{Facts, Host};
+
+    pub struct Terminals;
+
+    fn unsupported() -> ErrorBody {
+        ErrorBody::new(ErrorCode::SpawnFailed, "terminals are not supported on this OS yet")
+    }
+
+    fn not_found(id: &TerminalId) -> ErrorBody {
+        ErrorBody::new(ErrorCode::TerminalNotFound, format!("no terminal {id}"))
+    }
+
+    impl Terminals {
+        pub fn new(_host: Arc<dyn Host>, _facts: Facts) -> Terminals {
+            Terminals
+        }
+        pub fn create(
+            &self,
+            _params: TerminalNew,
+            _settings: &Settings,
+            _display: Option<&Display>,
+        ) -> Result<TerminalInfo, ErrorBody> {
+            Err(unsupported())
+        }
+        pub fn list(&self) -> Vec<TerminalInfo> {
+            Vec::new()
+        }
+        pub fn read(&self, params: &TerminalRead) -> Result<TerminalText, ErrorBody> {
+            Err(not_found(&params.id))
+        }
+        pub fn kill(&self, params: &TerminalTarget) -> Result<(), ErrorBody> {
+            Err(not_found(&params.id))
+        }
+        pub fn close(&self, params: &TerminalTarget) -> Result<TerminalClosed, ErrorBody> {
+            Err(not_found(&params.id))
+        }
+        pub fn attach(
+            &self,
+            _conn: u64,
+            _role: Option<Role>,
+            _outlet: Arc<dyn Outlet>,
+            params: &TerminalAttach,
+            _cell: (u32, u32),
+            _reply: impl FnOnce(AttachResult) -> bool,
+        ) -> Result<(), ErrorBody> {
+            Err(not_found(&params.id))
+        }
+        pub fn frame(&self, _conn: u64, _frame: Frame, _cell: (u32, u32)) {}
+        pub fn disconnect(&self, _conn: u64) {}
+        pub fn flush(&self, _key: u64) {}
+        pub fn hang_up(&self, _reason: &CloseReason) {}
+    }
+}

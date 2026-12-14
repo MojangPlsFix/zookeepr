@@ -11,9 +11,6 @@
 //! Derived from herdr-app src/wsl.rs, Apache-2.0; modified (pure string conversion, typed refusals, automount
 //! root instead of `wslpath`, registry discovery added).
 
-// Consumed by the environment rail and chooser (M1.U16, M1.U17).
-#![allow(dead_code, unused_imports)]
-
 use std::fmt;
 
 #[cfg(windows)]

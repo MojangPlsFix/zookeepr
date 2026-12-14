@@ -44,7 +44,7 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 #### AC-PROJ-01 · Plain-folder project add and list
 - **Statement:** `zookeepr project add --folder <tmp>/notes` exits 0 with `{id:/^p_[0-9a-f]{8}$/, name:"notes", env:"native", root:"<tmp>/notes", kind:"folder"}` and no `default_branch`. `project list` then returns exactly that project. `zookeepr project add --folder ~` (the open-question default for scratch shells) succeeds the same way with `name` equal to the home directory's basename. A new terminal in the project starts with cwd `<tmp>/notes`.
 - **Verify:** integration · secondary e2e
-- **Test:** `crates/zookeepr/tests/projects_folder.rs::folder_project_add_and_list`
+- **Test:** `crates/zookeepr/tests/fast_model.rs::folder_project_add_and_list`
 - **Source:** D37, D31; PLAN §Command table `project add`; M1.D11, M1.C2; RS-F15
 - **Milestone:** M1
 
@@ -65,7 +65,7 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 #### AC-PROJ-04 · Missing or non-directory path
 - **Statement:** `project add <tmp>/does-not-exist` and `project add <tmp>/file.txt` (a regular file) each return `path_not_found` and add nothing. Both checks also hold with `--folder`.
 - **Verify:** integration
-- **Test:** `crates/zookeepr/tests/projects_folder.rs::missing_or_file_path_rejected`
+- **Test:** `crates/zookeepr/tests/fast_model.rs::missing_or_file_path_rejected`
 - **Source:** PLAN §Command table `project add`
 - **Milestone:** M1
 

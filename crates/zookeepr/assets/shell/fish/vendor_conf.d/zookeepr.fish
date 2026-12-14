@@ -1,0 +1,51 @@
+# zookeepr shell integration for fish >= 3.1 (OSC 7 cwd, OSC 133 prompt marks).
+# fish reads this from the vendor_conf.d of every XDG_DATA_DIRS entry; zookeepr puts the directory above this
+# one first. It runs before the user's config.fish, so everything that needs the user's prompt waits for the
+# first prompt.
+
+if status is-interactive; and not set -q __zk_integrated
+    set -g __zk_integrated 1
+
+    function __zk_report_cwd
+        printf '\e]7;file://%s%s\a' (hostname) (string escape --style=url -- $PWD)
+    end
+
+    # The terminal's own CLI first in PATH (config.fish may have reset it), the prompt wrapped once, and the cwd.
+    function __zk_first_prompt --on-event fish_prompt
+        functions -e __zk_first_prompt
+        if test -n "$ZOOKEEPR_BIN_DIR"; and test "$PATH[1]" != "$ZOOKEEPR_BIN_DIR"
+            set -gx PATH $ZOOKEEPR_BIN_DIR $PATH
+        end
+        if functions -q fish_prompt
+            functions -c fish_prompt __zk_user_fish_prompt
+            function fish_prompt
+                set -l last_status $status
+                printf '\e]133;A\a'
+                # The user's prompt sees the status of the last command.
+                __zk_status $last_status
+                __zk_user_fish_prompt
+                printf '\e]133;B\a'
+            end
+        end
+    end
+
+    function __zk_status
+        return $argv[1]
+    end
+
+    function __zk_prompt --on-event fish_prompt
+        __zk_report_cwd
+    end
+
+    function __zk_pwd --on-variable PWD
+        __zk_report_cwd
+    end
+
+    function __zk_preexec --on-event fish_preexec
+        printf '\e]133;C\a'
+    end
+
+    function __zk_postexec --on-event fish_postexec
+        printf '\e]133;D;%s\a' $status
+    end
+end

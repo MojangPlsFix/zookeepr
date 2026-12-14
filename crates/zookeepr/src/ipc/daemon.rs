@@ -12,6 +12,7 @@ use zookeepr_proto::mgmt::StartClass;
 use zookeepr_proto::model::EnvId;
 
 use super::clock::{CLOCK_HOOK, DaemonClock, parse_clock_file, real_wall_ms};
+use super::core_file::CoreFile;
 use super::platform;
 use super::server::{Config, CoreLock, Lifecycle, Server};
 use crate::core::boot::{BOOT_ID_HOOK, BootFacts, parse_hook};
@@ -20,8 +21,11 @@ use crate::core::info::{BUILD, DaemonInfo, PROTO_HOOK, env_info, layout_paths, p
 use crate::core::lifecycle::{self, Drain, final_state, load_of};
 use crate::core::queue::{QUEUE_CAP_HOOK, queue_cap};
 use crate::core::startup::{self, CORE_VERSION, CoreRecord, Facts, StartIo, reconcile_state};
+use crate::env::shell_integration;
 use crate::model::{Service, random_ids};
 use crate::store::{self, RealFs, Schema, Writer, to_bytes};
+
+use super::server::Projects;
 
 type Ids = Box<dyn FnMut() -> u32 + Send>;
 
@@ -97,11 +101,15 @@ struct RealStart {
     workspace: PathBuf,
     core_path: PathBuf,
     core_writer: Arc<Writer>,
+    /// The committed `core.json`, from bind on.
+    core_file: Option<Arc<CoreFile>>,
     env_id: EnvId,
     windows_host: bool,
-    service: Option<Service<Ids>>,
+    service: Option<Projects>,
     lock: Option<CoreLock>,
     socket: PathBuf,
+    /// The versioned core dir's shell-integration scripts (M1.T12).
+    shell_dir: PathBuf,
     info: DaemonInfo,
     clock: Arc<DaemonClock>,
 }
@@ -159,10 +167,8 @@ impl StartIo for RealStart {
 
     fn bind(&mut self, core: &CoreRecord, class: StartClass) -> Result<Server, String> {
         let lock = self.lock.take().ok_or("the socket is already bound")?;
-        let (live_terminals, pending) = self
-            .service
-            .as_ref()
-            .map_or((0, 0), |service| load_of(&service.workspace().terminals));
+        let service = self.service.take().ok_or("workspace.json was not read")?;
+        let (live_terminals, pending) = load_of(&service.workspace().terminals);
         let mut info = self.info.clone();
         info.pid = core.pid;
         info.started_ms = core.started_ms;
@@ -178,16 +184,21 @@ impl StartIo for RealStart {
             live_terminals,
             pending,
         };
-        Server::start_daemon(lock, config, life).map_err(|err| format!("{}: {err}", self.socket.display()))
+        let core_file = Arc::new(CoreFile::new(core.clone(), Arc::clone(&self.core_writer)));
+        self.core_file = Some(Arc::clone(&core_file));
+        Server::start_core(lock, config, life, core_file, self.shell_dir.clone(), service)
+            .map_err(|err| format!("{}: {err}", self.socket.display()))
     }
 }
 
 /// The drain IO over the running daemon.
 struct RealDrain<'a> {
     server: &'a Server,
-    service: Option<Service<Ids>>,
+    kind: StopKind,
+    /// Taken back from the server once admission is closed.
+    service: Option<Projects>,
     core_writer: Arc<Writer>,
-    core: CoreRecord,
+    core_file: Arc<CoreFile>,
 }
 
 impl Drain for RealDrain<'_> {
@@ -196,6 +207,7 @@ impl Drain for RealDrain<'_> {
     }
 
     fn commit_records(&mut self, kind: StopKind) -> Result<(), String> {
+        self.service = self.server.take_projects();
         let Some(service) = self.service.as_mut() else {
             return Ok(());
         };
@@ -207,8 +219,7 @@ impl Drain for RealDrain<'_> {
     }
 
     fn hang_up(&mut self) {
-        // The daemon holds no PTY until terminal creation is wired to the wire (`terminal.new`, M1.T9); the
-        // terminal registry joins this step then.
+        self.server.hang_up(self.kind);
     }
 
     fn flush(&mut self) -> Result<(), String> {
@@ -219,9 +230,10 @@ impl Drain for RealDrain<'_> {
     }
 
     fn mark_clean(&mut self) -> Result<(), String> {
-        self.core.clean_exit = true;
-        let bytes = to_bytes(&self.core).map_err(|err| err.to_string())?;
-        self.core_writer.commit(&bytes).map_err(|err| err.to_string())
+        self.core_file.update(|record| {
+            record.clean_exit = true;
+            Ok(())
+        })
     }
 }
 
@@ -275,11 +287,13 @@ pub fn run() -> i32 {
         workspace: workspace_json(&layout),
         core_path,
         core_writer: Arc::clone(&core_writer),
+        core_file: None,
         env_id: info.env.id.parse().unwrap_or(EnvId::Native),
         windows_host: layout.platform == Platform::Windows,
         service: None,
         lock: Some(lock),
         socket: layout.socket.clone(),
+        shell_dir: shell_integration::shell_dir(&layout.core_version_dir(BUILD)),
         info,
         clock,
     };
@@ -305,11 +319,17 @@ pub fn run() -> i32 {
     }
     let kind = server.wait_stop();
     tracing::info!(?kind, "core serve draining");
+    // `bind` set it; the committed record is the same either way.
+    let core_file = io
+        .core_file
+        .take()
+        .unwrap_or_else(|| Arc::new(CoreFile::new(started.core, Arc::clone(&core_writer))));
     let mut drain = RealDrain {
         server: &server,
-        service: io.service.take(),
+        kind,
+        service: None,
         core_writer,
-        core: started.core,
+        core_file,
     };
     let errors = lifecycle::drain(&mut drain, kind);
     server.shutdown();

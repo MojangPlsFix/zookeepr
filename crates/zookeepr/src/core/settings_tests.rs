@@ -1,0 +1,120 @@
+//! Unit tests of the pushed settings and display facts: change detection (an unchanged push is not written),
+//! the `core.json` keys and their read-back with unreadable values skipped (AC-PROTO-41, AC-PROTO-42 and
+//! AC-PERSIST-23 decision parts).
+
+use serde_json::json;
+use zookeepr_proto::msg::{Rgb, Scrollback};
+
+use super::*;
+
+fn settings(lines: u32) -> Settings {
+    Settings {
+        scrollback: Scrollback {
+            lines,
+            ..Scrollback::default()
+        },
+        ..Settings::default()
+    }
+}
+
+fn display(bg: [u8; 3]) -> Display {
+    Display {
+        fg: Rgb([0xd0, 0xd0, 0xd0]),
+        bg: Rgb(bg),
+        cursor: Rgb([0xd0, 0xd0, 0xd0]),
+        palette: Vec::new(),
+        cell: [8, 15],
+        grid: [130, 48],
+    }
+}
+
+#[test]
+fn only_a_changed_push_counts() {
+    let mut prefs = Prefs::default();
+    assert!(prefs.apply(Push::Settings(Box::new(settings(1000)))));
+    assert!(!prefs.apply(Push::Settings(Box::new(settings(1000)))));
+    assert!(prefs.apply(Push::Settings(Box::new(settings(2000)))));
+    assert_eq!(prefs.effective_settings().scrollback.lines, 2000);
+
+    assert!(prefs.apply(Push::Display(Box::new(display([0, 0, 0])))));
+    assert!(!prefs.apply(Push::Display(Box::new(display([0, 0, 0])))));
+    assert!(prefs.apply(Push::Display(Box::new(display([1, 1, 1])))));
+    assert_eq!(prefs.display.as_ref().map(|d| d.bg), Some(Rgb([1, 1, 1])));
+    assert_eq!(prefs.settings.as_ref().map(|s| s.scrollback.lines), Some(2000));
+}
+
+#[test]
+fn defaults_apply_before_the_first_push() {
+    let prefs = Prefs::default();
+    assert_eq!(prefs.effective_settings(), Settings::default());
+    assert_eq!(prefs.effective_settings().scrollback.lines, 10_000);
+}
+
+#[test]
+fn store_writes_only_pushed_keys_and_reads_back() {
+    let mut rest = Map::new();
+    rest.insert("other".to_owned(), json!(1));
+    Prefs::default().store(&mut rest).expect("store");
+    assert_eq!(rest.keys().collect::<Vec<_>>(), ["other"]);
+
+    let mut prefs = Prefs::default();
+    prefs.apply(Push::Display(Box::new(display([0, 0, 0]))));
+    prefs.store(&mut rest).expect("store");
+    assert_eq!(rest[DISPLAY_KEY]["bg"], "#000000");
+    assert!(!rest.contains_key(SETTINGS_KEY));
+
+    prefs.apply(Push::Settings(Box::new(settings(1000))));
+    prefs.store(&mut rest).expect("store");
+    assert_eq!(rest[SETTINGS_KEY]["scrollback"]["lines"], 1000);
+    assert_eq!(rest["other"], 1);
+
+    let (back, warnings) = Prefs::from_record(&rest);
+    assert_eq!((back, warnings), (prefs, Vec::new()));
+}
+
+#[test]
+fn unreadable_keys_are_skipped_with_a_warning() {
+    let mut rest = Map::new();
+    rest.insert(SETTINGS_KEY.to_owned(), json!({"scrollback":{"lines":"lots"}}));
+    rest.insert(
+        DISPLAY_KEY.to_owned(),
+        json!({"fg":"#d0d0d0","bg":"#000000","cursor":"#d0d0d0",
+                                               "cell":[8,15],"grid":[130,48]}),
+    );
+    let (prefs, warnings) = Prefs::from_record(&rest);
+    assert_eq!(prefs.settings, None);
+    assert_eq!(prefs.display, Some(display([0, 0, 0])));
+    assert_eq!(warnings.len(), 1);
+    assert!(warnings[0].contains("core.json settings"), "{warnings:?}");
+
+    let (empty, none) = Prefs::from_record(&Map::new());
+    assert_eq!((empty, none), (Prefs::default(), Vec::new()));
+}
+
+#[test]
+fn configured_shell_is_none_for_auto_and_empty() {
+    let with = |shell: &str| Settings {
+        shell: shell.to_owned(),
+        ..Settings::default()
+    };
+    assert_eq!(configured_shell(&Settings::default()), None);
+    assert_eq!(configured_shell(&with("")), None);
+    assert_eq!(
+        configured_shell(&with("/bin/fish")),
+        Some(std::path::Path::new("/bin/fish"))
+    );
+    assert_eq!(configured_shell(&with("autox")), Some(std::path::Path::new("autox")));
+}
+
+#[test]
+fn new_terminals_take_the_apps_valid_grid_and_cell() {
+    assert_eq!(new_grid(None), (80, 24));
+    assert_eq!(new_grid(Some(&display([0; 3]))), (130, 48));
+    let mut bad = display([0; 3]);
+    bad.grid = [0, 48];
+    assert_eq!(new_grid(Some(&bad)), DEFAULT_GRID);
+    bad.grid = [130, 0];
+    assert_eq!(new_grid(Some(&bad)), DEFAULT_GRID);
+    assert_eq!(cell_px(None), (0, 0));
+    assert_eq!(cell_px(Some(&display([0; 3]))), (8, 15));
+}

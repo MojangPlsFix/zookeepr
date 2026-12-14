@@ -1,0 +1,425 @@
+use std::path::Path;
+
+use clap::CommandFactory;
+use clap::error::ErrorKind;
+use serde_json::json;
+
+use super::*;
+
+const CWD: &str = "/home/u/src";
+
+fn parse(argv: &[&str]) -> Result<Noun, clap::Error> {
+    Cli::try_parse_from(std::iter::once("zookeepr").chain(argv.iter().copied())).map(|cli| cli.noun)
+}
+
+fn planned(argv: &[&str]) -> Plan {
+    plan(
+        parse(argv).unwrap_or_else(|err| panic!("{argv:?}: {err}")),
+        Path::new(CWD),
+    )
+}
+
+fn wired(argv: &[&str]) -> (&'static str, Value) {
+    match planned(argv) {
+        Plan::Wire(Call { method, params }) => (method, params),
+        Plan::Core(cmd) => panic!("{argv:?} planned {cmd:?}"),
+    }
+}
+
+#[test]
+fn absolute_joins_only_relative_paths() {
+    assert_eq!(absolute(Path::new(CWD), "app"), "/home/u/src/app");
+    assert_eq!(absolute(Path::new(CWD), "./a/b"), "/home/u/src/./a/b");
+    assert_eq!(absolute(Path::new(CWD), "/srv/x"), "/srv/x");
+}
+
+#[test]
+fn project_verbs_map_to_their_requests() {
+    assert_eq!(
+        wired(&["project", "add", "app", "--folder"]),
+        (
+            "project.add",
+            json!({"path":"/home/u/src/app","folder":true,"focus":false})
+        )
+    );
+    assert_eq!(
+        wired(&["project", "add", "--folder", "/srv/app", "--name", "App", "--focus"]),
+        (
+            "project.add",
+            json!({"path":"/srv/app","name":"App","folder":true,"focus":true})
+        )
+    );
+    assert_eq!(
+        wired(&["project", "add", "/srv/repo"]),
+        ("project.add", json!({"path":"/srv/repo","folder":false,"focus":false}))
+    );
+    assert_eq!(wired(&["project", "list"]), ("project.list", json!({})));
+    assert_eq!(
+        wired(&["project", "remove", "p_1"]),
+        ("project.remove", json!({"id":"p_1","force":false}))
+    );
+    assert_eq!(
+        wired(&["project", "remove", "app", "--force"]),
+        ("project.remove", json!({"id":"app","force":true}))
+    );
+    assert_eq!(
+        wired(&["project", "rename", "p_1", "X"]),
+        ("project.rename", json!({"id":"p_1","name":"X"}))
+    );
+    assert_eq!(
+        wired(&["project", "rename", "p_1", "--icon", "none", "--color", "#ff0000"]),
+        ("project.rename", json!({"id":"p_1","icon":"none","color":"#ff0000"}))
+    );
+}
+
+#[test]
+fn status_notify_skill_and_core_map() {
+    assert_eq!(wired(&["status"]), ("status", json!({})));
+    assert_eq!(
+        wired(&["notify", "build done"]),
+        ("notify", json!({"body":"build done"}))
+    );
+    assert_eq!(
+        wired(&["notify", "build done", "--title", "CI"]),
+        ("notify", json!({"title":"CI","body":"build done"}))
+    );
+    assert_eq!(wired(&["skill", "install"]), ("skill.install", json!({})));
+    assert_eq!(
+        wired(&["skill", "install", "--target", "claude"]),
+        ("skill.install", json!({"target":"claude"}))
+    );
+    assert_eq!(
+        wired(&["skill", "remove", "--target", "agents"]),
+        ("skill.remove", json!({"target":"agents"}))
+    );
+    assert_eq!(wired(&["skill", "remove"]), ("skill.remove", json!({})));
+    assert_eq!(planned(&["core", "status"]), Plan::Core(CoreCmd::Status));
+    assert_eq!(planned(&["core", "stop"]), Plan::Core(CoreCmd::Stop));
+    assert_eq!(
+        planned(&["core", "restart"]),
+        Plan::Core(CoreCmd::Restart { if_idle: false })
+    );
+    assert_eq!(
+        planned(&["core", "restart", "--if-idle"]),
+        Plan::Core(CoreCmd::Restart { if_idle: true })
+    );
+}
+
+#[test]
+fn worktree_and_group_verbs_map() {
+    assert_eq!(
+        wired(&["worktree", "list"]),
+        ("worktree.list", json!({"refresh":false}))
+    );
+    assert_eq!(
+        wired(&["worktree", "list", "--project", "app", "--refresh"]),
+        ("worktree.list", json!({"project":"app","refresh":true}))
+    );
+    assert_eq!(wired(&["worktree", "current"]), ("worktree.current", json!({})));
+    assert_eq!(
+        wired(&["worktree", "create", "fix"]),
+        ("worktree.create", json!({"name":"fix","focus":false}))
+    );
+    assert_eq!(
+        wired(&[
+            "worktree",
+            "create",
+            "fix",
+            "--project",
+            "app",
+            "--branch",
+            "b",
+            "--from",
+            "main",
+            "--agent",
+            "codex",
+            "--prompt",
+            "go",
+            "--focus",
+        ]),
+        (
+            "worktree.create",
+            json!({"name":"fix","project":"app","branch":"b","from":"main","agent":"codex","prompt":"go","focus":true})
+        )
+    );
+    assert_eq!(
+        wired(&["worktree", "create", "fix", "--existing", "origin/x"]),
+        (
+            "worktree.create",
+            json!({"name":"fix","existing":"origin/x","focus":false})
+        )
+    );
+    assert_eq!(
+        wired(&["worktree", "rename", "w_1", "n"]),
+        ("worktree.rename", json!({"id":"w_1","name":"n"}))
+    );
+    assert_eq!(
+        wired(&["worktree", "move", "w_1", "--group", "g"]),
+        ("worktree.move", json!({"id":"w_1","group":"g"}))
+    );
+    assert_eq!(
+        wired(&["worktree", "remove", "w_1"]),
+        (
+            "worktree.remove",
+            json!({"id":"w_1","force":false,"delete_branch":false})
+        )
+    );
+    assert_eq!(
+        wired(&["worktree", "remove", "w_1", "--force", "--delete-branch"]),
+        ("worktree.remove", json!({"id":"w_1","force":true,"delete_branch":true}))
+    );
+    assert_eq!(
+        wired(&[
+            "group",
+            "create",
+            "g",
+            "--project",
+            "app",
+            "--icon",
+            "rocket",
+            "--color",
+            "red"
+        ]),
+        (
+            "group.create",
+            json!({"name":"g","project":"app","icon":"rocket","color":"red"})
+        )
+    );
+    assert_eq!(wired(&["group", "create", "g"]), ("group.create", json!({"name":"g"})));
+    assert_eq!(
+        wired(&["group", "rename", "g", "h", "--project", "app"]),
+        ("group.rename", json!({"id":"g","name":"h","project":"app"}))
+    );
+    assert_eq!(
+        wired(&["group", "rename", "g", "--icon", "x", "--color", "blue"]),
+        ("group.rename", json!({"id":"g","icon":"x","color":"blue"}))
+    );
+    assert_eq!(wired(&["group", "remove", "g"]), ("group.remove", json!({"id":"g"})));
+    assert_eq!(
+        wired(&["group", "remove", "g", "--project", "app"]),
+        ("group.remove", json!({"id":"g","project":"app"}))
+    );
+}
+
+#[test]
+fn terminal_verbs_map() {
+    assert_eq!(wired(&["terminal", "new"]), ("terminal.new", json!({"focus":false})));
+    assert_eq!(
+        wired(&[
+            "terminal",
+            "new",
+            "--cwd",
+            "sub",
+            "--title",
+            "T",
+            "--focus",
+            "--",
+            "sh",
+            "-c",
+            "printf hi"
+        ]),
+        (
+            "terminal.new",
+            json!({"cwd":"/home/u/src/sub","title":"T","argv":["sh","-c","printf hi"],"focus":true})
+        )
+    );
+    assert_eq!(
+        wired(&["terminal", "new", "--worktree", "w_1"]),
+        ("terminal.new", json!({"worktree":"w_1","focus":false}))
+    );
+    assert_eq!(wired(&["terminal", "list"]), ("terminal.list", json!({})));
+    assert_eq!(
+        wired(&["terminal", "list", "--project", "app"]),
+        ("terminal.list", json!({"project":"app"}))
+    );
+    assert_eq!(
+        wired(&["terminal", "list", "--worktree", "w_1"]),
+        ("terminal.list", json!({"worktree":"w_1"}))
+    );
+    assert_eq!(
+        wired(&["terminal", "send", "t_1", "hello"]),
+        (
+            "terminal.send",
+            json!({"id":"t_1","text":"hello","enter":true,"force":false})
+        )
+    );
+    assert_eq!(
+        wired(&["terminal", "send", "t_1", "hello", "--no-enter", "--force"]),
+        (
+            "terminal.send",
+            json!({"id":"t_1","text":"hello","enter":false,"force":true})
+        )
+    );
+    assert_eq!(
+        wired(&["terminal", "read", "t_1"]),
+        ("terminal.read", json!({"id":"t_1"}))
+    );
+    assert_eq!(
+        wired(&["terminal", "read", "t_1", "--lines", "2000"]),
+        ("terminal.read", json!({"id":"t_1","lines":2000}))
+    );
+    assert_eq!(
+        wired(&["terminal", "close", "t_1"]),
+        ("terminal.close", json!({"id":"t_1","force":false}))
+    );
+    assert_eq!(
+        wired(&["terminal", "close", "t_1", "--force"]),
+        ("terminal.close", json!({"id":"t_1","force":true}))
+    );
+}
+
+#[test]
+fn agent_verbs_map() {
+    assert_eq!(
+        wired(&["agent", "spawn", "claude"]),
+        ("agent.spawn", json!({"harness":"claude","focus":false}))
+    );
+    assert_eq!(
+        wired(&[
+            "agent",
+            "spawn",
+            "pi",
+            "--cwd",
+            "d",
+            "--prompt-file",
+            "p.txt",
+            "--title",
+            "T",
+            "--focus",
+            "--",
+            "-x",
+        ]),
+        (
+            "agent.spawn",
+            json!({"harness":"pi","cwd":"/home/u/src/d","prompt_file":"/home/u/src/p.txt","title":"T","focus":true,
+                "extra":["-x"]})
+        )
+    );
+    assert_eq!(
+        wired(&["agent", "spawn", "omp", "--project", "app", "--prompt", "go"]),
+        (
+            "agent.spawn",
+            json!({"harness":"omp","project":"app","prompt":"go","focus":false})
+        )
+    );
+    assert_eq!(
+        wired(&["agent", "spawn", "codex", "--worktree", "w_1"]),
+        ("agent.spawn", json!({"harness":"codex","worktree":"w_1","focus":false}))
+    );
+    assert_eq!(wired(&["agent", "list"]), ("agent.list", json!({})));
+    assert_eq!(
+        wired(&["agent", "list", "--worktree", "w_1", "--state", "blocked"]),
+        ("agent.list", json!({"worktree":"w_1","state":"blocked"}))
+    );
+    assert_eq!(
+        wired(&["agent", "list", "--project", "app"]),
+        ("agent.list", json!({"project":"app"}))
+    );
+    assert_eq!(
+        wired(&["agent", "send", "t_1", "more"]),
+        (
+            "agent.send",
+            json!({"id":"t_1","text":"more","enter":true,"force":false})
+        )
+    );
+    assert_eq!(
+        wired(&["agent", "output", "t_1", "--lines", "80"]),
+        ("agent.output", json!({"id":"t_1","lines":80}))
+    );
+    assert_eq!(
+        wired(&["agent", "output", "t_1"]),
+        ("agent.output", json!({"id":"t_1"}))
+    );
+    assert_eq!(
+        wired(&["agent", "wait", "t_1", "t_2", "--until", "turn-end"]),
+        (
+            "agent.wait",
+            json!({"ids":["t_1","t_2"],"until":"turn-end","timeout_s":110})
+        )
+    );
+    assert_eq!(
+        wired(&["agent", "wait", "t_1", "--until", "turn-end", "--timeout", "3"]),
+        ("agent.wait", json!({"ids":["t_1"],"until":"turn-end","timeout_s":3}))
+    );
+    assert_eq!(
+        wired(&["agent", "resume", "t_1"]),
+        ("terminal.resume", json!({"id":"t_1"}))
+    );
+    assert_eq!(wired(&["agent", "resume", "--all"]), ("core.resume_all", json!({})));
+}
+
+#[test]
+fn usage_errors_are_rejected_by_the_grammar() {
+    // AC-CLI-03, AC-CLI-10, AC-CLI-37 (parser half; the no-daemon-contact half is the integration test).
+    let bad: &[&[&str]] = &[
+        &[],
+        &["project"],
+        &["project", "frobnicate"],
+        &["project", "add"],
+        &["project", "remove"],
+        &["project", "rename", "p_1"],
+        &["project", "list", "--env", "native"],
+        &["status", "--env", "wsl:Ubuntu"],
+        &["env", "list"],
+        &["usage", "report-claude"],
+        &["core"],
+        &["core", "frobnicate"],
+        &["core", "restart", "--now"],
+        &["agent", "spawn", "bash"],
+        &["agent", "spawn", "claude", "--worktree", "w", "--cwd", "d"],
+        &["agent", "spawn", "claude", "--project", "p", "--cwd", "d"],
+        &["agent", "spawn", "claude", "--prompt", "a", "--prompt-file", "f"],
+        &["terminal", "new", "--worktree", "w", "--cwd", "d"],
+        &["terminal", "list", "--project", "p", "--worktree", "w"],
+        &["terminal", "read", "t", "--lines", "2001"],
+        &["terminal", "read", "t", "--lines", "0"],
+        &["agent", "output", "t", "--lines", "2001"],
+        &["agent", "wait", "t_1"],
+        &["agent", "wait", "--until", "turn-end"],
+        &["agent", "wait", "t_1", "--until", "idle"],
+        &["agent", "resume"],
+        &["agent", "resume", "t_1", "--all"],
+        &["worktree", "create", "x", "--branch", "a", "--existing", "b"],
+        &["worktree", "create", "x", "--prompt", "p"],
+        &["worktree", "move", "w_1"],
+        &["group", "rename", "g"],
+        &["skill", "install", "--target", "codex"],
+        &["skill", "install", "--target"],
+    ];
+    for argv in bad {
+        let err = parse(argv).expect_err(&format!("{argv:?} parsed"));
+        assert_eq!(err.exit_code(), 2, "{argv:?}: {err}");
+    }
+}
+
+#[test]
+fn help_and_version_are_not_usage_errors() {
+    for argv in [&["--help"][..], &["project", "--help"], &["--version"]] {
+        let err = parse(argv).unwrap_err();
+        assert!(
+            matches!(err.kind(), ErrorKind::DisplayHelp | ErrorKind::DisplayVersion),
+            "{argv:?}"
+        );
+        assert_eq!(err.exit_code(), 0);
+    }
+    assert_eq!(Cli::command().get_version(), Some(BUILD));
+}
+
+#[test]
+fn help_lists_every_public_noun_and_nothing_internal() {
+    // AC-CLI-15 (text half).
+    let help = Cli::command().render_long_help().to_string();
+    for noun in [
+        "status", "project", "worktree", "group", "terminal", "agent", "notify", "skill", "core",
+    ] {
+        assert!(
+            help.lines().any(|line| line.trim_start().starts_with(noun)),
+            "{noun} missing:\n{help}"
+        );
+    }
+    for line in help.lines() {
+        let word = line.trim_start();
+        assert!(!word.starts_with("env ") && !word.starts_with("usage "), "{line}");
+    }
+    assert!(!help.contains("report-claude"));
+}

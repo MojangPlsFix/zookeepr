@@ -1,10 +1,14 @@
+#[cfg(unix)]
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+#[cfg(unix)]
 use std::time::{Duration, Instant};
 
 use zookeepr::env::probe::{self, MARKER};
-use zookeepr::env::{GitFacts, Probe, sys};
+#[cfg(unix)]
+use zookeepr::env::sys;
+use zookeepr::env::{GitFacts, Probe};
 
 #[test]
 fn marker_output_ignores_motd_junk() {

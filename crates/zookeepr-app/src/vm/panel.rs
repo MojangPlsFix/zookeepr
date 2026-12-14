@@ -1,0 +1,255 @@
+//! Panel width decisions (M1.U25, D26; AC-PANEL-32, AC-PANEL-33): the clamp, the drag on the panel's right edge,
+//! double-click and palette reset, and the drag handle's hit area.
+//!
+//! The stored width is `ui.json`'s `panel.width` ([`crate::vm::ui_state::PanelState`]); a drag only shows its width
+//! while it runs and hands the final one back on release, so `ui.json` is written once per drag (the root
+//! schedules the debounced write). Collapsing keeps the stored width: nothing here touches it.
+
+use crate::vm::{rail, ui_state::DEFAULT_PANEL_WIDTH};
+
+/// `metrics.panel.width`: the default and reset width, including the right hairline (D26).
+pub const DEFAULT_WIDTH: u32 = DEFAULT_PANEL_WIDTH;
+/// `metrics.panel.width_min`.
+pub const MIN_WIDTH: u32 = 180;
+/// `metrics.panel.width_max`.
+pub const MAX_WIDTH: u32 = 400;
+/// `metrics.panel.resize_hit`: hit area px on each side of the right hairline.
+pub const RESIZE_HIT: f32 = 4.0;
+/// The drag handle's width: the hairline plus [`RESIZE_HIT`] either side (≥ 6 px).
+pub const HANDLE_WIDTH: f32 = 2.0 * RESIZE_HIT + 1.0;
+
+/// The width for a pointer-derived `width`, rounded to whole logical px and kept in [`MIN_WIDTH`], [`MAX_WIDTH`].
+pub fn clamp(width: f32) -> u32 {
+    width.max(MIN_WIDTH as f32).min(MAX_WIDTH as f32).round() as u32
+}
+
+/// The width a stored `ui.json` value opens with: a hand-edited value out of range opens at the nearest end.
+pub fn restore(stored: u32) -> u32 {
+    stored.clamp(MIN_WIDTH, MAX_WIDTH)
+}
+
+/// The width to store for a reset (double-click, `panel.reset_width`); `None` when `stored` already is the default.
+pub fn reset(stored: u32) -> Option<u32> {
+    (stored != DEFAULT_WIDTH).then_some(DEFAULT_WIDTH)
+}
+
+/// Window x of the drag handle's left edge for a panel `width` px wide: the right hairline (the panel's last
+/// column, after the rail and its hairline) minus [`RESIZE_HIT`].
+pub fn handle_left(width: u32) -> f32 {
+    rail::WIDTH + width as f32 - RESIZE_HIT
+}
+
+/// What a left press on the handle did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Press {
+    /// A drag began; moves now change the shown width.
+    Began,
+    /// A double-click: the caller resets the width ([`reset`]) and no drag runs.
+    Reset,
+}
+
+/// The drag handle's state: at most one drag, with the width it shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Resize {
+    drag: Option<Drag>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Drag {
+    origin_x: f32,
+    origin_width: u32,
+    width: u32,
+}
+
+impl Resize {
+    /// A drag is running.
+    pub fn active(&self) -> bool {
+        self.drag.is_some()
+    }
+
+    /// The width the panel is laid out at: the running drag's, else the stored one.
+    pub fn width(&self, stored: u32) -> u32 {
+        self.drag.map_or(stored, |d| d.width)
+    }
+
+    /// A left press at window x `pointer_x` on the handle; `click_count` is the platform's consecutive-click count.
+    pub fn press(&mut self, click_count: usize, pointer_x: f32, stored: u32) -> Press {
+        if click_count >= 2 {
+            self.drag = None;
+            return Press::Reset;
+        }
+        self.drag = Some(Drag {
+            origin_x: pointer_x,
+            origin_width: stored,
+            width: stored,
+        });
+        Press::Began
+    }
+
+    /// The pointer moved to window x `pointer_x`: the width follows it by the distance travelled since the press,
+    /// so the edge keeps its grab offset. Returns whether the shown width changed.
+    pub fn moved(&mut self, pointer_x: f32) -> bool {
+        let Some(drag) = &mut self.drag else { return false };
+        let width = clamp(drag.origin_width as f32 + pointer_x - drag.origin_x);
+        let changed = width != drag.width;
+        drag.width = width;
+        changed
+    }
+
+    /// The drag ended (button released, or a move without the button): the width to store, `None` when no drag ran
+    /// or it ended where it began.
+    pub fn release(&mut self, stored: u32) -> Option<u32> {
+        let drag = self.drag.take()?;
+        (drag.width != stored).then_some(drag.width)
+    }
+
+    /// Drops a running drag without a result (the panel collapsed under it).
+    pub fn cancel(&mut self) {
+        self.drag = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bounds_and_default_are_the_spec_values() {
+        assert_eq!((MIN_WIDTH, DEFAULT_WIDTH, MAX_WIDTH), (180, 220, 400));
+        assert_eq!(RESIZE_HIT, 4.0);
+        assert_eq!(HANDLE_WIDTH, 9.0);
+        // The hit area is at least 6 px wide.
+        const { assert!(HANDLE_WIDTH >= 6.0) };
+    }
+
+    #[test]
+    fn clamp_rounds_and_stops_at_both_ends() {
+        assert_eq!(clamp(179.9), 180);
+        assert_eq!(clamp(180.0), 180);
+        assert_eq!(clamp(180.4), 180);
+        assert_eq!(clamp(180.6), 181);
+        assert_eq!(clamp(399.6), 400);
+        assert_eq!(clamp(400.0), 400);
+        assert_eq!(clamp(10_000.0), 400);
+        assert_eq!(clamp(-50.0), 180);
+        assert_eq!(clamp(f32::NAN), 180);
+        assert_eq!(clamp(250.4), 250);
+    }
+
+    #[test]
+    fn restore_clamps_a_hand_edited_value() {
+        assert_eq!(restore(0), 180);
+        assert_eq!(restore(179), 180);
+        assert_eq!(restore(180), 180);
+        assert_eq!(restore(300), 300);
+        assert_eq!(restore(400), 400);
+        assert_eq!(restore(401), 400);
+        assert_eq!(restore(u32::MAX), 400);
+    }
+
+    #[test]
+    fn reset_is_a_change_only_away_from_the_default() {
+        assert_eq!(reset(220), None);
+        assert_eq!(reset(180), Some(220));
+        assert_eq!(reset(400), Some(220));
+        assert_eq!(reset(221), Some(220));
+    }
+
+    #[test]
+    fn handle_straddles_the_right_hairline() {
+        // Rail 44 + its hairline, then a 220 px panel whose last column (x = 264) is the hairline.
+        assert_eq!(handle_left(220), 260.0);
+        assert_eq!(handle_left(220) + HANDLE_WIDTH, 269.0);
+        assert_eq!(handle_left(180), 220.0);
+        assert_eq!(handle_left(400), 440.0);
+    }
+
+    #[test]
+    fn drag_follows_the_pointer_and_clamps_both_ways() {
+        let mut r = Resize::default();
+        assert!(!r.active());
+        assert_eq!(r.width(220), 220);
+        assert_eq!(r.press(1, 264.0, 220), Press::Began);
+        assert!(r.active());
+        // +240 from 220 stops at 400 (AC-PANEL-32); the width shown is the drag's.
+        assert!(r.moved(504.0));
+        assert_eq!(r.width(220), 400);
+        // Moving further changes nothing at the clamp.
+        assert!(!r.moved(600.0));
+        // Coming back inside the range follows the pointer again.
+        assert!(r.moved(304.0));
+        assert_eq!(r.width(220), 260);
+        assert_eq!(r.release(220), Some(260));
+        assert!(!r.active());
+        assert_eq!(r.width(260), 260);
+    }
+
+    #[test]
+    fn second_drag_of_minus_300_from_400_stops_at_180() {
+        let mut r = Resize::default();
+        r.press(1, 444.0, 400);
+        r.moved(144.0);
+        assert_eq!(r.width(400), 180);
+        assert_eq!(r.release(400), Some(180));
+    }
+
+    #[test]
+    fn drag_distance_is_relative_to_the_press_and_rounds() {
+        let mut r = Resize::default();
+        r.press(1, 100.25, 250);
+        assert!(r.moved(110.0)); // +9.75 → 259.75 → 260
+        assert_eq!(r.width(250), 260);
+        assert!(r.moved(90.5)); // -9.75 → 240.25 → 240
+        assert_eq!(r.width(250), 240);
+        assert!(!r.moved(90.4)); // 240.15 still rounds to 240
+    }
+
+    #[test]
+    fn release_reports_only_a_changed_width() {
+        let mut r = Resize::default();
+        assert_eq!(r.release(220), None, "no drag");
+        r.press(1, 264.0, 220);
+        assert_eq!(r.release(220), None, "a press without movement");
+        r.press(1, 264.0, 400);
+        assert!(r.moved(228.0)); // -36 → 364
+        assert!(r.moved(264.0)); // back to the press point
+        assert_eq!(r.release(400), None, "ended where it began");
+        // A drag that clamps to the stored width is no change either.
+        r.press(1, 264.0, 400);
+        r.moved(900.0);
+        assert_eq!(r.release(400), None);
+    }
+
+    #[test]
+    fn move_without_a_drag_does_nothing() {
+        let mut r = Resize::default();
+        assert!(!r.moved(500.0));
+        assert_eq!(r.width(220), 220);
+    }
+
+    #[test]
+    fn double_click_resets_instead_of_dragging() {
+        let mut r = Resize::default();
+        assert_eq!(r.press(1, 264.0, 300), Press::Began);
+        assert_eq!(r.release(300), None);
+        assert_eq!(r.press(2, 264.0, 300), Press::Reset);
+        assert!(!r.active());
+        assert!(!r.moved(500.0));
+        assert_eq!(r.release(300), None);
+        // A running drag is dropped by the second press.
+        r.press(1, 264.0, 300);
+        assert_eq!(r.press(3, 264.0, 300), Press::Reset);
+        assert!(!r.active());
+    }
+
+    #[test]
+    fn cancel_drops_the_drag_without_a_result() {
+        let mut r = Resize::default();
+        r.press(1, 264.0, 220);
+        r.moved(300.0);
+        r.cancel();
+        assert!(!r.active());
+        assert_eq!(r.width(220), 220);
+        assert_eq!(r.release(220), None);
+    }
+}

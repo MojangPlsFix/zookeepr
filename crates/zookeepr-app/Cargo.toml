@@ -11,13 +11,18 @@ license.workspace = true
 workspace = true
 
 [features]
+default = ["gui"]
+# The GPUI views (`ui/`) and the binary. Off (`--no-default-features`), the crate is the gpui-free `vm/`, `wsl` and
+# `font_files`: what cargo-mutants builds, so a mutant relinks no GPUI (`.cargo/mutants.toml`).
+gui = ["dep:gpui", "dep:gpui_platform", "dep:zookeepr-proto"]
 # UI test hooks (ui/TEST-PLAN.md §2): GPUI's test platform, `--fixture`, `ui_id` recording. Never in release builds.
-ui-test = ["gpui/test-support", "dep:gpui_platform", "gpui_platform/test-support"]
+# Also the harness's wgpu text system, a normal dependency only because dev-dependencies cannot be optional.
+ui-test = ["gui", "gpui/test-support", "gpui_platform/test-support", "dep:gpui_renderer_wgpu"]
 
 [dependencies]
 # GUI toolkit, exact D25 pins. `gpui_platform`'s default is only `multithreaded`, so `x11` + `wayland` are explicit.
-gpui = { version = "=0.3.0", default-features = false, features = ["font-kit"] }
-# Only the `--fixture` window opens a platform window so far; it becomes unconditional with the real window (M1.U3).
+gpui = { version = "=0.3.0", default-features = false, features = ["font-kit"], optional = true }
+# The platform window (M1.U3): the main window and the `--fixture` window.
 gpui_platform = { version = "=0.3.0", default-features = false, features = ["x11", "wayland"], optional = true }
 # Embedded font metrics and the Symbols Nerd Font cmap (PUA lookup, harness-glyph assert) without a text system (M1.U1).
 ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
@@ -28,6 +33,11 @@ toml = "1"
 
 # vm/text_edit.rs (M1.U18): grapheme-cluster and word boundaries for the single-line input.
 unicode-segmentation = "1"
+
+# The app state dir (`ui.json`, M1.U3) from the shared instance layout (D52); pure, no I/O (D14). Read by `ui/window.rs`.
+zookeepr-proto = { workspace = true, optional = true }
+# ui.json (M1.U3, PLAN §State shapes).
+serde_json = "1"
 
 [dev-dependencies]
 zookeepr-testkit.workspace = true
@@ -42,13 +52,22 @@ futures = { version = "0.3.34", default-features = false, features = ["std"] }
 # UI harness: golden approval hashes in APPROVALS.toml (TEST-PLAN §5).
 sha2 = "0.11"
 
-[target.'cfg(target_os = "linux")'.dev-dependencies]
-# UI harness: the embedded-fonts-only text system (`new_without_system_fonts`, TEST-PLAN §1.2 rule 1).
-gpui_renderer_wgpu = { version = "=0.3.0", features = ["test-support"] }
+[target.'cfg(target_os = "linux")'.dependencies]
+# vm/grid_ops.rs, ui/grid_paint.rs (M1.U7): the `render::Frame` the grid paints from (D14 allows the app this crate).
+# Linux-only like those modules until `ghostty-vt-sys` binds Windows (M0.B5b).
+zookeepr-vt.workspace = true
+# UI harness (`ui-test` only): the embedded-fonts-only text system (`new_without_system_fonts`, TEST-PLAN §1.2 rule 1).
+gpui_renderer_wgpu = { version = "=0.3.0", features = ["test-support"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
 # Lxss registry enumeration and WSL service probe for discovery without spawning a process (M1.W1).
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Registry", "Win32_System_Services", "Win32_System_Threading"] }
+
+# The GUI binary; `--no-default-features` builds the library alone.
+[[bin]]
+name = "zookeepr-app"
+path = "src/main.rs"
+required-features = ["gui"]
 
 # The pixel/UI suite: one binary, one shared GPU device (TEST-PLAN §2.1). `just ui-test` runs it.
 [[test]]
@@ -71,3 +90,18 @@ path = "tests/fast_config.rs"
 [[test]]
 name = "fast_text_edit"
 path = "tests/fast_text_edit.rs"
+
+# `vm/grid_ops.rs` (M1.U7): row ops, row cache, cursor box, scroll thumb; hermetic, so it joins the mutation suite.
+[[test]]
+name = "fast_grid_ops"
+path = "tests/fast_grid_ops.rs"
+
+# `vm/keymap.rs` + `vm/palette.rs` (M1.U19): defaults vs ui-spec `[keys]`, rebinding, chord labels; hermetic, so it joins the mutation suite.
+[[test]]
+name = "fast_keymap"
+path = "tests/fast_keymap.rs"
+
+# `vm/terminal_input.rs` (M1.U10, M1.U9): key routing and encoding, mouse/selection/wheel, pacing, icon fit; hermetic.
+[[test]]
+name = "fast_terminal_input"
+path = "tests/fast_terminal_input.rs"

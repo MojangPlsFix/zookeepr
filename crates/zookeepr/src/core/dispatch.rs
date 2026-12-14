@@ -3,10 +3,14 @@
 //! [`on_msg`] under the client registry lock, and performs the returned [`Action`].
 //!
 //! The handlers: the management envelope (`core.status`, `core.stop`, `core.restart`), the wire `status`
-//! request, `events.subscribe` and, with the virtual test clock only, `test.clock`. Feature methods join the
-//! table as their modules land.
+//! request, `events.subscribe`, the app's `core.settings`, `display.set`, `app.view` and `app.activate` (D9) and,
+//! with the virtual test clock only, `test.clock`; the terminal methods (`terminal.new|list|read|kill|close|attach`,
+//! M1.T9) are decoded here and performed by the terminal registry; the project methods
+//! (`project.add|list|remove|update`, M1.D11) are decoded here and performed by the workspace model. Feature
+//! methods join the table as their modules land.
 
 use serde::Serialize;
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 use zookeepr_proto::error::{Busy, ErrorBody, ErrorCode};
 use zookeepr_proto::handshake::{Caller, ConnState, Handshake, HelloDecision, Role};
@@ -15,10 +19,15 @@ use zookeepr_proto::mgmt::{
     CoreStopResult,
 };
 use zookeepr_proto::msg::{
-    BadMessage, ClientMsg, Reply, Request, Response, STATUS, StatusCaller, StatusResult, decode_client_msg,
+    APP_ACTIVATE, APP_VIEW, Activate, ActivateResult, AppView, BadMessage, CORE_SETTINGS, ClientMsg, DISPLAY_SET,
+    Display, Reply, Request, Response, STATUS, Settings, StatusCaller, StatusResult, TERMINAL_ATTACH, TERMINAL_CLOSE,
+    TERMINAL_KILL, TERMINAL_LIST, TERMINAL_NEW, TERMINAL_READ, TerminalAttach, TerminalNew, TerminalRead,
+    TerminalTarget, decode_client_msg,
 };
 
+use crate::core::app::{self, AppConn};
 use crate::core::info::{DaemonInfo, Live};
+use crate::core::settings::Push;
 
 /// `events.subscribe` → [`Snapshot`]; events follow on the connection.
 pub const EVENTS_SUBSCRIBE: &str = "events.subscribe";
@@ -27,6 +36,50 @@ pub const EVENTS_SUBSCRIBE: &str = "events.subscribe";
 /// `ZOOKEEPR_TEST_CLOCK=virtual` only; otherwise an unknown method). Answered after every timer due by the new
 /// time has fired.
 pub const TEST_CLOCK: &str = "test.clock";
+
+/// `project.add` [`ProjectAdd`] → the project view plus `focused`.
+pub const PROJECT_ADD: &str = "project.add";
+/// `project.list {}` → `[ProjectView]` in user order.
+pub const PROJECT_LIST: &str = "project.list";
+/// `project.remove` [`ProjectRemove`] → [`ProjectRemoved`]; forgets only, nothing on disk changes.
+pub const PROJECT_REMOVE: &str = "project.remove";
+/// `project.update` [`ProjectUpdate`] → `{}`: moves the project in the user order.
+pub const PROJECT_UPDATE: &str = "project.update";
+
+/// `project.add` params. Without `folder` the path must be a git repository (M2); M1 refuses it `not_a_repo`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct ProjectAdd {
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub folder: bool,
+    #[serde(default)]
+    pub focus: bool,
+}
+
+/// `project.remove` params: `id` is a project id or name.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct ProjectRemove {
+    pub id: String,
+    /// Remove even with working agents (the `busy` guard arrives with agent states, M3).
+    #[serde(default)]
+    pub force: bool,
+}
+
+/// `project.remove` result.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct ProjectRemoved {
+    pub removed: bool,
+    pub terminals_closed: Vec<zookeepr_proto::ids::TerminalId>,
+}
+
+/// `project.update` params: `id` is a project id or name; `order` is the new (clamped) position.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct ProjectUpdate {
+    pub id: String,
+    pub order: u32,
+}
 
 /// `test.clock` params.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
@@ -92,17 +145,45 @@ pub enum Method {
     CoreRestart,
     Status,
     EventsSubscribe,
+    CoreSettings,
+    DisplaySet,
+    AppView,
+    AppActivate,
     TestClock,
+    TerminalNew,
+    TerminalList,
+    TerminalRead,
+    TerminalKill,
+    TerminalClose,
+    TerminalAttach,
+    ProjectAdd,
+    ProjectList,
+    ProjectRemove,
+    ProjectUpdate,
 }
 
 /// The handler table: wire name → method.
-pub const METHODS: [(&str, Method); 6] = [
+pub const METHODS: [(&str, Method); 20] = [
     (CORE_STATUS, Method::CoreStatus),
     (CORE_STOP, Method::CoreStop),
     (CORE_RESTART, Method::CoreRestart),
     (STATUS, Method::Status),
     (EVENTS_SUBSCRIBE, Method::EventsSubscribe),
+    (CORE_SETTINGS, Method::CoreSettings),
+    (DISPLAY_SET, Method::DisplaySet),
+    (APP_VIEW, Method::AppView),
+    (APP_ACTIVATE, Method::AppActivate),
     (TEST_CLOCK, Method::TestClock),
+    (TERMINAL_NEW, Method::TerminalNew),
+    (TERMINAL_LIST, Method::TerminalList),
+    (TERMINAL_READ, Method::TerminalRead),
+    (TERMINAL_KILL, Method::TerminalKill),
+    (TERMINAL_CLOSE, Method::TerminalClose),
+    (TERMINAL_ATTACH, Method::TerminalAttach),
+    (PROJECT_ADD, Method::ProjectAdd),
+    (PROJECT_LIST, Method::ProjectList),
+    (PROJECT_REMOVE, Method::ProjectRemove),
+    (PROJECT_UPDATE, Method::ProjectUpdate),
 ];
 
 impl Method {
@@ -154,6 +235,8 @@ pub struct Ctx<'a> {
     pub draining: bool,
     /// The virtual test clock is active, so `test.clock` is served.
     pub test_clock: bool,
+    /// The current app connection ([`app::current`]), if an app is attached.
+    pub app: Option<AppConn<'a>>,
 }
 
 /// A message for the client.
@@ -162,6 +245,26 @@ pub struct Ctx<'a> {
 pub enum Outbound {
     Handshake(Handshake),
     Response(Response),
+}
+
+/// A decoded `terminal.*` request for the terminal registry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TermOp {
+    New(TerminalNew),
+    List,
+    Read(TerminalRead),
+    Kill(TerminalTarget),
+    Close(TerminalTarget),
+    Attach(TerminalAttach),
+}
+
+/// A decoded `project.*` request for the workspace model.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ProjectOp {
+    Add(ProjectAdd),
+    List,
+    Remove(ProjectRemove),
+    Update(ProjectUpdate),
 }
 
 /// What the IO shell does with a decided message.
@@ -183,6 +286,33 @@ pub enum Action {
     AdvanceClock {
         id: u64,
         ms: u64,
+    },
+    /// Apply the push (persisting a change to `core.json`), then answer request `id` with [`prefs_reply`].
+    Prefs {
+        id: u64,
+        push: Push,
+    },
+    /// Keep `view` as this connection's `app.view` and answer request `id` with [`done`].
+    View {
+        id: u64,
+        view: AppView,
+    },
+    /// Route an `app.activate` event to the attached app ([`app::target`]) and answer request `id` with
+    /// [`activate_reply`].
+    Activate {
+        id: u64,
+        target: Activate,
+    },
+    /// Perform `op` on the terminal registry and answer request `id` with its [`result`] (`terminal.attach`:
+    /// the answer goes out before the stream's first frame).
+    Terminal {
+        id: u64,
+        op: TermOp,
+    },
+    /// Perform `op` on the workspace model, broadcast its events, and answer request `id` with its [`result`].
+    Project {
+        id: u64,
+        op: ProjectOp,
     },
     /// A protocol error: close this connection only.
     Close(String),
@@ -250,11 +380,37 @@ fn on_request(conn: &Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
                     worktree: None,
                     project: None,
                 },
-                app: None,
+                app: app::status(ctx.app.as_ref()),
                 ops: Vec::new(),
             }),
         ),
         Method::EventsSubscribe => Action::Subscribe { id: req.id },
+        Method::CoreSettings => match req.params::<Settings>() {
+            Ok(settings) => Action::Prefs {
+                id: req.id,
+                push: Push::Settings(Box::new(settings)),
+            },
+            Err(err) => send(req.id, Err(err)),
+        },
+        Method::DisplaySet => match req.params::<Display>() {
+            Ok(display) => Action::Prefs {
+                id: req.id,
+                push: Push::Display(Box::new(display)),
+            },
+            Err(err) => send(req.id, Err(err)),
+        },
+        Method::AppView if !app::may_view(conn.role()) => send(
+            req.id,
+            Err(ErrorBody::bad_request("app.view is accepted only on an app connection")),
+        ),
+        Method::AppView => match req.params::<AppView>() {
+            Ok(view) => Action::View { id: req.id, view },
+            Err(err) => send(req.id, Err(err)),
+        },
+        Method::AppActivate => match req.params::<Activate>() {
+            Ok(target) => Action::Activate { id: req.id, target },
+            Err(err) => send(req.id, Err(err)),
+        },
         Method::TestClock => match req.params::<TestClockParams>() {
             Ok(params) => Action::AdvanceClock {
                 id: req.id,
@@ -275,6 +431,43 @@ fn on_request(conn: &Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
             Ok(ok) => stop(req.id, ok, StopKind::Restart),
             Err(err) => send(req.id, Err(err)),
         },
+        Method::TerminalNew => terminal(req, TermOp::New),
+        Method::TerminalList => Action::Terminal {
+            id: req.id,
+            op: TermOp::List,
+        },
+        Method::TerminalRead => terminal(req, TermOp::Read),
+        Method::TerminalKill => terminal(req, TermOp::Kill),
+        Method::TerminalClose => terminal(req, TermOp::Close),
+        Method::TerminalAttach => terminal(req, TermOp::Attach),
+        Method::ProjectAdd => project(req, ProjectOp::Add),
+        Method::ProjectList => Action::Project {
+            id: req.id,
+            op: ProjectOp::List,
+        },
+        Method::ProjectRemove => project(req, ProjectOp::Remove),
+        Method::ProjectUpdate => project(req, ProjectOp::Update),
+    }
+}
+
+/// A `terminal.*` request whose params decode as `P`.
+fn terminal<P: DeserializeOwned>(req: &Request, op: fn(P) -> TermOp) -> Action {
+    match req.params::<P>() {
+        Ok(params) => Action::Terminal {
+            id: req.id,
+            op: op(params),
+        },
+        Err(err) => send(req.id, Err(err)),
+    }
+}
+
+fn project<P: DeserializeOwned>(req: &Request, op: fn(P) -> ProjectOp) -> Action {
+    match req.params::<P>() {
+        Ok(params) => Action::Project {
+            id: req.id,
+            op: op(params),
+        },
+        Err(err) => send(req.id, Err(err)),
     }
 }
 
@@ -297,6 +490,30 @@ fn restart(req: &Request, live: Live) -> Result<Value, ErrorBody> {
 /// The `test.clock` answer for request `id` once the clock reads `now_ms`.
 pub fn clock_reply(id: u64, now_ms: u64) -> Response {
     response(id, to_value(&TestClockResult { now_ms }))
+}
+
+/// The empty `ok` (`{}`) of a request that returns nothing.
+pub fn done(id: u64) -> Response {
+    response(id, Ok(Value::Object(serde_json::Map::new())))
+}
+
+/// The answer to a `core.settings` / `display.set` once applied: `{}`, or `internal` when `core.json` could not
+/// be written (the values still apply to this run).
+pub fn prefs_reply(id: u64, persisted: Result<(), String>) -> Response {
+    match persisted {
+        Ok(()) => done(id),
+        Err(message) => response(id, Err(ErrorBody::new(ErrorCode::Internal, message))),
+    }
+}
+
+/// The `app.activate` answer: whether the attached app was sent the event.
+pub fn activate_reply(id: u64, shown: bool) -> Response {
+    response(id, to_value(&ActivateResult { shown }))
+}
+
+/// The answer to request `id` from a performed operation's result.
+pub fn result<T: Serialize>(id: u64, result: Result<T, ErrorBody>) -> Response {
+    response(id, result.and_then(|ok| to_value(&ok)))
 }
 
 /// The `events.subscribe` answer for request `id` at registry `seq`.

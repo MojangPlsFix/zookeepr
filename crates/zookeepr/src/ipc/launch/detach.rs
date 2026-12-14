@@ -1,0 +1,190 @@
+//! How the daemon is detached (D10, PLAN §Detaching per OS), as pure builders: the bootstrap env allowlist, the
+//! `systemd-run` argv, the systemd unit listing, the test bootstrap file and the Windows creation flags.
+
+use std::path::{Path, PathBuf};
+
+use zookeepr_proto::layout::{Env, Layout, Platform};
+
+/// Session facts the daemon needs, passed through when the caller has them.
+pub const SESSION_KEYS: [&str; 5] = ["HOME", "USER", "SHELL", "XDG_RUNTIME_DIR", "LANG"];
+/// WSL session facts, passed through only inside a distro.
+pub const WSL_KEYS: [&str; 2] = ["WSL_DISTRO_NAME", "WSL_INTEROP"];
+
+/// How `core serve` is started.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Detach {
+    /// Linux/WSL with a user systemd manager: a transient service.
+    Systemd,
+    /// Double fork + `setsid` (Linux without systemd), or the breakaway `CreateProcessW` (Windows).
+    Direct,
+}
+
+/// `$XDG_RUNTIME_DIR/systemd/private`, whose existence means a user systemd manager runs. Never on Windows.
+pub fn systemd_private(platform: Platform, env: &Env) -> Option<PathBuf> {
+    match platform {
+        Platform::Windows => None,
+        Platform::Linux | Platform::Wsl => env
+            .get("XDG_RUNTIME_DIR")
+            .map(|rt| Path::new(rt).join("systemd").join("private")),
+    }
+}
+
+pub fn choose(systemd_manager: bool) -> Detach {
+    if systemd_manager {
+        Detach::Systemd
+    } else {
+        Detach::Direct
+    }
+}
+
+/// The daemon's env id: `native`, or `wsl:<distro>` inside a distro.
+pub fn env_id(platform: Platform, env: &Env) -> String {
+    match (platform, env.get("WSL_DISTRO_NAME")) {
+        (Platform::Wsl, Some(distro)) => format!("wsl:{distro}"),
+        _ => "native".to_owned(),
+    }
+}
+
+/// The daemon's bootstrap env (AC-CORE-24): the resolved instance paths, the env id and the allowlisted session
+/// facts the caller has, then `extra` (the `test-hooks` bootstrap file). Nothing else from the caller's env.
+pub fn daemon_env(layout: &Layout, env: &Env, extra: &[(String, String)]) -> Vec<(String, String)> {
+    let path = |p: &Path| p.to_string_lossy().into_owned();
+    let mut out = Vec::with_capacity(SESSION_KEYS.len() + WSL_KEYS.len() + 4 + extra.len());
+    if let Some(home) = &layout.home {
+        out.push(("ZOOKEEPR_HOME".to_owned(), path(home)));
+    }
+    out.push(("ZOOKEEPR_STATE_DIR".to_owned(), path(&layout.state)));
+    out.push(("ZOOKEEPR_SOCKET".to_owned(), path(&layout.socket)));
+    out.push(("ZOOKEEPR_ENV".to_owned(), env_id(layout.platform, env)));
+    let wsl: &[&str] = if layout.platform == Platform::Wsl {
+        &WSL_KEYS
+    } else {
+        &[]
+    };
+    for &key in SESSION_KEYS.iter().chain(wsl) {
+        if let Some(value) = env.get(key) {
+            out.push((key.to_owned(), value.to_owned()));
+        }
+    }
+    out.extend(extra.iter().cloned());
+    out
+}
+
+/// `systemd-run --user` for a transient service, never `--scope`, with the default control-group cleanup (no
+/// `KillMode`).
+pub fn systemd_argv(unit: &str, bin: &Path, env: &[(String, String)]) -> Vec<String> {
+    let mut argv: Vec<String> = ["systemd-run", "--user", "--collect", "--quiet", "--unit", unit]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+    argv.push("-p".to_owned());
+    argv.push("OOMPolicy=continue".to_owned());
+    argv.extend(env.iter().map(|(k, v)| format!("--setenv={k}={v}")));
+    argv.push(bin.to_string_lossy().into_owned());
+    argv.push("core".to_owned());
+    argv.push("serve".to_owned());
+    argv
+}
+
+/// `systemctl --user list-units` arguments for every unit of an instance (any build).
+pub fn list_units_argv(unit_prefix: &str) -> Vec<String> {
+    ["--user", "list-units", "--all", "--plain", "--no-legend", "--no-pager"]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .chain([format!("{unit_prefix}-*")])
+        .collect()
+}
+
+/// Whether a `list-units --plain --no-legend` listing (`UNIT LOAD ACTIVE SUB DESCRIPTION`) still has a unit that
+/// is not inactive or failed: its processes may still run.
+pub fn units_busy(listing: &str) -> bool {
+    listing.lines().any(|line| {
+        let mut cols = line.split_whitespace();
+        let active = cols.nth(2);
+        active.is_some_and(|state| !matches!(state, "inactive" | "failed"))
+    })
+}
+
+/// The `[env]` table of the `test-hooks` bootstrap file `<h>/test/bootstrap.toml` (AC-CORE-47): `KEY = "value"`
+/// lines with basic (`\"`, `\\` escapes) or literal strings. Anything else is skipped.
+pub fn parse_bootstrap(text: &str) -> Vec<(String, String)> {
+    let mut in_env = false;
+    let mut out = Vec::new();
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_env = line == "[env]";
+            continue;
+        }
+        if !in_env {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let key = key.trim().trim_matches('"');
+        if key.is_empty() || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+            continue;
+        }
+        if let Some(value) = toml_string(value.trim()) {
+            out.push((key.to_owned(), value));
+        }
+    }
+    out
+}
+
+fn toml_string(raw: &str) -> Option<String> {
+    if let Some(rest) = raw.strip_prefix('\'') {
+        return rest.split_once('\'').map(|(value, _)| value.to_owned());
+    }
+    let mut chars = raw.strip_prefix('"')?.chars();
+    let mut out = String::new();
+    loop {
+        match chars.next()? {
+            '"' => return Some(out),
+            '\\' => match chars.next()? {
+                c @ ('"' | '\\') => out.push(c),
+                'n' => out.push('\n'),
+                't' => out.push('\t'),
+                _ => return None,
+            },
+            c => out.push(c),
+        }
+    }
+}
+
+/// Windows process creation flags (`windows-sys` values; `platform::windows` asserts them).
+pub mod win {
+    pub const CREATE_SUSPENDED: u32 = 0x0000_0004;
+    pub const DETACHED_PROCESS: u32 = 0x0000_0008;
+    pub const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+    pub const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+    pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    /// The daemon's flags (AC-CORE-29), `DETACHED_PROCESS | CREATE_BREAKAWAY_FROM_JOB | CREATE_SUSPENDED`: no
+    /// console, out of the caller's job, suspended until its job membership is checked. Never
+    /// `CREATE_NEW_PROCESS_GROUP` (it would disable Ctrl+C for the terminals' children) and never
+    /// `CREATE_NO_WINDOW` (ignored with `DETACHED_PROCESS`). A literal: the bits are disjoint, so no operator
+    /// spelling of the union could be told apart from another.
+    pub const DAEMON_FLAGS: u32 = 0x0100_000c;
+
+    /// Whether a suspended daemon may be resumed. A daemon still in a job while its launcher is in one did not
+    /// break away: it is in the caller's kill job, which is never accepted (D10). A launcher outside any job
+    /// cannot have put it in one.
+    pub fn accept_child(launcher_in_job: bool, child_in_job: bool) -> bool {
+        !(launcher_in_job && child_in_job)
+    }
+
+    /// `"<exe>" core serve`: Windows paths cannot contain `"`, so quoting the program is enough.
+    pub fn command_line(exe: &str, args: &[&str]) -> String {
+        let mut line = format!("\"{exe}\"");
+        for arg in args {
+            line.push(' ');
+            line.push_str(arg);
+        }
+        line
+    }
+}
+
+#[cfg(test)]
+#[path = "detach_tests.rs"]
+mod tests;

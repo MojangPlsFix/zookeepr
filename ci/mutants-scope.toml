@@ -7,6 +7,8 @@
 must_include = [
   "crates/zookeepr-proto/src/**/*.rs",
   "crates/zookeepr/src/core/**/*.rs",
+  "crates/zookeepr/src/ipc/launch/**/*.rs", # launcher policy, versions, detach plan, backoff (copy.rs is IO, excluded)
+  "crates/zookeepr/src/ipc/bridge_plan.rs",  # bridge EOF/exit/JSON-line decisions
   "crates/zookeepr/src/agent/**/*.rs",
   "crates/zookeepr/src/usage/**/*.rs",
   "crates/zookeepr/src/git/**/*.rs",
@@ -22,6 +24,8 @@ must_include = [
   "crates/zookeepr/src/term/queue.rs",
   "crates/zookeepr/src/term/coalesce.rs",
   "crates/zookeepr/src/term/spawn.rs",
+  "crates/zookeepr/src/term/flow.rs",
+  "crates/zookeepr/src/term/owner.rs",
   "crates/zookeepr-app/src/wsl.rs",
 ]
 
@@ -31,9 +35,22 @@ must_exclude = [
   "crates/zookeepr-testkit/**",            # test-only crate
   "crates/zookeepr/src/pty/**",            # platform syscalls
   "crates/zookeepr/src/ipc/platform/**",   # platform syscalls
-  "crates/zookeepr/src/ipc/*.rs",          # IO shell: accept/read/write threads; decisions live in core/
+  "crates/zookeepr/src/ipc/bridge.rs",            # IO shell; decisions live in core/
+  "crates/zookeepr/src/ipc/client.rs",
+  "crates/zookeepr/src/ipc/clock.rs",
+  "crates/zookeepr/src/ipc/conn.rs",
+  "crates/zookeepr/src/ipc/core_file.rs",
+  "crates/zookeepr/src/ipc/daemon.rs",
+  "crates/zookeepr/src/ipc/hub.rs",
+  "crates/zookeepr/src/ipc/launch.rs",
+  "crates/zookeepr/src/ipc/mod.rs",
+  "crates/zookeepr/src/ipc/server.rs",
+  "crates/zookeepr/src/ipc/launch/copy.rs",  # IO: versioned copy
+  "**/*_tests.rs",
   "crates/zookeepr/src/term/mod.rs",       # module declarations only
   "crates/zookeepr/src/term/session.rs",   # IO shell: PTY/VT threads; admission logic lives in term/queue.rs
+  "crates/zookeepr/src/term/attach.rs",    # IO shell: attach frames; stream decisions live in term/flow.rs and term/owner.rs
+  "crates/zookeepr/src/term/registry.rs",  # IO shell: the daemon's sessions and `terminal.*`; decisions in core/ and term/
   "crates/zookeepr/src/store/sys.rs",      # platform syscalls
   "crates/zookeepr/src/store/memfs.rs",    # test-only in-memory fs
   "crates/zookeepr/src/layout/sys.rs",     # platform syscalls
@@ -46,6 +63,7 @@ must_exclude = [
   "**/bindings_*.rs",                      # generated bindings
   "**/tests.rs",                           # unit-test modules
   "**/*_tests.rs",                         # unit-test modules
+  "crates/zookeepr-app/src/font_files.rs", # embedded font bytes, hashes and licence table (data, tested by hash checks)
   "crates/zookeepr-app/src/dozen.rs",      # process bootstrap: WSL-only self re-exec before any thread (D25a)
   "**/build.rs",                           # build scripts
   "crates/*/src/main.rs",                  # entry points hand off to modules

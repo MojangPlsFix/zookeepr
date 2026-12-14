@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use zookeepr_proto::layout::{
     DirFacts, Env, Facts, Inputs, Layout, LayoutError, Platform, SOCKET_MAX_BYTES, SocketSource, Untrusted, absolutize,
-    check_dir, hash8, is_absolute, normalize, normalize_windows_path, resolve, wsl_instance_root,
+    check_dir, hash8, is_absolute, normalize, normalize_windows_path, resolve, state_dir, wsl_instance_root,
 };
 
 const UID: u32 = 1000;
@@ -169,6 +169,60 @@ fn isolated_layout_table() {
     // Two homes never share a unit.
     let other = linux(&Env::new().with("ZOOKEEPR_HOME", "/tmp/zk/h2"), &Fake::default());
     assert_ne!(other.unit_prefix(), l.unit_prefix());
+}
+
+#[test]
+fn state_dir_equals_layout_state_without_facts() {
+    // The app's `ui.json` directory (M1.U3): the same value `resolve` reports, for every root rule.
+    let cases = [
+        (
+            Platform::Linux,
+            Env::new().with("ZOOKEEPR_HOME", "./a/../h/"),
+            "/work/h/state",
+        ),
+        (Platform::Linux, home_env(), "/home/u/.local/state/zookeepr"),
+        (
+            Platform::Linux,
+            home_env().with("XDG_STATE_HOME", "/xs"),
+            "/xs/zookeepr",
+        ),
+        (Platform::Linux, home_env().with("ZOOKEEPR_STATE_DIR", "st"), "/work/st"),
+        (Platform::Wsl, home_env(), "/home/u/.local/state/zookeepr"),
+        (
+            Platform::Windows,
+            Env::new()
+                .with("USERPROFILE", "C:\\Users\\u")
+                .with("APPDATA", "C:\\Users\\u\\AppData\\Roaming")
+                .with("LOCALAPPDATA", "C:\\Users\\u\\AppData\\Local"),
+            "C:\\Users\\u\\AppData\\Local\\zookeepr",
+        ),
+    ];
+    for (platform, env, want) in cases {
+        let cwd = if platform == Platform::Windows {
+            "C:\\work"
+        } else {
+            "/work"
+        };
+        let state = state_dir(platform, &env, cwd).expect("state dir");
+        assert_eq!(state, p(want), "{platform:?} {env:?}");
+        assert_eq!(state, run(platform, &env, &Fake::default()).expect("layout").state);
+    }
+    // A missing root variable is the same error as `resolve`'s.
+    assert_eq!(
+        state_dir(Platform::Linux, &Env::new(), "/work"),
+        Err(LayoutError::MissingVar("HOME"))
+    );
+    // A socket that `resolve` refuses does not hide the state dir.
+    let long = format!("/{}", "h".repeat(SOCKET_MAX_BYTES));
+    let env = Env::new().with("ZOOKEEPR_HOME", &long);
+    assert!(matches!(
+        run(Platform::Linux, &env, &Fake::default()),
+        Err(LayoutError::SocketTooLong { .. })
+    ));
+    assert_eq!(
+        state_dir(Platform::Linux, &env, "/work"),
+        Ok(p(&format!("{long}/state")))
+    );
 }
 
 #[test]

@@ -1,0 +1,7 @@
+# docs/ui/FIXTURES.md / ACCEPTANCE `s-narrow`: c3-main in a 900×700 window with the panel visible.
+id = "s-narrow"
+available = "M1"
+base = "c3-main"
+scene = "app-root"
+size = [900.0, 700.0]
+scales = [1.0]

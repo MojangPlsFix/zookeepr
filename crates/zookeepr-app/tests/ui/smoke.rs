@@ -11,7 +11,7 @@ use zookeepr_app::ui::test_ids::{UiIdRecord, UiIds, ui_id};
 use crate::harness::{
     Backend, Scenario, Spec, case,
     scenario::Fixture,
-    scenes::{FONT_ROWS, gate},
+    scenes::{FONT_ROWS, SCENES, gate},
 };
 
 #[test]
@@ -154,7 +154,7 @@ fn smoke_adapter_recorded() {
 fn harness_every_fixture_loads_with_a_known_scene() {
     for fixture in Fixture::all() {
         assert!(
-            ["app-fixture", "gate-grid", "font-fixture"].contains(&fixture.scene.as_str()),
+            SCENES.contains(&fixture.scene.as_str()),
             "{}: {}",
             fixture.id,
             fixture.scene

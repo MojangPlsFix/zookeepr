@@ -5,7 +5,6 @@
 
 use std::io;
 use std::path::Path;
-use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -16,6 +15,7 @@ use zookeepr_proto::layout::Layout;
 use zookeepr_proto::mgmt::{CORE_RESTART, CORE_STATUS, CORE_STOP};
 use zookeepr_proto::msg::{DaemonMsg, Reply, decode_daemon_msg};
 
+use super::launch;
 use super::platform::{self, Stream};
 use super::server::CoreLock;
 use crate::core::info::BUILD;
@@ -126,28 +126,12 @@ fn wait_lock_free(layout: &Layout) -> bool {
     }
 }
 
-/// Starts this executable's `core serve` detached and waits until it answers a handshake.
-fn start_own_build(layout: &Layout) -> io::Result<()> {
-    let exe = std::env::current_exe()?;
-    let mut cmd = Command::new(exe);
-    cmd.args(["core", "serve"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    let mut child = platform::sys_spawn_detached(&mut cmd)?;
-    let deadline = Instant::now() + WAIT;
-    loop {
-        if Mgmt::connect(&layout.socket).is_ok() {
-            return Ok(());
-        }
-        if let Some(status) = child.try_wait()? {
-            return Err(io::Error::other(format!("core serve exited with {status}")));
-        }
-        if Instant::now() >= deadline {
-            return Err(io::Error::new(io::ErrorKind::TimedOut, "the new core did not answer"));
-        }
-        std::thread::sleep(POLL);
-    }
+/// Starts this executable's build through the launcher (versioned copy, detached) once the old daemon is gone.
+fn start_own_build(layout: &Layout) -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|err| err.to_string())?;
+    launch::start(layout, &launch::caller_env(), &exe)
+        .map(drop)
+        .map_err(|err| err.to_string())
 }
 
 /// Runs a management command against the instance at `layout`; returns the exit code.

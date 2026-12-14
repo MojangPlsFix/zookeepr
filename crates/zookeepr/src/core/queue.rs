@@ -3,6 +3,10 @@
 //! Pure accounting only: the IO shell (`ipc::conn`) wraps it in a mutex and condvar, and shuts the socket down
 //! when [`OutQueue::push`] reports [`Push::Overflow`]. A queue that would hold more than its cap is a stuck
 //! consumer: it is dropped whole, never trimmed, and the client reconnects and resubscribes for a snapshot.
+//!
+//! Only stream-0 messages count toward the cap. Attach-stream frames ([`OutQueue::push_free`]) share the FIFO but
+//! are bounded by their own flow (M1.T9: the 1 MiB credit window plus one outstanding paint per stream), so a
+//! viewer that stops reading never costs the connection its stream 0.
 
 use std::collections::VecDeque;
 
@@ -52,7 +56,8 @@ enum State {
 /// A FIFO of encoded frames with a byte cap.
 #[derive(Debug)]
 pub struct OutQueue<T> {
-    items: VecDeque<T>,
+    /// Each item with the bytes it counts toward the cap.
+    items: VecDeque<(T, usize)>,
     bytes: usize,
     cap: usize,
     state: State,
@@ -79,7 +84,16 @@ impl<T: AsRef<[u8]>> OutQueue<T> {
             return Push::Overflow;
         }
         self.bytes += len;
-        self.items.push_back(item);
+        self.items.push_back((item, len));
+        Push::Queued
+    }
+
+    /// Queues `item` in order without counting it toward the cap.
+    pub fn push_free(&mut self, item: T) -> Push {
+        if self.state != State::Open {
+            return Push::Closed;
+        }
+        self.items.push_back((item, 0));
         Push::Queued
     }
 
@@ -89,8 +103,8 @@ impl<T: AsRef<[u8]>> OutQueue<T> {
             return Pop::Done;
         }
         match self.items.pop_front() {
-            Some(item) => {
-                self.bytes -= item.as_ref().len();
+            Some((item, counted)) => {
+                self.bytes -= counted;
                 Pop::Item(item)
             }
             None if self.state == State::Closing => Pop::Done,
@@ -112,7 +126,7 @@ impl<T: AsRef<[u8]>> OutQueue<T> {
         self.bytes = 0;
     }
 
-    /// Encoded bytes queued and not yet popped.
+    /// Counted bytes queued and not yet popped.
     pub fn bytes(&self) -> usize {
         self.bytes
     }
@@ -188,6 +202,29 @@ mod tests {
         assert_eq!(q.pop(), Pop::Item(vec![7]));
         assert_eq!(q.pop(), Pop::Done);
         assert!(!q.is_dead());
+    }
+
+    #[test]
+    fn free_items_keep_their_place_but_never_count() {
+        let mut q = OutQueue::new(10);
+        assert_eq!(q.push(vec![1; 6]), Push::Queued);
+        assert_eq!(q.push_free(vec![2; 100]), Push::Queued);
+        assert_eq!(q.bytes(), 6);
+        assert_eq!(q.push(vec![3; 4]), Push::Queued);
+        assert_eq!(q.bytes(), 10);
+        assert_eq!(q.pop(), Pop::Item(vec![1; 6]));
+        assert_eq!(q.bytes(), 4);
+        assert_eq!(q.pop(), Pop::Item(vec![2; 100]));
+        assert_eq!(q.bytes(), 4);
+        assert_eq!(q.pop(), Pop::Item(vec![3; 4]));
+        assert_eq!(q.bytes(), 0);
+        q.close();
+        assert_eq!(q.push_free(vec![4]), Push::Closed);
+        assert_eq!(q.pop(), Pop::Done);
+        let mut dead = OutQueue::new(1);
+        assert_eq!(dead.push(vec![0; 2]), Push::Overflow);
+        assert_eq!(dead.push_free(vec![0]), Push::Closed);
+        assert_eq!(dead.pop(), Pop::Done);
     }
 
     #[test]

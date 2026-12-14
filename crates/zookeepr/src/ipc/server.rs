@@ -14,15 +14,24 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use zookeepr_proto::msg::EventBody;
+use zookeepr_proto::ids::{ProjectId, TerminalId, WorktreeId};
+use zookeepr_proto::model::EnvId;
+use zookeepr_proto::msg::{Display, EventBody, Settings};
 
 use super::clock::DaemonClock;
 use super::conn::{self, CLIENT_STACK};
+use super::core_file::CoreFile;
 use super::hub::{Deadline, Hub, IdleHook};
 use super::platform::{self, Listener, PathKind};
+use crate::core::app;
 use crate::core::dispatch::StopKind;
 use crate::core::info::DaemonInfo;
+use crate::core::lifecycle::hang_up_reason;
+use crate::core::settings::{self, Prefs, Push};
 use crate::core::timer::{self, Cmd, Inbox, Recv};
+use crate::model::Service;
+use crate::term::registry::Terminals;
+use crate::term::{Facts, Host};
 
 /// How long a drain waits for clients to take their last frames before their sockets are shut down.
 const DRAIN_GRACE: Duration = Duration::from_secs(1);
@@ -113,9 +122,14 @@ pub struct Config {
     pub info: DaemonInfo,
 }
 
+/// The daemon's workspace model (M1.D11), with random project ids.
+pub type Projects = Service<Box<dyn FnMut() -> u32 + Send>>;
+
 /// State shared by the accept thread, the client threads and the timer thread.
 pub(crate) struct Shared {
-    pub(crate) hub: Hub,
+    pub(crate) hub: Arc<Hub>,
+    /// The daemon's terminals (their host is `hub`).
+    pub(crate) terminals: Terminals,
     pub(crate) info: DaemonInfo,
     pub(crate) cap: usize,
     pub(crate) draining: AtomicBool,
@@ -125,9 +139,86 @@ pub(crate) struct Shared {
     our_uid: u32,
     stop: Mutex<Option<StopKind>>,
     stopped: Condvar,
+    /// The app's pushed settings and display facts.
+    prefs: Mutex<Prefs>,
+    /// Where they persist; `None` keeps them in memory only.
+    core_file: Option<Arc<CoreFile>>,
+    /// The workspace model `project.*` runs on; `None` without one (or once the drain took it back).
+    pub(crate) projects: Mutex<Option<Projects>>,
+}
+
+/// The facts the terminals of a daemon described by `info` and serving `socket` need.
+fn term_facts(info: &DaemonInfo, socket: &Path, shell_dir: Option<PathBuf>) -> Facts {
+    let login_path = shell_dir.is_some();
+    let bin_dir = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf))
+        .unwrap_or_default();
+    Facts {
+        env: info.env.id.parse().unwrap_or(EnvId::Native),
+        home: PathBuf::from(&info.env.home),
+        socket: socket.to_path_buf(),
+        bin_dir,
+        shell_dir,
+        login_path,
+        persistence: info.persistence,
+    }
 }
 
 impl Shared {
+    fn new(
+        hub: Hub,
+        config: Config,
+        clock: Arc<DaemonClock>,
+        timer: Option<Sender<Cmd<Deadline>>>,
+        shell_dir: Option<PathBuf>,
+    ) -> Self {
+        let hub = Arc::new(hub);
+        let facts = term_facts(&config.info, &config.socket, shell_dir);
+        Shared {
+            terminals: Terminals::new(Arc::clone(&hub) as Arc<dyn Host>, facts),
+            hub,
+            info: config.info,
+            cap: config.queue_cap,
+            draining: AtomicBool::new(false),
+            clock,
+            timer,
+            our_uid: platform::sys_euid(),
+            stop: Mutex::new(None),
+            stopped: Condvar::new(),
+            prefs: Mutex::new(Prefs::default()),
+            core_file: None,
+            projects: Mutex::new(None),
+        }
+    }
+
+    /// Applies an app push; a change is committed to `core.json` before this returns.
+    pub(crate) fn apply_prefs(&self, push: Push) -> Result<(), String> {
+        let mut prefs = self.prefs.lock().unwrap_or_else(PoisonError::into_inner);
+        if !prefs.apply(push) {
+            return Ok(());
+        }
+        match &self.core_file {
+            Some(file) => file.update(|record| prefs.store(&mut record.rest)),
+            None => Ok(()),
+        }
+    }
+
+    fn lock_prefs(&self) -> std::sync::MutexGuard<'_, Prefs> {
+        self.prefs.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The settings in force and the last display facts.
+    pub(crate) fn prefs_now(&self) -> (Settings, Option<Display>) {
+        let prefs = self.lock_prefs();
+        (prefs.effective_settings(), prefs.display.clone())
+    }
+
+    /// The cell size in px for the terminals' size reports.
+    pub(crate) fn cell(&self) -> (u32, u32) {
+        settings::cell_px(self.lock_prefs().display.as_ref())
+    }
+
     /// Records the first accepted stop reason and wakes [`Server::wait_stop`].
     pub(crate) fn request_stop(&self, kind: StopKind) {
         let mut stop = self.stop.lock().unwrap_or_else(PoisonError::into_inner);
@@ -213,40 +304,76 @@ impl Server {
     /// stop request.
     pub fn start(lock: CoreLock, config: Config) -> io::Result<Server> {
         let listener = bind(&lock, &config.socket)?;
-        let shared = Arc::new(Shared {
-            hub: Hub::default(),
-            info: config.info,
-            cap: config.queue_cap,
-            draining: AtomicBool::new(false),
-            clock: Arc::new(DaemonClock::real()),
-            timer: None,
-            our_uid: platform::sys_euid(),
-            stop: Mutex::new(None),
-            stopped: Condvar::new(),
-        });
-        Self::serve(lock, listener, shared, config.socket, None)
+        let socket = config.socket.clone();
+        let shared = Arc::new(Shared::new(
+            Hub::default(),
+            config,
+            Arc::new(DaemonClock::real()),
+            None,
+            None,
+        ));
+        Self::serve(lock, listener, shared, socket, None)
     }
 
     /// [`Server::start`] for the daemon: the idle deadline (60 s after the load last became idle) is measured on
-    /// `life.clock` by a timer thread that sleeps until it, and ends the daemon with [`StopKind::Idle`].
+    /// `life.clock` by a timer thread that sleeps until it, and ends the daemon with [`StopKind::Idle`]. Pushed
+    /// settings and display facts are kept in memory only.
     pub fn start_daemon(lock: CoreLock, config: Config, life: Lifecycle) -> io::Result<Server> {
+        Self::daemon(lock, config, life, None, None, None)
+    }
+
+    /// [`Server::start_daemon`] with `core.json`: the settings and display facts it carries from previous runs
+    /// apply from the start, and every changed push is committed to it.
+    pub fn start_persisted(lock: CoreLock, config: Config, life: Lifecycle, core: Arc<CoreFile>) -> io::Result<Server> {
+        Self::daemon(lock, config, life, Some(core), None, None)
+    }
+
+    /// [`Server::start_persisted`] for `core serve`: new shells get the shell integration in `shell_dir` (the
+    /// versioned core dir's, M1.T12) while the setting is on, terminals get the user's login-shell `PATH`, and
+    /// `project.*` runs on `projects` until [`Server::take_projects`].
+    pub fn start_core(
+        lock: CoreLock,
+        config: Config,
+        life: Lifecycle,
+        core: Arc<CoreFile>,
+        shell_dir: PathBuf,
+        projects: Projects,
+    ) -> io::Result<Server> {
+        Self::daemon(lock, config, life, Some(core), Some(shell_dir), Some(projects))
+    }
+
+    fn daemon(
+        lock: CoreLock,
+        config: Config,
+        life: Lifecycle,
+        core: Option<Arc<CoreFile>>,
+        shell_dir: Option<PathBuf>,
+        projects: Option<Projects>,
+    ) -> io::Result<Server> {
         let listener = bind(&lock, &config.socket)?;
+        let socket = config.socket.clone();
         let (tx, rx) = mpsc::channel();
         let hook = IdleHook {
             clock: Arc::clone(&life.clock),
             timer: tx.clone(),
         };
-        let shared = Arc::new(Shared {
-            hub: Hub::with_idle(hook, life.live_terminals, life.pending),
-            info: config.info,
-            cap: config.queue_cap,
-            draining: AtomicBool::new(false),
-            clock: Arc::clone(&life.clock),
-            timer: Some(tx),
-            our_uid: platform::sys_euid(),
-            stop: Mutex::new(None),
-            stopped: Condvar::new(),
-        });
+        let mut shared = Shared::new(
+            Hub::with_idle(hook, life.live_terminals, life.pending),
+            config,
+            Arc::clone(&life.clock),
+            Some(tx),
+            shell_dir,
+        );
+        if let Some(core) = core {
+            let (prefs, warnings) = core.prefs();
+            for warning in &warnings {
+                tracing::warn!(%warning, "ignoring a stored setting");
+            }
+            shared.prefs = Mutex::new(prefs);
+            shared.core_file = Some(core);
+        }
+        shared.projects = Mutex::new(projects);
+        let shared = Arc::new(shared);
         let timer = {
             let shared = Arc::clone(&shared);
             let mut inbox = TimerInbox { rx, clock: life.clock };
@@ -254,15 +381,18 @@ impl Server {
                 .name("zk-timer".to_owned())
                 .stack_size(CLIENT_STACK)
                 .spawn(move || {
-                    timer::run(&mut inbox, |Deadline::Idle| {
-                        if shared.hub.idle_expired() {
-                            tracing::info!("idle for 60 s with no live terminals and no clients; exiting");
-                            shared.request_stop(StopKind::Idle);
+                    timer::run(&mut inbox, |deadline| match deadline {
+                        Deadline::Idle => {
+                            if shared.hub.idle_expired() {
+                                tracing::info!("idle for 60 s with no live terminals and no clients; exiting");
+                                shared.request_stop(StopKind::Idle);
+                            }
                         }
+                        Deadline::Flush(key) => shared.terminals.flush(key),
                     });
                 })?
         };
-        Self::serve(lock, listener, shared, config.socket, Some(timer))
+        Self::serve(lock, listener, shared, socket, Some(timer))
     }
 
     fn serve(
@@ -296,6 +426,16 @@ impl Server {
         StopHandle(Arc::clone(&self.shared))
     }
 
+    /// Takes the workspace model back for the drain (after [`Server::close_admission`]); a request still
+    /// running finishes first.
+    pub fn take_projects(&self) -> Option<Projects> {
+        self.shared
+            .projects
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+    }
+
     /// Closes admission: from now on every request is answered `busy`.
     pub fn close_admission(&self) {
         self.shared.draining.store(true, Ordering::Release);
@@ -309,6 +449,39 @@ impl Server {
     /// Publishes an event to every subscribed client; returns its `seq`.
     pub fn publish(&self, body: &EventBody) -> u64 {
         self.shared.hub.publish(body)
+    }
+
+    /// Routes a `focus_requested` for a target in this daemon's environment to the attached app (a request
+    /// with `focus:true`, D44). Returns whether it was sent; with no app it is dropped, never replayed later.
+    pub fn request_focus(
+        &self,
+        project: Option<ProjectId>,
+        worktree: Option<WorktreeId>,
+        terminal: Option<TerminalId>,
+    ) -> bool {
+        let body = app::focus_requested(&self.shared.info.env.id, project, worktree, terminal);
+        self.shared.hub.to_app(&body)
+    }
+
+    /// The settings in force: the app's last push (this run or a previous one), else the defaults.
+    pub fn settings(&self) -> Settings {
+        self.shared.prefs_now().0
+    }
+
+    /// The app's last display facts (this run or a previous one), for query replies while headless.
+    pub fn display(&self) -> Option<Display> {
+        self.shared.lock_prefs().display.clone()
+    }
+
+    /// The daemon's terminals.
+    pub fn terminals(&self) -> &Terminals {
+        &self.shared.terminals
+    }
+
+    /// Hangs up every terminal for a shutdown of `kind`; their attach streams close (`killed` for `core.stop`,
+    /// else `lost`).
+    pub fn hang_up(&self, kind: StopKind) {
+        self.shared.terminals.hang_up(&hang_up_reason(kind));
     }
 
     /// Blocks until a client's `core.stop` or `core.restart` is accepted.
@@ -327,6 +500,8 @@ impl Server {
 
     fn drain(&mut self) {
         self.shared.draining.store(true, Ordering::Release);
+        // A server dropped without a daemon drain (tests) still leaves no program running.
+        self.shared.terminals.hang_up(&hang_up_reason(StopKind::Restart));
         if let Some(timer) = self.timer.take() {
             if let Some(tx) = &self.shared.timer {
                 let _ = tx.send(Cmd::Quit);

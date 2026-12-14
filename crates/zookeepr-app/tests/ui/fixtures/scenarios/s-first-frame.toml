@@ -1,5 +1,5 @@
-# docs/ui/FIXTURES.md `s-first-frame`: c3-main captured before FakeCore sends the snapshot. Until the real window
-# (M1.U3) the app's first frame is the `--fixture` root.
+# docs/ui/FIXTURES.md `s-first-frame`: c3-main captured before FakeCore sends the snapshot: the app root's first
+# frame, before the layout is drawn (AC-TOK-16).
 id = "s-first-frame"
 available = "M1"
 base = "c3-main"

@@ -1,4 +1,7 @@
 //! Scene builders named by a fixture's `scene` key: the app's own root, or a synthetic gate scene from FIXTURES.md.
+//!
+//! App scenes open `RootView` with nothing persisted: `app-fixture` before the first snapshot (the all-`bg` first
+//! frame), `app-root` after it, and `app-root-collapsed` after it plus the `sidebar.toggle` action.
 
 use std::{cell::Cell, rc::Rc};
 
@@ -6,11 +9,20 @@ use gpui::{
     AnyWindowHandle, AppContext as _, Context, Font, FontFallbacks, FontWeight, HeadlessAppContext, IntoElement,
     ParentElement as _, Render, SharedString, Styled as _, Window, div, font, px, rgb,
 };
-use zookeepr_app::ui::{fixture::FixtureRoot, test_ids::ui_id};
+use zookeepr_app::{
+    ui::{root::RootView, test_ids::ui_id},
+    vm::ui_state::UiState,
+};
 
 use super::{render::Driver, scenario::Fixture, spec::Spec};
 
-const SCENES: [&str; 3] = ["app-fixture", "gate-grid", "font-fixture"];
+pub const SCENES: [&str; 5] = [
+    "app-fixture",
+    "app-root",
+    "app-root-collapsed",
+    "gate-grid",
+    "font-fixture",
+];
 
 fn hex(token: &str) -> gpui::Rgba {
     let [r, g, b] = Spec::get().color(token).0;
@@ -68,8 +80,24 @@ pub fn open(
     notifies: Rc<Cell<u64>>,
 ) -> AnyWindowHandle {
     let id = fixture.id.clone();
+    let root = |snapshot: bool, collapsed: bool| {
+        move |window: &mut Window, cx: &mut gpui::App| {
+            cx.new(|cx| {
+                let mut root = RootView::new(UiState::default(), None, window, cx);
+                if snapshot {
+                    root.show_layout(cx);
+                }
+                if collapsed {
+                    root.toggle_panel(cx);
+                }
+                root
+            })
+        }
+    };
     match fixture.scene.as_str() {
-        "app-fixture" => Driver::open_view(cx, logical, notifies, |_, cx| cx.new(|_| FixtureRoot::new(id))),
+        "app-fixture" => Driver::open_view(cx, logical, notifies, root(false, false)),
+        "app-root" => Driver::open_view(cx, logical, notifies, root(true, false)),
+        "app-root-collapsed" => Driver::open_view(cx, logical, notifies, root(true, true)),
         "gate-grid" => Driver::open_view(cx, logical, notifies, |_, cx| cx.new(|_| GateGrid::new())),
         "font-fixture" => Driver::open_view(cx, logical, notifies, |_, cx| cx.new(|_| FontFixture)),
         other => panic!("{id}: unknown scene {other:?}; known: {SCENES:?}"),

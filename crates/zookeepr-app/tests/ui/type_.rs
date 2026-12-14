@@ -1,13 +1,16 @@
 //! TYPE area, M1.U1 (TEST-PLAN §11): the app's embedded fonts through `ui::fonts`: harness-glyph presence, the
-//! missing-glyph hook and Geist weight selection. The unit ACs (AC-TYPE-08, AC-LIC-10) live in `src/ui/fonts.rs`.
+//! missing-glyph hook and Geist weight selection. The unit ACs (AC-TYPE-08, AC-LIC-10) live in `src/font_files.rs`.
 
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{AppContext as _, Context, IntoElement, ParentElement as _, Render, Styled as _, Window, div, px};
-use zookeepr_app::ui::{
-    fonts::{self, FontFile, HARNESS_GLYPHS, UI_FAMILY},
-    test_ids::ui_id,
-    theme::{self, StatusGlyph},
+use zookeepr_app::{
+    font_files::{FontFile, HARNESS_GLYPHS, UI_FAMILY},
+    ui::{
+        fonts,
+        test_ids::ui_id,
+        theme::{self, StatusGlyph},
+    },
 };
 
 use crate::harness::{
