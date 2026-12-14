@@ -57,6 +57,7 @@ must_exclude = [
   "crates/zookeepr/src/env/sys.rs",        # platform syscalls
   "crates/zookeepr/src/exec/sys.rs",       # platform syscalls and thread IO
   "crates/zookeepr-app/src/wsl_sys.rs",    # registry and wsl.exe IO
+  "crates/zookeepr-app/src/conn/**",       # IO shell: core connect children, wire threads; decisions live in vm/conn_state.rs and vm/attach_plan.rs
   "crates/zookeepr-app/src/ui/**",         # GPUI rendering
   "crates/zookeepr/src/lib.rs",            # module declarations only
   "crates/zookeepr-app/src/lib.rs",        # module declarations only

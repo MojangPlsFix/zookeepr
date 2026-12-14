@@ -1,0 +1,374 @@
+//! Process identity and cleanup (testing/E2E.md §2.2, §2.13): pid + start time from `/proc`, the child subreaper,
+//! reaping reparented orphans, and the scan that finds what a test left behind. Matching is only ever on the
+//! instance's `<h>` or the test's own process tree, never on a program name.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use std::sync::{LazyLock, Mutex, Once};
+
+use rustix::process::{Pid, Signal, WaitOptions};
+
+/// The fields of `/proc/<pid>/stat` the kit uses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stat {
+    /// `R`, `S`, `Z`, …
+    pub state: char,
+    pub ppid: u32,
+    pub pgrp: i32,
+    pub session: i32,
+    /// Start time in clock ticks since boot (field 22).
+    pub start: u64,
+}
+
+/// Parses `/proc/<pid>/stat` (the command name may hold spaces and parentheses; fields follow the last `)`).
+pub fn parse_stat(text: &str) -> Option<Stat> {
+    let (_, rest) = text.rsplit_once(')')?;
+    let fields: Vec<&str> = rest.split_whitespace().collect();
+    // `rest` starts at field 3 (state), so field n is `fields[n - 3]`.
+    Some(Stat {
+        state: fields.first()?.chars().next()?,
+        ppid: fields.get(1)?.parse().ok()?,
+        pgrp: fields.get(2)?.parse().ok()?,
+        session: fields.get(3)?.parse().ok()?,
+        start: fields.get(19)?.parse().ok()?,
+    })
+}
+
+pub fn stat(pid: u32) -> Option<Stat> {
+    parse_stat(&std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
+}
+
+/// The process start time of `pid`, while it exists.
+pub fn start_time(pid: u32) -> Option<u64> {
+    stat(pid).map(|s| s.start)
+}
+
+/// Whether `pid` still is the process that started at `start` and has not exited (a zombie has).
+pub fn alive(pid: u32, start: u64) -> bool {
+    stat(pid).is_some_and(|s| s.start == start && !matches!(s.state, 'Z' | 'X'))
+}
+
+fn pid(pid: u32) -> Option<Pid> {
+    Pid::from_raw(i32::try_from(pid).ok()?)
+}
+
+/// SIGKILLs `pid` if it still is the process started at `start`; returns whether a signal was sent.
+pub fn kill9(pid_: u32, start: u64) -> bool {
+    signal(pid_, start, Signal::KILL)
+}
+
+/// SIGTERMs `pid` if it still is the process started at `start`.
+pub fn sigterm(pid_: u32, start: u64) -> bool {
+    signal(pid_, start, Signal::TERM)
+}
+
+fn signal(pid_: u32, start: u64, sig: Signal) -> bool {
+    alive(pid_, start) && pid(pid_).is_some_and(|p| rustix::process::kill_process(p, sig).is_ok())
+}
+
+/// Pids the kit spawned through `std::process::Child` and waits for itself: never reaped behind its back.
+static OWNED: LazyLock<Mutex<BTreeSet<u32>>> = LazyLock::new(|| Mutex::new(BTreeSet::new()));
+
+pub fn own(pid: u32) {
+    OWNED.lock().unwrap_or_else(|e| e.into_inner()).insert(pid);
+}
+
+pub fn disown(pid: u32) {
+    OWNED.lock().unwrap_or_else(|e| e.into_inner()).remove(&pid);
+}
+
+/// Makes this test process the subreaper of its descendants (once per process), so a double-forked daemon and
+/// orphaned terminal children reparent here instead of to init.
+pub fn init_subreaper() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        if let Err(err) = rustix::process::set_child_subreaper(Some(rustix::process::getpid())) {
+            eprintln!("zookeepr-testkit: PR_SET_CHILD_SUBREAPER failed: {err}");
+        }
+    });
+}
+
+/// The pids in `/proc/self/task/*/children`.
+fn own_children() -> Vec<u32> {
+    let mut out = Vec::new();
+    for task in std::fs::read_dir("/proc/self/task").into_iter().flatten().flatten() {
+        if let Ok(text) = std::fs::read_to_string(task.path().join("children")) {
+            out.extend(text.split_whitespace().filter_map(|p| p.parse::<u32>().ok()));
+        }
+    }
+    out
+}
+
+/// Reaps exited children the kit does not wait for itself (reparented orphans); returns their pids.
+pub fn reap_orphans() -> Vec<u32> {
+    let owned = OWNED.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let mut reaped = Vec::new();
+    for child in own_children() {
+        if owned.contains(&child) || !stat(child).is_some_and(|s| s.state == 'Z') {
+            continue;
+        }
+        if let Some(p) = pid(child)
+            && matches!(rustix::process::waitpid(Some(p), WaitOptions::NOHANG), Ok(Some(_)))
+        {
+            reaped.push(child);
+        }
+    }
+    reaped
+}
+
+/// One process found by [`scan`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProcInfo {
+    pub pid: u32,
+    pub stat: Stat,
+    pub cmdline: String,
+    /// Why it matched: `exe`, `cwd`, `environ` or `descendant`.
+    pub why: &'static str,
+}
+
+/// Whether `haystack` names `home` as a path: `home` followed by `/`, NUL, `=`-free end or nothing.
+pub fn refers_to(haystack: &[u8], home: &[u8]) -> bool {
+    haystack
+        .windows(home.len())
+        .enumerate()
+        .any(|(at, w)| w == home && matches!(haystack.get(at + home.len()), None | Some(b'/' | b'\0' | b':' | b'\n')))
+}
+
+/// Pid → ppid of every live process.
+fn ppids() -> BTreeMap<u32, u32> {
+    std::fs::read_dir("/proc")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().to_str()?.parse::<u32>().ok())
+        .filter_map(|pid| Some((pid, stat(pid)?.ppid)))
+        .collect()
+}
+
+/// Whether `pid` descends from `root` in `ppids`.
+pub fn descends(ppids: &BTreeMap<u32, u32>, mut pid: u32, root: u32) -> bool {
+    for _ in 0..ppids.len() {
+        match ppids.get(&pid) {
+            Some(&parent) if parent == root => return true,
+            Some(&parent) if parent > 1 && parent != pid => pid = parent,
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// Which of `pid`'s `exe`, `cwd` or environment refers to `home`, if any.
+pub fn refers(pid: u32, home: &Path) -> Option<&'static str> {
+    let home = home.as_os_str().as_encoded_bytes();
+    let link = |name: &str| {
+        std::fs::read_link(format!("/proc/{pid}/{name}"))
+            .map(|l| l.into_os_string().into_encoded_bytes())
+            .unwrap_or_default()
+    };
+    if refers_to(&link("exe"), home) {
+        Some("exe")
+    } else if refers_to(&link("cwd"), home) {
+        Some("cwd")
+    } else if refers_to(&std::fs::read(format!("/proc/{pid}/environ")).unwrap_or_default(), home) {
+        Some("environ")
+    } else {
+        None
+    }
+}
+
+/// Every process except this one whose `exe`, `cwd` or environment refers to `home` and, when `tree` is set (one
+/// test per process, as under nextest), every descendant of this process.
+pub fn scan(home: &Path, tree: bool) -> Vec<ProcInfo> {
+    let me = std::process::id();
+    let ppids = ppids();
+    let mut out = Vec::new();
+    for (&p, _) in ppids.iter().filter(|(p, _)| **p != me) {
+        let why = match refers(p, home) {
+            Some(why) => why,
+            None if tree && descends(&ppids, p, me) => "descendant",
+            None => continue,
+        };
+        let Some(stat) = stat(p) else { continue };
+        let cmdline = std::fs::read(format!("/proc/{p}/cmdline")).unwrap_or_default();
+        out.push(ProcInfo {
+            pid: p,
+            stat,
+            cmdline: String::from_utf8_lossy(&cmdline)
+                .replace('\0', " ")
+                .trim_end()
+                .to_owned(),
+            why,
+        });
+    }
+    out
+}
+
+/// Whether this process runs exactly one test (nextest's process-per-test mode), so its whole tree is the test's.
+pub fn one_test_per_process() -> bool {
+    std::env::var("NEXTEST_EXECUTION_MODE").as_deref() == Ok("process-per-test")
+}
+
+/// A `ps`-like listing of `procs`.
+pub fn render(procs: &[ProcInfo]) -> String {
+    let mut out = String::from("PID PPID PGID SID STATE START WHY ARGS\n");
+    for p in procs {
+        out.push_str(&format!(
+            "{} {} {} {} {} {} {} {}\n",
+            p.pid, p.stat.ppid, p.stat.pgrp, p.stat.session, p.stat.state, p.stat.start, p.why, p.cmdline
+        ));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stat_fields_after_the_last_paren() {
+        let line = "4242 (zk (odd) name) S 17 4242 4242 34816 4242 4194560 1 0 0 0 0 0 0 0 20 0 1 0 987654 1 2 3";
+        assert_eq!(
+            parse_stat(line),
+            Some(Stat {
+                state: 'S',
+                ppid: 17,
+                pgrp: 4242,
+                session: 4242,
+                start: 987_654
+            })
+        );
+        assert_eq!(parse_stat("1 (x) Z 0 0 0"), None);
+        assert_eq!(parse_stat("no paren"), None);
+        assert_eq!(parse_stat("1 (x) S a 1 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 5"), None);
+    }
+
+    #[test]
+    fn own_process_is_alive_with_its_start_time() {
+        let me = std::process::id();
+        let start = start_time(me).unwrap();
+        assert!(alive(me, start));
+        assert!(!alive(me, start + 1));
+        assert!(!alive(u32::MAX, start));
+        assert!(!kill9(me, start + 1), "a different start time is never signalled");
+        assert!(!matches!(stat(me).unwrap().state, 'Z' | 'X'));
+    }
+
+    #[test]
+    fn refers_to_needs_a_path_boundary() {
+        let home = b"/tmp/zk/ab12";
+        assert!(refers_to(b"/tmp/zk/ab12", home));
+        assert!(refers_to(b"/tmp/zk/ab12/core/x", home));
+        assert!(refers_to(b"A=1\0ZOOKEEPR_HOME=/tmp/zk/ab12\0B=2", home));
+        assert!(refers_to(b"PATH=/tmp/zk/ab12/fakebin:/usr/bin", home));
+        assert!(refers_to(b"x\n/tmp/zk/ab12\n", home));
+        assert!(!refers_to(b"/tmp/zk/ab123", home));
+        assert!(!refers_to(b"/tmp/zk/ab1", home));
+        assert!(!refers_to(b"", home));
+    }
+
+    #[test]
+    fn descends_walks_the_parent_chain() {
+        let ppids: BTreeMap<u32, u32> = [(10, 1), (20, 10), (30, 20), (40, 1), (50, 50)].into();
+        assert!(descends(&ppids, 20, 10));
+        assert!(descends(&ppids, 30, 10));
+        assert!(!descends(&ppids, 40, 10));
+        assert!(!descends(&ppids, 10, 10));
+        assert!(!descends(&ppids, 50, 10), "a self-parent loop ends");
+        assert!(!descends(&ppids, 99, 10));
+        assert!(descends(&ppids, 10, 1));
+    }
+
+    #[test]
+    fn scan_finds_a_child_by_cwd_and_by_tree() {
+        let dir = std::env::temp_dir().join(format!("zk-scan-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut child = std::process::Command::new("cat")
+            .current_dir(&dir)
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        own(pid);
+        // The child changes directory and execs after the fork: wait until it has.
+        let found = crate::wait_for("the child to exec `cat` in the dir", LOADED, || {
+            let found = scan(&dir, false);
+            (found.len() == 1 && found[0].cmdline == "cat").then_some(found)
+        });
+        assert_eq!(
+            found.iter().map(|p| (p.pid, p.why)).collect::<Vec<_>>(),
+            vec![(pid, "cwd")]
+        );
+        assert_eq!(found[0].cmdline, "cat");
+        assert!(render(&found).contains(&format!("{pid} {} ", std::process::id())));
+        let other = std::env::temp_dir().join("zk-scan-nothing-here");
+        assert!(scan(&other, false).is_empty());
+        assert!(scan(&other, true).iter().any(|p| p.pid == pid && p.why == "descendant"));
+        drop(child.stdin.take());
+        child.wait().unwrap();
+        disown(pid);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Waits on observable process state only; the deadline is a limit for a loaded machine, never a pacing.
+    const LOADED: std::time::Duration = std::time::Duration::from_secs(120);
+
+    #[test]
+    fn orphans_are_reaped_owned_children_are_not() {
+        init_subreaper();
+        let me = std::process::id();
+        // An owned child that exits stays for its owner's `wait`.
+        let mut owned = std::process::Command::new("true").spawn().unwrap();
+        own(owned.id());
+        crate::wait_for("the owned child to exit", LOADED, || {
+            stat(owned.id()).is_some_and(|s| s.state == 'Z').then_some(())
+        });
+        assert!(!reap_orphans().contains(&owned.id()));
+        assert!(
+            stat(owned.id()).is_some_and(|s| s.state == 'Z'),
+            "still there for its owner"
+        );
+        assert!(owned.wait().unwrap().success());
+        disown(owned.id());
+
+        // A grandchild orphaned by its parent reparents here and is reaped. It blocks on a FIFO this test holds,
+        // so it outlives its shell whatever the load (a shell may reap a background job that already ended).
+        let dir = std::env::temp_dir().join(format!("zk-orphan-{me}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let fifo = dir.join("hold");
+        crate::block::mkfifo(&fifo).unwrap();
+        let holder = std::fs::OpenOptions::new().read(true).write(true).open(&fifo).unwrap();
+        let out = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(format!(
+                "cat {} > /dev/null 2>&1 & echo $!",
+                crate::sh_quote(fifo.to_str().unwrap())
+            ))
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        let orphan: u32 = String::from_utf8(out.stdout).unwrap().trim().parse().unwrap();
+        let start = start_time(orphan).expect("the orphan is alive: it blocks on the FIFO");
+        crate::wait_for("the orphan to reparent here", LOADED, || {
+            stat(orphan)
+                .is_some_and(|s| s.start == start && s.ppid == me)
+                .then_some(())
+        });
+        // Released only once it has the FIFO open: an open after the release would wait for a writer forever.
+        crate::wait_for("the orphan to open the FIFO", LOADED, || {
+            let fds = std::fs::read_dir(format!("/proc/{orphan}/fd")).ok()?;
+            fds.flatten()
+                .any(|fd| std::fs::read_link(fd.path()).is_ok_and(|target| target == fifo))
+                .then_some(())
+        });
+        assert!(!reap_orphans().contains(&orphan), "a running orphan is never reaped");
+        assert!(alive(orphan, start));
+        drop(holder);
+        crate::wait_for("the orphan to be reaped", LOADED, || {
+            reap_orphans().contains(&orphan).then_some(())
+        });
+        assert!(stat(orphan).is_none_or(|s| s.start != start), "reaped: its pid is gone");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

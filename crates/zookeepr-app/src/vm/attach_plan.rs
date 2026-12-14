@@ -1,0 +1,204 @@
+//! Attach planning for one environment (M1.U12; D8, PLAN §Attach, AC-PROTO-25): the visible tab is attached and
+//! owns the terminal's size; the two most recently visible tabs stay attached behind it (an LRU of
+//! [`LRU_ATTACHED`]) so switching back costs no repaint; every other tab is detached (`CLOSE`, empty payload) and
+//! its mirror freed.
+//!
+//! Only the visible attachment resizes ([`AttachPlan::may_resize`]): hidden ones keep their last geometry. After a
+//! reconnect every stream is gone; only the visible tab is attached again (a full resync: its paint replaces the
+//! frozen mirror). Pure: the connection layer performs the [`Step`]s.
+
+/// `limits.lru_attached_tabs` (D8): hidden tabs kept attached.
+pub const LRU_ATTACHED: usize = 2;
+
+/// What to send for one selection change.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Step {
+    /// `terminal.attach` this terminal (as the size owner).
+    pub attach: Option<String>,
+    /// `CLOSE` these streams and drop their mirrors, oldest first.
+    pub detach: Vec<String>,
+}
+
+/// The attached set: the visible tab, then the hidden ones, most recently visible first.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AttachPlan {
+    visible: Option<String>,
+    hidden: Vec<String>,
+}
+
+impl AttachPlan {
+    /// The visible tab.
+    pub fn visible(&self) -> Option<&str> {
+        self.visible.as_deref()
+    }
+
+    /// Every attached tab: the visible one first, then the LRU.
+    pub fn attached(&self) -> impl Iterator<Item = &str> {
+        self.visible.iter().chain(&self.hidden).map(String::as_str)
+    }
+
+    pub fn is_attached(&self, id: &str) -> bool {
+        self.attached().any(|a| a == id)
+    }
+
+    /// Only the visible attachment sends `RESIZE`.
+    pub fn may_resize(&self, id: &str) -> bool {
+        self.visible.as_deref() == Some(id)
+    }
+
+    /// Tab `id` becomes visible: attached when it is not already, the previous visible tab joins the LRU, and the
+    /// LRU's overflow is detached.
+    pub fn show(&mut self, id: &str) -> Step {
+        if self.visible.as_deref() == Some(id) {
+            return Step::default();
+        }
+        let attach = match self.hidden.iter().position(|h| h == id) {
+            Some(i) => {
+                self.hidden.remove(i);
+                None
+            }
+            None => Some(id.to_owned()),
+        };
+        if let Some(previous) = self.visible.replace(id.to_owned()) {
+            self.hidden.insert(0, previous);
+        }
+        Step {
+            attach,
+            detach: self.trim(),
+        }
+    }
+
+    /// No tab is visible (a project without tabs): the visible tab joins the LRU.
+    pub fn hide(&mut self) -> Step {
+        if let Some(previous) = self.visible.take() {
+            self.hidden.insert(0, previous);
+        }
+        Step {
+            attach: None,
+            detach: self.trim(),
+        }
+    }
+
+    /// The terminal is gone (closed, removed, or its stream ended): forgotten without a `CLOSE`. Returns whether
+    /// it was attached.
+    pub fn forget(&mut self, id: &str) -> bool {
+        if self.visible.as_deref() == Some(id) {
+            self.visible = None;
+            return true;
+        }
+        let before = self.hidden.len();
+        self.hidden.retain(|h| h != id);
+        self.hidden.len() != before
+    }
+
+    /// The connection was lost: every stream is gone. Returns the hidden tabs whose mirrors are freed; the visible
+    /// tab keeps its (frozen) mirror until [`AttachPlan::resync`].
+    pub fn lost(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.hidden)
+    }
+
+    /// A new connection: attach the visible tab again; its paint replaces the frozen mirror.
+    pub fn resync(&mut self) -> Step {
+        Step {
+            attach: self.visible.clone(),
+            detach: self.lost(),
+        }
+    }
+
+    fn trim(&mut self) -> Vec<String> {
+        let mut detach = self.hidden.split_off(self.hidden.len().min(LRU_ATTACHED));
+        detach.reverse();
+        detach
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn step(attach: Option<&str>, detach: &[&str]) -> Step {
+        Step {
+            attach: attach.map(str::to_owned),
+            detach: detach.iter().map(|s| s.to_string()).collect(),
+        }
+    }
+
+    fn set(plan: &AttachPlan) -> Vec<&str> {
+        plan.attached().collect()
+    }
+
+    /// AC-PROTO-25: A→B→C→D leaves {D (owner), C, B}; A is detached. Re-selecting B makes it the owner without
+    /// an attach.
+    #[test]
+    fn visible_plus_lru_two() {
+        let mut plan = AttachPlan::default();
+        assert_eq!(plan.show("A"), step(Some("A"), &[]));
+        assert_eq!(plan.show("B"), step(Some("B"), &[]));
+        assert_eq!(plan.show("C"), step(Some("C"), &[]));
+        assert_eq!(plan.show("D"), step(Some("D"), &["A"]));
+        assert_eq!(set(&plan), ["D", "C", "B"]);
+        assert!(plan.may_resize("D"));
+        assert!(!plan.may_resize("C") && !plan.may_resize("B") && !plan.may_resize("A"));
+        assert!(!plan.is_attached("A"));
+        assert!(plan.is_attached("D") && plan.is_attached("C") && plan.is_attached("B"));
+
+        assert_eq!(plan.show("B"), step(None, &[]));
+        assert_eq!(set(&plan), ["B", "D", "C"]);
+        assert_eq!(plan.visible(), Some("B"));
+        assert!(plan.may_resize("B") && !plan.may_resize("D"));
+        assert_eq!(plan.show("B"), Step::default(), "already visible");
+    }
+
+    #[test]
+    fn hide_keeps_the_tab_in_the_lru() {
+        let mut plan = AttachPlan::default();
+        plan.show("A");
+        plan.show("B");
+        plan.show("C");
+        assert_eq!(plan.hide(), step(None, &["A"]));
+        assert_eq!(plan.visible(), None);
+        assert_eq!(set(&plan), ["C", "B"]);
+        assert_eq!(plan.hide(), Step::default());
+        assert_eq!(plan.show("B"), step(None, &[]));
+    }
+
+    #[test]
+    fn overflow_detaches_oldest_first() {
+        let mut plan = AttachPlan::default();
+        plan.show("A");
+        plan.show("B");
+        plan.show("C");
+        plan.forget("C");
+        plan.show("D");
+        assert_eq!(set(&plan), ["D", "B", "A"]);
+        plan.hidden.push("X".into());
+        assert_eq!(plan.show("E"), step(Some("E"), &["X", "A"]));
+    }
+
+    #[test]
+    fn forget_drops_without_close() {
+        let mut plan = AttachPlan::default();
+        plan.show("A");
+        plan.show("B");
+        assert!(plan.forget("A"));
+        assert!(!plan.forget("A"));
+        assert!(plan.forget("B"));
+        assert_eq!(plan.visible(), None);
+        assert_eq!(set(&plan), Vec::<&str>::new());
+        assert!(!plan.forget("Z"));
+    }
+
+    /// Full resync on reattach (M1.U15): hidden mirrors are freed, the visible tab is attached again.
+    #[test]
+    fn reconnect_reattaches_only_the_visible_tab() {
+        let mut plan = AttachPlan::default();
+        plan.show("A");
+        plan.show("B");
+        plan.show("C");
+        assert_eq!(plan.resync(), step(Some("C"), &["B", "A"]));
+        assert_eq!(set(&plan), ["C"]);
+        assert_eq!(plan.show("A"), step(Some("A"), &[]));
+        assert_eq!(plan.lost(), vec!["C".to_owned()]);
+        assert_eq!(AttachPlan::default().resync(), Step::default());
+    }
+}

@@ -3,6 +3,8 @@
 //! Boundary: no deciding logic here; excluded from mutation testing and covered by the UI pixel tests (D18a).
 
 pub mod actions;
+pub mod close_confirm;
+pub mod env_chooser;
 #[cfg(feature = "ui-test")]
 pub mod fixture;
 pub mod fonts;

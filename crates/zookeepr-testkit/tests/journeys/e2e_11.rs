@@ -1,0 +1,136 @@
+//! E2E-11 · Managed-terminal CLI without a reachable socket (M1: `zookeepr project list`; the `status` form and the
+//! usage reporter join in M3/M4). Each case runs as a command line typed into a real terminal and through
+//! `Cli::managed` with that terminal's environment.
+
+use std::collections::BTreeSet;
+use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+use std::os::unix::net::UnixListener;
+use std::path::{Path, PathBuf};
+
+use serde_json::{Value, json};
+use zookeepr_testkit::{Cli, Instance, TestApp, sh_quote, zk_journey};
+
+const HINT: &str = "escalated permissions";
+
+/// The names in `<state>`, to show a managed call created nothing there.
+fn state_names(inst: &Instance) -> BTreeSet<String> {
+    std::fs::read_dir(inst.state())
+        .expect("state dir")
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect()
+}
+
+fn assert_denied(error: &Value, case: &str) {
+    assert_eq!(error["code"], "sandbox_denied", "{case}: {error}");
+    let hint = error["hint"].as_str().unwrap_or_default();
+    assert!(hint.contains(HINT), "{case}: hint {hint:?}");
+}
+
+/// A managed case: name, socket, extra variables.
+type Case = (&'static str, PathBuf, Vec<(&'static str, &'static str)>);
+
+fn cases(inst: &Instance) -> Vec<Case> {
+    let missing = inst.path("run/missing.sock");
+    let stale = inst.path("test/stale.sock");
+    drop(UnixListener::bind(&stale).expect("bind the stale socket"));
+    let locked = inst.path("test/locked");
+    std::fs::create_dir(&locked).expect("locked dir");
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).expect("chmod 000");
+    vec![
+        ("ENOENT", missing, vec![]),
+        ("ECONNREFUSED", stale, vec![]),
+        ("EACCES", locked.join("core.sock"), vec![]),
+        (
+            "EPERM",
+            inst.socket().to_path_buf(),
+            vec![("ZOOKEEPR_TEST_FAULT", "connect.eperm")],
+        ),
+    ]
+}
+
+fn socket_kind(path: &Path) -> Option<bool> {
+    std::fs::symlink_metadata(path).ok().map(|m| m.file_type().is_socket())
+}
+
+zk_journey! {
+    id = "E2E-11", milestone = "M1", platforms = "linux,windows", tier = "fast",
+    fn e2e_11_managed_cli_sandbox_denied(j) {
+        assert!(rustix::process::geteuid().as_raw() != 0, "E2E-11 never runs as root (E2E.md §2.12 rule 9)");
+        let inst = j.instance(|b| b);
+        let mut app = TestApp::connect(&inst);
+        let t = app.shell("");
+        let stream = app.attach(&t, 120, 32, true);
+        app.until_painted(stream);
+        let tenv = app.terminal_env(&t);
+        assert_eq!(tenv.get("ZOOKEEPR_SOCKET").map(Path::new), Some(inst.socket()), "a managed terminal");
+        let daemon = inst.daemon();
+        let serving: Vec<u32> = inst.serve_processes().iter().map(|p| p.pid).collect();
+        assert_eq!(serving, vec![daemon.pid]);
+        let state = state_names(&inst);
+
+        for (case, socket, extra) in cases(&inst) {
+            let stale_before = socket_kind(&socket);
+            j.step(
+                &format!("{case}: sandbox_denied, nothing spawned"),
+                &["AC-CLI-05", "AC-SEC-07", "AC-CORE-52"],
+                || {
+                    let mut cli = Cli::managed(&inst, &tenv).socket(&socket).args(["project", "list"]);
+                    for (k, v) in &extra {
+                        cli = cli.env(k, *v);
+                    }
+                    let out = cli.run();
+                    assert_denied(out.assert_err("sandbox_denied"), case);
+
+                    let vars: String = extra.iter().map(|(k, v)| format!("{k}={v} ")).collect();
+                    let typed = app.run_in_shell(
+                        stream,
+                        &format!("ZOOKEEPR_SOCKET={} {vars}zookeepr project list", sh_quote(socket.to_str().unwrap())),
+                    );
+                    assert_eq!(typed.exit, 3, "{case} in the terminal: {typed:?}");
+                    let envelope = typed.json();
+                    assert_eq!(envelope["ok"], false);
+                    assert_denied(&envelope["error"], &format!("{case} in the terminal"));
+
+                    assert_eq!(socket_kind(&socket), stale_before, "{case}: the socket path is untouched");
+                    if case != "EACCES" {
+                        let dir = socket.parent().unwrap();
+                        for name in ["core.lock", "spawn.lock"] {
+                            assert!(dir == inst.state() || !dir.join(name).exists(), "{case}: {name} next to the bogus socket");
+                        }
+                    }
+                    assert_eq!(state_names(&inst), state, "{case}: nothing new in <state>");
+                    let now: Vec<u32> = inst.serve_processes().iter().map(|p| p.pid).collect();
+                    assert_eq!(now, serving, "{case}: no core serve started");
+                    assert!(inst.daemon().same_process(&daemon), "{case}: the daemon is the same process");
+                },
+            );
+        }
+        drop(app);
+        inst.assert_sentinels_untouched();
+
+        let control = j.instance(|b| b);
+        j.step("control: unmanaged over a missing socket autostarts exactly one daemon", &["AC-CORE-03"], || {
+            assert!(control.try_daemon().is_none());
+            assert_eq!(control.cli().args(["project", "list"]).run().assert_ok(), &json!([]));
+            let serving = control.serve_processes();
+            assert_eq!(serving.len(), 1, "{serving:?}");
+            let daemon = control.daemon();
+            let exe = daemon.exe().expect("daemon exe");
+            assert!(exe.starts_with(&control.layout().core), "runs from the versioned copy: {}", exe.display());
+            assert_eq!(exe.file_name().and_then(|n| n.to_str()), Some("zookeepr"));
+            for path in [control.layout().core_lock(), control.layout().spawn_lock(), control.socket().to_path_buf()] {
+                assert!(path.exists(), "{} exists", path.display());
+            }
+        });
+        j.step("control: unmanaged over a stale socket autostarts exactly one daemon", &["AC-CORE-03", "AC-CORE-06"], || {
+            let mut old = control.daemon();
+            old.kill9();
+            old.wait_exit(std::time::Duration::from_secs(1));
+            assert_eq!(socket_kind(control.socket()), Some(true), "the stale socket remains");
+            assert_eq!(control.cli().args(["project", "list"]).run().assert_ok(), &json!([]));
+            assert_eq!(control.serve_processes().len(), 1);
+            assert!(!control.daemon().same_process(&old));
+        });
+    }
+}

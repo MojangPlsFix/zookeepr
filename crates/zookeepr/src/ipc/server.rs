@@ -231,6 +231,14 @@ impl Shared {
         self.clock.is_virtual()
     }
 
+    /// Advances the virtual clock by `ms` and returns its new reading once every timer due by it has fired (a
+    /// real clock does not move).
+    pub(crate) fn advance_clock(&self, ms: u64) -> u64 {
+        let now = self.clock.advance(ms);
+        self.sync_timers();
+        now
+    }
+
     /// Returns once the timer thread has fired every deadline due by the clock's current reading.
     pub(crate) fn sync_timers(&self) {
         let Some(timer) = &self.timer else { return };
@@ -493,6 +501,12 @@ impl Server {
             }
             stop = self.shared.stopped.wait(stop).unwrap_or_else(PoisonError::into_inner);
         }
+    }
+
+    /// Advances the daemon's virtual clock by `ms`; returns the new reading once every timer due by it has fired.
+    /// The in-process form of the `test-hooks` wire method (tests drive idle exit with it in every build).
+    pub fn advance_clock(&self, ms: u64) -> u64 {
+        self.shared.advance_clock(ms)
     }
 
     /// Drains and stops serving (the same as dropping the server).

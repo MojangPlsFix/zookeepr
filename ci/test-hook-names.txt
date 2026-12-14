@@ -1,0 +1,76 @@
+# Test-hook names (D18b, PLAN §Test hooks, acceptance/core.md AC-ENV-18, usage-build.md AC-BUILD-19).
+# Every name here exists only in `test-hooks` / `ui-test` builds. `just no-test-hooks` (and release.yml) greps the
+# release `zookeepr` and `zookeepr-app` binaries for each line and checks the resolved feature graph; any hit fails.
+# One name per line, matched literally; `#` starts a comment line. A task that adds a hook appends it here in the
+# same PR.
+#
+# HOLD points that are also product names (`worktree.create`, `usage.fetch`: a wire method and an operation) are not
+# listed: they appear in release builds as product strings. Their hook is `ZOOKEEPR_TEST_HOLD`, covered below.
+
+# The prefix of every hook variable (daemon, app and testkit-only knobs alike).
+ZOOKEEPR_TEST_
+
+# Daemon-side hooks (bootstrap or direct `core serve` only).
+ZOOKEEPR_TEST_CLOCK
+ZOOKEEPR_TEST_BOOT_ID_FILE
+ZOOKEEPR_TEST_BUILD
+ZOOKEEPR_TEST_HOLD
+ZOOKEEPR_TEST_FAULT
+ZOOKEEPR_TEST_CLIENT_QUEUE_CAP
+ZOOKEEPR_TEST_PROTO
+ZOOKEEPR_TEST_FS_AUDIT
+ZOOKEEPR_TEST_HTTP_TIMEOUT_MS
+ZOOKEEPR_TEST_INTEROP_LAUNCHER
+ZOOKEEPR_TEST_REGISTRY_FILE
+ZOOKEEPR_TEST_SPAWN_LOG
+ZOOKEEPR_TEST_PROC_ROOT
+ZOOKEEPR_TEST_CONPTY
+ZOOKEEPR_TEST_JOB
+ZOOKEEPR_TEST_REAL_GIT
+
+# App-side hooks.
+ZOOKEEPR_TEST_ENVS
+ZOOKEEPR_TEST_UI_BACKEND
+ZOOKEEPR_TEST_UI_REPORT
+ZOOKEEPR_TEST_UI_ADAPTER
+ZOOKEEPR_TEST_UI_SHOTS
+ZOOKEEPR_TEST_UI_GOLDEN_UPDATE
+ZOOKEEPR_TEST_UI_LOG
+
+# Testkit-only knobs (read by the testkit, never passed to a daemon).
+ZOOKEEPR_TEST_SCALE
+ZOOKEEPR_TEST_SEED
+ZOOKEEPR_TEST_CAPS
+ZOOKEEPR_TEST_KEEP_ARTIFACTS
+ZOOKEEPR_TEST_BIN_DIR
+ZOOKEEPR_TEST_WSL_DISTRO
+ZOOKEEPR_TEST_ALLOW_WSL_SHUTDOWN
+
+# Wire methods and command-line switches.
+test.clock
+test.release
+test.screen_dump
+--e2e-control
+--fixture
+
+# The bootstrap channel.
+test/bootstrap.toml
+
+# Cargo features.
+test-hooks
+ui-test
+
+# FAULT points (`ZOOKEEPR_TEST_FAULT=<point>`).
+store.after_tmp
+store.after_bak
+store.mid_replace
+store.before_dirsync
+reader.panic
+spawn.after_first
+connect.eperm
+proto.reject
+
+# HOLD points (`ZOOKEEPR_TEST_HOLD=<point>` + `test.release`) that are not product names.
+worktree.remove.wait_exit
+usage.after_provider
+resume.spawn

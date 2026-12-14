@@ -3,7 +3,9 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use zookeepr::env::shell_integration::{CMD_PROMPT, pwsh_command};
+use zookeepr::env::shell_integration::CMD_PROMPT;
+#[cfg(unix)]
+use zookeepr::env::shell_integration::pwsh_command;
 use zookeepr::term::spawn::{self, Launch, Lookup, Os, Program, ShellFacts};
 
 /// Every file exists; nothing is found by name.
@@ -41,7 +43,9 @@ fn var<'a>(env: &'a [(OsString, OsString)], name: &str) -> Option<&'a str> {
     env.iter().find(|(k, _)| k == name).map(|(_, v)| v.to_str().unwrap())
 }
 
+/// The plan joins paths with the host's separator, and bash/zsh/fish only run on Unix hosts.
 #[test]
+#[cfg(unix)]
 fn unix_shells_with_an_integration_are_rewritten_and_stay_login_shells() {
     let (launch, env) = plan(Os::Unix, "/usr/bin/bash", Some(DIR), &[]);
     assert_eq!(

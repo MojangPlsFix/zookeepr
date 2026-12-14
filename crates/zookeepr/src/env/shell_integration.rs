@@ -396,6 +396,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn bash_gets_rcfile_and_login_flag_via_env() {
         let mut env = vars(&[("A", "1"), ("ZOOKEEPR_SHELL_LOGIN", "stale")]);
         let out = inject(
@@ -432,6 +433,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn zsh_saves_the_users_zdotdir_and_keeps_argv() {
         let mut env = vars(&[("ZDOTDIR", "/home/u/zdot"), ("A", "1")]);
         let out = inject(

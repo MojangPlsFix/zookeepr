@@ -6,6 +6,9 @@
 mod harness;
 
 mod a11y;
+mod close;
+mod conn;
+mod env_chooser;
 mod grid;
 mod harness_selftest;
 mod key;

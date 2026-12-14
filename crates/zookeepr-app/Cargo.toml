@@ -105,3 +105,9 @@ path = "tests/fast_keymap.rs"
 [[test]]
 name = "fast_terminal_input"
 path = "tests/fast_terminal_input.rs"
+
+# `conn/instance.rs` (M1.U21): `app.lock` freed by a crash, per home; a second `zookeepr-app` launch (AC-CORE-39).
+[[test]]
+name = "single_instance"
+path = "tests/single_instance.rs"
+required-features = ["gui"]

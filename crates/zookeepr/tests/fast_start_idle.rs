@@ -1,6 +1,7 @@
 //! Idle exit in-process over real sockets with the virtual clock (M1.D8): `keepalive` and `reporter`
 //! connections are not counted, `app`/`cli` ones hold the daemon up, the deadline is 60 s after the last counted
-//! client left or the terminal counts dropped to zero, and `test.clock` answers after the timer has fired
+//! client left or the terminal counts dropped to zero, and `Server::advance_clock` (the in-process form of the
+//! `test-hooks` wire method `test.clock`) returns after the timer has fired
 //! (AC-CORE-10, -11, -12, -13 in-process forms). Part of the mutation suite.
 #![cfg(unix)]
 
@@ -132,12 +133,6 @@ impl Client {
             }
         }
     }
-
-    fn advance(&mut self, ms: u64) -> u64 {
-        self.call("test.clock", json!({"advance_ms":ms}))["now_ms"]
-            .as_u64()
-            .expect("now_ms")
-    }
 }
 
 /// Watches for the server's stop reason on a helper thread.
@@ -161,11 +156,11 @@ fn keepalive_and_reporter_do_not_hold_the_daemon() {
     let rx = stop_watch(&server);
     let _keeper = home.client("keepalive");
     let mut reporter = home.client("reporter");
-    assert_eq!(reporter.advance(59_999), T0 + 59_999);
+    assert_eq!(server.advance_clock(59_999), T0 + 59_999);
     assert_eq!(stopped(&rx), None);
     assert_eq!(reporter.call("core.status", json!({}))["running"], true);
-    assert_eq!(reporter.advance(1), T0 + 60_000);
-    // `test.clock` answers after the due timer fired, so the stop request is already recorded.
+    assert_eq!(server.advance_clock(1), T0 + 60_000);
+    // `advance_clock` returns after the due timer fired, so the stop request is already recorded.
     assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Ok(StopKind::Idle));
 }
 
@@ -175,18 +170,18 @@ fn counted_client_moves_the_deadline() {
     let home = Home::new();
     let server = home.serve(0, 0);
     let rx = stop_watch(&server);
-    let mut reporter = home.client("reporter");
-    reporter.advance(30_000);
+    let _reporter = home.client("reporter");
+    server.advance_clock(30_000);
     let mut cli = home.client("cli");
     assert_eq!(cli.call("core.status", json!({}))["running"], true);
-    reporter.advance(10_000);
-    assert_eq!(reporter.advance(50_000), T0 + 90_000);
+    server.advance_clock(10_000);
+    assert_eq!(server.advance_clock(50_000), T0 + 90_000);
     assert_eq!(stopped(&rx), None, "a counted client holds the daemon up");
     drop(cli);
     // The close is processed on the daemon's reader thread; once it is, the exit is 60 s later.
     for second in 1..60 {
         thread::sleep(Duration::from_millis(1));
-        reporter.advance(1_000);
+        server.advance_clock(1_000);
         assert_eq!(
             stopped(&rx),
             None,
@@ -199,7 +194,7 @@ fn counted_client_moves_the_deadline() {
             start.elapsed() < Duration::from_secs(10),
             "no idle exit after the cli connection closed"
         );
-        reporter.advance(1_000);
+        server.advance_clock(1_000);
         thread::sleep(Duration::from_millis(1));
     }
 }
@@ -211,16 +206,16 @@ fn terminal_counts_hold_the_daemon_and_restart_it_from_zero() {
     let server = home.serve(0, 1);
     let rx = stop_watch(&server);
     let mut reporter = home.client("reporter");
-    reporter.advance(120_000);
+    server.advance_clock(120_000);
     assert_eq!(stopped(&rx), None);
     server.set_terminals(2, 0);
-    reporter.advance(120_000);
+    server.advance_clock(120_000);
     assert_eq!(stopped(&rx), None);
     assert_eq!(reporter.call("core.status", json!({}))["live_terminals"], 2);
     server.set_terminals(0, 0);
-    reporter.advance(59_999);
+    server.advance_clock(59_999);
     assert_eq!(stopped(&rx), None);
-    reporter.advance(1);
+    server.advance_clock(1);
     assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Ok(StopKind::Idle));
 }
 

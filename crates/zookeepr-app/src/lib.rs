@@ -4,6 +4,8 @@
 //! `ui/` holds rendering only and is the one module behind the default `gui` feature, so `vm/`, `wsl` and
 //! `font_files` build, test and mutation-test without GPUI (`--no-default-features`).
 
+#[cfg(feature = "gui")]
+pub mod conn;
 pub mod dozen;
 pub mod font_files;
 #[cfg(feature = "gui")]

@@ -10,6 +10,52 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+# The binaries under test (`target/e2e/bin/`, `just e2e-build`) are `test-hooks` builds: this enables the int and
+# e2e targets that drive them (`just test-int`, `just e2e`). Plain `cargo nextest run` builds only the kit's own tests.
+test-hooks = []
+
 [dependencies]
 zookeepr-proto.workspace = true
 zookeepr-vt.workspace = true
+# Wire messages, CLI envelopes, `fake.log`, `timeline.jsonl` and the wire transcripts (all JSON).
+serde_json = "1"
+# The fake harness's `<h>/fake/plan.toml` (testing/E2E.md §2.4), read as a plain table; already in the tree (app).
+toml = "1"
+
+[target.'cfg(unix)'.dependencies]
+# Process identity and cleanup without `unsafe`: `/proc` start times are read as files, but SIGKILL, the child
+# subreaper, `waitpid` of reparented orphans, FIFOs (`mknodat`) and the fake harness's raw mode need syscalls.
+rustix = { version = "1.1", features = ["fs", "process", "termios"] }
+# `zk-test-block` and the fake harness exit 0 on SIGTERM/SIGHUP and ignore SIGHUP with `--ignore-hup`: safe signal
+# registration (the registry it wraps is already in the tree through the daemon).
+signal-hook = { version = "0.3", default-features = false, features = ["iterator"] }
+
+[[bin]]
+name = "zk-test-block"
+path = "src/bin/zk-test-block.rs"
+
+[[bin]]
+name = "zk-emit"
+path = "src/bin/zk-emit.rs"
+
+[[bin]]
+name = "zk-fake-harness"
+path = "src/bin/zk-fake-harness.rs"
+
+# The kit's own helper programs against real pipes and PTY-less stdio (no daemon).
+[[test]]
+name = "helpers"
+path = "tests/helpers.rs"
+
+# The kit itself against the `test-hooks` daemon of `target/e2e/bin/` (an int suite: `just test-int`).
+[[test]]
+name = "kit"
+path = "tests/kit.rs"
+required-features = ["test-hooks"]
+
+# E2E journeys (testing/E2E.md §3), wire level in M1; they drive `target/e2e/bin/` (`just e2e`).
+[[test]]
+name = "e2e_journeys"
+path = "tests/e2e_journeys.rs"
+required-features = ["test-hooks"]

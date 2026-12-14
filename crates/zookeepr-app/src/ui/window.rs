@@ -4,6 +4,11 @@
 //! No flash: the window background is opaque, GPUI's Windows class brush is black and X11/Wayland windows have no
 //! content before the first frame, and the root's first frame paints only `colors.bg` (AC-TOK-16). This file is
 //! the IO shell of `vm/ui_state.rs`: the state dir, the real filesystem, and the GPUI window options.
+//!
+//! Startup (M1.U12, M1.U21): the app takes `app.lock` in its state dir; when another app holds it, this launch
+//! sends `app.activate` through the native core and exits without a window. The primary app connects the root
+//! view to the native environment through `zookeepr core connect` (the `zookeepr` next to this executable, else
+//! on `PATH`).
 
 use std::fs;
 use std::io::{self, Write as _};
@@ -15,8 +20,13 @@ use gpui::{
     WindowOptions, point, px, size,
 };
 use zookeepr_proto::layout::{self, ENV_KEYS, Platform};
+use zookeepr_proto::msg::Settings;
 
+use crate::conn::env::EnvSpec;
+use crate::conn::instance::{self, Instance};
+use crate::conn::{Launch, bin_name, locate_zookeepr};
 use crate::ui::{fonts, root::RootView};
+use crate::vm::rail::NATIVE_ID;
 use crate::vm::ui_state::{FaultPoint, Placement, Rect, Source, UiFs, UiState, UiStore, placement};
 
 /// `copy.window_title` (D30).
@@ -162,9 +172,27 @@ pub fn window_options(ui: &UiState, cx: &App) -> WindowOptions {
     }
 }
 
-/// Opens the main window with the root view. A missing `ui.json` (first run) is written right away, so it
-/// exists after one start (AC-PERSIST-01); later changes are written debounced and on close.
-pub fn open_main_window(cx: &mut App, ui: UiState, store: Option<UiStore>, first_run: bool) {
+/// The native environment's `core connect` launch: the `zookeepr` beside this executable, else on `PATH`. When
+/// neither exists, the bare name is spawned and fails like an absent core (the banner says "Core not running").
+pub fn native_launch() -> Launch {
+    let exe = std::env::current_exe().ok();
+    let zookeepr = locate_zookeepr(exe.as_deref(), std::env::var_os("PATH"));
+    Launch::native(zookeepr.unwrap_or_else(|| PathBuf::from(bin_name())))
+}
+
+/// The environments the app connects to. WSL distros join once their core is deployed (M1.W2); the native one is
+/// always first.
+pub fn environments() -> Vec<EnvSpec> {
+    vec![EnvSpec {
+        id: NATIVE_ID.to_owned(),
+        name: if cfg!(windows) { "Windows" } else { "Linux" }.to_owned(),
+        launch: Some(native_launch()),
+    }]
+}
+
+/// Opens the main window with the root view connected to `envs`. A missing `ui.json` (first run) is written right
+/// away, so it exists after one start (AC-PERSIST-01); later changes are written debounced and on close.
+pub fn open_main_window(cx: &mut App, ui: UiState, store: Option<UiStore>, first_run: bool, envs: Vec<EnvSpec>) {
     let options = window_options(&ui, cx);
     let opened = cx.open_window(options, move |window, cx| {
         let root = cx.new(|cx| {
@@ -176,11 +204,10 @@ pub fn open_main_window(cx: &mut App, ui: UiState, store: Option<UiStore>, first
             root
         });
         let weak = root.downgrade();
-        // No transport yet: the layout appears right after the black first frame. The native environment's first
-        // snapshot takes over this trigger with the attach manager (M1.U12).
+        // The first frame is the all-bg one; the connected layout follows on the next.
         let first = weak.clone();
-        window.on_next_frame(move |_, cx| {
-            let _ = first.update(cx, |root, cx| root.show_layout(cx));
+        window.on_next_frame(move |window, cx| {
+            let _ = first.update(cx, |root, cx| root.connect(envs, Settings::default(), window, cx));
         });
         window.on_window_should_close(cx, move |_, cx| {
             // The view may already be gone; nothing is left to write then.
@@ -198,15 +225,32 @@ pub fn open_main_window(cx: &mut App, ui: UiState, store: Option<UiStore>, first
     .detach();
 }
 
-/// Runs the app: resolves the state dir, loads `ui.json`, opens the main window, quits when it closes.
+/// Runs the app: resolves the state dir, takes `app.lock` (or activates the running app and exits), loads
+/// `ui.json`, opens the main window connected to the environments, quits when it closes.
 pub fn run() {
-    let loaded = match state_dir() {
-        Ok(dir) => Some(load_ui_state(&dir)),
+    let dir = state_dir();
+    let lock = match &dir {
+        Ok(dir) => match instance::acquire(dir) {
+            Ok(Instance::Primary(lock)) => Some(lock),
+            Ok(Instance::Secondary) => second_launch(),
+            Err(e) => {
+                eprintln!(
+                    "zookeepr-app: ERROR {}: {e}; running without the single-instance lock",
+                    dir.display()
+                );
+                None
+            }
+        },
+        Err(_) => None,
+    };
+    let loaded = match &dir {
+        Ok(dir) => Some(load_ui_state(dir)),
         Err(e) => {
             eprintln!("zookeepr-app: ERROR no state dir, window state is not persisted: {e}");
             None
         }
     };
+    let envs = environments();
     gpui_platform::application().run(move |cx: &mut App| {
         if let Err(e) = fonts::register(cx.text_system()) {
             eprintln!("zookeepr-app: ERROR embedded fonts: {e:#}");
@@ -215,7 +259,7 @@ pub fn run() {
             Some((ui, store, source)) => (ui, Some(store), source == Source::Empty),
             None => (UiState::default(), None, false),
         };
-        open_main_window(cx, ui, store, first_run);
+        open_main_window(cx, ui, store, first_run, envs);
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();
@@ -223,4 +267,17 @@ pub fn run() {
         })
         .detach();
     });
+    // Held until the app exits.
+    drop(lock);
+}
+
+/// Another app holds `app.lock`: ask it to show itself through the native core, then exit (D9, AC-CORE-38).
+fn second_launch() -> ! {
+    match instance::activate(&native_launch(), instance::ACTIVATE_TIMEOUT) {
+        Ok(_) => std::process::exit(0),
+        Err(e) => {
+            eprintln!("zookeepr-app: ERROR another zookeepr-app is running and could not be activated: {e}");
+            std::process::exit(1)
+        }
+    }
 }

@@ -1,0 +1,479 @@
+//! CONN area (M1.U12, M1.U15, M1.U21): the attach IO of a terminal view (input held during a paint, a mirror that
+//! never answers queries), and the connected root view against a REAL daemon: the app spawns the `zookeepr`
+//! binary cargo built (`target/<profile>/zookeepr`, or `$ZOOKEEPR_TEST_BIN_DIR/zookeepr`) as `core connect` under
+//! a temp `ZOOKEEPR_HOME`, which autostarts the core. Typing `echo hi` in a new tab paints `hi`; killing the core
+//! freezes the window behind the reconnect banner until the app reconnects; a second `zookeepr-app` launch in the
+//! same home activates this one and exits.
+//!
+//! The real-daemon scenarios wait on process start-up and shell output, so they are plain tests outside the
+//! per-case `max_test_ms` budget of the fake-daemon cases (TEST-PLAN §8); every wait has a deadline and polls in
+//! 10 ms steps.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError, mpsc};
+use std::time::{Duration, Instant};
+
+use gpui::{AppContext as _, Entity};
+use zookeepr_app::conn::Launch;
+use zookeepr_app::conn::env::EnvSpec;
+use zookeepr_app::conn::instance::{self, Instance};
+use zookeepr_app::conn::mirror::{MirrorFeed, StreamPort, StreamSink};
+use zookeepr_app::conn::{Wire, bin_name};
+use zookeepr_app::ui::root::RootView;
+use zookeepr_app::ui::terminal_view::{ByteSource as _, InputSink as _};
+use zookeepr_app::vm::conn_state::{Banner, Phase};
+use zookeepr_app::vm::keymap::Keymap;
+use zookeepr_app::vm::ui_state::UiState;
+use zookeepr_proto::frame::{Decoder, Kind, Origin};
+use zookeepr_proto::msg::Settings;
+
+use crate::harness::{
+    Backend, case,
+    render::{Driver, new_context},
+    scenario::Fixture,
+    target_dir,
+};
+use crate::term_view::{SMALL, Term};
+
+/// Deadline for daemon start-up and shell output.
+const PATIENCE: Duration = Duration::from_secs(20);
+const POLL: Duration = Duration::from_millis(10);
+
+/// AC-PROTO-23: keys typed between `PAINT_BEGIN` and `PAINT_END` are held, then sent encoded with the new mirror's
+/// modes: the paint sets DECCKM, so Up goes out as `\eOA`.
+#[test]
+fn ac_proto_23_input_held_until_paint_end() {
+    case(
+        "ac_proto_23_input_held_until_paint_end",
+        Some("AC-PROTO-23"),
+        "term-view",
+        "interact",
+        || {
+            let mut t = Term::open(1.0, SMALL, Keymap::defaults(), false);
+            t.driver.keys("up");
+            assert_eq!(
+                t.take_sent(),
+                [b"\x1b[A".to_vec()],
+                "normal cursor keys before the paint"
+            );
+            t.update(|v, cx| v.begin_paint(40, 10, cx).expect("fresh mirror"));
+            assert!(t.update(|v, _| v.input_held()));
+            t.driver.keys("up");
+            t.driver.type_text("x");
+            assert!(t.take_sent().is_empty(), "nothing is sent during the paint");
+            t.feed("\x1b[?1h");
+            t.update(|v, cx| v.end_paint(cx));
+            assert_eq!(t.take_sent(), [b"\x1bOA".to_vec(), b"x".to_vec()]);
+            assert!(!t.update(|v, _| v.input_held()));
+            t.driver.keys("up");
+            assert_eq!(t.take_sent(), [b"\x1bOA".to_vec()]);
+        },
+    );
+}
+
+/// The paint replaces the mirror: what the old mirror showed is gone, the paint's screen is what remains.
+#[test]
+fn paint_replaces_the_mirror() {
+    let mut t = Term::open(1.0, SMALL, Keymap::defaults(), false);
+    t.feed("old screen\r\n\x1b[?1h");
+    t.update(|v, cx| v.begin_paint(40, 10, cx).expect("fresh mirror"));
+    t.feed("painted");
+    t.update(|v, cx| v.end_paint(cx));
+    let text = t.update(|v, _| v.text(10).expect("text"));
+    assert!(text.contains("painted") && !text.contains("old screen"), "{text:?}");
+    t.driver.keys("up");
+    assert_eq!(t.take_sent(), [b"\x1b[A".to_vec()], "the old mirror's DECCKM is gone");
+}
+
+/// AC-PROTO-24: DA1, DSR and `OSC 7501;?` in paint and live data make the app send no DATA at all.
+#[test]
+fn ac_proto_24_mirror_has_no_write_pty() {
+    case(
+        "ac_proto_24_mirror_has_no_write_pty",
+        Some("AC-PROTO-24"),
+        "term-view",
+        "interact",
+        || {
+            let backend = Backend::selected();
+            let (mut cx, missing) = new_context(backend);
+            let (tx, rx) = mpsc::channel();
+            let port = StreamPort::new();
+            port.borrow_mut().attached(Wire::new(tx), 3);
+            let grid = Rc::new(std::cell::Cell::new((80, 24)));
+            let mut view = None;
+            let notifies = Rc::new(std::cell::Cell::new(0));
+            let window = Driver::open_view(&mut cx, SMALL, notifies.clone(), |window, cx| {
+                let (source, sink) = (
+                    MirrorFeed(port.clone()),
+                    StreamSink {
+                        port: port.clone(),
+                        grid: grid.clone(),
+                    },
+                );
+                let v = cx.new(|cx| {
+                    zookeepr_app::ui::terminal_view::TerminalView::new(
+                        Box::new(source),
+                        Box::new(sink),
+                        Keymap::defaults(),
+                        window,
+                        cx,
+                    )
+                    .expect("terminal view")
+                });
+                view = Some(v.clone());
+                v
+            });
+            let fixture = fixture("conn-no-replies");
+            let mut driver = Driver::from_parts(cx, window, backend, &fixture, 1.0, SMALL, missing, notifies);
+            let view = view.expect("view");
+            const QUERIES: &[u8] = b"\x1b[c\x1b[6n\x1b]7501;?\x07\x1b[>c\x1b]10;?\x07";
+            port.borrow_mut().paint_begin();
+            driver
+                .cx
+                .update(|cx| view.update(cx, |v, cx| v.begin_paint(80, 24, cx).expect("paint")));
+            port.borrow_mut().data(QUERIES.to_vec());
+            port.borrow_mut().paint_end();
+            driver.cx.update(|cx| view.update(cx, |v, cx| v.end_paint(cx)));
+            port.borrow_mut().data(QUERIES.to_vec());
+            driver.cx.update(|cx| view.update(cx, |v, cx| v.pump(cx)));
+            driver.capture();
+            let mut dec = Decoder::new(Origin::Client);
+            for bytes in rx.try_iter() {
+                dec.feed(&bytes);
+            }
+            let kinds: Vec<Kind> = std::iter::from_fn(|| dec.next_frame().ok().flatten())
+                .map(|f| f.kind())
+                .collect();
+            assert!(!kinds.contains(&Kind::Data), "DATA sent: {kinds:?}");
+            assert_eq!(
+                kinds.iter().filter(|k| **k == Kind::Credit).count(),
+                1,
+                "only the live bytes are credited"
+            );
+        },
+    );
+}
+
+/// The sink drops input while the port is closed (disconnected, AC-STATE-08) and resizes only as owner.
+#[test]
+fn sink_gates_input_while_disconnected() {
+    let (tx, rx) = mpsc::channel();
+    let port = StreamPort::new();
+    port.borrow_mut().attached(Wire::new(tx), 1);
+    let mut sink = StreamSink {
+        port: port.clone(),
+        grid: Rc::new(std::cell::Cell::new((80, 24))),
+    };
+    port.borrow_mut().set_open(false);
+    sink.send(b"ls\r");
+    assert_eq!(rx.try_iter().count(), 0);
+    let mut feed = MirrorFeed(port);
+    assert_eq!(feed.next_chunk(), None);
+}
+
+fn fixture(id: &str) -> Fixture {
+    Fixture {
+        id: id.into(),
+        available: "M1".into(),
+        base: None,
+        scene: id.into(),
+        size: Some([1280.0, 800.0]),
+        scales: vec![1.0],
+        clock: String::new(),
+    }
+}
+
+/// The `zookeepr` binary under test.
+fn zookeepr_bin() -> PathBuf {
+    let path = match std::env::var_os("ZOOKEEPR_TEST_BIN_DIR") {
+        Some(dir) => PathBuf::from(dir).join(bin_name()),
+        None => {
+            let profile = if cfg!(debug_assertions) { "debug" } else { "release" };
+            target_dir().join(profile).join(bin_name())
+        }
+    };
+    assert!(
+        path.is_file(),
+        "{} is missing: run `cargo build -p zookeepr --bin zookeepr` (or set ZOOKEEPR_TEST_BIN_DIR)",
+        path.display()
+    );
+    path
+}
+
+/// A temp `ZOOKEEPR_HOME` (short, for the socket path limit) with a fake `HOME`; its core is killed on drop.
+struct Home {
+    root: PathBuf,
+    pids: Vec<u32>,
+    _one: MutexGuard<'static, ()>,
+}
+
+/// One real core at a time: the scenarios share the machine with the pixel suite's timing budgets.
+static ONE_CORE: Mutex<()> = Mutex::new(());
+
+impl Home {
+    fn new() -> Home {
+        let guard = ONE_CORE.lock().unwrap_or_else(PoisonError::into_inner);
+        static N: AtomicU32 = AtomicU32::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "zkapp-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("fakehome")).expect("home");
+        Home {
+            root,
+            pids: Vec::new(),
+            _one: guard,
+        }
+    }
+
+    fn state(&self) -> PathBuf {
+        self.root.join("state")
+    }
+
+    /// The child environment: this home only, no systemd user manager (the core starts detached with `setsid`).
+    fn env(&self) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+        vec![
+            ("ZOOKEEPR_HOME".into(), self.root.clone().into()),
+            ("HOME".into(), self.root.join("fakehome").into()),
+            ("PATH".into(), "/usr/bin:/bin".into()),
+            ("SHELL".into(), "/bin/sh".into()),
+            ("TERM".into(), "xterm-256color".into()),
+        ]
+    }
+
+    fn spec(&self) -> EnvSpec {
+        let mut launch = Launch::native(zookeepr_bin());
+        launch.env = self.env();
+        launch.clear_env = true;
+        EnvSpec {
+            id: "native".into(),
+            name: "Linux".into(),
+            launch: Some(launch),
+        }
+    }
+}
+
+impl Drop for Home {
+    fn drop(&mut self) {
+        for pid in &self.pids {
+            kill9(*pid);
+        }
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+/// `kill -9 <pid>`: one process by id, never by pattern.
+fn kill9(pid: u32) {
+    let _ = Command::new("kill")
+        .args(["-9", &pid.to_string()])
+        .stderr(Stdio::null())
+        .status();
+}
+
+/// The connected root view in a headless window.
+struct App {
+    driver: Driver,
+    root: Entity<RootView>,
+}
+
+impl App {
+    fn open(home: &Home) -> App {
+        let backend = Backend::NoGpu;
+        let (mut cx, missing) = new_context(backend);
+        let notifies = Rc::new(std::cell::Cell::new(0));
+        let mut root = None;
+        let logical = (1000.0, 600.0);
+        let window = Driver::open_view(&mut cx, logical, notifies.clone(), |window, cx| {
+            let r = cx.new(|cx| RootView::new(UiState::default(), None, window, cx));
+            root = Some(r.clone());
+            r
+        });
+        let root = root.expect("root");
+        let spec = home.spec();
+        cx.update_window(window, |_, window, cx| {
+            root.update(cx, |root, cx| root.connect(vec![spec], Settings::default(), window, cx))
+        })
+        .expect("connect");
+        let fixture = fixture("conn-real-daemon");
+        let driver = Driver::from_parts(cx, window, backend, &fixture, 1.0, logical, missing, notifies);
+        App { driver, root }
+    }
+
+    fn read<R>(&mut self, f: impl FnOnce(&RootView, &gpui::App) -> R) -> R {
+        let root = self.root.clone();
+        self.driver.cx.update(|cx| f(root.read(cx), cx))
+    }
+
+    /// Draws frames and lets the reader threads deliver until `done` holds.
+    fn wait(&mut self, what: &str, mut done: impl FnMut(&mut App) -> bool) {
+        let start = Instant::now();
+        loop {
+            self.driver.capture();
+            if done(self) {
+                return;
+            }
+            if start.elapsed() >= PATIENCE {
+                let state = self.read(|r, cx| {
+                    let held = r
+                        .active_tab()
+                        .and_then(|id| r.terminal_view(id))
+                        .map(|v| v.read(cx).input_held());
+                    format!(
+                        "phase {:?}, tabs {:?}, active {:?}, held {held:?}",
+                        r.phase(),
+                        r.tab_ids(cx),
+                        r.active_tab()
+                    )
+                });
+                let screen = self.screen();
+                panic!("timed out waiting for {what}: {state}, screen {screen:?}");
+            }
+            std::thread::sleep(POLL);
+        }
+    }
+
+    fn phase(&mut self) -> Option<Phase> {
+        self.read(|r, _| r.phase())
+    }
+
+    fn banner(&mut self) -> Option<Banner> {
+        let root = self.root.clone();
+        self.driver
+            .cx
+            .update_window(self.driver.window, |_, _, cx| root.update(cx, |r, cx| r.banner(cx)))
+            .expect("banner")
+    }
+
+    fn connected(&mut self, home: &mut Home) -> u32 {
+        self.wait("the core's welcome and snapshot", |a| {
+            a.phase() == Some(Phase::Connected)
+        });
+        let pid = self.read(|r, _| r.core_pid()).expect("core pid");
+        home.pids.push(pid);
+        pid
+    }
+
+    /// The mirror text of the visible tab.
+    fn screen(&mut self) -> Option<String> {
+        self.read(|r, cx| {
+            let id = r.active_tab()?;
+            let view = r.terminal_view(id)?;
+            view.read(cx).text(40).ok()
+        })
+    }
+
+    fn paints(&mut self) -> u64 {
+        self.read(|r, cx| {
+            r.active_tab()
+                .and_then(|id| r.terminal_view(id))
+                .map_or(0, |v| v.read(cx).paints())
+        })
+    }
+
+    /// Opens a tab with `Ctrl+Shift+T`, waits for its paint, types `command` and waits for `want` on a line of
+    /// its own.
+    fn new_tab_and_run(&mut self, command: &str, want: &str) {
+        let before = self.read(|r, cx| r.tab_ids(cx));
+        self.driver.keys("ctrl-shift-t");
+        self.wait("the new tab", |a| {
+            a.read(|r, cx| {
+                r.active_tab().is_some_and(|id| !before.iter().any(|b| b == id))
+                    && r.active_tab()
+                        .and_then(|id| r.terminal_view(id))
+                        .is_some_and(|v| !v.read(cx).input_held())
+            })
+        });
+        // The shell is ready once its prompt is painted.
+        self.wait("the shell prompt", |a| a.screen().is_some_and(|s| !s.trim().is_empty()));
+        self.driver.type_text(command).keys("enter");
+        self.wait(&format!("{want:?} on screen"), |a| {
+            a.screen().is_some_and(|s| s.lines().any(|l| l.trim() == want))
+        });
+        assert!(self.paints() > 0, "the terminal painted");
+    }
+}
+
+/// A real core: open the root, create a terminal, type `echo hi`, see `hi` painted.
+#[test]
+fn real_daemon_new_tab_echo_hi() {
+    let mut home = Home::new();
+    let mut app = App::open(&home);
+    app.connected(&mut home);
+    assert_eq!(app.banner(), None);
+    app.new_tab_and_run("echo hi", "hi");
+    let tabs = app.read(|r, cx| r.tab_ids(cx));
+    assert_eq!(tabs.len(), 1, "{tabs:?}");
+}
+
+/// AC-STATE-08, AC-STATE-10 against a real core: `kill -9` of the core freezes the window behind the reconnect
+/// banner; the app respawns `core connect` (which autostarts a new core), the banner goes away, and a new tab
+/// works.
+#[test]
+fn real_daemon_reconnect_after_kill() {
+    let mut home = Home::new();
+    let mut app = App::open(&home);
+    let first = app.connected(&mut home);
+    app.new_tab_and_run("echo one", "one");
+    kill9(first);
+    app.wait("the disconnect", |a| {
+        matches!(a.phase(), Some(Phase::Disconnected { .. })) || a.read(|r, _| r.core_pid()) != Some(first)
+    });
+    if matches!(app.phase(), Some(Phase::Disconnected { .. })) {
+        assert_eq!(app.banner().map(|b| b.key()), Some("disconnected"));
+    }
+    app.wait("the reconnect", |a| {
+        a.phase() == Some(Phase::Connected) && a.read(|r, _| r.core_pid()).is_some_and(|p| p != first)
+    });
+    let second = app.read(|r, _| r.core_pid()).expect("new core");
+    home.pids.push(second);
+    assert_eq!(app.banner(), None, "the banner clears on reconnect");
+    app.new_tab_and_run("echo two", "two");
+}
+
+/// AC-TRAY-25 (with AC-CORE-38's exit): a second `zookeepr-app` in the same home finds `app.lock` held, sends
+/// `app.activate` through the native core, and exits 0 within 2 s; this app raises its window once.
+#[test]
+fn ac_tray_25_second_launch_activates_the_first() {
+    let mut home = Home::new();
+    let lock = instance::acquire(&home.state()).expect("app.lock");
+    assert!(matches!(lock, Instance::Primary(_)), "this test is app A");
+    let mut app = App::open(&home);
+    app.connected(&mut home);
+    assert_eq!(app.read(|r, _| r.activations()), 0);
+    let started = Instant::now();
+    let mut second = Command::new(env!("CARGO_BIN_EXE_zookeepr-app"))
+        .env_clear()
+        .envs(home.env())
+        .stdin(Stdio::null())
+        .spawn()
+        .expect("second launch");
+    let status = loop {
+        if let Some(status) = second.try_wait().expect("try_wait") {
+            break status;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "the second launch did not exit within 2 s"
+        );
+        app.driver.capture();
+        std::thread::sleep(POLL);
+    };
+    assert!(status.success(), "second launch: {status}");
+    app.wait("the activation", |a| a.read(|r, _| r.activations()) == 1);
+    drop(lock);
+}
+
+/// The `zookeepr` the app finds beside its executable is the one this suite runs.
+#[test]
+fn the_app_finds_zookeepr_beside_its_executable() {
+    let app = Path::new(env!("CARGO_BIN_EXE_zookeepr-app"));
+    let found = zookeepr_app::conn::locate_zookeepr(Some(app), None);
+    if std::env::var_os("ZOOKEEPR_TEST_BIN_DIR").is_none() {
+        assert_eq!(found, Some(zookeepr_bin()));
+    }
+}

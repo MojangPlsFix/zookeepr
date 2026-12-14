@@ -1,0 +1,421 @@
+//! `zk-fake-harness`: the scripted stand-in for `claude`, `codex`, `pi` and `omp` (testing/E2E.md §2.4), installed
+//! into `<h>/fakebin/` under those names; `argv[0]` picks the personality and `<h>` is found from the executable's
+//! own path (the terminal environment carries no `ZOOKEEPR_HOME`).
+//!
+//! On start it appends one JSON line to `<h>/fake.log`, picks its script from `<h>/fake/plan.toml` (the first
+//! unconsumed matching `[[launch]]`, else `[default]`), creates its control FIFO `<h>/fake/<pid>.ctl` and runs the
+//! `.zkfake` commands from `<h>/fake/<script>`. Errors exit 2 with a message on stderr.
+
+#[cfg(unix)]
+fn main() {
+    std::process::exit(imp::main());
+}
+
+#[cfg(not(unix))]
+fn main() {
+    eprintln!("zk-fake-harness: the Windows personalities (.exe and .cmd shims, named-pipe control) land with M3.X3");
+    std::process::exit(2);
+}
+
+#[cfg(unix)]
+mod imp {
+    use std::collections::BTreeMap;
+    use std::fs::{self, File, OpenOptions};
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::os::fd::AsFd;
+    use std::path::{Path, PathBuf};
+    use std::process::{Command, Stdio};
+    use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+    use std::time::{Duration, Instant};
+
+    use serde_json::{Value, json};
+    use zookeepr_testkit::emit::ansi_mix;
+    use zookeepr_testkit::script::{Cmd, osc, parse_plan, parse_script};
+
+    /// Variables recorded in `fake.log`.
+    const LOGGED_ENV: [&str; 7] = [
+        "PATH",
+        "FOO",
+        "ZOOKEEPR_TERMINAL_ID",
+        "ZOOKEEPR_SOCKET",
+        "ZOOKEEPR_ENV",
+        "ZOOKEEPR_BIN_DIR",
+        "HOME",
+    ];
+
+    /// How long a `probe` waits for its one reply.
+    const PROBE_DEADLINE: Duration = Duration::from_secs(2);
+
+    struct Fake {
+        name: String,
+        home: PathBuf,
+        argv: Vec<String>,
+        pid: u32,
+        stdin: Receiver<Vec<u8>>,
+        /// Stdin bytes read but not consumed yet.
+        pending: Vec<u8>,
+        ctl: Option<BufReader<File>>,
+    }
+
+    fn err(msg: impl std::fmt::Display) -> String {
+        msg.to_string()
+    }
+
+    fn lock(path: &Path) -> Result<File, String> {
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(path)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        file.lock().map_err(|e| format!("lock {}: {e}", path.display()))?;
+        Ok(file)
+    }
+
+    fn append(path: &Path, line: &Value) -> Result<(), String> {
+        let _guard = lock(&path.with_extension("lock"))?;
+        let mut file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        writeln!(file, "{line}").map_err(err)
+    }
+
+    /// The script for this launch, counting the use of a `[[launch]]` entry in `<h>/fake/plan.state`.
+    fn choose_script(home: &Path, name: &str, argv: &[String]) -> Result<Option<String>, String> {
+        let fake = home.join("fake");
+        let Ok(text) = fs::read_to_string(fake.join("plan.toml")) else {
+            return Ok(None);
+        };
+        let plan = parse_plan(&text)?;
+        let _guard = lock(&fake.join("plan.lock"))?;
+        let state = fake.join("plan.state");
+        let mut used: Vec<u32> = fs::read_to_string(&state)
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default();
+        let Some((entry, script)) = plan.select(name, argv, &used) else {
+            return Ok(None);
+        };
+        if let Some(i) = entry {
+            used.resize(used.len().max(i + 1), 0);
+            used[i] += 1;
+            fs::write(&state, json!(used).to_string()).map_err(err)?;
+        }
+        Ok(Some(script))
+    }
+
+    fn session_id(argv: &[String]) -> Option<&str> {
+        argv.windows(2)
+            .find(|w| matches!(w[0].as_str(), "--session-id" | "--resume"))
+            .map(|w| w[1].as_str())
+    }
+
+    fn signal_number(name: &str) -> Result<i32, String> {
+        use signal_hook::consts::*;
+        Ok(match name.trim_start_matches("SIG") {
+            "TERM" => SIGTERM,
+            "HUP" => SIGHUP,
+            "INT" => SIGINT,
+            "USR1" => SIGUSR1,
+            "USR2" => SIGUSR2,
+            "KILL" => SIGKILL,
+            other => return Err(format!("unknown signal {other:?}")),
+        })
+    }
+
+    /// Raw mode on stdin while a terminal, restored on drop.
+    struct Raw(Option<rustix::termios::Termios>);
+
+    impl Raw {
+        fn on() -> Raw {
+            let stdin = std::io::stdin();
+            let Ok(saved) = rustix::termios::tcgetattr(stdin.as_fd()) else {
+                return Raw(None);
+            };
+            let mut raw = saved.clone();
+            raw.make_raw();
+            let _ = rustix::termios::tcsetattr(stdin.as_fd(), rustix::termios::OptionalActions::Now, &raw);
+            Raw(Some(saved))
+        }
+    }
+
+    impl Drop for Raw {
+        fn drop(&mut self) {
+            if let Some(saved) = &self.0 {
+                let stdin = std::io::stdin();
+                let _ = rustix::termios::tcsetattr(stdin.as_fd(), rustix::termios::OptionalActions::Now, saved);
+            }
+        }
+    }
+
+    impl Fake {
+        fn out(&self, bytes: &[u8]) -> Result<(), String> {
+            let mut out = std::io::stdout().lock();
+            out.write_all(bytes).and_then(|()| out.flush()).map_err(err)
+        }
+
+        /// Reads stdin until `done(pending)` holds or `deadline` passes; returns whether it held.
+        fn read_until(&mut self, deadline: Option<Duration>, done: impl Fn(&[u8]) -> bool) -> bool {
+            let start = Instant::now();
+            while !done(&self.pending) {
+                let chunk = match deadline {
+                    Some(d) => match self.stdin.recv_timeout(d.saturating_sub(start.elapsed())) {
+                        Ok(chunk) => chunk,
+                        Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => return false,
+                    },
+                    None => match self.stdin.recv() {
+                        Ok(chunk) => chunk,
+                        Err(_) => return false,
+                    },
+                };
+                self.pending.extend(chunk);
+            }
+            true
+        }
+
+        fn ctl_line(&mut self) -> Result<String, String> {
+            loop {
+                if self.ctl.is_none() {
+                    let path = self.home.join("fake").join(format!("{}.ctl", self.pid));
+                    self.ctl = Some(BufReader::new(File::open(&path).map_err(err)?));
+                }
+                let mut line = String::new();
+                let n = self
+                    .ctl
+                    .as_mut()
+                    .map_or(Ok(0), |c| c.read_line(&mut line))
+                    .map_err(err)?;
+                if n == 0 {
+                    // Every writer closed: wait for the next one.
+                    self.ctl = None;
+                    continue;
+                }
+                return Ok(line.trim().to_owned());
+            }
+        }
+
+        fn run(&mut self, cmd: Cmd) -> Result<Option<i32>, String> {
+            match cmd {
+                Cmd::Emit(bytes) => self.out(&bytes)?,
+                Cmd::Emit7577(uuid) => {
+                    let path = self.home.join("fake").join("7577.fixture");
+                    let fixture = fs::read_to_string(&path)
+                        .map_err(|e| format!("no recorded 7577 fixture at {}: {e}", path.display()))?;
+                    self.out(&osc("7577", fixture.trim_end().replace("{uuid}", &uuid).as_str()))?;
+                }
+                Cmd::Print(text) => self.out(format!("{text}\n").as_bytes())?,
+                Cmd::Lines(n) => self.out(&zookeepr_testkit::emit::lines(n))?,
+                Cmd::Flood { bytes, seed } => {
+                    for chunk in ansi_mix(bytes, seed).chunks(64 << 10) {
+                        self.out(chunk)?;
+                    }
+                }
+                Cmd::Probe => {
+                    let _raw = Raw::on();
+                    self.pending.clear();
+                    self.out(b"\x1b]7501;?\x1b\\")?;
+                    let ok = self.read_until(Some(PROBE_DEADLINE), |b| {
+                        b.starts_with(b"\x1b]") && (b.ends_with(b"\x1b\\") || b.ends_with(b"\x07"))
+                    });
+                    let reply = String::from_utf8_lossy(&std::mem::take(&mut self.pending)).into_owned();
+                    let log = self.home.join("fake").join(format!("{}.probe.jsonl", self.pid));
+                    append(&log, &json!({"replied": ok, "reply": reply}))?;
+                }
+                Cmd::SessionCreate | Cmd::SessionRequire => {
+                    let id = session_id(&self.argv).ok_or("no --session-id/--resume in argv")?;
+                    let dir = self.home.join("fake").join("sessions");
+                    let path = dir.join(id);
+                    if matches!(cmd, Cmd::SessionRequire) && !path.exists() {
+                        eprintln!("no such session: {id}");
+                        return Ok(Some(1));
+                    }
+                    fs::create_dir_all(&path).map_err(err)?;
+                }
+                Cmd::WaitCtl(label) => loop {
+                    let line = self.ctl_line()?;
+                    if line == "next" {
+                        break;
+                    }
+                    if line.is_empty() {
+                        continue;
+                    }
+                    let ad_hoc = parse_script(&line).map_err(|e| format!("ctl {label:?}: {e}"))?;
+                    for cmd in ad_hoc {
+                        if let Some(code) = self.run(cmd)? {
+                            return Ok(Some(code));
+                        }
+                    }
+                },
+                Cmd::WaitInput(bytes) => {
+                    let _raw = Raw::on();
+                    let found = self.read_until(None, |b| b.windows(bytes.len().max(1)).any(|w| w == bytes));
+                    if !found {
+                        return Err(format!("stdin ended before {bytes:?}"));
+                    }
+                    let at = self
+                        .pending
+                        .windows(bytes.len().max(1))
+                        .position(|w| w == bytes)
+                        .unwrap_or(0);
+                    self.pending.drain(..at + bytes.len());
+                }
+                Cmd::WaitSignal(name) => {
+                    let number = signal_number(&name)?;
+                    let mut signals = signal_hook::iterator::Signals::new([number]).map_err(err)?;
+                    let _ = signals.forever().next();
+                }
+                Cmd::Cli(args) => {
+                    let start = Instant::now();
+                    let out = Command::new("zookeepr").args(&args).stdin(Stdio::null()).output();
+                    let (exit, stdout, stderr) = match out {
+                        Ok(o) => (
+                            o.status.code().unwrap_or(-1),
+                            String::from_utf8_lossy(&o.stdout).into_owned(),
+                            String::from_utf8_lossy(&o.stderr).into_owned(),
+                        ),
+                        Err(e) => (-1, String::new(), e.to_string()),
+                    };
+                    let log = self.home.join("fake").join(format!("{}.cli.jsonl", self.pid));
+                    let ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+                    append(
+                        &log,
+                        &json!({"argv": args, "exit": exit, "stdout": stdout, "stderr": stderr, "ms": ms}),
+                    )?;
+                }
+                Cmd::SpawnChild {
+                    setsid,
+                    ignore_hup,
+                    args,
+                } => {
+                    let (program, rest) = args.split_first().ok_or("spawn-child needs a program")?;
+                    let mut cmd = if setsid {
+                        let mut c = Command::new("setsid");
+                        c.arg(program);
+                        c
+                    } else {
+                        Command::new(program)
+                    };
+                    if ignore_hup {
+                        cmd.arg("--ignore-hup");
+                    }
+                    cmd.args(rest)
+                        .stdin(Stdio::null())
+                        .spawn()
+                        .map_err(|e| format!("{program}: {e}"))?;
+                }
+                Cmd::Exit(code) => return Ok(Some(code)),
+                Cmd::KillSelf(name) => {
+                    let sig = rustix::process::Signal::from_named_raw(signal_number(&name)?)
+                        .ok_or_else(|| format!("signal {name}"))?;
+                    rustix::process::kill_process(rustix::process::getpid(), sig).map_err(err)?;
+                    loop {
+                        std::thread::park();
+                    }
+                }
+            }
+            Ok(None)
+        }
+    }
+
+    fn home_of(exe: &Path) -> Option<PathBuf> {
+        let dir = exe.parent()?;
+        (dir.file_name()? == "fakebin").then(|| dir.parent().map(Path::to_path_buf))?
+    }
+
+    fn start(name: &str, argv: Vec<String>) -> Result<i32, String> {
+        let exe = std::env::current_exe().map_err(err)?;
+        let home = home_of(&exe).ok_or_else(|| format!("{} is not in <h>/fakebin/", exe.display()))?;
+        let pid = std::process::id();
+        let fake = home.join("fake");
+        fs::create_dir_all(&fake).map_err(err)?;
+
+        let (tx, stdin) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut input = std::io::stdin();
+            let mut buf = [0u8; 4096];
+            while let Ok(n) = input.read(&mut buf) {
+                if n == 0 || tx.send(buf[..n].to_vec()).is_err() {
+                    return;
+                }
+            }
+        });
+        let mut first = Vec::new();
+        let early = Instant::now();
+        while let Ok(chunk) = stdin.recv_timeout(Duration::from_millis(50).saturating_sub(early.elapsed())) {
+            first.extend(chunk);
+        }
+
+        let script = if argv == ["--help"] {
+            None
+        } else {
+            choose_script(&home, name, &argv)?
+        };
+        let env: BTreeMap<&str, String> = LOGGED_ENV
+            .iter()
+            .filter_map(|k| std::env::var(k).ok().map(|v| (*k, v)))
+            .collect();
+        let stat = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+        let start_time = stat
+            .rsplit_once(')')
+            .and_then(|(_, rest)| rest.split_whitespace().nth(19)?.parse::<u64>().ok());
+        let record = json!({
+            "name": name, "argv": argv, "cwd": std::env::current_dir().unwrap_or_default(), "pid": pid,
+            "ppid": rustix::process::getppid().map_or(0, |p| p.as_raw_nonzero().get()), "start_time": start_time,
+            "env": env, "stdin_bytes_first_50ms": first.len(), "script": script,
+        });
+        append(&home.join("fake.log"), &record)?;
+
+        if argv == ["--help"] {
+            let no_daemon = fs::read_to_string(fake.join("plan.toml"))
+                .ok()
+                .and_then(|t| parse_plan(&t).ok())
+                .is_some_and(|p| p.no_daemon_help.iter().any(|h| h == name));
+            println!("usage: {name} [options] [prompt]");
+            if no_daemon {
+                println!("  --no-daemon   run without the background daemon");
+            }
+            return Ok(0);
+        }
+        let Some(script) = script else {
+            return Err("no script: write <h>/fake/plan.toml with a matching [[launch]] or a [default]".to_owned());
+        };
+        let text = fs::read_to_string(fake.join(&script)).map_err(|e| format!("script {script}: {e}"))?;
+        let cmds = parse_script(&text).map_err(|e| format!("{script}: {e}"))?;
+        let ctl = fake.join(format!("{pid}.ctl"));
+        rustix::fs::mkfifoat(rustix::fs::CWD, &ctl, rustix::fs::Mode::from_raw_mode(0o600))
+            .map_err(|e| format!("mkfifo {}: {e}", ctl.display()))?;
+        let mut me = Fake {
+            name: name.to_owned(),
+            home,
+            argv,
+            pid,
+            stdin,
+            pending: first,
+            ctl: None,
+        };
+        for cmd in cmds {
+            if let Some(code) = me.run(cmd).map_err(|e| format!("{} ({script}): {e}", me.name))? {
+                return Ok(code);
+            }
+        }
+        Ok(0)
+    }
+
+    pub fn main() -> i32 {
+        let mut args = std::env::args();
+        let argv0 = args.next().unwrap_or_default();
+        let name = Path::new(&argv0)
+            .file_name()
+            .map(|n| n.to_string_lossy().trim_end_matches(".exe").to_owned())
+            .unwrap_or_default();
+        match start(&name, args.collect()) {
+            Ok(code) => code,
+            Err(msg) => {
+                eprintln!("zk-fake-harness: {msg}");
+                2
+            }
+        }
+    }
+}

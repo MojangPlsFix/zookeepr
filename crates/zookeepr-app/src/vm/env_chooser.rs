@@ -1,0 +1,473 @@
+//! Environment chooser and the stopped-distro row (M1.U17, D37; AC-STATE-06, AC-STATE-07, AC-PAL-18).
+//!
+//! - The palette lists `Environment: <name>` for every rail button (visible environments only, in rail order);
+//!   choosing one selects it, whatever its state. Selecting a stopped distro never starts it (D37).
+//! - A selected stopped distro shows the notice `Arch is stopped` with the action `Start Arch`; a starting one shows
+//!   `Starting Arch` and no action. The action opens a palette confirmation ([`start_confirmation`]); only its
+//!   accept row yields [`Command::Start`].
+//! - [`allows`] is the single gate for everything the app does to an environment: a stopped distro is touched by
+//!   nothing but a confirmed start and the cached tree, never by a `wsl.exe` run or a UNC path (D37). The
+//!   `fast_env_audit` test checks that no source under `ui/` or `vm/` can do either.
+//!
+//! Palette item ids are `&'static str`, so a [`Chooser`] names its rows `env.select.<n>` (the position in the
+//! snapshot taken when the palette opened) and resolves a chosen id against that snapshot; a [`StartPrompt`]
+//! does the same for the single `env.start` accept row. Nothing parses an environment id out of an item id.
+
+use std::borrow::Cow;
+
+use crate::vm::{
+    palette::{Palette, PaletteItem},
+    rail::{EnvButton, EnvState, NATIVE_ID},
+};
+
+/// Prefix of a palette title (`Environment: Arch`).
+pub const TITLE_PREFIX: &str = "Environment: ";
+/// The id of the accept row of a start confirmation.
+pub const START: &str = "env.start";
+/// `panel.notice:<kind>` ids.
+pub const NOTICE_STOPPED: &str = "stopped";
+pub const NOTICE_STARTING: &str = "starting";
+
+/// The chooser has a row for the first this many environments (the rail lists them all).
+pub const MAX_ROWS: usize = SELECT_IDS.len();
+const SELECT_IDS: [&str; 32] = [
+    "env.select.0",
+    "env.select.1",
+    "env.select.2",
+    "env.select.3",
+    "env.select.4",
+    "env.select.5",
+    "env.select.6",
+    "env.select.7",
+    "env.select.8",
+    "env.select.9",
+    "env.select.10",
+    "env.select.11",
+    "env.select.12",
+    "env.select.13",
+    "env.select.14",
+    "env.select.15",
+    "env.select.16",
+    "env.select.17",
+    "env.select.18",
+    "env.select.19",
+    "env.select.20",
+    "env.select.21",
+    "env.select.22",
+    "env.select.23",
+    "env.select.24",
+    "env.select.25",
+    "env.select.26",
+    "env.select.27",
+    "env.select.28",
+    "env.select.29",
+    "env.select.30",
+    "env.select.31",
+];
+
+const WSL_PREFIX: &str = "wsl:";
+/// The native environment's display name (rail label).
+const NATIVE_NAME: &str = "Windows";
+
+/// The name shown for an environment id: `Windows` for `native`, the distro for `wsl:<distro>`.
+pub fn env_name(env_id: &str) -> &str {
+    if env_id == NATIVE_ID {
+        NATIVE_NAME
+    } else {
+        env_id.strip_prefix(WSL_PREFIX).unwrap_or(env_id)
+    }
+}
+
+fn is_wsl(env_id: &str) -> bool {
+    env_id.strip_prefix(WSL_PREFIX).is_some_and(|d| !d.is_empty())
+}
+
+/// What a chooser or confirmation row asks for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Command {
+    /// Select this environment (rail click equivalent).
+    Select(String),
+    /// Start this stopped distro: only ever produced by the accept row of [`start_confirmation`].
+    Start(String),
+}
+
+/// The `Environment: <name>` rows of one open palette, in rail order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Chooser {
+    env_ids: Vec<String>,
+}
+
+impl Chooser {
+    /// A snapshot of the rail's environments (visible ones only, so hidden distros have no row).
+    pub fn new(envs: &[EnvButton]) -> Chooser {
+        Chooser {
+            env_ids: envs.iter().take(MAX_ROWS).map(|e| e.id.clone()).collect(),
+        }
+    }
+
+    pub fn items(&self) -> Vec<PaletteItem> {
+        self.env_ids
+            .iter()
+            .zip(SELECT_IDS)
+            .map(|(env, id)| PaletteItem {
+                id,
+                title: Cow::Owned(format!("{TITLE_PREFIX}{}", env_name(env))),
+                chord: None,
+            })
+            .collect()
+    }
+
+    /// The selection a chosen item id stands for; `None` for every other id.
+    pub fn resolve(&self, id: &str) -> Option<Command> {
+        let at = SELECT_IDS.iter().position(|s| *s == id)?;
+        self.env_ids.get(at).map(|env| Command::Select(env.clone()))
+    }
+}
+
+/// What the panel shows for a selected environment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Content {
+    /// The live tree from the environment's core.
+    Live,
+    /// The cached snapshot in muted text, no git counters, and no request to the environment (D42).
+    Cached,
+}
+
+pub fn content(state: EnvState) -> Content {
+    match state {
+        EnvState::Connected => Content::Live,
+        EnvState::Starting | EnvState::Stopped => Content::Cached,
+    }
+}
+
+/// The notice row of the selected environment (`panel.notice:<kind>`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Notice {
+    /// [`NOTICE_STOPPED`] or [`NOTICE_STARTING`].
+    pub kind: &'static str,
+    pub text: String,
+    /// The one action's label; activating it opens [`start_confirmation`].
+    pub action: Option<String>,
+}
+
+/// `Arch is stopped` + `Start Arch`, or `Starting Arch`; nothing for a connected or native environment.
+pub fn notice(env_id: &str, state: EnvState) -> Option<Notice> {
+    if !is_wsl(env_id) {
+        return None;
+    }
+    let name = env_name(env_id);
+    match state {
+        EnvState::Connected => None,
+        EnvState::Stopped => Some(Notice {
+            kind: NOTICE_STOPPED,
+            text: format!("{name} is stopped"),
+            action: Some(format!("Start {name}")),
+        }),
+        EnvState::Starting => Some(Notice {
+            kind: NOTICE_STARTING,
+            text: format!("Starting {name}"),
+            action: None,
+        }),
+    }
+}
+
+/// The distro a start confirmation is about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StartPrompt {
+    env_id: String,
+}
+
+impl StartPrompt {
+    /// [`Command::Start`] for the accept row's id; `None` for any other.
+    pub fn resolve(&self, id: &str) -> Option<Command> {
+        (id == START).then(|| Command::Start(self.env_id.clone()))
+    }
+}
+
+/// The palette confirmation that starts `env_id`: `Start Arch` then `Cancel`. `None` unless the environment is
+/// a listed WSL distro that is stopped (a starting or connected one never opens it, so a start cannot repeat).
+pub fn start_confirmation(envs: &[EnvButton], env_id: &str) -> Option<(Palette, StartPrompt)> {
+    let env = envs.iter().find(|e| e.id == env_id)?;
+    if !is_wsl(env_id) || env.state != EnvState::Stopped {
+        return None;
+    }
+    let name = env_name(env_id);
+    let palette = Palette::confirm(format!("Start {name}?"), format!("Start {name}"), START);
+    Some((
+        palette,
+        StartPrompt {
+            env_id: env_id.to_string(),
+        },
+    ))
+}
+
+/// Something the app does to an environment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EnvOp {
+    /// Reading the persisted snapshot from the app's own state dir.
+    CachedTree,
+    /// Any request to the environment's core (tree, terminals, sessions, skills).
+    Request,
+    /// Running `wsl.exe` for the distro.
+    WslExe,
+    /// Touching `\\wsl$\…` / `\\wsl.localhost\…`.
+    UncPath,
+    /// Booting the distro and connecting its core.
+    Start,
+}
+
+/// Whether `op` may run against an environment in `state`. A stopped distro permits the cached tree, and a start
+/// only after its confirmation; a starting one waits for its core's `welcome`.
+pub fn allows(state: EnvState, op: EnvOp, confirmed: bool) -> bool {
+    match op {
+        EnvOp::CachedTree => true,
+        EnvOp::Start => state == EnvState::Stopped && confirmed,
+        EnvOp::Request | EnvOp::WslExe | EnvOp::UncPath => state == EnvState::Connected,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vm::{
+        keymap::PaletteKey,
+        palette::{CANCEL, Mode, Outcome},
+        rail::{Distro, RailInput, RailModel},
+    };
+    use std::collections::BTreeSet;
+
+    fn rail(distros: &[(&str, EnvState)], hidden: &[&str]) -> Vec<EnvButton> {
+        RailModel::build(&RailInput {
+            native: Some(EnvState::Connected),
+            distros: distros
+                .iter()
+                .map(|(name, state)| Distro {
+                    name: (*name).into(),
+                    state: *state,
+                })
+                .collect(),
+            hidden: hidden.iter().map(|s| (*s).into()).collect(),
+            order: Vec::new(),
+            selected: Some("native".into()),
+            blocked: Default::default(),
+            notes: Default::default(),
+            usage: Vec::new(),
+        })
+        .envs
+    }
+
+    const DISTROS: [(&str, EnvState); 3] = [
+        ("Ubuntu", EnvState::Connected),
+        ("Arch", EnvState::Stopped),
+        ("docker-desktop", EnvState::Stopped),
+    ];
+
+    #[test]
+    fn names() {
+        assert_eq!(env_name("native"), "Windows");
+        assert_eq!(env_name("wsl:Arch"), "Arch");
+        assert_eq!(env_name("wsl:Ubuntu-22.04"), "Ubuntu-22.04");
+        assert_eq!(env_name("odd"), "odd");
+    }
+
+    #[test]
+    fn one_row_per_visible_environment_in_rail_order() {
+        let items = Chooser::new(&rail(&DISTROS, &[])).items();
+        let titles: Vec<_> = items.iter().map(|i| i.title.to_string()).collect();
+        assert_eq!(
+            titles,
+            ["Environment: Windows", "Environment: Ubuntu", "Environment: Arch"]
+        );
+        let ids: Vec<_> = items.iter().map(|i| i.id).collect();
+        assert_eq!(ids, ["env.select.0", "env.select.1", "env.select.2"]);
+        assert!(items.iter().all(|i| i.chord.is_none()));
+        // Hidden distros have no row (AC-RAIL-22).
+        let hidden = Chooser::new(&rail(&DISTROS, &["wsl:Arch"])).items();
+        assert_eq!(hidden.len(), 2);
+        assert!(hidden.iter().all(|i| !i.title.contains("Arch")));
+        assert!(Chooser::new(&[]).items().is_empty());
+    }
+
+    #[test]
+    fn rows_resolve_against_the_snapshot() {
+        let chooser = Chooser::new(&rail(&DISTROS, &[]));
+        assert_eq!(chooser.resolve("env.select.0"), Some(Command::Select("native".into())));
+        assert_eq!(
+            chooser.resolve("env.select.1"),
+            Some(Command::Select("wsl:Ubuntu".into()))
+        );
+        assert_eq!(
+            chooser.resolve("env.select.2"),
+            Some(Command::Select("wsl:Arch".into()))
+        );
+        for id in [
+            "env.select.3",
+            "env.select.31",
+            "env.select.32",
+            "env.select",
+            "env.start",
+            "tab.close",
+            "",
+        ] {
+            assert_eq!(chooser.resolve(id), None, "{id:?}");
+        }
+        // A row id is not a start.
+        assert_eq!(chooser.resolve(START), None);
+    }
+
+    #[test]
+    fn ids_are_distinct_and_the_last_row_resolves() {
+        let ids: BTreeSet<_> = SELECT_IDS.iter().collect();
+        assert_eq!(ids.len(), MAX_ROWS);
+        let many: Vec<EnvButton> = (0..MAX_ROWS + 3)
+            .map(|i| {
+                let mut e = rail(&[], &[]).remove(0);
+                e.id = format!("wsl:D{i}");
+                e
+            })
+            .collect();
+        let chooser = Chooser::new(&many);
+        assert_eq!(chooser.items().len(), MAX_ROWS);
+        let last = format!("wsl:D{}", MAX_ROWS - 1);
+        assert_eq!(chooser.resolve(SELECT_IDS[MAX_ROWS - 1]), Some(Command::Select(last)));
+    }
+
+    #[test]
+    fn notice_per_state() {
+        assert_eq!(
+            notice("wsl:Arch", EnvState::Stopped),
+            Some(Notice {
+                kind: "stopped",
+                text: "Arch is stopped".into(),
+                action: Some("Start Arch".into())
+            })
+        );
+        assert_eq!(
+            notice("wsl:Arch", EnvState::Starting),
+            Some(Notice {
+                kind: "starting",
+                text: "Starting Arch".into(),
+                action: None
+            })
+        );
+        assert_eq!(notice("wsl:Arch", EnvState::Connected), None);
+        for state in [EnvState::Connected, EnvState::Starting, EnvState::Stopped] {
+            assert_eq!(notice("native", state), None);
+            assert_eq!(notice("wsl:", state), None);
+        }
+    }
+
+    #[test]
+    fn panel_content() {
+        assert_eq!(content(EnvState::Connected), Content::Live);
+        assert_eq!(content(EnvState::Starting), Content::Cached);
+        assert_eq!(content(EnvState::Stopped), Content::Cached);
+    }
+
+    #[test]
+    fn confirmation_starts_only_after_accept() {
+        let envs = rail(&DISTROS, &[]);
+        let (mut p, prompt) = start_confirmation(&envs, "wsl:Arch").expect("Arch is stopped");
+        assert_eq!(
+            p.mode(),
+            &Mode::Confirm {
+                prompt: "Start Arch?".into(),
+                action: "env.start"
+            }
+        );
+        let titles: Vec<_> = p.items().iter().map(|i| i.title.to_string()).collect();
+        assert_eq!(titles, ["Start Arch", "Cancel"]);
+        // Cancel, Escape and a down + Enter never produce the start.
+        assert_eq!(p.handle(PaletteKey::Escape), Outcome::Close);
+        p.handle(PaletteKey::Down);
+        assert_eq!(p.selected().map(|i| i.id), Some(CANCEL));
+        assert_eq!(p.handle(PaletteKey::Enter), Outcome::Close);
+        // Enter on the accept row yields the start command.
+        p.handle(PaletteKey::Up);
+        let Outcome::Run(id) = p.handle(PaletteKey::Enter) else {
+            panic!("accept row runs");
+        };
+        assert_eq!(prompt.resolve(id), Some(Command::Start("wsl:Arch".into())));
+        assert_eq!(prompt.resolve(CANCEL), None);
+        assert_eq!(prompt.resolve("env.select.2"), None);
+    }
+
+    #[test]
+    fn only_stopped_wsl_distros_open_a_confirmation() {
+        let envs = rail(
+            &[
+                ("Ubuntu", EnvState::Connected),
+                ("Arch", EnvState::Stopped),
+                ("Debian", EnvState::Starting),
+            ],
+            &[],
+        );
+        assert!(start_confirmation(&envs, "wsl:Arch").is_some());
+        assert!(start_confirmation(&envs, "wsl:Ubuntu").is_none());
+        assert!(start_confirmation(&envs, "wsl:Debian").is_none());
+        assert!(start_confirmation(&envs, "native").is_none());
+        assert!(start_confirmation(&envs, "wsl:Missing").is_none());
+        assert!(start_confirmation(&envs, "wsl:docker-desktop").is_none());
+        let mut native_stopped = envs;
+        if let Some(n) = native_stopped.iter_mut().find(|e| e.id == "native") {
+            n.state = EnvState::Stopped;
+        }
+        assert!(start_confirmation(&native_stopped, "native").is_none());
+    }
+
+    /// The audit's model half: for a stopped distro the only operations that pass are the cached tree and a
+    /// confirmed start; `wsl.exe` and UNC access never do (D37).
+    #[test]
+    fn stopped_distro_is_touched_only_by_cache_and_confirmed_start() {
+        let ops = [
+            EnvOp::CachedTree,
+            EnvOp::Request,
+            EnvOp::WslExe,
+            EnvOp::UncPath,
+            EnvOp::Start,
+        ];
+        for confirmed in [false, true] {
+            let allowed: Vec<EnvOp> = ops
+                .into_iter()
+                .filter(|op| allows(EnvState::Stopped, *op, confirmed))
+                .collect();
+            let want: &[EnvOp] = if confirmed {
+                &[EnvOp::CachedTree, EnvOp::Start]
+            } else {
+                &[EnvOp::CachedTree]
+            };
+            assert_eq!(allowed, want, "confirmed={confirmed}");
+        }
+        for confirmed in [false, true] {
+            let starting: Vec<EnvOp> = ops
+                .into_iter()
+                .filter(|op| allows(EnvState::Starting, *op, confirmed))
+                .collect();
+            assert_eq!(starting, [EnvOp::CachedTree]);
+            let connected: Vec<EnvOp> = ops
+                .into_iter()
+                .filter(|op| allows(EnvState::Connected, *op, confirmed))
+                .collect();
+            assert_eq!(
+                connected,
+                [EnvOp::CachedTree, EnvOp::Request, EnvOp::WslExe, EnvOp::UncPath]
+            );
+        }
+    }
+
+    #[test]
+    fn selecting_a_stopped_distro_is_not_a_start() {
+        // The chooser row of a stopped distro parses to a selection, which asks the gate for nothing but the
+        // cache; the start is a different id that only the confirmation produces.
+        let envs = rail(&DISTROS, &[]);
+        let chooser = Chooser::new(&envs);
+        let arch = chooser
+            .items()
+            .into_iter()
+            .find(|i| i.title == "Environment: Arch")
+            .expect("Arch row");
+        assert_eq!(chooser.resolve(arch.id), Some(Command::Select("wsl:Arch".into())));
+        assert_eq!(content(EnvState::Stopped), Content::Cached);
+        assert!(!allows(EnvState::Stopped, EnvOp::Start, false));
+    }
+}

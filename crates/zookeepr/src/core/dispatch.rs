@@ -34,7 +34,8 @@ pub const EVENTS_SUBSCRIBE: &str = "events.subscribe";
 
 /// `test.clock {advance_ms}` → `{now_ms}`: advances the virtual clock (`test-hooks` builds with
 /// `ZOOKEEPR_TEST_CLOCK=virtual` only; otherwise an unknown method). Answered after every timer due by the new
-/// time has fired.
+/// time has fired. Absent from other builds, so the name never reaches a release binary (`just no-test-hooks`).
+#[cfg(feature = "test-hooks")]
 pub const TEST_CLOCK: &str = "test.clock";
 
 /// `project.add` [`ProjectAdd`] → the project view plus `focused`.
@@ -162,8 +163,8 @@ pub enum Method {
     ProjectUpdate,
 }
 
-/// The handler table: wire name → method.
-pub const METHODS: [(&str, Method); 20] = [
+/// The handler table: wire name → method. `test.clock` joins it in `test-hooks` builds only ([`Method::route`]).
+pub const METHODS: [(&str, Method); 19] = [
     (CORE_STATUS, Method::CoreStatus),
     (CORE_STOP, Method::CoreStop),
     (CORE_RESTART, Method::CoreRestart),
@@ -173,7 +174,6 @@ pub const METHODS: [(&str, Method); 20] = [
     (DISPLAY_SET, Method::DisplaySet),
     (APP_VIEW, Method::AppView),
     (APP_ACTIVATE, Method::AppActivate),
-    (TEST_CLOCK, Method::TestClock),
     (TERMINAL_NEW, Method::TerminalNew),
     (TERMINAL_LIST, Method::TerminalList),
     (TERMINAL_READ, Method::TerminalRead),
@@ -186,8 +186,18 @@ pub const METHODS: [(&str, Method); 20] = [
     (PROJECT_UPDATE, Method::ProjectUpdate),
 ];
 
+/// Wire methods that exist only in `test-hooks` builds (never in a release binary, `just no-test-hooks`).
+#[cfg(feature = "test-hooks")]
+fn test_hook_route(name: &str) -> Option<Method> {
+    (name == TEST_CLOCK).then_some(Method::TestClock)
+}
+
 impl Method {
     pub fn route(name: &str) -> Option<Method> {
+        #[cfg(feature = "test-hooks")]
+        if let Some(method) = test_hook_route(name) {
+            return Some(method);
+        }
         METHODS
             .iter()
             .find(|(wire, _)| *wire == name)

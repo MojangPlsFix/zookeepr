@@ -172,7 +172,8 @@ fn table_routes_exactly_the_skeleton_methods() {
     assert_eq!(Method::route("app.activate"), Some(Method::AppActivate));
     assert_eq!(Method::route("nope.nope"), None);
     assert_eq!(Method::route(""), None);
-    assert_eq!(Method::route("test.clock"), Some(Method::TestClock));
+    let clock = cfg!(feature = "test-hooks").then_some(Method::TestClock);
+    assert_eq!(Method::route("test.clock"), clock);
     assert_eq!(Method::route("terminal.new"), Some(Method::TerminalNew));
     assert_eq!(Method::route("terminal.list"), Some(Method::TerminalList));
     assert_eq!(Method::route("terminal.read"), Some(Method::TerminalRead));
@@ -183,7 +184,7 @@ fn table_routes_exactly_the_skeleton_methods() {
     assert_eq!(Method::route("project.list"), Some(Method::ProjectList));
     assert_eq!(Method::route("project.remove"), Some(Method::ProjectRemove));
     assert_eq!(Method::route("project.update"), Some(Method::ProjectUpdate));
-    assert_eq!(METHODS.len(), 20);
+    assert_eq!(METHODS.len(), 19);
 }
 
 #[test]
@@ -600,6 +601,12 @@ fn test_clock_only_with_the_virtual_clock() {
     assert_eq!(e.code, ErrorCode::BadRequest);
     assert!(e.message.contains("unknown method test.clock"), "{}", e.message);
     h.test_clock = true;
+    if !cfg!(feature = "test-hooks") {
+        // Without the feature the method does not exist, whatever the clock.
+        let e = err(&h.request(2, "test.clock", json!({"advance_ms":60000})), 2);
+        assert!(e.message.contains("unknown method test.clock"), "{}", e.message);
+        return;
+    }
     assert_eq!(
         h.request(2, "test.clock", json!({"advance_ms":60000})),
         Action::AdvanceClock { id: 2, ms: 60_000 }

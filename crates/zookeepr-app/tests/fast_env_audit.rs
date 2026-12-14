@@ -1,0 +1,104 @@
+//! M1.U17 audit (D37): no UI path runs `wsl.exe` or touches a UNC path, so a stopped distro is never booted by the
+//! app's views or view models. Static half of the audit: the sources under `src/ui/` and `src/vm/` (code lines,
+//! outside test modules) contain no spawn of a process, no `wsl.exe` and no `\\wsl$` / `\\wsl.localhost` path,
+//! and they never import the `wsl` module. The only code that does any of this is `src/wsl.rs` (discovery, which
+//! lists but never boots, AC-WSL-20/25) and `src/conn/` (the connection manager that starts a distro after the
+//! palette confirmation, [`zookeepr_app::vm::env_chooser::allows`]). The model half is
+//! `vm::env_chooser::tests::stopped_distro_is_touched_only_by_cache_and_confirmed_start`.
+//! AC-STATE-06, AC-WSL-21 (audit part).
+
+use std::path::{Path, PathBuf};
+
+/// Rust sources under `dir`, recursively, in a stable order.
+fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
+        .unwrap_or_else(|e| panic!("read {}: {e}", dir.display()))
+        .map(|e| e.unwrap_or_else(|e| panic!("dir entry: {e}")).path())
+        .collect();
+    entries.sort();
+    for path in entries {
+        if path.is_dir() {
+            rust_files(&path, out);
+        } else if path.extension().is_some_and(|ext| ext == "rs") {
+            out.push(path);
+        }
+    }
+}
+
+/// What the code of `source` mentions that a UI path must not: comments, string-free test modules and the
+/// `#[cfg(test)]` tail are not code that ships.
+const FORBIDDEN: [&str; 9] = [
+    "wsl.exe",
+    "wsl$",
+    "wsl.localhost",
+    "Command::new",
+    "process::Command",
+    "crate::wsl",
+    "zookeepr_app::wsl",
+    "CreateProcess",
+    "ShellExecute",
+];
+
+/// `(line number, line)` of every forbidden mention in the shipped code of `source`.
+fn violations(source: &str) -> Vec<(usize, String)> {
+    let shipped = source.split("#[cfg(test)]\nmod ").next().unwrap_or(source);
+    shipped
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| {
+            let code = line.trim_start();
+            !code.starts_with("//") && FORBIDDEN.iter().any(|f| code.contains(f))
+        })
+        .map(|(n, line)| (n + 1, line.trim().to_string()))
+        .collect()
+}
+
+fn scan(dir: &str) -> (usize, Vec<String>) {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(dir);
+    let mut files = Vec::new();
+    rust_files(&root, &mut files);
+    let offenders = files
+        .iter()
+        // `tests.rs` modules are test code.
+        .filter(|path| path.file_name().is_none_or(|n| n != "tests.rs"))
+        .flat_map(|path| {
+            let source = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+            violations(&source)
+                .into_iter()
+                .map(move |(line, text)| format!("{}:{line}: {text}", path.display()))
+        })
+        .collect();
+    (files.len(), offenders)
+}
+
+#[test]
+fn ui_and_vm_sources_never_spawn_wsl_or_name_a_unc_path() {
+    for dir in ["src/ui", "src/vm"] {
+        let (files, offenders) = scan(dir);
+        assert!(files > 0, "{dir} has no sources");
+        assert!(
+            offenders.is_empty(),
+            "{dir}: a UI path could run wsl.exe or touch a UNC path (D37):\n{}",
+            offenders.join("\n")
+        );
+    }
+}
+
+#[test]
+fn the_scanner_sees_what_it_forbids() {
+    let source = "\
+//! wsl.exe is mentioned in a comment only.
+fn ok() {}
+fn boot() {
+    let _ = std::process::Command::new(\"wsl.exe\");
+    let _ = \"\\\\\\\\wsl$\\\\Arch\";
+    let _ = \"//wsl.localhost/Arch\";
+    use crate::wsl::Distro;
+}
+#[cfg(test)]
+mod tests { fn t() { let _ = \"wsl.exe\"; } }
+";
+    let found: Vec<usize> = violations(source).into_iter().map(|(n, _)| n).collect();
+    assert_eq!(found, [4, 5, 6, 7]);
+    assert!(violations("fn f() { /* nothing */ }\n").is_empty());
+}

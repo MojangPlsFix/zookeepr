@@ -9,6 +9,11 @@
 //! after which the view yields to input and painting. Keys go through the root keymap: global chords stay the app's,
 //! `edit.copy`/`edit.paste` act on this terminal, every other key is encoded against the mirror's modes. Only a
 //! visible view paints; a hidden one keeps parsing (AC-TERM-09).
+//!
+//! Attach streams (M1.U12): [`TerminalView::begin_paint`] replaces the mirror with a fresh one at the paint's size
+//! and holds typed input; [`TerminalView::end_paint`] parses the whole paint, then sends the held input encoded
+//! against the new mirror's modes (D46, AC-PROTO-23). The mirror has no `write_pty` hook, so it never answers a
+//! query (D8, AC-PROTO-24).
 
 #![cfg(target_os = "linux")]
 
@@ -20,10 +25,10 @@ use std::{
 
 use gpui::{
     App, Bounds, ClipboardItem, Context, ElementInputHandler, EntityInputHandler, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, KeyDownEvent, Modifiers, MouseButton as GpuiButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, ScrollDelta, ScrollEvent, Styled as _,
-    Subscription, Task, TextAlign, TextRun, TouchPhase, UTF16Selection, UnderlineStyle, Window, canvas, div, fill,
-    point, px, size,
+    InteractiveElement as _, IntoElement, KeyDownEvent, Keystroke, Modifiers, MouseButton as GpuiButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, ScrollDelta, ScrollEvent,
+    Styled as _, Subscription, Task, TextAlign, TextRun, TouchPhase, UTF16Selection, UnderlineStyle, Window, canvas,
+    div, fill, point, px, size,
 };
 use zookeepr_vt::{
     Error, Hooks, Terminal,
@@ -46,8 +51,8 @@ use crate::{
         keymap::Keymap,
         metrics::{CellMetrics, TERMINAL_FONT_PX, ZoomStep},
         terminal_input::{
-            self, ALT_SCREEN, ALTERNATE_SCROLL, Button, Drag, DrainTurn, KeyRoute, MOUSE_TRACKING, Phase, PressRoute,
-            SelectStep, Stroke, WheelRoute,
+            self, ALT_SCREEN, ALTERNATE_SCROLL, Button, Drag, DrainTurn, HeldInput, InputHold, KeyRoute,
+            MOUSE_TRACKING, Phase, PressRoute, SelectStep, Stroke, WheelRoute,
         },
     },
 };
@@ -113,6 +118,8 @@ pub struct TerminalView {
     pump_queued: bool,
     /// The render hold deadline a frame is scheduled for.
     hold: Option<(Instant, Task<()>)>,
+    /// Typed input held while a paint is in progress.
+    input_hold: InputHold<Keystroke>,
     _focus_subscriptions: [Subscription; 2],
 }
 
@@ -161,6 +168,26 @@ async fn yield_now() {
     .await;
 }
 
+/// The VT objects a view owns, created before the view so that creating the view cannot fail.
+pub struct Vt {
+    term: Terminal,
+    render: RenderState,
+    keys: KeyEncoder,
+    mouse: MouseEncoder,
+}
+
+impl Vt {
+    /// A fresh 80×24 mirror (no `write_pty` hook) with its render state and encoders.
+    pub fn new() -> Result<Vt, Error> {
+        Ok(Vt {
+            term: Terminal::new(80, 24, Hooks::new())?,
+            render: RenderState::new()?,
+            keys: KeyEncoder::new()?,
+            mouse: MouseEncoder::new()?,
+        })
+    }
+}
+
 impl TerminalView {
     /// A view over a fresh mirror fed by `source`, sending input to `sink`, routing keys with `keymap`.
     pub fn new(
@@ -170,15 +197,33 @@ impl TerminalView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<Self, Error> {
+        Ok(Self::with_vt(Vt::new()?, source, sink, keymap, window, cx))
+    }
+
+    /// [`TerminalView::new`] over VT objects created beforehand.
+    pub fn with_vt(
+        vt: Vt,
+        source: Box<dyn ByteSource>,
+        sink: Box<dyn InputSink>,
+        keymap: Keymap,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let focus = cx.focus_handle();
         let gained = cx.on_focus(&focus, window, |this, _, cx| this.focus_changed(FocusEvent::Gained, cx));
         let lost = cx.on_blur(&focus, window, |this, _, cx| this.focus_changed(FocusEvent::Lost, cx));
-        Ok(Self {
+        let Vt {
+            term,
+            render,
+            keys,
+            mouse,
+        } = vt;
+        Self {
             focus,
-            term: Terminal::new(80, 24, Hooks::new())?,
-            render: RenderState::new()?,
-            keys: KeyEncoder::new()?,
-            mouse: MouseEncoder::new()?,
+            term,
+            render,
+            keys,
+            mouse,
             source,
             sink,
             keymap,
@@ -195,8 +240,51 @@ impl TerminalView {
             marked: None,
             pump_queued: false,
             hold: None,
+            input_hold: InputHold::default(),
             _focus_subscriptions: [gained, lost],
-        })
+        }
+    }
+
+    /// `PAINT_BEGIN`: a fresh mirror at the paint's `cols`×`rows` replaces the old one, and typed input is held
+    /// until [`TerminalView::end_paint`]. Output still waiting in the source belongs to the old mirror; the caller
+    /// drops it. A later fit to the view's bounds resizes the mirror and reports the size to the sink.
+    pub fn begin_paint(&mut self, cols: u16, rows: u16, cx: &mut Context<Self>) -> Result<(), Error> {
+        let mut term = Terminal::new(cols, rows, Hooks::new())?;
+        if let Some(c) = self.cells {
+            term.resize(cols, rows, c.metrics.advance, c.metrics.height)?;
+        }
+        self.term = term;
+        self.grid = (cols, rows);
+        self.drag = None;
+        self.held.clear();
+        self.wheel = 0.0;
+        self.render.invalidate();
+        self.input_hold.hold();
+        cx.notify();
+        Ok(())
+    }
+
+    /// `PAINT_END`: parses everything the source holds (the paint), then sends the input typed meanwhile, keys
+    /// and pastes encoded against the new mirror.
+    pub fn end_paint(&mut self, cx: &mut Context<Self>) {
+        while let Some(chunk) = self.source.next_chunk() {
+            self.term.write(&chunk);
+        }
+        for input in self.input_hold.release() {
+            match input {
+                HeldInput::Key(keystroke) => {
+                    self.type_key(&keystroke, cx);
+                }
+                HeldInput::Paste { text, confirmed } => self.paste_text(text, confirmed, cx),
+                HeldInput::Text(text) => report(self.send_typed(text.as_bytes())),
+            }
+        }
+        cx.notify();
+    }
+
+    /// Whether typed input is held for a paint in progress.
+    pub fn input_held(&self) -> bool {
+        self.input_hold.is_held()
     }
 
     pub fn set_keymap(&mut self, keymap: Keymap) {
@@ -289,7 +377,8 @@ impl TerminalView {
     }
 
     fn send_focus(&mut self, event: FocusEvent) -> Result<(), Error> {
-        if self.term.mode(FOCUS_REPORTING)? {
+        // A focus report during a paint describes a window state that is stale once the paint ends.
+        if !self.input_hold.is_held() && self.term.mode(FOCUS_REPORTING)? {
             let mut out = Vec::new();
             input::encode_focus(event, &mut out)?;
             self.sink.send(&out);
@@ -338,7 +427,13 @@ impl TerminalView {
         if event.prefer_character_input {
             return;
         }
-        let k = &event.keystroke;
+        if self.type_key(&event.keystroke, cx) {
+            cx.stop_propagation();
+        }
+    }
+
+    /// Handles one key typed into this terminal; false when it is not the terminal's (a global chord, ignored).
+    fn type_key(&mut self, k: &Keystroke, cx: &mut Context<Self>) -> bool {
         let stroke = Stroke {
             key: &k.key,
             key_char: k.key_char.as_deref(),
@@ -348,16 +443,18 @@ impl TerminalView {
             super_key: k.modifiers.platform,
         };
         match terminal_input::route_key(&self.keymap, actions::chord_from_keystroke(k), stroke) {
-            KeyRoute::App(_) | KeyRoute::Ignore => return,
+            KeyRoute::App(_) | KeyRoute::Ignore => return false,
             KeyRoute::Copy => self.copy(cx),
             KeyRoute::Paste => self.paste(cx),
             KeyRoute::Pty(press) => {
-                let sent = self.key_bytes(stroke, &press).and_then(|b| self.send_typed(&b));
-                report(sent);
+                if self.input_hold.admit(HeldInput::Key(k.clone())).is_some() {
+                    let sent = self.key_bytes(stroke, &press).and_then(|b| self.send_typed(&b));
+                    report(sent);
+                }
                 cx.notify();
             }
         }
-        cx.stop_propagation();
+        true
     }
 
     /// `edit.copy`: the selection's text to the clipboard (and the primary selection).
@@ -385,6 +482,13 @@ impl TerminalView {
     }
 
     fn paste_text(&mut self, text: String, allow_unsafe: bool, cx: &mut Context<Self>) {
+        let Some(HeldInput::Paste { text, confirmed }) = self.input_hold.admit(HeldInput::Paste {
+            text,
+            confirmed: allow_unsafe,
+        }) else {
+            return;
+        };
+        let allow_unsafe = confirmed;
         let bracketed = match self.term.mode(BRACKETED_PASTE) {
             Ok(on) => on,
             Err(e) => return report(Err(e)),
@@ -438,7 +542,8 @@ impl TerminalView {
             },
             &mut out,
         )?;
-        if !out.is_empty() {
+        // Mouse reports during a paint are dropped: the pointer they describe is stale once the paint ends.
+        if !out.is_empty() && !self.input_hold.is_held() {
             self.sink.send(&out);
         }
         Ok(())
@@ -582,7 +687,9 @@ impl TerminalView {
                 for _ in 0..n.unsigned_abs() {
                     self.encode_key(&key, &mut out)?;
                 }
-                self.sink.send(&out);
+                if !self.input_hold.is_held() {
+                    self.sink.send(&out);
+                }
                 Ok(())
             }
             WheelRoute::Viewport => self.term.scroll_viewport(terminal_input::viewport_scroll(n)),
@@ -769,7 +876,9 @@ impl EntityInputHandler for TerminalView {
         cx: &mut Context<Self>,
     ) {
         self.marked = None;
-        report(self.send_typed(text.as_bytes()));
+        if self.input_hold.admit(HeldInput::Text(text.to_owned())).is_some() {
+            report(self.send_typed(text.as_bytes()));
+        }
         cx.notify();
     }
 

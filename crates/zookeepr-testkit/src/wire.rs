@@ -1,0 +1,539 @@
+//! Wire-level clients (testing/E2E.md §2.6): `TestApp`, the app as the daemon sees it — `zookeepr core connect`
+//! spoken to over its stdio with `hello.client = "app"`, recording every frame and keeping a [`Mirror`] per attach
+//! stream — and `RawConn`, a direct socket connection for harness calls (`test.clock`) that count as no client.
+
+use std::collections::BTreeMap;
+use std::fs::File;
+use std::io::{BufReader, BufWriter, Read, Write};
+use std::os::unix::net::UnixStream;
+use std::path::Path;
+use std::process::{Child, ChildStdin, Stdio};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+use zookeepr_proto::frame::{Frame, Kind, Origin, SizeMsg, read_frame};
+use zookeepr_proto::handshake::PROTO;
+use zookeepr_proto::msg::{DaemonMsg, Event, Reply, decode_daemon_msg};
+
+use crate::cli::TerminalEnv;
+use crate::instance::TestHome;
+use crate::mirror::Mirror;
+use crate::{Must, PATIENCE, fnv64, journey, procs, sh_quote, wait_for};
+
+/// The `build` the kit's clients announce.
+pub const BUILD: &str = "zookeepr-testkit";
+
+fn hello(role: &str) -> Value {
+    json!({"hello": {"proto": PROTO, "client": role, "build": BUILD}})
+}
+
+fn msg_frame(msg: &Value) -> Frame {
+    Frame::new(0, Kind::Msg, serde_json::to_vec(msg).must("encode a message")).must("frame a message")
+}
+
+/// A direct connection to an instance socket, handshaken as `reporter` (an uncounted client).
+pub struct RawConn {
+    sock: UnixStream,
+    next_id: u64,
+}
+
+impl RawConn {
+    pub fn connect(socket: &Path) -> std::io::Result<RawConn> {
+        RawConn::connect_as(socket, "reporter")
+    }
+
+    /// A direct connection handshaken as `role` (`cli` counts as a client, `reporter` does not).
+    pub fn connect_as(socket: &Path, role: &str) -> std::io::Result<RawConn> {
+        let mut sock = UnixStream::connect(socket)?;
+        sock.set_read_timeout(Some(PATIENCE))?;
+        sock.write_all(&msg_frame(&hello(role)).to_bytes())?;
+        match read_frame(&mut sock, Origin::Daemon) {
+            Ok(Some(frame)) if matches!(decode_daemon_msg(frame.payload()), Ok(DaemonMsg::Welcome(_))) => {
+                Ok(RawConn { sock, next_id: 0 })
+            }
+            other => Err(std::io::Error::other(format!("no welcome: {other:?}"))),
+        }
+    }
+
+    /// Whether a handshake on `socket` is welcomed right now.
+    pub fn welcomes(socket: &Path) -> bool {
+        RawConn::connect(socket).is_ok()
+    }
+
+    /// Request `m` → its reply.
+    pub fn call(&mut self, m: &str, p: Value) -> std::io::Result<Reply> {
+        self.next_id += 1;
+        let id = self.next_id;
+        self.sock
+            .write_all(&msg_frame(&json!({"id": id, "m": m, "p": p})).to_bytes())?;
+        loop {
+            let frame = read_frame(&mut self.sock, Origin::Daemon)
+                .map_err(|err| std::io::Error::other(format!("{err:?}")))?
+                .ok_or_else(|| std::io::Error::other(format!("EOF waiting for the reply to {m}")))?;
+            if let Ok(DaemonMsg::Response(r)) = decode_daemon_msg(frame.payload())
+                && r.id == id
+            {
+                return Ok(r.reply);
+            }
+        }
+    }
+}
+
+enum Inbound {
+    Msg(DaemonMsg),
+    Stream(Frame),
+    Broken(String),
+}
+
+/// The eval shell (`TestApp::shell`): dumps its environment to `<h>/test/env/<id>.env`, turns echo off, marks
+/// itself ready with `<id>.ready`, then runs each line it reads. No prompt, no echo.
+pub fn eval_shell_script(home: &TestHome) -> String {
+    let dir = sh_quote(home.path("test/env").to_str().must("UTF-8"));
+    format!(
+        "mkdir -p {dir} && env -0 > {dir}/\"$ZOOKEEPR_TERMINAL_ID.env.tmp\" && mv {dir}/\"$ZOOKEEPR_TERMINAL_ID.env.tmp\" \
+         {dir}/\"$ZOOKEEPR_TERMINAL_ID.env\"; stty -echo; : > {dir}/\"$ZOOKEEPR_TERMINAL_ID.ready\"; \
+         while IFS= read -r zk_cmd; do eval \"$zk_cmd\"; done"
+    )
+}
+
+/// What a command run inside a terminal's shell produced.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShellRun {
+    pub exit: i32,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+impl ShellRun {
+    /// stdout as JSON (a CLI envelope).
+    #[track_caller]
+    pub fn json(&self) -> Value {
+        serde_json::from_str(self.stdout.trim()).must(format!("stdout is not JSON: {self:?}"))
+    }
+}
+
+/// The app at wire level.
+pub struct TestApp {
+    home: TestHome,
+    child: Child,
+    stdin: Option<ChildStdin>,
+    rx: Receiver<Inbound>,
+    next_id: u64,
+    n: u32,
+    transcript: BufWriter<File>,
+    pub welcome: Value,
+    /// One mirror per attached stream.
+    pub mirrors: BTreeMap<u32, Mirror>,
+    /// Terminal id of each attached stream.
+    pub terminals: BTreeMap<u32, String>,
+    /// Frames on streams with no mirror (detached or never attached).
+    pub stray: Vec<(u32, Kind)>,
+    /// Events received after `events.subscribe`.
+    pub events: Vec<Event>,
+}
+
+impl TestApp {
+    /// Runs `zookeepr core connect` (autostarting the daemon like the app does) and says `hello` as `app`.
+    pub fn connect(home: &TestHome) -> TestApp {
+        TestApp::connect_as(home, "app")
+    }
+
+    /// [`TestApp::connect`] with another client role.
+    pub fn connect_as(home: &TestHome, role: &str) -> TestApp {
+        let mut child = home
+            .command(home.zookeepr())
+            .args(["core", "connect"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .must("spawn core connect");
+        procs::own(child.id());
+        journey::record(
+            "spawn",
+            json!({"pid": child.id(), "argv": ["zookeepr", "core", "connect"]}),
+        );
+        let stdout = child.stdout.take().must("bridge stdout");
+        let stderr = child.stderr.take().must("bridge stderr");
+        let n = home.next_id();
+        let log = home.path(&format!("artifacts/bridge-{n}.stderr"));
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = BufReader::new(stderr).read_to_end(&mut bytes);
+            let _ = std::fs::write(log, bytes);
+        });
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut reader = BufReader::with_capacity(256 << 10, stdout);
+            loop {
+                let item = match read_frame(&mut reader, Origin::Daemon) {
+                    Ok(Some(frame)) if frame.kind() == Kind::Msg => match decode_daemon_msg(frame.payload()) {
+                        Ok(msg) => Inbound::Msg(msg),
+                        Err(err) => Inbound::Broken(format!("undecodable message: {err:?}")),
+                    },
+                    Ok(Some(frame)) => Inbound::Stream(frame),
+                    Ok(None) => return,
+                    Err(err) => Inbound::Broken(format!("{err:?}")),
+                };
+                let broken = matches!(item, Inbound::Broken(_));
+                if tx.send(item).is_err() || broken {
+                    return;
+                }
+            }
+        });
+        let transcript = File::create(home.path(&format!("artifacts/wire-{n}.jsonl"))).must("create transcript");
+        let mut app = TestApp {
+            home: home.clone(),
+            stdin: child.stdin.take(),
+            child,
+            rx,
+            next_id: 0,
+            n,
+            transcript: BufWriter::new(transcript),
+            welcome: Value::Null,
+            mirrors: BTreeMap::new(),
+            terminals: BTreeMap::new(),
+            stray: Vec::new(),
+            events: Vec::new(),
+        };
+        app.send(&msg_frame(&hello(role)));
+        let welcome = match app.next(PATIENCE).must("the welcome") {
+            Inbound::Msg(DaemonMsg::Welcome(w)) => serde_json::to_value(w).must("welcome json"),
+            Inbound::Msg(other) => panic!("expected welcome, got {other:?}"),
+            Inbound::Stream(frame) => panic!("expected welcome, got {:?}", frame.kind()),
+            Inbound::Broken(err) => panic!("bridge broke before the welcome: {err}"),
+        };
+        app.welcome = welcome;
+        app
+    }
+
+    /// The bridge's pid.
+    pub fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
+    fn note(&mut self, dir: &str, frame: &Frame) {
+        let mut line = json!({
+            "t_ms": journey::now_ms(), "dir": dir, "stream": frame.stream(), "kind": format!("{:?}", frame.kind()),
+            "len": frame.payload().len(),
+        });
+        if frame.kind() == Kind::Msg {
+            line["msg"] = serde_json::from_slice(frame.payload()).unwrap_or(Value::Null);
+        } else {
+            line["fnv64"] = json!(format!("{:016x}", fnv64(frame.payload())));
+        }
+        let _ = writeln!(self.transcript, "{line}");
+    }
+
+    pub fn send(&mut self, frame: &Frame) {
+        self.note("out", frame);
+        let bytes = frame.to_bytes();
+        self.stdin
+            .as_mut()
+            .must("the bridge's stdin is closed")
+            .write_all(&bytes)
+            .must("write to the bridge");
+    }
+
+    fn next(&mut self, within: Duration) -> Option<Inbound> {
+        match self.rx.recv_timeout(within) {
+            Ok(item) => {
+                match &item {
+                    Inbound::Stream(frame) => self.note("in", frame),
+                    Inbound::Msg(msg) => {
+                        let line =
+                            json!({"t_ms": journey::now_ms(), "dir": "in", "stream": 0, "msg": format!("{msg:?}")});
+                        let _ = writeln!(self.transcript, "{line}");
+                    }
+                    Inbound::Broken(_) => {}
+                }
+                Some(item)
+            }
+            Err(RecvTimeoutError::Timeout) => None,
+            Err(RecvTimeoutError::Disconnected) => Some(Inbound::Broken("EOF".to_owned())),
+        }
+    }
+
+    /// Applies one inbound item; returns a stream-0 message that is not an event.
+    fn handle(&mut self, item: Inbound) -> Result<Option<DaemonMsg>, String> {
+        match item {
+            Inbound::Msg(DaemonMsg::Event(event)) => {
+                self.events.push(event);
+                Ok(None)
+            }
+            Inbound::Msg(msg) => Ok(Some(msg)),
+            Inbound::Stream(frame) => {
+                let stream = frame.stream();
+                let Some(mirror) = self.mirrors.get_mut(&stream) else {
+                    self.stray.push((stream, frame.kind()));
+                    return Ok(None);
+                };
+                if let Some(n) = mirror.apply(&frame).map_err(|err| format!("protocol: {err}"))? {
+                    self.send(&Frame::credit(stream, n));
+                }
+                Ok(None)
+            }
+            Inbound::Broken(err) => Err(format!("connection ended: {err}")),
+        }
+    }
+
+    /// Applies frames until `done` holds; panics after [`PATIENCE`] or when the connection ends.
+    #[track_caller]
+    pub fn until(&mut self, what: &str, mut done: impl FnMut(&TestApp) -> bool) {
+        let deadline = Instant::now() + PATIENCE;
+        while !done(self) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let item = self
+                .next(left)
+                .unwrap_or_else(|| panic!("timed out waiting for {what}"));
+            if let Err(err) = self.handle(item) {
+                panic!("waiting for {what}: {err}");
+            }
+        }
+    }
+
+    /// Applies whatever arrives until `quiet` passes with nothing; returns whether anything came.
+    pub fn drain_for(&mut self, quiet: Duration) -> bool {
+        let mut any = false;
+        while let Some(item) = self.next(quiet) {
+            any = true;
+            if self.handle(item).is_err() {
+                break;
+            }
+        }
+        any
+    }
+
+    /// Request `m` → its reply, applying stream frames meanwhile.
+    #[track_caller]
+    pub fn call(&mut self, m: &str, p: Value) -> Reply {
+        self.next_id += 1;
+        let id = self.next_id;
+        self.send(&msg_frame(&json!({"id": id, "m": m, "p": p})));
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let item = self
+                .next(left)
+                .unwrap_or_else(|| panic!("{m}: no reply within {PATIENCE:?}"));
+            match self.handle(item) {
+                Ok(Some(DaemonMsg::Response(r))) if r.id == id => return r.reply,
+                Ok(_) => {}
+                Err(err) => panic!("{m}: {err}"),
+            }
+        }
+    }
+
+    /// The `ok` value of request `m`.
+    #[track_caller]
+    pub fn ok(&mut self, m: &str, p: Value) -> Value {
+        match self.call(m, p) {
+            Reply::Ok(v) => v,
+            other => panic!("{m}: {other:?}"),
+        }
+    }
+
+    /// `events.subscribe` → the snapshot; events follow into [`TestApp::events`].
+    pub fn subscribe(&mut self) -> Value {
+        self.ok("events.subscribe", json!({}))
+    }
+
+    /// `terminal.new` running `argv` in `cwd` (the daemon's home when `None`); returns the terminal id.
+    pub fn terminal(&mut self, argv: &[&str], cwd: Option<&Path>) -> String {
+        let mut p = json!({"argv": argv});
+        if let Some(cwd) = cwd {
+            p["cwd"] = json!(cwd);
+        }
+        let made = self.ok("terminal.new", p);
+        made["id"].as_str().must(format!("terminal.new id: {made}")).to_owned()
+    }
+
+    /// A terminal running the eval shell after `prefix` (shell code, may be empty); returns once it reads input.
+    pub fn shell(&mut self, prefix: &str) -> String {
+        let script = format!("{prefix}{}", eval_shell_script(&self.home));
+        let root = self.home.root().to_path_buf();
+        let id = self.terminal(&["sh", "-c", &script], Some(&root));
+        let ready = self.home.path("test/env").join(format!("{id}.ready"));
+        wait_for(&format!("the eval shell {id}"), PATIENCE, || {
+            ready.exists().then_some(())
+        });
+        id
+    }
+
+    /// The environment of an eval shell's program.
+    pub fn terminal_env(&self, id: &str) -> TerminalEnv {
+        TerminalEnv::load(&self.home, id)
+    }
+
+    /// `terminal.read {id, lines}`.
+    pub fn read(&mut self, id: &str, lines: u32) -> Value {
+        self.ok("terminal.read", json!({"id": id, "lines": lines}))
+    }
+
+    /// `terminal.attach`; returns the stream, whose mirror credits by default.
+    #[track_caller]
+    pub fn attach(&mut self, id: &str, cols: u16, rows: u16, owner: bool) -> u32 {
+        let v = self.ok(
+            "terminal.attach",
+            json!({"id": id, "cols": cols, "rows": rows, "owner": owner}),
+        );
+        let stream = u32::try_from(v["stream"].as_u64().must("attach stream")).must("stream");
+        assert_ne!(stream, 0, "attach returned stream 0");
+        self.mirrors.insert(stream, Mirror::new(stream));
+        self.terminals.insert(stream, id.to_owned());
+        stream
+    }
+
+    #[track_caller]
+    pub fn mirror(&self, stream: u32) -> &Mirror {
+        self.mirrors.get(&stream).must(format!("no mirror for stream {stream}"))
+    }
+
+    pub fn mirror_mut(&mut self, stream: u32) -> &mut Mirror {
+        self.mirrors
+            .get_mut(&stream)
+            .must(format!("no mirror for stream {stream}"))
+    }
+
+    /// Applies frames until `stream` has a completed paint and none open.
+    #[track_caller]
+    pub fn until_painted(&mut self, stream: u32) {
+        self.until(&format!("PAINT_END on stream {stream}"), |a| {
+            a.mirror(stream).live_now()
+        });
+    }
+
+    /// One logical input on `stream`.
+    pub fn input(&mut self, stream: u32, bytes: &[u8]) {
+        self.send(&Frame::new(stream, Kind::Data, bytes.to_vec()).must("input frame"));
+    }
+
+    /// `RESIZE` (honoured only from the size owner).
+    pub fn resize(&mut self, stream: u32, seq: u32, cols: u16, rows: u16) {
+        self.send(&Frame::resize(stream, SizeMsg { seq, cols, rows }));
+    }
+
+    /// Detaches `stream` (`CLOSE` from the app); its mirror is dropped.
+    pub fn detach(&mut self, stream: u32) -> Option<Mirror> {
+        self.send(&Frame::close(stream, None));
+        self.terminals.remove(&stream);
+        self.mirrors.remove(&stream)
+    }
+
+    /// Runs the one-line `cmd` in the eval shell attached on `stream` and waits for it; stdout and stderr go
+    /// through files, so nothing depends on the screen.
+    #[track_caller]
+    pub fn run_in_shell(&mut self, stream: u32, cmd: &str) -> ShellRun {
+        assert!(!cmd.contains('\n'), "the eval shell runs one line: {cmd:?}");
+        let n = self.home.next_id();
+        let base = self.home.path(&format!("test/sh-{n}"));
+        let q = |ext: &str| sh_quote(&format!("{}.{ext}", base.display()));
+        let line = format!(
+            "{{ {cmd}; }} > {} 2> {}; echo $? > {}; mv {} {}\n",
+            q("out"),
+            q("err"),
+            q("tmp"),
+            q("tmp"),
+            q("code")
+        );
+        self.input(stream, line.as_bytes());
+        let code_file = base.with_extension("code");
+        let start = Instant::now();
+        let code = loop {
+            if let Ok(text) = std::fs::read_to_string(&code_file) {
+                break text;
+            }
+            // Keep crediting the stream while the command runs.
+            self.drain_for(Duration::from_millis(5));
+            assert!(
+                !self.mirrors.get(&stream).is_some_and(|m| m.closed.is_some()),
+                "the shell on stream {stream} ended while running {cmd:?}"
+            );
+            assert!(start.elapsed() < PATIENCE, "{cmd:?} still runs after {PATIENCE:?}");
+        };
+        let read = |ext: &str| std::fs::read_to_string(base.with_extension(ext)).unwrap_or_default();
+        ShellRun {
+            exit: code.trim().parse().must(format!("exit code {code:?}")),
+            stdout: read("out"),
+            stderr: read("err"),
+        }
+    }
+
+    /// Closes the bridge's stdin, as an app that ends its connection does, and waits for the bridge to exit.
+    pub fn close(mut self, within: Duration) -> Option<i32> {
+        self.stdin = None;
+        self.wait_bridge(within)
+    }
+
+    fn wait_bridge(&mut self, within: Duration) -> Option<i32> {
+        let start = Instant::now();
+        loop {
+            if let Some(status) = self.child.try_wait().must("try_wait the bridge") {
+                procs::disown(self.child.id());
+                return status.code();
+            }
+            assert!(
+                start.elapsed() < within,
+                "the bridge {} still runs after {within:?}",
+                self.child.id()
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// Waits until the daemon side ended the connection (EOF on the bridge's stdout) and the bridge exited.
+    pub fn wait_closed(&mut self, within: Duration) -> Option<i32> {
+        let deadline = Instant::now() + within;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match self.next(left) {
+                Some(Inbound::Broken(_)) => break,
+                Some(item) => {
+                    let _ = self.handle(item);
+                }
+                None => panic!("the connection did not end within {within:?}"),
+            }
+        }
+        self.wait_bridge(
+            deadline
+                .saturating_duration_since(Instant::now())
+                .max(Duration::from_millis(1)),
+        )
+    }
+
+    fn save_mirrors(&self) {
+        for (stream, mirror) in &self.mirrors {
+            let id = self
+                .terminals
+                .get(stream)
+                .map_or_else(|| format!("s{stream}"), Clone::clone);
+            let base = self.home.path(&format!("artifacts/app{}-{id}", self.n));
+            let _ = std::fs::write(base.with_extension("vt"), mirror.raw());
+            if mirror.live_now() {
+                let _ = std::fs::write(base.with_extension("mirror.txt"), mirror.text());
+            }
+        }
+    }
+}
+
+impl Drop for TestApp {
+    fn drop(&mut self) {
+        let _ = self.transcript.flush();
+        if std::thread::panicking() || journey::keep_artifacts() {
+            self.save_mirrors();
+        }
+        self.stdin = None;
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(1) {
+            if matches!(self.child.try_wait(), Ok(Some(_))) {
+                procs::disown(self.child.id());
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        procs::disown(self.child.id());
+    }
+}

@@ -719,3 +719,110 @@ pub fn fit_icon(c: char, cells: usize, cell: (u32, u32), scale: f32) -> Option<I
         baseline: baseline / scale,
     })
 }
+
+// Input gating during a paint (M1.U12; D46, PLAN §Attach "Input gating", AC-PROTO-23).
+
+/// Most inputs held while a paint is in progress; later ones are dropped, so a stuck paint cannot grow the queue
+/// without bound.
+pub const MAX_HELD_INPUTS: usize = 1024;
+
+/// One logical input typed while held. Keys and pastes are encoded only on release, against the mirror the paint
+/// built, because the encoder modes (DECCKM, bracketed paste, kitty keys) come from that mirror. `K` is the
+/// host's keystroke type.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HeldInput<K> {
+    Key(K),
+    /// A paste; `confirmed` when the user already accepted an unsafe one.
+    Paste {
+        text: String,
+        confirmed: bool,
+    },
+    /// An IME commit: plain text, encoded the same in every mode.
+    Text(String),
+}
+
+/// Holds a terminal's typed input from `PAINT_BEGIN` until `PAINT_END`. Mouse and focus reports are not held:
+/// they describe a pointer and a window state that are stale by the time the paint ends.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InputHold<K> {
+    held: bool,
+    queue: Vec<HeldInput<K>>,
+}
+
+impl<K> Default for InputHold<K> {
+    fn default() -> Self {
+        Self {
+            held: false,
+            queue: Vec::new(),
+        }
+    }
+}
+
+impl<K> InputHold<K> {
+    /// A paint began: input is queued from now on.
+    pub fn hold(&mut self) {
+        self.held = true;
+    }
+
+    pub fn is_held(&self) -> bool {
+        self.held
+    }
+
+    /// Queues `input` while held (dropping it once [`MAX_HELD_INPUTS`] are waiting); gives it back to be sent now
+    /// otherwise.
+    pub fn admit(&mut self, input: HeldInput<K>) -> Option<HeldInput<K>> {
+        if !self.held {
+            return Some(input);
+        }
+        if self.queue.len() < MAX_HELD_INPUTS {
+            self.queue.push(input);
+        }
+        None
+    }
+
+    /// The paint ended: input flows again; returns what was typed meanwhile, oldest first.
+    pub fn release(&mut self) -> Vec<HeldInput<K>> {
+        self.held = false;
+        std::mem::take(&mut self.queue)
+    }
+}
+
+#[cfg(test)]
+mod hold_tests {
+    use super::*;
+
+    #[test]
+    fn input_flows_until_held_and_is_replayed_in_order() {
+        let mut hold = InputHold::<u8>::default();
+        assert!(!hold.is_held());
+        assert_eq!(hold.admit(HeldInput::Key(1)), Some(HeldInput::Key(1)));
+        hold.hold();
+        assert!(hold.is_held());
+        assert_eq!(hold.admit(HeldInput::Key(2)), None);
+        assert_eq!(hold.admit(HeldInput::Text("é".into())), None);
+        let paste = HeldInput::Paste {
+            text: "a\nb".into(),
+            confirmed: true,
+        };
+        assert_eq!(hold.admit(paste.clone()), None);
+        assert_eq!(
+            hold.release(),
+            vec![HeldInput::Key(2), HeldInput::Text("é".into()), paste]
+        );
+        assert!(!hold.is_held());
+        assert!(hold.release().is_empty());
+        assert_eq!(hold.admit(HeldInput::Key(3)), Some(HeldInput::Key(3)));
+    }
+
+    #[test]
+    fn a_stuck_paint_holds_at_most_the_cap() {
+        let mut hold = InputHold::<usize>::default();
+        hold.hold();
+        for i in 0..MAX_HELD_INPUTS + 5 {
+            assert_eq!(hold.admit(HeldInput::Key(i)), None);
+        }
+        let held = hold.release();
+        assert_eq!(held.len(), MAX_HELD_INPUTS);
+        assert_eq!(held.last(), Some(&HeldInput::Key(MAX_HELD_INPUTS - 1)));
+    }
+}

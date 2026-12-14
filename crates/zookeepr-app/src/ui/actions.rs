@@ -10,6 +10,7 @@ use std::borrow::Cow;
 use gpui::Keystroke;
 
 use crate::vm::{
+    env_chooser::Chooser,
     keymap::{Chord, Key, Keymap},
     palette::PaletteItem,
 };
@@ -117,6 +118,14 @@ pub fn command_items(keymap: &Keymap) -> Vec<PaletteItem> {
         .collect()
 }
 
+/// The `Ctrl+Shift+P` rows with one `Environment: <name>` row per environment after the actions (M1.U17).
+/// `chooser` resolves the chosen row's id.
+pub fn command_items_with_envs(keymap: &Keymap, chooser: &Chooser) -> Vec<PaletteItem> {
+    let mut items = command_items(keymap);
+    items.extend(chooser.items());
+    items
+}
+
 /// The settings palette rows (AC-RAIL-15).
 pub fn settings_items(keymap: &Keymap) -> Vec<PaletteItem> {
     SETTINGS
@@ -167,6 +176,49 @@ mod tests {
         for (id, _) in crate::vm::keymap::DEFAULT_KEYS {
             assert!(find(id).is_some(), "{id}");
         }
+    }
+
+    #[test]
+    fn close_and_quit_are_registered_actions() {
+        let close = find("tab.close").expect("tab.close");
+        assert_eq!((close.title, close.ctx), ("Close tab", Ctx::Terminal));
+        let quit = find("core.stop").expect("core.stop");
+        assert_eq!((quit.title, quit.ctx), ("Quit and stop all terminals", Ctx::Global));
+        let keymap = Keymap::defaults();
+        assert_eq!(
+            keymap.chord_for("tab.close").map(|c| c.to_string()).as_deref(),
+            Some("Ctrl+Shift+W")
+        );
+        assert!(
+            keymap.chord_for("core.stop").is_none(),
+            "quit-and-stop has no default chord"
+        );
+        assert!(command_items(&keymap).iter().any(|i| i.id == "core.stop"));
+    }
+
+    #[test]
+    fn environment_rows_follow_the_actions() {
+        use crate::vm::rail::{Distro, EnvState, RailInput, RailModel};
+        let envs = RailModel::build(&RailInput {
+            native: Some(EnvState::Connected),
+            distros: vec![Distro {
+                name: "Arch".into(),
+                state: EnvState::Stopped,
+            }],
+            hidden: Vec::new(),
+            order: Vec::new(),
+            selected: None,
+            blocked: Default::default(),
+            notes: Default::default(),
+            usage: Vec::new(),
+        })
+        .envs;
+        let keymap = Keymap::defaults();
+        let items = command_items_with_envs(&keymap, &Chooser::new(&envs));
+        let plain = command_items(&keymap).len();
+        let titles: Vec<_> = items[plain..].iter().map(|i| i.title.to_string()).collect();
+        assert_eq!(titles, ["Environment: Windows", "Environment: Arch"]);
+        assert_eq!(items[..plain], command_items(&keymap)[..]);
     }
 
     #[test]

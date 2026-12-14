@@ -313,11 +313,7 @@ fn perform(id: ClientId, role: Option<Role>, action: Action, queue: &Arc<ClientQ
             shared.request_stop(kind);
             sent
         }
-        Action::AdvanceClock { id: request, ms } => {
-            let now = shared.clock.advance(ms);
-            shared.sync_timers();
-            reply(queue, clock_reply(request, now))
-        }
+        Action::AdvanceClock { id: request, ms } => reply(queue, clock_reply(request, shared.advance_clock(ms))),
         Action::Close(reason) => {
             tracing::debug!(client = id, %reason, "closing client after a protocol error");
             false

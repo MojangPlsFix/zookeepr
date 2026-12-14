@@ -113,20 +113,150 @@ test *args:
 test-unit crate="":
     cargo nextest run --locked --profile default --no-tests=pass -E '{{ UNIT_FILTER }}' {{ if crate == "" { "--workspace" } else { "-p " + crate } }}
 
-# Integration suites against real PTYs, sockets and git (INT-nn / area / nextest filter).
+# Integration suites against real PTYs, sockets and git (INT-nn / area / nextest filter; --seed S, --partition P).
+# Areas: core, pty, cli, git, agent, usage, wsl, app (testing/E2E.md §4, §6). No argument: every int suite.
 [group('test')]
 test-int *args:
-    @echo 'available from M1.X7 (zookeepr-testkit and the integration suites)'; exit 1
+    #!/usr/bin/env bash
+    set -euo pipefail
+    just e2e-build
+    declare -A suites=(
+        [INT-01]='proto_fuzz_live|fast_codec_props'
+        [INT-02]='reconnect_storm|int_storms'
+        [INT-03]='attach_repaint|input_admission|input_queue|bridge_eof|resize_owner|backpressure'
+        [INT-04]='concurrent_cli'
+        [INT-05]='persist_faults|persistence|fast_store'
+        [INT-06]='git_status|worktree_create|worktree_remove'
+        [INT-07]='shell_integration|terminal_env'
+        [INT-08]='daemon_lifecycle|lifecycle_daemon|autostart|launch|launch_systemd|serve_lock|detach_linux|bootstrap|upgrade|isolation|protocol|app_routing|layout_fs|security_socket|idle_timers'
+        [INT-09]='pty_unix|probe_replies|vt_events|attach_e2e|pty_probe|term_session|term_events'
+        [INT-10]='agent_launch|agent_status_replay|agent_status_e2e|codex_session|resume_e2e'
+        [INT-11]='cli_contract|cli_terminal|cli_agent|cli_skill|security_socket'
+        [INT-12]='projects_folder|projects_git|project_metadata|project_order|git_status|git_refresh_e2e|no_fs_watchers|worktree_create|worktree_remove|worktree_cli_e2e|repo_inertness'
+        [INT-13]='wsl_deploy|bridge|wsl_keepalive|env_probe|wsl_paths_state'
+        [INT-14]='usage_reporter|usage_http|security_network|usage_e2e'
+        [INT-15]='tray_lifecycle|single_instance|autostart|smoke_identity|env_snapshot|unc_routing'
+        [INT-16]='pty_conpty|windows_security|uds_windows|git_windows|layout_fs|smoke'
+        [core]='lifecycle_daemon|daemon_lifecycle|autostart|launch|launch_systemd|serve_lock|bridge|bridge_eof|detach_linux|bootstrap|upgrade|isolation|protocol|app_routing|idle_timers|persistence|persist_faults'
+        [pty]='pty_unix|term_session|term_events|attach_e2e|attach_repaint|resize_owner|shell_integration|probe_replies|vt_events|pty_probe|input_admission|input_queue|backpressure'
+        [cli]='cli_contract|cli_terminal|cli_agent|cli_skill|concurrent_cli|security_socket'
+        [git]='projects_folder|projects_git|project_metadata|project_order|git_status|git_refresh_e2e|no_fs_watchers|worktree_create|worktree_remove|worktree_cli_e2e|repo_inertness'
+        [agent]='agent_launch|agent_status_replay|agent_status_e2e|codex_session|resume_e2e'
+        [usage]='usage_reporter|usage_http|security_network|usage_e2e'
+        [wsl]='wsl_deploy|bridge|wsl_keepalive|env_probe|wsl_paths_state'
+        [app]='tray_lifecycle|single_instance|autostart|smoke_identity|env_snapshot|unc_routing'
+    )
+    filters=() extra=()
+    set -- {{ args }}
+    while (($#)); do
+        case $1 in
+            --seed) export ZOOKEEPR_TEST_SEED=$2; shift 2 ;;
+            --partition) extra+=(--partition "$2"); shift 2 ;;
+            *)
+                if [[ -n ${suites[$1]:-} ]]; then filters+=("binary(/^(${suites[$1]})\$/)")
+                elif [[ $1 == INT-* ]]; then echo "unknown suite $1" >&2; exit 2
+                else filters+=("$1"); fi
+                shift ;;
+        esac
+    done
+    # Every integration target: not a unit/fast_* target, not a journey, not the UI pixel suite.
+    # (Regex matchers: nextest rejects an exact name that matches no binary, e.g. `ui` without `ui-test`.)
+    expr='kind(test) & !binary(/^fast_/) & !binary(/^e2e_/) & !binary(/^ui$/)'
+    if ((${#filters[@]})); then
+        joined=$(printf ' | %s' "${filters[@]}")
+        expr="kind(test) & !binary(/^ui$/) & (${joined:3})"
+    fi
+    export ZOOKEEPR_TEST_SCALE=${ZOOKEEPR_TEST_SCALE:-pr}
+    cargo nextest run --locked --workspace --features zookeepr/test-hooks,zookeepr-testkit/test-hooks \
+        --no-tests=pass -E "$expr" "${extra[@]}"
 
-# E2E journeys (E2E-nn, --tier fast|full, --seed, --repeat, --partition).
+# E2E journeys (E2E-nn…, --tier fast|full, --seed S, --repeat N, --partition P); the default tier is fast.
 [group('test')]
 e2e *args:
-    @echo 'available from M1.X7 (zookeepr-testkit; journeys land with M1.X9)'; exit 1
+    #!/usr/bin/env bash
+    set -euo pipefail
+    ids=() extra=() tier=fast repeat=1
+    set -- {{ args }}
+    while (($#)); do
+        case $1 in
+            --tier) tier=$2; shift 2 ;;
+            --seed) export ZOOKEEPR_TEST_SEED=$2; shift 2 ;;
+            --repeat) repeat=$2; shift 2 ;;
+            --partition) extra+=(--partition "$2"); shift 2 ;;
+            E2E-[0-9][0-9]) ids+=("test(/(^|::)e2e_${1#E2E-}_/)"); shift ;;
+            *) echo "unknown argument $1 (E2E-nn, --tier fast|full, --seed S, --repeat N, --partition P)" >&2; exit 2 ;;
+        esac
+    done
+    [[ $tier == fast || $tier == full ]] || { echo "--tier fast|full" >&2; exit 2; }
+    just e2e-build
+    expr='binary(/^e2e_(journeys|windows)$/)'
+    if ((${#ids[@]})); then
+        joined=$(printf ' | %s' "${ids[@]}")
+        expr="$expr & (${joined:3})"
+    fi
+    # A full-tier journey's name ends in `_full` (journey::Meta::validate).
+    [[ $tier == full ]] || expr="$expr & !test(/_full\$/)"
+    export ZOOKEEPR_TEST_SCALE=${ZOOKEEPR_TEST_SCALE:-pr}
+    cargo nextest run --locked -p zookeepr-testkit --features test-hooks --no-run
+    for ((run = 1; run <= repeat; run++)); do
+        cargo nextest run --locked -p zookeepr-testkit --features test-hooks -E "$expr" "${extra[@]}" \
+            || { echo "artefacts: target/e2e-artifacts/<binary>/<test>/<seed>/summary.md" >&2; exit 1; }
+    done
 
-# Build the binaries under test into target/e2e/bin/.
+# Build the binaries under test into target/e2e/bin/: `zookeepr` with `test-hooks`, the app with its test features,
+# and the testkit helpers (zk-test-block, zk-emit, zk-fake-harness).
 [group('test')]
 e2e-build:
-    @echo 'available from M1.X7 (zookeepr-testkit)'; exit 1
+    #!/usr/bin/env bash
+    set -euo pipefail
+    app_features=ui-test
+    grep -q '^test-hooks *=' crates/zookeepr-app/Cargo.toml && app_features+=,test-hooks
+    cargo build --locked -p zookeepr --features test-hooks
+    cargo build --locked -p zookeepr-testkit --bins
+    cargo build --locked -p zookeepr-app --features "$app_features"
+    out=target/e2e/bin
+    mkdir -p "$out"
+    for bin in zookeepr zk-test-block zk-emit zk-fake-harness zookeepr-app; do
+        cp -f "target/debug/$bin" "$out/$bin.tmp" && mv -f "$out/$bin.tmp" "$out/$bin"
+    done
+    # The copied `zookeepr` must be the test-hooks build (the next plain build overwrites target/debug/zookeepr).
+    grep -qaF ZOOKEEPR_TEST_CLOCK "$out/zookeepr" || { echo "e2e-build: $out/zookeepr has no test hooks" >&2; exit 1; }
+    echo "e2e-build: $out"
+
+# Release binaries (or the given ones) contain no name of ci/test-hook-names.txt, and no release feature graph
+# enables `test-hooks` or `ui-test` (AC-ENV-18, AC-BUILD-19).
+[group('check')]
+no-test-hooks *bins:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    bins=({{ bins }})
+    if ((${#bins[@]} == 0)); then
+        cargo build --release --locked -p zookeepr -p zookeepr-app
+        bins=(target/release/zookeepr target/release/zookeepr-app)
+    fi
+    mapfile -t names < <(grep -v '^[[:space:]]*#' ci/test-hook-names.txt | sed '/^[[:space:]]*$/d')
+    ((${#names[@]} > 0)) || { echo "no-test-hooks: ci/test-hook-names.txt lists nothing" >&2; exit 1; }
+    status=0
+    for bin in "${bins[@]}"; do
+        [[ -f $bin ]] || { echo "no-test-hooks: $bin is missing" >&2; exit 1; }
+        for name in "${names[@]}"; do
+            if grep -qaF -- "$name" "$bin"; then
+                echo "no-test-hooks: $bin contains \`$name\`" >&2
+                status=1
+            fi
+        done
+    done
+    for target in x86_64-unknown-linux-gnu x86_64-unknown-linux-musl x86_64-pc-windows-msvc; do
+        tree=$(cargo tree --locked -e normal,build,features -p zookeepr -p zookeepr-app --target "$target" --prefix none)
+        for feature in test-hooks ui-test; do
+            if grep -q "feature \"$feature\"" <<<"$tree"; then
+                echo "no-test-hooks: the $target release feature graph enables \`$feature\`" >&2
+                status=1
+            fi
+        done
+    done
+    ((status == 0)) && echo "no-test-hooks: ok (${#names[@]} names, ${bins[*]})"
+    exit "$status"
 
 # E2E journeys on the real Windows + WSL topology (syncs the Windows clone like `just win`).
 [group('test')]

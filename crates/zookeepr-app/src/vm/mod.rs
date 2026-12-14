@@ -2,7 +2,11 @@
 //!
 //! Boundary: no `gpui` import (checked); in mutation scope (D18a).
 
+pub mod attach_plan;
+pub mod close;
 pub mod config;
+pub mod conn_state;
+pub mod env_chooser;
 pub mod grid_ops;
 pub mod keymap;
 pub mod metrics;

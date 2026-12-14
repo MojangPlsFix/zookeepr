@@ -6,7 +6,26 @@ use serde_json::json;
 
 use super::*;
 
+/// The caller's cwd and an absolute path outside it, in the host's own path syntax: the CLI sends the paths of
+/// its own environment, so a Windows CLI sends Windows paths.
+#[cfg(not(windows))]
 const CWD: &str = "/home/u/src";
+#[cfg(windows)]
+const CWD: &str = r"C:\home\u\src";
+#[cfg(not(windows))]
+const SRV: &str = "/srv";
+#[cfg(windows)]
+const SRV: &str = r"C:\srv";
+
+/// `rel` joined onto the cwd the way the CLI joins it.
+fn under(rel: &str) -> String {
+    Path::new(CWD).join(rel).to_string_lossy().into_owned()
+}
+
+/// `rel` under the absolute directory outside the cwd.
+fn srv(rel: &str) -> String {
+    Path::new(SRV).join(rel).to_string_lossy().into_owned()
+}
 
 fn parse(argv: &[&str]) -> Result<Noun, clap::Error> {
     Cli::try_parse_from(std::iter::once("zookeepr").chain(argv.iter().copied())).map(|cli| cli.noun)
@@ -28,30 +47,27 @@ fn wired(argv: &[&str]) -> (&'static str, Value) {
 
 #[test]
 fn absolute_joins_only_relative_paths() {
-    assert_eq!(absolute(Path::new(CWD), "app"), "/home/u/src/app");
-    assert_eq!(absolute(Path::new(CWD), "./a/b"), "/home/u/src/./a/b");
-    assert_eq!(absolute(Path::new(CWD), "/srv/x"), "/srv/x");
+    assert_eq!(absolute(Path::new(CWD), "app"), under("app"));
+    assert_eq!(absolute(Path::new(CWD), "./a/b"), under("./a/b"));
+    assert_eq!(absolute(Path::new(CWD), &srv("x")), srv("x"));
 }
 
 #[test]
 fn project_verbs_map_to_their_requests() {
     assert_eq!(
         wired(&["project", "add", "app", "--folder"]),
+        ("project.add", json!({"path":under("app"),"folder":true,"focus":false}))
+    );
+    assert_eq!(
+        wired(&["project", "add", "--folder", &srv("app"), "--name", "App", "--focus"]),
         (
             "project.add",
-            json!({"path":"/home/u/src/app","folder":true,"focus":false})
+            json!({"path":srv("app"),"name":"App","folder":true,"focus":true})
         )
     );
     assert_eq!(
-        wired(&["project", "add", "--folder", "/srv/app", "--name", "App", "--focus"]),
-        (
-            "project.add",
-            json!({"path":"/srv/app","name":"App","folder":true,"focus":true})
-        )
-    );
-    assert_eq!(
-        wired(&["project", "add", "/srv/repo"]),
-        ("project.add", json!({"path":"/srv/repo","folder":false,"focus":false}))
+        wired(&["project", "add", &srv("repo")]),
+        ("project.add", json!({"path":srv("repo"),"folder":false,"focus":false}))
     );
     assert_eq!(wired(&["project", "list"]), ("project.list", json!({})));
     assert_eq!(
@@ -220,7 +236,7 @@ fn terminal_verbs_map() {
         ]),
         (
             "terminal.new",
-            json!({"cwd":"/home/u/src/sub","title":"T","argv":["sh","-c","printf hi"],"focus":true})
+            json!({"cwd":under("sub"),"title":"T","argv":["sh","-c","printf hi"],"focus":true})
         )
     );
     assert_eq!(
@@ -291,7 +307,7 @@ fn agent_verbs_map() {
         ]),
         (
             "agent.spawn",
-            json!({"harness":"pi","cwd":"/home/u/src/d","prompt_file":"/home/u/src/p.txt","title":"T","focus":true,
+            json!({"harness":"pi","cwd":under("d"),"prompt_file":under("p.txt"),"title":"T","focus":true,
                 "extra":["-x"]})
         )
     );

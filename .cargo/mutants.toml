@@ -54,6 +54,7 @@ exclude_globs = [                      # out of scope (D18a); exclusion wins ove
   "crates/zookeepr/src/env/sys.rs",        # platform syscalls
   "crates/zookeepr/src/exec/sys.rs",       # platform syscalls and thread IO (spawn, pipes, killpg)
   "crates/zookeepr-app/src/wsl_sys.rs",    # registry and wsl.exe IO (Windows)
+  "crates/zookeepr-app/src/conn/**",       # IO shell; decisions live in vm/conn_state.rs and vm/attach_plan.rs
   "crates/zookeepr-app/src/ui/**",         # GPUI rendering; covered by the UI pixel tests
   "**/bindings_*.rs",                      # generated bindings
   "**/tests.rs",                           # unit-test modules
@@ -64,6 +65,7 @@ exclude_globs = [                      # out of scope (D18a); exclusion wins ove
   "crates/*/src/main.rs",                  # entry points hand off to modules
 ]
 exclude_re = [                         # out-of-scope code inside in-scope files
+  "test_hook_route",                       # compiled only with `test-hooks`; the mutation suite builds without it
   "<impl Debug for .*>::fmt",              # formatting only, no behaviour contract
   "replace sys_[a-z0-9_]+ ",               # thin syscall wrappers named `sys_*` (platform code is otherwise confined to pty/ and ipc/platform/)
 ]
