@@ -153,6 +153,12 @@ These are out of v1 so the core stays small. Each can come back as a separate de
 - **Copy approved** (now accepted defaults, no longer PROPOSED): the close titles "Close a running program?" and "Close a blocked agent?"; the quit-and-stop dialog: title "Quit and stop all terminals?", body "Every terminal in every environment stops and its program ends.", button "Stop all terminals"; the rail settings tooltip "Settings"; the rail attention badge reads "9+" above 9.
 - **Zoom works like a normal app** (D30a). `Ctrl+=`/`Ctrl++` zoom in, `Ctrl+-` zooms out, `Ctrl+0` resets, plus `Ctrl+wheel`; as in Windows Terminal these zoom the terminal font. There is no slider: the palette lists every level as "Zoom: N %" (terminal) and "UI zoom: N %" (rail, panel and tab strip text). Steps are the familiar browser set 50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300 %. Both levels persist in `ui.json`. The three chords are an explicit exception to D29 (app-global although not `Ctrl+Shift+<key>`); `[keys]` can rebind or unbind them (`"none"`) for users whose terminal programs need `Ctrl+-`.
 
+- **Throughput budget is hardware-relative** (AC-BUD-12). `cat` of 100 MB through the daemon passes at ≥ 75 % of the
+  bare-PTY throughput measured on the same machine in the same run; absolute MB/s are reported, and 100 MB/s is a
+  reported figure for the reference CI machine, never a failure. Reason: WSL2's PTY alone tops out near 69 MB/s here.
+- **`main` is protected Orca-style:** changes land only through a PR whose `ci-passed` check (the aggregate of every
+  CI job) is green; 0 approvals; force pushes and deletion blocked; no bypass, admins included.
+
 ## Scope review (user, 2026-12-14)
 
 The user reviewed every feature the planners added (`docs/research/_scope-audit.md`).

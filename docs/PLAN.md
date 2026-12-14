@@ -1362,7 +1362,7 @@ This is the **one canonical budget matrix**; M0 measures the GPUI-dependent rows
 | Bridge / keeper RSS | ≤ 5 MB each (our process; `wsl.exe` reported separately) | same |
 | Product total: native + 1 WSL env, 4 terminals each, 2 busy hidden LRU tabs | ≤ 280 MB summed; CPU of the busy-hidden case reported per process | sum of the above |
 | Attach paint (10k lines) | p95 < 50 ms native, < 150 ms over `wsl.exe` | trace spans `terminal.attach` → `PAINT_END` fed |
-| Throughput `cat` 100 MB | daemon parse ≥ 100 MB/s Linux; UI keeps ≥ 30 fps while it runs | timed `cat` in a visible tab |
+| Throughput `cat` 100 MB | daemon path ≥ 75 % of the bare-PTY ceiling measured on the same machine in the same run; absolute MB/s reported, 100 MB/s Linux reported for the reference CI machine (no failure on it); UI keeps ≥ 30 fps while it runs (hardware-relative: user, 2026-12-14) | timed `cat` in a visible tab, and `cat` into a bare PTY drained with no parser |
 | Keypress → photon | p50 ≤ 1 frame, p95 ≤ 2 frames at 60 Hz | high-speed capture, 30 presses (manual) |
 | CLI round trip `zookeepr status` | p95 ≤ 5 ms Linux/WSL, ≤ 10 ms Windows | `hyperfine -N --runs 50` |
 | Full redraw 200×60 on P2 (WARP, llvmpipe) | **≥ 30 fps** p5 frame rate — a gate, not a record | spike benchmark |

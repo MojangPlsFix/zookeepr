@@ -1415,7 +1415,7 @@ The method, profiles (P1 potato, P2 software), fixtures, warm/cold definitions a
 - **Milestone:** M1
 
 #### AC-BUD-12 — Throughput
-- **Statement:** `cat` of the fixed 100 MB mixed-ANSI file in a visible tab parses at ≥ 100 MB/s in the shipped Linux daemon (static musl), while the UI holds ≥ 30 fps. Windows (inbox vs bundled ConPTY) and WSL numbers are recorded.
+- **Statement:** `cat` of the fixed 100 MB mixed-ANSI file through the shipped Linux daemon (static musl) reaches ≥ 75 % of the bare-PTY ceiling. The ceiling is the same file `cat` into a PTY drained with no parser, on the same machine in the same run. The UI holds ≥ 30 fps meanwhile. Absolute MB/s are reported; 100 MB/s is reported for the reference CI machine and never fails the row. Windows (inbox vs bundled ConPTY) and WSL numbers are recorded. (Hardware-relative budget: user decision, 2026-12-14.)
 - **Verify:** perf
 - **Test:** `crates/zookeepr/tests/perf_budgets.rs::cat_100mb_throughput`
 - **Source:** D5, D16; PLAN §Performance budgets; ROADMAP M1 exit criteria

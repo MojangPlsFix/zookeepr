@@ -76,13 +76,13 @@ fn raw_errnos_map_to_the_sandbox_set() {
     // The kernel's EPERM (1) and EACCES (13) are both `PermissionDenied`; ENOENT (2) and ECONNREFUSED (111 on
     // Linux) are the other two members of the D43 set.
     for errno in [1, 13] {
-        assert_eq!(classify(io::Error::from_raw_os_error(errno).kind()), Failure::Denied);
+        assert_eq!(classify(&io::Error::from_raw_os_error(errno)), Failure::Denied);
     }
-    assert_eq!(classify(io::Error::from_raw_os_error(2).kind()), Failure::Missing);
+    assert_eq!(classify(&io::Error::from_raw_os_error(2)), Failure::Missing);
     let home = Home::new(Some("core.sock"));
     drop(UnixListener::bind(&home.layout.socket).unwrap());
     let err = std::os::unix::net::UnixStream::connect(&home.layout.socket).unwrap_err();
-    assert_eq!(classify(err.kind()), Failure::Refused);
+    assert_eq!(classify(&err), Failure::Refused);
     assert_eq!(action(Caller::Managed, Failure::Refused), Action::SandboxDenied);
 }
 

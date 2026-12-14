@@ -121,7 +121,13 @@ if (Test-Path (Join-Path $root "bin")) {
 
 sync() {
     mkdir -p "$(dirname "$bare_wsl")"
-    [[ -d $bare_wsl ]] || git init --bare -q "$bare_wsl"
+    # The bare relay must use this repository's hash algorithm (the repo is SHA-256).
+    local format
+    format=$(git rev-parse --show-object-format)
+    if [[ -d $bare_wsl && $(git -C "$bare_wsl" rev-parse --show-object-format) != "$format" ]]; then
+        rm -rf "$bare_wsl" "$clone_wsl"
+    fi
+    [[ -d $bare_wsl ]] || git init --bare -q --object-format="$format" "$bare_wsl"
     local sha ref kind
     if [[ -n $(git status --porcelain) ]]; then
         # Uncommitted work travels as a temporary commit on wip/win-sync, built from a scratch index so neither
