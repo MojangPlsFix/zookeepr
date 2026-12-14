@@ -1,6 +1,8 @@
 # cargo-mutants configuration (D18a, PLAN §Mutation testing). Every entry carries a `#` reason.
 test_tool = "nextest"                  # fail-fast, one process per test; filtered to the fast suites by profile `mutants`
-additional_cargo_args = ["--locked", "--profile=mutants"]   # `--profile` here selects the nextest profile in .config/nextest.toml
+additional_cargo_args = ["--locked"]  # passed to every cargo invocation (build and test)
+additional_cargo_test_args = ["--profile=mutants"]  # test runs only: selects the nextest profile in .config/nextest.toml
+gitignore = true                       # never copy ignored trees (target/, third_party/, spikes/*/target) into scratch dirs
 timeout_multiplier = 3.0               # test timeout = 3 x the baseline test time; the floor is CARGO_MUTANTS_MINIMUM_TEST_TIMEOUT=10 (set by the justfile)
 
 examine_globs = [                      # in scope: pure logic (deciding code, not IO shells)
@@ -11,6 +13,8 @@ examine_globs = [                      # in scope: pure logic (deciding code, no
   "crates/zookeepr/src/git/**/*.rs",       # porcelain parsers, command table
   "crates/zookeepr/src/worktree/**/*.rs",  # create/reuse/remove decisions
   "crates/zookeepr/src/cli/**/*.rs",       # envelope and error mapping
+  "crates/zookeepr/src/store/**/*.rs",     # recovery table, migration ladder, debounce, publish sequencing
+  "crates/zookeepr/src/env/**/*.rs",       # environment identity, layout and path resolution
   "crates/zookeepr-app/src/vm/**/*.rs",    # view models: tree order, tabs, attention queue, palette ranking, usage text (no `gpui` import)
 ]
 exclude_globs = [                      # out of scope (D18a); exclusion wins over examine_globs
@@ -18,6 +22,8 @@ exclude_globs = [                      # out of scope (D18a); exclusion wins ove
   "crates/zookeepr-vt/**",                 # glue over the C API; covered by recorded-stream snapshots
   "crates/zookeepr/src/pty/**",            # platform syscalls (rustix, ConPTY, job objects)
   "crates/zookeepr/src/ipc/platform/**",   # platform syscalls (sockets, peer credentials, detach)
+  "crates/zookeepr/src/store/sys.rs",      # platform syscalls (fsync, rename, ReplaceFileW)
+  "crates/zookeepr/src/env/sys.rs",        # platform syscalls
   "crates/zookeepr-app/src/ui/**",         # GPUI rendering; covered by the UI pixel tests
   "**/bindings_*.rs",                      # generated bindings
   "**/build.rs",                           # build scripts

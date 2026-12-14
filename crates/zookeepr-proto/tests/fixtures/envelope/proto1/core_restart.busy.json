@@ -1,0 +1,9 @@
+{
+  "id": 3,
+  "err": {
+    "code": "busy",
+    "message": "1 live terminal",
+    "hint": "run `zookeepr core restart` to restart anyway; agents resume",
+    "busy": { "live_terminals": 1, "pending": 0 }
+  }
+}

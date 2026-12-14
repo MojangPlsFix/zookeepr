@@ -1,0 +1,5 @@
+# rule: app-no-ureq
+# crate: zookeepr-app
+# Appended to crates/zookeepr-app/Cargo.toml by `ci/boundary-check.sh --selftest`; the check must fail naming the rule.
+[dependencies.ureq]
+path = "../../ci/boundary-fixtures/stubs/ureq"

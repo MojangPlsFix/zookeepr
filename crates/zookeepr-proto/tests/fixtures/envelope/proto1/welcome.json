@@ -1,0 +1,15 @@
+{
+  "welcome": {
+    "proto": 1,
+    "build": "0.1.0+1a2b3c4d",
+    "pid": 4242,
+    "started_ms": 1765612345123,
+    "env": { "id": "native", "kind": "native", "home": "C:\\Users\\u", "shell": "pwsh.exe", "uid": null },
+    "ghostty": "1.1.0",
+    "features": [],
+    "safe_mode": false,
+    "live_terminals": 5,
+    "persistence": "durable",
+    "warnings": ["conpty_inbox"]
+  }
+}

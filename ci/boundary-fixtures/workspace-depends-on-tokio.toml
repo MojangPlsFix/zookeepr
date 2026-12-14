@@ -1,0 +1,5 @@
+# rule: no-tokio
+# crate: zookeepr
+# Appended to crates/zookeepr/Cargo.toml by `ci/boundary-check.sh --selftest`; the check must fail naming the rule.
+[dependencies.tokio]
+path = "../../ci/boundary-fixtures/stubs/tokio"

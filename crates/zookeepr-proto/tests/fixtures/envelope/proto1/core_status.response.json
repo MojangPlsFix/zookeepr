@@ -1,0 +1,23 @@
+{
+  "id": 1,
+  "ok": {
+    "running": true,
+    "build": "0.1.0+1a2b3c4d",
+    "proto": 1,
+    "pid": 4242,
+    "env": { "id": "wsl:Ubuntu", "kind": "wsl", "home": "/home/u", "shell": "/bin/zsh", "uid": 1000 },
+    "started_ms": 1765612345123,
+    "start_class": "crash_loop",
+    "safe_mode": true,
+    "live_terminals": 2,
+    "persistence": "degraded",
+    "app_attached": false,
+    "warnings": [],
+    "paths": {
+      "config": "/home/u/.config/zookeepr/",
+      "state": "/home/u/.local/state/zookeepr/",
+      "run": "/run/user/1000/zookeepr/",
+      "socket": "/run/user/1000/zookeepr/core.sock"
+    }
+  }
+}

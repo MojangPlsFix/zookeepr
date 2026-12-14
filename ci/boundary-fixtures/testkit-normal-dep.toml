@@ -1,0 +1,5 @@
+# rule: testkit-not-in-release
+# crate: zookeepr
+# Appended to crates/zookeepr/Cargo.toml by `ci/boundary-check.sh --selftest`; the check must fail naming the rule.
+[dependencies.zookeepr-testkit]
+path = "../zookeepr-testkit"

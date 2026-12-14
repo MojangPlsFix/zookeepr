@@ -1,0 +1,19 @@
+# Build dependencies installed by .github/actions/setup-linux-deps (PLAN §Dev setup, step 3b). One package per line.
+# Later tasks extend this list (GUI/GL libraries, Xvfb, weston, dbus) as their jobs need them.
+build-essential
+clang
+lld
+pkg-config
+git
+curl
+jq
+unzip
+xz-utils
+ca-certificates
+libxcb1-dev
+libxkbcommon-dev
+libxkbcommon-x11-dev
+libwayland-dev
+libvulkan-dev
+libfontconfig-dev
+libfreetype-dev

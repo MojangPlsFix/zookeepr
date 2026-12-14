@@ -1,0 +1,15 @@
+name: setup-linux-deps
+description: Install the apt build dependencies listed in ci/apt-packages.txt (needs a checkout).
+runs:
+  using: composite
+  steps:
+    - name: apt-get install
+      shell: bash
+      env:
+        DEBIAN_FRONTEND: noninteractive
+      run: |
+        set -euo pipefail
+        sudo=""
+        if [ "$(id -u)" -ne 0 ]; then sudo="sudo"; fi
+        $sudo apt-get update
+        grep -v '^[[:space:]]*#' ci/apt-packages.txt | grep -v '^[[:space:]]*$' | xargs $sudo apt-get install -y --no-install-recommends

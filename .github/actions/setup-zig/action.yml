@@ -1,0 +1,30 @@
+name: setup-zig
+description: Install the pinned Zig on Linux from the ziglang.org tarball, verified against its sha256 (needs curl and xz).
+inputs:
+  version:
+    description: Zig version, exactly as in the download URL.
+    required: true
+  sha256:
+    description: SHA-256 of zig-x86_64-linux-<version>.tar.xz (ziglang.org/download/index.json).
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: download, verify, unpack
+      shell: bash
+      env:
+        ZIG_VERSION: ${{ inputs.version }}
+        ZIG_SHA256: ${{ inputs.sha256 }}
+      run: |
+        set -euo pipefail
+        name="zig-x86_64-linux-${ZIG_VERSION}"
+        tarball="${RUNNER_TEMP}/${name}.tar.xz"
+        curl --fail --location --silent --show-error --retry 3 -o "$tarball" "https://ziglang.org/download/${ZIG_VERSION}/${name}.tar.xz"
+        echo "${ZIG_SHA256}  ${tarball}" | sha256sum --check --strict -
+        mkdir -p "$HOME/.local/opt"
+        tar -xJf "$tarball" -C "$HOME/.local/opt"
+        rm -f "$tarball"
+        echo "$HOME/.local/opt/${name}" >> "$GITHUB_PATH"
+        got=$("$HOME/.local/opt/${name}/zig" version)
+        if [ "$got" != "$ZIG_VERSION" ]; then echo "zig version is $got, expected $ZIG_VERSION" >&2; exit 1; fi
+        echo "zig $got"

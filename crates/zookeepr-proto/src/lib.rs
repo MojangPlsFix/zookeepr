@@ -2,3 +2,10 @@
 //!
 //! Boundary: pure types and codec, no I/O dependencies and no optional I/O feature (D14). Must not depend on
 //! `ghostty-vt-sys`, `zookeepr-vt` or any network crate.
+
+pub mod error;
+pub mod frame;
+pub mod handshake;
+pub mod ids;
+pub mod mgmt;
+pub mod msg;

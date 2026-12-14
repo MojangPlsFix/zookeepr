@@ -1,0 +1,9 @@
+{
+  "hello": {
+    "proto": 1,
+    "client": "cli",
+    "build": "0.1.0+1a2b3c4d",
+    "features": [],
+    "caller": { "terminal": "t_9f2c1a00", "cwd": "/home/u/app" }
+  }
+}

@@ -21,7 +21,7 @@ Rules for contributors and coding agents working on zookeepr.
   `zookeepr core connect`. `src/vm/` imports no `gpui`; `src/ui/` is rendering only.
 - `zookeepr-testkit`: test-only (`publish = false`). Only ever a `[dev-dependencies]` entry; drives the binaries,
   never their crates.
-- `unsafe` is denied workspace-wide except in `ghostty-vt-sys` and `zookeepr-vt`.
+- `unsafe` is denied workspace-wide except in `ghostty-vt-sys`, `zookeepr-vt` and the platform-syscall modules of `zookeepr` (`src/pty/unix.rs`, `src/pty/windows.rs`, `src/store/sys.rs`, `src/ipc/platform/**`), which opt in with a module-level `#![allow(unsafe_code)]`. Every `unsafe` block carries a `// SAFETY:` comment; deciding code never contains `unsafe`.
 
 ## Code rules
 

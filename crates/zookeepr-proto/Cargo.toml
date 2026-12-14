@@ -9,3 +9,22 @@ license.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+# JSON messages on stream 0 and JSON frame payloads (PLAN §Protocol).
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+# Codec and handshake properties (testing/E2E.md INT-01); fork/timeout off: pure in-process tests.
+proptest = { version = "1", default-features = false, features = ["std", "bit-set"] }
+
+# Fast, hermetic integration targets carry the `fast_` prefix so the mutation suite runs them; the files keep
+# the names the acceptance rows cite.
+[[test]]
+name = "fast_frame_codec"
+path = "tests/frame_codec.rs"
+
+[[test]]
+name = "fast_envelope"
+path = "tests/envelope.rs"

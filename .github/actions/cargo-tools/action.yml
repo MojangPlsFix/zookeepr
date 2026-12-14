@@ -1,0 +1,41 @@
+name: cargo-tools
+description: >-
+  `cargo install --locked` the given crates (exact pins such as cargo-nextest@=0.9.152), with the installed binaries
+  cached on the pins and the rustc version. Needs a toolchain on PATH.
+inputs:
+  crates:
+    description: Space-separated `crate@=version` specs; each crate installs the binary of the same name.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: cache key
+      id: key
+      shell: bash
+      env:
+        CRATES: ${{ inputs.crates }}
+      run: |
+        set -euo pipefail
+        key="cargo-tools-${RUNNER_OS}-$(rustc -V | cut -d' ' -f2)-$(echo "$CRATES" | tr -c 'A-Za-z0-9.\n' '-')"
+        {
+          echo "key=$key"
+          echo "paths<<EOF"
+          for c in $CRATES; do echo "$HOME/.cargo/bin/${c%%@*}"; done
+          echo "$HOME/.cargo/.crates.toml"
+          echo "$HOME/.cargo/.crates2.json"
+          echo "EOF"
+        } >> "$GITHUB_OUTPUT"
+    - name: restore installed binaries
+      id: cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.key.outputs.paths }}
+        key: ${{ steps.key.outputs.key }}
+    - name: cargo install --locked
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        CRATES: ${{ inputs.crates }}
+      run: |
+        set -euo pipefail
+        for c in $CRATES; do cargo install --locked "$c"; done

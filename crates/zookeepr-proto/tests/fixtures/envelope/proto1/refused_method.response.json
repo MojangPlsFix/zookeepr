@@ -1,0 +1,8 @@
+{
+  "id": 4,
+  "err": {
+    "code": "proto_mismatch",
+    "message": "terminal.list is unavailable across a protocol mismatch",
+    "hint": "run `zookeepr core restart`"
+  }
+}

@@ -269,7 +269,8 @@ mutants-diff base="origin/main": _mutants-tools
 # Full local mutation run, --jobs 2; narrow with --shard k/n, --file, --package.
 [group('mutants')]
 mutants *args: _mutants-tools
-    cargo mutants --jobs 2 {{ args }}
+    [ -f target/ghostty-vt/x86_64-linux-gnu/lib/libghostty-vt.a ] || just vt-lib x86_64-linux-gnu
+    GHOSTTY_VT_LIB_DIR="$PWD/target/ghostty-vt" cargo mutants --jobs 2 {{ args }}
 
 # Merge mutants.out* directories, print the caught ratio, write target/mutants-report/report.{md,html}; fails below 90 %.
 [group('mutants')]
@@ -295,3 +296,16 @@ mutants-filter-check: _mutants-tools
 [group('mutants')]
 mutants-canary: _mutants-tools
     ci/mutants-canary.sh
+
+# ---- CI guards (M0.B6) ------------------------------------------------------------------------------------------
+
+# The D14 crate boundary rules on `cargo tree`, then the self-test that each rule fails on its ci/boundary-fixtures/ violation.
+[group('check')]
+boundary-check:
+    ci/boundary-check.sh
+    ci/boundary-check.sh --selftest
+
+# Workflow shape: actions pinned by SHA, continue-on-error only on the documented windows job, the ci.yml job set, pins and caches.
+[group('check')]
+ci-lint:
+    python3 ci/ci-lint.py

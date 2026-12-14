@@ -17,6 +17,7 @@ const GHOSTTY_VT_VERSION: &str = "1.1.0";
 fn main() {
     println!("cargo::rerun-if-changed=build.rs");
     println!("cargo::rerun-if-env-changed=ZIG");
+    println!("cargo::rerun-if-env-changed=GHOSTTY_VT_LIB_DIR");
     if var("CARGO_CFG_TARGET_OS") == "linux" {
         link_linux();
     }
@@ -34,6 +35,18 @@ fn link_linux() {
         "ghostty-vt-sys: unsupported Linux target env `{abi}` (gnu or musl)"
     );
     let zig_target = format!("{arch}-linux-{abi}");
+    // Scratch copies of the tree (cargo-mutants) carry no `third_party/` or `target/`: they point here instead.
+    if let Ok(dir) = env::var("GHOSTTY_VT_LIB_DIR") {
+        let dir = PathBuf::from(dir).join(&zig_target).join("lib");
+        assert!(
+            dir.join("libghostty-vt.a").is_file(),
+            "GHOSTTY_VT_LIB_DIR: {} has no libghostty-vt.a",
+            dir.display()
+        );
+        println!("cargo::rustc-link-search=native={}", dir.display());
+        println!("cargo::rustc-link-lib=static=ghostty-vt");
+        return;
+    }
     let manifest_dir = PathBuf::from(var("CARGO_MANIFEST_DIR"));
     let root = manifest_dir
         .ancestors()

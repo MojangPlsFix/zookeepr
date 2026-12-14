@@ -1,0 +1,1 @@
+{ "refused": { "code": "proto_mismatch", "have": 1, "build": "0.1.0+1a2b3c4d", "live_terminals": 5 } }
