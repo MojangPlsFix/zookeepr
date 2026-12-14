@@ -28,6 +28,20 @@ function Spike([string]$Name, [string[]]$A) {
     @{ Code = $code; Out = ($out -join "`n") }
 }
 
+# Same as Spike but kills the process after $Sec seconds (a connect to a dead socket may block).
+function SpikeT([string]$Name, [string[]]$A, [int]$Sec = 30) {
+    Write-Host ">> (timeout ${Sec}s) s6-uds $($A -join ' ')"
+    $o = Join-Path $Results "$Name.log"; $e = Join-Path $Results "$Name.err"
+    $p = Start-Process -FilePath $script:Bin -ArgumentList $A -RedirectStandardOutput $o -RedirectStandardError $e -PassThru -WindowStyle Hidden
+    $timedOut = -not $p.WaitForExit($Sec * 1000)
+    if ($timedOut) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+    $out = @(Get-Content $o, $e -ErrorAction SilentlyContinue) -join "`n"
+    if ($timedOut) { $out += "`nRESULT TIMEOUT after ${Sec}s (process killed)" }
+    $out | Out-Host
+    $out | Out-File $o -Encoding utf8
+    @{ Code = $(if ($timedOut) { -1 } else { $p.ExitCode }); Out = $out; TimedOut = $timedOut }
+}
+
 function Defender-Status([string]$Tag) {
     $f = Join-Path $Results "defender-$Tag.txt"
     try {
@@ -286,9 +300,9 @@ Section 'cleanup'
 Stop-Process -Id $srv1.Id, $srv2.Id -Force -ErrorAction SilentlyContinue
 Start-Sleep -Seconds 1
 # Error shapes the M1.D5 launcher has to map: the socket file outlives a killed server (stale), or never existed.
-$stale = Spike 'stale-connect' @('connect', '--path', $sock)
-$missing = Spike 'missing-connect' @('connect', '--path', "$runDir\nope.sock")
-$staleBind = Spike 'stale-bind' @('bindtest', '--path', $sock)
+$stale = SpikeT 'stale-connect' @('connect', '--path', $sock)
+$missing = SpikeT 'missing-connect' @('connect', '--path', "$runDir\nope.sock")
+$staleBind = SpikeT 'stale-bind' @('bindtest', '--path', $sock)
 Verdict 'Error shapes (info)' 'INFO' ("stale file connect: " + (($stale.Out -split "`n" | Select-String 'RESULT') -join '') + " | missing file connect: " + (($missing.Out -split "`n" | Select-String 'RESULT') -join '') + " | bind over stale file: " + (($staleBind.Out -split "`n" | Select-String 'RESULT') -join ''))
 & net user $u2 /delete 2>&1 | Out-Host
 Remove-Item "$localAppData\zk-s6-sim" -Recurse -Force -ErrorAction SilentlyContinue

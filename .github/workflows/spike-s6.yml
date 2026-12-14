@@ -28,6 +28,7 @@ jobs:
         shell: pwsh
         run: cargo build --release --locked
       - name: gate
+        timeout-minutes: 15
         working-directory: spikes/s6-uds
         shell: pwsh
         run: ./run-gate.ps1 -Exe "$PWD\target\release\s6-uds.exe" -Results "$env:RUNNER_TEMP\s6-results"
