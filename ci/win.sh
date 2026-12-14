@@ -99,12 +99,12 @@ if (Test-Path (Join-Path $root "bin")) {
         esac
     done <<<"$probe"
     if [[ -n $cl ]]; then printf 'ok       %-8s %s\n' cl.exe "$cl"; else
-        printf 'MISSING  %-8s MSVC tools (VS 2022 Build Tools, "Desktop development with C++")\n' cl.exe
-        missing+=('cl.exe: winget install Microsoft.VisualStudio.2022.BuildTools --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"')
+        printf 'MISSING  %-8s MSVC tools (Visual Studio 2026 Build Tools 18.x, "Desktop development with C++")\n' cl.exe
+        missing+=('cl.exe: winget install Microsoft.VisualStudio.BuildTools --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --add Microsoft.VisualStudio.Component.Windows11SDK.26100 --includeRecommended"')
     fi
     if [[ -n $sdk ]]; then printf 'ok       %-8s %s\n' 'win-sdk' "$sdk"; else
         printf 'MISSING  %-8s Windows 10/11 SDK (with the x64 libraries)\n' 'win-sdk'
-        missing+=("Windows SDK: add the 'Windows 11 SDK' component to the VS 2022 Build Tools install")
+        missing+=("Windows SDK: add Microsoft.VisualStudio.Component.Windows11SDK.26100 to the Visual Studio 2026 Build Tools install")
     fi
     if [[ -n $fxc ]]; then printf 'ok       %-8s %s\n' fxc.exe "$fxc"; else
         printf 'MISSING  %-8s part of the Windows SDK (GPUI D3D11 shaders)\n' fxc.exe

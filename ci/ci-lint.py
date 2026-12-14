@@ -25,7 +25,7 @@ Rules:
   boundary-and-lint      lint-linux runs `just boundary-check`; deny runs `just ci-lint`
   e2e-pr-shape           (AC-BUILD-10, M1.B1) int-linux/e2e-linux: ubuntu-24.04, linux's pinned container, `shard: [1, 2]`,
                          `needs: linux`, the `test-bins-linux` bundle run through ci/run-archived.sh with
-                         `--partition hash:<shard>/2` as user `zk` (ci/as-user.sh), `ci/budget.sh linux 600`; int-windows/e2e-windows: windows-2022,
+                         `--partition hash:<shard>/2` as user `zk` (ci/as-user.sh), `ci/budget.sh linux 600`; int-windows/e2e-windows: windows-2025,
                          `needs: windows`, `test-bins-windows`, `ci/budget.sh windows 900`; linux/windows run
                          `just test-unit`, `just e2e-build`, `ci/nextest-archive.sh`, upload that bundle and export
                          `warm` from the rust-cache step; lint-linux, doctest-linux, release-linux and musl-linux run beside linux, smoke-2204 and
@@ -150,7 +150,7 @@ def check_ci_yml(rel: str, text: str, doc, pins: dict) -> None:
         "deny": "ubuntu-24.04",
         "linux": "ubuntu-24.04",
         "smoke-2204": "ubuntu-24.04",
-        "windows": "windows-2022",
+        "windows": "windows-2025",
         "mutants-pr": "ubuntu-24.04",
         "lint-linux": "ubuntu-24.04",
         "doctest-linux": "ubuntu-24.04",
@@ -158,8 +158,8 @@ def check_ci_yml(rel: str, text: str, doc, pins: dict) -> None:
         "musl-linux": "ubuntu-24.04",
         "int-linux": "ubuntu-24.04",
         "e2e-linux": "ubuntu-24.04",
-        "int-windows": "windows-2022",
-        "e2e-windows": "windows-2022",
+        "int-windows": "windows-2025",
+        "e2e-windows": "windows-2025",
         "test-policy": "ubuntu-24.04",
     }
     for name, runner in expect.items():

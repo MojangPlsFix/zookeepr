@@ -386,7 +386,7 @@ jobs:
         run: ci/budget.sh linux 600 "${{ needs.release-linux.outputs.warm }}"
 
   windows:
-    runs-on: windows-2022
+    runs-on: windows-2025
     timeout-minutes: 45
     outputs:
       warm: ${{ steps.cache.outputs.cache-hit }}
@@ -524,7 +524,7 @@ jobs:
 
   int-windows:
     needs: windows
-    runs-on: windows-2022
+    runs-on: windows-2025
     timeout-minutes: 30
     permissions:
       contents: read
@@ -559,7 +559,7 @@ jobs:
 
   e2e-windows:
     needs: windows
-    runs-on: windows-2022
+    runs-on: windows-2025
     timeout-minutes: 30
     permissions:
       contents: read
