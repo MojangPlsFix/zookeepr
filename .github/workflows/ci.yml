@@ -166,9 +166,6 @@ jobs:
 
   windows:
     runs-on: windows-2022
-    # Not yet a required check: ghostty-vt-sys has no Windows link mode until M0.B5b lands. This is the only
-    # continue-on-error in the repo; M0.B5b removes it and makes the job required (`just ci-lint` pins this).
-    continue-on-error: true
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

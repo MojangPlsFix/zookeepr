@@ -463,7 +463,7 @@ boundary-check:
     ci/boundary-check.sh
     ci/boundary-check.sh --selftest
 
-# Workflow shape: actions pinned by SHA, continue-on-error only on the documented windows job, the ci.yml job set, pins and caches.
+# Workflow shape: actions pinned by SHA, no continue-on-error, the ci.yml job set, pins and caches.
 [group('check')]
 ci-lint:
     python3 ci/ci-lint.py
