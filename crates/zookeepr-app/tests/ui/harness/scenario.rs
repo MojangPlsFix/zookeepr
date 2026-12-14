@@ -10,6 +10,7 @@ use serde::Deserialize;
 
 use super::{
     render::{Backend, Driver, Shot},
+    spec::Spec,
     ui_dir,
 };
 
@@ -20,9 +21,9 @@ pub struct Fixture {
     pub id: String,
     /// Milestone the scenario is available from (ACCEPTANCE `Avail.`).
     pub available: String,
-    /// The fixture this one extends (`c3-main`); FakeCore loads it once the app has a transport seam.
+    /// What this fixture extends: a data base (`base-c3`, the file `fixtures/base-c3.toml`) or another scenario
+    /// (`c3-main`). An `app-root` scene connects to the FakeCore of the data base it resolves to.
     #[serde(default)]
-    #[allow(dead_code)]
     pub base: Option<String>,
     /// Scene builder in `scenes.rs`.
     pub scene: String,
@@ -35,6 +36,38 @@ pub struct Fixture {
     #[serde(default = "default_clock")]
     #[allow(dead_code)]
     pub clock: String,
+    /// Inputs after the first frame (FIXTURES.md §1 `[[step]]`), run before the scenario's own steps.
+    #[serde(default)]
+    pub step: Vec<FixtureStep>,
+}
+
+/// One `[[step]]`: the chord bound to an action, literal keys, or typed text.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FixtureStep {
+    #[serde(default)]
+    pub action: Option<String>,
+    #[serde(default)]
+    pub keys: Option<String>,
+    #[serde(default, rename = "type")]
+    pub text: Option<String>,
+}
+
+impl FixtureStep {
+    fn run(&self, driver: &mut Driver) {
+        if let Some(action) = &self.action {
+            let chord = Spec::get().raw["keys"][action.as_str()]
+                .as_str()
+                .unwrap_or_else(|| panic!("ui-spec [keys] has no chord for {action:?}"));
+            driver.keys(&chord.to_lowercase().replace('+', "-"));
+        }
+        if let Some(keys) = &self.keys {
+            driver.keys(keys);
+        }
+        if let Some(text) = &self.text {
+            driver.type_text(text);
+        }
+    }
 }
 
 fn default_clock() -> String {
@@ -55,6 +88,17 @@ impl Fixture {
         assert_eq!(fixture.id, id, "{}: id does not match the file name", path.display());
         assert!(!fixture.scales.is_empty(), "{}: no scales", path.display());
         fixture
+    }
+
+    /// The data base this fixture's state comes from, following scenario bases (`s-narrow` → `c3-main` →
+    /// `base-c3`); `None` for synthetic scenes.
+    pub fn data_base(&self) -> Option<String> {
+        let base = self.base.as_deref()?;
+        if ui_dir().join("fixtures").join(format!("{base}.toml")).is_file() {
+            return Some(base.to_owned());
+        }
+        assert_ne!(base, self.id, "{}: a fixture cannot extend itself", self.id);
+        Fixture::load(base).data_base()
     }
 
     /// Every fixture under `tests/ui/fixtures/scenarios/`, sorted by id.
@@ -133,14 +177,49 @@ impl Scenario {
         )
     }
 
-    /// Opens the scenario's window without capturing, for tests that drive it step by step.
+    /// Opens the scenario's window without capturing, for tests that drive it step by step. An `app-root` scene
+    /// with a data base is connected to its FakeCore first; after every step the app settles again (a resize
+    /// repaints the terminal).
     pub fn open(self) -> Driver {
         let mut driver = Driver::open(&self.fixture, self.scale, self.size, self.backend);
+        let connected = self.fixture.scene == "app-root" && self.connect(&mut driver);
+        let settle = |driver: &mut Driver| {
+            driver.cx.run_until_parked();
+            #[cfg(target_os = "linux")]
+            if connected {
+                super::fake_core::settle(driver);
+            }
+        };
+        for step in &self.fixture.step {
+            step.run(&mut driver);
+            settle(&mut driver);
+        }
         for (_, step) in self.steps {
             step(&mut driver);
-            driver.cx.run_until_parked();
+            settle(&mut driver);
         }
         driver
+    }
+
+    /// Connects the root to the FakeCore of the fixture's data base; false without one.
+    #[cfg(target_os = "linux")]
+    fn connect(&self, driver: &mut Driver) -> bool {
+        let Some(base) = self.fixture.data_base() else {
+            return false;
+        };
+        super::fake_core::connect(driver, &base);
+        true
+    }
+
+    /// FakeCore paints through the terminal mirror, which exists on Linux only (`ui/root.rs` `mirrors`).
+    #[cfg(not(target_os = "linux"))]
+    fn connect(&self, _: &mut Driver) -> bool {
+        assert!(
+            self.fixture.data_base().is_none(),
+            "skipped(backend): {} needs FakeCore, which needs the Linux terminal mirror",
+            self.fixture.id
+        );
+        false
     }
 
     /// Renders (or reuses) the shot of this scenario.

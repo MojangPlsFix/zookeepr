@@ -117,6 +117,8 @@ pub struct Foreground {
     pub pid: u32,
     /// Short program name.
     pub comm: String,
+    /// Empty for a zombie, and while the process is inside `exec` (the kernel switches `comm` before it lays out
+    /// the new arguments).
     pub cmdline: Vec<String>,
     pub cwd: PathBuf,
 }

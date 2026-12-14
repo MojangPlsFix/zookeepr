@@ -15,6 +15,7 @@
 pub mod emit;
 pub mod journey;
 pub mod mirror;
+pub mod probe;
 pub mod script;
 
 #[cfg(target_os = "linux")]

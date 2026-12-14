@@ -131,6 +131,13 @@ impl Shot {
         self.ids.iter().filter(|b| b.id.starts_with(prefix)).collect()
     }
 
+    /// The strip's tabs (`tabs.tab:<t-id>`), left to right.
+    pub fn strip_tabs(&self) -> Vec<&IdBox> {
+        let mut tabs = self.ids_matching("tabs.tab:");
+        tabs.sort_by(|a, b| a.bounds.x.total_cmp(&b.bounds.x));
+        tabs
+    }
+
     pub fn has_id(&self, id: &str) -> bool {
         self.id(id).is_some_and(|b| b.visible)
     }

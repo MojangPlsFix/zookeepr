@@ -23,7 +23,7 @@ use zookeepr_app::{
         env_chooser::{self, Chooser, Command, EnvOp, StartPrompt},
         keymap::{Focus, Keymap, Route, dispatch},
         palette::{Mode, Outcome, Palette},
-        rail::{Distro, EnvButton, EnvState, RailInput, RailModel},
+        rail::{Distro, EnvButton, EnvState, NativeOs, RailInput, RailModel},
     },
 };
 
@@ -59,6 +59,7 @@ struct Host {
 fn rail(selected: &str, arch: EnvState) -> Vec<EnvButton> {
     RailModel::build(&RailInput {
         native: Some(EnvState::Connected),
+        host: NativeOs::Windows,
         distros: vec![
             Distro {
                 name: "Ubuntu".into(),
@@ -254,6 +255,7 @@ fn open(scenario: &str) -> Opened {
         size: Some([WINDOW.0, WINDOW.1]),
         scales: vec![1.0],
         clock: String::new(),
+        step: Vec::new(),
     };
     let mut driver = Driver::from_parts(cx, window, backend, &fixture, 1.0, WINDOW, missing, notifies);
     driver.capture();

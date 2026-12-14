@@ -7180,6 +7180,7 @@ dependencies = [
  "ttf-parser",
  "unicode-segmentation",
  "windows-sys 0.61.2",
+ "zbus 5.19.0",
  "zookeepr-proto",
  "zookeepr-testkit",
  "zookeepr-vt",
@@ -7202,6 +7203,7 @@ dependencies = [
  "serde_json",
  "signal-hook",
  "toml 1.2.3+spec-1.1.0",
+ "windows-sys 0.61.2",
  "zookeepr-proto",
  "zookeepr-vt",
 ]

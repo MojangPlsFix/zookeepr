@@ -74,8 +74,15 @@ fn ac_tok_05_shared_head_row_and_full_height_columns() {
                 .unwrap_or(0) as u32;
             let rail = shot.bounds_of("rail").right() as u32;
             let panel_right = shot.bounds_of("panel").right() as u32 - 1;
-            // One continuous row from the panel's left edge to the window's right edge (no active tab yet).
-            row_is(&shot, head - 1, (rail + 1, 1280), "line");
+            // One row from the panel's left edge to the window's right edge, broken only under the active tab
+            // (c3-main's t_update_ui_plan, the first tab).
+            let active = shot.strip_tabs()[0].bounds;
+            let (x0, x1) = (active.x as u32, active.right() as u32);
+            row_is(&shot, head - 1, (rail + 1, x0), "line");
+            row_is(&shot, head - 1, (x1, 1280), "line");
+            let line = Spec::get().color("line");
+            let broken = (x0 + 1..x1 - 1).filter(|&x| shot.pixel(x, head - 1) == line).count();
+            assert_eq!(broken, 0, "the hairline runs under the active tab");
             column_is(&shot, rail, "line");
             column_is(&shot, panel_right, "line");
         },
@@ -125,8 +132,9 @@ fn ac_tok_01_root_chrome_uses_only_neutral_tokens() {
                 .iter()
                 .filter_map(|name| name.as_str().map(|name| spec.color(name)))
                 .collect();
+            // The terminal's grid shows the program's colours; the chrome is everything around it.
             for id in ["c3-main", "c3-collapsed"] {
-                Scenario::new(id).render().scan_region(None, &neutrals, &[]);
+                Scenario::new(id).render().scan_region(None, &neutrals, &["term"]);
             }
         },
     );

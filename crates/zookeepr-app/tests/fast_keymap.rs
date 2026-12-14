@@ -25,20 +25,35 @@ fn c(text: &str) -> Chord {
 #[test]
 fn ac_key_01_defaults_equal_spec_keys() {
     let spec = spec();
-    let flat: BTreeMap<String, String> = keys_table(&spec)
+    // An action's chords: one string, a list of strings, or "none" (no chord).
+    let flat: BTreeMap<String, Vec<String>> = keys_table(&spec)
         .iter()
-        .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
+        .filter_map(|(k, v)| {
+            let chords = match v {
+                toml::Value::String(s) if s == "none" => Vec::new(),
+                toml::Value::String(s) => vec![s.clone()],
+                toml::Value::Array(a) => a.iter().filter_map(|c| c.as_str().map(String::from)).collect(),
+                _ => return None,
+            };
+            Some((k.clone(), chords))
+        })
         .collect();
-    let ours: BTreeMap<String, String> = DEFAULT_KEYS
+    let ours: BTreeMap<String, Vec<String>> = DEFAULT_KEYS
         .iter()
-        .map(|(id, chord)| (id.to_string(), chord.unwrap_or("none").to_string()))
+        .map(|(id, chords)| (id.to_string(), chords.iter().map(|c| c.to_string()).collect()))
         .collect();
     assert_eq!(ours, flat);
-    // The keymap built from the defaults binds exactly the chorded entries.
+    // The keymap built from the defaults binds exactly those chords; the palette shows the first.
     let map = Keymap::defaults();
-    for (id, value) in &flat {
-        assert_eq!(map.chord_for(id), Chord::parse(value), "{id}");
+    let mut bound = 0;
+    for (id, chords) in &flat {
+        assert_eq!(map.chord_for(id), chords.first().and_then(|c| Chord::parse(c)), "{id}");
+        for chord in chords {
+            assert_eq!(map.action_for(c(chord)), Some(id.as_str()), "{id} {chord}");
+            bound += 1;
+        }
     }
+    assert_eq!(map.bindings().count(), bound);
 }
 
 /// `Ctrl+Shift+*` style patterns from `keys.rules`.
@@ -72,12 +87,22 @@ fn ac_key_02_defaults_follow_global_rules() {
             .collect()
     };
     let (global, forbidden) = (list("global_patterns"), list("forbidden_global"));
+    // The zoom chords: global by the D29 exception, although `Ctrl+<digit>` would forbid `Ctrl+0`.
+    let exceptions = list("global_exceptions");
+    assert_eq!(exceptions, ["Ctrl+=", "Ctrl++", "Ctrl+-", "Ctrl+0"]);
     let map = Keymap::defaults();
     assert!(map.bindings().count() > 0);
     for (chord, id) in map.bindings() {
-        assert!(global.iter().any(|p| matches(p, chord)), "{id} {chord}");
-        assert!(!forbidden.iter().any(|p| matches(p, chord)), "{id} {chord}");
+        if exceptions.contains(&chord.to_string()) {
+            assert!(id.starts_with("zoom."), "{id} {chord}");
+        } else {
+            assert!(global.iter().any(|p| matches(p, chord)), "{id} {chord}");
+            assert!(!forbidden.iter().any(|p| matches(p, chord)), "{id} {chord}");
+        }
         assert!(chord.is_global());
+    }
+    for e in &exceptions {
+        assert!(c(e).is_global(), "{e}");
     }
     // The vm rule agrees with the spec's forbidden list on representative chords.
     for f in [

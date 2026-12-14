@@ -1,0 +1,18 @@
+[H[2J[3J[?25l[0m[38;2;138;138;138m~/src/zookeepr.worktrees/ui-mockups[0m
+
+[0m[35m✻[0m [0m[38;2;240;240;240mClaude Code[0m [0m[38;2;138;138;138m· zookeepr[0m
+
+[0m[38;2;240;240;240m> Update the UI section of the plan for the round 3 mockups.[0m
+
+  I'll replace the uppercase label metric with the round 3
+  header rule and point the theme section at DESIGN-NOTES.
+
+  [0m[38;2;138;138;138mUpdate(docs/PLAN.md)[0m
+  [0m[31m- 583  Metrics: rows 24 px, labels 22 px (11 px Geist 500 uppercase),[0m
+  [0m[32m+ 583  Metrics: rows 24 px, section headers 24 px (12 px Geist 500),[0m
+    584  tab 32 px, UI text Geist 13/12 px, terminal JetBrains Mono 13 px.
+
+  Do you want to make this edit to PLAN.md?
+  [0m[36m❯ 1. Yes[0m
+    2. Yes, allow all edits during this session
+    3. No, and tell Claude what to do differently

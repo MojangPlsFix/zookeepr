@@ -137,6 +137,7 @@ impl Grid {
             size: Some([logical.0, logical.1]),
             scales: vec![scale],
             clock: String::new(),
+            step: Vec::new(),
         };
         let driver = Driver::from_parts(cx, window, backend, &fixture, scale, logical, missing, notifies);
         Grid {
@@ -335,6 +336,75 @@ fn ac_term_05_box_drawing_frames_join_across_rows_and_cells() {
                         );
                     }
                 }
+            });
+        },
+    );
+}
+
+/// Ink bounding box `(x0, y0, x1, y1)` (exclusive ends) of `rect`; `None` without ink.
+fn ink_box(shot: &Shot, (x0, y0, x1, y1): (u32, u32, u32, u32), bg: Rgb) -> Option<(u32, u32, u32, u32)> {
+    let inked: Vec<(u32, u32)> = (y0..y1)
+        .flat_map(|y| (x0..x1).map(move |x| (x, y)))
+        .filter(|&(x, y)| !is(shot, x, y, bg))
+        .collect();
+    Some((
+        inked.iter().map(|p| p.0).min()?,
+        inked.iter().map(|p| p.1).min()?,
+        inked.iter().map(|p| p.0).max()? + 1,
+        inked.iter().map(|p| p.1).max()? + 1,
+    ))
+}
+
+/// Claude Code's spinner frames and marks, which no embedded font has (D28 sprites): each is a mark centred in
+/// its cell, about as tall as the cell is wide and inked at its centre. The missing-glyph box it replaces is a
+/// tall hollow outline.
+#[test]
+fn term_agent_marks_are_sprites_not_missing_glyph_boxes() {
+    case(
+        "term_agent_marks_are_sprites_not_missing_glyph_boxes",
+        None,
+        "term-grid",
+        "probe",
+        || {
+            every_scale(|scale| {
+                let marks = "✢✳✶✻✽⏵";
+                let mut g = Grid::open(scale, 8, 1, &[(&format!("\x1b[?25l{marks}⎿"), FOCUSED)]);
+                let shot = g.driver.capture();
+                let bg = rgb(theme::BG);
+                let (w, h) = g.cell;
+                let (wd, cy) = (w * scale, g.y(0, 0, h / 2.0));
+                for (col, c) in marks.chars().enumerate() {
+                    let cell = g.cell(0, col, 0);
+                    let (x0, y0, x1, y1) =
+                        ink_box(&shot, cell, bg).unwrap_or_else(|| panic!("@{scale} {c} drew nothing"));
+                    let cx = g.x(col, w / 2.0);
+                    assert!(
+                        (x0 + x1).abs_diff(2 * cx) <= 3 && (y0 + y1).abs_diff(2 * cy) <= 3,
+                        "@{scale} {c} ink {:?} is not centred on ({cx}, {cy})",
+                        (x0, y0, x1, y1)
+                    );
+                    assert!(
+                        (y1 - y0) as f32 <= wd + 2.0,
+                        "@{scale} {c} is {} px tall in a {wd} px cell",
+                        y1 - y0
+                    );
+                    assert!(
+                        inked(&shot, (cx - 1, cy - 1, cx + 2, cy + 2), bg) > 0,
+                        "@{scale} {c} has no ink at its centre"
+                    );
+                }
+                // ⎿ is a └ joining the row above and the next cell: ink at its top centre and right middle edge.
+                let col = marks.chars().count();
+                let (_, y0, x1, _) = g.cell(0, col, 0);
+                let cx = g.x(col, w / 2.0);
+                assert!(
+                    inked(&shot, (cx - 1, y0, cx + 2, y0 + 1), bg) > 0,
+                    "@{scale} ⎿ has no top arm"
+                );
+                assert!(
+                    inked(&shot, (x1 - 1, cy - 1, x1, cy + 2), bg) > 0,
+                    "@{scale} ⎿ has no right arm"
+                );
             });
         },
     );

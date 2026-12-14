@@ -16,10 +16,11 @@ use std::time::{Duration, Instant};
 
 use zookeepr::pty::{Exit, Pty, Size, Spawn};
 use zookeepr::term::registry::Terminals;
-use zookeepr::term::{Facts, Host};
+use zookeepr::term::{Facts, Host, Records};
+use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::frame::{Frame, Kind, Origin, read_frame};
 use zookeepr_proto::handshake::{Persistence, Role};
-use zookeepr_proto::model::EnvId;
+use zookeepr_proto::model::{Creator, EnvId, TermId, TermState, TerminalRec};
 use zookeepr_proto::msg::{EventBody, Settings, TerminalAttach, TerminalNew, TerminalRead, TerminalTarget};
 
 const SIZE: Size = Size { cols: 120, rows: 30 };
@@ -355,6 +356,57 @@ impl Host for Events {
     fn flush_at(&self, _: u64, _: Instant) {}
 }
 
+/// The terminals' records, in memory.
+#[derive(Default)]
+struct Book(Mutex<Vec<TerminalRec>>);
+
+impl Book {
+    fn edit(&self, id: &TermId, change: impl FnOnce(&mut TerminalRec)) -> Result<(), ErrorBody> {
+        let mut recs = self.0.lock().unwrap();
+        let rec = recs
+            .iter_mut()
+            .find(|rec| rec.id == *id)
+            .ok_or_else(|| ErrorBody::new(ErrorCode::TerminalNotFound, format!("no terminal {id}")))?;
+        change(rec);
+        Ok(())
+    }
+}
+
+impl Records for Book {
+    fn terminals(&self) -> Vec<TerminalRec> {
+        self.0.lock().unwrap().clone()
+    }
+
+    fn add(&self, rec: TerminalRec) -> Result<(), ErrorBody> {
+        self.0.lock().unwrap().push(rec);
+        Ok(())
+    }
+
+    fn remove(&self, id: &TermId) -> Result<(), ErrorBody> {
+        self.edit(id, |_| {})?;
+        self.0.lock().unwrap().retain(|rec| rec.id != *id);
+        Ok(())
+    }
+
+    fn end(&self, id: &TermId, state: TermState) -> Result<(), ErrorBody> {
+        self.edit(id, |rec| {
+            if rec.state == TermState::Running {
+                rec.state = state;
+            }
+        })
+    }
+
+    fn set_cwd(&self, _: &TermId, _: &str) {}
+
+    fn set_title(&self, id: &TermId, title: Option<&str>) -> Result<(), ErrorBody> {
+        self.edit(id, |rec| rec.title_user = title.map(str::to_owned))
+    }
+
+    fn move_to(&self, id: &TermId, _: usize) -> Result<(), ErrorBody> {
+        self.edit(id, |_| {})
+    }
+}
+
 /// An attach stream's frames, decoded.
 #[derive(Default)]
 struct Collect(Mutex<Vec<u8>>);
@@ -408,6 +460,7 @@ fn terminals(temp: &Temp) -> Terminals {
             login_path: false,
             persistence: Persistence::Durable,
         },
+        Arc::new(Book::default()),
     )
 }
 
@@ -426,6 +479,7 @@ fn terminal_new_and_attach_run_the_default_shell_through_the_registry() {
                 cwd: Some(temp.path().to_string_lossy().into_owned()),
                 ..TerminalNew::default()
             },
+            Creator::App,
             &settings,
             None,
         )
@@ -495,6 +549,7 @@ fn terminal_new_finds_a_cmd_shim_by_bare_name() {
                 argv: vec!["zkshim".into(), "a&b".into()],
                 ..TerminalNew::default()
             },
+            Creator::App,
             &Settings::default(),
             None,
         )

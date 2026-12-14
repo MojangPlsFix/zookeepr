@@ -16,8 +16,7 @@ use serde_json::Value;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::frame::{Kind, Origin, encode_msg, read_frame};
 use zookeepr_proto::handshake::Role;
-use zookeepr_proto::model::ProjectEvent;
-use zookeepr_proto::msg::{EventBody, RecordKind, Response};
+use zookeepr_proto::msg::{EventBody, Response};
 
 use super::hub::ClientId;
 use super::platform::{self, Stream};
@@ -324,7 +323,7 @@ fn perform(id: ClientId, role: Option<Role>, action: Action, queue: &Arc<ClientQ
 /// Performs a `project.*` request on the workspace model; its events are published before the reply, so a
 /// subscriber sees the change no later than the caller.
 fn project(request: u64, op: ProjectOp, shared: &Shared) -> Response {
-    let mut guard = shared.projects.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut guard = shared.projects.lock();
     let Some(model) = guard.as_mut() else {
         return result::<Value>(
             request,
@@ -366,29 +365,13 @@ fn project(request: u64, op: ProjectOp, shared: &Shared) -> Response {
     drop(guard);
     match outcome {
         Ok((value, events)) => {
-            for event in &events {
-                shared.hub.publish(&upsert_or_remove(event));
-            }
+            shared.projects.publish(&events);
             result(
                 request,
                 value.map_err(|err| ErrorBody::new(ErrorCode::Internal, err.to_string())),
             )
         }
         Err(err) => result::<Value>(request, Err(err)),
-    }
-}
-
-/// The wire event of a model change.
-fn upsert_or_remove(event: &ProjectEvent) -> EventBody {
-    match event {
-        ProjectEvent::Upsert { project } => EventBody::Upsert {
-            kind: RecordKind::Project,
-            value: serde_json::to_value(project).unwrap_or(Value::Null),
-        },
-        ProjectEvent::Remove { id } => EventBody::Remove {
-            kind: RecordKind::Project,
-            id: id.as_str().to_owned(),
-        },
     }
 }
 
@@ -403,10 +386,10 @@ fn terminal(
 ) -> bool {
     let terminals = &shared.terminals;
     match op {
-        TermOp::New(params) => {
+        TermOp::New { params, by } => {
             let focus = params.focus;
             let (settings, display) = shared.prefs_now();
-            let created = terminals.create(params, &settings, display.as_ref());
+            let created = terminals.create(params, by, &settings, display.as_ref());
             if focus && let Ok(info) = &created {
                 let body = app::focus_requested(&shared.info.env.id, None, None, Some(info.id.clone()));
                 shared.hub.to_app(&body);
@@ -420,6 +403,10 @@ fn terminal(
             Err(err) => reply(queue, result::<Value>(request, Err(err))),
         },
         TermOp::Close(params) => reply(queue, result(request, terminals.close(&params))),
+        TermOp::Update(params) => match terminals.update(&params) {
+            Ok(()) => reply(queue, done(request)),
+            Err(err) => reply(queue, result::<Value>(request, Err(err))),
+        },
         TermOp::Attach(params) => {
             let mut sent = true;
             let outlet: Arc<dyn Outlet> = Arc::clone(queue) as Arc<dyn Outlet>;

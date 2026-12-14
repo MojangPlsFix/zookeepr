@@ -9,8 +9,8 @@ use image::RgbaImage;
 use zookeepr_app::{
     ui::rail::{Rail, RailAction},
     vm::rail::{
-        BADGE_BOTTOM, BADGE_RIGHT, BUTTON, Distro, EnvState, GAP, GROUP_SPACING, PADDING_BOTTOM, PADDING_TOP, Provider,
-        RailInput, RailModel, Stop, UsageInput, UsageReading, WIDTH,
+        BADGE_BOTTOM, BADGE_RIGHT, BUTTON, Distro, EnvState, GAP, GROUP_SPACING, NativeOs, PADDING_BOTTOM, PADDING_TOP,
+        Provider, RailInput, RailModel, Stop, UsageInput, UsageReading, WIDTH,
     },
 };
 
@@ -62,6 +62,7 @@ fn usage(provider: Provider, reading: UsageReading, tooltip: &str) -> UsageInput
 fn c3_main() -> RailInput {
     RailInput {
         native: Some(EnvState::Connected),
+        host: NativeOs::Windows,
         distros: vec![
             Distro {
                 name: "Ubuntu".into(),
@@ -130,6 +131,7 @@ fn open_sized(id: &str, input: &RailInput, logical: (f32, f32), scale: f32) -> O
         size: Some([logical.0, logical.1]),
         scales: vec![scale],
         clock: String::new(),
+        step: Vec::new(),
     };
     let driver = Driver::from_parts(cx, window, backend, &fixture, scale, logical, missing, notifies);
     Opened { driver, rail, events }

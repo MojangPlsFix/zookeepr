@@ -2,9 +2,24 @@
 # fish reads this from the vendor_conf.d of every XDG_DATA_DIRS entry; zookeepr puts the directory above this
 # one first. It runs before the user's config.fish, so everything that needs the user's prompt waits for the
 # first prompt.
+#
+# fish 4.0 marks the prompt itself: OSC 7 and OSC 133 A, C and D (4.0 and later), and B (4.3 and later). What
+# fish already sends is not sent twice.
 
 if status is-interactive; and not set -q __zk_integrated
     set -g __zk_integrated 1
+
+    set -l __zk_v (string match -r -- '^(\d+)\.(\d+)' $version)
+    set -g __zk_own_marks 1
+    set -g __zk_own_b 1
+    if test (count $__zk_v) -ge 3
+        if test $__zk_v[2] -ge 4
+            set -e __zk_own_marks
+        end
+        if test $__zk_v[2] -gt 4; or begin; test $__zk_v[2] -eq 4; and test $__zk_v[3] -ge 3; end
+            set -e __zk_own_b
+        end
+    end
 
     function __zk_report_cwd
         printf '\e]7;file://%s%s\a' (hostname) (string escape --style=url -- $PWD)
@@ -16,15 +31,19 @@ if status is-interactive; and not set -q __zk_integrated
         if test -n "$ZOOKEEPR_BIN_DIR"; and test "$PATH[1]" != "$ZOOKEEPR_BIN_DIR"
             set -gx PATH $ZOOKEEPR_BIN_DIR $PATH
         end
-        if functions -q fish_prompt
+        if functions -q fish_prompt; and begin; set -q __zk_own_marks; or set -q __zk_own_b; end
             functions -c fish_prompt __zk_user_fish_prompt
             function fish_prompt
                 set -l last_status $status
-                printf '\e]133;A\a'
+                if set -q __zk_own_marks
+                    printf '\e]133;A\a'
+                end
                 # The user's prompt sees the status of the last command.
                 __zk_status $last_status
                 __zk_user_fish_prompt
-                printf '\e]133;B\a'
+                if set -q __zk_own_b
+                    printf '\e]133;B\a'
+                end
             end
         end
     end
@@ -33,19 +52,21 @@ if status is-interactive; and not set -q __zk_integrated
         return $argv[1]
     end
 
-    function __zk_prompt --on-event fish_prompt
-        __zk_report_cwd
-    end
+    if set -q __zk_own_marks
+        function __zk_prompt --on-event fish_prompt
+            __zk_report_cwd
+        end
 
-    function __zk_pwd --on-variable PWD
-        __zk_report_cwd
-    end
+        function __zk_pwd --on-variable PWD
+            __zk_report_cwd
+        end
 
-    function __zk_preexec --on-event fish_preexec
-        printf '\e]133;C\a'
-    end
+        function __zk_preexec --on-event fish_preexec
+            printf '\e]133;C\a'
+        end
 
-    function __zk_postexec --on-event fish_postexec
-        printf '\e]133;D;%s\a' $status
+        function __zk_postexec --on-event fish_postexec
+            printf '\e]133;D;%s\a' $status
+        end
     end
 end

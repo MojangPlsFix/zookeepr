@@ -9,6 +9,11 @@
 //! sends `app.activate` through the native core and exits without a window. The primary app connects the root
 //! view to the native environment through `zookeepr core connect` (the `zookeepr` next to this executable, else
 //! on `PATH`).
+//!
+//! Tray and login (M1.U23, M1.U24): the tray icon is shown before the window (no host: closing quits), the root
+//! and its connections are owned by [`TrayApp`], and `app.start_at_login` is reconciled with the login
+//! registration at start and whenever a window gains focus after `config.toml` changed. `--background` (the
+//! login launch) starts tray-only.
 
 use std::fs;
 use std::io::{self, Write as _};
@@ -16,17 +21,21 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui::{
-    App, AppContext as _, Bounds, SharedString, TitlebarOptions, WindowBackgroundAppearance, WindowBounds,
-    WindowOptions, point, px, size,
+    App, Bounds, Global, SharedString, TitlebarOptions, WindowBackgroundAppearance, WindowBounds, WindowOptions, point,
+    px, size,
 };
 use zookeepr_proto::layout::{self, ENV_KEYS, Platform};
-use zookeepr_proto::msg::Settings;
 
 use crate::conn::env::EnvSpec;
 use crate::conn::instance::{self, Instance};
 use crate::conn::{Launch, bin_name, locate_zookeepr};
-use crate::ui::{fonts, root::RootView};
-use crate::vm::rail::NATIVE_ID;
+use crate::tray_sys;
+use crate::ui::fonts;
+use crate::ui::tray::{self, Mailbox, TrayApp};
+use crate::vm::autostart::{self, Location, Os, Step};
+use crate::vm::close::TrayHost;
+use crate::vm::config::{ConfigLoader, ConfigPaths, Reload, Section, StdFs};
+use crate::vm::rail::{NATIVE_ID, NativeOs};
 use crate::vm::ui_state::{FaultPoint, Placement, Rect, Source, UiFs, UiState, UiStore, placement};
 
 /// `copy.window_title` (D30).
@@ -101,8 +110,8 @@ impl UiFs for StdUiFs {
     }
 }
 
-/// The app state dir of this process (`ui.json`, `app.lock`, `envs/`) from the shared instance layout (D52).
-pub fn state_dir() -> Result<PathBuf, String> {
+/// The layout inputs of this process: its platform, the layout's environment variables and the working directory.
+fn layout_inputs() -> Result<(Platform, layout::Env, String), String> {
     let mut env = layout::Env::new();
     for &key in ENV_KEYS {
         if let Some(value) = std::env::var_os(key) {
@@ -117,7 +126,21 @@ pub fn state_dir() -> Result<PathBuf, String> {
         .into_string()
         .map_err(|_| "the working directory is not valid Unicode".to_string())?;
     let platform = Platform::detect(cfg!(windows), std::env::var("WSL_DISTRO_NAME").ok().as_deref());
+    Ok((platform, env, cwd))
+}
+
+/// The app state dir of this process (`ui.json`, `app.lock`, `envs/`) from the shared instance layout (D52).
+pub fn state_dir() -> Result<PathBuf, String> {
+    let (platform, env, cwd) = layout_inputs()?;
     layout::state_dir(platform, &env, &cwd).map_err(|e| e.to_string())
+}
+
+/// `config.toml` and the logs folder of this process (D52).
+pub fn config_paths() -> Result<ConfigPaths, String> {
+    let (platform, env, cwd) = layout_inputs()?;
+    let config = layout::config_dir(platform, &env, &cwd).map_err(|e| e.to_string())?;
+    let state = layout::state_dir(platform, &env, &cwd).map_err(|e| e.to_string())?;
+    Ok(ConfigPaths::new(&config, &state))
 }
 
 fn unix_secs() -> u64 {
@@ -133,6 +156,135 @@ pub fn load_ui_state(state_dir: &Path) -> (UiState, UiStore, Source) {
     }
     (loaded.state, store, loaded.source)
 }
+
+// Start at login (M1.U24).
+
+const OS: Os = if cfg!(windows) { Os::Windows } else { Os::Linux };
+
+/// The login registration over the real filesystem and (Windows) the `HKCU\…\Run` value.
+pub struct LoginStore;
+
+impl autostart::Store for LoginStore {
+    fn read(&self, at: &Location) -> io::Result<Option<String>> {
+        match at {
+            Location::File(path) => match fs::read_to_string(path) {
+                Ok(text) => Ok(Some(text)),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+                Err(e) => Err(e),
+            },
+            #[cfg(windows)]
+            Location::RunValue => tray_sys::windows::run_value(),
+            #[cfg(not(windows))]
+            Location::RunValue => Err(io::Error::from(io::ErrorKind::Unsupported)),
+        }
+    }
+
+    fn write(&mut self, at: &Location, contents: &str) -> io::Result<()> {
+        match at {
+            Location::File(path) => {
+                if let Some(dir) = path.parent() {
+                    fs::create_dir_all(dir)?;
+                }
+                fs::write(path, contents)
+            }
+            #[cfg(windows)]
+            Location::RunValue => tray_sys::windows::set_run_value(contents),
+            #[cfg(not(windows))]
+            Location::RunValue => Err(io::Error::from(io::ErrorKind::Unsupported)),
+        }
+    }
+
+    fn remove(&mut self, at: &Location) -> io::Result<()> {
+        match at {
+            Location::File(path) => fs::remove_file(path),
+            #[cfg(windows)]
+            Location::RunValue => tray_sys::windows::delete_run_value(),
+            #[cfg(not(windows))]
+            Location::RunValue => Err(io::Error::from(io::ErrorKind::Unsupported)),
+        }
+    }
+}
+
+/// Where this process registers its login launch: `<ZOOKEEPR_HOME>/autostart/` when isolated (AC-PKG-19).
+pub fn login_location() -> Option<Location> {
+    let cwd = std::env::current_dir().ok();
+    let path = |key: &str| {
+        std::env::var_os(key).filter(|v| !v.is_empty()).map(|v| {
+            let p = PathBuf::from(v);
+            match &cwd {
+                Some(cwd) if key == "ZOOKEEPR_HOME" => cwd.join(p),
+                _ => p,
+            }
+        })
+    };
+    let (home, xdg, user) = (path("ZOOKEEPR_HOME"), path("XDG_CONFIG_HOME"), path("HOME"));
+    autostart::location(
+        OS,
+        &autostart::Facts {
+            zookeepr_home: home.as_deref(),
+            xdg_config_home: xdg.as_deref(),
+            home: user.as_deref(),
+        },
+    )
+}
+
+/// Makes the login registration follow `want` for the running executable; problems are logged.
+pub fn reconcile_login(want: bool) {
+    let Some(at) = login_location() else {
+        eprintln!("zookeepr-app: ERROR start at login: no HOME to place the autostart entry in");
+        return;
+    };
+    let exe = match std::env::current_exe().map(|p| p.into_os_string().into_string()) {
+        Ok(Ok(exe)) => exe,
+        _ => {
+            eprintln!("zookeepr-app: ERROR start at login: the executable path is not valid Unicode");
+            return;
+        }
+    };
+    match autostart::reconcile(&mut LoginStore, OS, &at, want, &exe) {
+        Ok(Step::Foreign) => {
+            eprintln!("zookeepr-app: WARN start at login: {at:?} is not zookeepr's own entry; left unchanged")
+        }
+        Ok(_) => {}
+        Err(e) => eprintln!("zookeepr-app: ERROR start at login ({at:?}): {e}"),
+    }
+}
+
+/// `config.toml` for `app.start_at_login`: loaded at start, checked again when a window gains focus.
+struct Login {
+    loader: ConfigLoader<StdFs>,
+}
+
+impl Login {
+    fn start() -> Option<Login> {
+        let paths = match config_paths() {
+            Ok(paths) => paths,
+            Err(e) => {
+                eprintln!("zookeepr-app: ERROR no config dir: {e}");
+                return None;
+            }
+        };
+        let (loader, reload) = ConfigLoader::start(StdFs, paths);
+        if let Reload::Failed(e) = reload {
+            eprintln!("zookeepr-app: ERROR config.toml: {e:?}; using the defaults");
+        }
+        reconcile_login(loader.config().app.start_at_login);
+        Some(Login { loader })
+    }
+
+    fn on_focus(&mut self) {
+        if let Reload::Applied(applied) = self.loader.on_focus()
+            && applied.diff.contains(Section::App)
+        {
+            reconcile_login(self.loader.config().app.start_at_login);
+        }
+    }
+}
+
+/// Keeps the app's [`TrayApp`] alive for the life of the process.
+struct Main(#[allow(dead_code)] gpui::Entity<TrayApp>);
+
+impl Global for Main {}
 
 /// Window options for the main window: the restored placement, an opaque background before the first paint.
 pub fn window_options(ui: &UiState, cx: &App) -> WindowOptions {
@@ -185,53 +337,22 @@ pub fn native_launch() -> Launch {
 pub fn environments() -> Vec<EnvSpec> {
     vec![EnvSpec {
         id: NATIVE_ID.to_owned(),
-        name: if cfg!(windows) { "Windows" } else { "Linux" }.to_owned(),
+        name: NativeOs::CURRENT.name().to_owned(),
         launch: Some(native_launch()),
     }]
 }
 
-/// Opens the main window with the root view connected to `envs`. A missing `ui.json` (first run) is written right
-/// away, so it exists after one start (AC-PERSIST-01); later changes are written debounced and on close.
-pub fn open_main_window(cx: &mut App, ui: UiState, store: Option<UiStore>, first_run: bool, envs: Vec<EnvSpec>) {
-    let options = window_options(&ui, cx);
-    let opened = cx.open_window(options, move |window, cx| {
-        let root = cx.new(|cx| {
-            let mut root = RootView::new(ui, store, window, cx);
-            root.record_bounds(window, cx);
-            if first_run {
-                root.flush();
-            }
-            root
-        });
-        let weak = root.downgrade();
-        // The first frame is the all-bg one; the connected layout follows on the next.
-        let first = weak.clone();
-        window.on_next_frame(move |window, cx| {
-            let _ = first.update(cx, |root, cx| root.connect(envs, Settings::default(), window, cx));
-        });
-        window.on_window_should_close(cx, move |_, cx| {
-            // The view may already be gone; nothing is left to write then.
-            let _ = weak.update(cx, |root, _| root.flush());
-            true
-        });
-        root
-    });
-    cx.spawn(async move |cx| {
-        if let Err(e) = opened.await {
-            eprintln!("zookeepr-app: cannot open the window: {e:#}");
-            cx.update(|cx| cx.quit());
-        }
-    })
-    .detach();
-}
-
 /// Runs the app: resolves the state dir, takes `app.lock` (or activates the running app and exits), loads
-/// `ui.json`, opens the main window connected to the environments, quits when it closes.
-pub fn run() {
+/// `ui.json`, reconciles the login registration, shows the tray icon, and opens the main window connected to the
+/// environments (tray-only for `background`, the login launch, when a tray host exists). A missing `ui.json`
+/// (first run) is written right away, so it exists after one start (AC-PERSIST-01).
+pub fn run(background: bool) {
     let dir = state_dir();
     let lock = match &dir {
         Ok(dir) => match instance::acquire(dir) {
             Ok(Instance::Primary(lock)) => Some(lock),
+            // A login launch while the app already runs leaves it as it is (tray-only or not).
+            Ok(Instance::Secondary) if background => std::process::exit(0),
             Ok(Instance::Secondary) => second_launch(),
             Err(e) => {
                 eprintln!(
@@ -251,6 +372,20 @@ pub fn run() {
         }
     };
     let envs = environments();
+    let mut login = Login::start();
+    let mailbox = Mailbox::default();
+    let icon = match tray_sys::start(mailbox.sink()) {
+        Ok(icon) => icon,
+        Err(e) => {
+            eprintln!("zookeepr-app: ERROR tray icon: {e}; closing the window quits");
+            None
+        }
+    };
+    let host = if icon.is_some() {
+        TrayHost::Present
+    } else {
+        TrayHost::Absent
+    };
     gpui_platform::application().run(move |cx: &mut App| {
         if let Err(e) = fonts::register(cx.text_system()) {
             eprintln!("zookeepr-app: ERROR embedded fonts: {e:#}");
@@ -259,13 +394,24 @@ pub fn run() {
             Some((ui, store, source)) => (ui, Some(store), source == Source::Empty),
             None => (UiState::default(), None, false),
         };
-        open_main_window(cx, ui, store, first_run, envs);
-        cx.on_window_closed(|cx, _| {
-            if cx.windows().is_empty() {
-                cx.quit();
-            }
-        })
-        .detach();
+        let app = TrayApp::start(
+            cx,
+            tray::Launch {
+                background,
+                host,
+                ui,
+                store,
+                first_run,
+                envs,
+                options: window_options,
+                icon: icon.map(|icon| Box::new(icon) as Box<dyn std::any::Any>),
+                on_focus: login
+                    .take()
+                    .map(|mut login| Box::new(move || login.on_focus()) as Box<dyn FnMut()>),
+            },
+        );
+        TrayApp::listen(&app, mailbox, cx);
+        cx.set_global(Main(app));
     });
     // Held until the app exits.
     drop(lock);

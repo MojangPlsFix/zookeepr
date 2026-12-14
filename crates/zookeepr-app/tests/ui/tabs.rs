@@ -180,6 +180,7 @@ fn open_scaled(id: &str, input: StripInput, scale: f32) -> Opened {
         size: Some([WINDOW.0, WINDOW.1]),
         scales: vec![scale],
         clock: String::new(),
+        step: Vec::new(),
     };
     let driver = Driver::from_parts(cx, window, backend, &fixture, scale, WINDOW, missing, notifies);
     Opened {
@@ -922,9 +923,9 @@ fn ac_tabs_17_collapsed_label_precedes_tabs() {
             let mut opened = open("c3-collapsed", input);
             let shot = opened.driver.capture();
             let label = shot.bounds_of("tabs.worktree");
-            let toggle = shot.bounds_of("tabs.worktree.toggle");
+            let toggle = shot.bounds_of("tabs.show_panel");
             assert_near(&shot, "label x", label.x, STRIP_X);
-            shot.assert_width("tabs.worktree.toggle", COLLAPSED_TOGGLE_WIDTH);
+            shot.assert_width("tabs.show_panel", COLLAPSED_TOGGLE_WIDTH);
             assert_near(&shot, "toggle x", toggle.x, label.x + 4.0);
             assert_near(
                 &shot,
@@ -933,7 +934,7 @@ fn ac_tabs_17_collapsed_label_precedes_tabs() {
                 label.right(),
             );
             shot.probe_hairline("tabs.worktree", crate::harness::probe::Edge::Right, token("line"));
-            opened.driver.click("tabs.worktree.toggle");
+            opened.driver.click("tabs.show_panel");
             assert_eq!(opened.take_events(), [TabsEvent::ShowPanel]);
         },
     );

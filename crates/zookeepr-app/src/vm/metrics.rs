@@ -7,9 +7,11 @@
 //! fill has no seams at 125 % or 150 % (AC-TERM-07). At scale 1 the rule is the spec's: cell height is
 //! `round(size × type.terminal_line_height)` (AC-TYPE-10).
 //!
-//! Zoom is a clamped step on a fixed table of percentages. The chrome (UI zoom) and the terminal (cell size) each
-//! keep their own step ([`ZoomState`]); `Ctrl+wheel` and the palette are the only entry points (`zoom.*` have no
-//! chord, `ui-spec [keys]`).
+//! Zoom is a clamped step on the browser's table of percentages (`ui-spec [type.zoom] steps`). The chrome (UI
+//! zoom) and the terminal (cell size) each keep their own step ([`ZoomState`]), both persisted in `ui.json`. As in
+//! Windows Terminal, `Ctrl+=`/`Ctrl++`, `Ctrl+-`, `Ctrl+0` ([`ZoomAction`], app-global by the D29 exception) and
+//! `Ctrl+wheel` over the terminal zoom the terminal; the palette also lists every step for each target
+//! ([`ZoomPick`]: `Zoom: N %` for the terminal, `UI zoom: N %` for the rail, panel and tab strip text).
 
 use crate::font_files::FontFile;
 
@@ -126,7 +128,8 @@ pub fn hairline_px(scale: f32) -> u32 {
 // ---------------------------------------------------------------------------------------------------------------
 // Zoom
 
-/// The zoom table, in percent. Index [`DEFAULT_INDEX`] is 100 %.
+/// The zoom table, in percent: the familiar browser steps (`ui-spec [type.zoom] steps`). Index [`DEFAULT_INDEX`]
+/// is 100 %.
 const PERCENTS: [u16; 13] = [50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300];
 const DEFAULT_INDEX: i32 = 5;
 
@@ -153,6 +156,11 @@ impl ZoomStep {
         Self(step.clamp(i32::from(Self::MIN.0), i32::from(Self::MAX.0)) as i8)
     }
 
+    /// Every level, smallest first.
+    pub fn all() -> impl Iterator<Item = ZoomStep> {
+        (Self::MIN.0..=Self::MAX.0).map(ZoomStep)
+    }
+
     /// The step whose percentage is nearest `factor` (1.0 = 100 %); non-finite factors give the default.
     pub fn from_factor(factor: f32) -> Self {
         if !factor.is_finite() {
@@ -175,7 +183,12 @@ impl ZoomStep {
     }
 
     pub fn percent(self) -> u16 {
-        PERCENTS[(i32::from(self.0) + DEFAULT_INDEX) as usize]
+        PERCENTS[self.index()]
+    }
+
+    /// The index into the table.
+    fn index(self) -> usize {
+        (i32::from(self.0) + DEFAULT_INDEX) as usize
     }
 
     /// `percent / 100`.
@@ -210,7 +223,8 @@ impl ZoomStep {
     }
 }
 
-/// What a zoom command does; the ids are the palette's (`zoom.in`, `zoom.out`, `zoom.reset`).
+/// What a zoom chord or its palette row does to the terminal's level; the ids are the keymap's and the palette's
+/// (`zoom.in`, `zoom.out`, `zoom.reset`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ZoomAction {
     In,
@@ -242,17 +256,85 @@ impl ZoomAction {
     }
 }
 
-/// What a zoom command changes: the chrome's sizes or the terminal's cell size, independently (AC-A11Y-09).
+/// What a zoom command changes: the chrome's text sizes or the terminal's cell size, independently (AC-A11Y-09).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ZoomTarget {
     Ui,
     Terminal,
 }
 
-impl ZoomTarget {
-    /// `Ctrl+wheel` over the terminal zooms the terminal, anywhere else the chrome.
-    pub fn for_pointer(over_terminal: bool) -> Self {
-        if over_terminal { Self::Terminal } else { Self::Ui }
+/// Palette ids of the `Zoom: N %` rows, in table order.
+const TERMINAL_PICK_IDS: [&str; 13] = [
+    "zoom.terminal.50",
+    "zoom.terminal.67",
+    "zoom.terminal.75",
+    "zoom.terminal.80",
+    "zoom.terminal.90",
+    "zoom.terminal.100",
+    "zoom.terminal.110",
+    "zoom.terminal.125",
+    "zoom.terminal.150",
+    "zoom.terminal.175",
+    "zoom.terminal.200",
+    "zoom.terminal.250",
+    "zoom.terminal.300",
+];
+/// Palette ids of the `UI zoom: N %` rows, in table order.
+const UI_PICK_IDS: [&str; 13] = [
+    "zoom.ui.50",
+    "zoom.ui.67",
+    "zoom.ui.75",
+    "zoom.ui.80",
+    "zoom.ui.90",
+    "zoom.ui.100",
+    "zoom.ui.110",
+    "zoom.ui.125",
+    "zoom.ui.150",
+    "zoom.ui.175",
+    "zoom.ui.200",
+    "zoom.ui.250",
+    "zoom.ui.300",
+];
+
+/// `copy.palette_zoom_row` and `copy.palette_ui_zoom_row` up to the percentage.
+pub const PICK_TITLE_TERMINAL: &str = "Zoom: ";
+pub const PICK_TITLE_UI: &str = "UI zoom: ";
+
+/// One row of the palette's zoom lists: sets `target` to `step`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ZoomPick {
+    pub target: ZoomTarget,
+    pub step: ZoomStep,
+}
+
+impl ZoomPick {
+    /// Every row: the terminal's list, then the chrome's, each smallest first.
+    pub fn all() -> impl Iterator<Item = ZoomPick> {
+        [ZoomTarget::Terminal, ZoomTarget::Ui]
+            .into_iter()
+            .flat_map(|target| ZoomStep::all().map(move |step| ZoomPick { target, step }))
+    }
+
+    /// The palette item id (`zoom.terminal.90`, `zoom.ui.125`).
+    pub fn id(self) -> &'static str {
+        let ids = match self.target {
+            ZoomTarget::Terminal => &TERMINAL_PICK_IDS,
+            ZoomTarget::Ui => &UI_PICK_IDS,
+        };
+        ids[self.step.index()]
+    }
+
+    /// The palette title: `Zoom: 90 %`, `UI zoom: 125 %`.
+    pub fn title(self) -> String {
+        let prefix = match self.target {
+            ZoomTarget::Terminal => PICK_TITLE_TERMINAL,
+            ZoomTarget::Ui => PICK_TITLE_UI,
+        };
+        format!("{prefix}{} %", self.step.percent())
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::all().find(|p| p.id() == id)
     }
 }
 
@@ -280,22 +362,28 @@ impl ZoomState {
 
     /// Applies `action` to `target`; true when the level changed (so callers repaint and persist only then).
     pub fn apply(&mut self, target: ZoomTarget, action: ZoomAction) -> bool {
-        let slot = self.slot(target);
-        let next = action.apply(*slot);
-        let changed = next != *slot;
-        *slot = next;
-        changed
+        let next = action.apply(self.get(target));
+        self.set(target, next)
     }
 
     /// Moves `target` by `delta` steps (clamped); true when the level changed.
     pub fn step(&mut self, target: ZoomTarget, delta: i32) -> bool {
+        let next = self.get(target).offset(delta);
+        self.set(target, next)
+    }
+
+    /// Sets `target` to `step`; true when the level changed.
+    pub fn set(&mut self, target: ZoomTarget, step: ZoomStep) -> bool {
         let slot = self.slot(target);
-        let next = slot.offset(delta);
-        let changed = next != *slot;
-        *slot = next;
+        let changed = step != *slot;
+        *slot = step;
         changed
     }
 }
+
+/// Wheel lines per notch: both platforms report a notch as three lines (GPUI's Linux `SCROLL_LINES`, the Windows
+/// default `wheel_scroll_lines`).
+pub const WHEEL_LINES_PER_NOTCH: f32 = 3.0;
 
 /// Turns wheel deltas into whole zoom steps: a notch is `1.0`; fractional deltas (smooth wheels, touchpads)
 /// accumulate until they add up to a notch, and a change of direction drops the leftover.

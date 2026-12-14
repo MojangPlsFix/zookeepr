@@ -9,6 +9,8 @@ pub mod conn;
 pub mod dozen;
 pub mod font_files;
 #[cfg(feature = "gui")]
+pub mod tray_sys;
+#[cfg(feature = "gui")]
 pub mod ui;
 pub mod vm;
 #[cfg(windows)]

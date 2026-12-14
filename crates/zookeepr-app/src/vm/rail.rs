@@ -115,6 +115,54 @@ impl EnvIcon {
     }
 }
 
+/// The OS the native environment runs on: it names the native button and picks its icon (AC-RAIL-17).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeOs {
+    Windows,
+    Linux,
+}
+
+impl NativeOs {
+    /// The host this build runs on.
+    pub const CURRENT: NativeOs = if cfg!(windows) {
+        NativeOs::Windows
+    } else {
+        NativeOs::Linux
+    };
+
+    /// The native environment's name: `Windows` or `Linux`.
+    pub const fn name(self) -> &'static str {
+        match self {
+            NativeOs::Windows => "Windows",
+            NativeOs::Linux => "Linux",
+        }
+    }
+
+    /// `icons.env_windows` on Windows, the generic `icons.env_linux` penguin on a Linux host.
+    pub const fn icon(self) -> EnvIcon {
+        match self {
+            NativeOs::Windows => EnvIcon::Windows,
+            NativeOs::Linux => EnvIcon::Linux,
+        }
+    }
+}
+
+impl Default for NativeOs {
+    fn default() -> NativeOs {
+        NativeOs::CURRENT
+    }
+}
+
+/// An environment's display label (rail tooltip, panel head; AC-RAIL-13, AC-PANEL-02): `WSL · <distro>` for a
+/// `wsl:<distro>` id, else `name` (the native host's name).
+pub fn env_label(id: &str, name: &str) -> String {
+    if id.starts_with(WSL_PREFIX) {
+        format!("WSL · {name}")
+    } else {
+        name.to_string()
+    }
+}
+
 /// A colour token an icon or number is painted in; `ui/rail.rs` maps it to the theme.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
@@ -160,6 +208,8 @@ pub const SETTINGS_TOOLTIP: &str = "Settings";
 pub struct EnvButton {
     /// `native` or `wsl:<name>`.
     pub id: String,
+    /// `Windows`, `Linux`, or the distro name.
+    pub name: String,
     pub icon: EnvIcon,
     pub state: EnvState,
     pub selected: bool,
@@ -289,8 +339,10 @@ impl UsageButton {
 /// Everything the rail is built from.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RailInput {
-    /// State of the native Windows environment.
+    /// State of the native environment.
     pub native: Option<EnvState>,
+    /// The OS the native environment runs on.
+    pub host: NativeOs,
     /// Registered distros as discovery reported them, hidden ones included.
     pub distros: Vec<Distro>,
     /// `[environments] hidden`: environment ids (`wsl:Arch`).
@@ -496,7 +548,12 @@ fn env_buttons(input: &RailInput) -> Vec<EnvButton> {
     let mut seen = BTreeSet::new();
     let mut candidates: Vec<(String, EnvIcon, EnvState, String)> = Vec::new();
     if let Some(state) = input.native {
-        candidates.push((NATIVE_ID.to_string(), EnvIcon::Windows, state, "Windows".to_string()));
+        candidates.push((
+            NATIVE_ID.to_string(),
+            input.host.icon(),
+            state,
+            input.host.name().to_string(),
+        ));
     }
     for distro in &input.distros {
         let key = distro.name.to_ascii_lowercase();
@@ -507,7 +564,7 @@ fn env_buttons(input: &RailInput) -> Vec<EnvButton> {
             wsl_env_id(&distro.name),
             EnvIcon::of_distro(&distro.name),
             distro.state,
-            format!("WSL · {}", distro.name),
+            distro.name.clone(),
         ));
     }
     let rank = |id: &str| input.order.iter().position(|o| o == id).unwrap_or(usize::MAX);
@@ -515,7 +572,7 @@ fn env_buttons(input: &RailInput) -> Vec<EnvButton> {
     candidates.sort_by_key(|(id, ..)| rank(id));
     candidates
         .into_iter()
-        .map(|(id, icon, state, label)| {
+        .map(|(id, icon, state, name)| {
             let suffix = match state {
                 EnvState::Connected => "",
                 EnvState::Starting => " (starting)",
@@ -525,10 +582,11 @@ fn env_buttons(input: &RailInput) -> Vec<EnvButton> {
                 selected: input.selected.as_deref() == Some(id.as_str()),
                 blocked: input.blocked.get(&id).copied().unwrap_or(0),
                 tooltip: Tooltip {
-                    title: format!("{label}{suffix}"),
+                    title: format!("{}{suffix}", env_label(&id, &name)),
                     note: input.notes.get(&id).cloned(),
                 },
                 id,
+                name,
                 icon,
                 state,
             }
@@ -576,6 +634,7 @@ mod tests {
     fn c3() -> RailInput {
         RailInput {
             native: Some(EnvState::Connected),
+            host: NativeOs::Windows,
             distros: vec![distro("Ubuntu", EnvState::Connected), distro("Arch", EnvState::Stopped)],
             order: vec!["native".into(), "wsl:Ubuntu".into(), "wsl:Arch".into()],
             selected: Some("wsl:Ubuntu".into()),
@@ -738,6 +797,28 @@ mod tests {
         let model = RailModel::build(&c3());
         let icons: Vec<EnvIcon> = model.envs.iter().map(|e| e.icon).collect();
         assert_eq!(icons, [EnvIcon::Windows, EnvIcon::Ubuntu, EnvIcon::Arch]);
+        // A native Linux host is the penguin named `Linux`, never the Windows logo.
+        let mut input = c3();
+        input.host = NativeOs::Linux;
+        let native = &RailModel::build(&input).envs[0];
+        assert_eq!((native.icon, native.name.as_str()), (EnvIcon::Linux, "Linux"));
+        assert_eq!(native.tooltip.title, "Linux");
+        assert_eq!(
+            NativeOs::CURRENT,
+            if cfg!(windows) {
+                NativeOs::Windows
+            } else {
+                NativeOs::Linux
+            }
+        );
+        assert_eq!(RailInput::default().host, NativeOs::CURRENT);
+    }
+
+    #[test]
+    fn ac_panel_02_env_label() {
+        assert_eq!(env_label("wsl:Ubuntu", "Ubuntu"), "WSL · Ubuntu");
+        assert_eq!(env_label("native", "Windows"), "Windows");
+        assert_eq!(env_label("native", "Linux"), "Linux");
     }
 
     #[test]

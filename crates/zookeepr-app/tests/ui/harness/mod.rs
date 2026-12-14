@@ -3,6 +3,8 @@
 
 pub mod a11y;
 pub mod contrast;
+#[cfg(target_os = "linux")]
+pub mod fake_core;
 pub mod fonts;
 pub mod golden;
 pub mod ids;
@@ -33,6 +35,23 @@ pub fn repo_root() -> PathBuf {
 pub fn target_dir() -> PathBuf {
     let tmp = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
     tmp.parent().map(PathBuf::from).unwrap_or(tmp)
+}
+
+/// The `zookeepr` binary under test: `$ZOOKEEPR_TEST_BIN_DIR/zookeepr`, else the one cargo built next to this test.
+pub fn zookeepr_bin() -> PathBuf {
+    let path = match std::env::var_os("ZOOKEEPR_TEST_BIN_DIR") {
+        Some(dir) => PathBuf::from(dir).join(zookeepr_app::conn::bin_name()),
+        None => {
+            let profile = if cfg!(debug_assertions) { "debug" } else { "release" };
+            target_dir().join(profile).join(zookeepr_app::conn::bin_name())
+        }
+    };
+    assert!(
+        path.is_file(),
+        "{} is missing: run `cargo build -p zookeepr --bin zookeepr` (or set ZOOKEEPR_TEST_BIN_DIR)",
+        path.display()
+    );
+    path
 }
 
 /// `tests/ui/` of this crate.

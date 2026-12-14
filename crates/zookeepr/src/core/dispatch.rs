@@ -4,8 +4,9 @@
 //!
 //! The handlers: the management envelope (`core.status`, `core.stop`, `core.restart`), the wire `status`
 //! request, `events.subscribe`, the app's `core.settings`, `display.set`, `app.view` and `app.activate` (D9) and,
-//! with the virtual test clock only, `test.clock`; the terminal methods (`terminal.new|list|read|kill|close|attach`,
-//! M1.T9) are decoded here and performed by the terminal registry; the project methods
+//! with the virtual test clock only, `test.clock`; the terminal methods
+//! (`terminal.new|list|read|kill|close|attach|update`, M1.T9, M1.D7) are decoded here and performed by the terminal
+//! registry; the project methods
 //! (`project.add|list|remove|update`, M1.D11) are decoded here and performed by the workspace model. Feature
 //! methods join the table as their modules land.
 
@@ -14,10 +15,12 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use zookeepr_proto::error::{Busy, ErrorBody, ErrorCode};
 use zookeepr_proto::handshake::{Caller, ConnState, Handshake, HelloDecision, Role};
+use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::mgmt::{
     CORE_RESTART, CORE_STATUS, CORE_STOP, CoreRestartParams, CoreRestartResult, CoreStatusParams, CoreStopParams,
     CoreStopResult,
 };
+use zookeepr_proto::model::Creator;
 use zookeepr_proto::msg::{
     APP_ACTIVATE, APP_VIEW, Activate, ActivateResult, AppView, BadMessage, CORE_SETTINGS, ClientMsg, DISPLAY_SET,
     Display, Reply, Request, Response, STATUS, Settings, StatusCaller, StatusResult, TERMINAL_ATTACH, TERMINAL_CLOSE,
@@ -46,6 +49,20 @@ pub const PROJECT_LIST: &str = "project.list";
 pub const PROJECT_REMOVE: &str = "project.remove";
 /// `project.update` [`ProjectUpdate`] → `{}`: moves the project in the user order.
 pub const PROJECT_UPDATE: &str = "project.update";
+
+/// `terminal.update` [`TerminalUpdate`] → `{}`: moves and/or renames a tab; both persist (debounced).
+pub const TERMINAL_UPDATE: &str = "terminal.update";
+
+/// `terminal.update` params: `order` is the tab's new index among its worktree's tabs (clamped); `title` is the
+/// user's name for the tab, and an empty one clears it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct TerminalUpdate {
+    pub id: TerminalId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+}
 
 /// `project.add` params. Without `folder` the path must be a git repository (M2); M1 refuses it `not_a_repo`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
@@ -157,6 +174,7 @@ pub enum Method {
     TerminalKill,
     TerminalClose,
     TerminalAttach,
+    TerminalUpdate,
     ProjectAdd,
     ProjectList,
     ProjectRemove,
@@ -164,7 +182,7 @@ pub enum Method {
 }
 
 /// The handler table: wire name → method. `test.clock` joins it in `test-hooks` builds only ([`Method::route`]).
-pub const METHODS: [(&str, Method); 19] = [
+pub const METHODS: [(&str, Method); 20] = [
     (CORE_STATUS, Method::CoreStatus),
     (CORE_STOP, Method::CoreStop),
     (CORE_RESTART, Method::CoreRestart),
@@ -180,6 +198,7 @@ pub const METHODS: [(&str, Method); 19] = [
     (TERMINAL_KILL, Method::TerminalKill),
     (TERMINAL_CLOSE, Method::TerminalClose),
     (TERMINAL_ATTACH, Method::TerminalAttach),
+    (TERMINAL_UPDATE, Method::TerminalUpdate),
     (PROJECT_ADD, Method::ProjectAdd),
     (PROJECT_LIST, Method::ProjectList),
     (PROJECT_REMOVE, Method::ProjectRemove),
@@ -234,6 +253,17 @@ impl Conn {
     pub fn state(&self) -> ConnState {
         self.state
     }
+
+    /// Who the terminals this connection creates are recorded as created by: the app, or a CLI (with the
+    /// terminal it runs in, from its `hello`).
+    pub fn creator(&self) -> Creator {
+        match self.role() {
+            Some(Role::App) => Creator::App,
+            _ => Creator::Cli {
+                caller: self.caller.as_ref().and_then(|c| c.terminal.clone()),
+            },
+        }
+    }
 }
 
 /// What a message is decided against.
@@ -260,12 +290,13 @@ pub enum Outbound {
 /// A decoded `terminal.*` request for the terminal registry.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TermOp {
-    New(TerminalNew),
+    New { params: TerminalNew, by: Creator },
     List,
     Read(TerminalRead),
     Kill(TerminalTarget),
     Close(TerminalTarget),
     Attach(TerminalAttach),
+    Update(TerminalUpdate),
 }
 
 /// A decoded `project.*` request for the workspace model.
@@ -441,7 +472,16 @@ fn on_request(conn: &Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
             Ok(ok) => stop(req.id, ok, StopKind::Restart),
             Err(err) => send(req.id, Err(err)),
         },
-        Method::TerminalNew => terminal(req, TermOp::New),
+        Method::TerminalNew => {
+            let by = conn.creator();
+            match req.params::<TerminalNew>() {
+                Ok(params) => Action::Terminal {
+                    id: req.id,
+                    op: TermOp::New { params, by },
+                },
+                Err(err) => send(req.id, Err(err)),
+            }
+        }
         Method::TerminalList => Action::Terminal {
             id: req.id,
             op: TermOp::List,
@@ -450,6 +490,7 @@ fn on_request(conn: &Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
         Method::TerminalKill => terminal(req, TermOp::Kill),
         Method::TerminalClose => terminal(req, TermOp::Close),
         Method::TerminalAttach => terminal(req, TermOp::Attach),
+        Method::TerminalUpdate => terminal(req, TermOp::Update),
         Method::ProjectAdd => project(req, ProjectOp::Add),
         Method::ProjectList => Action::Project {
             id: req.id,

@@ -28,7 +28,7 @@ use std::time::Instant;
 use zookeepr_proto::frame::{CloseReason, SizeMsg};
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::msg::{InputRejected, Notify, RejectReason};
-use zookeepr_vt::{Hooks, Mode, Notification, ReportedCwd, SemanticPrompt, Terminal};
+use zookeepr_vt::{Hooks, Mode, Notification, ProgramStatus, ReportedCwd, SemanticPrompt, Terminal};
 
 use super::attach::{Key, OnWritten, Outlet, Streams};
 use super::coalesce::{self, Change, Coalescer};
@@ -64,6 +64,8 @@ pub enum VtEvent {
     Notify(Notify),
     /// Output arrived (unseen output for clients that do not show the terminal). ≤ 1 Hz.
     Activity,
+    /// An OSC 7501 program-status report (only with a `program_status` hook, which also answers the probe).
+    Status(ProgramStatus<'static>),
 }
 
 /// One OSC 133 shell-integration mark.
@@ -291,6 +293,16 @@ impl Session {
         }
         let foreground = self.pty.foreground(proc).ok()?;
         Some(foreground.cwd.to_string_lossy().into_owned())
+    }
+
+    /// The name of the program in front ([`Pty::foreground`], read now): `None` while the terminal's own program
+    /// is in front, after it exited, or when the process cannot be read.
+    pub fn foreground(&self, proc: &Path) -> Option<String> {
+        if self.exit().is_some() {
+            return None;
+        }
+        let front = self.pty.foreground(proc).ok()?;
+        (front.pid != self.pid()).then_some(front.comm)
     }
 
     /// Starts killing the program: hangup now, `SIGKILL` after the grace unless it exits. Its attach streams close

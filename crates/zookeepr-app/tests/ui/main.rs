@@ -24,7 +24,9 @@ mod term;
 mod term_view;
 mod text_input;
 mod tok;
+mod tray;
 mod type_;
+mod zoom;
 
 use harness::{Scenario, golden, report, scenario::Fixture};
 

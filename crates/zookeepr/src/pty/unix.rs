@@ -489,7 +489,7 @@ fn read_process(dir: &Path, pid: u32) -> io::Result<Foreground> {
     })
 }
 
-/// `/proc/<pid>/cmdline`: NUL-terminated arguments, empty for a zombie.
+/// `/proc/<pid>/cmdline`: NUL-terminated arguments, empty for a zombie or a process inside `exec`.
 fn split_cmdline(raw: &[u8]) -> Vec<String> {
     let raw = raw.strip_suffix(b"\0").unwrap_or(raw);
     if raw.is_empty() {

@@ -3,8 +3,8 @@
 
 use zookeepr_app::font_files::FontFile;
 use zookeepr_app::vm::metrics::{
-    CellMetrics, LINE_HEIGHT_PERCENT, TERMINAL_FONT_PX, WheelZoom, ZoomAction, ZoomState, ZoomStep, ZoomTarget,
-    device_px, hairline_px, snap,
+    CellMetrics, LINE_HEIGHT_PERCENT, TERMINAL_FONT_PX, WheelZoom, ZoomAction, ZoomPick, ZoomState, ZoomStep,
+    ZoomTarget, device_px, hairline_px, snap,
 };
 
 fn spec() -> toml::Table {
@@ -53,15 +53,39 @@ fn constants_match_the_spec() {
         TERMINAL_FONT_PX,
         ty["terminal_size"].as_integer().expect("terminal_size") as f32
     );
-    // The zoom actions are palette-only: no chord (PLAN §Keybindings).
+    // The zoom actions are the keymap's `zoom.*` entries (their chords: fast_keymap).
     let keys = spec["keys"].as_table().expect("[keys]");
     for action in ZoomAction::ALL {
-        assert_eq!(keys[action.id()].as_str(), Some("none"), "{}", action.id());
+        assert!(keys.contains_key(action.id()), "{}", action.id());
     }
     assert_eq!(
         keys.keys().filter(|k| k.starts_with("zoom.")).count(),
         ZoomAction::ALL.len()
     );
+    // The step table is `type.zoom.steps`, 100 % the default.
+    let steps: Vec<u16> = ty["zoom"]["steps"]
+        .as_array()
+        .expect("type.zoom.steps")
+        .iter()
+        .map(|v| v.as_integer().expect("step") as u16)
+        .collect();
+    assert_eq!(ZoomStep::all().map(ZoomStep::percent).collect::<Vec<_>>(), steps);
+    assert_eq!(
+        ty["zoom"]["default"].as_integer(),
+        Some(i64::from(ZoomStep::DEFAULT.percent()))
+    );
+    // The palette rows' titles are `copy.palette_zoom_row` and `copy.palette_ui_zoom_row`.
+    let copy = &spec["copy"];
+    for (target, key) in [
+        (ZoomTarget::Terminal, "palette_zoom_row"),
+        (ZoomTarget::Ui, "palette_ui_zoom_row"),
+    ] {
+        let template = copy[key].as_str().expect(key);
+        for step in ZoomStep::all() {
+            let pick = ZoomPick { target, step };
+            assert_eq!(pick.title(), template.replace("{percent}", &step.percent().to_string()));
+        }
+    }
 }
 
 // ---- cell metrics at 100/125/150/200 % -----------------------------------------------------------------------
@@ -288,6 +312,13 @@ fn zoom_steps_walk_the_table_and_clamp() {
         .map(|s| ZoomStep::new(s).percent())
         .collect();
     assert_eq!(percents, [50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300]);
+    let all: Vec<ZoomStep> = ZoomStep::all().collect();
+    assert_eq!(all.len(), 13);
+    assert_eq!(
+        (all[0], all[5], all[12]),
+        (ZoomStep::MIN, ZoomStep::DEFAULT, ZoomStep::MAX)
+    );
+    assert!(all.windows(2).all(|w| w[1].step() == w[0].step() + 1));
     assert_eq!(
         (ZoomStep::MIN.step(), ZoomStep::DEFAULT.step(), ZoomStep::MAX.step()),
         (-5, 0, 7)
@@ -327,6 +358,25 @@ fn zoom_factor_and_scaling() {
     assert_eq!(ZoomStep::new(1).scaled(13.0), 14.3);
     assert_eq!(ZoomStep::new(2).scaled(12.0), 15.0);
     assert_eq!(ZoomStep::DEFAULT.scaled(13.0), 13.0);
+    // 100 % leaves every chrome length bit-for-bit as it was (UI zoom at its default changes no pixel).
+    for v in [
+        0.5,
+        1.0,
+        11.0,
+        12.0,
+        13.0,
+        15.0,
+        24.0,
+        28.0,
+        32.0,
+        44.0,
+        0.1,
+        1.0 / 3.0,
+        17.3,
+    ] {
+        assert_eq!(ZoomStep::DEFAULT.scaled(v).to_bits(), v.to_bits(), "{v}");
+    }
+    assert_eq!(ZoomStep::new(3).scaled(24.0), 36.0);
 }
 
 /// The fixture's `ui_zoom = 2.0` (s-ui-zoom) is the +5 step; other factors land on the nearest step.
@@ -433,10 +483,59 @@ fn zoom_state_reports_whether_the_level_changed() {
     }
 }
 
+/// The chords' clamping at both ends and their reset, on the terminal level only (`Ctrl+=` at 300 %, `Ctrl+-` at
+/// 50 %, `Ctrl+0`).
 #[test]
-fn ctrl_wheel_over_the_terminal_zooms_the_terminal() {
-    assert_eq!(ZoomTarget::for_pointer(true), ZoomTarget::Terminal);
-    assert_eq!(ZoomTarget::for_pointer(false), ZoomTarget::Ui);
+fn chords_clamp_at_50_and_300_and_reset() {
+    let mut zoom = ZoomState::default();
+    let ins = (0..20)
+        .filter(|_| zoom.apply(ZoomTarget::Terminal, ZoomAction::In))
+        .count();
+    assert_eq!((ins, zoom.terminal.percent()), (7, 300));
+    assert!(!zoom.apply(ZoomTarget::Terminal, ZoomAction::In));
+    assert_eq!(zoom.terminal.percent(), 300);
+    assert!(zoom.apply(ZoomTarget::Terminal, ZoomAction::Reset));
+    assert_eq!(zoom.terminal.percent(), 100);
+    let outs = (0..20)
+        .filter(|_| zoom.apply(ZoomTarget::Terminal, ZoomAction::Out))
+        .count();
+    assert_eq!((outs, zoom.terminal.percent()), (5, 50));
+    assert!(!zoom.apply(ZoomTarget::Terminal, ZoomAction::Out));
+    assert!(zoom.apply(ZoomTarget::Terminal, ZoomAction::Reset));
+    assert_eq!(zoom, ZoomState::default());
+}
+
+/// The palette's zoom lists: `Zoom: N %` sets the terminal, `UI zoom: N %` the chrome, one row per step.
+#[test]
+fn palette_picks_set_one_target() {
+    let picks: Vec<ZoomPick> = ZoomPick::all().collect();
+    assert_eq!(picks.len(), 26);
+    let titles: Vec<String> = picks.iter().map(|p| p.title()).collect();
+    assert_eq!(titles[0], "Zoom: 50 %");
+    assert_eq!(titles[4], "Zoom: 90 %");
+    assert_eq!(titles[12], "Zoom: 300 %");
+    assert_eq!(titles[13], "UI zoom: 50 %");
+    assert_eq!(titles[25], "UI zoom: 300 %");
+    for (i, pick) in picks.iter().enumerate() {
+        assert_eq!(ZoomPick::from_id(pick.id()), Some(*pick), "{}", pick.id());
+        assert!(picks[i + 1..].iter().all(|p| p.id() != pick.id()), "{}", pick.id());
+        let prefix = match pick.target {
+            ZoomTarget::Terminal => "zoom.terminal.",
+            ZoomTarget::Ui => "zoom.ui.",
+        };
+        assert_eq!(pick.id(), format!("{prefix}{}", pick.step.percent()));
+    }
+    assert_eq!(ZoomPick::from_id("zoom.in"), None);
+    assert_eq!(ZoomPick::from_id("zoom.terminal.95"), None);
+
+    let mut zoom = ZoomState::default();
+    let pick = ZoomPick::from_id("zoom.terminal.90").expect("row");
+    assert!(zoom.set(pick.target, pick.step));
+    assert_eq!((zoom.terminal.percent(), zoom.ui), (90, ZoomStep::DEFAULT));
+    assert!(!zoom.set(pick.target, pick.step), "already 90 %");
+    let pick = ZoomPick::from_id("zoom.ui.150").expect("row");
+    assert!(zoom.set(pick.target, pick.step));
+    assert_eq!((zoom.terminal.percent(), zoom.ui.percent()), (90, 150));
 }
 
 // ---- Ctrl+wheel ----------------------------------------------------------------------------------------------

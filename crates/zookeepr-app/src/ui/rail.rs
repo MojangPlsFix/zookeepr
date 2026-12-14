@@ -5,6 +5,9 @@
 //! `ui::theme`. This file only paints `RailModel` and forwards input: which buttons exist, their ink, the
 //! badge text and what a key does are decided in `vm/rail.rs`. The view emits [`RailAction`]s; the root view
 //! subscribes (the settings palette, Go to session and the usage popover are wired by their own tasks).
+//!
+//! The badge and usage numbers and the tooltip text follow the UI zoom ([`UiZoom`]); the usage button grows by
+//! what its number line grew. The rail width and the icons stay.
 
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -17,6 +20,7 @@ use gpui::{
 use crate::{
     ui::{
         fonts::ui_font,
+        root::UiZoom,
         test_ids::ui_id,
         theme::{self, Color, RowState},
     },
@@ -212,6 +216,7 @@ impl Rail {
     }
 
     fn env_buttons(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let zoom = UiZoom::get(cx);
         let envs = self.model.envs.clone();
         envs.into_iter()
             .map(|env| {
@@ -228,10 +233,10 @@ impl Rail {
                                 .absolute()
                                 .right(px(BADGE_RIGHT))
                                 .bottom(px(BADGE_BOTTOM))
-                                .h(px(NUMBER_LINE))
-                                .line_height(px(NUMBER_LINE))
+                                .h(px(zoom.scaled(NUMBER_LINE)))
+                                .line_height(px(zoom.scaled(NUMBER_LINE)))
                                 .font(number_font(500))
-                                .text_size(px(NUMBER_SIZE))
+                                .text_size(px(zoom.scaled(NUMBER_SIZE)))
                                 .text_color(tone_color(Tone::Blocked))
                                 .child(badge),
                             format!("rail.env.badge:{}", env.id),
@@ -252,6 +257,8 @@ impl Rail {
     }
 
     fn usage_buttons(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let zoom = UiZoom::get(cx);
+        let number_line = zoom.scaled(NUMBER_LINE);
         let usage = self.model.usage.clone();
         usage
             .into_iter()
@@ -268,10 +275,10 @@ impl Rail {
                             div()
                                 .flex_none()
                                 .mt(px(USAGE_GAP))
-                                .h(px(NUMBER_LINE))
-                                .line_height(px(NUMBER_LINE))
+                                .h(px(number_line))
+                                .line_height(px(number_line))
                                 .font(number_font(400))
-                                .text_size(px(NUMBER_SIZE))
+                                .text_size(px(zoom.scaled(NUMBER_SIZE)))
                                 .text_color(tone_color(u.value_tone))
                                 .child(value),
                             format!("rail.usage.value:{}", u.provider.id()),
@@ -281,7 +288,7 @@ impl Rail {
                 }
                 self.button(
                     Stop::Usage(u.provider),
-                    (USAGE_BUTTON_WIDTH, USAGE_BUTTON_HEIGHT),
+                    (USAGE_BUTTON_WIDTH, USAGE_BUTTON_HEIGHT + (number_line - NUMBER_LINE)),
                     u.open,
                     content,
                     window,
@@ -362,7 +369,7 @@ impl Render for Rail {
 struct RailTooltip(Tooltip);
 
 impl Render for RailTooltip {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let title = StyledText::new(self.0.title.clone()).with_highlights(self.0.chord().map(|range| {
             (
                 range,
@@ -383,7 +390,7 @@ impl Render for RailTooltip {
                 .border_color(theme::LINE_STRONG)
                 .rounded(px(theme::RADIUS_MAX))
                 .font(ui_font(400))
-                .text_size(px(TOOLTIP_SIZE))
+                .text_size(UiZoom::px(cx, TOOLTIP_SIZE))
                 .text_color(theme::FG)
                 .child(title)
                 .children(

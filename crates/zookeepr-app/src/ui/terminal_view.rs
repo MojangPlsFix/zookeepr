@@ -7,8 +7,9 @@
 //!
 //! The view owns a local `zookeepr_vt` mirror. Output is fed in turns of at most `motion.drain_pacing_ms` (6 ms),
 //! after which the view yields to input and painting. Keys go through the root keymap: global chords stay the app's,
-//! `edit.copy`/`edit.paste` act on this terminal, every other key is encoded against the mirror's modes. Only a
-//! visible view paints; a hidden one keeps parsing (AC-TERM-09).
+//! `edit.copy`/`edit.paste` act on this terminal, every other key is encoded against the mirror's modes (the zoom
+//! chords are global and never reach the program, D29 exception). `Ctrl+wheel` never scrolls: it asks the host to
+//! zoom the terminal ([`TerminalEvent::Zoom`]). Only a visible view paints; a hidden one keeps parsing (AC-TERM-09).
 //!
 //! Attach streams (M1.U12): [`TerminalView::begin_paint`] replaces the mirror with a fresh one at the paint's size
 //! and holds typed input; [`TerminalView::end_paint`] parses the whole paint, then sends the held input encoded
@@ -49,7 +50,7 @@ use crate::{
     vm::{
         grid_ops::Scrollback,
         keymap::Keymap,
-        metrics::{CellMetrics, TERMINAL_FONT_PX, ZoomStep},
+        metrics::{CellMetrics, TERMINAL_FONT_PX, WHEEL_LINES_PER_NOTCH, WheelZoom, ZoomStep},
         terminal_input::{
             self, ALT_SCREEN, ALTERNATE_SCROLL, Button, Drag, DrainTurn, HeldInput, InputHold, KeyRoute,
             MOUSE_TRACKING, Phase, PressRoute, SelectStep, Stroke, WheelRoute,
@@ -77,6 +78,8 @@ pub enum TerminalEvent {
     /// A paste the safety check refused (line breaks without bracketed paste, or the bracket terminator); nothing
     /// was sent. The host may confirm it with [`TerminalView::paste_confirmed`].
     PasteRefused(String),
+    /// `Ctrl+wheel`: this many terminal zoom steps (positive zooms in); the host owns the level.
+    Zoom(i32),
 }
 
 /// Cell geometry at one scale and font size.
@@ -112,6 +115,8 @@ pub struct TerminalView {
     held: Vec<Button>,
     /// Touchpad lines not yet scrolled.
     wheel: f32,
+    /// `Ctrl+wheel` notches not yet a zoom step.
+    zoom_wheel: WheelZoom,
     /// IME preedit text.
     marked: Option<String>,
     /// A turn of output is queued behind input and painting.
@@ -237,6 +242,7 @@ impl TerminalView {
             drag: None,
             held: Vec::new(),
             wheel: 0.0,
+            zoom_wheel: WheelZoom::default(),
             marked: None,
             pump_queued: false,
             hold: None,
@@ -649,6 +655,13 @@ impl TerminalView {
             ScrollDelta::Lines(p) => p.y,
             ScrollDelta::Pixels(p) => f32::from(p.y) / f32::from(c.grid.cell.height),
         };
+        if event.modifiers.control {
+            let steps = self.zoom_wheel.push(lines / WHEEL_LINES_PER_NOTCH);
+            if steps != 0 {
+                cx.emit(TerminalEvent::Zoom(steps));
+            }
+            return;
+        }
         let phase = match event.touch_phase {
             TouchPhase::Started => Phase::Started,
             TouchPhase::Moved => Phase::Moved,

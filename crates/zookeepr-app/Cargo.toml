@@ -14,7 +14,7 @@ workspace = true
 default = ["gui"]
 # The GPUI views (`ui/`) and the binary. Off (`--no-default-features`), the crate is the gpui-free `vm/`, `wsl` and
 # `font_files`: what cargo-mutants builds, so a mutant relinks no GPUI (`.cargo/mutants.toml`).
-gui = ["dep:gpui", "dep:gpui_platform", "dep:zookeepr-proto"]
+gui = ["dep:gpui", "dep:gpui_platform", "dep:zookeepr-proto", "dep:zbus"]
 # UI test hooks (ui/TEST-PLAN.md §2): GPUI's test platform, `--fixture`, `ui_id` recording. Never in release builds.
 # Also the harness's wgpu text system, a normal dependency only because dev-dependencies cannot be optional.
 ui-test = ["gui", "gpui/test-support", "gpui_platform/test-support", "dep:gpui_renderer_wgpu"]
@@ -58,11 +58,16 @@ sha2 = "0.11"
 zookeepr-vt.workspace = true
 # UI harness (`ui-test` only): the embedded-fonts-only text system (`new_without_system_fonts`, TEST-PLAN §1.2 rule 1).
 gpui_renderer_wgpu = { version = "=0.3.0", features = ["test-support"], optional = true }
+# The StatusNotifierItem tray (M1.U23, `tray_sys/linux.rs`) in blocking mode: already in the tree through GPUI's
+# accesskit (same version, same `async-io` executor); `ksni` was not taken because it pulls tokio by default.
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
 # Lxss registry enumeration and WSL service probe for discovery without spawning a process (M1.W1).
 # `JobObjects` + `Security` + `Diagnostics_ToolHelp` (M1.T13, `win_job.rs`): the bridge job and resuming a suspended child.
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Registry", "Win32_System_Services", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_System_Diagnostics_ToolHelp", "Win32_Security"] }
+# `UI_Shell` + `UI_WindowsAndMessaging` + `Graphics_Gdi` + `System_LibraryLoader` (M1.U23, M1.U24, `tray_sys/windows.rs`):
+# the `Shell_NotifyIconW` tray, its hidden window and menu, the icon bitmap, and the HKCU Run value.
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Registry", "Win32_System_Services", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_System_Diagnostics_ToolHelp", "Win32_Security", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader"] }
 
 # The GUI binary; `--no-default-features` builds the library alone.
 [[bin]]
@@ -111,4 +116,16 @@ path = "tests/fast_terminal_input.rs"
 [[test]]
 name = "single_instance"
 path = "tests/single_instance.rs"
+required-features = ["gui"]
+
+# Start at login (M1.U24): the XDG autostart entry under a temp HOME, isolation to `<h>/autostart/` (AC-PKG-18, 19).
+[[test]]
+name = "autostart"
+path = "tests/autostart.rs"
+required-features = ["gui"]
+
+# The Linux StatusNotifierItem (M1.U23) on a private `dbus-daemon --session` with a fake watcher.
+[[test]]
+name = "tray_dbus"
+path = "tests/tray_dbus.rs"
 required-features = ["gui"]

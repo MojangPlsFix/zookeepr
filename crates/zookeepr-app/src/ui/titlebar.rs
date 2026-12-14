@@ -21,7 +21,7 @@ use gpui::{
 
 use crate::{
     ui::{fonts::ui_font, test_ids::ui_id, theme},
-    vm::tabs::{CAPTION_BUTTON_HEIGHT, CAPTION_BUTTON_WIDTH, Chrome, Hit, ICON_SMALL},
+    vm::tabs::{CAPTION_BUTTON_WIDTH, Chrome, Hit, ICON_SMALL},
 };
 
 /// The decorations the main window asks for on Linux; the compositor may answer with client-side ones.
@@ -121,13 +121,15 @@ impl CaptionDrag {
     }
 }
 
-/// One caption button (`tabs.ctl:min|max|close`): `CAPTION_BUTTON_WIDTH`×`CAPTION_BUTTON_HEIGHT`, a
-/// `metrics.icon_small` glyph in `muted`, `fill_hover` under the pointer. On Windows the OS presses it (control
-/// area); on Linux CSD a click minimizes, toggles maximize, or calls `on_close`.
+/// One caption button (`tabs.ctl:min|max|close`): `CAPTION_BUTTON_WIDTH` wide and `height` tall (the strip's:
+/// `CAPTION_BUTTON_HEIGHT` at 100 % UI zoom), a `metrics.icon_small` glyph in `muted`, `fill_hover` under the
+/// pointer. On Windows the OS presses it (control area); on Linux CSD a click minimizes, toggles maximize, or
+/// calls `on_close`.
 pub fn caption_button(
     hit: Hit,
     glyph: char,
     chrome: Chrome,
+    height: f32,
     on_close: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let key = caption_key(hit);
@@ -139,7 +141,7 @@ pub fn caption_button(
             .items_center()
             .justify_center()
             .w(px(CAPTION_BUTTON_WIDTH))
-            .h(px(CAPTION_BUTTON_HEIGHT))
+            .h(px(height))
             .hover(|s| s.bg(theme::FILL_HOVER))
             .child(ui_id(
                 div()

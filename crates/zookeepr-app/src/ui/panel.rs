@@ -3,25 +3,55 @@
 //!
 //! Paints only. The width, the drag and its persistence are `vm::panel` and the root view's; the root passes the
 //! shown width and the press listener. The handle is a pointer affordance, not a focus stop (AC-PANEL-33): the
-//! keyboard reaches the width through the palette action `panel.reset_width`.
+//! keyboard reaches the width through the palette action `panel.reset_width`. The head's height and the
+//! environment name in it follow the UI zoom, so the head stays level with the tab strip.
 
 use gpui::{
-    App, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement as _, Styled as _, Window,
-    div, px,
+    App, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement as _, SharedString,
+    Styled as _, Window, div, px,
 };
 
 use crate::{
     ui::{
+        fonts,
         root::{HEAD_HEIGHT, HEAD_PADDING_LEFT, HEAD_PADDING_RIGHT},
         test_ids::ui_id,
         theme,
     },
-    vm::panel::{HANDLE_WIDTH, handle_left},
+    vm::{
+        metrics::ZoomStep,
+        panel::{HANDLE_WIDTH, handle_left},
+    },
 };
 
-/// The `panel` slot, `width` px wide including its right hairline: the `panel.head` (with `tool` at its right end)
-/// over `body`.
-pub fn slot(width: u32, tool: impl IntoElement, body: impl IntoElement) -> impl IntoElement {
+/// `type.roles.panel_head`: 13 px Geist Medium in `colors.fg_strong`.
+const HEAD_TEXT_SIZE: f32 = 13.0;
+const HEAD_TEXT_WEIGHT: u16 = 500;
+
+/// The `panel` slot, `width` px wide including its right hairline: the `panel.head` (the selected environment's
+/// `name` at its left, `tool` at its right end; AC-PANEL-02) over `body`, the head as tall as the tab strip at UI
+/// zoom `zoom`.
+pub fn slot(
+    width: u32,
+    zoom: ZoomStep,
+    name: Option<SharedString>,
+    tool: impl IntoElement,
+    body: impl IntoElement,
+) -> impl IntoElement {
+    let name = name.map(|name| {
+        ui_id(
+            div()
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .font(fonts::ui_font(HEAD_TEXT_WEIGHT))
+                .text_size(px(zoom.scaled(HEAD_TEXT_SIZE)))
+                .text_color(theme::FG_STRONG)
+                .child(name),
+            "panel.head.name",
+        )
+    });
     ui_id(
         div()
             .w(px(width as f32))
@@ -33,7 +63,7 @@ pub fn slot(width: u32, tool: impl IntoElement, body: impl IntoElement) -> impl 
             .border_color(theme::LINE)
             .child(ui_id(
                 div()
-                    .h(px(HEAD_HEIGHT))
+                    .h(px(zoom.scaled(HEAD_HEIGHT)))
                     .flex_none()
                     .flex()
                     .items_center()
@@ -41,6 +71,7 @@ pub fn slot(width: u32, tool: impl IntoElement, body: impl IntoElement) -> impl 
                     .pr(px(HEAD_PADDING_RIGHT))
                     .border_b(px(theme::HAIRLINE))
                     .border_color(theme::LINE)
+                    .children(name)
                     .child(div().flex_1())
                     .child(tool),
                 "panel.head",

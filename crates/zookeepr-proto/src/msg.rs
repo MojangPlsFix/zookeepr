@@ -562,6 +562,10 @@ pub struct TerminalInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exit_code: Option<i32>,
     pub persistence: Persistence,
+    /// The program in front when it is not the terminal's own (a shell running `sleep 30` → `sleep`), read when
+    /// `terminal.list` asks; absent while the shell itself is in front and in events.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub foreground: Option<String>,
 }
 
 /// `terminal.kill` / `terminal.close` params.
@@ -841,11 +845,21 @@ mod tests {
             running: false,
             exit_code: Some(3),
             persistence: Persistence::Durable,
+            foreground: None,
         };
         assert_eq!(
             serde_json::to_value(&info).unwrap(),
             json!({"id":"t_00000001","title":"sh","env":"native","cwd":"/","kind":"command","running":false,
                    "exit_code":3,"persistence":"durable"})
         );
+        let busy = TerminalInfo {
+            running: true,
+            exit_code: None,
+            foreground: Some("sleep".into()),
+            ..info
+        };
+        let value = serde_json::to_value(&busy).unwrap();
+        assert_eq!(value["foreground"], "sleep");
+        assert_eq!(serde_json::from_value::<TerminalInfo>(value).unwrap(), busy);
     }
 }

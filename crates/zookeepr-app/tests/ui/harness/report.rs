@@ -3,7 +3,8 @@
 //!
 //! Each test body runs inside [`case`], which times it, enforces `limits.max_test_ms`, records the result and
 //! turns a `skipped(backend)` panic into a recorded skip. libtest has no suite teardown, so the recipes build
-//! `index.html` afterwards with the ignored `ui_report_index` test.
+//! `index.html` afterwards with the ignored `ui_report_index` test, which also writes `compare/<scenario>.png`:
+//! the render at scale 1 left of its mockup, for every scenario with a `docs/mockups/png/<scenario>.png`.
 
 use std::{
     cell::RefCell,
@@ -21,6 +22,7 @@ use super::{
     platform,
     render::{Backend, Shot},
     repo_root,
+    scenario::{Fixture, Scenario},
     spec::Spec,
     target_dir,
 };
@@ -216,9 +218,53 @@ fn escape(text: &str) -> String {
         .replace('"', "&quot;")
 }
 
-/// Merges `cases/*.json` into `results.json` and `index.html`; returns the index path.
+fn mockup_path(scenario: &str) -> PathBuf {
+    repo_root().join("docs/mockups/png").join(format!("{scenario}.png"))
+}
+
+/// Gap between the render and the mockup in a comparison, filled with `colors.line_strong`.
+const COMPARE_GAP: u32 = 16;
+
+/// `compare/<scenario>.png` for every fixture with a mockup: its render at scale 1 (the run's shot, else rendered
+/// now), a gap, then the mockup. Skipped without pixels.
+fn build_comparisons(dir: &Path) {
+    for fixture in Fixture::all() {
+        let mockup = mockup_path(&fixture.id);
+        if !mockup.is_file() {
+            continue;
+        }
+        let shot_path = dir.join("shots").join(format!("{}@1.png", fixture.id));
+        if !shot_path.is_file() {
+            let shot = Scenario::new(&fixture.id).scale(1.0).render();
+            if shot.save(&dir.join("shots")).is_none() {
+                continue;
+            }
+        }
+        let open = |path: &Path| {
+            image::open(path)
+                .unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
+                .to_rgba8()
+        };
+        let (render, mockup) = (open(&shot_path), open(&mockup));
+        let [r, g, b] = Spec::get().color("line_strong").0;
+        let mut out = image::RgbaImage::from_pixel(
+            render.width() + COMPARE_GAP + mockup.width(),
+            render.height().max(mockup.height()),
+            image::Rgba([r, g, b, 255]),
+        );
+        image::imageops::replace(&mut out, &render, 0, 0);
+        image::imageops::replace(&mut out, &mockup, i64::from(render.width() + COMPARE_GAP), 0);
+        let path = dir.join("compare").join(format!("{}.png", fixture.id));
+        ensure_parent(&path);
+        out.save(&path)
+            .unwrap_or_else(|e| panic!("write {}: {e}", path.display()));
+    }
+}
+
+/// Merges `cases/*.json` into `results.json` and `index.html` and writes the comparisons; returns the index path.
 pub fn build_index() -> PathBuf {
     let dir = report_dir();
+    build_comparisons(&dir);
     let mut cases: Vec<Value> = std::fs::read_dir(dir.join("cases"))
         .map(|entries| {
             entries
@@ -258,7 +304,7 @@ pub fn build_index() -> PathBuf {
     scenarios.dedup();
     for scenario in scenarios {
         html.push_str(&format!("<section><h2>{}</h2>", escape(scenario)));
-        let mockup = repo_root().join("docs/mockups/png").join(format!("{scenario}.png"));
+        let mockup = mockup_path(scenario);
         if mockup.exists() {
             html.push_str(&format!(
                 "<figure><img src=\"{}\"><figcaption>mockup</figcaption></figure>",

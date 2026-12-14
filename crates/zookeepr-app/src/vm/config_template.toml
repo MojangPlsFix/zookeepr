@@ -64,7 +64,9 @@
 #reduce_motion = false
 
 [keys]
-# action id = chord, or "none" to unbind. Chords are Ctrl+Shift+<key>, Ctrl+Tab or Ctrl+Shift+Tab.
+# action id = chord, or "none" to unbind. Chords are Ctrl+Shift+<key>, Ctrl+Tab, Ctrl+Shift+Tab, or the zoom
+# chords Ctrl+=, Ctrl++, Ctrl+- and Ctrl+0.
+# "zoom.out" = "none"   # gives Ctrl+- back to programs that use it
 # "tab.close" = "none"
 # "tab.new" = "Ctrl+Shift+Y"
 # On Linux Pi uses Ctrl+Shift+P and Ctrl+Shift+O; rebind "palette.open" and "session.goto" as needed.

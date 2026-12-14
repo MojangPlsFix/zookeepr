@@ -25,7 +25,7 @@ use zookeepr_app::{
         close::{self, Action, DialogKey, Resolution, TabClose, TabFacts},
         keymap::{Focus, Keymap, Route, dispatch},
         palette::{Mode, Outcome, Palette},
-        rail::{Distro, EnvButton, EnvState, RailInput, RailModel},
+        rail::{self, Distro, EnvButton, EnvState, RailInput, RailModel},
         tabs::{Chrome, Harness, StripInput, TabInput, TabRequests, TabStatus},
     },
 };
@@ -116,6 +116,7 @@ fn strip(active: &str) -> StripInput {
 fn envs() -> Vec<EnvButton> {
     RailModel::build(&RailInput {
         native: Some(EnvState::Connected),
+        host: rail::NativeOs::Windows,
         distros: vec![
             Distro {
                 name: "Ubuntu".into(),
@@ -331,6 +332,7 @@ fn open(scenario: &str, active: &str) -> Opened {
         size: Some([WINDOW.0, WINDOW.1]),
         scales: vec![1.0],
         clock: String::new(),
+        step: Vec::new(),
     };
     let mut driver = Driver::from_parts(cx, window, backend, &fixture, 1.0, WINDOW, missing, notifies);
     driver.capture();

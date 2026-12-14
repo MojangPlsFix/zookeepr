@@ -9,8 +9,9 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
+use zookeepr_proto::error::ErrorBody;
 use zookeepr_proto::handshake::Persistence;
-use zookeepr_proto::model::EnvId;
+use zookeepr_proto::model::{EnvId, TermId, TermState, TerminalRec};
 use zookeepr_proto::msg::EventBody;
 
 pub mod attach;
@@ -36,6 +37,26 @@ pub trait Host: Send + Sync {
     fn set_live(&self, live: u32);
     /// Calls [`registry::Terminals::flush`] for `key` at or after `at`.
     fn flush_at(&self, key: u64, at: Instant);
+}
+
+/// The terminals' records in `workspace.json` (the workspace model; nothing persists without one). Changes that
+/// decide resume eligibility are durable when the call returns; cosmetic ones are debounced.
+pub trait Records: Send + Sync {
+    /// The persisted records in list order.
+    fn terminals(&self) -> Vec<TerminalRec>;
+    /// Records a new terminal; durable.
+    fn add(&self, rec: TerminalRec) -> Result<(), ErrorBody>;
+    /// Forgets a closed terminal; durable.
+    fn remove(&self, id: &TermId) -> Result<(), ErrorBody>;
+    /// A running terminal ended (exit, kill) and its record takes `state`; durable. A record that is no longer
+    /// running keeps its state.
+    fn end(&self, id: &TermId, state: TermState) -> Result<(), ErrorBody>;
+    /// The shell reported a new working directory; debounced.
+    fn set_cwd(&self, id: &TermId, cwd: &str);
+    /// The user's title (`None` clears it); debounced.
+    fn set_title(&self, id: &TermId, title: Option<&str>) -> Result<(), ErrorBody>;
+    /// Moves the tab to `order` among its worktree's tabs (clamped); debounced.
+    fn move_to(&self, id: &TermId, order: usize) -> Result<(), ErrorBody>;
 }
 
 /// The daemon facts every new terminal needs.
@@ -71,8 +92,11 @@ pub mod registry {
         TerminalTarget, TerminalText,
     };
 
+    use zookeepr_proto::model::Creator;
+
     use super::attach::Outlet;
-    use super::{Facts, Host};
+    use super::{Facts, Host, Records};
+    use crate::core::dispatch::TerminalUpdate;
 
     pub struct Terminals;
 
@@ -85,12 +109,13 @@ pub mod registry {
     }
 
     impl Terminals {
-        pub fn new(_host: Arc<dyn Host>, _facts: Facts) -> Terminals {
+        pub fn new(_host: Arc<dyn Host>, _facts: Facts, _records: Arc<dyn Records>) -> Terminals {
             Terminals
         }
         pub fn create(
             &self,
             _params: TerminalNew,
+            _by: Creator,
             _settings: &Settings,
             _display: Option<&Display>,
         ) -> Result<TerminalInfo, ErrorBody> {
@@ -106,6 +131,9 @@ pub mod registry {
             Err(not_found(&params.id))
         }
         pub fn close(&self, params: &TerminalTarget) -> Result<TerminalClosed, ErrorBody> {
+            Err(not_found(&params.id))
+        }
+        pub fn update(&self, params: &TerminalUpdate) -> Result<(), ErrorBody> {
             Err(not_found(&params.id))
         }
         pub fn attach(

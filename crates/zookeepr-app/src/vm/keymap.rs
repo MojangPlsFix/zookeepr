@@ -3,7 +3,8 @@
 //! [`DEFAULT_KEYS`] is the canonical table from PLAN §Keybindings (mirrored in ui-spec.toml `[keys]`). `[keys]`
 //! in config.toml rebinds an action to another chord or disables it with `"none"`; rebinding is the only fix
 //! for harness collisions such as Pi's `Ctrl+Shift+P`/`Ctrl+Shift+O` on Linux. Only `Ctrl+Shift+<key>` and
-//! `Ctrl+Tab`/`Ctrl+Shift+Tab` may be global; every other chord belongs to the terminal (D29).
+//! `Ctrl+Tab`/`Ctrl+Shift+Tab` may be global, plus the zoom chords [`ZOOM_CHORDS`] (the D29 exception); every
+//! other chord belongs to the terminal (D29).
 //!
 //! [`dispatch`] is the one root matcher: palette → global → focused list → terminal.
 
@@ -137,6 +138,16 @@ impl Chord {
         }
     }
 
+    /// `Ctrl+<key>`.
+    pub const fn ctrl(key: Key) -> Chord {
+        Chord {
+            ctrl: true,
+            shift: false,
+            alt: false,
+            key,
+        }
+    }
+
     /// Parses `Ctrl+Shift+P`, `ctrl+tab`, `Alt+1`, `Ctrl+Shift+-` (modifier names case-insensitive, any order).
     pub fn parse(text: &str) -> Option<Chord> {
         let mut chord = Chord::bare(Key::Space);
@@ -163,9 +174,11 @@ impl Chord {
         Some(chord)
     }
 
-    /// D29: only `Ctrl+Shift+<key>` (never `Ctrl+Shift+-`, the `Ctrl+_` undo) and `Ctrl+Tab`/`Ctrl+Shift+Tab`.
+    /// D29: only `Ctrl+Shift+<key>` (never `Ctrl+Shift+-`, the `Ctrl+_` undo) and `Ctrl+Tab`/`Ctrl+Shift+Tab`,
+    /// plus the zoom chords (the D29 exception).
     pub fn is_global(self) -> bool {
-        self.ctrl && !self.alt && ((self.shift && self.key != Key::Char('-')) || self.key == Key::Tab)
+        ZOOM_CHORDS.contains(&self)
+            || self.ctrl && !self.alt && ((self.shift && self.key != Key::Char('-')) || self.key == Key::Tab)
     }
 }
 
@@ -184,32 +197,43 @@ impl fmt::Display for Chord {
     }
 }
 
-/// The canonical default keymap (PLAN §Keybindings; ui-spec.toml `[keys]`). `None` = palette only.
-pub const DEFAULT_KEYS: [(&str, Option<&str>); 24] = [
-    ("palette.open", Some("Ctrl+Shift+P")),
-    ("tab.new", Some("Ctrl+Shift+T")),
-    ("tab.close", Some("Ctrl+Shift+W")),
-    ("tab.next", Some("Ctrl+Tab")),
-    ("tab.prev", Some("Ctrl+Shift+Tab")),
-    ("worktree.next", Some("Ctrl+Shift+]")),
-    ("worktree.prev", Some("Ctrl+Shift+[")),
-    ("worktree.create", Some("Ctrl+Shift+N")),
-    ("panel.search", Some("Ctrl+Shift+F")),
-    ("session.goto", Some("Ctrl+Shift+O")),
-    ("sidebar.focus", Some("Ctrl+Shift+E")),
-    ("agents.focus", Some("Ctrl+Shift+A")),
-    ("sidebar.toggle", Some("Ctrl+Shift+B")),
-    ("edit.copy", Some("Ctrl+Shift+C")),
-    ("edit.paste", Some("Ctrl+Shift+V")),
-    ("project.add", None),
-    ("project.goto", None),
-    ("tab.rename", None),
-    ("tab.move_left", None),
-    ("tab.move_right", None),
-    ("config.reload", None),
-    ("zoom.in", None),
-    ("zoom.out", None),
-    ("zoom.reset", None),
+/// The zoom chords, app-global like in any app (D29 exception, user decision 2026-12-14): `Ctrl+=` and `Ctrl++`
+/// zoom in (`Ctrl++` is how `Ctrl+Shift+=` arrives: GPUI drops Shift from shifted symbols), `Ctrl+-` out and
+/// `Ctrl+0` reset. `[keys]` rebinds or unbinds them like any other chord.
+pub const ZOOM_CHORDS: [Chord; 4] = [
+    Chord::ctrl(Key::Char('=')),
+    Chord::ctrl(Key::Char('+')),
+    Chord::ctrl(Key::Char('-')),
+    Chord::ctrl(Key::Char('0')),
+];
+
+/// The canonical default keymap (PLAN §Keybindings; ui-spec.toml `[keys]`): each action's chords, the first one
+/// shown on its palette row. Empty = palette only.
+pub const DEFAULT_KEYS: [(&str, &[&str]); 24] = [
+    ("palette.open", &["Ctrl+Shift+P"]),
+    ("tab.new", &["Ctrl+Shift+T"]),
+    ("tab.close", &["Ctrl+Shift+W"]),
+    ("tab.next", &["Ctrl+Tab"]),
+    ("tab.prev", &["Ctrl+Shift+Tab"]),
+    ("worktree.next", &["Ctrl+Shift+]"]),
+    ("worktree.prev", &["Ctrl+Shift+["]),
+    ("worktree.create", &["Ctrl+Shift+N"]),
+    ("panel.search", &["Ctrl+Shift+F"]),
+    ("session.goto", &["Ctrl+Shift+O"]),
+    ("sidebar.focus", &["Ctrl+Shift+E"]),
+    ("agents.focus", &["Ctrl+Shift+A"]),
+    ("sidebar.toggle", &["Ctrl+Shift+B"]),
+    ("edit.copy", &["Ctrl+Shift+C"]),
+    ("edit.paste", &["Ctrl+Shift+V"]),
+    ("project.add", &[]),
+    ("project.goto", &[]),
+    ("tab.rename", &[]),
+    ("tab.move_left", &[]),
+    ("tab.move_right", &[]),
+    ("config.reload", &[]),
+    ("zoom.in", &["Ctrl+=", "Ctrl++"]),
+    ("zoom.out", &["Ctrl+-"]),
+    ("zoom.reset", &["Ctrl+0"]),
 ];
 
 /// The config value that unbinds an action.
@@ -224,7 +248,7 @@ pub enum KeymapWarning {
     BadChord { action: String, value: String },
     /// The chord is not allowed as a global shortcut (D29); the action keeps its previous binding.
     NotGlobal { action: String, chord: Chord },
-    /// Two actions asked for one chord; `dropped` is left unbound.
+    /// Two actions asked for one chord; `dropped` does not get it.
     Conflict {
         chord: Chord,
         kept: &'static str,
@@ -260,9 +284,9 @@ impl Keymap {
         let mut known: Vec<&'static str> = known.into_iter().collect();
         known.extend(DEFAULT_KEYS.iter().map(|(id, _)| *id));
         let mut warnings = Vec::new();
-        let mut wanted: BTreeMap<&'static str, Option<Chord>> = DEFAULT_KEYS
+        let mut wanted: BTreeMap<&'static str, Vec<Chord>> = DEFAULT_KEYS
             .iter()
-            .map(|(id, chord)| (*id, chord.and_then(Chord::parse)))
+            .map(|(id, chords)| (*id, chords.iter().filter_map(|c| Chord::parse(c)).collect()))
             .collect();
         let mut user: Vec<&'static str> = Vec::new();
         for (action, value) in keys {
@@ -271,7 +295,7 @@ impl Keymap {
                 continue;
             };
             if value.trim().eq_ignore_ascii_case(NONE) {
-                wanted.insert(id, None);
+                wanted.insert(id, Vec::new());
                 continue;
             }
             match Chord::parse(value) {
@@ -284,7 +308,7 @@ impl Keymap {
                     chord,
                 }),
                 Some(chord) => {
-                    wanted.insert(id, Some(chord));
+                    wanted.insert(id, vec![chord]);
                     user.push(id);
                 }
             }
@@ -299,18 +323,17 @@ impl Keymap {
             .filter(|id| !user.contains(id))
             .collect::<Vec<_>>();
         for id in user.into_iter().chain(defaults) {
-            let Some(chord) = wanted.get(id).copied().flatten() else {
-                continue;
-            };
-            match keymap.by_chord.get(&chord) {
-                Some(&kept) => warnings.push(KeymapWarning::Conflict {
-                    chord,
-                    kept,
-                    dropped: id,
-                }),
-                None => {
-                    keymap.by_chord.insert(chord, id);
-                    keymap.by_action.insert(id, chord);
+            for &chord in &wanted[id] {
+                match keymap.by_chord.get(&chord) {
+                    Some(&kept) => warnings.push(KeymapWarning::Conflict {
+                        chord,
+                        kept,
+                        dropped: id,
+                    }),
+                    None => {
+                        keymap.by_chord.insert(chord, id);
+                        keymap.by_action.entry(id).or_insert(chord);
+                    }
                 }
             }
         }
@@ -322,7 +345,7 @@ impl Keymap {
         self.by_chord.get(&chord).copied()
     }
 
-    /// The chord bound to `action`, shown on its palette row (AC-PAL-07).
+    /// The (first) chord bound to `action`, shown on its palette row (AC-PAL-07).
     pub fn chord_for(&self, action: &str) -> Option<Chord> {
         self.by_action.get(action).copied()
     }
@@ -539,11 +562,89 @@ mod tests {
         assert_eq!(map.action_for(c("Ctrl+Shift+Tab")), Some("tab.prev"));
         assert_eq!(map.chord_for("worktree.next"), Some(c("Ctrl+Shift+]")));
         assert_eq!(map.chord_for("project.add"), None);
-        assert_eq!(map.bindings().count(), 15);
+        assert_eq!(map.bindings().count(), 19);
         assert_eq!(Keymap::default(), map);
         for (chord, _) in map.bindings() {
             assert!(chord.is_global(), "{chord}");
         }
+    }
+
+    #[test]
+    fn zoom_chords_are_global_by_default() {
+        let map = Keymap::defaults();
+        for (chord, id) in [
+            ("Ctrl+=", "zoom.in"),
+            ("Ctrl++", "zoom.in"),
+            ("Ctrl+-", "zoom.out"),
+            ("Ctrl+0", "zoom.reset"),
+        ] {
+            assert!(c(chord).is_global(), "{chord}");
+            for focus in [Focus::Terminal, Focus::List, Focus::Field] {
+                assert_eq!(dispatch(&map, false, focus, c(chord)), Route::Global(id), "{chord}");
+            }
+        }
+        // The palette row shows the first of zoom.in's two chords.
+        assert_eq!(map.chord_for("zoom.in"), Some(c("Ctrl+=")));
+        assert_eq!(map.chord_for("zoom.out"), Some(c("Ctrl+-")));
+        assert_eq!(map.chord_for("zoom.reset"), Some(c("Ctrl+0")));
+        // Only those exact chords: with Shift or Alt, or another digit, D29 still gives them to the terminal.
+        for t in [
+            "Ctrl+Shift+-",
+            "Ctrl+_",
+            "Ctrl+Alt+=",
+            "Ctrl+Alt+0",
+            "Ctrl+1",
+            "Ctrl+9",
+            "Alt+-",
+            "Shift+=",
+            "-",
+            "=",
+            "0",
+        ] {
+            assert!(!c(t).is_global(), "{t}");
+            assert_eq!(dispatch(&map, false, Focus::Terminal, c(t)), Route::Terminal, "{t}");
+        }
+    }
+
+    #[test]
+    fn zoom_chords_rebind_and_unbind() {
+        // "none" gives Ctrl+- back to the terminal; a rebind moves both of zoom.in's chords.
+        let (map, warnings) = Keymap::from_config(&keys(&[("zoom.out", "none"), ("zoom.in", "Ctrl+Shift+=")]), []);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        for freed in ["Ctrl+-", "Ctrl+=", "Ctrl++"] {
+            assert_eq!(
+                dispatch(&map, false, Focus::Terminal, c(freed)),
+                Route::Terminal,
+                "{freed}"
+            );
+        }
+        assert_eq!(
+            dispatch(&map, false, Focus::Terminal, c("Ctrl+Shift+=")),
+            Route::Global("zoom.in")
+        );
+        assert_eq!(map.chord_for("zoom.out"), None);
+        assert_eq!(map.action_for(c("Ctrl+0")), Some("zoom.reset"));
+
+        // A zoom chord is global for any action; the user binding wins.
+        let (map, warnings) = Keymap::from_config(&keys(&[("tab.new", "Ctrl+0")]), []);
+        assert_eq!(map.action_for(c("Ctrl+0")), Some("tab.new"));
+        assert_eq!(map.chord_for("zoom.reset"), None);
+        assert_eq!(
+            warnings,
+            vec![KeymapWarning::Conflict {
+                chord: c("Ctrl+0"),
+                kept: "tab.new",
+                dropped: "zoom.reset"
+            }]
+        );
+        // Losing one of two chords keeps the other.
+        let (map, warnings) = Keymap::from_config(&keys(&[("tab.new", "Ctrl++")]), []);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert_eq!(map.chord_for("zoom.in"), Some(c("Ctrl+=")));
+        assert_eq!(map.action_for(c("Ctrl+=")), Some("zoom.in"));
+        assert_eq!(map.action_for(c("Ctrl++")), Some("tab.new"));
+        let (map, _) = Keymap::from_config(&keys(&[("tab.new", "Ctrl+=")]), []);
+        assert_eq!(map.chord_for("zoom.in"), Some(c("Ctrl++")));
     }
 
     #[test]

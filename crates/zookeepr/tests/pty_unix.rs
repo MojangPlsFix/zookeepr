@@ -573,7 +573,8 @@ fn foreground_and_cwd_on_demand_only() {
         let deadline = Instant::now() + PATIENCE;
         loop {
             match term.pty().foreground(proc) {
-                Ok(found) if found.comm == "cat" => return found,
+                // Mid-exec the kernel shows the new comm before the new arguments.
+                Ok(found) if found.comm == "cat" && !found.cmdline.is_empty() => return found,
                 _ => assert!(Instant::now() < deadline, "cat never reached the foreground"),
             }
             thread::sleep(Duration::from_millis(2));

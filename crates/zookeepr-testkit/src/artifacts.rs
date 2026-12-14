@@ -4,7 +4,6 @@
 use std::fs;
 use std::path::Path;
 
-use crate::Must;
 use crate::instance::TestHome;
 
 /// Whether a state-dir file is collected: logs, the JSON state with its backups and quarantined copies.
@@ -39,8 +38,15 @@ pub fn collect(home: &TestHome, dest: &Path, snapshot: Option<&str>, leak: Optio
 }
 
 /// [`collect`] for the home `root` whose state dir is `state`.
+/// Never panics: it runs from `Drop`, possibly while a test already panics.
 pub fn collect_from(root: &Path, state: &Path, dest: &Path, snapshot: Option<&str>, leak: Option<&str>) {
-    fs::create_dir_all(dest).must(format!("create {}", dest.display()));
+    if let Err(err) = fs::create_dir_all(dest) {
+        eprintln!(
+            "zookeepr-testkit: no artefacts: cannot create {}: {err}",
+            dest.display()
+        );
+        return;
+    }
     for entry in fs::read_dir(state).into_iter().flatten().flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         if entry.file_type().is_ok_and(|t| t.is_file()) && wanted_state_file(&name) {

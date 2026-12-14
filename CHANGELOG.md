@@ -11,6 +11,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - The `zookeepr` CLI has `<noun> <verb>` commands with JSON output and exit codes 0/1/2/3; `project add --folder`,
   `project list` and `project remove` work for plain folders.
+- Closing the `zookeepr-app` window keeps the app running in the system tray (Windows notification area, Linux
+  StatusNotifierItem) with its terminals connected. The tray menu has Open zookeepr, Quit (terminals keep running)
+  and Quit and stop all terminals. Without a tray host, closing the window quits and the terminals keep running.
+- `zookeepr-app` starts at login in the tray (`app.start_at_login`, on by default): a `HKCU\…\Run` entry on
+  Windows, `~/.config/autostart/zookeepr.desktop` on Linux. Turning the setting off removes the entry; an autostart
+  file you wrote yourself is never changed. `zookeepr-app --background` starts without a window.
 - Cargo workspace skeleton: `ghostty-vt-sys`, `zookeepr-vt`, `zookeepr-proto`, `zookeepr`, `zookeepr-app` and the
   test-only `zookeepr-testkit`.
 - `zookeepr core serve` runs the per-environment core daemon (Linux): single instance per home, owner-only socket,
@@ -23,3 +29,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `zookeepr-app` opens its window with a black first frame and the Rail layout: environment rail, collapsible panel
   (`Ctrl+Shift+B`), tab strip and terminal. Window position, size, maximized state and panel visibility are
   restored from `ui.json`.
+- Zoom like a normal app: `Ctrl+=` (or `Ctrl++`), `Ctrl+-` and `Ctrl+0` zoom the terminal font in, out and back
+  to 100 %, and so does `Ctrl+wheel` over the terminal. The command palette lists every level as `Zoom: N %` for
+  the terminal and `UI zoom: N %` for the rail, panel and tab strip text (50–300 %). Both levels are kept in
+  `ui.json`; the three chords can be rebound or turned off (`"none"`) under `[keys]`.

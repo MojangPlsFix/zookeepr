@@ -11,13 +11,17 @@ use std::{
 
 use gpui::{AppContext as _, TestAppContext, size};
 use zookeepr_app::{
-    ui::{root::RootView, window::StdUiFs},
-    vm::ui_state::{SAVE_DEBOUNCE_MS, Source, UiState, UiStore, WindowGeometry},
+    ui::{fonts::ui_font, root::RootView, window::StdUiFs},
+    vm::{
+        rail::NativeOs,
+        ui_state::{SAVE_DEBOUNCE_MS, Source, UiState, UiStore, WindowGeometry},
+    },
 };
 
 use crate::harness::{
     Backend, Scenario, Spec, case,
     ids::Rect,
+    probe::{TextRun, calibrate_text},
     render::{Driver, new_context},
     scenario::Fixture,
 };
@@ -93,6 +97,44 @@ fn ac_panel_01_panel_slot_geometry() {
 }
 
 #[test]
+fn ac_panel_02_head_names_the_environment() {
+    case(
+        "ac_panel_02_head_names_the_environment",
+        Some("AC-PANEL-02"),
+        "c3-main",
+        "layout, probe",
+        || {
+            let shot = Scenario::new("c3-main").render();
+            let rail = metric("rail", "width");
+            let head = shot.bounds_of("panel.head");
+            let name = shot.bounds_of("panel.head.name");
+            // `head_padding_left` from the panel's left edge, vertically centred above the head's hairline, and
+            // clear of the hide tool.
+            assert_eq!(name.x, rail + 1.0 + metric("panel", "head_padding_left"));
+            let centre = (head.h - 1.0) / 2.0;
+            assert!(
+                (name.center().1 - centre).abs() <= shot.layout_tolerance(),
+                "name centre {} != {centre}",
+                name.center().1
+            );
+            assert!(name.right() <= shot.bounds_of("panel.head.hide").x);
+            if shot.backend.has_pixels() {
+                // The FakeCore environment is the native one: its host's name at `type.roles.panel_head`.
+                let spec = Spec::get();
+                let (bg, strong) = (spec.color("bg"), spec.color("fg_strong"));
+                let run = TextRun {
+                    text: NativeOs::CURRENT.name().into(),
+                    font: ui_font(500),
+                    size: 13.0,
+                    origin: (name.x, name.y),
+                };
+                shot.probe_text(name, &calibrate_text(&shot, &run, strong, bg), bg, strong);
+            }
+        },
+    );
+}
+
+#[test]
 fn ac_tabs_01_strip_spans_the_work_column() {
     case(
         "ac_tabs_01_strip_spans_the_work_column",
@@ -105,8 +147,10 @@ fn ac_tabs_01_strip_spans_the_work_column() {
             let strip = metric("strip", "height");
             assert_eq!(shot.bounds_of("tabs"), rect(left, 0.0, 1280.0 - left, strip));
             shot.assert_same_bottom("tabs", "panel.head");
+            // The hairline breaks under the active tab (c3-main's first tab, AC-TOK-05): sample right of it.
             let line = Spec::get().color("line");
-            for x in [left as u32, 700, 1279] {
+            let after_active = shot.strip_tabs()[0].bounds.right() as u32;
+            for x in [after_active, 700, 1279] {
                 assert_eq!(shot.pixel(x, strip as u32 - 1), line, "strip hairline at x = {x}");
             }
             shot.assert_absent("tabs.worktree");
@@ -127,25 +171,22 @@ fn ac_term_01_terminal_fills_the_work_column_below_the_strip() {
             let strip = metric("strip", "height");
             assert_eq!(shot.bounds_of("term"), rect(left, strip, 1280.0 - left, 800.0 - strip));
             shot.assert_vertical_order(&["tabs", "term"]);
-            // No right panel and no splits (D26): nothing but the rail, the panel and one work column.
-            let roots: Vec<&str> = shot.ids.iter().map(|b| b.id.as_str()).collect();
-            assert_eq!(
-                roots,
-                [
-                    "window.root",
-                    "rail",
-                    "panel",
-                    "panel.head",
-                    "panel.head.hide",
-                    "panel.tree",
-                    "panel.tree.header",
-                    "panel.tree.empty",
-                    "panel.tree.add_project",
-                    "tabs",
-                    "term",
-                    "panel.resize"
-                ]
-            );
+            // No right panel and no splits (D26): nothing but the rail, the panel and one work column, each once;
+            // every other element belongs to one of them.
+            const SLOTS: [&str; 4] = ["rail", "panel", "tabs", "term"];
+            for slot in SLOTS {
+                assert_eq!(shot.ids.iter().filter(|b| b.id == slot).count(), 1, "one {slot}");
+            }
+            for b in &shot.ids {
+                let id = b.id.as_str();
+                assert!(
+                    id == "window.root"
+                        || SLOTS
+                            .iter()
+                            .any(|slot| id == *slot || id.strip_prefix(slot).is_some_and(|rest| rest.starts_with('.'))),
+                    "{id} is outside the rail, the panel and the work column"
+                );
+            }
         },
     );
 }

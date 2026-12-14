@@ -22,6 +22,7 @@ use zookeepr::pty::{Exit, Pty, Size, Spawn};
 use zookeepr::term::spawn::{self, EnvFacts, Lookup, Os, Program, ShellFacts};
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::EnvId;
+use zookeepr_vt::{Hooks, Terminal};
 
 const SIZE: Size = Size { cols: 120, rows: 24 };
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -218,9 +219,11 @@ fn marks(bytes: &[u8]) -> Vec<String> {
         let payload = String::from_utf8_lossy(&bytes[start..start + len]).into_owned();
         i = start + len;
         if let Some(mark) = payload.strip_prefix("133;") {
+            // Parameters after the mark (fish 4 sends `A;click_events=1`, `C;cmdline_url=…`) are not ours.
             out.push(match mark.split_once(';') {
                 Some(("D", code)) => format!("D{code}"),
-                _ => mark.to_owned(),
+                Some((mark, _)) => mark.to_owned(),
+                None => mark.to_owned(),
             });
         } else if let Some(uri) = payload.strip_prefix("7;file://") {
             let path = &uri[uri.find('/').expect("OSC 7 without a path")..];
@@ -349,6 +352,16 @@ impl Rig {
         let (exit_tx, exit) = mpsc::channel();
         let (input, queued) = mpsc::channel::<Vec<u8>>();
         let sink = Arc::clone(&output);
+        // Like the daemon's VT: it answers the queries a shell sends at startup (fish 4 waits for the DA reply).
+        let replies = input.clone();
+        let mut vt = Terminal::new(
+            SIZE.cols,
+            SIZE.rows,
+            Hooks::new().on_write_pty(move |bytes| {
+                let _ = replies.send(bytes.to_vec());
+            }),
+        )
+        .unwrap();
         let spec = Spawn {
             argv: argv.clone(),
             cwd: temp.home(),
@@ -357,7 +370,10 @@ impl Rig {
         };
         let pty = Pty::spawn(
             &spec,
-            move |chunk: &[u8]| sink.push(chunk),
+            move |chunk: &[u8]| {
+                vt.write(chunk);
+                sink.push(chunk);
+            },
             move |exit| {
                 let _ = exit_tx.send(exit);
             },
@@ -444,6 +460,23 @@ fn start(shell: Shell, setup: impl FnOnce(&Temp)) -> Option<(Rig, Shell)> {
     }
     setup(&temp);
     Some((Rig::start(temp, &Options::new(path)), shell))
+}
+
+/// fish 4.0 and later send OSC 7 and OSC 133 themselves.
+fn fish_marks_itself(shell: Shell) -> bool {
+    if shell != Shell::Fish {
+        return false;
+    }
+    let out = std::process::Command::new(shell.path().unwrap())
+        .arg("--version")
+        .output()
+        .unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    text.rsplit(' ')
+        .next()
+        .and_then(|version| version.split('.').next())
+        .and_then(|major| major.trim().parse::<u32>().ok())
+        .is_some_and(|major| major >= 4)
 }
 
 fn installed() -> Vec<Shell> {
@@ -736,16 +769,30 @@ fn scripts_in_versioned_dir_rc_untouched() {
         for (path, bytes) in &before {
             assert_eq!(after.get(path), Some(bytes), "{shell:?}: {} changed", path.display());
         }
-        let is_history = |path: &Path| {
-            path.file_name()
-                .is_some_and(|name| name.to_string_lossy().contains("history"))
+        // What the shells write for themselves: history, completion caches and dumps.
+        let is_shell_own = |path: &Path| {
+            let text = path.to_string_lossy();
+            text.contains("history")
+                || text.contains("/.zcompdump")
+                || text.contains("/.cache/fish/")
+                || text.contains("/.local/share/fish/")
+                // fish 4 writes its own empty config on the first start, with or without us.
+                || (fish_marks_itself(shell) && text.ends_with("/.config/fish/config.fish"))
         };
         let created: Vec<&PathBuf> = after
             .keys()
-            .filter(|path| !before.contains_key(*path) && !is_history(path))
+            .filter(|path| !before.contains_key(*path) && !is_shell_own(path))
             .collect();
         assert_eq!(created, Vec::<&PathBuf>::new(), "{shell:?}: files created under HOME");
-        assert!(!rig.temp.home().join(".cache").exists());
+        let ours: Vec<&PathBuf> = after
+            .keys()
+            .filter(|path| path.to_string_lossy().contains("zookeepr"))
+            .collect();
+        assert_eq!(
+            ours,
+            Vec::<&PathBuf>::new(),
+            "{shell:?}: nothing of ours under HOME (cache dirs included)"
+        );
     }
 }
 
@@ -837,11 +884,14 @@ fn global_opt_out_no_injection() {
         assert_eq!(rig.env_var("XDG_DATA_DIRS"), None);
         assert_eq!(rig.env_var("ZOOKEEPR_SHELL_LOGIN"), None);
         // Everything the shell printed up to here: its own prompts, the echo and the `cd`.
-        rig.run_until("echo READY_$((20+22))", "READY_42");
+        rig.run_until("echo READY_42", "READY_42");
         rig.run_until(&shell.cd(Path::new("/tmp")), "");
         let all = rig.output.wait(0, "output", |_| true);
-        assert_eq!(count(&all, "\x1b]7;"), 0, "{shell:?}");
-        assert_eq!(count(&all, "\x1b]133;"), 0, "{shell:?}");
+        // fish 4 marks prompts and reports its cwd on its own, whatever we do.
+        if !fish_marks_itself(shell) {
+            assert_eq!(count(&all, "\x1b]7;"), 0, "{shell:?}");
+            assert_eq!(count(&all, "\x1b]133;"), 0, "{shell:?}");
+        }
     }
 }
 

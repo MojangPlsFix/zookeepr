@@ -3,9 +3,10 @@
 //!
 //! [`ProjectsView`] paints a [`ProjectList`] as the panel body: the `Projects` header with its count, one 24 px row
 //! per project with the current one filled (R1), or the empty state (one muted line and the `Add project…` text
-//! action, R16). It emits [`ProjectsEvent`]s; the root view decides what they do. [`AddProjectView`] is the path
-//! prompt overlay in the palette's geometry; it emits [`PromptEvent`]s. Which project is selected and what a key
-//! does in the prompt are decided in `vm/projects.rs`.
+//! action, R16). Text sizes and row heights follow the UI zoom ([`UiZoom`]); widths and icons do not. It emits
+//! [`ProjectsEvent`]s; the root view decides what they do. [`AddProjectView`] is the path prompt overlay in the
+//! palette's geometry; it emits [`PromptEvent`]s. Which project is selected and what a key does in the prompt are
+//! decided in `vm/projects.rs`.
 
 use gpui::{
     AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement as _,
@@ -17,12 +18,14 @@ use crate::{
     font_files,
     ui::{
         fonts::ui_font,
+        root::UiZoom,
         test_ids::ui_id,
         text_input::{TextInput, TextInputEvent, TextInputStyle},
         theme::{self, RowState},
     },
     vm::{
         keymap::PaletteKey,
+        metrics::ZoomStep,
         projects::{PathPrompt, ProjectList, ProjectRow, ProjectsSource, PromptOutcome},
     },
 };
@@ -97,22 +100,22 @@ impl ProjectsView {
     }
 
     /// The `Projects` header: the title and, once there are projects, their count.
-    fn header(&self) -> impl IntoElement {
+    fn header(&self, zoom: ZoomStep) -> impl IntoElement {
         let count = self
             .list
             .count()
             .map(|n| ui_id(div().child(n.to_string()), "panel.tree.header.count"));
         ui_id(
             div()
-                .h(px(HEADER_HEIGHT))
-                .mt(px(HEADER_MARGIN_TOP))
+                .h(px(zoom.scaled(HEADER_HEIGHT)))
+                .mt(px(zoom.scaled(HEADER_MARGIN_TOP)))
                 .px(px(SIDE_PADDING))
                 .flex_none()
                 .flex()
                 .items_center()
                 .gap(px(HEADER_GAP))
                 .font(ui_font(HEADER_WEIGHT))
-                .text_size(px(HEADER_SIZE))
+                .text_size(px(zoom.scaled(HEADER_SIZE)))
                 .text_color(theme::MUTED)
                 .child(HEADER_TITLE)
                 .children(count),
@@ -120,7 +123,7 @@ impl ProjectsView {
         )
     }
 
-    fn row(&self, row: &ProjectRow, cx: &mut Context<Self>) -> impl IntoElement {
+    fn row(&self, row: &ProjectRow, zoom: ZoomStep, cx: &mut Context<Self>) -> impl IntoElement {
         let selected = self.list.selected_id() == Some(row.id.as_str());
         let state = RowState {
             selected,
@@ -130,7 +133,7 @@ impl ProjectsView {
         let element_id = format!("panel.tree.row:{id}");
         let body = div()
             .id(SharedString::from(element_id.clone()))
-            .h(px(ROW_HEIGHT))
+            .h(px(zoom.scaled(ROW_HEIGHT)))
             .flex_none()
             .px(px(SIDE_PADDING))
             .flex()
@@ -169,7 +172,7 @@ impl ProjectsView {
     }
 
     /// R16: the reason as one muted line and the one text action, in the order f3-empty draws them.
-    fn empty(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn empty(&self, zoom: ZoomStep, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.add_focus.is_focused(window) && window.last_input_was_keyboard();
         let state = RowState {
             cursor: focused,
@@ -177,7 +180,7 @@ impl ProjectsView {
         };
         let line = ui_id(
             div()
-                .h(px(ROW_HEIGHT))
+                .h(px(zoom.scaled(ROW_HEIGHT)))
                 .px(px(SIDE_PADDING))
                 .flex_none()
                 .flex()
@@ -189,7 +192,7 @@ impl ProjectsView {
         let action = div()
             .id("panel.tree.add_project")
             .track_focus(&self.add_focus)
-            .h(px(ROW_HEIGHT))
+            .h(px(zoom.scaled(ROW_HEIGHT)))
             .px(px(SIDE_PADDING))
             .flex_none()
             .relative()
@@ -227,12 +230,19 @@ impl ProjectsView {
 
 impl Render for ProjectsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut tree = div().w_full().flex_1().min_h_0().flex().flex_col().child(self.header());
+        let zoom = UiZoom::get(cx);
+        let mut tree = div()
+            .w_full()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(self.header(zoom));
         if self.list.rows().is_empty() {
-            tree = tree.child(self.empty(window, cx));
+            tree = tree.child(self.empty(zoom, window, cx));
         } else {
             for row in self.list.rows() {
-                tree = tree.child(self.row(row, cx));
+                tree = tree.child(self.row(row, zoom, cx));
             }
         }
         ui_id(tree, "panel.tree")

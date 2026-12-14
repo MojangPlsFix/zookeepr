@@ -184,7 +184,8 @@ fn table_routes_exactly_the_skeleton_methods() {
     assert_eq!(Method::route("project.list"), Some(Method::ProjectList));
     assert_eq!(Method::route("project.remove"), Some(Method::ProjectRemove));
     assert_eq!(Method::route("project.update"), Some(Method::ProjectUpdate));
-    assert_eq!(METHODS.len(), 19);
+    assert_eq!(Method::route("terminal.update"), Some(Method::TerminalUpdate));
+    assert_eq!(METHODS.len(), 20);
 }
 
 #[test]
@@ -647,12 +648,15 @@ fn terminal_methods_decode_their_params_for_the_registry() {
         h.request(1, "terminal.new", json!({"argv":["sh","-c","exit 3"],"title":"t"})),
         Action::Terminal {
             id: 1,
-            op: TermOp::New(TerminalNew {
-                cwd: None,
-                title: Some("t".to_owned()),
-                argv: vec!["sh".to_owned(), "-c".to_owned(), "exit 3".to_owned()],
-                focus: false,
-            }),
+            op: TermOp::New {
+                params: TerminalNew {
+                    cwd: None,
+                    title: Some("t".to_owned()),
+                    argv: vec!["sh".to_owned(), "-c".to_owned(), "exit 3".to_owned()],
+                    focus: false,
+                },
+                by: Creator::App,
+            },
         }
     );
     assert_eq!(
@@ -703,12 +707,35 @@ fn terminal_methods_decode_their_params_for_the_registry() {
             }),
         }
     );
+    assert_eq!(
+        h.request(7, "terminal.update", json!({"id":"t_9f2c1a00","order":2})),
+        Action::Terminal {
+            id: 7,
+            op: TermOp::Update(TerminalUpdate {
+                id: TerminalId::from_u32(0x9f2c_1a00),
+                order: Some(2),
+                title: None,
+            }),
+        }
+    );
+    assert_eq!(
+        h.request(8, "terminal.update", json!({"id":"t_9f2c1a00","title":"logs"})),
+        Action::Terminal {
+            id: 8,
+            op: TermOp::Update(TerminalUpdate {
+                id: TerminalId::from_u32(0x9f2c_1a00),
+                order: None,
+                title: Some("logs".to_owned()),
+            }),
+        }
+    );
     for (n, m) in [
         "terminal.new",
         "terminal.read",
         "terminal.kill",
         "terminal.close",
         "terminal.attach",
+        "terminal.update",
     ]
     .into_iter()
     .enumerate()
@@ -719,6 +746,25 @@ fn terminal_methods_decode_their_params_for_the_registry() {
     }
     h.draining = true;
     assert_eq!(err(&h.request(20, "terminal.new", json!({})), 20).code, ErrorCode::Busy);
+}
+
+#[test]
+fn cli_terminals_are_recorded_with_their_caller() {
+    let mut h = Harness::new();
+    h.hello(PROTO, "cli");
+    let Action::Terminal {
+        op: TermOp::New { by, .. },
+        ..
+    } = h.request(1, "terminal.new", json!({}))
+    else {
+        panic!("terminal.new is performed by the registry");
+    };
+    assert_eq!(
+        by,
+        Creator::Cli {
+            caller: Some(TerminalId::from_u32(0x9f2c_1a00))
+        }
+    );
 }
 
 #[test]

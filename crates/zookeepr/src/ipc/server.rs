@@ -10,13 +10,15 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use serde_json::Value;
+use zookeepr_proto::error::ErrorBody;
 use zookeepr_proto::ids::{ProjectId, TerminalId, WorktreeId};
-use zookeepr_proto::model::EnvId;
-use zookeepr_proto::msg::{Display, EventBody, Settings};
+use zookeepr_proto::model::{EnvId, ProjectEvent, TermId, TermState, TerminalRec};
+use zookeepr_proto::msg::{Display, EventBody, RecordKind, Settings};
 
 use super::clock::DaemonClock;
 use super::conn::{self, CLIENT_STACK};
@@ -29,9 +31,9 @@ use crate::core::info::DaemonInfo;
 use crate::core::lifecycle::hang_up_reason;
 use crate::core::settings::{self, Prefs, Push};
 use crate::core::timer::{self, Cmd, Inbox, Recv};
-use crate::model::Service;
+use crate::model::{Outcome, Service};
 use crate::term::registry::Terminals;
-use crate::term::{Facts, Host};
+use crate::term::{Facts, Host, Records};
 
 /// How long a drain waits for clients to take their last frames before their sockets are shut down.
 const DRAIN_GRACE: Duration = Duration::from_secs(1);
@@ -125,6 +127,147 @@ pub struct Config {
 /// The daemon's workspace model (M1.D11), with random project ids.
 pub type Projects = Service<Box<dyn FnMut() -> u32 + Send>>;
 
+/// The timer key of the workspace's debounced writes (terminal keys start at 1).
+const WORKSPACE_FLUSH: u64 = 0;
+
+/// The workspace model `project.*` and the terminals' records run on: `None` without one (or once the drain took
+/// it back), when nothing persists. Its events are published after its lock is released.
+pub(crate) struct Model {
+    slot: Mutex<Option<Projects>>,
+    hub: Arc<Hub>,
+}
+
+impl Model {
+    fn new(hub: Arc<Hub>) -> Model {
+        Model {
+            slot: Mutex::new(None),
+            hub,
+        }
+    }
+
+    pub(crate) fn lock(&self) -> MutexGuard<'_, Option<Projects>> {
+        self.slot.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Broadcasts model changes as `upsert` / `remove` events.
+    pub(crate) fn publish(&self, events: &[ProjectEvent]) {
+        for event in events {
+            self.hub.publish(&upsert_or_remove(event));
+        }
+    }
+
+    /// Runs `change` on the model and publishes its events; `None` without a model. A `debounced` change arms the
+    /// timer for its write.
+    fn change<T>(
+        &self,
+        debounced: bool,
+        change: impl FnOnce(&mut Projects) -> Result<Outcome<T>, ErrorBody>,
+    ) -> Option<Result<T, ErrorBody>> {
+        let mut guard = self.lock();
+        let model = guard.as_mut()?;
+        let done = change(model);
+        let writer = Arc::clone(model.writer());
+        drop(guard);
+        Some(done.map(|done| {
+            if debounced {
+                self.arm_flush(writer.wait_ms());
+            }
+            self.publish(&done.events);
+            done.value
+        }))
+    }
+
+    /// Arms the timer for a debounced write due in `wait_ms`, if one is pending.
+    fn arm_flush(&self, wait_ms: Option<u64>) {
+        if let Some(ms) = wait_ms {
+            self.hub
+                .flush_at(WORKSPACE_FLUSH, Instant::now() + Duration::from_millis(ms));
+        }
+    }
+
+    /// The timer reached a debounce deadline: the due write is published (a failure is retried after another
+    /// window).
+    fn flush_due(&self) {
+        let Some(writer) = self.lock().as_ref().map(|model| Arc::clone(model.writer())) else {
+            return;
+        };
+        writer.poll();
+        if let Some(err) = writer.take_background_error() {
+            tracing::warn!(%err, "cannot publish workspace.json; retrying");
+        }
+        self.arm_flush(writer.wait_ms());
+    }
+}
+
+/// A cosmetic change's outcome: logged, never an answer.
+fn cosmetic<T>(what: &str, id: &TermId, done: Option<Result<T, ErrorBody>>) {
+    if let Some(Err(err)) = done {
+        tracing::warn!(terminal = %id, error = %err.message, "cannot record the terminal {what}");
+    }
+}
+
+fn unchanged<T>(value: T) -> Outcome<T> {
+    Outcome {
+        value,
+        events: Vec::new(),
+    }
+}
+
+impl Records for Model {
+    fn terminals(&self) -> Vec<TerminalRec> {
+        self.lock()
+            .as_ref()
+            .map(|model| model.workspace().terminals.clone())
+            .unwrap_or_default()
+    }
+
+    fn add(&self, rec: TerminalRec) -> Result<(), ErrorBody> {
+        self.change(false, |model| model.record_terminal(rec)).unwrap_or(Ok(()))
+    }
+
+    fn remove(&self, id: &TermId) -> Result<(), ErrorBody> {
+        self.change(false, |model| model.forget_terminal(id)).unwrap_or(Ok(()))
+    }
+
+    fn end(&self, id: &TermId, state: TermState) -> Result<(), ErrorBody> {
+        self.change(false, |model| {
+            model
+                .set_terminal_states(|rec| (rec.id == *id && rec.state == TermState::Running).then(|| state.clone()))
+                .map(|_| unchanged(()))
+        })
+        .unwrap_or(Ok(()))
+    }
+
+    fn set_cwd(&self, id: &TermId, cwd: &str) {
+        let done = self.change(true, |model| model.set_terminal_cwd(id, cwd).map(unchanged));
+        cosmetic("cwd", id, done);
+    }
+
+    fn set_title(&self, id: &TermId, title: Option<&str>) -> Result<(), ErrorBody> {
+        self.change(true, |model| model.rename_terminal(id, title).map(unchanged))
+            .map_or(Ok(()), |done| done.map(drop))
+    }
+
+    fn move_to(&self, id: &TermId, order: usize) -> Result<(), ErrorBody> {
+        self.change(true, |model| model.move_terminal(id, order))
+            .map_or(Ok(()), |done| done.map(drop))
+    }
+}
+
+/// The wire event of a model change.
+fn upsert_or_remove(event: &ProjectEvent) -> EventBody {
+    match event {
+        ProjectEvent::Upsert { project } => EventBody::Upsert {
+            kind: RecordKind::Project,
+            value: serde_json::to_value(project).unwrap_or(Value::Null),
+        },
+        ProjectEvent::Remove { id } => EventBody::Remove {
+            kind: RecordKind::Project,
+            id: id.as_str().to_owned(),
+        },
+    }
+}
+
 /// State shared by the accept thread, the client threads and the timer thread.
 pub(crate) struct Shared {
     pub(crate) hub: Arc<Hub>,
@@ -143,8 +286,8 @@ pub(crate) struct Shared {
     prefs: Mutex<Prefs>,
     /// Where they persist; `None` keeps them in memory only.
     core_file: Option<Arc<CoreFile>>,
-    /// The workspace model `project.*` runs on; `None` without one (or once the drain took it back).
-    pub(crate) projects: Mutex<Option<Projects>>,
+    /// The workspace model `project.*` and the terminals' records run on.
+    pub(crate) projects: Arc<Model>,
 }
 
 /// The facts the terminals of a daemon described by `info` and serving `socket` need.
@@ -175,8 +318,13 @@ impl Shared {
     ) -> Self {
         let hub = Arc::new(hub);
         let facts = term_facts(&config.info, &config.socket, shell_dir);
+        let projects = Arc::new(Model::new(Arc::clone(&hub)));
         Shared {
-            terminals: Terminals::new(Arc::clone(&hub) as Arc<dyn Host>, facts),
+            terminals: Terminals::new(
+                Arc::clone(&hub) as Arc<dyn Host>,
+                facts,
+                Arc::clone(&projects) as Arc<dyn Records>,
+            ),
             hub,
             info: config.info,
             cap: config.queue_cap,
@@ -188,7 +336,7 @@ impl Shared {
             stopped: Condvar::new(),
             prefs: Mutex::new(Prefs::default()),
             core_file: None,
-            projects: Mutex::new(None),
+            projects,
         }
     }
 
@@ -380,7 +528,7 @@ impl Server {
             shared.prefs = Mutex::new(prefs);
             shared.core_file = Some(core);
         }
-        shared.projects = Mutex::new(projects);
+        *shared.projects.lock() = projects;
         let shared = Arc::new(shared);
         let timer = {
             let shared = Arc::clone(&shared);
@@ -396,6 +544,7 @@ impl Server {
                                 shared.request_stop(StopKind::Idle);
                             }
                         }
+                        Deadline::Flush(WORKSPACE_FLUSH) => shared.projects.flush_due(),
                         Deadline::Flush(key) => shared.terminals.flush(key),
                     });
                 })?
@@ -437,11 +586,7 @@ impl Server {
     /// Takes the workspace model back for the drain (after [`Server::close_admission`]); a request still
     /// running finishes first.
     pub fn take_projects(&self) -> Option<Projects> {
-        self.shared
-            .projects
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take()
+        self.shared.projects.lock().take()
     }
 
     /// Closes admission: from now on every request is answered `busy`.

@@ -53,6 +53,49 @@ fn global_chords_pass_to_the_root_dispatcher() {
     );
 }
 
+/// The zoom chords are app-global (D29 exception): they never reach the program; `Ctrl+Shift+-` still does.
+#[test]
+fn zoom_chords_never_reach_the_terminal() {
+    case(
+        "zoom_chords_never_reach_the_terminal",
+        Some("AC-KEY-02"),
+        "c3-main",
+        "interact",
+        || {
+            let mut t = open();
+            t.driver.keys("ctrl-= ctrl-+ ctrl-- ctrl-0");
+            assert!(t.take_sent().is_empty(), "a zoom chord reached the PTY");
+            assert_eq!(t.take_propagated(), ["ctrl-=", "ctrl-+", "ctrl--", "ctrl-0"]);
+            t.driver.keys("ctrl-shift--");
+            assert_eq!(t.take_sent(), [b"\x1f".to_vec()]);
+            assert!(t.take_propagated().is_empty());
+        },
+    );
+}
+
+/// `"zoom.out" = "none"` gives `Ctrl+-` back to the program; the other zoom chords stay the app's.
+#[test]
+fn ac_key_04_unbound_zoom_out_gives_ctrl_minus_to_the_terminal() {
+    case(
+        "ac_key_04_unbound_zoom_out_gives_ctrl_minus_to_the_terminal",
+        Some("AC-KEY-04"),
+        "c3-main",
+        "interact",
+        || {
+            let keys: BTreeMap<String, String> = [("zoom.out".to_string(), "none".to_string())].into();
+            let (keymap, warnings) = Keymap::from_config(&keys, DEFAULT_KEYS.iter().map(|(id, _)| *id));
+            assert!(warnings.is_empty(), "{warnings:?}");
+            let mut t = Term::open(1.0, SMALL, keymap, false);
+            t.driver.keys("ctrl--");
+            assert_eq!(t.take_sent(), [b"\x1f".to_vec()]);
+            assert!(t.take_propagated().is_empty());
+            t.driver.keys("ctrl-=");
+            assert!(t.take_sent().is_empty());
+            assert_eq!(t.take_propagated(), ["ctrl-="]);
+        },
+    );
+}
+
 #[test]
 fn ac_key_04_rebinding_to_none_gives_the_chord_to_the_terminal() {
     case(

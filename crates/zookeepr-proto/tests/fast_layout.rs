@@ -8,7 +8,8 @@ use std::path::PathBuf;
 
 use zookeepr_proto::layout::{
     DirFacts, Env, Facts, Inputs, Layout, LayoutError, Platform, SOCKET_MAX_BYTES, SocketSource, Untrusted, absolutize,
-    check_dir, hash8, is_absolute, normalize, normalize_windows_path, resolve, state_dir, wsl_instance_root,
+    check_dir, config_dir, hash8, is_absolute, normalize, normalize_windows_path, resolve, state_dir,
+    wsl_instance_root,
 };
 
 const UID: u32 = 1000;
@@ -222,6 +223,46 @@ fn state_dir_equals_layout_state_without_facts() {
     assert_eq!(
         state_dir(Platform::Linux, &env, "/work"),
         Ok(p(&format!("{long}/state")))
+    );
+}
+
+#[test]
+fn config_dir_equals_layout_config_without_facts() {
+    // The app's `config.toml` directory (M1.U24 reads `app.start_at_login`): the same value `resolve` reports.
+    let cases = [
+        (
+            Platform::Linux,
+            Env::new().with("ZOOKEEPR_HOME", "./a/../h/"),
+            "/work/h/config",
+        ),
+        (Platform::Linux, home_env(), "/home/u/.config/zookeepr"),
+        (
+            Platform::Linux,
+            home_env().with("XDG_CONFIG_HOME", "/xc"),
+            "/xc/zookeepr",
+        ),
+        (
+            Platform::Windows,
+            Env::new()
+                .with("USERPROFILE", "C:\\Users\\u")
+                .with("APPDATA", "C:\\Users\\u\\AppData\\Roaming")
+                .with("LOCALAPPDATA", "C:\\Users\\u\\AppData\\Local"),
+            "C:\\Users\\u\\AppData\\Roaming\\zookeepr",
+        ),
+    ];
+    for (platform, env, want) in cases {
+        let cwd = if platform == Platform::Windows {
+            "C:\\work"
+        } else {
+            "/work"
+        };
+        let config = config_dir(platform, &env, cwd).expect("config dir");
+        assert_eq!(config, p(want), "{platform:?} {env:?}");
+        assert_eq!(config, run(platform, &env, &Fake::default()).expect("layout").config);
+    }
+    assert_eq!(
+        config_dir(Platform::Linux, &Env::new(), "/work"),
+        Err(LayoutError::MissingVar("HOME"))
     );
 }
 

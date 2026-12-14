@@ -8,6 +8,9 @@
 //!
 //! Paint order inside the strip: drag gap, `+`, caption buttons, the bottom hairline, then the tabs, so the
 //! active tab's `bg` covers the hairline and opens into the terminal (AC-TABS-03).
+//!
+//! The strip height and the title and tooltip text follow the UI zoom ([`UiZoom`]); titles are measured at the
+//! zoomed size, so the tab widths follow within their limits. Icons and spacing stay.
 
 use std::{cell::RefCell, rc::Rc};
 
@@ -21,11 +24,13 @@ use gpui::{
 use crate::{
     ui::{
         fonts::ui_font,
+        root::UiZoom,
         test_ids::ui_id,
         theme::{self, Color, StatusGlyph},
         titlebar::{self, CaptionDrag},
     },
     vm::{
+        metrics::ZoomStep,
         rail::{Tone, Tooltip},
         tabs::{
             ADD_BUTTON, ADD_GLYPH, CLOSE_GLYPH, COLLAPSED_LABEL_GAP, COLLAPSED_LABEL_PADDING_LEFT,
@@ -67,8 +72,8 @@ fn state_style(status: TabStatus) -> theme::StateStyle {
     }
 }
 
-/// Width of `text` in the tab title style (Geist 13 regular), logical px.
-fn text_width(window: &Window, text: &str) -> f32 {
+/// Width of `text` in the tab title style (Geist regular at `size`, 13 at 100 %), logical px.
+fn text_width(window: &Window, text: &str, size: f32) -> f32 {
     if text.is_empty() {
         return 0.0;
     }
@@ -82,7 +87,7 @@ fn text_width(window: &Window, text: &str) -> f32 {
     };
     let line = window
         .text_system()
-        .shape_line(SharedString::from(text.to_string()), px(TITLE_SIZE), &[run], None);
+        .shape_line(SharedString::from(text.to_string()), px(size), &[run], None);
     f32::from(line.width)
 }
 
@@ -187,7 +192,7 @@ impl Tabs {
         }
     }
 
-    fn tab(&self, index: usize, span: Span, cx: &mut Context<Self>) -> AnyElement {
+    fn tab(&self, index: usize, span: Span, zoom: ZoomStep, cx: &mut Context<Self>) -> AnyElement {
         let tab = &self.model.tabs()[index];
         let ink = tone_color(tab.tone());
         let id = tab.id.clone();
@@ -232,7 +237,7 @@ impl Tabs {
             .top_0()
             .left(px(span.x))
             .w(px(span.w))
-            .h(px(HEIGHT))
+            .h(px(zoom.scaled(HEIGHT)))
             .flex()
             .flex_row()
             .items_center()
@@ -263,7 +268,7 @@ impl Tabs {
                     .min_w_0()
                     .truncate()
                     .font(ui_font(400))
-                    .text_size(px(TITLE_SIZE))
+                    .text_size(px(zoom.scaled(TITLE_SIZE)))
                     .text_color(ink)
                     .child(tab.title.clone()),
                 format!("tabs.tab.title:{id}"),
@@ -305,12 +310,14 @@ impl Tabs {
         ui_id(el, element_id).into_any_element()
     }
 
-    /// `tabs.worktree`: the show-panel tool and the worktree name, while the panel is collapsed (AC-TABS-17).
-    fn label(&self, text: &str, cx: &mut Context<Self>) -> AnyElement {
+    /// `tabs.worktree`: the show-panel tool (`tabs.show_panel`) and the worktree name, while the panel is collapsed
+    /// (AC-TABS-17); it ends above the strip's bottom hairline, as the disconnected root draws it.
+    fn label(&self, text: &str, zoom: ZoomStep, cx: &mut Context<Self>) -> AnyElement {
         let toggle = glyph(PANEL_TOGGLE_GLYPH, HARNESS_ICON, theme::MUTED);
         ui_id(
             div()
-                .size_full()
+                .w_full()
+                .h(px(zoom.scaled(HEIGHT) - HAIRLINE))
                 .flex()
                 .flex_row()
                 .items_center()
@@ -321,24 +328,24 @@ impl Tabs {
                 .border_color(theme::LINE)
                 .child(ui_id(
                     div()
-                        .id("tabs.worktree.toggle")
+                        .id("tabs.show_panel")
                         .flex()
                         .flex_none()
                         .items_center()
                         .justify_center()
                         .w(px(COLLAPSED_TOGGLE_WIDTH))
-                        .h(px(HEIGHT))
+                        .h_full()
                         .child(toggle)
                         .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(TabsEvent::ShowPanel)))
                         .tooltip(|_, cx| tooltip(TOOLTIP_SHOW_PANEL, cx)),
-                    "tabs.worktree.toggle",
+                    "tabs.show_panel",
                 ))
                 .child(
                     div()
                         .flex_none()
                         .whitespace_nowrap()
                         .font(ui_font(400))
-                        .text_size(px(TITLE_SIZE))
+                        .text_size(px(zoom.scaled(TITLE_SIZE)))
                         .text_color(theme::MUTED)
                         .child(text.to_string()),
                 ),
@@ -350,9 +357,20 @@ impl Tabs {
 
 impl Render for Tabs {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let widths = self.model.tabs().iter().map(|t| text_width(window, &t.title)).collect();
+        let zoom = UiZoom::get(cx);
+        let height = zoom.scaled(HEIGHT);
+        let title_size = zoom.scaled(TITLE_SIZE);
+        let widths = self
+            .model
+            .tabs()
+            .iter()
+            .map(|t| text_width(window, &t.title, title_size))
+            .collect();
         self.model.set_title_widths(widths);
-        let label_w = self.model.label().map(|text| label_width(text_width(window, text)));
+        let label_w = self
+            .model
+            .label()
+            .map(|text| label_width(text_width(window, text, title_size)));
         let input = self.model.layout_input(label_w);
         let chrome = self.model.chrome();
 
@@ -360,9 +378,13 @@ impl Render for Tabs {
             .model
             .spans()
             .into_iter()
-            .map(|(i, span)| self.tab(i, span, cx))
+            .map(|(i, span)| self.tab(i, span, zoom, cx))
             .collect();
-        let label = self.model.label().map(str::to_string).map(|text| self.label(&text, cx));
+        let label = self
+            .model
+            .label()
+            .map(str::to_string)
+            .map(|text| self.label(&text, zoom, cx));
         let add = ui_id(
             glyph(ADD_GLYPH, ICON_SMALL, theme::MUTED)
                 .id("tabs.add")
@@ -385,7 +407,7 @@ impl Render for Tabs {
             .map(|((hit, glyph), tip)| {
                 let weak = cx.entity().downgrade();
                 let key = titlebar::caption_key(hit);
-                let button = titlebar::caption_button(hit, glyph, chrome, move |_, cx| {
+                let button = titlebar::caption_button(hit, glyph, chrome, height, move |_, cx| {
                     let _ = weak.update(cx, |_, cx| cx.emit(TabsEvent::CloseWindow));
                 })
                 .tooltip(move |_, cx| cx.new(|_| StripTooltip(tip.clone())).into());
@@ -413,7 +435,7 @@ impl Render for Tabs {
                     .top_0()
                     .left(px(span.x))
                     .w(px(span.w))
-                    .h(px(HEIGHT))
+                    .h(px(height))
                     .child(el)
             };
             let viewport = ui_id(
@@ -422,7 +444,7 @@ impl Render for Tabs {
                     .top_0()
                     .left(px(layout.viewport.x))
                     .w(px(layout.viewport.w))
-                    .h(px(HEIGHT))
+                    .h(px(height))
                     .overflow_hidden()
                     .on_scroll(wheel)
                     .child(
@@ -431,7 +453,7 @@ impl Render for Tabs {
                             .top_0()
                             .left(px(-layout.offset))
                             .w(px(content))
-                            .h(px(HEIGHT))
+                            .h(px(height))
                             .children(tabs),
                     ),
                 "tabs.viewport",
@@ -469,7 +491,7 @@ impl Render for Tabs {
                 .id("tabs")
                 .relative()
                 .w_full()
-                .h(px(HEIGHT))
+                .h(px(height))
                 .flex_none()
                 .bg(theme::BG)
                 .on_drag_move::<DraggedTab>(cx.listener(|this, event: &DragMoveEvent<DraggedTab>, _, cx| {
@@ -503,7 +525,7 @@ fn tooltip(text: &str, cx: &mut App) -> gpui::AnyView {
 struct StripTooltip(Tooltip);
 
 impl Render for StripTooltip {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let title = StyledText::new(self.0.title.clone()).with_highlights(self.0.chord().map(|range| {
             (
                 range,
@@ -522,7 +544,7 @@ impl Render for StripTooltip {
                 .border_color(theme::LINE_STRONG)
                 .rounded(px(theme::RADIUS_MAX))
                 .font(ui_font(400))
-                .text_size(px(TOOLTIP_SIZE))
+                .text_size(UiZoom::px(cx, TOOLTIP_SIZE))
                 .text_color(theme::FG)
                 .child(title),
             "tooltip",

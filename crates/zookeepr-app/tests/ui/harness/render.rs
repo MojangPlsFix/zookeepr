@@ -108,6 +108,9 @@ pub struct Driver {
     /// `ui.json`/`config.toml` here once the app reads them (M1.U3).
     #[allow(dead_code)]
     pub home: PathBuf,
+    /// The FakeCore the root is connected to (scenarios on `app-root` with a data base).
+    #[cfg(target_os = "linux")]
+    pub core: Option<super::fake_core::Connected>,
 }
 
 /// A fresh per-scenario home under the cargo tmp dir.
@@ -198,6 +201,8 @@ impl Driver {
             missing,
             root_notifies,
             home: scenario_home(&fixture.id),
+            #[cfg(target_os = "linux")]
+            core: None,
         }
     }
 
@@ -264,8 +269,14 @@ impl Driver {
         )
     }
 
-    fn draw(&mut self) -> (Vec<UiIdRecord>, Option<RgbaImage>) {
-        let pixels = self.backend.has_pixels();
+    /// Runs until parked and lays out and paints one frame without reading it back (lets views fit their bounds).
+    pub fn frame(&mut self) {
+        self.cx.run_until_parked();
+        self.draw(false);
+    }
+
+    fn draw(&mut self, readback: bool) -> (Vec<UiIdRecord>, Option<RgbaImage>) {
+        let pixels = readback && self.backend.has_pixels();
         self.cx
             .update_window(self.window, |_, window, cx| {
                 UiIds::clear(cx);
@@ -286,10 +297,10 @@ impl Driver {
     pub fn capture(&mut self) -> Shot {
         self.cx.run_until_parked();
         let want = self.device_size();
-        let (mut records, mut image) = self.draw();
+        let (mut records, mut image) = self.draw(true);
         // 0.3.0 has no rendered-frame-size guard: redraw once if the readback has a stale size.
         if image.as_ref().is_some_and(|image| image.dimensions() != want) {
-            (records, image) = self.draw();
+            (records, image) = self.draw(true);
         }
         if let Some(image) = &image {
             assert_eq!(

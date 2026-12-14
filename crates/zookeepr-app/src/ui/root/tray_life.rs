@@ -1,0 +1,215 @@
+//! The root without its window (M1.U23, D12): closing the window drops the window, its terminal views and every
+//! window-bound subscription, and keeps the root, its connections and the event pump. Tray-only, events still
+//! update the connections (terminals, projects, reconnects, quit-and-stop answers); `app.activate` and
+//! `focus_requested` ask the app to show the window again ([`RootEvent::ShowWindow`]). A new window binds the same
+//! root: no reconnect, no new `events.subscribe`, the previous selection.
+
+use gpui::{AppContext as _, Context, Task, Window};
+
+use super::{
+    CORE_STOP, Chrome, Inbox, Incoming, Mirrors, PathPrompt, ProjectsEvent, QuitProgress, QuitStop, RailAction,
+    RootEvent, RootView, TabsEvent, Update, ViewInput, close_exited, record_stop, view_for,
+};
+
+/// The strip's chrome before any window exists; the first bound window replaces it.
+pub(super) const DETACHED_CHROME: Chrome = if cfg!(windows) {
+    Chrome::Windows
+} else {
+    Chrome::LinuxServer
+};
+
+/// The event pump: every batch goes to the window when one is bound, else to the tray-only handler. It lives as
+/// long as the root's session, independent of any window.
+pub(super) fn pump(inbox: Inbox, cx: &mut Context<RootView>) -> Task<()> {
+    cx.spawn(async move |this, cx| {
+        loop {
+            let batch = inbox.next().await;
+            let Ok(window) = this.read_with(cx, |root, _| root.window) else {
+                break;
+            };
+            let mut batch = Some(batch);
+            if let Some(handle) = window {
+                let _ = cx.update_window(handle, |_, window, cx| {
+                    if let Some(batch) = batch.take() {
+                        let _ = this.update(cx, |root, cx| root.on_batch(batch, window, cx));
+                    }
+                });
+            }
+            // No window, or it closed before its close handler ran.
+            if let Some(batch) = batch
+                && this.update(cx, |root, cx| root.on_batch_headless(batch, cx)).is_err()
+            {
+                break;
+            }
+        }
+    })
+}
+
+impl RootView {
+    /// Whether a window shows the root.
+    pub fn has_window(&self) -> bool {
+        self.window.is_some()
+    }
+
+    /// Where a running "Quit and stop all terminals" stands; `None` when none runs.
+    pub fn quit_progress(&self) -> Option<QuitProgress> {
+        self.session.as_ref()?.quit.as_ref().map(QuitStop::progress)
+    }
+
+    /// Binds the root to `window`: focus, bounds, and the window-scoped subscriptions of the panel, strip and
+    /// rail. Replaces any earlier binding.
+    pub(super) fn bind_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.window = Some(window.window_handle());
+        window.focus(&self.focus, cx);
+        let mut subs = vec![
+            cx.observe_window_bounds(window, |this, window, cx| this.record_bounds(window, cx)),
+            cx.subscribe_in(
+                &self.projects,
+                window,
+                |this, _, event: &ProjectsEvent, window, cx| match event {
+                    ProjectsEvent::Selected(id) => {
+                        cx.emit(RootEvent::SelectProject(id.clone()));
+                        // Connected: the strip shows the selected project's tabs.
+                        if this.session.is_some() {
+                            this.refresh_tabs(window, cx);
+                            this.push_views(window, cx);
+                        }
+                    }
+                    ProjectsEvent::AddRequested => this.open_add_project(PathPrompt::new(), window, cx),
+                },
+            ),
+        ];
+        if let Some(s) = &self.session {
+            subs.push(
+                cx.subscribe_in(&s.tabs, window, |this, _, event: &TabsEvent, window, cx| {
+                    this.tabs_event(event.clone(), window, cx)
+                }),
+            );
+            subs.push(
+                cx.subscribe_in(&s.rail, window, |this, _, action: &RailAction, window, cx| {
+                    this.rail_action(action.clone(), window, cx)
+                }),
+            );
+            subs.push(cx.observe_window_activation(window, |this, window, cx| this.push_views(window, cx)));
+        }
+        self.window_subs = subs;
+        if self.session.is_some() {
+            self.refresh_phase(window, cx);
+        }
+    }
+
+    /// Shows the root in a new `window` (tray Open, `app.activate`, the first window of a tray-only start): the
+    /// previous tab is attached again and painted by its new mirror.
+    pub fn attach_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.record_bounds(window, cx);
+        self.bind_window(window, cx);
+        let Some(s) = self.session.as_ref() else { return };
+        let active = s.active.clone();
+        self.select_tab(active, window, cx);
+        self.refresh_tabs(window, cx);
+        self.push_views(window, cx);
+    }
+
+    /// The window is gone (AC-TRAY-01): its views, terminal mirrors and attach streams are released, `ui.json` is
+    /// written, and every connection is told `app.view{visible:false,focused:false}`. The connections stay.
+    pub fn detach_window(&mut self, cx: &mut Context<Self>) {
+        self.flush();
+        self.window = None;
+        self.window_subs.clear();
+        self.palette = None;
+        self.prompt = None;
+        self.dialog = None;
+        if let Some(s) = self.session.as_mut() {
+            s.mirrors = Mirrors::default();
+            for conn in &mut s.envs {
+                let attached: Vec<String> = conn.plan.attached().map(str::to_owned).collect();
+                for id in attached {
+                    if let (Some(stream), Some(wire)) = (conn.stream_of(&id), conn.wire()) {
+                        wire.close(stream);
+                    }
+                    conn.plan.forget(&id);
+                }
+            }
+        }
+        self.push_hidden_views();
+        cx.notify();
+    }
+
+    /// The tray's "Quit and stop all terminals": the same confirmation as the palette's `core.stop`.
+    pub fn confirm_quit_and_stop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.run_action(CORE_STOP, window, cx);
+    }
+
+    /// `app.view{visible:false,focused:false}` on every connection.
+    fn push_hidden_views(&mut self) {
+        let Some(s) = self.session.as_mut() else { return };
+        let input = ViewInput {
+            shown: false,
+            ..ViewInput::default()
+        };
+        for conn in &mut s.envs {
+            let view = view_for(&conn.spec.id, &input);
+            conn.push_view(view);
+        }
+    }
+
+    fn on_batch_headless(&mut self, batch: Vec<Incoming>, cx: &mut Context<Self>) {
+        let now = self.now_ms(cx);
+        for incoming in batch {
+            let Some(s) = self.session.as_mut() else { return };
+            let Some(conn) = s.envs.get_mut(incoming.env) else {
+                continue;
+            };
+            for update in conn.on_item(incoming.link, incoming.item, now) {
+                self.apply_headless(incoming.env, update, cx);
+            }
+        }
+    }
+
+    /// One update while tray-only. What only a window shows (phase, tabs, streams) is rebuilt when one is bound.
+    fn apply_headless(&mut self, env: usize, update: Update, cx: &mut Context<Self>) {
+        let Some(s) = self.session.as_mut() else { return };
+        let selected = env == s.selected;
+        match update {
+            Update::Subscribed => {
+                if selected {
+                    *s.tab_wire.borrow_mut() = s.envs[env].wire().cloned();
+                }
+                let grid = s.grid.get();
+                s.envs[env].resync(grid);
+                self.push_hidden_views();
+            }
+            Update::Terminals => close_exited(s, env),
+            Update::Projects if selected => {
+                let rows = s.envs[env].projects();
+                self.set_projects(&rows, cx);
+            }
+            Update::Lost { .. } => {
+                if selected {
+                    *s.tab_wire.borrow_mut() = None;
+                }
+                if s.quit.is_none() {
+                    self.schedule_retry(env, cx);
+                }
+            }
+            Update::Stopped(result) => record_stop(s, env, result, cx),
+            Update::Activate(target) => {
+                if let Some(terminal) = target.terminal {
+                    s.active = Some(terminal.as_str().to_owned());
+                }
+                cx.emit(RootEvent::ShowWindow);
+            }
+            Update::FocusRequested(target) => {
+                if let Some(terminal) = target.terminal {
+                    s.active = Some(terminal.as_str().to_owned());
+                }
+                if let Some(project) = target.project {
+                    self.projects.update(cx, |p, cx| p.select(project.as_str(), cx));
+                }
+                cx.emit(RootEvent::ShowWindow);
+            }
+            Update::Failed(message) => eprintln!("zookeepr-app: {message}"),
+            _ => {}
+        }
+    }
+}

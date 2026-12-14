@@ -4,6 +4,10 @@
 //! `usage.refresh`); the rest are app-only ids from PLAN §Keybindings. Cut features (DECISIONS §Scope review:
 //! jump to most urgent, clear status, send next chord, worktree prune, MRU tab switching) have no entry.
 //! Chords come from the [`Keymap`], never from this table, so `[keys]` rebinding moves palette hints too.
+//!
+//! Every entry names the milestone that delivers it (ROADMAP, ACCEPTANCE `Milestone`). The palettes list only the
+//! actions of [`BUILT`] and earlier, so a later milestone's action (worktrees are M2) is never offered before it
+//! works; the keymap keeps every id, so `[keys]` stays valid across milestones.
 
 use std::borrow::Cow;
 
@@ -12,6 +16,7 @@ use gpui::Keystroke;
 use crate::vm::{
     env_chooser::Chooser,
     keymap::{Chord, Key, Keymap},
+    metrics::ZoomPick,
     palette::PaletteItem,
 };
 
@@ -28,6 +33,18 @@ pub enum Ctx {
     Palette,
 }
 
+/// A ROADMAP milestone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Milestone {
+    M1,
+    M2,
+    M3,
+    M4,
+}
+
+/// The last milestone this build delivers: the palettes list its actions and earlier ones.
+pub const BUILT: Milestone = Milestone::M1;
+
 /// One registry entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ActionDef {
@@ -35,57 +52,72 @@ pub struct ActionDef {
     /// Palette row title (sentence case, R17).
     pub title: &'static str,
     pub ctx: Ctx,
+    /// The milestone that delivers the action.
+    pub since: Milestone,
 }
 
-const fn def(id: &'static str, title: &'static str, ctx: Ctx) -> ActionDef {
-    ActionDef { id, title, ctx }
+impl ActionDef {
+    /// Whether this build delivers the action, so a palette may list it.
+    pub fn available(&self) -> bool {
+        self.since <= BUILT
+    }
 }
+
+const fn def(id: &'static str, title: &'static str, ctx: Ctx, since: Milestone) -> ActionDef {
+    ActionDef { id, title, ctx, since }
+}
+
+use Milestone::{M1, M2, M3, M4};
 
 /// Opens the palette; the only action the palette does not list.
 pub const PALETTE_OPEN: &str = "palette.open";
 
 /// Every action, in palette order (ties of the scorer keep this order).
+///
+/// Milestones: tabs, panel, zoom, config and quit (M1.U13, U14, U19, U20, U25), Add project (M1.U22); worktrees,
+/// groups, project editing, reordering, filter and Go to project (M2.U1–U5); Go to session, the Agents list and
+/// the skills page (M3); usage (M4).
 pub const ACTIONS: &[ActionDef] = &[
-    def(PALETTE_OPEN, "Command palette", Ctx::Global),
-    def("tab.new", "New tab…", Ctx::Palette),
-    def("tab.close", "Close tab", Ctx::Terminal),
-    def("tab.next", "Next tab", Ctx::Global),
-    def("tab.prev", "Previous tab", Ctx::Global),
-    def("tab.rename", "Rename tab…", Ctx::Palette),
-    def("tab.move_left", "Move tab left", Ctx::Terminal),
-    def("tab.move_right", "Move tab right", Ctx::Terminal),
-    def("worktree.create", "New worktree…", Ctx::Palette),
-    def("worktree.next", "Next worktree", Ctx::Global),
-    def("worktree.prev", "Previous worktree", Ctx::Global),
-    def("worktree.rename", "Rename worktree…", Ctx::List),
-    def("worktree.move", "Move worktree to group…", Ctx::Palette),
-    def("worktree.remove", "Remove worktree…", Ctx::List),
-    def("project.add", "Add project…", Ctx::Palette),
-    def("project.goto", "Go to project…", Ctx::Palette),
-    def("project.rename", "Edit project…", Ctx::List),
-    def("project.remove", "Remove project…", Ctx::List),
-    def("group.create", "New group…", Ctx::List),
-    def("session.goto", "Go to session…", Ctx::Palette),
-    def("panel.search", "Filter projects", Ctx::Global),
-    def("sidebar.focus", "Focus projects", Ctx::Global),
-    def("agents.focus", "Focus agents", Ctx::Global),
-    def("sidebar.toggle", "Toggle panel", Ctx::Global),
-    def("panel.reset_width", "Reset panel width", Ctx::Global),
-    def("project.move_up", "Move project up", Ctx::List),
-    def("project.move_down", "Move project down", Ctx::List),
-    def("worktree.move_up", "Move worktree up", Ctx::List),
-    def("worktree.move_down", "Move worktree down", Ctx::List),
-    def("edit.copy", "Copy", Ctx::Terminal),
-    def("edit.paste", "Paste", Ctx::Terminal),
-    def("zoom.in", "Zoom in", Ctx::Global),
-    def("zoom.out", "Zoom out", Ctx::Global),
-    def("zoom.reset", "Reset zoom", Ctx::Global),
-    def("usage.refresh", "Refresh usage", Ctx::Global),
-    def("config.open", "Open config", Ctx::Global),
-    def("config.reload", "Reload config", Ctx::Global),
-    def("skills.open", "Manage agent skills", Ctx::Global),
-    def("logs.open", "Open logs folder", Ctx::Global),
-    def("core.stop", "Quit and stop all terminals", Ctx::Global),
+    def(PALETTE_OPEN, "Command palette", Ctx::Global, M1),
+    def("tab.new", "New tab…", Ctx::Palette, M1),
+    def("tab.close", "Close tab", Ctx::Terminal, M1),
+    def("tab.next", "Next tab", Ctx::Global, M1),
+    def("tab.prev", "Previous tab", Ctx::Global, M1),
+    def("tab.rename", "Rename tab…", Ctx::Palette, M1),
+    def("tab.move_left", "Move tab left", Ctx::Terminal, M1),
+    def("tab.move_right", "Move tab right", Ctx::Terminal, M1),
+    def("worktree.create", "New worktree…", Ctx::Palette, M2),
+    def("worktree.next", "Next worktree", Ctx::Global, M2),
+    def("worktree.prev", "Previous worktree", Ctx::Global, M2),
+    def("worktree.rename", "Rename worktree…", Ctx::List, M2),
+    def("worktree.move", "Move worktree to group…", Ctx::Palette, M2),
+    def("worktree.remove", "Remove worktree…", Ctx::List, M2),
+    def("project.add", "Add project…", Ctx::Palette, M1),
+    def("project.goto", "Go to project…", Ctx::Palette, M2),
+    def("project.rename", "Edit project…", Ctx::List, M2),
+    def("project.remove", "Remove project…", Ctx::List, M2),
+    def("group.create", "New group…", Ctx::List, M2),
+    def("session.goto", "Go to session…", Ctx::Palette, M3),
+    def("panel.search", "Filter projects", Ctx::Global, M2),
+    def("sidebar.focus", "Focus projects", Ctx::Global, M2),
+    def("agents.focus", "Focus agents", Ctx::Global, M3),
+    def("sidebar.toggle", "Toggle panel", Ctx::Global, M1),
+    def("panel.reset_width", "Reset panel width", Ctx::Global, M1),
+    def("project.move_up", "Move project up", Ctx::List, M2),
+    def("project.move_down", "Move project down", Ctx::List, M2),
+    def("worktree.move_up", "Move worktree up", Ctx::List, M2),
+    def("worktree.move_down", "Move worktree down", Ctx::List, M2),
+    def("edit.copy", "Copy", Ctx::Terminal, M1),
+    def("edit.paste", "Paste", Ctx::Terminal, M1),
+    def("zoom.in", "Zoom in", Ctx::Global, M1),
+    def("zoom.out", "Zoom out", Ctx::Global, M1),
+    def("zoom.reset", "Reset zoom", Ctx::Global, M1),
+    def("usage.refresh", "Refresh usage", Ctx::Global, M4),
+    def("config.open", "Open config", Ctx::Global, M1),
+    def("config.reload", "Reload config", Ctx::Global, M1),
+    def("skills.open", "Manage agent skills", Ctx::Global, M3),
+    def("logs.open", "Open logs folder", Ctx::Global, M1),
+    def("core.stop", "Quit and stop all terminals", Ctx::Global, M1),
 ];
 
 /// The rows of the settings palette the rail settings button opens, in order (AC-RAIL-15, D47).
@@ -109,12 +141,19 @@ fn item(action: &'static ActionDef, keymap: &Keymap) -> PaletteItem {
     }
 }
 
-/// The `Ctrl+Shift+P` rows: every action except `palette.open`, with chords from `keymap`.
+/// The `Ctrl+Shift+P` rows: every [available](ActionDef::available) action except `palette.open`, with chords
+/// from `keymap`, then the zoom lists (`Zoom: N %` for the terminal, `UI zoom: N %` for the chrome; the user's
+/// 2026-12-14 decision).
 pub fn command_items(keymap: &Keymap) -> Vec<PaletteItem> {
     ACTIONS
         .iter()
-        .filter(|a| a.id != PALETTE_OPEN)
+        .filter(|a| a.id != PALETTE_OPEN && a.available())
         .map(|a| item(a, keymap))
+        .chain(ZoomPick::all().map(|pick| PaletteItem {
+            id: pick.id(),
+            title: Cow::Owned(pick.title()),
+            chord: None,
+        }))
         .collect()
 }
 
@@ -126,11 +165,12 @@ pub fn command_items_with_envs(keymap: &Keymap, chooser: &Chooser) -> Vec<Palett
     items
 }
 
-/// The settings palette rows (AC-RAIL-15).
+/// The settings palette rows that this build delivers (AC-RAIL-15: `Manage agent skills` joins in M3).
 pub fn settings_items(keymap: &Keymap) -> Vec<PaletteItem> {
     SETTINGS
         .iter()
         .filter_map(|id| find(id))
+        .filter(|a| a.available())
         .map(|a| item(a, keymap))
         .collect()
 }
@@ -198,9 +238,10 @@ mod tests {
 
     #[test]
     fn environment_rows_follow_the_actions() {
-        use crate::vm::rail::{Distro, EnvState, RailInput, RailModel};
+        use crate::vm::rail::{Distro, EnvState, NativeOs, RailInput, RailModel};
         let envs = RailModel::build(&RailInput {
             native: Some(EnvState::Connected),
+            host: NativeOs::Windows,
             distros: vec![Distro {
                 name: "Arch".into(),
                 state: EnvState::Stopped,
@@ -219,6 +260,60 @@ mod tests {
         let titles: Vec<_> = items[plain..].iter().map(|i| i.title.to_string()).collect();
         assert_eq!(titles, ["Environment: Windows", "Environment: Arch"]);
         assert_eq!(items[..plain], command_items(&keymap)[..]);
+    }
+
+    #[test]
+    fn palettes_list_only_the_built_milestones_actions() {
+        let keymap = Keymap::defaults();
+        let ids: Vec<&str> = command_items(&keymap).iter().map(|i| i.id).collect();
+        for a in ACTIONS.iter().filter(|a| a.id != PALETTE_OPEN) {
+            assert_eq!(ids.contains(&a.id), a.since <= BUILT, "{} ({:?})", a.id, a.since);
+        }
+        // Worktrees are M2: M1 offers no worktree action, reorder included.
+        assert_eq!(BUILT, Milestone::M1);
+        assert!(ids.iter().all(|id| !id.starts_with("worktree.")), "{ids:?}");
+        for id in [
+            "project.add",
+            "tab.new",
+            "sidebar.toggle",
+            "panel.reset_width",
+            "config.open",
+            "core.stop",
+        ] {
+            assert!(ids.contains(&id), "{id}");
+        }
+        for id in [
+            "project.move_up",
+            "session.goto",
+            "skills.open",
+            "usage.refresh",
+            "group.create",
+        ] {
+            assert!(!ids.contains(&id), "{id}");
+        }
+        assert!(Milestone::M1 < Milestone::M2 && Milestone::M3 < Milestone::M4);
+        // The settings palette keeps its order and drops the M3 skills page.
+        let settings: Vec<&str> = settings_items(&keymap).iter().map(|i| i.id).collect();
+        assert_eq!(settings, ["config.open", "logs.open"]);
+    }
+
+    #[test]
+    fn zoom_rows_follow_the_actions() {
+        let keymap = Keymap::defaults();
+        let items = command_items(&keymap);
+        let actions = ACTIONS.iter().filter(|a| a.id != PALETTE_OPEN && a.available()).count();
+        let zoom = &items[actions..];
+        assert_eq!(zoom.len(), 26);
+        let row = zoom.iter().find(|i| i.title == "Zoom: 90 %").expect("Zoom: 90 %");
+        assert_eq!((row.id, row.chord), ("zoom.terminal.90", None));
+        let row = zoom
+            .iter()
+            .find(|i| i.title == "UI zoom: 125 %")
+            .expect("UI zoom: 125 %");
+        assert_eq!(row.id, "zoom.ui.125");
+        // The chorded actions keep their rows and show the first chord.
+        let zoom_in = items.iter().find(|i| i.id == "zoom.in").expect("zoom.in");
+        assert_eq!(zoom_in.chord.map(|c| c.to_string()).as_deref(), Some("Ctrl+="));
     }
 
     #[test]

@@ -18,10 +18,10 @@ use std::time::{Duration, Instant};
 
 use gpui::{AppContext as _, Entity};
 use zookeepr_app::conn::Launch;
+use zookeepr_app::conn::Wire;
 use zookeepr_app::conn::env::EnvSpec;
 use zookeepr_app::conn::instance::{self, Instance};
 use zookeepr_app::conn::mirror::{MirrorFeed, StreamPort, StreamSink};
-use zookeepr_app::conn::{Wire, bin_name};
 use zookeepr_app::ui::root::RootView;
 use zookeepr_app::ui::terminal_view::{ByteSource as _, InputSink as _};
 use zookeepr_app::vm::conn_state::{Banner, Phase};
@@ -34,7 +34,7 @@ use crate::harness::{
     Backend, case,
     render::{Driver, new_context},
     scenario::Fixture,
-    target_dir,
+    zookeepr_bin,
 };
 use crate::term_view::{SMALL, Term};
 
@@ -183,24 +183,8 @@ fn fixture(id: &str) -> Fixture {
         size: Some([1280.0, 800.0]),
         scales: vec![1.0],
         clock: String::new(),
+        step: Vec::new(),
     }
-}
-
-/// The `zookeepr` binary under test.
-fn zookeepr_bin() -> PathBuf {
-    let path = match std::env::var_os("ZOOKEEPR_TEST_BIN_DIR") {
-        Some(dir) => PathBuf::from(dir).join(bin_name()),
-        None => {
-            let profile = if cfg!(debug_assertions) { "debug" } else { "release" };
-            target_dir().join(profile).join(bin_name())
-        }
-    };
-    assert!(
-        path.is_file(),
-        "{} is missing: run `cargo build -p zookeepr --bin zookeepr` (or set ZOOKEEPR_TEST_BIN_DIR)",
-        path.display()
-    );
-    path
 }
 
 /// A temp `ZOOKEEPR_HOME` (short, for the socket path limit) with a fake `HOME`; its core is killed on drop.

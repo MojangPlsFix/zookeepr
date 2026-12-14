@@ -64,6 +64,7 @@ exclude_globs = [                      # out of scope (D18a); exclusion wins ove
   "**/*_tests.rs",                         # unit-test modules
   "crates/zookeepr-app/src/font_files.rs", # embedded font data and licence table
   "crates/zookeepr-app/src/win_job.rs",    # Windows job objects and CREATE_NO_WINDOW spawn (syscalls)
+  "crates/zookeepr-app/src/tray_sys/**",   # tray icon and Run value IO (Shell_NotifyIconW, StatusNotifierItem over D-Bus); decisions live in vm/tray.rs and vm/autostart.rs
   "crates/zookeepr-app/src/dozen.rs",      # process bootstrap: WSL-only self re-exec (D25a)
   "**/build.rs",                           # build scripts
   "crates/*/src/main.rs",                  # entry points hand off to modules

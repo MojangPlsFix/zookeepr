@@ -54,6 +54,10 @@ enum Pending {
     ProjectAdd {
         path: String,
     },
+    /// `terminal.list` read before closing `terminal`, for its foreground program.
+    CloseCheck {
+        terminal: String,
+    },
     /// `core.stop` of "Quit and stop all terminals".
     Stop,
     /// The result is not used; an error is reported.
@@ -97,6 +101,8 @@ pub enum Update {
     FocusRequested(FocusRequested),
     /// The core answered `core.stop` (or was gone).
     Stopped(StopResult),
+    /// The terminals were read again for closing this tab: its `foreground` is current.
+    CloseChecked(String),
     /// A request failed; shown in the log only.
     Failed(String),
 }
@@ -237,6 +243,15 @@ impl EnvConn {
             None => json!({}),
         };
         self.live_request(TERMINAL_NEW, params, Pending::TerminalNew)
+    }
+
+    /// `terminal.list` before closing tab `id`: the answer refreshes every tab's foreground program and ends in
+    /// [`Update::CloseChecked`], where the close confirmation is decided.
+    pub fn check_close(&mut self, id: &str) -> bool {
+        let pending = Pending::CloseCheck {
+            terminal: id.to_owned(),
+        };
+        self.live_request(TERMINAL_LIST, json!({}), pending)
     }
 
     /// `terminal.close`: kills the program and removes the tab.
@@ -423,6 +438,10 @@ impl EnvConn {
             Pending::TerminalList => {
                 self.terminals = serde_json::from_value(value).unwrap_or_default();
                 vec![Update::Terminals]
+            }
+            Pending::CloseCheck { terminal } => {
+                self.terminals = serde_json::from_value(value).unwrap_or_default();
+                vec![Update::Terminals, Update::CloseChecked(terminal)]
             }
             Pending::ProjectList => {
                 let rows = value.as_array().map(|a| a.iter().filter_map(project_row).collect());
@@ -837,6 +856,28 @@ mod tests {
         assert_eq!(c.state.banner(6, "Linux").map(|b| b.key()), Some("degraded"));
         let activate = event(EventBody::AppActivate(Activate::default()));
         assert_eq!(c.on_item(link, activate, 7), [Update::Activate(Activate::default())]);
+    }
+
+    /// M1.U14: closing a running tab reads the terminals again; the answer carries the program in front.
+    #[test]
+    fn close_check_refreshes_the_foreground_program() {
+        let (mut c, rx, link) = conn();
+        c.on_item(link, welcome(Persistence::Durable), 1);
+        c.on_item(link, ok(3, json!({"seq": 0})), 2);
+        c.on_item(link, ok(4, json!([info("t_1")])), 2);
+        assert_eq!(c.terminals[0].foreground, None);
+        sent(&rx);
+        assert!(c.check_close("t_1"));
+        let requests = methods(&sent(&rx));
+        assert_eq!(
+            requests.iter().map(|(_, m)| m.as_str()).collect::<Vec<_>>(),
+            [TERMINAL_LIST]
+        );
+        let mut busy = info("t_1");
+        busy["foreground"] = json!("sleep");
+        let updates = c.on_item(link, ok(requests[0].0, json!([busy])), 3);
+        assert_eq!(updates, [Update::Terminals, Update::CloseChecked("t_1".into())]);
+        assert_eq!(c.terminals[0].foreground.as_deref(), Some("sleep"));
     }
 
     #[test]

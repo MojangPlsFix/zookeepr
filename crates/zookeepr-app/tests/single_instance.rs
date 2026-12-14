@@ -1,14 +1,23 @@
 //! `app.lock` (M1.U21; D9, D52, AC-CORE-39): the lock is an OS file lock in the app state dir, so a crashed app
-//! (here a `flock` holder killed with SIGKILL) frees it and the next launch is primary; an app in another
-//! `ZOOKEEPR_HOME` is independent. The second launch itself (activation through the core, exit 0) is the UI
-//! suite's `conn::ac_tray_25_second_launch_activates_the_first`, against a real core.
+//! (here a holder process killed with `Child::kill`, SIGKILL / `TerminateProcess`) frees it and the next launch is
+//! primary; an app in another `ZOOKEEPR_HOME` is independent. The second launch itself (activation through the
+//! core, exit 0) is the UI suite's `conn::ac_tray_25_second_launch_activates_the_first`, against a real core.
+//!
+//! The holder is this test binary re-run as [`hold_helper`] with [`HOLD_ENV`] set, so the test needs no shell
+//! tools and runs on every OS.
 
+use std::io::{BufRead as _, BufReader, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
-use zookeepr_app::conn::instance::{self, Instance, LOCK_FILE};
+use zookeepr_app::conn::instance::{self, Instance};
+
+/// Set (to a state dir) only in the holder process: [`hold_helper`] takes the lock there and waits to be killed.
+const HOLD_ENV: &str = "ZOOKEEPR_TEST_SINGLE_INSTANCE_HOLD";
+/// What the holder prints once it holds the lock.
+const HELD: &str = "zk-single-instance-held";
 
 struct Home(PathBuf);
 
@@ -36,19 +45,42 @@ impl Drop for Home {
     }
 }
 
-/// Another process holding `app.lock` (an app that has not crashed yet): one process, so `kill -9` of it is a
-/// crash of the holder.
+/// The holder: with [`HOLD_ENV`] set, takes `app.lock` as an app would and keeps it until killed. A no-op test
+/// otherwise.
+#[test]
+fn hold_helper() {
+    let Some(state) = std::env::var_os(HOLD_ENV) else {
+        return;
+    };
+    let lock = instance::acquire(Path::new(&state)).expect("holder: app.lock");
+    assert!(matches!(lock, Instance::Primary(_)), "holder: the lock was not free");
+    let mut out = std::io::stdout();
+    writeln!(out, "{HELD}").expect("holder: stdout");
+    out.flush().expect("holder: stdout");
+    // Killed by the test long before this ends; the deadline only bounds an orphaned holder.
+    std::thread::sleep(Duration::from_secs(60));
+    drop(lock);
+}
+
+/// Another process holding `app.lock` (an app that has not crashed yet); returns once it holds it.
 fn hold(state: &Path) -> Child {
-    let child = Command::new("sh")
-        .args(["-c", "exec 9>>\"$1\" && flock 9 && exec sleep 30", "sh"])
-        .arg(state.join(LOCK_FILE))
+    let mut child = Command::new(std::env::current_exe().expect("test binary"))
+        .args(["--exact", "hold_helper", "--nocapture", "--test-threads=1"])
+        .env(HOLD_ENV, state)
         .stdin(Stdio::null())
+        .stdout(Stdio::piped())
         .spawn()
-        .expect("sh + flock (util-linux)");
-    let start = Instant::now();
-    while matches!(instance::acquire(state).expect("probe"), Instance::Primary(_)) {
-        assert!(start.elapsed() < Duration::from_secs(5), "flock never took the lock");
-        std::thread::sleep(Duration::from_millis(10));
+        .expect("holder");
+    let stdout = child.stdout.take().expect("holder stdout");
+    let held = BufReader::new(stdout)
+        .lines()
+        .map_while(Result::ok)
+        // libtest prints `test hold_helper ... ` without a newline before the holder's own output.
+        .any(|line| line.contains(HELD));
+    if !held {
+        let _ = child.kill();
+        let status = child.wait();
+        panic!("the holder never took the lock: {status:?}");
     }
     child
 }
@@ -66,11 +98,13 @@ fn lock_released_on_crash_and_per_home() {
         instance::acquire(&b.state()).expect("lock"),
         Instance::Primary(_)
     ));
-    // kill -9 of A frees the lock: the next launch is primary.
-    app_a.kill().expect("kill -9");
+    // A crash of A (killed, no cleanup) frees the lock: the next launch is primary. Windows may release a dead
+    // process's locks a moment after it exits, so this polls briefly.
+    app_a.kill().expect("kill the holder");
     app_a.wait().expect("reap");
-    assert!(matches!(
-        instance::acquire(&a.state()).expect("lock"),
-        Instance::Primary(_)
-    ));
+    let start = Instant::now();
+    while matches!(instance::acquire(&a.state()).expect("lock"), Instance::Secondary) {
+        assert!(start.elapsed() < Duration::from_secs(5), "the lock outlived its holder");
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }

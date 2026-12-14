@@ -1,7 +1,10 @@
 //! `Instance` / `TestHome` (testing/E2E.md §2.2, §2.13): one isolated installation under a short `<h>`, its
 //! daemons, and its cleanup.
 //!
-//! `<h>` is `/tmp/zk/<8 hex>` (or a named subdirectory of it, [`InstanceBuilder::home_name`]) holding:
+//! `<h>` is `target/zk/<8 hex>`, on the binaries' filesystem so installs are hard links, or `/tmp/zk/<8 hex>` when
+//! that socket path would be too long (or a named subdirectory of either, [`InstanceBuilder::home_name`]). A root
+//! is removed when its instance drops; roots left by a killed test process are pruned (with whatever still runs
+//! for them) when the next instance is built. It holds:
 //! - `home/`: the fake `HOME`, with fingerprinted read-only sentinels `.claude`, `.agents`, `.codex`, `.config`,
 //!   `.local` (AC-ENV-11) and fixture bash rc files;
 //! - `install/`: a mini install dir shaped like the release archive (hard links of the binaries under test), whose
@@ -118,7 +121,7 @@ pub fn fingerprint(dir: &Path) -> u64 {
 }
 
 struct Home {
-    /// `/tmp/zk/<8 hex>`: everything of the instance, removed at the end.
+    /// `<roots>/<8 hex>`: everything of the instance, removed at the end.
     base: PathBuf,
     /// `<h>`, the `ZOOKEEPR_HOME`.
     root: PathBuf,
@@ -133,23 +136,97 @@ struct Home {
 #[derive(Clone)]
 pub struct TestHome(Arc<Home>);
 
-fn link_or_copy(from: &Path, to: &Path) {
+/// Installs `from` at `to` without copying: a hard link (the install dir shaped like the release archive), else a
+/// symlink when the roots are on another filesystem than the binaries. Never a copy: the debug app alone is
+/// ~850 MB per instance.
+fn link(from: &Path, to: &Path) {
     if fs::hard_link(from, to).is_err() {
-        fs::copy(from, to).must(format!("copy {} to {}", from.display(), to.display()));
+        std::os::unix::fs::symlink(from, to).must(format!("link {} to {}", to.display(), from.display()));
     }
 }
 
-fn unique_base() -> PathBuf {
+/// Where instance roots live, preferably on the binaries' filesystem (`target/zk/`, so installs are hard links).
+pub const TARGET_ROOTS: &str = "zk";
+
+/// The fallback parent when `target/zk/<8 hex>/<name>/run/core.sock` would exceed the socket limit (AC-ENV-08).
+pub const TMP_ROOTS: &str = "/tmp/zk";
+
+/// `<parent>/<8 hex>[/<name>]/run/core.sock`, as long as it gets.
+pub fn socket_len(parent: &Path, name: Option<&str>) -> usize {
+    parent.as_os_str().len() + "/12345678".len() + name.map_or(0, |n| n.len() + 1) + "/run/core.sock".len()
+}
+
+/// The parent of a new instance root: `target/zk/` when the socket path fits, else `/tmp/zk/`.
+pub fn roots_parent(target: &Path, name: Option<&str>) -> PathBuf {
+    let preferred = target.join(TARGET_ROOTS);
+    if socket_len(&preferred, name) <= zookeepr_proto::layout::SOCKET_MAX_BYTES {
+        preferred
+    } else {
+        PathBuf::from(TMP_ROOTS)
+    }
+}
+
+/// `<base>/.owner`: the pid and start time of the test process that owns a root.
+const OWNER: &str = ".owner";
+
+/// How old a root without an owner record must be before it is taken for an abandoned one (its creator writes
+/// the record right after `mkdir`).
+const UNOWNED_GRACE: Duration = Duration::from_secs(60);
+
+/// Whether the root `base` belongs to no live test process (a test killed before its `Drop` ran).
+fn abandoned(base: &Path) -> bool {
+    match fs::read_to_string(base.join(OWNER)) {
+        Ok(text) => {
+            let mut fields = text.split_whitespace().map(str::parse::<u64>);
+            match (fields.next(), fields.next()) {
+                (Some(Ok(pid)), Some(Ok(start))) => !u32::try_from(pid).is_ok_and(|pid| procs::alive(pid, start)),
+                _ => true,
+            }
+        }
+        Err(_) => fs::metadata(base)
+            .and_then(|m| m.modified())
+            .is_ok_and(|t| t.elapsed().unwrap_or_default() > UNOWNED_GRACE),
+    }
+}
+
+/// Removes the roots under `parent` whose test process is gone, after killing whatever still runs for them (a
+/// daemon with live terminals never idle-exits). Matching is on the root path only.
+pub fn prune_abandoned(parent: &Path) {
+    for entry in fs::read_dir(parent).into_iter().flatten().flatten() {
+        let base = entry.path();
+        if !entry.file_type().is_ok_and(|t| t.is_dir()) || !abandoned(&base) {
+            continue;
+        }
+        for p in procs::scan(&base, false) {
+            procs::kill9(p.pid, p.stat.start);
+        }
+        remove_tree(&base);
+    }
+}
+
+fn unique_base(name: Option<&str>) -> PathBuf {
     static N: AtomicU32 = AtomicU32::new(0);
-    let parent = Path::new("/tmp/zk");
-    fs::create_dir_all(parent).must("create /tmp/zk");
-    let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o1777));
+    static PRUNE: std::sync::Once = std::sync::Once::new();
+    PRUNE.call_once(|| {
+        prune_abandoned(&crate::workspace_target().join(TARGET_ROOTS));
+        prune_abandoned(Path::new(TMP_ROOTS));
+    });
+    let parent = roots_parent(&crate::workspace_target(), name);
+    fs::create_dir_all(&parent).must(format!("create {}", parent.display()));
+    if parent == Path::new(TMP_ROOTS) {
+        let _ = fs::set_permissions(&parent, fs::Permissions::from_mode(0o1777));
+    }
+    let me = std::process::id();
+    let owner = format!("{me} {}\n", procs::start_time(me).unwrap_or_default());
     loop {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-        let salt = format!("{}-{}-{nanos}", std::process::id(), N.fetch_add(1, Ordering::Relaxed));
+        let salt = format!("{me}-{}-{nanos}", N.fetch_add(1, Ordering::Relaxed));
         let base = parent.join(format!("{:08x}", fnv64(salt.as_bytes()) as u32));
         match fs::create_dir(&base) {
-            Ok(()) => return base,
+            Ok(()) => {
+                fs::write(base.join(OWNER), &owner).must("write the root's owner");
+                return base;
+            }
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(err) => panic!("create {}: {err}", base.display()),
         }
@@ -158,7 +235,7 @@ fn unique_base() -> PathBuf {
 
 impl TestHome {
     fn create(name: Option<&str>, bootstrap: Vec<(String, String)>, virtual_clock: bool) -> TestHome {
-        let base = unique_base();
+        let base = unique_base(name);
         let root = name.map_or_else(|| base.clone(), |n| base.join(n));
         let root_str = root.to_str().must("<h> is UTF-8").to_owned();
         let layout = resolve(&Inputs {
@@ -194,15 +271,15 @@ impl TestHome {
         }
         let bins = bin_dir();
         let zookeepr = crate::bin("zookeepr");
-        link_or_copy(&zookeepr, &root.join("install").join("zookeepr"));
+        link(&zookeepr, &root.join("install").join("zookeepr"));
         let app = bins.join("zookeepr-app");
         if app.is_file() {
-            link_or_copy(&app, &root.join("install").join("zookeepr-app"));
+            link(&app, &root.join("install").join("zookeepr-app"));
         }
         for helper in HELPERS {
             let path = bins.join(helper);
             if path.is_file() {
-                link_or_copy(&path, &root.join("fakebin").join(helper));
+                link(&path, &root.join("fakebin").join(helper));
             }
         }
 
@@ -245,7 +322,7 @@ impl TestHome {
         &self.0.root
     }
 
-    /// `/tmp/zk/<8 hex>` (equal to `<h>` unless the home is named).
+    /// `<roots>/<8 hex>` (equal to `<h>` unless the home is named).
     pub fn base(&self) -> &Path {
         &self.0.base
     }
@@ -380,7 +457,7 @@ impl InstanceBuilder {
         self
     }
 
-    /// `<h>` is `/tmp/zk/<8 hex>/<name>` (spaces, non-ASCII: AC-ENV-16, AC-ENV-09).
+    /// `<h>` is `<roots>/<8 hex>/<name>` (spaces, non-ASCII: AC-ENV-16, AC-ENV-09).
     pub fn home_name(mut self, name: &str) -> Self {
         self.home_name = Some(name.to_owned());
         self
@@ -594,6 +671,58 @@ mod tests {
         assert_ne!(fingerprint(&dir), mode);
         remove_tree(&dir);
         assert!(!dir.exists());
+    }
+
+    #[test]
+    fn roots_prefer_the_target_dir_while_the_socket_fits() {
+        let short = Path::new("/w/target");
+        assert_eq!(
+            socket_len(&short.join("zk"), None),
+            "/w/target/zk/12345678/run/core.sock".len()
+        );
+        assert_eq!(
+            socket_len(Path::new("/p"), Some("a b")),
+            "/p/12345678/a b/run/core.sock".len()
+        );
+        assert_eq!(roots_parent(short, None), short.join("zk"));
+        assert_eq!(roots_parent(short, Some("zk home/тест-🦒")), short.join("zk"));
+        // The limit itself still fits; one byte more falls back to /tmp/zk.
+        let room = zookeepr_proto::layout::SOCKET_MAX_BYTES - socket_len(Path::new(""), None) - "/zk".len();
+        let exact = PathBuf::from(format!("/{}", "t".repeat(room - 1)));
+        assert_eq!(roots_parent(&exact, None), exact.join("zk"));
+        let over = PathBuf::from(format!("/{}", "t".repeat(room)));
+        assert_eq!(roots_parent(&over, None), PathBuf::from(TMP_ROOTS));
+    }
+
+    #[test]
+    fn abandoned_roots_are_pruned_live_ones_kept() {
+        let parent = std::env::temp_dir().join(format!("zk-prune-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&parent);
+        let me = std::process::id();
+        let start = procs::start_time(me).unwrap();
+        let root = |name: &str, owner: Option<String>| {
+            let dir = parent.join(name);
+            fs::create_dir_all(dir.join("home/.claude")).unwrap();
+            fs::set_permissions(dir.join("home/.claude"), fs::Permissions::from_mode(0o555)).unwrap();
+            if let Some(owner) = owner {
+                fs::write(dir.join(OWNER), owner).unwrap();
+            }
+            dir
+        };
+        let live = root("live", Some(format!("{me} {start}\n")));
+        let dead = root("dead", Some(format!("{me} {}\n", start + 1)));
+        let garbled = root("garbled", Some("x".to_owned()));
+        let fresh = root("fresh", None);
+        prune_abandoned(&parent);
+        assert!(
+            live.exists() && fresh.exists(),
+            "a live owner, or a root being created, is kept"
+        );
+        assert!(
+            !dead.exists() && !garbled.exists(),
+            "an owner that is gone (or unreadable) is pruned"
+        );
+        remove_tree(&parent);
     }
 
     #[test]

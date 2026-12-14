@@ -25,3 +25,5 @@ libvulkan1
 libegl1
 libegl-mesa0
 libgl1-mesa-dri
+# The tray suite (M1.U23, `tests/tray_dbus.rs`): a private session bus from `dbus-daemon --session`.
+dbus

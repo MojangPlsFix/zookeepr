@@ -21,17 +21,17 @@ use crate::vm::{
     tabs::{Harness, TabStatus},
 };
 
-// Copy (`ui-spec [copy]` where the spec has the string; PROPOSED strings follow the same structure, R13, R17).
+// Copy (`ui-spec [copy]`, R13, R17).
 
 /// `copy.confirm_title_working`.
 pub const TITLE_WORKING: &str = "Close a working agent?";
 /// `copy.confirm_action_close_tab`.
 pub const ACTION_CLOSE_TAB: &str = "Close tab";
-/// PROPOSED: title for a shell with a foreground child.
+/// `copy.confirm_title_running`: a shell with a foreground child.
 pub const TITLE_RUNNING: &str = "Close a running program?";
-/// PROPOSED: title for an agent waiting for the user.
+/// `copy.confirm_title_blocked`: an agent waiting for the user.
 pub const TITLE_BLOCKED: &str = "Close a blocked agent?";
-/// PROPOSED: title and action of the quit-and-stop dialog.
+/// `copy.confirm_title_quit_stop`, `copy.confirm_body_quit_stop`, `copy.confirm_action_quit_stop`.
 pub const TITLE_QUIT_STOP: &str = "Quit and stop all terminals?";
 pub const BODY_QUIT_STOP: &str = "Every terminal in every environment stops and its program ends.";
 pub const ACTION_QUIT_STOP: &str = "Stop all terminals";
@@ -600,6 +600,7 @@ mod tests {
     fn env(id: &str, state: EnvState) -> EnvButton {
         EnvButton {
             id: id.into(),
+            name: id.into(),
             icon: EnvIcon::Linux,
             state,
             selected: false,
@@ -649,5 +650,25 @@ mod tests {
             QuitProgress::Exit
         );
         assert_eq!(QuitStop::new(&[]).progress(), QuitProgress::Exit);
+    }
+
+    /// The dialog copy is the spec's `[copy]` (accepted by the user on 2026-12-14).
+    #[test]
+    fn copy_matches_the_spec() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/ui/ui-spec.toml");
+        let spec: toml::Table =
+            toml::from_str(&std::fs::read_to_string(path).expect("read ui-spec.toml")).expect("parse ui-spec.toml");
+        let copy = spec["copy"].as_table().expect("[copy]");
+        for (key, ours) in [
+            ("confirm_title_working", TITLE_WORKING),
+            ("confirm_action_close_tab", ACTION_CLOSE_TAB),
+            ("confirm_title_running", TITLE_RUNNING),
+            ("confirm_title_blocked", TITLE_BLOCKED),
+            ("confirm_title_quit_stop", TITLE_QUIT_STOP),
+            ("confirm_body_quit_stop", BODY_QUIT_STOP),
+            ("confirm_action_quit_stop", ACTION_QUIT_STOP),
+        ] {
+            assert_eq!(copy[key].as_str(), Some(ours), "copy.{key}");
+        }
     }
 }

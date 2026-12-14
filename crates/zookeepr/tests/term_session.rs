@@ -494,8 +494,8 @@ fn screens_never_reach_disk() {
     let sentinel = format!("ZK-SCROLLBACK-SENTINEL-{}", std::process::id());
     let term = Term::with_hooks(
         &temp,
-        "i=0; while [ $i -lt 100 ]; do echo \"$ZK_SENTINEL\"; i=$((i+1)); done",
-        &[("ZK_SENTINEL", &sentinel)],
+        "i=0; while [ $i -lt 100 ]; do echo \"$ZOOKEEPR_TEST_SENTINEL\"; i=$((i+1)); done",
+        &[("ZOOKEEPR_TEST_SENTINEL", &sentinel)],
         Hooks::new(),
     );
     assert_eq!(term.exit().code, Some(0));

@@ -20,11 +20,14 @@ fn layout_bootstrap_and_fake_home() {
         .bootstrap_env("ZOOKEEPR_TEST_FAULT", "none")
         .build();
     let root = inst.root();
-    assert!(
-        root.starts_with("/tmp/zk") && root.as_os_str().len() == "/tmp/zk/".len() + 8,
-        "{}",
-        root.display()
-    );
+    let parent = zookeepr_testkit::instance::roots_parent(&zookeepr_testkit::workspace_target(), None);
+    assert_eq!(root.parent(), Some(parent.as_path()), "{}", root.display());
+    assert_eq!(root.file_name().unwrap().len(), 8);
+    // Installed by link, never by copy: the same inode (hard link) or a symlink to the built binary.
+    use std::os::unix::fs::MetadataExt;
+    let built = std::fs::metadata(zookeepr_testkit::bin("zookeepr")).unwrap();
+    let installed = std::fs::metadata(inst.zookeepr()).unwrap();
+    assert_eq!((installed.dev(), installed.ino()), (built.dev(), built.ino()));
     assert_eq!(inst.socket(), root.join("run/core.sock"));
     assert!(inst.socket().as_os_str().len() < 106);
     let bootstrap = std::fs::read_to_string(root.join("test/bootstrap.toml")).unwrap();
@@ -60,7 +63,7 @@ fn direct_daemon_virtual_clock_and_exit() {
     let inst = Instance::builder().virtual_clock().build();
     let mut daemon = inst.start_daemon_direct();
     assert!(daemon.is_alive());
-    assert_eq!(daemon.exe().as_deref(), Some(inst.zookeepr().as_path()));
+    assert_eq!(daemon.exe(), std::fs::canonicalize(inst.zookeepr()).ok());
     assert_eq!(daemon.core_status()["start_class"], "clean");
     let clock = inst.clock();
     assert_eq!(clock.advance(Duration::from_secs(30)), VIRTUAL_EPOCH_MS + 30_000);

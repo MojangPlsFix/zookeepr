@@ -372,6 +372,12 @@ pub fn state_dir(platform: Platform, env: &Env, cwd: &str) -> Result<PathBuf, La
     Ok(roots(platform, env, cwd, home.as_deref())?.state.into())
 }
 
+/// The config directory alone (`config.toml`): exactly [`Layout::config`], without [`resolve`]'s filesystem facts.
+pub fn config_dir(platform: Platform, env: &Env, cwd: &str) -> Result<PathBuf, LayoutError> {
+    let home = env.get("ZOOKEEPR_HOME").map(|h| absolutize(platform, cwd, h));
+    Ok(roots(platform, env, cwd, home.as_deref())?.config.into())
+}
+
 struct Roots {
     config: String,
     state: String,

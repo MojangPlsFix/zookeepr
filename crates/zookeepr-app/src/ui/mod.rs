@@ -21,4 +21,5 @@ pub mod test_ids;
 pub mod text_input;
 pub mod theme;
 pub mod titlebar;
+pub mod tray;
 pub mod window;

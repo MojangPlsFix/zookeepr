@@ -1,0 +1,386 @@
+//! Unit tests of the registry's records (M1.D7: written before the program starts, ended before the end is
+//! announced, forgotten on close; earlier runs listed until closed) and of `foreground` on a real PTY (M1.U14).
+
+use zookeepr_proto::model::{EnvId, TermId};
+
+use super::*;
+
+/// What the fake records and host saw, in order.
+type Log = Arc<Mutex<Vec<String>>>;
+
+struct Book {
+    recs: Mutex<Vec<TerminalRec>>,
+    log: Log,
+    /// `add` refuses with this.
+    refuse: Option<ErrorBody>,
+}
+
+impl Records for Book {
+    fn terminals(&self) -> Vec<TerminalRec> {
+        lock(&self.recs).clone()
+    }
+
+    fn add(&self, rec: TerminalRec) -> Result<(), ErrorBody> {
+        if let Some(err) = &self.refuse {
+            return Err(err.clone());
+        }
+        lock(&self.log).push("add".to_owned());
+        lock(&self.recs).push(rec);
+        Ok(())
+    }
+
+    fn remove(&self, id: &TermId) -> Result<(), ErrorBody> {
+        let mut recs = lock(&self.recs);
+        let at = recs.iter().position(|rec| rec.id == *id).ok_or_else(|| not_found(id))?;
+        recs.remove(at);
+        lock(&self.log).push("remove".to_owned());
+        Ok(())
+    }
+
+    fn end(&self, id: &TermId, state: TermState) -> Result<(), ErrorBody> {
+        lock(&self.log).push(format!("end {state:?}"));
+        for rec in lock(&self.recs).iter_mut() {
+            if rec.id == *id && rec.state == TermState::Running {
+                rec.state = state.clone();
+            }
+        }
+        Ok(())
+    }
+
+    fn set_cwd(&self, id: &TermId, cwd: &str) {
+        for rec in lock(&self.recs).iter_mut().filter(|rec| rec.id == *id) {
+            rec.last_cwd = Some(EnvPath(cwd.to_owned()));
+        }
+    }
+
+    fn set_title(&self, id: &TermId, title: Option<&str>) -> Result<(), ErrorBody> {
+        lock(&self.log).push(format!("title {title:?}"));
+        for rec in lock(&self.recs).iter_mut().filter(|rec| rec.id == *id) {
+            rec.title_user = title.map(str::to_owned);
+        }
+        Ok(())
+    }
+
+    fn move_to(&self, id: &TermId, order: usize) -> Result<(), ErrorBody> {
+        lock(&self.log).push(format!("move {id} {order}"));
+        Ok(())
+    }
+}
+
+struct Events {
+    log: Log,
+    bodies: Mutex<Vec<EventBody>>,
+}
+
+impl Host for Events {
+    fn publish(&self, body: &EventBody) {
+        let line = match body {
+            EventBody::Upsert { value, .. } => format!("upsert running={}", value["running"]),
+            EventBody::Remove { id, .. } => format!("remove event {id}"),
+            _ => "other".to_owned(),
+        };
+        lock(&self.log).push(line);
+        lock(&self.bodies).push(body.clone());
+    }
+
+    fn set_live(&self, _live: u32) {}
+
+    fn flush_at(&self, _key: u64, _at: Instant) {}
+}
+
+struct Fixture {
+    terms: Terminals,
+    book: Arc<Book>,
+    events: Arc<Events>,
+    log: Log,
+}
+
+fn fixture(recs: Vec<TerminalRec>, refuse: Option<ErrorBody>) -> Fixture {
+    let log = Log::default();
+    let book = Arc::new(Book {
+        recs: Mutex::new(recs),
+        log: Arc::clone(&log),
+        refuse,
+    });
+    let events = Arc::new(Events {
+        log: Arc::clone(&log),
+        bodies: Mutex::default(),
+    });
+    let facts = Facts {
+        env: EnvId::Native,
+        home: std::env::temp_dir(),
+        socket: PathBuf::from("/nonexistent/core.sock"),
+        bin_dir: PathBuf::new(),
+        shell_dir: None,
+        login_path: false,
+        persistence: zookeepr_proto::handshake::Persistence::Durable,
+    };
+    let terms = Terminals::new(
+        Arc::clone(&events) as Arc<dyn Host>,
+        facts,
+        Arc::clone(&book) as Arc<dyn Records>,
+    );
+    Fixture {
+        terms,
+        book,
+        events,
+        log,
+    }
+}
+
+impl Fixture {
+    fn log(&self) -> Vec<String> {
+        lock(&self.log).clone()
+    }
+
+    fn recs(&self) -> Vec<TerminalRec> {
+        lock(&self.book.recs).clone()
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn create(f: &Fixture, argv: &[&str]) -> Result<TerminalInfo, ErrorBody> {
+    let params = TerminalNew {
+        argv: argv.iter().map(|arg| (*arg).to_owned()).collect(),
+        title: Some("job".to_owned()),
+        ..TerminalNew::default()
+    };
+    f.terms.create(params, Creator::App, &Settings::default(), None)
+}
+
+#[cfg(target_os = "linux")]
+fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
+    let deadline = Instant::now() + std::time::Duration::from_secs(10);
+    while !done() {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+fn target(id: &TerminalId) -> TerminalTarget {
+    TerminalTarget { id: id.clone() }
+}
+
+/// AC-PERSIST-15 (unit): the record is written before the program starts and holds `exited` before the
+/// `upsert` with `running:false` goes out; closing forgets it before the `remove` event.
+#[cfg(target_os = "linux")]
+#[test]
+fn records_lead_the_lifecycle_events() {
+    let f = fixture(Vec::new(), None);
+    let info = create(&f, &["sh", "-c", "exit 3"]).expect("created");
+    let rec = f.recs().into_iter().next().expect("recorded");
+    assert_eq!(rec.id, info.id);
+    assert_eq!(
+        rec.kind,
+        TermKind::Command {
+            argv: vec!["sh".to_owned(), "-c".to_owned(), "exit 3".to_owned()]
+        }
+    );
+    assert!(rec.argv[0].ends_with("/sh"), "the resolved program: {:?}", rec.argv);
+    assert_eq!(rec.argv[1..], ["-c", "exit 3"]);
+    assert_eq!(rec.start_cwd.as_str(), std::env::temp_dir().to_string_lossy());
+    assert_eq!(rec.title_user.as_deref(), Some("job"));
+    assert_eq!(rec.created_by, Creator::App);
+    assert_eq!(rec.size, settings::new_grid(None));
+    assert_eq!(f.log()[0], "add", "recorded before anything is announced");
+
+    wait_until("the exit", || f.log().contains(&"upsert running=false".to_owned()));
+    let log = f.log();
+    let ended = log
+        .iter()
+        .position(|l| l == "end Exited { code: Some(3) }")
+        .expect("exit recorded");
+    let announced = log
+        .iter()
+        .position(|l| l == "upsert running=false")
+        .expect("exit announced");
+    assert!(ended < announced, "{log:?}");
+    assert_eq!(f.recs()[0].state, TermState::Exited { code: Some(3) });
+    let listed = f.terms.list();
+    assert_eq!(
+        (listed.len(), listed[0].running, listed[0].exit_code),
+        (1, false, Some(3))
+    );
+    assert_eq!(listed[0].foreground, None);
+
+    f.terms.close(&target(&info.id)).expect("closed");
+    assert!(f.recs().is_empty());
+    let log = f.log();
+    let tail: Vec<&str> = log.iter().rev().take(2).rev().map(String::as_str).collect();
+    assert_eq!(tail, ["remove", format!("remove event {}", info.id).as_str()]);
+    assert!(f.terms.list().is_empty());
+}
+
+/// `terminal.kill` stops the record for good (no resume) before the program is hung up; its exit keeps it.
+#[cfg(target_os = "linux")]
+#[test]
+fn kill_stops_the_record_for_good() {
+    let f = fixture(Vec::new(), None);
+    let info = create(&f, &["sleep", "30"]).expect("created");
+    f.terms.kill(&target(&info.id)).expect("killed");
+    let stopped = TermState::Stopped {
+        reason: STOPPED_BY_USER.to_owned(),
+    };
+    assert_eq!(f.recs()[0].state, stopped);
+    wait_until("the exit", || f.log().contains(&"upsert running=false".to_owned()));
+    assert_eq!(f.recs()[0].state, stopped, "the exit does not replace the stop");
+    assert_eq!(f.terms.kill(&target(&info.id)).unwrap_err().code, ErrorCode::NotRunning);
+}
+
+/// A terminal whose record cannot be written is not started.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_unrecorded_terminal_never_starts() {
+    let refused = ErrorBody::new(ErrorCode::Internal, "cannot persist workspace.json: disk full");
+    let f = fixture(Vec::new(), Some(refused.clone()));
+    assert_eq!(create(&f, &["sh", "-c", "exit 0"]).unwrap_err(), refused);
+    assert!(f.terms.list().is_empty());
+    assert!(f.log().is_empty(), "nothing announced: {:?}", f.log());
+    assert_eq!(f.terms.running.load(Ordering::Acquire), 0);
+}
+
+/// M1.U14: a shell running `sleep 30` in front reports `sleep`; once it is idle again, `None`.
+#[cfg(target_os = "linux")]
+#[test]
+fn foreground_names_the_child_and_none_for_an_idle_shell() {
+    let f = fixture(Vec::new(), None);
+    let info = create(&f, &["sh", "-i"]).expect("created");
+    let session = || f.terms.find(&info.id).expect("live");
+    let foreground = || f.terms.list()[0].foreground.clone();
+    session().session.send(b"sleep 30\n".to_vec()).expect("typed");
+    wait_until("sleep in front", || foreground().as_deref() == Some("sleep"));
+    session().session.send(vec![0x03]).expect("interrupted");
+    wait_until("the shell in front again", || foreground().is_none());
+    assert_eq!(f.terms.list()[0].foreground, None);
+    f.terms.close(&target(&info.id)).expect("closed");
+}
+
+fn earlier(id: u32, kind: TermKind, argv: &[&str], state: TermState) -> TerminalRec {
+    TerminalRec {
+        id: TermId::from_u32(id),
+        worktree: EnvPath("/w".to_owned()),
+        kind,
+        argv: argv.iter().map(|arg| (*arg).to_owned()).collect(),
+        start_cwd: EnvPath("/w".to_owned()),
+        last_cwd: None,
+        title_user: None,
+        size: (80, 24),
+        state,
+        status: Default::default(),
+        created_by: Creator::App,
+        pid_start: None,
+        retry: None,
+    }
+}
+
+/// Records of an earlier run are listed (not running) in record order until closed; they cannot be killed or
+/// read, and `terminal.update` reaches their records.
+#[test]
+fn earlier_runs_are_listed_until_closed() {
+    let mut shell = earlier(1, TermKind::Shell, &["/bin/bash", "-l"], TermState::Lost);
+    shell.last_cwd = Some(EnvPath("/w/src".to_owned()));
+    let mut build = earlier(
+        2,
+        TermKind::Command {
+            argv: vec!["make".to_owned()],
+        },
+        &["/usr/bin/make"],
+        TermState::Exited { code: Some(2) },
+    );
+    build.title_user = Some("build".to_owned());
+    let agent = earlier(
+        3,
+        TermKind::Agent {
+            harness: "claude".to_owned(),
+            session_id: "s".to_owned(),
+        },
+        &[],
+        TermState::Stopped {
+            reason: STOPPED_BY_USER.to_owned(),
+        },
+    );
+    let f = fixture(vec![shell, build, agent], None);
+    let listed = f.terms.list();
+    let shown: Vec<_> = listed
+        .iter()
+        .map(|t| {
+            (
+                t.id.to_string(),
+                t.title.as_str(),
+                t.cwd.as_str(),
+                t.kind,
+                t.running,
+                t.exit_code,
+            )
+        })
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            (
+                "t_00000001".to_owned(),
+                "bash",
+                "/w/src",
+                TerminalKind::Shell,
+                false,
+                None
+            ),
+            (
+                "t_00000002".to_owned(),
+                "build",
+                "/w",
+                TerminalKind::Command,
+                false,
+                Some(2)
+            ),
+            (
+                "t_00000003".to_owned(),
+                "claude",
+                "/w",
+                TerminalKind::Command,
+                false,
+                None
+            ),
+        ]
+    );
+    assert!(listed.iter().all(|t| t.foreground.is_none() && t.env == "native"));
+
+    let one = TermId::from_u32(1);
+    assert_eq!(f.terms.kill(&target(&one)).unwrap_err().code, ErrorCode::NotRunning);
+    let read = TerminalRead {
+        id: one.clone(),
+        lines: None,
+    };
+    assert_eq!(f.terms.read(&read).unwrap_err().code, ErrorCode::TerminalNotFound);
+
+    let update = |order: Option<u32>, title: Option<&str>| TerminalUpdate {
+        id: one.clone(),
+        order,
+        title: title.map(str::to_owned),
+    };
+    f.terms.update(&update(Some(2), None)).expect("moved");
+    assert_eq!(f.log(), ["move t_00000001 2"]);
+    f.terms.update(&update(None, Some("logs"))).expect("renamed");
+    assert_eq!(f.log()[1..], ["title Some(\"logs\")", "upsert running=false"]);
+    let Some(EventBody::Upsert { value, .. }) = lock(&f.events.bodies).last().cloned() else {
+        panic!("the rename is published");
+    };
+    assert_eq!(value["title"], "logs");
+    f.terms.update(&update(None, Some(""))).expect("cleared");
+    assert_eq!(f.recs()[0].title_user, None, "an empty title clears it");
+    assert_eq!(f.terms.list()[0].title, "bash");
+
+    f.terms.close(&target(&one)).expect("closed");
+    assert_eq!(f.recs().len(), 2);
+    assert_eq!(f.log().last().map(String::as_str), Some("remove event t_00000001"));
+    assert_eq!(
+        f.terms.close(&target(&one)).unwrap_err().code,
+        ErrorCode::TerminalNotFound
+    );
+    let gone = TerminalUpdate {
+        id: one,
+        order: Some(0),
+        title: None,
+    };
+    assert_eq!(f.terms.update(&gone).unwrap_err().code, ErrorCode::TerminalNotFound);
+}

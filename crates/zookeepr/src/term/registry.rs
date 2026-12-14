@@ -1,10 +1,13 @@
 //! The daemon's terminals (M1.T9 wiring): `terminal.new|list|read|kill|close`, `terminal.attach`, and the attach
 //! frames of every connection routed to the terminal's [`Session`].
 //!
-//! Terminals live in this run's memory only; their workspace records, persistence and resume belong to the
-//! workspace model. Lock order: the registry lock is never held while a session is called (sessions take their VT
-//! lock, and their sink runs under it), so every call clones the entry out first.
+//! Every terminal has a record in `workspace.json` ([`Records`], M1.D7): written before its program starts, ended
+//! (exit, kill) and forgotten (close) durably before anyone hears of it, its last cwd, title and order debounced.
+//! Records of earlier runs are listed (not running) until they are closed; resuming them is M3's. Lock order: the
+//! registry lock is never held while a session or the records are called (sessions take their VT lock, and their
+//! sink runs under it and calls the records), so every call clones the entry out first.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -17,25 +20,32 @@ use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::frame::{CloseReason, Frame, Kind, Payload};
 use zookeepr_proto::handshake::Role;
 use zookeepr_proto::ids::TerminalId;
+use zookeepr_proto::model::{Creator, EnvPath, TermKind, TermState, TerminalRec};
 use zookeepr_proto::msg::{
     AttachResult, Display, EventBody, InputRejected, RecordKind, Settings, TerminalAttach, TerminalClosed,
     TerminalInfo, TerminalKind, TerminalNew, TerminalRead, TerminalTarget, TerminalText,
 };
-use zookeepr_vt::{Colors, Hooks, Rgb};
+use zookeepr_vt::{Colors, Hooks, ProgramStatus, Rgb};
 
 use super::attach::{Key, Outlet};
 use super::session::{Session, Sink, VtEvent};
 use super::spawn::{self, EnvFacts, Lookup, Os, Program, ShellFacts};
-use super::{Facts, Host, owner};
+use super::{Facts, Host, Records, owner};
+use crate::core::dispatch::TerminalUpdate;
+use crate::core::lifecycle::STOPPED_BY_USER;
 use crate::core::settings;
 use crate::env::{Probe, shell_integration};
 use crate::model::random_ids;
 use crate::pty::{Exit, Size, Spawn};
 
+/// Where the foreground process is read (unused on Windows).
+const PROC: &str = "/proc";
+
 /// Every terminal of this daemon.
 pub struct Terminals {
     host: Arc<dyn Host>,
     facts: Facts,
+    records: Arc<dyn Records>,
     inner: Mutex<Inner>,
     /// Terminals whose program runs.
     running: Arc<AtomicU32>,
@@ -88,11 +98,16 @@ fn not_found(id: &TerminalId) -> ErrorBody {
     ErrorBody::new(ErrorCode::TerminalNotFound, format!("no terminal {id}"))
 }
 
+fn not_running(id: &TerminalId) -> ErrorBody {
+    ErrorBody::new(ErrorCode::NotRunning, format!("terminal {id} is not running"))
+}
+
 impl Terminals {
-    pub fn new(host: Arc<dyn Host>, facts: Facts) -> Terminals {
+    pub fn new(host: Arc<dyn Host>, facts: Facts, records: Arc<dyn Records>) -> Terminals {
         Terminals {
             host,
             facts,
+            records,
             inner: Mutex::default(),
             running: Arc::new(AtomicU32::new(0)),
             scripts: OnceLock::new(),
@@ -117,11 +132,17 @@ impl Terminals {
         record(&entry.id, &lock(&entry.info), &self.facts)
     }
 
-    /// `terminal.new`: starts the program (no argv: the default or configured shell, with shell integration
-    /// when it is on) at the app's last grid, with its display colours.
+    /// The persisted record of `id`, if any.
+    fn persisted(&self, id: &TerminalId) -> Option<TerminalRec> {
+        self.records.terminals().into_iter().find(|rec| rec.id == *id)
+    }
+
+    /// `terminal.new`: records the terminal (durably), then starts the program (no argv: the default or
+    /// configured shell, with shell integration when it is on) at the app's last grid, with its display colours.
     pub fn create(
         &self,
         params: TerminalNew,
+        by: Creator,
         settings: &Settings,
         display: Option<&Display>,
     ) -> Result<TerminalInfo, ErrorBody> {
@@ -172,6 +193,31 @@ impl Terminals {
         }
         let program = program_name(&launch.argv);
         let (cols, rows) = settings::new_grid(display);
+        let start_cwd = EnvPath(cwd.to_string_lossy().into_owned());
+        self.records.add(TerminalRec {
+            id: id.clone(),
+            worktree: start_cwd.clone(),
+            kind: match kind {
+                TerminalKind::Shell => TermKind::Shell,
+                TerminalKind::Command => TermKind::Command {
+                    argv: params.argv.clone(),
+                },
+            },
+            argv: launch
+                .argv
+                .iter()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect(),
+            start_cwd,
+            last_cwd: None,
+            title_user: params.title.clone(),
+            size: (cols, rows),
+            state: TermState::Running,
+            status: Default::default(),
+            created_by: by,
+            pid_start: None,
+            retry: None,
+        })?;
         let spec = Spawn {
             argv: launch.argv,
             cwd: cwd.clone(),
@@ -197,13 +243,21 @@ impl Terminals {
             key,
             info: Arc::clone(&info),
             host: Arc::clone(&self.host),
+            records: Arc::clone(&self.records),
             running: Arc::clone(&self.running),
             facts: self.facts.clone(),
         });
         // Counted before the spawn: a program that exits at once is uncounted by its sink.
         self.running.fetch_add(1, Ordering::AcqRel);
-        let session = Session::spawn(id.clone(), &spec, Hooks::new(), sink).map_err(|err| {
+        let hooks = Hooks::new().on_program_status({
+            let (sink, id) = (Arc::clone(&sink), id.clone());
+            move |status| sink.event(&id, VtEvent::Status(owned(status)))
+        });
+        let session = Session::spawn(id.clone(), &spec, hooks, sink).map_err(|err| {
             self.running.fetch_sub(1, Ordering::AcqRel);
+            if let Err(forget) = self.records.remove(&id) {
+                tracing::error!(terminal = %id, error = %forget.message, "cannot forget a terminal that never started");
+            }
             spawn_failed(format!("{}: {err}", command.to_string_lossy()))
         })?;
         self.host.set_live(self.running.load(Ordering::Acquire));
@@ -219,11 +273,13 @@ impl Terminals {
         Ok(record)
     }
 
+    /// An id no live terminal and no record has.
     fn fresh_id(&self) -> TerminalId {
+        let records = self.records.terminals();
         let mut ids = random_ids();
         loop {
             let id = TerminalId::from_u32(ids());
-            if self.find(&id).is_err() {
+            if self.find(&id).is_err() && records.iter().all(|rec| rec.id != id) {
                 return id;
             }
         }
@@ -255,10 +311,28 @@ impl Terminals {
         Some(read(&vt))
     }
 
-    /// `terminal.list`: every terminal in tab order.
+    /// `terminal.list`: every terminal in the records' order (live ones without a record follow in creation
+    /// order), each running one with the program in front read now.
     pub fn list(&self) -> Vec<TerminalInfo> {
-        let entries = self.lock().entries.clone();
-        entries.iter().map(|entry| self.record(entry)).collect()
+        let mut entries = self.lock().entries.clone();
+        let records = self.records.terminals();
+        let mut list = Vec::with_capacity(records.len() + entries.len());
+        for rec in &records {
+            match entries.iter().position(|entry| entry.id == rec.id) {
+                Some(at) => list.push(self.listed(&entries.remove(at))),
+                None => list.push(dormant(rec, &self.facts)),
+            }
+        }
+        list.extend(entries.iter().map(|entry| self.listed(entry)));
+        list
+    }
+
+    /// A live terminal's record with its foreground program.
+    fn listed(&self, entry: &Entry) -> TerminalInfo {
+        TerminalInfo {
+            foreground: entry.session.foreground(Path::new(PROC)),
+            ..self.record(entry)
+        }
     }
 
     /// `terminal.read`: the last lines of the daemon VT, its size, screen and cursor. Never resizes.
@@ -278,21 +352,36 @@ impl Terminals {
         })
     }
 
-    /// `terminal.kill`: hangup now, `SIGKILL` after the grace; the tab stays and its streams close `killed`.
+    /// `terminal.kill`: the record is `stopped{user}` (durably, so it is never resumed), then hangup now and
+    /// `SIGKILL` after the grace; the tab stays and its streams close `killed`.
     pub fn kill(&self, params: &TerminalTarget) -> Result<(), ErrorBody> {
-        let entry = self.find(&params.id)?;
+        let entry = match self.find(&params.id) {
+            Ok(entry) => entry,
+            Err(err) => return Err(self.persisted(&params.id).map_or(err, |_| not_running(&params.id))),
+        };
         if entry.session.exit().is_some() {
-            return Err(ErrorBody::new(
-                ErrorCode::NotRunning,
-                format!("terminal {} is not running", entry.id),
-            ));
+            return Err(not_running(&entry.id));
         }
+        self.records.end(
+            &entry.id,
+            TermState::Stopped {
+                reason: STOPPED_BY_USER.to_owned(),
+            },
+        )?;
         kill(&entry.session);
         Ok(())
     }
 
-    /// `terminal.close`: kills the program and removes the tab; its streams close `killed` now.
+    /// `terminal.close`: forgets the record (durably), kills the program and removes the tab; its streams close
+    /// `killed` now. A record of an earlier run is only forgotten.
     pub fn close(&self, params: &TerminalTarget) -> Result<TerminalClosed, ErrorBody> {
+        if self.find(&params.id).is_err() && self.persisted(&params.id).is_some() {
+            self.records.remove(&params.id)?;
+            self.publish_removed(&params.id);
+            return Ok(TerminalClosed { closed: true });
+        }
+        self.find(&params.id)?;
+        self.records.remove(&params.id)?;
         let entry = {
             let mut inner = self.lock();
             let at = inner
@@ -309,11 +398,44 @@ impl Terminals {
         if entry.session.exit().is_none() {
             kill(&entry.session);
         }
+        self.publish_removed(&entry.id);
+        Ok(TerminalClosed { closed: true })
+    }
+
+    fn publish_removed(&self, id: &TerminalId) {
         self.host.publish(&EventBody::Remove {
             kind: RecordKind::Terminal,
-            id: entry.id.to_string(),
+            id: id.to_string(),
         });
-        Ok(TerminalClosed { closed: true })
+    }
+
+    /// `terminal.update`: the user's title (an empty one clears it) shows at once and is upserted; the title and
+    /// the new order persist (debounced).
+    pub fn update(&self, params: &TerminalUpdate) -> Result<(), ErrorBody> {
+        let entry = self.find(&params.id).ok();
+        if entry.is_none() && self.persisted(&params.id).is_none() {
+            return Err(not_found(&params.id));
+        }
+        if let Some(order) = params.order {
+            self.records.move_to(&params.id, order as usize)?;
+        }
+        let Some(title) = &params.title else {
+            return Ok(());
+        };
+        let title = Some(title.as_str()).filter(|title| !title.is_empty());
+        self.records.set_title(&params.id, title)?;
+        let record = match &entry {
+            Some(entry) => {
+                let mut info = lock(&entry.info);
+                info.user_title = title.map(str::to_owned);
+                (!info.removed).then(|| record(&entry.id, &info, &self.facts))
+            }
+            None => self.persisted(&params.id).map(|rec| dormant(&rec, &self.facts)),
+        };
+        if let Some(record) = record {
+            self.host.publish(&upsert(&record));
+        }
+        Ok(())
     }
 
     /// `terminal.attach` from connection `conn`: `reply` gets the new stream id first, then the stream's frames
@@ -459,6 +581,34 @@ fn record(id: &TerminalId, info: &Info, facts: &Facts) -> TerminalInfo {
         running: info.exit.is_none(),
         exit_code: info.exit.and_then(|exit| exit.code),
         persistence: facts.persistence,
+        foreground: None,
+    }
+}
+
+/// A record of an earlier run (not running in this one): titled like a live terminal, at its last cwd.
+fn dormant(rec: &TerminalRec, facts: &Facts) -> TerminalInfo {
+    let (kind, program) = match &rec.kind {
+        TermKind::Shell => (TerminalKind::Shell, None),
+        TermKind::Agent { harness, .. } => (TerminalKind::Command, Some(harness.clone())),
+        TermKind::Command { .. } => (TerminalKind::Command, None),
+    };
+    let program = program.unwrap_or_else(|| {
+        let argv: Vec<OsString> = rec.argv.iter().take(1).map(OsString::from).collect();
+        program_name(&argv)
+    });
+    TerminalInfo {
+        id: rec.id.clone(),
+        title: rec.title_user.clone().unwrap_or(program),
+        env: facts.env.to_string(),
+        cwd: rec.last_cwd.as_ref().unwrap_or(&rec.start_cwd).as_str().to_owned(),
+        kind,
+        running: false,
+        exit_code: match rec.state {
+            TermState::Exited { code } => code,
+            _ => None,
+        },
+        persistence: facts.persistence,
+        foreground: None,
     }
 }
 
@@ -466,6 +616,20 @@ fn upsert(record: &TerminalInfo) -> EventBody {
     EventBody::Upsert {
         kind: RecordKind::Terminal,
         value: serde_json::to_value(record).unwrap_or_default(),
+    }
+}
+
+/// A program-status report that outlives the VT's parse buffer.
+fn owned(status: ProgramStatus<'_>) -> ProgramStatus<'static> {
+    let own = |text: Cow<'_, str>| Cow::Owned(text.into_owned());
+    ProgramStatus {
+        state: status.state,
+        kind: status.kind,
+        progress: status.progress,
+        id: own(status.id),
+        app: own(status.app),
+        title: own(status.title),
+        message: own(status.message),
     }
 }
 
@@ -545,6 +709,7 @@ struct Report {
     key: u64,
     info: Arc<Mutex<Info>>,
     host: Arc<dyn Host>,
+    records: Arc<dyn Records>,
     running: Arc<AtomicU32>,
     facts: Facts,
 }
@@ -568,22 +733,30 @@ impl Sink for Report {
         self.host.publish(&EventBody::InputRejected(rejected));
     }
 
+    /// The exit is on disk before it is announced (AC-PERSIST-15).
     fn exited(&self, terminal: &TerminalId, exit: Exit) {
         let live = self.running.fetch_sub(1, Ordering::AcqRel).saturating_sub(1);
         self.host.set_live(live);
+        if let Err(err) = self.records.end(terminal, TermState::Exited { code: exit.code }) {
+            tracing::error!(%terminal, error = %err.message, "cannot record the exit");
+        }
         self.update(terminal, |info| info.exit = Some(exit));
     }
 
     fn event(&self, terminal: &TerminalId, event: VtEvent) {
         match event {
             VtEvent::Title(title) => self.update(terminal, |info| info.vt_title = title),
-            VtEvent::Cwd(cwd) => self.update(terminal, |info| info.cwd = cwd),
+            VtEvent::Cwd(cwd) => {
+                self.records.set_cwd(terminal, &cwd);
+                self.update(terminal, |info| info.cwd = cwd);
+            }
             VtEvent::Notify(notify) => self.host.publish(&EventBody::Notify(notify)),
             VtEvent::Activity => self.host.publish(&EventBody::Activity {
                 terminal: terminal.clone(),
             }),
-            // Shell-integration marks feed the agent status machine, not the wire.
-            VtEvent::Mark(_) => {}
+            // Shell-integration marks and program-status reports feed the agent status machine (M3.A1), not
+            // the wire.
+            VtEvent::Mark(_) | VtEvent::Status(_) => {}
         }
     }
 
@@ -592,3 +765,7 @@ impl Sink for Report {
         self.host.flush_at(self.key, at);
     }
 }
+
+#[cfg(test)]
+#[path = "registry_tests.rs"]
+mod tests;

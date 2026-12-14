@@ -14,15 +14,21 @@
 //! reconnect reattaches the visible tab (full resync). `app.activate` and `focus_requested` raise the window;
 //! `app.view` follows focus, visibility and selection. Without [`RootView::connect`] (fixtures, layout tests)
 //! the slots keep their placeholders.
+//!
+//! Zoom (D30a, M1.U8): the terminal level follows `zoom.in`/`zoom.out`/`zoom.reset` (`Ctrl+=`, `Ctrl+-`,
+//! `Ctrl+0`), `Ctrl+wheel` over a terminal and the palette's `Zoom: N %` rows; the chrome level follows the
+//! `UI zoom: N %` rows and reaches the rail, panel and tab strip through the [`UiZoom`] global. Both are stored in
+//! [`UiState`] and written to `ui.json` like the panel.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui::{
-    AnyElement, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable as _, InteractiveElement as _,
-    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Render,
-    StatefulInteractiveElement as _, Styled as _, Task, Window, WindowBounds, div, px,
+    AnyElement, AnyWindowHandle, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable as _,
+    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window,
+    WindowBounds, div, px,
 };
 use serde_json::json;
 use zookeepr_proto::msg::{Settings, TerminalInfo};
@@ -42,18 +48,21 @@ use crate::ui::{
     theme, titlebar,
 };
 use crate::vm::close::{
-    Action, Dialog, DialogKey, ExitOutcome, QuitProgress, QuitStop, Resolution, TabClose, TabFacts, on_exit,
-    quit_stop_dialog, tab_close,
+    Action, Dialog, DialogKey, ExitOutcome, QuitProgress, QuitStop, Resolution, StopResult, TabClose, TabFacts,
+    on_exit, quit_stop_dialog, tab_close,
 };
 use crate::vm::conn_state::{Banner, DISCONNECTED_GLYPH, OPEN_LOGS, Phase, ViewInput, view_for};
 use crate::vm::keymap::{self, Chord, Focus, Key, Keymap, Route};
-use crate::vm::metrics::{CellMetrics, TERMINAL_FONT_PX, ZoomStep};
+use crate::vm::metrics::{CellMetrics, TERMINAL_FONT_PX, ZoomAction, ZoomPick, ZoomState, ZoomStep, ZoomTarget};
 use crate::vm::palette::{Mode, Outcome, Palette};
 use crate::vm::panel::{self as panel_vm, Press};
 use crate::vm::projects::{PathPrompt, ProjectsSource};
-use crate::vm::rail::{EnvState, NATIVE_ID, RailAction, RailInput, RailModel};
-use crate::vm::tabs::{Harness, StripInput, TabInput, TabRequests};
+use crate::vm::rail::{EnvState, NATIVE_ID, RailAction, RailInput, RailModel, env_label};
+use crate::vm::tabs::{Chrome, Harness, StripInput, TabInput, TabRequests};
 use crate::vm::ui_state::{self, Rect, SAVE_DEBOUNCE_MS, UiState, UiStore};
+
+/// Closing the window without dropping the root (M1.U23): binding to a window, tray-only event handling.
+mod tray_life;
 
 /// `metrics.rail.width`: the rail, excluding its right hairline (D26).
 pub const RAIL_WIDTH: f32 = 44.0;
@@ -96,6 +105,25 @@ const BANNER_HEIGHT: f32 = 32.0;
 /// `terminal.update` ids start here, apart from the connection's own request ids (results are not used).
 const TAB_UPDATE_IDS: u64 = 1 << 48;
 
+/// The chrome's zoom level (`UI zoom: N %`, `ui.json` `zoom`): the rail, the panel and the tab strip scale their
+/// text and text rows by it, widths and icons stay. The root sets it; unset (views opened on their own) is 100 %,
+/// where every length is unchanged.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct UiZoom(pub ZoomStep);
+
+impl gpui::Global for UiZoom {}
+
+impl UiZoom {
+    pub fn get(cx: &gpui::App) -> ZoomStep {
+        cx.try_global::<UiZoom>().map_or(ZoomStep::DEFAULT, |z| z.0)
+    }
+
+    /// `logical` px at the chrome zoom.
+    pub fn px(cx: &gpui::App, logical: f32) -> gpui::Pixels {
+        px(Self::get(cx).scaled(logical))
+    }
+}
+
 /// What the root asks of the app: requests for the daemon and selection changes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RootEvent {
@@ -103,6 +131,8 @@ pub enum RootEvent {
     AddProject(String),
     /// The user selected this project; its tabs fill the strip.
     SelectProject(String),
+    /// Tray-only, `app.activate` or `focus_requested` arrived: the app shows its window again (M1.U23).
+    ShowWindow,
 }
 
 /// The attached tabs' mirrors: a [`TerminalView`] per attachment, fed by its [`StreamPort`] (Linux, where the
@@ -113,29 +143,33 @@ mod mirrors {
     use std::collections::HashMap;
     use std::rc::Rc;
 
-    use gpui::{AnyElement, AppContext as _, Context, Entity, Focusable as _, IntoElement as _, Window};
+    use gpui::{AnyElement, AppContext as _, Context, Entity, Focusable as _, IntoElement as _, Subscription, Window};
 
     use super::RootView;
     use crate::conn::mirror::{MirrorFeed, Port, StreamPort, StreamSink};
     use crate::conn::{StreamFrame, Wire};
-    use crate::ui::terminal_view::{TerminalView, Vt};
+    use crate::ui::terminal_view::{TerminalEvent, TerminalView, Vt};
     use crate::vm::attach_plan::AttachPlan;
     use crate::vm::keymap::Keymap;
+    use crate::vm::metrics::{TERMINAL_FONT_PX, ZoomStep};
 
     struct Mirror {
         port: Port,
         view: Entity<TerminalView>,
+        /// `Ctrl+wheel` over the view zooms the terminal.
+        _zoom: Subscription,
     }
 
     #[derive(Default)]
     pub struct Mirrors(HashMap<String, Mirror>);
 
     impl Mirrors {
-        /// A mirror for `id`, created when missing (before its attach is sent).
+        /// A mirror for `id` at terminal zoom `zoom`, created when missing (before its attach is sent).
         pub fn ensure(
             &mut self,
             id: &str,
             keymap: &Keymap,
+            zoom: ZoomStep,
             grid: &Rc<Cell<(u16, u16)>>,
             window: &mut Window,
             cx: &mut Context<RootView>,
@@ -156,8 +190,31 @@ mod mirrors {
                 },
             );
             let keymap = keymap.clone();
-            let view = cx.new(|cx| TerminalView::with_vt(vt, Box::new(source), Box::new(sink), keymap, window, cx));
-            self.0.insert(id.to_owned(), Mirror { port, view });
+            let view = cx.new(|cx| {
+                let mut view = TerminalView::with_vt(vt, Box::new(source), Box::new(sink), keymap, window, cx);
+                view.set_font(TERMINAL_FONT_PX, zoom, cx);
+                view
+            });
+            let zoom = cx.subscribe(&view, |root, _, event: &TerminalEvent, cx| {
+                if let TerminalEvent::Zoom(steps) = event {
+                    root.zoom_terminal_by(*steps, cx);
+                }
+            });
+            self.0.insert(
+                id.to_owned(),
+                Mirror {
+                    port,
+                    view,
+                    _zoom: zoom,
+                },
+            );
+        }
+
+        /// Every mirror's font at terminal zoom `zoom`.
+        pub fn set_zoom(&mut self, zoom: ZoomStep, cx: &mut Context<RootView>) {
+            for m in self.0.values() {
+                m.view.update(cx, |v, cx| v.set_font(TERMINAL_FONT_PX, zoom, cx));
+            }
         }
 
         pub fn drop_ids(&mut self, ids: &[String]) {
@@ -270,6 +327,7 @@ mod mirrors {
     use crate::conn::{StreamFrame, Wire};
     use crate::vm::attach_plan::AttachPlan;
     use crate::vm::keymap::Keymap;
+    use crate::vm::metrics::ZoomStep;
 
     /// No terminal mirrors off Linux until the VT render path builds there (M1.T6 follow-up).
     #[derive(Default)]
@@ -280,11 +338,13 @@ mod mirrors {
             &mut self,
             _: &str,
             _: &Keymap,
+            _: ZoomStep,
             _: &Rc<Cell<(u16, u16)>>,
             _: &mut Window,
             _: &mut Context<RootView>,
         ) {
         }
+        pub fn set_zoom(&mut self, _: ZoomStep, _: &mut Context<RootView>) {}
         pub fn drop_ids(&mut self, _: &[String]) {}
         pub fn retain(&mut self, _: impl Fn(&str) -> bool) {}
         pub fn attached(&mut self, _: &str, _: Wire, _: u32, _: bool) {}
@@ -366,6 +426,38 @@ impl Session {
     }
 }
 
+/// One core's answer to the quit-and-stop's `core.stop`: the app exits once every core answered.
+fn record_stop(s: &mut Session, env: usize, result: StopResult, cx: &mut Context<RootView>) {
+    let id = s.envs[env].spec.id.clone();
+    match s.quit.as_mut().map(|q| q.record(&id, result)) {
+        Some(QuitProgress::Exit) => cx.quit(),
+        Some(QuitProgress::Failed(failed)) => {
+            s.quit = None;
+            for (env, why) in failed {
+                eprintln!("zookeepr-app: ERROR {env} did not stop: {why}");
+            }
+        }
+        Some(QuitProgress::Waiting) | None => {}
+    }
+}
+
+/// Exit 0 closes the tab (AC-STATE-16): `terminal.close` once per exited terminal of `env`.
+fn close_exited(s: &mut Session, env: usize) {
+    let exited: Vec<String> = s.envs[env]
+        .terminals
+        .iter()
+        .filter(|t| !t.running && !s.closing.iter().any(|c| c == t.id.as_str()))
+        .filter(|t| on_exit(t.exit_code) == ExitOutcome::CloseTab)
+        .map(|t| t.id.as_str().to_owned())
+        .collect();
+    for id in exited {
+        s.envs[env].close_terminal(&id);
+        s.closing.push(id);
+    }
+    let listed = &s.envs[env].terminals;
+    s.closing.retain(|c| listed.iter().any(|t| t.id.as_str() == c));
+}
+
 /// The app's root view.
 pub struct RootView {
     ui: UiState,
@@ -387,34 +479,27 @@ pub struct RootView {
     /// The open destructive confirmation (close a busy tab, quit and stop).
     dialog: Option<Entity<ConfirmView>>,
     session: Option<Session>,
+    /// The window the root is shown in; `None` while tray-only (M1.U23).
+    window: Option<AnyWindowHandle>,
+    /// The subscriptions bound to that window, dropped with it.
+    window_subs: Vec<Subscription>,
 }
 
 impl RootView {
     /// `ui` is the loaded `ui.json`; `store` is `None` where nothing may be persisted (fixtures, tests).
     pub fn new(ui: UiState, store: Option<UiStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut root = Self::detached(ui, store, cx);
+        root.bind_window(window, cx);
+        root
+    }
+
+    /// A root without a window (the tray-only login start, M1.U24); [`RootView::attach_window`] shows it.
+    pub fn detached(ui: UiState, store: Option<UiStore>, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
-        window.focus(&focus, cx);
-        cx.observe_window_bounds(window, |this, window, cx| this.record_bounds(window, cx))
-            .detach();
         let mut ui = ui;
         ui.panel.width = panel_vm::restore(ui.panel.width);
+        cx.set_global(UiZoom(ui.zoom_state().ui));
         let projects = cx.new(ProjectsView::new);
-        cx.subscribe_in(
-            &projects,
-            window,
-            |this, _, event: &ProjectsEvent, window, cx| match event {
-                ProjectsEvent::Selected(id) => {
-                    cx.emit(RootEvent::SelectProject(id.clone()));
-                    // Connected: the strip shows the selected project's tabs.
-                    if this.session.is_some() {
-                        this.refresh_tabs(window, cx);
-                        this.push_views(window, cx);
-                    }
-                }
-                ProjectsEvent::AddRequested => this.open_add_project(PathPrompt::new(), window, cx),
-            },
-        )
-        .detach();
         Self {
             saved: ui.clone(),
             ui,
@@ -429,15 +514,26 @@ impl RootView {
             palette: None,
             dialog: None,
             session: None,
+            window: None,
+            window_subs: Vec::new(),
         }
     }
 
     /// Connects to `envs` (the native environment first) and from then on fills the slots from them. `settings`
     /// is pushed to every core (`core.settings`).
     pub fn connect(&mut self, envs: Vec<EnvSpec>, settings: Settings, window: &mut Window, cx: &mut Context<Self>) {
+        self.start_session(envs, settings, titlebar::chrome(window), cx);
+        self.bind_window(window, cx);
+    }
+
+    /// [`RootView::connect`] without a window: the connections run tray-only until a window is attached.
+    pub fn connect_detached(&mut self, envs: Vec<EnvSpec>, settings: Settings, cx: &mut Context<Self>) {
+        self.start_session(envs, settings, tray_life::DETACHED_CHROME, cx);
+    }
+
+    fn start_session(&mut self, envs: Vec<EnvSpec>, settings: Settings, chrome: Chrome, cx: &mut Context<Self>) {
         let inbox = Inbox::default();
-        let cell = CellMetrics::terminal(TERMINAL_FONT_PX, ZoomStep::DEFAULT, 1.0)
-            .map_or((8, 17), |m| (to_u16(m.advance), to_u16(m.height)));
+        let cell = self.terminal_cell().map_or((8, 17), |(w, h)| (to_u16(w), to_u16(h)));
         let conns: Vec<EnvConn> = envs
             .into_iter()
             .enumerate()
@@ -448,31 +544,10 @@ impl RootView {
             wire: tab_wire.clone(),
             next: Rc::new(Cell::new(TAB_UPDATE_IDS)),
         };
-        let strip = StripInput::new(titlebar::chrome(window));
+        let strip = StripInput::new(chrome);
         let tabs = cx.new(|_| Tabs::new(strip.clone(), Box::new(requests)));
-        cx.subscribe_in(&tabs, window, |this, _, event: &TabsEvent, window, cx| {
-            this.tabs_event(event.clone(), window, cx)
-        })
-        .detach();
         let rail = cx.new(|cx| Rail::new(RailModel::build(&RailInput::default()), cx));
-        cx.subscribe_in(&rail, window, |this, _, action: &RailAction, window, cx| {
-            this.rail_action(action.clone(), window, cx)
-        })
-        .detach();
-        cx.observe_window_activation(window, |this, window, cx| this.push_views(window, cx))
-            .detach();
-        let pump_inbox = inbox.clone();
-        let pump = cx.spawn_in(window, async move |this, cx| {
-            loop {
-                let batch = pump_inbox.next().await;
-                if this
-                    .update_in(cx, |this, window, cx| this.on_batch(batch, window, cx))
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        });
+        let pump = tray_life::pump(inbox.clone(), cx);
         let retry = conns.iter().map(|_| None).collect();
         self.session = Some(Session {
             inbox,
@@ -495,10 +570,9 @@ impl RootView {
         });
         let count = self.session.as_ref().map_or(0, |s| s.envs.len());
         for env in 0..count {
-            self.spawn_link(env, window, cx);
+            self.spawn_link(env, cx);
         }
         self.show_layout(cx);
-        self.refresh_phase(window, cx);
     }
 
     fn now_ms(&self, cx: &Context<Self>) -> u64 {
@@ -509,7 +583,7 @@ impl RootView {
     }
 
     /// One `core connect` attempt for environment `env`; a failed spawn schedules the next.
-    fn spawn_link(&mut self, env: usize, window: &mut Window, cx: &mut Context<Self>) {
+    fn spawn_link(&mut self, env: usize, cx: &mut Context<Self>) {
         let now = self.now_ms(cx);
         let Some(s) = self.session.as_mut() else { return };
         s.retry[env] = None;
@@ -518,26 +592,26 @@ impl RootView {
         }
         if let Err(e) = s.envs[env].connect(&s.inbox, now) {
             eprintln!("zookeepr-app: ERROR {e}");
-            self.schedule_retry(env, window, cx);
+            self.schedule_retry(env, cx);
         }
     }
 
-    /// Arms the reconnect of `env` at its backoff time.
-    fn schedule_retry(&mut self, env: usize, window: &mut Window, cx: &mut Context<Self>) {
+    /// Arms the reconnect of `env` at its backoff time; it runs with or without a window (tray-only).
+    fn schedule_retry(&mut self, env: usize, cx: &mut Context<Self>) {
         let now = self.now_ms(cx);
         let Some(s) = self.session.as_mut() else { return };
         let Some(at) = s.envs[env].state.retry_at(now) else {
             return;
         };
         if at <= now {
-            self.spawn_link(env, window, cx);
+            self.spawn_link(env, cx);
             return;
         }
         let wait = Duration::from_millis(at - now);
-        s.retry[env] = Some(cx.spawn_in(window, async move |this, cx| {
+        s.retry[env] = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
-            // The view may be gone with its window; nothing is left to reconnect then.
-            let _ = this.update_in(cx, |this, window, cx| this.spawn_link(env, window, cx));
+            // The root may be gone; nothing is left to reconnect then.
+            let _ = this.update(cx, |this, cx| this.spawn_link(env, cx));
         }));
     }
 
@@ -571,19 +645,7 @@ impl RootView {
                 self.push_views(window, cx);
             }
             Update::Terminals => {
-                let exited: Vec<String> = s.envs[env]
-                    .terminals
-                    .iter()
-                    .filter(|t| !t.running && !s.closing.iter().any(|c| c == t.id.as_str()))
-                    .filter(|t| on_exit(t.exit_code) == ExitOutcome::CloseTab)
-                    .map(|t| t.id.as_str().to_owned())
-                    .collect();
-                for id in exited {
-                    s.envs[env].close_terminal(&id);
-                    s.closing.push(id);
-                }
-                let listed = &s.envs[env].terminals;
-                s.closing.retain(|c| listed.iter().any(|t| t.id.as_str() == c));
+                close_exited(s, env);
                 if selected {
                     self.refresh_tabs(window, cx);
                 }
@@ -627,22 +689,10 @@ impl RootView {
                 }
                 // A stopped core is not restarted while the app quits.
                 if s.quit.is_none() {
-                    self.schedule_retry(env, window, cx);
+                    self.schedule_retry(env, cx);
                 }
             }
-            Update::Stopped(result) => {
-                let id = s.envs[env].spec.id.clone();
-                match s.quit.as_mut().map(|q| q.record(&id, result)) {
-                    Some(QuitProgress::Exit) => cx.quit(),
-                    Some(QuitProgress::Failed(failed)) => {
-                        s.quit = None;
-                        for (env, why) in failed {
-                            eprintln!("zookeepr-app: ERROR {env} did not stop: {why}");
-                        }
-                    }
-                    Some(QuitProgress::Waiting) | None => {}
-                }
-            }
+            Update::Stopped(result) => record_stop(s, env, result, cx),
             Update::Activate(target) => {
                 let terminal = target.terminal.map(|t| t.as_str().to_owned());
                 self.activate(terminal, window, cx);
@@ -653,6 +703,11 @@ impl RootView {
                 }
                 let terminal = target.terminal.map(|t| t.as_str().to_owned());
                 self.activate(terminal, window, cx);
+            }
+            Update::CloseChecked(id) => {
+                if selected {
+                    self.decide_close(&id, window, cx);
+                }
             }
             Update::Failed(message) => eprintln!("zookeepr-app: {message}"),
         }
@@ -805,9 +860,10 @@ impl RootView {
     /// LRU's overflow.
     fn select_tab(&mut self, id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         let keymap = self.keymap.clone();
+        let zoom = self.ui.zoom_state().terminal;
         let Some(s) = self.session.as_mut() else { return };
         if let Some(id) = &id {
-            s.mirrors.ensure(id, &keymap, &s.grid, window, cx);
+            s.mirrors.ensure(id, &keymap, zoom, &s.grid, window, cx);
         }
         let grid = s.grid.get();
         let conn = &mut s.envs[s.selected];
@@ -855,8 +911,28 @@ impl RootView {
         }
     }
 
-    /// `tab.close`, `×`: closes at once, or asks first when the tab runs something that closing would stop.
+    /// `tab.close`, `×`: a running tab's foreground program is read first (`terminal.list`), then
+    /// [`Self::decide_close`] runs on the answer; an exited one is decided at once.
     fn close_tab(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = self.session.as_mut() else { return };
+        let Some(running) = s
+            .env()
+            .terminals
+            .iter()
+            .find(|t| t.id.as_str() == id)
+            .map(|t| t.running)
+        else {
+            return;
+        };
+        if running {
+            s.envs[s.selected].check_close(id);
+        } else {
+            self.decide_close(id, window, cx);
+        }
+    }
+
+    /// Closes at once, or asks first when the tab runs something that closing would stop.
+    fn decide_close(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let worktree = self.projects.read(cx).list().selected().map(|p| p.name.clone());
         let Some(s) = self.session.as_ref() else { return };
         let Some(info) = s.env().terminals.iter().find(|t| t.id.as_str() == id) else {
@@ -868,8 +944,7 @@ impl RootView {
             harness: Harness::Shell,
             status: None,
             running: info.running,
-            // The wire does not carry a shell's foreground program yet.
-            foreground_child: None,
+            foreground_child: info.foreground.as_deref(),
             worktree: &worktree,
         };
         match tab_close(&facts) {
@@ -995,7 +1070,7 @@ impl RootView {
 
     /// The banner's action `label`: "Restart core" retries at once (spawn-if-absent), "Open logs folder" opens
     /// the state dir, the update banner's action restarts the core.
-    fn banner_action(&mut self, label: &str, window: &mut Window, cx: &mut Context<Self>) {
+    fn banner_action(&mut self, label: &str, cx: &mut Context<Self>) {
         if label == OPEN_LOGS {
             self.open_logs(cx);
             return;
@@ -1008,7 +1083,7 @@ impl RootView {
             }
             _ => {
                 s.envs[env].state.restart();
-                self.schedule_retry(env, window, cx);
+                self.schedule_retry(env, cx);
             }
         }
     }
@@ -1054,8 +1129,17 @@ impl RootView {
     }
 
     /// The palette action `id` when the root owns it: `palette.open`, `sidebar.toggle`, `panel.reset_width`,
-    /// `project.add`, `logs.open`, and once connected `tab.new`, `tab.close`, `tab.next`, `tab.prev`.
+    /// `project.add`, `logs.open`, the zoom actions and rows, and once connected `tab.new`, `tab.close`,
+    /// `tab.next`, `tab.prev`.
     pub fn run_action(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if let Some(action) = ZoomAction::from_id(id) {
+            self.change_zoom(cx, |zoom| zoom.apply(ZoomTarget::Terminal, action));
+            return true;
+        }
+        if let Some(pick) = ZoomPick::from_id(id) {
+            self.change_zoom(cx, |zoom| zoom.set(pick.target, pick.step));
+            return true;
+        }
         match id {
             actions::PALETTE_OPEN => {
                 let items = actions::command_items(&self.keymap);
@@ -1077,6 +1161,41 @@ impl RootView {
             _ => return false,
         }
         true
+    }
+
+    /// Both zoom levels as stored (clamped to the table).
+    pub fn zoom(&self) -> ZoomState {
+        self.ui.zoom_state()
+    }
+
+    /// The terminal cell at the current terminal zoom, in whole px at scale 1 (advance, height): the font every
+    /// terminal view is given.
+    pub fn terminal_cell(&self) -> Option<(u32, u32)> {
+        CellMetrics::terminal(TERMINAL_FONT_PX, self.ui.zoom_state().terminal, 1.0).map(|m| (m.advance, m.height))
+    }
+
+    /// `Ctrl+wheel` over a terminal: `steps` zoom steps on the terminal level (positive zooms in).
+    pub fn zoom_terminal_by(&mut self, steps: i32, cx: &mut Context<Self>) {
+        self.change_zoom(cx, |zoom| zoom.step(ZoomTarget::Terminal, steps));
+    }
+
+    /// Applies `change` to the zoom levels; a change reaches the terminal views and the chrome and is written to
+    /// `ui.json` (debounced).
+    fn change_zoom(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut ZoomState) -> bool) {
+        let mut zoom = self.ui.zoom_state();
+        if !change(&mut zoom) {
+            return;
+        }
+        self.ui.set_zoom_state(zoom);
+        cx.set_global(UiZoom(zoom.ui));
+        if let Some(s) = self.session.as_mut() {
+            s.mirrors.set_zoom(zoom.terminal, cx);
+            s.tabs.update(cx, |_, cx| cx.notify());
+            s.rail.update(cx, |_, cx| cx.notify());
+        }
+        self.projects.update(cx, |_, cx| cx.notify());
+        self.changed(cx);
+        cx.notify();
     }
 
     /// The panel's width as laid out: the running drag's, the stored one, or 0 while collapsed.
@@ -1308,7 +1427,7 @@ impl RootView {
                         .flex_none()
                         .text_color(theme::FG)
                         .child(label)
-                        .on_click(cx.listener(move |this, _, window, cx| this.banner_action(&action, window, cx))),
+                        .on_click(cx.listener(move |this, _, _, cx| this.banner_action(&action, cx))),
                     id,
                 )
                 .into_any_element()
@@ -1377,9 +1496,12 @@ impl RootView {
         )
     }
 
-    fn panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The panel; `env` is the selected environment's label for the head (AC-PANEL-02), `None` before connecting.
+    fn panel(&self, env: Option<SharedString>, cx: &mut Context<Self>) -> impl IntoElement {
         panel::slot(
             self.panel_width(),
+            UiZoom::get(cx),
+            env,
             self.tool("panel.head.hide", PANEL_TOOL, cx),
             self.projects.clone(),
         )
@@ -1388,7 +1510,7 @@ impl RootView {
     fn strip(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let mut strip = div()
             .w_full()
-            .h(px(HEAD_HEIGHT))
+            .h(UiZoom::px(cx, HEAD_HEIGHT))
             .flex_none()
             .flex()
             .border_b(px(theme::HAIRLINE))
@@ -1452,11 +1574,11 @@ impl Render for RootView {
             .flex_row()
             .text_color(theme::FG)
             .font(fonts::ui_font(400))
-            .text_size(px(UI_TEXT_SIZE))
+            .text_size(UiZoom::px(cx, UI_TEXT_SIZE))
             .child(ui_id(div().w(px(RAIL_WIDTH)).h_full().flex_none(), "rail"))
             .child(div().w(px(theme::HAIRLINE)).h_full().flex_none().bg(theme::LINE));
         if self.ui.panel.visible {
-            row = row.child(self.panel(cx));
+            row = row.child(self.panel(None, cx));
         }
         let work = div()
             .flex_1()
@@ -1507,10 +1629,15 @@ impl RootView {
             .flex_row()
             .text_color(theme::FG)
             .font(fonts::ui_font(400))
-            .text_size(px(UI_TEXT_SIZE))
+            .text_size(UiZoom::px(cx, UI_TEXT_SIZE))
             .child(s.rail.clone());
         if self.ui.panel.visible {
-            let mut slot = div().relative().h_full().flex_none().child(self.panel(cx));
+            let env = env_label(&s.env().spec.id, &s.env().spec.name);
+            let mut slot = div()
+                .relative()
+                .h_full()
+                .flex_none()
+                .child(self.panel(Some(env.into()), cx));
             if frozen {
                 slot = slot.child(dim());
             }

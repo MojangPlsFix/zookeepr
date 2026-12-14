@@ -31,6 +31,11 @@ rustix = { version = "1.1", features = ["fs", "process", "termios"] }
 # registration (the registry it wraps is already in the tree through the daemon).
 signal-hook = { version = "0.3", default-features = false, features = ["iterator"] }
 
+# `zk-probe`'s Windows console (`src/probe/windows.rs`): console modes, key-event reads under a deadline and raw
+# writes; already in the tree through the daemon and the app.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_IO", "Win32_System_Threading"] }
+
 [[bin]]
 name = "zk-test-block"
 path = "src/bin/zk-test-block.rs"
@@ -43,6 +48,10 @@ path = "src/bin/zk-emit.rs"
 name = "zk-fake-harness"
 path = "src/bin/zk-fake-harness.rs"
 
+[[bin]]
+name = "zk-probe"
+path = "src/bin/zk-probe.rs"
+
 # The kit's own helper programs against real pipes and PTY-less stdio (no daemon).
 [[test]]
 name = "helpers"
@@ -52,6 +61,19 @@ path = "tests/helpers.rs"
 [[test]]
 name = "kit"
 path = "tests/kit.rs"
+required-features = ["test-hooks"]
+
+# Real PTYs through the daemon and the `zk-probe` replies, detached and attached (M1.X1, INT-09; `just test-int`).
+[[test]]
+name = "int_pty_probe"
+path = "tests/int_pty_probe.rs"
+required-features = ["test-hooks"]
+
+# Protocol end to end through the bridge: overflow, resize, input admission, slow readers, XOFF, GUI death (M1.X4,
+# INT-03; `just test-int`).
+[[test]]
+name = "int_protocol"
+path = "tests/int_protocol.rs"
 required-features = ["test-hooks"]
 
 # E2E journeys (testing/E2E.md §3), wire level in M1; they drive `target/e2e/bin/` (`just e2e`).

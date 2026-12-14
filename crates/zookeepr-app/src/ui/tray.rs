@@ -1,0 +1,283 @@
+//! Tray and close-to-tray (M1.U23, D12): the app-level owner of the root view, its window and the tray icon.
+//!
+//! The root (and with it every environment connection) lives as long as the app; windows come and go. Closing the
+//! window with a tray host releases the window and keeps the connections (tray-only); Open, a tray click or
+//! `app.activate` binds a new window to the same root; Quit exits without stopping a core; Quit and stop all
+//! terminals confirms in the window first. Without a tray host, closing the window quits. Every decision is
+//! `vm::tray::Lifecycle`; this file performs its effects.
+
+use std::collections::VecDeque;
+use std::future::poll_fn;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::task::{Poll, Waker};
+
+use gpui::{AnyWindowHandle, App, AppContext as _, Context, Entity, Subscription, Window, WindowHandle, WindowOptions};
+use zookeepr_proto::msg::Settings;
+
+use crate::conn::env::EnvSpec;
+use crate::tray_sys::TrayEvent;
+use crate::ui::root::{RootEvent, RootView};
+use crate::vm::close::TrayHost;
+use crate::vm::tray::{Effect, Event, Lifecycle};
+use crate::vm::ui_state::UiState;
+
+/// Tray events from the tray's thread to the UI thread: one wake per burst, no polling.
+#[derive(Clone, Default)]
+pub struct Mailbox(Arc<Mutex<(VecDeque<TrayEvent>, Option<Waker>)>>);
+
+impl Mailbox {
+    pub fn push(&self, event: TrayEvent) {
+        let waker = {
+            let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            state.0.push_back(event);
+            state.1.take()
+        };
+        if let Some(waker) = waker {
+            waker.wake();
+        }
+    }
+
+    async fn next(&self) -> Vec<TrayEvent> {
+        poll_fn(|cx| {
+            let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            if state.0.is_empty() {
+                state.1 = Some(cx.waker().clone());
+                Poll::Pending
+            } else {
+                Poll::Ready(state.0.drain(..).collect())
+            }
+        })
+        .await
+    }
+
+    /// The [`crate::tray_sys::Sink`] that feeds this mailbox.
+    pub fn sink(&self) -> crate::tray_sys::Sink {
+        let mailbox = self.clone();
+        Arc::new(move |event| mailbox.push(event))
+    }
+}
+
+/// How the app starts.
+pub struct Launch {
+    /// The login launch (`--background`): tray-only when a tray host exists.
+    pub background: bool,
+    pub host: TrayHost,
+    pub ui: UiState,
+    pub store: Option<crate::vm::ui_state::UiStore>,
+    /// `ui.json` did not exist: write it right away (AC-PERSIST-01).
+    pub first_run: bool,
+    pub envs: Vec<EnvSpec>,
+    /// The main window's options for the root's state (bounds, title, background).
+    pub options: fn(&UiState, &App) -> WindowOptions,
+    /// The shown tray icon, removed when the app quits. `None` with no host or in tests.
+    pub icon: Option<Box<dyn std::any::Any>>,
+    /// Runs when a window gains focus (the config reload check of `app.start_at_login`, M1.U24).
+    pub on_focus: Option<Box<dyn FnMut()>>,
+}
+
+/// The app's window/tray owner.
+pub struct TrayApp {
+    lifecycle: Lifecycle,
+    root: Entity<RootView>,
+    window: Option<WindowHandle<RootView>>,
+    options: fn(&UiState, &App) -> WindowOptions,
+    /// Connections not yet started: a normal start connects after the first (all-bg) frame (AC-TOK-16).
+    pending: Option<Vec<EnvSpec>>,
+    icon: Option<Box<dyn std::any::Any>>,
+    on_focus: Option<Box<dyn FnMut()>>,
+    window_subs: Vec<Subscription>,
+    _subs: Vec<Subscription>,
+}
+
+impl TrayApp {
+    /// Starts the app: tray-only (`background` with a host) or with the main window.
+    pub fn start(cx: &mut App, launch: Launch) -> Entity<TrayApp> {
+        let (lifecycle, effects) = Lifecycle::start(launch.background, launch.host);
+        let Launch {
+            ui,
+            store,
+            first_run,
+            envs,
+            options,
+            icon,
+            on_focus,
+            ..
+        } = launch;
+        let tray_only = !lifecycle.window_open();
+        let root = cx.new(|cx| {
+            let mut root = RootView::detached(ui, store, cx);
+            if first_run {
+                root.flush();
+            }
+            root
+        });
+        let pending = if tray_only {
+            root.update(cx, |root, cx| root.connect_detached(envs, Settings::default(), cx));
+            None
+        } else {
+            Some(envs)
+        };
+        cx.new(|cx| {
+            let weak = cx.entity().downgrade();
+            let subs = vec![
+                cx.subscribe(&root, |this: &mut TrayApp, _, event: &RootEvent, cx| {
+                    if *event == RootEvent::ShowWindow {
+                        this.handle(Event::Activate, cx);
+                    }
+                }),
+                cx.on_window_closed(move |cx, id| {
+                    let _ = weak.update(cx, |this, cx| {
+                        if this.window.is_some_and(|w| w.window_id() == id) {
+                            this.window = None;
+                            this.window_subs.clear();
+                            this.handle(Event::WindowClosed, cx);
+                        }
+                    });
+                }),
+                // The icon goes with every way out (tray Quit, quit-and-stop, the last answer of a `core.stop`).
+                cx.on_app_quit(|this, _| {
+                    this.icon = None;
+                    async {}
+                }),
+            ];
+            let mut this = TrayApp {
+                lifecycle,
+                root,
+                window: None,
+                options,
+                pending,
+                icon,
+                on_focus,
+                window_subs: Vec::new(),
+                _subs: subs,
+            };
+            this.perform(&effects, cx);
+            this
+        })
+    }
+
+    /// Feeds tray events from `mailbox` to `app` until the app quits.
+    pub fn listen(app: &Entity<TrayApp>, mailbox: Mailbox, cx: &mut App) {
+        let weak = app.downgrade();
+        cx.spawn(async move |cx| {
+            loop {
+                let events = mailbox.next().await;
+                let alive = weak.update(cx, |this, cx| {
+                    for event in events {
+                        this.on_tray(event, cx);
+                    }
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub fn on_tray(&mut self, event: TrayEvent, cx: &mut Context<Self>) {
+        let event = match event {
+            TrayEvent::Command(command) => Event::Tray(command),
+            TrayEvent::Host(host) => Event::Host(host),
+        };
+        self.handle(event, cx);
+    }
+
+    pub fn handle(&mut self, event: Event, cx: &mut Context<Self>) {
+        let effects = self.lifecycle.on(event);
+        self.perform(&effects, cx);
+    }
+
+    pub fn root(&self) -> &Entity<RootView> {
+        &self.root
+    }
+
+    /// The main window while one exists.
+    pub fn window(&self) -> Option<AnyWindowHandle> {
+        self.window.map(Into::into)
+    }
+
+    pub fn lifecycle(&self) -> Lifecycle {
+        self.lifecycle
+    }
+
+    fn perform(&mut self, effects: &[Effect], cx: &mut Context<Self>) {
+        let confirm = effects.contains(&Effect::ConfirmQuitStop);
+        for effect in effects {
+            match effect {
+                Effect::OpenWindow => self.open_window(confirm, cx),
+                Effect::RaiseWindow => self.in_window(cx, |root, window, cx| {
+                    window.activate_window();
+                    if confirm {
+                        root.confirm_quit_and_stop(window, cx);
+                    }
+                }),
+                Effect::ReleaseWindow => self.root.update(cx, |root, cx| root.detach_window(cx)),
+                // Done with the window it needs: by `OpenWindow` once it exists, else in the open one.
+                Effect::ConfirmQuitStop => {
+                    if !effects.contains(&Effect::OpenWindow) && !effects.contains(&Effect::RaiseWindow) {
+                        self.in_window(cx, |root, window, cx| root.confirm_quit_and_stop(window, cx));
+                    }
+                }
+                Effect::Exit => {
+                    self.icon = None;
+                    cx.quit();
+                }
+            }
+        }
+    }
+
+    fn in_window(
+        &mut self,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut RootView, &mut Window, &mut Context<RootView>),
+    ) {
+        if let Some(handle) = self.window {
+            let _ = handle.update(cx, |root, window, cx| f(root, window, cx));
+        }
+    }
+
+    /// Creates the main window bound to the root; `confirm` opens the quit-and-stop confirmation in it.
+    fn open_window(&mut self, confirm: bool, cx: &mut Context<Self>) {
+        let ui = self.root.read(cx).ui_state().clone();
+        let options = (self.options)(&ui, cx);
+        let root = self.root.clone();
+        let pending = self.pending.take();
+        let this = cx.entity().downgrade();
+        let opening = cx.open_window(options, move |window, cx| {
+            root.update(cx, |root, cx| {
+                root.attach_window(window, cx);
+                if confirm {
+                    root.confirm_quit_and_stop(window, cx);
+                }
+            });
+            if let Some(envs) = pending {
+                // The first frame is the all-bg one; the connected layout follows on the next.
+                let first = root.downgrade();
+                window.on_next_frame(move |window, cx| {
+                    let _ = first.update(cx, |root, cx| root.connect(envs, Settings::default(), window, cx));
+                });
+            }
+            let _ = this.update(cx, |this, cx| {
+                this.window_subs = vec![cx.observe_window_activation(window, |this, window, _| {
+                    if window.is_window_active()
+                        && let Some(hook) = this.on_focus.as_mut()
+                    {
+                        hook();
+                    }
+                })];
+            });
+            root
+        });
+        cx.spawn(async move |this, cx| match opening.await {
+            Ok(handle) => {
+                let _ = this.update(cx, |this, _| this.window = Some(handle));
+            }
+            Err(e) => {
+                eprintln!("zookeepr-app: cannot open the window: {e:#}");
+                cx.update(|cx| cx.quit());
+            }
+        })
+        .detach();
+    }
+}

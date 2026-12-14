@@ -6,10 +6,16 @@
 //! These characters are drawn as shapes that fit their cell exactly, as Ghostty does. Font glyphs for them rarely
 //! span the whole cell, so tables get gaps between rows and block art gets seams; the embedded fonts also lack
 //! braille entirely (docs/spikes/fonts.md). Every edge snaps to device pixels.
+//!
+//! The marks agent UIs draw that no embedded font has (Claude Code's `✢ ✳ ✶ ✻ ✽` spinner and its `⎿` and `⏵`)
+//! are sprites too, so they never fall back to the missing-glyph box.
+
+use std::f32::consts::TAU;
 
 use gpui::{Bounds, Hsla, PathBuilder, Pixels, Window, fill, point, px, size};
 
-/// Per direction (up, right, down, left): 0 none, 1 light, 2 heavy, 3 double.
+/// Per direction (up, right, down, left): 0 none, 1 light, 2 heavy, 3 double. `⎿` (Claude Code's result
+/// connector) is drawn as `└`.
 pub fn lines(c: char) -> Option<[u8; 4]> {
     const LIGHT_HEAVY: &str = "\
         0101 0202 1010 2020 0101 0202 1010 2020 0101 0202 1010 2020 \
@@ -29,6 +35,7 @@ pub fn lines(c: char) -> Option<[u8; 4]> {
         0x2500..=0x254F => (LIGHT_HEAVY, 0x2500),
         0x2550..=0x2570 => (DOUBLE, 0x2550),
         0x2574..=0x257F => (SINGLES, 0x2574),
+        0x23BF => return Some([1, 1, 0, 0]),
         _ => return None,
     };
     let word = table.split_whitespace().nth((code - base) as usize)?;
@@ -179,6 +186,32 @@ pub fn braille(c: char, width: i32, height: i32) -> Option<Vec<[i32; 4]>> {
 /// ⏺ (Claude Code marks every step with it): few terminal fonts have it, and the fallback may draw nothing.
 const RECORD: char = '\u{23FA}';
 
+/// An agent-UI mark drawn centred in its cell, the first spoke or point straight up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mark {
+    /// `n` spokes, each a light stem ending in a round drop; heavy drops are larger.
+    Teardrops { n: u8, heavy: bool },
+    /// `n` light spokes from the centre.
+    Spokes(u8),
+    /// A filled `n`-pointed star.
+    Star(u8),
+    /// A filled triangle pointing right.
+    Play,
+}
+
+/// The mark `c` is drawn as: Claude Code's spinner frames and its mode arrow.
+pub fn mark(c: char) -> Option<Mark> {
+    Some(match c {
+        '\u{2722}' => Mark::Teardrops { n: 4, heavy: false }, // ✢
+        '\u{2733}' => Mark::Spokes(8),                        // ✳
+        '\u{2736}' => Mark::Star(6),                          // ✶
+        '\u{273B}' => Mark::Teardrops { n: 6, heavy: false }, // ✻
+        '\u{273D}' => Mark::Teardrops { n: 6, heavy: true },  // ✽
+        '\u{23F5}' => Mark::Play,                             // ⏵
+        _ => return None,
+    })
+}
+
 /// Nerd Font powerline separators U+E0B0–E0BF.
 fn is_powerline(c: char) -> bool {
     ('\u{E0B0}'..='\u{E0BF}').contains(&c)
@@ -194,6 +227,7 @@ pub fn is_sprite(text: &str) -> bool {
                 || ('\u{2800}'..='\u{28FF}').contains(&c)
                 || is_powerline(c)
                 || c == RECORD
+                || mark(c).is_some()
         }
         _ => false,
     }
@@ -244,6 +278,11 @@ pub fn paint(text: &str, cell: Bounds<Pixels>, color: Hsla, window: &mut Window)
     if is_powerline(c) {
         let line = (w / 8.0).round().max(1.0 / scale);
         powerline(c, (x, y, w, h), line, color, window);
+        return;
+    }
+    if let Some(mark) = mark(c) {
+        let line = (w / 8.0).round().max(1.0 / scale);
+        paint_mark(mark, (x, y, w, h), line, color, window);
         return;
     }
     if let Some((rects, alpha)) = blocks(c) {
@@ -402,9 +441,75 @@ fn powerline(c: char, (x, y, w, h): (f32, f32, f32, f32), line: f32, color: Hsla
     }
 }
 
+/// Paints `mark` centred in the cell `(x, y, w, h)` with `line` thick strokes; its radius is just under half the
+/// cell width, so a spinner frame stays inside its cell.
+fn paint_mark(mark: Mark, (x, y, w, h): (f32, f32, f32, f32), line: f32, color: Hsla, window: &mut Window) {
+    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+    let r = (w * 0.48).min(h * 0.35);
+    // Spoke `i` of `n` at distance `d` from the centre, the first straight up.
+    let at = |i: u8, n: u8, d: f32| {
+        let a = TAU * f32::from(i) / f32::from(n);
+        point(px(cx + d * a.sin()), px(cy - d * a.cos()))
+    };
+    let mut path = match mark {
+        Mark::Teardrops { .. } | Mark::Spokes(_) => PathBuilder::stroke(px(line)),
+        Mark::Star(_) | Mark::Play => PathBuilder::fill(),
+    };
+    match mark {
+        Mark::Teardrops { n, heavy } => {
+            let drop = r * if heavy { 0.4 } else { 0.3 };
+            for i in 0..n {
+                path.move_to(point(px(cx), px(cy)));
+                path.line_to(at(i, n, r - drop));
+                let centre = at(i, n, r - drop);
+                let corner = point(centre.x - px(drop), centre.y - px(drop));
+                window.paint_quad(
+                    fill(Bounds::new(corner, size(px(2.0 * drop), px(2.0 * drop))), color).corner_radii(px(drop)),
+                );
+            }
+        }
+        Mark::Spokes(n) => {
+            for i in 0..n {
+                path.move_to(point(px(cx), px(cy)));
+                path.line_to(at(i, n, r));
+            }
+        }
+        Mark::Star(n) => {
+            let points: Vec<_> = (0..2 * n)
+                .map(|i| at(i, 2 * n, if i % 2 == 0 { r } else { r * 0.45 }))
+                .collect();
+            path.add_polygon(&points, true);
+        }
+        Mark::Play => {
+            let (dx, dy) = (r * 0.7, r * 0.8);
+            let p = |fx: f32, fy: f32| point(px(cx + fx), px(cy + fy));
+            path.add_polygon(&[p(-dx * 0.8, -dy), p(dx, 0.0), p(-dx * 0.8, dy)], true);
+        }
+    }
+    if let Ok(path) = path.build() {
+        window.paint_path(path, color);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn agent_marks_are_sprites() {
+        for c in ['✢', '✳', '✶', '✻', '✽', '⏵', '⎿'] {
+            assert!(is_sprite(&c.to_string()), "U+{:04X}", c as u32);
+        }
+        assert_eq!(mark('✻'), Some(Mark::Teardrops { n: 6, heavy: false }));
+        assert_eq!(mark('✽'), Some(Mark::Teardrops { n: 6, heavy: true }));
+        assert_eq!(mark('✢'), Some(Mark::Teardrops { n: 4, heavy: false }));
+        assert_eq!(mark('✳'), Some(Mark::Spokes(8)));
+        assert_eq!(mark('✶'), Some(Mark::Star(6)));
+        assert_eq!(mark('⏵'), Some(Mark::Play));
+        assert_eq!(lines('⎿'), lines('└'));
+        assert_eq!(mark('*'), None);
+        assert!(!is_sprite("✻✻"));
+    }
 
     #[test]
     fn braille_patterns_use_all_eight_bits_and_stay_in_the_cell() {

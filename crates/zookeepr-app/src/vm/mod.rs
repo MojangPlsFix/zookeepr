@@ -3,6 +3,7 @@
 //! Boundary: no `gpui` import (checked); in mutation scope (D18a).
 
 pub mod attach_plan;
+pub mod autostart;
 pub mod close;
 pub mod config;
 pub mod conn_state;
@@ -17,4 +18,5 @@ pub mod rail;
 pub mod tabs;
 pub mod terminal_input;
 pub mod text_edit;
+pub mod tray;
 pub mod ui_state;

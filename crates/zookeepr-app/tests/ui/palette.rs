@@ -169,6 +169,7 @@ fn open(keys: &[(&str, &str)]) -> Opened {
         size: Some([WINDOW.0, WINDOW.1]),
         scales: vec![1.0],
         clock: String::new(),
+        step: Vec::new(),
     };
     let mut driver = Driver::from_parts(cx, window, backend, &fixture, 1.0, WINDOW, missing, notifies);
     driver.capture();
@@ -199,18 +200,20 @@ fn ac_pal_12_open_type_select_confirm() {
             let rows = t.rows();
             assert_eq!(rows.first(), Some(&"tab.new"));
             assert!(!rows.contains(&"palette.open"));
-            assert!(rows.contains(&"worktree.create") && rows.contains(&"project.add"));
+            assert!(rows.contains(&"project.add"));
+            // Worktrees are M2: no worktree action is offered in M1 (AC-PAL-09 is M2).
+            assert!(!rows.iter().any(|id| id.starts_with("worktree.")), "{rows:?}");
             assert_eq!(t.palette().map(|p| p.query().to_string()), Some(String::new()));
             // Typing reaches the query, not the terminal; ranking follows.
-            t.driver.type_text("work");
-            assert_eq!(&t.rows()[..3], ["worktree.create", "worktree.next", "worktree.prev"]);
-            assert_eq!(t.selected(), Some("worktree.create"));
-            // ↓ ↓ ↑ then Enter runs worktree.next and focus returns to the terminal (AC-PAL-11).
+            t.driver.type_text("tab");
+            assert_eq!(&t.rows()[..3], ["tab.new", "tab.close", "tab.next"]);
+            assert_eq!(t.selected(), Some("tab.new"));
+            // ↓ ↓ ↑ then Enter runs tab.close and focus returns to the terminal (AC-PAL-11).
             t.driver.keys("down down up");
-            assert_eq!(t.selected(), Some("worktree.next"));
+            assert_eq!(t.selected(), Some("tab.close"));
             t.driver.keys("enter");
             assert!(t.palette().is_none());
-            assert_eq!(t.read(|h, _| h.ran.clone()), ["palette.open", "worktree.next"]);
+            assert_eq!(t.read(|h, _| h.ran.clone()), ["palette.open", "tab.close"]);
             assert!(t.terminal_focused());
             assert!(t.read(|h, _| h.pty.is_empty()), "no key leaked to the PTY");
             // Escape closes and restores the invoker (AC-KEY-07).
@@ -307,9 +310,10 @@ fn ac_rail_15_settings_rows() {
                 .palette()
                 .map(|p| p.items().iter().map(|i| i.title.to_string()).collect())
                 .unwrap_or_default();
-            assert_eq!(titles, ["Open config", "Manage agent skills", "Open logs folder"]);
+            // `Manage agent skills` joins with the skills page (M3).
+            assert_eq!(titles, ["Open config", "Open logs folder"]);
             t.driver.keys("down enter");
-            assert_eq!(t.read(|h, _| h.ran.clone()), ["skills.open"]);
+            assert_eq!(t.read(|h, _| h.ran.clone()), ["logs.open"]);
         },
     );
 }

@@ -1,8 +1,7 @@
-# docs/ui/FIXTURES.md `c3-main`: base-c3, 1280×800 @1, no steps. The app root after the first snapshot; FakeCore
-# loads base-c3 into it once the app has its transport seam.
+# docs/ui/FIXTURES.md `c3-main`: base-c3, 1280×800 @1, no steps. The app root connected to base-c3's FakeCore.
 id = "c3-main"
 available = "M1"
-base = "c3-main"
+base = "base-c3"
 scene = "app-root"
 size = [1280.0, 800.0]
 scales = [1.0]

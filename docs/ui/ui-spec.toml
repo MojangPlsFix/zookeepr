@@ -5,7 +5,8 @@
 # Source tags: D<n> = docs/DECISIONS.md, R<n> = docs/mockups/DESIGN-NOTES.md rules, PLAN §x = docs/PLAN.md,
 # M<n>.<id> = docs/ROADMAP.md task, c3:<line> = docs/mockups/layout-c3.html, f3:<line> = docs/mockups/flows-v3.html,
 # tok:<line> = docs/mockups/shared/tokens.css.
-# Values marked "accepted default" were PROPOSED and were accepted in the 2026-12-14 scope review.
+# Values marked "accepted default" were PROPOSED and were accepted in the 2026-12-14 scope review or by the user's
+# 2026-12-14 copy decision (DECISIONS §User decisions 2026-12-14).
 # Values marked PROPOSED have no source; they are test parameters or gaps listed in ACCEPTANCE.md §Conflicts and
 # gaps and need Main/user confirmation. Values marked CONFLICT differ between sources; the chosen value is first.
 
@@ -348,6 +349,14 @@ terminal_italic = true             # D28 "JetBrains Mono regular + italic"
 ligatures = false                  # D23; fixed, no switch (scope review)
 antialiasing = "grayscale"         # PLAN §Rendering pipeline 4
 
+# Zoom (D30a; user decision 2026-12-14, D29 exception): the terminal's and the chrome's levels, each one of these
+# steps, persisted in ui.json (`terminal_zoom`, `zoom`, as steps from 100). Ctrl+= / Ctrl++, Ctrl+-, Ctrl+0 and
+# Ctrl+wheel over the terminal zoom the terminal; the palette lists copy.palette_zoom_row (terminal) and
+# copy.palette_ui_zoom_row (rail, panel and tab strip text) for every step.
+[type.zoom]
+steps = [50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300]   # percent; the familiar browser set
+default = 100
+
 # Per-role styles. size px, weight, family, colour token. A colour name resolves to colors.<name>, or to
 # status.<name>.color for "blocked" and "error" (the same rule applies to colors.text_tokens_state).
 [type.roles]
@@ -433,9 +442,9 @@ reduce_motion_sources = ["os", "ui.reduce_motion"]  # D27; PLAN §config [ui] re
 "tab.move_left" = "none"             # palette only; also drag in the strip (AC-TABS-24)
 "tab.move_right" = "none"
 "config.reload" = "none"             # palette only (AC-STATE-26)
-"zoom.in" = "none"                   # Ctrl+wheel and palette, no chord (M1.U8)
-"zoom.out" = "none"
-"zoom.reset" = "none"
+"zoom.in" = ["Ctrl+=", "Ctrl++"]     # D29 exception (user decision 2026-12-14); Ctrl++ is Ctrl+Shift+= as GPUI reports it
+"zoom.out" = "Ctrl+-"                # D29 exception; rebind or "none" when a program needs Ctrl+- (Ctrl+Shift+- stays the terminal's)
+"zoom.reset" = "Ctrl+0"              # D29 exception
 
 [keys.list]
 # Keys inside a focused list (tree, agents, palette, pickers); PLAN §Keybindings sidebar.focus notes.
@@ -456,6 +465,7 @@ confirm_default = "Cancel"           # R13 "Cancel (focused by default)"
 
 [keys.rules]
 global_patterns = ["Ctrl+Shift+*", "Ctrl+Tab", "Ctrl+Shift+Tab"]   # D29
+global_exceptions = ["Ctrl+=", "Ctrl++", "Ctrl+-", "Ctrl+0"]       # D29 zoom exception (user decision 2026-12-14): global although forbidden_global matches some
 forbidden_global = ["Ctrl+<letter>", "Ctrl+<digit>", "Alt+<letter>", "Alt+<digit>", "Escape", "Shift+Tab", "F1-F24", "Ctrl+Shift+-"]  # D29; PLAN §Keybindings
 known_collisions = { pi_linux = ["Ctrl+Shift+P", "Ctrl+Shift+O"] }  # D29, D30b
 dispatch_order = ["palette", "global", "focused_list", "terminal"]  # PLAN §Palette and action registry
@@ -621,7 +631,8 @@ tooltip_filter = "Filter projects  Ctrl+Shift+F"   # R15; c3:317
 tooltip_hide_panel = "Hide panel  Ctrl+Shift+B"    # c3:321
 tooltip_show_panel = "Show panel  Ctrl+Shift+B"    # c3:395
 tooltip_go_to_session = "Go to session  Ctrl+Shift+O"  # c3:303
-tooltip_settings = "Settings"                  # PROPOSED: rail settings button (AC-RAIL-13); c3:309 drew "Open config" when the button ran that action directly
+tooltip_settings = "Settings"                  # accepted default (user, 2026-12-14): rail settings button (AC-RAIL-13); c3:309 drew "Open config" when the button ran that action directly
+rail_badge_overflow = "9+"                     # accepted default (user, 2026-12-14): rail attention badge above 9 (AC-RAIL-07)
 tooltip_close_tab = "Close tab  Ctrl+Shift+W"  # c3:393
 tooltip_new_tab = "New tab  Ctrl+Shift+T"      # f3:254 (c3:397 omits the chord)
 tooltip_refresh = "Refresh"                    # R12; c3:411
@@ -649,6 +660,11 @@ error_duplicate_group = "{name} already exists"  # R6; c3:490
 confirm_title_working = "Close a working agent?"   # R13; f3:319
 confirm_body_working = "{harness} is still working in {worktree}. Closing the tab stops it."  # f3:320
 confirm_action_close_tab = "Close tab"         # R13; f3:321
+confirm_title_running = "Close a running program?"   # accepted default (user, 2026-12-14): shell with a foreground child (AC-TABS-13)
+confirm_title_blocked = "Close a blocked agent?"     # accepted default (user, 2026-12-14): agent waiting for the user (AC-TABS-20)
+confirm_title_quit_stop = "Quit and stop all terminals?"   # accepted default (user, 2026-12-14): quit-and-stop dialog (AC-MODAL-30, AC-TRAY-03)
+confirm_body_quit_stop = "Every terminal in every environment stops and its program ends."   # accepted default (user, 2026-12-14)
+confirm_action_quit_stop = "Stop all terminals"      # accepted default (user, 2026-12-14)
 palette_new_worktree_path = "New worktree ›"   # R14; f3:280
 create_branch_row = "Create branch {name} from {base}"   # f3:281
 create_branch_from_row = "Create branch {name} from…"    # f3:282
@@ -677,6 +693,8 @@ action_reset_panel_width = "Reset panel width" # PROPOSED: palette action panel.
 action_agent_skills = "Manage agent skills"    # D47 palette action (AC-PANEL-34, AC-RAIL-15); verb-first, no AC-COPY-03 exemption
 settings_actions = ["Open config", "Manage agent skills", "Open logs folder"]  # D47: rows of the palette the rail settings button opens, in order (AC-RAIL-15)
 palette_rename_tab_path = "Rename tab ›"       # PROPOSED: palette step path, by symmetry with "New worktree ›" (AC-TABS-23)
+palette_zoom_row = "Zoom: {percent} %"         # user decision 2026-12-14: one row per type.zoom step, sets the terminal zoom (AC-A11Y-09)
+palette_ui_zoom_row = "UI zoom: {percent} %"   # user decision 2026-12-14: one row per type.zoom step, sets the rail, panel and tab strip text zoom
 skills_statuses = ["Not installed", "Installed", "Update available", "Modified by you"]  # D47
 skills_actions = ["Install", "Update", "Remove"]  # D47; at most one per row (AC-PANEL-35)
 skills_start_env = "Start {distro} to manage skills"  # stopped environment on the Agent skills page (AC-PANEL-38)

@@ -2,3 +2,4 @@ target/
 third_party/
 .dev-home/
 mutants.out*
+/renders/

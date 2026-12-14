@@ -1,0 +1,380 @@
+# docs/ui/FIXTURES.md §4 `base-f3` (flows-v3.html): base-c3's [meta], [clock], [app] (with f3's `selected`) and
+# environments, WSL · Arch's cached snapshot, then §4 verbatim.
+
+[meta]
+source = "docs/mockups/flows-v3.html"
+
+[clock]
+now = "2026-12-13T14:32:00+00:00"
+
+[app]                          # ui.json + config.toml in the temp ZOOKEEPR_HOME
+env_order = ["native", "wsl:Ubuntu", "wsl:Arch"]
+selected_env = "wsl:Ubuntu"
+selected = { "wsl:Ubuntu" = { project = "p_zookeepr", worktree = "w_ui_mockups", tab = "t_update_plan_md" } }
+panel_visible = true
+focus = "term"                 # the terminal of the active tab has focus
+reduce_motion = false          # config [ui] reduce_motion
+os_reduce_motion = false       # FakePlatformServices
+ui_zoom = 1.0                  # UI zoom factor (1.0 = 100 %)
+os_toasts = true
+hidden_envs = []                 # config.toml [environments] hidden (AC-RAIL-22)
+last_harness = "claude"
+taskbar_theme = "dark"
+
+# ---------- environments ----------
+[[env]]
+id = "native"
+name = "Windows"
+kind = "native"
+state = "connected"
+proto = "current"
+persistence = "durable"
+conpty = "bundled"
+
+[[env]]
+id = "wsl:Ubuntu"
+name = "WSL · Ubuntu"
+kind = "wsl"
+distro = "Ubuntu"
+state = "connected"
+proto = "current"
+persistence = "durable"
+harnesses_on_path = ["claude", "codex", "omp", "pi"]
+
+[[env]]
+id = "wsl:Arch"
+name = "WSL · Arch"
+kind = "wsl"
+distro = "Arch"
+state = "stopped"              # never connects; drawn from envs/wsl-<hash8>.json
+
+# ---------- WSL · Arch cached snapshot (envs/wsl-<hash8>.json; stopped) ----------
+[[project]]
+env = "wsl:Arch"
+id = "p_pkgbuilds"
+name = "pkgbuilds"
+path = "~/pkgbuilds"
+kind = "git"
+default_branch = "main"
+open = true
+order = ["w_pkg_main"]
+
+[[worktree]]
+id = "w_pkg_main"
+project = "p_pkgbuilds"
+name = "main"
+branch = "main"
+path = "~/pkgbuilds"
+main = true
+
+[[tab]]
+id = "t_pkg_claude"
+worktree = "w_pkg_main"
+kind = "agent"
+harness = "claude"
+title = "Bump zig to 0.17.1"
+status = "idle"
+since = "2026-12-12T22:05:00+00:00"
+screen = "blank"
+active = true
+
+[[project]]
+env = "wsl:Ubuntu"
+id = "p_zookeepr"
+name = "zookeepr"
+path = "~/src/zookeepr"
+kind = "git"
+default_branch = "main"
+open = true
+order = ["w_zk_main", "w_ui_mockups", "w_login", "w_fix_pty", "w_login_firefox", "g_experiments"]
+
+[[worktree]]
+id = "w_zk_main"
+project = "p_zookeepr"
+name = "main"
+branch = "main"
+path = "~/src/zookeepr"
+main = true
+git = { dirty = false, ahead = 0, behind = 0 }
+
+[[worktree]]
+id = "w_ui_mockups"
+project = "p_zookeepr"
+name = "ui-mockups"
+branch = "ui-mockups"
+path = "~/src/zookeepr.worktrees/ui-mockups"
+git = { dirty = true, ahead = 2, behind = 1 }
+
+[[worktree]]
+id = "w_login"
+project = "p_zookeepr"
+name = "Login rework"
+alias = true
+branch = "feat/login"
+path = "~/src/zookeepr-login"
+git = { dirty = true, ahead = 2, behind = 0 }
+
+[[worktree]]
+id = "w_fix_pty"
+project = "p_zookeepr"
+name = "fix-pty"
+branch = "fix-pty"
+path = "~/src/zookeepr.worktrees/fix-pty"
+git = { dirty = false, ahead = 0, behind = 1 }
+
+[[worktree]]
+id = "w_login_firefox"
+project = "p_zookeepr"
+name = "login-firefox"
+branch = "fix/login-firefox"
+path = "~/src/zookeepr.worktrees/login-firefox"
+git = { dirty = false, ahead = 1, behind = 0 }
+
+[[group]]
+id = "g_experiments"
+project = "p_zookeepr"
+name = "Experiments"
+open = true
+order = ["w_pty_spike"]
+
+[[worktree]]
+id = "w_pty_spike"
+project = "p_zookeepr"
+group = "g_experiments"
+name = "pty-spike"
+branch = "pty-spike"
+path = "~/src/zookeepr.worktrees/pty-spike"
+
+[[project]]
+env = "wsl:Ubuntu"
+id = "p_herdr_app"
+name = "herdr-app"
+path = "~/src/herdr-app"
+kind = "git"
+default_branch = "main"
+open = true
+order = ["w_herdr_main"]
+
+[[worktree]]
+id = "w_herdr_main"
+project = "p_herdr_app"
+name = "main"
+branch = "main"
+path = "~/src/herdr-app"
+main = true
+git = { dirty = false, ahead = 0, behind = 0 }
+
+[[project]]
+env = "wsl:Ubuntu"
+id = "p_dotfiles"
+name = "dotfiles"
+path = "~/dotfiles"
+kind = "git"
+default_branch = "main"
+open = true
+order = ["w_dot_main"]
+
+[[worktree]]
+id = "w_dot_main"
+project = "p_dotfiles"
+name = "main"
+branch = "main"
+path = "~/dotfiles"
+main = true
+git = { dirty = true, ahead = 0, behind = 0 }      # "*"
+
+# git refs of p_zookeepr used by the New worktree palette; age = time since last commit on the ref
+[[branch]]
+project = "p_zookeepr"
+name = "main"
+kind = "local"
+checked_out = "w_zk_main"
+upstream = "origin/main"
+
+[[branch]]
+project = "p_zookeepr"
+name = "ui-mockups"
+kind = "local"
+checked_out = "w_ui_mockups"
+
+[[branch]]
+project = "p_zookeepr"
+name = "fix-pty"
+kind = "local"
+checked_out = "w_fix_pty"
+
+[[branch]]
+project = "p_zookeepr"
+name = "feat/login"
+kind = "local"
+checked_out = "w_login"
+
+[[branch]]
+project = "p_zookeepr"
+name = "fix/login-firefox"
+kind = "local"
+checked_out = "w_login_firefox"
+
+[[branch]]
+project = "p_zookeepr"
+name = "pty-spike"
+kind = "local"
+checked_out = "w_pty_spike"
+
+[[branch]]
+project = "p_zookeepr"
+name = "feat/login-sso"
+kind = "local"
+behind = 3
+last_commit = "2026-12-08T11:40:00+00:00"   # "↓3  5d"
+
+[[branch]]
+project = "p_zookeepr"
+name = "origin/main"
+kind = "remote"
+last_commit = "2026-12-13T09:12:00+00:00"
+
+[[branch]]
+project = "p_zookeepr"
+name = "origin/hotfix/login-fix"
+kind = "remote"
+last_commit = "2026-12-11T14:32:00+00:00"   # "2d"
+
+[[branch]]
+project = "p_zookeepr"
+name = "origin/feat/login-magic-link"
+kind = "remote"
+last_commit = "2026-12-05T10:00:00+00:00"   # "1w"
+
+# tabs
+[[tab]]
+id = "t_update_plan_md"
+worktree = "w_ui_mockups"
+kind = "agent"
+harness = "claude"
+title = "Update PLAN.md"
+status = "blocked"
+since = "2026-12-13T14:30:00+00:00"
+msg = "Allow edit to docs/PLAN.md?"
+seen = false
+screen = "f3-claude"
+active = true
+
+[[tab]]
+id = "t_ui_shell"
+worktree = "w_ui_mockups"
+kind = "shell"
+harness = "shell"
+title = "shell"
+screen = "shell-ui-mockups"
+
+[[tab]]
+id = "t_login_codex"
+worktree = "w_login"
+kind = "agent"
+harness = "codex"
+title = "codex"
+status = "working"
+since = "2026-12-13T14:20:00+00:00"
+msg = "Updating the token refresh path"
+screen = "f3-codex"
+active = true
+
+[[tab]]
+id = "t_cargo_watch"
+worktree = "w_login"
+kind = "shell"
+harness = "shell"
+title = "cargo watch"
+foreground_child = "cargo"
+screen = "blank"
+
+[[tab]]
+id = "t_zk_codex"
+worktree = "w_zk_main"
+kind = "agent"
+harness = "codex"
+title = "codex"
+status = "done"
+since = "2026-12-13T14:28:00+00:00"
+msg = "Tests pass, ready for review"
+seen = false
+screen = "blank"
+active = true
+
+[[tab]]
+id = "t_zk_nvim"
+worktree = "w_zk_main"
+kind = "shell"
+harness = "shell"
+title = "nvim docs/PLAN.md"
+last_active = "2026-12-12T14:32:00+00:00"   # "1d"
+screen = "blank"
+
+[[tab]]
+id = "t_herdr_omp"
+worktree = "w_herdr_main"
+kind = "agent"
+harness = "omp"
+title = "Plan split-pane layout"
+status = "working"
+since = "2026-12-13T14:26:00+00:00"
+msg = "Reading src/layout/tree.rs"
+screen = "blank"
+active = true
+
+[[tab]]
+id = "t_dot_pi"
+worktree = "w_dot_main"
+kind = "agent"
+harness = "pi"
+title = "pi"
+status = "idle"
+since = "2026-12-13T13:32:00+00:00"
+screen = "blank"
+active = true
+
+# Windows (native)
+[[project]]
+env = "native"
+id = "p_mc_modpack"
+name = "mc-modpack"
+path = 'C:\Users\nokafor\src\mc-modpack'
+kind = "git"
+default_branch = "main"
+open = true
+order = ["w_mc_main"]
+
+[[worktree]]
+id = "w_mc_main"
+project = "p_mc_modpack"
+name = "main"
+branch = "main"
+path = 'C:\Users\nokafor\src\mc-modpack'
+main = true
+
+[[tab]]
+id = "t_mc_claude"
+worktree = "w_mc_main"
+kind = "agent"
+harness = "claude"
+title = "Upgrade to 1.21.4"
+status = "working"
+since = "2026-12-13T14:07:00+00:00"
+msg = "Writing the upgrade plan to NOTES.md"
+screen = "blank"
+active = true
+
+[[usage]]
+env = "wsl:Ubuntu"
+provider = "claude"
+account = "n.okafor@fastmail.com"
+fetched_at = "2026-12-13T14:29:00+00:00"
+windows = [ { key = "five_hour", label = "5-hour", used_pct = 42, resets_at = "2026-12-13T16:45:00+00:00" }, { key = "weekly", label = "Weekly", used_pct = 18, resets_at = "2026-12-17T09:00:00+00:00" } ]
+
+[[usage]]
+env = "wsl:Ubuntu"
+provider = "codex"
+account = "n.okafor@fastmail.com"
+fetched_at = "2026-12-13T14:29:00+00:00"
+windows = [ { key = "five_hour", label = "5-hour", used_pct = 82, resets_at = "2026-12-13T15:10:00+00:00" }, { key = "weekly", label = "Weekly", used_pct = 47, resets_at = "2026-12-14T14:20:00+00:00" } ]

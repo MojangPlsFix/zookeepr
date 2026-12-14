@@ -17,7 +17,7 @@ use std::borrow::Cow;
 
 use crate::vm::{
     palette::{Palette, PaletteItem},
-    rail::{EnvButton, EnvState, NATIVE_ID},
+    rail::{EnvButton, EnvState},
 };
 
 /// Prefix of a palette title (`Environment: Arch`).
@@ -66,16 +66,10 @@ const SELECT_IDS: [&str; 32] = [
 ];
 
 const WSL_PREFIX: &str = "wsl:";
-/// The native environment's display name (rail label).
-const NATIVE_NAME: &str = "Windows";
 
-/// The name shown for an environment id: `Windows` for `native`, the distro for `wsl:<distro>`.
+/// The distro of a `wsl:<distro>` id (any other id as it is).
 pub fn env_name(env_id: &str) -> &str {
-    if env_id == NATIVE_ID {
-        NATIVE_NAME
-    } else {
-        env_id.strip_prefix(WSL_PREFIX).unwrap_or(env_id)
-    }
+    env_id.strip_prefix(WSL_PREFIX).unwrap_or(env_id)
 }
 
 fn is_wsl(env_id: &str) -> bool {
@@ -94,24 +88,29 @@ pub enum Command {
 /// The `Environment: <name>` rows of one open palette, in rail order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Chooser {
-    env_ids: Vec<String>,
+    /// Id and name of each listed environment.
+    envs: Vec<(String, String)>,
 }
 
 impl Chooser {
     /// A snapshot of the rail's environments (visible ones only, so hidden distros have no row).
     pub fn new(envs: &[EnvButton]) -> Chooser {
         Chooser {
-            env_ids: envs.iter().take(MAX_ROWS).map(|e| e.id.clone()).collect(),
+            envs: envs
+                .iter()
+                .take(MAX_ROWS)
+                .map(|e| (e.id.clone(), e.name.clone()))
+                .collect(),
         }
     }
 
     pub fn items(&self) -> Vec<PaletteItem> {
-        self.env_ids
+        self.envs
             .iter()
             .zip(SELECT_IDS)
-            .map(|(env, id)| PaletteItem {
+            .map(|((_, name), id)| PaletteItem {
                 id,
-                title: Cow::Owned(format!("{TITLE_PREFIX}{}", env_name(env))),
+                title: Cow::Owned(format!("{TITLE_PREFIX}{name}")),
                 chord: None,
             })
             .collect()
@@ -120,7 +119,7 @@ impl Chooser {
     /// The selection a chosen item id stands for; `None` for every other id.
     pub fn resolve(&self, id: &str) -> Option<Command> {
         let at = SELECT_IDS.iter().position(|s| *s == id)?;
-        self.env_ids.get(at).map(|env| Command::Select(env.clone()))
+        self.envs.get(at).map(|(env, _)| Command::Select(env.clone()))
     }
 }
 
@@ -232,13 +231,14 @@ mod tests {
     use crate::vm::{
         keymap::PaletteKey,
         palette::{CANCEL, Mode, Outcome},
-        rail::{Distro, RailInput, RailModel},
+        rail::{Distro, NativeOs, RailInput, RailModel},
     };
     use std::collections::BTreeSet;
 
     fn rail(distros: &[(&str, EnvState)], hidden: &[&str]) -> Vec<EnvButton> {
         RailModel::build(&RailInput {
             native: Some(EnvState::Connected),
+            host: NativeOs::Windows,
             distros: distros
                 .iter()
                 .map(|(name, state)| Distro {
@@ -264,7 +264,6 @@ mod tests {
 
     #[test]
     fn names() {
-        assert_eq!(env_name("native"), "Windows");
         assert_eq!(env_name("wsl:Arch"), "Arch");
         assert_eq!(env_name("wsl:Ubuntu-22.04"), "Ubuntu-22.04");
         assert_eq!(env_name("odd"), "odd");
@@ -286,6 +285,10 @@ mod tests {
         assert_eq!(hidden.len(), 2);
         assert!(hidden.iter().all(|i| !i.title.contains("Arch")));
         assert!(Chooser::new(&[]).items().is_empty());
+        // A native Linux host is listed by its own name.
+        let mut envs = rail(&DISTROS, &[]);
+        envs[0].name = "Linux".into();
+        assert_eq!(Chooser::new(&envs).items()[0].title, "Environment: Linux");
     }
 
     #[test]

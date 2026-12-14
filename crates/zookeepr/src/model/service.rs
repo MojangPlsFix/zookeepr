@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
-use zookeepr_proto::model::{EnvId, ProjectEvent, ProjectView, TermId, TermState, TerminalRec, Worktree};
+use zookeepr_proto::model::{EnvId, EnvPath, ProjectEvent, ProjectView, TermId, TermState, TerminalRec, Worktree};
 
 use super::workspace::{AddOutcome, RemoveOutcome, Workspace};
 use crate::store::{Env, LoadError, LoadReport, PublishError, Schema, Source, Writer, load, to_bytes};
@@ -356,5 +356,171 @@ impl<I: FnMut() -> u32> Service<I> {
     /// Tab order is cosmetic: debounced.
     pub fn move_tab(&mut self, id: &TermId, index: usize) -> Result<Outcome<()>, ErrorBody> {
         self.apply(Durability::Debounced, |ws, _| Ok(((), ws.move_tab(id, index)?)))
+    }
+}
+
+/// The worktree a terminal started in `cwd` belongs to: the deepest one at or above it.
+fn worktree_of(ws: &Workspace, cwd: &EnvPath) -> Option<EnvPath> {
+    ws.projects
+        .iter()
+        .flat_map(|p| &p.worktrees)
+        .map(|w| &w.path)
+        .filter(|w| contains(w.as_str(), cwd.as_str()))
+        .max_by_key(|w| w.as_str().len())
+        .cloned()
+}
+
+/// Whether `path` is `root` or below it.
+fn contains(root: &str, path: &str) -> bool {
+    path.strip_prefix(root)
+        .is_some_and(|rest| rest.is_empty() || root.ends_with(['/', '\\']) || rest.starts_with(['/', '\\']))
+}
+
+fn terminal_not_found(id: &TermId) -> ErrorBody {
+    ErrorBody::new(ErrorCode::TerminalNotFound, format!("no terminal {id}"))
+}
+
+/// Terminal records of the daemon's terminals, inside a project's worktree or not.
+impl<I: FnMut() -> u32> Service<I> {
+    /// Publishes `next` and only then adopts it.
+    fn swap_in(&mut self, durability: Durability, next: Workspace) -> Result<(), ErrorBody> {
+        let bytes = to_bytes(&next).map_err(internal)?;
+        match durability {
+            Durability::Sync => self.writer.commit(&bytes).map_err(internal)?,
+            Durability::Debounced => self.writer.schedule(bytes),
+        }
+        self.ws = next;
+        Ok(())
+    }
+
+    fn terminal_at(&self, id: &TermId) -> Result<usize, ErrorBody> {
+        self.ws
+            .terminals
+            .iter()
+            .position(|t| t.id == *id)
+            .ok_or_else(|| terminal_not_found(id))
+    }
+
+    /// `terminal.new`: records the terminal, durable before it returns. It belongs to the deepest project worktree
+    /// at or above its start cwd (appended to that worktree's tab order, whose project is upserted); outside every
+    /// project its start cwd stands for the worktree.
+    pub fn record_terminal(&mut self, mut rec: TerminalRec) -> Result<Outcome<()>, ErrorBody> {
+        let cwd = self
+            .ws
+            .normalize_path(rec.start_cwd.as_str())
+            .unwrap_or_else(|_| rec.start_cwd.clone());
+        if let Some(worktree) = worktree_of(&self.ws, &cwd) {
+            rec.worktree = worktree;
+            return self.add_terminal(rec);
+        }
+        if self.ws.terminals.iter().any(|t| t.id == rec.id) {
+            return Err(ErrorBody::new(
+                ErrorCode::Conflict,
+                format!("terminal {} exists", rec.id),
+            ));
+        }
+        rec.worktree = cwd;
+        let mut next = self.ws.clone();
+        next.terminals.push(rec);
+        self.swap_in(Durability::Sync, next)?;
+        Ok(Outcome {
+            value: (),
+            events: Vec::new(),
+        })
+    }
+
+    /// `terminal.close`: forgets the record and its place in the tab order, durable before it returns.
+    pub fn forget_terminal(&mut self, id: &TermId) -> Result<Outcome<()>, ErrorBody> {
+        let mut next = self.ws.clone();
+        let events = next.remove_terminal(id)?;
+        self.swap_in(Durability::Sync, next)?;
+        Ok(Outcome { value: (), events })
+    }
+
+    /// The shell's last reported cwd (cosmetic, debounced). Returns whether it changed.
+    pub fn set_terminal_cwd(&mut self, id: &TermId, cwd: &str) -> Result<bool, ErrorBody> {
+        let at = self.terminal_at(id)?;
+        if self.ws.terminals[at]
+            .last_cwd
+            .as_ref()
+            .is_some_and(|last| last.as_str() == cwd)
+        {
+            return Ok(false);
+        }
+        let mut next = self.ws.clone();
+        next.terminals[at].last_cwd = Some(EnvPath(cwd.to_owned()));
+        self.swap_in(Durability::Debounced, next)?;
+        Ok(true)
+    }
+
+    /// `terminal.update {title}` (cosmetic, debounced); `None` clears it. Returns whether it changed.
+    pub fn rename_terminal(&mut self, id: &TermId, title: Option<&str>) -> Result<bool, ErrorBody> {
+        let at = self.terminal_at(id)?;
+        if self.ws.terminals[at].title_user.as_deref() == title {
+            return Ok(false);
+        }
+        let mut next = self.ws.clone();
+        next.terminals[at].title_user = title.map(str::to_owned);
+        self.swap_in(Durability::Debounced, next)?;
+        Ok(true)
+    }
+
+    /// `terminal.update {order}` (cosmetic, debounced): moves the terminal to `order` (clamped) among the records of
+    /// its worktree, which keep the slots they had in the record list. A project worktree's tab order follows,
+    /// and its project is upserted. `value` says whether anything moved.
+    pub fn move_terminal(&mut self, id: &TermId, order: usize) -> Result<Outcome<bool>, ErrorBody> {
+        let at = self.terminal_at(id)?;
+        let worktree = self.ws.terminals[at].worktree.clone();
+        let slots: Vec<usize> = (0..self.ws.terminals.len())
+            .filter(|&i| self.ws.terminals[i].worktree == worktree)
+            .collect();
+        let from = slots.iter().position(|&i| i == at).unwrap_or_default();
+        let to = order.min(slots.len() - 1);
+        if from == to {
+            return Ok(Outcome {
+                value: false,
+                events: Vec::new(),
+            });
+        }
+        let mut next = self.ws.clone();
+        let mut group: Vec<TerminalRec> = slots.iter().map(|&i| next.terminals[i].clone()).collect();
+        let moved = group.remove(from);
+        group.insert(to, moved);
+        let ids: Vec<TermId> = group.iter().map(|t| t.id.clone()).collect();
+        for (&slot, rec) in slots.iter().zip(group) {
+            next.terminals[slot] = rec;
+        }
+        let mut events = Vec::new();
+        let env = next.env.clone();
+        for project in &mut next.projects {
+            if let Some(meta) = project.worktrees.iter_mut().find(|w| w.path == worktree) {
+                meta.tab_order.clone_from(&ids);
+                events.push(ProjectEvent::Upsert {
+                    project: Box::new(ProjectView {
+                        env: env.clone(),
+                        project: project.clone(),
+                    }),
+                });
+            }
+        }
+        self.swap_in(Durability::Debounced, next)?;
+        Ok(Outcome { value: true, events })
+    }
+}
+
+#[cfg(test)]
+mod worktree_tests {
+    use super::contains;
+
+    #[test]
+    fn a_worktree_contains_itself_and_what_is_below_it_only() {
+        assert!(contains("/r", "/r"));
+        assert!(contains("/r", "/r/src"));
+        assert!(!contains("/r", "/rs"));
+        assert!(!contains("/r/src", "/r"));
+        assert!(contains("/", "/r"));
+        assert!(contains(r"C:\", r"C:\r"));
+        assert!(contains(r"C:\r", r"C:\r\src"));
+        assert!(!contains(r"C:\r", r"C:\rs"));
     }
 }

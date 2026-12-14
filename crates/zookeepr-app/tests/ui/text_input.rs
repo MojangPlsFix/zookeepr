@@ -105,6 +105,7 @@ fn open(width: f32, scale: f32) -> Opened {
         size: Some([WINDOW.0, WINDOW.1]),
         scales: vec![scale],
         clock: String::new(),
+        step: Vec::new(),
     };
     let mut driver = Driver::from_parts(cx, window, backend, &fixture, scale, WINDOW, missing, notifies);
     // The input handler is registered while painting the focused field.

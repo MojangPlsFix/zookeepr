@@ -114,6 +114,7 @@ fn open(scale: f32) -> (Shot, (f32, f32)) {
         size: Some([SIZE.0, SIZE.1]),
         scales: vec![scale],
         clock: String::new(),
+        step: Vec::new(),
     };
     let mut driver = Driver::from_parts(cx, window, backend, &fixture, scale, SIZE, missing, notifies);
     (driver.capture(), cell)

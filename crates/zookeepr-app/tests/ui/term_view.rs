@@ -149,6 +149,7 @@ impl Term {
             size: Some([logical.0, logical.1]),
             scales: vec![scale],
             clock: String::new(),
+            step: Vec::new(),
         };
         let driver = Driver::from_parts(cx, window, backend, &fixture, scale, logical, missing, root_notifies);
         let mut views = views.into_iter();
@@ -291,10 +292,15 @@ impl Term {
     }
 
     pub fn wheel(&mut self, lines: f32) {
+        self.wheel_with(lines, Modifiers::default());
+    }
+
+    pub fn wheel_with(&mut self, lines: f32, modifiers: Modifiers) {
         let at = self.at(2, 2);
         self.dispatch(PlatformInput::Scroll(ScrollEvent {
             position: at,
             delta: ScrollDelta::Lines(point(0.0, lines)),
+            modifiers,
             ..Default::default()
         }));
     }
@@ -812,6 +818,39 @@ fn ac_a11y_09_terminal_zoom_changes_the_cell_size() {
             let zoomed = t.driver.cx.update(|cx| t.view.read(cx).grid());
             assert!(zoomed.0 < grid.0, "{grid:?} -> {zoomed:?}");
             assert_eq!(t.capture.resizes.borrow().last(), Some(&zoomed));
+        },
+    );
+}
+
+/// `Ctrl+wheel` asks the host to zoom (a notch is three lines) and never scrolls or reaches the program, even
+/// one that tracks the mouse.
+#[test]
+fn ctrl_wheel_asks_to_zoom_and_never_scrolls() {
+    case(
+        "ctrl_wheel_asks_to_zoom_and_never_scrolls",
+        Some("AC-A11Y-09"),
+        "term-view",
+        "interact",
+        || {
+            let mut t = open();
+            t.feed("\x1b[?1000h");
+            t.driver.capture();
+            let ctrl = Modifiers {
+                control: true,
+                ..Modifiers::default()
+            };
+            t.wheel_with(3.0, ctrl);
+            t.wheel_with(-6.0, ctrl);
+            t.wheel_with(1.5, ctrl);
+            assert_eq!(
+                *t.events.borrow(),
+                [TerminalEvent::Zoom(1), TerminalEvent::Zoom(-2)],
+                "half a notch waits for the other half"
+            );
+            assert!(t.take_sent().is_empty(), "Ctrl+wheel reached the program");
+            // Without Ctrl the program gets its wheel report.
+            t.wheel(1.0);
+            assert!(!t.take_sent().is_empty());
         },
     );
 }
