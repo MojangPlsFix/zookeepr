@@ -185,7 +185,8 @@ pub fn split(line: &[u16]) -> Vec<String> {
         }
         let mut arg = Vec::new();
         let mut quoted = false;
-        while at < line.len() {
+        // Ends at a blank outside quotes or at the end of the line (the `match` below).
+        loop {
             let backslashes = line[at..].iter().take_while(|&&unit| unit == BACKSLASH).count();
             at += backslashes;
             if line.get(at) == Some(&QUOTE) {
