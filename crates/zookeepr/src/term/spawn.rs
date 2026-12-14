@@ -17,6 +17,7 @@ use zookeepr_proto::model::EnvId;
 
 use crate::core::info::BUILD;
 use crate::env::shell_integration;
+use crate::pty::win_plan;
 
 pub const TERM: &str = "xterm-256color";
 pub const COLORTERM: &str = "truecolor";
@@ -234,14 +235,19 @@ pub fn with_login_path(
 }
 
 /// The file `program` runs from in the child environment `env`: a name with a directory part as given, a bare
-/// name the first `executable` match along `env`'s `PATH` (so `ZOOKEEPR_BIN_DIR` wins, D22). `None` when a bare
-/// name is found nowhere.
+/// name the first `executable` match along `env`'s `PATH` (so `ZOOKEEPR_BIN_DIR` wins, D22). On Windows each
+/// candidate also gets `env`'s `PATHEXT` extensions ([`win_plan::resolve`]: `claude` is npm's `claude.cmd`), and a
+/// name with a directory part is taken as the match it finds, else as given. `None` when a bare name is found
+/// nowhere.
 pub fn resolve(
     os: Os,
     program: &OsStr,
     env: &[(OsString, OsString)],
     executable: &dyn Fn(&Path) -> bool,
 ) -> Option<PathBuf> {
+    if os == Os::Windows {
+        return resolve_windows(program, env, executable);
+    }
     let name = Path::new(program);
     let separators: &[char] = match os {
         Os::Unix => &['/'],
@@ -258,6 +264,39 @@ pub fn resolve(
         .filter(|dir| !dir.is_empty())
         .map(|dir| Path::new(dir).join(name))
         .find(|candidate| executable(candidate))
+}
+
+fn resolve_windows(
+    program: &OsStr,
+    env: &[(OsString, OsString)],
+    executable: &dyn Fn(&Path) -> bool,
+) -> Option<PathBuf> {
+    let var = |wanted: &str| {
+        env.iter()
+            .find(|(key, _)| key.to_str().is_some_and(|key| Os::Windows.is(key, wanted)))
+            .map(|(_, value)| value.to_string_lossy())
+    };
+    let name = program.to_str()?;
+    let path = var("PATH").unwrap_or_default();
+    let pathext = var("PATHEXT").filter(|exts| !exts.trim().is_empty());
+    let pathext = pathext.as_deref().unwrap_or(win_plan::DEFAULT_PATHEXT);
+    win_plan::resolve(name, &path, pathext, |candidate| executable(Path::new(candidate)))
+        .map(PathBuf::from)
+        .or_else(|| name.contains(['\\', '/', ':']).then(|| PathBuf::from(name)))
+}
+
+/// Where Windows installs `name` when it is not on `PATH` (`var` reads the daemon's environment): PowerShell 7 in
+/// `%ProgramFiles%\PowerShell\7`, Windows PowerShell in `%SystemRoot%\System32\WindowsPowerShell\v1.0`. `None`
+/// for any other program or without the variable.
+pub fn standard_install(name: &str, var: &dyn Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    let (root, dir) = match name {
+        PWSH => ("ProgramFiles", r"PowerShell\7"),
+        WINDOWS_POWERSHELL => ("SystemRoot", r"System32\WindowsPowerShell\v1.0"),
+        _ => return None,
+    };
+    let root = var(root).filter(|root| !root.is_empty())?;
+    let root = root.to_string_lossy();
+    Some(PathBuf::from(format!(r"{}\{dir}\{name}", root.trim_end_matches('\\'))))
 }
 
 /// The child's whole environment: `base` (the daemon's env; on Windows the user's freshly built block) without
@@ -373,11 +412,55 @@ mod tests {
             None
         );
         let windows = os(&[("Path", r"C:\bin;D:\tools")]);
-        let tool = |path: &Path| path == Path::new(r"D:\tools").join("tool.exe");
+        let tool = |path: &Path| path == Path::new(r"D:\tools\tool.exe");
         assert_eq!(
             resolve(Os::Windows, OsStr::new("tool.exe"), &windows, &tool),
-            Some(Path::new(r"D:\tools").join("tool.exe"))
+            Some(PathBuf::from(r"D:\tools\tool.exe"))
         );
+    }
+
+    #[test]
+    fn windows_names_get_pathext_from_the_child_env() {
+        // Windows file names ignore case.
+        let on_disk = |path: &Path| {
+            [
+                r"C:\npm\claude",
+                r"C:\npm\claude.cmd",
+                r"C:\tools\run.BAT",
+                r"D:\x\tool.exe",
+            ]
+            .iter()
+            .any(|file| file.eq_ignore_ascii_case(&path.to_string_lossy()))
+        };
+        let find =
+            |program: &str, env: &[(OsString, OsString)]| resolve(Os::Windows, OsStr::new(program), env, &on_disk);
+        let env = os(&[("Path", r"C:\bin;C:\npm"), ("PathExt", ".EXE;.cmd")]);
+        assert_eq!(find("claude", &env), Some(PathBuf::from(r"C:\npm\claude.cmd")));
+        assert_eq!(find("nope", &env), None);
+        // Without PATHEXT, or a blank one, the Windows default applies.
+        let bare = os(&[("PATH", r"C:\npm")]);
+        assert_eq!(find("claude", &bare), Some(PathBuf::from(r"C:\npm\claude.CMD")));
+        let blank = os(&[("PATHEXT", " "), ("PATH", r"C:\npm")]);
+        assert_eq!(find("claude", &blank), Some(PathBuf::from(r"C:\npm\claude.CMD")));
+        // A directory part is searched too, else kept as given.
+        assert_eq!(find(r"C:\tools\run", &bare), Some(PathBuf::from(r"C:\tools\run.BAT")));
+        assert_eq!(find(r"D:\x\tool.exe", &bare), Some(PathBuf::from(r"D:\x\tool.exe")));
+        assert_eq!(find(r"D:\x\gone", &bare), Some(PathBuf::from(r"D:\x\gone")));
+        assert_eq!(find("gone", &bare), None);
+    }
+
+    #[test]
+    fn powershell_has_standard_install_dirs() {
+        let vars = |key: &str| match key {
+            "ProgramFiles" => Some(OsString::from(r"C:\Program Files\")),
+            "SystemRoot" => Some(OsString::from(r"C:\Windows")),
+            _ => None,
+        };
+        assert_eq!(standard_install(PWSH, &vars), Some(PathBuf::from(PWSH7)));
+        assert_eq!(standard_install(WINDOWS_POWERSHELL, &vars), Some(PathBuf::from(PS51)));
+        assert_eq!(standard_install("cmd.exe", &vars), None);
+        assert_eq!(standard_install(PWSH, &|_| Some(OsString::new())), None);
+        assert_eq!(standard_install(PWSH, &|_| None), None);
     }
 
     const PWSH7: &str = r"C:\Program Files\PowerShell\7\pwsh.exe";

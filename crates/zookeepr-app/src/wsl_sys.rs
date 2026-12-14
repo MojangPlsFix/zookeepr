@@ -9,7 +9,6 @@
 use std::ffi::OsString;
 use std::io::Read;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
-use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -21,7 +20,6 @@ use windows_sys::Win32::System::Registry::{
 use windows_sys::Win32::System::Services::{
     CloseServiceHandle, OpenSCManagerW, OpenServiceW, SC_MANAGER_CONNECT, SERVICE_QUERY_STATUS,
 };
-use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
 use super::{Lxss, LxssKey, WslHost};
 
@@ -167,15 +165,16 @@ fn wsl_exe() -> PathBuf {
 /// Runs `wsl.exe <args>` with `WSL_UTF8=1`, no window and a 5 s timeout. Returns (success, stdout).
 fn run_wsl(args: &[&str]) -> Result<(bool, Vec<u8>), String> {
     let label = format!("wsl.exe {}", args.join(" "));
-    let mut child = Command::new(wsl_exe())
-        .args(args)
-        .env("WSL_UTF8", "1")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn()
-        .map_err(|e| format!("{label}: spawn failed: {e}"))?;
+    // A disposable helper: no window, in the app's bridge job (M1.T13).
+    let mut child = crate::win_job::spawn(
+        Command::new(wsl_exe())
+            .args(args)
+            .env("WSL_UTF8", "1")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null()),
+    )
+    .map_err(|e| format!("{label}: spawn failed: {e}"))?;
     let mut stdout = child.stdout.take().ok_or_else(|| format!("{label}: no stdout"))?;
     // Drain on a thread so a full pipe cannot stall the child while we poll for the timeout.
     let reader = std::thread::spawn(move || {

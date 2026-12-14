@@ -37,7 +37,7 @@ use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, WaitOptions};
 use rustix::pty::OpenptFlags;
 use rustix::termios::{InputModes, OptionalActions, Winsize};
 
-use super::{EXIT_DRAIN, Exit, Foreground, KILL_GRACE, READ_BUFFER, Size, Spawn};
+use super::{EXIT_DRAIN, Escalation, Exit, Foreground, KILL_GRACE, READ_BUFFER, Size, Spawn, escalation};
 
 /// Stack size of the reader, writer and waiter threads.
 const THREAD_STACK: usize = 128 * 1024;
@@ -224,23 +224,6 @@ impl Kill {
         }
         self.done = true;
         true
-    }
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum Escalation {
-    Done,
-    Wait,
-    Kill,
-}
-
-fn escalation(exited: bool, now: Instant, deadline: Instant) -> Escalation {
-    if exited {
-        Escalation::Done
-    } else if now < deadline {
-        Escalation::Wait
-    } else {
-        Escalation::Kill
     }
 }
 
@@ -520,24 +503,6 @@ fn split_cmdline(raw: &[u8]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
-
-    #[test]
-    fn escalation_kills_only_a_running_program_from_the_deadline_on() {
-        let start = Instant::now();
-        let deadline = start + KILL_GRACE;
-        assert_eq!(
-            escalation(false, start + Duration::from_millis(499), deadline),
-            Escalation::Wait
-        );
-        assert_eq!(escalation(false, deadline, deadline), Escalation::Kill);
-        assert_eq!(
-            escalation(false, deadline + Duration::from_secs(5), deadline),
-            Escalation::Kill
-        );
-        assert_eq!(escalation(true, start, deadline), Escalation::Done);
-        assert_eq!(escalation(true, deadline, deadline), Escalation::Done);
-    }
 
     #[test]
     fn foreground_fields_come_from_the_given_proc_root() {

@@ -90,7 +90,8 @@ fn daemon_info(layout: &Layout) -> DaemonInfo {
         safe_mode: false,
         persistence: Persistence::Durable,
         features: Vec::new(),
-        warnings: Vec::new(),
+        // `conpty_inbox` (D20) on Windows without the bundled ConPTY; loading it here also logs why.
+        warnings: crate::pty::warnings(),
         paths: layout_paths(layout),
     }
 }

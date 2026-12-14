@@ -500,11 +500,7 @@ impl From<SemanticPrompt<'_>> for Mark {
 
 /// This machine's name, for telling local OSC 7 reports from remote ones; empty when unreadable (then only
 /// host-less and `localhost` reports count).
-static HOSTNAME: LazyLock<String> = LazyLock::new(|| {
-    std::fs::read_to_string("/proc/sys/kernel/hostname")
-        .map(|name| name.trim().to_owned())
-        .unwrap_or_default()
-});
+static HOSTNAME: LazyLock<String> = LazyLock::new(crate::pty::hostname);
 
 impl Input {
     fn lock(&self) -> MutexGuard<'_, Queue> {
