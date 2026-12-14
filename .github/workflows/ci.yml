@@ -424,7 +424,7 @@ jobs:
           compression-level: 0
           if-no-files-found: error
       - name: DIAG-TEMP native windows_job
-        run: cargo test --locked -p zookeepr-app --features zookeepr/test-hooks --test windows_job
+        run: cargo test --locked -p zookeepr-app --test windows_job
       - name: release build
         run: cargo build --release --locked -p zookeepr-app -p zookeepr
 
