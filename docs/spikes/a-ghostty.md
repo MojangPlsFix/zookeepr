@@ -6,7 +6,7 @@ Scope: ROADMAP M0.S1 and the Linux half of M0.B5 (M0.B5a). S2 is not run (see [S
 ## Verdict
 
 **S1: PASS** for every item that ran, with no fallback (no `zig cc` musl wrapper, no allocator passed through the C API). Two
-sub-items are NOT-RUN: the Docker `ubuntu:22.04` container (the Docker Desktop daemon is not running; the same check ran in a
+sub-items were first NOT-RUN: the Docker `ubuntu:22.04` container (since rerun under Docker: PASS; the same check also ran in a
 user-namespace chroot of the official Ubuntu 22.04.5 base rootfs instead) and the freshly installed WSL Ubuntu distro (manual checklist).
 The Zig pin **0.17.1** is confirmed.
 
@@ -23,7 +23,7 @@ The Zig pin **0.17.1** is confirmed.
 | continuation export, split UTF-8 (AC-VT-04) | PASS | after `a ESC[32m F0 9D` the continuation is exactly `F0 9D`; replay + `84 9E` equals the original (U+1D11E, fg palette 2) |
 | musl binary static, `ldd` → "not a dynamic executable" (AC-VT-05) | PASS, see note | Rust's default musl output is static-pie: no `PT_INTERP`, no `NEEDED`, `ldd` prints `statically linked`. With `-C relocation-model=static` `ldd` prints exactly `not a dynamic executable` (exit 1) |
 | musl binary ≤ 10 MB (AC-VT-05) | PASS | spike (release, fat LTO, stripped): 3 052 288 B static-pie, 2 945 328 B non-PIE. `zookeepr` itself is re-measured by AC-VT-05 once it exists |
-| runs in a clean `ubuntu:22.04` container (AC-VT-05) | NOT-RUN (Docker); PASS (rootfs) | `docker` client 29.9.3 present, daemon unreachable (`dockerDesktopLinuxEngine` pipe missing), no podman. Instead: `ubuntu-base-22.04.5-base-amd64.tar.gz` (SHA-256 `242cd8898b33ea806ef5f13b1076ed7c76f9f989d18384452f7166692438ff1a`, checked against Ubuntu's SHA256SUMS) in `unshare -rn --mount-proc -f -p chroot … env -i /s1-musl check`: 6/6 PASS for static-pie and non-PIE |
+| runs in a clean `ubuntu:22.04` container (AC-VT-05) | PASS | 2026-12-14, Docker Desktop 29.9.3 (`ubuntu:22.04@sha256:b000e69a…`): `s1-ghostty check` (musl) 6/6 PASS and `zookeepr --version` runs. Earlier, with the daemon down, the same 6/6 passed in an `ubuntu-base-22.04.5` chroot. |
 | runs in a freshly installed WSL Ubuntu (AC-VT-05) | NOT-RUN | manual: `docs/checklists/wsl-manual.md#fresh-ubuntu-musl-run`; not done to avoid registering a distro on the user's Windows |
 | 100 MB parse ≥ 100 MB/s, glibc, best of 5 (AC-VT-06) | PASS | **323.1–325.5 MB/s** (best 0.307–0.309 s), three repeats |
 | musl ≤ 25 % slower than glibc (AC-VT-06) | PASS | musl **321.0–324.7 MB/s**; slowdown **−0.4 % to +1.1 %** (best vs best, same repeat) |

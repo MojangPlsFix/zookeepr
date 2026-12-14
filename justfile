@@ -24,7 +24,7 @@ CARGO_MUTANTS_VERSION := "27.1.0"
 NEXTEST_VERSION := "0.9.152"
 BINDGEN_CLI_VERSION := "0.73.2"
 # Unit + `fast_*` selection; the same expression as profile `mutants` in .config/nextest.toml (see the note there).
-UNIT_FILTER := "kind(lib) | kind(bin) | (kind(test) & binary(/^(fast_|zookeepr)/))"
+UNIT_FILTER := "kind(lib) | kind(bin) | (kind(test) & binary(/^fast_/))"
 # cargo-mutants floor for its per-mutant test timeout, seconds (PLAN §Mutation testing).
 export CARGO_MUTANTS_MINIMUM_TEST_TIMEOUT := "10"
 
