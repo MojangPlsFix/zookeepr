@@ -18,13 +18,13 @@ pub mod coalesce;
 pub mod flow;
 pub mod owner;
 pub mod queue;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub mod registry;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub mod session;
 pub mod spawn;
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub use session::{Clock, Mark, Session, Sink, SystemClock, VtEvent};
 
 /// What the daemon's terminals need from the server: events for subscribers, the live count for `core.status`
@@ -56,9 +56,9 @@ pub struct Facts {
     pub persistence: Persistence,
 }
 
-/// Until the Windows PTY layer exists (M1.T6) a daemon on another OS runs no terminals: `terminal.new` and
+/// A daemon on an OS without a PTY layer (neither Linux nor Windows) runs no terminals: `terminal.new` and
 /// `terminal.attach` are refused with `spawn_failed`, and there is nothing to list, read or close.
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", windows)))]
 pub mod registry {
     use std::sync::Arc;
 

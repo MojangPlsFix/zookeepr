@@ -11,4 +11,6 @@ pub mod font_files;
 #[cfg(feature = "gui")]
 pub mod ui;
 pub mod vm;
+#[cfg(windows)]
+pub mod win_job;
 pub mod wsl;

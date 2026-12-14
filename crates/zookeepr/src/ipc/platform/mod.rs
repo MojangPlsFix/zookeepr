@@ -15,8 +15,6 @@ pub use windows::*;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PathKind {
     Missing,
-    // Windows reports no socket until its server exists.
-    #[cfg_attr(windows, allow(dead_code))]
     Socket,
     /// A regular file, directory or anything else that is not a socket.
     Other,

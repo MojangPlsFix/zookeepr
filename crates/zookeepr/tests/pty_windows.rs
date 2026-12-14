@@ -1,0 +1,512 @@
+//! Real ConPTY tests (M1.T6, M1.X1 Windows half): the bundled ConPTY runs `cmd /c echo`, a `.cmd` found through
+//! `PATHEXT` gets hostile arguments literally (BatBadBut), Ctrl+C is the byte `0x03`, a kill closes the console and
+//! terminates the job, the kill-on-close job ends what a terminal left behind, the exit waits for the final output
+//! but not for a descendant holding the console, the job-based foreground, and `terminal.new` + `terminal.attach`
+//! through `term::registry`. Each test uses its own temp dir; waits poll in 5 ms steps up to a deadline.
+#![cfg(windows)]
+
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use zookeepr::pty::{Exit, Pty, Size, Spawn};
+use zookeepr::term::registry::Terminals;
+use zookeepr::term::{Facts, Host};
+use zookeepr_proto::frame::{Frame, Kind, Origin, read_frame};
+use zookeepr_proto::handshake::{Persistence, Role};
+use zookeepr_proto::model::EnvId;
+use zookeepr_proto::msg::{EventBody, Settings, TerminalAttach, TerminalNew, TerminalRead, TerminalTarget};
+
+const SIZE: Size = Size { cols: 120, rows: 30 };
+const PATIENCE: Duration = Duration::from_secs(20);
+const DA1: &[u8] = b"\x1b[c";
+const DA1_REPLY: &[u8] = b"\x1b[?62;22c";
+
+struct Temp(PathBuf);
+
+impl Temp {
+    fn new() -> Temp {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("zk-conpty-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).unwrap();
+        Temp(path)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn spec(dir: &Path, argv: &[&str], extra_path: Option<&Path>) -> Spawn {
+    let mut env: Vec<(OsString, OsString)> = std::env::vars_os().collect();
+    if let Some(dir) = extra_path {
+        for (key, value) in &mut env {
+            if key.eq_ignore_ascii_case("PATH") {
+                let mut path = dir.as_os_str().to_owned();
+                path.push(";");
+                path.push(&*value);
+                *value = path;
+            }
+        }
+    }
+    Spawn {
+        argv: argv.iter().map(OsString::from).collect(),
+        cwd: dir.to_path_buf(),
+        env,
+        size: SIZE,
+    }
+}
+
+/// A raw terminal: output collected, DA1 answered as the VT would, the exit reported once.
+struct Term {
+    pty: Option<Pty>,
+    output: Arc<Mutex<Vec<u8>>>,
+    /// Set when `exited` ran; any output after it is a bug.
+    late: Arc<Mutex<bool>>,
+    input: Option<Sender<Vec<u8>>>,
+    exit: Receiver<(Exit, Instant)>,
+}
+
+impl Term {
+    fn start(spec: &Spawn) -> Term {
+        let output = Arc::new(Mutex::new(Vec::new()));
+        let late = Arc::new(Mutex::new(false));
+        let exited_flag = Arc::new(Mutex::new(false));
+        let (input, input_rx) = mpsc::channel::<Vec<u8>>();
+        let (exit_tx, exit) = mpsc::channel();
+        let pty = Pty::spawn(
+            spec,
+            {
+                let output = Arc::clone(&output);
+                let late = Arc::clone(&late);
+                let exited = Arc::clone(&exited_flag);
+                let input = input.clone();
+                move |chunk: &[u8]| {
+                    if *exited.lock().unwrap() {
+                        *late.lock().unwrap() = true;
+                    }
+                    if chunk.windows(DA1.len()).any(|w| w == DA1) {
+                        let _ = input.send(DA1_REPLY.to_vec());
+                    }
+                    output.lock().unwrap().extend_from_slice(chunk);
+                }
+            },
+            {
+                let exited = Arc::clone(&exited_flag);
+                move |exit| {
+                    *exited.lock().unwrap() = true;
+                    let _ = exit_tx.send((exit, Instant::now()));
+                }
+            },
+            input_rx,
+        )
+        .unwrap();
+        Term {
+            pty: Some(pty),
+            output,
+            late,
+            input: Some(input),
+            exit,
+        }
+    }
+
+    fn pty(&self) -> &Pty {
+        self.pty.as_ref().unwrap()
+    }
+
+    fn text(&self) -> String {
+        String::from_utf8_lossy(&self.output.lock().unwrap()).into_owned()
+    }
+
+    fn wait_text(&self, what: &str) {
+        let deadline = Instant::now() + PATIENCE;
+        while !self.text().contains(what) {
+            assert!(Instant::now() < deadline, "{what:?} not in output:\n{}", self.text());
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn send(&self, bytes: &[u8]) {
+        self.input.as_ref().unwrap().send(bytes.to_vec()).unwrap();
+    }
+
+    fn wait_exit(&self) -> (Exit, Instant) {
+        let exit = self
+            .exit
+            .recv_timeout(PATIENCE)
+            .unwrap_or_else(|_| panic!("no exit within {PATIENCE:?}; output:\n{}", self.text()));
+        assert!(!*self.late.lock().unwrap(), "output after the exit");
+        exit
+    }
+
+    /// Ends the terminal: drops the PTY and ends its input, so its threads finish and its job closes.
+    fn finish(&mut self) {
+        self.pty = None;
+        self.input = None;
+    }
+}
+
+fn running(pid: u32) -> bool {
+    let out = Command::new("tasklist")
+        .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout).contains(&format!("\"{pid}\""))
+}
+
+fn eventually(what: &str, mut check: impl FnMut() -> bool) {
+    let deadline = Instant::now() + PATIENCE;
+    while !check() {
+        assert!(Instant::now() < deadline, "{what} within {PATIENCE:?}");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn cmd_echo_runs_on_the_bundled_conpty() {
+    // The test binary has `conpty\` beside it (build.rs), so the bundle loads and nothing is degraded.
+    assert!(zookeepr::pty::warnings().is_empty(), "{:?}", zookeepr::pty::warnings());
+    let temp = Temp::new();
+    let term = Term::start(&spec(temp.path(), &["cmd", "/c", "echo zk-hello"], None));
+    let (exit, _) = term.wait_exit();
+    assert_eq!(
+        exit,
+        Exit {
+            code: Some(0),
+            signal: None
+        }
+    );
+    assert!(term.text().contains("zk-hello"), "{}", term.text());
+}
+
+#[test]
+fn a_cmd_file_on_path_gets_hostile_arguments_literally() {
+    let temp = Temp::new();
+    let script = "@echo off\r\n:loop\r\nif [%1]==[] goto :eof\r\necho %1>>\"%~dp0out.txt\"\r\nshift\r\ngoto loop\r\n";
+    std::fs::write(temp.path().join("zkargs.cmd"), script).unwrap();
+    let args = [
+        "a b",
+        "&echo INJECTED>pwned.txt",
+        "x\"&echo INJECTED>pwned2.txt",
+        "%PATH%",
+        "100%",
+        "a^b|c",
+    ];
+    let mut argv = vec!["zkargs"];
+    argv.extend(args);
+    let term = Term::start(&spec(temp.path(), &argv, Some(temp.path())));
+    let (exit, _) = term.wait_exit();
+    let out = std::fs::read_to_string(temp.path().join("out.txt")).unwrap_or_default();
+    assert_eq!(exit.code, Some(0), "{out}\n{}", term.text());
+    assert!(!temp.path().join("pwned.txt").exists(), "{out}");
+    assert!(!temp.path().join("pwned2.txt").exists(), "{out}");
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(
+        lines,
+        [
+            "\"a b\"",
+            "\"&echo INJECTED>pwned.txt\"",
+            "\"x\"\"&echo INJECTED>pwned2.txt\"",
+            "\"%PATH%\"",
+            "\"100%\"",
+            "\"a^b|c\"",
+        ],
+        "{out}"
+    );
+}
+
+#[test]
+fn ctrl_c_is_the_byte_0x03() {
+    let temp = Temp::new();
+    let term = Term::start(&spec(temp.path(), &["ping", "-n", "60", "127.0.0.1"], None));
+    term.wait_text("127.0.0.1");
+    let sent = Instant::now();
+    term.send(b"\x03");
+    let (exit, at) = term.wait_exit();
+    assert!(at - sent < Duration::from_secs(10), "{:?}", at - sent);
+    assert_ne!(exit.code, Some(0), "{}", term.text());
+}
+
+#[test]
+fn a_kill_closes_the_console_then_terminates_the_job() {
+    let temp = Temp::new();
+    let term = Term::start(&spec(temp.path(), &["ping", "-n", "60", "127.0.0.1"], None));
+    term.wait_text("127.0.0.1");
+    let started = Instant::now();
+    let mut kill = term.pty().kill(started);
+    eventually("the kill to finish", || kill.poll(Instant::now()));
+    let (_, at) = term.wait_exit();
+    assert!(at - started < Duration::from_secs(5), "{:?}", at - started);
+}
+
+#[test]
+fn the_kill_on_close_job_ends_what_the_terminal_left_behind() {
+    let temp = Temp::new();
+    let pid_file = temp.path().join("pid.txt");
+    // A grandchild on a console of its own: closing the pseudo console does not reach it, only the job does.
+    let command = format!(
+        "$p = Start-Process ping -ArgumentList '-n','120','127.0.0.1' -WindowStyle Hidden -PassThru; \
+         Set-Content -Encoding ascii -Path '{}' -Value $p.Id",
+        pid_file.display()
+    );
+    let mut term = Term::start(&spec(
+        temp.path(),
+        &["powershell", "-NoLogo", "-NoProfile", "-Command", &command],
+        None,
+    ));
+    let (exit, _) = term.wait_exit();
+    assert_eq!(exit.code, Some(0), "{}", term.text());
+    let pid: u32 = std::fs::read_to_string(&pid_file).unwrap().trim().parse().unwrap();
+    assert!(running(pid), "the grandchild runs while the terminal exists");
+    term.finish();
+    eventually("the job to end the grandchild", || !running(pid));
+}
+
+#[test]
+fn the_exit_waits_for_the_last_output_but_not_for_a_console_holder() {
+    let temp = Temp::new();
+    let term = Term::start(&spec(
+        temp.path(),
+        &["cmd", "/c", "for /L %i in (1,1,2000) do @echo zk-line %i"],
+        None,
+    ));
+    let (exit, _) = term.wait_exit();
+    assert_eq!(exit.code, Some(0));
+    assert!(term.text().contains("zk-line 2000"), "the final output was lost");
+
+    // `start /b` leaves ping attached to the console after cmd exits: the console closes at the exit.
+    let holder = Term::start(&spec(
+        temp.path(),
+        &["cmd", "/c", "start /b ping -n 60 127.0.0.1"],
+        None,
+    ));
+    let started = Instant::now();
+    let (_, at) = holder.wait_exit();
+    assert!(at - started < Duration::from_secs(10), "{:?}", at - started);
+}
+
+#[test]
+fn the_foreground_is_the_newest_program_the_shell_started() {
+    let temp = Temp::new();
+    let term = Term::start(&spec(temp.path(), &["cmd", "/q"], None));
+    term.wait_text(">");
+    let shell = term.pty().foreground(Path::new("")).unwrap();
+    assert!(shell.comm.eq_ignore_ascii_case("cmd"), "{shell:?}");
+    assert_eq!(shell.pid, term.pty().pid());
+    term.send(b"ping -n 60 127.0.0.1\r");
+    let mut found = None;
+    eventually("ping in front", || {
+        found = term
+            .pty()
+            .foreground(Path::new(""))
+            .ok()
+            .filter(|fg| fg.comm.eq_ignore_ascii_case("ping"));
+        found.is_some()
+    });
+    let fg = found.unwrap();
+    assert_eq!(fg.cmdline[1..], ["-n", "60", "127.0.0.1"], "{fg:?}");
+    assert_eq!(
+        std::fs::canonicalize(&fg.cwd).unwrap(),
+        std::fs::canonicalize(temp.path()).unwrap(),
+        "{fg:?}"
+    );
+    let mut kill = term.pty().kill(Instant::now());
+    eventually("the kill", || kill.poll(Instant::now()));
+    term.wait_exit();
+}
+
+#[test]
+fn resize_reaches_the_program() {
+    let temp = Temp::new();
+    let term = Term::start(&spec(temp.path(), &["cmd", "/q"], None));
+    term.wait_text(">");
+    term.pty().resize(Size { cols: 101, rows: 33 }).unwrap();
+    term.send(b"mode con\r");
+    term.wait_text("101");
+    let mut kill = term.pty().kill(Instant::now());
+    eventually("the kill", || kill.poll(Instant::now()));
+    term.wait_exit();
+}
+
+/// The daemon side the registry reports to.
+#[derive(Default)]
+struct Events(Mutex<Vec<EventBody>>);
+
+impl Host for Events {
+    fn publish(&self, body: &EventBody) {
+        self.0.lock().unwrap().push(body.clone());
+    }
+
+    fn set_live(&self, _: u32) {}
+
+    fn flush_at(&self, _: u64, _: Instant) {}
+}
+
+/// An attach stream's frames, decoded.
+#[derive(Default)]
+struct Collect(Mutex<Vec<u8>>);
+
+impl zookeepr::term::attach::Outlet for Collect {
+    fn send(&self, frames: Vec<u8>) -> bool {
+        self.0.lock().unwrap().extend(frames);
+        true
+    }
+
+    /// Runs `done` on another thread, as a client writer would: the session calls this under its own locks.
+    fn after_written(&self, done: Box<dyn FnOnce() + Send>) -> bool {
+        thread::spawn(done);
+        true
+    }
+}
+
+impl Collect {
+    fn frames(&self) -> Vec<Frame> {
+        let bytes = self.0.lock().unwrap().clone();
+        let mut reader = &bytes[..];
+        let mut frames = Vec::new();
+        while let Ok(Some(frame)) = read_frame(&mut reader, Origin::Daemon) {
+            frames.push(frame);
+        }
+        frames
+    }
+
+    fn data(&self) -> String {
+        let bytes: Vec<u8> = self
+            .frames()
+            .iter()
+            .filter(|frame| frame.kind() == Kind::Data)
+            .flat_map(|frame| frame.payload().to_vec())
+            .collect();
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+}
+
+fn terminals(temp: &Temp) -> Terminals {
+    let bin = temp.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    Terminals::new(
+        Arc::new(Events::default()),
+        Facts {
+            env: EnvId::Native,
+            home: temp.path().to_path_buf(),
+            socket: temp.path().join("core.sock"),
+            bin_dir: bin,
+            shell_dir: None,
+            login_path: false,
+            persistence: Persistence::Durable,
+        },
+    )
+}
+
+#[test]
+fn terminal_new_and_attach_run_the_default_shell_through_the_registry() {
+    let temp = Temp::new();
+    let terms = terminals(&temp);
+    let settings = Settings {
+        shell_integration: false,
+        ..Settings::default()
+    };
+    // No argv: the default shell, PowerShell 7 or Windows PowerShell.
+    let info = terms
+        .create(
+            TerminalNew {
+                cwd: Some(temp.path().to_string_lossy().into_owned()),
+                ..TerminalNew::default()
+            },
+            &settings,
+            None,
+        )
+        .unwrap();
+    let id = info.id;
+    let read = |terms: &Terminals| {
+        terms
+            .read(&TerminalRead {
+                id: id.clone(),
+                lines: None,
+            })
+            .unwrap()
+            .text
+    };
+    eventually("a PowerShell prompt", || read(&terms).contains("PS "));
+    let outlet = Arc::new(Collect::default());
+    let mut stream = 0;
+    terms
+        .attach(
+            1,
+            Some(Role::App),
+            outlet.clone(),
+            &TerminalAttach {
+                id: id.clone(),
+                cols: 100,
+                rows: 30,
+                owner: true,
+            },
+            (8, 16),
+            |result| {
+                stream = result.stream;
+                true
+            },
+        )
+        .unwrap();
+    assert_ne!(stream, 0);
+    eventually("the paint", || {
+        outlet.frames().iter().any(|f| f.kind() == Kind::PaintEnd)
+    });
+    let kinds: Vec<Kind> = outlet.frames().iter().map(Frame::kind).collect();
+    assert_eq!(kinds.first(), Some(&Kind::PaintBegin), "{kinds:?}");
+    terms.frame(
+        1,
+        Frame::new(stream, Kind::Data, b"Write-Output ('zk-' + 'attach')\r".to_vec()).unwrap(),
+        (8, 16),
+    );
+    eventually("the command output live on the stream", || {
+        outlet.data().contains("zk-attach")
+    });
+    eventually("the command output in the daemon VT", || {
+        read(&terms).contains("zk-attach")
+    });
+    terms.close(&TerminalTarget { id: id.clone() }).unwrap();
+    assert!(terms.list().is_empty());
+}
+
+#[test]
+fn terminal_new_finds_a_cmd_shim_by_bare_name() {
+    let temp = Temp::new();
+    let terms = terminals(&temp);
+    // `bin_dir` comes first on the child PATH (D22): a bare name finds `zkshim.cmd` there through PATHEXT.
+    std::fs::write(temp.path().join("bin").join("zkshim.cmd"), "@echo zk-shim %1\r\n").unwrap();
+    let info = terms
+        .create(
+            TerminalNew {
+                cwd: Some(temp.path().to_string_lossy().into_owned()),
+                argv: vec!["zkshim".into(), "a&b".into()],
+                ..TerminalNew::default()
+            },
+            &Settings::default(),
+            None,
+        )
+        .unwrap();
+    eventually("the shim's output", || {
+        terms
+            .read(&TerminalRead {
+                id: info.id.clone(),
+                lines: None,
+            })
+            .unwrap()
+            .text
+            .contains("zk-shim \"a&b\"")
+    });
+}

@@ -61,7 +61,8 @@ gpui_renderer_wgpu = { version = "=0.3.0", features = ["test-support"], optional
 
 [target.'cfg(windows)'.dependencies]
 # Lxss registry enumeration and WSL service probe for discovery without spawning a process (M1.W1).
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Registry", "Win32_System_Services", "Win32_System_Threading"] }
+# `JobObjects` + `Security` + `Diagnostics_ToolHelp` (M1.T13, `win_job.rs`): the bridge job and resuming a suspended child.
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Registry", "Win32_System_Services", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_System_Diagnostics_ToolHelp", "Win32_Security"] }
 
 # The GUI binary; `--no-default-features` builds the library alone.
 [[bin]]

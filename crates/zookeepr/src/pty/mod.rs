@@ -1,5 +1,6 @@
-//! PTY spawn, IO and child lifecycle (D20, PLAN §PTY layer): M1.T5 Unix in `unix.rs`; M1.T6 adds the Windows
-//! ConPTY half beside it under `#[cfg(windows)]` with the same shapes.
+//! PTY spawn, IO and child lifecycle (D20, PLAN §PTY layer): M1.T5 Unix in `unix.rs`, M1.T6 Windows ConPTY in
+//! `windows.rs` with the same shapes; the Windows command line, environment block and foreground choice are the
+//! pure [`win_plan`].
 //!
 //! A `Pty` runs one program on its own terminal and owns three threads:
 //! - the reader blocks until output (or cancel) and hands every chunk to the `output` callback;
@@ -11,12 +12,47 @@
 
 use std::ffi::OsString;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]
 pub use unix::{Kill, Pty};
+pub mod win_plan;
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub use windows::{Kill, Pty};
+
+/// The base a new terminal's environment is built from: the daemon's own; on Windows refreshed from the registry
+/// first (user and system variables as a new logon would see them), so a `PATH` the user changed after the
+/// daemon started reaches new terminals.
+pub fn base_env() -> Vec<(OsString, OsString)> {
+    #[cfg(windows)]
+    return windows::refreshed_env();
+    #[cfg(not(windows))]
+    std::env::vars_os().collect()
+}
+
+/// This machine's name as shells put it in OSC 7 (`/proc/sys/kernel/hostname`; Windows `COMPUTERNAME`); empty
+/// when unreadable.
+pub fn hostname() -> String {
+    #[cfg(windows)]
+    return std::env::var("COMPUTERNAME").unwrap_or_default();
+    #[cfg(not(windows))]
+    std::fs::read_to_string("/proc/sys/kernel/hostname")
+        .map(|name| name.trim().to_owned())
+        .unwrap_or_default()
+}
+
+/// Machine-readable warnings about the PTY layer for the handshake: `conpty_inbox` when Windows runs on the
+/// inbox ConPTY because the bundled one is missing or does not load ("status degraded", D20). Loads ConPTY.
+pub fn warnings() -> Vec<String> {
+    #[cfg(windows)]
+    return windows::warnings();
+    #[cfg(not(windows))]
+    Vec::new()
+}
 
 /// Bound on the final-output drain after the direct child exits. A descendant that still holds the terminal
 /// does not delay the exit event beyond it.
@@ -27,6 +63,25 @@ pub const KILL_GRACE: Duration = Duration::from_millis(500);
 
 /// Size of the reader's buffer (PLAN §Threading model).
 pub const READ_BUFFER: usize = 64 * 1024;
+
+/// What a kill does next.
+#[derive(Debug, PartialEq, Eq)]
+enum Escalation {
+    Done,
+    Wait,
+    Kill,
+}
+
+/// A kill escalates only while the program runs, from its deadline on.
+fn escalation(exited: bool, now: Instant, deadline: Instant) -> Escalation {
+    if exited {
+        Escalation::Done
+    } else if now < deadline {
+        Escalation::Wait
+    } else {
+        Escalation::Kill
+    }
+}
 
 /// Terminal size in character cells.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,4 +119,26 @@ pub struct Foreground {
     pub comm: String,
     pub cmdline: Vec<String>,
     pub cwd: PathBuf,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn escalation_kills_only_a_running_program_from_the_deadline_on() {
+        let start = Instant::now();
+        let deadline = start + KILL_GRACE;
+        assert_eq!(
+            escalation(false, start + Duration::from_millis(499), deadline),
+            Escalation::Wait
+        );
+        assert_eq!(escalation(false, deadline, deadline), Escalation::Kill);
+        assert_eq!(
+            escalation(false, deadline + Duration::from_secs(5), deadline),
+            Escalation::Kill
+        );
+        assert_eq!(escalation(true, start, deadline), Escalation::Done);
+        assert_eq!(escalation(true, deadline, deadline), Escalation::Done);
+    }
 }

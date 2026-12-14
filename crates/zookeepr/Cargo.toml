@@ -37,8 +37,13 @@ libc = "0.2"
 # `Win32_System_Registry` + `Wdk_System_SystemInformation` (M1.D7): the stable boot id and kernel boot time;
 # `Win32_System_Threading` + `Win32_Security` + `Win32_System_JobObjects` (M1.D5): the launcher's breakaway
 # `CreateProcessW` with a handle list, and the `IsProcessInJob` membership check.
+# ConPTY (M1.T6, `pty/windows.rs`): `Console` + `Pipes` + `LibraryLoader` (pseudo console, its pipes, the bundled
+# conpty.dll), `IO` (`CancelSynchronousIo`), `Environment` (registry env refresh), `SystemInformation` (System32
+# `cmd.exe`), `Wdk_System_Threading` + `Kernel` + `Diagnostics_Debug` (the foreground's parent, command line, cwd).
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Registry", "Wdk_System_SystemInformation", "Win32_System_Threading", "Win32_Security", "Win32_System_JobObjects"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Registry", "Wdk_System_SystemInformation", "Win32_System_Threading", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Console", "Win32_System_Pipes", "Win32_System_LibraryLoader", "Win32_System_IO", "Win32_System_Environment", "Win32_System_SystemInformation", "Wdk_System_Threading", "Win32_System_Kernel", "Win32_System_Diagnostics_Debug", "Win32_Security_Authorization"] }
+# The core socket (D45, S6): AF_UNIX on Windows; user-only DACLs via `Win32_Security_Authorization` above.
+uds_windows = "=1.2.1"
 
 [features]
 test-hooks = []

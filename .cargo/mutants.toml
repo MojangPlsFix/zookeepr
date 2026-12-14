@@ -23,6 +23,7 @@ examine_globs = [                      # in scope: pure logic (deciding code, no
   "crates/zookeepr/src/model/**/*.rs",     # workspace model: dedupe, ordering, records
   "crates/zookeepr/src/term/queue.rs",     # input admission and reply reservation
   "crates/zookeepr/src/term/coalesce.rs",  # title/cwd ≤ 4 Hz and activity ≤ 1 Hz coalescing, local-host OSC 7 check
+  "crates/zookeepr/src/pty/win_plan.rs",   # Windows PATHEXT resolve, command-line and batch escaping, env block, foreground choice
   "crates/zookeepr/src/term/spawn.rs",     # default shell choice, terminal env (set, strip, PATH prepend), login flag
   "crates/zookeepr/src/term/flow.rs",      # attach stream flow: paint phases, 1 MiB credit window, 4 MiB backlog, markers, CLOSE
   "crates/zookeepr/src/term/owner.rs",     # size ownership: owner role, valid geometry, supersede/demote

@@ -1,10 +1,8 @@
-//! Windows: the `AF_UNIX` server with its owner-only DACL (AC-SEC-04/05) is not implemented yet, so binding fails
-//! with `Unsupported` and `core serve` exits 1 with that reason. No socket value can exist: each type wraps an
-//! uninhabited field, so every method taking one is unreachable by construction. The lifecycle syscalls (boot
-//! facts, detached spawn) are real.
+//! Windows: the core socket is `AF_UNIX` through `uds_windows` (D45, S6, docs/spikes/e-uds.md) with user-only
+//! DACLs on the run dir and the socket (AC-SEC-04/05); the boot facts and the detached spawn of the lifecycle.
 #![allow(unsafe_code)]
 
-use std::io::{self, Read, Write};
+use std::io;
 use std::path::Path;
 
 use std::ffi::{OsStr, OsString};
@@ -12,7 +10,10 @@ use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::AsRawHandle;
 
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_ACCESS_DENIED, HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation,
+    CloseHandle, ERROR_ACCESS_DENIED, HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, SetHandleInformation,
+};
+use windows_sys::Win32::Storage::FileSystem::{
+    FILE_ATTRIBUTE_REPARSE_POINT, FindClose, FindFirstFileW, WIN32_FIND_DATAW,
 };
 use windows_sys::Win32::System::JobObjects::IsProcessInJob;
 use windows_sys::Win32::System::Threading::{
@@ -28,76 +29,196 @@ use crate::core::boot::{BootFacts, filetime_to_unix_ms, windows_boot_id};
 use crate::ipc::launch::detach::win;
 use crate::ipc::launch::{DaemonCommand, SpawnError};
 
-#[derive(Debug)]
-enum Never {}
+pub use uds_windows::{UnixListener as Listener, UnixStream as Stream};
 
-fn unsupported() -> io::Error {
-    io::Error::new(
-        io::ErrorKind::Unsupported,
-        "the core socket server is not implemented on Windows yet",
-    )
-}
-
-#[derive(Debug)]
-pub struct Listener {
-    never: Never,
-}
-
-#[derive(Debug)]
-pub struct Stream {
-    never: Never,
-}
-
-impl Read for Stream {
-    fn read(&mut self, _buf: &mut [u8]) -> io::Result<usize> {
-        match self.never {}
-    }
-}
-
-impl Write for Stream {
-    fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
-        match self.never {}
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        match self.never {}
-    }
-}
-
+/// Windows has no uid: every caller is "the same user" here, and the user check is the ACL (see
+/// [`sys_bind_owner_only`] and [`sys_peer_uid`]).
 pub fn sys_euid() -> u32 {
     0
 }
 
-pub fn sys_bind_owner_only(_path: &Path) -> io::Result<Listener> {
-    Err(unsupported())
+/// Binds and listens at `path` (`AF_UNIX` through `uds_windows`, D45). First the run dir gets a protected DACL with
+/// one Allow ACE, full control for this process's user SID (no inherited ACEs, no SYSTEM, Administrators or Users);
+/// after the bind the socket file gets the same as its own protected DACL. Another user's `connect` is then refused
+/// by Windows with `WSAEACCES` (AC-SEC-04/05, S6). The path length (≤ 106 bytes) was checked by the layout.
+pub fn sys_bind_owner_only(path: &Path) -> io::Result<Listener> {
+    let sid = acl::current_user_sid()?;
+    if let Some(dir) = path.parent() {
+        acl::set_owner_only(dir, &sid, true)?;
+    }
+    let listener = Listener::bind(path).map_err(wsa)?;
+    acl::set_owner_only(path, &sid, false)?;
+    Ok(listener)
 }
 
 pub fn sys_accept(listener: &Listener) -> io::Result<Stream> {
-    match listener.never {}
+    listener.accept().map(|(stream, _)| stream).map_err(wsa)
 }
 
-pub fn sys_connect(_path: &Path) -> io::Result<Stream> {
-    Err(unsupported())
+/// Connects to `path`. A missing or stale socket file is `ConnectionRefused` (10061), never `NotFound` (S6).
+pub fn sys_connect(path: &Path) -> io::Result<Stream> {
+    Stream::connect(path).map_err(wsa)
 }
 
 pub fn sys_try_clone(stream: &Stream) -> io::Result<Stream> {
-    match stream.never {}
+    stream.try_clone()
 }
 
+/// Shuts both directions down: a writer blocked on a full socket buffer and a reader blocked in `read` wake up.
 pub fn sys_shutdown(stream: &Stream) -> io::Result<()> {
-    match stream.never {}
+    stream.shutdown(std::net::Shutdown::Both)
 }
 
-pub fn sys_path_kind(path: &Path) -> io::Result<PathKind> {
-    match std::fs::symlink_metadata(path) {
-        Ok(_) => Ok(PathKind::Other),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(PathKind::Missing),
-        Err(err) => Err(err),
+/// The Winsock codes S6 measured, as the `ErrorKind`s the launcher and server match on: 10061 → `ConnectionRefused`
+/// ("not running"), 10048 → `AddrInUse` (a stale socket file under a bind).
+fn wsa(error: io::Error) -> io::Error {
+    match error.raw_os_error() {
+        Some(WSAECONNREFUSED) => io::Error::new(io::ErrorKind::ConnectionRefused, error),
+        Some(WSAEADDRINUSE) => io::Error::new(io::ErrorKind::AddrInUse, error),
+        _ => error,
     }
 }
 
-pub fn sys_peer_uid(stream: &Stream) -> io::Result<u32> {
-    match stream.never {}
+const WSAECONNREFUSED: i32 = 10061;
+const WSAEADDRINUSE: i32 = 10048;
+/// The reparse tag of an `AF_UNIX` socket file.
+const IO_REPARSE_TAG_AF_UNIX: u32 = 0x8000_0023;
+
+/// What is at `path`, without following it: an `AF_UNIX` socket is a reparse point with the AF_UNIX tag.
+pub fn sys_path_kind(path: &Path) -> io::Result<PathKind> {
+    let mut data: WIN32_FIND_DATAW = WIN32_FIND_DATAW::default();
+    // SAFETY: the name is NUL-terminated and `data` writable; the search handle is closed below.
+    let find = unsafe { FindFirstFileW(wide(path.as_os_str()).as_ptr(), &raw mut data) };
+    if find == INVALID_HANDLE_VALUE {
+        let error = io::Error::last_os_error();
+        return match error.kind() {
+            io::ErrorKind::NotFound => Ok(PathKind::Missing),
+            _ => Err(error),
+        };
+    }
+    // SAFETY: `find` is a valid search handle, closed once.
+    unsafe { FindClose(find) };
+    let reparse = data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0;
+    Ok(if reparse && data.dwReserved0 == IO_REPARSE_TAG_AF_UNIX {
+        PathKind::Socket
+    } else {
+        PathKind::Other
+    })
+}
+
+/// The "peer uid" Windows can give: ours. `AF_UNIX` on Windows has no `SO_PEERCRED`; the owner check is the
+/// socket's and the run dir's user-only DACL (see [`sys_bind_owner_only`]), which Windows enforces at `connect`, so
+/// every accepted peer runs as this user (or as an administrator, who can change any DACL anyway).
+pub fn sys_peer_uid(_stream: &Stream) -> io::Result<u32> {
+    Ok(sys_euid())
+}
+
+/// User-only DACLs (S6, `spikes/s6-uds/src/acl.rs`): built from SDDL with the user's SID, applied protected.
+mod acl {
+    use std::ffi::{OsStr, OsString, c_void};
+    use std::io;
+    use std::os::windows::ffi::OsStringExt;
+    use std::path::Path;
+    use std::ptr::{null, null_mut};
+
+    use windows_sys::Win32::Foundation::{HANDLE, LocalFree};
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1, SE_FILE_OBJECT,
+        SetNamedSecurityInfoW,
+    };
+    use windows_sys::Win32::Security::{
+        ACL, DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, GetTokenInformation,
+        PROTECTED_DACL_SECURITY_INFORMATION, TOKEN_QUERY, TOKEN_USER, TokenUser,
+    };
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    use super::{Owned, wide};
+
+    /// Frees a `LocalAlloc`ed pointer on drop.
+    struct Local(*mut c_void);
+
+    impl Drop for Local {
+        fn drop(&mut self) {
+            // SAFETY: the pointer came from a Win32 call that allocates with LocalAlloc, freed once.
+            unsafe { LocalFree(self.0) };
+        }
+    }
+
+    /// `S-1-5-21-…` of this process's token user.
+    pub(super) fn current_user_sid() -> io::Result<String> {
+        let mut token: HANDLE = null_mut();
+        // SAFETY: `token` is writable; the handle is closed by `Owned`.
+        if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw mut token) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let token = Owned(token);
+        let mut len = 0u32;
+        // SAFETY: a size query.
+        unsafe { GetTokenInformation(token.0, TokenUser, null_mut(), 0, &raw mut len) };
+        let mut buf = vec![0u64; (len as usize).div_ceil(8)];
+        // SAFETY: `buf` holds `len` bytes, 8-aligned.
+        if unsafe { GetTokenInformation(token.0, TokenUser, buf.as_mut_ptr().cast(), len, &raw mut len) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: the call filled a TOKEN_USER at the start of `buf`, which stays alive below.
+        let user = unsafe { &*buf.as_ptr().cast::<TOKEN_USER>() };
+        let mut text: *mut u16 = null_mut();
+        // SAFETY: the SID points into `buf`; `text` gets a LocalAlloc'ed NUL-terminated string.
+        if unsafe { ConvertSidToStringSidW(user.User.Sid, &raw mut text) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let _free = Local(text.cast());
+        // SAFETY: `text` is NUL-terminated.
+        let len = (0..).take_while(|&i| unsafe { *text.add(i) } != 0).count();
+        // SAFETY: `len` units are readable.
+        let units = unsafe { std::slice::from_raw_parts(text, len) };
+        Ok(OsString::from_wide(units).to_string_lossy().into_owned())
+    }
+
+    /// Replaces `path`'s DACL with a protected one holding one Allow ACE: full control for `sid` (inherited by
+    /// files and subdirectories when `dir`).
+    pub(super) fn set_owner_only(path: &Path, sid: &str, dir: bool) -> io::Result<()> {
+        let inherit = if dir { "OICI" } else { "" };
+        let sddl = wide(OsStr::new(&format!("D:P(A;{inherit};FA;;;{sid})")));
+        let mut descriptor = null_mut();
+        // SAFETY: `sddl` is NUL-terminated; the descriptor is LocalAlloc'ed and freed by `Local`.
+        if unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                sddl.as_ptr(),
+                SDDL_REVISION_1,
+                &raw mut descriptor,
+                null_mut(),
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        let descriptor = Local(descriptor);
+        let (mut present, mut defaulted) = (0, 0);
+        let mut dacl: *mut ACL = null_mut();
+        // SAFETY: a valid descriptor; the DACL pointer points into it.
+        if unsafe { GetSecurityDescriptorDacl(descriptor.0, &raw mut present, &raw mut dacl, &raw mut defaulted) } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        let mut name = wide(path.as_os_str());
+        // SAFETY: `name` is NUL-terminated and `dacl` valid while `descriptor` lives.
+        let result = unsafe {
+            SetNamedSecurityInfoW(
+                name.as_mut_ptr(),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                null_mut(),
+                null_mut(),
+                dacl,
+                null(),
+            )
+        };
+        if result != 0 {
+            return Err(io::Error::from_raw_os_error(result as i32));
+        }
+        Ok(())
+    }
 }
 
 /// `SYSTEM_TIMEOFDAY_INFORMATION` (ntdll, `SystemTimeOfDayInformation`); not in `windows-sys`.

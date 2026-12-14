@@ -146,7 +146,7 @@ impl Terminals {
             configured: settings::configured_shell(settings),
             passwd_shell: passwd.as_deref(),
         };
-        let base = spawn::with_login_path(Os::HOST, std::env::vars_os(), self.login_path().map(OsStr::new));
+        let base = spawn::with_login_path(Os::HOST, crate::pty::base_env(), self.login_path().map(OsStr::new));
         let mut env = spawn::env(
             base,
             &EnvFacts {
@@ -498,15 +498,29 @@ fn colors(display: &Display) -> Colors {
 }
 
 /// Whether `path` is a file someone may execute.
+#[cfg(unix)]
 fn executable(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     std::fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
 }
 
+/// Whether `path` is a file (Windows runs any file; [`spawn::resolve`] picks the `PATHEXT` ones).
+#[cfg(windows)]
+fn executable(path: &Path) -> bool {
+    path.is_file()
+}
+
 /// The login shell in the user's passwd entry.
+#[cfg(unix)]
 fn passwd_shell() -> Option<PathBuf> {
     let passwd = std::fs::read_to_string("/etc/passwd").ok()?;
     crate::env::probe::parse_passwd_shell(&passwd, rustix::process::getuid().as_raw()).map(PathBuf::from)
+}
+
+/// Windows has no passwd shell.
+#[cfg(windows)]
+fn passwd_shell() -> Option<PathBuf> {
+    None
 }
 
 /// The real file system for the shell choice.
@@ -518,8 +532,10 @@ impl Lookup for Files {
     }
 
     fn find(&self, name: &str) -> Option<PathBuf> {
-        let path = std::env::var("PATH").ok()?;
-        crate::env::sys::find_in_path(&path, name)
+        std::env::var("PATH")
+            .ok()
+            .and_then(|path| crate::env::sys::find_in_path(&path, name))
+            .or_else(|| spawn::standard_install(name, &|key| std::env::var_os(key)).filter(|path| path.is_file()))
     }
 }
 
