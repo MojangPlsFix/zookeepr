@@ -1,0 +1,74 @@
+# zookeepr config.toml
+#
+# Written once on first run and never rewritten. Edits apply when the window regains focus
+# after the file changed, or with the "Reload config" action.
+# Every setting below shows its default. To change one, remove the leading '#' from its line.
+# Unknown keys are ignored with a warning; an unparsable file keeps the previous settings.
+
+[app]
+# Start a background tray client at login.
+#start_at_login = true
+
+[terminal]
+# Font size in px (JetBrains Mono, bundled and fixed).
+#font_size = 13
+# Scrollback kept per terminal, enforced in the daemon.
+#scrollback_lines = 10000
+#scrollback_max_bytes = 8388608
+
+[shell]
+# "auto" = pwsh 7, else Windows PowerShell on Windows; the login shell from passwd on Linux. Or a path.
+#windows = "auto"
+#unix = "auto"
+
+[shell_integration]
+# The one global switch for prompt and cwd integration.
+#enabled = true
+
+[environments]
+# Environment ids not shown, e.g. ["wsl:Arch"]. docker-desktop* distros are always hidden.
+#hidden = []
+
+[resume]
+# Resume agents after a core restart.
+#enabled = true
+#max_parallel_agents = 2
+
+[agents]
+# Codex without its daemon: "auto" probes `codex --help`; or true / false.
+#codex_no_daemon = "auto"
+
+[notify]
+# Operating system toasts for agents that need attention.
+#os_toasts = true
+
+[usage]
+# false shows used %, true shows remaining %.
+#show_remaining = false
+
+[usage.claude]
+#enabled = true
+# Poll the OAuth usage endpoint.
+#poll = true
+# Inject the statusline reporter with --settings (chained).
+#statusline = true
+
+[usage.codex]
+#enabled = true
+
+[usage.copilot]
+#enabled = true
+
+[ui]
+# Also honoured when the operating system asks for reduced motion.
+#reduce_motion = false
+
+[keys]
+# action id = chord, or "none" to unbind. Chords are Ctrl+Shift+<key>, Ctrl+Tab or Ctrl+Shift+Tab.
+# "tab.close" = "none"
+# "tab.new" = "Ctrl+Shift+Y"
+# On Linux Pi uses Ctrl+Shift+P and Ctrl+Shift+O; rebind "palette.open" and "session.goto" as needed.
+
+[log]
+# Overridden by the ZOOKEEPR_LOG environment variable.
+#level = "info"

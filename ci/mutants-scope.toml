@@ -15,10 +15,13 @@ must_include = [
   "crates/zookeepr-app/src/vm/**/*.rs",
   "crates/zookeepr/src/store/**/*.rs",
   "crates/zookeepr/src/env/**/*.rs",
+  "crates/zookeepr/src/exec/**/*.rs",
   "crates/zookeepr/src/layout/**/*.rs",
   "crates/zookeepr/src/model/**/*.rs",
   "crates/zookeepr/src/log.rs",
   "crates/zookeepr/src/term/queue.rs",
+  "crates/zookeepr/src/term/coalesce.rs",
+  "crates/zookeepr/src/term/spawn.rs",
   "crates/zookeepr-app/src/wsl.rs",
 ]
 
@@ -35,6 +38,7 @@ must_exclude = [
   "crates/zookeepr/src/store/memfs.rs",    # test-only in-memory fs
   "crates/zookeepr/src/layout/sys.rs",     # platform syscalls
   "crates/zookeepr/src/env/sys.rs",        # platform syscalls
+  "crates/zookeepr/src/exec/sys.rs",       # platform syscalls and thread IO
   "crates/zookeepr-app/src/wsl_sys.rs",    # registry and wsl.exe IO
   "crates/zookeepr-app/src/ui/**",         # GPUI rendering
   "crates/zookeepr/src/lib.rs",            # module declarations only

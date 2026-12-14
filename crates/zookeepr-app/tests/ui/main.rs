@@ -9,6 +9,9 @@ mod a11y;
 mod harness_selftest;
 mod perf;
 mod smoke;
+mod term;
+mod text_input;
+mod type_;
 
 use harness::{Scenario, golden, report, scenario::Fixture};
 

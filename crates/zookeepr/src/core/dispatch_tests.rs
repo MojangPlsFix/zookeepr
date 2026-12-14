@@ -34,6 +34,7 @@ struct Harness {
     conn: Conn,
     live: Live,
     draining: bool,
+    test_clock: bool,
 }
 
 impl Harness {
@@ -43,6 +44,7 @@ impl Harness {
             conn: Conn::default(),
             live: Live::default(),
             draining: false,
+            test_clock: false,
         }
     }
 
@@ -52,6 +54,7 @@ impl Harness {
             info: &self.info,
             live: self.live,
             draining: self.draining,
+            test_clock: self.test_clock,
         };
         on_msg(&mut self.conn, decode_client_msg(&bytes), &ctx)
     }
@@ -142,7 +145,8 @@ fn table_routes_exactly_the_skeleton_methods() {
     assert_eq!(Method::route("events.subscribe"), Some(Method::EventsSubscribe));
     assert_eq!(Method::route("nope.nope"), None);
     assert_eq!(Method::route(""), None);
-    assert_eq!(METHODS.len(), 5);
+    assert_eq!(Method::route("test.clock"), Some(Method::TestClock));
+    assert_eq!(METHODS.len(), 6);
 }
 
 #[test]
@@ -348,6 +352,31 @@ fn restart_if_idle_refuses_while_busy() {
     assert_eq!(
         err(&h.request(4, "core.restart", json!({"if_idle":"y"})), 4).code,
         ErrorCode::BadRequest
+    );
+}
+
+#[test]
+fn test_clock_only_with_the_virtual_clock() {
+    let mut h = Harness::new();
+    h.hello(PROTO, "cli");
+    let e = err(&h.request(1, "test.clock", json!({"advance_ms":60000})), 1);
+    assert_eq!(e.code, ErrorCode::BadRequest);
+    assert!(e.message.contains("unknown method test.clock"), "{}", e.message);
+    h.test_clock = true;
+    assert_eq!(
+        h.request(2, "test.clock", json!({"advance_ms":60000})),
+        Action::AdvanceClock { id: 2, ms: 60_000 }
+    );
+    assert_eq!(
+        err(&h.request(3, "test.clock", json!({})), 3).code,
+        ErrorCode::BadRequest
+    );
+    // Other methods are unaffected by the hook.
+    assert_eq!(ok(&h.request(4, "core.status", json!({})), 4)["pid"], 77);
+    let r = clock_reply(5, 60_000);
+    assert_eq!(
+        serde_json::to_value(&r).expect("json"),
+        json!({"id":5,"ok":{"now_ms":60000}})
     );
 }
 

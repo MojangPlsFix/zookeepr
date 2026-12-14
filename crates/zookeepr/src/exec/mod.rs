@@ -1,0 +1,114 @@
+//! Daemon-internal subprocess runner: capped output, timeout kill, bounded worker pool (M1.D10).
+//!
+//! No wire method exposes this; git (M2), `wslpath` and usage (M4) call [`run`] or [`submit`].
+//! Jobs queue to a 2-thread pool and additionally pass a process-global semaphore of the same size.
+
+pub mod cap;
+pub mod plan;
+mod sys;
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+pub use sys::{Pending, Pool, run, submit};
+
+/// Worker threads of the global pool.
+pub const WORKERS: usize = 2;
+/// Children running at once, across every pool in the process.
+pub const MAX_CONCURRENT: usize = 2;
+/// Default per-stream output cap.
+pub const DEFAULT_MAX_OUTPUT: usize = 1024 * 1024;
+/// Default wall-clock limit.
+pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// One command to run.
+#[derive(Debug, Clone)]
+pub struct ExecRequest {
+    pub argv: Vec<String>,
+    pub cwd: Option<PathBuf>,
+    /// Bytes written to the child's stdin, then closed; `None` gives it an empty stdin.
+    pub stdin: Option<Vec<u8>>,
+    pub timeout: Duration,
+    /// Bytes kept per output stream; the rest is dropped and a marker appended.
+    pub max_output: usize,
+}
+
+impl ExecRequest {
+    #[must_use]
+    pub fn new<I, S>(argv: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        Self {
+            argv: argv.into_iter().map(Into::into).collect(),
+            cwd: None,
+            stdin: None,
+            timeout: DEFAULT_TIMEOUT,
+            max_output: DEFAULT_MAX_OUTPUT,
+        }
+    }
+
+    #[must_use]
+    pub fn cwd(mut self, cwd: impl Into<PathBuf>) -> Self {
+        self.cwd = Some(cwd.into());
+        self
+    }
+
+    #[must_use]
+    pub fn stdin(mut self, bytes: impl Into<Vec<u8>>) -> Self {
+        self.stdin = Some(bytes.into());
+        self
+    }
+
+    #[must_use]
+    pub fn timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
+    }
+
+    #[must_use]
+    pub fn max_output(mut self, max_output: usize) -> Self {
+        self.max_output = max_output;
+        self
+    }
+}
+
+/// A finished command. `code` is `None` when a signal ended it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExecOutput {
+    pub code: Option<i32>,
+    pub stdout: String,
+    pub stderr: String,
+    pub stdout_truncated: bool,
+    pub stderr_truncated: bool,
+}
+
+/// Why a command produced no result.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExecError {
+    /// `argv` is empty or its program name is empty.
+    NoProgram,
+    /// The program could not be started (not found, not executable, bad cwd).
+    Spawn(String),
+    /// The deadline passed; the child and its process group were killed.
+    Timeout,
+    /// Waiting for the child or reading its pipes failed.
+    Io(String),
+    /// The worker pool is unavailable.
+    Pool(String),
+}
+
+impl std::fmt::Display for ExecError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoProgram => f.write_str("no program to run"),
+            Self::Spawn(e) => write!(f, "cannot start program: {e}"),
+            Self::Timeout => f.write_str("command timed out"),
+            Self::Io(e) => write!(f, "command I/O failed: {e}"),
+            Self::Pool(e) => write!(f, "exec pool unavailable: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for ExecError {}

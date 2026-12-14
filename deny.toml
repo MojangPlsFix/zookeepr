@@ -8,7 +8,11 @@ targets = ["x86_64-unknown-linux-gnu", "x86_64-unknown-linux-musl", "x86_64-pc-w
 [advisories]
 version = 2
 yanked = "deny"
-ignore = []
+ignore = [
+    # ttf-parser is unmaintained (no known vulnerability); gpui 0.3.0 depends on it, so dropping our direct use
+    # would not remove it. Revisit when the gpui pin moves (D25a).
+    { id = "RUSTSEC-2026-0192", reason = "unmaintained only; required by gpui 0.3.0" },
+]
 
 [licenses]
 version = 2

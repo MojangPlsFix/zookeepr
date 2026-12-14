@@ -1,0 +1,483 @@
+//! OLED theme tokens, state colours and glyphs, terminal palette (M1.U2, D27).
+//!
+//! Fixed values (PLAN §Theme tokens): there is no `[theme]`, icon or font override, so every token is a `const`.
+//! The values equal `docs/ui/ui-spec.toml` (`[colors]`, `[colors.ansi]`, `[status]`, `[metrics]`) and
+//! `docs/mockups/shared/tokens.css`; the unit tests parse the spec and compare.
+
+use gpui::{Background, Fill, Hsla, Rgba};
+
+/// An opaque sRGB colour, `0xRRGGBB`. Converts into the GPUI colour types the styling methods take.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Color(u32);
+
+impl Color {
+    pub const fn hex(rgb: u32) -> Color {
+        Color(rgb & 0x00ff_ffff)
+    }
+
+    /// `[r, g, b]` channels.
+    pub const fn rgb(self) -> [u8; 3] {
+        let [_, r, g, b] = self.0.to_be_bytes();
+        [r, g, b]
+    }
+
+    pub const fn to_u32(self) -> u32 {
+        self.0
+    }
+
+    /// This colour at `alpha` (0.0–1.0): the scrim, the disconnected dim.
+    pub fn alpha(self, alpha: f32) -> Hsla {
+        Hsla {
+            a: alpha,
+            ..Hsla::from(self)
+        }
+    }
+}
+
+impl From<Color> for Rgba {
+    fn from(color: Color) -> Rgba {
+        gpui::rgb(color.0)
+    }
+}
+
+impl From<Color> for Hsla {
+    fn from(color: Color) -> Hsla {
+        Rgba::from(color).into()
+    }
+}
+
+impl From<Color> for Background {
+    fn from(color: Color) -> Background {
+        Rgba::from(color).into()
+    }
+}
+
+impl From<Color> for Fill {
+    fn from(color: Color) -> Fill {
+        Rgba::from(color).into()
+    }
+}
+
+// Chrome tokens (DESIGN-NOTES R0). The only non-status chrome colours.
+
+/// D27 "true #000 everywhere": window, panel, rail, strip, terminal default background.
+pub const BG: Color = Color::hex(0x000000);
+/// 1 px hairlines between regions.
+pub const LINE: Color = Color::hex(0x1c1c1c);
+/// Popover, dialog and control edges.
+pub const LINE_STRONG: Color = Color::hex(0x3a3a3a);
+/// Row hover (R2).
+pub const FILL_HOVER: Color = Color::hex(0x0f0f0f);
+/// Current row and active rail button (R1, R11).
+pub const FILL_SELECTED: Color = Color::hex(0x1a1a1a);
+/// Text selection inside inputs.
+pub const INPUT_SELECTION: Color = Color::hex(0x3a3a3a);
+/// Current row, active tab, matched characters.
+pub const FG_STRONG: Color = Color::hex(0xf0f0f0);
+/// Text.
+pub const FG: Color = Color::hex(0xd0d0d0);
+/// Meaningful secondary text; the keyboard-cursor outline (R3).
+pub const MUTED: Color = Color::hex(0x8a8a8a);
+/// Icons and stopped states only, never text.
+pub const FAINT: Color = Color::hex(0x6b6b6b);
+/// Terminal scroll indicator.
+pub const SCROLL_THUMB: Color = Color::hex(0x2a2a2a);
+/// The 1 px input caret (R5): `fg_strong`.
+pub const CARET: Color = Color::hex(0xf0f0f0);
+/// Custom colour picker ring and hue bar borders, only inside the picker.
+pub const PICKER_HANDLE: Color = Color::hex(0xffffff);
+/// Modal and palette scrim (D27, R14), drawn at [`SCRIM_OPACITY`].
+pub const SCRIM: Color = Color::hex(0x000000);
+pub const SCRIM_OPACITY: f32 = 0.60;
+/// PLAN §States: frozen frames of a disconnected environment are dimmed by this much.
+pub const DISCONNECTED_DIM_OPACITY: f32 = 0.60;
+
+// Metrics that belong to the look rather than to one view (logical px at scale 1).
+
+/// D27 "1 px hairlines"; edges snap to `round(scale)` device px (AC-TOK-07).
+pub const HAIRLINE: f32 = 1.0;
+/// R12: no radius beyond 2 px.
+pub const RADIUS_MAX: f32 = 2.0;
+/// R3: the keyboard cursor / focus ring is a 1 px inset outline.
+pub const FOCUS_OUTLINE: f32 = 1.0;
+/// R5: the caret is a 1 px bar.
+pub const CARET_WIDTH: f32 = 1.0;
+
+/// How a list row shows selection, hover and the keyboard cursor (R1-R3). Selection and hover are fills, the
+/// cursor is an outline, so a row can carry the cursor together with either fill.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RowState {
+    /// The current row (R1): the worktree shown in the work column, the palette's selected result.
+    pub selected: bool,
+    pub hovered: bool,
+    /// The keyboard cursor (R3), drawn only while the list has keyboard focus.
+    pub cursor: bool,
+}
+
+impl RowState {
+    /// Full-bleed fill: `fill_selected` for the current row (hover adds nothing), else `fill_hover` while hovered.
+    pub const fn fill(self) -> Option<Color> {
+        if self.selected {
+            Some(FILL_SELECTED)
+        } else if self.hovered {
+            Some(FILL_HOVER)
+        } else {
+            None
+        }
+    }
+
+    /// The [`FOCUS_OUTLINE`] px inset outline colour of the keyboard cursor.
+    pub const fn outline(self) -> Option<Color> {
+        if self.cursor { Some(MUTED) } else { None }
+    }
+
+    /// Label colour: `fg_strong` on the current row (no weight change, R1), else `fg`.
+    pub const fn label(self) -> Color {
+        if self.selected { FG_STRONG } else { FG }
+    }
+}
+
+// State colours and glyphs (D27 "Signal" palette, R10).
+
+/// What a status draws in its 14 px box.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StatusGlyph {
+    /// A Symbols Nerd Font Mono codicon.
+    Icon(char),
+    /// Text in the UI font at [`BLOCKED_TEXT_SIZE`] / [`BLOCKED_TEXT_WEIGHT`] (blocked's "!").
+    Text(&'static str),
+}
+
+/// Colour, glyph and animation of one agent state. A worktree with no agent draws no glyph at all (D27).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StateStyle {
+    pub color: Color,
+    pub glyph: StatusGlyph,
+    /// Only `working` animates: 8 steps per second while visible, static under reduced motion (D27).
+    pub animated: bool,
+}
+
+/// Codicon `loading`, a stepped spinning arc.
+pub const WORKING: StateStyle = StateStyle {
+    color: Color::hex(0x55c7ff),
+    glyph: StatusGlyph::Icon('\u{EB19}'),
+    animated: true,
+};
+/// Geist "!" at regular weight (R10).
+pub const BLOCKED: StateStyle = StateStyle {
+    color: Color::hex(0xffc044),
+    glyph: StatusGlyph::Text("!"),
+    animated: false,
+};
+/// Codicon `check`.
+pub const DONE: StateStyle = StateStyle {
+    color: Color::hex(0x65de9a),
+    glyph: StatusGlyph::Icon('\u{EAB2}'),
+    animated: false,
+};
+/// The thin circle U+EBB5 (D27).
+pub const IDLE: StateStyle = StateStyle {
+    color: Color::hex(0xa4a4a4),
+    glyph: StatusGlyph::Icon('\u{EBB5}'),
+    animated: false,
+};
+/// Codicon `error`.
+pub const ERROR: StateStyle = StateStyle {
+    color: Color::hex(0xff727c),
+    glyph: StatusGlyph::Icon('\u{EA87}'),
+    animated: false,
+};
+/// Codicon `refresh`, static (PLAN §Theme tokens).
+pub const RESUMING: StateStyle = StateStyle {
+    color: Color::hex(0xc89aff),
+    glyph: StatusGlyph::Icon('\u{EB37}'),
+    animated: false,
+};
+
+/// R10: one status glyph in a 14 px box.
+pub const STATUS_GLYPH_BOX: f32 = 14.0;
+/// The tree/agents lead slot that holds the glyph.
+pub const STATUS_LEAD_SLOT: f32 = 16.0;
+pub const BLOCKED_TEXT_SIZE: f32 = 14.0;
+/// R10: the same weight as the codicons.
+pub const BLOCKED_TEXT_WEIGHT: u16 = 400;
+
+/// A terminal colour scheme: ANSI 0-15, default foreground/background and the block cursor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TerminalPalette {
+    pub name: &'static str,
+    /// Colours 0-7 then the bright 8-15; 16-255 are the standard xterm cube and grey ramp.
+    pub ansi: [Color; 16],
+    pub fg: Color,
+    pub bg: Color,
+    pub cursor: Color,
+    /// Text under the block cursor.
+    pub cursor_text: Color,
+}
+
+/// "zookeepr-oled" (PLAN §Theme tokens; research/ui-stack.md §5): One Dark lifted for pure black. Colour 0 is
+/// not `#000`, so black-on-default text stays visible. 0-8 and the defaults follow `ui-spec [colors.ansi]`
+/// (white `#d0d0d0` per tokens.css); 9-15 come from the research table.
+pub const ZOOKEEPR_OLED: TerminalPalette = TerminalPalette {
+    name: "zookeepr-oled",
+    ansi: [
+        Color::hex(0x1e1e1e), // black
+        Color::hex(0xe06c75), // red
+        Color::hex(0x98c379), // green
+        Color::hex(0xe5c07b), // yellow
+        Color::hex(0x61afef), // blue
+        Color::hex(0xc678dd), // magenta
+        Color::hex(0x56b6c2), // cyan
+        Color::hex(0xd0d0d0), // white
+        Color::hex(0x6b6b6b), // bright black
+        Color::hex(0xff8b8b), // bright red
+        Color::hex(0xb5e08f), // bright green
+        Color::hex(0xf5d59a), // bright yellow
+        Color::hex(0x8cc4ff), // bright blue
+        Color::hex(0xdda0f0), // bright magenta
+        Color::hex(0x7fd3dc), // bright cyan
+        Color::hex(0xf0f0f0), // bright white
+    ],
+    fg: FG,
+    bg: BG,
+    cursor: FG,
+    cursor_text: BG,
+};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spec() -> toml::Table {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/ui/ui-spec.toml");
+        let text = std::fs::read_to_string(&path).expect("read ui-spec.toml");
+        toml::from_str(&text).expect("parse ui-spec.toml")
+    }
+
+    fn table<'a>(t: &'a toml::Table, path: &str) -> &'a toml::Table {
+        path.split('.')
+            .try_fold(t, |t, key| t.get(key)?.as_table())
+            .unwrap_or_else(|| panic!("ui-spec has no [{path}]"))
+    }
+
+    fn hex(value: &toml::Value) -> Option<Color> {
+        let s = value.as_str()?.strip_prefix('#')?;
+        (s.len() == 6).then(|| u32::from_str_radix(s, 16).ok().map(Color::hex))?
+    }
+
+    fn float(t: &toml::Table, key: &str) -> f32 {
+        match &t[key] {
+            toml::Value::Float(f) => *f as f32,
+            toml::Value::Integer(i) => *i as f32,
+            other => panic!("{key}: {other:?}"),
+        }
+    }
+
+    /// Every `#rrggbb` key of `table` mapped to its theme value, and no key left out.
+    fn assert_colors(spec_table: &toml::Table, ours: &[(&str, Color)], what: &str) {
+        let mut theirs: Vec<(&str, Color)> = spec_table
+            .iter()
+            .filter_map(|(k, v)| Some((k.as_str(), hex(v)?)))
+            .collect();
+        theirs.sort_by_key(|(k, _)| *k);
+        let mut ours_sorted = ours.to_vec();
+        ours_sorted.sort_by_key(|(k, _)| *k);
+        assert_eq!(ours_sorted, theirs, "{what}: theme tokens differ from ui-spec");
+    }
+
+    #[test]
+    fn chrome_tokens_equal_ui_spec() {
+        let spec = spec();
+        let colors = table(&spec, "colors");
+        assert_colors(
+            colors,
+            &[
+                ("bg", BG),
+                ("line", LINE),
+                ("line_strong", LINE_STRONG),
+                ("fill_hover", FILL_HOVER),
+                ("fill_selected", FILL_SELECTED),
+                ("input_selection", INPUT_SELECTION),
+                ("fg_strong", FG_STRONG),
+                ("fg", FG),
+                ("muted", MUTED),
+                ("faint", FAINT),
+                ("scroll_thumb", SCROLL_THUMB),
+                ("caret", CARET),
+                ("picker_handle", PICKER_HANDLE),
+                ("scrim", SCRIM),
+            ],
+            "[colors]",
+        );
+        assert_eq!(BG.rgb(), [0, 0, 0], "D27 true #000");
+        assert_eq!(float(colors, "scrim_opacity"), SCRIM_OPACITY);
+        assert_eq!(float(colors, "disconnected_dim_opacity"), DISCONNECTED_DIM_OPACITY);
+        let metrics = table(&spec, "metrics");
+        assert_eq!(float(metrics, "hairline"), HAIRLINE);
+        assert_eq!(float(metrics, "radius_max"), RADIUS_MAX);
+        assert_eq!(float(metrics, "focus_outline"), FOCUS_OUTLINE);
+        assert_eq!(float(metrics, "caret_width"), CARET_WIDTH);
+    }
+
+    #[test]
+    fn chrome_tokens_avoid_the_forbidden_colours() {
+        let spec = spec();
+        let forbidden: Vec<Color> = table(&spec, "colors")["forbidden"]
+            .as_array()
+            .expect("colors.forbidden")
+            .iter()
+            .map(|v| hex(v).expect("forbidden hex"))
+            .collect();
+        let chrome = [
+            BG,
+            LINE,
+            LINE_STRONG,
+            FILL_HOVER,
+            FILL_SELECTED,
+            INPUT_SELECTION,
+            FG_STRONG,
+            FG,
+            MUTED,
+            FAINT,
+            SCROLL_THUMB,
+            CARET,
+            PICKER_HANDLE,
+            SCRIM,
+        ];
+        let states = [WORKING, BLOCKED, DONE, IDLE, ERROR, RESUMING].map(|s| s.color);
+        for color in chrome.iter().chain(&states) {
+            assert!(!forbidden.contains(color), "{color:?} is forbidden in chrome");
+        }
+    }
+
+    #[test]
+    fn hover_cursor_split_follows_r1_to_r3() {
+        let row = |selected, hovered, cursor| RowState {
+            selected,
+            hovered,
+            cursor,
+        };
+        assert_eq!(row(false, false, false).fill(), None);
+        assert_eq!(row(false, true, false).fill(), Some(FILL_HOVER));
+        assert_eq!(row(true, false, false).fill(), Some(FILL_SELECTED));
+        assert_eq!(row(true, true, false).fill(), Some(FILL_SELECTED));
+        // The cursor is an outline only: it never changes the fill, and it shows with or without one.
+        assert_eq!(row(false, false, true).fill(), None);
+        assert_eq!(row(true, false, true).fill(), Some(FILL_SELECTED));
+        assert_eq!(row(false, false, true).outline(), Some(MUTED));
+        assert_eq!(row(true, true, true).outline(), Some(MUTED));
+        assert_eq!(row(true, true, false).outline(), None);
+        assert_eq!(row(true, false, false).label(), FG_STRONG);
+        assert_eq!(row(false, true, true).label(), FG);
+        assert_ne!(FILL_HOVER, FILL_SELECTED);
+    }
+
+    fn luminance(c: Color) -> f64 {
+        let lin = |v: u8| {
+            let s = f64::from(v) / 255.0;
+            if s <= 0.04045 {
+                s / 12.92
+            } else {
+                ((s + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        let [r, g, b] = c.rgb();
+        0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+    }
+
+    #[test]
+    fn state_colours_and_glyphs_equal_ui_spec() {
+        let spec = spec();
+        let status = table(&spec, "status");
+        let min_contrast = f64::from(float(status, "min_contrast_on_bg"));
+        let states = [
+            ("working", WORKING),
+            ("blocked", BLOCKED),
+            ("done", DONE),
+            ("idle", IDLE),
+            ("error", ERROR),
+            ("resuming", RESUMING),
+        ];
+        let mut names: Vec<&str> = status
+            .iter()
+            .filter(|(_, v)| v.is_table())
+            .map(|(k, _)| k.as_str())
+            .collect();
+        names.sort_unstable();
+        let mut ours: Vec<&str> = states.iter().map(|(k, _)| *k).collect();
+        ours.sort_unstable();
+        assert_eq!(ours, names, "one style per [status.*] table");
+        for (name, style) in states {
+            let s = table(status, name);
+            assert_eq!(hex(&s["color"]), Some(style.color), "{name} color");
+            match (style.glyph, s.get("glyph"), s.get("text")) {
+                (StatusGlyph::Icon(c), Some(cp), None) => {
+                    let cp = u32::from_str_radix(cp.as_str().expect("glyph"), 16).expect("hex");
+                    assert_eq!(c as u32, cp, "{name} glyph");
+                }
+                (StatusGlyph::Text(ours), None, Some(text)) => assert_eq!(Some(ours), text.as_str(), "{name} text"),
+                other => panic!("{name}: glyph/text {other:?}"),
+            }
+            let animated = s.get("animated").and_then(toml::Value::as_bool).unwrap_or(false);
+            assert_eq!(style.animated, animated, "{name} animated");
+            let contrast = (luminance(style.color) + 0.05) / (luminance(BG) + 0.05);
+            assert!(contrast >= min_contrast, "{name}: {contrast:.2}:1 < {min_contrast}");
+        }
+        assert_eq!(IDLE.glyph, StatusGlyph::Icon('\u{EBB5}'), "D27 thin circle");
+        let blocked = table(status, "blocked");
+        assert_eq!(float(blocked, "size"), BLOCKED_TEXT_SIZE);
+        assert_eq!(float(blocked, "weight"), f32::from(BLOCKED_TEXT_WEIGHT));
+        assert_eq!(blocked["font"].as_str(), Some("ui"));
+        assert_eq!(float(status, "glyph_box"), STATUS_GLYPH_BOX);
+        assert_eq!(float(status, "lead_slot"), STATUS_LEAD_SLOT);
+        assert_eq!(
+            table(&spec, "motion")["animations"].as_array().map(Vec::len),
+            Some(1),
+            "working only"
+        );
+    }
+
+    /// AC-TERM-02 values: colour 0, bright black and the defaults equal `colors.ansi`.
+    #[test]
+    fn terminal_palette_equals_ui_spec() {
+        let spec = spec();
+        let p = ZOOKEEPR_OLED;
+        let named = [
+            "black",
+            "red",
+            "green",
+            "yellow",
+            "blue",
+            "magenta",
+            "cyan",
+            "white",
+            "bright_black",
+        ];
+        let mut ours: Vec<(&str, Color)> = named.iter().zip(p.ansi).map(|(k, c)| (*k, c)).collect();
+        ours.extend([("default_fg", p.fg), ("default_bg", p.bg)]);
+        assert_colors(table(&spec, "colors.ansi"), &ours, "[colors.ansi]");
+        assert_eq!(p.name, "zookeepr-oled");
+        assert_ne!(p.ansi[0], BG, "colour 0 is not #000");
+        assert_eq!((p.cursor, p.cursor_text), (FG, BG));
+        // Bright 9-15 are distinct from their normal colours and from each other.
+        for i in 1..8 {
+            assert_ne!(p.ansi[i], p.ansi[i + 8], "colour {i}");
+        }
+        let mut all = p.ansi.to_vec();
+        all.sort_by_key(|c| c.to_u32());
+        all.dedup();
+        assert_eq!(all.len(), 16);
+    }
+
+    #[test]
+    fn color_converts_exactly() {
+        let c = Color::hex(0xff55_c7ff);
+        assert_eq!(c.rgb(), [0x55, 0xc7, 0xff], "alpha byte dropped");
+        let rgba = Rgba::from(c);
+        let back = [rgba.r, rgba.g, rgba.b].map(|v| (v * 255.0).round() as u8);
+        assert_eq!(back, c.rgb());
+        assert_eq!(rgba.a, 1.0);
+        assert_eq!(SCRIM.alpha(SCRIM_OPACITY).a, SCRIM_OPACITY);
+        assert_eq!(Hsla::from(BG).l, 0.0);
+    }
+}

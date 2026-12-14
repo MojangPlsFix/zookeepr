@@ -1,0 +1,292 @@
+//! Rate limits for what a terminal's VT reports (M1.T8, PLAN §Events): title and cwd changes reach clients at
+//! most 4 times a second per field, `activity` at most once a second per terminal. Pure: every call takes the
+//! time, so tests drive it with an injected clock.
+//!
+//! - A field is coalesced on the trailing edge. A change after a quiet period opens a window of
+//!   [`FIELD_INTERVAL`]; later changes inside the window only replace the pending value; once the window ends
+//!   the latest value is emitted, unless it equals the last emitted one. Emissions of one field are therefore at
+//!   least [`FIELD_INTERVAL`] apart and the last one always carries the final value.
+//! - `activity` is a pulse on the leading edge: the first output after [`ACTIVITY_INTERVAL`] of no pulse emits
+//!   one, the rest are dropped (the client already knows there is unseen output).
+
+use std::time::{Duration, Instant};
+
+/// Shortest time between two emissions of one field (≤ 4 Hz).
+pub const FIELD_INTERVAL: Duration = Duration::from_millis(250);
+
+/// Shortest time between two `activity` pulses of one terminal (≤ 1 Hz).
+pub const ACTIVITY_INTERVAL: Duration = Duration::from_secs(1);
+
+/// One coalesced field.
+#[derive(Debug)]
+pub struct Field<T> {
+    /// The value clients have.
+    emitted: Option<T>,
+    /// The latest change and the end of its window.
+    pending: Option<(T, Instant)>,
+}
+
+impl<T: PartialEq + Clone> Field<T> {
+    pub const fn new() -> Field<T> {
+        Field {
+            emitted: None,
+            pending: None,
+        }
+    }
+
+    /// Records a change at `now`. Returns the end of the window when this change opened one: the caller flushes
+    /// at that time. A change while a window is open, or one back to the emitted value with none open, schedules
+    /// nothing.
+    pub fn set(&mut self, value: T, now: Instant) -> Option<Instant> {
+        match &mut self.pending {
+            Some((pending, _)) => {
+                *pending = value;
+                None
+            }
+            None if self.emitted.as_ref() == Some(&value) => None,
+            None => {
+                let due = now + FIELD_INTERVAL;
+                self.pending = Some((value, due));
+                Some(due)
+            }
+        }
+    }
+
+    /// The value to emit at `now`: the pending one once its window has ended, unless it equals the emitted one.
+    pub fn flush(&mut self, now: Instant) -> Option<T> {
+        let (value, due) = self.pending.take()?;
+        if now < due {
+            self.pending = Some((value, due));
+            return None;
+        }
+        if self.emitted.as_ref() == Some(&value) {
+            return None;
+        }
+        self.emitted = Some(value.clone());
+        Some(value)
+    }
+
+    /// End of the open window, if any.
+    pub fn deadline(&self) -> Option<Instant> {
+        self.pending.as_ref().map(|&(_, due)| due)
+    }
+}
+
+impl<T: PartialEq + Clone> Default for Field<T> {
+    fn default() -> Field<T> {
+        Field::new()
+    }
+}
+
+/// The `activity` pulse limiter.
+#[derive(Debug, Default)]
+pub struct Pulse {
+    last: Option<Instant>,
+}
+
+impl Pulse {
+    /// Output at `now`: whether it emits a pulse.
+    pub fn hit(&mut self, now: Instant) -> bool {
+        if self
+            .last
+            .is_some_and(|last| now.saturating_duration_since(last) < ACTIVITY_INTERVAL)
+        {
+            return false;
+        }
+        self.last = Some(now);
+        true
+    }
+}
+
+/// A coalesced change of one terminal field.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Change {
+    Title(String),
+    Cwd(String),
+}
+
+/// Everything rate-limited about one terminal.
+#[derive(Debug, Default)]
+pub struct Coalescer {
+    title: Field<String>,
+    cwd: Field<String>,
+    activity: Pulse,
+}
+
+impl Coalescer {
+    pub fn new() -> Coalescer {
+        Coalescer::default()
+    }
+
+    /// A title change (OSC 0/2, or empty after a reset); see [`Field::set`] for the result.
+    pub fn title(&mut self, title: &str, now: Instant) -> Option<Instant> {
+        self.title.set(title.to_owned(), now)
+    }
+
+    /// A cwd report; see [`Field::set`] for the result.
+    pub fn cwd(&mut self, cwd: &str, now: Instant) -> Option<Instant> {
+        self.cwd.set(cwd.to_owned(), now)
+    }
+
+    /// An output chunk: whether it emits an `activity` pulse.
+    pub fn output(&mut self, now: Instant) -> bool {
+        self.activity.hit(now)
+    }
+
+    /// The changes due at `now`, title first.
+    pub fn flush(&mut self, now: Instant) -> impl Iterator<Item = Change> + use<> {
+        let title = self.title.flush(now).map(Change::Title);
+        let cwd = self.cwd.flush(now).map(Change::Cwd);
+        title.into_iter().chain(cwd)
+    }
+
+    /// The earliest end of an open window, if any.
+    pub fn deadline(&self) -> Option<Instant> {
+        match (self.title.deadline(), self.cwd.deadline()) {
+            (Some(title), Some(cwd)) => Some(title.min(cwd)),
+            (title, cwd) => title.or(cwd),
+        }
+    }
+}
+
+/// Whether an OSC 7 report's host names this machine: none, empty, `localhost` or `hostname` (ASCII case is
+/// ignored). A report from another host (a shell over ssh) is not this terminal's cwd.
+pub fn is_local_host(host: Option<&str>, hostname: &str) -> bool {
+    match host {
+        None => true,
+        Some(host) => host.is_empty() || host.eq_ignore_ascii_case("localhost") || host.eq_ignore_ascii_case(hostname),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(start: Instant, ms: u64) -> Instant {
+        start + Duration::from_millis(ms)
+    }
+
+    #[test]
+    fn first_change_opens_a_window_and_emits_at_its_end() {
+        let t0 = Instant::now();
+        let mut field = Field::new();
+        assert_eq!(field.set("a", t0), Some(at(t0, 250)));
+        assert_eq!(field.deadline(), Some(at(t0, 250)));
+        assert_eq!(field.flush(at(t0, 249)), None);
+        assert_eq!(
+            field.deadline(),
+            Some(at(t0, 250)),
+            "an early flush keeps the pending value"
+        );
+        assert_eq!(field.flush(at(t0, 250)), Some("a"));
+        assert_eq!(field.deadline(), None);
+        assert_eq!(field.flush(at(t0, 900)), None, "emitted once");
+    }
+
+    #[test]
+    fn changes_inside_a_window_keep_only_the_latest() {
+        let t0 = Instant::now();
+        let mut field = Field::new();
+        assert_eq!(field.set("a", t0), Some(at(t0, 250)));
+        assert_eq!(field.set("b", at(t0, 100)), None);
+        assert_eq!(field.set("c", at(t0, 249)), None);
+        assert_eq!(
+            field.deadline(),
+            Some(at(t0, 250)),
+            "later changes do not extend the window"
+        );
+        assert_eq!(field.flush(at(t0, 250)), Some("c"));
+    }
+
+    #[test]
+    fn unchanged_values_emit_nothing() {
+        let t0 = Instant::now();
+        let mut field = Field::new();
+        field.set("a", t0);
+        assert_eq!(field.flush(at(t0, 250)), Some("a"));
+        assert_eq!(field.set("a", at(t0, 300)), None, "same as emitted: no window");
+        assert_eq!(field.deadline(), None);
+        assert_eq!(field.set("b", at(t0, 400)), Some(at(t0, 650)));
+        assert_eq!(field.set("a", at(t0, 500)), None);
+        assert_eq!(
+            field.flush(at(t0, 650)),
+            None,
+            "back to the emitted value before the window ended"
+        );
+        assert_eq!(field.deadline(), None);
+        assert_eq!(
+            field.set("b", at(t0, 700)),
+            Some(at(t0, 950)),
+            "a new window opens after the dropped one"
+        );
+    }
+
+    /// AC-VT-17 (pure half): 100 changes within 1 s give ≤ 4 emissions, the last carrying the final value.
+    #[test]
+    fn hundred_changes_in_a_second_emit_at_most_four() {
+        let t0 = Instant::now();
+        let mut field = Field::new();
+        let mut emitted = Vec::new();
+        let mut deadline = None;
+        for i in 0..100u64 {
+            let now = at(t0, i * 10);
+            if deadline.is_some_and(|due| due <= now) {
+                emitted.extend(field.flush(now));
+                deadline = None;
+            }
+            deadline = field.set(format!("t{i}"), now).or(deadline);
+        }
+        let due = deadline.expect("the last changes are pending");
+        emitted.extend(field.flush(due));
+        assert!(emitted.len() <= 4, "{emitted:?}");
+        assert_eq!(emitted.last().map(String::as_str), Some("t99"));
+        assert!(due <= at(t0, 1000));
+    }
+
+    #[test]
+    fn pulse_at_most_once_a_second() {
+        let t0 = Instant::now();
+        let mut pulse = Pulse::default();
+        assert!(pulse.hit(t0));
+        let hits = (1..1000u64).filter(|&ms| pulse.hit(at(t0, ms))).count();
+        assert_eq!(hits, 0, "1,000 chunks within 1 s: one pulse");
+        assert!(pulse.hit(at(t0, 1000)), "a second later: the next pulse");
+        assert!(!pulse.hit(at(t0, 1999)));
+        assert!(pulse.hit(at(t0, 2000)));
+        assert!(!pulse.hit(t0), "a clock going backwards emits nothing");
+    }
+
+    #[test]
+    fn coalescer_keeps_fields_apart() {
+        let t0 = Instant::now();
+        let mut c = Coalescer::new();
+        assert_eq!(c.deadline(), None);
+        assert_eq!(c.title("t", t0), Some(at(t0, 250)));
+        assert_eq!(c.cwd("/a", at(t0, 100)), Some(at(t0, 350)));
+        assert_eq!(c.deadline(), Some(at(t0, 250)));
+        assert_eq!(c.flush(at(t0, 250)).collect::<Vec<_>>(), [Change::Title("t".into())]);
+        assert_eq!(c.deadline(), Some(at(t0, 350)));
+        assert_eq!(c.title("u", at(t0, 300)), Some(at(t0, 550)));
+        assert_eq!(c.deadline(), Some(at(t0, 350)));
+        assert_eq!(c.flush(at(t0, 350)).collect::<Vec<_>>(), [Change::Cwd("/a".into())]);
+        assert_eq!(c.deadline(), Some(at(t0, 550)));
+        assert_eq!(c.cwd("/b", at(t0, 400)), Some(at(t0, 650)));
+        assert_eq!(c.deadline(), Some(at(t0, 550)), "the earlier window first");
+        assert_eq!(
+            c.flush(at(t0, 700)).collect::<Vec<_>>(),
+            [Change::Title("u".into()), Change::Cwd("/b".into())]
+        );
+        assert!(c.output(t0));
+        assert!(!c.output(at(t0, 999)));
+    }
+
+    #[test]
+    fn local_hosts() {
+        assert!(is_local_host(None, "box"));
+        assert!(is_local_host(Some(""), "box"));
+        assert!(is_local_host(Some("LocalHost"), "box"));
+        assert!(is_local_host(Some("BOX"), "box"));
+        assert!(!is_local_host(Some("other"), "box"));
+        assert!(!is_local_host(Some("box2"), "box"));
+    }
+}

@@ -2,8 +2,9 @@
 //! decision for every decoded client message. Pure: the IO shell (`ipc::conn`) decodes frames, calls
 //! [`on_msg`] under the client registry lock, and performs the returned [`Action`].
 //!
-//! The handlers are the skeleton's: the management envelope (`core.status`, `core.stop`, `core.restart`), the
-//! wire `status` request and `events.subscribe`. Feature methods join the table as their modules land.
+//! The handlers: the management envelope (`core.status`, `core.stop`, `core.restart`), the wire `status`
+//! request, `events.subscribe` and, with the virtual test clock only, `test.clock`. Feature methods join the
+//! table as their modules land.
 
 use serde::Serialize;
 use serde_json::Value;
@@ -21,6 +22,23 @@ use crate::core::info::{DaemonInfo, Live};
 
 /// `events.subscribe` → [`Snapshot`]; events follow on the connection.
 pub const EVENTS_SUBSCRIBE: &str = "events.subscribe";
+
+/// `test.clock {advance_ms}` → `{now_ms}`: advances the virtual clock (`test-hooks` builds with
+/// `ZOOKEEPR_TEST_CLOCK=virtual` only; otherwise an unknown method). Answered after every timer due by the new
+/// time has fired.
+pub const TEST_CLOCK: &str = "test.clock";
+
+/// `test.clock` params.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+pub struct TestClockParams {
+    pub advance_ms: u64,
+}
+
+/// `test.clock` result.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct TestClockResult {
+    pub now_ms: u64,
+}
 
 /// Deepest JSON nesting a client message may have. Decoding recurses per level, and client threads run on
 /// 128 KiB stacks (PLAN §Threading model); protocol messages nest only a few levels.
@@ -74,15 +92,17 @@ pub enum Method {
     CoreRestart,
     Status,
     EventsSubscribe,
+    TestClock,
 }
 
 /// The handler table: wire name → method.
-pub const METHODS: [(&str, Method); 5] = [
+pub const METHODS: [(&str, Method); 6] = [
     (CORE_STATUS, Method::CoreStatus),
     (CORE_STOP, Method::CoreStop),
     (CORE_RESTART, Method::CoreRestart),
     (STATUS, Method::Status),
     (EVENTS_SUBSCRIBE, Method::EventsSubscribe),
+    (TEST_CLOCK, Method::TestClock),
 ];
 
 impl Method {
@@ -94,13 +114,17 @@ impl Method {
     }
 }
 
-/// How an accepted `core.stop` / `core.restart` ends the daemon.
+/// Why the daemon ends (PLAN §Autostart 5); see `core::lifecycle` for what each does to the records.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StopKind {
     /// `core.stop`: terminals become `Stopped{user}`.
     Stop,
-    /// `core.restart`: terminals become `Lost` and are resumed by the next daemon.
+    /// `core.restart` (also an accepted `if_idle`): terminals become `Lost` and are resumed by the next daemon.
     Restart,
+    /// SIGTERM: a planned resumable shutdown, like a restart; not `core.stop`.
+    Signal,
+    /// 60 s idle: nothing is live.
+    Idle,
 }
 
 /// One connection's dispatch state.
@@ -128,6 +152,8 @@ pub struct Ctx<'a> {
     pub live: Live,
     /// Admission is closed: the daemon is stopping.
     pub draining: bool,
+    /// The virtual test clock is active, so `test.clock` is served.
+    pub test_clock: bool,
 }
 
 /// A message for the client.
@@ -151,6 +177,12 @@ pub enum Action {
     Stop {
         reply: Response,
         kind: StopKind,
+    },
+    /// Advance the virtual clock by `ms`, wait for the timers due by then, and answer request `id` with
+    /// [`clock_reply`].
+    AdvanceClock {
+        id: u64,
+        ms: u64,
     },
     /// A protocol error: close this connection only.
     Close(String),
@@ -198,7 +230,7 @@ fn on_request(conn: &Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
             Err(ErrorBody::new(ErrorCode::Busy, "the core is shutting down")),
         );
     }
-    let Some(method) = Method::route(&req.m) else {
+    let Some(method) = Method::route(&req.m).filter(|m| *m != Method::TestClock || ctx.test_clock) else {
         return send(req.id, Err(ErrorBody::bad_request(format!("unknown method {}", req.m))));
     };
     let live = ctx.live;
@@ -223,6 +255,13 @@ fn on_request(conn: &Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
             }),
         ),
         Method::EventsSubscribe => Action::Subscribe { id: req.id },
+        Method::TestClock => match req.params::<TestClockParams>() {
+            Ok(params) => Action::AdvanceClock {
+                id: req.id,
+                ms: params.advance_ms,
+            },
+            Err(err) => send(req.id, Err(err)),
+        },
         Method::CoreStop => match req.params::<CoreStopParams>().and_then(|_| {
             to_value(&CoreStopResult {
                 stopped: true,
@@ -253,6 +292,11 @@ fn restart(req: &Request, live: Live) -> Result<Value, ErrorBody> {
         restarted: true,
         terminals: live.live_terminals,
     })
+}
+
+/// The `test.clock` answer for request `id` once the clock reads `now_ms`.
+pub fn clock_reply(id: u64, now_ms: u64) -> Response {
+    response(id, to_value(&TestClockResult { now_ms }))
 }
 
 /// The `events.subscribe` answer for request `id` at registry `seq`.

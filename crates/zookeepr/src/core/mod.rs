@@ -4,7 +4,17 @@
 //! - `info`: the daemon's self-description (`welcome`, `refused`, `core.status`).
 //! - `dispatch`: per-connection handshake state, the stream-0 method table and request decisions.
 //! - `queue`: the per-client outbound queue and its 8 MiB cap.
+//! - `boot`: boot identity parsing for the `reboot` start class.
+//! - `startup`: start classification, the crash window, record reconcile and the start order.
+//! - `idle`: idle-exit accounting (roles, load, the 60 s deadline).
+//! - `timer`: the timer thread's deadline set and loop.
+//! - `lifecycle`: shutdown kinds, final record states and the drain order.
 
+pub mod boot;
 pub mod dispatch;
+pub mod idle;
 pub mod info;
+pub mod lifecycle;
 pub mod queue;
+pub mod startup;
+pub mod timer;

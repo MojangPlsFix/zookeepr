@@ -13,7 +13,7 @@ use zookeepr_proto::frame::{Kind, Origin, encode_msg, read_frame};
 use super::hub::ClientId;
 use super::platform::{self, Stream};
 use super::server::Shared;
-use crate::core::dispatch::{Action, Conn, Ctx, Outbound, decode, on_msg, snapshot};
+use crate::core::dispatch::{Action, Conn, Ctx, Outbound, clock_reply, decode, on_msg, snapshot};
 use crate::core::queue::{OutQueue, Pop, Push};
 
 /// Stack size of every client thread (PLAN §Threading model).
@@ -196,6 +196,7 @@ fn read_loop(id: ClientId, sock: Stream, queue: &ClientQueue, shared: &Shared) {
                 info: &shared.info,
                 live,
                 draining: shared.draining.load(Ordering::Acquire),
+                test_clock: shared.test_clock(),
             };
             let action = on_msg(&mut conn, msg, &ctx);
             (action, conn.role())
@@ -221,6 +222,11 @@ fn perform(id: ClientId, action: Action, queue: &ClientQueue, shared: &Shared) -
             let sent = encode(&Outbound::Response(reply)).is_some_and(|frame| queue.push(frame));
             shared.request_stop(kind);
             sent
+        }
+        Action::AdvanceClock { id: request, ms } => {
+            let now = shared.clock.advance(ms);
+            shared.sync_timers();
+            encode(&Outbound::Response(clock_reply(request, now))).is_some_and(|frame| queue.push(frame))
         }
         Action::Close(reason) => {
             tracing::debug!(client = id, %reason, "closing client after a protocol error");

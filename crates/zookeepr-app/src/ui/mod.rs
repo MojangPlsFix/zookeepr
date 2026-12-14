@@ -4,4 +4,8 @@
 
 #[cfg(feature = "ui-test")]
 pub mod fixture;
+pub mod fonts;
+pub mod sprites;
 pub mod test_ids;
+pub mod text_input;
+pub mod theme;

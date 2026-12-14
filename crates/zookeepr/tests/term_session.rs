@@ -112,6 +112,10 @@ impl Sink for Events {
     fn exited(&self, terminal: &TerminalId, exit: Exit) {
         self.push(Event::Exited(terminal.clone(), exit));
     }
+
+    fn event(&self, _: &TerminalId, _: zookeepr::term::VtEvent) {}
+
+    fn flush_at(&self, _: &TerminalId, _: std::time::Instant) {}
 }
 
 impl Events {
@@ -470,8 +474,9 @@ fn exit_keeps_the_screen_and_the_code() {
 fn reader_panic_ends_only_its_terminal() {
     let temp = Temp::new();
     let healthy = Term::start(&temp, "exec cat");
-    let hooks = Hooks::new().on_title(|title| assert_ne!(title, "zk-panic", "title hook panics on purpose"));
-    let broken = Term::with_hooks(&temp, "printf 'before\\033]2;zk-panic\\007'; exec cat", &[], hooks);
+    // The session owns the title hook (M1.T8); the unknown-OSC hook stays the caller's.
+    let hooks = Hooks::new().on_unknown_osc(|osc| assert_ne!(osc.payload, b"zk-panic", "hook panics on purpose"));
+    let broken = Term::with_hooks(&temp, "printf 'before\\033]7577;zk-panic\\007'; exec cat", &[], hooks);
     assert_eq!(broken.exit().signal, Some(SIGHUP));
     assert!(broken.screen().starts_with("before\n"), "{}", broken.screen());
     assert_eq!(broken.session.send(b"x".to_vec()), Err(RejectReason::NotRunning));

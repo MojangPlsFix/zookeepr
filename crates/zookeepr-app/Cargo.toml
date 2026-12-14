@@ -19,12 +19,18 @@ ui-test = ["gpui/test-support", "dep:gpui_platform", "gpui_platform/test-support
 gpui = { version = "=0.3.0", default-features = false, features = ["font-kit"] }
 # Only the `--fixture` window opens a platform window so far; it becomes unconditional with the real window (M1.U3).
 gpui_platform = { version = "=0.3.0", default-features = false, features = ["x11", "wayland"], optional = true }
+# Embedded font metrics and the Symbols Nerd Font cmap (PUA lookup, harness-glyph assert) without a text system (M1.U1).
+ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
+
+# vm/config.rs (M1.U20): the config.toml schema and parser; also the UI harness's scenario fixtures and ui-spec.toml (TEST-PLAN §2.1).
+serde = { version = "1", features = ["derive"] }
+toml = "1"
+
+# vm/text_edit.rs (M1.U18): grapheme-cluster and word boundaries for the single-line input.
+unicode-segmentation = "1"
 
 [dev-dependencies]
 zookeepr-testkit.workspace = true
-# UI harness (tests/ui): scenario fixtures and ui-spec.toml values (TEST-PLAN §2.1).
-serde = { version = "1", features = ["derive"] }
-toml = "1"
 # UI harness: target/ui-report/results.json (TEST-PLAN §6).
 serde_json = "1"
 # UI harness: PNG shots, goldens and diffs (the `RgbaImage` type GPUI's readback returns).
@@ -55,3 +61,13 @@ harness = true
 [[test]]
 name = "fast_vm_boundary"
 path = "tests/vm_boundary.rs"
+
+# `vm/config.rs` (M1.U20): template, unknown keys, round-trips, reload decisions; hermetic, so it joins the mutation suite.
+[[test]]
+name = "fast_config"
+path = "tests/fast_config.rs"
+
+# `vm/text_edit.rs` (M1.U18): graphemes, word jumps, selection and IME edits; hermetic, so it joins the mutation suite.
+[[test]]
+name = "fast_text_edit"
+path = "tests/fast_text_edit.rs"

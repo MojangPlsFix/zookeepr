@@ -1,0 +1,334 @@
+//! `zookeepr core serve` (PLAN §Autostart 2–5, §Lifecycle; D10): take `core.lock`, run the start sequence of
+//! `core::startup` over the real store (classification and the unclean marker committed before the socket is
+//! bound), serve until a stop reason arrives (`core.stop`, `core.restart`, SIGTERM, 60 s idle), then drain in the
+//! `core::lifecycle` order and exit.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use zookeepr_proto::handshake::Persistence;
+use zookeepr_proto::layout::{Layout, Platform};
+use zookeepr_proto::mgmt::StartClass;
+use zookeepr_proto::model::EnvId;
+
+use super::clock::{CLOCK_HOOK, DaemonClock, parse_clock_file, real_wall_ms};
+use super::platform;
+use super::server::{Config, CoreLock, Lifecycle, Server};
+use crate::core::boot::{BOOT_ID_HOOK, BootFacts, parse_hook};
+use crate::core::dispatch::StopKind;
+use crate::core::info::{BUILD, DaemonInfo, PROTO_HOOK, env_info, layout_paths, proto_override};
+use crate::core::lifecycle::{self, Drain, final_state, load_of};
+use crate::core::queue::{QUEUE_CAP_HOOK, queue_cap};
+use crate::core::startup::{self, CORE_VERSION, CoreRecord, Facts, StartIo, reconcile_state};
+use crate::model::{Service, random_ids};
+use crate::store::{self, RealFs, Schema, Writer, to_bytes};
+
+type Ids = Box<dyn FnMut() -> u32 + Send>;
+
+/// A `test-hooks` override, read only in builds with that feature.
+pub(crate) fn hook(name: &str) -> Option<String> {
+    if cfg!(feature = "test-hooks") {
+        std::env::var(name).ok()
+    } else {
+        None
+    }
+}
+
+/// `core.json` in the state dir.
+pub fn core_json(layout: &Layout) -> PathBuf {
+    layout.state.join("core.json")
+}
+
+/// `workspace.json` in the state dir.
+pub fn workspace_json(layout: &Layout) -> PathBuf {
+    layout.state.join("workspace.json")
+}
+
+/// The daemon clock: virtual (from `<home>/test/clock.json`) under the test hook, else real.
+fn daemon_clock(layout: &Layout) -> DaemonClock {
+    if hook(CLOCK_HOOK).as_deref() != Some("virtual") {
+        return DaemonClock::real();
+    }
+    let start = layout
+        .home
+        .as_ref()
+        .and_then(|home| std::fs::read_to_string(home.join("test").join("clock.json")).ok())
+        .and_then(|text| parse_clock_file(&text))
+        .unwrap_or_else(real_wall_ms);
+    DaemonClock::virtual_at(start)
+}
+
+/// The boot facts: the hook file in test builds, else the platform's.
+fn boot_facts() -> BootFacts {
+    hook(BOOT_ID_HOOK)
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|text| parse_hook(&text))
+        .unwrap_or_else(platform::sys_boot_facts)
+}
+
+/// The daemon's self-description for `layout`, from the process env; the start facts are filled in at bind.
+fn daemon_info(layout: &Layout) -> DaemonInfo {
+    let var = |key: &str| std::env::var(key).ok();
+    let home = var("HOME").or_else(|| var("USERPROFILE")).unwrap_or_default();
+    DaemonInfo {
+        proto: proto_override(hook(PROTO_HOOK).as_deref()),
+        build: BUILD.to_owned(),
+        pid: std::process::id(),
+        started_ms: 0,
+        env: env_info(
+            layout.platform,
+            var("WSL_DISTRO_NAME").as_deref(),
+            &home,
+            var("SHELL").as_deref(),
+            platform::sys_euid(),
+        ),
+        start_class: StartClass::Clean,
+        safe_mode: false,
+        persistence: Persistence::Durable,
+        features: Vec::new(),
+        warnings: Vec::new(),
+        paths: layout_paths(layout),
+    }
+}
+
+/// The start IO over the real store.
+struct RealStart {
+    env: store::Env,
+    workspace: PathBuf,
+    core_path: PathBuf,
+    core_writer: Arc<Writer>,
+    env_id: EnvId,
+    windows_host: bool,
+    service: Option<Service<Ids>>,
+    lock: Option<CoreLock>,
+    socket: PathBuf,
+    info: DaemonInfo,
+    clock: Arc<DaemonClock>,
+}
+
+fn report(file: &Path, report: &store::LoadReport) {
+    for problem in &report.problems {
+        if report.source == store::Source::Empty {
+            tracing::error!(file = %file.display(), %problem, "state file unusable; starting empty");
+        } else {
+            tracing::warn!(file = %file.display(), %problem, "state file recovered");
+        }
+    }
+}
+
+impl StartIo for RealStart {
+    type Bound = Server;
+
+    fn read_core(&mut self) -> Result<Option<CoreRecord>, String> {
+        let loaded = store::load::<CoreRecord>(&self.env, &self.core_path, &Schema::new(CORE_VERSION))
+            .map_err(|err| err.to_string())?;
+        report(&self.core_path, &loaded.report);
+        Ok(loaded.value)
+    }
+
+    fn read_records(&mut self) -> Result<(), String> {
+        let ids: Ids = Box::new(random_ids());
+        let (service, loaded) = Service::open(
+            self.env.clone(),
+            self.workspace.clone(),
+            self.env_id.clone(),
+            self.windows_host,
+            ids,
+        )
+        .map_err(|err| err.to_string())?;
+        report(&self.workspace, &loaded);
+        self.service = Some(service);
+        Ok(())
+    }
+
+    fn commit_core(&mut self, record: &CoreRecord) -> Result<(), String> {
+        let bytes = to_bytes(record).map_err(|err| err.to_string())?;
+        self.core_writer.commit(&bytes).map_err(|err| err.to_string())
+    }
+
+    fn reconcile(&mut self) -> Result<(), String> {
+        let service = self.service.as_mut().ok_or("workspace.json was not read")?;
+        let changed = service
+            .set_terminal_states(reconcile_state)
+            .map_err(|err| err.to_string())?;
+        if !changed.is_empty() {
+            tracing::info!(terminals = changed.len(), "reconciled the previous run's terminals");
+        }
+        Ok(())
+    }
+
+    fn bind(&mut self, core: &CoreRecord, class: StartClass) -> Result<Server, String> {
+        let lock = self.lock.take().ok_or("the socket is already bound")?;
+        let (live_terminals, pending) = self
+            .service
+            .as_ref()
+            .map_or((0, 0), |service| load_of(&service.workspace().terminals));
+        let mut info = self.info.clone();
+        info.pid = core.pid;
+        info.started_ms = core.started_ms;
+        info.start_class = class;
+        info.safe_mode = class == StartClass::CrashLoop;
+        let config = Config {
+            socket: self.socket.clone(),
+            queue_cap: queue_cap(hook(QUEUE_CAP_HOOK).as_deref()),
+            info,
+        };
+        let life = Lifecycle {
+            clock: Arc::clone(&self.clock),
+            live_terminals,
+            pending,
+        };
+        Server::start_daemon(lock, config, life).map_err(|err| format!("{}: {err}", self.socket.display()))
+    }
+}
+
+/// The drain IO over the running daemon.
+struct RealDrain<'a> {
+    server: &'a Server,
+    service: Option<Service<Ids>>,
+    core_writer: Arc<Writer>,
+    core: CoreRecord,
+}
+
+impl Drain for RealDrain<'_> {
+    fn close_admission(&mut self) {
+        self.server.close_admission();
+    }
+
+    fn commit_records(&mut self, kind: StopKind) -> Result<(), String> {
+        let Some(service) = self.service.as_mut() else {
+            return Ok(());
+        };
+        let changed = service
+            .set_terminal_states(|rec| final_state(kind, &rec.state))
+            .map_err(|err| err.to_string())?;
+        tracing::info!(?kind, terminals = changed.len(), "committed final terminal states");
+        Ok(())
+    }
+
+    fn hang_up(&mut self) {
+        // The daemon holds no PTY until terminal creation is wired to the wire (`terminal.new`, M1.T9); the
+        // terminal registry joins this step then.
+    }
+
+    fn flush(&mut self) -> Result<(), String> {
+        if let Some(service) = &self.service {
+            service.writer().shutdown().map_err(|err| err.to_string())?;
+        }
+        self.core_writer.flush().map_err(|err| err.to_string())
+    }
+
+    fn mark_clean(&mut self) -> Result<(), String> {
+        self.core.clean_exit = true;
+        let bytes = to_bytes(&self.core).map_err(|err| err.to_string())?;
+        self.core_writer.commit(&bytes).map_err(|err| err.to_string())
+    }
+}
+
+/// `zookeepr core serve`: the process exit code. A busy `core.lock` means another daemon serves: exit 0.
+pub fn run() -> i32 {
+    let layout = match crate::layout::resolve_current() {
+        Ok(layout) => layout,
+        Err(err) => {
+            eprintln!("zookeepr core serve: {err}");
+            return 1;
+        }
+    };
+    if let Err(err) = std::fs::create_dir_all(&layout.state) {
+        eprintln!("zookeepr core serve: {}: {err}", layout.state.display());
+        return 1;
+    }
+    let lock = match CoreLock::try_acquire(&layout.core_lock()) {
+        Ok(Some(lock)) => lock,
+        Ok(None) => return 0,
+        Err(err) => {
+            eprintln!("zookeepr core serve: {}: {err}", layout.core_lock().display());
+            return 1;
+        }
+    };
+    if let Err(err) = crate::log::init_daemon(&layout.state) {
+        eprintln!("zookeepr core serve: logging disabled: {err}");
+    }
+    if let Err(err) = crate::layout::prepare_run_dir(&layout) {
+        tracing::error!(%err, "cannot use the run dir");
+        eprintln!("zookeepr core serve: {err}");
+        return 1;
+    }
+    let clock = Arc::new(daemon_clock(&layout));
+    let env = store::Env {
+        fs: Arc::new(RealFs),
+        clock: Arc::clone(&clock) as Arc<dyn store::Clock>,
+        pid: std::process::id(),
+    };
+    let info = daemon_info(&layout);
+    let core_path = core_json(&layout);
+    let core_writer = Writer::new(env.clone(), core_path.clone());
+    let facts = Facts {
+        pid: info.pid,
+        build: info.build.clone(),
+        proto: info.proto,
+        now_ms: clock.wall_ms(),
+        boot: boot_facts(),
+    };
+    let mut io = RealStart {
+        env,
+        workspace: workspace_json(&layout),
+        core_path,
+        core_writer: Arc::clone(&core_writer),
+        env_id: info.env.id.parse().unwrap_or(EnvId::Native),
+        windows_host: layout.platform == Platform::Windows,
+        service: None,
+        lock: Some(lock),
+        socket: layout.socket.clone(),
+        info,
+        clock,
+    };
+    let started = match startup::start(&mut io, &facts) {
+        Ok(started) => started,
+        Err(err) => {
+            tracing::error!(step = ?err.step, error = %err.message, "core serve cannot start");
+            eprintln!("zookeepr core serve: {:?}: {}", err.step, err.message);
+            return 1;
+        }
+    };
+    let server = started.bound;
+    tracing::info!(
+        pid = started.core.pid,
+        class = ?started.class,
+        safe_mode = started.safe_mode,
+        socket = %layout.socket.display(),
+        "core serve started"
+    );
+    let stop = server.stop_handle();
+    if let Err(err) = platform::sys_on_terminate(move || stop.request(StopKind::Signal)) {
+        tracing::warn!(%err, "cannot watch SIGTERM; it will end the core uncleanly");
+    }
+    let kind = server.wait_stop();
+    tracing::info!(?kind, "core serve draining");
+    let mut drain = RealDrain {
+        server: &server,
+        service: io.service.take(),
+        core_writer,
+        core: started.core,
+    };
+    let errors = lifecycle::drain(&mut drain, kind);
+    server.shutdown();
+    for error in &errors {
+        tracing::error!(%error, "unclean drain; the next start is classified unclean");
+    }
+    tracing::info!(?kind, "core serve exiting");
+    i32::from(!errors.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hooks_are_ignored_without_the_feature() {
+        if !cfg!(feature = "test-hooks") {
+            assert_eq!(hook("PATH"), None);
+        }
+        assert!(real_wall_ms() > 1_700_000_000_000);
+    }
+}

@@ -1,0 +1,143 @@
+//! M1.D10 runner behaviour against real subprocesses (Unix `sh`).
+#![cfg(unix)]
+
+use std::time::Duration;
+use zookeepr::exec::{ExecError, ExecRequest, Pool, run};
+
+fn sh(script: &str) -> ExecRequest {
+    ExecRequest::new(["sh", "-c", script])
+}
+
+#[test]
+fn captures_stdout_stderr_and_exit_code() {
+    let out = run(sh("echo out; echo err >&2; exit 3")).unwrap();
+    assert_eq!(out.code, Some(3));
+    assert_eq!(out.stdout, "out\n");
+    assert_eq!(out.stderr, "err\n");
+    assert!(!out.stdout_truncated && !out.stderr_truncated);
+}
+
+#[test]
+fn caps_output_and_appends_marker() {
+    let out = run(sh("printf 0123456789; printf abcdefghij >&2").max_output(4)).unwrap();
+    assert_eq!(out.stdout, "0123\n[truncated: 6 bytes dropped]");
+    assert_eq!(out.stderr, "abcd\n[truncated: 6 bytes dropped]");
+    assert!(out.stdout_truncated && out.stderr_truncated);
+}
+
+#[test]
+fn huge_output_is_drained_so_the_child_finishes() {
+    let out = run(sh("head -c 2000000 /dev/zero").max_output(10)).unwrap();
+    assert_eq!(out.code, Some(0));
+    assert!(out.stdout_truncated);
+    assert!(out.stdout.contains("1999990 bytes dropped"));
+}
+
+#[test]
+fn stdin_is_piped_and_closed() {
+    let out = run(ExecRequest::new(["cat"]).stdin("hello\nworld")).unwrap();
+    assert_eq!(out.stdout, "hello\nworld");
+}
+
+#[test]
+fn large_stdin_does_not_deadlock_with_output() {
+    let data = vec![b'x'; 1 << 20];
+    let out = run(ExecRequest::new(["cat"]).stdin(data).max_output(16)).unwrap();
+    assert!(out.stdout_truncated);
+}
+
+#[test]
+fn absent_stdin_is_empty_not_inherited() {
+    let out = run(ExecRequest::new(["cat"]).timeout(Duration::from_secs(5))).unwrap();
+    assert_eq!(out.stdout, "");
+}
+
+#[test]
+fn cwd_is_applied() {
+    let dir = std::env::temp_dir().canonicalize().unwrap();
+    let out = run(ExecRequest::new(["pwd"]).cwd(&dir)).unwrap();
+    assert_eq!(out.stdout.trim_end(), dir.to_str().unwrap());
+}
+
+#[test]
+fn nonexistent_binary_is_an_error() {
+    let e = run(ExecRequest::new(["/definitely/not/a/binary-zk"])).unwrap_err();
+    assert!(matches!(e, ExecError::Spawn(_)), "{e:?}");
+    let e = run(ExecRequest::new(["zk-no-such-program-xyz"])).unwrap_err();
+    assert!(matches!(e, ExecError::Spawn(_)), "{e:?}");
+}
+
+#[test]
+fn empty_argv_is_an_error() {
+    assert_eq!(
+        run(ExecRequest::new(Vec::<String>::new())).unwrap_err(),
+        ExecError::NoProgram
+    );
+}
+
+#[test]
+fn signalled_child_has_no_code() {
+    let out = run(sh("kill -9 $$")).unwrap();
+    assert_eq!(out.code, None);
+}
+
+fn pid_alive(pid: u32) -> bool {
+    match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+        Ok(s) => !s.rsplit(')').next().unwrap_or("").trim_start().starts_with('Z'),
+        Err(_) => false,
+    }
+}
+
+#[test]
+fn timeout_kills_child_and_grandchildren() {
+    let dir = tempfile_dir("timeout");
+    let pidfile = dir.join("gc.pid");
+    let script = format!("sleep 30 & echo $! > '{}'; wait", pidfile.display());
+    let started = std::time::Instant::now();
+    let e = run(sh(&script).timeout(Duration::from_millis(400))).unwrap_err();
+    assert_eq!(e, ExecError::Timeout);
+    assert!(started.elapsed() < Duration::from_secs(10));
+    let pid: u32 = std::fs::read_to_string(&pidfile).unwrap().trim().parse().unwrap();
+    let mut alive = true;
+    for _ in 0..50 {
+        alive = pid_alive(pid);
+        if !alive {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!alive, "grandchild {pid} survived the timeout");
+}
+
+#[test]
+fn background_grandchild_holding_pipes_does_not_hang_a_finished_command() {
+    let started = std::time::Instant::now();
+    let out = run(sh("echo done; sleep 30 &").timeout(Duration::from_secs(20))).unwrap();
+    assert_eq!(out.stdout, "done\n");
+    assert!(started.elapsed() < Duration::from_secs(5));
+}
+
+#[test]
+fn concurrency_is_bounded_at_two() {
+    let dir = tempfile_dir("conc");
+    let log = dir.join("log");
+    let script = format!("printf s >> '{0}'; sleep 0.1; printf e >> '{0}'", log.display());
+    let pool = Pool::new(4).unwrap();
+    let pending: Vec<_> = (0..6).map(|_| pool.submit(sh(&script))).collect();
+    for p in pending {
+        assert_eq!(p.wait().unwrap().code, Some(0));
+    }
+    let (mut now, mut max) = (0i32, 0i32);
+    for b in std::fs::read(&log).unwrap() {
+        now += if b == b's' { 1 } else { -1 };
+        max = max.max(now);
+    }
+    assert_eq!(max, 2, "expected exactly 2 children in flight at peak");
+}
+
+fn tempfile_dir(tag: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("zk-exec-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}

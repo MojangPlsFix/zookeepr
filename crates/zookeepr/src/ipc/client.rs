@@ -1,0 +1,184 @@
+//! The CLI side of the management envelope (D11, D43, PLAN §Command table): `zookeepr core status`, `core stop`
+//! and `core restart [--if-idle]`. None of them autostarts a daemon; `core restart` starts the CLI's own build
+//! once the old daemon has exited. Results are the stdout JSON envelope; exit codes 0 ok, 1 command error,
+//! 3 transport error.
+
+use std::io;
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+use zookeepr_proto::error::{ErrorBody, ErrorCode};
+use zookeepr_proto::frame::{Kind, Origin, read_frame, write_frame};
+use zookeepr_proto::handshake::PROTO;
+use zookeepr_proto::layout::Layout;
+use zookeepr_proto::mgmt::{CORE_RESTART, CORE_STATUS, CORE_STOP};
+use zookeepr_proto::msg::{DaemonMsg, Reply, decode_daemon_msg};
+
+use super::platform::{self, Stream};
+use super::server::CoreLock;
+use crate::core::info::BUILD;
+
+/// How long `core stop`/`core restart` wait for the old daemon to exit and the new one to answer.
+const WAIT: Duration = Duration::from_secs(15);
+
+/// Poll interval while waiting for `core.lock` or the new socket.
+const POLL: Duration = Duration::from_millis(10);
+
+/// A management command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CoreCmd {
+    Status,
+    Stop,
+    Restart { if_idle: bool },
+}
+
+/// One management connection.
+struct Mgmt {
+    sock: Stream,
+}
+
+impl Mgmt {
+    /// Connects and says `hello` as `cli`. A `refused` handshake is fine: the management envelope still works.
+    fn connect(socket: &Path) -> io::Result<Mgmt> {
+        let mut mgmt = Mgmt {
+            sock: platform::sys_connect(socket)?,
+        };
+        let hello = json!({"hello":{"proto":PROTO,"client":"cli","build":BUILD}});
+        mgmt.send(&hello)?;
+        match mgmt.recv()? {
+            Some(DaemonMsg::Welcome(_) | DaemonMsg::Refused(_)) => Ok(mgmt),
+            other => Err(io::Error::other(format!("unexpected handshake reply {other:?}"))),
+        }
+    }
+
+    fn send(&mut self, msg: &Value) -> io::Result<()> {
+        let bytes = serde_json::to_vec(msg).map_err(io::Error::other)?;
+        write_frame(&mut self.sock, 0, Kind::Msg, &bytes).map_err(|err| io::Error::other(err.to_string()))
+    }
+
+    /// The next stream-0 message; `None` at EOF.
+    fn recv(&mut self) -> io::Result<Option<DaemonMsg>> {
+        loop {
+            match read_frame(&mut self.sock, Origin::Daemon) {
+                Ok(Some(frame)) if frame.kind() == Kind::Msg => {
+                    return decode_daemon_msg(frame.payload())
+                        .map(Some)
+                        .map_err(|bad| io::Error::other(bad.error.message));
+                }
+                Ok(Some(_)) => {}
+                Ok(None) => return Ok(None),
+                Err(err) => return Err(io::Error::other(err.to_string())),
+            }
+        }
+    }
+
+    /// Sends request 1 and returns its reply, skipping events.
+    fn call(&mut self, method: &str, params: Value) -> io::Result<Reply> {
+        self.send(&json!({"id":1,"m":method,"p":params}))?;
+        loop {
+            match self.recv()? {
+                Some(DaemonMsg::Response(r)) if r.id == 1 => return Ok(r.reply),
+                Some(_) => {}
+                None => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::UnexpectedEof,
+                        "the core closed the connection",
+                    ));
+                }
+            }
+        }
+    }
+
+    /// Blocks until the daemon closes the connection (it does so as the last step of its drain).
+    fn wait_eof(&mut self) {
+        while matches!(self.recv(), Ok(Some(_))) {}
+    }
+}
+
+fn print_ok(result: &Value) -> i32 {
+    println!("{}", json!({"ok":true,"result":result}));
+    0
+}
+
+fn print_err(error: &ErrorBody, code: i32) -> i32 {
+    println!("{}", json!({"ok":false,"error":error}));
+    code
+}
+
+fn transport(message: impl Into<String>) -> i32 {
+    print_err(&ErrorBody::new(ErrorCode::Unavailable, message), 3)
+}
+
+/// Waits until no process holds `core.lock` (the old daemon has exited), up to [`WAIT`].
+fn wait_lock_free(layout: &Layout) -> bool {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        if let Ok(Some(lock)) = CoreLock::try_acquire(&layout.core_lock()) {
+            drop(lock);
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(POLL);
+    }
+}
+
+/// Starts this executable's `core serve` detached and waits until it answers a handshake.
+fn start_own_build(layout: &Layout) -> io::Result<()> {
+    let exe = std::env::current_exe()?;
+    let mut cmd = Command::new(exe);
+    cmd.args(["core", "serve"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let mut child = platform::sys_spawn_detached(&mut cmd)?;
+    let deadline = Instant::now() + WAIT;
+    loop {
+        if Mgmt::connect(&layout.socket).is_ok() {
+            return Ok(());
+        }
+        if let Some(status) = child.try_wait()? {
+            return Err(io::Error::other(format!("core serve exited with {status}")));
+        }
+        if Instant::now() >= deadline {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "the new core did not answer"));
+        }
+        std::thread::sleep(POLL);
+    }
+}
+
+/// Runs a management command against the instance at `layout`; returns the exit code.
+pub fn run(layout: &Layout, cmd: CoreCmd) -> i32 {
+    let mut mgmt = match Mgmt::connect(&layout.socket) {
+        Ok(mgmt) => mgmt,
+        Err(_) if cmd == CoreCmd::Status => return print_ok(&json!({"running":false})),
+        Err(err) => return transport(format!("no core is running ({err})")),
+    };
+    let (method, params) = match cmd {
+        CoreCmd::Status => (CORE_STATUS, json!({})),
+        CoreCmd::Stop => (CORE_STOP, json!({})),
+        CoreCmd::Restart { if_idle } => (CORE_RESTART, json!({"if_idle":if_idle})),
+    };
+    let result = match mgmt.call(method, params) {
+        Ok(Reply::Ok(result)) => result,
+        Ok(Reply::Err(error)) => return print_err(&error, 1),
+        Ok(Reply::Op(op)) => return transport(format!("unexpected long operation {op:?} for {method}")),
+        Err(err) => return transport(err.to_string()),
+    };
+    if cmd == CoreCmd::Status {
+        return print_ok(&result);
+    }
+    mgmt.wait_eof();
+    if !wait_lock_free(layout) {
+        return transport("the core did not exit");
+    }
+    if cmd != CoreCmd::Stop
+        && let Err(err) = start_own_build(layout)
+    {
+        return transport(format!("cannot start the new core: {err}"));
+    }
+    print_ok(&result)
+}

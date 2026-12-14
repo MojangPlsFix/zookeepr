@@ -1,5 +1,6 @@
-//! `zookeepr core serve` (PLAN §Autostart 2, §Security, §Threading model): `core.lock`, the owner-only bind,
-//! the `SO_PEERCRED` check, the accept thread and the drain on `core.stop` / `core.restart`.
+//! The core socket server (PLAN §Autostart 2, §Security, §Threading model): `core.lock`, the owner-only bind,
+//! the `SO_PEERCRED` check, the accept thread, the idle timer thread and the connection drain. The daemon's
+//! start and shutdown sequences live in `daemon`.
 //!
 //! Only the holder of `core.lock` may touch the socket path: a [`CoreLock`] is the proof [`bind`] requires, so
 //! a losing `core serve` can never unlink a live daemon's socket (Orca's rule, D10).
@@ -8,21 +9,20 @@ use std::fs::{File, OpenOptions, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
-use zookeepr_proto::handshake::Persistence;
-use zookeepr_proto::layout::Layout;
-use zookeepr_proto::mgmt::StartClass;
 use zookeepr_proto::msg::EventBody;
 
+use super::clock::DaemonClock;
 use super::conn::{self, CLIENT_STACK};
-use super::hub::Hub;
+use super::hub::{Deadline, Hub, IdleHook};
 use super::platform::{self, Listener, PathKind};
 use crate::core::dispatch::StopKind;
-use crate::core::info::{BUILD, DaemonInfo, PROTO_HOOK, env_info, layout_paths, proto_override};
-use crate::core::queue::{QUEUE_CAP_HOOK, queue_cap};
+use crate::core::info::DaemonInfo;
+use crate::core::timer::{self, Cmd, Inbox, Recv};
 
 /// How long a drain waits for clients to take their last frames before their sockets are shut down.
 const DRAIN_GRACE: Duration = Duration::from_secs(1);
@@ -113,24 +113,89 @@ pub struct Config {
     pub info: DaemonInfo,
 }
 
-/// State shared by the accept thread and the client threads.
+/// State shared by the accept thread, the client threads and the timer thread.
 pub(crate) struct Shared {
     pub(crate) hub: Hub,
     pub(crate) info: DaemonInfo,
     pub(crate) cap: usize,
     pub(crate) draining: AtomicBool,
+    pub(crate) clock: Arc<DaemonClock>,
+    /// The timer thread's inbox, when idle exit runs.
+    timer: Option<Sender<Cmd<Deadline>>>,
     our_uid: u32,
     stop: Mutex<Option<StopKind>>,
     stopped: Condvar,
 }
 
 impl Shared {
-    /// Records the first accepted `core.stop` / `core.restart` and wakes [`Server::wait_stop`].
+    /// Records the first accepted stop reason and wakes [`Server::wait_stop`].
     pub(crate) fn request_stop(&self, kind: StopKind) {
         let mut stop = self.stop.lock().unwrap_or_else(PoisonError::into_inner);
         stop.get_or_insert(kind);
         self.stopped.notify_all();
     }
+
+    /// Whether `test.clock` is served.
+    pub(crate) fn test_clock(&self) -> bool {
+        self.clock.is_virtual()
+    }
+
+    /// Returns once the timer thread has fired every deadline due by the clock's current reading.
+    pub(crate) fn sync_timers(&self) {
+        let Some(timer) = &self.timer else { return };
+        let (ack, done) = mpsc::channel();
+        if timer.send(Cmd::Sync(ack)).is_ok() {
+            // An error means the timer thread has quit (shutdown): nothing more will fire.
+            let _ = done.recv();
+        }
+    }
+}
+
+/// A handle that ends the daemon from another thread (the SIGTERM watcher).
+#[derive(Clone)]
+pub struct StopHandle(Arc<Shared>);
+
+impl StopHandle {
+    pub fn request(&self, kind: StopKind) {
+        self.0.request_stop(kind);
+    }
+}
+
+/// The timer thread's inbox over the daemon clock: real waits use `recv_timeout`; with the virtual clock time
+/// moves only by `test.clock`, which sends `Sync`, so every wait is a plain `recv`.
+struct TimerInbox {
+    rx: Receiver<Cmd<Deadline>>,
+    clock: Arc<DaemonClock>,
+}
+
+impl Inbox<Deadline> for TimerInbox {
+    fn now_ms(&self) -> u64 {
+        self.clock.mono_ms()
+    }
+
+    fn recv(&mut self) -> Recv<Deadline> {
+        self.rx.recv().map_or(Recv::Closed, Recv::Cmd)
+    }
+
+    fn recv_until(&mut self, deadline_ms: u64) -> Recv<Deadline> {
+        if self.clock.is_virtual() {
+            return self.recv();
+        }
+        let wait = Duration::from_millis(deadline_ms.saturating_sub(self.now_ms()));
+        match self.rx.recv_timeout(wait) {
+            Ok(cmd) => Recv::Cmd(cmd),
+            Err(RecvTimeoutError::Timeout) => Recv::Timeout,
+            Err(RecvTimeoutError::Disconnected) => Recv::Closed,
+        }
+    }
+}
+
+/// Idle exit for [`Server::start_daemon`].
+pub struct Lifecycle {
+    pub clock: Arc<DaemonClock>,
+    /// Live terminals and pending work at start.
+    pub live_terminals: u32,
+    pub pending: u32,
 }
 
 /// A bound, serving core socket. Dropping it drains: admission closes, clients get their queued frames within
@@ -139,11 +204,13 @@ pub struct Server {
     shared: Arc<Shared>,
     socket: PathBuf,
     accept: Option<JoinHandle<()>>,
+    timer: Option<JoinHandle<()>>,
     _lock: CoreLock,
 }
 
 impl Server {
-    /// Binds `config.socket` under `lock` and starts the accept thread.
+    /// Binds `config.socket` under `lock` and starts the accept thread. No idle exit: the server runs until a
+    /// stop request.
     pub fn start(lock: CoreLock, config: Config) -> io::Result<Server> {
         let listener = bind(&lock, &config.socket)?;
         let shared = Arc::new(Shared {
@@ -151,23 +218,92 @@ impl Server {
             info: config.info,
             cap: config.queue_cap,
             draining: AtomicBool::new(false),
+            clock: Arc::new(DaemonClock::real()),
+            timer: None,
             our_uid: platform::sys_euid(),
             stop: Mutex::new(None),
             stopped: Condvar::new(),
         });
+        Self::serve(lock, listener, shared, config.socket, None)
+    }
+
+    /// [`Server::start`] for the daemon: the idle deadline (60 s after the load last became idle) is measured on
+    /// `life.clock` by a timer thread that sleeps until it, and ends the daemon with [`StopKind::Idle`].
+    pub fn start_daemon(lock: CoreLock, config: Config, life: Lifecycle) -> io::Result<Server> {
+        let listener = bind(&lock, &config.socket)?;
+        let (tx, rx) = mpsc::channel();
+        let hook = IdleHook {
+            clock: Arc::clone(&life.clock),
+            timer: tx.clone(),
+        };
+        let shared = Arc::new(Shared {
+            hub: Hub::with_idle(hook, life.live_terminals, life.pending),
+            info: config.info,
+            cap: config.queue_cap,
+            draining: AtomicBool::new(false),
+            clock: Arc::clone(&life.clock),
+            timer: Some(tx),
+            our_uid: platform::sys_euid(),
+            stop: Mutex::new(None),
+            stopped: Condvar::new(),
+        });
+        let timer = {
+            let shared = Arc::clone(&shared);
+            let mut inbox = TimerInbox { rx, clock: life.clock };
+            thread::Builder::new()
+                .name("zk-timer".to_owned())
+                .stack_size(CLIENT_STACK)
+                .spawn(move || {
+                    timer::run(&mut inbox, |Deadline::Idle| {
+                        if shared.hub.idle_expired() {
+                            tracing::info!("idle for 60 s with no live terminals and no clients; exiting");
+                            shared.request_stop(StopKind::Idle);
+                        }
+                    });
+                })?
+        };
+        Self::serve(lock, listener, shared, config.socket, Some(timer))
+    }
+
+    fn serve(
+        lock: CoreLock,
+        listener: Listener,
+        shared: Arc<Shared>,
+        socket: PathBuf,
+        timer: Option<JoinHandle<()>>,
+    ) -> io::Result<Server> {
         let accept = {
             let shared = Arc::clone(&shared);
             thread::Builder::new()
                 .name("zk-accept".to_owned())
                 .stack_size(CLIENT_STACK)
-                .spawn(move || accept_loop(&listener, &shared))?
+                .spawn(move || accept_loop(&listener, &shared))
         };
-        Ok(Server {
+        let mut server = Server {
             shared,
-            socket: config.socket,
-            accept: Some(accept),
+            socket,
+            accept: None,
+            timer,
             _lock: lock,
-        })
+        };
+        // On error, dropping `server` stops the timer thread.
+        server.accept = Some(accept?);
+        Ok(server)
+    }
+
+    /// A handle that requests a stop from another thread.
+    pub fn stop_handle(&self) -> StopHandle {
+        StopHandle(Arc::clone(&self.shared))
+    }
+
+    /// Closes admission: from now on every request is answered `busy`.
+    pub fn close_admission(&self) {
+        self.shared.draining.store(true, Ordering::Release);
+    }
+
+    /// Updates the live-terminal and pending counts that `core.status`, `restart_if_idle` and idle exit see.
+    pub fn set_terminals(&self, live_terminals: u32, pending: u32) {
+        self.shared.hub.set_terminals(live_terminals, pending);
     }
 
     /// Publishes an event to every subscribed client; returns its `seq`.
@@ -191,6 +327,14 @@ impl Server {
 
     fn drain(&mut self) {
         self.shared.draining.store(true, Ordering::Release);
+        if let Some(timer) = self.timer.take() {
+            if let Some(tx) = &self.shared.timer {
+                let _ = tx.send(Cmd::Quit);
+            }
+            if timer.join().is_err() {
+                tracing::error!("timer thread panicked");
+            }
+        }
         if let Some(accept) = self.accept.take() {
             // The accept thread checks `draining` after each accept; a connection of our own wakes it.
             match platform::sys_connect(&self.socket) {
@@ -250,103 +394,17 @@ fn accept_loop(listener: &Listener, shared: &Arc<Shared>) {
     }
 }
 
-/// A `test-hooks` override, read only in builds with that feature.
-fn hook(name: &str) -> Option<String> {
-    if cfg!(feature = "test-hooks") {
-        std::env::var(name).ok()
-    } else {
-        None
-    }
-}
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
-}
-
-/// The daemon's self-description for `layout`, from the process env.
-fn daemon_info(layout: &Layout) -> DaemonInfo {
-    let var = |key: &str| std::env::var(key).ok();
-    let home = var("HOME").or_else(|| var("USERPROFILE")).unwrap_or_default();
-    DaemonInfo {
-        proto: proto_override(hook(PROTO_HOOK).as_deref()),
-        build: BUILD.to_owned(),
-        pid: std::process::id(),
-        started_ms: now_ms(),
-        env: env_info(
-            layout.platform,
-            var("WSL_DISTRO_NAME").as_deref(),
-            &home,
-            var("SHELL").as_deref(),
-            platform::sys_euid(),
-        ),
-        // Start classification and safe mode arrive with M1.D7.
-        start_class: StartClass::Clean,
-        safe_mode: false,
-        persistence: Persistence::Durable,
-        features: Vec::new(),
-        warnings: Vec::new(),
-        paths: layout_paths(layout),
-    }
-}
-
-/// `zookeepr core serve`: the process exit code. A busy `core.lock` means another daemon serves: exit 0.
-pub fn run() -> i32 {
-    let layout = match crate::layout::resolve_current() {
-        Ok(layout) => layout,
-        Err(err) => {
-            eprintln!("zookeepr core serve: {err}");
-            return 1;
-        }
-    };
-    if let Err(err) = std::fs::create_dir_all(&layout.state) {
-        eprintln!("zookeepr core serve: {}: {err}", layout.state.display());
-        return 1;
-    }
-    let lock = match CoreLock::try_acquire(&layout.core_lock()) {
-        Ok(Some(lock)) => lock,
-        Ok(None) => return 0,
-        Err(err) => {
-            eprintln!("zookeepr core serve: {}: {err}", layout.core_lock().display());
-            return 1;
-        }
-    };
-    if let Err(err) = crate::log::init_daemon(&layout.state) {
-        eprintln!("zookeepr core serve: logging disabled: {err}");
-    }
-    if let Err(err) = crate::layout::prepare_run_dir(&layout) {
-        tracing::error!(%err, "cannot use the run dir");
-        eprintln!("zookeepr core serve: {err}");
-        return 1;
-    }
-    let config = Config {
-        socket: layout.socket.clone(),
-        queue_cap: queue_cap(hook(QUEUE_CAP_HOOK).as_deref()),
-        info: daemon_info(&layout),
-    };
-    let server = match Server::start(lock, config) {
-        Ok(server) => server,
-        Err(err) => {
-            tracing::error!(%err, socket = %layout.socket.display(), "cannot bind the core socket");
-            eprintln!("zookeepr core serve: {}: {err}", layout.socket.display());
-            return 1;
-        }
-    };
-    tracing::info!(pid = std::process::id(), socket = %layout.socket.display(), "core serve started");
-    let kind = server.wait_stop();
-    server.shutdown();
-    tracing::info!(?kind, "core serve exiting");
-    0
-}
-
 #[cfg(all(test, unix))]
 mod tests {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     use std::os::unix::net::{UnixListener, UnixStream};
     use std::sync::atomic::AtomicU32;
 
+    use zookeepr_proto::handshake::Persistence;
+    use zookeepr_proto::mgmt::StartClass;
+
     use super::*;
+    use crate::core::info::{BUILD, env_info};
 
     struct Temp(PathBuf);
 
@@ -480,13 +538,5 @@ mod tests {
         server.shared.request_stop(StopKind::Stop);
         assert_eq!(server.wait_stop(), StopKind::Restart);
         server.shutdown();
-    }
-
-    #[test]
-    fn hooks_are_ignored_without_the_feature() {
-        if !cfg!(feature = "test-hooks") {
-            assert_eq!(hook("PATH"), None);
-        }
-        assert!(now_ms() > 1_700_000_000_000);
     }
 }
