@@ -305,8 +305,8 @@ def check_e2e_pr_shape(rel: str, jobs: dict) -> None:
             err(rule, f"{rel}: job `{name}` must not be sharded")
         if sharded and container_of(job) != linux_container:
             err(rule, f"{rel}: job `{name}` must use linux's container, found {container_of(job)!r}")
-        if sharded and not re.search(r"^\s*ci/provision-linux\.sh\s*$", runs, re.M):
-            err("ci-image", f"{rel}: job `{name}` must run `ci/provision-linux.sh` (the packages of ci/images/linux/Dockerfile)")
+        if sharded and not re.search(r"^\s*ci/provision-linux\.sh --runtime\s*$", runs, re.M):
+            err("ci-image", f"{rel}: job `{name}` must run `ci/provision-linux.sh --runtime` (the packages of ci/images/linux/Dockerfile)")
 
     smoke = jobs.get("smoke-2204")
     if smoke is not None:

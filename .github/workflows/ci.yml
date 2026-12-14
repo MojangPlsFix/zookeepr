@@ -267,7 +267,8 @@ jobs:
           apt-get install -y --no-install-recommends ca-certificates curl git sudo xz-utils unzip
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: image packages
-        run: ci/provision-linux.sh
+        timeout-minutes: 10
+        run: ci/provision-linux.sh --runtime
       # `cargo nextest` is a cargo subcommand: the toolchain is only there to dispatch it, nothing is compiled.
       - uses: ./.github/actions/setup-rust
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
@@ -314,7 +315,8 @@ jobs:
           apt-get install -y --no-install-recommends ca-certificates curl git sudo xz-utils unzip
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: image packages
-        run: ci/provision-linux.sh
+        timeout-minutes: 10
+        run: ci/provision-linux.sh --runtime
       # `cargo nextest` is a cargo subcommand: the toolchain is only there to dispatch it, nothing is compiled.
       - uses: ./.github/actions/setup-rust
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
