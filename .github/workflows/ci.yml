@@ -64,7 +64,7 @@ jobs:
         run: just ci-lint
 
   # `linux` is the critical path of the PR budget (E2E.md §1.3): it builds the test binaries once and hands them to
-  # int-linux / e2e-linux. The checks that need other builds run beside it: `lint-linux` (clippy, doctests, notices) and
+  # int-linux / e2e-linux. The checks that need other builds run beside it: `lint-linux` (clippy, notices), `doctest-linux` and
   # `release-linux` (the musl CLI and the glibc app, which smoke-2204 and test-policy inspect).
   linux:
     runs-on: ubuntu-24.04
@@ -157,11 +157,46 @@ jobs:
         run: just fetch
       - name: clippy
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: notices-check
+        run: just notices-check
+      - name: budget
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: ci/budget.sh linux 600 "${{ steps.cache.outputs.cache-hit }}"
+
+  doctest-linux:
+    runs-on: ubuntu-24.04
+    container: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: bootstrap
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git xz-utils unzip
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-linux-deps
+      - uses: ./.github/actions/setup-zig
+        with:
+          version: ${{ env.ZIG_VERSION }}
+          sha256: ${{ env.ZIG_SHA256 }}
+      - uses: ./.github/actions/setup-rust
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: just@1.59.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        id: cache
+        with:
+          key: doctest-linux-glibc2.35-zig-${{ env.ZIG_VERSION }}-ghostty-${{ env.GHOSTTY_VT_VERSION }}
+      - name: fetch
+        run: just fetch
       # nextest does not run doctests; the other tiers run in linux, int-linux and e2e-linux.
       - name: doctests
         run: cargo test --locked --workspace --doc
-      - name: notices-check
-        run: just notices-check
       - name: budget
         env:
           GITHUB_TOKEN: ${{ github.token }}

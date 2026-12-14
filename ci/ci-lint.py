@@ -28,7 +28,7 @@ Rules:
                          `--partition hash:<shard>/2` as user `zk` (ci/as-user.sh), `ci/budget.sh linux 600`; int-windows/e2e-windows: windows-2022,
                          `needs: windows`, `test-bins-windows`, `ci/budget.sh windows 900`; linux/windows run
                          `just test-unit`, `just e2e-build`, `ci/nextest-archive.sh`, upload that bundle and export
-                         `warm` from the rust-cache step; lint-linux and release-linux run beside linux, smoke-2204 and
+                         `warm` from the rust-cache step; lint-linux, doctest-linux and release-linux run beside linux, smoke-2204 and
                          test-policy need release-linux, and every Linux job ends with `ci/budget.sh linux 600`; test-policy: ubuntu-24.04, runs ci/test-policy.py,
                          `just boundary-check` and `just no-test-hooks`; no job in any workflow names a self-hosted runner
   smoke-packages         smoke-2204 runs the static `zookeepr --version` before it installs ci/runtime-packages.txt
@@ -153,6 +153,7 @@ def check_ci_yml(rel: str, text: str, doc, pins: dict) -> None:
         "windows": "windows-2022",
         "mutants-pr": "ubuntu-24.04",
         "lint-linux": "ubuntu-24.04",
+        "doctest-linux": "ubuntu-24.04",
         "release-linux": "ubuntu-24.04",
         "int-linux": "ubuntu-24.04",
         "e2e-linux": "ubuntu-24.04",
@@ -165,7 +166,7 @@ def check_ci_yml(rel: str, text: str, doc, pins: dict) -> None:
             err("ci-jobs", f"{rel}: job `{name}` is missing")
         elif runs_on(jobs[name]) != runner:
             err("ci-jobs", f"{rel}: job `{name}` must run on {runner}, not {runs_on(jobs[name])}")
-    for name in ("linux", "lint-linux", "release-linux", "smoke-2204", "int-linux", "e2e-linux"):
+    for name in ("linux", "lint-linux", "doctest-linux", "release-linux", "smoke-2204", "int-linux", "e2e-linux"):
         c = jobs.get(name, {}).get("container")
         image = c.get("image") if isinstance(c, dict) else c
         if not isinstance(image, str) or not CONTAINER.match(image):
@@ -199,7 +200,7 @@ def check_ci_yml(rel: str, text: str, doc, pins: dict) -> None:
                     for m in re.finditer(rf"{crate}@=(\S+)", crates):
                         if m.group(1) != pins.get(var):
                             err("tool-pins", f"{rel}: job {name}: {crate}@={m.group(1)} != justfile {var} {pins.get(var)}")
-    for name in ("linux", "lint-linux", "release-linux", "smoke-2204", "mutants-pr"):
+    for name in ("linux", "lint-linux", "doctest-linux", "release-linux", "smoke-2204", "mutants-pr"):
         job = jobs.get(name, {})
         if name != "smoke-2204" and not any(isinstance(s, dict) and s.get("uses") == "./.github/actions/setup-zig" for s in steps_of(job)):
             err("zig-pin", f"{rel}: job `{name}` must set up Zig")
@@ -323,7 +324,7 @@ def check_e2e_pr_shape(rel: str, jobs: dict) -> None:
         if not (ROOT / "ci/runtime-packages.txt").exists():
             err("smoke-packages", "ci/runtime-packages.txt does not exist")
 
-    for name in ("linux", "lint-linux", "release-linux"):
+    for name in ("linux", "lint-linux", "doctest-linux", "release-linux"):
         if name in jobs and not re.search(r"ci/budget\.sh linux 600 ", job_runs(jobs[name])):
             err(rule, f"{rel}: job `{name}` must end with `ci/budget.sh linux 600 …` (runtime budget)")
     for name in ("smoke-2204", "test-policy"):
