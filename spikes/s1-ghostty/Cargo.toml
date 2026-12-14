@@ -1,0 +1,15 @@
+[package]
+name = "s1-ghostty"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "M0.S1 spike: libghostty-vt 1.1.0 on Linux through hand-written FFI"
+build = "build.rs"
+
+[workspace]
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = true
+panic = "abort"

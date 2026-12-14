@@ -1,0 +1,21 @@
+THIRD-PARTY NOTICES
+
+zookeepr is licensed under Apache-2.0. It includes the third-party Rust crates listed below.
+Fonts, libghostty-vt and ConPTY notices are in the licenses/ directory.
+
+Overview:
+{{#each overview}}
+- {{name}} ({{id}}): {{count}} crate(s)
+{{/each}}
+
+{{#each licenses}}
+================================================================================
+{{name}} ({{id}})
+Used by:
+{{#each used_by}}
+- {{crate.name}} {{crate.version}}{{#if crate.repository}} <{{crate.repository}}>{{/if}}
+{{/each}}
+
+{{text}}
+
+{{/each}}

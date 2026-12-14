@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Mutation gate (D18a, PLAN §Mutation testing, "Gate script exit rules").
+#
+#   ci/mutants-gate.sh pr <diff-file> [cargo-mutants args…]   PR gate / `just mutants-diff`
+#   ci/mutants-gate.sh shard [cargo-mutants args…]            nightly shard (publish results, fail only on errors)
+#
+# cargo-mutants exit codes: 0 clean, 1 usage, 2 missed mutants, 3 timeouts only, 4 baseline failing, 5/6 bad diff,
+# 70 internal error.
+#   pr:    passes on 0, and on 3 when outcomes.json shows no missed mutant (a timeout counts as caught); fails on
+#          2, 4, 5, 6, 1, 70. A diff without mutants (docs, tests, excluded code) is a pass.
+#   shard: passes on 0, 2 and 3 so the results get published; fails on the rest.
+# The diff file is read once into a temp file, so `<(git diff …)` works. Output goes to ${MUTANTS_OUTPUT:-.}/mutants.out.
+set -euo pipefail
+
+usage() { echo "usage: $0 pr <diff-file> [cargo-mutants args…] | $0 shard [cargo-mutants args…]" >&2; exit 64; }
+[[ $# -ge 1 ]] || usage
+mode=$1
+shift
+
+# Nextest exits non-zero for an empty selection; a crate without unit tests yet is not a failing baseline.
+export NEXTEST_NO_TESTS=${NEXTEST_NO_TESTS:-pass}
+export CARGO_MUTANTS_MINIMUM_TEST_TIMEOUT=${CARGO_MUTANTS_MINIMUM_TEST_TIMEOUT:-10}
+out=${MUTANTS_OUTPUT:-.}
+mkdir -p "$out"
+
+command -v jq >/dev/null || { echo "mutants-gate: jq is required" >&2; exit 1; }
+
+run_mutants() {
+    set +e
+    cargo mutants --output "$out" --jobs "${MUTANTS_JOBS:-2}" "$@"
+    rc=$?
+    set -e
+}
+
+# missed COUNT from the outcomes of the last run (0 when there is no outcomes.json, e.g. no mutants).
+missed_count() {
+    local f=$out/mutants.out/outcomes.json
+    [[ -f $f ]] || { echo 0; return; }
+    jq '.missed // 0' "$f"
+}
+
+case $mode in
+pr)
+    [[ $# -ge 1 ]] || usage
+    diff_src=$1
+    shift
+    diff=$(mktemp)
+    trap 'rm -f "$diff"' EXIT
+    cat "$diff_src" >"$diff"
+    if [[ ! -s $diff ]]; then
+        echo "mutants-gate: empty diff, nothing to mutate"
+        exit 0
+    fi
+    run_mutants --in-diff "$diff" "$@"
+    case $rc in
+    0) echo "mutants-gate: pass (no missed mutants)" ;;
+    3)
+        missed=$(missed_count)
+        if [[ $missed -eq 0 ]]; then
+            echo "mutants-gate: pass (timeouts only; a timeout counts as caught)"
+        else
+            echo "mutants-gate: FAIL, $missed missed mutant(s) in changed code" >&2
+            exit 2
+        fi
+        ;;
+    2) echo "mutants-gate: FAIL, missed mutants in changed code (see $out/mutants.out/missed.txt)" >&2; exit 2 ;;
+    4) echo "mutants-gate: FAIL, the baseline (unmutated) test run fails" >&2; exit 4 ;;
+    5 | 6) echo "mutants-gate: FAIL, cargo-mutants rejected the diff (exit $rc)" >&2; exit "$rc" ;;
+    *) echo "mutants-gate: FAIL, cargo-mutants exited $rc" >&2; exit 1 ;;
+    esac
+    ;;
+shard)
+    run_mutants "$@"
+    case $rc in
+    0 | 2 | 3) echo "mutants-gate: shard finished (cargo-mutants exit $rc); the ratio is judged by mutants-report.sh" ;;
+    *) echo "mutants-gate: FAIL, cargo-mutants exited $rc" >&2; exit 1 ;;
+    esac
+    ;;
+*) usage ;;
+esac

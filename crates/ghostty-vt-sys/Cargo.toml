@@ -1,0 +1,22 @@
+[package]
+name = "ghostty-vt-sys"
+description = "Raw FFI bindings to libghostty-vt"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+links = "ghostty-vt"
+build = "build.rs"
+
+# The generated bindings carry the C headers' doc comments, whose code samples are not Rust.
+[lib]
+doctest = false
+
+[lints]
+rust.unsafe_code = "allow"
+clippy.dbg_macro = "warn"
+clippy.todo = "warn"
+clippy.unimplemented = "warn"
+clippy.redundant_clone = "warn"
+clippy.undocumented_unsafe_blocks = "warn"

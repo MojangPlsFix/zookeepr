@@ -1,0 +1,30 @@
+# Mutation scope manifest (D18a), checked by `just mutants-scope-check` against `cargo mutants --list-files`.
+# A logic module cannot silently drop out of scope and an out-of-scope one cannot sneak in: every .rs file of an
+# in-scope crate (one with an examine glob in .cargo/mutants.toml) must match one of the two lists, and
+# cargo-mutants must list exactly the must_include files that exist and none of the must_exclude ones.
+# `must_exclude` wins over `must_include`. A task that adds a logic module adds its glob to both files in the same PR.
+
+must_include = [
+  "crates/zookeepr-proto/src/**/*.rs",
+  "crates/zookeepr/src/core/**/*.rs",
+  "crates/zookeepr/src/agent/**/*.rs",
+  "crates/zookeepr/src/usage/**/*.rs",
+  "crates/zookeepr/src/git/**/*.rs",
+  "crates/zookeepr/src/worktree/**/*.rs",
+  "crates/zookeepr/src/cli/**/*.rs",
+  "crates/zookeepr-app/src/vm/**/*.rs",
+]
+
+must_exclude = [
+  "crates/ghostty-vt-sys/**",              # FFI
+  "crates/zookeepr-vt/**",                 # glue over the C API
+  "crates/zookeepr-testkit/**",            # test-only crate
+  "crates/zookeepr/src/pty/**",            # platform syscalls
+  "crates/zookeepr/src/ipc/platform/**",   # platform syscalls
+  "crates/zookeepr-app/src/ui/**",         # GPUI rendering
+  "crates/zookeepr/src/lib.rs",            # module declarations only
+  "crates/zookeepr-app/src/lib.rs",        # module declarations only
+  "**/bindings_*.rs",                      # generated bindings
+  "**/build.rs",                           # build scripts
+  "crates/*/src/main.rs",                  # entry points hand off to modules
+]

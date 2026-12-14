@@ -1,0 +1,11 @@
+[package]
+name = "zookeepr-proto"
+description = "zookeepr wire frames and message types"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true

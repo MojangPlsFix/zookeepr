@@ -1,0 +1,20 @@
+# cargo-nextest profiles (PLAN §Mutation testing, §Test tiers). Profiles `int` and `e2e` arrive with the testkit (M1.X7).
+nextest-version = "0.9.100"
+
+[profile.default]
+fail-fast = false                                # report every failure of a run
+retries = 0                                      # a flaky test is fixed, never retried (E2E.md §5.6)
+slow-timeout = { period = "30s", terminate-after = 4 }   # a hung test fails after 2 min instead of blocking the run
+
+# The mutation suite (D18a): unit tests (lib and bin targets) plus integration targets named `fast_*` (pure,
+# in-memory, no spawn). E2E, real-PTY, git and UI suites are not in it: their targets are not named `fast_*`, or
+# need features (`test-hooks`, `ui-test`) that `.cargo/mutants.toml` never enables.
+# nextest rejects a `binary()` regex that matches no binary at all, and no `fast_*` target exists before the
+# first logic module lands, so the regex also names the crates' own lib/bin binaries (all `zookeepr*`), which
+# the `kind(test)` guard keeps out. `just mutants-filter-check` proves that only `fast_*` test targets run.
+# Keep in step with MUTANTS_FILTER in the justfile.
+[profile.mutants]
+default-filter = "kind(lib) | kind(bin) | (kind(test) & binary(/^(fast_|zookeepr)/))"
+fail-fast = true                                 # the first failing test kills the mutant
+retries = 0
+slow-timeout = { period = "10s", terminate-after = 2 }   # per-test hang guard: 20 s, then the test fails

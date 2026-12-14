@@ -1,0 +1,9 @@
+# Fixture for `just mutants-canary` (ci/mutants-canary.sh): copied to a temp dir, never built in place.
+# The empty [workspace] keeps it out of the root workspace.
+[package]
+name = "canary"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]

@@ -1,0 +1,3 @@
+# Config for the canary fixture only: plain `cargo test`, so the canary needs no nextest profile.
+test_tool = "cargo"
+timeout_multiplier = 3.0

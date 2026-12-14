@@ -1,0 +1,1517 @@
+# zookeepr font fixture manifest (docs/ui/FIXTURES.md §7.10 `s-font-fixture`, ROADMAP M0.B9).
+# `font-fixture.vt` is the VT stream for the terminal-grid rows (fixture rows 2-6, 8, 9); the `[[surface]]` tables describe the
+# rows drawn outside the grid (fixture rows 1, 7, 8 as chrome text). Every `[[glyph]]` and `[[text]]` gives the exact grid cell
+# (1-based row/col) of the glyph's first cell, so S3 and M1.U9 can assert on cell geometry without parsing labels.
+#
+# Width vocabulary:
+#   vt_width  columns the terminal emulator advances for the codepoint (libghostty-vt: every PUA, box, block, braille,
+#             powerline codepoint here is narrow, so 1).
+#   cells     columns the rendered glyph must occupy. `placement = "tight"` puts a non-blank cell right after the glyph;
+#             `"spaced"` puts a blank cell after it. Icons (render = "icon-fit") are fitted into 2 cells when spaced and
+#             into 1 when tight; sprites (render = "sprite": box, block, braille, powerline) are drawn by the app and
+#             stay 1 cell wide in both placements.
+schema = 1
+id = "s-font-fixture"
+vt = "font-fixture.vt"
+
+[grid]
+cols = 80
+rows = 25
+label_cols = 22
+content_col = 23
+window_px = [1280, 800]
+background = "#000000"
+cursor_visible = false
+
+# Scales checked (ui-spec a11y.scales; ROADMAP "100/125/150/200 %"). Values are unrounded nominal numbers derived from the font
+# metrics; snapping to whole device pixels is decided by the grid layout code (M1.U7) and recorded by S3, not by this file.
+# mono_cell_w = JetBrains Mono advance 600/1000 em; line_h = terminal_size x terminal_line_height (13 x 1.15).
+[[scale]]
+percent = 100
+scale = 1.0
+terminal_font_px = 13
+mono_cell_w_px = 7.8000
+line_h_px = 14.9500
+chrome_icon_box_px = 14
+[[scale]]
+percent = 125
+scale = 1.25
+terminal_font_px = 16.25
+mono_cell_w_px = 9.7500
+line_h_px = 18.6875
+chrome_icon_box_px = 17.5
+[[scale]]
+percent = 150
+scale = 1.5
+terminal_font_px = 19.5
+mono_cell_w_px = 11.7000
+line_h_px = 22.4250
+chrome_icon_box_px = 21
+[[scale]]
+percent = 200
+scale = 2.0
+terminal_font_px = 26
+mono_cell_w_px = 15.6000
+line_h_px = 29.9000
+chrome_icon_box_px = 28
+
+[metrics]
+# Read from the pinned files (see docs/spikes/fonts.md for hashes).
+mono_units_per_em = 1000
+mono_advance_units = 600       # JetBrains Mono: cell width = 0.6 em
+icon_units_per_em = 2048
+icon_advance_units = 2048      # Symbols Nerd Font Mono: every glyph advances 1.0 em, i.e. about 1.67 JetBrains Mono cells
+icon_fit_note = "a 1 em icon advance is wider than one 0.6 em cell: tight icons must be scaled down into 1 cell, spaced icons into 2"
+terminal_size_px = 13
+terminal_line_height = 1.15
+chrome_icon_box_px = 14
+
+[checks]
+no_notdef = true               # no tofu or missing glyph anywhere on the surface
+no_ligatures = true            # D23: `->`, `!=`, `==`, `===`, `<=`, `>=`, `=>` stay one glyph per cell
+sprites_edge_to_edge = true    # box, block, braille and powerline glyphs fill their 1 cell with no gap to the neighbour
+icon_ink_inside_cells = true   # an icon's ink stays inside its `cells` x cell box (no clipping, no overflow into the next glyph)
+cells_independent_of_scale = true  # `cells` is the same at every [[scale]]
+no_system_fonts = true         # D28: all glyphs come from the embedded fonts
+
+# Embedded fonts the fixture is rendered with (assets/fonts/, hashes in docs/spikes/fonts.md).
+[[font]]
+role = "ui"
+family = "Geist"
+style = "regular"
+file = "assets/fonts/Geist-Variable.ttf"
+sha256 = "7f57c0a648bad24a125960ce59b4e646c9ee9ebcdaf4b36f4eeca32eb54d847a"
+[[font]]
+role = "mono-regular"
+family = "JetBrains Mono"
+style = "regular"
+file = "assets/fonts/JetBrainsMono-Variable.ttf"
+sha256 = "662a196d58f1183bf2d77428b6d5283fe3f45161ab021bea4036bc98e5cac016"
+[[font]]
+role = "mono-italic"
+family = "JetBrains Mono"
+style = "italic"
+file = "assets/fonts/JetBrainsMono-Italic-Variable.ttf"
+sha256 = "f115aaa12113718c02ce72864fe6823b87241bc23d3e44cf1220155f861063f2"
+[[font]]
+role = "icon"
+family = "Symbols Nerd Font Mono"
+style = "regular"
+file = "assets/fonts/SymbolsNerdFontMono-Regular.ttf"
+sha256 = "fe471e538392f51910faab985fa8e192a39dd3426125edd15b71b3680df0e749"
+
+# Rows drawn outside the terminal grid (chrome surface, no cell geometry).
+[[surface]]
+id = "chrome-harness-icons"
+fixtures_row = 1
+family = "icon"
+size_px = 14
+codepoints = [0xEC82, 0xEC81, 0xF0400, 0xF03FF, 0xEA85]   # claude codex omp pi shell
+cells = 1                      # each icon sits in a 14 px box
+[[surface]]
+id = "chrome-geist"
+fixtures_row = 7
+family = "ui"
+sizes_px = [11, 12, 13, 15]
+weights = [400, 500, 600]
+text = "Projects 3 \u00B7 42%"
+features = ["tnum"]
+[[surface]]
+id = "chrome-mono"
+fixtures_row = 8
+family = "mono"
+size_px = 12
+styles = ["regular", "italic"]
+text = "feat/login \u21912 \u21931"
+
+[[row]]
+id = "harness-tight"
+grid_row = 5
+label = "harness icons tight"
+fixtures_row = 1
+
+[[row]]
+id = "harness-spaced"
+grid_row = 6
+label = "harness icons spaced"
+fixtures_row = 1
+
+[[row]]
+id = "pua-tight"
+grid_row = 8
+label = "nerd PUA tight"
+fixtures_row = 6
+
+[[row]]
+id = "pua-spaced"
+grid_row = 9
+label = "nerd PUA spaced"
+fixtures_row = 6
+
+[[row]]
+id = "powerline-tight"
+grid_row = 11
+label = "powerline tight"
+fixtures_row = 2
+
+[[row]]
+id = "powerline-spaced"
+grid_row = 12
+label = "powerline spaced"
+fixtures_row = 2
+
+[[row]]
+id = "box-tight"
+grid_row = 14
+label = "box drawing tight"
+fixtures_row = 3
+
+[[row]]
+id = "box-spaced"
+grid_row = 15
+label = "box drawing spaced"
+fixtures_row = 3
+
+[[row]]
+id = "block-tight"
+grid_row = 17
+label = "blocks tight"
+fixtures_row = 4
+
+[[row]]
+id = "block-spaced"
+grid_row = 18
+label = "blocks spaced"
+fixtures_row = 4
+
+[[row]]
+id = "braille-tight"
+grid_row = 20
+label = "braille tight"
+fixtures_row = 5
+
+[[row]]
+id = "braille-spaced"
+grid_row = 21
+label = "braille spaced"
+fixtures_row = 5
+
+[[row]]
+id = "ligatures"
+grid_row = 23
+label = "ligature cands"
+fixtures_row = 9
+
+[[row]]
+id = "mono-regular"
+grid_row = 24
+label = "jbmono regular"
+fixtures_row = 8
+
+[[row]]
+id = "mono-italic"
+grid_row = 25
+label = "jbmono italic"
+fixtures_row = 8
+
+[[glyph]]
+id = "harness-claude-tight"
+set = "harness"
+name = "claude"
+cp = 0xEC82
+glyph_name = "cod-claude"
+render = "icon-fit"
+placement = "tight"
+row = 5
+col = 23
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "harness-codex-tight"
+set = "harness"
+name = "codex"
+cp = 0xEC81
+glyph_name = "cod-openai"
+render = "icon-fit"
+placement = "tight"
+row = 5
+col = 25
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "harness-omp-tight"
+set = "harness"
+name = "omp"
+cp = 0xF0400
+glyph_name = "md-pi_box"
+render = "icon-fit"
+placement = "tight"
+row = 5
+col = 27
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "harness-pi-tight"
+set = "harness"
+name = "pi"
+cp = 0xF03FF
+glyph_name = "md-pi"
+render = "icon-fit"
+placement = "tight"
+row = 5
+col = 29
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "harness-shell-tight"
+set = "harness"
+name = "shell"
+cp = 0xEA85
+glyph_name = "cod-terminal"
+render = "icon-fit"
+placement = "tight"
+row = 5
+col = 31
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "harness-claude-spaced"
+set = "harness"
+name = "claude"
+cp = 0xEC82
+glyph_name = "cod-claude"
+render = "icon-fit"
+placement = "spaced"
+row = 6
+col = 23
+vt_width = 1
+cells = 2
+
+[[glyph]]
+id = "harness-codex-spaced"
+set = "harness"
+name = "codex"
+cp = 0xEC81
+glyph_name = "cod-openai"
+render = "icon-fit"
+placement = "spaced"
+row = 6
+col = 26
+vt_width = 1
+cells = 2
+
+[[glyph]]
+id = "harness-omp-spaced"
+set = "harness"
+name = "omp"
+cp = 0xF0400
+glyph_name = "md-pi_box"
+render = "icon-fit"
+placement = "spaced"
+row = 6
+col = 29
+vt_width = 1
+cells = 2
+
+[[glyph]]
+id = "harness-pi-spaced"
+set = "harness"
+name = "pi"
+cp = 0xF03FF
+glyph_name = "md-pi"
+render = "icon-fit"
+placement = "spaced"
+row = 6
+col = 32
+vt_width = 1
+cells = 2
+
+[[glyph]]
+id = "harness-shell-spaced"
+set = "harness"
+name = "shell"
+cp = 0xEA85
+glyph_name = "cod-terminal"
+render = "icon-fit"
+placement = "spaced"
+row = 6
+col = 35
+vt_width = 1
+cells = 2
+
+[[glyph]]
+id = "pua-folder-outline-tight"
+set = "pua"
+name = "folder-outline"
+cp = 0xF0256
+glyph_name = "md-folder_outline"
+render = "icon-fit"
+placement = "tight"
+row = 8
+col = 23
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "pua-owl-tight"
+set = "pua"
+name = "owl"
+cp = 0xF03D2
+glyph_name = "md-owl"
+render = "icon-fit"
+placement = "tight"
+row = 8
+col = 25
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "pua-idle-circle-tight"
+set = "pua"
+name = "idle-circle"
+cp = 0xEBB5
+glyph_name = "cod-circle_large"
+render = "icon-fit"
+placement = "tight"
+row = 8
+col = 27
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "pua-windows-tight"
+set = "pua"
+name = "windows"
+cp = 0xE70F
+glyph_name = "dev-windows"
+render = "icon-fit"
+placement = "tight"
+row = 8
+col = 29
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "pua-ubuntu-tight"
+set = "pua"
+name = "ubuntu"
+cp = 0xF31B
+glyph_name = "linux-ubuntu"
+render = "icon-fit"
+placement = "tight"
+row = 8
+col = 31
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "pua-linux-tight"
+set = "pua"
+name = "linux"
+cp = 0xF17C
+glyph_name = "fa-linux"
+render = "icon-fit"
+placement = "tight"
+row = 8
+col = 33
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "pua-folder-outline-spaced"
+set = "pua"
+name = "folder-outline"
+cp = 0xF0256
+glyph_name = "md-folder_outline"
+render = "icon-fit"
+placement = "spaced"
+row = 9
+col = 23
+vt_width = 1
+cells = 2
+
+[[glyph]]
+id = "pua-owl-spaced"
+set = "pua"
+name = "owl"
+cp = 0xF03D2
+glyph_name = "md-owl"
+render = "icon-fit"
+placement = "spaced"
+row = 9
+col = 26
+vt_width = 1
+cells = 2
+
+[[glyph]]
+id = "pua-idle-circle-spaced"
+set = "pua"
+name = "idle-circle"
+cp = 0xEBB5
+glyph_name = "cod-circle_large"
+render = "icon-fit"
+placement = "spaced"
+row = 9
+col = 29
+vt_width = 1
+cells = 2
+
+[[glyph]]
+id = "pua-windows-spaced"
+set = "pua"
+name = "windows"
+cp = 0xE70F
+glyph_name = "dev-windows"
+render = "icon-fit"
+placement = "spaced"
+row = 9
+col = 32
+vt_width = 1
+cells = 2
+
+[[glyph]]
+id = "pua-ubuntu-spaced"
+set = "pua"
+name = "ubuntu"
+cp = 0xF31B
+glyph_name = "linux-ubuntu"
+render = "icon-fit"
+placement = "spaced"
+row = 9
+col = 35
+vt_width = 1
+cells = 2
+
+[[glyph]]
+id = "pua-linux-spaced"
+set = "pua"
+name = "linux"
+cp = 0xF17C
+glyph_name = "fa-linux"
+render = "icon-fit"
+placement = "spaced"
+row = 9
+col = 38
+vt_width = 1
+cells = 2
+
+[[glyph]]
+id = "powerline-hard-right-tight"
+set = "powerline"
+name = "hard-right"
+cp = 0xE0B0
+glyph_name = "pl-left_hard_divider"
+render = "sprite"
+placement = "tight"
+row = 11
+col = 24
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "powerline-soft-right-tight"
+set = "powerline"
+name = "soft-right"
+cp = 0xE0B1
+glyph_name = "pl-left_soft_divider"
+render = "sprite"
+placement = "tight"
+row = 11
+col = 28
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "powerline-hard-left-tight"
+set = "powerline"
+name = "hard-left"
+cp = 0xE0B2
+glyph_name = "pl-right_hard_divider"
+render = "sprite"
+placement = "tight"
+row = 11
+col = 32
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "powerline-soft-left-tight"
+set = "powerline"
+name = "soft-left"
+cp = 0xE0B3
+glyph_name = "pl-right_soft_divider"
+render = "sprite"
+placement = "tight"
+row = 11
+col = 36
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "powerline-hard-right-spaced"
+set = "powerline"
+name = "hard-right"
+cp = 0xE0B0
+glyph_name = "pl-left_hard_divider"
+render = "sprite"
+placement = "spaced"
+row = 12
+col = 24
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "powerline-soft-right-spaced"
+set = "powerline"
+name = "soft-right"
+cp = 0xE0B1
+glyph_name = "pl-left_soft_divider"
+render = "sprite"
+placement = "spaced"
+row = 12
+col = 29
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "powerline-hard-left-spaced"
+set = "powerline"
+name = "hard-left"
+cp = 0xE0B2
+glyph_name = "pl-right_hard_divider"
+render = "sprite"
+placement = "spaced"
+row = 12
+col = 34
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "powerline-soft-left-spaced"
+set = "powerline"
+name = "soft-left"
+cp = 0xE0B3
+glyph_name = "pl-right_soft_divider"
+render = "sprite"
+placement = "spaced"
+row = 12
+col = 39
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "box-light-horizontal-tight"
+set = "box"
+name = "light-horizontal"
+cp = 0x2500
+render = "sprite"
+placement = "tight"
+row = 14
+col = 23
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "box-light-vertical-tight"
+set = "box"
+name = "light-vertical"
+cp = 0x2502
+render = "sprite"
+placement = "tight"
+row = 14
+col = 24
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "box-light-down-and-right-tight"
+set = "box"
+name = "light-down-and-right"
+cp = 0x250C
+render = "sprite"
+placement = "tight"
+row = 14
+col = 25
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "box-light-down-and-left-tight"
+set = "box"
+name = "light-down-and-left"
+cp = 0x2510
+render = "sprite"
+placement = "tight"
+row = 14
+col = 26
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "box-light-up-and-right-tight"
+set = "box"
+name = "light-up-and-right"
+cp = 0x2514
+render = "sprite"
+placement = "tight"
+row = 14
+col = 27
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "box-light-up-and-left-tight"
+set = "box"
+name = "light-up-and-left"
+cp = 0x2518
+render = "sprite"
+placement = "tight"
+row = 14
+col = 28
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "box-light-vertical-and-right-tight"
+set = "box"
+name = "light-vertical-and-right"
+cp = 0x251C
+render = "sprite"
+placement = "tight"
+row = 14
+col = 29
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "box-light-vertical-and-left-tight"
+set = "box"
+name = "light-vertical-and-left"
+cp = 0x2524
+render = "sprite"
+placement = "tight"
+row = 14
+col = 30
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "box-light-down-and-horizontal-tight"
+set = "box"
+name = "light-down-and-horizontal"
+cp = 0x252C
+render = "sprite"
+placement = "tight"
+row = 14
+col = 31
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "box-light-up-and-horizontal-tight"
+set = "box"
+name = "light-up-and-horizontal"
+cp = 0x2534
+render = "sprite"
+placement = "tight"
+row = 14
+col = 32
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "box-light-vertical-and-horizontal-tight"
+set = "box"
+name = "light-vertical-and-horizontal"
+cp = 0x253C
+render = "sprite"
+placement = "tight"
+row = 14
+col = 33
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "box-light-arc-down-and-right-tight"
+set = "box"
+name = "light-arc-down-and-right"
+cp = 0x256D
+render = "sprite"
+placement = "tight"
+row = 14
+col = 34
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "box-light-arc-down-and-left-tight"
+set = "box"
+name = "light-arc-down-and-left"
+cp = 0x256E
+render = "sprite"
+placement = "tight"
+row = 14
+col = 35
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "box-light-arc-up-and-left-tight"
+set = "box"
+name = "light-arc-up-and-left"
+cp = 0x256F
+render = "sprite"
+placement = "tight"
+row = 14
+col = 36
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "box-light-arc-up-and-right-tight"
+set = "box"
+name = "light-arc-up-and-right"
+cp = 0x2570
+render = "sprite"
+placement = "tight"
+row = 14
+col = 37
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "box-double-horizontal-tight"
+set = "box"
+name = "double-horizontal"
+cp = 0x2550
+render = "sprite"
+placement = "tight"
+row = 14
+col = 38
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "box-double-vertical-tight"
+set = "box"
+name = "double-vertical"
+cp = 0x2551
+render = "sprite"
+placement = "tight"
+row = 14
+col = 39
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "box-double-down-and-right-tight"
+set = "box"
+name = "double-down-and-right"
+cp = 0x2554
+render = "sprite"
+placement = "tight"
+row = 14
+col = 40
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "box-double-down-and-left-tight"
+set = "box"
+name = "double-down-and-left"
+cp = 0x2557
+render = "sprite"
+placement = "tight"
+row = 14
+col = 41
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "box-double-up-and-right-tight"
+set = "box"
+name = "double-up-and-right"
+cp = 0x255A
+render = "sprite"
+placement = "tight"
+row = 14
+col = 42
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "box-double-up-and-left-tight"
+set = "box"
+name = "double-up-and-left"
+cp = 0x255D
+render = "sprite"
+placement = "tight"
+row = 14
+col = 43
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "box-light-horizontal-spaced"
+set = "box"
+name = "light-horizontal"
+cp = 0x2500
+render = "sprite"
+placement = "spaced"
+row = 15
+col = 23
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "box-light-vertical-spaced"
+set = "box"
+name = "light-vertical"
+cp = 0x2502
+render = "sprite"
+placement = "spaced"
+row = 15
+col = 25
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "box-light-down-and-right-spaced"
+set = "box"
+name = "light-down-and-right"
+cp = 0x250C
+render = "sprite"
+placement = "spaced"
+row = 15
+col = 27
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "box-light-down-and-left-spaced"
+set = "box"
+name = "light-down-and-left"
+cp = 0x2510
+render = "sprite"
+placement = "spaced"
+row = 15
+col = 29
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "box-light-up-and-right-spaced"
+set = "box"
+name = "light-up-and-right"
+cp = 0x2514
+render = "sprite"
+placement = "spaced"
+row = 15
+col = 31
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "box-light-up-and-left-spaced"
+set = "box"
+name = "light-up-and-left"
+cp = 0x2518
+render = "sprite"
+placement = "spaced"
+row = 15
+col = 33
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "box-light-vertical-and-right-spaced"
+set = "box"
+name = "light-vertical-and-right"
+cp = 0x251C
+render = "sprite"
+placement = "spaced"
+row = 15
+col = 35
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "box-light-vertical-and-left-spaced"
+set = "box"
+name = "light-vertical-and-left"
+cp = 0x2524
+render = "sprite"
+placement = "spaced"
+row = 15
+col = 37
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "box-light-down-and-horizontal-spaced"
+set = "box"
+name = "light-down-and-horizontal"
+cp = 0x252C
+render = "sprite"
+placement = "spaced"
+row = 15
+col = 39
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "box-light-up-and-horizontal-spaced"
+set = "box"
+name = "light-up-and-horizontal"
+cp = 0x2534
+render = "sprite"
+placement = "spaced"
+row = 15
+col = 41
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "box-light-vertical-and-horizontal-spaced"
+set = "box"
+name = "light-vertical-and-horizontal"
+cp = 0x253C
+render = "sprite"
+placement = "spaced"
+row = 15
+col = 43
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "box-light-arc-down-and-right-spaced"
+set = "box"
+name = "light-arc-down-and-right"
+cp = 0x256D
+render = "sprite"
+placement = "spaced"
+row = 15
+col = 45
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "box-light-arc-down-and-left-spaced"
+set = "box"
+name = "light-arc-down-and-left"
+cp = 0x256E
+render = "sprite"
+placement = "spaced"
+row = 15
+col = 47
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "box-light-arc-up-and-left-spaced"
+set = "box"
+name = "light-arc-up-and-left"
+cp = 0x256F
+render = "sprite"
+placement = "spaced"
+row = 15
+col = 49
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "box-light-arc-up-and-right-spaced"
+set = "box"
+name = "light-arc-up-and-right"
+cp = 0x2570
+render = "sprite"
+placement = "spaced"
+row = 15
+col = 51
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "box-double-horizontal-spaced"
+set = "box"
+name = "double-horizontal"
+cp = 0x2550
+render = "sprite"
+placement = "spaced"
+row = 15
+col = 53
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "box-double-vertical-spaced"
+set = "box"
+name = "double-vertical"
+cp = 0x2551
+render = "sprite"
+placement = "spaced"
+row = 15
+col = 55
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "box-double-down-and-right-spaced"
+set = "box"
+name = "double-down-and-right"
+cp = 0x2554
+render = "sprite"
+placement = "spaced"
+row = 15
+col = 57
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "box-double-down-and-left-spaced"
+set = "box"
+name = "double-down-and-left"
+cp = 0x2557
+render = "sprite"
+placement = "spaced"
+row = 15
+col = 59
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "box-double-up-and-right-spaced"
+set = "box"
+name = "double-up-and-right"
+cp = 0x255A
+render = "sprite"
+placement = "spaced"
+row = 15
+col = 61
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "box-double-up-and-left-spaced"
+set = "box"
+name = "double-up-and-left"
+cp = 0x255D
+render = "sprite"
+placement = "spaced"
+row = 15
+col = 63
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "block-upper-half-block-tight"
+set = "block"
+name = "upper-half-block"
+cp = 0x2580
+render = "sprite"
+placement = "tight"
+row = 17
+col = 23
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "block-lower-half-block-tight"
+set = "block"
+name = "lower-half-block"
+cp = 0x2584
+render = "sprite"
+placement = "tight"
+row = 17
+col = 24
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "block-full-block-tight"
+set = "block"
+name = "full-block"
+cp = 0x2588
+render = "sprite"
+placement = "tight"
+row = 17
+col = 25
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "block-left-half-block-tight"
+set = "block"
+name = "left-half-block"
+cp = 0x258C
+render = "sprite"
+placement = "tight"
+row = 17
+col = 26
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "block-right-half-block-tight"
+set = "block"
+name = "right-half-block"
+cp = 0x2590
+render = "sprite"
+placement = "tight"
+row = 17
+col = 27
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "block-light-shade-tight"
+set = "block"
+name = "light-shade"
+cp = 0x2591
+render = "sprite"
+placement = "tight"
+row = 17
+col = 28
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "block-medium-shade-tight"
+set = "block"
+name = "medium-shade"
+cp = 0x2592
+render = "sprite"
+placement = "tight"
+row = 17
+col = 29
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "block-dark-shade-tight"
+set = "block"
+name = "dark-shade"
+cp = 0x2593
+render = "sprite"
+placement = "tight"
+row = 17
+col = 30
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "block-upper-half-block-spaced"
+set = "block"
+name = "upper-half-block"
+cp = 0x2580
+render = "sprite"
+placement = "spaced"
+row = 18
+col = 23
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "block-lower-half-block-spaced"
+set = "block"
+name = "lower-half-block"
+cp = 0x2584
+render = "sprite"
+placement = "spaced"
+row = 18
+col = 25
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "block-full-block-spaced"
+set = "block"
+name = "full-block"
+cp = 0x2588
+render = "sprite"
+placement = "spaced"
+row = 18
+col = 27
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "block-left-half-block-spaced"
+set = "block"
+name = "left-half-block"
+cp = 0x258C
+render = "sprite"
+placement = "spaced"
+row = 18
+col = 29
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "block-right-half-block-spaced"
+set = "block"
+name = "right-half-block"
+cp = 0x2590
+render = "sprite"
+placement = "spaced"
+row = 18
+col = 31
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "block-light-shade-spaced"
+set = "block"
+name = "light-shade"
+cp = 0x2591
+render = "sprite"
+placement = "spaced"
+row = 18
+col = 33
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "block-medium-shade-spaced"
+set = "block"
+name = "medium-shade"
+cp = 0x2592
+render = "sprite"
+placement = "spaced"
+row = 18
+col = 35
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "block-dark-shade-spaced"
+set = "block"
+name = "dark-shade"
+cp = 0x2593
+render = "sprite"
+placement = "spaced"
+row = 18
+col = 37
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "braille-dots-1-tight"
+set = "braille"
+name = "dots-1"
+cp = 0x2801
+render = "sprite"
+placement = "tight"
+row = 20
+col = 23
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "braille-dots-2-tight"
+set = "braille"
+name = "dots-2"
+cp = 0x2802
+render = "sprite"
+placement = "tight"
+row = 20
+col = 24
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "braille-dots-3-tight"
+set = "braille"
+name = "dots-3"
+cp = 0x2804
+render = "sprite"
+placement = "tight"
+row = 20
+col = 25
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "braille-dots-7-tight"
+set = "braille"
+name = "dots-7"
+cp = 0x2840
+render = "sprite"
+placement = "tight"
+row = 20
+col = 26
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "braille-dots-8-tight"
+set = "braille"
+name = "dots-8"
+cp = 0x2880
+render = "sprite"
+placement = "tight"
+row = 20
+col = 27
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "braille-dots-12345678-tight"
+set = "braille"
+name = "dots-12345678"
+cp = 0x28FF
+render = "sprite"
+placement = "tight"
+row = 20
+col = 28
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "braille-dots-1-spaced"
+set = "braille"
+name = "dots-1"
+cp = 0x2801
+render = "sprite"
+placement = "spaced"
+row = 21
+col = 23
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "braille-dots-2-spaced"
+set = "braille"
+name = "dots-2"
+cp = 0x2802
+render = "sprite"
+placement = "spaced"
+row = 21
+col = 25
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "braille-dots-3-spaced"
+set = "braille"
+name = "dots-3"
+cp = 0x2804
+render = "sprite"
+placement = "spaced"
+row = 21
+col = 27
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "braille-dots-7-spaced"
+set = "braille"
+name = "dots-7"
+cp = 0x2840
+render = "sprite"
+placement = "spaced"
+row = 21
+col = 29
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "braille-dots-8-spaced"
+set = "braille"
+name = "dots-8"
+cp = 0x2880
+render = "sprite"
+placement = "spaced"
+row = 21
+col = 31
+vt_width = 1
+cells = 1
+
+[[glyph]]
+id = "braille-dots-12345678-spaced"
+set = "braille"
+name = "dots-12345678"
+cp = 0x28FF
+render = "sprite"
+placement = "spaced"
+row = 21
+col = 33
+vt_width = 1
+cells = 1
+
+[[text]]
+id = "lig-0"
+row = 23
+col = 23
+text = "->"
+cells = 2
+style = "regular"
+
+[[text]]
+id = "lig-1"
+row = 23
+col = 26
+text = "!="
+cells = 2
+style = "regular"
+
+[[text]]
+id = "lig-2"
+row = 23
+col = 29
+text = "=="
+cells = 2
+style = "regular"
+
+[[text]]
+id = "lig-3"
+row = 23
+col = 32
+text = "==="
+cells = 3
+style = "regular"
+
+[[text]]
+id = "lig-4"
+row = 23
+col = 36
+text = "<="
+cells = 2
+style = "regular"
+
+[[text]]
+id = "lig-5"
+row = 23
+col = 39
+text = ">="
+cells = 2
+style = "regular"
+
+[[text]]
+id = "lig-6"
+row = 23
+col = 42
+text = "=>"
+cells = 2
+style = "regular"
+
+[[text]]
+id = "mono-regular"
+row = 24
+col = 23
+text = "feat/login ↑2 ↓1"
+cells = 16
+style = "regular"
+
+[[text]]
+id = "mono-italic"
+row = 25
+col = 23
+text = "feat/login ↑2 ↓1"
+cells = 16
+style = "italic"
