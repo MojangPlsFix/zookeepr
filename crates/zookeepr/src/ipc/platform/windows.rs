@@ -371,8 +371,12 @@ fn launcher_job_pids() -> io::Result<Option<Vec<usize>>> {
             )
         };
         // SAFETY: the counts are in the header the call wrote (or left zeroed on failure).
-        let (assigned, listed) =
-            unsafe { ((*list).NumberOfAssignedProcesses as usize, (*list).NumberOfProcessIdsInList as usize) };
+        let (assigned, listed) = unsafe {
+            (
+                (*list).NumberOfAssignedProcesses as usize,
+                (*list).NumberOfProcessIdsInList as usize,
+            )
+        };
         if ok != 0 && listed >= assigned {
             return Ok(Some(buf[header_slots..header_slots + listed].to_vec()));
         }
