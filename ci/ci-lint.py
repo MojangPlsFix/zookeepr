@@ -30,6 +30,7 @@ Rules:
                          `just test-unit`, `just e2e-build`, `ci/nextest-archive.sh`, upload that bundle and export
                          `warm` from the rust-cache step; test-policy: ubuntu-24.04, runs ci/test-policy.py,
                          `just boundary-check` and `just no-test-hooks`; no job in any workflow names a self-hosted runner
+  smoke-packages         smoke-2204 runs the static `zookeepr --version` before it installs ci/runtime-packages.txt
   ci-image               ci/images/linux/Dockerfile is `FROM` the digest of linux's container, ci/provision-linux.sh and the
                          package lists it reads exist, and the int/e2e Linux jobs run that script
 """
@@ -306,6 +307,16 @@ def check_e2e_pr_shape(rel: str, jobs: dict) -> None:
             err(rule, f"{rel}: job `{name}` must use linux's container, found {container_of(job)!r}")
         if sharded and not re.search(r"^\s*ci/provision-linux\.sh\s*$", runs, re.M):
             err("ci-image", f"{rel}: job `{name}` must run `ci/provision-linux.sh` (the packages of ci/images/linux/Dockerfile)")
+
+    smoke = jobs.get("smoke-2204")
+    if smoke is not None:
+        runs = job_runs(smoke)
+        cli = runs.find("./bin/zookeepr --version")
+        install = runs.find("ci/runtime-packages.txt")
+        if not (0 <= cli < install):
+            err("smoke-packages", f"{rel}: job `smoke-2204` must run `./bin/zookeepr --version` before it installs ci/runtime-packages.txt (the static CLI needs no package)")
+        if not (ROOT / "ci/runtime-packages.txt").exists():
+            err("smoke-packages", "ci/runtime-packages.txt does not exist")
 
     policy = jobs.get("test-policy")
     if policy is not None:
