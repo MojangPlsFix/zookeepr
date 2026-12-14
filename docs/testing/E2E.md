@@ -31,7 +31,7 @@ A test reads its iteration counts only from `testkit::scale()`, never from liter
 
 ### 1.2 Where each tier runs
 
-| Tier | PR Linux (`ubuntu-24.04`, pinned `ubuntu:22.04` container) | PR Windows (`windows-2022`) | Nightly Linux | Nightly Windows | Nightly self-hosted Windows + WSL2 | Release (`release.yml`) |
+| Tier | PR Linux (`ubuntu-24.04`, pinned `ubuntu:22.04` container) | PR Windows (`windows-2025`) | Nightly Linux | Nightly Windows | Nightly self-hosted Windows + WSL2 | Release (`release.yml`) |
 |---|---|---|---|---|---|---|
 | unit + integration-fast | all | all | — (PR covers it) | — | — | via the release builds' test step |
 | mutation (D18a) | `mutants-pr` on changed code (M0.B10) | — | `mutants-nightly.yml` (8 shards; M2.X2) | — | — | `mutation-gate` (M2.X2) |
@@ -656,7 +656,7 @@ Processes: **APP** `zookeepr-app` (AppDriver) · **BR** `zookeepr core connect` 
 
 #### E2E-13 · Windows: ConPTY, job objects, breakaway
 
-Runs on `windows-2022` with `ZOOKEEPR_ALLOW_ELEVATED=1`.
+Runs on `windows-2025` with `ZOOKEEPR_ALLOW_ELEVATED=1`.
 - **Steps:**
   - (a) **Topology.** Launch the app.
     - Its job has `KILL_ON_JOB_CLOSE | BREAKAWAY_OK` and holds only bridges (AC-CORE-34).
@@ -668,7 +668,7 @@ Runs on `windows-2022` with `ZOOKEEPR_ALLOW_ELEVATED=1`.
   - (c) **Close a tab.** Closing a tab whose pwsh started a `zk-test-block` grandchild kills that job tree only; the other tab lives (AC-PTY-23). Ctrl+C reaches the foreground program only (AC-PTY-25).
   - (d) **App killed.** `TerminateProcess` on the app: the app's job closes, the bridges die, and the daemon and terminals live (AC-CORE-34, AC-PROTO-35). The bridge's handles do not keep pipes open (AC-CORE-32).
   - (e) **Daemon killed.** `TerminateProcess` on the daemon: every terminal tree is gone (AC-CORE-33, AC-PTY-24). The next start resumes without a duplicate `claude.exe` (AC-RESUME-24).
-  - (f) **Breakaway denied.** The app runs inside a test job without `BREAKAWAY_OK`. The daemon start fails with `breakaway_denied`, the daemon is terminated rather than left in the kill job (AC-CORE-31, AC-WSL-11), and the app shows the breakaway banner (AC-STATE-18).
+  - (f) **Launcher jobs.** The app runs inside a test outer job with `KILL_ON_JOB_CLOSE` and without `BREAKAWAY_OK`: the native core still starts, outside the app's job but inside the outer one, and reports `persistence:"degraded"` with "won't survive closing" (AC-WSL-11). A bridge started directly in a job without `BREAKAWAY_OK` fails with `breakaway_denied` and never leaves a daemon running (AC-CORE-31); the app's banner for that error is AC-STATE-18.
   - (g) **Harness resolution (M3).** A real `.exe` is preferred over `.cmd` (AC-AGENT-36). An npm shim resolves to its node entry (AC-AGENT-37). Shim-only prompt limits fail closed (AC-AGENT-38). A long prompt works with a real exe (AC-AGENT-39).
   - (h) **Install dir.** The install-dir exe can be replaced while the daemon runs (AC-UPG-02).
 - **PR:** a, c, e. **Nightly:** all.
@@ -958,9 +958,9 @@ These hold the integration criteria that no journey and no named suite above cov
 | `linux` (extended) | `ubuntu-24.04`, container `ghcr.io/<owner>/zk-ci:22.04@sha256:…` (§5.2), user `zk` | — | existing steps; `just test-unit`; `just e2e-build`; `cargo nextest archive --features test-hooks` → artifact `test-bins-linux` (1 day) | yes |
 | `int-linux` | same container | `shard: [1, 2]` | `just test-int --partition hash:${shard}/2` at `pr` scale | yes |
 | `e2e-linux` | same container + lavapipe + `dbus-daemon` | `shard: [1, 2]` | `just e2e --tier fast --partition hash:${shard}/2` | yes |
-| `windows` (extended) | `windows-2022` | — | existing steps; `just e2e-build`; nextest archive → `test-bins-windows` | yes |
-| `int-windows` | `windows-2022` | — | INT-16 and the Windows parts of INT-03/05/07/11 at `pr` scale | yes |
-| `e2e-windows` | `windows-2022` | — | E2E-03, E2E-04 (one crash), E2E-11, E2E-13 (a, c, e) | yes |
+| `windows` (extended) | `windows-2025` | — | existing steps; `just e2e-build`; nextest archive → `test-bins-windows` | yes |
+| `int-windows` | `windows-2025` | — | INT-16 and the Windows parts of INT-03/05/07/11 at `pr` scale | yes |
+| `e2e-windows` | `windows-2025` | — | E2E-03, E2E-04 (one crash), E2E-11, E2E-13 (a, c, e) | yes |
 | `test-policy` | `ubuntu-24.04` | — | `just e2e-coverage` (§7 lint, M2), the quarantine checks (§5.6, M2), the boundary rule for the testkit, the mutants filter check (no `fast_*` target uses the testkit; M2.X2) | yes |
 
 **`e2e-nightly.yml`** (`schedule` daily 02:30 UTC on `main`, plus `workflow_dispatch`; `fail-fast: false`; artefacts with `if: always()`):
@@ -973,8 +973,8 @@ These hold the integration criteria that no journey and no named suite above cov
 | `systemd-linux` | `ubuntu-24.04` VM, no container, `loginctl enable-linger` for the runner user | — | nextest group `systemd`: AC-CORE-25/26, AC-PTY-13, AC-WSL-13 and the systemd variants of E2E-04/E2E-16. [INFERENCE] The hosted image can run a user manager with linger; M0.S5 confirms. If not, these run on the self-hosted runner's `zk-e2e-ubuntu` |
 | `offline-guard` | Linux container with `--network none` | — | `int-linux` and `e2e-linux` fast sets with no network at all (proves the fixture transport and `gh` fake cover every call) |
 | `git-matrix` | Linux containers | `git: [2.31.8, 2.36.6, distro, latest]` | INT-06 |
-| `shell-matrix` | Linux containers + `windows-2022` | `set: [linux-distro, linux-latest, windows]` | INT-07 |
-| `int-windows-full`, `e2e-windows-full` | `windows-2022` | — | every Windows suite and journey at `nightly` scale, E2E-13 complete |
+| `shell-matrix` | Linux containers + `windows-2025` | `set: [linux-distro, linux-latest, windows]` | INT-07 |
+| `int-windows-full`, `e2e-windows-full` | `windows-2025` | — | every Windows suite and journey at `nightly` scale, E2E-13 complete |
 | `e2e-wsl` | `[self-hosted, Windows, X64, wsl2, zk-e2e]` | — | `wsl-provision` (§5.3), E2E-20…23, the WSL variants of E2E-03/04/14/15, the real-WSL legs of INT-13, then distro teardown |
 | `flake-hunt` (M2) | Linux container | `seed: [1..5]` | `just e2e --tier fast --seed ${seed}` (§5.6) |
 | `report` | `ubuntu-24.04` | — | merges JUnit from every job → `e2e-report.md` (per journey, per AC result, skipped-everywhere ACs, flakes) in the job summary and as an artifact |
@@ -1007,7 +1007,7 @@ These hold the integration criteria that no journey and no named suite above cov
 | WSL | Store WSL ≥ the version recorded in `ci/wsl/VERSION` (checked at job start with `wsl --version`). Default `.wslconfig` idle timeouts (no overrides: the journeys observe the real ones). WSLg enabled (for the `/mnt/wslg` case) |
 | Session | The runner runs as a **normal user in an interactive logon session** (autologon + a logon-triggered scheduled task), not as a service. WSL distros are per user, and `wsl.exe` and interop need the user session. A desktop session also lets `gpu-native-hidden` create windows (WARP or a real GPU) |
 | Accounts | Runner user `zkci` (not administrator for the journeys; a separate elevated step does provisioning), plus a second local user `zk-other` for the second-user denial tests (AC-SEC-05, AC-WSL-18) |
-| Tools | Git for Windows, pwsh 7, just, the Rust MSVC toolchain at the D16 pin, VS 2022 Build Tools (only if it builds; by default it downloads `test-bins-windows` and the musl artifact from `build-*`), cargo-nextest at the pin |
+| Tools | Git for Windows, pwsh 7, just, the Rust MSVC toolchain at the D16 pin, Visual Studio 2026 Build Tools 18.x (only if it builds; by default it downloads `test-bins-windows` and the musl artifact from `build-*`), cargo-nextest at the pin |
 | Defender | On, with no exclusions (S6 requires it to work with Defender on) |
 | Labels | `self-hosted, Windows, X64, wsl2, zk-e2e` |
 | Trust | Only `schedule`, `workflow_dispatch` by maintainers, and `release.yml` may target it. **Never** `pull_request` from forks. The workflow checks `github.event_name` and the actor before any step runs |

@@ -21,6 +21,31 @@ pub fn proto_override(hook: Option<&str>) -> u32 {
     hook.and_then(|value| value.trim().parse().ok()).unwrap_or(PROTO)
 }
 
+/// `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`: closing the job's last handle ends every process in it.
+pub const KILL_ON_JOB_CLOSE: u32 = 0x2000;
+
+/// `warnings` code: the daemon runs in a kill-on-close job it could not leave (a host such as a terminal, an
+/// editor or a CI runner put its launcher there), so closing that host ends the daemon and its terminals.
+pub const OUTER_KILL_JOB: &str = "outer_kill_job";
+
+/// PROPOSED copy (neither PLAN nor ui-spec has text for this case yet; RA-F8 asks for "terminals won't survive
+/// closing <launcher>"). The job's owner is not knowable from the daemon, so the launcher is named generically.
+pub const OUTER_KILL_JOB_NOTE: &str = "Terminals won't survive closing the program that started the core.";
+
+/// Whether the limits of the daemon's own job (`None`: in no job) end it when that job closes. Plain job
+/// membership is not enough: many processes sit in jobs that never kill anything.
+pub fn kills_on_close(job_limits: Option<u32>) -> bool {
+    job_limits.is_some_and(|limits| limits & KILL_ON_JOB_CLOSE != 0)
+}
+
+/// The user-facing reason for degraded persistence, from the warning codes.
+fn persistence_note(warnings: &[String]) -> Option<String> {
+    warnings
+        .iter()
+        .any(|w| w == OUTER_KILL_JOB)
+        .then(|| OUTER_KILL_JOB_NOTE.to_owned())
+}
+
 /// State that changes while the daemon runs, read at the moment a message is decided.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Live {
@@ -51,6 +76,14 @@ pub struct DaemonInfo {
 }
 
 impl DaemonInfo {
+    /// Records that the daemon runs in an outer kill-on-close job: persistence is degraded, with a warning code.
+    pub fn in_outer_kill_job(&mut self) {
+        self.persistence = Persistence::Degraded;
+        if !self.warnings.iter().any(|w| w == OUTER_KILL_JOB) {
+            self.warnings.push(OUTER_KILL_JOB.to_owned());
+        }
+    }
+
     pub fn welcome(&self, live: Live) -> Welcome {
         Welcome {
             proto: self.proto,
@@ -88,6 +121,7 @@ impl DaemonInfo {
             safe_mode: self.safe_mode,
             live_terminals: live.live_terminals,
             persistence: self.persistence,
+            persistence_note: persistence_note(&self.warnings),
             app_attached: live.app_attached,
             warnings: self.warnings.clone(),
             paths: self.paths.clone(),
@@ -234,6 +268,7 @@ mod tests {
             (StartClass::Crash, Persistence::Degraded)
         );
         assert_eq!(s.warnings, vec!["w".to_owned()]);
+        assert_eq!(s.persistence_note, None);
         assert!(!info.core_status(Live::default()).app_attached);
 
         let e = info.core_event();
@@ -242,6 +277,35 @@ mod tests {
             (e.persistence, e.warnings),
             (Persistence::Degraded, vec!["w".to_owned()])
         );
+    }
+
+    #[test]
+    fn kill_on_close_job_degrades_persistence() {
+        assert!(!kills_on_close(None), "in no job");
+        assert!(!kills_on_close(Some(0)));
+        assert!(!kills_on_close(Some(0x0800)), "a breakaway-only job (Explorer's)");
+        assert!(
+            kills_on_close(Some(KILL_ON_JOB_CLOSE)),
+            "the CI runner's and WSL interop's job"
+        );
+        assert!(kills_on_close(Some(0x2800)));
+
+        let mut info = info();
+        info.persistence = Persistence::Durable;
+        info.in_outer_kill_job();
+        info.in_outer_kill_job();
+        assert_eq!(info.persistence, Persistence::Degraded);
+        assert_eq!(info.warnings, ["w", OUTER_KILL_JOB]);
+        let s = info.core_status(LIVE);
+        assert_eq!(
+            (s.persistence, s.persistence_note.as_deref()),
+            (Persistence::Degraded, Some(OUTER_KILL_JOB_NOTE))
+        );
+        let json = serde_json::to_value(&s).unwrap();
+        assert_eq!(json["persistence_note"], OUTER_KILL_JOB_NOTE);
+        assert_eq!(info.welcome(LIVE).warnings, ["w", OUTER_KILL_JOB]);
+        assert_eq!(info.core_event().persistence, Persistence::Degraded);
+        assert!(OUTER_KILL_JOB_NOTE.contains("won't survive closing"));
     }
 
     /// A filesystem where nothing exists yet.

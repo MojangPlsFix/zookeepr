@@ -18,7 +18,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
   - Registry reader (`ZOOKEEPR_TEST_REGISTRY_FILE=<file>`): an injected file that stands in for the `HKCU\…\Lxss` registry for WSL discovery.
   - `/proc` read counter (`ZOOKEEPR_TEST_PROC_ROOT=<dir>`): points the daemon's `/proc` reads at a counting directory (AC-PTY-14, the "read counter hook").
   - All of these exist only behind `test-hooks` and are listed in `ci/test-hook-names.txt` (conventions in `core.md`). The testkit-only knobs (`ZOOKEEPR_TEST_WSL_DISTRO`, `ZOOKEEPR_TEST_ALLOW_WSL_SHUTDOWN`, …) never reach the daemon. Windows-only journeys use `ZOOKEEPR_TEST_CONPTY` and `ZOOKEEPR_TEST_JOB`.
-- **Verify methods.** `unit`, `integration`, `e2e`, `windows` (windows-2022 runner), `wsl` (Windows host with WSL2; each says *automatable* (self-hosted Windows + WSL2 runner) or *manual*), `perf`, `security`, `manual`. The real WSL idle timeouts (`instanceIdleTimeout` 15 s, `vmIdleTimeout` 60 s) cannot be injected, so criteria that depend on them are manual.
+- **Verify methods.** `unit`, `integration`, `e2e`, `windows` (windows-2025 runner), `wsl` (Windows host with WSL2; each says *automatable* (self-hosted Windows + WSL2 runner) or *manual*), `perf`, `security`, `manual`. The real WSL idle timeouts (`instanceIdleTimeout` 15 s, `vmIdleTimeout` 60 s) cannot be injected, so criteria that depend on them are manual.
 
 ---
 
@@ -337,7 +337,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-VT-09 · Windows runtime parse and probe in both link configurations
 - **Statement:** Two S2 test executables, linked exactly like `zookeepr.exe` (console) and `zookeepr-app.exe` (GUI subsystem), each run the AC-VT-02 parse check and the AC-VT-03 probe check at runtime and exit 0. In DLL mode, `ghostty-vt.dll` sits beside each exe. `docs/spikes/a-ghostty.md` records the chosen mode, and D16 and D55 are updated. If static linking failed, the DLL mode's own rerun of this criterion is recorded.
 - **Verify:** windows
-- **Test:** `crates/ghostty-vt-sys/tests/smoke.rs::parse_red_cell` and `crates/zookeepr-vt/tests/hooks.rs::osc7501_callback_and_probe_reply` run on windows-2022, plus `spikes/s2/run.ps1`
+- **Test:** `crates/ghostty-vt-sys/tests/smoke.rs::parse_red_cell` and `crates/zookeepr-vt/tests/hooks.rs::osc7501_callback_and_probe_reply` run on windows-2025, plus `spikes/s2/run.ps1`
 - **Source:** D16, D55; ROADMAP S2 gate and fail action
 - **Milestone:** M0
 
@@ -497,14 +497,14 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 ### M0 spike S5: WSL deploy, lifetime, detach
 
 #### AC-WSL-01 · Deploy into a fresh, empty home
-- **Statement:** With `HOME` set to an empty temp dir, the PLAN deploy script (run by `sh`, binary bytes on stdin, expected length `N` and SHA-256 `S` as arguments), followed by link reconciliation, exits 0. It leaves `$HOME/.local/share/zookeepr/core/<ver>-<hash8>/zookeepr` with mode `0755` and SHA-256 `S`, a `bin/` dir, and `bin/zookeepr` as a symlink to that file. A following PLAN probe (step 1) exits 0. Through a real `wsl.exe -d <distro> --exec /bin/sh -c …` pipe into a distro whose `~/.local/share/zookeepr` does not exist, the result is identical.
+- **Statement:** With `HOME` set to an empty temp dir, the PLAN deploy script's `check` prints `missing`; its `deploy` (run by `sh`, binary bytes on stdin, expected length `N` and SHA-256 `S` as arguments) exits 0. It leaves `$HOME/.local/share/zookeepr/core/<ver>-<hash8>/zookeepr` with mode `0755` and SHA-256 `S`, a `bin/` dir, and `bin/zookeepr` as a symlink to that file. A following `check` (PLAN step 1) prints `ok`. Through a real `wsl.exe -d <distro> --exec /bin/sh -c …` pipe into a distro whose `~/.local/share/zookeepr` does not exist, the result is identical.
 - **Verify:** integration (script under `sh` in a temp `HOME`), plus wsl (automatable) for the real pipe
 - **Test:** `crates/zookeepr-app/tests/wsl_deploy.rs::fresh_empty_home`, `::real_pipe_fresh_distro` (`#[ignore]` unless `ZOOKEEPR_TEST_WSL_DISTRO` is set)
 - **Source:** D54; ROADMAP S5 gate, M1.W2; RA-F7; RS-F1
 - **Milestone:** M0
 
 #### AC-WSL-02 · A truncated transfer publishes nothing and the next run succeeds
-- **Statement:** Feeding 0, `N/2` and `N−1` bytes then EOF makes the script exit non-zero each time. No `zookeepr` file exists in the versioned dir, no `.z.*` temp file remains, and `bin/zookeepr` is not created or changed. A following full deploy exits 0 with the correct SHA-256.
+- **Statement:** Feeding 0, `N/2` and `N−1` bytes then EOF makes the script exit non-zero each time; so does a `wsl.exe` killed mid-pipe (real-WSL leg; the script traps `HUP INT TERM PIPE`). No `zookeepr` file exists in the versioned dir, no `.z.*` temp file remains, and `bin/zookeepr` is not created or changed. A `.z.*` temp older than 10 minutes (left by a SIGKILLed deploy) is removed by the next deploy. A following full deploy exits 0 with the correct SHA-256.
 - **Verify:** integration
 - **Test:** `crates/zookeepr-app/tests/wsl_deploy.rs::truncated_pipe_publishes_nothing`
 - **Source:** D54; ROADMAP S5 gate; RA-F7
@@ -518,7 +518,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 - **Milestone:** M0
 
 #### AC-WSL-04 · An existing corrupt binary is replaced
-- **Statement:** With `core/<ver>-<hash8>/zookeepr` present as an executable file that fails the `core --version` handshake (variants: 0 bytes; 4 KiB of random bytes), the connect sequence detects it and redeploys. Afterwards the file has SHA-256 `S`, and the probe and `--version` succeed.
+- **Statement:** With `core/<ver>-<hash8>/zookeepr` present as an executable file whose length or SHA-256 differs from `N`/`S` (variants: 0 bytes; 4 KiB of random bytes; the correct binary truncated; the correct binary with one byte flipped, same size, still executable), `check` prints `corrupt` and the connect sequence redeploys. Afterwards the file has SHA-256 `S`, `check` prints `ok` and `--version` succeeds.
 - **Verify:** integration (secondary: wsl, automatable)
 - **Test:** `crates/zookeepr-app/tests/wsl_deploy.rs::corrupt_existing_binary_replaced`
 - **Source:** D54; ROADMAP S5 gate; PLAN §WSL deploy, connect, keepalive
@@ -556,26 +556,26 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 
   Pass = 5 and 6 hold.
 - **Verify:** wsl (manual; the real WSL idle timeout cannot be injected)
-- **Test:** checklist `docs/spikes/d-wsl-detach.md#s5-headless-keeper`
+- **Test:** checklist `docs/spikes/d-wsl.md#s5-headless-keeper`
 - **Source:** D7; ROADMAP S5 gate; RA-F8; RS-F2
 - **Milestone:** M0
 
 #### AC-WSL-09 · Interop unavailable means degraded, not silently durable (prototype)
-- **Statement:** The prototype daemon started with `WSL_INTEROP` unset and `/proc/sys/fs/binfmt_misc/WSLInterop` disabled reports `persistence:"degraded"` in its `welcome` and in every terminal-creating result.
+- **Statement:** In a distro with `[interop] enabled=false` (so `WSL_INTEROP` is unset; the `WSLInterop` binfmt entry stays registered VM-wide and is no signal), the S5 prototype keeper launcher reports `persistence=degraded` at once and on every retry, without launching. A launch through `/run/WSL/1_interop` whose keeper never connects reports `degraded` at its 30 s connect deadline. The product daemon's `welcome` and terminal-creating results are AC-WSL-39.
 - **Verify:** wsl (automatable)
-- **Test:** checklist `docs/spikes/d-wsl-detach.md#s5-interop-off`, automated in AC-WSL-30
+- **Test:** checklist `docs/spikes/d-wsl.md#s5-interop-off`, automated in AC-WSL-39
 - **Source:** D7; ROADMAP S5 gate
 - **Milestone:** M0
 
 #### AC-WSL-10 · GUI → jobbed bridge → detached daemon chain survives the GUI
 - **Statement:** A test GUI creates a Job Object with `KILL_ON_JOB_CLOSE | BREAKAWAY_OK` and starts the bridge in it. The bridge spawns the daemon detached with `CREATE_BREAKAWAY_FROM_JOB`. `IsProcessInJob(daemon, app_job)` is false. After the GUI is terminated, the daemon, the WSL keeper and a PTY child are still alive 5 s later. Manually, the same chain started from Explorer, Windows Terminal and VS Code passes.
 - **Verify:** windows (automatable part), manual (launcher matrix)
-- **Test:** `crates/zookeepr/tests/launcher_windows.rs::gui_bridge_daemon_breakaway`; checklist `docs/spikes/d-wsl-detach.md#s5-launcher-matrix`
+- **Test:** `crates/zookeepr/tests/launcher_windows.rs::gui_bridge_daemon_breakaway`; checklist `docs/spikes/d-wsl.md#s5-launcher-matrix`
 - **Source:** D7, D10; ROADMAP S5 gate; RA-F3
 - **Milestone:** M0
 
 #### AC-WSL-11 · An outer job that denies breakaway is detected
-- **Statement:** Inside a test outer job without `BREAKAWAY_OK`, starting a persistent core fails with error code `breakaway_denied`. No daemon process remains in the app's kill job (a daemon found there is terminated), and the start error text contains "won't survive closing". Launched from Explorer, the same build passes AC-WSL-10.
+- **Statement:** A test outer job with `KILL_ON_JOB_CLOSE` and without `BREAKAWAY_OK` runs the test GUI, whose own `KILL_ON_JOB_CLOSE | BREAKAWAY_OK` job holds the bridge. The bridge's start of a persistent core **succeeds** (S5: nested jobs do not fail `CREATE_BREAKAWAY_FROM_JOB`): `IsProcessInJob(daemon, app_job)` is false and `IsProcessInJob(daemon, NULL)` is true. The daemon's `welcome`, `core.status` and `terminal.new` result carry `persistence:"degraded"` and a warning containing "won't survive closing". Closing the outer job ends the daemon, as the warning says. Under an outer job with `BREAKAWAY_OK` (or one without `KILL_ON_JOB_CLOSE`), the daemon reports `durable`. A daemon left in the app's own kill job is still terminated and the start fails with `breakaway_denied`. Launched from Explorer, the same build passes AC-WSL-10 with `durable`.
 - **Verify:** windows
 - **Test:** `crates/zookeepr/tests/launcher_windows.rs::outer_job_denies_breakaway`
 - **Source:** D10; ROADMAP S5 fail action; PLAN §Detaching per OS
@@ -584,7 +584,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-WSL-12 · The VM stops after the keeper exits
 - **Statement:** Manual: after the WSL daemon idle-exits (0 terminals, 0 counted clients, 60 s), its keeper exits, and the WSL VM stops ≤ `vmIdleTimeout` + 15 s later (`wsl.exe -l --running -q` is empty, `vmmem`/`vmmemWSL` is gone). The measured time is recorded in the S5 report.
 - **Verify:** wsl (manual)
-- **Test:** checklist `docs/spikes/d-wsl-detach.md#s5-vm-stop-timing`
+- **Test:** checklist `docs/spikes/d-wsl.md#s5-vm-stop-timing`
 - **Source:** D7; ROADMAP S5 gate
 - **Milestone:** M0
 
@@ -596,9 +596,9 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 - **Milestone:** M0
 
 #### AC-WSL-14 · S5 verdict
-- **Statement:** `docs/spikes/d-wsl-detach.md` gives PASS or FAIL with numbers for AC-WSL-01 to AC-WSL-13 and names the launcher and adapter used. It records any fallback (fixed script, `setsid` instead of `systemd-run`, profiled pump) together with its full rerun. If a headless keeper is impossible, it records the user's sign-off for shipping `persistence:"degraded"`.
+- **Statement:** `docs/spikes/d-wsl.md` gives PASS or FAIL with numbers for AC-WSL-01 to AC-WSL-13 and names the launcher and adapter used. It records any fallback (fixed script, `setsid` instead of `systemd-run`, profiled pump) together with its full rerun. If a headless keeper is impossible, it records the user's sign-off for shipping `persistence:"degraded"`.
 - **Verify:** manual (report review)
-- **Test:** checklist `docs/spikes/d-wsl-detach.md`
+- **Test:** checklist `docs/spikes/d-wsl.md`
 - **Source:** ROADMAP S5 gate and fail actions; RS-F12
 - **Milestone:** M0
 
@@ -686,7 +686,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 ### Deploy in the product (D54)
 
 #### AC-WSL-26 · A second start does not redeploy
-- **Statement:** After a successful connect, a second app start (and a reconnect) with the binary and link in place runs only the probe: 0 deploy invocations, 0 binary bytes piped.
+- **Statement:** After a successful connect, a second app start (and a reconnect) with the binary and link in place runs only the `check` call, which prints `ok`: 0 deploy invocations, 0 binary bytes piped.
 - **Verify:** integration (secondary: wsl, automatable)
 - **Test:** `crates/zookeepr-app/tests/wsl_deploy.rs::second_start_no_redeploy`
 - **Source:** D54; ROADMAP M1.W2
@@ -767,7 +767,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 ### Keeper (daemon-owned)
 
 #### AC-WSL-37 · The daemon launches exactly one detached keeper, however it was started
-- **Statement:** A WSL daemon (Linux test with the fake interop launcher; `WSL_DISTRO_NAME=Test`) started by `core connect` and, separately, by a CLI autostart launches exactly 1 keeper per daemon start. The argv is `<wsl.exe> -d Test --exec <bin> core keepalive`. The keeper's session id differs from both the daemon's and the starting CLI shell's. The keeper connects with `client:"keepalive"`. After the starting shell exits, the keeper is still alive.
+- **Statement:** A WSL daemon (Linux test with the fake interop launcher; `WSL_DISTRO_NAME=Test`) started by `core connect` and, separately, by a CLI autostart launches exactly 1 keeper per daemon start. The argv is `<wsl.exe> -d Test --exec <bin> core keepalive`, where `<wsl.exe>` is `C:\Windows\System32\wsl.exe` under the probed automount root (not a hard-coded `/mnt/c`), and the launch environment has `WSL_INTEROP=/run/WSL/1_interop` whatever the daemon inherited. The keeper's session id differs from both the daemon's and the starting CLI shell's. The keeper connects with `client:"keepalive"`. After the starting shell exits, the keeper is still alive.
 - **Verify:** integration
 - **Test:** `crates/zookeepr/tests/wsl_keepalive.rs::daemon_launches_one_detached_keeper`
 - **Source:** D7; PLAN §WSL deploy step 4; ROADMAP M1.W4; RA-F8; RS-F2
@@ -781,7 +781,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 - **Milestone:** M1
 
 #### AC-WSL-39 · No interop means degraded everywhere
-- **Statement:** With the interop launcher failing (`WSL_INTEROP` unset and the fake launcher returning `ENOENT`), `welcome.persistence`, `core.status.persistence` and the `persistence` field of a `terminal.new` result are all `"degraded"`. The calls still succeed. The `agent.spawn` (M3) and `worktree.create` (M2) results are covered by AC-WSL-58.
+- **Statement:** With interop unavailable (`WSL_INTEROP` unset: the daemon launches nothing; separately, the fake launcher returning `ENOENT`, and a launched keeper that never connects within 30 s), `welcome.persistence`, `core.status.persistence` and the `persistence` field of a `terminal.new` result are all `"degraded"`. The calls still succeed. The `agent.spawn` (M3) and `worktree.create` (M2) results are covered by AC-WSL-58.
 - **Verify:** integration (secondary: wsl, automatable, with interop disabled in `/etc/wsl.conf`)
 - **Test:** `crates/zookeepr/tests/wsl_keepalive.rs::no_interop_degraded_everywhere`
 - **Source:** D7; PLAN §WSL deploy step 4, §From WSL and with the window closed
@@ -1097,7 +1097,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 ### Default shells (D24)
 
 #### AC-SHELL-23 · Windows default shell
-- **Statement:** The shell resolver (injected file lookup) picks `pwsh.exe` when PowerShell 7 is found and `powershell.exe` when it is not. `[shell] windows = "C:\Windows\System32\cmd.exe"` picks cmd. On the windows-2022 runner (pwsh 7 installed), `terminal.new` with no argv starts a process whose image name is `pwsh.exe` and where `$PSVersionTable.PSVersion.Major` ≥ 7.
+- **Statement:** The shell resolver (injected file lookup) picks `pwsh.exe` when PowerShell 7 is found and `powershell.exe` when it is not. `[shell] windows = "C:\Windows\System32\cmd.exe"` picks cmd. On the windows-2025 runner (pwsh 7 installed), `terminal.new` with no argv starts a process whose image name is `pwsh.exe` and where `$PSVersionTable.PSVersion.Major` ≥ 7.
 - **Verify:** unit (secondary: windows)
 - **Test:** `crates/zookeepr/src/term/spawn.rs::tests::windows_default_pwsh7_then_windows_powershell`, `crates/zookeepr/tests/pty_conpty.rs::default_shell_is_pwsh7`
 - **Source:** D24; PLAN §Terminal environment; ROADMAP M1.T11
@@ -1148,7 +1148,7 @@ Supporting decisions referenced but owned by other acceptance files: D8, D10, D1
 |---|---|---|
 | `crates/zookeepr/tests/conpty_passthrough.rs` (+ `crates/zookeepr-testkit/src/bin/zk-probe.rs`) | AC-PTY-01, 02 | M0.S4 (kept, extended in M1.X2) |
 | `scripts/tests/fetch_hash.sh` | AC-PTY-03, AC-VT-01 | M0.B4 |
-| `docs/spikes/*.md` (`a-ghostty.md`, `c-conpty.md`, `d-wsl-detach.md`, `e-uds.md`; the only home of spike evidence) | AC-PTY-03, AC-VT-05 (fresh distro), AC-VT-07, AC-WSL-08, 09, 10 (matrix), 12, 14, 19 | M0 close (S1–S6 verdicts) |
+| `docs/spikes/*.md` (`a-ghostty.md`, `c-conpty.md`, `d-wsl.md`, `e-uds.md`; the only home of spike evidence) | AC-PTY-03, AC-VT-05 (fresh distro), AC-VT-07, AC-WSL-08, 09, 10 (matrix), 12, 14, 19 | M0 close (S1–S6 verdicts) |
 | `.github/workflows/ci.yml` jobs (`linux`, `smoke-2204`, `windows`) | AC-VT-01, 05, 08, 10, 11 | M0.B6 (AC-VT-11 step added in M1.T1) |
 | `crates/ghostty-vt-sys/tests/smoke.rs` | AC-VT-02, 09 | M0.S1 / M0.B5a (AC-VT-02); M0.S2 / M0.B5b (AC-VT-09) |
 | `spikes/s2/run.ps1` | AC-VT-09 | M0.S2 |

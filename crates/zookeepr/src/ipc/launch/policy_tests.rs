@@ -28,6 +28,8 @@ struct Fake {
     locked_at: Option<Duration>,
     /// Virtual time each `connect` takes.
     connect_cost: Duration,
+    /// A raw OS error `connect` fails with instead of `refuse`.
+    refuse_raw: Option<i32>,
 }
 
 impl Fake {
@@ -46,6 +48,7 @@ impl Fake {
             spawn_fails: None,
             locked_at: None,
             connect_cost: Duration::ZERO,
+            refuse_raw: None,
         }
     }
 
@@ -72,7 +75,9 @@ impl LaunchIo for Fake {
         self.now += self.connect_cost;
         match self.listening_at {
             Some(at) if self.now >= at => Ok(self.now),
-            _ => Err(io::Error::from(self.refuse)),
+            _ => Err(self
+                .refuse_raw
+                .map_or_else(|| io::Error::from(self.refuse), io::Error::from_raw_os_error)),
         }
     }
 
@@ -371,17 +376,37 @@ fn decision_table() {
 }
 
 #[test]
+fn windows_netdown_is_a_missing_socket() {
+    // Server 2022 reports a socket path whose directory does not exist (first start) as WSAENETDOWN.
+    assert_eq!(classify(&io::Error::from_raw_os_error(10050)), Failure::Missing);
+    assert_eq!(classify(&io::Error::from_raw_os_error(10051)), Failure::Other);
+    let wrapped = io::Error::other(io::Error::from_raw_os_error(10050));
+    assert_eq!(classify(&wrapped), Failure::Other, "only the raw code counts");
+
+    let mut fake = Fake::new(io::ErrorKind::Other);
+    fake.refuse_raw = Some(10050);
+    assert_eq!(run(&mut fake, Caller::Unmanaged), Ok(Duration::from_millis(50)));
+    assert_eq!(fake.steps(), ["lock", "prepare", "gone?", "spawn"]);
+
+    let mut fake = Fake::new(io::ErrorKind::Other);
+    fake.refuse_raw = Some(10050);
+    assert_eq!(code(&run(&mut fake, Caller::Managed)), Some(ErrorCode::SandboxDenied));
+    assert_eq!(fake.calls, ["connect"]);
+}
+
+#[test]
 fn classify_by_error_kind() {
-    assert_eq!(classify(io::ErrorKind::NotFound), Failure::Missing);
-    assert_eq!(classify(io::ErrorKind::ConnectionRefused), Failure::Refused);
-    assert_eq!(classify(io::ErrorKind::PermissionDenied), Failure::Denied);
+    let kind = |kind: io::ErrorKind| classify(&io::Error::from(kind));
+    assert_eq!(kind(io::ErrorKind::NotFound), Failure::Missing);
+    assert_eq!(kind(io::ErrorKind::ConnectionRefused), Failure::Refused);
+    assert_eq!(kind(io::ErrorKind::PermissionDenied), Failure::Denied);
     for other in [
         io::ErrorKind::AddrInUse,
         io::ErrorKind::TimedOut,
         io::ErrorKind::Unsupported,
         io::ErrorKind::InvalidInput,
     ] {
-        assert_eq!(classify(other), Failure::Other, "{other:?}");
+        assert_eq!(kind(other), Failure::Other, "{other:?}");
     }
 }
 

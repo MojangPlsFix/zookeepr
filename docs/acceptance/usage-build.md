@@ -18,7 +18,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - Cargo feature **`test-hooks`** (never in release builds, see AC-BUILD-19). It swaps in a fixture transport that serves the responses in `<h>/test/http.json` and appends each request to `<h>/test/http-requests.jsonl` (the provider's view, a fixture-owned file excluded from leak greps and from write audits). It also provides the named hooks `ZOOKEEPR_TEST_HTTP_TIMEOUT_MS` (the shortened HTTP timeout), the virtual clock (`ZOOKEEPR_TEST_CLOCK` + wire `test.clock`, which covers CLI deadlines and idle exit), accepts `<h>/test/bootstrap.toml`, and the HOLD point `usage.after_provider` (`ZOOKEEPR_TEST_HOLD=usage.after_provider` + wire `test.release`) holds a fetch after provider completion until the test releases it.
 - **Fixtures.** Provider credential fixtures live under `<h>/providers/` (D52). Each carries the sentinel token `zk-sentinel-7f3a9c0d`. The Codex fixture is a JWT whose signature segment is the base64url sentinel.
 - **Perf criteria** (`perf` method) run with `just perf` on release builds in an isolated `ZOOKEEPR_HOME`, are `#[ignore]` in `cargo test`, and use measurement windows, not sleeps. Pass/fail is judged on profile P1 unless the row names P2. Results go into `docs/perf.md`.
-- **Windows CI** runs elevated on `windows-2022`, so every Windows test except AC-SEC-09 sets `ZOOKEEPR_ALLOW_ELEVATED=1`.
+- **Windows CI** runs elevated on `windows-2025`, so every Windows test except AC-SEC-09 sets `ZOOKEEPR_ALLOW_ELEVATED=1`.
 - **Integration and E2E tiers (D18b).** Their harness is the test-only crate `zookeepr-testkit` (`docs/testing/E2E.md` §2), a dev-dependency only (AC-BUILD-02). Helpers named in *Test* fields (`TestHome`, `TestApp`, `Mirror`, the bins `zk-test-block`, `zk-probe`, `git-shim` (written `git_shim` in older text) and `zk-fake-harness`) live there as `crates/zookeepr-testkit/src/...`; the integration test files themselves stay in each crate's `tests/`. Every hook name is listed once in `ci/test-hook-names.txt` (created by M1.X7, read by `just no-test-hooks`). Every hook below, and the D18b ones (`ZOOKEEPR_TEST_CLOCK` + wire `test.clock`, `ZOOKEEPR_TEST_BOOT_ID_FILE`, `ZOOKEEPR_TEST_BUILD`, `ZOOKEEPR_TEST_HOLD` + wire `test.release`, `ZOOKEEPR_TEST_CONPTY`, `ZOOKEEPR_TEST_JOB`, `ZOOKEEPR_TEST_ENVS`, app `--e2e-control stdio`, M2), exists only behind `test-hooks` (AC-BUILD-19). The UI harness's `ui-test` feature, `--fixture` and the `ZOOKEEPR_TEST_UI_BACKEND` and `ZOOKEEPR_TEST_UI_REPORT` variables exist only with `ui-test` and are covered by the same check. The WSL journeys count as `human-pending` until the self-hosted Windows + WSL2 runner (a user action) exists.
 - **Mutation testing (D18a).** Logic criteria (USE, PROTO, CORE, GIT, AGENT and the like) are protected only by tests that `cargo-mutants` runs: unit tests in `src/` and integration targets named `fast_*` (AC-BUILD-26). A criterion whose only test is an e2e, real-PTY, perf or UI test passes its criterion but does not stop a mutant, so its logic also needs a unit test. Each task ends with `just mutants-diff` showing zero missed mutants in its changed code (ACCEPTANCE.md, Definition of done). M0.B10 ships only `.cargo/mutants.toml`, `.config/nextest.toml`, `just mutants-diff` and the `mutants-pr` PR gate; the nightly run, the 90 % report and gate, the canary and the scope/filter checks (AC-BUILD-21 scope check, 22, 23, 24, 25, 26) are M2.X2.
 - **Exact strings proposed here, because DECISIONS and PLAN fix only the behaviour:**
@@ -548,7 +548,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 - **Milestone:** M1
 
 #### AC-SEC-05 — A second Windows user is denied
-- **Statement:** On the `windows-2022` runner the test creates a local user with `net user zkother <random> /add` and starts a connect probe as that user (`CreateProcessWithLogonW`). The probe's connect to the first user's `core.sock` fails with an access error, and the daemon never processes a frame from it. Defender stays enabled.
+- **Statement:** On the `windows-2025` runner the test creates a local user with `net user zkother <random> /add` and starts a connect probe as that user (`CreateProcessWithLogonW`). The probe's connect to the first user's `core.sock` fails with an access error, and the daemon never processes a frame from it. Defender stays enabled.
 - **Verify:** windows (automatable on the runner); manual (M0 S6 on a physical box: same steps with two interactive accounts)
 - **Test:** `crates/zookeepr/tests/windows_security.rs::second_user_connect_denied`
 - **Source:** D45; ROADMAP M0 S6 gate
@@ -588,7 +588,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 
 #### AC-SEC-09 — Elevated daemon refused on Windows
 - **Statement:**
-  - **Refusal.** On the elevated `windows-2022` runner, `zookeepr core serve` without `ZOOKEEPR_ALLOW_ELEVATED` exits 1 and writes a `core.log` line containing "elevated".
+  - **Refusal.** On the elevated `windows-2025` runner, `zookeepr core serve` without `ZOOKEEPR_ALLOW_ELEVATED` exits 1 and writes a `core.log` line containing "elevated".
   - **CLI.** In that state, a CLI autostart returns `{"ok":false,"error":{"code":"unavailable","hint":…}}` with a hint containing `ZOOKEEPR_ALLOW_ELEVATED` and exits 3.
   - **Override.** With `ZOOKEEPR_ALLOW_ELEVATED=1` in the launcher's allowlisted env, the daemon serves.
 - **Verify:** windows
@@ -766,10 +766,10 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
     - `deny` on `ubuntu-24.04`;
     - `linux` on `ubuntu-24.04` with `container: ubuntu:22.04@sha256:<64 hex>`;
     - `smoke-2204` on a clean `ubuntu:22.04` container;
-    - `windows` on `windows-2022`;
+    - `windows` on `windows-2025`;
     - `mutants-pr` on `ubuntu-24.04` (AC-BUILD-22, job shape), and from M2.X2 `mutants-canary` on `ubuntu-24.04` (AC-BUILD-22);
     - `int-linux` and `e2e-linux` on `ubuntu-24.04` with the same pinned `container:` as `linux`, each with a `shard: [1, 2]` matrix (D18b);
-    - `int-windows` and `e2e-windows` on `windows-2022`;
+    - `int-windows` and `e2e-windows` on `windows-2025`;
     - `test-policy` on `ubuntu-24.04` (M1: the no-retry check, the testkit boundary rule, and fails a `fast_*` target that imports `zookeepr_testkit`; from M2: also `just e2e-coverage`, `just ui-coverage` and the quarantine policy checks).
     - All of the above are required checks, none has `continue-on-error`, and `linux` and `windows` upload the nextest archives (`test-bins-linux`, `test-bins-windows`) that `int-*` and `e2e-*` consume.
   - **Other workflows.**
@@ -812,7 +812,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 - **Milestone:** M0 (`--version`, glibc), M5 (`--smoke`)
 
 #### AC-BUILD-13 — Windows CI job
-- **Statement:** The `windows` job on `windows-2022` runs:
+- **Statement:** The `windows` job on `windows-2025` runs:
   - `just fetch` (ghostty zip and ConPTY nupkg);
   - `cargo clippy --locked --workspace --all-targets -- -D warnings`;
   - `cargo test --locked --workspace`, including real ConPTY tests through the bundled `conpty.dll`;
@@ -870,7 +870,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 - **Milestone:** M0
 
 #### AC-BUILD-18 — `cargo-xwin` is for checks only
-- **Statement:** `just win-check` runs `cargo xwin clippy --target x86_64-pc-windows-msvc` and exits 0 on a clean tree. No `justfile` recipe or workflow produces a distributable `.exe` with `cargo xwin build`. Every release `.exe` comes from the `windows-2022` MSVC job.
+- **Statement:** `just win-check` runs `cargo xwin clippy --target x86_64-pc-windows-msvc` and exits 0 on a clean tree. No `justfile` recipe or workflow produces a distributable `.exe` with `cargo xwin build`. Every release `.exe` comes from the `windows-2025` MSVC job.
 - **Verify:** integration (policy script in `ci-lint`)
 - **Test:** `justfile::ci-lint` (rule `xwin-check-only`)
 - **Source:** D17
@@ -1415,7 +1415,7 @@ The method, profiles (P1 potato, P2 software), fixtures, warm/cold definitions a
 - **Milestone:** M1
 
 #### AC-BUD-12 — Throughput
-- **Statement:** `cat` of the fixed 100 MB mixed-ANSI file in a visible tab parses at ≥ 100 MB/s in the shipped Linux daemon (static musl), while the UI holds ≥ 30 fps. Windows (inbox vs bundled ConPTY) and WSL numbers are recorded.
+- **Statement:** `cat` of the fixed 100 MB mixed-ANSI file through the shipped Linux daemon (static musl) reaches ≥ 75 % of the bare-PTY ceiling. The ceiling is the same file `cat` into a PTY drained with no parser, on the same machine in the same run. The UI holds ≥ 30 fps meanwhile. Absolute MB/s are reported; 100 MB/s is reported for the reference CI machine and never fails the row. Windows (inbox vs bundled ConPTY) and WSL numbers are recorded. (Hardware-relative budget: user decision, 2026-12-14.)
 - **Verify:** perf
 - **Test:** `crates/zookeepr/tests/perf_budgets.rs::cat_100mb_throughput`
 - **Source:** D5, D16; PLAN §Performance budgets; ROADMAP M1 exit criteria
@@ -1473,7 +1473,7 @@ The method, profiles (P1 potato, P2 software), fixtures, warm/cold definitions a
 #### AC-BUD-19 — WSL pump (S5 gate)
 - **Statement:** The `core connect` pump over `wsl.exe` round-trips 1 GiB with 0 corrupt bytes at ≥ 50 MB/s. The small-message round trip has p95 ≤ 5 ms.
 - **Verify:** wsl (automatable from the Windows host)
-- **Test:** `crates/zookeepr/tests/perf_budgets.rs::wsl_pump_throughput_latency` (`docs/spikes/d-wsl-detach.md` verdict)
+- **Test:** `crates/zookeepr/tests/perf_budgets.rs::wsl_pump_throughput_latency` (`docs/spikes/d-wsl.md` verdict)
 - **Source:** D7; ROADMAP M0 S5 gate
 - **Milestone:** M0
 
@@ -1590,8 +1590,8 @@ The method, profiles (P1 potato, P2 software), fixtures, warm/cold definitions a
 | `justfile` recipe `mutants-diff` (the per-task gate) | BUILD-22 (gate); ACCEPTANCE.md Definition of done | M0.B10 |
 | `justfile` recipes `mutants`, `mutants-report`, `mutants-scope-check`, `mutants-skips-check`, `mutants-filter-check`, `mutants-canary`, and `ci-lint` rules `mutants-pr-shape`, `mutants-nightly-shape`, `release-mutation-gate` | BUILD-21 to BUILD-26 | M2.X2 (`release-mutation-gate`: M5.X6) |
 | `docs/mutation-baseline.md` | BUILD-25 (first nightly ratio, shard count, skip list) | M2.X2, M5.X6 |
-| `dist/tests/install_ps1.Tests.ps1` (Pester, windows-2022) | PKG-07, PKG-08, PKG-09, PKG-11, PKG-12, PKG-13, PKG-17, PKG-25 | M5.B2 |
+| `dist/tests/install_ps1.Tests.ps1` (Pester, windows-2025) | PKG-07, PKG-08, PKG-09, PKG-11, PKG-12, PKG-13, PKG-17, PKG-25 | M5.B2 |
 | `dist/tests/install_sh.sh` (clean `ubuntu:22.04` container) | PKG-14, PKG-15, PKG-25 | M5.B2 |
 | `docs/checklists/release-evidence.md` (manual rows) | SEC-13, BUILD-11, BUILD-17, PKG-06, PKG-10, PKG-21, PKG-23, PKG-24, PKG-26, LIC-07, BUD-18, BUD-22 | M5.O2 (the single release and manual evidence file, created by M5); the BUILD-11 and BUILD-17 rows are performed in M0.B6/M0.B2 and carried into it |
-| `docs/spikes/a-ghostty.md`, `b-gpui.md`, `d-wsl-detach.md` | BUD-13, BUD-20, BUD-21, BUD-19 | M0.S1, M0.S3, M0.S5 |
+| `docs/spikes/a-ghostty.md`, `b-gpui.md`, `d-wsl.md` | BUD-13, BUD-20, BUD-21, BUD-19 | M0.S1, M0.S3, M0.S5 |
 | `docs/perf.md` | BUD-02 to BUD-22 (recorded results) | M1.X2, M5.X5 |

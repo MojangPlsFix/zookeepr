@@ -10,12 +10,16 @@ use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::AsRawHandle;
 
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_ACCESS_DENIED, HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, SetHandleInformation,
+    CloseHandle, ERROR_ACCESS_DENIED, ERROR_MORE_DATA, HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE,
+    SetHandleInformation,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_REPARSE_POINT, FindClose, FindFirstFileW, WIN32_FIND_DATAW,
 };
-use windows_sys::Win32::System::JobObjects::IsProcessInJob;
+use windows_sys::Win32::System::JobObjects::{
+    IsProcessInJob, JOBOBJECT_BASIC_PROCESS_ID_LIST, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectBasicProcessIdList,
+    JobObjectExtendedLimitInformation, QueryInformationJobObject,
+};
 use windows_sys::Win32::System::Threading::{
     CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT,
     GetCurrentProcess, InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
@@ -343,6 +347,68 @@ fn in_job(process: HANDLE) -> io::Result<bool> {
     Ok(result != 0)
 }
 
+/// The limit flags of this process's immediate job; `None` when it is in no job or they cannot be read.
+pub fn sys_job_limits() -> Option<u32> {
+    if !in_job(current_process()).ok()? {
+        return None;
+    }
+    // SAFETY: an all-zero JOBOBJECT_EXTENDED_LIMIT_INFORMATION is a valid plain-data value.
+    let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: `info` is writable for the size passed; a null job handle names the caller's job.
+    let ok = unsafe {
+        QueryInformationJobObject(
+            std::ptr::null_mut(),
+            JobObjectExtendedLimitInformation,
+            (&raw mut info).cast(),
+            std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            std::ptr::null_mut(),
+        )
+    };
+    (ok != 0).then_some(info.BasicLimitInformation.LimitFlags)
+}
+
+/// The process ids of this process's immediate job (`QueryInformationJobObject(NULL, …)` names the innermost
+/// one of a nested hierarchy); `None` when it is in no job.
+fn launcher_job_pids() -> io::Result<Option<Vec<usize>>> {
+    if !in_job(current_process())? {
+        return Ok(None);
+    }
+    // JOBOBJECT_BASIC_PROCESS_ID_LIST: two u32 counts (one usize slot on 64-bit), then the ids.
+    let header = std::mem::size_of::<JOBOBJECT_BASIC_PROCESS_ID_LIST>() - std::mem::size_of::<usize>();
+    let header_slots = header.div_ceil(std::mem::size_of::<usize>());
+    let mut capacity = 64usize;
+    loop {
+        let mut buf = vec![0usize; header_slots + capacity];
+        let list: *mut JOBOBJECT_BASIC_PROCESS_ID_LIST = buf.as_mut_ptr().cast();
+        // SAFETY: `buf` is writable for the size passed and aligned for the struct (usize alignment); a null job
+        // handle names the caller's job.
+        let ok = unsafe {
+            QueryInformationJobObject(
+                std::ptr::null_mut(),
+                JobObjectBasicProcessIdList,
+                list.cast(),
+                u32::try_from(std::mem::size_of_val(buf.as_slice())).unwrap_or(u32::MAX),
+                std::ptr::null_mut(),
+            )
+        };
+        // SAFETY: the counts are in the header the call wrote (or left zeroed on failure).
+        let (assigned, listed) = unsafe {
+            (
+                (*list).NumberOfAssignedProcesses as usize,
+                (*list).NumberOfProcessIdsInList as usize,
+            )
+        };
+        if ok != 0 && listed >= assigned {
+            return Ok(Some(buf[header_slots..header_slots + listed].to_vec()));
+        }
+        let err = io::Error::last_os_error();
+        if ok == 0 && err.raw_os_error() != Some(ERROR_MORE_DATA as i32) {
+            return Err(err);
+        }
+        capacity = capacity.max(assigned) * 2;
+    }
+}
+
 /// Marks `file`'s handle inheritable for the child's stdio; the handle list limits what is actually inherited.
 fn inheritable(file: &std::fs::File) -> io::Result<HANDLE> {
     let handle = file.as_raw_handle() as HANDLE;
@@ -442,9 +508,16 @@ fn spawn_with(
     }
     let process = Owned(pi.hProcess);
     let thread = Owned(pi.hThread);
-    let accepted = win::accept_child(in_job(current_process())?, in_job(process.0)?);
+    let accepted = match launcher_job_pids() {
+        Ok(pids) => win::accept_child(pids.as_deref(), pi.dwProcessId),
+        Err(err) => {
+            // SAFETY: the suspended child never ran; terminating it through our own handle is always allowed.
+            unsafe { TerminateProcess(process.0, 1) };
+            return Err(err.into());
+        }
+    };
     if !accepted {
-        // SAFETY: the suspended child never ran; terminating it through our own handle is always allowed.
+        // SAFETY: as above.
         unsafe { TerminateProcess(process.0, 1) };
         return Err(SpawnError::BreakawayDenied(
             "the core stayed in the caller's job; it is never left running there".to_owned(),

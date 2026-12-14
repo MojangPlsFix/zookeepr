@@ -1,0 +1,22 @@
+# Runtime tools of the Linux int and e2e suites, on top of ci/apt-packages.txt (build dependencies and the lavapipe /
+# llvmpipe software renderers). One package per line; installed by ci/provision-linux.sh.
+# Software renderers of the headless UI suites and the window tests: lavapipe (Vulkan on llvmpipe) and llvmpipe GL.
+mesa-vulkan-drivers
+libvulkan1
+libegl1
+libegl-mesa0
+libgl1-mesa-dri
+# dbus-daemon: the FakeSessionBus of the testkit (the session bus the notification and tray tests talk to).
+dbus-daemon
+dbus-user-session
+# Shells the shell-integration and terminal-env suites start (bash is in the base image). The distro's zsh and fish
+# stay in the image: the suite must hold on them.
+zsh
+fish
+# Tools the journeys call: `ps`, `strace` (AC-USE-43), `ip`, `xz`.
+procps
+strace
+iproute2
+# Headless display servers for `zookeepr-app --smoke` and the UI suites.
+xvfb
+weston

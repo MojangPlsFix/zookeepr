@@ -76,7 +76,7 @@ Unpack $win $winSha "ghostty-vt-$ver-x86_64-windows-gnu\bin\ghostty-vt.dll" {
     $dir = Join-Path $tp "ghostty-vt-$ver-x86_64-windows-gnu"
     if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
     # .NET's ZipFile, not Expand-Archive: powershell.exe launched from pwsh inherits a PSModulePath whose
-    # Microsoft.PowerShell.Archive fails with MethodCountCouldNotFindBest (seen on windows-2022 runners).
+    # Microsoft.PowerShell.Archive fails with MethodCountCouldNotFindBest (seen on windows-2022 runners; windows-2025 not re-checked).
     [IO.Compression.ZipFile]::ExtractToDirectory((Join-Path $tp $win), $tp)
 }
 

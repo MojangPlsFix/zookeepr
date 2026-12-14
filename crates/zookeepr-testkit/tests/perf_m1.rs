@@ -1,11 +1,6 @@
-//! M1.X2, Linux half: the rows of PLAN §Performance budgets that exist by M1, measured on release binaries in
-//! isolated `ZOOKEEPR_HOME`s (`just perf`). The results go into `docs/perf.md` between the Linux markers. Rows
-//! over budget fail after the document has been written.
-//!
-//! `#[ignore]`, so normal suites never run it. Knobs: `ZOOKEEPR_TEST_BIN_DIR` (set by `just perf`),
-//! `ZOOKEEPR_PERF_OUT` (default `docs/perf.md`), `ZOOKEEPR_PERF_IDLE_S` (each of the 3 idle windows, default 10),
-//! `ZOOKEEPR_PERF_SETTLE_S` (settle before idle and memory reads, default 5), `ZOOKEEPR_PERF_SAMPLES` (latency
-//! samples, default 30), `ZOOKEEPR_PERF_PROFILE` and `ZOOKEEPR_PERF_BUILD` (recorded as given).
+//! M1.X2, Linux half (`just perf`, `#[ignore]`): PLAN's M1 budget rows on release binaries in isolated homes,
+//! written into `docs/perf.md` between the Linux markers; over-budget rows then fail. Knobs: `ZOOKEEPR_PERF_OUT`,
+//! `_IDLE_S` (10), `_SETTLE_S` (5), `_SAMPLES` (30), `_PROFILE`, `_BUILD` (all `ZOOKEEPR_PERF_*`).
 
 #![cfg(target_os = "linux")]
 
@@ -29,6 +24,8 @@ const ROWS: u16 = 48;
 /// The `cat` fixture: 100 MB (10^6 bytes per MB) of the seeded ANSI mix.
 const CAT_BYTES: usize = 100_000_000;
 const CAT_RUNS: usize = 3;
+/// AC-BUD-12 (user, 2026-12-14): the daemon path reaches this share of the bare-PTY ceiling of the same run.
+const CAT_SHARE: f64 = 0.75;
 /// Bytes of ANSI mix that fill the scrollback (10 000 lines / 8 MiB, whichever binds first) at 130 columns.
 const FILL_BYTES: usize = 12_000_000;
 /// Idle windows per process (PLAN: 3 × 60 s).
@@ -60,8 +57,6 @@ enum Verdict {
     Fail,
     /// Recorded, no budget of its own.
     Record,
-    /// Not measured here; the note says why.
-    NotRun,
 }
 
 struct Row {
@@ -201,6 +196,18 @@ fn switches(pid: u32) -> u64 {
                 .collect::<Vec<_>>()
         })
         .sum()
+}
+
+/// Waits up to a minute for one second in which none of `pids` switched (start-up work over; AC-BUD-01).
+fn settle_quiet(pids: &[u32]) {
+    let end = Instant::now() + Duration::from_secs(60);
+    while Instant::now() < end {
+        let before: Vec<u64> = pids.iter().map(|&p| switches(p)).collect();
+        window(Duration::from_secs(1));
+        if pids.iter().zip(&before).all(|(&p, &b)| switches(p) == b) {
+            return;
+        }
+    }
 }
 
 /// A measurement window: the test process naps in ≤ 100 ms steps while the measured processes are left alone.
@@ -414,13 +421,14 @@ fn throughput() -> Vec<Row> {
             xs[CAT_RUNS - 1]
         )
     };
+    let share = detached[CAT_RUNS / 2] / ceiling[CAT_RUNS / 2];
     vec![
         row(
             "`cat` 100 MB, daemon parse, detached (AC-BUD-12)",
-            "≥ 100 MB/s Linux",
-            show(&detached),
-            gate(detached[CAT_RUNS / 2] >= 100.0),
-            "gate release → the terminal's exit event (the reader drains before it); includes the kernel PTY",
+            "≥ 75 % of the bare-PTY ceiling (100 MB/s reported for the reference CI machine)",
+            format!("{}; {:.0} % of the ceiling", show(&detached), share * 100.0),
+            gate(share >= CAT_SHARE),
+            "gate release → the terminal's exit event (the reader drains before it); medians of the same run",
         ),
         row(
             "`cat` 100 MB into a bare PTY, no parse (this machine's ceiling)",
@@ -435,13 +443,6 @@ fn throughput() -> Vec<Row> {
             show(&visible),
             Verdict::Record,
             "owner attach with crediting; ends at `CLOSE`; the mirror parses in the test process",
-        ),
-        row(
-            "UI frame rate during `cat`",
-            "≥ 30 fps",
-            "—".to_owned(),
-            Verdict::NotRun,
-            "the app has no frame-rate trace yet",
         ),
     ]
 }
@@ -581,6 +582,7 @@ fn app_rows(k: &Knobs) -> Vec<Row> {
     });
 
     window(k.settle);
+    settle_quiet(&[daemon, bridge, pid]);
     let watched = [
         ("Daemon", daemon, 0.1),
         ("Bridge `core connect`", bridge, 0.1),
@@ -638,32 +640,6 @@ fn app_rows(k: &Knobs) -> Vec<Row> {
         "after the idle windows; no tab is driven from outside the app",
     ));
     rows
-}
-
-fn not_run() -> Vec<Row> {
-    let nr = |metric: &str, budget: &str, why: &str| row(metric, budget, "—".to_owned(), Verdict::NotRun, why);
-    vec![
-        nr(
-            "First frame after launch, cold (AC-BUD-04)",
-            "p95 < 1 s",
-            "needs `echo 3 > /proc/sys/vm/drop_caches` (root) between launches",
-        ),
-        nr(
-            "App private memory, 1 visible terminal, 10k lines (AC-BUD-06)",
-            "≤ 120 MB",
-            "needs a visible tab driven inside the app; the M1 app cannot be driven from outside",
-        ),
-        nr(
-            "App private memory, 4 terminals: 1 visible + LRU 2 + 1 detached (AC-BUD-07)",
-            "< 150 MB",
-            "same as AC-BUD-06",
-        ),
-        nr(
-            "App idle timers (AC-BUD-01)",
-            "0",
-            "a code property checked by the UI `perf` area and the daemon idle-timer suite, not by this run",
-        ),
-    ]
 }
 
 // ---- the document -----------------------------------------------------------------------------------------------
@@ -769,7 +745,6 @@ fn render(machine: &[(&str, String)], rows: &[Row], k: &Knobs) -> String {
             Verdict::Pass => "PASS",
             Verdict::Fail => "**FAIL**",
             Verdict::Record => "record",
-            Verdict::NotRun => "NOT-RUN",
         };
         let cell = |s: &str| s.replace('|', "\\|").replace('\n', " ");
         out += &format!(
@@ -818,7 +793,6 @@ fn perf_m1_linux() {
     rows.extend(guarded("First frame and idle wakeups (AC-BUD-04, -02)", || {
         app_rows(&k)
     }));
-    rows.extend(not_run());
 
     let block = render(&facts, &rows, &k);
     println!("{block}");

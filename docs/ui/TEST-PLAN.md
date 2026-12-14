@@ -460,7 +460,7 @@ Changing any of these is a spec change (§9): it needs the user's approval and a
 |---|---|---|---|---|
 | `ui-linux-vk` | `ubuntu-24.04`, same pinned `ubuntu:22.04` container as `linux` (D18), apt `mesa-vulkan-drivers libvulkan1 libegl1 libgl1-mesa-dri` | lavapipe (Vulkan), asserted from the adapter log | all methods; goldens vs `golden/linux` | yes, all (goldens only once approved) |
 | `ui-linux-gl` | same container, `VK_LOADER_DRIVERS_DISABLE='*' LIBGL_ALWAYS_SOFTWARE=1` (headless EGL; Xvfb if M0.S3 finds surfaceless unsupported) | llvmpipe (GL) | all methods; goldens advisory | yes, except golden |
-| `ui-windows-warp` | `windows-2022` | WARP via `gpu-native-hidden` if M0.S3 confirms a window can be created on the runner; else `no-gpu` | unit, layout, interact, a11y, perf always; probe/scan when pixels are available; goldens vs `golden/windows` advisory | yes, for what runs; pixel methods `skipped(backend)` are listed in the job summary |
+| `ui-windows-warp` | `windows-2025` | WARP via `gpu-native-hidden` if M0.S3 confirms a window can be created on the runner; else `no-gpu` | unit, layout, interact, a11y, perf always; probe/scan when pixels are available; goldens vs `golden/windows` advisory | yes, for what runs; pixel methods `skipped(backend)` are listed in the job summary |
 | `golden-guard` | `ubuntu-24.04` | none | §5 checks | yes |
 | `smoke-2204` (existing) | clean `ubuntu:22.04` | Xvfb | `zookeepr-app --smoke` (M5.B4) | yes |
 
@@ -645,7 +645,7 @@ Setup for all of them:
 
 1. lavapipe in the pinned `ubuntu:22.04` container selects a Vulkan adapter, and `render_to_image` returns exact quad colours (Herdr does this on hosted Ubuntu; the 22.04 Mesa version is unverified).
 2. [INFERENCE] wgpu GL renders headless on llvmpipe through EGL surfaceless; otherwise `ui-linux-gl` runs under Xvfb.
-3. Which Windows pixel fallback works (§1.1) on `windows-2022` and in the WARP VM.
+3. Which Windows pixel fallback works (§1.1) on `windows-2025` and in the WARP VM.
 4. `CosmicTextSystem::new_without_system_fonts` + the embedded fonts render Geist, JetBrains Mono and every Symbols NF codepoint in `ui-spec [icons]` without missing-glyph reports.
 5. `Tracked` element bounds equal `debug_bounds` for the same id (the harness self-test in `smoke.rs`, built in M1.U0).
 6. AccessKit's tree JSON exposes names and roles for `div`-based controls on the TestPlatform after `simulate_accessibility_activation()`.

@@ -167,11 +167,12 @@ pub mod win {
     /// spelling of the union could be told apart from another.
     pub const DAEMON_FLAGS: u32 = 0x0100_000c;
 
-    /// Whether a suspended daemon may be resumed. A daemon still in a job while its launcher is in one did not
-    /// break away: it is in the caller's kill job, which is never accepted (D10). A launcher outside any job
-    /// cannot have put it in one.
-    pub fn accept_child(launcher_in_job: bool, child_in_job: bool) -> bool {
-        !(launcher_in_job && child_in_job)
+    /// Whether a suspended daemon may be resumed, from the process ids of the launcher's **immediate** job
+    /// (`None`: the launcher is in no job). A daemon listed there did not break away: it is in the caller's kill
+    /// job, which is never accepted (D10). Breaking away from a nested job (the app's bridge job) leaves the
+    /// daemon in the outer jobs (a terminal host's, a CI runner's); those are not the caller's and are accepted.
+    pub fn accept_child(launcher_job_pids: Option<&[usize]>, child_pid: u32) -> bool {
+        launcher_job_pids.is_none_or(|pids| !pids.contains(&(child_pid as usize)))
     }
 
     /// `"<exe>" core serve`: Windows paths cannot contain `"`, so quoting the program is enough.

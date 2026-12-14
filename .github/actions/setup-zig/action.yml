@@ -10,7 +10,15 @@ inputs:
 runs:
   using: composite
   steps:
+    # ziglang.org is the slowest download of a PR run (up to 90 s on a bad day); the unpacked, hash-verified tree is cached.
+    - name: restore zig
+      id: cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.local/opt/zig-x86_64-linux-${{ inputs.version }}
+        key: zig-x86_64-linux-${{ inputs.version }}-${{ inputs.sha256 }}
     - name: download, verify, unpack
+      if: steps.cache.outputs.cache-hit != 'true'
       shell: bash
       env:
         ZIG_VERSION: ${{ inputs.version }}
@@ -24,6 +32,13 @@ runs:
         mkdir -p "$HOME/.local/opt"
         tar -xJf "$tarball" -C "$HOME/.local/opt"
         rm -f "$tarball"
+    - name: put zig on PATH
+      shell: bash
+      env:
+        ZIG_VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        name="zig-x86_64-linux-${ZIG_VERSION}"
         echo "$HOME/.local/opt/${name}" >> "$GITHUB_PATH"
         got=$("$HOME/.local/opt/${name}/zig" version)
         if [ "$got" != "$ZIG_VERSION" ]; then echo "zig version is $got, expected $ZIG_VERSION" >&2; exit 1; fi

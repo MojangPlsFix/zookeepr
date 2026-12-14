@@ -1,0 +1,61 @@
+1797279778426 gui: pid 34600, chain 34600 (s5-gui.exe) <- 36308 (cmd.exe) <- 8920 (WindowsTerminal.exe) <- 9584 (explorer.exe) <- 9432 (<gone>)
+1797279778426 gui: in a job at start: no
+1797279778426 gui: outer job limits: none (Access is denied. (os error 5))
+1797279778426 gui: app job limits 0x00002800 [KILL_ON_JOB_CLOSE|BREAKAWAY_OK]
+1797279778460 native: bridge pid 30468
+1797279778837 native: first frame kind 0 after 376 ms: {"welcome":{"proto":1,"build":"0.1.0","pid":32496,"started_ms":1797279778818,"env":{"id":"native","kind":"native","home":"C:\\Users\\fabro","shell":"powershell.exe","uid":null},"ghostty":"1.1.0","features":[],"safe_mode":false,"live_terminals":0,"persistence":"durable","warnings":[]}}
+1797279778843 native: daemon pid 32496 (child of the bridge) | in app job: no | in any job: no
+1797279778874 wsl: bridge pid 34544
+1797279780488 wsl: first frame kind 0 after 1613 ms: {"welcome":{"proto":1,"build":"0.1.0","pid":246,"started_ms":1797279780478,"env":{"id":"wsl:zk-s5-test","kind":"wsl","home":"/home/zk","shell":"/bin/bash","uid":1000},"ghostty":"1.1.0","features":[],"safe_mode":false,"live_terminals":0,"persistence":"durable","warnings":[]}}
+1797279788497 up: app job members: 27460 (conhost.exe), 34544 (wsl.exe), 9264 (conhost.exe), 29364 (wslhost.exe), 33480 (conhost.exe), 22776 (wsl.exe), 0 ([System Process])
+1797279788497 up: 11984 (wsl.exe) <- 8920 (WindowsTerminal.exe) <- 9584 (explorer.exe) <- 9432 (<gone>) | in app job: no | in any job: no
+1797279788497 up: 13852 (wsl.exe) <- 11984 (wsl.exe) <- 8920 (WindowsTerminal.exe) <- 9584 (explorer.exe) | in app job: no | in any job: yes
+1797279788497 up: 16364 (wsl.exe) <- 28280 (<gone>) | in app job: no | in any job: no
+1797279788497 up: 22740 (wsl.exe) <- 16364 (wsl.exe) <- 28280 (<gone>) | in app job: no | in any job: yes
+1797279788498 up: 2948 (wsl.exe) <- 8920 (WindowsTerminal.exe) <- 9584 (explorer.exe) <- 9432 (<gone>) | in app job: no | in any job: no
+1797279788498 up: 25328 (wsl.exe) <- 2948 (wsl.exe) <- 8920 (WindowsTerminal.exe) <- 9584 (explorer.exe) | in app job: no | in any job: yes
+1797279788498 up: 23276 (wsl.exe) <- 31520 (com.docker.backend.exe) <- 31484 (com.docker.backend.exe) <- 10120 (Docker Desktop.exe) | in app job: no | in any job: yes
+1797279788498 up: 31776 (wsl.exe) <- 31520 (com.docker.backend.exe) <- 31484 (com.docker.backend.exe) <- 10120 (Docker Desktop.exe) | in app job: no | in any job: yes
+1797279788498 up: 24472 (wsl.exe) <- 31520 (com.docker.backend.exe) <- 31484 (com.docker.backend.exe) <- 10120 (Docker Desktop.exe) | in app job: no | in any job: yes
+1797279788498 up: 32396 (wsl.exe) <- 31520 (com.docker.backend.exe) <- 31484 (com.docker.backend.exe) <- 10120 (Docker Desktop.exe) | in app job: no | in any job: yes
+1797279788498 up: 35724 (wsl.exe) <- 764 (Orca.exe) <- 9584 (explorer.exe) <- 9432 (<gone>) | in app job: no | in any job: yes
+1797279788498 up: 34328 (wsl.exe) <- 35724 (wsl.exe) <- 764 (Orca.exe) <- 9584 (explorer.exe) | in app job: no | in any job: yes
+1797279788498 up: 3060 (wsl.exe) <- 764 (Orca.exe) <- 9584 (explorer.exe) <- 9432 (<gone>) | in app job: no | in any job: yes
+1797279788499 up: 4584 (wsl.exe) <- 764 (Orca.exe) <- 9584 (explorer.exe) <- 9432 (<gone>) | in app job: no | in any job: yes
+1797279788499 up: 29392 (wsl.exe) <- 3060 (wsl.exe) <- 764 (Orca.exe) <- 9584 (explorer.exe) | in app job: no | in any job: yes
+1797279788499 up: 33052 (wsl.exe) <- 4584 (wsl.exe) <- 764 (Orca.exe) <- 9584 (explorer.exe) | in app job: no | in any job: yes
+1797279788499 up: 26232 (wsl.exe) <- 764 (Orca.exe) <- 9584 (explorer.exe) <- 9432 (<gone>) | in app job: no | in any job: yes
+1797279788499 up: 34012 (wsl.exe) <- 26232 (wsl.exe) <- 764 (Orca.exe) <- 9584 (explorer.exe) | in app job: no | in any job: yes
+1797279788499 up: 30468 (zookeepr.exe) <- 34600 (s5-gui.exe) <- 36308 (cmd.exe) <- 8920 (WindowsTerminal.exe) | in app job: yes | in any job: yes
+1797279788499 up: 32496 (zookeepr.exe) <- 30468 (zookeepr.exe) <- 34600 (s5-gui.exe) <- 36308 (cmd.exe) | in app job: no | in any job: no
+1797279788499 up: 34544 (wsl.exe) <- 34600 (s5-gui.exe) <- 36308 (cmd.exe) <- 8920 (WindowsTerminal.exe) | in app job: yes | in any job: yes
+1797279788499 up: 22776 (wsl.exe) <- 34544 (wsl.exe) <- 34600 (s5-gui.exe) <- 36308 (cmd.exe) | in app job: yes | in any job: yes
+1797279788499 up: 5348 (wsl.exe) <- 35092 (wslhost.exe) <- 5472 (wslservice.exe) <- 1728 (services.exe) | in app job: no | in any job: yes
+1797279788499 up: 22268 (wsl.exe) <- 5348 (wsl.exe) <- 35092 (wslhost.exe) <- 5472 (wslservice.exe) | in app job: no | in any job: yes
+1797279788499 gui: chain up
+1797279818509 exit: app job members: 27460 (conhost.exe), 34544 (wsl.exe), 9264 (conhost.exe), 29364 (wslhost.exe), 33480 (conhost.exe), 22776 (wsl.exe), 0 ([System Process])
+1797279818510 exit: 11984 (wsl.exe) <- 8920 (WindowsTerminal.exe) <- 9584 (explorer.exe) <- 9432 (<gone>) | in app job: no | in any job: no
+1797279818510 exit: 13852 (wsl.exe) <- 11984 (wsl.exe) <- 8920 (WindowsTerminal.exe) <- 9584 (explorer.exe) | in app job: no | in any job: yes
+1797279818510 exit: 16364 (wsl.exe) <- 28280 (<gone>) | in app job: no | in any job: no
+1797279818510 exit: 22740 (wsl.exe) <- 16364 (wsl.exe) <- 28280 (<gone>) | in app job: no | in any job: yes
+1797279818510 exit: 2948 (wsl.exe) <- 8920 (WindowsTerminal.exe) <- 9584 (explorer.exe) <- 9432 (<gone>) | in app job: no | in any job: no
+1797279818510 exit: 25328 (wsl.exe) <- 2948 (wsl.exe) <- 8920 (WindowsTerminal.exe) <- 9584 (explorer.exe) | in app job: no | in any job: yes
+1797279818510 exit: 23276 (wsl.exe) <- 31520 (com.docker.backend.exe) <- 31484 (com.docker.backend.exe) <- 10120 (Docker Desktop.exe) | in app job: no | in any job: yes
+1797279818510 exit: 31776 (wsl.exe) <- 31520 (com.docker.backend.exe) <- 31484 (com.docker.backend.exe) <- 10120 (Docker Desktop.exe) | in app job: no | in any job: yes
+1797279818510 exit: 24472 (wsl.exe) <- 31520 (com.docker.backend.exe) <- 31484 (com.docker.backend.exe) <- 10120 (Docker Desktop.exe) | in app job: no | in any job: yes
+1797279818511 exit: 32396 (wsl.exe) <- 31520 (com.docker.backend.exe) <- 31484 (com.docker.backend.exe) <- 10120 (Docker Desktop.exe) | in app job: no | in any job: yes
+1797279818511 exit: 35724 (wsl.exe) <- 764 (Orca.exe) <- 9584 (explorer.exe) <- 9432 (<gone>) | in app job: no | in any job: yes
+1797279818511 exit: 34328 (wsl.exe) <- 35724 (wsl.exe) <- 764 (Orca.exe) <- 9584 (explorer.exe) | in app job: no | in any job: yes
+1797279818511 exit: 3060 (wsl.exe) <- 764 (Orca.exe) <- 9584 (explorer.exe) <- 9432 (<gone>) | in app job: no | in any job: yes
+1797279818511 exit: 4584 (wsl.exe) <- 764 (Orca.exe) <- 9584 (explorer.exe) <- 9432 (<gone>) | in app job: no | in any job: yes
+1797279818511 exit: 29392 (wsl.exe) <- 3060 (wsl.exe) <- 764 (Orca.exe) <- 9584 (explorer.exe) | in app job: no | in any job: yes
+1797279818511 exit: 33052 (wsl.exe) <- 4584 (wsl.exe) <- 764 (Orca.exe) <- 9584 (explorer.exe) | in app job: no | in any job: yes
+1797279818511 exit: 26232 (wsl.exe) <- 764 (Orca.exe) <- 9584 (explorer.exe) <- 9432 (<gone>) | in app job: no | in any job: yes
+1797279818511 exit: 34012 (wsl.exe) <- 26232 (wsl.exe) <- 764 (Orca.exe) <- 9584 (explorer.exe) | in app job: no | in any job: yes
+1797279818511 exit: 30468 (zookeepr.exe) <- 34600 (s5-gui.exe) <- 36308 (cmd.exe) <- 8920 (WindowsTerminal.exe) | in app job: yes | in any job: yes
+1797279818511 exit: 32496 (zookeepr.exe) <- 30468 (zookeepr.exe) <- 34600 (s5-gui.exe) <- 36308 (cmd.exe) | in app job: no | in any job: no
+1797279818512 exit: 34544 (wsl.exe) <- 34600 (s5-gui.exe) <- 36308 (cmd.exe) <- 8920 (WindowsTerminal.exe) | in app job: yes | in any job: yes
+1797279818512 exit: 22776 (wsl.exe) <- 34544 (wsl.exe) <- 34600 (s5-gui.exe) <- 36308 (cmd.exe) | in app job: yes | in any job: yes
+1797279818512 exit: 5348 (wsl.exe) <- 35092 (wslhost.exe) <- 5472 (wslservice.exe) <- 1728 (services.exe) | in app job: no | in any job: yes
+1797279818512 exit: 22268 (wsl.exe) <- 5348 (wsl.exe) <- 35092 (wslhost.exe) <- 5472 (wslservice.exe) | in app job: no | in any job: yes
+1797279818512 gui: exiting; the app job closes with this process

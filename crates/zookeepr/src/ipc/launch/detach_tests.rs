@@ -228,11 +228,11 @@ fn spawn_flags() {
 
 #[test]
 fn job_membership_check() {
-    assert!(win::accept_child(false, false));
-    assert!(win::accept_child(true, false));
-    assert!(win::accept_child(false, true));
+    assert!(win::accept_child(None, 7), "a launcher outside any job");
+    assert!(win::accept_child(Some(&[]), 7));
+    assert!(win::accept_child(Some(&[3, 5]), 7), "left in an outer job only");
     assert!(
-        !win::accept_child(true, true),
+        !win::accept_child(Some(&[3, 7, 5]), 7),
         "in the caller's kill job: never accepted"
     );
 }

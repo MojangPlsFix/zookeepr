@@ -1,0 +1,33 @@
+1797280890729 gui: pid 37068, chain 37068 (s5-gui.exe) <- 24352 (s5-win.exe) <- 30404 (wslhost.exe) <- 24712 (<gone>)
+1797280890729 gui: in a job at start: yes
+1797280890729 gui: outer job limits 0x00002000 [KILL_ON_JOB_CLOSE]
+1797280890729 gui: app job limits 0x00002800 [KILL_ON_JOB_CLOSE|BREAKAWAY_OK]
+1797280890762 native: bridge pid 15492
+1797280891116 native: first frame kind 0 after 354 ms: {"welcome":{"proto":1,"build":"0.1.0","pid":25696,"started_ms":1797280891102,"env":{"id":"native","kind":"native","home":"C:\\Users\\fabro","shell":"powershell.exe","uid":null},"ghostty":"1.1.0","features":[],"safe_mode":false,"live_terminals":0,"persistence":"durable","warnings":[]}}
+1797280891122 native: daemon pid 25696 (child of the bridge) | in app job: no | in any job: yes
+1797280891159 wsl: bridge pid 23116
+1797280892896 wsl: first frame kind 0 after 1737 ms: {"welcome":{"proto":1,"build":"0.1.0","pid":246,"started_ms":1797280892888,"env":{"id":"wsl:zk-s5-test","kind":"wsl","home":"/home/zk","shell":"/bin/bash","uid":1000},"ghostty":"1.1.0","features":[],"safe_mode":false,"live_terminals":0,"persistence":"durable","warnings":[]}}
+1797280900901 up: app job members: 29816 (conhost.exe), 23116 (wsl.exe), 36436 (conhost.exe), 37412 (wslhost.exe), 31412 (conhost.exe), 23428 (wsl.exe), 0 ([System Process])
+1797280900901 up: 11984 (wsl.exe) <- 8920 (WindowsTerminal.exe) <- 9584 (explorer.exe) <- 9432 (<gone>) | in app job: no | in any job: no
+1797280900901 up: 13852 (wsl.exe) <- 11984 (wsl.exe) <- 8920 (WindowsTerminal.exe) <- 9584 (explorer.exe) | in app job: no | in any job: yes
+1797280900901 up: 16364 (wsl.exe) <- 28280 (<gone>) | in app job: no | in any job: no
+1797280900901 up: 22740 (wsl.exe) <- 16364 (wsl.exe) <- 28280 (<gone>) | in app job: no | in any job: yes
+1797280900901 up: 2948 (wsl.exe) <- 8920 (WindowsTerminal.exe) <- 9584 (explorer.exe) <- 9432 (<gone>) | in app job: no | in any job: no
+1797280900901 up: 25328 (wsl.exe) <- 2948 (wsl.exe) <- 8920 (WindowsTerminal.exe) <- 9584 (explorer.exe) | in app job: no | in any job: yes
+1797280900901 up: 23276 (wsl.exe) <- 31520 (com.docker.backend.exe) <- 31484 (com.docker.backend.exe) <- 10120 (Docker Desktop.exe) | in app job: no | in any job: yes
+1797280900901 up: 31776 (wsl.exe) <- 31520 (com.docker.backend.exe) <- 31484 (com.docker.backend.exe) <- 10120 (Docker Desktop.exe) | in app job: no | in any job: yes
+1797280900901 up: 24472 (wsl.exe) <- 31520 (com.docker.backend.exe) <- 31484 (com.docker.backend.exe) <- 10120 (Docker Desktop.exe) | in app job: no | in any job: yes
+1797280900901 up: 32396 (wsl.exe) <- 31520 (com.docker.backend.exe) <- 31484 (com.docker.backend.exe) <- 10120 (Docker Desktop.exe) | in app job: no | in any job: yes
+1797280900901 up: 35724 (wsl.exe) <- 764 (Orca.exe) <- 9584 (explorer.exe) <- 9432 (<gone>) | in app job: no | in any job: yes
+1797280900901 up: 34328 (wsl.exe) <- 35724 (wsl.exe) <- 764 (Orca.exe) <- 9584 (explorer.exe) | in app job: no | in any job: yes
+1797280900901 up: 26232 (wsl.exe) <- 764 (Orca.exe) <- 9584 (explorer.exe) <- 9432 (<gone>) | in app job: no | in any job: yes
+1797280900901 up: 34012 (wsl.exe) <- 26232 (wsl.exe) <- 764 (Orca.exe) <- 9584 (explorer.exe) | in app job: no | in any job: yes
+1797280900901 up: 22704 (wsl.exe) <- 764 (Orca.exe) <- 9584 (explorer.exe) <- 9432 (<gone>) | in app job: no | in any job: yes
+1797280900901 up: 32904 (wsl.exe) <- 22704 (wsl.exe) <- 764 (Orca.exe) <- 9584 (explorer.exe) | in app job: no | in any job: yes
+1797280900901 up: 15492 (zookeepr.exe) <- 37068 (s5-gui.exe) <- 24352 (s5-win.exe) <- 30404 (wslhost.exe) | in app job: yes | in any job: yes
+1797280900901 up: 25696 (zookeepr.exe) <- 15492 (zookeepr.exe) <- 37068 (s5-gui.exe) <- 24352 (s5-win.exe) | in app job: no | in any job: yes
+1797280900901 up: 23116 (wsl.exe) <- 37068 (s5-gui.exe) <- 24352 (s5-win.exe) <- 30404 (wslhost.exe) | in app job: yes | in any job: yes
+1797280900901 up: 23428 (wsl.exe) <- 23116 (wsl.exe) <- 37068 (s5-gui.exe) <- 24352 (s5-win.exe) | in app job: yes | in any job: yes
+1797280900901 up: 27800 (wsl.exe) <- 9360 (wslhost.exe) <- 5472 (wslservice.exe) <- 1728 (services.exe) | in app job: no | in any job: yes
+1797280900902 up: 22364 (wsl.exe) <- 27800 (wsl.exe) <- 9360 (wslhost.exe) <- 5472 (wslservice.exe) | in app job: no | in any job: yes
+1797280900902 gui: chain up

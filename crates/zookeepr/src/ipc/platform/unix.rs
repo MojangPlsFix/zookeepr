@@ -138,6 +138,11 @@ pub fn sys_spawn_daemon(cmd: &DaemonCommand) -> Result<(), SpawnError> {
     Ok(())
 }
 
+/// Unix has no job objects.
+pub fn sys_job_limits() -> Option<u32> {
+    None
+}
+
 /// Unix daemons unlink a stale socket themselves, as the `core.lock` holder.
 pub fn sys_unlink_stale_socket(_path: &Path) -> io::Result<()> {
     Ok(())

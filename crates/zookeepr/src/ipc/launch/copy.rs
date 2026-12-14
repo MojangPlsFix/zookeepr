@@ -2,7 +2,7 @@
 //! `.tmp-` directory and rename it into place, so the directory either exists complete or not at all; then
 //! collect old copies per `versions::gc_victims`, renaming each out of place before deleting it.
 
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -69,7 +69,8 @@ fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
         Ok(())
     } else {
         fs::copy(from, to)?;
-        File::open(to)?.sync_all()
+        // Write access: Windows `FlushFileBuffers` refuses a read-only handle (ERROR_ACCESS_DENIED).
+        OpenOptions::new().write(true).open(to)?.sync_all()
     }
 }
 

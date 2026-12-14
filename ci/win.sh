@@ -5,6 +5,7 @@
 #   stage-linux   copy the musl `zookeepr` to C:\dev\zookeepr\target\stage\linux\zookeepr
 #   build         run `just build-win` inside the Windows clone
 #   launch        start the staged app with a dev ZOOKEEPR_HOME
+#   run RECIPE…   `just fetch`, then `just RECIPE…` inside the Windows clone (`just win-test-int`, `just win-e2e`)
 # Windows programs are called by absolute path (`appendWindowsPath` may be off) from /mnt/c, so cmd.exe never sees a
 # \\wsl$ working directory. Env from the justfile: WIN_CMD, WIN_POWERSHELL, WIN_CLONE, WIN_BARE.
 set -euo pipefail
@@ -22,7 +23,8 @@ bare_wsl=$(wslpath -u "$WIN_BARE")
 
 # A WSL session started before rustup/just were installed has a stale Windows PATH, so the standard per-user install
 # directories (rustup, winget links) are put in front of it.
-win_path='%USERPROFILE%\.cargo\bin;%LOCALAPPDATA%\Microsoft\WinGet\Links'
+# Git for Windows' bash and cygpath run the justfile's shebang recipes, as on the GitHub runner.
+win_path='%USERPROFILE%\.cargo\bin;%LOCALAPPDATA%\Microsoft\WinGet\Links;%ProgramFiles%\Git\bin;%ProgramFiles%\Git\usr\bin'
 
 # cmd ARGS…: run a Windows command line through cmd.exe, output with CRs stripped.
 cmd() { (cd /mnt/c && "$WIN_CMD" /d /c "set PATH=$win_path;%PATH%&& $*" 2>&1) | tr -d '\r'; }
@@ -48,6 +50,20 @@ preflight() {
             missing+=("$tool: winget install ${spec#*|}")
         fi
     done
+
+    # The int/e2e recipes run under nextest and are bash-shebang recipes (Git for Windows' bash + cygpath).
+    if out=$(cmd cargo nextest --version | head -n1) && [[ $out == cargo-nextest* ]]; then
+        printf 'ok       %-8s %s\n' nextest "$out"
+    else
+        printf 'MISSING  %-8s cargo-nextest\n' nextest
+        missing+=("nextest: download https://get.nexte.st/latest/windows and unpack into %USERPROFILE%\\.cargo\\bin")
+    fi
+    if out=$(cmd cygpath --version | head -n1) && [[ -n $out ]]; then
+        printf 'ok       %-8s %s\n' cygpath "$out"
+    else
+        printf 'MISSING  %-8s Git for Windows usr\\bin (bash, cygpath)\n' cygpath
+        missing+=("cygpath: install Git for Windows (winget install Git.Git)")
+    fi
 
     if out=$(cmd rustup toolchain list) && grep -q "^$want-x86_64-pc-windows-msvc" <<<"$out"; then
         printf 'ok       %-8s %s-x86_64-pc-windows-msvc\n' toolchain "$want"
@@ -98,12 +114,12 @@ if (Test-Path (Join-Path $root "bin")) {
         esac
     done <<<"$probe"
     if [[ -n $cl ]]; then printf 'ok       %-8s %s\n' cl.exe "$cl"; else
-        printf 'MISSING  %-8s MSVC tools (VS 2022 Build Tools, "Desktop development with C++")\n' cl.exe
-        missing+=('cl.exe: winget install Microsoft.VisualStudio.2022.BuildTools --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"')
+        printf 'MISSING  %-8s MSVC tools (Visual Studio 2026 Build Tools 18.x, "Desktop development with C++")\n' cl.exe
+        missing+=('cl.exe: winget install Microsoft.VisualStudio.BuildTools --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --add Microsoft.VisualStudio.Component.Windows11SDK.26100 --includeRecommended"')
     fi
     if [[ -n $sdk ]]; then printf 'ok       %-8s %s\n' 'win-sdk' "$sdk"; else
         printf 'MISSING  %-8s Windows 10/11 SDK (with the x64 libraries)\n' 'win-sdk'
-        missing+=("Windows SDK: add the 'Windows 11 SDK' component to the VS 2022 Build Tools install")
+        missing+=("Windows SDK: add Microsoft.VisualStudio.Component.Windows11SDK.26100 to the Visual Studio 2026 Build Tools install")
     fi
     if [[ -n $fxc ]]; then printf 'ok       %-8s %s\n' fxc.exe "$fxc"; else
         printf 'MISSING  %-8s part of the Windows SDK (GPUI D3D11 shaders)\n' fxc.exe
@@ -121,7 +137,13 @@ if (Test-Path (Join-Path $root "bin")) {
 
 sync() {
     mkdir -p "$(dirname "$bare_wsl")"
-    [[ -d $bare_wsl ]] || git init --bare -q "$bare_wsl"
+    # The bare relay must use this repository's hash algorithm (the repo is SHA-256).
+    local format
+    format=$(git rev-parse --show-object-format)
+    if [[ -d $bare_wsl && $(git -C "$bare_wsl" rev-parse --show-object-format) != "$format" ]]; then
+        rm -rf "$bare_wsl" "$clone_wsl"
+    fi
+    [[ -d $bare_wsl ]] || git init --bare -q --object-format="$format" "$bare_wsl"
     local sha ref kind
     if [[ -n $(git status --porcelain) ]]; then
         # Uncommitted work travels as a temporary commit on wip/win-sync, built from a scratch index so neither
@@ -162,6 +184,10 @@ build() {
     cmd "cd /d $WIN_CLONE && just build-win"
 }
 
+run() {
+    cmd "cd /d $WIN_CLONE && just fetch && just $*"
+}
+
 launch() {
     ps '
 $ErrorActionPreference = "Stop"
@@ -182,5 +208,6 @@ sync) sync ;;
 stage-linux) stage_linux ;;
 build) build ;;
 launch) launch ;;
-*) echo "usage: $0 preflight|sync|stage-linux|build|launch" >&2; exit 64 ;;
+run) shift; run "$@" ;;
+*) echo "usage: $0 preflight|sync|stage-linux|build|launch|run RECIPE…" >&2; exit 64 ;;
 esac

@@ -1,0 +1,15 @@
+== mode none: open a standalone WSL console window (conhost) that starts the daemon and the keeper launcher
+conhost pid 29492
+keeperd: pid none (control run: no keeper)
+daemon 15, pty child 32
+keeper wsl.exe pids: 
+29492 (conhost.exe) <- 37488 (<gone>) | in any job: yes | visible windows: 29700:ConsoleWindowClass
+== close every WSL window of zk-s5-test (WM_CLOSE to the console window)
+WM_CLOSE -> 0x8830938 (pid 29700, ConsoleWindowClass)
+console window process 29492 after WM_CLOSE: #< CLIXML
+gone
+<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04"><Obj S="progress" RefId="0"><TN RefId="0"><T>System.Management.Automation.PSCustomObject</T><T>System.Object</T></TN><MS><I64 N="SourceId">1</I64><PR N="Record"><AV>Preparing modules for first use.</AV><AI>0</AI><Nil /><PI>-1</PI><PC>-1</PC><T>Completed</T><SR>-1</SR><SD> </SD></PR></MS></Obj></Objs>
+keepers after close: 
+after 15 s with no WSL window: distro running: no
+keeperd: pid none (control run: no keeper)
+daemon: {"ok":true,"result":{"running":false}}

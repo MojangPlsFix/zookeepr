@@ -112,7 +112,12 @@ fn bridge_job_flags_and_daemon_survival() {
     let bridge: u32 = BufReader::new(stdout)
         .lines()
         .map_while(Result::ok)
-        .find_map(|line| line.strip_prefix(PID_PREFIX).and_then(|pid| pid.trim().parse().ok()))
+        // With one test thread libtest prints `test app_probe ... ` before the test runs, so the pid line
+        // continues that line rather than starting its own.
+        .find_map(|line| {
+            let (_, pid) = line.split_once(PID_PREFIX)?;
+            pid.trim().parse().ok()
+        })
         .expect("the app reported its bridge");
     let daemon = daemon_pid(&zookeepr, &home).expect("the bridge autostarted the daemon");
 

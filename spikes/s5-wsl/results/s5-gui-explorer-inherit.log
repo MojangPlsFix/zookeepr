@@ -1,0 +1,92 @@
+== explorer-inherit-1458955: launch s5-gui.exe from explorer
+-- report /mnt/c/dev/zk-s5/reports/gui-28528.txt (gui pid 28528)
+   gui: pid 28528, chain 28528 (s5-gui.exe) <- 29356 (explorer.exe) <- 1964 (svchost.exe) <- 1728 (services.exe) <- 1648 (wininit.exe) <- 1420 (<gone>)
+   gui: in a job at start: yes
+   gui: outer job limits 0x00000800 [BREAKAWAY_OK]
+   gui: app job limits 0x00002800 [KILL_ON_JOB_CLOSE|BREAKAWAY_OK]
+   native: bridge pid 27976
+   native: first frame kind 0 after 426 ms: {"welcome":{"proto":1,"build":"0.1.0","pid":33824,"started_ms":1797279647906,"env":{"id":"native","kind":"native","home":"C:\\Users\\fabro","shell":"powershell.exe","uid":null},"ghostty":"1.1.0","features":[],"safe_mode":false,"live_terminals":0,"persistence":"durable","warnings":[]}}
+   native: daemon pid 33824 (child of the bridge) | in app job: no | in any job: no
+   wsl: bridge pid 29332
+   wsl: first frame kind 0 after 1769 ms: {"welcome":{"proto":1,"build":"0.1.0","pid":244,"started_ms":1797279649737,"env":{"id":"wsl:zk-s5-test","kind":"wsl","home":"/home/zk","shell":"/bin/bash","uid":1000},"ghostty":"1.1.0","features":[],"safe_mode":false,"live_terminals":0,"persistence":"durable","warnings":[]}}
+   up: app job members: 31180 (conhost.exe), 29332 (wsl.exe), 21948 (conhost.exe), 28468 (wslhost.exe), 37440 (conhost.exe), 34096 (wsl.exe), 36360 (conhost.exe), 36288 (wslhost.exe), 36620 (conhost.exe), 15144 (wsl.exe), 9456 (wsl.exe), 0 ([System Process])
+   up: 27976 (zookeepr.exe) <- 28528 (s5-gui.exe) <- 29356 (explorer.exe) <- 1964 (svchost.exe) | in app job: yes | in any job: yes
+   up: 33824 (zookeepr.exe) <- 27976 (zookeepr.exe) <- 28528 (s5-gui.exe) <- 29356 (explorer.exe) | in app job: no | in any job: no
+   up: 29332 (wsl.exe) <- 28528 (s5-gui.exe) <- 29356 (explorer.exe) <- 1964 (svchost.exe) | in app job: yes | in any job: yes
+   up: 15144 (wsl.exe) <- 29332 (wsl.exe) <- 28528 (s5-gui.exe) <- 29356 (explorer.exe) | in app job: yes | in any job: yes
+   up: 34096 (wsl.exe) <- 15144 (wsl.exe) <- 29332 (wsl.exe) <- 28528 (s5-gui.exe) | in app job: yes | in any job: yes
+   up: 9456 (wsl.exe) <- 34096 (wsl.exe) <- 15144 (wsl.exe) <- 29332 (wsl.exe) | in app job: yes | in any job: yes
+   gui: chain up
+-- open a terminal in each daemon through the CLI
+{"ok":true,"result":{"cwd":"C:\\dev\\zk-s5","env":"native","id":"t_f4eeb0b5","kind":"command","persistence":"durable","running":true,"title":"PING.EXE","worktre
+{"ok":true,"result":{"cwd":"/tmp","env":"wsl:zk-s5-test","id":"t_f045f0e0","kind":"command","persistence":"durable","run
+wsl daemon 244, pty child 278
+1797279649.657 keeperd: pid 238 distro zk-s5-test mode inherit interop Some("/run/WSL/195_interop") (inherited WSL_INTEROP Some("/run/WSL/195_interop"))
+1797279649.761 keeperd: persistence=durable; keeper 260 246 connected 102 ms after launch
+native daemon 33824 children: 32268:OpenConsole.exe 21308:PING.EXE 
+keeper wsl.exe: 34096 9456 
+34096 (wsl.exe) <- 15144 (wsl.exe) <- 29332 (wsl.exe) <- 28528 (s5-gui.exe) <- 29356 (explorer.exe) | in any job: yes | visible windows: none
+9456 (wsl.exe) <- 34096 (wsl.exe) <- 15144 (wsl.exe) <- 29332 (wsl.exe) <- 28528 (s5-gui.exe) | in any job: yes | visible windows: none
+== GUI 28528 exited at 1797279687769; after it:
+   bridge 27976: gone
+   bridge 29332: gone
+   native daemon 33824: alive; its children: 32268:OpenConsole.exe=alive 21308:PING.EXE=alive 
+   native core: {"ok":true,"result":{"app_attached":false,"build":"0.1.0","env":{"home":"C:\\Users\\fabro","id":"native","kind":"native"
+   keepers: 34096=gone 9456=gone 
+1797279688.777 keeperd: persistence=degraded (interop socket /run/WSL/195_interop is gone)
+1797279690.777 keeperd: persistence=degraded (interop socket /run/WSL/195_interop is gone)
+== wait 60 s (past the idle timeout) with no WSL window
+   distro running: 0
+pgrep: option requires an argument -- 'P'
+
+Usage:
+ pgrep [options] <pattern>
+
+Options:
+ -d, --delimiter <string>  specify output delimiter
+ -l, --list-name           list PID and process name
+ -a, --list-full           list PID and full command line
+ -v, --inverse             negates the matching
+ -w, --lightweight         list all TID
+ -c, --count               count of matching processes
+ -f, --full                use full process name to match
+ -g, --pgroup <PGID,...>   match listed process group IDs
+ -G, --group <GID,...>     match real group IDs
+ -i, --ignore-case         match case insensitively
+ -n, --newest              select most recently started
+ -o, --oldest              select least recently started
+ -O, --older <seconds>     select where older than seconds
+ -P, --parent <PPID,...>   match only child processes of the given parent
+ -s, --session <SID,...>   match session IDs
+     --signal <sig>        signal to send (either number or name)
+ -t, --terminal <tty,...>  match by controlling terminal
+ -u, --euid <ID,...>       match by effective IDs
+ -U, --uid <ID,...>        match by real IDs
+ -x, --exact               match exactly with the command name
+ -F, --pidfile <file>      read PIDs from file
+ -L, --logpidfile          fail if PID file is not locked
+ -r, --runstates <state>   match runstates [D,S,Z,...]
+ -A, --ignore-ancestors    exclude our ancestors from results
+ --cgroup <grp,...>        match by cgroup v2 names
+ --ns <PID>                match the processes that belong to the same
+                           namespace as <pid>
+ --nslist <ns,...>         list which namespaces will be considered for
+                           the --ns option.
+                           Available namespaces: ipc, mnt, net, pid, user, uts
+
+ -h, --help     display this help and exit
+ -V, --version  output version information and exit
+
+For more details see pgrep(1).
+bash: line 1: /tmp/s5-gui-explorer-inherit-1458955/after: No such file or directory
+cat: /tmp/s5-gui-explorer-inherit-1458955/before: No such file or directory
+before:
+cat: /tmp/s5-gui-explorer-inherit-1458955/after: No such file or directory
+after:
+tail: cannot open '/tmp/s5-gui-explorer-inherit-1458955/keeperd.log' for reading: No such file or directory
+   keepers: 34096=gone 9456=gone 
+== cleanup: stop both daemons and the keeper launcher; measure the distro stop
+{"ok":true,"result":{"stopped":true,"terminals":1}}
+{"error":{"code":"unavailable","message":"no core is running (No such file or directory (os error 2))"},"ok":false}
+sed: can't read /tmp/s5-gui-explorer-inherit-1458955/keeperd.log: No such file or directory
+zk-s5-test stopped 15889 ms after the reference point (resolution 0.5 s + one wsl.exe -l call)

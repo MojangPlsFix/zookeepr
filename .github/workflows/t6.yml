@@ -1,4 +1,4 @@
-# M1.T6 / M1.T13 branch CI: ConPTY, the app's bridge job and the Windows core socket, on windows-2022 only.
+# M1.T6 / M1.T13 branch CI: ConPTY, the app's bridge job and the Windows core socket, on windows-2025 only.
 # The `windows` job of ci.yml covers the whole workspace once this lands on main.
 name: t6
 
@@ -25,7 +25,7 @@ defaults:
 
 jobs:
   windows:
-    runs-on: windows-2022
+    runs-on: windows-2025
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
