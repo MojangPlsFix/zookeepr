@@ -1,0 +1,71 @@
+{
+  "root": "e",
+  "gpui_focus": "b",
+  "active_descendant_focus": null,
+  "frame": {
+    "rendered_at": "2026-12-14T03:49:52.619+01:00",
+    "frame_number": 3,
+    "window_title": null,
+    "node_count": 5,
+    "tab_stop_count": 2,
+    "viewport_size": {
+      "width": 1920.0,
+      "height": 1080.0
+    },
+    "scale_factor": 2.0
+  },
+  "nodes": {
+    "a": {
+      "accesskit_id": "13918784953824258158",
+      "aria": {
+        "role": "Button",
+        "on_action": [
+          "Focus"
+        ],
+        "label": "New session",
+        "keyboard_shortcut": "Control+Shift+N"
+      }
+    },
+    "b": {
+      "accesskit_id": "15684764397567141787",
+      "aria": {
+        "role": "Button",
+        "on_action": [
+          "Focus"
+        ],
+        "label": "Settings"
+      }
+    },
+    "c": {
+      "accesskit_id": "5255957072762835387",
+      "aria": {
+        "role": "Label",
+        "label": "2 agents need attention"
+      }
+    },
+    "d": {
+      "accesskit_id": "7558140468966981942",
+      "children": [
+        "a",
+        "b",
+        "c"
+      ],
+      "aria": {
+        "role": "Application",
+        "on_action": [
+          "Focus"
+        ],
+        "label": "zookeepr"
+      }
+    },
+    "e": {
+      "accesskit_id": "0",
+      "children": [
+        "d"
+      ],
+      "aria": {
+        "role": "Window"
+      }
+    }
+  }
+}

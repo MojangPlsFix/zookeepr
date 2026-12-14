@@ -1,0 +1,194 @@
+diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs b/gpui_platform_linux-0.3.0/src/linux/x11/client.rs
+--- a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs	2006-07-24 03:21:28.000000000 +0200
++++ b/gpui_platform_linux-0.3.0/src/linux/x11/client.rs	2026-12-14 03:12:17.064495593 +0100
+@@ -241,6 +241,7 @@
+     pub(crate) clipboard: Clipboard,
+     pub(crate) clipboard_item: Option<ClipboardItem>,
+     pub(crate) xdnd_state: Xdnd,
++    frame_ping: calloop::ping::Ping,
+ }
+ 
+ #[derive(Clone)]
+@@ -491,6 +492,8 @@
+         let compositor_gpu = detect_compositor_gpu(&xcb_connection, screen);
+ 
+         let xcb_connection = Rc::new(xcb_connection);
++        let (frame_ping, frame_ping_source) =
++            calloop::ping::make_ping().context("failed to create X11 frame ping")?;
+ 
+         let ximc = X11rbClient::init(Rc::clone(&xcb_connection), x_root_index, None).ok();
+         let xim_handler = if ximc.is_some() {
+@@ -556,10 +559,11 @@
+                 clipboard,
+                 clipboard_item: None,
+                 xdnd_state: Xdnd::default(),
++                frame_ping,
+             })
+         })));
+         // From here on, `Drop` removes whatever was registered if a later step fails.
+-        connection.register_sources(&handle, background_executor)?;
++        connection.register_sources(&handle, background_executor, frame_ping_source)?;
+         let xcb_connection = connection.0.0.borrow().xcb_connection.clone();
+         xcb_flush(&xcb_connection);
+         Ok(connection)
+@@ -574,10 +578,34 @@
+         &self,
+         handle: &LoopHandle<'static, ()>,
+         background_executor: gpui::BackgroundExecutor,
++        frame_ping_source: calloop::ping::PingSource,
+     ) -> anyhow::Result<()> {
+         let this = self.0.borrow().this.clone();
+         let xcb_connection = self.0.borrow().xcb_connection.clone();
+ 
++        // zookeepr patch: restart the parked refresh timers of windows with frame demand.
++        let token = handle
++            .insert_source(frame_ping_source, {
++                let this = this.clone();
++                move |(), _, _| {
++                    let Some(client) = this.get_client() else {
++                        return;
++                    };
++                    let mut state = client.0.borrow_mut();
++                    let windows: SmallVec<[xproto::Window; 4]> = state
++                        .windows
++                        .iter()
++                        .filter(|(_, window)| window.frame_demand.requested.get())
++                        .map(|(x_window, _)| *x_window)
++                        .collect();
++                    for x_window in windows {
++                        state.update_refresh_loop(x_window);
++                    }
++                }
++            })
++            .map_err(|err| anyhow!("Failed to initialize X11 frame ping: {err:?}"))?;
++        self.0.borrow_mut().registrations.push(token);
++
+         // Safety: Safe if xcb::Connection always returns a valid fd
+         let fd = unsafe { FdWrapper::new(Rc::clone(&xcb_connection)) };
+         let token = handle
+@@ -1736,6 +1764,7 @@
+             parent_window,
+             supports_xinput_gestures,
+             is_bgr,
++            state.frame_ping.clone(),
+         )?;
+         check_reply(
+             || "Failed to set XdndAware property",
+@@ -2067,22 +2096,37 @@
+                     let Some(client) = this.get_client() else {
+                         return calloop::timer::TimeoutAction::Drop;
+                     };
++                    let mut parked = false;
+                     let xcb_connection = {
+                         let mut state = client.0.borrow_mut();
+                         let xcb_connection = state.xcb_connection.clone();
+                         if let Some(window) = state.windows.get_mut(&x_window) {
+                             let window = window.window.clone();
+                             drop(state);
++                            window.frame_demand.requested.set(false);
+                             window.refresh(RequestFrameOptions {
+                                 require_presentation: false,
+                                 force_render: false,
+                                 signal_at: PlatformFrameSignal::capture(|| instant),
+                                 signal_source: FrameRequestSource::LocalSchedule,
+                             });
++                            // zookeepr patch: no `schedule_frame` during this tick means no frame
++                            // demand, so park the timer (as `Hidden`) until the frame ping.
++                            if !window.frame_demand.requested.get()
++                                && let Some(window_ref) =
++                                    client.0.borrow_mut().windows.get_mut(&x_window)
++                            {
++                                window.frame_demand.parked.set(true);
++                                window_ref.refresh_state = Some(RefreshState::Hidden { refresh_rate });
++                                parked = true;
++                            }
+                         }
+                         xcb_connection
+                     };
+                     client.process_x11_events(&xcb_connection).log_err();
++                    if parked {
++                        return calloop::timer::TimeoutAction::Drop;
++                    }
+ 
+                     // Take into account that some frames have been skipped
+                     let now = Instant::now();
+diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/window.rs b/gpui_platform_linux-0.3.0/src/linux/x11/window.rs
+--- a/gpui_platform_linux-0.3.0/src/linux/x11/window.rs	2006-07-24 03:21:28.000000000 +0200
++++ b/gpui_platform_linux-0.3.0/src/linux/x11/window.rs	2026-12-14 03:24:09.616357532 +0100
+@@ -29,7 +29,7 @@
+ };
+ 
+ use std::{
+-    cell::RefCell, ffi::c_void, fmt::Display, num::NonZeroU32, ptr::NonNull, rc::Rc, sync::Arc,
++    cell::{Cell, RefCell}, ffi::c_void, fmt::Display, num::NonZeroU32, ptr::NonNull, rc::Rc, sync::Arc,
+ };
+ 
+ use super::{X11Display, XINPUT_ALL_DEVICE_GROUPS, XINPUT_ALL_DEVICES};
+@@ -311,12 +311,31 @@
+     }
+ }
+ 
++/// zookeepr patch: GPUI calls `schedule_frame` or the frame waker while a window has frame
++/// demand. The client's refresh timer parks after a tick without demand; the client's frame
++/// ping restarts it. Never borrows client or window state, so it is safe inside any update.
++pub(crate) struct FrameDemand {
++    pub(crate) requested: Cell<bool>,
++    pub(crate) parked: Cell<bool>,
++    ping: calloop::ping::Ping,
++}
++
++impl FrameDemand {
++    fn request(&self) {
++        self.requested.set(true);
++        if self.parked.replace(false) {
++            self.ping.ping();
++        }
++    }
++}
++
+ #[derive(Clone)]
+ pub(crate) struct X11WindowStatePtr {
+     pub state: Rc<RefCell<X11WindowState>>,
+     pub(crate) callbacks: Rc<RefCell<Callbacks>>,
+     xcb: Rc<XCBConnection>,
+     pub(crate) x_window: xproto::Window,
++    pub(crate) frame_demand: Rc<FrameDemand>,
+ }
+ 
+ impl rwh::HasWindowHandle for RawWindow {
+@@ -939,6 +958,7 @@
+         parent_window: Option<X11WindowStatePtr>,
+         supports_xinput_gestures: bool,
+         is_bgr: bool,
++        frame_ping: calloop::ping::Ping,
+     ) -> anyhow::Result<Self> {
+         let ptr = X11WindowStatePtr {
+             state: Rc::new(RefCell::new(X11WindowState::new(
+@@ -962,6 +982,11 @@
+             callbacks: Rc::new(RefCell::new(Callbacks::default())),
+             xcb: xcb.clone(),
+             x_window,
++            frame_demand: Rc::new(FrameDemand {
++                requested: Cell::new(false),
++                parked: Cell::new(false),
++                ping: frame_ping,
++            }),
+         };
+ 
+         let state = ptr.state.borrow_mut();
+@@ -1778,6 +1803,15 @@
+         self.0.callbacks.borrow_mut().button_layout_changed = Some(callback);
+     }
+ 
++    fn schedule_frame(&self) {
++        self.0.frame_demand.request();
++    }
++
++    fn frame_waker(&self) -> Option<Rc<dyn Fn()>> {
++        let demand = self.0.frame_demand.clone();
++        Some(Rc::new(move || demand.request()))
++    }
++
+     fn draw(&self, scene: &Scene) {
+         let mut inner = self.0.state.borrow_mut();
+         let inner = &mut *inner;

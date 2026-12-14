@@ -1,0 +1,6 @@
+== wayland: WAYLAND_DISPLAY=wayland-0
+S3 summary warm_runs=10 first_frame_presented_p50_ms=284.0 p95_ms=356.5 painted_p95_ms=228.0 reexec_added_p50_ms=3.60 p95_ms=10.57
+== x11: WAYLAND_DISPLAY=
+S3 summary warm_runs=10 first_frame_presented_p50_ms=328.6 p95_ms=677.5 painted_p95_ms=517.3 reexec_added_p50_ms=3.97 p95_ms=17.65
+== soft: WAYLAND_DISPLAY=wayland-0 LIBGL_ALWAYS_SOFTWARE=1 VK_LOADER_DRIVERS_DISABLE=* LD_LIBRARY_PATH=/home/mojangplsfix/projects/zookeepr/spikes/s3-gpui/.egl/usr/lib64 __EGL_VENDOR_LIBRARY_DIRS=/home/mojangplsfix/projects/zookeepr/spikes/s3-gpui/.egl/usr/share/glvnd/egl_vendor.d
+S3 summary warm_runs=10 first_frame_presented_p50_ms=407.9 p95_ms=579.4 painted_p95_ms=348.0 reexec_added_p50_ms=- p95_ms=-

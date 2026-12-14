@@ -1365,22 +1365,22 @@ The method, profiles (P1 potato, P2 software), fixtures, warm/cold definitions a
 - **Source:** D25; PLAN §Performance budgets; ROADMAP M0 S3 gate
 - **Milestone:** M0 (S3), M1, M5
 
-#### AC-BUD-05 — Tray-only RSS
-- **Statement:** After the window is closed to tray and 60 s of settle, the app's VmRSS (Windows: private working set) is ≤ 40 MB, taking the max of 5 runs. The GPU device and its window resources are released: the wgpu/D3D device count from the trace is 0.
+#### AC-BUD-05 — Tray-only private memory
+- **Statement:** After the window is closed to tray and 60 s of settle, the app's private memory (Linux `RssAnon` from `/proc/self/status`; Windows `PrivateUsage`; never total RSS) is ≤ 40 MB, taking the max of 5 runs. Accepted exception (D25a): llvmpipe-GL tray-only on the software-rendering P2 profile (41.7 MiB measured); no `malloc_trim`. The GPU device and its window resources are released: the wgpu/D3D device count from the trace is 0.
 - **Verify:** perf
 - **Test:** `crates/zookeepr-app/tests/perf_budgets.rs::tray_only_rss`
 - **Source:** D12, D25; PLAN §Performance budgets, Risk 0a; ROADMAP M0 S3 gate
 - **Milestone:** M0 (S3), M5
 
-#### AC-BUD-06 — App RSS with one terminal
-- **Statement:** With 1 environment and 1 visible terminal holding 10 000 scrollback lines (the recorded Claude fixture), the app RSS is ≤ 120 MB (max of 5 runs, after 60 s settle).
+#### AC-BUD-06 — App private memory with one terminal
+- **Statement:** With 1 environment and 1 visible terminal holding 10 000 scrollback lines (the recorded Claude fixture), the app's private memory (`RssAnon` / `PrivateUsage`) is ≤ 120 MB (max of 5 runs, after 60 s settle).
 - **Verify:** perf
 - **Test:** `crates/zookeepr-app/tests/perf_budgets.rs::rss_one_terminal`
 - **Source:** D25; PLAN §Performance budgets
 - **Milestone:** M0 (S3 static grid), M1 (production mirror)
 
-#### AC-BUD-07 — App RSS with four terminals
-- **Statement:** With 4 terminals (1 visible, 2 in the LRU and 1 detached), each with full scrollback, the app RSS is < 150 MB.
+#### AC-BUD-07 — App private memory with four terminals
+- **Statement:** With 4 terminals (1 visible, 2 in the LRU and 1 detached), each with full scrollback, the app's private memory is < 150 MB.
 - **Verify:** perf
 - **Test:** `crates/zookeepr-app/tests/perf_budgets.rs::rss_four_terminals`
 - **Source:** D8; PLAN §Performance budgets

@@ -1,0 +1,397 @@
+//! Workspace model over the real store (M1.D11): `project.add/list/remove/update`, dedupe, user order,
+//! persistence in `workspace.json` with `.bak` recovery. Hermetic: every test owns a temp directory.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use serde_json::Value;
+use zookeepr::model::{OpenError, Service};
+use zookeepr::store::{Env, RealFs, Source, SystemClock, bak_path};
+use zookeepr_proto::error::ErrorCode;
+use zookeepr_proto::model::{Creator, EnvId, ProjectEvent, ProjectKind, TermId, TermKind, TermState, TerminalRec};
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new() -> Self {
+        static N: AtomicU32 = AtomicU32::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "zk-model-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::SeqCst)
+        ));
+        fs::create_dir_all(&dir).expect("mkdir");
+        Self(dir)
+    }
+
+    fn state(&self) -> PathBuf {
+        self.0.join("state").join("workspace.json")
+    }
+
+    /// Creates `<tmp>/<rel>` as a directory and returns its path.
+    fn dir(&self, rel: &str) -> String {
+        let p = self.0.join("dirs").join(rel);
+        fs::create_dir_all(&p).expect("mkdir");
+        p.to_string_lossy().into_owned()
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn store_env() -> Env {
+    Env {
+        fs: Arc::new(RealFs),
+        clock: Arc::new(SystemClock::default()),
+        pid: std::process::id(),
+    }
+}
+
+fn ids() -> impl FnMut() -> u32 {
+    let mut n = 0xa000;
+    move || {
+        n += 1;
+        n
+    }
+}
+
+fn open(tmp: &TempDir) -> Service<impl FnMut() -> u32> {
+    open_with(tmp, EnvId::Native)
+}
+
+fn open_with(tmp: &TempDir, env: EnvId) -> Service<impl FnMut() -> u32> {
+    let file = tmp.state();
+    fs::create_dir_all(file.parent().unwrap()).expect("mkdir state");
+    Service::open(store_env(), file, env, false, ids()).expect("open").0
+}
+
+fn json(path: &Path) -> Value {
+    serde_json::from_slice(&fs::read(path).expect("read")).expect("json")
+}
+
+fn term(id: u32, root: &str) -> TerminalRec {
+    TerminalRec {
+        id: TermId::from_u32(id),
+        worktree: zookeepr_proto::model::EnvPath(root.to_owned()),
+        kind: TermKind::Shell,
+        argv: vec!["sh".into()],
+        start_cwd: zookeepr_proto::model::EnvPath(root.to_owned()),
+        last_cwd: None,
+        title_user: None,
+        size: (80, 24),
+        state: TermState::Running,
+        status: Default::default(),
+        created_by: Creator::App,
+        pid_start: None,
+        retry: None,
+    }
+}
+
+#[test]
+fn folder_project_add_and_list() {
+    let tmp = TempDir::new();
+    let mut svc = open(&tmp);
+    let notes = tmp.dir("notes");
+    let out = svc.add_project(&notes, None, true).expect("add");
+    let p = &out.value;
+    assert_eq!(p.env, EnvId::Native);
+    assert_eq!(p.project.name, "notes");
+    assert_eq!(p.project.root.as_str(), notes);
+    assert_eq!(p.project.kind, ProjectKind::Folder);
+    assert!(p.project.id.as_str().starts_with("p_") && p.project.id.as_str().len() == 10);
+    assert_eq!(
+        out.events,
+        vec![ProjectEvent::Upsert {
+            project: Box::new(p.clone())
+        }]
+    );
+    assert_eq!(svc.list_projects(), vec![p.clone()]);
+    let wire = serde_json::to_value(p).unwrap();
+    assert!(wire.get("default_branch").is_none());
+    assert_eq!(wire["kind"], "folder");
+}
+
+#[test]
+fn add_is_idempotent_and_persists_once() {
+    let tmp = TempDir::new();
+    let mut svc = open(&tmp);
+    let notes = tmp.dir("notes");
+    let first = svc.add_project(&notes, None, true).unwrap();
+    let before = fs::read(tmp.state()).unwrap();
+    let again = svc.add_project(&format!("{notes}/"), Some("x"), true).unwrap();
+    assert!(again.events.is_empty());
+    assert_eq!(again.value, first.value);
+    assert_eq!(fs::read(tmp.state()).unwrap(), before);
+    assert_eq!(svc.list_projects().len(), 1);
+}
+
+#[test]
+fn missing_or_file_path_rejected() {
+    let tmp = TempDir::new();
+    let mut svc = open(&tmp);
+    let file = format!("{}/file.txt", tmp.dir("d"));
+    fs::write(&file, b"x").unwrap();
+    let missing = format!("{}/does-not-exist", tmp.dir("d"));
+    let before = fs::read(tmp.state()).unwrap();
+    for path in [&missing, &file] {
+        for folder in [true, false] {
+            let err = svc.add_project(path, None, folder).unwrap_err();
+            assert_eq!(err.code, ErrorCode::PathNotFound, "{path} folder={folder}");
+        }
+    }
+    assert!(svc.list_projects().is_empty());
+    assert_eq!(fs::read(tmp.state()).unwrap(), before);
+}
+
+#[test]
+fn relative_path_is_bad_request() {
+    let tmp = TempDir::new();
+    let mut svc = open(&tmp);
+    assert_eq!(
+        svc.add_project("notes", None, true).unwrap_err().code,
+        ErrorCode::BadRequest
+    );
+}
+
+#[test]
+fn without_folder_flag_a_directory_is_not_a_repo_with_hint() {
+    let tmp = TempDir::new();
+    let mut svc = open(&tmp);
+    let plain = tmp.dir("plain");
+    let before = fs::read(tmp.state()).unwrap();
+    let err = svc.add_project(&plain, None, false).unwrap_err();
+    assert_eq!(err.code, ErrorCode::NotARepo);
+    assert!(err.hint.unwrap().contains("--folder"));
+    assert_eq!(fs::read(tmp.state()).unwrap(), before);
+}
+
+#[test]
+fn state_file_exists_with_version_and_env_after_open() {
+    let tmp = TempDir::new();
+    let _svc = open_with(&tmp, EnvId::Wsl("Test".into()));
+    let doc = json(&tmp.state());
+    assert_eq!(doc["version"], 1);
+    assert_eq!(doc["env"], "wsl:Test");
+    assert_eq!(doc["projects"], Value::Array(vec![]));
+}
+
+#[test]
+fn projects_survive_reopen_in_user_order() {
+    let tmp = TempDir::new();
+    let (a, b, c) = (tmp.dir("a"), tmp.dir("b"), tmp.dir("c"));
+    {
+        let mut svc = open(&tmp);
+        for path in [&a, &b, &c] {
+            svc.add_project(path, None, true).unwrap();
+        }
+        svc.update_project_order("c", 0).unwrap();
+    }
+    let svc = open(&tmp);
+    let names: Vec<_> = svc.list_projects().iter().map(|v| v.project.name.clone()).collect();
+    assert_eq!(names, ["c", "a", "b"]);
+    let doc = json(&tmp.state());
+    let orders: Vec<_> = doc["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["order"].as_u64().unwrap())
+        .collect();
+    assert_eq!(orders, [0, 1, 2]);
+}
+
+#[test]
+fn remove_forgets_projects_and_terminals_but_touches_no_directory() {
+    let tmp = TempDir::new();
+    let mut svc = open(&tmp);
+    let (a, b) = (tmp.dir("a"), tmp.dir("b"));
+    fs::write(format!("{a}/keep.txt"), b"keep").unwrap();
+    svc.add_project(&a, None, true).unwrap();
+    svc.add_project(&b, None, true).unwrap();
+    for n in 1..=3 {
+        svc.add_terminal(term(n, &a)).unwrap();
+    }
+    svc.add_terminal(term(9, &b)).unwrap();
+    let out = svc.remove_project("a").unwrap();
+    assert_eq!(out.value, [1, 2, 3].map(TermId::from_u32));
+    assert!(matches!(out.events[0], ProjectEvent::Remove { .. }));
+    assert_eq!(fs::read(format!("{a}/keep.txt")).unwrap(), b"keep");
+    let doc = json(&tmp.state());
+    assert_eq!(doc["projects"].as_array().unwrap().len(), 1);
+    assert_eq!(doc["terminals"].as_array().unwrap().len(), 1);
+    assert_eq!(doc["terminals"][0]["id"], "t_00000009");
+    assert_eq!(svc.remove_project("a").unwrap_err().code, ErrorCode::ProjectNotFound);
+}
+
+#[test]
+fn failed_write_leaves_state_and_file_unchanged() {
+    let tmp = TempDir::new();
+    let mut svc = open(&tmp);
+    let a = tmp.dir("a");
+    svc.add_project(&a, None, true).unwrap();
+    // Make the next publication fail: the state directory can no longer hold a temp file.
+    let state_dir = tmp.state().parent().unwrap().to_owned();
+    fs::remove_dir_all(&state_dir).unwrap();
+    fs::write(&state_dir, b"not a dir").unwrap();
+    let err = svc.add_project(&tmp.dir("b"), None, true).unwrap_err();
+    assert_eq!(err.code, ErrorCode::Internal);
+    assert_eq!(svc.list_projects().len(), 1);
+    fs::remove_file(&state_dir).unwrap();
+}
+
+#[test]
+fn terminal_records_are_durable_and_tab_move_is_debounced() {
+    let tmp = TempDir::new();
+    let mut svc = open(&tmp);
+    let a = tmp.dir("a");
+    svc.add_project(&a, None, true).unwrap();
+    for n in 1..=3 {
+        svc.add_terminal(term(n, &a)).unwrap();
+    }
+    let order = |doc: &Value| -> Vec<String> {
+        doc["projects"][0]["worktrees"][0]["tab_order"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(order(&json(&tmp.state())), ["t_00000001", "t_00000002", "t_00000003"]);
+    svc.move_tab(&TermId::from_u32(3), 0).unwrap();
+    // Cosmetic: not on disk yet, but flushed on clean exit.
+    assert_eq!(order(&json(&tmp.state())), ["t_00000001", "t_00000002", "t_00000003"]);
+    svc.writer().flush().unwrap();
+    assert_eq!(order(&json(&tmp.state())), ["t_00000003", "t_00000001", "t_00000002"]);
+    svc.remove_terminal(&TermId::from_u32(1)).unwrap();
+    let doc = json(&tmp.state());
+    assert_eq!(order(&doc), ["t_00000003", "t_00000002"]);
+    assert_eq!(doc["terminals"].as_array().unwrap().len(), 2);
+    drop(svc);
+    let svc = open(&tmp);
+    let tabs: Vec<_> = svc
+        .workspace()
+        .tabs("a")
+        .unwrap()
+        .iter()
+        .map(|t| t.id.clone())
+        .collect();
+    assert_eq!(tabs, [TermId::from_u32(3), TermId::from_u32(2)]);
+}
+
+#[test]
+fn deleted_workspace_recovered_from_bak() {
+    let tmp = TempDir::new();
+    let a = tmp.dir("a");
+    {
+        let mut svc = open(&tmp);
+        svc.add_project(&a, None, true).unwrap();
+        svc.add_project(&tmp.dir("b"), None, true).unwrap();
+    }
+    fs::remove_file(tmp.state()).unwrap();
+    assert!(bak_path(&tmp.state()).exists());
+    let (mut svc, report) =
+        Service::open(store_env(), tmp.state(), EnvId::Native, false, ids()).expect("open from bak");
+    assert_eq!(report.source, Source::Backup);
+    // `.bak` holds the version before the last write.
+    assert_eq!(svc.list_projects().len(), 1);
+    assert!(!tmp.state().exists(), "recovery alone writes nothing");
+    svc.add_project(&tmp.dir("c"), None, true).unwrap();
+    assert!(tmp.state().exists(), "the next write republishes the primary");
+}
+
+#[test]
+fn both_files_bad_starts_empty_and_publishes_a_fresh_file() {
+    let tmp = TempDir::new();
+    let file = tmp.state();
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, b"{ not json").unwrap();
+    fs::write(bak_path(&file), b"also bad").unwrap();
+    let (svc, report) = Service::open(store_env(), file.clone(), EnvId::Native, false, ids()).unwrap();
+    assert_eq!(report.source, Source::Empty);
+    assert!(!report.problems.is_empty());
+    assert!(svc.list_projects().is_empty());
+    assert_eq!(json(&file)["version"], 1);
+    let quarantined = fs::read_dir(file.parent().unwrap())
+        .unwrap()
+        .filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().contains(".corrupt-"))
+        .count();
+    assert_eq!(quarantined, 2);
+}
+
+#[test]
+fn newer_version_refuses_to_open() {
+    let tmp = TempDir::new();
+    let file = tmp.state();
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, br#"{"version": 99, "env": "native", "projects": []}"#).unwrap();
+    let err = Service::open(store_env(), file.clone(), EnvId::Native, false, ids())
+        .err()
+        .expect("error");
+    assert!(matches!(err, OpenError::Load(_)));
+    assert!(err.to_string().contains("99"));
+    assert_eq!(
+        fs::read(&file).unwrap(),
+        br#"{"version": 99, "env": "native", "projects": []}"#
+    );
+}
+
+#[test]
+fn workspace_json_linux_paths_only() {
+    let tmp = TempDir::new();
+    let mut svc = open_with(&tmp, EnvId::Wsl("Test".into()));
+    let app = tmp.dir("app");
+    svc.add_project(&app, None, true).unwrap();
+    svc.add_terminal(term(1, &app)).unwrap();
+    for bad in ["C:\\app", "\\\\wsl$\\Test\\home\\app", "\\\\wsl.localhost\\Test\\home"] {
+        assert_eq!(
+            svc.add_project(bad, None, true).unwrap_err().code,
+            ErrorCode::BadRequest
+        );
+    }
+    let text = fs::read_to_string(tmp.state()).unwrap();
+    let doc: Value = serde_json::from_str(&text).unwrap();
+    fn walk(v: &Value, out: &mut Vec<String>) {
+        match v {
+            Value::String(s) => out.push(s.clone()),
+            Value::Array(a) => a.iter().for_each(|x| walk(x, out)),
+            Value::Object(o) => o.values().for_each(|x| walk(x, out)),
+            _ => {}
+        }
+    }
+    let mut strings = Vec::new();
+    walk(&doc, &mut strings);
+    for s in &strings {
+        assert!(!s.starts_with("\\\\"), "{s}");
+        let b = s.as_bytes();
+        assert!(
+            !(b.len() > 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\'),
+            "{s}"
+        );
+    }
+    assert_eq!(doc["env"], "wsl:Test");
+    assert_eq!(doc["projects"][0]["root"], app.as_str());
+    assert_eq!(doc["terminals"][0]["start_cwd"], app.as_str());
+}
+
+#[test]
+fn project_references_resolve_by_name_and_id() {
+    let tmp = TempDir::new();
+    let mut svc = open(&tmp);
+    let a = svc.add_project(&tmp.dir("a"), None, true).unwrap().value;
+    svc.add_project(&tmp.dir("b"), None, true).unwrap();
+    let wts = svc.worktrees(a.project.id.as_str()).unwrap();
+    assert_eq!(wts.len(), 1);
+    assert!(wts[0].is_main);
+    assert_eq!(wts[0].path, a.project.root);
+    let out = svc.update_project_order("b", 0).unwrap();
+    assert_eq!(out.events.len(), 2);
+    assert!(svc.update_project_order("b", 0).unwrap().events.is_empty());
+    assert_eq!(
+        svc.update_project_order("zz", 0).unwrap_err().code,
+        ErrorCode::ProjectNotFound
+    );
+}

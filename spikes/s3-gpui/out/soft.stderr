@@ -1,0 +1,134 @@
+[    97.5ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name is not activatable. Property change streams will not produce values.
+[   186.6ms INFO  gpui_renderer_wgpu::wgpu_context] Found 1 GPU adapter(s):
+[   186.7ms INFO  gpui_renderer_wgpu::wgpu_context]   - llvmpipe (LLVM 23.1.5, 256 bits) (vendor=0x10005, device=0x0000, backend=Gl, type=Cpu)
+[   186.7ms INFO  gpui_renderer_wgpu::wgpu_context] Testing adapter: llvmpipe (LLVM 23.1.5, 256 bits) (Gl)...
+[   226.1ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU (passed configuration test): llvmpipe (LLVM 23.1.5, 256 bits) (Gl)
+[   226.2ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU adapter: "llvmpipe (LLVM 23.1.5, 256 bits)" (Gl)
+[   381.2ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.NameHasNoOwner: Could not activate remote peer 'org.a11y.Bus': startup job failed. Property change streams will not produce values.
+[   805.0ms WARN  gpui_platform_linux::linux::platform] wayland: Unable to fallback on default cursor icon 'left_ptr' for theme 'default'
+[    73.7ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name is not activatable. Property change streams will not produce values.
+[   137.9ms INFO  gpui_renderer_wgpu::wgpu_context] Found 1 GPU adapter(s):
+[   139.1ms INFO  gpui_renderer_wgpu::wgpu_context]   - llvmpipe (LLVM 23.1.5, 256 bits) (vendor=0x10005, device=0x0000, backend=Gl, type=Cpu)
+[   139.4ms INFO  gpui_renderer_wgpu::wgpu_context] Testing adapter: llvmpipe (LLVM 23.1.5, 256 bits) (Gl)...
+[   157.9ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU (passed configuration test): llvmpipe (LLVM 23.1.5, 256 bits) (Gl)
+[   158.4ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU adapter: "llvmpipe (LLVM 23.1.5, 256 bits)" (Gl)
+[   307.0ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.NameHasNoOwner: Could not activate remote peer 'org.a11y.Bus': startup job failed. Property change streams will not produce values.
+[   499.4ms WARN  gpui_platform_linux::linux::platform] wayland: Unable to fallback on default cursor icon 'left_ptr' for theme 'default'
+[    13.5ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name is not activatable. Property change streams will not produce values.
+[    79.3ms INFO  gpui_renderer_wgpu::wgpu_context] Found 1 GPU adapter(s):
+[    79.4ms INFO  gpui_renderer_wgpu::wgpu_context]   - llvmpipe (LLVM 23.1.5, 256 bits) (vendor=0x10005, device=0x0000, backend=Gl, type=Cpu)
+[    79.4ms INFO  gpui_renderer_wgpu::wgpu_context] Testing adapter: llvmpipe (LLVM 23.1.5, 256 bits) (Gl)...
+[    88.5ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU (passed configuration test): llvmpipe (LLVM 23.1.5, 256 bits) (Gl)
+[    88.6ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU adapter: "llvmpipe (LLVM 23.1.5, 256 bits)" (Gl)
+[   194.5ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.NameHasNoOwner: Could not activate remote peer 'org.a11y.Bus': startup job failed. Property change streams will not produce values.
+[   342.3ms WARN  gpui_platform_linux::linux::platform] wayland: Unable to fallback on default cursor icon 'left_ptr' for theme 'default'
+[    29.3ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name is not activatable. Property change streams will not produce values.
+[    61.1ms INFO  gpui_renderer_wgpu::wgpu_context] Found 1 GPU adapter(s):
+[    61.7ms INFO  gpui_renderer_wgpu::wgpu_context]   - llvmpipe (LLVM 23.1.5, 256 bits) (vendor=0x10005, device=0x0000, backend=Gl, type=Cpu)
+[    62.1ms INFO  gpui_renderer_wgpu::wgpu_context] Testing adapter: llvmpipe (LLVM 23.1.5, 256 bits) (Gl)...
+[    70.6ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU (passed configuration test): llvmpipe (LLVM 23.1.5, 256 bits) (Gl)
+[    70.9ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU adapter: "llvmpipe (LLVM 23.1.5, 256 bits)" (Gl)
+[   141.6ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.NameHasNoOwner: Could not activate remote peer 'org.a11y.Bus': startup job failed. Property change streams will not produce values.
+[   334.0ms WARN  gpui_platform_linux::linux::platform] wayland: Unable to fallback on default cursor icon 'left_ptr' for theme 'default'
+[    73.1ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name is not activatable. Property change streams will not produce values.
+[   115.9ms INFO  gpui_renderer_wgpu::wgpu_context] Found 1 GPU adapter(s):
+[   122.5ms INFO  gpui_renderer_wgpu::wgpu_context]   - llvmpipe (LLVM 23.1.5, 256 bits) (vendor=0x10005, device=0x0000, backend=Gl, type=Cpu)
+[   123.0ms INFO  gpui_renderer_wgpu::wgpu_context] Testing adapter: llvmpipe (LLVM 23.1.5, 256 bits) (Gl)...
+[   133.3ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU (passed configuration test): llvmpipe (LLVM 23.1.5, 256 bits) (Gl)
+[   133.7ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU adapter: "llvmpipe (LLVM 23.1.5, 256 bits)" (Gl)
+[   226.3ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.NameHasNoOwner: Could not activate remote peer 'org.a11y.Bus': startup job failed. Property change streams will not produce values.
+[   399.8ms WARN  gpui_platform_linux::linux::platform] wayland: Unable to fallback on default cursor icon 'left_ptr' for theme 'default'
+[    32.6ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name is not activatable. Property change streams will not produce values.
+[    63.8ms INFO  gpui_renderer_wgpu::wgpu_context] Found 1 GPU adapter(s):
+[    64.9ms INFO  gpui_renderer_wgpu::wgpu_context]   - llvmpipe (LLVM 23.1.5, 256 bits) (vendor=0x10005, device=0x0000, backend=Gl, type=Cpu)
+[    65.3ms INFO  gpui_renderer_wgpu::wgpu_context] Testing adapter: llvmpipe (LLVM 23.1.5, 256 bits) (Gl)...
+[    91.4ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU (passed configuration test): llvmpipe (LLVM 23.1.5, 256 bits) (Gl)
+[    91.9ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU adapter: "llvmpipe (LLVM 23.1.5, 256 bits)" (Gl)
+[   135.2ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.NameHasNoOwner: Could not activate remote peer 'org.a11y.Bus': startup job failed. Property change streams will not produce values.
+[   335.2ms WARN  gpui_platform_linux::linux::platform] wayland: Unable to fallback on default cursor icon 'left_ptr' for theme 'default'
+[    11.6ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name is not activatable. Property change streams will not produce values.
+[    73.8ms INFO  gpui_renderer_wgpu::wgpu_context] Found 1 GPU adapter(s):
+[    74.3ms INFO  gpui_renderer_wgpu::wgpu_context]   - llvmpipe (LLVM 23.1.5, 256 bits) (vendor=0x10005, device=0x0000, backend=Gl, type=Cpu)
+[    74.4ms INFO  gpui_renderer_wgpu::wgpu_context] Testing adapter: llvmpipe (LLVM 23.1.5, 256 bits) (Gl)...
+[    95.8ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU (passed configuration test): llvmpipe (LLVM 23.1.5, 256 bits) (Gl)
+[    96.3ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU adapter: "llvmpipe (LLVM 23.1.5, 256 bits)" (Gl)
+[   197.4ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.NameHasNoOwner: Could not activate remote peer 'org.a11y.Bus': startup job failed. Property change streams will not produce values.
+[   563.1ms WARN  gpui_platform_linux::linux::platform] wayland: Unable to fallback on default cursor icon 'left_ptr' for theme 'default'
+[    26.8ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name is not activatable. Property change streams will not produce values.
+[   108.3ms INFO  gpui_renderer_wgpu::wgpu_context] Found 1 GPU adapter(s):
+[   108.4ms INFO  gpui_renderer_wgpu::wgpu_context]   - llvmpipe (LLVM 23.1.5, 256 bits) (vendor=0x10005, device=0x0000, backend=Gl, type=Cpu)
+[   108.4ms INFO  gpui_renderer_wgpu::wgpu_context] Testing adapter: llvmpipe (LLVM 23.1.5, 256 bits) (Gl)...
+[   119.2ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU (passed configuration test): llvmpipe (LLVM 23.1.5, 256 bits) (Gl)
+[   119.3ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU adapter: "llvmpipe (LLVM 23.1.5, 256 bits)" (Gl)
+[   164.5ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.NameHasNoOwner: Could not activate remote peer 'org.a11y.Bus': startup job failed. Property change streams will not produce values.
+[   511.5ms WARN  gpui_platform_linux::linux::platform] wayland: Unable to fallback on default cursor icon 'left_ptr' for theme 'default'
+[    52.9ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name is not activatable. Property change streams will not produce values.
+[    95.7ms INFO  gpui_renderer_wgpu::wgpu_context] Found 1 GPU adapter(s):
+[    96.1ms INFO  gpui_renderer_wgpu::wgpu_context]   - llvmpipe (LLVM 23.1.5, 256 bits) (vendor=0x10005, device=0x0000, backend=Gl, type=Cpu)
+[    96.6ms INFO  gpui_renderer_wgpu::wgpu_context] Testing adapter: llvmpipe (LLVM 23.1.5, 256 bits) (Gl)...
+[   108.9ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU (passed configuration test): llvmpipe (LLVM 23.1.5, 256 bits) (Gl)
+[   109.5ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU adapter: "llvmpipe (LLVM 23.1.5, 256 bits)" (Gl)
+[   151.1ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.NameHasNoOwner: Could not activate remote peer 'org.a11y.Bus': startup job failed. Property change streams will not produce values.
+[   353.6ms WARN  gpui_platform_linux::linux::platform] wayland: Unable to fallback on default cursor icon 'left_ptr' for theme 'default'
+[    62.2ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name is not activatable. Property change streams will not produce values.
+[   127.9ms INFO  gpui_renderer_wgpu::wgpu_context] Found 1 GPU adapter(s):
+[   131.6ms INFO  gpui_renderer_wgpu::wgpu_context]   - llvmpipe (LLVM 23.1.5, 256 bits) (vendor=0x10005, device=0x0000, backend=Gl, type=Cpu)
+[   131.6ms INFO  gpui_renderer_wgpu::wgpu_context] Testing adapter: llvmpipe (LLVM 23.1.5, 256 bits) (Gl)...
+[   159.1ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU (passed configuration test): llvmpipe (LLVM 23.1.5, 256 bits) (Gl)
+[   159.2ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU adapter: "llvmpipe (LLVM 23.1.5, 256 bits)" (Gl)
+[   251.5ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.NameHasNoOwner: Could not activate remote peer 'org.a11y.Bus': startup job failed. Property change streams will not produce values.
+[   449.7ms WARN  gpui_platform_linux::linux::platform] wayland: Unable to fallback on default cursor icon 'left_ptr' for theme 'default'
+[    78.5ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name is not activatable. Property change streams will not produce values.
+[   126.5ms INFO  gpui_renderer_wgpu::wgpu_context] Found 1 GPU adapter(s):
+[   127.0ms INFO  gpui_renderer_wgpu::wgpu_context]   - llvmpipe (LLVM 23.1.5, 256 bits) (vendor=0x10005, device=0x0000, backend=Gl, type=Cpu)
+[   127.3ms INFO  gpui_renderer_wgpu::wgpu_context] Testing adapter: llvmpipe (LLVM 23.1.5, 256 bits) (Gl)...
+[   138.6ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU (passed configuration test): llvmpipe (LLVM 23.1.5, 256 bits) (Gl)
+[   138.7ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU adapter: "llvmpipe (LLVM 23.1.5, 256 bits)" (Gl)
+[   183.1ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.NameHasNoOwner: Could not activate remote peer 'org.a11y.Bus': startup job failed. Property change streams will not produce values.
+[   403.0ms WARN  gpui_platform_linux::linux::platform] wayland: Unable to fallback on default cursor icon 'left_ptr' for theme 'default'
+[    18.1ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name is not activatable. Property change streams will not produce values.
+[    70.2ms INFO  gpui_renderer_wgpu::wgpu_context] Found 1 GPU adapter(s):
+[    70.3ms INFO  gpui_renderer_wgpu::wgpu_context]   - llvmpipe (LLVM 23.1.5, 256 bits) (vendor=0x10005, device=0x0000, backend=Gl, type=Cpu)
+[    70.3ms INFO  gpui_renderer_wgpu::wgpu_context] Testing adapter: llvmpipe (LLVM 23.1.5, 256 bits) (Gl)...
+[    82.8ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU (passed configuration test): llvmpipe (LLVM 23.1.5, 256 bits) (Gl)
+[    84.2ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU adapter: "llvmpipe (LLVM 23.1.5, 256 bits)" (Gl)
+[   136.3ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.NameHasNoOwner: Could not activate remote peer 'org.a11y.Bus': startup job failed. Property change streams will not produce values.
+[   343.9ms WARN  gpui_platform_linux::linux::platform] wayland: Unable to fallback on default cursor icon 'left_ptr' for theme 'default'
+[    89.2ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name is not activatable. Property change streams will not produce values.
+[   123.4ms INFO  gpui_renderer_wgpu::wgpu_context] Found 1 GPU adapter(s):
+[   123.5ms INFO  gpui_renderer_wgpu::wgpu_context]   - llvmpipe (LLVM 23.1.5, 256 bits) (vendor=0x10005, device=0x0000, backend=Gl, type=Cpu)
+[   123.5ms INFO  gpui_renderer_wgpu::wgpu_context] Testing adapter: llvmpipe (LLVM 23.1.5, 256 bits) (Gl)...
+[   142.3ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU (passed configuration test): llvmpipe (LLVM 23.1.5, 256 bits) (Gl)
+[   142.4ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU adapter: "llvmpipe (LLVM 23.1.5, 256 bits)" (Gl)
+[   198.1ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.NameHasNoOwner: Could not activate remote peer 'org.a11y.Bus': startup job failed. Property change streams will not produce values.
+[   398.7ms WARN  gpui_platform_linux::linux::platform] wayland: Unable to fallback on default cursor icon 'left_ptr' for theme 'default'
+[    60.1ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name is not activatable. Property change streams will not produce values.
+[   105.5ms INFO  gpui_renderer_wgpu::wgpu_context] Found 1 GPU adapter(s):
+[   105.5ms INFO  gpui_renderer_wgpu::wgpu_context]   - llvmpipe (LLVM 23.1.5, 256 bits) (vendor=0x10005, device=0x0000, backend=Gl, type=Cpu)
+[   105.6ms INFO  gpui_renderer_wgpu::wgpu_context] Testing adapter: llvmpipe (LLVM 23.1.5, 256 bits) (Gl)...
+[   120.9ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU (passed configuration test): llvmpipe (LLVM 23.1.5, 256 bits) (Gl)
+[   120.9ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU adapter: "llvmpipe (LLVM 23.1.5, 256 bits)" (Gl)
+[   233.7ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.NameHasNoOwner: Could not activate remote peer 'org.a11y.Bus': startup job failed. Property change streams will not produce values.
+[    32.8ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name is not activatable. Property change streams will not produce values.
+[    89.9ms INFO  gpui_renderer_wgpu::wgpu_context] Found 1 GPU adapter(s):
+[    90.0ms INFO  gpui_renderer_wgpu::wgpu_context]   - llvmpipe (LLVM 23.1.5, 256 bits) (vendor=0x10005, device=0x0000, backend=Gl, type=Cpu)
+[    90.0ms INFO  gpui_renderer_wgpu::wgpu_context] Testing adapter: llvmpipe (LLVM 23.1.5, 256 bits) (Gl)...
+[    99.7ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU (passed configuration test): llvmpipe (LLVM 23.1.5, 256 bits) (Gl)
+[   100.3ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU adapter: "llvmpipe (LLVM 23.1.5, 256 bits)" (Gl)
+[   191.0ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.NameHasNoOwner: Could not activate remote peer 'org.a11y.Bus': startup job failed. Property change streams will not produce values.
+[   387.5ms WARN  gpui_platform_linux::linux::platform] wayland: Unable to fallback on default cursor icon 'left_ptr' for theme 'default'
+[    90.1ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name is not activatable. Property change streams will not produce values.
+[   138.9ms INFO  gpui_renderer_wgpu::wgpu_context] Found 1 GPU adapter(s):
+[   139.0ms INFO  gpui_renderer_wgpu::wgpu_context]   - llvmpipe (LLVM 23.1.5, 256 bits) (vendor=0x10005, device=0x0000, backend=Gl, type=Cpu)
+[   139.0ms INFO  gpui_renderer_wgpu::wgpu_context] Testing adapter: llvmpipe (LLVM 23.1.5, 256 bits) (Gl)...
+[   150.9ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU (passed configuration test): llvmpipe (LLVM 23.1.5, 256 bits) (Gl)
+[   150.9ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU adapter: "llvmpipe (LLVM 23.1.5, 256 bits)" (Gl)
+[   254.6ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.NameHasNoOwner: Could not activate remote peer 'org.a11y.Bus': startup job failed. Property change streams will not produce values.
+[   416.2ms WARN  gpui_platform_linux::linux::platform] wayland: Unable to fallback on default cursor icon 'left_ptr' for theme 'default'
+[ 76376.3ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name is not activatable. Property change streams will not produce values.
+[ 76393.6ms INFO  gpui_renderer_wgpu::wgpu_context] Found 1 GPU adapter(s):
+[ 76393.7ms INFO  gpui_renderer_wgpu::wgpu_context]   - llvmpipe (LLVM 23.1.5, 256 bits) (vendor=0x10005, device=0x0000, backend=Gl, type=Cpu)
+[ 76393.8ms INFO  gpui_renderer_wgpu::wgpu_context] Testing adapter: llvmpipe (LLVM 23.1.5, 256 bits) (Gl)...
+[ 76401.2ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU (passed configuration test): llvmpipe (LLVM 23.1.5, 256 bits) (Gl)
+[ 76401.3ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU adapter: "llvmpipe (LLVM 23.1.5, 256 bits)" (Gl)
+[ 76533.1ms WARN  gpui_platform_linux::linux::platform] wayland: Unable to fallback on default cursor icon 'left_ptr' for theme 'default'

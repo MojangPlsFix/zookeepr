@@ -21,6 +21,9 @@ shift
 export NEXTEST_NO_TESTS=${NEXTEST_NO_TESTS:-pass}
 export CARGO_MUTANTS_MINIMUM_TEST_TIMEOUT=${CARGO_MUTANTS_MINIMUM_TEST_TIMEOUT:-10}
 # Scratch copies have no third_party/ or target/: link the libghostty-vt archive built here (ghostty-vt-sys build.rs).
+# Scratch trees build their own target/ (GBs each): keep them on disk, not on a /tmp tmpfs.
+export TMPDIR=${MUTANTS_TMPDIR:-$PWD/target/mutants-tmp}
+mkdir -p "$TMPDIR"
 export GHOSTTY_VT_LIB_DIR=${GHOSTTY_VT_LIB_DIR:-$PWD/target/ghostty-vt}
 [[ -f $GHOSTTY_VT_LIB_DIR/x86_64-linux-gnu/lib/libghostty-vt.a ]] || just vt-lib x86_64-linux-gnu
 out=${MUTANTS_OUTPUT:-.}

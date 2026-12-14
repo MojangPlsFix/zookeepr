@@ -1,0 +1,40 @@
+== x11 (timing): WAYLAND_DISPLAY=
+# loadavg at start: 5.02 16.36 18.16
+# first-frame: 1 cold + 10 warm
+S3 run=0 reexec added_ms=2.15 exec_to_main_ms=1.35
+S3 run=0 env compositor="X11" wayland_display="" display=":0" adapter="\"llvmpipe (LLVM 23.1.5, 256 bits)\" (Vulkan)" gpu_device="llvmpipe (LLVM 23.1.5, 256 bits)" gpu_driver="llvmpipe Mesa 26.2.8 (LLVM 23.1.5)" software=true scale=1 viewport=Size { 1640px × 1080px } active=true
+S3 run=0 first-frame painted_ms=120.5 presented_ms=159.0 gpu_fds=0 threads=63 rss_kib=154028 anon_kib=45876 file_kib=86404
+S3 run=1 reexec added_ms=2.04 exec_to_main_ms=1.30
+S3 run=1 env compositor="X11" wayland_display="" display=":0" adapter="\"llvmpipe (LLVM 23.1.5, 256 bits)\" (Vulkan)" gpu_device="llvmpipe (LLVM 23.1.5, 256 bits)" gpu_driver="llvmpipe Mesa 26.2.8 (LLVM 23.1.5)" software=true scale=1 viewport=Size { 1640px × 1080px } active=true
+S3 run=1 first-frame painted_ms=117.7 presented_ms=148.6 gpu_fds=0 threads=63 rss_kib=154380 anon_kib=46024 file_kib=86608
+S3 run=2 reexec added_ms=2.03 exec_to_main_ms=1.35
+S3 run=2 env compositor="X11" wayland_display="" display=":0" adapter="\"llvmpipe (LLVM 23.1.5, 256 bits)\" (Vulkan)" gpu_device="llvmpipe (LLVM 23.1.5, 256 bits)" gpu_driver="llvmpipe Mesa 26.2.8 (LLVM 23.1.5)" software=true scale=1 viewport=Size { 1640px × 1080px } active=true
+S3 run=2 first-frame painted_ms=106.0 presented_ms=138.7 gpu_fds=0 threads=63 rss_kib=155392 anon_kib=46116 file_kib=87528
+S3 run=3 reexec added_ms=2.10 exec_to_main_ms=1.32
+S3 run=3 env compositor="X11" wayland_display="" display=":0" adapter="\"llvmpipe (LLVM 23.1.5, 256 bits)\" (Vulkan)" gpu_device="llvmpipe (LLVM 23.1.5, 256 bits)" gpu_driver="llvmpipe Mesa 26.2.8 (LLVM 23.1.5)" software=true scale=1 viewport=Size { 1640px × 1080px } active=true
+S3 run=3 first-frame painted_ms=112.6 presented_ms=146.3 gpu_fds=0 threads=63 rss_kib=155080 anon_kib=45992 file_kib=87340
+S3 run=4 reexec added_ms=2.12 exec_to_main_ms=1.37
+S3 run=4 env compositor="X11" wayland_display="" display=":0" adapter="\"llvmpipe (LLVM 23.1.5, 256 bits)\" (Vulkan)" gpu_device="llvmpipe (LLVM 23.1.5, 256 bits)" gpu_driver="llvmpipe Mesa 26.2.8 (LLVM 23.1.5)" software=true scale=1 viewport=Size { 1640px × 1080px } active=true
+S3 run=4 first-frame painted_ms=116.4 presented_ms=153.3 gpu_fds=0 threads=63 rss_kib=154668 anon_kib=45892 file_kib=87028
+S3 run=5 reexec added_ms=2.02 exec_to_main_ms=1.40
+S3 run=5 env compositor="X11" wayland_display="" display=":0" adapter="\"llvmpipe (LLVM 23.1.5, 256 bits)\" (Vulkan)" gpu_device="llvmpipe (LLVM 23.1.5, 256 bits)" gpu_driver="llvmpipe Mesa 26.2.8 (LLVM 23.1.5)" software=true scale=1 viewport=Size { 1640px × 1080px } active=true
+S3 run=5 first-frame painted_ms=121.1 presented_ms=160.3 gpu_fds=0 threads=63 rss_kib=154080 anon_kib=46004 file_kib=86328
+S3 run=6 reexec added_ms=2.31 exec_to_main_ms=1.88
+S3 run=6 env compositor="X11" wayland_display="" display=":0" adapter="\"llvmpipe (LLVM 23.1.5, 256 bits)\" (Vulkan)" gpu_device="llvmpipe (LLVM 23.1.5, 256 bits)" gpu_driver="llvmpipe Mesa 26.2.8 (LLVM 23.1.5)" software=true scale=1 viewport=Size { 1640px × 1080px } active=true
+S3 run=6 first-frame painted_ms=167.2 presented_ms=225.2 gpu_fds=0 threads=63 rss_kib=155140 anon_kib=46108 file_kib=87284
+S3 run=7 reexec added_ms=3.44 exec_to_main_ms=1.85
+S3 run=7 env compositor="X11" wayland_display="" display=":0" adapter="\"llvmpipe (LLVM 23.1.5, 256 bits)\" (Vulkan)" gpu_device="llvmpipe (LLVM 23.1.5, 256 bits)" gpu_driver="llvmpipe Mesa 26.2.8 (LLVM 23.1.5)" software=true scale=1 viewport=Size { 1640px × 1080px } active=true
+S3 run=7 first-frame painted_ms=165.0 presented_ms=203.6 gpu_fds=0 threads=62 rss_kib=155448 anon_kib=46196 file_kib=87504
+S3 run=8 reexec added_ms=2.67 exec_to_main_ms=1.39
+S3 run=8 env compositor="X11" wayland_display="" display=":0" adapter="\"llvmpipe (LLVM 23.1.5, 256 bits)\" (Vulkan)" gpu_device="llvmpipe (LLVM 23.1.5, 256 bits)" gpu_driver="llvmpipe Mesa 26.2.8 (LLVM 23.1.5)" software=true scale=1 viewport=Size { 1640px × 1080px } active=true
+S3 run=8 first-frame painted_ms=121.5 presented_ms=154.3 gpu_fds=0 threads=63 rss_kib=154276 anon_kib=45684 file_kib=86844
+S3 run=9 reexec added_ms=2.04 exec_to_main_ms=1.38
+S3 run=9 env compositor="X11" wayland_display="" display=":0" adapter="\"llvmpipe (LLVM 23.1.5, 256 bits)\" (Vulkan)" gpu_device="llvmpipe (LLVM 23.1.5, 256 bits)" gpu_driver="llvmpipe Mesa 26.2.8 (LLVM 23.1.5)" software=true scale=1 viewport=Size { 1640px × 1080px } active=true
+S3 run=9 first-frame painted_ms=105.3 presented_ms=134.3 gpu_fds=0 threads=63 rss_kib=154944 anon_kib=46044 file_kib=87152
+S3 run=10 reexec added_ms=2.00 exec_to_main_ms=1.28
+S3 run=10 env compositor="X11" wayland_display="" display=":0" adapter="\"llvmpipe (LLVM 23.1.5, 256 bits)\" (Vulkan)" gpu_device="llvmpipe (LLVM 23.1.5, 256 bits)" gpu_driver="llvmpipe Mesa 26.2.8 (LLVM 23.1.5)" software=true scale=1 viewport=Size { 1640px × 1080px } active=true
+S3 run=10 first-frame painted_ms=113.3 presented_ms=145.3 gpu_fds=0 threads=63 rss_kib=155364 anon_kib=46380 file_kib=87236
+# bench: 10s full redraw after 1s warm-up
+S3 bench frames=563 mean_fps=56.4 p5_fps=31.3 p50_frame_ms=16.70 p95_frame_ms=32.00 max_frame_ms=48.27 missing_glyphs=0 rss_kib=171768 anon_kib=46764 file_kib=87336
+# loadavg at end: 6.09 16.02 18.02
+S3 summary warm_runs=10 first_frame_presented_p50_ms=148.6 p95_ms=225.2 painted_p95_ms=167.2 reexec_added_p50_ms=2.04 p95_ms=3.44

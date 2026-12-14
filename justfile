@@ -270,7 +270,8 @@ mutants-diff base="origin/main": _mutants-tools
 [group('mutants')]
 mutants *args: _mutants-tools
     [ -f target/ghostty-vt/x86_64-linux-gnu/lib/libghostty-vt.a ] || just vt-lib x86_64-linux-gnu
-    GHOSTTY_VT_LIB_DIR="$PWD/target/ghostty-vt" cargo mutants --jobs 2 {{ args }}
+    mkdir -p target/mutants-tmp
+    TMPDIR="$PWD/target/mutants-tmp" GHOSTTY_VT_LIB_DIR="$PWD/target/ghostty-vt" cargo mutants {{ args }}
 
 # Merge mutants.out* directories, print the caught ratio, write target/mutants-report/report.{md,html}; fails below 90 %.
 [group('mutants')]

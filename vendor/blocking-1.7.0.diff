@@ -1,0 +1,22 @@
+diff -r a/blocking-1.7.0/src/lib.rs b/blocking-1.7.0/src/lib.rs
+--- a/blocking-1.7.0/src/lib.rs	2006-07-24 03:21:28.000000000 +0200
++++ b/blocking-1.7.0/src/lib.rs	2026-12-14 03:11:14.108407397 +0100
+@@ -298,11 +298,13 @@
+             let (lock, res) = self.cvar.wait_timeout(inner, timeout).unwrap();
+             inner = lock;
+ 
+-            // If there are too many threads active in the pool, stop this thread.
+-            if (Some(inner.thread_count) > inner.thread_limit.map(NonZeroUsize::get))
+-                // If there are no tasks after a while, stop this thread.
+-                && (res.timed_out() && inner.queue.is_empty())
+-            {
++            // zookeepr patch (upstream smol-rs/blocking#84, fixes #83): stop this thread when no
++            // work is queued and it either timed out idle or the pool is over its thread limit.
++            // 1.7.0 required both, so idle threads below the limit woke every 500 ms forever.
++            let over_limit = inner
++                .thread_limit
++                .map_or(false, |limit| inner.thread_count > limit.get());
++            if inner.queue.is_empty() && (res.timed_out() || over_limit) {
+                 inner.idle_count -= 1;
+                 inner.thread_count -= 1;
+                 break;

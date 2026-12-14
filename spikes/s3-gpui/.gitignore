@@ -1,0 +1,4 @@
+/target/
+/fonts/*.ttf
+/.egl/
+out/headless-*.png

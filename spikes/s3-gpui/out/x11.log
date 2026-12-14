@@ -1,0 +1,72 @@
+== x11: WAYLAND_DISPLAY=
+# loadavg at start: 27.29 17.81 12.42
+# first-frame: 1 cold + 10 warm
+S3 run=0 reexec added_ms=6.89 exec_to_main_ms=6.27
+S3 run=0 env compositor="X11" wayland_display="" display=":0" adapter="\"llvmpipe (LLVM 23.1.5, 256 bits)\" (Vulkan)" gpu_device="llvmpipe (LLVM 23.1.5, 256 bits)" gpu_driver="llvmpipe Mesa 26.2.8 (LLVM 23.1.5)" software=true scale=1 viewport=Size { 1640px × 1080px } active=true
+S3 run=0 first-frame painted_ms=385.8 presented_ms=465.2 gpu_fds=0 threads=62 rss_kib=152272 anon_kib=45792 file_kib=84732
+S3 run=1 reexec added_ms=12.00 exec_to_main_ms=2.43
+S3 run=1 env compositor="X11" wayland_display="" display=":0" adapter="\"llvmpipe (LLVM 23.1.5, 256 bits)\" (Vulkan)" gpu_device="llvmpipe (LLVM 23.1.5, 256 bits)" gpu_driver="llvmpipe Mesa 26.2.8 (LLVM 23.1.5)" software=true scale=1 viewport=Size { 1640px × 1080px } active=true
+S3 run=1 first-frame painted_ms=406.6 presented_ms=643.9 gpu_fds=0 threads=62 rss_kib=152256 anon_kib=45632 file_kib=84876
+S3 run=2 reexec added_ms=9.28 exec_to_main_ms=2.76
+S3 run=2 env compositor="X11" wayland_display="" display=":0" adapter="\"llvmpipe (LLVM 23.1.5, 256 bits)\" (Vulkan)" gpu_device="llvmpipe (LLVM 23.1.5, 256 bits)" gpu_driver="llvmpipe Mesa 26.2.8 (LLVM 23.1.5)" software=true scale=1 viewport=Size { 1640px × 1080px } active=true
+S3 run=2 first-frame painted_ms=364.2 presented_ms=450.5 gpu_fds=0 threads=62 rss_kib=152912 anon_kib=45888 file_kib=85276
+S3 run=3 reexec added_ms=11.20 exec_to_main_ms=6.33
+S3 run=3 env compositor="X11" wayland_display="" display=":0" adapter="\"llvmpipe (LLVM 23.1.5, 256 bits)\" (Vulkan)" gpu_device="llvmpipe (LLVM 23.1.5, 256 bits)" gpu_driver="llvmpipe Mesa 26.2.8 (LLVM 23.1.5)" software=true scale=1 viewport=Size { 1640px × 1080px } active=true
+S3 run=3 first-frame painted_ms=517.3 presented_ms=677.5 gpu_fds=0 threads=62 rss_kib=152660 anon_kib=45904 file_kib=85008
+S3 run=4 reexec added_ms=17.65 exec_to_main_ms=2.67
+S3 run=4 env compositor="X11" wayland_display="" display=":0" adapter="\"llvmpipe (LLVM 23.1.5, 256 bits)\" (Vulkan)" gpu_device="llvmpipe (LLVM 23.1.5, 256 bits)" gpu_driver="llvmpipe Mesa 26.2.8 (LLVM 23.1.5)" software=true scale=1 viewport=Size { 1640px × 1080px } active=true
+S3 run=4 first-frame painted_ms=408.7 presented_ms=539.4 gpu_fds=0 threads=63 rss_kib=152564 anon_kib=45872 file_kib=84944
+S3 run=5 reexec added_ms=5.83 exec_to_main_ms=6.22
+S3 run=5 env compositor="X11" wayland_display="" display=":0" adapter="\"llvmpipe (LLVM 23.1.5, 256 bits)\" (Vulkan)" gpu_device="llvmpipe (LLVM 23.1.5, 256 bits)" gpu_driver="llvmpipe Mesa 26.2.8 (LLVM 23.1.5)" software=true scale=1 viewport=Size { 1640px × 1080px } active=true
+S3 run=5 first-frame painted_ms=258.4 presented_ms=328.6 gpu_fds=0 threads=62 rss_kib=152660 anon_kib=45624 file_kib=85288
+S3 run=6 reexec added_ms=3.97 exec_to_main_ms=2.38
+S3 run=6 env compositor="X11" wayland_display="" display=":0" adapter="\"llvmpipe (LLVM 23.1.5, 256 bits)\" (Vulkan)" gpu_device="llvmpipe (LLVM 23.1.5, 256 bits)" gpu_driver="llvmpipe Mesa 26.2.8 (LLVM 23.1.5)" software=true scale=1 viewport=Size { 1640px × 1080px } active=true
+S3 run=6 first-frame painted_ms=177.7 presented_ms=221.9 gpu_fds=0 threads=63 rss_kib=153248 anon_kib=46152 file_kib=85348
+S3 run=7 reexec added_ms=3.01 exec_to_main_ms=1.73
+S3 run=7 env compositor="X11" wayland_display="" display=":0" adapter="\"llvmpipe (LLVM 23.1.5, 256 bits)\" (Vulkan)" gpu_device="llvmpipe (LLVM 23.1.5, 256 bits)" gpu_driver="llvmpipe Mesa 26.2.8 (LLVM 23.1.5)" software=true scale=1 viewport=Size { 1640px × 1080px } active=true
+S3 run=7 first-frame painted_ms=145.6 presented_ms=201.0 gpu_fds=0 threads=63 rss_kib=152804 anon_kib=45844 file_kib=85212
+S3 run=8 reexec added_ms=2.39 exec_to_main_ms=1.52
+S3 run=8 env compositor="X11" wayland_display="" display=":0" adapter="\"llvmpipe (LLVM 23.1.5, 256 bits)\" (Vulkan)" gpu_device="llvmpipe (LLVM 23.1.5, 256 bits)" gpu_driver="llvmpipe Mesa 26.2.8 (LLVM 23.1.5)" software=true scale=1 viewport=Size { 1640px × 1080px } active=true
+S3 run=8 first-frame painted_ms=155.6 presented_ms=213.9 gpu_fds=0 threads=63 rss_kib=152384 anon_kib=46048 file_kib=84588
+S3 run=9 reexec added_ms=2.77 exec_to_main_ms=2.01
+S3 run=9 env compositor="X11" wayland_display="" display=":0" adapter="\"llvmpipe (LLVM 23.1.5, 256 bits)\" (Vulkan)" gpu_device="llvmpipe (LLVM 23.1.5, 256 bits)" gpu_driver="llvmpipe Mesa 26.2.8 (LLVM 23.1.5)" software=true scale=1 viewport=Size { 1640px × 1080px } active=true
+S3 run=9 first-frame painted_ms=233.0 presented_ms=290.8 gpu_fds=0 threads=63 rss_kib=152700 anon_kib=45792 file_kib=85160
+S3 run=10 reexec added_ms=3.01 exec_to_main_ms=2.38
+S3 run=10 env compositor="X11" wayland_display="" display=":0" adapter="\"llvmpipe (LLVM 23.1.5, 256 bits)\" (Vulkan)" gpu_device="llvmpipe (LLVM 23.1.5, 256 bits)" gpu_driver="llvmpipe Mesa 26.2.8 (LLVM 23.1.5)" software=true scale=1 viewport=Size { 1640px × 1080px } active=true
+S3 run=10 first-frame painted_ms=477.4 presented_ms=596.0 gpu_fds=0 threads=62 rss_kib=152440 anon_kib=45860 file_kib=84832
+# B9 font fixture, windowed (assets/fonts/)
+S3 reexec added_ms=3.09 exec_to_main_ms=3.46
+S3 fixture compositor="X11" adapter="\"llvmpipe (LLVM 23.1.5, 256 bits)\" (Vulkan)" scale=1 paints=3 manifest_errors=0 missing_glyphs=0 advance_px=7.800 cell_dev_px=8x15 arrow_run_ligated=true
+# idle: 3 x 60s, unfocused (focus thief window from a second process)
+S3 reexec added_ms=10.29 exec_to_main_ms=6.53
+S3 start pid=822209
+S3 activation active=true
+S3 env compositor="X11" wayland_display="" display=":0" adapter="\"llvmpipe (LLVM 23.1.5, 256 bits)\" (Vulkan)" gpu_device="llvmpipe (LLVM 23.1.5, 256 bits)" gpu_driver="llvmpipe Mesa 26.2.8 (LLVM 23.1.5)" software=true scale=1 viewport=Size { 1640px × 1080px } active=true
+S3 first-frame painted_ms=353.4 presented_ms=415.9 gpu_fds=0 threads=63 rss_kib=152452 anon_kib=46020 file_kib=84684
+S3 activation active=false
+S3 idle-window index=1 secs=60 switches=8 per_s=0.13 active=false paints=0 top=Timer:3,s3-gpui:2,Worker-7:2,Worker-13:1
+S3 idle-window index=2 secs=60 switches=6 per_s=0.10 active=false paints=0 top=s3-gpui:2,Timer:2,Worker-3:1,Worker-9:1
+S3 idle-window index=3 secs=60 switches=9 per_s=0.15 active=false paints=0 top=s3-gpui:4,Worker-5:2,Timer:2,Worker-8:1
+S3 idle-done missing_glyphs=0 rss_kib=161356 anon_kib=46540 file_kib=84812
+S3 smaps phase=idle-done rss=161608 pss=118223 pss_anon=46792 pss_file=41427 pss_shmem=30004 private=77844 anon_total=46792 anon_maps=43360/43352 binary=20008/1088 gpu_shm=30004/0 libs=9484/400 llvm=49832/1328 mesa=8668/372
+S3 smaps-top phase=idle-done top=libLLVM.so.23.1:49832,memfd:allocation_fd_(deleted):30004,[heap]:24744,s3-gpui:20008,[anon]:18476,libvulkan_lvp.so:8668,libc.so.6:1808,libstdc++.so.6.0.36:1588,libm.so.6:660,libvulkan.so.1.4.363:588
+# bench: 10s full redraw after 1s warm-up
+S3 bench frames=199 mean_fps=19.8 p5_fps=12.7 p50_frame_ms=50.29 p95_frame_ms=78.75 max_frame_ms=103.06 missing_glyphs=0 rss_kib=170384 anon_kib=47020 file_kib=85696
+# tray: zero-window mode, 60s idle
+S3 first-frame painted_ms=376.3 presented_ms=452.8 gpu_fds=0 threads=63 rss_kib=152212 anon_kib=45724 file_kib=84740
+S3 tray phase=windowed gpu_fds=0 threads=61 windows=1 windowed=true compositor="X11" events=0 rss_kib=152344 anon_kib=45728 file_kib=84868
+S3 tray phase=window-closed gpu_fds=0 threads=59 windows=0 windowed=true compositor="X11" events=0 rss_kib=128144 anon_kib=39360 file_kib=85060
+S3 tray-event n=1
+S3 tray-event n=2
+S3 tray-event n=3
+S3 tray phase=headless-settled gpu_fds=0 threads=24 windows=0 windowed=false compositor="headless" events=3 rss_kib=106224 anon_kib=31152 file_kib=75072
+S3 smaps phase=tray-settled rss=106280 pss=103004 pss_anon=31208 pss_file=71786 pss_shmem=0 private=102592 anon_total=31208 anon_maps=28492/28484 binary=20200/1088 libs=7636/252 llvm=49896/1328
+S3 smaps-top phase=tray-settled top=libLLVM.so.23.1:49896,[heap]:24188,s3-gpui:20200,[anon]:4168,libc.so.6:1796,libstdc++.so.6.0.36:1588,libm.so.6:672,DejaVuSans.ttf:376,libxkbcommon.so.0.13.1:336,libzstd.so.1.6.0:332
+S3 tray phase=headless-trimmed gpu_fds=0 threads=24 windows=0 windowed=false compositor="headless" events=3 rss_kib=84100 anon_kib=9028 file_kib=75072
+S3 smaps phase=tray-trimmed rss=84464 pss=81187 pss_anon=9392 pss_file=71794 pss_shmem=0 private=80788 anon_total=9392 anon_maps=6368/6360 binary=20200/1088 libs=7636/252 llvm=49896/1328
+S3 smaps-top phase=tray-trimmed top=libLLVM.so.23.1:49896,s3-gpui:20200,[heap]:3164,[anon]:3068,libc.so.6:1796,libstdc++.so.6.0.36:1588,libm.so.6:672,DejaVuSans.ttf:376,libxkbcommon.so.0.13.1:336,libzstd.so.1.6.0:332
+S3 tray-idle secs=60 switches=7 per_s=0.12 top=s3-gpui:3,Timer:2,Worker-1:1,Worker-2:1
+S3 first-frame painted_ms=76898.8 presented_ms=77003.5 gpu_fds=0 threads=61 rss_kib=155248 anon_kib=48284 file_kib=85216
+S3 tray phase=reopened ok=true
+S3 tray phase=reopened gpu_fds=0 threads=61 windows=1 windowed=true compositor="X11" events=3 rss_kib=164036 anon_kib=48816 file_kib=85216
+S3 summary warm_runs=10 first_frame_presented_p50_ms=328.6 p95_ms=677.5 painted_p95_ms=517.3 reexec_added_p50_ms=3.97 p95_ms=17.65

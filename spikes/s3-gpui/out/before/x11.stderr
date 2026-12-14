@@ -1,0 +1,159 @@
+[    10.0ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name is not activatable. Property change streams will not produce values.
+WARNING: dzn is not a conformant Vulkan implementation, testing use only.
+Dropped Escape call with ulEscapeCode : 0x03007703
+MESA: error: ID3D12DeviceFactory::CreateDevice failed
+[   449.3ms INFO  gpui_renderer_wgpu::wgpu_context] Found 1 GPU adapter(s):
+[   449.4ms INFO  gpui_renderer_wgpu::wgpu_context]   - llvmpipe (LLVM 23.1.5, 256 bits) (vendor=0x10005, device=0x0000, backend=Vulkan, type=Cpu)
+[   449.4ms INFO  gpui_renderer_wgpu::wgpu_context] Testing adapter: llvmpipe (LLVM 23.1.5, 256 bits) (Vulkan)...
+[   462.9ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU (passed configuration test): llvmpipe (LLVM 23.1.5, 256 bits) (Vulkan)
+[   462.9ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU adapter: "llvmpipe (LLVM 23.1.5, 256 bits)" (Vulkan)
+[   542.6ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.NameHasNoOwner: Could not activate remote peer 'org.a11y.Bus': startup job failed. Property change streams will not produce values.
+[     8.4ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name is not activatable. Property change streams will not produce values.
+WARNING: dzn is not a conformant Vulkan implementation, testing use only.
+Dropped Escape call with ulEscapeCode : 0x03007703
+MESA: error: ID3D12DeviceFactory::CreateDevice failed
+[   424.9ms INFO  gpui_renderer_wgpu::wgpu_context] Found 1 GPU adapter(s):
+[   424.9ms INFO  gpui_renderer_wgpu::wgpu_context]   - llvmpipe (LLVM 23.1.5, 256 bits) (vendor=0x10005, device=0x0000, backend=Vulkan, type=Cpu)
+[   424.9ms INFO  gpui_renderer_wgpu::wgpu_context] Testing adapter: llvmpipe (LLVM 23.1.5, 256 bits) (Vulkan)...
+[   437.9ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU (passed configuration test): llvmpipe (LLVM 23.1.5, 256 bits) (Vulkan)
+[   437.9ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU adapter: "llvmpipe (LLVM 23.1.5, 256 bits)" (Vulkan)
+[   511.2ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.NameHasNoOwner: Could not activate remote peer 'org.a11y.Bus': startup job failed. Property change streams will not produce values.
+[     8.2ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name is not activatable. Property change streams will not produce values.
+WARNING: dzn is not a conformant Vulkan implementation, testing use only.
+Dropped Escape call with ulEscapeCode : 0x03007703
+MESA: error: ID3D12DeviceFactory::CreateDevice failed
+[   423.9ms INFO  gpui_renderer_wgpu::wgpu_context] Found 1 GPU adapter(s):
+[   423.9ms INFO  gpui_renderer_wgpu::wgpu_context]   - llvmpipe (LLVM 23.1.5, 256 bits) (vendor=0x10005, device=0x0000, backend=Vulkan, type=Cpu)
+[   424.0ms INFO  gpui_renderer_wgpu::wgpu_context] Testing adapter: llvmpipe (LLVM 23.1.5, 256 bits) (Vulkan)...
+[   436.7ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU (passed configuration test): llvmpipe (LLVM 23.1.5, 256 bits) (Vulkan)
+[   436.7ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU adapter: "llvmpipe (LLVM 23.1.5, 256 bits)" (Vulkan)
+[   515.2ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.NameHasNoOwner: Could not activate remote peer 'org.a11y.Bus': startup job failed. Property change streams will not produce values.
+[     8.7ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name is not activatable. Property change streams will not produce values.
+WARNING: dzn is not a conformant Vulkan implementation, testing use only.
+Dropped Escape call with ulEscapeCode : 0x03007703
+MESA: error: ID3D12DeviceFactory::CreateDevice failed
+[   414.6ms INFO  gpui_renderer_wgpu::wgpu_context] Found 1 GPU adapter(s):
+[   414.6ms INFO  gpui_renderer_wgpu::wgpu_context]   - llvmpipe (LLVM 23.1.5, 256 bits) (vendor=0x10005, device=0x0000, backend=Vulkan, type=Cpu)
+[   414.7ms INFO  gpui_renderer_wgpu::wgpu_context] Testing adapter: llvmpipe (LLVM 23.1.5, 256 bits) (Vulkan)...
+[   427.2ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU (passed configuration test): llvmpipe (LLVM 23.1.5, 256 bits) (Vulkan)
+[   427.3ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU adapter: "llvmpipe (LLVM 23.1.5, 256 bits)" (Vulkan)
+[   505.0ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.NameHasNoOwner: Could not activate remote peer 'org.a11y.Bus': startup job failed. Property change streams will not produce values.
+[     8.5ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name is not activatable. Property change streams will not produce values.
+WARNING: dzn is not a conformant Vulkan implementation, testing use only.
+Dropped Escape call with ulEscapeCode : 0x03007703
+MESA: error: ID3D12DeviceFactory::CreateDevice failed
+[   424.6ms INFO  gpui_renderer_wgpu::wgpu_context] Found 1 GPU adapter(s):
+[   424.6ms INFO  gpui_renderer_wgpu::wgpu_context]   - llvmpipe (LLVM 23.1.5, 256 bits) (vendor=0x10005, device=0x0000, backend=Vulkan, type=Cpu)
+[   424.6ms INFO  gpui_renderer_wgpu::wgpu_context] Testing adapter: llvmpipe (LLVM 23.1.5, 256 bits) (Vulkan)...
+[   437.6ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU (passed configuration test): llvmpipe (LLVM 23.1.5, 256 bits) (Vulkan)
+[   437.7ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU adapter: "llvmpipe (LLVM 23.1.5, 256 bits)" (Vulkan)
+[   512.7ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.NameHasNoOwner: Could not activate remote peer 'org.a11y.Bus': startup job failed. Property change streams will not produce values.
+[     8.1ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name is not activatable. Property change streams will not produce values.
+WARNING: dzn is not a conformant Vulkan implementation, testing use only.
+Dropped Escape call with ulEscapeCode : 0x03007703
+MESA: error: ID3D12DeviceFactory::CreateDevice failed
+[   415.1ms INFO  gpui_renderer_wgpu::wgpu_context] Found 1 GPU adapter(s):
+[   415.1ms INFO  gpui_renderer_wgpu::wgpu_context]   - llvmpipe (LLVM 23.1.5, 256 bits) (vendor=0x10005, device=0x0000, backend=Vulkan, type=Cpu)
+[   415.1ms INFO  gpui_renderer_wgpu::wgpu_context] Testing adapter: llvmpipe (LLVM 23.1.5, 256 bits) (Vulkan)...
+[   428.5ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU (passed configuration test): llvmpipe (LLVM 23.1.5, 256 bits) (Vulkan)
+[   428.5ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU adapter: "llvmpipe (LLVM 23.1.5, 256 bits)" (Vulkan)
+[   460.7ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.NameHasNoOwner: Could not activate remote peer 'org.a11y.Bus': startup job failed. Property change streams will not produce values.
+[     8.5ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name is not activatable. Property change streams will not produce values.
+WARNING: dzn is not a conformant Vulkan implementation, testing use only.
+Dropped Escape call with ulEscapeCode : 0x03007703
+MESA: error: ID3D12DeviceFactory::CreateDevice failed
+[   413.2ms INFO  gpui_renderer_wgpu::wgpu_context] Found 1 GPU adapter(s):
+[   413.3ms INFO  gpui_renderer_wgpu::wgpu_context]   - llvmpipe (LLVM 23.1.5, 256 bits) (vendor=0x10005, device=0x0000, backend=Vulkan, type=Cpu)
+[   413.3ms INFO  gpui_renderer_wgpu::wgpu_context] Testing adapter: llvmpipe (LLVM 23.1.5, 256 bits) (Vulkan)...
+[   426.1ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU (passed configuration test): llvmpipe (LLVM 23.1.5, 256 bits) (Vulkan)
+[   426.2ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU adapter: "llvmpipe (LLVM 23.1.5, 256 bits)" (Vulkan)
+[   459.1ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.NameHasNoOwner: Could not activate remote peer 'org.a11y.Bus': startup job failed. Property change streams will not produce values.
+[     8.5ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name is not activatable. Property change streams will not produce values.
+WARNING: dzn is not a conformant Vulkan implementation, testing use only.
+Dropped Escape call with ulEscapeCode : 0x03007703
+MESA: error: ID3D12DeviceFactory::CreateDevice failed
+[   398.6ms INFO  gpui_renderer_wgpu::wgpu_context] Found 1 GPU adapter(s):
+[   398.7ms INFO  gpui_renderer_wgpu::wgpu_context]   - llvmpipe (LLVM 23.1.5, 256 bits) (vendor=0x10005, device=0x0000, backend=Vulkan, type=Cpu)
+[   398.7ms INFO  gpui_renderer_wgpu::wgpu_context] Testing adapter: llvmpipe (LLVM 23.1.5, 256 bits) (Vulkan)...
+[   411.5ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU (passed configuration test): llvmpipe (LLVM 23.1.5, 256 bits) (Vulkan)
+[   411.5ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU adapter: "llvmpipe (LLVM 23.1.5, 256 bits)" (Vulkan)
+[   443.9ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.NameHasNoOwner: Could not activate remote peer 'org.a11y.Bus': startup job failed. Property change streams will not produce values.
+[     8.4ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name is not activatable. Property change streams will not produce values.
+WARNING: dzn is not a conformant Vulkan implementation, testing use only.
+Dropped Escape call with ulEscapeCode : 0x03007703
+MESA: error: ID3D12DeviceFactory::CreateDevice failed
+[   414.9ms INFO  gpui_renderer_wgpu::wgpu_context] Found 1 GPU adapter(s):
+[   414.9ms INFO  gpui_renderer_wgpu::wgpu_context]   - llvmpipe (LLVM 23.1.5, 256 bits) (vendor=0x10005, device=0x0000, backend=Vulkan, type=Cpu)
+[   414.9ms INFO  gpui_renderer_wgpu::wgpu_context] Testing adapter: llvmpipe (LLVM 23.1.5, 256 bits) (Vulkan)...
+[   427.4ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU (passed configuration test): llvmpipe (LLVM 23.1.5, 256 bits) (Vulkan)
+[   427.5ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU adapter: "llvmpipe (LLVM 23.1.5, 256 bits)" (Vulkan)
+[   460.1ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.NameHasNoOwner: Could not activate remote peer 'org.a11y.Bus': startup job failed. Property change streams will not produce values.
+[     8.1ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name is not activatable. Property change streams will not produce values.
+WARNING: dzn is not a conformant Vulkan implementation, testing use only.
+Dropped Escape call with ulEscapeCode : 0x03007703
+MESA: error: ID3D12DeviceFactory::CreateDevice failed
+[   399.8ms INFO  gpui_renderer_wgpu::wgpu_context] Found 1 GPU adapter(s):
+[   399.9ms INFO  gpui_renderer_wgpu::wgpu_context]   - llvmpipe (LLVM 23.1.5, 256 bits) (vendor=0x10005, device=0x0000, backend=Vulkan, type=Cpu)
+[   399.9ms INFO  gpui_renderer_wgpu::wgpu_context] Testing adapter: llvmpipe (LLVM 23.1.5, 256 bits) (Vulkan)...
+[   413.2ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU (passed configuration test): llvmpipe (LLVM 23.1.5, 256 bits) (Vulkan)
+[   413.3ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU adapter: "llvmpipe (LLVM 23.1.5, 256 bits)" (Vulkan)
+[   446.7ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.NameHasNoOwner: Could not activate remote peer 'org.a11y.Bus': startup job failed. Property change streams will not produce values.
+[     8.5ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name is not activatable. Property change streams will not produce values.
+WARNING: dzn is not a conformant Vulkan implementation, testing use only.
+Dropped Escape call with ulEscapeCode : 0x03007703
+MESA: error: ID3D12DeviceFactory::CreateDevice failed
+[   424.1ms INFO  gpui_renderer_wgpu::wgpu_context] Found 1 GPU adapter(s):
+[   424.1ms INFO  gpui_renderer_wgpu::wgpu_context]   - llvmpipe (LLVM 23.1.5, 256 bits) (vendor=0x10005, device=0x0000, backend=Vulkan, type=Cpu)
+[   424.1ms INFO  gpui_renderer_wgpu::wgpu_context] Testing adapter: llvmpipe (LLVM 23.1.5, 256 bits) (Vulkan)...
+[   437.1ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU (passed configuration test): llvmpipe (LLVM 23.1.5, 256 bits) (Vulkan)
+[   437.1ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU adapter: "llvmpipe (LLVM 23.1.5, 256 bits)" (Vulkan)
+[   470.0ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.NameHasNoOwner: Could not activate remote peer 'org.a11y.Bus': startup job failed. Property change streams will not produce values.
+[     8.2ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name is not activatable. Property change streams will not produce values.
+WARNING: dzn is not a conformant Vulkan implementation, testing use only.
+Dropped Escape call with ulEscapeCode : 0x03007703
+MESA: error: ID3D12DeviceFactory::CreateDevice failed
+[   413.0ms INFO  gpui_renderer_wgpu::wgpu_context] Found 1 GPU adapter(s):
+[   413.0ms INFO  gpui_renderer_wgpu::wgpu_context]   - llvmpipe (LLVM 23.1.5, 256 bits) (vendor=0x10005, device=0x0000, backend=Vulkan, type=Cpu)
+[   413.1ms INFO  gpui_renderer_wgpu::wgpu_context] Testing adapter: llvmpipe (LLVM 23.1.5, 256 bits) (Vulkan)...
+[   427.0ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU (passed configuration test): llvmpipe (LLVM 23.1.5, 256 bits) (Vulkan)
+[   427.0ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU adapter: "llvmpipe (LLVM 23.1.5, 256 bits)" (Vulkan)
+[   461.6ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.NameHasNoOwner: Could not activate remote peer 'org.a11y.Bus': startup job failed. Property change streams will not produce values.
+[     9.0ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name is not activatable. Property change streams will not produce values.
+WARNING: dzn is not a conformant Vulkan implementation, testing use only.
+Dropped Escape call with ulEscapeCode : 0x03007703
+MESA: error: ID3D12DeviceFactory::CreateDevice failed
+[   249.5ms INFO  gpui_renderer_wgpu::wgpu_context] Found 1 GPU adapter(s):
+[   249.5ms INFO  gpui_renderer_wgpu::wgpu_context]   - llvmpipe (LLVM 23.1.5, 256 bits) (vendor=0x10005, device=0x0000, backend=Vulkan, type=Cpu)
+[   249.6ms INFO  gpui_renderer_wgpu::wgpu_context] Testing adapter: llvmpipe (LLVM 23.1.5, 256 bits) (Vulkan)...
+[   262.7ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU (passed configuration test): llvmpipe (LLVM 23.1.5, 256 bits) (Vulkan)
+[   262.8ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU adapter: "llvmpipe (LLVM 23.1.5, 256 bits)" (Vulkan)
+[   296.7ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.NameHasNoOwner: Could not activate remote peer 'org.a11y.Bus': startup job failed. Property change streams will not produce values.
+[     7.9ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name is not activatable. Property change streams will not produce values.
+WARNING: dzn is not a conformant Vulkan implementation, testing use only.
+Dropped Escape call with ulEscapeCode : 0x03007703
+MESA: error: ID3D12DeviceFactory::CreateDevice failed
+[   462.3ms INFO  gpui_renderer_wgpu::wgpu_context] Found 1 GPU adapter(s):
+[   462.3ms INFO  gpui_renderer_wgpu::wgpu_context]   - llvmpipe (LLVM 23.1.5, 256 bits) (vendor=0x10005, device=0x0000, backend=Vulkan, type=Cpu)
+[   462.4ms INFO  gpui_renderer_wgpu::wgpu_context] Testing adapter: llvmpipe (LLVM 23.1.5, 256 bits) (Vulkan)...
+[   475.1ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU (passed configuration test): llvmpipe (LLVM 23.1.5, 256 bits) (Vulkan)
+[   475.2ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU adapter: "llvmpipe (LLVM 23.1.5, 256 bits)" (Vulkan)
+[   550.2ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.NameHasNoOwner: Could not activate remote peer 'org.a11y.Bus': startup job failed. Property change streams will not produce values.
+[     8.4ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name is not activatable. Property change streams will not produce values.
+WARNING: dzn is not a conformant Vulkan implementation, testing use only.
+Dropped Escape call with ulEscapeCode : 0x03007703
+MESA: error: ID3D12DeviceFactory::CreateDevice failed
+[   465.8ms INFO  gpui_renderer_wgpu::wgpu_context] Found 1 GPU adapter(s):
+[   465.8ms INFO  gpui_renderer_wgpu::wgpu_context]   - llvmpipe (LLVM 23.1.5, 256 bits) (vendor=0x10005, device=0x0000, backend=Vulkan, type=Cpu)
+[   465.9ms INFO  gpui_renderer_wgpu::wgpu_context] Testing adapter: llvmpipe (LLVM 23.1.5, 256 bits) (Vulkan)...
+[   479.1ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU (passed configuration test): llvmpipe (LLVM 23.1.5, 256 bits) (Vulkan)
+[   479.1ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU adapter: "llvmpipe (LLVM 23.1.5, 256 bits)" (Vulkan)
+[   553.9ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.NameHasNoOwner: Could not activate remote peer 'org.a11y.Bus': startup job failed. Property change streams will not produce values.
+[ 76627.2ms WARN  zbus::proxy] Failed to populate properties cache via GetAll: org.freedesktop.DBus.Error.ServiceUnknown: The name is not activatable. Property change streams will not produce values.
+WARNING: dzn is not a conformant Vulkan implementation, testing use only.
+Dropped Escape call with ulEscapeCode : 0x03007703
+MESA: error: ID3D12DeviceFactory::CreateDevice failed
+[ 77075.4ms INFO  gpui_renderer_wgpu::wgpu_context] Found 1 GPU adapter(s):
+[ 77075.5ms INFO  gpui_renderer_wgpu::wgpu_context]   - llvmpipe (LLVM 23.1.5, 256 bits) (vendor=0x10005, device=0x0000, backend=Vulkan, type=Cpu)
+[ 77075.5ms INFO  gpui_renderer_wgpu::wgpu_context] Testing adapter: llvmpipe (LLVM 23.1.5, 256 bits) (Vulkan)...
+[ 77087.7ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU (passed configuration test): llvmpipe (LLVM 23.1.5, 256 bits) (Vulkan)
+[ 77087.7ms INFO  gpui_renderer_wgpu::wgpu_context] Selected GPU adapter: "llvmpipe (LLVM 23.1.5, 256 bits)" (Vulkan)

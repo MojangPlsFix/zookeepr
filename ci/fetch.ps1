@@ -67,6 +67,7 @@ function Unpack($name, $sha, $check, [scriptblock]$action) {
 
 $win = "ghostty-vt-$ver-x86_64-windows-gnu.zip"
 $nupkg = "Microsoft.Windows.Console.ConPTY.$cpVer.nupkg"
+Add-Type -AssemblyName System.IO.Compression.FileSystem
 Download $win "$base/$win" $winSha
 Download $nupkg $cpUrl $cpSha
 
@@ -74,17 +75,16 @@ Download $nupkg $cpUrl $cpSha
 Unpack $win $winSha "ghostty-vt-$ver-x86_64-windows-gnu\bin\ghostty-vt.dll" {
     $dir = Join-Path $tp "ghostty-vt-$ver-x86_64-windows-gnu"
     if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
-    Expand-Archive -Path (Join-Path $tp $win) -DestinationPath $tp -Force
+    # .NET's ZipFile, not Expand-Archive: powershell.exe launched from pwsh inherits a PSModulePath whose
+    # Microsoft.PowerShell.Archive fails with MethodCountCouldNotFindBest (seen on windows-2022 runners).
+    [IO.Compression.ZipFile]::ExtractToDirectory((Join-Path $tp $win), $tp)
 }
 
 # third_party\conpty\conpty.dll and third_party\conpty\x64\OpenConsole.exe, the layout shipped beside zookeepr.exe.
 Unpack $nupkg "${cpSha}:${cpDllSha}:${cpConSha}" 'conpty\x64\OpenConsole.exe' {
     $work = Join-Path ([IO.Path]::GetTempPath()) "zk-conpty-$cpVer"
     if (Test-Path $work) { Remove-Item -Recurse -Force $work }
-    # Expand-Archive insists on a .zip extension.
-    $zip = Join-Path $tp "$nupkg.zip"
-    Copy-Item -Force (Join-Path $tp $nupkg) $zip
-    try { Expand-Archive -Path $zip -DestinationPath $work -Force } finally { Remove-Item -Force $zip }
+    [IO.Compression.ZipFile]::ExtractToDirectory((Join-Path $tp $nupkg), $work)
     $dll = Join-Path $work 'runtimes\win-x64\native\conpty.dll'
     $con = Join-Path $work 'build\native\runtimes\x64\OpenConsole.exe'
     Verify $dll $cpDllSha

@@ -12,3 +12,7 @@ workspace = true
 
 [dev-dependencies]
 zookeepr-testkit.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+# Lxss registry enumeration and WSL service probe for discovery without spawning a process (M1.W1).
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Registry", "Win32_System_Services", "Win32_System_Threading"] }

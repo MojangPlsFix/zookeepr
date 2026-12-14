@@ -13,6 +13,12 @@ workspace = true
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Logging (M1.D2): structured events to core.log / stderr. `std` only; no proc-macro attributes.
+tracing = { version = "0.1.44", default-features = false, features = ["std"] }
+# Logging (M1.D2): fmt layer, registry and `Targets` filter for ZOOKEEPR_LOG; no ANSI, no regex env-filter.
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "std"] }
+# Wire records and ids of the workspace model (D14: model in zookeepr, wire types in the proto crate).
+zookeepr-proto.workspace = true
 
 # PTY layer (D20): openpt/grantpt/unlockpt, termios, setsid + TIOCSCTTY, poll, waitid, killpg.
 [target.'cfg(unix)'.dependencies]

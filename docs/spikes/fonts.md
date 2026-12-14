@@ -4,38 +4,46 @@ Date: 2026-12-14. Scope: M0.B9 plus the font/MIT texts of M0.B7. This is an engi
 
 ## Verdict
 
-Bundling Geist, JetBrains Mono (regular + italic) and Symbols Nerd Font Mono 3.5.1, unmodified, inside the Apache-2.0 `zookeepr-app`
+Bundling Geist (static Regular, Medium, SemiBold), JetBrains Mono (regular + italic variable files) and Symbols Nerd Font Mono 3.5.1, unmodified, inside the Apache-2.0 `zookeepr-app`
 binary is allowed. The licences are OFL-1.1 (Geist, JetBrains Mono), plus a per-glyph-set mix for the symbols font (CC BY 4.0, OFL-1.1,
 Apache-2.0, MIT, Unlicense). Each one permits redistribution inside a larger work, including commercial and non-copyleft work, if the notices
 in [Bundling requirements](#bundling-requirements) ship with the app. The clearance gate of D28 and ROADMAP §M0 passes. No glyph set has to be
 removed.
 
-The four font files are in `assets/fonts/`. ROADMAP §M0 also requires "the font fixture renders on every S3 platform before any font file is
+The six font files are in `assets/fonts/`. ROADMAP §M0 also requires "the font fixture renders on every S3 platform before any font file is
 committed", so **do not commit `assets/fonts/` until S3 has rendered `crates/zookeepr-testkit/fixtures/fonts/` on every platform**.
 
 ## Pinned files
 
 | Font | Version | Upstream URL (archive, then member) | SHA-256 | Licence | Bundling verdict |
 |---|---|---|---|---|---|
-| Geist (UI, variable `wght` 100-900) | font 1.900, release v1.10.0 (commit `19e90e6e903e70e266ea6ad7f545115bf65ee293`) | https://github.com/vercel/geist-font/releases/download/v1.10.0/geist-font-v1.10.0.zip (`d1d0044f445342e257e83689207d38c0ebb027906b37f353d31ffb773af13232`), member `geist-font/Geist/variable/Geist[wght].ttf` | file `7f57c0a648bad24a125960ce59b4e646c9ee9ebcdaf4b36f4eeca32eb54d847a` (169 056 B) -> `assets/fonts/Geist-Variable.ttf` | OFL-1.1, no Reserved Font Name | Allowed; ship `licenses/Geist-OFL-1.1.txt` |
+| Geist Regular 400 (UI, static) | font 1.900, release v1.10.0 (commit `19e90e6e903e70e266ea6ad7f545115bf65ee293`) | https://github.com/vercel/geist-font/releases/download/v1.10.0/geist-font-v1.10.0.zip (`d1d0044f445342e257e83689207d38c0ebb027906b37f353d31ffb773af13232`), member `geist-font/Geist/ttf/Geist-Regular.ttf` | file `bcfc822b25d278866568521de92385dc99b40bd2c3e99db954683d54bf600e70` (126 048 B) -> `assets/fonts/Geist-Regular.ttf` | OFL-1.1, no Reserved Font Name | Allowed; ship `licenses/Geist-OFL-1.1.txt` |
+| Geist Medium 500 (UI, static) | same release | same archive, member `geist-font/Geist/ttf/Geist-Medium.ttf` | file `a611cc6c46d5d4276a0a48eaa74515770ef05370ed532110a3e555e1840fdc05` (127 660 B) -> `assets/fonts/Geist-Medium.ttf` | OFL-1.1, no Reserved Font Name | Allowed; same text |
+| Geist SemiBold 600 (UI, static) | same release | same archive, member `geist-font/Geist/ttf/Geist-SemiBold.ttf` | file `a79334bea16e53922ead1025dc56417df7a01870f07727189f85c57a7ecd8fd1` (127 872 B) -> `assets/fonts/Geist-SemiBold.ttf` | OFL-1.1, no Reserved Font Name | Allowed; same text |
 | JetBrains Mono Regular (terminal, variable `wght` 100-800) | 2.304 (commit `cd5227bd1f61dff3bbd6c814ceaf7ffd95e947d9`) | https://github.com/JetBrains/JetBrainsMono/releases/download/v2.304/JetBrainsMono-2.304.zip (`6f6376c6ed2960ea8a963cd7387ec9d76e3f629125bc33d1fdcd7eb7012f7bbf`), member `fonts/variable/JetBrainsMono[wght].ttf` | file `662a196d58f1183bf2d77428b6d5283fe3f45161ab021bea4036bc98e5cac016` (303 144 B) -> `assets/fonts/JetBrainsMono-Variable.ttf` | OFL-1.1, no Reserved Font Name | Allowed; ship `licenses/JetBrainsMono-OFL-1.1.txt` |
 | JetBrains Mono Italic (terminal) | 2.304 | same archive, member `fonts/variable/JetBrainsMono-Italic[wght].ttf` | file `f115aaa12113718c02ce72864fe6823b87241bc23d3e44cf1220155f861063f2` (308 888 B) -> `assets/fonts/JetBrainsMono-Italic-Variable.ttf` | OFL-1.1, no Reserved Font Name | Allowed; same text |
 | Symbols Nerd Font Mono (icon fallback) | Nerd Fonts 3.5.1, name table `Symbols Nerd Font Mono 3.5.1` (commit `b894ea7803af6aade63d60a4381e006098ec9c4d`) | https://github.com/ryanoasis/nerd-fonts/releases/download/v3.5.1/NerdFontsSymbolsOnly.zip (`fdca3682534f6f65e1ccb2345b0362ccf67d9b8eca7c8025330946e93e2473bc`), member `SymbolsNerdFontMono-Regular.ttf` | file `fe471e538392f51910faab985fa8e192a39dd3426125edd15b71b3680df0e749` (2 610 012 B) -> `assets/fonts/SymbolsNerdFontMono-Regular.ttf` | aggregate, 15 glyph sets: CC BY 4.0, OFL-1.1, Apache-2.0, MIT, Unlicense (table below) | Allowed with the attribution in `licenses/symbols-nerd-font/NOTICE.md`; residual risks listed below |
 
 Archive digests match the GitHub release `digest` fields (Geist, Nerd Fonts) and were hashed locally (all three). Total embedded size
-3 391 100 B (3.2 MiB), in line with the "about 3.3 MB" of PLAN §Fonts. Hashes are also in `assets/fonts/SHA256SUMS`
-(`sha256sum -c SHA256SUMS`). Files are byte-identical to upstream; only the file names changed (brackets removed).
+3 603 624 B (3.4 MiB; the three static Geist files add 212 524 B over the variable file they replace), close to the "about 3.3 MB" of PLAN §Fonts. Hashes are also in `assets/fonts/SHA256SUMS`
+(`sha256sum -c SHA256SUMS`). Files are byte-identical to upstream; only the JetBrains Mono and Symbols names changed (brackets removed), the Geist statics keep their upstream names.
 
 Reproduce: `curl -LO <archive url>`, `unzip -p <archive> '<member>' | sha256sum`.
 
+Geist ships as static files because GPUI 0.3.0 ignores variable-font weights (S3 fallback rerun, user decision): the UI selects 400, 500 and 600
+from three files. The weights in use are exactly those: `ui-spec.toml [fonts]` has `weights = [400, 500]` and `weight_emphasis = 600`, and `tokens.css` imports
+Geist `wght@400;500;600`; no Geist 700 is used (the 700 in `tokens.css` is JetBrains Mono bold), so Bold is not bundled. Terminal text keeps the
+JetBrains Mono variable files. The `licenses/Geist-OFL-1.1.txt` text is byte-identical to `OFL.txt` of the v1.10.0 archive, which also covers the statics.
+
 Facts read from the files that matter to later tasks:
 
-- All three text fonts carry a copyright line and the OFL notice in their name table (IDs 0, 13, 14): Geist "Copyright 2024 The Geist Project
+- All text fonts carry a copyright line and the OFL notice in their name table (IDs 0, 13, 14): Geist "Copyright 2024 The Geist Project
   Authors", JetBrains Mono "Copyright 2020 The JetBrains Mono Project Authors". The repository `OFL.txt` of Geist says 2026, its `LICENSE.txt`
   says "2023 Vercel, in collaboration with basement.studio"; both texts are in `licenses/`.
-- Geist and JetBrains Mono are variable fonts with one `wght` axis (Geist 100-900, JetBrains Mono 100-800). The UI needs 400, 500 and 600 and
-  the terminal 400 and bold, so S3 must show that GPUI's text system selects variable instances on Linux (cosmic-text) and Windows (DirectWrite).
-  Static `Geist-Regular.ttf` etc. exist upstream (`fonts/Geist/ttf/`, e.g. 126 048 B, the file Herdr ships) if variable selection fails.
+- JetBrains Mono is a variable font with one `wght` axis (100-800); the terminal needs 400 and bold. Geist is bundled as three static files
+  (no `fvar` table; OS/2 `usWeightClass` 400, 500, 600; name ID 5 "Version 1.900"; ID 1 "Geist", "Geist Medium" and "Geist SemiBold", ID 2 "Regular"),
+  because GPUI 0.3.0 ignores variable-font weights. The Medium and SemiBold files are their own legacy families, so register them by file and request
+  them by weight (or by the family names above), not as a style of `Geist`.
 - JetBrains Mono: 1000 units/em, advance 600 (cell = 0.6 em). Geist: 1000 units/em.
 - Symbols Nerd Font **Mono**: 2048 units/em, **every glyph advances 2048 (1.0 em)**, 10 624 codepoints, 10 627 glyphs, no Latin, no box
   drawing, no braille (box drawing U+2500, blocks U+2588 and braille U+2800 are absent, so they must be sprites, as D28 says). A 1.0 em advance is
@@ -145,7 +153,7 @@ every icon, powerline and `↑ ↓` codepoint exists in the font that has to dra
 
 - Not yet rendered: S3 must draw the fixture on WSLg Wayland/X11 and Windows and attach the result before `assets/fonts/` is committed
   (see [Verdict](#verdict)).
-- GPUI 0.3 variable-font weight selection is untested (see the Geist note above).
+- GPUI 0.3.0 ignores variable-font weights, so Geist is static; JetBrains Mono bold selection from the variable file still has to be shown by S3.
 - Per-glyph provenance inside Nerd Fonts is taken from its patcher table and READMEs; Weather Icons and Pomicons carry the upstream
   ambiguities listed above, and I could not remove them from upstream sources.
 - A lawyer has not reviewed the aggregate (risk 5).

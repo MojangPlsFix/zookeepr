@@ -7,5 +7,7 @@ pub mod error;
 pub mod frame;
 pub mod handshake;
 pub mod ids;
+pub mod layout;
 pub mod mgmt;
+pub mod model;
 pub mod msg;

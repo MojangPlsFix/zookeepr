@@ -25,6 +25,12 @@ env:
   ZIG_SHA256: 3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
   GHOSTTY_VT_VERSION: "1.1.0"
 
+
+# Container jobs default to `sh`; every step script here is bash.
+defaults:
+  run:
+    shell: bash
+
 jobs:
   deny:
     runs-on: ubuntu-24.04
