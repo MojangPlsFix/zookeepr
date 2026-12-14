@@ -582,7 +582,7 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 - **Milestone:** M2
 
 #### AC-GIT-19 · Windows: `CREATE_NO_WINDOW` and long paths
-- **Statement:** On the windows-2022 runner, the native daemon runs `git.exe` (the shim) during project add, refresh, create and remove. For every invocation, `console_window_null == true` and argv contains `-c core.longpaths=true`. A repo under a path of more than 260 characters can be added, refreshed, and can create and remove a worktree.
+- **Statement:** On the windows-2025 runner, the native daemon runs `git.exe` (the shim) during project add, refresh, create and remove. For every invocation, `console_window_null == true` and argv contains `-c core.longpaths=true`. A repo under a path of more than 260 characters can be added, refreshed, and can create and remove a worktree.
 - **Verify:** windows · secondary manual (M5.X3 step: run 20 refreshes plus create plus remove on a `C:` repo while watching the desktop; no console window appears)
 - **Test:** `crates/zookeepr/tests/git_windows.rs::no_console_window_and_longpaths`
 - **Source:** D32; PLAN §Git command table; M1.D10, M1.T13; M2 exit ("no console window flashes")
@@ -990,7 +990,7 @@ Every decision in scope has at least one automated criterion. None was left unte
 | `crates/zookeepr/tests/git_status.rs` | GIT-02, 10, 11, 16 | M2.G4, M2.G6 |
 | `crates/zookeepr/tests/git_refresh_e2e.rs` | GIT-14, 15, 18 | M2.G5 |
 | `crates/zookeepr/tests/no_fs_watchers.rs` + `deny.toml` `[bans]` | GIT-17 | M2.G5; bans in M0.B7 |
-| `crates/zookeepr/tests/git_windows.rs` (windows-2022 only) | PROJ-06; GIT-11, 19, 20 | M2.G4, M2.P7 |
+| `crates/zookeepr/tests/git_windows.rs` (windows-2025 only) | PROJ-06; GIT-11, 19, 20 | M2.G4, M2.P7 |
 | `crates/zookeepr/src/worktree/{slug,create,remove}.rs` (unit `tests` modules); `zk-test-block` helper (`crates/zookeepr-testkit/src/bin/zk-test-block.rs`) | WTREE-03, 06, 21 | M2.P1, M2.P6 |
 | `crates/zookeepr/tests/worktree_create.rs` | WTREE-01, 02, 04, 05, 07–14 | M2.P1, M2.P9 |
 | `crates/zookeepr/tests/worktree_remove.rs` | WTREE-19–25 | M2.P6 |

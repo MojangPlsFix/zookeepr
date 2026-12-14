@@ -18,7 +18,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
   - Registry reader (`ZOOKEEPR_TEST_REGISTRY_FILE=<file>`): an injected file that stands in for the `HKCU\…\Lxss` registry for WSL discovery.
   - `/proc` read counter (`ZOOKEEPR_TEST_PROC_ROOT=<dir>`): points the daemon's `/proc` reads at a counting directory (AC-PTY-14, the "read counter hook").
   - All of these exist only behind `test-hooks` and are listed in `ci/test-hook-names.txt` (conventions in `core.md`). The testkit-only knobs (`ZOOKEEPR_TEST_WSL_DISTRO`, `ZOOKEEPR_TEST_ALLOW_WSL_SHUTDOWN`, …) never reach the daemon. Windows-only journeys use `ZOOKEEPR_TEST_CONPTY` and `ZOOKEEPR_TEST_JOB`.
-- **Verify methods.** `unit`, `integration`, `e2e`, `windows` (windows-2022 runner), `wsl` (Windows host with WSL2; each says *automatable* (self-hosted Windows + WSL2 runner) or *manual*), `perf`, `security`, `manual`. The real WSL idle timeouts (`instanceIdleTimeout` 15 s, `vmIdleTimeout` 60 s) cannot be injected, so criteria that depend on them are manual.
+- **Verify methods.** `unit`, `integration`, `e2e`, `windows` (windows-2025 runner), `wsl` (Windows host with WSL2; each says *automatable* (self-hosted Windows + WSL2 runner) or *manual*), `perf`, `security`, `manual`. The real WSL idle timeouts (`instanceIdleTimeout` 15 s, `vmIdleTimeout` 60 s) cannot be injected, so criteria that depend on them are manual.
 
 ---
 
@@ -337,7 +337,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 #### AC-VT-09 · Windows runtime parse and probe in both link configurations
 - **Statement:** Two S2 test executables, linked exactly like `zookeepr.exe` (console) and `zookeepr-app.exe` (GUI subsystem), each run the AC-VT-02 parse check and the AC-VT-03 probe check at runtime and exit 0. In DLL mode, `ghostty-vt.dll` sits beside each exe. `docs/spikes/a-ghostty.md` records the chosen mode, and D16 and D55 are updated. If static linking failed, the DLL mode's own rerun of this criterion is recorded.
 - **Verify:** windows
-- **Test:** `crates/ghostty-vt-sys/tests/smoke.rs::parse_red_cell` and `crates/zookeepr-vt/tests/hooks.rs::osc7501_callback_and_probe_reply` run on windows-2022, plus `spikes/s2/run.ps1`
+- **Test:** `crates/ghostty-vt-sys/tests/smoke.rs::parse_red_cell` and `crates/zookeepr-vt/tests/hooks.rs::osc7501_callback_and_probe_reply` run on windows-2025, plus `spikes/s2/run.ps1`
 - **Source:** D16, D55; ROADMAP S2 gate and fail action
 - **Milestone:** M0
 
@@ -1097,7 +1097,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 ### Default shells (D24)
 
 #### AC-SHELL-23 · Windows default shell
-- **Statement:** The shell resolver (injected file lookup) picks `pwsh.exe` when PowerShell 7 is found and `powershell.exe` when it is not. `[shell] windows = "C:\Windows\System32\cmd.exe"` picks cmd. On the windows-2022 runner (pwsh 7 installed), `terminal.new` with no argv starts a process whose image name is `pwsh.exe` and where `$PSVersionTable.PSVersion.Major` ≥ 7.
+- **Statement:** The shell resolver (injected file lookup) picks `pwsh.exe` when PowerShell 7 is found and `powershell.exe` when it is not. `[shell] windows = "C:\Windows\System32\cmd.exe"` picks cmd. On the windows-2025 runner (pwsh 7 installed), `terminal.new` with no argv starts a process whose image name is `pwsh.exe` and where `$PSVersionTable.PSVersion.Major` ≥ 7.
 - **Verify:** unit (secondary: windows)
 - **Test:** `crates/zookeepr/src/term/spawn.rs::tests::windows_default_pwsh7_then_windows_powershell`, `crates/zookeepr/tests/pty_conpty.rs::default_shell_is_pwsh7`
 - **Source:** D24; PLAN §Terminal environment; ROADMAP M1.T11
