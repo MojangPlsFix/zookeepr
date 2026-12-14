@@ -31,6 +31,7 @@ Rules:
                          `warm` from the rust-cache step; lint-linux, doctest-linux, release-linux and musl-linux run beside linux, smoke-2204 and
                          test-policy need release-linux and musl-linux, and every Linux job ends with `ci/budget.sh linux 600`; test-policy: ubuntu-24.04, runs ci/test-policy.py,
                          `just boundary-check` and `just no-test-hooks`; no job in any workflow names a self-hosted runner
+  ci-passed              the `ci-passed` job (the `main` ruleset's required check) has `if: always()` and lists every other ci.yml job in `needs`
   smoke-packages         smoke-2204 runs the static `zookeepr --version` before it installs ci/runtime-packages.txt
   ci-image               ci/images/linux/Dockerfile is `FROM` the digest of linux's container, ci/provision-linux.sh and the
                          package lists it reads exist, and the int/e2e Linux jobs run that script
@@ -215,6 +216,22 @@ def check_ci_yml(rel: str, text: str, doc, pins: dict) -> None:
         err("boundary-and-lint", f"{rel}: job `deny` must run `just ci-lint`")
 
     check_e2e_pr_shape(rel, jobs)
+
+    # ci-passed: the single required check lists every other job, so a new job cannot be forgotten.
+    gate = jobs.get("ci-passed")
+    if gate is None:
+        err("ci-passed", f"{rel}: job `ci-passed` is missing")
+    else:
+        listed = gate.get("needs")
+        listed = [listed] if isinstance(listed, str) else list(listed or [])
+        for name in jobs:
+            if name != "ci-passed" and name not in listed:
+                err("ci-passed", f"{rel}: job `{name}` is not in `ci-passed.needs`")
+        for name in listed:
+            if name not in jobs:
+                err("ci-passed", f"{rel}: `ci-passed.needs` names `{name}`, which is not a job")
+        if "always()" not in str(gate.get("if", "")):
+            err("ci-passed", f"{rel}: `ci-passed` needs `if: always()` (a failed need would otherwise skip it and pass the ruleset)")
 
     # mutants-pr-shape (AC-BUILD-22)
     on = doc.get("on", doc.get(True)) or {}

@@ -662,3 +662,27 @@ jobs:
           name: mutants-out
           path: mutants.out
           if-no-files-found: ignore
+
+  # The one required check of the `main` ruleset (a PR is required, 0 approvals): green only when every job above is.
+  # Skipped by design: `mutants-pr` on push to `main` (it runs on pull requests only). Any other skip is a failure.
+  ci-passed:
+    if: always()
+    needs: [deny, linux, lint-linux, doctest-linux, release-linux, musl-linux, smoke-2204, windows, int-linux, e2e-linux, int-windows, e2e-windows, test-policy, mutants-pr]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: every job succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          jq -r 'to_entries[] | "\(.key)\t\(.value.result)"' <<<"$NEEDS" | column -t
+          status=0
+          while IFS=$'\t' read -r job result; do
+            if [[ $result == success ]]; then continue; fi
+            if [[ $result == skipped && $job == mutants-pr && $EVENT != pull_request ]]; then continue; fi
+            echo "ci-passed: $job is $result" >&2
+            status=1
+          done < <(jq -r 'to_entries[] | "\(.key)\t\(.value.result)"' <<<"$NEEDS")
+          exit "$status"
