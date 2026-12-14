@@ -408,7 +408,7 @@ jobs:
       - name: clippy
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: test-unit
-        run: just test-unit || true # TEMP-WIP
+        run: just test-unit
       # nextest does not run doctests; the int and e2e suites run in int-windows and e2e-windows.
       - name: doctests
         run: cargo test --locked --workspace --doc
