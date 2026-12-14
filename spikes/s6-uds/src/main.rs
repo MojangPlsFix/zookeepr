@@ -8,6 +8,7 @@
 //! s6-uds acl-check --path P [--dir]
 //! s6-uds serve --path P [--path P2 …] [--harden-file] [--seconds N]
 //! s6-uds connect --path P
+//! s6-uds bindtest --path P
 //! ```
 //! Global: `--out FILE` also appends every output line to FILE (used when running as another user).
 
@@ -87,6 +88,7 @@ mod win {
             "acl-check" => acl_check(&a),
             "serve" => serve(&a),
             "connect" => connect(&a),
+            "bindtest" => bindtest(&a),
             other => {
                 eprintln!("unknown command {other}");
                 2
@@ -341,6 +343,15 @@ mod win {
         }
         say("SERVE READY");
         std::thread::sleep(Duration::from_secs(secs));
+        0
+    }
+
+    /// Bind without removing an existing file first: what a second core (or one restarted over a stale file) sees.
+    fn bindtest(a: &Args) -> i32 {
+        match UnixListener::bind(a.req("--path")) {
+            Ok(_) => say("BINDTEST RESULT ok"),
+            Err(e) => say(format!("BINDTEST RESULT err os_error={:?} kind={:?} msg={e}", e.raw_os_error(), e.kind())),
+        }
         0
     }
 

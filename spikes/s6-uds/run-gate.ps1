@@ -284,6 +284,12 @@ Verdict 'Works with Defender on' $defStatus "as found: $defAsFound; forced on: $
 # ---------------------------------------------------------------- cleanup + summary
 Section 'cleanup'
 Stop-Process -Id $srv1.Id, $srv2.Id -Force -ErrorAction SilentlyContinue
+Start-Sleep -Seconds 1
+# Error shapes the M1.D5 launcher has to map: the socket file outlives a killed server (stale), or never existed.
+$stale = Spike 'stale-connect' @('connect', '--path', $sock)
+$missing = Spike 'missing-connect' @('connect', '--path', "$runDir\nope.sock")
+$staleBind = Spike 'stale-bind' @('bindtest', '--path', $sock)
+Verdict 'Error shapes (info)' 'INFO' ("stale file connect: " + (($stale.Out -split "`n" | Select-String 'RESULT') -join '') + " | missing file connect: " + (($missing.Out -split "`n" | Select-String 'RESULT') -join '') + " | bind over stale file: " + (($staleBind.Out -split "`n" | Select-String 'RESULT') -join ''))
 & net user $u2 /delete 2>&1 | Out-Host
 Remove-Item "$localAppData\zk-s6-sim" -Recurse -Force -ErrorAction SilentlyContinue
 
