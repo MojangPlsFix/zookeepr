@@ -314,10 +314,8 @@ function global:prompt {
             Seq::Csi { body, fin: b'c' } if body.is_empty() || body == b"0" => Some(("da1", DA1_REPLY.to_vec())),
             Seq::Csi { body, fin: b'n' } if body == b"5" => Some(("dsr", DSR_REPLY.to_vec())),
             Seq::Csi { body, fin: b'n' } if body == b"6" => Some(("cpr", CPR_REPLY.to_vec())),
-            Seq::Osc { data, st } if data == b"7501;?" => {
-                let term: &[u8] = if *st { b"\x1b\\" } else { b"\x07" };
-                Some(("osc7501", [OSC7501_REPLY, term].concat()))
-            }
+            Seq::Osc { data, st: true } if data == b"7501;?" => Some(("osc7501", [OSC7501_REPLY, b"\x1b\\"].concat())),
+            Seq::Osc { data, st: false } if data == b"7501;?" => Some(("osc7501-bel", [OSC7501_REPLY, b"\x07"].concat())),
             _ => None,
         };
         if let Some((_, r)) = &reply
@@ -697,6 +695,7 @@ function global:prompt {
                 "da1" => DA1_REPLY.to_vec(),
                 "dsr" => DSR_REPLY.to_vec(),
                 "cpr" => CPR_REPLY.to_vec(),
+                "osc7501-bel" => [OSC7501_REPLY, b"\x07"].concat(),
                 _ => [OSC7501_REPLY, b"\x1b\\"].concat(),
             };
             let source = match (replies, forwarded > 0, reply == ours) {

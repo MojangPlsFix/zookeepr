@@ -101,17 +101,19 @@ jobs:
             'bundled-1.25.261109001' = @('--conpty-dir', 'third_party\conpty-1.25.261109001')
           }
           $summary = @()
-          foreach ($name in $configs.Keys) {
-            foreach ($sc in 'pwsh', 'direct') {
-              $label = "$name-$sc"
-              Write-Host "::group::$label"
-              $a = @('--label', $label) + $configs[$name] + @('--probe', "$bin\zk-probe.exe", '--out', 'results', '--scenario', $sc)
-              if ($sc -eq 'pwsh') { $a += @('--shell', $pwsh) }
-              $t = [Diagnostics.Stopwatch]::StartNew()
-              & "$bin\s4-conpty.exe" @a
-              $code = $LASTEXITCODE
-              Write-Host "::endgroup::"
-              $summary += "$label exit=$code wall_s=$([math]::Round($t.Elapsed.TotalSeconds, 1))"
+          foreach ($r in 1..3) {
+            foreach ($name in $configs.Keys) {
+              foreach ($sc in 'pwsh', 'direct') {
+                $label = "$name-$sc-r$r"
+                Write-Host "::group::$label"
+                $a = @('--label', $label) + $configs[$name] + @('--probe', "$bin\zk-probe.exe", '--out', 'results', '--scenario', $sc)
+                if ($sc -eq 'pwsh') { $a += @('--shell', $pwsh) }
+                $t = [Diagnostics.Stopwatch]::StartNew()
+                & "$bin\s4-conpty.exe" @a
+                $code = $LASTEXITCODE
+                Write-Host "::endgroup::"
+                $summary += "$label exit=$code wall_s=$([math]::Round($t.Elapsed.TotalSeconds, 1))"
+              }
             }
           }
           $summary | Tee-Object results\summary.txt
@@ -127,5 +129,5 @@ jobs:
       - name: D20 pin verdict
         if: matrix.os == 'windows-2022'
         run: |
-          $line = Select-String -Path results\summary.txt -Pattern '^bundled-1\.24\.260710001-pwsh exit=0'
-          if (-not $line) { Write-Host 'D20 pin bundled-1.24.260710001 failed the S4 gate'; exit 1 }
+          $pass = @(Select-String -Path results\summary.txt -Pattern '^bundled-1\.24\.260710001-pwsh-r\d exit=0 ').Count
+          if ($pass -ne 3) { Write-Host "D20 pin bundled-1.24.260710001 passed the S4 gate in $pass of 3 runs"; exit 1 }

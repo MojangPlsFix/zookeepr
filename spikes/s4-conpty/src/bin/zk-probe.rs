@@ -4,13 +4,14 @@
 //! protocol terminator under a deadline and keeps reading for a grace period to catch duplicates. A query passes
 //! with exactly one well-formed reply within the deadline.
 //!
-//! Queries: `da1` (`CSI c`), `dsr` (`CSI 5 n`), `cpr` (`CSI 6 n`), `osc7501` (`OSC 7501;? ST`).
+//! Queries: `da1` (`CSI c`), `dsr` (`CSI 5 n`), `cpr` (`CSI 6 n`), `osc7501` (`OSC 7501;? ST`), `osc7501-bel`
+//! (`OSC 7501;? BEL`; the reply's terminator follows the query's).
 //!
 //! Output: one `probe query=… replies=N first_ms=… reply=… ok=0|1` line per query and a final
 //! `probe result=PASS|FAIL` line (values escaped by `vt::escape`), printed after the terminal is restored and
 //! written to `--out` when given. Exit 0 = all pass, 1 = a query failed, 2 = error.
 //!
-//! Usage: `zk-probe [--queries da1,dsr,cpr,osc7501] [--timeout-ms 2000] [--grace-ms 500] [--out FILE]`
+//! Usage: `zk-probe [--queries da1,dsr,cpr,osc7501,osc7501-bel] [--timeout-ms 2000] [--grace-ms 500] [--out FILE]`
 
 use s4_conpty::vt::{self, Scanner, Seq};
 use std::io::Write;
@@ -46,6 +47,7 @@ const QUERIES: &[Query] = &[
     Query { name: "dsr", bytes: b"\x1b[5n", is_reply: dsr_reply },
     Query { name: "cpr", bytes: b"\x1b[6n", is_reply: cpr_reply },
     Query { name: "osc7501", bytes: b"\x1b]7501;?\x1b\\", is_reply: osc7501_reply },
+    Query { name: "osc7501-bel", bytes: b"\x1b]7501;?\x07", is_reply: osc7501_reply },
 ];
 
 struct Args {
