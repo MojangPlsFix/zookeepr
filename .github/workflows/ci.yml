@@ -456,6 +456,8 @@ jobs:
           crates: cargo-nextest@=0.9.152 cargo-mutants@=27.1.0
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          # cargo-tools caches ~/.cargo/bin itself; rust-cache's post step would delete those binaries before it saves.
+          cache-bin: "false"
           key: mutants-zig-${{ env.ZIG_VERSION }}-ghostty-${{ env.GHOSTTY_VT_VERSION }}
       - name: fetch
         run: just fetch
