@@ -5,6 +5,7 @@
 #   stage-linux   copy the musl `zookeepr` to C:\dev\zookeepr\target\stage\linux\zookeepr
 #   build         run `just build-win` inside the Windows clone
 #   launch        start the staged app with a dev ZOOKEEPR_HOME
+#   run RECIPE…   `just fetch`, then `just RECIPE…` inside the Windows clone (`just win-test-int`, `just win-e2e`)
 # Windows programs are called by absolute path (`appendWindowsPath` may be off) from /mnt/c, so cmd.exe never sees a
 # \\wsl$ working directory. Env from the justfile: WIN_CMD, WIN_POWERSHELL, WIN_CLONE, WIN_BARE.
 set -euo pipefail
@@ -162,6 +163,10 @@ build() {
     cmd "cd /d $WIN_CLONE && just build-win"
 }
 
+run() {
+    cmd "cd /d $WIN_CLONE && just fetch && just $*"
+}
+
 launch() {
     ps '
 $ErrorActionPreference = "Stop"
@@ -182,5 +187,6 @@ sync) sync ;;
 stage-linux) stage_linux ;;
 build) build ;;
 launch) launch ;;
-*) echo "usage: $0 preflight|sync|stage-linux|build|launch" >&2; exit 64 ;;
+run) shift; run "$@" ;;
+*) echo "usage: $0 preflight|sync|stage-linux|build|launch|run RECIPE…" >&2; exit 64 ;;
 esac

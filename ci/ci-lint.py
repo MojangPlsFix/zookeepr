@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Workflow-shape lints (`just ci-lint`; ROADMAP M0.B6, AC-BUILD-10, AC-BUILD-22 job shape).
 
-Checks .github/workflows/*.yml and .github/actions/*/action.yml. Later tasks extend RULES (M1.B1: the E2E jobs,
-M2.X2: mutants-nightly-shape, M5.X6: release-mutation-gate). Every violation prints `ci-lint: <rule>: <message>`.
+Checks .github/workflows/*.yml and .github/actions/*/action.yml. Later tasks extend RULES (M2.B1: e2e-nightly-shape,
+M2.X2: mutants-nightly-shape, M5.B6: e2e-gate, M5.X6: release-mutation-gate). Every violation prints `ci-lint: <rule>: <message>`.
 Needs python3 and `yq` (mikefarah, preinstalled on GitHub runners) to read YAML; runs `actionlint` when installed
 (CI_LINT_REQUIRE_ACTIONLINT=1 makes a missing actionlint an error).
 
@@ -23,6 +23,15 @@ Rules:
   mutants-pr-shape       pull_request only, no paths filter, fetch-depth 0, no continue-on-error, runs
                          `ci/mutants-gate.sh pr <(git diff origin/main...)`
   boundary-and-lint      linux runs `just boundary-check`; deny runs `just ci-lint`
+  e2e-pr-shape           (AC-BUILD-10, M1.B1) int-linux/e2e-linux: ubuntu-24.04, linux's pinned container, `shard: [1, 2]`,
+                         `needs: linux`, the `test-bins-linux` bundle run through ci/run-archived.sh with
+                         `--partition hash:<shard>/2` as user `zk` (ci/as-user.sh), `ci/budget.sh linux 600`; int-windows/e2e-windows: windows-2022,
+                         `needs: windows`, `test-bins-windows`, `ci/budget.sh windows 900`; linux/windows run
+                         `just test-unit`, `just e2e-build`, `ci/nextest-archive.sh`, upload that bundle and export
+                         `warm` from the rust-cache step; test-policy: ubuntu-24.04, runs ci/test-policy.py,
+                         `just boundary-check` and `just no-test-hooks`; no job in any workflow names a self-hosted runner
+  ci-image               ci/images/linux/Dockerfile is `FROM` the digest of linux's container, ci/provision-linux.sh and the
+                         package lists it reads exist, and the int/e2e Linux jobs run that script
 """
 import json
 import os
@@ -141,13 +150,18 @@ def check_ci_yml(rel: str, text: str, doc, pins: dict) -> None:
         "smoke-2204": "ubuntu-24.04",
         "windows": "windows-2022",
         "mutants-pr": "ubuntu-24.04",
+        "int-linux": "ubuntu-24.04",
+        "e2e-linux": "ubuntu-24.04",
+        "int-windows": "windows-2022",
+        "e2e-windows": "windows-2022",
+        "test-policy": "ubuntu-24.04",
     }
     for name, runner in expect.items():
         if name not in jobs:
             err("ci-jobs", f"{rel}: job `{name}` is missing")
         elif runs_on(jobs[name]) != runner:
             err("ci-jobs", f"{rel}: job `{name}` must run on {runner}, not {runs_on(jobs[name])}")
-    for name in ("linux", "smoke-2204"):
+    for name in ("linux", "smoke-2204", "int-linux", "e2e-linux"):
         c = jobs.get(name, {}).get("container")
         image = c.get("image") if isinstance(c, dict) else c
         if not isinstance(image, str) or not CONTAINER.match(image):
@@ -194,6 +208,8 @@ def check_ci_yml(rel: str, text: str, doc, pins: dict) -> None:
     if not re.search(r"^\s*just ci-lint\s*$", runs("deny"), re.M):
         err("boundary-and-lint", f"{rel}: job `deny` must run `just ci-lint`")
 
+    check_e2e_pr_shape(rel, jobs)
+
     # mutants-pr-shape (AC-BUILD-22)
     on = doc.get("on", doc.get(True)) or {}
     pr = on.get("pull_request") if isinstance(on, dict) else None
@@ -211,6 +227,110 @@ def check_ci_yml(rel: str, text: str, doc, pins: dict) -> None:
         err("mutants-pr-shape", f"{rel}: mutants-pr must check out with fetch-depth: 0")
     if not re.search(r"ci/mutants-gate\.sh pr <\(git diff origin/main\.\.\.\)", runs("mutants-pr")):
         err("mutants-pr-shape", f"{rel}: mutants-pr must run `ci/mutants-gate.sh pr <(git diff origin/main...)`")
+
+
+def container_of(job: dict):
+    c = job.get("container")
+    return c.get("image") if isinstance(c, dict) else c
+
+
+def job_runs(job: dict) -> str:
+    return "\n".join(str(s.get("run", "")) for s in steps_of(job) if isinstance(s, dict))
+
+
+def job_artifacts(job: dict, action: str) -> list:
+    """`name:` of every `actions/<action>-artifact` step."""
+    return [
+        (s.get("with") or {}).get("name")
+        for s in steps_of(job)
+        if isinstance(s, dict) and str(s.get("uses", "")).startswith(f"actions/{action}-artifact@")
+    ]
+
+
+def check_e2e_pr_shape(rel: str, jobs: dict) -> None:
+    """AC-BUILD-10: the D18b PR jobs and the bundles they share."""
+    rule = "e2e-pr-shape"
+
+    def needs(job: dict) -> list:
+        n = job.get("needs")
+        return [n] if isinstance(n, str) else list(n or [])
+
+    for name, os_name, bundle, budget in (
+        ("linux", "linux", "test-bins-linux", None),
+        ("windows", "windows", "test-bins-windows", None),
+    ):
+        job = jobs.get(name)
+        if job is None:
+            continue
+        runs = job_runs(job)
+        for cmd in ("just test-unit", "just e2e-build", "ci/nextest-archive.sh"):
+            if not re.search(rf"^\s*{re.escape(cmd)}(\s|$)", runs, re.M):
+                err(rule, f"{rel}: job `{name}` must run `{cmd}`")
+        if bundle not in job_artifacts(job, "upload"):
+            err(rule, f"{rel}: job `{name}` must upload the `{bundle}` artifact")
+        cache = [s for s in steps_of(job) if isinstance(s, dict) and str(s.get("uses", "")).startswith("Swatinem/rust-cache@")]
+        cache_id = cache[0].get("id") if cache else None
+        if not cache_id or f"steps.{cache_id}.outputs.cache-hit" not in str((job.get("outputs") or {}).get("warm", "")):
+            err(rule, f"{rel}: job `{name}` must export `outputs.warm` from its rust-cache step's `cache-hit`")
+
+    linux_container = container_of(jobs.get("linux", {}))
+    shapes = (
+        ("int-linux", "linux", "test-bins-linux", "test-int", 600, True),
+        ("e2e-linux", "linux", "test-bins-linux", "e2e --tier fast", 600, True),
+        ("int-windows", "windows", "test-bins-windows", "test-int", 900, False),
+        ("e2e-windows", "windows", "test-bins-windows", "e2e --tier fast", 900, False),
+    )
+    for name, build, bundle, recipe, limit, sharded in shapes:
+        job = jobs.get(name)
+        if job is None:
+            continue
+        if build not in needs(job):
+            err(rule, f"{rel}: job `{name}` must `needs: {build}` (it runs that job's bundle)")
+        if bundle not in job_artifacts(job, "download"):
+            err(rule, f"{rel}: job `{name}` must download the `{bundle}` artifact")
+        runs = job_runs(job)
+        part = r'\s+--partition\s+"?hash:\$\{\{ matrix\.shard \}\}/2"?' if sharded else ""
+        # The Linux jobs are root containers: the suites run as `zk` (permission tests mean nothing as root).
+        as_user = r"ci/as-user\.sh zk " if sharded else ""
+        if not re.search(rf"^\s*{as_user}ci/run-archived\.sh test-bins {re.escape(recipe)}{part}\s*$", runs, re.M):
+            want = ("ci/as-user.sh zk " if sharded else "") + f"ci/run-archived.sh test-bins {recipe}" + (' --partition "hash:${{ matrix.shard }}/2"' if sharded else "")
+            err(rule, f"{rel}: job `{name}` must run `{want}`")
+        if not re.search(rf"ci/budget\.sh {build} {limit} \"\$\{{\{{ needs\.{build}\.outputs\.warm \}}\}}\"", runs):
+            err(rule, f"{rel}: job `{name}` must run `ci/budget.sh {build} {limit} \"${{{{ needs.{build}.outputs.warm }}}}\"` (runtime budget)")
+        matrix = (job.get("strategy") or {}).get("matrix") or {}
+        if sharded and matrix.get("shard") != [1, 2]:
+            err(rule, f"{rel}: job `{name}` needs `strategy.matrix.shard: [1, 2]`, found {matrix.get('shard')!r}")
+        if not sharded and "shard" in matrix:
+            err(rule, f"{rel}: job `{name}` must not be sharded")
+        if sharded and container_of(job) != linux_container:
+            err(rule, f"{rel}: job `{name}` must use linux's container, found {container_of(job)!r}")
+        if sharded and not re.search(r"^\s*ci/provision-linux\.sh\s*$", runs, re.M):
+            err("ci-image", f"{rel}: job `{name}` must run `ci/provision-linux.sh` (the packages of ci/images/linux/Dockerfile)")
+
+    policy = jobs.get("test-policy")
+    if policy is not None:
+        runs = job_runs(policy)
+        for cmd in ("python3 ci/test-policy.py", "just boundary-check", "just no-test-hooks"):
+            if not re.search(rf"^\s*(?:\S+ )?{re.escape(cmd)}(\s|$)", runs, re.M):
+                err(rule, f"{rel}: job `test-policy` must run `{cmd}`")
+
+    for name, job in jobs.items():
+        if "self-hosted" in runs_on(job):
+            err(rule, f"{rel}: job `{name}` names a self-hosted runner (only schedule/dispatch workflows may)")
+
+    # ci-image: the Dockerfile builds on the digest the Linux jobs run in.
+    dockerfile = ROOT / "ci/images/linux/Dockerfile"
+    if not dockerfile.exists():
+        err("ci-image", "ci/images/linux/Dockerfile does not exist")
+    else:
+        m = re.search(r"^FROM\s+(\S+)", dockerfile.read_text(), re.M)
+        if not m or m.group(1) != linux_container:
+            err("ci-image", f"ci/images/linux/Dockerfile: FROM {m.group(1) if m else None!r} != linux container {linux_container!r}")
+        if "provision-linux.sh" not in dockerfile.read_text():
+            err("ci-image", "ci/images/linux/Dockerfile must install its packages with ci/provision-linux.sh")
+    for path in ("ci/provision-linux.sh", "ci/apt-packages.txt", "ci/images/linux/packages.txt"):
+        if not (ROOT / path).exists():
+            err("ci-image", f"{path} does not exist")
 
 
 def check_nextest() -> None:

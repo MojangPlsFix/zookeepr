@@ -119,7 +119,6 @@ test-unit crate="":
 test-int *args:
     #!/usr/bin/env bash
     set -euo pipefail
-    just e2e-build
     declare -A suites=(
         [INT-01]='proto_fuzz_live|fast_codec_props'
         [INT-02]='reconnect_storm|int_storms'
@@ -167,8 +166,14 @@ test-int *args:
         expr="kind(test) & !binary(/^ui$/) & (${joined:3})"
     fi
     export ZOOKEEPR_TEST_SCALE=${ZOOKEEPR_TEST_SCALE:-pr}
-    cargo nextest run --locked --workspace --features zookeepr/test-hooks,zookeepr-testkit/test-hooks \
-        --no-tests=pass -E "$expr" "${extra[@]}"
+    if [[ -n ${ZOOKEEPR_NEXTEST_ARCHIVE:-} ]]; then
+        # CI (ci/run-archived.sh): the test binaries and target/e2e/bin/ come from the build job's archive, nothing is built.
+        cargo nextest run --archive-file "$ZOOKEEPR_NEXTEST_ARCHIVE" --extract-to . --extract-overwrite --workspace-remap . --no-tests=pass -E "$expr" "${extra[@]}"
+    else
+        just e2e-build
+        cargo nextest run --locked --workspace --features zookeepr/test-hooks,zookeepr-testkit/test-hooks \
+            --no-tests=pass -E "$expr" "${extra[@]}"
+    fi
 
 # E2E journeys (E2E-nn…, --tier fast|full, --seed S, --repeat N, --partition P); the default tier is fast.
 [group('test')]
@@ -188,7 +193,6 @@ e2e *args:
         esac
     done
     [[ $tier == fast || $tier == full ]] || { echo "--tier fast|full" >&2; exit 2; }
-    just e2e-build
     expr='binary(/^e2e_(journeys|windows)$/)'
     if ((${#ids[@]})); then
         joined=$(printf ' | %s' "${ids[@]}")
@@ -197,9 +201,19 @@ e2e *args:
     # A full-tier journey's name ends in `_full` (journey::Meta::validate).
     [[ $tier == full ]] || expr="$expr & !test(/_full\$/)"
     export ZOOKEEPR_TEST_SCALE=${ZOOKEEPR_TEST_SCALE:-pr}
-    cargo nextest run --locked -p zookeepr-testkit --features test-hooks --no-run
+    # Windows has no journey yet (the testkit journeys are Linux-only until the Windows port): zero tests is a warning there.
+    no_tests=fail
+    [[ ${OS:-} == Windows_NT ]] && no_tests=warn
+    if [[ -n ${ZOOKEEPR_NEXTEST_ARCHIVE:-} ]]; then
+        # CI (ci/run-archived.sh): the test binaries and target/e2e/bin/ come from the build job's archive, nothing is built.
+        nextest=(cargo nextest run --archive-file "$ZOOKEEPR_NEXTEST_ARCHIVE" --extract-to . --extract-overwrite --workspace-remap .)
+    else
+        just e2e-build
+        nextest=(cargo nextest run --locked -p zookeepr-testkit --features test-hooks)
+        "${nextest[@]}" --no-run
+    fi
     for ((run = 1; run <= repeat; run++)); do
-        cargo nextest run --locked -p zookeepr-testkit --features test-hooks -E "$expr" "${extra[@]}" \
+        "${nextest[@]}" --no-tests="$no_tests" -E "$expr" "${extra[@]}" \
             || { echo "artefacts: target/e2e-artifacts/<binary>/<test>/<seed>/summary.md" >&2; exit 1; }
     done
 
@@ -215,12 +229,14 @@ e2e-build:
     cargo build --locked -p zookeepr-testkit --bins
     cargo build --locked -p zookeepr-app --features "$app_features"
     out=target/e2e/bin
+    exe=""
+    [[ ${OS:-} == Windows_NT ]] && exe=.exe
     mkdir -p "$out"
     for bin in zookeepr zk-test-block zk-emit zk-fake-harness zookeepr-app; do
-        cp -f "target/debug/$bin" "$out/$bin.tmp" && mv -f "$out/$bin.tmp" "$out/$bin"
+        cp -f "target/debug/$bin$exe" "$out/$bin$exe.tmp" && mv -f "$out/$bin$exe.tmp" "$out/$bin$exe"
     done
     # The copied `zookeepr` must be the test-hooks build (the next plain build overwrites target/debug/zookeepr).
-    grep -qaF ZOOKEEPR_TEST_CLOCK "$out/zookeepr" || { echo "e2e-build: $out/zookeepr has no test hooks" >&2; exit 1; }
+    grep -qaF ZOOKEEPR_TEST_CLOCK "$out/zookeepr$exe" || { echo "e2e-build: $out/zookeepr$exe has no test hooks" >&2; exit 1; }
     echo "e2e-build: $out"
 
 # Release binaries (or the given ones) contain no name of ci/test-hook-names.txt, and no release feature graph
@@ -521,6 +537,18 @@ build-win:
 [unix]
 build-win:
     @echo 'build-win runs on the Windows side (inside C:\dev\zookeepr); from WSL use `just win`' >&2; exit 1
+
+# Windows-side integration suites through the `just win` sync (INT-16 and the Windows parts of INT-03/05/07/11); arguments as `test-int`.
+[group('windows')]
+win-test-int *args: win-preflight
+    ci/win.sh sync
+    ci/win.sh run test-int {{ args }}
+
+# Windows-side E2E journeys through the `just win` sync; arguments as `e2e` (E2E-nn, --tier, --seed, --repeat).
+[group('windows')]
+win-e2e *args: win-preflight
+    ci/win.sh sync
+    ci/win.sh run e2e {{ args }}
 
 # ---- mutation testing (D18a, PLAN §Mutation testing) ------------------------------------------------------------
 
