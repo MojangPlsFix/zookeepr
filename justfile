@@ -248,6 +248,9 @@ e2e-build:
     for bin in zookeepr zk-test-block zk-emit zk-fake-harness zookeepr-app; do
         cp -f "target/debug/$bin$exe" "$out/$bin$exe.tmp" && mv -f "$out/$bin$exe.tmp" "$out/$bin$exe"
     done
+    # Windows: the binaries load the DLLs the build copied beside them (ghostty-vt.dll).
+    shopt -s nullglob
+    for dll in target/debug/*.dll; do cp -f "$dll" "$out/"; done
     # The copied `zookeepr` must be the test-hooks build (the next plain build overwrites target/debug/zookeepr).
     grep -qaF ZOOKEEPR_TEST_CLOCK "$out/zookeepr$exe" || { echo "e2e-build: $out/zookeepr$exe has no test hooks" >&2; exit 1; }
     echo "e2e-build: $out"
