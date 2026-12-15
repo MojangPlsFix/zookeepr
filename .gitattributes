@@ -1,0 +1,10 @@
+# Checkouts keep LF everywhere (rustfmt, shell scripts and byte-exact test fixtures must see what Linux sees).
+* text=auto eol=lf
+# Byte-exact content is never converted: test fixtures (git porcelain output, VT screens, captured streams),
+# licence texts (pinned by licenses/SHA256SUMS) and vendored crates.
+crates/**/tests/fixtures/** -text
+crates/**/tests/ui/fixtures/** -text
+licenses/** -text
+vendor/** -text
+third_party/** -text
+THIRD-PARTY-NOTICES -text
