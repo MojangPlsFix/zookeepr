@@ -5,7 +5,7 @@
 use std::io;
 use std::path::Path;
 
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::AsRawHandle;
 
@@ -320,14 +320,8 @@ impl Drop for Owned {
 /// The inherited environment with `overrides` applied, as a double-NUL-terminated UTF-16 block sorted by
 /// case-insensitive name (names compare case-insensitively on Windows; each keeps its spelling).
 fn env_block(overrides: &[(String, String)]) -> Vec<u16> {
-    let mut vars: std::collections::BTreeMap<String, (OsString, OsString)> = std::env::vars_os()
-        .filter_map(|(k, v)| Some((k.to_str()?.to_uppercase(), (k, v))))
-        .collect();
-    for (k, v) in overrides {
-        vars.insert(k.to_uppercase(), (OsString::from(k), OsString::from(v)));
-    }
     let mut block = Vec::new();
-    for (k, v) in vars.values() {
+    for (k, v) in win::merge_env(std::env::vars_os(), overrides) {
         block.extend(k.encode_wide());
         block.push(u16::from(b'='));
         block.extend(v.encode_wide());
@@ -550,4 +544,29 @@ pub fn sys_unlink_stale_socket(path: &Path) -> io::Result<()> {
 /// Windows needs no list: a directory whose executable runs cannot be renamed, so the collector skips it.
 pub fn sys_running_exes() -> Vec<std::path::PathBuf> {
     Vec::new()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn daemon_env_block_carries_the_session_essentials() {
+        // The block an autostarted daemon gets: this process's environment plus the instance overrides.
+        let block = env_block(&[("ZOOKEEPR_HOME".to_owned(), r"C:\h".to_owned())]);
+        assert!(block.ends_with(&[0, 0]), "double-NUL terminated");
+        let text = String::from_utf16_lossy(&block);
+        let get = |key: &str| {
+            text.split('\0')
+                .filter_map(|kv| kv.split_once('='))
+                .find(|(name, _)| name.eq_ignore_ascii_case(key))
+                .map(|(_, value)| value.to_owned())
+        };
+        for key in ["SystemRoot", "PATH", "USERPROFILE", "TEMP"] {
+            let value = get(key).unwrap_or_default();
+            assert!(!value.is_empty(), "{key} is missing from the daemon's environment");
+            assert_eq!(Some(value), std::env::var(key).ok(), "{key}");
+        }
+        assert_eq!(get("ZOOKEEPR_HOME").as_deref(), Some(r"C:\h"));
+    }
 }

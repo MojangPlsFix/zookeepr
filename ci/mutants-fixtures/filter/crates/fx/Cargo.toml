@@ -1,0 +1,13 @@
+[package]
+name = "fx"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[features]
+ui-test = []
+
+[[test]]
+name = "ui"
+path = "tests/ui/main.rs"
+required-features = ["ui-test"]

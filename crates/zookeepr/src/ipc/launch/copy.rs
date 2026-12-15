@@ -118,29 +118,48 @@ pub fn ensure(layout: &Layout, version: &str, source: &Path) -> io::Result<Versi
         return Ok(ready(false));
     }
     fs::create_dir_all(&layout.core)?;
-    if !complete(&bin, len) {
-        // Usually nothing is there; else an incomplete or corrupt copy (a rename publishes only complete ones),
-        // which goes. A failure here (nothing to remove, or no permission) surfaces as the rename's error below.
-        let name = dir
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let _ = discard(&layout.core, &name);
-    }
     let tmp = layout.core.join(format!("{TMP_PREFIX}{key}-{}", unique_suffix()));
-    let published = fill(&tmp, source).and_then(|()| fs::rename(&tmp, &dir));
-    match published {
-        Ok(()) => Ok(ready(true)),
-        Err(_) if complete(&bin, len) => {
-            // Another launcher published the same build first.
-            fs::remove_dir_all(&tmp)?;
-            Ok(ready(false))
-        }
-        Err(err) => {
-            let _ = fs::remove_dir_all(&tmp);
-            Err(err)
-        }
+    if let Err(err) = fill(&tmp, source) {
+        let _ = fs::remove_dir_all(&tmp);
+        return Err(err);
     }
+    let mut last = None;
+    for _ in 0..PUBLISH_ATTEMPTS {
+        match fs::rename(&tmp, &dir) {
+            Ok(()) => return Ok(ready(true)),
+            Err(err) => last = Some(err),
+        }
+        // Checked after every failed rename: a concurrent launcher publishes the same build at any moment.
+        if complete(&bin, len) {
+            fs::remove_dir_all(&tmp)?;
+            return Ok(ready(false));
+        }
+        // Something incomplete holds the name (a rename only ever publishes complete copies): set it aside.
+        set_aside(&layout.core, &dir, &exe_name(), len);
+    }
+    let _ = fs::remove_dir_all(&tmp);
+    Err(last.unwrap_or_else(|| io::Error::other("no publish attempt was made")))
+}
+
+/// Renames attempted by [`ensure`]; after each failed one an incomplete directory in the way is set aside.
+const PUBLISH_ATTEMPTS: u32 = 3;
+
+/// Moves `dir` out of place and deletes it, unless it turns out complete once moved (a concurrent launcher
+/// published it after the caller's check): that copy goes back, or is dropped if another one took the name.
+/// Failures are left to the caller's next rename to report.
+fn set_aside(core: &Path, dir: &Path, exe: &str, len: u64) {
+    let name = dir
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let aside = core.join(format!("{GC_PREFIX}{name}-{}", unique_suffix()));
+    if fs::rename(dir, &aside).is_err() {
+        return;
+    }
+    if complete(&aside.join(exe), len) && fs::rename(&aside, dir).is_ok() {
+        return;
+    }
+    let _ = fs::remove_dir_all(&aside);
 }
 
 fn modified_ms(md: &fs::Metadata) -> u64 {
@@ -190,4 +209,103 @@ pub fn collect(layout: &Layout, current: &VersionedCopy) -> io::Result<Vec<Strin
         .into_iter()
         .filter(|name| discard(&layout.core, name).is_ok())
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A fresh core dir holding `<core>/v/` with an executable of `exe_len` bytes (`None`: no `v/`).
+    fn core_with(exe_len: Option<usize>) -> (PathBuf, PathBuf) {
+        let core = std::env::temp_dir().join(format!("zkcp-{}-{}", std::process::id(), unique_suffix()));
+        let dir = core.join("v");
+        fs::create_dir_all(&core).unwrap();
+        if let Some(n) = exe_len {
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("zk"), vec![7u8; n]).unwrap();
+        }
+        (core, dir)
+    }
+
+    fn entries(core: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(core)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn set_aside_never_drops_a_complete_copy() {
+        // Published by another launcher between the caller's check and the move: it goes back in place.
+        let (core, dir) = core_with(Some(5));
+        set_aside(&core, &dir, "zk", 5);
+        assert_eq!(entries(&core), ["v"]);
+        assert_eq!(fs::read(dir.join("zk")).unwrap(), vec![7u8; 5]);
+        fs::remove_dir_all(&core).unwrap();
+    }
+
+    #[test]
+    fn set_aside_removes_an_incomplete_copy() {
+        let (core, dir) = core_with(Some(3));
+        set_aside(&core, &dir, "zk", 5);
+        assert_eq!(entries(&core), Vec::<String>::new());
+        // Nothing in the way: nothing happens.
+        set_aside(&core, &dir, "zk", 5);
+        assert_eq!(entries(&core), Vec::<String>::new());
+        fs::remove_dir_all(&core).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod race_tests {
+    use std::sync::Barrier;
+
+    use zookeepr_proto::layout::{Env, Inputs, resolve};
+
+    use super::*;
+    use crate::layout::{RealFacts, current_platform};
+
+    #[test]
+    fn concurrent_ensures_publish_one_complete_copy() {
+        // AC-UPG-03 on every platform: 8 launchers at once, one complete copy, no leftovers, no errors. The home
+        // name stays short: the layout rejects socket paths over 106 bytes even under a long TMPDIR.
+        let home = std::env::temp_dir().join(format!("zr{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        fs::create_dir_all(&home).unwrap();
+        let env = Env::new().with("ZOOKEEPR_HOME", home.to_str().unwrap());
+        let cwd = home.to_str().unwrap();
+        let layout = resolve(&Inputs {
+            platform: current_platform(),
+            env: &env,
+            cwd,
+            facts: &RealFacts::new(),
+        })
+        .unwrap();
+        let source = home.join("source.bin");
+        let bytes: Vec<u8> = (0..200_000u32).map(|i| (i % 253) as u8).collect();
+        fs::write(&source, &bytes).unwrap();
+        let barrier = Barrier::new(8);
+        let copies: Vec<VersionedCopy> = std::thread::scope(|s| {
+            let all: Vec<_> = (0..8)
+                .map(|_| {
+                    s.spawn(|| {
+                        barrier.wait();
+                        ensure(&layout, "0.4.0", &source).unwrap()
+                    })
+                })
+                .collect();
+            all.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        assert!(copies.iter().all(|c| c.dir == copies[0].dir));
+        assert!(copies.iter().any(|c| c.copied));
+        let names: Vec<String> = fs::read_dir(&layout.core)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names.len(), 1, "{names:?}");
+        assert_eq!(fs::read(&copies[0].bin).unwrap(), bytes);
+        fs::remove_dir_all(&home).unwrap();
+    }
 }

@@ -206,7 +206,7 @@ shot.golden("c3-filter", Tol::from_spec(&spec));
 - **On attach** of a terminal it sends `PAINT_BEGIN` and the repaint bytes of the fixture screen (`fixtures/screens/<name>.vt`, generated from FIXTURES.md §Screens), then `PAINT_END`. These go through the real `zookeepr-vt` mirror.
 - **Scripting.**
   - `core.emit(event)` sends at once; `core.at(t, event)` sends when the FakeClock reaches `t`.
-  - `core.fail(kind)` injects a fault: `disconnect`, `refused { proto }`, `persistence_degraded`, `crash_loop`, `update_pending { terminals }`, `breakaway_denied { launcher }`.
+  - `core.fail(kind)` injects a fault: `disconnect`, `refused { proto }`, `persistence_degraded`, `crash_loop`, `update_pending { terminals }`, `outer_kill_job { launcher }` (degraded persistence with the warning `outer_kill_job`).
   - `core.requests()` returns everything the app sent (`terminal.close`, `worktree.create`, `usage.refresh`, `app.view`, `terminal.send`, …) for `interact` asserts.
 - **Usage.** Readings are fixture data, already token-free. FakeCore never fetches.
 
@@ -248,13 +248,13 @@ Grammar: `<region>.<part>[.<sub>…][:<key>]`, lower-case ASCII, `.` between par
 | Panel | `panel`, `panel.head`, `panel.head.hide`, `panel.filter`, `panel.filter.input`, `panel.attention`, `panel.attention.row:<t-id>`, `panel.attention.more`, `panel.tree`, `panel.tree.row:<p-\|g-\|w-id>`, `panel.tree.row.chevron:<id>`, `panel.tree.row.icon:<p-\|g-id>`, `panel.tree.row.glyph:<w-id>`, `panel.tree.row.name:<id>`, `panel.tree.row.branch:<w-id>`, `panel.tree.row.git:<w-id>`, `panel.tree.row.actions:<id>`, `panel.tree.empty`, `panel.tree.add_project`, `panel.agents`, `panel.agents.row:<t-id>`, `panel.agents.row.time:<t-id>`, `panel.agents.more`, `panel.notice:<kind>` |
 | Section headers | `panel.attention.header`, `panel.tree.header`, `panel.agents.header` |
 | Tab strip | `tabs`, `tabs.worktree` (collapsed panel), `tabs.show_panel`, `tabs.tab:<t-id>`, `tabs.tab.icon:<t-id>`, `tabs.tab.title:<t-id>`, `tabs.tab.glyph:<t-id>`, `tabs.tab.close:<t-id>`, `tabs.add`, `tabs.drag`, `tabs.ctl:<min\|max\|close>` |
-| Terminal | `term`, `term.grid`, `term.banner:<disconnected\|reconnect_failed\|degraded\|update\|safe_mode\|breakaway\|resume_failed>`, `term.notice` (e.g. no tabs), `term.exited` |
+| Terminal | `term`, `term.grid`, `term.banner:<disconnected\|reconnect_failed\|degraded\|update\|safe_mode\|resume_failed>`, `term.notice` (e.g. no tabs), `term.exited` |
 | Palette | `palette`, `palette.scrim`, `palette.query`, `palette.query.path`, `palette.query.input`, `palette.group:<slug>`, `palette.row:<item-key>`, `palette.row.chord:<item-key>`, `palette.row.end:<item-key>`, `palette.empty` |
 | Palette item keys | an action id (`worktree.create`), `wt:<w-id>`, `project:<p-id>`, `session:<t-id>`, `create:<branch>`, `create_from:<branch>`, `branch:<name>`, `harness:<claude\|codex\|omp\|pi\|shell>`, `ref:<name>` |
 | Edit modal | `modal`, `modal.scrim`, `modal.title`, `modal.name`, `modal.name.icon`, `modal.error`, `modal.info`, `modal.icons`, `modal.icon:<name>`, `modal.icon.custom`, `modal.colors`, `modal.color:<none\|clay\|sand\|olive\|sage\|teal\|slate\|iris\|rose\|custom>`, `modal.glyph_search`, `modal.glyph:<codepoint-hex>`, `modal.glyph.image`, `modal.picker.sv`, `modal.picker.hue`, `modal.picker.hex`, `modal.btn:<cancel\|primary>` |
 | Dialog | `dialog`, `dialog.scrim`, `dialog.title`, `dialog.body`, `dialog.btn:<cancel\|action>` |
 | Usage | `usage.popover`, `usage.popover.ago`, `usage.popover.refresh`, `usage.provider:<p>`, `usage.line:<p>.<window>` (`five_hour`, `weekly`, `weekly_sonnet`, `premium`) |
-| Panel resize | `panel.resize` (the drag handle over the panel's right hairline; not a focus stop) |
+| Panel resize | `panel.resize` (the drag handle over the panel's right hairline; not a focus stop), `panel.split:<attention\|agents>` (the section splitters: the band in the gap above the Projects header and the Agents top hairline; not focus stops) |
 | Agent skills page | `skills.page`, `skills.env:<env-id>`, `skills.row:<env-id>:<claude\|agents>`, `skills.row.status:<env-id>:<target>`, `skills.row.action:<env-id>:<target>`, `skills.notice:<env-id>` (stopped environment). Provisional until `docs/mockups/skills-page.html` is final |
 
 - Implementation: `fn ui_id<E: IntoElement>(el: E, id: impl Into<SharedString>) -> impl IntoElement` returns `Tracked<E>`, a thin `Element` that delegates `request_layout`/`prepaint`/`paint` to the child.
@@ -605,14 +605,14 @@ Setup for all of them:
 | M1.U17 env chooser/stopped | `state.rs`, `pal.rs` | `s-wsl-stopped`, `s-env-starting` | Asserts no `wsl.exe` request in `platform_log`. |
 | M1.U18 text input | `panel.rs`, `modal.rs`, `key.rs` | `s-filter-focus-empty`, `c3-edit-worktree` | Caret, selection colour, no box. |
 | M1.U19 palette core | `pal.rs`, `key.rs` | `s-palette-empty`, `s-palette-nomatch`, `f3-palette`, `s-rail-settings` | The rail settings button opens the palette filtered to Open config, Manage agent skills, Open logs folder (AC-RAIL-15). |
-| M1.U20 config | `key.rs` (`[keys]`), `stat.rs` (`ui.reduce_motion`) | `s-reduced-motion`, `s-config-reload` | Reload on focus and Reload config (AC-STATE-26). |
+| M1.U20 config | `key.rs` (`[keys]`), `stat.rs` (`ui.reduce_motion`), `type_.rs` (`[terminal] line_height`) | `s-reduced-motion`, `s-config-reload`, `s-line-height` | Reload on focus and Reload config (AC-STATE-26); cell metrics follow `[terminal] font_size` and `line_height` (AC-TYPE-10, M1.U8). |
 | M1.U21 single instance | `key.rs` | `s-second-launch` | `focus_requested` handling is asserted from M3 (`s-focus-requested`, AC-KEY-12). |
 | M1.U22 minimal list | `tree.rs` | `f3-empty` | |
 | M1.U23 tray | `tray.rs` (unit: menu model, close → window, renderer and atlas handles dropped) | `s-tray-only`, `s-tray-dark`, `s-tray-light` | MAN-TRAY-*. Device destruction is the `bench` trace of AC-BUD-05. |
 | M1.U24 start at login | `tray.rs` (unit: registration calls) | — | MAN-LOGIN. |
 | M2.U1 tree | `tree.rs`, `key.rs` | `c3-main`, `c3-keyboard`, `s-hover-row`, `s-hover-project`, `s-mouse-click-row`, `s-long-names`, `s-walk-tree`, `s-invoker-tree`, `s-branch-families` | Reorder sends `project.update`/`worktree.update {id, order}`, by chord and by palette (AC-TREE-24). |
 | M2.U2 palette modes | `pal.rs` | `f3-palette`, `s-go-to-project`, `s-new-worktree-from` | Add-project path completion (AC-STATE-24). |
-| M2.U3 flows | `wt.rs`, `modal.rs` | `f3-new-worktree`, `f3-new-worktree-agent`, `f3-reuse`, `s-new-worktree-from`, `s-confirm-remove-worktree` | |
+| M2.U3 flows | `wt.rs`, `modal.rs` | `f3-new-worktree`, `s-new-worktree-shell`, `f3-reuse`, `s-new-worktree-from`, `s-confirm-remove-worktree` | A create opens one shell tab; no program or prompt step (AC-WT-05, AC-WT-06). |
 | M2.U4 search | `panel.rs`, `pal.rs` | `c3-filter`, `s-filter-nomatch`, `s-filter-project`, `s-go-to-project` | |
 | M2.U5 edit modal | `modal.rs` | `c3-edit-project`, `c3-edit-custom-icon`, `c3-edit-custom-color`, `c3-edit-worktree`, `c3-rename`, `s-edit-group`, `s-edit-empty-name`, `s-glyph-codepoint`, `s-image-icon`, `s-choose-image`, `s-walk-modal` | |
 | M3.U1 agents list | `panel.rs` | `c3-main`, `s-agents-overflow` | |
@@ -621,7 +621,8 @@ Setup for all of them:
 | M3.U4 tab status | `tabs.rs`, `stat.rs` | `c3-main`, `s-all-statuses`, `s-hover-status` | Agent message in the glyph tooltip (AC-STAT-16). |
 | M3.U5 resume UI | `state.rs`, `stat.rs` | `s-resuming`, `s-resume-failed`, `s-safe-mode` | |
 | M3.U6 window attention | `tray.rs` (window title count) | `s-notify`, `s-unfocused` | Title count only: no flash or urgency hint (AC-TRAY-23). |
-| M3.U7 agent actions | `key.rs`, `tabs.rs` | `c3-main`, `s-new-tab-chooser` | Harness entries in the new-tab chooser (AC-TABS-21). |
+| M3.U7 agent actions | `key.rs`, `tabs.rs` | `c3-main`, `s-new-tab-chooser`, `s-quick-launch` | Chooser lists only programs on PATH, with chords (AC-TABS-21); quick-launch chords (AC-TABS-25). |
+| M3.U13 section splitters | `panel.rs` | `s-panel-sections` | Drag, clamps, caps in `ui.json`, reset (AC-PANEL-42, AC-PANEL-43). |
 | M3.U9 notifications | `tray.rs` (unit: triggers, 5 s rate limit, payload templates, platform icon route, click → focus) | `s-notify` and `s-notify-no-toasts` (FIXTURES §7.11), `f3-tray-toast` | MAN-TOAST-*. |
 | M3.A14 skill install (UI: Agent skills page, D47) | `panel.rs` (PANEL-34–41) | `s4-skills`, `s4-skills-installed` | Element ids and goldens are provisional until `docs/mockups/skills-page.html` is final. |
 | M3.U10 animated status | `stat.rs`, `perf.rs` | `s-spinner-steps`, `s-reduced-motion`, `s-os-reduced-motion`, `s-unfocused`, `s-minimized`, `s-tray-only` | MAN-RM. |

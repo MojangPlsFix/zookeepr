@@ -5,6 +5,7 @@ pub mod a11y;
 pub mod contrast;
 pub mod fake_core;
 pub mod fonts;
+pub mod git_fixture;
 pub mod golden;
 pub mod ids;
 pub mod input;

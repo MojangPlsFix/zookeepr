@@ -1,0 +1,423 @@
+//! `AppDriver` (testing/E2E.md §2.6, M2.X3): the real `zookeepr-app` (built with `ui-test,test-hooks`) run as its
+//! own process with `--e2e-control stdio`, driven by JSON lines on its stdin/stdout.
+//!
+//! The app is the installed copy in `<h>/install/`, so it finds the installed `zookeepr` beside it and connects
+//! through the production `core connect` (autostarting the daemon with `<h>/test/bootstrap.toml`). Its window is
+//! the headless one; its tray, toasts and focus are recorded (`query()["platform_log"]`).
+//!
+//! Every request waits for its reply; a failed request panics with the app's error (and, for `wait`, its last
+//! state). Key chords come from `docs/ui/ui-spec.toml [keys]` ([`AppDriver::keys_for`]), never literals. Each
+//! request and reply is appended to `<h>/artifacts/app-<n>.jsonl`, the app's stderr to `app-<n>.stderr`.
+
+use std::fs::File;
+use std::io::{BufRead as _, BufReader, BufWriter, Read as _, Write as _};
+use std::path::PathBuf;
+use std::process::{Child, ChildStdin, ExitStatus, Stdio};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+use crate::instance::TestHome;
+use crate::{Must, PATIENCE, journey, procs};
+
+/// The app's control switch.
+pub const CONTROL_FLAG: &str = "--e2e-control";
+
+/// The real app under `--e2e-control stdio`.
+pub struct AppDriver {
+    home: TestHome,
+    /// Extra arguments (`--background` for the login launch, E2E-05) and variables (a `FakeSessionBus`), kept for
+    /// [`AppDriver::relaunch`].
+    args: Vec<String>,
+    env: Vec<(String, String)>,
+    child: Child,
+    stdin: Option<ChildStdin>,
+    rx: Receiver<Value>,
+    seq: u64,
+    transcript: BufWriter<File>,
+    /// The `exit` event, once the app sent it.
+    pub exit_event: Option<Value>,
+}
+
+impl AppDriver {
+    /// Launches the app with its main window and waits for its `ready` event.
+    #[track_caller]
+    pub fn launch(home: &TestHome) -> AppDriver {
+        AppDriver::launch_with(home, &[])
+    }
+
+    /// [`AppDriver::launch`] with extra arguments (`&["--background"]`: the login launch, tray-only).
+    #[track_caller]
+    pub fn launch_with(home: &TestHome, args: &[&str]) -> AppDriver {
+        AppDriver::launch_env(home, args, &[])
+    }
+
+    /// [`AppDriver::launch_with`] with variables on top of the home's environment
+    /// (`FakeSessionBus::env`: the real StatusNotifierItem on that bus).
+    #[track_caller]
+    pub fn launch_env(home: &TestHome, args: &[&str], env: &[(String, String)]) -> AppDriver {
+        let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+        let exe = installed_app(home);
+        let mut child = home
+            .command(&exe)
+            .arg(CONTROL_FLAG)
+            .arg("stdio")
+            .args(&args)
+            .envs(env.iter().map(|(k, v)| (k, v)))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .must(format!("spawn {}", exe.display()));
+        procs::own(child.id());
+        let mut argv = vec![json!("zookeepr-app"), json!(CONTROL_FLAG), json!("stdio")];
+        argv.extend(args.iter().map(|a| json!(a)));
+        journey::record("spawn", json!({"pid": child.id(), "argv": argv}));
+        let n = home.next_id();
+        let stderr = child.stderr.take().must("app stderr");
+        let log = home.path(&format!("artifacts/app-{n}.stderr"));
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = BufReader::new(stderr).read_to_end(&mut bytes);
+            let _ = std::fs::write(log, bytes);
+        });
+        let stdout = child.stdout.take().must("app stdout");
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines() {
+                let Ok(line) = line else { break };
+                let value = serde_json::from_str(&line).unwrap_or_else(|_| json!({"unparsed": line}));
+                if tx.send(value).is_err() {
+                    break;
+                }
+            }
+        });
+        let transcript = File::create(home.path(&format!("artifacts/app-{n}.jsonl"))).must("create app transcript");
+        let mut driver = AppDriver {
+            home: home.clone(),
+            args,
+            env: env.to_vec(),
+            stdin: child.stdin.take(),
+            child,
+            rx,
+            seq: 0,
+            transcript: BufWriter::new(transcript),
+            exit_event: None,
+        };
+        let ready = driver.next_line(PATIENCE).must("the app's ready event");
+        assert_eq!(ready["event"], "ready", "the app's first line: {ready}");
+        driver
+    }
+
+    /// The app's pid.
+    pub fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
+    fn note(&mut self, dir: &str, value: &Value) {
+        let line = json!({"t_ms": journey::now_ms(), "dir": dir, "line": value});
+        let _ = writeln!(self.transcript, "{line}");
+        let _ = self.transcript.flush();
+    }
+
+    fn next_line(&mut self, within: Duration) -> Option<Value> {
+        match self.rx.recv_timeout(within) {
+            Ok(value) => {
+                self.note("in", &value);
+                if value["event"] == "exit" {
+                    self.exit_event = Some(value.clone());
+                }
+                Some(value)
+            }
+            Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => None,
+        }
+    }
+
+    /// Sends `request` (an object with `cmd` and its fields) and returns the reply: `Ok(result)` or
+    /// `Err((error, last state))`. `within` bounds the wait for the reply.
+    pub fn try_request(&mut self, mut request: Value, within: Duration) -> Result<Value, (String, Option<Value>)> {
+        self.seq += 1;
+        let seq = self.seq;
+        request["seq"] = json!(seq);
+        self.note("out", &request);
+        let sent = self
+            .stdin
+            .as_mut()
+            .ok_or_else(|| "the app's stdin is closed".to_owned())
+            .and_then(|stdin| {
+                writeln!(stdin, "{request}")
+                    .and_then(|()| stdin.flush())
+                    .map_err(|e| format!("write to the app: {e}"))
+            });
+        sent.map_err(|e| (e, None))?;
+        let deadline = Instant::now() + within;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let Some(reply) = self.next_line(left) else {
+                let why = if self.exit_event.is_some() || self.child.try_wait().ok().flatten().is_some() {
+                    "the app exited"
+                } else {
+                    "timed out"
+                };
+                return Err((format!("{why} before replying to {request}"), None));
+            };
+            if reply["seq"] != json!(seq) {
+                continue;
+            }
+            return if reply["ok"] == true {
+                Ok(reply["result"].clone())
+            } else {
+                Err((
+                    reply["error"].as_str().unwrap_or("?").to_owned(),
+                    reply.get("state").cloned(),
+                ))
+            };
+        }
+    }
+
+    /// [`AppDriver::try_request`] that must succeed.
+    #[track_caller]
+    pub fn request(&mut self, request: Value) -> Value {
+        match self.try_request(request.clone(), PATIENCE) {
+            Ok(result) => result,
+            Err((error, state)) => panic!(
+                "app request {request} failed: {error}{}",
+                state.map(|s| format!("\nlast state: {s:#}")).unwrap_or_default()
+            ),
+        }
+    }
+
+    /// Keystrokes in GPUI syntax, space-separated. Prefer [`AppDriver::keys_for`] for bound actions.
+    #[track_caller]
+    pub fn keys(&mut self, keys: &str) {
+        self.request(json!({"cmd": "keys", "keys": keys}));
+    }
+
+    /// The default chord of `action` from `ui-spec.toml [keys]`.
+    #[track_caller]
+    pub fn keys_for(&mut self, action: &str) {
+        let chord = chord_for(action);
+        self.keys(&chord);
+    }
+
+    /// Types `text` one character at a time (`\n` is Enter).
+    #[track_caller]
+    pub fn type_text(&mut self, text: &str) {
+        self.request(json!({"cmd": "type", "text": text}));
+    }
+
+    #[track_caller]
+    pub fn click(&mut self, ui_id: &str) {
+        self.request(json!({"cmd": "click", "ui_id": ui_id}));
+    }
+
+    #[track_caller]
+    pub fn hover(&mut self, ui_id: &str) {
+        self.request(json!({"cmd": "hover", "ui_id": ui_id}));
+    }
+
+    /// A root action by id (`tab.new`, `palette.open`).
+    #[track_caller]
+    pub fn action(&mut self, action: &str) {
+        self.request(json!({"cmd": "action", "action": action}));
+    }
+
+    /// The app's state (`title`, `phase`, `tabs`, `screen`, `palette`, `ids`, `banners`, `tray_menu`, …).
+    #[track_caller]
+    pub fn query(&mut self) -> Value {
+        self.request(json!({"cmd": "query"}))
+    }
+
+    /// Pumps the app until `predicate` (`{"path": "$.screen", "contains": "hi"}`; tests `eq`, `ne`, `contains`,
+    /// `len`, `exists`) holds, within [`PATIENCE`]; returns the state that satisfied it.
+    #[track_caller]
+    pub fn wait(&mut self, predicate: Value) -> Value {
+        self.wait_within(predicate, PATIENCE)
+    }
+
+    /// [`AppDriver::wait`] with its own deadline.
+    #[track_caller]
+    pub fn wait_within(&mut self, predicate: Value, deadline: Duration) -> Value {
+        let ms = u64::try_from(deadline.as_millis()).unwrap_or(u64::MAX);
+        let request = json!({"cmd": "wait", "predicate": predicate, "deadline_ms": ms});
+        match self.try_request(request, deadline + PATIENCE) {
+            Ok(state) => state,
+            Err((error, state)) => panic!(
+                "{error}{}",
+                state.map(|s| format!("\nlast state: {s:#}")).unwrap_or_default()
+            ),
+        }
+    }
+
+    /// The caption close: to the tray (with a tray host) or quit.
+    #[track_caller]
+    pub fn window_close(&mut self) {
+        self.request(json!({"cmd": "window", "op": "close"}));
+    }
+
+    /// OS focus gained or lost.
+    #[track_caller]
+    pub fn window_focus(&mut self, focused: bool) {
+        self.request(json!({"cmd": "window", "op": "focus", "focused": focused}));
+    }
+
+    #[track_caller]
+    pub fn window_size(&mut self, w: f32, h: f32) {
+        self.request(json!({"cmd": "window", "op": "size", "w": w, "h": h}));
+    }
+
+    /// A tray menu item: `open`, `quit` or `quit_and_stop`.
+    #[track_caller]
+    pub fn tray(&mut self, item: &str) {
+        self.request(json!({"cmd": "tray", "item": item}));
+    }
+
+    /// Clicks the recorded notification `toast`.
+    pub fn toast_activate(&mut self, toast: &str) -> Result<(), String> {
+        self.try_request(json!({"cmd": "toast", "op": "activate", "toast": toast}), PATIENCE)
+            .map(|_| ())
+            .map_err(|(e, _)| e)
+    }
+
+    /// Moves the app's virtual clock.
+    #[track_caller]
+    pub fn advance(&mut self, by: Duration) {
+        let ms = u64::try_from(by.as_millis()).unwrap_or(u64::MAX);
+        self.request(json!({"cmd": "advance", "ms": ms}));
+    }
+
+    /// `(env id, pid)` of the app's bridges (`core connect`, `wsl.exe`).
+    #[track_caller]
+    pub fn bridges(&mut self) -> Vec<(String, u32)> {
+        let reply = self.request(json!({"cmd": "bridges"}));
+        reply
+            .as_array()
+            .must("bridges is an array")
+            .iter()
+            .map(|b| {
+                (
+                    b["env"].as_str().must("bridge env").to_owned(),
+                    u32::try_from(b["pid"].as_u64().must("bridge pid")).must("pid"),
+                )
+            })
+            .collect()
+    }
+
+    /// Waits up to `within` for the app to exit; `None` if it still runs.
+    pub fn wait_exit(&mut self, within: Duration) -> Option<ExitStatus> {
+        let deadline = Instant::now() + within;
+        loop {
+            if let Some(status) = self.child.try_wait().must("try_wait on the app") {
+                while self.next_line(Duration::ZERO).is_some() {}
+                return Some(status);
+            }
+            if Instant::now() >= deadline {
+                return None;
+            }
+            std::thread::sleep(crate::POLL);
+        }
+    }
+
+    /// SIGKILL / `TerminateProcess`: an app crash. Its bridges end with it (stdin EOF; the Windows bridge job).
+    pub fn kill(&mut self) {
+        journey::record("kill", json!({"pid": self.pid(), "what": "zookeepr-app"}));
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        procs::disown(self.pid());
+        self.stdin = None;
+    }
+
+    /// Starts the app again with the same `<h>` and arguments; the previous process must have exited (call
+    /// [`AppDriver::kill`] or quit it first).
+    #[track_caller]
+    pub fn relaunch(&mut self) {
+        let exited = self.child.try_wait().must("try_wait on the app");
+        assert!(exited.is_some(), "relaunch: the app (pid {}) still runs", self.pid());
+        let args: Vec<&str> = self.args.iter().map(String::as_str).collect();
+        let next = AppDriver::launch_env(&self.home, &args, &self.env);
+        // The old process is reaped; dropping it runs no kill.
+        let _ = std::mem::replace(self, next);
+    }
+}
+
+impl Drop for AppDriver {
+    fn drop(&mut self) {
+        // Closing stdin ends the control loop; a hung app is killed.
+        self.stdin = None;
+        if self.wait_exit(Duration::from_secs(5)).is_none() {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+        procs::disown(self.pid());
+    }
+}
+
+fn installed_app(home: &TestHome) -> PathBuf {
+    // Fails with "run `just e2e-build`" when the binary under test is missing.
+    crate::bin("zookeepr-app");
+    let exe = home
+        .path("install")
+        .join(format!("zookeepr-app{}", std::env::consts::EXE_SUFFIX));
+    assert!(
+        exe.is_file(),
+        "{} is missing: the app is installed when the home is built",
+        exe.display()
+    );
+    exe
+}
+
+/// The default chord of `action` in `docs/ui/ui-spec.toml [keys]`, in GPUI syntax (`Ctrl+Shift+T` →
+/// `ctrl-shift-t`); the first chord when several are listed.
+#[track_caller]
+pub fn chord_for(action: &str) -> String {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/ui/ui-spec.toml");
+    let text = std::fs::read_to_string(&path).must(format!("read {}", path.display()));
+    let spec: toml::Table = text.parse().must("ui-spec.toml");
+    let entry = spec
+        .get("keys")
+        .and_then(|k| k.get(action))
+        .must(format!("ui-spec.toml [keys] has no {action:?}"));
+    let first = match entry {
+        toml::Value::String(s) => s.as_str(),
+        toml::Value::Array(items) => items.first().and_then(toml::Value::as_str).must("a chord"),
+        other => panic!("ui-spec.toml [keys] {action:?} = {other}"),
+    };
+    assert_ne!(first, "none", "{action:?} has no default chord");
+    gpui_chord(first)
+}
+
+/// `Ctrl+Shift+T` → `ctrl-shift-t`, `Ctrl++` → `ctrl-+`, `Ctrl+-` → `ctrl--`.
+pub fn gpui_chord(spec: &str) -> String {
+    let (mods, key) = match spec.strip_suffix("++") {
+        Some(mods) => (mods, "+"),
+        None => spec.rsplit_once('+').unwrap_or(("", spec)),
+    };
+    mods.split('+')
+        .filter(|m| !m.is_empty())
+        .chain(std::iter::once(key))
+        .map(str::to_lowercase)
+        .collect::<Vec<_>>()
+        .join("-")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chords_in_gpui_syntax() {
+        assert_eq!(gpui_chord("Ctrl+Shift+T"), "ctrl-shift-t");
+        assert_eq!(gpui_chord("Ctrl+Tab"), "ctrl-tab");
+        assert_eq!(gpui_chord("Ctrl+Shift+]"), "ctrl-shift-]");
+        assert_eq!(gpui_chord("Ctrl++"), "ctrl-+");
+        assert_eq!(gpui_chord("Ctrl+-"), "ctrl--");
+        assert_eq!(gpui_chord("Enter"), "enter");
+    }
+
+    #[test]
+    fn chords_come_from_the_spec() {
+        assert_eq!(chord_for("tab.new"), "ctrl-shift-t");
+        assert_eq!(chord_for("zoom.in"), "ctrl-=");
+    }
+}

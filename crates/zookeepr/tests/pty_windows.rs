@@ -399,6 +399,8 @@ impl Records for Book {
 
     fn set_cwd(&self, _: &TermId, _: &str) {}
 
+    fn command_finished(&self, _: &TermId) {}
+
     fn set_title(&self, id: &TermId, title: Option<&str>) -> Result<(), ErrorBody> {
         self.edit(id, |rec| rec.title_user = title.map(str::to_owned))
     }
@@ -459,7 +461,7 @@ fn terminals(temp: &Temp) -> Terminals {
             bin_dir: bin,
             shell_dir: None,
             probe: None,
-            persistence: Persistence::Durable,
+            persistence: Persistence::Durable.into(),
         },
         Arc::new(Book::default()),
     )

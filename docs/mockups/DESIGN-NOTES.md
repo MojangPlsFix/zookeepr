@@ -42,7 +42,7 @@ Sources: "LLM UI Smells & How to Avoid Them" (https://gist.github.com/birep/bb86
 | 1 | Left accent bar on the selection | U | layout-c2 › `.tree.selected{border-left:2px}` (ui-mockups row), `.env.selected:before` (2 px rail pill); flows-v2 › `.env.selected`, `.tree.selected`, `.list-row.selected{border-left:2px solid #a9c8ff}` |
 | 2 | Tinted selection and callout fills | U, S4 | flows-v2 › `.list-row.selected{background:#1b222a}` (blue), `.agent-options .on` (blue fill + blue border), `.notice{background:#101a17;border:#485b55}` (green callout) |
 | 3 | Search matches as highlighted blocks | U | layout-c2 › `.highlight{background:#6e5725}` ("Log", "log"); flows-v2 › `.highlight{background:#4b4429}` ("plan", "PLAN") |
-| 4 | Uppercase, letter-spaced micro-labels everywhere | S1, K ("All-caps subheaders everywhere") | layout-c2 › `.section-title` ATTENTION / PROJECTS / AGENTS (10 px, `.07em`); flows-v2 › `.sect` (`.08em`), "SESSIONS · ALL ENVIRONMENTS". `PLAN.md` §UI metrics ("11 px Geist 500 uppercase") prescribes this. |
+| 4 | Uppercase, letter-spaced micro-labels everywhere | S1, K ("All-caps subheaders everywhere") | layout-c2 › `.section-title` ATTENTION / PROJECTS / AGENTS (10 px, `.07em`); flows-v2 › `.sect` (`.08em`), "SESSIONS · ALL ENVIRONMENTS". `PLAN.md` §UI metrics once prescribed this ("11 px Geist 500 uppercase"); PLAN now follows R9 (user, 2026-12-14). |
 | 5 | Step numbering eyebrows | S1 (`01 — FUNCTION…`) | flows-v2 › `.step` "01 / NEW BRANCH" … "04 / AGENT & CREATE" (mono, uppercase) |
 | 6 | Grid of identical mini frames | S5, K ("three equal card columns") | flows-v2 › `#flow2-new-worktree.grid` (2×2 shrunken windows) |
 | 7 | Keycap chips on every hint, plus footer hint bars | Zed/Raycast counter-pattern | flows-v2 › `.key` in every `.foot` (Tab, ↑ ↓, Enter, Esc); layout-c2 › `.search .key` "Ctrl+Shift+F" inside the field |
@@ -133,7 +133,7 @@ Skill items that do **not** apply here (DECISIONS overrides them): replacing `#0
 - Header actions (`+`) appear on hover or focus.
 - Attention is not drawn when it is empty.
 
-*Follows Orca `SidebarSectionHeader.tsx:106`; S1; K.*
+*Follows Orca `SidebarSectionHeader.tsx:106`; S1; K. Confirmed by the user on 2026-12-14 after comparing Zed, VS Code, Linear, Orca and Herdr (DECISIONS §User decisions).*
 
 **R10 Status.**
 - One glyph per state in a 14 px box, using the D27 set and Signal colours. Blocked `!` uses the same weight as the codicons.

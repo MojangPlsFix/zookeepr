@@ -528,3 +528,25 @@ Signed off 2026-12-14, recorded in DECISIONS D25a (1–3, 5, 6) and D28 (4):
 6. **Patch location: `vendor/`**, as PLAN's tree says.
 
 Still open from §4.5: installing `mesa-libEGL` and `libglvnd-egl` is a user action. The Windows half remains NOT-RUN.
+
+## 10. Windows half (2026-12-15)
+
+Measured on the production app, not this spike; numbers and method in `docs/perf.md` §Windows. Verdict: **FAIL**
+(idle wakeups 776/s NVIDIA, 723/s WARP from GPUI's per-vblank `VSyncProvider` loop; first frame p95 518 ms on
+NVIDIA; tray-only 64.5 MB on NVIDIA; the app quits when its window closes; Nerd Font icons draw as missing glyphs).
+PASS: D3D11 on NVIDIA and WARP, `fxc` with MSVC 14.52, black first frame, window memory.
+
+### MANUAL steps (IME, dead keys, DPI)
+
+Start the app with an isolated home: `$env:ZOOKEEPR_HOME="$env:TEMP\zk-s3"; & "$env:LOCALAPPDATA\zookeepr-dev\zookeepr-app.exe"` (after `just win`), open a tab running `pwsh`.
+
+1. **Dead keys, US-International:** Settings → Time & language → Language & region → English (US) → Keyboard → add
+   "United States-International"; switch with Win+Space. In the tab type `'` then `e` → expect `é`; `"` then `u` →
+   `ü`; `'` then Space → `'`; `` ` `` then `a` → `à`. Pass: each character appears once, nothing extra.
+2. **Dead keys, German:** add "German" keyboard; type `^` then `a` → `â`, `´` then `e` → `é`, `^` then Space → `^`.
+3. **CJK IME:** add Japanese (Microsoft IME); switch to Hiragana (Alt+`). Type `nihon`, press Space to convert,
+   Enter to commit → expect `日本` in the shell line once; the composition window sits at the cursor. Repeat with
+   Microsoft Pinyin: `zhongwen`, Space → `中文`.
+4. **DPI 125/150/200 %:** Settings → System → Display → Scale, for the monitor the window is on; at each value check
+   the chrome, Geist text and terminal grid are sharp, the window keeps its size in logical pixels, and moving the
+   window to a 100 % monitor rescales it. Restore the scale afterwards.

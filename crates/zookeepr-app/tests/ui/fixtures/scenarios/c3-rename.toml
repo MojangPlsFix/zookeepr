@@ -1,0 +1,18 @@
+# docs/ui/FIXTURES.md `c3-rename`: base-c3, default window, steps `dispatch group.create target p_zookeepr`,
+# `type "Experiments"`, `keys "enter"` (a duplicate: nothing reaches FakeCore).
+id = "c3-rename"
+available = "M2"
+base = "base-c3"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]
+
+[[step]]
+dispatch = "group.create"
+target = "p_zookeepr"
+
+[[step]]
+type = "Experiments"
+
+[[step]]
+keys = "enter"

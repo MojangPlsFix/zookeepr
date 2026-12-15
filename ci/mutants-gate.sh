@@ -9,6 +9,7 @@
 #   pr:    passes on 0, and on 3 when outcomes.json shows no missed mutant (a timeout counts as caught); fails on
 #          2, 4, 5, 6, 1, 70. A diff without mutants (docs, tests, excluded code) is a pass.
 #   shard: passes on 0, 2 and 3 so the results get published; fails on the rest.
+# Test binaries run under ci/mutants-limit-mem.sh (an address-space limit, so an allocating endless loop is caught, not fatal).
 # The diff file is read once into a temp file, so `<(git diff …)` works. Output goes to ${MUTANTS_OUTPUT:-.}/mutants.out.
 set -euo pipefail
 
@@ -25,7 +26,13 @@ export CARGO_MUTANTS_MINIMUM_TEST_TIMEOUT=${CARGO_MUTANTS_MINIMUM_TEST_TIMEOUT:-
 export TMPDIR=${MUTANTS_TMPDIR:-$PWD/target/mutants-tmp}
 mkdir -p "$TMPDIR"
 export GHOSTTY_VT_LIB_DIR=${GHOSTTY_VT_LIB_DIR:-$PWD/target/ghostty-vt}
-[[ -f $GHOSTTY_VT_LIB_DIR/x86_64-linux-gnu/lib/libghostty-vt.a ]] || just vt-lib x86_64-linux-gnu
+# MUTANTS_SKIP_VT_LIB=1: the tree under test is a fixture that does not link libghostty-vt (the canary, the selftests).
+if [[ -z ${MUTANTS_SKIP_VT_LIB:-} && ! -f $GHOSTTY_VT_LIB_DIR/x86_64-linux-gnu/lib/libghostty-vt.a ]]; then
+    just vt-lib x86_64-linux-gnu
+fi
+# Test binaries run under an address-space limit (ci/mutants-limit-mem.sh): a mutant that loops while pushing into a
+# Vec must fail its test, not starve the machine (cargo-mutants' timeout only fires after seconds of allocation).
+export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/mutants-limit-mem.sh
 out=${MUTANTS_OUTPUT:-.}
 mkdir -p "$out"
 

@@ -30,24 +30,29 @@ examine_globs = [                      # in scope: pure logic (deciding code, no
   "crates/zookeepr-app/src/wsl.rs",        # WSL path conversion and refusal rules (registry IO lives in wsl_sys.rs)
   "crates/zookeepr-app/src/vm/**/*.rs",    # view models: tree order, tabs, attention queue, palette ranking, usage text (no `gpui` import)
   "crates/zookeepr-app/src/applog.rs",    # app.log rotation, ZOOKEEPR_LOG filter, bridge line prefixing
+  "crates/zookeepr-app/src/reveal_plan.rs", # what opens a folder in the file manager (explorer.exe, wslpath -w mapping, xdg-open)
 ]
 exclude_globs = [                      # out of scope (D18a); exclusion wins over examine_globs
   "crates/ghostty-vt-sys/**",              # FFI
   "crates/zookeepr-vt/**",                 # glue over the C API; covered by recorded-stream snapshots
   "crates/zookeepr/src/pty/mod.rs",         # platform syscalls (rustix, ConPTY, job objects)
-  "crates/zookeepr/src/pty/unix.rs",
-  "crates/zookeepr/src/pty/windows.rs",
+  "crates/zookeepr/src/pty/unix.rs",   # platform syscalls (rustix, ConPTY, job objects)
+  "crates/zookeepr/src/pty/windows.rs",   # platform syscalls (rustix, ConPTY, job objects)
   "crates/zookeepr/src/ipc/platform/**",   # platform syscalls (sockets, peer credentials, detach)
   "crates/zookeepr/src/ipc/bridge.rs",            # IO shell; decisions live in core/
-  "crates/zookeepr/src/ipc/client.rs",
-  "crates/zookeepr/src/ipc/clock.rs",
-  "crates/zookeepr/src/ipc/conn.rs",
-  "crates/zookeepr/src/ipc/core_file.rs",
-  "crates/zookeepr/src/ipc/daemon.rs",
-  "crates/zookeepr/src/ipc/hub.rs",
-  "crates/zookeepr/src/ipc/launch.rs",
-  "crates/zookeepr/src/ipc/mod.rs",
-  "crates/zookeepr/src/ipc/server.rs",
+  "crates/zookeepr/src/ipc/client.rs",   # IO shell; decisions live in core/ and ipc/launch/
+  "crates/zookeepr/src/ipc/clock.rs",   # IO shell; decisions live in core/ and ipc/launch/
+  "crates/zookeepr/src/ipc/conn.rs",   # IO shell; decisions live in core/ and ipc/launch/
+  "crates/zookeepr/src/ipc/core_file.rs",   # IO shell; decisions live in core/ and ipc/launch/
+  "crates/zookeepr/src/ipc/daemon.rs",   # IO shell; decisions live in core/ and ipc/launch/
+  "crates/zookeepr/src/ipc/hub.rs",   # IO shell; decisions live in core/ and ipc/launch/
+  "crates/zookeepr/src/ipc/fs_list.rs",   # IO: `fs.complete` directory read; rules live in core/fs_complete.rs
+  "crates/zookeepr/src/ipc/keepalive.rs",   # IO: `core keepalive` (connect, hello, block until EOF)
+  "crates/zookeepr/src/ipc/keeper.rs",      # IO shell; keeper decisions live in core/keeper.rs
+  "crates/zookeepr/src/ipc/launch.rs",   # IO shell; decisions live in core/ and ipc/launch/
+  "crates/zookeepr/src/ipc/mod.rs",   # IO shell; decisions live in core/ and ipc/launch/
+  "crates/zookeepr/src/ipc/server.rs",   # IO shell; decisions live in core/ and ipc/launch/
+  "crates/zookeepr/src/ipc/server/**",   # IO shell; the workspace model's lock and event fan-out (decisions live in model/)
   "crates/zookeepr/src/ipc/launch/copy.rs",  # IO: versioned copy tmp+rename
   "crates/zookeepr/src/term/session.rs",   # IO shell; admission logic lives in term/queue.rs
   "crates/zookeepr/src/term/attach.rs",    # IO shell; stream decisions live in term/flow.rs and term/owner.rs
@@ -57,6 +62,7 @@ exclude_globs = [                      # out of scope (D18a); exclusion wins ove
   "crates/zookeepr/src/store/sys.rs",      # platform syscalls (fsync, rename, ReplaceFileW)
   "crates/zookeepr/src/env/sys.rs",        # platform syscalls
   "crates/zookeepr/src/exec/sys.rs",       # platform syscalls and thread IO (spawn, pipes, killpg)
+  "crates/zookeepr/src/git/sys.rs",        # IO shell: refresh threads and runner calls; decisions live in git/refresh.rs and git/script.rs
   "crates/zookeepr-app/src/wsl_sys.rs",    # registry and wsl.exe IO (Windows)
   "crates/zookeepr-app/src/conn/**",       # IO shell; decisions live in vm/conn_state.rs and vm/attach_plan.rs
   "crates/zookeepr-app/src/ui/**",         # GPUI rendering; covered by the UI pixel tests
@@ -65,6 +71,9 @@ exclude_globs = [                      # out of scope (D18a); exclusion wins ove
   "**/*_tests.rs",                         # unit-test modules
   "crates/zookeepr-app/src/font_files.rs", # embedded font data and licence table
   "crates/zookeepr-app/src/win_job.rs",    # Windows job objects and CREATE_NO_WINDOW spawn (syscalls)
+  "crates/zookeepr-app/src/open_path.rs",  # file manager spawn IO shell; decision in reveal_plan.rs
+  "crates/zookeepr-app/src/e2e_control.rs",    # test-hooks control channel IO shell (stdin/stdout JSON lines); logic in vm/e2e_control.rs
+  "crates/zookeepr-app/src/wsl_deploy.rs",    # WSL deploy IO shell (wsl.exe pipe, stdin bytes); plan in vm/deploy.rs
   "crates/zookeepr-app/src/tray_sys/**",   # tray icon and Run value IO (Shell_NotifyIconW, StatusNotifierItem over D-Bus); decisions live in vm/tray.rs and vm/autostart.rs
   "crates/zookeepr-app/src/dozen.rs",      # process bootstrap: WSL-only self re-exec (D25a)
   "**/build.rs",                           # build scripts

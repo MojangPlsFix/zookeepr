@@ -7,8 +7,8 @@
 use gpui::{AppContext as _, Context, Task, Window};
 
 use super::{
-    CORE_STOP, Chrome, Inbox, Incoming, Mirrors, PathPrompt, ProjectsEvent, QuitProgress, QuitStop, RailAction,
-    RootEvent, RootView, TabsEvent, Update, ViewInput, close_exited, record_stop, view_for,
+    CORE_STOP, Chrome, Inbox, Incoming, Mirrors, ProjectsEvent, QuitProgress, QuitStop, RailAction, RootEvent,
+    RootView, TabsEvent, Update, ViewInput, close_exited, record_stop, view_for,
 };
 
 /// The strip's chrome before any window exists; the first bound window replaces it.
@@ -63,21 +63,9 @@ impl RootView {
         window.focus(&self.focus, cx);
         let mut subs = vec![
             cx.observe_window_bounds(window, |this, window, cx| this.record_bounds(window, cx)),
-            cx.subscribe_in(
-                &self.projects,
-                window,
-                |this, _, event: &ProjectsEvent, window, cx| match event {
-                    ProjectsEvent::Selected(id) => {
-                        cx.emit(RootEvent::SelectProject(id.clone()));
-                        // Connected: the strip shows the selected project's tabs.
-                        if this.session.is_some() {
-                            this.refresh_tabs(window, cx);
-                            this.push_views(window, cx);
-                        }
-                    }
-                    ProjectsEvent::AddRequested => this.open_add_project(PathPrompt::new(), window, cx),
-                },
-            ),
+            cx.subscribe_in(&self.projects, window, |this, _, event: &ProjectsEvent, window, cx| {
+                this.tree_event(event, window, cx)
+            }),
         ];
         if let Some(s) = &self.session {
             subs.push(
@@ -119,10 +107,16 @@ impl RootView {
         self.palette = None;
         self.chooser = None;
         self.start_prompt = None;
-        self.prompt = None;
+        self.go_to = None;
         self.dialog = None;
         if let Some(s) = self.session.as_mut() {
             s.mirrors = Mirrors::default();
+            // Their views went with the window: keys held there are dropped, and the terminals they wait for
+            // show as plain new tabs.
+            if s.active.as_deref().is_some_and(|a| s.pending.contains(a)) {
+                s.active = None;
+            }
+            s.pending.clear();
             for conn in &mut s.envs {
                 let attached: Vec<String> = conn.plan.attached().map(str::to_owned).collect();
                 for id in attached {
@@ -182,10 +176,7 @@ impl RootView {
                 self.push_hidden_views();
             }
             Update::Terminals => close_exited(s, env),
-            Update::Projects if selected => {
-                let rows = s.envs[env].projects();
-                self.set_projects(&rows, cx);
-            }
+            Update::Projects if selected => self.feed_tree(env, cx),
             Update::Lost { .. } => {
                 if selected {
                     *s.tab_wire.borrow_mut() = None;

@@ -13,7 +13,7 @@ dbus-user-session
 # stay in the image: the suite must hold on them.
 zsh
 fish
-# Tools the journeys call: `ps`, `strace` (AC-USE-43), `ip`, `xz`.
+# Tools the journeys call: `ps`, `strace` (AC-USE-43; the AC-ENV-11 read audit of `int_isolation`), `ip`, `xz`.
 procps
 strace
 iproute2

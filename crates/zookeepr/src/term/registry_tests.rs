@@ -54,6 +54,10 @@ impl Records for Book {
         }
     }
 
+    fn command_finished(&self, id: &TermId) {
+        lock(&self.log).push(format!("command finished {id}"));
+    }
+
     fn set_title(&self, id: &TermId, title: Option<&str>) -> Result<(), ErrorBody> {
         lock(&self.log).push(format!("title {title:?}"));
         for rec in lock(&self.recs).iter_mut().filter(|rec| rec.id == *id) {
@@ -114,7 +118,7 @@ fn fixture(recs: Vec<TerminalRec>, refuse: Option<ErrorBody>) -> Fixture {
         bin_dir: PathBuf::new(),
         shell_dir: None,
         probe: None,
-        persistence: zookeepr_proto::handshake::Persistence::Durable,
+        persistence: zookeepr_proto::handshake::Persistence::Durable.into(),
     };
     let terms = Terminals::new(
         Arc::clone(&events) as Arc<dyn Host>,

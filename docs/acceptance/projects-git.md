@@ -757,7 +757,7 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 #### AC-WTREE-15 · Create continues after the client disconnects
 - **Statement:** `worktree.create` sends an `op` progress frame first. The test kills the CLI right after that frame, with `SHIM_GATE` holding `worktree add`, then releases the gate. The worktree is created. `op.result {op}` returns the final `{created:true,…}`. A second `worktree create` with the same name returns `created:false`, so there is no duplicate.
 - **Verify:** e2e
-- **Test:** `crates/zookeepr/tests/worktree_cli_e2e.rs::create_survives_client_disconnect`
+- **Test:** `crates/zookeepr/tests/cli_worktree.rs::create_survives_client_disconnect`
 - **Source:** PLAN §Requests (long operations), §Agent control CLI conventions (deadline 900 s); RS-F7
 - **Milestone:** M2 (the `status` listing is AC-WTREE-31, M3)
 
@@ -911,21 +911,21 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 
   An unknown selector returns `worktree_not_found`. A `<project>/<x>` that matches one worktree's slug and another's branch returns `ambiguous`, with both ids in `hint`.
 - **Verify:** integration
-- **Test:** `crates/zookeepr/tests/worktree_cli_e2e.rs::selector_forms`
+- **Test:** `crates/zookeepr/tests/cli_worktree.rs::selector_forms`
 - **Source:** PLAN §Agent control CLI conventions (selectors), §Error codes
 - **Milestone:** M2
 
 #### AC-WTREE-29 · `worktree current`
 - **Statement:** From a terminal in `feat-login`, `worktree current` returns that worktree. From a plain shell, with no `ZOOKEEPR_TERMINAL_ID` and cwd `<path>/src`, it returns the same worktree, resolved from the cwd. From cwd `<tmp>` it returns `not_in_worktree`.
 - **Verify:** integration
-- **Test:** `crates/zookeepr/tests/worktree_cli_e2e.rs::worktree_current_by_terminal_and_cwd`
+- **Test:** `crates/zookeepr/tests/cli_worktree.rs::worktree_current_by_terminal_and_cwd`
 - **Source:** PLAN §Command table `worktree current`, §Git command table G2
 - **Milestone:** M2
 
 #### AC-WTREE-31 · `status` lists a create op that outlived its client
 - **Statement:** Continuing AC-WTREE-15 after the CLI was killed and the gate released, `zookeepr status` lists the op with `state:"done"`.
 - **Verify:** e2e
-- **Test:** `crates/zookeepr/tests/worktree_cli_e2e.rs::status_lists_surviving_create_op`
+- **Test:** `crates/zookeepr/tests/cli_worktree.rs::status_lists_surviving_create_op`
 - **Source:** PLAN §Requests (long operations); M3.C1
 - **Milestone:** M3
 
@@ -994,7 +994,7 @@ Every decision in scope has at least one automated criterion. None was left unte
 | `crates/zookeepr/src/worktree/{slug,create,remove}.rs` (unit `tests` modules); `zk-test-block` helper (`crates/zookeepr-testkit/src/bin/zk-test-block.rs`) | WTREE-03, 06, 21 | M2.P1, M2.P6 |
 | `crates/zookeepr/tests/worktree_create.rs` | WTREE-01, 02, 04, 05, 07–14 | M2.P1, M2.P9 |
 | `crates/zookeepr/tests/worktree_remove.rs` | WTREE-19–25 | M2.P6 |
-| `crates/zookeepr/tests/worktree_cli_e2e.rs` | WTREE-15, 28, 29, 31 | M2.C1 (WTREE-31: M3.C1) |
+| `crates/zookeepr/tests/cli_worktree.rs` | WTREE-15, 28, 29, 31 | M2.C1 (WTREE-31: M3.C1) |
 | `crates/zookeepr/src/cli/deadline.rs` (unit `tests` module) | WTREE-27 | M2.P6 (on M1.C1 deadlines) |
 | `crates/zookeepr/tests/repo_inertness.rs` | WTREE-17, 32 | M2.P1 (17); M3.A12 (32) |
 | `crates/zookeepr/tests/worktree_agent.rs` | WTREE-16 | M3.A12 |

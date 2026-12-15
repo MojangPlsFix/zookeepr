@@ -10,9 +10,10 @@ use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
 use zookeepr_app::vm::config::{
-    Applied, CodexNoDaemon, Config, ConfigDiff, ConfigError, ConfigFs, ConfigLoader, ConfigPaths, CoreOs, Reload,
-    Section, StdFs, TEMPLATE, Trigger, Warning, parse, should_reload,
+    Applied, CodexNoDaemon, Config, ConfigDiff, ConfigError, ConfigFs, ConfigLoader, ConfigPaths, CoreOs, LineHeight,
+    Reload, Section, StdFs, TEMPLATE, Trigger, Warning, parse, should_reload,
 };
+use zookeepr_app::vm::metrics::TerminalFont;
 use zookeepr_proto::msg::{
     AgentSettings, AutoBool, ClaudeUsage, ProviderUsage, ResumeSettings, Scrollback, Settings, UsageSwitches,
 };
@@ -193,6 +194,8 @@ fn defaults_match_plan_sketch() {
         ),
         (13, 10_000, 8_388_608)
     );
+    assert_eq!(f64::from(c.terminal.line_height), 1.0);
+    assert_eq!(c.terminal_font(), TerminalFont::DEFAULT);
     assert_eq!((c.shell.windows.as_str(), c.shell.unix.as_str()), ("auto", "auto"));
     assert!(c.shell_integration.enabled);
     assert!(c.environments.hidden.is_empty());
@@ -242,6 +245,9 @@ fn mutators() -> Vec<Mutator> {
     vec![
         (Section::App, |c| c.app.start_at_login = false),
         (Section::Terminal, |c| c.terminal.font_size = 17),
+        (Section::Terminal, |c| {
+            c.terminal.line_height = LineHeight::try_from(1.25).expect("finite")
+        }),
         (Section::Terminal, |c| c.terminal.scrollback_lines = 5),
         (Section::Terminal, |c| c.terminal.scrollback_max_bytes = 1 << 20),
         (Section::Shell, |c| c.shell.windows = "C:\\tools\\pwsh.exe".to_owned()),
@@ -394,6 +400,38 @@ fn keys_table_is_free_form_and_never_warns() {
     assert!(w.is_empty(), "{w:?}");
     assert_eq!(c.keys.len(), 2);
     assert_eq!(c.keys["tab.new"], "Ctrl+Shift+Y");
+}
+
+/// `[terminal] font_size` and `line_height` (user decision 2026-12-14) become the cell metrics' font; an integer
+/// line height is accepted, any finite value is kept as written (the metrics clamp it), and a non-finite one is a
+/// type error that keeps the previous settings.
+#[test]
+fn terminal_font_comes_from_font_size_and_line_height() {
+    let (c, w) = parse("[terminal]\nfont_size = 16\nline_height = 1.2\n").expect("font");
+    assert!(w.is_empty(), "{w:?}");
+    assert_eq!(
+        c.terminal_font(),
+        TerminalFont {
+            size_px: 16.0,
+            line_height: 1.2
+        }
+    );
+    let (c, _) = parse("[terminal]\nline_height = 2\n").expect("integer");
+    assert_eq!(c.terminal_font().line_height, 2.0);
+    let (c, _) = parse("[terminal]\nline_height = 5.0\n").expect("out of range");
+    assert_eq!(f64::from(c.terminal.line_height), 5.0);
+    for bad in ["nan", "inf", "-inf", "\"tall\""] {
+        assert!(
+            matches!(
+                parse(&format!("[terminal]\nline_height = {bad}\n")),
+                Err(ConfigError::Parse(_))
+            ),
+            "{bad}"
+        );
+    }
+    assert!(LineHeight::try_from(f64::NAN).is_err());
+    assert_eq!(LineHeight::default(), LineHeight::DEFAULT);
+    assert_eq!(LineHeight::DEFAULT.get(), 1.0);
 }
 
 #[test]

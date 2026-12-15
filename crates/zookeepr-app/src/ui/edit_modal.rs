@@ -1,0 +1,483 @@
+//! The Edit modal (M2.U5; D31, R6, `layout-c3.html` c3-edit-project, c3-edit-worktree, c3-rename,
+//! c3-edit-custom-icon, c3-edit-custom-color; AC-MODAL-01 – 25).
+//!
+//! Paints [`Edit`] over the scrim: `metrics.modal.width` wide at `metrics.modal.top`, centred, `padding` inside a
+//! `line_strong` edge; the title (`type.roles.dialog_title`), the name field (the tinted icon for projects and
+//! groups, then a [`TextInput`]) with its error line directly under it (no space reserved, AC-MODAL-23), the info
+//! line, the Icon and Colour rows (`ui/icon_picker.rs`), and right-aligned Cancel and the primary button. Keys come
+//! from the root dispatcher ([`EditModal::handle_key`]); every decision is `vm/edit.rs`. The modal tells its host
+//! to close, send or open the file chooser through [`ModalEvent`].
+
+use gpui::{
+    AnyElement, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement as _,
+    IntoElement, MouseButton, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Window, div, img, px,
+};
+
+use crate::ui::{
+    fonts::{mono_font, ui_font},
+    icon_picker,
+    test_ids::ui_id,
+    text_input::{TextInput, TextInputEvent, TextInputStyle},
+    theme::{self, Color},
+};
+use crate::vm::edit::{Edit, GLYPHS, Hsv, IconPick, Info, ModalKey, Outcome, Request, Stop};
+use crate::vm::keymap::{Chord, Key};
+
+/// `metrics.modal.*`.
+const WIDTH: f32 = 420.0;
+const TOP: f32 = 160.0;
+pub const PADDING: f32 = 16.0;
+const TITLE_SIZE: f32 = 15.0;
+const TITLE_LINE: f32 = 20.0;
+const TITLE_MARGIN_BOTTOM: f32 = 8.0;
+pub const FIELD_HEIGHT: f32 = 28.0;
+const FIELD_GAP: f32 = 8.0;
+const INFO_HEIGHT: f32 = 24.0;
+const INFO_MARGIN_TOP: f32 = 4.0;
+const ERROR_PADDING_TOP: f32 = 4.0;
+const ERROR_LINE: f32 = 16.0;
+const STYLED_INDENT: f32 = 22.0;
+const BUTTONS_MARGIN_TOP: f32 = 24.0;
+const BUTTONS_GAP: f32 = 8.0;
+const BUTTON_HEIGHT: f32 = 28.0;
+const BUTTON_PADDING_X: f32 = 12.0;
+/// `metrics.icon_box`, `limits.custom_icon_px`.
+pub const ICON_BOX: f32 = 14.0;
+const CUSTOM_ICON: f32 = 16.0;
+/// `type.roles.row` (the field text, the buttons) and the small roles (12 px).
+pub const TEXT_SIZE: f32 = 13.0;
+pub const SMALL_SIZE: f32 = 12.0;
+/// `icons.branch_info`.
+const BRANCH_ICON: char = '\u{ec6f}';
+/// `copy.modal_cancel`.
+pub const CANCEL: &str = "Cancel";
+
+/// What the modal asks of its host.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ModalEvent {
+    /// Closed without sending (Escape, Cancel, the scrim, a save that changed nothing).
+    Closed,
+    /// Closed; send this request.
+    Save(Request),
+    /// Open the file chooser for a PNG or SVG; answer with [`EditModal::chosen`].
+    ChooseImage,
+}
+
+/// The modal key a chord is: Tab, Shift+Tab and the unmodified arrows, Enter, Space and Escape.
+pub fn modal_key(chord: Chord) -> Option<ModalKey> {
+    let plain = chord == Chord::bare(chord.key);
+    match chord.key {
+        Key::Tab if plain => Some(ModalKey::Next),
+        Key::Tab if chord.shift && !chord.ctrl && !chord.alt => Some(ModalKey::Prev),
+        _ if !plain => None,
+        Key::Up => Some(ModalKey::Up),
+        Key::Down => Some(ModalKey::Down),
+        Key::Left => Some(ModalKey::Left),
+        Key::Right => Some(ModalKey::Right),
+        Key::Enter => Some(ModalKey::Enter),
+        Key::Space => Some(ModalKey::Space),
+        Key::Escape => Some(ModalKey::Escape),
+        _ => None,
+    }
+}
+
+/// A drag in the custom colour picker.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Drag {
+    Sv,
+    Hue,
+}
+
+pub struct EditModal {
+    pub(crate) edit: Edit,
+    name: Entity<TextInput>,
+    query: Entity<TextInput>,
+    hex: Entity<TextInput>,
+    /// Keyboard focus for the grid, the colour row and the buttons.
+    focus: FocusHandle,
+    pub(crate) drag: Option<Drag>,
+    /// Where the SV square and hue strip were painted.
+    picker_bounds: icon_picker::PickerBounds,
+}
+
+impl EventEmitter<ModalEvent> for EditModal {}
+
+impl EditModal {
+    /// Builds the modal; the host focuses [`Focusable::focus_handle`] (the name) after [`EditModal::prefill`].
+    pub fn new(edit: Edit, cx: &mut Context<Self>) -> Self {
+        let name = cx.new(|cx| TextInput::new("", TextInputStyle::field(), cx));
+        let query = cx.new(|cx| TextInput::new("", TextInputStyle::field(), cx));
+        let hex = cx.new(|cx| TextInput::new("", TextInputStyle::field(), cx));
+        cx.subscribe(&name, |this, input, _: &TextInputEvent, cx| {
+            this.edit.set_name(input.read(cx).text());
+            cx.notify();
+        })
+        .detach();
+        cx.subscribe(&query, |this, input, _: &TextInputEvent, cx| {
+            this.edit.set_query(GLYPHS.lines(), input.read(cx).text());
+            cx.notify();
+        })
+        .detach();
+        cx.subscribe(&hex, |this, input, _: &TextInputEvent, cx| {
+            this.edit.set_hex(input.read(cx).text());
+            cx.notify();
+        })
+        .detach();
+        Self {
+            edit,
+            name,
+            query,
+            hex,
+            focus: cx.focus_handle(),
+            drag: None,
+            picker_bounds: icon_picker::PickerBounds::default(),
+        }
+    }
+
+    pub fn edit(&self) -> &Edit {
+        &self.edit
+    }
+
+    /// Puts the current name in the field, selected for a worktree (AC-MODAL-20), and the colour in the hex field.
+    pub fn prefill(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.edit.initial_name().to_owned();
+        let select = self.edit.selects_name();
+        self.name.update(cx, |input, cx| {
+            input.set_text(&text, window, cx);
+            if select {
+                input.select_all_text(window, cx);
+            }
+        });
+        self.sync_hex(window, cx);
+    }
+
+    /// Whether the open modal takes `key` (the focused field gets the others: typing, caret moves, Space).
+    pub fn takes(&self, key: ModalKey) -> bool {
+        match key {
+            ModalKey::Next | ModalKey::Prev | ModalKey::Enter | ModalKey::Escape => true,
+            ModalKey::Up | ModalKey::Down => self.edit.focus() != Stop::Name && self.edit.focus() != Stop::Hex,
+            ModalKey::Left | ModalKey::Right | ModalKey::Space => {
+                !matches!(self.edit.focus(), Stop::Name | Stop::Hex | Stop::Glyphs)
+            }
+        }
+    }
+
+    /// One key from the root dispatcher.
+    pub fn handle_key(&mut self, key: ModalKey, window: &mut Window, cx: &mut Context<Self>) {
+        let outcome = self.edit.handle(key);
+        self.after(outcome, window, cx);
+    }
+
+    /// The file chooser's answer (already in the environment's namespace).
+    pub fn chosen(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.edit.set_image(path);
+        self.sync_focus(window, cx);
+        cx.notify();
+    }
+
+    /// Applies an outcome: focus follows the stop; the host closes, sends or chooses.
+    pub(crate) fn after(&mut self, outcome: Outcome, window: &mut Window, cx: &mut Context<Self>) {
+        match outcome {
+            Outcome::Stay => self.sync_focus(window, cx),
+            Outcome::Close => cx.emit(ModalEvent::Closed),
+            Outcome::Save(request) => cx.emit(ModalEvent::Save(request)),
+            Outcome::ChooseImage => cx.emit(ModalEvent::ChooseImage),
+        }
+        cx.notify();
+    }
+
+    /// Moves GPUI focus to the stop the model has; a newly opened search starts empty, a newly opened picker
+    /// shows its colour.
+    fn sync_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let target = match self.edit.focus() {
+            Stop::Name => self.name.focus_handle(cx),
+            Stop::Glyphs => {
+                if self.edit.glyphs().is_some_and(|(hits, _)| hits.is_empty()) && !self.query.read(cx).text().is_empty()
+                {
+                    self.query.update(cx, |input, cx| input.set_text("", window, cx));
+                }
+                self.query.focus_handle(cx)
+            }
+            Stop::Hex => {
+                self.sync_hex(window, cx);
+                self.hex.focus_handle(cx)
+            }
+            Stop::Icons | Stop::Colors | Stop::Cancel | Stop::Primary => self.focus.clone(),
+        };
+        if !target.is_focused(window) {
+            window.focus(&target, cx);
+        }
+    }
+
+    /// The hex field shows the model's text when they differ (the picker opened, a drag).
+    fn sync_hex(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.edit.hex().to_owned();
+        if self.hex.read(cx).text() != text {
+            self.hex.update(cx, |input, cx| input.set_text(&text, window, cx));
+        }
+    }
+
+    /// A press or move in the SV square or hue strip at fraction (`x`, `y`) of it.
+    pub(crate) fn drag_to(&mut self, drag: Drag, x: f32, y: f32, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(hsv) = self.edit.picker() else { return };
+        let (x, y) = (x.clamp(0.0, 1.0), y.clamp(0.0, 1.0));
+        let next = match drag {
+            Drag::Sv => Hsv {
+                s: x,
+                v: 1.0 - y,
+                ..hsv
+            },
+            Drag::Hue => Hsv { h: x * 360.0, ..hsv },
+        };
+        self.edit.set_hsv(next);
+        self.drag = Some(drag);
+        self.sync_hex(window, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn query_input(&self) -> Entity<TextInput> {
+        self.query.clone()
+    }
+
+    pub(crate) fn hex_input(&self) -> Entity<TextInput> {
+        self.hex.clone()
+    }
+
+    pub(crate) fn picker_bounds(&self) -> icon_picker::PickerBounds {
+        self.picker_bounds.clone()
+    }
+
+    pub(crate) fn focus_handle_for_rows(&self) -> &FocusHandle {
+        &self.focus
+    }
+
+    /// A click focused one of the text fields.
+    fn field_clicked(&mut self, stop: Stop, window: &mut Window, cx: &mut Context<Self>) {
+        self.edit.set_focus(stop);
+        self.sync_focus(window, cx);
+        cx.notify();
+    }
+
+    fn name_field(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let focused = self.edit.focus() == Stop::Name && self.name.focus_handle(cx).is_focused(window);
+        let line = if self.edit.error().is_some() {
+            theme::ERROR.color
+        } else if focused {
+            theme::FG
+        } else {
+            theme::LINE
+        };
+        let icon = self.edit.styled().then(|| {
+            ui_id(
+                div()
+                    .w(px(ICON_BOX))
+                    .h(px(ICON_BOX))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(icon_element(self.edit.icon(), self.edit.tint())),
+                "modal.name.icon",
+            )
+        });
+        let field = div()
+            .id("modal.name")
+            .h(px(FIELD_HEIGHT))
+            .flex()
+            .items_center()
+            .gap(px(FIELD_GAP))
+            .border_b(px(theme::HAIRLINE))
+            .border_color(line)
+            .children(icon)
+            .child(div().flex_1().min_w_0().child(self.name.clone()))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| this.field_clicked(Stop::Name, window, cx)),
+            );
+        ui_id(field, "modal.name")
+    }
+
+    fn indent(&self) -> f32 {
+        if self.edit.styled() { STYLED_INDENT } else { 0.0 }
+    }
+
+    fn error_line(&self) -> Option<impl IntoElement> {
+        let error = self.edit.error()?;
+        Some(ui_id(
+            div()
+                .pt(px(ERROR_PADDING_TOP))
+                .pl(px(self.indent()))
+                .text_size(px(SMALL_SIZE))
+                .line_height(px(ERROR_LINE))
+                .text_color(theme::ERROR.color)
+                .child(error.to_owned()),
+            "modal.error",
+        ))
+    }
+
+    fn info_line(&self) -> Option<impl IntoElement> {
+        let info = self.edit.info()?;
+        let mono = |text: &str| {
+            div()
+                .min_w_0()
+                .overflow_hidden()
+                .text_ellipsis()
+                .whitespace_nowrap()
+                .font(mono_font(false))
+                .text_size(px(SMALL_SIZE))
+                .child(text.to_owned())
+        };
+        let row = div()
+            .h(px(INFO_HEIGHT))
+            .mt(px(INFO_MARGIN_TOP))
+            .pl(px(self.indent()))
+            .flex()
+            .items_center()
+            .gap(px(FIELD_GAP))
+            .text_color(theme::MUTED);
+        let row = match info {
+            Info::Path(path) => row.child(mono(path)),
+            Info::Branch(branch) => row
+                .child(glyph(BRANCH_ICON, ICON_BOX, theme::MUTED))
+                .child(mono(branch)),
+        };
+        Some(ui_id(row, "modal.info"))
+    }
+
+    fn button(&self, stop: Stop, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (id, label, primary) = match stop {
+            Stop::Primary => ("modal.btn:primary", self.edit.primary(), true),
+            _ => ("modal.btn:cancel", CANCEL, false),
+        };
+        let focused = self.edit.focus() == stop && self.focus.is_focused(window);
+        let border = if focused { theme::FG_STRONG } else { theme::LINE_STRONG };
+        let color = if primary || focused {
+            theme::FG_STRONG
+        } else {
+            theme::MUTED
+        };
+        let button = div()
+            .id(id)
+            .h(px(BUTTON_HEIGHT))
+            .px(px(BUTTON_PADDING_X))
+            .flex()
+            .items_center()
+            .border(px(theme::HAIRLINE))
+            .border_color(border)
+            .rounded(px(theme::RADIUS_MAX))
+            .font(ui_font(if primary { 500 } else { 400 }))
+            .text_color(color)
+            .child(label)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.edit.set_focus(stop);
+                let outcome = this.edit.handle(ModalKey::Enter);
+                this.after(outcome, window, cx);
+            }));
+        ui_id(button, id)
+    }
+}
+
+impl Focusable for EditModal {
+    fn focus_handle(&self, cx: &gpui::App) -> FocusHandle {
+        self.name.focus_handle(cx)
+    }
+}
+
+/// One Symbols Nerd Font glyph at `size` px in `color`.
+pub fn glyph(c: char, size: f32, color: Color) -> gpui::Div {
+    div()
+        .flex_none()
+        .font(ui_font(400))
+        .text_size(px(size))
+        .line_height(px(size))
+        .text_color(color)
+        .child(c.to_string())
+}
+
+/// The name field's icon (AC-MODAL-09, AC-MODAL-16): a glyph tinted by the colour (muted without one), the default
+/// folder muted, an image untinted at `limits.custom_icon_px`.
+pub fn icon_element(icon: &IconPick, tint: Option<u32>) -> AnyElement {
+    let ink = tint.map_or(theme::MUTED, Color::hex);
+    match icon {
+        IconPick::Glyph(c) => glyph(*c, ICON_BOX, ink).into_any_element(),
+        IconPick::Folder => glyph(theme::DEFAULT_PROJECT_ICON, ICON_BOX, ink).into_any_element(),
+        IconPick::Image(path) => img(std::path::PathBuf::from(path))
+            .w(px(CUSTOM_ICON))
+            .h(px(CUSTOM_ICON))
+            .flex_none()
+            .into_any_element(),
+    }
+}
+
+impl Render for EditModal {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let title = ui_id(
+            div()
+                .mb(px(TITLE_MARGIN_BOTTOM))
+                .font(ui_font(600))
+                .text_size(px(TITLE_SIZE))
+                .line_height(px(TITLE_LINE))
+                .text_color(theme::FG_STRONG)
+                .child(SharedString::from(self.edit.title().to_owned())),
+            "modal.title",
+        );
+        let pickers = if self.edit.styled() {
+            Some(icon_picker::rows(self, window, cx))
+        } else {
+            None
+        };
+        let buttons = div()
+            .mt(px(BUTTONS_MARGIN_TOP))
+            .flex()
+            .justify_end()
+            .gap(px(BUTTONS_GAP))
+            .child(self.button(Stop::Cancel, window, cx))
+            .child(self.button(Stop::Primary, window, cx));
+        let modal = div()
+            .id("modal")
+            .track_focus(&self.focus)
+            .w(px(WIDTH))
+            .p(px(PADDING))
+            .bg(theme::BG)
+            .border(px(theme::HAIRLINE))
+            .border_color(theme::LINE_STRONG)
+            .rounded(px(theme::RADIUS_MAX))
+            .font(ui_font(400))
+            .text_size(px(TEXT_SIZE))
+            .text_color(theme::FG)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.drag = None;
+                    cx.notify();
+                }),
+            )
+            .child(title)
+            .child(self.name_field(window, cx))
+            .children(self.error_line())
+            .children(self.info_line())
+            .children(pickers)
+            .child(buttons);
+        let scrim = div()
+            .id("modal.scrim")
+            .absolute()
+            .inset_0()
+            .bg(theme::SCRIM.alpha(theme::SCRIM_OPACITY))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| this.after(Outcome::Close, window, cx)),
+            );
+        div().absolute().inset_0().child(ui_id(scrim, "modal.scrim")).child(
+            div()
+                .absolute()
+                .top(px(TOP))
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .child(ui_id(modal, "modal")),
+        )
+    }
+}

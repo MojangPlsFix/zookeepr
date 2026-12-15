@@ -516,7 +516,7 @@ impl Render for Tabs {
     }
 }
 
-fn tooltip(text: &str, cx: &mut App) -> gpui::AnyView {
+pub(crate) fn tooltip(text: &str, cx: &mut App) -> gpui::AnyView {
     let tip = Tooltip {
         title: text.to_string(),
         note: None,

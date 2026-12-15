@@ -238,6 +238,37 @@ fn job_membership_check() {
 }
 
 #[test]
+fn windows_daemon_env_keeps_the_session_essentials() {
+    use std::ffi::OsString;
+    let os = |k: &str, v: &str| (OsString::from(k), OsString::from(v));
+    let inherited = [
+        os("windir", r"C:\Windows"),
+        os("Path", r"C:\Windows\system32;C:\Windows"),
+        os("SystemRoot", r"C:\Windows"),
+        os("TEMP", r"C:\Users\u\AppData\Local\Temp"),
+        os("USERPROFILE", r"C:\Users\u"),
+        os("zookeepr_home", r"C:\old"),
+    ];
+    let overrides = [
+        ("ZOOKEEPR_HOME".to_owned(), r"C:\h".to_owned()),
+        ("ZOOKEEPR_ENV".to_owned(), "native".to_owned()),
+    ];
+    assert_eq!(
+        win::merge_env(inherited, &overrides),
+        vec![
+            os("Path", r"C:\Windows\system32;C:\Windows"),
+            os("SystemRoot", r"C:\Windows"),
+            os("TEMP", r"C:\Users\u\AppData\Local\Temp"),
+            os("USERPROFILE", r"C:\Users\u"),
+            os("windir", r"C:\Windows"),
+            os("ZOOKEEPR_ENV", "native"),
+            os("ZOOKEEPR_HOME", r"C:\h"),
+        ],
+        "everything inherited stays; an override replaces its name whatever the case"
+    );
+}
+
+#[test]
 fn windows_command_line() {
     assert_eq!(
         win::command_line(r"C:\Users\A B\zookeepr.exe", &["core", "serve"]),

@@ -111,6 +111,99 @@ pub enum Icon {
     Image(EnvPath),
 }
 
+/// The eight muted swatches a colour may name (D31), in picker order.
+pub const SWATCHES: [&str; 8] = ["clay", "sand", "olive", "sage", "teal", "slate", "iris", "rose"];
+
+/// The word (any case) that clears an icon or colour choice; also the reserved group name meaning "no group" (R2).
+pub const NONE: &str = "none";
+
+/// A requested change of an optional choice: clear it, or set it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Choice<T> {
+    Clear,
+    Set(T),
+}
+
+/// Whether `raw` is the clearing word [`NONE`].
+pub fn is_none_word(raw: &str) -> bool {
+    raw.eq_ignore_ascii_case(NONE)
+}
+
+/// An icon choice by syntax (R4): `none` clears; `U+` (any case) and 4–6 hex digits naming a Unicode scalar value
+/// is a codepoint, stored upper-case; `^[a-z0-9]+(-[a-z0-9_]+)+$` is a Symbols Nerd Font glyph name; anything else
+/// must name a `.png` or `.svg` file. Whether that file exists, and the absolute path, are the daemon's to check.
+pub fn parse_icon(raw: &str) -> Result<Choice<Icon>, String> {
+    if is_none_word(raw) {
+        return Ok(Choice::Clear);
+    }
+    if let Some(hex) = raw.strip_prefix("U+").or_else(|| raw.strip_prefix("u+")) {
+        return codepoint(hex).map(|cp| Choice::Set(Icon::Nf(cp)));
+    }
+    if is_glyph_name(raw) {
+        return Ok(Choice::Set(Icon::Nf(raw.to_owned())));
+    }
+    if is_image_name(raw) {
+        return Ok(Choice::Set(Icon::Image(EnvPath(raw.to_owned()))));
+    }
+    Err(format!(
+        "icon {raw:?} is not a Nerd Font glyph name, a U+XXXX codepoint or a .png/.svg file"
+    ))
+}
+
+/// `U+` and the upper-cased digits, when `hex` is 4–6 hex digits naming a Unicode scalar value.
+fn codepoint(hex: &str) -> Result<String, String> {
+    let scalar = (4..=6)
+        .contains(&hex.len())
+        .then(|| u32::from_str_radix(hex, 16).ok())
+        .flatten()
+        .filter(|_| hex.bytes().all(|b| b.is_ascii_hexdigit()))
+        .and_then(char::from_u32);
+    match scalar {
+        Some(_) => Ok(format!("U+{}", hex.to_ascii_uppercase())),
+        None => Err(format!(
+            "codepoint U+{hex} is not 4 to 6 hex digits naming a Unicode scalar value"
+        )),
+    }
+}
+
+/// `^[a-z0-9]+(-[a-z0-9_]+)+$`: lower-case words joined by hyphens, as Symbols Nerd Font names its glyphs.
+fn is_glyph_name(raw: &str) -> bool {
+    let mut words = raw.split('-');
+    let first = words.next().unwrap_or_default();
+    let word = |w: &str, extra: &[u8]| {
+        !w.is_empty()
+            && w.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || extra.contains(&b))
+    };
+    let mut rest = words.peekable();
+    word(first, b"") && rest.peek().is_some() && rest.all(|w| word(w, b"_"))
+}
+
+/// Whether the last path component is a non-empty name with a `.png` or `.svg` extension (any case).
+fn is_image_name(raw: &str) -> bool {
+    let file = raw.rsplit(['/', '\\']).next().unwrap_or_default().to_ascii_lowercase();
+    file.len() > 4 && (file.ends_with(".png") || file.ends_with(".svg"))
+}
+
+/// A colour choice (D31): `none` clears; a swatch name is kept verbatim; `#rrggbb` is stored lower-case.
+pub fn parse_color(raw: &str) -> Result<Choice<String>, String> {
+    if is_none_word(raw) {
+        return Ok(Choice::Clear);
+    }
+    if SWATCHES.contains(&raw) {
+        return Ok(Choice::Set(raw.to_owned()));
+    }
+    match raw.strip_prefix('#') {
+        Some(hex) if hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()) => {
+            Ok(Choice::Set(raw.to_ascii_lowercase()))
+        }
+        _ => Err(format!(
+            "colour {raw:?} is not a swatch ({}) or #rrggbb",
+            SWATCHES.join(", ")
+        )),
+    }
+}
+
 /// A manual folder inside a project, one level deep (D31).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Group {
@@ -149,7 +242,11 @@ pub struct Project {
     pub groups: Vec<Group>,
     pub root: EnvPath,
     pub kind: ProjectKind,
+    /// The branch `origin/HEAD` names, for git projects whose origin has one; folder projects have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_branch: Option<String>,
     pub order: u32,
+    /// The worktrees' metadata in user order; the main checkout (at `root`) is always first.
     #[serde(default)]
     pub worktrees: Vec<WorktreeMeta>,
 }
@@ -162,13 +259,79 @@ pub struct ProjectView {
     pub project: Project,
 }
 
-/// A worktree on the wire. A folder project's single pseudo-worktree is `is_main` with no git facts.
+/// A worktree's git status (refreshed per D36; `untracked` is absent when the scan skipped untracked files).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitStatus {
+    #[serde(default)]
+    pub upstream: Option<String>,
+    #[serde(default)]
+    pub ahead: u32,
+    #[serde(default)]
+    pub behind: u32,
+    #[serde(default)]
+    pub staged: u32,
+    #[serde(default)]
+    pub unstaged: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub untracked: Option<u32>,
+    #[serde(default)]
+    pub conflicted: u32,
+    /// Unix ms of the scan.
+    #[serde(default)]
+    pub checked_at_ms: u64,
+}
+
+/// A worktree on the wire (`worktree list`, `upsert {kind:"worktree"}`): the persisted metadata joined with the
+/// facts of the last `git worktree list --porcelain`. A folder project's single pseudo-worktree is `main` with
+/// `branch` and `status` null.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Worktree {
     pub id: WorktreeId,
     pub project: ProjectId,
+    pub env: EnvId,
+    /// The alias, else the directory name.
+    pub name: String,
     pub path: EnvPath,
-    pub is_main: bool,
+    pub main: bool,
+    /// Position in the project's worktree list; the main checkout is 0.
+    pub order: u32,
+    /// The checked-out branch; null when detached, not yet listed, or a folder.
+    #[serde(default)]
+    pub branch: Option<String>,
+    /// The commit of a detached HEAD.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detached: Option<String>,
+    /// The lock reason (empty when locked without one).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locked: Option<String>,
+    /// Why git considers the worktree prunable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prunable: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alias: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    #[serde(default)]
+    pub status: Option<GitStatus>,
+}
+
+/// Hex digits of a detached HEAD's commit that [`Worktree::display_name`] shows.
+pub const SHORT_COMMIT: usize = 7;
+
+impl Worktree {
+    /// The name every surface shows (tree, palette, CLI): the alias; else, for the main checkout, its branch, then
+    /// its detached commit shortened to [`SHORT_COMMIT`] digits (a folder project's has neither); else `name`, the
+    /// directory name. The main checkout's directory is the project's, so its branch says more (c3-main: `main`).
+    pub fn display_name(&self) -> &str {
+        if self.alias.is_some() || !self.main {
+            return &self.name;
+        }
+        match (&self.branch, &self.detached) {
+            (Some(branch), _) => branch,
+            (None, Some(commit)) => commit.get(..SHORT_COMMIT).unwrap_or(commit),
+            (None, None) => &self.name,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -298,7 +461,7 @@ pub struct TerminalRec {
     pub retry: Option<Retry>,
 }
 
-/// Model change events (`upsert` / `remove`).
+/// Model change events (`upsert` / `remove` of kind `project` or `worktree`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum ProjectEvent {
@@ -308,6 +471,12 @@ pub enum ProjectEvent {
     },
     Remove {
         id: ProjectId,
+    },
+    UpsertWorktree {
+        worktree: Box<Worktree>,
+    },
+    RemoveWorktree {
+        id: WorktreeId,
     },
 }
 
@@ -334,6 +503,29 @@ mod tests {
             assert!(serde_json::from_value::<EnvId>(json!(bad)).is_err(), "{bad:?}");
         }
         assert!(EnvIdError("x".into()).to_string().contains("\"x\""));
+    }
+
+    /// An unaliased main checkout reads as its branch, then its short detached commit, then its directory.
+    #[test]
+    fn worktree_display_name() {
+        let base = json!({"id": "w_0000000a", "project": "p_0000000a", "env": "native", "name": "app",
+                          "path": "/src/app", "main": true, "order": 0});
+        let with = |extra: serde_json::Value| {
+            let mut value = base.clone();
+            value
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            serde_json::from_value::<Worktree>(value).unwrap()
+        };
+        assert_eq!(with(json!({"branch": "main"})).display_name(), "main");
+        assert_eq!(with(json!({"detached": "1a2b3c4d5e6f"})).display_name(), "1a2b3c4");
+        assert_eq!(with(json!({"detached": "1a2b"})).display_name(), "1a2b");
+        assert_eq!(with(json!({})).display_name(), "app", "a folder project's main");
+        let aliased = json!({"branch": "main", "alias": "Trunk", "name": "Trunk"});
+        assert_eq!(with(aliased).display_name(), "Trunk");
+        let linked = json!({"branch": "feat/x", "main": false, "name": "x", "order": 1});
+        assert_eq!(with(linked).display_name(), "x");
     }
 
     #[test]
@@ -386,6 +578,73 @@ mod tests {
     }
 
     #[test]
+    fn icon_choices_by_syntax() {
+        let nf = |s: &str| Ok(Choice::Set(Icon::Nf(s.to_owned())));
+        let image = |s: &str| Ok(Choice::Set(Icon::Image(EnvPath(s.to_owned()))));
+        for clear in ["none", "None", "NONE"] {
+            assert_eq!(parse_icon(clear), Ok(Choice::Clear));
+        }
+        assert_eq!(parse_icon("md-owl"), nf("md-owl"));
+        assert_eq!(parse_icon("cod-squirrel"), nf("cod-squirrel"));
+        assert_eq!(parse_icon("fa-2-x_y-z9"), nf("fa-2-x_y-z9"));
+        assert_eq!(parse_icon("u+f03d2"), nf("U+F03D2"));
+        assert_eq!(parse_icon("U+ec82"), nf("U+EC82"));
+        assert_eq!(parse_icon("U+10FFFF"), nf("U+10FFFF"));
+        assert_eq!(parse_icon("U+0041"), nf("U+0041"));
+        assert_eq!(parse_icon("img/zebra.svg"), image("img/zebra.svg"));
+        assert_eq!(parse_icon("/i/Z.PNG"), image("/i/Z.PNG"));
+        assert_eq!(parse_icon(r"C:\i\a.png"), image(r"C:\i\a.png"));
+        assert_eq!(parse_icon("a.Svg"), image("a.Svg"));
+        for bad in [
+            "U+110000",
+            "U+D800",
+            "U+DFFF",
+            "U+ZZZZ",
+            "U+12",
+            "U+123",
+            "U+1234567",
+            "U++123",
+            "U+-123",
+            "md owl",
+            "MD-OWL",
+            "-owl",
+            "owl-",
+            "owl",
+            "md--owl",
+            "md_x-owl",
+            "md-Owl",
+            "md-ow.l",
+            "zebra.gif",
+            ".png",
+            "/i/.svg",
+            r"C:\i\.png",
+            "",
+            "nonee",
+        ] {
+            assert!(parse_icon(bad).is_err(), "{bad:?}");
+        }
+        assert!(parse_icon("U+D800").unwrap_err().contains("U+D800"));
+        assert!(parse_icon("md owl").unwrap_err().contains("\"md owl\""));
+    }
+
+    #[test]
+    fn color_choices_are_swatches_or_hex() {
+        for swatch in SWATCHES {
+            assert_eq!(parse_color(swatch), Ok(Choice::Set(swatch.to_owned())));
+        }
+        assert_eq!(parse_color("none"), Ok(Choice::Clear));
+        assert_eq!(parse_color("NoNe"), Ok(Choice::Clear));
+        assert_eq!(parse_color("#A1B2C3"), Ok(Choice::Set("#a1b2c3".to_owned())));
+        assert_eq!(parse_color("#00ff7f"), Ok(Choice::Set("#00ff7f".to_owned())));
+        for bad in [
+            "#abc", "red", "#12345g", "a1b2c3", "#a1b2c3d", "Sage", "", "#", "##a1b2c",
+        ] {
+            assert!(parse_color(bad).is_err(), "{bad:?}");
+        }
+        assert!(parse_color("red").unwrap_err().contains("clay, sand"));
+    }
+
+    #[test]
     fn icon_wire_forms() {
         assert_eq!(
             serde_json::to_value(Icon::Nf("md-owl".into())).unwrap(),
@@ -412,6 +671,62 @@ mod tests {
         );
         assert!(v.get("default_branch").is_none());
         assert_eq!(serde_json::from_value::<ProjectView>(v).unwrap(), view);
+    }
+
+    #[test]
+    fn git_project_carries_its_default_branch() {
+        let p: Project = serde_json::from_value(
+            json!({"id":"p_1","name":"app","root":"/r","kind":"git","default_branch":"main","order":0}),
+        )
+        .unwrap();
+        assert_eq!(p.default_branch.as_deref(), Some("main"));
+        assert_eq!(serde_json::to_value(&p).unwrap()["default_branch"], "main");
+    }
+
+    #[test]
+    fn worktree_matches_the_cli_shape() {
+        let wt = Worktree {
+            id: WorktreeId::from_u32(1),
+            project: ProjectId::from_u32(2),
+            env: EnvId::Native,
+            name: "notes".into(),
+            path: EnvPath("/n".into()),
+            main: true,
+            order: 0,
+            branch: None,
+            detached: None,
+            locked: None,
+            prunable: None,
+            alias: None,
+            group: None,
+            status: None,
+        };
+        let v = serde_json::to_value(&wt).unwrap();
+        assert_eq!(
+            v,
+            json!({"id":"w_00000001","project":"p_00000002","env":"native","name":"notes","path":"/n",
+                   "main":true,"order":0,"branch":null,"status":null})
+        );
+        assert_eq!(serde_json::from_value::<Worktree>(v).unwrap(), wt);
+        let status = GitStatus {
+            upstream: Some("origin/main".into()),
+            ahead: 2,
+            untracked: None,
+            ..GitStatus::default()
+        };
+        let s = serde_json::to_value(&status).unwrap();
+        assert!(s.get("untracked").is_none());
+        assert_eq!(s["upstream"], "origin/main");
+        assert_eq!(s["ahead"], 2);
+        let detached = Worktree {
+            detached: Some("abc".into()),
+            locked: Some(String::new()),
+            status: Some(status),
+            ..wt
+        };
+        let v = serde_json::to_value(&detached).unwrap();
+        assert_eq!((v["detached"].as_str(), v["locked"].as_str()), (Some("abc"), Some("")));
+        assert_eq!(v["status"]["ahead"], 2);
     }
 
     #[test]
@@ -471,6 +786,11 @@ mod tests {
         let id = ProjectId::from_u32(1);
         let v = serde_json::to_value(ProjectEvent::Remove { id }).unwrap();
         assert_eq!(v, json!({"event":"remove","id":"p_00000001"}));
+        let v = serde_json::to_value(ProjectEvent::RemoveWorktree {
+            id: WorktreeId::from_u32(1),
+        })
+        .unwrap();
+        assert_eq!(v, json!({"event":"remove_worktree","id":"w_00000001"}));
         assert_eq!(EnvPath("/a b".into()).to_string(), "/a b");
         assert_eq!(EnvPath("/a".into()).as_str(), "/a");
     }

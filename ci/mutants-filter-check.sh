@@ -2,10 +2,11 @@
 # The mutation suite stays small and fast (D18a, PLAN §Mutation testing "Keeping runs fast"):
 #   1. nextest profile `mutants` lists only lib/bin unit tests and integration targets named `fast_*`;
 #   2. .cargo/mutants.toml never enables the `test-hooks` or `ui-test` features;
-#   3. no `fast_*` target imports zookeepr-testkit;
+#   3. no `fast_*` target imports zookeepr_testkit (a path to the testkit's fixtures is not an import);
 #   4. the profile's suite runs in <= 60 s (build excluded).
 set -euo pipefail
-cd "$(dirname "$0")/.."
+# MUTANTS_FILTER_ROOT: check another workspace (ci/tests/mutants_filter.sh runs its fixture this way).
+cd "${MUTANTS_FILTER_ROOT:-$(dirname "$0")/..}"
 command -v jq >/dev/null || { echo "mutants-filter: jq is required" >&2; exit 1; }
 budget=${MUTANTS_SUITE_BUDGET_SECONDS:-60}
 bad=0
@@ -24,14 +25,15 @@ while IFS= read -r name; do
 done <<<"$suites"
 
 # 2. features that switch the slow suites on
-if grep -nE 'test-hooks|ui-test|--features|--all-features' .cargo/mutants.toml | grep -v '^[0-9]*:[[:space:]]*#' >/dev/null; then
+# (comments are stripped first: an exclusion's reason may name the features it is about)
+if [[ -f .cargo/mutants.toml ]] && sed 's/[[:space:]]*#.*$//' .cargo/mutants.toml | grep -qE 'test-hooks|ui-test|--features|--all-features'; then
     fail ".cargo/mutants.toml enables features (test-hooks / ui-test / --features / --all-features): the mutation run must use default features"
 fi
 
 # 3. fast_* targets never import the testkit (the testkit drives real processes)
 while IFS= read -r f; do
     [[ -z $f ]] && continue
-    if grep -rqE 'zookeepr_testkit|zookeepr-testkit' "$f"; then
+    if grep -rqE '\bzookeepr_testkit\b' "$f"; then
         fail "$f is a fast_* target and imports zookeepr-testkit"
     fi
 done < <(find crates -path '*/tests/fast_*' \( -name '*.rs' -o -type d \) -not -path '*/target/*' 2>/dev/null | sort)

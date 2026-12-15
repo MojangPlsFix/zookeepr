@@ -11,10 +11,10 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use zookeepr_proto::error::ErrorBody;
-use zookeepr_proto::handshake::Persistence;
 use zookeepr_proto::model::{EnvId, EnvPath, TermId, TermState, TerminalRec};
 use zookeepr_proto::msg::EventBody;
 
+use crate::core::keeper::Durability;
 use crate::env::Probe;
 
 pub mod attach;
@@ -55,8 +55,10 @@ pub trait Records: Send + Sync {
     /// A running terminal ended (exit, kill) and its record takes `state`; durable. A record that is no longer
     /// running keeps its state.
     fn end(&self, id: &TermId, state: TermState) -> Result<(), ErrorBody>;
-    /// The shell reported a new working directory; debounced.
+    /// The shell reported a new working directory (OSC 7); debounced.
     fn set_cwd(&self, id: &TermId, cwd: &str);
+    /// The shell reported a finished command (OSC 133 D).
+    fn command_finished(&self, id: &TermId);
     /// The user's title (`None` clears it); debounced.
     fn set_title(&self, id: &TermId, title: Option<&str>) -> Result<(), ErrorBody>;
     /// Moves the tab to `order` among its worktree's tabs (clamped); debounced.
@@ -78,7 +80,8 @@ pub struct Facts {
     /// The environment probe `core serve` ran once at its start: terminals get the user's login-shell `PATH`
     /// from it instead of the daemon's own. `None` for servers that are not `core serve`.
     pub probe: Option<Arc<Probe>>,
-    pub persistence: Persistence,
+    /// What the records report now (a WSL daemon is `durable` only while its keeper is connected).
+    pub persistence: Durability,
 }
 
 /// A daemon on an OS without a PTY layer (neither Linux nor Windows) runs no terminals: `terminal.new` and
@@ -153,6 +156,9 @@ pub mod registry {
         }
         pub fn frame(&self, _conn: u64, _frame: Frame, _cell: (u32, u32)) {}
         pub fn disconnect(&self, _conn: u64) {}
+        pub fn discard(&self, _ids: &[TerminalId], _wait: std::time::Duration) -> bool {
+            true
+        }
         pub fn flush(&self, _key: u64) {}
         pub fn hang_up(&self, _reason: &CloseReason) {}
     }

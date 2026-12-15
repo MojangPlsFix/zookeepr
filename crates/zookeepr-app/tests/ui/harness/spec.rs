@@ -70,7 +70,14 @@ pub struct TypeSpec {
     pub icon: String,
     pub sizes: Vec<f32>,
     pub terminal_size: f32,
-    pub terminal_line_height: f32,
+}
+
+/// `[metrics.terminal]` cell values the harness needs (JetBrains Mono at `type.terminal_size`, scale 1).
+#[derive(Clone, Debug, Deserialize)]
+pub struct TerminalSpec {
+    pub cell_width: f32,
+    pub cell_height: f32,
+    pub baseline: f32,
 }
 
 /// `[a11y]` values the harness needs.
@@ -90,6 +97,7 @@ pub struct Spec {
     pub forbidden: Vec<Rgb>,
     pub limits: Limits,
     pub type_: TypeSpec,
+    pub terminal: TerminalSpec,
     pub a11y: A11y,
     /// sha256 of the spec file, for the report header.
     pub sha256: String,
@@ -142,6 +150,12 @@ impl Spec {
         let a11y: A11y = typed("a11y")?
             .try_into()
             .map_err(|e: toml::de::Error| format!("[a11y]: {e}"))?;
+        let terminal: TerminalSpec = table("metrics")?
+            .get("terminal")
+            .cloned()
+            .ok_or("missing [metrics.terminal]")?
+            .try_into()
+            .map_err(|e: toml::de::Error| format!("[metrics.terminal]: {e}"))?;
         let sha256 = sha256_hex(text.as_bytes());
         Ok(Spec {
             colors,
@@ -149,6 +163,7 @@ impl Spec {
             forbidden,
             limits,
             type_,
+            terminal,
             a11y,
             sha256,
             raw,
@@ -163,9 +178,10 @@ impl Spec {
             .unwrap_or_else(|| panic!("ui-spec has no colors.{token}"))
     }
 
-    /// The terminal cell height in logical px: round(`type.terminal_size` × `type.terminal_line_height`).
+    /// The terminal cell height in logical px at the default font: `metrics.terminal.cell_height` (the font's
+    /// natural line height, AC-TYPE-10).
     pub fn terminal_line_px(&self) -> f32 {
-        (self.type_.terminal_size * self.type_.terminal_line_height).round()
+        self.terminal.cell_height
     }
 }
 
@@ -183,6 +199,22 @@ mod tests {
         assert!(spec.limits.probe_channel_tolerance <= 2);
         assert!(spec.a11y.scales.contains(&1.0));
         assert_eq!(spec.sha256.len(), 64);
+    }
+
+    /// `metrics.terminal` is what the app computes for the default font (AC-TYPE-10).
+    #[test]
+    fn harness_terminal_cell_matches_the_app_metrics() {
+        use zookeepr_app::vm::metrics::{CellMetrics, TerminalFont, ZoomStep};
+        let spec = Spec::get();
+        let m = CellMetrics::terminal(TerminalFont::DEFAULT, ZoomStep::DEFAULT, 1.0).expect("metrics");
+        assert_eq!(
+            (m.advance as f32, m.height as f32, m.baseline as f32),
+            (
+                spec.terminal.cell_width,
+                spec.terminal.cell_height,
+                spec.terminal.baseline
+            )
+        );
     }
 
     #[test]

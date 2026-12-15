@@ -1,0 +1,12 @@
+# docs/ui/FIXTURES.md `c3-edit-project`: base-c3, default window, step `dispatch project.edit target p_zookeepr`
+# (the registry id of "Edit project…" is the CLI verb `project.rename`, D29).
+id = "c3-edit-project"
+available = "M2"
+base = "base-c3"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]
+
+[[step]]
+dispatch = "project.rename"
+target = "p_zookeepr"

@@ -10,8 +10,9 @@ use crate::error::ErrorBody;
 use crate::ids::TerminalId;
 use crate::mgmt::is_management;
 
-/// The protocol version this build speaks.
-pub const PROTO: u32 = 1;
+/// The protocol version this build speaks. 2: git projects and the M2 wire `Worktree` (`main`, `env`, `name`,
+/// `order`).
+pub const PROTO: u32 = 2;
 
 /// The connecting client's role.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

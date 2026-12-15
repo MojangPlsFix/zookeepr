@@ -1,0 +1,208 @@
+//! `FakeSessionBus` (testing/E2E.md §2.1, §2.6; M2.X3): a private `dbus-daemon --session` for the Linux tray suites
+//! (INT-15, E2E-16). It plays the desktop's tray host, a fake `org.kde.StatusNotifierWatcher` that can go away and
+//! come back, and clicks the app's StatusNotifierItem menu as a user would. An app launched with [`FakeSessionBus::env`]
+//! shows its real tray on this bus instead of the recorded one.
+//!
+//! `dbus-daemon` is a capability (`dbus`): [`FakeSessionBus::start`] returns `None` without it, and panics instead
+//! when the job declares `dbus` in `ZOOKEEPR_TEST_CAPS`.
+
+use std::collections::HashMap;
+use std::io::{BufRead as _, BufReader};
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use zbus::blocking::{Connection, connection};
+use zbus::zvariant::{OwnedValue, Structure, Value};
+
+use crate::Must;
+
+/// The item interface and the menu interface the app serves.
+const ITEM: &str = "org.kde.StatusNotifierItem";
+const MENU: &str = "com.canonical.dbusmenu";
+
+/// A private session bus, killed on drop.
+pub struct FakeSessionBus {
+    child: Child,
+    address: String,
+    client: Connection,
+    /// The watcher's connection while a tray host is present.
+    watcher: Option<Connection>,
+    items: Arc<Mutex<Vec<String>>>,
+}
+
+/// The fake `org.kde.StatusNotifierWatcher`: a host is registered; items are recorded.
+struct Watcher {
+    items: Arc<Mutex<Vec<String>>>,
+}
+
+#[zbus::interface(name = "org.kde.StatusNotifierWatcher")]
+impl Watcher {
+    fn register_status_notifier_item(&self, service: &str) {
+        self.items
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(service.to_owned());
+    }
+
+    #[zbus(property)]
+    fn is_status_notifier_host_registered(&self) -> bool {
+        true
+    }
+
+    #[zbus(property)]
+    fn protocol_version(&self) -> i32 {
+        0
+    }
+}
+
+/// Whether the job declares capability `cap` (`ZOOKEEPR_TEST_CAPS`, comma-separated).
+fn declared(cap: &str) -> bool {
+    std::env::var("ZOOKEEPR_TEST_CAPS").is_ok_and(|caps| caps.split(',').any(|c| c.trim() == cap))
+}
+
+impl FakeSessionBus {
+    /// Starts the bus with a tray host present; `None` (recorded as `skipped(cap)` on stderr) without
+    /// `dbus-daemon`.
+    pub fn start() -> Option<FakeSessionBus> {
+        let spawned = Command::new("dbus-daemon")
+            .args(["--session", "--nofork", "--nopidfile", "--print-address=1"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn();
+        let mut child = match spawned {
+            Ok(child) => child,
+            Err(e) => {
+                assert!(
+                    !declared("dbus"),
+                    "ZOOKEEPR_TEST_CAPS has dbus, but dbus-daemon cannot start: {e}"
+                );
+                eprintln!("skipped(cap): dbus-daemon ({e})");
+                return None;
+            }
+        };
+        crate::procs::own(child.id());
+        let mut line = String::new();
+        BufReader::new(child.stdout.take().must("dbus-daemon stdout"))
+            .read_line(&mut line)
+            .must("the bus address");
+        let address = line.trim().to_owned();
+        let client = connection::Builder::address(address.as_str())
+            .and_then(|b| b.build())
+            .must("a client connection to the private bus");
+        let mut bus = FakeSessionBus {
+            child,
+            address,
+            client,
+            watcher: None,
+            items: Arc::default(),
+        };
+        bus.add_host();
+        Some(bus)
+    }
+
+    pub fn address(&self) -> &str {
+        &self.address
+    }
+
+    /// The variable that points an app at this bus.
+    pub fn env(&self) -> (String, String) {
+        ("DBUS_SESSION_BUS_ADDRESS".to_owned(), self.address.clone())
+    }
+
+    /// The tray host appears: a new watcher owns `org.kde.StatusNotifierWatcher` (no-op while one does).
+    pub fn add_host(&mut self) {
+        if self.watcher.is_some() {
+            return;
+        }
+        let watcher = Watcher {
+            items: self.items.clone(),
+        };
+        let conn = connection::Builder::address(self.address.as_str())
+            .and_then(|b| b.serve_at("/StatusNotifierWatcher", watcher))
+            .and_then(|b| b.name("org.kde.StatusNotifierWatcher"))
+            .and_then(|b| b.build())
+            .must("the fake StatusNotifierWatcher");
+        self.watcher = Some(conn);
+    }
+
+    /// The tray host goes away (the panel crashed or the session has none).
+    pub fn remove_host(&mut self) {
+        self.watcher = None;
+    }
+
+    /// Every item registration so far, in order (an item registers again with each new host).
+    pub fn registrations(&self) -> Vec<String> {
+        self.items.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// Whether `name` (an item's bus name) has an owner: false once the app removed its icon.
+    pub fn has_owner(&self, name: &str) -> bool {
+        let dbus = zbus::blocking::fdo::DBusProxy::new(&self.client).must("the bus proxy");
+        let name = zbus::names::BusName::try_from(name).must("a bus name");
+        dbus.name_has_owner(name).unwrap_or(false)
+    }
+
+    /// The menu of item `name`, top to bottom: `(id, label)`, a separator's label being `None`.
+    pub fn menu(&self, name: &str) -> Vec<(i32, Option<String>)> {
+        type Node = (i32, HashMap<String, OwnedValue>, Vec<OwnedValue>);
+        let (_, (_, _, children)): (u32, Node) = self
+            .client
+            .call_method(
+                Some(name),
+                "/MenuBar",
+                Some(MENU),
+                "GetLayout",
+                &(0i32, -1i32, Vec::<String>::new()),
+            )
+            .and_then(|reply| reply.body().deserialize())
+            .must("GetLayout");
+        children
+            .into_iter()
+            .map(|child| {
+                let structure: Structure<'_> = Value::from(child).try_into().must("a menu node");
+                let (id, props, _): Node = structure.try_into().must("a menu node");
+                let label = props
+                    .get("label")
+                    .and_then(|v| v.try_clone().ok())
+                    .and_then(|v| String::try_from(v).ok());
+                (id, label)
+            })
+            .collect()
+    }
+
+    /// Clicks the menu row labelled `label` of item `name`.
+    #[track_caller]
+    pub fn click(&self, name: &str, label: &str) {
+        let menu = self.menu(name);
+        let (id, _) = menu
+            .iter()
+            .find(|(_, l)| l.as_deref() == Some(label))
+            .must(format!("no menu row {label:?} in {menu:?}"));
+        self.client
+            .call_method(
+                Some(name),
+                "/MenuBar",
+                Some(MENU),
+                "Event",
+                &(*id, "clicked", Value::from(0i32), 0u32),
+            )
+            .must("menu Event");
+    }
+
+    /// A left click on the icon of item `name` (`Activate`).
+    pub fn activate(&self, name: &str) {
+        self.client
+            .call_method(Some(name), "/StatusNotifierItem", Some(ITEM), "Activate", &(0i32, 0i32))
+            .must("Activate");
+    }
+}
+
+impl Drop for FakeSessionBus {
+    fn drop(&mut self) {
+        self.watcher = None;
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        crate::procs::disown(self.child.id());
+    }
+}

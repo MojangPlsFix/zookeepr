@@ -185,7 +185,251 @@ fn table_routes_exactly_the_skeleton_methods() {
     assert_eq!(Method::route("project.remove"), Some(Method::ProjectRemove));
     assert_eq!(Method::route("project.update"), Some(Method::ProjectUpdate));
     assert_eq!(Method::route("terminal.update"), Some(Method::TerminalUpdate));
-    assert_eq!(METHODS.len(), 20);
+    assert_eq!(Method::route("worktree.list"), Some(Method::WorktreeList));
+    assert_eq!(Method::route("worktree.update"), Some(Method::WorktreeUpdate));
+    assert_eq!(Method::route("fs.complete"), Some(Method::FsComplete));
+    assert_eq!(Method::route("project.rename"), Some(Method::ProjectRename));
+    assert_eq!(Method::route("worktree.rename"), Some(Method::WorktreeRename));
+    assert_eq!(Method::route("worktree.move"), Some(Method::WorktreeMove));
+    assert_eq!(Method::route("group.create"), Some(Method::GroupCreate));
+    assert_eq!(Method::route("group.rename"), Some(Method::GroupRename));
+    assert_eq!(Method::route("group.remove"), Some(Method::GroupRemove));
+    assert_eq!(Method::route("worktree.create"), Some(Method::WorktreeCreate));
+    assert_eq!(Method::route("worktree.remove"), Some(Method::WorktreeRemove));
+    assert_eq!(Method::route("worktree.branches"), Some(Method::WorktreeBranches));
+    assert_eq!(Method::route("op.result"), Some(Method::OpResult));
+    assert_eq!(Method::route("worktree.current"), Some(Method::WorktreeCurrent));
+    assert_eq!(METHODS.len(), 34);
+}
+
+#[test]
+fn worktree_mutations_are_long_operations_with_the_caller() {
+    use zookeepr_proto::handshake::Caller;
+    use zookeepr_proto::worktree::{WorktreeBranches, WorktreeCreate, WorktreeRemove};
+
+    let mut h = Harness::new();
+    h.hello(PROTO, "cli");
+    let caller = Caller {
+        terminal: Some("t_9f2c1a00".parse().unwrap()),
+        cwd: Some("/w".into()),
+    };
+    let create = h.request(4, "worktree.create", json!({"name":"feat/x","from":"v1"}));
+    let params = WorktreeCreate {
+        name: "feat/x".into(),
+        from: Some("v1".into()),
+        ..WorktreeCreate::default()
+    };
+    let want = LongOp::WorktreeCreate {
+        params,
+        caller: caller.clone(),
+    };
+    assert_eq!(want.method(), "worktree.create");
+    assert_eq!(create, Action::Long { id: 4, op: want });
+    let remove = h.request(5, "worktree.remove", json!({"id":"w_1","force":true}));
+    let params = WorktreeRemove {
+        id: "w_1".into(),
+        force: true,
+        delete_branch: false,
+    };
+    let want = LongOp::WorktreeRemove { params, caller };
+    assert_eq!(want.method(), "worktree.remove");
+    assert_eq!(remove, Action::Long { id: 5, op: want });
+    for m in ["worktree.create", "worktree.remove", "op.result", "worktree.branches"] {
+        assert_eq!(
+            err(&h.request(6, m, json!({"x":1})), 6).code,
+            ErrorCode::BadRequest,
+            "{m}"
+        );
+    }
+    assert_eq!(
+        h.request(7, "op.result", json!({"op":"op_3f1a"})),
+        Action::OpResult {
+            id: 7,
+            op: "op_3f1a".parse().unwrap()
+        }
+    );
+    assert_eq!(
+        h.request(8, "worktree.branches", json!({"project":"app"})),
+        Action::Project {
+            id: 8,
+            op: ProjectOp::WorktreeBranches(WorktreeBranches { project: "app".into() })
+        }
+    );
+
+    // An app has no caller: the default one.
+    let mut app = Harness::new();
+    app.hello(PROTO, "app");
+    let mut conn = app.conn.clone();
+    conn.caller = None;
+    app.conn = conn;
+    match app.request(9, "worktree.remove", json!({"id":"w_1"})) {
+        Action::Long {
+            op: LongOp::WorktreeRemove { caller, .. },
+            ..
+        } => assert_eq!(caller, Caller::default()),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn metadata_methods_decode_their_params_for_the_model() {
+    let mut h = Harness::new();
+    h.hello(PROTO, "cli");
+    let op = |h: &mut Harness, m: &str, p: Value| match h.request(1, m, p) {
+        Action::Project { id: 1, op } => op,
+        other => panic!("{m}: {other:?}"),
+    };
+    let s = |v: &str| Some(v.to_owned());
+    let p = json!({"id":"app","name":"","icon":"md-owl","color":"none"});
+    let want = ProjectRename {
+        id: "app".into(),
+        name: s(""),
+        icon: s("md-owl"),
+        color: s("none"),
+    };
+    assert_eq!(op(&mut h, "project.rename", p), ProjectOp::Rename(want));
+    let want = ProjectRename {
+        id: "app".into(),
+        ..Default::default()
+    };
+    assert_eq!(
+        op(&mut h, "project.rename", json!({"id":"app"})),
+        ProjectOp::Rename(want)
+    );
+    let c = zookeepr_proto::handshake::Caller {
+        terminal: Some("t_9f2c1a00".parse().unwrap()),
+        cwd: Some("/w".into()),
+    };
+    let want = WorktreeRename {
+        id: "w_1".into(),
+        name: "X".into(),
+    };
+    let got = op(&mut h, "worktree.rename", json!({"id":"w_1","name":"X"}));
+    assert_eq!(got, ProjectOp::WorktreeRename(want, c.clone()));
+    let want = WorktreeMove {
+        id: "w_1".into(),
+        group: "none".into(),
+    };
+    let got = op(&mut h, "worktree.move", json!({"id":"w_1","group":"none"}));
+    assert_eq!(got, ProjectOp::WorktreeMove(want, c.clone()));
+    assert_eq!(
+        op(&mut h, "worktree.current", json!({"x":1})),
+        ProjectOp::WorktreeCurrent(c.clone())
+    );
+    let p = json!({"project":"app","name":"Sub","parent":"Features","color":"sage"});
+    let want = GroupCreate {
+        project: "app".into(),
+        name: "Sub".into(),
+        icon: None,
+        color: s("sage"),
+    };
+    assert_eq!(op(&mut h, "group.create", p), ProjectOp::GroupCreate(want, c.clone()));
+    let p = json!({"project":"app","group":"F","icon":"none"});
+    let want = GroupRename {
+        project: "app".into(),
+        group: "F".into(),
+        icon: s("none"),
+        ..Default::default()
+    };
+    assert_eq!(op(&mut h, "group.rename", p), ProjectOp::GroupRename(want, c.clone()));
+    let want = GroupRemove {
+        project: "app".into(),
+        group: "F".into(),
+    };
+    let got = op(&mut h, "group.remove", json!({"project":"app","group":"F"}));
+    assert_eq!(got, ProjectOp::GroupRemove(want, c.clone()));
+    // An omitted group project is empty: the caller's.
+    let want = GroupRemove {
+        project: String::new(),
+        group: "F".into(),
+    };
+    assert_eq!(
+        op(&mut h, "group.remove", json!({"group":"F"})),
+        ProjectOp::GroupRemove(want, c)
+    );
+    for m in [
+        "project.rename",
+        "worktree.rename",
+        "worktree.move",
+        "group.create",
+        "group.rename",
+        "group.remove",
+    ] {
+        assert_eq!(
+            err(&h.request(2, m, json!({"id":1})), 2).code,
+            ErrorCode::BadRequest,
+            "{m}"
+        );
+    }
+}
+
+#[test]
+fn fs_complete_plans_the_listing_or_refuses() {
+    let mut h = Harness::new();
+    h.hello(PROTO, "app");
+    let (prefix, dir) = if cfg!(windows) {
+        ("C:\\src\\zo", "C:\\src\\")
+    } else {
+        ("/src/zo", "/src/")
+    };
+    assert_eq!(
+        h.request(3, "fs.complete", json!({ "prefix": prefix })),
+        Action::Complete {
+            id: 3,
+            listing: fs_complete::Listing {
+                dir: dir.into(),
+                head: dir.into(),
+                partial: "zo".into(),
+            },
+        }
+    );
+    assert_eq!(
+        err(&h.request(4, "fs.complete", json!({ "prefix": "src" })), 4).code,
+        ErrorCode::BadRequest
+    );
+    assert_eq!(
+        err(&h.request(5, "fs.complete", json!({})), 5).code,
+        ErrorCode::BadRequest
+    );
+}
+
+#[test]
+fn worktree_methods_decode_their_params_for_the_model() {
+    let mut h = Harness::new();
+    h.hello(PROTO, "app");
+    assert_eq!(
+        h.request(1, "worktree.list", json!({})),
+        Action::Project {
+            id: 1,
+            op: ProjectOp::WorktreeList(WorktreeList::default()),
+        }
+    );
+    assert_eq!(
+        h.request(2, "worktree.list", json!({"project":"app","refresh":true})),
+        Action::Project {
+            id: 2,
+            op: ProjectOp::WorktreeList(WorktreeList {
+                project: Some("app".to_owned()),
+                refresh: true,
+            }),
+        }
+    );
+    assert_eq!(
+        h.request(3, "worktree.update", json!({"id":"w_0000000a","order":1})),
+        Action::Project {
+            id: 3,
+            op: ProjectOp::WorktreeUpdate(WorktreeUpdate {
+                id: "w_0000000a".to_owned(),
+                order: 1,
+            }),
+        }
+    );
+    for (id, m, p) in [
+        (10, "worktree.list", json!({"project":1})),
+        (11, "worktree.update", json!({"id":"w_1"})),
+    ] {
+        assert_eq!(err(&h.request(id, m, p), id).code, ErrorCode::BadRequest, "{m}");
+    }
 }
 
 #[test]
@@ -546,7 +790,7 @@ fn subscribe_is_handed_to_the_registry() {
 
 #[test]
 fn snapshot_carries_seq_and_empty_collections() {
-    let r = snapshot(11, 41, &info());
+    let r = snapshot(11, 41, &info(), Live::default());
     assert_eq!(r.id, 11);
     let Reply::Ok(v) = r.reply else {
         panic!("expected ok");
@@ -775,4 +1019,40 @@ fn performed_results_become_responses() {
     );
     let e = ErrorBody::new(ErrorCode::TerminalNotFound, "no terminal t_1");
     assert_eq!(reply_value(&result::<Value>(4, Err(e.clone())), 4), Err(e));
+}
+
+#[test]
+fn only_git_and_waiting_project_ops_leave_the_reader_thread() {
+    let add = |folder| {
+        ProjectOp::Add(ProjectAdd {
+            path: "/srv/x".to_owned(),
+            name: None,
+            folder,
+            focus: false,
+        })
+    };
+    assert!(add(false).blocks(), "git resolution");
+    assert!(!add(true).blocks(), "a folder never runs git");
+    assert!(
+        ProjectOp::Remove(ProjectRemove {
+            id: "p".to_owned(),
+            force: false
+        })
+        .blocks()
+    );
+    assert!(ProjectOp::WorktreeList(WorktreeList::default()).blocks());
+    assert!(
+        ProjectOp::WorktreeBranches(zookeepr_proto::worktree::WorktreeBranches {
+            project: "p".to_owned()
+        })
+        .blocks()
+    );
+    assert!(!ProjectOp::List.blocks());
+    assert!(
+        !ProjectOp::Update(ProjectUpdate {
+            id: "p".to_owned(),
+            order: 0
+        })
+        .blocks()
+    );
 }

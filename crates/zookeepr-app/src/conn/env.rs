@@ -2,9 +2,10 @@
 //! connect sequence, requests and their replies, the event stream, and the attach streams of its tabs.
 //!
 //! Connect sequence (AC-PROTO-41): `hello` (role `app`); after `welcome`: `core.settings`, `display.set`, then
-//! `events.subscribe`; after the snapshot: `terminal.list`, `project.list`, and the visible tab is attached again
-//! (full resync). The attach plan (`vm/attach_plan.rs`) decides what is attached; this file sends it. GPUI-free:
-//! the root view turns [`Update`]s into views.
+//! `events.subscribe`; after the snapshot: `terminal.list`, `project.list` then `worktree.list`, and the visible
+//! tab is attached again (full resync). Projects and worktrees then follow the `upsert`/`remove` events. The attach
+//! plan (`vm/attach_plan.rs`) decides what is attached; this file sends it. GPUI-free: the root view turns
+//! [`Update`]s into views.
 
 use std::collections::HashMap;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
@@ -12,19 +13,23 @@ use std::thread;
 use std::time::Duration;
 
 use serde_json::{Value, json};
+use zookeepr_proto::error::ErrorCode;
 use zookeepr_proto::frame::CloseReason;
 use zookeepr_proto::handshake::{Persistence, Role, Welcome};
 use zookeepr_proto::mgmt::{CORE_RESTART, CORE_STOP};
+use zookeepr_proto::model::{ProjectView, Worktree};
 use zookeepr_proto::msg::{
     APP_VIEW, Activate, CORE_SETTINGS, DISPLAY_SET, DaemonMsg, Display, EventBody, FocusRequested, RecordKind, Reply,
     Rgb, Settings, TERMINAL_ATTACH, TERMINAL_CLOSE, TERMINAL_LIST, TERMINAL_NEW, TerminalInfo,
 };
+use zookeepr_proto::worktree::{Branches, WORKTREE_BRANCHES, WORKTREE_REMOVE, WorktreeCreated, WorktreeRemoved};
 
 use super::{Inbox, Incoming, Item, Launch, Link, StreamFrame, THREAD_STACK, Wire};
 use crate::vm::attach_plan::AttachPlan;
 use crate::vm::close::StopResult;
 use crate::vm::conn_state::{ConnState, EnvView};
-use crate::vm::projects::ProjectRow;
+use crate::vm::palette::completion_answer;
+use crate::vm::remove::RemoveWorktree;
 
 /// `events.subscribe`.
 pub const EVENTS_SUBSCRIBE: &str = "events.subscribe";
@@ -32,6 +37,17 @@ pub const EVENTS_SUBSCRIBE: &str = "events.subscribe";
 pub const PROJECT_LIST: &str = "project.list";
 /// `project.add`.
 pub const PROJECT_ADD: &str = "project.add";
+/// `worktree.list`.
+pub const WORKTREE_LIST: &str = "worktree.list";
+/// `project.update`, `worktree.update`.
+pub const PROJECT_UPDATE: &str = "project.update";
+pub const WORKTREE_UPDATE: &str = "worktree.update";
+/// `fs.complete`.
+pub const FS_COMPLETE: &str = "fs.complete";
+/// `worktree.create`.
+pub const WORKTREE_CREATE: &str = "worktree.create";
+/// `project.remove`.
+pub const PROJECT_REMOVE: &str = "project.remove";
 
 /// What an environment is and how to reach it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,12 +66,30 @@ enum Pending {
     Subscribe,
     TerminalList,
     ProjectList,
-    TerminalNew,
+    /// Every project's worktrees (`project` none), or one project's.
+    WorktreeList {
+        project: Option<String>,
+    },
+    /// `terminal.new`, answered as [`Update::TerminalCreated`] or [`Update::TerminalNewFailed`] for `request`.
+    TerminalNew {
+        request: u64,
+    },
     Attach {
         terminal: String,
     },
     ProjectAdd {
         path: String,
+        /// Sent with `folder:true` (after the core found no repository).
+        folder: bool,
+    },
+    /// `worktree.branches {project}` of the new-worktree step.
+    Branches {
+        project: String,
+    },
+    /// `fs.complete {prefix: routed}` of the add-project step's `typed` text.
+    FsComplete {
+        typed: String,
+        routed: String,
     },
     /// `terminal.list` read before closing `terminal`, for its foreground program.
     CloseCheck {
@@ -63,6 +97,16 @@ enum Pending {
     },
     /// `core.stop` of "Quit and stop all terminals".
     Stop,
+    /// `worktree.create` of the new-worktree step (a long operation).
+    WorktreeCreate {
+        branch: String,
+    },
+    /// `worktree.remove` (a long operation).
+    WorktreeRemove(RemoveWorktree),
+    /// `project.remove` of project `name`.
+    ProjectRemove {
+        name: String,
+    },
     /// The result is not used; an error is reported.
     Fire,
 }
@@ -76,10 +120,34 @@ pub enum Update {
     Subscribed,
     Terminals,
     Projects,
-    TerminalCreated(String),
+    /// `terminal.new` `request` created `terminal`.
+    TerminalCreated {
+        request: u64,
+        terminal: String,
+    },
+    /// `terminal.new` `request` created nothing.
+    TerminalNewFailed {
+        request: u64,
+        message: String,
+    },
     ProjectAdded(String),
     ProjectAddFailed {
         path: String,
+        message: String,
+    },
+    /// `fs.complete`'s answer for `prefix`.
+    Completed {
+        prefix: String,
+        paths: Vec<String>,
+    },
+    /// `worktree.branches`' answer for `project` (M2.P9).
+    Branches {
+        project: String,
+        branches: Branches,
+    },
+    /// `worktree.branches` for `project` was refused (a folder project, a git failure).
+    BranchesFailed {
+        project: String,
         message: String,
     },
     /// `terminal` is attached on `stream` of the current link; its frames follow.
@@ -106,6 +174,29 @@ pub enum Update {
     Stopped(StopResult),
     /// The terminals were read again for closing this tab: its `foreground` is current.
     CloseChecked(String),
+    /// `worktree.create` ended: `worktree` was created (or, `created:false`, an existing checkout was reused).
+    WorktreeCreated {
+        worktree: Worktree,
+        created: bool,
+    },
+    WorktreeCreateFailed {
+        branch: String,
+        message: String,
+    },
+    /// `worktree.remove` `request` ended.
+    WorktreeRemoved {
+        request: RemoveWorktree,
+        result: WorktreeRemoved,
+    },
+    WorktreeRemoveFailed {
+        request: RemoveWorktree,
+        code: ErrorCode,
+        message: String,
+    },
+    ProjectRemoveFailed {
+        name: String,
+        message: String,
+    },
     /// A request failed; shown in the log only.
     Failed(String),
 }
@@ -124,15 +215,8 @@ pub fn display(cell: (u16, u16), grid: (u16, u16)) -> Display {
     }
 }
 
-fn project_row(value: &Value) -> Option<(u64, ProjectRow)> {
-    Some((
-        value.get("order").and_then(Value::as_u64).unwrap_or(u64::MAX),
-        ProjectRow {
-            id: value.get("id")?.as_str()?.to_owned(),
-            name: value.get("name")?.as_str()?.to_owned(),
-            root: value.get("root")?.as_str()?.to_owned(),
-        },
-    ))
+fn project_view(value: Value) -> Option<ProjectView> {
+    serde_json::from_value(value).ok()
 }
 
 /// One environment's connection.
@@ -147,12 +231,16 @@ pub struct EnvConn {
     watchdog: Option<Sender<()>>,
     next_id: u64,
     pending: HashMap<u64, Pending>,
+    /// Long operations still running: op id → the request id whose final reply (or `op.done`) ends them.
+    ops: HashMap<String, u64>,
     /// Stream → terminal, on the current link.
     streams: HashMap<u32, String>,
     /// Tabs in order.
     pub terminals: Vec<TerminalInfo>,
-    /// Projects in the user order, with their order keys.
-    projects: Vec<(u64, ProjectRow)>,
+    /// Projects in the user order.
+    projects: Vec<ProjectView>,
+    /// Every project's worktrees, by project order, then worktree order.
+    worktrees: Vec<Worktree>,
     pub welcome: Option<Welcome>,
     pub settings: Settings,
     pub display: Display,
@@ -171,9 +259,11 @@ impl EnvConn {
             watchdog: None,
             next_id: 1,
             pending: HashMap::new(),
+            ops: HashMap::new(),
             streams: HashMap::new(),
             terminals: Vec::new(),
             projects: Vec::new(),
+            worktrees: Vec::new(),
             welcome: None,
             settings,
             display,
@@ -185,12 +275,23 @@ impl EnvConn {
         self.welcome.as_ref().map(|w| w.pid)
     }
 
-    pub fn projects(&self) -> Vec<ProjectRow> {
-        self.projects.iter().map(|(_, row)| row.clone()).collect()
+    /// The projects in the user order.
+    pub fn projects(&self) -> &[ProjectView] {
+        &self.projects
+    }
+
+    /// Every project's worktrees, by project order, then worktree order (the main checkout first).
+    pub fn worktrees(&self) -> &[Worktree] {
+        &self.worktrees
     }
 
     pub fn stream_of(&self, terminal: &str) -> Option<u32> {
         self.streams.iter().find(|(_, t)| *t == terminal).map(|(s, _)| *s)
+    }
+
+    /// The pid of the current link's bridge (`core connect` or `wsl.exe`).
+    pub fn bridge_pid(&self) -> Option<u32> {
+        self.link.as_ref().and_then(Link::pid)
     }
 
     /// The wire of the current link.
@@ -254,7 +355,7 @@ impl EnvConn {
         self.link_no += 1;
         self.state.attempt(now);
         wire.hello(Role::App);
-        self.link = Some(Link { wire, pid: 0 });
+        self.link = Some(Link::adopted(wire));
         self.link_no
     }
 
@@ -272,13 +373,15 @@ impl EnvConn {
         self.state.accepts_input() && self.request(method, params, pending)
     }
 
-    /// `terminal.new` (the default shell) in `cwd`.
-    pub fn new_terminal(&mut self, cwd: Option<&str>) -> bool {
+    /// `terminal.new` (the default shell) in `cwd`; the request id its answer names, `None` when nothing was sent.
+    pub fn new_terminal(&mut self, cwd: Option<&str>) -> Option<u64> {
         let params = match cwd {
             Some(cwd) => json!({ "cwd": cwd }),
             None => json!({}),
         };
-        self.live_request(TERMINAL_NEW, params, Pending::TerminalNew)
+        let request = self.next_id;
+        self.live_request(TERMINAL_NEW, params, Pending::TerminalNew { request })
+            .then_some(request)
     }
 
     /// `terminal.list` before closing tab `id`: the answer refreshes every tab's foreground program and ends in
@@ -295,13 +398,89 @@ impl EnvConn {
         self.live_request(TERMINAL_CLOSE, json!({ "id": id }), Pending::Fire)
     }
 
-    /// `project.add` of a folder project.
+    /// `project.add`: a repository becomes a git project (M2.G2); a directory the core finds no repository in
+    /// (`not_a_repo`) is added again as a plain folder (D37).
     pub fn add_project(&mut self, path: &str) -> bool {
+        self.send_add(path, false)
+    }
+
+    fn send_add(&mut self, path: &str, folder: bool) -> bool {
         self.live_request(
             PROJECT_ADD,
-            json!({ "path": path, "folder": true }),
-            Pending::ProjectAdd { path: path.to_owned() },
+            json!({ "path": path, "folder": folder }),
+            Pending::ProjectAdd {
+                path: path.to_owned(),
+                folder,
+            },
         )
+    }
+
+    /// `project.update {id, order}`: moves a project in the user order (AC-TREE-17).
+    pub fn update_project_order(&mut self, id: &str, order: u32) -> bool {
+        self.live_request(PROJECT_UPDATE, json!({ "id": id, "order": order }), Pending::Fire)
+    }
+
+    /// `worktree.update {id, order}`: moves a linked worktree among its project's (AC-TREE-17).
+    pub fn update_worktree_order(&mut self, id: &str, order: u32) -> bool {
+        self.live_request(WORKTREE_UPDATE, json!({ "id": id, "order": order }), Pending::Fire)
+    }
+
+    /// An Edit modal's save (M2.U5): `project.rename`, `group.rename`, `group.create` or `worktree.rename` with
+    /// the modal's params; the tree follows the core's events.
+    pub fn edit(&mut self, method: &str, params: Value) -> bool {
+        self.live_request(method, params, Pending::Fire)
+    }
+
+    /// `worktree.branches {project}`: the answer comes as [`Update::Branches`], a refusal as
+    /// [`Update::BranchesFailed`].
+    pub fn worktree_branches(&mut self, project: &str) -> bool {
+        let pending = Pending::Branches {
+            project: project.to_owned(),
+        };
+        self.live_request(WORKTREE_BRANCHES, json!({ "project": project }), pending)
+    }
+
+    /// `fs.complete {prefix: routed}` for the add-project text `typed` (`routed` is `typed` in this environment's
+    /// spelling, [`crate::vm::palette::routed_prefix`]): the answer comes as [`Update::Completed`] keyed by
+    /// `typed`, its paths in the typed spelling (none when refused).
+    pub fn fs_complete(&mut self, typed: &str, routed: &str) -> bool {
+        let pending = Pending::FsComplete {
+            typed: typed.to_owned(),
+            routed: routed.to_owned(),
+        };
+        self.live_request(FS_COMPLETE, json!({ "prefix": routed }), pending)
+    }
+
+    /// `worktree.create` from the palette's new-worktree step: a new `branch` from `from`, or the existing branch
+    /// `existing` (a remote one checks out its tracking branch); UI creates focus (PLAN §Create flow).
+    pub fn create_worktree(&mut self, project: &str, branch: &str, from: Option<&str>, existing: bool) -> bool {
+        let mut params = json!({ "name": branch, "project": project, "focus": true });
+        if existing {
+            params["existing"] = json!(branch);
+        } else {
+            params["branch"] = json!(branch);
+            if let Some(from) = from {
+                params["from"] = json!(from);
+            }
+        }
+        let pending = Pending::WorktreeCreate {
+            branch: branch.to_owned(),
+        };
+        self.live_request(WORKTREE_CREATE, params, pending)
+    }
+
+    /// `worktree.remove {id, force, delete_branch}`: the end comes as [`Update::WorktreeRemoved`] or
+    /// [`Update::WorktreeRemoveFailed`].
+    pub fn remove_worktree(&mut self, request: &RemoveWorktree) -> bool {
+        let params = json!({ "id": request.id, "force": request.force, "delete_branch": request.delete_branch });
+        self.live_request(WORKTREE_REMOVE, params, Pending::WorktreeRemove(request.clone()))
+    }
+
+    /// `project.remove {id}`: the project leaves through the core's `remove` event; a refusal comes as
+    /// [`Update::ProjectRemoveFailed`].
+    pub fn remove_project(&mut self, id: &str, name: &str) -> bool {
+        let pending = Pending::ProjectRemove { name: name.to_owned() };
+        self.live_request(PROJECT_REMOVE, json!({ "id": id }), pending)
     }
 
     /// `core.stop {}`: the core stops every terminal and exits; the answer comes as [`Update::Stopped`].
@@ -413,6 +592,7 @@ impl EnvConn {
         self.link = None;
         self.welcome = None;
         self.pending.clear();
+        self.ops.clear();
         self.streams.clear();
         self.state.lost(now);
         let mut updates = vec![
@@ -445,9 +625,18 @@ impl EnvConn {
                 self.state.refused(refused.live_terminals);
                 vec![Update::Phase]
             }
-            DaemonMsg::Response(response) => match self.pending.remove(&response.id) {
-                Some(pending) => self.on_reply(pending, response.reply),
-                None => Vec::new(),
+            DaemonMsg::Response(response) => match (self.pending.remove(&response.id), response.reply) {
+                // A long operation started: its end comes on the same id or as `op.done`, whichever is first.
+                (Some(pending), Reply::Op(op)) => {
+                    self.pending.insert(response.id, pending);
+                    self.ops.insert(op.as_str().to_owned(), response.id);
+                    Vec::new()
+                }
+                (Some(pending), reply) => {
+                    self.ops.retain(|_, id| *id != response.id);
+                    self.on_reply(pending, reply)
+                }
+                (None, _) => Vec::new(),
             },
             DaemonMsg::Event(event) => self.on_event(event.body),
         }
@@ -459,15 +648,45 @@ impl EnvConn {
             Reply::Op(_) => return Vec::new(),
             Reply::Err(err) => {
                 return match pending {
-                    Pending::ProjectAdd { path } => vec![Update::ProjectAddFailed {
+                    Pending::ProjectAdd { path, folder: false }
+                        if err.code == ErrorCode::NotARepo && err.detail.is_none() && self.send_add(&path, true) =>
+                    {
+                        Vec::new()
+                    }
+                    Pending::ProjectAdd { path, .. } => vec![Update::ProjectAddFailed {
                         path,
                         message: err.message,
+                    }],
+                    Pending::Branches { project } => vec![Update::BranchesFailed {
+                        project,
+                        message: err.message,
+                    }],
+                    Pending::FsComplete { typed, .. } => vec![Update::Completed {
+                        prefix: typed,
+                        paths: Vec::new(),
                     }],
                     Pending::Attach { terminal } => {
                         self.plan.forget(&terminal);
                         vec![Update::Failed(format!("attach {terminal}: {}", err.message))]
                     }
                     Pending::Stop => vec![Update::Stopped(StopResult::Failed(err.message))],
+                    Pending::TerminalNew { request } => vec![Update::TerminalNewFailed {
+                        request,
+                        message: err.message,
+                    }],
+                    Pending::WorktreeCreate { branch } => vec![Update::WorktreeCreateFailed {
+                        branch,
+                        message: err.message,
+                    }],
+                    Pending::WorktreeRemove(request) => vec![Update::WorktreeRemoveFailed {
+                        request,
+                        code: err.code,
+                        message: err.message,
+                    }],
+                    Pending::ProjectRemove { name } => vec![Update::ProjectRemoveFailed {
+                        name,
+                        message: err.message,
+                    }],
                     _ => vec![Update::Failed(err.message)],
                 };
             }
@@ -490,18 +709,33 @@ impl EnvConn {
                 vec![Update::Terminals, Update::CloseChecked(terminal)]
             }
             Pending::ProjectList => {
-                let rows = value.as_array().map(|a| a.iter().filter_map(project_row).collect());
-                self.projects = rows.unwrap_or_default();
-                self.projects.sort_by_key(|(order, _)| *order);
+                self.projects = serde_json::from_value(value).unwrap_or_default();
+                self.projects.sort_by_key(|p| p.project.order);
+                self.request(WORKTREE_LIST, json!({}), Pending::WorktreeList { project: None });
                 vec![Update::Projects]
             }
-            Pending::TerminalNew => match serde_json::from_value::<TerminalInfo>(value) {
-                Ok(info) => {
-                    let id = info.id.as_str().to_owned();
-                    self.upsert_terminal(info);
-                    vec![Update::Terminals, Update::TerminalCreated(id)]
+            Pending::WorktreeList { project } => {
+                let listed: Vec<Worktree> = serde_json::from_value(value).unwrap_or_default();
+                match project {
+                    Some(id) => {
+                        self.worktrees.retain(|w| w.project.as_str() != id);
+                        self.worktrees.extend(listed);
+                    }
+                    None => self.worktrees = listed,
                 }
-                Err(err) => vec![Update::Failed(err.to_string())],
+                self.sort_worktrees();
+                vec![Update::Projects]
+            }
+            Pending::TerminalNew { request } => match serde_json::from_value::<TerminalInfo>(value) {
+                Ok(info) => {
+                    let terminal = info.id.as_str().to_owned();
+                    self.upsert_terminal(info);
+                    vec![Update::Terminals, Update::TerminalCreated { request, terminal }]
+                }
+                Err(err) => vec![Update::TerminalNewFailed {
+                    request,
+                    message: err.to_string(),
+                }],
             },
             Pending::Attach { terminal } => {
                 let Some(stream) = value.get("stream").and_then(Value::as_u64) else {
@@ -519,17 +753,75 @@ impl EnvConn {
                 vec![Update::Attached { terminal, stream }]
             }
             Pending::ProjectAdd { .. } => {
-                let mut updates = Vec::new();
-                if let Some(row) = project_row(&value) {
-                    updates.push(Update::ProjectAdded(row.1.id.clone()));
-                    self.upsert_project(row);
+                let mut updates = vec![Update::Projects];
+                if let Some(view) = project_view(value) {
+                    let id = view.project.id.as_str().to_owned();
+                    self.request(
+                        WORKTREE_LIST,
+                        json!({ "project": id }),
+                        Pending::WorktreeList {
+                            project: Some(id.clone()),
+                        },
+                    );
+                    updates.push(Update::ProjectAdded(id));
+                    self.upsert_project(view);
                 }
-                updates.insert(0, Update::Projects);
                 updates
             }
+            Pending::Branches { project } => match serde_json::from_value(value) {
+                Ok(branches) => vec![Update::Branches { project, branches }],
+                Err(e) => vec![Update::Failed(format!("worktree.branches {project}: {e}"))],
+            },
+            Pending::FsComplete { typed, routed } => {
+                let answers: Vec<String> = serde_json::from_value(value).unwrap_or_default();
+                let paths = answers.iter().map(|a| completion_answer(&typed, &routed, a)).collect();
+                vec![Update::Completed { prefix: typed, paths }]
+            }
             Pending::Stop => vec![Update::Stopped(StopResult::Stopped)],
-            Pending::Fire => Vec::new(),
+            Pending::WorktreeCreate { branch } => match serde_json::from_value::<WorktreeCreated>(value) {
+                Ok(done) => {
+                    self.upsert_worktree(done.worktree.clone());
+                    vec![
+                        Update::Projects,
+                        Update::WorktreeCreated {
+                            worktree: done.worktree,
+                            created: done.created,
+                        },
+                    ]
+                }
+                Err(e) => vec![Update::WorktreeCreateFailed {
+                    branch,
+                    message: e.to_string(),
+                }],
+            },
+            Pending::WorktreeRemove(request) => match serde_json::from_value::<WorktreeRemoved>(value) {
+                Ok(result) => {
+                    self.worktrees.retain(|w| w.id.as_str() != request.id);
+                    vec![Update::Projects, Update::WorktreeRemoved { request, result }]
+                }
+                Err(e) => vec![Update::WorktreeRemoveFailed {
+                    request,
+                    code: ErrorCode::Internal,
+                    message: e.to_string(),
+                }],
+            },
+            Pending::ProjectRemove { .. } | Pending::Fire => Vec::new(),
         }
+    }
+
+    /// `op.done`: the end of a long operation this connection started, unless its reply came first.
+    fn on_op_done(&mut self, done: zookeepr_proto::msg::OpDone) -> Vec<Update> {
+        let Some(id) = self.ops.remove(done.op.as_str()) else {
+            return Vec::new();
+        };
+        let Some(pending) = self.pending.remove(&id) else {
+            return Vec::new();
+        };
+        let reply = match done.outcome {
+            zookeepr_proto::msg::OpOutcome::Ok(value) => Reply::Ok(value),
+            zookeepr_proto::msg::OpOutcome::Err(err) => Reply::Err(err),
+        };
+        self.on_reply(pending, reply)
     }
 
     fn upsert_terminal(&mut self, info: TerminalInfo) {
@@ -539,10 +831,29 @@ impl EnvConn {
         }
     }
 
-    fn upsert_project(&mut self, row: (u64, ProjectRow)) {
-        self.projects.retain(|(_, p)| p.id != row.1.id);
-        self.projects.push(row);
-        self.projects.sort_by_key(|(order, _)| *order);
+    fn upsert_project(&mut self, view: ProjectView) {
+        self.projects.retain(|p| p.project.id != view.project.id);
+        self.projects.push(view);
+        self.projects.sort_by_key(|p| p.project.order);
+        self.sort_worktrees();
+    }
+
+    fn upsert_worktree(&mut self, worktree: Worktree) {
+        match self.worktrees.iter_mut().find(|w| w.id == worktree.id) {
+            Some(slot) => *slot = worktree,
+            None => self.worktrees.push(worktree),
+        }
+        self.sort_worktrees();
+    }
+
+    /// Project order, then worktree order; worktrees of an unknown project last.
+    fn sort_worktrees(&mut self) {
+        let projects = &self.projects;
+        let rank = |w: &Worktree| {
+            let project = projects.iter().position(|p| p.project.id == w.project);
+            (project.unwrap_or(usize::MAX), w.order)
+        };
+        self.worktrees.sort_by_key(rank);
     }
 
     fn on_event(&mut self, body: EventBody) -> Vec<Update> {
@@ -571,9 +882,9 @@ impl EnvConn {
             EventBody::Upsert {
                 kind: RecordKind::Project,
                 value,
-            } => match project_row(&value) {
-                Some(row) => {
-                    self.upsert_project(row);
+            } => match project_view(value) {
+                Some(view) => {
+                    self.upsert_project(view);
                     vec![Update::Projects]
                 }
                 None => Vec::new(),
@@ -582,7 +893,25 @@ impl EnvConn {
                 kind: RecordKind::Project,
                 id,
             } => {
-                self.projects.retain(|(_, p)| p.id != id);
+                self.projects.retain(|p| p.project.id.as_str() != id);
+                self.worktrees.retain(|w| w.project.as_str() != id);
+                vec![Update::Projects]
+            }
+            EventBody::Upsert {
+                kind: RecordKind::Worktree,
+                value,
+            } => match serde_json::from_value::<Worktree>(value) {
+                Ok(worktree) => {
+                    self.upsert_worktree(worktree);
+                    vec![Update::Projects]
+                }
+                Err(_) => Vec::new(),
+            },
+            EventBody::Remove {
+                kind: RecordKind::Worktree,
+                id,
+            } => {
+                self.worktrees.retain(|w| w.id.as_str() != id);
                 vec![Update::Projects]
             }
             EventBody::Core(core) => {
@@ -591,6 +920,7 @@ impl EnvConn {
             }
             EventBody::AppActivate(target) => vec![Update::Activate(target)],
             EventBody::FocusRequested(target) => vec![Update::FocusRequested(target)],
+            EventBody::OpDone(done) => self.on_op_done(done),
             _ => Vec::new(),
         }
     }
@@ -606,6 +936,7 @@ mod tests {
 
     use super::*;
     use crate::vm::conn_state::{CONNECT_TIMEOUT_MS, Phase};
+    use zookeepr_proto::error::ErrorBody;
 
     fn conn() -> (EnvConn, Receiver<Vec<u8>>, u64) {
         let spec = EnvSpec {
@@ -678,6 +1009,180 @@ mod tests {
 
     fn event(body: EventBody) -> Item {
         Item::Msg(DaemonMsg::Event(Event { seq: 1, body }))
+    }
+
+    fn op(id: u64, bits: u32) -> Item {
+        Item::Msg(DaemonMsg::Response(Response {
+            id,
+            reply: Reply::Op(zookeepr_proto::ids::OpId::from_u32(bits)),
+        }))
+    }
+
+    fn op_done(bits: u32, outcome: zookeepr_proto::msg::OpOutcome) -> Item {
+        event(EventBody::OpDone(zookeepr_proto::msg::OpDone {
+            op: zookeepr_proto::ids::OpId::from_u32(bits),
+            outcome,
+        }))
+    }
+
+    /// A welcomed and subscribed connection; the frames so far are drained.
+    fn live() -> (EnvConn, Receiver<Vec<u8>>, u64) {
+        let (mut c, rx, link) = conn();
+        c.on_item(link, welcome(Persistence::Durable), 1);
+        c.on_item(link, ok(3, json!({"seq": 0})), 1);
+        sent(&rx);
+        (c, rx, link)
+    }
+
+    fn last_request(rx: &Receiver<Vec<u8>>) -> zookeepr_proto::msg::Request {
+        let frames = sent(rx);
+        match frames.last().map(|f| decode_client_msg(f.payload())) {
+            Some(Ok(ClientMsg::Request(r))) => r,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn created_value() -> Value {
+        json!({"created": true, "branch_created": true, "base": "origin/main", "fetched": true,
+               "worktree": {"id": "w_00000009", "project": "p_00000001", "env": "native", "name": "login-fix",
+                            "path": "/src/z.worktrees/login-fix", "main": false, "order": 1, "branch": "login-fix"},
+               "persistence": "durable", "focused": true})
+    }
+
+    #[test]
+    fn worktree_create_ends_on_op_done_or_the_final_reply_once() {
+        let (mut c, rx, link) = live();
+        assert!(c.create_worktree("p_00000001", "login-fix", Some("origin/main"), false));
+        let req = last_request(&rx);
+        assert_eq!(req.m, WORKTREE_CREATE);
+        assert_eq!(
+            req.p,
+            json!({"name": "login-fix", "project": "p_00000001", "focus": true, "branch": "login-fix",
+                   "from": "origin/main"})
+        );
+        // The op reply starts it; `op.done` ends it; the final reply on the same id is then a duplicate.
+        assert_eq!(c.on_item(link, op(req.id, 7), 2), []);
+        let updates = c.on_item(link, op_done(7, zookeepr_proto::msg::OpOutcome::Ok(created_value())), 3);
+        let [
+            Update::Projects,
+            Update::WorktreeCreated {
+                worktree,
+                created: true,
+            },
+        ] = &updates[..]
+        else {
+            panic!("{updates:?}");
+        };
+        assert_eq!(worktree.id.as_str(), "w_00000009");
+        assert!(c.worktrees().iter().any(|w| w.id.as_str() == "w_00000009"));
+        assert_eq!(c.on_item(link, ok(req.id, created_value()), 4), []);
+        // The final reply first: a later `op.done` is a duplicate.
+        assert!(c.create_worktree("p_00000001", "x", None, true));
+        let req = last_request(&rx);
+        assert_eq!(
+            req.p,
+            json!({"name": "x", "project": "p_00000001", "focus": true, "existing": "x"})
+        );
+        c.on_item(link, op(req.id, 8), 5);
+        let err = ErrorBody::new(ErrorCode::PathExists, "taken");
+        assert_eq!(
+            c.on_item(
+                link,
+                Item::Msg(DaemonMsg::Response(Response {
+                    id: req.id,
+                    reply: Reply::Err(err.clone())
+                })),
+                6
+            ),
+            [Update::WorktreeCreateFailed {
+                branch: "x".into(),
+                message: "taken".into()
+            }]
+        );
+        assert_eq!(
+            c.on_item(link, op_done(8, zookeepr_proto::msg::OpOutcome::Err(err)), 7),
+            []
+        );
+        // An op of another client is not ours.
+        assert_eq!(
+            c.on_item(link, op_done(9, zookeepr_proto::msg::OpOutcome::Ok(json!({}))), 8),
+            []
+        );
+    }
+
+    #[test]
+    fn worktree_remove_reports_result_and_refusal() {
+        let (mut c, rx, link) = live();
+        let request = RemoveWorktree {
+            id: "w_00000009".into(),
+            name: "login-fix".into(),
+            force: false,
+            delete_branch: true,
+        };
+        assert!(c.remove_worktree(&request));
+        let req = last_request(&rx);
+        assert_eq!(req.m, WORKTREE_REMOVE);
+        assert_eq!(
+            req.p,
+            json!({"id": "w_00000009", "force": false, "delete_branch": true})
+        );
+        c.on_item(link, op(req.id, 1), 2);
+        let err = ErrorBody::new(ErrorCode::DirtyWorktree, "dirty");
+        assert_eq!(
+            c.on_item(link, op_done(1, zookeepr_proto::msg::OpOutcome::Err(err)), 3),
+            [Update::WorktreeRemoveFailed {
+                request: request.clone(),
+                code: ErrorCode::DirtyWorktree,
+                message: "dirty".into()
+            }]
+        );
+        assert!(c.remove_worktree(&request));
+        let req = last_request(&rx);
+        c.on_item(link, op(req.id, 2), 4);
+        let removed = json!({"removed": true, "terminals_closed": [], "branch": "login-fix", "branch_deleted": true,
+                             "warnings": []});
+        let updates = c.on_item(link, ok(req.id, removed), 5);
+        assert!(
+            matches!(&updates[..], [Update::Projects, Update::WorktreeRemoved { result, .. }] if result.branch_deleted)
+        );
+        // A lost link forgets the running ops.
+        assert!(c.remove_worktree(&request));
+        let req = last_request(&rx);
+        c.on_item(link, op(req.id, 3), 6);
+        c.on_item(link, Item::Ended("gone".into()), 7);
+        assert!(c.ops.is_empty());
+    }
+
+    #[test]
+    fn project_remove_refusal_is_reported() {
+        let (mut c, rx, link) = live();
+        assert!(c.remove_project("p_00000001", "zookeepr"));
+        let req = last_request(&rx);
+        assert_eq!(
+            (req.m.as_str(), req.p.clone()),
+            (PROJECT_REMOVE, json!({"id": "p_00000001"}))
+        );
+        let err = ErrorBody::new(ErrorCode::Busy, "busy");
+        assert_eq!(
+            c.on_item(
+                link,
+                Item::Msg(DaemonMsg::Response(Response {
+                    id: req.id,
+                    reply: Reply::Err(err)
+                })),
+                2
+            ),
+            [Update::ProjectRemoveFailed {
+                name: "zookeepr".into(),
+                message: "busy".into()
+            }]
+        );
+        assert!(c.remove_project("p_00000001", "zookeepr"));
+        let req = last_request(&rx);
+        assert_eq!(
+            c.on_item(link, ok(req.id, json!({"removed": true, "terminals_closed": []})), 3),
+            []
+        );
     }
 
     fn info(id: &str) -> Value {
@@ -876,7 +1381,7 @@ mod tests {
     fn requests_need_a_live_connection() {
         let (mut c, rx, link) = conn();
         sent(&rx);
-        assert!(!c.new_terminal(None), "not welcomed yet");
+        assert_eq!(c.new_terminal(None), None, "not welcomed yet");
         c.show(Some("t_a"), (80, 24));
         assert!(sent(&rx).is_empty(), "attach waits for the connection");
         c.on_item(link, welcome(Persistence::Durable), 1);
@@ -887,15 +1392,39 @@ mod tests {
             methods(&sent(&rx)).last().map(|(_, m)| m.clone()),
             Some(TERMINAL_ATTACH.to_owned())
         );
-        assert!(c.new_terminal(Some("/srv")));
+        let request = c.new_terminal(Some("/srv")).expect("sent");
         let frames = sent(&rx);
         let Ok(ClientMsg::Request(req)) = decode_client_msg(frames[0].payload()) else {
             panic!()
         };
         assert_eq!((req.m.as_str(), req.p.clone()), (TERMINAL_NEW, json!({"cwd": "/srv"})));
+        assert_eq!(req.id, request, "the answer names the returned request");
         let updates = c.on_item(link, ok(req.id, info("t_new")), 2);
-        assert_eq!(updates, [Update::Terminals, Update::TerminalCreated("t_new".into())]);
+        assert_eq!(
+            updates,
+            [
+                Update::Terminals,
+                Update::TerminalCreated {
+                    request,
+                    terminal: "t_new".into()
+                }
+            ]
+        );
         assert_eq!(c.terminals.len(), 1);
+        // A refused `terminal.new` names its request too.
+        let request = c.new_terminal(None).expect("sent");
+        sent(&rx);
+        let refused = DaemonMsg::Response(Response {
+            id: request,
+            reply: Reply::Err(zookeepr_proto::error::ErrorBody::bad_request("no shell")),
+        });
+        assert_eq!(
+            c.on_item(link, Item::Msg(refused), 3),
+            [Update::TerminalNewFailed {
+                request,
+                message: "no shell".into()
+            }]
+        );
     }
 
     #[test]
@@ -924,21 +1453,84 @@ mod tests {
         let ids: Vec<&str> = c.terminals.iter().map(|t| t.id.as_str()).collect();
         assert_eq!(ids, ["t_2", "t_3"]);
 
-        let project = |id: &str, order: u64| json!({"id": id, "name": id, "root": format!("/{id}"), "order": order});
+        let project = |id: &str, order: u64| json!({"env": "native", "id": id, "name": id, "root": format!("/{id}"), "kind": "git", "order": order});
+        let worktree = |id: &str, project: &str, order: u64| {
+            json!({"id": id, "project": project, "env": "native", "name": id, "path": format!("/{id}"),
+                   "main": order == 0, "order": order})
+        };
         c.on_item(link, ok(5, json!([project("p_b", 1), project("p_a", 0)])), 4);
+        let ids = |c: &EnvConn| {
+            c.projects()
+                .iter()
+                .map(|p| p.project.id.as_str().to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&c), ["p_a", "p_b"]);
+        // The worktrees of every project follow the project list, in project order then worktree order.
+        let list = methods(&sent(&rx)).last().cloned().unwrap();
+        assert_eq!(list.1, WORKTREE_LIST);
+        let listed = json!([
+            worktree("w_b0", "p_b", 0),
+            worktree("w_a1", "p_a", 1),
+            worktree("w_a0", "p_a", 0)
+        ]);
+        assert_eq!(c.on_item(link, ok(list.0, listed), 4), [Update::Projects]);
+        let wts = |c: &EnvConn| {
+            c.worktrees()
+                .iter()
+                .map(|w| w.id.as_str().to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(wts(&c), ["w_a0", "w_a1", "w_b0"]);
+        let upsert = |value| {
+            event(EventBody::Upsert {
+                kind: RecordKind::Worktree,
+                value,
+            })
+        };
         assert_eq!(
-            c.projects().iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
-            ["p_a", "p_b"]
+            c.on_item(link, upsert(worktree("w_b1", "p_b", 1)), 4),
+            [Update::Projects]
         );
+        assert_eq!(
+            c.on_item(link, upsert(worktree("w_a1", "p_a", 2)), 4),
+            [Update::Projects]
+        );
+        assert_eq!(c.on_item(link, upsert(json!({"id": "bad"})), 4), []);
+        assert_eq!(wts(&c), ["w_a0", "w_a1", "w_b0", "w_b1"]);
+        assert_eq!(c.worktrees()[1].order, 2);
+        let remove = |kind, id: &str| event(EventBody::Remove { kind, id: id.into() });
+        assert_eq!(
+            c.on_item(link, remove(RecordKind::Worktree, "w_a1"), 4),
+            [Update::Projects]
+        );
+        assert_eq!(wts(&c), ["w_a0", "w_b0", "w_b1"]);
+        // A project's order change re-sorts its worktrees with it.
         c.on_item(
             link,
-            event(EventBody::Remove {
+            event(EventBody::Upsert {
                 kind: RecordKind::Project,
-                id: "p_a".into(),
+                value: project("p_a", 2),
             }),
             4,
         );
-        assert_eq!(c.projects().len(), 1);
+        assert_eq!(ids(&c), ["p_b", "p_a"]);
+        assert_eq!(wts(&c), ["w_b0", "w_b1", "w_a0"]);
+        c.on_item(link, remove(RecordKind::Project, "p_a"), 4);
+        assert_eq!(ids(&c), ["p_b"]);
+        assert_eq!(wts(&c), ["w_b0", "w_b1"]);
+
+        // `project.add` lists the new project's worktrees, replacing only that project's.
+        assert!(c.add_project("/p_c"));
+        let add = methods(&sent(&rx)).last().map(|(id, _)| *id).unwrap();
+        assert_eq!(
+            c.on_item(link, ok(add, project("p_c", 3)), 4),
+            [Update::Projects, Update::ProjectAdded("p_c".into())]
+        );
+        let (list, method) = methods(&sent(&rx)).last().cloned().unwrap();
+        assert_eq!(method, WORKTREE_LIST);
+        c.on_item(link, ok(list, json!([worktree("w_c0", "p_c", 0)])), 4);
+        assert_eq!(wts(&c), ["w_b0", "w_b1", "w_c0"]);
 
         assert!(c.add_project("/srv/x"));
         let id = methods(&sent(&rx)).last().map(|(id, _)| *id).unwrap();
@@ -951,6 +1543,54 @@ mod tests {
             [Update::ProjectAddFailed {
                 path: "/srv/x".into(),
                 message: "nope".into()
+            }]
+        );
+
+        // No repository: added again as a plain folder; a second refusal is shown.
+        let last_add = |rx: &Receiver<Vec<u8>>| {
+            let frames = sent(rx);
+            let Ok(ClientMsg::Request(req)) = decode_client_msg(frames.last().unwrap().payload()) else {
+                panic!("a request")
+            };
+            assert_eq!(req.m, "project.add");
+            (req.id, req.p)
+        };
+        let refuse = |id, code| {
+            Item::Msg(DaemonMsg::Response(Response {
+                id,
+                reply: Reply::Err(zookeepr_proto::error::ErrorBody::new(code, "no")),
+            }))
+        };
+        // A bare repository or `.git` directory is refused, never added as a folder.
+        assert!(c.add_project("/srv/app.git"));
+        let (id, _) = last_add(&rx);
+        let bare = Item::Msg(DaemonMsg::Response(Response {
+            id,
+            reply: Reply::Err(
+                zookeepr_proto::error::ErrorBody::new(ErrorCode::NotARepo, "bare")
+                    .with_detail(zookeepr_proto::error::NO_WORK_TREE),
+            ),
+        }));
+        assert_eq!(
+            c.on_item(link, bare, 5),
+            [Update::ProjectAddFailed {
+                path: "/srv/app.git".into(),
+                message: "bare".into()
+            }]
+        );
+        assert!(sent(&rx).is_empty(), "no folder retry");
+
+        assert!(c.add_project("/srv/notes"));
+        let (id, p) = last_add(&rx);
+        assert_eq!(p, json!({"path": "/srv/notes", "folder": false}));
+        assert!(c.on_item(link, refuse(id, ErrorCode::NotARepo), 5).is_empty());
+        let (id, p) = last_add(&rx);
+        assert_eq!(p, json!({"path": "/srv/notes", "folder": true}));
+        assert_eq!(
+            c.on_item(link, refuse(id, ErrorCode::NotARepo), 5),
+            [Update::ProjectAddFailed {
+                path: "/srv/notes".into(),
+                message: "no".into()
             }]
         );
 

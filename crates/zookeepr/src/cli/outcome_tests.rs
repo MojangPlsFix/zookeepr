@@ -180,3 +180,13 @@ fn await_reply_reports_a_closed_connection_as_unavailable() {
     assert_eq!(err.code, ErrorCode::Unavailable);
     assert_eq!(exit_code(&Err(err)), EXIT_TRANSPORT);
 }
+
+#[test]
+fn deadline_hook_replaces_the_method_deadline() {
+    let base = Duration::from_secs(900);
+    assert_eq!(deadline_override(Some(" 250\n"), base), Duration::from_millis(250));
+    assert_eq!(deadline_override(Some("0"), base), Duration::ZERO);
+    for bad in [None, Some(""), Some("-1"), Some("1.5"), Some("soon")] {
+        assert_eq!(deadline_override(bad, base), base, "{bad:?}");
+    }
+}

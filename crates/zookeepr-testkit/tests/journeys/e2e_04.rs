@@ -1,15 +1,15 @@
 //! E2E-04 · Crash, auto-resume, safe mode, Resume all — step 1 (wire level, M1): `kill -9` of the daemon, the
 //! stale socket replaced by the next lock holder, the start classified `crash`, the terminal created just before
 //! the kill durable, and the virtual clock continuing across daemons. Resume (steps 2–5) lands with M3.
+//! Windows ("one crash"): the kill is `TerminateProcess`.
 
 use std::io::ErrorKind;
-use std::os::unix::fs::FileTypeExt;
-use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
 use serde_json::json;
 use zookeepr_testkit::clock::VIRTUAL_EPOCH_MS;
-use zookeepr_testkit::{BlockHandle, TestApp, sh_quote, zk_journey};
+use zookeepr_testkit::wire::{connect, socket_kind};
+use zookeepr_testkit::{BlockHandle, TestApp, zk_journey};
 
 const ONE_SECOND: Duration = Duration::from_secs(1);
 
@@ -28,15 +28,13 @@ zk_journey! {
             "kill -9 right after terminal.new: the bridge ends, the socket is stale",
             &["AC-PERSIST-14", "AC-PROTO-35"],
             || {
-                let program = format!("exec {} {}", sh_quote(inst.helper("zk-test-block").to_str().unwrap()), sh_quote(&block.arg()));
-                let id = app.terminal(&["sh", "-c", &program], None);
+                let id = app.terminal(&[inst.helper("zk-test-block").to_str().unwrap(), &block.arg()], None);
                 before.kill9();
                 // How fast SIGKILL takes effect is the OS's, not under test.
                 before.wait_exit(zookeepr_testkit::PATIENCE);
                 assert_eq!(app.wait_closed(ONE_SECOND), Some(0), "the bridge exits 0 at the daemon's EOF");
-                let socket = std::fs::symlink_metadata(inst.socket()).expect("the stale socket remains");
-                assert!(socket.file_type().is_socket());
-                let refused = UnixStream::connect(inst.socket()).expect_err("nobody listens");
+                assert_eq!(socket_kind(inst.socket()), Some(true), "the stale socket remains");
+                let refused = connect(inst.socket()).expect_err("nobody listens");
                 assert_eq!(refused.kind(), ErrorKind::ConnectionRefused);
                 id
             },

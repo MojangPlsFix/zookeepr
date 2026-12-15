@@ -39,7 +39,7 @@ struct Host {
     /// Chords that reached the fake PTY.
     pty: Vec<Chord>,
     /// Actions run (global chords or palette Enter).
-    ran: Vec<&'static str>,
+    ran: Vec<String>,
 }
 
 impl Host {
@@ -56,11 +56,11 @@ impl Host {
         cx.notify();
     }
 
-    fn run(&mut self, id: &'static str, window: &mut Window, cx: &mut Context<Self>) {
-        self.ran.push(id);
+    fn run(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.ran.push(id.to_owned());
         if id == actions::PALETTE_OPEN {
             self.open_palette(
-                Palette::open(Mode::Commands, actions::command_items(&self.keymap)),
+                Palette::open(Mode::Commands, actions::command_items(&self.keymap, &|_| true)),
                 window,
                 cx,
             );
@@ -74,13 +74,13 @@ impl Host {
         match dispatch(&self.keymap, self.palette.is_some(), Focus::Terminal, chord) {
             Route::Palette(key) => {
                 let Some(view) = self.palette.clone() else { return };
-                match view.update(cx, |view, cx| view.handle_key(key, cx)) {
-                    Outcome::Stay => {}
+                match view.update(cx, |view, cx| view.handle_key(key, window, cx)) {
                     Outcome::Close => self.close_palette(window, cx),
                     Outcome::Run(id) => {
                         self.close_palette(window, cx);
-                        self.run(id, window, cx);
+                        self.run(&id, window, cx);
                     }
+                    _ => {}
                 }
             }
             Route::Global(id) => self.run(id, window, cx),
@@ -118,14 +118,14 @@ impl Opened {
     }
 
     /// Visible row ids in order.
-    fn rows(&mut self) -> Vec<&'static str> {
+    fn rows(&mut self) -> Vec<String> {
         self.palette()
-            .map(|p| p.results().iter().map(|r| p.items()[r.index].id).collect())
+            .map(|p| p.results().iter().map(|r| p.items()[r.index].id.to_string()).collect())
             .unwrap_or_default()
     }
 
-    fn selected(&mut self) -> Option<&'static str> {
-        self.palette().and_then(|p| p.selected().map(|i| i.id))
+    fn selected(&mut self) -> Option<String> {
+        self.palette().and_then(|p| p.selected().map(|i| i.id.to_string()))
     }
 
     fn terminal_focused(&mut self) -> bool {
@@ -198,22 +198,22 @@ fn ac_pal_12_open_type_select_confirm() {
             assert!(t.terminal_focused(), "AC-TERM-08: the terminal has focus at launch");
             t.driver.keys("ctrl-shift-p");
             let rows = t.rows();
-            assert_eq!(rows.first(), Some(&"tab.new"));
-            assert!(!rows.contains(&"palette.open"));
-            assert!(rows.contains(&"project.add"));
-            // Worktrees are M2: no worktree action is offered in M1 (AC-PAL-09 is M2).
-            assert!(!rows.iter().any(|id| id.starts_with("worktree.")), "{rows:?}");
+            assert_eq!(rows.first().map(String::as_str), Some("tab.new"));
+            assert!(!rows.iter().any(|r| r == "palette.open"));
+            assert!(rows.iter().any(|r| r == "project.add"));
+            // The host runs every action, so every registry action is listed (AC-PAL-12).
+            assert!(rows.iter().any(|id| id == "worktree.create"), "{rows:?}");
             assert_eq!(t.palette().map(|p| p.query().to_string()), Some(String::new()));
             // Typing reaches the query, not the terminal; ranking follows.
             t.driver.type_text("tab");
-            assert_eq!(&t.rows()[..3], ["tab.new", "tab.close", "tab.next"]);
-            assert_eq!(t.selected(), Some("tab.new"));
-            // ↓ ↓ ↑ then Enter runs tab.close and focus returns to the terminal (AC-PAL-11).
-            t.driver.keys("down down up");
-            assert_eq!(t.selected(), Some("tab.close"));
+            assert_eq!(&t.rows()[..3], ["tab.new", "tab.new_shell", "tab.new_claude"]);
+            assert_eq!(t.selected().as_deref(), Some("tab.new"));
+            // ↓ ↓ ↓ ↑ then Enter runs the third row and focus returns to the terminal (AC-PAL-11).
+            t.driver.keys("down down down up");
+            assert_eq!(t.selected().as_deref(), Some("tab.new_claude"));
             t.driver.keys("enter");
             assert!(t.palette().is_none());
-            assert_eq!(t.read(|h, _| h.ran.clone()), ["palette.open", "tab.close"]);
+            assert_eq!(t.read(|h, _| h.ran.clone()), ["palette.open", "tab.new_claude"]);
             assert!(t.terminal_focused());
             assert!(t.read(|h, _| h.pty.is_empty()), "no key leaked to the PTY");
             // Escape closes and restores the invoker (AC-KEY-07).
@@ -245,7 +245,7 @@ fn ac_key_05_dispatch_order_palette_global_terminal() {
             assert_eq!(t.read(|h, _| h.ran.clone()), ["worktree.next"]);
             // Open palette: ↑/↓ go to it; a global chord still runs; nothing reaches the PTY.
             t.driver.keys("ctrl-shift-p down ctrl-shift-[");
-            assert_eq!(t.selected(), Some("tab.close"));
+            assert_eq!(t.selected().as_deref(), Some("tab.new_shell"));
             assert_eq!(
                 t.read(|h, _| h.ran.clone()),
                 ["worktree.next", "palette.open", "worktree.prev"]
@@ -294,7 +294,7 @@ fn ac_rail_15_settings_rows() {
         "interact",
         || {
             let mut t = open(&[]);
-            let items = t.read(|h, _| actions::settings_items(&h.keymap));
+            let items = t.read(|h, _| actions::settings_items(&h.keymap, &|_| true));
             let host = t.host.clone();
             let window = t.driver.window;
             t.driver
@@ -310,9 +310,8 @@ fn ac_rail_15_settings_rows() {
                 .palette()
                 .map(|p| p.items().iter().map(|i| i.title.to_string()).collect())
                 .unwrap_or_default();
-            // `Manage agent skills` joins with the skills page (M3).
-            assert_eq!(titles, ["Open config", "Open logs folder"]);
-            t.driver.keys("down enter");
+            assert_eq!(titles, ["Open config", "Manage agent skills", "Open logs folder"]);
+            t.driver.keys("down down enter");
             assert_eq!(t.read(|h, _| h.ran.clone()), ["logs.open"]);
         },
     );

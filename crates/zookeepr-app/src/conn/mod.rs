@@ -9,8 +9,9 @@
 //! `vm/attach_plan.rs`.
 //!
 //! The `zookeepr` binary is the one next to the app's executable, else the first on `PATH` (PLAN §Repository
-//! layout: both ship side by side). WSL environments are reached with `wsl.exe -d <distro> --exec <deployed
-//! zookeepr> core connect` once their core is deployed (M1.W2); until then they stay "not deployed".
+//! layout: both ship side by side). A WSL environment's link first runs the deploy's `check` (and, when the binary
+//! is missing or corrupt, `deploy`) call on its starter thread, then `wsl.exe -d <distro> --exec <root>/core/
+//! <ver>-<hash8>/zookeepr core connect` (M1.W2, `wsl_deploy.rs`); a failed deploy ends the link like a lost bridge.
 //!
 //! Every bridge (and the `app.activate` helper) starts through [`Launch::start`]: its stderr lines go to `app.log`
 //! as `bridge[<env>] <line>` (M1.D2), and on Windows it runs windowless in the app's bridge job (M1.T13).
@@ -25,6 +26,7 @@ use std::future::poll_fn;
 use std::io::{BufRead as _, BufReader, BufWriter, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Poll, Waker};
@@ -33,6 +35,8 @@ use std::thread;
 use zookeepr_proto::frame::{CloseReason, Frame, Kind, Origin, PaintBegin, Payload, SizeMsg, encode_msg, read_frame};
 use zookeepr_proto::handshake::{Handshake, Hello, PROTO, Role};
 use zookeepr_proto::msg::{DaemonMsg, Request, decode_daemon_msg};
+
+use crate::wsl_deploy::Deploy;
 
 /// The `build` this app reports in `hello`.
 pub const BUILD: &str = env!("CARGO_PKG_VERSION");
@@ -59,6 +63,38 @@ pub fn locate_zookeepr(app_exe: Option<&Path>, path: Option<OsString>) -> Option
     })
 }
 
+/// The environment id and path an "Add project…" path goes to (M2.P7): a WSL UNC path to its distro with the Linux
+/// path, other Windows paths to the native core, anything else to `selected` ([`crate::wsl::project_target`]).
+pub fn project_target(path: &str, selected: &str) -> (String, String) {
+    crate::wsl::project_target(path, selected)
+}
+
+/// A file the app chose (the Edit modal's `Choose image…`, M2.U5) as environment `env` reads it: a WSL distro gets
+/// its Linux path (`C:\x.png` → `/mnt/c/x.png`, [`crate::wsl::windows_to_linux`]); a path it cannot map, and any
+/// path for the native environment, stay as they are.
+pub fn env_file_path(path: &str, env: &str) -> String {
+    match env.strip_prefix("wsl:") {
+        Some(distro) => crate::wsl::windows_to_linux(path, distro, crate::wsl::DEFAULT_AUTOMOUNT_ROOT)
+            .unwrap_or_else(|_| path.to_owned()),
+        None => path.to_owned(),
+    }
+}
+
+/// A distro's launch (M1.W2): deploy the bundled `linux/zookeepr` beside this executable, then bridge. With
+/// `ZOOKEEPR_HOME` set, under the distro's isolated instance root for that (absolute) home (D52).
+pub fn wsl_launch(distro: &str) -> Launch {
+    let exe = std::env::current_exe().ok();
+    let home = std::env::var_os("ZOOKEEPR_HOME")
+        .filter(|h| !h.is_empty())
+        .map(|h| std::path::absolute(&h).unwrap_or_else(|_| PathBuf::from(h)));
+    let home = home.as_deref().map(|h| h.to_string_lossy());
+    Launch::wsl(Deploy::wsl(
+        distro,
+        crate::wsl_deploy::bundled_core(exe.as_deref()),
+        home.as_deref(),
+    ))
+}
+
 /// How to start one environment's bridge.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Launch {
@@ -69,6 +105,8 @@ pub struct Launch {
     /// Variables set on top of (or, with `clear_env`, instead of) the app's environment.
     pub env: Vec<(OsString, OsString)>,
     pub clear_env: bool,
+    /// WSL: deploy the core first (M1.W2); `program` then runs with the deploy's bridge argv.
+    pub deploy: Option<Deploy>,
 }
 
 impl Launch {
@@ -80,20 +118,20 @@ impl Launch {
             args: vec!["core".into(), "connect".into()],
             env: Vec::new(),
             clear_env: false,
+            deploy: None,
         }
     }
 
-    /// `wsl.exe -d <distro> --exec <zookeepr> core connect`, for a distro whose core is deployed at `zookeepr`.
-    pub fn wsl(distro: &str, zookeepr: &str) -> Launch {
+    /// A distro's bridge: `deploy` runs first (check, deploy when needed), then `wsl.exe -d <distro> --exec
+    /// [env ZOOKEEPR_HOME=<root>] <root>/core/<ver>-<hash8>/zookeepr core connect`.
+    pub fn wsl(deploy: Deploy) -> Launch {
         Launch {
-            label: distro.to_owned(),
-            program: "wsl.exe".into(),
-            args: ["-d", distro, "--exec", zookeepr, "core", "connect"]
-                .into_iter()
-                .map(OsString::from)
-                .collect(),
+            label: deploy.label.clone(),
+            program: deploy.program.clone(),
+            args: Vec::new(),
             env: Vec::new(),
             clear_env: false,
+            deploy: Some(deploy),
         }
     }
 
@@ -296,46 +334,101 @@ impl Wire {
 #[derive(Debug)]
 pub struct Link {
     pub wire: Wire,
-    pub pid: u32,
+    /// The bridge's pid; 0 until it started (a WSL link starts it after the deploy, on its starter thread).
+    pid: Arc<AtomicU32>,
 }
 
 impl Link {
-    /// Spawns `launch` and its reader and writer threads; items reach `inbox` tagged `env`/`link`.
+    /// A link over an already running wire (tests drive the wire directly): no bridge process.
+    pub fn adopted(wire: Wire) -> Link {
+        Link {
+            wire,
+            pid: Arc::default(),
+        }
+    }
+
+    /// The bridge's pid once it runs; `None` while a WSL link still deploys (or for an adopted wire).
+    pub fn pid(&self) -> Option<u32> {
+        Some(self.pid.load(Ordering::Acquire)).filter(|&pid| pid != 0)
+    }
+
+    /// Spawns `launch` and its reader and writer threads; items reach `inbox` tagged `env`/`link`. A WSL launch
+    /// deploys first on a starter thread (no pid until its bridge starts): frames sent meanwhile wait for the
+    /// bridge, and a failed deploy or start arrives as [`Item::Ended`].
     pub fn spawn(launch: &Launch, inbox: &Inbox, env: usize, link: u64) -> std::io::Result<Link> {
-        let mut child = launch.start()?;
-        let pid = child.id();
-        let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(std::io::Error::other("the bridge has no stdio pipes"));
-        };
         let (tx, rx) = mpsc::channel::<Vec<u8>>();
+        let pid = Arc::new(AtomicU32::new(0));
+        let Some(deploy) = launch.deploy.clone() else {
+            let child = launch.start()?;
+            pid.store(child.id(), Ordering::Release);
+            pump(child, rx, inbox, env, link)?;
+            return Ok(Link {
+                wire: Wire::new(tx),
+                pid,
+            });
+        };
+        let mut bridge = launch.clone();
+        let inbox = inbox.clone();
+        let started_pid = pid.clone();
         thread::Builder::new()
-            .name(format!("zk-conn-w{env}"))
+            .name(format!("zk-conn-p{env}"))
             .stack_size(THREAD_STACK)
             .spawn(move || {
-                let mut out = BufWriter::new(stdin);
-                while let Ok(bytes) = rx.recv() {
-                    let mut ok = out.write_all(&bytes).is_ok();
-                    // Coalesce what is already queued into one flush.
-                    while ok && let Ok(more) = rx.try_recv() {
-                        ok = out.write_all(&more).is_ok();
-                    }
-                    if !ok || out.flush().is_err() {
-                        break;
-                    }
+                let started = deploy.ensure().and_then(|outcome| {
+                    bridge.deploy = None;
+                    bridge.args = deploy.bridge_args(&outcome);
+                    let child = bridge
+                        .start()
+                        .map_err(|e| format!("cannot start {}: {e}", bridge.program.display()))?;
+                    started_pid.store(child.id(), Ordering::Release);
+                    pump(child, rx, &inbox, env, link).map_err(|e| e.to_string())
+                });
+                if let Err(why) = started {
+                    tracing::warn!(target: "deploy", "{why}");
+                    inbox.push(Incoming {
+                        env,
+                        link,
+                        item: Item::Ended(why),
+                    });
                 }
             })?;
-        let inbox = inbox.clone();
-        thread::Builder::new()
-            .name(format!("zk-conn-r{env}"))
-            .stack_size(THREAD_STACK)
-            .spawn(move || read_loop(child, stdout, &inbox, env, link))?;
         Ok(Link {
             wire: Wire::new(tx),
             pid,
         })
     }
+}
+
+/// The writer and reader threads of a started bridge `child`: frames from `rx` to its stdin, frames from its
+/// stdout to `inbox`.
+fn pump(mut child: Child, rx: mpsc::Receiver<Vec<u8>>, inbox: &Inbox, env: usize, link: u64) -> std::io::Result<()> {
+    let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(std::io::Error::other("the bridge has no stdio pipes"));
+    };
+    thread::Builder::new()
+        .name(format!("zk-conn-w{env}"))
+        .stack_size(THREAD_STACK)
+        .spawn(move || {
+            let mut out = BufWriter::new(stdin);
+            while let Ok(bytes) = rx.recv() {
+                let mut ok = out.write_all(&bytes).is_ok();
+                // Coalesce what is already queued into one flush.
+                while ok && let Ok(more) = rx.try_recv() {
+                    ok = out.write_all(&more).is_ok();
+                }
+                if !ok || out.flush().is_err() {
+                    break;
+                }
+            }
+        })?;
+    let inbox = inbox.clone();
+    thread::Builder::new()
+        .name(format!("zk-conn-r{env}"))
+        .stack_size(THREAD_STACK)
+        .spawn(move || read_loop(child, stdout, &inbox, env, link))?;
+    Ok(())
 }
 
 fn read_loop(mut child: Child, stdout: std::process::ChildStdout, inbox: &Inbox, env: usize, link: u64) {
@@ -405,22 +498,86 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// The parent pid of a live process `pid` (`/proc/<pid>/stat`: the field after the state).
+    #[cfg(target_os = "linux")]
+    fn parent(pid: u32) -> Option<u32> {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        stat.rsplit_once(')')?.1.split_whitespace().nth(1)?.parse().ok()
+    }
+
+    /// A native link knows its bridge's pid at once; a WSL link has none while it deploys and its bridge's once
+    /// that started (not `0` for the link's whole life).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn link_reports_the_bridge_pid_once_it_runs() {
+        let dir = std::env::temp_dir().join(format!("zk-link-pid-{}", std::process::id()));
+        let home = dir.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        let inbox = Inbox::default();
+
+        let mut native = Launch::native("/bin/sh".into());
+        native.args = ["-c", "exec cat"].map(OsString::from).to_vec();
+        let link = Link::spawn(&native, &inbox, 0, 1).unwrap();
+        let pid = link.pid().expect("a native bridge has its pid at once");
+        assert_eq!(parent(pid), Some(std::process::id()), "the pid is our bridge child");
+        drop(link);
+
+        // A "distro" that is a temp HOME under `env`; the bundle is a bridge stand-in (`cat`) that runs until stdin EOF.
+        let bundle = dir.join("zookeepr");
+        std::fs::write(&bundle, "#!/bin/sh\nexec cat\n").unwrap();
+        let mut deploy = Deploy::wsl("Test", bundle, None);
+        deploy.program = "env".into();
+        deploy.prefix = vec![OsString::from(format!("HOME={}", home.display()))];
+        let link = Link::spawn(&Launch::wsl(deploy), &inbox, 1, 1).unwrap();
+        let start = std::time::Instant::now();
+        let pid = loop {
+            if let Some(pid) = link.pid() {
+                break pid;
+            }
+            assert!(start.elapsed() < std::time::Duration::from_secs(20), "no bridge pid");
+            let ended: Vec<Incoming> = inbox.drain().into_iter().filter(|i| i.env == 1).collect();
+            assert!(ended.is_empty(), "the deploy failed: {ended:?}");
+            thread::sleep(std::time::Duration::from_millis(10));
+        };
+        assert_eq!(
+            parent(pid),
+            Some(std::process::id()),
+            "the pid is the bridge started after the deploy"
+        );
+        assert!(
+            dir.join("home/.local/share/zookeepr/bin/zookeepr").exists(),
+            "it started after the deploy"
+        );
+        drop(link);
+        assert!(Link::adopted(Wire::new(mpsc::channel().0)).pid().is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn wsl_launch_execs_the_deployed_core() {
-        let launch = Launch::wsl("Ubuntu", "/home/u/.local/share/zookeepr/bin/zookeepr");
-        assert_eq!(launch.program, PathBuf::from("wsl.exe"));
+        let deploy = Deploy::wsl("Ubuntu", "/app/linux/zookeepr".into(), None);
+        let launch = Launch::wsl(deploy.clone());
+        assert_eq!(launch.label, "Ubuntu");
+        assert_eq!(launch.program, crate::wsl_deploy::wsl_exe());
+        assert_eq!(launch.deploy, Some(deploy.clone()));
+        let outcome = crate::wsl_deploy::Outcome {
+            root: "/home/u/.local/share/zookeepr".into(),
+            key: "0.1.0-af6482d3".into(),
+            deployed: false,
+        };
         assert_eq!(
-            launch.args,
+            deploy.bridge_args(&outcome),
             [
                 "-d",
                 "Ubuntu",
                 "--exec",
-                "/home/u/.local/share/zookeepr/bin/zookeepr",
+                "/home/u/.local/share/zookeepr/core/0.1.0-af6482d3/zookeepr",
                 "core",
                 "connect"
             ]
             .map(OsString::from)
         );
+        assert_eq!(Launch::native("/z".into()).deploy, None);
         assert_eq!(
             Launch::native("/z".into()).args,
             ["core", "connect"].map(OsString::from)

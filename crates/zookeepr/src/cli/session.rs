@@ -17,7 +17,7 @@ use zookeepr_proto::layout::Layout;
 use zookeepr_proto::msg::{Request, decode_daemon_msg};
 
 use super::args::Call;
-use super::outcome::{self, Inbound, REQUEST_ID};
+use super::outcome::{self, DEADLINE_HOOK, Inbound, REQUEST_ID};
 use crate::core::info::{BUILD, PROTO_HOOK, proto_override};
 use crate::ipc::daemon::hook;
 use crate::ipc::launch;
@@ -80,5 +80,6 @@ pub fn call(layout: &Layout, call: &Call, caller: Caller, exe: &Path) -> Result<
         .name("zk-cli-read".to_owned())
         .spawn(move || read_loop(sock, &tx))
         .map_err(|err| unavailable(format!("cannot start the reader: {err}")))?;
-    outcome::await_reply(&rx, call.method, start, super::deadline_for(call))
+    let deadline = outcome::deadline_override(hook(DEADLINE_HOOK).as_deref(), super::deadline::deadline_for(call));
+    outcome::await_reply(&rx, call.method, start, deadline)
 }

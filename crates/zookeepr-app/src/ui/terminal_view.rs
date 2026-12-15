@@ -17,17 +17,19 @@
 //! query (D8, AC-PROTO-24).
 
 use std::{
+    cell::RefCell,
     future::poll_fn,
+    rc::Rc,
     task::Poll,
     time::{Duration, Instant},
 };
 
 use gpui::{
-    App, Bounds, ClipboardItem, Context, ElementInputHandler, EntityInputHandler, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, KeyDownEvent, Keystroke, Modifiers, MouseButton as GpuiButton,
+    App, Bounds, ClipboardItem, Context, ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle,
+    Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, Keystroke, Modifiers, MouseButton as GpuiButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, ScrollDelta, ScrollEvent,
-    Styled as _, Subscription, Task, TextAlign, TextRun, TouchPhase, UTF16Selection, UnderlineStyle, Window, canvas,
-    div, fill, point, px, size,
+    Styled as _, Subscription, Task, TextAlign, TextRun, TouchPhase, UTF16Selection, UnderlineStyle, WeakEntity,
+    Window, canvas, div, fill, point, px, size,
 };
 use zookeepr_vt::{
     Error, Hooks, Terminal,
@@ -48,7 +50,7 @@ use crate::{
     vm::{
         grid_ops::Scrollback,
         keymap::Keymap,
-        metrics::{CellMetrics, TERMINAL_FONT_PX, WHEEL_LINES_PER_NOTCH, WheelZoom, ZoomStep},
+        metrics::{CellMetrics, TerminalFont, WHEEL_LINES_PER_NOTCH, WheelZoom, ZoomStep},
         terminal_input::{
             self, ALT_SCREEN, ALTERNATE_SCROLL, Button, Drag, DrainTurn, HeldInput, InputHold, KeyRoute,
             MOUSE_TRACKING, Phase, PressRoute, SelectStep, Stroke, WheelRoute,
@@ -83,8 +85,8 @@ pub enum TerminalEvent {
 /// Cell geometry at one scale and font size.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Cells {
-    /// The scale, base font size and zoom these were computed for.
-    key: (f32, f32, ZoomStep),
+    /// The scale, font and zoom these were computed for.
+    key: (f32, TerminalFont, ZoomStep),
     metrics: CellMetrics,
     grid: GridMetrics,
 }
@@ -99,7 +101,7 @@ pub struct TerminalView {
     sink: Box<dyn InputSink>,
     keymap: Keymap,
     painter: GridPainter,
-    font: (f32, ZoomStep),
+    font: (TerminalFont, ZoomStep),
     cells: Option<Cells>,
     /// The grid the mirror was last fitted to.
     grid: (u16, u16),
@@ -123,8 +125,15 @@ pub struct TerminalView {
     hold: Option<(Instant, Task<()>)>,
     /// Typed input held while a paint is in progress.
     input_hold: InputHold<Keystroke>,
+    /// The terminal the host's text input belongs to, shared by the host's views ([`TerminalView::set_input_owner`]).
+    owner: Option<InputOwner>,
     _focus_subscriptions: [Subscription; 2],
 }
+
+/// The view that owns text input among a host's terminals: set synchronously when the focus moves to a tab. The
+/// platform keeps the input handler of the last drawn frame until the next one, so text it delivers to a view that
+/// lost the focus meanwhile (a tab switch) is passed to the owner, never typed into the program left behind.
+pub type InputOwner = Rc<RefCell<Option<WeakEntity<TerminalView>>>>;
 
 impl EventEmitter<TerminalEvent> for TerminalView {}
 
@@ -231,7 +240,7 @@ impl TerminalView {
             sink,
             keymap,
             painter: GridPainter::default(),
-            font: (TERMINAL_FONT_PX, ZoomStep::DEFAULT),
+            font: (TerminalFont::DEFAULT, ZoomStep::DEFAULT),
             cells: None,
             grid: (80, 24),
             origin: Point::default(),
@@ -245,6 +254,7 @@ impl TerminalView {
             pump_queued: false,
             hold: None,
             input_hold: InputHold::default(),
+            owner: None,
             _focus_subscriptions: [gained, lost],
         }
     }
@@ -286,9 +296,38 @@ impl TerminalView {
         cx.notify();
     }
 
-    /// Whether typed input is held for a paint in progress.
+    /// Whether typed input is held for an attach or a paint in progress.
     pub fn input_held(&self) -> bool {
         self.input_hold.is_held()
+    }
+
+    /// The host's [`InputOwner`]: text the platform delivers here while another view has the focus goes there.
+    pub fn set_input_owner(&mut self, owner: InputOwner) {
+        self.owner = Some(owner);
+    }
+
+    /// Where text delivered to this view belongs: `None` for this view (it has the focus), else the owner when it
+    /// has the focus, else nowhere (`Some(None)`): the focus is outside the terminals (a palette, a dialog).
+    fn text_target(&self, window: &Window, cx: &App) -> Option<Option<Entity<TerminalView>>> {
+        if self.focus.is_focused(window) {
+            return None;
+        }
+        let owner = self
+            .owner
+            .as_ref()
+            .and_then(|o| o.borrow().as_ref().and_then(WeakEntity::upgrade));
+        Some(owner.filter(|o| o.read(cx).focus.is_focused(window)))
+    }
+
+    /// An attach is on its way: typed input waits for its paint, then goes out encoded against it.
+    pub fn hold_input(&mut self) {
+        self.input_hold.hold();
+    }
+
+    /// The environment disconnected (`gated`) or connected again: while gated, typed input is dropped, and what
+    /// waited for a paint goes with it (AC-STATE-08).
+    pub fn set_input_gated(&mut self, gated: bool) {
+        self.input_hold.set_gated(gated);
     }
 
     pub fn set_keymap(&mut self, keymap: Keymap) {
@@ -307,10 +346,12 @@ impl TerminalView {
         }
     }
 
-    /// The terminal font: `base_px` (`config [terminal] font_size`) at terminal zoom `zoom` (M1.U8).
-    pub fn set_font(&mut self, base_px: f32, zoom: ZoomStep, cx: &mut Context<Self>) {
-        self.font = (base_px, zoom);
-        cx.notify();
+    /// The terminal font: `font` (`config [terminal] font_size` and `line_height`) at terminal zoom `zoom` (M1.U8).
+    pub fn set_font(&mut self, font: TerminalFont, zoom: ZoomStep, cx: &mut Context<Self>) {
+        if self.font != (font, zoom) {
+            self.font = (font, zoom);
+            cx.notify();
+        }
     }
 
     /// Grid paints so far.
@@ -434,6 +475,24 @@ impl TerminalView {
         if self.type_key(&event.keystroke, cx) {
             cx.stop_propagation();
         }
+    }
+
+    /// A key the host routes here while this view has the focus, whether or not a frame drew it yet (a new tab
+    /// gets keys before its first frame, and they must never reach the input handler of the tab drawn before). A
+    /// text key (AltGr, composition) is taken as its text only when `text` is set, else left to the input handler.
+    /// False when the key is not the terminal's.
+    pub fn host_key(&mut self, event: &KeyDownEvent, text: bool, cx: &mut Context<Self>) -> bool {
+        if !event.prefer_character_input {
+            return self.type_key(&event.keystroke, cx);
+        }
+        let Some(typed) = event.keystroke.key_char.clone().filter(|_| text) else {
+            return false;
+        };
+        if self.input_hold.admit(HeldInput::Text(typed.clone())).is_some() {
+            report(self.send_typed(typed.as_bytes()));
+        }
+        cx.notify();
+        true
     }
 
     /// Handles one key typed into this terminal; false when it is not the terminal's (a global chord, ignored).
@@ -869,12 +928,24 @@ impl EntityInputHandler for TerminalView {
         self.marked.as_deref().map(|m| 0..m.encode_utf16().count())
     }
 
-    fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+    fn unmark_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(target) = self.text_target(window, cx) {
+            if let Some(owner) = target {
+                owner.update(cx, |v, cx| v.unmark_text(window, cx));
+            }
+            return;
+        }
         self.marked = None;
         cx.notify();
     }
 
-    fn paste(&mut self, item: ClipboardItem, _: &mut Window, cx: &mut Context<Self>) {
+    fn paste(&mut self, item: ClipboardItem, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(target) = self.text_target(window, cx) {
+            if let Some(owner) = target {
+                owner.update(cx, |v, cx| EntityInputHandler::paste(v, item, window, cx));
+            }
+            return;
+        }
         if let Some(text) = item.text() {
             self.paste_text(text, false, cx);
         }
@@ -885,9 +956,16 @@ impl EntityInputHandler for TerminalView {
         &mut self,
         _: Option<std::ops::Range<usize>>,
         text: &str,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The terminal ignores ranges: the text goes where the cursor is.
+        if let Some(target) = self.text_target(window, cx) {
+            if let Some(owner) = target {
+                owner.update(cx, |v, cx| v.replace_text_in_range(None, text, window, cx));
+            }
+            return;
+        }
         self.marked = None;
         if self.input_hold.admit(HeldInput::Text(text.to_owned())).is_some() {
             report(self.send_typed(text.as_bytes()));
@@ -900,9 +978,17 @@ impl EntityInputHandler for TerminalView {
         _: Option<std::ops::Range<usize>>,
         text: &str,
         _: Option<std::ops::Range<usize>>,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(target) = self.text_target(window, cx) {
+            if let Some(owner) = target {
+                owner.update(cx, |v, cx| {
+                    v.replace_and_mark_text_in_range(None, text, None, window, cx)
+                });
+            }
+            return;
+        }
         self.marked = (!text.is_empty()).then(|| text.to_owned());
         cx.notify();
     }

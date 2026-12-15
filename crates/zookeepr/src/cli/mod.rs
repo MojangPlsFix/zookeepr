@@ -1,46 +1,27 @@
 //! CLI: `zookeepr <noun> <verb>` with the JSON envelope and exit codes 0/1/2/3 (M1.C1, D43, D44).
 //!
 //! `args` is the grammar and the argument → request mapping, `outcome` the envelope, the exit codes and the
-//! wait for a reply, [`deadline_for`] the per-method deadlines (PLAN §Conventions); all three are pure.
+//! wait for a reply, `deadline` the per-method deadlines (PLAN §Conventions); all three are pure.
 //! `session` is the connection IO. Usage errors exit 2 before any socket is touched; `core status|stop|restart`
 //! go through the management-envelope client and never autostart. Logs go to stderr only (`warn` unless
 //! `ZOOKEEPR_LOG` says otherwise, M1.D2); stdout carries only the envelope.
 
 pub mod args;
+pub mod deadline;
 pub mod outcome;
 mod session;
 
 use std::ffi::OsString;
 use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
-use std::time::Duration;
 
 use clap::Parser;
 use serde_json::Value;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 
 use crate::ipc::client;
-use args::{Call, Cli, Plan, WAIT_TIMEOUT_S};
+use args::{Cli, Plan};
 use outcome::{EXIT_OK, EXIT_USAGE};
-
-/// The deadline of a method with no override.
-pub const DEFAULT_DEADLINE: Duration = Duration::from_secs(10);
-
-/// The CLI deadline of `call` (PLAN §Conventions): it covers the daemon's full bounded execution of the method.
-/// `worktree create`: fetch 10 s + add 600 s and margin; `worktree remove`: dirty check 30 s + terminal exit
-/// 10 s + remove 600 s + branch 10 s and margin; `core restart` 30 s; `agent wait`: its `--timeout` + 5 s.
-pub fn deadline_for(call: &Call) -> Duration {
-    match call.method {
-        "worktree.create" => Duration::from_secs(900),
-        "worktree.remove" => Duration::from_secs(760),
-        "core.restart" => Duration::from_secs(30),
-        "agent.wait" => {
-            let wait = call.params["timeout_s"].as_u64().unwrap_or(WAIT_TIMEOUT_S);
-            Duration::from_secs(wait.saturating_add(5))
-        }
-        _ => DEFAULT_DEADLINE,
-    }
-}
 
 /// Writes the envelope of `outcome` to stdout and returns its exit code.
 fn print(outcome: &Result<Value, ErrorBody>) -> i32 {
@@ -105,9 +86,13 @@ where
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use serde_json::json;
 
     use super::*;
+    use args::Call;
+    use deadline::deadline_for;
 
     fn call(method: &'static str, params: Value) -> Call {
         Call { method, params }

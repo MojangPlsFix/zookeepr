@@ -1,0 +1,108 @@
+//! Per-method CLI deadlines (PLAN §Conventions): each covers the daemon's full bounded execution of the method, so
+//! a CLI only reports `timeout` when the daemon itself is overdue; a long operation's `timeout` names its op id.
+//! Pure.
+
+use std::time::Duration;
+
+use super::args::{Call, WAIT_TIMEOUT_S};
+
+/// The deadline of a method with no override.
+pub const DEFAULT_DEADLINE: Duration = Duration::from_secs(10);
+
+/// The CLI deadline of `call`. `worktree create`: fetch 10 s + add 600 s and margin; `worktree remove`: dirty check
+/// 30 s + terminal exit 10 s + remove 600 s + branch 10 s and margin; `core restart` 30 s; `agent wait`: its
+/// `--timeout` + 5 s.
+pub fn deadline_for(call: &Call) -> Duration {
+    match call.method {
+        "worktree.create" => Duration::from_secs(900),
+        "worktree.remove" => Duration::from_secs(760),
+        "core.restart" => Duration::from_secs(30),
+        "agent.wait" => {
+            let wait = call.params["timeout_s"].as_u64().unwrap_or(WAIT_TIMEOUT_S);
+            Duration::from_secs(wait.saturating_add(5))
+        }
+        _ => DEFAULT_DEADLINE,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+    use std::time::Instant;
+
+    use serde_json::{Value, json};
+    use zookeepr_proto::error::ErrorCode;
+    use zookeepr_proto::ids::OpId;
+    use zookeepr_proto::msg::{DaemonMsg, OpOutcome, OpPoll, OpResult, Reply, Response};
+
+    use super::*;
+    use crate::cli::outcome::{self, REQUEST_ID};
+    use crate::core::ops::Ops;
+    use crate::git::run::INDEX_LOCK_RETRY;
+    use crate::git::script::STEP_TIMEOUT;
+    use crate::worktree::remove::{BRANCH_TIMEOUT, DIRTY_TIMEOUT, EXIT_WAIT, REMOVE_TIMEOUT, UNPUSHED_TIMEOUT};
+
+    fn call(method: &'static str, params: Value) -> Call {
+        Call { method, params }
+    }
+
+    #[test]
+    fn worktree_remove_deadline_760s() {
+        // AC-WTREE-27. The phases of the AC (dirty check 30 s, terminal exit 10 s, G14 600 s, branch 10 s) end
+        // before the deadline; so does the flow's worst case, which adds both listings, G13 and the index-lock
+        // retries of G14 and G15 (a retry only follows a failure git reports at once).
+        let deadline = deadline_for(&call("worktree.remove", json!({})));
+        assert_eq!(deadline, Duration::from_secs(760));
+        let ac = [DIRTY_TIMEOUT, EXIT_WAIT, REMOVE_TIMEOUT, BRANCH_TIMEOUT];
+        assert_eq!(ac.iter().sum::<Duration>(), Duration::from_secs(650));
+        let worst = [
+            STEP_TIMEOUT,
+            DIRTY_TIMEOUT,
+            UNPUSHED_TIMEOUT,
+            EXIT_WAIT,
+            INDEX_LOCK_RETRY,
+            REMOVE_TIMEOUT,
+            STEP_TIMEOUT,
+            INDEX_LOCK_RETRY,
+            BRANCH_TIMEOUT,
+        ];
+        assert!(
+            worst.iter().sum::<Duration>() < deadline,
+            "{:?}",
+            worst.iter().sum::<Duration>()
+        );
+
+        // The CLI waits through an op reply and returns the result that follows.
+        let op = OpId::from_u32(0x3f1a);
+        let response = |reply: Reply| Ok(DaemonMsg::Response(Response { id: REQUEST_ID, reply }));
+        let (tx, rx) = mpsc::channel();
+        tx.send(response(Reply::Op(op.clone()))).unwrap();
+        tx.send(response(Reply::Ok(json!({"removed": true})))).unwrap();
+        let done = outcome::await_reply(&rx, "worktree.remove", Instant::now(), deadline).unwrap();
+        assert_eq!(done["removed"], true);
+
+        // Past the deadline (a stall after G14 pushed the total beyond 760 s; here the deadline is scaled down to
+        // 20 ms): `timeout` naming the op, while the daemon goes on.
+        let (tx, rx) = mpsc::channel();
+        tx.send(response(Reply::Op(op.clone()))).unwrap();
+        let e = outcome::await_reply(&rx, "worktree.remove", Instant::now(), Duration::from_millis(20)).unwrap_err();
+        assert_eq!(e.code, ErrorCode::Timeout);
+        assert!(e.hint.unwrap().contains("op_00003f1a"));
+        drop(tx);
+
+        // The daemon finishes at 770 s; `op.result` returns `removed:true`.
+        let mut ops = Ops::new(|| 0x3f1a);
+        let started = ops.start("worktree.remove", 0);
+        assert_eq!(started, op);
+        assert_eq!(ops.poll(&op, 760_000).unwrap(), OpPoll::Pending);
+        ops.finish(&op, OpOutcome::Ok(json!({"removed": true})), 770_000);
+        assert_eq!(
+            ops.poll(&op, 770_001).unwrap(),
+            OpPoll::Done {
+                result: OpResult {
+                    outcome: OpOutcome::Ok(json!({"removed": true}))
+                }
+            }
+        );
+    }
+}

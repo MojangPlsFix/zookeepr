@@ -373,6 +373,53 @@ pub fn start(sink: Sink) -> Result<Tray, String> {
     }
 }
 
+// The GUI subsystem (D13): no console of its own.
+
+/// Gives this GUI-subsystem process a stdout and stderr for console output (`--version`, usage errors): handles
+/// it inherited (pipes, files: the testkit's `--e2e-control stdio`) are kept; otherwise it attaches to the
+/// parent's console, when there is one, and writes to it. Without either, output goes nowhere.
+pub fn attach_parent_console() {
+    use windows_sys::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Storage::FileSystem::{CreateFileW, FILE_SHARE_WRITE, OPEN_EXISTING};
+    use windows_sys::Win32::System::Console::{
+        ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_ERROR_HANDLE, STD_HANDLE, STD_OUTPUT_HANDLE,
+        SetStdHandle,
+    };
+    let missing = |which: STD_HANDLE| {
+        // SAFETY: reads this process's standard handle slot; nothing is closed.
+        let handle = unsafe { GetStdHandle(which) };
+        handle.is_null() || handle == INVALID_HANDLE_VALUE
+    };
+    if !missing(STD_OUTPUT_HANDLE) && !missing(STD_ERROR_HANDLE) {
+        return;
+    }
+    // SAFETY: attaches to the parent's console if it has one; fails harmlessly otherwise.
+    if unsafe { AttachConsole(ATTACH_PARENT_PROCESS) } == 0 {
+        return;
+    }
+    let conout = wide("CONOUT$");
+    for which in [STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+        if missing(which) {
+            // SAFETY: opens the attached console's output buffer with a NUL-terminated name; the handle becomes
+            // the standard handle for the rest of the process and is never closed.
+            unsafe {
+                let handle = CreateFileW(
+                    conout.as_ptr(),
+                    GENERIC_READ | GENERIC_WRITE,
+                    FILE_SHARE_WRITE,
+                    std::ptr::null(),
+                    OPEN_EXISTING,
+                    0,
+                    std::ptr::null_mut(),
+                );
+                if handle != INVALID_HANDLE_VALUE {
+                    SetStdHandle(which, handle);
+                }
+            }
+        }
+    }
+}
+
 // The login registration (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, AC-PKG-17).
 
 fn sys_run_get(key: &str, name: &str) -> io::Result<Option<String>> {

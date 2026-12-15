@@ -1,0 +1,44 @@
+{
+  "outcomes": [
+    {
+      "scenario": "Baseline",
+      "summary": "Success"
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "caught 0",
+          "file": "crates/zookeepr-proto/src/codec.rs"
+        }
+      },
+      "summary": "CaughtMutant",
+      "diff_path": "diff/caught 0.diff"
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "timeout 0",
+          "file": "crates/zookeepr-proto/src/codec.rs"
+        }
+      },
+      "summary": "Timeout",
+      "diff_path": "diff/timeout 0.diff"
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "missed 0",
+          "file": "crates/zookeepr-proto/src/codec.rs"
+        }
+      },
+      "summary": "MissedMutant",
+      "diff_path": "diff/missed 0.diff"
+    }
+  ],
+  "total_mutants": 3,
+  "caught": 1,
+  "timeout": 1,
+  "missed": 1,
+  "unviable": 0,
+  "success": 0
+}

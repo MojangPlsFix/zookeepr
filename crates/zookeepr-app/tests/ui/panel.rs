@@ -426,14 +426,14 @@ fn ac_panel_33_palette_reset_restores_the_default_from_any_width_and_persists() 
                 drag(&mut app.driver, dx);
                 assert_ne!(width_of(&app), 220);
                 // The palette: typing the title ranks the action first and Enter runs it.
-                let mut palette = Palette::open(Mode::Commands, command_items(&keymap));
+                let mut palette = Palette::open(Mode::Commands, command_items(&keymap, &|_| true));
                 palette.set_query("reset panel width");
                 assert_eq!(palette.selected().map(|i| i.title.as_ref()), Some("Reset panel width"));
                 let Outcome::Run(id) = palette.handle(PaletteKey::Enter) else {
                     panic!("Enter on Reset panel width must run it");
                 };
                 assert_eq!(id, "panel.reset_width");
-                assert!(run_action(&mut app, id), "the root owns {id}");
+                assert!(run_action(&mut app, &id), "the root owns {id}");
                 assert_layout(&mut app.driver, 220.0);
                 app.driver.advance(Duration::from_millis(SAVE_DEBOUNCE_MS));
                 assert_eq!(saved(&dir)["panel"]["width"], 220);

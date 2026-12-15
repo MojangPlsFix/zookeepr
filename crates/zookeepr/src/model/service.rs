@@ -9,12 +9,26 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
-use zookeepr_proto::model::{EnvId, EnvPath, ProjectEvent, ProjectView, TermId, TermState, TerminalRec, Worktree};
+use zookeepr_proto::model::{
+    EnvId, EnvPath, GitStatus, Group, ProjectEvent, ProjectView, TermId, TermState, TerminalRec, Worktree,
+};
 
+use super::groups::Choices;
+use super::path::{PathStyle, normalize};
 use super::workspace::{AddOutcome, RemoveOutcome, Workspace};
+use super::worktrees::{GitRoot, Listed, SyncOutcome};
 use crate::store::{Env, LoadError, LoadReport, PublishError, Schema, Source, Writer, load, to_bytes};
 
-const SCHEMA: Schema = Schema::new(super::VERSION);
+const SCHEMA: Schema = Schema {
+    current: super::VERSION,
+    ladder: super::migrate::LADDER,
+};
+
+/// The physical spelling of `path` (symlinks resolved), normalised in `style`; `None` when it cannot be resolved.
+fn physical(style: PathStyle, path: &str) -> Option<String> {
+    let real = std::fs::canonicalize(path).ok()?;
+    normalize(style, &real.to_string_lossy()).ok()
+}
 
 /// A handler result with the events to broadcast.
 #[derive(Debug, PartialEq, Eq)]
@@ -250,7 +264,8 @@ impl<I: FnMut() -> u32> Service<I> {
         &self.writer
     }
 
-    /// Runs `f` on a copy; when it reports events, publishes the copy and only then adopts it.
+    /// Runs `f` on a copy; when the document changed, publishes the copy, and only then adopts it (runtime git
+    /// facts are adopted without a write).
     fn apply<T>(
         &mut self,
         durability: Durability,
@@ -258,19 +273,20 @@ impl<I: FnMut() -> u32> Service<I> {
     ) -> Result<Outcome<T>, ErrorBody> {
         let mut next = self.ws.clone();
         let (value, events) = f(&mut next, &mut self.ids)?;
-        if !events.is_empty() {
+        if !next.same_document(&self.ws) {
             let bytes = to_bytes(&next).map_err(internal)?;
             match durability {
                 Durability::Sync => self.writer.commit(&bytes).map_err(internal)?,
                 Durability::Debounced => self.writer.schedule(bytes),
             }
-            self.ws = next;
         }
+        self.ws = next;
         Ok(Outcome { value, events })
     }
 
-    /// `project add`. The path must be an existing directory. Without `folder`, git detection is M2's: the
-    /// request is refused with `not_a_repo` and the `--folder` hint.
+    /// `project add`. The path must be an existing directory. Without `folder`, the caller resolves the
+    /// repository first ([`Service::add_git_project`]); here the request is refused with `not_a_repo` and the
+    /// `--folder` hint.
     pub fn add_project(
         &mut self,
         path: &str,
@@ -290,8 +306,19 @@ impl<I: FnMut() -> u32> Service<I> {
                     .with_hint("pass --folder to add a plain folder"),
             );
         }
+        let style = self.ws.style();
         self.apply(Durability::Sync, |ws, ids| {
-            let AddOutcome { project, events, .. } = ws.add_folder(root.as_str(), name, ids)?;
+            let AddOutcome { project, events, .. } = ws.add_folder(root.as_str(), name, ids, |p| physical(style, p))?;
+            Ok((project, events))
+        })
+    }
+
+    /// `project add` of a repository that project resolution (M2.G2) found: idempotent on its main checkout,
+    /// physically compared.
+    pub fn add_git_project(&mut self, repo: &GitRoot, name: Option<&str>) -> Result<Outcome<ProjectView>, ErrorBody> {
+        let style = self.ws.style();
+        self.apply(Durability::Sync, |ws, ids| {
+            let AddOutcome { project, events, .. } = ws.add_git(repo, name, ids, |p| physical(style, p))?;
             Ok((project, events))
         })
     }
@@ -316,8 +343,39 @@ impl<I: FnMut() -> u32> Service<I> {
         })
     }
 
-    pub fn worktrees(&self, reference: &str) -> Result<Vec<Worktree>, ErrorBody> {
+    /// `worktree list [--project P]`.
+    pub fn worktrees(&self, reference: Option<&str>) -> Result<Vec<Worktree>, ErrorBody> {
         self.ws.worktrees(reference)
+    }
+
+    /// `worktree.update {id, order}`, durable like `project.update`.
+    pub fn update_worktree_order(&mut self, reference: &str, position: u32) -> Result<Outcome<()>, ErrorBody> {
+        self.apply(Durability::Sync, |ws, _| {
+            Ok(((), ws.update_worktree_order(reference, position)?))
+        })
+    }
+
+    /// A successful git listing of a project (M2.G3). Dropping vanished worktrees forgets their terminal records,
+    /// which decides resume: durable before it returns. Facts alone are not written.
+    pub fn sync_worktrees(&mut self, reference: &str, listed: &[Listed]) -> Result<Outcome<Vec<TermId>>, ErrorBody> {
+        self.apply(Durability::Sync, |ws, _| {
+            let SyncOutcome {
+                terminals_closed,
+                events,
+            } = ws.sync_worktrees(reference, listed)?;
+            Ok((terminals_closed, events))
+        })
+    }
+
+    /// A worktree's git status (M2.G4): runtime only, never written.
+    pub fn set_worktree_status(
+        &mut self,
+        reference: &str,
+        status: Option<GitStatus>,
+    ) -> Result<Outcome<()>, ErrorBody> {
+        self.apply(Durability::Sync, |ws, _| {
+            Ok(((), ws.set_worktree_status(reference, status)?))
+        })
     }
 
     /// Terminal creation is resume-relevant: durable before it returns.
@@ -357,6 +415,66 @@ impl<I: FnMut() -> u32> Service<I> {
     pub fn move_tab(&mut self, id: &TermId, index: usize) -> Result<Outcome<()>, ErrorBody> {
         self.apply(Durability::Debounced, |ws, _| Ok(((), ws.move_tab(id, index)?)))
     }
+
+    /// `project rename` (M2.P8): alias, icon and colour are cosmetic, so debounced like every metadata change
+    /// below. An image icon must be an existing file.
+    pub fn rename_project(
+        &mut self,
+        reference: &str,
+        name: Option<&str>,
+        choices: Choices<'_>,
+    ) -> Result<Outcome<ProjectView>, ErrorBody> {
+        self.apply(Durability::Debounced, |ws, _| {
+            ws.rename_project(reference, name, choices, is_file)
+        })
+    }
+
+    /// `worktree rename`.
+    pub fn rename_worktree(&mut self, reference: &str, name: &str) -> Result<Outcome<Worktree>, ErrorBody> {
+        self.apply(Durability::Debounced, |ws, _| ws.rename_worktree(reference, name))
+    }
+
+    /// `worktree move --group`.
+    pub fn move_worktree(&mut self, reference: &str, group: &str) -> Result<Outcome<Worktree>, ErrorBody> {
+        self.apply(Durability::Debounced, |ws, _| ws.move_worktree(reference, group))
+    }
+
+    /// `group create`.
+    pub fn create_group(
+        &mut self,
+        project: &str,
+        name: &str,
+        choices: Choices<'_>,
+    ) -> Result<Outcome<Group>, ErrorBody> {
+        self.apply(Durability::Debounced, |ws, _| {
+            ws.create_group(project, name, choices, is_file)
+        })
+    }
+
+    /// `group rename`: the members follow in the same write.
+    pub fn rename_group(
+        &mut self,
+        project: &str,
+        group: &str,
+        name: Option<&str>,
+        choices: Choices<'_>,
+    ) -> Result<Outcome<Group>, ErrorBody> {
+        self.apply(Durability::Debounced, |ws, _| {
+            ws.rename_group(project, group, name, choices, is_file)
+        })
+    }
+
+    /// `group remove`: the members stay, unassigned.
+    pub fn remove_group(&mut self, project: &str, group: &str) -> Result<Outcome<()>, ErrorBody> {
+        self.apply(Durability::Debounced, |ws, _| {
+            Ok(((), ws.remove_group(project, group)?))
+        })
+    }
+}
+
+/// Whether `path` names an existing file (symlinks followed): an image icon's check.
+fn is_file(path: &str) -> bool {
+    Path::new(path).is_file()
 }
 
 /// The worktree a terminal started in `cwd` belongs to: the deepest one at or above it.
@@ -371,7 +489,7 @@ fn worktree_of(ws: &Workspace, cwd: &EnvPath) -> Option<EnvPath> {
 }
 
 /// Whether `path` is `root` or below it.
-fn contains(root: &str, path: &str) -> bool {
+pub(crate) fn contains(root: &str, path: &str) -> bool {
     path.strip_prefix(root)
         .is_some_and(|rest| rest.is_empty() || root.ends_with(['/', '\\']) || rest.starts_with(['/', '\\']))
 }

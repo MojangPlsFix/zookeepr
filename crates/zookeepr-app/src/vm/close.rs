@@ -47,6 +47,17 @@ pub enum Action {
     CloseTab { id: String },
     /// `core.stop` to every connected core, then exit ([`QuitStop`]).
     QuitAndStop,
+    /// `worktree.remove` (M2.U3, `vm/remove.rs`).
+    RemoveWorktree(crate::vm::remove::RemoveWorktree),
+    /// `project.remove {id}`: the project leaves the list; nothing on disk changes.
+    RemoveProject { id: String, name: String },
+}
+
+/// A second destructive action between `Cancel` and the red button (removing a worktree and its branch).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Alternate {
+    pub label: String,
+    pub action: Action,
 }
 
 /// A destructive confirmation: question, one sentence, `Cancel` and the verb + object action (R13, DD9).
@@ -58,6 +69,8 @@ pub struct Dialog {
     pub confirm: String,
     /// What the red button does.
     pub action: Action,
+    /// The other action, when the dialog offers one.
+    pub alternate: Option<Box<Alternate>>,
 }
 
 /// What the strip knows about the tab being closed.
@@ -96,6 +109,7 @@ pub fn tab_close(tab: &TabFacts<'_>) -> TabClose {
             body,
             confirm: ACTION_CLOSE_TAB.to_string(),
             action: close_action(tab.id),
+            alternate: None,
         })
     };
     if !tab.running {
@@ -135,15 +149,18 @@ pub fn quit_stop_dialog() -> Dialog {
         body: BODY_QUIT_STOP.to_string(),
         confirm: ACTION_QUIT_STOP.to_string(),
         action: Action::QuitAndStop,
+        alternate: None,
     }
 }
 
 // Dialog keys and focus (AC-MODAL-28, AC-MODAL-29, AC-KEY-08).
 
-/// The two buttons; `Cancel` has focus on open.
+/// The buttons, left to right; `Cancel` has focus on open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Button {
     Cancel,
+    /// [`Dialog::alternate`], when there is one.
+    Alternate,
     Confirm,
 }
 
@@ -183,40 +200,61 @@ pub enum Resolution {
     Cancelled,
     /// The red button ran its action.
     Confirmed,
+    /// The alternate button ran [`Dialog::alternate`]'s action.
+    Alternate,
 }
+
+const TWO: [Button; 2] = [Button::Cancel, Button::Confirm];
+const THREE: [Button; 3] = [Button::Cancel, Button::Alternate, Button::Confirm];
 
 /// The focus of an open dialog.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DialogState {
     focus: Button,
+    alternate: bool,
 }
 
 impl Default for DialogState {
     fn default() -> Self {
-        DialogState { focus: Button::Cancel }
+        DialogState {
+            focus: Button::Cancel,
+            alternate: false,
+        }
     }
 }
 
 impl DialogState {
+    /// The state of `dialog`: three buttons when it has an alternate action.
+    pub fn of(dialog: &Dialog) -> Self {
+        DialogState {
+            focus: Button::Cancel,
+            alternate: dialog.alternate.is_some(),
+        }
+    }
+
     pub fn focus(&self) -> Button {
         self.focus
     }
 
-    /// Tab and the arrows move between the two buttons (Tab and Shift+Tab wrap; the arrows stop at the ends);
+    fn buttons(&self) -> &'static [Button] {
+        if self.alternate { &THREE } else { &TWO }
+    }
+
+    /// Tab and the arrows move between the buttons (Tab and Shift+Tab wrap; the arrows stop at the ends);
     /// Enter activates the focused one; Escape cancels.
     pub fn handle(&mut self, key: DialogKey) -> Option<Resolution> {
-        match key {
+        let buttons = self.buttons();
+        let n = buttons.len();
+        let at = buttons.iter().position(|b| *b == self.focus).unwrap_or_default();
+        let to = match key {
             DialogKey::Escape => return Some(Resolution::Cancelled),
             DialogKey::Enter => return Some(self.activate(self.focus)),
-            DialogKey::Next | DialogKey::Prev => {
-                self.focus = match self.focus {
-                    Button::Cancel => Button::Confirm,
-                    Button::Confirm => Button::Cancel,
-                };
-            }
-            DialogKey::Left => self.focus = Button::Cancel,
-            DialogKey::Right => self.focus = Button::Confirm,
-        }
+            DialogKey::Next => (at + 1) % n,
+            DialogKey::Prev => (at + n - 1) % n,
+            DialogKey::Left => at.saturating_sub(1),
+            DialogKey::Right => (at + 1).min(n - 1),
+        };
+        self.focus = buttons[to];
         None
     }
 
@@ -225,6 +263,7 @@ impl DialogState {
         self.focus = button;
         match button {
             Button::Cancel => Resolution::Cancelled,
+            Button::Alternate => Resolution::Alternate,
             Button::Confirm => Resolution::Confirmed,
         }
     }
@@ -523,6 +562,36 @@ mod tests {
         assert_eq!(s.focus(), Button::Confirm);
         assert_eq!(s.activate(Button::Cancel), Resolution::Cancelled);
         assert_eq!(s.focus(), Button::Cancel);
+        // Without an alternate action the state has two buttons.
+        assert_eq!(DialogState::of(&quit_stop_dialog()), DialogState::default());
+    }
+
+    #[test]
+    fn three_button_dialog_walks_cancel_alternate_confirm() {
+        let mut dialog = quit_stop_dialog();
+        dialog.alternate = Some(Box::new(Alternate {
+            label: "Other".into(),
+            action: Action::QuitAndStop,
+        }));
+        let mut s = DialogState::of(&dialog);
+        assert_eq!(s.focus(), Button::Cancel);
+        let walk = |s: &mut DialogState, key| {
+            assert_eq!(s.handle(key), None);
+            s.focus()
+        };
+        assert_eq!(walk(&mut s, DialogKey::Next), Button::Alternate);
+        assert_eq!(walk(&mut s, DialogKey::Next), Button::Confirm);
+        assert_eq!(walk(&mut s, DialogKey::Next), Button::Cancel);
+        assert_eq!(walk(&mut s, DialogKey::Prev), Button::Confirm);
+        assert_eq!(walk(&mut s, DialogKey::Prev), Button::Alternate);
+        assert_eq!(walk(&mut s, DialogKey::Left), Button::Cancel);
+        assert_eq!(walk(&mut s, DialogKey::Left), Button::Cancel);
+        assert_eq!(walk(&mut s, DialogKey::Right), Button::Alternate);
+        assert_eq!(s.clone().handle(DialogKey::Enter), Some(Resolution::Alternate));
+        assert_eq!(walk(&mut s, DialogKey::Right), Button::Confirm);
+        assert_eq!(walk(&mut s, DialogKey::Right), Button::Confirm);
+        assert_eq!(s.activate(Button::Alternate), Resolution::Alternate);
+        assert_eq!(s.focus(), Button::Alternate);
     }
 
     #[test]

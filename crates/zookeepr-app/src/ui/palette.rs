@@ -1,24 +1,34 @@
-//! The palette overlay (M1.U19; mockup f3-palette; ui-spec `[metrics.palette]`, R4, R14, R15).
+//! The palette overlay (M1.U19, M2.U2; mockups f3-palette, f3-new-worktree, f3-reuse; ui-spec `[metrics.palette]`,
+//! R4, R14, R15).
 //!
 //! Paints [`Palette`] state: scrim, 560 px box at 64 px from the top, the query field (a [`TextInput`]) with a
-//! `fg` hairline while focused, result rows with the R4 match highlight and the chord as plain muted text, or
-//! one `No matches` line. Keys reach it through the root dispatcher (`vm::keymap::dispatch`), which calls
-//! [`PaletteView::handle_key`]; ranking and outcomes live in `vm/palette.rs`.
+//! `fg` hairline while focused and, in a text step, its muted path on the left (`New worktree ›`, AC-PAL-03); a
+//! refusal line; then the rows: group headings when the rows mix kinds (AC-PAL-08), one- or two-line rows with a
+//! lead icon slot, the title with its mono and muted spans and the R4 match highlight, a mono detail, and the
+//! chord or end text right-aligned as plain muted text (AC-PAL-06); or one `No matches` line. Keys reach it
+//! through the root dispatcher (`vm::keymap::dispatch`), which calls [`PaletteView::handle_key`]; ranking, steps
+//! and outcomes live in `vm/palette.rs`.
+
+#![allow(
+    clippy::single_range_in_vec_init,
+    reason = "span lists (mono, muted, matched) often hold one range"
+)]
 
 use gpui::{
-    AppContext as _, Context, Entity, FocusHandle, Focusable, FontWeight, HighlightStyle, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, StyledText, Window, div, font, px,
+    AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, HighlightStyle, IntoElement,
+    ParentElement as _, Render, SharedString, Styled as _, StyledText, Window, div, px,
 };
 
-use crate::font_files;
 use crate::ui::{
+    fonts::{mono_font, ui_font},
     test_ids::ui_id,
     text_input::{TextInput, TextInputEvent, TextInputStyle},
-    theme,
+    theme::{self, Color},
 };
 use crate::vm::{
     keymap::PaletteKey,
-    palette::{Mode, Outcome, Palette},
+    new_worktree::Source,
+    palette::{Face, Lead, Outcome, Palette, PaletteItem, Ranked, Span, clip, segments},
 };
 
 /// `metrics.palette.*`.
@@ -26,39 +36,61 @@ const WIDTH: f32 = 560.0;
 const TOP: f32 = 64.0;
 const QUERY_HEIGHT: f32 = 36.0;
 const QUERY_PADDING_X: f32 = 12.0;
+const PATH_MARGIN: f32 = 8.0;
 const LIST_PADDING_Y: f32 = 4.0;
+const GROUP_HEADING_HEIGHT: f32 = 24.0;
+const GROUP_HEADING_MARGIN_TOP: f32 = 4.0;
 const ROW_HEIGHT: f32 = 28.0;
+const ROW_HEIGHT_TWO_LINE: f32 = 44.0;
 const ROW_GAP: f32 = 8.0;
 const ROW_PADDING_X: f32 = 12.0;
-/// `type.roles.palette_query`.
+const TWO_LINE_GAP: f32 = 2.0;
+/// `metrics.icon_box`: the lead slot.
+const ICON_BOX: f32 = 14.0;
+/// `type.roles.palette_query` / `palette_path`.
 const QUERY_SIZE: f32 = 15.0;
 const QUERY_LINE: f32 = 20.0;
 /// `type.roles.row`.
 const ROW_SIZE: f32 = 13.0;
-/// `type.roles.keyboard_hint`.
-const HINT_SIZE: f32 = 12.0;
+/// The chrome line height every row line uses (f3:7 `line-height: 16px`).
+const LINE: f32 = 16.0;
+/// `type.roles.keyboard_hint`, `time`, `secondary`, `branch`, `path` and `palette_group_heading`.
+const SMALL_SIZE: f32 = 12.0;
+/// `type.roles.palette_group_heading` weight.
+const HEADING_WEIGHT: u16 = 500;
 /// `type.weight_emphasis` (R4 matched characters).
 const MATCH_WEIGHT: f32 = 600.0;
 /// `copy.palette_command_placeholder`.
-pub const COMMAND_PLACEHOLDER: &str = "Type a command";
+pub use crate::vm::palette::COMMAND_PLACEHOLDER;
 /// `copy.no_matches`.
 pub const NO_MATCHES: &str = "No matches";
+
+/// What the overlay tells its host besides key outcomes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PaletteEvent {
+    /// The add-project text changed: ask `fs.complete` for this prefix and pass the answer to
+    /// [`PaletteView::complete`].
+    Complete(String),
+}
 
 pub struct PaletteView {
     palette: Palette,
     input: Entity<TextInput>,
 }
 
+impl EventEmitter<PaletteEvent> for PaletteView {}
+
 impl PaletteView {
-    /// Builds the overlay; the host focuses [`Focusable::focus_handle`] (the query) after opening.
+    /// Builds the overlay; the host focuses [`Focusable::focus_handle`] (the query) after opening, and calls
+    /// [`PaletteView::prefill`] for a step that starts with text.
     pub fn new(palette: Palette, cx: &mut Context<Self>) -> Self {
-        let placeholder: SharedString = match palette.mode() {
-            Mode::Commands | Mode::Settings => COMMAND_PLACEHOLDER.into(),
-            Mode::Confirm { prompt, .. } => prompt.to_string().into(),
-        };
+        let placeholder = SharedString::from(palette.mode().placeholder().into_owned());
         let input = cx.new(|cx| TextInput::new(placeholder, TextInputStyle::palette(), cx));
         cx.subscribe(&input, |this, input, _: &TextInputEvent, cx| {
             this.palette.set_query(input.read(cx).text());
+            if let Some(prefix) = this.palette.completion_prefix() {
+                cx.emit(PaletteEvent::Complete(prefix.to_owned()));
+            }
             cx.notify();
         })
         .detach();
@@ -69,10 +101,49 @@ impl PaletteView {
         &self.palette
     }
 
-    /// ↑/↓/Enter/Escape from the root dispatcher. The host closes the overlay on `Close`/`Run` and restores
+    /// Puts the step's starting text in the field, selected when `select` (a rename's current name, AC-TABS-23).
+    pub fn prefill(&mut self, select: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.palette.query().to_owned();
+        self.input.update(cx, |input, cx| {
+            input.set_text(&text, window, cx);
+            if select {
+                input.select_all_text(window, cx);
+            }
+        });
+    }
+
+    /// `worktree.branches` answered: the open new-worktree step lists them; a Create held by an earlier Enter
+    /// comes back as its outcome for the host to apply.
+    pub fn set_source(&mut self, source: Source, cx: &mut Context<Self>) -> Option<Outcome> {
+        let outcome = self.palette.set_source(source);
+        cx.notify();
+        outcome
+    }
+
+    /// `worktree.branches` for `project` failed: a held or later Create shows `message`.
+    pub fn branches_failed(&mut self, project: &str, message: &str, cx: &mut Context<Self>) {
+        self.palette.branches_failed(project, message);
+        cx.notify();
+    }
+
+    /// `fs.complete`'s answer for `prefix`.
+    pub fn complete(&mut self, prefix: &str, paths: &[String], cx: &mut Context<Self>) {
+        self.palette.complete(prefix, paths);
+        cx.notify();
+    }
+
+    /// ↑/↓/Enter/Escape from the root dispatcher. A [`Outcome::Fill`] is applied here (the field takes the
+    /// text, and a new step its placeholder); the host closes the overlay on the closing outcomes and restores
     /// focus to the invoker (AC-TERM-08 rule).
-    pub fn handle_key(&mut self, key: PaletteKey, cx: &mut Context<Self>) -> Outcome {
+    pub fn handle_key(&mut self, key: PaletteKey, window: &mut Window, cx: &mut Context<Self>) -> Outcome {
         let outcome = self.palette.handle(key);
+        if let Outcome::Fill(text) = &outcome {
+            let placeholder = SharedString::from(self.palette.mode().placeholder().into_owned());
+            self.input.update(cx, |input, cx| {
+                input.set_placeholder(placeholder, cx);
+                input.set_text(text, window, cx);
+            });
+        }
         cx.notify();
         outcome
     }
@@ -84,9 +155,161 @@ impl Focusable for PaletteView {
     }
 }
 
+/// `text` in runs of its faces, each with its share of the match `highlights` (R4: `fg_strong` at 600).
+/// `shrink`: the runs give way with an ellipsis when the line is too narrow (a second line's path).
+fn spans(
+    text: &str,
+    mono: &[Span],
+    muted: &[Span],
+    highlights: &[Span],
+    plain: Color,
+    size: f32,
+    shrink: bool,
+) -> impl Iterator<Item = gpui::AnyElement> {
+    let highlight = HighlightStyle {
+        color: Some(theme::FG_STRONG.into()),
+        font_weight: Some(FontWeight(MATCH_WEIGHT)),
+        ..Default::default()
+    };
+    segments(text.len(), mono, muted)
+        .into_iter()
+        .filter_map(move |(range, face)| {
+            let part = text.get(range.clone())?;
+            let styled = StyledText::new(SharedString::from(part.to_owned()))
+                .with_highlights(clip(highlights, &range).into_iter().map(|r| (r, highlight)));
+            let (font, size, color) = match face {
+                Face::Plain => (ui_font(400), size, plain),
+                Face::Mono => (mono_font(false), SMALL_SIZE.min(size), plain),
+                Face::Muted => (ui_font(400), size, theme::MUTED),
+            };
+            let run = div()
+                .whitespace_nowrap()
+                .font(font)
+                .text_size(px(size))
+                .line_height(px(LINE))
+                .text_color(color)
+                .child(styled);
+            let run = if shrink {
+                run.min_w_0().overflow_hidden().text_ellipsis()
+            } else {
+                run.flex_none()
+            };
+            Some(run.into_any_element())
+        })
+}
+
+fn row(item: &PaletteItem, ranked: &Ranked, selected: bool) -> impl IntoElement {
+    let key = item.id.as_ref();
+    let title_color = if selected { theme::FG_STRONG } else { theme::FG };
+    let mut first = div().flex().items_center().gap(px(ROW_GAP)).overflow_hidden().child(
+        div().flex().flex_none().items_center().children(spans(
+            &item.title,
+            &item.mono,
+            &item.muted,
+            &ranked.ranges,
+            title_color,
+            ROW_SIZE,
+            false,
+        )),
+    );
+    if let Some(detail) = &item.detail {
+        let all = [0..detail.len()];
+        first = first.child(div().flex().flex_none().items_center().children(spans(
+            detail,
+            &all,
+            &[],
+            &ranked.detail,
+            theme::MUTED,
+            SMALL_SIZE,
+            false,
+        )));
+    }
+    let mut text = div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(px(TWO_LINE_GAP))
+        .child(first);
+    if let Some(second) = &item.second {
+        text = text.child(div().flex().items_center().overflow_hidden().children(spans(
+            &second.text,
+            &second.mono,
+            &[],
+            &[],
+            theme::MUTED,
+            SMALL_SIZE,
+            true,
+        )));
+    }
+    let height = if item.second.is_some() {
+        ROW_HEIGHT_TWO_LINE
+    } else {
+        ROW_HEIGHT
+    };
+    let mut el = div()
+        .h(px(height))
+        .px(px(ROW_PADDING_X))
+        .gap(px(ROW_GAP))
+        .flex()
+        .items_center();
+    match item.lead {
+        Lead::None => {}
+        Lead::Blank => el = el.child(div().flex_none().size(px(ICON_BOX))),
+        Lead::Icon(c) => {
+            el = el.child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .size(px(ICON_BOX))
+                    .font(ui_font(400))
+                    .text_size(px(ICON_BOX))
+                    .line_height(px(ICON_BOX))
+                    .text_color(theme::MUTED)
+                    .child(c.to_string()),
+            )
+        }
+    }
+    el = el.child(text);
+    let end = |id: String, text: String| {
+        ui_id(
+            div()
+                .flex_none()
+                .whitespace_nowrap()
+                .font(ui_font(400))
+                .text_size(px(SMALL_SIZE))
+                .text_color(theme::MUTED)
+                .child(text),
+            id,
+        )
+    };
+    if let Some(chord) = item.chord {
+        el = el.child(end(format!("palette.row.chord:{key}"), chord.to_string()));
+    } else if let Some(text) = &item.end {
+        el = el.child(end(format!("palette.row.end:{key}"), text.to_string()));
+    }
+    if selected {
+        el = el.bg(theme::FILL_SELECTED);
+    }
+    ui_id(el, format!("palette.row:{key}"))
+}
+
 impl Render for PaletteView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.input.focus_handle(cx).is_focused(window);
+        let path = self.palette.mode().path().map(|path| {
+            ui_id(
+                div()
+                    .mr(px(PATH_MARGIN))
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .text_color(theme::MUTED)
+                    .child(path.into_owned()),
+                "palette.query.path",
+            )
+        });
         let query = div()
             .h(px(QUERY_HEIGHT))
             .px(px(QUERY_PADDING_X))
@@ -96,58 +319,56 @@ impl Render for PaletteView {
             .line_height(px(QUERY_LINE))
             .border_b(px(theme::HAIRLINE))
             .border_color(if focused { theme::FG } else { theme::BG })
+            .children(path)
             .child(ui_id(div().flex_1().child(self.input.clone()), "palette.query.input"));
 
-        let results = self.palette.results();
-        let mut list = div().py(px(LIST_PADDING_Y)).flex().flex_col();
-        if results.is_empty() {
-            list = list.child(ui_id(
+        let row_line = || div().h(px(ROW_HEIGHT)).px(px(ROW_PADDING_X)).flex().items_center();
+        let error = self.palette.error().map(|message| {
+            ui_id(
                 div()
-                    .h(px(ROW_HEIGHT))
-                    .px(px(ROW_PADDING_X))
-                    .flex()
-                    .items_center()
-                    .text_color(theme::MUTED)
-                    .child(NO_MATCHES),
+                    .py(px(LIST_PADDING_Y))
+                    .child(row_line().text_color(theme::ERROR.color).child(message.to_owned())),
+                "palette.error",
+            )
+        });
+
+        let results = self.palette.results();
+        let text_step = self.palette.mode().path().is_some();
+        let mut list = div().flex().flex_col();
+        if results.is_empty() && !text_step {
+            list = list.child(ui_id(
+                row_line().text_color(theme::MUTED).child(NO_MATCHES),
                 "palette.empty",
             ));
         }
-        let selected = self.palette.selected_index();
-        let highlight = HighlightStyle {
-            color: Some(theme::FG_STRONG.into()),
-            font_weight: Some(FontWeight(MATCH_WEIGHT)),
-            ..Default::default()
-        };
+        let headings = self.palette.headings();
+        let mut group = None;
         for (row_index, ranked) in results.iter().enumerate() {
             let Some(item) = self.palette.items().get(ranked.index) else {
                 continue;
             };
-            let is_selected = row_index == selected;
-            let title = StyledText::new(SharedString::from(item.title.to_string()))
-                .with_highlights(ranked.ranges.iter().map(|r| (r.clone(), highlight)));
-            let mut row = div()
-                .h(px(ROW_HEIGHT))
-                .px(px(ROW_PADDING_X))
-                .gap(px(ROW_GAP))
-                .flex()
-                .items_center()
-                .text_color(if is_selected { theme::FG_STRONG } else { theme::FG })
-                .child(div().flex_1().overflow_hidden().child(title));
-            if is_selected {
-                row = row.bg(theme::FILL_SELECTED);
+            if headings && group != Some(item.group) {
+                group = Some(item.group);
+                if let Some(heading) = item.group.heading() {
+                    list = list.child(ui_id(
+                        div()
+                            .mt(px(GROUP_HEADING_MARGIN_TOP))
+                            .h(px(GROUP_HEADING_HEIGHT))
+                            .px(px(ROW_PADDING_X))
+                            .flex()
+                            .items_center()
+                            .font(ui_font(HEADING_WEIGHT))
+                            .text_size(px(SMALL_SIZE))
+                            .text_color(theme::MUTED)
+                            .child(heading),
+                        format!("palette.group:{}", item.group.slug()),
+                    ));
+                }
             }
-            if let Some(chord) = item.chord {
-                row = row.child(ui_id(
-                    div()
-                        .flex_none()
-                        .text_size(px(HINT_SIZE))
-                        .text_color(theme::MUTED)
-                        .child(chord.to_string()),
-                    format!("palette.row.chord:{}", item.id),
-                ));
-            }
-            list = list.child(ui_id(row, format!("palette.row:{}", item.id)));
+            list = list.child(row(item, ranked, self.palette.selected_index() == Some(row_index)));
         }
+        // A text step without rows ends at the query hairline; any other list keeps its padding.
+        let list = (!(results.is_empty() && text_step)).then(|| div().py(px(LIST_PADDING_Y)).child(list));
 
         let panel = div()
             .w(px(WIDTH))
@@ -155,10 +376,11 @@ impl Render for PaletteView {
             .border(px(theme::HAIRLINE))
             .border_color(theme::LINE_STRONG)
             .rounded(px(theme::RADIUS_MAX))
-            .font(font(font_files::UI_FAMILY))
+            .font(ui_font(400))
             .text_size(px(ROW_SIZE))
             .child(ui_id(query, "palette.query"))
-            .child(list);
+            .children(error)
+            .children(list);
 
         div()
             .absolute()

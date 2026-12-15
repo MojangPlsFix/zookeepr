@@ -255,6 +255,68 @@ pub fn follow_strip<T: Clone>(list: &mut [T], id: impl Fn(&T) -> &str, strip: &[
     }
 }
 
+/// Prefix of a pending tab's id; daemon terminal ids (`t_…`) never start with it.
+pub const PENDING_PREFIX: &str = "pending:";
+
+/// One tab whose `terminal.new` is in flight.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingTab {
+    /// Its tab and mirror id until the terminal exists.
+    pub key: String,
+    /// The tab that was visible before it opened, shown again when the terminal is not created.
+    pub previous: Option<String>,
+    env: usize,
+    request: u64,
+}
+
+/// Tabs opened before their terminal exists (`tab.new`, `+`, Restart): selected and focused at once, so keys
+/// typed right after the chord wait in the new tab (and go out after its first paint) instead of reaching the
+/// previous tab's program. Each is bound to its `terminal.new` request in environment `env`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PendingTabs(Vec<PendingTab>);
+
+impl PendingTabs {
+    /// A pending tab for `request` in environment `env`, opened while `previous` was visible; returns its key.
+    pub fn open(&mut self, env: usize, request: u64, previous: Option<String>) -> String {
+        let key = format!("{PENDING_PREFIX}{env}:{request}");
+        self.0.push(PendingTab {
+            key: key.clone(),
+            previous,
+            env,
+            request,
+        });
+        key
+    }
+
+    /// Whether `id` is a pending tab's key.
+    pub fn contains(&self, id: &str) -> bool {
+        self.0.iter().any(|p| p.key == id)
+    }
+
+    /// The pending tabs of environment `env`, oldest first.
+    pub fn of_env(&self, env: usize) -> impl Iterator<Item = &PendingTab> {
+        self.0.iter().filter(move |p| p.env == env)
+    }
+
+    /// `request` of `env` was answered (created or refused): its pending tab is over.
+    pub fn take(&mut self, env: usize, request: u64) -> Option<PendingTab> {
+        let at = self.0.iter().position(|p| p.env == env && p.request == request)?;
+        Some(self.0.remove(at))
+    }
+
+    /// The link of `env` ended: no answer comes for its requests, so its pending tabs are over.
+    pub fn take_env(&mut self, env: usize) -> Vec<PendingTab> {
+        let (over, keep) = std::mem::take(&mut self.0).into_iter().partition(|p| p.env == env);
+        self.0 = keep;
+        over
+    }
+
+    /// Every pending tab is over (the window that showed them closed).
+    pub fn clear(&mut self) {
+        self.0.clear();
+    }
+}
+
 /// The new-tab chooser: entries and the preselected one (Enter creates it).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Chooser {
@@ -1391,6 +1453,34 @@ mod tests {
         assert_eq!(list, ["c", "x", "a", "y", "b"], "unchanged order: unchanged list");
         follow_strip(&mut list, |t: &&str| *t, &strip(&["y", "gone", "x"]));
         assert_eq!(list, ["c", "y", "a", "x", "b"], "an id the list lacks is skipped");
+    }
+
+    /// A pending tab is keyed by its request, ends with its answer or its environment's link, and restores the
+    /// tab that was visible before it.
+    #[test]
+    fn pending_tabs_follow_their_requests() {
+        let mut p = PendingTabs::default();
+        let a = p.open(0, 7, Some("t_a".into()));
+        let b = p.open(0, 8, None);
+        let c = p.open(1, 7, Some("t_c".into()));
+        assert_eq!(
+            (a.as_str(), b.as_str(), c.as_str()),
+            ("pending:0:7", "pending:0:8", "pending:1:7")
+        );
+        assert!(p.contains(&a) && p.contains(&c) && !p.contains("t_a"));
+        let keys = |p: &PendingTabs, env| p.of_env(env).map(|t| t.key.clone()).collect::<Vec<_>>();
+        assert_eq!(keys(&p, 0), [a.clone(), b.clone()]);
+        assert_eq!(p.take(0, 9), None, "unknown request");
+        assert_eq!(p.take(1, 8), None, "request of another environment");
+        let taken = p.take(0, 7).expect("pending");
+        assert_eq!((taken.key, taken.previous.as_deref()), (a.clone(), Some("t_a")));
+        assert!(!p.contains(&a));
+        assert_eq!(p.take(0, 7), None, "answered once");
+        let lost: Vec<String> = p.take_env(0).into_iter().map(|t| t.key).collect();
+        assert_eq!(lost, [b]);
+        assert_eq!(keys(&p, 1), std::slice::from_ref(&c));
+        p.clear();
+        assert!(!p.contains(&c));
     }
 
     #[test]

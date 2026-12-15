@@ -2,7 +2,7 @@
 
 D25 ledger. Each patched crate is a full copy of the crates.io release under `vendor/<crate>-<version>/`. It is wired in with `[patch.crates-io]`, and its diff against the published source is in `vendor/<crate>-<version>.diff`.
 
-The workspace root `Cargo.toml` and the M0.S3 spike (`spikes/s3-gpui/Cargo.toml`) both apply these patches through `[patch.crates-io]`. S3's Linux half passed with these fixes (user signed off 2026-12-14, D25a). The copies live in `vendor/`, the location PLAN's tree reserves.
+The workspace root `Cargo.toml` applies these patches through `[patch.crates-io]`; the M0.S3 spike (`spikes/s3-gpui/Cargo.toml`) applies the first two. S3's Linux half passed with these fixes (user signed off 2026-12-14, D25a). The copies live in `vendor/`, the location PLAN's tree reserves.
 
 Measurements are in `docs/spikes/b-gpui.md` ("Fallback rerun").
 
@@ -60,3 +60,67 @@ Compared with Zed PR #67766, this patch parks after 1 tick without demand instea
 **Effect.** WSLg X11 idle unfocused (3 × 60 s) went from 163.3/s (64.1/s without Dozen) to 0.10–0.15/s with the sampler included. Full redraw still runs at vsync: 60.0 fps mean, 58.3 p5. Tray mode and window reopen behave as before.
 
 **Drop when.** A `gpui_platform_linux` release has a demand-driven X11 refresh loop (Zed #67766 or equivalent), and D25's exact pin moves to that release.
+
+## gpui_platform_windows 0.3.0: idle redraws, GPU device latency, bundled fallback fonts
+
+| | |
+|---|---|
+| Upstream | `gpui_platform_windows` 0.3.0 (crates.io, checksum `95287a8a84146797f782a341fabb59650cb433cb24c5b02711406c3a5b30b700`), a dependency of the pinned `gpui_platform =0.3.0` |
+| Copy / diff | `vendor/gpui_platform_windows-0.3.0/` / `vendor/gpui_platform_windows-0.3.0.diff` (+285 / −50 in `src/{platform,vsync,window,events,direct_manipulation,direct_write}.rs`; three independent fixes, below) |
+| Upstream | No released fix for any of the three. (1) Same design as https://github.com/zed-industries/zed/pull/66796 (closed unmerged as a stale draft) and https://github.com/zed-industries/zed/pull/63182 (closed; "internal plans to refactor this"). (3) Same fix as https://github.com/zed-industries/zed/pull/66177 (open) and https://github.com/zed-industries/zed/pull/67787 (closed unmerged). (2) No upstream equivalent found |
+
+Measurements are in `docs/perf.md` §Windows, "Windows S3 fixes".
+
+### 1. Demand-driven vsync thread (`platform.rs`, `vsync.rs`, `window.rs`, `events.rs`, `direct_manipulation.rs`)
+
+**Why.** The `VSyncProvider` thread (`platform.rs` `begin_vsync_thread`) calls `DwmFlush` and `RedrawWindow(RDW_INVALIDATE)` on every window on every vblank. Each idle window therefore takes a `WM_PAINT` and a GPUI frame request per refresh. On the dev box's 74 Hz and 239 Hz monitors that measured 776 app wakeups/s, and 723/s on WARP, against ≤ 1/s. GPUI already has the hooks for demand-driven platforms (`PlatformWindow::schedule_frame`, `frame_waker`); Windows implemented neither.
+
+**Diff.**
+- `vsync.rs`:
+  - `FrameWake` holds the current vsync thread's handle.
+  - `FrameRequest` is one window's `wanted` flag plus the wake. `request()` sets the flag and unparks the thread on a false→true transition; `take()` consumes it.
+- `platform.rs`:
+  - The vsync loop parks while no tracked window wants a frame. It then waits for the vblank as before and invalidates only the windows whose request it takes.
+  - Presentability polling and the device-lost check run only while frames are requested.
+  - `detach_gpu` wakes the thread so it sees `stop`.
+  - The thread handle is published after spawn, followed by one wake.
+  - A new window wakes the thread once it is tracked, because GPUI asks for the first frame while the window is still being created.
+- `window.rs`:
+  - `schedule_frame` and `frame_waker` call `FrameRequest::request`.
+  - A failed `draw` (for example a lost device) requests a frame, so the device check runs.
+- `events.rs` and `direct_manipulation.rs` request frames on the paths that relied on the per-vblank invalidation:
+  - a draw deferred by `DrawCoordinator`;
+  - restoring a minimized window, and every `WM_SIZE` (this also covers a failed swap-chain resize);
+  - a Direct Manipulation contact, and every frame while its viewport is `RUNNING` or `INERTIA`.
+- OS-initiated `WM_PAINT`, the size/move-loop timer and `WM_GPUI_FORCE_UPDATE_WINDOW` call `draw_window` directly, as before.
+
+**Known difference.** A window that becomes cloaked or uncloaked while no frame is requested, for example on a virtual-desktop switch, reports its visibility change at the next requested frame, not at the next vblank.
+
+### 2. GPU device created on a thread for an explicit windowed start (`platform.rs`)
+
+**Why.** `connect_initially` → `attach_gpu` creates the D3D11 device synchronously in `Application::run`. On the RTX 5080, `D3D11CreateDevice` alone takes 240–250 ms (about 200 ms for each further device). The first frame therefore paid it after all of the app's own startup work: 518 ms p95 against < 300 ms.
+
+**Diff.**
+- `set_initial_windowing(Windowed(env))` on a platform that can show windows starts `GraphicsSession::new` on a `GpuDeviceInit` thread.
+- `Headless`, or no call at all, keeps upstream behaviour.
+- `connect_initially` leaves that device pending. `is_windowed` counts a pending device, and `detach_gpu` drops it.
+- The first `open_window` creates and shows the window without a renderer. Such a window keeps its redirection bitmap (no `WS_EX_NOREDIRECTIONBITMAP`), so `UpdateWindow` paints it black with the class brush right away. Only then does `open_window` wait for the device (`ensure_gpu` → `attach_session`, which starts the vsync thread) and call `WindowsWindowInner::attach_renderer`, which sizes the renderer to the client area.
+- `WindowsWindowState::renderer` is an `Option`; the window's renderer uses guard the `None` that can exist only during `open_window`. DirectComposition content presents over the black redirection surface: checked by screen capture, black until the first frame and then the UI.
+- A thread panic or a creation error fails `open_window`, as a failed device used to fail startup.
+- The app (`ui/window.rs`) creates GPUI with `with_windowing(Windowed(GraphicalEnvironment::detect()))` right after taking `app.lock`, before its own startup work. A tray-only start uses `Headless` and never creates a device.
+
+### 3. Fallback fonts from the app's font collection (`direct_write.rs`)
+
+**Why.** `generate_font_fallbacks` looked up `Font::fallbacks` families only in the system font collection and passed no collection to `IDWriteFontFallbackBuilder::AddMapping`. A family registered with `add_fonts` (the bundled Symbols Nerd Font Mono, the icons' only fallback) was skipped silently, so every icon drew as a missing glyph.
+
+**Diff.**
+- Each fallback family is looked up in the custom (`add_fonts`) collection first, then in the system one.
+- The mapping names the collection the family was found in.
+- `make_font_from_font_collection` passes both collections through.
+
+**Effect.** All three fixes are measured with `just perf` on Windows (`docs/perf.md`):
+- Idle wakeups went from 776/s to 69.5/s on NVIDIA; the remainder is an `nvwgf2umx.dll` driver thread, and the app's own threads are ≈ 0. On WARP they went from 723/s to 0.00/s in the settled window.
+- First frame p95 went from 518 to 389 ms on NVIDIA and from 294 to 263 ms on WARP.
+- The rail and chrome icons render.
+
+**Drop when.** For each fix separately: a `gpui_platform_windows` release has a demand-driven Windows frame loop (1), bundled fallback families (3), or an early or async device creation (2), and D25's exact pin moves to it.

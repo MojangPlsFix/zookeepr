@@ -49,8 +49,8 @@ impl ConfirmView {
     /// Builds the overlay with `Cancel` focused; the host focuses [`Focusable::focus_handle`] after opening.
     pub fn new(dialog: Dialog, cx: &mut Context<Self>) -> Self {
         Self {
+            state: DialogState::of(&dialog),
             dialog,
-            state: DialogState::default(),
             focus: cx.focus_handle(),
             resolved: false,
         }
@@ -90,6 +90,17 @@ impl ConfirmView {
                 "dialog.btn:cancel",
                 SharedString::from(crate::vm::close::CANCEL),
                 theme::FG,
+            ),
+            Button::Alternate => (
+                "dialog.btn:alternate",
+                SharedString::from(
+                    self.dialog
+                        .alternate
+                        .as_ref()
+                        .map(|a| a.label.clone())
+                        .unwrap_or_default(),
+                ),
+                theme::ERROR.color,
             ),
             Button::Confirm => (
                 "dialog.btn:action",
@@ -156,6 +167,12 @@ impl Render for ConfirmView {
             .justify_end()
             .gap(px(BUTTONS_GAP))
             .child(self.button(Button::Cancel, cx))
+            .children(
+                self.dialog
+                    .alternate
+                    .is_some()
+                    .then(|| self.button(Button::Alternate, cx)),
+            )
             .child(self.button(Button::Confirm, cx));
         let dialog = div()
             .id("dialog")

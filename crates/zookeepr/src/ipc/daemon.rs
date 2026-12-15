@@ -13,14 +13,16 @@ use zookeepr_proto::model::EnvId;
 
 use super::clock::{CLOCK_HOOK, DaemonClock, parse_clock_file, real_wall_ms};
 use super::core_file::CoreFile;
+use super::keeper::{INTEROP_LAUNCHER_HOOK, Shell};
 use super::platform;
 use super::server::{Config, CoreLock, Lifecycle, Server};
 use crate::core::boot::{BOOT_ID_HOOK, BootFacts, parse_hook};
 use crate::core::dispatch::StopKind;
 use crate::core::info::{
-    BUILD, DaemonInfo, OUTER_KILL_JOB, OUTER_KILL_JOB_NOTE, PROTO_HOOK, env_info, kills_on_close, layout_paths,
-    proto_override,
+    BUILD, DaemonInfo, NO_INTEROP, OUTER_KILL_JOB, OUTER_KILL_JOB_NOTE, PROTO_HOOK, env_info, kills_on_close,
+    layout_paths, proto_override, wsl_distro,
 };
+use crate::core::keeper::{self, Keeper};
 use crate::core::lifecycle::{self, Drain, final_state, load_of};
 use crate::core::queue::{QUEUE_CAP_HOOK, queue_cap};
 use crate::core::startup::{self, CORE_VERSION, CoreRecord, Facts, StartIo, reconcile_state};
@@ -131,6 +133,14 @@ fn daemon_info(layout: &Layout) -> DaemonInfo {
         warnings: crate::pty::warnings(),
         paths: layout_paths(layout),
     };
+    // WSL without interop (`[interop] enabled=false`): no keeper can be launched (P2).
+    if wsl_distro(&info.env).is_some() && var("WSL_INTEROP").is_none_or(|v| v.is_empty()) {
+        info.no_interop();
+        tracing::warn!(
+            code = NO_INTEROP,
+            "WSL_INTEROP is unset: no keeper can be launched; terminals won't survive closing WSL windows"
+        );
+    }
     // Windows: the launcher left the app's job, but a host's kill-on-close job it could not leave still holds the
     // daemon (RA-F8). Logged once, here; reported in `welcome`, `core.status` and the `core` banner.
     if kills_on_close(platform::sys_job_limits()) {
@@ -141,6 +151,26 @@ fn daemon_info(layout: &Layout) -> DaemonInfo {
         );
     }
     info
+}
+
+/// The keeper of a WSL daemon (D7, P1, P7): `<automount root>c/Windows/System32/wsl.exe -d <distro> --exec
+/// [env ZOOKEEPR_HOME=…] <this executable> core keepalive`, first launched at `now`. The daemon is a WSL one, and
+/// reports `degraded` without a keeper, exactly when `info.env` names a distro; interop counts as available exactly
+/// when `info` has no `no_interop` warning.
+fn keeper_shell(layout: &Layout, info: &DaemonInfo, probe: &Probe, now: u64) -> Shell {
+    let distro = wsl_distro(&info.env);
+    let interop = !info.warnings.iter().any(|w| w == NO_INTEROP);
+    let command = std::env::current_exe().ok().and_then(|bin| {
+        let home = layout.home.as_ref().map(|h| h.to_string_lossy().into_owned());
+        let argv = keeper::keeper_argv(
+            &keeper::wsl_exe(&probe.automount_root),
+            distro.unwrap_or_default(),
+            home.as_deref(),
+            &bin.to_string_lossy(),
+        );
+        keeper::launch_command(&argv, hook(INTEROP_LAUNCHER_HOOK).as_deref())
+    });
+    Shell::new(Keeper::new(distro.is_some(), interop, now), command)
 }
 
 /// The start IO over the real store.
@@ -161,6 +191,8 @@ struct RealStart {
     /// The environment probe of this start (M1.W6).
     probe: Arc<Probe>,
     info: DaemonInfo,
+    /// The WSL keeper, handed to the server at bind.
+    keeper: Option<Shell>,
     clock: Arc<DaemonClock>,
 }
 
@@ -237,14 +269,15 @@ impl StartIo for RealStart {
         let core_file = Arc::new(CoreFile::new(core.clone(), Arc::clone(&self.core_writer)));
         self.core_file = Some(Arc::clone(&core_file));
         let shell_dir = self.shell_dir.clone();
+        let keeper = self.keeper.take().unwrap_or_else(Shell::off);
         Server::start_core(
             lock,
             config,
             life,
             core_file,
-            shell_dir,
-            Arc::clone(&self.probe),
+            (shell_dir, Arc::clone(&self.probe)),
             service,
+            keeper,
         )
         .map_err(|err| format!("{}: {err}", self.socket.display()))
     }
@@ -361,6 +394,7 @@ pub fn run() -> i32 {
         lock: Some(lock),
         socket: layout.socket.clone(),
         shell_dir: shell_integration::shell_dir(&layout.core_version_dir(BUILD)),
+        keeper: Some(keeper_shell(&layout, &info, &probe, clock.mono_ms())),
         probe,
         info,
         clock,

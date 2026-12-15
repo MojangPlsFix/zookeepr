@@ -112,11 +112,17 @@ fn folder_project_add_and_list() {
     assert_eq!(p.project.root.as_str(), notes);
     assert_eq!(p.project.kind, ProjectKind::Folder);
     assert!(p.project.id.as_str().starts_with("p_") && p.project.id.as_str().len() == 10);
+    let main = svc.worktrees(Some("notes")).unwrap().remove(0);
     assert_eq!(
         out.events,
-        vec![ProjectEvent::Upsert {
-            project: Box::new(p.clone())
-        }]
+        vec![
+            ProjectEvent::Upsert {
+                project: Box::new(p.clone())
+            },
+            ProjectEvent::UpsertWorktree {
+                worktree: Box::new(main)
+            }
+        ]
     );
     assert_eq!(svc.list_projects(), vec![p.clone()]);
     let wire = serde_json::to_value(p).unwrap();
@@ -185,7 +191,7 @@ fn state_file_exists_with_version_and_env_after_open() {
     let tmp = TempDir::new();
     let _svc = open_with(&tmp, EnvId::Wsl("Test".into()));
     let doc = json(&tmp.state());
-    assert_eq!(doc["version"], 1);
+    assert_eq!(doc["version"], 2);
     assert_eq!(doc["env"], "wsl:Test");
     assert_eq!(doc["projects"], Value::Array(vec![]));
 }
@@ -228,7 +234,10 @@ fn remove_forgets_projects_and_terminals_but_touches_no_directory() {
     svc.add_terminal(term(9, &b)).unwrap();
     let out = svc.remove_project("a").unwrap();
     assert_eq!(out.value, [1, 2, 3].map(TermId::from_u32));
-    assert!(matches!(out.events[0], ProjectEvent::Remove { .. }));
+    assert!(matches!(
+        out.events[..2],
+        [ProjectEvent::RemoveWorktree { .. }, ProjectEvent::Remove { .. }]
+    ));
     assert_eq!(fs::read(TempDir::child(&a, "keep.txt")).unwrap(), b"keep");
     let doc = json(&tmp.state());
     assert_eq!(doc["projects"].as_array().unwrap().len(), 1);
@@ -324,7 +333,7 @@ fn both_files_bad_starts_empty_and_publishes_a_fresh_file() {
     assert_eq!(report.source, Source::Empty);
     assert!(!report.problems.is_empty());
     assert!(svc.list_projects().is_empty());
-    assert_eq!(json(&file)["version"], 1);
+    assert_eq!(json(&file)["version"], 2);
     let quarantined = fs::read_dir(file.parent().unwrap())
         .unwrap()
         .filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().contains(".corrupt-"))
@@ -395,9 +404,9 @@ fn project_references_resolve_by_name_and_id() {
     let mut svc = open(&tmp);
     let a = svc.add_project(&tmp.dir("a"), None, true).unwrap().value;
     svc.add_project(&tmp.dir("b"), None, true).unwrap();
-    let wts = svc.worktrees(a.project.id.as_str()).unwrap();
+    let wts = svc.worktrees(Some(a.project.id.as_str())).unwrap();
     assert_eq!(wts.len(), 1);
-    assert!(wts[0].is_main);
+    assert!(wts[0].main);
     assert_eq!(wts[0].path, a.project.root);
     let out = svc.update_project_order("b", 0).unwrap();
     assert_eq!(out.events.len(), 2);
@@ -557,4 +566,195 @@ fn terminal_moves_stay_inside_their_worktree() {
         svc.move_terminal(&TermId::from_u32(9), 0).unwrap_err().code,
         ErrorCode::TerminalNotFound
     );
+}
+
+/// The `workspace.json` an M1 daemon wrote: version 1, plain-folder projects only.
+fn m1_document(root: &str) -> Value {
+    serde_json::json!({
+        "version": 1, "env": "native",
+        "projects": [{ "id": "p_0000000a", "name": "notes", "alias": "My notes", "root": root, "kind": "folder",
+                       "order": 0, "worktrees": [{ "path": root, "tab_order": ["t_00000001"] }] }],
+        "terminals": [{ "id": "t_00000001", "worktree": root, "kind": { "type": "shell" }, "argv": ["sh"],
+                        "start_cwd": root, "last_cwd": null, "title_user": null, "size": [80, 24],
+                        "state": { "type": "lost" }, "created_by": { "type": "app" } }]
+    })
+}
+
+#[test]
+fn m1_workspace_json_migrates_forward() {
+    let tmp = TempDir::new();
+    let notes = tmp.dir("notes");
+    let file = tmp.state();
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, serde_json::to_vec(&m1_document(&notes)).unwrap()).unwrap();
+    let (mut svc, report) = Service::open(store_env(), file.clone(), EnvId::Native, cfg!(windows), ids()).unwrap();
+    assert_eq!(report.migrated_from, Some(1));
+    let doc = json(&file);
+    assert_eq!(doc["version"], 2);
+    let mut expected = m1_document(&notes);
+    expected["version"] = 2.into();
+    let reloaded: zookeepr::model::Workspace = serde_json::from_value(expected).unwrap();
+    assert_eq!(svc.workspace().projects, reloaded.projects);
+    assert_eq!(svc.workspace().terminals, reloaded.terminals);
+    let p = &svc.list_projects()[0].project;
+    assert_eq!((p.name.as_str(), p.alias.as_deref()), ("notes", Some("My notes")));
+    let wts = svc.worktrees(Some("notes")).unwrap();
+    assert!(wts.len() == 1 && wts[0].main && wts[0].path.as_str() == notes);
+    // The migrated model takes new work and stays at version 2.
+    svc.add_project(&tmp.dir("b"), None, true).unwrap();
+    assert_eq!(json(&file)["version"], 2);
+    assert_eq!(svc.list_projects().len(), 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlinked_folder_is_the_same_project() {
+    let tmp = TempDir::new();
+    let mut svc = open(&tmp);
+    let app = tmp.dir("src/app");
+    let link = TempDir::child(&tmp.dir("links"), "app");
+    std::os::unix::fs::symlink(&app, &link).unwrap();
+    let first = svc.add_project(&app, None, true).unwrap().value;
+    let before = fs::read(tmp.state()).unwrap();
+    let again = svc.add_project(&link, Some("other"), true).unwrap();
+    assert!(again.events.is_empty());
+    assert_eq!(again.value, first);
+    assert_eq!(fs::read(tmp.state()).unwrap(), before);
+    assert_eq!(svc.list_projects().len(), 1);
+}
+
+fn listed(path: &str, branch: &str) -> zookeepr::model::Listed {
+    zookeepr::model::Listed {
+        path: path.to_owned(),
+        head: zookeepr::model::Head::Branch(branch.to_owned()),
+        locked: None,
+        prunable: None,
+    }
+}
+
+#[test]
+fn git_worktree_order_persists_and_git_facts_are_never_written() {
+    let tmp = TempDir::new();
+    let app = tmp.dir("src/app");
+    let (a, b) = (tmp.dir("wt/a"), tmp.dir("wt/b"));
+    let repo = zookeepr::model::GitRoot {
+        root: app.clone(),
+        default_branch: Some("main".to_owned()),
+    };
+    let b_id = {
+        let mut svc = open(&tmp);
+        let p = svc.add_git_project(&repo, None).unwrap().value;
+        assert_eq!(p.project.kind, ProjectKind::Git);
+        assert_eq!(p.project.default_branch.as_deref(), Some("main"));
+        svc.sync_worktrees("app", &[listed(&app, "main"), listed(&a, "a"), listed(&b, "b")])
+            .unwrap();
+        let b_id = svc.worktrees(Some("app")).unwrap()[2].id.clone();
+        svc.update_worktree_order(b_id.as_str(), 1).unwrap();
+        // Facts and status alone write nothing.
+        let before = fs::read(tmp.state()).unwrap();
+        svc.sync_worktrees("app", &[listed(&app, "main"), listed(&a, "x"), listed(&b, "b")])
+            .unwrap();
+        let status = Some(zookeepr_proto::model::GitStatus::default());
+        assert_eq!(svc.set_worktree_status(b_id.as_str(), status).unwrap().events.len(), 1);
+        assert_eq!(fs::read(tmp.state()).unwrap(), before);
+        svc.add_terminal(term(1, &a)).unwrap();
+        b_id
+    };
+    let mut svc = open(&tmp);
+    let wts = svc.worktrees(Some("app")).unwrap();
+    let paths: Vec<&str> = wts.iter().map(|w| w.path.as_str()).collect();
+    assert_eq!(paths, [app.as_str(), b.as_str(), a.as_str()]);
+    assert_eq!(wts[1].id, b_id);
+    assert!(wts.iter().all(|w| w.branch.is_none() && w.status.is_none()));
+    assert_eq!(svc.list_projects()[0].project.default_branch.as_deref(), Some("main"));
+    // `a` vanished: its terminal record is gone from disk when the call returns.
+    let out = svc
+        .sync_worktrees("app", &[listed(&app, "main"), listed(&b, "b")])
+        .unwrap();
+    assert_eq!(out.value, [TermId::from_u32(1)]);
+    let doc = json(&tmp.state());
+    assert_eq!(doc["terminals"], Value::Array(vec![]));
+    assert_eq!(doc["projects"][0]["worktrees"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        svc.update_worktree_order("w_00000000", 0).unwrap_err().code,
+        ErrorCode::WorktreeNotFound
+    );
+}
+
+#[test]
+fn metadata_is_debounced_image_icons_must_exist_and_everything_survives_reopen() {
+    use zookeepr::model::Choices;
+    let tmp = TempDir::new();
+    let notes = tmp.dir("notes");
+    let img = tmp.dir("img");
+    let zebra = TempDir::child(&img, "zebra.svg");
+    fs::write(&zebra, "<svg/>").unwrap();
+    fn icon(icon: &str) -> Choices<'_> {
+        Choices {
+            icon: Some(icon),
+            color: None,
+        }
+    }
+    {
+        let mut svc = open(&tmp);
+        svc.add_project(&notes, None, true).unwrap();
+        let on_disk = fs::read(tmp.state()).unwrap();
+        let view = svc.rename_project("notes", Some("Notes"), icon(&zebra)).unwrap().value;
+        let image = zookeepr_proto::model::Icon::Image(zookeepr_proto::model::EnvPath(zebra.clone()));
+        assert_eq!(view.project.icon, Some(image));
+        fs::create_dir_all(TempDir::child(&img, "dir.svg")).unwrap();
+        for bad in [TempDir::child(&img, "missing.png"), TempDir::child(&img, "dir.svg")] {
+            let err = svc.rename_project("notes", None, icon(&bad)).unwrap_err();
+            assert_eq!(err.code, ErrorCode::InvalidName, "{bad}");
+        }
+        let group = Choices {
+            icon: Some("md-owl"),
+            color: Some("#A1B2C3"),
+        };
+        svc.create_group("notes", "Pets", group).unwrap();
+        let main = svc.worktrees(Some("notes")).unwrap()[0].id.clone();
+        assert_eq!(
+            svc.move_worktree(main.as_str(), "Pets").unwrap().value.group.as_deref(),
+            Some("Pets")
+        );
+        svc.rename_worktree(main.as_str(), "Main").unwrap();
+        svc.rename_group("notes", "Pets", Some("Zoo"), Choices::default())
+            .unwrap();
+        svc.create_group("notes", "Gone", Choices::default()).unwrap();
+        svc.remove_group("notes", "Gone").unwrap();
+        // Cosmetic: nothing is on disk before the debounced write.
+        assert_eq!(fs::read(tmp.state()).unwrap(), on_disk);
+        svc.writer().flush().unwrap();
+        let doc = json(&tmp.state());
+        let p = &doc["projects"][0];
+        assert_eq!(
+            (p["name"].as_str(), p["alias"].as_str()),
+            (Some("notes"), Some("Notes"))
+        );
+        assert_eq!(
+            p["groups"],
+            serde_json::json!([{"name": "Zoo", "icon": {"nf": "md-owl"}, "color": "#a1b2c3"}])
+        );
+        assert_eq!(p["worktrees"][0]["group"], "Zoo");
+        assert_eq!(p["worktrees"][0]["alias"], "Main");
+    }
+    fs::remove_file(&zebra).unwrap();
+    let mut svc = open(&tmp);
+    let p = svc.list_projects().remove(0).project;
+    assert_eq!(p.alias.as_deref(), Some("Notes"));
+    assert!(
+        matches!(p.icon, Some(zookeepr_proto::model::Icon::Image(_))),
+        "a deleted image still loads"
+    );
+    let wt = svc.worktrees(Some("notes")).unwrap().remove(0);
+    assert_eq!((wt.name.as_str(), wt.group.as_deref()), ("Main", Some("Zoo")));
+    let clear = Choices {
+        icon: Some("none"),
+        color: Some("none"),
+    };
+    svc.rename_project("notes", None, clear).unwrap();
+    svc.writer().flush().unwrap();
+    let doc = json(&tmp.state());
+    assert!(doc["projects"][0].get("icon").is_none() && doc["projects"][0].get("color").is_none());
+    assert_eq!(doc["projects"][0]["alias"], "Notes");
 }

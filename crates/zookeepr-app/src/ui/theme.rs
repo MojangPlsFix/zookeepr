@@ -202,6 +202,80 @@ pub const BLOCKED_TEXT_SIZE: f32 = 14.0;
 /// R10: the same weight as the codicons.
 pub const BLOCKED_TEXT_WEIGHT: u16 = 400;
 
+// Project and group icons (D31, R8).
+
+/// The eight muted swatches a project or group colour names (`[swatches]`, picker order), `0xRRGGBB`. A colour
+/// tints only a glyph icon.
+pub const SWATCHES: [(&str, u32); 8] = [
+    ("clay", 0xbe8874),
+    ("sand", 0xb69d7c),
+    ("olive", 0x9fa578),
+    ("sage", 0x84a484),
+    ("teal", 0x76a7a7),
+    ("slate", 0x8696bb),
+    ("iris", 0x9992bf),
+    ("rose", 0xb889a1),
+];
+
+/// The curated icon set (`[icons] curated`, grid order: 30 animals, then general glyphs), Symbols Nerd Font
+/// Material Design glyphs by their name without the `md-` prefix.
+pub const CURATED_ICONS: [(&str, char); 48] = [
+    ("owl", '\u{f03d2}'),
+    ("horse", '\u{f15bf}'),
+    ("cat", '\u{f011b}'),
+    ("dog", '\u{f0a43}'),
+    ("penguin", '\u{f0ec0}'),
+    ("turtle", '\u{f0cd7}'),
+    ("rabbit", '\u{f0907}'),
+    ("elephant", '\u{f07c6}'),
+    ("snake", '\u{f150e}'),
+    ("bee", '\u{f0fa1}'),
+    ("butterfly", '\u{f1589}'),
+    ("duck", '\u{f01e5}'),
+    ("fish", '\u{f023a}'),
+    ("jellyfish", '\u{f0f01}'),
+    ("kangaroo", '\u{f1558}'),
+    ("spider", '\u{f11ea}'),
+    ("bird", '\u{f15c6}'),
+    ("unicorn", '\u{f15c2}'),
+    ("koala", '\u{f173f}'),
+    ("panda", '\u{f03da}'),
+    ("pig", '\u{f0401}'),
+    ("cow", '\u{f019a}'),
+    ("sheep", '\u{f0cc6}'),
+    ("dolphin", '\u{f18b4}'),
+    ("shark", '\u{f18ba}'),
+    ("bat", '\u{f0b5f}'),
+    ("ladybug", '\u{f082d}'),
+    ("snail", '\u{f1677}'),
+    ("rodent", '\u{f1327}'),
+    ("seal", '\u{f047a}'),
+    ("folder", '\u{f0256}'),
+    ("code", '\u{f0169}'),
+    ("flask", '\u{f0096}'),
+    ("globe", '\u{f01e7}'),
+    ("terminal", '\u{f018d}'),
+    ("rocket", '\u{f14df}'),
+    ("package", '\u{f03d7}'),
+    ("book", '\u{f14f7}'),
+    ("database", '\u{f1632}'),
+    ("server", '\u{f048b}'),
+    ("cloud", '\u{f0163}'),
+    ("home", '\u{f06a1}'),
+    ("heart", '\u{f02d5}'),
+    ("star", '\u{f04d2}'),
+    ("lightbulb", '\u{f0336}'),
+    ("key", '\u{f030b}'),
+    ("palette", '\u{f0e0c}'),
+    ("briefcase", '\u{f0814}'),
+];
+
+/// `[icons] default_project_icon` (`folder`), drawn `muted` (R8, AC-TREE-07).
+pub const DEFAULT_PROJECT_ICON: char = '\u{f0256}';
+/// `[icons] chevron_down` / `chevron_right`: an unfolded / folded project or group (R8).
+pub const CHEVRON_DOWN: char = '\u{eab4}';
+pub const CHEVRON_RIGHT: char = '\u{eab6}';
+
 /// A terminal colour scheme: ANSI 0-15, default foreground/background and the block cursor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TerminalPalette {
@@ -317,6 +391,42 @@ mod tests {
         assert_eq!(float(metrics, "radius_max"), RADIUS_MAX);
         assert_eq!(float(metrics, "focus_outline"), FOCUS_OUTLINE);
         assert_eq!(float(metrics, "caret_width"), CARET_WIDTH);
+    }
+
+    #[test]
+    fn icon_tokens_equal_ui_spec() {
+        let spec = spec();
+        let swatches = table(&spec, "swatches");
+        let order: Vec<&str> = swatches["order"]
+            .as_array()
+            .expect("swatches.order")
+            .iter()
+            .filter_map(toml::Value::as_str)
+            .collect();
+        let ours: Vec<&str> = SWATCHES.iter().map(|(n, _)| *n).collect();
+        assert_eq!(ours, order);
+        for (name, rgb) in SWATCHES {
+            assert_eq!(hex(&swatches[name]), Some(Color::hex(rgb)), "{name}");
+        }
+        let icons = table(&spec, "icons");
+        let cp = |v: &toml::Value| {
+            let hex = v.as_str().expect("codepoint");
+            char::from_u32(u32::from_str_radix(hex, 16).expect("hex")).expect("char")
+        };
+        let curated: Vec<(&str, char)> = icons["curated"]
+            .as_array()
+            .expect("icons.curated")
+            .iter()
+            .map(|e| (e["name"].as_str().expect("name"), cp(&e["cp"])))
+            .collect();
+        assert_eq!(CURATED_ICONS.to_vec(), curated);
+        assert_eq!(cp(&icons["chevron_down"]), CHEVRON_DOWN);
+        assert_eq!(cp(&icons["chevron_right"]), CHEVRON_RIGHT);
+        let default = icons["default_project_icon"].as_str().expect("default_project_icon");
+        assert_eq!(
+            curated.iter().find(|(n, _)| *n == default).map(|(_, c)| *c),
+            Some(DEFAULT_PROJECT_ICON)
+        );
     }
 
     #[test]

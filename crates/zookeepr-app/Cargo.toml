@@ -18,6 +18,9 @@ gui = ["dep:gpui", "dep:gpui_platform", "dep:zbus"]
 # UI test hooks (ui/TEST-PLAN.md §2): GPUI's test platform, `--fixture`, `ui_id` recording. Never in release builds.
 # Also the harness's wgpu text system, a normal dependency only because dev-dependencies cannot be optional.
 ui-test = ["gui", "gpui/test-support", "gpui_platform/test-support", "dep:gpui_renderer_wgpu"]
+# E2E hooks (testing/E2E.md §2.6, M2.X3): `--e2e-control stdio`, the headless app driven by `AppDriver`. Never in
+# release builds (`just no-test-hooks`).
+test-hooks = ["ui-test"]
 
 [dependencies]
 # GUI toolkit, exact D25 pins. `gpui_platform`'s default is only `multithreaded`, so `x11` + `wayland` are explicit.
@@ -34,6 +37,10 @@ toml = "1"
 # vm/text_edit.rs (M1.U18): grapheme-cluster and word boundaries for the single-line input.
 unicode-segmentation = "1"
 
+# vm/edit.rs (M2.U5, AC-MODAL-15): inflates the embedded Symbols Nerd Font glyph-name table on the first Custom icon
+# search. Already in the tree through GPUI's `png`/`image` (same 0.8 line), so nothing new is vendored.
+miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
+
 # The app state dir (`ui.json`, M1.U3) from the shared instance layout (D52); pure, no I/O (D14). Read by `ui/window.rs`.
 # Also `vm/config.rs` (`Config::core_settings` → the `core.settings` wire type), so it is not behind `gui`.
 zookeepr-proto.workspace = true
@@ -46,6 +53,9 @@ zookeepr-vt.workspace = true
 # the same pins as `zookeepr`, so nothing new enters the tree.
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "std"] }
+# `wsl_deploy.rs` (M1.W2, D54): the SHA-256 the WSL deploy script verifies before publishing the bundled core; already
+# in the tree (the UI harness's golden approval hashes, TEST-PLAN §5).
+sha2 = "0.11"
 
 [dev-dependencies]
 zookeepr-testkit.workspace = true
@@ -57,8 +67,6 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 log = { version = "0.4", features = ["std"] }
 # UI harness: cross-thread event channel for fake-daemon pumps (AppDriver pattern, docs/spikes/b-gpui.md §5).
 futures = { version = "0.3.34", default-features = false, features = ["std"] }
-# UI harness: golden approval hashes in APPROVALS.toml (TEST-PLAN §5).
-sha2 = "0.11"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # UI harness (`ui-test` only): the embedded-fonts-only text system (`new_without_system_fonts`, TEST-PLAN §1.2 rule 1).
@@ -72,7 +80,9 @@ zbus = { version = "5", default-features = false, features = ["async-io", "block
 # `JobObjects` + `Security` + `Diagnostics_ToolHelp` (M1.T13, `win_job.rs`): the bridge job and resuming a suspended child.
 # `UI_Shell` + `UI_WindowsAndMessaging` + `Graphics_Gdi` + `System_LibraryLoader` (M1.U23, M1.U24, `tray_sys/windows.rs`):
 # the `Shell_NotifyIconW` tray, its hidden window and menu, the icon bitmap, and the HKCU Run value.
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Registry", "Win32_System_Services", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_System_Diagnostics_ToolHelp", "Win32_Security", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader"] }
+# `System_Console` + `Storage_FileSystem` (D13, `main.rs`): the GUI-subsystem app attaches to its parent's console
+# for `--version` and usage errors.
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Registry", "Win32_System_Services", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_System_Diagnostics_ToolHelp", "Win32_Security", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_System_Console", "Win32_Storage_FileSystem"] }
 
 # The GUI binary; `--no-default-features` builds the library alone.
 [[bin]]
@@ -145,6 +155,18 @@ required-features = ["gui"]
 [[test]]
 name = "windows_job"
 path = "tests/windows_job.rs"
+required-features = ["gui"]
+
+# The WSL deploy (M1.W2, AC-WSL-01 – 05, 26 – 29, 31): Windows through `wsl.exe` into the throwaway distro named by
+# `ZOOKEEPR_TEST_WSL_DISTRO` (skipped without it); Linux under `/bin/sh` in a temp HOME.
+[[test]]
+name = "int_wsl_deploy"
+path = "tests/int_wsl_deploy.rs"
+
+# Windows close-to-tray on the real platform (M1.U23, D12, D13): close keeps the process and icon, Open restores.
+[[test]]
+name = "tray_windows"
+path = "tests/tray_windows.rs"
 required-features = ["gui"]
 
 # The Linux StatusNotifierItem (M1.U23) on a private `dbus-daemon --session` with a fake watcher.

@@ -1,114 +1,319 @@
-//! The minimal project list (M1.U22; R1, R8, R9, R16; `layout-c3.html`, `flows-v3.html` f3-empty) and the palette
-//! text step ("Add project" path, "Rename tab" name).
+//! The PROJECTS tree (M2.U1; R1–R3, R8, R9, R16; `layout-c3.html` c3-main, c3-keyboard; `flows-v3.html` f3-empty).
 //!
-//! [`ProjectsView`] paints a [`ProjectList`] as the panel body: the `Projects` header with its count, one 24 px row
-//! per project with the current one filled (R1), or the empty state (one muted line and the `Add project…` text
-//! action, R16). Text sizes and row heights follow the UI zoom ([`UiZoom`]); widths and icons do not. It emits
-//! [`ProjectsEvent`]s; the root view decides what they do. [`TextPrompt`] is the one-line text step overlay in the
-//! palette's geometry; it emits [`PromptEvent`]s. Which project is selected and what a key does in the prompt are
-//! decided in `vm/projects.rs`.
+//! [`ProjectsView`] paints a [`Tree`] as the panel body: the `Projects` header with its count, then one
+//! `metrics.row_height` row per visible project, group and worktree in a `uniform_list`, or the empty state (one
+//! muted line and the `Add project…` text action, R16). A row is indented `indent_base + level × indent_step`;
+//! projects and groups read chevron · icon · name, worktrees glyph slot · name · branch (aliased only) · counters
+//! (AC-TREE-02, AC-TREE-04). The current worktree is filled `fill_selected` with its name `fg_strong` (R1), hover
+//! fills `fill_hover` (R2), and the keyboard cursor is a 1 px inset `muted` outline drawn only while the tree has
+//! keyboard focus from the keyboard (R3); no bars, no tinted blocks. Text sizes and row heights follow the UI zoom
+//! ([`UiZoom`]); widths, indents and icons do not. It emits [`ProjectsEvent`]s; the root view decides what they
+//! do. What a key or click does to the tree is decided in `vm/tree.rs`.
+
+use std::ops::Range;
 
 use gpui::{
-    AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement as _,
-    IntoElement, KeyDownEvent, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, div, font, prelude::FluentBuilder as _, px,
+    AnyElement, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable as _, FontWeight,
+    HighlightStyle, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, ScrollStrategy,
+    SharedString, StatefulInteractiveElement as _, Styled as _, StyledText, UniformListScrollHandle, Window, div, img,
+    prelude::FluentBuilder as _, px, uniform_list,
 };
 
 use crate::{
-    font_files,
     ui::{
-        fonts::ui_font,
+        actions::chord_from_keystroke,
+        fonts::{mono_font, ui_font},
+        panel_search::{PanelSearch, SearchEvent},
         root::UiZoom,
+        tabs::tooltip,
         test_ids::ui_id,
-        text_input::{TextInput, TextInputEvent, TextInputStyle},
-        theme::{self, RowState},
+        theme::{self, Color, RowState},
     },
     vm::{
-        keymap::PaletteKey,
+        filter::Marks,
+        keymap::{self, Focus, Keymap, Route},
         metrics::ZoomStep,
-        projects::{PathPrompt, ProjectList, ProjectRow, ProjectsSource, PromptOutcome},
+        tree::{Folder, IconDraw, Outcome, Reorder, Row, RowKey, RowKind, Tree, WorktreeRow, icon_draw, tint},
     },
 };
+use zookeepr_proto::model::{ProjectView, Worktree};
 
 /// `metrics.row_height`.
 const ROW_HEIGHT: f32 = 24.0;
 /// `metrics.panel_side_padding`.
 const SIDE_PADDING: f32 = 12.0;
 /// `metrics.panel.section_header_height` and `section_header_gap`; the header sits `filter_margin_bottom` below
-/// the head until the filter row arrives (M2.U7), as f3-empty draws it.
+/// the head until the filter row arrives (M2.U4), as f3-empty draws it.
 const HEADER_HEIGHT: f32 = 24.0;
 const HEADER_GAP: f32 = 4.0;
 const HEADER_MARGIN_TOP: f32 = 8.0;
-/// `type.roles.section_header` size, `type.weight_emphasis` is 600; the header weight is 500.
+/// `type.roles.section_header` size and weight.
 const HEADER_SIZE: f32 = 12.0;
 const HEADER_WEIGHT: u16 = 500;
+/// `metrics.indent_base`, `metrics.indent_step`: a row's content starts at `base + level × step` (AC-TREE-01).
+const INDENT_BASE: f32 = 12.0;
+const INDENT_STEP: f32 = 16.0;
+/// `metrics.tree.padding_right`.
+const PADDING_RIGHT: f32 = 12.0;
+/// `metrics.tree.lead` (the glyph or chevron slot) and `metrics.tree.lead_margin`.
+const LEAD: f32 = 16.0;
+const LEAD_MARGIN: f32 = 4.0;
+/// `metrics.icon_small`: the chevron.
+const ICON_SMALL: f32 = 12.0;
 /// `metrics.icon_box` and `metrics.tree.project_icon_margin`.
 const ICON_BOX: f32 = 14.0;
 const ICON_MARGIN: f32 = 8.0;
-/// `ui-spec [icons.project] default_project_icon = "folder"` (md-folder).
-const FOLDER_GLYPH: char = '\u{f0256}';
+/// `limits.custom_icon_px`: an image icon, untinted (AC-TREE-09).
+const CUSTOM_ICON: f32 = 16.0;
+/// `metrics.tree.branch_margin`, `metrics.tree.counters_padding`.
+const BRANCH_MARGIN: f32 = 8.0;
+const COUNTERS_PADDING: f32 = 8.0;
+/// `type.roles.row` (groups, worktrees) and `type.roles.project_name`: 13 px, weight 400 / 500.
+const ROW_TEXT_SIZE: f32 = 13.0;
+const ROW_WEIGHT: u16 = 400;
+const PROJECT_WEIGHT: u16 = 500;
+/// `type.roles.branch`, `type.roles.git_counters`: JetBrains Mono 12 px, `muted`.
+const MONO_SIZE: f32 = 12.0;
+/// The branch gives way before the name (AC-TREE-06): CSS `flex: 0 1000 auto` against the name's `0 1 auto`.
+const BRANCH_SHRINK: f32 = 1000.0;
 /// `copy.section_projects`, `copy.empty_projects`, `copy.empty_projects_action`.
 pub const HEADER_TITLE: &str = "Projects";
 pub const EMPTY_LINE: &str = "No projects added.";
 pub const EMPTY_ACTION: &str = "Add project…";
-/// The prompt's step path, by symmetry with `copy.palette_new_worktree_path` (`New worktree ›`).
-pub const PROMPT_PATH: &str = "Add project ›";
+/// `copy.no_matches` (AC-PANEL-12).
+pub const NO_MATCHES: &str = "No matches";
+/// `type.roles.match`: matched characters (R4).
+const MATCH_WEIGHT: f32 = 600.0;
+/// `type.roles.ancestor`: a filtered row shown only for its matches (AC-PANEL-08).
+const ANCESTOR_WEIGHT: u16 = 400;
+/// The action that focuses the filter; its chord goes in the filter's tooltip (`copy.tooltip_filter`).
+const PANEL_SEARCH: &str = "panel.search";
 
-/// What the list asks of the root view.
+/// What the tree asks of the root view.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProjectsEvent {
-    /// The user selected the project with this id (the selection changed).
+    /// The current worktree changed (a click, Enter, `worktree.next/prev`, or the previous one went away): the
+    /// strip shows its tabs.
     Selected(String),
+    /// A worktree was opened (click, Enter): focus goes to its terminal.
+    Opened(String),
+    /// Escape in the tree: focus returns to the terminal.
+    Leave,
+    /// `Delete` on a project or worktree row: its remove action with the row as target.
+    Remove(RowKey),
+    /// `Ctrl+Shift+↑/↓`: `project.update` / `worktree.update {id, order}`.
+    Reorder(Reorder),
+    /// A project or group folded or unfolded: the folded set (`ui.json` `collapsed_projects`).
+    Folded(Vec<String>),
     /// `Add project…` was activated (click or Enter): open the path prompt.
     AddRequested,
 }
 
 pub struct ProjectsView {
-    list: ProjectList,
+    tree: Tree,
+    /// The tree's keyboard focus (one stop; the cursor moves inside it).
+    focus: FocusHandle,
     add_focus: FocusHandle,
+    scroll: UniformListScrollHandle,
+    /// Which chords are global and so pass the focused tree by (D29).
+    keymap: Keymap,
+    /// The panel filter (M2.U4), above the tree while there are projects.
+    search: Entity<PanelSearch>,
 }
 
 impl EventEmitter<ProjectsEvent> for ProjectsView {}
 
 impl ProjectsView {
     pub fn new(cx: &mut Context<Self>) -> Self {
+        let search = cx.new(PanelSearch::new);
+        cx.subscribe(&search, |this, _, event: &SearchEvent, cx| match event {
+            SearchEvent::Changed(query) => {
+                this.tree.set_query(query);
+                this.scroll.scroll_to_item(0, ScrollStrategy::Top);
+                cx.notify();
+            }
+            SearchEvent::Leave => cx.emit(ProjectsEvent::Leave),
+        })
+        .detach();
+        let keymap = Keymap::defaults();
+        let chord = keymap.chord_for(PANEL_SEARCH).map(|c| c.to_string());
+        search.update(cx, |s, _| s.set_chord(chord));
         Self {
-            list: ProjectList::default(),
+            tree: Tree::default(),
+            focus: cx.focus_handle().tab_stop(true),
             add_focus: cx.focus_handle().tab_stop(true),
+            scroll: UniformListScrollHandle::new(),
+            keymap,
+            search,
         }
     }
 
-    pub fn list(&self) -> &ProjectList {
-        &self.list
+    /// `panel.search` (`Ctrl+Shift+F`, AC-PANEL-06): keyboard focus in the filter, when it is shown.
+    pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tree.count().is_some() {
+            window.focus(&self.search.focus_handle(cx), cx);
+        }
+        cx.notify();
     }
 
-    /// Replaces the rows from `source`; a selection that moved because its project went away is announced.
-    pub fn refresh(&mut self, source: &dyn ProjectsSource, cx: &mut Context<Self>) {
-        if self.list.refresh(source)
-            && let Some(id) = self.list.selected_id()
+    /// Whether the filter has keyboard focus.
+    pub fn search_focused(&self, window: &Window, cx: &gpui::App) -> bool {
+        self.search.focus_handle(cx).is_focused(window)
+    }
+
+    pub fn tree(&self) -> &Tree {
+        &self.tree
+    }
+
+    pub fn set_keymap(&mut self, keymap: Keymap, cx: &mut Context<Self>) {
+        let chord = keymap.chord_for(PANEL_SEARCH).map(|c| c.to_string());
+        self.search.update(cx, |s, _| s.set_chord(chord));
+        self.keymap = keymap;
+    }
+
+    /// Restores the folded projects and groups (`ui.json` `collapsed_projects`).
+    pub fn set_collapsed(&mut self, keys: &[String], cx: &mut Context<Self>) {
+        self.tree.set_collapsed(keys.iter().map(String::as_str));
+        cx.notify();
+    }
+
+    /// Replaces the data; a current worktree that moved because its worktree went away is announced.
+    pub fn refresh(&mut self, projects: &[ProjectView], worktrees: &[Worktree], cx: &mut Context<Self>) {
+        if self.tree.refresh(projects, worktrees)
+            && let Some(id) = self.tree.selected_id()
         {
             cx.emit(ProjectsEvent::Selected(id.to_owned()));
         }
         cx.notify();
     }
 
+    /// Makes worktree `id` current.
     pub fn select(&mut self, id: &str, cx: &mut Context<Self>) {
-        if self.list.select(id) {
+        if self.tree.select(id) {
             cx.emit(ProjectsEvent::Selected(id.to_owned()));
             cx.notify();
         }
     }
 
-    /// The `Projects` header: the title and, once there are projects, their count.
+    /// Makes the first worktree of project `id` current.
+    pub fn select_project(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.tree.select_project(id)
+            && let Some(id) = self.tree.selected_id()
+        {
+            cx.emit(ProjectsEvent::Selected(id.to_owned()));
+            cx.notify();
+        }
+    }
+
+    /// `worktree.next` / `worktree.prev`.
+    pub fn step(&mut self, forward: bool, cx: &mut Context<Self>) {
+        if let Some(id) = self.tree.step(forward) {
+            cx.emit(ProjectsEvent::Selected(id));
+            cx.notify();
+        }
+    }
+
+    /// `sidebar.focus`: keyboard focus with the cursor on the current row (AC-TREE-15).
+    pub fn focus_tree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(index) = self.tree.focus() {
+            self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
+        }
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    /// Gives keyboard focus back to the tree with its cursor where it was (an overlay it opened closed, AC-KEY-07).
+    pub fn refocus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    /// Whether the tree has keyboard focus.
+    pub fn is_focused(&self, window: &Window) -> bool {
+        self.focus.is_focused(window)
+    }
+
+    /// The palette's `project.move_up/down` (`project`) or `worktree.move_up/down`: the reorder for the cursor row
+    /// of that kind, else for the current worktree or its project; `None` past the first or last sibling.
+    pub fn move_request(&self, project: bool, down: bool) -> Option<Reorder> {
+        match self.tree.reorder(&self.tree.move_target(project)?, down) {
+            Outcome::Reorder(reorder) => Some(reorder),
+            _ => None,
+        }
+    }
+
+    fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(chord) = chord_from_keystroke(&event.keystroke) else {
+            return;
+        };
+        let Route::List(key) = keymap::dispatch(&self.keymap, false, Focus::List, chord) else {
+            return;
+        };
+        cx.stop_propagation();
+        let before = self.tree.selected_id().map(str::to_owned);
+        let outcome = self.tree.handle(key);
+        self.apply(outcome, before, cx);
+    }
+
+    fn apply(&mut self, outcome: Outcome, before: Option<String>, cx: &mut Context<Self>) {
+        match outcome {
+            Outcome::None => return,
+            Outcome::Moved => {}
+            Outcome::Folded => {
+                let keys = self.tree.collapsed().map(str::to_owned).collect();
+                cx.emit(ProjectsEvent::Folded(keys));
+            }
+            Outcome::Open(id) => {
+                if before.as_deref() != Some(id.as_str()) {
+                    cx.emit(ProjectsEvent::Selected(id.clone()));
+                }
+                cx.emit(ProjectsEvent::Opened(id));
+            }
+            Outcome::Leave => cx.emit(ProjectsEvent::Leave),
+            Outcome::Remove(key) => cx.emit(ProjectsEvent::Remove(key)),
+            Outcome::Reorder(reorder) => cx.emit(ProjectsEvent::Reorder(reorder)),
+        }
+        if let Some(index) = self.tree.cursor_index() {
+            self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
+        }
+        cx.notify();
+    }
+
+    /// A click: a worktree opens; a project or group folds or unfolds and takes the cursor (drawn only after
+    /// keyboard input, AC-TREE-14).
+    fn clicked(&mut self, key: &RowKey, window: &mut Window, cx: &mut Context<Self>) {
+        let before = self.tree.selected_id().map(str::to_owned);
+        self.tree.set_cursor(key);
+        let outcome = match key {
+            RowKey::Worktree(id) => {
+                self.tree.select(id);
+                Outcome::Open(id.clone())
+            }
+            _ => {
+                self.tree.toggle(key);
+                window.focus(&self.focus, cx);
+                Outcome::Folded
+            }
+        };
+        self.apply(outcome, before, cx);
+    }
+
+    /// The `Projects` header: the title and, once there are projects, their count. Below the filter it needs no
+    /// margin of its own (the filter's `filter_margin_bottom` is the gap); without it, it keeps that gap itself.
     fn header(&self, zoom: ZoomStep) -> impl IntoElement {
+        let margin_top = if self.tree.count().is_some() {
+            0.0
+        } else {
+            HEADER_MARGIN_TOP
+        };
         let count = self
-            .list
+            .tree
             .count()
             .map(|n| ui_id(div().child(n.to_string()), "panel.tree.header.count"));
         ui_id(
             div()
                 .h(px(zoom.scaled(HEADER_HEIGHT)))
-                .mt(px(zoom.scaled(HEADER_MARGIN_TOP)))
+                .mt(px(zoom.scaled(margin_top)))
                 .px(px(SIDE_PADDING))
                 .flex_none()
                 .flex()
@@ -123,52 +328,81 @@ impl ProjectsView {
         )
     }
 
-    fn row(&self, row: &ProjectRow, zoom: ZoomStep, cx: &mut Context<Self>) -> impl IntoElement {
-        let selected = self.list.selected_id() == Some(row.id.as_str());
-        let state = RowState {
-            selected,
-            ..RowState::default()
-        };
-        let id = row.id.clone();
-        let element_id = format!("panel.tree.row:{id}");
-        let body = div()
+    fn rows(&mut self, range: Range<usize>, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let zoom = UiZoom::get(cx);
+        let cursor = self.focus.is_focused(window) && window.last_input_was_keyboard();
+        let cursor = self.tree.cursor().filter(|_| cursor).cloned();
+        let this = &*self;
+        let start = range.start;
+        this.tree
+            .rows()
+            .get(range)
+            .unwrap_or_default()
+            .iter()
+            .enumerate()
+            .map(|(i, row)| {
+                let selected = matches!(&row.key, RowKey::Worktree(id) if this.tree.selected_id() == Some(id.as_str()));
+                let state = RowState {
+                    selected,
+                    hovered: false,
+                    cursor: cursor.as_ref() == Some(&row.key),
+                };
+                let marks = this.tree.marks().get(start + i);
+                this.row(row, state, marks, zoom, cx)
+            })
+            .collect()
+    }
+
+    fn row(
+        &self,
+        row: &Row,
+        state: RowState,
+        marks: Option<&Marks>,
+        zoom: ZoomStep,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let ancestor = marks.is_some_and(|m| m.ancestor);
+        let marks = marks.cloned().unwrap_or_default();
+        let key = row.key.ui_key();
+        let element_id = format!("panel.tree.row:{key}");
+        let mut body = div()
             .id(SharedString::from(element_id.clone()))
+            .relative()
+            .w_full()
             .h(px(zoom.scaled(ROW_HEIGHT)))
-            .flex_none()
-            .px(px(SIDE_PADDING))
             .flex()
             .items_center()
+            .pl(px(INDENT_BASE + row.level as f32 * INDENT_STEP))
+            .pr(px(PADDING_RIGHT))
             .whitespace_nowrap()
+            .font(ui_font(ROW_WEIGHT))
+            .text_size(px(zoom.scaled(ROW_TEXT_SIZE)))
+            .text_color(if ancestor { theme::MUTED } else { state.label() })
             .when_some(state.fill(), |d, fill| d.bg(fill))
-            .when(!selected, |d| d.hover(|s| s.bg(theme::FILL_HOVER)))
-            .child(ui_id(
-                div()
-                    .w(px(ICON_BOX))
-                    .h(px(ICON_BOX))
-                    .mr(px(ICON_MARGIN))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .font(ui_font(400))
-                    .text_size(px(ICON_BOX))
-                    .line_height(px(ICON_BOX))
-                    .text_color(theme::MUTED)
-                    .child(FOLDER_GLYPH.to_string()),
-                format!("panel.tree.row.icon:{}", row.id),
-            ))
-            .child(ui_id(
-                div()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .font(ui_font(HEADER_WEIGHT))
-                    .text_color(state.label())
-                    .child(row.name.clone()),
-                format!("panel.tree.row.name:{}", row.id),
-            ))
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.select(&id, cx)));
-        ui_id(body, element_id)
+            .when(!state.selected, |d| d.hover(|s| s.bg(theme::FILL_HOVER)));
+        body = match &row.kind {
+            RowKind::Folder(folder) => body.children(folder_cells(&key, folder, row, &marks)),
+            RowKind::Worktree(worktree) => {
+                let tip = worktree.tooltip.clone();
+                body.children(worktree_cells(&key, worktree, &marks, zoom))
+                    .tooltip(move |_, cx| tooltip(&tip, cx))
+            }
+        };
+        let click = row.key.clone();
+        let body = body
+            .when_some(state.outline(), |d, outline| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                        .border(px(theme::FOCUS_OUTLINE))
+                        .border_color(outline),
+                )
+            })
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.clicked(&click, window, cx)));
+        ui_id(body, element_id).into_any_element()
     }
 
     /// R16: the reason as one muted line and the one text action, in the order f3-empty draws them.
@@ -228,6 +462,146 @@ impl ProjectsView {
     }
 }
 
+/// The lead slot: `metrics.tree.lead` square with `lead_margin` after it; a chevron, or (M3) a status glyph.
+fn lead(key: &str, content: Option<AnyElement>) -> impl IntoElement {
+    ui_id(
+        div()
+            .w(px(LEAD))
+            .h(px(LEAD))
+            .mr(px(LEAD_MARGIN))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .children(content),
+        format!("panel.tree.row.lead:{key}"),
+    )
+}
+
+/// One Symbols Nerd Font glyph at `size` px in `color`.
+fn glyph(c: char, size: f32, color: Color) -> impl IntoElement {
+    div()
+        .font(ui_font(400))
+        .text_size(px(size))
+        .line_height(px(size))
+        .text_color(color)
+        .child(c.to_string())
+}
+
+/// `text` with its filter match (R4, AC-PANEL-08): `fg_strong` at `type.roles.match` weight, no background.
+fn matched(text: &str, range: Option<&Range<usize>>) -> StyledText {
+    let highlight = HighlightStyle {
+        color: Some(theme::FG_STRONG.into()),
+        font_weight: Some(FontWeight(MATCH_WEIGHT)),
+        ..Default::default()
+    };
+    let range = range.filter(|r| text.get((*r).clone()).is_some()).cloned();
+    StyledText::new(SharedString::from(text.to_owned())).with_highlights(range.map(|r| (r, highlight)))
+}
+
+/// The name cell: shrinks and ellipsizes after the branch has given way (AC-TREE-06).
+fn name_cell(key: &str, name: &str, weight: u16, highlight: Option<&Range<usize>>) -> impl IntoElement {
+    ui_id(
+        div()
+            .flex_shrink(1.0)
+            .min_w_0()
+            .overflow_hidden()
+            .text_ellipsis()
+            .font(ui_font(weight))
+            .child(matched(name, highlight)),
+        format!("panel.tree.row.name:{key}"),
+    )
+}
+
+/// chevron · icon · name (AC-TREE-02): the chevron `icon_small` `muted`; the icon in its `icon_box`, tinted by the
+/// colour when it is a glyph (AC-TREE-08), the default folder `muted` (AC-TREE-07), an image untinted.
+fn folder_cells(key: &str, folder: &Folder, row: &Row, marks: &Marks) -> Vec<AnyElement> {
+    let chevron = if folder.open {
+        theme::CHEVRON_DOWN
+    } else {
+        theme::CHEVRON_RIGHT
+    };
+    let ink = tint(folder.color.as_deref(), &theme::SWATCHES).map_or(theme::MUTED, Color::hex);
+    let icon = match icon_draw(folder.icon.as_ref(), &theme::CURATED_ICONS) {
+        Some(IconDraw::Glyph(c)) => glyph(c, ICON_BOX, ink).into_any_element(),
+        Some(IconDraw::Image(path)) => img(std::path::PathBuf::from(path))
+            .w(px(CUSTOM_ICON))
+            .h(px(CUSTOM_ICON))
+            .flex_none()
+            .into_any_element(),
+        None => glyph(theme::DEFAULT_PROJECT_ICON, ICON_BOX, theme::MUTED).into_any_element(),
+    };
+    let weight = if marks.ancestor {
+        ANCESTOR_WEIGHT
+    } else if matches!(row.key, RowKey::Project(_)) {
+        PROJECT_WEIGHT
+    } else {
+        ROW_WEIGHT
+    };
+    let chevron = ui_id(
+        glyph(chevron, ICON_SMALL, theme::MUTED),
+        format!("panel.tree.row.chevron:{key}"),
+    );
+    vec![
+        lead(key, Some(chevron.into_any_element())).into_any_element(),
+        ui_id(
+            div()
+                .w(px(ICON_BOX))
+                .h(px(ICON_BOX))
+                .mr(px(ICON_MARGIN))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon),
+            format!("panel.tree.row.icon:{key}"),
+        )
+        .into_any_element(),
+        name_cell(key, &folder.name, weight, marks.name.as_ref()).into_any_element(),
+    ]
+}
+
+/// glyph slot · name · branch · counters (AC-TREE-04, AC-TREE-05): a worktree without an agent leaves its slot
+/// empty (D27); the branch shows only for an aliased worktree; the counters only when non-zero, right-aligned.
+fn worktree_cells(key: &str, worktree: &WorktreeRow, marks: &Marks, zoom: ZoomStep) -> Vec<AnyElement> {
+    let mono = |d: gpui::Div| {
+        d.font(mono_font(false))
+            .text_size(px(zoom.scaled(MONO_SIZE)))
+            .text_color(theme::MUTED)
+    };
+    let branch = worktree.branch.as_ref().map(|branch| {
+        ui_id(
+            mono(div())
+                .ml(px(BRANCH_MARGIN))
+                .flex_shrink(BRANCH_SHRINK)
+                .min_w_0()
+                .overflow_hidden()
+                .text_ellipsis()
+                .child(matched(branch, marks.branch.as_ref())),
+            format!("panel.tree.row.branch:{key}"),
+        )
+        .into_any_element()
+    });
+    let counters = (!worktree.counters.is_empty()).then(|| {
+        ui_id(
+            mono(div())
+                .ml_auto()
+                .pl(px(COUNTERS_PADDING))
+                .flex_none()
+                .child(worktree.counters.clone()),
+            format!("panel.tree.row.git:{key}"),
+        )
+        .into_any_element()
+    });
+    let mut cells = vec![
+        lead(key, None).into_any_element(),
+        name_cell(key, &worktree.name, ROW_WEIGHT, marks.name.as_ref()).into_any_element(),
+    ];
+    cells.extend(branch);
+    cells.extend(counters);
+    cells
+}
+
 impl Render for ProjectsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let zoom = UiZoom::get(cx);
@@ -237,176 +611,40 @@ impl Render for ProjectsView {
             .min_h_0()
             .flex()
             .flex_col()
+            .when(self.tree.count().is_some(), |d| d.child(self.search.clone()))
             .child(self.header(zoom));
-        if self.list.rows().is_empty() {
+        if self.tree.count().is_none() {
             tree = tree.child(self.empty(zoom, window, cx));
+        } else if self.tree.rows().is_empty() && !self.tree.query().is_empty() {
+            tree = tree.child(ui_id(
+                div()
+                    .h(px(zoom.scaled(ROW_HEIGHT)))
+                    .px(px(SIDE_PADDING))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .text_color(theme::MUTED)
+                    .child(NO_MATCHES),
+                "panel.tree.no_matches",
+            ));
         } else {
-            for row in self.list.rows() {
-                tree = tree.child(self.row(row, zoom, cx));
-            }
+            let list = uniform_list("panel.tree.list", self.tree.rows().len(), cx.processor(Self::rows))
+                .track_scroll(&self.scroll)
+                .flex_1()
+                .min_h_0();
+            tree = tree.child(ui_id(
+                div()
+                    .id("panel.tree.list")
+                    .track_focus(&self.focus)
+                    .on_key_down(cx.listener(Self::key_down))
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(list),
+                "panel.tree.list",
+            ));
         }
         ui_id(tree, "panel.tree")
-    }
-}
-
-// ---------------------------------------------------------------------------------------------------------------
-// The add-project path prompt
-
-/// `metrics.palette.*` (the prompt is a palette step): width, top offset, query row, path margin.
-const PROMPT_WIDTH: f32 = 560.0;
-const PROMPT_TOP: f32 = 64.0;
-const QUERY_HEIGHT: f32 = 36.0;
-const QUERY_PADDING_X: f32 = 12.0;
-const PATH_MARGIN: f32 = 8.0;
-const ROW_PADDING_X: f32 = 12.0;
-const LIST_PADDING_Y: f32 = 4.0;
-const PROMPT_ROW_HEIGHT: f32 = 28.0;
-/// `type.roles.palette_query` / `palette_path`, and `type.roles.row`.
-const QUERY_SIZE: f32 = 15.0;
-const QUERY_LINE: f32 = 20.0;
-const ROW_SIZE: f32 = 13.0;
-
-/// What the prompt asks of the root view.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum PromptEvent {
-    /// Enter on a non-empty text, trimmed (the `project.add` path, the tab's new name).
-    Submit(String),
-    /// Escape: close and return focus to the invoker.
-    Cancel,
-}
-
-/// A palette text step: the step `path` before a one-line field.
-pub struct TextPrompt {
-    prompt: PathPrompt,
-    path: &'static str,
-    input: Entity<TextInput>,
-}
-
-impl EventEmitter<PromptEvent> for TextPrompt {}
-
-impl TextPrompt {
-    /// The step `path` ([`PROMPT_PATH`], `Rename tab ›`) over `prompt`'s text and refusal; `select` selects that
-    /// text, so typing replaces it (a rename's current name). The host focuses [`Focusable::focus_handle`] after
-    /// opening.
-    pub fn new(
-        path: &'static str,
-        prompt: PathPrompt,
-        select: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let input = cx.new(|cx| TextInput::new("", TextInputStyle::palette(), cx));
-        let text = prompt.text().to_owned();
-        input.update(cx, |input, cx| {
-            input.set_text(&text, window, cx);
-            if select {
-                input.select_all_text(window, cx);
-            }
-        });
-        cx.subscribe(&input, |this, input, _: &TextInputEvent, cx| {
-            this.prompt.set_text(input.read(cx).text());
-            cx.notify();
-        })
-        .detach();
-        Self { prompt, path, input }
-    }
-
-    pub fn prompt(&self) -> &PathPrompt {
-        &self.prompt
-    }
-
-    fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let stroke = &event.keystroke;
-        if stroke.modifiers.modified() {
-            return;
-        }
-        let key = match stroke.key.as_str() {
-            "enter" => PaletteKey::Enter,
-            "escape" => PaletteKey::Escape,
-            "up" => PaletteKey::Up,
-            "down" => PaletteKey::Down,
-            _ => return,
-        };
-        cx.stop_propagation();
-        match self.prompt.handle(key) {
-            PromptOutcome::Stay => {}
-            PromptOutcome::Close => cx.emit(PromptEvent::Cancel),
-            PromptOutcome::Add(path) => cx.emit(PromptEvent::Submit(path)),
-        }
-    }
-}
-
-impl Focusable for TextPrompt {
-    fn focus_handle(&self, cx: &gpui::App) -> FocusHandle {
-        self.input.focus_handle(cx)
-    }
-}
-
-impl Render for TextPrompt {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let focused = self.input.focus_handle(cx).is_focused(window);
-        let query = div()
-            .h(px(QUERY_HEIGHT))
-            .px(px(QUERY_PADDING_X))
-            .flex()
-            .items_center()
-            .text_size(px(QUERY_SIZE))
-            .line_height(px(QUERY_LINE))
-            .border_b(px(theme::HAIRLINE))
-            .border_color(if focused { theme::FG } else { theme::BG })
-            .child(ui_id(
-                div()
-                    .mr(px(PATH_MARGIN))
-                    .flex_none()
-                    .text_color(theme::MUTED)
-                    .child(self.path),
-                "palette.query.path",
-            ))
-            .child(ui_id(div().flex_1().child(self.input.clone()), "palette.query.input"));
-
-        let error = self.prompt.error().map(|message| {
-            ui_id(
-                div().py(px(LIST_PADDING_Y)).child(
-                    div()
-                        .h(px(PROMPT_ROW_HEIGHT))
-                        .px(px(ROW_PADDING_X))
-                        .flex()
-                        .items_center()
-                        .text_color(theme::ERROR.color)
-                        .child(message.to_owned()),
-                ),
-                "palette.error",
-            )
-        });
-
-        let panel = div()
-            .w(px(PROMPT_WIDTH))
-            .bg(theme::BG)
-            .border(px(theme::HAIRLINE))
-            .border_color(theme::LINE_STRONG)
-            .rounded(px(theme::RADIUS_MAX))
-            .font(font(font_files::UI_FAMILY))
-            .text_size(px(ROW_SIZE))
-            .on_key_down(cx.listener(Self::key_down))
-            .child(ui_id(query, "palette.query"))
-            .children(error);
-
-        div()
-            .absolute()
-            .inset_0()
-            .child(ui_id(
-                div().absolute().inset_0().bg(theme::SCRIM.alpha(theme::SCRIM_OPACITY)),
-                "palette.scrim",
-            ))
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .flex()
-                    .justify_center()
-                    .items_start()
-                    .pt(px(PROMPT_TOP))
-                    .child(ui_id(panel, "palette")),
-            )
     }
 }

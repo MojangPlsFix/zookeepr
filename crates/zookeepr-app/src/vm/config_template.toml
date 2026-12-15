@@ -12,6 +12,8 @@
 [terminal]
 # Font size in px (JetBrains Mono, bundled and fixed).
 #font_size = 13
+# Line height as a multiple of the font's own (1.0); kept within 0.8 to 2.0.
+#line_height = 1.0
 # Scrollback kept per terminal, enforced in the daemon.
 #scrollback_lines = 10000
 #scrollback_max_bytes = 8388608

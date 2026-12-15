@@ -1,17 +1,25 @@
-//! Workspace model: plain-folder projects, each with one implicit worktree that owns the terminal tab records,
-//! persisted in `workspace.json` (M1.D11). M2.D1 extends it with git projects.
+//! Workspace model: plain-folder (M1.D11) and git (M2.D1) projects with their worktree records and the terminal
+//! tab records they own, persisted in `workspace.json`.
 //!
 //! Deciding code is pure and separate from IO:
 //! `path` (per-environment path normalisation and the dedupe key), `names` (display-name validation and
-//! uniqueness) and `workspace` (state plus command handlers returning `upsert`/`remove` events). `service`
-//! sequences them over the filesystem and the [`crate::store`] writer.
+//! uniqueness), `workspace` (state plus project and terminal handlers returning `upsert`/`remove` events),
+//! `worktrees` (worktree records, user order and the git listing sync, fed plain structs by M2.G2/G3),
+//! `groups` (manual groups, aliases and icon/colour choices, M2.P8) and `migrate` (the `workspace.json` version
+//! ladder). `service` sequences them over the filesystem and the [`crate::store`] writer.
 
+mod groups;
+mod migrate;
 mod names;
 mod path;
 mod service;
 mod workspace;
+mod worktrees;
 
+pub use groups::Choices;
 pub use names::{unique_name, validate_name};
 pub use path::{PathStyle, base_name, dedupe_key, normalize};
+pub(crate) use service::contains;
 pub use service::{OpenError, Outcome, Service, random_ids};
 pub use workspace::{AddOutcome, RemoveOutcome, VERSION, Workspace};
+pub use worktrees::{GitRoot, Head, Listed, SyncOutcome};

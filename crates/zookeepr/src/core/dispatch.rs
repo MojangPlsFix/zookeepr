@@ -7,8 +7,11 @@
 //! with the virtual test clock only, `test.clock`; the terminal methods
 //! (`terminal.new|list|read|kill|close|attach|update`, M1.T9, M1.D7) are decoded here and performed by the terminal
 //! registry; the project methods
-//! (`project.add|list|remove|update`, M1.D11) are decoded here and performed by the workspace model. Feature
-//! methods join the table as their modules land.
+//! (`project.add|list|remove|update`, M1.D11), worktree methods (`worktree.list|update|current`, M2.D1, M2.C1) and
+//! the metadata methods (`project.rename`, `worktree.rename|move`, `group.create|rename|remove`, M2.P8) are decoded
+//! here and performed by the workspace model; `worktree.branches` (M2.P9) is answered by the git service. The long
+//! operations `worktree.create` and `worktree.remove` (M2.P1, P6) are decoded into a [`LongOp`] the IO shell runs
+//! off the connection, and `op.result` reads their state. Feature methods join the table as their modules land.
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -23,12 +26,16 @@ use zookeepr_proto::mgmt::{
 use zookeepr_proto::model::Creator;
 use zookeepr_proto::msg::{
     APP_ACTIVATE, APP_VIEW, Activate, ActivateResult, AppView, BadMessage, CORE_SETTINGS, ClientMsg, DISPLAY_SET,
-    Display, Reply, Request, Response, STATUS, Settings, StatusCaller, StatusResult, TERMINAL_ATTACH, TERMINAL_CLOSE,
-    TERMINAL_KILL, TERMINAL_LIST, TERMINAL_NEW, TERMINAL_READ, TerminalAttach, TerminalNew, TerminalRead,
-    TerminalTarget, decode_client_msg,
+    Display, OP_RESULT, OpResultParams, Reply, Request, Response, STATUS, Settings, StatusCaller, StatusResult,
+    TERMINAL_ATTACH, TERMINAL_CLOSE, TERMINAL_KILL, TERMINAL_LIST, TERMINAL_NEW, TERMINAL_READ, TerminalAttach,
+    TerminalNew, TerminalRead, TerminalTarget, decode_client_msg,
+};
+use zookeepr_proto::worktree::{
+    WORKTREE_BRANCHES, WORKTREE_CREATE, WORKTREE_REMOVE, WorktreeBranches, WorktreeCreate, WorktreeRemove,
 };
 
 use crate::core::app::{self, AppConn};
+use crate::core::fs_complete::{self, FS_COMPLETE, FsComplete, Listing};
 use crate::core::info::{DaemonInfo, Live};
 use crate::core::settings::Push;
 
@@ -49,6 +56,90 @@ pub const PROJECT_LIST: &str = "project.list";
 pub const PROJECT_REMOVE: &str = "project.remove";
 /// `project.update` [`ProjectUpdate`] → `{}`: moves the project in the user order.
 pub const PROJECT_UPDATE: &str = "project.update";
+/// `worktree.list` [`WorktreeList`] → `[Worktree]`, the main checkout first, then the user order.
+pub const WORKTREE_LIST: &str = "worktree.list";
+/// `worktree.update` [`WorktreeUpdate`] → `{}`: moves a linked worktree in the user order (R15).
+pub const WORKTREE_UPDATE: &str = "worktree.update";
+/// `project.rename` [`ProjectRename`] → the project view: alias, icon and colour (M2.P8).
+pub const PROJECT_RENAME: &str = "project.rename";
+/// `worktree.rename` [`WorktreeRename`] → `Worktree`: the worktree's alias.
+pub const WORKTREE_RENAME: &str = "worktree.rename";
+/// `worktree.move` [`WorktreeMove`] → `Worktree`: its manual group.
+pub const WORKTREE_MOVE: &str = "worktree.move";
+/// `worktree.current {}` → `Worktree`: the caller terminal's worktree, else the one holding the caller's cwd;
+/// `not_in_worktree` otherwise.
+pub const WORKTREE_CURRENT: &str = "worktree.current";
+/// `group.create` [`GroupCreate`] → `Group`.
+pub const GROUP_CREATE: &str = "group.create";
+/// `group.rename` [`GroupRename`] → `Group`; its members follow a new name.
+pub const GROUP_RENAME: &str = "group.rename";
+/// `group.remove` [`GroupRemove`] → `{removed:true}`; its members stay, unassigned.
+pub const GROUP_REMOVE: &str = "group.remove";
+
+/// `project.rename` params: `id` is a project id or name. Omitted fields stay as they are; an empty `name` clears
+/// the alias, and `icon`/`color` `"none"` clear those (PLAN §Command table).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct ProjectRename {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+}
+
+/// `worktree.rename` params: `id` is a worktree selector (id, `<project>/<branch-or-slug>`, path relative to the
+/// caller's cwd, or `current`); an empty `name` clears the alias.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct WorktreeRename {
+    pub id: String,
+    pub name: String,
+}
+
+/// `worktree.move` params: `id` is a worktree selector as for [`WorktreeRename`]; `group` names a group of its
+/// project, or `"none"` unassigns.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct WorktreeMove {
+    pub id: String,
+    pub group: String,
+}
+
+/// `group.create` params: `project` is a project id or name; omitted (empty), the project holding the caller.
+/// Groups are one level deep: a `parent` is ignored like any unknown field.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct GroupCreate {
+    #[serde(default)]
+    pub project: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+}
+
+/// `group.rename` params: `group` is the group's current name in `project` (omitted: the caller's, as for
+/// [`GroupCreate`]); omitted fields stay as they are.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct GroupRename {
+    #[serde(default)]
+    pub project: String,
+    pub group: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+}
+
+/// `group.remove` params; an omitted `project` is the caller's, as for [`GroupCreate`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct GroupRemove {
+    #[serde(default)]
+    pub project: String,
+    pub group: String,
+}
 
 /// `terminal.update` [`TerminalUpdate`] → `{}`: moves and/or renames a tab; both persist (debounced).
 pub const TERMINAL_UPDATE: &str = "terminal.update";
@@ -64,7 +155,8 @@ pub struct TerminalUpdate {
     pub title: Option<String>,
 }
 
-/// `project.add` params. Without `folder` the path must be a git repository (M2); M1 refuses it `not_a_repo`.
+/// `project.add` params. Without `folder` the path must be inside a git work tree, and the project is its main
+/// checkout (M2.G2); otherwise `not_a_repo` with the `--folder` hint.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct ProjectAdd {
     pub path: String,
@@ -95,6 +187,23 @@ pub struct ProjectRemoved {
 /// `project.update` params: `id` is a project id or name; `order` is the new (clamped) position.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct ProjectUpdate {
+    pub id: String,
+    pub order: u32,
+}
+
+/// `worktree.list` params: `project` is a project id or name (omitted: every project); `refresh` asks for a git
+/// refresh first (M2.G4).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct WorktreeList {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    #[serde(default)]
+    pub refresh: bool,
+}
+
+/// `worktree.update` params: `id` is a worktree id; `order` is the new position, clamped behind the main checkout.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct WorktreeUpdate {
     pub id: String,
     pub order: u32,
 }
@@ -179,10 +288,24 @@ pub enum Method {
     ProjectList,
     ProjectRemove,
     ProjectUpdate,
+    WorktreeList,
+    WorktreeUpdate,
+    FsComplete,
+    ProjectRename,
+    WorktreeRename,
+    WorktreeMove,
+    WorktreeCurrent,
+    GroupCreate,
+    GroupRename,
+    GroupRemove,
+    WorktreeCreate,
+    WorktreeRemove,
+    WorktreeBranches,
+    OpResult,
 }
 
 /// The handler table: wire name → method. `test.clock` joins it in `test-hooks` builds only ([`Method::route`]).
-pub const METHODS: [(&str, Method); 20] = [
+pub const METHODS: [(&str, Method); 34] = [
     (CORE_STATUS, Method::CoreStatus),
     (CORE_STOP, Method::CoreStop),
     (CORE_RESTART, Method::CoreRestart),
@@ -203,6 +326,20 @@ pub const METHODS: [(&str, Method); 20] = [
     (PROJECT_LIST, Method::ProjectList),
     (PROJECT_REMOVE, Method::ProjectRemove),
     (PROJECT_UPDATE, Method::ProjectUpdate),
+    (WORKTREE_LIST, Method::WorktreeList),
+    (WORKTREE_UPDATE, Method::WorktreeUpdate),
+    (FS_COMPLETE, Method::FsComplete),
+    (PROJECT_RENAME, Method::ProjectRename),
+    (WORKTREE_RENAME, Method::WorktreeRename),
+    (WORKTREE_MOVE, Method::WorktreeMove),
+    (WORKTREE_CURRENT, Method::WorktreeCurrent),
+    (GROUP_CREATE, Method::GroupCreate),
+    (GROUP_RENAME, Method::GroupRename),
+    (GROUP_REMOVE, Method::GroupRemove),
+    (WORKTREE_CREATE, Method::WorktreeCreate),
+    (WORKTREE_REMOVE, Method::WorktreeRemove),
+    (WORKTREE_BRANCHES, Method::WorktreeBranches),
+    (OP_RESULT, Method::OpResult),
 ];
 
 /// Wire methods that exist only in `test-hooks` builds (never in a release binary, `just no-test-hooks`).
@@ -306,6 +443,49 @@ pub enum ProjectOp {
     List,
     Remove(ProjectRemove),
     Update(ProjectUpdate),
+    WorktreeList(WorktreeList),
+    WorktreeUpdate(WorktreeUpdate),
+    Rename(ProjectRename),
+    /// The worktree selector resolves against the connection's `hello` caller.
+    WorktreeRename(WorktreeRename, Caller),
+    WorktreeMove(WorktreeMove, Caller),
+    WorktreeCurrent(Caller),
+    /// An omitted project is the one holding the caller.
+    GroupCreate(GroupCreate, Caller),
+    GroupRename(GroupRename, Caller),
+    GroupRemove(GroupRemove, Caller),
+    WorktreeBranches(WorktreeBranches),
+}
+
+impl ProjectOp {
+    /// Whether performing it may wait on git or on programs exiting: it then runs off the connection's reader
+    /// thread, so the link's attach streams keep flowing (git `project.add`, `worktree.list`, `worktree.branches`,
+    /// `project.remove`).
+    pub fn blocks(&self) -> bool {
+        match self {
+            ProjectOp::Add(params) => !params.folder,
+            ProjectOp::Remove(_) | ProjectOp::WorktreeList(_) | ProjectOp::WorktreeBranches(_) => true,
+            _ => false,
+        }
+    }
+}
+
+/// A long operation (PLAN §Requests): answered with an op id at once, its result later on the same request id.
+/// `caller` is the connection's `hello` caller (the default project, `caller_inside`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LongOp {
+    WorktreeCreate { params: WorktreeCreate, caller: Caller },
+    WorktreeRemove { params: WorktreeRemove, caller: Caller },
+}
+
+impl LongOp {
+    /// The wire method.
+    pub fn method(&self) -> &'static str {
+        match self {
+            LongOp::WorktreeCreate { .. } => WORKTREE_CREATE,
+            LongOp::WorktreeRemove { .. } => WORKTREE_REMOVE,
+        }
+    }
 }
 
 /// What the IO shell does with a decided message.
@@ -354,6 +534,21 @@ pub enum Action {
     Project {
         id: u64,
         op: ProjectOp,
+    },
+    /// List the directory of `listing` and answer request `id` with [`fs_complete::select`]'s paths.
+    Complete {
+        id: u64,
+        listing: Listing,
+    },
+    /// Start `op` as a long operation: answer request `id` with its op id now and with its result when it ends.
+    Long {
+        id: u64,
+        op: LongOp,
+    },
+    /// Answer request `id` with the state of long operation `op` (`op.result`).
+    OpResult {
+        id: u64,
+        op: zookeepr_proto::ids::OpId,
     },
     /// A protocol error: close this connection only.
     Close(String),
@@ -498,6 +693,48 @@ fn on_request(conn: &Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
         },
         Method::ProjectRemove => project(req, ProjectOp::Remove),
         Method::ProjectUpdate => project(req, ProjectOp::Update),
+        Method::WorktreeList => project(req, ProjectOp::WorktreeList),
+        Method::WorktreeUpdate => project(req, ProjectOp::WorktreeUpdate),
+        Method::ProjectRename => project(req, ProjectOp::Rename),
+        Method::WorktreeRename => project(req, |p| ProjectOp::WorktreeRename(p, caller(conn))),
+        Method::WorktreeMove => project(req, |p| ProjectOp::WorktreeMove(p, caller(conn))),
+        // No params; unknown ones are ignored (additive protocol).
+        Method::WorktreeCurrent => Action::Project {
+            id: req.id,
+            op: ProjectOp::WorktreeCurrent(caller(conn)),
+        },
+        Method::GroupCreate => project(req, |p| ProjectOp::GroupCreate(p, caller(conn))),
+        Method::GroupRename => project(req, |p| ProjectOp::GroupRename(p, caller(conn))),
+        Method::GroupRemove => project(req, |p| ProjectOp::GroupRemove(p, caller(conn))),
+        Method::WorktreeBranches => project(req, ProjectOp::WorktreeBranches),
+        Method::WorktreeCreate | Method::WorktreeRemove => {
+            let caller = caller(conn);
+            let op = if method == Method::WorktreeCreate {
+                req.params::<WorktreeCreate>()
+                    .map(|params| LongOp::WorktreeCreate { params, caller })
+            } else {
+                req.params::<WorktreeRemove>()
+                    .map(|params| LongOp::WorktreeRemove { params, caller })
+            };
+            match op {
+                Ok(op) => Action::Long { id: req.id, op },
+                Err(err) => send(req.id, Err(err)),
+            }
+        }
+        Method::OpResult => match req.params::<OpResultParams>() {
+            Ok(params) => Action::OpResult {
+                id: req.id,
+                op: params.op,
+            },
+            Err(err) => send(req.id, Err(err)),
+        },
+        Method::FsComplete => match req
+            .params::<FsComplete>()
+            .and_then(|p| fs_complete::plan(cfg!(windows), &p.prefix))
+        {
+            Ok(listing) => Action::Complete { id: req.id, listing },
+            Err(err) => send(req.id, Err(err)),
+        },
     }
 }
 
@@ -512,7 +749,12 @@ fn terminal<P: DeserializeOwned>(req: &Request, op: fn(P) -> TermOp) -> Action {
     }
 }
 
-fn project<P: DeserializeOwned>(req: &Request, op: fn(P) -> ProjectOp) -> Action {
+/// The connection's `hello` caller; an app has none: the default one.
+fn caller(conn: &Conn) -> Caller {
+    conn.caller.clone().unwrap_or_default()
+}
+
+fn project<P: DeserializeOwned>(req: &Request, op: impl FnOnce(P) -> ProjectOp) -> Action {
     match req.params::<P>() {
         Ok(params) => Action::Project {
             id: req.id,
@@ -567,8 +809,8 @@ pub fn result<T: Serialize>(id: u64, result: Result<T, ErrorBody>) -> Response {
     response(id, result.and_then(|ok| to_value(&ok)))
 }
 
-/// The `events.subscribe` answer for request `id` at registry `seq`.
-pub fn snapshot(id: u64, seq: u64, info: &DaemonInfo) -> Response {
+/// The `events.subscribe` answer for request `id` at registry `seq`, with the `live` state of that moment.
+pub fn snapshot(id: u64, seq: u64, info: &DaemonInfo, live: Live) -> Response {
     let snapshot = Snapshot {
         seq,
         projects: Vec::new(),
@@ -576,7 +818,7 @@ pub fn snapshot(id: u64, seq: u64, info: &DaemonInfo) -> Response {
         terminals: Vec::new(),
         agents: Vec::new(),
         usage: Vec::new(),
-        core: info.core_event(),
+        core: info.core_event(live),
     };
     response(id, to_value(&snapshot))
 }

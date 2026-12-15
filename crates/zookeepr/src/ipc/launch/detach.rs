@@ -154,6 +154,9 @@ fn toml_string(raw: &str) -> Option<String> {
 
 /// Windows process creation flags (`windows-sys` values; `platform::windows` asserts them).
 pub mod win {
+    use std::collections::BTreeMap;
+    use std::ffi::OsString;
+
     pub const CREATE_SUSPENDED: u32 = 0x0000_0004;
     pub const DETACHED_PROCESS: u32 = 0x0000_0008;
     pub const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
@@ -173,6 +176,24 @@ pub mod win {
     /// daemon in the outer jobs (a terminal host's, a CI runner's); those are not the caller's and are accepted.
     pub fn accept_child(launcher_job_pids: Option<&[usize]>, child_pid: u32) -> bool {
         launcher_job_pids.is_none_or(|pids| !pids.contains(&(child_pid as usize)))
+    }
+
+    /// The daemon's Windows environment: the caller's whole environment (the session essentials `SystemRoot`,
+    /// `PATH`, `USERPROFILE`, `TEMP`, … included; terminals build their own from `CreateEnvironmentBlock`), with
+    /// `overrides` replacing variables of the same name. Names compare case-insensitively, as on Windows, and the
+    /// result is sorted by upper-cased name, as `CreateProcessW` expects of an environment block.
+    pub fn merge_env(
+        inherited: impl IntoIterator<Item = (OsString, OsString)>,
+        overrides: &[(String, String)],
+    ) -> Vec<(OsString, OsString)> {
+        let mut vars: BTreeMap<String, (OsString, OsString)> = inherited
+            .into_iter()
+            .map(|(k, v)| (k.to_string_lossy().to_uppercase(), (k, v)))
+            .collect();
+        for (k, v) in overrides {
+            vars.insert(k.to_uppercase(), (OsString::from(k), OsString::from(v)));
+        }
+        vars.into_values().collect()
     }
 
     /// `"<exe>" core serve`: Windows paths cannot contain `"`, so quoting the program is enough.

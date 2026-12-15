@@ -8,7 +8,11 @@ pub mod applog;
 #[cfg(feature = "gui")]
 pub mod conn;
 pub mod dozen;
+#[cfg(feature = "test-hooks")]
+pub mod e2e_control;
 pub mod font_files;
+pub mod open_path;
+pub mod reveal_plan;
 #[cfg(feature = "gui")]
 pub mod tray_sys;
 #[cfg(feature = "gui")]
@@ -17,3 +21,4 @@ pub mod vm;
 #[cfg(windows)]
 pub mod win_job;
 pub mod wsl;
+pub mod wsl_deploy;

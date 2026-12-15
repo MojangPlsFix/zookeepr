@@ -1,0 +1,358 @@
+//! IO shell of `worktree.create`, `worktree.remove` (long operations, M2.P1, P6, P9) and `worktree.branches`: the
+//! project and target come from the workspace model, the flows in `worktree::{create, remove, branches}` run git
+//! through the daemon's runner under the project's mutation lock, the resulting listing is applied to the model,
+//! and the final result goes to the requester (if it is still connected), to `op.result` and as `op.done`.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
+
+use serde::Serialize;
+use serde_json::Value;
+use zookeepr_proto::error::{ErrorBody, ErrorCode};
+use zookeepr_proto::handshake::Caller;
+use zookeepr_proto::ids::{OpId, ProjectId, TerminalId};
+use zookeepr_proto::model::{EnvPath, ProjectKind, Worktree, worktree_id};
+use zookeepr_proto::msg::{EventBody, OpDone, OpOutcome, Reply, Response};
+use zookeepr_proto::worktree::{
+    Branches, WorktreeBranches, WorktreeCreate, WorktreeCreated, WorktreeRemove, WorktreeRemoved,
+};
+
+use super::{Git, Scope, lock};
+use crate::core::app;
+use crate::core::dispatch::LongOp;
+use crate::exec::{ExecError, ExecOutput, ExecRequest};
+use crate::git::porcelain;
+use crate::git::run::GitIo;
+use crate::git::{Runner, list};
+use crate::ipc::conn::{ClientQueue, encode};
+use crate::ipc::server::Shared;
+use crate::model::{PathStyle, Workspace, contains, normalize};
+use crate::term::Records;
+use crate::worktree::{self, branches, create, remove, select};
+
+/// The daemon's git for the flows: its runner, and real pauses.
+struct Live<'a>(&'a Runner);
+
+impl GitIo for Live<'_> {
+    fn run(&mut self, req: ExecRequest) -> Result<ExecOutput, ExecError> {
+        (self.0)(req)
+    }
+
+    fn pause(&mut self, wait: Duration) {
+        thread::sleep(wait);
+    }
+}
+
+/// Whether anything (a file, a directory, a dangling link) is at `path`.
+fn exists(path: &str) -> bool {
+    std::fs::symlink_metadata(path).is_ok()
+}
+
+fn no_model() -> ErrorBody {
+    ErrorBody::new(ErrorCode::Internal, "this server has no workspace model")
+}
+
+fn internal(err: impl std::fmt::Display) -> ErrorBody {
+    ErrorBody::new(ErrorCode::Internal, err.to_string())
+}
+
+fn value<T: Serialize>(v: &T) -> Result<Value, ErrorBody> {
+    serde_json::to_value(v).map_err(internal)
+}
+
+fn style(ws: &Workspace) -> PathStyle {
+    PathStyle::of(&ws.env, cfg!(windows))
+}
+
+/// The caller's place in `ws`: its terminal's worktree, else its cwd.
+fn place(ws: &Workspace, caller: &Caller) -> Option<EnvPath> {
+    caller
+        .terminal
+        .as_ref()
+        .and_then(|t| ws.terminals.iter().find(|r| r.id == *t))
+        .map(|r| r.worktree.clone())
+        .or_else(|| caller.cwd.as_deref().and_then(|cwd| ws.normalize_path(cwd).ok()))
+}
+
+/// The git project a create targets: `project`, else the one holding the caller. A folder project is `not_a_repo`
+/// (R13).
+fn target_project(ws: &Workspace, project: Option<&str>, caller: &Caller) -> Result<(ProjectId, String), ErrorBody> {
+    let at = match project {
+        Some(reference) => ws.resolve(reference)?,
+        None => {
+            let place = place(ws, caller);
+            let records = ws.worktrees(None)?;
+            let held = place.and_then(|p| select::holding(&records, p.as_str()).map(|w| w.project.clone()));
+            let id = held.ok_or_else(|| {
+                ErrorBody::new(
+                    ErrorCode::ProjectNotFound,
+                    "no project given, and the caller is in none",
+                )
+                .with_hint("pass --project")
+            })?;
+            ws.resolve(id.as_str())?
+        }
+    };
+    let p = &ws.projects[at];
+    if p.kind != ProjectKind::Git {
+        return Err(ErrorBody::new(
+            ErrorCode::NotARepo,
+            format!("{} is a folder project, not a git repository", p.name),
+        ));
+    }
+    Ok((p.id.clone(), p.root.as_str().to_owned()))
+}
+
+impl Git {
+    /// The mutation lock of the project at `root` (PLAN "Git command table": one mutation per project).
+    fn mutation(&self, root: &str) -> Arc<Mutex<()>> {
+        let mut locks = lock(&self.mutations);
+        Arc::clone(locks.entry(root.to_owned()).or_default())
+    }
+
+    /// Applies a fresh listing of the project at `root` to the model (terminals of vanished worktrees end) and
+    /// returns the record of the worktree at `path` (git's or the model's spelling).
+    fn adopt(
+        &self,
+        shared: &Shared,
+        root: &str,
+        listing: &[porcelain::Worktree],
+        path: &str,
+    ) -> Result<Worktree, ErrorBody> {
+        let mut guard = shared.projects.lock();
+        let model = guard.as_mut().ok_or_else(no_model)?;
+        let ws = model.workspace();
+        let id = ws
+            .projects
+            .iter()
+            .find(|p| p.root.as_str() == root)
+            .map(|p| p.id.as_str().to_owned())
+            .ok_or_else(|| ErrorBody::new(ErrorCode::ProjectNotFound, format!("the project at {root} was removed")))?;
+        let wanted = normalize(style(ws), path).map(|p| worktree_id(&ws.env, &EnvPath(p)));
+        let synced = model.sync_worktrees(&id, &list::listed(listing))?;
+        let record = model
+            .worktrees(Some(&id))?
+            .into_iter()
+            .find(|w| wanted.as_ref().is_ok_and(|want| w.id == *want));
+        drop(guard);
+        shared.projects.publish(&synced.events);
+        shared.terminals.discard(&synced.value, Duration::ZERO);
+        lock(&self.listed).insert(root.to_owned());
+        self.refresh(root, Scope::Project, None);
+        record.ok_or_else(|| internal(format!("git does not list {path}")))
+    }
+
+    /// `worktree.create`.
+    fn create(&self, shared: &Shared, params: &WorktreeCreate, caller: &Caller) -> Result<Value, ErrorBody> {
+        let (project, root, style) = {
+            let guard = shared.projects.lock();
+            let ws = guard.as_ref().ok_or_else(no_model)?.workspace();
+            let (project, root) = target_project(ws, params.project.as_deref(), caller)?;
+            (project, root, style(ws))
+        };
+        let mutation = self.mutation(&root);
+        let held = lock(&mutation);
+        let repo = create::Repo { root: &root, style };
+        let made = create::create(&mut Live(&self.run), exists, repo, params)?;
+        let worktree = self.adopt(shared, &root, &made.listing, &made.path);
+        drop(held);
+        let worktree = worktree?;
+        let focused = params.focus
+            && shared.hub.to_app(&app::focus_requested(
+                &shared.info.env.id,
+                Some(project),
+                Some(worktree.id.clone()),
+                None,
+            ));
+        value(&WorktreeCreated {
+            created: made.created,
+            branch_created: made.branch_created,
+            base: made.base,
+            fetched: made.fetched,
+            worktree,
+            agent_terminal: None,
+            persistence: shared.info.persistence(shared.hub.live()),
+            focused,
+        })
+    }
+
+    /// Forgets the terminal records of the worktree at `path` and ends their programs, waiting at most `wait`;
+    /// whether every program exited. The closed ids go to `closed`.
+    fn close_terminals(shared: &Shared, path: &EnvPath, wait: Duration, closed: &mut Vec<TerminalId>) -> bool {
+        let ids: Vec<TerminalId> = shared
+            .projects
+            .terminals()
+            .into_iter()
+            .filter(|t| t.worktree == *path)
+            .map(|t| t.id)
+            .collect();
+        for id in &ids {
+            if let Err(err) = Records::remove(&*shared.projects, id) {
+                tracing::warn!(terminal = %id, error = %err.message, "cannot forget a removed worktree's terminal");
+            }
+        }
+        let exited = shared.terminals.discard(&ids, wait);
+        *closed = ids;
+        exited
+    }
+
+    /// `worktree.remove`.
+    fn remove(&self, shared: &Shared, params: &WorktreeRemove, caller: &Caller) -> Result<Value, ErrorBody> {
+        let (root, path, default_branch, style, inside, main) = {
+            let guard = shared.projects.lock();
+            let ws = guard.as_ref().ok_or_else(no_model)?.workspace();
+            let records = ws.worktrees(None)?;
+            let place = place(ws, caller);
+            let cwd = caller.cwd.as_deref().and_then(|c| ws.normalize_path(c).ok());
+            let resolve_project = |r: &str| ws.resolve(r).ok().map(|at| ws.projects[at].id.clone());
+            let scope = select::Scope {
+                records: &records,
+                style: style(ws),
+                project: &resolve_project,
+                place: place.as_ref().map(EnvPath::as_str),
+                cwd: caller.cwd.as_deref(),
+            };
+            let w = select::select(&scope, &params.id)?;
+            let p = ws.resolve(w.project.as_str())?;
+            let in_terminal = caller
+                .terminal
+                .as_ref()
+                .and_then(|t| ws.terminals.iter().find(|r| r.id == *t))
+                .is_some_and(|r| r.worktree == w.path);
+            let in_cwd = cwd.is_some_and(|c| contains(w.path.as_str(), c.as_str()));
+            let p = &ws.projects[p];
+            (
+                p.root.as_str().to_owned(),
+                w.path.clone(),
+                p.default_branch.clone(),
+                style(ws),
+                in_terminal || in_cwd,
+                w.main,
+            )
+        };
+        if main {
+            // Folder projects never reach git (D37); a git main checkout is refused the same way.
+            return Err(ErrorBody::new(
+                ErrorCode::IsMainWorktree,
+                format!("{path} is the main checkout", path = path.as_str()),
+            ));
+        }
+        let mutation = self.mutation(&root);
+        let held = lock(&mutation);
+        let target = remove::Target {
+            root: &root,
+            path: path.as_str(),
+            style,
+            default_branch: default_branch.as_deref(),
+            caller_inside: inside,
+        };
+        let mut closed = Vec::new();
+        let done = remove::remove(&mut Live(&self.run), exists, target, params, |wait| {
+            Self::close_terminals(shared, &path, wait, &mut closed)
+        });
+        let removed = match done {
+            Ok(removed) => removed,
+            Err(err) => {
+                drop(held);
+                if !closed.is_empty() {
+                    self.refresh(&root, Scope::Project, None);
+                }
+                return Err(err);
+            }
+        };
+        match &removed.listing {
+            Some(listing) => {
+                // The removed worktree is no longer listed, so no record comes back.
+                let _ = self.adopt(shared, &root, listing, path.as_str());
+            }
+            None => self.refresh(&root, Scope::Project, None),
+        }
+        drop(held);
+        value(&WorktreeRemoved {
+            removed: true,
+            terminals_closed: closed,
+            branch: removed.branch,
+            branch_deleted: removed.branch_deleted,
+            branch_kept_reason: removed.branch_kept_reason,
+            warnings: removed.warnings,
+            leftover_path: removed.leftover_path.map(EnvPath),
+        })
+    }
+
+    /// `worktree.branches`: G3 and G4 now, and the default base without fetching.
+    pub(crate) fn branches(&self, shared: &Shared, params: &WorktreeBranches) -> Result<Value, ErrorBody> {
+        let (root, env, style) = {
+            let guard = shared.projects.lock();
+            let ws = guard.as_ref().ok_or_else(no_model)?.workspace();
+            let (_, root) = target_project(ws, Some(&params.project), &Caller::default())?;
+            (root, ws.env.clone(), style(ws))
+        };
+        let mut io = Live(&self.run);
+        let listing = worktree::listing(&mut io, &root)?;
+        let out = io
+            .run(crate::git::script::refs_request(&root))
+            .map_err(|e| crate::git::resolve::failure("for-each-ref", &e))?;
+        let refs =
+            crate::git::script::refs_result(&out).ok_or_else(|| crate::git::resolve::exited("for-each-ref", &out))?;
+        let base = create::default_base(create::probe(&mut io, &root).as_deref(), &listing)
+            .map_or_else(|| "HEAD".to_owned(), |b| b.name());
+        let id_of = |p: &str| normalize(style, p).ok().map(|p| worktree_id(&env, &EnvPath(p)));
+        value(&Branches {
+            base,
+            branches: branches::branches(&listing, &refs, id_of),
+        })
+    }
+
+    /// Starts long operation `op` for request `request` of the client behind `queue`: the op id goes out now, the
+    /// result when the operation ends, on its own thread. `false` when the client is gone.
+    pub(crate) fn start_long(&self, request: u64, op: LongOp, queue: &Arc<ClientQueue>) -> bool {
+        let send = move |queue: &ClientQueue, reply: Reply| {
+            encode(&crate::core::dispatch::Outbound::Response(Response {
+                id: request,
+                reply,
+            }))
+            .is_some_and(|frame| queue.push(frame))
+        };
+        let Some(shared) = self.shared() else {
+            return send(queue, Reply::Err(no_model()));
+        };
+        let id = lock(&shared.ops).start(op.method(), shared.clock.wall_ms());
+        let sent = send(queue, Reply::Op(id.clone()));
+        let client = Arc::clone(queue);
+        let worker = Arc::clone(&shared);
+        let op_id = id.clone();
+        let started = thread::Builder::new().name("zk-op".to_owned()).spawn(move || {
+            let outcome = match &op {
+                LongOp::WorktreeCreate { params, caller } => worker.git.create(&worker, params, caller),
+                LongOp::WorktreeRemove { params, caller } => worker.git.remove(&worker, params, caller),
+            };
+            finish(&worker, &op_id, outcome, &|reply| send(&client, reply));
+        });
+        if let Err(err) = started {
+            tracing::error!(%err, "cannot start a long operation");
+            let failed = Err(internal(format!("cannot start the operation: {err}")));
+            finish(&shared, &id, failed, &|reply| send(queue, reply));
+        }
+        sent
+    }
+}
+
+/// Records `op`'s outcome, tells subscribers (`op.done`) and answers the requester.
+fn finish(shared: &Shared, op: &OpId, outcome: Result<Value, ErrorBody>, answer: &dyn Fn(Reply) -> bool) {
+    let (stored, reply) = match outcome {
+        Ok(v) => (OpOutcome::Ok(v.clone()), Reply::Ok(v)),
+        Err(e) => (OpOutcome::Err(e.clone()), Reply::Err(e)),
+    };
+    lock(&shared.ops).finish(op, stored.clone(), shared.clock.wall_ms());
+    shared.hub.publish(&EventBody::OpDone(OpDone {
+        op: op.clone(),
+        outcome: stored,
+    }));
+    // The requester may have left; the result stays fetchable with `op.result`.
+    let _ = answer(reply);
+}
+
+/// The per-project mutation locks, keyed by project root.
+pub(super) type Mutations = Mutex<HashMap<String, Arc<Mutex<()>>>>;

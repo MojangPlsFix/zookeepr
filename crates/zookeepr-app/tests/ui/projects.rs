@@ -1,13 +1,8 @@
-//! M1.U22 minimal project list through the harness: the empty state, the rows fed by a [`ProjectsSource`], selection
-//! and the add-project path prompt (click or Enter, submit, cancel, refusal). AC-STATE-01..03 (M1 parts),
-//! AC-COPY-04 (the ellipsis only on the prompt-opening action).
+//! M1.U22 project list through the harness: the empty state and the add-project path prompt (click or Enter,
+//! submit, cancel, refusal). AC-STATE-01..03 (M1 parts), AC-COPY-04 (the ellipsis only on the prompt-opening
+//! action). The rows themselves are the PROJECTS tree's (`tree.rs`).
 
-use std::cell::RefCell;
-
-use zookeepr_app::{
-    ui::root::RootEvent,
-    vm::projects::{ProjectRow, ProjectsSource},
-};
+use zookeepr_app::ui::root::RootEvent;
 
 use crate::harness::{Backend, Spec, case, ids::Rect};
 use crate::layout::metric;
@@ -22,39 +17,6 @@ fn row_height() -> f32 {
     Spec::get().raw["metrics"]["row_height"]
         .as_integer()
         .expect("metrics.row_height") as f32
-}
-
-fn row(id: &str, name: &str) -> ProjectRow {
-    ProjectRow {
-        id: id.into(),
-        name: name.into(),
-        root: format!("/home/nokafor/src/{name}"),
-    }
-}
-
-/// A source whose rows the test edits between refreshes.
-struct Fixed(RefCell<Vec<ProjectRow>>);
-
-impl ProjectsSource for Fixed {
-    fn projects(&self) -> Vec<ProjectRow> {
-        self.0.borrow().clone()
-    }
-}
-
-fn feed(app: &mut App, source: &Fixed) {
-    let root = app.root.clone();
-    app.driver
-        .cx
-        .update(|cx| root.update(cx, |root, cx| root.set_projects(source, cx)));
-    app.driver.cx.run_until_parked();
-}
-
-fn three() -> Fixed {
-    Fixed(RefCell::new(vec![
-        row("p_zookeepr", "zookeepr"),
-        row("p_herdr_app", "herdr-app"),
-        row("p_dotfiles", "dotfiles"),
-    ]))
 }
 
 fn events(app: &App) -> Vec<RootEvent> {
@@ -230,130 +192,6 @@ fn ac_copy_04_only_the_prompt_opening_action_ends_in_an_ellipsis() {
             for plain in [EMPTY_LINE, HEADER_TITLE] {
                 assert!(!plain.ends_with('…'), "{plain}");
             }
-        },
-    );
-}
-
-#[test]
-fn m1_u22_rows_follow_the_source_order_with_a_count_and_the_first_selected() {
-    case(
-        "m1_u22_rows_follow_the_source_order_with_a_count_and_the_first_selected",
-        None,
-        "c3-main",
-        "layout",
-        || {
-            let mut app = open_root(Backend::NoGpu, &state_dir("m1-u22-rows"));
-            let source = three();
-            feed(&mut app, &source);
-            let shot = app.driver.capture();
-            shot.assert_absent("panel.tree.empty");
-            shot.assert_absent("panel.tree.add_project");
-            assert!(shot.has_id("panel.tree.header.count"));
-            shot.assert_inside("panel.tree.header.count", "panel.tree.header");
-            let (x, inner) = (metric("rail", "width") + 1.0, metric("panel", "width") - 1.0);
-            let first = body_top() + metric("panel", "section_header_height");
-            for (i, id) in ["p_zookeepr", "p_herdr_app", "p_dotfiles"].iter().enumerate() {
-                assert_eq!(
-                    shot.bounds_of(&format!("panel.tree.row:{id}")),
-                    rect(x, first + i as f32 * row_height(), inner, row_height()),
-                    "{id}"
-                );
-                shot.assert_inside(&format!("panel.tree.row.icon:{id}"), &format!("panel.tree.row:{id}"));
-                shot.assert_inside(&format!("panel.tree.row.name:{id}"), &format!("panel.tree.row:{id}"));
-            }
-            // The first project owns the strip from the start.
-            assert_eq!(events(&app), [RootEvent::SelectProject("p_zookeepr".into())]);
-        },
-    );
-}
-
-#[test]
-fn m1_u22_click_selects_a_project_and_moves_the_fill() {
-    case(
-        "m1_u22_click_selects_a_project_and_moves_the_fill",
-        None,
-        "c3-main",
-        "interact, probe",
-        || {
-            let mut app = open_root(Backend::selected(), &state_dir("m1-u22-select"));
-            feed(&mut app, &three());
-            let (selected, bg) = (Spec::get().color("fill_selected"), Spec::get().color("bg"));
-            // A point inside each row, right of the name.
-            let fill_at = |app: &mut App, id: &str| {
-                let shot = app.driver.capture();
-                let r = shot.bounds_of(&format!("panel.tree.row:{id}"));
-                shot.pixel((r.right() - 6.0) as u32, r.center().1 as u32)
-            };
-            assert_eq!(fill_at(&mut app, "p_zookeepr"), selected);
-            assert_eq!(fill_at(&mut app, "p_herdr_app"), bg);
-
-            app.driver.click("panel.tree.row:p_herdr_app");
-            assert_eq!(fill_at(&mut app, "p_zookeepr"), bg);
-            assert_eq!(fill_at(&mut app, "p_herdr_app"), selected);
-            assert_eq!(fill_at(&mut app, "p_dotfiles"), bg);
-            // Clicking the selected project again changes nothing and announces nothing.
-            app.driver.click("panel.tree.row:p_herdr_app");
-            assert_eq!(
-                events(&app),
-                [
-                    RootEvent::SelectProject("p_zookeepr".into()),
-                    RootEvent::SelectProject("p_herdr_app".into())
-                ]
-            );
-        },
-    );
-}
-
-#[test]
-fn m1_u22_tabs_belong_to_the_selected_project_and_refresh_moves_the_selection() {
-    case(
-        "m1_u22_tabs_belong_to_the_selected_project_and_refresh_moves_the_selection",
-        None,
-        "c3-main",
-        "interact",
-        || {
-            let mut app = open_root(Backend::NoGpu, &state_dir("m1-u22-tabs"));
-            let source = three();
-            feed(&mut app, &source);
-            // (tab id, the worktree path it lives in)
-            let tabs = [
-                ("t_zsh", "/home/nokafor/src/zookeepr"),
-                ("t_codex", "/home/nokafor/src/herdr-app"),
-                ("t_omp", "/home/nokafor/src/zookeepr"),
-            ];
-            let owned = |app: &App| -> Vec<&'static str> {
-                let projects = app.root.read_with(&app.driver.cx, |root, _| root.projects().clone());
-                projects.read_with(&app.driver.cx, |view, _| {
-                    view.list()
-                        .tabs_of_selected(&tabs, |t| t.1)
-                        .iter()
-                        .map(|t| t.0)
-                        .collect()
-                })
-            };
-            assert_eq!(owned(&app), ["t_zsh", "t_omp"]);
-            app.driver.click("panel.tree.row:p_herdr_app");
-            assert_eq!(owned(&app), ["t_codex"]);
-
-            // The selected project is removed: the first remaining project takes over and is announced.
-            source.0.borrow_mut().retain(|r| r.id != "p_herdr_app");
-            feed(&mut app, &source);
-            assert_eq!(owned(&app), ["t_zsh", "t_omp"]);
-            assert_eq!(
-                events(&app).last(),
-                Some(&RootEvent::SelectProject("p_zookeepr".into()))
-            );
-            let shot = app.driver.capture();
-            shot.assert_absent("panel.tree.row:p_herdr_app");
-            assert_eq!(shot.ids_matching("panel.tree.row:").len(), 2);
-
-            // All projects removed: the empty state returns, and the count goes.
-            source.0.borrow_mut().clear();
-            feed(&mut app, &source);
-            let shot = app.driver.capture();
-            assert!(shot.has_id("panel.tree.empty") && shot.has_id("panel.tree.add_project"));
-            shot.assert_absent("panel.tree.header.count");
-            assert!(owned(&app).is_empty());
         },
     );
 }

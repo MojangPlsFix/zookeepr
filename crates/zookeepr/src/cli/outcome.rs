@@ -24,6 +24,16 @@ pub const EXIT_TRANSPORT: i32 = 3;
 /// The id of the CLI's one request on its connection.
 pub const REQUEST_ID: u64 = 1;
 
+/// `test-hooks` builds: a method deadline in milliseconds replacing the per-method one (AC-CLI-07 runs a long
+/// operation past it without waiting 900 s).
+pub const DEADLINE_HOOK: &str = "ZOOKEEPR_TEST_CLI_DEADLINE_MS";
+
+/// The deadline a [`DEADLINE_HOOK`] value sets: a valid millisecond count, else `deadline`.
+pub fn deadline_override(hook: Option<&str>, deadline: Duration) -> Duration {
+    hook.and_then(|ms| ms.trim().parse().ok())
+        .map_or(deadline, Duration::from_millis)
+}
+
 /// Whether an error is about reaching the daemon rather than the command itself.
 pub fn is_transport(code: ErrorCode) -> bool {
     matches!(

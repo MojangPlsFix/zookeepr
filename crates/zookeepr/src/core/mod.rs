@@ -11,13 +11,18 @@
 //! - `lifecycle`: shutdown kinds, final record states and the drain order.
 //! - `settings`: the app's `core.settings` / `display.set` pushes and their `core.json` keys.
 //! - `app`: app routing (`app.view`, `app.activate`, `focus_requested`).
+//! - `keeper`: the WSL keeper's launch schedule and argv, and the persistence the daemon reports.
+//! - `ops`: long operations (op ids, pending/done state, results kept 10 min).
 
 pub mod app;
 pub mod boot;
 pub mod dispatch;
+pub mod fs_complete;
 pub mod idle;
 pub mod info;
+pub mod keeper;
 pub mod lifecycle;
+pub mod ops;
 pub mod queue;
 pub mod settings;
 pub mod startup;

@@ -27,14 +27,15 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui::{
-    App, Bounds, Global, SharedString, WindowBackgroundAppearance, WindowBounds, WindowOptions, point, px, size,
+    App, Bounds, Global, GraphicalEnvironment, SharedString, WindowBackgroundAppearance, WindowBounds, WindowOptions,
+    WindowingRequest, point, px, size,
 };
 use zookeepr_proto::layout::{self, ENV_KEYS, Platform};
 use zookeepr_proto::msg::Settings;
 
 use crate::conn::env::EnvSpec;
 use crate::conn::instance::{self, Instance};
-use crate::conn::{Launch, bin_name, locate_zookeepr};
+use crate::conn::{Launch, bin_name, locate_zookeepr, wsl_launch};
 use crate::tray_sys;
 use crate::ui::fonts;
 use crate::ui::titlebar::{REQUESTED_DECORATIONS, titlebar_options};
@@ -506,7 +507,7 @@ pub fn native_launch() -> Launch {
 }
 
 /// The environments the app connects to: the native one first (started with `native`), then `distros` in
-/// discovery order. A distro has no launch until its core is deployed (M1.W2).
+/// discovery order, each deployed and bridged through [`wsl_launch`].
 pub fn environments(native: Launch, distros: &[Distro]) -> Vec<EnvSpec> {
     let native = EnvSpec {
         id: NATIVE_ID.to_owned(),
@@ -517,7 +518,7 @@ pub fn environments(native: Launch, distros: &[Distro]) -> Vec<EnvSpec> {
         .chain(distros.iter().map(|d| EnvSpec {
             id: wsl_env_id(&d.name),
             name: d.name.clone(),
-            launch: None,
+            launch: Some(wsl_launch(&d.name)),
         }))
         .collect()
 }
@@ -545,6 +546,11 @@ pub fn run(background: bool, discover: fn() -> Vec<Distro>) {
         },
         Err(_) => None,
     };
+    // A launch that opens the window creates GPUI first and asks for windowed explicitly: the platform then
+    // creates the GPU device on a thread (~250 ms on NVIDIA, D25a) while the app loads its state below.
+    let early = (!background).then(|| {
+        gpui_platform::application().with_windowing(WindowingRequest::Windowed(GraphicalEnvironment::detect()))
+    });
     let loaded = match &dir {
         Ok(dir) => Some(load_ui_state(dir)),
         Err(e) => {
@@ -573,7 +579,18 @@ pub fn run(background: bool, discover: fn() -> Vec<Distro>) {
     } else {
         TrayHost::Absent
     };
-    gpui_platform::application().run(move |cx: &mut App| {
+    // A tray-only start holds no GPU device or display connection until a window opens (AC-BUD-05): GPUI
+    // starts headless, and `TrayApp` switches to windowed before its first window. A login launch without a
+    // tray host opens the window, with the device created here.
+    let application = early.unwrap_or_else(|| {
+        let windowing = if crate::vm::tray::Lifecycle::start(background, host).0.window_open() {
+            WindowingRequest::Windowed(GraphicalEnvironment::detect())
+        } else {
+            WindowingRequest::Headless
+        };
+        gpui_platform::application().with_windowing(windowing)
+    });
+    application.run(move |cx: &mut App| {
         if let Err(e) = fonts::register(cx.text_system()) {
             eprintln!("zookeepr-app: ERROR embedded fonts: {e:#}");
         }
@@ -701,9 +718,19 @@ mod tests {
         assert_eq!(ids(&config), ["native", "wsl:Ubuntu", "wsl:my-docker-desktop"]);
         let specs = config.environments(Launch::native(PathBuf::from("zookeepr")));
         assert!(specs[0].launch.is_some(), "the native core is launched");
-        assert!(
-            specs[1..].iter().all(|s| s.launch.is_none()),
-            "no distro core before M1.W2"
+        let deployed: Vec<Option<&str>> = specs[1..]
+            .iter()
+            .map(|s| {
+                s.launch
+                    .as_ref()
+                    .and_then(|l| l.deploy.as_ref())
+                    .map(|d| d.label.as_str())
+            })
+            .collect();
+        assert_eq!(
+            deployed,
+            [Some("Ubuntu"), Some("my-docker-desktop")],
+            "each distro deploys its core, then bridges"
         );
         assert_eq!(specs[1].name, "Ubuntu");
         let registered: Vec<&str> = config.distros().iter().map(|d| d.name.as_str()).collect();

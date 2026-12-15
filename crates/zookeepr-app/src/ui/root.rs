@@ -41,7 +41,9 @@ use gpui::{
     WindowBounds, div, px,
 };
 use serde_json::json;
+use zookeepr_proto::model::{ProjectView, Worktree};
 use zookeepr_proto::msg::{Settings, TerminalInfo};
+use zookeepr_proto::worktree::Branches;
 
 use crate::conn::env::{EnvConn, EnvSpec, Update, display};
 use crate::conn::{Inbox, Incoming, Wire};
@@ -50,13 +52,13 @@ use crate::ui::{
     close_confirm::{ConfirmEvent, ConfirmView},
     env_chooser::notice_row,
     fonts,
-    palette::PaletteView,
+    palette::{PaletteEvent, PaletteView},
     panel,
-    projects::{PROMPT_PATH, ProjectsEvent, ProjectsView, PromptEvent, TextPrompt},
+    projects::{ProjectsEvent, ProjectsView},
     rail::Rail,
     tabs::{Tabs, TabsEvent},
     test_ids::ui_id,
-    theme, titlebar,
+    text_input, theme, titlebar,
     window::AppConfig,
 };
 use crate::vm::close::{
@@ -66,15 +68,23 @@ use crate::vm::close::{
 use crate::vm::config::Trigger;
 use crate::vm::conn_state::{Banner, DISCONNECTED_GLYPH, OPEN_LOGS, Phase, ViewInput, view_for};
 use crate::vm::env_chooser::{self, Chooser, Command, EnvOp, StartPrompt};
-use crate::vm::keymap::{self, Chord, Focus, Key, Keymap, Route};
-use crate::vm::metrics::{CellMetrics, TERMINAL_FONT_PX, ZoomAction, ZoomPick, ZoomState, ZoomStep, ZoomTarget};
-use crate::vm::palette::{Mode, Outcome, Palette};
+use crate::vm::jump::{self, EnvProjects, GoToProject};
+use crate::vm::keymap::{self, Focus, Keymap, Route};
+use crate::vm::metrics::{CellMetrics, TerminalFont, ZoomAction, ZoomPick, ZoomState, ZoomStep, ZoomTarget};
+use crate::vm::new_worktree::Command as WorktreeCommand;
+use crate::vm::palette::{Mode, Outcome, Palette, Step, routed_prefix};
 use crate::vm::panel::{self as panel_vm, Press};
-use crate::vm::projects::{PathPrompt, ProjectsSource, tab_worktree};
+use crate::vm::projects::tab_worktree;
 use crate::vm::rail::{Distro, EnvState, NATIVE_ID, RailAction, RailInput, RailModel, env_label, wsl_env_id};
-use crate::vm::tabs::{self as tabs_vm, Chrome, Harness, Move, StripInput, TabInput, TabRequests};
+use crate::vm::tabs::{
+    self as tabs_vm, Chrome, Harness, Move, PendingTab, PendingTabs, StripInput, TabInput, TabRequests,
+};
+use crate::vm::tree::{Reorder, RowKey};
 use crate::vm::ui_state::{self, Rect, SAVE_DEBOUNCE_MS, UiState, UiStore};
 
+/// The Edit modal's actions, keys and saves (M2.U5).
+mod editing;
+mod flows;
 /// Closing the window without dropping the root (M1.U23): binding to a window, tray-only event handling.
 mod tray_life;
 
@@ -105,6 +115,22 @@ const SIDEBAR_TOGGLE: &str = "sidebar.toggle";
 /// The palette actions the root runs for the panel (AC-PANEL-33) and the project list (M1.U22).
 const PANEL_RESET_WIDTH: &str = "panel.reset_width";
 const PROJECT_ADD: &str = "project.add";
+/// The palette steps of M2.U2: Go to project and New worktree.
+const PROJECT_GOTO: &str = "project.goto";
+const WORKTREE_CREATE: &str = "worktree.create";
+/// The PROJECTS tree's actions (M2.U1, PLAN §Keybindings).
+const SIDEBAR_FOCUS: &str = "sidebar.focus";
+/// The panel filter (M2.U4, `Ctrl+Shift+F`).
+const PANEL_SEARCH: &str = "panel.search";
+const WORKTREE_NEXT: &str = "worktree.next";
+const WORKTREE_PREV: &str = "worktree.prev";
+const PROJECT_MOVE_UP: &str = "project.move_up";
+const PROJECT_MOVE_DOWN: &str = "project.move_down";
+const WORKTREE_MOVE_UP: &str = "worktree.move_up";
+const WORKTREE_MOVE_DOWN: &str = "worktree.move_down";
+/// The remove actions `Delete` in the tree runs on its row (AC-TREE-16); their confirmations are M2.U3's.
+pub const WORKTREE_REMOVE: &str = "worktree.remove";
+pub const PROJECT_REMOVE: &str = "project.remove";
 /// Tab and settings actions the root runs once connected.
 const TAB_NEW: &str = "tab.new";
 const TAB_CLOSE: &str = "tab.close";
@@ -148,10 +174,17 @@ impl UiZoom {
 pub enum RootEvent {
     /// The add-project prompt was submitted: send `project.add {path}`.
     AddProject(String),
-    /// The user selected this project; its tabs fill the strip.
-    SelectProject(String),
+    /// This worktree became current; its tabs fill the strip.
+    SelectWorktree(String),
+    /// A row action of the tree (`worktree.remove`, `project.remove` on `Delete`) with the row's id as target.
+    RowAction { action: &'static str, target: String },
     /// Tray-only, `app.activate` or `focus_requested` arrived: the app shows its window again (M1.U23).
     ShowWindow,
+    /// Without a connection (tests, fixtures): the Edit modal's save, for the app to send (M2.U5).
+    Request {
+        method: &'static str,
+        params: serde_json::Value,
+    },
 }
 
 /// The attached tabs' mirrors: a [`TerminalView`] per attachment, fed by its [`StreamPort`].
@@ -165,10 +198,10 @@ mod mirrors {
     use super::RootView;
     use crate::conn::mirror::{MirrorFeed, Port, StreamPort, StreamSink};
     use crate::conn::{StreamFrame, Wire};
-    use crate::ui::terminal_view::{TerminalEvent, TerminalView, Vt};
+    use crate::ui::terminal_view::{InputOwner, TerminalEvent, TerminalView, Vt};
     use crate::vm::attach_plan::AttachPlan;
     use crate::vm::keymap::Keymap;
-    use crate::vm::metrics::{TERMINAL_FONT_PX, ZoomStep};
+    use crate::vm::metrics::{TerminalFont, ZoomStep};
 
     struct Mirror {
         port: Port,
@@ -177,17 +210,22 @@ mod mirrors {
         _zoom: Subscription,
     }
 
+    /// The mirrors by tab id, and which of their views owns text input (the focused tab's).
     #[derive(Default)]
-    pub struct Mirrors(HashMap<String, Mirror>);
+    pub struct Mirrors(HashMap<String, Mirror>, InputOwner);
 
     impl Mirrors {
-        /// A mirror for `id` at terminal zoom `zoom`, created when missing (before its attach is sent).
+        /// A mirror for `id` with `font` at terminal zoom `zoom`, created when missing (before its attach is sent);
+        /// `open` is whether its environment takes input now.
+        #[allow(clippy::too_many_arguments)]
         pub fn ensure(
             &mut self,
             id: &str,
             keymap: &Keymap,
+            font: TerminalFont,
             zoom: ZoomStep,
             grid: &Rc<Cell<(u16, u16)>>,
+            open: bool,
             window: &mut Window,
             cx: &mut Context<RootView>,
         ) {
@@ -209,7 +247,11 @@ mod mirrors {
             let keymap = keymap.clone();
             let view = cx.new(|cx| {
                 let mut view = TerminalView::with_vt(vt, Box::new(source), Box::new(sink), keymap, window, cx);
-                view.set_font(TERMINAL_FONT_PX, zoom, cx);
+                view.set_font(font, zoom, cx);
+                // Its attach goes out next: keys typed until its paint ends wait for it.
+                view.hold_input();
+                view.set_input_gated(!open);
+                view.set_input_owner(self.1.clone());
                 view
             });
             let zoom = cx.subscribe(&view, |root, _, event: &TerminalEvent, cx| {
@@ -227,16 +269,23 @@ mod mirrors {
             );
         }
 
-        /// Every mirror's font at terminal zoom `zoom`.
-        pub fn set_zoom(&mut self, zoom: ZoomStep, cx: &mut Context<RootView>) {
+        /// Every mirror's font: `font` at terminal zoom `zoom`.
+        pub fn set_font(&mut self, font: TerminalFont, zoom: ZoomStep, cx: &mut Context<RootView>) {
             for m in self.0.values() {
-                m.view.update(cx, |v, cx| v.set_font(TERMINAL_FONT_PX, zoom, cx));
+                m.view.update(cx, |v, cx| v.set_font(font, zoom, cx));
             }
         }
 
         pub fn drop_ids(&mut self, ids: &[String]) {
             for id in ids {
                 self.0.remove(id);
+            }
+        }
+
+        /// A pending tab's mirror becomes its terminal's, with its view, focus and held input.
+        pub fn rename(&mut self, from: &str, to: &str) {
+            if let Some(m) = self.0.remove(from) {
+                self.0.insert(to.to_owned(), m);
             }
         }
 
@@ -283,19 +332,24 @@ mod mirrors {
             }
         }
 
-        /// The link ended: nothing is sent until the next attach.
-        pub fn lost_all(&mut self) {
+        /// The link ended: nothing is sent until the next attach, whose paint releases what is typed after the
+        /// reconnect.
+        pub fn lost_all(&mut self, cx: &mut Context<RootView>) {
             for m in self.0.values() {
                 m.port.borrow_mut().detached();
+                m.view.update(cx, |v, _| v.hold_input());
             }
         }
 
-        /// Input flows only while the environment is connected.
-        pub fn set_open(&mut self, open: bool) {
+        /// Input flows only while the environment is connected; typed while disconnected, it is dropped.
+        pub fn set_open(&mut self, open: bool, cx: &mut Context<RootView>) {
             for m in self.0.values() {
-                let mut port = m.port.borrow_mut();
-                let attached = port.is_attached();
-                port.set_open(open && attached);
+                {
+                    let mut port = m.port.borrow_mut();
+                    let attached = port.is_attached();
+                    port.set_open(open && attached);
+                }
+                m.view.update(cx, |v, _| v.set_input_gated(!open));
             }
         }
 
@@ -308,11 +362,29 @@ mod mirrors {
             }
         }
 
+        /// Focuses tab `id`'s view; it owns text input from now on, before any frame draws it.
         pub fn focus(&self, id: &str, window: &mut Window, cx: &mut Context<RootView>) {
             if let Some(m) = self.0.get(id) {
+                *self.1.borrow_mut() = Some(m.view.downgrade());
                 let handle = m.view.read(cx).focus_handle(cx);
                 window.focus(&handle, cx);
             }
+        }
+
+        /// `event` to tab `id`'s view while it has the focus (`text`: take text keys too); true when taken.
+        pub fn key(
+            &self,
+            id: &str,
+            event: &gpui::KeyDownEvent,
+            text: bool,
+            window: &Window,
+            cx: &mut Context<RootView>,
+        ) -> bool {
+            let Some(m) = self.0.get(id) else { return false };
+            if !m.view.read(cx).focus_handle(cx).is_focused(window) {
+                return false;
+            }
+            m.view.update(cx, |v, cx| v.host_key(event, text, cx))
         }
 
         pub fn element(&self, id: &str) -> Option<AnyElement> {
@@ -391,6 +463,8 @@ struct Session {
     /// Per environment: whether the app connects its core ([`env_chooser::connects`]); a stopped distro only
     /// after its confirmed start.
     linked: Vec<bool>,
+    /// Tabs whose `terminal.new` is in flight: shown, focused and holding typed keys until their terminal exists.
+    pending: PendingTabs,
     _pump: Task<()>,
 }
 
@@ -411,21 +485,17 @@ impl Session {
     }
 }
 
+/// The add-project refusal when the path's environment has no live connection (a stopped distro, a lost core).
+fn not_connected(env: &str) -> String {
+    format!("{env} is not connected")
+}
+
 /// What discovery reported for environment `id` (M1.W1): the native environment is always up, and so is a distro
 /// discovery did not list (no [`AppConfig`]: fixtures and tests that bring their own environments).
 fn discovered(id: &str, cx: &gpui::App) -> EnvState {
     cx.try_global::<AppConfig>()
         .and_then(|c| c.distros().iter().find(|d| wsl_env_id(&d.name) == id))
         .map_or(EnvState::Connected, |d| d.state)
-}
-
-/// What a submitted palette text step does.
-#[derive(Clone, Debug)]
-enum Step {
-    /// `project.add {path}`.
-    AddProject,
-    /// `terminal.update {id, title}` for this tab.
-    RenameTab(String),
 }
 
 /// One core's answer to the quit-and-stop's `core.stop`: the app exits once every core answered.
@@ -460,14 +530,28 @@ fn close_exited(s: &mut Session, env: usize) {
     s.closing.retain(|c| listed.iter().any(|t| t.id.as_str() == c));
 }
 
+/// Registers the text inputs' key bindings (Backspace, word jumps, clipboard) once per app, with the first root.
+fn bind_text_keys(cx: &mut gpui::App) {
+    let bound = cx
+        .key_bindings()
+        .borrow()
+        .bindings_for_action(&text_input::Backspace)
+        .next()
+        .is_some();
+    if bound {
+        return;
+    }
+    if let Err(e) = text_input::bind_keys(cx) {
+        tracing::error!("text input key bindings: {e:?}");
+    }
+}
+
 /// The app's root view.
 pub struct RootView {
     ui: UiState,
     /// The panel's edge drag (M1.U25); its width shows until release.
     resize: panel_vm::Resize,
     projects: Entity<ProjectsView>,
-    /// The open palette text step (add project, rename tab).
-    prompt: Option<Entity<TextPrompt>>,
     /// The state last written (or loaded); `flush` writes only when `ui` differs.
     saved: UiState,
     store: Option<UiStore>,
@@ -482,6 +566,8 @@ pub struct RootView {
     dialog: Option<Entity<ConfirmView>>,
     /// The `Environment: <name>` rows of the open command palette.
     chooser: Option<Chooser>,
+    /// The rows of the open Go to project palette.
+    go_to: Option<GoToProject>,
     /// The open palette confirmation to start a stopped distro.
     start_prompt: Option<StartPrompt>,
     /// The panel notice's action (`Start Arch`).
@@ -489,11 +575,17 @@ pub struct RootView {
     /// The [`AppConfig::generation`] the keymap and the rail were built from; `None` without the global.
     config_generation: Option<u64>,
     _config: Option<Subscription>,
+    /// `config [terminal]`'s font (size and line height), followed on reload (M1.U8).
+    font: TerminalFont,
     session: Option<Session>,
     /// The window the root is shown in; `None` while tray-only (M1.U23).
     window: Option<AnyWindowHandle>,
     /// The subscriptions bound to that window, dropped with it.
     window_subs: Vec<Subscription>,
+    /// The open Edit modal (M2.U5).
+    editing: editing::Editing,
+    /// The create/remove notice above the terminal (M2.U3, `term.notice`).
+    notice: Option<crate::vm::remove::Notice>,
 }
 
 impl RootView {
@@ -506,6 +598,7 @@ impl RootView {
 
     /// A root without a window (the tray-only login start, M1.U24); [`RootView::attach_window`] shows it.
     pub fn detached(ui: UiState, store: Option<UiStore>, cx: &mut Context<Self>) -> Self {
+        bind_text_keys(cx);
         let focus = cx.focus_handle();
         let mut ui = ui;
         ui.panel.width = panel_vm::restore(ui.panel.width);
@@ -514,6 +607,11 @@ impl RootView {
         let config = cx.try_global::<AppConfig>();
         let keymap = config.map_or_else(Keymap::defaults, |c| c.keymap(actions::ids()));
         let config_generation = config.map(AppConfig::generation);
+        let font = config.map_or(TerminalFont::DEFAULT, |c| c.config().terminal_font());
+        projects.update(cx, |p, cx| {
+            p.set_keymap(keymap.clone(), cx);
+            p.set_collapsed(&ui.collapsed_projects, cx);
+        });
         let observer = config_generation
             .is_some()
             .then(|| cx.observe_global::<AppConfig>(Self::config_changed));
@@ -522,7 +620,6 @@ impl RootView {
             ui,
             resize: panel_vm::Resize::default(),
             projects,
-            prompt: None,
             store,
             save_task: None,
             snapshot: false,
@@ -531,13 +628,17 @@ impl RootView {
             palette: None,
             dialog: None,
             chooser: None,
+            go_to: None,
             start_prompt: None,
             notice_focus: cx.focus_handle(),
             config_generation,
             _config: observer,
+            font,
             session: None,
             window: None,
             window_subs: Vec::new(),
+            editing: editing::Editing::default(),
+            notice: None,
         }
     }
 
@@ -602,6 +703,7 @@ impl RootView {
             quit: None,
             closing: Vec::new(),
             linked,
+            pending: PendingTabs::default(),
             _pump: pump,
         });
         self.add_distro_envs(cx);
@@ -650,7 +752,15 @@ impl RootView {
         }
         self.config_generation = Some(generation);
         let keymap = config.keymap(actions::ids());
+        let font = config.config().terminal_font();
         self.set_keymap(keymap, cx);
+        if font != self.font {
+            self.font = font;
+            let zoom = self.ui.zoom_state().terminal;
+            if let Some(s) = self.session.as_mut() {
+                s.mirrors.set_font(font, zoom, cx);
+            }
+        }
         self.add_distro_envs(cx);
         self.refresh_rail(cx);
         cx.notify();
@@ -733,25 +843,48 @@ impl RootView {
             }
             Update::Projects => {
                 if selected {
-                    let rows = s.envs[env].projects();
-                    self.set_projects(&rows, cx);
+                    self.feed_tree(env, cx);
                     self.refresh_tabs(window, cx);
                 }
             }
-            Update::TerminalCreated(id) => {
+            Update::TerminalCreated { request, terminal } => {
+                // The pending tab becomes the terminal's: its view, focus and held keys stay.
+                if let Some(pending) = s.pending.take(env, request) {
+                    s.mirrors.rename(&pending.key, &terminal);
+                    if s.active.as_deref() == Some(pending.key.as_str()) {
+                        s.active = Some(terminal.clone());
+                    }
+                }
                 if selected {
-                    self.select_tab(Some(id), window, cx);
+                    self.select_tab(Some(terminal), window, cx);
                     self.refresh_tabs(window, cx);
+                }
+            }
+            Update::TerminalNewFailed { request, message } => {
+                eprintln!("zookeepr-app: {message}");
+                if let Some(pending) = s.pending.take(env, request) {
+                    self.drop_pending(vec![pending], window, cx);
                 }
             }
             Update::ProjectAdded(id) => {
                 if selected {
-                    let rows = s.envs[env].projects();
-                    self.set_projects(&rows, cx);
-                    self.projects.update(cx, |p, cx| p.select(&id, cx));
+                    self.feed_tree(env, cx);
+                    self.projects.update(cx, |p, cx| p.select_project(&id, cx));
                 }
             }
             Update::ProjectAddFailed { path, message } => self.add_project_failed(&path, &message, window, cx),
+            Update::Branches { project, branches } => self.branches_arrived(env, &project, &branches, window, cx),
+            Update::BranchesFailed { project, message } => {
+                if let Some(view) = &self.palette {
+                    view.update(cx, |view, cx| view.branches_failed(&project, &message, cx));
+                }
+            }
+            // Keyed by the typed text, whichever environment answered (P3-2): a stale answer is dropped there.
+            Update::Completed { prefix, paths } => {
+                if let Some(view) = &self.palette {
+                    view.update(cx, |view, cx| view.complete(&prefix, &paths, cx));
+                }
+            }
             Update::Attached { terminal, stream } => {
                 let open = s.envs[env].state.accepts_input();
                 if let Some(wire) = s.envs[env].wire().cloned() {
@@ -764,14 +897,21 @@ impl RootView {
             Update::Closed { terminal, .. } => s.mirrors.detached(&terminal),
             Update::Lost { freed } => {
                 s.mirrors.drop_ids(&freed);
-                s.mirrors.lost_all();
+                // The mirrors are the selected environment's tabs.
                 if selected {
+                    s.mirrors.lost_all(cx);
                     *s.tab_wire.borrow_mut() = None;
                 }
+                // No answer comes for the lost link's `terminal.new`: its pending tabs and their keys go.
+                let lost = s.pending.take_env(env);
                 // A stopped core is not restarted while the app quits.
                 if s.quit.is_none() {
                     self.schedule_retry(env, cx);
                 }
+                if !lost.is_empty() {
+                    self.drop_pending(lost, window, cx);
+                }
+                self.flows_lost();
             }
             Update::Stopped(result) => record_stop(s, env, result, cx),
             Update::Activate(target) => {
@@ -779,8 +919,10 @@ impl RootView {
                 self.activate(terminal, window, cx);
             }
             Update::FocusRequested(target) => {
-                if let Some(project) = target.project {
-                    self.projects.update(cx, |p, cx| p.select(project.as_str(), cx));
+                match (target.worktree, target.project) {
+                    (Some(worktree), _) => self.projects.update(cx, |p, cx| p.select(worktree.as_str(), cx)),
+                    (None, Some(project)) => self.projects.update(cx, |p, cx| p.select_project(project.as_str(), cx)),
+                    (None, None) => {}
                 }
                 let terminal = target.terminal.map(|t| t.as_str().to_owned());
                 self.activate(terminal, window, cx);
@@ -791,6 +933,11 @@ impl RootView {
                 }
             }
             Update::Failed(message) => eprintln!("zookeepr-app: {message}"),
+            update @ (Update::WorktreeCreated { .. }
+            | Update::WorktreeCreateFailed { .. }
+            | Update::WorktreeRemoved { .. }
+            | Update::WorktreeRemoveFailed { .. }
+            | Update::ProjectRemoveFailed { .. }) => self.flow_update(env, update, window, cx),
         }
     }
 
@@ -845,14 +992,14 @@ impl RootView {
         self.palette.as_ref()
     }
 
-    /// The open palette text step (add project, rename tab).
-    pub fn prompt(&self) -> Option<&Entity<TextPrompt>> {
-        self.prompt.as_ref()
-    }
-
     /// The selected environment's tabs as the daemon lists them, in order.
     pub fn terminals(&self) -> &[TerminalInfo] {
         self.session.as_ref().map_or(&[], |s| &s.env().terminals)
+    }
+
+    /// The selected environment's id (the panel and the tab strip show it), once connected.
+    pub fn selected_env(&self) -> Option<&str> {
+        self.session.as_ref().map(|s| s.env().spec.id.as_str())
     }
 
     /// The rail's environments (visible ones, in rail order).
@@ -867,6 +1014,21 @@ impl RootView {
         self.session.as_ref().and_then(|s| s.mirrors.view(id))
     }
 
+    /// The window title for the selected environment's phase (what [`Window::set_window_title`] last got).
+    pub fn title(&self) -> Option<&'static str> {
+        self.session.as_ref().map(|s| s.env().state.title())
+    }
+
+    /// `(env id, pid)` of every environment's running bridge (`core connect` / `wsl.exe`).
+    pub fn bridge_pids(&self) -> Vec<(String, u32)> {
+        self.session.as_ref().map_or_else(Vec::new, |s| {
+            s.envs
+                .iter()
+                .filter_map(|e| e.bridge_pid().map(|pid| (e.spec.id.clone(), pid)))
+                .collect()
+        })
+    }
+
     /// Title, rail, banner timer and input gating after a phase change.
     fn refresh_phase(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = self.now_ms(cx);
@@ -874,7 +1036,7 @@ impl RootView {
         let Some(s) = self.session.as_mut() else { return };
         let conn = &s.envs[s.selected];
         window.set_window_title(conn.state.title());
-        s.mirrors.set_open(conn.state.accepts_input());
+        s.mirrors.set_open(conn.state.accepts_input(), cx);
         s.fallback = conn.state.banner_changes_at(now).map(|at| {
             let wait = Duration::from_millis(at - now);
             cx.spawn_in(window, async move |this, cx| {
@@ -923,17 +1085,17 @@ impl RootView {
         s.rail.update(cx, |rail, cx| rail.set_model(model, cx));
     }
 
-    /// The selected project's tabs (every tab while there is no project).
+    /// The current worktree's tabs (every tab while there is no project).
     fn visible_terminals(&self, cx: &gpui::App) -> Vec<TerminalInfo> {
         let Some(s) = self.session.as_ref() else {
             return Vec::new();
         };
         let terminals = &s.env().terminals;
-        let list = self.projects.read(cx).list();
-        if list.rows().is_empty() {
+        let tree = self.projects.read(cx).tree();
+        if tree.count().is_none() {
             return terminals.clone();
         }
-        list.tabs_of_selected(terminals, |t| tab_worktree(&t.worktree, &t.cwd))
+        tree.tabs_of_selected(terminals, |t| tab_worktree(&t.worktree, &t.cwd))
             .into_iter()
             .cloned()
             .collect()
@@ -944,11 +1106,15 @@ impl RootView {
         let terminals = self.visible_terminals(cx);
         let Some(s) = self.session.as_mut() else { return };
         let ids: Vec<String> = s.env().terminals.iter().map(|t| t.id.as_str().to_owned()).collect();
-        s.mirrors.retain(|id| ids.iter().any(|t| t == id));
+        let pending = &s.pending;
+        s.mirrors
+            .retain(|id| pending.contains(id) || ids.iter().any(|t| t == id));
+        // The selected environment's pending tabs follow its tabs, where their terminals will appear.
+        let pending: Vec<String> = s.pending.of_env(s.selected).map(|p| p.key.clone()).collect();
         let keep = s
             .active
             .as_deref()
-            .filter(|a| terminals.iter().any(|t| t.id.as_str() == *a))
+            .filter(|a| terminals.iter().any(|t| t.id.as_str() == *a) || pending.iter().any(|p| p == a))
             .map(str::to_owned);
         let active = keep.or_else(|| terminals.first().map(|t| t.id.as_str().to_owned()));
         if active != s.active {
@@ -967,6 +1133,14 @@ impl RootView {
                 user_title: None,
                 status: None,
             })
+            .chain(pending.into_iter().map(|key| TabInput {
+                id: key,
+                harness: Harness::Shell,
+                name: Harness::Shell.name().to_owned(),
+                osc_title: None,
+                user_title: None,
+                status: None,
+            }))
             .collect();
         input.active = active;
         input.worktree_label = label;
@@ -980,18 +1154,22 @@ impl RootView {
     fn select_tab(&mut self, id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         let keymap = self.keymap.clone();
         let zoom = self.ui.zoom_state().terminal;
+        let font = self.font;
         let Some(s) = self.session.as_mut() else { return };
         if let Some(id) = &id {
-            s.mirrors.ensure(id, &keymap, zoom, &s.grid, window, cx);
+            let open = s.envs[s.selected].state.accepts_input();
+            s.mirrors.ensure(id, &keymap, font, zoom, &s.grid, open, window, cx);
         }
         let grid = s.grid.get();
         let conn = &mut s.envs[s.selected];
-        let freed = conn.show(id.as_deref(), grid);
+        // A pending tab has no terminal to attach yet: the previous tab only stops being the visible one.
+        let attach = id.as_deref().filter(|id| !s.pending.contains(id));
+        let freed = conn.show(attach, grid);
         s.mirrors.drop_ids(&freed);
         let plan = conn.plan.clone();
         s.mirrors.show(&plan, cx);
         s.active = id.clone();
-        if self.palette.is_none() && self.prompt.is_none() && self.dialog.is_none() {
+        if self.palette.is_none() && self.dialog.is_none() {
             match &id {
                 Some(id) => s.mirrors.focus(id, window, cx),
                 // The focused view may be gone with its tab: global chords still reach the root.
@@ -1004,7 +1182,12 @@ impl RootView {
 
     /// `app.view` on every connection (AC-PROTO-38).
     fn push_views(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let project = self.projects.read(cx).list().selected_id().map(str::to_owned);
+        let project = self
+            .projects
+            .read(cx)
+            .tree()
+            .selected_project()
+            .map(|p| p.project.id.as_str().to_owned());
         let focused = window.is_window_active();
         let Some(s) = self.session.as_mut() else { return };
         let selected_env = s.env().spec.id.clone();
@@ -1015,19 +1198,54 @@ impl RootView {
             selected_project: project.as_deref(),
             visible_terminal: s.active.as_deref(),
         };
+        let input = ViewInput {
+            visible_terminal: input.visible_terminal.filter(|id| !s.pending.contains(id)),
+            ..input
+        };
         let views: Vec<_> = s.envs.iter().map(|e| view_for(&e.spec.id, &input)).collect();
         for (conn, view) in s.envs.iter_mut().zip(views) {
             conn.push_view(view);
         }
     }
 
-    /// `tab.new` and `+`: a shell in the selected project's root (the core's home without a project).
-    fn new_tab(&mut self, cx: &mut Context<Self>) {
-        let root = self.projects.read(cx).list().selected().map(|p| p.root.clone());
-        if let Some(s) = self.session.as_mut() {
-            let conn = &mut s.envs[s.selected];
-            conn.new_terminal(root.as_deref());
+    /// `tab.new` and `+`: a shell in the current worktree (the core's home without a project).
+    fn new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let root = self
+            .projects
+            .read(cx)
+            .tree()
+            .selected()
+            .map(|w| w.path.as_str().to_owned());
+        self.open_tab(root.as_deref(), window, cx);
+    }
+
+    /// `terminal.new` in `cwd` behind a pending tab, selected and focused at once: keys typed before the terminal
+    /// exists wait in it and go out after its first paint, never to the previous tab. False when nothing was sent.
+    fn open_tab(&mut self, cwd: Option<&str>, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(s) = self.session.as_mut() else { return false };
+        let env = s.selected;
+        let Some(request) = s.envs[env].new_terminal(cwd) else {
+            return false;
+        };
+        let key = s.pending.open(env, request, s.active.clone());
+        self.select_tab(Some(key), window, cx);
+        self.refresh_tabs(window, cx);
+        true
+    }
+
+    /// Pending tabs whose terminal will not exist: their views and held keys go, and the tab that was visible
+    /// before the first of them shows again (else the strip's first).
+    fn drop_pending(&mut self, over: Vec<PendingTab>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = self.session.as_mut() else { return };
+        let keys: Vec<String> = over.iter().map(|p| p.key.clone()).collect();
+        s.mirrors.drop_ids(&keys);
+        if s.active.as_ref().is_some_and(|a| keys.contains(a)) {
+            let exists = |id: &str| s.pending.contains(id) || s.env().terminals.iter().any(|t| t.id.as_str() == id);
+            let previous = over.into_iter().find_map(|p| p.previous).filter(|p| exists(p));
+            s.active = None;
+            self.select_tab(previous, window, cx);
         }
+        self.refresh_tabs(window, cx);
     }
 
     /// `tab.close`, `×`: a running tab's foreground program is read first (`terminal.list`), then
@@ -1052,7 +1270,12 @@ impl RootView {
 
     /// Closes at once, or asks first when the tab runs something that closing would stop.
     fn decide_close(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let worktree = self.projects.read(cx).list().selected().map(|p| p.name.clone());
+        let worktree = self
+            .projects
+            .read(cx)
+            .tree()
+            .selected()
+            .map(|w| w.display_name().to_owned());
         let Some(s) = self.session.as_ref() else { return };
         let Some(info) = s.env().terminals.iter().find(|t| t.id.as_str() == id) else {
             return;
@@ -1074,6 +1297,10 @@ impl RootView {
 
     /// A decided (or confirmed) destructive action.
     fn perform(&mut self, action: Action, cx: &mut Context<Self>) {
+        if matches!(action, Action::RemoveWorktree(_) | Action::RemoveProject { .. }) {
+            self.send_removal(action, cx);
+            return;
+        }
         let Some(s) = self.session.as_mut() else { return };
         match action {
             Action::CloseTab { id } => {
@@ -1093,6 +1320,7 @@ impl RootView {
                     cx.quit();
                 }
             }
+            Action::RemoveWorktree(_) | Action::RemoveProject { .. } => {}
         }
     }
 
@@ -1100,10 +1328,15 @@ impl RootView {
         let view = cx.new(|cx| ConfirmView::new(dialog, cx));
         cx.subscribe_in(&view, window, |this, view, event: &ConfirmEvent, window, cx| {
             let ConfirmEvent::Resolved(resolution) = *event;
-            let action = view.read(cx).dialog().action.clone();
+            let dialog = view.read(cx).dialog();
+            let action = match resolution {
+                Resolution::Confirmed => Some(dialog.action.clone()),
+                Resolution::Alternate => dialog.alternate.as_ref().map(|a| a.action.clone()),
+                Resolution::Cancelled => None,
+            };
             this.dialog = None;
             this.focus_terminal(window, cx);
-            if resolution == Resolution::Confirmed {
+            if let Some(action) = action {
                 this.perform(action, cx);
             }
             cx.notify();
@@ -1142,7 +1375,8 @@ impl RootView {
                 self.refresh_tabs(window, cx);
             }
             TabsEvent::Close(id) => self.close_tab(&id, window, cx),
-            TabsEvent::NewTab(_) | TabsEvent::Choose(_) => self.new_tab(cx),
+            TabsEvent::NewTab(_) => self.new_tab(window, cx),
+            TabsEvent::Choose(chooser) => self.open_chooser(chooser, window, cx),
             TabsEvent::ShowPanel => self.toggle_panel(cx),
             TabsEvent::CloseWindow => window.remove_window(),
             TabsEvent::Moved => self.follow_strip(cx),
@@ -1159,42 +1393,168 @@ impl RootView {
         }
     }
 
-    /// `tab.move_left` / `tab.move_right` on the visible tab (AC-TABS-24).
+    /// `tab.move_left` / `tab.move_right` on the visible tab (AC-TABS-24); a pending tab has no order yet.
     fn move_tab(&mut self, direction: Move, cx: &mut Context<Self>) {
-        if let Some(s) = &self.session {
+        if let Some(s) = &self.session
+            && !s.active.as_deref().is_some_and(|a| s.pending.contains(a))
+        {
             s.tabs.update(cx, |tabs, cx| tabs.move_active(direction, cx));
         }
     }
 
-    /// `tab.rename`: the palette text step over the visible tab's title, selected (AC-TABS-23).
+    /// `tab.rename`: the palette text step over the visible tab's title, selected (AC-TABS-23); a pending tab has
+    /// no terminal to rename yet.
     fn open_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(s) = &self.session else { return };
-        let Some(prompt) = s.active.as_deref().and_then(|id| s.tabs.read(cx).rename_prompt(id)) else {
+        let Some(prompt) = s
+            .active
+            .as_deref()
+            .filter(|a| !s.pending.contains(a))
+            .and_then(|id| s.tabs.read(cx).rename_prompt(id))
+        else {
             return;
         };
-        let text = PathPrompt::with_text(&prompt.query);
-        self.open_prompt(prompt.path, text, true, Step::RenameTab(prompt.id), window, cx);
+        let palette = Palette::text(Step::RenameTab(prompt.id), &prompt.query);
+        self.open_text(palette, true, window, cx);
+    }
+
+    /// `worktree.create` (`Ctrl+Shift+N`): the `New worktree ›` step for the current worktree's project.
+    fn open_new_worktree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = &self.session else { return };
+        let Some(current) = self.projects.read(cx).tree().selected().map(|w| w.project.clone()) else {
+            return;
+        };
+        let conn = s.env();
+        let Some(project) = conn.projects().iter().find(|p| p.project.id == current) else {
+            return;
+        };
+        let home = conn.welcome.as_ref().map_or("", |w| w.env.home.as_str());
+        let source = jump::worktree_source(project, conn.worktrees(), home);
+        self.open_palette(Palette::text(Step::NewWorktree(source), ""), window, cx);
+        // The local and `origin` branches (M2.P9) replace the worktrees' branches when they arrive.
+        if let Some(s) = self.session.as_mut() {
+            s.envs[s.selected].worktree_branches(current.as_str());
+        }
+    }
+
+    /// `worktree.branches` answered: the open new-worktree step of `project` lists them, and a Create its Enter
+    /// held runs now.
+    fn branches_arrived(
+        &mut self,
+        env: usize,
+        project: &str,
+        branches: &Branches,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(s), Some(view)) = (&self.session, &self.palette) else {
+            return;
+        };
+        let conn = &s.envs[env];
+        let Some(view_project) = conn.projects().iter().find(|p| p.project.id.as_str() == project) else {
+            return;
+        };
+        let home = conn.welcome.as_ref().map_or("", |w| w.env.home.as_str());
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+        let source = jump::branches_source(view_project, conn.worktrees(), home, branches, now);
+        if let Some(Outcome::Worktree(command)) = view.update(cx, |view, cx| view.set_source(source, cx)) {
+            self.close_palette(window, cx);
+            self.worktree_command(command, window, cx);
+        }
+    }
+
+    /// `project.goto`: every connected environment's projects (AC-PAL-19).
+    fn open_go_to_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = &self.session else { return };
+        let labels: Vec<String> = s.envs.iter().map(|e| env_label(&e.spec.id, &e.spec.name)).collect();
+        let envs: Vec<EnvProjects<'_>> = s
+            .envs
+            .iter()
+            .zip(&labels)
+            .map(|(e, label)| EnvProjects {
+                env: &e.spec.id,
+                label,
+                projects: e.projects(),
+            })
+            .collect();
+        let go_to = GoToProject::new(&envs);
+        self.open_palette(Palette::open(Mode::GoToProject, go_to.items()), window, cx);
+        self.go_to = Some(go_to);
+    }
+
+    /// The new-tab chooser in the palette (AC-TABS-21): the programs on PATH, the last-used kind preselected.
+    fn open_chooser(&mut self, chooser: tabs_vm::Chooser, window: &mut Window, cx: &mut Context<Self>) {
+        let items = jump::harness_items(&chooser.entries, &self.keymap);
+        let mut palette = Palette::open(Mode::NewTab, items);
+        palette.select(&jump::harness_key(chooser.preselected()));
+        self.open_palette(palette, window, cx);
+    }
+
+    /// Go to project's choice: its environment becomes the selected one, then the project the current one.
+    fn go_to_project(&mut self, env: String, project: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.rail_action(RailAction::SelectEnv(env), window, cx);
+        self.projects.update(cx, |p, cx| p.select_project(project, cx));
+        self.focus_terminal(window, cx);
+    }
+
+    /// A chosen palette row that is not an action: a worktree jump or a program for a new tab.
+    fn pick(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if let Some(worktree) = jump::worktree_of(key) {
+            self.open_worktree(worktree, window, cx);
+            return true;
+        }
+        if let Some(harness) = jump::harness_of(key) {
+            match harness {
+                Harness::Shell => self.new_tab(window, cx),
+                // Agent tabs start with M3 (A4); the chooser lists only what the daemon reports.
+                other => tracing::warn!("cannot start {} tabs yet", other.name()),
+            }
+            return true;
+        }
+        false
+    }
+
+    /// The new-worktree step's choice: create (UI creates focus) or open the existing checkout.
+    fn worktree_command(&mut self, command: WorktreeCommand, window: &mut Window, cx: &mut Context<Self>) {
+        match command {
+            WorktreeCommand::Open { worktree } => self.open_worktree(&worktree, window, cx),
+            WorktreeCommand::Create { project, branch, from } => {
+                if let Some(s) = self.session.as_mut() {
+                    let sent = s.envs[s.selected].create_worktree(&project, &branch, Some(&from), false);
+                    self.creating(&branch, sent, cx);
+                }
+            }
+            WorktreeCommand::Existing { project, branch } => {
+                if let Some(s) = self.session.as_mut() {
+                    let sent = s.envs[s.selected].create_worktree(&project, &branch, None, true);
+                    self.creating(&branch, sent, cx);
+                }
+            }
+        }
     }
 
     /// The exited bar's action `label` on tab `id` (AC-STATE-16).
     fn exited_action(&mut self, label: &str, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         match label {
             ACTION_CLOSE_TAB => self.close_tab(id, window, cx),
-            ACTION_RESTART => self.restart_tab(id),
+            ACTION_RESTART => self.restart_tab(id, window, cx),
             _ => {}
         }
     }
 
     /// Restart of an exited tab: a new shell where the tab belongs (its worktree), replacing the exited one.
-    fn restart_tab(&mut self, id: &str) {
-        let Some(s) = self.session.as_mut() else { return };
-        let conn = &mut s.envs[s.selected];
-        let Some(info) = conn.terminals.iter().find(|t| t.id.as_str() == id) else {
+    fn restart_tab(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = self.session.as_ref() else { return };
+        let Some(info) = s.env().terminals.iter().find(|t| t.id.as_str() == id) else {
             return;
         };
         let cwd = tab_worktree(&info.worktree, &info.cwd).to_owned();
-        if conn.new_terminal(Some(&cwd)) {
-            conn.close_terminal(id);
+        if self.open_tab(Some(&cwd), window, cx)
+            && let Some(s) = self.session.as_mut()
+        {
+            s.envs[s.selected].close_terminal(id);
         }
     }
 
@@ -1252,15 +1612,14 @@ impl RootView {
                     s.selected = i;
                     s.active = None;
                     *s.tab_wire.borrow_mut() = s.envs[i].wire().cloned();
-                    let rows = s.envs[i].projects();
-                    self.set_projects(&rows, cx);
+                    self.feed_tree(i, cx);
                     self.refresh_phase(window, cx);
                     self.refresh_tabs(window, cx);
                     self.push_views(window, cx);
                 }
             }
             RailAction::OpenSettings => {
-                let items = actions::settings_items(&self.keymap);
+                let items = actions::settings_items(&self.keymap, &|id| self.handles(id, cx));
                 self.open_palette(Palette::open(Mode::Settings, items), window, cx);
             }
             RailAction::Leave => self.focus_terminal(window, cx),
@@ -1311,16 +1670,39 @@ impl RootView {
     fn open_palette(&mut self, palette: Palette, window: &mut Window, cx: &mut Context<Self>) {
         self.chooser = None;
         self.start_prompt = None;
+        self.go_to = None;
         let view = cx.new(|cx| PaletteView::new(palette, cx));
+        cx.subscribe(&view, |this, _, event: &PaletteEvent, _| match event {
+            PaletteEvent::Complete(prefix) => {
+                if let Some(s) = this.session.as_mut() {
+                    // Completed where the path would be added (M2.P7): a WSL UNC prefix by its distro.
+                    let (env, path) = crate::conn::project_target(prefix, &s.envs[s.selected].spec.id);
+                    let routed = routed_prefix(prefix, path);
+                    if let Some(conn) = s.envs.iter_mut().find(|e| e.spec.id == env) {
+                        conn.fs_complete(prefix, &routed);
+                    }
+                }
+            }
+        })
+        .detach();
         window.focus(&view.focus_handle(cx), cx);
         self.palette = Some(view);
         cx.notify();
+    }
+
+    /// Opens a palette text step with its starting text in the field (selected when `select`).
+    fn open_text(&mut self, palette: Palette, select: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_palette(palette, window, cx);
+        if let Some(view) = &self.palette {
+            view.update(cx, |view, cx| view.prefill(select, window, cx));
+        }
     }
 
     fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.palette = None;
         self.chooser = None;
         self.start_prompt = None;
+        self.go_to = None;
         self.focus_terminal(window, cx);
         cx.notify();
     }
@@ -1335,21 +1717,106 @@ impl RootView {
         &self.ui
     }
 
-    /// The project list, for the app to feed ([`RootView::set_projects`]) and for tests to read.
+    /// The PROJECTS tree, for the app to feed ([`RootView::set_tree`]) and for tests to read.
     pub fn projects(&self) -> &Entity<ProjectsView> {
         &self.projects
     }
 
-    /// Replaces the project list's rows from `source`.
-    pub fn set_projects(&mut self, source: &dyn ProjectsSource, cx: &mut Context<Self>) {
-        self.projects.update(cx, |projects, cx| projects.refresh(source, cx));
+    /// Replaces the tree's projects and worktrees (tests; the app feeds it from the selected environment).
+    pub fn set_tree(&mut self, projects: &[ProjectView], worktrees: &[Worktree], cx: &mut Context<Self>) {
+        self.projects
+            .update(cx, |view, cx| view.refresh(projects, worktrees, cx));
     }
 
-    /// The palette action `id` when the root owns it: `palette.open`, `sidebar.toggle`, `panel.reset_width`,
-    /// `project.add`, `logs.open`, the zoom actions and rows, with the [`AppConfig`] global `config.open` and
-    /// `config.reload`, and once connected `tab.new`, `tab.close`, `tab.next`, `tab.prev`, `tab.rename`,
-    /// `tab.move_left`, `tab.move_right` and `core.stop`.
+    /// Feeds the tree from environment `env`'s projects and worktrees.
+    fn feed_tree(&mut self, env: usize, cx: &mut Context<Self>) {
+        let Some(s) = self.session.as_ref() else { return };
+        let conn = &s.envs[env];
+        self.projects
+            .update(cx, |view, cx| view.refresh(conn.projects(), conn.worktrees(), cx));
+    }
+
+    /// Makes `worktree` current in the selected environment, as a click in the tree does: the strip shows its
+    /// tabs and its terminal takes focus (also the palette's jump, M2.U2).
+    pub fn open_worktree(&mut self, worktree: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.projects.update(cx, |p, cx| p.select(worktree, cx));
+        self.focus_terminal(window, cx);
+    }
+
+    /// One [`ProjectsEvent`] of the tree.
+    fn tree_event(&mut self, event: &ProjectsEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match event {
+            ProjectsEvent::Selected(id) => {
+                cx.emit(RootEvent::SelectWorktree(id.clone()));
+                // Connected: the strip shows the current worktree's tabs.
+                if self.session.is_some() {
+                    self.refresh_tabs(window, cx);
+                    self.push_views(window, cx);
+                }
+            }
+            ProjectsEvent::Opened(_) | ProjectsEvent::Leave => self.focus_terminal(window, cx),
+            ProjectsEvent::Remove(key) => {
+                let action = if matches!(key, RowKey::Project(_)) {
+                    PROJECT_REMOVE
+                } else {
+                    WORKTREE_REMOVE
+                };
+                cx.emit(RootEvent::RowAction {
+                    action,
+                    target: key.ui_key(),
+                });
+                if self.session.is_some() {
+                    self.ask_remove(action, key, window, cx);
+                }
+            }
+            ProjectsEvent::Reorder(reorder) => self.reorder(reorder),
+            ProjectsEvent::Folded(keys) => {
+                self.ui.collapsed_projects.clone_from(keys);
+                self.changed(cx);
+            }
+            ProjectsEvent::AddRequested => self.open_add_project(window, cx),
+        }
+    }
+
+    /// `project.update` / `worktree.update {id, order}` to the selected environment; the rows move when its
+    /// events arrive (AC-TREE-17).
+    fn reorder(&mut self, reorder: &Reorder) {
+        let Some(s) = self.session.as_mut() else { return };
+        let conn = &mut s.envs[s.selected];
+        match reorder {
+            Reorder::Project { id, order } => conn.update_project_order(id, *order),
+            Reorder::Worktree { id, order } => conn.update_worktree_order(id, *order),
+        };
+    }
+
+    /// `sidebar.focus` (AC-TREE-15): shows the panel when hidden and puts keyboard focus on the current row.
+    fn focus_tree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.ui.panel.visible {
+            self.toggle_panel(cx);
+        }
+        self.projects.update(cx, |p, cx| p.focus_tree(window, cx));
+    }
+
+    /// `panel.search` (AC-PANEL-06): shows the panel when hidden and focuses its filter.
+    fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.ui.panel.visible {
+            self.toggle_panel(cx);
+        }
+        self.projects.update(cx, |p, cx| p.focus_search(window, cx));
+    }
+
+    /// The palette's move actions: the cursor row of that kind, else the current worktree or its project.
+    fn move_row(&mut self, project: bool, down: bool, cx: &mut Context<Self>) {
+        if let Some(reorder) = self.projects.read(cx).move_request(project, down) {
+            self.reorder(&reorder);
+        }
+    }
+
+    /// Runs action `id` when [`RootView::handles`] accepts it; true when it ran.
     pub fn run_action(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.handles(id, cx) {
+            return false;
+        }
         if let Some(action) = ZoomAction::from_id(id) {
             self.change_zoom(cx, |zoom| zoom.apply(ZoomTarget::Terminal, action));
             return true;
@@ -1364,38 +1831,121 @@ impl RootView {
                     Some(s) => Chooser::new(&s.rail.read(cx).model().envs),
                     None => Chooser::new(&[]),
                 };
-                let items = actions::command_items_with_envs(&self.keymap, &chooser);
+                let mut items = actions::command_items_with_envs(&self.keymap, &chooser, &|id| self.handles(id, cx));
+                if let Some(s) = &self.session {
+                    items.extend(jump::worktree_items(s.env().projects(), s.env().worktrees()));
+                }
                 self.open_palette(Palette::open(Mode::Commands, items), window, cx);
                 self.chooser = Some(chooser);
             }
-            CONFIG_OPEN if cx.has_global::<AppConfig>() => match AppConfig::get(cx).config_path() {
+            CONFIG_OPEN => match AppConfig::get(cx).config_path() {
                 Ok(path) => cx.open_with_system(&path),
                 Err(e) => tracing::error!("config.open: {e}"),
             },
-            CONFIG_RELOAD if cx.has_global::<AppConfig>() => {
+            CONFIG_RELOAD => {
                 if AppConfig::reload(cx, Trigger::Action) {
                     self.push_settings(AppConfig::get(cx));
                 }
             }
             SIDEBAR_TOGGLE => self.toggle_panel(cx),
+            SIDEBAR_FOCUS => self.focus_tree(window, cx),
+            PANEL_SEARCH => self.focus_search(window, cx),
+            WORKTREE_NEXT => self.projects.update(cx, |p, cx| p.step(true, cx)),
+            WORKTREE_PREV => self.projects.update(cx, |p, cx| p.step(false, cx)),
+            PROJECT_MOVE_UP => self.move_row(true, false, cx),
+            PROJECT_MOVE_DOWN => self.move_row(true, true, cx),
+            WORKTREE_MOVE_UP => self.move_row(false, false, cx),
+            WORKTREE_MOVE_DOWN => self.move_row(false, true, cx),
             PANEL_RESET_WIDTH => self.reset_panel_width(cx),
-            PROJECT_ADD => self.open_add_project(PathPrompt::new(), window, cx),
+            PROJECT_ADD => self.open_add_project(window, cx),
+            PROJECT_GOTO => self.open_go_to_project(window, cx),
+            WORKTREE_CREATE => self.open_new_worktree(window, cx),
             LOGS_OPEN => self.open_logs(cx),
-            CORE_STOP if self.session.is_some() => self.open_dialog(quit_stop_dialog(), window, cx),
-            TAB_NEW if self.session.is_some() => self.new_tab(cx),
-            TAB_CLOSE if self.session.is_some() => {
+            CORE_STOP => self.open_dialog(quit_stop_dialog(), window, cx),
+            TAB_NEW => {
+                if let Some(s) = &self.session {
+                    s.tabs.update(cx, |tabs, cx| tabs.new_tab(cx));
+                }
+            }
+            actions::TAB_NEW_SHELL => self.new_tab(window, cx),
+            TAB_CLOSE => {
                 if let Some(id) = self.active_tab().map(str::to_owned) {
                     self.close_tab(&id, window, cx);
                 }
             }
-            TAB_NEXT if self.session.is_some() => self.cycle_tab(true, window, cx),
-            TAB_PREV if self.session.is_some() => self.cycle_tab(false, window, cx),
-            TAB_RENAME if self.session.is_some() => self.open_rename(window, cx),
-            TAB_MOVE_LEFT if self.session.is_some() => self.move_tab(Move::Left, cx),
-            TAB_MOVE_RIGHT if self.session.is_some() => self.move_tab(Move::Right, cx),
+            TAB_NEXT => self.cycle_tab(true, window, cx),
+            TAB_PREV => self.cycle_tab(false, window, cx),
+            TAB_RENAME => self.open_rename(window, cx),
+            TAB_MOVE_LEFT => self.move_tab(Move::Left, cx),
+            TAB_MOVE_RIGHT => self.move_tab(Move::Right, cx),
+            id if editing::is_edit(id) => return self.run_edit(id, window, cx),
+            WORKTREE_REMOVE | PROJECT_REMOVE | flows::WORKTREE_REVEAL => return self.run_flow(id, window, cx),
+            // An id `handles` accepts but no arm runs; `every_palette_row_runs` keeps listed rows off it.
             _ => return false,
         }
         true
+    }
+
+    /// Whether [`RootView::run_action`] runs `id` now; the palettes list exactly these actions.
+    /// Always: the palette, panel, tree, zoom, Add project and logs actions; with the [`AppConfig`] global the
+    /// config actions; once connected the tab, worktree, Go to project and quit actions.
+    pub fn handles(&self, id: &str, cx: &gpui::App) -> bool {
+        if ZoomAction::from_id(id).is_some() || ZoomPick::from_id(id).is_some() {
+            return true;
+        }
+        match id {
+            actions::PALETTE_OPEN
+            | SIDEBAR_TOGGLE
+            | SIDEBAR_FOCUS
+            | PANEL_SEARCH
+            | WORKTREE_NEXT
+            | WORKTREE_PREV
+            | PROJECT_MOVE_UP
+            | PROJECT_MOVE_DOWN
+            | WORKTREE_MOVE_UP
+            | WORKTREE_MOVE_DOWN
+            | PANEL_RESET_WIDTH
+            | PROJECT_ADD
+            | LOGS_OPEN => true,
+            CONFIG_OPEN | CONFIG_RELOAD => cx.has_global::<AppConfig>(),
+            id if editing::is_edit(id) => self.edit_handles(id, cx),
+            WORKTREE_REMOVE | PROJECT_REMOVE | flows::WORKTREE_REVEAL => self.flow_handles(id, cx),
+            PROJECT_GOTO
+            | WORKTREE_CREATE
+            | CORE_STOP
+            | TAB_NEW
+            | actions::TAB_NEW_SHELL
+            | TAB_CLOSE
+            | TAB_NEXT
+            | TAB_PREV
+            | TAB_RENAME
+            | TAB_MOVE_LEFT
+            | TAB_MOVE_RIGHT => self.session.is_some(),
+            _ => false,
+        }
+    }
+
+    /// Enter on the open palette's row `id`: the palette closes, then the row runs (an environment choice, a Go
+    /// to project target, a worktree jump, a program for a new tab, or an action). False when nothing runs it.
+    pub fn run_row(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let command = self.palette_command(id);
+        let project = self
+            .go_to
+            .as_ref()
+            .and_then(|g| g.resolve(id))
+            .map(|(env, project)| (env.to_owned(), project.to_owned()));
+        self.close_palette(window, cx);
+        match (command, project) {
+            (Some(command), _) => {
+                self.env_command(command, window, cx);
+                true
+            }
+            (None, Some((env, project))) => {
+                self.go_to_project(env, &project, window, cx);
+                true
+            }
+            (None, None) => self.pick(id, window, cx) || self.run_action(id, window, cx),
+        }
     }
 
     /// Both zoom levels as stored (clamped to the table).
@@ -1403,10 +1953,10 @@ impl RootView {
         self.ui.zoom_state()
     }
 
-    /// The terminal cell at the current terminal zoom, in whole px at scale 1 (advance, height): the font every
-    /// terminal view is given.
+    /// The terminal cell of `config [terminal]` at the current terminal zoom, in whole px at scale 1 (advance,
+    /// height): the font every terminal view is given.
     pub fn terminal_cell(&self) -> Option<(u32, u32)> {
-        CellMetrics::terminal(TERMINAL_FONT_PX, self.ui.zoom_state().terminal, 1.0).map(|m| (m.advance, m.height))
+        CellMetrics::terminal(self.font, self.ui.zoom_state().terminal, 1.0).map(|m| (m.advance, m.height))
     }
 
     /// `Ctrl+wheel` over a terminal: `steps` zoom steps on the terminal level (positive zooms in).
@@ -1424,7 +1974,7 @@ impl RootView {
         self.ui.set_zoom_state(zoom);
         cx.set_global(UiZoom(zoom.ui));
         if let Some(s) = self.session.as_mut() {
-            s.mirrors.set_zoom(zoom.terminal, cx);
+            s.mirrors.set_font(self.font, zoom.terminal, cx);
             s.tabs.update(cx, |_, cx| cx.notify());
             s.rail.update(cx, |_, cx| cx.notify());
         }
@@ -1488,64 +2038,46 @@ impl RootView {
         cx.notify();
     }
 
-    /// Opens the add-project path prompt and focuses its field.
-    fn open_add_project(&mut self, prompt: PathPrompt, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_prompt(PROMPT_PATH, prompt, false, Step::AddProject, window, cx);
+    /// Opens the add-project step (`Add project ›`, paths completed through `fs.complete`).
+    fn open_add_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_text(Palette::text(Step::AddProject, ""), false, window, cx);
     }
 
-    /// Opens a palette text step (`path`, `prompt`'s text, selected when `select`) and focuses its field; a
-    /// submitted text goes to `step`.
-    fn open_prompt(
-        &mut self,
-        path: &'static str,
-        prompt: PathPrompt,
-        select: bool,
-        step: Step,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let view = cx.new(|cx| TextPrompt::new(path, prompt, select, window, cx));
-        cx.subscribe_in(&view, window, move |this, _, event: &PromptEvent, window, cx| {
-            if let PromptEvent::Submit(text) = event {
-                this.submit_step(&step, text, cx);
-            }
-            this.close_prompt(window, cx);
-        })
-        .detach();
-        window.focus(&gpui::Focusable::focus_handle(&view, cx), cx);
-        self.prompt = Some(view);
-        cx.notify();
-    }
-
-    fn submit_step(&mut self, step: &Step, text: &str, cx: &mut Context<Self>) {
+    /// The text a step submitted: `project.add {path}`, or the tab's new name (`terminal.update {id, title}`).
+    fn submit_step(&mut self, step: &Mode, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         match (step, self.session.as_mut()) {
-            (Step::AddProject, Some(s)) => {
-                s.envs[s.selected].add_project(text);
+            (Mode::Text(Step::AddProject), Some(s)) => {
+                // A WSL UNC path goes to its distro's core with the Linux path (M2.P7); an environment the app
+                // does not list leaves the path to the selected core, which names the right one when it refuses.
+                let (env, path) = crate::conn::project_target(text, &s.envs[s.selected].spec.id);
+                let (at, path) = match s.envs.iter().position(|e| e.spec.id == env) {
+                    Some(at) => (at, path),
+                    None => (s.selected, text.to_owned()),
+                };
+                // Nothing is sent to an environment that is not connected (a stopped distro): say so (P2-2).
+                if !s.envs[at].add_project(&path) {
+                    let message = not_connected(&s.envs[at].spec.name);
+                    self.add_project_failed(text, &message, window, cx);
+                }
             }
-            (Step::AddProject, None) => cx.emit(RootEvent::AddProject(text.to_owned())),
-            (Step::RenameTab(id), Some(s)) => {
+            (Mode::Text(Step::AddProject), None) => cx.emit(RootEvent::AddProject(text.to_owned())),
+            (Mode::Text(Step::RenameTab(id)), Some(s)) => {
                 s.tabs.update(cx, |tabs, cx| tabs.rename(id, text, cx));
             }
-            (Step::RenameTab(_), None) => {}
+            _ => {}
         }
     }
 
-    /// Closes the prompt and returns focus to the invoker of the palette step (the terminal, else the root).
-    fn close_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.prompt = None;
-        self.focus_terminal(window, cx);
-        cx.notify();
-    }
-
-    /// `project.add` refused `path`: the prompt opens again with `message` under the field.
+    /// `project.add` refused `path`: the step opens again with `message` under the field.
     pub fn add_project_failed(&mut self, path: &str, message: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_add_project(PathPrompt::failed(path, message), window, cx);
+        self.open_text(Palette::failed(path, message), false, window, cx);
     }
 
     pub fn set_keymap(&mut self, keymap: Keymap, cx: &mut Context<Self>) {
         if let Some(s) = self.session.as_mut() {
             s.mirrors.set_keymap(&keymap, cx);
         }
+        self.projects.update(cx, |p, cx| p.set_keymap(keymap.clone(), cx));
         self.keymap = keymap;
     }
 
@@ -1563,12 +2095,16 @@ impl RootView {
         cx.notify();
     }
 
-    /// The selected project's name, shown before the tabs while the panel is collapsed.
+    /// The current worktree's name, shown before the tabs while the panel is collapsed.
     fn worktree_label(&self, cx: &gpui::App) -> Option<String> {
         if self.ui.panel.visible {
             return None;
         }
-        self.projects.read(cx).list().selected().map(|p| p.name.clone())
+        self.projects
+            .read(cx)
+            .tree()
+            .selected()
+            .map(|w| w.display_name().to_owned())
     }
 
     /// Takes the window's current restore bounds into the state (on open and on every move or resize).
@@ -1624,13 +2160,8 @@ impl RootView {
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let stroke = &event.keystroke;
-        let Some(key) = Key::parse(&stroke.key) else { return };
-        let chord = Chord {
-            ctrl: stroke.modifiers.control,
-            shift: stroke.modifiers.shift,
-            alt: stroke.modifiers.alt,
-            key,
+        let Some(chord) = actions::chord_from_keystroke(&event.keystroke) else {
+            return;
         };
         if let Route::Global(id) = keymap::dispatch(&self.keymap, false, Focus::Terminal, chord)
             && self.run_action(id, window, cx)
@@ -1639,8 +2170,17 @@ impl RootView {
         }
     }
 
+    /// The visible tab's keys while its view has the focus, taken here before anything else sees them: a tab a
+    /// frame has not drawn yet (a new or just selected one) still gets them, and no other tab's input handler
+    /// does. A pending tab takes text keys too, since no input handler of its own exists yet.
+    fn terminal_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(s) = self.session.as_ref() else { return false };
+        let Some(id) = s.active.as_deref() else { return false };
+        s.mirrors.key(id, event, s.pending.contains(id), window, cx)
+    }
+
     /// An open dialog takes its keys and swallows every other chord; while the palette is open its keys come
-    /// first (palette → global → query field).
+    /// first (palette → global → query field); otherwise the visible tab's view takes its keys.
     fn capture_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let chord = actions::chord_from_keystroke(&event.keystroke);
         if let Some(dialog) = self.dialog.clone() {
@@ -1650,23 +2190,36 @@ impl RootView {
             cx.stop_propagation();
             return;
         }
+        if self.edit_key(event, window, cx) {
+            return;
+        }
+        if self.palette.is_none() && self.terminal_key(event, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
         let Some(view) = self.palette.clone() else { return };
         let Some(chord) = chord else { return };
         match keymap::dispatch(&self.keymap, true, Focus::Field, chord) {
-            Route::Palette(key) => match view.update(cx, |view, cx| view.handle_key(key, cx)) {
-                Outcome::Stay => {}
-                Outcome::Close => self.close_palette(window, cx),
-                Outcome::Run(id) => {
-                    let command = self.palette_command(id);
-                    self.close_palette(window, cx);
-                    match command {
-                        Some(command) => self.env_command(command, window, cx),
-                        None => {
-                            self.run_action(id, window, cx);
+            Route::Palette(key) => {
+                let mode = view.read(cx).palette().mode().clone();
+                match view.update(cx, |view, cx| view.handle_key(key, window, cx)) {
+                    Outcome::Stay | Outcome::Fill(_) => {}
+                    Outcome::Close => self.close_palette(window, cx),
+                    Outcome::Run(id) => {
+                        if !self.run_row(&id, window, cx) {
+                            tracing::warn!("palette row {id} has no handler");
                         }
                     }
+                    Outcome::Submit(text) => {
+                        self.close_palette(window, cx);
+                        self.submit_step(&mode, &text, window, cx);
+                    }
+                    Outcome::Worktree(command) => {
+                        self.close_palette(window, cx);
+                        self.worktree_command(command, window, cx);
+                    }
                 }
-            },
+            }
             Route::Global(id) => {
                 self.close_palette(window, cx);
                 self.run_action(id, window, cx);
@@ -1733,6 +2286,9 @@ impl RootView {
         let mut term = div().flex_1().min_h_0().w_full().flex().flex_col();
         if let Some(banner) = &banner {
             term = term.child(self.banner_row(banner, cx));
+        }
+        if let Some(notice) = &self.notice {
+            term = term.child(self.notice_row(notice, cx));
         }
         let visible = s
             .active
@@ -1943,11 +2499,11 @@ impl RootView {
                 cx.listener(Self::resize_press),
             ));
         }
-        if let Some(prompt) = &self.prompt {
-            row = row.child(prompt.clone());
-        }
         if let Some(palette) = &self.palette {
             row = row.child(palette.clone());
+        }
+        if let Some(modal) = self.edit_modal() {
+            row = row.child(modal.clone());
         }
         ui_id(row, "window.root").into_any_element()
     }
@@ -2015,14 +2571,14 @@ impl RootView {
                 cx.listener(Self::resize_press),
             ));
         }
-        if let Some(prompt) = &self.prompt {
-            row = row.child(prompt.clone());
-        }
         if let Some(palette) = &self.palette {
             row = row.child(palette.clone());
         }
         if let Some(dialog) = &self.dialog {
             row = row.child(dialog.clone());
+        }
+        if let Some(modal) = self.edit_modal() {
+            row = row.child(modal.clone());
         }
         ui_id(row, "window.root").into_any_element()
     }

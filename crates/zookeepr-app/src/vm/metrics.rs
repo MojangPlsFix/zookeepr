@@ -4,8 +4,14 @@
 //! size and a device scale; nothing here needs a text system. One rule rounds everything: the font is sized in
 //! *device* pixels (`size × scale`), every derived length (advance, ascent, descent, line height, underline) is
 //! rounded to whole device pixels from that size, so cell edges always land on device pixels and a full-screen block
-//! fill has no seams at 125 % or 150 % (AC-TERM-07). At scale 1 the rule is the spec's: cell height is
-//! `round(size × type.terminal_line_height)` (AC-TYPE-10).
+//! fill has no seams at 125 % or 150 % (AC-TERM-07).
+//!
+//! The cell height follows the font, as Ghostty computes it (`src/font/Metrics.zig`, also ported by Herdr): the
+//! natural height is `round(ascent − descent + line gap)`, the baseline sits where the face's own baseline lands
+//! once the rounding difference is split evenly, and `config [terminal] line_height` multiplies the natural height
+//! (rounded again) with the extra pixels split above and below the face, the odd one on the side that best centres
+//! it. JetBrains Mono at 13 px is an 8 × 17 cell with its baseline 13 px down (`ui-spec metrics.terminal`,
+//! AC-TYPE-10; user decision 2026-12-14).
 //!
 //! Zoom is a clamped step on the browser's table of percentages (`ui-spec [type.zoom] steps`). The chrome (UI
 //! zoom) and the terminal (cell size) each keep their own step ([`ZoomState`]), both persisted in `ui.json`. As in
@@ -13,18 +19,51 @@
 //! `Ctrl+wheel` over the terminal zoom the terminal; the palette also lists every step for each target
 //! ([`ZoomPick`]: `Zoom: N %` for the terminal, `UI zoom: N %` for the rail, panel and tab strip text).
 
-use crate::font_files::FontFile;
-
-/// `type.terminal_line_height` as a percentage, so the product is exact: fixed, no override (PLAN §Rendering 4).
-pub const LINE_HEIGHT_PERCENT: u32 = 115;
+use crate::font_files::{FontFile, Metrics};
 
 /// `type.terminal_size`: the font size a fresh config starts from (`config [terminal] font_size`).
 pub const TERMINAL_FONT_PX: f32 = 13.0;
 
+/// `metrics.terminal.line_height`: the default `config [terminal] line_height`, the font's natural height.
+pub const LINE_HEIGHT_DEFAULT: f32 = 1.0;
+/// `metrics.terminal.line_height_min` / `line_height_max`: the multiplier is clamped to this range (as Herdr).
+pub const LINE_HEIGHT_MIN: f32 = 0.8;
+pub const LINE_HEIGHT_MAX: f32 = 2.0;
+
+/// `config [terminal]`'s font: the size in logical px and the line-height multiplier.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TerminalFont {
+    pub size_px: f32,
+    pub line_height: f32,
+}
+
+impl TerminalFont {
+    /// The defaults of a fresh config: 13 px at the natural line height.
+    pub const DEFAULT: TerminalFont = TerminalFont {
+        size_px: TERMINAL_FONT_PX,
+        line_height: LINE_HEIGHT_DEFAULT,
+    };
+}
+
+impl Default for TerminalFont {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+/// `line_height` clamped to [`LINE_HEIGHT_MIN`]`..=`[`LINE_HEIGHT_MAX`]; a non-finite value is the default.
+pub fn clamp_line_height(line_height: f32) -> f32 {
+    if line_height.is_finite() {
+        line_height.clamp(LINE_HEIGHT_MIN, LINE_HEIGHT_MAX)
+    } else {
+        LINE_HEIGHT_DEFAULT
+    }
+}
+
 /// Cell geometry of one monospace face at one size and scale, in whole device pixels.
 ///
-/// Vertical positions count down from the top of the cell. The glyph box (`ascent + descent`) is centred in the
-/// fixed line height as CSS half-leading does, so a 13 px face (box 17 px) in a 15 px line sits one pixel high.
+/// Vertical positions count down from the top of the cell. The height is the face's natural line height
+/// (ascent − descent + line gap, rounded) times the line-height multiplier, rounded again.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CellMetrics {
     /// Device scale factor the metrics were computed for.
@@ -33,7 +72,7 @@ pub struct CellMetrics {
     pub size_px: f32,
     /// Cell width: the advance of the face, at least 1.
     pub advance: u32,
-    /// Cell height: the fixed line height, at least 1.
+    /// Cell height: the natural line height times the multiplier, at least 1.
     pub height: u32,
     /// Face ascent (`hhea`), rounded.
     pub ascent: u32,
@@ -48,25 +87,37 @@ pub struct CellMetrics {
 }
 
 impl CellMetrics {
-    /// Metrics of `file` at `size_px` logical px and `scale`. `None` when the size or scale is not a positive
-    /// finite number or the file lacks the tables (the embedded fonts have them).
+    /// Metrics of `file` at `size_px` logical px and `scale`, at the natural line height. `None` when the size or
+    /// scale is not a positive finite number or the file lacks the tables (the embedded fonts have them).
     pub fn new(file: FontFile, size_px: f32, scale: f32) -> Option<Self> {
+        Self::with_line_height(file, size_px, LINE_HEIGHT_DEFAULT, scale)
+    }
+
+    /// [`CellMetrics::new`] with the line-height multiplier `line_height` (clamped, [`clamp_line_height`]).
+    pub fn with_line_height(file: FontFile, size_px: f32, line_height: f32, scale: f32) -> Option<Self> {
         if !(size_px.is_finite() && size_px > 0.0 && scale.is_finite() && scale > 0.0) {
             return None;
         }
-        Self::compute(file, f64::from(size_px), f64::from(scale))
+        Self::compute(
+            file,
+            f64::from(size_px),
+            clamp_line_height(line_height),
+            f64::from(scale),
+        )
     }
 
-    /// The terminal grid: JetBrains Mono at `base_px` scaled by `zoom`, at device `scale`.
-    pub fn terminal(base_px: f32, zoom: ZoomStep, scale: f32) -> Option<Self> {
-        if !(base_px.is_finite() && base_px > 0.0 && scale.is_finite() && scale > 0.0) {
+    /// The terminal grid: JetBrains Mono at `font`'s size scaled by `zoom` and its line height, at device `scale`.
+    pub fn terminal(font: TerminalFont, zoom: ZoomStep, scale: f32) -> Option<Self> {
+        let base = font.size_px;
+        if !(base.is_finite() && base > 0.0 && scale.is_finite() && scale > 0.0) {
             return None;
         }
-        let size = f64::from(base_px) * f64::from(zoom.percent()) / 100.0;
-        Self::compute(FontFile::MonoRegular, size, f64::from(scale))
+        let size = f64::from(base) * f64::from(zoom.percent()) / 100.0;
+        let line_height = clamp_line_height(font.line_height);
+        Self::compute(FontFile::MonoRegular, size, line_height, f64::from(scale))
     }
 
-    fn compute(file: FontFile, size: f64, scale: f64) -> Option<Self> {
+    fn compute(file: FontFile, size: f64, line_height: f32, scale: f64) -> Option<Self> {
         let face = file.metrics()?;
         let underline = file.underline()?;
         let advance_units = file.advance('M')?;
@@ -75,12 +126,9 @@ impl CellMetrics {
         let units = |u: i32| f64::from(u) * em / upem;
 
         let advance = (units(i32::from(advance_units)).round() as u32).max(1);
-        let height = ((em * f64::from(LINE_HEIGHT_PERCENT) / 100.0).round() as u32).max(1);
         let ascent = units(i32::from(face.ascender)).round().max(0.0) as u32;
         let descent = units(-i32::from(face.descender)).round().max(0.0) as u32;
-
-        let leading = i64::from(height) - i64::from(ascent) - i64::from(descent);
-        let baseline = (i64::from(ascent) + leading.div_euclid(2)).clamp(0, i64::from(height)) as u32;
+        let LineMetrics { height, baseline } = line_metrics(&face, em, line_height);
 
         let thickness = (units(i32::from(underline.thickness)).ceil().max(1.0) as u32).min(height);
         let below = units(-i32::from(underline.position)).round() as i64;
@@ -107,6 +155,34 @@ impl CellMetrics {
     /// Cell height in logical px (`height / scale`).
     pub fn cell_height(&self) -> f32 {
         self.height as f32 / self.scale
+    }
+}
+
+/// A cell's height and baseline (from the top), in whole device px.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LineMetrics {
+    pub height: u32,
+    pub baseline: u32,
+}
+
+/// Ghostty's vertical cell metrics (`src/font/Metrics.zig`) for `face` at `em` device px with the multiplier
+/// `line_height` (used as given): the natural height is round(ascent − descent + line gap); the baseline sits half the
+/// line gap above the descent, shifted by half the rounding difference; the multiplier's extra pixels split above
+/// and below the face, the odd one on the side that best centres it.
+pub fn line_metrics(face: &Metrics, em: f64, line_height: f32) -> LineMetrics {
+    let units = |u: i16| f64::from(u) * em / f64::from(face.units_per_em);
+    let gap = units(face.line_gap);
+    let face_height = units(face.ascender) - units(face.descender) + gap;
+    let natural = face_height.round().max(1.0);
+    let face_baseline = gap / 2.0 - units(face.descender);
+    let natural_bottom = (face_baseline - (natural - face_height) / 2.0).round();
+    let height = (natural * f64::from(line_height)).round().max(1.0);
+    let half = (height - natural) / 2.0;
+    let face_offset = natural_bottom - face_baseline - (natural - face_height) / 2.0;
+    let above = if face_offset > 0.0 { half.ceil() } else { half.floor() };
+    LineMetrics {
+        height: height as u32,
+        baseline: (natural - natural_bottom + above).clamp(0.0, height) as u32,
     }
 }
 

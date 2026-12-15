@@ -21,7 +21,16 @@ Rules:
   zig-pin                ci.yml ZIG_VERSION/ZIG_SHA256 are set and the setup-zig action verifies the hash
   tool-pins              cargo-tools crates pin cargo-nextest and cargo-mutants to the justfile's versions
   mutants-pr-shape       pull_request only, no paths filter, fetch-depth 0, no continue-on-error, runs
-                         `ci/mutants-gate.sh pr <(git diff origin/main...)`
+                         `ci/mutants-gate.sh pr <(git diff origin/main...)` after `just mutants-skips-check`,
+                         `mutants-scope-check`, `mutants-filter-check` and `mutants-selftest` (M2.X2)
+  mutants-nightly-shape  (AC-BUILD-25, M2.X2) mutants-nightly.yml: `schedule` + `workflow_dispatch` only; job `shard`: ubuntu-24.04,
+                         `fail-fast: false`, matrix `k` = 0..N-1, every shard runs `ci/mutants-gate.sh shard --shard k/N
+                         --sharding round-robin --no-shuffle` with N = the matrix size and uploads `mutants.out` as
+                         `mutants-shard-k` under `if: always()`; job `report`: `needs: shard`, `if: always()`, downloads
+                         `mutants-shard-*`, runs ci/mutants-report.sh, appends report.md to the job summary, uploads
+                         `mutants-report` under `if: always()`, and fails when the shard job did not succeed; job
+                         `mutants-canary` runs `just mutants-selftest` and `just mutants-canary`; the toolchain pins follow
+                         the same rules as ci.yml (cache-key, zig-pin, tool-pins)
   boundary-and-lint      lint-linux runs `just boundary-check`; deny runs `just ci-lint`
   e2e-pr-shape           (AC-BUILD-10, M1.B1) int-linux/e2e-linux: ubuntu-24.04, linux's pinned container, `shard: [1, 2]`,
                          `needs: linux`, the `test-bins-linux` bundle run through ci/run-archived.sh with
@@ -145,6 +154,39 @@ def check_workflow_generic(rel: str, text: str, doc, recipes: set) -> None:
         err("no-retries", f"{rel}: passes --retries (a flaky test is fixed, never retried)")
 
 
+def check_toolchain_pins(rel: str, doc, pins: dict) -> None:
+    """cache-key, zig-pin and tool-pins for one workflow: its env pins mirror the justfile and every job uses them."""
+    jobs = doc.get("jobs") or {}
+    env = doc.get("env") or {}
+    if str(env.get("GHOSTTY_VT_VERSION")) != pins.get("GHOSTTY_VT_VERSION"):
+        err("cache-key", f"{rel}: env GHOSTTY_VT_VERSION {env.get('GHOSTTY_VT_VERSION')!r} != justfile {pins.get('GHOSTTY_VT_VERSION')!r}")
+    if not re.fullmatch(r"\d+\.\d+\.\d+", str(env.get("ZIG_VERSION", ""))) or not re.fullmatch(r"[0-9a-f]{64}", str(env.get("ZIG_SHA256", ""))):
+        err("zig-pin", f"{rel}: env ZIG_VERSION (x.y.z) and ZIG_SHA256 (64 hex) must be set")
+    zig_action = (ROOT / ".github/actions/setup-zig/action.yml").read_text() if (ROOT / ".github/actions/setup-zig/action.yml").exists() else ""
+    if "sha256sum --check" not in zig_action:
+        err("zig-pin", ".github/actions/setup-zig/action.yml must verify the tarball with `sha256sum --check`")
+
+    for name, job in jobs.items():
+        for s in steps_of(job):
+            u = s.get("uses", "") if isinstance(s, dict) else ""
+            key = str((s.get("with") or {}).get("key", "")) if isinstance(s, dict) else ""
+            if u.startswith("Swatinem/rust-cache@"):
+                if "GHOSTTY_VT_VERSION" not in key:
+                    err("cache-key", f"{rel}: job {name}: rust-cache key must include env.GHOSTTY_VT_VERSION")
+                if name != "windows" and "ZIG_VERSION" not in key:
+                    err("cache-key", f"{rel}: job {name}: rust-cache key must include env.ZIG_VERSION")
+            if u == "./.github/actions/setup-zig":
+                w = s.get("with") or {}
+                if "ZIG_VERSION" not in str(w.get("version")) or "ZIG_SHA256" not in str(w.get("sha256")):
+                    err("zig-pin", f"{rel}: job {name}: setup-zig must take env.ZIG_VERSION and env.ZIG_SHA256")
+            if u == "./.github/actions/cargo-tools":
+                crates = str((s.get("with") or {}).get("crates", ""))
+                for crate, var in (("cargo-nextest", "NEXTEST_VERSION"), ("cargo-mutants", "CARGO_MUTANTS_VERSION")):
+                    for m in re.finditer(rf"{crate}@=(\S+)", crates):
+                        if m.group(1) != pins.get(var):
+                            err("tool-pins", f"{rel}: job {name}: {crate}@={m.group(1)} != justfile {var} {pins.get(var)}")
+
+
 def check_ci_yml(rel: str, text: str, doc, pins: dict) -> None:
     jobs = doc.get("jobs") or {}
     expect = {
@@ -174,34 +216,7 @@ def check_ci_yml(rel: str, text: str, doc, pins: dict) -> None:
         if not isinstance(image, str) or not CONTAINER.match(image):
             err("ci-jobs", f"{rel}: job `{name}` needs `container: ubuntu:22.04@sha256:<64 hex>`, found {image!r}")
 
-    env = doc.get("env") or {}
-    if str(env.get("GHOSTTY_VT_VERSION")) != pins.get("GHOSTTY_VT_VERSION"):
-        err("cache-key", f"{rel}: env GHOSTTY_VT_VERSION {env.get('GHOSTTY_VT_VERSION')!r} != justfile {pins.get('GHOSTTY_VT_VERSION')!r}")
-    if not re.fullmatch(r"\d+\.\d+\.\d+", str(env.get("ZIG_VERSION", ""))) or not re.fullmatch(r"[0-9a-f]{64}", str(env.get("ZIG_SHA256", ""))):
-        err("zig-pin", f"{rel}: env ZIG_VERSION (x.y.z) and ZIG_SHA256 (64 hex) must be set")
-    zig_action = (ROOT / ".github/actions/setup-zig/action.yml").read_text() if (ROOT / ".github/actions/setup-zig/action.yml").exists() else ""
-    if "sha256sum --check" not in zig_action:
-        err("zig-pin", ".github/actions/setup-zig/action.yml must verify the tarball with `sha256sum --check`")
-
-    for name, job in jobs.items():
-        for s in steps_of(job):
-            u = s.get("uses", "") if isinstance(s, dict) else ""
-            key = str((s.get("with") or {}).get("key", "")) if isinstance(s, dict) else ""
-            if u.startswith("Swatinem/rust-cache@"):
-                if "GHOSTTY_VT_VERSION" not in key:
-                    err("cache-key", f"{rel}: job {name}: rust-cache key must include env.GHOSTTY_VT_VERSION")
-                if name != "windows" and "ZIG_VERSION" not in key:
-                    err("cache-key", f"{rel}: job {name}: rust-cache key must include env.ZIG_VERSION")
-            if u == "./.github/actions/setup-zig":
-                w = s.get("with") or {}
-                if "ZIG_VERSION" not in str(w.get("version")) or "ZIG_SHA256" not in str(w.get("sha256")):
-                    err("zig-pin", f"{rel}: job {name}: setup-zig must take env.ZIG_VERSION and env.ZIG_SHA256")
-            if u == "./.github/actions/cargo-tools":
-                crates = str((s.get("with") or {}).get("crates", ""))
-                for crate, var in (("cargo-nextest", "NEXTEST_VERSION"), ("cargo-mutants", "CARGO_MUTANTS_VERSION")):
-                    for m in re.finditer(rf"{crate}@=(\S+)", crates):
-                        if m.group(1) != pins.get(var):
-                            err("tool-pins", f"{rel}: job {name}: {crate}@={m.group(1)} != justfile {var} {pins.get(var)}")
+    check_toolchain_pins(rel, doc, pins)
     for name in ("linux", "lint-linux", "doctest-linux", "release-linux", "musl-linux", "smoke-2204", "mutants-pr"):
         job = jobs.get(name, {})
         if name != "smoke-2204" and not any(isinstance(s, dict) and s.get("uses") == "./.github/actions/setup-zig" for s in steps_of(job)):
@@ -250,6 +265,9 @@ def check_ci_yml(rel: str, text: str, doc, pins: dict) -> None:
         err("mutants-pr-shape", f"{rel}: mutants-pr must check out with fetch-depth: 0")
     if not re.search(r"ci/mutants-gate\.sh pr <\(git diff origin/main\.\.\.\)", runs("mutants-pr")):
         err("mutants-pr-shape", f"{rel}: mutants-pr must run `ci/mutants-gate.sh pr <(git diff origin/main...)`")
+    for recipe in ("mutants-skips-check", "mutants-scope-check", "mutants-filter-check", "mutants-selftest"):
+        if not re.search(rf"^\s*just\b[^\n]*\b{recipe}\b", runs("mutants-pr"), re.M):
+            err("mutants-pr-shape", f"{rel}: mutants-pr must run `just {recipe}` (M2.X2)")
 
 
 def container_of(job: dict):
@@ -379,6 +397,75 @@ def check_e2e_pr_shape(rel: str, jobs: dict) -> None:
             err("ci-image", f"{path} does not exist")
 
 
+def check_mutants_nightly(rel: str, doc, pins: dict) -> None:
+    """mutants-nightly-shape (AC-BUILD-25, M2.X2)."""
+    rule = "mutants-nightly-shape"
+    jobs = doc.get("jobs") or {}
+    check_toolchain_pins(rel, doc, pins)
+
+    on = doc.get("on", doc.get(True)) or {}
+    if not isinstance(on, dict) or set(on) != {"schedule", "workflow_dispatch"}:
+        err(rule, f"{rel}: triggers must be exactly `schedule` and `workflow_dispatch`, found {sorted(on) if isinstance(on, dict) else on!r}")
+    elif not any(isinstance(e, dict) and e.get("cron") for e in (on.get("schedule") or [])):
+        err(rule, f"{rel}: `schedule` needs a cron entry")
+
+    for name in ("shard", "report", "mutants-canary"):
+        if name not in jobs:
+            err(rule, f"{rel}: job `{name}` is missing")
+        elif runs_on(jobs[name]) != "ubuntu-24.04":
+            err(rule, f"{rel}: job `{name}` must run on ubuntu-24.04, not {runs_on(jobs[name])}")
+
+    shard = jobs.get("shard", {})
+    strategy = shard.get("strategy") or {}
+    ks = (strategy.get("matrix") or {}).get("k")
+    if strategy.get("fail-fast") is not False:
+        err(rule, f"{rel}: shard needs `strategy.fail-fast: false` (one red shard must not hide the others)")
+    if not isinstance(ks, list) or not ks or ks != list(range(len(ks))):
+        err(rule, f"{rel}: shard matrix `k` must be 0..N-1, found {ks!r}")
+        ks = None
+    n = len(ks) if ks else None
+    runs = job_runs(shard)
+    shard_cmds = re.findall(r"ci/mutants-gate\.sh shard(.*)", runs)
+    want = f" --shard ${{{{ matrix.k }}}}/{n} --sharding round-robin --no-shuffle"
+    if len(shard_cmds) != 1 or (n is not None and shard_cmds[0].rstrip() != want):
+        err(rule, f"{rel}: shard must run exactly `ci/mutants-gate.sh shard{want}` (denominator = matrix size, same arguments in every shard); found {shard_cmds!r}")
+    uploads = [s for s in steps_of(shard) if isinstance(s, dict) and str(s.get("uses", "")).startswith("actions/upload-artifact@")]
+    if len(uploads) != 1:
+        err(rule, f"{rel}: shard must upload exactly one artifact")
+    else:
+        up = uploads[0]
+        w = up.get("with") or {}
+        if w.get("name") != "mutants-shard-${{ matrix.k }}" or w.get("path") != "mutants.out":
+            err(rule, f"{rel}: shard must upload `mutants.out` as `mutants-shard-${{{{ matrix.k }}}}`, found {w.get('name')!r} / {w.get('path')!r}")
+        if "always()" not in str(up.get("if", "")):
+            err(rule, f"{rel}: the shard upload needs `if: always()` (a red shard still publishes its results)")
+
+    report = jobs.get("report", {})
+    needs = report.get("needs")
+    needs = [needs] if isinstance(needs, str) else list(needs or [])
+    if "shard" not in needs:
+        err(rule, f"{rel}: report must need `shard`")
+    if "always()" not in str(report.get("if", "")):
+        err(rule, f"{rel}: report needs `if: always()` (it judges whatever the shards published)")
+    rruns = job_runs(report)
+    if not re.search(r"ci/mutants-report\.sh\b", rruns):
+        err(rule, f"{rel}: report must run ci/mutants-report.sh (the only place the 90 % threshold lives)")
+    if not re.search(r"report\.md.*GITHUB_STEP_SUMMARY", rruns):
+        err(rule, f"{rel}: report must append report.md to $GITHUB_STEP_SUMMARY")
+    if "needs.shard.result" not in json.dumps(report):
+        err(rule, f"{rel}: report must fail when `needs.shard.result` is not success")
+    if "mutants-shard-*" not in [(s.get("with") or {}).get("pattern") for s in steps_of(report) if isinstance(s, dict)]:
+        err(rule, f"{rel}: report must download the artifacts with `pattern: mutants-shard-*`")
+    ups = [s for s in steps_of(report) if isinstance(s, dict) and str(s.get("uses", "")).startswith("actions/upload-artifact@")]
+    if not any((s.get("with") or {}).get("name") == "mutants-report" and "always()" in str(s.get("if", "")) for s in ups):
+        err(rule, f"{rel}: report must upload `mutants-report` under `if: always()`")
+
+    canary = job_runs(jobs.get("mutants-canary", {}))
+    for recipe in ("mutants-selftest", "mutants-canary"):
+        if not re.search(rf"^\s*just {recipe}\s*$", canary, re.M):
+            err(rule, f"{rel}: job `mutants-canary` must run `just {recipe}`")
+
+
 def check_nextest() -> None:
     p = ROOT / ".config/nextest.toml"
     if not p.exists():
@@ -410,6 +497,8 @@ def main() -> int:
     actions = sorted((ROOT / ".github/actions").glob("*/action.yml"))
     if not (ROOT / ".github/workflows/ci.yml").exists():
         err("ci-jobs", ".github/workflows/ci.yml does not exist")
+    if not (ROOT / ".github/workflows/mutants-nightly.yml").exists():
+        err("mutants-nightly-shape", ".github/workflows/mutants-nightly.yml does not exist")
     for path in workflows:
         rel = str(path.relative_to(ROOT))
         text = path.read_text()
@@ -419,6 +508,8 @@ def main() -> int:
         check_workflow_generic(rel, text, doc, recipes)
         if path.name == "ci.yml":
             check_ci_yml(rel, text, doc, pins)
+        if path.name == "mutants-nightly.yml":
+            check_mutants_nightly(rel, doc, pins)
     for path in actions:
         doc = load_yaml(path)
         if doc is not None:

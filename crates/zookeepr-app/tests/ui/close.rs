@@ -26,6 +26,7 @@ use zookeepr_app::{
         keymap::{Focus, Keymap, Route, dispatch},
         palette::{Mode, Outcome, Palette},
         rail::{self, Distro, EnvButton, EnvState, RailInput, RailModel},
+        remove::{self, RemoveWorktree, WorktreeFacts},
         tabs::{Chrome, Harness, StripInput, TabInput, TabRequests, TabStatus},
     },
 };
@@ -44,6 +45,7 @@ const WINDOW: (f32, f32) = (1280.0, 800.0);
 enum Request {
     TerminalClose(String),
     CoreStop(String),
+    WorktreeRemove(RemoveWorktree),
 }
 
 struct NoUpdates;
@@ -177,12 +179,14 @@ impl Host {
 
     fn resolve_dialog(&mut self, resolution: Resolution, window: &mut Window, cx: &mut Context<Self>) {
         let Some(view) = self.dialog.take() else { return };
-        let action = view.read(cx).dialog().action.clone();
+        let dialog = view.read(cx).dialog().clone();
         // Cancelling restores the invoker (AC-KEY-07); the dialogs here are invoked from the terminal.
         window.focus(&self.terminal, cx);
         cx.notify();
-        if resolution == Resolution::Confirmed {
-            self.perform(action);
+        match resolution {
+            Resolution::Confirmed => self.perform(dialog.action),
+            Resolution::Alternate => self.perform(dialog.alternate.map(|a| a.action).expect("an alternate")),
+            Resolution::Cancelled => {}
         }
     }
 
@@ -196,6 +200,8 @@ impl Host {
                 }
                 self.quit = Some(stop);
             }
+            Action::RemoveWorktree(request) => self.daemon.borrow_mut().push(Request::WorktreeRemove(request)),
+            Action::RemoveProject { .. } => {}
         }
     }
 
@@ -213,11 +219,14 @@ impl Host {
         cx.notify();
     }
 
-    fn run(&mut self, id: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+    fn run(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         match id {
             actions::PALETTE_OPEN => {
                 let view = cx.new(|cx| {
-                    PaletteView::new(Palette::open(Mode::Commands, actions::command_items(&self.keymap)), cx)
+                    PaletteView::new(
+                        Palette::open(Mode::Commands, actions::command_items(&self.keymap, &|_| true)),
+                        cx,
+                    )
                 });
                 window.focus(&view.focus_handle(cx), cx);
                 self.palette = Some(view);
@@ -228,6 +237,17 @@ impl Host {
                 self.close_tab(&active, window, cx);
             }
             "core.stop" => self.open_dialog(close::quit_stop_dialog(), window, cx),
+            // c3-main's `fix-pty` (no tabs), as the root builds it from the tree (`ui/root/flows.rs`).
+            "worktree.remove" => {
+                let facts = WorktreeFacts {
+                    id: "w_fix_pty",
+                    name: "fix-pty",
+                    branch: Some("fix-pty"),
+                    default_branch: Some("main"),
+                    tabs: 0,
+                };
+                self.open_dialog(remove::worktree_dialog(&facts), window, cx);
+            }
             _ => {}
         }
     }
@@ -247,13 +267,13 @@ impl Host {
         match dispatch(&self.keymap, self.palette.is_some(), Focus::Terminal, chord) {
             Route::Palette(key) => {
                 let Some(view) = self.palette.clone() else { return };
-                match view.update(cx, |view, cx| view.handle_key(key, cx)) {
-                    Outcome::Stay => {}
+                match view.update(cx, |view, cx| view.handle_key(key, window, cx)) {
                     Outcome::Close => self.close_palette(window, cx),
                     Outcome::Run(id) => {
                         self.close_palette(window, cx);
-                        self.run(id, window, cx);
+                        self.run(&id, window, cx);
                     }
+                    _ => {}
                 }
             }
             Route::Global(id) => self.run(id, window, cx),
@@ -464,6 +484,10 @@ fn ac_tabs_20_working_and_blocked_agents_ask_first() {
             let mut t = open("f3-confirm", "t_login_codex");
             t.driver.keys("ctrl-shift-w");
             assert!(t.dialog_open());
+            // The f3-confirm render for the report's side-by-side (AC-MODAL-37).
+            let shot = t.driver.capture();
+            crate::harness::report::shot_rendered(&shot);
+            crate::harness::report::attach_shot(&shot);
             let (title, body, confirm) = t.read(|h, cx| {
                 let d = h.dialog.as_ref().map(|v| v.read(cx).dialog().clone());
                 d.map(|d| (d.title, d.body, d.confirm)).unwrap_or_default()
@@ -489,6 +513,78 @@ fn ac_tabs_20_working_and_blocked_agents_ask_first() {
             t.driver.keys("enter");
             assert!(!t.dialog_open());
             assert!(t.requests().is_empty());
+        },
+    );
+}
+
+#[test]
+fn ac_modal_38_remove_worktree_asks_first() {
+    case(
+        "ac_modal_38_remove_worktree_asks_first",
+        Some("AC-MODAL-38"),
+        "s-confirm-remove-worktree",
+        "interact",
+        || {
+            let request = |delete_branch| {
+                Request::WorktreeRemove(RemoveWorktree {
+                    id: "w_fix_pty".into(),
+                    name: "fix-pty".into(),
+                    force: false,
+                    delete_branch,
+                })
+            };
+            let mut t = open("s-confirm-remove-worktree", "t_zsh");
+            let run = |t: &mut Opened| {
+                let host = t.host.clone();
+                t.driver
+                    .cx
+                    .update_window(t.driver.window, |_, window, cx| {
+                        host.update(cx, |h, cx| h.run("worktree.remove", window, cx));
+                    })
+                    .unwrap_or_else(|e| panic!("dispatch worktree.remove: {e:#}"));
+                t.driver.cx.run_until_parked();
+            };
+            run(&mut t);
+            assert!(t.dialog_open());
+            let shot = t.driver.capture();
+            // AC-MODAL-27 structure: title, sentence, Cancel, the branch choice, then the red action.
+            let mut buttons: Vec<_> = shot
+                .ids_matching("dialog.btn")
+                .into_iter()
+                .map(|b| (b.bounds.x, b.id.clone()))
+                .collect();
+            buttons.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let order: Vec<&str> = buttons.iter().map(|(_, id)| id.as_str()).collect();
+            assert_eq!(
+                order,
+                ["dialog.btn:cancel", "dialog.btn:alternate", "dialog.btn:action"]
+            );
+            let dialog = shot.bounds_of("dialog");
+            let alternate = shot.bounds_of("dialog.btn:alternate");
+            let action = shot.bounds_of("dialog.btn:action");
+            let pad = metric("padding") + 1.0;
+            assert!((action.right() + pad - dialog.right()).abs() < 1.0, "right-aligned");
+            assert!((action.x - alternate.right() - metric("buttons_gap")).abs() < 1.0);
+            shot.assert_height("dialog.btn:alternate", metric("button_height"));
+            if shot.backend.has_pixels() {
+                let spec = Spec::get();
+                shot.probe_hairline("dialog.btn:alternate", Edge::Left, spec.color("line_strong"));
+                shot.probe_hairline("dialog.btn:cancel", Edge::Left, spec.color("fg_strong"));
+            }
+            // Cancel has focus; nothing is sent until an action button runs (AC-MODAL-38).
+            t.driver.keys("enter");
+            assert!(!t.dialog_open());
+            assert!(t.requests().is_empty());
+            run(&mut t);
+            t.driver.keys("escape");
+            assert!(t.requests().is_empty());
+            run(&mut t);
+            t.driver.click("dialog.btn:action");
+            assert_eq!(t.requests(), [request(false)], "the branch is kept by default");
+            run(&mut t);
+            t.driver.keys("tab enter");
+            assert_eq!(t.requests().last(), Some(&request(true)), "Remove and delete branch");
+            assert!(t.terminal_focused());
         },
     );
 }

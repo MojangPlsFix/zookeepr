@@ -8,7 +8,7 @@ use std::time::Duration;
 use serde_json::json;
 use zookeepr_testkit::emit::{BEFORE_HOLD, split_hold_mid_csi};
 use zookeepr_testkit::wire::RawConn;
-use zookeepr_testkit::{BlockHandle, Hold, Mirror, PATIENCE, TestApp, eventually, sh_quote, wait_for, zk_journey};
+use zookeepr_testkit::{BlockHandle, Hold, Instance, Mirror, PATIENCE, TestApp, eventually, wait_for, zk_journey};
 use zookeepr_vt::Color;
 
 const ONE_SECOND: Duration = Duration::from_secs(1);
@@ -51,6 +51,46 @@ fn assert_red_hello(mirror: &Mirror) {
     assert_eq!(mirror.cell(0, row).fg, Color::Palette(1), "red `Hello`");
 }
 
+/// Tab A: `zk-emit --lines 5000`, then the split corpus held mid-CSI, then `zk-test-block` (Linux `sh`, Windows
+/// PowerShell 7: the "pwsh tabs" of the journey's Windows column).
+fn tab_a(inst: &Instance, hold: &Hold, block: &BlockHandle) -> Vec<String> {
+    let path = |name: &str| inst.helper(name).to_str().expect("UTF-8").to_owned();
+    let (emit, at, block_exe) = (path("zk-emit"), split_hold_mid_csi(), path("zk-test-block"));
+    #[cfg(unix)]
+    {
+        use zookeepr_testkit::sh_quote;
+        let script = format!(
+            "{emit} --lines 5000 && {emit} --split-corpus --hold-at {at} --release {hold} && exec {block_exe} {pipe}",
+            emit = sh_quote(&emit),
+            hold = sh_quote(&hold.arg()),
+            block_exe = sh_quote(&block_exe),
+            pipe = sh_quote(&block.arg()),
+        );
+        vec!["sh".to_owned(), "-c".to_owned(), script]
+    }
+    #[cfg(windows)]
+    {
+        use zookeepr_testkit::ps_quote;
+        let script = format!(
+            "& {emit} --lines 5000; if ($LASTEXITCODE) {{ exit 1 }}; \
+             & {emit} --split-corpus --hold-at {at} --release {hold}; if ($LASTEXITCODE) {{ exit 1 }}; \
+             & {block_exe} {pipe}",
+            emit = ps_quote(&emit),
+            hold = ps_quote(&hold.arg()),
+            block_exe = ps_quote(&block_exe),
+            pipe = ps_quote(&block.arg()),
+        );
+        let pwsh = zookeepr_testkit::instance::pwsh().to_str().expect("UTF-8").to_owned();
+        vec![
+            pwsh,
+            "-NoLogo".to_owned(),
+            "-NoProfile".to_owned(),
+            "-Command".to_owned(),
+            script,
+        ]
+    }
+}
+
 zk_journey! {
     id = "E2E-03", milestone = "M1", platforms = "linux,windows,wsl", tier = "fast",
     fn e2e_03_close_reopen_repaint(j) {
@@ -63,15 +103,9 @@ zk_journey! {
         app.ok("project.add", json!({"path": project, "folder": true}));
         let mut hold = Hold::new(&inst);
         let block = BlockHandle::new(&inst);
-        let script = format!(
-            "{emit} --lines 5000 && {emit} --split-corpus --hold-at {at} --release {hold} && exec {block} {pipe}",
-            emit = sh_quote(inst.helper("zk-emit").to_str().unwrap()),
-            at = split_hold_mid_csi(),
-            hold = sh_quote(&hold.arg()),
-            block = sh_quote(inst.helper("zk-test-block").to_str().unwrap()),
-            pipe = sh_quote(&block.arg()),
-        );
-        let a = app.terminal(&["sh", "-c", &script], Some(&project));
+        let a_argv = tab_a(&inst, &hold, &block);
+        let a_argv: Vec<&str> = a_argv.iter().map(String::as_str).collect();
+        let a = app.terminal(&a_argv, Some(&project));
         let b = app.shell("");
         let a_stream = app.attach(&a, 120, 32, true);
         app.until_painted(a_stream);

@@ -174,6 +174,24 @@ impl Chord {
         Some(chord)
     }
 
+    /// The chord a `Ctrl+Shift+<digit>` press arrives as, back as that chord: GPUI drops Shift from shifted symbols
+    /// and reports the symbol, so `Ctrl+Shift+1` comes in as `Ctrl+!`. The symbols are the US layout's digit row
+    /// (`!@#$%^&*()`); every other chord is returned unchanged.
+    pub fn unshift_digit(self) -> Chord {
+        const SHIFTED: [char; 10] = [')', '!', '@', '#', '$', '%', '^', '&', '*', '('];
+        match self.key {
+            Key::Char(c) if self.ctrl && !self.shift => match SHIFTED.iter().position(|&s| s == c) {
+                Some(digit) => Chord {
+                    shift: true,
+                    key: Key::Char(char::from(b'0' + digit as u8)),
+                    ..self
+                },
+                None => self,
+            },
+            _ => self,
+        }
+    }
+
     /// D29: only `Ctrl+Shift+<key>` (never `Ctrl+Shift+-`, the `Ctrl+_` undo) and `Ctrl+Tab`/`Ctrl+Shift+Tab`,
     /// plus the zoom chords (the D29 exception).
     pub fn is_global(self) -> bool {
@@ -209,9 +227,15 @@ pub const ZOOM_CHORDS: [Chord; 4] = [
 
 /// The canonical default keymap (PLAN §Keybindings; ui-spec.toml `[keys]`): each action's chords, the first one
 /// shown on its palette row. Empty = palette only.
-pub const DEFAULT_KEYS: [(&str, &[&str]); 24] = [
+pub const DEFAULT_KEYS: [(&str, &[&str]); 29] = [
     ("palette.open", &["Ctrl+Shift+P"]),
     ("tab.new", &["Ctrl+Shift+T"]),
+    // Quick launch (user decision 2026-12-14): one chord per program, fixed whatever the chooser shows.
+    ("tab.new_shell", &["Ctrl+Shift+1"]),
+    ("tab.new_claude", &["Ctrl+Shift+2"]),
+    ("tab.new_codex", &["Ctrl+Shift+3"]),
+    ("tab.new_omp", &["Ctrl+Shift+4"]),
+    ("tab.new_pi", &["Ctrl+Shift+5"]),
     ("tab.close", &["Ctrl+Shift+W"]),
     ("tab.next", &["Ctrl+Tab"]),
     ("tab.prev", &["Ctrl+Shift+Tab"]),
@@ -562,7 +586,9 @@ mod tests {
         assert_eq!(map.action_for(c("Ctrl+Shift+Tab")), Some("tab.prev"));
         assert_eq!(map.chord_for("worktree.next"), Some(c("Ctrl+Shift+]")));
         assert_eq!(map.chord_for("project.add"), None);
-        assert_eq!(map.bindings().count(), 19);
+        assert_eq!(map.action_for(c("Ctrl+Shift+1")), Some("tab.new_shell"));
+        assert_eq!(map.action_for(c("Ctrl+Shift+5")), Some("tab.new_pi"));
+        assert_eq!(map.bindings().count(), 24);
         assert_eq!(Keymap::default(), map);
         for (chord, _) in map.bindings() {
             assert!(chord.is_global(), "{chord}");

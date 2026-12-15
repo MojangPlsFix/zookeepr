@@ -1,5 +1,7 @@
 //! Pure display-name rules: validation and per-environment uniqueness.
 
+use zookeepr_proto::model::is_none_word;
+
 /// A trimmed, non-empty name without control characters.
 pub fn validate_name(raw: &str) -> Result<String, String> {
     let name = raw.trim();
@@ -10,6 +12,23 @@ pub fn validate_name(raw: &str) -> Result<String, String> {
         return Err("name contains control characters".to_owned());
     }
     Ok(name.to_owned())
+}
+
+/// An alias (R3): empty clears it (`None`); otherwise a valid name.
+pub fn validate_alias(raw: &str) -> Result<Option<String>, String> {
+    if raw.is_empty() {
+        return Ok(None);
+    }
+    validate_name(raw).map(Some)
+}
+
+/// A group name: a valid name other than `none` in any case, which means "no group" (R2).
+pub fn validate_group_name(raw: &str) -> Result<String, String> {
+    let name = validate_name(raw)?;
+    if is_none_word(&name) {
+        return Err(format!("{name:?} is reserved: it means no group"));
+    }
+    Ok(name)
 }
 
 /// `base`, or `base-N` with `N` one more than the highest suffix in use (`base` counts as 1). Names are never
@@ -42,6 +61,22 @@ mod tests {
         for bad in ["", "   ", "a\nb", "a\u{7}b", "x\u{7f}"] {
             assert!(validate_name(bad).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn rejects_blank_control_and_reserved_names() {
+        assert_eq!(validate_alias(""), Ok(None));
+        assert_eq!(validate_alias("  My app "), Ok(Some("My app".to_owned())));
+        assert_eq!(validate_group_name(" Features "), Ok("Features".to_owned()));
+        assert_eq!(validate_group_name("nones"), Ok("nones".to_owned()));
+        for bad in ["   ", "a\nb", "a\u{7}b", "x\u{7f}"] {
+            assert!(validate_alias(bad).is_err(), "{bad:?}");
+            assert!(validate_group_name(bad).is_err(), "{bad:?}");
+        }
+        for bad in ["", "none", "None", " NONE "] {
+            assert!(validate_group_name(bad).is_err(), "{bad:?}");
+        }
+        assert!(validate_group_name("none").unwrap_err().contains("reserved"));
     }
 
     #[test]

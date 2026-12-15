@@ -1,0 +1,19 @@
+# AGENTS.md "keep files under 32 KB": files already over the limit, capped at their size when the check was introduced.
+# They may shrink, never grow; remove an entry once its file is split below 32 KB (ci/file-size-check.py).
+64935 crates/zookeepr-app/src/conn/env.rs
+108079 crates/zookeepr-app/src/ui/root.rs
+40087 crates/zookeepr-app/src/ui/terminal_view.rs
+41011 crates/zookeepr-app/src/vm/rail.rs
+60275 crates/zookeepr-app/src/vm/tabs.rs
+52144 crates/zookeepr-app/src/wsl.rs
+33868 crates/zookeepr-app/tests/fast_config.rs
+38734 crates/zookeepr-app/tests/ui/palette_modes.rs
+36417 crates/zookeepr-app/tests/ui/rail.rs
+35381 crates/zookeepr-app/tests/ui/tabs.rs
+36440 crates/zookeepr-app/tests/ui/term_view.rs
+34503 crates/zookeepr-proto/tests/envelope.rs
+35166 crates/zookeepr-proto/tests/fast_layout.rs
+36677 crates/zookeepr-testkit/src/instance.rs
+35550 crates/zookeepr/src/core/dispatch_tests.rs
+40882 crates/zookeepr/src/pty/windows.rs
+35896 crates/zookeepr/src/store/tests.rs

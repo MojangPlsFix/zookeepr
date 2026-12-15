@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
+
+use crate::vm::metrics::TerminalFont;
 use zookeepr_proto::msg::{
     AgentSettings, AutoBool, ClaudeUsage, ProviderUsage, ResumeSettings, Scrollback, Settings, UsageSwitches,
 };
@@ -74,12 +76,55 @@ impl Default for App {
     }
 }
 
+/// `[terminal] line_height`: a multiplier on the font's natural line height (user decision 2026-12-14). Any finite
+/// number is accepted; the cell metrics clamp it to 0.8–2.0 (`vm::metrics::clamp_line_height`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "f64", into = "f64")]
+pub struct LineHeight(f64);
+
+/// Finite by construction, so equality is reflexive.
+impl Eq for LineHeight {}
+
+impl LineHeight {
+    pub const DEFAULT: LineHeight = LineHeight(1.0);
+
+    pub fn get(self) -> f32 {
+        self.0 as f32
+    }
+}
+
+impl Default for LineHeight {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+impl TryFrom<f64> for LineHeight {
+    type Error = String;
+
+    fn try_from(value: f64) -> Result<Self, Self::Error> {
+        if value.is_finite() {
+            Ok(LineHeight(value))
+        } else {
+            Err(format!("line_height must be a finite number, not {value}"))
+        }
+    }
+}
+
+impl From<LineHeight> for f64 {
+    fn from(value: LineHeight) -> Self {
+        value.0
+    }
+}
+
 /// `[terminal]`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Terminal {
     /// Pixels.
     pub font_size: u32,
+    /// × the font's natural line height.
+    pub line_height: LineHeight,
     /// D23, enforced in the daemon.
     pub scrollback_lines: u32,
     /// D23, 8 MiB.
@@ -90,6 +135,7 @@ impl Default for Terminal {
     fn default() -> Self {
         Self {
             font_size: 13,
+            line_height: LineHeight::DEFAULT,
             scrollback_lines: 10_000,
             scrollback_max_bytes: 8 * 1024 * 1024,
         }
@@ -356,6 +402,14 @@ pub enum CoreOs {
 }
 
 impl Config {
+    /// The terminal font of `[terminal]` (`font_size`, `line_height`) for the cell metrics (M1.U8).
+    pub fn terminal_font(&self) -> TerminalFont {
+        TerminalFont {
+            size_px: self.terminal.font_size as f32,
+            line_height: self.terminal.line_height.get(),
+        }
+    }
+
     /// The daemon-relevant keys as `core.settings` (D9, AC-PROTO-41) for a core running on `os`: its `[shell]`
     /// entry, `[shell_integration]`, `[terminal]` scrollback, `[resume]`, `[agents]` and the `[usage.*]` switches.
     pub fn core_settings(&self, os: CoreOs) -> Settings {

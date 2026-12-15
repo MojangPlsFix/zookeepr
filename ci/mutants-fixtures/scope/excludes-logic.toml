@@ -1,0 +1,3 @@
+# Overlay for ci/tests/mutants_scope.sh: .cargo/mutants.toml that also excludes the wire-protocol crate. The scope check
+# must fail and name crates/zookeepr-proto/**.
+add_exclude_globs = ["crates/zookeepr-proto/**"]

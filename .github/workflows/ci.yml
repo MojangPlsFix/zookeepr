@@ -653,6 +653,8 @@ jobs:
           key: mutants-zig-${{ env.ZIG_VERSION }}-ghostty-${{ env.GHOSTTY_VT_VERSION }}
       - name: fetch
         run: just fetch
+      - name: mutants checks
+        run: just mutants-skips-check mutants-scope-check mutants-filter-check mutants-selftest
       - name: mutants-gate
         run: ci/mutants-gate.sh pr <(git diff origin/main...)
       - name: upload mutants.out

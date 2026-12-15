@@ -18,7 +18,6 @@ ZOOKEEPR_TEST_HOLD
 ZOOKEEPR_TEST_FAULT
 ZOOKEEPR_TEST_CLIENT_QUEUE_CAP
 ZOOKEEPR_TEST_PROTO
-ZOOKEEPR_TEST_FS_AUDIT
 ZOOKEEPR_TEST_HTTP_TIMEOUT_MS
 ZOOKEEPR_TEST_INTEROP_LAUNCHER
 ZOOKEEPR_TEST_REGISTRY_FILE
@@ -27,6 +26,7 @@ ZOOKEEPR_TEST_PROC_ROOT
 ZOOKEEPR_TEST_CONPTY
 ZOOKEEPR_TEST_JOB
 ZOOKEEPR_TEST_REAL_GIT
+ZOOKEEPR_TEST_CLI_DEADLINE_MS
 
 # App-side hooks.
 ZOOKEEPR_TEST_ENVS
@@ -52,6 +52,9 @@ test.release
 test.screen_dump
 --e2e-control
 --fixture
+# The app's E2E control channel (M2.X3): `src/e2e_control.rs` and `src/vm/e2e_control.rs`, whose paths reach panic
+# locations.
+e2e_control
 
 # The bootstrap channel.
 test/bootstrap.toml

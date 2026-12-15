@@ -77,7 +77,7 @@ crates/zookeepr-testkit/
 │  ├─ repo.rs           # Repo builder, tree_digest, dirty/lock/conflict helpers
 │  ├─ fake.rs           # FakeHarness: install, plan.toml, ctl, launch log
 │  ├─ cli.rs            # Cli: unmanaged, managed, in-terminal
-│  ├─ app.rs            # AppDriver (M2): spawns zookeepr-app --e2e-control stdio
+│  ├─ app_driver.rs     # AppDriver (M2): spawns zookeepr-app --e2e-control stdio
 │  ├─ clock.rs          # Clock: virtual time across daemons and the app
 │  ├─ bus.rs            # FakeSessionBus (Linux): private dbus-daemon, fake SNI watcher, fake Notifications
 │  ├─ journey.rs        # Journey runner: steps, AC tags, timeline
@@ -108,10 +108,11 @@ let inst = Instance::builder()
     .fake_harnesses(&["claude", "codex", "pi", "omp"])  // §2.4, on the daemon's PATH via bootstrap
     .git_shim()                           // PATH gets git-shim first, ZOOKEEPR_TEST_REAL_GIT = real git
     .http_fixture("usage-basic.json")     // <h>/test/http.json
-    .bootstrap_env("ZOOKEEPR_TEST_FS_AUDIT", "<h>/test/fs-audit.log")
     .build();                             // creates <h>, writes <h>/test/bootstrap.toml, nothing started
+let audit = FsAudit::install(&inst);      // strace fs audit of every zookeepr process (below)
 ```
 
+- **Fs audit (`FsAudit`, Linux).** Proves absence of reads, which fingerprints cannot (AC-ENV-11, AC-ENV-19), without product instrumentation. `FsAudit::install(&inst)` moves `<h>/install/zookeepr` to `zookeepr.real` behind a wrapper that runs it under `strace -f -ff -D -s 0 -e trace=%file,%desc`, so every CLI call, bridge (`TestApp`, the app's) and the daemons they start log one file per process under `<h>/test/fs-audit/`; `wrap` puts another binary (a WSL-style deployed copy) behind the same wrapper. `assert_clean(forbidden, allow)` waits for every traced process to exit and fails on any path under a forbidden root (fake HOME, `$XDG_RUNTIME_DIR`, …) that the `Allow` list (instance roots and their ancestors, exact paths such as `$XDG_RUNTIME_DIR/systemd/private`) does not cover. Lines after a process `exec`s a non-`zookeepr` program (a terminal's login shell reading its rc files) are the user's and not audited. `strace` is required (`ci/images/linux/packages.txt`); without it the audit fails, never skips.
 - **Layout.** `<h>` is short: `/tmp/zk/<8 hex>` on Linux, `C:\zkt\<8 hex>` on Windows, because the socket path is capped at 106 bytes (AC-ENV-08, AC-WSL-16). A test that needs spaces or non-ASCII (AC-ENV-16, AC-ENV-09) asks for it with `.home_name("zk home/тест-🦒")`. Under `<h>`:
   - `state/`, `run/`, `core/` (the product's instance layout);
   - `home/`: the fake `HOME`/`USERPROFILE`, with sentinel `.claude`, `.agents`, `.codex`, `.config`, `.local` that are fingerprinted and read-only (AC-ENV-11);
@@ -282,7 +283,7 @@ All exist only with the cargo feature `test-hooks`, which release builds never e
 | Hook | Where defined | Used by |
 |---|---|---|
 | `<h>/test/bootstrap.toml` passthrough; direct `core serve` | AC-CORE-47, conventions | every int/e2e |
-| `ZOOKEEPR_TEST_FAULT=<point>` (`store.after_tmp`, `store.after_bak`, `store.mid_replace`, `store.before_dirsync`, `spawn.after_first`, `connect.eperm`, `proto.reject`), `ZOOKEEPR_TEST_CLIENT_QUEUE_CAP`, `ZOOKEEPR_TEST_PROTO`, `ZOOKEEPR_TEST_FS_AUDIT`; wire `test.screen_dump`. `connect.eperm` makes the connect fail with `EPERM` (AC-CLI-05); `proto.reject` is the forced rejection | `acceptance/core.md`, `acceptance/agents-cli.md` | INT-02/03/05, E2E-03/06/11/16/17 |
+| `ZOOKEEPR_TEST_FAULT=<point>` (`store.after_tmp`, `store.after_bak`, `store.mid_replace`, `store.before_dirsync`, `spawn.after_first`, `connect.eperm`, `proto.reject`), `ZOOKEEPR_TEST_CLIENT_QUEUE_CAP`, `ZOOKEEPR_TEST_PROTO`; wire `test.screen_dump`. `connect.eperm` makes the connect fail with `EPERM` (AC-CLI-05); `proto.reject` is the forced rejection | `acceptance/core.md`, `acceptance/agents-cli.md` | INT-02/03/05, E2E-03/06/11/16/17 |
 | Fixture HTTP transport `<h>/test/http.json` + `http-requests.jsonl`; `ZOOKEEPR_TEST_HTTP_TIMEOUT_MS` (shortened HTTP timeout); HOLD point `usage.after_provider` (hold after provider completion) | `acceptance/usage-build.md` | E2E-10, INT-14 |
 | `ZOOKEEPR_TEST_INTEROP_LAUNCHER` (fake interop launcher); `ZOOKEEPR_TEST_REGISTRY_FILE` (registry reader); `ZOOKEEPR_TEST_SPAWN_LOG` (spawn recorder); `ZOOKEEPR_TEST_PROC_ROOT` (`/proc` read counter) | `acceptance/terminal-wsl.md` | INT-13, E2E-15, INT-09 |
 | `ZOOKEEPR_TEST_CLOCK=virtual` + wire `test.clock {advance_ms}`. It also covers idle exit; there is no `ZOOKEEPR_TEST_IDLE_MS` | §2.8 | most journeys |
@@ -297,7 +298,7 @@ All exist only with the cargo feature `test-hooks`, which release builds never e
 
 Each test owns `target/e2e-artifacts/<binary>/<test>/<seed>/`. It is filled when the test fails (a panic hook plus `Drop` checking `thread::panicking()`), or always with `ZOOKEEPR_TEST_KEEP_ARTIFACTS=1`.
 - **`summary.md`**: failing step, its AC ids, seed, the reproduce command (`just e2e E2E-04 --seed 9137`), the last 50 lines of every `core.log`, and the leak-check result.
-- **Daemon state per instance:** `core.log` (+ the rotated file), `core.json`, `workspace.json` (+ `.bak` and any `*.corrupt-*`), `usage.json`, `http-requests.jsonl`, `fs-audit.log`.
+- **Daemon state per instance:** `core.log` (+ the rotated file), `core.json`, `workspace.json` (+ `.bak` and any `*.corrupt-*`), `usage.json`, `http-requests.jsonl`, `test/fs-audit/` (strace logs).
 - **App state:** `ui.json`, `envs/*.json`, `config.toml`, the `AppDriver` control transcript, `query` snapshots at each step and at failure, `platform_log` (toasts, tray, autostart), and screenshots `shot-<step>.png` on gpu backends.
 - **PTY transcripts:**
   - every attach stream the test or the app opened, as raw `t_<id>.vt` (the last 4 MiB) plus `t_<id>.paint-<n>.vt`;
@@ -641,7 +642,7 @@ Processes: **APP** `zookeepr-app` (AppDriver) · **BR** `zookeepr core connect` 
 
 #### E2E-12 · Agent skills page
 
-- **Setup:** a git repo project (for the inertness check) and `ZOOKEEPR_TEST_FS_AUDIT`. Element ids follow TEST-PLAN §2.6; they are provisional until the skills-page mockup is final.
+- **Setup:** a git repo project (for the inertness check) and the strace fs audit (`FsAudit`). Element ids follow TEST-PLAN §2.6; they are provisional until the skills-page mockup is final.
 - **Steps:**
   1. **Nothing written by default.** Start the daemon, push settings, add the project, create a worktree with an agent: nothing is written under `<h>/skills/`, and the fs audit shows no write there (AC-SKILL-11).
   2. **Open the page.** Rail settings → palette filtered to settings → "Manage agent skills". Rows `skills.row:native:claude` and `…:agents` read Not installed (AC-SKILL-12, AC-SKILL-18). `skill.status` has the wire shape (AC-SKILL-20).
@@ -724,7 +725,7 @@ Runs on `windows-2025` with `ZOOKEEPR_ALLOW_ELEVATED=1`.
 
 #### E2E-17 · Isolation of a full product run
 
-- **Setup:** the fake HOME's sentinel dirs are read-only and fingerprinted, and `ZOOKEEPR_TEST_FS_AUDIT` is on.
+- **Setup:** the fake HOME's sentinel dirs are read-only and fingerprinted, and the strace fs audit (`FsAudit`) is installed.
 - **Steps:**
   1. **Run everything.** In one instance: app, project, worktree, agent spawn, skills install, a usage refresh and a reporter post (M4), `core restart`, and app quit.
      - The fs audit shows no access outside `<h>` except system paths on the allowlist (AC-ENV-11, AC-ENV-19).

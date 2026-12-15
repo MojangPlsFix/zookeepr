@@ -4,13 +4,16 @@
 
 pub mod actions;
 pub mod close_confirm;
+pub mod edit_modal;
 pub mod env_chooser;
 #[cfg(feature = "ui-test")]
 pub mod fixture;
 pub mod fonts;
 pub mod grid_paint;
+pub mod icon_picker;
 pub mod palette;
 pub mod panel;
+pub mod panel_search;
 pub mod projects;
 pub mod rail;
 pub mod root;

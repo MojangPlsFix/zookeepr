@@ -32,10 +32,19 @@ rustix = { version = "1.1", features = ["fs", "process", "pty", "termios"] }
 # registration (the registry it wraps is already in the tree through the daemon).
 signal-hook = { version = "0.3", default-features = false, features = ["iterator"] }
 
+# `FakeSessionBus` (`src/bus.rs`, testing/E2E.md §2.1): the fake StatusNotifierWatcher and the tray-menu clicks on a
+# private session bus, blocking (no async runtime); the same zbus and features as the app's tray (already in the tree).
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
+
 # `zk-probe`'s Windows console (`src/probe/windows.rs`): console modes, key-event reads under a deadline and raw
-# writes; already in the tree through the daemon and the app.
+# writes; the kit's process table, identity, termination, socket files and named pipes (`src/sys_windows.rs`); the
+# perf rows' process counters, bare ConPTY host, window close and module list (same file, `tests/perf_m1`).
+# Already in the tree through the daemon and the app.
+# `uds_windows`: the daemon's `AF_UNIX` socket on Windows, pinned as the daemon pins it.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_IO", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Wdk_System_SystemInformation", "Wdk_System_Threading", "Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO", "Win32_System_LibraryLoader", "Win32_System_Pipes", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+uds_windows = "=1.2.1"
 
 [[bin]]
 name = "zk-test-block"
@@ -48,6 +57,10 @@ path = "src/bin/zk-emit.rs"
 [[bin]]
 name = "zk-fake-harness"
 path = "src/bin/zk-fake-harness.rs"
+
+[[bin]]
+name = "git-shim"
+path = "src/bin/git-shim.rs"
 
 [[bin]]
 name = "zk-probe"
@@ -77,13 +90,27 @@ name = "int_protocol"
 path = "tests/int_protocol.rs"
 required-features = ["test-hooks"]
 
+# The isolation sentinel (M1.X3, AC-ENV-11, AC-ENV-13): daemon + CLI + WSL deploy under a temp home touch nothing
+# outside it; same-basename homes stay separate instances (`just test-int`).
+[[test]]
+name = "int_isolation"
+path = "tests/int_isolation.rs"
+required-features = ["test-hooks"]
+
 # The M1 performance budget rows on release binaries (M1.X2; `just perf` writes docs/perf.md). `#[ignore]`.
 [[test]]
 name = "perf_m1"
-path = "tests/perf_m1.rs"
+path = "tests/perf_m1/main.rs"
 
 # E2E journeys (testing/E2E.md §3), wire level in M1; they drive `target/e2e/bin/` (`just e2e`).
 [[test]]
 name = "e2e_journeys"
 path = "tests/e2e_journeys.rs"
+required-features = ["test-hooks"]
+
+# `AppDriver` against the real app of `target/e2e/bin/` (`zookeepr-app --e2e-control stdio`, M2.X3; an int suite:
+# `just test-int 'binary(kit_app_driver)'`).
+[[test]]
+name = "kit_app_driver"
+path = "tests/kit_app_driver.rs"
 required-features = ["test-hooks"]

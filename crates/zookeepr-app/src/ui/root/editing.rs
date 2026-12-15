@@ -1,0 +1,215 @@
+//! The Edit modal's wiring (M2.U5; D31, R6): the palette actions `Edit project…` (`project.rename`), `Edit group…`
+//! (`group.rename`), `Rename worktree…` (`worktree.rename`) and `New group…` (`group.create`) open [`EditModal`] on
+//! the tree's cursor row of their kind, else on the current worktree, its group or its project. While it is open
+//! it takes its keys first and swallows the global chords; a save goes to the selected environment's core (P8), and
+//! closing returns focus to where it was (AC-KEY-07). `Choose image…` asks the platform file chooser and maps the
+//! file into the environment's namespace (a WSL distro reads `C:\x.png` as `/mnt/c/x.png`).
+
+use gpui::{AppContext as _, Context, Entity, Focusable as _, KeyDownEvent, PathPromptOptions, Window};
+
+use super::{RootEvent, RootView};
+use crate::ui::{
+    actions,
+    edit_modal::{EditModal, ModalEvent, modal_key},
+    theme,
+};
+use crate::vm::edit::Edit;
+use crate::vm::keymap::{self, Focus, Route};
+use crate::vm::new_worktree::tilde;
+use crate::vm::tree::RowKey;
+
+/// The palette actions that open the modal (their ids are the CLI verbs, D29).
+pub(super) const PROJECT_EDIT: &str = "project.rename";
+pub(super) const GROUP_EDIT: &str = "group.rename";
+pub(super) const WORKTREE_RENAME: &str = "worktree.rename";
+pub(super) const GROUP_CREATE: &str = "group.create";
+
+/// Whether `id` opens the Edit modal.
+pub(super) fn is_edit(id: &str) -> bool {
+    matches!(id, PROJECT_EDIT | GROUP_EDIT | WORKTREE_RENAME | GROUP_CREATE)
+}
+
+/// The open modal and where focus returns when it closes.
+#[derive(Default)]
+pub(super) struct Editing {
+    modal: Option<Entity<EditModal>>,
+    /// The tree had focus when it opened (else the terminal did).
+    from_tree: bool,
+}
+
+impl RootView {
+    /// The row Edit action `id` acts on now: the tree's cursor row of its kind, else the current worktree (its
+    /// project, or its group for `Edit group…`). `New group…` targets a project.
+    fn edit_target(&self, id: &str, cx: &gpui::App) -> Option<RowKey> {
+        let tree = self.projects.read(cx).tree();
+        let cursor = tree.cursor().cloned();
+        let current = tree.selected();
+        let project_of = |key: &RowKey| match key {
+            RowKey::Project(id) => Some(id.clone()),
+            RowKey::Group { project, .. } => Some(project.clone()),
+            RowKey::Worktree(id) => tree
+                .worktrees()
+                .iter()
+                .find(|w| w.id.as_str() == id)
+                .map(|w| w.project.as_str().to_owned()),
+        };
+        let current_project = current.map(|w| w.project.as_str().to_owned());
+        match id {
+            PROJECT_EDIT => cursor
+                .filter(|k| matches!(k, RowKey::Project(_)))
+                .or_else(|| current_project.map(RowKey::Project)),
+            WORKTREE_RENAME => cursor
+                .filter(|k| matches!(k, RowKey::Worktree(_)))
+                .or_else(|| current.map(|w| RowKey::Worktree(w.id.as_str().to_owned()))),
+            GROUP_CREATE => cursor
+                .as_ref()
+                .and_then(project_of)
+                .or(current_project)
+                .map(RowKey::Project),
+            GROUP_EDIT => cursor.filter(|k| matches!(k, RowKey::Group { .. })).or_else(|| {
+                let w = current?;
+                let project = tree.projects().iter().find(|p| p.project.id == w.project)?;
+                let name = w
+                    .group
+                    .as_deref()
+                    .filter(|g| project.project.groups.iter().any(|x| x.name == *g))?;
+                Some(RowKey::Group {
+                    project: w.project.as_str().to_owned(),
+                    name: name.to_owned(),
+                })
+            }),
+            _ => None,
+        }
+    }
+
+    /// Whether Edit action `id` has a row to act on.
+    pub(super) fn edit_handles(&self, id: &str, cx: &gpui::App) -> bool {
+        self.edit_target(id, cx).is_some()
+    }
+
+    /// Runs Edit action `id` on its target row; false without one.
+    pub(super) fn run_edit(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        match self.edit_target(id, cx) {
+            Some(target) => self.open_edit(id, &target, window, cx),
+            None => false,
+        }
+    }
+
+    /// Opens the modal of Edit action `id` on row `target` (also the row menu and scripted dispatch); false when
+    /// the row does not fit the action or is gone.
+    pub fn open_edit(&mut self, id: &str, target: &RowKey, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let home = self
+            .session
+            .as_ref()
+            .and_then(|s| s.env().welcome.as_ref().map(|w| w.env.home.as_str().to_owned()))
+            .unwrap_or_default();
+        let tree = self.projects.read(cx).tree();
+        let project = |pid: &str| tree.projects().iter().find(|p| p.project.id.as_str() == pid);
+        let (curated, swatches) = (&theme::CURATED_ICONS[..], &theme::SWATCHES[..]);
+        let edit = match (id, target) {
+            (PROJECT_EDIT, RowKey::Project(pid)) => {
+                project(pid).map(|p| Edit::project(p, tilde(p.project.root.as_str(), &home), curated, swatches))
+            }
+            (GROUP_CREATE, RowKey::Project(pid)) => project(pid).map(|p| Edit::new_group(p, curated, swatches)),
+            (GROUP_EDIT, RowKey::Group { project: pid, name }) => {
+                project(pid).and_then(|p| Edit::group(p, name, curated, swatches))
+            }
+            (WORKTREE_RENAME, RowKey::Worktree(wid)) => tree
+                .worktrees()
+                .iter()
+                .find(|w| w.id.as_str() == wid)
+                .map(Edit::worktree),
+            _ => None,
+        };
+        let Some(edit) = edit else { return false };
+        self.editing.from_tree = self.projects.read(cx).is_focused(window);
+        let view = cx.new(|cx| EditModal::new(edit, cx));
+        cx.subscribe_in(&view, window, |this, _, event: &ModalEvent, window, cx| {
+            this.edit_event(event.clone(), window, cx);
+        })
+        .detach();
+        view.update(cx, |modal, cx| modal.prefill(window, cx));
+        window.focus(&view.focus_handle(cx), cx);
+        self.editing.modal = Some(view);
+        cx.notify();
+        true
+    }
+
+    /// The open Edit modal.
+    pub fn edit_modal(&self) -> Option<&Entity<EditModal>> {
+        self.editing.modal.as_ref()
+    }
+
+    fn edit_event(&mut self, event: ModalEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match event {
+            ModalEvent::ChooseImage => return self.choose_image(window, cx),
+            ModalEvent::Save(request) => match self.session.as_mut() {
+                Some(s) => {
+                    s.envs[s.selected].edit(request.method, request.params);
+                }
+                None => cx.emit(RootEvent::Request {
+                    method: request.method,
+                    params: request.params,
+                }),
+            },
+            ModalEvent::Closed => {}
+        }
+        self.editing.modal = None;
+        if std::mem::take(&mut self.editing.from_tree) {
+            self.projects.update(cx, |p, cx| p.refocus(window, cx));
+        } else {
+            self.focus_terminal(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// `Choose image…` (AC-MODAL-16): the platform chooser; the file, in the selected environment's namespace,
+    /// becomes the icon.
+    fn choose_image(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let env = self
+            .session
+            .as_ref()
+            .map(|s| s.env().spec.id.clone())
+            .unwrap_or_default();
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else { return };
+            let Some(path) = paths.first().map(|p| p.to_string_lossy().into_owned()) else {
+                return;
+            };
+            let path = crate::conn::env_file_path(&path, &env);
+            // The root or the modal may be gone by now; then nothing changes.
+            let _ = this.update_in(cx, |root, window, cx| {
+                if let Some(modal) = root.editing.modal.clone() {
+                    modal.update(cx, |m, cx| m.chosen(&path, window, cx));
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// While the modal is open its keys go to it first and the global chords are swallowed; typing reaches the
+    /// focused field. False when no modal is open.
+    pub(super) fn edit_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(modal) = self.editing.modal.clone() else {
+            return false;
+        };
+        let Some(chord) = actions::chord_from_keystroke(&event.keystroke) else {
+            return true;
+        };
+        if let Some(key) = modal_key(chord)
+            && modal.read(cx).takes(key)
+        {
+            modal.update(cx, |m, cx| m.handle_key(key, window, cx));
+            cx.stop_propagation();
+        } else if let Route::Global(_) = keymap::dispatch(&self.keymap, false, Focus::Field, chord) {
+            cx.stop_propagation();
+        }
+        true
+    }
+}

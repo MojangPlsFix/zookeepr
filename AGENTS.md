@@ -21,7 +21,7 @@ Rules for contributors and coding agents working on zookeepr.
   `zookeepr core connect`. `src/vm/` imports no `gpui`; `src/ui/` is rendering only.
 - `zookeepr-testkit`: test-only (`publish = false`). Only ever a `[dev-dependencies]` entry; drives the binaries,
   never their crates.
-- `unsafe` is denied workspace-wide except in `ghostty-vt-sys`, `zookeepr-vt` and the platform-syscall modules of `zookeepr` (`src/pty/unix.rs`, `src/pty/windows.rs`, `src/store/sys.rs`, `src/ipc/platform/**`) of `zookeepr-app` (`src/wsl_sys.rs`, `src/win_job.rs`, `src/tray_sys/**`) and the test-only Windows console probe in `zookeepr-testkit` (`src/probe/windows.rs`), which opt in with a module-level `#![allow(unsafe_code)]`. Every `unsafe` block carries a `// SAFETY:` comment; deciding code never contains `unsafe`.
+- `unsafe` is denied workspace-wide except in `ghostty-vt-sys`, `zookeepr-vt` and the platform-syscall modules of `zookeepr` (`src/pty/unix.rs`, `src/pty/windows.rs`, `src/store/sys.rs`, `src/ipc/platform/**`) of `zookeepr-app` (`src/wsl_sys.rs`, `src/win_job.rs`, `src/tray_sys/**`) and the test-only Windows console probe and process/pipe module in `zookeepr-testkit` (`src/probe/windows.rs`, `src/sys_windows.rs`), which opt in with a module-level `#![allow(unsafe_code)]`. Every `unsafe` block carries a `// SAFETY:` comment; deciding code never contains `unsafe`.
 
 ## Code rules
 
@@ -29,7 +29,7 @@ Rules for contributors and coding agents working on zookeepr.
 - Deciding code is separate from IO: pure functions/state machines decide, thin shells perform the IO.
 - Platform code is isolated: `#[cfg]` platform code lives only in `zookeepr/src/pty/` and
   `zookeepr/src/ipc/platform/` (and other `platform/` modules). Thin syscall wrappers are named `sys_*`.
-- No abstraction before a second caller. Keep files under 32 KB.
+- No abstraction before a second caller. Keep files under 32 KB (`just lint` runs `ci/file-size-check.py`; files in `ci/file-size-allow.txt` may only shrink).
 - No new dependency without a stated reason (`docs/research/architecture.md` §12); `cargo-deny` must stay green.
 - Copied Herdr files carry a "Derived from herdr-… <path>, Apache-2.0; modified" header (D19).
 - Record user-visible changes in `CHANGELOG.md` (Keep a Changelog).

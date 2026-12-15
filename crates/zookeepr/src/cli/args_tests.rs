@@ -48,7 +48,9 @@ fn wired(argv: &[&str]) -> (&'static str, Value) {
 #[test]
 fn absolute_joins_only_relative_paths() {
     assert_eq!(absolute(Path::new(CWD), "app"), under("app"));
-    assert_eq!(absolute(Path::new(CWD), "./a/b"), under("./a/b"));
+    let ab = Path::new("a").join("b").to_string_lossy().into_owned();
+    assert_eq!(absolute(Path::new(CWD), "./a/./b"), under(&ab));
+    assert_eq!(absolute(Path::new(CWD), "."), CWD);
     assert_eq!(absolute(Path::new(CWD), &srv("x")), srv("x"));
 }
 
@@ -86,6 +88,37 @@ fn project_verbs_map_to_their_requests() {
         wired(&["project", "rename", "p_1", "--icon", "none", "--color", "#ff0000"]),
         ("project.rename", json!({"id":"p_1","icon":"none","color":"#ff0000"}))
     );
+}
+
+#[test]
+fn image_icons_resolve_against_the_cwd() {
+    // AC-PROJ-14: an image path is relative to the caller's cwd; glyphs, codepoints and `none` go as written.
+    let rel = Path::new("img").join("zebra.svg").to_string_lossy().into_owned();
+    let abs = srv("zebra.png");
+    for (given, sent) in [
+        (rel.as_str(), under(&rel)),
+        (abs.as_str(), abs.clone()),
+        ("zebra.gif", "zebra.gif".to_owned()),
+        ("md-owl", "md-owl".to_owned()),
+        ("u+f03d2", "u+f03d2".to_owned()),
+        ("none", "none".to_owned()),
+    ] {
+        assert_eq!(
+            wired(&["project", "rename", "p_1", "--icon", given]),
+            ("project.rename", json!({"id":"p_1","icon":sent})),
+            "{given}"
+        );
+        assert_eq!(
+            wired(&["group", "create", "g", "--icon", given]),
+            ("group.create", json!({"name":"g","icon":sent})),
+            "{given}"
+        );
+        assert_eq!(
+            wired(&["group", "rename", "g", "--icon", given]),
+            ("group.rename", json!({"group":"g","icon":sent})),
+            "{given}"
+        );
+    }
 }
 
 #[test]
@@ -204,16 +237,16 @@ fn worktree_and_group_verbs_map() {
     assert_eq!(wired(&["group", "create", "g"]), ("group.create", json!({"name":"g"})));
     assert_eq!(
         wired(&["group", "rename", "g", "h", "--project", "app"]),
-        ("group.rename", json!({"id":"g","name":"h","project":"app"}))
+        ("group.rename", json!({"group":"g","name":"h","project":"app"}))
     );
     assert_eq!(
         wired(&["group", "rename", "g", "--icon", "x", "--color", "blue"]),
-        ("group.rename", json!({"id":"g","icon":"x","color":"blue"}))
+        ("group.rename", json!({"group":"g","icon":"x","color":"blue"}))
     );
-    assert_eq!(wired(&["group", "remove", "g"]), ("group.remove", json!({"id":"g"})));
+    assert_eq!(wired(&["group", "remove", "g"]), ("group.remove", json!({"group":"g"})));
     assert_eq!(
         wired(&["group", "remove", "g", "--project", "app"]),
-        ("group.remove", json!({"id":"g","project":"app"}))
+        ("group.remove", json!({"group":"g","project":"app"}))
     );
 }
 
@@ -396,6 +429,7 @@ fn usage_errors_are_rejected_by_the_grammar() {
         &["agent", "resume"],
         &["agent", "resume", "t_1", "--all"],
         &["worktree", "create", "x", "--branch", "a", "--existing", "b"],
+        &["worktree", "create", "x", "--existing", "y", "--from", "z"],
         &["worktree", "create", "x", "--prompt", "p"],
         &["worktree", "move", "w_1"],
         &["group", "rename", "g"],

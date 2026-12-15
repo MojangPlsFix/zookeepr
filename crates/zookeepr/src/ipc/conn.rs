@@ -16,17 +16,22 @@ use serde_json::Value;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::frame::{Kind, Origin, encode_msg, read_frame};
 use zookeepr_proto::handshake::Role;
+use zookeepr_proto::ids::TerminalId;
+use zookeepr_proto::model::{ProjectView, TermKind, TerminalRec, Worktree};
 use zookeepr_proto::msg::{EventBody, Response};
 
+use super::fs_list;
 use super::hub::ClientId;
 use super::platform::{self, Stream};
-use super::server::Shared;
+use super::server::{CLOSE_WAIT, Shared};
 use crate::core::app;
 use crate::core::dispatch::{
-    Action, Conn, Ctx, Outbound, ProjectOp, ProjectRemoved, TermOp, activate_reply, clock_reply, decode, done, on_msg,
-    prefs_reply, result, snapshot,
+    Action, Conn, Ctx, Outbound, ProjectAdd, ProjectOp, ProjectRemoved, TermOp, activate_reply, clock_reply, decode,
+    done, on_msg, prefs_reply, result, snapshot,
 };
 use crate::core::queue::{OutQueue, Pop, Push};
+use crate::git::resolve;
+use crate::model::{Choices, Outcome};
 use crate::term::attach::Outlet;
 
 /// Stack size of every client thread (PLAN §Threading model).
@@ -196,6 +201,8 @@ fn start_threads(
                 tracing::error!(client = id, "client writer panicked");
             }
             shared.hub.remove(id);
+            // The app may be the one that left (EOF clears its `app.view`).
+            shared.git.view_changed(&shared);
             tracing::debug!(client = id, "client disconnected");
         })
         .map(drop)
@@ -233,7 +240,7 @@ fn write_loop(sock: Stream, queue: &ClientQueue) {
     queue.kill();
 }
 
-fn read_loop(id: ClientId, sock: Stream, queue: &Arc<ClientQueue>, shared: &Shared) {
+fn read_loop(id: ClientId, sock: Stream, queue: &Arc<ClientQueue>, shared: &Arc<Shared>) {
     let mut input = BufReader::with_capacity(READ_BUF, sock);
     let mut conn = Conn::default();
     read_frames(id, &mut input, &mut conn, queue, shared);
@@ -246,7 +253,7 @@ fn read_frames(
     input: &mut BufReader<Stream>,
     conn: &mut Conn,
     queue: &Arc<ClientQueue>,
-    shared: &Shared,
+    shared: &Arc<Shared>,
 ) {
     loop {
         let frame = match read_frame(input, Origin::Client) {
@@ -286,15 +293,59 @@ fn reply(queue: &ClientQueue, response: Response) -> bool {
     encode(&Outbound::Response(response)).is_some_and(|frame| queue.push(frame))
 }
 
+/// Answers request `request` with what `work` returns, on a worker thread: git and filesystem waits never hold
+/// up the reader, so the link's attach streams keep flowing (M2.G5). The reply goes through the client's queue.
+fn offload(
+    id: ClientId,
+    request: u64,
+    queue: &Arc<ClientQueue>,
+    shared: &Arc<Shared>,
+    work: impl FnOnce(&Shared) -> Response + Send + 'static,
+) -> bool {
+    let (theirs, server) = (Arc::clone(queue), Arc::clone(shared));
+    let spawned = thread::Builder::new()
+        .name(format!("zk-client-{id}-work"))
+        .stack_size(CLIENT_STACK)
+        .spawn(move || {
+            reply(&theirs, work(&server));
+        });
+    match spawned {
+        Ok(_) => true,
+        Err(err) => reply(
+            queue,
+            result::<Value>(
+                request,
+                Err(ErrorBody::new(
+                    ErrorCode::Internal,
+                    format!("cannot start a worker: {err}"),
+                )),
+            ),
+        ),
+    }
+}
+
 /// Performs a decided action; `false` closes the connection.
-fn perform(id: ClientId, role: Option<Role>, action: Action, queue: &Arc<ClientQueue>, shared: &Shared) -> bool {
+fn perform(id: ClientId, role: Option<Role>, action: Action, queue: &Arc<ClientQueue>, shared: &Arc<Shared>) -> bool {
     match action {
         Action::Terminal { id: request, op } => terminal(id, role, request, op, queue, shared),
+        Action::Project { id: request, op } if op.blocks() => {
+            offload(id, request, queue, shared, move |shared| project(request, op, shared))
+        }
         Action::Project { id: request, op } => reply(queue, project(request, op, shared)),
+        Action::Long { id: request, op } => shared.git.start_long(request, op, queue),
+        Action::OpResult { id: request, op } => {
+            let poll = shared
+                .ops
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .poll(&op, shared.clock.wall_ms());
+            reply(queue, result(request, poll))
+        }
         Action::Send(out) => encode(&out).is_some_and(|frame| queue.push(frame)),
         Action::Prefs { id: request, push } => reply(queue, prefs_reply(request, shared.apply_prefs(push))),
         Action::View { id: request, view } => {
             shared.hub.set_view(id, view);
+            shared.git.view_changed(shared);
             reply(queue, done(request))
         }
         Action::Activate { id: request, target } => {
@@ -302,8 +353,8 @@ fn perform(id: ClientId, role: Option<Role>, action: Action, queue: &Arc<ClientQ
             reply(queue, activate_reply(request, shown))
         }
         Action::Subscribe { id: request } => {
-            shared.hub.subscribe(id, |seq| {
-                encode(&Outbound::Response(snapshot(request, seq, &shared.info)))
+            shared.hub.subscribe(id, |seq, live| {
+                encode(&Outbound::Response(snapshot(request, seq, &shared.info, live)))
             });
             true
         }
@@ -313,6 +364,9 @@ fn perform(id: ClientId, role: Option<Role>, action: Action, queue: &Arc<ClientQ
             sent
         }
         Action::AdvanceClock { id: request, ms } => reply(queue, clock_reply(request, shared.advance_clock(ms))),
+        Action::Complete { id: request, listing } => offload(id, request, queue, shared, move |_| {
+            result(request, Ok(fs_list::complete(&listing)))
+        }),
         Action::Close(reason) => {
             tracing::debug!(client = id, %reason, "closing client after a protocol error");
             false
@@ -320,9 +374,95 @@ fn perform(id: ClientId, role: Option<Role>, action: Action, queue: &Arc<ClientQ
     }
 }
 
+/// The answer to `project.add` once performed: the project plus `focused` (whether the attached app was asked to
+/// show it); its events are published first.
+fn added(
+    request: u64,
+    params: &ProjectAdd,
+    done: Result<Outcome<ProjectView>, ErrorBody>,
+    shared: &Shared,
+) -> Response {
+    let done = match done {
+        Ok(done) => done,
+        Err(err) => return result::<Value>(request, Err(err)),
+    };
+    let focused = params.focus
+        && shared.hub.to_app(&app::focus_requested(
+            &shared.info.env.id,
+            Some(done.value.project.id.clone()),
+            None,
+            None,
+        ));
+    shared.projects.publish(&done.events);
+    let value = serde_json::to_value(&done.value)
+        .map(|mut value| {
+            value["focused"] = Value::Bool(focused);
+            value
+        })
+        .map_err(|err| ErrorBody::new(ErrorCode::Internal, err.to_string()));
+    result(request, value)
+}
+
+/// A `worktree.current` answer: as one row of [`aged`].
+fn aged_one(worktree: &Worktree, terminals: &[TerminalRec], now_ms: u64) -> Value {
+    let mut rows = aged(std::slice::from_ref(worktree), terminals, now_ms);
+    rows.as_array_mut().and_then(Vec::pop).unwrap_or(Value::Null)
+}
+
+/// `{id, kind, harness?}` of a terminal in a worktree row.
+fn terminal_row(t: &TerminalRec) -> Value {
+    match &t.kind {
+        TermKind::Shell => serde_json::json!({"id": t.id, "kind": "shell"}),
+        TermKind::Command { .. } => serde_json::json!({"id": t.id, "kind": "command"}),
+        TermKind::Agent { harness, .. } => serde_json::json!({"id": t.id, "kind": "agent", "harness": harness}),
+    }
+}
+
+/// A `worktree.list` answer: each status also carries its `age_ms` at `now_ms`, and each row the `terminals` of
+/// that worktree (PLAN §Command table).
+fn aged(list: &[Worktree], terminals: &[TerminalRec], now_ms: u64) -> Value {
+    let mut value = serde_json::to_value(list).unwrap_or(Value::Null);
+    if let Some(rows) = value.as_array_mut() {
+        for (row, worktree) in rows.iter_mut().zip(list) {
+            if let Some(status) = &worktree.status {
+                row["status"]["age_ms"] = now_ms.saturating_sub(status.checked_at_ms).into();
+            }
+            let inside: Vec<Value> = terminals
+                .iter()
+                .filter(|t| t.worktree == worktree.path)
+                .map(terminal_row)
+                .collect();
+            row["terminals"] = Value::Array(inside);
+        }
+    }
+    value
+}
+
 /// Performs a `project.*` request on the workspace model; its events are published before the reply, so a
 /// subscriber sees the change no later than the caller.
 fn project(request: u64, op: ProjectOp, shared: &Shared) -> Response {
+    // Git runs with no model lock held (M2.G2, G3); a WSL UNC path is refused on every daemon (R6).
+    match &op {
+        ProjectOp::Add(params) => {
+            if let Some(refused) = resolve::refuse_wsl_unc(&params.path) {
+                return result::<Value>(request, Err(refused));
+            }
+            if !params.folder {
+                return added(
+                    request,
+                    params,
+                    shared.git.add(shared, &params.path, params.name.as_deref()),
+                    shared,
+                );
+            }
+        }
+        ProjectOp::WorktreeList(params) => shared
+            .git
+            .before_list(shared, params.project.as_deref(), params.refresh),
+        _ => {}
+    }
+    // A removed project's terminals end once its removal is durable (M2.P7).
+    let mut ended: Option<(String, Vec<TerminalId>)> = None;
     let mut guard = shared.projects.lock();
     let Some(model) = guard.as_mut() else {
         return result::<Value>(
@@ -335,34 +475,118 @@ fn project(request: u64, op: ProjectOp, shared: &Shared) -> Response {
     };
     let outcome = match op {
         ProjectOp::List => return result(request, Ok(model.list_projects())),
-        ProjectOp::Add(params) => model
-            .add_project(&params.path, params.name.as_deref(), params.folder)
-            .map(|done| {
-                let focused = params.focus
-                    && shared.hub.to_app(&app::focus_requested(
-                        &shared.info.env.id,
-                        Some(done.value.project.id.clone()),
-                        None,
-                        None,
-                    ));
-                let value = serde_json::to_value(&done.value).map(|mut value| {
-                    value["focused"] = Value::Bool(focused);
-                    value
-                });
-                (value, done.events)
+        ProjectOp::Add(params) => {
+            let done = model.add_project(&params.path, params.name.as_deref(), params.folder);
+            drop(guard);
+            return added(request, &params, done, shared);
+        }
+        ProjectOp::Remove(params) => model
+            .workspace()
+            .resolve(&params.id)
+            .map(|at| model.workspace().projects[at].root.as_str().to_owned())
+            .and_then(|root| Ok((root, model.remove_project(&params.id)?)))
+            .map(|(root, done)| {
+                ended = Some((root, done.value.clone()));
+                let removed = ProjectRemoved {
+                    removed: true,
+                    terminals_closed: done.value,
+                };
+                (serde_json::to_value(removed), done.events)
             }),
-        ProjectOp::Remove(params) => model.remove_project(&params.id).map(|done| {
-            let removed = ProjectRemoved {
-                removed: true,
-                terminals_closed: done.value,
-            };
-            (serde_json::to_value(removed), done.events)
-        }),
         ProjectOp::Update(params) => model
             .update_project_order(&params.id, params.order)
             .map(|done| (Ok(Value::Object(serde_json::Map::new())), done.events)),
+        ProjectOp::WorktreeList(params) => {
+            let now = shared.clock.wall_ms();
+            let terminals = &model.workspace().terminals;
+            return result(
+                request,
+                model
+                    .worktrees(params.project.as_deref())
+                    .map(|list| aged(&list, terminals, now)),
+            );
+        }
+        ProjectOp::WorktreeUpdate(params) => model
+            .update_worktree_order(&params.id, params.order)
+            .map(|done| (Ok(Value::Object(serde_json::Map::new())), done.events)),
+        ProjectOp::Rename(params) => model
+            .rename_project(
+                &params.id,
+                params.name.as_deref(),
+                Choices {
+                    icon: params.icon.as_deref(),
+                    color: params.color.as_deref(),
+                },
+            )
+            .map(|done| (serde_json::to_value(done.value), done.events)),
+        ProjectOp::WorktreeCurrent(caller) => {
+            let now = shared.clock.wall_ms();
+            return result(
+                request,
+                model
+                    .workspace()
+                    .select_worktree("current", &caller)
+                    .map(|w| aged_one(&w, &model.workspace().terminals, now)),
+            );
+        }
+        ProjectOp::WorktreeRename(params, caller) => model
+            .workspace()
+            .select_worktree(&params.id, &caller)
+            .and_then(|w| model.rename_worktree(w.id.as_str(), &params.name))
+            .map(|done| (serde_json::to_value(done.value), done.events)),
+        ProjectOp::WorktreeMove(params, caller) => model
+            .workspace()
+            .select_worktree(&params.id, &caller)
+            .and_then(|w| model.move_worktree(w.id.as_str(), &params.group))
+            .map(|done| (serde_json::to_value(done.value), done.events)),
+        ProjectOp::GroupCreate(params, caller) => model
+            .workspace()
+            .project_or_caller(&params.project, &caller)
+            .and_then(|project| {
+                model.create_group(
+                    &project,
+                    &params.name,
+                    Choices {
+                        icon: params.icon.as_deref(),
+                        color: params.color.as_deref(),
+                    },
+                )
+            })
+            .map(|done| (serde_json::to_value(done.value), done.events)),
+        ProjectOp::GroupRename(params, caller) => model
+            .workspace()
+            .project_or_caller(&params.project, &caller)
+            .and_then(|project| {
+                model.rename_group(
+                    &project,
+                    &params.group,
+                    params.name.as_deref(),
+                    Choices {
+                        icon: params.icon.as_deref(),
+                        color: params.color.as_deref(),
+                    },
+                )
+            })
+            .map(|done| (serde_json::to_value(done.value), done.events)),
+        ProjectOp::GroupRemove(params, caller) => model
+            .workspace()
+            .project_or_caller(&params.project, &caller)
+            .and_then(|project| model.remove_group(&project, &params.group))
+            .map(|done| (Ok(serde_json::json!({"removed": true})), done.events)),
+        ProjectOp::WorktreeBranches(params) => {
+            // Git runs with no model lock held.
+            drop(guard);
+            return result(request, shared.git.branches(shared, &params));
+        }
     };
+    // Metadata changes are debounced: the timer publishes them.
+    let pending = model.writer().wait_ms();
     drop(guard);
+    shared.projects.arm_flush(pending);
+    if let Some((root, terminals)) = ended {
+        shared.terminals.discard(&terminals, CLOSE_WAIT);
+        shared.git.forget(shared, &root);
+    }
     match outcome {
         Ok((value, events)) => {
             shared.projects.publish(&events);

@@ -1,0 +1,184 @@
+//! The daemon's workspace model behind its lock: the `project.*` / `worktree.*` service, the terminals' records,
+//! the debounced `workspace.json` writes and the fan-out of model changes as `upsert` / `remove` events.
+
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+use zookeepr_proto::error::ErrorBody;
+use zookeepr_proto::model::{EnvPath, ProjectEvent, TermId, TermState, TerminalRec};
+use zookeepr_proto::msg::{EventBody, RecordKind};
+
+use super::git::Git;
+use crate::ipc::hub::Hub;
+use crate::model::{Outcome, Service};
+use crate::term::{Host, Records};
+
+/// The daemon's workspace model (M1.D11), with random project ids.
+pub type Projects = Service<Box<dyn FnMut() -> u32 + Send>>;
+
+/// The timer key of the workspace's debounced writes (terminal keys start at 1).
+pub(super) const WORKSPACE_FLUSH: u64 = 0;
+
+/// The workspace model `project.*` and the terminals' records run on: `None` without one (or once the drain took
+/// it back), when nothing persists. Its events are published after its lock is released.
+pub(crate) struct Model {
+    slot: Mutex<Option<Projects>>,
+    hub: Arc<Hub>,
+    /// Told about the terminal events that trigger a git refresh (M2.G5).
+    git: Arc<Git>,
+}
+
+impl Model {
+    pub(super) fn new(hub: Arc<Hub>, git: Arc<Git>) -> Model {
+        Model {
+            slot: Mutex::new(None),
+            hub,
+            git,
+        }
+    }
+
+    pub(crate) fn lock(&self) -> MutexGuard<'_, Option<Projects>> {
+        self.slot.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Broadcasts model changes as `upsert` / `remove` events.
+    pub(crate) fn publish(&self, events: &[ProjectEvent]) {
+        for event in events {
+            self.hub.publish(&upsert_or_remove(event));
+        }
+    }
+
+    /// Runs `change` on the model and publishes its events; `None` without a model. A `debounced` change arms the
+    /// timer for its write.
+    fn change<T>(
+        &self,
+        debounced: bool,
+        change: impl FnOnce(&mut Projects) -> Result<Outcome<T>, ErrorBody>,
+    ) -> Option<Result<T, ErrorBody>> {
+        let mut guard = self.lock();
+        let model = guard.as_mut()?;
+        let done = change(model);
+        let writer = Arc::clone(model.writer());
+        drop(guard);
+        Some(done.map(|done| {
+            if debounced {
+                self.arm_flush(writer.wait_ms());
+            }
+            self.publish(&done.events);
+            done.value
+        }))
+    }
+
+    /// Arms the timer for a debounced write due in `wait_ms`, if one is pending.
+    pub(crate) fn arm_flush(&self, wait_ms: Option<u64>) {
+        if let Some(ms) = wait_ms {
+            self.hub
+                .flush_at(WORKSPACE_FLUSH, Instant::now() + Duration::from_millis(ms));
+        }
+    }
+
+    /// The timer reached a debounce deadline: the due write is published (a failure is retried after another
+    /// window).
+    pub(super) fn flush_due(&self) {
+        let Some(writer) = self.lock().as_ref().map(|model| Arc::clone(model.writer())) else {
+            return;
+        };
+        writer.poll();
+        if let Some(err) = writer.take_background_error() {
+            tracing::warn!(%err, "cannot publish workspace.json; retrying");
+        }
+        self.arm_flush(writer.wait_ms());
+    }
+}
+
+/// A cosmetic change's outcome: logged, never an answer.
+fn cosmetic<T>(what: &str, id: &TermId, done: Option<Result<T, ErrorBody>>) {
+    if let Some(Err(err)) = done {
+        tracing::warn!(terminal = %id, error = %err.message, "cannot record the terminal {what}");
+    }
+}
+
+fn unchanged<T>(value: T) -> Outcome<T> {
+    Outcome {
+        value,
+        events: Vec::new(),
+    }
+}
+
+impl Records for Model {
+    fn terminals(&self) -> Vec<TerminalRec> {
+        self.lock()
+            .as_ref()
+            .map(|model| model.workspace().terminals.clone())
+            .unwrap_or_default()
+    }
+
+    fn add(&self, rec: TerminalRec) -> Result<EnvPath, ErrorBody> {
+        let (id, start) = (rec.id.clone(), rec.worktree.clone());
+        self.change(false, |model| {
+            let added = model.record_terminal(rec)?;
+            let joined = model.workspace().terminals.iter().find(|t| t.id == id);
+            Ok(Outcome {
+                value: joined.map_or_else(|| start.clone(), |t| t.worktree.clone()),
+                events: added.events,
+            })
+        })
+        .unwrap_or(Ok(start))
+    }
+
+    fn remove(&self, id: &TermId) -> Result<(), ErrorBody> {
+        self.change(false, |model| model.forget_terminal(id)).unwrap_or(Ok(()))
+    }
+
+    fn end(&self, id: &TermId, state: TermState) -> Result<(), ErrorBody> {
+        self.change(false, |model| {
+            model
+                .set_terminal_states(|rec| (rec.id == *id && rec.state == TermState::Running).then(|| state.clone()))
+                .map(|_| unchanged(()))
+        })
+        .unwrap_or(Ok(()))
+    }
+
+    fn set_cwd(&self, id: &TermId, cwd: &str) {
+        let done = self.change(true, |model| model.set_terminal_cwd(id, cwd).map(unchanged));
+        cosmetic("cwd", id, done);
+        self.git.cwd(id, cwd);
+    }
+
+    fn command_finished(&self, id: &TermId) {
+        self.git.command_finished(id);
+    }
+
+    fn set_title(&self, id: &TermId, title: Option<&str>) -> Result<(), ErrorBody> {
+        self.change(true, |model| model.rename_terminal(id, title).map(unchanged))
+            .map_or(Ok(()), |done| done.map(drop))
+    }
+
+    fn move_to(&self, id: &TermId, order: usize) -> Result<(), ErrorBody> {
+        self.change(true, |model| model.move_terminal(id, order))
+            .map_or(Ok(()), |done| done.map(drop))
+    }
+}
+
+/// The wire event of a model change.
+fn upsert_or_remove(event: &ProjectEvent) -> EventBody {
+    match event {
+        ProjectEvent::Upsert { project } => EventBody::Upsert {
+            kind: RecordKind::Project,
+            value: serde_json::to_value(project).unwrap_or(Value::Null),
+        },
+        ProjectEvent::Remove { id } => EventBody::Remove {
+            kind: RecordKind::Project,
+            id: id.as_str().to_owned(),
+        },
+        ProjectEvent::UpsertWorktree { worktree } => EventBody::Upsert {
+            kind: RecordKind::Worktree,
+            value: serde_json::to_value(worktree).unwrap_or(Value::Null),
+        },
+        ProjectEvent::RemoveWorktree { id } => EventBody::Remove {
+            kind: RecordKind::Worktree,
+            id: id.as_str().to_owned(),
+        },
+    }
+}

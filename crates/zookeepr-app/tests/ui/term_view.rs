@@ -22,7 +22,10 @@ use zookeepr_app::{
         terminal_view::{ByteSource, InputSink, TerminalEvent, TerminalView},
         theme,
     },
-    vm::{keymap::Keymap, metrics::ZoomStep},
+    vm::{
+        keymap::Keymap,
+        metrics::{TerminalFont, ZoomStep},
+    },
 };
 
 use crate::harness::{
@@ -811,7 +814,7 @@ fn ac_a11y_09_terminal_zoom_changes_the_cell_size() {
             let mut t = open();
             let (_, before) = t.geometry();
             let grid = t.driver.cx.update(|cx| t.view.read(cx).grid());
-            t.update(|v, cx| v.set_font(13.0, ZoomStep::DEFAULT.zoom_in(), cx));
+            t.update(|v, cx| v.set_font(TerminalFont::DEFAULT, ZoomStep::DEFAULT.zoom_in(), cx));
             t.driver.capture();
             let (_, after) = t.geometry();
             assert!(after.0 > before.0 && after.1 > before.1, "{before:?} -> {after:?}");

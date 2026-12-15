@@ -182,7 +182,7 @@ pub struct Journey {
     step: Option<(String, Vec<String>)>,
     acs: BTreeSet<String>,
     /// Instances made so far (their artefact directories are numbered).
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    #[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
     instances: usize,
 }
 
@@ -334,14 +334,14 @@ impl Journey {
     }
 
     /// The artefact directory of the next instance (`instance-1`, `instance-2`, …).
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    #[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
     fn next_instance_dir(&mut self) -> PathBuf {
         self.instances += 1;
         self.dir.join(format!("instance-{}", self.instances))
     }
 
     /// A fresh instance whose artefacts land in this journey's directory.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     pub fn instance(
         &mut self,
         configure: impl FnOnce(crate::InstanceBuilder) -> crate::InstanceBuilder,

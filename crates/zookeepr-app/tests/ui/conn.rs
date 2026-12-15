@@ -361,21 +361,19 @@ impl App {
         })
     }
 
-    /// Opens a tab with `Ctrl+Shift+T`, waits for its paint, types `command` and waits for `want` on a line of
-    /// its own.
+    /// Opens a tab with `Ctrl+Shift+T`, types `command` as soon as the tab shows (keys typed before its attach
+    /// painted wait for the paint) and waits for `want` on a line of its own.
     pub(crate) fn new_tab_and_run(&mut self, command: &str, want: &str) {
+        self.new_tab_by_and_run("ctrl-shift-t", command, want);
+    }
+
+    /// [`Self::new_tab_and_run`] with the tab opened by the keystrokes `keys`.
+    pub(crate) fn new_tab_by_and_run(&mut self, keys: &str, command: &str, want: &str) {
         let before = self.read(|r, cx| r.tab_ids(cx));
-        self.driver.keys("ctrl-shift-t");
+        self.driver.keys(keys);
         self.wait("the new tab", |a| {
-            a.read(|r, cx| {
-                r.active_tab().is_some_and(|id| !before.iter().any(|b| b == id))
-                    && r.active_tab()
-                        .and_then(|id| r.terminal_view(id))
-                        .is_some_and(|v| !v.read(cx).input_held())
-            })
+            a.read(|r, _| r.active_tab().is_some_and(|id| !before.iter().any(|b| b == id)))
         });
-        // The shell is ready once its prompt is painted.
-        self.wait("the shell prompt", |a| a.screen().is_some_and(|s| !s.trim().is_empty()));
         self.driver.type_text(command).keys("enter");
         self.wait(&format!("{want:?} on screen"), |a| {
             a.screen().is_some_and(|s| s.lines().any(|l| l.trim() == want))

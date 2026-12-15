@@ -12,7 +12,7 @@ use zookeepr_app::{
     font_files::FontFile,
     vm::{
         keymap::{Chord, DEFAULT_KEYS, Key, Keymap},
-        metrics::{CellMetrics, ZoomStep},
+        metrics::{CellMetrics, TerminalFont, ZoomStep},
         terminal_input::*,
     },
 };
@@ -450,7 +450,7 @@ fn strikethrough_from_the_mono_face() {
     let face = FontFile::MonoRegular.face().expect("face");
     let line = face.strikeout_metrics().expect("strikeout");
     for scale in [1.0, 1.25, 1.5, 2.0] {
-        let m = CellMetrics::terminal(13.0, ZoomStep::DEFAULT, scale).expect("metrics");
+        let m = CellMetrics::terminal(TerminalFont::DEFAULT, ZoomStep::DEFAULT, scale).expect("metrics");
         let em = m.size_px * m.scale / f32::from(face.units_per_em());
         let (top, thickness) = strike_line(&m).expect("strike");
         assert_eq!(thickness, (f32::from(line.thickness) * em).ceil() as u32, "@{scale}");
@@ -462,7 +462,7 @@ fn strikethrough_from_the_mono_face() {
         assert!(top + thickness <= m.height && top < m.baseline, "@{scale}");
     }
     // A baseline beyond the cell keeps the line inside it, at the bottom; one above it, at the top.
-    let m = CellMetrics::terminal(13.0, ZoomStep::DEFAULT, 1.0).expect("metrics");
+    let m = CellMetrics::terminal(TerminalFont::DEFAULT, ZoomStep::DEFAULT, 1.0).expect("metrics");
     let (top, thickness) = strike_line(&CellMetrics { baseline: 100, ..m }).expect("strike");
     assert_eq!(top + thickness, m.height);
     assert_eq!(strike_line(&CellMetrics { baseline: 0, ..m }).map(|s| s.0), Some(0));
@@ -659,7 +659,7 @@ fn ac_term_06_font_fixture_icons_fit_their_cells_at_every_scale() {
         icons += 1;
         assert_eq!(fitted, Some(g.cells), "{}: cells", g.id);
         for s in &m.scale {
-            let cm = CellMetrics::terminal(13.0, ZoomStep::DEFAULT, s.scale).expect("metrics");
+            let cm = CellMetrics::terminal(TerminalFont::DEFAULT, ZoomStep::DEFAULT, s.scale).expect("metrics");
             let fit = fit_icon(c, g.cells, (cm.advance, cm.height), s.scale).expect("fit");
             let (x0, y0, x1, y1) = ink_box(c, fit, s.scale);
             let (w, h) = ((cm.advance as usize * g.cells) as f32, cm.height as f32);
@@ -698,7 +698,7 @@ fn ac_term_06_font_fixture_icons_fit_their_cells_at_every_scale() {
 #[test]
 fn two_cells_fit_a_larger_icon_than_one() {
     for scale in [1.0, 1.25, 1.5, 2.0] {
-        let cm = CellMetrics::terminal(13.0, ZoomStep::DEFAULT, scale).expect("metrics");
+        let cm = CellMetrics::terminal(TerminalFont::DEFAULT, ZoomStep::DEFAULT, scale).expect("metrics");
         let one = fit_icon('\u{EC82}', 1, (cm.advance, cm.height), scale).expect("fit");
         let two = fit_icon('\u{EC82}', 2, (cm.advance, cm.height), scale).expect("fit");
         assert!(two.size > one.size, "@{scale}: {} <= {}", two.size, one.size);

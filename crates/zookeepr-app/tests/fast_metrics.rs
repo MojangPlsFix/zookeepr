@@ -1,10 +1,11 @@
 //! `vm/metrics.rs` (M1.U8): cell metrics from the bundled JetBrains Mono tables at 100/125/150/200 %, device-pixel
 //! rounding, zoom steps, clamping, reset and the wheel accumulator. AC-TYPE-10, AC-TERM-07, AC-A11Y-09.
 
-use zookeepr_app::font_files::FontFile;
+use zookeepr_app::font_files::{FontFile, Metrics};
 use zookeepr_app::vm::metrics::{
-    CellMetrics, LINE_HEIGHT_PERCENT, TERMINAL_FONT_PX, WheelZoom, ZoomAction, ZoomPick, ZoomState, ZoomStep,
-    ZoomTarget, device_px, hairline_px, snap,
+    CellMetrics, LINE_HEIGHT_DEFAULT, LINE_HEIGHT_MAX, LINE_HEIGHT_MIN, LineMetrics, TERMINAL_FONT_PX, TerminalFont,
+    WheelZoom, ZoomAction, ZoomPick, ZoomState, ZoomStep, ZoomTarget, clamp_line_height, device_px, hairline_px,
+    line_metrics, snap,
 };
 
 fn spec() -> toml::Table {
@@ -22,7 +23,11 @@ fn scales() -> Vec<f32> {
 }
 
 fn terminal(scale: f32) -> CellMetrics {
-    CellMetrics::terminal(TERMINAL_FONT_PX, ZoomStep::DEFAULT, scale).expect("metrics")
+    CellMetrics::terminal(TerminalFont::DEFAULT, ZoomStep::DEFAULT, scale).expect("metrics")
+}
+
+fn font(size_px: f32, line_height: f32) -> TerminalFont {
+    TerminalFont { size_px, line_height }
 }
 
 /// The font tables the expectations are computed from: (upem, ascender, descender, advance of M, underline
@@ -47,11 +52,48 @@ fn tables() -> (f64, f64, f64, f64, f64, f64) {
 fn constants_match_the_spec() {
     let spec = spec();
     let ty = &spec["type"];
-    let line_height = ty["terminal_line_height"].as_float().expect("terminal_line_height");
-    assert_eq!(f64::from(LINE_HEIGHT_PERCENT), (line_height * 100.0).round());
     assert_eq!(
         TERMINAL_FONT_PX,
         ty["terminal_size"].as_integer().expect("terminal_size") as f32
+    );
+    // `metrics.terminal`: the line-height range and the default cell the app computes (AC-TYPE-10).
+    let term = &spec["metrics"]["terminal"];
+    let float = |key: &str| term[key].as_float().unwrap_or_else(|| panic!("metrics.terminal.{key}")) as f32;
+    let int = |key: &str| {
+        term[key]
+            .as_integer()
+            .unwrap_or_else(|| panic!("metrics.terminal.{key}")) as u32
+    };
+    assert_eq!(
+        (LINE_HEIGHT_DEFAULT, LINE_HEIGHT_MIN, LINE_HEIGHT_MAX),
+        (float("line_height"), float("line_height_min"), float("line_height_max"))
+    );
+    assert_eq!(TerminalFont::DEFAULT, font(TERMINAL_FONT_PX, LINE_HEIGHT_DEFAULT));
+    let m = terminal(1.0);
+    assert_eq!(
+        (m.advance, m.height, m.baseline),
+        (int("cell_width"), int("cell_height"), int("baseline"))
+    );
+    let fixture = CellMetrics::terminal(
+        font(TERMINAL_FONT_PX, float("cell_height_fixture_line_height")),
+        ZoomStep::DEFAULT,
+        1.0,
+    )
+    .expect("metrics");
+    assert_eq!(fixture.height, int("cell_height_fixture"));
+    let (upem, ascender, descender, advance, _, _) = tables();
+    assert_eq!(
+        (upem, ascender, descender, advance),
+        (
+            f64::from(int("font_units_per_em")),
+            f64::from(term["font_ascender"].as_integer().expect("ascender") as i32),
+            f64::from(term["font_descender"].as_integer().expect("descender") as i32),
+            f64::from(int("font_advance")),
+        )
+    );
+    assert_eq!(
+        FontFile::MonoRegular.metrics().expect("hhea").line_gap,
+        int("font_line_gap") as i16
     );
     // The zoom actions are the keymap's `zoom.*` entries (their chords: fast_keymap).
     let keys = spec["keys"].as_table().expect("[keys]");
@@ -95,10 +137,10 @@ fn constants_match_the_spec() {
 fn metrics_at_every_scale_are_pinned() {
     // (scale, advance, height, ascent, descent, baseline, underline top, underline thickness), device px.
     let want = [
-        (1.0, 8, 15, 13, 4, 12, 14, 1),
-        (1.25, 10, 19, 17, 5, 15, 18, 1),
-        (1.5, 12, 22, 20, 6, 18, 21, 1),
-        (2.0, 16, 30, 27, 8, 24, 28, 2),
+        (1.0, 8, 17, 13, 4, 13, 15, 1),
+        (1.25, 10, 21, 17, 5, 16, 19, 1),
+        (1.5, 12, 26, 20, 6, 20, 23, 1),
+        (2.0, 16, 34, 27, 8, 26, 30, 2),
     ];
     assert_eq!(scales(), want.map(|w| w.0));
     for (scale, advance, height, ascent, descent, baseline, top, thickness) in want {
@@ -120,68 +162,175 @@ fn metrics_at_every_scale_are_pinned() {
     }
 }
 
-/// The same numbers recomputed from the raw tables, over sizes and scales, so a rule change shows up as a
-/// difference rather than as a stale constant.
+/// The same numbers recomputed from the raw tables with Ghostty's rule (`Metrics.zig`: cell height
+/// round(ascent − descent + line gap), baseline shifted by half the rounding, the multiplier's extra pixels split
+/// around the face), over sizes, scales and line heights, so a rule change shows up as a difference rather than as
+/// a stale constant.
 #[test]
 fn metrics_follow_the_font_tables() {
     let (upem, ascender, descender, advance, ul_pos, ul_thick) = tables();
     assert_eq!((upem, advance, ascender, descender), (1000.0, 600.0, 1020.0, -300.0));
+    assert_eq!(FontFile::MonoRegular.metrics().expect("hhea").line_gap, 0);
     for size in [8.0f32, 9.5, 11.0, 12.0, 13.0, 14.3, 16.0, 20.0, 24.0, 32.0] {
         for scale in scales() {
-            let m = CellMetrics::new(FontFile::MonoRegular, size, scale).expect("metrics");
-            let em = f64::from(size) * f64::from(scale);
-            let units = |u: f64| u * em / upem;
-            assert_eq!(m.advance, units(advance).round() as u32, "advance {size}@{scale}");
-            assert_eq!(m.height, (em * 1.15).round() as u32, "height {size}@{scale}");
-            assert_eq!(m.ascent, units(ascender).round() as u32, "ascent {size}@{scale}");
-            assert_eq!(m.descent, units(-descender).round() as u32, "descent {size}@{scale}");
-            let half_leading = (f64::from(m.height) - f64::from(m.ascent + m.descent)) / 2.0;
-            assert_eq!(
-                f64::from(m.baseline),
-                f64::from(m.ascent) + half_leading.floor(),
-                "baseline {size}@{scale}"
-            );
-            assert_eq!(
-                m.underline_thickness,
-                units(ul_thick).ceil().max(1.0) as u32,
-                "thickness {size}@{scale}"
-            );
-            let top = f64::from(m.baseline) + units(-ul_pos).round();
-            let top = top.min(f64::from(m.height - m.underline_thickness));
-            assert_eq!(f64::from(m.underline_top), top, "underline {size}@{scale}");
+            for line_height in [0.8f32, 1.0, 1.15, 1.2, 1.5, 2.0] {
+                let m =
+                    CellMetrics::with_line_height(FontFile::MonoRegular, size, line_height, scale).expect("metrics");
+                let at = format!("{size}@{scale}×{line_height}");
+                let em = f64::from(size) * f64::from(scale);
+                let units = |u: f64| u * em / upem;
+                assert_eq!(m.advance, units(advance).round() as u32, "advance {at}");
+                assert_eq!(m.ascent, units(ascender).round() as u32, "ascent {at}");
+                assert_eq!(m.descent, units(-descender).round() as u32, "descent {at}");
+                let face = units(ascender - descender);
+                let natural = face.round();
+                let bottom = (units(-descender) - (natural - face) / 2.0).round();
+                let height = (natural * f64::from(line_height)).round();
+                assert_eq!(f64::from(m.height), height, "height {at}");
+                let half = (height - natural) / 2.0;
+                let above = if bottom - units(-descender) - (natural - face) / 2.0 > 0.0 {
+                    half.ceil()
+                } else {
+                    half.floor()
+                };
+                assert_eq!(f64::from(m.baseline), natural - bottom + above, "baseline {at}");
+                assert_eq!(
+                    m.underline_thickness,
+                    units(ul_thick).ceil().max(1.0) as u32,
+                    "thickness {at}"
+                );
+                let top = f64::from(m.baseline) + units(-ul_pos).round();
+                let top = top.min(f64::from(m.height - m.underline_thickness));
+                assert_eq!(f64::from(m.underline_top), top, "underline {at}");
+            }
         }
     }
 }
 
-/// AC-TYPE-10: at 100 % the cell height is round(size × `type.terminal_line_height`) and the width is the 0.6 em
-/// advance of JetBrains Mono rounded; the italic face has the same cell.
+/// AC-TYPE-10: at 100 % the cell height is the font's natural line height, round(size × (1020 + 300) / 1000), and
+/// the width the 0.6 em advance of JetBrains Mono rounded; the italic face has the same cell.
 #[test]
-fn ac_type_10_cell_height_is_the_rounded_line_height() {
+fn ac_type_10_cell_height_is_the_natural_line_height() {
     for size in 6..=48u32 {
         let m = CellMetrics::new(FontFile::MonoRegular, size as f32, 1.0).expect("metrics");
-        assert_eq!(m.height, (size * 115 + 50) / 100, "{size} px");
+        assert_eq!(m.height, (size * 132 + 50) / 100, "{size} px");
         assert_eq!(m.advance, (size * 6 + 5) / 10, "{size} px");
         let italic = CellMetrics::new(FontFile::MonoItalic, size as f32, 1.0).expect("italic");
-        assert_eq!((italic.advance, italic.height), (m.advance, m.height), "{size} px");
+        assert_eq!(
+            (italic.advance, italic.height, italic.baseline),
+            (m.advance, m.height, m.baseline),
+            "{size} px"
+        );
     }
-    // 10 px × 1.15 is exactly 11.5: half rounds up, not to even or down through a float product.
+    // The 13 px terminal is the 8 × 17 cell of `metrics.terminal`, its baseline 13 px down.
+    let m = terminal(1.0);
+    assert_eq!((m.advance, m.height, m.baseline), (8, 17, 13));
+}
+
+/// AC-TYPE-10 with `[terminal] line_height`: the natural 17 px times the multiplier, rounded; the extra pixels go
+/// above and below the face (the odd one above for JetBrains Mono at 13 px), the width never changes, and the
+/// multiplier is clamped to 0.8–2.0.
+#[test]
+fn ac_type_10_line_height_multiplies_the_natural_height() {
+    let at = |line_height: f32| {
+        let m = CellMetrics::terminal(font(13.0, line_height), ZoomStep::DEFAULT, 1.0).expect("metrics");
+        (m.advance, m.height, m.baseline)
+    };
+    assert_eq!(at(1.0), (8, 17, 13));
+    // 17 × 1.2 = 20.4: 3 extra px, 2 above the face and 1 below.
+    assert_eq!(at(1.2), (8, 20, 15));
+    // 17 × 1.15 = 19.55: 3 extra px as well.
+    assert_eq!(at(1.15), (8, 20, 15));
+    // 17 × 1.5 = 25.5: half rounds up to 26, 9 extra px, 5 above.
+    assert_eq!(at(1.5), (8, 26, 18));
+    // 17 × 2 = 34: 17 extra px, 9 above.
+    assert_eq!(at(2.0), (8, 34, 22));
+    // 17 × 0.8 = 13.6: 3 px fewer, 1 taken above and 2 below.
+    assert_eq!(at(0.8), (8, 14, 12));
+    // Clamped at both ends; a non-finite value is the default.
+    assert_eq!(at(0.5), at(LINE_HEIGHT_MIN));
+    assert_eq!(at(3.0), at(LINE_HEIGHT_MAX));
+    for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        assert_eq!(at(bad), at(LINE_HEIGHT_DEFAULT), "{bad}");
+    }
+    assert_eq!(clamp_line_height(0.79), 0.8);
+    assert_eq!(clamp_line_height(0.8), 0.8);
+    assert_eq!(clamp_line_height(1.3), 1.3);
+    assert_eq!(clamp_line_height(2.0), 2.0);
+    assert_eq!(clamp_line_height(2.01), 2.0);
+    assert_eq!(clamp_line_height(f32::NAN), 1.0);
+    // The font size scales the natural height: 16 px is 21.12 → 21 px.
+    let m = CellMetrics::terminal(font(16.0, 1.0), ZoomStep::DEFAULT, 1.0).expect("metrics");
+    assert_eq!((m.advance, m.height), (10, 21));
+    assert_eq!(TerminalFont::default(), TerminalFont::DEFAULT);
+}
+
+/// Ghostty's rule on faces the embedded fonts don't cover: a line gap (all four embedded files have none) adds to the
+/// height and puts half of itself under the descent; a face whose baseline lands exactly on a pixel gives the odd
+/// extra pixel to the bottom (`face_offset > 0` is false).
+#[test]
+fn line_metrics_with_a_line_gap_and_an_exact_baseline() {
+    let face = |ascender, descender, line_gap| Metrics {
+        units_per_em: 1000,
+        ascender,
+        descender,
+        line_gap,
+        cap_height: None,
+        x_height: None,
+    };
+    // 800/−200/100 at 20 px: 16 + 4 + 2 = 22 px; the baseline 4 + 1 px up from the bottom, so 17 down.
+    let gapped = face(800, -200, 100);
     assert_eq!(
-        CellMetrics::new(FontFile::MonoRegular, 10.0, 1.0)
-            .expect("metrics")
-            .height,
-        12
+        line_metrics(&gapped, 20.0, 1.0),
+        LineMetrics {
+            height: 22,
+            baseline: 17
+        }
     );
-    // The 13 px terminal is the PLAN's 8 × 15 cell.
-    assert_eq!((terminal(1.0).advance, terminal(1.0).height), (8, 15));
+    // × 1.2: 26 px, 2 px above and 2 below.
+    assert_eq!(
+        line_metrics(&gapped, 20.0, 1.2),
+        LineMetrics {
+            height: 26,
+            baseline: 19
+        }
+    );
+    // JetBrains Mono at 50 px: 66 px exactly, baseline 15 px up, no rounding offset; × 1.5 adds 33 px, 16 above.
+    let mono = face(1020, -300, 0);
+    assert_eq!(
+        line_metrics(&mono, 50.0, 1.0),
+        LineMetrics {
+            height: 66,
+            baseline: 51
+        }
+    );
+    assert_eq!(
+        line_metrics(&mono, 50.0, 1.5),
+        LineMetrics {
+            height: 99,
+            baseline: 67
+        }
+    );
+    // At 13 px the face sits 0.18 px high after rounding, so the odd pixel goes above.
+    assert_eq!(
+        line_metrics(&mono, 13.0, 1.2),
+        LineMetrics {
+            height: 20,
+            baseline: 15
+        }
+    );
 }
 
 #[test]
 fn the_file_decides_the_advance() {
     let mono = CellMetrics::new(FontFile::MonoRegular, 13.0, 1.0).expect("mono");
     let geist = CellMetrics::new(FontFile::GeistRegular, 13.0, 1.0).expect("geist");
-    // Geist's M is wider than 0.6 em; the height rule is the same for every file.
+    // Geist's M is wider than 0.6 em; each file's height is its own natural line height.
     assert!(geist.advance > mono.advance, "{geist:?} {mono:?}");
-    assert_eq!(geist.height, mono.height);
+    let g = FontFile::GeistRegular.metrics().expect("hhea");
+    let face = f64::from(i32::from(g.ascender) - i32::from(g.descender) + i32::from(g.line_gap)) * 13.0
+        / f64::from(g.units_per_em);
+    assert_eq!(f64::from(geist.height), face.round());
 }
 
 /// AC-TERM-07: cell edges land on device pixels at every scale, so a full-screen block fill has no seams: the
@@ -213,29 +362,33 @@ fn metrics_stay_inside_the_cell() {
     for half in 8..=200u32 {
         let size = half as f32 / 2.0;
         for scale in [1.0, 1.25, 1.5, 2.0, 3.0] {
-            let m = CellMetrics::new(FontFile::MonoRegular, size, scale).expect("metrics");
-            assert!(m.advance >= 1 && m.height >= 1, "{size}@{scale}: {m:?}");
-            assert!(m.baseline <= m.height, "{size}@{scale}: {m:?}");
-            assert!(m.underline_thickness >= 1, "{size}@{scale}: {m:?}");
-            assert!(
-                m.underline_top + m.underline_thickness <= m.height,
-                "{size}@{scale}: {m:?}"
-            );
-            assert!(
-                m.underline_top >= m.baseline.min(m.height - m.underline_thickness),
-                "{size}@{scale}: {m:?}"
-            );
+            for line_height in [LINE_HEIGHT_MIN, 1.0, 1.3, LINE_HEIGHT_MAX] {
+                let m =
+                    CellMetrics::with_line_height(FontFile::MonoRegular, size, line_height, scale).expect("metrics");
+                let at = format!("{size}@{scale}×{line_height}: {m:?}");
+                assert!(m.advance >= 1 && m.height >= 1, "{at}");
+                assert!(m.baseline <= m.height, "{at}");
+                assert!(m.underline_thickness >= 1, "{at}");
+                assert!(m.underline_top + m.underline_thickness <= m.height, "{at}");
+                assert!(
+                    m.underline_top >= m.baseline.min(m.height - m.underline_thickness),
+                    "{at}"
+                );
+            }
         }
     }
 }
 
-/// At 50 % the line is 7 px and the table's underline (1 px below the baseline at 6) would end at 8: it is pulled
-/// back to the last row of the cell.
+/// At line height 0.8 the 13 px cell is 14 px with the baseline at 12, and the table's underline (2 px below the
+/// baseline) would end at 15: it is pulled back to the last row of the cell.
 #[test]
 fn the_underline_is_pulled_back_into_a_short_cell() {
-    let m = CellMetrics::terminal(TERMINAL_FONT_PX, ZoomStep::MIN, 1.0).expect("metrics");
-    assert_eq!((m.advance, m.height, m.baseline), (4, 7, 6));
-    assert_eq!((m.underline_top, m.underline_thickness), (6, 1));
+    let m = CellMetrics::terminal(font(TERMINAL_FONT_PX, LINE_HEIGHT_MIN), ZoomStep::DEFAULT, 1.0).expect("metrics");
+    assert_eq!((m.advance, m.height, m.baseline), (8, 14, 12));
+    assert_eq!((m.underline_top, m.underline_thickness), (13, 1));
+    // At 50 % the natural cell still holds the underline: 9 px, baseline 7, underline at 8.
+    let m = CellMetrics::terminal(TerminalFont::DEFAULT, ZoomStep::MIN, 1.0).expect("metrics");
+    assert_eq!((m.advance, m.height, m.baseline, m.underline_top), (4, 9, 7, 8));
 }
 
 /// A line of one pixel keeps a pixel-high underline inside it (thickness never exceeds the cell).
@@ -251,17 +404,17 @@ fn a_tiny_font_still_gets_a_one_pixel_cell() {
 #[test]
 fn zoom_scales_the_terminal_cell() {
     // 110 % of 13 px = 14.3 px.
-    let m = CellMetrics::terminal(13.0, ZoomStep::new(1), 1.0).expect("metrics");
+    let m = CellMetrics::terminal(TerminalFont::DEFAULT, ZoomStep::new(1), 1.0).expect("metrics");
     assert_eq!(m.size_px, 14.3);
-    assert_eq!((m.advance, m.height), (9, 16));
+    assert_eq!((m.advance, m.height), (9, 19));
     // 200 % at 125 %: 26 × 1.25 = 32.5 device px.
-    let m = CellMetrics::terminal(13.0, ZoomStep::new(5), 1.25).expect("metrics");
-    assert_eq!((m.size_px, m.advance, m.height), (26.0, 20, 37));
+    let m = CellMetrics::terminal(TerminalFont::DEFAULT, ZoomStep::new(5), 1.25).expect("metrics");
+    assert_eq!((m.size_px, m.advance, m.height), (26.0, 20, 43));
     // Zoom never touches the scale it is measured at.
     assert_eq!(m.scale, 1.25);
     // Default zoom is the unzoomed grid.
     assert_eq!(
-        CellMetrics::terminal(13.0, ZoomStep::DEFAULT, 1.5),
+        CellMetrics::terminal(TerminalFont::DEFAULT, ZoomStep::DEFAULT, 1.5),
         CellMetrics::new(FontFile::MonoRegular, 13.0, 1.5)
     );
 }
@@ -272,8 +425,16 @@ fn bad_sizes_and_scales_give_no_metrics() {
     for b in bad {
         assert_eq!(CellMetrics::new(FontFile::MonoRegular, b, 1.0), None, "size {b}");
         assert_eq!(CellMetrics::new(FontFile::MonoRegular, 13.0, b), None, "scale {b}");
-        assert_eq!(CellMetrics::terminal(b, ZoomStep::DEFAULT, 1.0), None, "base {b}");
-        assert_eq!(CellMetrics::terminal(13.0, ZoomStep::DEFAULT, b), None, "scale {b}");
+        assert_eq!(
+            CellMetrics::terminal(font(b, 1.0), ZoomStep::DEFAULT, 1.0),
+            None,
+            "base {b}"
+        );
+        assert_eq!(
+            CellMetrics::terminal(TerminalFont::DEFAULT, ZoomStep::DEFAULT, b),
+            None,
+            "scale {b}"
+        );
     }
 }
 
@@ -437,14 +598,14 @@ fn ac_a11y_09_ui_and_terminal_zoom_are_independent() {
     assert!(zoom.ui.factor() > after_palette);
     assert_eq!(zoom.terminal, ZoomStep::DEFAULT);
 
-    let cell_before = CellMetrics::terminal(13.0, zoom.terminal, 1.0).expect("metrics");
+    let cell_before = CellMetrics::terminal(TerminalFont::DEFAULT, zoom.terminal, 1.0).expect("metrics");
     assert_eq!(
-        CellMetrics::terminal(13.0, zoom.get(ZoomTarget::Terminal), 1.0),
+        CellMetrics::terminal(TerminalFont::DEFAULT, zoom.get(ZoomTarget::Terminal), 1.0),
         Some(cell_before)
     );
     assert!(zoom.apply(ZoomTarget::Terminal, ZoomAction::In));
     assert!(zoom.apply(ZoomTarget::Terminal, ZoomAction::In));
-    let cell_after = CellMetrics::terminal(13.0, zoom.terminal, 1.0).expect("metrics");
+    let cell_after = CellMetrics::terminal(TerminalFont::DEFAULT, zoom.terminal, 1.0).expect("metrics");
     assert!(cell_after.advance > cell_before.advance && cell_after.height > cell_before.height);
     assert_eq!(zoom.ui.step(), 2);
     assert_eq!(zoom.terminal.step(), 2);

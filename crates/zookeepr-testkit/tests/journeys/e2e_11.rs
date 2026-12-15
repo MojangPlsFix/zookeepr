@@ -1,14 +1,14 @@
 //! E2E-11 · Managed-terminal CLI without a reachable socket (M1: `zookeepr project list`; the `status` form and the
 //! usage reporter join in M3/M4). Each case runs as a command line typed into a real terminal and through
-//! `Cli::managed` with that terminal's environment.
+//! `Cli::managed` with that terminal's environment. Windows runs cases 1, 2 and 4 (no mode-000 directory there),
+//! typed into a PowerShell tab.
 
 use std::collections::BTreeSet;
-use std::os::unix::fs::{FileTypeExt, PermissionsExt};
-use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
-use zookeepr_testkit::{Cli, Instance, TestApp, sh_quote, zk_journey};
+use zookeepr_testkit::wire::{socket_kind, stale_socket};
+use zookeepr_testkit::{Cli, Instance, TestApp, zk_journey};
 
 const HINT: &str = "escalated permissions";
 
@@ -33,29 +33,54 @@ type Case = (&'static str, PathBuf, Vec<(&'static str, &'static str)>);
 fn cases(inst: &Instance) -> Vec<Case> {
     let missing = inst.path("run/missing.sock");
     let stale = inst.path("test/stale.sock");
-    drop(UnixListener::bind(&stale).expect("bind the stale socket"));
-    let locked = inst.path("test/locked");
-    std::fs::create_dir(&locked).expect("locked dir");
-    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).expect("chmod 000");
-    vec![
-        ("ENOENT", missing, vec![]),
-        ("ECONNREFUSED", stale, vec![]),
-        ("EACCES", locked.join("core.sock"), vec![]),
-        (
-            "EPERM",
-            inst.socket().to_path_buf(),
-            vec![("ZOOKEEPR_TEST_FAULT", "connect.eperm")],
-        ),
-    ]
+    stale_socket(&stale).expect("bind the stale socket");
+    let mut cases = vec![("ENOENT", missing, vec![]), ("ECONNREFUSED", stale, vec![])];
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let locked = inst.path("test/locked");
+        std::fs::create_dir(&locked).expect("locked dir");
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).expect("chmod 000");
+        cases.push(("EACCES", locked.join("core.sock"), vec![]));
+    }
+    cases.push((
+        "EPERM",
+        inst.socket().to_path_buf(),
+        vec![("ZOOKEEPR_TEST_FAULT", "connect.eperm")],
+    ));
+    cases
 }
 
-fn socket_kind(path: &Path) -> Option<bool> {
-    std::fs::symlink_metadata(path).ok().map(|m| m.file_type().is_socket())
+/// `zookeepr project list` as typed into the eval shell, with `ZOOKEEPR_SOCKET=<socket>` and `extra` for this
+/// one command.
+fn typed(socket: &Path, extra: &[(&str, &str)]) -> String {
+    let socket = socket.to_str().unwrap();
+    #[cfg(unix)]
+    {
+        use zookeepr_testkit::sh_quote;
+        let vars: String = extra.iter().map(|(k, v)| format!("{k}={} ", sh_quote(v))).collect();
+        format!("ZOOKEEPR_SOCKET={} {vars}zookeepr project list", sh_quote(socket))
+    }
+    #[cfg(windows)]
+    {
+        // `$env:` is the shell process's own environment: set for the call, then put back.
+        use zookeepr_testkit::ps_quote;
+        let set: String = extra
+            .iter()
+            .map(|(k, v)| format!("$env:{k} = {}; ", ps_quote(v)))
+            .collect();
+        let unset: String = extra.iter().map(|(k, _)| format!("; Remove-Item env:{k}")).collect();
+        format!(
+            "$zk_o = $env:ZOOKEEPR_SOCKET; $env:ZOOKEEPR_SOCKET = {}; {set}zookeepr project list; $env:ZOOKEEPR_SOCKET = $zk_o{unset}",
+            ps_quote(socket)
+        )
+    }
 }
 
 zk_journey! {
     id = "E2E-11", milestone = "M1", platforms = "linux,windows", tier = "fast",
     fn e2e_11_managed_cli_sandbox_denied(j) {
+        #[cfg(unix)]
         assert!(rustix::process::geteuid().as_raw() != 0, "E2E-11 never runs as root (E2E.md §2.12 rule 9)");
         let inst = j.instance(|b| b);
         let mut app = TestApp::connect(&inst);
@@ -82,11 +107,7 @@ zk_journey! {
                     let out = cli.run();
                     assert_denied(out.assert_err("sandbox_denied"), case);
 
-                    let vars: String = extra.iter().map(|(k, v)| format!("{k}={v} ")).collect();
-                    let typed = app.run_in_shell(
-                        stream,
-                        &format!("ZOOKEEPR_SOCKET={} {vars}zookeepr project list", sh_quote(socket.to_str().unwrap())),
-                    );
+                    let typed = app.run_in_shell(stream, &typed(&socket, &extra));
                     assert_eq!(typed.exit, 3, "{case} in the terminal: {typed:?}");
                     let envelope = typed.json();
                     assert_eq!(envelope["ok"], false);
@@ -118,10 +139,11 @@ zk_journey! {
             let daemon = control.daemon();
             let exe = daemon.exe().expect("daemon exe");
             assert!(exe.starts_with(&control.layout().core), "runs from the versioned copy: {}", exe.display());
-            assert_eq!(exe.file_name().and_then(|n| n.to_str()), Some("zookeepr"));
-            for path in [control.layout().core_lock(), control.layout().spawn_lock(), control.socket().to_path_buf()] {
+            assert_eq!(exe.file_name().and_then(|n| n.to_str()), Some(format!("zookeepr{}", std::env::consts::EXE_SUFFIX).as_str()));
+            for path in [control.layout().core_lock(), control.layout().spawn_lock()] {
                 assert!(path.exists(), "{} exists", path.display());
             }
+            assert_eq!(socket_kind(control.socket()), Some(true), "the socket exists");
         });
         j.step("control: unmanaged over a stale socket autostarts exactly one daemon", &["AC-CORE-03", "AC-CORE-06"], || {
             let mut old = control.daemon();

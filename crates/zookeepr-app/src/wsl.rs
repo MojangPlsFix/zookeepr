@@ -489,6 +489,21 @@ pub fn unc_to_guest(path: &str) -> Option<GuestLocation> {
     })
 }
 
+/// The environment and path a project path chosen in the app is added in (M2.P7, AC-PROJ-32): a WSL UNC path
+/// goes to its distro's environment with its Linux path, so Windows git never runs on it (D32); any other Windows
+/// path (a drive path, a network share) to the native environment unchanged; anything else, such as a Linux
+/// path, to the `selected` environment.
+pub fn project_target(path: &str, selected: &str) -> (String, String) {
+    if let Some(loc) = unc_to_guest(path) {
+        return (loc.env_id(), loc.path);
+    }
+    let windows = matches!(path.as_bytes(), [letter, b':', ..] if letter.is_ascii_alphabetic())
+        || path.starts_with("\\\\")
+        || path.starts_with("//");
+    let env = if windows { crate::vm::rail::NATIVE_ID } else { selected };
+    (env.to_owned(), path.to_owned())
+}
+
 /// A path already in `distro`'s namespace: a Linux path as is, or a WSL UNC path for that distro
 /// (case-insensitive). Anything else, including another distro's UNC path, is `None`.
 pub fn guest_path(path: &str, distro: &str) -> Option<String> {
@@ -1052,6 +1067,34 @@ mod tests {
     }
 
     // ------------------------------------------------------------------ paths
+
+    #[test]
+    fn project_paths_route_to_their_environment() {
+        let route = |p: &str, selected: &str| project_target(p, selected);
+        assert_eq!(
+            route(r"\\wsl.localhost\Ubuntu\home\u\src\app", "native"),
+            ("wsl:Ubuntu".to_owned(), "/home/u/src/app".to_owned())
+        );
+        assert_eq!(
+            route(r"\\wsl$\Ubuntu-22.04\home\u", "wsl:Debian"),
+            ("wsl:Ubuntu-22.04".to_owned(), "/home/u".to_owned())
+        );
+        for (path, selected) in [
+            (r"C:\src\app", "wsl:Ubuntu"),
+            ("c:/src", "wsl:Ubuntu"),
+            (r"\\fileserver\share\app", "wsl:Ubuntu"),
+            ("//fileserver/share", "wsl:Ubuntu"),
+        ] {
+            assert_eq!(route(path, selected), ("native".to_owned(), path.to_owned()), "{path}");
+        }
+        for path in ["/home/u/app", "relative", "1:/x", ":", ""] {
+            assert_eq!(
+                route(path, "wsl:Arch"),
+                ("wsl:Arch".to_owned(), path.to_owned()),
+                "{path:?}"
+            );
+        }
+    }
 
     #[test]
     fn unc_to_guest_path() {

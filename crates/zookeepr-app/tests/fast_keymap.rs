@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use zookeepr_app::vm::{
     config,
-    keymap::{Chord, DEFAULT_KEYS, Focus, Keymap, Route, dispatch},
+    keymap::{Chord, DEFAULT_KEYS, Focus, Key, Keymap, Route, dispatch},
     palette::{Mode, Palette, PaletteItem},
 };
 
@@ -54,6 +54,54 @@ fn ac_key_01_defaults_equal_spec_keys() {
         }
     }
     assert_eq!(map.bindings().count(), bound);
+}
+
+/// Quick launch (user decision 2026-12-14, AC-TABS-25): `Ctrl+Shift+1` … `Ctrl+Shift+5` arrive from GPUI as
+/// `Ctrl+!` … `Ctrl+%` (Shift dropped, the US layout's shifted digit row) and are matched back to their chords;
+/// nothing else is rewritten.
+#[test]
+fn quick_launch_chords_survive_gpuis_shifted_digits() {
+    let map = Keymap::defaults();
+    for (symbol, digit, id) in [
+        ('!', '1', Some("tab.new_shell")),
+        ('@', '2', Some("tab.new_claude")),
+        ('#', '3', Some("tab.new_codex")),
+        ('$', '4', Some("tab.new_omp")),
+        ('%', '5', Some("tab.new_pi")),
+        ('^', '6', None),
+        ('&', '7', None),
+        ('*', '8', None),
+        ('(', '9', None),
+        (')', '0', None),
+    ] {
+        let arrived = Chord::ctrl(Key::Char(symbol)).unshift_digit();
+        assert_eq!(arrived, Chord::ctrl_shift(Key::Char(digit)), "{symbol}");
+        assert_eq!(map.action_for(arrived), id, "{symbol}");
+    }
+    // Other chords, and shifted symbols without Ctrl or with Shift still set, pass through unchanged.
+    for chord in [
+        c("Ctrl+Shift+P"),
+        c("Ctrl+1"),
+        c("Ctrl++"),
+        c("Ctrl+="),
+        c("Ctrl+Shift+!"),
+        Chord::bare(Key::Char('!')),
+        c("Alt+!"),
+        c("Ctrl+Tab"),
+    ] {
+        assert_eq!(chord.unshift_digit(), chord, "{chord}");
+    }
+    let ctrl_alt = Chord {
+        alt: true,
+        ..Chord::ctrl(Key::Char('@'))
+    };
+    assert_eq!(
+        ctrl_alt.unshift_digit(),
+        Chord {
+            alt: true,
+            ..Chord::ctrl_shift(Key::Char('2'))
+        }
+    );
 }
 
 /// `Ctrl+Shift+*` style patterns from `keys.rules`.
@@ -149,11 +197,7 @@ fn ac_pal_07_chord_labels_follow_keys() {
     keys.insert("worktree.create".to_string(), "Ctrl+Shift+Y".to_string());
     keys.insert("tab.new".to_string(), "none".to_string());
     let (map, _) = Keymap::from_config(&keys, []);
-    let row = |id: &'static str| PaletteItem {
-        id,
-        title: id.into(),
-        chord: map.chord_for(id),
-    };
+    let row = |id: &'static str| PaletteItem::new(id, id).chord(map.chord_for(id));
     let palette = Palette::open(
         Mode::Commands,
         vec![row("worktree.create"), row("tab.new"), row("tab.close")],

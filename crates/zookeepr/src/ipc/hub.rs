@@ -11,6 +11,7 @@
 //! The hub is also the terminals' [`Host`]: their events, their live count and their coalescing deadlines.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
@@ -33,6 +34,10 @@ pub(crate) enum Deadline {
     Idle,
     /// A terminal's coalesced reports are due (its registry key).
     Flush(u64),
+    /// The WSL keeper's schedule is due, or a keeper connected or went away (`ipc::keeper`).
+    Keeper,
+    /// The git refresh triggers are due (`ipc::server::git`).
+    Git,
 }
 
 /// Idle-exit wiring: the clock the deadline is measured on and the timer thread that sleeps until it.
@@ -75,6 +80,8 @@ struct Registry {
     live_terminals: u32,
     pending: u32,
     idle: Option<IdleState>,
+    /// Whether a `keepalive` connection is accepted, readable without the lock (terminal records).
+    keeper: Arc<AtomicBool>,
 }
 
 impl Registry {
@@ -121,6 +128,22 @@ impl Registry {
             live_terminals: self.live_terminals,
             pending: self.pending,
             clients: u32::try_from(clients).unwrap_or(u32::MAX),
+        }
+    }
+
+    /// After a role change: mirrors whether a keeper is connected into [`Registry::keeper`] and, when that moved,
+    /// wakes the keeper shell on the timer thread.
+    fn keeper_moved(&mut self) {
+        let connected = self.has_role(Role::Keepalive);
+        if self.keeper.swap(connected, Ordering::AcqRel) == connected {
+            return;
+        }
+        if let Some(idle) = &self.idle {
+            // A send fails only while the server shuts down.
+            let _ = idle
+                .hook
+                .timer
+                .send(Cmd::Arm(Deadline::Keeper, idle.hook.clock.mono_ms()));
         }
     }
 
@@ -218,6 +241,7 @@ impl Hub {
         let mut reg = self.lock();
         reg.clients.remove(&id);
         reg.retime();
+        reg.keeper_moved();
         drop(reg);
         self.changed.notify_all();
     }
@@ -236,21 +260,57 @@ impl Hub {
         {
             entry.role = role;
             reg.retime();
+            reg.keeper_moved();
         }
         action
     }
 
-    /// Queues the snapshot reply built for the current `seq` and registers the client for events, atomically:
-    /// every event it receives afterwards has a greater `seq`. A client may subscribe again (a fresh snapshot).
-    pub(crate) fn subscribe(&self, id: ClientId, reply: impl FnOnce(u64) -> Option<Arc<[u8]>>) {
+    /// The live state now.
+    pub(crate) fn live(&self) -> Live {
+        self.lock().live()
+    }
+
+    /// The flag that says whether a keeper is connected, kept current under the registry lock.
+    pub(crate) fn keeper_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.lock().keeper)
+    }
+
+    /// Arms the keeper shell's next deadline on the timer thread, or cancels it.
+    pub(crate) fn arm_keeper(&self, at_ms: Option<u64>) {
+        let reg = self.lock();
+        let Some(idle) = &reg.idle else { return };
+        let cmd = at_ms.map_or(Cmd::Cancel(Deadline::Keeper), |at| Cmd::Arm(Deadline::Keeper, at));
+        // A send fails only while the server shuts down.
+        let _ = idle.hook.timer.send(cmd);
+    }
+
+    /// Queues the snapshot reply built for the current `seq` and live state and registers the client for events,
+    /// atomically: every event it receives afterwards has a greater `seq`. A client may subscribe again (a fresh
+    /// snapshot).
+    pub(crate) fn subscribe(&self, id: ClientId, reply: impl FnOnce(u64, Live) -> Option<Arc<[u8]>>) {
         let mut reg = self.lock();
         let seq = reg.seq;
+        let live = reg.live();
         let Some(entry) = reg.clients.get_mut(&id) else {
             return;
         };
-        if let Some(frame) = reply(seq) {
+        if let Some(frame) = reply(seq, live) {
             entry.subscribed = entry.queue.push(frame);
         }
+    }
+
+    /// Arms the git triggers' next deadline (ms on the daemon clock) on the timer thread, or cancels it.
+    pub(crate) fn arm_git(&self, at_ms: Option<u64>) {
+        let reg = self.lock();
+        let Some(idle) = &reg.idle else { return };
+        let cmd = at_ms.map_or(Cmd::Cancel(Deadline::Git), |at| Cmd::Arm(Deadline::Git, at));
+        // A send fails only while the server shuts down.
+        let _ = idle.hook.timer.send(cmd);
+    }
+
+    /// The current app connection's last `app.view`; `None` with no app or before its first.
+    pub(crate) fn app_view(&self) -> Option<AppView> {
+        self.lock().app().and_then(|app| app.view.cloned())
     }
 
     /// Keeps `view` as client `id`'s `app.view` until it sends another or disconnects.

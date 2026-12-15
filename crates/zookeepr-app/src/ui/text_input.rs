@@ -172,6 +172,12 @@ impl TextInput {
         self.after_edit(changed, window, cx);
     }
 
+    /// Replaces the placeholder (a palette step that changes its prompt).
+    pub fn set_placeholder(&mut self, placeholder: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.placeholder = placeholder.into();
+        cx.notify();
+    }
+
     /// Selects the whole text, as the rename modal does on open.
     pub fn select_all_text(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.edit.select_all();

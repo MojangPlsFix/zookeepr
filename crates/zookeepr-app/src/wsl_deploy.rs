@@ -1,0 +1,325 @@
+//! The WSL deploy's IO (M1.W2, D54): hashes the bundled `linux/zookeepr`, runs the embedded script's `check` and,
+//! when needed, `deploy` call through `wsl.exe` (no window, in the app's bridge job, 45 s each), pipes the binary,
+//! and hands the bridge its argv. Decisions live in `vm/deploy.rs`.
+//!
+//! A [`Deploy`] runs on its connection's starter thread, never on the UI thread: a call is a `wsl.exe` round trip
+//! (≈ 100 ms, seconds when it boots the distro). Script stderr lines land in `app.log` as `deploy[<distro>] …`.
+
+use std::ffi::OsString;
+use std::fs::File;
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::{Mutex, PoisonError};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime};
+
+use sha2::{Digest, Sha256};
+
+use crate::vm::deploy::{self, Bundle, Mode, Step};
+
+/// Deadline of one `check` or `deploy` call (PLAN §WSL deploy step 1; the app's connect deadline is also 45 s).
+pub const CALL_TIMEOUT: Duration = Duration::from_secs(45);
+const POLL: Duration = Duration::from_millis(10);
+const THREAD_STACK: usize = 128 << 10;
+
+/// `%SystemRoot%\System32\wsl.exe`: an absolute path, so a `PATH` entry cannot substitute another `wsl.exe`.
+pub fn wsl_exe() -> PathBuf {
+    std::env::var_os("SystemRoot")
+        .map(|root| PathBuf::from(root).join("System32").join("wsl.exe"))
+        .unwrap_or_else(|| PathBuf::from("wsl.exe"))
+}
+
+/// The bundled Linux core beside the app: `<exe dir>/linux/zookeepr` (D55 zip layout, `just win` staging).
+pub fn bundled_core(app_exe: Option<&Path>) -> PathBuf {
+    app_exe
+        .and_then(Path::parent)
+        .unwrap_or_else(|| Path::new("."))
+        .join("linux")
+        .join("zookeepr")
+}
+
+/// FNV-1a 32, streamed (the daemon launcher's `hash8` of a versioned copy).
+struct Fnv32(u32);
+
+impl Fnv32 {
+    fn update(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 ^= u32::from(b);
+            self.0 = self.0.wrapping_mul(0x0100_0193);
+        }
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Length, SHA-256 and `<ver>-<hash8>` of the file at `path`, for app version `version`.
+pub fn hash_bundle(path: &Path, version: &str) -> io::Result<Bundle> {
+    let mut file = File::open(path)?;
+    let mut sha = Sha256::new();
+    let mut fnv = Fnv32(0x811c_9dc5);
+    let mut len = 0u64;
+    let mut buf = vec![0u8; 256 << 10];
+    loop {
+        match file.read(&mut buf)? {
+            0 => break,
+            n => {
+                sha.update(&buf[..n]);
+                fnv.update(&buf[..n]);
+                len += n as u64;
+            }
+        }
+    }
+    Ok(Bundle {
+        len,
+        sha256: hex(&sha.finalize()),
+        key: deploy::version_key(version, &format!("{:08x}", fnv.0)),
+    })
+}
+
+/// [`hash_bundle`] for this app's version, hashed once per file version (path, length, mtime) for the app's life.
+pub fn bundle(path: &Path) -> io::Result<Bundle> {
+    type Cached = (PathBuf, u64, Option<SystemTime>, Bundle);
+    static CACHE: Mutex<Option<Cached>> = Mutex::new(None);
+    let meta = std::fs::metadata(path)?;
+    let stamp = (meta.len(), meta.modified().ok());
+    let mut cache = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((p, len, modified, bundle)) = cache.as_ref()
+        && p == path
+        && (*len, *modified) == stamp
+    {
+        return Ok(bundle.clone());
+    }
+    let bundle = hash_bundle(path, env!("CARGO_PKG_VERSION"))?;
+    *cache = Some((path.to_owned(), stamp.0, stamp.1, bundle.clone()));
+    Ok(bundle)
+}
+
+/// A finished script call.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Finished {
+    pub success: bool,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+/// The result of [`Deploy::ensure`]: the binary is in place and linked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Outcome {
+    /// Absolute deploy root inside the distro.
+    pub root: String,
+    /// `<ver>-<hash8>`.
+    pub key: String,
+    /// Whether the `deploy` call ran (the binary was missing or corrupt).
+    pub deployed: bool,
+}
+
+/// How to deploy into, and bridge to, one distro.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Deploy {
+    /// The distro name, for `app.log` (`deploy[<label>]`).
+    pub label: String,
+    /// `wsl.exe` (tests: any program that runs the rest of the argv inside the target).
+    pub program: PathBuf,
+    /// Arguments before the script or bridge argv: `-d <distro> --exec`.
+    pub prefix: Vec<OsString>,
+    /// The bundled `linux/zookeepr`.
+    pub bundle: PathBuf,
+    /// The deploy root relative to `$HOME` ([`deploy::root`]).
+    pub root: String,
+    /// A Windows-side `ZOOKEEPR_HOME` is set: the bridge carries `ZOOKEEPR_HOME=<root>`.
+    pub isolated: bool,
+}
+
+impl Deploy {
+    /// `distro`'s deploy of `bundle`, under the isolated root of `windows_home` when the app runs with
+    /// `ZOOKEEPR_HOME` (absolute).
+    pub fn wsl(distro: &str, bundle: PathBuf, windows_home: Option<&str>) -> Deploy {
+        Deploy {
+            label: distro.to_owned(),
+            program: wsl_exe(),
+            prefix: ["-d", distro, "--exec"].map(OsString::from).to_vec(),
+            bundle,
+            root: deploy::root(windows_home),
+            isolated: windows_home.is_some(),
+        }
+    }
+
+    /// The script call `mode` for `bundle`, with piped stdio.
+    pub fn command(&self, mode: Mode, bundle: &Bundle) -> Command {
+        let mut cmd = Command::new(&self.program);
+        cmd.args(&self.prefix)
+            .args(deploy::script_args(mode, &self.root, bundle))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        cmd
+    }
+
+    /// The bridge's arguments after `program` once `outcome` is in place.
+    pub fn bridge_args(&self, outcome: &Outcome) -> Vec<OsString> {
+        self.prefix
+            .iter()
+            .cloned()
+            .chain(
+                deploy::bridge_args(&outcome.root, &outcome.key, self.isolated)
+                    .into_iter()
+                    .map(OsString::from),
+            )
+            .collect()
+    }
+
+    /// Runs `check`, and `deploy` with the bundle on stdin when the binary is missing or corrupt (D54, P3). Every
+    /// script stderr line is logged; an error is the reason the connect attempt fails.
+    pub fn ensure(&self) -> Result<Outcome, String> {
+        let bundle = bundle(&self.bundle).map_err(|e| format!("{}: {e}", self.bundle.display()))?;
+        let mut mode = Mode::Check;
+        loop {
+            let input = match mode {
+                Mode::Check => None,
+                Mode::Deploy => Some(File::open(&self.bundle).map_err(|e| format!("{}: {e}", self.bundle.display()))?),
+            };
+            let done = run(
+                self.command(mode, &bundle),
+                input.map(|f| f.take(bundle.len)),
+                CALL_TIMEOUT,
+            )?;
+            for line in done.stderr.lines().map(str::trim_end).filter(|l| !l.is_empty()) {
+                tracing::warn!(target: "deploy", "deploy[{}] {line}", self.label);
+            }
+            match deploy::next(mode, done.success, &done.stdout, &done.stderr) {
+                Step::Run(again) => mode = again,
+                Step::Bridge(root) => {
+                    if mode == Mode::Deploy {
+                        tracing::info!(target: "deploy", "deploy[{}] deployed {} into {root}", self.label, bundle.key);
+                    }
+                    return Ok(Outcome {
+                        root,
+                        key: bundle.key,
+                        deployed: mode == Mode::Deploy,
+                    });
+                }
+                Step::Failed(why) => return Err(format!("deploy[{}] {why}", self.label)),
+            }
+        }
+    }
+}
+
+fn spawn(cmd: &mut Command) -> io::Result<Child> {
+    #[cfg(windows)]
+    {
+        crate::win_job::spawn(cmd)
+    }
+    #[cfg(not(windows))]
+    {
+        cmd.spawn()
+    }
+}
+
+fn collect(name: &str, mut from: impl Read + Send + 'static) -> io::Result<thread::JoinHandle<Vec<u8>>> {
+    thread::Builder::new()
+        .name(name.to_owned())
+        .stack_size(THREAD_STACK)
+        .spawn(move || {
+            let mut buf = Vec::new();
+            let _ = from.read_to_end(&mut buf);
+            buf
+        })
+}
+
+/// Runs `cmd` (stdio piped), feeding `input` to its stdin (closed at once without), and waits up to `timeout`;
+/// a call past it is killed. `Err` only when it cannot start or times out.
+pub fn run(mut cmd: Command, input: Option<impl Read + Send + 'static>, timeout: Duration) -> Result<Finished, String> {
+    let label = cmd.get_program().to_string_lossy().into_owned();
+    let mut child = spawn(&mut cmd).map_err(|e| format!("cannot start {label}: {e}"))?;
+    let stdin = child.stdin.take();
+    let pipes = (child.stdout.take(), child.stderr.take());
+    let started = (|| {
+        let feeder = match (input, stdin) {
+            (Some(mut input), Some(mut stdin)) => Some(
+                thread::Builder::new()
+                    .name("zk-deploy-in".to_owned())
+                    .stack_size(THREAD_STACK)
+                    .spawn(move || {
+                        // The script reports a short pipe itself; a write error here only means it exited early.
+                        let _ = io::copy(&mut input, &mut stdin);
+                    })?,
+            ),
+            _ => None,
+        };
+        let (Some(stdout), Some(stderr)) = pipes else {
+            return Err(io::Error::other("no stdio pipes"));
+        };
+        Ok((
+            feeder,
+            collect("zk-deploy-out", stdout)?,
+            collect("zk-deploy-err", stderr)?,
+        ))
+    })();
+    let (feeder, stdout, stderr) = match started {
+        Ok(threads) => threads,
+        Err(e) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("{label}: {e}"));
+        }
+    };
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Ok(status),
+            Ok(None) if Instant::now() >= deadline => break Err(format!("timed out after {}s", timeout.as_secs())),
+            Ok(None) => thread::sleep(POLL),
+            Err(e) => break Err(format!("wait failed: {e}")),
+        }
+    };
+    if status.is_err() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    if let Some(feeder) = feeder {
+        let _ = feeder.join();
+    }
+    let text = |h: thread::JoinHandle<Vec<u8>>| String::from_utf8_lossy(&h.join().unwrap_or_default()).into_owned();
+    let (stdout, stderr) = (text(stdout), text(stderr));
+    let status = status.map_err(|why| format!("{label}: {why}"))?;
+    Ok(Finished {
+        success: status.success(),
+        stdout,
+        stderr,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bundle_hashes_length_sha256_and_fnv_key() {
+        let dir = std::env::temp_dir().join(format!("zk-bundle-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("zookeepr");
+        std::fs::write(&file, b"abc").unwrap();
+        let b = hash_bundle(&file, "0.1.0").unwrap();
+        assert_eq!(b.len, 3);
+        assert_eq!(
+            b.sha256,
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        // FNV-1a 32 of "abc".
+        assert_eq!(b.key, "0.1.0-1a47e90b");
+        assert_eq!(bundle(&file).unwrap().len, 3);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bundled_core_sits_beside_the_app() {
+        assert_eq!(
+            bundled_core(Some(Path::new("/opt/zk/zookeepr-app"))),
+            Path::new("/opt/zk/linux/zookeepr")
+        );
+        assert_eq!(bundled_core(None), Path::new("./linux/zookeepr"));
+    }
+}

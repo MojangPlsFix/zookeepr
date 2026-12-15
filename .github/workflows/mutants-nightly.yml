@@ -1,0 +1,147 @@
+# Nightly mutation run (ROADMAP M2.X2; PLAN §Mutation testing "CI", D18a).
+# The whole in-scope tree is mutated in 8 shards (`--shard k/8 --sharding round-robin --no-shuffle`, the same arguments
+# everywhere), each shard uploads its `mutants.out` as `mutants-shard-k`, and `report` merges them with
+# ci/mutants-report.sh: report.md + report.html (job summary and the `mutants-report` artifact), red below 90 %.
+# `mutants-canary` runs the gate selftests and the seeded-mutant fixture (a green nightly means the gate can fail).
+# `just ci-lint` guards this file's shape (rule `mutants-nightly-shape`). The pins mirror ci.yml's and are checked
+# against the justfile by the same rules.
+name: mutants-nightly
+
+on:
+  schedule:
+    - cron: "37 2 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: mutants-nightly-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  ZIG_VERSION: "0.17.1"
+  ZIG_SHA256: 3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
+  GHOSTTY_VT_VERSION: "1.1.0"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  shard:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        k: [0, 1, 2, 3, 4, 5, 6, 7]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-linux-deps
+      - uses: ./.github/actions/setup-zig
+        with:
+          version: ${{ env.ZIG_VERSION }}
+          sha256: ${{ env.ZIG_SHA256 }}
+      - uses: ./.github/actions/setup-rust
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: just@1.59.0
+      - uses: ./.github/actions/cargo-tools
+        with:
+          crates: cargo-nextest@=0.9.152 cargo-mutants@=27.1.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # cargo-tools caches ~/.cargo/bin itself; rust-cache's post step would delete those binaries before it saves.
+          cache-bin: "false"
+          key: mutants-zig-${{ env.ZIG_VERSION }}-ghostty-${{ env.GHOSTTY_VT_VERSION }}
+      - name: fetch
+        run: just fetch
+      - name: mutants shard ${{ matrix.k }}/8
+        run: ci/mutants-gate.sh shard --shard ${{ matrix.k }}/8 --sharding round-robin --no-shuffle
+      - name: upload mutants.out
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutants-shard-${{ matrix.k }}
+          path: mutants.out
+          if-no-files-found: error
+
+  report:
+    needs: shard
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mutants-shard-*
+          path: shards
+      - name: merge and judge
+        # The ratio and the 90 % threshold live in ci/mutants-report.sh only; a missing shard makes the run red.
+        env:
+          REPORT_DIR: report
+          SHARD_RESULT: ${{ needs.shard.result }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          dirs=(shards/mutants-shard-*)
+          if [[ ${#dirs[@]} -ne 8 ]]; then
+            echo "mutants-nightly: ${#dirs[@]} of 8 shard artifacts downloaded (shard job: $SHARD_RESULT)" >&2
+            mkdir -p report
+            echo "**FAIL**: ${#dirs[@]} of 8 shard artifacts, the ratio would not cover the whole tree." >report/report.md
+            exit 1
+          fi
+          ci/mutants-report.sh "${dirs[@]}"
+      - name: job summary
+        if: always()
+        run: |
+          set -euo pipefail
+          if [[ -f report/report.md ]]; then cat report/report.md >>"$GITHUB_STEP_SUMMARY"; fi
+      - name: upload mutants-report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutants-report
+          path: report
+          if-no-files-found: ignore
+      - name: every shard succeeded
+        if: always()
+        env:
+          SHARD_RESULT: ${{ needs.shard.result }}
+        run: |
+          if [[ $SHARD_RESULT != success ]]; then
+            echo "mutants-nightly: the shard job is $SHARD_RESULT" >&2
+            exit 1
+          fi
+
+  mutants-canary:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-linux-deps
+      - uses: ./.github/actions/setup-zig
+        with:
+          version: ${{ env.ZIG_VERSION }}
+          sha256: ${{ env.ZIG_SHA256 }}
+      - uses: ./.github/actions/setup-rust
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: just@1.59.0
+      - uses: ./.github/actions/cargo-tools
+        with:
+          crates: cargo-nextest@=0.9.152 cargo-mutants@=27.1.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-bin: "false"
+          key: mutants-zig-${{ env.ZIG_VERSION }}-ghostty-${{ env.GHOSTTY_VT_VERSION }}
+      - name: fetch
+        run: just fetch
+      - name: gate and report selftests
+        run: just mutants-selftest
+      - name: mutants-canary
+        run: just mutants-canary

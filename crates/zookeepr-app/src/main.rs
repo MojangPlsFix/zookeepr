@@ -1,10 +1,38 @@
 //! `zookeepr-app`: the GUI (D13). Reaches every environment by spawning `zookeepr core connect`.
 //!
 //! Entry point only: everything else lives in the library (`src/lib.rs`).
+//!
+//! On Windows the app is a GUI-subsystem program (D13): no console window opens or flashes. Console output
+//! (`--version`, usage errors) goes to inherited handles or the parent's console ([`console`]).
+
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+/// Before the first console output: on Windows, the parent's console when no handle was inherited.
+fn console() {
+    #[cfg(windows)]
+    zookeepr_app::tray_sys::windows::attach_parent_console();
+}
 
 fn main() {
     // First statement, before any thread exists (D25a).
     zookeepr_app::dozen::reexec_without_dozen();
+    // The E2E control channel (testing/E2E.md §2.6): `--e2e-control stdio`, with or without `--background`.
+    #[cfg(feature = "test-hooks")]
+    {
+        let all: Vec<String> = std::env::args().skip(1).collect();
+        match zookeepr_app::vm::e2e_control::control_args(&all) {
+            None => {}
+            Some(Ok(background)) => {
+                start_log();
+                zookeepr_app::e2e_control::run(background);
+            }
+            Some(Err(usage)) => {
+                console();
+                eprintln!("{usage}");
+                std::process::exit(2);
+            }
+        }
+    }
     let mut args = std::env::args().skip(1);
     match args.next().as_deref() {
         None => {
@@ -16,17 +44,22 @@ fn main() {
             start_log();
             zookeepr_app::ui::window::run(true, zookeepr_app::wsl::discover_app);
         }
-        Some("--version") => println!("zookeepr-app {}", env!("CARGO_PKG_VERSION")),
+        Some("--version") => {
+            console();
+            println!("zookeepr-app {}", env!("CARGO_PKG_VERSION"));
+        }
         // Dev-only UI fixture window (ui/TEST-PLAN.md §10); absent without the `ui-test` feature.
         #[cfg(feature = "ui-test")]
         Some("--fixture") => {
             let Some(scenario) = args.next() else {
+                console();
                 eprintln!("usage: zookeepr-app --fixture <scenario>");
                 std::process::exit(2);
             };
             zookeepr_app::ui::fixture::run(scenario);
         }
         Some(other) => {
+            console();
             eprintln!("zookeepr-app: unknown argument {other:?}; usage: zookeepr-app [--background | --version]");
             std::process::exit(2);
         }

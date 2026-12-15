@@ -110,7 +110,14 @@ mod tests {
                 if e.file_type().unwrap().is_dir() {
                     walk(&e.path(), root, got);
                 } else {
-                    got.push(e.path().strip_prefix(root).unwrap().display().to_string());
+                    got.push(
+                        e.path()
+                            .strip_prefix(root)
+                            .unwrap()
+                            .display()
+                            .to_string()
+                            .replace('\\', "/"),
+                    );
                 }
             }
         }

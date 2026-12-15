@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::frame::{CloseReason, Frame, Kind, Payload};
@@ -28,7 +28,7 @@ use zookeepr_proto::msg::{
 use zookeepr_vt::{Colors, Hooks, ProgramStatus, Rgb};
 
 use super::attach::{Key, Outlet};
-use super::session::{Session, Sink, VtEvent};
+use super::session::{Mark, Session, Sink, VtEvent};
 use super::spawn::{self, EnvFacts, Lookup, Os, Program, ShellFacts};
 use super::{Facts, Host, Records, owner};
 use crate::core::dispatch::TerminalUpdate;
@@ -40,6 +40,9 @@ use crate::pty::{Exit, Size, Spawn};
 
 /// Where the foreground process is read (unused on Windows).
 const PROC: &str = "/proc";
+
+/// How often [`Terminals::discard`] looks whether the killed programs have exited.
+const DISCARD_POLL: Duration = Duration::from_millis(10);
 
 /// Every terminal of this daemon.
 pub struct Terminals {
@@ -396,6 +399,48 @@ impl Terminals {
         Ok(TerminalClosed { closed: true })
     }
 
+    /// Ends the terminals whose records the workspace already forgot (a removed project, a vanished worktree):
+    /// each tab is removed, a live program is killed and its streams close `killed`. Returns once the programs
+    /// have exited or `wait` has passed: whether every program exited.
+    pub fn discard(&self, ids: &[TerminalId], wait: Duration) -> bool {
+        if ids.is_empty() {
+            return true;
+        }
+        let ended: Vec<Arc<Entry>> = {
+            let mut inner = self.lock();
+            let mut ended = Vec::new();
+            inner.entries.retain(|entry| {
+                let gone = ids.contains(&entry.id);
+                if gone {
+                    ended.push(Arc::clone(entry));
+                }
+                !gone
+            });
+            inner
+                .streams
+                .retain(|_, other| !ended.iter().any(|entry| Arc::ptr_eq(other, entry)));
+            ended
+        };
+        for entry in &ended {
+            lock(&entry.info).removed = true;
+            entry.session.close_streams(&CloseReason::Killed);
+            if entry.session.exit().is_none() {
+                kill(&entry.session);
+            }
+        }
+        for id in ids {
+            self.publish_removed(id);
+        }
+        let deadline = Instant::now() + wait;
+        loop {
+            let running = ended.iter().any(|entry| entry.session.exit().is_none());
+            if !running || Instant::now() >= deadline {
+                return !running;
+            }
+            thread::sleep(DISCARD_POLL);
+        }
+    }
+
     fn publish_removed(&self, id: &TerminalId) {
         self.host.publish(&EventBody::Remove {
             kind: RecordKind::Terminal,
@@ -575,7 +620,7 @@ fn record(id: &TerminalId, info: &Info, facts: &Facts) -> TerminalInfo {
         kind: info.kind,
         running: info.exit.is_none(),
         exit_code: info.exit.and_then(|exit| exit.code),
-        persistence: facts.persistence,
+        persistence: facts.persistence.get(),
         foreground: None,
     }
 }
@@ -603,7 +648,7 @@ fn dormant(rec: &TerminalRec, facts: &Facts) -> TerminalInfo {
             TermState::Exited { code } => code,
             _ => None,
         },
-        persistence: facts.persistence,
+        persistence: facts.persistence.get(),
         foreground: None,
     }
 }
@@ -750,8 +795,10 @@ impl Sink for Report {
             VtEvent::Activity => self.host.publish(&EventBody::Activity {
                 terminal: terminal.clone(),
             }),
-            // Shell-integration marks and program-status reports feed the agent status machine (M3.A1), not
-            // the wire.
+            // A finished command may have changed the worktree's git status (M2.G5).
+            VtEvent::Mark(Mark::CommandEnd { .. }) => self.records.command_finished(terminal),
+            // The other shell-integration marks and program-status reports feed the agent status machine
+            // (M3.A1), not the wire.
             VtEvent::Mark(_) | VtEvent::Status(_) => {}
         }
     }
