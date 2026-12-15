@@ -557,15 +557,22 @@ This table is the canonical keymap. Only `Ctrl+Shift+<key>`, `Ctrl+Tab`/`Ctrl+Sh
 
 **Known harness collisions.** Pi on native Linux uses `Ctrl+Shift+P` and `Ctrl+Shift+O`, which are zookeepr's palette and Go to session shortcuts. Rebind the affected action under `[keys]`; that is the only fix. Claude's `Shift+Tab` and `Ctrl+_` undo, readline digit arguments and Codex/omp defaults are checked in M1/M3 manual tests. With legacy key encoding, `Ctrl+Shift+2` on US layouts is `Ctrl+@` (NUL, an Emacs set-mark key); quick launch takes it, so users who need it rebind `tab.new_claude`.
 
+**Keyboard layouts.** GPUI reports the character a key types, drops Shift from a symbol and carries no physical key. The keymap matches each chord as follows; `[keys]` values follow the same rule, and labels keep the US names:
+- **Letters by character.** `Ctrl+Shift+Z` is the key labelled Z, also on German QWERTZ, where it sits at the US `Y`.
+- **Zoom by character.** `Ctrl++` is any key that types `+`: the German `+` key, the keypad `+` or US `Shift+=`. `Ctrl+=` is any key that types `=`, which is `Ctrl+Shift+0` on German. `Ctrl+-` and `Ctrl+0` work the same way, including the keypad `-`.
+- **`Ctrl+Shift+` a digit or punctuation key by position.** The chord names the key at that place on a US keyboard, whatever the layout prints on it. Quick launch is therefore the digit row everywhere: `Ctrl+Shift+1…5` on German, and on French AZERTY, where the digits are the row's shifted characters, the same keys (`&é"'(`). `Ctrl+Shift+[`/`]` are the two keys right of P, which is `Ctrl+Shift+Ü`/`Ctrl+Shift++` on German.
+- **How positions are found.** The app asks the platform's keyboard mapper how each positional chord arrives on the active layout, and asks again on every layout switch (vendored GPUI patches, `PATCHES.md`). When a positional chord arrives as another bound chord, the positional binding wins and a warning is logged. For example, a `Ctrl+Shift+0` binding takes German `Ctrl+=` from zoom in, which keeps `Ctrl++`.
+- **AltGr and dead keys.** AltGr characters are text, never chords: Windows reports AltGr as `Ctrl+Alt`, and no global chord has Alt. Dead keys compose (`^` then `e` is `ê`). The manual matrix is `checklists/u11-dead-keys.md`.
+
 | Action | Keys | Notes |
 |---|---|---|
 | `palette.open` | `Ctrl+Shift+P` | |
 | `tab.new` | `Ctrl+Shift+T` | chooser; Enter = last kind |
-| `tab.new_shell` / `tab.new_claude` / `tab.new_codex` / `tab.new_omp` / `tab.new_pi` | `Ctrl+Shift+1` / `2` / `3` / `4` / `5` | quick launch in the current worktree; only programs on PATH (user, 2026-12-14) |
+| `tab.new_shell` / `tab.new_claude` / `tab.new_codex` / `tab.new_omp` / `tab.new_pi` | `Ctrl+Shift+1` / `2` / `3` / `4` / `5` | quick launch in the current worktree; only programs on PATH (user, 2026-12-14); the digit row on any layout |
 | `tab.close` | `Ctrl+Shift+W` | D12 confirmation rule |
 | `tab.next` / `tab.prev` | `Ctrl+Tab` / `Ctrl+Shift+Tab` | positional, left to right within the worktree, like a browser (D29); no MRU, no second scheme |
 | `tab.move_left` / `tab.move_right` | palette; drag in the strip | persisted tab order (daemon) |
-| `worktree.next` / `worktree.prev` | `Ctrl+Shift+]` / `Ctrl+Shift+[` | visible tree order |
+| `worktree.next` / `worktree.prev` | `Ctrl+Shift+]` / `Ctrl+Shift+[` | visible tree order; German `Ctrl+Shift++` / `Ctrl+Shift+Ü` |
 | `worktree.create` | `Ctrl+Shift+N` | palette prompt |
 | `project.add` | palette only | path prompt with completion |
 | `panel.search` | `Ctrl+Shift+F` | focus PROJECTS filter |
@@ -822,6 +829,7 @@ For `project rename` and `group rename`, at least one of the name, `--icon` or `
 | `group rename <group> [<name>]` | `[--project P] [--icon <name\|U+XXXX\|path>] [--color <swatch\|#rrggbb>]` | updated manual group name and/or icon and colour | `group_not_found`, `invalid_name` |
 | `group remove <group>` | `[--project P]` | removes folder, not worktrees; members become unassigned | `group_not_found` |
 | `worktree remove <worktree>` | `[--force] [--delete-branch]` | `{removed, terminals_closed, branch, branch_deleted, branch_kept_reason?, warnings:[], leftover_path?}` | `is_main_worktree`, `locked_worktree`, `caller_inside`, `dirty_worktree`, `git_failed` |
+| `worktree.hide` (wire only; app "Remove from list", user 2026-12-15) | `{id, hidden=true}` | the `Worktree` record (`hidden`); its terminals end; git and disk untouched | `is_main_worktree`, `worktree_not_found` |
 | `terminal new` | `[--worktree W \| --cwd DIR] [--title T] [--focus] [-- argv…]` | `Terminal {id, title, env, project?, worktree?, cwd, kind, harness?, running, exit_code?, persistence, focused}` (no argv = shell) | `worktree_not_found`, `spawn_failed` |
 | `terminal list` | `[--project P \| --worktree W]` | `[Terminal]` in tab order | — |
 | `terminal send <t> <text>` | `[--no-enter] [--force]` | `{sent:bytes}`; bracketed paste if mode 2004, Enter after 50 ms | `terminal_not_found`, `target_blocked` (needs `--force`), `not_running`, `input_overflow` |
@@ -1077,7 +1085,7 @@ Publication procedure (the canonical file always exists):
 
 1. `create_new <file>.tmp.<pid>` in the same directory → write → `sync_all`.
 2. **Copy** the current file to `<file>.bak` (temp + fsync + rename of the backup itself); the current file is never removed or renamed away.
-3. Replace: Unix `rename(tmp, file)` (atomic over the existing destination) followed by an fsync of the parent directory; Windows `ReplaceFileW(file, tmp, NULL, REPLACEFILE_IGNORE_MERGE_ERRORS)`, falling back to `MoveFileExW(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)` when the destination does not yet exist. On the documented `ReplaceFileW` partial-failure codes (`ERROR_UNABLE_TO_MOVE_REPLACEMENT[_2]`) the original is intact or recoverable from `.bak`, and the write is retried once.
+3. Replace: Unix `rename(tmp, file)` (atomic over the existing destination) followed by an fsync of the parent directory; Windows `std::fs::rename` (a superseding `MoveFileExW(MOVEFILE_REPLACE_EXISTING)`, POSIX-semantics `FileRenameInfoEx` when the destination is open), retried every 5 ms for up to 40 attempts on `ERROR_ACCESS_DENIED` / `ERROR_SHARING_VIOLATION` (another process, typically an antivirus scan, holds the temp or the destination without `FILE_SHARE_DELETE`). Not `ReplaceFileW`: while it replaces, readers opening the name get `ERROR_FILE_NOT_FOUND` or `ERROR_SHARING_VIOLATION`. The core's store and the app's (`ui.json`, `envs/`) share the retry (`zookeepr_proto::atomic`).
 4. On any failure the temp file is deleted.
 
 Load: a **missing** or unparsable primary → recover from `.bak` (a populated workspace is never mistaken for a new install when `.bak` exists); if the primary was unparsable it is first renamed to `<file>.corrupt-<unix>` (quarantined, never overwritten); both unusable → start empty and log loudly. `version` bump → one-shot migration ladder. Fault injection at each step is part of the store tests.
@@ -1155,7 +1163,7 @@ Hosted `ubuntu-22.04` runners retire on 2027-04-17, so every Linux job runs on `
 | `linux` | ubuntu-24.04, container `ubuntu:22.04@sha256:…` | setup Zig, rust-cache (key + Zig + ghostty versions), `just fetch`, apt deps, `cargo fmt --check`, `cargo clippy --locked --workspace --all-targets -- -D warnings`, `cargo test --locked --workspace`, musl `zookeepr` build, `just boundary-check` (`cargo tree`: app ↛ `zookeepr`, proto ↛ ghostty/ureq/any I/O crate), `just notices-check`, bindings-freshness check |
 | `smoke-2204` | ubuntu-24.04, clean `ubuntu:22.04` container with only runtime libs | unpack the built tarball, `zookeepr --version`, `zookeepr-app --smoke` under Xvfb, `ldd` shows no symbol newer than glibc 2.35 |
 | `windows` | windows-2025 | `just fetch` (ghostty zip + ConPTY), clippy `-D warnings`, tests (real ConPTY with the bundled DLL), build |
-| `mutants-pr` (D18a) | ubuntu-24.04, `pull_request` only | checkout with `fetch-depth: 0`; Zig and apt deps as in `linux`; the pinned `cargo-mutants` + `cargo-nextest` (`cargo install --locked`, cached on the pins); `just fetch`; (from M2.X2 also `just mutants-skips-check mutants-scope-check mutants-filter-check`); `ci/mutants-gate.sh pr <(git diff origin/main...)`, i.e. `cargo mutants --in-diff <(git diff origin/main...) --jobs 2`. **Any missed mutant in changed code fails the job**; a timeout counts as caught. Uploads `mutants.out` when it fails |
+| `mutants-pr-checks`, `mutants-pr-plan`, `mutants-pr-shard`, `mutants-pr` (D18a) | ubuntu-24.04, `pull_request` only | checkout with `fetch-depth: 0`; Zig and apt deps as in `linux` (checks and shards); the pinned `cargo-mutants` + `cargo-nextest` (`cargo install --locked`, cached on the pins); `just fetch`. `mutants-pr-checks`: `just mutants-skips-check mutants-scope-check mutants-filter-check mutants-selftest`. `mutants-pr-plan`: diffs against the PR's base commit once (artifact `mutants-pr-diff`) and sizes the matrix from the mutant count (`ci/mutants-pr-plan.sh`: ⌈count / 150⌉ shards, 1 to 16). `mutants-pr-shard` (`fail-fast: false`): `ci/mutants-gate.sh pr <diff> --shard k/n --sharding round-robin --no-shuffle`, i.e. `cargo mutants --in-diff … --jobs 2` under the test memory cap, uploading `mutants-pr-shard-k`. `mutants-pr` is the gate (`if: always()`): `ci/mutants-pr-merge.sh` over the shard results, and any needed job that did not succeed fails it. **Any missed mutant in changed code fails the gate**; a timeout counts as caught. `ci-passed` needs all four |
 | `mutants-canary` (D18a; added by **M2.X2**, not in M0) | ubuntu-24.04, when `ci/`, `justfile`, `.cargo/mutants.toml`, `.config/nextest.toml` or a workflow changes, and weekly | `just mutants-canary`: a seeded untested function must turn the gate red, its tested version green, and a hang-prone fixture must count as caught |
 | `int-linux` (D18b) | ubuntu-24.04, same pinned 22.04 container; `shard: [1, 2]` | `just test-int --partition hash:${shard}/2` at `ZOOKEEPR_TEST_SCALE=pr`, reusing the nextest archive built by `linux` (`just e2e-build`, `test-hooks` binaries). Required |
 | `e2e-linux` (D18b) | same container + lavapipe + `dbus-daemon`; `shard: [1, 2]` | `just e2e --tier fast --partition hash:${shard}/2`: the Linux fast tier (E2E-01 … E2E-12, E2E-14 at 10 MB, E2E-15 pseudo-WSL, E2E-16, E2E-17). Required |
@@ -1291,7 +1299,7 @@ exclude_globs = [                      # out of scope (D18a); exclusion wins ove
   "crates/zookeepr-vt/**",                 # glue over the C API; covered by recorded-stream snapshots
   "crates/zookeepr/src/pty/**",            # platform syscalls (rustix, ConPTY, job objects)
   "crates/zookeepr/src/ipc/platform/**",   # platform syscalls (sockets, peer credentials, detach)
-  "crates/zookeepr/src/store/sys.rs",      # platform syscalls inside an examined directory (fsync, ReplaceFileW)
+  "crates/zookeepr/src/store/sys.rs",      # platform syscalls inside an examined directory (fsync, rename)
   "crates/zookeepr/src/env/sys.rs",        # platform syscalls inside an examined directory (registry, environment blocks)
   "crates/zookeepr-app/src/ui/**",         # GPUI rendering; covered by the UI pixel tests
   "**/bindings_*.rs",                      # generated bindings
@@ -1328,7 +1336,7 @@ The app keeps its view-model logic in `vm/` (no `gpui` import, checked) and its 
 **Gate script exit rules** (`ci/mutants-gate.sh`, built on cargo-mutants' exit codes 0 clean, 2 missed, 3 timeouts only, 4 baseline failing, 5/6 bad diff, 1/70 usage or internal): `pr` mode passes on 0 and 3 when `outcomes.json` shows no missed mutant, so a timeout counts as caught; it fails on 2, 4, 5, 6, 1 and 70. A diff with no mutants (docs, tests, excluded code) exits 0. `shard` mode (nightly) passes on 0, 2 and 3 so that results are published, and fails on the rest.
 
 **CI.**
-- **PR** (`mutants-pr` in `ci.yml`, ubuntu-24.04): `cargo mutants --in-diff <(git diff origin/main...) --jobs 2` via the gate script. `fetch-depth: 0` makes `origin/main...` resolve. Only changed code is tested, so the cost scales with the PR.
+- **PR** (`mutants-pr-checks`, `-plan`, `-shard` and `mutants-pr` in `ci.yml`, ubuntu-24.04): `cargo mutants --in-diff <diff> --shard k/n --sharding round-robin --no-shuffle --jobs 2` via the gate script, with n = ⌈mutants in the diff / 150⌉ (1 to 16), so a large PR spreads over runners instead of hitting the 60 min job timeout (a diff of 1 889 mutants runs as 13 shards). The diff is `git diff <PR base sha>...HEAD`, computed once by the plan job and shared as an artifact; `mutants-pr` merges the shard results and fails on any missed mutant or any job that did not succeed. Only changed code is tested, so the cost scales with the PR.
 - **Nightly** (`mutants-nightly.yml`, M2.X2): `cargo mutants --shard k/8 --sharding round-robin --no-shuffle --jobs 2` for k = 0..7 (`fail-fast: false`, identical arguments in every shard), each uploading its `mutants.out` as `mutants-shard-k`. The baseline is not skipped, because `timeout_multiplier` needs it. `n` is chosen so every shard has ≥ 10 mutants and finishes in about 30 min; M2.X2 sets it from the measured mutant count. A `report` job (`if: always()`) downloads the shards, runs `ci/mutants-report.sh`, appends `report.md` to the job summary, uploads `mutants-report` (`report.md`, `report.html`, merged `outcomes`), and fails below 90 %.
 - **Release** (M5): `release.yml` job `mutation-gate` fetches the `mutants-report` of the tagged commit (dispatching the nightly workflow first if none exists) and requires ≥ 90 %.
 

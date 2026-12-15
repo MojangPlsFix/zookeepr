@@ -157,6 +157,8 @@ pub(crate) struct Shared {
     keeper: Shell,
     /// Long operations of the last 10 min (`worktree.create`, `worktree.remove`).
     pub(crate) ops: Mutex<Ops<Box<dyn FnMut() -> u32 + Send>>>,
+    /// The `test-hooks` hold points (none in other builds).
+    pub(crate) holds: super::hold::Holds,
 }
 
 /// The facts the terminals of a daemon described by `info` and serving `socket` need; `core` is `core serve`'s
@@ -211,6 +213,7 @@ impl Shared {
             git,
             keeper: Shell::off(),
             ops: Mutex::new(Ops::new(Box::new(crate::model::random_ids()))),
+            holds: super::hold::Holds::from_env(),
         }
     }
 

@@ -34,5 +34,7 @@ pub(crate) use window::*;
 pub(crate) use wrapper::*;
 
 pub use platform::WindowsPlatform;
+// zookeepr patch: the embedded-fonts-only text system for test harnesses.
+pub use direct_write::DirectWriteTextSystem;
 
 pub(crate) use windows::Win32::Foundation::HWND;

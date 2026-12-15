@@ -33,44 +33,45 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, Once, PoisonError};
+use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, Once, PoisonError, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use windows_sys::Wdk::System::Threading::{NtQueryInformationProcess, ProcessBasicInformation};
-use windows_sys::Win32::Foundation::{ERROR_MORE_DATA, FILETIME, GetLastError, HANDLE, HMODULE};
-use windows_sys::Win32::Security::{TOKEN_DUPLICATE, TOKEN_QUERY};
+use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::Storage::FileSystem::{ReadFile, WriteFile};
 use windows_sys::Win32::System::Console::{COORD, HPCON, SetConsoleCtrlHandler};
-use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
-use windows_sys::Win32::System::Environment::{
-    CreateEnvironmentBlock, DestroyEnvironmentBlock, ExpandEnvironmentStringsForUserW,
-};
 use windows_sys::Win32::System::IO::CancelSynchronousIo;
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_BREAKAWAY_OK, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectBasicProcessIdList, JobObjectExtendedLimitInformation,
-    QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
-};
-use windows_sys::Win32::System::LibraryLoader::{
-    GetModuleHandleW, GetProcAddress, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, SetInformationJobObject,
+    TerminateJobObject,
 };
 use windows_sys::Win32::System::Pipes::CreatePipe;
 use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
 use windows_sys::Win32::System::Threading::{
     CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList,
-    EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess, GetExitCodeProcess, GetProcessTimes, INFINITE,
-    InitializeProcThreadAttributeList, OpenProcess, OpenProcessToken, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE,
-    PROCESS_BASIC_INFORMATION, PROCESS_INFORMATION, PROCESS_NAME_WIN32, PROCESS_QUERY_INFORMATION,
-    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ, QueryFullProcessImageNameW, ResumeThread, STARTF_USESTDHANDLES,
-    STARTUPINFOEXW, TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
+    EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, INFINITE, InitializeProcThreadAttributeList,
+    PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, PROCESS_INFORMATION, ResumeThread, STARTF_USESTDHANDLES, STARTUPINFOEXW,
+    TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
 };
 
-use super::win_plan::{self, ProcInfo};
+use conpty::load;
+use env::user_env;
+use foreground::{job_processes, read_process};
+
+use super::win_plan;
 use super::{EXIT_DRAIN, Escalation, Exit, Foreground, KILL_GRACE, READ_BUFFER, Size, Spawn, escalation};
+
+mod conpty;
+mod env;
+mod foreground;
 
 /// Stack size of the reader, writer, waiter and console-close threads.
 const THREAD_STACK: usize = 128 * 1024;
+
+/// Bound on `ClosePseudoConsole` at exit (it returns once the console host has flushed and exited, in a few
+/// milliseconds normally); the output drain of [`EXIT_DRAIN`] follows it.
+const CLOSE_WAIT: Duration = Duration::from_secs(2);
 
 /// How often the waiter repeats `CancelSynchronousIo` until the reader has left `ReadFile`.
 const CANCEL_RETRY: Duration = Duration::from_millis(10);
@@ -97,78 +98,6 @@ static API: LazyLock<Result<ConPty, String>> = LazyLock::new(load);
 
 fn conpty() -> io::Result<&'static ConPty> {
     API.as_ref().map_err(|error| io::Error::other(error.clone()))
-}
-
-fn load() -> Result<ConPty, String> {
-    let beside = std::env::current_exe()
-        .map_err(|error| format!("no executable path: {error}"))
-        .and_then(|exe| {
-            exe.parent()
-                .map(|dir| dir.join("conpty"))
-                .ok_or_else(|| "no executable dir".to_owned())
-        });
-    let result = beside.and_then(|dir| load_bundled(&dir));
-    // Debug builds only: test binaries have no `conpty\` beside them, so they use the fetched bundle (build.rs).
-    #[cfg(debug_assertions)]
-    let result = match (result, option_env!("ZOOKEEPR_CONPTY_DEV_DIR")) {
-        (Err(_), Some(dev)) => load_bundled(Path::new(dev)),
-        (result, _) => result,
-    };
-    result.or_else(|why| {
-        tracing::warn!(%why, "bundled ConPTY unavailable; using the inbox ConPTY (conpty_inbox, status degraded)");
-        load_inbox()
-    })
-}
-
-fn load_bundled(dir: &Path) -> Result<ConPty, String> {
-    let console = dir.join("x64").join("OpenConsole.exe");
-    if !console.is_file() {
-        return Err(format!("{} is missing", console.display()));
-    }
-    let dll = dir.join("conpty.dll");
-    // SAFETY: `wide` is a NUL-terminated absolute path that outlives the call; the search flags keep conpty.dll's
-    // own imports to its directory and System32. A loaded module stays loaded for the life of the process.
-    let module = unsafe {
-        LoadLibraryExW(
-            wide(dll.as_os_str()).as_ptr(),
-            null_mut(),
-            LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32,
-        )
-    };
-    if module.is_null() {
-        return Err(format!("cannot load {}: {}", dll.display(), io::Error::last_os_error()));
-    }
-    entry_points(module, false)
-}
-
-fn load_inbox() -> Result<ConPty, String> {
-    // SAFETY: the name is a NUL-terminated wide string; kernel32 is loaded in every process and never unloaded.
-    let module = unsafe { GetModuleHandleW(wide(OsStr::new("kernel32.dll")).as_ptr()) };
-    if module.is_null() {
-        return Err(format!("kernel32.dll: {}", io::Error::last_os_error()));
-    }
-    entry_points(module, true)
-}
-
-fn entry_points(module: HMODULE, inbox: bool) -> Result<ConPty, String> {
-    let get = |name: &std::ffi::CStr| -> Result<Export, String> {
-        // SAFETY: `module` is a loaded module that stays loaded; `name` is a NUL-terminated C string.
-        unsafe { GetProcAddress(module, name.as_ptr().cast()) }.ok_or_else(|| format!("no {name:?} export"))
-    };
-    let (create, resize, close) = (
-        get(c"CreatePseudoConsole")?,
-        get(c"ResizePseudoConsole")?,
-        get(c"ClosePseudoConsole")?,
-    );
-    // SAFETY: these exports have exactly these signatures (consoleapi.h), in conpty.dll as in kernel32.
-    unsafe {
-        Ok(ConPty {
-            create: std::mem::transmute::<Export, CreatePc>(create),
-            resize: std::mem::transmute::<Export, ResizePc>(resize),
-            close: std::mem::transmute::<Export, ClosePc>(close),
-            inbox,
-        })
-    }
 }
 
 /// `conpty_inbox` when terminals run on the inbox ConPTY.
@@ -273,11 +202,15 @@ impl Console {
 
     /// Closes the console once, on a thread of its own: `ClosePseudoConsole` may wait for the console host to
     /// flush its output, which the reader keeps draining meanwhile.
-    fn close(&self) {
-        let Some(hpc) = self.handle().take() else { return };
+    fn close(&self) -> Option<mpsc::Receiver<()>> {
+        let hpc = self.handle().take()?;
         let close = self.api.close;
-        // SAFETY: `hpc` was taken out above, so it is open and closed exactly once, here.
-        let run = move || unsafe { close(hpc) };
+        let (closed, done) = mpsc::channel();
+        let run = move || {
+            // SAFETY: `hpc` was taken out above, so it is open and closed exactly once, here.
+            unsafe { close(hpc) };
+            let _ = closed.send(());
+        };
         if let Err(error) = thread::Builder::new()
             .name("pty-c".into())
             .stack_size(THREAD_STACK)
@@ -286,7 +219,9 @@ impl Console {
             tracing::warn!(%error, "no thread for ClosePseudoConsole; closing inline");
             // SAFETY: as above; the thread was not started, so this is the only close.
             unsafe { close(hpc) };
+            return None;
         }
+        Some(done)
     }
 }
 
@@ -761,14 +696,17 @@ where
 fn wait(shared: &Shared, reader: JoinHandle<()>, exited: impl FnOnce(Exit)) {
     // SAFETY: the process handle stays open while `shared` lives.
     unsafe { WaitForSingleObject(raw(&shared.process), INFINITE) };
-    let deadline = Instant::now() + EXIT_DRAIN;
     let mut state = shared.lock();
     state.exited = true;
     shared.changed.notify_all();
     drop(state);
-    // Close while draining: the console host flushes what the program wrote, exits, and the output pipe ends.
-    // A descendant still attached gets CTRL_CLOSE_EVENT.
-    shared.console.close();
+    // Close while draining: the console host flushes what the program wrote (OSC marks pass through only on its
+    // last render), exits, and the output pipe ends. A descendant still attached gets CTRL_CLOSE_EVENT. The drain
+    // bound starts once the close returned, so a slow console host under load never cuts the final output off.
+    if let Some(closed) = shared.console.close() {
+        let _ = closed.recv_timeout(CLOSE_WAIT);
+    }
+    let deadline = Instant::now() + EXIT_DRAIN;
     let state = shared.wait_until(shared.lock(), deadline, |state| state.reader_done);
     let mut done = state.reader_done;
     drop(state);
@@ -797,172 +735,6 @@ fn wait(shared: &Shared, reader: JoinHandle<()>, exited: impl FnOnce(Exit)) {
     exited(exit);
 }
 
-/// The live processes of `job`, as far as the first [`JOB_PROCESSES`] go.
-fn job_processes(job: &OwnedHandle) -> Vec<ProcInfo> {
-    #[repr(C)]
-    struct Ids {
-        assigned: u32,
-        listed: u32,
-        ids: [usize; JOB_PROCESSES],
-    }
-    let mut list = Ids {
-        assigned: 0,
-        listed: 0,
-        ids: [0; JOB_PROCESSES],
-    };
-    // SAFETY: `list` is a JOBOBJECT_BASIC_PROCESS_ID_LIST with room for JOB_PROCESSES ids, of the given size.
-    let ok = unsafe {
-        QueryInformationJobObject(
-            raw(job),
-            JobObjectBasicProcessIdList,
-            (&raw mut list).cast(),
-            size_of::<Ids>() as u32,
-            null_mut(),
-        )
-    };
-    // SAFETY: reading this thread's last error.
-    if ok == 0 && unsafe { GetLastError() } != ERROR_MORE_DATA {
-        return Vec::new();
-    }
-    let listed = (list.listed as usize).min(JOB_PROCESSES);
-    list.ids[..listed]
-        .iter()
-        .filter_map(|&pid| u32::try_from(pid).ok().and_then(proc_info))
-        .collect()
-}
-
-/// An open process handle.
-fn open(pid: u32, access: u32) -> io::Result<OwnedHandle> {
-    // SAFETY: plain call; a non-null result is a new handle owned only here.
-    let handle = unsafe { OpenProcess(access, 0, pid) };
-    if handle.is_null() {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: as above.
-    Ok(unsafe { owned(handle) })
-}
-
-fn basic_info(process: &OwnedHandle) -> io::Result<PROCESS_BASIC_INFORMATION> {
-    // SAFETY: an all-zero PROCESS_BASIC_INFORMATION is a valid out-parameter.
-    let mut basic: PROCESS_BASIC_INFORMATION = unsafe { zeroed() };
-    // SAFETY: `basic` is writable for the given size.
-    let status = unsafe {
-        NtQueryInformationProcess(
-            raw(process),
-            ProcessBasicInformation,
-            (&raw mut basic).cast(),
-            size_of::<PROCESS_BASIC_INFORMATION>() as u32,
-            null_mut(),
-        )
-    };
-    if status < 0 {
-        return Err(io::Error::other(format!(
-            "NtQueryInformationProcess: NTSTATUS {status:#010x}"
-        )));
-    }
-    Ok(basic)
-}
-
-fn image_path(process: &OwnedHandle) -> io::Result<String> {
-    let mut path = [0u16; 1024];
-    let mut len = path.len() as u32;
-    // SAFETY: `path` is writable for `len` units.
-    check(unsafe { QueryFullProcessImageNameW(raw(process), PROCESS_NAME_WIN32, path.as_mut_ptr(), &raw mut len) })?;
-    Ok(String::from_utf16_lossy(&path[..len as usize]))
-}
-
-fn proc_info(pid: u32) -> Option<ProcInfo> {
-    let process = open(pid, PROCESS_QUERY_LIMITED_INFORMATION).ok()?;
-    let basic = basic_info(&process).ok()?;
-    let mut times = [FILETIME {
-        dwLowDateTime: 0,
-        dwHighDateTime: 0,
-    }; 4];
-    let [created, exited, kernel, user] = &mut times;
-    // SAFETY: four writable FILETIMEs.
-    check(unsafe { GetProcessTimes(raw(&process), created, exited, kernel, user) }).ok()?;
-    let image = image_path(&process).ok()?;
-    Some(ProcInfo {
-        pid,
-        parent: u32::try_from(basic.InheritedFromUniqueProcessId).unwrap_or(0),
-        started: (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime),
-        name: image.rsplit('\\').next().unwrap_or_default().to_owned(),
-    })
-}
-
-/// `UNICODE_STRING` on x64.
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct UnicodeString {
-    length: u16,
-    maximum: u16,
-    buffer: usize,
-}
-
-/// Where the x64 PEB keeps `ProcessParameters`, and where those keep `CurrentDirectory.DosPath` and
-/// `CommandLine` (winternl.h layouts).
-const PEB_PARAMETERS: usize = 0x20;
-const PARAMETERS_CWD: usize = 0x38;
-const PARAMETERS_COMMAND_LINE: usize = 0x70;
-
-/// Reads a `T` from `address` in `process`.
-fn read_remote<T: Copy>(process: &OwnedHandle, address: usize) -> io::Result<T> {
-    let mut value = std::mem::MaybeUninit::<T>::uninit();
-    let mut read = 0usize;
-    // SAFETY: `value` is writable for size_of::<T>() bytes; the remote address is only read by the kernel.
-    check(unsafe {
-        ReadProcessMemory(
-            raw(process),
-            address as *const c_void,
-            value.as_mut_ptr().cast(),
-            size_of::<T>(),
-            &raw mut read,
-        )
-    })?;
-    if read != size_of::<T>() {
-        return Err(io::Error::from(io::ErrorKind::UnexpectedEof));
-    }
-    // SAFETY: the kernel wrote all size_of::<T>() bytes; `T` is plain data (integers) here.
-    Ok(unsafe { value.assume_init() })
-}
-
-fn read_remote_string(process: &OwnedHandle, string: UnicodeString) -> io::Result<Vec<u16>> {
-    let mut units = vec![0u16; usize::from(string.length) / 2];
-    if units.is_empty() {
-        return Ok(units);
-    }
-    let mut read = 0usize;
-    // SAFETY: `units` is writable for `length` bytes.
-    check(unsafe {
-        ReadProcessMemory(
-            raw(process),
-            string.buffer as *const c_void,
-            units.as_mut_ptr().cast(),
-            usize::from(string.length),
-            &raw mut read,
-        )
-    })?;
-    units.truncate(read / 2);
-    Ok(units)
-}
-
-/// `pid`'s program name, command line and current directory, read from its process parameters.
-fn read_process(pid: u32) -> io::Result<Foreground> {
-    let process = open(pid, PROCESS_QUERY_INFORMATION | PROCESS_VM_READ)?;
-    let image = image_path(&process)?;
-    let peb = basic_info(&process)?.PebBaseAddress as usize;
-    let parameters: usize = read_remote(&process, peb + PEB_PARAMETERS)?;
-    let cwd = read_remote_string(&process, read_remote(&process, parameters + PARAMETERS_CWD)?)?;
-    let line = read_remote_string(&process, read_remote(&process, parameters + PARAMETERS_COMMAND_LINE)?)?;
-    let cwd = String::from_utf16_lossy(&cwd);
-    Ok(Foreground {
-        pid,
-        comm: win_plan::program_name(&image).to_owned(),
-        cmdline: win_plan::split(&line),
-        cwd: PathBuf::from(win_plan::trim_cwd(&cwd)),
-    })
-}
-
 /// The daemon's environment refreshed from the registry ([`win_plan::refresh_env`]); the daemon's own when the
 /// user's block cannot be built.
 pub(super) fn refreshed_env() -> Vec<(OsString, OsString)> {
@@ -973,56 +745,4 @@ pub(super) fn refreshed_env() -> Vec<(OsString, OsString)> {
             std::env::vars_os().collect()
         }
     }
-}
-
-/// The user and system variables as a new logon gets them (`CreateEnvironmentBlock` reads the registry and joins
-/// the system and user `PATH`), with a `PATH` that still holds `%VAR%` references expanded.
-fn user_env() -> io::Result<Vec<(OsString, OsString)>> {
-    let mut token = null_mut();
-    // SAFETY: `token` is writable; on success the handle is new and owned only here.
-    check(unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &raw mut token) })?;
-    // SAFETY: as above.
-    let token = unsafe { owned(token) };
-    let mut block: *mut c_void = null_mut();
-    // SAFETY: `block` is writable; on success it points at a double-NUL-terminated UTF-16 block freed below.
-    check(unsafe { CreateEnvironmentBlock(&raw mut block, raw(&token), 0) })?;
-    let mut env = Vec::new();
-    let mut at = block.cast::<u16>().cast_const();
-    // SAFETY: the block is a sequence of NUL-terminated entries ending with an empty one; every read stays inside.
-    unsafe {
-        while *at != 0 {
-            let len = (0..).take_while(|&i| *at.add(i) != 0).count();
-            let entry = std::slice::from_raw_parts(at, len);
-            // `=C:`-style names start with `=`: split at the first `=` after the first unit.
-            if let Some(eq) = entry.iter().skip(1).position(|&unit| unit == u16::from(b'=')) {
-                let (name, value) = (&entry[..=eq], &entry[eq + 2..]);
-                env.push((OsString::from_wide(name), OsString::from_wide(value)));
-            }
-            at = at.add(len + 1);
-        }
-        DestroyEnvironmentBlock(block);
-    }
-    for (name, value) in &mut env {
-        if name.eq_ignore_ascii_case("PATH") && value.encode_wide().any(|unit| unit == u16::from(b'%')) {
-            // userenv can leave references to late-added variables such as ProgramFiles in PATH.
-            *value = expand(value, &token)?;
-        }
-    }
-    Ok(env)
-}
-
-fn expand(value: &OsStr, token: &OwnedHandle) -> io::Result<OsString> {
-    let source = wide(value);
-    let mut expanded = vec![0u16; 32 * 1024];
-    // SAFETY: `source` is NUL-terminated and `expanded` writable for its length.
-    check(unsafe {
-        ExpandEnvironmentStringsForUserW(
-            raw(token),
-            source.as_ptr(),
-            expanded.as_mut_ptr(),
-            expanded.len() as u32,
-        )
-    })?;
-    let len = expanded.iter().position(|&unit| unit == 0).unwrap_or(expanded.len());
-    Ok(OsString::from_wide(&expanded[..len]))
 }

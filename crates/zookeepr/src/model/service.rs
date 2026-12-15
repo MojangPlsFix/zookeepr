@@ -367,6 +367,17 @@ impl<I: FnMut() -> u32> Service<I> {
         })
     }
 
+    /// `worktree.hide` / unhide: durable before it returns (hiding forgets terminal records, which decides resume).
+    pub fn set_worktree_hidden(&mut self, reference: &str, hidden: bool) -> Result<Outcome<Vec<TermId>>, ErrorBody> {
+        self.apply(Durability::Sync, |ws, _| {
+            let SyncOutcome {
+                terminals_closed,
+                events,
+            } = ws.set_worktree_hidden(reference, hidden)?;
+            Ok((terminals_closed, events))
+        })
+    }
+
     /// A worktree's git status (M2.G4): runtime only, never written.
     pub fn set_worktree_status(
         &mut self,

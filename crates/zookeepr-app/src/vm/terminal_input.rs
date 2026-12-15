@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use zookeepr_vt::{
     CellWidth, Mode,
-    input::{Key as VtKey, KeyEvent, Mods, MouseButton},
+    input::{Key as VtKey, KeyAction, KeyEvent, Mods, MouseButton},
     render::Cell,
     text::{Gesture, Scroll, Selection},
 };
@@ -72,6 +72,31 @@ pub fn route_key<'a>(keymap: &Keymap, chord: Option<Chord>, stroke: Stroke<'a>) 
     key_press(stroke).map_or(KeyRoute::Ignore, KeyRoute::Pty)
 }
 
+/// What a key press in the focused terminal is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Press {
+    /// A global chord or a key for the PTY ([`route_key`]).
+    Key,
+    /// Text for the input handler: AltGr (Windows: Ctrl+Alt) or the key after a dead key.
+    Text,
+    /// A dead key (Windows); the platform composes it with the next key (`^` `e` is `ê`).
+    Dead,
+}
+
+/// `prefer_text`: GPUI's `prefer_character_input`; `after_dead`: the last press was [`Press::Dead`]. Windows only
+/// commits the composition when the next press reaches its input handler.
+pub fn press_kind(stroke: Stroke<'_>, prefer_text: bool, after_dead: bool) -> Press {
+    let modified = stroke.ctrl || stroke.alt || stroke.super_key;
+    if prefer_text {
+        return if modified { Press::Text } else { Press::Dead };
+    }
+    if after_dead && !modified && stroke.key_char.is_some() {
+        Press::Text
+    } else {
+        Press::Key
+    }
+}
+
 /// A key press described to libghostty's encoder, which encodes it once in the mode the program asked for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KeyPress<'a> {
@@ -91,6 +116,16 @@ impl<'a> KeyPress<'a> {
             text: self.text,
             unshifted: self.unshifted,
             ..KeyEvent::press(self.key)
+        }
+    }
+
+    /// The same key's release. Legacy modes encode it to nothing; win32-input mode (ConPTY's mode 9001) needs it,
+    /// because the console host never makes up a key-up and reads a press after an unreleased press of the same
+    /// key as more than one keystroke; the kitty protocol reports it when the program asks for key events.
+    pub fn release(&self) -> KeyEvent<'a> {
+        KeyEvent {
+            action: KeyAction::Release,
+            ..self.event()
         }
     }
 }

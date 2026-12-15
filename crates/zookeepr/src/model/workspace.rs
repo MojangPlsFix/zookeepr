@@ -222,6 +222,7 @@ impl Workspace {
             default_branch,
             order,
             worktrees: vec![WorktreeMeta {
+                hidden: false,
                 path: root,
                 alias: None,
                 group: None,

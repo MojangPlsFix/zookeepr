@@ -1,0 +1,185 @@
+//! Group membership from the app (M2.U5; D31, AC-PAL-13): `Move worktree to group…` opens a palette step listing
+//! the worktree's project's groups (its own group left out) and, for a grouped worktree, `No group`; the chosen row
+//! is P8's `worktree.move {id, group}` (`none` unassigns, R2). `Remove group` sends `group.remove {project, group}`
+//! at once: the members stay, unassigned, so nothing is destroyed and no dialog asks (AC-MODAL-30).
+
+use zookeepr_proto::model::{NONE, ProjectView, Worktree};
+
+use crate::vm::edit::Request;
+use crate::vm::palette::{Group, Lead, PaletteItem};
+use crate::vm::tree::{IconDraw, icon_draw};
+use serde_json::json;
+
+/// The key prefix of a group row.
+const GROUP_ROW: &str = "group:";
+/// The key of the `No group` row.
+const NO_GROUP_ROW: &str = "nogroup";
+/// PROPOSED (no `[copy]` key yet): the unassign row.
+pub const NO_GROUP: &str = "No group";
+
+/// The open `Move worktree to group…` step.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MoveToGroup {
+    worktree: String,
+    items: Vec<PaletteItem>,
+}
+
+impl MoveToGroup {
+    /// The step for `worktree` of `project`; `None` when there is nowhere to move it (no other group, not grouped).
+    /// Group rows lead with the group's glyph (the default folder otherwise, or for an image icon).
+    pub fn new(
+        project: &ProjectView,
+        worktree: &Worktree,
+        curated: &[(&str, char)],
+        folder: char,
+    ) -> Option<MoveToGroup> {
+        let groups = &project.project.groups;
+        let own = worktree
+            .group
+            .as_deref()
+            .filter(|g| groups.iter().any(|x| x.name == *g));
+        let mut items: Vec<PaletteItem> = groups
+            .iter()
+            .filter(|g| Some(g.name.as_str()) != own)
+            .map(|g| {
+                let glyph = match icon_draw(g.icon.as_ref(), curated) {
+                    Some(IconDraw::Glyph(c)) => c,
+                    _ => folder,
+                };
+                PaletteItem::new(format!("{GROUP_ROW}{}", g.name), g.name.clone())
+                    .group(Group::Choices)
+                    .lead(Lead::Icon(glyph))
+            })
+            .collect();
+        if own.is_some() {
+            items.push(
+                PaletteItem::new(NO_GROUP_ROW, NO_GROUP)
+                    .group(Group::Choices)
+                    .lead(Lead::Blank),
+            );
+        }
+        (!items.is_empty()).then(|| MoveToGroup {
+            worktree: worktree.id.as_str().to_owned(),
+            items,
+        })
+    }
+
+    pub fn items(&self) -> Vec<PaletteItem> {
+        self.items.clone()
+    }
+
+    /// The request of the chosen row `key`; `None` for a key that is not one of the step's rows.
+    pub fn resolve(&self, key: &str) -> Option<Request> {
+        self.items.iter().find(|i| i.id == key)?;
+        let group = if key == NO_GROUP_ROW {
+            NONE
+        } else {
+            key.strip_prefix(GROUP_ROW)?
+        };
+        Some(Request {
+            method: "worktree.move",
+            params: json!({ "id": self.worktree, "group": group }),
+        })
+    }
+}
+
+/// `Remove group`: `group.remove {project, group}`.
+pub fn remove_group(project: &str, group: &str) -> Request {
+    Request {
+        method: "group.remove",
+        params: json!({ "project": project, "group": group }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn project() -> ProjectView {
+        serde_json::from_value(
+            json!({"env": "native", "id": "p_1", "name": "app", "root": "/src/app", "kind": "git",
+            "order": 0, "groups": [{"name": "Experiments", "icon": {"nf": "flask"}}, {"name": "Later"},
+                                   {"name": "Pics", "icon": {"image": "/i/a.png"}}]}),
+        )
+        .expect("project")
+    }
+
+    fn worktree(group: Option<&str>) -> Worktree {
+        serde_json::from_value(
+            json!({"id": "w_1", "project": "p_1", "env": "native", "name": "fix", "path": "/src/fix",
+            "main": false, "order": 1, "group": group}),
+        )
+        .expect("worktree")
+    }
+
+    const CURATED: &[(&str, char)] = &[("flask", 'F')];
+
+    fn rows(step: &MoveToGroup) -> Vec<(String, String, Lead)> {
+        step.items()
+            .into_iter()
+            .map(|i| (i.id.into_owned(), i.title.into_owned(), i.lead))
+            .collect()
+    }
+
+    #[test]
+    fn an_ungrouped_worktree_lists_every_group() {
+        let step = MoveToGroup::new(&project(), &worktree(None), CURATED, 'D').expect("step");
+        assert_eq!(
+            rows(&step),
+            [
+                ("group:Experiments".into(), "Experiments".into(), Lead::Icon('F')),
+                ("group:Later".into(), "Later".into(), Lead::Icon('D')),
+                ("group:Pics".into(), "Pics".into(), Lead::Icon('D')),
+            ]
+        );
+        assert!(step.items().iter().all(|i| i.group == Group::Choices));
+        assert_eq!(
+            step.resolve("group:Later"),
+            Some(Request {
+                method: "worktree.move",
+                params: json!({"id": "w_1", "group": "Later"})
+            })
+        );
+        assert_eq!(step.resolve("nogroup"), None, "not a row of this step");
+        assert_eq!(step.resolve("group:Nope"), None);
+        assert_eq!(step.resolve("worktree.move"), None);
+    }
+
+    #[test]
+    fn a_grouped_worktree_leaves_out_its_group_and_offers_no_group() {
+        let step = MoveToGroup::new(&project(), &worktree(Some("Later")), CURATED, 'D').expect("step");
+        let keys: Vec<String> = rows(&step).into_iter().map(|(k, _, _)| k).collect();
+        assert_eq!(keys, ["group:Experiments", "group:Pics", "nogroup"]);
+        assert_eq!(rows(&step)[2], ("nogroup".into(), NO_GROUP.into(), Lead::Blank));
+        assert_eq!(
+            step.resolve("nogroup").map(|r| r.params),
+            Some(json!({"id": "w_1", "group": "none"}))
+        );
+        // A group that is not (or no longer) one of the project's counts as ungrouped.
+        let step = MoveToGroup::new(&project(), &worktree(Some("Gone")), CURATED, 'D').expect("step");
+        assert_eq!(step.items().len(), 3);
+    }
+
+    #[test]
+    fn nowhere_to_move_is_no_step() {
+        let mut p = project();
+        p.project.groups.truncate(1);
+        assert_eq!(
+            MoveToGroup::new(&p, &worktree(Some("Experiments")), CURATED, 'D').map(|s| s.items().len()),
+            Some(1)
+        );
+        p.project.groups.clear();
+        assert!(MoveToGroup::new(&p, &worktree(None), CURATED, 'D').is_none());
+    }
+
+    #[test]
+    fn remove_sends_project_and_group() {
+        assert_eq!(
+            remove_group("p_1", "Later"),
+            Request {
+                method: "group.remove",
+                params: json!({"project": "p_1", "group": "Later"})
+            }
+        );
+    }
+}

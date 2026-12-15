@@ -1,0 +1,21 @@
+# docs/ui/FIXTURES.md `s-edit-empty-name`: c3-edit-project + `keys "ctrl-a"`, `keys "backspace"`, `keys "enter"`.
+# Empty-name error line; the modal stays; no `project.rename` request.
+id = "s-edit-empty-name"
+available = "M2"
+base = "base-c3"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]
+
+[[step]]
+dispatch = "project.rename"
+target = "p_zookeepr"
+
+[[step]]
+keys = "ctrl-a"
+
+[[step]]
+keys = "backspace"
+
+[[step]]
+keys = "enter"

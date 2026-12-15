@@ -1,0 +1,13 @@
+# docs/ui/FIXTURES.md §7.5 `s-tab-long-title`: c3-main, the active tab `t_update_ui_plan` sets the 71-character OSC
+# title below, prefixed with a braille spinner glyph and a space.
+id = "s-tab-long-title"
+available = "M1"
+base = "c3-main"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]
+
+[[delta]]
+op = "set"
+id = "t_update_ui_plan"
+fields = { osc_title = "⠋ Update the UI section of docs/PLAN.md to match the round 3 design notes" }

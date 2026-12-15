@@ -12,6 +12,9 @@
 //! - `SHIM_FAIL=<file>` (relative to `$ZOOKEEPR_HOME`): while `<file>` exists, an invocation whose arguments
 //!   contain the file's first line (any invocation when it is empty) prints `fatal: git-shim: forced failure` and
 //!   exits 128 without running git.
+//! - `SHIM_GIT_CONFIG=<file>` (relative to `$ZOOKEEPR_HOME`): the real git runs with
+//!   `GIT_CONFIG_GLOBAL=$ZOOKEEPR_HOME/<file>`, the fixture's isolated global config (testing/E2E.md §2.3), which a
+//!   bootstrap entry cannot name before `<h>` exists.
 
 use std::ffi::OsString;
 use std::io::{Read, Write};
@@ -103,7 +106,11 @@ fn run(args: &[OsString], text: &[String]) -> i32 {
         eprintln!("git-shim: ZOOKEEPR_TEST_REAL_GIT is not set");
         return 127;
     };
-    match Command::new(real).args(args).status() {
+    let mut git = Command::new(real);
+    if let (Some(home), Some(file)) = (var("ZOOKEEPR_HOME"), var("SHIM_GIT_CONFIG")) {
+        git.env("GIT_CONFIG_GLOBAL", PathBuf::from(home).join(file));
+    }
+    match git.args(args).status() {
         Ok(status) => status.code().unwrap_or(128),
         Err(err) => {
             eprintln!("git-shim: cannot run the real git: {err}");
@@ -129,6 +136,8 @@ fn main() {
             "LC_ALL": var("LC_ALL"),
             "GIT_TERMINAL_PROMPT": var("GIT_TERMINAL_PROMPT"),
             "GIT_OPTIONAL_LOCKS": var("GIT_OPTIONAL_LOCKS"),
+            "GIT_CONFIG_NOSYSTEM": var("GIT_CONFIG_NOSYSTEM"),
+            "SHIM_GIT_CONFIG": var("SHIM_GIT_CONFIG"),
         },
     });
     #[cfg(windows)]

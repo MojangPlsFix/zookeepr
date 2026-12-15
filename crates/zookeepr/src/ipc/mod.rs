@@ -4,7 +4,8 @@
 //! owns `core.lock`, the bind, the accept thread, the timer thread and the daemon's terminals; `conn` runs the
 //! reader and writer threads of one client (stream 0, and its attach streams routed to the terminals, M1.T9);
 //! `hub` is the client registry, event fan-out with the global `seq`, the idle load and the terminals' host;
-//! `clock` is the daemon clock (real or virtual); `client` is the CLI side of `core status|stop|restart`;
+//! `clock` is the daemon clock (real or virtual), `hold` the `test-hooks` hold points; `client` is the CLI side of
+//! `core status|stop|restart`;
 //! `core_file` is the running daemon's `core.json` (pushed settings and display facts, the clean-exit mark);
 //! `keeper` launches a WSL daemon's Windows-side keeper and `keepalive` is that keeper (`core keepalive`).
 //! Platform syscalls (socket types, `SO_PEERCRED`, boot facts, SIGTERM) live in `platform`.
@@ -17,6 +18,7 @@ mod conn;
 pub mod core_file;
 pub mod daemon;
 pub mod fs_list;
+pub mod hold;
 mod hub;
 pub mod keepalive;
 pub mod keeper;

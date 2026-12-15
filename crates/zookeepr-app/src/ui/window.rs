@@ -73,6 +73,16 @@ fn sys_create_new_synced(path: &Path, bytes: &[u8]) -> io::Result<()> {
     file.sync_all()
 }
 
+/// `rename(2)`; on Windows a superseding rename retried while another process's handle blocks it (D53,
+/// `zookeepr_proto::atomic`, the same publication as the core's store).
+fn sys_rename(from: &Path, to: &Path) -> io::Result<()> {
+    if cfg!(windows) {
+        zookeepr_proto::atomic::rename_retrying(|| fs::rename(from, to), std::thread::sleep)
+    } else {
+        fs::rename(from, to)
+    }
+}
+
 fn sys_rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
     // `hard_link` fails with `AlreadyExists` instead of replacing, on every platform.
     fs::hard_link(from, to)?;
@@ -102,7 +112,7 @@ impl UiFs for StdUiFs {
     }
 
     fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
-        fs::rename(from, to)
+        sys_rename(from, to)
     }
 
     fn rename_noreplace(&self, from: &Path, to: &Path) -> io::Result<()> {

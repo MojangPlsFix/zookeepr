@@ -309,6 +309,9 @@ body_line_height = 20       # f3:89
 buttons_margin_top = 24     # f3:90
 buttons_gap = 8             # f3:90
 button_height = 28          # f3:91
+option_margin_top = 12      # PROPOSED (user 2026-12-15 checkbox): the "Also delete branch" row under the sentence
+option_box = 14             # PROPOSED: checkbox square (metrics.icon_box), 1 px line_strong border, codicon check in fg_strong when checked
+option_gap = 8              # PROPOSED: box to label
 
 [metrics.palette]
 width = 560                 # R14; PLAN §Palette; f3:69
@@ -688,17 +691,19 @@ confirm_title_quit_stop = "Quit and stop all terminals?"   # accepted default (u
 confirm_body_quit_stop = "Every terminal in every environment stops and its program ends."   # accepted default (user, 2026-12-14)
 confirm_action_quit_stop = "Stop all terminals"      # accepted default (user, 2026-12-14)
 confirm_title_remove_worktree = "Remove a worktree?"   # PROPOSED (M2.U3): R13 structure of the close dialogs (AC-MODAL-38)
-confirm_body_remove_worktree = "Removing {worktree} deletes its folder{tabs}; the branch {branch} is kept."   # PROPOSED; {tabs} = "" | " and closes its tab" | " and closes its {n} tabs"; detached: no branch clause
-confirm_action_remove_worktree = "Remove worktree"     # PROPOSED: keeps the branch (D35)
-confirm_action_remove_delete_branch = "Remove and delete branch"   # PROPOSED: --delete-branch (safe -d), offered when the branch is not the default one
+confirm_body_remove_worktree = "Remove from list hides {worktree}{tabs}; its folder and branch stay. Delete worktree also deletes its folder."   # PROPOSED (user decision 2026-12-15: two meanings, one sentence each); {tabs} = "" | " and closes its tab" | " and closes its {n} tabs"
+confirm_action_hide_worktree = "Remove from list"     # user 2026-12-15: worktree.hide; folder, git worktree and branch stay
+confirm_action_delete_worktree = "Delete worktree"    # user 2026-12-15: git worktree remove (the red action)
+confirm_option_delete_branch = "Also delete branch {branch}"   # user 2026-12-15: checkbox, off by default, applies to Delete only (--delete-branch); not offered for the default branch
+confirm_body_hide_running = "{program} is still running in {worktree}. Removing it from the list stops it."   # PROPOSED: Remove from list while a program runs (title copy.confirm_title_running)
 confirm_title_discard = "Discard uncommitted changes?"   # PROPOSED: after the core's dirty_worktree refusal
-confirm_body_discard = "{worktree} has uncommitted changes. Removing it anyway discards them."   # PROPOSED
-confirm_action_discard = "Discard and remove"          # PROPOSED: worktree.remove --force
+confirm_body_discard = "{worktree} has uncommitted changes. Deleting it anyway discards them."   # PROPOSED
+confirm_action_discard = "Discard and delete"          # PROPOSED: worktree.remove --force
 confirm_title_remove_project = "Remove a project?"     # PROPOSED
 confirm_body_remove_project = "{project} leaves the list{tabs}; nothing on disk changes."   # PROPOSED; {tabs} = "" | " and its tab closes" | " and its {n} tabs close"
 confirm_action_remove_project = "Remove project"       # PROPOSED
 notice_creating = "Creating {branch}…"                 # PROPOSED: term.notice while worktree.create runs
-notice_removing = "Removing {worktree}…"               # PROPOSED: term.notice while worktree.remove runs
+notice_deleting = "Deleting {worktree}…"               # PROPOSED: term.notice while worktree.remove runs
 notice_create_failed = "Could not create {branch}: {message}"   # PROPOSED
 notice_remove_failed = "Could not remove {name}: {message}"     # PROPOSED: worktree or project refusal (timeout, caller_inside, …)
 notice_main_refused = "{worktree} is the main checkout and stays."   # PROPOSED: is_main_worktree
@@ -741,6 +746,7 @@ settings_actions = ["Open config", "Manage agent skills", "Open logs folder"]  #
 palette_rename_tab_path = "Rename tab ›"       # PROPOSED: palette step path, by symmetry with "New worktree ›" (AC-TABS-23)
 palette_zoom_row = "Zoom: {percent} %"         # user decision 2026-12-14: one row per type.zoom step, sets the terminal zoom (AC-A11Y-09)
 palette_ui_zoom_row = "UI zoom: {percent} %"   # user decision 2026-12-14: one row per type.zoom step, sets the rail, panel and tab strip text zoom
+palette_environment_row = "Environment: {name}"  # palette chooser row per rail environment (M1.U17, D37); a `Label: value` choice row (AC-COPY-03)
 skills_statuses = ["Not installed", "Installed", "Update available", "Modified by you"]  # D47
 skills_actions = ["Install", "Update", "Remove"]  # D47; at most one per row (AC-PANEL-35)
 skills_start_env = "Start {distro} to manage skills"  # stopped environment on the Agent skills page (AC-PANEL-38)
@@ -756,4 +762,5 @@ forbidden_phrases = [                          # DESIGN-NOTES §2 tropes 8, 9, 1
 ]
 forbidden_characters = ["!"]                   # R17 "No exclamation marks" (status glyph "!" is a glyph, not copy)
 proper_nouns = ["zookeepr", "WSL", "Windows", "Linux", "Ubuntu", "Arch", "Claude", "Claude Code", "Codex", "Copilot", "Pi", "omp",
-                "Sonnet", "Symbols Nerd Font", "Nerd Font", "PNG", "SVG", "ConPTY", "Start", "Explorer", "Enter"]  # sentence-case check allow-list
+                "Sonnet", "Symbols Nerd Font", "Nerd Font", "PNG", "SVG", "ConPTY", "Start", "Explorer", "Enter",
+                "UI"]  # sentence-case check allow-list; "UI" (acronym) for copy.palette_ui_zoom_row, user zoom decision 2026-12-14

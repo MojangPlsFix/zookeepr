@@ -12,8 +12,10 @@ use crate::conn::env::Update;
 use crate::ui::{test_ids::ui_id, theme};
 use crate::vm::close::{Action, Dialog};
 use crate::vm::projects::tab_worktree;
+use crate::vm::remove::HideWorktree;
 use crate::vm::remove::{
-    self, DISMISS, HostOs, Notice, NoticeKind, Refusal, WorktreeFacts, on_remove_error, on_removed,
+    self, DISMISS, HostOs, Notice, NoticeKind, Refusal, WorktreeFacts, hide_step, on_hide_error, on_remove_error,
+    on_removed,
 };
 use crate::vm::tree::RowKey;
 
@@ -116,6 +118,14 @@ impl RootView {
             Action::RemoveWorktree(request) => remove::remove_failed(&request.name, &not_connected(&conn.spec.name)),
             Action::RemoveProject { id, name } if conn.remove_project(&id, &name) => return,
             Action::RemoveProject { name, .. } => remove::remove_failed(&name, &not_connected(&conn.spec.name)),
+            // Unconfirmed, the programs in its tabs are read first (`Update::HideChecked`).
+            Action::HideWorktree(request) if !request.checked && conn.check_hide(&request) => return,
+            Action::HideWorktree(request)
+                if request.checked && conn.hide_worktree(&request.id, &request.name, true) =>
+            {
+                return;
+            }
+            Action::HideWorktree(request) => remove::remove_failed(&request.name, &not_connected(&conn.spec.name)),
             Action::CloseTab { .. } | Action::QuitAndStop => return,
         });
         cx.notify();
@@ -144,8 +154,7 @@ impl RootView {
                 self.notice = None;
                 if selected {
                     self.feed_tree(env, cx);
-                    let id = worktree.id.as_str().to_owned();
-                    self.projects.update(cx, |p, cx| p.select(&id, cx));
+                    self.open_worktree(worktree.id.as_str(), window, cx);
                     // A new worktree opens one focused shell tab (user 2026-12-14); a reused one is only opened.
                     if created {
                         self.open_tab(Some(worktree.path.as_str()), window, cx);
@@ -168,9 +177,73 @@ impl RootView {
             Update::ProjectRemoveFailed { name, message } => {
                 self.notice = Some(remove::remove_failed(&name, &message));
             }
+            Update::HideChecked(request) => self.hide_checked(env, request, window, cx),
+            Update::WorktreeShown(id) => {
+                if selected {
+                    self.feed_tree(env, cx);
+                    self.open_worktree(&id, window, cx);
+                }
+            }
+            Update::WorktreeHideFailed { name, code, message } => {
+                self.notice = Some(on_hide_error(&name, code, &message));
+            }
             _ => {}
         }
         cx.notify();
+    }
+
+    /// The terminals were read again before "Remove from list": a program running in one of the worktree's tabs
+    /// asks first, else the worktree is hidden now.
+    fn hide_checked(&mut self, env: usize, request: HideWorktree, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(conn) = self.session.as_ref().map(|s| &s.envs[env]) else {
+            return;
+        };
+        let Some(path) = conn
+            .worktrees()
+            .iter()
+            .find(|w| w.id.as_str() == request.id)
+            .map(|w| w.path.clone())
+        else {
+            return;
+        };
+        let running: Vec<String> = conn
+            .terminals
+            .iter()
+            .filter(|t| t.running && tab_worktree(&t.worktree, &t.cwd) == path.as_str())
+            .filter_map(|t| t.foreground.clone().filter(|f| !f.is_empty()))
+            .collect();
+        match hide_step(&request, &running) {
+            Some(dialog) => self.open_dialog(dialog, window, cx),
+            None => self.send_removal(
+                Action::HideWorktree(HideWorktree {
+                    checked: true,
+                    ..request
+                }),
+                cx,
+            ),
+        }
+    }
+
+    /// The new-worktree step's existing checkout: opened, or first listed again when it was removed from the list
+    /// (user 2026-12-15; [`Update::WorktreeShown`] opens it).
+    pub(super) fn open_checkout(&mut self, worktree: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let hidden = self.session.as_mut().and_then(|s| {
+            let conn = &mut s.envs[s.selected];
+            let w = conn
+                .worktrees()
+                .iter()
+                .find(|w| w.id.as_str() == worktree && w.hidden)?;
+            let name = w.display_name().to_owned();
+            Some((conn.hide_worktree(worktree, &name, false), name, conn.spec.name.clone()))
+        });
+        match hidden {
+            None => self.open_worktree(worktree, window, cx),
+            Some((true, ..)) => {}
+            Some((false, name, env)) => {
+                self.notice = Some(remove::remove_failed(&name, &not_connected(&env)));
+                cx.notify();
+            }
+        }
     }
 
     /// The link of a running create or remove ended: no result comes for it.

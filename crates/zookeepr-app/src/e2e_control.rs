@@ -27,9 +27,9 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Entity, HeadlessAppContext, IntoElement, Keystroke, Modifiers, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, OperatingSystem, PlatformInput, Point, Render, Window, WindowOptions,
-    px, size,
+    AnyWindowHandle, App, AppContext as _, Entity, HeadlessAppContext, IntoElement, KeyUpEvent, Keystroke, Modifiers,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, OperatingSystem, PlatformInput, Point, Render, Window,
+    WindowOptions, px, size,
 };
 use serde_json::{Value, json};
 
@@ -44,7 +44,7 @@ use crate::vm::close::{QuitProgress, TrayCommand, TrayHost};
 use crate::vm::config::Section;
 use crate::vm::e2e_control::{
     Backend, Predicate, Request, ToastOp, TrayItem, WindowOp, centre, event, parse, phase_name, reply_err, reply_ok,
-    screen_lines, type_keystroke,
+    screen_lines, tab_entry, type_keystroke,
 };
 use crate::vm::tray::{MENU, MenuItem};
 
@@ -54,6 +54,9 @@ pub use crate::vm::e2e_control::{FLAG, STDIO};
 const IDLE: Duration = Duration::from_millis(50);
 /// The `wait` poll interval (E2E.md §2.12: ≤ 10 ms).
 const POLL: Duration = Duration::from_millis(10);
+/// The most ready work one settle runs: a frame at `motion.max_fps` (60). A real event loop handles input between
+/// tasks; running until parked instead would hold every request behind an output flood that never parks.
+const TURN: Duration = Duration::from_millis(16);
 /// Lines of mirror text a query reports.
 const SCREEN_LINES: usize = 200;
 
@@ -209,6 +212,8 @@ struct Driver {
     ids: Vec<UiIdRecord>,
     /// The window whose scale was set to 1 (TEST-PLAN §1.2 rule 2).
     scaled: Option<AnyWindowHandle>,
+    /// When [`Driver::pump`] last drew: while work keeps arriving, frames come at most every [`TURN`].
+    drawn_at: Option<Instant>,
     thief: Rc<Cell<Option<AnyWindowHandle>>>,
     platform_log: Rc<RefCell<Vec<Value>>>,
     out: StdoutLock<'static>,
@@ -273,6 +278,7 @@ impl Driver {
             tray,
             ids: Vec::new(),
             scaled: None,
+            drawn_at: None,
             thief: Rc::default(),
             platform_log: Rc::default(),
             out: std::io::stdout().lock(),
@@ -294,7 +300,7 @@ impl Driver {
     /// Serves requests until the app quits or stdin closes; returns why.
     fn serve(&mut self, lines: &Receiver<String>) -> &'static str {
         loop {
-            self.pump();
+            let busy = self.pump();
             if self.exiting() {
                 return "quit";
             }
@@ -303,6 +309,7 @@ impl Driver {
                     let reply = self.handle(&line);
                     self.say(&reply);
                 }
+                Err(TryRecvError::Empty) if busy => {}
                 Err(TryRecvError::Empty) => std::thread::park_timeout(IDLE),
                 Err(TryRecvError::Disconnected) => return "stdin closed",
             }
@@ -537,12 +544,31 @@ impl Driver {
         self.cx.update(|cx| root.read(cx).quit_progress()) == Some(QuitProgress::Exit)
     }
 
-    /// Runs ready work, draws the window and delivers its next-frame callbacks (the test platform's vsync).
-    fn pump(&mut self) {
-        self.cx.run_until_parked();
+    /// Runs ready work for at most [`TURN`]; true when work is still waiting (the app did not park).
+    fn settle(&mut self) -> bool {
+        let executor = self.cx.background_executor().clone();
+        let Some(dispatcher) = executor.dispatcher().as_test() else {
+            self.cx.run_until_parked();
+            return false;
+        };
+        let start = Instant::now();
+        while dispatcher.tick(false) {
+            if start.elapsed() >= TURN {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Runs a turn of ready work, draws the window and delivers its next-frame callbacks (the test platform's
+    /// vsync); true when work is still waiting. A busy app draws at most once a [`TURN`], as the real one draws at
+    /// most at `motion.max_fps`, and what the frame started runs in the next turn; a settled app draws on every call
+    /// and settles again, so a reply sees the frame's effects.
+    fn pump(&mut self) -> bool {
+        let busy = self.settle();
         let Some(window) = self.window() else {
             self.ids.clear();
-            return;
+            return busy;
         };
         if self.scaled != Some(window) {
             // A new window: scale 1, and OS focus as a desktop gives a shown window (the test platform gives none).
@@ -552,11 +578,15 @@ impl Driver {
             self.log(json!({"window": "shown"}));
             self.cx.run_until_parked();
         }
+        if busy && self.drawn_at.is_some_and(|at| at.elapsed() < TURN) {
+            return true;
+        }
+        self.drawn_at = Some(Instant::now());
         self.draw(window);
         let _ = self
             .cx
             .update_window(window, |_, window, cx| window.simulate_next_frame(cx));
-        self.cx.run_until_parked();
+        busy || self.settle()
     }
 
     fn draw(&mut self, window: AnyWindowHandle) {
@@ -569,13 +599,15 @@ impl Driver {
         if let Ok(ids) = drawn {
             self.ids = ids;
         }
-        self.cx.run_until_parked();
     }
 
+    /// A key pressed and released, as a keyboard delivers it: the release matters to the terminal's win32-input
+    /// mode (ConPTY), which reads two presses without a release in between as more keystrokes.
     fn dispatch_key(&mut self, window: AnyWindowHandle, keystroke: Keystroke) -> Result<(), String> {
         self.cx
             .update_window(window, |_, window, cx| {
-                window.dispatch_keystroke(keystroke, cx);
+                window.dispatch_keystroke(keystroke.clone(), cx);
+                window.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke }), cx);
             })
             .map_err(|e| format!("dispatch: {e:#}"))
     }
@@ -593,6 +625,7 @@ impl Driver {
     /// The centre of the first visible `ui_id` of a fresh frame.
     fn point(&mut self, window: AnyWindowHandle, ui_id: &str) -> Result<Point<gpui::Pixels>, String> {
         self.draw(window);
+        self.settle();
         let record = self
             .ids
             .iter()
@@ -642,8 +675,17 @@ impl Driver {
                         .terminals()
                         .iter()
                         .find(|t| t.id.as_str() == id)
-                        .map(|t| t.title.clone());
-                    json!({"active": active.as_deref() == Some(id.as_str()), "title": title, "id": id})
+                        .map(|t| t.title.as_str());
+                    let mirror = r.terminal_view(&id).map(|v| {
+                        let v = v.read(cx);
+                        (v.paints(), v.text(SCREEN_LINES).unwrap_or_default())
+                    });
+                    tab_entry(
+                        &id,
+                        title,
+                        active.as_deref() == Some(id.as_str()),
+                        mirror.as_ref().map(|(paints, text)| (*paints, text.as_str())),
+                    )
                 })
                 .collect();
             let view = active.as_deref().and_then(|id| r.terminal_view(id));
@@ -679,7 +721,7 @@ impl Driver {
                 .map(|w| json!({"id": w.id.as_str(), "branch": w.branch, "path": w.path.as_str(), "main": w.main}))
                 .collect();
             let dialog = r.dialog(cx).map(|d| {
-                json!({"title": d.title, "body": d.body, "action": d.confirm,
+                json!({"title": d.title, "body": d.body, "action": d.confirm, "option": d.option,
                        "alternate": d.alternate.as_ref().map(|a| a.label.clone())})
             });
             let notice = r

@@ -15,7 +15,7 @@
 )]
 
 use zookeepr_proto::model::{ProjectView, Worktree};
-use zookeepr_proto::worktree::Branches;
+use zookeepr_proto::worktree::{BranchInfo, Branches};
 
 use crate::vm::keymap::Keymap;
 use crate::vm::new_worktree::{Branch, Checkout, Source, branch_end, tilde};
@@ -146,8 +146,8 @@ pub fn harness_of(key: &str) -> Option<Harness> {
 }
 
 /// The new-worktree step's source from `worktree.branches` (M2.P9): its base, then every local and `origin`
-/// branch; a local one checked out in a listed worktree opens it, the others show counters and age at `now_ms`
-/// (Unix ms).
+/// branch but the `origin` ones a local branch tracks (its row stands for both, FIXTURES f3-reuse); a local one
+/// checked out in a listed worktree opens it, the others show counters and age at `now_ms` (Unix ms).
 pub fn branches_source(
     project: &ProjectView,
     worktrees: &[Worktree],
@@ -155,18 +155,32 @@ pub fn branches_source(
     answer: &Branches,
     now_ms: u64,
 ) -> Source {
+    let tracked = |b: &BranchInfo| {
+        answer
+            .branches
+            .iter()
+            .any(|l| l.upstream.as_deref() == Some(b.name.as_str()))
+    };
     let branches = answer
         .branches
         .iter()
+        .filter(|b| !(b.remote && tracked(b)))
         .map(|b| {
+            // A checkout the app has not listed yet still opens (AC-WT-08); the core adds it on reuse.
             let checkout = b
                 .worktree
                 .as_ref()
-                .and_then(|id| worktrees.iter().find(|w| w.id == *id))
-                .map(|w| Checkout {
-                    worktree: w.id.as_str().to_owned(),
-                    alias: w.alias.clone(),
-                    path: tilde(w.path.as_str(), home),
+                .map(|id| match worktrees.iter().find(|w| w.id == *id) {
+                    Some(w) => Checkout {
+                        worktree: w.id.as_str().to_owned(),
+                        alias: w.alias.clone(),
+                        path: Some(tilde(w.path.as_str(), home)),
+                    },
+                    None => Checkout {
+                        worktree: id.as_str().to_owned(),
+                        alias: None,
+                        path: None,
+                    },
                 });
             let end = match checkout {
                 Some(_) => None,
@@ -203,7 +217,7 @@ pub fn worktree_source(project: &ProjectView, worktrees: &[Worktree], home: &str
                 checkout: Some(Checkout {
                     worktree: w.id.as_str().to_owned(),
                     alias: w.alias.clone(),
-                    path: tilde(w.path.as_str(), home),
+                    path: Some(tilde(w.path.as_str(), home)),
                 }),
                 end: None,
             })
@@ -247,6 +261,7 @@ mod tests {
 
     fn worktree(id: &str, project: &str, name: &str, branch: Option<&str>, main: bool) -> Worktree {
         Worktree {
+            hidden: false,
             id: id.parse().expect("worktree id"),
             project: project.parse().expect("project id"),
             env: EnvId::Wsl("Ubuntu".into()),
@@ -398,7 +413,6 @@ mod tests {
 
     #[test]
     fn branches_source_from_worktree_branches() {
-        use zookeepr_proto::worktree::BranchInfo;
         const DAY: u64 = 86_400_000;
         let now = 1_000 * DAY;
         let info = |name: &str, remote, worktree: Option<&str>, behind, days: Option<u64>| BranchInfo {
@@ -418,8 +432,12 @@ mod tests {
             base: "origin/main".into(),
             branches: vec![
                 info("feat/login", false, Some("w_00000002"), 0, Some(1)),
-                info("feat/login-sso", false, None, 3, Some(5)),
+                BranchInfo {
+                    upstream: Some("origin/feat/login-sso".into()),
+                    ..info("feat/login-sso", false, None, 3, Some(5))
+                },
                 info("gone", false, Some("w_00000009"), 0, None),
+                info("origin/feat/login-sso", true, None, 0, Some(1)),
                 info("origin/hotfix/login-fix", true, None, 0, Some(2)),
             ],
         };
@@ -437,7 +455,7 @@ mod tests {
             .branches
             .iter()
             .map(|b| {
-                let path = b.checkout.as_ref().map(|c| c.path.as_str());
+                let path = b.checkout.as_ref().and_then(|c| c.path.as_deref());
                 (b.name.as_str(), b.remote, path, b.end.as_deref())
             })
             .collect();
@@ -449,6 +467,15 @@ mod tests {
                 ("gone", false, None, None),
                 ("origin/hotfix/login-fix", true, None, Some("2d")),
             ]
+        );
+        // AC-WT-08: a checkout the app has not listed still opens, by its id, with no path to show.
+        assert_eq!(
+            source.branches[2].checkout,
+            Some(Checkout {
+                worktree: "w_00000009".into(),
+                alias: None,
+                path: None
+            })
         );
         let login = source.branches[0].checkout.as_ref().expect("checkout");
         assert_eq!(
@@ -480,14 +507,17 @@ mod tests {
             Some(Checkout {
                 worktree: "w_00000002".into(),
                 alias: Some("Login rework".into()),
-                path: "/src/Login rework".into()
+                path: Some("/src/Login rework".into())
             })
         );
-        assert_eq!(source.branches[0].checkout.as_ref().map(|c| c.path.as_str()), Some("~"));
+        assert_eq!(
+            source.branches[0].checkout.as_ref().and_then(|c| c.path.as_deref()),
+            Some("~")
+        );
         assert!(source.branches.iter().all(|b| !b.remote && b.end.is_none()));
         let no_default = worktree_source(&project(P, "zookeepr", None, None), &worktrees, "");
         assert_eq!(
-            no_default.branches[0].checkout.as_ref().map(|c| c.path.as_str()),
+            no_default.branches[0].checkout.as_ref().and_then(|c| c.path.as_deref()),
             Some("/src/zookeepr")
         );
     }

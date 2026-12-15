@@ -1,0 +1,9 @@
+# docs/ui/FIXTURES.md `s-update-refused`: c3-main + wsl:Ubuntu answers the hello with `refused { code =
+# "proto_mismatch", have = N-2, live_terminals = 4 }`. The AC tests connect a fake bridge sending that frame
+# (tests/ui/state.rs); the harness has no `core` step yet.
+id = "s-update-refused"
+available = "M1"
+base = "c3-main"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]

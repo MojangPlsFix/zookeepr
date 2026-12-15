@@ -9,8 +9,8 @@ Rules (each violation prints `test-policy: <rule>: <message>`):
                    the justfile or a ci/ script (a flaky test is fixed, never retried)
   fast-no-testkit  no `fast_*` test target (the mutation suite, which runs per mutant) names `zookeepr_testkit`, in its
                    root file or in the modules under the directory of the same stem
-The testkit boundary rule (`just boundary-check`) and `just no-test-hooks` run next to this script in the job; the
-`e2e-coverage`/`ui-coverage` lints and the quarantine checks join in M2.X5 and M2.B1.
+The testkit boundary rule (`just boundary-check`), `just no-test-hooks` and the `just e2e-coverage`/`just ui-coverage`
+lints (ci/e2e-coverage.py, ci/ui-coverage.py) run next to this script in the job; the quarantine checks join in M2.B1.
 """
 import json
 import re

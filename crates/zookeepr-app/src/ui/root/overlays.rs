@@ -1,0 +1,233 @@
+//! The palette and its steps: opening and closing it, the chooser steps (`New worktree…`, `Go to project…`),
+//! their picks and commands, and the `Add project…` path step.
+
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use gpui::{AppContext as _, Context, Focusable as _, Window};
+use zookeepr_proto::worktree::Branches;
+
+use super::{RootEvent, RootView, not_connected};
+use crate::ui::palette::{PaletteEvent, PaletteView};
+use crate::vm::jump::{EnvProjects, GoToProject};
+use crate::vm::new_worktree::Command as WorktreeCommand;
+use crate::vm::palette::{Mode, Outcome, Palette, Step, routed_prefix};
+use crate::vm::rail::{RailAction, env_label};
+use crate::vm::tabs::Harness;
+use crate::vm::{jump, tabs as tabs_vm};
+
+impl RootView {
+    /// `worktree.create` (`Ctrl+Shift+N`): the `New worktree ›` step for the current worktree's project.
+    pub(super) fn open_new_worktree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let tree = self.projects.read(cx).tree();
+        let Some(current) = tree.selected().map(|w| w.project.as_str().to_owned()) else {
+            return;
+        };
+        self.open_new_worktree_in(&current, window, cx);
+    }
+
+    /// The `New worktree ›` step for project `id` of the selected environment (also a tree row's `+`).
+    pub(super) fn open_new_worktree_in(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = &self.session else { return };
+        let conn = s.env();
+        let Some(project) = conn.projects().iter().find(|p| p.project.id.as_str() == id) else {
+            return;
+        };
+        let home = conn.welcome.as_ref().map_or("", |w| w.env.home.as_str());
+        let source = jump::worktree_source(project, conn.worktrees(), home);
+        self.open_palette(Palette::text(Step::NewWorktree(source), ""), window, cx);
+        // The local and `origin` branches (M2.P9) replace the worktrees' branches when they arrive.
+        if let Some(s) = self.session.as_mut() {
+            s.envs[s.selected].worktree_branches(id);
+        }
+    }
+
+    /// `worktree.branches` answered: the open new-worktree step of `project` lists them, and a Create its Enter
+    /// held runs now.
+    pub(super) fn branches_arrived(
+        &mut self,
+        env: usize,
+        project: &str,
+        branches: &Branches,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(s), Some(view)) = (&self.session, &self.palette) else {
+            return;
+        };
+        let conn = &s.envs[env];
+        let Some(view_project) = conn.projects().iter().find(|p| p.project.id.as_str() == project) else {
+            return;
+        };
+        let home = conn.welcome.as_ref().map_or("", |w| w.env.home.as_str());
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+        let source = jump::branches_source(view_project, conn.worktrees(), home, branches, now);
+        if let Some(Outcome::Worktree(command)) = view.update(cx, |view, cx| view.set_source(source, cx)) {
+            self.close_palette(window, cx);
+            self.worktree_command(command, window, cx);
+        }
+    }
+
+    /// `project.goto`: every connected environment's projects (AC-PAL-19).
+    pub(super) fn open_go_to_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = &self.session else { return };
+        let labels: Vec<String> = s.envs.iter().map(|e| env_label(&e.spec.id, &e.spec.name)).collect();
+        let envs: Vec<EnvProjects<'_>> = s
+            .envs
+            .iter()
+            .zip(&labels)
+            .map(|(e, label)| EnvProjects {
+                env: &e.spec.id,
+                label,
+                projects: e.projects(),
+            })
+            .collect();
+        let go_to = GoToProject::new(&envs);
+        self.open_palette(Palette::open(Mode::GoToProject, go_to.items()), window, cx);
+        self.go_to = Some(go_to);
+    }
+
+    /// The new-tab chooser in the palette (AC-TABS-21): the programs on PATH, the last-used kind preselected.
+    pub(super) fn open_chooser(&mut self, chooser: tabs_vm::Chooser, window: &mut Window, cx: &mut Context<Self>) {
+        let items = jump::harness_items(&chooser.entries, &self.keymap);
+        let mut palette = Palette::open(Mode::NewTab, items);
+        palette.select(&jump::harness_key(chooser.preselected()));
+        self.open_palette(palette, window, cx);
+    }
+
+    /// Go to project's choice: its environment becomes the selected one, then the project the current one.
+    pub(super) fn go_to_project(&mut self, env: String, project: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.rail_action(RailAction::SelectEnv(env), window, cx);
+        self.projects.update(cx, |p, cx| p.select_project(project, cx));
+        self.focus_terminal(window, cx);
+    }
+
+    /// A chosen palette row that is not an action: a worktree jump or a program for a new tab.
+    pub(super) fn pick(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if let Some(worktree) = jump::worktree_of(key) {
+            self.open_worktree(worktree, window, cx);
+            return true;
+        }
+        if let Some(harness) = jump::harness_of(key) {
+            match harness {
+                Harness::Shell => self.new_tab(window, cx),
+                // Agent tabs start with M3 (A4); the chooser lists only what the daemon reports.
+                other => tracing::warn!("cannot start {} tabs yet", other.name()),
+            }
+            return true;
+        }
+        false
+    }
+
+    /// The new-worktree step's choice: create (UI creates focus) or open the existing checkout.
+    pub(super) fn worktree_command(&mut self, command: WorktreeCommand, window: &mut Window, cx: &mut Context<Self>) {
+        match command {
+            WorktreeCommand::Open { worktree } => self.open_checkout(&worktree, window, cx),
+            WorktreeCommand::Create { project, branch, from } => {
+                if let Some(s) = self.session.as_mut() {
+                    let sent = s.envs[s.selected].create_worktree(&project, &branch, Some(&from), false);
+                    self.creating(&branch, sent, cx);
+                }
+            }
+            WorktreeCommand::Existing { project, branch } => {
+                if let Some(s) = self.session.as_mut() {
+                    let sent = s.envs[s.selected].create_worktree(&project, &branch, None, true);
+                    self.creating(&branch, sent, cx);
+                }
+            }
+        }
+    }
+
+    pub(super) fn open_palette(&mut self, palette: Palette, window: &mut Window, cx: &mut Context<Self>) {
+        self.chooser = None;
+        self.start_prompt = None;
+        self.go_to = None;
+        let view = cx.new(|cx| PaletteView::new(palette, cx));
+        cx.subscribe(&view, |this, _, event: &PaletteEvent, _| match event {
+            PaletteEvent::Complete(prefix) => {
+                if let Some(s) = this.session.as_mut() {
+                    // Completed where the path would be added (M2.P7): a WSL UNC prefix by its distro.
+                    let (env, path) = crate::conn::project_target(prefix, &s.envs[s.selected].spec.id);
+                    let routed = routed_prefix(prefix, path);
+                    if let Some(conn) = s.envs.iter_mut().find(|e| e.spec.id == env) {
+                        conn.fs_complete(prefix, &routed);
+                    }
+                }
+            }
+        })
+        .detach();
+        self.note_invoker(window, cx);
+        window.focus(&view.focus_handle(cx), cx);
+        self.palette = Some(view);
+        cx.notify();
+    }
+
+    /// Before a palette or dialog opens over nothing: whether its invoker is the focused tree.
+    pub(super) fn note_invoker(&mut self, window: &Window, cx: &Context<Self>) {
+        if self.palette.is_none() && self.dialog.is_none() {
+            self.overlay_from_tree = self.projects.read(cx).is_focused(window);
+        }
+    }
+
+    /// Focus back to the invoker of the closed palette or dialog: the tree it was opened from, else the terminal.
+    pub(super) fn restore_invoker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.overlay_from_tree) {
+            self.projects.update(cx, |p, cx| p.refocus(window, cx));
+        } else {
+            self.focus_terminal(window, cx);
+        }
+    }
+
+    /// Opens a palette text step with its starting text in the field (selected when `select`).
+    pub(super) fn open_text(&mut self, palette: Palette, select: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_palette(palette, window, cx);
+        if let Some(view) = &self.palette {
+            view.update(cx, |view, cx| view.prefill(select, window, cx));
+        }
+    }
+
+    pub(super) fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.palette = None;
+        self.chooser = None;
+        self.start_prompt = None;
+        self.go_to = None;
+        self.restore_invoker(window, cx);
+        cx.notify();
+    }
+
+    /// Opens the add-project step (`Add project ›`, paths completed through `fs.complete`).
+    pub(super) fn open_add_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_text(Palette::text(Step::AddProject, ""), false, window, cx);
+    }
+
+    /// The text a step submitted: `project.add {path}`, or the tab's new name (`terminal.update {id, title}`).
+    pub(super) fn submit_step(&mut self, step: &Mode, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        match (step, self.session.as_mut()) {
+            (Mode::Text(Step::AddProject), Some(s)) => {
+                // A WSL UNC path goes to its distro's core with the Linux path (M2.P7); an environment the app
+                // does not list leaves the path to the selected core, which names the right one when it refuses.
+                let (env, path) = crate::conn::project_target(text, &s.envs[s.selected].spec.id);
+                let (at, path) = match s.envs.iter().position(|e| e.spec.id == env) {
+                    Some(at) => (at, path),
+                    None => (s.selected, text.to_owned()),
+                };
+                // Nothing is sent to an environment that is not connected (a stopped distro): say so (P2-2).
+                if !s.envs[at].add_project(&path) {
+                    let message = not_connected(&s.envs[at].spec.name);
+                    self.add_project_failed(text, &message, window, cx);
+                }
+            }
+            (Mode::Text(Step::AddProject), None) => cx.emit(RootEvent::AddProject(text.to_owned())),
+            (Mode::Text(Step::RenameTab(id)), Some(s)) => {
+                s.tabs.update(cx, |tabs, cx| tabs.rename(id, text, cx));
+            }
+            _ => {}
+        }
+    }
+
+    /// `project.add` refused `path`: the step opens again with `message` under the field.
+    pub fn add_project_failed(&mut self, path: &str, message: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_text(Palette::failed(path, message), false, window, cx);
+    }
+}

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use zookeepr_app::vm::{
     config,
-    keymap::{Chord, DEFAULT_KEYS, Focus, Key, Keymap, Route, dispatch},
+    keymap::{Chord, DEFAULT_KEYS, Focus, Key, KeyLayout, Keymap, Route, dispatch},
     palette::{Mode, Palette, PaletteItem},
 };
 
@@ -56,52 +56,46 @@ fn ac_key_01_defaults_equal_spec_keys() {
     assert_eq!(map.bindings().count(), bound);
 }
 
-/// Quick launch (user decision 2026-12-14, AC-TABS-25): `Ctrl+Shift+1` … `Ctrl+Shift+5` arrive from GPUI as
-/// `Ctrl+!` … `Ctrl+%` (Shift dropped, the US layout's shifted digit row) and are matched back to their chords;
-/// nothing else is rewritten.
+/// Quick launch (user decision 2026-12-14, AC-TABS-25) from the digit row on US and French AZERTY layouts: GPUI
+/// reports `Ctrl+Shift+1` … `Ctrl+Shift+5` as `Ctrl+!` … `Ctrl+%` on US (Shift dropped from the symbol) and as
+/// `Ctrl+1` … `Ctrl+5` on French (the digits are the shifted characters there), as the platform mappers report.
 #[test]
-fn quick_launch_chords_survive_gpuis_shifted_digits() {
-    let map = Keymap::defaults();
-    for (symbol, digit, id) in [
-        ('!', '1', Some("tab.new_shell")),
-        ('@', '2', Some("tab.new_claude")),
-        ('#', '3', Some("tab.new_codex")),
-        ('$', '4', Some("tab.new_omp")),
-        ('%', '5', Some("tab.new_pi")),
-        ('^', '6', None),
-        ('&', '7', None),
-        ('*', '8', None),
-        ('(', '9', None),
-        (')', '0', None),
-    ] {
-        let arrived = Chord::ctrl(Key::Char(symbol)).unshift_digit();
-        assert_eq!(arrived, Chord::ctrl_shift(Key::Char(digit)), "{symbol}");
-        assert_eq!(map.action_for(arrived), id, "{symbol}");
-    }
-    // Other chords, and shifted symbols without Ctrl or with Shift still set, pass through unchanged.
-    for chord in [
-        c("Ctrl+Shift+P"),
-        c("Ctrl+1"),
-        c("Ctrl++"),
-        c("Ctrl+="),
-        c("Ctrl+Shift+!"),
-        Chord::bare(Key::Char('!')),
-        c("Alt+!"),
-        c("Ctrl+Tab"),
-    ] {
-        assert_eq!(chord.unshift_digit(), chord, "{chord}");
-    }
-    let ctrl_alt = Chord {
-        alt: true,
-        ..Chord::ctrl(Key::Char('@'))
-    };
-    assert_eq!(
-        ctrl_alt.unshift_digit(),
-        Chord {
-            alt: true,
-            ..Chord::ctrl_shift(Key::Char('2'))
-        }
+fn quick_launch_follows_the_digit_row_on_us_and_french() {
+    let ids = [
+        "tab.new_shell",
+        "tab.new_claude",
+        "tab.new_codex",
+        "tab.new_omp",
+        "tab.new_pi",
+    ];
+    let us = KeyLayout::new(
+        ['1', '2', '3', '4', '5', '6']
+            .into_iter()
+            .zip("!@#$%^".chars())
+            .map(|(digit, symbol)| (digit, Chord::ctrl(Key::Char(symbol)))),
     );
+    let fr = KeyLayout::new(['1', '2', '3', '4', '5', '6'].map(|digit| (digit, Chord::ctrl(Key::Char(digit)))));
+    for (layout, arrivals) in [(us, "!@#$%"), (fr, "12345")] {
+        let (map, warnings) = Keymap::defaults().with_layout(layout);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        for (symbol, id) in arrivals.chars().zip(ids) {
+            let chord = Chord::ctrl(Key::Char(symbol));
+            assert_eq!(map.action_for(chord), Some(id), "{chord}");
+            assert_eq!(
+                dispatch(&map, false, Focus::Terminal, chord),
+                Route::Global(id),
+                "{chord}"
+            );
+        }
+        // The sixth key is unbound and stays the terminal's, and so does the chord as written.
+        for free in ["Ctrl+^", "Ctrl+6", "Ctrl+Shift+1"] {
+            assert_eq!(
+                dispatch(&map, false, Focus::Terminal, c(free)),
+                Route::Terminal,
+                "{free}"
+            );
+        }
+    }
 }
 
 /// `Ctrl+Shift+*` style patterns from `keys.rules`.

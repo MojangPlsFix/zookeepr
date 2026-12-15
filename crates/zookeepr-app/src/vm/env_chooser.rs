@@ -19,7 +19,7 @@ use crate::vm::{
     rail::{EnvButton, EnvState},
 };
 
-/// Prefix of a palette title (`Environment: Arch`).
+/// Prefix of a palette title (`Environment: Arch`): `copy.palette_environment_row` up to its `{name}`.
 pub const TITLE_PREFIX: &str = "Environment: ";
 /// The id of the accept row of a start confirmation.
 pub const START: &str = "env.start";
@@ -249,6 +249,17 @@ mod tests {
     };
     use std::collections::BTreeSet;
 
+    #[test]
+    fn title_prefix_is_the_copy_row_template() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/ui/ui-spec.toml");
+        let spec: toml::Table =
+            toml::from_str(&std::fs::read_to_string(&path).expect("read ui-spec.toml")).expect("parse ui-spec.toml");
+        let row = spec["copy"]["palette_environment_row"]
+            .as_str()
+            .expect("copy.palette_environment_row");
+        assert_eq!(row, format!("{TITLE_PREFIX}{{name}}"));
+    }
+
     fn rail(distros: &[(&str, EnvState)], hidden: &[&str]) -> Vec<EnvButton> {
         RailModel::build(&RailInput {
             native: Some(EnvState::Connected),
@@ -258,6 +269,7 @@ mod tests {
                 .map(|(name, state)| Distro {
                     name: (*name).into(),
                     state: *state,
+                    guid: None,
                 })
                 .collect(),
             hidden: hidden.iter().map(|s| (*s).into()).collect(),

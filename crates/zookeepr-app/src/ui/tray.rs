@@ -150,9 +150,11 @@ impl TrayApp {
                         }
                     });
                 }),
-                // The icon goes with every way out (tray Quit, quit-and-stop, the last answer of a `core.stop`).
-                cx.on_app_quit(|this, _| {
+                // The icon goes with every way out (tray Quit, quit-and-stop, the last answer of a `core.stop`), and
+                // `ui.json` and the environment snapshots are written (PLAN §Atomic writes: flush on clean exit).
+                cx.on_app_quit(|this, cx| {
                     this.icon = None;
+                    this.root.update(cx, |root, _| root.flush());
                     async {}
                 }),
             ];

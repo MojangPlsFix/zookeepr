@@ -1,0 +1,208 @@
+//! Zoom (D30a, M1.U8), the panel's width and visibility, the keymap, and the window bounds and `ui.json` writes
+//! (M1.U3).
+
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use gpui::{Context, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Window, WindowBounds};
+
+use super::{RootView, UiZoom};
+use crate::vm::keymap::{KeyLayout, Keymap};
+use crate::vm::metrics::{CellMetrics, ZoomState, ZoomTarget};
+use crate::vm::panel::Press;
+use crate::vm::ui_state::{Rect, SAVE_DEBOUNCE_MS};
+use crate::vm::{panel as panel_vm, ui_state};
+
+impl RootView {
+    /// Both zoom levels as stored (clamped to the table).
+    pub fn zoom(&self) -> ZoomState {
+        self.ui.zoom_state()
+    }
+
+    /// The terminal cell of `config [terminal]` at the current terminal zoom, in whole px at scale 1 (advance,
+    /// height): the font every terminal view is given.
+    pub fn terminal_cell(&self) -> Option<(u32, u32)> {
+        CellMetrics::terminal(self.font, self.ui.zoom_state().terminal, 1.0).map(|m| (m.advance, m.height))
+    }
+
+    /// `Ctrl+wheel` over a terminal: `steps` zoom steps on the terminal level (positive zooms in).
+    pub fn zoom_terminal_by(&mut self, steps: i32, cx: &mut Context<Self>) {
+        self.change_zoom(cx, |zoom| zoom.step(ZoomTarget::Terminal, steps));
+    }
+
+    /// Applies `change` to the zoom levels; a change reaches the terminal views and the chrome and is written to
+    /// `ui.json` (debounced).
+    pub(super) fn change_zoom(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut ZoomState) -> bool) {
+        let mut zoom = self.ui.zoom_state();
+        if !change(&mut zoom) {
+            return;
+        }
+        self.ui.set_zoom_state(zoom);
+        cx.set_global(UiZoom(zoom.ui));
+        if let Some(s) = self.session.as_mut() {
+            s.mirrors.set_font(self.font, zoom.terminal, cx);
+            s.tabs.update(cx, |_, cx| cx.notify());
+            s.rail.update(cx, |_, cx| cx.notify());
+        }
+        self.projects.update(cx, |_, cx| cx.notify());
+        self.changed(cx);
+        cx.notify();
+    }
+
+    /// The panel's width as laid out: the running drag's, the stored one, or 0 while collapsed.
+    pub(super) fn panel_width(&self) -> u32 {
+        if self.ui.panel.visible {
+            self.resize.width(self.ui.panel.width)
+        } else {
+            0
+        }
+    }
+
+    /// Restores the default width (double-click on the handle, `panel.reset_width`) and persists it.
+    pub fn reset_panel_width(&mut self, cx: &mut Context<Self>) {
+        self.resize.cancel();
+        if let Some(width) = panel_vm::reset(self.ui.panel.width) {
+            self.ui.panel.width = width;
+            self.changed(cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn resize_press(&mut self, event: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        cx.stop_propagation();
+        let x = f32::from(event.position.x);
+        if self.resize.press(event.click_count, x, self.ui.panel.width) == Press::Reset {
+            self.reset_panel_width(cx);
+        }
+    }
+
+    pub(super) fn resize_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if !self.resize.active() {
+            return;
+        }
+        if event.pressed_button != Some(MouseButton::Left) {
+            // The release happened where no event reached us.
+            self.finish_resize(cx);
+        } else if self.resize.moved(f32::from(event.position.x)) {
+            cx.notify();
+        }
+    }
+
+    pub(super) fn resize_release(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.finish_resize(cx);
+    }
+
+    /// Ends the drag: the final width is stored and written once (debounced) when it differs from the stored one.
+    fn finish_resize(&mut self, cx: &mut Context<Self>) {
+        if !self.resize.active() {
+            return;
+        }
+        if let Some(width) = self.resize.release(self.ui.panel.width) {
+            self.ui.panel.width = width;
+            self.changed(cx);
+        }
+        cx.notify();
+    }
+
+    /// The keyboard layout changed (or a test sets one): the keymap matches the keys as they arrive on `layout`
+    /// (PLAN §Keybindings, layout rule).
+    pub fn set_key_layout(&mut self, layout: KeyLayout, cx: &mut Context<Self>) {
+        let keymap = laid_out(self.keymap.clone(), layout);
+        self.set_keymap(keymap, cx);
+    }
+
+    pub fn set_keymap(&mut self, keymap: Keymap, cx: &mut Context<Self>) {
+        if let Some(s) = self.session.as_mut() {
+            s.mirrors.set_keymap(&keymap, cx);
+        }
+        self.projects.update(cx, |p, cx| p.set_keymap(keymap.clone(), cx));
+        self.keymap = keymap;
+    }
+
+    /// `sidebar.toggle` / `panel.head.hide` / `tabs.show_panel`: collapses or restores the panel; the rail stays.
+    pub fn toggle_panel(&mut self, cx: &mut Context<Self>) {
+        self.resize.cancel();
+        self.ui.panel.visible = !self.ui.panel.visible;
+        self.changed(cx);
+        let label = self.worktree_label(cx);
+        if let Some(s) = self.session.as_mut() {
+            s.strip.worktree_label = label;
+            let input = s.strip.clone();
+            s.tabs.update(cx, |tabs, cx| tabs.set_input(input, cx));
+        }
+        cx.notify();
+    }
+
+    /// The current worktree's name, shown before the tabs while the panel is collapsed.
+    pub(super) fn worktree_label(&self, cx: &gpui::App) -> Option<String> {
+        if self.ui.panel.visible {
+            return None;
+        }
+        self.projects
+            .read(cx)
+            .tree()
+            .selected()
+            .map(|w| w.display_name().to_owned())
+    }
+
+    /// Takes the window's current restore bounds into the state (on open and on every move or resize).
+    pub fn record_bounds(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let (bounds, maximized) = match window.window_bounds() {
+            WindowBounds::Windowed(b) => (b, false),
+            WindowBounds::Maximized(b) => (b, true),
+            WindowBounds::Fullscreen(b) => (b, false),
+        };
+        let geometry = ui_state::geometry(
+            Rect {
+                x: f32::from(bounds.origin.x),
+                y: f32::from(bounds.origin.y),
+                w: f32::from(bounds.size.width),
+                h: f32::from(bounds.size.height),
+            },
+            maximized,
+        );
+        if self.ui.window != Some(geometry) {
+            self.ui.window = Some(geometry);
+            self.changed(cx);
+        }
+    }
+
+    /// Schedules one debounced write for a burst of changes.
+    pub(super) fn changed(&mut self, cx: &mut Context<Self>) {
+        if self.store.is_none() || self.save_task.is_some() {
+            return;
+        }
+        self.save_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(SAVE_DEBOUNCE_MS))
+                .await;
+            // The view may be gone (window closed); its close handler already flushed.
+            let _ = this.update(cx, |this, _| {
+                this.save_task = None;
+                this.flush();
+            });
+        }));
+    }
+
+    /// Writes `ui.json` and the environment snapshots now when they changed since their last write.
+    pub fn flush(&mut self) {
+        self.flush_snapshots();
+        if self.ui == self.saved {
+            return;
+        }
+        let Some(store) = &self.store else { return };
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        match store.save(&self.ui, now) {
+            Ok(()) => self.saved = self.ui.clone(),
+            Err(e) => eprintln!("zookeepr-app: {}: {e}", store.file().display()),
+        }
+    }
+}
+
+/// `keymap` matched on `layout`, a binding that loses its key there logged like a `[keys]` conflict.
+pub(super) fn laid_out(keymap: Keymap, layout: KeyLayout) -> Keymap {
+    let (keymap, warnings) = keymap.with_layout(layout);
+    for warning in warnings {
+        tracing::warn!("keyboard layout: {warning:?}");
+    }
+    keymap
+}

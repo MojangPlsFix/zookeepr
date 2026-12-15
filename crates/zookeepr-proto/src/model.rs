@@ -224,6 +224,10 @@ pub struct WorktreeMeta {
     pub group: Option<String>,
     #[serde(default)]
     pub tab_order: Vec<TermId>,
+    /// "Remove from list" (user 2026-12-15): kept in git and on disk, left out of the app's tree until picked as
+    /// an existing checkout again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
 }
 
 /// A project as stored in `workspace.json`.
@@ -313,6 +317,9 @@ pub struct Worktree {
     pub group: Option<String>,
     #[serde(default)]
     pub status: Option<GitStatus>,
+    /// Removed from the app's list (`worktree.hide`); `worktree list` still shows it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
 }
 
 /// Hex digits of a detached HEAD's commit that [`Worktree::display_name`] shows.
@@ -686,6 +693,7 @@ mod tests {
     #[test]
     fn worktree_matches_the_cli_shape() {
         let wt = Worktree {
+            hidden: false,
             id: WorktreeId::from_u32(1),
             project: ProjectId::from_u32(2),
             env: EnvId::Native,

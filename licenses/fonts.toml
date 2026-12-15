@@ -1,0 +1,183 @@
+# Bundled fonts (D28, ROADMAP M0.B9): the upstream source and SHA-256 of every file in assets/fonts/, its licence and the
+# licence texts in licenses/ that cover it. Audit: docs/spikes/fonts.md. `just licenses-check` (rule `font-hashes`,
+# AC-LIC-06/07) compares each file with `sha256`. A subset build (AC-LIC-06 exception) adds `subset_recipe` and
+# `subset_sha256`, and the check then compares `subset_sha256`.
+
+[[font]]
+file = "Geist-Regular.ttf"
+family = "Geist"
+version = "1.900 (release v1.10.0, commit 19e90e6e903e70e266ea6ad7f545115bf65ee293)"
+archive = "https://github.com/vercel/geist-font/releases/download/v1.10.0/geist-font-v1.10.0.zip"
+archive_sha256 = "d1d0044f445342e257e83689207d38c0ebb027906b37f353d31ffb773af13232"
+member = "geist-font/Geist/ttf/Geist-Regular.ttf"
+sha256 = "bcfc822b25d278866568521de92385dc99b40bd2c3e99db954683d54bf600e70"
+license = "OFL-1.1"
+texts = ["Geist-OFL-1.1.txt", "Geist-LICENSE-2023-Vercel.txt"]
+
+[[font]]
+file = "Geist-Medium.ttf"
+family = "Geist"
+version = "1.900 (release v1.10.0, commit 19e90e6e903e70e266ea6ad7f545115bf65ee293)"
+archive = "https://github.com/vercel/geist-font/releases/download/v1.10.0/geist-font-v1.10.0.zip"
+archive_sha256 = "d1d0044f445342e257e83689207d38c0ebb027906b37f353d31ffb773af13232"
+member = "geist-font/Geist/ttf/Geist-Medium.ttf"
+sha256 = "a611cc6c46d5d4276a0a48eaa74515770ef05370ed532110a3e555e1840fdc05"
+license = "OFL-1.1"
+texts = ["Geist-OFL-1.1.txt", "Geist-LICENSE-2023-Vercel.txt"]
+
+[[font]]
+file = "Geist-SemiBold.ttf"
+family = "Geist"
+version = "1.900 (release v1.10.0, commit 19e90e6e903e70e266ea6ad7f545115bf65ee293)"
+archive = "https://github.com/vercel/geist-font/releases/download/v1.10.0/geist-font-v1.10.0.zip"
+archive_sha256 = "d1d0044f445342e257e83689207d38c0ebb027906b37f353d31ffb773af13232"
+member = "geist-font/Geist/ttf/Geist-SemiBold.ttf"
+sha256 = "a79334bea16e53922ead1025dc56417df7a01870f07727189f85c57a7ecd8fd1"
+license = "OFL-1.1"
+texts = ["Geist-OFL-1.1.txt", "Geist-LICENSE-2023-Vercel.txt"]
+
+[[font]]
+file = "JetBrainsMono-Variable.ttf"
+family = "JetBrains Mono"
+version = "2.304 (commit cd5227bd1f61dff3bbd6c814ceaf7ffd95e947d9)"
+archive = "https://github.com/JetBrains/JetBrainsMono/releases/download/v2.304/JetBrainsMono-2.304.zip"
+archive_sha256 = "6f6376c6ed2960ea8a963cd7387ec9d76e3f629125bc33d1fdcd7eb7012f7bbf"
+member = "fonts/variable/JetBrainsMono[wght].ttf"
+sha256 = "662a196d58f1183bf2d77428b6d5283fe3f45161ab021bea4036bc98e5cac016"
+license = "OFL-1.1"
+texts = ["JetBrainsMono-OFL-1.1.txt"]
+
+[[font]]
+file = "JetBrainsMono-Italic-Variable.ttf"
+family = "JetBrains Mono"
+version = "2.304 (commit cd5227bd1f61dff3bbd6c814ceaf7ffd95e947d9)"
+archive = "https://github.com/JetBrains/JetBrainsMono/releases/download/v2.304/JetBrainsMono-2.304.zip"
+archive_sha256 = "6f6376c6ed2960ea8a963cd7387ec9d76e3f629125bc33d1fdcd7eb7012f7bbf"
+member = "fonts/variable/JetBrainsMono-Italic[wght].ttf"
+sha256 = "f115aaa12113718c02ce72864fe6823b87241bc23d3e44cf1220155f861063f2"
+license = "OFL-1.1"
+texts = ["JetBrainsMono-OFL-1.1.txt"]
+
+[[font]]
+file = "JetBrainsMono-SemiBold.ttf"
+family = "JetBrains Mono"
+version = "2.304 (commit cd5227bd1f61dff3bbd6c814ceaf7ffd95e947d9)"
+archive = "https://github.com/JetBrains/JetBrainsMono/releases/download/v2.304/JetBrainsMono-2.304.zip"
+archive_sha256 = "6f6376c6ed2960ea8a963cd7387ec9d76e3f629125bc33d1fdcd7eb7012f7bbf"
+member = "fonts/ttf/JetBrainsMono-SemiBold.ttf"
+sha256 = "1b3bfa1ed5665a4ce3f9feb68d2d4e40e70bf8b4b7d9a3edd418f321b4e166a0"
+license = "OFL-1.1"
+texts = ["JetBrainsMono-OFL-1.1.txt"]
+
+# Symbols Nerd Font Mono: an aggregate of icon sets, each under its own licence (licenses/symbols-nerd-font/NOTICE.md).
+# Cleared for bundling unmodified (M0.B9); residual risks 2, 3 and 5 of docs/spikes/fonts.md are accepted and revisited by M5.B3.
+[[font]]
+file = "SymbolsNerdFontMono-Regular.ttf"
+family = "Symbols Nerd Font Mono"
+version = "3.5.1 (commit b894ea7803af6aade63d60a4381e006098ec9c4d)"
+archive = "https://github.com/ryanoasis/nerd-fonts/releases/download/v3.5.1/NerdFontsSymbolsOnly.zip"
+archive_sha256 = "fdca3682534f6f65e1ccb2345b0362ccf67d9b8eca7c8025330946e93e2473bc"
+member = "SymbolsNerdFontMono-Regular.ttf"
+sha256 = "fe471e538392f51910faab985fa8e192a39dd3426125edd15b71b3680df0e749"
+license = "aggregate"
+texts = ["symbols-nerd-font/NOTICE.md"]
+codepoints = 10624
+clearance = "cleared"
+
+[[font.set]]
+name = "Codicons 0.0.45"
+codepoints = "U+EA60-EC84"
+glyphs = 540
+license = "CC-BY-4.0"
+texts = ["symbols-nerd-font/Codicons-CC-BY-4.0.txt"]
+
+[[font.set]]
+name = "Font Awesome Free 6.5.1"
+codepoints = "U+ED00-F2FF (minus U+EE00-EE0B)"
+glyphs = 1476
+license = "CC-BY-4.0 AND OFL-1.1"
+texts = ["symbols-nerd-font/FontAwesome-Free-CC-BY-4.0-and-OFL-1.1.txt"]
+
+[[font.set]]
+name = "Material Design Icons (Pictogrammers, Oct 2022)"
+codepoints = "U+F0001-F1AF0"
+glyphs = 6896
+license = "Apache-2.0"
+texts = ["symbols-nerd-font/MaterialDesign-Pictogrammers.txt", "symbols-nerd-font/Apache-2.0.txt"]
+
+[[font.set]]
+name = "Devicons 2.17.0"
+codepoints = "U+E700-E958"
+glyphs = 601
+license = "MIT"
+texts = ["symbols-nerd-font/Devicons-MIT.txt"]
+
+[[font.set]]
+name = "Octicons 18.3.0"
+codepoints = "U+F400-F533, U+2665, U+26A1"
+glyphs = 310
+license = "MIT"
+texts = ["symbols-nerd-font/Octicons-MIT.txt"]
+
+[[font.set]]
+name = "Seti-UI 0.8.1 + Nerd Fonts originals"
+codepoints = "U+E5FA-E6BB"
+glyphs = 194
+license = "MIT"
+texts = ["symbols-nerd-font/SetiUI-MIT.txt", "symbols-nerd-font/NerdFonts-MIT.txt"]
+
+[[font.set]]
+name = "Font Awesome Extension 0.0.3"
+codepoints = "U+E200-E2A9"
+glyphs = 170
+license = "MIT"
+texts = ["symbols-nerd-font/FontAwesomeExtension-MIT.txt"]
+
+[[font.set]]
+name = "Font Logos 1.3.0"
+codepoints = "U+F300-F385"
+glyphs = 134
+license = "Unlicense"
+texts = ["symbols-nerd-font/FontLogos-Unlicense.txt"]
+
+[[font.set]]
+name = "Weather Icons 2.0.10"
+codepoints = "U+E300-E3E3"
+glyphs = 228
+license = "OFL-1.1"
+texts = ["symbols-nerd-font/WeatherIcons-OFL-1.1.txt"]
+
+[[font.set]]
+name = "Pomicons 1.001"
+codepoints = "U+E000-E00A"
+glyphs = 11
+license = "OFL-1.1"
+texts = ["symbols-nerd-font/Pomicons-OFL-1.1.txt"]
+
+[[font.set]]
+name = "Powerline Symbols"
+codepoints = "U+E0A0-E0A2, U+E0B0-E0B3"
+glyphs = 7
+license = "MIT"
+texts = ["symbols-nerd-font/PowerlineSymbols-MIT.txt"]
+
+[[font.set]]
+name = "Powerline Extra Symbols 1.200"
+codepoints = "U+E0A3, U+E0B4-E0D7, U+2630"
+glyphs = 34
+license = "MIT"
+texts = ["symbols-nerd-font/PowerlineExtra-MIT.txt"]
+
+[[font.set]]
+name = "Power Symbols IEC"
+codepoints = "U+23FB-23FE, U+2B58"
+glyphs = 5
+license = "MIT"
+texts = ["symbols-nerd-font/PowerSymbolsIEC-MIT.txt"]
+
+[[font.set]]
+name = "Hack extra glyphs"
+codepoints = "U+276C-2771, U+EE00-EE0B"
+glyphs = 18
+license = "MIT"
+texts = ["symbols-nerd-font/Hack-MIT-and-Bitstream-Vera.md"]

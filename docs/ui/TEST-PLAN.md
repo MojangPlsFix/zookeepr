@@ -437,7 +437,7 @@ Changing any of these is a spec change (§9): it needs the user's approval and a
 | Command | Does |
 |---|---|
 | `just ui-test [area…]` | `cargo test -p zookeepr-app --features ui-test --test ui -- <area filter>` (area = `tok`, `type`, `rail`, … or an AC id like `ac_rail_03`), plus the `unit` ACs in `src/` (`cargo test -p zookeepr-app --lib ac_`), then, from M2, `just ui-coverage`. Exit ≠ 0 on any failure. Prints the backend/adapter line and the 10 slowest tests. |
-| `just ui-coverage` (M2) | Lint: every AC id in `ACCEPTANCE.md` whose primary method isn't `manual` or `bench` has at least one `fn ac_<area>_<nn>…` test, and no test names an unknown AC. Availability lint: every scenario id used by a criterion exists in both ACCEPTANCE §Scenarios and `tests/ui/fixtures/scenarios/`, the fixture's `available` equals ACCEPTANCE's `Avail.`, and every criterion lists at least one scenario available at its own milestone. Prints missing ids and mismatches. |
+| `just ui-coverage` (M2) | Lint: every AC id in `ACCEPTANCE.md` whose primary method isn't `manual` or `bench` has at least one `fn ac_<area>_<nn>…` test, and no test names an unknown AC. Availability lint: every scenario id used by a criterion exists in both ACCEPTANCE §Scenarios and `tests/ui/fixtures/scenarios/`, the fixture's `available` equals ACCEPTANCE's `Avail.`, and every criterion lists at least one scenario available at its own milestone. Prints missing ids and mismatches. The gaps present when the lint was introduced (M2.X5) are listed in `ci/ui-coverage-allow.txt`, which only shrinks (`ci/ui-coverage.py`). |
 | `just ui-acs <task\|area\|milestone>` | Lists the ACs in scope (from ACCEPTANCE.md's Milestone/Area fields and §11's task map) with their scenario and method. For a milestone M it also lists, for every generic criterion ("all mockup scenarios"), the scenarios with `Avail.` ≤ M that it runs on; scenarios available later are skipped for that milestone, not failed. |
 | `just ui-shots [scenario…]` | Renders scenarios to `target/ui-shots/<platform>/<scenario>@<scale>.png` (no asserts). |
 | `just ui-report [area…]` | Runs `ui-test` with `ZOOKEEPR_TEST_UI_REPORT=1` and writes `target/ui-report/index.html` + `results.json`. Prints the path. |
@@ -458,9 +458,9 @@ Changing any of these is a spec change (§9): it needs the user's approval and a
 
 | Job | Runner / container | Renderer | Runs | Gating |
 |---|---|---|---|---|
-| `ui-linux-vk` | `ubuntu-24.04`, same pinned `ubuntu:22.04` container as `linux` (D18), apt `mesa-vulkan-drivers libvulkan1 libegl1 libgl1-mesa-dri` | lavapipe (Vulkan), asserted from the adapter log | all methods; goldens vs `golden/linux` | yes, all (goldens only once approved) |
+| `ui-linux` | `ubuntu-24.04`, same pinned `ubuntu:22.04` container as `linux` (D18), apt `mesa-vulkan-drivers libvulkan1 libegl1 libgl1-mesa-dri` | lavapipe (Vulkan), asserted from the adapter log | all methods; goldens vs `golden/linux` | yes, all (goldens only once approved) |
 | `ui-linux-gl` | same container, `VK_LOADER_DRIVERS_DISABLE='*' LIBGL_ALWAYS_SOFTWARE=1` (headless EGL; Xvfb if M0.S3 finds surfaceless unsupported) | llvmpipe (GL) | all methods; goldens advisory | yes, except golden |
-| `ui-windows-warp` | `windows-2025` | WARP via `gpu-native-hidden` if M0.S3 confirms a window can be created on the runner; else `no-gpu` | unit, layout, interact, a11y, perf always; probe/scan when pixels are available; goldens vs `golden/windows` advisory | yes, for what runs; pixel methods `skipped(backend)` are listed in the job summary |
+| `ui-windows` | `windows-2025` | WARP via `gpu-native-hidden` if M0.S3 confirms a window can be created on the runner; else `no-gpu` (today: `no-gpu`, asserted; FakeCore's cores run over ConPTY) | unit, layout, interact, a11y, perf always; probe/scan when pixels are available; goldens vs `golden/windows` advisory | yes, for what runs; pixel methods `skipped(backend)` are listed in the job summary |
 | `golden-guard` | `ubuntu-24.04` | none | §5 checks | yes |
 | `smoke-2204` (existing) | clean `ubuntu:22.04` | Xvfb | `zookeepr-app --smoke` (M5.B4) | yes |
 
@@ -471,7 +471,7 @@ Each job uploads `target/ui-report/` as an artifact on failure and on `workflow_
 ## 8. Runtime budget and flake policy
 
 **Runtime.**
-- The full UI suite takes < `suite_budget_s` (60 s) on `ui-linux-vk`, not counting compilation. `bench` checks (§3.9) are not part of the suite. One area takes < `area_budget_s` (15 s). One test takes < `max_test_ms` (2 s). CI fails a test that exceeds its budget with "slow", which is not a retry.
+- The full UI suite takes < `suite_budget_s` (60 s) on `ui-linux`, not counting compilation. `bench` checks (§3.9) are not part of the suite. One area takes < `area_budget_s` (15 s). One test takes < `max_test_ms` (2 s). CI fails a test that exceeds its budget with "slow", which is not a retry.
 - How the budget is met:
   - one test binary shares one wgpu device (`WgpuContext::new_headless` caches it, `src/wgpu_context.rs:188-204`);
   - shots are memoized (§2.2);

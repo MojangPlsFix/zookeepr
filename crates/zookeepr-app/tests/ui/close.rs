@@ -26,7 +26,7 @@ use zookeepr_app::{
         keymap::{Focus, Keymap, Route, dispatch},
         palette::{Mode, Outcome, Palette},
         rail::{self, Distro, EnvButton, EnvState, RailInput, RailModel},
-        remove::{self, RemoveWorktree, WorktreeFacts},
+        remove::{self, HideWorktree, RemoveWorktree, WorktreeFacts},
         tabs::{Chrome, Harness, StripInput, TabInput, TabRequests, TabStatus},
     },
 };
@@ -46,6 +46,7 @@ enum Request {
     TerminalClose(String),
     CoreStop(String),
     WorktreeRemove(RemoveWorktree),
+    WorktreeHide(HideWorktree),
 }
 
 struct NoUpdates;
@@ -123,10 +124,12 @@ fn envs() -> Vec<EnvButton> {
             Distro {
                 name: "Ubuntu".into(),
                 state: EnvState::Connected,
+                guid: None,
             },
             Distro {
                 name: "Arch".into(),
                 state: EnvState::Stopped,
+                guid: None,
             },
         ],
         hidden: Vec::new(),
@@ -179,14 +182,15 @@ impl Host {
 
     fn resolve_dialog(&mut self, resolution: Resolution, window: &mut Window, cx: &mut Context<Self>) {
         let Some(view) = self.dialog.take() else { return };
-        let dialog = view.read(cx).dialog().clone();
+        let action = view
+            .read(cx)
+            .dialog()
+            .action_for(resolution, view.read(cx).state().checked());
         // Cancelling restores the invoker (AC-KEY-07); the dialogs here are invoked from the terminal.
         window.focus(&self.terminal, cx);
         cx.notify();
-        match resolution {
-            Resolution::Confirmed => self.perform(dialog.action),
-            Resolution::Alternate => self.perform(dialog.alternate.map(|a| a.action).expect("an alternate")),
-            Resolution::Cancelled => {}
+        if let Some(action) = action {
+            self.perform(action);
         }
     }
 
@@ -201,6 +205,7 @@ impl Host {
                 self.quit = Some(stop);
             }
             Action::RemoveWorktree(request) => self.daemon.borrow_mut().push(Request::WorktreeRemove(request)),
+            Action::HideWorktree(request) => self.daemon.borrow_mut().push(Request::WorktreeHide(request)),
             Action::RemoveProject { .. } => {}
         }
     }
@@ -547,7 +552,10 @@ fn ac_modal_38_remove_worktree_asks_first() {
             run(&mut t);
             assert!(t.dialog_open());
             let shot = t.driver.capture();
-            // AC-MODAL-27 structure: title, sentence, Cancel, the branch choice, then the red action.
+            crate::harness::report::shot_rendered(&shot);
+            crate::harness::report::attach_shot(&shot);
+            // AC-MODAL-27 structure (user 2026-12-15): title, sentence, the branch checkbox, then Cancel,
+            // `Remove from list` and the red `Delete worktree`.
             let mut buttons: Vec<_> = shot
                 .ids_matching("dialog.btn")
                 .into_iter()
@@ -566,9 +574,29 @@ fn ac_modal_38_remove_worktree_asks_first() {
             assert!((action.right() + pad - dialog.right()).abs() < 1.0, "right-aligned");
             assert!((action.x - alternate.right() - metric("buttons_gap")).abs() < 1.0);
             shot.assert_height("dialog.btn:alternate", metric("button_height"));
+            shot.assert_vertical_order(&["dialog.body", "dialog.option", "dialog.btn:cancel"]);
+            let option = shot.bounds_of("dialog.option");
+            assert!((option.y - shot.bounds_of("dialog.body").bottom() - metric("option_margin_top")).abs() < 1.0);
+            assert!(
+                (shot.bounds_of("dialog.btn:cancel").y - option.bottom() - metric("buttons_margin_top")).abs() < 1.0
+            );
             if shot.backend.has_pixels() {
                 let spec = Spec::get();
                 shot.probe_hairline("dialog.btn:alternate", Edge::Left, spec.color("line_strong"));
+                // `Remove from list` deletes nothing: neutral grey ink; only `Delete worktree` is red.
+                let hued = |id: &str| {
+                    let b = shot.bounds_of(id);
+                    let (x0, y0) = shot.device_point((b.x + 2.0, b.y + 2.0));
+                    let (x1, y1) = shot.device_point((b.right() - 2.0, b.bottom() - 2.0));
+                    (x0..x1).flat_map(|x| (y0..y1).map(move |y| (x, y))).any(|(x, y)| {
+                        let p = shot.pixel(x, y);
+                        let [r, g, b] = p.0;
+                        let (hi, lo) = (r.max(g).max(b), r.min(g).min(b));
+                        hi - lo > 40
+                    })
+                };
+                assert!(!hued("dialog.btn:alternate"), "Remove from list is neutral");
+                assert!(hued("dialog.btn:action"), "Delete worktree is destructive");
                 shot.probe_hairline("dialog.btn:cancel", Edge::Left, spec.color("fg_strong"));
             }
             // Cancel has focus; nothing is sent until an action button runs (AC-MODAL-38).
@@ -580,10 +608,27 @@ fn ac_modal_38_remove_worktree_asks_first() {
             assert!(t.requests().is_empty());
             run(&mut t);
             t.driver.click("dialog.btn:action");
-            assert_eq!(t.requests(), [request(false)], "the branch is kept by default");
+            assert_eq!(t.requests(), [request(false)], "Delete keeps the branch by default");
+            // The checkbox (Tab past the buttons, Space) adds --delete-branch to Delete.
             run(&mut t);
-            t.driver.keys("tab enter");
-            assert_eq!(t.requests().last(), Some(&request(true)), "Remove and delete branch");
+            t.driver.keys("tab tab tab space shift-tab enter");
+            assert_eq!(
+                t.requests().last(),
+                Some(&request(true)),
+                "Delete worktree and its branch"
+            );
+            run(&mut t);
+            t.driver.click("dialog.option");
+            t.driver.click("dialog.btn:alternate");
+            assert_eq!(
+                t.requests().last(),
+                Some(&Request::WorktreeHide(HideWorktree {
+                    id: "w_fix_pty".into(),
+                    name: "fix-pty".into(),
+                    checked: false,
+                })),
+                "Remove from list ignores the checkbox"
+            );
             assert!(t.terminal_focused());
         },
     );
@@ -676,11 +721,12 @@ fn ac_modal_29_escape_and_scrim_click_cancel() {
             let dialog = shot.bounds_of("dialog");
             let scrim = shot.bounds_of("dialog.scrim");
             assert_eq!((scrim.x, scrim.y, scrim.w, scrim.h), (0.0, 0.0, WINDOW.0, WINDOW.1));
-            assert!(!dialog.contains_point(scrim.center()), "{dialog:?}");
-            // A click inside the box does not cancel; one on the scrim does, and nothing is sent.
+            // A click inside the box does not cancel; one on the scrim, above the box, does, and nothing is sent.
             t.driver.click("dialog.title");
             assert!(t.dialog_open());
-            t.driver.click("dialog.scrim");
+            let on_scrim = (dialog.center().0, dialog.y / 2.0);
+            assert!(!dialog.contains_point(on_scrim), "{dialog:?}");
+            t.driver.click_at(on_scrim);
             assert!(!t.dialog_open());
             assert!(t.requests().is_empty());
             assert!(t.terminal_focused(), "AC-KEY-07");

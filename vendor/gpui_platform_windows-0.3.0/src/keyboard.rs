@@ -2,7 +2,8 @@ use anyhow::Result;
 use gpui_util::collections::FxHashMap;
 use windows::Win32::UI::{
     Input::KeyboardAndMouse::{
-        GetKeyboardLayoutNameW, MAPVK_VK_TO_CHAR, MAPVK_VK_TO_VSC, MapVirtualKeyW, ToUnicode,
+        GetKeyboardLayoutNameW, MAPVK_VK_TO_CHAR, MAPVK_VK_TO_VSC, MAPVK_VSC_TO_VK, MapVirtualKeyW,
+        ToUnicode,
         VIRTUAL_KEY, VK_0, VK_1, VK_2, VK_3, VK_4, VK_5, VK_6, VK_7, VK_8, VK_9, VK_ABNT_C1,
         VK_CONTROL, VK_MENU, VK_OEM_1, VK_OEM_2, VK_OEM_3, VK_OEM_4, VK_OEM_5, VK_OEM_6, VK_OEM_7,
         VK_OEM_8, VK_OEM_102, VK_OEM_COMMA, VK_OEM_MINUS, VK_OEM_PERIOD, VK_OEM_PLUS, VK_SHIFT,
@@ -138,7 +139,12 @@ impl WindowsKeyboardMapper {
 
     fn get_vkey_from_key(&self, key: &str, use_key_equivalents: bool) -> Option<(u16, bool)> {
         if use_key_equivalents {
+            // zookeepr patch: the key at the US key's place on the active layout, which may have
+            // another virtual-key code (German has `VK_OEM_PLUS` where US has `VK_OEM_6`); a
+            // letter there (French `M` at the US `;`) is not mapped.
             get_vkey_from_key_with_us_layout(key)
+                .and_then(|(vkey, shifted)| Some((vkey_at_us_position(vkey)?, shifted)))
+                .filter(|(vkey, _)| self.vkey_to_key.contains_key(vkey))
         } else {
             self.key_to_vkey.get(key).cloned()
         }
@@ -287,6 +293,39 @@ fn get_vkey_from_key_with_us_layout(key: &str) -> Option<(u16, bool)> {
     }
 }
 
+/// zookeepr patch: the US keyboard's scan code of each virtual key `get_vkey_from_key_with_us_layout`
+/// returns.
+const US_SCAN_CODES: [(VIRTUAL_KEY, u32); 21] = [
+    (VK_OEM_3, 0x29),
+    (VK_1, 0x02),
+    (VK_2, 0x03),
+    (VK_3, 0x04),
+    (VK_4, 0x05),
+    (VK_5, 0x06),
+    (VK_6, 0x07),
+    (VK_7, 0x08),
+    (VK_8, 0x09),
+    (VK_9, 0x0A),
+    (VK_0, 0x0B),
+    (VK_OEM_MINUS, 0x0C),
+    (VK_OEM_PLUS, 0x0D),
+    (VK_OEM_4, 0x1A),
+    (VK_OEM_6, 0x1B),
+    (VK_OEM_5, 0x2B),
+    (VK_OEM_1, 0x27),
+    (VK_OEM_7, 0x28),
+    (VK_OEM_COMMA, 0x33),
+    (VK_OEM_PERIOD, 0x34),
+    (VK_OEM_2, 0x35),
+];
+
+/// zookeepr patch: the active layout's virtual key at the place `us_vkey` has on a US keyboard.
+fn vkey_at_us_position(us_vkey: u16) -> Option<u16> {
+    let (_, scan_code) = US_SCAN_CODES.iter().find(|(vkey, _)| vkey.0 == us_vkey)?;
+    let vkey = unsafe { MapVirtualKeyW(*scan_code, MAPVK_VSC_TO_VK) };
+    u16::try_from(vkey).ok().filter(|vkey| *vkey != 0)
+}
+
 const CANDIDATE_VKEYS: &[VIRTUAL_KEY] = &[
     VK_OEM_3,
     VK_OEM_MINUS,
@@ -367,5 +406,91 @@ mod tests {
         assert_eq!(mapped.inner().key, "$");
         assert_eq!(mapped.key(), "4");
         assert_eq!(*mapped.modifiers(), Modifiers::control_shift());
+    }
+
+    /// zookeepr patch: `klid` active on this thread while the guard lives.
+    struct ActiveLayout(windows::Win32::UI::Input::KeyboardAndMouse::HKL);
+
+    impl ActiveLayout {
+        fn load(klid: &str) -> ActiveLayout {
+            use windows::Win32::UI::Input::KeyboardAndMouse::{
+                GetKeyboardLayout, KLF_ACTIVATE, LoadKeyboardLayoutW,
+            };
+            let previous = unsafe { GetKeyboardLayout(0) };
+            let klid: Vec<u16> = klid.encode_utf16().chain([0]).collect();
+            unsafe { LoadKeyboardLayoutW(windows::core::PCWSTR(klid.as_ptr()), KLF_ACTIVATE) }
+                .expect("load the layout");
+            ActiveLayout(previous)
+        }
+    }
+
+    impl Drop for ActiveLayout {
+        fn drop(&mut self) {
+            use windows::Win32::UI::Input::KeyboardAndMouse::{
+                ActivateKeyboardLayout, ACTIVATE_KEYBOARD_LAYOUT_FLAGS,
+            };
+            let _ = unsafe { ActivateKeyboardLayout(self.0, ACTIVATE_KEYBOARD_LAYOUT_FLAGS(0)) };
+        }
+    }
+
+    /// zookeepr patch: the keystroke `binding` (US layout) arrives as on the active layout.
+    fn arrives(mapper: &WindowsKeyboardMapper, binding: &'static str) -> (String, Modifiers) {
+        let mapped = mapper.map_key_equivalent(Keystroke::parse(binding).expect("binding"), true);
+        (mapped.inner().key.clone(), mapped.inner().modifiers)
+    }
+
+    /// zookeepr patch: a US keystroke maps to the key at its place (German, French).
+    #[test]
+    fn key_equivalents_follow_the_key_position() {
+        let ctrl = Modifiers::control();
+        for (klid, binding, key, modifiers) in [
+            ("00000409", "ctrl-shift-1", "!", ctrl),
+            ("00000409", "ctrl-shift-]", "}", ctrl),
+            ("00000407", "ctrl-shift-1", "!", ctrl),
+            ("00000407", "ctrl-shift-2", "\"", ctrl),
+            ("00000407", "ctrl-shift-3", "§", ctrl),
+            ("00000407", "ctrl-shift-5", "%", ctrl),
+            ("00000407", "ctrl-shift-0", "=", ctrl),
+            ("00000407", "ctrl-shift-]", "*", ctrl),
+            ("00000407", "ctrl-shift-[", "Ü", ctrl),
+            ("00000407", "ctrl-0", "0", ctrl),
+            ("00000407", "ctrl-shift-z", "z", Modifiers::control_shift()),
+            ("0000040C", "ctrl-shift-1", "1", ctrl),
+            ("0000040C", "ctrl-shift-0", "0", ctrl),
+            ("0000040C", "ctrl-shift-;", ";", Modifiers::control_shift()),
+        ] {
+            let _layout = ActiveLayout::load(klid);
+            let mapper = WindowsKeyboardMapper::new();
+            assert_eq!(
+                arrives(&mapper, binding),
+                (key.to_string(), modifiers),
+                "{klid} {binding}"
+            );
+        }
+    }
+
+    /// zookeepr patch: the keystrokes German keys deliver: Shift on a digit is dropped for the
+    /// symbol, and the numpad's `+` and `-` are the characters.
+    #[test]
+    fn german_keys_arrive_as_their_characters() {
+        use super::get_keystroke_key;
+        use windows::Win32::UI::Input::KeyboardAndMouse::{
+            MAPVK_VK_TO_VSC, MapVirtualKeyW, VIRTUAL_KEY, VK_0, VK_3, VK_ADD, VK_OEM_MINUS,
+            VK_OEM_PLUS, VK_SUBTRACT,
+        };
+        let _layout = ActiveLayout::load("00000407");
+        let key = |vkey: VIRTUAL_KEY, mut modifiers: Modifiers| {
+            let scan_code = unsafe { MapVirtualKeyW(vkey.0 as u32, MAPVK_VK_TO_VSC) };
+            (get_keystroke_key(vkey, scan_code, &mut modifiers), modifiers)
+        };
+        let ctrl = Modifiers::control();
+        let some = |s: &str| Some(s.to_string());
+        assert_eq!(key(VK_3, Modifiers::control_shift()), (some("§"), ctrl));
+        assert_eq!(key(VK_0, Modifiers::control_shift()), (some("="), ctrl));
+        assert_eq!(key(VK_0, ctrl), (some("0"), ctrl));
+        assert_eq!(key(VK_OEM_PLUS, ctrl), (some("+"), ctrl));
+        assert_eq!(key(VK_OEM_MINUS, ctrl), (some("-"), ctrl));
+        assert_eq!(key(VK_ADD, ctrl), (some("+"), ctrl));
+        assert_eq!(key(VK_SUBTRACT, ctrl), (some("-"), ctrl));
     }
 }

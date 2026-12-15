@@ -41,6 +41,8 @@ pub const PENDING_END: &str = "Reading branches…";
 pub const PROJECT_PLACEHOLDER: &str = "Go to project";
 /// The new-tab chooser placeholder (`copy.tooltip_new_tab` without its chord).
 pub const NEW_TAB_PLACEHOLDER: &str = "New tab";
+/// PROPOSED (no `[copy]` key yet): the `Move worktree to group…` step's placeholder (M2.U5).
+pub const MOVE_GROUP_PLACEHOLDER: &str = "Move to group";
 
 /// A one-line text step: the query is its value.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -71,6 +73,8 @@ pub enum Mode {
     GoToProject,
     /// The new-tab chooser (AC-TABS-21).
     NewTab,
+    /// `Move worktree to group…`: the project's groups and `No group` (`vm/groups.rs`).
+    MoveToGroup,
     Text(Step),
 }
 
@@ -93,6 +97,7 @@ impl Mode {
             Mode::Confirm { prompt, .. } => prompt.clone(),
             Mode::GoToProject => Cow::Borrowed(PROJECT_PLACEHOLDER),
             Mode::NewTab => Cow::Borrowed(NEW_TAB_PLACEHOLDER),
+            Mode::MoveToGroup => Cow::Borrowed(MOVE_GROUP_PLACEHOLDER),
             Mode::Text(Step::NewWorktree(_)) => Cow::Borrowed(BRANCH_PLACEHOLDER),
             Mode::Text(_) => Cow::Borrowed(""),
         }
@@ -209,6 +214,12 @@ impl Palette {
 
     pub fn error(&self) -> Option<&str> {
         self.error.as_deref()
+    }
+
+    /// Whether the open step still waits for `worktree.branches` (neither its base nor its failure arrived).
+    pub fn branches_pending(&self) -> bool {
+        matches!(&self.mode, Mode::Text(Step::NewWorktree(s) | Step::From(s, _)) if s.base.is_none())
+            && self.no_base.is_none()
     }
 
     /// The key of the Create row waiting for the base, if Enter chose one before it was known.
@@ -678,7 +689,19 @@ mod tests {
 
     #[test]
     fn branches_arriving_rebuild_the_open_step() {
+        let mut waiting = Palette::text(
+            Step::NewWorktree(Source {
+                base: None,
+                ..source("p_1", "x", &[])
+            }),
+            "",
+        );
+        assert!(waiting.branches_pending());
+        waiting.branches_failed("p_1", "no git");
+        assert!(!waiting.branches_pending(), "a failure is an answer");
+        assert!(!Palette::open(Mode::Commands, Vec::new()).branches_pending());
         let mut p = Palette::text(Step::NewWorktree(source("p_1", "HEAD", &[])), "");
+        assert!(!p.branches_pending(), "base known");
         p.set_query("fix");
         assert_eq!(keys(&p), ["create:fix", "create_from:fix"]);
         p.set_source(source("p_1", "origin/main", &["fix-ui", "origin/hotfix"]));
@@ -715,6 +738,7 @@ mod tests {
         assert_eq!(Mode::Commands.placeholder(), COMMAND_PLACEHOLDER);
         assert_eq!(Mode::Settings.placeholder(), COMMAND_PLACEHOLDER);
         assert_eq!(Mode::GoToProject.placeholder(), PROJECT_PLACEHOLDER);
+        assert_eq!(Mode::MoveToGroup.placeholder(), MOVE_GROUP_PLACEHOLDER);
         assert_eq!(Mode::Text(Step::RenameTab("t".into())).placeholder(), "");
         assert_eq!(Mode::Commands.path(), None);
     }

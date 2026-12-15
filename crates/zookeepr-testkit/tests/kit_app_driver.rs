@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use zookeepr_testkit::app_driver::AppDriver;
-use zookeepr_testkit::{Instance, PATIENCE, eventually, procs};
+use zookeepr_testkit::{Cli, Instance, PATIENCE, eventually, procs};
 
 fn connected(app: &mut AppDriver) -> Value {
     app.wait(json!({"path": "$.phase", "eq": "connected"}))
@@ -89,34 +89,20 @@ fn git(inst: &Instance, dir: &std::path::Path, args: &[&str]) {
     );
 }
 
-/// M2.U3 end to end (AC-WT-05, AC-MODAL-38, D35): a repository added from the palette, `Ctrl+Shift+N` →
-/// `login-fix` → Enter creates the worktree, which becomes current with one focused shell tab running in it; the
-/// palette's Remove worktree asks first, the core refuses it while dirty and the dialog offers to discard, and the
-/// worktree, its tab and its folder go (the branch stays).
-#[test]
-fn new_worktree_opens_a_shell_then_remove_asks_and_forces() {
-    let inst = Instance::builder().git_shim().build();
+/// A git repository with a bare origin (so `origin/main`, the default base, exists), added from the palette of
+/// a launched app; returns the repository, the app and the main checkout's id.
+fn repo_in_app(inst: &Instance) -> (std::path::PathBuf, AppDriver, String) {
     let repo = inst.path("test").join("zkrepo");
     std::fs::create_dir_all(&repo).expect("repo dir");
-    git(&inst, &repo, &["init", "-q", "-b", "main"]);
-    git(&inst, &repo, &["commit", "-q", "--allow-empty", "-m", "first"]);
-    // A bare origin, so `origin/main` (the default base) exists.
+    git(inst, &repo, &["init", "-q", "-b", "main"]);
+    git(inst, &repo, &["commit", "-q", "--allow-empty", "-m", "first"]);
     let origin = inst.path("test").join("origin.git");
-    git(
-        &inst,
-        &repo,
-        &["init", "-q", "--bare", origin.to_str().expect("utf-8 path")],
-    );
-    git(
-        &inst,
-        &repo,
-        &["remote", "add", "origin", origin.to_str().expect("utf-8 path")],
-    );
-    git(&inst, &repo, &["push", "-q", "-u", "origin", "main"]);
-    let mut app = AppDriver::launch(&inst);
+    let origin = origin.to_str().expect("utf-8 path");
+    git(inst, &repo, &["init", "-q", "--bare", origin]);
+    git(inst, &repo, &["remote", "add", "origin", origin]);
+    git(inst, &repo, &["push", "-q", "-u", "origin", "main"]);
+    let mut app = AppDriver::launch(inst);
     connected(&mut app);
-
-    // Add project from the palette.
     app.action("project.add");
     app.wait(json!({"path": "$.prompt_open", "eq": true}));
     app.type_text(repo.to_str().expect("utf-8 path"));
@@ -124,21 +110,24 @@ fn new_worktree_opens_a_shell_then_remove_asks_and_forces() {
     let state = app.wait(json!({"path": "$.worktrees", "len": 1}));
     let main = state["worktrees"][0]["id"].as_str().expect("main id").to_owned();
     app.wait(json!({"path": "$.selected_worktree", "eq": main}));
+    (repo, app, main)
+}
 
-    // New worktree: one Enter creates it and opens one focused shell tab in it.
+/// `Ctrl+Shift+N`, `branch`, Enter: waits for the new worktree (the tree then lists `listed`) to be current with
+/// one active shell tab whose prompt is painted; returns its id and folder.
+fn new_worktree(app: &mut AppDriver, branch: &str, listed: usize) -> (String, std::path::PathBuf) {
     app.keys_for("worktree.create");
     app.wait(json!({"path": "$.palette.path", "eq": "New worktree ›"}));
-    app.type_text("login-fix");
-    app.wait(json!({"path": "$.palette.query", "eq": "login-fix"}));
+    app.type_text(branch);
+    app.wait(json!({"path": "$.palette.query", "eq": branch}));
     app.keys("enter");
-    let state = app.wait(json!({"path": "$.worktrees", "len": 2}));
+    let state = app.wait(json!({"path": "$.worktrees", "len": listed}));
     let created = state["worktrees"]
         .as_array()
-        .and_then(|ws| ws.iter().find(|w| w["branch"] == "login-fix"))
-        .expect("the login-fix worktree")
+        .and_then(|ws| ws.iter().find(|w| w["branch"] == branch))
+        .expect("the new worktree")
         .clone();
     let id = created["id"].as_str().expect("id").to_owned();
-    let path = std::path::PathBuf::from(created["path"].as_str().expect("path"));
     app.wait(json!({"path": "$.selected_worktree", "eq": id}));
     let state = app.wait(json!({"path": "$.tabs", "len": 1}));
     assert_eq!(state["tabs"][0]["active"], true, "{state:#}");
@@ -146,6 +135,27 @@ fn new_worktree_opens_a_shell_then_remove_asks_and_forces() {
     app.wait(json!({"path": "$.notice", "exists": false}));
     app.wait(json!({"path": "$.input_held", "eq": false}));
     app.wait(json!({"path": "$.screen[0]", "exists": true}));
+    (id, std::path::PathBuf::from(created["path"].as_str().expect("path")))
+}
+
+fn has_branch(repo: &std::path::Path, branch: &str) -> bool {
+    let out = std::process::Command::new("git")
+        .args(["branch", "--list", branch])
+        .current_dir(repo)
+        .output()
+        .expect("git branch");
+    String::from_utf8_lossy(&out.stdout).contains(branch)
+}
+
+/// M2.U3 end to end (AC-WT-05, AC-MODAL-38, D35): `Ctrl+Shift+N` → `login-fix` → Enter creates the worktree, which
+/// becomes current with one focused shell tab running in it; Remove worktree asks first, `Delete worktree` with
+/// `Also delete branch` checked is refused by the core while dirty and offered as a discard, then the worktree,
+/// its tab, its folder and its (merged) branch go.
+#[test]
+fn new_worktree_opens_a_shell_then_delete_asks_and_forces() {
+    let inst = Instance::builder().git_shim().build();
+    let (repo, mut app, _) = repo_in_app(&inst);
+    let (_, path) = new_worktree(&mut app, "login-fix", 2);
     // The shell runs in the new worktree: its directory name on a line of its own.
     app.type_text(if cfg!(windows) {
         "Split-Path -Leaf $PWD\n"
@@ -154,12 +164,14 @@ fn new_worktree_opens_a_shell_then_remove_asks_and_forces() {
     });
     app.wait(json!({"path": "$.screen", "contains": "login-fix"}));
 
-    // Remove: asks first; dirty is refused by the core and offered as a discard; then everything goes.
     std::fs::write(path.join("scratch.txt"), "wip").expect("dirty the worktree");
     app.action("worktree.remove");
     let state = app.wait(json!({"path": "$.dialog.title", "eq": "Remove a worktree?"}));
-    assert_eq!(state["dialog"]["alternate"], "Remove and delete branch", "{state:#}");
+    assert_eq!(state["dialog"]["alternate"], "Remove from list", "{state:#}");
+    assert_eq!(state["dialog"]["action"], "Delete worktree", "{state:#}");
+    assert_eq!(state["dialog"]["option"], "Also delete branch login-fix", "{state:#}");
     assert_eq!(state["worktrees"].as_array().map(Vec::len), Some(2), "nothing sent yet");
+    app.click("dialog.option");
     app.click("dialog.btn:action");
     app.wait(json!({"path": "$.dialog.title", "eq": "Discard uncommitted changes?"}));
     assert!(path.is_dir(), "the refusal removed nothing");
@@ -168,15 +180,82 @@ fn new_worktree_opens_a_shell_then_remove_asks_and_forces() {
     app.wait(json!({"path": "$.tabs", "len": 0}));
     app.wait(json!({"path": "$.dialog", "exists": false}));
     eventually("the folder is deleted", PATIENCE, || !path.exists());
-    let branches = std::process::Command::new("git")
-        .args(["branch", "--list", "login-fix"])
-        .current_dir(&repo)
-        .output()
-        .expect("git branch");
+    eventually("the merged branch is deleted", PATIENCE, || {
+        !has_branch(&repo, "login-fix")
+    });
+}
+
+/// AC-WT-14, AC-WTREE-33, AC-MODAL-38. "Remove from list" (user 2026-12-15): the worktree leaves the tree and its tab closes (asking first while a
+/// program runs in it), while its folder, git worktree and branch stay and `worktree list` shows it hidden; picked
+/// as an existing checkout in the new-worktree step, it comes back and becomes current.
+#[test]
+fn remove_from_list_hides_until_picked_again() {
+    let inst = Instance::builder().git_shim().build();
+    let (repo, mut app, _) = repo_in_app(&inst);
+    let (id, path) = new_worktree(&mut app, "login-fix", 2);
+    if cfg!(unix) {
+        app.type_text("sleep 600\n");
+        // The confirmation reads the core's foreground program at that moment: under load the shell may not have
+        // started `sleep` yet when the dialog is confirmed, so wait until the core reports it.
+        eventually("the core sees sleep in front", PATIENCE, || {
+            let listed = Cli::new(&inst).args(["terminal", "list"]).run();
+            listed
+                .assert_ok()
+                .as_array()
+                .is_some_and(|ts| ts.iter().any(|t| t["foreground"] == "sleep"))
+        });
+    }
+    app.action("worktree.remove");
+    app.wait(json!({"path": "$.dialog.title", "eq": "Remove a worktree?"}));
+    app.click("dialog.btn:alternate");
+    if cfg!(unix) {
+        let state = app.wait(json!({"path": "$.dialog.title", "eq": "Close a running program?"}));
+        assert_eq!(state["dialog"]["action"], "Remove from list", "{state:#}");
+        assert_eq!(state["worktrees"].as_array().map(Vec::len), Some(2), "nothing sent yet");
+        app.click("dialog.btn:action");
+    }
+    app.wait(json!({"path": "$.worktrees", "len": 1}));
+    app.wait(json!({"path": "$.tabs", "len": 0}));
+    app.wait(json!({"path": "$.dialog", "exists": false}));
+    assert!(path.is_dir(), "the folder stays");
+    assert!(has_branch(&repo, "login-fix"), "the branch stays");
+    let listed = Cli::new(&inst).args(["worktree", "list"]).run();
+    let listed = listed.assert_ok().clone();
+    let hidden = listed
+        .as_array()
+        .and_then(|ws| ws.iter().find(|w| w["id"] == id.as_str()))
+        .unwrap_or_else(|| panic!("worktree list shows it: {listed:#}"));
+    assert_eq!(hidden["hidden"], true, "{listed:#}");
+
+    // Picked as an existing checkout: listed again and current, nothing created.
+    app.keys_for("worktree.create");
+    app.wait(json!({"path": "$.palette.path", "eq": "New worktree ›"}));
+    app.type_text("login-fix");
+    app.wait(json!({"path": "$.palette.query", "eq": "login-fix"}));
+    app.wait(json!({"path": "$.palette.selected", "eq": "branch:login-fix"}));
+    app.keys("enter");
+    app.wait(json!({"path": "$.worktrees", "len": 2}));
+    app.wait(json!({"path": "$.selected_worktree", "eq": id}));
+    let listed = Cli::new(&inst).args(["worktree", "list"]).run();
+    let listed = listed.assert_ok().clone();
     assert!(
-        String::from_utf8_lossy(&branches.stdout).contains("login-fix"),
-        "the branch is kept"
+        listed
+            .as_array()
+            .is_some_and(|ws| ws.iter().all(|w| w.get("hidden").is_none())),
+        "{listed:#}"
     );
+}
+
+/// A key typed twice in a row reaches the shell twice, not three times: each press is followed by its release,
+/// which ConPTY's win32-input mode needs (Windows; on Linux the same keys in legacy mode).
+#[test]
+fn repeated_keys_reach_the_shell_once_each() {
+    let inst = Instance::builder().build();
+    let mut app = AppDriver::launch(&inst);
+    connected(&mut app);
+    new_shell_tab(&mut app, 0);
+    app.type_text("echo zk-odd--home-3000\n");
+    app.wait(json!({"path": "$.screen", "contains": "zk-odd--home-3000"}));
 }
 
 /// The palette's query field edits with the text input's keys in the real app: `abc`, Backspace → `ab`.

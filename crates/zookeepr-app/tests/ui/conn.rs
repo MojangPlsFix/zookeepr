@@ -12,7 +12,6 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
@@ -31,10 +30,10 @@ use zookeepr_proto::frame::{Decoder, Kind, Origin};
 use zookeepr_proto::msg::Settings;
 
 use crate::harness::{
-    Backend, case,
+    Backend, case, core_env, kill_pid, remove_home,
     render::{Driver, new_context},
     scenario::Fixture,
-    zookeepr_bin,
+    test_home, zookeepr_bin,
 };
 use crate::term_view::{SMALL, Term};
 
@@ -45,9 +44,9 @@ const POLL: Duration = Duration::from_millis(10);
 /// AC-PROTO-23: keys typed between `PAINT_BEGIN` and `PAINT_END` are held, then sent encoded with the new mirror's
 /// modes: the paint sets DECCKM, so Up goes out as `\eOA`.
 #[test]
-fn ac_proto_23_input_held_until_paint_end() {
+fn input_held_until_paint_end() {
     case(
-        "ac_proto_23_input_held_until_paint_end",
+        "input_held_until_paint_end",
         Some("AC-PROTO-23"),
         "term-view",
         "interact",
@@ -90,9 +89,9 @@ fn paint_replaces_the_mirror() {
 
 /// AC-PROTO-24: DA1, DSR and `OSC 7501;?` in paint and live data make the app send no DATA at all.
 #[test]
-fn ac_proto_24_mirror_has_no_write_pty() {
+fn mirror_has_no_write_pty() {
     case(
-        "ac_proto_24_mirror_has_no_write_pty",
+        "mirror_has_no_write_pty",
         Some("AC-PROTO-24"),
         "term-view",
         "interact",
@@ -200,13 +199,7 @@ static ONE_CORE: Mutex<()> = Mutex::new(());
 impl Home {
     pub(crate) fn new() -> Home {
         let guard = ONE_CORE.lock().unwrap_or_else(PoisonError::into_inner);
-        static N: AtomicU32 = AtomicU32::new(0);
-        let root = std::env::temp_dir().join(format!(
-            "zkapp-{}-{}",
-            std::process::id(),
-            N.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = std::fs::remove_dir_all(&root);
+        let root = test_home(false);
         std::fs::create_dir_all(root.join("fakehome")).expect("home");
         Home {
             root,
@@ -219,15 +212,9 @@ impl Home {
         self.root.join("state")
     }
 
-    /// The child environment: this home only, no systemd user manager (the core starts detached with `setsid`).
+    /// The child environment: this home only ([`core_env`]).
     pub(crate) fn env(&self) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
-        vec![
-            ("ZOOKEEPR_HOME".into(), self.root.clone().into()),
-            ("HOME".into(), self.root.join("fakehome").into()),
-            ("PATH".into(), "/usr/bin:/bin".into()),
-            ("SHELL".into(), "/bin/sh".into()),
-            ("TERM".into(), "xterm-256color".into()),
-        ]
+        core_env(&self.root, &self.root.join("fakehome"))
     }
 
     pub(crate) fn spec(&self) -> EnvSpec {
@@ -236,7 +223,7 @@ impl Home {
         launch.clear_env = true;
         EnvSpec {
             id: "native".into(),
-            name: "Linux".into(),
+            name: zookeepr_app::vm::rail::NativeOs::CURRENT.name().into(),
             launch: Some(launch),
         }
     }
@@ -245,18 +232,10 @@ impl Home {
 impl Drop for Home {
     fn drop(&mut self) {
         for pid in &self.pids {
-            kill9(*pid);
+            kill_pid(*pid);
         }
-        let _ = std::fs::remove_dir_all(&self.root);
+        remove_home(&self.root);
     }
-}
-
-/// `kill -9 <pid>`: one process by id, never by pattern.
-fn kill9(pid: u32) {
-    let _ = Command::new("kill")
-        .args(["-9", &pid.to_string()])
-        .stderr(Stdio::null())
-        .status();
 }
 
 /// The connected root view in a headless window.
@@ -267,10 +246,18 @@ pub(crate) struct App {
 
 impl App {
     pub(crate) fn open(home: &Home) -> App {
+        App::open_with_config(home, None)
+    }
+
+    /// [`App::open`] with `config` as the app's `AppConfig` global (its `core.settings` follow reloads).
+    pub(crate) fn open_with_config(home: &Home, config: Option<zookeepr_app::ui::window::AppConfig>) -> App {
         let backend = Backend::NoGpu;
         let (mut cx, missing) = new_context(backend);
         // The palette text steps edit with the app's key bindings, as in production.
         cx.update(|cx| zookeepr_app::ui::text_input::bind_keys(cx).unwrap_or_else(|e| panic!("bind_keys: {e:?}")));
+        if let Some(config) = config {
+            cx.update(|cx| cx.set_global(config));
+        }
         let notifies = Rc::new(std::cell::Cell::new(0));
         let mut root = None;
         let logical = (1000.0, 600.0);
@@ -403,7 +390,7 @@ fn real_daemon_reconnect_after_kill() {
     let mut app = App::open(&home);
     let first = app.connected(&mut home);
     app.new_tab_and_run("echo one", "one");
-    kill9(first);
+    kill_pid(first);
     app.wait("the disconnect", |a| {
         matches!(a.phase(), Some(Phase::Disconnected { .. })) || a.read(|r, _| r.core_pid()) != Some(first)
     });
@@ -428,6 +415,26 @@ fn ac_tray_25_second_launch_activates_the_first() {
     assert!(matches!(lock, Instance::Primary(_)), "this test is app A");
     let mut app = App::open(&home);
     app.connected(&mut home);
+    // The core hands `app.activate` only to an app that has subscribed, which `Connected` (the welcome) does not
+    // imply yet: a project the CLI adds reaches the app only once it has.
+    let probe = home.root.join("fakehome").join("probe");
+    std::fs::create_dir_all(&probe).expect("probe dir");
+    let added = Command::new(zookeepr_bin())
+        .args(["project", "add", "--folder"])
+        .arg(&probe)
+        .env_clear()
+        .envs(home.env())
+        .stdin(Stdio::null())
+        .output()
+        .expect("zookeepr project add");
+    assert!(
+        added.status.success(),
+        "project add: {}",
+        String::from_utf8_lossy(&added.stdout)
+    );
+    app.wait("the app's subscription", |a| {
+        a.read(|r, cx| !r.projects().read(cx).tree().projects().is_empty())
+    });
     assert_eq!(app.read(|r, _| r.activations()), 0);
     let started = Instant::now();
     let mut second = Command::new(env!("CARGO_BIN_EXE_zookeepr-app"))

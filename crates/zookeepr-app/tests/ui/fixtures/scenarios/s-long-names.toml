@@ -1,0 +1,29 @@
+# docs/ui/FIXTURES.md §7.5 `s-long-names`: c3-main plus the project `p_infra` (with its main checkout), its group
+# `g_long` and the aliased worktree `w_billing` on a long branch with git `* ↑12 ↓3`. (Its `working` status is an
+# agent state FakeCore cannot hold before M3.)
+id = "s-long-names"
+available = "M2"
+base = "c3-main"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]
+
+[[delta]]
+op = "insert"
+table = "project"
+fields = { env = "wsl:Ubuntu", id = "p_infra", name = "infrastructure-monorepo-platform-services", path = "~/src/infrastructure-monorepo-platform-services", kind = "git", default_branch = "main", open = true, order = ["w_infra_main", "g_long"] }
+
+[[delta]]
+op = "insert"
+table = "worktree"
+fields = { id = "w_infra_main", project = "p_infra", name = "main", branch = "main", path = "~/src/infrastructure-monorepo-platform-services", main = true }
+
+[[delta]]
+op = "insert"
+table = "group"
+fields = { id = "g_long", project = "p_infra", name = "Long-running experiments and spikes", open = true, order = ["w_billing"] }
+
+[[delta]]
+op = "insert"
+table = "worktree"
+fields = { id = "w_billing", project = "p_infra", group = "g_long", name = "Migrate billing reconciliation to event sourcing", alias = true, branch = "feat/billing-reconciliation-event-sourcing-v2", path = "~/src/infrastructure-monorepo-platform-services.worktrees/billing", base = "main", git = { dirty = true, ahead = 12, behind = 3 } }

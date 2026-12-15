@@ -275,6 +275,8 @@ pub const DEFAULT_PROJECT_ICON: char = '\u{f0256}';
 /// `[icons] chevron_down` / `chevron_right`: an unfolded / folded project or group (R8).
 pub const CHEVRON_DOWN: char = '\u{eab4}';
 pub const CHEVRON_RIGHT: char = '\u{eab6}';
+/// R2's row action `⋯` (codicon `ellipsis`). PROPOSED: `[icons]` has no key for it yet; `+` is `[icons] add`.
+pub const MORE_ICON: char = '\u{ea7c}';
 
 /// A terminal colour scheme: ANSI 0-15, default foreground/background and the block cursor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

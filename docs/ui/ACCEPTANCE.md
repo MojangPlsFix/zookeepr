@@ -293,7 +293,7 @@ Each is a base scenario plus a delta. Counts, ids and values are those of the sc
 | AC-TREE-15 | `Ctrl+Shift+E` focuses the tree with the cursor on the current row; ↑/↓ move the cursor, ←/→ fold, unfold or move to the parent, Enter opens the worktree, `Escape` returns focus to the terminal. | `s-walk-tree` | interact | PLAN §Keybindings, M2.U1 | M2 |
 | AC-TREE-16 | `Delete` on a focused worktree row opens the remove-worktree dialog. | `s-invoker-tree`, `s-confirm-remove-worktree` | interact | M2.U1, R13 | M2 |
 | AC-TREE-17 | `Ctrl+Shift+↑`/`↓` in the focused tree move the project or worktree; the fake daemon receives the new order (`project.update {id, order}` for a project, `worktree.update {id, order}` for a worktree) and the order survives restart. | `s-walk-tree` | interact | D26, M2.U1, PLAN §Wire methods | M2 |
-| AC-TREE-18 | A worktree tooltip contains its branch, path and base branch. | `c3-main` | interact | R8 | M2 |
+| AC-TREE-18 | A worktree tooltip contains its branch (or detached commit) and path. It shows no base branch: DECISIONS §Scope review (user, 2026-12-14) dropped `branch.<b>.base` and base tracking. | `c3-main` | interact | R8, scope review | M2 |
 | AC-TREE-19 | Groups are manual only: `p_herdr_app` in `s-branch-families`, with ungrouped worktrees on `feat/scrollback-search`, `feat/tab-groups`, `fix/resize-flicker` and `fix/utf8-paste`, shows no group rows; nested groups are never offered. | `s-branch-families`, `s-all-statuses` | unit | D31, R8, DESIGN-NOTES §2 trope 17 | M2 |
 | AC-TREE-20 | A worktree row's glyph is the most urgent display state among its tabs by `status.rollup_priority`. | `s-all-statuses` | unit | M3.U3 (priority derived) | M3 |
 | AC-TREE-21 | A collapsed project containing blocked agents shows their count right-aligned in `status.blocked.color` with no plate: collapsed `p_dotfiles` with `t_dot_pi` blocked shows `1`. | `s-all-statuses` | probe | M3.U3, R10 | M3 |
@@ -434,6 +434,7 @@ Each is a base scenario plus a delta. Counts, ids and values are those of the sc
 | AC-WT-11 | Golden: f3-new-worktree matches its approved baseline. | `f3-new-worktree` | golden | R14, D33a | M2 |
 | AC-WT-12 | Withdrawn (user, 2026-12-14): the golden of `f3-new-worktree-agent`, superseded by AC-WT-05 and AC-WT-06. | — | — | — | — |
 | AC-WT-13 | Golden: f3-reuse matches its approved baseline. | `f3-reuse` | golden | D33a | M2 |
+| AC-WT-14 | A worktree removed from the list (`hidden`) is absent from the tree and the palette's worktree rows but its branch still lists with end text `copy.open_worktree_end`; Enter on it sends `worktree.hide {hidden:false}` (no create), lists it again and makes it current. | `c3-main`, `f3-reuse` | interact | user 2026-12-15, D33a | M2 |
 
 ### MODAL · Edit modals, confirm dialogs, scrim
 
@@ -465,7 +466,7 @@ Each is a base scenario plus a delta. Counts, ids and values are those of the sc
 | AC-MODAL-24 | Enter with an empty name shows a one-line `status.error.color` message and sends no request. | `s-edit-empty-name` | interact | R6 | M2 |
 | AC-MODAL-25 | Rename is never inline: Rename worktree…, Rename project and New group each open the modal, and no tree row ever becomes an editable field. | `c3-edit-worktree`, `c3-rename` | interact | D31, R13 | M2 |
 | AC-MODAL-26 | `dialog` is `metrics.dialog.width` wide, `metrics.dialog.top` from the top, horizontally centred, `metrics.dialog.padding` padding, `colors.line_strong` edge, `colors.bg` interior, over the scrim. | `s-confirm-shell-child`, `f3-confirm` | layout, probe | R13 | M1 |
-| AC-MODAL-27 | Dialog content is exactly: title question (`type.roles.dialog_title`), one sentence (`type.roles.dialog_body`), and right-aligned `Cancel` then the verb + object action in `status.error.color`; no header bar, footer, hint row or icon. | `s-confirm-shell-child`, `f3-confirm` | probe, text | R13, DD9, DESIGN-NOTES §2 trope 20 | M1 |
+| AC-MODAL-27 | Dialog content is exactly: title question (`type.roles.dialog_title`), one sentence (`type.roles.dialog_body`; the remove-worktree dialog has one sentence per action, user 2026-12-15), and right-aligned `Cancel` then the verb + object action in `status.error.color`; the remove-worktree dialog adds `Remove from list` between them and, for a branch other than the default, the checkbox `copy.confirm_option_delete_branch` (off on open, `metrics.dialog.option_*`) between the sentence and the buttons; no header bar, footer, hint row or icon. | `s-confirm-shell-child`, `f3-confirm`, `s-confirm-remove-worktree` | probe, text | R13, DD9, DESIGN-NOTES §2 trope 20, user 2026-12-15 | M1 |
 | AC-MODAL-28 | `Cancel` has focus on open (border and text `colors.fg_strong`); Enter keeps the tab; Tab moves focus to `Close tab`, after which Enter closes it. | `s-confirm-shell-child`, `f3-confirm` | interact, probe | R13 | M1 |
 | AC-MODAL-29 | `Escape` or a click on the scrim cancels a dialog or Edit modal. | `s-confirm-shell-child`, `f3-confirm`, `c3-edit-project` | interact | R6, R13 (scrim click: derived) | M1 |
 | AC-MODAL-30 | A dialog appears only for destructive confirmation; at M1 that is closing a shell with a foreground child and Quit and stop all terminals, and closing an idle shell tab closes at once. (Removing a worktree: AC-MODAL-38; working or blocked agents: AC-TABS-20.) | `c3-main`, `s-confirm-shell-child`, `s-confirm-quit-stop-all` | interact | R13, D12, DD9 | M1 |
@@ -476,7 +477,7 @@ Each is a base scenario plus a delta. Counts, ids and values are those of the sc
 | AC-MODAL-35 | Golden: c3-edit-worktree matches its approved baseline. | `c3-edit-worktree` | golden | R6, D31 | M2 |
 | AC-MODAL-36 | Golden: c3-rename matches its approved baseline. | `c3-rename` | golden | R6 | M2 |
 | AC-MODAL-37 | Golden: f3-confirm matches its approved baseline. | `f3-confirm` | golden | R13 | M3 |
-| AC-MODAL-38 | Removing a worktree asks for destructive confirmation with the AC-MODAL-27 structure; the fake daemon receives `worktree.remove` only after the action button is activated. Split from AC-MODAL-30. | `s-confirm-remove-worktree` | interact | R13, D35, DD9, M2.U3 | M2 |
+| AC-MODAL-38 | Removing a worktree asks for destructive confirmation with the AC-MODAL-27 structure: `Cancel` · `copy.confirm_action_hide_worktree` · `copy.confirm_action_delete_worktree`. The fake daemon receives nothing until a button is activated; `Remove from list` sends `worktree.hide` (asking `copy.confirm_title_running` first while a program runs in one of its tabs) and ignores the checkbox; `Delete worktree` sends `worktree.remove` with `delete_branch` equal to the checkbox; a `dirty_worktree` refusal asks `copy.confirm_title_discard` and resends with `force`. Split from AC-MODAL-30. | `s-confirm-remove-worktree` | interact | R13, D35, DD9, M2.U3, user 2026-12-15 | M2 |
 
 ### TRAY · Tray, toast, notifications, logo
 
@@ -598,7 +599,7 @@ Each is a base scenario plus a delta. Counts, ids and values are those of the sc
 |---|---|---|---|---|---|
 | AC-COPY-01 | Sentence case: every chrome string in every scenario text dump starts with a capital letter or a `copy.proper_nouns` entry, and later words are lowercase unless they are proper nouns, user data, branches or paths. | all mockup scenarios except `f3-tray-toast` | text | R17, R9, DD6 | M1 |
 | AC-COPY-02 | No uppercase micro-labels: no chrome run of two or more letters is all caps, except acronyms in `copy.proper_nouns`. | all mockup scenarios except `f3-tray-toast` | text | R9, DD6, DESIGN-NOTES §2 trope 4 | M1 |
-| AC-COPY-03 | Action titles and button labels start with a verb (Close, Open, New, Create, Rename, Move, Remove, Next, Previous, Add, Go to, Reload, Restart, Resume, Start, Quit, Save, Cancel, Choose, Hide, Show, Reset, Install, Update, Manage); headers are nouns. `Manage agent skills` conforms. | `s-palette-empty`, `s-confirm-shell-child`, `f3-palette`, `f3-confirm`, `c3-edit-project` | text | R17 | M1 |
+| AC-COPY-03 | Action titles and button labels start with an imperative verb (for example Close, Open, New, Create, Edit, Rename, Move, Remove, Next, Previous, Add, Go to, Reload, Restart, Resume, Start, Quit, Save, Cancel, Choose, Hide, Show, Reset, Install, Update, Manage); headers are nouns. `Manage agent skills` conforms. Choice rows of the form `<Setting>: <value>`, built from a `[copy]` row template (`copy.palette_zoom_row`, `copy.palette_ui_zoom_row`, `copy.palette_environment_row`), are values to pick, not actions, and are exempt (Main, 2026-12-15). | `s-palette-empty`, `s-confirm-shell-child`, `f3-palette`, `f3-confirm`, `c3-edit-project` | text | R17 | M1 |
 | AC-COPY-04 | An ellipsis appears only on actions that open another prompt (`New worktree…`, `Rename worktree…`, `Rename tab…`, `Add project…`, `Custom…`, `Choose image…`, `Create branch … from…`); placeholders, headers, status labels and tooltips never end in `…`. | all mockup scenarios except `f3-tray-toast` | text | R17, DESIGN-NOTES §2 trope 15 | M1 |
 | AC-COPY-05 | No painted text contains `!` (except the blocked status glyph) or `please`. | all mockup scenarios except `f3-tray-toast` | text | R17 | M1 |
 | AC-COPY-06 | No painted text contains any `copy.forbidden_phrases` entry (helper text, key legends, match counts, `clean`, `auto`, design explanations). | all mockup scenarios except `f3-tray-toast` | text | R15, R16, R17, DD10, DD14, DESIGN-NOTES §2 tropes 8, 9, 18 | M1 |
@@ -829,6 +830,8 @@ Scope review (2026-12-14), no ID renumbered. Withdrawn: AC-TOK-13, AC-TABS-11, A
 Amended in place: AC-TABS-07, AC-TABS-14, AC-TABS-16, AC-TABS-21, AC-TERM-10, AC-PAL-09, AC-PAL-12, AC-PANEL-20, AC-PANEL-34, AC-PANEL-36, AC-PANEL-37, AC-RAIL-13, AC-RAIL-15, AC-KEY-10, AC-TRAY-13, AC-TRAY-16, AC-TRAY-17, AC-TRAY-23, AC-COPY-03, AC-COPY-04.
 
 User decisions (2026-12-14), no ID renumbered. Withdrawn: AC-WT-12. New, appended: AC-PANEL-42, AC-PANEL-43, AC-TABS-25. Amended in place: AC-TOK-04, AC-TYPE-10, AC-PANEL-14, AC-PANEL-21, AC-PANEL-26, AC-TABS-21, AC-PAL-03, AC-PAL-08, AC-PAL-14, AC-WT-05 and AC-WT-06 (M3 → M2), AC-WT-10, AC-STATE-01, AC-STATE-18, AC-PERF-10, AC-COPY-14.
+
+Orchestrator (2026-12-15), applying the scope review: AC-TREE-18 amended in place (no base branch in the worktree tooltip).
 
 ### Status class
 

@@ -1,0 +1,15 @@
+# docs/ui/FIXTURES.md `s-mouse-click-row`: c3-keyboard + `click panel.tree.row:w_fix_pty`. c3-keyboard's steps are
+# repeated (a scenario base contributes data, not steps); the click is the test's, after open: fix-pty has no tabs,
+# which the harness's settle after each fixture step would wait for. fix-pty becomes current; no cursor outline.
+id = "s-mouse-click-row"
+available = "M2"
+base = "base-c3"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]
+
+[[step]]
+action = "sidebar.focus"
+
+[[step]]
+keys = "down"

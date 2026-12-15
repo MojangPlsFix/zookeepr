@@ -2,14 +2,21 @@
 //! stale socket replaced by the next lock holder, the start classified `crash`, the terminal created just before
 //! the kill durable, and the virtual clock continuing across daemons. Resume (steps 2–5) lands with M3.
 //! Windows ("one crash"): the kill is `TerminateProcess`.
+//!
+//! `e2e_04_crash_banner` (M2.X4, `AppDriver`) is step 1 seen from the real app: the disconnected banner and title
+//! while the test holds `spawn.lock` (so the stale socket stays until the next lock holder), then the app's own
+//! reconnect autostarting the replacement, which classifies the start `crash`.
 
 use std::io::ErrorKind;
 use std::time::Duration;
 
 use serde_json::json;
+use zookeepr_testkit::app_driver::AppDriver;
 use zookeepr_testkit::clock::VIRTUAL_EPOCH_MS;
 use zookeepr_testkit::wire::{connect, socket_kind};
-use zookeepr_testkit::{BlockHandle, TestApp, zk_journey};
+use zookeepr_testkit::{BlockHandle, PATIENCE, TestApp, zk_journey};
+
+use super::app_steps::{connected, connection_banners, copy, new_shell_tab, shows, wait_no_connection_banner};
 
 const ONE_SECOND: Duration = Duration::from_secs(1);
 
@@ -70,6 +77,72 @@ zk_journey! {
             assert_eq!(clock.advance(ONE_SECOND), VIRTUAL_EPOCH_MS + 6_000);
             assert_eq!(clock.now_ms(), VIRTUAL_EPOCH_MS + 6_000);
         });
+        inst.assert_sentinels_untouched();
+    }
+}
+
+zk_journey! {
+    id = "E2E-04", milestone = "M2", platforms = "linux,windows,wsl", tier = "fast",
+    fn e2e_04_crash_banner(j) {
+        let inst = j.instance(|b| b.virtual_clock());
+        let mut app = AppDriver::launch(&inst);
+        connected(&mut app);
+        let tab = new_shell_tab(&mut app);
+        let mut before = inst.daemon();
+        let spawn_lock = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(inst.layout().spawn_lock())
+            .expect("open spawn.lock");
+
+        j.step(
+            "kill -9: the app shows the disconnected banner and title; the stale socket waits for the lock holder",
+            &["AC-STATE-08", "AC-CORE-06"],
+            || {
+                spawn_lock.lock().expect("hold spawn.lock");
+                before.kill9();
+                before.wait_exit(PATIENCE);
+                let state = app.wait(json!({"path": "$.banners", "contains": "disconnected"}));
+                assert_eq!(state["phase"], "disconnected", "{state:#}");
+                assert_eq!(state["title"], copy("window_title_reconnecting"), "{state:#}");
+                assert!(shows(&state, "term.banner:disconnected"), "{state:#}");
+                assert_eq!(state["tabs"][0]["id"], tab.as_str(), "the tab stays, frozen: {state:#}");
+                // The app's bridge waits on the lock: nobody replaced the stale socket.
+                assert_eq!(socket_kind(inst.socket()), Some(true), "the stale socket remains");
+                let refused = connect(inst.socket()).expect_err("nobody listens");
+                assert_eq!(refused.kind(), ErrorKind::ConnectionRefused);
+                assert!(inst.serve_processes().is_empty(), "no core serve while the lock is held");
+            },
+        );
+
+        j.step(
+            "the lock is free: the app's reconnect autostarts a replacement classified crash; the banner clears",
+            &["AC-CORE-06", "AC-PERSIST-13", "AC-PERSIST-14"],
+            || {
+                spawn_lock.unlock().expect("release spawn.lock");
+                let state = app.wait(json!({"path": "$.phase", "eq": "connected"}));
+                let state = if connection_banners(&state).is_empty() { state } else { wait_no_connection_banner(&mut app) };
+                assert_eq!(state["title"], copy("window_title"), "{state:#}");
+                let after = inst.daemon();
+                assert!(!after.same_process(&before), "a new daemon serves");
+                assert_eq!(state["core_pid"], after.pid, "{state:#}");
+                assert_eq!(after.core_status()["start_class"], "crash");
+                assert_eq!(inst.serve_processes().len(), 1, "exactly one core serve for <h>");
+                // The terminal created before the kill is still a record, no longer running.
+                let mut wire = TestApp::connect_as(&inst, "cli");
+                let list = wire.ok("terminal.list", json!({}));
+                let record = list
+                    .as_array()
+                    .and_then(|l| l.iter().find(|t| t["id"] == tab.as_str()))
+                    .unwrap_or_else(|| panic!("{tab} lost across the crash: {list}"))
+                    .clone();
+                assert_eq!(record["running"], false, "{record}");
+                app.wait(json!({"path": "$.tabs[0].id", "eq": tab}));
+            },
+        );
+        drop(app);
         inst.assert_sentinels_untouched();
     }
 }

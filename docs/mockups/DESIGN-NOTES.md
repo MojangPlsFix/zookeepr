@@ -122,7 +122,7 @@ Skill items that do **not** apply here (DECISIONS overrides them): replacing `#0
 - Indent 16 px per level. Chevrons (codicon `chevron-down`/`chevron-right`, `--muted`) appear only on rows that fold. There are no indent guides (the tree is at most 3 levels).
 - Projects and groups show chevron · icon · name. The icon is user-chosen (default: folder, `--muted`), and the user's colour tints only the icon (D31, round 4). Worktrees have no icon, only their status glyph.
 - A worktree row is **one line, 24 px**: status glyph · name · branch (mono 12 `--muted`, only when the row is aliased; truncates first) · right-aligned counters `* ↑2 ↓1` (mono 12 `--muted`, only when non-zero).
-- A clean worktree shows no "clean" text. A full tooltip shows branch, path and base.
+- A clean worktree shows no "clean" text. A full tooltip shows branch and path (no base: the scope review dropped `branch.<b>.base`).
 - Groups show chevron · icon · name: no trailing `/`, no tag.
 
 *Follows VS Code `listService.ts:1418-1430`, Herdr `spaces/main.js:461-462`, tmux flags.*

@@ -38,6 +38,7 @@ exclude_globs = [                      # out of scope (D18a); exclusion wins ove
   "crates/zookeepr/src/pty/mod.rs",         # platform syscalls (rustix, ConPTY, job objects)
   "crates/zookeepr/src/pty/unix.rs",   # platform syscalls (rustix, ConPTY, job objects)
   "crates/zookeepr/src/pty/windows.rs",   # platform syscalls (rustix, ConPTY, job objects)
+  "crates/zookeepr/src/pty/windows/**",   # platform syscalls (ConPTY load, foreground process, user environment)
   "crates/zookeepr/src/ipc/platform/**",   # platform syscalls (sockets, peer credentials, detach)
   "crates/zookeepr/src/ipc/bridge.rs",            # IO shell; decisions live in core/
   "crates/zookeepr/src/ipc/client.rs",   # IO shell; decisions live in core/ and ipc/launch/
@@ -59,7 +60,7 @@ exclude_globs = [                      # out of scope (D18a); exclusion wins ove
   "crates/zookeepr/src/term/registry.rs",  # IO shell; the daemon's sessions and `terminal.*`
   "crates/zookeepr/src/layout/sys.rs",     # platform syscalls
   "crates/zookeepr/src/store/memfs.rs",    # test-only in-memory fs
-  "crates/zookeepr/src/store/sys.rs",      # platform syscalls (fsync, rename, ReplaceFileW)
+  "crates/zookeepr/src/store/sys.rs",      # platform syscalls (fsync, rename)
   "crates/zookeepr/src/env/sys.rs",        # platform syscalls
   "crates/zookeepr/src/exec/sys.rs",       # platform syscalls and thread IO (spawn, pipes, killpg)
   "crates/zookeepr/src/git/sys.rs",        # IO shell: refresh threads and runner calls; decisions live in git/refresh.rs and git/script.rs
@@ -69,6 +70,7 @@ exclude_globs = [                      # out of scope (D18a); exclusion wins ove
   "**/bindings_*.rs",                      # generated bindings
   "**/tests.rs",                           # unit-test modules
   "**/*_tests.rs",                         # unit-test modules
+  "**/tests/**",                           # unit-test module trees (e.g. vm/tree/tests/)
   "crates/zookeepr-app/src/font_files.rs", # embedded font data and licence table
   "crates/zookeepr-app/src/win_job.rs",    # Windows job objects and CREATE_NO_WINDOW spawn (syscalls)
   "crates/zookeepr-app/src/open_path.rs",  # file manager spawn IO shell; decision in reveal_plan.rs

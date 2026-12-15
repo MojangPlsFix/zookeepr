@@ -1,0 +1,501 @@
+use super::*;
+
+fn spec() -> toml::Table {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/ui/ui-spec.toml");
+    let text = std::fs::read_to_string(&path).expect("read ui-spec.toml");
+    toml::from_str(&text).expect("parse ui-spec.toml")
+}
+
+fn table<'a>(t: &'a toml::Table, path: &str) -> &'a toml::Table {
+    path.split('.')
+        .try_fold(t, |t, key| t.get(key)?.as_table())
+        .unwrap_or_else(|| panic!("ui-spec has no [{path}]"))
+}
+
+fn num(t: &toml::Table, key: &str) -> f32 {
+    match &t[key] {
+        toml::Value::Float(f) => *f as f32,
+        toml::Value::Integer(i) => *i as f32,
+        other => panic!("{key}: {other:?}"),
+    }
+}
+
+fn glyph(icons: &toml::Table, key: &str) -> char {
+    let cp = u32::from_str_radix(icons[key].as_str().expect("codepoint"), 16).expect("hex codepoint");
+    char::from_u32(cp).expect("scalar value")
+}
+
+fn distro(name: &str, state: EnvState) -> Distro {
+    Distro {
+        name: name.into(),
+        state,
+        guid: None,
+    }
+}
+
+/// c3-main: native and Ubuntu connected, Arch stopped, Ubuntu selected.
+fn c3() -> RailInput {
+    RailInput {
+        native: Some(EnvState::Connected),
+        host: NativeOs::Windows,
+        distros: vec![distro("Ubuntu", EnvState::Connected), distro("Arch", EnvState::Stopped)],
+        order: vec!["native".into(), "wsl:Ubuntu".into(), "wsl:Arch".into()],
+        selected: Some("wsl:Ubuntu".into()),
+        blocked: BTreeMap::from([("wsl:Ubuntu".to_string(), 1)]),
+        ..RailInput::default()
+    }
+}
+
+fn ids(model: &RailModel) -> Vec<&str> {
+    model.envs.iter().map(|e| e.id.as_str()).collect()
+}
+
+fn usage(provider: Provider, reading: UsageReading) -> UsageInput {
+    UsageInput {
+        provider,
+        reading,
+        tooltip: format!("{} tooltip", provider.id()),
+        open: false,
+    }
+}
+
+#[test]
+fn metrics_and_icons_equal_ui_spec() {
+    let spec = spec();
+    let rail = table(&spec, "metrics.rail");
+    for (key, ours) in [
+        ("width", WIDTH),
+        ("padding_top", PADDING_TOP),
+        ("padding_bottom", PADDING_BOTTOM),
+        ("gap", GAP),
+        ("button", BUTTON),
+        ("button_radius", BUTTON_RADIUS),
+        ("env_icon", ENV_ICON),
+        ("usage_button_width", USAGE_BUTTON_WIDTH),
+        ("usage_button_height", USAGE_BUTTON_HEIGHT),
+        ("usage_icon", USAGE_ICON),
+        ("usage_gap", USAGE_GAP),
+        ("group_gap", GROUP_GAP),
+        ("badge_right", BADGE_RIGHT),
+        ("badge_bottom", BADGE_BOTTOM),
+    ] {
+        assert_eq!(num(rail, key), ours, "metrics.rail.{key}");
+    }
+    let limits = table(&spec, "limits");
+    assert_eq!(num(limits, "usage_warn_pct"), f32::from(USAGE_WARN_PCT));
+    assert_eq!(num(limits, "usage_crit_pct"), f32::from(USAGE_CRIT_PCT));
+    let icons = table(&spec, "icons");
+    assert_eq!(glyph(icons, "env_windows"), EnvIcon::Windows.glyph());
+    assert_eq!(glyph(icons, "env_ubuntu"), EnvIcon::Ubuntu.glyph());
+    assert_eq!(glyph(icons, "env_arch"), EnvIcon::Arch.glyph());
+    assert_eq!(glyph(icons, "env_linux"), EnvIcon::Linux.glyph());
+    for provider in Provider::ALL {
+        assert_eq!(glyph(icons, provider.id()), provider.glyph(), "{provider:?}");
+    }
+    assert_eq!(
+        GROUP_SPACING, 12.0,
+        "c3-main.png: 12 px between search, usage and settings"
+    );
+}
+
+#[test]
+fn ac_rail_03_user_order_then_native_then_discovery() {
+    let model = RailModel::build(&c3());
+    assert_eq!(ids(&model), ["native", "wsl:Ubuntu", "wsl:Arch"]);
+    // A user order wins over discovery order.
+    let mut input = c3();
+    input.order = vec!["wsl:Arch".into(), "native".into()];
+    assert_eq!(ids(&RailModel::build(&input)), ["wsl:Arch", "native", "wsl:Ubuntu"]);
+    // No saved order: native, then distros as discovered.
+    let mut input = c3();
+    input.order.clear();
+    input.distros.push(distro("Debian", EnvState::Connected));
+    assert_eq!(
+        ids(&RailModel::build(&input)),
+        ["native", "wsl:Ubuntu", "wsl:Arch", "wsl:Debian"]
+    );
+    // Unknown ids in the order are ignored; a new distro goes after the ordered ones.
+    let mut input = c3();
+    input.order = vec!["wsl:Gone".into(), "wsl:Arch".into()];
+    input.distros.push(distro("Debian", EnvState::Connected));
+    assert_eq!(
+        ids(&RailModel::build(&input)),
+        ["wsl:Arch", "native", "wsl:Ubuntu", "wsl:Debian"]
+    );
+}
+
+#[test]
+fn ac_rail_03_stop_order_is_visual_order() {
+    let mut input = c3();
+    input.usage = vec![
+        usage(Provider::Copilot, UsageReading::Percent(93)),
+        usage(Provider::Claude, UsageReading::Percent(42)),
+        usage(Provider::Codex, UsageReading::Percent(82)),
+    ];
+    let model = RailModel::build(&input);
+    let order: Vec<String> = model.stops().iter().map(Stop::element_id).collect();
+    assert_eq!(
+        order,
+        [
+            "rail.env:native",
+            "rail.env:wsl:Ubuntu",
+            "rail.env:wsl:Arch",
+            "rail.search",
+            "rail.usage:claude",
+            "rail.usage:codex",
+            "rail.usage:copilot",
+            "rail.config",
+        ]
+    );
+    // The usage group is empty until a reading exists (AC-RAIL-10).
+    let bare = RailModel::build(&c3());
+    assert!(bare.usage.is_empty());
+    assert_eq!(bare.stops().len(), 5);
+}
+
+#[test]
+fn ac_rail_22_hidden_and_docker_desktop_distros_have_no_button() {
+    let mut input = c3();
+    input.distros.push(distro("docker-desktop", EnvState::Stopped));
+    input.distros.push(distro("docker-desktop-data", EnvState::Stopped));
+    input.distros.push(distro("Docker-Desktop", EnvState::Stopped));
+    input.hidden = vec!["wsl:Arch".into()];
+    assert_eq!(ids(&RailModel::build(&input)), ["native", "wsl:Ubuntu"]);
+    // Hidden ids match case-insensitively; `native` and non-wsl ids in the list are not distros.
+    input.hidden = vec!["wsl:ubuntu".into(), "native".into()];
+    assert_eq!(ids(&RailModel::build(&input)), ["native", "wsl:Arch"]);
+    // `my-docker-desktop` is a user distro (D37).
+    let mut input = c3();
+    input.distros.push(distro("my-docker-desktop", EnvState::Connected));
+    assert!(ids(&RailModel::build(&input)).contains(&"wsl:my-docker-desktop"));
+    // Duplicate registrations and empty names produce no extra button.
+    let mut input = c3();
+    input.distros.push(distro("ubuntu", EnvState::Connected));
+    input.distros.push(distro("", EnvState::Connected));
+    assert_eq!(ids(&RailModel::build(&input)), ["native", "wsl:Ubuntu", "wsl:Arch"]);
+    // A hidden selection selects nothing.
+    let mut input = c3();
+    input.hidden = vec!["wsl:Ubuntu".into()];
+    assert!(RailModel::build(&input).selected().is_none());
+}
+
+#[test]
+fn rail_without_native_lists_only_distros() {
+    let mut input = c3();
+    input.native = None;
+    assert_eq!(ids(&RailModel::build(&input)), ["wsl:Ubuntu", "wsl:Arch"]);
+}
+
+#[test]
+fn ac_rail_17_icons_follow_kind() {
+    assert_eq!(EnvIcon::of_distro("Ubuntu"), EnvIcon::Ubuntu);
+    assert_eq!(EnvIcon::of_distro("Ubuntu-22.04"), EnvIcon::Ubuntu);
+    assert_eq!(EnvIcon::of_distro("ubuntu"), EnvIcon::Ubuntu);
+    assert_eq!(EnvIcon::of_distro("Arch"), EnvIcon::Arch);
+    assert_eq!(EnvIcon::of_distro("archlinux"), EnvIcon::Arch);
+    assert_eq!(EnvIcon::of_distro("Arch-Test"), EnvIcon::Arch);
+    assert_eq!(EnvIcon::of_distro("Archive"), EnvIcon::Linux);
+    assert_eq!(EnvIcon::of_distro("Debian"), EnvIcon::Linux);
+    assert_eq!(EnvIcon::of_distro(""), EnvIcon::Linux);
+    let model = RailModel::build(&c3());
+    let icons: Vec<EnvIcon> = model.envs.iter().map(|e| e.icon).collect();
+    assert_eq!(icons, [EnvIcon::Windows, EnvIcon::Ubuntu, EnvIcon::Arch]);
+    // A native Linux host is the penguin named `Linux`, never the Windows logo.
+    let mut input = c3();
+    input.host = NativeOs::Linux;
+    let native = &RailModel::build(&input).envs[0];
+    assert_eq!((native.icon, native.name.as_str()), (EnvIcon::Linux, "Linux"));
+    assert_eq!(native.tooltip.title, "Linux");
+    assert_eq!(
+        NativeOs::CURRENT,
+        if cfg!(windows) {
+            NativeOs::Windows
+        } else {
+            NativeOs::Linux
+        }
+    );
+    assert_eq!(RailInput::default().host, NativeOs::CURRENT);
+}
+
+#[test]
+fn ac_panel_02_env_label() {
+    assert_eq!(env_label("wsl:Ubuntu", "Ubuntu"), "WSL · Ubuntu");
+    assert_eq!(env_label("native", "Windows"), "Windows");
+    assert_eq!(env_label("native", "Linux"), "Linux");
+}
+
+#[test]
+fn ac_rail_04_05_icon_ink_by_state_and_selection() {
+    let model = RailModel::build(&c3());
+    let tones: Vec<Tone> = model.envs.iter().map(EnvButton::tone).collect();
+    // native muted, selected Ubuntu fg_strong, stopped Arch faint.
+    assert_eq!(tones, [Tone::Muted, Tone::FgStrong, Tone::Faint]);
+    assert_eq!(model.selected().map(|e| e.id.as_str()), Some("wsl:Ubuntu"));
+    // A selected stopped or starting environment stays faint (AC-STATE-06).
+    let mut input = c3();
+    input.selected = Some("wsl:Arch".into());
+    assert_eq!(
+        RailModel::build(&input).selected().map(EnvButton::tone),
+        Some(Tone::Faint)
+    );
+    input.distros[1].state = EnvState::Starting;
+    assert_eq!(
+        RailModel::build(&input).selected().map(EnvButton::tone),
+        Some(Tone::Faint)
+    );
+    input.selected = Some("native".into());
+    input.native = Some(EnvState::Starting);
+    assert_eq!(
+        RailModel::build(&input).selected().map(EnvButton::tone),
+        Some(Tone::Faint)
+    );
+    input.native = Some(EnvState::Connected);
+    assert_eq!(
+        RailModel::build(&input).selected().map(EnvButton::tone),
+        Some(Tone::FgStrong)
+    );
+}
+
+#[test]
+fn ac_rail_13_tooltips() {
+    let model = RailModel::build(&c3());
+    assert_eq!(model.tooltip(&env("wsl:Arch")).title, "WSL · Arch (stopped)");
+    assert_eq!(model.tooltip(&Stop::Config).title, "Settings");
+    assert_eq!(model.tooltip(&Stop::Search).title, "Go to session  Ctrl+Shift+O");
+    assert_eq!(model.tooltip(&Stop::Search).chord(), Some(15..27));
+    assert_eq!(model.tooltip(&Stop::Config).chord(), None);
+    assert_eq!(model.tooltip(&env("native")).chord(), None);
+    let with_usage = with_usage();
+    assert_eq!(with_usage.tooltip(&Stop::Usage(Provider::Codex)).title, "codex tooltip");
+    let titles: Vec<&str> = model.envs.iter().map(|e| e.tooltip.title.as_str()).collect();
+    assert_eq!(titles, ["Windows", "WSL · Ubuntu", "WSL · Arch (stopped)"]);
+    let mut input = c3();
+    input.distros[1].state = EnvState::Starting;
+    input.notes.insert(
+        "wsl:Ubuntu".into(),
+        "Terminals in Ubuntu won't survive closing WSL windows".into(),
+    );
+    let model = RailModel::build(&input);
+    assert_eq!(model.envs[2].tooltip.title, "WSL · Arch (starting)");
+    assert_eq!(model.envs[2].tooltip.note, None);
+    assert_eq!(
+        model.envs[1].tooltip.note.as_deref(),
+        Some("Terminals in Ubuntu won't survive closing WSL windows")
+    );
+}
+
+#[test]
+fn ac_rail_07_badge_is_the_blocked_count() {
+    assert_eq!(badge_text(0), None);
+    assert_eq!(badge_text(1).as_deref(), Some("1"));
+    assert_eq!(badge_text(9).as_deref(), Some("9"));
+    assert_eq!(badge_text(10).as_deref(), Some("9+"));
+    assert_eq!(badge_text(400).as_deref(), Some("9+"));
+    let model = RailModel::build(&c3());
+    let badges: Vec<Option<String>> = model.envs.iter().map(EnvButton::badge).collect();
+    assert_eq!(badges, [None, Some("1".to_string()), None]);
+    // A count for a hidden or unknown environment adds nothing anywhere (AC-RAIL-22).
+    let mut input = c3();
+    input.hidden = vec!["wsl:Arch".into()];
+    input.blocked.insert("wsl:Arch".into(), 3);
+    input.blocked.insert("wsl:Nope".into(), 2);
+    let model = RailModel::build(&input);
+    assert_eq!(model.envs.iter().map(|e| e.blocked).sum::<u32>(), 1);
+    // The next status event moves the badge: rebuild with new counts.
+    let mut input = c3();
+    input.blocked.clear();
+    assert!(RailModel::build(&input).envs.iter().all(|e| e.badge().is_none()));
+}
+
+#[test]
+fn ac_rail_08_usage_value_tones_and_order() {
+    assert_eq!(usage_tone(0), Tone::Muted);
+    assert_eq!(usage_tone(42), Tone::Muted);
+    assert_eq!(usage_tone(79), Tone::Muted);
+    assert_eq!(usage_tone(80), Tone::Blocked);
+    assert_eq!(usage_tone(82), Tone::Blocked);
+    assert_eq!(usage_tone(89), Tone::Blocked);
+    assert_eq!(usage_tone(90), Tone::Error);
+    assert_eq!(usage_tone(93), Tone::Error);
+    assert_eq!(usage_tone(100), Tone::Error);
+    let mut input = c3();
+    input.usage = vec![
+        usage(Provider::Copilot, UsageReading::Percent(93)),
+        usage(Provider::Claude, UsageReading::Percent(42)),
+        usage(Provider::Codex, UsageReading::Percent(82)),
+        usage(Provider::Claude, UsageReading::Percent(7)),
+    ];
+    let model = RailModel::build(&input);
+    let shown: Vec<(Provider, Option<&str>, Tone)> = model
+        .usage
+        .iter()
+        .map(|u| (u.provider, u.value.as_deref(), u.value_tone))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            (Provider::Claude, Some("42%"), Tone::Muted),
+            (Provider::Codex, Some("82%"), Tone::Blocked),
+            (Provider::Copilot, Some("93%"), Tone::Error),
+        ]
+    );
+    assert_eq!(model.usage[0].tooltip, "claude tooltip");
+}
+
+#[test]
+fn ac_rail_11_12_error_shows_no_value_and_open_fills() {
+    let mut input = c3();
+    let mut errored = usage(Provider::Codex, UsageReading::Error);
+    errored.tooltip = "Codex updates the next time Codex runs".into();
+    let mut open = usage(Provider::Claude, UsageReading::Percent(42));
+    open.open = true;
+    input.usage = vec![open, errored];
+    let model = RailModel::build(&input);
+    let claude = &model.usage[0];
+    assert!(claude.open);
+    assert_eq!(claude.icon_tone, Tone::FgStrong);
+    assert_eq!(claude.value_tone, Tone::Muted, "open does not recolour the value");
+    let codex = &model.usage[1];
+    assert_eq!(
+        (codex.value.as_deref(), codex.open, codex.icon_tone),
+        (None, false, Tone::Muted)
+    );
+    assert_eq!(codex.tooltip, "Codex updates the next time Codex runs");
+}
+
+#[test]
+fn nav_key_parse_ignores_modified_chords() {
+    let table = [
+        ("up", NavKey::Up),
+        ("down", NavKey::Down),
+        ("home", NavKey::Home),
+        ("end", NavKey::End),
+        ("enter", NavKey::Activate),
+        ("space", NavKey::Activate),
+        ("escape", NavKey::Leave),
+        ("[", NavKey::EnvPrev),
+        ("]", NavKey::EnvNext),
+    ];
+    for (key, nav) in table {
+        assert_eq!(NavKey::parse(key, true), Some(nav), "{key}");
+        assert_eq!(NavKey::parse(key, false), None, "{key} with a modifier");
+    }
+    for key in ["a", "tab", "left", "right", "pageup", ""] {
+        assert_eq!(NavKey::parse(key, true), None, "{key}");
+    }
+}
+
+fn with_usage() -> RailModel {
+    let mut input = c3();
+    input.usage = vec![
+        usage(Provider::Claude, UsageReading::Percent(42)),
+        usage(Provider::Codex, UsageReading::Percent(82)),
+    ];
+    RailModel::build(&input)
+}
+
+fn env(id: &str) -> Stop {
+    Stop::Env(id.into())
+}
+
+#[test]
+fn keyboard_up_down_move_without_wrapping() {
+    let model = with_usage();
+    let go = |from: Stop, key| model.navigate(&from, key);
+    assert_eq!(go(env("native"), NavKey::Down), Nav::Focus(env("wsl:Ubuntu")));
+    assert_eq!(go(env("wsl:Arch"), NavKey::Down), Nav::Focus(Stop::Search));
+    assert_eq!(
+        go(Stop::Search, NavKey::Down),
+        Nav::Focus(Stop::Usage(Provider::Claude))
+    );
+    assert_eq!(go(Stop::Usage(Provider::Codex), NavKey::Down), Nav::Focus(Stop::Config));
+    assert_eq!(go(Stop::Config, NavKey::Down), Nav::Stay);
+    assert_eq!(go(Stop::Config, NavKey::Up), Nav::Focus(Stop::Usage(Provider::Codex)));
+    assert_eq!(go(Stop::Search, NavKey::Up), Nav::Focus(env("wsl:Arch")));
+    assert_eq!(go(env("native"), NavKey::Up), Nav::Stay);
+    assert_eq!(go(Stop::Search, NavKey::Home), Nav::Focus(env("native")));
+    assert_eq!(go(Stop::Search, NavKey::End), Nav::Focus(Stop::Config));
+    // Without usage buttons the settings button follows search directly.
+    let bare = RailModel::build(&c3());
+    assert_eq!(bare.navigate(&Stop::Search, NavKey::Down), Nav::Focus(Stop::Config));
+    assert_eq!(bare.navigate(&Stop::Config, NavKey::Up), Nav::Focus(Stop::Search));
+}
+
+#[test]
+fn keyboard_activate_runs_the_button_action() {
+    let model = with_usage();
+    assert_eq!(
+        model.navigate(&env("wsl:Arch"), NavKey::Activate),
+        Nav::Act(RailAction::SelectEnv("wsl:Arch".into()))
+    );
+    assert_eq!(
+        model.navigate(&Stop::Search, NavKey::Activate),
+        Nav::Act(RailAction::OpenSearch)
+    );
+    assert_eq!(
+        model.navigate(&Stop::Usage(Provider::Codex), NavKey::Activate),
+        Nav::Act(RailAction::OpenUsage(Provider::Codex))
+    );
+    assert_eq!(
+        model.navigate(&Stop::Config, NavKey::Activate),
+        Nav::Act(RailAction::OpenSettings)
+    );
+    assert_eq!(
+        model.navigate(&Stop::Config, NavKey::Leave),
+        Nav::Act(RailAction::Leave)
+    );
+    // The same actions come from a click.
+    assert_eq!(env("native").action(), RailAction::SelectEnv("native".into()));
+}
+
+#[test]
+fn ac_rail_14_brackets_select_the_neighbouring_environment() {
+    let model = with_usage();
+    // Selected is Ubuntu; the focused button does not matter.
+    for from in [Stop::Config, env("native"), Stop::Usage(Provider::Claude)] {
+        assert_eq!(
+            model.navigate(&from, NavKey::EnvNext),
+            Nav::Act(RailAction::SelectEnv("wsl:Arch".into()))
+        );
+        assert_eq!(
+            model.navigate(&from, NavKey::EnvPrev),
+            Nav::Act(RailAction::SelectEnv("native".into()))
+        );
+    }
+    // No wrap at either end, and nothing without a selection.
+    let mut input = c3();
+    input.selected = Some("wsl:Arch".into());
+    assert_eq!(
+        RailModel::build(&input).navigate(&Stop::Search, NavKey::EnvNext),
+        Nav::Stay
+    );
+    input.selected = Some("native".into());
+    assert_eq!(
+        RailModel::build(&input).navigate(&Stop::Search, NavKey::EnvPrev),
+        Nav::Stay
+    );
+    input.selected = None;
+    assert_eq!(
+        RailModel::build(&input).navigate(&Stop::Search, NavKey::EnvNext),
+        Nav::Stay
+    );
+}
+
+#[test]
+fn navigate_from_an_unknown_stop_stays() {
+    let model = RailModel::build(&c3());
+    assert_eq!(model.navigate(&env("wsl:Gone"), NavKey::Down), Nav::Stay);
+    assert_eq!(
+        model.navigate(&Stop::Usage(Provider::Claude), NavKey::Activate),
+        Nav::Stay
+    );
+}
+
+#[test]
+fn element_ids_follow_the_test_plan() {
+    assert_eq!(env("wsl:Ubuntu").element_id(), "rail.env:wsl:Ubuntu");
+    assert_eq!(Stop::Search.element_id(), "rail.search");
+    assert_eq!(Stop::Usage(Provider::Copilot).element_id(), "rail.usage:copilot");
+    assert_eq!(Stop::Config.element_id(), "rail.config");
+    assert_eq!(wsl_env_id("Arch"), "wsl:Arch");
+}

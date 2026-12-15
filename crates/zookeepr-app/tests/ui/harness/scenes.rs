@@ -7,8 +7,8 @@
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{
-    AnyWindowHandle, AppContext as _, Context, Font, FontFallbacks, FontWeight, HeadlessAppContext, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Window, div, font, px, rgb,
+    AnyWindowHandle, AppContext as _, Context, Font, FontWeight, HeadlessAppContext, IntoElement, ParentElement as _,
+    Render, SharedString, Styled as _, Window, div, px, rgb,
 };
 use zookeepr_app::{
     ui::{root::RootView, test_ids::ui_id},
@@ -33,13 +33,10 @@ pub mod gate {
     pub const FILL: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 }
 
-/// JetBrains Mono with Symbols Nerd Font Mono as its only fallback (D28; Symbols NF cannot be a primary font).
+/// The app's terminal font: JetBrains Mono with Symbols Nerd Font Mono as its only fallback (D28; Symbols NF
+/// cannot be a primary font) and no ligatures (D23).
 pub fn mono_font() -> Font {
-    let spec = Spec::get();
-    Font {
-        fallbacks: Some(FontFallbacks::from_fonts(vec![spec.type_.icon.clone()])),
-        ..font(spec.type_.mono.clone())
-    }
+    zookeepr_app::ui::fonts::mono_font(false)
 }
 
 /// The cell advance of the terminal font at `type.terminal_size`, logical px.

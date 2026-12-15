@@ -4,6 +4,8 @@
 //! it takes its keys first and swallows the global chords; a save goes to the selected environment's core (P8), and
 //! closing returns focus to where it was (AC-KEY-07). `Choose image…` asks the platform file chooser and maps the
 //! file into the environment's namespace (a WSL distro reads `C:\x.png` as `/mnt/c/x.png`).
+//! `Move worktree to group…` opens a palette step of the project's groups; `Remove group` removes one at once
+//! (`vm/groups.rs`).
 
 use gpui::{AppContext as _, Context, Entity, Focusable as _, KeyDownEvent, PathPromptOptions, Window};
 
@@ -13,9 +15,11 @@ use crate::ui::{
     edit_modal::{EditModal, ModalEvent, modal_key},
     theme,
 };
-use crate::vm::edit::Edit;
+use crate::vm::edit::{Edit, Request};
+use crate::vm::groups::{MoveToGroup, remove_group};
 use crate::vm::keymap::{self, Focus, Route};
 use crate::vm::new_worktree::tilde;
+use crate::vm::palette::{Mode, Palette};
 use crate::vm::tree::RowKey;
 
 /// The palette actions that open the modal (their ids are the CLI verbs, D29).
@@ -23,10 +27,16 @@ pub(super) const PROJECT_EDIT: &str = "project.rename";
 pub(super) const GROUP_EDIT: &str = "group.rename";
 pub(super) const WORKTREE_RENAME: &str = "worktree.rename";
 pub(super) const GROUP_CREATE: &str = "group.create";
+/// Membership (`vm/groups.rs`): the `Move worktree to group…` palette step and `Remove group`.
+pub(super) const WORKTREE_MOVE: &str = "worktree.move";
+pub(super) const GROUP_REMOVE: &str = "group.remove";
 
-/// Whether `id` opens the Edit modal.
+/// Whether `id` is one of the row editing actions here.
 pub(super) fn is_edit(id: &str) -> bool {
-    matches!(id, PROJECT_EDIT | GROUP_EDIT | WORKTREE_RENAME | GROUP_CREATE)
+    matches!(
+        id,
+        PROJECT_EDIT | GROUP_EDIT | WORKTREE_RENAME | GROUP_CREATE | WORKTREE_MOVE | GROUP_REMOVE
+    )
 }
 
 /// The open modal and where focus returns when it closes.
@@ -35,6 +45,8 @@ pub(super) struct Editing {
     modal: Option<Entity<EditModal>>,
     /// The tree had focus when it opened (else the terminal did).
     from_tree: bool,
+    /// The open `Move worktree to group…` step.
+    move_to: Option<MoveToGroup>,
 }
 
 impl RootView {
@@ -44,29 +56,21 @@ impl RootView {
         let tree = self.projects.read(cx).tree();
         let cursor = tree.cursor().cloned();
         let current = tree.selected();
-        let project_of = |key: &RowKey| match key {
-            RowKey::Project(id) => Some(id.clone()),
-            RowKey::Group { project, .. } => Some(project.clone()),
-            RowKey::Worktree(id) => tree
-                .worktrees()
-                .iter()
-                .find(|w| w.id.as_str() == id)
-                .map(|w| w.project.as_str().to_owned()),
-        };
         let current_project = current.map(|w| w.project.as_str().to_owned());
         match id {
             PROJECT_EDIT => cursor
                 .filter(|k| matches!(k, RowKey::Project(_)))
                 .or_else(|| current_project.map(RowKey::Project)),
-            WORKTREE_RENAME => cursor
+            WORKTREE_RENAME | WORKTREE_MOVE => cursor
                 .filter(|k| matches!(k, RowKey::Worktree(_)))
                 .or_else(|| current.map(|w| RowKey::Worktree(w.id.as_str().to_owned()))),
             GROUP_CREATE => cursor
                 .as_ref()
-                .and_then(project_of)
+                .and_then(|key| tree.project_of(key))
+                .map(str::to_owned)
                 .or(current_project)
                 .map(RowKey::Project),
-            GROUP_EDIT => cursor.filter(|k| matches!(k, RowKey::Group { .. })).or_else(|| {
+            GROUP_EDIT | GROUP_REMOVE => cursor.filter(|k| matches!(k, RowKey::Group { .. })).or_else(|| {
                 let w = current?;
                 let project = tree.projects().iter().find(|p| p.project.id == w.project)?;
                 let name = w
@@ -84,7 +88,36 @@ impl RootView {
 
     /// Whether Edit action `id` has a row to act on.
     pub(super) fn edit_handles(&self, id: &str, cx: &gpui::App) -> bool {
-        self.edit_target(id, cx).is_some()
+        match (id, self.edit_target(id, cx)) {
+            (WORKTREE_MOVE, Some(RowKey::Worktree(wid))) => self.move_step(&wid, cx).is_some(),
+            (_, target) => target.is_some(),
+        }
+    }
+
+    /// The `Move worktree to group…` step for worktree `wid`; `None` when it has nowhere to go.
+    fn move_step(&self, wid: &str, cx: &gpui::App) -> Option<MoveToGroup> {
+        let tree = self.projects.read(cx).tree();
+        let worktree = tree.worktrees().iter().find(|w| w.id.as_str() == wid)?;
+        let project = tree.projects().iter().find(|p| p.project.id == worktree.project)?;
+        MoveToGroup::new(project, worktree, &theme::CURATED_ICONS, theme::DEFAULT_PROJECT_ICON)
+    }
+
+    /// The request of row `id` of the open `Move worktree to group…` step, which ends with it.
+    pub(super) fn take_move(&mut self, id: &str) -> Option<Request> {
+        self.editing.move_to.take()?.resolve(id)
+    }
+
+    /// A row edit for the selected environment's core; without a connection it is emitted for the app.
+    pub(super) fn send_request(&mut self, request: Request, cx: &mut Context<Self>) {
+        match self.session.as_mut() {
+            Some(s) => {
+                s.envs[s.selected].edit(request.method, request.params);
+            }
+            None => cx.emit(RootEvent::Request {
+                method: request.method,
+                params: request.params,
+            }),
+        }
     }
 
     /// Runs Edit action `id` on its target row; false without one.
@@ -103,9 +136,24 @@ impl RootView {
             .as_ref()
             .and_then(|s| s.env().welcome.as_ref().map(|w| w.env.home.as_str().to_owned()))
             .unwrap_or_default();
+        let (curated, swatches) = (&theme::CURATED_ICONS[..], &theme::SWATCHES[..]);
+        match (id, target) {
+            (WORKTREE_MOVE, RowKey::Worktree(wid)) => {
+                let Some(step) = self.move_step(wid, cx) else {
+                    return false;
+                };
+                self.open_palette(Palette::open(Mode::MoveToGroup, step.items()), window, cx);
+                self.editing.move_to = Some(step);
+                return true;
+            }
+            (GROUP_REMOVE, RowKey::Group { project, name }) => {
+                self.send_request(remove_group(project, name), cx);
+                return true;
+            }
+            _ => {}
+        }
         let tree = self.projects.read(cx).tree();
         let project = |pid: &str| tree.projects().iter().find(|p| p.project.id.as_str() == pid);
-        let (curated, swatches) = (&theme::CURATED_ICONS[..], &theme::SWATCHES[..]);
         let edit = match (id, target) {
             (PROJECT_EDIT, RowKey::Project(pid)) => {
                 project(pid).map(|p| Edit::project(p, tilde(p.project.root.as_str(), &home), curated, swatches))
@@ -143,15 +191,7 @@ impl RootView {
     fn edit_event(&mut self, event: ModalEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             ModalEvent::ChooseImage => return self.choose_image(window, cx),
-            ModalEvent::Save(request) => match self.session.as_mut() {
-                Some(s) => {
-                    s.envs[s.selected].edit(request.method, request.params);
-                }
-                None => cx.emit(RootEvent::Request {
-                    method: request.method,
-                    params: request.params,
-                }),
-            },
+            ModalEvent::Save(request) => self.send_request(request, cx),
             ModalEvent::Closed => {}
         }
         self.editing.modal = None;

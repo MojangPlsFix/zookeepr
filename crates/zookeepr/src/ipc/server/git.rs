@@ -6,7 +6,7 @@
 
 mod worktree;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak, mpsc};
 use std::time::Duration;
@@ -20,6 +20,7 @@ use crate::git::porcelain::Worktree;
 use crate::git::refresh::{Due, Focus, Outcome, Scope, Triggers};
 use crate::git::{Mode, Refresher, Runner, list, resolve, script};
 use crate::model::{GitRoot, Outcome as Changed, PathStyle, Workspace, contains, normalize};
+use crate::term::ExitWait;
 
 /// How long `project.remove` waits for the programs of the terminals it closes to exit.
 pub(crate) const CLOSE_WAIT: Duration = Duration::from_secs(5);
@@ -45,6 +46,11 @@ pub(crate) struct Git {
     listed: Mutex<HashSet<String>>,
     /// One mutation per project at a time (create, remove).
     mutations: worktree::Mutations,
+    /// Per project root, how many listings a create or remove applied: a refresh requested before the latest one
+    /// may have listed before it, so its outcome is dropped (the mutation requests a fresh refresh).
+    adopted: Mutex<HashMap<String, u64>>,
+    /// Roots whose last listing caught a `git worktree add` midway and that were asked to list again.
+    relisting: Mutex<HashSet<String>>,
 }
 
 impl Git {
@@ -57,6 +63,8 @@ impl Git {
             triggers: Mutex::new(Triggers::default()),
             listed: Mutex::new(HashSet::new()),
             mutations: Mutex::default(),
+            adopted: Mutex::default(),
+            relisting: Mutex::default(),
         }
     }
 
@@ -140,8 +148,9 @@ impl Git {
         if let Some(listed) = model.list_projects().into_iter().find(|v| v.project.id == project.id) {
             added.value = listed;
         }
+        shared.projects.publish(&std::mem::take(&mut added.events));
         drop(guard);
-        shared.terminals.discard(&closed, Duration::ZERO);
+        shared.terminals.discard(&closed, ExitWait::real(Duration::ZERO));
         lock(&self.listed).insert(project.root.as_str().to_owned());
         self.refresh(project.root.as_str(), Scope::Project, None);
         Ok(added)
@@ -154,12 +163,13 @@ impl Git {
             return;
         };
         let owned = root.to_owned();
+        let asked = self.adoptions(root);
         self.refresher.request(
             root,
             scope,
             Box::new(move |result: &Result<Outcome, exec::ExecError>| {
                 match (result, weak.upgrade()) {
-                    (Ok(outcome), Some(shared)) => shared.git.apply(&shared, &owned, outcome),
+                    (Ok(outcome), Some(shared)) => shared.git.apply(&shared, &owned, outcome, asked),
                     (Err(err), _) => tracing::warn!(root = %owned, %err, "git refresh failed"),
                     (Ok(_), None) => {}
                 }
@@ -185,12 +195,22 @@ impl Git {
         }
     }
 
+    /// How many listings a create or remove applied to the project at `root`.
+    fn adoptions(&self, root: &str) -> u64 {
+        lock(&self.adopted).get(root).copied().unwrap_or_default()
+    }
+
     /// Applies a refresh outcome to the git project at `root` (M2.G3): a successful listing replaces its
     /// worktrees (terminals of vanished ones are closed), a failed one changes nothing; parsed statuses are set.
-    fn apply(&self, shared: &Shared, root: &str, outcome: &Outcome) {
+    /// An outcome requested before a create or remove applied its own listing (`asked` is older) is stale and
+    /// dropped. Checked under the model lock, which that listing is applied under too.
+    fn apply(&self, shared: &Shared, root: &str, outcome: &Outcome, asked: u64) {
         let facts = list::facts(outcome, shared.clock.wall_ms());
         let mut guard = shared.projects.lock();
         let Some(model) = guard.as_mut() else { return };
+        if self.adoptions(root) != asked {
+            return;
+        }
         let ws = model.workspace();
         let Some(id) = ws
             .projects
@@ -230,11 +250,28 @@ impl Git {
                 events.extend(done.events);
             }
         }
-        drop(guard);
+        // Published under the model lock: a stale record never follows a newer one (`Model::publish`).
         shared.projects.publish(&events);
-        shared.terminals.discard(&closed, Duration::ZERO);
+        drop(guard);
+        shared.terminals.discard(&closed, ExitWait::real(Duration::ZERO));
         if listed {
             lock(&self.listed).insert(root.to_owned());
+        }
+        if let Some(listed) = &facts.listed {
+            // A `git worktree add` was midway: list again (debounced, or on the next focus). Once per sighting,
+            // so an add that died holding its lock never keeps git busy.
+            let midway = list::initializing(listed);
+            let fresh = if midway {
+                lock(&self.relisting).insert(root.to_owned())
+            } else {
+                lock(&self.relisting).remove(root);
+                false
+            };
+            if fresh {
+                let mut triggers = lock(&self.triggers);
+                triggers.event(shared.clock.mono_ms(), root, Scope::Project);
+                shared.hub.arm_git(triggers.deadline());
+            }
         }
     }
 

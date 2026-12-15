@@ -1,0 +1,14 @@
+# docs/ui/FIXTURES.md §7.8 `s-confirm-shell-child`: c3-main, `click tabs.tab:t_nvim` (`foreground_child = "nvim"`),
+# `action tab.close`: the confirmation for a shell with a foreground child.
+id = "s-confirm-shell-child"
+available = "M1"
+base = "c3-main"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]
+
+[[step]]
+click = "tabs.tab:t_nvim"
+
+[[step]]
+action = "tab.close"

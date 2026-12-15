@@ -1,0 +1,374 @@
+//! The root's rendering: the reconnect and exited bars, the panel and its tools, the tab strip, the tree and the
+//! connected work column.
+
+use gpui::{
+    AnyElement, Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+};
+
+use super::{
+    COLLAPSED_LABEL_PADDING_LEFT, COLLAPSED_LABEL_PADDING_RIGHT, COLLAPSED_TOGGLE_WIDTH, HEAD_HEIGHT, ICON_BOX,
+    PANEL_TOGGLE_ICON, PANEL_TOOL, RAIL_WIDTH, RootView, Session, TERM_PADDING_X, TERM_PADDING_Y, UI_TEXT_SIZE, UiZoom,
+    bar, bar_action, dim,
+};
+use crate::ui::env_chooser::notice_row;
+use crate::ui::test_ids::ui_id;
+use crate::ui::{fonts, panel, tabs, theme, titlebar};
+use crate::vm::close::{ExitOutcome, ExitedBanner, on_exit};
+use crate::vm::conn_state::{Banner, DISCONNECTED_GLYPH};
+use crate::vm::env_chooser;
+use crate::vm::palette::NEW_TAB_PLACEHOLDER;
+use crate::vm::rail::env_label;
+use crate::vm::tabs::TOOLTIP_NEW_TAB;
+
+impl RootView {
+    /// The connection banner above the terminal (`term.banner:<key>`).
+    fn banner_row(&self, banner: &Banner, cx: &mut Context<Self>) -> impl IntoElement {
+        let actions: Vec<AnyElement> = banner
+            .actions()
+            .into_iter()
+            .map(|label| {
+                let id = format!("term.banner.action:{label}");
+                let action = label.clone();
+                bar_action(
+                    id,
+                    label,
+                    cx.listener(move |this, _, _, cx| this.banner_action(&action, cx)),
+                )
+            })
+            .collect();
+        let glyph = div()
+            .font(fonts::ui_font(400))
+            .text_size(px(ICON_BOX))
+            .text_color(theme::ERROR.color)
+            .child(DISCONNECTED_GLYPH.to_string());
+        ui_id(
+            bar()
+                .child(glyph)
+                .child(div().flex_1().text_color(theme::FG).child(banner.text()))
+                .children(actions),
+            format!("term.banner:{}", banner.key()),
+        )
+    }
+
+    /// The exited tab's bar (`term.exited`, AC-STATE-16): `Exited with code N`, then Restart and Close tab.
+    fn exited_row(&self, id: &str, exited: ExitedBanner, cx: &mut Context<Self>) -> impl IntoElement {
+        let actions: Vec<AnyElement> = exited
+            .actions
+            .into_iter()
+            .map(|label| {
+                let tab = id.to_owned();
+                bar_action(
+                    format!("term.exited.action:{label}"),
+                    label.to_owned(),
+                    cx.listener(move |this, _, window, cx| this.exited_action(label, &tab, window, cx)),
+                )
+            })
+            .collect();
+        ui_id(
+            bar()
+                .child(div().flex_1().text_color(theme::FG).child(exited.text))
+                .children(actions),
+            "term.exited",
+        )
+    }
+
+    /// The work column's terminal slot once connected: the connection banner, the exited bar of the visible tab
+    /// when its program exited non-zero, then the tab's view (its last screen stays).
+    fn connected_term(&self, s: &Session, banner: Option<Banner>, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut term = div().flex_1().min_h_0().w_full().flex().flex_col();
+        if let Some(banner) = &banner {
+            term = term.child(self.banner_row(banner, cx));
+        }
+        if let Some(notice) = &self.notice {
+            term = term.child(self.notice_row(notice, cx));
+        }
+        let visible = s
+            .active
+            .as_deref()
+            .and_then(|id| s.env().terminals.iter().find(|t| t.id.as_str() == id));
+        if let Some(info) = visible.filter(|t| !t.running)
+            && let ExitOutcome::Keep(exited) = on_exit(info.exit_code)
+        {
+            term = term.child(self.exited_row(info.id.as_str(), exited, cx));
+        }
+        let body = div().flex_1().min_h_0().w_full();
+        let body = match s.active.as_deref().and_then(|id| s.mirrors.element(id)) {
+            Some(view) => body.child(view),
+            None => body.py(px(TERM_PADDING_Y)).px(px(TERM_PADDING_X)),
+        };
+        // A current worktree without tabs (AC-STATE-05): one centred text action, its chord in the tooltip.
+        let body = if s.active.is_none() && self.projects.read(cx).tree().selected_id().is_some() {
+            body.flex()
+                .items_center()
+                .justify_center()
+                .child(self.new_tab_action(cx))
+        } else {
+            body
+        };
+        // Frozen frames are dimmed under the banner; the banner itself keeps its glyph colour (AC-STATE-08).
+        let body = if s.env().state.frozen() {
+            body.relative().child(dim())
+        } else {
+            body
+        };
+        ui_id(term.child(body), "term")
+    }
+
+    /// `New tab` (`term.new_tab`): runs `tab.new`; the tooltip carries the chord (`copy.tooltip_new_tab`).
+    fn new_tab_action(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        ui_id(
+            div()
+                .id("term.new_tab")
+                .text_color(theme::FG)
+                .child(NEW_TAB_PLACEHOLDER)
+                .tooltip(|_, cx| tabs::tooltip(TOOLTIP_NEW_TAB, cx))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.run_action("tab.new", window, cx);
+                })),
+            "term.new_tab",
+        )
+    }
+
+    fn tool(&self, id: &'static str, width: f32, cx: &mut Context<Self>) -> impl IntoElement {
+        ui_id(
+            div()
+                .id(id)
+                .w(px(width))
+                .h(px(PANEL_TOOL))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(theme::MUTED)
+                .child(
+                    // Symbols Nerd Font cannot be a primary font (D28): the glyph comes from Geist's fallback.
+                    div()
+                        .font(fonts::ui_font(400))
+                        .text_size(px(ICON_BOX))
+                        .line_height(px(ICON_BOX))
+                        .child(PANEL_TOGGLE_ICON.to_string()),
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_panel(cx))),
+            id,
+        )
+    }
+
+    /// The panel; `env` is the selected environment's label for the head (AC-PANEL-02), `None` before connecting;
+    /// `body` is the project list or the environment's notice.
+    fn panel(&self, env: Option<SharedString>, body: AnyElement, cx: &mut Context<Self>) -> impl IntoElement {
+        panel::slot(
+            self.panel_width(),
+            UiZoom::get(cx),
+            env,
+            self.tool("panel.head.hide", PANEL_TOOL, cx),
+            body,
+        )
+    }
+
+    /// The panel body of the selected environment: the notice of a stopped or starting distro (`Arch is stopped`
+    /// with `Start Arch`, `Starting Arch`; AC-STATE-06, AC-STATE-07) over its cached tree when it has one
+    /// (AC-STATE-25), else the project list.
+    fn panel_body(&self, s: &Session, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let id = &s.env().spec.id;
+        let notice = s.rail_state(id, cx).and_then(|state| env_chooser::notice(id, state));
+        match notice {
+            Some(notice) => {
+                let root = cx.entity().downgrade();
+                let row = notice_row(&notice, &self.notice_focus, window, move |window, cx| {
+                    // The root may be gone with its window; then nothing is asked.
+                    let _ = root.update(cx, |root, cx| root.ask_to_start(window, cx));
+                });
+                // Without a snapshot there is no tree to show, and no project can be added to a stopped distro.
+                let cached = (!s.env().projects().is_empty()).then(|| self.projects.clone());
+                div()
+                    .w_full()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(row)
+                    .children(cached)
+                    .into_any_element()
+            }
+            None => self.projects.clone().into_any_element(),
+        }
+    }
+
+    fn strip(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut strip = div()
+            .w_full()
+            .h(UiZoom::px(cx, HEAD_HEIGHT))
+            .flex_none()
+            .flex()
+            .border_b(px(theme::HAIRLINE))
+            .border_color(theme::LINE);
+        if !self.ui.panel.visible {
+            strip = strip.child(ui_id(
+                div()
+                    .h_full()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .pl(px(COLLAPSED_LABEL_PADDING_LEFT))
+                    .pr(px(COLLAPSED_LABEL_PADDING_RIGHT))
+                    .border_r(px(theme::HAIRLINE))
+                    .border_color(theme::LINE)
+                    .child(self.tool("tabs.show_panel", COLLAPSED_TOGGLE_WIDTH, cx)),
+                "tabs.worktree",
+            ));
+        }
+        ui_id(strip, "tabs")
+    }
+}
+
+impl Render for RootView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let tree = self.render_tree(window, cx);
+        // Linux client-side decorations resize from the window edges (M1.U5).
+        titlebar::resize_frame(tree, window)
+    }
+}
+
+impl RootView {
+    fn render_tree(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let root = div()
+            .id("window.root")
+            .track_focus(&self.focus)
+            .capture_key_down(cx.listener(Self::capture_key))
+            .capture_key_up(cx.listener(Self::capture_key_up))
+            .on_key_down(cx.listener(Self::key_down))
+            .size_full()
+            .bg(theme::BG);
+        if !self.snapshot {
+            return ui_id(root, "window.root").into_any_element();
+        }
+        if let Some(s) = self.session.take() {
+            let element = self.render_connected(root, &s, window, cx);
+            self.session = Some(s);
+            return element;
+        }
+        let mut row = root
+            .relative()
+            .on_mouse_move(cx.listener(Self::resize_move))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::resize_release))
+            .flex()
+            .flex_row()
+            .text_color(theme::FG)
+            .font(fonts::ui_font(400))
+            .text_size(UiZoom::px(cx, UI_TEXT_SIZE))
+            .child(ui_id(div().w(px(RAIL_WIDTH)).h_full().flex_none(), "rail"))
+            .child(div().w(px(theme::HAIRLINE)).h_full().flex_none().bg(theme::LINE));
+        if self.ui.panel.visible {
+            let body = self.projects.clone().into_any_element();
+            row = row.child(self.panel(None, body, cx));
+        }
+        let work = div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .child(self.strip(cx))
+            .child(ui_id(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .py(px(TERM_PADDING_Y))
+                    .px(px(TERM_PADDING_X)),
+                "term",
+            ));
+        row = row.child(work);
+        if self.ui.panel.visible {
+            row = row.child(panel::resize_handle(
+                self.panel_width(),
+                cx.listener(Self::resize_press),
+            ));
+        }
+        if let Some(palette) = &self.palette {
+            row = row.child(palette.clone());
+        }
+        if let Some(modal) = self.edit_modal() {
+            row = row.child(modal.clone());
+        }
+        ui_id(row, "window.root").into_any_element()
+    }
+}
+
+impl RootView {
+    /// The layout once connected: the rail view, the panel, the tab strip view over the terminal; frozen and
+    /// dimmed while the selected environment is disconnected.
+    fn render_connected(
+        &mut self,
+        root: gpui::Stateful<gpui::Div>,
+        s: &Session,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let now = self.now_ms_at(s, cx);
+        let state = &s.env().state;
+        let banner = state.banner(now, &s.env().spec.name);
+        let frozen = state.frozen();
+        let mut row = root
+            .relative()
+            .on_mouse_move(cx.listener(Self::resize_move))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::resize_release))
+            .flex()
+            .flex_row()
+            .text_color(theme::FG)
+            .font(fonts::ui_font(400))
+            .text_size(UiZoom::px(cx, UI_TEXT_SIZE))
+            .child(s.rail.clone());
+        if self.ui.panel.visible {
+            let env = env_label(&s.env().spec.id, &s.env().spec.name);
+            let mut slot = div().relative().h_full().flex_none().child(self.panel(
+                Some(env.into()),
+                self.panel_body(s, window, cx),
+                cx,
+            ));
+            if frozen {
+                slot = slot.child(dim());
+            }
+            row = row.child(slot);
+        }
+        let term = div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .flex()
+            .flex_col()
+            .child(self.connected_term(s, banner, cx));
+        let work = div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .child(s.tabs.clone())
+            .child(term);
+        row = row.child(work);
+        if self.ui.panel.visible {
+            row = row.child(panel::resize_handle(
+                self.panel_width(),
+                cx.listener(Self::resize_press),
+            ));
+        }
+        if let Some(palette) = &self.palette {
+            row = row.child(palette.clone());
+        }
+        if let Some(dialog) = &self.dialog {
+            row = row.child(dialog.clone());
+        }
+        if let Some(modal) = self.edit_modal() {
+            row = row.child(modal.clone());
+        }
+        ui_id(row, "window.root").into_any_element()
+    }
+
+    fn now_ms_at(&self, s: &Session, cx: &Context<Self>) -> u64 {
+        let elapsed = cx.background_executor().now().saturating_duration_since(s.epoch);
+        u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+    }
+}

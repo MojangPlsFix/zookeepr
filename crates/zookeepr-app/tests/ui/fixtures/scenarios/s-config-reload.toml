@@ -1,0 +1,10 @@
+# docs/ui/FIXTURES.md `s-config-reload`: c3-main + `config.toml` rewritten with `[keys] "tab.new" = "Ctrl+Shift+Y"`
+# and `[environments] hidden = ["wsl:Arch"]`, a window focus, `Ctrl+Shift+Y`, a second focus with the file unchanged,
+# the file rewritten with `hidden = []`, then `dispatch config.reload`. The harness has no file or focus step yet:
+# the AC-STATE-26 test (tests/ui/state.rs) drives them on the app's `TrayApp` with an in-memory `config.toml`.
+id = "s-config-reload"
+available = "M1"
+base = "c3-main"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]

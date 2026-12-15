@@ -115,6 +115,8 @@ Idle: 3 × 10 s windows after 5 s settle; latencies: 30 samples.
 
 <!-- perf:linux:end -->
 
+The Linux rerun at 2026-12-15 05:23 UTC, checking the Windows idle-wakeup fix, measured app idle wakeups of 0.00 / 0.00 / 0.00 per 10 s window (PASS). The block above stays the 2026-12-14 run: the 05:23 run started at load average 22.7 (other builds), which skewed its throughput and first-frame rows (first frame p95 930 ms, p50 145 ms). The Windows-only transient could not occur on Linux, which has no WSL distros to hide.
+
 ### Linux rows not run
 
 | Row | Budget | Why |
@@ -130,8 +132,8 @@ Idle: 3 × 10 s windows after 5 s settle; latencies: 30 samples.
 
 | Machine | |
 |---|---|
-| Date | 2026-12-15 04:10 UTC |
-| Commit | 517626b |
+| Date | 2026-12-15 05:09 UTC |
+| Commit | 7f4c445 |
 | Profile | P3 dev box (reference only; PLAN judges on P1) |
 | CPU | AMD Ryzen 7 9800X3D 8-Core Processor (16 threads) |
 | RAM | 61.6 GiB |
@@ -140,45 +142,45 @@ Idle: 3 × 10 s windows after 5 s settle; latencies: 30 samples.
 | Monitor scale (per-monitor DPI) | 100 %, 100 %, 100 % |
 | Build | release; x86_64-pc-windows-msvc, +crt-static; bundled ConPTY 1.24.260710001 |
 | Binaries | C:\dev\zk-gpui\target\perf\bin |
-| CPU load at start | 59 % |
+| CPU load at start | 65 % |
 
 Idle: 3 × 10 s windows after 5 s settle; latencies: 30 samples.
 
 | Row | Budget | Measured | Result | Method / note |
 |---|---|---|---|---|
-| `cat` 100 MB, daemon parse, detached, bundled ConPTY (AC-BUD-12) | ≥ 75 % of the bare bundled ConPTY ceiling | median 26 MB/s (min 26, max 27; n = 5); 100 % of the ceiling | PASS | gate release → the terminal's exit event; `zk-emit` writes the seeded mix from memory as the `cat` |
-| `cat` 100 MB into a bare bundled ConPTY, no parse (this machine's ceiling) | record | median 26 MB/s (min 26, max 27; n = 5) | record | this process hosts the pseudoconsole and drains its output pipe in 64 KiB reads; ends at the pipe's EOF |
-| `cat` 100 MB in a visible tab, bundled ConPTY: daemon → bridge → mirror | record | median 24 MB/s (min 21, max 25; n = 5) | record | owner attach with crediting; ends at `CLOSE`; the mirror parses in the test process |
-| `cat` 100 MB, daemon parse, detached, inbox ConPTY (AC-BUD-12) | ≥ 75 % of the bare inbox ConPTY ceiling | median 10 MB/s (min 9, max 13; n = 5); 112 % of the ceiling | PASS | gate release → the terminal's exit event; `zk-emit` writes the seeded mix from memory as the `cat` |
-| `cat` 100 MB into a bare inbox ConPTY, no parse (this machine's ceiling) | record | median 9 MB/s (min 9, max 11; n = 5) | record | this process hosts the pseudoconsole and drains its output pipe in 64 KiB reads; ends at the pipe's EOF |
-| Attach paint, full scrollback (the 10k-line row), native (AC-BUD-11) | p95 < 50 ms | p95 13.6 ms, p50 11.4 ms (n = 30; 4689 lines, 769 KiB painted) | PASS | `terminal.attach` sent → `PAINT_END` fed into the mirror; 12 MB of the seeded ANSI mix through ConPTY fill the scrollback |
-| Attach paint, alt-screen agent fixture | record | p95 0.7 ms, p50 0.6 ms (n = 30; 23 lines, 6 KiB painted) | record | a full alternate screen of the ANSI mix |
+| `cat` 100 MB, daemon parse, detached, bundled ConPTY (AC-BUD-12) | ≥ 75 % of the bare bundled ConPTY ceiling | median 57 MB/s (min 30, max 62; n = 5); 102 % of the ceiling | PASS | gate release → the terminal's exit event; `zk-emit` writes the seeded mix from memory as the `cat` |
+| `cat` 100 MB into a bare bundled ConPTY, no parse (this machine's ceiling) | record | median 56 MB/s (min 53, max 59; n = 5) | record | this process hosts the pseudoconsole and drains its output pipe in 64 KiB reads; ends at the pipe's EOF |
+| `cat` 100 MB in a visible tab, bundled ConPTY: daemon → bridge → mirror | record | median 51 MB/s (min 25, max 54; n = 5) | record | owner attach with crediting; ends at `CLOSE`; the mirror parses in the test process |
+| `cat` 100 MB, daemon parse, detached, inbox ConPTY (AC-BUD-12) | ≥ 75 % of the bare inbox ConPTY ceiling | median 10 MB/s (min 9, max 14; n = 5); 102 % of the ceiling | PASS | gate release → the terminal's exit event; `zk-emit` writes the seeded mix from memory as the `cat` |
+| `cat` 100 MB into a bare inbox ConPTY, no parse (this machine's ceiling) | record | median 10 MB/s (min 9, max 13; n = 5) | record | this process hosts the pseudoconsole and drains its output pipe in 64 KiB reads; ends at the pipe's EOF |
+| Attach paint, full scrollback (the 10k-line row), native (AC-BUD-11) | p95 < 50 ms | p95 12.7 ms, p50 11.3 ms (n = 30; 4689 lines, 769 KiB painted) | PASS | `terminal.attach` sent → `PAINT_END` fed into the mirror; 12 MB of the seeded ANSI mix through ConPTY fill the scrollback |
+| Attach paint, alt-screen agent fixture | record | p95 0.6 ms, p50 0.5 ms (n = 30; 23 lines, 6 KiB painted) | record | a full alternate screen of the ANSI mix |
 | Daemon memory, no terminal (AC-BUD-08) | ≤ 15 MB | 1.6 MB PrivateUsage (11.1 MB working set) | PASS | gated on PrivateUsage (private memory, D25a); the per-terminal ConPTY hosts are their own processes |
-| Daemon memory, 1 terminal at full scrollback (AC-BUD-08) | ≤ 25 MB | 10.5 MB PrivateUsage (21.1 MB working set) | PASS | gated on PrivateUsage (private memory, D25a); the per-terminal ConPTY hosts are their own processes |
+| Daemon memory, 1 terminal at full scrollback (AC-BUD-08) | ≤ 25 MB | 10.2 MB PrivateUsage (20.9 MB working set) | PASS | gated on PrivateUsage (private memory, D25a); the per-terminal ConPTY hosts are their own processes |
 | Daemon memory, 4 terminals at full scrollback (AC-BUD-08) | ≤ 55 MB | 37.3 MB PrivateUsage (47.5 MB working set) | PASS | gated on PrivateUsage (private memory, D25a); the per-terminal ConPTY hosts are their own processes |
 | Bridge `core connect` memory (AC-BUD-09) | ≤ 5 MB | 1.4 MB PrivateUsage (10.6 MB working set) | PASS | after carrying the paints of the 4 terminals |
 | D3D11 adapter | record | hardware: NVIDIA (nvwgf2umx.dll) | record | the D3D11 user-mode driver loaded in the app process (Toolhelp module list) |
-| Window visible (black) after launch, warm | record | p95 190 ms, p50 176 ms (n = 30) | record | spawn → the GPUI window is visible (`IsWindowVisible`, polled every ~1 ms); painted with the black class brush before the GPU device exists |
-| First content frame after launch, warm (AC-BUD-04) | p95 < 300 ms | p95 371 ms, p50 344 ms (n = 30); spawn → `main` p50 16 ms | **FAIL** | spawn → `zookeepr::perf: first frame presented` stamp in `app.log` (second next-frame callback); launches 3 s apart |
+| Window visible (black) after launch, warm | record | p95 189 ms, p50 161 ms (n = 30) | record | spawn → the GPUI window is visible (`IsWindowVisible`, polled every ~1 ms); painted with the black class brush before the GPU device exists |
+| First content frame after launch, warm (AC-BUD-04) | p95 < 300 ms | p95 356 ms, p50 322 ms (n = 30); spawn → `main` p50 16 ms | **FAIL** | spawn → `zookeepr::perf: first frame presented` stamp in `app.log` (second next-frame callback); launches 3 s apart |
 | Daemon idle wakeups, 4 quiet terminals (AC-BUD-02) | ≤ 0.1/s | max 0.00/s (0.00 / 0.00 / 0.00 per 10 s window) | PASS | context switches over the process's own threads (`SystemProcessInformation`, the counter ETW's CSwitch events feed; GPU driver threads are the next row); the app window as Windows left it |
 | Bridge `core connect` idle wakeups, 4 quiet terminals (AC-BUD-02) | ≤ 0.1/s | max 0.00/s (0.00 / 0.00 / 0.00 per 10 s window) | PASS | context switches over the process's own threads (`SystemProcessInformation`, the counter ETW's CSwitch events feed; GPU driver threads are the next row); the app window as Windows left it |
-| App idle wakeups, 4 quiet terminals (AC-BUD-02) | ≤ 1/s | max 3.20/s (2.80 / 3.20 / 0.00 per 10 s window) | **FAIL** | context switches over the process's own threads (`SystemProcessInformation`, the counter ETW's CSwitch events feed; GPU driver threads are the next row); the app window as Windows left it |
-| App GPU driver threads idle wakeups | record | max 77.00/s (66.10 / 77.00 / 70.40 per 10 s window) | record | threads whose start address is in a D3D11 user-mode driver (`nvwgf2umx.dll`, `amdxx64.dll`, `d3d10warp.dll` …): the driver's, not the app's, so not gated (D25a) |
-| Idle CPU, 4 quiet terminals | record | daemon 0.00 ms/s, bridge 0.00 ms/s, app 1.04 ms/s | record | user + kernel time over the idle windows |
-| App private memory, window open, 4 quiet terminals (D25a) | ≤ 120 MB | 80.0 MB PrivateUsage (73.0 MB working set) | PASS | after the idle windows; no tab is driven from outside the app |
-| App private memory, tray-only after the window closed (D25a, AC-BUD-05) | ≤ 40 MB | 17.6 MB PrivateUsage (43.6 MB working set) | PASS | 12 s after `WM_CLOSE` to the GPUI window (its close button) |
-| App private memory, tray-only from `--background` (D25a, AC-BUD-05) | ≤ 40 MB | 10.8 MB PrivateUsage (26.3 MB working set) | PASS | 12 s after a `--background` start (no window ever opened; the bridge is connected); D3D11 driver loaded: unknown (no D3D11 driver module found) |
+| App idle wakeups, 4 quiet terminals (AC-BUD-02) | ≤ 1/s | max 0.10/s (0.10 / 0.00 / 0.00 per 10 s window) | PASS | context switches over the process's own threads (`SystemProcessInformation`, the counter ETW's CSwitch events feed; GPU driver threads are the next row); the app window as Windows left it |
+| App GPU driver threads idle wakeups | record | max 70.20/s (70.20 / 69.80 / 68.00 per 10 s window) | record | threads whose start address is in a D3D11 user-mode driver (`nvwgf2umx.dll`, `amdxx64.dll`, `d3d10warp.dll` …): the driver's, not the app's, so not gated (D25a) |
+| Idle CPU, 4 quiet terminals | record | daemon 0.00 ms/s, bridge 0.00 ms/s, app 0.00 ms/s | record | user + kernel time over the idle windows |
+| App private memory, window open, 4 quiet terminals (D25a) | ≤ 120 MB | 79.9 MB PrivateUsage (66.9 MB working set) | PASS | after the idle windows; no tab is driven from outside the app |
+| App private memory, tray-only after the window closed (D25a, AC-BUD-05) | ≤ 40 MB | 17.6 MB PrivateUsage (43.5 MB working set) | PASS | 12 s after `WM_CLOSE` to the GPUI window (its close button) |
+| App private memory, tray-only from `--background` (D25a, AC-BUD-05) | ≤ 40 MB | 10.8 MB PrivateUsage (26.1 MB working set) | PASS | 12 s after a `--background` start (no window ever opened; the bridge is connected); D3D11 driver loaded: unknown (no D3D11 driver module found) |
 | D3D11 adapter (WARP) | record | WARP (d3d10warp.dll; no vendor D3D11 driver loaded) | record | the D3D11 user-mode driver loaded in the app process (Toolhelp module list) |
-| Window visible (black) after launch, warm (WARP) | record | p95 173 ms, p50 155 ms (n = 30) | record | spawn → the GPUI window is visible (`IsWindowVisible`, polled every ~1 ms); painted with the black class brush before the GPU device exists |
-| First content frame after launch, warm (WARP) (AC-BUD-04) | p95 < 300 ms | p95 274 ms, p50 236 ms (n = 30); spawn → `main` p50 16 ms | PASS | spawn → `zookeepr::perf: first frame presented` stamp in `app.log` (second next-frame callback); launches 3 s apart |
+| Window visible (black) after launch, warm (WARP) | record | p95 170 ms, p50 126 ms (n = 30) | record | spawn → the GPUI window is visible (`IsWindowVisible`, polled every ~1 ms); painted with the black class brush before the GPU device exists |
+| First content frame after launch, warm (WARP) (AC-BUD-04) | p95 < 300 ms | p95 273 ms, p50 190 ms (n = 30); spawn → `main` p50 15 ms | PASS | spawn → `zookeepr::perf: first frame presented` stamp in `app.log` (second next-frame callback); launches 3 s apart |
 | Daemon idle wakeups, 4 quiet terminals (AC-BUD-02) | ≤ 0.1/s | max 0.00/s (0.00 / 0.00 / 0.00 per 10 s window) | PASS | context switches over the process's own threads (`SystemProcessInformation`, the counter ETW's CSwitch events feed; GPU driver threads are the next row); the app window as Windows left it |
 | Bridge `core connect` idle wakeups, 4 quiet terminals (AC-BUD-02) | ≤ 0.1/s | max 0.00/s (0.00 / 0.00 / 0.00 per 10 s window) | PASS | context switches over the process's own threads (`SystemProcessInformation`, the counter ETW's CSwitch events feed; GPU driver threads are the next row); the app window as Windows left it |
-| App (WARP) idle wakeups, 4 quiet terminals (AC-BUD-02) | ≤ 1/s | max 4.60/s (4.40 / 4.60 / 0.00 per 10 s window) | **FAIL** | context switches over the process's own threads (`SystemProcessInformation`, the counter ETW's CSwitch events feed; GPU driver threads are the next row); the app window as Windows left it |
+| App (WARP) idle wakeups, 4 quiet terminals (AC-BUD-02) | ≤ 1/s | max 0.00/s (0.00 / 0.00 / 0.00 per 10 s window) | PASS | context switches over the process's own threads (`SystemProcessInformation`, the counter ETW's CSwitch events feed; GPU driver threads are the next row); the app window as Windows left it |
 | App GPU driver threads idle wakeups (WARP) | record | max 0.00/s (0.00 / 0.00 / 0.00 per 10 s window) | record | threads whose start address is in a D3D11 user-mode driver (`nvwgf2umx.dll`, `amdxx64.dll`, `d3d10warp.dll` …): the driver's, not the app's, so not gated (D25a) |
 | Idle CPU, 4 quiet terminals (WARP) | record | daemon 0.00 ms/s, bridge 0.00 ms/s, app 0.00 ms/s | record | user + kernel time over the idle windows |
-| App private memory, window open, 4 quiet terminals (WARP) (D25a) | ≤ 120 MB | 32.3 MB PrivateUsage (63.6 MB working set) | PASS | after the idle windows; no tab is driven from outside the app |
+| App private memory, window open, 4 quiet terminals (WARP) (D25a) | ≤ 120 MB | 32.4 MB PrivateUsage (63.5 MB working set) | PASS | after the idle windows; no tab is driven from outside the app |
 | App private memory, tray-only after the window closed (WARP) (D25a, AC-BUD-05) | ≤ 40 MB | 12.8 MB PrivateUsage (39.1 MB working set) | PASS | 12 s after `WM_CLOSE` to the GPUI window (its close button) |
-| App private memory, tray-only from `--background` (WARP) (D25a, AC-BUD-05) | ≤ 40 MB | 10.8 MB PrivateUsage (26.3 MB working set) | PASS | 12 s after a `--background` start (no window ever opened; the bridge is connected); D3D11 driver loaded: unknown (no D3D11 driver module found) |
+| App private memory, tray-only from `--background` (WARP) (D25a, AC-BUD-05) | ≤ 40 MB | 10.8 MB PrivateUsage (26.2 MB working set) | PASS | 12 s after a `--background` start (no window ever opened; the bridge is connected); D3D11 driver loaded: unknown (no D3D11 driver module found) |
 | WSL rows | — | not run: `ZOOKEEPR_PERF_WSL_DISTRO` names no throwaway distro | record | the run pipes a core into the distro and ends every `zookeepr` process in it |
 
 <!-- perf:windows:end -->
@@ -188,35 +190,35 @@ Idle: 3 × 10 s windows after 5 s settle; latencies: 30 samples.
 | Row | Why |
 |---|---|
 | WSL rows (idle wakeups, in-distro memory, product total) | Not run in the S3-fix reruns (no throwaway distro). The 00:20 UTC run stopped: two in-distro `core keepalive` processes were alive (a relaunched keeper beside the first), so the one-keeper assertion failed. In-distro RssAnon seen then: connect 0.09 MB, daemon 0.45 MB, keepalive 0.13 MB. The app's `wsl.exe` bridge exited before the product total was sampled |
-| First content frame on NVIDIA | p95 371 ms: a measured hardware exception for user review (D25a), see below |
-| App idle wakeups (own threads), first two windows | 2.8–4.6/s in the first two 10 s windows after settle, then 0.00/s, on NVIDIA and WARP alike. The source is app-owned: `VSyncProvider` and the main thread at ≈ 2–3/s, plus a GPUI background (thread-pool) worker. It decays within ~30 s of launch and is not explained yet; owner: app connection/UI timers |
+| First content frame on NVIDIA | p95 356 ms: a measured hardware exception for user review (D25a), see below |
 | DPI 125/150/200 % | Every monitor of the dev box is at 100 %; changing display scale is a user setting (MANUAL) |
 
 ### Windows S3 fixes (2026-12-15)
 
-The block above is the 04:10 UTC run of `just perf`, with the app built from `C:\dev\zk-gpui`. The WARP app was built from the same tree with the throwaway WARP `gpui_renderer_d3d11` copy (see "WARP" above). The fixes since the 00:20 UTC run:
+The block above is the 05:09 UTC run of `just perf`, with the app built from `C:\dev\zk-gpui`. The WARP app was built from the same tree with the throwaway WARP `gpui_renderer_d3d11` copy (see "WARP" above). The fixes since the 00:20 UTC run:
 1. **Demand-driven vsync thread** (vendored `gpui_platform_windows`, `PATCHES.md`). It parks until a window requests a frame (`schedule_frame` / `frame_waker`), and it invalidates only the windows that asked. Before, it flushed DWM and invalidated every window on every vblank.
 2. **GPU device created on a thread at startup, window shown black first** (vendored). An explicit windowed start creates the D3D11 device on a thread while the app loads its state. The first window is created and shown black (class brush, redirection bitmap) before the device is ready, and gets its renderer once the device is ready.
 3. **Bundled fallback fonts** (vendored). Fallback families resolve in the app's registered font collection.
 4. **Tray-only holds no GPU device** (app, `ui/window.rs` and `ui/tray.rs`). `--background` starts GPUI headless. Closing the window switches it to headless, and opening one switches back. With `QuitMode::Explicit`, closing the window keeps the app in the tray.
 5. **Gate scope** (testkit, D25a): the idle-wakeup gate counts the app's own threads. GPU driver threads (start address in a D3D11 user-mode driver DLL) are a separate, ungated row.
+6. **Distros hidden for real** (testkit, `show_only`). The harness read `wsl.exe -l -q` as UTF-16, but this machine sets `WSL_UTF8=1`, so the output was UTF-8 and the instance's `[environments] hidden` list came out garbled. Nothing was hidden: the app linked the running `FedoraLinux-45`, whose deploy failed (no `linux/zookeepr` beside the perf app). It then reconnected on its AC-CORE-22 backoff, at 1, 3, 8, 18 and 60 s. Each attempt woke the main thread, a thread-pool worker and `VSyncProvider`, because the phase change sets the title and redraws. That was the 2.8–4.6/s in the first two idle windows (04:10 UTC run) and 0.00/s afterwards. App tracing in a scratch build showed each retry at those times. The harness now asks for `WSL_UTF8=1` itself, as the app does (`wsl_sys`).
 
 The minimum-power adapter (`DXGI_GPU_PREFERENCE_MINIMUM_POWER`) was measured in a 03:58 UTC run and reverted. The AMD iGPU drives only the 239 Hz monitor and the window opens on the NVIDIA-driven primary, so the NVIDIA driver loaded anyway. Results with it:
 - first frame p95 491 ms (p50 355);
 - window PrivateUsage 136 MB;
 - driver-thread wakeups unchanged at 68/s.
 
-| Row | Before (00:20 UTC) | After (04:10 UTC) |
+| Row | Before (00:20 UTC) | After (05:09 UTC) |
 |---|---|---|
-| App idle wakeups, own threads, NVIDIA | 776.1/s (all threads) | 2.80 / 3.20 / **0.00** per window |
-| GPU driver threads idle wakeups, NVIDIA (not gated) | (included above) | 66–77/s |
-| App idle wakeups, own threads, WARP | 722.6/s (all threads) | 4.40 / 4.60 / **0.00** per window |
-| Window visible (black), p95 (p50), NVIDIA / WARP | not measured | 190 ms (176) / 173 ms (155) |
-| First content frame p95 (p50), NVIDIA | 518 ms (482) | 371 ms (344), hardware exception |
-| First content frame p95 (p50), WARP | 294 ms (268) | 274 ms (236) |
+| App idle wakeups, own threads, NVIDIA | 776.1/s (all threads) | max 0.10/s (0.10 / 0.00 / 0.00 per window) |
+| GPU driver threads idle wakeups, NVIDIA (not gated) | (included above) | 68–70/s |
+| App idle wakeups, own threads, WARP | 722.6/s (all threads) | max 0.00/s |
+| Window visible (black), p95 (p50), NVIDIA / WARP | not measured | 189 ms (161) / 170 ms (126) |
+| First content frame p95 (p50), NVIDIA | 518 ms (482) | 356 ms (322), hardware exception |
+| First content frame p95 (p50), WARP | 294 ms (268) | 273 ms (190) |
 | Tray-only after the window closed, NVIDIA / WARP | the app exited | 17.6 MB / 12.8 MB |
 | Tray-only from `--background`, NVIDIA / WARP | 64.5 MB (D3D11 on NVIDIA) / 11.8 MB | 10.8 MB / 10.8 MB (no D3D11 driver loaded) |
-| Window private memory, NVIDIA / WARP | 80.3 MB / 31.3 MB | 80.0 MB / 32.3 MB |
+| Window private memory, NVIDIA / WARP | 80.3 MB / 31.3 MB | 79.9 MB / 32.4 MB |
 | Nerd Font icons in the chrome | missing-glyph boxes | rendered (rail, search, settings, panel toggle; screen capture) |
 
 **Black first state.** A scripted capture of the client area every ~25 ms after the window first became visible showed it black (mean luma 0.3, no pixel above luma 160) until the first frame, then the UI. DirectComposition content presents over the black redirection surface.
@@ -234,5 +236,5 @@ The minimum-power adapter (`DXGI_GPU_PREFERENCE_MINIMUM_POWER`) was measured in 
 - window creation: about 30 ms;
 - first draw and present: about 20–40 ms.
 
-On WARP the same path is 274 ms p95. The window is visible and black at 190 ms p95 on NVIDIA. The content frame waits for the NVIDIA driver's device creation, which the app cannot shorten on this adapter. The gate row stays FAIL; the exception is recorded, not applied to the gate.
+On WARP the same path is 273 ms p95. The window is visible and black at 189 ms p95 on NVIDIA. The content frame waits for the NVIDIA driver's device creation, which the app cannot shorten on this adapter. The gate row stays FAIL; the exception is recorded, not applied to the gate.
 

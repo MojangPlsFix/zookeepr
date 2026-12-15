@@ -64,14 +64,17 @@ fn rail(selected: &str, arch: EnvState) -> Vec<EnvButton> {
             Distro {
                 name: "Ubuntu".into(),
                 state: EnvState::Connected,
+                guid: None,
             },
             Distro {
                 name: "Arch".into(),
                 state: arch,
+                guid: None,
             },
             Distro {
                 name: "docker-desktop".into(),
                 state: EnvState::Stopped,
+                guid: None,
             },
         ],
         hidden: Vec::new(),

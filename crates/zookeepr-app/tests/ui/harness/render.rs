@@ -82,13 +82,32 @@ pub const PINNED_ENV: [&str; 4] = [
     "GPUI_DEVICE_ID",
 ];
 
+/// The embedded fonts alone; under [`super::text::with_system_fonts`] the production text system instead, with
+/// system font discovery on (as `gpui_platform_linux` builds it), for AC-TYPE-07.
 #[cfg(target_os = "linux")]
-fn text_system() -> Arc<dyn gpui::PlatformTextSystem> {
+fn platform_text_system() -> Arc<dyn gpui::PlatformTextSystem> {
+    if super::text::system_fonts() {
+        return Arc::new(gpui_renderer_wgpu::CosmicTextSystem::new("IBM Plex Sans"));
+    }
     Arc::new(gpui_renderer_wgpu::CosmicTextSystem::new_without_system_fonts("Geist"))
 }
 
-#[cfg(not(target_os = "linux"))]
-fn text_system() -> Arc<dyn gpui::PlatformTextSystem> {
+/// The headless Windows platform has a no-op text system (fixed advances, no missing glyphs): DirectWrite over the
+/// embedded fonts alone instead (a `PATCHES.md` patch). Under [`super::text::with_system_fonts`], the production
+/// platform's DirectWrite with the system collection.
+#[cfg(windows)]
+fn platform_text_system() -> Arc<dyn gpui::PlatformTextSystem> {
+    if super::text::system_fonts() {
+        return gpui_platform::current_platform(false).text_system();
+    }
+    Arc::new(
+        gpui_platform_windows::DirectWriteTextSystem::new_without_system_fonts("Geist")
+            .unwrap_or_else(|e| panic!("DirectWrite text system: {e:#}")),
+    )
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+fn platform_text_system() -> Arc<dyn gpui::PlatformTextSystem> {
     gpui_platform::current_platform(true).text_system()
 }
 
@@ -104,27 +123,8 @@ pub struct Driver {
     pub missing: Rc<RefCell<Vec<String>>>,
     /// `cx.notify()` calls on the root view (TEST-PLAN §3.7 render counter).
     pub root_notifies: Rc<Cell<u64>>,
-    /// Isolated `ZOOKEEPR_HOME` of this scenario (TEST-PLAN §1.2 rule 6); FakeCore writes the fixture's
-    /// `ui.json`/`config.toml` here once the app reads them (M1.U3).
-    #[allow(dead_code)]
-    pub home: PathBuf,
     /// The FakeCore the root is connected to (scenarios on `app-root` with a data base).
     pub core: Option<super::fake_core::Connected>,
-}
-
-/// A fresh per-scenario home under the cargo tmp dir.
-fn scenario_home(id: &str) -> PathBuf {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("ui-homes")
-        .join(format!(
-            "{id}-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-    std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("create {}: {e}", dir.display()));
-    dir
 }
 
 /// Creates the deterministic context: embedded fonts only, a missing-glyph sink, and the backend's renderer.
@@ -139,11 +139,14 @@ pub fn new_context(backend: Backend) -> (HeadlessAppContext, Rc<RefCell<Vec<Stri
         set.is_empty(),
         "unset {set:?} before running the UI suite (TEST-PLAN §1.2 rule 3; `just ui-test` does)"
     );
+    // Every shaped line goes through the recorder of the `text` method (TEST-PLAN §3.8).
+    let recorder = Arc::new(super::text::Recorder::new(platform_text_system()));
+    let text_system: Arc<dyn gpui::PlatformTextSystem> = recorder.clone();
     let mut cx = match backend {
         Backend::GpuHeadless => {
-            HeadlessAppContext::with_platform(text_system(), Arc::new(()), gpui_platform::current_headless_renderer)
+            HeadlessAppContext::with_platform(text_system, Arc::new(()), gpui_platform::current_headless_renderer)
         }
-        Backend::NoGpu => HeadlessAppContext::with_platform(text_system(), Arc::new(()), || Ok(None)),
+        Backend::NoGpu => HeadlessAppContext::with_platform(text_system, Arc::new(()), || Ok(None)),
         Backend::GpuNativeHidden => panic!(
             "gpu-native-hidden is the Windows/macOS pixel backend (TEST-PLAN §1.1 fallback 1, MAN-WARP); \
              use gpu-headless or no-gpu on {}",
@@ -153,6 +156,7 @@ pub fn new_context(backend: Backend) -> (HeadlessAppContext, Rc<RefCell<Vec<Stri
     let missing: Rc<RefCell<Vec<String>>> = Rc::default();
     let sink = missing.clone();
     cx.update(move |cx: &mut App| {
+        cx.set_global(super::text::TextLog(recorder));
         cx.text_system()
             .add_fonts(super::fonts::embedded())
             .unwrap_or_else(|e| panic!("embedded fonts: {e}"));
@@ -199,7 +203,6 @@ impl Driver {
             logical,
             missing,
             root_notifies,
-            home: scenario_home(&fixture.id),
             core: None,
         }
     }
@@ -332,6 +335,7 @@ impl Driver {
             missing_glyphs: self.missing.borrow().clone(),
             adapter,
             backend: self.backend,
+            text: None,
         }
     }
 }
@@ -348,6 +352,8 @@ pub struct Shot {
     pub missing_glyphs: Vec<String>,
     pub adapter: String,
     pub backend: Backend,
+    /// The frame's painted text (`text` method, TEST-PLAN §3.8); `Scenario::render` records it.
+    pub text: Option<Arc<super::text::TextDump>>,
 }
 
 impl Shot {

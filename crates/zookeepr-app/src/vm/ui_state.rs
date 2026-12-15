@@ -1,16 +1,25 @@
-//! `ui.json`, the app's view state (M1.U3, M1.U4; D9, D52, D53; PLAN §State shapes, §Atomic writes): window
-//! geometry, panel visibility, collapsed projects and zoom.
+//! `ui.json`, the app's view state (M1.U3, M1.U4, M2.D2; D9, D52, D53; PLAN §State shapes, §Atomic writes): window
+//! geometry, panel visibility, collapsed projects, zoom, the persisted environment order, the selected environment
+//! and each environment's selection (project, worktree, tab per worktree).
 //!
 //! Pure decisions (the schema, the load recovery table, quarantine naming, window placement) plus the publication
 //! and load procedures, sequenced over the small [`UiFs`] trait so their order and fault handling are unit-tested.
 //! The real filesystem lives in `ui/window.rs`. Writes follow the daemon store's procedure (tmp + fsync, copy to
 //! `.bak`, rename, parent fsync); an unparsable file is quarantined as `<f>.corrupt-<unix>`, never overwritten.
+//! The same [`Store`] keeps the environment snapshots (`envs/*.json`, `vm/env_snapshot.rs`), each a [`Document`].
+//!
+//! Migration: a `ui.json` written before M2.D2 is the same version without the per-environment keys; they load as
+//! empty and the next save writes them, every other key unchanged.
 
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fmt;
 use std::io;
+use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::vm::metrics::{ZoomState, ZoomStep};
@@ -43,6 +52,13 @@ pub struct UiState {
     pub zoom: i32,
     /// The terminal's zoom step from 100 % ([`ZoomState::terminal`]), independent of the chrome's (AC-A11Y-09).
     pub terminal_zoom: i32,
+    /// The user's environment order for the rail (`RailInput::order`, AC-RAIL-03).
+    pub env_order: Vec<String>,
+    /// The environment selected when the app last ran.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selected_env: Option<String>,
+    /// Per environment id: what was selected in it (AC-RAIL-19).
+    pub selection: BTreeMap<String, EnvSelection>,
 }
 
 impl Default for UiState {
@@ -54,11 +70,58 @@ impl Default for UiState {
             collapsed_projects: Vec::new(),
             zoom: 0,
             terminal_zoom: 0,
+            env_order: Vec::new(),
+            selected_env: None,
+            selection: BTreeMap::new(),
         }
     }
 }
 
+/// One environment's selection: its current project and worktree, and the visible tab of each worktree.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EnvSelection {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<String>,
+    pub tab_per_worktree: BTreeMap<String, String>,
+}
+
 impl UiState {
+    /// What was selected in environment `env`.
+    pub fn env_selection(&self, env: &str) -> Option<&EnvSelection> {
+        self.selection.get(env)
+    }
+
+    /// Worktree `worktree` of project `project` became current in `env`.
+    pub fn record_worktree(&mut self, env: &str, project: &str, worktree: &str) {
+        let selection = self.selection.entry(env.to_owned()).or_default();
+        selection.project = Some(project.to_owned());
+        selection.worktree = Some(worktree.to_owned());
+    }
+
+    /// Tab `tab` became the visible one of `worktree` in `env`.
+    pub fn record_tab(&mut self, env: &str, worktree: &str, tab: &str) {
+        let tabs = &mut self.selection.entry(env.to_owned()).or_default().tab_per_worktree;
+        tabs.insert(worktree.to_owned(), tab.to_owned());
+    }
+
+    /// The tab last visible in `worktree` of `env`.
+    pub fn remembered_tab(&self, env: &str, worktree: &str) -> Option<&str> {
+        self.env_selection(env)?
+            .tab_per_worktree
+            .get(worktree)
+            .map(String::as_str)
+    }
+
+    /// The index in `envs` (environment ids) to select at start: the saved environment while it is listed, else
+    /// the first.
+    pub fn start_env<'a>(&self, envs: impl IntoIterator<Item = &'a str>) -> usize {
+        let saved = self.selected_env.as_deref();
+        envs.into_iter().position(|id| Some(id) == saved).unwrap_or(0)
+    }
+
     /// Both zoom levels, each clamped to the zoom table (a hand-edited step out of range opens at the nearest end).
     pub fn zoom_state(&self) -> ZoomState {
         ZoomState {
@@ -179,15 +242,31 @@ pub fn geometry(bounds: Rect, maximized: bool) -> WindowGeometry {
 // ---------------------------------------------------------------------------------------------------------------
 // Schema and recovery decisions
 
+/// A JSON document the [`Store`] keeps: an object with a top-level numeric `version`.
+pub trait Document: Clone + Default + Serialize + DeserializeOwned {
+    /// The schema version this build reads and writes.
+    const VERSION: u32;
+    /// The document's `version` field, which every save sets to [`Document::VERSION`].
+    fn version_mut(&mut self) -> &mut u32;
+}
+
+impl Document for UiState {
+    const VERSION: u32 = VERSION;
+
+    fn version_mut(&mut self) -> &mut u32 {
+        &mut self.version
+    }
+}
+
 /// The verdict on one file.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Kind {
+pub enum Kind<D> {
     Missing,
     /// Not JSON, no numeric `version`, an unknown version below this build's, or a shape that does not parse.
     Unusable,
     /// Written by a newer build.
     TooNew(u32),
-    Ok(UiState),
+    Ok(D),
 }
 
 /// The JSON object's numeric `version`, if it has one.
@@ -196,22 +275,21 @@ fn version_of(bytes: &[u8]) -> Option<u64> {
     value.as_object()?.get("version")?.as_u64()
 }
 
-/// Parses `ui.json` bytes into a verdict.
-pub fn parse(bytes: &[u8]) -> Kind {
+/// Parses a document's bytes into a verdict.
+pub fn parse<D: Document>(bytes: &[u8]) -> Kind<D> {
+    let version = u64::from(D::VERSION);
     match version_of(bytes) {
-        Some(v) if v > u64::from(VERSION) => Kind::TooNew(u32::try_from(v).unwrap_or(u32::MAX)),
-        Some(v) if v == u64::from(VERSION) => serde_json::from_slice(bytes).map_or(Kind::Unusable, Kind::Ok),
+        Some(v) if v > version => Kind::TooNew(u32::try_from(v).unwrap_or(u32::MAX)),
+        Some(v) if v == version => serde_json::from_slice(bytes).map_or(Kind::Unusable, Kind::Ok),
         _ => Kind::Unusable,
     }
 }
 
-/// The bytes written for `state`, always at this build's version.
-pub fn to_bytes(state: &UiState) -> Vec<u8> {
-    let current = UiState {
-        version: VERSION,
-        ..state.clone()
-    };
-    // Serializing plain structs of numbers, bools and strings cannot fail.
+/// The bytes written for `doc`, always at this build's version.
+pub fn to_bytes<D: Document>(doc: &D) -> Vec<u8> {
+    let mut current = doc.clone();
+    *current.version_mut() = D::VERSION;
+    // Serializing plain structs of numbers, bools and strings (string-keyed maps only) cannot fail.
     serde_json::to_vec_pretty(&current).unwrap_or_default()
 }
 
@@ -235,7 +313,7 @@ pub enum Plan {
 
 /// The recovery table (D53, the daemon store's): a usable primary wins, a newer primary refuses, otherwise a usable
 /// `.bak` is used (after quarantining an unusable primary), else defaults with every bad file quarantined.
-pub fn decide(primary: &Kind, bak: &Kind) -> Plan {
+pub fn decide<D>(primary: &Kind<D>, bak: &Kind<D>) -> Plan {
     let quarantine_primary = match primary {
         Kind::Ok(_) => return Plan::UsePrimary,
         Kind::TooNew(version) => return Plan::Refuse { version: *version },
@@ -340,7 +418,7 @@ pub struct SaveError {
 
 impl fmt::Display for SaveError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "ui.json write failed at {:?}: {}", self.stage, self.source)
+        write!(f, "write failed at {:?}: {}", self.stage, self.source)
     }
 }
 
@@ -361,10 +439,10 @@ pub enum Source {
     Refused,
 }
 
-/// The result of [`UiStore::load`]: the state in force plus what happened, for the app log.
+/// The result of [`Store::load`]: the state in force plus what happened, for the app log.
 #[derive(Debug)]
-pub struct Loaded {
-    pub state: UiState,
+pub struct Loaded<D = UiState> {
+    pub state: D,
     pub source: Source,
     /// Files renamed to `*.corrupt-*`.
     pub quarantined: Vec<PathBuf>,
@@ -372,27 +450,49 @@ pub struct Loaded {
     pub problems: Vec<String>,
 }
 
-/// `ui.json` in one state dir, loaded and saved with the D53 procedures.
-pub struct UiStore {
-    fs: Box<dyn UiFs>,
+/// One document file, loaded and saved with the D53 procedures.
+pub struct Store<D> {
+    fs: Rc<dyn UiFs>,
     file: PathBuf,
     pid: u32,
     blocked: bool,
+    doc: PhantomData<fn() -> D>,
 }
+
+/// `ui.json` in one state dir.
+pub type UiStore = Store<UiState>;
 
 impl UiStore {
     /// `pid` names the temp files (`ui.json.tmp.<pid>`).
     pub fn new(fs: Box<dyn UiFs>, state_dir: &Path, pid: u32) -> Self {
+        Store::at(Rc::from(fs), state_dir.join(FILE_NAME), pid)
+    }
+}
+
+impl<D: Document> Store<D> {
+    fn at(fs: Rc<dyn UiFs>, file: PathBuf, pid: u32) -> Self {
         Self {
             fs,
-            file: state_dir.join(FILE_NAME),
+            file,
             pid,
             blocked: false,
+            doc: PhantomData,
         }
+    }
+
+    /// The store of another document at `relative` to this one's directory (an `envs/*.json` snapshot), over
+    /// the same filesystem.
+    pub fn sibling<E: Document>(&self, relative: &Path) -> Store<E> {
+        Store::at(self.fs.clone(), self.dir().join(relative), self.pid)
     }
 
     pub fn file(&self) -> &Path {
         &self.file
+    }
+
+    /// The directory holding the file.
+    pub fn dir(&self) -> &Path {
+        self.file.parent().unwrap_or_else(|| Path::new("."))
     }
 
     fn quarantine(&self, path: &Path, unix_secs: u64) -> io::Result<PathBuf> {
@@ -407,15 +507,15 @@ impl UiStore {
         }
     }
 
-    fn probe(&self, path: &Path) -> io::Result<Kind> {
+    fn probe(&self, path: &Path) -> io::Result<Kind<D>> {
         Ok(self.fs.read(path)?.map_or(Kind::Missing, |bytes| parse(&bytes)))
     }
 
     /// Loads with `.bak` recovery and quarantine. A refused or unreadable file blocks every later save, so a
     /// newer build's state is never overwritten.
-    pub fn load(&mut self, unix_secs: u64) -> Loaded {
+    pub fn load(&mut self, unix_secs: u64) -> Loaded<D> {
         let mut loaded = Loaded {
-            state: UiState::default(),
+            state: D::default(),
             source: Source::Empty,
             quarantined: Vec::new(),
             problems: Vec::new(),
@@ -452,8 +552,9 @@ impl UiStore {
             } => (quarantine_primary, quarantine_bak),
             Plan::Refuse { version } => {
                 loaded.problems.push(format!(
-                    "{}: version {version} is newer than {VERSION}",
-                    self.file.display()
+                    "{}: version {version} is newer than {}",
+                    self.file.display(),
+                    D::VERSION
                 ));
                 return self.refuse(loaded);
             }
@@ -485,7 +586,7 @@ impl UiStore {
         loaded
     }
 
-    fn refuse(&mut self, mut loaded: Loaded) -> Loaded {
+    fn refuse(&mut self, mut loaded: Loaded<D>) -> Loaded<D> {
         self.blocked = true;
         loaded.source = Source::Refused;
         loaded
@@ -529,12 +630,12 @@ impl UiStore {
     }
 
     /// Atomically publishes `state`: temp + fsync, copy the current file to `.bak`, rename over it, fsync the
-    /// directory. Before the commit any failure removes the temp files and leaves `ui.json` untouched.
-    pub fn save(&self, state: &UiState, unix_secs: u64) -> Result<(), SaveError> {
+    /// directory. Before the commit any failure removes the temp files and leaves the file untouched.
+    pub fn save(&self, state: &D, unix_secs: u64) -> Result<(), SaveError> {
         if self.blocked {
             return Err(SaveError {
                 stage: Stage::Blocked,
-                source: io::Error::other("ui.json was not loaded; saving would overwrite it"),
+                source: io::Error::other("the file was not loaded; saving would overwrite it"),
             });
         }
         let tmp = tmp_path(&self.file, self.pid);
@@ -545,13 +646,12 @@ impl UiStore {
             let _ = self.fs.remove(&bak_tmp);
             return Err(e);
         }
-        let dir = self.file.parent().unwrap_or_else(|| Path::new("."));
         self.fs
             .checkpoint(FaultPoint::BeforeDirSync)
-            .and_then(|()| self.fs.sync_dir(dir))
+            .and_then(|()| self.fs.sync_dir(self.dir()))
             .map_err(at(Stage::DirSync))
     }
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -4,7 +4,9 @@
 //! `ahead` local commits on `refs/heads/<branch>` and `behind` commits on its upstream `refs/remotes/origin/<branch>`
 //! (the remote is configured but never fetched, D36); a dirty worktree has a modified tracked file. Git runs with no
 //! user or system config and fixed commit dates, so the repositories are the same on every run, and with few
-//! processes, so seeding stays inside the UI suite's time budget.
+//! processes, so seeding stays inside the UI suite's time budget. The fixture's other `[[branch]]` refs (a local
+//! branch nobody checked out, an `origin` branch) are dated `last_commit` before the wall clock as far as it is
+//! before `[clock] now`: the app ages refs by the wall clock, so their ages read as in FIXTURES.
 
 use std::{
     fmt::Write as _,
@@ -33,6 +35,15 @@ pub struct Checkout {
     pub state: State,
 }
 
+/// A fixture `[[branch]]` ref no checkout made: `name` is `origin/<b>` for a remote, else a local branch `behind`
+/// its `origin` upstream; `last_commit` is its RFC 3339 tip date at `[clock] now`.
+pub struct Ref {
+    pub name: String,
+    pub remote: bool,
+    pub behind: u32,
+    pub last_commit: Option<String>,
+}
+
 /// The `git` command line of the fixtures: `HOME` is the fake home, no global or system config is read.
 pub struct Git {
     home: PathBuf,
@@ -41,6 +52,40 @@ pub struct Git {
 /// Every fixture commit's time: 2026-12-13 12:00 UTC (base-c3 `[clock] now` is 14:32 the same day).
 const TIME: &str = "1797163200 +0000";
 const AUTHOR: &str = "Nia Okafor <n.okafor@fastmail.com>";
+/// The fixtures' `[clock] now`, 2026-12-13 14:32 UTC, in Unix seconds.
+const CLOCK_NOW: i64 = 1_797_172_320;
+
+/// Unix seconds of a UTC RFC 3339 time (`2026-12-08T11:40:00+00:00`), the only form the fixtures use.
+fn unix(time: &str) -> i64 {
+    let utc = time
+        .strip_suffix("+00:00")
+        .or_else(|| time.strip_suffix('Z'))
+        .unwrap_or_else(|| panic!("{time}: not UTC"));
+    let field = |range: std::ops::Range<usize>| -> i64 {
+        utc.get(range)
+            .and_then(|f| f.parse().ok())
+            .unwrap_or_else(|| panic!("{time}: not RFC 3339"))
+    };
+    let (y, m, d) = (field(0..4), field(5..7), field(8..10));
+    // Days from 1970-01-01 to y-m-d (Howard Hinnant's days_from_civil).
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468;
+    days * 86_400 + field(11..13) * 3_600 + field(14..16) * 60 + field(17..19)
+}
+
+/// The commit time of a ref dated `last_commit` at `[clock] now`: as long before the wall clock.
+fn aged(last_commit: Option<&str>) -> String {
+    let Some(time) = last_commit else {
+        return TIME.to_owned();
+    };
+    let wall = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
+    format!("{} +0000", wall - (CLOCK_NOW - unix(time)))
+}
 
 /// A `data` command of a fast-import stream.
 fn data(out: &mut String, text: &str) {
@@ -49,7 +94,12 @@ fn data(out: &mut String, text: &str) {
 
 /// A commit on `branch_ref` (on top of its tip in the stream) that writes `file` = `text`.
 fn commit(out: &mut String, branch_ref: &str, file: &str, text: &str) {
-    let _ = writeln!(out, "commit {branch_ref}\ncommitter {AUTHOR} {TIME}");
+    commit_at(out, branch_ref, file, text, TIME);
+}
+
+/// [`commit`] at `time` (`<unix> <offset>`).
+fn commit_at(out: &mut String, branch_ref: &str, file: &str, text: &str, time: &str) {
+    let _ = writeln!(out, "commit {branch_ref}\ncommitter {AUTHOR} {time}");
     data(out, text.trim_end());
     let _ = writeln!(out, "M 644 inline {file}");
     data(out, text);
@@ -101,8 +151,8 @@ impl Git {
     }
 
     /// The repository of `main` (its working tree checked out) with the `linked` worktrees and every checkout's
-    /// state; `origin` is the configured upstream's URL.
-    pub fn repo(&self, origin: &Path, main: &Checkout, linked: &[Checkout]) {
+    /// state, and the `refs` no checkout made; `origin` is the configured upstream's URL.
+    pub fn repo(&self, origin: &Path, main: &Checkout, linked: &[Checkout], refs: &[Ref]) {
         let dir = main.path.as_path();
         std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("create {}: {e}", dir.display()));
         self.run(dir, &["init", "-q", "-b", &main.branch]);
@@ -113,9 +163,10 @@ impl Git {
         data(&mut stream, "fixture");
         stream.push_str("M 644 inline README.md\n");
         data(&mut stream, "fixture\n");
+        // A config value escapes `\`: a Windows path is written with `/`, which git takes as well.
         let mut config = format!(
             "[remote \"origin\"]\n\turl = {}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n",
-            origin.display()
+            origin.display().to_string().replace('\\', "/")
         );
         for checkout in std::iter::once(main).chain(linked) {
             let branch = &checkout.branch;
@@ -138,6 +189,34 @@ impl Git {
                 config,
                 "[branch \"{branch}\"]\n\tremote = origin\n\tmerge = refs/heads/{branch}\n"
             );
+        }
+        let made: Vec<String> = std::iter::once(main)
+            .chain(linked)
+            .map(|c| format!("origin/{}", c.branch))
+            .collect();
+        for r in refs.iter().filter(|r| !made.contains(&r.name)) {
+            let time = aged(r.last_commit.as_deref());
+            let tip = match r.name.strip_prefix("origin/").filter(|_| r.remote) {
+                Some(branch) => format!("refs/remotes/origin/{branch}"),
+                None => format!("refs/heads/{}", r.name),
+            };
+            let _ = writeln!(stream, "reset {tip}\nfrom :1");
+            commit_at(&mut stream, &tip, "branch.txt", &format!("{}\n", r.name), &time);
+            if !r.remote {
+                let upstream = format!("refs/remotes/origin/{}", r.name);
+                // The upstream starts at the local tip, so the branch is `behind` only.
+                let _ = writeln!(stream, "reset {upstream}\nfrom {tip}");
+                let mut text = String::new();
+                for i in 0..r.behind {
+                    let _ = writeln!(text, "{} {i}", r.name);
+                    commit_at(&mut stream, &upstream, "upstream.txt", &text, &time);
+                }
+                let _ = write!(
+                    config,
+                    "[branch \"{0}\"]\n\tremote = origin\n\tmerge = refs/heads/{0}\n",
+                    r.name
+                );
+            }
         }
         self.fast_import(dir, &stream);
         let path = dir.join(".git/config");

@@ -21,6 +21,9 @@ use crate::harness::{
     spec::Rgb,
 };
 
+mod fixture;
+mod runs;
+
 const SIZE: (f32, f32) = (560.0, 200.0);
 const GEIST_WEIGHTS: [u16; 3] = [400, 500, 600];
 const WEIGHT_TEXT: &str = "Projects 3 · 42%";

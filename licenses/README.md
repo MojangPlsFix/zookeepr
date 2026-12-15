@@ -1,7 +1,8 @@
 # Bundled licence texts
 
 Verbatim upstream texts for components that zookeepr redistributes. They ship with every release (`licenses/` in the Linux tarball and
-the Windows zip) next to `LICENSE` and `THIRD-PARTY-NOTICES`. Audit and hashes: `docs/spikes/fonts.md`.
+the Windows zip) next to `LICENSE` and `THIRD-PARTY-NOTICES`. Audit and hashes: `docs/spikes/fonts.md`. `SHA256SUMS` pins every text below,
+`fonts.toml` records the upstream source, SHA-256 and licence texts of every file in `assets/fonts/`; `just licenses-check` verifies both.
 
 | File | Component | Pinned source |
 |---|---|---|

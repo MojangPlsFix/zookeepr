@@ -17,6 +17,8 @@ use crate::layout::metric;
 use crate::panel::App;
 use crate::tree::{GROUP, P_ZK, W_LOGIN, c3_app, events, root_of};
 
+mod u5;
+
 fn with_root<T>(
     app: &mut App,
     f: impl FnOnce(&mut RootView, &mut gpui::Window, &mut gpui::Context<RootView>) -> T,
@@ -361,7 +363,9 @@ fn ac_modal_04_c3_edit_project_scenario() {
         || {
             let e = scenario_modal("c3-edit-project");
             assert_eq!((e.title(), e.focus()), ("Edit project", Stop::Name));
-            assert_eq!(e.info(), Some(&Info::Path("~/src/zookeepr".into())));
+            // The native environment's path, in its own separators (FakeCore's core is the host's).
+            let path = format!("~{0}src{0}zookeepr", std::path::MAIN_SEPARATOR);
+            assert_eq!(e.info(), Some(&Info::Path(path)));
             assert_eq!((e.current_cell(), e.current_swatch()), (0, 1), "owl and clay outlined");
         },
     );
@@ -424,6 +428,145 @@ fn ac_modal_17_c3_edit_custom_color_scenario() {
             assert_eq!(
                 (e.focus(), e.color(), e.current_swatch()),
                 (Stop::Hex, ColorPick::Custom(0x7fb4ca), 9)
+            );
+        },
+    );
+}
+
+/// The open palette's row keys.
+fn palette_rows(app: &App) -> Option<Vec<String>> {
+    app.root.read_with(&app.driver.cx, |root, cx| {
+        root.palette()
+            .map(|p| p.read(cx).palette().items().iter().map(|i| i.id.to_string()).collect())
+    })
+}
+
+/// D31, AC-PAL-13: `Move worktree to group…` is a palette step over the project's groups; Enter sends
+/// `worktree.move`. A grouped worktree is offered `No group` instead of its own group.
+#[test]
+fn m2_u5_move_worktree_to_group_is_a_palette_step() {
+    case(
+        "m2_u5_move_worktree_to_group_is_a_palette_step",
+        Some("AC-PAL-13"),
+        "c3-main",
+        "interact",
+        || {
+            let mut app = c3_app(Backend::NoGpu, "m2-u5-move");
+            let handles = |app: &mut App, id: &str| with_root(app, |r, _, cx| r.handles(id, cx));
+            assert!(
+                handles(&mut app, "worktree.move"),
+                "the current worktree can move into Experiments"
+            );
+            open(&mut app, "worktree.move", RowKey::Worktree(crate::tree::W_FIX.into()));
+            assert_eq!(palette_rows(&app), Some(vec!["group:Experiments".to_owned()]));
+            let placeholder = app.root.read_with(&app.driver.cx, |root, cx| {
+                root.palette()
+                    .map(|p| p.read(cx).palette().mode().placeholder().into_owned())
+            });
+            assert_eq!(placeholder.as_deref(), Some("Move to group"));
+            app.driver.keys("enter");
+            assert!(palette_rows(&app).is_none());
+            assert_eq!(
+                requests(&app),
+                [(
+                    "worktree.move",
+                    json!({"id": crate::tree::W_FIX, "group": "Experiments"})
+                )]
+            );
+            open(&mut app, "worktree.move", RowKey::Worktree(crate::tree::W_SPIKE.into()));
+            assert_eq!(palette_rows(&app), Some(vec!["nogroup".to_owned()]));
+            app.driver.keys("enter");
+            assert_eq!(
+                requests(&app)[1],
+                ("worktree.move", json!({"id": crate::tree::W_SPIKE, "group": "none"}))
+            );
+            // Escape leaves the step without a request; a later palette row is not taken for it.
+            open(&mut app, "worktree.move", RowKey::Worktree(crate::tree::W_FIX.into()));
+            app.driver.keys("escape");
+            assert_eq!(requests(&app).len(), 2);
+            assert!(
+                !with_root(&mut app, |r, w, cx| r.open_edit("worktree.move", &zk(), w, cx)),
+                "a project is no worktree"
+            );
+        },
+    );
+}
+
+/// D31: `Remove group` removes the group at once (its members stay, so no dialog); it needs a group to act on.
+#[test]
+fn m2_u5_remove_group_sends_group_remove() {
+    case(
+        "m2_u5_remove_group_sends_group_remove",
+        Some("AC-MODAL-30"),
+        "c3-main",
+        "interact",
+        || {
+            let mut app = c3_app(Backend::NoGpu, "m2-u5-remove-group");
+            assert!(
+                !with_root(&mut app, |r, _, cx| r.handles("group.remove", cx)),
+                "no group under the cursor or the current worktree"
+            );
+            let (project, name) = GROUP.split_once('/').expect("group key");
+            open(
+                &mut app,
+                "group.remove",
+                RowKey::Group {
+                    project: project.into(),
+                    name: name.into(),
+                },
+            );
+            assert!(palette_rows(&app).is_none() && edit(&app).is_none(), "nothing opens");
+            assert_eq!(
+                requests(&app),
+                [("group.remove", json!({"project": P_ZK, "group": "Experiments"}))]
+            );
+            // From the current worktree's group.
+            with_root(&mut app, |r, w, cx| r.open_worktree(crate::tree::W_REPLAY, w, cx));
+            assert!(with_root(&mut app, |r, _, cx| r.handles("group.remove", cx)));
+        },
+    );
+}
+
+/// The file chooser's answer to the modal (`Choose image…`).
+fn answer(app: &mut App, path: &str) {
+    let path = path.to_owned();
+    with_root(app, move |r, w, cx| {
+        let modal = r.edit_modal().cloned().expect("modal open");
+        modal.update(cx, |m, cx| m.chosen(&path, w, cx));
+    });
+}
+
+/// AC-MODAL-16: GPUI 0.3's chooser cannot filter, so a file that is no PNG or SVG is refused on the error line and
+/// the modal stays; a PNG becomes the icon, untinted, and Save sends it.
+#[test]
+fn ac_modal_16_choose_image_refuses_other_files_and_sends_an_image() {
+    case(
+        "ac_modal_16_choose_image_refuses_other_files_and_sends_an_image",
+        Some("AC-MODAL-16"),
+        "s-choose-image",
+        "interact",
+        || {
+            let mut app = c3_app(Backend::NoGpu, "ac-modal-16");
+            open(&mut app, "project.rename", zk());
+            app.driver.click("modal.icon.custom");
+            app.driver.click("modal.glyph.image");
+            assert!(edit(&app).is_some(), "the chooser leaves the modal open");
+            answer(&mut app, "/home/n/notes.txt");
+            let e = edit(&app).expect("still open");
+            assert_eq!(e.error(), Some("Choose a PNG or SVG file"));
+            assert_eq!(e.icon(), &IconPick::Glyph('\u{f03d2}'), "the icon is unchanged");
+            assert!(app.driver.capture().has_id("modal.error"));
+            answer(&mut app, "/home/n/split-16.png");
+            let e = edit(&app).expect("still open");
+            assert_eq!(
+                (e.error(), e.icon()),
+                (None, &IconPick::Image("/home/n/split-16.png".into()))
+            );
+            assert!(!app.driver.capture().has_id("modal.error"));
+            app.driver.click("modal.btn:primary");
+            assert_eq!(
+                requests(&app),
+                [("project.rename", json!({"id": P_ZK, "icon": "/home/n/split-16.png"}))]
             );
         },
     );

@@ -568,3 +568,125 @@ fn terminal_new_finds_a_cmd_shim_by_bare_name() {
             .contains("zk-shim \"a&b\"")
     });
 }
+
+/// AC-PTY-29 (ordering half): everything a program prints before it exits is delivered before the exit, as on
+/// Linux where the reader reaches EOF first. The very last output here is an OSC 133 D mark, which conhost passes
+/// through only when it renders. 50 runs, ten terminals at a time (load stretches the console host's final
+/// flush), each checking what had arrived at the moment the exit was reported.
+#[test]
+fn the_last_output_arrives_before_the_exit_every_time() {
+    const MARK: &[u8] = b"\x1b]133;D;0\x07";
+    let temp = Temp::new();
+    // Both a cmd builtin and a plain console program (the testkit's `zk-emit`, whose one write ends in the mark).
+    let emit = Path::new(env!("CARGO_BIN_EXE_zookeepr")).with_file_name("zk-emit.exe");
+    assert!(
+        emit.is_file(),
+        "{} is missing: build the testkit binaries",
+        emit.display()
+    );
+    let emit = emit.to_string_lossy().into_owned();
+    let cmd: [&str; 3] = ["cmd", "/c", "echo zk-first& echo \u{1b}]133;D;0\u{7}"];
+    let direct: [&str; 3] = [&emit, "--text", "zk-first\\e]133;D;0\\x07"];
+    let start = |run: usize| {
+        let argv = if run.is_multiple_of(2) { &cmd } else { &direct };
+        let output = Arc::new(Mutex::new(Vec::new()));
+        let (input, input_rx) = mpsc::channel::<Vec<u8>>();
+        let (seen_tx, seen) = mpsc::channel();
+        let pty = Pty::spawn(
+            &spec(temp.path(), argv, None),
+            {
+                let output = Arc::clone(&output);
+                move |chunk: &[u8]| {
+                    if chunk.windows(DA1.len()).any(|w| w == DA1) {
+                        let _ = input.send(DA1_REPLY.to_vec());
+                    }
+                    output.lock().unwrap().extend_from_slice(chunk);
+                }
+            },
+            {
+                let output = Arc::clone(&output);
+                move |exit: Exit| {
+                    let got = output.lock().unwrap().windows(MARK.len()).any(|w| w == MARK);
+                    let _ = seen_tx.send((exit, got));
+                }
+            },
+            input_rx,
+        )
+        .unwrap();
+        (run, pty, output, seen)
+    };
+    for wave in 0..5 {
+        let terms: Vec<_> = (0..10).map(|n| start(wave * 10 + n)).collect();
+        for (run, pty, output, seen) in terms {
+            let (exit, got) = seen.recv_timeout(PATIENCE).expect("an exit");
+            let text = String::from_utf8_lossy(&output.lock().unwrap()).into_owned();
+            assert_eq!(exit.code, Some(0), "run {run}: {text:?}");
+            assert!(got, "run {run}: the exit came before the final mark; output {text:?}");
+            drop(pty);
+        }
+    }
+}
+
+/// What a session reported, in order.
+#[derive(Default)]
+struct Order(Mutex<Vec<&'static str>>, std::sync::Condvar);
+
+impl zookeepr::term::Sink for Order {
+    fn input_rejected(&self, _: zookeepr_proto::msg::InputRejected) {}
+
+    fn exited(&self, _: &zookeepr_proto::ids::TerminalId, _: Exit) {
+        self.0.lock().unwrap().push("exit");
+        self.1.notify_all();
+    }
+
+    fn event(&self, _: &zookeepr_proto::ids::TerminalId, event: zookeepr::term::VtEvent) {
+        if let zookeepr::term::VtEvent::Mark(zookeepr::term::Mark::CommandEnd { .. }) = event {
+            self.0.lock().unwrap().push("mark");
+        }
+    }
+
+    fn flush_at(&self, _: &zookeepr_proto::ids::TerminalId, _: Instant) {}
+}
+
+/// The same at the session level (the daemon's sink): the OSC 133 D mark event comes before the exit event,
+/// 50 runs of a console program whose last write ends in the mark, ten sessions at a time.
+#[test]
+fn a_sessions_last_mark_comes_before_its_exit_every_time() {
+    let temp = Temp::new();
+    let emit = Path::new(env!("CARGO_BIN_EXE_zookeepr")).with_file_name("zk-emit.exe");
+    assert!(
+        emit.is_file(),
+        "{} is missing: build the testkit binaries",
+        emit.display()
+    );
+    let emit = emit.to_string_lossy().into_owned();
+    let spec = spec(temp.path(), &[&emit, "--text", "zk-first\\e]133;D;0\\x07"], None);
+    for wave in 0..5u32 {
+        let sessions: Vec<_> = (0..10u32)
+            .map(|n| {
+                let order = Arc::new(Order::default());
+                let id = zookeepr_proto::ids::TerminalId::from_u32(wave * 10 + n + 1);
+                let session = zookeepr::term::Session::spawn(
+                    id,
+                    &spec,
+                    zookeepr_proto::msg::Scrollback::default(),
+                    zookeepr_vt::Hooks::new(),
+                    order.clone(),
+                )
+                .unwrap();
+                (wave * 10 + n, session, order)
+            })
+            .collect();
+        for (run, session, order) in sessions {
+            let log = order.0.lock().unwrap();
+            let (log, timeout) = order
+                .1
+                .wait_timeout_while(log, PATIENCE, |log| !log.contains(&"exit"))
+                .unwrap();
+            assert!(!timeout.timed_out(), "run {run}: no exit");
+            assert_eq!(*log, ["mark", "exit"], "run {run}");
+            drop(log);
+            drop(session);
+        }
+    }
+}

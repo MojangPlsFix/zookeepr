@@ -84,6 +84,28 @@ pub struct Facts {
     pub persistence: Durability,
 }
 
+/// How long [`registry::Terminals::discard`] waits for the killed programs.
+#[derive(Clone, Copy)]
+pub struct ExitWait<'a> {
+    pub within: std::time::Duration,
+    /// The clock `within` is measured on (monotonic ms): the daemon clock, virtual under the test clock. `None`
+    /// measures real time.
+    pub clock: Option<&'a dyn Fn() -> u64>,
+    /// A test hold (`worktree.remove.wait_exit`): while it answers true, the programs count as running.
+    pub held: Option<&'a dyn Fn() -> bool>,
+}
+
+impl ExitWait<'_> {
+    /// Up to `within` of real time.
+    pub fn real(within: std::time::Duration) -> Self {
+        ExitWait {
+            within,
+            clock: None,
+            held: None,
+        }
+    }
+}
+
 /// A daemon on an OS without a PTY layer (neither Linux nor Windows) runs no terminals: `terminal.new` and
 /// `terminal.attach` are refused with `spawn_failed`, and there is nothing to list, read or close.
 #[cfg(not(any(target_os = "linux", windows)))]
@@ -156,7 +178,7 @@ pub mod registry {
         }
         pub fn frame(&self, _conn: u64, _frame: Frame, _cell: (u32, u32)) {}
         pub fn disconnect(&self, _conn: u64) {}
-        pub fn discard(&self, _ids: &[TerminalId], _wait: std::time::Duration) -> bool {
+        pub fn discard(&self, _ids: &[TerminalId], _wait: super::ExitWait<'_>) -> bool {
             true
         }
         pub fn flush(&self, _key: u64) {}

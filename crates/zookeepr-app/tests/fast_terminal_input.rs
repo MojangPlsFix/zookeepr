@@ -11,7 +11,7 @@ use std::{
 use zookeepr_app::{
     font_files::FontFile,
     vm::{
-        keymap::{Chord, DEFAULT_KEYS, Key, Keymap},
+        keymap::{Chord, DEFAULT_KEYS, Key, KeyLayout, Keymap},
         metrics::{CellMetrics, TerminalFont, ZoomStep},
         terminal_input::*,
     },
@@ -53,7 +53,7 @@ fn chord(s: Stroke<'_>) -> Option<Chord> {
         ctrl: s.ctrl,
         shift: s.shift,
         alt: s.alt,
-        key: Key::parse(s.key)?,
+        key: Key::from_platform(s.key, s.key_char)?,
     })
 }
 
@@ -298,6 +298,87 @@ fn key_press_mods_text_and_consumed() {
         (event.key, event.mods, event.consumed_mods, event.text, event.unshifted),
         (VtKey::A, Mods::SHIFT, Mods::SHIFT, "A", Some('a'))
     );
+}
+
+/// German keystrokes in the shapes GPUI reports them (M1.U11, the automated half of the dead-key matrix): AltGr
+/// characters are text and never an app chord, whatever the keymap's layout; dead keys compose.
+#[test]
+fn german_altgr_and_dead_keys_type_text() {
+    let text = |key, key_char| Stroke {
+        key_char: Some(key_char),
+        ..stroke(key)
+    };
+    let german = KeyLayout::new([
+        ('1', Chord::ctrl(Key::Char('!'))),
+        ('0', Chord::ctrl(Key::Char('='))),
+        (']', Chord::ctrl(Key::Char('*'))),
+    ]);
+    let (map, _) = Keymap::defaults().with_layout(german);
+
+    // Windows: AltGr is Ctrl+Alt on the key's own name, with `prefer_character_input`; the input handler gets the
+    // character, and the chord is no app action.
+    for (key, typed) in [
+        ("q", "@"),
+        ("e", "€"),
+        ("7", "{"),
+        ("8", "["),
+        ("9", "]"),
+        ("0", "}"),
+        ("ß", "\\"),
+        ("+", "~"),
+        ("<", "|"),
+    ] {
+        let s = alt(ctrl(text(key, typed)));
+        assert_eq!(press_kind(s, true, false), Press::Text, "AltGr+{key}");
+        assert_eq!(press_kind(s, true, true), Press::Text, "AltGr+{key} after a dead key");
+        assert!(!matches!(route(&map, s), KeyRoute::App(_)), "AltGr+{key}");
+    }
+    // Windows dead keys (`^`, `´`, Shift+`´` = `` ` ``) wait for the next key, whose composed text goes to the input
+    // handler too: `^` then `e` is `ê`, `^` then Space is `^`.
+    for dead in [text("^", "^"), text("´", "´"), shift(text("´", "`"))] {
+        assert_eq!(press_kind(dead, true, false), Press::Dead, "{dead:?}");
+    }
+    for composed in [
+        text("e", "ê"),
+        shift(text("a", "Â")),
+        text("space", "^"),
+        text("b", "^b"),
+    ] {
+        assert_eq!(press_kind(composed, false, true), Press::Text, "{composed:?}");
+        assert_eq!(press_kind(composed, false, false), Press::Key, "{composed:?}");
+    }
+    // After a dead key, a key without text and a chord stay keys.
+    let super_e = |typed| Stroke {
+        super_key: true,
+        ..text("e", typed)
+    };
+    for key in [stroke("left"), ctrl(text("c", "c")), alt(text("x", "x")), super_e("e")] {
+        assert_eq!(press_kind(key, false, true), Press::Key, "{key:?}");
+    }
+    assert_eq!(press_kind(super_e("€"), true, false), Press::Text);
+
+    // Linux (X11, Wayland): AltGr is no modifier GPUI reports; the key is the character it types, sent as text.
+    for (s, want) in [
+        (text("@", "@"), "@"),
+        (text("e", "€"), "€"),
+        (text("{", "{"), "{"),
+        (text("[", "["), "["),
+        (text("]", "]"), "]"),
+        (text("}", "}"), "}"),
+        (text("\\", "\\"), "\\"),
+        (text("~", "~"), "~"),
+        (text("|", "|"), "|"),
+        (text("twosuperior", "²"), "²"),
+        // Composed by GPUI: the dead key itself names no key and types nothing.
+        (text("ecircumflex", "ê"), "ê"),
+        (text("eacute", "é"), "é"),
+        (text("asciicircum", "^"), "^"),
+    ] {
+        assert_eq!(press_kind(s, false, false), Press::Key, "{s:?}");
+        assert!(matches!(route(&map, s), KeyRoute::Pty(_)), "{s:?}");
+        assert_eq!(bytes("", s), want.as_bytes(), "{s:?}");
+    }
+    assert_eq!(route(&map, stroke("dead_circumflex")), KeyRoute::Ignore);
 }
 
 #[test]
@@ -725,4 +806,42 @@ fn icon_fit_shares_and_inset_bind_where_they_are_smallest() {
     // Wide short cells: the height share binds, then the inset.
     near(ink_size(c, 1, (60, 15)).1, 10.8, "height share");
     near(ink_size(c, 1, (60, 6)).1, 4.0, "height inset");
+}
+
+/// The release the terminal view sends on key-up: nothing in legacy mode; in win32-input mode (ConPTY's 9001) a
+/// key-up record, without which the console host reads `dd` as `ddd`.
+#[test]
+fn key_release_encodes_a_record_only_in_win32_input_mode() {
+    let press = key_press(Stroke {
+        key: "d",
+        key_char: Some("d"),
+        ..Stroke::default()
+    })
+    .expect("key press");
+    let encode = |setup: &str, event: zookeepr_vt::input::KeyEvent<'_>| {
+        let mut t = Terminal::new(80, 24, Hooks::new()).expect("terminal");
+        t.write(setup.as_bytes());
+        let mut enc = KeyEncoder::new().expect("encoder");
+        enc.set_from_terminal(&t).expect("sync");
+        let mut out = Vec::new();
+        enc.encode(&event, &mut out).expect("encode");
+        String::from_utf8(out).expect("utf-8")
+    };
+    assert_eq!(encode("", press.event()), "d");
+    assert_eq!(encode("", press.release()), "", "legacy mode sends no release");
+    let down = encode("\x1b[?9001h", press.event());
+    let up = encode("\x1b[?9001h", press.release());
+    let fields = |record: &str| -> Vec<String> {
+        record
+            .strip_prefix("\x1b[")
+            .and_then(|r| r.strip_suffix('_'))
+            .unwrap_or_else(|| panic!("not a win32 record: {record:?}"))
+            .split(';')
+            .map(str::to_owned)
+            .collect()
+    };
+    let (down, up) = (fields(&down), fields(&up));
+    assert_eq!(down[3], "1", "the press is a key-down record: {down:?}");
+    assert_eq!(up[3], "0", "the release is a key-up record: {up:?}");
+    assert_eq!(down[0], up[0], "the same virtual key");
 }

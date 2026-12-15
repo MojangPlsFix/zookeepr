@@ -1,0 +1,83 @@
+# docs/ui/FIXTURES.md `s-tab-overflow`: c3-main + 15 extra shell tabs on `w_ui_mockups` (18 in all); the last one
+# is active (the test selects it). Horizontal scroll keeps it in view; no `+N` chip.
+id = "s-tab-overflow"
+available = "M1"
+base = "base-c3"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]
+
+[[delta]]
+op = "insert"
+table = "tab"
+fields = { id = "t_extra_01", worktree = "w_ui_mockups", kind = "shell", harness = "shell", title = "zsh 2", screen = "shell-ui-mockups" }
+
+[[delta]]
+op = "insert"
+table = "tab"
+fields = { id = "t_extra_02", worktree = "w_ui_mockups", kind = "shell", harness = "shell", title = "cargo watch", screen = "shell-ui-mockups" }
+
+[[delta]]
+op = "insert"
+table = "tab"
+fields = { id = "t_extra_03", worktree = "w_ui_mockups", kind = "shell", harness = "shell", title = "git log", screen = "shell-ui-mockups" }
+
+[[delta]]
+op = "insert"
+table = "tab"
+fields = { id = "t_extra_04", worktree = "w_ui_mockups", kind = "shell", harness = "shell", title = "htop", screen = "shell-ui-mockups" }
+
+[[delta]]
+op = "insert"
+table = "tab"
+fields = { id = "t_extra_05", worktree = "w_ui_mockups", kind = "shell", harness = "shell", title = "just dev", screen = "shell-ui-mockups" }
+
+[[delta]]
+op = "insert"
+table = "tab"
+fields = { id = "t_extra_06", worktree = "w_ui_mockups", kind = "shell", harness = "shell", title = "tail core.log", screen = "shell-ui-mockups" }
+
+[[delta]]
+op = "insert"
+table = "tab"
+fields = { id = "t_extra_07", worktree = "w_ui_mockups", kind = "shell", harness = "shell", title = "bacon", screen = "shell-ui-mockups" }
+
+[[delta]]
+op = "insert"
+table = "tab"
+fields = { id = "t_extra_08", worktree = "w_ui_mockups", kind = "shell", harness = "shell", title = "lazygit", screen = "shell-ui-mockups" }
+
+[[delta]]
+op = "insert"
+table = "tab"
+fields = { id = "t_extra_09", worktree = "w_ui_mockups", kind = "shell", harness = "shell", title = "python3", screen = "shell-ui-mockups" }
+
+[[delta]]
+op = "insert"
+table = "tab"
+fields = { id = "t_extra_10", worktree = "w_ui_mockups", kind = "shell", harness = "shell", title = "make docs", screen = "shell-ui-mockups" }
+
+[[delta]]
+op = "insert"
+table = "tab"
+fields = { id = "t_extra_11", worktree = "w_ui_mockups", kind = "shell", harness = "shell", title = "ssh build", screen = "shell-ui-mockups" }
+
+[[delta]]
+op = "insert"
+table = "tab"
+fields = { id = "t_extra_12", worktree = "w_ui_mockups", kind = "shell", harness = "shell", title = "psql", screen = "shell-ui-mockups" }
+
+[[delta]]
+op = "insert"
+table = "tab"
+fields = { id = "t_extra_13", worktree = "w_ui_mockups", kind = "shell", harness = "shell", title = "less PLAN.md", screen = "shell-ui-mockups" }
+
+[[delta]]
+op = "insert"
+table = "tab"
+fields = { id = "t_extra_14", worktree = "w_ui_mockups", kind = "shell", harness = "shell", title = "watch df", screen = "shell-ui-mockups" }
+
+[[delta]]
+op = "insert"
+table = "tab"
+fields = { id = "t_extra_15", worktree = "w_ui_mockups", kind = "shell", harness = "shell", title = "fish", screen = "shell-ui-mockups" }

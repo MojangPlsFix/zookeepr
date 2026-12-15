@@ -51,9 +51,11 @@ pub enum Action {
     RemoveWorktree(crate::vm::remove::RemoveWorktree),
     /// `project.remove {id}`: the project leaves the list; nothing on disk changes.
     RemoveProject { id: String, name: String },
+    /// `worktree.hide`: "Remove from list" (user 2026-12-15).
+    HideWorktree(crate::vm::remove::HideWorktree),
 }
 
-/// A second destructive action between `Cancel` and the red button (removing a worktree and its branch).
+/// A second destructive action between `Cancel` and the red button (`Remove from list` beside `Delete worktree`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Alternate {
     pub label: String,
@@ -71,6 +73,25 @@ pub struct Dialog {
     pub action: Action,
     /// The other action, when the dialog offers one.
     pub alternate: Option<Box<Alternate>>,
+    /// A checkbox under the sentence, off on open, that applies to the red button only (`Also delete branch x`).
+    pub option: Option<String>,
+}
+
+impl Dialog {
+    /// What `resolution` runs, with the checkbox `checked` (it adds `--delete-branch` to a worktree delete).
+    pub fn action_for(&self, resolution: Resolution, checked: bool) -> Option<Action> {
+        match resolution {
+            Resolution::Cancelled => None,
+            Resolution::Alternate => self.alternate.as_ref().map(|a| a.action.clone()),
+            Resolution::Confirmed => Some(match &self.action {
+                Action::RemoveWorktree(r) => Action::RemoveWorktree(crate::vm::remove::RemoveWorktree {
+                    delete_branch: r.delete_branch || checked,
+                    ..r.clone()
+                }),
+                other => other.clone(),
+            }),
+        }
+    }
 }
 
 /// What the strip knows about the tab being closed.
@@ -110,6 +131,7 @@ pub fn tab_close(tab: &TabFacts<'_>) -> TabClose {
             confirm: ACTION_CLOSE_TAB.to_string(),
             action: close_action(tab.id),
             alternate: None,
+            option: None,
         })
     };
     if !tab.running {
@@ -150,6 +172,7 @@ pub fn quit_stop_dialog() -> Dialog {
         confirm: ACTION_QUIT_STOP.to_string(),
         action: Action::QuitAndStop,
         alternate: None,
+        option: None,
     }
 }
 
@@ -162,6 +185,8 @@ pub enum Button {
     /// [`Dialog::alternate`], when there is one.
     Alternate,
     Confirm,
+    /// The [`Dialog::option`] checkbox, after the buttons in the Tab order.
+    Option,
 }
 
 /// Keys a dialog consumes.
@@ -175,6 +200,8 @@ pub enum DialogKey {
     Prev,
     Left,
     Right,
+    /// `Space`: toggles the checkbox, else as Enter.
+    Space,
 }
 
 impl DialogKey {
@@ -186,6 +213,7 @@ impl DialogKey {
             Key::Escape if plain => Some(DialogKey::Escape),
             Key::Left if plain => Some(DialogKey::Left),
             Key::Right if plain => Some(DialogKey::Right),
+            Key::Space if plain => Some(DialogKey::Space),
             Key::Tab if plain => Some(DialogKey::Next),
             Key::Tab if chord.shift && !chord.ctrl && !chord.alt => Some(DialogKey::Prev),
             _ => None,
@@ -206,12 +234,16 @@ pub enum Resolution {
 
 const TWO: [Button; 2] = [Button::Cancel, Button::Confirm];
 const THREE: [Button; 3] = [Button::Cancel, Button::Alternate, Button::Confirm];
+const TWO_OPTION: [Button; 3] = [Button::Cancel, Button::Confirm, Button::Option];
+const THREE_OPTION: [Button; 4] = [Button::Cancel, Button::Alternate, Button::Confirm, Button::Option];
 
 /// The focus of an open dialog.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DialogState {
     focus: Button,
     alternate: bool,
+    option: bool,
+    checked: bool,
 }
 
 impl Default for DialogState {
@@ -219,6 +251,8 @@ impl Default for DialogState {
         DialogState {
             focus: Button::Cancel,
             alternate: false,
+            option: false,
+            checked: false,
         }
     }
 }
@@ -229,32 +263,61 @@ impl DialogState {
         DialogState {
             focus: Button::Cancel,
             alternate: dialog.alternate.is_some(),
+            option: dialog.option.is_some(),
+            checked: false,
         }
+    }
+
+    /// Whether the checkbox is checked.
+    pub fn checked(&self) -> bool {
+        self.checked
+    }
+
+    /// A click on the checkbox: it takes focus and toggles.
+    pub fn toggle(&mut self) {
+        self.focus = Button::Option;
+        self.checked = !self.checked;
     }
 
     pub fn focus(&self) -> Button {
         self.focus
     }
 
+    /// The button row, left to right.
     fn buttons(&self) -> &'static [Button] {
         if self.alternate { &THREE } else { &TWO }
     }
 
-    /// Tab and the arrows move between the buttons (Tab and Shift+Tab wrap; the arrows stop at the ends);
-    /// Enter activates the focused one; Escape cancels.
+    /// The Tab order: the buttons, then the checkbox.
+    fn ring(&self) -> &'static [Button] {
+        match (self.alternate, self.option) {
+            (false, false) => &TWO,
+            (true, false) => &THREE,
+            (false, true) => &TWO_OPTION,
+            (true, true) => &THREE_OPTION,
+        }
+    }
+
+    /// Tab and Shift+Tab walk the buttons and the checkbox, wrapping; the arrows move along the buttons and stop
+    /// at the ends; Enter or Space activates the focused button or toggles the checkbox; Escape cancels.
     pub fn handle(&mut self, key: DialogKey) -> Option<Resolution> {
-        let buttons = self.buttons();
-        let n = buttons.len();
-        let at = buttons.iter().position(|b| *b == self.focus).unwrap_or_default();
-        let to = match key {
-            DialogKey::Escape => return Some(Resolution::Cancelled),
-            DialogKey::Enter => return Some(self.activate(self.focus)),
-            DialogKey::Next => (at + 1) % n,
-            DialogKey::Prev => (at + n - 1) % n,
-            DialogKey::Left => at.saturating_sub(1),
-            DialogKey::Right => (at + 1).min(n - 1),
+        let (ring, row) = (self.ring(), self.buttons());
+        let n = ring.len();
+        let at = ring.iter().position(|b| *b == self.focus).unwrap_or_default();
+        let in_row = row.iter().position(|b| *b == self.focus);
+        self.focus = match (key, in_row) {
+            (DialogKey::Escape, _) => return Some(Resolution::Cancelled),
+            (DialogKey::Enter | DialogKey::Space, None) => {
+                self.checked = !self.checked;
+                return None;
+            }
+            (DialogKey::Enter | DialogKey::Space, Some(_)) => return Some(self.activate(self.focus)),
+            (DialogKey::Next, _) => ring[(at + 1) % n],
+            (DialogKey::Prev, _) => ring[(at + n - 1) % n],
+            (DialogKey::Left, Some(i)) => row[i.saturating_sub(1)],
+            (DialogKey::Right, Some(i)) => row[(i + 1).min(row.len() - 1)],
+            (DialogKey::Left | DialogKey::Right, None) => self.focus,
         };
-        self.focus = buttons[to];
         None
     }
 
@@ -265,6 +328,8 @@ impl DialogState {
             Button::Cancel => Resolution::Cancelled,
             Button::Alternate => Resolution::Alternate,
             Button::Confirm => Resolution::Confirmed,
+            // Not a button; the view calls [`DialogState::toggle`] for it.
+            Button::Option => Resolution::Cancelled,
         }
     }
 }
@@ -595,6 +660,50 @@ mod tests {
     }
 
     #[test]
+    fn checkbox_follows_the_buttons_and_toggles() {
+        let mut dialog = quit_stop_dialog();
+        dialog.option = Some("Also".into());
+        let mut s = DialogState::of(&dialog);
+        assert!(!s.checked());
+        let walk = |s: &mut DialogState, key| {
+            assert_eq!(s.handle(key), None);
+            s.focus()
+        };
+        assert_eq!(walk(&mut s, DialogKey::Next), Button::Confirm);
+        assert_eq!(walk(&mut s, DialogKey::Next), Button::Option);
+        // The arrows stay on the checkbox; Space and Enter toggle it.
+        assert_eq!(walk(&mut s, DialogKey::Left), Button::Option);
+        assert_eq!(walk(&mut s, DialogKey::Right), Button::Option);
+        assert_eq!(walk(&mut s, DialogKey::Space), Button::Option);
+        assert!(s.checked());
+        assert_eq!(walk(&mut s, DialogKey::Enter), Button::Option);
+        assert!(!s.checked());
+        assert_eq!(walk(&mut s, DialogKey::Next), Button::Cancel);
+        assert_eq!(walk(&mut s, DialogKey::Prev), Button::Option);
+        assert_eq!(s.handle(DialogKey::Escape), Some(Resolution::Cancelled));
+        // Space on a button activates it.
+        assert_eq!(walk(&mut s, DialogKey::Prev), Button::Confirm);
+        assert_eq!(s.handle(DialogKey::Space), Some(Resolution::Confirmed));
+        s.toggle();
+        assert_eq!((s.focus(), s.checked()), (Button::Option, true));
+        assert_eq!(s.activate(Button::Option), Resolution::Cancelled);
+        // With an alternate: Cancel, alternate, action, checkbox.
+        dialog.alternate = Some(Box::new(Alternate {
+            label: "Other".into(),
+            action: Action::QuitAndStop,
+        }));
+        let mut s = DialogState::of(&dialog);
+        assert_eq!(walk(&mut s, DialogKey::Prev), Button::Option);
+        assert_eq!(walk(&mut s, DialogKey::Prev), Button::Confirm);
+        assert_eq!(walk(&mut s, DialogKey::Prev), Button::Alternate);
+        // Other dialogs' actions ignore the checkbox.
+        assert_eq!(
+            dialog.action_for(Resolution::Confirmed, true),
+            Some(Action::QuitAndStop)
+        );
+    }
+
+    #[test]
     fn dialog_key_from_chord_is_exact() {
         let c = |t: &str| Chord::parse(t).unwrap_or_else(|| panic!("chord {t}"));
         assert_eq!(DialogKey::from_chord(c("Enter")), Some(DialogKey::Enter));
@@ -603,6 +712,8 @@ mod tests {
         assert_eq!(DialogKey::from_chord(c("Shift+Tab")), Some(DialogKey::Prev));
         assert_eq!(DialogKey::from_chord(c("Left")), Some(DialogKey::Left));
         assert_eq!(DialogKey::from_chord(c("Right")), Some(DialogKey::Right));
+        assert_eq!(DialogKey::from_chord(c("Space")), Some(DialogKey::Space));
+        assert_eq!(DialogKey::from_chord(c("Ctrl+Space")), None);
         for other in [
             "Ctrl+Enter",
             "Shift+Enter",

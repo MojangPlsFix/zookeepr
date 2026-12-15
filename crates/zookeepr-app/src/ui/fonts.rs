@@ -4,9 +4,9 @@
 //! no `m`, so GPUI refuses it as a primary font: icons render through [`ui_font`]/[`mono_font`], which name it as
 //! the only fallback.
 
-use std::borrow::Cow;
+use std::{borrow::Cow, sync::Arc};
 
-use gpui::{Font, FontFallbacks, FontStyle, FontWeight, TextSystem, font};
+use gpui::{Font, FontFallbacks, FontFeatures, FontStyle, FontWeight, TextSystem, font};
 
 use crate::font_files::{FontFile, HARNESS_GLYPHS, ICON_FAMILY, MONO_FAMILY, UI_FAMILY, pua_glyph};
 
@@ -38,11 +38,13 @@ pub fn ui_font(weight: u16) -> Font {
     }
 }
 
-/// JetBrains Mono regular (or italic) with the icon fallback; the terminal and the mono chrome roles.
+/// JetBrains Mono regular (or italic) with the icon fallback; the terminal and the mono chrome roles. Its
+/// contextual alternates and ligatures are off: one glyph per cell (D23, AC-TYPE-11).
 pub fn mono_font(italic: bool) -> Font {
     Font {
         style: if italic { FontStyle::Italic } else { FontStyle::Normal },
         fallbacks: Some(icon_fallback()),
+        features: FontFeatures(Arc::new(vec![("calt".to_owned(), 0), ("liga".to_owned(), 0)])),
         ..font(MONO_FAMILY)
     }
 }

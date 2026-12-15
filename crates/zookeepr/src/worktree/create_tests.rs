@@ -236,6 +236,77 @@ fn from_must_name_a_commit() {
     );
 }
 
+/// G8's probe as the create flow runs it.
+const PROBE: &str = "for-each-ref --format=%(refname)%00%(symref) refs/remotes/origin/HEAD refs/remotes/origin/main \
+                     refs/remotes/origin/master refs/heads/main refs/heads/master";
+
+#[test]
+fn from_the_remote_default_is_fetched_first() {
+    // D33 (E2E-01): `--from origin/main` (the app's Create row) gets the default's fresh base: probe, a
+    // best-effort fetch, then the ref resolved; another origin branch, or `origin/main` when the default is
+    // local, is used as given.
+    let from = |r: &str| WorktreeCreate {
+        from: Some(r.into()),
+        ..ask("y")
+    };
+    for (fetch, fetched) in [(ok(), true), (out(1, "", "offline"), false)] {
+        let mut io = Fake::new([
+            valid("y"),
+            main_only(),
+            std_refs(),
+            origin_main(),
+            fetch,
+            ok(),
+            ok(),
+            main_only(),
+        ]);
+        let made = create(&mut io, none, repo(), &from("origin/main")).unwrap();
+        assert_eq!((made.base.as_deref(), made.fetched), (Some("origin/main"), fetched));
+        assert_eq!(
+            io.commands()[3..7],
+            [
+                PROBE,
+                "fetch --quiet --no-tags origin main",
+                "rev-parse --verify --quiet --end-of-options origin/main^{commit}",
+                &format!("worktree add --no-track -b y {WT}/y origin/main"),
+            ]
+        );
+    }
+
+    let mut io = Fake::new([
+        valid("y"),
+        main_only(),
+        std_refs(),
+        origin_main(),
+        ok(),
+        ok(),
+        main_only(),
+    ]);
+    let made = create(&mut io, none, repo(), &from("origin/dev")).unwrap();
+    assert_eq!((made.base.as_deref(), made.fetched), (Some("origin/dev"), false));
+    assert_eq!(
+        io.commands()[3..5],
+        [PROBE, "rev-parse --verify --quiet --end-of-options origin/dev^{commit}"]
+    );
+
+    let local_default = out(0, "refs/heads/main\0\n", "");
+    let mut io = Fake::new([
+        valid("y"),
+        main_only(),
+        std_refs(),
+        local_default,
+        ok(),
+        ok(),
+        main_only(),
+    ]);
+    let made = create(&mut io, none, repo(), &from("origin/main")).unwrap();
+    assert!(!made.fetched);
+    assert_eq!(
+        io.commands()[4],
+        "rev-parse --verify --quiet --end-of-options origin/main^{commit}"
+    );
+}
+
 #[test]
 fn invalid_branches_stop_before_git_changes_anything() {
     // AC-WTREE-07: G9 refuses, or rewrites the name (`@{-1}`).

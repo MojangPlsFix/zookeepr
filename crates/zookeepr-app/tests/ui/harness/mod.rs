@@ -4,12 +4,14 @@
 pub mod a11y;
 pub mod contrast;
 pub mod fake_core;
+pub mod fixture_data;
 pub mod fonts;
 pub mod git_fixture;
 pub mod golden;
 pub mod ids;
 pub mod input;
 pub mod logger;
+pub mod mockups;
 pub mod perf;
 pub mod probe;
 pub mod render;
@@ -18,8 +20,12 @@ pub mod scan;
 pub mod scenario;
 pub mod scenes;
 pub mod spec;
+pub mod text;
 
-use std::path::PathBuf;
+use std::{
+    ffi::OsString,
+    path::{Path, PathBuf},
+};
 
 pub use render::Backend;
 pub use report::case;
@@ -37,21 +43,127 @@ pub fn target_dir() -> PathBuf {
     tmp.parent().map(PathBuf::from).unwrap_or(tmp)
 }
 
-/// The `zookeepr` binary under test: `$ZOOKEEPR_TEST_BIN_DIR/zookeepr`, else the one cargo built next to this test.
-pub fn zookeepr_bin() -> PathBuf {
+/// A program the suite runs (`zookeepr`, `zk-emit`): `$ZOOKEEPR_TEST_BIN_DIR/<name>`, else the one cargo built next
+/// to this test. `just ui-test` builds both first.
+pub fn test_bin(name: &str) -> PathBuf {
+    let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
     let path = match std::env::var_os("ZOOKEEPR_TEST_BIN_DIR") {
-        Some(dir) => PathBuf::from(dir).join(zookeepr_app::conn::bin_name()),
+        Some(dir) => PathBuf::from(dir).join(file),
         None => {
             let profile = if cfg!(debug_assertions) { "debug" } else { "release" };
-            target_dir().join(profile).join(zookeepr_app::conn::bin_name())
+            target_dir().join(profile).join(file)
         }
     };
     assert!(
         path.is_file(),
-        "{} is missing: run `cargo build -p zookeepr --bin zookeepr` (or set ZOOKEEPR_TEST_BIN_DIR)",
+        "{} is missing: run `just ui-test`, which builds it (or set ZOOKEEPR_TEST_BIN_DIR)",
         path.display()
     );
     path
+}
+
+/// The `zookeepr` binary under test.
+pub fn zookeepr_bin() -> PathBuf {
+    test_bin("zookeepr")
+}
+
+/// A new home for a real core: one of the testkit's instance roots, owned by this process. The first call prunes
+/// the roots of test processes that died before cleaning up, with whatever still runs there. FakeCore homes (whose
+/// projects are their own repositories) live under `target/zk/`, on the binaries' filesystem; a home whose cases
+/// add plain folders (`conn`, `tray`) lives under `/tmp/zk` (`C:\zkt`), outside this checkout, where a folder would
+/// resolve to the workspace's own repository.
+pub fn test_home(in_checkout: bool) -> PathBuf {
+    use zookeepr_testkit::instance::{TMP_ROOTS, unique_base, unique_base_in};
+    if in_checkout {
+        unique_base(None)
+    } else {
+        unique_base_in(std::path::Path::new(TMP_ROOTS))
+    }
+}
+
+/// Removes a home after its cores were killed: on Windows a killed core still holds its files for a moment, so
+/// the removal is retried for a few seconds (whatever stays is pruned by the next run).
+pub fn remove_home(home: &Path) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        zookeepr_testkit::instance::remove_tree(home);
+        if !home.exists() || std::time::Instant::now() >= deadline {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// The whole environment of a real core under `home` (its `ZOOKEEPR_HOME`) with the fake user home `user_home`:
+/// nothing of the developer's environment leaks in. On Linux the core starts detached with `setsid` (no systemd
+/// user manager); on Windows it gets what a Windows process needs, the fake home as its profile, and `git`'s
+/// directory (git projects).
+pub fn core_env(home: &Path, user_home: &Path) -> Vec<(OsString, OsString)> {
+    let mut env: Vec<(OsString, OsString)> =
+        vec![("ZOOKEEPR_HOME".into(), home.into()), ("HOME".into(), user_home.into())];
+    #[cfg(unix)]
+    env.extend([
+        ("PATH".into(), "/usr/bin:/bin".into()),
+        ("SHELL".into(), "/bin/sh".into()),
+        ("TERM".into(), "xterm-256color".into()),
+    ]);
+    #[cfg(windows)]
+    {
+        let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_owned());
+        let tmp = home.join("tmp");
+        std::fs::create_dir_all(&tmp).unwrap_or_else(|e| panic!("create {}: {e}", tmp.display()));
+        let mut path = vec![
+            PathBuf::from(format!(r"{root}\System32")),
+            PathBuf::from(&root),
+            PathBuf::from(format!(r"{root}\System32\Wbem")),
+            PathBuf::from(format!(r"{root}\System32\WindowsPowerShell\v1.0")),
+        ];
+        let git =
+            std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).find(|dir| dir.join("git.exe").is_file()));
+        path.extend(git);
+        let path = std::env::join_paths(path).unwrap_or_else(|e| panic!("core PATH: {e}"));
+        env.extend([
+            ("PATH".into(), path),
+            ("SystemRoot".into(), root.clone().into()),
+            ("windir".into(), root.clone().into()),
+            ("SystemDrive".into(), root.get(..2).unwrap_or("C:").into()),
+            ("ComSpec".into(), format!(r"{root}\System32\cmd.exe").into()),
+            ("PATHEXT".into(), ".COM;.EXE;.BAT;.CMD".into()),
+            ("USERPROFILE".into(), user_home.into()),
+            ("APPDATA".into(), user_home.join(r"AppData\Roaming").into()),
+            ("LOCALAPPDATA".into(), user_home.join(r"AppData\Local").into()),
+            ("TEMP".into(), tmp.clone().into()),
+            ("TMP".into(), tmp.into()),
+            // An elevated developer shell is not the case the suite tests.
+            ("ZOOKEEPR_ALLOW_ELEVATED".into(), "1".into()),
+        ]);
+        for key in [
+            "USERNAME",
+            "USERDOMAIN",
+            "NUMBER_OF_PROCESSORS",
+            "PROCESSOR_ARCHITECTURE",
+        ] {
+            env.extend(std::env::var_os(key).map(|v| (key.into(), v)));
+        }
+    }
+    env
+}
+
+/// Kills process `pid` (and, on Windows, its tree) by id, never by pattern; a process already gone is fine.
+pub fn kill_pid(pid: u32) {
+    let mut command = if cfg!(windows) {
+        let mut c = std::process::Command::new("taskkill");
+        c.args(["/F", "/T", "/PID", &pid.to_string()]);
+        c
+    } else {
+        let mut c = std::process::Command::new("kill");
+        c.args(["-9", &pid.to_string()]);
+        c
+    };
+    let _ = command
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
 }
 
 /// `tests/ui/` of this crate.

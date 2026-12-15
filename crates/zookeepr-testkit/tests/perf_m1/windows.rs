@@ -360,15 +360,19 @@ pub(super) fn stop_app(mut child: Child) {
 /// Hides every registered WSL distro but `visible` in the instance's `config.toml` (`[environments] hidden`): the
 /// native rows measure the native environment alone, and the app never deploys into the user's distros.
 pub(super) fn show_only(home: &TestHome, visible: Option<&str>) {
+    // UTF-8 whatever the caller's environment says (as the app asks, `wsl_sys`): decoding a user's `WSL_UTF8=1`
+    // output as UTF-16 hid nothing, so the app retried deploying into a running distro (idle wakeups for ~20 s).
+    // A WSL too old for `WSL_UTF8` still answers in UTF-16LE: its ASCII names survive dropping the NULs.
     let out = Command::new("wsl.exe")
         .args(["-l", "-q"])
+        .env("WSL_UTF8", "1")
         .output()
         .map(|o| o.stdout)
         .unwrap_or_default();
-    let units: Vec<u16> = out.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
-    let ids: Vec<String> = String::from_utf16_lossy(&units)
+    let ids: Vec<String> = String::from_utf8_lossy(&out)
+        .replace('\0', "")
         .lines()
-        .map(|l| l.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}' || c == '\0'))
+        .map(|l| l.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}' || c == '\u{fffd}'))
         .filter(|l| !l.is_empty() && Some(*l) != visible)
         .map(|d| format!("\"wsl:{d}\""))
         .collect();

@@ -1,9 +1,10 @@
 //! `worktree create` (M2.P1, P9; D33, D33a; PLAN §Create flow, "Git command table" G3, G4, G8–G11): the branch
 //! source (new, existing local, or `origin/x` as tracking branch `x`), reuse of any worktree that already has the
 //! branch checked out (wherever it lives), the sibling `<repo-parent>/<repo>.worktrees/<slug>` location, the base
-//! of a new branch (`--from`, else a best-effort 10 s fetch and `origin/<default>`, the local default, or the main
-//! checkout's `HEAD`), and `git worktree add`. Nothing is written to git config. Runs under the project's mutation
-//! lock, which the caller holds. Pure over the injected [`GitIo`] and path probe.
+//! of a new branch (`--from`, fetched first when it names `origin/<default>`; else a best-effort 10 s fetch and
+//! `origin/<default>`, the local default, or the main checkout's `HEAD`), and `git worktree add`. Nothing is
+//! written to git config. Runs under the project's mutation lock, which the caller holds. Pure over the injected
+//! [`GitIo`] and path probe.
 
 use std::time::Duration;
 
@@ -136,8 +137,15 @@ fn g4(io: &mut impl GitIo, root: &str) -> Result<Vec<RefRow>, ErrorBody> {
         .ok_or_else(|| ErrorBody::new(ErrorCode::GitFailed, "git for-each-ref printed unreadable output"))
 }
 
-/// The base of a new branch and whether a fetch succeeded: `from` as given (resolved, never fetched); else
-/// `origin/<default>` after a best-effort G10, the local default, or what the main checkout's `HEAD` names (R10).
+/// The best-effort G10 of `origin <default>`: whether it succeeded.
+fn fetch(io: &mut impl GitIo, root: &str, default: &str) -> bool {
+    let fetch = script::git(root, &["fetch", "--quiet", "--no-tags", "origin", default]).timeout(FETCH_TIMEOUT);
+    io.run(fetch).is_ok_and(|out| out.code == Some(0))
+}
+
+/// The base of a new branch and whether a fetch succeeded: `from` as given (resolved; fetched first only when it
+/// names the remote default `origin/<default>`, D33's fresh base); else `origin/<default>` after a best-effort
+/// G10, the local default, or what the main checkout's `HEAD` names (R10).
 fn base(
     io: &mut impl GitIo,
     root: &str,
@@ -145,6 +153,13 @@ fn base(
     listing: &[Worktree],
 ) -> Result<(String, bool), ErrorBody> {
     if let Some(from) = from {
+        let fetched = match from.strip_prefix("origin/") {
+            Some(branch) => match default_base(probe(io, root).as_deref(), listing) {
+                Some(Base::Origin(default)) if default == branch => fetch(io, root, &default),
+                _ => false,
+            },
+            None => false,
+        };
         let commit = format!("{from}^{{commit}}");
         let args = ["rev-parse", "--verify", "--quiet", "--end-of-options", &commit];
         let out = io
@@ -153,13 +168,11 @@ fn base(
         if out.code != Some(0) {
             return Err(invalid_branch(format!("{from:?} names no commit")));
         }
-        return Ok((from.to_owned(), false));
+        return Ok((from.to_owned(), fetched));
     }
     match default_base(probe(io, root).as_deref(), listing) {
         Some(Base::Origin(default)) => {
-            let fetch =
-                script::git(root, &["fetch", "--quiet", "--no-tags", "origin", &default]).timeout(FETCH_TIMEOUT);
-            let fetched = io.run(fetch).is_ok_and(|out| out.code == Some(0));
+            let fetched = fetch(io, root, &default);
             Ok((format!("origin/{default}"), fetched))
         }
         Some(Base::Named(name)) => Ok((name, false)),

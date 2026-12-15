@@ -18,39 +18,226 @@ diff -r a/gpui_platform_windows-0.3.0/src/direct_manipulation.rs b/gpui_platform
              self.update_manager.Update(None).log_err();
 diff -r a/gpui_platform_windows-0.3.0/src/direct_write.rs b/gpui_platform_windows-0.3.0/src/direct_write.rs
 --- a/gpui_platform_windows-0.3.0/src/direct_write.rs	2006-07-24 03:21:28.000000000 +0200
-+++ b/gpui_platform_windows-0.3.0/src/direct_write.rs	2026-12-15 03:35:14.392982720 +0100
-@@ -264,6 +264,7 @@
++++ b/gpui_platform_windows-0.3.0/src/direct_write.rs	2026-12-15 10:02:50.336311039 +0100
+@@ -2,13 +2,14 @@
+     borrow::Cow,
+     ffi::{c_uint, c_void},
+     mem::ManuallyDrop,
+-    sync::OnceLock,
++    sync::{Arc, OnceLock},
+ };
+ 
+ use anyhow::{Context, Result};
+ use gpui_util::{ResultExt, collections::FxHashMap, maybe};
+ use parking_lot::{RwLock, RwLockUpgradableReadGuard};
+ use smallvec::SmallVec;
++use unicode_segmentation::UnicodeSegmentation as _;
+ use windows::{
+     Win32::{
+         Foundation::*,
+@@ -77,7 +78,9 @@
+     font_collection: IDWriteFontCollection1,
+ }
+ 
+-pub(crate) struct DirectWriteTextSystem {
++/// zookeepr patch: public so a test harness can build the embedded-fonts-only text system
++/// ([`DirectWriteTextSystem::new_without_system_fonts`]).
++pub struct DirectWriteTextSystem {
+     components: DirectWriteComponents,
+     state: RwLock<DirectWriteState>,
+ }
+@@ -90,6 +93,9 @@
+     text_renderer: TextRendererWrapper,
+     system_ui_font_name: SharedString,
+     system_subpixel_rendering: bool,
++    /// zookeepr patch: without system fonts, a fallback with no mappings, so a layout whose font names
++    /// no fallbacks does not reach DirectWrite's system fallback.
++    no_system_fallback: Option<IDWriteFontFallback>,
+ }
+ 
+ impl Drop for DirectWriteComponents {
+@@ -103,8 +109,11 @@
+ }
+ 
+ struct DirectWriteState {
+-    system_font_collection: IDWriteFontCollection1,
++    /// zookeepr patch: `None` without system fonts.
++    system_font_collection: Option<IDWriteFontCollection1>,
+     custom_font_collection: IDWriteFontCollection1,
++    /// zookeepr patch: where grapheme clusters no font could draw are reported.
++    missing_glyph_sink: Option<Arc<dyn MissingGlyphSink>>,
+     fonts: Vec<FontInfo>,
+     font_to_font_id: FxHashMap<Font, FontId>,
+     font_info_cache: FxHashMap<usize, FontId>,
+@@ -117,6 +126,19 @@
+ 
+ impl DirectWriteTextSystem {
+     pub(crate) fn new() -> Result<Self> {
++        Self::with_system_fonts(None)
++    }
++
++    /// zookeepr patch: a text system that knows only the fonts given to `add_fonts`: no installed
++    /// font is matched or used as a fallback, and `system_ui_font` stands in for the system UI
++    /// font, like `CosmicTextSystem::new_without_system_fonts`.
++    pub fn new_without_system_fonts(system_ui_font: &str) -> Result<Self> {
++        Self::with_system_fonts(Some(system_ui_font))
++    }
++
++    /// `without_system_fonts`: the family standing in for the system UI font, if no system font is used.
++    fn with_system_fonts(without_system_fonts: Option<&str>) -> Result<Self> {
++        let system_fonts = without_system_fonts.is_none();
+         let factory: IDWriteFactory5 = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
+         // The `IDWriteInMemoryFontFileLoader` here is supported starting from
+         // Windows 10 Creators Update, which consequently requires the entire
+@@ -130,7 +152,13 @@
+         let text_renderer = TextRendererWrapper::new(locale.clone());
+ 
+         let system_subpixel_rendering = get_system_subpixel_rendering();
+-        let system_ui_font_name = get_system_ui_font_name();
++        let system_ui_font_name = without_system_fonts
++            .map_or_else(get_system_ui_font_name, |family| family.to_owned().into());
++        let no_system_fallback = if system_fonts {
++            None
++        } else {
++            Some(unsafe { factory.CreateFontFallbackBuilder()?.CreateFontFallback()? })
++        };
+         let components = DirectWriteComponents {
+             locale,
+             factory,
+@@ -139,14 +167,19 @@
+             text_renderer,
+             system_ui_font_name,
+             system_subpixel_rendering,
++            no_system_fallback,
+         };
+ 
+-        let system_font_collection = unsafe {
+-            let mut result = None;
+-            components
+-                .factory
+-                .GetSystemFontCollection(false, &mut result, false)?;
+-            result.context("Failed to get system font collection")?
++        let system_font_collection = if system_fonts {
++            Some(unsafe {
++                let mut result = None;
++                components
++                    .factory
++                    .GetSystemFontCollection(false, &mut result, false)?;
++                result.context("Failed to get system font collection")?
++            })
++        } else {
++            None
+         };
+         let custom_font_set = unsafe { components.builder.CreateFontSet()? };
+         let custom_font_collection = unsafe {
+@@ -160,6 +193,7 @@
+             state: RwLock::new(DirectWriteState {
+                 system_font_collection,
+                 custom_font_collection,
++                missing_glyph_sink: None,
+                 fonts: Vec::new(),
+                 font_to_font_id: FxHashMap::default(),
+                 font_info_cache: FxHashMap::default(),
+@@ -227,16 +261,29 @@
+     }
+ 
+     fn layout_line(&self, text: &str, font_size: Pixels, runs: &[FontRun]) -> LineLayout {
+-        self.state
+-            .write()
++        let mut state = self.state.write();
++        let layout = state
+             .layout_line(&self.components, text, font_size, runs)
+             .log_err()
+             .unwrap_or(LineLayout {
+                 font_size,
+                 ..Default::default()
+-            })
++            });
++        // zookeepr patch: report what fell through every fallback (`.notdef`, glyph 0).
++        if let Some(sink) = state.missing_glyph_sink.clone() {
++            let missing = state.missing_glyphs(text, runs, &layout);
++            drop(state);
++            if !missing.is_empty() {
++                sink.report(missing);
++            }
++        }
++        layout
+     }
+ 
++    fn set_missing_glyph_sink(&self, sink: Option<Arc<dyn MissingGlyphSink>>) {
++        self.state.write().missing_glyph_sink = sink;
++    }
++
+     fn recommended_rendering_mode(
+         &self,
+         _font_id: FontId,
+@@ -257,14 +304,15 @@
+         font: &Font,
+     ) -> Option<FontId> {
+         let select_font = |this: &mut DirectWriteState, font: &Font| -> Option<FontId> {
+-            let info = [&this.custom_font_collection, &this.system_font_collection]
+-                .into_iter()
++            let info = std::iter::once(&this.custom_font_collection)
++                .chain(&this.system_font_collection)
+                 .find_map(|font_collection| unsafe {
+                     DirectWriteState::make_font_from_font_collection(
                          font,
                          font_collection,
                          &components.factory,
+-                        &this.system_font_collection,
 +                        &this.custom_font_collection,
-                         &this.system_font_collection,
++                        this.system_font_collection.as_ref(),
                          &components.system_ui_font_name,
                      )
-@@ -335,9 +336,13 @@
+                 })?;
+@@ -277,7 +325,7 @@
+         };
+ 
+         let mut font_id = select_font(self, font);
+-        if font_id.is_none() {
++        if font_id.is_none() && self.system_font_collection.is_some() {
+             // try updating system fonts and reselect
+             let mut collection = None;
+             let font_collection_updated = unsafe {
+@@ -288,7 +336,7 @@
+             .log_err()
+             .is_some();
+             if font_collection_updated && let Some(collection) = collection {
+-                self.system_font_collection = collection;
++                self.system_font_collection = Some(collection);
+             }
+             font_id = select_font(self, font);
+         };
+@@ -335,10 +383,15 @@
          Ok(())
      }
  
 +    /// zookeepr patch: fallback families resolve in the app's custom (`add_fonts`) collection
 +    /// first, then in the system one, and each mapping names the collection it was found in.
 +    /// Upstream looked only at installed fonts, so bundled fallbacks drew as missing glyphs.
++    /// Without system fonts, neither installed families nor the system fallback are added.
      fn generate_font_fallbacks(
          fallbacks: &FontFallbacks,
          factory: &IDWriteFactory5,
+-        system_font_collection: &IDWriteFontCollection1,
 +        custom_font_collection: &IDWriteFontCollection1,
-         system_font_collection: &IDWriteFontCollection1,
++        system_font_collection: Option<&IDWriteFontCollection1>,
      ) -> Result<Option<IDWriteFontFallback>> {
          let fallback_list = fallbacks.fallback_list();
-@@ -346,24 +351,32 @@
+         if fallback_list.is_empty() {
+@@ -346,24 +399,35 @@
          }
          unsafe {
              let builder = factory.CreateFontFallbackBuilder()?;
 -            let font_set = &system_font_collection.GetFontSet()?;
-+            let collections = [custom_font_collection, system_font_collection];
-+            let font_sets = [
-+                custom_font_collection.GetFontSet()?,
-+                system_font_collection.GetFontSet()?,
-+            ];
++            let collections: SmallVec<[&IDWriteFontCollection1; 2]> =
++                std::iter::once(custom_font_collection)
++                    .chain(system_font_collection)
++                    .collect();
++            let font_sets = collections
++                .iter()
++                .map(|collection| collection.GetFontSet())
++                .collect::<windows::core::Result<SmallVec<[IDWriteFontSet; 2]>>>()?;
              let mut unicode_ranges = Vec::new();
              for family_name in fallback_list {
                  let family_name = HSTRING::from(family_name);
@@ -86,7 +273,7 @@ diff -r a/gpui_platform_windows-0.3.0/src/direct_write.rs b/gpui_platform_window
                  let font = font_face.CreateFontFace()?;
                  let mut count = 0;
                  font.GetUnicodeRanges(None, &mut count).ok();
-@@ -378,12 +391,13 @@
+@@ -378,17 +442,20 @@
                  else {
                      continue;
                  };
@@ -101,15 +288,26 @@ diff -r a/gpui_platform_windows-0.3.0/src/direct_write.rs b/gpui_platform_window
                      1.0,
                  )?;
              }
-@@ -412,6 +426,7 @@
+-            let system_fallbacks = factory.GetSystemFontFallback()?;
+-            builder.AddMappings(&system_fallbacks)?;
++            if system_font_collection.is_some() {
++                let system_fallbacks = factory.GetSystemFontFallback()?;
++                builder.AddMappings(&system_fallbacks)?;
++            }
+             Ok(Some(builder.CreateFontFallback()?))
+         }
+     }
+@@ -412,7 +479,8 @@
          }: &Font,
          collection: &IDWriteFontCollection1,
          factory: &IDWriteFactory5,
+-        system_font_collection: &IDWriteFontCollection1,
 +        custom_font_collection: &IDWriteFontCollection1,
-         system_font_collection: &IDWriteFontCollection1,
++        system_font_collection: Option<&IDWriteFontCollection1>,
          system_ui_font_name: &SharedString,
      ) -> Option<FontInfo> {
-@@ -441,7 +456,12 @@
+         const SYSTEM_UI_FONT_NAME: &str = ".SystemUIFont";
+@@ -441,7 +509,12 @@
                  let direct_write_features =
                      unsafe { Self::generate_font_features(factory, features).log_err()? };
                  let fallbacks = fallbacks.as_ref().and_then(|fallbacks| {
@@ -123,6 +321,90 @@ diff -r a/gpui_platform_windows-0.3.0/src/direct_write.rs b/gpui_platform_window
                          .log_err()
                          .flatten()
                  });
+@@ -592,7 +665,12 @@
+                         &components.locale,
+                     )?
+                     .cast()?;
+-                if let Some(ref fallbacks) = font_info.fallbacks {
++                // zookeepr patch: without system fonts, no system fallback either.
++                if let Some(fallbacks) = font_info
++                    .fallbacks
++                    .as_ref()
++                    .or(components.no_system_fallback.as_ref())
++                {
+                     format.SetFontFallback(fallbacks)?;
+                 }
+                 if let Some(tab_interval) = tab_interval {
+@@ -1097,14 +1175,67 @@
+     }
+ 
+     fn all_font_names(&self, components: &DirectWriteComponents) -> Vec<String> {
+-        let mut result =
+-            get_font_names_from_collection(&self.system_font_collection, &components.locale);
++        let mut result = self
++            .system_font_collection
++            .as_ref()
++            .map(|collection| get_font_names_from_collection(collection, &components.locale))
++            .unwrap_or_default();
+         result.extend(get_font_names_from_collection(
+             &self.custom_font_collection,
+             &components.locale,
+         ));
+         result
+     }
++
++    /// zookeepr patch: the grapheme clusters of `text` holding a `.notdef` glyph (id 0) in
++    /// `layout`, each with the spacing class of the font run it is in.
++    fn missing_glyphs(
++        &self,
++        text: &str,
++        font_runs: &[FontRun],
++        layout: &LineLayout,
++    ) -> Vec<MissingGlyph> {
++        let mut missing: SmallVec<[usize; 8]> = layout
++            .runs
++            .iter()
++            .flat_map(|run| run.glyphs.iter())
++            .filter(|glyph| glyph.id == GlyphId(0))
++            .map(|glyph| glyph.index)
++            .collect();
++        if missing.is_empty() {
++            return Vec::new();
++        }
++        missing.sort_unstable();
++        missing.dedup();
++        let font_at = |index: usize| {
++            let mut end = 0;
++            font_runs
++                .iter()
++                .find(|run| {
++                    end += run.len;
++                    index < end
++                })
++                .or(font_runs.last())
++                .map(|run| run.font_id)
++        };
++        text.grapheme_indices(true)
++            .filter(|(start, grapheme)| {
++                let end = start + grapheme.len();
++                missing.iter().any(|index| (*start..end).contains(index))
++            })
++            .map(|(start, grapheme)| {
++                let monospace = font_at(start).is_some_and(|font_id| unsafe {
++                    self.fonts[font_id.0].font_face.IsMonospacedFont().as_bool()
++                });
++                let class = if monospace {
++                    FallbackFontClass::Monospace
++                } else {
++                    FallbackFontClass::Proportional
++                };
++                MissingGlyph::new(grapheme.to_owned().into(), class)
++            })
++            .collect()
++    }
+ }
+ 
+ struct ColorLayer {
 diff -r a/gpui_platform_windows-0.3.0/src/events.rs b/gpui_platform_windows-0.3.0/src/events.rs
 --- a/gpui_platform_windows-0.3.0/src/events.rs	2006-07-24 03:21:28.000000000 +0200
 +++ b/gpui_platform_windows-0.3.0/src/events.rs	2026-12-15 05:00:13.077737481 +0100
@@ -204,6 +486,174 @@ diff -r a/gpui_platform_windows-0.3.0/src/events.rs b/gpui_platform_windows-0.3.
          }
          let (signal_at, signal_source) = self.state.frame_signal.take().map_or(
              (None, FrameRequestSource::NativeCallback),
+diff -r a/gpui_platform_windows-0.3.0/src/gpui_platform_windows.rs b/gpui_platform_windows-0.3.0/src/gpui_platform_windows.rs
+--- a/gpui_platform_windows-0.3.0/src/gpui_platform_windows.rs	2006-07-24 03:21:28.000000000 +0200
++++ b/gpui_platform_windows-0.3.0/src/gpui_platform_windows.rs	2026-12-15 09:59:51.955168476 +0100
+@@ -34,5 +34,7 @@
+ pub(crate) use wrapper::*;
+ 
+ pub use platform::WindowsPlatform;
++// zookeepr patch: the embedded-fonts-only text system for test harnesses.
++pub use direct_write::DirectWriteTextSystem;
+ 
+ pub(crate) use windows::Win32::Foundation::HWND;
+diff -r a/gpui_platform_windows-0.3.0/src/keyboard.rs b/gpui_platform_windows-0.3.0/src/keyboard.rs
+--- a/gpui_platform_windows-0.3.0/src/keyboard.rs	2006-07-24 03:21:28.000000000 +0200
++++ b/gpui_platform_windows-0.3.0/src/keyboard.rs	2026-12-15 13:45:48.758962365 +0100
+@@ -2,7 +2,8 @@
+ use gpui_util::collections::FxHashMap;
+ use windows::Win32::UI::{
+     Input::KeyboardAndMouse::{
+-        GetKeyboardLayoutNameW, MAPVK_VK_TO_CHAR, MAPVK_VK_TO_VSC, MapVirtualKeyW, ToUnicode,
++        GetKeyboardLayoutNameW, MAPVK_VK_TO_CHAR, MAPVK_VK_TO_VSC, MAPVK_VSC_TO_VK, MapVirtualKeyW,
++        ToUnicode,
+         VIRTUAL_KEY, VK_0, VK_1, VK_2, VK_3, VK_4, VK_5, VK_6, VK_7, VK_8, VK_9, VK_ABNT_C1,
+         VK_CONTROL, VK_MENU, VK_OEM_1, VK_OEM_2, VK_OEM_3, VK_OEM_4, VK_OEM_5, VK_OEM_6, VK_OEM_7,
+         VK_OEM_8, VK_OEM_102, VK_OEM_COMMA, VK_OEM_MINUS, VK_OEM_PERIOD, VK_OEM_PLUS, VK_SHIFT,
+@@ -138,7 +139,12 @@
+ 
+     fn get_vkey_from_key(&self, key: &str, use_key_equivalents: bool) -> Option<(u16, bool)> {
+         if use_key_equivalents {
++            // zookeepr patch: the key at the US key's place on the active layout, which may have
++            // another virtual-key code (German has `VK_OEM_PLUS` where US has `VK_OEM_6`); a
++            // letter there (French `M` at the US `;`) is not mapped.
+             get_vkey_from_key_with_us_layout(key)
++                .and_then(|(vkey, shifted)| Some((vkey_at_us_position(vkey)?, shifted)))
++                .filter(|(vkey, _)| self.vkey_to_key.contains_key(vkey))
+         } else {
+             self.key_to_vkey.get(key).cloned()
+         }
+@@ -287,6 +293,39 @@
+     }
+ }
+ 
++/// zookeepr patch: the US keyboard's scan code of each virtual key `get_vkey_from_key_with_us_layout`
++/// returns.
++const US_SCAN_CODES: [(VIRTUAL_KEY, u32); 21] = [
++    (VK_OEM_3, 0x29),
++    (VK_1, 0x02),
++    (VK_2, 0x03),
++    (VK_3, 0x04),
++    (VK_4, 0x05),
++    (VK_5, 0x06),
++    (VK_6, 0x07),
++    (VK_7, 0x08),
++    (VK_8, 0x09),
++    (VK_9, 0x0A),
++    (VK_0, 0x0B),
++    (VK_OEM_MINUS, 0x0C),
++    (VK_OEM_PLUS, 0x0D),
++    (VK_OEM_4, 0x1A),
++    (VK_OEM_6, 0x1B),
++    (VK_OEM_5, 0x2B),
++    (VK_OEM_1, 0x27),
++    (VK_OEM_7, 0x28),
++    (VK_OEM_COMMA, 0x33),
++    (VK_OEM_PERIOD, 0x34),
++    (VK_OEM_2, 0x35),
++];
++
++/// zookeepr patch: the active layout's virtual key at the place `us_vkey` has on a US keyboard.
++fn vkey_at_us_position(us_vkey: u16) -> Option<u16> {
++    let (_, scan_code) = US_SCAN_CODES.iter().find(|(vkey, _)| vkey.0 == us_vkey)?;
++    let vkey = unsafe { MapVirtualKeyW(*scan_code, MAPVK_VSC_TO_VK) };
++    u16::try_from(vkey).ok().filter(|vkey| *vkey != 0)
++}
++
+ const CANDIDATE_VKEYS: &[VIRTUAL_KEY] = &[
+     VK_OEM_3,
+     VK_OEM_MINUS,
+@@ -368,4 +407,90 @@
+         assert_eq!(mapped.key(), "4");
+         assert_eq!(*mapped.modifiers(), Modifiers::control_shift());
+     }
++
++    /// zookeepr patch: `klid` active on this thread while the guard lives.
++    struct ActiveLayout(windows::Win32::UI::Input::KeyboardAndMouse::HKL);
++
++    impl ActiveLayout {
++        fn load(klid: &str) -> ActiveLayout {
++            use windows::Win32::UI::Input::KeyboardAndMouse::{
++                GetKeyboardLayout, KLF_ACTIVATE, LoadKeyboardLayoutW,
++            };
++            let previous = unsafe { GetKeyboardLayout(0) };
++            let klid: Vec<u16> = klid.encode_utf16().chain([0]).collect();
++            unsafe { LoadKeyboardLayoutW(windows::core::PCWSTR(klid.as_ptr()), KLF_ACTIVATE) }
++                .expect("load the layout");
++            ActiveLayout(previous)
++        }
++    }
++
++    impl Drop for ActiveLayout {
++        fn drop(&mut self) {
++            use windows::Win32::UI::Input::KeyboardAndMouse::{
++                ActivateKeyboardLayout, ACTIVATE_KEYBOARD_LAYOUT_FLAGS,
++            };
++            let _ = unsafe { ActivateKeyboardLayout(self.0, ACTIVATE_KEYBOARD_LAYOUT_FLAGS(0)) };
++        }
++    }
++
++    /// zookeepr patch: the keystroke `binding` (US layout) arrives as on the active layout.
++    fn arrives(mapper: &WindowsKeyboardMapper, binding: &'static str) -> (String, Modifiers) {
++        let mapped = mapper.map_key_equivalent(Keystroke::parse(binding).expect("binding"), true);
++        (mapped.inner().key.clone(), mapped.inner().modifiers)
++    }
++
++    /// zookeepr patch: a US keystroke maps to the key at its place (German, French).
++    #[test]
++    fn key_equivalents_follow_the_key_position() {
++        let ctrl = Modifiers::control();
++        for (klid, binding, key, modifiers) in [
++            ("00000409", "ctrl-shift-1", "!", ctrl),
++            ("00000409", "ctrl-shift-]", "}", ctrl),
++            ("00000407", "ctrl-shift-1", "!", ctrl),
++            ("00000407", "ctrl-shift-2", "\"", ctrl),
++            ("00000407", "ctrl-shift-3", "§", ctrl),
++            ("00000407", "ctrl-shift-5", "%", ctrl),
++            ("00000407", "ctrl-shift-0", "=", ctrl),
++            ("00000407", "ctrl-shift-]", "*", ctrl),
++            ("00000407", "ctrl-shift-[", "Ü", ctrl),
++            ("00000407", "ctrl-0", "0", ctrl),
++            ("00000407", "ctrl-shift-z", "z", Modifiers::control_shift()),
++            ("0000040C", "ctrl-shift-1", "1", ctrl),
++            ("0000040C", "ctrl-shift-0", "0", ctrl),
++            ("0000040C", "ctrl-shift-;", ";", Modifiers::control_shift()),
++        ] {
++            let _layout = ActiveLayout::load(klid);
++            let mapper = WindowsKeyboardMapper::new();
++            assert_eq!(
++                arrives(&mapper, binding),
++                (key.to_string(), modifiers),
++                "{klid} {binding}"
++            );
++        }
++    }
++
++    /// zookeepr patch: the keystrokes German keys deliver: Shift on a digit is dropped for the
++    /// symbol, and the numpad's `+` and `-` are the characters.
++    #[test]
++    fn german_keys_arrive_as_their_characters() {
++        use super::get_keystroke_key;
++        use windows::Win32::UI::Input::KeyboardAndMouse::{
++            MAPVK_VK_TO_VSC, MapVirtualKeyW, VIRTUAL_KEY, VK_0, VK_3, VK_ADD, VK_OEM_MINUS,
++            VK_OEM_PLUS, VK_SUBTRACT,
++        };
++        let _layout = ActiveLayout::load("00000407");
++        let key = |vkey: VIRTUAL_KEY, mut modifiers: Modifiers| {
++            let scan_code = unsafe { MapVirtualKeyW(vkey.0 as u32, MAPVK_VK_TO_VSC) };
++            (get_keystroke_key(vkey, scan_code, &mut modifiers), modifiers)
++        };
++        let ctrl = Modifiers::control();
++        let some = |s: &str| Some(s.to_string());
++        assert_eq!(key(VK_3, Modifiers::control_shift()), (some("§"), ctrl));
++        assert_eq!(key(VK_0, Modifiers::control_shift()), (some("="), ctrl));
++        assert_eq!(key(VK_0, ctrl), (some("0"), ctrl));
++        assert_eq!(key(VK_OEM_PLUS, ctrl), (some("+"), ctrl));
++        assert_eq!(key(VK_OEM_MINUS, ctrl), (some("-"), ctrl));
++        assert_eq!(key(VK_ADD, ctrl), (some("+"), ctrl));
++        assert_eq!(key(VK_SUBTRACT, ctrl), (some("-"), ctrl));
++    }
+ }
 diff -r a/gpui_platform_windows-0.3.0/src/platform.rs b/gpui_platform_windows-0.3.0/src/platform.rs
 --- a/gpui_platform_windows-0.3.0/src/platform.rs	2006-07-24 03:21:28.000000000 +0200
 +++ b/gpui_platform_windows-0.3.0/src/platform.rs	2026-12-15 05:00:46.141407027 +0100
@@ -738,3 +1188,16 @@ diff -r a/gpui_platform_windows-0.3.0/src/window.rs b/gpui_platform_windows-0.3.
      }
  
      fn update_ime_position(&self, bounds: Bounds<Pixels>) {
+--- a/gpui_platform_windows-0.3.0/Cargo.toml	2006-07-24 03:21:28.000000000 +0200
++++ b/gpui_platform_windows-0.3.0/Cargo.toml	2026-12-15 09:59:51.954481846 +0100
+@@ -140,6 +140,10 @@
+     "const_new",
+ ]
+ 
++# zookeepr patch: grapheme clusters for missing-glyph reports (`direct_write.rs`); already in GPUI's tree.
++[target.'cfg(target_os = "windows")'.dependencies.unicode-segmentation]
++version = "1"
++
+ [target.'cfg(target_os = "windows")'.dependencies.uuid]
+ version = "1.1"
+ features = [

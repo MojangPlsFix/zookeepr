@@ -1,0 +1,389 @@
+//! Windows half of INT-07 (M1.T12; AC-SHELL-04, 05, 17): pwsh 7 and Windows PowerShell 5.1 started with the
+//! integration's `-NoLogo -NoExit -EncodedCommand`, and cmd with its `PROMPT`, each on the bundled ConPTY. Every
+//! test builds the terminal the way the daemon does (`spawn::env` and `spawn::launch_integrated`) and reads the
+//! raw output for OSC 9;9 / OSC 7 and OSC 133. A shell that is not installed fails its test: the `windows` shell
+//! matrix runs on a runner that has them all.
+#![cfg(windows)]
+
+use std::ffi::OsString;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
+
+use zookeepr::env::shell_integration;
+use zookeepr::pty::{Exit, Pty, Size, Spawn};
+use zookeepr::term::spawn::{self, EnvFacts, Lookup, Os, Program, ShellFacts};
+use zookeepr_proto::ids::TerminalId;
+use zookeepr_proto::model::EnvId;
+
+const SIZE: Size = Size { cols: 120, rows: 30 };
+const PATIENCE: Duration = Duration::from_secs(30);
+const DA1: &[u8] = b"\x1b[c";
+const DA1_REPLY: &[u8] = b"\x1b[?62;22c";
+const BUILD_DIR: &str = "0.0.0-test0000";
+
+struct Temp(PathBuf);
+
+impl Temp {
+    fn new() -> Temp {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("zk-shint-{}-{n}", std::process::id()));
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path).unwrap();
+        Temp(path)
+    }
+
+    fn shell_dir(&self) -> PathBuf {
+        shell_integration::shell_dir(&self.0.join("zk-home").join("core").join(BUILD_DIR))
+    }
+}
+
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+struct RealFs;
+
+impl Lookup for RealFs {
+    fn is_file(&self, path: &Path) -> bool {
+        path.is_file()
+    }
+
+    fn find(&self, _: &str) -> Option<PathBuf> {
+        None
+    }
+}
+
+#[derive(Default)]
+struct Output {
+    bytes: Mutex<Vec<u8>>,
+    grew: Condvar,
+}
+
+impl Output {
+    fn push(&self, chunk: &[u8]) {
+        self.bytes.lock().unwrap().extend_from_slice(chunk);
+        self.grew.notify_all();
+    }
+
+    /// Waits until the bytes from `from` on satisfy `done`; returns them.
+    fn wait(&self, from: usize, what: &str, done: impl Fn(&[u8]) -> bool) -> Vec<u8> {
+        let deadline = Instant::now() + PATIENCE;
+        let mut bytes = self.bytes.lock().unwrap();
+        loop {
+            if done(&bytes[from..]) {
+                return bytes[from..].to_vec();
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            assert!(
+                !left.is_zero(),
+                "no {what} within {PATIENCE:?}; got {:?}",
+                String::from_utf8_lossy(&bytes[from..])
+            );
+            bytes = self.grew.wait_timeout(bytes, left).unwrap().0;
+        }
+    }
+}
+
+/// The OSC 133 marks (`A`, `B`, `C`, `D<code>`) and the working directories (`cwd:<path>` from OSC 9;9 and OSC 7)
+/// in `bytes`, in order.
+fn marks(bytes: &[u8]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + 1 < bytes.len() {
+        if bytes[i] != 0x1b || bytes[i + 1] != b']' {
+            i += 1;
+            continue;
+        }
+        let start = i + 2;
+        let Some(len) = bytes[start..].iter().position(|b| *b == 0x07 || *b == 0x1b) else {
+            break;
+        };
+        let payload = String::from_utf8_lossy(&bytes[start..start + len]).into_owned();
+        i = start + len;
+        if let Some(mark) = payload.strip_prefix("133;") {
+            out.push(match mark.split_once(';') {
+                Some(("D", code)) => format!("D{code}"),
+                Some((mark, _)) => mark.to_owned(),
+                None => mark.to_owned(),
+            });
+        } else if let Some(path) = payload.strip_prefix("9;9;") {
+            out.push(format!("cwd:{path}"));
+        }
+    }
+    out
+}
+
+fn assert_in_order(tokens: &[String], needles: &[&str]) {
+    let mut rest = tokens.iter();
+    for needle in needles {
+        assert!(
+            rest.any(|token| token == needle),
+            "{needle} missing or out of order in {tokens:?} (wanted {needles:?})"
+        );
+    }
+}
+
+fn last_cwd(tokens: &[String]) -> Option<&str> {
+    tokens.iter().rev().find_map(|token| token.strip_prefix("cwd:"))
+}
+
+struct Rig {
+    temp: Temp,
+    pty: Option<Pty>,
+    output: Arc<Output>,
+    input: Sender<Vec<u8>>,
+    argv: Vec<OsString>,
+    env: Vec<(OsString, OsString)>,
+    cursor: usize,
+}
+
+impl Rig {
+    /// Starts the default-or-configured shell `shell` as the daemon would, with the integration on and
+    /// `daemon_env` added to its environment.
+    fn start(shell: &Path, daemon_env: &[(&str, &str)]) -> Rig {
+        assert!(shell.is_file(), "{} is not installed", shell.display());
+        let temp = Temp::new();
+        let terminal = TerminalId::from_u32(1);
+        let socket = temp.0.join("zk.sock");
+        let bin_dir = temp.0.join("bin");
+        fs::create_dir_all(&bin_dir).unwrap();
+        let facts = EnvFacts {
+            os: Os::Windows,
+            terminal: &terminal,
+            env: &EnvId::Native,
+            socket: &socket,
+            bin_dir: &bin_dir,
+        };
+        let mut base: Vec<(OsString, OsString)> = std::env::vars_os().collect();
+        // The daemon's variables replace the ones it inherited (names ignore case on Windows).
+        for (key, value) in daemon_env {
+            base.retain(|(name, _)| !name.eq_ignore_ascii_case(key));
+            base.push((OsString::from(key), OsString::from(value)));
+        }
+        let mut env = spawn::env(base, &facts);
+        let shell_dir = temp.shell_dir();
+        shell_integration::ensure(&shell_dir).unwrap();
+        let shell_facts = ShellFacts {
+            os: Os::Windows,
+            configured: Some(shell),
+            passwd_shell: None,
+        };
+        let argv = spawn::launch_integrated(Program::Shell, &shell_facts, &RealFs, Some(&shell_dir), &mut env)
+            .unwrap()
+            .argv;
+        let output = Arc::new(Output::default());
+        let (input, queued) = mpsc::channel::<Vec<u8>>();
+        let spec = Spawn {
+            argv: argv.clone(),
+            cwd: temp.0.clone(),
+            env: env.clone(),
+            size: SIZE,
+        };
+        let sink = Arc::clone(&output);
+        let replies = input.clone();
+        let pty = Pty::spawn(
+            &spec,
+            move |chunk: &[u8]| {
+                // What the daemon's VT does: ConPTY asks for the device attributes at startup.
+                if chunk.windows(DA1.len()).any(|window| window == DA1) {
+                    let _ = replies.send(DA1_REPLY.to_vec());
+                }
+                sink.push(chunk);
+            },
+            |_: Exit| {},
+            queued,
+        )
+        .unwrap();
+        Rig {
+            temp,
+            pty: Some(pty),
+            output,
+            input,
+            argv,
+            env,
+            cursor: 0,
+        }
+    }
+
+    fn env_var(&self, name: &str) -> Option<String> {
+        self.env
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.to_string_lossy().into_owned())
+    }
+
+    fn step_from(&mut self, from: usize, what: &str, done: impl Fn(&[u8]) -> bool) -> Vec<u8> {
+        let out = self.output.wait(from, what, done);
+        self.cursor = from + out.len();
+        out
+    }
+
+    /// Waits for the first prompt (`133;B`).
+    fn first_prompt(&mut self) -> Vec<u8> {
+        self.step_from(0, "first prompt", |bytes| marks(bytes).iter().any(|m| m == "B"))
+    }
+
+    /// Types `line`, waits for the prompt after its output and returns what was printed meanwhile.
+    fn run(&mut self, line: &str) -> Vec<u8> {
+        let from = self.cursor;
+        self.input.send(format!("{line}\r").into_bytes()).unwrap();
+        self.step_from(from, line, |bytes| {
+            let tokens = marks(bytes);
+            let ended = tokens.iter().position(|t| t == "C" || t.starts_with('D'));
+            ended.is_some() && tokens.last().is_some_and(|t| t == "B") && tokens.iter().rposition(|t| t == "A") > ended
+        })
+    }
+
+    /// Types `line` and waits for `done` on what follows.
+    fn run_until(&mut self, line: &str, what: &str, done: impl Fn(&[u8]) -> bool) -> Vec<u8> {
+        let from = self.cursor;
+        self.input.send(format!("{line}\r").into_bytes()).unwrap();
+        self.step_from(from, what, done)
+    }
+}
+
+impl Drop for Rig {
+    fn drop(&mut self) {
+        if let Some(pty) = self.pty.take() {
+            let mut kill = pty.kill(Instant::now());
+            kill.poll(kill.deadline());
+        }
+    }
+}
+
+fn find_on_path(name: &str) -> PathBuf {
+    let path = std::env::var_os("PATH").unwrap();
+    std::env::split_paths(&path)
+        .map(|dir| dir.join(name))
+        .find(|candidate| candidate.is_file())
+        .unwrap_or_else(|| panic!("{name} is not on PATH"))
+}
+
+fn system32(relative: &str) -> PathBuf {
+    PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into()))
+        .join("System32")
+        .join(relative)
+}
+
+fn pwsh7() -> PathBuf {
+    find_on_path("pwsh.exe")
+}
+
+fn windows_powershell() -> PathBuf {
+    system32(r"WindowsPowerShell\v1.0\powershell.exe")
+}
+
+/// The path (`(Get-Location).Path`) a line printed between `PWD<` and `>`. The echo of the typed line has a quote
+/// right after `PWD<`, so it never matches.
+fn printed_path(out: &[u8]) -> String {
+    let text = String::from_utf8_lossy(out);
+    let mut rest = text.as_ref();
+    while let Some(i) = rest.find("PWD<") {
+        let tail = &rest[i + 4..];
+        if let Some(end) = tail.find('>') {
+            let candidate = &tail[..end];
+            if !candidate.is_empty() && !candidate.contains(['\'', '<', '\x1b', '\r', '\n']) {
+                return candidate.to_owned();
+            }
+        }
+        rest = tail;
+    }
+    panic!("no PWD<path> in {text:?}");
+}
+
+/// The prompt marks, the cwd and the exit codes of one PowerShell (AC-SHELL-04).
+fn powershell_osc_133(shell: &Path, daemon_env: &[(&str, &str)]) {
+    let mut rig = Rig::start(shell, daemon_env);
+    assert!(
+        rig.argv[1..4]
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .eq(["-NoLogo", "-NoExit", "-EncodedCommand"].map(String::from)),
+        "{:?}",
+        rig.argv
+    );
+    let first = marks(&rig.first_prompt());
+    assert_in_order(&first, &["A", "B"]);
+    assert!(
+        last_cwd(&first).is_some(),
+        "the first prompt reports the cwd: {first:?}"
+    );
+
+    let dir = rig.temp.0.clone();
+    let out = rig.run(&format!(
+        "Set-Location '{}'; 'PWD<' + (Get-Location).Path + '>'",
+        dir.display()
+    ));
+    let tokens = marks(&out);
+    assert_in_order(&tokens, &["C", "D0", "A", "B"]);
+    assert_eq!(
+        last_cwd(&tokens),
+        Some(printed_path(&out).as_str()),
+        "the cwd event equals (Get-Location).Path: {tokens:?}"
+    );
+
+    let tokens = marks(&rig.run("$true"));
+    assert_in_order(&tokens, &["C", "D0", "A", "B"]);
+    let tokens = marks(&rig.run("cmd /c exit 3"));
+    assert_in_order(&tokens, &["C"]);
+    let code = tokens
+        .iter()
+        .find(|t| t.starts_with('D'))
+        .unwrap_or_else(|| panic!("no D in {tokens:?}"));
+    assert_ne!(code, "D0", "a failed command ends with its failure code: {tokens:?}");
+    assert_in_order(&tokens, &["D3", "A", "B"]);
+}
+
+/// AC-SHELL-04: pwsh 7.
+#[test]
+fn pwsh_osc7_133() {
+    powershell_osc_133(&pwsh7(), &[]);
+}
+
+/// AC-SHELL-04: Windows PowerShell 5.1 with a Restricted execution policy; the script is inline in the command.
+#[test]
+fn windows_powershell_restricted_policy() {
+    powershell_osc_133(&windows_powershell(), &[("PSExecutionPolicyPreference", "Restricted")]);
+}
+
+/// AC-SHELL-17: the console is UTF-8.
+#[test]
+fn pwsh_utf8_console() {
+    let mut rig = Rig::start(&pwsh7(), &[]);
+    rig.first_prompt();
+    // The line is ASCII: the web name and the characters come from the output alone.
+    let out =
+        rig.run("[Console]::OutputEncoding.WebName; Write-Output ([string][char]0xFC + [char]0x7A7A + [char]0x767D)");
+    assert!(
+        String::from_utf8_lossy(&out).contains("utf-8"),
+        "{:?}",
+        String::from_utf8_lossy(&out)
+    );
+    let expected = "ü空白".as_bytes();
+    assert!(
+        out.windows(expected.len()).any(|window| window == expected),
+        "no UTF-8 bytes in {:?}",
+        String::from_utf8_lossy(&out)
+    );
+}
+
+/// AC-SHELL-05: cmd reports its cwd with OSC 9;9, and the visible prompt stays `<cwd>>`.
+#[test]
+fn cmd_prompt_osc_9_9() {
+    let cmd = system32("cmd.exe");
+    let mut rig = Rig::start(&cmd, &[("PROMPT", "$P$G")]);
+    assert_eq!(rig.argv, [OsString::from(&cmd)]);
+    assert_eq!(rig.env_var("PROMPT").as_deref(), Some(shell_integration::CMD_PROMPT));
+    assert_eq!(shell_integration::CMD_PROMPT, "$e]9;9;$P$e\\$P$G");
+    let out = rig.run_until(r"cd /d C:\Windows", r"C:\Windows>", |bytes| {
+        marks(bytes).iter().any(|t| t == r"cwd:C:\Windows") && String::from_utf8_lossy(bytes).contains(r"C:\Windows>")
+    });
+    assert_eq!(last_cwd(&marks(&out)), Some(r"C:\Windows"));
+}

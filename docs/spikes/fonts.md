@@ -4,7 +4,7 @@ Date: 2026-12-14. Scope: M0.B9 plus the font/MIT texts of M0.B7. This is an engi
 
 ## Verdict
 
-Bundling Geist (static Regular, Medium, SemiBold), JetBrains Mono (regular + italic variable files) and Symbols Nerd Font Mono 3.5.1, unmodified, inside the Apache-2.0 `zookeepr-app`
+Bundling Geist (static Regular, Medium, SemiBold), JetBrains Mono (regular + italic variable files, static SemiBold) and Symbols Nerd Font Mono 3.5.1, unmodified, inside the Apache-2.0 `zookeepr-app`
 binary is allowed. The licences are OFL-1.1 (Geist, JetBrains Mono), plus a per-glyph-set mix for the symbols font (CC BY 4.0, OFL-1.1,
 Apache-2.0, MIT, Unlicense). Each one permits redistribution inside a larger work, including commercial and non-copyleft work, if the notices
 in [Bundling requirements](#bundling-requirements) ship with the app. The clearance gate of D28 and ROADMAP §M0 passes. No glyph set has to be
@@ -22,6 +22,7 @@ committed", so **do not commit `assets/fonts/` until S3 has rendered `crates/zoo
 | Geist SemiBold 600 (UI, static) | same release | same archive, member `geist-font/Geist/ttf/Geist-SemiBold.ttf` | file `a79334bea16e53922ead1025dc56417df7a01870f07727189f85c57a7ecd8fd1` (127 872 B) -> `assets/fonts/Geist-SemiBold.ttf` | OFL-1.1, no Reserved Font Name | Allowed; same text |
 | JetBrains Mono Regular (terminal, variable `wght` 100-800) | 2.304 (commit `cd5227bd1f61dff3bbd6c814ceaf7ffd95e947d9`) | https://github.com/JetBrains/JetBrainsMono/releases/download/v2.304/JetBrainsMono-2.304.zip (`6f6376c6ed2960ea8a963cd7387ec9d76e3f629125bc33d1fdcd7eb7012f7bbf`), member `fonts/variable/JetBrainsMono[wght].ttf` | file `662a196d58f1183bf2d77428b6d5283fe3f45161ab021bea4036bc98e5cac016` (303 144 B) -> `assets/fonts/JetBrainsMono-Variable.ttf` | OFL-1.1, no Reserved Font Name | Allowed; ship `licenses/JetBrainsMono-OFL-1.1.txt` |
 | JetBrains Mono Italic (terminal) | 2.304 | same archive, member `fonts/variable/JetBrainsMono-Italic[wght].ttf` | file `f115aaa12113718c02ce72864fe6823b87241bc23d3e44cf1220155f861063f2` (308 888 B) -> `assets/fonts/JetBrainsMono-Italic-Variable.ttf` | OFL-1.1, no Reserved Font Name | Allowed; same text |
+| JetBrains Mono SemiBold (`type.weight_emphasis` mono text, AC-WT-03; added 2026-12-15) | 2.304 | same archive, member `fonts/ttf/JetBrainsMono-SemiBold.ttf` | file `1b3bfa1ed5665a4ce3f9feb68d2d4e40e70bf8b4b7d9a3edd418f321b4e166a0` (277 092 B) -> `assets/fonts/JetBrainsMono-SemiBold.ttf` | OFL-1.1, no Reserved Font Name | Allowed; same text |
 | Symbols Nerd Font Mono (icon fallback) | Nerd Fonts 3.5.1, name table `Symbols Nerd Font Mono 3.5.1` (commit `b894ea7803af6aade63d60a4381e006098ec9c4d`) | https://github.com/ryanoasis/nerd-fonts/releases/download/v3.5.1/NerdFontsSymbolsOnly.zip (`fdca3682534f6f65e1ccb2345b0362ccf67d9b8eca7c8025330946e93e2473bc`), member `SymbolsNerdFontMono-Regular.ttf` | file `fe471e538392f51910faab985fa8e192a39dd3426125edd15b71b3680df0e749` (2 610 012 B) -> `assets/fonts/SymbolsNerdFontMono-Regular.ttf` | aggregate, 15 glyph sets: CC BY 4.0, OFL-1.1, Apache-2.0, MIT, Unlicense (table below) | Allowed with the attribution in `licenses/symbols-nerd-font/NOTICE.md`; residual risks listed below |
 
 Archive digests match the GitHub release `digest` fields (Geist, Nerd Fonts) and were hashed locally (all three). Total embedded size
@@ -40,7 +41,10 @@ Facts read from the files that matter to later tasks:
 - All text fonts carry a copyright line and the OFL notice in their name table (IDs 0, 13, 14): Geist "Copyright 2024 The Geist Project
   Authors", JetBrains Mono "Copyright 2020 The JetBrains Mono Project Authors". The repository `OFL.txt` of Geist says 2026, its `LICENSE.txt`
   says "2023 Vercel, in collaboration with basement.studio"; both texts are in `licenses/`.
-- JetBrains Mono is a variable font with one `wght` axis (100-800); the terminal needs 400 and bold. Geist is bundled as three static files
+- JetBrains Mono is a variable font with one `wght` axis (100-800); the terminal needs 400 and bold. GPUI 0.3.0 registers only the variable
+  files' default instance (400), so mono text at `type.weight_emphasis` painted at 400 (AC-WT-03). The static SemiBold (OS/2 `usWeightClass` 600,
+  typographic family "JetBrains Mono") is bundled beside them (2026-12-15): it costs 277 KB of binary and nothing until it is shaped, and it
+  needs no GPUI patch on either platform. Geist is bundled as three static files
   (no `fvar` table; OS/2 `usWeightClass` 400, 500, 600; name ID 5 "Version 1.900"; ID 1 "Geist", "Geist Medium" and "Geist SemiBold", ID 2 "Regular"),
   because GPUI 0.3.0 ignores variable-font weights. The Medium and SemiBold files are their own legacy families, so register them by file and request
   them by weight (or by the family names above), not as a style of `Geist`.

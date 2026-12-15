@@ -1,0 +1,222 @@
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use gpui::{AnyElement, AppContext as _, Context, Entity, Focusable as _, IntoElement as _, Subscription, Window};
+
+use super::RootView;
+use crate::conn::mirror::{MirrorFeed, Port, StreamPort, StreamSink};
+use crate::conn::{StreamFrame, Wire};
+use crate::ui::terminal_view::{InputOwner, TerminalEvent, TerminalView, Vt};
+use crate::vm::attach_plan::AttachPlan;
+use crate::vm::keymap::Keymap;
+use crate::vm::metrics::{TerminalFont, ZoomStep};
+
+struct Mirror {
+    port: Port,
+    view: Entity<TerminalView>,
+    /// `Ctrl+wheel` over the view zooms the terminal.
+    _zoom: Subscription,
+}
+
+/// The mirrors by tab id, and which of their views owns text input (the focused tab's).
+#[derive(Default)]
+pub struct Mirrors(HashMap<String, Mirror>, InputOwner);
+
+impl Mirrors {
+    /// A mirror for `id` with `font` at terminal zoom `zoom`, created when missing (before its attach is sent);
+    /// `open` is whether its environment takes input now.
+    #[allow(clippy::too_many_arguments)]
+    pub fn ensure(
+        &mut self,
+        id: &str,
+        keymap: &Keymap,
+        font: TerminalFont,
+        zoom: ZoomStep,
+        grid: &Rc<Cell<(u16, u16)>>,
+        open: bool,
+        window: &mut Window,
+        cx: &mut Context<RootView>,
+    ) {
+        if self.0.contains_key(id) {
+            return;
+        }
+        let vt = match Vt::new() {
+            Ok(vt) => vt,
+            Err(e) => return eprintln!("zookeepr-app: ERROR terminal mirror: {e}"),
+        };
+        let port = StreamPort::new();
+        let (source, sink) = (
+            MirrorFeed(port.clone()),
+            StreamSink {
+                port: port.clone(),
+                grid: grid.clone(),
+            },
+        );
+        let keymap = keymap.clone();
+        let view = cx.new(|cx| {
+            let mut view = TerminalView::with_vt(vt, Box::new(source), Box::new(sink), keymap, window, cx);
+            view.set_font(font, zoom, cx);
+            // Its attach goes out next: keys typed until its paint ends wait for it.
+            view.hold_input();
+            view.set_input_gated(!open);
+            view.set_input_owner(self.1.clone());
+            view
+        });
+        let zoom = cx.subscribe(&view, |root, _, event: &TerminalEvent, cx| {
+            if let TerminalEvent::Zoom(steps) = event {
+                root.zoom_terminal_by(*steps, cx);
+            }
+        });
+        self.0.insert(
+            id.to_owned(),
+            Mirror {
+                port,
+                view,
+                _zoom: zoom,
+            },
+        );
+    }
+
+    /// Every mirror's font: `font` at terminal zoom `zoom`.
+    pub fn set_font(&mut self, font: TerminalFont, zoom: ZoomStep, cx: &mut Context<RootView>) {
+        for m in self.0.values() {
+            m.view.update(cx, |v, cx| v.set_font(font, zoom, cx));
+        }
+    }
+
+    pub fn drop_ids(&mut self, ids: &[String]) {
+        for id in ids {
+            self.0.remove(id);
+        }
+    }
+
+    /// A pending tab's mirror becomes its terminal's, with its view, focus and held input.
+    pub fn rename(&mut self, from: &str, to: &str) {
+        if let Some(m) = self.0.remove(from) {
+            self.0.insert(to.to_owned(), m);
+        }
+    }
+
+    /// Keeps only mirrors whose tab still exists.
+    pub fn retain(&mut self, keep: impl Fn(&str) -> bool) {
+        self.0.retain(|id, _| keep(id));
+    }
+
+    pub fn attached(&mut self, id: &str, wire: Wire, stream: u32, open: bool) {
+        if let Some(m) = self.0.get(id) {
+            let mut port = m.port.borrow_mut();
+            port.attached(wire, stream);
+            port.set_open(open);
+        }
+    }
+
+    pub fn frame(&mut self, id: &str, frame: StreamFrame, cx: &mut Context<RootView>) {
+        let Some(m) = self.0.get(id) else { return };
+        match frame {
+            StreamFrame::PaintBegin(paint) => {
+                m.port.borrow_mut().paint_begin();
+                let begun = m.view.update(cx, |v, cx| v.begin_paint(paint.cols, paint.rows, cx));
+                if let Err(e) = begun {
+                    eprintln!("zookeepr-app: ERROR terminal mirror: {e}");
+                }
+            }
+            StreamFrame::Data(bytes) => {
+                m.port.borrow_mut().data(bytes);
+                m.view.update(cx, |v, cx| v.queue_pump(cx));
+            }
+            StreamFrame::PaintEnd => {
+                m.port.borrow_mut().paint_end();
+                m.view.update(cx, |v, cx| v.end_paint(cx));
+            }
+            // The view already fits its own bounds; the marker only orders the bytes around it.
+            StreamFrame::SizeApplied(_) => {}
+            StreamFrame::Close(_) => m.port.borrow_mut().detached(),
+        }
+    }
+
+    pub fn detached(&mut self, id: &str) {
+        if let Some(m) = self.0.get(id) {
+            m.port.borrow_mut().detached();
+        }
+    }
+
+    /// The link ended: nothing is sent until the next attach, whose paint releases what is typed after the
+    /// reconnect.
+    pub fn lost_all(&mut self, cx: &mut Context<RootView>) {
+        for m in self.0.values() {
+            m.port.borrow_mut().detached();
+            m.view.update(cx, |v, _| v.hold_input());
+        }
+    }
+
+    /// Input flows only while the environment is connected; typed while disconnected, it is dropped.
+    pub fn set_open(&mut self, open: bool, cx: &mut Context<RootView>) {
+        for m in self.0.values() {
+            {
+                let mut port = m.port.borrow_mut();
+                let attached = port.is_attached();
+                port.set_open(open && attached);
+            }
+            m.view.update(cx, |v, _| v.set_input_gated(!open));
+        }
+    }
+
+    /// The visible tab paints and owns the size; the others keep parsing.
+    pub fn show(&mut self, plan: &AttachPlan, cx: &mut Context<RootView>) {
+        for (id, m) in &self.0 {
+            let visible = plan.may_resize(id);
+            m.port.borrow_mut().set_owner(visible);
+            m.view.update(cx, |v, cx| v.set_visible(visible, cx));
+        }
+    }
+
+    /// Focuses tab `id`'s view; it owns text input from now on, before any frame draws it.
+    pub fn focus(&self, id: &str, window: &mut Window, cx: &mut Context<RootView>) {
+        if let Some(m) = self.0.get(id) {
+            *self.1.borrow_mut() = Some(m.view.downgrade());
+            let handle = m.view.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+        }
+    }
+
+    /// `event` to tab `id`'s view while it has the focus (`text`: take text keys too); true when taken.
+    pub fn key(
+        &self,
+        id: &str,
+        event: &gpui::KeyDownEvent,
+        text: bool,
+        window: &Window,
+        cx: &mut Context<RootView>,
+    ) -> bool {
+        let Some(m) = self.0.get(id) else { return false };
+        if !m.view.read(cx).focus_handle(cx).is_focused(window) {
+            return false;
+        }
+        m.view.update(cx, |v, cx| v.host_key(event, text, cx))
+    }
+
+    /// A key release to tab `id`'s view while it has the focus; true when taken.
+    pub fn key_up(&self, id: &str, event: &gpui::KeyUpEvent, window: &Window, cx: &mut Context<RootView>) -> bool {
+        let Some(m) = self.0.get(id) else { return false };
+        if !m.view.read(cx).focus_handle(cx).is_focused(window) {
+            return false;
+        }
+        m.view.update(cx, |v, _| v.host_key_up(event))
+    }
+
+    pub fn element(&self, id: &str) -> Option<AnyElement> {
+        self.0.get(id).map(|m| m.view.clone().into_any_element())
+    }
+
+    /// The view of tab `id`, for tests.
+    pub fn view(&self, id: &str) -> Option<Entity<TerminalView>> {
+        self.0.get(id).map(|m| m.view.clone())
+    }
+
+    pub fn set_keymap(&mut self, keymap: &Keymap, cx: &mut Context<RootView>) {
+        for m in self.0.values() {
+            m.view.update(cx, |v, _| v.set_keymap(keymap.clone()));
+        }
+    }
+}

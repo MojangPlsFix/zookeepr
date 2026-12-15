@@ -1,0 +1,8 @@
+# docs/ui/FIXTURES.md `s-ui-zoom`: c3-main + UI zoom 200 % (`ui.json` `"zoom": 5`, the test's state). Chrome
+# text scales, no clipping; the terminal keeps its size.
+id = "s-ui-zoom"
+available = "M1"
+base = "base-c3"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]

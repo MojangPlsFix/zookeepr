@@ -936,6 +936,13 @@ PLAN leaves the following points open. The criteria below fix them so they can b
 - **Source:** D34; M3.A12
 - **Milestone:** M3
 
+#### AC-WTREE-33 · Remove from list hides without touching git
+- **Statement:** `worktree.hide {id}` on a linked worktree sets `hidden:true` in `workspace.json` (absent when false; no schema bump: an older document reads as all listed), forgets its terminal records and ends their programs, and emits the project and the worktree; the folder, the git worktree and the branch are unchanged, and `worktree list` still shows it with `hidden: true`. The main checkout is refused with `is_main_worktree`. A git listing keeps it hidden. `worktree.hide {id, hidden:false}`, or a `worktree create` that reuses its checkout (`created:false`), lists it again without touching its terminals.
+- **Verify:** unit · e2e
+- **Test:** `crates/zookeepr/src/model/worktrees_tests.rs::hiding_keeps_the_worktree_and_forgets_its_terminals`, `::the_main_checkout_is_never_hidden`; `crates/zookeepr-testkit/tests/kit_app_driver.rs::remove_from_list_hides_until_picked_again`
+- **Source:** user 2026-12-15 (DECISIONS §User decisions); D35
+- **Milestone:** M2
+
 #### AC-WTREE-30 · Windows and WSL matrix
 - **Statement:** On a release candidate, create, refresh and remove with a busy dev server (`npx http-server` running in the worktree's terminal) each succeed for:
   - a repo on `C:`;

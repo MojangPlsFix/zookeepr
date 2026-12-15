@@ -1,0 +1,9 @@
+# docs/ui/FIXTURES.md `s-disconnected`: c3-main + the bridge of the selected environment hits EOF at +0 s and every
+# reconnect fails; capture at +1 s. The harness has no `core` step yet: the AC tests (tests/ui/state.rs) drive the
+# loss against their own core, renaming the bridge binary away and killing the bridge.
+id = "s-disconnected"
+available = "M1"
+base = "c3-main"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]

@@ -531,10 +531,26 @@ Still open from §4.5: installing `mesa-libEGL` and `libglvnd-egl` is a user act
 
 ## 10. Windows half (2026-12-15)
 
-Measured on the production app, not this spike; numbers and method in `docs/perf.md` §Windows. Verdict: **FAIL**
-(idle wakeups 776/s NVIDIA, 723/s WARP from GPUI's per-vblank `VSyncProvider` loop; first frame p95 518 ms on
-NVIDIA; tray-only 64.5 MB on NVIDIA; the app quits when its window closes; Nerd Font icons draw as missing glyphs).
-PASS: D3D11 on NVIDIA and WARP, `fxc` with MSVC 14.52, black first frame, window memory.
+Measured on the production app, not this spike; numbers and method in `docs/perf.md` §Windows and "Windows S3 fixes"
+(04:10 UTC rerun). Verdict: **PASS on WARP; NVIDIA PASS except the first content frame** (p95 371 ms, p50 344 ms;
+`D3D11CreateDevice` alone 200–250 ms), a measured hardware exception awaiting user review (D25a (8)).
+
+| Row | NVIDIA (RTX 5080) | WARP |
+|---|---|---|
+| Window visible (black), p95 (p50) | 190 ms (176) | 173 ms (155) |
+| First content frame, p95 (p50) | **371 ms (344), exception** | 274 ms (236) |
+| App idle wakeups, own threads, per 10 s window | 2.80 / 3.20 / 0.00 | 4.40 / 4.60 / 0.00 |
+| GPU driver threads idle wakeups (not gated, D25a) | 66–77/s | 0.00/s |
+| Window PrivateUsage | 80.0 MB | 32.3 MB |
+| Tray-only after closing the window | 17.6 MB | 12.8 MB |
+| Tray-only from `--background` (no D3D11 device) | 10.8 MB | 10.8 MB |
+
+Fixes since the first Windows run (00:20 UTC: idle 776/s NVIDIA and 723/s WARP from the per-vblank `VSyncProvider`
+loop; first frame p95 518 ms; tray-only 64.5 MB; the app quit on window close; Nerd Font icons drew as missing glyphs):
+vendored `gpui_platform_windows` (demand-driven vsync thread, GPU device created on a thread with the window shown black
+first, bundled fallback fonts; `PATCHES.md`) and a headless tray-only mode in the app. Nerd Font icons now render, and
+a frame capture shows the window black until the first frame (no white flash). Still open: the app's own threads wake
+2.8–4.6/s in the first ~30 s after launch (source not found yet), and the manual DPI/IME/dead-key rows below.
 
 ### MANUAL steps (IME, dead keys, DPI)
 

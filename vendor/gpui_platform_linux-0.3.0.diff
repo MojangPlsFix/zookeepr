@@ -1,6 +1,230 @@
+diff -r a/gpui_platform_linux-0.3.0/src/linux/display_connection.rs b/gpui_platform_linux-0.3.0/src/linux/display_connection.rs
+--- a/gpui_platform_linux-0.3.0/src/linux/display_connection.rs	2006-07-24 03:21:28.000000000 +0200
++++ b/gpui_platform_linux-0.3.0/src/linux/display_connection.rs	2026-12-15 13:37:20.611740560 +0100
+@@ -122,6 +122,15 @@
+         )
+     }
+ 
++    /// zookeepr patch: the keyboard mapper of the connection's active layout.
++    pub(crate) fn keyboard_mapper(&self) -> Rc<dyn gpui::PlatformKeyboardMapper> {
++        dispatch!(
++            self,
++            connection => connection.keyboard_mapper(),
++            headless => Rc::new(gpui::DummyKeyboardMapper)
++        )
++    }
++
+     pub(crate) fn displays(&self) -> Vec<Rc<dyn PlatformDisplay>> {
+         dispatch!(self, connection => connection.displays(), headless(connection) => connection.displays())
+     }
+diff -r a/gpui_platform_linux-0.3.0/src/linux/keyboard.rs b/gpui_platform_linux-0.3.0/src/linux/keyboard.rs
+--- a/gpui_platform_linux-0.3.0/src/linux/keyboard.rs	2006-07-24 03:21:28.000000000 +0200
++++ b/gpui_platform_linux-0.3.0/src/linux/keyboard.rs	2026-12-15 13:39:54.879729964 +0100
+@@ -20,3 +20,170 @@
+         Self { name }
+     }
+ }
++
++// zookeepr patch: a keyboard mapper for the active xkb layout. With `use_key_equivalents`, a
++// keystroke written for the US layout's digit and punctuation keys becomes the keystroke the key
++// at the same place delivers on the active layout, computed by the same conversion key events use
++// (German `ctrl-shift-1` is `ctrl-!`, `ctrl-shift-3` is `ctrl-shift-section`, `ctrl-shift-]` is
++// `ctrl-*`).
++#[cfg(any(feature = "wayland", feature = "x11"))]
++pub(crate) use mapper::LinuxKeyboardMapper;
++
++#[cfg(any(feature = "wayland", feature = "x11"))]
++mod mapper {
++    use gpui::{KeybindingKeystroke, Keystroke, Modifiers, PlatformKeyboardMapper};
++    use gpui_util::collections::FxHashMap;
++    use xkbcommon::xkb;
++
++    /// The US layout's digit and punctuation keys: xkb keycode, unshifted and shifted character.
++    const US_KEYS: [(u32, char, char); 21] = [
++        (49, '`', '~'),
++        (10, '1', '!'),
++        (11, '2', '@'),
++        (12, '3', '#'),
++        (13, '4', '$'),
++        (14, '5', '%'),
++        (15, '6', '^'),
++        (16, '7', '&'),
++        (17, '8', '*'),
++        (18, '9', '('),
++        (19, '0', ')'),
++        (20, '-', '_'),
++        (21, '=', '+'),
++        (34, '[', '{'),
++        (35, ']', '}'),
++        (51, '\\', '|'),
++        (47, ';', ':'),
++        (48, '\'', '"'),
++        (59, ',', '<'),
++        (60, '.', '>'),
++        (61, '/', '?'),
++    ];
++
++    pub(crate) struct LinuxKeyboardMapper {
++        keymap: xkb::Keymap,
++        layout: xkb::LayoutIndex,
++    }
++
++    impl LinuxKeyboardMapper {
++        /// The mapper for `state`'s keymap and effective layout.
++        pub(crate) fn new(state: &xkb::State) -> Self {
++            Self {
++                keymap: state.get_keymap(),
++                layout: state.serialize_layout(xkb::STATE_LAYOUT_EFFECTIVE),
++            }
++        }
++
++        fn mod_mask(&self, modifiers: Modifiers) -> xkb::ModMask {
++            [
++                (modifiers.shift, xkb::MOD_NAME_SHIFT),
++                (modifiers.control, xkb::MOD_NAME_CTRL),
++                (modifiers.alt, xkb::MOD_NAME_ALT),
++            ]
++            .into_iter()
++            .filter(|(on, _)| *on)
++            .map(|(_, name)| self.keymap.mod_get_index(name))
++            .filter(|index| *index < xkb::ModMask::BITS)
++            .fold(0, |mask, index| mask | 1 << index)
++        }
++    }
++
++    impl PlatformKeyboardMapper for LinuxKeyboardMapper {
++        fn map_key_equivalent(
++            &self,
++            keystroke: Keystroke,
++            use_key_equivalents: bool,
++        ) -> KeybindingKeystroke {
++            let mut chars = keystroke.key.chars();
++            let position = match (chars.next(), chars.next()) {
++                (Some(c), None) if use_key_equivalents => {
++                    US_KEYS.iter().find_map(|&(code, base, shifted)| {
++                        (c == base || c == shifted).then_some((code, c == shifted))
++                    })
++                }
++                _ => None,
++            };
++            let Some((code, shifted)) = position else {
++                return KeybindingKeystroke::from_keystroke(keystroke);
++            };
++            let modifiers = Modifiers {
++                shift: keystroke.modifiers.shift || shifted,
++                ..keystroke.modifiers
++            };
++            let mut state = xkb::State::new(&self.keymap);
++            state.update_mask(self.mod_mask(modifiers), 0, 0, 0, 0, self.layout);
++            KeybindingKeystroke::from_keystroke(super::super::keystroke_from_xkb(
++                &state,
++                modifiers,
++                code.into(),
++            ))
++        }
++
++        fn get_key_equivalents(&self) -> Option<&FxHashMap<char, char>> {
++            None
++        }
++    }
++
++    #[cfg(test)]
++    mod tests {
++        use super::*;
++
++        fn mapper(layout: &str, variant: &str) -> LinuxKeyboardMapper {
++            let context = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
++            let keymap = xkb::Keymap::new_from_names(
++                &context,
++                "",
++                "pc105",
++                layout,
++                variant,
++                None,
++                xkb::COMPILE_NO_FLAGS,
++            )
++            .expect("test keymap should compile");
++            LinuxKeyboardMapper::new(&xkb::State::new(&keymap))
++        }
++
++        /// The keystroke `binding` (US layout) arrives as on `mapper`'s layout.
++        fn arrives(mapper: &LinuxKeyboardMapper, binding: &'static str) -> String {
++            let keystroke = Keystroke::parse(binding).expect("binding");
++            mapper
++                .map_key_equivalent(keystroke, true)
++                .inner()
++                .unparse(gpui::OperatingSystem::Linux)
++        }
++
++        #[test]
++        fn key_equivalents_follow_the_key_position() {
++            let us = mapper("us", "");
++            let de = mapper("de", "");
++            let fr = mapper("fr", "");
++            for (binding, us_key, de_key, fr_key) in [
++                ("ctrl-shift-1", "ctrl-!", "ctrl-!", "ctrl-1"),
++                ("ctrl-shift-2", "ctrl-@", "ctrl-\"", "ctrl-2"),
++                ("ctrl-shift-3", "ctrl-#", "ctrl-shift-section", "ctrl-3"),
++                ("ctrl-shift-4", "ctrl-$", "ctrl-$", "ctrl-4"),
++                ("ctrl-shift-5", "ctrl-%", "ctrl-%", "ctrl-5"),
++                ("ctrl-shift-0", "ctrl-)", "ctrl-=", "ctrl-0"),
++                ("ctrl-shift-[", "ctrl-{", "ctrl-{", "ctrl-{"),
++                ("ctrl-shift-]", "ctrl-}", "ctrl-*", "ctrl-}"),
++                ("ctrl-0", "ctrl-0", "ctrl-0", "ctrl-agrave"),
++                ("ctrl-=", "ctrl-=", "ctrl-dead_acute", "ctrl-="),
++            ] {
++                assert_eq!(arrives(&us, binding), us_key, "us {binding}");
++                assert_eq!(arrives(&de, binding), de_key, "de {binding}");
++                assert_eq!(arrives(&fr, binding), fr_key, "fr {binding}");
++            }
++        }
++
++        #[test]
++        fn other_keystrokes_and_plain_mapping_are_unchanged() {
++            let de = mapper("de", "");
++            for binding in ["ctrl-shift-z", "ctrl-tab", "ctrl-shift-up", "ctrl-shift-f5"] {
++                assert_eq!(arrives(&de, binding), binding);
++            }
++            let keystroke = Keystroke::parse("ctrl-shift-1").expect("binding");
++            let plain = de.map_key_equivalent(keystroke.clone(), false);
++            assert_eq!(*plain.inner(), keystroke);
++        }
++    }
++}
+diff -r a/gpui_platform_linux-0.3.0/src/linux/platform.rs b/gpui_platform_linux-0.3.0/src/linux/platform.rs
+--- a/gpui_platform_linux-0.3.0/src/linux/platform.rs	2006-07-24 03:21:28.000000000 +0200
++++ b/gpui_platform_linux-0.3.0/src/linux/platform.rs	2026-12-15 13:37:20.599740564 +0100
+@@ -590,7 +590,8 @@
+     }
+ 
+     fn keyboard_mapper(&self) -> Rc<dyn PlatformKeyboardMapper> {
+-        Rc::new(gpui::DummyKeyboardMapper)
++        // zookeepr patch: the active layout's mapper (`LinuxKeyboardMapper`).
++        self.connection.borrow().keyboard_mapper()
+     }
+ 
+     fn on_keyboard_layout_change(&self, callback: Box<dyn FnMut()>) {
+diff -r a/gpui_platform_linux-0.3.0/src/linux/wayland/client.rs b/gpui_platform_linux-0.3.0/src/linux/wayland/client.rs
+--- a/gpui_platform_linux-0.3.0/src/linux/wayland/client.rs	2006-07-24 03:21:28.000000000 +0200
++++ b/gpui_platform_linux-0.3.0/src/linux/wayland/client.rs	2026-12-15 13:37:20.623740557 +0100
+@@ -1266,6 +1266,14 @@
+         Box::new(self.0.borrow().keyboard_layout.clone())
+     }
+ 
++    /// zookeepr patch: the mapper of the effective xkb layout, once the compositor sent a keymap.
++    pub(crate) fn keyboard_mapper(&self) -> Rc<dyn gpui::PlatformKeyboardMapper> {
++        match &self.0.borrow().keymap_state {
++            Some(state) => Rc::new(crate::linux::LinuxKeyboardMapper::new(state)),
++            None => Rc::new(gpui::DummyKeyboardMapper),
++        }
++    }
++
+     pub(crate) fn displays(&self) -> Vec<Rc<dyn PlatformDisplay>> {
+         self.0
+             .borrow()
 diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs b/gpui_platform_linux-0.3.0/src/linux/x11/client.rs
 --- a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs	2006-07-24 03:21:28.000000000 +0200
-+++ b/gpui_platform_linux-0.3.0/src/linux/x11/client.rs	2026-12-14 03:12:17.064495593 +0100
++++ b/gpui_platform_linux-0.3.0/src/linux/x11/client.rs	2026-12-15 13:37:20.615740559 +0100
 @@ -241,6 +241,7 @@
      pub(crate) clipboard: Clipboard,
      pub(crate) clipboard_item: Option<ClipboardItem>,
@@ -66,7 +290,19 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs b/gpui_platform_linu
          // Safety: Safe if xcb::Connection always returns a valid fd
          let fd = unsafe { FdWrapper::new(Rc::clone(&xcb_connection)) };
          let token = handle
-@@ -1736,6 +1764,7 @@
+@@ -1652,6 +1680,11 @@
+         Box::new(state.keyboard_layout.clone())
+     }
+ 
++    /// zookeepr patch: the mapper of the effective xkb layout.
++    pub(crate) fn keyboard_mapper(&self) -> Rc<dyn gpui::PlatformKeyboardMapper> {
++        Rc::new(crate::linux::LinuxKeyboardMapper::new(&self.0.borrow().xkb))
++    }
++
+     pub(crate) fn displays(&self) -> Vec<Rc<dyn PlatformDisplay>> {
+         let state = self.0.borrow();
+         let setup = state.xcb_connection.setup();
+@@ -1736,6 +1769,7 @@
              parent_window,
              supports_xinput_gestures,
              is_bgr,
@@ -74,7 +310,7 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs b/gpui_platform_linu
          )?;
          check_reply(
              || "Failed to set XdndAware property",
-@@ -2067,22 +2096,37 @@
+@@ -2067,22 +2101,37 @@
                      let Some(client) = this.get_client() else {
                          return calloop::timer::TimeoutAction::Drop;
                      };

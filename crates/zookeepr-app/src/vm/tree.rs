@@ -163,6 +163,29 @@ pub fn tint(color: Option<&str>, swatches: &[(&str, u32)]) -> Option<u32> {
     swatches.iter().find(|(n, _)| *n == color).map(|(_, rgb)| *rgb)
 }
 
+/// The palette actions `⋯` lists for a row (AC-TREE-12, D29): those that act on the tree's cursor row of its kind,
+/// in registry order once the host filters them. `New worktree…` is the row's `+` instead.
+pub fn row_actions(key: &RowKey) -> &'static [&'static str] {
+    match key {
+        RowKey::Project(_) => &[
+            "project.rename",
+            "group.create",
+            "project.move_up",
+            "project.move_down",
+            "project.remove",
+        ],
+        RowKey::Group { .. } => &["group.rename", "group.remove"],
+        RowKey::Worktree(_) => &[
+            "worktree.rename",
+            "worktree.move",
+            "worktree.reveal",
+            "worktree.move_up",
+            "worktree.move_down",
+            "worktree.remove",
+        ],
+    }
+}
+
 /// The tree's state.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Tree {
@@ -174,6 +197,8 @@ pub struct Tree {
     /// The current worktree.
     selected: Option<String>,
     cursor: Option<RowKey>,
+    /// The row under the pointer (R2): its fill and its actions (`+`, `⋯`).
+    hovered: Option<RowKey>,
     /// The panel filter's query (M2.U4); while it is not empty the rows are its matches, unfolded.
     query: String,
     /// The filter's marks, one per row; empty without a query.
@@ -232,6 +257,35 @@ impl Tree {
 
     pub fn cursor_index(&self) -> Option<usize> {
         self.index_of(self.cursor.as_ref()?)
+    }
+
+    /// The row under the pointer.
+    pub fn hovered(&self) -> Option<&RowKey> {
+        self.hovered.as_ref()
+    }
+
+    /// The pointer entered (`hovered`) or left row `key`. Leaving a row clears only that row, so a late leave of
+    /// the previous row does not clear the next one. True when the hovered row changed.
+    pub fn hover(&mut self, key: &RowKey, hovered: bool) -> bool {
+        let current = self.hovered.as_ref() == Some(key);
+        if hovered == current {
+            return false;
+        }
+        self.hovered = hovered.then(|| key.clone());
+        true
+    }
+
+    /// The project a row belongs to: the project itself, a group's project, a worktree's project (the row's `+`
+    /// creates a worktree there, AC-TREE-12).
+    pub fn project_of<'a>(&'a self, key: &'a RowKey) -> Option<&'a str> {
+        match key {
+            RowKey::Project(id) | RowKey::Group { project: id, .. } => Some(id),
+            RowKey::Worktree(id) => self
+                .worktrees
+                .iter()
+                .find(|w| w.id.as_str() == id)
+                .map(|w| w.project.as_str()),
+        }
     }
 
     /// The folded projects and groups, by [`RowKey::ui_key`] (`ui.json` `collapsed_projects`).
@@ -533,6 +587,10 @@ impl Tree {
         } else {
             self.rows = rows;
             self.marks.clear();
+        }
+        // A hovered row that went away takes its hover along: it never sends the pointer's leave.
+        if self.hovered.as_ref().is_some_and(|key| self.index_of(key).is_none()) {
+            self.hovered = None;
         }
     }
 

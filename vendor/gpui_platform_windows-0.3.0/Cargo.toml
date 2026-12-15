@@ -140,6 +140,10 @@ features = [
     "const_new",
 ]
 
+# zookeepr patch: grapheme clusters for missing-glyph reports (`direct_write.rs`); already in GPUI's tree.
+[target.'cfg(target_os = "windows")'.dependencies.unicode-segmentation]
+version = "1"
+
 [target.'cfg(target_os = "windows")'.dependencies.uuid]
 version = "1.1"
 features = [

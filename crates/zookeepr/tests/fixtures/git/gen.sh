@@ -1,13 +1,17 @@
 #!/bin/sh
-# Regenerates the git porcelain fixtures from real git in temp repos. Run from anywhere; writes next to itself.
+# Regenerates the git porcelain fixtures from real git in temp repos (`just git-fixtures-record [dir]`). Run from
+# anywhere; writes next to itself, or into the directory given as the one argument (created).
 set -eu
-out=$(cd "$(dirname "$0")" && pwd)
+out=${1:-$(dirname "$0")}; mkdir -p "$out"; out=$(cd "$out" && pwd)
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
 export LC_ALL=C GIT_TERMINAL_PROMPT=0 GIT_OPTIONAL_LOCKS=0 GIT_CONFIG_NOSYSTEM=1 HOME="$t/home"
 mkdir -p "$HOME"
 git config --global user.name fixture; git config --global user.email f@x
 git config --global init.defaultBranch main; git config --global core.quotePath true
 git --version > "$out/git-version.txt"
+# `git worktree list -z` is git 2.36+: an older git records only the newline form (the one the version gate picks for it).
+zform=$(git --version | awk '{ split($3, v, "."); print (v[1] > 2 || (v[1] == 2 && v[2] >= 36)) ? 1 : 0 }')
+[ "$zform" = 1 ] || rm -f "$out/worktree-list-z.bin" "$out/worktree-list-bare-z.bin"
 cd "$t"
 # remote with main + a branch that later disappears (gone upstream)
 git init -q up; (cd up; echo a > a; git add a; git commit -qm a; git branch gone-br; git branch side)
@@ -30,7 +34,7 @@ echo r > "old name"; echo m > mod; git add .; git commit -qm files
 git mv "old name" "new näme"; echo x >> mod; echo y > "un tracked
 nl"; echo s > staged; git add staged
 git worktree list --porcelain > "$out/worktree-list.txt"
-git worktree list --porcelain -z > "$out/worktree-list-z.bin"
+if [ "$zform" = 1 ]; then git worktree list --porcelain -z > "$out/worktree-list-z.bin"; fi
 git status --porcelain=v2 --branch -z > "$out/status-ahead-behind.bin"
 git status --porcelain=v2 --branch -z --untracked-files=no > "$out/status-uno.bin"
 (cd "../wt detached"; git status --porcelain=v2 --branch -z > "$out/status-detached.bin")
@@ -50,7 +54,7 @@ git init -q ../empty; (cd ../empty; git status --porcelain=v2 --branch -z > "$ou
 git clone -q --bare ../up ../bare.git
 git -C ../bare.git worktree add -q ../wt-of-bare main
 git -C ../bare.git worktree list --porcelain > "$out/worktree-list-bare.txt"
-git -C ../bare.git worktree list --porcelain -z > "$out/worktree-list-bare-z.bin"
+if [ "$zform" = 1 ]; then git -C ../bare.git worktree list --porcelain -z > "$out/worktree-list-bare-z.bin"; fi
 # RS-sectioned batch exactly as the refresh script (docs/research/projects-worktrees.md §3)
 root=$PWD
 { printf '\036L\0'; git -C "$root" worktree list --porcelain; printf '\036R\0'

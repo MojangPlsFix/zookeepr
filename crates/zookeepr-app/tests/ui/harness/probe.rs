@@ -399,6 +399,8 @@ pub struct TextRun {
 /// Renders `run` in `color` on `bg` in a hidden window of `shot`'s size and scale (same sub-pixel phase): the
 /// reference raster for `probe_text`/`probe_glyph`/`probe_weight`.
 pub fn calibrate_text(shot: &Shot, run: &TextRun, color: Rgb, bg: Rgb) -> RgbaImage {
+    // A shot without pixels has nothing to compare against: `skipped(backend)`.
+    shot.pixels();
     let (mut cx, _) = new_context(shot.backend);
     let view = CalibrationText {
         text: run.text.clone().into(),

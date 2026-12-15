@@ -4,8 +4,10 @@
 //! Decisions only; `ui/root/flows.rs` sends the requests and paints the notice:
 //!
 //! - `worktree.remove` and `project.remove` (palette, tree `Delete`) ask first with the [`Dialog`] structure of
-//!   the close dialogs. A worktree with a branch offers `Remove and delete branch` (`--delete-branch`, safe `-d`)
-//!   beside `Remove worktree`; the default keeps the branch.
+//!   the close dialogs. A worktree offers two meanings (user 2026-12-15): `Remove from list` hides it in zookeepr
+//!   (`worktree.hide`; folder, git worktree and branch stay, its tabs close, asking first when a program runs in
+//!   one), and `Delete worktree` runs `git worktree remove` with the branch kept unless `Also delete branch` is
+//!   checked (`--delete-branch`, safe `-d`). A hidden worktree comes back when it is picked as an existing checkout.
 //! - The core guards the removal. `dirty_worktree` asks again to discard the changes (`--force`); the main checkout,
 //!   a locked worktree and every other refusal leave the worktree and say why in the notice.
 //! - While a create or remove runs, the notice shows its progress; the result replaces it: a directory git left
@@ -21,14 +23,16 @@ use crate::vm::close::{Action, Alternate, Dialog};
 
 /// `copy.confirm_title_remove_worktree`.
 pub const TITLE_REMOVE_WORKTREE: &str = "Remove a worktree?";
-/// `copy.confirm_action_remove_worktree`.
-pub const ACTION_REMOVE_WORKTREE: &str = "Remove worktree";
-/// `copy.confirm_action_remove_delete_branch`.
-pub const ACTION_REMOVE_DELETE_BRANCH: &str = "Remove and delete branch";
+/// `copy.confirm_action_hide_worktree`.
+pub const ACTION_HIDE_WORKTREE: &str = "Remove from list";
+/// `copy.confirm_action_delete_worktree`.
+pub const ACTION_DELETE_WORKTREE: &str = "Delete worktree";
+/// `copy.confirm_option_delete_branch`.
+pub const OPTION_DELETE_BRANCH: &str = "Also delete branch {branch}";
 /// `copy.confirm_title_discard`.
 pub const TITLE_DISCARD: &str = "Discard uncommitted changes?";
 /// `copy.confirm_action_discard`.
-pub const ACTION_DISCARD: &str = "Discard and remove";
+pub const ACTION_DISCARD: &str = "Discard and delete";
 /// `copy.confirm_title_remove_project`.
 pub const TITLE_REMOVE_PROJECT: &str = "Remove a project?";
 /// `copy.confirm_action_remove_project`.
@@ -46,6 +50,15 @@ pub struct RemoveWorktree {
     pub name: String,
     pub force: bool,
     pub delete_branch: bool,
+}
+
+/// `worktree.hide {id}` ("Remove from list"); `checked` once no running program is in its tabs or the user
+/// confirmed stopping them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HideWorktree {
+    pub id: String,
+    pub name: String,
+    pub checked: bool,
 }
 
 /// What the app knows about the worktree being removed.
@@ -69,37 +82,64 @@ fn tabs_phrase(tabs: usize, one: &str, many: &str) -> String {
     }
 }
 
-/// The confirmation of `worktree.remove` (AC-MODAL-38): `Remove worktree` keeps the branch, `Remove and delete
-/// branch` (offered for a branch other than the default) deletes it if merged.
+/// The confirmation of `worktree.remove` (AC-MODAL-38): `Remove from list` hides it, `Delete worktree` deletes
+/// its folder; the checkbox (offered for a branch other than the default) adds `--delete-branch` to the delete.
 pub fn worktree_dialog(facts: &WorktreeFacts<'_>) -> Dialog {
-    let request = |delete_branch| {
-        Action::RemoveWorktree(RemoveWorktree {
-            id: facts.id.to_owned(),
-            name: facts.name.to_owned(),
-            force: false,
-            delete_branch,
-        })
-    };
     let tabs = tabs_phrase(facts.tabs, " and closes its tab", " and closes its {n} tabs");
-    let body = match facts.branch {
-        Some(branch) => format!(
-            "Removing {} deletes its folder{tabs}; the branch {branch} is kept.",
-            facts.name
-        ),
-        None => format!("Removing {} deletes its folder{tabs}.", facts.name),
-    };
-    let alternate = facts.branch.filter(|b| Some(*b) != facts.default_branch).map(|_| {
-        Box::new(Alternate {
-            label: ACTION_REMOVE_DELETE_BRANCH.to_owned(),
-            action: request(true),
-        })
-    });
+    let name = facts.name;
+    let option = facts
+        .branch
+        .filter(|b| Some(*b) != facts.default_branch)
+        .map(|b| OPTION_DELETE_BRANCH.replace("{branch}", b));
     Dialog {
         title: TITLE_REMOVE_WORKTREE.to_owned(),
-        body,
-        confirm: ACTION_REMOVE_WORKTREE.to_owned(),
-        action: request(false),
-        alternate,
+        body: format!(
+            "Remove from list hides {name}{tabs}; its folder and branch stay. Delete worktree also deletes its folder."
+        ),
+        confirm: ACTION_DELETE_WORKTREE.to_owned(),
+        action: Action::RemoveWorktree(RemoveWorktree {
+            id: facts.id.to_owned(),
+            name: name.to_owned(),
+            force: false,
+            delete_branch: false,
+        }),
+        alternate: Some(Box::new(Alternate {
+            label: ACTION_HIDE_WORKTREE.to_owned(),
+            action: Action::HideWorktree(HideWorktree {
+                id: facts.id.to_owned(),
+                name: name.to_owned(),
+                checked: false,
+            }),
+        })),
+        option,
+    }
+}
+
+/// Before `worktree.hide`: the confirmation to stop the first of `running` (programs in the worktree's tabs, from
+/// a fresh `terminal.list`); `None` sends it now.
+pub fn hide_step(request: &HideWorktree, running: &[String]) -> Option<Dialog> {
+    let child = running.first().filter(|_| !request.checked)?;
+    Some(Dialog {
+        title: crate::vm::close::TITLE_RUNNING.to_owned(),
+        body: format!(
+            "{child} is still running in {}. Removing it from the list stops it.",
+            request.name
+        ),
+        confirm: ACTION_HIDE_WORKTREE.to_owned(),
+        action: Action::HideWorktree(HideWorktree {
+            checked: true,
+            ..request.clone()
+        }),
+        alternate: None,
+        option: None,
+    })
+}
+
+/// The core refused `worktree.hide` for `name`.
+pub fn on_hide_error(name: &str, code: ErrorCode, message: &str) -> Notice {
+    match code {
+        ErrorCode::IsMainWorktree => Notice::new(NoticeKind::Error, format!("{name} is the main checkout and stays.")),
+        _ => remove_failed(name, message),
     }
 }
 
@@ -115,6 +155,7 @@ pub fn project_dialog(id: &str, name: &str, tabs: usize) -> Dialog {
             name: name.to_owned(),
         },
         alternate: None,
+        option: None,
     }
 }
 
@@ -165,9 +206,9 @@ pub fn creating(branch: &str) -> Notice {
     Notice::new(NoticeKind::Progress, format!("Creating {branch}…"))
 }
 
-/// `copy.notice_removing`.
+/// `copy.notice_deleting`.
 pub fn removing(name: &str) -> Notice {
-    Notice::new(NoticeKind::Progress, format!("Removing {name}…"))
+    Notice::new(NoticeKind::Progress, format!("Deleting {name}…"))
 }
 
 /// `copy.notice_create_failed`.
@@ -195,13 +236,14 @@ pub fn on_remove_error(request: &RemoveWorktree, code: ErrorCode, message: &str)
     match code {
         ErrorCode::DirtyWorktree if !request.force => Refusal::Confirm(Dialog {
             title: TITLE_DISCARD.to_owned(),
-            body: format!("{name} has uncommitted changes. Removing it anyway discards them."),
+            body: format!("{name} has uncommitted changes. Deleting it anyway discards them."),
             confirm: ACTION_DISCARD.to_owned(),
             action: Action::RemoveWorktree(RemoveWorktree {
                 force: true,
                 ..request.clone()
             }),
             alternate: None,
+            option: None,
         }),
         ErrorCode::IsMainWorktree => notice(format!("{name} is the main checkout and stays.")),
         ErrorCode::LockedWorktree => notice(format!("{name} is locked and stays.")),
@@ -271,6 +313,7 @@ mod tests {
     use zookeepr_proto::model::EnvPath;
 
     use super::*;
+    use crate::vm::close::Resolution;
 
     fn facts(branch: Option<&'static str>, tabs: usize) -> WorktreeFacts<'static> {
         WorktreeFacts {
@@ -291,37 +334,105 @@ mod tests {
         }
     }
 
+    fn hide(checked: bool) -> HideWorktree {
+        HideWorktree {
+            id: "w_1".into(),
+            name: "Login rework".into(),
+            checked,
+        }
+    }
+
     #[test]
-    fn worktree_dialog_keeps_the_branch_and_offers_deleting_it() {
+    fn worktree_dialog_offers_remove_from_list_and_delete() {
         let d = worktree_dialog(&facts(Some("feat/login"), 2));
         assert_eq!(d.title, "Remove a worktree?");
         assert_eq!(
             d.body,
-            "Removing Login rework deletes its folder and closes its 2 tabs; the branch feat/login is kept."
+            "Remove from list hides Login rework and closes its 2 tabs; its folder and branch stay. Delete worktree \
+             also deletes its folder."
         );
-        assert_eq!(d.confirm, "Remove worktree");
+        assert_eq!(d.confirm, "Delete worktree");
         assert_eq!(d.action, Action::RemoveWorktree(request(false, false)));
         assert_eq!(
             d.alternate,
             Some(Box::new(Alternate {
-                label: "Remove and delete branch".into(),
-                action: Action::RemoveWorktree(request(false, true)),
+                label: "Remove from list".into(),
+                action: Action::HideWorktree(hide(false)),
             }))
         );
-        let one = worktree_dialog(&facts(Some("feat/login"), 1));
+        assert_eq!(d.option.as_deref(), Some("Also delete branch feat/login"));
+        // The checkbox applies to Delete only.
         assert_eq!(
-            one.body,
-            "Removing Login rework deletes its folder and closes its tab; the branch feat/login is kept."
+            d.action_for(Resolution::Confirmed, true),
+            Some(Action::RemoveWorktree(request(false, true)))
+        );
+        assert_eq!(
+            d.action_for(Resolution::Confirmed, false),
+            Some(Action::RemoveWorktree(request(false, false)))
+        );
+        assert_eq!(
+            d.action_for(Resolution::Alternate, true),
+            Some(Action::HideWorktree(hide(false)))
+        );
+        assert_eq!(d.action_for(Resolution::Cancelled, true), None);
+        let one = worktree_dialog(&facts(Some("feat/login"), 1));
+        assert!(
+            one.body
+                .starts_with("Remove from list hides Login rework and closes its tab;")
         );
     }
 
     #[test]
-    fn worktree_dialog_without_a_deletable_branch_has_two_buttons() {
+    fn worktree_dialog_without_a_deletable_branch_has_no_checkbox() {
         let detached = worktree_dialog(&facts(None, 0));
-        assert_eq!(detached.body, "Removing Login rework deletes its folder.");
-        assert_eq!(detached.alternate, None);
+        assert_eq!(
+            detached.body,
+            "Remove from list hides Login rework; its folder and branch stay. Delete worktree also deletes its folder."
+        );
+        assert_eq!(detached.option, None);
         // The default branch is never deleted, so it is not offered.
-        assert_eq!(worktree_dialog(&facts(Some("main"), 0)).alternate, None);
+        assert_eq!(worktree_dialog(&facts(Some("main"), 0)).option, None);
+    }
+
+    #[test]
+    fn the_discard_dialog_keeps_the_branch_choice() {
+        let Refusal::Confirm(d) = on_remove_error(&request(false, true), ErrorCode::DirtyWorktree, "x") else {
+            panic!("dirty asks again");
+        };
+        assert_eq!(
+            d.action_for(Resolution::Confirmed, false),
+            Some(Action::RemoveWorktree(request(true, true)))
+        );
+    }
+
+    #[test]
+    fn hiding_asks_first_while_a_program_runs() {
+        assert_eq!(hide_step(&hide(false), &[]), None);
+        let running = ["npm".to_owned(), "vim".to_owned()];
+        let d = hide_step(&hide(false), &running).expect("asks");
+        assert_eq!(d.title, "Close a running program?");
+        assert_eq!(
+            d.body,
+            "npm is still running in Login rework. Removing it from the list stops it."
+        );
+        assert_eq!(d.confirm, "Remove from list");
+        assert_eq!(d.action, Action::HideWorktree(hide(true)));
+        assert_eq!((d.alternate, d.option), (None, None));
+        // Confirmed once: sent.
+        assert_eq!(hide_step(&hide(true), &running), None);
+    }
+
+    #[test]
+    fn hide_refusals() {
+        let main = on_hide_error("main", ErrorCode::IsMainWorktree, "x");
+        assert_eq!(
+            (main.kind, main.text.as_str()),
+            (NoticeKind::Error, "main is the main checkout and stays.")
+        );
+        assert_eq!(
+            on_hide_error("x", ErrorCode::WorktreeNotFound, "gone").text,
+            "Could not remove x: gone"
+        );
     }
 
     #[test]
@@ -359,9 +470,9 @@ mod tests {
         assert_eq!(d.title, "Discard uncommitted changes?");
         assert_eq!(
             d.body,
-            "Login rework has uncommitted changes. Removing it anyway discards them."
+            "Login rework has uncommitted changes. Deleting it anyway discards them."
         );
-        assert_eq!(d.confirm, "Discard and remove");
+        assert_eq!(d.confirm, "Discard and delete");
         assert_eq!(d.action, Action::RemoveWorktree(request(true, true)));
         assert_eq!(d.alternate, None);
         let notice = |code, message| match on_remove_error(&request(true, false), code, message) {
@@ -455,7 +566,7 @@ mod tests {
     fn progress_and_failure_notices() {
         assert_eq!(creating("login-fix").text, "Creating login-fix…");
         assert_eq!(creating("login-fix").kind, NoticeKind::Progress);
-        assert_eq!(removing("Login rework").text, "Removing Login rework…");
+        assert_eq!(removing("Login rework").text, "Deleting Login rework…");
         assert_eq!(removing("x").kind, NoticeKind::Progress);
         let failed = create_failed("login-fix", "path exists");
         assert_eq!(failed.text, "Could not create login-fix: path exists");
@@ -484,8 +595,9 @@ mod tests {
         let copy = spec["copy"].as_table().expect("[copy]");
         for (key, ours) in [
             ("confirm_title_remove_worktree", TITLE_REMOVE_WORKTREE),
-            ("confirm_action_remove_worktree", ACTION_REMOVE_WORKTREE),
-            ("confirm_action_remove_delete_branch", ACTION_REMOVE_DELETE_BRANCH),
+            ("confirm_action_hide_worktree", ACTION_HIDE_WORKTREE),
+            ("confirm_action_delete_worktree", ACTION_DELETE_WORKTREE),
+            ("confirm_option_delete_branch", OPTION_DELETE_BRANCH),
             ("confirm_title_discard", TITLE_DISCARD),
             ("confirm_action_discard", ACTION_DISCARD),
             ("confirm_title_remove_project", TITLE_REMOVE_PROJECT),
@@ -500,10 +612,9 @@ mod tests {
         let d = worktree_dialog(&facts(Some("feat/login"), 2));
         let body = text("confirm_body_remove_worktree")
             .replace("{worktree}", "Login rework")
-            .replace("{tabs}", " and closes its 2 tabs")
-            .replace("{branch}", "feat/login");
+            .replace("{tabs}", " and closes its 2 tabs");
         assert_eq!(d.body, body);
         assert_eq!(creating("x").text, text("notice_creating").replace("{branch}", "x"));
-        assert_eq!(removing("x").text, text("notice_removing").replace("{worktree}", "x"));
+        assert_eq!(removing("x").text, text("notice_deleting").replace("{worktree}", "x"));
     }
 }

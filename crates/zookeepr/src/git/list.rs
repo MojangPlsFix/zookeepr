@@ -77,6 +77,16 @@ pub struct Facts {
     pub statuses: Vec<(String, Option<GitStatus>)>,
 }
 
+/// The lock reason `git worktree add` holds while it is still creating a worktree.
+pub const INITIALIZING: &str = "initializing";
+
+/// Whether a listing caught a `git worktree add` midway (a worktree locked `initializing`, its HEAD not yet set):
+/// that entry is transient, so the project is listed again.
+#[must_use]
+pub fn initializing(listed: &[Listed]) -> bool {
+    listed.iter().any(|w| w.locked.as_deref() == Some(INITIALIZING))
+}
+
 /// The facts of a refresh outcome scanned at `now_ms`.
 #[must_use]
 pub fn facts(outcome: &Outcome, now_ms: u64) -> Facts {
@@ -102,6 +112,19 @@ pub fn facts(outcome: &Outcome, now_ms: u64) -> Facts {
 mod tests {
     use super::*;
     use crate::git::porcelain::{Batch, StatusEntry};
+
+    #[test]
+    fn an_add_in_progress_is_initializing() {
+        let entry = |locked: Option<&str>| Listed {
+            path: "/w".into(),
+            head: Head::Detached("0".repeat(40)),
+            locked: locked.map(str::to_owned),
+            prunable: None,
+        };
+        assert!(initializing(&[entry(None), entry(Some("initializing"))]));
+        assert!(!initializing(&[entry(None), entry(Some("usb")), entry(Some(""))]));
+        assert!(!initializing(&[]));
+    }
 
     fn wt(path: &str) -> Worktree {
         Worktree {

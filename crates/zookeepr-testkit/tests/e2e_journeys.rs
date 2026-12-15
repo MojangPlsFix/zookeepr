@@ -3,9 +3,32 @@
 //! They run the `test-hooks` binaries of `target/e2e/bin/`: `just e2e-build`, then `just e2e [E2E-nn…]`.
 #![cfg(any(target_os = "linux", windows))]
 
+#[path = "journeys/app_steps.rs"]
+mod app_steps;
+#[path = "journeys/e2e_01.rs"]
+mod e2e_01;
 #[path = "journeys/e2e_03.rs"]
 mod e2e_03;
 #[path = "journeys/e2e_04.rs"]
 mod e2e_04;
+#[path = "journeys/e2e_06.rs"]
+mod e2e_06;
+#[path = "journeys/e2e_07.rs"]
+mod e2e_07;
+#[path = "journeys/e2e_08.rs"]
+mod e2e_08;
+#[path = "journeys/e2e_09.rs"]
+mod e2e_09;
 #[path = "journeys/e2e_11.rs"]
 mod e2e_11;
+#[cfg(windows)]
+#[path = "journeys/e2e_13.rs"]
+mod e2e_13;
+#[path = "journeys/e2e_14.rs"]
+mod e2e_14;
+#[path = "journeys/e2e_16.rs"]
+mod e2e_16;
+#[path = "journeys/e2e_17.rs"]
+mod e2e_17;
+#[path = "journeys/git_steps.rs"]
+mod git_steps;

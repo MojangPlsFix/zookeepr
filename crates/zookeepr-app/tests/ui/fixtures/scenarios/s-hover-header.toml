@@ -1,0 +1,8 @@
+# docs/ui/FIXTURES.md `s-hover-header`: c3-main + `hover panel.tree.header` (the test's step). The Projects
+# header's `+` appears; it is absent at rest.
+id = "s-hover-header"
+available = "M2"
+base = "base-c3"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]

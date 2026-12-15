@@ -30,7 +30,7 @@ use zookeepr_vt::{Colors, Hooks, ProgramStatus, Rgb};
 use super::attach::{Key, Outlet};
 use super::session::{Mark, Session, Sink, VtEvent};
 use super::spawn::{self, EnvFacts, Lookup, Os, Program, ShellFacts};
-use super::{Facts, Host, Records, owner};
+use super::{ExitWait, Facts, Host, Records, owner};
 use crate::core::dispatch::TerminalUpdate;
 use crate::core::lifecycle::STOPPED_BY_USER;
 use crate::core::settings;
@@ -402,7 +402,7 @@ impl Terminals {
     /// Ends the terminals whose records the workspace already forgot (a removed project, a vanished worktree):
     /// each tab is removed, a live program is killed and its streams close `killed`. Returns once the programs
     /// have exited or `wait` has passed: whether every program exited.
-    pub fn discard(&self, ids: &[TerminalId], wait: Duration) -> bool {
+    pub fn discard(&self, ids: &[TerminalId], wait: ExitWait<'_>) -> bool {
         if ids.is_empty() {
             return true;
         }
@@ -431,10 +431,16 @@ impl Terminals {
         for id in ids {
             self.publish_removed(id);
         }
-        let deadline = Instant::now() + wait;
+        let started = Instant::now();
+        let start = wait.clock.map(|now| now());
         loop {
-            let running = ended.iter().any(|entry| entry.session.exit().is_none());
-            if !running || Instant::now() >= deadline {
+            let running =
+                wait.held.is_some_and(|held| held()) || ended.iter().any(|entry| entry.session.exit().is_none());
+            let elapsed = match (wait.clock, start) {
+                (Some(now), Some(start)) => Duration::from_millis(now().saturating_sub(start)),
+                _ => started.elapsed(),
+            };
+            if !running || elapsed >= wait.within {
                 return !running;
             }
             thread::sleep(DISCARD_POLL);

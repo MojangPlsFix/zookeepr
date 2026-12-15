@@ -15,8 +15,9 @@
 )]
 
 use gpui::{
-    AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, HighlightStyle, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, StyledText, Window, div, px,
+    AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, HighlightStyle,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled as _, StyledText, Window, div, px,
 };
 
 use crate::ui::{
@@ -76,6 +77,10 @@ pub enum PaletteEvent {
 pub struct PaletteView {
     palette: Palette,
     input: Entity<TextInput>,
+    /// The result list scrolls inside the box, which never runs past the window (`TOP` clear above and below).
+    scroll: ScrollHandle,
+    /// The selection the list last scrolled into view, so a wheel scroll is not undone by the next render.
+    scrolled_to: Option<usize>,
 }
 
 impl EventEmitter<PaletteEvent> for PaletteView {}
@@ -94,7 +99,12 @@ impl PaletteView {
             cx.notify();
         })
         .detach();
-        Self { palette, input }
+        Self {
+            palette,
+            input,
+            scroll: ScrollHandle::new(),
+            scrolled_to: None,
+        }
     }
 
     pub fn palette(&self) -> &Palette {
@@ -247,7 +257,9 @@ fn row(item: &PaletteItem, ranked: &Ranked, selected: bool) -> impl IntoElement 
     } else {
         ROW_HEIGHT
     };
+    // A child of the scrolling list keeps its height (no flex shrink).
     let mut el = div()
+        .flex_none()
         .h(px(height))
         .px(px(ROW_PADDING_X))
         .gap(px(ROW_GAP))
@@ -311,6 +323,7 @@ impl Render for PaletteView {
             )
         });
         let query = div()
+            .flex_none()
             .h(px(QUERY_HEIGHT))
             .px(px(QUERY_PADDING_X))
             .flex()
@@ -322,10 +335,18 @@ impl Render for PaletteView {
             .children(path)
             .child(ui_id(div().flex_1().child(self.input.clone()), "palette.query.input"));
 
-        let row_line = || div().h(px(ROW_HEIGHT)).px(px(ROW_PADDING_X)).flex().items_center();
+        let row_line = || {
+            div()
+                .flex_none()
+                .h(px(ROW_HEIGHT))
+                .px(px(ROW_PADDING_X))
+                .flex()
+                .items_center()
+        };
         let error = self.palette.error().map(|message| {
             ui_id(
                 div()
+                    .flex_none()
                     .py(px(LIST_PADDING_Y))
                     .child(row_line().text_color(theme::ERROR.color).child(message.to_owned())),
                 "palette.error",
@@ -343,6 +364,9 @@ impl Render for PaletteView {
         }
         let headings = self.palette.headings();
         let mut group = None;
+        // The list child the selected row is (headings are children too).
+        let mut children = usize::from(results.is_empty() && !text_step);
+        let mut selected_child = None;
         for (row_index, ranked) in results.iter().enumerate() {
             let Some(item) = self.palette.items().get(ranked.index) else {
                 continue;
@@ -352,6 +376,7 @@ impl Render for PaletteView {
                 if let Some(heading) = item.group.heading() {
                     list = list.child(ui_id(
                         div()
+                            .flex_none()
                             .mt(px(GROUP_HEADING_MARGIN_TOP))
                             .h(px(GROUP_HEADING_HEIGHT))
                             .px(px(ROW_PADDING_X))
@@ -363,14 +388,36 @@ impl Render for PaletteView {
                             .child(heading),
                         format!("palette.group:{}", item.group.slug()),
                     ));
+                    children += 1;
                 }
             }
-            list = list.child(row(item, ranked, self.palette.selected_index() == Some(row_index)));
+            let selected = self.palette.selected_index() == Some(row_index);
+            if selected {
+                selected_child = Some(children);
+            }
+            list = list.child(row(item, ranked, selected));
+            children += 1;
+        }
+        if selected_child != self.scrolled_to {
+            if let Some(child) = selected_child {
+                self.scroll.scroll_to_item(child);
+            }
+            self.scrolled_to = selected_child;
         }
         // A text step without rows ends at the query hairline; any other list keeps its padding.
-        let list = (!(results.is_empty() && text_step)).then(|| div().py(px(LIST_PADDING_Y)).child(list));
+        let list = (!(results.is_empty() && text_step)).then(|| {
+            list.id("palette.list")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .py(px(LIST_PADDING_Y))
+        });
 
         let panel = div()
+            .flex()
+            .flex_col()
+            .max_h_full()
             .w(px(WIDTH))
             .bg(theme::BG)
             .border(px(theme::HAIRLINE))
@@ -390,13 +437,16 @@ impl Render for PaletteView {
                 "palette.scrim",
             ))
             .child(
+                // `TOP` from the top, and as much clear below: the box never runs past the window.
                 div()
                     .absolute()
-                    .inset_0()
+                    .top(px(TOP))
+                    .bottom(px(TOP))
+                    .left_0()
+                    .right_0()
                     .flex()
                     .justify_center()
                     .items_start()
-                    .pt(px(TOP))
                     .child(ui_id(panel, "palette")),
             )
     }

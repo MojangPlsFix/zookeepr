@@ -1,0 +1,56 @@
+# The `-latest` shell set of the INT-07 `shell-matrix` in e2e-nightly.yml (ROADMAP M2.B1, testing/E2E.md §4.1, §5.2):
+# pinned latest bash, zsh, fish and pwsh 7 LTS on top of the Linux CI base, installed under /opt/shells (bin/ first on
+# PATH). The distro set is the one ci/images/linux/Dockerfile already carries (bash 5.1, zsh 5.8, fish 3.3).
+#
+#   docker build -f ci/images/linux/Dockerfile.latest --target dist --output type=local,dest=out ci/images/linux
+#       → out/opt/shells (what the `shell-matrix` job unpacks into the Linux CI container)
+#   docker build -f ci/images/linux/Dockerfile.latest -t zk-ci:22.04-latest ci/images/linux
+#       → the CI base image with those shells first on PATH, for a local run
+#
+# Every download is refused unless its SHA-256 matches the pin. A bump is a PR that changes a pin and passes one
+# dispatched nightly (E2E.md §5.2). pwsh needs libicu70 at run time (the job installs it from the distro).
+ARG BASE=ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
+
+FROM ${BASE} AS build
+ARG BASH_VERSION=5.3
+ARG BASH_SHA256=0d5cd86965f869a26cf64f4b71be7b96f90a3ba8b3d74e27e8e9d9d5550f31ba
+ARG ZSH_VERSION=5.9.2
+ARG ZSH_SHA256=36fa734374b44783582cec09bcd67822e2f992c779ec1624ab5596df078d2f81
+ARG FISH_VERSION=4.9.3
+ARG FISH_SHA256=8f643d10ad1abb0ef7072764c01ceb5cf61b2d373fda400cf60f0bad69b7e095
+ARG PWSH_VERSION=7.6.11
+ARG PWSH_SHA256=8c0150127a24e1d2058b725d205fde9c64217934f9ff7bb1b5e14ccc68a2d798
+RUN set -eu; \
+    export DEBIAN_FRONTEND=noninteractive; \
+    apt-get -o Acquire::Retries=3 update; \
+    apt-get -o Acquire::Retries=3 install -y --no-install-recommends ca-certificates curl gcc libc6-dev make \
+        libncurses-dev xz-utils; \
+    get() { curl --fail --location --silent --show-error --retry 3 -o "$2" "$1"; echo "$3  $2" | sha256sum --check --strict -; }; \
+    get "https://ftp.gnu.org/gnu/bash/bash-${BASH_VERSION}.tar.gz" /tmp/bash.tar.gz "$BASH_SHA256"; \
+    get "https://www.zsh.org/pub/zsh-${ZSH_VERSION}.tar.xz" /tmp/zsh.tar.xz "$ZSH_SHA256"; \
+    get "https://github.com/fish-shell/fish-shell/releases/download/${FISH_VERSION}/fish-${FISH_VERSION}-linux-x86_64.tar.xz" \
+        /tmp/fish.tar.xz "$FISH_SHA256"; \
+    get "https://github.com/PowerShell/PowerShell/releases/download/v${PWSH_VERSION}/powershell-${PWSH_VERSION}-linux-x64.tar.gz" \
+        /tmp/pwsh.tar.gz "$PWSH_SHA256"; \
+    mkdir -p /tmp/bash /tmp/zsh /opt/shells/bin /opt/shells/pwsh; \
+    tar -C /tmp/bash --strip-components=1 -xzf /tmp/bash.tar.gz; \
+    (cd /tmp/bash && ./configure --prefix=/opt/shells --without-bash-malloc --disable-nls && make -j"$(nproc)" && make install); \
+    tar -C /tmp/zsh --strip-components=1 -xJf /tmp/zsh.tar.xz; \
+    (cd /tmp/zsh && ./configure --prefix=/opt/shells --enable-multibyte --with-tcsetpgrp --disable-gdbm \
+        && make -j"$(nproc)" && make install.bin install.modules install.fns); \
+    tar -C /opt/shells/bin -xJf /tmp/fish.tar.xz; \
+    tar -C /opt/shells/pwsh -xzf /tmp/pwsh.tar.gz; \
+    chmod +x /opt/shells/pwsh/pwsh; \
+    ln -s ../pwsh/pwsh /opt/shells/bin/pwsh; \
+    rm -f /opt/shells/bin/bashbug; \
+    /opt/shells/bin/bash --version | head -n 1 | grep -F "version ${BASH_VERSION}"; \
+    /opt/shells/bin/zsh --version | grep -F "zsh ${ZSH_VERSION}"; \
+    /opt/shells/bin/fish --version | grep -F "version ${FISH_VERSION}"
+
+FROM scratch AS dist
+COPY --from=build /opt/shells /opt/shells
+
+FROM ${BASE} AS image
+RUN apt-get -o Acquire::Retries=3 update && apt-get install -y --no-install-recommends libicu70 && rm -rf /var/lib/apt/lists/*
+COPY --from=build /opt/shells /opt/shells
+ENV PATH=/opt/shells/bin:$PATH

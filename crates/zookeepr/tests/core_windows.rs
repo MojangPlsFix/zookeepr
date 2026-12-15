@@ -12,10 +12,13 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use uds_windows::UnixStream;
-use zookeepr::layout::{RealFacts, current_platform};
+use zookeepr::core::info::{DaemonInfo, env_info};
+use zookeepr::ipc::server::{Config, CoreLock, Server};
+use zookeepr::layout::{RealFacts, current_platform, prepare_run_dir};
 use zookeepr_proto::frame::{Frame, Kind, Origin, read_frame, write_frame};
-use zookeepr_proto::handshake::PROTO;
+use zookeepr_proto::handshake::{PROTO, Persistence};
 use zookeepr_proto::layout::{Env, Inputs, Layout, resolve};
+use zookeepr_proto::mgmt::StartClass;
 use zookeepr_proto::msg::{DaemonMsg, Reply, decode_daemon_msg};
 
 const DEADLINE: Duration = Duration::from_secs(30);
@@ -54,7 +57,17 @@ impl Home {
     }
 
     fn serve(&self) -> Child {
-        let mut child = self.command(&["core", "serve"]).stdout(Stdio::null()).spawn().unwrap();
+        self.serve_with(&[])
+    }
+
+    /// `core serve` with `env` added, once it welcomes a client.
+    fn serve_with(&self, env: &[(&str, &str)]) -> Child {
+        let mut child = self
+            .command(&["core", "serve"])
+            .envs(env.iter().copied())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
         let start = Instant::now();
         while Client::try_connect(self).is_none() {
             if let Some(status) = child.try_wait().unwrap() {
@@ -236,4 +249,139 @@ fn a_killed_daemons_stale_socket_is_replaced() {
     assert_eq!((code, &status["result"]["pid"]), (0, &json!(second.id())), "{status}");
     second.kill().unwrap();
     second.wait().unwrap();
+}
+
+/// AC-CORE-12/16/17: a drain with idle clients connected ends their connections at once, as on Linux. Each
+/// client's reader is blocked in `recv` when the drain starts; the drain shuts the sockets down and must not wait
+/// for the clients to hang up first.
+#[test]
+fn a_drain_with_idle_clients_takes_under_200_ms() {
+    let home = Home::new();
+    std::fs::create_dir_all(&home.layout.state).unwrap();
+    prepare_run_dir(&home.layout).unwrap();
+    let lock = CoreLock::try_acquire(&home.layout.core_lock()).unwrap().unwrap();
+    let work = home.root.join("work");
+    let info = DaemonInfo {
+        proto: PROTO,
+        build: "0.0.0-test".to_owned(),
+        pid: std::process::id(),
+        started_ms: 1,
+        env: env_info(home.layout.platform, None, work.to_str().unwrap(), None, 0),
+        start_class: StartClass::Clean,
+        safe_mode: false,
+        persistence: Persistence::Durable,
+        features: Vec::new(),
+        warnings: Vec::new(),
+        paths: serde_json::Map::new(),
+    };
+    let server = Server::start(
+        lock,
+        Config {
+            socket: home.layout.socket.clone(),
+            queue_cap: 8 << 20,
+            info,
+        },
+    )
+    .unwrap();
+    let mut clients: Vec<UnixStream> = ["keepalive", "reporter", "app"]
+        .iter()
+        .map(|role| {
+            let mut sock = UnixStream::connect(&home.layout.socket).unwrap();
+            sock.set_read_timeout(Some(DEADLINE)).unwrap();
+            let hello = json!({"hello":{"proto":PROTO,"client":role,"build":"t"}});
+            write_frame(&mut sock, 0, Kind::Msg, &serde_json::to_vec(&hello).unwrap()).unwrap();
+            let welcome = read_frame(&mut sock, Origin::Daemon).unwrap().unwrap();
+            assert!(matches!(
+                decode_daemon_msg(welcome.payload()),
+                Ok(DaemonMsg::Welcome(_))
+            ));
+            sock
+        })
+        .collect();
+    // Let every server-side reader block in `recv`.
+    thread::sleep(Duration::from_millis(50));
+    let start = Instant::now();
+    server.shutdown();
+    let took = start.elapsed();
+    assert!(took < Duration::from_millis(200), "the drain took {took:?}");
+    for sock in &mut clients {
+        assert!(
+            matches!(read_frame(sock, Origin::Daemon), Ok(None) | Err(_)),
+            "the connection stays open"
+        );
+    }
+}
+
+/// The welcome's warnings, from a fresh connection.
+#[cfg(feature = "test-hooks")]
+fn welcome_warnings(home: &Home) -> Vec<String> {
+    let mut sock = UnixStream::connect(&home.layout.socket).unwrap();
+    sock.set_read_timeout(Some(DEADLINE)).unwrap();
+    let hello = json!({"hello":{"proto":PROTO,"client":"cli","build":"t"}});
+    write_frame(&mut sock, 0, Kind::Msg, &serde_json::to_vec(&hello).unwrap()).unwrap();
+    let frame = read_frame(&mut sock, Origin::Daemon).unwrap().unwrap();
+    match decode_daemon_msg(frame.payload()) {
+        Ok(DaemonMsg::Welcome(welcome)) => welcome.warnings,
+        other => panic!("no welcome: {other:?}"),
+    }
+}
+
+/// E2E-13 b's hook: `ZOOKEEPR_TEST_CONPTY=inbox` puts the daemon on the inbox ConPTY, which the welcome reports as
+/// `conpty_inbox`; without it the bundled ConPTY loads and nothing is degraded. Terminals still run on inbox.
+#[cfg(feature = "test-hooks")]
+#[test]
+fn the_conpty_hook_forces_the_inbox_conpty() {
+    let bundled = Home::new();
+    let mut daemon = bundled.serve();
+    assert_eq!(welcome_warnings(&bundled), Vec::<String>::new());
+    daemon.kill().unwrap();
+    daemon.wait().unwrap();
+
+    let inbox = Home::new();
+    let mut daemon = inbox.serve_with(&[("ZOOKEEPR_TEST_CONPTY", "inbox")]);
+    assert_eq!(welcome_warnings(&inbox), ["conpty_inbox"]);
+    let mut app = Client::try_connect(&inbox).expect("welcomed");
+    let made = app.call(
+        "terminal.new",
+        json!({"argv":["cmd","/c","echo zk-inbox& ping -n 30 127.0.0.1 >NUL"],"cwd":inbox.root.join("work")}),
+    );
+    let id = made["id"].clone();
+    let start = Instant::now();
+    loop {
+        let read = app.call("terminal.read", json!({"id":id}));
+        if read["text"].as_str().unwrap_or_default().contains("zk-inbox") {
+            break;
+        }
+        assert!(start.elapsed() < DEADLINE, "no output on the inbox ConPTY: {read}");
+        thread::sleep(Duration::from_millis(20));
+    }
+    app.call("terminal.close", json!({"id":id}));
+    daemon.kill().unwrap();
+    daemon.wait().unwrap();
+}
+
+/// E2E.md §2.13's hook: `ZOOKEEPR_TEST_JOB=<name>` makes `core serve` join that named job, so closing the job ends
+/// the daemon (and every terminal job nested under it).
+#[cfg(feature = "test-hooks")]
+#[test]
+fn the_job_hook_puts_the_daemon_in_the_named_job() {
+    use zookeepr_testkit::sys_windows::{in_job, kill_on_close_job};
+
+    let home = Home::new();
+    let name = format!("zk-test-job-{}", std::process::id());
+    let job = kill_on_close_job(&name).unwrap();
+    let mut daemon = home.serve_with(&[("ZOOKEEPR_TEST_JOB", &name)]);
+    assert!(in_job(&daemon, &job).unwrap(), "the daemon is not in {name}");
+    drop(job);
+    wait_exit(&mut daemon);
+
+    // A job that does not exist fails the start loudly.
+    let missing = Home::new();
+    let out = missing
+        .command(&["core", "serve"])
+        .env("ZOOKEEPR_TEST_JOB", "zk-test-job-missing")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("zk-test-job-missing"));
 }

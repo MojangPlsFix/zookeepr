@@ -29,7 +29,7 @@ use crate::git::{Runner, list};
 use crate::ipc::conn::{ClientQueue, encode};
 use crate::ipc::server::Shared;
 use crate::model::{PathStyle, Workspace, contains, normalize};
-use crate::term::Records;
+use crate::term::{ExitWait, Records};
 use crate::worktree::{self, branches, create, remove, select};
 
 /// The daemon's git for the flows: its runner, and real pauses.
@@ -132,13 +132,16 @@ impl Git {
             .ok_or_else(|| ErrorBody::new(ErrorCode::ProjectNotFound, format!("the project at {root} was removed")))?;
         let wanted = normalize(style(ws), path).map(|p| worktree_id(&ws.env, &EnvPath(p)));
         let synced = model.sync_worktrees(&id, &list::listed(listing))?;
+        // Refreshes asked for before this listing may have listed before it (`Git::apply`).
+        *lock(&self.adopted).entry(root.to_owned()).or_default() += 1;
         let record = model
             .worktrees(Some(&id))?
             .into_iter()
             .find(|w| wanted.as_ref().is_ok_and(|want| w.id == *want));
-        drop(guard);
+        // Published under the model lock, so every client sees model changes in the order they were made.
         shared.projects.publish(&synced.events);
-        shared.terminals.discard(&synced.value, Duration::ZERO);
+        drop(guard);
+        shared.terminals.discard(&synced.value, ExitWait::real(Duration::ZERO));
         lock(&self.listed).insert(root.to_owned());
         self.refresh(root, Scope::Project, None);
         record.ok_or_else(|| internal(format!("git does not list {path}")))
@@ -152,13 +155,23 @@ impl Git {
             let (project, root) = target_project(ws, params.project.as_deref(), caller)?;
             (project, root, style(ws))
         };
+        shared.holds.before_create();
         let mutation = self.mutation(&root);
         let held = lock(&mutation);
         let repo = create::Repo { root: &root, style };
         let made = create::create(&mut Live(&self.run), exists, repo, params)?;
         let worktree = self.adopt(shared, &root, &made.listing, &made.path);
         drop(held);
-        let worktree = worktree?;
+        let mut worktree = worktree?;
+        // A worktree removed from the list comes back when it is picked as an existing checkout (user 2026-12-15).
+        if worktree.hidden {
+            let mut guard = shared.projects.lock();
+            let model = guard.as_mut().ok_or_else(no_model)?;
+            let done = model.set_worktree_hidden(worktree.id.as_str(), false)?;
+            shared.projects.publish(&done.events);
+            drop(guard);
+            worktree.hidden = false;
+        }
         let focused = params.focus
             && shared.hub.to_app(&app::focus_requested(
                 &shared.info.env.id,
@@ -178,8 +191,9 @@ impl Git {
         })
     }
 
-    /// Forgets the terminal records of the worktree at `path` and ends their programs, waiting at most `wait`;
-    /// whether every program exited. The closed ids go to `closed`.
+    /// Forgets the terminal records of the worktree at `path` and ends their programs, waiting at most `wait` on
+    /// the daemon clock (the `worktree.remove.wait_exit` hold counts them as running); whether every program
+    /// exited. The closed ids go to `closed`.
     fn close_terminals(shared: &Shared, path: &EnvPath, wait: Duration, closed: &mut Vec<TerminalId>) -> bool {
         let ids: Vec<TerminalId> = shared
             .projects
@@ -193,6 +207,13 @@ impl Git {
                 tracing::warn!(terminal = %id, error = %err.message, "cannot forget a removed worktree's terminal");
             }
         }
+        let now = || shared.clock.mono_ms();
+        let held = || shared.holds.exit_wait_held();
+        let wait = ExitWait {
+            within: wait,
+            clock: Some(&now),
+            held: Some(&held),
+        };
         let exited = shared.terminals.discard(&ids, wait);
         *closed = ids;
         exited
@@ -298,6 +319,11 @@ impl Git {
             crate::git::script::refs_result(&out).ok_or_else(|| crate::git::resolve::exited("for-each-ref", &out))?;
         let base = create::default_base(create::probe(&mut io, &root).as_deref(), &listing)
             .map_or_else(|| "HEAD".to_owned(), |b| b.name());
+        // The model takes this fresher listing too (a worktree listed midway through `git worktree add` is
+        // complete now); the main checkout's record is always there.
+        if let Err(err) = self.adopt(shared, &root, &listing, &root) {
+            tracing::warn!(%root, error = %err.message, "cannot apply the listing of worktree.branches");
+        }
         let id_of = |p: &str| normalize(style, p).ok().map(|p| worktree_id(&env, &EnvPath(p)));
         value(&Branches {
             base,

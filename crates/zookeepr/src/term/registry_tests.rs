@@ -389,3 +389,69 @@ fn earlier_runs_are_listed_until_closed() {
     };
     assert_eq!(f.terms.update(&gone).unwrap_err().code, ErrorCode::TerminalNotFound);
 }
+
+/// Runs `discard` of `id` on a thread with a 10 s bound read on `now` and the hold `held`; returns the waiter.
+#[cfg(target_os = "linux")]
+fn discard_on<'s>(
+    s: &'s thread::Scope<'s, '_>,
+    f: &'s Fixture,
+    id: &'s TerminalId,
+    now: &'s std::sync::atomic::AtomicU64,
+    held: &'s std::sync::atomic::AtomicBool,
+) -> thread::ScopedJoinHandle<'s, bool> {
+    s.spawn(move || {
+        let clock = || now.load(Ordering::Acquire);
+        let hold = || held.load(Ordering::Acquire);
+        let wait = ExitWait {
+            within: Duration::from_secs(10),
+            clock: Some(&clock),
+            held: Some(&hold),
+        };
+        f.terms.discard(std::slice::from_ref(id), wait)
+    })
+}
+
+/// AC-WTREE-21 (unit, E2E-07): the exit wait runs on the clock it is given, not on real time; while the
+/// `worktree.remove.wait_exit` hold stands, the killed program counts as running until that clock reaches the
+/// bound, and then the wait reports that not every program exited.
+#[cfg(target_os = "linux")]
+#[test]
+fn discard_waits_on_the_given_clock_while_held() {
+    let f = fixture(Vec::new(), None);
+    let info = create(&f, &["sleep", "30"]).expect("created");
+    let now = std::sync::atomic::AtomicU64::new(1_000);
+    let held = std::sync::atomic::AtomicBool::new(true);
+    // Every observation is taken before asserting, so a failure never leaves the waiter running.
+    let (early, short, exited) = thread::scope(|s| {
+        let waiter = discard_on(s, &f, &info.id, &now, &held);
+        thread::sleep(Duration::from_millis(50));
+        let early = waiter.is_finished();
+        now.store(10_999, Ordering::Release);
+        thread::sleep(Duration::from_millis(50));
+        let short = waiter.is_finished();
+        now.store(11_000, Ordering::Release);
+        (early, short, waiter.join().expect("waiter"))
+    });
+    assert!(!early, "real time does not end the wait, nor does the program's exit");
+    assert!(!short, "1 ms short of the bound");
+    assert!(!exited, "held to the bound: not every program exited");
+}
+
+/// Releasing the hold mid-wait lets the wait end with the program exited, without the clock moving.
+#[cfg(target_os = "linux")]
+#[test]
+fn discard_ends_once_released_and_exited() {
+    let f = fixture(Vec::new(), None);
+    let info = create(&f, &["sleep", "30"]).expect("created");
+    let now = std::sync::atomic::AtomicU64::new(0);
+    let held = std::sync::atomic::AtomicBool::new(true);
+    let (early, exited) = thread::scope(|s| {
+        let waiter = discard_on(s, &f, &info.id, &now, &held);
+        thread::sleep(Duration::from_millis(50));
+        let early = waiter.is_finished();
+        held.store(false, Ordering::Release);
+        (early, waiter.join().expect("waiter"))
+    });
+    assert!(!early, "held");
+    assert!(exited, "released: the killed program has exited");
+}

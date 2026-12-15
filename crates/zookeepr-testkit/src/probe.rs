@@ -158,6 +158,8 @@ enum Answer {
     Program(bool),
     /// OSC 52 write + read: never answered.
     Clipboard,
+    /// An OSC 10 (foreground) or 11 (background) colour query: `OSC <n>;rgb:…`.
+    Colour(&'static [u8]),
 }
 
 /// One query of the probe.
@@ -169,8 +171,9 @@ pub struct Query {
 }
 
 /// The queries, by name: `da1`, `dsr` (`CSI 5 n`), `cpr` (`CSI 6 n`), `osc7501` (ST), `osc7501-bel` and `osc52`
-/// (a clipboard write, then a clipboard read; it expects no reply).
-pub const QUERIES: [Query; 6] = [
+/// (a clipboard write, then a clipboard read; it expects no reply), `osc10` and `osc11` (the colour queries, answered
+/// from the display facts).
+pub const QUERIES: [Query; 8] = [
     Query {
         name: "da1",
         bytes: b"\x1b[c",
@@ -201,6 +204,16 @@ pub const QUERIES: [Query; 6] = [
         bytes: b"\x1b]52;c;aGVsbG8=\x07\x1b]52;c;?\x07",
         answer: Answer::Clipboard,
     },
+    Query {
+        name: "osc10",
+        bytes: b"\x1b]10;?\x1b\\",
+        answer: Answer::Colour(b"10;"),
+    },
+    Query {
+        name: "osc11",
+        bytes: b"\x1b]11;?\x1b\\",
+        answer: Answer::Colour(b"11;"),
+    },
 ];
 
 /// The only DA1 reply libghostty-vt gives (and the only one accepted).
@@ -219,6 +232,7 @@ impl Query {
             (Answer::Status, Seq::Csi { fin: b'n', .. }) | (Answer::Cursor, Seq::Csi { fin: b'R', .. }) => true,
             (Answer::Program(_), Seq::Osc { data, .. }) => data.starts_with(b"7501;"),
             (Answer::Clipboard, Seq::Osc { data, .. }) => data.starts_with(b"52;"),
+            (Answer::Colour(n), Seq::Osc { data, .. }) => data.starts_with(n),
             _ => false,
         }
     }
@@ -238,6 +252,7 @@ impl Query {
                 number() && number() && parts.next().is_none()
             }
             (Answer::Program(st), Seq::Osc { data, st: ended }) => data.starts_with(b"7501;?:") && *ended == st,
+            (Answer::Colour(n), Seq::Osc { data, .. }) => data.strip_prefix(n).is_some_and(|c| c.starts_with(b"rgb:")),
             _ => false,
         }
     }
@@ -488,7 +503,7 @@ mod tests {
         assert_eq!(query("nope"), None);
         assert_eq!(
             QUERIES.iter().map(|q| q.name).collect::<Vec<_>>(),
-            ["da1", "dsr", "cpr", "osc7501", "osc7501-bel", "osc52"]
+            ["da1", "dsr", "cpr", "osc7501", "osc7501-bel", "osc52", "osc10", "osc11"]
         );
     }
 
@@ -501,6 +516,8 @@ mod tests {
             ("cpr", b"\x1b[24;80R".as_slice()),
             ("osc7501", PROGRAM),
             ("osc7501-bel", b"\x1b]7501;?:states=idle\x07".as_slice()),
+            ("osc10", b"\x1b]10;rgb:d0d0/d0d0/d0d0\x1b\\".as_slice()),
+            ("osc11", b"\x1b]11;rgb:0000/0000/0000\x07".as_slice()),
         ] {
             let fence: &[u8] = if name == "da1" { b"\x1b[0n" } else { DA1_REPLY };
             let r = round(name, &[reply, fence]);

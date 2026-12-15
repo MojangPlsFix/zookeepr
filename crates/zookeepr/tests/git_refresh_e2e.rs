@@ -78,16 +78,21 @@ fn view(app: &mut TestApp, focused: bool, project: &Value) {
     );
 }
 
-/// Runs `zk-emit --text <escaped>` in `cwd` and waits until its terminal has exited (its output, and so its
-/// marks, are processed by then).
+/// Text `emit` prints after the marks.
+const PARSED: &str = "zk-marks-parsed";
+
+/// Runs `zk-emit --text <escaped>` in `cwd` and waits until the daemon's VT shows the text after it: the marks
+/// before it were parsed, and so handed to the triggers, by then. (A program's exit is no such point: ConPTY
+/// reports it independently of the output still being drained.)
 fn emit(inst: &Instance, app: &mut TestApp, cwd: &Path, escaped: &str) {
     let emit = s(&inst.helper("zk-emit"));
-    let id = app.terminal(&[&emit, "--text", escaped], Some(cwd));
-    app.until("the emitting terminal's exit", |app| {
-        app.events.iter().any(|e| {
-            let e = serde_json::to_value(e).unwrap();
-            e["ev"] == "upsert" && e["value"]["id"] == id && e["value"]["running"] == false
-        })
+    let text = format!("{escaped}{PARSED}");
+    let id = app.terminal(&[&emit, "--text", &text], Some(cwd));
+    wait_for("the daemon to parse the marks", PATIENCE, || {
+        app.read(&id, 5)["text"]
+            .as_str()
+            .is_some_and(|t| t.contains(PARSED))
+            .then_some(())
     });
 }
 
@@ -133,14 +138,18 @@ fn osc133_d_refreshes_worktree() {
     clock.advance(Duration::from_millis(1));
     settle("one refresh at t + 300 ms", 4, || lists(&inst, &repo.root));
     if cfg!(windows) {
-        // Per worktree on Windows: G5 ran only in A for this refresh.
-        let log = inst.git_shim_log();
-        let last_list = log.iter().rposition(|l| subcommand(l) == "worktree").unwrap();
-        let statuses: Vec<&Value> = log[last_list..].iter().filter(|l| subcommand(l) == "status").collect();
-        assert!(
-            !statuses.is_empty() && statuses.iter().all(|l| touches(l, &a)),
-            "{statuses:?}"
-        );
+        // Per worktree on Windows: G5 ran only in A for this refresh (its G5 ends after its G3 is logged).
+        let statuses = wait_for("the refresh's G5", PATIENCE, || {
+            let log = inst.git_shim_log();
+            let last_list = log.iter().rposition(|l| subcommand(l) == "worktree")?;
+            let statuses: Vec<Value> = log[last_list..]
+                .iter()
+                .filter(|l| subcommand(l) == "status")
+                .cloned()
+                .collect();
+            (!statuses.is_empty()).then_some(statuses)
+        });
+        assert!(statuses.iter().all(|l| touches(l, &a)), "{statuses:?}");
     }
 
     // Five marks in one burst: one refresh.
@@ -183,6 +192,9 @@ fn unfocused_ten_minutes_no_git() {
     let other = Repo::at(&inst.path("q"), "q");
     ok(&inst, &["project", "add", &s(&other.root)]);
     settle("the other project's add", 2, || lists(&inst, &other.root));
+    // A barrier: an explicit refresh returns only after any refresh in flight (the adds' status scans may
+    // still run after their G3 was logged) and its own are applied, so no git runs from here on.
+    ok(&inst, &["worktree", "list", "--refresh"]);
     let clock = inst.clock();
     let mut app = TestApp::connect(&inst);
     app.subscribe();
@@ -190,38 +202,39 @@ fn unfocused_ten_minutes_no_git() {
     let block = s(&inst.helper("zk-test-block"));
     app.terminal(&[&block], Some(&repo.root));
     let quiet = inst.git_shim_log().len();
+    let log_from = inst.core_log().len();
     emit(&inst, &mut app, &a, D);
     for _ in 0..10 {
         clock.advance(Duration::from_secs(60));
     }
     settle("no git while unfocused", quiet, || inst.git_shim_log().len());
+    let unfocused_log = inst.core_log().get(log_from..).unwrap_or_default().to_owned();
     assert!(
-        !inst.core_log().contains("git "),
-        "core.log has no git span:\n{}",
-        inst.core_log()
+        !unfocused_log.contains("git "),
+        "core.log has no git span:\n{unfocused_log}"
     );
 
     // The next focus refreshes the stale worktree and the selection in one pass.
     view(&mut app, true, &project);
-    settle("one refresh on focus", 3, || lists(&inst, &repo.root));
+    settle("one refresh on focus", 4, || lists(&inst, &repo.root));
 
     // The fallback: the selected project every 60 s while focused, never another one.
-    for (minute, n) in [(1, 4), (2, 5)] {
+    for (minute, n) in [(1, 5), (2, 6)] {
         clock.advance(Duration::from_secs(60));
         settle(&format!("the fallback at {minute} min"), n, || lists(&inst, &repo.root));
     }
     assert_eq!(
         lists(&inst, &other.root),
-        2,
+        3,
         "the timer never refreshes another project"
     );
 
     // Unfocused again: the timer is cleared; an explicit request still runs.
     view(&mut app, false, &project);
     clock.advance(Duration::from_secs(600));
-    settle("no timer while unfocused", 5, || lists(&inst, &repo.root));
+    settle("no timer while unfocused", 6, || lists(&inst, &repo.root));
     ok(&inst, &["worktree", "list", "--refresh", "--project", "app"]);
-    assert_eq!(lists(&inst, &repo.root), 6);
+    assert_eq!(lists(&inst, &repo.root), 7);
     assert_read_only(&inst);
 }
 
@@ -300,11 +313,10 @@ fn refresh_runs_read_only_commands() {
     // The explicit refresh returns once its run (or the rerun it joined) is applied.
     ok(&inst, &["worktree", "list", "--refresh"]);
     ok(&inst, &["worktree", "list"]);
+    // Triggers arriving while a refresh runs merge into its one rerun, so only the add's two listings and the
+    // explicit request's are certain.
     let n = lists(&inst, &repo.root);
-    assert!(
-        n >= 4,
-        "add, focus, the event and the explicit request each listed: {n}"
-    );
+    assert!(n >= 3, "the add listed twice and the explicit request once: {n}");
     settle("the last refresh", n, || lists(&inst, &repo.root));
     assert_read_only(&inst);
 }

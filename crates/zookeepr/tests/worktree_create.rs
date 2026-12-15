@@ -2,7 +2,8 @@
 //! `origin/<default>` (AC-WTREE-01), best-effort fetch (02), base fallbacks (04), the default-branch probe order
 //! (05), invalid names and flags (07), the sibling location (08), path conflicts (09), existing local (10) and
 //! remote (11) branches, a taken new-branch name (12), reuse of a checkout anywhere (13) and concurrent creates
-//! (14). The daemon's `git` is the testkit's `git-shim` (`just e2e-build`).
+//! (14), and a worktree listed midway through a plain `git worktree add` being listed again (M2.P9). The daemon's
+//! `git` is the testkit's `git-shim` (`just e2e-build`).
 #![cfg(all(feature = "test-hooks", any(target_os = "linux", windows)))]
 
 mod git_fixture;
@@ -11,8 +12,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use git_fixture::{Repo, git_command, output, s, subcommand, tree_digest};
-use serde_json::Value;
-use zookeepr_testkit::Instance;
+use serde_json::{Value, json};
+use zookeepr_proto::frame::{Frame, Kind};
+use zookeepr_testkit::{Hold, Instance, PATIENCE, TestApp, wait_for};
 
 fn instance() -> Instance {
     git_fixture::serve(Instance::builder().git_shim())
@@ -488,6 +490,77 @@ fn reuse_checkout_anywhere() {
         (&main["created"], &main["worktree"]["main"]),
         (&Value::Bool(false), &Value::Bool(true))
     );
+}
+
+#[test]
+fn listing_midway_through_an_add_is_listed_again() {
+    // A refresh whose G3 lands while a plain `git worktree add` holds its `initializing` lock records a transient
+    // entry; the core lists the project again (debounced while focused), so the entry does not stay stale. The
+    // shim holds the daemon's G3 while the test puts the worktree in that state.
+    let inst = git_fixture::serve(
+        Instance::builder()
+            .git_shim()
+            .virtual_clock()
+            .bootstrap_env("SHIM_GATE", "test/gate"),
+    );
+    let (repo, project) = project(&inst, "a");
+    let listings = |inst: &Instance| {
+        inst.git_shim_log()
+            .iter()
+            .filter(|l| has_run(l, &["worktree", "list"]))
+            .count()
+    };
+    let mut app = TestApp::connect(&inst);
+    app.subscribe();
+    app.ok(
+        "app.view",
+        json!({"visible": true, "focused": true, "selected_project": project}),
+    );
+    // The add's and the focus refresh's listings, settled.
+    wait_for("the startup listings", PATIENCE, || {
+        (listings(&inst) >= 3).then_some(())
+    });
+    let quiet = listings(&inst);
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    assert_eq!(listings(&inst), quiet, "a refresh still ran");
+
+    let mut hold = Hold::new(inst.home());
+    let gate = inst.path("test").join("gate");
+    fs::write(&gate, format!("{}\nlist\n", hold.arg())).unwrap();
+    let request = json!({"id": 9_000, "m": "worktree.list", "p": {"refresh": true}});
+    app.send(&Frame::new(0, Kind::Msg, serde_json::to_vec(&request).unwrap()).unwrap());
+    hold.wait_reached();
+    fs::remove_file(&gate).unwrap();
+    // Midway through the add: git's own `initializing` lock is on the new worktree (`worktree lock --reason`
+    // works on every supported git; `add --reason` is newer than 2.31). The daemon's G3 is held meanwhile, so it only
+    // ever sees the locked state.
+    let path = sibling(&repo, "midway");
+    repo.git(&repo.root, &["worktree", "add", "-q", "-b", "feat/m", &s(&path)]);
+    repo.git(&repo.root, &["worktree", "lock", "--reason", "initializing", &s(&path)]);
+    hold.release();
+    let seen = ok(&inst, &["worktree", "list", "--refresh", "--project", "app"]);
+    let row = |list: &Value| {
+        list.as_array()
+            .unwrap()
+            .iter()
+            .find(|w| w["path"] == s(&path))
+            .cloned()
+            .unwrap_or(Value::Null)
+    };
+    assert_eq!(
+        row(&seen)["locked"],
+        "initializing",
+        "the listing landed midway: {seen}"
+    );
+
+    // The add finishes; nothing else asks for git, yet the debounced re-list picks the worktree up.
+    repo.git(&repo.root, &["worktree", "unlock", &s(&path)]);
+    inst.clock().advance(std::time::Duration::from_millis(300));
+    wait_for("the worktree listed again", PATIENCE, || {
+        let now = ok(&inst, &["worktree", "list", "--project", "app"]);
+        let w = row(&now);
+        (w["branch"] == "feat/m" && w.get("locked").is_none()).then_some(())
+    });
 }
 
 #[test]

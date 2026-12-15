@@ -417,3 +417,56 @@ fn an_omitted_project_is_the_callers() {
     assert_eq!(nowhere.code, ErrorCode::ProjectNotFound);
     assert_eq!(nowhere.hint.as_deref(), Some("pass --project"));
 }
+
+#[test]
+fn hiding_keeps_the_worktree_and_forgets_its_terminals() {
+    let mut ws = with_login();
+    let login = id("/src/app.worktrees/feat-login");
+    ws.terminals.push(term(2, "/src/app"));
+    let done = ws.set_worktree_hidden(&login, true).unwrap();
+    assert_eq!(done.terminals_closed, [TermId::from_u32(7)]);
+    assert_eq!(
+        kinds(&done.events),
+        ["project app", "worktree /src/app.worktrees/feat-login"]
+    );
+    assert_eq!(ws.terminals.len(), 1, "other worktrees' terminals stay");
+    let listed = ws.worktrees(Some("app")).unwrap();
+    assert_eq!(listed.len(), 2, "worktree list still shows it");
+    assert!(listed[1].hidden && !listed[0].hidden);
+    assert!(ws.projects[0].worktrees[1].hidden, "persisted in the metadata");
+    // Again: nothing changes.
+    assert_eq!(ws.set_worktree_hidden(&login, true).unwrap(), SyncOutcome::default());
+    // A listing keeps it hidden.
+    ws.sync_worktrees(
+        "app",
+        &[
+            on("/src/app", "main"),
+            on("/src/app.worktrees/feat-login", "feat/login"),
+        ],
+    )
+    .unwrap();
+    assert!(ws.worktrees(Some("app")).unwrap()[1].hidden);
+    // Back: listed again, no terminal is touched.
+    ws.terminals.push(term(3, "/src/app.worktrees/feat-login"));
+    let back = ws.set_worktree_hidden(&login, false).unwrap();
+    assert!(back.terminals_closed.is_empty());
+    assert_eq!(back.events.len(), 2);
+    assert_eq!(ws.terminals.len(), 2);
+    assert!(!ws.worktrees(Some("app")).unwrap()[1].hidden);
+}
+
+#[test]
+fn the_main_checkout_is_never_hidden() {
+    let mut ws = with_login();
+    let err = ws.set_worktree_hidden(&id("/src/app"), true).unwrap_err();
+    assert_eq!(err.code, ErrorCode::IsMainWorktree);
+    // Showing it is a no-op.
+    assert_eq!(
+        ws.set_worktree_hidden(&id("/src/app"), false).unwrap(),
+        SyncOutcome::default()
+    );
+    assert_eq!(
+        ws.set_worktree_hidden("w_00000000", true).unwrap_err().code,
+        ErrorCode::WorktreeNotFound
+    );
+}

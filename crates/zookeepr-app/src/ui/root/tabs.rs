@@ -1,0 +1,404 @@
+//! The tab strip's wiring (M1.U13, M1.U14): the selected project's tabs, selection and the attached views, new,
+//! close (behind the close dialog), cycle, move and rename, and the `Exited with code N` bar's Restart.
+
+use gpui::{AppContext as _, Context, Focusable as _, Window};
+use zookeepr_proto::msg::TerminalInfo;
+
+use super::RootView;
+use crate::ui::close_confirm::{ConfirmEvent, ConfirmView};
+use crate::ui::tabs::TabsEvent;
+use crate::ui::titlebar;
+use crate::vm::close::{
+    ACTION_CLOSE_TAB, ACTION_RESTART, Action, Dialog, QuitProgress, QuitStop, TabClose, TabFacts, tab_close,
+};
+use crate::vm::conn_state::{ViewInput, view_for};
+use crate::vm::palette::{Palette, Step};
+use crate::vm::projects::tab_worktree;
+use crate::vm::tabs::{self as tabs_vm, Harness, Move, PendingTab, StripInput, TabInput};
+
+impl RootView {
+    /// The current worktree's tabs (every tab while there is no project).
+    fn visible_terminals(&self, cx: &gpui::App) -> Vec<TerminalInfo> {
+        let Some(s) = self.session.as_ref() else {
+            return Vec::new();
+        };
+        let terminals = &s.env().terminals;
+        let tree = self.projects.read(cx).tree();
+        if tree.count().is_none() {
+            return terminals.clone();
+        }
+        tree.tabs_of_selected(terminals, |t| tab_worktree(&t.worktree, &t.cwd))
+            .into_iter()
+            .cloned()
+            .collect()
+    }
+
+    /// Rebuilds the strip; keeps the visible tab when it is still listed, else shows the worktree's remembered tab
+    /// (AC-RAIL-19), else the first. The strip's first worktree (the tree filled after the tabs) shows its
+    /// remembered tab even over a listed one.
+    pub(super) fn refresh_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let terminals = self.visible_terminals(cx);
+        let worktree = self.projects.read(cx).tree().selected_id().map(str::to_owned);
+        let Some(s) = self.session.as_mut() else { return };
+        let remembered = worktree
+            .as_deref()
+            .and_then(|w| self.ui.remembered_tab(&s.env().spec.id, w))
+            .filter(|tab| terminals.iter().any(|t| t.id.as_str() == *tab))
+            .map(str::to_owned);
+        let first_worktree = s.strip_worktree.is_none() && worktree.is_some();
+        s.strip_worktree = worktree;
+        let ids: Vec<String> = s.env().terminals.iter().map(|t| t.id.as_str().to_owned()).collect();
+        let pending = &s.pending;
+        s.mirrors
+            .retain(|id| pending.contains(id) || ids.iter().any(|t| t == id));
+        // The selected environment's pending tabs follow its tabs, where their terminals will appear.
+        let pending: Vec<String> = s.pending.of_env(s.selected).map(|p| p.key.clone()).collect();
+        let keep = s
+            .active
+            .as_deref()
+            .filter(|a| {
+                pending.iter().any(|p| p == a) || (!first_worktree && terminals.iter().any(|t| t.id.as_str() == *a))
+            })
+            .map(str::to_owned);
+        let active = keep
+            .or(remembered)
+            .or_else(|| terminals.first().map(|t| t.id.as_str().to_owned()));
+        if active != s.active {
+            self.select_tab(active.clone(), window, cx);
+        }
+        let label = self.worktree_label(cx);
+        let Some(s) = self.session.as_mut() else { return };
+        let mut input = StripInput::new(titlebar::chrome(window));
+        input.tabs = terminals
+            .iter()
+            .map(|t| TabInput {
+                id: t.id.as_str().to_owned(),
+                harness: Harness::Shell,
+                name: t.title.clone(),
+                osc_title: None,
+                user_title: None,
+                status: None,
+            })
+            .chain(pending.into_iter().map(|key| TabInput {
+                id: key,
+                harness: Harness::Shell,
+                name: Harness::Shell.name().to_owned(),
+                osc_title: None,
+                user_title: None,
+                status: None,
+            }))
+            .collect();
+        input.active = active;
+        input.worktree_label = label;
+        s.strip = input.clone();
+        s.tabs.update(cx, |tabs, cx| tabs.set_input(input, cx));
+        cx.notify();
+    }
+
+    /// Makes `id` the visible tab: its mirror exists before the attach goes out; the attach plan detaches the
+    /// LRU's overflow.
+    pub(super) fn select_tab(&mut self, id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        let keymap = self.keymap.clone();
+        let zoom = self.ui.zoom_state().terminal;
+        let font = self.font;
+        let Some(s) = self.session.as_mut() else { return };
+        if let Some(id) = &id {
+            let open = s.envs[s.selected].state.accepts_input();
+            s.mirrors.ensure(id, &keymap, font, zoom, &s.grid, open, window, cx);
+        }
+        let grid = s.grid.get();
+        let conn = &mut s.envs[s.selected];
+        // A pending tab has no terminal to attach yet: the previous tab only stops being the visible one.
+        let attach = id.as_deref().filter(|id| !s.pending.contains(id));
+        let freed = conn.show(attach, grid);
+        s.mirrors.drop_ids(&freed);
+        let plan = conn.plan.clone();
+        s.mirrors.show(&plan, cx);
+        s.active = id.clone();
+        // The worktree's visible tab, for the next start (AC-RAIL-19); a pending tab has no terminal id yet.
+        let conn = &s.envs[s.selected];
+        let env = conn.spec.id.clone();
+        let tab = id
+            .as_deref()
+            .and_then(|id| conn.terminals.iter().find(|t| t.id.as_str() == id))
+            .cloned();
+        if self.palette.is_none() && self.dialog.is_none() {
+            match &id {
+                Some(id) => s.mirrors.focus(id, window, cx),
+                // The focused view may be gone with its tab: global chords still reach the root.
+                None => window.focus(&self.focus, cx),
+            }
+        }
+        let worktree = self.projects.read(cx).tree().selected().cloned();
+        if let (Some(tab), Some(worktree)) = (tab, worktree)
+            && tab_worktree(&tab.worktree, &tab.cwd) == worktree.path.as_str()
+            && self.ui.remembered_tab(&env, worktree.id.as_str()) != Some(tab.id.as_str())
+        {
+            self.ui.record_tab(&env, worktree.id.as_str(), tab.id.as_str());
+            self.changed(cx);
+        }
+        self.push_views(window, cx);
+        cx.notify();
+    }
+
+    /// `app.view` on every connection (AC-PROTO-38).
+    pub(super) fn push_views(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let project = self
+            .projects
+            .read(cx)
+            .tree()
+            .selected_project()
+            .map(|p| p.project.id.as_str().to_owned());
+        let focused = window.is_window_active();
+        let Some(s) = self.session.as_mut() else { return };
+        let selected_env = s.env().spec.id.clone();
+        let input = ViewInput {
+            shown: true,
+            focused,
+            selected_env: &selected_env,
+            selected_project: project.as_deref(),
+            visible_terminal: s.active.as_deref(),
+        };
+        let input = ViewInput {
+            visible_terminal: input.visible_terminal.filter(|id| !s.pending.contains(id)),
+            ..input
+        };
+        let views: Vec<_> = s.envs.iter().map(|e| view_for(&e.spec.id, &input)).collect();
+        for (conn, view) in s.envs.iter_mut().zip(views) {
+            conn.push_view(view);
+        }
+    }
+
+    /// `tab.new` and `+`: a shell in the current worktree (the core's home without a project).
+    pub(super) fn new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let root = self
+            .projects
+            .read(cx)
+            .tree()
+            .selected()
+            .map(|w| w.path.as_str().to_owned());
+        self.open_tab(root.as_deref(), window, cx);
+    }
+
+    /// `terminal.new` in `cwd` behind a pending tab, selected and focused at once: keys typed before the terminal
+    /// exists wait in it and go out after its first paint, never to the previous tab. False when nothing was sent.
+    pub(super) fn open_tab(&mut self, cwd: Option<&str>, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(s) = self.session.as_mut() else { return false };
+        let env = s.selected;
+        let Some(request) = s.envs[env].new_terminal(cwd) else {
+            return false;
+        };
+        let key = s.pending.open(env, request, s.active.clone());
+        self.select_tab(Some(key), window, cx);
+        self.refresh_tabs(window, cx);
+        true
+    }
+
+    /// Pending tabs whose terminal will not exist: their views and held keys go, and the tab that was visible
+    /// before the first of them shows again (else the strip's first).
+    pub(super) fn drop_pending(&mut self, over: Vec<PendingTab>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = self.session.as_mut() else { return };
+        let keys: Vec<String> = over.iter().map(|p| p.key.clone()).collect();
+        s.mirrors.drop_ids(&keys);
+        if s.active.as_ref().is_some_and(|a| keys.contains(a)) {
+            let exists = |id: &str| s.pending.contains(id) || s.env().terminals.iter().any(|t| t.id.as_str() == id);
+            let previous = over.into_iter().find_map(|p| p.previous).filter(|p| exists(p));
+            s.active = None;
+            self.select_tab(previous, window, cx);
+        }
+        self.refresh_tabs(window, cx);
+    }
+
+    /// `tab.close`, `×`: a running tab's foreground program is read first (`terminal.list`), then
+    /// [`Self::decide_close`] runs on the answer; an exited one is decided at once.
+    pub(super) fn close_tab(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = self.session.as_mut() else { return };
+        let Some(running) = s
+            .env()
+            .terminals
+            .iter()
+            .find(|t| t.id.as_str() == id)
+            .map(|t| t.running)
+        else {
+            return;
+        };
+        if running {
+            s.envs[s.selected].check_close(id);
+        } else {
+            self.decide_close(id, window, cx);
+        }
+    }
+
+    /// Closes at once, or asks first when the tab runs something that closing would stop.
+    pub(super) fn decide_close(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let worktree = self
+            .projects
+            .read(cx)
+            .tree()
+            .selected()
+            .map(|w| w.display_name().to_owned());
+        let Some(s) = self.session.as_ref() else { return };
+        let Some(info) = s.env().terminals.iter().find(|t| t.id.as_str() == id) else {
+            return;
+        };
+        let worktree = worktree.unwrap_or_else(|| s.env().spec.name.clone());
+        let facts = TabFacts {
+            id,
+            harness: Harness::Shell,
+            status: None,
+            running: info.running,
+            foreground_child: info.foreground.as_deref(),
+            worktree: &worktree,
+        };
+        match tab_close(&facts) {
+            TabClose::Now(action) => self.perform(action, cx),
+            TabClose::Confirm(dialog) => self.open_dialog(dialog, window, cx),
+        }
+    }
+
+    /// A decided (or confirmed) destructive action.
+    fn perform(&mut self, action: Action, cx: &mut Context<Self>) {
+        if matches!(
+            action,
+            Action::RemoveWorktree(_) | Action::RemoveProject { .. } | Action::HideWorktree(_)
+        ) {
+            self.send_removal(action, cx);
+            return;
+        }
+        let Some(s) = self.session.as_mut() else { return };
+        match action {
+            Action::CloseTab { id } => {
+                s.envs[s.selected].close_terminal(&id);
+            }
+            Action::QuitAndStop => {
+                let envs = s.rail.read(cx).model().envs.clone();
+                let quit = QuitStop::new(&envs);
+                for target in quit.targets() {
+                    if let Some(conn) = s.envs.iter_mut().find(|e| e.spec.id == target) {
+                        conn.stop_core();
+                    }
+                }
+                let progress = quit.progress();
+                s.quit = Some(quit);
+                if progress == QuitProgress::Exit {
+                    cx.quit();
+                }
+            }
+            Action::RemoveWorktree(_) | Action::RemoveProject { .. } | Action::HideWorktree(_) => {}
+        }
+    }
+
+    pub(super) fn open_dialog(&mut self, dialog: Dialog, window: &mut Window, cx: &mut Context<Self>) {
+        let view = cx.new(|cx| ConfirmView::new(dialog, cx));
+        cx.subscribe_in(&view, window, |this, view, event: &ConfirmEvent, window, cx| {
+            let ConfirmEvent::Resolved(resolution) = *event;
+            let view = view.read(cx);
+            let action = view.dialog().action_for(resolution, view.state().checked());
+            this.dialog = None;
+            this.restore_invoker(window, cx);
+            if let Some(action) = action {
+                this.perform(action, cx);
+            }
+            cx.notify();
+        })
+        .detach();
+        self.note_invoker(window, cx);
+        window.focus(&view.focus_handle(cx), cx);
+        self.dialog = Some(view);
+        cx.notify();
+    }
+
+    /// `tab.next` / `tab.prev`, wrapping.
+    pub(super) fn cycle_tab(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let ids = self.tab_ids(cx);
+        let Some(s) = self.session.as_ref() else { return };
+        if ids.is_empty() {
+            return;
+        }
+        let at = s
+            .active
+            .as_ref()
+            .and_then(|a| ids.iter().position(|i| i == a))
+            .unwrap_or(0);
+        let next = if forward {
+            (at + 1) % ids.len()
+        } else {
+            (at + ids.len() - 1) % ids.len()
+        };
+        self.select_tab(Some(ids[next].clone()), window, cx);
+        self.refresh_tabs(window, cx);
+    }
+
+    pub(super) fn tabs_event(&mut self, event: TabsEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match event {
+            TabsEvent::Activate(id) => {
+                self.select_tab(Some(id), window, cx);
+                self.refresh_tabs(window, cx);
+            }
+            TabsEvent::Close(id) => self.close_tab(&id, window, cx),
+            TabsEvent::NewTab(_) => self.new_tab(window, cx),
+            TabsEvent::Choose(chooser) => self.open_chooser(chooser, window, cx),
+            TabsEvent::ShowPanel => self.toggle_panel(cx),
+            TabsEvent::CloseWindow => window.remove_window(),
+            TabsEvent::Moved => self.follow_strip(cx),
+        }
+    }
+
+    /// A tab moved in the strip (drag, `tab.move_left/right`): the environment's tab list takes the strip's order,
+    /// since the daemon sends no event for it and the next refresh rebuilds the strip from that list.
+    fn follow_strip(&mut self, cx: &mut Context<Self>) {
+        let ids = self.tab_ids(cx);
+        if let Some(s) = self.session.as_mut() {
+            let terminals = &mut s.envs[s.selected].terminals;
+            tabs_vm::follow_strip(terminals, |t: &TerminalInfo| t.id.as_str(), &ids);
+        }
+    }
+
+    /// `tab.move_left` / `tab.move_right` on the visible tab (AC-TABS-24); a pending tab has no order yet.
+    pub(super) fn move_tab(&mut self, direction: Move, cx: &mut Context<Self>) {
+        if let Some(s) = &self.session
+            && !s.active.as_deref().is_some_and(|a| s.pending.contains(a))
+        {
+            s.tabs.update(cx, |tabs, cx| tabs.move_active(direction, cx));
+        }
+    }
+
+    /// `tab.rename`: the palette text step over the visible tab's title, selected (AC-TABS-23); a pending tab has
+    /// no terminal to rename yet.
+    pub(super) fn open_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = &self.session else { return };
+        let Some(prompt) = s
+            .active
+            .as_deref()
+            .filter(|a| !s.pending.contains(a))
+            .and_then(|id| s.tabs.read(cx).rename_prompt(id))
+        else {
+            return;
+        };
+        let palette = Palette::text(Step::RenameTab(prompt.id), &prompt.query);
+        self.open_text(palette, true, window, cx);
+    }
+
+    /// The exited bar's action `label` on tab `id` (AC-STATE-16).
+    pub(super) fn exited_action(&mut self, label: &str, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        match label {
+            ACTION_CLOSE_TAB => self.close_tab(id, window, cx),
+            ACTION_RESTART => self.restart_tab(id, window, cx),
+            _ => {}
+        }
+    }
+
+    /// Restart of an exited tab: a new shell where the tab belongs (its worktree), replacing the exited one.
+    fn restart_tab(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = self.session.as_ref() else { return };
+        let Some(info) = s.env().terminals.iter().find(|t| t.id.as_str() == id) else {
+            return;
+        };
+        let cwd = tab_worktree(&info.worktree, &info.cwd).to_owned();
+        if self.open_tab(Some(&cwd), window, cx)
+            && let Some(s) = self.session.as_mut()
+        {
+            s.envs[s.selected].close_terminal(id);
+        }
+    }
+}

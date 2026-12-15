@@ -32,6 +32,7 @@ use crate::core::dispatch::{
 use crate::core::queue::{OutQueue, Pop, Push};
 use crate::git::resolve;
 use crate::model::{Choices, Outcome};
+use crate::term::ExitWait;
 use crate::term::attach::Outlet;
 
 /// Stack size of every client thread (PLAN §Threading model).
@@ -364,6 +365,10 @@ fn perform(id: ClientId, role: Option<Role>, action: Action, queue: &Arc<ClientQ
             sent
         }
         Action::AdvanceClock { id: request, ms } => reply(queue, clock_reply(request, shared.advance_clock(ms))),
+        Action::Release(request, point) => {
+            let released = shared.holds.release(&point);
+            reply(queue, result(request, Ok(super::hold::ReleaseResult { released })))
+        }
         Action::Complete { id: request, listing } => offload(id, request, queue, shared, move |_| {
             result(request, Ok(fs_list::complete(&listing)))
         }),
@@ -375,7 +380,7 @@ fn perform(id: ClientId, role: Option<Role>, action: Action, queue: &Arc<ClientQ
 }
 
 /// The answer to `project.add` once performed: the project plus `focused` (whether the attached app was asked to
-/// show it); its events are published first.
+/// show it); its events were published by the caller, under the model lock.
 fn added(
     request: u64,
     params: &ProjectAdd,
@@ -393,7 +398,6 @@ fn added(
             None,
             None,
         ));
-    shared.projects.publish(&done.events);
     let value = serde_json::to_value(&done.value)
         .map(|mut value| {
             value["focused"] = Value::Bool(focused);
@@ -463,6 +467,8 @@ fn project(request: u64, op: ProjectOp, shared: &Shared) -> Response {
     }
     // A removed project's terminals end once its removal is durable (M2.P7).
     let mut ended: Option<(String, Vec<TerminalId>)> = None;
+    // A hidden worktree's terminals end once the change is durable.
+    let mut hidden_closed: Vec<TerminalId> = Vec::new();
     let mut guard = shared.projects.lock();
     let Some(model) = guard.as_mut() else {
         return result::<Value>(
@@ -476,7 +482,10 @@ fn project(request: u64, op: ProjectOp, shared: &Shared) -> Response {
     let outcome = match op {
         ProjectOp::List => return result(request, Ok(model.list_projects())),
         ProjectOp::Add(params) => {
-            let done = model.add_project(&params.path, params.name.as_deref(), params.folder);
+            let mut done = model.add_project(&params.path, params.name.as_deref(), params.folder);
+            if let Ok(done) = &mut done {
+                shared.projects.publish(&std::mem::take(&mut done.events));
+            }
             drop(guard);
             return added(request, &params, done, shared);
         }
@@ -539,6 +548,14 @@ fn project(request: u64, op: ProjectOp, shared: &Shared) -> Response {
             .select_worktree(&params.id, &caller)
             .and_then(|w| model.move_worktree(w.id.as_str(), &params.group))
             .map(|done| (serde_json::to_value(done.value), done.events)),
+        ProjectOp::WorktreeHide(params, caller) => {
+            model.workspace().select_worktree(&params.id, &caller).and_then(|w| {
+                let done = model.set_worktree_hidden(w.id.as_str(), params.hidden)?;
+                hidden_closed = done.value;
+                let record = model.worktrees(None)?.into_iter().find(|r| r.id == w.id);
+                Ok((serde_json::to_value(record), done.events))
+            })
+        }
         ProjectOp::GroupCreate(params, caller) => model
             .workspace()
             .project_or_caller(&params.project, &caller)
@@ -581,20 +598,23 @@ fn project(request: u64, op: ProjectOp, shared: &Shared) -> Response {
     };
     // Metadata changes are debounced: the timer publishes them.
     let pending = model.writer().wait_ms();
+    if let Ok((_, events)) = &outcome {
+        shared.projects.publish(events);
+    }
     drop(guard);
     shared.projects.arm_flush(pending);
+    if !hidden_closed.is_empty() {
+        shared.terminals.discard(&hidden_closed, ExitWait::real(CLOSE_WAIT));
+    }
     if let Some((root, terminals)) = ended {
-        shared.terminals.discard(&terminals, CLOSE_WAIT);
+        shared.terminals.discard(&terminals, ExitWait::real(CLOSE_WAIT));
         shared.git.forget(shared, &root);
     }
     match outcome {
-        Ok((value, events)) => {
-            shared.projects.publish(&events);
-            result(
-                request,
-                value.map_err(|err| ErrorBody::new(ErrorCode::Internal, err.to_string())),
-            )
-        }
+        Ok((value, _)) => result(
+            request,
+            value.map_err(|err| ErrorBody::new(ErrorCode::Internal, err.to_string())),
+        ),
         Err(err) => result::<Value>(request, Err(err)),
     }
 }

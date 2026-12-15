@@ -41,6 +41,7 @@ config_must_exclude = [
   "crates/zookeepr/src/pty/mod.rs",        # platform syscalls (win_plan.rs beside them is logic)
   "crates/zookeepr/src/pty/unix.rs",
   "crates/zookeepr/src/pty/windows.rs",
+  "crates/zookeepr/src/pty/windows/**",
   "crates/zookeepr/src/ipc/platform/**",   # platform syscalls
   "crates/zookeepr-app/src/ui/**",         # GPUI rendering
   "**/bindings_*.rs",                      # generated bindings
@@ -55,6 +56,7 @@ must_exclude = [
   "crates/zookeepr/src/pty/mod.rs",         # platform syscalls
   "crates/zookeepr/src/pty/unix.rs",
   "crates/zookeepr/src/pty/windows.rs",
+  "crates/zookeepr/src/pty/windows/**",
   "crates/zookeepr/src/ipc/platform/**",   # platform syscalls
   "crates/zookeepr/src/ipc/bridge.rs",            # IO shell; decisions live in core/
   "crates/zookeepr/src/ipc/client.rs",
@@ -90,6 +92,7 @@ must_exclude = [
   "**/bindings_*.rs",                      # generated bindings
   "**/tests.rs",                           # unit-test modules
   "**/*_tests.rs",                         # unit-test modules
+  "**/tests/**",                           # unit-test module trees (e.g. vm/tree/tests/)
   "crates/zookeepr-app/src/font_files.rs", # embedded font bytes, hashes and licence table (data, tested by hash checks)
   "crates/zookeepr-app/src/win_job.rs",    # Windows job objects and CREATE_NO_WINDOW spawn (syscalls)
   "crates/zookeepr-app/src/open_path.rs",  # file manager spawn IO shell; decision in reveal_plan.rs

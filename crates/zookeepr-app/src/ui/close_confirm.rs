@@ -23,6 +23,13 @@ const BUTTONS_MARGIN_TOP: f32 = 24.0;
 const BUTTONS_GAP: f32 = 8.0;
 const BUTTON_HEIGHT: f32 = 28.0;
 const BUTTON_PADDING_X: f32 = 12.0;
+/// `metrics.dialog.option_*`: the checkbox row.
+const OPTION_MARGIN_TOP: f32 = 12.0;
+const OPTION_BOX: f32 = 14.0;
+const OPTION_GAP: f32 = 8.0;
+/// `status.done.glyph`: codicon check, the checked mark.
+const CHECK_GLYPH: char = '\u{eab2}';
+const CHECK_SIZE: f32 = 12.0;
 /// `type.roles.dialog_title` / `dialog_body` / `button`.
 const TITLE_SIZE: f32 = 15.0;
 const BODY_SIZE: f32 = 13.0;
@@ -78,6 +85,44 @@ impl ConfirmView {
         cx.notify();
     }
 
+    fn toggle(&mut self, cx: &mut Context<Self>) {
+        self.state.toggle();
+        cx.notify();
+    }
+
+    /// The checkbox row (`dialog.option`): a `line_strong` square (`fg_strong` while focused) with the check when
+    /// checked, then its label.
+    fn option(&self, label: String, cx: &mut Context<Self>) -> impl IntoElement {
+        let focused = self.state.focus() == Button::Option;
+        let mark = div()
+            .size(px(OPTION_BOX))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .border(px(theme::HAIRLINE))
+            .border_color(if focused { theme::FG_STRONG } else { theme::LINE_STRONG })
+            .rounded(px(theme::RADIUS_MAX))
+            .text_size(px(CHECK_SIZE))
+            .text_color(theme::FG_STRONG)
+            .children(self.state.checked().then(|| CHECK_GLYPH.to_string()));
+        ui_id(
+            div()
+                .id("dialog.option")
+                .mt(px(OPTION_MARGIN_TOP))
+                .flex()
+                .items_center()
+                .gap(px(OPTION_GAP))
+                .text_size(px(BODY_SIZE))
+                .line_height(px(LINE_HEIGHT))
+                .text_color(theme::FG)
+                .child(mark)
+                .child(SharedString::from(label))
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle(cx))),
+            "dialog.option",
+        )
+    }
+
     fn resolve(&mut self, resolution: Resolution, cx: &mut Context<Self>) {
         if !std::mem::replace(&mut self.resolved, true) {
             cx.emit(ConfirmEvent::Resolved(resolution));
@@ -86,7 +131,7 @@ impl ConfirmView {
 
     fn button(&self, button: Button, cx: &mut Context<Self>) -> impl IntoElement {
         let (id, label, ink) = match button {
-            Button::Cancel => (
+            Button::Cancel | Button::Option => (
                 "dialog.btn:cancel",
                 SharedString::from(crate::vm::close::CANCEL),
                 theme::FG,
@@ -100,7 +145,8 @@ impl ConfirmView {
                         .map(|a| a.label.clone())
                         .unwrap_or_default(),
                 ),
-                theme::ERROR.color,
+                // Neutral: `Remove from list` deletes nothing; only the red button is destructive.
+                theme::FG,
             ),
             Button::Confirm => (
                 "dialog.btn:action",
@@ -109,7 +155,7 @@ impl ConfirmView {
             ),
         };
         let focused = self.state.focus() == button;
-        let ink = if focused && button == Button::Cancel {
+        let ink = if focused && button != Button::Confirm {
             theme::FG_STRONG
         } else {
             ink
@@ -174,6 +220,7 @@ impl Render for ConfirmView {
                     .then(|| self.button(Button::Alternate, cx)),
             )
             .child(self.button(Button::Confirm, cx));
+        let option = self.dialog.option.clone().map(|label| self.option(label, cx));
         let dialog = div()
             .id("dialog")
             .w(px(WIDTH))
@@ -187,6 +234,7 @@ impl Render for ConfirmView {
             .occlude()
             .child(title)
             .child(body)
+            .children(option)
             .child(buttons);
         div()
             .absolute()
@@ -204,11 +252,12 @@ impl Render for ConfirmView {
             .child(
                 div()
                     .absolute()
-                    .inset_0()
+                    .top(px(TOP))
+                    .left_0()
+                    .right_0()
                     .flex()
                     .justify_center()
                     .items_start()
-                    .pt(px(TOP))
                     .child(ui_id(dialog, "dialog")),
             )
     }

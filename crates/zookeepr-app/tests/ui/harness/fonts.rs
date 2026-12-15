@@ -3,13 +3,14 @@
 
 use std::{borrow::Cow, sync::LazyLock};
 
-/// `assets/fonts/` files: Geist 400/500/600, JetBrains Mono regular + italic, Symbols Nerd Font Mono.
-pub const FILES: [&str; 6] = [
+/// `assets/fonts/` files: Geist 400/500/600, JetBrains Mono regular + italic + 600, Symbols Nerd Font Mono.
+pub const FILES: [&str; 7] = [
     "Geist-Regular.ttf",
     "Geist-Medium.ttf",
     "Geist-SemiBold.ttf",
     "JetBrainsMono-Variable.ttf",
     "JetBrainsMono-Italic-Variable.ttf",
+    "JetBrainsMono-SemiBold.ttf",
     "SymbolsNerdFontMono-Regular.ttf",
 ];
 

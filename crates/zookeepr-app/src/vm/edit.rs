@@ -28,6 +28,8 @@ pub const CREATE_GROUP: &str = "Create group";
 pub const EMPTY_NAME: &str = "Name can't be empty";
 pub const RESERVED_GROUP: &str = "None is reserved for no group";
 pub const BAD_HEX: &str = "Use six hex digits, like #7fb4ca";
+/// PROPOSED: the chooser returned a file that is no PNG or SVG (GPUI 0.3's chooser cannot filter, AC-MODAL-16).
+pub const NOT_IMAGE: &str = "Choose a PNG or SVG file";
 
 /// `metrics.modal.icon_columns`.
 pub const ICON_COLUMNS: usize = 10;
@@ -607,12 +609,16 @@ impl Edit {
         self.hex_error = None;
     }
 
-    /// The file chooser's answer: a PNG or SVG becomes the icon and the grid shows again.
+    /// The file chooser's answer: a PNG or SVG becomes the icon and the grid shows again; any other file leaves
+    /// everything as it was and says so on the error line.
     pub fn set_image(&mut self, path: &str) {
         let lower = path.to_ascii_lowercase();
         if lower.ends_with(".png") || lower.ends_with(".svg") {
             self.icon = IconPick::Image(path.to_owned());
+            self.error = None;
             self.close_glyphs();
+        } else {
+            self.error = Some(NOT_IMAGE.to_owned());
         }
     }
 

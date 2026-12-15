@@ -19,7 +19,7 @@ use zookeepr_app::ui::root::RootView;
 use zookeepr_app::ui::window::AppConfig;
 use zookeepr_app::vm::config::{ConfigFs, ConfigPaths, Stamp};
 use zookeepr_app::vm::conn_state::Phase;
-use zookeepr_app::vm::keymap::{Chord, Key};
+use zookeepr_app::vm::keymap::{Chord, Key, KeyLayout};
 use zookeepr_app::vm::palette::Mode;
 use zookeepr_app::vm::rail::{Distro, EnvState, NativeOs};
 use zookeepr_app::vm::ui_state::UiState;
@@ -123,7 +123,7 @@ fn ac_tabs_23_rename_through_the_root() {
 }
 
 /// Quick launch (AC-TABS-25, user decision 2026-12-14) against a real core: `Ctrl+Shift+1` opens a shell tab with
-/// no palette step, both as the chord and as GPUI delivers it on a US layout (`Ctrl+!`, Shift dropped).
+/// no palette step, as written and as it arrives on US (`Ctrl+!`) and French (`Ctrl+1`) layouts.
 #[test]
 fn ac_tabs_25_ctrl_shift_1_opens_a_shell() {
     let mut home = Home::new();
@@ -131,8 +131,14 @@ fn ac_tabs_25_ctrl_shift_1_opens_a_shell() {
     app.connected(&mut home);
     app.new_tab_by_and_run("ctrl-shift-1", "echo one", "one");
     assert!(app.read(|r, _| r.palette().is_none()), "no palette step");
-    app.new_tab_by_and_run("ctrl-!", "echo two", "two");
-    assert_eq!(tabs(&mut app).len(), 2);
+    let root = app.root.clone();
+    for (key, run, marker) in [('!', "echo two", "two"), ('1', "echo three", "three")] {
+        let layout = KeyLayout::new([('1', Chord::ctrl(Key::Char(key)))]);
+        let set = |cx: &mut gpui::App| root.update(cx, |r, cx| r.set_key_layout(layout, cx));
+        app.driver.cx.update(set);
+        app.new_tab_by_and_run(&format!("ctrl-{key}"), run, marker);
+    }
+    assert_eq!(tabs(&mut app).len(), 3);
 }
 
 /// AC-TABS-24 through the root: Move tab right at the last tab does nothing; Move tab left moves the visible tab,
@@ -326,24 +332,24 @@ fn text_from_the_previous_tabs_input_handler_reaches_the_switched_to_tab() {
     assert!(!text.contains("via-ime"), "text reached the tab left behind: {text:?}");
 }
 
-/// A `terminal.new` the core refuses (its worktree folder is gone): the keys typed into the pending tab are
-/// dropped with it, never sent to the tab shown before, which shows again.
+/// A `terminal.new` the core refuses (the configured shell does not exist): the keys typed into the pending tab
+/// are dropped with it, never sent to the tab shown before, which shows again.
 #[test]
 fn keys_held_for_a_tab_that_never_starts_are_dropped() {
     let mut home = Home::new();
-    let project = home.root.join("fakehome").join("gone");
-    std::fs::create_dir_all(&project).expect("project dir");
-    let mut app = App::open(&home);
+    let fs = MemFs::default();
+    fs.put("");
+    let mut app = App::open_with_config(&home, Some(config(&fs, Vec::new())));
     app.connected(&mut home);
-    let root = app.root.clone();
-    assert!(run(&mut app.driver, &root, "project.add"));
-    app.driver.type_text(&project.to_string_lossy()).keys("enter");
-    app.wait("the project", |a| {
-        a.read(|r, cx| r.projects().read(cx).tree().selected().is_some())
-    });
     app.new_tab_and_run("echo in", "in");
     let previous = active(&mut app);
-    std::fs::remove_dir_all(&project).expect("remove the project dir");
+    // From now on the core starts a shell that is not there: `core.settings` goes out before the `terminal.new`
+    // on the same link, so the core refuses it.
+    let missing = home.root.join("no-such-shell");
+    let missing = missing.to_string_lossy().replace('\\', "\\\\");
+    fs.put(&format!("[shell]\nunix = \"{missing}\"\nwindows = \"{missing}.exe\"\n"));
+    let root = app.root.clone();
+    assert!(run(&mut app.driver, &root, "config.reload"));
     chord_then_command(&mut app, "echo lost-keys");
     let typed_into = app.read(|r, _| r.active_tab().map(str::to_owned));
     assert!(
@@ -460,10 +466,21 @@ fn m1_u22_tab_keeps_its_project_after_cd() {
     });
     app.new_tab_and_run("echo in", "in");
     let id = active(&mut app);
-    app.driver
-        .type_text(r"cd /tmp && printf '\033]7;file://localhost/tmp\007'")
-        .keys("enter");
-    app.wait("the cwd report", |a| info(a, &id).is_some_and(|t| t.cwd == "/tmp"));
+    // Unix: `/bin/sh` has no integration, so the report is printed by hand. Windows: PowerShell's integration
+    // reports the new location itself (OSC 9;9).
+    #[cfg(unix)]
+    let (command, elsewhere) = (
+        r"cd /tmp && printf '\033]7;file://localhost/tmp\007'".to_owned(),
+        "/tmp".to_owned(),
+    );
+    #[cfg(windows)]
+    let (command, elsewhere) = {
+        let dir = home.root.join("elsewhere");
+        std::fs::create_dir_all(&dir).expect("elsewhere");
+        (format!("cd '{}'", dir.display()), dir.display().to_string())
+    };
+    app.driver.type_text(&command).keys("enter");
+    app.wait("the cwd report", |a| info(a, &id).is_some_and(|t| t.cwd == elsewhere));
     app.driver.capture();
     assert_eq!(tabs(&mut app), [id], "the tab stays in its project");
 }
@@ -537,11 +554,26 @@ fn config(fs: &MemFs, distros: Vec<Distro>) -> AppConfig {
 /// A `core connect` stand-in that never answers (the attempt stays `Starting`); with `marker`, it creates that
 /// file first, so a test sees whether the app ever started it.
 fn silent(label: &str, marker: Option<&Path>) -> Launch {
-    let mut args = vec!["-c".into(), r#"[ -n "$0" ] && touch "$0"; exec cat >/dev/null"#.into()];
-    args.push(marker.map_or_else(Default::default, |m| m.as_os_str().to_owned()));
+    #[cfg(unix)]
+    let (program, args) = {
+        let mut args = vec!["-c".into(), r#"[ -n "$0" ] && touch "$0"; exec cat >/dev/null"#.into()];
+        args.push(marker.map_or_else(Default::default, |m| m.as_os_str().to_owned()));
+        ("/bin/sh", args)
+    };
+    // `cmd /c` takes the rest of its line as one command; `more > nul` swallows stdin until EOF.
+    #[cfg(windows)]
+    let (program, args) = {
+        let touch = marker
+            .map(|m| format!("type nul > {} & ", m.display()))
+            .unwrap_or_default();
+        (
+            "cmd",
+            vec!["/d".into(), "/c".into(), format!("{touch}more > nul").into()],
+        )
+    };
     Launch {
         label: label.into(),
-        program: "/bin/sh".into(),
+        program: program.into(),
         args,
         env: Vec::new(),
         clear_env: false,
@@ -585,20 +617,20 @@ fn ac_state_06_07_stopped_distro_notice_through_the_root() {
         "s-wsl-stopped",
         "interact",
         || {
-            let dir = std::env::temp_dir().join(format!("zkroot-{}", std::process::id()));
-            std::fs::create_dir_all(&dir).expect("temp dir");
+            let dir = crate::harness::test_home(true);
             let marker: PathBuf = dir.join("arch-started");
-            let _ = std::fs::remove_file(&marker);
             let fs = MemFs::default();
             fs.put("");
             let distros = vec![
                 Distro {
                     name: "Ubuntu".into(),
                     state: EnvState::Connected,
+                    guid: None,
                 },
                 Distro {
                     name: "Arch".into(),
                     state: EnvState::Stopped,
+                    guid: None,
                 },
             ];
             let (mut driver, root) = open_root("s-wsl-stopped", config(&fs, distros));

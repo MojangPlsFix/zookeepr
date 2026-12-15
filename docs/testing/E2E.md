@@ -273,7 +273,8 @@ Product timers (idle exit, debounce, reconnect backoff, resume backoff, usage ca
   - `--lines N`;
   - `--split-corpus` (the AC-PROTO-18 corpus, each sequence cut at every byte offset);
   - `--ansi-mix SIZE --seed S` (the 100 MB fixture is generated, never committed);
-  - `--hold-at <offset>` (stops in the middle of a sequence until released on a pipe).
+  - `--hold-at <offset>` (stops in the middle of a sequence until released on a pipe);
+  - `--screen <file>` (writes a screen, writes it again after every terminal resize and runs until killed; the UI harness's FakeCore tabs, `docs/ui/TEST-PLAN.md` §2.3).
 - **`git-shim`**: the recorder from `acceptance/projects-git.md` §Conventions. Its log is collected as an artefact.
 
 ### 2.10 Test hooks used by this plan
@@ -369,8 +370,8 @@ Processes: **APP** `zookeepr-app` (AppDriver) · **BR** `zookeepr core connect` 
 |---|---|---|---|---|---|
 | E2E-01 | First run → project → worktrees (new, local, remote) → agent → blocked → notification → focus → done → seen | APP BR D CLI FH GIT | L, W | fast | M2 (steps 1–4), M3 |
 | E2E-02 | An agent uses the CLI from its terminal to create a worktree and spawn another agent while the window is closed; reopening shows it | APP BR D CLI FH GIT | L, W | fast | M3 |
-| E2E-03 | Close window → terminals keep running → reopen → repaint equal, scrollback intact, split escape | APP BR D | L, W, WSL | fast (L, W) | M1 |
-| E2E-04 | Daemon kill → auto-resume (shells first, agents 2 at a time) → safe mode after 3 crashes → Resume all | APP BR D CLI FH | L, W, WSL | fast (one crash) / full | M1 (step 1), M3 |
+| E2E-03 | Close window → terminals keep running → reopen → repaint equal, scrollback intact, split escape | APP BR D | L, W, WSL | fast (L, W) | M1, M2 (window, tray, relaunch) |
+| E2E-04 | Daemon kill → auto-resume (shells first, agents 2 at a time) → safe mode after 3 crashes → Resume all | APP BR D CLI FH | L, W, WSL | fast (one crash) / full | M1 (step 1), M2 (banner), M3 |
 | E2E-05 | Reboot simulation (boot id change) → tray-only login start → resume without a window | APP BR D FH | L, W | fast (L) | M3 |
 | E2E-06 | Upgrade: build and protocol mismatch → Restart core prompt → guarded `restart_if_idle` (busy, idle, pending work) | APP BR D CLI | L, W | fast (L) | M2 (mismatch), M5 |
 | E2E-07 | Worktree remove refusals (main, dirty, locked, caller inside) and a timeout that leaves the worktree intact | APP BR D CLI FH GIT | L, W | fast (L) | M2, M3 (caller-inside via agent) |
@@ -382,7 +383,7 @@ Processes: **APP** `zookeepr-app` (AppDriver) · **BR** `zookeepr core connect` 
 | E2E-13 | Windows: bundled vs inbox ConPTY, job-object cleanup, breakaway from the app's job | APP BR D CLI FH | W | fast (a, c, e) / full | M2, M3 (agents) |
 | E2E-14 | `cat` of 100 MB in a visible tab without a UI stall | APP BR D | L, W, WSL | fast (10 MB) / full | M2 |
 | E2E-15 | Multi-environment attention ordering, badges, title count and cross-environment notifications | APP BR D FH | L (pseudo-WSL), WSL | fast (L) | M3 |
-| E2E-16 | Lifecycle and quit semantics: tray-only, second launch, Quit, Quit and stop all, no tray host, idle exit | APP BR D CLI | L, W | fast (L) | M2 |
+| E2E-16 | Lifecycle and quit semantics: tray-only, second launch, Quit, Quit and stop all, no tray host, idle exit | APP BR D CLI | L, W | fast (L) | M2, M3 (no notification after Quit, nothing resumed) |
 | E2E-17 | Isolation: a full product run touches nothing outside `<h>`; two homes side by side | APP BR D CLI FH GIT | L, W | fast (L) | M2, M4 (usage part) |
 | E2E-20 | WSL: deploy into a fresh distro home, bridge, mixed native + WSL app, `/mnt/wslg` exclusion | APP BR D WSL GIT | WSL | full | M2, M3 |
 | E2E-21 | WSL: headless CLI start, keepalive with every WSL window closed, interop off | D CLI KA WSL APP | WSL | full | M2, M3 |
@@ -474,6 +475,7 @@ Processes: **APP** `zookeepr-app` (AppDriver) · **BR** `zookeepr core connect` 
 - **Steps:**
   1. **Crash.** `inst.daemon().kill9()`.
      - The app dims the screen and shows the disconnected banner (AC-STATE-08).
+     - The bridge's stdout reaches EOF and the bridge exits within 1 s (AC-PROTO-35).
      - The stale socket is replaced only by the next lock holder (AC-CORE-06).
      - The app's reconnect autostarts the daemon; `core status` shows `start_class:"crash"` (AC-PERSIST-13).
      - The terminal created just before the kill exists in the new daemon (AC-PERSIST-14, one iteration; INT-05 loops it).
@@ -495,7 +497,7 @@ Processes: **APP** `zookeepr-app` (AppDriver) · **BR** `zookeepr core connect` 
 - **Windows:** step 1 uses `TerminateProcess`. No fake `claude.exe` from the old tree is alive when the resume launches (AC-RESUME-24).
 - **WSL:** the same steps in a distro (nightly).
 - **PR fast tier:** steps 1–2 and 4–5; step 3 nightly.
-- **ACs:** AC-CORE-06, AC-PERSIST-13, AC-PERSIST-14, AC-RESUME-01, AC-RESUME-03, AC-RESUME-06, AC-RESUME-07, AC-RESUME-09, AC-RESUME-10, AC-RESUME-11, AC-RESUME-15, AC-RESUME-16, AC-RESUME-19, AC-RESUME-20, AC-RESUME-22, AC-RESUME-23, AC-RESUME-24, AC-AGENT-23, AC-AGENT-40, AC-STATE-08, AC-STATE-09, AC-STATE-10, AC-STATE-14, AC-STATE-15, AC-STATE-21, AC-STAT-08.
+- **ACs:** AC-CORE-06, AC-PROTO-35, AC-PERSIST-13, AC-PERSIST-14, AC-RESUME-01, AC-RESUME-03, AC-RESUME-06, AC-RESUME-07, AC-RESUME-09, AC-RESUME-10, AC-RESUME-11, AC-RESUME-15, AC-RESUME-16, AC-RESUME-19, AC-RESUME-20, AC-RESUME-22, AC-RESUME-23, AC-RESUME-24, AC-AGENT-23, AC-AGENT-40, AC-STATE-08, AC-STATE-09, AC-STATE-10, AC-STATE-14, AC-STATE-15, AC-STATE-21, AC-STAT-08.
 
 #### E2E-05 · Reboot simulation
 
@@ -636,9 +638,9 @@ Processes: **APP** `zookeepr-app` (AppDriver) · **BR** `zookeepr core connect` 
   - no `spawn.lock` taken, no `core serve` started, no `core.lock` or socket created for the bogus path, and the existing daemon's pid and start time are unchanged (AC-CORE-52);
   - the M3 `zookeepr status` form behaves the same (AC-SEC-17).
 - **Reporter:** `printf '{}' | zookeepr usage report-claude` with no daemon exits silently and autostarts nothing (AC-CORE-53, AC-USE-10).
-- **Control:** the identical missing and stale socket with `ZOOKEEPR_SOCKET` unset autostarts exactly one daemon (AC-CORE-03).
+- **Control:** the identical missing and stale socket with `ZOOKEEPR_SOCKET` unset autostarts exactly one daemon (AC-CORE-03), which replaces the stale socket file left by a `kill -9` (AC-CORE-06).
 - **Windows:** cases 1, 2 and 4.
-- **ACs:** AC-CLI-05, AC-SEC-07, AC-SEC-17, AC-CORE-03, AC-CORE-52, AC-CORE-53, AC-USE-10.
+- **ACs:** AC-CLI-05, AC-SEC-07, AC-SEC-17, AC-CORE-03, AC-CORE-06, AC-CORE-52, AC-CORE-53, AC-USE-10.
 
 #### E2E-12 · Agent skills page
 
@@ -884,7 +886,7 @@ Invariants: no lost or duplicated record in `workspace.json`, every result envel
   - `usage.json` debounce (AC-USE-44).
 - **Never on disk.** A sentinel string printed in a terminal appears in no file under `<h>` or the temp dirs (AC-PERSIST-18).
 - **Rotation.** `core.log` rotates once at 5 MiB (AC-PERSIST-19).
-- **Windows.** `ReplaceFileW` partial failures (AC-PERSIST-05).
+- **Windows.** A reader looping over the name while the core's and the app's stores replace it 1000× never finds it locked or partial, and absent only in an antivirus stall of a rename, with `.bak` complete (AC-PERSIST-05).
 
 #### INT-06 · Git porcelain fixture matrix
 
@@ -952,7 +954,7 @@ These hold the integration criteria that no journey and no named suite above cov
 
 ### 5.1 Workflows and jobs
 
-**`ci.yml`** (`pull_request` and `push` to `main`; actions pinned by SHA; `cancel-in-progress`). Existing jobs from PLAN §CI matrix and `ui/TEST-PLAN.md` §7 keep their shape (`deny`, `linux`, `smoke-2204`, `windows`, `mutants-pr`, `mutants-canary`, `ui-linux-vk`, `ui-linux-gl`, `ui-windows-warp`, `golden-guard`). New and changed jobs:
+**`ci.yml`** (`pull_request` and `push` to `main`; actions pinned by SHA; `cancel-in-progress`). Existing jobs from PLAN §CI matrix and `ui/TEST-PLAN.md` §7 keep their shape (`deny`, `linux`, `smoke-2204`, `windows`, `mutants-pr`, `mutants-canary`, `ui-linux`, `ui-linux-gl`, `ui-windows`, `golden-guard`). New and changed jobs:
 
 | Job | Runner / container | Matrix | Runs | Gating |
 |---|---|---|---|---|
@@ -1137,7 +1139,7 @@ Size cap: 200 MB per job upload. PTY transcripts keep only their last 4 MiB, and
 | `just e2e-build` | builds `zookeepr` (`test-hooks`), `zookeepr-app` (`ui-test,test-hooks`) and the testkit helpers into `target/e2e/bin/` |
 | `just win-test-int`, `just win-e2e [E2E-nn…]` | Windows-side runs through the `just win` sync |
 | `just e2e-acs <task\|AC\|id>` | prints the journey/suite ↔ AC mapping from §7 |
-| `just e2e-coverage` (M2) | the traceability lint: every AC id in §7 exists; every `e2e`/`integration`/`windows`/`wsl` criterion appears in §7.2 or §7.3; every journey whose milestone is reached has an `e2e_<nn>_*` test whose `#[zk_journey]` AC list equals its §7.2 row |
+| `just e2e-coverage` (M2) | the traceability lint: every AC id in §7 exists; every `e2e`/`integration`/`windows`/`wsl` criterion appears in §7.2 or §7.3; every journey whose milestone is reached has an `e2e_<nn>_*` test whose `#[zk_journey]` AC list equals its §7.2 row (`ci/e2e-coverage.py`). The milestone in progress is the highest with a ticked ROADMAP task. A journey is due from its first §3.1 milestone; its tests tag only ACs of its row, and once its last milestone is reached they tag all of them (before that, the rest is printed as pending). The WSL-only journeys are due once M3.B2 provides the runner |
 | `just e2e-artifacts [test]` | prints the latest `summary.md` and the artefact paths |
 | `just git-fixtures-record` | re-records the INT-06 porcelain fixtures with the current git |
 
@@ -1149,10 +1151,10 @@ Size cap: 200 MB per job upload. PTY transcripts keep only their last 4 MiB, and
 
 | | Criteria |
 |---|---|
-| Criteria in `docs/acceptance/*.md` whose verify method names `e2e`, `integration`, `windows` or `wsl` | 488 |
+| Criteria in `docs/acceptance/*.md` whose verify method names `e2e`, `integration`, `windows` or `wsl` | 496 |
 | … exercised by at least one E2E journey (§7.2) | 216 |
 | … not in a journey but in a named INT suite INT-01 … INT-07 | 67 |
-| … in neither, assigned below (§7.3) | 205 |
+| … in neither, assigned below (§7.3) | 213 |
 
 UI criteria (`docs/ui/ACCEPTANCE.md`) cited in journeys keep their primary method in the UI suite. The journeys add evidence against real daemons; they do not replace the FakeCore tests.
 
@@ -1163,14 +1165,14 @@ UI criteria (`docs/ui/ACCEPTANCE.md`) cited in journeys keep their primary metho
 | E2E-01 | AC-STATE-01, AC-STATE-02, AC-STATE-24, AC-PERSIST-01, AC-PERSIST-24, AC-CORE-09, AC-PROTO-41, AC-PROJ-05, AC-PROJ-07, AC-WT-01, AC-WT-02, AC-WT-05, AC-WT-06, AC-WT-07, AC-WT-09, AC-WTREE-01, AC-WTREE-08, AC-WTREE-10, AC-WTREE-11, AC-WTREE-16, AC-AGENT-22, AC-AGENT-26, AC-AGENT-19, AC-AGENT-10, AC-NOTIF-01, AC-NOTIF-03, AC-NOTIF-04, AC-NOTIF-09, AC-NOTIF-10, AC-TRAY-13, AC-TRAY-18, AC-TRAY-23, AC-STAT-10, AC-STAT-14, AC-CLI-27, AC-CLI-28, AC-PROTO-40, AC-GIT-10, AC-GIT-14 |
 | E2E-02 | AC-TRAY-01, AC-CORE-41, AC-CORE-51, AC-CLI-09, AC-CLI-11, AC-CLI-14, AC-CLI-24, AC-CLI-26, AC-CLI-28, AC-CLI-32, AC-CLI-40, AC-WTREE-29, AC-AGENT-24, AC-AGENT-34, AC-AGENT-35, AC-AGENT-45, AC-PROTO-08, AC-PROTO-17, AC-PROTO-43, AC-NOTIF-08, AC-TRAY-15, AC-SHELL-20, AC-UPG-05, AC-PKG-25 |
 | E2E-03 | AC-CORE-01, AC-TRAY-01, AC-TRAY-03, AC-PROTO-16, AC-PROTO-17, AC-PROTO-18, AC-PROTO-27, AC-PROTO-35, AC-PROTO-37, AC-PROTO-42, AC-VT-12, AC-VT-13, AC-VT-14, AC-VT-17, AC-VT-20, AC-VT-22, AC-CORE-39, AC-TERM-09 |
-| E2E-04 | AC-CORE-06, AC-PERSIST-13, AC-PERSIST-14, AC-RESUME-01, AC-RESUME-03, AC-RESUME-06, AC-RESUME-07, AC-RESUME-09, AC-RESUME-10, AC-RESUME-11, AC-RESUME-15, AC-RESUME-16, AC-RESUME-19, AC-RESUME-20, AC-RESUME-22, AC-RESUME-23, AC-RESUME-24, AC-AGENT-23, AC-AGENT-40, AC-STATE-08, AC-STATE-09, AC-STATE-10, AC-STATE-14, AC-STATE-15, AC-STATE-21, AC-STAT-08 |
+| E2E-04 | AC-CORE-06, AC-PROTO-35, AC-PERSIST-13, AC-PERSIST-14, AC-RESUME-01, AC-RESUME-03, AC-RESUME-06, AC-RESUME-07, AC-RESUME-09, AC-RESUME-10, AC-RESUME-11, AC-RESUME-15, AC-RESUME-16, AC-RESUME-19, AC-RESUME-20, AC-RESUME-22, AC-RESUME-23, AC-RESUME-24, AC-AGENT-23, AC-AGENT-40, AC-STATE-08, AC-STATE-09, AC-STATE-10, AC-STATE-14, AC-STATE-15, AC-STATE-21, AC-STAT-08 |
 | E2E-05 | AC-PERSIST-12, AC-RESUME-01, AC-RESUME-13, AC-RESUME-21, AC-CORE-45, AC-PKG-20, AC-TRAY-24, AC-NOTIF-08 |
 | E2E-06 | AC-UPG-01, AC-UPG-02, AC-UPG-09, AC-UPG-10, AC-UPG-11, AC-UPG-12, AC-UPG-13, AC-PROTO-10, AC-PROTO-11, AC-PROTO-14, AC-CLI-06, AC-CLI-41, AC-RESUME-08, AC-STATE-12, AC-STATE-13, AC-STATE-23 |
 | E2E-07 | AC-WTREE-19, AC-WTREE-20, AC-WTREE-21, AC-WTREE-22, AC-WTREE-23, AC-WTREE-25, AC-WTREE-27, AC-CLI-43, AC-RESUME-12 |
 | E2E-08 | AC-WTREE-11, AC-WTREE-12, AC-WTREE-13, AC-AGENT-45, AC-WT-04, AC-WT-08, AC-WT-13 |
 | E2E-09 | AC-PROJ-11, AC-PROJ-13, AC-PROJ-17, AC-PROJ-18, AC-PROJ-20, AC-PROJ-21, AC-PROJ-23, AC-PROJ-24, AC-PROJ-25, AC-PROJ-27, AC-PROJ-28, AC-PROJ-33, AC-PERSIST-28 |
 | E2E-10 | AC-USE-01, AC-USE-06, AC-USE-15, AC-USE-22, AC-USE-23, AC-USE-25, AC-USE-26, AC-USE-27, AC-USE-30, AC-USE-31, AC-USE-32, AC-USE-33, AC-USE-34, AC-USE-35, AC-USE-37, AC-USE-38, AC-USE-44, AC-USAGE-07, AC-USAGE-10 |
-| E2E-11 | AC-CLI-05, AC-SEC-07, AC-SEC-17, AC-CORE-03, AC-CORE-52, AC-CORE-53, AC-USE-10 |
+| E2E-11 | AC-CLI-05, AC-SEC-07, AC-SEC-17, AC-CORE-03, AC-CORE-06, AC-CORE-52, AC-CORE-53, AC-USE-10 |
 | E2E-12 | AC-SKILL-03, AC-SKILL-08, AC-SKILL-11, AC-SKILL-12, AC-SKILL-13, AC-SKILL-14, AC-SKILL-15, AC-SKILL-16, AC-SKILL-17, AC-SKILL-18, AC-SKILL-20, AC-SKILL-21 |
 | E2E-13 | AC-CORE-30, AC-CORE-31, AC-CORE-32, AC-CORE-33, AC-CORE-34, AC-PTY-01, AC-PTY-02, AC-PTY-20, AC-PTY-21, AC-PTY-22, AC-PTY-23, AC-PTY-24, AC-PTY-25, AC-PTY-29, AC-PTY-30, AC-WSL-10, AC-WSL-11, AC-AGENT-36, AC-AGENT-37, AC-AGENT-38, AC-AGENT-39, AC-RESUME-24, AC-STATE-17, AC-STATE-18, AC-UPG-01, AC-UPG-02, AC-PROTO-35, AC-SHELL-04 |
 | E2E-14 | AC-PROTO-05, AC-PROTO-17, AC-PROTO-21, AC-PROTO-22, AC-VT-22, AC-VT-27, AC-PERF-09, AC-BUD-12 |
@@ -1198,13 +1200,14 @@ Each of these runs in the test file its criterion names. The suite below owns it
 | INT-08 Daemon lifecycle and layout | AC-BUD-01, AC-CORE-05, AC-CORE-07, AC-CORE-18, AC-CORE-19, AC-CORE-21, AC-CORE-26, AC-CORE-27, AC-CORE-28, AC-CORE-37, AC-CORE-47, AC-CORE-48, AC-CORE-49, AC-ENV-07, AC-ENV-08, AC-PROTO-26, AC-PROTO-39, AC-SEC-01, AC-SEC-02 |
 | INT-09 PTY and VT | AC-PTY-04, AC-PTY-05, AC-PTY-07, AC-PTY-08, AC-PTY-10, AC-PTY-11, AC-PTY-12, AC-PTY-14, AC-PTY-16, AC-PTY-17, AC-PTY-18, AC-PTY-19, AC-SEC-10, AC-VT-15, AC-VT-29 |
 | INT-10 Agents and resume | AC-AGENT-15, AC-AGENT-17, AC-AGENT-18, AC-AGENT-21, AC-AGENT-25, AC-AGENT-27, AC-AGENT-29, AC-AGENT-30, AC-AGENT-31, AC-AGENT-32, AC-AGENT-41, AC-AGENT-43, AC-AGENT-44, AC-NOTIF-16, AC-NOTIF-17, AC-RESUME-05, AC-RESUME-14 |
-| INT-11 CLI contract | AC-CLI-01, AC-CLI-02, AC-CLI-03, AC-CLI-04, AC-CLI-10, AC-CLI-12, AC-CLI-13, AC-CLI-15, AC-CLI-16, AC-CLI-17, AC-CLI-19, AC-CLI-21, AC-CLI-22, AC-CLI-23, AC-CLI-25, AC-CLI-29, AC-CLI-31, AC-CLI-34, AC-CLI-35, AC-CLI-37, AC-CLI-39, AC-CLI-42, AC-SEC-15, AC-SEC-16 |
-| INT-12 Projects, git, worktrees | AC-GIT-15, AC-GIT-17, AC-GIT-18, AC-PROJ-01, AC-PROJ-02, AC-PROJ-03, AC-PROJ-04, AC-PROJ-08, AC-PROJ-09, AC-PROJ-10, AC-PROJ-12, AC-PROJ-14, AC-PROJ-15, AC-PROJ-19, AC-PROJ-22, AC-PROJ-29, AC-PROJ-30, AC-WTREE-02, AC-WTREE-07, AC-WTREE-09, AC-WTREE-17, AC-WTREE-24, AC-WTREE-28, AC-WTREE-32 |
+| INT-11 CLI contract | AC-CLI-01, AC-CLI-02, AC-CLI-03, AC-CLI-04, AC-CLI-10, AC-CLI-12, AC-CLI-13, AC-CLI-15, AC-CLI-16, AC-CLI-17, AC-CLI-19, AC-CLI-20, AC-CLI-21, AC-CLI-22, AC-CLI-23, AC-CLI-25, AC-CLI-29, AC-CLI-31, AC-CLI-34, AC-CLI-35, AC-CLI-37, AC-CLI-39, AC-CLI-42, AC-SEC-15, AC-SEC-16 |
+| INT-12 Projects, git, worktrees | AC-GIT-15, AC-GIT-17, AC-GIT-18, AC-PROJ-01, AC-PROJ-02, AC-PROJ-03, AC-PROJ-04, AC-PROJ-08, AC-PROJ-09, AC-PROJ-10, AC-PROJ-12, AC-PROJ-14, AC-PROJ-15, AC-PROJ-19, AC-PROJ-22, AC-PROJ-29, AC-PROJ-30, AC-WTREE-02, AC-WTREE-07, AC-WTREE-09, AC-WTREE-17, AC-WTREE-24, AC-WTREE-28, AC-WTREE-32, AC-WTREE-33 |
 | INT-13 WSL logic on Linux | AC-WSL-02, AC-WSL-03, AC-WSL-05, AC-WSL-06, AC-WSL-27, AC-WSL-28, AC-WSL-29, AC-WSL-30, AC-WSL-34, AC-WSL-35, AC-WSL-42, AC-WSL-46 |
 | INT-14 Usage and network security | AC-SEC-08, AC-SEC-11, AC-SEC-12, AC-SEC-14, AC-USE-04, AC-USE-07, AC-USE-08, AC-USE-09, AC-USE-21, AC-USE-42, AC-USE-43, AC-USE-46 |
 | INT-15 App-side integration | AC-PKG-16, AC-PKG-17, AC-PKG-18, AC-PROJ-32 |
 | INT-16 Windows platform | AC-ENV-09, AC-GIT-19, AC-GIT-20, AC-PKG-07, AC-PKG-08, AC-PKG-09, AC-PKG-10, AC-PKG-11, AC-PKG-12, AC-PKG-13, AC-PROJ-06, AC-PTY-26, AC-PTY-27, AC-SEC-04, AC-SEC-05, AC-SEC-06, AC-SEC-09, AC-VT-09, AC-WSL-15, AC-WSL-16, AC-WSL-17, AC-WSL-18, AC-WSL-52 |
 | † `linux`, `smoke-2204`, `windows`, `deny`, `test-policy`/`ci-lint` jobs | AC-BUD-16, AC-BUILD-01, AC-BUILD-02, AC-BUILD-03, AC-BUILD-04, AC-BUILD-05, AC-BUILD-06, AC-BUILD-07, AC-BUILD-08, AC-BUILD-09, AC-BUILD-10, AC-BUILD-12, AC-BUILD-13, AC-BUILD-14, AC-BUILD-15, AC-BUILD-16, AC-BUILD-18, AC-BUILD-20, AC-CORE-35, AC-LIC-01, AC-LIC-02, AC-LIC-04, AC-LIC-05, AC-LIC-06, AC-LIC-08, AC-LIC-09, AC-PTY-03, AC-VT-01, AC-VT-05, AC-VT-08, AC-VT-10, AC-VT-11 |
+| † `mutants-pr` and `mutants-canary` jobs, `mutants-nightly.yml` (D18a, §5.5) | AC-BUILD-21, AC-BUILD-22, AC-BUILD-23, AC-BUILD-24, AC-BUILD-25, AC-BUILD-26 |
 | † `release.yml` jobs | AC-BUILD-19, AC-LIC-03, AC-PKG-01, AC-PKG-02, AC-PKG-03, AC-PKG-04, AC-PKG-05, AC-PKG-06, AC-PKG-14, AC-PKG-15, AC-PKG-22 |
 | `just perf` / `just perf-win` (perf harness, `docs/perf.md`) | AC-BUD-09, AC-BUD-10, AC-BUD-11, AC-BUD-14, AC-BUD-19, AC-BUD-23, AC-WSL-07, AC-WSL-44 |
 | Manual checklists only (`human-pending`) | AC-BUILD-17 (`docs/checklists/release-evidence.md::win-from-wsl`), AC-GIT-21 (M5.X3), AC-LIC-07 (M0.B9 review), AC-WSL-57 (M5.X4) |

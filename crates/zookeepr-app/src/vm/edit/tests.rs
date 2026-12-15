@@ -412,8 +412,14 @@ fn ac_modal_13_14_custom_icon_searches_and_picks() {
     assert_eq!(edit.click_glyph(1), Outcome::ChooseImage);
     edit.set_image("C:\\icons\\split-16.TXT");
     assert!(edit.glyphs().is_some(), "not a PNG or SVG");
+    assert_eq!(
+        (edit.error(), edit.icon()),
+        (Some(NOT_IMAGE), &IconPick::Glyph(glyph(0))),
+        "said, not ignored"
+    );
     edit.set_image("C:\\icons\\split-16.PNG");
     assert_eq!(edit.icon(), &IconPick::Image("C:\\icons\\split-16.PNG".into()));
+    assert_eq!(edit.error(), None, "a valid file clears the error");
     assert_eq!(edit.glyphs(), None);
     edit.set_image("/i/a.svg");
     assert_eq!(edit.icon(), &IconPick::Image("/i/a.svg".into()));

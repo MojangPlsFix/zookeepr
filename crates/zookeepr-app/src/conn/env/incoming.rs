@@ -1,0 +1,406 @@
+//! The incoming side of one environment's link: link items and their end, replies to the pending requests, the
+//! `op.done` of long operations, and the event stream folded into the cached terminals, projects and worktrees.
+
+use serde_json::{Value, json};
+use zookeepr_proto::error::ErrorCode;
+use zookeepr_proto::handshake::Persistence;
+use zookeepr_proto::model::{ProjectView, Worktree};
+use zookeepr_proto::msg::{
+    CORE_SETTINGS, DISPLAY_SET, DaemonMsg, EventBody, RecordKind, Reply, TERMINAL_LIST, TerminalInfo,
+};
+use zookeepr_proto::worktree::{WorktreeCreated, WorktreeRemoved};
+
+use super::{EVENTS_SUBSCRIBE, EnvConn, Item, PROJECT_LIST, Pending, StreamFrame, Update, WORKTREE_LIST, project_view};
+use crate::vm::close::StopResult;
+use crate::vm::palette::completion_answer;
+
+impl EnvConn {
+    /// One item from the reader thread at `now`.
+    pub fn on_item(&mut self, link_no: u64, item: Item, now: u64) -> Vec<Update> {
+        if link_no != self.link_no || self.link.is_none() {
+            return Vec::new();
+        }
+        match item {
+            Item::Msg(msg) => self.on_msg(msg),
+            Item::Stream { stream, frame } => {
+                let Some(terminal) = self.streams.get(&stream).cloned() else {
+                    return Vec::new();
+                };
+                if let StreamFrame::Close(reason) = frame {
+                    self.streams.remove(&stream);
+                    self.plan.forget(&terminal);
+                    return vec![Update::Closed { terminal, reason }];
+                }
+                vec![Update::Stream { terminal, frame }]
+            }
+            Item::Ended(_) => self.end_link(now),
+            // Dropping the link closes the bridge's stdin, which ends it; its reader's late `Ended` is stale. A
+            // `welcome` queued before the deadline item cleared the deadline: then nothing ends.
+            Item::NoWelcome if self.state.timed_out(now) => self.end_link(now),
+            Item::NoWelcome => Vec::new(),
+        }
+    }
+
+    /// The current link is over: every stream and request with it.
+    fn end_link(&mut self, now: u64) -> Vec<Update> {
+        let stopping = self.pending.values().any(|p| *p == Pending::Stop);
+        self.watchdog = None;
+        self.link = None;
+        self.welcome = None;
+        self.pending.clear();
+        self.ops.clear();
+        self.streams.clear();
+        self.state.lost(now);
+        let mut updates = vec![
+            Update::Lost {
+                freed: self.plan.lost(),
+            },
+            Update::Phase,
+        ];
+        if stopping {
+            updates.push(Update::Stopped(StopResult::Unreachable));
+        }
+        updates
+    }
+
+    fn on_msg(&mut self, msg: DaemonMsg) -> Vec<Update> {
+        match msg {
+            DaemonMsg::Welcome(welcome) => {
+                self.watchdog = None;
+                self.state.welcomed(welcome.persistence == Persistence::Degraded);
+                self.state.set_warnings(&welcome.warnings);
+                self.welcome = Some(*welcome);
+                let settings = serde_json::to_value(&self.settings).unwrap_or(Value::Null);
+                let display = serde_json::to_value(&self.display).unwrap_or(Value::Null);
+                self.request(CORE_SETTINGS, settings, Pending::Fire);
+                self.request(DISPLAY_SET, display, Pending::Fire);
+                self.request(EVENTS_SUBSCRIBE, json!({}), Pending::Subscribe);
+                vec![Update::Phase]
+            }
+            DaemonMsg::Refused(refused) => {
+                self.watchdog = None;
+                self.state.refused(refused.live_terminals);
+                vec![Update::Phase]
+            }
+            DaemonMsg::Response(response) => match (self.pending.remove(&response.id), response.reply) {
+                // A long operation started: its end comes on the same id or as `op.done`, whichever is first.
+                (Some(pending), Reply::Op(op)) => {
+                    self.pending.insert(response.id, pending);
+                    self.ops.insert(op.as_str().to_owned(), response.id);
+                    Vec::new()
+                }
+                (Some(pending), reply) => {
+                    self.ops.retain(|_, id| *id != response.id);
+                    self.on_reply(pending, reply)
+                }
+                (None, _) => Vec::new(),
+            },
+            DaemonMsg::Event(event) => self.on_event(event.body),
+        }
+    }
+
+    fn on_reply(&mut self, pending: Pending, reply: Reply) -> Vec<Update> {
+        let value = match reply {
+            Reply::Ok(value) => value,
+            Reply::Op(_) => return Vec::new(),
+            Reply::Err(err) => {
+                return match pending {
+                    Pending::ProjectAdd { path, folder: false }
+                        if err.code == ErrorCode::NotARepo && err.detail.is_none() && self.send_add(&path, true) =>
+                    {
+                        Vec::new()
+                    }
+                    Pending::ProjectAdd { path, .. } => vec![Update::ProjectAddFailed {
+                        path,
+                        message: err.message,
+                    }],
+                    Pending::Branches { project } => vec![Update::BranchesFailed {
+                        project,
+                        message: err.message,
+                    }],
+                    Pending::FsComplete { typed, .. } => vec![Update::Completed {
+                        prefix: typed,
+                        paths: Vec::new(),
+                    }],
+                    Pending::Attach { terminal } => {
+                        self.plan.forget(&terminal);
+                        vec![Update::Failed(format!("attach {terminal}: {}", err.message))]
+                    }
+                    Pending::Stop => vec![Update::Stopped(StopResult::Failed(err.message))],
+                    Pending::TerminalNew { request } => vec![Update::TerminalNewFailed {
+                        request,
+                        message: err.message,
+                    }],
+                    Pending::WorktreeCreate { branch } => vec![Update::WorktreeCreateFailed {
+                        branch,
+                        message: err.message,
+                    }],
+                    Pending::WorktreeRemove(request) => vec![Update::WorktreeRemoveFailed {
+                        request,
+                        code: err.code,
+                        message: err.message,
+                    }],
+                    Pending::Hide { name, .. } => vec![Update::WorktreeHideFailed {
+                        name,
+                        code: err.code,
+                        message: err.message,
+                    }],
+                    Pending::ProjectRemove { name } => vec![Update::ProjectRemoveFailed {
+                        name,
+                        message: err.message,
+                    }],
+                    _ => vec![Update::Failed(err.message)],
+                };
+            }
+        };
+        match pending {
+            Pending::Subscribe => {
+                if let Some(degraded) = value.pointer("/core/persistence").and_then(Value::as_str) {
+                    self.state.set_degraded(degraded == "degraded");
+                }
+                self.request(TERMINAL_LIST, json!({}), Pending::TerminalList);
+                self.request(PROJECT_LIST, json!({}), Pending::ProjectList);
+                vec![Update::Subscribed, Update::Phase]
+            }
+            Pending::TerminalList => {
+                self.terminals = serde_json::from_value(value).unwrap_or_default();
+                vec![Update::Terminals]
+            }
+            Pending::HideCheck(request) => {
+                self.terminals = serde_json::from_value(value).unwrap_or_default();
+                vec![Update::Terminals, Update::HideChecked(request)]
+            }
+            Pending::Hide { hidden, .. } => match serde_json::from_value::<Worktree>(value) {
+                Ok(worktree) => {
+                    let id = worktree.id.as_str().to_owned();
+                    self.upsert_worktree(worktree);
+                    let mut updates = vec![Update::Projects];
+                    if !hidden {
+                        updates.push(Update::WorktreeShown(id));
+                    }
+                    updates
+                }
+                Err(e) => vec![Update::Failed(format!("worktree.hide: {e}"))],
+            },
+            Pending::CloseCheck { terminal } => {
+                self.terminals = serde_json::from_value(value).unwrap_or_default();
+                vec![Update::Terminals, Update::CloseChecked(terminal)]
+            }
+            Pending::ProjectList => {
+                self.projects = serde_json::from_value(value).unwrap_or_default();
+                self.projects.sort_by_key(|p| p.project.order);
+                self.request(WORKTREE_LIST, json!({}), Pending::WorktreeList { project: None });
+                vec![Update::Projects]
+            }
+            Pending::WorktreeList { project } => {
+                let listed: Vec<Worktree> = serde_json::from_value(value).unwrap_or_default();
+                match project {
+                    Some(id) => {
+                        self.worktrees.retain(|w| w.project.as_str() != id);
+                        self.worktrees.extend(listed);
+                    }
+                    None => self.worktrees = listed,
+                }
+                self.sort_worktrees();
+                vec![Update::Projects]
+            }
+            Pending::TerminalNew { request } => match serde_json::from_value::<TerminalInfo>(value) {
+                Ok(info) => {
+                    let terminal = info.id.as_str().to_owned();
+                    self.upsert_terminal(info);
+                    vec![Update::Terminals, Update::TerminalCreated { request, terminal }]
+                }
+                Err(err) => vec![Update::TerminalNewFailed {
+                    request,
+                    message: err.to_string(),
+                }],
+            },
+            Pending::Attach { terminal } => {
+                let Some(stream) = value.get("stream").and_then(Value::as_u64) else {
+                    return vec![Update::Failed(format!("attach {terminal}: no stream"))];
+                };
+                let stream = u32::try_from(stream).unwrap_or(0);
+                if !self.plan.is_attached(&terminal) {
+                    // Detached before the attach completed.
+                    if let Some(wire) = self.wire() {
+                        wire.close(stream);
+                    }
+                    return Vec::new();
+                }
+                self.streams.insert(stream, terminal.clone());
+                vec![Update::Attached { terminal, stream }]
+            }
+            Pending::ProjectAdd { .. } => {
+                let mut updates = vec![Update::Projects];
+                if let Some(view) = project_view(value) {
+                    let id = view.project.id.as_str().to_owned();
+                    self.request(
+                        WORKTREE_LIST,
+                        json!({ "project": id }),
+                        Pending::WorktreeList {
+                            project: Some(id.clone()),
+                        },
+                    );
+                    updates.push(Update::ProjectAdded(id));
+                    self.upsert_project(view);
+                }
+                updates
+            }
+            Pending::Branches { project } => match serde_json::from_value(value) {
+                Ok(branches) => vec![Update::Branches { project, branches }],
+                Err(e) => vec![Update::Failed(format!("worktree.branches {project}: {e}"))],
+            },
+            Pending::FsComplete { typed, routed } => {
+                let answers: Vec<String> = serde_json::from_value(value).unwrap_or_default();
+                let paths = answers.iter().map(|a| completion_answer(&typed, &routed, a)).collect();
+                vec![Update::Completed { prefix: typed, paths }]
+            }
+            Pending::Stop => vec![Update::Stopped(StopResult::Stopped)],
+            Pending::WorktreeCreate { branch } => match serde_json::from_value::<WorktreeCreated>(value) {
+                Ok(done) => {
+                    self.upsert_worktree(done.worktree.clone());
+                    vec![
+                        Update::Projects,
+                        Update::WorktreeCreated {
+                            worktree: done.worktree,
+                            created: done.created,
+                        },
+                    ]
+                }
+                Err(e) => vec![Update::WorktreeCreateFailed {
+                    branch,
+                    message: e.to_string(),
+                }],
+            },
+            Pending::WorktreeRemove(request) => match serde_json::from_value::<WorktreeRemoved>(value) {
+                Ok(result) => {
+                    self.worktrees.retain(|w| w.id.as_str() != request.id);
+                    vec![Update::Projects, Update::WorktreeRemoved { request, result }]
+                }
+                Err(e) => vec![Update::WorktreeRemoveFailed {
+                    request,
+                    code: ErrorCode::Internal,
+                    message: e.to_string(),
+                }],
+            },
+            Pending::ProjectRemove { .. } | Pending::Fire => Vec::new(),
+        }
+    }
+
+    /// `op.done`: the end of a long operation this connection started, unless its reply came first.
+    fn on_op_done(&mut self, done: zookeepr_proto::msg::OpDone) -> Vec<Update> {
+        let Some(id) = self.ops.remove(done.op.as_str()) else {
+            return Vec::new();
+        };
+        let Some(pending) = self.pending.remove(&id) else {
+            return Vec::new();
+        };
+        let reply = match done.outcome {
+            zookeepr_proto::msg::OpOutcome::Ok(value) => Reply::Ok(value),
+            zookeepr_proto::msg::OpOutcome::Err(err) => Reply::Err(err),
+        };
+        self.on_reply(pending, reply)
+    }
+
+    fn upsert_terminal(&mut self, info: TerminalInfo) {
+        match self.terminals.iter_mut().find(|t| t.id == info.id) {
+            Some(slot) => *slot = info,
+            None => self.terminals.push(info),
+        }
+    }
+
+    fn upsert_project(&mut self, view: ProjectView) {
+        self.projects.retain(|p| p.project.id != view.project.id);
+        self.projects.push(view);
+        self.projects.sort_by_key(|p| p.project.order);
+        self.sort_worktrees();
+    }
+
+    fn upsert_worktree(&mut self, worktree: Worktree) {
+        match self.worktrees.iter_mut().find(|w| w.id == worktree.id) {
+            Some(slot) => *slot = worktree,
+            None => self.worktrees.push(worktree),
+        }
+        self.sort_worktrees();
+    }
+
+    /// Project order, then worktree order; worktrees of an unknown project last.
+    fn sort_worktrees(&mut self) {
+        let projects = &self.projects;
+        let rank = |w: &Worktree| {
+            let project = projects.iter().position(|p| p.project.id == w.project);
+            (project.unwrap_or(usize::MAX), w.order)
+        };
+        self.worktrees.sort_by_key(rank);
+    }
+
+    fn on_event(&mut self, body: EventBody) -> Vec<Update> {
+        match body {
+            EventBody::Upsert {
+                kind: RecordKind::Terminal,
+                value,
+            } => match serde_json::from_value::<TerminalInfo>(value) {
+                Ok(info) => {
+                    self.upsert_terminal(info);
+                    vec![Update::Terminals]
+                }
+                Err(_) => Vec::new(),
+            },
+            EventBody::Remove {
+                kind: RecordKind::Terminal,
+                id,
+            } => {
+                self.terminals.retain(|t| t.id.as_str() != id);
+                if let Some(stream) = self.stream_of(&id) {
+                    self.streams.remove(&stream);
+                }
+                self.plan.forget(&id);
+                vec![Update::Terminals]
+            }
+            EventBody::Upsert {
+                kind: RecordKind::Project,
+                value,
+            } => match project_view(value) {
+                Some(view) => {
+                    self.upsert_project(view);
+                    vec![Update::Projects]
+                }
+                None => Vec::new(),
+            },
+            EventBody::Remove {
+                kind: RecordKind::Project,
+                id,
+            } => {
+                self.projects.retain(|p| p.project.id.as_str() != id);
+                self.worktrees.retain(|w| w.project.as_str() != id);
+                vec![Update::Projects]
+            }
+            EventBody::Upsert {
+                kind: RecordKind::Worktree,
+                value,
+            } => match serde_json::from_value::<Worktree>(value) {
+                Ok(worktree) => {
+                    self.upsert_worktree(worktree);
+                    vec![Update::Projects]
+                }
+                Err(_) => Vec::new(),
+            },
+            EventBody::Remove {
+                kind: RecordKind::Worktree,
+                id,
+            } => {
+                self.worktrees.retain(|w| w.id.as_str() != id);
+                vec![Update::Projects]
+            }
+            EventBody::Core(core) => {
+                self.state.set_degraded(core.persistence == Persistence::Degraded);
+                self.state.set_warnings(&core.warnings);
+                vec![Update::Phase]
+            }
+            EventBody::AppActivate(target) => vec![Update::Activate(target)],
+            EventBody::FocusRequested(target) => vec![Update::FocusRequested(target)],
+            EventBody::OpDone(done) => self.on_op_done(done),
+            _ => Vec::new(),
+        }
+    }
+}

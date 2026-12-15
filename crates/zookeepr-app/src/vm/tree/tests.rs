@@ -748,3 +748,6 @@ fn the_filter_drops_a_cursor_it_hides_and_keeps_a_shown_one() {
     assert!(tree.rows().is_empty());
     assert_eq!(tree.cursor(), None);
 }
+
+/// Hover, row actions and what updates leave alone (AC-TREE-11, AC-TREE-12, AC-KEY-13).
+mod actions;

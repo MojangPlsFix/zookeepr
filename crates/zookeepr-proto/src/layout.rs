@@ -10,6 +10,8 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::PathBuf;
 
+use crate::model::EnvId;
+
 /// The socket path may be at most this many UTF-8 bytes; with the terminating NUL it stays under 108 (D45).
 pub const SOCKET_MAX_BYTES: usize = 106;
 /// File name of the daemon socket inside the run dir.
@@ -623,6 +625,19 @@ pub fn hash8(s: &str) -> String {
         h = h.wrapping_mul(0x0100_0193);
     }
     format!("{h:08x}")
+}
+
+/// The app's per-environment snapshot directory inside the state dir (`<state>/envs/`, D9, D52).
+pub const ENVS_DIR: &str = "envs";
+
+/// The snapshot file name of environment `env` inside [`ENVS_DIR`] (D9, AC-ENV-15): `native.json`, else
+/// `wsl-<hash8>.json` of the distro's registration GUID, or of its name when no GUID is known, lowercased first
+/// (WSL compares both case-insensitively). The logical id is never part of it, so it never contains `:`.
+pub fn env_snapshot_file(env: &EnvId, guid: Option<&str>) -> String {
+    match env {
+        EnvId::Native => "native.json".to_owned(),
+        EnvId::Wsl(name) => format!("wsl-{}.json", hash8(&guid.unwrap_or(name).to_lowercase())),
+    }
 }
 
 /// Normalized form of a Windows path for hashing: `\` separators, no trailing separator, no `.` components, and

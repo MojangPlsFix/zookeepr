@@ -1,5 +1,7 @@
 //! Porcelain parsers against fixtures recorded from real git (`tests/fixtures/git/gen.sh`, version in
-//! `git-version.txt`), plus property tests that no input panics.
+//! `git-version.txt`), plus property tests that no input panics. `ZOOKEEPR_TEST_GIT_FIXTURES=<dir>` reads the fixtures
+//! from `<dir>` instead: `just git-fixtures-check` records them there with the git on `PATH` (INT-06, every git of
+//! the matrix).
 
 use proptest::prelude::*;
 use zookeepr::git::porcelain::{
@@ -10,7 +12,17 @@ use zookeepr::git::porcelain::{
 const DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/git/");
 
 fn fixture(name: &str) -> Vec<u8> {
-    std::fs::read(format!("{DIR}{name}")).unwrap()
+    let dir = std::env::var_os("ZOOKEEPR_TEST_GIT_FIXTURES").map_or_else(|| DIR.into(), std::path::PathBuf::from);
+    std::fs::read(dir.join(name)).unwrap_or_else(|e| panic!("{}: {e}", dir.join(name).display()))
+}
+
+/// Whether the recording git has `git worktree list -z` (2.36+); gen.sh records the `-z` fixtures only then.
+fn z_form() -> bool {
+    let text = String::from_utf8(fixture("git-version.txt")).unwrap();
+    let version = text.trim().strip_prefix("git version ").unwrap();
+    let mut parts = version.split('.').map(|p| p.parse::<u32>().unwrap());
+    let (major, minor) = (parts.next().unwrap(), parts.next().unwrap());
+    (major, minor) >= (2, 36)
 }
 
 /// Temp-dir prefix the generator ran in, so paths can be compared without it.
@@ -69,18 +81,21 @@ fn check_repo_worktrees(l: &[Worktree]) {
 #[test]
 fn worktree_list_newline_and_z_agree() {
     let n = parse_worktree_list(&fixture("worktree-list.txt")).unwrap();
-    let z = parse_worktree_list_z(&fixture("worktree-list-z.bin")).unwrap();
     check_repo_worktrees(&n);
-    check_repo_worktrees(&z);
-    assert_eq!(n, z);
+    if z_form() {
+        let z = parse_worktree_list_z(&fixture("worktree-list-z.bin")).unwrap();
+        check_repo_worktrees(&z);
+        assert_eq!(n, z);
+    }
 }
 
 #[test]
 fn worktree_list_bare() {
-    for l in [
-        parse_worktree_list(&fixture("worktree-list-bare.txt")).unwrap(),
-        parse_worktree_list_z(&fixture("worktree-list-bare-z.bin")).unwrap(),
-    ] {
+    let mut lists = vec![parse_worktree_list(&fixture("worktree-list-bare.txt")).unwrap()];
+    if z_form() {
+        lists.push(parse_worktree_list_z(&fixture("worktree-list-bare-z.bin")).unwrap());
+    }
+    for l in lists {
         assert_eq!(l.len(), 2);
         assert_eq!(
             l[0],

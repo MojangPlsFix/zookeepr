@@ -1680,6 +1680,11 @@ impl X11Client {
         Box::new(state.keyboard_layout.clone())
     }
 
+    /// zookeepr patch: the mapper of the effective xkb layout.
+    pub(crate) fn keyboard_mapper(&self) -> Rc<dyn gpui::PlatformKeyboardMapper> {
+        Rc::new(crate::linux::LinuxKeyboardMapper::new(&self.0.borrow().xkb))
+    }
+
     pub(crate) fn displays(&self) -> Vec<Rc<dyn PlatformDisplay>> {
         let state = self.0.borrow();
         let setup = state.xcb_connection.setup();

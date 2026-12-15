@@ -1,0 +1,11 @@
+# docs/ui/FIXTURES.md `s-rail-settings`: c3-main + `click rail.config` (capture "rows"); the Enter/Escape round
+# over Open config, Manage agent skills and Open logs folder is the test's.
+id = "s-rail-settings"
+available = "M1"
+base = "base-c3"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]
+
+[[step]]
+click = "rail.config"

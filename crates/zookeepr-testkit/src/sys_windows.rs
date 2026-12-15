@@ -1,8 +1,8 @@
 //! The kit's Windows syscalls (testing/E2E.md §2.2, §2.9, §2.13): the process table (Toolhelp), a process's
 //! identity (pid + creation time), image path and command line, termination, `AF_UNIX` socket files, and the
 //! named-pipe servers behind `BlockHandle` and `Hold`; for the perf rows (`tests/perf_m1`), per-process counters,
-//! a bare ConPTY host, the top-level windows and loaded modules of a process. Test-only; nothing here decides
-//! anything.
+//! a bare ConPTY host, the top-level windows and loaded modules of a process; the processes holding a path open.
+//! Test-only; nothing here decides anything.
 #![allow(unsafe_code)]
 
 use std::ffi::{OsStr, OsString};
@@ -17,32 +17,21 @@ use std::time::{Duration, Instant};
 
 use windows_sys::Wdk::System::SystemInformation::{NtQuerySystemInformation, SystemProcessInformation};
 use windows_sys::Wdk::System::Threading::{NtQueryInformationProcess, ProcessCommandLineInformation};
-use windows_sys::Win32::Foundation::{
-    ERROR_PIPE_CONNECTED, FILETIME, HANDLE, INVALID_HANDLE_VALUE, UNICODE_STRING, WAIT_TIMEOUT,
-};
-use windows_sys::Win32::Storage::FileSystem::{
-    FILE_ATTRIBUTE_REPARSE_POINT, FindClose, FindFirstFileW, PIPE_ACCESS_OUTBOUND, WIN32_FIND_DATAW,
-};
+use windows_sys::Win32::Foundation::{FILETIME, HANDLE, INVALID_HANDLE_VALUE, UNICODE_STRING, WAIT_TIMEOUT};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
-};
-use windows_sys::Win32::System::Pipes::{
-    ConnectNamedPipe, CreateNamedPipeW, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
 };
 use windows_sys::Win32::System::Threading::{
     GetProcessTimes, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
     PROCESS_TERMINATE, QueryFullProcessImageNameW, TerminateProcess, WaitForSingleObject,
 };
 
-/// The reparse tag of an `AF_UNIX` socket file.
-const IO_REPARSE_TAG_AF_UNIX: u32 = 0x8000_0023;
-
-fn wide(text: &OsStr) -> Vec<u16> {
+pub(crate) fn wide(text: &OsStr) -> Vec<u16> {
     text.encode_wide().chain(std::iter::once(0)).collect()
 }
 
 /// Takes ownership of a handle a Win32 call returned; `None` for the null or invalid handle.
-fn owned(handle: HANDLE) -> Option<OwnedHandle> {
+pub(crate) fn owned(handle: HANDLE) -> Option<OwnedHandle> {
     if handle.is_null() || handle == INVALID_HANDLE_VALUE {
         return None;
     }
@@ -50,9 +39,17 @@ fn owned(handle: HANDLE) -> Option<OwnedHandle> {
     Some(unsafe { OwnedHandle::from_raw_handle(handle) })
 }
 
-fn raw(handle: &OwnedHandle) -> HANDLE {
+pub(crate) fn raw(handle: &OwnedHandle) -> HANDLE {
     std::os::windows::io::AsRawHandle::as_raw_handle(handle)
 }
+
+mod files;
+mod job;
+mod pipe;
+
+pub use files::{is_socket, pids_using};
+pub use job::{assign_current, in_job, kill_on_close_job, pid_in_job};
+pub use pipe::{pipe_accept, pipe_instance};
 
 // ---- perf counters (tests/perf_m1) --------------------------------------------------------------------------------
 
@@ -601,52 +598,6 @@ pub fn command_line(pid: u32) -> Option<String> {
     Some(String::from_utf16_lossy(slice))
 }
 
-/// Whether `path` is an `AF_UNIX` socket file (`None` when nothing is there).
-pub fn is_socket(path: &Path) -> Option<bool> {
-    let mut data = WIN32_FIND_DATAW::default();
-    // SAFETY: the name is NUL-terminated and `data` writable; the search handle is closed below.
-    let find = unsafe { FindFirstFileW(wide(path.as_os_str()).as_ptr(), &raw mut data) };
-    if find == INVALID_HANDLE_VALUE {
-        return None;
-    }
-    // SAFETY: a valid search handle, closed once.
-    unsafe { FindClose(find) };
-    Some(data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 && data.dwReserved0 == IO_REPARSE_TAG_AF_UNIX)
-}
-
-/// A new listening instance of the outbound byte pipe `name` (`\\.\pipe\…`): clients open it for reading.
-pub fn pipe_instance(name: &str) -> io::Result<File> {
-    // SAFETY: the name is NUL-terminated; default security; the handle is owned below.
-    let handle = unsafe {
-        CreateNamedPipeW(
-            wide(OsStr::new(name)).as_ptr(),
-            PIPE_ACCESS_OUTBOUND,
-            PIPE_TYPE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
-            PIPE_UNLIMITED_INSTANCES,
-            4096,
-            4096,
-            0,
-            std::ptr::null(),
-        )
-    };
-    owned(handle).map(File::from).ok_or_else(io::Error::last_os_error)
-}
-
-/// Blocks until a client opened the pipe instance `pipe` (or already had).
-pub fn pipe_accept(pipe: &File) -> io::Result<()> {
-    let handle = std::os::windows::io::AsRawHandle::as_raw_handle(pipe);
-    // SAFETY: a pipe server handle, used synchronously (no OVERLAPPED).
-    if unsafe { ConnectNamedPipe(handle, std::ptr::null_mut()) } != 0 {
-        return Ok(());
-    }
-    let err = io::Error::last_os_error();
-    if err.raw_os_error() == Some(ERROR_PIPE_CONNECTED as i32) {
-        Ok(())
-    } else {
-        Err(err)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -683,6 +634,26 @@ mod tests {
         child.wait().unwrap();
         assert!(!alive(pid, start));
         assert!(!terminate(pid, start));
+    }
+
+    #[test]
+    fn a_working_directory_holder_is_named() {
+        let dir = std::env::temp_dir().join(format!("zk-sys-cwd-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut child = std::process::Command::new("cmd.exe")
+            .args(["/d", "/c", "pause"])
+            .current_dir(&dir)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let holders = pids_using(&dir).unwrap();
+        let refused = std::fs::remove_dir(&dir).unwrap_err().raw_os_error();
+        drop(child.stdin.take());
+        child.wait().unwrap();
+        assert_eq!((holders, refused), (vec![child.id()], Some(32)));
+        assert_eq!(pids_using(&dir).unwrap(), Vec::<u32>::new());
+        std::fs::remove_dir(&dir).unwrap();
     }
 
     #[test]

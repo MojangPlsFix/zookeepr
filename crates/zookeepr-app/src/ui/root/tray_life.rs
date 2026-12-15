@@ -175,8 +175,16 @@ impl RootView {
                 s.envs[env].resync(grid);
                 self.push_hidden_views();
             }
-            Update::Terminals => close_exited(s, env),
-            Update::Projects if selected => self.feed_tree(env, cx),
+            Update::Terminals => {
+                close_exited(s, env);
+                self.lists_changed(env, false, cx);
+            }
+            Update::Projects => {
+                self.lists_changed(env, true, cx);
+                if selected {
+                    self.feed_tree(env, cx);
+                }
+            }
             Update::Lost { .. } => {
                 if selected {
                     *s.tab_wire.borrow_mut() = None;

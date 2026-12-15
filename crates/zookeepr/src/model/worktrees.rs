@@ -50,9 +50,9 @@ pub struct Facts {
     pub status: Option<GitStatus>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub struct SyncOutcome {
-    /// Terminal records of vanished worktrees, forgotten; their processes are the caller's to close.
+    /// Terminal records of vanished (or hidden) worktrees, forgotten; their processes are the caller's to close.
     pub terminals_closed: Vec<TermId>,
     pub events: Vec<ProjectEvent>,
 }
@@ -71,6 +71,7 @@ impl Workspace {
         let facts = self.facts.get(&meta.path);
         let head = facts.and_then(|f| f.head.as_ref());
         Worktree {
+            hidden: meta.hidden,
             id: worktree_id(&self.env, &meta.path),
             project: project.id.clone(),
             env: self.env.clone(),
@@ -245,6 +246,7 @@ impl Workspace {
         for ((_, path, entry), seen) in found.iter().zip(seen) {
             if !seen {
                 metas.push(WorktreeMeta {
+                    hidden: false,
                     path: path.clone(),
                     alias: None,
                     group: None,
@@ -289,6 +291,40 @@ impl Workspace {
         Ok(SyncOutcome {
             terminals_closed,
             events,
+        })
+    }
+
+    /// `worktree.hide {id, hidden}` ("Remove from list", user 2026-12-15): the worktree stays in git and on disk;
+    /// hiding forgets its terminal records (returned, their programs are ended by the caller). The main checkout
+    /// is never hidden (the project is removed instead). Emits the worktree when it changed.
+    pub fn set_worktree_hidden(&mut self, reference: &str, hidden: bool) -> Result<SyncOutcome, ErrorBody> {
+        let (p, w) = self.resolve_worktree(reference)?;
+        if w == 0 && hidden {
+            return Err(ErrorBody::new(
+                ErrorCode::IsMainWorktree,
+                "the main checkout stays listed; remove the project instead",
+            ));
+        }
+        let meta = &mut self.projects[p].worktrees[w];
+        if meta.hidden == hidden {
+            return Ok(SyncOutcome::default());
+        }
+        meta.hidden = hidden;
+        let path = meta.path.clone();
+        let terminals_closed: Vec<TermId> = if hidden {
+            self.terminals
+                .iter()
+                .filter(|t| t.worktree == path)
+                .map(|t| t.id.clone())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        self.terminals.retain(|t| !terminals_closed.contains(&t.id));
+        let project = &self.projects[p];
+        Ok(SyncOutcome {
+            terminals_closed,
+            events: vec![self.upsert(project), self.upsert_worktree(project, w)],
         })
     }
 

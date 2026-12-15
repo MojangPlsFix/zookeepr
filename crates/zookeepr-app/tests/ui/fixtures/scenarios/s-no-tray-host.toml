@@ -1,0 +1,8 @@
+# docs/ui/FIXTURES.md `s-no-tray-host`: c3-main + `os = "linux"`, no StatusNotifierItem host; step: close the
+# window. The app quits; FakeCore receives no `core stop`.
+id = "s-no-tray-host"
+available = "M1"
+base = "base-c3"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]

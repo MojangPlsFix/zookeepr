@@ -6,9 +6,12 @@
 //! projects and groups read chevron · icon · name, worktrees glyph slot · name · branch (aliased only) · counters
 //! (AC-TREE-02, AC-TREE-04). The current worktree is filled `fill_selected` with its name `fg_strong` (R1), hover
 //! fills `fill_hover` (R2), and the keyboard cursor is a 1 px inset `muted` outline drawn only while the tree has
-//! keyboard focus from the keyboard (R3); no bars, no tinted blocks. Text sizes and row heights follow the UI zoom
+//! keyboard focus from the keyboard (R3); no bars, no tinted blocks. The hovered row shows its actions right-aligned
+//! over its end (`+` new worktree in its project, `⋯` its palette actions; R2, AC-TREE-11/12), and the header its
+//! `+` (Add project) while hovered or keyboard-focused (R9, AC-PANEL-16). Text sizes and row heights follow the UI zoom
 //! ([`UiZoom`]); widths, indents and icons do not. It emits [`ProjectsEvent`]s; the root view decides what they
-//! do. What a key or click does to the tree is decided in `vm/tree.rs`.
+//! do. What a key or click does to the tree is decided in `vm/tree.rs`. A tree drawn from an environment's cached
+//! snapshot (M2.D2) is stale until its core answers: every row's text is `muted` (AC-STATE-25).
 
 use std::ops::Range;
 
@@ -33,6 +36,7 @@ use crate::{
         filter::Marks,
         keymap::{self, Focus, Keymap, Route},
         metrics::ZoomStep,
+        tabs::ADD_GLYPH,
         tree::{Folder, IconDraw, Outcome, Reorder, Row, RowKey, RowKind, Tree, WorktreeRow, icon_draw, tint},
     },
 };
@@ -105,8 +109,12 @@ pub enum ProjectsEvent {
     Reorder(Reorder),
     /// A project or group folded or unfolded: the folded set (`ui.json` `collapsed_projects`).
     Folded(Vec<String>),
-    /// `Add project…` was activated (click or Enter): open the path prompt.
+    /// `Add project…` or the header's `+` was activated (click or Enter): open the path prompt.
     AddRequested,
+    /// A row's `+`: the `New worktree ›` step for this project (AC-TREE-12).
+    NewWorktree(String),
+    /// A row's `⋯`: the palette of this row's actions; the row has the cursor, so they act on it (AC-TREE-12).
+    Actions(RowKey),
 }
 
 pub struct ProjectsView {
@@ -114,11 +122,16 @@ pub struct ProjectsView {
     /// The tree's keyboard focus (one stop; the cursor moves inside it).
     focus: FocusHandle,
     add_focus: FocusHandle,
+    /// The header's `+` (Add project): a tab stop, drawn while it has keyboard focus or the header is hovered.
+    header_add: FocusHandle,
+    header_hovered: bool,
     scroll: UniformListScrollHandle,
     /// Which chords are global and so pass the focused tree by (D29).
     keymap: Keymap,
     /// The panel filter (M2.U4), above the tree while there are projects.
     search: Entity<PanelSearch>,
+    /// The rows come from a cached snapshot, not (yet) from the core.
+    stale: bool,
 }
 
 impl EventEmitter<ProjectsEvent> for ProjectsView {}
@@ -142,10 +155,25 @@ impl ProjectsView {
             tree: Tree::default(),
             focus: cx.focus_handle().tab_stop(true),
             add_focus: cx.focus_handle().tab_stop(true),
+            header_add: cx.focus_handle().tab_stop(true),
+            header_hovered: false,
             scroll: UniformListScrollHandle::new(),
             keymap,
             search,
+            stale: false,
         }
+    }
+
+    /// Whether the rows come from a cached snapshot (drawn `muted`) rather than from the core.
+    pub fn set_stale(&mut self, stale: bool, cx: &mut Context<Self>) {
+        if self.stale != stale {
+            self.stale = stale;
+            cx.notify();
+        }
+    }
+
+    pub fn is_stale(&self) -> bool {
+        self.stale
     }
 
     /// `panel.search` (`Ctrl+Shift+F`, AC-PANEL-06): keyboard focus in the filter, when it is shown.
@@ -298,9 +326,23 @@ impl ProjectsView {
         self.apply(outcome, before, cx);
     }
 
-    /// The `Projects` header: the title and, once there are projects, their count. Below the filter it needs no
-    /// margin of its own (the filter's `filter_margin_bottom` is the gap); without it, it keeps that gap itself.
-    fn header(&self, zoom: ZoomStep) -> impl IntoElement {
+    /// A row action's click: `+` asks for a worktree in the row's project, `⋯` puts the cursor on the row (where
+    /// its actions act) and asks for its palette. The row's own click does not run.
+    fn row_action(&mut self, key: &RowKey, more: bool, cx: &mut Context<Self>) {
+        cx.stop_propagation();
+        if more {
+            self.tree.set_cursor(key);
+            cx.emit(ProjectsEvent::Actions(key.clone()));
+        } else if let Some(project) = self.tree.project_of(key) {
+            cx.emit(ProjectsEvent::NewWorktree(project.to_owned()));
+        }
+    }
+
+    /// The `Projects` header: the title, once there are projects their count, and its `+` (Add project), drawn
+    /// only while the header is hovered or the `+` has keyboard focus (it stays laid out, so it stays a tab stop).
+    /// Below the filter it needs no margin of its own (the filter's `filter_margin_bottom` is the gap); without it,
+    /// it keeps that gap itself.
+    fn header(&self, zoom: ZoomStep, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let margin_top = if self.tree.count().is_some() {
             0.0
         } else {
@@ -310,8 +352,32 @@ impl ProjectsView {
             .tree
             .count()
             .map(|n| ui_id(div().child(n.to_string()), "panel.tree.header.count"));
+        let focused = self.header_add.is_focused(window) && window.last_input_was_keyboard();
+        let add = div()
+            .id("panel.tree.header.add")
+            .track_focus(&self.header_add)
+            .ml_auto()
+            .relative()
+            .w(px(LEAD))
+            .h(px(LEAD))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .opacity(if focused || self.header_hovered { 1.0 } else { 0.0 })
+            .child(glyph(ADD_GLYPH, ICON_SMALL, theme::MUTED))
+            .when(focused, |d| d.child(outline(theme::MUTED)))
+            .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(ProjectsEvent::AddRequested)))
+            .on_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
+                let stroke = &event.keystroke;
+                if stroke.key == "enter" && !stroke.modifiers.modified() {
+                    cx.stop_propagation();
+                    cx.emit(ProjectsEvent::AddRequested);
+                }
+            }));
         ui_id(
             div()
+                .id("panel.tree.header")
                 .h(px(zoom.scaled(HEADER_HEIGHT)))
                 .mt(px(zoom.scaled(margin_top)))
                 .px(px(SIDE_PADDING))
@@ -323,7 +389,14 @@ impl ProjectsView {
                 .text_size(px(zoom.scaled(HEADER_SIZE)))
                 .text_color(theme::MUTED)
                 .child(HEADER_TITLE)
-                .children(count),
+                .children(count)
+                .child(ui_id(add, "panel.tree.header.add"))
+                .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                    if this.header_hovered != *hovered {
+                        this.header_hovered = *hovered;
+                        cx.notify();
+                    }
+                })),
             "panel.tree.header",
         )
     }
@@ -344,7 +417,7 @@ impl ProjectsView {
                 let selected = matches!(&row.key, RowKey::Worktree(id) if this.tree.selected_id() == Some(id.as_str()));
                 let state = RowState {
                     selected,
-                    hovered: false,
+                    hovered: this.tree.hovered() == Some(&row.key),
                     cursor: cursor.as_ref() == Some(&row.key),
                 };
                 let marks = this.tree.marks().get(start + i);
@@ -377,9 +450,12 @@ impl ProjectsView {
             .whitespace_nowrap()
             .font(ui_font(ROW_WEIGHT))
             .text_size(px(zoom.scaled(ROW_TEXT_SIZE)))
-            .text_color(if ancestor { theme::MUTED } else { state.label() })
-            .when_some(state.fill(), |d, fill| d.bg(fill))
-            .when(!state.selected, |d| d.hover(|s| s.bg(theme::FILL_HOVER)));
+            .text_color(if ancestor || self.stale {
+                theme::MUTED
+            } else {
+                state.label()
+            })
+            .when_some(state.fill(), |d, fill| d.bg(fill));
         body = match &row.kind {
             RowKind::Folder(folder) => body.children(folder_cells(&key, folder, row, &marks)),
             RowKind::Worktree(worktree) => {
@@ -389,20 +465,61 @@ impl ProjectsView {
             }
         };
         let click = row.key.clone();
+        let hover = row.key.clone();
         let body = body
-            .when_some(state.outline(), |d, outline| {
-                d.child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .size_full()
-                        .border(px(theme::FOCUS_OUTLINE))
-                        .border_color(outline),
-                )
-            })
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.clicked(&click, window, cx)));
+            .when(state.hovered, |d| d.child(self.actions(&key, &row.key, state, cx)))
+            .when_some(state.outline(), |d, ink| d.child(outline(ink)))
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.clicked(&click, window, cx)))
+            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                if this.tree.hover(&hover, *hovered) {
+                    cx.notify();
+                }
+            }));
         ui_id(body, element_id).into_any_element()
+    }
+
+    /// R2's row actions, right-aligned over the row's end on its own fill (they cover the counters while shown):
+    /// `+` then `⋯`, `muted` `icon_small` glyphs in `lead` squares `lead_margin` apart.
+    fn actions(&self, ui_key: &str, key: &RowKey, state: RowState, cx: &mut Context<Self>) -> impl IntoElement {
+        let button = |id: String, c: char, more: bool, cx: &mut Context<Self>| {
+            let key = key.clone();
+            ui_id(
+                div()
+                    .id(SharedString::from(id.clone()))
+                    .w(px(LEAD))
+                    .h(px(LEAD))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(glyph(c, ICON_SMALL, theme::MUTED))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.row_action(&key, more, cx))),
+                id,
+            )
+        };
+        let add = button(format!("panel.tree.row.actions.add:{ui_key}"), ADD_GLYPH, false, cx);
+        let more = button(
+            format!("panel.tree.row.actions.more:{ui_key}"),
+            theme::MORE_ICON,
+            true,
+            cx,
+        );
+        ui_id(
+            div()
+                .absolute()
+                .top_0()
+                .right_0()
+                .h_full()
+                .pl(px(LEAD_MARGIN))
+                .pr(px(PADDING_RIGHT))
+                .flex()
+                .items_center()
+                .gap(px(LEAD_MARGIN))
+                .when_some(state.fill(), |d, fill| d.bg(fill))
+                .child(add)
+                .child(more),
+            format!("panel.tree.row.actions:{ui_key}"),
+        )
     }
 
     /// R16: the reason as one muted line and the one text action, in the order f3-empty draws them.
@@ -435,17 +552,7 @@ impl ProjectsView {
             .text_color(theme::FG)
             .hover(|s| s.bg(theme::FILL_HOVER))
             .child(EMPTY_ACTION)
-            .when_some(state.outline(), |d, outline| {
-                d.child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .size_full()
-                        .border(px(theme::FOCUS_OUTLINE))
-                        .border_color(outline),
-                )
-            })
+            .when_some(state.outline(), |d, ink| d.child(outline(ink)))
             .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(ProjectsEvent::AddRequested)))
             .on_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
                 let stroke = &event.keystroke;
@@ -460,6 +567,17 @@ impl ProjectsView {
             .child(line)
             .child(ui_id(action, "panel.tree.add_project"))
     }
+}
+
+/// The R3 keyboard cursor: a [`theme::FOCUS_OUTLINE`] px inset outline in `ink` over its parent (`relative`).
+fn outline(ink: Color) -> impl IntoElement {
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .border(px(theme::FOCUS_OUTLINE))
+        .border_color(ink)
 }
 
 /// The lead slot: `metrics.tree.lead` square with `lead_margin` after it; a chevron, or (M3) a status glyph.
@@ -612,7 +730,7 @@ impl Render for ProjectsView {
             .flex()
             .flex_col()
             .when(self.tree.count().is_some(), |d| d.child(self.search.clone()))
-            .child(self.header(zoom));
+            .child(self.header(zoom, window, cx));
         if self.tree.count().is_none() {
             tree = tree.child(self.empty(zoom, window, cx));
         } else if self.tree.rows().is_empty() && !self.tree.query().is_empty() {

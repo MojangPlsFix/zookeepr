@@ -443,7 +443,8 @@ fn colour_picker(modal: &EditModal, hsv: Hsv, window: &Window, cx: &mut Context<
         .child(measure(bounds.sv.clone()))
         .on_mouse_down(MouseButton::Left, press(Drag::Sv, bounds.sv.clone(), cx))
         .on_mouse_move(moved(Drag::Sv, bounds.sv.clone(), cx));
-    let segment = SV_WIDTH / 6.0;
+    // Whole-pixel segment edges: six 33.3 px segments are each snapped to 33 px and leave the strip 2 px short.
+    let edge = |k: usize| (k as f32 * SV_WIDTH / 6.0).round();
     let mut hue = div()
         .id("modal.picker.hue")
         .relative()
@@ -451,8 +452,8 @@ fn colour_picker(modal: &EditModal, hsv: Hsv, window: &Window, cx: &mut Context<
         .w(px(SV_WIDTH))
         .h(px(HUE_HEIGHT))
         .flex();
-    for pair in HUE_STOPS.windows(2) {
-        hue = hue.child(div().w(px(segment)).h_full().bg(linear_gradient(
+    for (k, pair) in HUE_STOPS.windows(2).enumerate() {
+        hue = hue.child(div().w(px(edge(k + 1) - edge(k))).h_full().bg(linear_gradient(
             90.0,
             linear_color_stop(Color::hex(pair[0]), 0.0),
             linear_color_stop(Color::hex(pair[1]), 1.0),

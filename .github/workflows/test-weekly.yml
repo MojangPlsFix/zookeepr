@@ -1,0 +1,51 @@
+# Weekly test review (ROADMAP M2.B1; testing/E2E.md §5.1, §5.6): `flake-review` builds flake-report.md from the last 7
+# days of e2e-nightly.yml runs and ci.yml runs on `main`, the `flaky` issues and the quarantine entries with their days
+# left (ci/flake-review.py), for the user's Monday review. `wsl-image-refresh` arrives with M3.B2. `just ci-lint`
+# guards this file's shape (rule `test-weekly-shape`, ci/ci_lint_nightly.py).
+name: test-weekly
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: test-weekly-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  flake-review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+      issues: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: flake-report.md
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 ci/flake-review.py --selftest
+          python3 ci/flake-review.py report
+      - name: job summary
+        if: always()
+        run: |
+          if [[ -f report/flake-report.md ]]; then cat report/flake-report.md >>"$GITHUB_STEP_SUMMARY"; fi
+      - name: upload flake-report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: flake-report
+          path: report
+          retention-days: 90
+          if-no-files-found: ignore

@@ -16,6 +16,7 @@ pub mod emit;
 pub mod journey;
 pub mod mirror;
 pub mod probe;
+pub mod replace_race;
 pub mod script;
 
 #[cfg(any(target_os = "linux", windows))]
@@ -40,6 +41,10 @@ pub mod fs_audit;
 pub mod instance;
 #[cfg(any(target_os = "linux", windows))]
 pub mod procs;
+#[cfg(any(target_os = "linux", windows))]
+pub mod repo;
+#[cfg(any(unix, windows))]
+pub mod resize;
 #[cfg(windows)]
 pub mod sys_windows;
 #[cfg(any(target_os = "linux", windows))]
@@ -66,6 +71,8 @@ pub use fake::FakeHarness;
 pub use fs_audit::FsAudit;
 #[cfg(any(target_os = "linux", windows))]
 pub use instance::{Instance, InstanceBuilder, TestHome};
+#[cfg(any(target_os = "linux", windows))]
+pub use repo::{Dirty, GitFixture, Repo, TreeDigest, tree_digest};
 #[cfg(any(target_os = "linux", windows))]
 pub use wire::{ShellRun, TestApp};
 

@@ -5,6 +5,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use zookeepr_proto::handshake::Persistence;
 use zookeepr_proto::layout::{Inputs, Layout, Platform, SocketSource, resolve};
@@ -34,6 +35,13 @@ use crate::store::{self, RealFs, Schema, Writer, to_bytes};
 use super::server::Projects;
 
 type Ids = Box<dyn FnMut() -> u32 + Send>;
+
+/// How long an orderly stop waits for the daemon's children to end after the hang-up.
+const CHILD_GRACE: Duration = Duration::from_secs(2);
+
+/// Windows test hook (E2E.md §2.13): the named Job Object `core serve` joins first, so the testkit's cleanup can
+/// kill the daemon's whole tree.
+pub const JOB_HOOK: &str = "ZOOKEEPR_TEST_JOB";
 
 /// A `test-hooks` override, read only in builds with that feature.
 pub(crate) fn hook(name: &str) -> Option<String> {
@@ -110,7 +118,7 @@ fn boot_facts() -> BootFacts {
 }
 
 /// The daemon's self-description for `layout`, from the process env; the start facts are filled in at bind.
-fn daemon_info(layout: &Layout) -> DaemonInfo {
+fn daemon_info(layout: &Layout, outer_job: Option<u32>) -> DaemonInfo {
     let var = |key: &str| std::env::var(key).ok();
     let home = var("HOME").or_else(|| var("USERPROFILE")).unwrap_or_default();
     let mut info = DaemonInfo {
@@ -143,7 +151,7 @@ fn daemon_info(layout: &Layout) -> DaemonInfo {
     }
     // Windows: the launcher left the app's job, but a host's kill-on-close job it could not leave still holds the
     // daemon (RA-F8). Logged once, here; reported in `welcome`, `core.status` and the `core` banner.
-    if kills_on_close(platform::sys_job_limits()) {
+    if kills_on_close(outer_job) {
         info.in_outer_kill_job();
         tracing::warn!(
             code = OUTER_KILL_JOB,
@@ -331,6 +339,16 @@ impl Drain for RealDrain<'_> {
 
 /// `zookeepr core serve`: the process exit code. A busy `core.lock` means another daemon serves: exit 0.
 pub fn run() -> i32 {
+    if let Some(name) = hook(JOB_HOOK)
+        && let Err(err) = platform::sys_join_job(&name)
+    {
+        eprintln!("zookeepr core serve: cannot join the test job {name}: {err}");
+        return 1;
+    }
+    // Read before the daemon joins its own job: the job it was started in decides durability (RA-F8).
+    let outer_job = platform::sys_job_limits();
+    // Every child from here on is in the daemon's kill-on-close job (D10); without one, they may outlive a crash.
+    let own_job = platform::sys_own_job();
     let layout = match crate::layout::resolve_current() {
         Ok(layout) => layout,
         Err(err) => {
@@ -359,6 +377,9 @@ pub fn run() -> i32 {
     if let Err(err) = crate::log::init_daemon(&layout.state) {
         eprintln!("zookeepr core serve: logging disabled: {err}");
     }
+    let own_job = own_job
+        .inspect_err(|err| tracing::warn!(%err, "no daemon job: children may outlive a crash"))
+        .ok();
     if let Err(err) = crate::layout::prepare_run_dir(&layout) {
         tracing::error!(%err, "cannot use the run dir");
         eprintln!("zookeepr core serve: {err}");
@@ -372,7 +393,7 @@ pub fn run() -> i32 {
         clock: Arc::clone(&clock) as Arc<dyn store::Clock>,
         pid: std::process::id(),
     };
-    let info = daemon_info(&layout);
+    let info = daemon_info(&layout, outer_job);
     let core_path = core_json(&layout);
     let core_writer = Writer::new(env.clone(), core_path.clone());
     let facts = Facts {
@@ -435,6 +456,14 @@ pub fn run() -> i32 {
     };
     let errors = lifecycle::drain(&mut drain, kind);
     server.shutdown();
+    // The hung-up terminals' programs and console hosts, and any exec child, end before the daemon does; what is
+    // still running at the budget is killed with the job when the daemon exits.
+    if let Some(job) = &own_job {
+        let left = job.wait_children(Instant::now() + CHILD_GRACE);
+        if left > 0 {
+            tracing::warn!(left, "children still ran at exit; the daemon's job ends them");
+        }
+    }
     for error in &errors {
         tracing::error!(%error, "unclean drain; the next start is classified unclean");
     }

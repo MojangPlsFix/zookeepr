@@ -1,0 +1,9 @@
+# docs/ui/FIXTURES.md `s-wsl-stopped`: c3-main + `click rail.env:wsl:Arch` (stopped, with a cached snapshot). FakeCore
+# runs one native core per base and has no distros, so the tests that need Arch (AC-STATE-06, AC-STATE-25,
+# AC-PAL-13) build the stopped distro themselves: an `AppConfig` listing Arch stopped and its unreachable bridge.
+id = "s-wsl-stopped"
+available = "M1"
+base = "c3-main"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]

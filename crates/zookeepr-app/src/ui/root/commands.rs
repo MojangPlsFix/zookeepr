@@ -1,0 +1,165 @@
+//! The root's action ids (D29): running a palette or keymap action, whether one applies now, and the tree row
+//! actions.
+
+use gpui::{Context, Window};
+
+use super::editing;
+use super::flows;
+use super::{
+    CONFIG_OPEN, CONFIG_RELOAD, CORE_STOP, LOGS_OPEN, PANEL_RESET_WIDTH, PANEL_SEARCH, PROJECT_ADD, PROJECT_GOTO,
+    PROJECT_MOVE_DOWN, PROJECT_MOVE_UP, PROJECT_REMOVE, RootView, SIDEBAR_FOCUS, SIDEBAR_TOGGLE, TAB_CLOSE,
+    TAB_MOVE_LEFT, TAB_MOVE_RIGHT, TAB_NEW, TAB_NEXT, TAB_PREV, TAB_RENAME, WORKTREE_CREATE, WORKTREE_MOVE_DOWN,
+    WORKTREE_MOVE_UP, WORKTREE_NEXT, WORKTREE_PREV, WORKTREE_REMOVE,
+};
+use crate::ui::actions;
+use crate::ui::window::AppConfig;
+use crate::vm::close::quit_stop_dialog;
+use crate::vm::config::Trigger;
+use crate::vm::env_chooser::Chooser;
+use crate::vm::jump;
+use crate::vm::metrics::{ZoomAction, ZoomPick, ZoomTarget};
+use crate::vm::palette::{Mode, Palette};
+use crate::vm::tabs::Move;
+
+impl RootView {
+    /// Runs action `id` when [`RootView::handles`] accepts it; true when it ran.
+    pub fn run_action(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.handles(id, cx) {
+            return false;
+        }
+        if let Some(action) = ZoomAction::from_id(id) {
+            self.change_zoom(cx, |zoom| zoom.apply(ZoomTarget::Terminal, action));
+            return true;
+        }
+        if let Some(pick) = ZoomPick::from_id(id) {
+            self.change_zoom(cx, |zoom| zoom.set(pick.target, pick.step));
+            return true;
+        }
+        match id {
+            actions::PALETTE_OPEN => {
+                let chooser = match &self.session {
+                    Some(s) => Chooser::new(&s.rail.read(cx).model().envs),
+                    None => Chooser::new(&[]),
+                };
+                let mut items = actions::command_items_with_envs(&self.keymap, &chooser, &|id| self.handles(id, cx));
+                if let Some(s) = &self.session {
+                    items.extend(jump::worktree_items(s.env().projects(), &s.env().listed_worktrees()));
+                }
+                self.open_palette(Palette::open(Mode::Commands, items), window, cx);
+                self.chooser = Some(chooser);
+            }
+            CONFIG_OPEN => match AppConfig::get(cx).config_path() {
+                Ok(path) => cx.open_with_system(&path),
+                Err(e) => tracing::error!("config.open: {e}"),
+            },
+            CONFIG_RELOAD => {
+                if AppConfig::reload(cx, Trigger::Action) {
+                    self.push_settings(AppConfig::get(cx));
+                }
+            }
+            SIDEBAR_TOGGLE => self.toggle_panel(cx),
+            SIDEBAR_FOCUS => self.focus_tree(window, cx),
+            PANEL_SEARCH => self.focus_search(window, cx),
+            WORKTREE_NEXT => self.projects.update(cx, |p, cx| p.step(true, cx)),
+            WORKTREE_PREV => self.projects.update(cx, |p, cx| p.step(false, cx)),
+            PROJECT_MOVE_UP => self.move_row(true, false, cx),
+            PROJECT_MOVE_DOWN => self.move_row(true, true, cx),
+            WORKTREE_MOVE_UP => self.move_row(false, false, cx),
+            WORKTREE_MOVE_DOWN => self.move_row(false, true, cx),
+            PANEL_RESET_WIDTH => self.reset_panel_width(cx),
+            PROJECT_ADD => self.open_add_project(window, cx),
+            PROJECT_GOTO => self.open_go_to_project(window, cx),
+            WORKTREE_CREATE => self.open_new_worktree(window, cx),
+            LOGS_OPEN => self.open_logs(cx),
+            CORE_STOP => self.open_dialog(quit_stop_dialog(), window, cx),
+            TAB_NEW => {
+                if let Some(s) = &self.session {
+                    s.tabs.update(cx, |tabs, cx| tabs.new_tab(cx));
+                }
+            }
+            actions::TAB_NEW_SHELL => self.new_tab(window, cx),
+            TAB_CLOSE => {
+                if let Some(id) = self.active_tab().map(str::to_owned) {
+                    self.close_tab(&id, window, cx);
+                }
+            }
+            TAB_NEXT => self.cycle_tab(true, window, cx),
+            TAB_PREV => self.cycle_tab(false, window, cx),
+            TAB_RENAME => self.open_rename(window, cx),
+            TAB_MOVE_LEFT => self.move_tab(Move::Left, cx),
+            TAB_MOVE_RIGHT => self.move_tab(Move::Right, cx),
+            id if editing::is_edit(id) => return self.run_edit(id, window, cx),
+            WORKTREE_REMOVE | PROJECT_REMOVE | flows::WORKTREE_REVEAL => return self.run_flow(id, window, cx),
+            // An id `handles` accepts but no arm runs; `every_palette_row_runs` keeps listed rows off it.
+            _ => return false,
+        }
+        true
+    }
+
+    /// Whether [`RootView::run_action`] runs `id` now; the palettes list exactly these actions.
+    /// Always: the palette, panel, tree, zoom, Add project and logs actions; with the [`AppConfig`] global the
+    /// config actions; once connected the tab, worktree, Go to project and quit actions.
+    pub fn handles(&self, id: &str, cx: &gpui::App) -> bool {
+        if ZoomAction::from_id(id).is_some() || ZoomPick::from_id(id).is_some() {
+            return true;
+        }
+        match id {
+            actions::PALETTE_OPEN
+            | SIDEBAR_TOGGLE
+            | SIDEBAR_FOCUS
+            | PANEL_SEARCH
+            | WORKTREE_NEXT
+            | WORKTREE_PREV
+            | PROJECT_MOVE_UP
+            | PROJECT_MOVE_DOWN
+            | WORKTREE_MOVE_UP
+            | WORKTREE_MOVE_DOWN
+            | PANEL_RESET_WIDTH
+            | PROJECT_ADD
+            | LOGS_OPEN => true,
+            CONFIG_OPEN | CONFIG_RELOAD => cx.has_global::<AppConfig>(),
+            id if editing::is_edit(id) => self.edit_handles(id, cx),
+            WORKTREE_REMOVE | PROJECT_REMOVE | flows::WORKTREE_REVEAL => self.flow_handles(id, cx),
+            PROJECT_GOTO
+            | WORKTREE_CREATE
+            | CORE_STOP
+            | TAB_NEW
+            | actions::TAB_NEW_SHELL
+            | TAB_CLOSE
+            | TAB_NEXT
+            | TAB_PREV
+            | TAB_RENAME
+            | TAB_MOVE_LEFT
+            | TAB_MOVE_RIGHT => self.session.is_some(),
+            _ => false,
+        }
+    }
+
+    /// Enter on the open palette's row `id`: the palette closes, then the row runs (an environment choice, a Go
+    /// to project target, a worktree jump, a program for a new tab, or an action). False when nothing runs it.
+    pub fn run_row(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let command = self.palette_command(id);
+        let project = self
+            .go_to
+            .as_ref()
+            .and_then(|g| g.resolve(id))
+            .map(|(env, project)| (env.to_owned(), project.to_owned()));
+        let moved = self.take_move(id);
+        self.close_palette(window, cx);
+        if let Some(request) = moved {
+            self.send_request(request, cx);
+            return true;
+        }
+        match (command, project) {
+            (Some(command), _) => {
+                self.env_command(command, window, cx);
+                true
+            }
+            (None, Some((env, project))) => {
+                self.go_to_project(env, &project, window, cx);
+                true
+            }
+            (None, None) => self.pick(id, window, cx) || self.run_action(id, window, cx),
+        }
+    }
+}

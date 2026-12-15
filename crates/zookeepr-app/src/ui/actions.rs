@@ -9,11 +9,11 @@
 //! predicate, so an action appears once its handler lands and a dead row never ships. The keymap keeps every id,
 //! so `[keys]` stays valid before an action is handled.
 
-use gpui::Keystroke;
+use gpui::{App, Keystroke, Modifiers};
 
 use crate::vm::{
     env_chooser::Chooser,
-    keymap::{Chord, Key, Keymap},
+    keymap::{Chord, Key, KeyLayout, Keymap, POSITIONAL},
     metrics::ZoomPick,
     palette::PaletteItem,
 };
@@ -91,6 +91,7 @@ pub const ACTIONS: &[ActionDef] = &[
     def("project.remove", "Remove project…", Ctx::List),
     def("group.create", "New group…", Ctx::List),
     def("group.rename", "Edit group…", Ctx::List),
+    def("group.remove", "Remove group", Ctx::List),
     def("session.goto", "Go to session…", Ctx::Palette),
     def("panel.search", "Filter projects", Ctx::Global),
     def("sidebar.focus", "Focus projects", Ctx::Global),
@@ -155,6 +156,15 @@ pub fn command_items_with_envs(keymap: &Keymap, chooser: &Chooser, handles: &dyn
     items
 }
 
+/// The rows of `ids` that `handles` accepts, in registry order, with chords from `keymap` (a tree row's `⋯`).
+pub fn listed_items(ids: &[&str], keymap: &Keymap, handles: &dyn Fn(&str) -> bool) -> Vec<PaletteItem> {
+    ACTIONS
+        .iter()
+        .filter(|a| ids.contains(&a.id) && handles(a.id))
+        .map(|a| item(a, keymap))
+        .collect()
+}
+
 /// The settings palette rows `handles` accepts, in order (AC-RAIL-15: `Manage agent skills` joins with its page).
 pub fn settings_items(keymap: &Keymap, handles: &dyn Fn(&str) -> bool) -> Vec<PaletteItem> {
     SETTINGS
@@ -165,19 +175,38 @@ pub fn settings_items(keymap: &Keymap, handles: &dyn Fn(&str) -> bool) -> Vec<Pa
         .collect()
 }
 
-/// A GPUI keystroke as a keymap chord; `None` when it carries the platform or function modifier.
+/// A GPUI keystroke as a keymap chord, as it arrived; `None` when it carries the platform or function modifier.
 pub fn chord_from_keystroke(keystroke: &Keystroke) -> Option<Chord> {
     let m = keystroke.modifiers;
     if m.platform || m.function {
         return None;
     }
-    let chord = Chord {
+    Some(Chord {
         ctrl: m.control,
         shift: m.shift,
         alt: m.alt,
-        key: Key::parse(&keystroke.key)?,
-    };
-    Some(chord.unshift_digit())
+        key: Key::from_platform(&keystroke.key, keystroke.key_char.as_deref())?,
+    })
+}
+
+/// How `Ctrl+Shift+` each US digit and punctuation key arrives, `arrival` giving the keystroke a US one arrives as
+/// (PLAN §Keybindings, layout rule).
+pub fn key_layout(arrival: impl Fn(Keystroke) -> Keystroke) -> KeyLayout {
+    KeyLayout::new(POSITIONAL.iter().filter_map(|&key| {
+        let written = Keystroke {
+            modifiers: Modifiers::control_shift(),
+            key: key.to_string(),
+            key_char: None,
+        };
+        Some((key, chord_from_keystroke(&arrival(written))?))
+    }))
+}
+
+/// The active keyboard layout's [`key_layout`], from the platform's keyboard mapper (the vendored mappers map a US
+/// keystroke to the key at its place, `use_key_equivalents`).
+pub fn platform_key_layout(cx: &App) -> KeyLayout {
+    let mapper = cx.keyboard_mapper();
+    key_layout(|written| mapper.map_key_equivalent(written, true).inner().clone())
 }
 
 #[cfg(test)]
@@ -199,6 +228,7 @@ mod tests {
             ("Remove project…", "project.remove"),
             ("New group…", "group.create"),
             ("Edit group…", "group.rename"),
+            ("Remove group", "group.remove"),
             ("Refresh usage", "usage.refresh"),
             ("Quit and stop all terminals", "core.stop"),
         ] {
@@ -237,6 +267,7 @@ mod tests {
             distros: vec![Distro {
                 name: "Arch".into(),
                 state: EnvState::Stopped,
+                guid: None,
             }],
             hidden: Vec::new(),
             order: Vec::new(),

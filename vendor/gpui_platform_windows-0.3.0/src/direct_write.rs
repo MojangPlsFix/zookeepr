@@ -2,13 +2,14 @@ use std::{
     borrow::Cow,
     ffi::{c_uint, c_void},
     mem::ManuallyDrop,
-    sync::OnceLock,
+    sync::{Arc, OnceLock},
 };
 
 use anyhow::{Context, Result};
 use gpui_util::{ResultExt, collections::FxHashMap, maybe};
 use parking_lot::{RwLock, RwLockUpgradableReadGuard};
 use smallvec::SmallVec;
+use unicode_segmentation::UnicodeSegmentation as _;
 use windows::{
     Win32::{
         Foundation::*,
@@ -77,7 +78,9 @@ struct FontInfo {
     font_collection: IDWriteFontCollection1,
 }
 
-pub(crate) struct DirectWriteTextSystem {
+/// zookeepr patch: public so a test harness can build the embedded-fonts-only text system
+/// ([`DirectWriteTextSystem::new_without_system_fonts`]).
+pub struct DirectWriteTextSystem {
     components: DirectWriteComponents,
     state: RwLock<DirectWriteState>,
 }
@@ -90,6 +93,9 @@ struct DirectWriteComponents {
     text_renderer: TextRendererWrapper,
     system_ui_font_name: SharedString,
     system_subpixel_rendering: bool,
+    /// zookeepr patch: without system fonts, a fallback with no mappings, so a layout whose font names
+    /// no fallbacks does not reach DirectWrite's system fallback.
+    no_system_fallback: Option<IDWriteFontFallback>,
 }
 
 impl Drop for DirectWriteComponents {
@@ -103,8 +109,11 @@ impl Drop for DirectWriteComponents {
 }
 
 struct DirectWriteState {
-    system_font_collection: IDWriteFontCollection1,
+    /// zookeepr patch: `None` without system fonts.
+    system_font_collection: Option<IDWriteFontCollection1>,
     custom_font_collection: IDWriteFontCollection1,
+    /// zookeepr patch: where grapheme clusters no font could draw are reported.
+    missing_glyph_sink: Option<Arc<dyn MissingGlyphSink>>,
     fonts: Vec<FontInfo>,
     font_to_font_id: FxHashMap<Font, FontId>,
     font_info_cache: FxHashMap<usize, FontId>,
@@ -117,6 +126,19 @@ struct DirectWriteState {
 
 impl DirectWriteTextSystem {
     pub(crate) fn new() -> Result<Self> {
+        Self::with_system_fonts(None)
+    }
+
+    /// zookeepr patch: a text system that knows only the fonts given to `add_fonts`: no installed
+    /// font is matched or used as a fallback, and `system_ui_font` stands in for the system UI
+    /// font, like `CosmicTextSystem::new_without_system_fonts`.
+    pub fn new_without_system_fonts(system_ui_font: &str) -> Result<Self> {
+        Self::with_system_fonts(Some(system_ui_font))
+    }
+
+    /// `without_system_fonts`: the family standing in for the system UI font, if no system font is used.
+    fn with_system_fonts(without_system_fonts: Option<&str>) -> Result<Self> {
+        let system_fonts = without_system_fonts.is_none();
         let factory: IDWriteFactory5 = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
         // The `IDWriteInMemoryFontFileLoader` here is supported starting from
         // Windows 10 Creators Update, which consequently requires the entire
@@ -130,7 +152,13 @@ impl DirectWriteTextSystem {
         let text_renderer = TextRendererWrapper::new(locale.clone());
 
         let system_subpixel_rendering = get_system_subpixel_rendering();
-        let system_ui_font_name = get_system_ui_font_name();
+        let system_ui_font_name = without_system_fonts
+            .map_or_else(get_system_ui_font_name, |family| family.to_owned().into());
+        let no_system_fallback = if system_fonts {
+            None
+        } else {
+            Some(unsafe { factory.CreateFontFallbackBuilder()?.CreateFontFallback()? })
+        };
         let components = DirectWriteComponents {
             locale,
             factory,
@@ -139,14 +167,19 @@ impl DirectWriteTextSystem {
             text_renderer,
             system_ui_font_name,
             system_subpixel_rendering,
+            no_system_fallback,
         };
 
-        let system_font_collection = unsafe {
-            let mut result = None;
-            components
-                .factory
-                .GetSystemFontCollection(false, &mut result, false)?;
-            result.context("Failed to get system font collection")?
+        let system_font_collection = if system_fonts {
+            Some(unsafe {
+                let mut result = None;
+                components
+                    .factory
+                    .GetSystemFontCollection(false, &mut result, false)?;
+                result.context("Failed to get system font collection")?
+            })
+        } else {
+            None
         };
         let custom_font_set = unsafe { components.builder.CreateFontSet()? };
         let custom_font_collection = unsafe {
@@ -160,6 +193,7 @@ impl DirectWriteTextSystem {
             state: RwLock::new(DirectWriteState {
                 system_font_collection,
                 custom_font_collection,
+                missing_glyph_sink: None,
                 fonts: Vec::new(),
                 font_to_font_id: FxHashMap::default(),
                 font_info_cache: FxHashMap::default(),
@@ -227,14 +261,27 @@ impl PlatformTextSystem for DirectWriteTextSystem {
     }
 
     fn layout_line(&self, text: &str, font_size: Pixels, runs: &[FontRun]) -> LineLayout {
-        self.state
-            .write()
+        let mut state = self.state.write();
+        let layout = state
             .layout_line(&self.components, text, font_size, runs)
             .log_err()
             .unwrap_or(LineLayout {
                 font_size,
                 ..Default::default()
-            })
+            });
+        // zookeepr patch: report what fell through every fallback (`.notdef`, glyph 0).
+        if let Some(sink) = state.missing_glyph_sink.clone() {
+            let missing = state.missing_glyphs(text, runs, &layout);
+            drop(state);
+            if !missing.is_empty() {
+                sink.report(missing);
+            }
+        }
+        layout
+    }
+
+    fn set_missing_glyph_sink(&self, sink: Option<Arc<dyn MissingGlyphSink>>) {
+        self.state.write().missing_glyph_sink = sink;
     }
 
     fn recommended_rendering_mode(
@@ -257,15 +304,15 @@ impl DirectWriteState {
         font: &Font,
     ) -> Option<FontId> {
         let select_font = |this: &mut DirectWriteState, font: &Font| -> Option<FontId> {
-            let info = [&this.custom_font_collection, &this.system_font_collection]
-                .into_iter()
+            let info = std::iter::once(&this.custom_font_collection)
+                .chain(&this.system_font_collection)
                 .find_map(|font_collection| unsafe {
                     DirectWriteState::make_font_from_font_collection(
                         font,
                         font_collection,
                         &components.factory,
                         &this.custom_font_collection,
-                        &this.system_font_collection,
+                        this.system_font_collection.as_ref(),
                         &components.system_ui_font_name,
                     )
                 })?;
@@ -278,7 +325,7 @@ impl DirectWriteState {
         };
 
         let mut font_id = select_font(self, font);
-        if font_id.is_none() {
+        if font_id.is_none() && self.system_font_collection.is_some() {
             // try updating system fonts and reselect
             let mut collection = None;
             let font_collection_updated = unsafe {
@@ -289,7 +336,7 @@ impl DirectWriteState {
             .log_err()
             .is_some();
             if font_collection_updated && let Some(collection) = collection {
-                self.system_font_collection = collection;
+                self.system_font_collection = Some(collection);
             }
             font_id = select_font(self, font);
         };
@@ -339,11 +386,12 @@ impl DirectWriteState {
     /// zookeepr patch: fallback families resolve in the app's custom (`add_fonts`) collection
     /// first, then in the system one, and each mapping names the collection it was found in.
     /// Upstream looked only at installed fonts, so bundled fallbacks drew as missing glyphs.
+    /// Without system fonts, neither installed families nor the system fallback are added.
     fn generate_font_fallbacks(
         fallbacks: &FontFallbacks,
         factory: &IDWriteFactory5,
         custom_font_collection: &IDWriteFontCollection1,
-        system_font_collection: &IDWriteFontCollection1,
+        system_font_collection: Option<&IDWriteFontCollection1>,
     ) -> Result<Option<IDWriteFontFallback>> {
         let fallback_list = fallbacks.fallback_list();
         if fallback_list.is_empty() {
@@ -351,11 +399,14 @@ impl DirectWriteState {
         }
         unsafe {
             let builder = factory.CreateFontFallbackBuilder()?;
-            let collections = [custom_font_collection, system_font_collection];
-            let font_sets = [
-                custom_font_collection.GetFontSet()?,
-                system_font_collection.GetFontSet()?,
-            ];
+            let collections: SmallVec<[&IDWriteFontCollection1; 2]> =
+                std::iter::once(custom_font_collection)
+                    .chain(system_font_collection)
+                    .collect();
+            let font_sets = collections
+                .iter()
+                .map(|collection| collection.GetFontSet())
+                .collect::<windows::core::Result<SmallVec<[IDWriteFontSet; 2]>>>()?;
             let mut unicode_ranges = Vec::new();
             for family_name in fallback_list {
                 let family_name = HSTRING::from(family_name);
@@ -401,8 +452,10 @@ impl DirectWriteState {
                     1.0,
                 )?;
             }
-            let system_fallbacks = factory.GetSystemFontFallback()?;
-            builder.AddMappings(&system_fallbacks)?;
+            if system_font_collection.is_some() {
+                let system_fallbacks = factory.GetSystemFontFallback()?;
+                builder.AddMappings(&system_fallbacks)?;
+            }
             Ok(Some(builder.CreateFontFallback()?))
         }
     }
@@ -427,7 +480,7 @@ impl DirectWriteState {
         collection: &IDWriteFontCollection1,
         factory: &IDWriteFactory5,
         custom_font_collection: &IDWriteFontCollection1,
-        system_font_collection: &IDWriteFontCollection1,
+        system_font_collection: Option<&IDWriteFontCollection1>,
         system_ui_font_name: &SharedString,
     ) -> Option<FontInfo> {
         const SYSTEM_UI_FONT_NAME: &str = ".SystemUIFont";
@@ -612,7 +665,12 @@ impl DirectWriteState {
                         &components.locale,
                     )?
                     .cast()?;
-                if let Some(ref fallbacks) = font_info.fallbacks {
+                // zookeepr patch: without system fonts, no system fallback either.
+                if let Some(fallbacks) = font_info
+                    .fallbacks
+                    .as_ref()
+                    .or(components.no_system_fallback.as_ref())
+                {
                     format.SetFontFallback(fallbacks)?;
                 }
                 if let Some(tab_interval) = tab_interval {
@@ -1117,13 +1175,66 @@ impl DirectWriteState {
     }
 
     fn all_font_names(&self, components: &DirectWriteComponents) -> Vec<String> {
-        let mut result =
-            get_font_names_from_collection(&self.system_font_collection, &components.locale);
+        let mut result = self
+            .system_font_collection
+            .as_ref()
+            .map(|collection| get_font_names_from_collection(collection, &components.locale))
+            .unwrap_or_default();
         result.extend(get_font_names_from_collection(
             &self.custom_font_collection,
             &components.locale,
         ));
         result
+    }
+
+    /// zookeepr patch: the grapheme clusters of `text` holding a `.notdef` glyph (id 0) in
+    /// `layout`, each with the spacing class of the font run it is in.
+    fn missing_glyphs(
+        &self,
+        text: &str,
+        font_runs: &[FontRun],
+        layout: &LineLayout,
+    ) -> Vec<MissingGlyph> {
+        let mut missing: SmallVec<[usize; 8]> = layout
+            .runs
+            .iter()
+            .flat_map(|run| run.glyphs.iter())
+            .filter(|glyph| glyph.id == GlyphId(0))
+            .map(|glyph| glyph.index)
+            .collect();
+        if missing.is_empty() {
+            return Vec::new();
+        }
+        missing.sort_unstable();
+        missing.dedup();
+        let font_at = |index: usize| {
+            let mut end = 0;
+            font_runs
+                .iter()
+                .find(|run| {
+                    end += run.len;
+                    index < end
+                })
+                .or(font_runs.last())
+                .map(|run| run.font_id)
+        };
+        text.grapheme_indices(true)
+            .filter(|(start, grapheme)| {
+                let end = start + grapheme.len();
+                missing.iter().any(|index| (*start..end).contains(index))
+            })
+            .map(|(start, grapheme)| {
+                let monospace = font_at(start).is_some_and(|font_id| unsafe {
+                    self.fonts[font_id.0].font_face.IsMonospacedFont().as_bool()
+                });
+                let class = if monospace {
+                    FallbackFontClass::Monospace
+                } else {
+                    FallbackFontClass::Proportional
+                };
+                MissingGlyph::new(grapheme.to_owned().into(), class)
+            })
+            .collect()
     }
 }
 

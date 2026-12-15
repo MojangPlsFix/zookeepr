@@ -143,6 +143,28 @@ pub fn sys_job_limits() -> Option<u32> {
     None
 }
 
+/// Unix has no Job Objects: the daemon's children end with its process group, or its systemd unit.
+pub struct OwnJob;
+
+pub fn sys_own_job() -> io::Result<OwnJob> {
+    Ok(OwnJob)
+}
+
+impl OwnJob {
+    /// Nothing to wait for here.
+    pub fn wait_children(&self, _deadline: std::time::Instant) -> u32 {
+        0
+    }
+}
+
+/// Job Objects are Windows-only: the `ZOOKEEPR_TEST_JOB` hook is refused here.
+pub fn sys_join_job(_name: &str) -> io::Result<()> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "Job Objects exist only on Windows",
+    ))
+}
+
 /// Unix daemons unlink a stale socket themselves, as the `core.lock` holder.
 pub fn sys_unlink_stale_socket(_path: &Path) -> io::Result<()> {
     Ok(())

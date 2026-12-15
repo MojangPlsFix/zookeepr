@@ -7,8 +7,35 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- A worktree created from the app (or with `--from origin/<default>`) is based on a freshly fetched
+  `origin/<default>`, like the default create.
+- Typing the exact name of a checked-out branch in New worktree puts that branch first, so Enter opens its
+  worktree instead of one whose name merely starts the same.
+- Shortcuts work on non-US keyboard layouts such as German, on Windows and Linux. `Ctrl+Shift+1`…`5` (quick launch)
+  are the digit-row keys on every layout, including French AZERTY, where the digits need Shift.
+  `Ctrl+Shift+[`/`]` are the two keys right of P (German `Ü` and `+`), and now also work on US keyboards. Zoom
+  follows the character typed: `Ctrl++` on the German `+` key or the keypad, `Ctrl+-` and `Ctrl+0`. Letter shortcuts
+  are the key labelled with the letter (German `Z`). The app follows a layout switch while it runs.
+- AltGr characters (German `@ € { } [ ] \ ~ |`) reach the terminal as text, and dead keys compose on Windows (`^`
+  then `e` types `ê`; before, the next keys kept composing).
+- A global shortcut whose action is unavailable (quick launch for a program not on PATH) no longer types its
+  character into the terminal.
+- On Windows, `workspace.json`, `core.json`, `ui.json` and `envs/*.json` no longer go briefly missing while they are
+  saved, and a save no longer fails while an antivirus scan holds the file for a moment.
+
 ### Added
 
+- Hovering a row of the Projects tree shows its actions on the right: `+` opens New worktree for that row's
+  project, `⋯` opens the palette with that row's actions (rename, move, reorder, remove…). Hovering the Projects
+  header, or giving its `+` keyboard focus, shows `+` (Add project).
+- The app remembers, per environment, the selected project, worktree and each worktree's visible tab, and which
+  environment was selected; they come back after a restart. It also keeps the last known projects, worktrees and
+  tabs of every environment (`envs/native.json`, `envs/wsl-<id>.json` in the app state folder) and shows them at
+  once on start, in muted text until the core answers. A stopped WSL distro shows its last known tree under its
+  `<distro> is stopped` notice without being started; a renamed distro keeps its tree, a re-registered one starts
+  empty. A `ui.json` from an earlier version keeps all its settings.
 - The `zookeepr` CLI has `<noun> <verb>` commands with JSON output and exit codes 0/1/2/3; `project add --folder`,
   `project list` and `project remove` work for plain folders.
 - `project add <path>` adds git repositories: a path inside the repository or inside one of its linked worktrees
@@ -26,9 +53,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   reports a directory it could not delete instead of retrying.
 - The app's New worktree (`Ctrl+Shift+N`) shows `Creating <branch>…` while git works, then makes the new worktree
   current with one focused shell tab in it. `Remove worktree…` and `Remove project…` (palette, tree `Delete`) ask
-  first; a worktree can be removed keeping its branch or deleting it if merged, uncommitted changes are discarded
-  only after a second confirmation, and refusals, unpushed commits, a kept branch or a folder left behind show in a
-  bar above the terminal. `Open in Explorer` (`Open folder` on Linux) opens a worktree's folder; WSL paths open
+  first. A worktree can be removed from the list, which hides it in zookeepr and closes its tabs while its folder,
+  git worktree and branch stay (picking its branch in New worktree brings it back; `worktree list` shows it as
+  `hidden`), or deleted, keeping its branch unless "Also delete branch" is checked. Uncommitted changes are
+  discarded only after a second confirmation, and refusals, unpushed commits, a kept branch or a folder left
+  behind show in a bar above the terminal. `Open in Explorer` (`Open folder` on Linux) opens a worktree's folder; WSL paths open
   through their Windows path.
 - Git status refreshes when a command finishes in a terminal (OSC 133), when a shell changes directory (OSC 7),
   when the window gains focus, and every 60 s for the selected project while the window is focused. While the

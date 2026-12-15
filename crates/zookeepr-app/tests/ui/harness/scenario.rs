@@ -99,7 +99,7 @@ impl FixtureStep {
             dispatch(driver, id, self.target.as_deref(), base);
         }
         if let Some(id) = &self.click {
-            driver.click(id);
+            driver.click(&ui_id_of(id, base));
         }
         if let Some(action) = &self.action {
             let chord = Spec::get().raw["keys"][action.as_str()]
@@ -113,6 +113,17 @@ impl FixtureStep {
         if let Some(text) = &self.text {
             driver.type_text(text);
         }
+    }
+}
+
+/// A ui id whose key is a fixture id (`tabs.tab:t_nvim`) with the core's id in its place (`tabs.tab:t_1a2b3c4d`).
+fn ui_id_of(id: &str, base: Option<&str>) -> String {
+    match (id.split_once(':'), base) {
+        (Some((path, key)), Some(base)) => match super::fake_core::try_real_id(base, key) {
+            Some(real) => format!("{path}:{real}"),
+            None => id.to_owned(),
+        },
+        _ => id.to_owned(),
     }
 }
 
@@ -130,7 +141,12 @@ impl Fixture {
         let path = fixture_path(id);
         let text = std::fs::read_to_string(&path)
             .unwrap_or_else(|_| panic!("unknown scenario {id:?}: no fixture at {}", path.display()));
-        let fixture: Fixture = toml::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let mut table: toml::Table = toml::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        // `[[delta]]` edits are FakeCore's, read by `Fixture::own_deltas`.
+        table.remove("delta");
+        let fixture: Fixture = toml::Value::Table(table)
+            .try_into()
+            .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         assert_eq!(fixture.id, id, "{}: id does not match the file name", path.display());
         assert!(!fixture.scales.is_empty(), "{}: no scales", path.display());
         fixture
@@ -145,6 +161,53 @@ impl Fixture {
         }
         assert_ne!(base, self.id, "{}: a fixture cannot extend itself", self.id);
         Fixture::load(base).data_base()
+    }
+
+    /// This fixture's own model edits on its data base before FakeCore seeds it (FIXTURES.md §1 `[[delta]]`;
+    /// FakeCore's `apply_delta` documents the ops).
+    pub fn own_deltas(&self) -> Vec<toml::Table> {
+        let path = fixture_path(&self.id);
+        let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+        let table: toml::Table = toml::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        match table.get("delta") {
+            None => Vec::new(),
+            Some(toml::Value::Array(rows)) => rows
+                .iter()
+                .map(|row| {
+                    row.as_table()
+                        .cloned()
+                        .unwrap_or_else(|| panic!("{}: a [[delta]] is not a table", path.display()))
+                })
+                .collect(),
+            Some(_) => panic!("{}: `delta` is not an array of tables", path.display()),
+        }
+    }
+
+    /// The `[[delta]]` edits of this fixture's chain of scenario bases, the farthest base's first.
+    pub fn deltas(&self) -> Vec<toml::Table> {
+        let mut deltas = match self.base.as_deref() {
+            Some(base) if !ui_dir().join("fixtures").join(format!("{base}.toml")).is_file() => {
+                Fixture::load(base).deltas()
+            }
+            _ => Vec::new(),
+        };
+        deltas.extend(self.own_deltas());
+        deltas
+    }
+
+    /// The FakeCore this fixture connects to: its data base, or `<base>~<id>` when its chain carries `[[delta]]`
+    /// edits (keyed by the nearest fixture that adds some, so scenarios sharing an edited base share its core).
+    pub fn core_key(&self) -> Option<String> {
+        let base = self.data_base()?;
+        if !self.own_deltas().is_empty() {
+            return Some(format!("{base}~{}", self.id));
+        }
+        match self.base.as_deref() {
+            Some(parent) if !ui_dir().join("fixtures").join(format!("{parent}.toml")).is_file() => {
+                Fixture::load(parent).core_key()
+            }
+            _ => Some(base),
+        }
     }
 
     /// Every fixture under `tests/ui/fixtures/scenarios/`, sorted by id.
@@ -235,7 +298,7 @@ impl Scenario {
                 super::fake_core::settle(driver);
             }
         };
-        let base = self.fixture.data_base();
+        let base = self.fixture.core_key();
         for step in &self.fixture.step {
             step.run(&mut driver, base.as_deref());
             settle(&mut driver);
@@ -247,18 +310,11 @@ impl Scenario {
         driver
     }
 
-    /// Connects the root to the FakeCore of the fixture's data base; false without one. FakeCore's tabs run POSIX
-    /// shell programs, so elsewhere such a scenario is skipped.
+    /// Connects the root to the FakeCore of the fixture's data base (with its deltas); false without one.
     fn connect(&self, driver: &mut Driver) -> bool {
-        let Some(base) = self.fixture.data_base() else {
+        let Some(base) = self.fixture.core_key() else {
             return false;
         };
-        if !cfg!(target_os = "linux") {
-            panic!(
-                "skipped(backend): {} needs FakeCore, whose tabs run POSIX shell programs",
-                self.fixture.id
-            );
-        }
         super::fake_core::connect(driver, &base);
         true
     }
@@ -268,7 +324,10 @@ impl Scenario {
         let key = self.cache_key();
         let cached = SHOTS.lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned();
         let shot = cached.unwrap_or_else(|| {
-            let shot = Arc::new(self.open().capture());
+            let mut driver = self.open();
+            let mut shot = driver.capture();
+            shot.text = Some(Arc::new(driver.text_dump()));
+            let shot = Arc::new(shot);
             super::report::shot_rendered(&shot);
             SHOTS
                 .lock()

@@ -283,6 +283,19 @@ pub fn screen_lines(text: &str) -> Vec<String> {
     lines
 }
 
+/// One `$.tabs[]` entry. `mirror` is the tab's grid paint count and mirror text while it has a mirror (the
+/// visible tab and the LRU-attached hidden ones): a hidden tab keeps parsing, so its `screen` moves, while its
+/// `paints` stays until it is shown (AC-TERM-09).
+pub fn tab_entry(id: &str, title: Option<&str>, active: bool, mirror: Option<(u64, &str)>) -> Value {
+    json!({
+        "id": id,
+        "title": title,
+        "active": active,
+        "paints": mirror.map(|(paints, _)| paints),
+        "screen": mirror.map(|(_, text)| screen_lines(text)),
+    })
+}
+
 /// `$.phase`.
 pub fn phase_name(phase: Phase) -> &'static str {
     match phase {
@@ -530,6 +543,18 @@ mod tests {
             let got = control_args(&args(bad));
             assert!(matches!(&got, Some(Err(u)) if u.contains("usage")), "{bad:?}: {got:?}");
         }
+    }
+
+    #[test]
+    fn tab_entries() {
+        assert_eq!(
+            tab_entry("t1", Some("bash"), true, Some((7, "$ ls  \nfile\n\n"))),
+            json!({"id": "t1", "title": "bash", "active": true, "paints": 7, "screen": ["$ ls", "file"]})
+        );
+        assert_eq!(
+            tab_entry("pending:0:1", None, false, None),
+            json!({"id": "pending:0:1", "title": null, "active": false, "paints": null, "screen": null})
+        );
     }
 
     #[test]

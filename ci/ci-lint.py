@@ -14,15 +14,20 @@ Rules:
   concurrency            every workflow cancels in-progress runs
   no-retries             no `--retries` flag, no nextest profile with retries > 0
   recipes-exist          every `just <recipe>` a workflow runs exists in the justfile
-  ci-jobs                ci.yml defines deny, linux, smoke-2204, windows and mutants-pr on the documented runners, and the
+  ci-jobs                ci.yml defines deny, linux, smoke-2204, windows and the mutants-pr jobs on the documented runners, and the
                          linux and smoke-2204 containers are `ubuntu:22.04@sha256:<64 hex>`
-  cache-key              every Swatinem/rust-cache key names the Zig and ghostty versions (windows: ghostty only) and
+  cache-key              every Swatinem/rust-cache key names the Zig and ghostty versions (Windows jobs: ghostty only) and
                          the workflow's GHOSTTY_VT_VERSION equals the justfile's
   zig-pin                ci.yml ZIG_VERSION/ZIG_SHA256 are set and the setup-zig action verifies the hash
   tool-pins              cargo-tools crates pin cargo-nextest and cargo-mutants to the justfile's versions
-  mutants-pr-shape       pull_request only, no paths filter, fetch-depth 0, no continue-on-error, runs
-                         `ci/mutants-gate.sh pr <(git diff origin/main...)` after `just mutants-skips-check`,
-                         `mutants-scope-check`, `mutants-filter-check` and `mutants-selftest` (M2.X2)
+  mutants-pr-shape       pull_request only, no paths filter, no continue-on-error; the sharded PR gate: `mutants-pr-checks`
+                         runs `just mutants-skips-check`, `mutants-scope-check`, `mutants-filter-check` and `mutants-selftest`;
+                         `mutants-pr-plan` diffs against `github.event.pull_request.base.sha`, runs ci/mutants-pr-plan.sh (shard
+                         count from the mutant count) and uploads `mutants-pr-diff`; `mutants-pr-shard` (`fail-fast: false`,
+                         matrix `k` from the plan, <= 60 min) runs `ci/mutants-gate.sh pr <diff> --shard k/n --sharding
+                         round-robin --no-shuffle` and uploads `mutants-pr-shard-k` under `if: always()`; `mutants-pr` (the gate:
+                         `if: always()`, needs the other three) runs ci/mutants-pr-merge.sh and fails on any needed job that
+                         did not succeed. ci-passed lists all four (the `ci-passed` rule)
   mutants-nightly-shape  (AC-BUILD-25, M2.X2) mutants-nightly.yml: `schedule` + `workflow_dispatch` only; job `shard`: ubuntu-24.04,
                          `fail-fast: false`, matrix `k` = 0..N-1, every shard runs `ci/mutants-gate.sh shard --shard k/N
                          --sharding round-robin --no-shuffle` with N = the matrix size and uploads `mutants.out` as
@@ -40,10 +45,17 @@ Rules:
                          `warm` from the rust-cache step; lint-linux, doctest-linux, release-linux and musl-linux run beside linux, smoke-2204 and
                          test-policy need release-linux and musl-linux, and every Linux job ends with `ci/budget.sh linux 600`; test-policy: ubuntu-24.04, runs ci/test-policy.py,
                          `just boundary-check` and `just no-test-hooks`; no job in any workflow names a self-hosted runner
+  ui-suite               (M1.U0, ui/TEST-PLAN.md §7) ui-linux: ubuntu-24.04, linux's pinned container, runs `just ui-soft-vk`
+                         (lavapipe, adapter asserted); ui-windows: windows-2025, runs `just ui-test` with
+                         `ZOOKEEPR_TEST_UI_BACKEND: no-gpu`; both end with `ci/budget.sh <job> <limit> …` and upload
+                         target/ui-report on failure
   ci-passed              the `ci-passed` job (the `main` ruleset's required check) has `if: always()` and lists every other ci.yml job in `needs`
   smoke-packages         smoke-2204 runs the static `zookeepr --version` before it installs ci/runtime-packages.txt
   ci-image               ci/images/linux/Dockerfile is `FROM` the digest of linux's container, ci/provision-linux.sh and the
                          package lists it reads exist, and the int/e2e Linux jobs run that script
+  m0-checks              (M0.B4, B5a/B5b, B7) lint-linux and windows run `just fetch-selftest` after `just fetch`; lint-linux
+                         runs `just install-bindgen` (bindgen-cli at the justfile's pin) and then `just bindings-check` after
+                         `just fetch`; deny runs `just licenses-check`
 """
 import json
 import os
@@ -173,7 +185,7 @@ def check_toolchain_pins(rel: str, doc, pins: dict) -> None:
             if u.startswith("Swatinem/rust-cache@"):
                 if "GHOSTTY_VT_VERSION" not in key:
                     err("cache-key", f"{rel}: job {name}: rust-cache key must include env.GHOSTTY_VT_VERSION")
-                if name != "windows" and "ZIG_VERSION" not in key:
+                if not runs_on(job).startswith("windows") and "ZIG_VERSION" not in key:
                     err("cache-key", f"{rel}: job {name}: rust-cache key must include env.ZIG_VERSION")
             if u == "./.github/actions/setup-zig":
                 w = s.get("with") or {}
@@ -195,6 +207,9 @@ def check_ci_yml(rel: str, text: str, doc, pins: dict) -> None:
         "smoke-2204": "ubuntu-24.04",
         "windows": "windows-2025",
         "mutants-pr": "ubuntu-24.04",
+        "mutants-pr-checks": "ubuntu-24.04",
+        "mutants-pr-plan": "ubuntu-24.04",
+        "mutants-pr-shard": "ubuntu-24.04",
         "lint-linux": "ubuntu-24.04",
         "doctest-linux": "ubuntu-24.04",
         "release-linux": "ubuntu-24.04",
@@ -204,20 +219,22 @@ def check_ci_yml(rel: str, text: str, doc, pins: dict) -> None:
         "int-windows": "windows-2025",
         "e2e-windows": "windows-2025",
         "test-policy": "ubuntu-24.04",
+        "ui-linux": "ubuntu-24.04",
+        "ui-windows": "windows-2025",
     }
     for name, runner in expect.items():
         if name not in jobs:
             err("ci-jobs", f"{rel}: job `{name}` is missing")
         elif runs_on(jobs[name]) != runner:
             err("ci-jobs", f"{rel}: job `{name}` must run on {runner}, not {runs_on(jobs[name])}")
-    for name in ("linux", "lint-linux", "doctest-linux", "release-linux", "musl-linux", "smoke-2204", "int-linux", "e2e-linux"):
+    for name in ("linux", "lint-linux", "doctest-linux", "release-linux", "musl-linux", "smoke-2204", "int-linux", "e2e-linux", "ui-linux"):
         c = jobs.get(name, {}).get("container")
         image = c.get("image") if isinstance(c, dict) else c
         if not isinstance(image, str) or not CONTAINER.match(image):
             err("ci-jobs", f"{rel}: job `{name}` needs `container: ubuntu:22.04@sha256:<64 hex>`, found {image!r}")
 
     check_toolchain_pins(rel, doc, pins)
-    for name in ("linux", "lint-linux", "doctest-linux", "release-linux", "musl-linux", "smoke-2204", "mutants-pr"):
+    for name in ("linux", "lint-linux", "doctest-linux", "release-linux", "musl-linux", "smoke-2204", "mutants-pr-checks", "mutants-pr-shard"):
         job = jobs.get(name, {})
         if name != "smoke-2204" and not any(isinstance(s, dict) and s.get("uses") == "./.github/actions/setup-zig" for s in steps_of(job)):
             err("zig-pin", f"{rel}: job `{name}` must set up Zig")
@@ -230,7 +247,11 @@ def check_ci_yml(rel: str, text: str, doc, pins: dict) -> None:
     if not re.search(r"^\s*just ci-lint\s*$", runs("deny"), re.M):
         err("boundary-and-lint", f"{rel}: job `deny` must run `just ci-lint`")
 
+    check_m0_checks(rel, jobs)
+
     check_e2e_pr_shape(rel, jobs)
+
+    check_ui_suite(rel, jobs)
 
     # ci-passed: the single required check lists every other job, so a new job cannot be forgotten.
     gate = jobs.get("ci-passed")
@@ -255,19 +276,150 @@ def check_ci_yml(rel: str, text: str, doc, pins: dict) -> None:
         err("mutants-pr-shape", f"{rel}: the workflow must trigger on pull_request")
     if isinstance(pr, dict) and ("paths" in pr or "paths-ignore" in pr):
         err("mutants-pr-shape", f"{rel}: pull_request must not filter on paths (mutants-pr runs for every change)")
-    mp = jobs.get("mutants-pr", {})
-    if "pull_request" not in str(mp.get("if", "")):
-        err("mutants-pr-shape", f"{rel}: mutants-pr needs `if: github.event_name == 'pull_request'`")
-    if "continue-on-error" in mp:
-        err("mutants-pr-shape", f"{rel}: mutants-pr must not set continue-on-error")
-    checkout = [s for s in steps_of(mp) if isinstance(s, dict) and str(s.get("uses", "")).startswith("actions/checkout@")]
-    if not checkout or str((checkout[0].get("with") or {}).get("fetch-depth")) != "0":
-        err("mutants-pr-shape", f"{rel}: mutants-pr must check out with fetch-depth: 0")
-    if not re.search(r"ci/mutants-gate\.sh pr <\(git diff origin/main\.\.\.\)", runs("mutants-pr")):
-        err("mutants-pr-shape", f"{rel}: mutants-pr must run `ci/mutants-gate.sh pr <(git diff origin/main...)`")
+    check_mutants_pr(rel, jobs)
+
+
+def check_mutants_pr(rel: str, jobs: dict) -> None:
+    """mutants-pr-shape (AC-BUILD-22): the sharded PR gate is mutants-pr-checks, mutants-pr-plan, mutants-pr-shard and mutants-pr."""
+    rule = "mutants-pr-shape"
+    names = ("mutants-pr-checks", "mutants-pr-plan", "mutants-pr-shard", "mutants-pr")
+    for name in names:
+        job = jobs.get(name)
+        if job is None:
+            err(rule, f"{rel}: job `{name}` is missing")
+            continue
+        if "pull_request" not in str(job.get("if", "")):
+            err(rule, f"{rel}: {name} needs `if: ... github.event_name == 'pull_request'`")
+        if "continue-on-error" in job:
+            err(rule, f"{rel}: {name} must not set continue-on-error")
+    if any(n not in jobs for n in names):
+        return
+
+    def needs_of(job: dict) -> list:
+        n = job.get("needs")
+        return [n] if isinstance(n, str) else list(n or [])
+
+    def checkout_depth(job: dict):
+        co = [s for s in steps_of(job) if isinstance(s, dict) and str(s.get("uses", "")).startswith("actions/checkout@")]
+        return str((co[0].get("with") or {}).get("fetch-depth")) if co else None
+
+    checks, plan, shard, gate = (jobs[n] for n in names)
+    for name in ("mutants-pr-checks", "mutants-pr-plan", "mutants-pr-shard"):
+        if checkout_depth(jobs[name]) != "0":
+            err(rule, f"{rel}: {name} must check out with fetch-depth: 0")
+
     for recipe in ("mutants-skips-check", "mutants-scope-check", "mutants-filter-check", "mutants-selftest"):
-        if not re.search(rf"^\s*just\b[^\n]*\b{recipe}\b", runs("mutants-pr"), re.M):
-            err("mutants-pr-shape", f"{rel}: mutants-pr must run `just {recipe}` (M2.X2)")
+        if not re.search(rf"^\s*just\b[^\n]*\b{recipe}\b", job_runs(checks), re.M):
+            err(rule, f"{rel}: mutants-pr-checks must run `just {recipe}` (M2.X2)")
+
+    # plan: one diff against the PR's base commit, shared with every shard; the matrix comes from the mutant count.
+    pruns = job_runs(plan)
+    if not re.search(r'git diff "\$BASE"\.\.\.HEAD', pruns) or "github.event.pull_request.base.sha" not in json.dumps(plan):
+        err(rule, f"{rel}: mutants-pr-plan must diff against `github.event.pull_request.base.sha` (`git diff \"$BASE\"...HEAD`), not a moving ref")
+    if not re.search(r"ci/mutants-pr-plan\.sh\b", pruns):
+        err(rule, f"{rel}: mutants-pr-plan must run ci/mutants-pr-plan.sh")
+    outs = plan.get("outputs") or {}
+    if "steps.plan.outputs.matrix" not in str(outs.get("matrix")) or "steps.plan.outputs.shards" not in str(outs.get("shards")):
+        err(rule, f"{rel}: mutants-pr-plan must export `matrix` and `shards` from its plan step")
+    if "mutants-pr-diff" not in job_artifacts(plan, "upload"):
+        err(rule, f"{rel}: mutants-pr-plan must upload the diff as `mutants-pr-diff`")
+
+    # shard: every shard runs the same arguments over the same diff; --shard k/n with n = the planned count.
+    if "mutants-pr-plan" not in needs_of(shard):
+        err(rule, f"{rel}: mutants-pr-shard must need mutants-pr-plan")
+    strategy = shard.get("strategy") or {}
+    if strategy.get("fail-fast") is not False:
+        err(rule, f"{rel}: mutants-pr-shard needs `strategy.fail-fast: false` (every shard reports its missed mutants)")
+    if "fromJSON(needs.mutants-pr-plan.outputs.matrix)" not in str((strategy.get("matrix") or {}).get("k")):
+        err(rule, f"{rel}: mutants-pr-shard matrix `k` must be `fromJSON(needs.mutants-pr-plan.outputs.matrix)`")
+    sruns = job_runs(shard)
+    cmds = re.findall(r"ci/mutants-gate\.sh pr (.*)", sruns)
+    want = r'"\$RUNNER_TEMP/diff/mutants-pr\.diff" --shard "\$\{\{ matrix\.k \}\}/\$SHARDS" --sharding round-robin --no-shuffle'
+    if len(cmds) != 1 or not re.fullmatch(want, cmds[0].strip()):
+        err(rule, f"{rel}: mutants-pr-shard must run `ci/mutants-gate.sh pr \"$RUNNER_TEMP/diff/mutants-pr.diff\" --shard \"${{{{ matrix.k }}}}/$SHARDS\" --sharding round-robin --no-shuffle`; found {cmds!r}")
+    if "needs.mutants-pr-plan.outputs.shards" not in json.dumps(shard.get("steps")):
+        err(rule, f"{rel}: mutants-pr-shard must take SHARDS from needs.mutants-pr-plan.outputs.shards")
+    if "mutants-pr-diff" not in [(s.get("with") or {}).get("name") for s in steps_of(shard) if isinstance(s, dict) and str(s.get("uses", "")).startswith("actions/download-artifact@")]:
+        err(rule, f"{rel}: mutants-pr-shard must download the `mutants-pr-diff` artifact")
+    ups = [s for s in steps_of(shard) if isinstance(s, dict) and str(s.get("uses", "")).startswith("actions/upload-artifact@")]
+    if not any((s.get("with") or {}).get("name") == "mutants-pr-shard-${{ matrix.k }}" and "always()" in str(s.get("if", "")) for s in ups):
+        err(rule, f"{rel}: mutants-pr-shard must upload `mutants-pr-shard-${{{{ matrix.k }}}}` under `if: always()`")
+    if int(str(shard.get("timeout-minutes", 0)) or 0) > 60:
+        err(rule, f"{rel}: mutants-pr-shard timeout-minutes must be at most 60 (the plan sizes shards to fit)")
+
+    # gate: any missed mutant, and any mutants job that did not succeed, fails it; ci-passed needs it.
+    gneeds = needs_of(gate)
+    for n in ("mutants-pr-checks", "mutants-pr-plan", "mutants-pr-shard"):
+        if n not in gneeds:
+            err(rule, f"{rel}: mutants-pr (the gate) must need {n}")
+    if "always()" not in str(gate.get("if", "")):
+        err(rule, f"{rel}: mutants-pr needs `if: always() && ...` (it must judge a failed shard, not be skipped by it)")
+    gruns = job_runs(gate)
+    if not re.search(r"ci/mutants-pr-merge\.sh\b", gruns):
+        err(rule, f"{rel}: mutants-pr must run ci/mutants-pr-merge.sh")
+    if "toJSON(needs)" not in json.dumps(gate.get("steps")) or "!= success" not in gruns:
+        err(rule, f"{rel}: mutants-pr must fail when a needed job's result is not success (`toJSON(needs)`)")
+    if "mutants-pr-shard-*" not in [(s.get("with") or {}).get("pattern") for s in steps_of(gate) if isinstance(s, dict)]:
+        err(rule, f"{rel}: mutants-pr must download `pattern: mutants-pr-shard-*`")
+
+
+def check_m0_checks(rel: str, jobs: dict) -> None:
+    """M0.B4 fetch-selftest, M0.B5a/B5b bindings freshness, M0.B7 licenses-check."""
+    rule = "m0-checks"
+
+    def step_index(job: dict, pattern: str):
+        for i, s in enumerate(steps_of(job)):
+            if isinstance(s, dict) and re.search(pattern, str(s.get("run", "")), re.M):
+                return i
+        return None
+
+    for job_name, recipes in (("lint-linux", ("fetch-selftest", "bindings-check")), ("windows", ("fetch-selftest",)), ("deny", ("licenses-check",))):
+        job = jobs.get(job_name)
+        if job is None:
+            continue
+        fetch = step_index(job, r"^\s*just fetch\s*$")
+        for recipe in recipes:
+            at = step_index(job, rf"^\s*just {re.escape(recipe)}\s*$")
+            if at is None:
+                err(rule, f"{rel}: job `{job_name}` must run `just {recipe}`")
+            elif recipe != "licenses-check" and (fetch is None or at < fetch):
+                err(rule, f"{rel}: job `{job_name}` must run `just {recipe}` after `just fetch`")
+    lint = jobs.get("lint-linux", {})
+    install = step_index(lint, r"^\s*just install-bindgen\s*$")
+    check = step_index(lint, r"^\s*just bindings-check\s*$")
+    if install is None or (check is not None and check < install):
+        err(rule, f"{rel}: job `lint-linux` must run `just install-bindgen` before `just bindings-check`")
+
+
+def check_ui_suite(rel: str, jobs: dict) -> None:
+    """M1.U0: the UI suite's jobs (ui/TEST-PLAN.md §7) and the backend each one asserts."""
+    rule = "ui-suite"
+    linux_container = container_of(jobs.get("linux", {}))
+    for name, recipe, budget, env in (
+        ("ui-linux", "just ui-soft-vk", "ci/budget.sh ui-linux 600 ", {}),
+        ("ui-windows", "just ui-test", "ci/budget.sh ui-windows 900 ", {"ZOOKEEPR_TEST_UI_BACKEND": "no-gpu"}),
+    ):
+        job = jobs.get(name)
+        if job is None:
+            continue
+        steps = [s for s in steps_of(job) if isinstance(s, dict)]
+        runs = [s for s in steps if re.search(rf"^\s*{re.escape(recipe)}\s*$", str(s.get("run", "")), re.M)]
+        if not runs:
+            err(rule, f"{rel}: job `{name}` must run `{recipe}`")
+        for key, value in env.items():
+            if runs and str((runs[0].get("env") or {}).get(key)) != value:
+                err(rule, f"{rel}: job `{name}` must run `{recipe}` with `{key}: {value}` (the backend it asserts)")
+        if budget not in job_runs(job):
+            err(rule, f"{rel}: job `{name}` must end with `{budget}…` (runtime budget)")
+        uploads = [
+            s for s in steps
+            if str(s.get("uses", "")).startswith("actions/upload-artifact@")
+            and str((s.get("with") or {}).get("path")) == "target/ui-report"
+        ]
+        if not uploads or "failure()" not in str(uploads[0].get("if", "")):
+            err(rule, f"{rel}: job `{name}` must upload target/ui-report on failure")
+    if "ui-linux" in jobs and container_of(jobs["ui-linux"]) != linux_container:
+        err(rule, f"{rel}: job `ui-linux` must use linux's container, found {container_of(jobs['ui-linux'])!r}")
 
 
 def container_of(job: dict):
@@ -516,6 +668,7 @@ def main() -> int:
             check_uses(str(path.relative_to(ROOT)), doc)
             check_continue_on_error(str(path.relative_to(ROOT)), doc)
     check_nextest()
+    __import__("ci_lint_nightly").check(sys.modules[__name__], pins)  # e2e-nightly-shape, test-weekly-shape (M2.B1)
     jf = (ROOT / "justfile").read_text()
     if re.search(r"--retries\b", jf):
         err("no-retries", "justfile passes --retries")

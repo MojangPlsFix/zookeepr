@@ -31,7 +31,10 @@ pub struct Checkout {
     pub worktree: String,
     /// The worktree's alias, shown before its path.
     pub alias: Option<String>,
-    pub path: String,
+    /// Where it is, shown as the second line; `None` for a worktree the app has not listed yet (made with plain
+    /// `git worktree add`): choosing it reuses the checkout through `worktree.create {existing}`, which adds it
+    /// (AC-WT-08).
+    pub path: Option<String>,
 }
 
 /// One local or remote branch of the project.
@@ -161,25 +164,35 @@ fn branch_item(branch: &Branch, key: &str) -> PaletteItem {
         .lead(Lead::Icon(BRANCH_ICON))
         .mono(vec![0..branch.name.len()]);
     match (&branch.checkout, &branch.end) {
-        (Some(c), _) => {
-            let text = match &c.alias {
-                Some(alias) => format!("{alias} · {}", c.path),
-                None => c.path.clone(),
+        (
+            Some(Checkout {
+                path: Some(path),
+                alias,
+                ..
+            }),
+            _,
+        ) => {
+            let text = match alias {
+                Some(alias) => format!("{alias} · {path}"),
+                None => path.clone(),
             };
-            let mono = text.len() - c.path.len()..text.len();
+            let mono = text.len() - path.len()..text.len();
             item.second(text, vec![mono]).end(OPEN_WORKTREE)
         }
+        (Some(Checkout { path: None, .. }), _) => item.end(OPEN_WORKTREE),
         (None, Some(end)) => item.end(end.clone()),
         (None, None) => item,
     }
 }
 
 /// The `New worktree ›` rows for `query`: the Create rows unless the name is a local branch, then every branch
-/// (the palette ranks and filters them by the query).
+/// (the palette ranks and filters them by the query), the local branch the name equals first: a longer name it
+/// prefixes scores the same, and ties keep this order (AC-WT-08).
 pub fn name_items(source: &Source, query: &str) -> Vec<PaletteItem> {
     let name = query.trim();
     let mut items = Vec::with_capacity(source.branches.len() + 2);
-    if !name.is_empty() && !source.branches.iter().any(|b| !b.remote && b.name == name) {
+    let exact = source.branches.iter().position(|b| !b.remote && b.name == name);
+    if !name.is_empty() && exact.is_none() {
         let at = CREATE.len();
         let named = at..at + name.len();
         let path = tilde(&preview_path(&source.root, name), &source.home);
@@ -210,7 +223,14 @@ pub fn name_items(source: &Source, query: &str) -> Vec<PaletteItem> {
                 .fixed(),
         );
     }
-    items.extend(source.branches.iter().map(|b| branch_item(b, "branch")));
+    let exact_branch = exact.map(|at| &source.branches[at]);
+    let others = source.branches.iter().enumerate().filter(|(at, _)| Some(*at) != exact);
+    items.extend(
+        exact_branch
+            .into_iter()
+            .chain(others.map(|(_, b)| b))
+            .map(|b| branch_item(b, "branch")),
+    );
     items
 }
 
@@ -258,10 +278,15 @@ pub fn choose(source: &Source, from: Option<&str>, key: &str) -> Option<Choice> 
     let name = key.strip_prefix("branch:")?;
     let branch = source.branches.iter().find(|b| b.name == name)?;
     Some(Choice::Command(match &branch.checkout {
-        Some(c) => Command::Open {
-            worktree: c.worktree.clone(),
+        Some(Checkout {
+            worktree,
+            path: Some(_),
+            ..
+        }) => Command::Open {
+            worktree: worktree.clone(),
         },
-        None => Command::Existing {
+        // Not checked out, or checked out where the app has not listed it: the core reuses or creates.
+        _ => Command::Existing {
             project,
             branch: branch.name.clone(),
         },
@@ -288,7 +313,7 @@ mod tests {
                     checkout: Some(Checkout {
                         worktree: "w_main".into(),
                         alias: None,
-                        path: "~/src/zookeepr".into(),
+                        path: Some("~/src/zookeepr".into()),
                     }),
                     end: None,
                 },
@@ -298,7 +323,7 @@ mod tests {
                     checkout: Some(Checkout {
                         worktree: "w_login_firefox".into(),
                         alias: None,
-                        path: "~/src/zookeepr.worktrees/login-firefox".into(),
+                        path: Some("~/src/zookeepr.worktrees/login-firefox".into()),
                     }),
                     end: None,
                 },
@@ -308,7 +333,7 @@ mod tests {
                     checkout: Some(Checkout {
                         worktree: "w_login".into(),
                         alias: Some("Login rework".into()),
-                        path: "~/src/zookeepr-login".into(),
+                        path: Some("~/src/zookeepr-login".into()),
                     }),
                     end: None,
                 },
@@ -465,6 +490,34 @@ mod tests {
         assert_eq!(keys(&p)[0], "create:origin/main");
     }
 
+    /// AC-WT-08 (E2E-08): the checked-out branch the query names leads even when a longer branch it prefixes comes
+    /// first in the core's list, and Enter opens its worktree.
+    #[test]
+    fn the_named_branch_leads_a_longer_one() {
+        let mut source = source();
+        let at = source
+            .branches
+            .iter()
+            .position(|b| b.name == "feat/login")
+            .expect("feat/login");
+        let login = source.branches.remove(at);
+        source.branches.push(login);
+        let mut p = Palette::text(Step::NewWorktree(source), "");
+        p.set_query("feat/login");
+        assert_eq!(keys(&p)[..2], ["branch:feat/login", "branch:feat/login-sso"]);
+        assert_eq!(p.selected().map(|i| i.id.as_ref()), Some("branch:feat/login"));
+        assert_eq!(
+            p.handle(PaletteKey::Enter),
+            Outcome::Worktree(Command::Open {
+                worktree: "w_login".into()
+            })
+        );
+        // Without an exact name the core's order stands.
+        p.set_query("feat/logi");
+        assert_eq!(keys(&p)[0], "create:feat/logi");
+        assert_eq!(keys(&p)[2..4], ["branch:feat/login-sso", "branch:feat/login"]);
+    }
+
     #[test]
     fn ac_wt_05_06_create_closes_with_one_command() {
         let mut p = open();
@@ -609,6 +662,40 @@ mod tests {
         other.branches_failed("p_zookeepr", "x");
         assert_eq!(other.set_source(source()), None);
         assert_eq!(other.error(), None);
+    }
+
+    #[test]
+    fn ac_wt_08_an_unlisted_checkout_opens_through_reuse() {
+        let mut s = source();
+        s.branches.push(Branch {
+            name: "feat/by-hand".into(),
+            remote: false,
+            checkout: Some(Checkout {
+                worktree: "w_unlisted".into(),
+                alias: None,
+                path: None,
+            }),
+            end: None,
+        });
+        let mut p = Palette::text(Step::NewWorktree(s), "");
+        p.set_query("feat/by-hand");
+        let by_hand = row(&p, "branch:feat/by-hand");
+        assert_eq!(
+            (by_hand.end.as_deref(), by_hand.second.clone()),
+            (Some(OPEN_WORKTREE), None)
+        );
+        assert!(
+            !keys(&p).iter().any(|k| k.starts_with("create")),
+            "a local branch: no Create rows"
+        );
+        // The app cannot open what it has not listed: the core reuses the checkout and adds it.
+        assert_eq!(
+            p.handle(PaletteKey::Enter),
+            Outcome::Worktree(Command::Existing {
+                project: "p_zookeepr".into(),
+                branch: "feat/by-hand".into()
+            })
+        );
     }
 
     #[test]

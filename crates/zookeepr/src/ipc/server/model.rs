@@ -42,7 +42,10 @@ impl Model {
         self.slot.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Broadcasts model changes as `upsert` / `remove` events.
+    /// Broadcasts model changes as `upsert` / `remove` events. Callers hold the model lock: events built under it
+    /// and published after it are released could overtake each other (a status scan's stale record after a
+    /// `worktree.hide`), so they go out in the order the changes were made. The hub lock nests inside the model's
+    /// and never the other way round.
     pub(crate) fn publish(&self, events: &[ProjectEvent]) {
         for event in events {
             self.hub.publish(&upsert_or_remove(event));
@@ -60,12 +63,14 @@ impl Model {
         let model = guard.as_mut()?;
         let done = change(model);
         let writer = Arc::clone(model.writer());
+        if let Ok(done) = &done {
+            self.publish(&done.events);
+        }
         drop(guard);
         Some(done.map(|done| {
             if debounced {
                 self.arm_flush(writer.wait_ms());
             }
-            self.publish(&done.events);
             done.value
         }))
     }

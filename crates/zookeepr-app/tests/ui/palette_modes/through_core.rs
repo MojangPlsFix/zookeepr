@@ -1,0 +1,401 @@
+//! The palette modes through the real root and a real core: every palette row runs, `Add project…` completes
+//! through the core, jump/`Go to project…`/`New worktree…` end to end, and the WSL environments' rows.
+
+use gpui::{AppContext as _, Context, Window};
+use zookeepr_app::conn::env::EnvSpec;
+use zookeepr_app::ui::actions;
+use zookeepr_app::ui::root::RootView;
+use zookeepr_app::ui::text_input::bind_keys;
+use zookeepr_app::vm::palette::{Mode, Palette, Step};
+use zookeepr_app::vm::ui_state::UiState;
+use zookeepr_proto::msg::Settings;
+
+use crate::conn::{App, Home};
+use crate::harness::Backend;
+use crate::harness::render::{Driver, new_context};
+use crate::harness::scenario::Fixture;
+
+// -----------------------------------------------------------------------------------------------------------
+// Through the real root and a real core.
+
+mod wt_reuse;
+
+fn with_root<R>(app: &mut App, f: impl FnOnce(&mut RootView, &mut Window, &mut Context<RootView>) -> R) -> R {
+    let root = app.root.clone();
+    let window = app.driver.window;
+    let out = app
+        .driver
+        .cx
+        .update_window(window, |_, window, cx| root.update(cx, |r, cx| f(r, window, cx)))
+        .unwrap_or_else(|e| panic!("root: {e:#}"));
+    app.driver.capture();
+    out
+}
+
+fn palette_of(app: &mut App) -> Option<Palette> {
+    app.read(|r, cx| r.palette().map(|p| p.read(cx).palette().clone()))
+}
+
+fn listed(app: &mut App) -> Vec<String> {
+    palette_of(app)
+        .map(|p| p.results().iter().map(|r| p.items()[r.index].id.to_string()).collect())
+        .unwrap_or_default()
+}
+
+/// Closes whatever a row opened (a palette step, a dialog) so the next row starts from the terminal.
+fn dismiss(app: &mut App) {
+    app.driver.keys("escape escape");
+}
+
+fn add_project(app: &mut App, dir: &std::path::Path) {
+    let before = app.read(|r, cx| r.projects().read(cx).tree().projects().len());
+    assert!(with_root(app, |r, w, cx| r.run_action("project.add", w, cx)));
+    app.driver.type_text(&dir.to_string_lossy()).keys("enter");
+    app.wait("the project", |a| {
+        a.read(|r, cx| r.projects().read(cx).tree().projects().len()) > before
+    });
+}
+
+/// Main's rule for M2.U2: a palette lists an action exactly when the root runs it, so every listed row runs.
+#[test]
+fn every_palette_row_runs() {
+    let mut home = Home::new();
+    let dir = home.root.join("fakehome").join("app");
+    std::fs::create_dir_all(&dir).expect("project dir");
+    let mut app = App::open(&home);
+    app.connected(&mut home);
+    add_project(&mut app, &dir);
+    app.new_tab_and_run("echo ready", "ready");
+    assert!(with_root(&mut app, |r, w, cx| r.run_action("palette.open", w, cx)));
+    let rows = listed(&mut app);
+    for id in ["worktree.create", "project.goto", "project.add", "tab.rename"] {
+        assert!(rows.iter().any(|r| r == id), "{id} is handled and listed: {rows:?}");
+    }
+    assert!(
+        rows.iter().any(|r| r.starts_with("wt:")),
+        "the project's worktree is a jump row"
+    );
+    // Listed exactly when handled: an unhandled action has no row.
+    for action in actions::ACTIONS.iter().filter(|a| a.id != actions::PALETTE_OPEN) {
+        let handled = app.read(|r, cx| r.handles(action.id, cx));
+        assert_eq!(rows.iter().any(|r| r == action.id), handled, "{}", action.id);
+    }
+    dismiss(&mut app);
+    for id in &rows {
+        assert!(with_root(&mut app, |r, w, cx| r.run_action("palette.open", w, cx)));
+        assert!(
+            with_root(&mut app, |r, w, cx| r.run_row(id, w, cx)),
+            "row {id} has no handler"
+        );
+        dismiss(&mut app);
+    }
+    // The settings palette follows the same rule (AC-RAIL-15).
+    let handled: Vec<&str> = actions::SETTINGS
+        .into_iter()
+        .filter(|id| app.read(|r, cx| r.handles(id, cx)))
+        .collect();
+    assert_eq!(handled, ["logs.open"], "without the config global only the logs folder");
+}
+
+/// AC-STATE-24 against a real core: the add-project step lists the folders `fs.complete` finds.
+#[test]
+fn ac_state_24_add_project_completes_through_the_core() {
+    let mut home = Home::new();
+    let src = home.root.join("fakehome").join("src");
+    for dir in ["zookeepr", "zebra", "other"] {
+        std::fs::create_dir_all(src.join(dir)).expect("dir");
+    }
+    std::fs::write(src.join("zoo.txt"), b"x").expect("file");
+    let mut app = App::open(&home);
+    app.connected(&mut home);
+    assert!(with_root(&mut app, |r, w, cx| r.run_action("project.add", w, cx)));
+    let src = src.to_string_lossy().into_owned();
+    app.driver.type_text(&format!("{src}/z"));
+    let want = [format!("path:{src}/zebra"), format!("path:{src}/zookeepr")];
+    app.wait("the completions", |a| listed(a) == want);
+    app.driver.keys("down down enter");
+    assert_eq!(
+        palette_of(&mut app).map(|p| p.query().to_owned()),
+        Some(format!("{src}/zookeepr/"))
+    );
+    app.wait("the empty folder's completions", |a| listed(a).is_empty());
+    app.driver.keys("enter");
+    app.wait("the added project", |a| {
+        a.read(|r, cx| r.projects().read(cx).tree().projects().len()) == 1
+    });
+    assert!(palette_of(&mut app).is_none());
+}
+
+/// The jump rows and Go to project make a project current; `Ctrl+Shift+N` opens the new-worktree step for it.
+#[test]
+fn m2_u2_jump_go_to_project_and_new_worktree() {
+    let mut home = Home::new();
+    let fake = home.root.join("fakehome");
+    let (alpha, beta) = (fake.join("alpha"), fake.join("beta"));
+    std::fs::create_dir_all(&alpha).expect("alpha");
+    std::fs::create_dir_all(&beta).expect("beta");
+    let mut app = App::open(&home);
+    app.connected(&mut home);
+    add_project(&mut app, &alpha);
+    add_project(&mut app, &beta);
+    let current = |a: &mut App| a.read(|r, cx| r.projects().read(cx).tree().selected().map(|w| w.name.clone()));
+    assert_eq!(current(&mut app).as_deref(), Some("beta"));
+    // The command palette's jump row.
+    app.driver.keys("ctrl-shift-p").type_text("alpha");
+    let rows = listed(&mut app);
+    let jump = rows
+        .iter()
+        .position(|r| r.starts_with("wt:"))
+        .expect("alpha's jump row");
+    for _ in 0..jump {
+        app.driver.keys("down");
+    }
+    app.driver.keys("enter");
+    assert_eq!(current(&mut app).as_deref(), Some("alpha"));
+    assert!(palette_of(&mut app).is_none());
+    // Go to project.
+    assert!(with_root(&mut app, |r, w, cx| r.run_action("project.goto", w, cx)));
+    let titles: Vec<String> = palette_of(&mut app)
+        .map(|p| p.items().iter().map(|i| i.title.to_string()).collect())
+        .unwrap_or_default();
+    let native = zookeepr_app::vm::rail::NativeOs::CURRENT.name();
+    assert_eq!(titles, [format!("{native} › alpha"), format!("{native} › beta")]);
+    app.driver.type_text("beta").keys("enter");
+    assert_eq!(current(&mut app).as_deref(), Some("beta"));
+    // AC-WT-01: the chord opens the step for the current project. A folder has no branches, so the core names no
+    // base and the Create row names none either.
+    app.driver.keys("ctrl-shift-n");
+    let p = palette_of(&mut app).expect("the new-worktree step");
+    assert_eq!(p.mode().path().as_deref(), Some("New worktree ›"));
+    app.driver.type_text("login-fix");
+    assert_eq!(listed(&mut app), ["create:login-fix", "create_from:login-fix"]);
+    let title = palette_of(&mut app).and_then(|p| p.selected().map(|i| i.title.to_string()));
+    assert_eq!(title.as_deref(), Some("Create branch login-fix"));
+    // Enter is held for the base; the core has none for a folder, so the step shows its refusal.
+    app.driver.keys("enter");
+    app.wait("the refusal", |a| {
+        palette_of(a).is_some_and(|p| p.error().is_some() && p.pending().is_none())
+    });
+    assert!(app.driver.capture().has_id("palette.error"));
+    app.driver.keys("escape");
+    assert!(palette_of(&mut app).is_none());
+}
+
+/// FlowsU3's bug: a repository without `origin` creates from the base the core names (its local default), never
+/// an assumed `origin/main`; an Enter before that answer is held and runs when it arrives.
+#[test]
+fn new_worktree_without_a_remote_uses_the_cores_base() {
+    let mut home = Home::new();
+    let repo = home.root.join("fakehome").join("solo");
+    std::fs::create_dir_all(&repo).expect("repo dir");
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "first"]);
+    let mut app = App::open(&home);
+    app.connected(&mut home);
+    add_project(&mut app, &repo);
+    // Enter at once, before `worktree.branches` answers: the Create is held, then runs from the core's base.
+    app.driver.keys("ctrl-shift-n");
+    app.driver.type_text("solo-fix").keys("enter");
+    app.wait("the held Create to run", |a| palette_of(a).is_none());
+    app.wait("the new worktree", |a| {
+        a.read(|r, cx| {
+            let tree = r.projects().read(cx).tree();
+            tree.worktrees().iter().any(|w| w.branch.as_deref() == Some("solo-fix"))
+        })
+    });
+}
+
+/// A root connected to the home's real core as `native` and again as `wsl:Ubuntu` (the same core: completion and
+/// add requests reach it under either id), plus `wsl:Arch`, which has no core and never connects.
+fn open_envs(home: &Home) -> App {
+    let backend = Backend::NoGpu;
+    let (mut cx, missing) = new_context(backend);
+    cx.update(|cx| bind_keys(cx).unwrap_or_else(|e| panic!("bind_keys: {e:?}")));
+    let notifies = std::rc::Rc::new(std::cell::Cell::new(0));
+    let mut root = None;
+    let logical = (1000.0, 600.0);
+    let window = Driver::open_view(&mut cx, logical, notifies.clone(), |window, cx| {
+        let r = cx.new(|cx| RootView::new(UiState::default(), None, window, cx));
+        root = Some(r.clone());
+        r
+    });
+    let root = root.expect("root");
+    let native = home.spec();
+    let ubuntu = EnvSpec {
+        id: "wsl:Ubuntu".into(),
+        name: "Ubuntu".into(),
+        launch: native.launch.clone(),
+    };
+    let arch = EnvSpec {
+        id: "wsl:Arch".into(),
+        name: "Arch".into(),
+        launch: None,
+    };
+    cx.update_window(window, |_, window, cx| {
+        root.update(cx, |root, cx| {
+            root.connect(vec![native, ubuntu, arch], Settings::default(), window, cx)
+        })
+    })
+    .expect("connect");
+    let fixture = Fixture {
+        id: "s-add-project-envs".into(),
+        available: "M2".into(),
+        base: None,
+        scene: "app-root".into(),
+        size: Some([logical.0, logical.1]),
+        scales: vec![1.0],
+        clock: String::new(),
+        step: Vec::new(),
+    };
+    let driver = Driver::from_parts(cx, window, backend, &fixture, 1.0, logical, missing, notifies);
+    App { driver, root }
+}
+
+/// The `\\wsl.localhost\<distro>\…` spelling of the Linux path `path`.
+fn unc(distro: &str, path: &str) -> String {
+    format!(r"\\wsl.localhost\{distro}{}", path.replace('/', r"\"))
+}
+
+/// Review P3-2: a WSL UNC prefix is completed by its distro's core with the Linux path, and the rows read in the
+/// typed UNC spelling. The "distro" is this host's core under a Linux path, so the case is Linux-only; the routing
+/// and the spelling are unit tests on every OS (`tests/unc_routing.rs`, `vm/palette/text.rs`).
+#[cfg(target_os = "linux")]
+#[test]
+fn unc_prefixes_complete_in_their_distro() {
+    let mut home = Home::new();
+    let src = home.root.join("fakehome").join("src");
+    for dir in ["zookeepr", "zebra"] {
+        std::fs::create_dir_all(src.join(dir)).expect("dir");
+    }
+    let src = src.to_string_lossy().into_owned();
+    let mut app = open_envs(&home);
+    app.connected(&mut home);
+    assert!(with_root(&mut app, |r, w, cx| r.run_action("project.add", w, cx)));
+    let typed = unc("Ubuntu", &format!("{src}/z"));
+    app.driver.type_text(&typed);
+    let want = [
+        format!("path:{}", unc("Ubuntu", &format!("{src}/zebra"))),
+        format!("path:{}", unc("Ubuntu", &format!("{src}/zookeepr"))),
+    ];
+    // Until Ubuntu's link is up no request goes out: retyping the last letter asks again.
+    app.wait("the distro's completions", |a| {
+        let done = listed(a) == want;
+        if !done {
+            a.driver.keys("backspace").type_text("z");
+        }
+        done
+    });
+}
+
+/// Review P2-2: a path whose environment is not connected is not dropped: the step reopens with the reason.
+#[test]
+fn add_project_to_an_unconnected_environment_says_so() {
+    let mut home = Home::new();
+    let mut app = open_envs(&home);
+    app.connected(&mut home);
+    assert!(with_root(&mut app, |r, w, cx| r.run_action("project.add", w, cx)));
+    let path = unc("Arch", "/home/u/app");
+    app.driver.type_text(&path).keys("enter");
+    let p = palette_of(&mut app).expect("the step reopens");
+    assert_eq!(p.mode(), &Mode::Text(Step::AddProject));
+    assert_eq!((p.query(), p.error()), (path.as_str(), Some("Arch is not connected")));
+    assert!(app.driver.capture().has_id("palette.error"));
+}
+
+/// M2.U4: Go to project crosses environments: from `native`, the `wsl:Ubuntu` row selects that environment and
+/// makes the project current there (AC-PAL-19, D30b).
+#[test]
+fn m2_u4_go_to_project_switches_environment() {
+    let mut home = Home::new();
+    let dir = home.root.join("fakehome").join("alpha");
+    std::fs::create_dir_all(&dir).expect("alpha");
+    let mut app = open_envs(&home);
+    app.connected(&mut home);
+    add_project(&mut app, &dir);
+    let selected_env = |a: &mut App| a.read(|r, _| r.selected_env().map(str::to_owned));
+    assert_eq!(selected_env(&mut app).as_deref(), Some("native"));
+    // Both links list the project once Ubuntu's is up (the same core).
+    let titles = |a: &mut App| -> Vec<String> {
+        palette_of(a)
+            .map(|p| p.items().iter().map(|i| i.title.to_string()).collect())
+            .unwrap_or_default()
+    };
+    app.wait("alpha in both environments", |a| {
+        assert!(with_root(a, |r, w, cx| r.run_action("project.goto", w, cx)));
+        let found = titles(a).iter().filter(|t| t.ends_with("› alpha")).count() == 2;
+        a.driver.keys("escape");
+        found
+    });
+    assert!(with_root(&mut app, |r, w, cx| r.run_action("project.goto", w, cx)));
+    let at = titles(&mut app)
+        .iter()
+        .position(|t| t.starts_with("WSL") && t.ends_with("› alpha"))
+        .expect("the Ubuntu row");
+    for _ in 0..at {
+        app.driver.keys("down");
+    }
+    app.driver.keys("enter");
+    assert!(palette_of(&mut app).is_none());
+    assert_eq!(selected_env(&mut app).as_deref(), Some("wsl:Ubuntu"));
+    app.wait("alpha current in Ubuntu", |a| {
+        a.read(|r, cx| r.projects().read(cx).tree().selected().map(|w| w.name.clone()))
+            .as_deref()
+            == Some("alpha")
+    });
+}
+
+/// Runs `git` in `dir` with a fixed identity; panics on failure.
+fn git(dir: &std::path::Path, args: &[&str]) {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args([
+            "-c",
+            "user.name=zk",
+            "-c",
+            "user.email=zk@localhost",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .output()
+        .expect("git");
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// M2.P9 in the new-worktree step: `worktree.branches` adds the project's other local and `origin` branches, with
+/// their age, under `Local branches` and `Remote branches`.
+#[test]
+fn new_worktree_lists_the_cores_branches() {
+    let mut home = Home::new();
+    let repo = home.root.join("fakehome").join("app");
+    std::fs::create_dir_all(&repo).expect("repo dir");
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "first"]);
+    git(&repo, &["branch", "feat/login-sso"]);
+    git(&repo, &["update-ref", "refs/remotes/origin/hotfix/login-fix", "HEAD"]);
+    let mut app = App::open(&home);
+    app.connected(&mut home);
+    add_project(&mut app, &repo);
+    app.driver.keys("ctrl-shift-n");
+    app.driver.type_text("login");
+    let want = [
+        "create:login",
+        "create_from:login",
+        "branch:feat/login-sso",
+        "branch:origin/hotfix/login-fix",
+    ];
+    app.wait("the core's branches", |a| listed(a) == want);
+    let p = palette_of(&mut app).expect("the step");
+    let sso = p
+        .items()
+        .iter()
+        .find(|i| i.id == "branch:feat/login-sso")
+        .expect("local row");
+    assert_eq!(sso.end.as_deref(), Some("0m"), "a fresh tip, no counters");
+    assert!(p.headings(), "Local and Remote branches");
+}

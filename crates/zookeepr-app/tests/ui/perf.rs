@@ -89,3 +89,73 @@ fn perf_tray_only_zero_windows_and_events_still_flow() {
         },
     );
 }
+
+/// AC-PERF-08 (`s-hover-row`): pointer moves inside one tree row repaint nothing; crossing into the next row
+/// repaints once. A repaint is a notification of the tree view (or the root), which is what makes GPUI redraw.
+#[test]
+fn ac_perf_08_hover_repaints_only_when_the_row_changes() {
+    use gpui::{MouseMoveEvent, PlatformInput, Point, px};
+
+    use crate::harness::{Backend, render::Driver};
+    use crate::tree::{W_FIX, W_LOGIN, c3_app, row};
+
+    fn move_to(driver: &mut Driver, (x, y): (f32, f32)) {
+        let event = PlatformInput::MouseMove(MouseMoveEvent {
+            position: Point { x: px(x), y: px(y) },
+            ..Default::default()
+        });
+        driver
+            .cx
+            .update_window(driver.window, |_, window, cx| window.dispatch_event(event, cx))
+            .expect("window open");
+        driver.frame();
+    }
+
+    case(
+        "ac_perf_08_hover_repaints_only_when_the_row_changes",
+        Some("AC-PERF-08"),
+        "s-hover-row",
+        "perf",
+        || {
+            let mut app = c3_app(Backend::NoGpu, "ac-perf-08");
+            let shot = app.driver.capture();
+            let (fix, next) = (shot.bounds_of(&row(W_FIX)), shot.bounds_of(&row(W_LOGIN)));
+            assert_eq!(next.y, fix.bottom(), "login-fix sits right below fix-pty");
+            let projects = app.root.read_with(&app.driver.cx, |root, _| root.projects().clone());
+            let repaints = Rc::new(Cell::new(0u32));
+            let sink = repaints.clone();
+            app.driver.cx.update(|cx| {
+                cx.observe(&projects, move |_, _| sink.set(sink.get() + 1)).detach();
+            });
+            let hovered = |app: &crate::panel::App| {
+                app.root.read_with(&app.driver.cx, |root, cx| {
+                    root.projects().read(cx).tree().hovered().map(|k| k.ui_key())
+                })
+            };
+            let cy = fix.center().1;
+            move_to(&mut app.driver, (fix.x + 30.0, cy));
+            assert_eq!(hovered(&app).as_deref(), Some(W_FIX));
+            let (tree0, root0) = (repaints.get(), app.driver.perf().root_notifies);
+            // Within the row: across the name, the counters and the row actions, up and down inside its height.
+            for p in [
+                (fix.x + 60.0, cy),
+                (fix.x + 120.0, fix.y + 2.0),
+                (fix.right() - 30.0, fix.bottom() - 2.0),
+                (fix.right() - 8.0, cy),
+                (fix.x + 4.0, cy),
+            ] {
+                move_to(&mut app.driver, p);
+                assert_eq!(repaints.get(), tree0, "a move to {p:?} inside the row repainted");
+            }
+            assert_eq!(app.driver.perf().root_notifies, root0);
+            assert_eq!(hovered(&app).as_deref(), Some(W_FIX));
+            // Into the next row: exactly one.
+            move_to(&mut app.driver, (next.x + 60.0, next.center().1));
+            assert_eq!(hovered(&app).as_deref(), Some(W_LOGIN));
+            assert_eq!(repaints.get(), tree0 + 1, "crossing into the next row repaints once");
+            assert_eq!(app.driver.perf().root_notifies, root0, "the root is not repainted");
+            move_to(&mut app.driver, (next.x + 90.0, next.center().1 + 3.0));
+            assert_eq!(repaints.get(), tree0 + 1);
+        },
+    );
+}

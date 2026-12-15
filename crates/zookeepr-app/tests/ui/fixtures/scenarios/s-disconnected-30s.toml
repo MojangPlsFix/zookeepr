@@ -1,0 +1,8 @@
+# docs/ui/FIXTURES.md `s-disconnected-30s`: s-disconnected captured at +31 s, past `limits.disconnected_fallback_s`
+# (the banner reads "Core not running"). Tested as a `unit` criterion (src/conn/env/state_tests.rs).
+id = "s-disconnected-30s"
+available = "M1"
+base = "s-disconnected"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]

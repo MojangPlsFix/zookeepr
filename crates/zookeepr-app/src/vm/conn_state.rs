@@ -41,6 +41,15 @@ pub const RESTART_CORE: &str = "Restart core";
 pub const OPEN_LOGS: &str = "Open logs folder";
 /// `copy.update_pending_title`.
 pub const UPDATE_PENDING_TEXT: &str = "Core update pending";
+/// `welcome.warnings` / `core` event code: the core runs inside an outer kill-on-close launcher job (D10, S5 P4).
+pub const OUTER_KILL_JOB: &str = "outer_kill_job";
+/// `copy.outer_kill_job`: the degraded banner and tooltip line of an [`OUTER_KILL_JOB`] core.
+pub const OUTER_KILL_JOB_TEXT: &str =
+    "Closing the program that started zookeepr interrupts your terminals. They resume on the next start.";
+/// `welcome.warnings` / `core` event code: Windows terminals run on the inbox ConPTY (D20).
+pub const CONPTY_INBOX: &str = "conpty_inbox";
+/// The muted tooltip line of a [`CONPTY_INBOX`] environment (PLAN §States "ConPTY degraded").
+pub const CONPTY_INBOX_NOTE: &str = "Status degraded (inbox ConPTY)";
 
 /// Reconnect timing: failures in a row and the times of the last [`CAP_ATTEMPTS`] attempts.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -102,8 +111,9 @@ pub enum Banner {
     Disconnected,
     /// "Core not running" with "Restart core" and "Open logs folder".
     NotRunning,
-    /// Terminals of this environment do not survive closing its WSL windows (D7).
-    Degraded { env: String },
+    /// Terminals of this environment do not survive closing its WSL windows (D7), or, in an outer kill-on-close
+    /// launcher job, closing that launcher (D10): `text` says which.
+    Degraded { text: String },
     /// "Core update pending" with "Restart core (n terminals; agents resume)".
     Update { live_terminals: u32 },
 }
@@ -123,7 +133,7 @@ impl Banner {
         match self {
             Banner::Disconnected => DISCONNECTED_TEXT.to_owned(),
             Banner::NotRunning => NOT_RUNNING_TEXT.to_owned(),
-            Banner::Degraded { env } => degraded_text(env),
+            Banner::Degraded { text } => text.clone(),
             Banner::Update { .. } => UPDATE_PENDING_TEXT.to_owned(),
         }
     }
@@ -181,6 +191,17 @@ pub fn view_for(env: &str, input: &ViewInput<'_>) -> EnvView {
     }
 }
 
+/// Where a "Restart core" of a refusing core (the update banner, AC-UPG-11) stands.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Restart {
+    #[default]
+    None,
+    /// The refusing core was asked to restart on the current link: its end is expected, not a failure.
+    Asked,
+    /// The old core is gone; refusals (it may still drain) reconnect with the backoff until a `welcome`.
+    Reconnecting,
+}
+
 /// One environment's connection state.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConnState {
@@ -188,10 +209,15 @@ pub struct ConnState {
     backoff: Backoff,
     /// The welcomed core reported `persistence:"degraded"`.
     degraded: bool,
+    /// The core's last `warnings` (`welcome`, then `core` events).
+    warnings: Vec<String>,
     /// The last `app.view` sent on the current connection.
     sent_view: Option<EnvView>,
     /// When the running attempt is over without a `welcome`; `None` once it was answered or ended.
     deadline: Option<u64>,
+    /// "Restart core" was chosen on the update banner: once the refusing core is gone, reconnect (the app's own
+    /// build autostarts) instead of staying refused.
+    restart: Restart,
 }
 
 impl ConnState {
@@ -201,8 +227,10 @@ impl ConnState {
             phase: if deployed { Phase::Starting } else { Phase::NotDeployed },
             backoff: Backoff::default(),
             degraded: false,
+            warnings: Vec::new(),
             sent_view: None,
             deadline: None,
+            restart: Restart::None,
         }
     }
 
@@ -229,6 +257,7 @@ impl ConnState {
     /// The core said `welcome`.
     pub fn welcomed(&mut self, degraded: bool) {
         self.deadline = None;
+        self.restart = Restart::None;
         self.phase = Phase::Connected;
         self.degraded = degraded;
         self.backoff.succeeded();
@@ -247,25 +276,46 @@ impl ConnState {
         self.degraded = degraded;
     }
 
+    /// The core reported its `warnings` (`welcome`, `core` event).
+    pub fn set_warnings(&mut self, warnings: &[String]) {
+        warnings.clone_into(&mut self.warnings);
+    }
+
+    fn warned(&self, code: &str) -> bool {
+        self.warnings.iter().any(|w| w == code)
+    }
+
     /// The bridge ended (EOF, spawn failure, or no `welcome`) at `now`. The loss of a welcomed connection is not a
-    /// failed attempt: its first reconnect waits 0 s.
+    /// failed attempt: its first reconnect waits 0 s, and so does the end of a refusing core the user restarted.
+    /// A refusing core leaves the update banner up unless the user restarted it; a refusal after that restart (the
+    /// old core still draining) reconnects with the backoff.
     pub fn lost(&mut self, now: u64) {
         self.sent_view = None;
         self.deadline = None;
-        if self.phase != Phase::Connected {
+        let refused = matches!(self.phase, Phase::Refused { .. });
+        let expected = refused && self.restart == Restart::Asked;
+        if self.phase != Phase::Connected && !expected {
             self.backoff.failed();
+        }
+        if refused && self.restart != Restart::None {
+            self.restart = Restart::Reconnecting;
         }
         self.phase = match self.phase {
             Phase::NotDeployed => Phase::NotDeployed,
+            Phase::Refused { .. } if self.restart == Restart::Reconnecting => Phase::Disconnected { since: now },
             Phase::Refused { live_terminals } => Phase::Refused { live_terminals },
             Phase::Disconnected { since } => Phase::Disconnected { since },
             Phase::Starting | Phase::Connected => Phase::Disconnected { since: now },
         };
     }
 
-    /// "Restart core": the next attempt starts at once, whatever the backoff said (the cap still holds).
+    /// "Restart core": the next attempt starts at once, whatever the backoff said (the cap still holds). On the
+    /// update banner (AC-UPG-11) the refusing core is asked to restart; its exit then reconnects.
     pub fn restart(&mut self) {
         self.backoff.succeeded();
+        if matches!(self.phase, Phase::Refused { .. }) {
+            self.restart = Restart::Asked;
+        }
     }
 
     /// When to spawn the next `core connect`, `now` being when the last attempt ended; `None` when nothing is to be
@@ -293,8 +343,29 @@ impl ConnState {
             Phase::Disconnected { since } if now.saturating_sub(since) >= FALLBACK_MS => Some(Banner::NotRunning),
             Phase::Disconnected { .. } => Some(Banner::Disconnected),
             Phase::Refused { live_terminals } => Some(Banner::Update { live_terminals }),
-            Phase::Connected if self.degraded => Some(Banner::Degraded { env: env.to_owned() }),
+            Phase::Connected if self.degraded => Some(Banner::Degraded {
+                text: if self.warned(OUTER_KILL_JOB) {
+                    OUTER_KILL_JOB_TEXT.to_owned()
+                } else {
+                    degraded_text(env)
+                },
+            }),
             Phase::NotDeployed | Phase::Starting | Phase::Connected => None,
+        }
+    }
+
+    /// The muted second line of the environment's rail tooltip at `now`: the degraded banner's text, then
+    /// [`CONPTY_INBOX_NOTE`] on the inbox ConPTY (AC-STATE-11, AC-STATE-17, AC-STATE-18), one per line.
+    pub fn note(&self, now: u64, env: &str) -> Option<String> {
+        let degraded = match self.banner(now, env) {
+            Some(Banner::Degraded { text }) => Some(text),
+            _ => None,
+        };
+        let conpty = (self.phase == Phase::Connected && self.warned(CONPTY_INBOX)).then_some(CONPTY_INBOX_NOTE);
+        match (degraded, conpty) {
+            (Some(text), Some(conpty)) => Some(format!("{text}\n{conpty}")),
+            (Some(text), None) => Some(text),
+            (None, conpty) => conpty.map(str::to_owned),
         }
     }
 
@@ -525,6 +596,64 @@ mod tests {
             banner.actions(),
             vec!["Restart core (4 terminals; agents resume)".to_owned()]
         );
+    }
+
+    /// AC-UPG-11: "Restart core" on the update banner; once the old core exits, the app reconnects at once (spawn-
+    /// if-absent autostarts its own build) and a refusal by the still-draining core retries with the backoff.
+    #[test]
+    fn restart_on_the_update_banner_reconnects_once_the_old_core_exits() {
+        let mut c = ConnState::new(true);
+        c.attempt(0);
+        c.refused(3);
+        c.restart();
+        assert_eq!(
+            c.phase(),
+            Phase::Refused { live_terminals: 3 },
+            "the banner stays until the core exits"
+        );
+        assert_eq!(c.retry_at(S), None);
+        c.lost(2 * S);
+        assert_eq!(c.phase(), Phase::Disconnected { since: 2 * S });
+        assert_eq!(c.retry_at(2 * S), Some(2 * S), "the expected end reconnects at once");
+        assert_eq!(c.banner(2 * S, "Linux"), Some(Banner::Disconnected));
+
+        c.attempt(2 * S);
+        c.refused(3);
+        c.lost(3 * S);
+        assert_eq!(
+            c.phase(),
+            Phase::Disconnected { since: 3 * S },
+            "the restart is still pending"
+        );
+        assert_eq!(c.retry_at(3 * S), Some(4 * S), "a refusal after the restart backs off");
+        c.attempt(4 * S);
+        c.refused(3);
+        c.lost(5 * S);
+        assert_eq!(c.retry_at(5 * S), Some(7 * S), "and further");
+
+        c.attempt(7 * S);
+        c.welcomed(false);
+        c.refused(1);
+        c.lost(8 * S);
+        assert_eq!(
+            c.phase(),
+            Phase::Refused { live_terminals: 1 },
+            "a welcome completes the restart: a later mismatch stays refused"
+        );
+    }
+
+    /// Without "Restart core", a refusing core that exits leaves the update banner; restarting elsewhere does not
+    /// arm a later restart.
+    #[test]
+    fn a_refusal_without_restart_stays_refused() {
+        let mut c = ConnState::new(true);
+        c.restart();
+        c.attempt(0);
+        c.refused(2);
+        c.lost(S);
+        assert_eq!(c.phase(), Phase::Refused { live_terminals: 2 });
+        assert_eq!(c.retry_at(S), None);
+        assert_eq!(c.banner(S, "Linux").map(|b| b.key()), Some("update"));
     }
 
     #[test]

@@ -3,6 +3,10 @@
 
 use crate::harness::{Scenario, Spec, case, render::Shot, spec::Rgb, ui_dir};
 
+mod overlays;
+mod scan;
+mod spacing;
+
 /// Every device pixel of the row `y` from `x0` to `x1` (exclusive) is `token`.
 fn row_is(shot: &Shot, y: u32, (x0, x1): (u32, u32), token: &str) {
     let want = Spec::get().color(token);
