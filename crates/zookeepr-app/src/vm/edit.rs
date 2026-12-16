@@ -24,11 +24,13 @@ pub const EDIT_GROUP: &str = "Edit group";
 pub const RENAME_WORKTREE: &str = "Rename worktree";
 pub const SAVE: &str = "Save";
 pub const CREATE_GROUP: &str = "Create group";
-/// PROPOSED (no `[copy]` key yet): the empty-name line (AC-MODAL-24), the reserved group name, an invalid hex.
+/// Accepted defaults (DECISIONS 2026-12-16, delegated UX copy): the empty-name line (AC-MODAL-24), the reserved group
+/// name, an invalid hex.
 pub const EMPTY_NAME: &str = "Name can't be empty";
 pub const RESERVED_GROUP: &str = "None is reserved for no group";
 pub const BAD_HEX: &str = "Use six hex digits, like #7fb4ca";
-/// PROPOSED: the chooser returned a file that is no PNG or SVG (GPUI 0.3's chooser cannot filter, AC-MODAL-16).
+/// Accepted default (DECISIONS 2026-12-16): the chooser returned a file that is no PNG or SVG (GPUI 0.3's chooser
+/// cannot filter, AC-MODAL-16).
 pub const NOT_IMAGE: &str = "Choose a PNG or SVG file";
 
 /// `metrics.modal.icon_columns`.

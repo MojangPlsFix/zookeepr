@@ -14,7 +14,7 @@ use serde_json::json;
 const GROUP_ROW: &str = "group:";
 /// The key of the `No group` row.
 const NO_GROUP_ROW: &str = "nogroup";
-/// PROPOSED (no `[copy]` key yet): the unassign row.
+/// Accepted default (DECISIONS 2026-12-16): the unassign row.
 pub const NO_GROUP: &str = "No group";
 
 /// The open `Move worktree to group…` step.

@@ -41,7 +41,7 @@ pub const PENDING_END: &str = "Reading branches…";
 pub const PROJECT_PLACEHOLDER: &str = "Go to project";
 /// The new-tab chooser placeholder (`copy.tooltip_new_tab` without its chord).
 pub const NEW_TAB_PLACEHOLDER: &str = "New tab";
-/// PROPOSED (no `[copy]` key yet): the `Move worktree to group…` step's placeholder (M2.U5).
+/// Accepted default (DECISIONS 2026-12-16): the `Move worktree to group…` step's placeholder (M2.U5).
 pub const MOVE_GROUP_PLACEHOLDER: &str = "Move to group";
 
 /// A one-line text step: the query is its value.

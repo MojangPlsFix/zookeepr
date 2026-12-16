@@ -188,6 +188,12 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
   remove-project copy in ui-spec `[copy]` are accepted defaults, no longer PROPOSED.
 - **Row action icon:** worktree rows' `⋯` action uses the codicon ellipsis (`[icons] more`).
 - **Review council per wave** and subagent models by task (AGENTS.md §Review council).
+- **Standard UI/UX choices are delegated** (user, 2026-12-16): copy, labels, error lines, icons and similar details that
+  follow common platform conventions (Windows/GNOME HIG, VS Code, Windows Terminal) are decided by the implementer and
+  recorded as accepted defaults; only product direction, real tradeoffs and things that need the user's machine,
+  accounts or taste go to the user. Accepted on that basis: the edit-dialog lines "Name can't be empty",
+  "None is reserved for no group", "Use six hex digits, like #7fb4ca", "Choose a PNG or SVG file"; the group row
+  "No group"; the palette step placeholder "Move to group".
 
 ## Scope review (user, 2026-12-14)
 
