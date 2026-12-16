@@ -87,6 +87,8 @@ struct Info {
     /// The worktree its record joined at the start (the project worktree, else the start cwd).
     worktree: String,
     kind: TerminalKind,
+    /// The harness of an agent terminal.
+    harness: Option<String>,
     exit: Option<Exit>,
     /// `terminal.close` removed it: its end publishes nothing.
     removed: bool,
@@ -222,12 +224,17 @@ impl Terminals {
         if let Some(first) = launch.argv.first_mut() {
             *first = resolved.into_os_string();
         }
-        // An agent is named by its harness, never by the login shell that wraps it.
-        let program = match &agent {
-            Some(TermKind::Agent { harness, .. }) => harness.clone(),
-            _ => program_name(&launch.argv),
+        let harness = match &agent {
+            Some(TermKind::Agent { harness, .. }) => Some(harness.clone()),
+            _ => None,
         };
-        let (cols, rows) = settings::new_grid((params.cols, params.rows), display);
+        // An agent is named by its harness, never by the login shell that wraps it.
+        let program = harness.clone().unwrap_or_else(|| program_name(&launch.argv));
+        let fallback = match harness {
+            Some(_) => settings::AGENT_GRID,
+            None => settings::DEFAULT_GRID,
+        };
+        let (cols, rows) = settings::new_grid((params.cols, params.rows), display, fallback);
         let start_cwd = EnvPath(cwd.to_string_lossy().into_owned());
         let worktree = self.records.add(TerminalRec {
             id: id.clone(),
@@ -267,6 +274,7 @@ impl Terminals {
             cwd: cwd.to_string_lossy().into_owned(),
             worktree: worktree.0,
             kind,
+            harness,
             exit: None,
             removed: false,
             flush: None,
@@ -675,6 +683,7 @@ fn record(id: &TerminalId, info: &Info, facts: &Facts) -> TerminalInfo {
         cwd: info.cwd.clone(),
         worktree: info.worktree.clone(),
         kind: info.kind,
+        harness: info.harness.clone(),
         running: info.exit.is_none(),
         exit_code: info.exit.and_then(|exit| exit.code),
         persistence: facts.persistence.get(),
@@ -684,12 +693,12 @@ fn record(id: &TerminalId, info: &Info, facts: &Facts) -> TerminalInfo {
 
 /// A record of an earlier run (not running in this one): titled like a live terminal, at its last cwd.
 fn dormant(rec: &TerminalRec, facts: &Facts) -> TerminalInfo {
-    let (kind, program) = match &rec.kind {
+    let (kind, harness) = match &rec.kind {
         TermKind::Shell => (TerminalKind::Shell, None),
         TermKind::Agent { harness, .. } => (TerminalKind::Command, Some(harness.clone())),
         TermKind::Command { .. } => (TerminalKind::Command, None),
     };
-    let program = program.unwrap_or_else(|| {
+    let program = harness.clone().unwrap_or_else(|| {
         let argv: Vec<OsString> = rec.argv.iter().take(1).map(OsString::from).collect();
         program_name(&argv)
     });
@@ -700,6 +709,7 @@ fn dormant(rec: &TerminalRec, facts: &Facts) -> TerminalInfo {
         cwd: rec.last_cwd.as_ref().unwrap_or(&rec.start_cwd).as_str().to_owned(),
         worktree: rec.worktree.as_str().to_owned(),
         kind,
+        harness,
         running: false,
         exit_code: match rec.state {
             TermState::Exited { code } => code,

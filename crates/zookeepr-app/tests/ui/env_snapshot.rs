@@ -305,6 +305,82 @@ fn ac_state_25_stopped_distro_shows_its_cached_tree_muted() {
     );
 }
 
+/// The D42 boot rule through the root (M3.A13; the decision is AC-WSL-53 in `tests/wsl_boot_policy.rs`): at start,
+/// a stopped distro whose snapshot had a running agent connects (`Starting`), one with only a shell stays stopped.
+#[test]
+fn d42_start_connects_stopped_distros_with_live_agents_only() {
+    case(
+        "d42_start_connects_stopped_distros_with_live_agents_only",
+        None,
+        "s-wsl-stopped",
+        "probe",
+        || {
+            let dir = state_dir("env-snapshot-boot-rule");
+            let key = |name: &str| EnvKey {
+                id: format!("wsl:{name}"),
+                name: name.into(),
+                guid: None,
+            };
+            let (projects, worktrees, mut tabs) = lists(
+                "wsl:Arch",
+                "p_0000000b",
+                ["w_000000b1", "w_000000b2"],
+                ["t_00000011", "t_00000012", "t_00000013"],
+            );
+            tabs[0].harness = Some("claude".into());
+            seed(&dir, key("Arch"), (projects, worktrees, tabs));
+            seed(
+                &dir,
+                key("Debian"),
+                lists(
+                    "wsl:Debian",
+                    "p_0000000d",
+                    ["w_000000d1", "w_000000d2"],
+                    ["t_00000021", "t_00000022", "t_00000023"],
+                ),
+            );
+            let stopped = |name: &str| Distro {
+                name: name.into(),
+                state: EnvState::Stopped,
+                guid: None,
+            };
+            let (mut driver, root) = open(
+                Backend::NoGpu,
+                &dir,
+                Some(config(vec![stopped("Arch"), stopped("Debian")])),
+            );
+            let launch = |label: &str| Launch {
+                label: label.into(),
+                ..stopped_core(&dir)
+            };
+            connect(
+                &mut driver,
+                &root,
+                vec![
+                    spec("native", "native", Some(stopped_core(&dir))),
+                    spec("wsl:Arch", "Arch", Some(launch("Arch"))),
+                    spec("wsl:Debian", "Debian", Some(launch("Debian"))),
+                ],
+            );
+            let states: Vec<(String, EnvState)> = driver.cx.update(|cx| {
+                root.read(cx)
+                    .rail_envs(cx)
+                    .into_iter()
+                    .map(|e| (e.id, e.state))
+                    .collect()
+            });
+            assert_eq!(
+                states,
+                [
+                    ("native".to_owned(), EnvState::Starting),
+                    ("wsl:Arch".to_owned(), EnvState::Starting),
+                    ("wsl:Debian".to_owned(), EnvState::Stopped),
+                ]
+            );
+        },
+    );
+}
+
 /// AC-RAIL-19: after a restart the selected environment and, per environment, its project, worktree and the
 /// worktree's visible tab come back.
 #[test]

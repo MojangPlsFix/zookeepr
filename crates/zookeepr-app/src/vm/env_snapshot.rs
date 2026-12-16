@@ -79,7 +79,8 @@ pub struct Content {
     pub name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub guid: Option<String>,
-    /// An agent terminal was live (D42). Agent terminals start with M3; until then no tab is one.
+    /// At least one agent terminal (a tab with a `harness`) was running: the D42 boot rule connects (and so boots)
+    /// this environment at the next app start (`vm/boot.rs`).
     pub had_live_agents: bool,
     /// Projects in user order, each with its worktrees in user order.
     pub projects: Vec<SnapProject>,
@@ -128,7 +129,8 @@ pub struct SnapWorktree {
 }
 
 /// The content for environment `key` from its connection's lists: `worktrees` in project order, then worktree
-/// order; `tabs` in strip order.
+/// order; `tabs` in strip order. A lost connection keeps its last lists, so a distro that stopped under running
+/// agents keeps the live-agent flag.
 pub fn capture(key: &EnvKey, projects: &[ProjectView], worktrees: &[Worktree], tabs: &[TerminalInfo]) -> Content {
     let projects = projects
         .iter()
@@ -165,7 +167,7 @@ pub fn capture(key: &EnvKey, projects: &[ProjectView], worktrees: &[Worktree], t
         env: key.id.clone(),
         name: key.name.clone(),
         guid: key.guid.clone(),
-        had_live_agents: false,
+        had_live_agents: tabs.iter().any(|t| t.running && t.harness.is_some()),
         projects,
         agents: Vec::new(),
         tabs: tabs
@@ -362,6 +364,12 @@ impl Snapshots {
         }
         self.due = Some(now + SAVE_DEBOUNCE_MS);
         Some(SAVE_DEBOUNCE_MS)
+    }
+
+    /// Whether environment `id`'s snapshot has live agents: as cached until its core's lists arrive, then as they
+    /// say. `false` for an environment without a snapshot.
+    pub fn had_live_agents(&self, id: &str) -> bool {
+        self.entries.iter().any(|e| e.key.id == id && e.current.had_live_agents)
     }
 
     /// When the armed write is due, if one is.

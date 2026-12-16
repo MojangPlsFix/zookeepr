@@ -35,6 +35,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `.cmd` wrapper. A prompt Windows cannot pass to a `.cmd`-only install fails with `prompt_too_long` or
   `prompt_unencodable`, and a program that is not installed fails with `harness_not_found`, without opening a tab.
 - The daemon reports which agent programs are installed in its environment (`harnesses` in `zookeepr status`).
+- An agent started with `zookeepr agent spawn` while the app is closed starts at the terminal size the app last
+  used in that environment, else 120×32. Terminal records name an agent's program (`harness`).
+- When the app starts, including the background start at login, it starts only the WSL distros that had running
+  agents when it last saw them, plus the selected environment; other stopped distros stay stopped until you start
+  them.
 - `zookeepr skill install` and `zookeepr skill remove [--target claude|agents]` install or remove a small
   `zookeepr` skill for Claude Code (`~/.claude/skills/zookeepr/`) and for Codex, Pi and omp
   (`~/.agents/skills/zookeepr/`) in the caller's environment. Nothing is written until you ask; an install updates a

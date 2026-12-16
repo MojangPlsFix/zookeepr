@@ -115,6 +115,11 @@ path = "tests/vm_boundary.rs"
 name = "fast_env_snapshot"
 path = "tests/env_snapshot.rs"
 
+# `vm/boot.rs` (M3.A13): the D42 boot rule and the snapshot's live-agent flag; hermetic, so it joins the mutation suite.
+[[test]]
+name = "fast_wsl_boot_policy"
+path = "tests/wsl_boot_policy.rs"
+
 # `vm/config.rs` (M1.U20): template, unknown keys, round-trips, reload decisions; hermetic, so it joins the mutation suite.
 [[test]]
 name = "fast_config"
@@ -150,6 +155,12 @@ required-features = ["gui"]
 [[test]]
 name = "autostart"
 path = "tests/autostart.rs"
+required-features = ["gui"]
+
+# Daemons never register for autostart on Windows (M3.A13, AC-WSL-55): only the app's Run entry, only when enabled.
+[[test]]
+name = "autostart_windows"
+path = "tests/autostart_windows.rs"
 required-features = ["gui"]
 
 # `applog::init` (M1.D2): records, `ZOOKEEPR_LOG` and panics reach `app.log` in re-executed children; joins the

@@ -329,6 +329,37 @@ fn env_snapshot_shape() {
     assert_eq!(value["saved_ms"].as_u64(), Some(2));
 }
 
+/// D42 (M3.A13): the flag is a running agent tab (one with a `harness`); a shell or an exited agent is not.
+/// [`Snapshots::had_live_agents`] answers from the cache until the lists arrive, then from them.
+#[test]
+fn live_agents_are_running_agent_tabs() {
+    let (p, w, _) = lists();
+    let agent = |running: bool| TerminalInfo {
+        harness: Some("claude".into()),
+        running,
+        ..tab("t_00000003")
+    };
+    let live = |tabs: &[TerminalInfo]| capture(&native(), &p, &w, tabs).had_live_agents;
+    assert!(!live(&[]));
+    assert!(!live(&[tab("t_00000001")]), "a running shell");
+    assert!(!live(&[agent(false)]), "an exited agent");
+    assert!(live(&[tab("t_00000001"), agent(true)]));
+
+    let fs = Fs::default();
+    let mut s = Snapshots::default();
+    s.open(&ui(&fs), native(), NOW);
+    assert!(!s.had_live_agents("native"), "no snapshot yet");
+    s.update("native", &p, &w, &[agent(true)], 0);
+    assert!(s.had_live_agents("native"));
+    assert!(!s.had_live_agents("wsl:Ubuntu"), "not an environment it knows");
+    s.flush(1);
+    let mut next = Snapshots::default();
+    next.open(&ui(&fs), native(), NOW);
+    assert!(next.had_live_agents("native"), "from the cache");
+    next.update("native", &p, &w, &[agent(false)], 0);
+    assert!(!next.had_live_agents("native"), "every agent exited");
+}
+
 #[test]
 fn open_uses_the_primary_backup_or_nothing() {
     let fs = Fs::default();

@@ -1,6 +1,7 @@
 //! The environment snapshots' wiring (M2.D2, D9): at start every environment's `envs/*.json` fills its tree and
 //! tabs before its core answers (the tree is stale, drawn muted, until the core lists its projects); the lists the
-//! cores send are written back debounced, and on close. Nothing here connects or boots an environment.
+//! cores send are written back debounced, and on close. Nothing here connects or boots an environment; the start's
+//! boot rule reads the live-agent flag they hold (`vm/boot.rs`).
 
 use std::str::FromStr as _;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
