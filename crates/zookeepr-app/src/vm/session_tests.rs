@@ -11,14 +11,18 @@ const MIN: u64 = 60_000;
 const NOW: u64 = 1_797_172_320_000;
 
 fn project(env: &str, id: &str, name: &str) -> ProjectView {
-    serde_json::from_value(json!({"env": env, "id": id, "name": name, "root": format!("/src/{name}"),
-                                  "kind": "git", "order": 0}))
+    serde_json::from_value(
+        json!({"env": env, "id": id, "name": name, "root": format!("/src/{name}"),
+                                  "kind": "git", "order": 0}),
+    )
     .unwrap()
 }
 
 fn worktree(env: &str, id: &str, project: &str, path: &str, main: bool) -> Worktree {
-    serde_json::from_value(json!({"id": id, "project": project, "env": env, "name": path.rsplit('/').next(),
-                                  "path": path, "main": main, "order": 0, "branch": "main"}))
+    serde_json::from_value(
+        json!({"id": id, "project": project, "env": env, "name": path.rsplit('/').next(),
+                                  "path": path, "main": main, "order": 0, "branch": "main"}),
+    )
     .unwrap()
 }
 
@@ -48,17 +52,59 @@ fn f3() -> Vec<crate::vm::agents::Session> {
         worktree(UB, "w_herdr", "p_herdr", "/src/herdr-app", true),
     ];
     let ub_tabs = vec![
-        tab(UB, "t_updateplanmd", "/src/zookeepr.wt/ui-mockups", "Update PLAN.md", "claude", Some(("blocked", 2, "Allow edit to docs/PLAN.md?"))),
+        tab(
+            UB,
+            "t_updateplanmd",
+            "/src/zookeepr.wt/ui-mockups",
+            "Update PLAN.md",
+            "claude",
+            Some(("blocked", 2, "Allow edit to docs/PLAN.md?")),
+        ),
         tab(UB, "t_uishell", "/src/zookeepr.wt/ui-mockups", "shell", "shell", None),
-        tab(UB, "t_logincodex", "/src/zookeepr.wt/login", "codex", "codex", Some(("working", 12, "Updating the token refresh path"))),
-        tab(UB, "t_cargowatch", "/src/zookeepr.wt/login", "cargo watch", "shell", None),
-        tab(UB, "t_zkcodex", "/src/zookeepr", "codex", "codex", Some(("done", 4, "Tests pass, ready for review"))),
+        tab(
+            UB,
+            "t_logincodex",
+            "/src/zookeepr.wt/login",
+            "codex",
+            "codex",
+            Some(("working", 12, "Updating the token refresh path")),
+        ),
+        tab(
+            UB,
+            "t_cargowatch",
+            "/src/zookeepr.wt/login",
+            "cargo watch",
+            "shell",
+            None,
+        ),
+        tab(
+            UB,
+            "t_zkcodex",
+            "/src/zookeepr",
+            "codex",
+            "codex",
+            Some(("done", 4, "Tests pass, ready for review")),
+        ),
         tab(UB, "t_zknvim", "/src/zookeepr", "nvim docs/PLAN.md", "shell", None),
-        tab(UB, "t_herdromp", "/src/herdr-app", "Plan split-pane layout", "omp", Some(("working", 6, "Reading src/layout/tree.rs"))),
+        tab(
+            UB,
+            "t_herdromp",
+            "/src/herdr-app",
+            "Plan split-pane layout",
+            "omp",
+            Some(("working", 6, "Reading src/layout/tree.rs")),
+        ),
     ];
     let win_projects = vec![project(WIN, "p_mc", "mc-modpack")];
     let win_worktrees = vec![worktree(WIN, "w_mc", "p_mc", "C:/src/mc-modpack", true)];
-    let win_tabs = vec![tab(WIN, "t_mcclaude", "C:/src/mc-modpack", "Upgrade to 1.21.4", "claude", Some(("working", 25, "Writing the upgrade plan to NOTES.md")))];
+    let win_tabs = vec![tab(
+        WIN,
+        "t_mcclaude",
+        "C:/src/mc-modpack",
+        "Upgrade to 1.21.4",
+        "claude",
+        Some(("working", 25, "Writing the upgrade plan to NOTES.md")),
+    )];
     sessions(&[
         EnvLists {
             id: WIN,
@@ -88,7 +134,10 @@ fn palette(query: &str) -> (Palette, GoToSession) {
 }
 
 fn titles(p: &Palette) -> Vec<String> {
-    p.results().iter().map(|r| p.items()[r.index].title.to_string()).collect()
+    p.results()
+        .iter()
+        .map(|r| p.items()[r.index].title.to_string())
+        .collect()
 }
 
 /// AC-PAL-15: every terminal of every environment, as two-line rows (glyph · harness icon · title, then
@@ -109,7 +158,10 @@ fn ac_pal_15_rows_span_environments_and_read_two_lines() {
         }
     );
     let second = first.second.as_ref().unwrap();
-    assert_eq!(second.text, "WSL · Ubuntu › zookeepr › ui-mockups · Allow edit to docs/PLAN.md?");
+    assert_eq!(
+        second.text,
+        "WSL · Ubuntu › zookeepr › ui-mockups · Allow edit to docs/PLAN.md?"
+    );
     assert_eq!(first.end.as_deref(), Some("2m"));
     let windows = p.items().iter().find(|i| i.title == "Upgrade to 1.21.4").unwrap();
     assert_eq!(
@@ -125,7 +177,10 @@ fn ac_pal_15_rows_span_environments_and_read_two_lines() {
             icon: Harness::Shell.glyph()
         }
     );
-    assert_eq!((shell.second.as_ref().unwrap().text.as_ref(), shell.end.as_deref()), ("WSL · Ubuntu › zookeepr › main", None));
+    assert_eq!(
+        (shell.second.as_ref().unwrap().text.as_ref(), shell.end.as_deref()),
+        ("WSL · Ubuntu › zookeepr › main", None)
+    );
     // Keys resolve to their environment, project, worktree and tab.
     let target = jump.resolve(&first.id).unwrap();
     assert_eq!(
@@ -147,10 +202,15 @@ fn ac_pal_16_plan_matches_titles_and_second_lines_by_recency() {
     let (p, _) = palette("plan");
     assert_eq!(
         titles(&p),
-        ["Update PLAN.md", "Plan split-pane layout", "Upgrade to 1.21.4", "nvim docs/PLAN.md"]
+        [
+            "Update PLAN.md",
+            "Plan split-pane layout",
+            "Upgrade to 1.21.4",
+            "nvim docs/PLAN.md"
+        ]
     );
     let ranked = &p.results()[0];
-    assert_eq!(ranked.ranges, [7..11]);
+    assert_eq!(ranked.ranges, vec![7..11]);
     let second = &p.items()[ranked.index].second.as_ref().unwrap().text;
     assert_eq!(&second[ranked.second[0].clone()], "PLAN");
     // A second-line-only match highlights only there.

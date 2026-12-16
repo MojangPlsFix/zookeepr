@@ -9,15 +9,20 @@ const MIN: u64 = 60_000;
 pub(crate) const NOW: u64 = 1_797_172_320_000;
 
 pub(crate) fn project(env: &str, id: &str, name: &str, order: u32) -> ProjectView {
-    serde_json::from_value(json!({"env": env, "id": id, "name": name, "root": format!("/src/{name}"),
-                                  "kind": "git", "order": order}))
+    serde_json::from_value(
+        json!({"env": env, "id": id, "name": name, "root": format!("/src/{name}"),
+                                  "kind": "git", "order": order}),
+    )
     .unwrap()
 }
 
 pub(crate) fn worktree(env: &str, id: &str, project: &str, path: &str, main: bool, extra: Value) -> Worktree {
     let mut value = json!({"id": id, "project": project, "env": env, "name": path.rsplit('/').next(),
                            "path": path, "main": main, "order": 0, "branch": "main"});
-    value.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+    value
+        .as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
     serde_json::from_value(value).unwrap()
 }
 
@@ -78,7 +83,10 @@ fn ubuntu() -> Env {
         label: "WSL · Ubuntu",
         stale: false,
         // Listed out of user order: herdr-app (order 1) arrives first.
-        projects: vec![project(UB, "p_herdr", "herdr-app", 1), project(UB, "p_zk", "zookeepr", 0)],
+        projects: vec![
+            project(UB, "p_herdr", "herdr-app", 1),
+            project(UB, "p_zk", "zookeepr", 0),
+        ],
         worktrees: vec![
             worktree(UB, "w_zkmain", "p_zk", "/src/zookeepr", true, json!({})),
             worktree(UB, "w_ui", "p_zk", "/src/zookeepr.wt/ui-mockups", false, json!({})),
@@ -93,11 +101,39 @@ fn ubuntu() -> Env {
             worktree(UB, "w_herdr", "p_herdr", "/src/herdr-app", true, json!({})),
         ],
         terminals: vec![
-            tab(UB, "t_login", "/src/zookeepr.wt/login", "codex", Some("codex"), Some(("working", 11, "Updating the token refresh path"))),
-            tab(UB, "t_herdr", "/src/herdr-app", "omp", None, Some(("working", 4, "Reading src/layout/tree.rs"))),
-            tab(UB, "t_plan", "/src/zookeepr.wt/ui-mockups", "Update UI plan", Some("claude"), Some(("blocked", 2, "Allow edit to docs/PLAN.md?"))),
+            tab(
+                UB,
+                "t_login",
+                "/src/zookeepr.wt/login",
+                "codex",
+                Some("codex"),
+                Some(("working", 11, "Updating the token refresh path")),
+            ),
+            tab(
+                UB,
+                "t_herdr",
+                "/src/herdr-app",
+                "omp",
+                None,
+                Some(("working", 4, "Reading src/layout/tree.rs")),
+            ),
+            tab(
+                UB,
+                "t_plan",
+                "/src/zookeepr.wt/ui-mockups",
+                "Update UI plan",
+                Some("claude"),
+                Some(("blocked", 2, "Allow edit to docs/PLAN.md?")),
+            ),
             tab(UB, "t_zsh", "/src/zookeepr.wt/ui-mockups", "zsh", None, None),
-            tab(UB, "t_zk", "/src/zookeepr", "codex", Some("codex"), Some(("done", 38, "Tests pass, ready for review"))),
+            tab(
+                UB,
+                "t_zk",
+                "/src/zookeepr",
+                "codex",
+                Some("codex"),
+                Some(("done", 38, "Tests pass, ready for review")),
+            ),
             tab(UB, "t_home", "/home/u", "bash", None, None),
         ],
     }
@@ -111,7 +147,14 @@ fn arch() -> Env {
         stale: true,
         projects: vec![project(a, "p_pkg", "pkgbuilds", 0)],
         worktrees: vec![worktree(a, "w_pkg", "p_pkg", "/src/pkgbuilds", true, json!({}))],
-        terminals: vec![tab(a, "t_pkg", "/src/pkgbuilds", "Bump zig to 0.17.1", Some("claude"), Some(("blocked", 600, "")))],
+        terminals: vec![tab(
+            a,
+            "t_pkg",
+            "/src/pkgbuilds",
+            "Bump zig to 0.17.1",
+            Some("claude"),
+            Some(("blocked", 600, "")),
+        )],
     }
 }
 
@@ -126,26 +169,50 @@ fn ac_panel_24_stable_order_across_environments() {
     let (ub, arch) = (ubuntu(), arch());
     let all = sessions(&[ub.lists(), arch.lists()]);
     let order: Vec<&str> = all.iter().map(|s| s.tab.as_str()).collect();
-    assert_eq!(order, ["t_zk", "t_plan", "t_zsh", "t_login", "t_herdr", "t_home", "t_pkg"]);
+    assert_eq!(
+        order,
+        ["t_zk", "t_plan", "t_zsh", "t_login", "t_herdr", "t_home", "t_pkg"]
+    );
     // A status change moves nothing.
     let mut changed = ubuntu();
-    changed.terminals[2] = tab(UB, "t_plan", "/src/zookeepr.wt/ui-mockups", "Update UI plan", Some("claude"), Some(("working", 0, "")));
+    changed.terminals[2] = tab(
+        UB,
+        "t_plan",
+        "/src/zookeepr.wt/ui-mockups",
+        "Update UI plan",
+        Some("claude"),
+        Some(("working", 0, "")),
+    );
     changed.terminals[4] = tab(UB, "t_zk", "/src/zookeepr", "codex", Some("codex"), None);
-    let again: Vec<String> = sessions(&[changed.lists(), arch.lists()]).into_iter().map(|s| s.tab).collect();
+    let again: Vec<String> = sessions(&[changed.lists(), arch.lists()])
+        .into_iter()
+        .map(|s| s.tab)
+        .collect();
     assert_eq!(again, order);
     // Agents: the shells drop out; labels read the project for a main checkout and the worktree otherwise.
     let listed = agents(&all);
     assert_eq!(tabs(&listed), ["t_zk", "t_plan", "t_login", "t_herdr", "t_pkg"]);
     let labels: Vec<&str> = listed.iter().map(|s| s.label.as_str()).collect();
-    assert_eq!(labels, ["zookeepr", "ui-mockups", "Login rework", "herdr-app", "pkgbuilds"]);
+    assert_eq!(
+        labels,
+        ["zookeepr", "ui-mockups", "Login rework", "herdr-app", "pkgbuilds"]
+    );
     let first = listed[0];
     assert_eq!(
-        (first.env.as_str(), first.project.as_deref(), first.worktree.as_deref(), first.worktree_name.as_str()),
+        (
+            first.env.as_str(),
+            first.project.as_deref(),
+            first.worktree.as_deref(),
+            first.worktree_name.as_str()
+        ),
         (UB, Some("p_zk"), Some("w_zkmain"), "main")
     );
     assert_eq!(first.place(), "WSL · Ubuntu › zookeepr › main");
     let home = all.iter().find(|s| s.tab == "t_home").unwrap();
-    assert_eq!((home.label.as_str(), home.place()), ("u", "WSL · Ubuntu › u".to_owned()));
+    assert_eq!(
+        (home.label.as_str(), home.place()),
+        ("u", "WSL · Ubuntu › u".to_owned())
+    );
     assert_eq!((home.harness, home.agent, home.status), (Harness::Shell, false, None));
 }
 
@@ -155,7 +222,10 @@ fn harness_and_status_of_a_session() {
     let ub = ubuntu();
     let all = sessions(&[ub.lists()]);
     let by = |id: &str| all.iter().find(|s| s.tab == id).unwrap();
-    assert_eq!((by("t_plan").harness, by("t_plan").status), (Harness::Claude, Some(TabStatus::Blocked)));
+    assert_eq!(
+        (by("t_plan").harness, by("t_plan").status),
+        (Harness::Claude, Some(TabStatus::Blocked))
+    );
     // `t_herdr` has no harness on its record and no `app`: a status record alone makes it an agent.
     assert_eq!((by("t_herdr").harness, by("t_herdr").agent), (Harness::Shell, true));
     let mut info = tab(UB, "t_x", "/src/herdr-app", "x", None, Some(("working", 1, "")));
@@ -178,9 +248,19 @@ fn harness_and_status_of_a_session() {
 /// AC-PANEL-23 (lists): messages are sanitized once, for every list.
 #[test]
 fn ac_panel_23_session_messages_are_sanitized() {
-    let msg = format!("Run cargo test\u{202E} -p zookeepr-app?\u{200B}\u{2066}{}", "x".repeat(2100));
+    let msg = format!(
+        "Run cargo test\u{202E} -p zookeepr-app?\u{200B}\u{2066}{}",
+        "x".repeat(2100)
+    );
     let lists = Env {
-        terminals: vec![tab(UB, "t_fix", "/src/herdr-app", "claude", Some("claude"), Some(("blocked", 5, &msg)))],
+        terminals: vec![tab(
+            UB,
+            "t_fix",
+            "/src/herdr-app",
+            "claude",
+            Some("claude"),
+            Some(("blocked", 5, &msg)),
+        )],
         ..ubuntu()
     };
     let shown = sessions(&[lists.lists()])[0].msg.clone().unwrap();
@@ -205,17 +285,62 @@ fn ac_panel_25_cached_agents_of_stopped_environments() {
 fn ac_panel_20_attention_order() {
     let lists = Env {
         terminals: vec![
-            tab(UB, "t_updateuiplan", "/src/zookeepr.wt/ui-mockups", "Update UI plan", Some("claude"), Some(("blocked", 2, ""))),
-            tab(UB, "t_herdromp", "/src/herdr-app", "omp", Some("omp"), Some(("done", 1, ""))),
-            tab(UB, "t_zkcodex", "/src/zookeepr", "codex", Some("codex"), Some(("done", 38, ""))),
-            tab(UB, "t_login", "/src/zookeepr.wt/login", "codex", Some("codex"), Some(("working", 11, ""))),
-            tab(UB, "t_fixclaude", "/src/zookeepr.wt/login", "claude", Some("claude"), Some(("blocked", 5, ""))),
-            tab(UB, "t_idle", "/src/zookeepr.wt/login", "pi", Some("pi"), Some(("idle", 50, ""))),
+            tab(
+                UB,
+                "t_updateuiplan",
+                "/src/zookeepr.wt/ui-mockups",
+                "Update UI plan",
+                Some("claude"),
+                Some(("blocked", 2, "")),
+            ),
+            tab(
+                UB,
+                "t_herdromp",
+                "/src/herdr-app",
+                "omp",
+                Some("omp"),
+                Some(("done", 1, "")),
+            ),
+            tab(
+                UB,
+                "t_zkcodex",
+                "/src/zookeepr",
+                "codex",
+                Some("codex"),
+                Some(("done", 38, "")),
+            ),
+            tab(
+                UB,
+                "t_login",
+                "/src/zookeepr.wt/login",
+                "codex",
+                Some("codex"),
+                Some(("working", 11, "")),
+            ),
+            tab(
+                UB,
+                "t_fixclaude",
+                "/src/zookeepr.wt/login",
+                "claude",
+                Some("claude"),
+                Some(("blocked", 5, "")),
+            ),
+            tab(
+                UB,
+                "t_idle",
+                "/src/zookeepr.wt/login",
+                "pi",
+                Some("pi"),
+                Some(("idle", 50, "")),
+            ),
         ],
         ..ubuntu()
     };
     let all = sessions(&[lists.lists()]);
-    assert_eq!(tabs(&attention(&all)), ["t_fixclaude", "t_updateuiplan", "t_zkcodex", "t_herdromp"]);
+    assert_eq!(
+        tabs(&attention(&all)),
+        ["t_fixclaude", "t_updateuiplan", "t_zkcodex", "t_herdromp"]
+    );
     // An unseen error is blocked: it sorts with them by age.
     let errored = Env {
         terminals: vec![
@@ -246,9 +371,17 @@ fn ac_panel_26_idle_agents_fold() {
     let listed = agents(&all);
     assert_eq!(
         agent_rows(&listed, false),
-        [AgentRow::Agent(0), AgentRow::Agent(1), AgentRow::Agent(2), AgentRow::Agent(3)]
+        [
+            AgentRow::Agent(0),
+            AgentRow::Agent(1),
+            AgentRow::Agent(2),
+            AgentRow::Agent(3)
+        ]
     );
-    assert_eq!(agent_rows(&listed, true), [AgentRow::Agent(1), AgentRow::Agent(3), AgentRow::Idle(2)]);
+    assert_eq!(
+        agent_rows(&listed, true),
+        [AgentRow::Agent(1), AgentRow::Agent(3), AgentRow::Idle(2)]
+    );
     assert_eq!(folded_count(&listed), 3);
     // Nothing to fold: every row stays.
     let busy = vec![listed[1], listed[3]];
@@ -262,7 +395,10 @@ fn ac_panel_26_idle_agents_fold() {
 fn recency_order() {
     let ub = ubuntu();
     let all = sessions(&[ub.lists()]);
-    assert_eq!(tabs(&by_recency(&all)), ["t_plan", "t_herdr", "t_login", "t_zk", "t_zsh", "t_home"]);
+    assert_eq!(
+        tabs(&by_recency(&all)),
+        ["t_plan", "t_herdr", "t_login", "t_zk", "t_zsh", "t_home"]
+    );
 }
 
 #[test]

@@ -130,7 +130,8 @@ impl TreeStatus {
         for w in worktrees {
             let Some(tabs) = per.get(w.path.as_str()) else { continue };
             if let Some((glyph, msg)) = tabs.iter().min_by_key(|(s, _)| urgency(*s)) {
-                out.glyphs.insert(w.id.as_str().to_owned(), (*glyph, msg.map(str::to_owned)));
+                out.glyphs
+                    .insert(w.id.as_str().to_owned(), (*glyph, msg.map(str::to_owned)));
             }
             let blocked = blocked_count(tabs.iter().map(|(s, _)| Some(*s)));
             if blocked > 0 {
@@ -378,17 +379,26 @@ mod tests {
         assert_eq!(t.glyph("w_c"), Some(Idle));
         assert_eq!(t.glyph("w_d"), None, "no tabs: no glyph");
         let tip = t.tooltip("w_a").expect("tooltip");
-        assert_eq!((tip.title.as_str(), tip.note.as_deref()), ("Blocked", Some("Allow edit?")));
+        assert_eq!(
+            (tip.title.as_str(), tip.note.as_deref()),
+            ("Blocked", Some("Allow edit?"))
+        );
         assert_eq!(t.tooltip("w_b").map(|t| t.note), Some(None));
         assert_eq!(t.tooltip("w_d"), None);
         assert!(!t.shows(Working) && t.shows(Blocked));
         assert_eq!(t.project_count("p_1").as_deref(), Some("3"));
         assert_eq!(t.project_count("p_2"), None, "no blocked agent: no count");
         assert_eq!(t.project_count("p_x"), None);
-        let t = TreeStatus::new(&worktrees, [("/p2/d", Some(Working), None), ("/p2/d", Some(Idle), None)]);
+        let t = TreeStatus::new(
+            &worktrees,
+            [("/p2/d", Some(Working), None), ("/p2/d", Some(Idle), None)],
+        );
         assert_eq!(t.glyph("w_d"), Some(Working));
         assert!(t.shows(Working) && t.shows(Idle) && !t.shows(Blocked));
-        assert_eq!(TreeStatus::new(&worktrees, [("/p2/d", None, None)]), TreeStatus::default());
+        assert_eq!(
+            TreeStatus::new(&worktrees, [("/p2/d", None, None)]),
+            TreeStatus::default()
+        );
         assert_eq!(TreeStatus::new(&worktrees, []), TreeStatus::default());
     }
 

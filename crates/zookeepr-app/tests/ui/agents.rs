@@ -6,12 +6,7 @@
 use gpui::{MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, Point, px};
 use zookeepr_app::{ui::root::RootView, vm::palette::Mode};
 
-use crate::harness::{
-    Backend, Scenario, case,
-    fake_core::real_id,
-    render::Driver,
-    scenario::Fixture,
-};
+use crate::harness::{Backend, Scenario, case, fake_core::real_id, render::Driver, scenario::Fixture};
 use crate::tree::root_of;
 
 fn open(id: &str) -> (Driver, String) {
@@ -30,7 +25,10 @@ fn agent(key: &str, tab: &str) -> String {
 /// The Go to session row key of fixture tab `tab` (FakeCore's environment is the selected one).
 fn session_key(driver: &mut Driver, key: &str, tab: &str) -> String {
     let root = root_of(driver);
-    let env = driver.cx.update(|cx| root.read(cx).selected_env().map(str::to_owned)).expect("connected");
+    let env = driver
+        .cx
+        .update(|cx| root.read(cx).selected_env().map(str::to_owned))
+        .expect("connected");
     format!("session:{env}/{}", real_id(key, tab))
 }
 
@@ -155,16 +153,28 @@ fn ac_panel_17_19_24_c3_main_sections() {
             let (mut driver, key) = open("c3-main");
             let shot = driver.capture();
             let (plan, zk) = (att(&key, "t_update_ui_plan"), att(&key, "t_zk_codex"));
-            shot.assert_vertical_order(&["panel.filter", "panel.attention.header", &plan, &zk, "panel.tree.header"]);
+            shot.assert_vertical_order(&[
+                "panel.filter",
+                "panel.attention.header",
+                &plan,
+                &zk,
+                "panel.tree.header",
+            ]);
             let gap = shot.bounds_of("panel.tree.header").y - shot.bounds_of("panel.attention").bottom();
             assert!((gap - 12.0).abs() <= 1.0, "section gap {gap}");
-            let rows = ["t_zk_codex", "t_update_ui_plan", "t_login_codex", "t_herdr_omp", "t_dot_pi"]
-                .map(|t| agent(&key, t));
+            let rows = [
+                "t_zk_codex",
+                "t_update_ui_plan",
+                "t_login_codex",
+                "t_herdr_omp",
+                "t_dot_pi",
+            ]
+            .map(|t| agent(&key, t));
             let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
             let mut order = vec!["panel.agents.header"];
             order.extend(&rows);
             shot.assert_vertical_order(&order);
-            shot.assert_inside(&rows[0], "panel.agents");
+            shot.assert_inside(rows[0], "panel.agents");
             let panel = shot.bounds_of("panel");
             assert!((shot.bounds_of("panel.agents").bottom() - panel.bottom()).abs() <= 1.0);
             let time = format!("panel.agents.row.time:{}", real_id(&key, "t_zk_codex"));
@@ -340,9 +350,14 @@ fn ac_panel_42_43_splitters() {
             let up = driver.bounds_now("panel.agents").h;
             assert!((up - before - 120.0).abs() <= 1.0, "{before} → {up}");
             assert_eq!(caps(&mut driver).1, Some(up.round() as u32));
-            drag(&mut driver, "panel.split:agents", 400.0);
+            // Down past its minimum (the release stays inside the window).
+            drag(&mut driver, "panel.split:agents", 350.0);
             let min = driver.bounds_now("panel.agents").h;
-            assert!((min - 61.0).abs() <= 1.0, "agents at {min}, caps {:?}", caps(&mut driver));
+            assert!(
+                (min - 61.0).abs() <= 1.0,
+                "agents at {min}, caps {:?}",
+                caps(&mut driver)
+            );
             drag(&mut driver, "panel.split:attention", 400.0);
             let shot = driver.capture();
             assert!(shot.has_id(&att(&key, "t_herdr_omp")));

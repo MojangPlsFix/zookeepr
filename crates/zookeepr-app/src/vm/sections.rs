@@ -160,7 +160,9 @@ pub fn layout(m: Metrics, content: &Content, caps: Caps) -> Layout {
         }
     };
     if wanted(attention_limit) + agents > room && content.agents > 0 {
-        agents = (room - wanted(attention_limit)).max(agents_min(m, agents_rows)).min(agents);
+        agents = (room - wanted(attention_limit))
+            .max(agents_min(m, agents_rows))
+            .min(agents);
     }
     if wanted(attention_limit) + agents > room && !items.is_empty() {
         attention_limit = (room - agents).max(attention_min(m, items)).min(attention_limit);
@@ -248,11 +250,7 @@ impl Drag {
                 attention_min(m, &content.attention),
                 room - layout.agents,
             ),
-            Split::Agents => (
-                layout.agents,
-                agents_min(m, content.agents),
-                room - layout.attention,
-            ),
+            Split::Agents => (layout.agents, agents_min(m, content.agents), room - layout.attention),
         };
         self.drag = Some(Running {
             split,

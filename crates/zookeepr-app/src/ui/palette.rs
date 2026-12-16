@@ -296,7 +296,9 @@ fn row(item: &PaletteItem, ranked: &Ranked, selected: bool, cx: &gpui::App) -> i
                 Some(state) => slot.child(crate::ui::status::glyph(state, cx)),
                 None => slot,
             };
-            el = el.child(ui_id(slot, format!("palette.row.glyph:{key}"))).child(lead_icon(icon));
+            el = el
+                .child(ui_id(slot, format!("palette.row.glyph:{key}")))
+                .child(lead_icon(icon));
         }
     }
     el = el.child(text);

@@ -10,8 +10,8 @@
 use std::collections::HashMap;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, InteractiveElement as _,
-    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _, Render, ScrollHandle, SharedString,
+    AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, InteractiveElement as _, IntoElement,
+    KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _, Render, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
@@ -48,6 +48,9 @@ const LEAD_MARGIN: f32 = 4.0;
 const HARNESS_MARGIN: f32 = 8.0;
 const TIME_PADDING: f32 = 8.0;
 const ICON_BOX: f32 = 14.0;
+/// `metrics.panel.agents_padding_top`, `agents_padding_bottom` (`vm::sections` lays out with the same values).
+const AGENTS_PADDING_TOP: f32 = 4.0;
+const AGENTS_PADDING_BOTTOM: f32 = 8.0;
 /// `copy.section_attention`, `copy.section_agents`.
 pub const ATTENTION_TITLE: &str = "Attention";
 pub const AGENTS_TITLE: &str = "Agents";
@@ -138,7 +141,9 @@ impl PanelAgents {
 
     /// A left press on `split`'s band at window y `y`.
     fn press(&mut self, split: Split, click_count: usize, y: f32, cx: &mut Context<Self>) {
-        let (Some(m), Some(content)) = (self.metrics, self.content.as_ref()) else { return };
+        let (Some(m), Some(content)) = (self.metrics, self.content.as_ref()) else {
+            return;
+        };
         if self.drag.press(split, click_count, y, m, content, &self.layout) == Press::Reset {
             cx.emit(PanelEvent::Reset(split));
         }
@@ -262,7 +267,11 @@ impl AttentionView {
 
     fn row(&mut self, s: &Session, zoom: ZoomStep, now: u64, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let id = format!("panel.attention.row:{}", s.tab);
-        let focus = self.focus.entry(s.tab.clone()).or_insert_with(|| cx.focus_handle().tab_stop(true)).clone();
+        let focus = self
+            .focus
+            .entry(s.tab.clone())
+            .or_insert_with(|| cx.focus_handle().tab_stop(true))
+            .clone();
         let open = PanelEvent::Open {
             env: s.env.clone(),
             tab: s.tab.clone(),
@@ -304,7 +313,7 @@ impl AttentionView {
             div()
                 .h(px(zoom.scaled(ATT_LINE)))
                 .mt(px(ATT_MSG_PADDING_TOP))
-                .ml(px(ATT_LEAD + ATT_COLUMN_GAP))
+                .flex_1()
                 .min_w_0()
                 .overflow_hidden()
                 .whitespace_nowrap()
@@ -327,8 +336,10 @@ impl AttentionView {
             .font(ui_font(400))
             .text_size(px(zoom.scaled(ROW_TEXT_SIZE)))
             .child(line)
-            .children(msg)
-            .when(focus.is_focused(window) && window.last_input_was_keyboard(), |d| d.child(outline()))
+            .children(msg.map(|msg| under_lead(ATT_LEAD, ATT_COLUMN_GAP).child(msg)))
+            .when(focus.is_focused(window) && window.last_input_was_keyboard(), |d| {
+                d.child(outline())
+            })
             .tooltip(move |_, cx| tooltip(&tip, cx))
             .on_click(move |_: &ClickEvent, _, cx| model.update(cx, |_, cx| cx.emit(click.clone())))
             .on_key_down(move |event: &KeyDownEvent, _, cx| {
@@ -340,6 +351,11 @@ impl AttentionView {
             });
         ui_id(body, id).into_any_element()
     }
+}
+
+/// A row whose content starts after an empty `lead` px column and a `gap` (a message under its label).
+fn under_lead(lead: f32, gap: f32) -> gpui::Div {
+    div().flex().gap(px(gap)).min_w_0().child(div().flex_none().w(px(lead)))
 }
 
 /// The 1 px inset `muted` keyboard outline (R3).
@@ -375,13 +391,17 @@ impl Render for AttentionView {
                     .id("panel.attention.more")
                     .h(px(zoom.scaled(ROW_HEIGHT)))
                     .flex_none()
-                    .px(px(SIDE_PADDING + ATT_LEAD + ATT_COLUMN_GAP))
+                    .px(px(SIDE_PADDING))
                     .flex()
                     .items_center()
+                    .gap(px(ATT_COLUMN_GAP))
+                    .child(div().flex_none().w(px(ATT_LEAD)))
                     .text_size(px(zoom.scaled(SMALL_TEXT_SIZE)))
                     .text_color(theme::MUTED)
                     .child(more_label(layout.attention_more))
-                    .on_click(move |_: &ClickEvent, _, cx| model.update(cx, |_, cx| cx.emit(PanelEvent::MoreAttention))),
+                    .on_click(move |_: &ClickEvent, _, cx| {
+                        model.update(cx, |_, cx| cx.emit(PanelEvent::MoreAttention))
+                    }),
                 "panel.attention.more",
             )
         });
@@ -396,7 +416,11 @@ impl Render for AttentionView {
             .children(rows)
             .children(more)
             // The band straddles the gap's centre line below the section.
-            .child(band(Split::Attention, layout.attention + SECTION_GAP / 2.0 - RESIZE_HIT, &self.model));
+            .child(band(
+                Split::Attention,
+                layout.attention + SECTION_GAP / 2.0 - RESIZE_HIT,
+                &self.model,
+            ));
         ui_id(section, "panel.attention").into_any_element()
     }
 }
@@ -474,7 +498,15 @@ impl AgentsView {
         }
     }
 
-    fn row(&self, s: &Session, selected_env: &str, cursor: bool, zoom: ZoomStep, now: u64, cx: &mut Context<Self>) -> AnyElement {
+    fn row(
+        &self,
+        s: &Session,
+        selected_env: &str,
+        cursor: bool,
+        zoom: ZoomStep,
+        now: u64,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let id = format!("panel.agents.row:{}", s.tab);
         let open = PanelEvent::Open {
             env: s.env.clone(),
@@ -564,16 +596,25 @@ impl Render for AgentsView {
             list = list.child(match row {
                 AgentRow::Agent(i) => {
                     let s = &listed[i];
-                    self.row(s, &selected_env, cursor.as_deref() == Some(s.tab.as_str()), zoom, now, cx)
+                    self.row(
+                        s,
+                        &selected_env,
+                        cursor.as_deref() == Some(s.tab.as_str()),
+                        zoom,
+                        now,
+                        cx,
+                    )
                 }
                 AgentRow::Idle(n) => ui_id(
                     div()
                         .id("panel.agents.more")
                         .flex_none()
                         .h(px(zoom.scaled(ROW_HEIGHT)))
-                        .pl(px(SIDE_PADDING + theme::STATUS_LEAD_SLOT + LEAD_MARGIN))
+                        .pl(px(SIDE_PADDING))
                         .flex()
                         .items_center()
+                        .gap(px(LEAD_MARGIN))
+                        .child(div().flex_none().w(px(theme::STATUS_LEAD_SLOT)))
                         .text_size(px(zoom.scaled(SMALL_TEXT_SIZE)))
                         .text_color(theme::MUTED)
                         .child(idle_label(n))
@@ -595,8 +636,8 @@ impl Render for AgentsView {
             .h(px(layout.agents))
             .border_t(px(theme::HAIRLINE))
             .border_color(theme::LINE)
-            .pt(px(sections::AGENTS_PADDING_TOP))
-            .pb(px(sections::AGENTS_PADDING_BOTTOM))
+            .pt(px(AGENTS_PADDING_TOP))
+            .pb(px(AGENTS_PADDING_BOTTOM))
             .flex()
             .flex_col()
             .font(ui_font(400))

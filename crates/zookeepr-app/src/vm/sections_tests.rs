@@ -21,31 +21,51 @@ fn content(attention: usize, agents: usize, folded: usize) -> Content {
 #[test]
 fn spec_values() {
     assert_eq!(
-        (ATTENTION_MAX_ROWS, AGENTS_MAX_FRACTION, PROJECTS_MIN_ROWS, SECTION_MIN_ROWS),
+        (
+            ATTENTION_MAX_ROWS,
+            AGENTS_MAX_FRACTION,
+            PROJECTS_MIN_ROWS,
+            SECTION_MIN_ROWS
+        ),
         (2, 0.40, 3, 1)
     );
-    assert_eq!((SECTION_GAP, AGENTS_PADDING_TOP, AGENTS_PADDING_BOTTOM, RESIZE_HIT), (12.0, 4.0, 8.0, 4.0));
+    assert_eq!(
+        (SECTION_GAP, AGENTS_PADDING_TOP, AGENTS_PADDING_BOTTOM, RESIZE_HIT),
+        (12.0, 4.0, 8.0, 4.0)
+    );
     assert_eq!(projects_min(M), 96.0);
-    assert_eq!((Split::Attention.id(), Split::Agents.id()), ("panel.split:attention", "panel.split:agents"));
+    assert_eq!(
+        (Split::Attention.id(), Split::Agents.id()),
+        ("panel.split:attention", "panel.split:agents")
+    );
 }
 
 /// AC-PANEL-18: nothing to show draws neither section.
 #[test]
 fn ac_panel_18_empty_sections_are_not_drawn() {
     let l = layout(M, &content(0, 0, 0), Caps::default());
-    assert_eq!(l, Layout {
-        min_body: 96.0,
-        ..Layout::default()
-    });
+    assert_eq!(
+        l,
+        Layout {
+            min_body: 96.0,
+            ..Layout::default()
+        }
+    );
 }
 
 /// AC-PANEL-21: by default at most two items and a `+N` entry; fewer are content-sized.
 #[test]
 fn ac_panel_21_attention_default_cap() {
     let l = layout(M, &content(4, 0, 0), Caps::default());
-    assert_eq!((l.attention_rows, l.attention_more, l.attention), (2, 2, 24.0 + 2.0 * ITEM + 24.0));
+    assert_eq!(
+        (l.attention_rows, l.attention_more, l.attention),
+        (2, 2, 24.0 + 2.0 * ITEM + 24.0)
+    );
     let l = layout(M, &content(2, 0, 0), Caps::default());
-    assert_eq!((l.attention_rows, l.attention_more, l.attention), (2, 0, 24.0 + 2.0 * ITEM));
+    assert_eq!(
+        (l.attention_rows, l.attention_more, l.attention),
+        (2, 0, 24.0 + 2.0 * ITEM)
+    );
     let l = layout(M, &content(1, 0, 0), Caps::default());
     assert_eq!((l.attention_rows, l.attention_more, l.attention), (1, 0, 68.0));
     assert_eq!(l.min_body, 68.0 + SECTION_GAP + 96.0);
@@ -55,7 +75,10 @@ fn ac_panel_21_attention_default_cap() {
         ..content(0, 0, 0)
     };
     let l = layout(M, &mixed, Caps::default());
-    assert_eq!((l.attention_rows, l.attention_more, l.attention), (2, 1, 24.0 + 24.0 + ITEM + 24.0));
+    assert_eq!(
+        (l.attention_rows, l.attention_more, l.attention),
+        (2, 1, 24.0 + 24.0 + ITEM + 24.0)
+    );
 }
 
 /// AC-PANEL-26: Agents is content-sized under 40 % of the panel; past it the idle rows fold and it stops at the cap.
@@ -82,7 +105,10 @@ fn ac_panel_42_stored_caps() {
         agents: Some(427),
     };
     let l = layout(M, &content(4, 14, 9), caps);
-    assert_eq!((l.attention_rows, l.attention_more, l.attention), (4, 0, 24.0 + 4.0 * ITEM));
+    assert_eq!(
+        (l.attention_rows, l.attention_more, l.attention),
+        (4, 0, 24.0 + 4.0 * ITEM)
+    );
     assert_eq!((l.agents, l.folded), (1.0 + 4.0 + 24.0 + 14.0 * 24.0 + 8.0, false));
     // A small Attention cap draws the items that fit plus `+N`, never fewer than one.
     let small = Caps {
@@ -177,7 +203,10 @@ fn ac_panel_42_drag_moves_and_clamps() {
     assert_eq!(grown.agents, Some(61), "the other cap is kept");
     assert_eq!(grown.attention, Some((l.attention + 400.0) as u32));
     let shown = layout(M, &c, grown);
-    assert_eq!((shown.attention_rows, shown.attention_more, shown.attention), (4, 0, 200.0));
+    assert_eq!(
+        (shown.attention_rows, shown.attention_more, shown.attention),
+        (4, 0, 200.0)
+    );
     drag.moved(5000.0);
     assert_eq!(drag.caps(caps).attention, Some((728.0 - 96.0 - 12.0 - 61.0) as u32));
     drag.moved(-5000.0);
@@ -199,22 +228,34 @@ fn ac_panel_43_double_click_and_reset() {
         attention: Some(150),
         agents: Some(200),
     };
-    assert_eq!(reset(caps, Split::Agents), Caps {
-        attention: Some(150),
-        agents: None
-    });
-    assert_eq!(reset(caps, Split::Attention), Caps {
-        attention: None,
-        agents: Some(200)
-    });
-    assert_eq!(store(caps, Split::Attention, 90), Caps {
-        attention: Some(90),
-        agents: Some(200)
-    });
-    assert_eq!(store(caps, Split::Agents, 90), Caps {
-        attention: Some(150),
-        agents: Some(90)
-    });
+    assert_eq!(
+        reset(caps, Split::Agents),
+        Caps {
+            attention: Some(150),
+            agents: None
+        }
+    );
+    assert_eq!(
+        reset(caps, Split::Attention),
+        Caps {
+            attention: None,
+            agents: Some(200)
+        }
+    );
+    assert_eq!(
+        store(caps, Split::Attention, 90),
+        Caps {
+            attention: Some(90),
+            agents: Some(200)
+        }
+    );
+    assert_eq!(
+        store(caps, Split::Agents, 90),
+        Caps {
+            attention: Some(150),
+            agents: Some(90)
+        }
+    );
 }
 
 /// A press where Projects already has no room to give: the drag cannot shrink the section below its minimum or

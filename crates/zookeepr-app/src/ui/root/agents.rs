@@ -72,7 +72,9 @@ impl RootView {
             cx.subscribe_in(&self.lists.model, window, |this, _, event: &PanelEvent, window, cx| {
                 this.panel_event(event.clone(), window, cx)
             }),
-            cx.observe_window_activation(window, |this, window, cx| this.follow_focus(window.is_window_active(), cx)),
+            cx.observe_window_activation(window, |this, window, cx| {
+                this.follow_focus(window.is_window_active(), cx)
+            }),
         ]
     }
 
@@ -127,7 +129,11 @@ impl RootView {
     /// The lists follow the environments' records (status events, upserts, snapshots, rail changes).
     pub(super) fn refresh_lists(&mut self, cx: &mut Context<Self>) {
         let all = self.sessions_now(cx);
-        let selected = self.session.as_ref().map(|s| s.env().spec.id.clone()).unwrap_or_default();
+        let selected = self
+            .session
+            .as_ref()
+            .map(|s| s.env().spec.id.clone())
+            .unwrap_or_default();
         self.lists
             .model
             .update(cx, |m, cx| m.set(all, &selected, unix_ms(), cx));
@@ -139,9 +145,7 @@ impl RootView {
         let panel = height - zoom.scaled(super::HEAD_HEIGHT);
         let body = panel - filter_block(zoom);
         let caps = self.caps();
-        self.lists
-            .model
-            .update(cx, |m, _| m.compute(zoom, body, panel, caps))
+        self.lists.model.update(cx, |m, _| m.compute(zoom, body, panel, caps))
     }
 
     pub(super) fn caps(&self) -> Caps {

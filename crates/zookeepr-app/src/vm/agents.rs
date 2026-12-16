@@ -115,7 +115,11 @@ fn session(env: &EnvLists<'_>, t: &TerminalInfo, place: Option<(&ProjectView, &W
     let (project, project_name, worktree, worktree_name, label) = match place {
         Some((p, w)) => {
             let project = project_name(p).to_owned();
-            let label = if w.main { project.clone() } else { w.display_name().to_owned() };
+            let label = if w.main {
+                project.clone()
+            } else {
+                w.display_name().to_owned()
+            };
             (
                 Some(p.project.id.as_str().to_owned()),
                 Some(project),
