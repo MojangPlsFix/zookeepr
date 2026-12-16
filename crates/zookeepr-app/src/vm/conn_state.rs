@@ -743,14 +743,23 @@ mod tests {
             selected_project: Some("p_1"),
             visible_terminal: Some("t_done"),
         };
-        assert!(seen_by(&view_for("wsl:Ubuntu", &base), "t_done"), "tab and window focused");
+        assert!(
+            seen_by(&view_for("wsl:Ubuntu", &base), "t_done"),
+            "tab and window focused"
+        );
         let unfocused = ViewInput { focused: false, ..base };
-        assert!(!seen_by(&view_for("wsl:Ubuntu", &unfocused), "t_done"), "window unfocused");
+        assert!(
+            !seen_by(&view_for("wsl:Ubuntu", &unfocused), "t_done"),
+            "window unfocused"
+        );
         let other_tab = ViewInput {
             visible_terminal: Some("t_shell"),
             ..base
         };
-        assert!(!seen_by(&view_for("wsl:Ubuntu", &other_tab), "t_done"), "another tab shown");
+        assert!(
+            !seen_by(&view_for("wsl:Ubuntu", &other_tab), "t_done"),
+            "another tab shown"
+        );
         let hidden = ViewInput { shown: false, ..base };
         assert!(!seen_by(&view_for("wsl:Ubuntu", &hidden), "t_done"), "tray-only");
         assert!(!seen_by(&view_for("native", &base), "t_done"), "another environment");

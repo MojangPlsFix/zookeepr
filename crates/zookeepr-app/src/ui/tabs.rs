@@ -25,8 +25,8 @@ use crate::{
     ui::{
         fonts::ui_font,
         root::UiZoom,
-        test_ids::ui_id,
         status::{self, Spinner},
+        test_ids::ui_id,
         theme::{self, Color},
         titlebar::{self, CaptionDrag},
     },
@@ -37,9 +37,9 @@ use crate::{
         tabs::{
             ADD_BUTTON, ADD_GLYPH, CLOSE_GLYPH, COLLAPSED_LABEL_GAP, COLLAPSED_LABEL_PADDING_LEFT,
             COLLAPSED_LABEL_PADDING_RIGHT, COLLAPSED_TOGGLE_WIDTH, HAIRLINE, HARNESS_ICON, HEIGHT, Hit, ICON_SMALL,
-            MAXIMIZE_GLYPH, MINIMIZE_GLYPH, Move, PANEL_TOGGLE_GLYPH, RenamePrompt, Scroll, Span,
-            StripInput, StripLayout, TAB_GAP, TAB_PADDING_X, TITLE_SIZE, TOOLTIP_CLOSE_TAB, TOOLTIP_NEW_TAB,
-            TOOLTIP_SHOW_PANEL, TabRequests, TabStatus, TabStrip, WINDOW_CLOSE_GLYPH, label_width,
+            MAXIMIZE_GLYPH, MINIMIZE_GLYPH, Move, PANEL_TOGGLE_GLYPH, RenamePrompt, Scroll, Span, StripInput,
+            StripLayout, TAB_GAP, TAB_PADDING_X, TITLE_SIZE, TOOLTIP_CLOSE_TAB, TOOLTIP_NEW_TAB, TOOLTIP_SHOW_PANEL,
+            TabRequests, TabStatus, TabStrip, WINDOW_CLOSE_GLYPH, label_width,
         },
     },
 };
@@ -548,7 +548,12 @@ impl Render for StripTooltip {
                 .text_size(UiZoom::px(cx, TOOLTIP_SIZE))
                 .text_color(theme::FG)
                 .child(title)
-                .children(self.0.note.clone().map(|note| div().text_color(theme::MUTED).child(note))),
+                .children(
+                    self.0
+                        .note
+                        .clone()
+                        .map(|note| div().text_color(theme::MUTED).child(note)),
+                ),
             "tooltip",
         )
     }

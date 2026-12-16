@@ -154,7 +154,7 @@ fn run_audit(name: &str, scenario: &str) {
     });
 }
 
-const COVERED: [&str; 13] = [
+const COVERED: [&str; 14] = [
     "c3-main",
     "c3-filter",
     "c3-collapsed",
@@ -168,6 +168,7 @@ const COVERED: [&str; 13] = [
     "f3-new-worktree",
     "f3-reuse",
     "f3-empty",
+    "f3-confirm",
 ];
 
 #[test]
@@ -272,6 +273,11 @@ fn ac_type_01_02_03_f3_new_worktree() {
 #[test]
 fn ac_type_01_02_03_f3_reuse() {
     run_audit("ac_type_01_02_03_f3_reuse", "f3-reuse");
+}
+
+#[test]
+fn ac_type_01_02_03_f3_confirm() {
+    run_audit("ac_type_01_02_03_f3_confirm", "f3-confirm");
 }
 
 #[test]

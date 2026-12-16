@@ -52,7 +52,12 @@ impl RootView {
         };
         s.envs
             .iter()
-            .map(|e| (e.spec.id.clone(), status_vm::blocked_count(e.terminals.iter().map(tab_status))))
+            .map(|e| {
+                (
+                    e.spec.id.clone(),
+                    status_vm::blocked_count(e.terminals.iter().map(tab_status)),
+                )
+            })
             .filter(|(_, n)| *n > 0)
             .collect()
     }
@@ -76,13 +81,24 @@ impl RootView {
 
     /// Arms or cancels the spinner timer and sets the working glyph's pose (AC-STAT-05/07, AC-PERF-02/03/04).
     pub(super) fn sync_spinner(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let config = cx.try_global::<AppConfig>().is_some_and(|c| c.config().ui.reduce_motion);
+        let config = cx
+            .try_global::<AppConfig>()
+            .is_some_and(|c| c.config().ui.reduce_motion);
         let reduced = status_vm::reduce_motion(cx.reduce_motion(), config);
         let working_visible = self.session.as_ref().is_some_and(|s| {
-            let strip = s.tabs.read(cx).model().tabs().iter().any(|t| t.status == Some(TabStatus::Working));
+            let strip = s
+                .tabs
+                .read(cx)
+                .model()
+                .tabs()
+                .iter()
+                .any(|t| t.status == Some(TabStatus::Working));
             // The panel's Agents list shows every agent of every environment.
             let panel = self.ui.panel.visible
-                && s.envs.iter().flat_map(|e| &e.terminals).any(|t| tab_status(t) == Some(TabStatus::Working));
+                && s.envs
+                    .iter()
+                    .flat_map(|e| &e.terminals)
+                    .any(|t| tab_status(t) == Some(TabStatus::Working));
             strip || panel
         });
         let motion = Motion {
@@ -112,7 +128,10 @@ impl RootView {
                 let wait = status_vm::next_step_in(elapsed_ms(zero, executor.now()));
                 executor.timer(Duration::from_millis(wait)).await;
                 let deg = status_vm::spinner_deg(elapsed_ms(zero, executor.now()), false);
-                if cx.update_window(handle, |_, _, cx| cx.set_global(Spinner { deg })).is_err() {
+                if cx
+                    .update_window(handle, |_, _, cx| cx.set_global(Spinner { deg }))
+                    .is_err()
+                {
                     break;
                 }
             }

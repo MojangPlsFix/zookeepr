@@ -36,7 +36,10 @@ fn peak(shot: &Shot, rect: Rect, bg: Rgb) -> Rgb {
 fn assert_ink(shot: &Shot, id: &str, bg: Rgb, ink: Rgb) {
     let got = peak(shot, shot.bounds_of(id), bg);
     let tol = Spec::get().limits.text_fit_residual;
-    assert!(got.max_channel_delta(ink) <= tol, "{id}: peak ink {got} != {ink} ±{tol} on {bg}");
+    assert!(
+        got.max_channel_delta(ink) <= tol,
+        "{id}: peak ink {got} != {ink} ±{tol} on {bg}"
+    );
 }
 
 /// A status glyph's ink: its strongest pixel is `bg + α·(colour − bg)` with α near 1 (thin codicon strokes never
@@ -47,8 +50,13 @@ fn assert_glyph(shot: &Shot, id: &str, bg: Rgb, ink: Rgb) {
     let span: f32 = (0..3).map(|i| (c[i] - b[i]).powi(2)).sum();
     let alpha = (0..3).map(|i| (g[i] - b[i]) * (c[i] - b[i])).sum::<f32>() / span;
     let tol = f32::from(Spec::get().limits.text_fit_residual);
-    let off = (0..3).map(|i| (g[i] - (b[i] + alpha * (c[i] - b[i]))).abs()).fold(0.0, f32::max);
-    assert!(alpha >= 0.85 && off <= tol, "{id}: peak ink {got} is not {ink} on {bg} (α {alpha:.2}, off {off:.1})");
+    let off = (0..3)
+        .map(|i| (g[i] - (b[i] + alpha * (c[i] - b[i]))).abs())
+        .fold(0.0, f32::max);
+    assert!(
+        alpha >= 0.85 && off <= tol,
+        "{id}: peak ink {got} is not {ink} on {bg} (α {alpha:.2}, off {off:.1})"
+    );
 }
 
 /// The device pixels of `id`'s box.
@@ -150,8 +158,16 @@ fn ac_tabs_12_shells_paint_no_glyph_agents_after_the_title() {
                 shot.bounds_of(&format!("tabs.tab.title:{agent}")),
                 shot.bounds_of(&format!("tabs.tab.glyph:{agent}")),
             );
-            assert!(glyph.x >= title.right(), "the glyph follows the title: {glyph:?} after {title:?}");
-            assert_ink(&shot, &format!("tabs.tab.glyph:{agent}"), token("bg"), status("blocked"));
+            assert!(
+                glyph.x >= title.right(),
+                "the glyph follows the title: {glyph:?} after {title:?}"
+            );
+            assert_ink(
+                &shot,
+                &format!("tabs.tab.glyph:{agent}"),
+                token("bg"),
+                status("blocked"),
+            );
             for shell in ["t_zsh", "t_nvim"] {
                 let id = tab(shell);
                 shot.assert_absent(&format!("tabs.tab.glyph:{id}"));
@@ -180,9 +196,12 @@ fn ac_tree_21_collapsed_project_shows_its_blocked_count() {
             assert_ink(&shot, &count, token("bg"), status("blocked"));
             let row = shot.bounds_of(&format!("panel.tree.row:{}", real_id(base, "p_dotfiles")));
             let at = shot.bounds_of(&count);
-            assert!(row.right() - at.right() <= 12.0 + shot.layout_tolerance(), "right-aligned: {at:?} in {row:?}");
+            assert!(
+                row.right() - at.right() <= 12.0 + shot.layout_tolerance(),
+                "right-aligned: {at:?} in {row:?}"
+            );
             // No plate: only the row background and the digit's blend with it.
-            shot.scan_region(Some(at), &[token("bg"), status("blocked")], &[count.as_str()]);
+            shot.scan_region(Some(at), &[token("bg"), status("blocked")], &[]);
             // Unfolded projects and a dotfiles without a blocked agent (c3-main: idle) show no count.
             assert!(shot.ids_matching("panel.tree.row.count:").len() == 1);
             let c3 = Scenario::new("c3-main").render();
@@ -256,12 +275,17 @@ fn redraw(d: &mut Driver) {
 /// Reduced motion: the working glyph holds `motion.spinner_static_deg`, no step happens and no timer is armed
 /// over two seconds.
 fn assert_static(d: &mut Driver, what: &str) {
-    let still = Spec::get().raw["motion"]["spinner_static_deg"].as_integer().unwrap_or(0) as f32;
+    let still = Spec::get().raw["motion"]["spinner_static_deg"]
+        .as_integer()
+        .unwrap_or(0) as f32;
     let steps = spinner_steps(d);
     let id = working_glyph();
     let first = crop(&d.capture(), &id);
     assert_eq!(spinner(d), still, "{what}: static pose");
-    assert!(!d.advance_to_next_timer() || spinner(d) == still, "{what}: a timer moved the glyph");
+    assert!(
+        !d.advance_to_next_timer() || spinner(d) == still,
+        "{what}: a timer moved the glyph"
+    );
     d.advance(Duration::from_secs(2));
     assert_eq!(steps.get(), 0, "{what}: the glyph stepped");
     assert_eq!(crop(&d.capture(), &id), first, "{what}: the glyph moved");
@@ -330,7 +354,11 @@ fn ac_perf_03_a_visible_working_agent_steps_eight_times_a_second() {
             let max = motion["max_animation_fps"].as_integer().unwrap_or(8) as u32;
             let steps = spinner_steps(&mut d);
             d.advance(Duration::from_millis(999));
-            assert_eq!(steps.get(), fps - 1, "steps in the first second (the eighth lands on its end)");
+            assert_eq!(
+                steps.get(),
+                fps - 1,
+                "steps in the first second (the eighth lands on its end)"
+            );
             d.advance(Duration::from_millis(1));
             assert_eq!(steps.get(), fps, "steps in one second");
             assert!(fps <= max);
@@ -372,12 +400,18 @@ fn ac_perf_02_tray_only_requests_no_spinner_frames() {
             focus(&mut d);
             let steps = spinner_steps(&mut d);
             d.advance(Duration::from_millis(250));
-            assert!(steps.get() > 0, "the spinner runs while the window is shown and focused");
+            assert!(
+                steps.get() > 0,
+                "the spinner runs while the window is shown and focused"
+            );
             d.close_window();
             d.cx.run_until_parked();
             let before = steps.get();
             d.advance(Duration::from_secs(1));
-            assert!(!d.advance_to_next_timer() || steps.get() == before, "a spinner timer outlived the window");
+            assert!(
+                !d.advance_to_next_timer() || steps.get() == before,
+                "a spinner timer outlived the window"
+            );
             assert_eq!(steps.get(), before, "no spinner step without a window");
         },
     );
@@ -399,14 +433,28 @@ fn ac_stat_16_the_glyph_tooltip_names_the_state_and_the_message() {
             assert!(shot.has_id("tooltip"), "no tooltip over the glyph");
             let text = d.text_dump();
             let lines = text.strings();
-            let at = lines.iter().position(|l| l == "Blocked").unwrap_or_else(|| panic!("no `Blocked` line: {lines:?}"));
-            assert_eq!(lines.get(at + 1).map(String::as_str), Some("Allow edit to docs/PLAN.md?"), "{lines:?}");
+            let at = lines
+                .iter()
+                .position(|l| l == "Blocked")
+                .unwrap_or_else(|| panic!("no `Blocked` line: {lines:?}"));
+            assert_eq!(
+                lines.get(at + 1).map(String::as_str),
+                Some("Allow edit to docs/PLAN.md?"),
+                "{lines:?}"
+            );
             let tip = shot.bounds_of("tooltip");
             // The message line is muted: no pixel of the tooltip is brighter than `fg` and its lower half peaks at muted.
-            let lower = Rect { y: tip.center().1, h: tip.h / 2.0 - 2.0, ..tip };
+            let lower = Rect {
+                y: tip.center().1,
+                h: tip.h / 2.0 - 2.0,
+                ..tip
+            };
             let ink = peak(&shot, lower, token("bg"));
             let tol = Spec::get().limits.text_fit_residual;
-            assert!(ink.max_channel_delta(token("muted")) <= tol, "message ink {ink} != muted");
+            assert!(
+                ink.max_channel_delta(token("muted")) <= tol,
+                "message ink {ink} != muted"
+            );
         },
     );
 }
