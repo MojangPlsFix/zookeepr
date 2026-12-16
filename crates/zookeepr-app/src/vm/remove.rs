@@ -19,7 +19,7 @@ use zookeepr_proto::worktree::{BranchKept, WorktreeRemoved};
 
 use crate::vm::close::{Action, Alternate, Dialog};
 
-// Copy (PROPOSED in ui-spec `[copy]`, the R13/R17 structure of the close dialogs).
+// Copy (ui-spec `[copy]`, accepted by the user 2026-12-16; the R13/R17 structure of the close dialogs).
 
 /// `copy.confirm_title_remove_worktree`.
 pub const TITLE_REMOVE_WORKTREE: &str = "Remove a worktree?";

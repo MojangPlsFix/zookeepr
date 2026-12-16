@@ -607,6 +607,7 @@ chevron_right = "eab6"   # R8; c3:283
 chevron_left = "eab5"    # back to icons; c3:439
 close = "ea76"           # tab ×, toast ×; c3:393; f3:211
 add = "ea60"             # tab +, Create branch rows; c3:397; f3:281
+more = "ea7c"            # codicon ellipsis: R2's row action `⋯` on worktree rows (user, 2026-12-16)
 minimize = "eaba"        # PLAN chrome-minimize; c3:399
 maximize = "eab9"        # chrome-maximize; c3:399
 window_close = "eab8"    # chrome-close; c3:399
@@ -690,18 +691,18 @@ confirm_title_blocked = "Close a blocked agent?"     # accepted default (user, 2
 confirm_title_quit_stop = "Quit and stop all terminals?"   # accepted default (user, 2026-12-14): quit-and-stop dialog (AC-MODAL-30, AC-TRAY-03)
 confirm_body_quit_stop = "Every terminal in every environment stops and its program ends."   # accepted default (user, 2026-12-14)
 confirm_action_quit_stop = "Stop all terminals"      # accepted default (user, 2026-12-14)
-confirm_title_remove_worktree = "Remove a worktree?"   # PROPOSED (M2.U3): R13 structure of the close dialogs (AC-MODAL-38)
-confirm_body_remove_worktree = "Remove from list hides {worktree}{tabs}; its folder and branch stay. Delete worktree also deletes its folder."   # PROPOSED (user decision 2026-12-15: two meanings, one sentence each); {tabs} = "" | " and closes its tab" | " and closes its {n} tabs"
+confirm_title_remove_worktree = "Remove a worktree?"   # accepted default (user, 2026-12-16): R13 structure of the close dialogs (AC-MODAL-38)
+confirm_body_remove_worktree = "Remove from list hides {worktree}{tabs}; its folder and branch stay. Delete worktree also deletes its folder."   # accepted default (user, 2026-12-16; two meanings, one sentence each, 2026-12-15); {tabs} = "" | " and closes its tab" | " and closes its {n} tabs"
 confirm_action_hide_worktree = "Remove from list"     # user 2026-12-15: worktree.hide; folder, git worktree and branch stay
 confirm_action_delete_worktree = "Delete worktree"    # user 2026-12-15: git worktree remove (the red action)
 confirm_option_delete_branch = "Also delete branch {branch}"   # user 2026-12-15: checkbox, off by default, applies to Delete only (--delete-branch); not offered for the default branch
-confirm_body_hide_running = "{program} is still running in {worktree}. Removing it from the list stops it."   # PROPOSED: Remove from list while a program runs (title copy.confirm_title_running)
-confirm_title_discard = "Discard uncommitted changes?"   # PROPOSED: after the core's dirty_worktree refusal
-confirm_body_discard = "{worktree} has uncommitted changes. Deleting it anyway discards them."   # PROPOSED
-confirm_action_discard = "Discard and delete"          # PROPOSED: worktree.remove --force
-confirm_title_remove_project = "Remove a project?"     # PROPOSED
-confirm_body_remove_project = "{project} leaves the list{tabs}; nothing on disk changes."   # PROPOSED; {tabs} = "" | " and its tab closes" | " and its {n} tabs close"
-confirm_action_remove_project = "Remove project"       # PROPOSED
+confirm_body_hide_running = "{program} is still running in {worktree}. Removing it from the list stops it."   # accepted default (user, 2026-12-16): Remove from list while a program runs (title copy.confirm_title_running)
+confirm_title_discard = "Discard uncommitted changes?"   # accepted default (user, 2026-12-16): after the core's dirty_worktree refusal
+confirm_body_discard = "{worktree} has uncommitted changes. Deleting it anyway discards them."   # accepted default (user, 2026-12-16)
+confirm_action_discard = "Discard and delete"          # accepted default (user, 2026-12-16): worktree.remove --force
+confirm_title_remove_project = "Remove a project?"     # accepted default (user, 2026-12-16)
+confirm_body_remove_project = "{project} leaves the list{tabs}; nothing on disk changes."   # accepted default (user, 2026-12-16); {tabs} = "" | " and its tab closes" | " and its {n} tabs close"
+confirm_action_remove_project = "Remove project"       # accepted default (user, 2026-12-16)
 notice_creating = "Creating {branch}…"                 # PROPOSED: term.notice while worktree.create runs
 notice_deleting = "Deleting {worktree}…"               # PROPOSED: term.notice while worktree.remove runs
 notice_create_failed = "Could not create {branch}: {message}"   # PROPOSED

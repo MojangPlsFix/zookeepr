@@ -203,13 +203,17 @@ Start-Process -FilePath $exe -WorkingDirectory $dir
 }
 
 # gc: delete every entry under C:\dev that starts with zk- (agent clones, their bare repos, logs, scratch). The shared
-# clone and bare repo (WIN_CLONE, WIN_BARE) stay; each clone's target dir is tens of GB.
+# clone and bare repo (WIN_CLONE, WIN_BARE) stay, and so do the clones of agent slots still in use (ci/agent.sh:
+# C:\dev\zk-<slot> while ../zk-wt/<slot> exists); each clone's target dir is tens of GB.
 gc() {
-    local root entry
+    local root entry slot slots
     root=$(dirname "$clone_wsl")
+    slots=$(dirname "$PWD")/zk-wt
     for entry in "$root"/zk-*; do
         [[ -e $entry ]] || continue
         [[ $entry == "$clone_wsl" || $entry == "$bare_wsl" ]] && continue
+        slot=${entry##*/zk-}; slot=${slot%.git}
+        [[ -d $slots/$slot ]] && continue
         echo "win gc: removing $(wslpath -w "$entry")"
         rm -rf -- "$entry"
     done

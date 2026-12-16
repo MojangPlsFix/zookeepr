@@ -182,6 +182,13 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
 - **Approved as chosen:** an unseen error counts as blocked but draws the red ✗ (`status.error`); the Agents list keeps the stable environment → project → worktree → tab order; the curated icon set has 48 entries (30 animals, 18 general), not "about 60" (D31).
 - **Launcher-job copy:** the breakaway banner "Can't start a persistent core from inside <launcher>…" is obsolete (S5 P4: an outer launcher job no longer stops the core from starting). The app shows the core's `outer_kill_job` warning as "Closing the program that started zookeepr interrupts your terminals. They resume on the next start."
 
+## User decisions (2026-12-16)
+
+- **Remove dialogs approved:** the remove-worktree, remove-from-list-while-running, discard-and-delete and
+  remove-project copy in ui-spec `[copy]` are accepted defaults, no longer PROPOSED.
+- **Row action icon:** worktree rows' `⋯` action uses the codicon ellipsis (`[icons] more`).
+- **Review council per wave** and subagent models by task (AGENTS.md §Review council).
+
 ## Scope review (user, 2026-12-14)
 
 The user reviewed every feature the planners added (`docs/research/_scope-audit.md`).
