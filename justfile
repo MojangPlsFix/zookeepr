@@ -507,8 +507,8 @@ ui-golden-approve +scenarios:
         done
     done
 
-# UI traceability lint (TEST-PLAN §6): every due UI criterion (earlier milestones; in the current one once a task
-# in its Source is ticked, or all its tasks if it names none) has an `fn ac_<area>_<nn>…` test, scenarios and
+# UI traceability lint (TEST-PLAN §6): every due UI criterion (earlier milestones; in the current one once every
+# task of it in its Source is ticked, or all the milestone's tasks if it names none) has an `fn ac_<area>_<nn>…` test, scenarios and
 # fixtures agree with ACCEPTANCE; the gaps present at its introduction are in ci/ui-coverage-allow.txt (shrink-only).
 [group('ui')]
 ui-coverage *args:
