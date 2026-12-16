@@ -420,6 +420,9 @@ impl Records for Book {
     fn set_status(&self, id: &TermId, status: &AgentStatus) {
         let _ = self.edit(id, |rec| rec.status = status.clone());
     }
+
+    // Only Unix Codex panes report a session id.
+    fn set_session(&self, _: &TermId, _: &str) {}
 }
 
 /// An attach stream's frames, decoded.

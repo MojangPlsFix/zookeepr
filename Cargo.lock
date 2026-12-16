@@ -7163,6 +7163,7 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
+ "sha2",
  "signal-hook-registry",
  "tracing",
  "tracing-subscriber",
@@ -7216,6 +7217,7 @@ version = "0.1.0"
 dependencies = [
  "rustix",
  "serde_json",
+ "sha2",
  "signal-hook",
  "toml 1.2.3+spec-1.1.0",
  "uds_windows",

@@ -424,11 +424,11 @@ fn worktree_group_verbs_shapes_and_error_mapping() {
         (&existing["created"], &existing["branch_created"]),
         (&json!(true), &json!(false))
     );
-    // `--agent` stays refused until M3.A12; `--existing` takes no `--branch` (usage error).
+    // An `--agent` that is not installed creates nothing (R8); `--existing` takes no `--branch` (usage error).
     err(
         &inst,
         &["worktree", "create", "ag", "--project", "app", "--agent", "claude"],
-        "bad_request",
+        "harness_not_found",
     );
     let out = inst
         .cli()

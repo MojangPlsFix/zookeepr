@@ -508,7 +508,7 @@ One global switch (`shell_integration.enabled`) turns it off; there is no per-en
 
 ### Terminal environment (D22, D24)
 
-Set: `TERM=xterm-256color`, `COLORTERM=truecolor`, `TERM_PROGRAM=zookeepr`, `TERM_PROGRAM_VERSION`, `ZOOKEEPR_TERMINAL_ID`, `ZOOKEEPR_ENV` (`native` \| `wsl:<distro>`), `ZOOKEEPR_SOCKET`, `ZOOKEEPR_BIN_DIR` (prepended to PATH); no worktree path variables (`zookeepr worktree current` answers that, D22). Stripped: `TERM_PROGRAM*`, `TMUX*`, `WT_SESSION`, `WT_PROFILE_ID`, `VTE_VERSION`, `KITTY_*`, `GHOSTTY_*`. Default shell: Windows pwsh 7 if found, else Windows PowerShell; Unix login shell from passwd. Non-terminal vars: `ZOOKEEPR_HOME` (isolation, D52), `ZOOKEEPR_LOG` (filter), `ZOOKEEPR_ALLOW_ELEVATED`.
+Set: `TERM=xterm-256color`, `COLORTERM=truecolor`, `TERM_PROGRAM=zookeepr`, `TERM_PROGRAM_VERSION`, `ZOOKEEPR_TERMINAL_ID`, `ZOOKEEPR_ENV` (`native` \| `wsl:<distro>`), `ZOOKEEPR_SOCKET`, `ZOOKEEPR_BIN_DIR` (prepended to PATH); no worktree path variables (`zookeepr worktree current` answers that, D22). Stripped: `TERM_PROGRAM*`, `TMUX*`, `WT_SESSION`, `WT_PROFILE_ID`, `VTE_VERSION`, `KITTY_*`, `GHOSTTY_*`, `OSC7577_TOKEN` (a Unix Codex agent gets a fresh token of its own, D40). Default shell: Windows pwsh 7 if found, else Windows PowerShell; Unix login shell from passwd. Non-terminal vars: `ZOOKEEPR_HOME` (isolation, D52), `ZOOKEEPR_LOG` (filter), `ZOOKEEPR_ALLOW_ELEVATED`.
 
 ### Rendering pipeline (app)
 
@@ -824,7 +824,7 @@ For `project rename` and `group rename`, at least one of the name, `--icon` or `
 | `project rename <project> [<name>]` | `[--icon <name\|U+XXXX\|path>] [--color <swatch\|#rrggbb>]` | updated project alias and/or icon and colour | `project_not_found`, `invalid_name` |
 | `worktree list` | `[--project P] [--refresh]` | `[Worktree {id, project, env, name, path, main, branch, detached?, locked?, prunable?, status:{upstream, ahead, behind, staged, unstaged, untracked?, conflicted, age_ms}, terminals:[{id, kind, harness?, agent_state?}]}]` | `project_not_found` |
 | `worktree current` | — | `Worktree` | `not_in_worktree` |
-| `worktree create <name>` | `[--project P] [--branch BRANCH \| --existing BRANCH] [--from REF] [--agent claude\|codex\|omp\|pi] [--prompt TEXT] [--focus]` | `{created, branch_created, base, fetched, worktree, agent_terminal?, persistence, focused}`; an existing checkout is reused (`created:false`) | `invalid_name`, `invalid_branch`, `path_exists`, `git_failed`, `timeout`, `harness_not_found` |
+| `worktree create <name>` | `[--project P] [--branch BRANCH \| --existing BRANCH] [--from REF] [--agent claude\|codex\|omp\|pi] [--prompt TEXT] [--focus]` | `{created, branch_created, base, fetched, worktree, agent_terminal?, persistence, focused}`; an existing checkout is reused (`created:false`) | `invalid_name`, `invalid_branch`, `path_exists`, `git_failed`, `timeout`, `harness_not_found`, `prompt_too_long`, `prompt_unencodable` |
 | `worktree rename <worktree> <name>` | — | updated worktree alias | `worktree_not_found` |
 | `worktree move <worktree>` | `--group NAME` | updated manual group assignment | `worktree_not_found`, `group_not_found` |
 | `group create <name>` | `[--project P] [--icon <name\|U+XXXX\|path>] [--color <swatch\|#rrggbb>]` | created manual group | `project_not_found`, `invalid_name` |

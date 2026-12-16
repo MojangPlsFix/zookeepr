@@ -22,6 +22,8 @@ zookeepr-vt.workspace = true
 serde_json = "1"
 # The fake harness's `<h>/fake/plan.toml` (testing/E2E.md §2.4), read as a plain table; already in the tree (app).
 toml = "1"
+# The fake Codex's OSC 7577 registration `mac` (SHA-256, M3.A7); already in the tree (app, daemon).
+sha2 = "0.11"
 
 [target.'cfg(unix)'.dependencies]
 # Process identity and cleanup without `unsafe`: `/proc` start times are read as files, but SIGKILL, the child

@@ -169,6 +169,11 @@ impl Records for Model {
         let done = self.change(true, |model| model.set_terminal_status(id, status).map(unchanged));
         cosmetic("status", id, done);
     }
+
+    fn set_session(&self, id: &TermId, session: &str) {
+        let done = self.change(false, |model| model.set_agent_session(id, session).map(unchanged));
+        cosmetic("session id", id, done);
+    }
 }
 
 /// The wire event of a model change.

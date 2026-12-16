@@ -27,6 +27,9 @@ zookeepr-vt.workspace = true
 unicode-normalization = "0.1.26"
 # Agent session ids (M3.A3, D40): UUIDv4 from the OS random source, which std does not expose. Already in the tree.
 getrandom = "0.4"
+# Codex session ids (M3.A7, D40): the SHA-256 `mac` of its OSC 7577 registrations, which std lacks. Already in the
+# tree (app).
+sha2 = "0.11"
 
 # PTY layer (D20): openpt/grantpt/unlockpt, termios, setsid + TIOCSCTTY, poll, waitid, killpg.
 # `net` (M1.D6): `SO_PEERCRED` peer uid check on the core socket (D45).

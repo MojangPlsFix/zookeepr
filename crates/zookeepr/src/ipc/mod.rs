@@ -10,7 +10,7 @@
 //! `keeper` launches a WSL daemon's Windows-side keeper and `keepalive` is that keeper (`core keepalive`).
 //! Platform syscalls (socket types, `SO_PEERCRED`, boot facts, SIGTERM) live in `platform`.
 
-mod agent_ops;
+pub(crate) mod agent_ops;
 pub mod bridge;
 pub mod bridge_plan;
 pub mod client;

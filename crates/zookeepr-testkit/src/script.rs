@@ -27,6 +27,29 @@ pub fn base64(bytes: &[u8]) -> String {
     out
 }
 
+/// The body of `emit 7577 <uuid>` from the recorded registration `fixture`: `{uuid}` and `{uuid64}` (its base64),
+/// `{pid}` and `{time}` filled in, then `{mac}` as the SHA-256 of the body before `:mac=`, `:` and `token` (the
+/// pane's `OSC7577_TOKEN`). A fixture with `{mac}` and no token gives `None`: like Codex, the fake does not report.
+pub fn registration(fixture: &str, uuid: &str, pid: u32, time: u64, token: Option<&str>) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    let body = fixture
+        .trim_end()
+        .replace("{uuid64}", &base64(uuid.as_bytes()))
+        .replace("{uuid}", uuid)
+        .replace("{pid}", &pid.to_string())
+        .replace("{time}", &time.to_string());
+    let Some((signed, _)) = body.split_once(":mac={mac}") else {
+        return Some(body);
+    };
+    let digest = Sha256::new()
+        .chain_update(signed)
+        .chain_update(b":")
+        .chain_update(token?)
+        .finalize();
+    let mac: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+    Some(body.replace("{mac}", &mac))
+}
+
 /// The OSC 7501 report for `key=value` pairs; `msg` and `title` values are base64-encoded per the spec.
 pub fn status_report(pairs: &[(String, String)]) -> Vec<u8> {
     let body: Vec<String> = pairs
@@ -434,6 +457,19 @@ mod tests {
             Some(Cmd::Emit7577("0b4c5c1e-1111-4222-8333-444455556666".to_owned()))
         );
         assert!(parse_line("emit 7577").is_err());
+        // The recorded form, signed with the pane's token (the protocol's published `clear` example).
+        let clear = "pid={pid}:time={time}:clear=1:mac={mac}";
+        assert_eq!(
+            registration(clear, "u", 74877, 1_795_543_200, Some("dummy-token-replace-me")).as_deref(),
+            Some(
+                "pid=74877:time=1795543200:clear=1:mac=c30603369f98fef581a4098be889175b0c74f0641e49f8b25f4326cb38f97c93"
+            )
+        );
+        assert_eq!(registration(clear, "u", 1, 2, None), None);
+        assert_eq!(
+            registration("argv={uuid64}:id={uuid}\n", "ab", 1, 2, None).as_deref(),
+            Some("argv=YWI=:id=ab")
+        );
         assert!(parse_line("emit 52 x").unwrap_err().contains("unknown emit kind"));
         assert!(parse_line("emit").is_err());
     }

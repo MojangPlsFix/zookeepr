@@ -65,6 +65,7 @@ exclude_globs = [                      # out of scope (D18a); exclusion wins ove
   "crates/zookeepr/src/term/registry.rs",  # IO shell; the daemon's sessions and `terminal.*`
   "crates/zookeepr/src/term/registry_send.rs", # IO shell; decisions in term/control.rs
   "crates/zookeepr/src/term/registry_report.rs", # IO shell; the session sink, decisions in status/
+  "crates/zookeepr/src/term/registry_codex.rs", # IO shell; Codex token, OSC 7577 hook and /proc reads, decisions in agent/codex_id.rs
   "crates/zookeepr/src/layout/sys.rs",     # platform syscalls
   "crates/zookeepr/src/store/memfs.rs",    # test-only in-memory fs
   "crates/zookeepr/src/store/sys.rs",      # platform syscalls (fsync, rename)

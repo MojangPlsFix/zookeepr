@@ -278,6 +278,7 @@ fn worktree_mutations_are_long_operations_with_the_caller() {
     let want = LongOp::WorktreeCreate {
         params,
         caller: caller.clone(),
+        by: h.conn.creator(),
     };
     assert_eq!(want.method(), "worktree.create");
     assert_eq!(create, Action::Long { id: 4, op: want });

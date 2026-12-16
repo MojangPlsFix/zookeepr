@@ -8,3 +8,5 @@ licenses/** -text
 vendor/** -text
 third_party/** -text
 THIRD-PARTY-NOTICES -text
+# Parallel agent branches each add CHANGELOG lines at the same spot: keep both sides.
+CHANGELOG.md merge=union

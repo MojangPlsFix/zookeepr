@@ -3,6 +3,7 @@
 //! sources and remove, and no sentinel appears, `.env` is copied nowhere, the daemon's only git subcommands are
 //! the command table's, and the core log never mentions `.zookeepr.toml`. On Linux the daemon runs under
 //! `strace` (process syscalls only), and every process it spawned ran `git` or `sh` (the refresh batch). The
+//! `--agent` path (AC-WTREE-32, M3.A12) adds only the login shell and the fake harness. The
 //! daemon's `git` is the testkit's `git-shim` (`just e2e-build`).
 #![cfg(all(feature = "test-hooks", any(target_os = "linux", windows)))]
 
@@ -65,6 +66,35 @@ fn plant(repo: &Repo, sentinels: &Path) {
     repo.git(root, &["commit", "-q", "-m", "traps"]);
     repo.git(root, &["push", "-q", "origin", "main"]);
     fs::write(root.join(".env"), "SECRET=1\n").unwrap();
+}
+
+/// The program names allowed as the daemon's children: `git`, `sh` (the refresh batch), the environment's shell
+/// (its start-time login-shell probe of PATH, D40, and an agent's login-shell wrapper) and `extra`.
+#[cfg(target_os = "linux")]
+fn assert_spawned_only(inst: &Instance, trace: &Path, extra: &[&str]) {
+    let status = inst.cli().args(["core", "status"]).run().assert_ok().clone();
+    let shell = status["env"]["shell"]
+        .as_str()
+        .unwrap()
+        .rsplit('/')
+        .next()
+        .unwrap()
+        .to_owned();
+    let log = fs::read_to_string(trace).unwrap();
+    let programs = spawned(&log);
+    assert!(
+        programs.iter().any(|p| p == "git"),
+        "the trace saw the daemon's git: {programs:?}"
+    );
+    let odd: Vec<&String> = programs
+        .iter()
+        .filter(|p| !(matches!(p.as_str(), "git" | "sh") || **p == shell || extra.contains(&p.as_str())))
+        .collect();
+    let execs: Vec<&str> = log
+        .lines()
+        .filter(|l| odd.iter().any(|p| l.contains(&format!("/{p}\""))))
+        .collect();
+    assert!(odd.is_empty(), "the daemon spawned {odd:?}: {execs:#?}");
 }
 
 /// Puts the installed `zookeepr` behind a wrapper that runs `core serve` under `strace -D -f` (the daemon keeps
@@ -263,31 +293,56 @@ fn repository_files_never_executed_or_read() {
         "the core log mentions .zookeepr.toml"
     );
     #[cfg(target_os = "linux")]
-    {
-        // The environment's shell: the daemon's start-time login-shell probe of PATH (D40) runs it, outside any
-        // repository.
-        let status = inst.cli().args(["core", "status"]).run().assert_ok().clone();
-        let shell = status["env"]["shell"]
-            .as_str()
-            .unwrap()
-            .rsplit('/')
-            .next()
-            .unwrap()
-            .to_owned();
-        let log = fs::read_to_string(&trace).unwrap();
-        let programs = spawned(&log);
-        assert!(
-            programs.iter().any(|p| p == "git"),
-            "the trace saw the daemon's git: {programs:?}"
-        );
-        let odd: Vec<&String> = programs
-            .iter()
-            .filter(|p| !(matches!(p.as_str(), "git" | "sh") || **p == shell))
-            .collect();
-        let execs: Vec<&str> = log
-            .lines()
-            .filter(|l| odd.iter().any(|p| l.contains(&format!("/{p}\""))))
-            .collect();
-        assert!(odd.is_empty(), "the daemon spawned {odd:?}: {execs:#?}");
-    }
+    assert_spawned_only(&inst, &trace, &[]);
+}
+
+/// AC-WTREE-32: the same trap repository on the `--agent` path: no sentinel, no `.env`, and the daemon spawns only
+/// git, the shell and the (fake) harness; the core log never mentions `.zookeepr.toml`.
+#[test]
+fn agent_path_repository_files_inert() {
+    let inst = Instance::builder().git_shim().fake_harnesses(&["claude"]).build();
+    #[cfg(target_os = "linux")]
+    let trace = trace_daemon(&inst);
+    inst.start_daemon_direct();
+    let repo = Repo::new(&inst.path("t"));
+    let sentinels = inst.path("t").join("sentinels");
+    fs::create_dir_all(&sentinels).unwrap();
+    plant(&repo, &sentinels);
+    ok(&inst, &["project", "add", &s(&repo.root)]);
+    let w = ok(
+        &inst,
+        &[
+            "worktree",
+            "create",
+            "feat/a",
+            "--project",
+            "app",
+            "--agent",
+            "claude",
+            "--prompt",
+            "hi",
+        ],
+    );
+    let t = w["agent_terminal"].as_str().unwrap().to_owned();
+    zookeepr_testkit::wait_for("the agent's launch", zookeepr_testkit::PATIENCE, || {
+        inst.fake()
+            .launches()
+            .into_iter()
+            .find(|l| l["env"]["ZOOKEEPR_TERMINAL_ID"] == t.as_str())
+    });
+    let path = PathBuf::from(w["worktree"]["path"].as_str().unwrap());
+    assert!(path.join(".zookeepr.toml").is_file(), "the checkout has the trap files");
+    assert!(!path.join(".env").exists(), ".env is never copied");
+    let left: Vec<_> = fs::read_dir(&sentinels)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name())
+        .collect();
+    assert!(left.is_empty(), "sentinels: {left:?}");
+    assert!(
+        !inst.core_log().contains(".zookeepr.toml"),
+        "the core log mentions .zookeepr.toml"
+    );
+    #[cfg(target_os = "linux")]
+    assert_spawned_only(&inst, &trace, &["claude"]);
 }

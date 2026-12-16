@@ -220,6 +220,7 @@ impl Terminals {
         };
         let mut launch = spawn::launch_integrated(program, &shell, &Files, shell_dir, &mut env)
             .map_err(|err| spawn_failed(err.to_string()))?;
+        let codex = codex::arm(agent.as_ref(), &mut env);
         let command = launch.argv.first().cloned().unwrap_or_default();
         let resolved = spawn::resolve(Os::HOST, &command, &env, &executable)
             .ok_or_else(|| spawn_failed(format!("{}: command not found", command.to_string_lossy())))?;
@@ -302,6 +303,10 @@ impl Terminals {
             let (sink, id) = (Arc::clone(&sink), id.clone());
             move |status| sink.event(&id, VtEvent::Status(owned(status)))
         });
+        let hooks = match &codex {
+            Some(watch) => watch.hooks(hooks, Arc::clone(&sink), id.clone()),
+            None => hooks,
+        };
         let session = Session::spawn(id.clone(), &spec, settings.scrollback, hooks, sink).map_err(|err| {
             self.running.fetch_sub(1, Ordering::AcqRel);
             if let Err(forget) = self.records.remove(&id) {
@@ -309,6 +314,9 @@ impl Terminals {
             }
             spawn_failed(format!("{}: {err}", command.to_string_lossy()))
         })?;
+        if let Some(watch) = &codex {
+            watch.started(session.pid());
+        }
         self.host.set_live(self.running.load(Ordering::Acquire));
         if let Some(display) = display
             && let Err(err) = session.vt().set_colors(&colors(display))
@@ -825,6 +833,10 @@ impl Lookup for Files {
 #[path = "registry_report.rs"]
 mod report;
 use report::{Report, status_changed};
+
+/// Codex panes' session ids (M3.A7).
+#[path = "registry_codex.rs"]
+mod codex;
 
 /// `terminal.send` and the guarded `terminal.close` (M3.C2).
 #[path = "registry_send.rs"]
