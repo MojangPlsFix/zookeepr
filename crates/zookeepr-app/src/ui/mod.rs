@@ -16,6 +16,7 @@ pub mod panel;
 pub mod panel_search;
 pub mod projects;
 pub mod rail;
+pub mod status;
 pub mod root;
 pub mod sprites;
 pub mod tabs;
