@@ -2,7 +2,6 @@
 //! `term::control`'s.
 
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
-use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::msg::{TerminalClosed, TerminalTarget};
 use zookeepr_proto::terminal::{TerminalClose, TerminalSend};
 
@@ -12,9 +11,11 @@ use crate::term::control;
 use crate::term::queue::send_error;
 
 impl Terminals {
-    /// `terminal.send` without its Enter: refused for a terminal that is not running and (unless `force`) a program
+    /// `terminal.send`: refused for a terminal that is not running and (unless `force`) a program
     /// (agent) displaying `blocked`; else the text is typed (a bracketed paste in mode 2004) as one logical input, admitted
-    /// whole or refused whole (`input_overflow`). Returns the bytes written.
+    /// whole or refused whole (`input_overflow`). With `enter`, Enter follows [`control::ENTER_DELAY`] after the text
+    /// reached the PTY, in the same admission (no other send between, its byte reserved up front): blocks for
+    /// it, so run off the reader. Returns the bytes written.
     pub fn send(&self, params: &TerminalSend) -> Result<usize, ErrorBody> {
         let entry = match self.find(&params.id) {
             Ok(entry) => entry,
@@ -34,25 +35,15 @@ impl Terminals {
             .map_err(|err| ErrorBody::new(ErrorCode::Internal, err.to_string()))?;
         let bytes = control::paste(&params.text, bracketed)?;
         let len = bytes.len();
-        entry
-            .session
-            .send(bytes)
-            .map_err(|reason| ErrorBody::new(send_error(reason), format!("terminal {} refused the input", entry.id)))?;
+        let sent = if params.enter {
+            entry
+                .session
+                .send_then(bytes, control::ENTER, control::ENTER_DELAY, control::WRITE_WAIT)
+        } else {
+            entry.session.send(bytes)
+        };
+        sent.map_err(|reason| ErrorBody::new(send_error(reason), format!("terminal {} refused the input", entry.id)))?;
         Ok(len)
-    }
-
-    /// Waits up to `within` until terminal `id`'s admitted input has been written to its PTY.
-    pub fn wait_written(&self, id: &TerminalId, within: std::time::Duration) -> Result<bool, ErrorBody> {
-        Ok(self.find(id)?.session.wait_written(within))
-    }
-
-    /// The Enter that follows a `terminal.send`.
-    pub fn enter(&self, id: &TerminalId) -> Result<(), ErrorBody> {
-        let entry = self.find(id)?;
-        entry
-            .session
-            .send(control::ENTER.to_vec())
-            .map_err(|reason| ErrorBody::new(send_error(reason), format!("terminal {id} refused the Enter")))
     }
 
     /// `terminal.close` with its guard: a program (agent) displaying `working` or `blocked` is `busy` unless `force`.

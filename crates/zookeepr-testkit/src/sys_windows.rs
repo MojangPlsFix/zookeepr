@@ -43,10 +43,12 @@ pub(crate) fn raw(handle: &OwnedHandle) -> HANDLE {
     std::os::windows::io::AsRawHandle::as_raw_handle(handle)
 }
 
+mod console;
 mod files;
 mod job;
 mod pipe;
 
+pub use console::{console, ctrl_event, wait_signal};
 pub use files::{is_socket, pids_using};
 pub use job::{assign_current, in_job, kill_on_close_job, pid_in_job};
 pub use pipe::{pipe_accept, pipe_inbound, pipe_instance};

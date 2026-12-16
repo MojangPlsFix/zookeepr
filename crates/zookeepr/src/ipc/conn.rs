@@ -348,14 +348,15 @@ fn perform(id: ClientId, role: Option<Role>, action: Action, queue: &Arc<ClientQ
         Action::Send(out) => encode(&out).is_some_and(|frame| queue.push(frame)),
         Action::Prefs { id: request, push } => reply(queue, prefs_reply(request, shared.apply_prefs(push))),
         Action::View { id: request, view } => {
-            if let Some(terminal) = view
+            let watched = view
                 .visible_terminal
-                .as_ref()
-                .filter(|t| crate::status::watched(&view, t))
-            {
-                shared.terminals.seen(terminal);
-            }
+                .clone()
+                .filter(|t| crate::status::watched(&view, t));
+            // The view first: a completion arriving between the two judges the terminal watched, not unseen.
             shared.hub.set_view(id, view);
+            if let Some(terminal) = watched {
+                shared.terminals.seen(&terminal);
+            }
             shared.git.view_changed(shared);
             reply(queue, done(request))
         }

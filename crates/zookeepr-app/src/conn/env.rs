@@ -22,6 +22,7 @@ use zookeepr_proto::msg::{
     APP_VIEW, Activate, CORE_SETTINGS, Display, FocusRequested, Rgb, Settings, TERMINAL_ATTACH, TERMINAL_CLOSE,
     TERMINAL_LIST, TERMINAL_NEW, TerminalInfo,
 };
+use zookeepr_proto::notify::{Attention, Notify};
 use zookeepr_proto::worktree::{Branches, WORKTREE_BRANCHES, WORKTREE_REMOVE, WorktreeRemoved};
 
 use super::{Inbox, Incoming, Item, Launch, Link, StreamFrame, THREAD_STACK, Wire};
@@ -180,6 +181,10 @@ pub enum Update {
     },
     Activate(Activate),
     FocusRequested(FocusRequested),
+    /// The `notify` event (OSC 9/777, `zookeepr notify`): a desktop notification to show.
+    Notify(Notify),
+    /// The `attention` event: an agent in an unwatched tab asks for the user.
+    Attention(Attention),
     /// The core answered `core.stop` (or was gone).
     Stopped(StopResult),
     /// The terminals were read again for closing this tab: its `foreground` is current.
@@ -425,9 +430,10 @@ impl EnvConn {
         self.live_request(TERMINAL_LIST, json!({}), pending)
     }
 
-    /// `terminal.close`: kills the program and removes the tab.
+    /// `terminal.close`: kills the program and removes the tab. The user already confirmed (or nothing needed
+    /// confirming), so it is forced past the daemon's busy-agent guard (D44, AC-CLI-25).
     pub fn close_terminal(&mut self, id: &str) -> bool {
-        self.live_request(TERMINAL_CLOSE, json!({ "id": id }), Pending::Fire)
+        self.live_request(TERMINAL_CLOSE, json!({ "id": id, "force": true }), Pending::Fire)
     }
 
     /// `project.add`: a repository becomes a git project (M2.G2); a directory the core finds no repository in

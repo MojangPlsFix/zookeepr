@@ -412,6 +412,8 @@ impl RootView {
                 }
             }
             Update::Failed(message) => eprintln!("zookeepr-app: {message}"),
+            // Desktop notifications and the attention badge are the UI's to show; the updates arrive for it.
+            Update::Notify(_) | Update::Attention(_) => {}
             update @ (Update::WorktreeCreated { .. }
             | Update::WorktreeCreateFailed { .. }
             | Update::WorktreeRemoved { .. }
