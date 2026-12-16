@@ -1,0 +1,57 @@
+# Publishes the Linux CI images (ci/images/linux/Dockerfile, targets `ci` and `smoke`) to ghcr.io, tagged with the hash
+# of their inputs (ci/image-inputs.sh), which each image also carries in /etc/zk-ci-inputs. Runs on any push that
+# changes an input (a branch publishes before its PR pins the result) and on dispatch. ci.yml pins the published
+# digests (the job summary lists them); its `linux` and `smoke-2204` jobs fail when the pinned images are stale.
+name: ci-image
+
+on:
+  push:
+    paths:
+      - ci/images/linux/Dockerfile
+      - ci/provision-linux.sh
+      - ci/apt-packages.txt
+      - ci/images/linux/packages.txt
+      - ci/runtime-packages.txt
+      - ci/image-inputs.sh
+      - .github/workflows/ci-image.yml
+  workflow_dispatch:
+
+concurrency:
+  group: ci-image-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: build and push
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          inputs=$(ci/image-inputs.sh)
+          repo="ghcr.io/${GITHUB_REPOSITORY,,}"
+          docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$GITHUB_TOKEN"
+          echo "### Linux CI images (inputs \`$inputs\`)" >>"$GITHUB_STEP_SUMMARY"
+          for target in ci smoke; do
+            name="$repo/ci-linux"
+            if [[ $target == smoke ]]; then name="$repo/ci-linux-smoke"; fi
+            docker build -f ci/images/linux/Dockerfile --target "$target" --build-arg "INPUTS_SHA256=$inputs" \
+              --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" -t "$name:$inputs" ci
+            docker push "$name:$inputs"
+            digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$name:$inputs")
+            echo "$target: $digest"
+            echo "- \`$target\`: \`$digest\`" >>"$GITHUB_STEP_SUMMARY"
+          done

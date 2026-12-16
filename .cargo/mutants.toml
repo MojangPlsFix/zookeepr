@@ -1,6 +1,6 @@
 # cargo-mutants configuration (D18a, PLAN §Mutation testing). Every entry carries a `#` reason.
 test_tool = "nextest"                  # fail-fast, one process per test; filtered to the fast suites by profile `mutants`
-additional_cargo_args = ["--locked", "--no-default-features"]  # every cargo invocation (build and test); no default features: zookeepr-app's `gui` (gpui) is the only one in the workspace, so app mutants build and link without GPUI
+additional_cargo_args = ["--locked", "--no-default-features", "--lib", "--bins", "--test=fast_*"]  # every cargo invocation (build and test); no default features: zookeepr-app's `gui` (gpui) is the only one in the workspace, so app mutants build and link without GPUI; the target filter builds only what profile `mutants` runs (unit tests and `fast_*` targets), so a mutant never links the int/e2e test binaries (additional_cargo_test_args does not reach the build)
 additional_cargo_test_args = ["--profile=mutants"]  # test runs only: selects the nextest profile in .config/nextest.toml
 gitignore = true                       # never copy ignored trees (target/, third_party/, spikes/*/target) into scratch dirs
 timeout_multiplier = 3.0               # test timeout = 3 x the baseline test time; the floor is CARGO_MUTANTS_MINIMUM_TEST_TIMEOUT=10 (set by the justfile)

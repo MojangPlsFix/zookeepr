@@ -3,6 +3,8 @@
 #
 #   ci/mutants-gate.sh pr <diff-file> [cargo-mutants args…]   PR gate / `just mutants-diff`
 #   ci/mutants-gate.sh shard [cargo-mutants args…]            nightly shard (publish results, fail only on errors)
+#   ci/mutants-gate.sh deps                                   build what a mutant build builds in ./target (fills the
+#                                                             dependency cache that MUTANTS_COPY_TARGET=true copies)
 #
 # cargo-mutants exit codes: 0 clean, 1 usage, 2 missed mutants, 3 timeouts only, 4 baseline failing, 5/6 bad diff,
 # 70 internal error.
@@ -11,9 +13,12 @@
 #   shard: passes on 0, 2 and 3 so the results get published; fails on the rest.
 # Test binaries run under ci/mutants-limit-mem.sh (an address-space limit, so an allocating endless loop is caught, not fatal).
 # The diff file is read once into a temp file, so `<(git diff …)` works. Output goes to ${MUTANTS_OUTPUT:-.}/mutants.out.
+# Build cost per mutant (measured: 47 CPU s → 7 s per `zookeepr` mutant with all three): the target filter in
+# .cargo/mutants.toml, incremental builds (each scratch tree rebuilds one crate many times) and no debuginfo.
+# MUTANTS_COPY_TARGET=true (CI) copies ./target, the dependencies restored by rust-cache, into each scratch tree.
 set -euo pipefail
 
-usage() { echo "usage: $0 pr <diff-file> [cargo-mutants args…] | $0 shard [cargo-mutants args…]" >&2; exit 64; }
+usage() { echo "usage: $0 pr <diff-file> [cargo-mutants args…] | $0 shard [cargo-mutants args…] | $0 deps" >&2; exit 64; }
 [[ $# -ge 1 ]] || usage
 mode=$1
 shift
@@ -21,10 +26,22 @@ shift
 # Nextest exits non-zero for an empty selection; a crate without unit tests yet is not a failing baseline.
 export NEXTEST_NO_TESTS=${NEXTEST_NO_TESTS:-pass}
 export CARGO_MUTANTS_MINIMUM_TEST_TIMEOUT=${CARGO_MUTANTS_MINIMUM_TEST_TIMEOUT:-10}
-# Scratch copies have no third_party/ or target/: link the libghostty-vt archive built here (ghostty-vt-sys build.rs).
-# Scratch trees build their own target/ (GBs each): keep them on disk, not on a /tmp tmpfs.
-export TMPDIR=${MUTANTS_TMPDIR:-$PWD/target/mutants-tmp}
+# A scratch tree rebuilds the mutated crate once per mutant: incremental compilation reuses most of it (CI sets
+# CARGO_INCREMENTAL=0 for its one-shot builds), and nobody debugs a mutant build.
+export CARGO_INCREMENTAL=1
+export CARGO_PROFILE_DEV_DEBUG=0
+# Scratch copies have no third_party/: link the libghostty-vt archive built here (ghostty-vt-sys build.rs).
+# Scratch trees build their own target/ (GBs each): keep them on disk, not on a /tmp tmpfs (CI: the runner's temp dir).
+export TMPDIR=${MUTANTS_TMPDIR:-${RUNNER_TEMP:-$PWD/target}/mutants-tmp}
 mkdir -p "$TMPDIR"
+copy_target=${MUTANTS_COPY_TARGET:-false}
+[[ $copy_target == true || $copy_target == false ]] || { echo "mutants-gate: MUTANTS_COPY_TARGET must be true or false" >&2; exit 64; }
+case $(realpath "$TMPDIR")/ in
+"$(realpath -m "$PWD/target")"/*)
+    # Each scratch tree would copy the ones made before it.
+    [[ $copy_target == false ]] || { echo "mutants-gate: MUTANTS_COPY_TARGET=true needs MUTANTS_TMPDIR outside target/" >&2; exit 64; }
+    ;;
+esac
 export GHOSTTY_VT_LIB_DIR=${GHOSTTY_VT_LIB_DIR:-$PWD/target/ghostty-vt}
 # MUTANTS_SKIP_VT_LIB=1: the tree under test is a fixture that does not link libghostty-vt (the canary, the selftests).
 if [[ -z ${MUTANTS_SKIP_VT_LIB:-} && ! -f $GHOSTTY_VT_LIB_DIR/x86_64-linux-gnu/lib/libghostty-vt.a ]]; then
@@ -40,7 +57,7 @@ command -v jq >/dev/null || { echo "mutants-gate: jq is required" >&2; exit 1; }
 
 run_mutants() {
     set +e
-    cargo mutants --output "$out" --jobs "${MUTANTS_JOBS:-2}" "$@"
+    cargo mutants --output "$out" --jobs "${MUTANTS_JOBS:-2}" --copy-target="$copy_target" "$@"
     rc=$?
     set -e
 }
@@ -88,6 +105,12 @@ shard)
     0 | 2 | 3) echo "mutants-gate: shard finished (cargo-mutants exit $rc); the ratio is judged by mutants-report.sh" ;;
     *) echo "mutants-gate: FAIL, cargo-mutants exited $rc" >&2; exit 1 ;;
     esac
+    ;;
+deps)
+    # The build of a mutant: the same cargo arguments (.cargo/mutants.toml `additional_cargo_args`) and environment.
+    mapfile -t args < <(sed -n 's/^additional_cargo_args *= *\[\([^]]*\)\].*/\1/p' .cargo/mutants.toml | grep -o '"[^"]*"' | tr -d '"')
+    ((${#args[@]})) || { echo "mutants-gate: no additional_cargo_args in .cargo/mutants.toml" >&2; exit 1; }
+    cargo nextest run --no-run --workspace "${args[@]}"
     ;;
 *) usage ;;
 esac
