@@ -14,10 +14,12 @@
 //!   [`SPINNER_STEP_MS`], its step read from the clock; static at [`SPINNER_STATIC_DEG`] under reduced motion; a
 //!   timer runs only while a working glyph is visible in a shown, focused window and motion is allowed.
 
-use zookeepr_proto::model::{Shown, StatusView};
+use std::collections::BTreeMap;
+
+use zookeepr_proto::model::{Shown, StatusView, Worktree};
 
 use crate::vm::rail::Tooltip;
-use crate::vm::tabs::TabStatus;
+use crate::vm::tabs::{Harness, TabStatus};
 
 /// `motion.spinner_steps`.
 pub const SPINNER_STEPS: u64 = 8;
@@ -56,6 +58,22 @@ pub fn shown(view: Option<&StatusView>, resuming: bool) -> Option<TabStatus> {
     })
 }
 
+/// The harness of a terminal: its record's harness (`agent spawn`), else the OSC 7501 `app` of a hand-typed agent
+/// (PLAN §Agents: `claude-code` → claude, `codex`, `pi`, `omp`/`oh-my-pi` → omp); `None` for a shell or another
+/// program.
+pub fn harness_of(harness: Option<&str>, app: Option<&str>) -> Option<Harness> {
+    if let Some(h) = harness.and_then(Harness::from_id) {
+        return Some(h);
+    }
+    match app? {
+        "claude-code" => Some(Harness::Claude),
+        "codex" => Some(Harness::Codex),
+        "pi" => Some(Harness::Pi),
+        "omp" | "oh-my-pi" => Some(Harness::Omp),
+        _ => None,
+    }
+}
+
 /// Whether `status` is in the blocked display state (an unseen error is, D39).
 pub fn counts_blocked(status: TabStatus) -> bool {
     matches!(status, TabStatus::Blocked | TabStatus::Error)
@@ -79,6 +97,65 @@ fn urgency(status: TabStatus) -> usize {
 /// A worktree row's glyph: the most urgent of its tabs' states; `None` when no tab has one.
 pub fn rollup(statuses: impl IntoIterator<Item = Option<TabStatus>>) -> Option<TabStatus> {
     statuses.into_iter().flatten().min_by_key(|s| urgency(*s))
+}
+
+/// The tree's status marks (M3.U3): each worktree row's roll-up glyph (with the message of the tab it comes from)
+/// and each project's blocked count.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TreeStatus {
+    /// Worktree id → the most urgent state of its tabs (AC-TREE-20) and that tab's message.
+    glyphs: BTreeMap<String, (TabStatus, Option<String>)>,
+    /// Project id → blocked agents in its worktrees (AC-TREE-21).
+    blocked: BTreeMap<String, u32>,
+}
+
+/// One tab as the tree counts it: the worktree path it belongs to (`vm::projects::tab_worktree`), its glyph and
+/// its message.
+pub type TreeTab<'a> = (&'a str, Option<TabStatus>, Option<&'a str>);
+
+impl TreeStatus {
+    /// From the environment's worktrees and its tabs. Tabs outside every worktree count nowhere; among equally
+    /// urgent tabs the first gives the message.
+    pub fn new<'a>(worktrees: &[Worktree], tabs: impl IntoIterator<Item = TreeTab<'a>>) -> Self {
+        let mut per: BTreeMap<&str, Vec<(TabStatus, Option<&str>)>> = BTreeMap::new();
+        for (path, status, msg) in tabs {
+            if let Some(status) = status {
+                per.entry(path).or_default().push((status, msg));
+            }
+        }
+        let mut out = TreeStatus::default();
+        for w in worktrees {
+            let Some(tabs) = per.get(w.path.as_str()) else { continue };
+            if let Some((glyph, msg)) = tabs.iter().min_by_key(|(s, _)| urgency(*s)) {
+                out.glyphs.insert(w.id.as_str().to_owned(), (*glyph, msg.map(str::to_owned)));
+            }
+            let blocked = blocked_count(tabs.iter().map(|(s, _)| Some(*s)));
+            if blocked > 0 {
+                *out.blocked.entry(w.project.as_str().to_owned()).or_default() += blocked;
+            }
+        }
+        out
+    }
+
+    /// A worktree row's glyph; `None` for a worktree without an agent (D27).
+    pub fn glyph(&self, worktree: &str) -> Option<TabStatus> {
+        self.glyphs.get(worktree).map(|(s, _)| *s)
+    }
+
+    /// Whether some worktree row shows `state` (the working arc repaints on each spinner step).
+    pub fn shows(&self, state: TabStatus) -> bool {
+        self.glyphs.values().any(|(s, _)| *s == state)
+    }
+
+    /// A worktree glyph's tooltip (AC-STAT-16).
+    pub fn tooltip(&self, worktree: &str) -> Option<Tooltip> {
+        self.glyphs.get(worktree).map(|(s, msg)| tooltip(*s, msg.as_deref()))
+    }
+
+    /// A collapsed project's count text, absent at 0 (AC-TREE-21).
+    pub fn project_count(&self, project: &str) -> Option<String> {
+        self.blocked.get(project).map(u32::to_string)
+    }
 }
 
 /// The state name of a glyph's tooltip and accessible name (AC-STAT-16, AC-A11Y-07).
@@ -216,6 +293,19 @@ mod tests {
     }
 
     #[test]
+    fn harness_from_the_record_then_the_status_app() {
+        assert_eq!(harness_of(Some("codex"), Some("claude-code")), Some(Harness::Codex));
+        assert_eq!(harness_of(Some("shell"), None), Some(Harness::Shell));
+        assert_eq!(harness_of(Some("nope"), Some("pi")), Some(Harness::Pi));
+        assert_eq!(harness_of(None, Some("claude-code")), Some(Harness::Claude));
+        assert_eq!(harness_of(None, Some("codex")), Some(Harness::Codex));
+        assert_eq!(harness_of(None, Some("omp")), Some(Harness::Omp));
+        assert_eq!(harness_of(None, Some("oh-my-pi")), Some(Harness::Omp));
+        assert_eq!(harness_of(None, Some("vim")), None);
+        assert_eq!(harness_of(None, None), None);
+    }
+
+    #[test]
     fn ac_rail_07_blocked_count_includes_unseen_errors() {
         use TabStatus::*;
         assert!(counts_blocked(Blocked) && counts_blocked(Error));
@@ -240,6 +330,52 @@ mod tests {
             }
         }
         assert_eq!(rollup([Some(Idle)]), Some(Idle));
+    }
+
+    fn worktree(id: &str, project: &str, path: &str) -> Worktree {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "project": project, "env": "native", "name": id, "path": path, "main": false, "order": 0,
+        }))
+        .expect("worktree")
+    }
+
+    #[test]
+    fn ac_tree_21_tree_glyphs_and_project_counts() {
+        use TabStatus::*;
+        let worktrees = [
+            worktree("w_a", "p_1", "/p1/a"),
+            worktree("w_b", "p_1", "/p1/b"),
+            worktree("w_c", "p_2", "/p2/c"),
+            worktree("w_d", "p_2", "/p2/d"),
+        ];
+        let tabs = [
+            ("/p1/a", Some(Working), Some("busy")),
+            ("/p1/a", Some(Blocked), Some("Allow edit?")),
+            ("/p1/a", Some(Blocked), Some("second")),
+            ("/p1/b", Some(Error), None),
+            ("/p1/b", None, Some("shell")),
+            ("/p2/c", Some(Idle), None),
+            ("/p2/c", None, None),
+            ("/elsewhere", Some(Blocked), None),
+        ];
+        let t = TreeStatus::new(&worktrees, tabs);
+        assert_eq!(t.glyph("w_a"), Some(Blocked));
+        assert_eq!(t.glyph("w_b"), Some(Error));
+        assert_eq!(t.glyph("w_c"), Some(Idle));
+        assert_eq!(t.glyph("w_d"), None, "no tabs: no glyph");
+        let tip = t.tooltip("w_a").expect("tooltip");
+        assert_eq!((tip.title.as_str(), tip.note.as_deref()), ("Blocked", Some("Allow edit?")));
+        assert_eq!(t.tooltip("w_b").map(|t| t.note), Some(None));
+        assert_eq!(t.tooltip("w_d"), None);
+        assert!(!t.shows(Working) && t.shows(Blocked));
+        assert_eq!(t.project_count("p_1").as_deref(), Some("3"));
+        assert_eq!(t.project_count("p_2"), None, "no blocked agent: no count");
+        assert_eq!(t.project_count("p_x"), None);
+        let t = TreeStatus::new(&worktrees, [("/p2/d", Some(Working), None), ("/p2/d", Some(Idle), None)]);
+        assert_eq!(t.glyph("w_d"), Some(Working));
+        assert!(t.shows(Working) && t.shows(Idle) && !t.shows(Blocked));
+        assert_eq!(TreeStatus::new(&worktrees, [("/p2/d", None, None)]), TreeStatus::default());
+        assert_eq!(TreeStatus::new(&worktrees, []), TreeStatus::default());
     }
 
     #[test]
