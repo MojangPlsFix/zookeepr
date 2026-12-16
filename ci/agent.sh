@@ -8,7 +8,8 @@
 #   ci/agent.sh done SLOT         delete the worktree, its target/ and the slot's Windows clone (the branch stays
 #                                 until merged; `git branch -D agent/SLOT` after the merge)
 #   ci/agent.sh list              slots in use, their branch, size and changed files
-# Slots: s1..s8.
+# Slots: s1..s8. TMPDIR lives beside the worktrees, not in one: tests that create git repos under TMPDIR must not
+# find the worktree's repository above them.
 set -euo pipefail
 repo=$(git -C "$(dirname "$0")/.." rev-parse --show-toplevel)
 root=$(dirname "$repo")/zk-wt
@@ -39,7 +40,7 @@ export SCCACHE_BASEDIRS='$basedirs' SCCACHE_CACHE_SIZE=25G
 export SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS=CARGO_MANIFEST_DIR,CARGO_MANIFEST_PATH
 export CARGO_BUILD_JOBS=4 NEXTEST_TEST_THREADS=6
 export WIN_CLONE='C:\\dev\\zk-$slot' WIN_BARE='C:\\dev\\zk-$slot.git'
-export TMPDIR='$root/$slot/target/tmp'
+export TMPDIR='$root/.tmp/$slot'
 mkdir -p "\$TMPDIR"
 EOF
     ;;
@@ -51,7 +52,7 @@ done)
         git -C "$repo" worktree remove --force "$wt"
     fi
     git -C "$repo" worktree prune
-    rm -rf "/mnt/c/dev/zk-$slot" "/mnt/c/dev/zk-$slot.git"
+    rm -rf "/mnt/c/dev/zk-$slot" "/mnt/c/dev/zk-$slot.git" "$root/.tmp/$slot"
     echo "agent: slot $slot freed (branch agent/$slot kept)"
     ;;
 list)
