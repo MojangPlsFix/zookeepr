@@ -135,3 +135,5 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   to 100 %, and so does `Ctrl+wheel` over the terminal. The command palette lists every level as `Zoom: N %` for
   the terminal and `UI zoom: N %` for the rail, panel and tab strip text (50–300 %). Both levels are kept in
   `ui.json`; the three chords can be rebound or turned off (`"none"`) under `[keys]`.
+
+<!-- ci try: documentation-only change -->
