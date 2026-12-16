@@ -1,5 +1,6 @@
 //! The M2 CLI verbs against a real daemon in a temp `ZOOKEEPR_HOME` with real git repos (M2.C1; D43, D44): long
-//! operations past the CLI deadline (AC-CLI-07) and after the client is gone (AC-WTREE-15), the caller's own
+//! operations past the CLI deadline (AC-CLI-07) and after the client is gone (AC-WTREE-15, listed by `status`:
+//! AC-WTREE-31), the caller's own
 //! environment only (AC-CLI-10), prefixed ids that round-trip (AC-CLI-12), alias ambiguity (AC-CLI-13), git
 //! project verbs (AC-CLI-19, git part), the worktree and group verb shapes and error mapping (AC-CLI-20), worktree
 //! selectors (AC-WTREE-28) and `worktree current` (AC-WTREE-29). The daemon's `git` is the testkit's `git-shim`
@@ -173,6 +174,19 @@ fn create_survives_client_disconnect() {
     cli.kill().unwrap();
     cli.wait().unwrap();
     procs::disown(cli.id());
+    // AC-WTREE-31: `status` lists the op that outlived its client, pending while held, then done.
+    let creates = |inst: &Instance| -> Vec<Value> {
+        ok(inst, &["status"])["ops"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|o| o["method"] == "worktree.create")
+            .cloned()
+            .collect()
+    };
+    let pending = creates(&inst);
+    assert_eq!(pending.len(), 1, "{pending:?}");
+    assert_eq!(pending[0]["state"], "pending");
     fs::remove_file(&gate).unwrap();
     hold.release();
 
@@ -193,6 +207,10 @@ fn create_survives_client_disconnect() {
     assert_eq!(first["created"], true, "{done}");
     assert_eq!(first["worktree"]["path"], s(&sibling(&repo, "feat-c")));
     assert!(sibling(&repo, "feat-c").is_dir());
+    let listed = creates(&inst);
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    assert_eq!((&listed[0]["op"], &listed[0]["state"]), (&json!(op), &json!("done")));
+    assert_eq!(listed[0]["result"]["ok"]["created"], true, "{listed:?}");
 
     let again = ok(&inst, &["worktree", "create", "feat/c", "--project", "app"]);
     assert_eq!(again["created"], false);

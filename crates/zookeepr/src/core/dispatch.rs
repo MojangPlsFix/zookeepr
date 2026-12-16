@@ -11,7 +11,8 @@
 //! the metadata methods (`project.rename`, `worktree.rename|move`, `group.create|rename|remove`, M2.P8) are decoded
 //! here and performed by the workspace model; `worktree.branches` (M2.P9) is answered by the git service. The long
 //! operations `worktree.create` and `worktree.remove` (M2.P1, P6) are decoded into a [`LongOp`] the IO shell runs
-//! off the connection, and `op.result` reads their state. Feature methods join the table as their modules land.
+//! off the connection, and `op.result` reads their state. The wire `status` and `notify` (M3.C1) are completed and
+//! routed by the IO shell. Feature methods join the table as their modules land.
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -31,6 +32,7 @@ use zookeepr_proto::msg::{
     TERMINAL_ATTACH, TERMINAL_CLOSE, TERMINAL_KILL, TERMINAL_LIST, TERMINAL_NEW, TERMINAL_READ, TerminalAttach,
     TerminalNew, TerminalRead, TerminalTarget, decode_client_msg,
 };
+use zookeepr_proto::notify::{NOTIFY, Notify, NotifyResult};
 use zookeepr_proto::skill::{SKILL_INSTALL, SKILL_REMOVE, SKILL_STATUS, SkillParams, SkillTarget};
 use zookeepr_proto::terminal::{TERMINAL_SEND, TerminalClose, TerminalNewAt, TerminalScope, TerminalSend};
 use zookeepr_proto::worktree::{
@@ -173,10 +175,11 @@ pub enum Method {
     SkillInstall,
     SkillRemove,
     AgentSpawn,
+    Notify,
 }
 
 /// The handler table: wire name → method. `test.clock` joins it in `test-hooks` builds only ([`Method::route`]).
-pub const METHODS: [(&str, Method); 40] = [
+pub const METHODS: [(&str, Method); 41] = [
     (CORE_STATUS, Method::CoreStatus),
     (CORE_STOP, Method::CoreStop),
     (CORE_RESTART, Method::CoreRestart),
@@ -217,6 +220,7 @@ pub const METHODS: [(&str, Method); 40] = [
     (SKILL_INSTALL, Method::SkillInstall),
     (SKILL_REMOVE, Method::SkillRemove),
     (AGENT_SPAWN, Method::AgentSpawn),
+    (NOTIFY, Method::Notify),
 ];
 
 /// Wire methods that exist only in `test-hooks` builds (never in a release binary, `just no-test-hooks`).
@@ -455,6 +459,19 @@ pub enum Action {
         id: u64,
         op: SkillOp,
     },
+    /// Answer request `id` with the wire `status`: `status` with `caller.worktree`/`caller.project` resolved from
+    /// `caller` (its terminal's worktree, else its cwd) and `ops` listed.
+    Status {
+        id: u64,
+        status: Box<StatusResult>,
+        caller: Caller,
+    },
+    /// Route `notify` (tagged with the caller's terminal) to the attached app and answer request `id` with
+    /// [`notify_reply`].
+    Notify {
+        id: u64,
+        notify: Notify,
+    },
     /// A protocol error: close this connection only.
     Close(String),
 }
@@ -520,9 +537,9 @@ fn on_request(conn: &Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
                 .and_then(|_| to_value(&core_status(ctx))),
         ),
         // `status` and `events.subscribe` take no params; unknown ones are ignored (additive protocol).
-        Method::Status => send(
-            req.id,
-            to_value(&StatusResult {
+        Method::Status => Action::Status {
+            id: req.id,
+            status: Box::new(StatusResult {
                 core: core_status(ctx),
                 caller: StatusCaller {
                     terminal: conn.caller.as_ref().and_then(|c| c.terminal.clone()),
@@ -532,7 +549,18 @@ fn on_request(conn: &Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
                 app: app::status(ctx.app.as_ref()),
                 ops: Vec::new(),
             }),
-        ),
+            caller: caller(conn),
+        },
+        Method::Notify => match req.params::<Notify>() {
+            Ok(notify) => Action::Notify {
+                id: req.id,
+                notify: Notify {
+                    terminal: conn.caller.as_ref().and_then(|c| c.terminal.clone()),
+                    ..notify
+                },
+            },
+            Err(err) => send(req.id, Err(err)),
+        },
         Method::EventsSubscribe => Action::Subscribe { id: req.id },
         Method::CoreSettings => match req.params::<Settings>() {
             Ok(settings) => Action::Prefs {
@@ -757,6 +785,11 @@ pub fn prefs_reply(id: u64, persisted: Result<(), String>) -> Response {
 /// The `app.activate` answer: whether the attached app was sent the event.
 pub fn activate_reply(id: u64, shown: bool) -> Response {
     response(id, to_value(&ActivateResult { shown }))
+}
+
+/// The `notify` answer: whether the attached app was sent the event.
+pub fn notify_reply(id: u64, shown: bool) -> Response {
+    response(id, to_value(&NotifyResult { shown }))
 }
 
 /// The answer to request `id` from a performed operation's result.

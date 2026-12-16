@@ -27,7 +27,8 @@ use std::time::Instant;
 
 use zookeepr_proto::frame::{CloseReason, SizeMsg};
 use zookeepr_proto::ids::TerminalId;
-use zookeepr_proto::msg::{InputRejected, Notify, RejectReason, Scrollback};
+use zookeepr_proto::msg::{InputRejected, RejectReason, Scrollback};
+use zookeepr_proto::notify::Notify;
 use zookeepr_vt::{Hooks, Mode, Notification, ProgramStatus, ReportedCwd, SemanticPrompt, Terminal};
 
 use super::attach::{Key, OnWritten, Outlet, Streams};

@@ -386,6 +386,10 @@ impl Host for Hub {
         Hub::publish(self, body);
     }
 
+    fn to_app(&self, body: &EventBody) -> bool {
+        Hub::to_app(self, body)
+    }
+
     fn set_live(&self, live: u32) {
         Hub::set_live(self, live);
     }

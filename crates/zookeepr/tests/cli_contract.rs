@@ -3,7 +3,9 @@
 //! (AC-CLI-03), `unavailable` when autostart is impossible (AC-CLI-04), `sandbox_denied` for every managed
 //! connect failure with nothing spawned (AC-CLI-05), the protocol mismatch (AC-CLI-06, `test-hooks`),
 //! `--help`/`--version` (AC-CLI-15), `core status|stop|restart` (AC-CLI-17, AC-CLI-18), the folder project verbs
-//! (AC-CLI-19) and `project.*` persisted across a daemon restart.
+//! (AC-CLI-19), `project.*` persisted across a daemon restart, the `status` verb's transport failures
+//! (AC-SEC-15, AC-SEC-16, AC-SEC-17; M3.C1), the terminal verbs' autostart variants (AC-CORE-49) and their records
+//! durable before the reply (AC-PERSIST-26).
 #![cfg(target_os = "linux")]
 
 mod cli_home;
@@ -13,7 +15,8 @@ use std::io::{Read, Write};
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::process::Stdio;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use cli_home::{Home, is_root};
 use serde_json::{Value, json};
@@ -114,13 +117,140 @@ fn autostart_failure_unavailable_exit_3() {
     assert!(!home.daemon_running());
 }
 
-/// The managed cases of AC-CLI-05 on `home`, whose `ZOOKEEPR_SOCKET` is `socket`.
+/// The managed cases of AC-CLI-05 on `home`, whose `ZOOKEEPR_SOCKET` is `socket`, for `project list` and the
+/// `status` verb (AC-SEC-17).
 fn assert_sandbox_denied(home: &Home, socket: &str, case: &str, extra: &[(&str, &str)]) {
     let mut vars = vec![("ZOOKEEPR_SOCKET", socket), ("ZOOKEEPR_TERMINAL_ID", "t_00000001")];
     vars.extend_from_slice(extra);
-    let err = home.run_with(&["project", "list"], &vars).err(3);
-    assert_eq!(err["code"], "sandbox_denied", "{case}");
-    assert!(err["hint"].as_str().unwrap().contains(HINT_SANDBOX), "{case}");
+    for verb in [&["project", "list"][..], &["status"]] {
+        let err = home.run_with(verb, &vars).err(3);
+        assert_eq!(err["code"], "sandbox_denied", "{case} {verb:?}");
+        assert!(err["hint"].as_str().unwrap().contains(HINT_SANDBOX), "{case} {verb:?}");
+    }
+}
+
+/// How many daemons have started under `home` (their `core serve started` lines in `core.log`).
+fn daemon_starts(home: &Home) -> usize {
+    fs::read_to_string(home.layout.core_log())
+        .unwrap_or_default()
+        .matches("core serve started")
+        .count()
+}
+
+#[test]
+fn terminal_verbs_autostart_variants() {
+    // AC-CORE-49: an unmanaged `terminal list` with no daemon autostarts one within 15 s (AC-CORE-03).
+    let home = Home::new();
+    let start = Instant::now();
+    assert_eq!(home.run(&["terminal", "list"]).ok(), json!([]));
+    assert!(start.elapsed() < Duration::from_secs(15), "{:?}", start.elapsed());
+    assert_eq!(daemon_starts(&home), 1);
+
+    // 16 simultaneous calls start one daemon, 20 times (AC-CORE-04).
+    for rep in 0..20 {
+        home.run(&["core", "stop"]).ok();
+        home.wait_gone();
+        let calls: Vec<_> = (0..16)
+            .map(|_| {
+                home.command(&["terminal", "list"])
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .spawn()
+                    .unwrap()
+            })
+            .collect();
+        for call in calls {
+            let run: cli_home::Run = call.wait_with_output().unwrap().into();
+            assert_eq!(run.ok(), json!([]), "repetition {rep}");
+        }
+        assert_eq!(daemon_starts(&home), rep + 2, "repetition {rep}: one daemon");
+    }
+
+    // After `kill -9` the stale socket is replaced by an autostarted daemon (AC-CORE-06).
+    let old = home.daemon_pid();
+    let killed = Command::new("kill").args(["-9", &old.to_string()]).status().unwrap();
+    assert!(killed.success());
+    home.wait_gone();
+    assert!(home.layout.socket.exists(), "the stale socket remains");
+    assert_eq!(home.run(&["terminal", "list"]).ok(), json!([]));
+    assert_ne!(home.daemon_pid(), old);
+}
+
+#[test]
+fn cli_lifecycle_durable_before_reply() {
+    // AC-PERSIST-26: `kill -9` right after `terminal new` printed its result, 50 times; each run also closes a
+    // terminal first.
+    let home = Home::new();
+    let kill9 = || {
+        let pid = home.daemon_pid().to_string();
+        assert!(Command::new("kill").args(["-9", &pid]).status().unwrap().success());
+        home.wait_gone();
+    };
+    let new = || {
+        home.run(&["terminal", "new", "--", "/bin/cat"]).ok()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let (mut kept, mut closed) = (Vec::new(), Vec::new());
+    for _ in 0..50 {
+        let gone = new();
+        assert_eq!(home.run(&["terminal", "close", &gone]).ok()["closed"], true);
+        closed.push(gone);
+        kept.push(new());
+        kill9();
+    }
+    home.run(&["terminal", "list"]).ok();
+    let text = fs::read_to_string(home.layout.state.join("workspace.json")).unwrap();
+    let workspace: Value = serde_json::from_str(&text).unwrap();
+    let records = workspace["terminals"].as_array().unwrap();
+    let state = |id: &str| {
+        records
+            .iter()
+            .find(|r| r["id"] == id)
+            .map(|r| r["state"]["type"].clone())
+    };
+    for id in &kept {
+        assert_eq!(state(id), Some(json!("lost")), "{id}");
+    }
+    for id in &closed {
+        assert_eq!(state(id), None, "{id}: a closed terminal leaves no record");
+    }
+}
+
+#[test]
+fn status_verb_bad_run_dir_fails_loudly() {
+    // AC-SEC-15: an isolated `<h>/run` at mode 0755.
+    let home = Home::new();
+    let run = home.layout.socket.parent().unwrap().to_path_buf();
+    fs::create_dir_all(&run).unwrap();
+    fs::set_permissions(&run, fs::Permissions::from_mode(0o755)).unwrap();
+    let err = home.run(&["status"]).err(3);
+    assert_eq!(err["code"], "unavailable");
+    let message = err["message"].as_str().unwrap();
+    assert!(message.contains(run.to_str().unwrap()), "{message}");
+    assert!(!home.layout.socket.exists(), "nothing is bound");
+    assert!(!home.daemon_running());
+}
+
+#[test]
+fn status_verb_long_socket_path() {
+    // AC-SEC-16: a `ZOOKEEPR_HOME` whose socket path exceeds 106 bytes.
+    let mut home = Home::new();
+    let long = home.root.join("x".repeat(120));
+    fs::create_dir_all(&long).unwrap();
+    home.env
+        .push(("ZOOKEEPR_HOME".to_owned(), long.to_str().unwrap().to_owned()));
+    let err = home.run(&["status"]).err(3);
+    assert_eq!(err["code"], "unavailable");
+    let message = err["message"].as_str().unwrap();
+    let socket = long.join("run").join("core.sock");
+    assert!(
+        message.contains(&format!("is {} bytes", socket.as_os_str().len())),
+        "{message}"
+    );
+    assert!(!socket.exists(), "nothing is bound");
+    assert!(!long.join("run").exists(), "nothing is created");
 }
 
 #[test]

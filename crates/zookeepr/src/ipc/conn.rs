@@ -29,7 +29,7 @@ use super::term_ops;
 use crate::core::app;
 use crate::core::dispatch::{
     Action, Conn, Ctx, Outbound, ProjectAdd, ProjectOp, ProjectRemoved, TermOp, activate_reply, clock_reply, decode,
-    done, on_msg, prefs_reply, result, snapshot,
+    done, notify_reply, on_msg, prefs_reply, result, snapshot,
 };
 use crate::core::queue::{OutQueue, Pop, Push};
 use crate::git::resolve;
@@ -362,6 +362,28 @@ fn perform(id: ClientId, role: Option<Role>, action: Action, queue: &Arc<ClientQ
         Action::Activate { id: request, target } => {
             let shown = shared.hub.to_app(&EventBody::AppActivate(target));
             reply(queue, activate_reply(request, shown))
+        }
+        Action::Notify { id: request, notify } => {
+            let shown = shared.hub.to_app(&EventBody::Notify(notify));
+            reply(queue, notify_reply(request, shown))
+        }
+        Action::Status {
+            id: request,
+            mut status,
+            caller,
+        } => {
+            if let Some(model) = shared.projects.lock().as_ref()
+                && let Ok(worktree) = model.workspace().select_worktree("current", &caller)
+            {
+                status.caller.worktree = Some(worktree.id);
+                status.caller.project = Some(worktree.project);
+            }
+            status.ops = shared
+                .ops
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .summaries(shared.clock.wall_ms());
+            reply(queue, result(request, Ok(status)))
         }
         Action::Subscribe { id: request } => {
             shared.hub.subscribe(id, |seq, live| {

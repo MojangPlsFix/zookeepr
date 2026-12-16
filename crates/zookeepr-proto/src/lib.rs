@@ -13,6 +13,7 @@ pub mod layout;
 pub mod mgmt;
 pub mod model;
 pub mod msg;
+pub mod notify;
 pub mod skill;
 pub mod terminal;
 pub mod worktree;

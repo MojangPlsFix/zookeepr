@@ -433,7 +433,7 @@ The app creates a fresh mirror VT per paint, registers **no** `WRITE_PTY` callba
 | `terminal.resume` | `{id}` → record (`conflict` if running) | app Resume button, `agent resume <id>` |
 | `terminal.kill` | `{id, signal}` → ok (record → Exited, tab stays) | app |
 | `agent.spawn` / `agent.list` / `agent.send` / `agent.output` / `agent.wait` | see CLI | CLI, app |
-| `notify` | `{title?, body}` → `{shown}` | CLI |
+| `notify` | `{title?, body}` → `{shown}`; routed to the attached app as a `notify` event tagged with the caller's terminal; `shown:false` (dropped) with no app | CLI |
 | `usage.show` / `usage.refresh` | `show` = cached readings; `refresh` = long operation, throttled | app (↻, palette), no CLI verb |
 | `usage.claude_statusline` | `{terminal, config_dir?, five_hour?, seven_day?}` → ok | reporter (D48) |
 
@@ -448,6 +448,7 @@ Requests that create entities accept `focus:bool`; on success with `focus:true` 
 | `status` | `{terminal, status}` | OSC 7501 root record + display state + generations (D38, D39) |
 | `activity` | `{terminal}` | unseen output, ≤ 1 Hz |
 | `notify` | `{terminal?, title?, body}` | OSC 9/777, `zookeepr notify` |
+| `attention` | `{terminal, reason:"blocked"\|"error"\|"done"}` | an agent entered blocked, or has a new result (`completion_gen` advanced), while its terminal is not watched (visible in a focused window per `app.view`); at most one per terminal per 5 s; sent only to the current app connection, dropped when none is attached (M3.A11). The app's OS notifications follow it (D30) |
 | `focus_requested` | `{env, project?, worktree?, terminal?}` | sent only to the current app connection; dropped (result `shown:false`) when no app is attached, never queued for later |
 | `app.activate` | `{project?, worktree?, terminal?}` | native core → attached app: raise and focus the window |
 | `input_rejected` | `{terminal, stream, bytes, reason}` | raw input refused whole (D46) |

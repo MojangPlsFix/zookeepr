@@ -35,6 +35,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `.cmd` wrapper. A prompt Windows cannot pass to a `.cmd`-only install fails with `prompt_too_long` or
   `prompt_unencodable`, and a program that is not installed fails with `harness_not_found`, without opening a tab.
 - The daemon reports which agent programs are installed in its environment (`harnesses` in `zookeepr status`).
+- `zookeepr status` reports the calling terminal's worktree and project, and the long operations (worktree create
+  and remove) of the last 10 minutes with their results, including ones whose CLI was interrupted.
+- `zookeepr notify <text> [--title T]` sends a notification to the app, tagged with the calling terminal; it
+  returns `{"shown":false}` when no app is running.
 - `zookeepr skill install` and `zookeepr skill remove [--target claude|agents]` install or remove a small
   `zookeepr` skill for Claude Code (`~/.claude/skills/zookeepr/`) and for Codex, Pi and omp
   (`~/.agents/skills/zookeepr/`) in the caller's environment. Nothing is written until you ask; an install updates a

@@ -112,6 +112,18 @@ fn err(action: &Action, want_id: u64) -> ErrorBody {
     }
 }
 
+/// The wire `status` handed to the IO shell, as JSON, and the caller it resolves against.
+fn status_of(action: &Action, want_id: u64) -> Value {
+    match action {
+        Action::Status { id, status, caller } if *id == want_id => {
+            assert_eq!(status.caller.terminal, caller.terminal);
+            assert_eq!((&status.caller.worktree, &status.caller.project), (&None, &None));
+            serde_json::to_value(status).expect("json")
+        }
+        other => panic!("expected status on {want_id}, got {other:?}"),
+    }
+}
+
 fn stop(action: &Action, want_id: u64) -> (Value, StopKind) {
     match action {
         Action::Stop {
@@ -214,7 +226,8 @@ fn table_routes_exactly_the_skeleton_methods() {
     assert_eq!(Method::route("skill.install"), Some(Method::SkillInstall));
     assert_eq!(Method::route("skill.remove"), Some(Method::SkillRemove));
     assert_eq!(Method::route("agent.spawn"), Some(Method::AgentSpawn));
-    assert_eq!(METHODS.len(), 40);
+    assert_eq!(Method::route("notify"), Some(Method::Notify));
+    assert_eq!(METHODS.len(), 41);
 }
 
 #[test]
@@ -342,7 +355,7 @@ fn welcome_core_status_and_status_list_the_installed_harnesses() {
         json!(["codex"])
     );
     assert_eq!(
-        ok(&h.request(2, "status", json!({})), 2)["core"]["harnesses"],
+        status_of(&h.request(2, "status", json!({})), 2)["core"]["harnesses"],
         json!(["codex"])
     );
 }
@@ -469,15 +482,57 @@ fn core_status_reports_live_state() {
 fn status_wraps_core_status_and_the_handshake_caller() {
     let mut h = Harness::new();
     h.hello(PROTO, "cli");
-    let v = ok(&h.request(1, "status", json!({"unknown":true})), 1);
+    let action = h.request(1, "status", json!({"unknown":true}));
+    let v = status_of(&action, 1);
     assert_eq!(v["core"]["pid"], 77);
     assert_eq!(v["caller"], json!({"terminal":"t_9f2c1a00"}));
     assert_eq!(v["ops"], json!([]));
     assert!(v.get("app").is_none());
+    let Action::Status { caller, .. } = action else {
+        unreachable!()
+    };
+    assert_eq!(
+        caller.cwd.as_deref(),
+        Some("/w"),
+        "selectors resolve against the hello caller"
+    );
 
     let mut anonymous = Harness::new();
     anonymous.feed(json!({"hello":{"proto":PROTO,"client":"cli","build":"t"}}));
-    assert_eq!(ok(&anonymous.request(1, "status", json!({})), 1)["caller"], json!({}));
+    assert_eq!(
+        status_of(&anonymous.request(1, "status", json!({})), 1)["caller"],
+        json!({})
+    );
+}
+
+#[test]
+fn notify_is_tagged_with_the_caller() {
+    // AC-CLI-32, the decision: the caller's terminal, never one named in the params.
+    let mut h = Harness::new();
+    h.hello(PROTO, "cli");
+    let p = json!({"title":"CI","body":"build done","terminal":"t_00000001"});
+    match h.request(3, "notify", p) {
+        Action::Notify { id: 3, notify } => {
+            assert_eq!(
+                serde_json::to_value(&notify).expect("json"),
+                json!({"terminal":"t_9f2c1a00","title":"CI","body":"build done"})
+            );
+        }
+        other => panic!("expected a notify, got {other:?}"),
+    }
+    assert_eq!(
+        err(&h.request(4, "notify", json!({"title":"x"})), 4).code,
+        ErrorCode::BadRequest
+    );
+
+    let mut anonymous = Harness::new();
+    anonymous.feed(json!({"hello":{"proto":PROTO,"client":"cli","build":"t"}}));
+    match anonymous.request(5, "notify", json!({"body":"hi"})) {
+        Action::Notify { id: 5, notify } => assert_eq!(notify.terminal, None),
+        other => panic!("expected a notify, got {other:?}"),
+    }
+    assert_eq!(reply_value(&notify_reply(6, true), 6), Ok(json!({"shown":true})));
+    assert_eq!(reply_value(&notify_reply(7, false), 7), Ok(json!({"shown":false})));
 }
 
 #[test]
@@ -491,17 +546,17 @@ fn status_reports_the_attached_apps_view() {
         selected_project: None,
         visible_terminal: Some(t.clone()),
     }));
-    let v = ok(&h.request(1, "status", json!({})), 1);
+    let v = status_of(&h.request(1, "status", json!({})), 1);
     assert_eq!(v["app"], json!({"focused":true,"visible_terminal":t.as_str()}));
 
     h.app = Some(None);
     assert_eq!(
-        ok(&h.request(2, "status", json!({})), 2)["app"],
+        status_of(&h.request(2, "status", json!({})), 2)["app"],
         json!({"focused":false})
     );
 
     h.app = None;
-    assert!(ok(&h.request(3, "status", json!({})), 3).get("app").is_none());
+    assert!(status_of(&h.request(3, "status", json!({})), 3).get("app").is_none());
 }
 
 #[test]

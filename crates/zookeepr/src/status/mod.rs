@@ -13,6 +13,8 @@ use zookeepr_proto::model::{AgentStatus, BlockKind, Completion, Reason, Shown, S
 use zookeepr_proto::msg::AppView;
 use zookeepr_vt::{ProgramStatus, StatusKind, StatusState};
 
+pub mod attention;
+
 /// The longest stored `msg`, in bytes (PLAN record spec).
 pub const MSG_MAX: usize = 2048;
 

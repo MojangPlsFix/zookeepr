@@ -6,10 +6,10 @@ use zookeepr_proto::handshake::Persistence;
 use zookeepr_proto::ids::{ProjectId, WorktreeId};
 use zookeepr_proto::mgmt::{CoreStatus, is_management};
 use zookeepr_proto::msg::{
-    Activate, AppStatus, CoreEvent, DaemonMsg, Event, EventBody, FocusRequested, InputRejected, Notify, OpDone,
-    OpOutcome, OpPoll, OpResult, OpSummary, RecordKind, RejectReason, STATUS, StatusCaller, StatusResult,
-    decode_daemon_msg,
+    Activate, AppStatus, CoreEvent, DaemonMsg, Event, EventBody, FocusRequested, InputRejected, OpDone, OpOutcome,
+    OpPoll, OpResult, OpSummary, RecordKind, RejectReason, STATUS, StatusCaller, StatusResult, decode_daemon_msg,
 };
+use zookeepr_proto::notify::{Attention, AttentionReason, Notify, NotifyResult};
 
 use super::{fixture, tid, to_json};
 
@@ -90,6 +90,26 @@ fn events_shapes() {
         to_json(&Event { seq: 3, body: notify }),
         json!({"ev":"notify","seq":3,"body":"hi"})
     );
+    let tagged: Notify = serde_json::from_value(json!({"title":"CI","body":"build done"})).expect("notify params");
+    assert_eq!((tagged.terminal, tagged.title.as_deref()), (None, Some("CI")));
+    assert_eq!(to_json(&NotifyResult { shown: false }), json!({"shown": false}));
+    for (reason, wire) in [
+        (AttentionReason::Blocked, "blocked"),
+        (AttentionReason::Error, "error"),
+        (AttentionReason::Done, "done"),
+    ] {
+        let attention = EventBody::Attention(Attention {
+            terminal: tid("t_4"),
+            reason,
+        });
+        assert_eq!(
+            to_json(&Event {
+                seq: 5,
+                body: attention
+            }),
+            json!({"ev":"attention","seq":5,"terminal":"t_4","reason":wire})
+        );
+    }
     let upsert = EventBody::Upsert {
         kind: RecordKind::Worktree,
         value: json!({"id":"w_1"}),
