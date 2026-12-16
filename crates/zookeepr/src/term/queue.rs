@@ -50,6 +50,9 @@ pub struct Queue {
     input_bytes: usize,
     /// Reply bytes queued plus the reply being written.
     reply_bytes: usize,
+    /// Input bytes promised to a logical input's later part (`terminal.send`'s Enter): they count against the cap
+    /// like queued bytes, so that part cannot be refused once the first part was admitted.
+    reserved: usize,
     /// The item the writer holds, counted until its next [`Queue::take_next`].
     writing: Option<(Lane, usize)>,
     closed: bool,
@@ -62,20 +65,47 @@ impl Queue {
 
     /// Admits one logical input whole, or refuses it with nothing queued.
     pub fn admit(&mut self, bytes: Vec<u8>) -> Result<(), RejectReason> {
+        self.admit_reserving(bytes, 0)
+    }
+
+    /// Admits one input whole and reserves `reserve` more bytes for its later part, or refuses it with nothing
+    /// queued or reserved. The reservation is spent by [`Queue::admit_reserved`] or returned by
+    /// [`Queue::release`].
+    pub fn admit_reserving(&mut self, bytes: Vec<u8>, reserve: usize) -> Result<(), RejectReason> {
         if self.closed {
             return Err(RejectReason::NotRunning);
         }
         if bytes.len() > MAX_INPUT {
             return Err(RejectReason::TooLarge);
         }
-        if bytes.len() > INPUT_CAP - self.input_bytes {
+        let free = INPUT_CAP - self.input_bytes - self.reserved;
+        if bytes.len().saturating_add(reserve) > free {
             return Err(RejectReason::Overflow);
         }
+        self.reserved += reserve;
         if !bytes.is_empty() {
             self.input_bytes += bytes.len();
             self.inputs.push_back(bytes);
         }
         Ok(())
+    }
+
+    /// Admits the later part of an input, spending its reservation: never refused for lack of room.
+    pub fn admit_reserved(&mut self, bytes: Vec<u8>) -> Result<(), RejectReason> {
+        if self.closed {
+            return Err(RejectReason::NotRunning);
+        }
+        self.release(bytes.len());
+        if !bytes.is_empty() {
+            self.input_bytes += bytes.len();
+            self.inputs.push_back(bytes);
+        }
+        Ok(())
+    }
+
+    /// Returns `len` reserved bytes unused.
+    pub fn release(&mut self, len: usize) {
+        self.reserved = self.reserved.saturating_sub(len);
     }
 
     /// Queues a VT reply within [`REPLY_RESERVE`]; `false` when it does not fit or the queue is closed.
@@ -119,6 +149,7 @@ impl Queue {
         self.replies = VecDeque::new();
         self.input_bytes = 0;
         self.reply_bytes = 0;
+        self.reserved = 0;
         self.writing = None;
     }
 
@@ -200,6 +231,41 @@ mod tests {
         assert_eq!(write(&mut queue).len(), MAX_INPUT);
         assert_eq!(queue.input_bytes(), INPUT_CAP - MAX_INPUT);
         queue.admit(vec![b'b'; MAX_INPUT]).unwrap();
+    }
+
+    #[test]
+    fn reserved_tail_is_never_refused_and_full_queue_refuses_the_head() {
+        let mut queue = Queue::new();
+        for _ in 0..7 {
+            queue.admit(vec![b'a'; MAX_INPUT]).unwrap();
+        }
+        // Room for the head plus its reserved tail exactly.
+        queue.admit_reserving(vec![b'h'; MAX_INPUT - 1], 1).unwrap();
+        // The reservation holds the last byte against other inputs.
+        assert_eq!(queue.admit(b"x".to_vec()), Err(RejectReason::Overflow));
+        assert_eq!(queue.input_bytes(), INPUT_CAP - 1);
+        queue.admit_reserved(b"\r".to_vec()).unwrap();
+        assert_eq!(queue.input_bytes(), INPUT_CAP);
+        // A head whose tail would not fit is refused whole, reserving nothing.
+        let mut queue = Queue::new();
+        for _ in 0..7 {
+            queue.admit(vec![b'a'; MAX_INPUT]).unwrap();
+        }
+        assert_eq!(
+            queue.admit_reserving(vec![b'h'; MAX_INPUT], 1),
+            Err(RejectReason::Overflow)
+        );
+        assert_eq!(queue.input_bytes(), 7 * MAX_INPUT);
+        queue.admit(vec![b'h'; MAX_INPUT]).unwrap();
+        // A released reservation is free again.
+        let mut queue = Queue::new();
+        queue.admit_reserving(b"h".to_vec(), INPUT_CAP - 1).unwrap();
+        assert_eq!(queue.admit(b"y".to_vec()), Err(RejectReason::Overflow));
+        queue.release(INPUT_CAP - 1);
+        queue.admit(b"y".to_vec()).unwrap();
+        // A closed queue refuses the tail.
+        queue.close();
+        assert_eq!(queue.admit_reserved(b"\r".to_vec()), Err(RejectReason::NotRunning));
     }
 
     #[test]

@@ -146,6 +146,8 @@ impl Drop for LostOnPanic<'_> {
 #[derive(Default)]
 struct Input {
     queue: Mutex<Queue>,
+    /// Held by one `terminal.send` from its text to its Enter, so concurrent sends never interleave.
+    turn: Mutex<()>,
     ready: Condvar,
     /// Signalled each time the writer finished an item (or the queue ended).
     written: Condvar,
@@ -275,9 +277,27 @@ impl Session {
         self.shared.input.admit(bytes)
     }
 
+    /// One logical input made of `bytes`, then `tail` once `delay` has passed since `bytes` reached the PTY (the
+    /// wait for that is capped at `wait`): the two are admitted in order with no other send between them and
+    /// `tail`'s room reserved up front, so the input is refused whole or delivered whole. Blocks for the delay.
+    pub fn send_then(
+        &self,
+        bytes: Vec<u8>,
+        tail: &[u8],
+        delay: std::time::Duration,
+        wait: std::time::Duration,
+    ) -> Result<(), RejectReason> {
+        let input = &self.shared.input;
+        let _turn = input.turn.lock().unwrap_or_else(PoisonError::into_inner);
+        input.admit_reserving(bytes, tail)?;
+        self.wait_written(wait);
+        std::thread::sleep(delay);
+        input.admit_reserved(tail.to_vec())
+    }
+
     /// Waits up to `within` until every admitted input has been written to the PTY (or the queue ended); returns
-    /// whether it was. `terminal.send` times its Enter from here.
-    pub fn wait_written(&self, within: std::time::Duration) -> bool {
+    /// whether it was.
+    fn wait_written(&self, within: std::time::Duration) -> bool {
         let input = &self.shared.input;
         let queue = input.lock();
         let (queue, _) = input
@@ -551,6 +571,19 @@ impl Input {
 
     fn admit(&self, bytes: Vec<u8>) -> Result<(), RejectReason> {
         self.lock().admit(bytes)?;
+        self.ready.notify_one();
+        Ok(())
+    }
+
+    /// Admits `bytes` and reserves room for `tail`'s length.
+    fn admit_reserving(&self, bytes: Vec<u8>, tail: &[u8]) -> Result<(), RejectReason> {
+        self.lock().admit_reserving(bytes, tail.len())?;
+        self.ready.notify_one();
+        Ok(())
+    }
+
+    fn admit_reserved(&self, tail: Vec<u8>) -> Result<(), RejectReason> {
+        self.lock().admit_reserved(tail)?;
         self.ready.notify_one();
         Ok(())
     }

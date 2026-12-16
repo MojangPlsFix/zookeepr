@@ -204,3 +204,9 @@ required-features = ["gui"]
 name = "tray_dbus"
 path = "tests/tray_dbus.rs"
 required-features = ["gui"]
+
+# M3.U4 against a real daemon: the app's confirmed close of a working agent tab (needs `target/e2e/bin`).
+[[test]]
+name = "int_env_close"
+path = "tests/int_env_close.rs"
+required-features = ["gui", "int-tests"]

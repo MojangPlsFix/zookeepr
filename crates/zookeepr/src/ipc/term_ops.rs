@@ -88,11 +88,6 @@ pub fn send(shared: &Shared, params: &TerminalSend) -> Result<Value, ErrorBody> 
         return Err(fault);
     }
     let written = shared.terminals.send(params)?;
-    if params.enter {
-        shared.terminals.wait_written(&params.id, control::WRITE_WAIT)?;
-        std::thread::sleep(control::ENTER_DELAY);
-        shared.terminals.enter(&params.id)?;
-    }
     serde_json::to_value(TerminalSent {
         sent: control::sent(written, params.enter),
     })

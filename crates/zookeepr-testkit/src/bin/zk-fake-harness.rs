@@ -523,7 +523,6 @@ mod sys {
 }
 
 #[cfg(windows)]
-#[allow(unsafe_code)]
 mod sys {
     use std::convert::Infallible;
     use std::fs::File;
@@ -531,97 +530,22 @@ mod sys {
     use std::os::windows::process::CommandExt;
     use std::path::Path;
     use std::process::Command;
-    use std::sync::Mutex;
-    use std::sync::atomic::{AtomicU32, Ordering};
-    use std::sync::mpsc::{self, Sender};
 
     use windows_sys::Win32::Foundation::ERROR_NO_DATA;
-    use windows_sys::Win32::System::Console::{
-        CTRL_BREAK_EVENT, CTRL_C_EVENT, CTRL_CLOSE_EVENT, ENABLE_PROCESSED_INPUT, ENABLE_PROCESSED_OUTPUT,
-        ENABLE_VIRTUAL_TERMINAL_INPUT, ENABLE_VIRTUAL_TERMINAL_PROCESSING, GetConsoleMode, GetStdHandle,
-        STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, SetConsoleCP, SetConsoleCtrlHandler, SetConsoleMode, SetConsoleOutputCP,
-    };
-    use windows_sys::core::BOOL;
+    use windows_sys::Win32::System::Console::CTRL_C_EVENT;
     use zookeepr_testkit::fake_harness::ctl_pipe_name;
     use zookeepr_testkit::sys_windows::{parent_pid, pipe_accept, pipe_inbound};
 
     use super::imp::err;
 
-    const UTF8: u32 = 65001;
     const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
     /// `STATUS_CONTROL_C_EXIT`: how a process ended by Ctrl+C exits.
     const CONTROL_C_EXIT: u32 = 0xC000_013A;
 
-    /// A console stdin is read raw for the whole run (VT input, no line editing, no echo; Ctrl+C stays a signal)
-    /// and both directions speak UTF-8, as the real harnesses' TUIs do. Set before the stdin reader starts.
-    pub fn console() {
-        // SAFETY: process-owned std handles; the mode out-pointer is a live local.
-        unsafe {
-            let mut mode = 0u32;
-            let hin = GetStdHandle(STD_INPUT_HANDLE);
-            if GetConsoleMode(hin, &mut mode) != 0 {
-                SetConsoleCP(UTF8);
-                SetConsoleMode(hin, ENABLE_VIRTUAL_TERMINAL_INPUT | ENABLE_PROCESSED_INPUT);
-            }
-            let hout = GetStdHandle(STD_OUTPUT_HANDLE);
-            if GetConsoleMode(hout, &mut mode) != 0 {
-                SetConsoleOutputCP(UTF8);
-                SetConsoleMode(
-                    hout,
-                    mode | ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING,
-                );
-            }
-        }
-    }
+    pub use zookeepr_testkit::sys_windows::{console, ctrl_event, wait_signal};
 
     pub fn ppid() -> u32 {
         parent_pid().unwrap_or(0)
-    }
-
-    /// The console control event standing in for a Unix signal: INT is Ctrl+C, BREAK is Ctrl+Break, TERM and
-    /// HUP are the console closing (ConPTY torn down).
-    fn ctrl_event(name: &str) -> Result<u32, String> {
-        Ok(match name.trim_start_matches("SIG") {
-            "INT" => CTRL_C_EVENT,
-            "BREAK" => CTRL_BREAK_EVENT,
-            "TERM" | "HUP" => CTRL_CLOSE_EVENT,
-            other => return Err(format!("no console event stands in for {other:?}")),
-        })
-    }
-
-    static WANT: AtomicU32 = AtomicU32::new(u32::MAX);
-    static HIT: Mutex<Option<Sender<()>>> = Mutex::new(None);
-
-    unsafe extern "system" fn handler(event: u32) -> BOOL {
-        if event != WANT.load(Ordering::SeqCst) {
-            return 0;
-        }
-        if let Some(tx) = HIT.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-            let _ = tx.send(());
-        }
-        if event == CTRL_CLOSE_EVENT {
-            // Returning ends the process: let the script finish (it exits) or the system's close timeout end it.
-            loop {
-                std::thread::park();
-            }
-        }
-        1
-    }
-
-    pub fn wait_signal(name: &str) -> Result<(), String> {
-        let event = ctrl_event(name)?;
-        let (tx, rx) = mpsc::channel();
-        *HIT.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
-        WANT.store(event, Ordering::SeqCst);
-        // SAFETY: a static handler function; added here, removed below.
-        if unsafe { SetConsoleCtrlHandler(Some(handler), 1) } == 0 {
-            return Err(format!("SetConsoleCtrlHandler: {}", std::io::Error::last_os_error()));
-        }
-        let _ = rx.recv();
-        WANT.store(u32::MAX, Ordering::SeqCst);
-        // SAFETY: as above.
-        unsafe { SetConsoleCtrlHandler(Some(handler), 0) };
-        Ok(())
     }
 
     /// Ends the run as the event would by default: Ctrl+C exits with `STATUS_CONTROL_C_EXIT`, anything else 1.

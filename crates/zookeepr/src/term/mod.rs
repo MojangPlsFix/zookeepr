@@ -197,12 +197,6 @@ pub mod registry {
         pub fn send(&self, params: &TerminalSend) -> Result<usize, ErrorBody> {
             Err(not_found(&params.id))
         }
-        pub fn enter(&self, id: &TerminalId) -> Result<(), ErrorBody> {
-            Err(not_found(id))
-        }
-        pub fn wait_written(&self, id: &TerminalId, _within: std::time::Duration) -> Result<bool, ErrorBody> {
-            Err(not_found(id))
-        }
         pub fn close_guarded(&self, params: &TerminalClose) -> Result<TerminalClosed, ErrorBody> {
             Err(not_found(&params.id))
         }

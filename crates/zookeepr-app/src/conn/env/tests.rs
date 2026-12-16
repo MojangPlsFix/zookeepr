@@ -687,6 +687,55 @@ fn events_update_tabs_projects_and_banners() {
     assert_eq!(c.on_item(link, activate, 7), [Update::Activate(Activate::default())]);
 }
 
+/// The `notify` and `attention` events reach the UI as updates (AC-CLI-32): the daemon reports `shown:true` for an
+/// attached app, so the app must not drop them.
+#[test]
+fn notify_and_attention_events_become_updates() {
+    use zookeepr_proto::notify::{Attention, AttentionReason, Notify};
+    let (mut c, _rx, link) = conn();
+    c.on_item(link, welcome(Persistence::Durable), 1);
+    let notify = Notify {
+        terminal: Some("t_1".parse().unwrap()),
+        title: Some("CI".into()),
+        body: "build done".into(),
+    };
+    assert_eq!(
+        c.on_item(link, event(EventBody::Notify(notify.clone())), 2),
+        [Update::Notify(notify)]
+    );
+    let attention = Attention {
+        terminal: "t_1".parse().unwrap(),
+        reason: AttentionReason::Blocked,
+    };
+    assert_eq!(
+        c.on_item(link, event(EventBody::Attention(attention.clone())), 3),
+        [Update::Attention(attention)]
+    );
+}
+
+/// The app asked the user already (or the tab was idle): its close is forced past the daemon's busy-agent guard.
+#[test]
+fn close_terminal_forces_past_the_busy_guard() {
+    let (mut c, rx, link) = conn();
+    c.on_item(link, welcome(Persistence::Durable), 1);
+    c.on_item(link, ok(3, json!({"seq": 0})), 2);
+    c.on_item(link, ok(4, json!([info("t_1")])), 2);
+    sent(&rx);
+    assert!(c.close_terminal("t_1"));
+    let frames = sent(&rx);
+    let Some(ClientMsg::Request(request)) = frames
+        .iter()
+        .find(|f| f.kind() == Kind::Msg)
+        .map(|f| decode_client_msg(f.payload()).expect("client msg"))
+    else {
+        panic!("no request sent");
+    };
+    assert_eq!(
+        (request.m.as_str(), request.p),
+        (TERMINAL_CLOSE, json!({"id": "t_1", "force": true}))
+    );
+}
+
 /// AC-KEY-13: status, title and cwd upserts of a terminal and a worktree's git upsert only refresh the lists; focus
 /// and selection move on `focus_requested` / `app.activate` alone.
 #[test]

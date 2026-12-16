@@ -266,8 +266,8 @@ fn send_bracketed_paste_then_enter() {
     let paste = b"\x1b[200~hello\x1b[201~";
     for (print, typed) in [(BRACKETED, paste.as_slice()), ("", b"hello".as_slice())] {
         let (t, log) = logger(&inst, print);
-        // The program sees the Enter as late as its PTY delivers it: ConPTY sometimes hands over the text tens of ms
-        // late under load, so the gap is the best of three sends; every send must arrive exactly.
+        // The program sees the Enter at least 50 ms after the text, on every send (AC-CLI-22): each send waits for
+        // its own bytes before the next, so the gaps are independent.
         let mut gaps = Vec::new();
         for round in 1..=3 {
             let sent = ok(&inst, &["terminal", "send", &t, "hello"]);
@@ -278,7 +278,10 @@ fn send_bracketed_paste_then_enter() {
             assert_eq!(&all[want - typed.len() - 1..], [typed, b"\r"].concat(), "{got:?}");
             gaps.push(arrival(&got, want - 1) - arrival(&got, want - 2));
         }
-        assert!(gaps.iter().any(|&gap| gap >= 50), "Enter after the text: {gaps:?} ms");
+        assert!(
+            gaps.iter().all(|&gap| gap >= 50),
+            "Enter after the text on every send: {gaps:?} ms"
+        );
     }
 
     let (quiet, log) = logger(&inst, "");
@@ -287,8 +290,33 @@ fn send_bracketed_paste_then_enter() {
         json!({"sent": 5})
     );
     received(&log, 5);
-    std::thread::sleep(Duration::from_millis(300));
+    // Longer than the 60 ms Enter delay: an Enter that was going to follow would have arrived.
+    std::thread::sleep(Duration::from_millis(100));
     assert_eq!(concat(&chunks(&log)), b"hello", "no Enter with --no-enter");
+}
+
+#[test]
+fn concurrent_sends_never_interleave() {
+    // AC-CLI-22: each send is one ordered input, text then its Enter: two sends at once never give
+    // `text text Enter Enter`.
+    let inst = instance(Instance::builder());
+    let (t, log) = logger(&inst, "");
+    let words = ["aaaa", "bbbb", "cccc", "dddd"];
+    std::thread::scope(|scope| {
+        for word in words {
+            let (inst, t) = (&inst, &t);
+            scope.spawn(move || {
+                assert_eq!(ok(inst, &["terminal", "send", t, word]), json!({"sent": 5}));
+            });
+        }
+    });
+    let got = concat(&received(&log, words.len() * 5));
+    let mut lines: Vec<&[u8]> = got.chunks(5).collect();
+    assert!(lines.iter().all(|line| line.ends_with(b"\r")), "{got:?}");
+    lines.sort_unstable();
+    let mut want: Vec<Vec<u8>> = words.iter().map(|w| format!("{w}\r").into_bytes()).collect();
+    want.sort_unstable();
+    assert_eq!(lines, want.iter().map(Vec::as_slice).collect::<Vec<_>>(), "{got:?}");
 }
 
 #[test]
@@ -298,7 +326,7 @@ fn send_refusals_all_or_nothing() {
     let (blocked, log) = logger(&inst, "\\e]7501;state=blocked\\e\\\\");
     let refused = err(&inst, &["terminal", "send", &blocked, "yes"], "target_blocked");
     assert!(refused["hint"].as_str().unwrap().contains("--force"));
-    std::thread::sleep(Duration::from_millis(200));
+    std::thread::sleep(Duration::from_millis(100));
     assert!(chunks(&log).is_empty(), "zero bytes reach a blocked agent");
     ok(&inst, &["terminal", "send", &blocked, "yes", "--force"]);
     assert_eq!(concat(&received(&log, 4)), b"yes\r");
@@ -324,7 +352,7 @@ fn send_refusals_all_or_nothing() {
         Reply::Err(e) => assert_eq!(serde_json::to_value(e.code).unwrap(), "input_overflow"),
         other => panic!("{other:?}"),
     }
-    std::thread::sleep(Duration::from_millis(200));
+    std::thread::sleep(Duration::from_millis(100));
     assert!(chunks(&log).is_empty(), "never a partial paste");
 }
 
@@ -334,7 +362,7 @@ fn oversize_send_maps_to_input_overflow() {
     let inst = instance(Instance::builder().bootstrap_env("ZOOKEEPR_TEST_FAULT", "send.overflow"));
     let (t, log) = logger(&inst, "");
     err(&inst, &["terminal", "send", &t, "small"], "input_overflow");
-    std::thread::sleep(Duration::from_millis(200));
+    std::thread::sleep(Duration::from_millis(100));
     assert!(chunks(&log).is_empty());
     assert_eq!(
         ok(&inst, &["terminal", "send", &t, "ok", "--no-enter"]),
@@ -380,7 +408,7 @@ fn read_defaults_and_never_resizes() {
         (long["cols"].clone(), long["rows"].clone()),
         (first["cols"].clone(), first["rows"].clone())
     );
-    app.drain_for(Duration::from_millis(200));
+    app.drain_for(Duration::from_millis(100));
     assert_eq!(app.mirror(stream).sizes.len(), sizes, "a read never resizes");
     err(&inst, &["terminal", "read", "t_00000001"], "terminal_not_found");
 }
