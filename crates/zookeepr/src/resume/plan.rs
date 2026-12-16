@@ -174,17 +174,6 @@ pub fn plan(records: &[TerminalRec], gate: Gate, with_safe_mode: bool, world: &d
     plan
 }
 
-/// The dim line a resumed command's fresh shell shows first (AC-STATE-21); control characters in the command are
-/// shown as `?` so a stored string can never drive the terminal.
-pub fn command_note(command: &str) -> String {
-    let mut note = String::from("\x1b[2mprevious command `");
-    for ch in command.chars() {
-        note.push(if ch.is_control() { '?' } else { ch });
-    }
-    note.push_str("` ended; not re-run\x1b[0m\r\n");
-    note
-}
-
 #[cfg(test)]
 #[path = "plan_tests.rs"]
 mod tests;

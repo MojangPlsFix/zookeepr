@@ -183,6 +183,40 @@ fn ac_panel_17_19_24_c3_main_sections() {
     );
 }
 
+/// AC-PANEL-18 (s-attention-empty): no blocked or done-unseen agent, so no Attention header or rows; the Projects
+/// header takes the place the Attention header has in c3-main, right under the filter.
+#[test]
+fn ac_panel_18_no_attention_moves_projects_up() {
+    case(
+        "ac_panel_18_no_attention_moves_projects_up",
+        Some("AC-PANEL-18"),
+        "s-attention-empty",
+        "layout",
+        || {
+            let (mut driver, _) = open("s-attention-empty");
+            let shot = driver.capture();
+            assert!(
+                shot.ids_matching("panel.attention").is_empty(),
+                "{:?}",
+                shot.ids_matching("panel.attention")
+            );
+            shot.assert_vertical_order(&["panel.filter", "panel.tree.header"]);
+            // One connected app at a time.
+            drop(driver);
+            let (mut main, _) = open("c3-main");
+            let main = main.capture();
+            let (got, want) = (
+                shot.bounds_of("panel.tree.header").y,
+                main.bounds_of("panel.attention.header").y,
+            );
+            assert!(
+                (got - want).abs() <= shot.layout_tolerance(),
+                "Projects header at {got}, Attention's at {want}"
+            );
+        },
+    );
+}
+
 /// AC-PANEL-21 (s-attention-overflow): two rows, then `+2`, which opens Go to session over the other two items.
 #[test]
 fn ac_panel_21_two_rows_and_more() {
@@ -241,11 +275,12 @@ fn ac_panel_27_ctrl_shift_a_then_enter() {
     );
 }
 
-/// AC-KEY-15, AC-PAL-24, AC-RAIL-20: `Ctrl+Shift+O` and the rail search open Go to session as a palette step.
+/// AC-KEY-15, AC-PAL-24 (Go to session half): `Ctrl+Shift+O` opens Go to session as a palette step, from the
+/// terminal and from the focused tree.
 #[test]
-fn ac_key_15_pal_24_rail_20_go_to_session_opens() {
+fn ac_key_15_ctrl_shift_o_opens_go_to_session() {
     case(
-        "ac_key_15_pal_24_rail_20_go_to_session_opens",
+        "ac_key_15_ctrl_shift_o_opens_go_to_session",
         Some("AC-KEY-15"),
         "c3-main",
         "interact",
@@ -262,7 +297,29 @@ fn ac_key_15_pal_24_rail_20_go_to_session_opens() {
             // From the focused tree too.
             driver.keys("ctrl-shift-e ctrl-shift-o");
             assert_eq!(mode(&mut driver), Some(Mode::GoToSession));
-            driver.keys("escape");
+        },
+    );
+}
+
+/// AC-RAIL-20 (c3-main): `rail.search` reads `copy.tooltip_go_to_session` on hover and opens Go to session.
+#[test]
+fn ac_rail_20_search_opens_go_to_session() {
+    case(
+        "ac_rail_20_search_opens_go_to_session",
+        Some("AC-RAIL-20"),
+        "c3-main",
+        "interact",
+        || {
+            let (mut driver, _) = open("c3-main");
+            driver.hover("rail.search");
+            driver.advance(std::time::Duration::from_millis(600));
+            assert!(driver.capture().has_id("tooltip"), "no tooltip over rail.search");
+            let want = crate::harness::Spec::get().raw["copy"]["tooltip_go_to_session"]
+                .as_str()
+                .expect("copy.tooltip_go_to_session")
+                .to_owned();
+            let text = driver.text_dump();
+            assert!(text.has(&want), "{:?}", text.strings());
             driver.click("rail.search");
             assert_eq!(mode(&mut driver), Some(Mode::GoToSession));
         },

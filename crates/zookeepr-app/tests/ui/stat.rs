@@ -1,6 +1,7 @@
 //! Agent status glyphs against the real core (M3.U3, M3.U4, M3.U10): FakeCore's tabs report their fixture status
 //! over OSC 7501, so every glyph, count and the spinner come through the app's real status path. AC-STAT-01,
-//! AC-STAT-05, AC-STAT-07, AC-STAT-16, AC-TABS-12, AC-TREE-21, AC-PERF-02/03/04.
+//! AC-STAT-05, AC-STAT-07, AC-STAT-16, AC-TABS-12, AC-TREE-21, AC-PERF-02/03/04; and a resumed command's note line
+//! (AC-STATE-21).
 
 use std::{cell::Cell, rc::Rc, time::Duration};
 
@@ -190,9 +191,13 @@ fn ac_tree_21_collapsed_project_shows_its_blocked_count() {
         "probe",
         || {
             let base = "base-c3~s-all-statuses";
-            let shot = Scenario::new("s-all-statuses").render();
+            let mut d = Scenario::new("s-all-statuses").open();
+            // Attention and Agents take their share of the panel: dotfiles, the last project, is scrolled to.
+            d.wheel("panel.tree", -10_000.0);
+            let text = d.text_dump();
+            let shot = d.capture();
             let count = format!("panel.tree.row.count:{}", real_id(base, "p_dotfiles"));
-            assert!(shot.text().has("1"), "the count reads 1");
+            assert!(text.has("1"), "the count reads 1");
             assert_ink(&shot, &count, token("bg"), status("blocked"));
             let row = shot.bounds_of(&format!("panel.tree.row:{}", real_id(base, "p_dotfiles")));
             let at = shot.bounds_of(&count);
@@ -437,9 +442,12 @@ fn ac_stat_16_the_glyph_tooltip_names_the_state_and_the_message() {
                 .iter()
                 .position(|l| l == "Blocked")
                 .unwrap_or_else(|| panic!("no `Blocked` line: {lines:?}"));
-            assert_eq!(
-                lines.get(at + 1).map(String::as_str),
-                Some("Allow edit to docs/PLAN.md?"),
+            // The message follows the state, unless the Attention row shaped the same line earlier in the frame
+            // (GPUI shapes an identical line once per frame, however often it is drawn).
+            let msg = "Allow edit to docs/PLAN.md?";
+            let shaped_before = lines[..at].iter().any(|l| l == msg);
+            assert!(
+                shaped_before || lines.get(at + 1).map(String::as_str) == Some(msg),
                 "{lines:?}"
             );
             let tip = shot.bounds_of("tooltip");
@@ -455,6 +463,60 @@ fn ac_stat_16_the_glyph_tooltip_names_the_state_and_the_message() {
                 ink.max_channel_delta(token("muted")) <= tol,
                 "message ink {ink} != muted"
             );
+        },
+    );
+}
+
+/// AC-STATE-21 (s-resuming): the command tab `t_login_watch`, back after a crash as a fresh shell, shows exactly one
+/// line `copy.resumed_command_note` with `cargo watch -x test`, in `colors.muted`: the core's note bytes
+/// (`zookeepr_proto::terminal::command_note`) through the app's real attach, mirror and grid paint.
+#[test]
+fn ac_state_21_resumed_command_shows_one_muted_note() {
+    case(
+        "ac_state_21_resumed_command_shows_one_muted_note",
+        Some("AC-STATE-21"),
+        "s-resuming",
+        "unit",
+        || {
+            let base = "base-c3~s-resuming";
+            // Opened first: its connect seeds the core untimed.
+            let mut d = Scenario::new("s-resuming").open();
+            let tab = real_id(base, "t_login_watch");
+            d.click(&format!("tabs.tab:{tab}"));
+            let note = Spec::get().raw["copy"]["resumed_command_note"]
+                .as_str()
+                .expect("copy.resumed_command_note")
+                .replace("{command}", "cargo watch -x test");
+            // Settled once the tab's seeded screen (the note above it) is painted.
+            crate::harness::fake_core::settle(&mut d);
+            let root = crate::tree::root_of(&mut d);
+            let (active, text) = d.cx.update(|cx| {
+                let r = root.read(cx);
+                let text = r.terminal_view(&tab).and_then(|v| v.read(cx).text(200).ok());
+                (r.active_tab().map(str::to_owned), text.unwrap_or_default())
+            });
+            assert_eq!(active.as_deref(), Some(tab.as_str()));
+            let lines: Vec<&str> = text.lines().map(str::trim_end).collect();
+            assert_eq!(lines.iter().filter(|l| **l == note).count(), 1, "{lines:#?}");
+            assert_eq!(
+                lines.iter().filter(|l| l.contains("not re-run")).count(),
+                1,
+                "{lines:#?}"
+            );
+            // The note is the grid's first row: its ink is `muted`, no brighter and no other hue.
+            let shot = d.capture();
+            let term = shot.bounds_of("term");
+            let metrics = &Spec::get().raw["metrics"]["terminal"];
+            let pad = |k: &str| metrics[k].as_integer().expect("terminal padding") as f32;
+            let row = Rect {
+                x: term.x + pad("padding_x"),
+                y: term.y + pad("padding_y"),
+                w: term.w - 2.0 * pad("padding_x"),
+                h: Spec::get().terminal_line_px(),
+            };
+            let ink = peak(&shot, row, token("bg"));
+            let tol = Spec::get().limits.text_fit_residual;
+            assert!(ink.max_channel_delta(token("muted")) <= tol, "note ink {ink} != muted");
         },
     );
 }

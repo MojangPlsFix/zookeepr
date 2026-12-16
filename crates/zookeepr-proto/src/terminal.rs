@@ -58,6 +58,17 @@ pub struct TerminalSent {
     pub sent: u64,
 }
 
+/// The line a resumed command's fresh shell shows first (AC-STATE-21, D41): `copy.resumed_command_note` with the
+/// command, in `colors.muted` (`#8a8a8a`, 24-bit), then the colour reset. The core writes it; the app's UI suite
+/// draws it from here. Control characters in the command are shown as `?` so a stored string can never drive the
+/// terminal.
+pub fn command_note(command: &str) -> String {
+    let mut note = String::from("\x1b[38;2;138;138;138mPrevious command ");
+    note.extend(command.chars().map(|ch| if ch.is_control() { '?' } else { ch }));
+    note.push_str(" ended; not re-run\x1b[39m\r\n");
+    note
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -77,5 +88,17 @@ mod tests {
         assert_eq!((new.params.argv, new.params.focus), (vec!["sh".to_owned()], true));
         let scope: TerminalScope = serde_json::from_value(json!({})).unwrap();
         assert_eq!(scope, TerminalScope::default());
+    }
+
+    #[test]
+    fn command_note_is_muted_and_neutralises_control_characters() {
+        assert_eq!(
+            command_note("cargo watch -x test"),
+            "\x1b[38;2;138;138;138mPrevious command cargo watch -x test ended; not re-run\x1b[39m\r\n"
+        );
+        assert_eq!(
+            command_note("a\x1b]0;x\x07b\nc\u{9b}d"),
+            "\x1b[38;2;138;138;138mPrevious command a?]0;x?b?c?d ended; not re-run\x1b[39m\r\n"
+        );
     }
 }

@@ -67,11 +67,15 @@ impl ScenarioData {
         data
     }
 
-    /// Whether `word` is user data: one of the strings, or a word of one.
+    /// Whether `word` is user data: one of the strings, or a word of one (split at whitespace or `/`), also with
+    /// the sentence punctuation around it removed (`docs/PLAN.md` in the message `Allow edit to docs/PLAN.md?`).
     pub fn has_word(&self, word: &str) -> bool {
-        self.strings
-            .iter()
-            .any(|s| s == word || s.split(|c: char| c.is_whitespace() || c == '/').any(|w| w == word))
+        let punct = |c: char| matches!(c, '.' | ',' | '?' | '!' | ':' | ';' | '…' | '(' | ')' | '"' | '\'');
+        self.strings.iter().any(|s| {
+            s == word
+                || s.split(|c: char| c.is_whitespace() || c == '/').any(|w| w == word)
+                || s.split_whitespace().any(|w| w.trim_matches(punct) == word)
+        })
     }
 
     /// Whether `text` is user data, or a prefix of it cut by an ellipsis (`feat…`).

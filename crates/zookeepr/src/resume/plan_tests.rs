@@ -112,18 +112,6 @@ fn command_comes_back_as_a_shell_with_its_command_named() {
 }
 
 #[test]
-fn command_note_is_dim_and_neutralises_control_characters() {
-    assert_eq!(
-        command_note("cargo watch -x test"),
-        "\x1b[2mprevious command `cargo watch -x test` ended; not re-run\x1b[0m\r\n"
-    );
-    assert_eq!(
-        command_note("a\x1b]0;x\x07b\nc\u{9b}d"),
-        "\x1b[2mprevious command `a?]0;x?b?c?d` ended; not re-run\x1b[0m\r\n"
-    );
-}
-
-#[test]
 fn agent_resumes_from_the_table_never_the_stored_argv() {
     let claude = agent(1, "claude", U, 0);
     assert_eq!(

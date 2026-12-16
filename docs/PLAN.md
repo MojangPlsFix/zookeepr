@@ -321,7 +321,7 @@ Retry rules (D41): only **spawn failures** and **unsuccessful early resume exits
 |---|---|---|
 | `shell` | login shell with shell integration | `last_cwd` → start cwd → home |
 | `agent` | harness resume argv with stored session id, via login-shell wrapper; resume argv comes **only** from the built-in harness table (D41) | worktree path (Codex resume is cwd-scoped) |
-| `command` | fresh login shell with a dim line "previous command `…` ended; not re-run" | `last_cwd` |
+| `command` | fresh login shell with a `colors.muted` line "Previous command … ended; not re-run" (`copy.resumed_command_note`) | `last_cwd` |
 
 Order: all shells, then agents most-recently-active first, `max_parallel_agents = 2` at once; the next starts after the previous emits output or after 3 s. A missing worktree → `Stopped{worktree_missing}`. Only `Lost` terminals resume; `Exited` never auto-resume (D41). Agents spawned from the CLI while no app is attached use the last grid the app reported for that env (`core.json` `display.grid`), else 120×32 (M3.A10); other CLI terminals follow §Spawn size.
 
