@@ -157,6 +157,12 @@ name = "autostart"
 path = "tests/autostart.rs"
 required-features = ["gui"]
 
+# Daemons never register for autostart on Windows (M3.A13, AC-WSL-55): only the app's Run entry, only when enabled.
+[[test]]
+name = "autostart_windows"
+path = "tests/autostart_windows.rs"
+required-features = ["gui"]
+
 # `applog::init` (M1.D2): records, `ZOOKEEPR_LOG` and panics reach `app.log` in re-executed children; joins the
 # mutation suite.
 [[test]]
