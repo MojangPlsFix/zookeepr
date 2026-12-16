@@ -10,7 +10,8 @@ use std::sync::Arc;
 
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::model::{
-    AgentStatus, EnvId, EnvPath, GitStatus, Group, ProjectEvent, ProjectView, TermId, TermState, TerminalRec, Worktree,
+    AgentStatus, EnvId, EnvPath, GitStatus, Group, ProjectEvent, ProjectView, TermId, TermKind, TermState, TerminalRec,
+    Worktree,
 };
 
 use super::groups::Choices;
@@ -229,6 +230,67 @@ mod tests {
         assert_eq!(svc.set_terminal_status(&three, &working), Ok(true));
         assert_eq!(svc.workspace().terminals[2].status, working);
         assert_eq!(svc.set_terminal_status(&three, &working), Ok(false));
+    }
+
+    #[test]
+    fn agent_sessions_are_durable_and_never_shared() {
+        let fs = Arc::new(MapFs::default());
+        let file = PathBuf::from("/s/workspace.json");
+        let mut ws = Workspace::new(EnvId::Native, false);
+        ws.terminals = vec![
+            rec(1, TermState::Running),
+            rec(2, TermState::Running),
+            rec(3, TermState::Running),
+        ];
+        for t in &mut ws.terminals[..2] {
+            t.kind = TermKind::Agent {
+                harness: "codex".to_owned(),
+                session_id: String::new(),
+            };
+        }
+        fs.files().insert(file.clone(), to_bytes(&ws).unwrap());
+        let env = Env {
+            fs: fs.clone(),
+            clock: Arc::new(Zero),
+            pid: 1,
+        };
+        let (mut svc, _) = Service::open(env, file.clone(), EnvId::Native, false, || 7).unwrap();
+        let on_disk = |fs: &MapFs| -> Vec<TermKind> {
+            let doc: Workspace = serde_json::from_slice(&fs.files()[&file]).unwrap();
+            doc.terminals.into_iter().map(|t| t.kind).collect()
+        };
+        let session = |kinds: &[TermKind], at: usize| match &kinds[at] {
+            TermKind::Agent { session_id, .. } => session_id.clone(),
+            other => panic!("{other:?}"),
+        };
+        let (one, two, three) = (TermId::from_u32(1), TermId::from_u32(2), TermId::from_u32(3));
+
+        fs.fail.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(svc.set_agent_session(&one, "u").unwrap_err().code, ErrorCode::Internal);
+        assert_eq!(session(&on_disk(&fs), 0), "");
+        assert_eq!(session(&[svc.workspace().terminals[0].kind.clone()], 0), "");
+        fs.fail.store(false, std::sync::atomic::Ordering::SeqCst);
+
+        // Stored on disk when the call returns; the same id again is no change.
+        assert_eq!(svc.set_agent_session(&one, "u"), Ok(true));
+        assert_eq!(session(&on_disk(&fs), 0), "u");
+        let writes = fs.writes.load(std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(svc.set_agent_session(&one, "u"), Ok(false));
+        assert_eq!(fs.writes.load(std::sync::atomic::Ordering::SeqCst), writes);
+        // Another pane reporting the same id gets none; its own new id is taken; then the first pane's is cleared.
+        assert_eq!(svc.set_agent_session(&two, "u"), Ok(false));
+        assert_eq!(svc.set_agent_session(&two, "v"), Ok(true));
+        assert_eq!(svc.set_agent_session(&one, "v"), Ok(true));
+        assert_eq!(svc.set_agent_session(&two, "u"), Ok(true));
+        let kinds = on_disk(&fs);
+        assert_eq!(
+            (session(&kinds, 0), session(&kinds, 1)),
+            (String::new(), "u".to_owned())
+        );
+        // A shell has no session; an unknown terminal is an error.
+        assert_eq!(svc.set_agent_session(&three, "w"), Ok(false));
+        assert_eq!(on_disk(&fs)[2], TermKind::Shell);
+        assert!(svc.set_agent_session(&TermId::from_u32(9), "w").is_err());
     }
 
     #[test]
@@ -619,6 +681,26 @@ impl<I: FnMut() -> u32> Service<I> {
         let mut next = self.ws.clone();
         next.terminals[at].status = status.clone();
         self.swap_in(Durability::Debounced, next)?;
+        Ok(true)
+    }
+
+    /// An agent's captured session id (Codex, M3.A7), durable: resume reads it. An id another record already holds
+    /// is never bound twice (D40): this record's id is cleared instead. Returns whether it changed.
+    pub fn set_agent_session(&mut self, id: &TermId, session: &str) -> Result<bool, ErrorBody> {
+        let at = self.terminal_at(id)?;
+        let holds =
+            |rec: &TerminalRec| matches!(&rec.kind, TermKind::Agent { session_id, .. } if session_id == session);
+        let taken = self.ws.terminals.iter().any(|rec| rec.id != *id && holds(rec));
+        let wanted = if taken { "" } else { session };
+        match &self.ws.terminals[at].kind {
+            TermKind::Agent { session_id, .. } if session_id != wanted => {}
+            _ => return Ok(false),
+        }
+        let mut next = self.ws.clone();
+        if let TermKind::Agent { session_id, .. } = &mut next.terminals[at].kind {
+            wanted.clone_into(session_id);
+        }
+        self.swap_in(Durability::Sync, next)?;
         Ok(true)
     }
 

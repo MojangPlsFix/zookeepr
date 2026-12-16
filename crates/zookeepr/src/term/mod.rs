@@ -71,6 +71,8 @@ pub trait Records: Send + Sync {
     fn move_to(&self, id: &TermId, order: usize) -> Result<(), ErrorBody>;
     /// The agent status changed (M3.A1); debounced.
     fn set_status(&self, id: &TermId, status: &AgentStatus);
+    /// An agent pane reported its session id (Codex, M3.A7); durable. An id another record holds is not bound twice.
+    fn set_session(&self, id: &TermId, session: &str);
 }
 
 /// The daemon facts every new terminal needs.

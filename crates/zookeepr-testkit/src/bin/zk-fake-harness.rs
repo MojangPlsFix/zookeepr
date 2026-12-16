@@ -29,18 +29,19 @@ mod imp {
     use std::path::{Path, PathBuf};
     use std::process::{Command, Stdio};
     use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
-    use std::time::{Duration, Instant};
+    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
     use serde_json::{Value, json};
     use zookeepr_testkit::emit::ansi_mix;
     use zookeepr_testkit::fake_harness::{Mode, invocation, last_session, personality, session_line, version_line};
     use zookeepr_testkit::procs;
-    use zookeepr_testkit::script::{Cmd, osc, parse_plan, parse_script};
+    use zookeepr_testkit::script::{Cmd, osc, parse_plan, parse_script, registration};
 
     use super::sys;
 
     /// Variables recorded in `fake.log`.
-    const LOGGED_ENV: [&str; 8] = [
+    const LOGGED_ENV: [&str; 9] = [
+        "OSC7577_TOKEN",
         "PATH",
         "FOO",
         "ZOOKEEPR_TERMINAL_ID",
@@ -174,7 +175,11 @@ mod imp {
                         .map_err(|e| format!("no recorded 7577 fixture at {}: {e}", path.display()))?;
                     // The registered thread is a saved chat `codex resume <uuid>` reopens.
                     create_session(&self.home, &self.name, &uuid)?;
-                    self.out(&osc("7577", fixture.trim_end().replace("{uuid}", &uuid).as_str()))?;
+                    let time = SystemTime::now().duration_since(UNIX_EPOCH).map_err(err)?.as_secs();
+                    let token = std::env::var("OSC7577_TOKEN").ok();
+                    if let Some(body) = registration(&fixture, &uuid, self.pid, time, token.as_deref()) {
+                        self.out(&osc("7577", &body))?;
+                    }
                 }
                 Cmd::Print(text) => self.out(format!("{text}\n").as_bytes())?,
                 Cmd::Lines(n) => self.out(&zookeepr_testkit::emit::lines(n))?,

@@ -111,6 +111,8 @@ fn stale_vars_stripped() {
         ("WT_SESSION", "x"),
         ("WT_PROFILE_ID", "y"),
         ("VTE_VERSION", "7000"),
+        // An outer terminal's OSC 7577 token: a pane never reports to it (only Codex panes get one of their own).
+        ("OSC7577_TOKEN", "outer-terminal-token-0123"),
         ("KITTY_WINDOW_ID", "1"),
         ("KITTY_PID", "2"),
         ("GHOSTTY_RESOURCES_DIR", "/g"),

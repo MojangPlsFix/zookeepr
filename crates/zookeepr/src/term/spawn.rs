@@ -205,12 +205,13 @@ pub struct EnvFacts<'a> {
 }
 
 /// Whether `name` is a stale terminal variable that never reaches a terminal: `TERM_PROGRAM*`, `TMUX*`,
-/// `WT_SESSION`, `WT_PROFILE_ID`, `VTE_VERSION`, `KITTY_*`, `GHOSTTY_*` (PLAN §Terminal environment).
+/// `WT_SESSION`, `WT_PROFILE_ID`, `VTE_VERSION`, `KITTY_*`, `GHOSTTY_*`, and an outer terminal's `OSC7577_TOKEN`
+/// (Codex panes get their own, M3.A7) (PLAN §Terminal environment).
 pub fn is_stripped(os: Os, name: &str) -> bool {
     ["TERM_PROGRAM", "TMUX", "KITTY_", "GHOSTTY_"]
         .iter()
         .any(|prefix| os.starts_with(name, prefix))
-        || ["WT_SESSION", "WT_PROFILE_ID", "VTE_VERSION"]
+        || ["WT_SESSION", "WT_PROFILE_ID", "VTE_VERSION", "OSC7577_TOKEN"]
             .iter()
             .any(|wanted| os.is(name, wanted))
 }

@@ -532,15 +532,19 @@ fn requested_sources_and_flag_combinations() {
             ..existing("a", "x")
         },
         WorktreeCreate {
-            agent: Some("claude".into()),
-            ..ask("a")
-        },
-        WorktreeCreate {
             prompt: Some("hi".into()),
             ..ask("a")
         },
     ] {
         assert_eq!(requested(&bad).unwrap_err().code, ErrorCode::BadRequest, "{bad:?}");
+    }
+    let with_agent = |prompt: Option<&str>| WorktreeCreate {
+        agent: Some("claude".into()),
+        prompt: prompt.map(Into::into),
+        ..ask("a")
+    };
+    for agent in [with_agent(None), with_agent(Some("hi"))] {
+        assert_eq!(requested(&agent).unwrap(), requested(&ask("a")).unwrap());
     }
 }
 

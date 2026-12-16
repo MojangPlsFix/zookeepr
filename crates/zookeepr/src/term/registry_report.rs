@@ -51,6 +51,13 @@ impl Report {
         }
         status_changed(terminal, &info.status, &*self.host, &*self.records);
     }
+
+    /// The pane reported its harness session id (Codex, M3.A7): stored durably unless the tab was removed.
+    pub(super) fn session(&self, terminal: &TerminalId, session: &str) {
+        if !lock(&self.info).removed {
+            self.records.set_session(terminal, session);
+        }
+    }
 }
 
 /// Persists terminal `id`'s changed status, then publishes its `status` event.

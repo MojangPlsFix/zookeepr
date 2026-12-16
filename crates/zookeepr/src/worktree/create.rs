@@ -65,13 +65,11 @@ fn invalid_branch(message: String) -> ErrorBody {
 }
 
 /// The source the params ask for, before git is asked: `Local` holds the `--existing` name as written, which G4
-/// resolves later. `--existing` takes neither `--branch` nor `--from` (R14); an agent at creation starts with
-/// M3.A12.
+/// resolves later. `--existing` takes neither `--branch` nor `--from` (R14); `--prompt` needs `--agent` (the agent
+/// itself starts in the IO shell, M3.A12).
 pub fn requested(ask: &WorktreeCreate) -> Result<Source, ErrorBody> {
-    if ask.agent.is_some() || ask.prompt.is_some() {
-        return Err(ErrorBody::bad_request(
-            "starting an agent with worktree create is not available yet",
-        ));
+    if ask.agent.is_none() && ask.prompt.is_some() {
+        return Err(ErrorBody::bad_request("--prompt needs --agent"));
     }
     match (&ask.existing, &ask.branch, &ask.from) {
         (Some(_), Some(_), _) | (Some(_), _, Some(_)) => {

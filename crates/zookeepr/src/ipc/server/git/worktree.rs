@@ -13,8 +13,8 @@ use serde_json::Value;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::handshake::Caller;
 use zookeepr_proto::ids::{OpId, ProjectId, TerminalId};
-use zookeepr_proto::model::{EnvPath, ProjectKind, Worktree, worktree_id};
-use zookeepr_proto::msg::{EventBody, OpDone, OpOutcome, Reply, Response};
+use zookeepr_proto::model::{Creator, EnvPath, ProjectKind, Worktree, worktree_id};
+use zookeepr_proto::msg::{EventBody, OpDone, OpOutcome, Reply, Response, TerminalNew};
 use zookeepr_proto::worktree::{
     Branches, WorktreeBranches, WorktreeCreate, WorktreeCreated, WorktreeRemove, WorktreeRemoved,
 };
@@ -26,6 +26,7 @@ use crate::exec::{ExecError, ExecOutput, ExecRequest};
 use crate::git::porcelain;
 use crate::git::run::GitIo;
 use crate::git::{Runner, list};
+use crate::ipc::agent_ops;
 use crate::ipc::conn::{ClientQueue, encode};
 use crate::ipc::server::Shared;
 use crate::model::{PathStyle, Workspace, contains, normalize};
@@ -147,13 +148,25 @@ impl Git {
         record.ok_or_else(|| internal(format!("git does not list {path}")))
     }
 
-    /// `worktree.create`.
-    fn create(&self, shared: &Shared, params: &WorktreeCreate, caller: &Caller) -> Result<Value, ErrorBody> {
+    /// `worktree.create`. An `--agent` is planned before git is touched (a missing harness creates nothing, R8) and
+    /// started in its own tab in the new or reused worktree (M3.A12), recorded as created by `by`.
+    fn create(
+        &self,
+        shared: &Shared,
+        params: &WorktreeCreate,
+        caller: &Caller,
+        by: &Creator,
+    ) -> Result<Value, ErrorBody> {
         let (project, root, style) = {
             let guard = shared.projects.lock();
             let ws = guard.as_ref().ok_or_else(no_model)?.workspace();
             let (project, root) = target_project(ws, params.project.as_deref(), caller)?;
             (project, root, style(ws))
+        };
+        create::requested(params)?;
+        let agent = match &params.agent {
+            Some(key) => Some(agent_ops::plan(shared, key, params.prompt.as_deref(), &[])?),
+            None => None,
         };
         shared.holds.before_create();
         let mutation = self.mutation(&root);
@@ -172,12 +185,22 @@ impl Git {
             drop(guard);
             worktree.hidden = false;
         }
+        let agent_terminal = match &agent {
+            Some((harness, plan)) => {
+                let new = TerminalNew {
+                    cwd: Some(worktree.path.as_str().to_owned()),
+                    ..TerminalNew::default()
+                };
+                Some(agent_ops::start(shared, *harness, plan, new, by.clone())?.id)
+            }
+            None => None,
+        };
         let focused = params.focus
             && shared.hub.to_app(&app::focus_requested(
                 &shared.info.env.id,
                 Some(project),
                 Some(worktree.id.clone()),
-                None,
+                agent_terminal.clone(),
             ));
         value(&WorktreeCreated {
             created: made.created,
@@ -185,7 +208,7 @@ impl Git {
             base: made.base,
             fetched: made.fetched,
             worktree,
-            agent_terminal: None,
+            agent_terminal,
             persistence: shared.info.persistence(shared.hub.live()),
             focused,
         })
@@ -351,7 +374,7 @@ impl Git {
         let op_id = id.clone();
         let started = thread::Builder::new().name("zk-op".to_owned()).spawn(move || {
             let outcome = match &op {
-                LongOp::WorktreeCreate { params, caller } => worker.git.create(&worker, params, caller),
+                LongOp::WorktreeCreate { params, caller, by } => worker.git.create(&worker, params, caller, by),
                 LongOp::WorktreeRemove { params, caller } => worker.git.remove(&worker, params, caller),
             };
             finish(&worker, &op_id, outcome, &|reply| send(&client, reply));

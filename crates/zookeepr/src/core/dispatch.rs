@@ -369,11 +369,19 @@ impl ProjectOp {
 }
 
 /// A long operation (PLAN §Requests): answered with an op id at once, its result later on the same request id.
-/// `caller` is the connection's `hello` caller (the default project, `caller_inside`).
+/// `caller` is the connection's `hello` caller (the default project, `caller_inside`); `by` records the agent
+/// terminal a create starts (M3.A12).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LongOp {
-    WorktreeCreate { params: WorktreeCreate, caller: Caller },
-    WorktreeRemove { params: WorktreeRemove, caller: Caller },
+    WorktreeCreate {
+        params: WorktreeCreate,
+        caller: Caller,
+        by: Creator,
+    },
+    WorktreeRemove {
+        params: WorktreeRemove,
+        caller: Caller,
+    },
 }
 
 impl LongOp {
@@ -648,8 +656,11 @@ fn on_request(conn: &Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
         Method::WorktreeCreate | Method::WorktreeRemove => {
             let caller = caller(conn);
             let op = if method == Method::WorktreeCreate {
-                req.params::<WorktreeCreate>()
-                    .map(|params| LongOp::WorktreeCreate { params, caller })
+                req.params::<WorktreeCreate>().map(|params| LongOp::WorktreeCreate {
+                    params,
+                    caller,
+                    by: conn.creator(),
+                })
             } else {
                 req.params::<WorktreeRemove>()
                     .map(|params| LongOp::WorktreeRemove { params, caller })

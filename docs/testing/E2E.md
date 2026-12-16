@@ -180,7 +180,7 @@ script = "idle.zkfake"                # log, then block on ctl until EOF or a si
 | Command | Effect |
 |---|---|
 | `emit 7501 state=<s> app=<a> [msg="…"] [id=<child>]` | writes `ESC ] 7501 ; …  ESC \` (msg base64-encoded per the spec) |
-| `emit 7577 <uuid>` | writes the authenticated Codex saved-chat registration in the recorded fixture form (AC-AGENT-40); only sensible in a `codex` launch |
+| `emit 7577 <uuid>` | writes the authenticated Codex saved-chat registration in the recorded fixture form (AC-AGENT-40): `<h>/fake/7577.fixture` with `{uuid}`, `{uuid64}` (its base64), `{pid}`, `{time}` filled in and `{mac}` signed with the pane's `OSC7577_TOKEN` (no token: nothing is written, as with Codex); only sensible in a `codex` launch |
 | `emit 133 A\|B\|C\|D[;code]`, `emit 7 <path>`, `emit 2 <title>`, `emit 9 <text>`, `emit raw <escaped bytes>` | other OSC sequences and raw bytes |
 | `print <text>` / `lines <n>` | plain output; `lines` prints `1`…`n` |
 | `flood <bytes> <seed>` | the deterministic ANSI mix that `zk-emit` produces |

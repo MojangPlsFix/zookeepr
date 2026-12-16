@@ -76,6 +76,10 @@ impl Records for Book {
             rec.status = status.clone();
         }
     }
+
+    fn set_session(&self, id: &TermId, session: &str) {
+        lock(&self.log).push(format!("session {id} {session}"));
+    }
 }
 
 struct Events {

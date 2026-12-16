@@ -27,6 +27,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `zookeepr worktree create <name> --agent claude|codex|omp|pi [--prompt TEXT]` starts the agent in its own tab of
+  the new or reused worktree right away, with the prompt as its argument. A harness that is not installed fails with
+  `harness_not_found` before any branch or directory is made.
+- Codex agents on Linux and WSL remember their chat: the id Codex registers for its saved chat (OSC 7577,
+  authenticated per tab) is stored with the tab, and a chat switch inside Codex updates it. Two tabs never keep the
+  same chat.
 - `zookeepr agent spawn claude|codex|omp|pi [--prompt TEXT | --prompt-file FILE]` starts a coding agent in a new
   tab. Claude Code, omp and Pi get a fresh session id (returned as `session_id`) so they can be resumed later; Codex
   gets `--no-daemon` when the installed version supports it (`[agents] codex_no_daemon`). The prompt is passed on
