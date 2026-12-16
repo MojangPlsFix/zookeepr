@@ -67,8 +67,9 @@ Rules for contributors and coding agents working on zookeepr.
 - Every wave (a collection of merged tasks) gets two independent reviews before its PR merges: one by Claude Opus
   (`anthropic/claude-opus-5-5`) and one by GPT Astra (`openai-codex/gpt-6.3-astra:auto`), run in parallel on the
   same diff with the same brief (correctness, decisions/acceptance drift, Windows/WSL behaviour, test gaps, security).
-- Findings that make sense are fixed in the wave before merge; rejected ones are noted with the reason in the PR. If a
-  reviewer model is unavailable, say so in the PR and rerun that review when it is back.
+- Findings that make sense are fixed in the wave before merge; rejected ones are noted with the reason in the PR. If
+  Astra hits a token or usage limit, stop it and proceed on the Opus review (which is always awaited); say so in the
+  PR.
 - Subagent models by task: Opus for open debugging/design and conflict-heavy merges, Sonnet for well-specified
   features with finished ACs, Haiku (`scout`/`sonic`) for search, data collection and mechanical edits.
 
