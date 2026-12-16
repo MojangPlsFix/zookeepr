@@ -94,6 +94,11 @@ impl Host for Events {
         lock(&self.bodies).push(body.clone());
     }
 
+    fn to_app(&self, body: &EventBody) -> bool {
+        self.publish(body);
+        true
+    }
+
     fn set_live(&self, _live: u32) {}
 
     fn flush_at(&self, _key: u64, _at: Instant) {}

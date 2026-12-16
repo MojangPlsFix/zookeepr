@@ -38,6 +38,9 @@ pub use session::{Clock, Mark, Session, Sink, SystemClock, VtEvent};
 pub trait Host: Send + Sync {
     /// Publishes `body` to every subscriber.
     fn publish(&self, body: &EventBody);
+    /// Sends the app-only event `body` to the attached app; dropped when none is attached. Returns whether it was
+    /// sent.
+    fn to_app(&self, body: &EventBody) -> bool;
     /// `live` terminals are running now.
     fn set_live(&self, live: u32);
     /// Calls [`registry::Terminals::flush`] for `key` at or after `at`.

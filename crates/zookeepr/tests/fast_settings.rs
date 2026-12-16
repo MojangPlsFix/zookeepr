@@ -27,7 +27,8 @@ use zookeepr_proto::handshake::{PROTO, Persistence};
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::layout::{Env, Inputs, Layout, resolve};
 use zookeepr_proto::mgmt::StartClass;
-use zookeepr_proto::msg::{DaemonMsg, EventBody, Notify, Reply, Response, Rgb, decode_daemon_msg};
+use zookeepr_proto::msg::{DaemonMsg, EventBody, Reply, Response, Rgb, decode_daemon_msg};
+use zookeepr_proto::notify::Notify;
 
 const ENV_ID: &str = "native";
 

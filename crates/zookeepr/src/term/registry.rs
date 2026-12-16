@@ -96,6 +96,8 @@ struct Info {
     flush: Option<Instant>,
     /// The agent status (M3.A1), mirrored in the record.
     status: AgentStatus,
+    /// When this terminal last raised attention (M3.A11 rate limit), on the daemon's wall clock.
+    attention_ms: Option<u64>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -279,6 +281,7 @@ impl Terminals {
             removed: false,
             flush: None,
             status: AgentStatus::default(),
+            attention_ms: None,
         }));
         let key = {
             let mut inner = self.lock();

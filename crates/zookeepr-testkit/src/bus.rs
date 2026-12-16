@@ -1,7 +1,8 @@
 //! `FakeSessionBus` (testing/E2E.md §2.1, §2.6; M2.X3): a private `dbus-daemon --session` for the Linux tray suites
 //! (INT-15, E2E-16). It plays the desktop's tray host, a fake `org.kde.StatusNotifierWatcher` that can go away and
 //! come back, and clicks the app's StatusNotifierItem menu as a user would. An app launched with [`FakeSessionBus::env`]
-//! shows its real tray on this bus instead of the recorded one.
+//! shows its real tray on this bus instead of the recorded one. It also plays the desktop's notification server, a
+//! fake `org.freedesktop.Notifications` that records every `Notify` call (AC-NOTIF-16).
 //!
 //! `dbus-daemon` is a capability (`dbus`): [`FakeSessionBus::start`] returns `None` without it, and panics instead
 //! when the job declares `dbus` in `ZOOKEEPR_TEST_CAPS`.
@@ -28,6 +29,65 @@ pub struct FakeSessionBus {
     /// The watcher's connection while a tray host is present.
     watcher: Option<Connection>,
     items: Arc<Mutex<Vec<String>>>,
+    /// The notification server's connection (kept to keep the name owned).
+    _notifications: Connection,
+    notified: Arc<Mutex<Vec<NotifyCall>>>,
+}
+
+/// One `org.freedesktop.Notifications.Notify` call.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NotifyCall {
+    pub app_name: String,
+    pub app_icon: String,
+    pub summary: String,
+    pub body: String,
+    pub actions: Vec<String>,
+}
+
+/// The fake notification server: every `Notify` is recorded and gets the next id.
+struct Notifications {
+    calls: Arc<Mutex<Vec<NotifyCall>>>,
+}
+
+#[zbus::interface(name = "org.freedesktop.Notifications")]
+impl Notifications {
+    #[allow(clippy::too_many_arguments)]
+    fn notify(
+        &self,
+        app_name: &str,
+        _replaces_id: u32,
+        app_icon: &str,
+        summary: &str,
+        body: &str,
+        actions: Vec<String>,
+        _hints: HashMap<String, OwnedValue>,
+        _expire_timeout: i32,
+    ) -> u32 {
+        let mut calls = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
+        calls.push(NotifyCall {
+            app_name: app_name.to_owned(),
+            app_icon: app_icon.to_owned(),
+            summary: summary.to_owned(),
+            body: body.to_owned(),
+            actions,
+        });
+        u32::try_from(calls.len()).unwrap_or(u32::MAX)
+    }
+
+    fn close_notification(&self, _id: u32) {}
+
+    fn get_capabilities(&self) -> Vec<String> {
+        vec!["actions".to_owned(), "body".to_owned()]
+    }
+
+    fn get_server_information(&self) -> (String, String, String, String) {
+        (
+            "zk-fake".to_owned(),
+            "zookeepr".to_owned(),
+            "0".to_owned(),
+            "1.2".to_owned(),
+        )
+    }
 }
 
 /// The fake `org.kde.StatusNotifierWatcher`: a host is registered; items are recorded.
@@ -90,12 +150,23 @@ impl FakeSessionBus {
         let client = connection::Builder::address(address.as_str())
             .and_then(|b| b.build())
             .must("a client connection to the private bus");
+        let notified = Arc::<Mutex<Vec<NotifyCall>>>::default();
+        let server = Notifications {
+            calls: notified.clone(),
+        };
+        let notifications = connection::Builder::address(address.as_str())
+            .and_then(|b| b.serve_at("/org/freedesktop/Notifications", server))
+            .and_then(|b| b.name("org.freedesktop.Notifications"))
+            .and_then(|b| b.build())
+            .must("the fake notification server");
         let mut bus = FakeSessionBus {
             child,
             address,
             client,
             watcher: None,
             items: Arc::default(),
+            _notifications: notifications,
+            notified,
         };
         bus.add_host();
         Some(bus)
@@ -129,6 +200,11 @@ impl FakeSessionBus {
     /// The tray host goes away (the panel crashed or the session has none).
     pub fn remove_host(&mut self) {
         self.watcher = None;
+    }
+
+    /// Every `Notify` call so far, in order.
+    pub fn notify_calls(&self) -> Vec<NotifyCall> {
+        self.notified.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     /// Every item registration so far, in order (an item registers again with each new host).

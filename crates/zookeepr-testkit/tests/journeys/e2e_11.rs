@@ -1,5 +1,5 @@
-//! E2E-11 · Managed-terminal CLI without a reachable socket (M1: `zookeepr project list`; the `status` form and the
-//! usage reporter join in M3/M4). Each case runs as a command line typed into a real terminal and through
+//! E2E-11 · Managed-terminal CLI without a reachable socket (M1: `zookeepr project list`; M3: `zookeepr status`; the
+//! usage reporter joins in M4). Each case runs as a command line typed into a real terminal and through
 //! `Cli::managed` with that terminal's environment. Windows runs cases 1, 2 and 4 (no mode-000 directory there),
 //! typed into a PowerShell tab.
 
@@ -51,15 +51,19 @@ fn cases(inst: &Instance) -> Vec<Case> {
     cases
 }
 
-/// `zookeepr project list` as typed into the eval shell, with `ZOOKEEPR_SOCKET=<socket>` and `extra` for this
-/// one command.
-fn typed(socket: &Path, extra: &[(&str, &str)]) -> String {
+/// The verbs each case runs: the M1 one and the M3 `status` form (AC-SEC-17).
+const VERBS: [&[&str]; 2] = [&["project", "list"], &["status"]];
+
+/// `zookeepr <verb>` as typed into the eval shell, with `ZOOKEEPR_SOCKET=<socket>` and `extra` for this one
+/// command.
+fn typed(socket: &Path, extra: &[(&str, &str)], verb: &[&str]) -> String {
     let socket = socket.to_str().unwrap();
+    let verb = verb.join(" ");
     #[cfg(unix)]
     {
         use zookeepr_testkit::sh_quote;
         let vars: String = extra.iter().map(|(k, v)| format!("{k}={} ", sh_quote(v))).collect();
-        format!("ZOOKEEPR_SOCKET={} {vars}zookeepr project list", sh_quote(socket))
+        format!("ZOOKEEPR_SOCKET={} {vars}zookeepr {verb}", sh_quote(socket))
     }
     #[cfg(windows)]
     {
@@ -71,7 +75,7 @@ fn typed(socket: &Path, extra: &[(&str, &str)]) -> String {
             .collect();
         let unset: String = extra.iter().map(|(k, _)| format!("; Remove-Item env:{k}")).collect();
         format!(
-            "$zk_o = $env:ZOOKEEPR_SOCKET; $env:ZOOKEEPR_SOCKET = {}; {set}zookeepr project list; $env:ZOOKEEPR_SOCKET = $zk_o{unset}",
+            "$zk_o = $env:ZOOKEEPR_SOCKET; $env:ZOOKEEPR_SOCKET = {}; {set}zookeepr {verb}; $env:ZOOKEEPR_SOCKET = $zk_o{unset}",
             ps_quote(socket)
         )
     }
@@ -98,20 +102,22 @@ zk_journey! {
             let stale_before = socket_kind(&socket);
             j.step(
                 &format!("{case}: sandbox_denied, nothing spawned"),
-                &["AC-CLI-05", "AC-SEC-07", "AC-CORE-52"],
+                &["AC-CLI-05", "AC-SEC-07", "AC-SEC-17", "AC-CORE-52"],
                 || {
-                    let mut cli = Cli::managed(&inst, &tenv).socket(&socket).args(["project", "list"]);
-                    for (k, v) in &extra {
-                        cli = cli.env(k, *v);
-                    }
-                    let out = cli.run();
-                    assert_denied(out.assert_err("sandbox_denied"), case);
+                    for verb in VERBS {
+                        let mut cli = Cli::managed(&inst, &tenv).socket(&socket).args(verb.iter().copied());
+                        for (k, v) in &extra {
+                            cli = cli.env(k, *v);
+                        }
+                        let out = cli.run();
+                        assert_denied(out.assert_err("sandbox_denied"), &format!("{case} {verb:?}"));
 
-                    let typed = app.run_in_shell(stream, &typed(&socket, &extra));
-                    assert_eq!(typed.exit, 3, "{case} in the terminal: {typed:?}");
-                    let envelope = typed.json();
-                    assert_eq!(envelope["ok"], false);
-                    assert_denied(&envelope["error"], &format!("{case} in the terminal"));
+                        let typed = app.run_in_shell(stream, &typed(&socket, &extra, verb));
+                        assert_eq!(typed.exit, 3, "{case} {verb:?} in the terminal: {typed:?}");
+                        let envelope = typed.json();
+                        assert_eq!(envelope["ok"], false);
+                        assert_denied(&envelope["error"], &format!("{case} {verb:?} in the terminal"));
+                    }
 
                     assert_eq!(socket_kind(&socket), stale_before, "{case}: the socket path is untouched");
                     if case != "EACCES" {

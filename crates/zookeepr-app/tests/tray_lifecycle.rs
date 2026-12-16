@@ -1,7 +1,8 @@
 //! INT-15 tray lifecycle (M1.U23, M1.U24; D12): the real app (`AppDriver`, `--e2e-control stdio`) against one real
 //! daemon in an isolated `<h>`. Tray-only mode stays connected and shows what arrived meanwhile (AC-CORE-41), Quit
 //! leaves the cores running (AC-CORE-42), Quit and stop all stops them (AC-CORE-43), no tray host makes close quit
-//! (AC-CORE-44), and the login command line starts tray-only and connects (AC-CORE-45).
+//! (AC-CORE-44), and the login command line starts tray-only and connects (AC-CORE-45). The CLI form of tray-only
+//! mode: `zookeepr status` and `zookeepr terminal new` from a terminal (AC-CORE-51, M3.C1).
 //!
 //! On Linux the tray is the app's real StatusNotifierItem on a `FakeSessionBus` (its watcher is the tray host);
 //! Windows uses the recorded tray, whose host is always present. `dbus-daemon` is required on Linux.
@@ -105,6 +106,47 @@ fn tray_only_stays_connected() {
     app.wait(json!({"path": "$.window_open", "eq": true}));
     let state = app.wait(json!({"path": "$.tabs[0].id", "eq": id}));
     assert_eq!(state["tabs"].as_array().map(Vec::len), Some(1), "{state:#}");
+    assert_eq!(app.bridges(), bridges, "no reconnect");
+}
+
+/// AC-CORE-51: closed to the tray, `zookeepr status` in a terminal reports the app attached, unfocused, with no
+/// visible terminal; `zookeepr terminal new` is a tab once Open is chosen, over the same bridge.
+#[test]
+fn tray_only_cli_status_and_new() {
+    let inst = Instance::builder().build();
+    let host = Host::start();
+    let mut app = launch(&inst, &host, &[]);
+    connected(&mut app);
+    let bridges = app.bridges();
+    app.window_close();
+    app.wait(json!({"path": "$.window_open", "eq": false}));
+
+    let block = BlockHandle::new(&inst);
+    let caller = block_terminal(&inst, &block);
+    let managed = || {
+        inst.cli()
+            .env("ZOOKEEPR_SOCKET", inst.socket().to_str().expect("UTF-8"))
+            .env("ZOOKEEPR_TERMINAL_ID", caller.as_str())
+    };
+    let status = managed().arg("status").run().assert_ok().clone();
+    assert_eq!(status["core"]["app_attached"], true, "{status}");
+    assert_eq!(status["app"]["focused"], false, "{status}");
+    assert!(status["app"].get("visible_terminal").is_none(), "{status}");
+    assert_eq!(status["caller"]["terminal"], caller.as_str());
+
+    let exe = inst.helper("zk-test-block");
+    let created = managed()
+        .args(["terminal", "new", "--", exe.to_str().expect("UTF-8"), &block.arg()])
+        .run()
+        .assert_ok()
+        .clone();
+    let id = created["id"].as_str().expect("id").to_owned();
+    assert_eq!(created["focused"], false);
+    app.tray("open");
+    app.wait(json!({"path": "$.window_open", "eq": true}));
+    // The caller's tab, then the new one.
+    let state = app.wait(json!({"path": "$.tabs[1].id", "eq": id}));
+    assert_eq!(state["tabs"][0]["id"], caller.as_str(), "{state:#}");
     assert_eq!(app.bridges(), bridges, "no reconnect");
 }
 

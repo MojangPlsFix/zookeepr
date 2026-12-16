@@ -14,6 +14,7 @@ use crate::error::ErrorBody;
 use crate::handshake::{Hello, Persistence, Refused, Welcome};
 use crate::ids::{OpId, ProjectId, TerminalId, WorktreeId};
 use crate::mgmt::CoreStatus;
+use crate::notify::{Attention, Notify};
 
 /// The wire `status` request: `{}` → [`StatusResult`]. Distinct from `core.status` and outside the management
 /// envelope, so a client of a mismatched `proto` cannot use it.
@@ -109,6 +110,9 @@ pub enum EventBody {
     Activity { terminal: TerminalId },
     #[serde(rename = "notify")]
     Notify(Notify),
+    /// An agent asks for the user (M3.A11); app-only, like `focus_requested`.
+    #[serde(rename = "attention")]
+    Attention(Attention),
     /// Sent only to the current app connection; dropped when none is attached, never queued.
     #[serde(rename = "focus_requested")]
     FocusRequested(FocusRequested),
@@ -136,16 +140,6 @@ pub enum RecordKind {
     Project,
     Worktree,
     Terminal,
-}
-
-/// `notify` (OSC 9/777, `zookeepr notify`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Notify {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub terminal: Option<TerminalId>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
-    pub body: String,
 }
 
 /// `focus_requested`.

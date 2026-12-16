@@ -7,12 +7,13 @@ use std::time::Instant;
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::{AgentStatus, TermState};
 use zookeepr_proto::msg::{EventBody, InputRejected};
+use zookeepr_proto::notify::Attention;
 
 use super::super::session::{Mark, Sink, VtEvent};
 use super::super::{Facts, Host, Records};
 use super::{Info, lock, record, upsert};
 use crate::pty::Exit;
-use crate::status::{self, Event};
+use crate::status::{self, Event, attention};
 
 /// A terminal's sink: input refusals, notifications and activity become events; the end, title and cwd update
 /// its record (published as an `upsert`).
@@ -38,18 +39,29 @@ impl Report {
         }
     }
 
-    /// Applies a status `event`; a change is persisted and published, and a result the user watches is seen at
-    /// once. Every known harness reports `done` (`research/agents.md` §Orca matrix).
+    /// Applies a status `event`; a change is persisted and published, a result the user watches is seen at once,
+    /// and an attention it raises (M3.A11) goes to the attached app after the `status` event. Every known harness
+    /// reports `done` (`research/agents.md` §Orca matrix).
     fn status(&self, terminal: &TerminalId, event: Event<'_>) {
         let now = self.host.wall_ms();
         let mut info = lock(&self.info);
-        if info.removed || !status::apply(&mut info.status, event, true, now) {
+        if info.removed {
             return;
         }
-        if self.host.watched(terminal) {
-            status::apply(&mut info.status, Event::Seen, true, now);
+        let Info {
+            status, attention_ms, ..
+        } = &mut *info;
+        let applied = attention::apply(status, event, true, || self.host.watched(terminal), attention_ms, now);
+        if !applied.changed {
+            return;
         }
-        status_changed(terminal, &info.status, &*self.host, &*self.records);
+        status_changed(terminal, status, &*self.host, &*self.records);
+        if let Some(reason) = applied.attention {
+            self.host.to_app(&EventBody::Attention(Attention {
+                terminal: terminal.clone(),
+                reason,
+            }));
+        }
     }
 }
 
