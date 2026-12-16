@@ -400,7 +400,12 @@ fn headless_spawn_grid() {
     let inst = instance(Instance::builder());
     let cwd = src(&inst);
     let size = |r: &Value| {
-        let read = inst.cli().args(["terminal", "read", &terminal_id(r)]).run().assert_ok().clone();
+        let read = inst
+            .cli()
+            .args(["terminal", "read", &terminal_id(r)])
+            .run()
+            .assert_ok()
+            .clone();
         (read["cols"].as_u64(), read["rows"].as_u64())
     };
     let fresh = spawn(&inst, &["claude", "--cwd", &cwd]);

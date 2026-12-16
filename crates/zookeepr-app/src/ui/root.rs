@@ -22,7 +22,8 @@
 //!
 //! Config (M1.U19, M1.U20): the keymap comes from `[keys]` of the [`AppConfig`] global and is rebuilt, with the
 //! rail, after every applied reload (`config.reload`, or a focus with a changed file). The rail lists the
-//! discovered distros; a stopped one is never connected until the user confirms its start from the panel notice
+//! discovered distros; at start a stopped one connects (boots) only when its snapshot had live agents or it is the
+//! selected environment (D42, `vm/boot.rs`), afterwards only once the user confirms its start from the panel notice
 //! (M1.U16, M1.U17, D37), and a connecting one shows `Starting <env>` (AC-STATE-07). Without the global (fixtures,
 //! tests) the defaults apply and only the given environments exist.
 //!

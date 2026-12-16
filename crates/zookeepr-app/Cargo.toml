@@ -115,6 +115,11 @@ path = "tests/vm_boundary.rs"
 name = "fast_env_snapshot"
 path = "tests/env_snapshot.rs"
 
+# `vm/boot.rs` (M3.A13): the D42 boot rule and the snapshot's live-agent flag; hermetic, so it joins the mutation suite.
+[[test]]
+name = "fast_wsl_boot_policy"
+path = "tests/wsl_boot_policy.rs"
+
 # `vm/config.rs` (M1.U20): template, unknown keys, round-trips, reload decisions; hermetic, so it joins the mutation suite.
 [[test]]
 name = "fast_config"

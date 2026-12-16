@@ -1,6 +1,7 @@
 //! The root's connections (M1.U12, M1.U15, M1.U21): building the root, starting the session with one [`EnvConn`]
-//! per environment, adding discovered distros after a config reload, link spawn and reconnect backoff, applying
-//! each environment's updates, and refreshing the phase banner and the rail.
+//! per environment, which of them connect at start (the D42 boot rule, M3.A13), adding discovered distros after a
+//! config reload, link spawn and reconnect backoff, applying each environment's updates, and refreshing the phase
+//! banner and the rail.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -29,7 +30,7 @@ use crate::vm::metrics::TerminalFont;
 use crate::vm::rail::{Distro, EnvState, NATIVE_ID, RailInput, RailModel, wsl_env_id};
 use crate::vm::tabs::{Chrome, PendingTabs, StripInput};
 use crate::vm::ui_state::{UiState, UiStore};
-use crate::vm::{env_chooser, panel as panel_vm};
+use crate::vm::{boot, env_chooser, panel as panel_vm};
 
 impl RootView {
     /// `ui` is the loaded `ui.json`; `store` is `None` where nothing may be persisted (fixtures, tests).
@@ -137,10 +138,8 @@ impl RootView {
         let pump = tray_life::pump(inbox.clone(), cx);
         let retry = conns.iter().map(|_| None).collect();
         let count = conns.len();
-        let linked = conns
-            .iter()
-            .map(|c| env_chooser::connects(discovered(&c.spec.id, cx), false))
-            .collect();
+        // Decided below by the boot rule, once the snapshots and the selection are known.
+        let linked = vec![false; count];
         self.session = Some(Session {
             inbox,
             envs: conns,
@@ -173,6 +172,12 @@ impl RootView {
         // The environment selected when the app last ran, while it is listed (AC-RAIL-19).
         s.selected = self.ui.start_env(s.envs.iter().map(|e| e.spec.id.as_str()));
         let (selected, count) = (s.selected, s.envs.len());
+        // D42: running environments, distros whose snapshot had live agents, and the selected one.
+        for (env, conn) in s.envs.iter().enumerate() {
+            let id = conn.spec.id.as_str();
+            let live = s.snapshots.as_ref().is_some_and(|snaps| snaps.had_live_agents(id));
+            s.linked[env] = boot::connects_at_start(discovered(id, cx), live, env == selected);
+        }
         self.feed_tree(selected, cx);
         for env in 0..count {
             self.spawn_link(env, cx);

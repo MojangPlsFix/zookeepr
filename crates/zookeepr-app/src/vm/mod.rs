@@ -4,6 +4,7 @@
 
 pub mod attach_plan;
 pub mod autostart;
+pub mod boot;
 pub mod close;
 pub mod config;
 pub mod conn_state;

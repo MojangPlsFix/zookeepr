@@ -513,7 +513,14 @@ fn add_repo(home: &Home) -> String {
     std::fs::create_dir_all(&repo).expect("repo dir");
     let git = |args: &[&str]| {
         let status = Command::new("git")
-            .args(["-c", "user.name=zk", "-c", "user.email=zk@example.invalid", "-c", "init.defaultBranch=main"])
+            .args([
+                "-c",
+                "user.name=zk",
+                "-c",
+                "user.email=zk@example.invalid",
+                "-c",
+                "init.defaultBranch=main",
+            ])
             .args(args)
             .current_dir(&repo)
             .env("HOME", home.root.join("fakehome"))
