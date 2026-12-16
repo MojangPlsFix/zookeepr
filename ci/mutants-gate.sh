@@ -44,9 +44,12 @@ case $(realpath "$TMPDIR")/ in
 esac
 export GHOSTTY_VT_LIB_DIR=${GHOSTTY_VT_LIB_DIR:-$PWD/target/ghostty-vt}
 # MUTANTS_SKIP_VT_LIB=1: the tree under test is a fixture that does not link libghostty-vt (the canary, the selftests).
-if [[ -z ${MUTANTS_SKIP_VT_LIB:-} && ! -f $GHOSTTY_VT_LIB_DIR/x86_64-linux-gnu/lib/libghostty-vt.a ]]; then
-    just vt-lib x86_64-linux-gnu
-fi
+# Built only before a build: a diff without mutants needs none (the Zig build takes minutes).
+vt_lib() {
+    if [[ -z ${MUTANTS_SKIP_VT_LIB:-} && ! -f $GHOSTTY_VT_LIB_DIR/x86_64-linux-gnu/lib/libghostty-vt.a ]]; then
+        just vt-lib x86_64-linux-gnu
+    fi
+}
 # Test binaries run under an address-space limit (ci/mutants-limit-mem.sh): a mutant that loops while pushing into a
 # Vec must fail its test, not starve the machine (cargo-mutants' timeout only fires after seconds of allocation).
 export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/mutants-limit-mem.sh
@@ -55,9 +58,15 @@ mkdir -p "$out"
 
 command -v jq >/dev/null || { echo "mutants-gate: jq is required" >&2; exit 1; }
 
+# cargo-mutants never copies a gitignored path, target/ included: copying target/ means copying every ignored file
+# (in CI that is third_party/ and the restored target/; mutants.out and .git stay out).
+copy_args=(--copy-target="$copy_target")
+if [[ $copy_target == true ]]; then copy_args+=(--gitignore=false); fi
+
 run_mutants() {
+    vt_lib
     set +e
-    cargo mutants --output "$out" --jobs "${MUTANTS_JOBS:-2}" --copy-target="$copy_target" "$@"
+    cargo mutants --output "$out" --jobs "${MUTANTS_JOBS:-2}" "${copy_args[@]}" "$@"
     rc=$?
     set -e
 }
@@ -79,6 +88,12 @@ pr)
     cat "$diff_src" >"$diff"
     if [[ ! -s $diff ]]; then
         echo "mutants-gate: empty diff, nothing to mutate"
+        exit 0
+    fi
+    # No mutant in this diff (or this shard of it): nothing to build. A listing error falls through to the real run,
+    # which reports it.
+    if listing=$(cargo mutants --list --in-diff "$diff" "$@") && [[ -z $listing ]]; then
+        echo "mutants-gate: pass (no mutants in the changed code)"
         exit 0
     fi
     run_mutants --in-diff "$diff" "$@"
@@ -110,6 +125,7 @@ deps)
     # The build of a mutant: the same cargo arguments (.cargo/mutants.toml `additional_cargo_args`) and environment.
     mapfile -t args < <(sed -n 's/^additional_cargo_args *= *\[\([^]]*\)\].*/\1/p' .cargo/mutants.toml | grep -o '"[^"]*"' | tr -d '"')
     ((${#args[@]})) || { echo "mutants-gate: no additional_cargo_args in .cargo/mutants.toml" >&2; exit 1; }
+    vt_lib
     cargo nextest run --no-run --workspace "${args[@]}"
     ;;
 *) usage ;;
