@@ -144,8 +144,9 @@ pub(super) struct Tab {
 impl Tab {
     /// The OSC 7501 report the tab's program prints before its screen: its status word, the harness's `app` value
     /// (the app draws the harness icon from it) and its message.
+    /// `resuming` is no report but the core's own resume state (M3.A8): its tab reports nothing.
     pub(super) fn status_report(&self) -> Option<Vec<u8>> {
-        let word = self.status.as_ref()?;
+        let word = self.status.as_ref().filter(|word| *word != "resuming")?;
         let mut pairs = vec![("state".to_owned(), word.clone())];
         let app = match self.harness.as_deref() {
             Some("claude") => Some("claude-code"),

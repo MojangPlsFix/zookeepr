@@ -387,7 +387,7 @@ mod tests {
         assert_eq!(t.project_count("p_x"), None);
         let t = TreeStatus::new(&worktrees, [("/p2/d", Some(Working), None), ("/p2/d", Some(Idle), None)]);
         assert_eq!(t.glyph("w_d"), Some(Working));
-        assert!(t.shows(Working) && t.shows(Idle) && !t.shows(Blocked));
+        assert!(t.shows(Working) && !t.shows(Idle) && !t.shows(Blocked));
         assert_eq!(TreeStatus::new(&worktrees, [("/p2/d", None, None)]), TreeStatus::default());
         assert_eq!(TreeStatus::new(&worktrees, []), TreeStatus::default());
     }

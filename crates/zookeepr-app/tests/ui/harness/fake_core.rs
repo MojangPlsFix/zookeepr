@@ -322,6 +322,7 @@ impl FakeCore {
             let mut screen = screen_path(&tab.screen);
             assert!(screen.is_file(), "{base_id}: no screen {}", screen.display());
             let report = tab.status_report();
+            let report_sent = report.is_some();
             if tab.osc_title.is_some() || report.is_some() {
                 // The program sets its title (OSC 0) and reports its status, then draws the fixture screen.
                 let mut bytes = tab
@@ -352,7 +353,7 @@ impl FakeCore {
                 .to_owned();
             let vt = std::fs::read_to_string(&screen).unwrap_or_else(|e| panic!("screen {}: {e}", screen.display()));
             screens.insert(id.clone(), screen_lines(&vt));
-            if tab.status.is_some() {
+            if report_sent {
                 agents += 1;
                 client.await_status(&id);
                 if tab.seen == Some(true) {

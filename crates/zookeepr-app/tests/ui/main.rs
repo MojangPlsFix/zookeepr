@@ -29,6 +29,7 @@ mod projects;
 mod rail;
 mod root_wiring;
 mod smoke;
+mod stat;
 mod state;
 mod state_banner;
 mod state_config;

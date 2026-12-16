@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use gpui::{Context, Window};
+use gpui::{AppContext as _, Context, Window};
 use zookeepr_proto::msg::TerminalInfo;
 
 use super::RootView;
@@ -35,6 +35,13 @@ pub(super) fn tab_msg(t: &TerminalInfo) -> Option<String> {
 pub(super) struct SpinnerState {
     zero: Option<Instant>,
     timer: Option<gpui::Task<()>>,
+}
+
+impl SpinnerState {
+    /// Cancels the timer (the window went away).
+    pub(super) fn stop(&mut self) {
+        self.timer = None;
+    }
 }
 
 impl RootView {
@@ -98,12 +105,14 @@ impl RootView {
             return;
         }
         let executor = cx.background_executor().clone();
-        self.spinner.timer = Some(cx.spawn(async move |this, cx| {
+        let handle = window.window_handle();
+        // Ends with the window (closed to the tray) even before the root hears of it.
+        self.spinner.timer = Some(cx.spawn(async move |_, cx| {
             loop {
                 let wait = status_vm::next_step_in(elapsed_ms(zero, executor.now()));
                 executor.timer(Duration::from_millis(wait)).await;
                 let deg = status_vm::spinner_deg(elapsed_ms(zero, executor.now()), false);
-                if this.update(cx, |_, cx| cx.set_global(Spinner { deg })).is_err() {
+                if cx.update_window(handle, |_, _, cx| cx.set_global(Spinner { deg })).is_err() {
                     break;
                 }
             }
