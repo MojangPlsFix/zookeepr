@@ -27,6 +27,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Terminals lost to a crash, reboot, `core restart` or SIGTERM come back on the next start: shells as a login shell
+  in their last directory, agents through their harness's resume of the stored session, and commands as a fresh
+  shell that says the command was not run again. Shells start first, then agents two at a time; a failing resume is
+  retried a few times, then stopped. `[resume] enabled = false` turns this off.
+- Safe mode: after three crashes within five minutes nothing resumes until `zookeepr agent resume --all`, which
+  also resumes what was held back; `zookeepr agent resume <terminal>` restarts one terminal now.
 - `zookeepr agent spawn claude|codex|omp|pi [--prompt TEXT | --prompt-file FILE]` starts a coding agent in a new
   tab. Claude Code, omp and Pi get a fresh session id (returned as `session_id`) so they can be resumed later; Codex
   gets `--no-daemon` when the installed version supports it (`[agents] codex_no_daemon`). The prompt is passed on

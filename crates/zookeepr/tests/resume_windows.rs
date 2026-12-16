@@ -48,9 +48,15 @@ fn no_duplicate_after_daemon_kill() {
     inst.start_daemon_direct();
     let resumed = wait_for("the resume launch", PATIENCE, || launches(&inst, &t).get(1).cloned());
     let args: Vec<String> = serde_json::from_value(resumed["argv"].clone()).unwrap();
-    assert_eq!((resumed["name"].as_str(), args), (Some("claude"), vec!["--resume".to_owned(), u]));
+    assert_eq!(
+        (resumed["name"].as_str(), args),
+        (Some("claude"), vec!["--resume".to_owned(), u])
+    );
     // The resumed process logged its start after the old one was gone: the job ended it with the daemon.
-    assert!(!procs::alive(old, old_start), "the old claude.exe {old} survived the daemon");
+    assert!(
+        !procs::alive(old, old_start),
+        "the old claude.exe {old} survived the daemon"
+    );
     let new = pid(&resumed);
     let new_start = procs::start_time(new).expect("the resumed claude.exe runs");
     assert!(procs::alive(new, new_start));

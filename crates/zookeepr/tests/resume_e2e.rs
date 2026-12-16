@@ -165,7 +165,9 @@ fn codex_ambiguous_resume_last_labelled() {
     let cwd = dir(&inst, "src/w");
     let r = ok(&inst, &["agent", "spawn", "codex", "--cwd", &cwd]);
     let t = r["terminal"]["id"].as_str().unwrap().to_owned();
-    wait_for("the first launch", PATIENCE, || (launches(&inst, &t).len() == 1).then_some(()));
+    wait_for("the first launch", PATIENCE, || {
+        (launches(&inst, &t).len() == 1).then_some(())
+    });
     assert_eq!(record(&inst, &t)["kind"]["session_id"], "");
     assert!(record(&inst, &t).get("session_ambiguous").is_none());
     crash(&inst);
@@ -447,7 +449,9 @@ fn crash_loop(inst: &Instance) -> (String, String, String) {
     let r = ok(inst, &["agent", "spawn", "claude", "--cwd", &cwd]);
     let agent = r["terminal"]["id"].as_str().unwrap().to_owned();
     let u = r["session_id"].as_str().unwrap().to_owned();
-    wait_for("the agent", PATIENCE, || (launches(inst, &agent).len() == 1).then_some(()));
+    wait_for("the agent", PATIENCE, || {
+        (launches(inst, &agent).len() == 1).then_some(())
+    });
     for _ in 0..3 {
         crash(inst);
     }

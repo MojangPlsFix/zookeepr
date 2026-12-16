@@ -44,8 +44,14 @@ mod tests {
 
     #[test]
     fn own_process_has_a_start_time_on_linux() {
-        let own = pid_start(std::process::id());
-        assert_eq!(own.is_some(), cfg!(target_os = "linux"));
-        assert_eq!(pid_start(std::process::id()), own);
+        let me = std::process::id();
+        let own = pid_start(me);
+        if cfg!(target_os = "linux") {
+            let stat = std::fs::read_to_string("/proc/self/stat").unwrap();
+            assert_eq!(own, Some((me, stat_start(&stat).unwrap())));
+        } else {
+            assert_eq!(own, None);
+        }
+        assert_eq!(pid_start(u32::MAX), None);
     }
 }

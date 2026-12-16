@@ -229,10 +229,10 @@ fn close_stop_remove_cancel_backoff() {
     }
     // Cancelling a queued terminal (closed before its turn) drops it from both queues.
     let mut sched = Sched::new(1);
-    sched.queue(ids(&[1]), ids(&[2, 3]));
+    sched.queue(ids(&[1, 4]), ids(&[2, 3]));
     sched.cancel(&id(1));
     sched.cancel(&id(2));
-    assert_eq!(sched.due(0), ids(&[3]));
+    assert_eq!(sched.due(0), ids(&[4, 3]));
     // Its early-exit window is gone too.
     sched.launched(&id(3), 0);
     sched.cancel(&id(3));
