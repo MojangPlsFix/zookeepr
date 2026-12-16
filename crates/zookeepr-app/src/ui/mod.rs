@@ -18,6 +18,7 @@ pub mod projects;
 pub mod rail;
 pub mod root;
 pub mod sprites;
+pub mod status;
 pub mod tabs;
 pub mod terminal_view;
 pub mod test_ids;

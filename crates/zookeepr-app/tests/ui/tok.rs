@@ -147,6 +147,8 @@ fn ac_tok_01_root_chrome_uses_only_neutral_tokens() {
                 .filter_map(|node| node.get("color")?.as_str())
                 .map(|swatch| Rgb::parse(spec.raw["swatches"][swatch].as_str().expect("swatch")).expect("hex"));
             neutrals.extend(tints);
+            // The six status colours (agent glyphs, the rail badge, a collapsed project's count).
+            neutrals.extend(spec.status.values().copied());
             // The terminal's grid shows the program's colours; the chrome is everything around it.
             for id in ["c3-main", "c3-collapsed"] {
                 Scenario::new(id).render().scan_region(None, &neutrals, &["term"]);

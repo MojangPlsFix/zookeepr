@@ -252,6 +252,15 @@ fn bound(scenario: &str) -> Vec<String> {
             copy("empty_projects_action"),
             copy("section_projects"),
         ],
+        "f3-confirm" => vec![
+            copy("confirm_title_working"),
+            fill(
+                "confirm_body_working",
+                &[("harness", "Codex"), ("worktree", "Login rework")],
+            ),
+            copy("modal_cancel"),
+            copy("confirm_action_close_tab"),
+        ],
         other => panic!("AC-COPY-10: no [copy] binding for {other}"),
     }
 }
@@ -279,7 +288,7 @@ fn copy_audit(name: &str, scenario: &str) {
     });
 }
 
-const COVERED: [&str; 13] = [
+const COVERED: [&str; 14] = [
     "c3-main",
     "c3-filter",
     "c3-collapsed",
@@ -293,6 +302,7 @@ const COVERED: [&str; 13] = [
     "f3-new-worktree",
     "f3-reuse",
     "f3-empty",
+    "f3-confirm",
 ];
 
 #[test]
@@ -818,4 +828,14 @@ fn ac_copy_11_f3_reuse() {
 #[test]
 fn ac_copy_11_f3_empty() {
     one_state_per_frame("ac_copy_11_f3_empty", "f3-empty");
+}
+
+#[test]
+fn ac_copy_01_02_05_06_07_10_f3_confirm() {
+    copy_audit("ac_copy_01_02_05_06_07_10_f3_confirm", "f3-confirm");
+}
+
+#[test]
+fn ac_copy_11_f3_confirm() {
+    one_state_per_frame("ac_copy_11_f3_confirm", "f3-confirm");
 }

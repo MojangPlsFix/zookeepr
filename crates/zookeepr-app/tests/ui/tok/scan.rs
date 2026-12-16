@@ -376,7 +376,7 @@ fn chrome_scans(name: &str, scenario: &str) {
 }
 
 /// The scenarios the tests below cover, one each.
-const COVERED: [&str; 13] = [
+const COVERED: [&str; 14] = [
     "c3-main",
     "c3-filter",
     "c3-collapsed",
@@ -390,6 +390,7 @@ const COVERED: [&str; 13] = [
     "f3-new-worktree",
     "f3-reuse",
     "f3-empty",
+    "f3-confirm",
 ];
 
 #[test]
@@ -455,6 +456,11 @@ fn ac_tok_02_04_10_f3_new_worktree() {
 #[test]
 fn ac_tok_02_04_10_f3_reuse() {
     chrome_scans("ac_tok_02_04_10_f3_reuse", "f3-reuse");
+}
+
+#[test]
+fn ac_tok_02_04_10_f3_confirm() {
+    chrome_scans("ac_tok_02_04_10_f3_confirm", "f3-confirm");
 }
 
 #[test]

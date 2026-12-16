@@ -240,6 +240,7 @@ impl RootView {
 
 impl Render for RootView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_spinner(window, cx);
         let tree = self.render_tree(window, cx);
         // Linux client-side decorations resize from the window edges (M1.U5).
         titlebar::resize_frame(tree, window)

@@ -730,6 +730,35 @@ fn ac_key_13_upserts_only_refresh_the_lists() {
     assert_eq!(c.on_item(link, upsert, 3), [Update::Projects]);
 }
 
+/// A `status` event lands on its terminal's record; one for an unknown terminal or with a malformed payload changes
+/// nothing.
+#[test]
+fn status_events_update_the_terminal_record() {
+    let (mut c, _rx, link) = conn();
+    c.on_item(link, welcome(Persistence::Durable), 1);
+    c.on_item(link, ok(3, json!({"seq": 0})), 2);
+    c.on_item(link, ok(4, json!([info("t_1")])), 2);
+    let status = |terminal: &str, status: Value| {
+        event(EventBody::Status {
+            terminal: terminal.parse().unwrap(),
+            status,
+        })
+    };
+    let blocked = json!({"word": "blocked", "msg": "Allow?", "seq": 1, "since_ms": 7, "state": "blocked"});
+    assert_eq!(c.on_item(link, status("t_1", blocked), 3), [Update::Terminals]);
+    let view = c.terminals[0].status.as_ref().expect("the status landed");
+    assert_eq!(
+        (view.state, view.status.msg.as_deref(), view.status.since_ms),
+        (Some(zookeepr_proto::model::Shown::Blocked), Some("Allow?"), 7)
+    );
+    assert!(c.on_item(link, status("t_2", json!({"state": "done"})), 3).is_empty());
+    assert!(c.on_item(link, status("t_1", json!({"state": 3})), 3).is_empty());
+    assert_eq!(
+        c.terminals[0].status.as_ref().map(|v| v.state),
+        Some(Some(zookeepr_proto::model::Shown::Blocked))
+    );
+}
+
 /// M1.U14: closing a running tab reads the terminals again; the answer carries the program in front.
 #[test]
 fn close_check_refreshes_the_foreground_program() {

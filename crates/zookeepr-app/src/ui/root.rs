@@ -79,6 +79,8 @@ mod render;
 mod session;
 /// The environment snapshots (`envs/*.json`, M2.D2).
 mod snapshots;
+/// Agent status: glyphs, badges, the spinner timer (M3.U3, M3.U4, M3.U10).
+mod status;
 mod tabs;
 /// Closing the window without dropping the root (M1.U23): binding to a window, tray-only event handling.
 mod tray_life;
@@ -384,6 +386,8 @@ pub struct RootView {
     editing: editing::Editing,
     /// The create/remove notice above the terminal (M2.U3, `term.notice`).
     notice: Option<crate::vm::remove::Notice>,
+    /// The working glyph's timer (M3.U10).
+    spinner: status::SpinnerState,
 }
 
 impl RootView {

@@ -1,0 +1,86 @@
+# docs/ui/FIXTURES.md `s-all-statuses`: s-branch-families + one tab per display state. `w_fix_pty` gets an unseen
+# error, `w_pty_spike` a resuming omp, `w_log_replay` an idle pi; `w_ui_mockups` adds working, done (unseen), idle,
+# error (unseen) and resuming tabs; `t_dot_pi` turns blocked and `p_dotfiles` stays collapsed; `t_zsh` and `t_nvim`
+# keep no status. All six glyphs and colours in the tree, the tabs and the Agents list; collapsed dotfiles shows the
+# blocked count `1` (AC-TREE-21); shells draw no glyph.
+id = "s-all-statuses"
+available = "M3"
+base = "base-c3"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]
+
+[[delta]]
+op = "set"
+id = "p_herdr_app"
+fields = { order = ["w_herdr_main", "w_scrollback_log", "w_feat_search", "w_feat_tabs", "w_fix_resize", "w_fix_utf8"] }
+
+[[delta]]
+op = "insert"
+table = "worktree"
+fields = { id = "w_feat_search", project = "p_herdr_app", name = "scrollback-search", branch = "feat/scrollback-search", path = "~/src/herdr-app.worktrees/scrollback-search", base = "main", git = { dirty = false, ahead = 0, behind = 0 } }
+
+[[delta]]
+op = "insert"
+table = "worktree"
+fields = { id = "w_feat_tabs", project = "p_herdr_app", name = "tab-groups", branch = "feat/tab-groups", path = "~/src/herdr-app.worktrees/tab-groups", base = "main", git = { dirty = false, ahead = 0, behind = 0 } }
+
+[[delta]]
+op = "insert"
+table = "worktree"
+fields = { id = "w_fix_resize", project = "p_herdr_app", name = "resize-flicker", branch = "fix/resize-flicker", path = "~/src/herdr-app.worktrees/resize-flicker", base = "main", git = { dirty = false, ahead = 0, behind = 0 } }
+
+[[delta]]
+op = "insert"
+table = "worktree"
+fields = { id = "w_fix_utf8", project = "p_herdr_app", name = "utf8-paste", branch = "fix/utf8-paste", path = "~/src/herdr-app.worktrees/utf8-paste", base = "main", git = { dirty = false, ahead = 0, behind = 0 } }
+
+[[delta]]
+op = "insert"
+table = "tab"
+fields = { id = "t_fix_claude", worktree = "w_fix_pty", kind = "agent", harness = "claude", title = "Fix PTY resize", status = "error", since = "2026-12-13T14:25:00+00:00", msg = "Tool call failed: cargo test exited 101", seen = false, screen = "blank", active = true }
+
+[[delta]]
+op = "insert"
+table = "tab"
+fields = { id = "t_spike_omp", worktree = "w_pty_spike", kind = "agent", harness = "omp", title = "omp", status = "resuming", since = "2026-12-13T14:30:00+00:00", screen = "blank", active = true }
+
+[[delta]]
+op = "insert"
+table = "tab"
+fields = { id = "t_replay_pi", worktree = "w_log_replay", kind = "agent", harness = "pi", title = "pi", status = "idle", since = "2026-12-13T13:02:00+00:00", screen = "blank", active = true }
+
+[[delta]]
+op = "insert"
+table = "tab"
+fields = { id = "t_s_working", worktree = "w_ui_mockups", kind = "agent", harness = "codex", title = "Refactor tree rows", status = "working", since = "2026-12-13T14:29:00+00:00", screen = "blank" }
+
+[[delta]]
+op = "insert"
+table = "tab"
+fields = { id = "t_s_done", worktree = "w_ui_mockups", kind = "agent", harness = "pi", title = "Run tests", status = "done", since = "2026-12-13T14:26:00+00:00", seen = false, screen = "blank" }
+
+[[delta]]
+op = "insert"
+table = "tab"
+fields = { id = "t_s_idle", worktree = "w_ui_mockups", kind = "agent", harness = "omp", title = "omp", status = "idle", since = "2026-12-13T14:15:00+00:00", screen = "blank" }
+
+[[delta]]
+op = "insert"
+table = "tab"
+fields = { id = "t_s_error", worktree = "w_ui_mockups", kind = "agent", harness = "claude", title = "Fix lints", status = "error", since = "2026-12-13T14:24:00+00:00", seen = false, screen = "blank" }
+
+[[delta]]
+op = "insert"
+table = "tab"
+fields = { id = "t_s_resuming", worktree = "w_ui_mockups", kind = "agent", harness = "codex", title = "codex (resuming)", status = "resuming", since = "2026-12-13T14:31:00+00:00", screen = "blank" }
+
+[[delta]]
+op = "set"
+id = "t_dot_pi"
+fields = { status = "blocked", since = "2026-12-13T14:29:00+00:00", msg = "Overwrite ~/.zshrc?", seen = false }
+
+[[delta]]
+op = "set"
+id = "p_dotfiles"
+fields = { open = false }

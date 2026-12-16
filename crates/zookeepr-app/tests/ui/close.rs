@@ -108,6 +108,7 @@ fn strip(active: &str) -> StripInput {
                 osc_title: None,
                 user_title: None,
                 status: t.status,
+                msg: None,
             })
             .collect(),
         active: Some(active.into()),
@@ -321,7 +322,7 @@ fn open(scenario: &str, active: &str) -> Opened {
     let window = Driver::open_view(&mut cx, WINDOW, notifies.clone(), |window, cx| {
         let terminal = cx.focus_handle();
         window.focus(&terminal, cx);
-        let tabs = cx.new(|_| Tabs::new(strip(active), Box::new(NoUpdates)));
+        let tabs = cx.new(|cx| Tabs::new(strip(active), Box::new(NoUpdates), cx));
         let entity = cx.new(|cx: &mut Context<Host>| {
             // `×` and middle-click reach the host as events (D12, M1.U14); a click activates.
             cx.subscribe_in(&tabs, window, |this, tabs, event: &TabsEvent, window, cx| match event {

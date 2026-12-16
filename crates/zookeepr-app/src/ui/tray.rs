@@ -100,6 +100,24 @@ pub struct TrayApp {
     _subs: Vec<Subscription>,
 }
 
+/// Reads the OS reduced-motion setting off the UI thread and hands it to GPUI (`App::set_reduce_motion`, which
+/// redraws), at start and on every window focus (D27, D30a). The UI suite drives the setting itself.
+fn follow_os_motion(cx: &mut App) {
+    if cfg!(feature = "ui-test") {
+        return;
+    }
+    let read = cx.background_spawn(async { crate::motion_sys::os_reduced_motion() });
+    cx.spawn(async move |cx| {
+        let reduced = read.await;
+        cx.update(|cx| {
+            if cx.reduce_motion() != reduced {
+                cx.set_reduce_motion(reduced);
+            }
+        });
+    })
+    .detach();
+}
+
 impl TrayApp {
     /// Starts the app: tray-only (`background` with a host) or with the main window.
     pub fn start(cx: &mut App, launch: Launch) -> Entity<TrayApp> {
@@ -115,6 +133,7 @@ impl TrayApp {
             ..
         } = launch;
         cx.set_global(config);
+        follow_os_motion(cx);
         // GPUI quits when the last window closes on Windows and Linux (`QuitMode::Default`); here the lifecycle
         // decides: tray-only with a host, quit without one (D12).
         cx.set_quit_mode(QuitMode::Explicit);
@@ -222,6 +241,7 @@ impl TrayApp {
     /// A window gained focus: reload `config.toml` when its mtime changed since the last load, and then push
     /// `core.settings` once to every core (AC-PROTO-46, AC-STATE-26).
     pub fn on_window_focus(&mut self, cx: &mut Context<Self>) {
+        follow_os_motion(cx);
         if AppConfig::reload(cx, Trigger::Focus) {
             self.root.update(cx, |root, cx| root.push_settings(AppConfig::get(cx)));
         }

@@ -26,6 +26,7 @@ pub mod panel;
 pub mod projects;
 pub mod rail;
 pub mod remove;
+pub mod status;
 pub mod tabs;
 pub mod terminal_input;
 pub mod text_edit;

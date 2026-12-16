@@ -1,0 +1,8 @@
+# docs/ui/FIXTURES.md `s-os-reduced-motion`: c3-main + OS reduced motion on (the test sets it on the app, as the
+# platform read does); `ui.reduce_motion = false`; at +2 s the OS setting turns off. OS setting honoured live.
+id = "s-os-reduced-motion"
+available = "M3"
+base = "base-c3"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]

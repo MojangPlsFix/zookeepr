@@ -14,6 +14,7 @@ use crate::error::ErrorBody;
 use crate::handshake::{Hello, Persistence, Refused, Welcome};
 use crate::ids::{OpId, ProjectId, TerminalId, WorktreeId};
 use crate::mgmt::CoreStatus;
+use crate::model::StatusView;
 use crate::notify::{Attention, Notify};
 
 /// The wire `status` request: `{}` → [`StatusResult`]. Distinct from `core.status` and outside the management
@@ -574,6 +575,9 @@ pub struct TerminalInfo {
     /// `terminal.list` asks; absent while the shell itself is in front and in events.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub foreground: Option<String>,
+    /// The agent status as the `status` event carries it; absent until the program first reports one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<StatusView>,
 }
 
 /// `terminal.kill` / `terminal.close` params.

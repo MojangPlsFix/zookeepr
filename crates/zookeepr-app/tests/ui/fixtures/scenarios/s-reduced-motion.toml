@@ -1,0 +1,8 @@
+# docs/ui/FIXTURES.md `s-reduced-motion`: c3-main + config `[ui] reduce_motion = true` (the test's config). Static
+# working glyph (frame 0), no spinner timer.
+id = "s-reduced-motion"
+available = "M3"
+base = "base-c3"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]

@@ -151,6 +151,7 @@ fn terminal_shapes() {
         exit_code: Some(3),
         persistence: Persistence::Durable,
         foreground: None,
+        status: None,
     };
     let value = json!({"id":"t_00000001","title":"sh","env":"native","cwd":"/tmp","worktree":"/w/app",
                        "kind":"command","running":false,"exit_code":3,"persistence":"durable"});
@@ -190,6 +191,7 @@ fn terminal_info_worktree_round_trips_and_defaults_when_absent() {
         exit_code: None,
         persistence: Persistence::Durable,
         foreground: None,
+        status: None,
     };
     let event = EventBody::Upsert {
         kind: RecordKind::Terminal,

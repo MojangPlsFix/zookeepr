@@ -731,6 +731,40 @@ mod tests {
         assert_eq!(view_for("native", &input), EnvView::default());
     }
 
+    /// AC-TABS-18: the daemon marks a result seen only for the `visible_terminal` of a `focused` view, so the app's
+    /// view names the tab as focused only while the window is focused and the tab is the visible one.
+    #[test]
+    fn ac_tabs_18_done_clears_only_with_tab_and_window_focused() {
+        let seen_by = |view: &EnvView, t: &str| view.focused && view.visible_terminal.as_deref() == Some(t);
+        let base = ViewInput {
+            shown: true,
+            focused: true,
+            selected_env: "wsl:Ubuntu",
+            selected_project: Some("p_1"),
+            visible_terminal: Some("t_done"),
+        };
+        assert!(
+            seen_by(&view_for("wsl:Ubuntu", &base), "t_done"),
+            "tab and window focused"
+        );
+        let unfocused = ViewInput { focused: false, ..base };
+        assert!(
+            !seen_by(&view_for("wsl:Ubuntu", &unfocused), "t_done"),
+            "window unfocused"
+        );
+        let other_tab = ViewInput {
+            visible_terminal: Some("t_shell"),
+            ..base
+        };
+        assert!(
+            !seen_by(&view_for("wsl:Ubuntu", &other_tab), "t_done"),
+            "another tab shown"
+        );
+        let hidden = ViewInput { shown: false, ..base };
+        assert!(!seen_by(&view_for("wsl:Ubuntu", &hidden), "t_done"), "tray-only");
+        assert!(!seen_by(&view_for("native", &base), "t_done"), "another environment");
+    }
+
     #[test]
     fn view_pushes_only_changes_on_a_live_connection() {
         let mut c = ConnState::new(true);

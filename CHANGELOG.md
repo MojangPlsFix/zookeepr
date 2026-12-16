@@ -27,6 +27,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Agent status in the app: each agent tab shows its harness icon and a status glyph (working, blocked, done,
+  idle, an unseen error, resuming) in the Signal colours; hovering the glyph shows the state and the agent's
+  message. Worktree rows show the most urgent status of their tabs, a collapsed project shows how many of its
+  agents are blocked, and each environment button in the rail shows its blocked agents (`1` … `9`, then `9+`).
+- The working glyph turns in eight steps per second only while it is on screen in the focused window; it stays
+  still with the OS reduced-motion setting or `[ui] reduce_motion = true`.
+- Closing a working or blocked agent's tab asks first.
 - `zookeepr agent spawn claude|codex|omp|pi [--prompt TEXT | --prompt-file FILE]` starts a coding agent in a new
   tab. Claude Code, omp and Pi get a fresh session id (returned as `session_id`) so they can be resumed later; Codex
   gets `--no-daemon` when the installed version supports it (`[agents] codex_no_daemon`). The prompt is passed on

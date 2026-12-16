@@ -74,6 +74,7 @@ exclude_globs = [                      # out of scope (D18a); exclusion wins ove
   "crates/zookeepr/src/git/sys.rs",        # IO shell: refresh threads and runner calls; decisions live in git/refresh.rs and git/script.rs
   "crates/zookeepr/src/skill/sys.rs",      # IO shell: SKILL.md read, temp+rename write, delete; decisions live in skill/mod.rs
   "crates/zookeepr-app/src/wsl_sys.rs",    # registry and wsl.exe IO (Windows)
+  "crates/zookeepr-app/src/motion_sys.rs", # OS reduced-motion read (SystemParametersInfoW, gsettings); decision in vm/status.rs
   "crates/zookeepr-app/src/conn/**",       # IO shell; decisions live in vm/conn_state.rs and vm/attach_plan.rs
   "crates/zookeepr-app/src/ui/**",         # GPUI rendering; covered by the UI pixel tests
   "**/bindings_*.rs",                      # generated bindings

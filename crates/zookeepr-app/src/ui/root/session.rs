@@ -93,6 +93,7 @@ impl RootView {
             window_subs: Vec::new(),
             editing: editing::Editing::default(),
             notice: None,
+            spinner: Default::default(),
         }
     }
 
@@ -133,7 +134,7 @@ impl RootView {
             next: Rc::new(Cell::new(TAB_UPDATE_IDS)),
         };
         let strip = StripInput::new(chrome);
-        let tabs = cx.new(|_| Tabs::new(strip.clone(), Box::new(requests)));
+        let tabs = cx.new(|cx| Tabs::new(strip.clone(), Box::new(requests), cx));
         let rail = cx.new(|cx| Rail::new(RailModel::build(&RailInput::default()), cx));
         let pump = tray_life::pump(inbox.clone(), cx);
         let retry = conns.iter().map(|_| None).collect();
@@ -312,6 +313,8 @@ impl RootView {
             Update::Terminals => {
                 close_exited(s, env);
                 self.lists_changed(env, false, cx);
+                // Status events arrive as terminal changes: the rail badges follow (AC-RAIL-07).
+                self.refresh_rail(cx);
                 if selected {
                     self.refresh_tabs(window, cx);
                 }
@@ -482,6 +485,7 @@ impl RootView {
                 .iter()
                 .filter_map(|e| Some((e.spec.id.clone(), e.state.note(now, &e.spec.name)?)))
                 .collect(),
+            blocked: self.blocked_per_env(),
             ..RailInput::default()
         };
         let model = RailModel::build(&input);

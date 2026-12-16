@@ -3,3 +3,4 @@ third_party/
 .dev-home/
 mutants.out*
 /renders/
+__pycache__/

@@ -45,6 +45,7 @@ fn tab(id: &str, harness: Harness, name: &str) -> TabInput {
         osc_title: None,
         user_title: None,
         status: None,
+        msg: None,
     }
 }
 
