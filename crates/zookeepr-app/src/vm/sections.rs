@@ -141,7 +141,7 @@ pub fn layout(m: Metrics, content: &Content, caps: Caps) -> Layout {
         None => (content.panel * AGENTS_MAX_FRACTION).floor(),
     };
     let full = agents_height(m, content.agents);
-    let folded = content.agents > 0 && full > agents_cap && content.agents_folded < content.agents;
+    let folded = full > agents_cap && content.agents_folded < content.agents;
     let agents_rows = if folded { content.agents_folded } else { content.agents };
     let agents_content = agents_height(m, agents_rows);
     let mut agents = if content.agents == 0 {
@@ -159,14 +159,11 @@ pub fn layout(m: Metrics, content: &Content, caps: Caps) -> Layout {
             attention_height(m, items, attention_rows(m, items, max_rows, attention_limit))
         }
     };
-    if wanted(attention_limit) + agents > room && content.agents > 0 {
-        agents = (room - wanted(attention_limit))
-            .max(agents_min(m, agents_rows))
-            .min(agents);
-    }
-    if wanted(attention_limit) + agents > room && !items.is_empty() {
-        attention_limit = (room - agents).max(attention_min(m, items)).min(attention_limit);
-    }
+    // Each only ever lowers its section (`min`), so with room to spare both stay as they are.
+    agents = (room - wanted(attention_limit))
+        .max(agents_min(m, agents_rows))
+        .min(agents);
+    attention_limit = (room - agents).max(attention_min(m, items)).min(attention_limit);
     let (attention, attention_rows) = if items.is_empty() {
         (0.0, 0)
     } else {

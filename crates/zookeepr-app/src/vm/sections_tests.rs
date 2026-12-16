@@ -92,6 +92,13 @@ fn ac_panel_26_agents_default_cap_and_fold() {
     // 11 busy rows plus `+3 idle` still pass the cap: the list stops at it and scrolls.
     let l = layout(M, &content(0, 14, 12), Caps::default());
     assert_eq!((l.agents, l.folded), ((768.0_f32 * 0.4).floor(), true));
+    // Exactly at the cap (157 px of 392.5 × 40 %): content-sized, nothing folds.
+    let at_cap = Content {
+        panel: 392.5,
+        ..content(0, 5, 3)
+    };
+    assert_eq!(layout(M, &at_cap, Caps::default()).agents, 157.0);
+    assert!(!layout(M, &at_cap, Caps::default()).folded);
     // Nothing folds when folding would not shorten the list.
     let l = layout(M, &content(0, 14, 14), Caps::default());
     assert!(!l.folded);
@@ -211,6 +218,14 @@ fn ac_panel_42_drag_moves_and_clamps() {
     assert_eq!(drag.caps(caps).attention, Some((728.0 - 96.0 - 12.0 - 61.0) as u32));
     drag.moved(-5000.0);
     assert_eq!(drag.caps(caps).attention, Some(24 + 44 + 24));
+    drag.release();
+    // Agents up as far as it goes: Projects keeps its minimum below the drawn Attention.
+    drag.press(Split::Agents, 1, 600.0, M, &c, &shown);
+    drag.moved(-5000.0);
+    assert_eq!(
+        drag.caps(caps).agents,
+        Some((728.0 - 96.0 - 12.0 - shown.attention) as u32)
+    );
     drag.cancel();
     assert_eq!((drag.active(), drag.caps(caps)), (false, caps));
 }
