@@ -440,6 +440,7 @@ pub fn run() -> i32 {
     if let Err(err) = platform::sys_on_terminate(move || stop.request(StopKind::Signal)) {
         tracing::warn!(%err, "cannot watch SIGTERM; it will end the core uncleanly");
     }
+    server.resume_start(started.safe_mode);
     let kind = server.wait_stop();
     tracing::info!(?kind, "core serve draining");
     // `bind` set it; the committed record is the same either way.

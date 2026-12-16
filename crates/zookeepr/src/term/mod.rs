@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use zookeepr_proto::error::ErrorBody;
-use zookeepr_proto::model::{AgentStatus, EnvId, EnvPath, TermId, TermState, TerminalRec};
+use zookeepr_proto::model::{AgentStatus, EnvId, EnvPath, Retry, TermId, TermState, TerminalRec};
 use zookeepr_proto::msg::EventBody;
 
 use crate::core::keeper::Durability;
@@ -61,6 +61,8 @@ pub trait Records: Send + Sync {
     /// A running terminal ended (exit, kill) and its record takes `state`; durable. A record that is no longer
     /// running keeps its state.
     fn end(&self, id: &TermId, state: TermState) -> Result<(), ErrorBody>;
+    /// A resume-relevant change to one record (state, retry, argv, process); durable.
+    fn update(&self, id: &TermId, change: &mut dyn FnMut(&mut TerminalRec)) -> Result<(), ErrorBody>;
     /// The shell reported a new working directory (OSC 7); debounced.
     fn set_cwd(&self, id: &TermId, cwd: &str);
     /// The shell reported a finished command (OSC 133 D).
@@ -71,6 +73,18 @@ pub trait Records: Send + Sync {
     fn move_to(&self, id: &TermId, order: usize) -> Result<(), ErrorBody>;
     /// The agent status changed (M3.A1); debounced.
     fn set_status(&self, id: &TermId, status: &AgentStatus);
+}
+
+/// The auto-resume engine's view of the terminals (M3.A8): output releases an agent's start slot, an early failed
+/// exit of a resume launch is retried, and a closed or user-stopped terminal is never retried again.
+pub trait Watch: Send + Sync {
+    /// `id` printed output.
+    fn output(&self, id: &TermId);
+    /// `id`'s program ended with `exit` while its record carried `retry`: the new retry state when this was a
+    /// failed resume attempt (the record takes [`crate::resume::retry::state`] of it), else `None` (`exited`).
+    fn exited(&self, id: &TermId, exit: (Option<i32>, Option<i32>), retry: Option<&Retry>) -> Option<Retry>;
+    /// `id` was closed, removed or stopped by the user.
+    fn cancel(&self, id: &TermId);
 }
 
 /// The daemon facts every new terminal needs.

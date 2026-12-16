@@ -9,9 +9,10 @@ use zookeepr_proto::model::{AgentStatus, TermState};
 use zookeepr_proto::msg::{EventBody, InputRejected};
 
 use super::super::session::{Mark, Sink, VtEvent};
-use super::super::{Facts, Host, Records};
+use super::super::{Facts, Host, Records, Watch};
 use super::{Info, lock, record, upsert};
 use crate::pty::Exit;
+use crate::resume;
 use crate::status::{self, Event};
 
 /// A terminal's sink: input refusals, notifications and activity become events; the end, title and cwd update
@@ -23,6 +24,8 @@ pub(super) struct Report {
     pub(super) records: Arc<dyn Records>,
     pub(super) running: Arc<AtomicU32>,
     pub(super) facts: Facts,
+    /// The auto-resume engine, if connected.
+    pub(super) watch: Option<Arc<dyn Watch>>,
 }
 
 impl Report {
@@ -67,11 +70,37 @@ impl Sink for Report {
         self.host.publish(&EventBody::InputRejected(rejected));
     }
 
-    /// The exit is on disk before it is announced (AC-PERSIST-15).
+    /// The exit is on disk before it is announced (AC-PERSIST-15). A failed early resume attempt is `backoff`
+    /// (or `stopped{resume_failed}`) with its retry count instead; any other end clears the retry count.
     fn exited(&self, terminal: &TerminalId, exit: Exit) {
         let live = self.running.fetch_sub(1, Ordering::AcqRel).saturating_sub(1);
         self.host.set_live(live);
-        if let Err(err) = self.records.end(terminal, TermState::Exited { code: exit.code }) {
+        let (prev, retry) = match &self.watch {
+            Some(watch) => {
+                let prev = self
+                    .records
+                    .terminals()
+                    .into_iter()
+                    .find(|rec| rec.id == *terminal)
+                    .and_then(|rec| rec.retry);
+                let retry = watch.exited(terminal, (exit.code, exit.signal), prev.as_ref());
+                (prev, retry)
+            }
+            None => (None, None),
+        };
+        let ended = if retry.is_none() && prev.is_none() {
+            self.records.end(terminal, TermState::Exited { code: exit.code })
+        } else {
+            self.records.update(terminal, &mut |rec| {
+                if rec.state == TermState::Running {
+                    rec.state = retry
+                        .as_ref()
+                        .map_or(TermState::Exited { code: exit.code }, resume::retry::state);
+                    rec.retry.clone_from(&retry);
+                }
+            })
+        };
+        if let Err(err) = ended {
             tracing::error!(%terminal, error = %err.message, "cannot record the exit");
         }
         self.update(terminal, |info| info.exit = Some(exit));
@@ -86,9 +115,14 @@ impl Sink for Report {
                 self.update(terminal, |info| info.cwd = cwd);
             }
             VtEvent::Notify(notify) => self.host.publish(&EventBody::Notify(notify)),
-            VtEvent::Activity => self.host.publish(&EventBody::Activity {
-                terminal: terminal.clone(),
-            }),
+            VtEvent::Activity => {
+                if let Some(watch) = &self.watch {
+                    watch.output(terminal);
+                }
+                self.host.publish(&EventBody::Activity {
+                    terminal: terminal.clone(),
+                });
+            }
             // A finished command may have changed the worktree's git status (M2.G5).
             VtEvent::Mark(Mark::CommandEnd { .. }) => self.records.command_finished(terminal),
             VtEvent::Mark(Mark::PromptStart) => self.status(terminal, Event::PromptStart),

@@ -77,6 +77,8 @@ pub struct Live {
     pub app_attached: bool,
     /// A connection with the `keepalive` role is open.
     pub keeper_connected: bool,
+    /// Safe mode (M3.A9): a crash-loop start, until `core.resume_all`.
+    pub safe_mode: bool,
 }
 
 /// What the daemon knows about itself from start-up on.
@@ -133,7 +135,7 @@ impl DaemonInfo {
             env: self.env.clone(),
             ghostty: GHOSTTY_VERSION.to_owned(),
             features: self.features.clone(),
-            safe_mode: self.safe_mode,
+            safe_mode: live.safe_mode,
             live_terminals: live.live_terminals,
             persistence: self.persistence(live),
             warnings: self.warnings.clone(),
@@ -159,7 +161,7 @@ impl DaemonInfo {
             env: self.env.clone(),
             started_ms: self.started_ms,
             start_class: self.start_class,
-            safe_mode: self.safe_mode,
+            safe_mode: live.safe_mode,
             live_terminals: live.live_terminals,
             persistence: self.persistence(live),
             persistence_note: persistence_note(&self.warnings, &self.env, live),
@@ -173,7 +175,7 @@ impl DaemonInfo {
     /// The `core` banner of the `events.subscribe` snapshot, and the `core` event when persistence moves.
     pub fn core_event(&self, live: Live) -> CoreEvent {
         CoreEvent {
-            safe_mode: self.safe_mode,
+            safe_mode: live.safe_mode,
             resuming: Vec::new(),
             persistence: self.persistence(live),
             warnings: self.warnings.clone(),
@@ -257,6 +259,7 @@ mod tests {
         pending: 1,
         app_attached: true,
         keeper_connected: false,
+        safe_mode: true,
     };
 
     #[test]
@@ -331,6 +334,12 @@ mod tests {
             (e.persistence, e.warnings),
             (Persistence::Degraded, vec!["w".to_owned()])
         );
+        // Safe mode is the running daemon's, not the start's: `core.resume_all` leaves it.
+        let left = Live {
+            safe_mode: false,
+            ..LIVE
+        };
+        assert!(!info.welcome(left).safe_mode && !info.core_status(left).safe_mode && !info.core_event(left).safe_mode);
     }
 
     #[test]

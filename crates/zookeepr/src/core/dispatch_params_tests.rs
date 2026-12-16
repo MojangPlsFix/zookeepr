@@ -313,7 +313,21 @@ fn terminal_methods_decode_their_params_for_the_registry() {
         h.request(4, "terminal.kill", json!({"id":"t_9f2c1a00","signal":"HUP"})),
         Action::Terminal {
             id: 4,
-            op: TermOp::Kill(target),
+            op: TermOp::Kill(target.clone()),
+        }
+    );
+    assert_eq!(
+        h.request(4, "terminal.resume", json!({"id":"t_9f2c1a00"})),
+        Action::Terminal {
+            id: 4,
+            op: TermOp::Resume(target),
+        }
+    );
+    assert_eq!(
+        h.request(4, "core.resume_all", json!({"x":1})),
+        Action::Terminal {
+            id: 4,
+            op: TermOp::ResumeAll,
         }
     );
     assert_eq!(

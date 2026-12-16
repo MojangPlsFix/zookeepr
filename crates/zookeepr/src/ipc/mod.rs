@@ -25,5 +25,6 @@ pub mod keepalive;
 pub mod keeper;
 pub mod launch;
 mod platform;
+mod resumer;
 pub mod server;
 mod term_ops;

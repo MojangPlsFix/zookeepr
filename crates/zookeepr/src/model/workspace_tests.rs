@@ -53,6 +53,7 @@ fn term(id: u32, worktree: &str) -> TerminalRec {
         created_by: Creator::App,
         pid_start: None,
         retry: None,
+        session_ambiguous: false,
     }
 }
 

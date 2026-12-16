@@ -240,15 +240,21 @@ fn reconcile_then_core_stop_marks_stopped_user() {
         json!({"type":"stopped","reason":"user"}),
     ]);
     let mut daemon = home.serve();
+    let states = home.states();
+    // Reconciled and published before the socket answered; auto-resume (M3.A8) may already have moved the lost
+    // shells on.
+    for state in &states[..2] {
+        assert!(
+            ["lost", "pending", "running"].contains(&state["type"].as_str().unwrap_or_default()),
+            "{states:?}"
+        );
+    }
     assert_eq!(
-        home.states(),
-        vec![
-            json!({"type":"lost"}),
-            json!({"type":"lost"}),
+        states[2..],
+        [
             json!({"type":"exited","code":0}),
-            json!({"type":"stopped","reason":"user"}),
-        ],
-        "reconciled and published before the socket answered"
+            json!({"type":"stopped","reason":"user"})
+        ]
     );
     let (v, code) = home.cli(&["core", "stop"]);
     assert_eq!((code, v["result"]["stopped"].clone()), (0, json!(true)));
@@ -292,7 +298,7 @@ fn sigterm_is_resumable_shutdown() {
 
 #[test]
 fn core_restart_marks_lost_and_respawns() {
-    // AC-CORE-18 record form; the CLI starts its own build once the old daemon is gone.
+    // AC-CORE-18 record form; the CLI starts its own build once the old daemon is gone, which resumes the shell.
     let home = Home::new();
     home.seed_workspace(&[json!({"type":"running"})]);
     let mut old = home.serve();
@@ -311,7 +317,12 @@ fn core_restart_marks_lost_and_respawns() {
         version.trim()
     );
     assert_eq!(status["start_class"], "clean");
-    assert_eq!(home.states(), vec![json!({"type":"lost"})]);
+    // The lost shell comes back in the new daemon (M3.A8), in home: its worktree `/w` does not exist.
+    let start = Instant::now();
+    while home.states() != vec![json!({"type":"running"})] {
+        assert!(start.elapsed() < DEADLINE, "not resumed: {:?}", home.states());
+        thread::sleep(POLL);
+    }
     let new_pid = status["pid"].as_u64().unwrap();
     let (v, code) = home.cli(&["core", "stop"]);
     assert_eq!((code, v["result"]["stopped"].clone()), (0, json!(true)));

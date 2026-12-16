@@ -493,6 +493,10 @@ pub struct TerminalRec {
     pub pid_start: Option<(u32, u64)>,
     #[serde(default)]
     pub retry: Option<Retry>,
+    /// A Codex resume without a captured id (`resume --last`, D40): its session is the latest in its directory, a
+    /// guess the UI and `agent list` label.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub session_ambiguous: bool,
 }
 
 /// Model change events (`upsert` / `remove` of kind `project` or `worktree`).

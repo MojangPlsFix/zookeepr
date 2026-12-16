@@ -155,6 +155,7 @@ mod tests {
             created_by: zookeepr_proto::model::Creator::App,
             pid_start: None,
             retry: None,
+            session_ambiguous: false,
         }
     }
 
@@ -448,6 +449,18 @@ impl<I: FnMut() -> u32> Service<I> {
             self.ws = ws;
         }
         Ok(changed)
+    }
+
+    /// A resume-relevant change to one record (state, retry, argv, process): durable before it returns; an
+    /// unchanged record writes nothing.
+    pub fn update_terminal(&mut self, id: &TermId, change: impl FnOnce(&mut TerminalRec)) -> Result<(), ErrorBody> {
+        let at = self.terminal_at(id)?;
+        let mut next = self.ws.clone();
+        change(&mut next.terminals[at]);
+        if next.terminals[at] == self.ws.terminals[at] {
+            return Ok(());
+        }
+        self.swap_in(Durability::Sync, next)
     }
 
     /// Tab order is cosmetic: debounced.

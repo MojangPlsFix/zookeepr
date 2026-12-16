@@ -38,6 +38,8 @@ pub(crate) enum Deadline {
     Keeper,
     /// The git refresh triggers are due (`ipc::server::git`).
     Git,
+    /// The auto-resume schedule is due (`ipc::resumer`).
+    Resume,
 }
 
 /// Idle-exit wiring: the clock the deadline is measured on and the timer thread that sleeps until it.
@@ -82,6 +84,8 @@ struct Registry {
     idle: Option<IdleState>,
     /// Whether a `keepalive` connection is accepted, readable without the lock (terminal records).
     keeper: Arc<AtomicBool>,
+    /// Safe mode (M3.A9): set by a crash-loop start, cleared by `core.resume_all`.
+    safe_mode: bool,
 }
 
 impl Registry {
@@ -119,6 +123,7 @@ impl Registry {
             pending: self.pending,
             app_attached: self.has_role(Role::App),
             keeper_connected: self.has_role(Role::Keepalive),
+            safe_mode: self.safe_mode,
         }
     }
 
@@ -297,6 +302,20 @@ impl Hub {
         if let Some(frame) = reply(seq, live) {
             entry.subscribed = entry.queue.push(frame);
         }
+    }
+
+    /// Enters or leaves safe mode; every later `welcome`, `core.status` and `core` banner says so.
+    pub(crate) fn set_safe_mode(&self, on: bool) {
+        self.lock().safe_mode = on;
+    }
+
+    /// Arms the resume schedule's next deadline (ms on the daemon clock) on the timer thread, or cancels it.
+    pub(crate) fn arm_resume(&self, at_ms: Option<u64>) {
+        let reg = self.lock();
+        let Some(idle) = &reg.idle else { return };
+        let cmd = at_ms.map_or(Cmd::Cancel(Deadline::Resume), |at| Cmd::Arm(Deadline::Resume, at));
+        // A send fails only while the server shuts down.
+        let _ = idle.hook.timer.send(cmd);
     }
 
     /// Arms the git triggers' next deadline (ms on the daemon clock) on the timer thread, or cancels it.

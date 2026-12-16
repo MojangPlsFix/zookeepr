@@ -405,6 +405,10 @@ impl Records for Book {
         })
     }
 
+    fn update(&self, id: &TermId, change: &mut dyn FnMut(&mut TerminalRec)) -> Result<(), ErrorBody> {
+        self.edit(id, change)
+    }
+
     fn set_cwd(&self, _: &TermId, _: &str) {}
 
     fn command_finished(&self, _: &TermId) {}
