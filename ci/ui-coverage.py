@@ -129,7 +129,7 @@ def lint(root: Path, current: int | None = None) -> tuple[list[str], list[str]]:
 
     live = {a: c for a, c in acs.items() if not withdrawn(c)}
     in_scope = {a for a, c in live.items()
-                if due(milestone(c["ms"]), TASK_ID.findall(c.get("src", "")), ticked, current)}
+                if due(milestone(c["ms"]), TASK_ID.findall(c.get("src", "")), ticked, current, every=True)}
     for ac in sorted(in_scope):
         if primary(live[ac]["verify"]) not in UNTESTED and ac not in tests:
             gaps.add(ac)
@@ -142,7 +142,7 @@ def lint(root: Path, current: int | None = None) -> tuple[list[str], list[str]]:
             if s not in scen:
                 problems.append(f"scenarios: {ac} names `{s}`, which ACCEPTANCE §Scenarios does not list")
             elif (ac in in_scope and not c["scen"].startswith(("all ", "every "))
-                  and due(scen[s][0], TASK_ID.findall(c["src"]), ticked, current)):
+                  and due(scen[s][0], TASK_ID.findall(c["src"]), ticked, current, every=True)):
                 needed.add(s)
         own = at(milestone(c["ms"]))
         if c["scen"].startswith(("all ", "every ")):
