@@ -44,6 +44,11 @@ pub const TERMINAL_KILL: &str = "terminal.kill";
 pub const TERMINAL_CLOSE: &str = "terminal.close";
 /// `terminal.attach` [`TerminalAttach`] → [`AttachResult`]; the stream's frames follow the result (PLAN §Attach).
 pub const TERMINAL_ATTACH: &str = "terminal.attach";
+/// `terminal.resume` [`TerminalTarget`] → [`TerminalInfo`]: a terminal that is not running starts again (D41;
+/// `conflict` while it runs).
+pub const TERMINAL_RESUME: &str = "terminal.resume";
+/// `core.resume_all {}` → [`ResumedAll`]: leaves safe mode and resumes every `lost` / `stopped{safe_mode}` terminal.
+pub const CORE_RESUME_ALL: &str = "core.resume_all";
 
 fn empty_params() -> Value {
     Value::Object(Map::new())
@@ -584,6 +589,12 @@ pub struct TerminalInfo {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TerminalTarget {
     pub id: TerminalId,
+}
+
+/// `core.resume_all` result: the terminals queued to come back.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResumedAll {
+    pub resumed: Vec<TerminalId>,
 }
 
 /// `terminal.close` result.

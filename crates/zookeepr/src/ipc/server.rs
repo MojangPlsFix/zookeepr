@@ -24,6 +24,7 @@ use super::core_file::CoreFile;
 use super::hub::{Deadline, Hub, IdleHook};
 use super::keeper::Shell;
 use super::platform::{self, Listener, PathKind};
+use super::resumer::Resumer;
 use crate::agent::sys::Agents;
 use crate::core::app;
 use crate::core::dispatch::StopKind;
@@ -34,7 +35,7 @@ use crate::core::settings::{self, Prefs, Push};
 use crate::core::timer::{self, Cmd, Inbox, Recv};
 use crate::env::Probe;
 use crate::term::registry::Terminals;
-use crate::term::{Facts, Host, Records};
+use crate::term::{Facts, Host, Records, Watch};
 
 mod git;
 mod model;
@@ -162,6 +163,8 @@ pub(crate) struct Shared {
     pub(crate) holds: super::hold::Holds,
     /// Harness lookup, the cached Codex probe and launch plans (M3.A4–A6).
     pub(crate) agents: Agents,
+    /// Auto-resume and safe mode (M3.A8, M3.A9).
+    pub(crate) resumer: Arc<Resumer>,
 }
 
 /// The facts the terminals of a daemon described by `info` and serving `socket` need; `core` is `core serve`'s
@@ -197,12 +200,16 @@ impl Shared {
         let facts = term_facts(&config.info, &config.socket, terminals, &hub);
         let git = Arc::new(Git::new());
         let projects = Arc::new(Model::new(Arc::clone(&hub), Arc::clone(&git)));
+        hub.set_safe_mode(config.info.safe_mode);
+        let resumer = Arc::new(Resumer::new(Arc::clone(&hub), Arc::clone(&clock)));
+        let terminals = Terminals::new(
+            Arc::clone(&hub) as Arc<dyn Host>,
+            facts,
+            Arc::clone(&projects) as Arc<dyn Records>,
+        );
+        terminals.set_watch(Arc::clone(&resumer) as Arc<dyn Watch>);
         Shared {
-            terminals: Terminals::new(
-                Arc::clone(&hub) as Arc<dyn Host>,
-                facts,
-                Arc::clone(&projects) as Arc<dyn Records>,
-            ),
+            terminals,
             hub,
             info: config.info,
             cap: config.queue_cap,
@@ -220,6 +227,7 @@ impl Shared {
             ops: Mutex::new(Ops::new(Box::new(crate::model::random_ids()))),
             holds: super::hold::Holds::from_env(),
             agents,
+            resumer,
         }
     }
 
@@ -435,6 +443,7 @@ impl Server {
                         Deadline::Flush(key) => shared.terminals.flush(key),
                         Deadline::Keeper => shared.keeper.tick(&shared),
                         Deadline::Git => shared.git.tick(&shared),
+                        Deadline::Resume => Resumer::wake(&shared),
                     });
                 })?
         };
@@ -466,6 +475,11 @@ impl Server {
         // On error, dropping `server` stops the timer thread.
         server.accept = Some(accept?);
         Ok(server)
+    }
+
+    /// Auto-resume at the daemon start, once bound (PLAN §Autostart 3.v): nothing in `safe_mode`.
+    pub fn resume_start(&self, safe_mode: bool) {
+        self.shared.resumer.start(&self.shared, safe_mode);
     }
 
     /// A handle that requests a stop from another thread.

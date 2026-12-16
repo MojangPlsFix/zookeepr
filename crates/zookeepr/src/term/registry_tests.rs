@@ -48,6 +48,13 @@ impl Records for Book {
         Ok(())
     }
 
+    fn update(&self, id: &TermId, change: &mut dyn FnMut(&mut TerminalRec)) -> Result<(), ErrorBody> {
+        let mut recs = lock(&self.recs);
+        let rec = recs.iter_mut().find(|rec| rec.id == *id).ok_or_else(|| not_found(id))?;
+        change(rec);
+        Ok(())
+    }
+
     fn set_cwd(&self, id: &TermId, cwd: &str) {
         for rec in lock(&self.recs).iter_mut().filter(|rec| rec.id == *id) {
             rec.last_cwd = Some(EnvPath(cwd.to_owned()));
@@ -393,6 +400,7 @@ fn earlier(id: u32, kind: TermKind, argv: &[&str], state: TermState) -> Terminal
         created_by: Creator::App,
         pid_start: None,
         retry: None,
+        session_ambiguous: false,
     }
 }
 

@@ -227,7 +227,7 @@ fn table_routes_exactly_the_skeleton_methods() {
     assert_eq!(Method::route("skill.remove"), Some(Method::SkillRemove));
     assert_eq!(Method::route("agent.spawn"), Some(Method::AgentSpawn));
     assert_eq!(Method::route("notify"), Some(Method::Notify));
-    assert_eq!(METHODS.len(), 41);
+    assert_eq!(METHODS.len(), 43);
 }
 
 #[test]
@@ -466,6 +466,7 @@ fn core_status_reports_live_state() {
         pending: 0,
         app_attached: true,
         keeper_connected: false,
+        safe_mode: false,
     };
     let v = ok(&h.request(1, "core.status", json!({"extra":1})), 1);
     assert_eq!(

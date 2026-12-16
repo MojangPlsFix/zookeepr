@@ -30,7 +30,7 @@ use zookeepr_vt::{Colors, Hooks, ProgramStatus, Rgb};
 use super::attach::{Key, Outlet};
 use super::session::{Session, Sink, VtEvent};
 use super::spawn::{self, EnvFacts, Lookup, Os, Program, ShellFacts};
-use super::{ExitWait, Facts, Host, Records, owner};
+use super::{ExitWait, Facts, Host, Records, Watch, owner};
 use crate::core::dispatch::TerminalUpdate;
 use crate::core::lifecycle::STOPPED_BY_USER;
 use crate::core::settings;
@@ -55,6 +55,19 @@ pub struct Terminals {
     running: Arc<AtomicU32>,
     /// The shell-integration dir once its scripts were written (first shell of the run).
     scripts: OnceLock<Option<PathBuf>>,
+    /// The auto-resume engine, told about output, exits and user ends (set once, before any terminal starts).
+    watch: OnceLock<Arc<dyn Watch>>,
+}
+
+/// Where a terminal's program comes from.
+enum Origin {
+    /// A new terminal created by `by`, recorded as `agent` when it is one.
+    New { by: Creator, agent: Option<TermKind> },
+    /// The record of an earlier run comes back (auto-resume, `terminal.resume`), first showing `note`.
+    Resume {
+        rec: Box<TerminalRec>,
+        note: Option<String>,
+    },
 }
 
 #[derive(Default)]
@@ -121,7 +134,54 @@ impl Terminals {
             inner: Mutex::default(),
             running: Arc::new(AtomicU32::new(0)),
             scripts: OnceLock::new(),
+            watch: OnceLock::new(),
         }
+    }
+
+    /// Connects the auto-resume engine; only the first call counts.
+    pub fn set_watch(&self, watch: Arc<dyn Watch>) {
+        let _ = self.watch.set(watch);
+    }
+
+    fn cancel_retry(&self, id: &TerminalId) {
+        if let Some(watch) = self.watch.get() {
+            watch.cancel(id);
+        }
+    }
+
+    /// Whether terminal `id`'s program runs in this daemon now.
+    pub fn is_live(&self, id: &TerminalId) -> bool {
+        self.find(id).is_ok_and(|entry| entry.session.exit().is_none())
+    }
+
+    /// The persisted record of `id`, if any.
+    pub fn rec(&self, id: &TerminalId) -> Option<TerminalRec> {
+        self.persisted(id)
+    }
+
+    /// Starts the program `params.argv` (a shell when empty) under the record `rec` of an earlier run: the record
+    /// keeps its id, tab and history and is `running` again (durably) before the program starts; `note` is shown
+    /// first. A record that is live in this daemon is refused (`conflict`). On a failed start the record keeps
+    /// the state it had.
+    pub fn respawn(
+        &self,
+        rec: TerminalRec,
+        params: TerminalNew,
+        note: Option<String>,
+        settings: &Settings,
+        display: Option<&Display>,
+    ) -> Result<TerminalInfo, ErrorBody> {
+        if self.find(&rec.id).is_ok() {
+            return Err(ErrorBody::new(
+                ErrorCode::Conflict,
+                format!("terminal {} is running", rec.id),
+            ));
+        }
+        let origin = Origin::Resume {
+            rec: Box::new(rec),
+            note,
+        };
+        self.start(params, origin, settings, display)
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -155,7 +215,7 @@ impl Terminals {
         settings: &Settings,
         display: Option<&Display>,
     ) -> Result<TerminalInfo, ErrorBody> {
-        self.start(params, None, by, settings, display)
+        self.start(params, Origin::New { by, agent: None }, settings, display)
     }
 
     /// `agent.spawn`: [`Terminals::create`] of the launch argv in `params` (the agent is the PTY's direct program
@@ -169,19 +229,29 @@ impl Terminals {
         settings: &Settings,
         display: Option<&Display>,
     ) -> Result<TerminalInfo, ErrorBody> {
-        self.start(params, Some(agent), by, settings, display)
+        let origin = Origin::New { by, agent: Some(agent) };
+        self.start(params, origin, settings, display)
     }
 
     fn start(
         &self,
-        params: TerminalNew,
-        agent: Option<TermKind>,
-        by: Creator,
+        mut params: TerminalNew,
+        origin: Origin,
         settings: &Settings,
         display: Option<&Display>,
     ) -> Result<TerminalInfo, ErrorBody> {
         let spawn_failed = |message: String| ErrorBody::new(ErrorCode::SpawnFailed, message);
-        let id = self.fresh_id();
+        let id = match &origin {
+            Origin::New { .. } => self.fresh_id(),
+            Origin::Resume { rec, .. } => {
+                params.title = rec.title_user.clone();
+                rec.id.clone()
+            }
+        };
+        let agent = match &origin {
+            Origin::New { agent, .. } => agent.clone(),
+            Origin::Resume { rec, .. } => matches!(rec.kind, TermKind::Agent { .. }).then(|| rec.kind.clone()),
+        };
         let cwd = params.cwd.map_or_else(|| self.facts.home.clone(), PathBuf::from);
         let argv: Vec<OsString> = params.argv.iter().map(OsString::from).collect();
         let (program, kind) = if argv.is_empty() {
@@ -239,31 +309,47 @@ impl Terminals {
         };
         let (cols, rows) = settings::new_grid((params.cols, params.rows), display, fallback);
         let start_cwd = EnvPath(cwd.to_string_lossy().into_owned());
-        let worktree = self.records.add(TerminalRec {
-            id: id.clone(),
-            worktree: start_cwd.clone(),
-            kind: match (agent, kind) {
-                (Some(agent), _) => agent,
-                (None, TerminalKind::Shell) => TermKind::Shell,
-                (None, TerminalKind::Command) => TermKind::Command {
-                    argv: params.argv.clone(),
-                },
-            },
-            argv: launch
-                .argv
-                .iter()
-                .map(|arg| arg.to_string_lossy().into_owned())
-                .collect(),
-            start_cwd,
-            last_cwd: None,
-            title_user: params.title.clone(),
-            size: (cols, rows),
-            state: TermState::Running,
-            status: Default::default(),
-            created_by: by,
-            pid_start: None,
-            retry: None,
-        })?;
+        let launched: Vec<String> = launch
+            .argv
+            .iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        let (worktree, resumed, note) = match origin {
+            Origin::New { by, .. } => {
+                let worktree = self.records.add(TerminalRec {
+                    id: id.clone(),
+                    worktree: start_cwd.clone(),
+                    kind: match (agent, kind) {
+                        (Some(agent), _) => agent,
+                        (None, TerminalKind::Shell) => TermKind::Shell,
+                        (None, TerminalKind::Command) => TermKind::Command {
+                            argv: params.argv.clone(),
+                        },
+                    },
+                    argv: launched,
+                    start_cwd,
+                    last_cwd: None,
+                    title_user: params.title.clone(),
+                    size: (cols, rows),
+                    state: TermState::Running,
+                    status: Default::default(),
+                    created_by: by,
+                    pid_start: None,
+                    retry: None,
+                    session_ambiguous: false,
+                })?;
+                (worktree, None, None)
+            }
+            Origin::Resume { rec, note } => {
+                self.records.update(&id, &mut |stored| {
+                    stored.argv.clone_from(&launched);
+                    stored.size = (cols, rows);
+                    stored.state = TermState::Running;
+                    stored.pid_start = None;
+                })?;
+                (rec.worktree.clone(), Some(rec), note)
+            }
+        };
         let spec = Spawn {
             argv: launch.argv,
             cwd: cwd.clone(),
@@ -281,7 +367,7 @@ impl Terminals {
             exit: None,
             removed: false,
             flush: None,
-            status: AgentStatus::default(),
+            status: resumed.as_ref().map(|rec| rec.status.clone()).unwrap_or_default(),
             attention_ms: None,
         }));
         let key = {
@@ -296,6 +382,7 @@ impl Terminals {
             records: Arc::clone(&self.records),
             running: Arc::clone(&self.running),
             facts: self.facts.clone(),
+            watch: self.watch.get().cloned(),
         });
         // Counted before the spawn: a program that exits at once is uncounted by its sink.
         self.running.fetch_add(1, Ordering::AcqRel);
@@ -309,8 +396,12 @@ impl Terminals {
         };
         let session = Session::spawn(id.clone(), &spec, settings.scrollback, hooks, sink).map_err(|err| {
             self.running.fetch_sub(1, Ordering::AcqRel);
-            if let Err(forget) = self.records.remove(&id) {
-                tracing::error!(terminal = %id, error = %forget.message, "cannot forget a terminal that never started");
+            let undone = match &resumed {
+                None => self.records.remove(&id),
+                Some(rec) => self.records.update(&id, &mut |stored| stored.state = rec.state.clone()),
+            };
+            if let Err(undo) = undone {
+                tracing::error!(terminal = %id, error = %undo.message, "cannot undo the record of a terminal that never started");
             }
             spawn_failed(format!("{}: {err}", command.to_string_lossy()))
         })?;
@@ -318,6 +409,17 @@ impl Terminals {
             watch.started(session.pid());
         }
         self.host.set_live(self.running.load(Ordering::Acquire));
+        if let Some(note) = note {
+            session.vt().write(note.as_bytes());
+        }
+        // The duplicate guard's identity of the direct child (Unix), durable before anyone can crash on it.
+        if let Some(pid_start) = crate::resume::pid::pid_start(session.pid())
+            && let Err(err) = self
+                .records
+                .update(&id, &mut |stored| stored.pid_start = Some(pid_start))
+        {
+            tracing::warn!(terminal = %id, error = %err.message, "cannot record the process identity");
+        }
         if let Some(display) = display
             && let Err(err) = session.vt().set_colors(&colors(display))
         {
@@ -405,9 +507,18 @@ impl Terminals {
     /// `terminal.kill`: the record is `stopped{user}` (durably, so it is never resumed), then hangup now and
     /// `SIGKILL` after the grace; the tab stays and its streams close `killed`.
     pub fn kill(&self, params: &TerminalTarget) -> Result<(), ErrorBody> {
+        self.cancel_retry(&params.id);
         let entry = match self.find(&params.id) {
             Ok(entry) => entry,
-            Err(err) => return Err(self.persisted(&params.id).map_or(err, |_| not_running(&params.id))),
+            Err(err) => {
+                return match self.persisted(&params.id) {
+                    Some(rec) if matches!(rec.state, TermState::Backoff | TermState::Pending) => {
+                        self.stop_retrying(&params.id)
+                    }
+                    Some(_) => Err(not_running(&params.id)),
+                    None => Err(err),
+                };
+            }
         };
         if entry.session.exit().is_some() {
             return Err(not_running(&entry.id));
@@ -422,9 +533,22 @@ impl Terminals {
         Ok(())
     }
 
+    /// A user stop of a terminal waiting to be resumed: no more attempts, and it is `exited` (durably).
+    fn stop_retrying(&self, id: &TerminalId) -> Result<(), ErrorBody> {
+        self.records.update(id, &mut |stored| {
+            stored.state = TermState::Exited { code: None };
+            stored.retry = None;
+        })?;
+        if let Some(rec) = self.persisted(id) {
+            self.host.publish(&upsert(&dormant(&rec, &self.facts)));
+        }
+        Ok(())
+    }
+
     /// `terminal.close`: forgets the record (durably), kills the program and removes the tab; its streams close
     /// `killed` now. A record of an earlier run is only forgotten.
     pub fn close(&self, params: &TerminalTarget) -> Result<TerminalClosed, ErrorBody> {
+        self.cancel_retry(&params.id);
         if self.find(&params.id).is_err() && self.persisted(&params.id).is_some() {
             self.records.remove(&params.id)?;
             self.publish_removed(&params.id);
@@ -458,6 +582,9 @@ impl Terminals {
     pub fn discard(&self, ids: &[TerminalId], wait: ExitWait<'_>) -> bool {
         if ids.is_empty() {
             return true;
+        }
+        for id in ids {
+            self.cancel_retry(id);
         }
         let ended: Vec<Arc<Entry>> = {
             let mut inner = self.lock();

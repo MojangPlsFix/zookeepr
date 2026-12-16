@@ -75,6 +75,30 @@ impl Model {
         }))
     }
 
+    /// Lifecycle transitions of many records in one durable write (the resume start); the ids that changed.
+    pub(crate) fn set_states(
+        &self,
+        next: impl FnMut(&TerminalRec) -> Option<TermState>,
+    ) -> Result<Vec<TermId>, ErrorBody> {
+        self.change(false, |model| model.set_terminal_states(next).map(unchanged))
+            .unwrap_or(Ok(Vec::new()))
+    }
+
+    /// The paths of every project worktree.
+    pub(crate) fn worktree_paths(&self) -> Vec<String> {
+        self.lock()
+            .as_ref()
+            .map(|model| {
+                model
+                    .workspace()
+                    .projects
+                    .iter()
+                    .flat_map(|p| p.worktrees.iter().map(|w| w.path.as_str().to_owned()))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// Arms the timer for a debounced write due in `wait_ms`, if one is pending.
     pub(crate) fn arm_flush(&self, wait_ms: Option<u64>) {
         if let Some(ms) = wait_ms {
@@ -143,6 +167,11 @@ impl Records for Model {
                 .map(|_| unchanged(()))
         })
         .unwrap_or(Ok(()))
+    }
+
+    fn update(&self, id: &TermId, change: &mut dyn FnMut(&mut TerminalRec)) -> Result<(), ErrorBody> {
+        self.change(false, |model| model.update_terminal(id, change).map(unchanged))
+            .unwrap_or(Ok(()))
     }
 
     fn set_cwd(&self, id: &TermId, cwd: &str) {

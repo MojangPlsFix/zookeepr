@@ -157,6 +157,7 @@ mod tests {
             created_by: Creator::App,
             pid_start: None,
             retry: None,
+            session_ambiguous: false,
         };
         let records = [
             rec(TermState::Running),

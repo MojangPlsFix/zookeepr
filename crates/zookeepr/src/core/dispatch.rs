@@ -27,10 +27,10 @@ use zookeepr_proto::mgmt::{
 };
 use zookeepr_proto::model::Creator;
 use zookeepr_proto::msg::{
-    APP_ACTIVATE, APP_VIEW, Activate, ActivateResult, AppView, BadMessage, CORE_SETTINGS, ClientMsg, DISPLAY_SET,
-    Display, OP_RESULT, OpResultParams, Reply, Request, Response, STATUS, Settings, StatusCaller, StatusResult,
-    TERMINAL_ATTACH, TERMINAL_CLOSE, TERMINAL_KILL, TERMINAL_LIST, TERMINAL_NEW, TERMINAL_READ, TerminalAttach,
-    TerminalNew, TerminalRead, TerminalTarget, decode_client_msg,
+    APP_ACTIVATE, APP_VIEW, Activate, ActivateResult, AppView, BadMessage, CORE_RESUME_ALL, CORE_SETTINGS, ClientMsg,
+    DISPLAY_SET, Display, OP_RESULT, OpResultParams, Reply, Request, Response, STATUS, Settings, StatusCaller,
+    StatusResult, TERMINAL_ATTACH, TERMINAL_CLOSE, TERMINAL_KILL, TERMINAL_LIST, TERMINAL_NEW, TERMINAL_READ,
+    TERMINAL_RESUME, TerminalAttach, TerminalNew, TerminalRead, TerminalTarget, decode_client_msg,
 };
 use zookeepr_proto::notify::{NOTIFY, Notify, NotifyResult};
 use zookeepr_proto::skill::{SKILL_INSTALL, SKILL_REMOVE, SKILL_STATUS, SkillParams, SkillTarget};
@@ -176,10 +176,12 @@ pub enum Method {
     SkillRemove,
     AgentSpawn,
     Notify,
+    TerminalResume,
+    CoreResumeAll,
 }
 
 /// The handler table: wire name → method. `test.clock` joins it in `test-hooks` builds only ([`Method::route`]).
-pub const METHODS: [(&str, Method); 41] = [
+pub const METHODS: [(&str, Method); 43] = [
     (CORE_STATUS, Method::CoreStatus),
     (CORE_STOP, Method::CoreStop),
     (CORE_RESTART, Method::CoreRestart),
@@ -221,6 +223,8 @@ pub const METHODS: [(&str, Method); 41] = [
     (SKILL_REMOVE, Method::SkillRemove),
     (AGENT_SPAWN, Method::AgentSpawn),
     (NOTIFY, Method::Notify),
+    (TERMINAL_RESUME, Method::TerminalResume),
+    (CORE_RESUME_ALL, Method::CoreResumeAll),
 ];
 
 /// Wire methods that exist only in `test-hooks` builds (never in a release binary, `just no-test-hooks`).
@@ -335,6 +339,10 @@ pub enum TermOp {
     },
     Attach(TerminalAttach),
     Update(TerminalUpdate),
+    /// `terminal.resume`.
+    Resume(TerminalTarget),
+    /// `core.resume_all`.
+    ResumeAll,
 }
 
 /// A decoded `project.*` request for the workspace model.
@@ -659,6 +667,12 @@ fn on_request(conn: &Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
         Method::TerminalClose => terminal(req, TermOp::Close),
         Method::TerminalAttach => terminal(req, TermOp::Attach),
         Method::TerminalUpdate => terminal(req, TermOp::Update),
+        Method::TerminalResume => terminal(req, TermOp::Resume),
+        // No params; unknown ones are ignored (additive protocol).
+        Method::CoreResumeAll => Action::Terminal {
+            id: req.id,
+            op: TermOp::ResumeAll,
+        },
         Method::ProjectAdd => project(req, ProjectOp::Add),
         Method::ProjectList => Action::Project {
             id: req.id,

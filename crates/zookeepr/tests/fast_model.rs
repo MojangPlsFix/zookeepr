@@ -97,6 +97,7 @@ fn term(id: u32, root: &str) -> TerminalRec {
         created_by: Creator::App,
         pid_start: None,
         retry: None,
+        session_ambiguous: false,
     }
 }
 
@@ -260,6 +261,32 @@ fn failed_write_leaves_state_and_file_unchanged() {
     assert_eq!(err.code, ErrorCode::Internal);
     assert_eq!(svc.list_projects().len(), 1);
     fs::remove_file(&state_dir).unwrap();
+}
+
+#[test]
+fn terminal_update_is_durable_and_unknown_ids_are_refused() {
+    let tmp = TempDir::new();
+    let mut svc = open(&tmp);
+    let a = tmp.dir("a");
+    svc.add_project(&a, None, true).unwrap();
+    svc.add_terminal(term(1, &a)).unwrap();
+    let retry = zookeepr_proto::model::Retry {
+        failures: 2,
+        next_at_ms: 9,
+        eligible: true,
+    };
+    svc.update_terminal(&TermId::from_u32(1), |rec| {
+        rec.state = TermState::Backoff;
+        rec.retry = Some(retry.clone());
+    })
+    .unwrap();
+    // Durable without a flush.
+    let doc = json(&tmp.state());
+    assert_eq!(doc["terminals"][0]["state"]["type"], "backoff");
+    assert_eq!(doc["terminals"][0]["retry"]["failures"], 2);
+    assert_eq!(svc.workspace().terminals[0].retry, Some(retry));
+    let err = svc.update_terminal(&TermId::from_u32(9), |_| {}).unwrap_err();
+    assert_eq!(err.code, ErrorCode::TerminalNotFound);
 }
 
 #[test]

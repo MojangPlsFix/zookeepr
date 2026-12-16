@@ -18,7 +18,7 @@ use zookeepr_proto::frame::{Kind, Origin, encode_msg, read_frame};
 use zookeepr_proto::handshake::Role;
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::{ProjectView, TermKind, TerminalRec, Worktree};
-use zookeepr_proto::msg::{EventBody, Response};
+use zookeepr_proto::msg::{EventBody, Response, ResumedAll};
 
 use super::agent_ops;
 use super::fs_list;
@@ -700,6 +700,14 @@ fn terminal(
             result(request, term_ops::send(shared, &params))
         }),
         TermOp::Read(params) => reply(queue, result(request, terminals.read(&params))),
+        // Off the reader: an agent's resume plan may wait for the login shell's PATH.
+        TermOp::Resume(params) => offload(id, request, queue, shared, move |shared| {
+            result(request, shared.resumer.resume_one(shared, &params.id))
+        }),
+        TermOp::ResumeAll => {
+            let resumed = shared.resumer.resume_all(shared);
+            reply(queue, result(request, Ok(ResumedAll { resumed })))
+        }
         TermOp::Kill(params) => match terminals.kill(&params) {
             Ok(()) => reply(queue, done(request)),
             Err(err) => reply(queue, result::<Value>(request, Err(err))),
