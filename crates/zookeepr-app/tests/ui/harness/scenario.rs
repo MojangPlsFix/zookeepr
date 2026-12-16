@@ -142,8 +142,12 @@ impl Fixture {
         let text = std::fs::read_to_string(&path)
             .unwrap_or_else(|_| panic!("unknown scenario {id:?}: no fixture at {}", path.display()));
         let mut table: toml::Table = toml::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        // `[[delta]]` edits are FakeCore's, read by `Fixture::own_deltas`.
-        table.remove("delta");
+        // `[[delta]]` edits are FakeCore's, read by `Fixture::own_deltas`. `s-notify`'s window state, status
+        // `[[timeline]]` and `[expect]` totals (FIXTURES §7.11) are replayed against a daemon by
+        // `tests/notify_timeline.rs`, not by this harness.
+        for key in ["delta", "window", "timeline", "expect"] {
+            table.remove(key);
+        }
         let fixture: Fixture = toml::Value::Table(table)
             .try_into()
             .unwrap_or_else(|e| panic!("{}: {e}", path.display()));

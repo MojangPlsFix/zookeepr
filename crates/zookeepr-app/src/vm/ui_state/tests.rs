@@ -187,6 +187,8 @@ fn new_state() -> UiState {
             width: 220,
             visible: false,
             agents_collapsed: true,
+            attention_height: Some(180),
+            agents_height: None,
         },
         collapsed_projects: vec!["p_1c2d3e4f".into()],
         zoom: -2,
@@ -627,6 +629,7 @@ fn panel_column() {
         width: 300,
         visible: true,
         agents_collapsed: false,
+        ..PanelState::default()
     };
     assert_eq!(panel.shown_width(), 300);
 }

@@ -142,6 +142,8 @@ pub struct ProjectsView {
     stale: bool,
     /// Worktree glyphs and collapsed-project counts (M3.U3).
     status: TreeStatus,
+    /// The Attention strip (M3.U2), between the filter and the header while there are projects.
+    attention: Option<gpui::AnyView>,
 }
 
 impl EventEmitter<ProjectsEvent> for ProjectsView {}
@@ -179,6 +181,7 @@ impl ProjectsView {
             search,
             stale: false,
             status: TreeStatus::default(),
+            attention: None,
         }
     }
 
@@ -196,6 +199,12 @@ impl ProjectsView {
             self.stale = stale;
             cx.notify();
         }
+    }
+
+    /// Places the Attention strip above the `Projects` header.
+    pub fn set_attention(&mut self, attention: gpui::AnyView, cx: &mut Context<Self>) {
+        self.attention = Some(attention);
+        cx.notify();
     }
 
     pub fn is_stale(&self) -> bool {
@@ -636,7 +645,9 @@ impl Render for ProjectsView {
             .min_h_0()
             .flex()
             .flex_col()
-            .when(self.tree.count().is_some(), |d| d.child(self.search.clone()))
+            .when(self.tree.count().is_some(), |d| {
+                d.child(self.search.clone()).children(self.attention.clone())
+            })
             .child(self.header(zoom, window, cx));
         if self.tree.count().is_none() {
             tree = tree.child(self.empty(zoom, window, cx));

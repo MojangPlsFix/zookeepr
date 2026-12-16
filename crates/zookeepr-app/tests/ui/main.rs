@@ -6,6 +6,7 @@
 mod harness;
 
 mod a11y;
+mod agents;
 mod close;
 mod conn;
 mod copy;

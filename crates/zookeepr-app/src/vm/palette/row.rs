@@ -9,6 +9,7 @@
 use std::borrow::Cow;
 
 use crate::vm::keymap::Chord;
+use crate::vm::tabs::TabStatus;
 
 /// A byte range of a row's text.
 pub type Span = std::ops::Range<usize>;
@@ -60,6 +61,9 @@ pub enum Lead {
     Blank,
     /// A `colors.muted` kind icon (`icons.add`, `icons.branch`, a harness icon).
     Icon(char),
+    /// A session (Go to session, AC-PAL-25): its status glyph slot (empty without a status), then its `colors.muted`
+    /// harness icon.
+    Agent { status: Option<TabStatus>, icon: char },
 }
 
 /// A row's second line (`metrics.palette.row_height_two_line`): `type.roles.secondary`, with `mono` spans in the
@@ -93,6 +97,8 @@ pub struct PaletteItem {
     pub end: Option<Cow<'static, str>>,
     /// Listed for every query, before the ranked rows of its group and without a highlight (the Create rows).
     pub fixed: bool,
+    /// Matched but not drawn (a session's harness names).
+    pub keywords: Option<Cow<'static, str>>,
 }
 
 impl PaletteItem {
@@ -110,7 +116,13 @@ impl PaletteItem {
             second: None,
             end: None,
             fixed: false,
+            keywords: None,
         }
+    }
+
+    pub fn keywords(mut self, keywords: impl Into<Cow<'static, str>>) -> PaletteItem {
+        self.keywords = Some(keywords.into());
+        self
     }
 
     pub fn chord(mut self, chord: Option<Chord>) -> PaletteItem {

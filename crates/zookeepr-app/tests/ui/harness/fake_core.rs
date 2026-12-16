@@ -182,6 +182,8 @@ struct Expect {
     /// Folded projects and groups (`open = false`), by their tree keys.
     collapsed: Vec<String>,
     tabs: usize,
+    /// The seeded tabs of each worktree, by the worktree the core reports for them (its path).
+    worktree_tabs: HashMap<String, usize>,
     /// Tabs of the environment with an agent status.
     agents: usize,
     /// Each seeded tab's screen text by the core's tab id: the active tab must show its own.
@@ -323,8 +325,10 @@ impl FakeCore {
             assert!(screen.is_file(), "{base_id}: no screen {}", screen.display());
             let report = tab.status_report();
             let report_sent = report.is_some();
-            if tab.osc_title.is_some() || report.is_some() {
-                // The program sets its title (OSC 0) and reports its status, then draws the fixture screen.
+            let note = tab.resume_note();
+            if tab.osc_title.is_some() || report.is_some() || note.is_some() {
+                // The program sets its title (OSC 0) and reports its status, then draws the fixture screen; on a
+                // resumed command's fresh (cleared) screen the core's note line comes first.
                 let mut bytes = tab
                     .osc_title
                     .as_ref()
@@ -332,6 +336,7 @@ impl FakeCore {
                     .unwrap_or_default();
                 bytes.extend(report.iter().flatten());
                 bytes.extend(std::fs::read(&screen).unwrap_or_else(|e| panic!("read {}: {e}", screen.display())));
+                bytes.extend(note.iter().flat_map(|n| n.bytes()));
                 let own = home.join("screens").join(format!("{}.vt", tab.id));
                 std::fs::create_dir_all(home.join("screens")).unwrap_or_else(|e| panic!("create screens: {e}"));
                 std::fs::write(&own, bytes).unwrap_or_else(|e| panic!("write {}: {e}", own.display()));
@@ -373,6 +378,13 @@ impl FakeCore {
             }
         }
         let ids = seed.ids;
+        // A step may show another worktree (`click panel.tree.row:w_login`): its own tabs are then listed. Keyed
+        // as the core reports a terminal's worktree (its path).
+        let mut worktree_tabs: HashMap<String, usize> = HashMap::new();
+        for listed in client.call("terminal.list", json!({})).as_array().into_iter().flatten() {
+            let worktree = listed["worktree"].as_str().unwrap_or_default().to_owned();
+            *worktree_tabs.entry(worktree).or_default() += 1;
+        }
         FakeCore {
             launch,
             expect: Expect {
@@ -382,6 +394,7 @@ impl FakeCore {
                 current: ids.get(&current.id).cloned(),
                 collapsed: seed.collapsed,
                 tabs: tabs.len(),
+                worktree_tabs,
                 agents,
                 screens,
             },
@@ -603,15 +616,21 @@ pub fn settle(driver: &mut Driver) {
             // Windows than the steps that open it).
             let branches = r.palette().is_some_and(|p| p.read(cx).palette().branches_pending());
             let agents = r.terminals().iter().filter(|t| t.status.is_some()).count();
+            // The tabs of the worktree the active tab belongs to; the current worktree's before one is active.
+            let want_tabs = r
+                .active_tab()
+                .and_then(|id| r.terminals().iter().find(|t| t.id.as_str() == id))
+                .and_then(|t| expect.worktree_tabs.get(&t.worktree).copied())
+                .unwrap_or(expect.tabs);
             (
                 r.phase(),
                 (tree.projects().len(), worktrees.len(), with_status),
-                (r.tab_ids(cx).len(), agents),
+                (r.tab_ids(cx).len(), want_tabs, agents),
                 (active, screen),
                 branches,
             )
         });
-        let (phase, (projects, worktrees, with_status), (tabs, agents), (active, screen), branches) = &state;
+        let (phase, (projects, worktrees, with_status), (tabs, want_tabs, agents), (active, screen), branches) = &state;
         let listed = (*projects, *worktrees, *with_status) == (expect.projects, expect.worktrees, expect.with_status);
         // A tab the scenario opened itself has no fixture screen: any painted text will do.
         let want = active.as_ref().and_then(|id| expect.screens.get(id));
@@ -621,7 +640,7 @@ pub fn settle(driver: &mut Driver) {
         });
         let ready = *phase == Some(Phase::Connected)
             && listed
-            && (*tabs, *agents) == (expect.tabs, expect.agents)
+            && (*tabs, *agents) == (*want_tabs, expect.agents)
             && shown
             && !*branches;
         stable = if ready && last.as_ref() == Some(screen) {
@@ -642,7 +661,7 @@ pub fn settle(driver: &mut Driver) {
             expect.projects,
             expect.worktrees,
             expect.with_status,
-            expect.tabs,
+            want_tabs,
             expect.agents
         );
         std::thread::sleep(POLL);

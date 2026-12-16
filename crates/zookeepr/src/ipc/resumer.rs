@@ -13,6 +13,7 @@ use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::{Retry, TermState, TerminalRec};
 use zookeepr_proto::msg::{EventBody, TerminalInfo, TerminalNew};
+use zookeepr_proto::terminal::command_note;
 
 use super::clock::DaemonClock;
 use super::hub::Hub;
@@ -293,7 +294,7 @@ fn spawn(shared: &Shared, rec: TerminalRec, respawn: Respawn) -> Result<Terminal
     let (settings, display) = shared.prefs_now();
     let (cwd, argv, note) = match respawn {
         Respawn::Shell { cwd } => (cwd, Vec::new(), None),
-        Respawn::Command { cwd, command } => (cwd, Vec::new(), Some(plan::command_note(&command))),
+        Respawn::Command { cwd, command } => (cwd, Vec::new(), Some(command_note(&command))),
         Respawn::Agent { harness, session, cwd } => {
             let kind = session.as_deref().map_or(Kind::Continue, Kind::Resume);
             let launch = shared.agents.plan(&Request {

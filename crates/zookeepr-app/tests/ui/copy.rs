@@ -106,8 +106,12 @@ fn sentence_case(line: &str, data: &ScenarioData) -> Result<(), String> {
     Ok(())
 }
 
-/// AC-COPY-02: no run of two or more letters in capitals, except `copy.proper_nouns` acronyms (and user data).
+/// AC-COPY-02: no chrome run of two or more letters in capitals, except `copy.proper_nouns` acronyms. A line that
+/// is user data (an agent's status message, a name) is not chrome, nor is a word of one.
 fn no_caps_label(line: &str, data: &ScenarioData) -> Result<(), String> {
+    if data.is_data(line) {
+        return Ok(());
+    }
     for raw in line.split_whitespace() {
         if data.has_word(bare(raw)) || data.is_branch(bare(raw)) || chord(raw) {
             continue;
@@ -252,6 +256,8 @@ fn bound(scenario: &str) -> Vec<String> {
             copy("empty_projects_action"),
             copy("section_projects"),
         ],
+        // The query `plan` replaces the palette placeholder; the panel behind keeps its filter and header.
+        "f3-go-to-session" => tree(),
         "f3-confirm" => vec![
             copy("confirm_title_working"),
             fill(
@@ -288,7 +294,7 @@ fn copy_audit(name: &str, scenario: &str) {
     });
 }
 
-const COVERED: [&str; 14] = [
+const COVERED: [&str; 15] = [
     "c3-main",
     "c3-filter",
     "c3-collapsed",
@@ -299,6 +305,7 @@ const COVERED: [&str; 14] = [
     "c3-edit-custom-icon",
     "c3-edit-custom-color",
     "f3-palette",
+    "f3-go-to-session",
     "f3-new-worktree",
     "f3-reuse",
     "f3-empty",
@@ -766,6 +773,11 @@ fn ac_copy_01_02_05_06_07_10_f3_empty() {
 }
 
 #[test]
+fn ac_copy_01_02_05_06_07_10_f3_go_to_session() {
+    copy_audit("ac_copy_01_02_05_06_07_10_f3_go_to_session", "f3-go-to-session");
+}
+
+#[test]
 fn ac_copy_11_c3_main() {
     one_state_per_frame("ac_copy_11_c3_main", "c3-main");
 }
@@ -838,4 +850,9 @@ fn ac_copy_01_02_05_06_07_10_f3_confirm() {
 #[test]
 fn ac_copy_11_f3_confirm() {
     one_state_per_frame("ac_copy_11_f3_confirm", "f3-confirm");
+}
+
+#[test]
+fn ac_copy_11_f3_go_to_session() {
+    one_state_per_frame("ac_copy_11_f3_go_to_session", "f3-go-to-session");
 }

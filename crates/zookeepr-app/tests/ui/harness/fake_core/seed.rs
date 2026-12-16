@@ -139,9 +139,33 @@ pub(super) struct Tab {
     /// `false`: a result not yet looked at; `true` marks a done or error result seen.
     #[serde(default)]
     pub(super) seen: Option<bool>,
+    /// A command tab's command line (`s-resuming`: `cargo watch -x test`).
+    #[serde(default)]
+    pub(super) command: Option<String>,
+    /// `command_not_rerun`: the command came back after a crash as a fresh shell, which shows the core's note
+    /// line ([`zookeepr_proto::terminal::command_note`], AC-STATE-21) above its screen.
+    #[serde(default)]
+    pub(super) resume: Option<String>,
 }
 
+/// The longest agent message FakeCore reports (bytes before base64).
+const MSG_SEED_MAX: usize = 1024;
+
 impl Tab {
+    /// The core's note line a resumed command's fresh shell prints first, for `resume = "command_not_rerun"`.
+    pub(super) fn resume_note(&self) -> Option<String> {
+        match self.resume.as_deref()? {
+            "command_not_rerun" => {
+                let command = self
+                    .command
+                    .as_deref()
+                    .unwrap_or_else(|| panic!("{}: no command", self.id));
+                Some(zookeepr_proto::terminal::command_note(command))
+            }
+            other => panic!("{}: unknown resume {other:?}", self.id),
+        }
+    }
+
     /// The OSC 7501 report the tab's program prints before its screen: its status word, the harness's `app` value
     /// (the app draws the harness icon from it) and its message.
     /// `resuming` is no report but the core's own resume state (M3.A8): its tab reports nothing.
@@ -153,7 +177,16 @@ impl Tab {
             other => other.filter(|h| *h != "shell"),
         };
         pairs.extend(app.map(|app| ("app".to_owned(), app.to_owned())));
-        pairs.extend(self.msg.clone().map(|msg| ("msg".to_owned(), msg)));
+        // The VT drops an OSC past its buffer: a longer fixture message (`s-attention-overflow`, AC-PANEL-23) is
+        // seeded cut to its first `MSG_SEED_MAX` bytes, still past what one row shows; the app's own cut is checked
+        // on the full text in `vm/agents_tests.rs`.
+        pairs.extend(self.msg.as_deref().map(|msg| {
+            let mut end = msg.len().min(MSG_SEED_MAX);
+            while !msg.is_char_boundary(end) {
+                end -= 1;
+            }
+            ("msg".to_owned(), msg[..end].to_owned())
+        }));
         Some(zookeepr_testkit::script::status_report(&pairs))
     }
 }

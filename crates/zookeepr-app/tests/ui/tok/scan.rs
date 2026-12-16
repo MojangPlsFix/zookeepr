@@ -376,7 +376,7 @@ fn chrome_scans(name: &str, scenario: &str) {
 }
 
 /// The scenarios the tests below cover, one each.
-const COVERED: [&str; 14] = [
+const COVERED: [&str; 15] = [
     "c3-main",
     "c3-filter",
     "c3-collapsed",
@@ -391,6 +391,7 @@ const COVERED: [&str; 14] = [
     "f3-reuse",
     "f3-empty",
     "f3-confirm",
+    "f3-go-to-session",
 ];
 
 #[test]
@@ -466,6 +467,11 @@ fn ac_tok_02_04_10_f3_confirm() {
 #[test]
 fn ac_tok_02_04_10_f3_empty() {
     chrome_scans("ac_tok_02_04_10_f3_empty", "f3-empty");
+}
+
+#[test]
+fn ac_tok_02_04_10_f3_go_to_session() {
+    chrome_scans("ac_tok_02_04_10_f3_go_to_session", "f3-go-to-session");
 }
 
 /// AC-TOK-04's hover scenario: the hovered row's `fill_hover` is the only new flat fill.

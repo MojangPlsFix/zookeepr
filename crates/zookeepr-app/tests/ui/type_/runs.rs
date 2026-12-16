@@ -154,7 +154,7 @@ fn run_audit(name: &str, scenario: &str) {
     });
 }
 
-const COVERED: [&str; 14] = [
+const COVERED: [&str; 15] = [
     "c3-main",
     "c3-filter",
     "c3-collapsed",
@@ -169,6 +169,7 @@ const COVERED: [&str; 14] = [
     "f3-reuse",
     "f3-empty",
     "f3-confirm",
+    "f3-go-to-session",
 ];
 
 #[test]
@@ -283,4 +284,9 @@ fn ac_type_01_02_03_f3_confirm() {
 #[test]
 fn ac_type_01_02_03_f3_empty() {
     run_audit("ac_type_01_02_03_f3_empty", "f3-empty");
+}
+
+#[test]
+fn ac_type_01_02_03_f3_go_to_session() {
+    run_audit("ac_type_01_02_03_f3_go_to_session", "f3-go-to-session");
 }

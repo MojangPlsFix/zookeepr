@@ -1,0 +1,103 @@
+# docs/ui/FIXTURES.md §7.11 `s-notify`: c3-main with the window visible but unfocused, `w_ui_mockups` current; the
+# scripted status timeline (`[[timeline]]`: each entry advances to `t_ms`, then a core status event or a platform
+# step) and the toasts each step raises (AC-TRAY-13). Replayed against a real daemon by
+# `tests/notify_timeline.rs`; the window, timeline and expectations are not app-root render inputs.
+id = "s-notify"
+base = "base-c3"
+available = "M3"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]
+
+[window]
+focused = false
+
+[[delta]]
+op = "set"
+id = "t_update_ui_plan"
+fields = { status = "working", since = "2026-12-13T14:31:00+00:00", msg = "Reading docs/PLAN.md" }
+
+[[timeline]]
+t_ms = 1000
+core = "wsl:Ubuntu"
+event = { kind = "status", terminal = "t_update_ui_plan", status = "blocked", msg = "Allow edit to docs/PLAN.md?" }
+expect = { toast = "#1", title = "(1) zookeepr" }
+
+[[timeline]]
+t_ms = 2000
+core = "wsl:Ubuntu"
+event = { kind = "status", terminal = "t_update_ui_plan", status = "working" }
+expect = { title = "zookeepr" }
+
+[[timeline]]
+t_ms = 3000
+core = "wsl:Ubuntu"
+event = { kind = "status", terminal = "t_update_ui_plan", status = "blocked", msg = "Allow edit to docs/PLAN.md?" }
+expect = { toast = "suppressed", title = "(1) zookeepr" }
+
+[[timeline]]
+t_ms = 3500
+core = "wsl:Ubuntu"
+event = { kind = "status", terminal = "t_update_ui_plan", status = "blocked", msg = "Allow edit to docs/PLAN.md?" }
+expect = { title = "(1) zookeepr" }
+
+[[timeline]]
+t_ms = 4000
+core = "wsl:Ubuntu"
+event = { kind = "status", terminal = "t_update_ui_plan", status = "working" }
+expect = { title = "zookeepr" }
+
+[[timeline]]
+t_ms = 6500
+core = "wsl:Ubuntu"
+event = { kind = "status", terminal = "t_update_ui_plan", status = "blocked", msg = "Allow edit to docs/PLAN.md?" }
+expect = { toast = "#2", title = "(1) zookeepr" }
+
+[[timeline]]
+t_ms = 8000
+core = "wsl:Ubuntu"
+event = { kind = "status", terminal = "t_herdr_omp", status = "done", msg = "Split-pane layout plan written to PLAN.md" }
+expect = { toast = "#3", title = "(1) zookeepr" }
+
+[[timeline]]
+t_ms = 9000
+core = "wsl:Ubuntu"
+event = { kind = "status", terminal = "t_login_codex", status = "error", msg = "Tool call failed: cargo test exited 101" }
+expect = { toast = "#4", title = "(2) zookeepr" }
+
+[[timeline]]
+t_ms = 12000
+platform = { kind = "window_focus", focused = true }
+expect = { title = "(2) zookeepr" }
+
+[[timeline]]
+t_ms = 13000
+core = "wsl:Ubuntu"
+event = { kind = "status", terminal = "t_herdr_omp", status = "working" }
+expect = { title = "(2) zookeepr" }
+
+[[timeline]]
+t_ms = 13500
+core = "wsl:Ubuntu"
+event = { kind = "status", terminal = "t_herdr_omp", status = "blocked", msg = "Write the plan to PLAN.md?" }
+expect = { toast = "#5", title = "(3) zookeepr" }
+
+[[timeline]]
+t_ms = 14000
+core = "wsl:Ubuntu"
+event = { kind = "status", terminal = "t_update_ui_plan", status = "working" }
+expect = { title = "(2) zookeepr" }
+
+[[timeline]]
+t_ms = 15000
+core = "wsl:Ubuntu"
+event = { kind = "status", terminal = "t_update_ui_plan", status = "blocked", msg = "Allow edit to docs/PLAN.md?" }
+expect = { title = "(3) zookeepr" }
+
+[[timeline]]
+t_ms = 16000
+platform = { kind = "notification_activate", toast = "#5" }
+expect = { focus = "term", selected = "wsl:Ubuntu/p_herdr_app/w_herdr_main/t_herdr_omp", title = "(3) zookeepr" }
+
+[expect]
+toasts = 5

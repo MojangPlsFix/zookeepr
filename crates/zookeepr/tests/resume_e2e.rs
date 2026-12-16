@@ -358,7 +358,7 @@ fn commands_return_as_shell_never_rerun() {
     crash(&inst);
     wait_for("the fresh shell", PATIENCE, || running(&inst, &t).then_some(()));
     wait_for("the note", PATIENCE, || {
-        let text = screen(&inst, &t);
+        let text = screen(&inst, &t).to_lowercase();
         (text.contains("previous command") && text.contains("not re-run")).then_some(())
     });
     assert_eq!(lines(), 1);
