@@ -386,6 +386,7 @@ fn spawn_headless_reports_persistence() {
     let cwd = src(&inst);
     let r = spawn(&inst, &["pi", "--cwd", &cwd]);
     assert_eq!(r["terminal"]["running"], true);
+    assert_eq!(r["terminal"]["harness"], "pi");
     assert_ne!(r["focused"], true);
     let status = inst.cli().args(["status"]).run().assert_ok().clone();
     assert_eq!(r["persistence"], status["core"]["persistence"]);
