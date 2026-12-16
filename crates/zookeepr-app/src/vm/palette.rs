@@ -22,7 +22,7 @@ mod score;
 mod text;
 
 pub use row::{Face, Group, Lead, Line, PaletteItem, Span, clip, segments};
-pub use score::{Match, Ranked, fuzzy_match, rank};
+pub use score::{Match, Ranked, fuzzy_match, rank, run_match};
 pub use text::{completion_answer, descend, routed_prefix};
 
 /// The id of the Cancel row of a confirmation.
@@ -39,6 +39,8 @@ pub const BRANCH_PLACEHOLDER: &str = "Branch name";
 pub const PENDING_END: &str = "Reading branches…";
 /// The Go to project placeholder: the action's title without its ellipsis.
 pub const PROJECT_PLACEHOLDER: &str = "Go to project";
+/// `copy.palette_session_placeholder` (AC-COPY-14).
+pub const SESSION_PLACEHOLDER: &str = "Go to session";
 /// The new-tab chooser placeholder (`copy.tooltip_new_tab` without its chord).
 pub const NEW_TAB_PLACEHOLDER: &str = "New tab";
 /// PROPOSED (no `[copy]` key yet): the `Move worktree to group…` step's placeholder (M2.U5).
@@ -71,6 +73,8 @@ pub enum Mode {
     },
     /// Go to project: the projects of every environment (AC-PAL-19).
     GoToProject,
+    /// Go to session: every terminal of every environment, by recency (`vm/session.rs`, AC-PAL-15).
+    GoToSession,
     /// The new-tab chooser (AC-TABS-21).
     NewTab,
     /// `Move worktree to group…`: the project's groups and `No group` (`vm/groups.rs`).
@@ -96,6 +100,7 @@ impl Mode {
             Mode::Commands | Mode::Settings => Cow::Borrowed(COMMAND_PLACEHOLDER),
             Mode::Confirm { prompt, .. } => prompt.clone(),
             Mode::GoToProject => Cow::Borrowed(PROJECT_PLACEHOLDER),
+            Mode::GoToSession => Cow::Borrowed(SESSION_PLACEHOLDER),
             Mode::NewTab => Cow::Borrowed(NEW_TAB_PLACEHOLDER),
             Mode::MoveToGroup => Cow::Borrowed(MOVE_GROUP_PLACEHOLDER),
             Mode::Text(Step::NewWorktree(_)) => Cow::Borrowed(BRANCH_PLACEHOLDER),
@@ -255,7 +260,10 @@ impl Palette {
 
     /// Re-ranks and resets the selection: the first row, or none for a field-first step.
     fn refresh(&mut self) {
-        self.results = rank(&self.query, &self.items);
+        self.results = match self.mode {
+            Mode::GoToSession => crate::vm::session::rank(&self.query, &self.items),
+            _ => rank(&self.query, &self.items),
+        };
         self.selected = (!self.mode.field_first() && !self.results.is_empty()).then_some(0);
     }
 
@@ -738,6 +746,7 @@ mod tests {
         assert_eq!(Mode::Commands.placeholder(), COMMAND_PLACEHOLDER);
         assert_eq!(Mode::Settings.placeholder(), COMMAND_PLACEHOLDER);
         assert_eq!(Mode::GoToProject.placeholder(), PROJECT_PLACEHOLDER);
+        assert_eq!(Mode::GoToSession.placeholder(), "Go to session");
         assert_eq!(Mode::MoveToGroup.placeholder(), MOVE_GROUP_PLACEHOLDER);
         assert_eq!(Mode::Text(Step::RenameTab("t".into())).placeholder(), "");
         assert_eq!(Mode::Commands.path(), None);

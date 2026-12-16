@@ -2,6 +2,7 @@
 //!
 //! Boundary: no `gpui` import (checked); in mutation scope (D18a).
 
+pub mod agents;
 pub mod attach_plan;
 pub mod autostart;
 pub mod close;
@@ -25,6 +26,8 @@ pub mod panel;
 pub mod projects;
 pub mod rail;
 pub mod remove;
+pub mod sections;
+pub mod session;
 pub mod status;
 pub mod tabs;
 pub mod terminal_input;
