@@ -51,6 +51,7 @@ fn welcome(env: &str, kind: EnvKind, persistence: Persistence, warnings: &[&str]
         },
         ghostty: "1.1.0".into(),
         features: Vec::new(),
+        harnesses: Vec::new(),
         safe_mode: false,
         live_terminals: 0,
         persistence,

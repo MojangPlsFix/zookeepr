@@ -24,6 +24,7 @@ use super::core_file::CoreFile;
 use super::hub::{Deadline, Hub, IdleHook};
 use super::keeper::Shell;
 use super::platform::{self, Listener, PathKind};
+use crate::agent::sys::Agents;
 use crate::core::app;
 use crate::core::dispatch::StopKind;
 use crate::core::info::DaemonInfo;
@@ -159,6 +160,8 @@ pub(crate) struct Shared {
     pub(crate) ops: Mutex<Ops<Box<dyn FnMut() -> u32 + Send>>>,
     /// The `test-hooks` hold points (none in other builds).
     pub(crate) holds: super::hold::Holds,
+    /// Harness lookup, the cached Codex probe and launch plans (M3.A4–A6).
+    pub(crate) agents: Agents,
 }
 
 /// The facts the terminals of a daemon described by `info` and serving `socket` need; `core` is `core serve`'s
@@ -189,6 +192,8 @@ impl Shared {
         terminals: Option<(PathBuf, Arc<Probe>)>,
     ) -> Self {
         let hub = Arc::new(hub);
+        let probe = terminals.as_ref().map(|(_, probe)| Arc::clone(probe));
+        let agents = Agents::new(probe, config.info.env.kind == zookeepr_proto::handshake::EnvKind::Wsl);
         let facts = term_facts(&config.info, &config.socket, terminals, &hub);
         let git = Arc::new(Git::new());
         let projects = Arc::new(Model::new(Arc::clone(&hub), Arc::clone(&git)));
@@ -214,6 +219,7 @@ impl Shared {
             keeper: Shell::off(),
             ops: Mutex::new(Ops::new(Box::new(crate::model::random_ids()))),
             holds: super::hold::Holds::from_env(),
+            agents,
         }
     }
 

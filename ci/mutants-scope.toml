@@ -11,6 +11,8 @@ must_include = [
   "crates/zookeepr/src/ipc/bridge_plan.rs",
   "crates/zookeepr/src/pty/win_plan.rs",  # bridge EOF/exit/JSON-line decisions
   "crates/zookeepr/src/agent/**/*.rs",
+  "crates/zookeepr/src/status/**/*.rs",
+  "crates/zookeepr/src/skill/**/*.rs",
   "crates/zookeepr/src/usage/**/*.rs",
   "crates/zookeepr/src/git/**/*.rs",
   "crates/zookeepr/src/worktree/**/*.rs",
@@ -29,6 +31,7 @@ must_include = [
   "crates/zookeepr/src/term/spawn.rs",
   "crates/zookeepr/src/term/flow.rs",
   "crates/zookeepr/src/term/owner.rs",
+  "crates/zookeepr/src/term/control.rs",
   "crates/zookeepr-app/src/wsl.rs",
 ]
 
@@ -60,6 +63,8 @@ must_exclude = [
   "crates/zookeepr/src/ipc/platform/**",   # platform syscalls
   "crates/zookeepr/src/ipc/bridge.rs",            # IO shell; decisions live in core/
   "crates/zookeepr/src/ipc/client.rs",
+  "crates/zookeepr/src/ipc/term_ops.rs",  # IO shell: selector lookups and the timed Enter; decisions in term/control.rs
+  "crates/zookeepr/src/ipc/agent_ops.rs", # IO shell: `agent.spawn` placement and prompt file read; decisions in agent/
   "crates/zookeepr/src/ipc/clock.rs",
   "crates/zookeepr/src/ipc/conn.rs",
   "crates/zookeepr/src/ipc/core_file.rs",
@@ -78,12 +83,16 @@ must_exclude = [
   "crates/zookeepr/src/term/session.rs",   # IO shell: PTY/VT threads; admission logic lives in term/queue.rs
   "crates/zookeepr/src/term/attach.rs",    # IO shell: attach frames; stream decisions live in term/flow.rs and term/owner.rs
   "crates/zookeepr/src/term/registry.rs",  # IO shell: the daemon's sessions and `terminal.*`; decisions in core/ and term/
+  "crates/zookeepr/src/term/registry_send.rs", # IO shell: terminal.send/close on the sessions; decisions in term/control.rs
+  "crates/zookeepr/src/term/registry_report.rs", # IO shell: the session sink publishing records/status; decisions in status/
   "crates/zookeepr/src/store/sys.rs",      # platform syscalls
   "crates/zookeepr/src/store/memfs.rs",    # test-only in-memory fs
   "crates/zookeepr/src/layout/sys.rs",     # platform syscalls
   "crates/zookeepr/src/env/sys.rs",        # platform syscalls
+  "crates/zookeepr/src/agent/sys.rs",      # IO shell: PATH/file lookup, `codex --help`, OS randomness
   "crates/zookeepr/src/exec/sys.rs",       # platform syscalls and thread IO
   "crates/zookeepr/src/git/sys.rs",        # IO shell: refresh threads and runner calls
+  "crates/zookeepr/src/skill/sys.rs",      # IO shell: SKILL.md read, write, delete
   "crates/zookeepr-app/src/wsl_sys.rs",    # registry and wsl.exe IO
   "crates/zookeepr-app/src/conn/**",       # IO shell: core connect children, wire threads; decisions live in vm/conn_state.rs and vm/attach_plan.rs
   "crates/zookeepr-app/src/ui/**",         # GPUI rendering

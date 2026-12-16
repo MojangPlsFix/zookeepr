@@ -156,9 +156,11 @@ fn new_worktree_opens_a_shell_then_delete_asks_and_forces() {
     let inst = Instance::builder().git_shim().build();
     let (repo, mut app, _) = repo_in_app(&inst);
     let (_, path) = new_worktree(&mut app, "login-fix", 2);
-    // The shell runs in the new worktree: its directory name on a line of its own.
+    // The shell runs in the new worktree: its directory name on a line of its own. PowerShell clears the screen
+    // first: how its line editor leaves the command row (ConPTY may mark it soft-wrapped, which the screen's text
+    // joins with the next row) is then out of the picture.
     app.type_text(if cfg!(windows) {
-        "Split-Path -Leaf $PWD\n"
+        "Clear-Host; Split-Path -Leaf $PWD\n"
     } else {
         "basename \"$PWD\"\n"
     });

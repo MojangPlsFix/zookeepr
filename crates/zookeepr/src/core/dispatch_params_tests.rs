@@ -249,6 +249,11 @@ fn terminal_methods_decode_their_params_for_the_registry() {
     let mut h = Harness::new();
     h.hello(PROTO, "app");
     let id = TerminalId::from_u32(0x9f2c_1a00);
+    // The harness's `hello` carries this caller.
+    let caller = Caller {
+        terminal: Some(id.clone()),
+        cwd: Some("/w".to_owned()),
+    };
     assert_eq!(
         h.request(1, "terminal.new", json!({"argv":["sh","-c","exit 3"],"title":"t"})),
         Action::Terminal {
@@ -259,8 +264,12 @@ fn terminal_methods_decode_their_params_for_the_registry() {
                     title: Some("t".to_owned()),
                     argv: vec!["sh".to_owned(), "-c".to_owned(), "exit 3".to_owned()],
                     focus: false,
+                    cols: None,
+                    rows: None,
                 },
                 by: Creator::App,
+                worktree: None,
+                caller: caller.clone(),
             },
         }
     );
@@ -268,7 +277,25 @@ fn terminal_methods_decode_their_params_for_the_registry() {
         h.request(2, "terminal.list", json!({"project":"p_1"})),
         Action::Terminal {
             id: 2,
-            op: TermOp::List
+            op: TermOp::List(
+                TerminalScope {
+                    project: Some("p_1".to_owned()),
+                    worktree: None,
+                },
+                caller
+            )
+        }
+    );
+    assert_eq!(
+        h.request(9, "terminal.send", json!({"id":"t_9f2c1a00","text":"hi","force":true})),
+        Action::Terminal {
+            id: 9,
+            op: TermOp::Send(TerminalSend {
+                id: id.clone(),
+                text: "hi".to_owned(),
+                enter: true,
+                force: true,
+            }),
         }
     );
     assert_eq!(
@@ -286,14 +313,17 @@ fn terminal_methods_decode_their_params_for_the_registry() {
         h.request(4, "terminal.kill", json!({"id":"t_9f2c1a00","signal":"HUP"})),
         Action::Terminal {
             id: 4,
-            op: TermOp::Kill(target.clone()),
+            op: TermOp::Kill(target),
         }
     );
     assert_eq!(
-        h.request(5, "terminal.close", json!({"id":"t_9f2c1a00"})),
+        h.request(5, "terminal.close", json!({"id":"t_9f2c1a00","force":true})),
         Action::Terminal {
             id: 5,
-            op: TermOp::Close(target),
+            op: TermOp::Close(TerminalClose {
+                id: id.clone(),
+                force: true,
+            }),
         }
     );
     assert_eq!(
@@ -320,6 +350,7 @@ fn terminal_methods_decode_their_params_for_the_registry() {
                 id: TerminalId::from_u32(0x9f2c_1a00),
                 order: Some(2),
                 title: None,
+                seen: None,
             }),
         }
     );
@@ -331,6 +362,7 @@ fn terminal_methods_decode_their_params_for_the_registry() {
                 id: TerminalId::from_u32(0x9f2c_1a00),
                 order: None,
                 title: Some("logs".to_owned()),
+                seen: None,
             }),
         }
     );
@@ -351,4 +383,32 @@ fn terminal_methods_decode_their_params_for_the_registry() {
     }
     h.draining = true;
     assert_eq!(err(&h.request(20, "terminal.new", json!({})), 20).code, ErrorCode::Busy);
+}
+
+#[test]
+fn skill_methods_decode_their_target() {
+    use zookeepr_proto::skill::SkillTarget::{Agents, Claude};
+
+    use crate::skill::Op;
+
+    let mut h = Harness::new();
+    h.hello(PROTO, "cli");
+    let skill = |id, op| Action::Skill { id, op };
+    assert_eq!(h.request(2, "skill.status", json!({})), skill(2, Op::Status));
+    assert_eq!(h.request(3, "skill.install", json!({})), skill(3, Op::Install(None)));
+    assert_eq!(
+        h.request(4, "skill.install", json!({"target":"claude"})),
+        skill(4, Op::Install(Some(Claude)))
+    );
+    assert_eq!(h.request(5, "skill.remove", json!({})), skill(5, Op::Remove(None)));
+    assert_eq!(
+        h.request(6, "skill.remove", json!({"target":"agents"})),
+        skill(6, Op::Remove(Some(Agents)))
+    );
+    for m in ["skill.install", "skill.remove"] {
+        for target in [json!("codex"), json!(""), json!(1)] {
+            let e = err(&h.request(7, m, json!({ "target": target })), 7);
+            assert_eq!(e.code, ErrorCode::BadRequest, "{m} {target}");
+        }
+    }
 }

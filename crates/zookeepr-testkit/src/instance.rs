@@ -404,9 +404,17 @@ pub struct InstanceBuilder {
     home_name: Option<String>,
     test: Option<String>,
     artifacts: Option<PathBuf>,
+    fake_harnesses: Vec<String>,
 }
 
 impl InstanceBuilder {
+    /// Installs `zk-fake-harness` as each of `names` (`claude`, `codex`, `pi`, `omp`) into `<h>/fakebin/`, first on
+    /// the daemon's `PATH` (E2E.md §2.4); [`Instance::fake`] drives them.
+    pub fn fake_harnesses(mut self, names: &[&str]) -> Self {
+        self.fake_harnesses.extend(names.iter().map(|n| (*n).to_owned()));
+        self
+    }
+
     /// The daemon runs on the virtual clock (E2E.md §2.8), starting at [`VIRTUAL_EPOCH_MS`].
     pub fn virtual_clock(mut self) -> Self {
         self.virtual_clock = true;
@@ -463,6 +471,10 @@ impl InstanceBuilder {
             dir.join(home.base().file_name().unwrap_or_default())
         });
         journey::record("instance", serde_json::json!({"home": home.root(), "test": test}));
+        if !self.fake_harnesses.is_empty() {
+            let names: Vec<&str> = self.fake_harnesses.iter().map(String::as_str).collect();
+            crate::fake::FakeHarness::install(&home, &names);
+        }
         Instance {
             home,
             artifacts,
@@ -518,6 +530,12 @@ impl Instance {
     pub fn clock(&self) -> Clock {
         assert!(self.virtual_clock, "Instance::clock needs .virtual_clock()");
         Clock::new(&self.home)
+    }
+
+    /// The fake harnesses of this home (installed with [`InstanceBuilder::fake_harnesses`] or
+    /// [`crate::FakeHarness::install`]).
+    pub fn fake(&self) -> crate::FakeHarness {
+        crate::FakeHarness::of(&self.home)
     }
 
     /// An unmanaged CLI call.

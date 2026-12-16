@@ -20,15 +20,15 @@ use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::frame::{CloseReason, Frame, Kind, Payload};
 use zookeepr_proto::handshake::Role;
 use zookeepr_proto::ids::TerminalId;
-use zookeepr_proto::model::{Creator, EnvPath, TermKind, TermState, TerminalRec};
+use zookeepr_proto::model::{AgentStatus, Creator, EnvPath, TermKind, TermState, TerminalRec};
 use zookeepr_proto::msg::{
-    AttachResult, Display, EventBody, InputRejected, RecordKind, Settings, TerminalAttach, TerminalClosed,
-    TerminalInfo, TerminalKind, TerminalNew, TerminalRead, TerminalTarget, TerminalText,
+    AttachResult, Display, EventBody, RecordKind, Settings, TerminalAttach, TerminalClosed, TerminalInfo, TerminalKind,
+    TerminalNew, TerminalRead, TerminalTarget, TerminalText,
 };
 use zookeepr_vt::{Colors, Hooks, ProgramStatus, Rgb};
 
 use super::attach::{Key, Outlet};
-use super::session::{Mark, Session, Sink, VtEvent};
+use super::session::{Session, Sink, VtEvent};
 use super::spawn::{self, EnvFacts, Lookup, Os, Program, ShellFacts};
 use super::{ExitWait, Facts, Host, Records, owner};
 use crate::core::dispatch::TerminalUpdate;
@@ -37,6 +37,7 @@ use crate::core::settings;
 use crate::env::shell_integration;
 use crate::model::random_ids;
 use crate::pty::{Exit, Size, Spawn};
+use crate::status::{self, Event};
 
 /// Where the foreground process is read (unused on Windows).
 const PROC: &str = "/proc";
@@ -91,6 +92,8 @@ struct Info {
     removed: bool,
     /// When the session asked for its coalesced reports to be flushed.
     flush: Option<Instant>,
+    /// The agent status (M3.A1), mirrored in the record.
+    status: AgentStatus,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -148,6 +151,31 @@ impl Terminals {
         settings: &Settings,
         display: Option<&Display>,
     ) -> Result<TerminalInfo, ErrorBody> {
+        self.start(params, None, by, settings, display)
+    }
+
+    /// `agent.spawn`: [`Terminals::create`] of the launch argv in `params` (the agent is the PTY's direct program
+    /// behind its wrapper, M3.A4), recorded as `agent` (`TermKind::Agent`) so the session id is durable before the
+    /// program starts.
+    pub fn create_agent(
+        &self,
+        params: TerminalNew,
+        agent: TermKind,
+        by: Creator,
+        settings: &Settings,
+        display: Option<&Display>,
+    ) -> Result<TerminalInfo, ErrorBody> {
+        self.start(params, Some(agent), by, settings, display)
+    }
+
+    fn start(
+        &self,
+        params: TerminalNew,
+        agent: Option<TermKind>,
+        by: Creator,
+        settings: &Settings,
+        display: Option<&Display>,
+    ) -> Result<TerminalInfo, ErrorBody> {
         let spawn_failed = |message: String| ErrorBody::new(ErrorCode::SpawnFailed, message);
         let id = self.fresh_id();
         let cwd = params.cwd.map_or_else(|| self.facts.home.clone(), PathBuf::from);
@@ -194,15 +222,20 @@ impl Terminals {
         if let Some(first) = launch.argv.first_mut() {
             *first = resolved.into_os_string();
         }
-        let program = program_name(&launch.argv);
-        let (cols, rows) = settings::new_grid(display);
+        // An agent is named by its harness, never by the login shell that wraps it.
+        let program = match &agent {
+            Some(TermKind::Agent { harness, .. }) => harness.clone(),
+            _ => program_name(&launch.argv),
+        };
+        let (cols, rows) = settings::new_grid((params.cols, params.rows), display);
         let start_cwd = EnvPath(cwd.to_string_lossy().into_owned());
         let worktree = self.records.add(TerminalRec {
             id: id.clone(),
             worktree: start_cwd.clone(),
-            kind: match kind {
-                TerminalKind::Shell => TermKind::Shell,
-                TerminalKind::Command => TermKind::Command {
+            kind: match (agent, kind) {
+                (Some(agent), _) => agent,
+                (None, TerminalKind::Shell) => TermKind::Shell,
+                (None, TerminalKind::Command) => TermKind::Command {
                     argv: params.argv.clone(),
                 },
             },
@@ -237,6 +270,7 @@ impl Terminals {
             exit: None,
             removed: false,
             flush: None,
+            status: AgentStatus::default(),
         }));
         let key = {
             let mut inner = self.lock();
@@ -464,6 +498,9 @@ impl Terminals {
         if let Some(order) = params.order {
             self.records.move_to(&params.id, order as usize)?;
         }
+        if params.seen == Some(true) {
+            self.seen(&params.id);
+        }
         let Some(title) = &params.title else {
             return Ok(());
         };
@@ -481,6 +518,20 @@ impl Terminals {
             self.host.publish(&upsert(&record));
         }
         Ok(())
+    }
+
+    /// Terminal `id` was looked at: its latest result is seen (D39), live or a record of an earlier run.
+    pub fn seen(&self, id: &TerminalId) {
+        if let Ok(entry) = self.find(id) {
+            let mut info = lock(&entry.info);
+            if !info.removed && status::apply(&mut info.status, Event::Seen, true, 0) {
+                status_changed(id, &info.status, &*self.host, &*self.records);
+            }
+        } else if let Some(mut rec) = self.persisted(id)
+            && status::apply(&mut rec.status, Event::Seen, true, 0)
+        {
+            status_changed(id, &rec.status, &*self.host, &*self.records);
+        }
     }
 
     /// `terminal.attach` from connection `conn`: `reply` gets the new stream id first, then the stream's frames
@@ -750,70 +801,14 @@ impl Lookup for Files {
     }
 }
 
-/// A terminal's sink: input refusals, notifications and activity become events; the end, title and cwd update
-/// its record (published as an `upsert`).
-struct Report {
-    key: u64,
-    info: Arc<Mutex<Info>>,
-    host: Arc<dyn Host>,
-    records: Arc<dyn Records>,
-    running: Arc<AtomicU32>,
-    facts: Facts,
-}
+/// The session's sink: record updates, status and events.
+#[path = "registry_report.rs"]
+mod report;
+use report::{Report, status_changed};
 
-impl Report {
-    /// Updates the record with `change` and publishes it, unless the tab was removed.
-    fn update(&self, terminal: &TerminalId, change: impl FnOnce(&mut Info)) {
-        let record = {
-            let mut info = lock(&self.info);
-            change(&mut info);
-            (!info.removed).then(|| record(terminal, &info, &self.facts))
-        };
-        if let Some(record) = record {
-            self.host.publish(&upsert(&record));
-        }
-    }
-}
-
-impl Sink for Report {
-    fn input_rejected(&self, rejected: InputRejected) {
-        self.host.publish(&EventBody::InputRejected(rejected));
-    }
-
-    /// The exit is on disk before it is announced (AC-PERSIST-15).
-    fn exited(&self, terminal: &TerminalId, exit: Exit) {
-        let live = self.running.fetch_sub(1, Ordering::AcqRel).saturating_sub(1);
-        self.host.set_live(live);
-        if let Err(err) = self.records.end(terminal, TermState::Exited { code: exit.code }) {
-            tracing::error!(%terminal, error = %err.message, "cannot record the exit");
-        }
-        self.update(terminal, |info| info.exit = Some(exit));
-    }
-
-    fn event(&self, terminal: &TerminalId, event: VtEvent) {
-        match event {
-            VtEvent::Title(title) => self.update(terminal, |info| info.vt_title = title),
-            VtEvent::Cwd(cwd) => {
-                self.records.set_cwd(terminal, &cwd);
-                self.update(terminal, |info| info.cwd = cwd);
-            }
-            VtEvent::Notify(notify) => self.host.publish(&EventBody::Notify(notify)),
-            VtEvent::Activity => self.host.publish(&EventBody::Activity {
-                terminal: terminal.clone(),
-            }),
-            // A finished command may have changed the worktree's git status (M2.G5).
-            VtEvent::Mark(Mark::CommandEnd { .. }) => self.records.command_finished(terminal),
-            // The other shell-integration marks and program-status reports feed the agent status machine
-            // (M3.A1), not the wire.
-            VtEvent::Mark(_) | VtEvent::Status(_) => {}
-        }
-    }
-
-    fn flush_at(&self, _terminal: &TerminalId, at: Instant) {
-        lock(&self.info).flush = Some(at);
-        self.host.flush_at(self.key, at);
-    }
-}
+/// `terminal.send` and the guarded `terminal.close` (M3.C2).
+#[path = "registry_send.rs"]
+mod send;
 
 #[cfg(test)]
 #[path = "registry_tests.rs"]

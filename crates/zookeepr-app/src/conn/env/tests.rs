@@ -65,6 +65,7 @@ fn welcome(persistence: Persistence) -> Item {
         },
         ghostty: "1.1.0".into(),
         features: Vec::new(),
+        harnesses: Vec::new(),
         safe_mode: false,
         live_terminals: 0,
         persistence,
@@ -453,7 +454,7 @@ fn attach_result_after_detach_closes_the_stream() {
 fn requests_need_a_live_connection() {
     let (mut c, rx, link) = conn();
     sent(&rx);
-    assert_eq!(c.new_terminal(None), None, "not welcomed yet");
+    assert_eq!(c.new_terminal(None, None), None, "not welcomed yet");
     c.show(Some("t_a"), (80, 24));
     assert!(sent(&rx).is_empty(), "attach waits for the connection");
     c.on_item(link, welcome(Persistence::Durable), 1);
@@ -464,12 +465,16 @@ fn requests_need_a_live_connection() {
         methods(&sent(&rx)).last().map(|(_, m)| m.clone()),
         Some(TERMINAL_ATTACH.to_owned())
     );
-    let request = c.new_terminal(Some("/srv")).expect("sent");
+    let request = c.new_terminal(Some("/srv"), Some((122, 41))).expect("sent");
     let frames = sent(&rx);
     let Ok(ClientMsg::Request(req)) = decode_client_msg(frames[0].payload()) else {
         panic!()
     };
-    assert_eq!((req.m.as_str(), req.p.clone()), (TERMINAL_NEW, json!({"cwd": "/srv"})));
+    // The terminal starts at the grid it will show in.
+    assert_eq!(
+        (req.m.as_str(), req.p.clone()),
+        (TERMINAL_NEW, json!({"cwd": "/srv", "cols": 122, "rows": 41}))
+    );
     assert_eq!(req.id, request, "the answer names the returned request");
     let updates = c.on_item(link, ok(req.id, info("t_new")), 2);
     assert_eq!(
@@ -484,8 +489,12 @@ fn requests_need_a_live_connection() {
     );
     assert_eq!(c.terminals.len(), 1);
     // A refused `terminal.new` names its request too.
-    let request = c.new_terminal(None).expect("sent");
-    sent(&rx);
+    let request = c.new_terminal(None, None).expect("sent");
+    let frames = sent(&rx);
+    let Ok(ClientMsg::Request(req)) = decode_client_msg(frames[0].payload()) else {
+        panic!()
+    };
+    assert_eq!(req.p, json!({}), "no size before the terminal area was measured");
     let refused = DaemonMsg::Response(Response {
         id: request,
         reply: Reply::Err(zookeepr_proto::error::ErrorBody::bad_request("no shell")),

@@ -72,6 +72,11 @@ path = "src/bin/zk-probe.rs"
 name = "helpers"
 path = "tests/helpers.rs"
 
+# `zk-fake-harness` through `FakeHarness` against real pipes (no daemon), on Linux and native Windows (M3.X3).
+[[test]]
+name = "fake_harness"
+path = "tests/fake_harness.rs"
+
 # The kit itself against the `test-hooks` daemon of `target/e2e/bin/` (an int suite: `just test-int`).
 [[test]]
 name = "kit"

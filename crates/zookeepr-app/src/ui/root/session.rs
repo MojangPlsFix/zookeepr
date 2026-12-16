@@ -147,6 +147,7 @@ impl RootView {
             selected: 0,
             epoch: cx.background_executor().now(),
             grid: Rc::new(Cell::new(DEFAULT_GRID)),
+            area: Rc::new(Cell::new(None)),
             mirrors: Mirrors::default(),
             tabs,
             rail,

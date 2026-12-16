@@ -20,7 +20,7 @@ use zookeepr::term::{Facts, Host, Records};
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::frame::{Frame, Kind, Origin, read_frame};
 use zookeepr_proto::handshake::{Persistence, Role};
-use zookeepr_proto::model::{Creator, EnvId, EnvPath, TermId, TermState, TerminalRec};
+use zookeepr_proto::model::{AgentStatus, Creator, EnvId, EnvPath, TermId, TermState, TerminalRec};
 use zookeepr_proto::msg::{EventBody, Settings, TerminalAttach, TerminalNew, TerminalRead, TerminalTarget};
 
 const SIZE: Size = Size { cols: 120, rows: 30 };
@@ -354,6 +354,14 @@ impl Host for Events {
     fn set_live(&self, _: u32) {}
 
     fn flush_at(&self, _: u64, _: Instant) {}
+
+    fn wall_ms(&self) -> u64 {
+        0
+    }
+
+    fn watched(&self, _: &TermId) -> bool {
+        false
+    }
 }
 
 /// The terminals' records, in memory.
@@ -407,6 +415,10 @@ impl Records for Book {
 
     fn move_to(&self, id: &TermId, _: usize) -> Result<(), ErrorBody> {
         self.edit(id, |_| {})
+    }
+
+    fn set_status(&self, id: &TermId, status: &AgentStatus) {
+        let _ = self.edit(id, |rec| rec.status = status.clone());
     }
 }
 
@@ -689,4 +701,45 @@ fn a_sessions_last_mark_comes_before_its_exit_every_time() {
             drop(session);
         }
     }
+}
+
+/// `terminal.new` with the app's grid: pwsh's very first look at its window (`$Host.UI.RawUI.WindowSize`, read
+/// before anything could resize it) already gives that size, from the ConPTY created at it.
+#[test]
+fn pwsh_starts_at_the_requested_grid() {
+    let temp = Temp::new();
+    let terms = terminals(&temp);
+    let script =
+        "$s = $Host.UI.RawUI.WindowSize; Write-Output ('zk-size=' + $s.Width + 'x' + $s.Height); Start-Sleep 30";
+    let info = terms
+        .create(
+            TerminalNew {
+                cwd: Some(temp.path().to_string_lossy().into_owned()),
+                argv: ["pwsh", "-NoLogo", "-NoProfile", "-Command", script]
+                    .iter()
+                    .map(|arg| (*arg).to_owned())
+                    .collect(),
+                cols: Some(101),
+                rows: Some(33),
+                ..TerminalNew::default()
+            },
+            Creator::App,
+            &Settings::default(),
+            None,
+        )
+        .unwrap();
+    let id = info.id;
+    let read = || {
+        terms
+            .read(&TerminalRead {
+                id: id.clone(),
+                lines: None,
+            })
+            .unwrap()
+    };
+    eventually("pwsh's window size", || read().text.contains("zk-size="));
+    let text = read();
+    assert!(text.text.contains("zk-size=101x33"), "{}", text.text);
+    assert_eq!((text.cols, text.rows), (101, 33));
+    terms.close(&TerminalTarget { id }).unwrap();
 }

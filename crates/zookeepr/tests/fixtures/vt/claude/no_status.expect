@@ -1,0 +1,8 @@
+# Synthesized from the harness's documented OSC 7501 behaviour (docs/research/agents.md §2, Orca matrix);
+# Displays collapse repeats; `none` = no record.
+sequence = 
+completion_gen = 0
+last_reason = none
+after_seen = none
+after_exit = none
+probe_replies = 0

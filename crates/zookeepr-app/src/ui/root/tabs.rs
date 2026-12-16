@@ -180,12 +180,26 @@ impl RootView {
         self.open_tab(root.as_deref(), window, cx);
     }
 
+    /// The grid a terminal view fits into the terminal area at the current terminal font and zoom (what its
+    /// attach will ask for); `None` before the area was laid out.
+    fn new_tab_grid(&self) -> Option<(u16, u16)> {
+        let (width, height, scale) = self.session.as_ref()?.area.get()?;
+        let zoom = self.ui.zoom_state().terminal;
+        let metrics = crate::vm::metrics::CellMetrics::terminal(self.font, zoom, scale)?;
+        Some(crate::vm::terminal_input::grid_size(
+            (width, height),
+            (crate::ui::grid_paint::PADDING_X, crate::ui::grid_paint::PADDING_Y),
+            (metrics.advance as f32 / scale, metrics.height as f32 / scale),
+        ))
+    }
+
     /// `terminal.new` in `cwd` behind a pending tab, selected and focused at once: keys typed before the terminal
     /// exists wait in it and go out after its first paint, never to the previous tab. False when nothing was sent.
     pub(super) fn open_tab(&mut self, cwd: Option<&str>, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let grid = self.new_tab_grid();
         let Some(s) = self.session.as_mut() else { return false };
         let env = s.selected;
-        let Some(request) = s.envs[env].new_terminal(cwd) else {
+        let Some(request) = s.envs[env].new_terminal(cwd, grid) else {
             return false;
         };
         let key = s.pending.open(env, request, s.active.clone());

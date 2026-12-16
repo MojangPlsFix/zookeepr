@@ -97,6 +97,10 @@ pub struct Welcome {
     /// Machine-readable warnings such as `conpty_inbox`.
     #[serde(default)]
     pub warnings: Vec<String>,
+    /// The harness keys (`claude`, `codex`, `omp`, `pi`) installed in this environment (D40 lookup); the app
+    /// offers only these.
+    #[serde(default)]
+    pub harnesses: Vec<String>,
 }
 
 /// Why a `hello` was refused. A separate namespace from [`crate::error::ErrorCode`].

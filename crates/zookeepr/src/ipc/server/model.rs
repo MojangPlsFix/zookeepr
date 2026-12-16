@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use zookeepr_proto::error::ErrorBody;
-use zookeepr_proto::model::{EnvPath, ProjectEvent, TermId, TermState, TerminalRec};
+use zookeepr_proto::model::{AgentStatus, EnvPath, ProjectEvent, TermId, TermState, TerminalRec};
 use zookeepr_proto::msg::{EventBody, RecordKind};
 
 use super::git::Git;
@@ -163,6 +163,11 @@ impl Records for Model {
     fn move_to(&self, id: &TermId, order: usize) -> Result<(), ErrorBody> {
         self.change(true, |model| model.move_terminal(id, order))
             .map_or(Ok(()), |done| done.map(drop))
+    }
+
+    fn set_status(&self, id: &TermId, status: &AgentStatus) {
+        let done = self.change(true, |model| model.set_terminal_status(id, status).map(unchanged));
+        cosmetic("status", id, done);
     }
 }
 

@@ -11,6 +11,8 @@ examine_globs = [                      # in scope: pure logic (deciding code, no
   "crates/zookeepr/src/ipc/launch/**/*.rs", # launcher policy, versions, detach plan, backoff (copy.rs is IO, excluded)
   "crates/zookeepr/src/ipc/bridge_plan.rs",  # bridge EOF/exit/JSON-line decisions
   "crates/zookeepr/src/agent/**/*.rs",     # status machine, completion/seen generations, wait reasons, harness table
+  "crates/zookeepr/src/status/**/*.rs",    # OSC 7501 status machine: transitions, completion/seen generations, display, msg sanitizing
+  "crates/zookeepr/src/skill/**/*.rs",     # skill stub states, steps and replies (sys.rs is IO, excluded)
   "crates/zookeepr/src/usage/**/*.rs",     # scheduler, merge/stale policy, backoff, provider mapping
   "crates/zookeepr/src/git/**/*.rs",       # porcelain parsers, command table
   "crates/zookeepr/src/worktree/**/*.rs",  # create/reuse/remove decisions
@@ -27,6 +29,7 @@ examine_globs = [                      # in scope: pure logic (deciding code, no
   "crates/zookeepr/src/term/spawn.rs",     # default shell choice, terminal env (set, strip, PATH prepend), login flag
   "crates/zookeepr/src/term/flow.rs",      # attach stream flow: paint phases, 1 MiB credit window, 4 MiB backlog, markers, CLOSE
   "crates/zookeepr/src/term/owner.rs",     # size ownership: owner role, valid geometry, supersede/demote
+  "crates/zookeepr/src/term/control.rs",   # terminal.send/close refusals, paste bytes, Enter delay
   "crates/zookeepr-app/src/wsl.rs",        # WSL path conversion and refusal rules (registry IO lives in wsl_sys.rs)
   "crates/zookeepr-app/src/vm/**/*.rs",    # view models: tree order, tabs, attention queue, palette ranking, usage text (no `gpui` import)
   "crates/zookeepr-app/src/applog.rs",    # app.log rotation, ZOOKEEPR_LOG filter, bridge line prefixing
@@ -42,6 +45,8 @@ exclude_globs = [                      # out of scope (D18a); exclusion wins ove
   "crates/zookeepr/src/ipc/platform/**",   # platform syscalls (sockets, peer credentials, detach)
   "crates/zookeepr/src/ipc/bridge.rs",            # IO shell; decisions live in core/
   "crates/zookeepr/src/ipc/client.rs",   # IO shell; decisions live in core/ and ipc/launch/
+  "crates/zookeepr/src/ipc/term_ops.rs", # IO shell; decisions live in term/control.rs
+  "crates/zookeepr/src/ipc/agent_ops.rs", # IO shell: `agent.spawn` placement, prompt file read; decisions live in agent/
   "crates/zookeepr/src/ipc/clock.rs",   # IO shell; decisions live in core/ and ipc/launch/
   "crates/zookeepr/src/ipc/conn.rs",   # IO shell; decisions live in core/ and ipc/launch/
   "crates/zookeepr/src/ipc/core_file.rs",   # IO shell; decisions live in core/ and ipc/launch/
@@ -58,12 +63,16 @@ exclude_globs = [                      # out of scope (D18a); exclusion wins ove
   "crates/zookeepr/src/term/session.rs",   # IO shell; admission logic lives in term/queue.rs
   "crates/zookeepr/src/term/attach.rs",    # IO shell; stream decisions live in term/flow.rs and term/owner.rs
   "crates/zookeepr/src/term/registry.rs",  # IO shell; the daemon's sessions and `terminal.*`
+  "crates/zookeepr/src/term/registry_send.rs", # IO shell; decisions in term/control.rs
+  "crates/zookeepr/src/term/registry_report.rs", # IO shell; the session sink, decisions in status/
   "crates/zookeepr/src/layout/sys.rs",     # platform syscalls
   "crates/zookeepr/src/store/memfs.rs",    # test-only in-memory fs
   "crates/zookeepr/src/store/sys.rs",      # platform syscalls (fsync, rename)
   "crates/zookeepr/src/env/sys.rs",        # platform syscalls
+  "crates/zookeepr/src/agent/sys.rs",      # IO shell: PATH/file lookup, `codex --help`, OS randomness; decisions live in agent/launch.rs, probe.rs, prompt.rs
   "crates/zookeepr/src/exec/sys.rs",       # platform syscalls and thread IO (spawn, pipes, killpg)
   "crates/zookeepr/src/git/sys.rs",        # IO shell: refresh threads and runner calls; decisions live in git/refresh.rs and git/script.rs
+  "crates/zookeepr/src/skill/sys.rs",      # IO shell: SKILL.md read, temp+rename write, delete; decisions live in skill/mod.rs
   "crates/zookeepr-app/src/wsl_sys.rs",    # registry and wsl.exe IO (Windows)
   "crates/zookeepr-app/src/conn/**",       # IO shell; decisions live in vm/conn_state.rs and vm/attach_plan.rs
   "crates/zookeepr-app/src/ui/**",         # GPUI rendering; covered by the UI pixel tests

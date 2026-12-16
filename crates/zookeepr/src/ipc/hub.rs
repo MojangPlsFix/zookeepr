@@ -393,4 +393,14 @@ impl Host for Hub {
     fn flush_at(&self, key: u64, at: Instant) {
         self.arm(Deadline::Flush(key), at);
     }
+
+    fn wall_ms(&self) -> u64 {
+        let clock = self.lock().idle.as_ref().map(|idle| Arc::clone(&idle.hook.clock));
+        clock.map_or_else(super::clock::real_wall_ms, |clock| clock.wall_ms())
+    }
+
+    fn watched(&self, terminal: &zookeepr_proto::ids::TerminalId) -> bool {
+        self.app_view()
+            .is_some_and(|view| crate::status::watched(&view, terminal))
+    }
 }

@@ -399,12 +399,18 @@ impl EnvConn {
         self.state.accepts_input() && self.request(method, params, pending)
     }
 
-    /// `terminal.new` (the default shell) in `cwd`; the request id its answer names, `None` when nothing was sent.
-    pub fn new_terminal(&mut self, cwd: Option<&str>) -> Option<u64> {
-        let params = match cwd {
-            Some(cwd) => json!({ "cwd": cwd }),
-            None => json!({}),
-        };
+    /// `terminal.new` (the default shell) in `cwd`, started at `grid` (cols, rows: the terminal area it will show
+    /// in, so the shell never starts at a default size and is resized at once); the request id its answer names,
+    /// `None` when nothing was sent.
+    pub fn new_terminal(&mut self, cwd: Option<&str>, grid: Option<(u16, u16)>) -> Option<u64> {
+        let mut params = json!({});
+        if let Some(cwd) = cwd {
+            params["cwd"] = json!(cwd);
+        }
+        if let Some((cols, rows)) = grid {
+            params["cols"] = json!(cols);
+            params["rows"] = json!(rows);
+        }
         let request = self.next_id;
         self.live_request(TERMINAL_NEW, params, Pending::TerminalNew { request })
             .then_some(request)

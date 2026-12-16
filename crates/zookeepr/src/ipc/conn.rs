@@ -20,10 +20,12 @@ use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::{ProjectView, TermKind, TerminalRec, Worktree};
 use zookeepr_proto::msg::{EventBody, Response};
 
+use super::agent_ops;
 use super::fs_list;
 use super::hub::ClientId;
 use super::platform::{self, Stream};
 use super::server::{CLOSE_WAIT, Shared};
+use super::term_ops;
 use crate::core::app;
 use crate::core::dispatch::{
     Action, Conn, Ctx, Outbound, ProjectAdd, ProjectOp, ProjectRemoved, TermOp, activate_reply, clock_reply, decode,
@@ -275,6 +277,7 @@ fn read_frames(
         let action = shared.hub.decide(id, |live, app| {
             let ctx = Ctx {
                 info: &shared.info,
+                harnesses: &|| shared.agents.harnesses(),
                 live,
                 draining: shared.draining.load(Ordering::Acquire),
                 test_clock: shared.test_clock(),
@@ -345,6 +348,13 @@ fn perform(id: ClientId, role: Option<Role>, action: Action, queue: &Arc<ClientQ
         Action::Send(out) => encode(&out).is_some_and(|frame| queue.push(frame)),
         Action::Prefs { id: request, push } => reply(queue, prefs_reply(request, shared.apply_prefs(push))),
         Action::View { id: request, view } => {
+            if let Some(terminal) = view
+                .visible_terminal
+                .as_ref()
+                .filter(|t| crate::status::watched(&view, t))
+            {
+                shared.terminals.seen(terminal);
+            }
             shared.hub.set_view(id, view);
             shared.git.view_changed(shared);
             reply(queue, done(request))
@@ -371,6 +381,9 @@ fn perform(id: ClientId, role: Option<Role>, action: Action, queue: &Arc<ClientQ
         }
         Action::Complete { id: request, listing } => offload(id, request, queue, shared, move |_| {
             result(request, Ok(fs_list::complete(&listing)))
+        }),
+        Action::Skill { id: request, op } => offload(id, request, queue, shared, move |_| {
+            result(request, crate::skill::sys::perform(op))
         }),
         Action::Close(reason) => {
             tracing::debug!(client = id, %reason, "closing client after a protocol error");
@@ -626,27 +639,50 @@ fn terminal(
     request: u64,
     op: TermOp,
     queue: &Arc<ClientQueue>,
-    shared: &Shared,
+    shared: &Arc<Shared>,
 ) -> bool {
     let terminals = &shared.terminals;
     match op {
-        TermOp::New { params, by } => {
+        TermOp::New {
+            params,
+            by,
+            worktree,
+            caller,
+        } => {
             let focus = params.focus;
             let (settings, display) = shared.prefs_now();
-            let created = terminals.create(params, by, &settings, display.as_ref());
-            if focus && let Ok(info) = &created {
-                let body = app::focus_requested(&shared.info.env.id, None, None, Some(info.id.clone()));
-                shared.hub.to_app(&body);
-            }
+            let created = term_ops::placed(shared, params, worktree.as_deref(), &caller)
+                .and_then(|params| terminals.create(params, by, &settings, display.as_ref()));
+            // The result carries `focused`: whether the attached app was asked to show the tab (D44).
+            let created = created.and_then(|info| {
+                let focused = focus
+                    && shared.hub.to_app(&app::focus_requested(
+                        &shared.info.env.id,
+                        None,
+                        None,
+                        Some(info.id.clone()),
+                    ));
+                let mut value =
+                    serde_json::to_value(info).map_err(|err| ErrorBody::new(ErrorCode::Internal, err.to_string()))?;
+                value["focused"] = Value::Bool(focused);
+                Ok(value)
+            });
             reply(queue, result(request, created))
         }
-        TermOp::List => reply(queue, result(request, Ok(terminals.list()))),
+        TermOp::List(scope, caller) => reply(queue, result(request, term_ops::listed(shared, &scope, &caller))),
+        // Off the reader: the plan may wait for the login shell's PATH and run `codex --help` once.
+        TermOp::Spawn { params, by, caller } => offload(id, request, queue, shared, move |shared| {
+            result(request, agent_ops::spawn(shared, params, by, &caller))
+        }),
+        TermOp::Send(params) => offload(id, request, queue, shared, move |shared| {
+            result(request, term_ops::send(shared, &params))
+        }),
         TermOp::Read(params) => reply(queue, result(request, terminals.read(&params))),
         TermOp::Kill(params) => match terminals.kill(&params) {
             Ok(()) => reply(queue, done(request)),
             Err(err) => reply(queue, result::<Value>(request, Err(err))),
         },
-        TermOp::Close(params) => reply(queue, result(request, terminals.close(&params))),
+        TermOp::Close(params) => reply(queue, result(request, terminals.close_guarded(&params))),
         TermOp::Update(params) => match terminals.update(&params) {
             Ok(()) => reply(queue, done(request)),
             Err(err) => reply(queue, result::<Value>(request, Err(err))),

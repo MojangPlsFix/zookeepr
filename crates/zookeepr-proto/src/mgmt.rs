@@ -52,6 +52,9 @@ pub struct CoreStatus {
     /// The daemon's resolved layout (`layout::resolve`), reported as is.
     #[serde(default)]
     pub paths: serde_json::Map<String, serde_json::Value>,
+    /// As in `welcome`: the harnesses installed in this environment, re-resolved on each request.
+    #[serde(default)]
+    pub harnesses: Vec<String>,
 }
 
 /// `core.status` params (none).

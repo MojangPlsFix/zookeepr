@@ -73,6 +73,7 @@ reader.panic
 spawn.after_first
 connect.eperm
 proto.reject
+send.overflow
 
 # HOLD points (`ZOOKEEPR_TEST_HOLD=<point>` + `test.release`) that are not product names.
 worktree.remove.wait_exit

@@ -3,7 +3,7 @@
 
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, px,
 };
 
 use super::{
@@ -92,7 +92,23 @@ impl RootView {
         {
             term = term.child(self.exited_row(info.id.as_str(), exited, cx));
         }
-        let body = div().flex_1().min_h_0().w_full();
+        // The terminal area, measured each frame: a new tab's terminal starts at the grid it will show.
+        let area = s.area.clone();
+        let body = div().relative().flex_1().min_h_0().w_full().child(
+            canvas(
+                move |bounds, window, _| {
+                    let size = bounds.size;
+                    area.set(Some((
+                        f32::from(size.width),
+                        f32::from(size.height),
+                        window.scale_factor(),
+                    )));
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_full(),
+        );
         let body = match s.active.as_deref().and_then(|id| s.mirrors.element(id)) {
             Some(view) => body.child(view),
             None => body.py(px(TERM_PADDING_Y)).px(px(TERM_PADDING_X)),

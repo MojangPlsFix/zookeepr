@@ -12,12 +12,13 @@ Rules (each violation prints `e2e-coverage: <rule>: <message>`):
                §7.2 or §7.3
   counts       the §7.1 counts equal the ones computed from §7.2 and §7.3
   catalogue    §3.1, the per-journey `ACs:` lines of §3.2/§3.3 and the §7.2 rows name the same journeys and ACs
-  journey      every journey whose first §3.1 milestone is reached has an `e2e_<nn>_*` test declared with
+  journey      every journey whose first §3.1 milestone is due has an `e2e_<nn>_*` test declared with
                `zk_journey!`, each with the row's id and platforms, one of the row's milestones and a tier the row
                allows (a row without `fast` has only `full` tests; a row with `fast` has at least one fast test)
-  journey-acs  a journey's tests tag only ACs of its §7.2 row; once its last milestone is reached, their union equals
+  journey-acs  a journey's tests tag only ACs of its §7.2 row; once its last milestone is due, their union equals
                the row. Until then the ACs still missing are printed as pending, not failed.
-The WSL-only journeys (§3.3) run on the self-hosted runner, so they are due once its task (M3.B2) is ticked.
+A journey's §3.1 milestone is due when earlier than the one in progress or, in it, once every ROADMAP task of that
+milestone whose entry names the journey is ticked (none names it: once all its tasks are). The WSL-only journeys (§3.3) run on the self-hosted runner, so they are due once its task (M3.B2) is ticked.
 """
 import re
 import sys
@@ -27,7 +28,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from coverage_common import (  # noqa: E402
-    AC_ID, ROOT, cells, milestone, milestones, parse_acceptance, reached, section, tasks, withdrawn,
+    AC_ID, ROOT, cells, due, milestone, milestones, parse_acceptance, owners, reached, section, tasks, withdrawn,
 )
 
 CORE_COLUMNS = {"stmt": 1, "verify": 2, "ms": 5}
@@ -178,12 +179,14 @@ def lint(root: Path, current: int | None = None) -> tuple[list[str], list[str]]:
         if not row["milestones"]:
             problems.append(f"catalogue: {jid} has no milestone in §3.1")
             continue
+        mine_tasks = owners(roadmap, jid)
+        done = [m for m in row["milestones"] if due(m, mine_tasks, ticked, current, every=True)]
         wsl_only = row["platforms"] == {"wsl"}
         if wsl_only and not ticked.get(WSL_RUNNER_TASK):
-            if row["milestones"][0] <= current:
+            if done:
                 pending.append(f"{jid} (WSL only) is due once {WSL_RUNNER_TASK} provides the self-hosted runner")
             continue
-        if row["milestones"][0] > current:
+        if row["milestones"][0] not in done:
             continue
         mine = by_id.get(jid, [])
         if not mine:
@@ -195,10 +198,10 @@ def lint(root: Path, current: int | None = None) -> tuple[list[str], list[str]]:
         if not missing:
             continue
         last = row["milestones"][-1]
-        if last <= current:
+        if last in done:
             problems.append(f"journey-acs: {jid} (last milestone M{last}, reached) tags none of {missing}")
         else:
-            later = [m for m in row["milestones"] if m > current]
+            later = [m for m in row["milestones"] if m not in done]
             pending.append(f"{jid}: {len(missing)} AC(s) of its row wait for M{later[0]}: {', '.join(missing)}")
     return problems, pending
 
@@ -258,7 +261,8 @@ FIXTURE = {
 def selftest() -> int:
     failures = []
 
-    def run(edits: dict[str, tuple[str, str]], expect: str | None, current: int | None = None) -> None:
+    def run(edits: dict[str, tuple[str, str]], expect: str | None, current: int | None = None,
+            absent: str | None = None) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             for rel, text in FIXTURE.items():
@@ -275,6 +279,8 @@ def selftest() -> int:
             failures.append(f"a clean tree reported {problems}")
         elif expect is not None and not any(p.startswith(expect) for p in problems):
             failures.append(f"{label} was not reported (got {problems})")
+        if absent is not None and any(p.startswith(absent) for p in problems):
+            failures.append(f"{absent!r} was reported before it is due (got {problems})")
         if expect is None and current is None and not any("E2E-20" in p for p in pending):
             failures.append(f"the WSL-only journey was not pending before {WSL_RUNNER_TASK} (got {pending})")
         if expect is None and current is None and not any(p.startswith("E2E-04: 1 AC") for p in pending):
@@ -303,6 +309,12 @@ def selftest() -> int:
     run({j03: ('&["AC-TRAY-01"]', '&["AC-TRAY-01", "AC-CORE-03"]')}, "journey-acs: crates/zookeepr-testkit/tests/journeys/e2e_03.rs:1: `e2e_03_close` tags ['AC-CORE-03']")
     run({j03: ('&["AC-TRAY-01"]', "&[]")}, "journey-acs: E2E-03 (last milestone M1, reached) tags none of ['AC-TRAY-01']")
     run({}, "journey-acs: E2E-04 (last milestone M3, reached)", current=3)
+    m3 = "- [ ] **M2.X1** later\n- [ ] **M3.X4** E2E-04 steps 2–5\n- [ ] **M3.Y1** other\n"
+    acs04 = "journey-acs: E2E-04 (last milestone M3, reached)"
+    run({"docs/ROADMAP.md": ("- [ ] **M2.X1** later\n", m3)}, None, current=3, absent=acs04)
+    run({"docs/ROADMAP.md": ("- [ ] **M2.X1** later\n", m3.replace("[ ] **M3.X4", "[x] **M3.X4"))}, acs04, current=3)
+    run({"docs/ROADMAP.md": ("- [ ] **M2.X1** later\n", "- [ ] **M3.Y1** other\n")}, None, current=3, absent=acs04)
+    run({"docs/ROADMAP.md": ("- [ ] **M2.X1** later\n", "- [x] **M3.Y1** other\n")}, acs04)
     run({"docs/ROADMAP.md": ("- [ ] **M2.X1** later\n", f"- [x] **{WSL_RUNNER_TASK}** runner\n")},
         "journey: E2E-20 (M1, reached) has no e2e_20_* test")
     for f in failures:

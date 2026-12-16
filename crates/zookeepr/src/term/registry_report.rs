@@ -1,0 +1,104 @@
+//! A terminal's sink (the registry's `Report`): what the session reports becomes record updates and events.
+
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use zookeepr_proto::ids::TerminalId;
+use zookeepr_proto::model::{AgentStatus, TermState};
+use zookeepr_proto::msg::{EventBody, InputRejected};
+
+use super::super::session::{Mark, Sink, VtEvent};
+use super::super::{Facts, Host, Records};
+use super::{Info, lock, record, upsert};
+use crate::pty::Exit;
+use crate::status::{self, Event};
+
+/// A terminal's sink: input refusals, notifications and activity become events; the end, title and cwd update
+/// its record (published as an `upsert`).
+pub(super) struct Report {
+    pub(super) key: u64,
+    pub(super) info: Arc<Mutex<Info>>,
+    pub(super) host: Arc<dyn Host>,
+    pub(super) records: Arc<dyn Records>,
+    pub(super) running: Arc<AtomicU32>,
+    pub(super) facts: Facts,
+}
+
+impl Report {
+    /// Updates the record with `change` and publishes it, unless the tab was removed.
+    fn update(&self, terminal: &TerminalId, change: impl FnOnce(&mut Info)) {
+        let record = {
+            let mut info = lock(&self.info);
+            change(&mut info);
+            (!info.removed).then(|| record(terminal, &info, &self.facts))
+        };
+        if let Some(record) = record {
+            self.host.publish(&upsert(&record));
+        }
+    }
+
+    /// Applies a status `event`; a change is persisted and published, and a result the user watches is seen at
+    /// once. Every known harness reports `done` (`research/agents.md` §Orca matrix).
+    fn status(&self, terminal: &TerminalId, event: Event<'_>) {
+        let now = self.host.wall_ms();
+        let mut info = lock(&self.info);
+        if info.removed || !status::apply(&mut info.status, event, true, now) {
+            return;
+        }
+        if self.host.watched(terminal) {
+            status::apply(&mut info.status, Event::Seen, true, now);
+        }
+        status_changed(terminal, &info.status, &*self.host, &*self.records);
+    }
+}
+
+/// Persists terminal `id`'s changed status, then publishes its `status` event.
+pub(super) fn status_changed(id: &TerminalId, status: &AgentStatus, host: &dyn Host, records: &dyn Records) {
+    records.set_status(id, status);
+    host.publish(&EventBody::Status {
+        terminal: id.clone(),
+        status: serde_json::to_value(status::view(status)).unwrap_or_default(),
+    });
+}
+
+impl Sink for Report {
+    fn input_rejected(&self, rejected: InputRejected) {
+        self.host.publish(&EventBody::InputRejected(rejected));
+    }
+
+    /// The exit is on disk before it is announced (AC-PERSIST-15).
+    fn exited(&self, terminal: &TerminalId, exit: Exit) {
+        let live = self.running.fetch_sub(1, Ordering::AcqRel).saturating_sub(1);
+        self.host.set_live(live);
+        if let Err(err) = self.records.end(terminal, TermState::Exited { code: exit.code }) {
+            tracing::error!(%terminal, error = %err.message, "cannot record the exit");
+        }
+        self.update(terminal, |info| info.exit = Some(exit));
+        self.status(terminal, Event::Exited);
+    }
+
+    fn event(&self, terminal: &TerminalId, event: VtEvent) {
+        match event {
+            VtEvent::Title(title) => self.update(terminal, |info| info.vt_title = title),
+            VtEvent::Cwd(cwd) => {
+                self.records.set_cwd(terminal, &cwd);
+                self.update(terminal, |info| info.cwd = cwd);
+            }
+            VtEvent::Notify(notify) => self.host.publish(&EventBody::Notify(notify)),
+            VtEvent::Activity => self.host.publish(&EventBody::Activity {
+                terminal: terminal.clone(),
+            }),
+            // A finished command may have changed the worktree's git status (M2.G5).
+            VtEvent::Mark(Mark::CommandEnd { .. }) => self.records.command_finished(terminal),
+            VtEvent::Mark(Mark::PromptStart) => self.status(terminal, Event::PromptStart),
+            VtEvent::Status(report) => self.status(terminal, Event::Report(status::Report::from_vt(&report))),
+            VtEvent::Mark(_) => {}
+        }
+    }
+
+    fn flush_at(&self, _terminal: &TerminalId, at: Instant) {
+        lock(&self.info).flush = Some(at);
+        self.host.flush_at(self.key, at);
+    }
+}

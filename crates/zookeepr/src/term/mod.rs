@@ -2,16 +2,17 @@
 //! coalesced events (M1.T8), the spawn plan: default shell and terminal env (M1.T11), attach streams with ordered
 //! repaint (M1.T9) and size ownership (M1.T10).
 //!
-//! Deciding code: `queue`, `coalesce`, `spawn`, `flow` (one stream's paint phases, credit window and backlog) and
-//! `owner` (who sets the size). IO: `session` (one terminal), `attach` (its streams' frames) and `registry` (the
-//! daemon's terminals, `terminal.*` and the attach frames of every connection).
+//! Deciding code: `queue`, `coalesce`, `spawn`, `flow` (one stream's paint phases, credit window and backlog),
+//! `owner` (who sets the size) and `control` (`terminal.send|close` refusals and bytes). IO: `session` (one
+//! terminal), `attach` (its streams' frames) and `registry` (the daemon's terminals, `terminal.*` and the attach
+//! frames of every connection).
 
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
 use zookeepr_proto::error::ErrorBody;
-use zookeepr_proto::model::{EnvId, EnvPath, TermId, TermState, TerminalRec};
+use zookeepr_proto::model::{AgentStatus, EnvId, EnvPath, TermId, TermState, TerminalRec};
 use zookeepr_proto::msg::EventBody;
 
 use crate::core::keeper::Durability;
@@ -19,6 +20,7 @@ use crate::env::Probe;
 
 pub mod attach;
 pub mod coalesce;
+pub mod control;
 pub mod flow;
 pub mod owner;
 pub mod queue;
@@ -40,6 +42,10 @@ pub trait Host: Send + Sync {
     fn set_live(&self, live: u32);
     /// Calls [`registry::Terminals::flush`] for `key` at or after `at`.
     fn flush_at(&self, key: u64, at: Instant);
+    /// Wall-clock Unix ms on the daemon clock (virtual in tests).
+    fn wall_ms(&self) -> u64;
+    /// Whether the app shows `terminal` in a focused window now (its results are seen as they come, D39).
+    fn watched(&self, terminal: &TermId) -> bool;
 }
 
 /// The terminals' records in `workspace.json` (the workspace model; nothing persists without one). Changes that
@@ -63,6 +69,8 @@ pub trait Records: Send + Sync {
     fn set_title(&self, id: &TermId, title: Option<&str>) -> Result<(), ErrorBody>;
     /// Moves the tab to `order` among its worktree's tabs (clamped); debounced.
     fn move_to(&self, id: &TermId, order: usize) -> Result<(), ErrorBody>;
+    /// The agent status changed (M3.A1); debounced.
+    fn set_status(&self, id: &TermId, status: &AgentStatus);
 }
 
 /// The daemon facts every new terminal needs.
@@ -120,6 +128,7 @@ pub mod registry {
         AttachResult, Display, Settings, TerminalAttach, TerminalClosed, TerminalInfo, TerminalNew, TerminalRead,
         TerminalTarget, TerminalText,
     };
+    use zookeepr_proto::terminal::{TerminalClose, TerminalSend};
 
     use zookeepr_proto::model::Creator;
 
@@ -163,6 +172,19 @@ pub mod registry {
             Err(not_found(&params.id))
         }
         pub fn update(&self, params: &TerminalUpdate) -> Result<(), ErrorBody> {
+            Err(not_found(&params.id))
+        }
+        pub fn seen(&self, _id: &TerminalId) {}
+        pub fn send(&self, params: &TerminalSend) -> Result<usize, ErrorBody> {
+            Err(not_found(&params.id))
+        }
+        pub fn enter(&self, id: &TerminalId) -> Result<(), ErrorBody> {
+            Err(not_found(id))
+        }
+        pub fn wait_written(&self, id: &TerminalId, _within: std::time::Duration) -> Result<bool, ErrorBody> {
+            Err(not_found(id))
+        }
+        pub fn close_guarded(&self, params: &TerminalClose) -> Result<TerminalClosed, ErrorBody> {
             Err(not_found(&params.id))
         }
         pub fn attach(

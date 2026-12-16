@@ -58,6 +58,7 @@ fn degraded_welcome() -> Handshake {
         live_terminals: 0,
         persistence: Persistence::Degraded,
         warnings: vec!["no_interop".into()],
+        harnesses: Vec::new(),
     }))
 }
 

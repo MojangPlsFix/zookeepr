@@ -1,5 +1,6 @@
 //! Library half of the `zookeepr` crate: daemon, CLI and their modules. `main.rs` is a thin entry point.
 
+pub mod agent;
 pub mod cli;
 pub mod core;
 pub mod env;
@@ -10,6 +11,8 @@ pub mod layout;
 pub mod log;
 pub mod model;
 pub mod pty;
+pub mod skill;
+pub mod status;
 pub mod store;
 pub mod term;
 pub mod worktree;

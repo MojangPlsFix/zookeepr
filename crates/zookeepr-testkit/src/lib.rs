@@ -9,7 +9,7 @@
 //! fallible call turns into such a panic.
 //!
 //! The process-driving parts (instances, daemons, wire clients, the CLI, the clock, cleanup) run on Linux and
-//! native Windows (M1.X9); the fake harness's test side is Linux-only until M3.X3; the pure parts (output
+//! native Windows (M1.X9), the fake harness's too (M3.X3); the pure parts (output
 //! generators, the fake-harness script language, the `Mirror`, journeys) build everywhere.
 
 pub mod emit;
@@ -33,8 +33,9 @@ pub mod cli;
 pub mod clock;
 #[cfg(any(target_os = "linux", windows))]
 pub mod daemon;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub mod fake;
+pub mod fake_harness;
 #[cfg(target_os = "linux")]
 pub mod fs_audit;
 #[cfg(any(target_os = "linux", windows))]
@@ -65,7 +66,7 @@ pub use cli::{Cli, CliOutput, TerminalEnv};
 pub use clock::Clock;
 #[cfg(any(target_os = "linux", windows))]
 pub use daemon::DaemonHandle;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub use fake::FakeHarness;
 #[cfg(target_os = "linux")]
 pub use fs_audit::FsAudit;

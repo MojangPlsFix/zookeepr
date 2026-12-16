@@ -83,9 +83,41 @@ def tasks(roadmap: str) -> dict[str, bool]:
 
 
 def reached(roadmap: str) -> int:
-    """The milestone in progress: the highest one with a ticked task. Its criteria and journeys are enforced."""
+    """The milestone in progress: the highest one with a ticked task. Its criteria and journeys are enforced per task
+    (`due`)."""
     done = [milestone(t) for t, ticked in tasks(roadmap).items() if ticked]
     return max((m for m in done if m is not None), default=0)
+
+
+def owners(roadmap: str, ident: str) -> list[str]:
+    """ROADMAP tasks whose entry line names `ident` (an `E2E-nn` id also matches inside `E2E-20 … E2E-23`)."""
+    num = re.fullmatch(r"E2E-(\d+)", ident)
+    out = []
+    for line in roadmap.splitlines():
+        m = TICK.match(line)
+        if not m:
+            continue
+        hit = re.search(rf"\b{re.escape(ident)}\b", line) is not None
+        if num and not hit:
+            n = int(num.group(1))
+            hit = any(int(a) <= n <= int(b) for a, b in re.findall(r"E2E-(\d+)\s*(?:…|\.\.\.?|–)\s*E2E-(\d+)", line))
+        if hit:
+            out.append(m.group(2))
+    return out
+
+
+def due(ms: int | None, refs: list[str], ticked: dict[str, bool], current: int, every: bool = False) -> bool:
+    """Whether work of milestone `ms` is enforced with milestone `current` in progress. Earlier milestones always are,
+    later ones never. In `current` itself it is due once its tasks among `refs` are ticked (any of them, or all with
+    `every`); with no such task, once every task of `current` is ticked."""
+    if ms is None or ms > current:
+        return False
+    if ms < current:
+        return True
+    own = [t for t in refs if milestone(t) == ms and t in ticked]
+    if own:
+        return (all if every else any)(ticked[t] for t in own)
+    return all(v for t, v in ticked.items() if milestone(t) == ms)
 
 
 def section(lines: list[str], start: str, stop: str) -> list[str]:

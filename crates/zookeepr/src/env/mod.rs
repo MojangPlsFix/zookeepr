@@ -97,6 +97,11 @@ impl Probe {
             .as_deref()
     }
 
+    /// The login shell's PATH if it is known already; never waits for the queued run.
+    pub fn login_path_ready(&self) -> Option<&str> {
+        self.login_path.get().and_then(Option::as_deref)
+    }
+
     /// Git path and version; computed on first call, cached after.
     pub fn git(&self) -> Option<&GitFacts> {
         self.git.get_or_init(|| (self.git_loader)(self.login_path())).as_ref()

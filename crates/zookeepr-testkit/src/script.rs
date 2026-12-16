@@ -282,6 +282,8 @@ pub struct Plan {
     pub default_script: Option<String>,
     /// `[<harness>]` `help_lists_no_daemon`: what `<harness> --help` prints.
     pub no_daemon_help: Vec<String>,
+    /// `[<harness>]` `version`: what `<harness> --version` reports (default: the minimum version).
+    pub versions: Vec<(String, String)>,
 }
 
 fn string(table: &Table, key: &str) -> Result<Option<String>, String> {
@@ -329,6 +331,9 @@ pub fn parse_plan(text: &str) -> Result<Plan, String> {
                 if t.get("help_lists_no_daemon").and_then(Value::as_bool) == Some(true) {
                     plan.no_daemon_help.push(harness.to_owned());
                 }
+                if let Some(version) = string(t, "version")? {
+                    plan.versions.push((harness.to_owned(), version));
+                }
             }
             (other, _) => return Err(format!("unknown plan key {other:?}")),
         }
@@ -337,6 +342,14 @@ pub fn parse_plan(text: &str) -> Result<Plan, String> {
 }
 
 impl Plan {
+    /// The `--version` the plan sets for `harness`.
+    pub fn version(&self, harness: &str) -> Option<&str> {
+        self.versions
+            .iter()
+            .find(|(h, _)| h == harness)
+            .map(|(_, v)| v.as_str())
+    }
+
     /// The script for a launch: the first matching `[[launch]]` with uses left (`used[i]` launches served so far),
     /// else the default. Returns the entry index (to count the use) and the script.
     pub fn select(&self, harness: &str, argv: &[String], used: &[u32]) -> Option<(Option<usize>, String)> {
@@ -563,6 +576,7 @@ script = "resume.zkfake"
 help_lists_no_daemon = true
 [pi]
 help_lists_no_daemon = false
+version = "0.9.0"
 [default]
 script = "idle.zkfake"
 "#,
@@ -572,6 +586,7 @@ script = "idle.zkfake"
         assert_eq!(plan.launches[0].times, Some(1));
         assert_eq!(plan.launches[1].times, None);
         assert_eq!(plan.no_daemon_help, s(&["codex"]));
+        assert_eq!((plan.version("pi"), plan.version("codex")), (Some("0.9.0"), None));
         let launch = s(&["--session-id", "U", "fix it"]);
         assert_eq!(
             plan.select("claude", &launch, &[]),
@@ -609,6 +624,7 @@ script = "idle.zkfake"
             "[[launch]]\nharness = \"a\"\nscript = \"a\"\ntimes = \"1\"\n",
             "launch = [1]\n",
             "x = 1\n",
+            "[pi]\nversion = 1\n",
             "not toml",
         ] {
             assert!(parse_plan(bad).is_err(), "{bad}");

@@ -5,8 +5,8 @@
 //! The handlers: the management envelope (`core.status`, `core.stop`, `core.restart`), the wire `status`
 //! request, `events.subscribe`, the app's `core.settings`, `display.set`, `app.view` and `app.activate` (D9) and,
 //! with the virtual test clock only, `test.clock`; the terminal methods
-//! (`terminal.new|list|read|kill|close|attach|update`, M1.T9, M1.D7) are decoded here and performed by the terminal
-//! registry; the project methods
+//! (`terminal.new|list|read|kill|close|attach|update|send`, M1.T9, M1.D7, M3.C2) are decoded here and performed by
+//! the terminal registry; the project methods
 //! (`project.add|list|remove|update`, M1.D11), worktree methods (`worktree.list|update|current`, M2.D1, M2.C1) and
 //! the metadata methods (`project.rename`, `worktree.rename|move`, `group.create|rename|remove`, M2.P8) are decoded
 //! here and performed by the workspace model; `worktree.branches` (M2.P9) is answered by the git service. The long
@@ -16,6 +16,7 @@
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+use zookeepr_proto::agent::{AGENT_SPAWN, AgentSpawn};
 use zookeepr_proto::error::{Busy, ErrorBody, ErrorCode};
 use zookeepr_proto::handshake::{Caller, ConnState, Handshake, HelloDecision, Role};
 use zookeepr_proto::ids::TerminalId;
@@ -30,6 +31,8 @@ use zookeepr_proto::msg::{
     TERMINAL_ATTACH, TERMINAL_CLOSE, TERMINAL_KILL, TERMINAL_LIST, TERMINAL_NEW, TERMINAL_READ, TerminalAttach,
     TerminalNew, TerminalRead, TerminalTarget, decode_client_msg,
 };
+use zookeepr_proto::skill::{SKILL_INSTALL, SKILL_REMOVE, SKILL_STATUS, SkillParams, SkillTarget};
+use zookeepr_proto::terminal::{TERMINAL_SEND, TerminalClose, TerminalNewAt, TerminalScope, TerminalSend};
 use zookeepr_proto::worktree::{
     WORKTREE_BRANCHES, WORKTREE_CREATE, WORKTREE_REMOVE, WorktreeBranches, WorktreeCreate, WorktreeRemove,
 };
@@ -38,6 +41,7 @@ use crate::core::app::{self, AppConn};
 use crate::core::fs_complete::{self, FS_COMPLETE, FsComplete, Listing};
 use crate::core::info::{DaemonInfo, Live};
 use crate::core::settings::Push;
+use crate::skill::Op as SkillOp;
 
 /// `events.subscribe` → [`Snapshot`]; events follow on the connection.
 pub const EVENTS_SUBSCRIBE: &str = "events.subscribe";
@@ -63,6 +67,9 @@ pub struct TerminalUpdate {
     pub order: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    /// `true`: the agent's latest result was seen (D39).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen: Option<bool>,
 }
 
 /// `test.clock` params.
@@ -142,6 +149,7 @@ pub enum Method {
     TerminalClose,
     TerminalAttach,
     TerminalUpdate,
+    TerminalSend,
     ProjectAdd,
     ProjectList,
     ProjectRemove,
@@ -161,10 +169,14 @@ pub enum Method {
     WorktreeRemove,
     WorktreeBranches,
     OpResult,
+    SkillStatus,
+    SkillInstall,
+    SkillRemove,
+    AgentSpawn,
 }
 
 /// The handler table: wire name → method. `test.clock` joins it in `test-hooks` builds only ([`Method::route`]).
-pub const METHODS: [(&str, Method); 35] = [
+pub const METHODS: [(&str, Method); 40] = [
     (CORE_STATUS, Method::CoreStatus),
     (CORE_STOP, Method::CoreStop),
     (CORE_RESTART, Method::CoreRestart),
@@ -181,6 +193,7 @@ pub const METHODS: [(&str, Method); 35] = [
     (TERMINAL_CLOSE, Method::TerminalClose),
     (TERMINAL_ATTACH, Method::TerminalAttach),
     (TERMINAL_UPDATE, Method::TerminalUpdate),
+    (TERMINAL_SEND, Method::TerminalSend),
     (PROJECT_ADD, Method::ProjectAdd),
     (PROJECT_LIST, Method::ProjectList),
     (PROJECT_REMOVE, Method::ProjectRemove),
@@ -200,6 +213,10 @@ pub const METHODS: [(&str, Method); 35] = [
     (WORKTREE_REMOVE, Method::WorktreeRemove),
     (WORKTREE_BRANCHES, Method::WorktreeBranches),
     (OP_RESULT, Method::OpResult),
+    (SKILL_STATUS, Method::SkillStatus),
+    (SKILL_INSTALL, Method::SkillInstall),
+    (SKILL_REMOVE, Method::SkillRemove),
+    (AGENT_SPAWN, Method::AgentSpawn),
 ];
 
 /// Wire methods that exist only in `test-hooks` builds (never in a release binary, `just no-test-hooks`).
@@ -268,10 +285,12 @@ impl Conn {
 }
 
 /// What a message is decided against.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub struct Ctx<'a> {
     pub info: &'a DaemonInfo,
     pub live: Live,
+    /// The harness lookup of `welcome` / `core.status` `harnesses` (`agent::sys::Agents::harnesses`), run per use.
+    pub harnesses: &'a dyn Fn() -> Vec<String>,
     /// Admission is closed: the daemon is stopping.
     pub draining: bool,
     /// The virtual test clock is active, so `test.clock` is served.
@@ -288,14 +307,28 @@ pub enum Outbound {
     Response(Response),
 }
 
-/// A decoded `terminal.*` request for the terminal registry.
+/// A decoded `terminal.*` request for the terminal registry. Selectors (`terminal.new --worktree`,
+/// `terminal.list`'s scope) resolve against the connection's `hello` caller.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TermOp {
-    New { params: TerminalNew, by: Creator },
-    List,
+    New {
+        params: TerminalNew,
+        by: Creator,
+        /// A worktree selector to start in, resolved against `caller`.
+        worktree: Option<String>,
+        caller: Caller,
+    },
+    List(TerminalScope, Caller),
     Read(TerminalRead),
     Kill(TerminalTarget),
-    Close(TerminalTarget),
+    Close(TerminalClose),
+    Send(TerminalSend),
+    /// `agent.spawn` by `by`; selectors resolve against `caller`.
+    Spawn {
+        params: AgentSpawn,
+        by: Creator,
+        caller: Caller,
+    },
     Attach(TerminalAttach),
     Update(TerminalUpdate),
 }
@@ -417,6 +450,11 @@ pub enum Action {
         id: u64,
         op: zookeepr_proto::ids::OpId,
     },
+    /// Perform `op` on the skill stub off the connection and answer request `id` with its result (M3.A14).
+    Skill {
+        id: u64,
+        op: SkillOp,
+    },
     /// A protocol error: close this connection only.
     Close(String),
 }
@@ -433,13 +471,21 @@ pub struct Snapshot {
     pub core: zookeepr_proto::msg::CoreEvent,
 }
 
+/// `core.status` with the harnesses installed now.
+fn core_status(ctx: &Ctx<'_>) -> zookeepr_proto::mgmt::CoreStatus {
+    let mut status = ctx.info.core_status(ctx.live);
+    status.harnesses = (ctx.harnesses)();
+    status
+}
+
 /// Decides one decoded client message.
 pub fn on_msg(conn: &mut Conn, msg: Result<ClientMsg, BadMessage>, ctx: &Ctx<'_>) -> Action {
     match msg {
         Ok(ClientMsg::Hello(hello)) => match conn.state.on_hello(ctx.info.proto, &hello, ctx.live.keeper_connected) {
             Ok(HelloDecision::Welcome(_)) => {
                 conn.caller = hello.caller;
-                let welcome = ctx.info.welcome(ctx.live);
+                let mut welcome = ctx.info.welcome(ctx.live);
+                welcome.harnesses = (ctx.harnesses)();
                 Action::Send(Outbound::Handshake(Handshake::Welcome(Box::new(welcome))))
             }
             Ok(HelloDecision::Refuse(code)) => Action::Send(Outbound::Handshake(Handshake::Refused(
@@ -471,13 +517,13 @@ fn on_request(conn: &Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
         Method::CoreStatus => send(
             req.id,
             req.params::<CoreStatusParams>()
-                .and_then(|_| to_value(&ctx.info.core_status(live))),
+                .and_then(|_| to_value(&core_status(ctx))),
         ),
         // `status` and `events.subscribe` take no params; unknown ones are ignored (additive protocol).
         Method::Status => send(
             req.id,
             to_value(&StatusResult {
-                core: ctx.info.core_status(live),
+                core: core_status(ctx),
                 caller: StatusCaller {
                     terminal: conn.caller.as_ref().and_then(|c| c.terminal.clone()),
                     worktree: None,
@@ -540,17 +586,37 @@ fn on_request(conn: &Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
         },
         Method::TerminalNew => {
             let by = conn.creator();
-            match req.params::<TerminalNew>() {
-                Ok(params) => Action::Terminal {
+            match req.params::<TerminalNewAt>() {
+                Ok(TerminalNewAt { params, worktree }) => Action::Terminal {
                     id: req.id,
-                    op: TermOp::New { params, by },
+                    op: TermOp::New {
+                        params,
+                        by,
+                        worktree,
+                        caller: caller(conn),
+                    },
                 },
                 Err(err) => send(req.id, Err(err)),
             }
         }
-        Method::TerminalList => Action::Terminal {
-            id: req.id,
-            op: TermOp::List,
+        Method::TerminalList => match req.params::<TerminalScope>() {
+            Ok(scope) => Action::Terminal {
+                id: req.id,
+                op: TermOp::List(scope, caller(conn)),
+            },
+            Err(err) => send(req.id, Err(err)),
+        },
+        Method::TerminalSend => terminal(req, TermOp::Send),
+        Method::AgentSpawn => match req.params::<AgentSpawn>() {
+            Ok(params) => Action::Terminal {
+                id: req.id,
+                op: TermOp::Spawn {
+                    params,
+                    by: conn.creator(),
+                    caller: caller(conn),
+                },
+            },
+            Err(err) => send(req.id, Err(err)),
         },
         Method::TerminalRead => terminal(req, TermOp::Read),
         Method::TerminalKill => terminal(req, TermOp::Kill),
@@ -607,6 +673,23 @@ fn on_request(conn: &Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
             Ok(listing) => Action::Complete { id: req.id, listing },
             Err(err) => send(req.id, Err(err)),
         },
+        Method::SkillStatus => Action::Skill {
+            id: req.id,
+            op: SkillOp::Status,
+        },
+        Method::SkillInstall => skill(req, SkillOp::Install),
+        Method::SkillRemove => skill(req, SkillOp::Remove),
+    }
+}
+
+/// A `skill.install|remove` request: its target, or both when omitted; any other target is a `bad_request`.
+fn skill(req: &Request, op: fn(Option<SkillTarget>) -> SkillOp) -> Action {
+    match req.params::<SkillParams>() {
+        Ok(params) => Action::Skill {
+            id: req.id,
+            op: op(params.target),
+        },
+        Err(err) => send(req.id, Err(err)),
     }
 }
 

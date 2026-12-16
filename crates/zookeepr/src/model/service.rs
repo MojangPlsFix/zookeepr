@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::model::{
-    EnvId, EnvPath, GitStatus, Group, ProjectEvent, ProjectView, TermId, TermState, TerminalRec, Worktree,
+    AgentStatus, EnvId, EnvPath, GitStatus, Group, ProjectEvent, ProjectView, TermId, TermState, TerminalRec, Worktree,
 };
 
 use super::groups::Choices;
@@ -168,6 +168,14 @@ mod tests {
             rec(2, TermState::Lost),
             rec(3, TermState::Running),
         ];
+        let working = zookeepr_proto::model::AgentStatus {
+            word: Some(zookeepr_proto::model::Word::Working),
+            seq: 4,
+            since_ms: 9,
+            ..Default::default()
+        };
+        ws.terminals[0].status = working.clone();
+        ws.terminals[1].status = working.clone();
         fs.files().insert(file.clone(), to_bytes(&ws).unwrap());
         let env = Env {
             fs: fs.clone(),
@@ -206,6 +214,21 @@ mod tests {
         let writes = fs.writes.load(std::sync::atomic::Ordering::SeqCst);
         assert!(svc.set_terminal_states(lost).unwrap().is_empty());
         assert_eq!(fs.writes.load(std::sync::atomic::Ordering::SeqCst), writes);
+
+        // Leaving running ends the agent's turn as an exit at its last known time; other changes keep it.
+        let ended = &svc.workspace().terminals[0].status;
+        assert_eq!((ended.word, ended.seq, ended.since_ms), (None, 5, 9));
+        assert_eq!(ended.last_reason, Some(zookeepr_proto::model::Reason::Exited));
+        assert_eq!(svc.workspace().terminals[1].status, working);
+        svc.set_terminal_states(|_| Some(TermState::Exited { code: Some(0) }))
+            .unwrap();
+        assert_eq!(svc.workspace().terminals[1].status, working);
+
+        // A status change is stored; the same status again is no change.
+        let three = TermId::from_u32(3);
+        assert_eq!(svc.set_terminal_status(&three, &working), Ok(true));
+        assert_eq!(svc.workspace().terminals[2].status, working);
+        assert_eq!(svc.set_terminal_status(&three, &working), Ok(false));
     }
 
     #[test]
@@ -400,7 +423,8 @@ impl<I: FnMut() -> u32> Service<I> {
 
     /// Lifecycle transitions (start reconcile, stop, restart, shutdown): every record for which `next` returns a
     /// new state takes it. State changes decide resume eligibility, so they are durable before this returns; on
-    /// a failed write neither the file nor the records change. Returns the ids that changed, in record order.
+    /// a failed write neither the file nor the records change. Returns the ids that changed, in record order. A
+    /// record that stops running ends its agent's working or blocked turn as an exit (D38) at its last known time.
     pub fn set_terminal_states(
         &mut self,
         mut next: impl FnMut(&TerminalRec) -> Option<TermState>,
@@ -409,6 +433,10 @@ impl<I: FnMut() -> u32> Service<I> {
         let mut changed = Vec::new();
         for rec in &mut ws.terminals {
             if let Some(state) = next(rec).filter(|state| *state != rec.state) {
+                if rec.state == TermState::Running {
+                    let at = rec.status.since_ms;
+                    crate::status::apply(&mut rec.status, crate::status::Event::Exited, true, at);
+                }
                 rec.state = state;
                 changed.push(rec.id.clone());
             }
@@ -578,6 +606,18 @@ impl<I: FnMut() -> u32> Service<I> {
         }
         let mut next = self.ws.clone();
         next.terminals[at].last_cwd = Some(EnvPath(cwd.to_owned()));
+        self.swap_in(Durability::Debounced, next)?;
+        Ok(true)
+    }
+
+    /// The terminal's agent status (M3.A1, debounced). Returns whether it changed.
+    pub fn set_terminal_status(&mut self, id: &TermId, status: &AgentStatus) -> Result<bool, ErrorBody> {
+        let at = self.terminal_at(id)?;
+        if self.ws.terminals[at].status == *status {
+            return Ok(false);
+        }
+        let mut next = self.ws.clone();
+        next.terminals[at].status = status.clone();
         self.swap_in(Durability::Debounced, next)?;
         Ok(true)
     }

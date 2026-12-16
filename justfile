@@ -185,7 +185,7 @@ test-int *args:
         [INT-07]='shell_integration|terminal_env'
         [INT-08]='daemon_lifecycle|lifecycle_daemon|autostart|launch|launch_systemd|serve_lock|detach_linux|bootstrap|upgrade|isolation|int_isolation|protocol|app_routing|layout_fs|security_socket|idle_timers'
         [INT-09]='pty_unix|probe_replies|vt_events|attach_e2e|pty_probe|term_session|term_events'
-        [INT-10]='agent_launch|agent_status_replay|agent_status_e2e|codex_session|resume_e2e'
+        [INT-10]='agent_launch|fast_status_replay|agent_status_e2e|codex_session|resume_e2e'
         [INT-11]='cli_contract|cli_terminal|cli_agent|cli_skill|security_socket'
         [INT-12]='projects_folder|projects_git|project_metadata|project_order|git_status|git_refresh_e2e|no_fs_watchers|worktree_create|worktree_remove|worktree_cli_e2e|repo_inertness'
         [INT-13]='wsl_deploy|int_wsl_deploy|bridge|wsl_keepalive|env_probe|wsl_paths_state'
@@ -196,7 +196,7 @@ test-int *args:
         [pty]='pty_unix|term_session|term_events|attach_e2e|attach_repaint|resize_owner|shell_integration|probe_replies|vt_events|pty_probe|input_admission|input_queue|backpressure'
         [cli]='cli_contract|cli_terminal|cli_agent|cli_skill|concurrent_cli|security_socket'
         [git]='projects_folder|projects_git|project_metadata|project_order|git_status|git_refresh_e2e|no_fs_watchers|worktree_create|worktree_remove|worktree_cli_e2e|repo_inertness'
-        [agent]='agent_launch|agent_status_replay|agent_status_e2e|codex_session|resume_e2e'
+        [agent]='agent_launch|fast_status_replay|agent_status_e2e|codex_session|resume_e2e'
         [usage]='usage_reporter|usage_http|security_network|usage_e2e'
         [wsl]='wsl_deploy|int_wsl_deploy|bridge|wsl_keepalive|env_probe|wsl_paths_state'
         [app]='tray_lifecycle|single_instance|autostart|smoke_identity|env_snapshot|unc_routing'
@@ -210,6 +210,9 @@ test-int *args:
             *)
                 if [[ -n ${suites[$1]:-} ]]; then filters+=("binary(/^(${suites[$1]})\$/)")
                 elif [[ $1 == INT-* ]]; then echo "unknown suite $1" >&2; exit 2
+                # A bare test target name (ci/affected.sh): that binary. Filtersets with parentheses can't pass
+                # through `{{ args }}` unquoted.
+                elif [[ $1 =~ ^[a-z0-9_]+$ ]]; then filters+=("binary(/^$1\$/)")
                 else filters+=("$1"); fi
                 shift ;;
         esac
@@ -229,6 +232,7 @@ test-int *args:
         cargo nextest run --archive-file "$ZOOKEEPR_NEXTEST_ARCHIVE" --extract-to . --extract-overwrite --workspace-remap . --no-tests=pass -E "$expr" "${extra[@]}"
     else
         just e2e-build
+        [[ -z ${CARGO_TARGET_DIR:-} ]] || export ZOOKEEPR_TEST_BIN_DIR=${ZOOKEEPR_TEST_BIN_DIR:-$(realpath "$CARGO_TARGET_DIR")/e2e/bin}
         cargo nextest run --locked --workspace --features zookeepr/test-hooks,zookeepr-testkit/test-hooks,zookeepr-app/int-tests \
             --no-tests=pass -E "$expr" "${extra[@]}"
     fi
@@ -266,6 +270,7 @@ e2e *args:
         nextest=(cargo nextest run --archive-file "$ZOOKEEPR_NEXTEST_ARCHIVE" --extract-to . --extract-overwrite --workspace-remap .)
     else
         just e2e-build
+        [[ -z ${CARGO_TARGET_DIR:-} ]] || export ZOOKEEPR_TEST_BIN_DIR=${ZOOKEEPR_TEST_BIN_DIR:-$(realpath "$CARGO_TARGET_DIR")/e2e/bin}
         nextest=(cargo nextest run --locked -p zookeepr-testkit --features test-hooks)
         "${nextest[@]}" --no-run
     fi
@@ -273,6 +278,26 @@ e2e *args:
         "${nextest[@]}" --no-tests=fail -E "$expr" "${extra[@]}" \
             || { echo "artefacts: target/e2e-artifacts/<binary>/<test>/<seed>/summary.md" >&2; exit 1; }
     done
+
+# Local pre-push runs for this change only (ci/affected.sh): unit tests, the integration suites and test targets the
+# changed files map to, the fast journeys and the UI suite when needed. CI still runs everything.
+[group('test')]
+test-affected base="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    eval "$(ci/affected.sh {{ base }} | sed 's/^\([a-z]*\)=\(.*\)$/\1="\2"/')"
+    echo "affected: int=[$int] tests=[$tests] e2e=$e2e ui=$ui windows=$windows"
+    just test-unit
+    args=()
+    if [[ " $int " == *" all "* ]]; then just test-int
+    else
+        for s in $int; do args+=("$s"); done
+        for t in $tests; do args+=("$t"); done
+        if ((${#args[@]})); then just test-int "${args[@]}"; fi
+    fi
+    if ((e2e)); then just e2e --tier fast; fi
+    if ((ui)); then just ui-test; fi
+    if ((windows)); then echo "affected: Windows-specific files changed: run the same natively (ci/win.sh)"; fi
 
 # Build the binaries under test into target/e2e/bin/: `zookeepr` with `test-hooks`, the app with its test features,
 # and the testkit helpers (zk-test-block, zk-emit, zk-fake-harness, git-shim).
@@ -285,18 +310,20 @@ e2e-build:
     cargo build --locked -p zookeepr --features test-hooks
     cargo build --locked -p zookeepr-testkit --bins
     cargo build --locked -p zookeepr-app --features "$app_features"
-    out=target/e2e/bin
+    # A per-agent CARGO_TARGET_DIR (AGENTS.md §Disk) gets its own e2e/bin; test-int and e2e point the tests at it.
+    tgt=${CARGO_TARGET_DIR:-target}
+    out=$tgt/e2e/bin
     exe=""
     [[ ${OS:-} == Windows_NT ]] && exe=.exe
     mkdir -p "$out"
     for bin in zookeepr zk-test-block zk-emit zk-fake-harness git-shim zookeepr-app; do
-        cp -f "target/debug/$bin$exe" "$out/$bin$exe.tmp" && mv -f "$out/$bin$exe.tmp" "$out/$bin$exe"
+        cp -f "$tgt/debug/$bin$exe" "$out/$bin$exe.tmp" && mv -f "$out/$bin$exe.tmp" "$out/$bin$exe"
     done
     # Windows: the daemon copies the sidecars the build put beside the binaries (ghostty-vt.dll, conpty\) into its
     # versioned directory (ipc/launch/copy.rs SIDECARS).
     shopt -s nullglob
-    for dll in target/debug/*.dll; do cp -f "$dll" "$out/"; done
-    [[ ! -d target/debug/conpty ]] || cp -rf target/debug/conpty "$out/"
+    for dll in "$tgt"/debug/*.dll; do cp -f "$dll" "$out/"; done
+    [[ ! -d $tgt/debug/conpty ]] || cp -rf "$tgt/debug/conpty" "$out/"
     # The copied `zookeepr` must be the test-hooks build (the next plain build overwrites target/debug/zookeepr).
     grep -qaF ZOOKEEPR_TEST_CLOCK "$out/zookeepr$exe" || { echo "e2e-build: $out/zookeepr$exe has no test hooks" >&2; exit 1; }
     echo "e2e-build: $out"
@@ -337,7 +364,8 @@ no-test-hooks *bins:
     exit "$status"
 
 # Traceability lint (testing/E2E.md §6, §7): §7 ids exist, every e2e/integration/windows/wsl criterion is assigned,
-# every reached journey has `e2e_<nn>_*` tests whose AC tags match its §7.2 row. `--milestone M3` lints ahead.
+# every due journey has `e2e_<nn>_*` tests whose AC tags match its §7.2 row. In the milestone in progress a journey
+# is due once the ROADMAP tasks naming it are ticked (all tasks if none does). `--milestone M3` lints as if M3 were in progress.
 [group('test')]
 e2e-coverage *args:
     {{ python }} ci/e2e-coverage.py --selftest
@@ -479,7 +507,8 @@ ui-golden-approve +scenarios:
         done
     done
 
-# UI traceability lint (TEST-PLAN §6): every reached UI criterion has an `fn ac_<area>_<nn>…` test, scenarios and
+# UI traceability lint (TEST-PLAN §6): every due UI criterion (earlier milestones; in the current one once a task
+# in its Source is ticked, or all its tasks if it names none) has an `fn ac_<area>_<nn>…` test, scenarios and
 # fixtures agree with ACCEPTANCE; the gaps present at its introduction are in ci/ui-coverage-allow.txt (shrink-only).
 [group('ui')]
 ui-coverage *args:
@@ -624,6 +653,22 @@ dist *args:
 [group('windows')]
 win-preflight:
     ci/win.sh preflight
+
+# Free disk: keep only the target/ entries the recipes own (cargo's own dirs, ghostty-vt, e2e, ui-*, stage, perf) and
+# delete the rest (mutation trees, ad-hoc target dirs, logs), then every agent clone C:\dev\zk-* (C:\dev\zookeepr stays).
+# Run after each mutation run or Windows verification.
+[group('windows')]
+gc:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    keep=' CACHEDIR.TAG debug release x86_64-unknown-linux-musl x86_64-pc-windows-msvc ghostty-vt e2e e2e-artifacts zk ui-report ui-shots ui-timings stage perf nextest '
+    for entry in target/* target/.[!.]*; do
+        [[ -e $entry ]] || continue
+        [[ $keep == *" ${entry#target/} "* ]] || rm -rf -- "$entry"
+    done
+    if [[ -x /mnt/c/Windows/System32/cmd.exe ]]; then ci/win.sh gc; fi
+    du -sh target 2>/dev/null || true
+    if [[ -d /mnt/c/dev ]]; then du -sh /mnt/c/dev/* 2>/dev/null || true; fi
 
 # Sync the Windows clone to this revision, build musl `zookeepr` here, build the MSVC app there, launch it with a dev home.
 [group('windows')]

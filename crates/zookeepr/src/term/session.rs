@@ -146,6 +146,8 @@ impl Drop for LostOnPanic<'_> {
 struct Input {
     queue: Mutex<Queue>,
     ready: Condvar,
+    /// Signalled each time the writer finished an item (or the queue ended).
+    written: Condvar,
 }
 
 /// The PTY writer's item source: blocks until the next item, ends when the queue closes.
@@ -270,6 +272,18 @@ impl Session {
     /// answers a refusal with [`super::queue::send_error`].
     pub fn send(&self, bytes: Vec<u8>) -> Result<(), RejectReason> {
         self.shared.input.admit(bytes)
+    }
+
+    /// Waits up to `within` until every admitted input has been written to the PTY (or the queue ended); returns
+    /// whether it was. `terminal.send` times its Enter from here.
+    pub fn wait_written(&self, within: std::time::Duration) -> bool {
+        let input = &self.shared.input;
+        let queue = input.lock();
+        let (queue, _) = input
+            .written
+            .wait_timeout_while(queue, within, |queue| queue.input_bytes() > 0)
+            .unwrap_or_else(PoisonError::into_inner);
+        queue.input_bytes() == 0
     }
 
     /// Raw input from attach stream `stream` (one `DATA` frame): admitted whole, or refused whole with an
@@ -554,6 +568,7 @@ impl Input {
     fn close(&self) {
         self.lock().close();
         self.ready.notify_all();
+        self.written.notify_all();
     }
 }
 
@@ -563,7 +578,9 @@ impl Iterator for Writer {
     fn next(&mut self) -> Option<Vec<u8>> {
         let mut queue = self.0.lock();
         loop {
-            match queue.take_next() {
+            let next = queue.take_next();
+            self.0.written.notify_all();
+            match next {
                 Next::Write(item) => return Some(item),
                 Next::End => return None,
                 Next::Wait => queue = self.0.ready.wait(queue).unwrap_or_else(PoisonError::into_inner),

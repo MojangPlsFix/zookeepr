@@ -49,7 +49,7 @@ mod pipe;
 
 pub use files::{is_socket, pids_using};
 pub use job::{assign_current, in_job, kill_on_close_job, pid_in_job};
-pub use pipe::{pipe_accept, pipe_instance};
+pub use pipe::{pipe_accept, pipe_inbound, pipe_instance};
 
 // ---- perf counters (tests/perf_m1) --------------------------------------------------------------------------------
 

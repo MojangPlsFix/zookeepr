@@ -45,6 +45,8 @@ struct Harness {
     test_clock: bool,
     /// The current app connection's view: `None` = no app attached, `Some(None)` = attached without a view.
     app: Option<Option<AppView>>,
+    /// What the harness lookup reports.
+    harnesses: Vec<String>,
 }
 
 impl Harness {
@@ -56,14 +58,18 @@ impl Harness {
             draining: false,
             test_clock: false,
             app: None,
+            harnesses: Vec::new(),
         }
     }
 
     fn feed(&mut self, msg: Value) -> Action {
         let bytes = serde_json::to_vec(&msg).expect("json");
+        let harnesses = self.harnesses.clone();
+        let lookup = move || harnesses.clone();
         let ctx = Ctx {
             info: &self.info,
             live: self.live,
+            harnesses: &lookup,
             draining: self.draining,
             test_clock: self.test_clock,
             app: self.app.as_ref().map(|view| AppConn {
@@ -183,6 +189,7 @@ fn table_routes_exactly_the_skeleton_methods() {
     assert_eq!(Method::route("terminal.kill"), Some(Method::TerminalKill));
     assert_eq!(Method::route("terminal.close"), Some(Method::TerminalClose));
     assert_eq!(Method::route("terminal.attach"), Some(Method::TerminalAttach));
+    assert_eq!(Method::route("terminal.send"), Some(Method::TerminalSend));
     assert_eq!(Method::route("project.add"), Some(Method::ProjectAdd));
     assert_eq!(Method::route("project.list"), Some(Method::ProjectList));
     assert_eq!(Method::route("project.remove"), Some(Method::ProjectRemove));
@@ -203,7 +210,39 @@ fn table_routes_exactly_the_skeleton_methods() {
     assert_eq!(Method::route("worktree.branches"), Some(Method::WorktreeBranches));
     assert_eq!(Method::route("op.result"), Some(Method::OpResult));
     assert_eq!(Method::route("worktree.current"), Some(Method::WorktreeCurrent));
-    assert_eq!(METHODS.len(), 35);
+    assert_eq!(Method::route("skill.status"), Some(Method::SkillStatus));
+    assert_eq!(Method::route("skill.install"), Some(Method::SkillInstall));
+    assert_eq!(Method::route("skill.remove"), Some(Method::SkillRemove));
+    assert_eq!(Method::route("agent.spawn"), Some(Method::AgentSpawn));
+    assert_eq!(METHODS.len(), 40);
+}
+
+#[test]
+fn agent_spawn_decodes_for_the_registry_with_the_caller() {
+    use zookeepr_proto::agent::AgentSpawn;
+    use zookeepr_proto::handshake::Caller;
+
+    let mut h = Harness::new();
+    h.hello(PROTO, "cli");
+    let action = h.request(3, "agent.spawn", json!({"harness":"pi","prompt":"go","extra":["-v"]}));
+    let want = TermOp::Spawn {
+        params: AgentSpawn {
+            harness: "pi".to_owned(),
+            prompt: Some("go".to_owned()),
+            extra: vec!["-v".to_owned()],
+            ..AgentSpawn::default()
+        },
+        by: h.conn.creator(),
+        caller: Caller {
+            terminal: Some("t_9f2c1a00".parse().unwrap()),
+            cwd: Some("/w".into()),
+        },
+    };
+    assert_eq!(action, Action::Terminal { id: 3, op: want });
+    assert_eq!(
+        err(&h.request(4, "agent.spawn", json!({})), 4).code,
+        ErrorCode::BadRequest
+    );
 }
 
 #[test]
@@ -286,6 +325,26 @@ fn matching_hello_is_welcomed_with_the_role() {
     assert_eq!((w.proto, w.pid, w.live_terminals), (PROTO, 77, 3));
     assert_eq!(h.conn.role(), Some(Role::App));
     assert_eq!(h.conn.state(), ConnState::Accepted(Role::App));
+}
+
+#[test]
+fn welcome_core_status_and_status_list_the_installed_harnesses() {
+    let mut h = Harness::new();
+    h.harnesses = vec!["claude".to_owned(), "omp".to_owned()];
+    let action = h.hello(PROTO, "app");
+    let Action::Send(Outbound::Handshake(Handshake::Welcome(w))) = action else {
+        panic!("expected welcome, got {action:?}");
+    };
+    assert_eq!(w.harnesses, ["claude", "omp"]);
+    h.harnesses = vec!["codex".to_owned()];
+    assert_eq!(
+        ok(&h.request(1, "core.status", json!({})), 1)["harnesses"],
+        json!(["codex"])
+    );
+    assert_eq!(
+        ok(&h.request(2, "status", json!({})), 2)["core"]["harnesses"],
+        json!(["codex"])
+    );
 }
 
 #[test]

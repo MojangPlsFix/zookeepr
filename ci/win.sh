@@ -202,12 +202,26 @@ Start-Process -FilePath $exe -WorkingDirectory $dir
 '
 }
 
+# gc: delete every entry under C:\dev that starts with zk- (agent clones, their bare repos, logs, scratch). The shared
+# clone and bare repo (WIN_CLONE, WIN_BARE) stay; each clone's target dir is tens of GB.
+gc() {
+    local root entry
+    root=$(dirname "$clone_wsl")
+    for entry in "$root"/zk-*; do
+        [[ -e $entry ]] || continue
+        [[ $entry == "$clone_wsl" || $entry == "$bare_wsl" ]] && continue
+        echo "win gc: removing $(wslpath -w "$entry")"
+        rm -rf -- "$entry"
+    done
+}
+
 case ${1:-} in
 preflight) preflight ;;
+gc) gc ;;
 sync) sync ;;
 stage-linux) stage_linux ;;
 build) build ;;
 launch) launch ;;
 run) shift; run "$@" ;;
-*) echo "usage: $0 preflight|sync|stage-linux|build|launch|run RECIPE…" >&2; exit 64 ;;
+*) echo "usage: $0 preflight|gc|sync|stage-linux|build|launch|run RECIPE…" >&2; exit 64 ;;
 esac

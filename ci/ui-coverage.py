@@ -5,13 +5,17 @@
   python3 ci/ui-coverage.py --milestone M3  lint as if M3 were in progress
   python3 ci/ui-coverage.py --selftest      prove that each rule fails on a seeded violation
 
+A criterion is due when its milestone is earlier than the one in progress or, in the milestone in progress, once a
+ROADMAP task its Source column names is ticked (one naming no task of it: once all its tasks are ticked). A scenario is
+due for a criterion when its `Avail.` milestone is, by the same rule.
+
 Rules (each violation prints `ui-coverage: <rule>: <message>`):
-  tests       every criterion of docs/ui/ACCEPTANCE.md whose milestone is reached and whose primary method is not
+  tests       every criterion of docs/ui/ACCEPTANCE.md that is due and whose primary method is not
               `manual` or `bench` has a `fn ac_<area>_<nn>…` test under crates/zookeepr-app (one name may list
               several numbers: `ac_modal_22_23_24_…`)
   unknown     every `fn ac_<area>_<nn>…` names a criterion of docs/ui/ACCEPTANCE.md that is not withdrawn
   scenarios   every scenario id a criterion names is in ACCEPTANCE §Scenarios
-  fixtures    every scenario that a reached criterion names and that is available at the milestone in progress has
+  fixtures    every scenario that a due criterion names and that is due for it has
               `tests/ui/fixtures/scenarios/<id>.toml`; every fixture file is a §Scenarios id, its `id` is its file
               name and its `available` equals ACCEPTANCE's `Avail.`
   available   every criterion names at least one scenario available at its own milestone ("all mockup scenarios"
@@ -26,7 +30,9 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from coverage_common import ROOT, allowlist, cells, milestone, parse_acceptance, reached, withdrawn  # noqa: E402
+from coverage_common import (  # noqa: E402
+    ROOT, TASK_ID, allowlist, cells, due, milestone, parse_acceptance, reached, tasks, withdrawn,
+)
 
 ACCEPTANCE = "docs/ui/ACCEPTANCE.md"
 APP = "crates/zookeepr-app"
@@ -106,9 +112,11 @@ def lint(root: Path, current: int | None = None) -> tuple[list[str], list[str]]:
     """(problems, allowlisted gaps still open)."""
     problems: list[str] = []
     text = (root / ACCEPTANCE).read_text(encoding="utf-8")
-    acs = parse_acceptance(text, {"stmt": 1, "scen": 2, "verify": 3, "ms": 5})
+    acs = parse_acceptance(text, {"stmt": 1, "scen": 2, "verify": 3, "src": 4, "ms": 5})
     scen = scenarios(text)
-    current = reached((root / "docs/ROADMAP.md").read_text(encoding="utf-8")) if current is None else current
+    roadmap = (root / "docs/ROADMAP.md").read_text(encoding="utf-8")
+    current = reached(roadmap) if current is None else current
+    ticked = tasks(roadmap)
     allowed, problems_allow = allowlist(root / ALLOW)
     problems += [f"allowlist: {p}" for p in problems_allow]
     gaps: set[str] = set()
@@ -120,7 +128,8 @@ def lint(root: Path, current: int | None = None) -> tuple[list[str], list[str]]:
             problems.append(f"unknown: {where[0]} names {ac}, which is {state}")
 
     live = {a: c for a, c in acs.items() if not withdrawn(c)}
-    in_scope = {a for a, c in live.items() if at(milestone(c["ms"])) <= current}
+    in_scope = {a for a, c in live.items()
+                if due(milestone(c["ms"]), TASK_ID.findall(c.get("src", "")), ticked, current)}
     for ac in sorted(in_scope):
         if primary(live[ac]["verify"]) not in UNTESTED and ac not in tests:
             gaps.add(ac)
@@ -132,7 +141,8 @@ def lint(root: Path, current: int | None = None) -> tuple[list[str], list[str]]:
         for s in named:
             if s not in scen:
                 problems.append(f"scenarios: {ac} names `{s}`, which ACCEPTANCE §Scenarios does not list")
-            elif ac in in_scope and at(scen[s][0]) <= current and not c["scen"].startswith(("all ", "every ")):
+            elif (ac in in_scope and not c["scen"].startswith(("all ", "every "))
+                  and due(scen[s][0], TASK_ID.findall(c["src"]), ticked, current)):
                 needed.add(s)
         own = at(milestone(c["ms"]))
         if c["scen"].startswith(("all ", "every ")):
@@ -180,7 +190,7 @@ def report(problems: list[str], open_gaps: list[str], current: int) -> int:
 
 
 FIXTURE = {
-    "docs/ROADMAP.md": "- [x] **M1.U0** harness\n- [ ] **M2.U1** tree\n",
+    "docs/ROADMAP.md": "- [x] **M1.U0** harness\n- [ ] **M2.U1** tree\n- [ ] **M2.U2** other\n",
     ACCEPTANCE: (
         "## Scenarios\n\n### Mockup scenarios\n\n| Scenario | Mockup | Window | Avail. | State |\n|---|---|---|---|---|\n"
         "| `c3-main` | `layout-c3.html` | 1280×800 | M1 | base |\n| `c3-filter` | `layout-c3.html` | 1280×800 | M2 | f |\n"
@@ -191,6 +201,7 @@ FIXTURE = {
         "| AC-TOK-02 | gate | `s-gate-grid` | unit | D1 | M1 |\n"
         "| AC-RAIL-01 | rail | all mockup scenarios except `c3-filter` | scan | D1 | M1 |\n"
         "| AC-TREE-01 | later | `c3-filter` | interact | D1 | M2 |\n"
+        "| AC-TREE-02 | task | `c3-main` | interact | D1, M2.U1 | M2 |\n"
         "| AC-TERM-11 | by hand | `c3-main` | manual | D1 | M1 |\n"
         "| AC-TERM-12 | hover | `s-hover-row` | interact | D1 | M1 |\n"
         "| AC-TRAY-22 | Withdrawn (scope review). | — | — | — | — |\n"
@@ -207,7 +218,8 @@ FIXTURE = {
 def selftest() -> int:
     failures = []
 
-    def run(edits: dict[str, tuple[str, str] | None], expect: str | None, current: int | None = None) -> None:
+    def run(edits: dict[str, tuple[str, str] | None], expect: str | None, current: int | None = None,
+            absent: str | None = None) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             for rel, text in FIXTURE.items():
@@ -225,12 +237,19 @@ def selftest() -> int:
             failures.append(f"a clean tree reported {problems}")
         elif expect is not None and not any(p.startswith(expect) for p in problems):
             failures.append(f"{expect!r} was not reported (got {problems})")
+        if absent is not None and any(p.startswith(absent) for p in problems):
+            failures.append(f"{absent!r} was reported before it is due (got {problems})")
 
     tok = f"{APP}/tests/ui/tok.rs"
     run({}, None)
     run({tok: ("fn ac_tok_01_02_tokens", "fn ac_tok_01_tokens")}, "tests: AC-TOK-02 (M1, unit)")
     run({f"{APP}/src/vm/rail.rs": None}, "tests: AC-RAIL-01")
-    run({}, "tests: AC-TREE-01", current=2)
+    roadmap = "docs/ROADMAP.md"
+    run({}, None, current=2)  # M2 in progress, M2.U1 unticked: neither its criterion nor the ref-less one is due
+    run({roadmap: ("- [ ] **M2.U1**", "- [x] **M2.U1**")}, "tests: AC-TREE-02 (M2, interact)", absent="tests: AC-TREE-01")
+    run({roadmap: ("- [ ] **M2.U1** tree\n- [ ] **M2.U2**", "- [x] **M2.U1** tree\n- [x] **M2.U2**")}, "tests: AC-TREE-01")
+    run({}, "tests: AC-TREE-01", current=3)
+    run({}, "tests: AC-TREE-02", current=3)
     run({tok: ("fn ac_tok_01_02_tokens", "fn ac_tok_01_02_03_tokens")}, "unknown: crates/zookeepr-app/tests/ui/tok.rs::ac_tok_01_02_03")
     run({tok: ("fn helper_ac_tok_09", "fn ac_tray_22_gone")}, "unknown: crates/zookeepr-app/tests/ui/tok.rs::ac_tray_22 names AC-TRAY-22, which is withdrawn")
     run({ACCEPTANCE: ("| hover | `s-hover-row` |", "| hover | `s-hover-row`, `s-no-such` |")}, "scenarios: AC-TERM-12 names `s-no-such`")

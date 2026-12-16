@@ -39,6 +39,8 @@ Rules for contributors and coding agents working on zookeepr.
 - Every test runs under an isolated `ZOOKEEPR_HOME`, with no real harness homes, credentials or network, and no sleep
   over 100 ms (use an injected clock).
 - Never run a bare dev `zookeepr` against your real home; use `just dev` (`ZOOKEEPR_HOME=$PWD/.dev-home`).
+- Before a push, run what the change touches: `just test-affected` (ci/affected.sh maps changed files to suites,
+  journeys and the UI suite, and says when Windows-specific code needs a native run). CI runs everything.
 - Test tiers (`docs/testing/E2E.md` §6): unit tests and `fast_*` targets (`just test-unit`), integration suites
   (`just test-int <area>`), e2e journeys (`just e2e <id>`, `just e2e --tier fast`, `just e2e-coverage`), and the UI
   pixel suite (`just ui-test`, `just ui-report`).
@@ -46,6 +48,19 @@ Rules for contributors and coding agents working on zookeepr.
   A value only changes when its decision changes in `DECISIONS.md`, in the same commit.
 - Fix a failing journey at its cause, never with a longer deadline, a retry, a sleep over 100 ms, `#[ignore]` or a
   quarantine entry.
+
+## Disk
+
+- Build output is the disk cost; a Windows debug target of this workspace is tens of GB. Keep at most one Windows
+  clone per agent, named `C:\dev\zk-<agent>` (`WIN_CLONE`/`WIN_BARE`), and delete it when the task ends.
+- Parallel agents each get a worktree slot (`ci/agent.sh new|env|done s1…s8`): their own checkout and `target/`, so
+  no agent builds a peer's half-written edit or waits on another build's cargo lock. Dependencies come from the shared
+  sccache, `CARGO_BUILD_JOBS`/`NEXTEST_TEST_THREADS` keep the machine responsive, and the agent commits to
+  `agent/<slot>` (never pushes); the orchestrator merges and runs `ci/agent.sh done <slot>`.
+- Mutation scratch goes in `TMPDIR=$PWD/target/mutants-tmp-<name>` and outputs in `target/mutants-<name>`; delete both
+  once the result is reported.
+- `just gc` removes every mutation tree and agent target under `target/` and every `C:\dev\zk-*`; run it after each
+  wave.
 
 ## Mutation gate (D18a)
 

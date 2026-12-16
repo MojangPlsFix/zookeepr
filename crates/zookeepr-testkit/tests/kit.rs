@@ -149,3 +149,24 @@ fn leaked_processes_fail_the_test_and_are_killed() {
     assert!(artifacts.join("home.txt").is_file());
     std::fs::remove_dir_all(artifacts.parent().unwrap()).unwrap();
 }
+
+#[test]
+fn fake_harnesses_are_on_the_daemon_path() {
+    let inst = Instance::builder().fake_harnesses(&["claude", "omp"]).build();
+    // The daemon's `PATH` (bootstrap) finds them, as a managed terminal's login shell would.
+    let path = inst.bootstrap().iter().find(|(k, _)| k == "PATH").unwrap().1.clone();
+    let run = |program: &str| {
+        let mut cmd = inst.command(program);
+        cmd.env("PATH", &path).arg("--version").output()
+    };
+    assert_eq!(
+        String::from_utf8_lossy(&run("claude").unwrap().stdout),
+        "2.1.295 (Claude Code)\n"
+    );
+    inst.fake().plan("[omp]\nversion = \"19.0.0\"\n");
+    assert_eq!(String::from_utf8_lossy(&run("omp").unwrap().stdout), "19.0.0\n");
+    assert!(run("codex").is_err(), "only the named harnesses are installed");
+    let launches = inst.fake().launches();
+    assert_eq!(launches.len(), 2);
+    assert_eq!(launches[1]["env"]["PATH"], json!(path));
+}

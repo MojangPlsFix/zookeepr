@@ -538,6 +538,12 @@ pub struct TerminalNew {
     pub argv: Vec<String>,
     #[serde(default)]
     pub focus: bool,
+    /// The grid the program starts at, in cells: the app's terminal area now, so a shell or TUI never starts at a
+    /// default size and is resized at once. Absent (the CLI): the app's last grid, else 80×24.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cols: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rows: Option<u16>,
 }
 
 /// What a terminal runs.

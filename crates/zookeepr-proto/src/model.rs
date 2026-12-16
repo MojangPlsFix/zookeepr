@@ -399,6 +399,33 @@ pub enum Reason {
     Interrupted,
     Blocked,
     Exited,
+    /// `state=clear` for the root, or OSC 133 A while working or blocked.
+    Cleared,
+}
+
+/// The displayed agent state (D39); no record shows no badge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Shown {
+    Working,
+    /// Blocked, or an error not yet seen.
+    Blocked,
+    /// A result not yet seen.
+    Done,
+    Idle,
+}
+
+/// The `status` event's payload and an agent row: the record, its display state, whether that is an unseen error
+/// and whether its latest result was seen.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StatusView {
+    #[serde(flatten)]
+    pub status: AgentStatus,
+    pub state: Option<Shown>,
+    #[serde(default)]
+    pub error: bool,
+    #[serde(default)]
+    pub seen: bool,
 }
 
 /// The agent status record (PLAN §Status pipeline). All fields default, so a plain shell carries the empty one.

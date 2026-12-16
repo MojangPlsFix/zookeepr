@@ -1,7 +1,8 @@
 //! CLI: `zookeepr <noun> <verb>` with the JSON envelope and exit codes 0/1/2/3 (M1.C1, D43, D44).
 //!
 //! `args` is the grammar and the argument → request mapping, `outcome` the envelope, the exit codes and the
-//! wait for a reply, `deadline` the per-method deadlines (PLAN §Conventions); all three are pure.
+//! wait for a reply, `deadline` the per-method deadlines (PLAN §Conventions), `terminal` the `current` terminal
+//! selector; all four are pure.
 //! `session` is the connection IO. Usage errors exit 2 before any socket is touched; `core status|stop|restart`
 //! go through the management-envelope client and never autostart. Logs go to stderr only (`warn` unless
 //! `ZOOKEEPR_LOG` says otherwise, M1.D2); stdout carries only the envelope.
@@ -10,6 +11,7 @@ pub mod args;
 pub mod deadline;
 pub mod outcome;
 mod session;
+pub mod terminal;
 
 use std::ffi::OsString;
 use std::io::{IsTerminal, Write};
@@ -72,9 +74,12 @@ where
             tracing::debug!(?cmd, socket = %layout.socket.display(), "core management command");
             client::run(&layout, cmd)
         }
-        Plan::Wire(call) => {
+        Plan::Wire(mut call) => {
             tracing::debug!(method = call.method, socket = %layout.socket.display(), "request");
             let terminal = std::env::var("ZOOKEEPR_TERMINAL_ID").ok();
+            if let Err(err) = terminal::resolve_current(&mut call, terminal.as_deref()) {
+                return print(&Err(err));
+            }
             let caller = outcome::caller(terminal.as_deref(), cwd.as_deref());
             let outcome = std::env::current_exe()
                 .map_err(|err| ErrorBody::new(ErrorCode::Unavailable, format!("cannot locate zookeepr: {err}")))

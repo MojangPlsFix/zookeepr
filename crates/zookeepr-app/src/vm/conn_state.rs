@@ -656,6 +656,42 @@ mod tests {
         assert_eq!(c.banner(S, "Linux").map(|b| b.key()), Some("update"));
     }
 
+    /// AC-STATE-11, AC-STATE-17, AC-STATE-18: the tooltip note per degraded marker and core `warnings`.
+    #[test]
+    fn note_per_degraded_marker_and_warnings() {
+        let warnings = |codes: &[&str]| codes.iter().map(|c| (*c).to_owned()).collect::<Vec<String>>();
+        let degraded = degraded_text("Ubuntu");
+        let mut c = ConnState::new(true);
+        c.welcomed(false);
+        assert_eq!(c.note(0, "Ubuntu"), None, "nothing to note");
+        c.set_warnings(&warnings(&["other"]));
+        assert_eq!(c.note(0, "Ubuntu"), None, "unknown codes add nothing");
+
+        c.set_warnings(&warnings(&["other", CONPTY_INBOX]));
+        assert_eq!(c.note(0, "Ubuntu").as_deref(), Some(CONPTY_INBOX_NOTE));
+        c.set_degraded(true);
+        assert_eq!(c.note(0, "Ubuntu"), Some(format!("{degraded}\n{CONPTY_INBOX_NOTE}")));
+
+        c.set_warnings(&[]);
+        assert_eq!(c.note(0, "Ubuntu"), Some(degraded));
+        c.set_warnings(&warnings(&[OUTER_KILL_JOB]));
+        assert_eq!(c.note(0, "Ubuntu").as_deref(), Some(OUTER_KILL_JOB_TEXT));
+        assert_eq!(
+            c.banner(0, "Ubuntu"),
+            Some(Banner::Degraded {
+                text: OUTER_KILL_JOB_TEXT.to_owned()
+            })
+        );
+        c.set_warnings(&warnings(&[OUTER_KILL_JOB, CONPTY_INBOX]));
+        assert_eq!(
+            c.note(0, "Ubuntu"),
+            Some(format!("{OUTER_KILL_JOB_TEXT}\n{CONPTY_INBOX_NOTE}"))
+        );
+
+        c.lost(S);
+        assert_eq!(c.note(S, "Ubuntu"), None, "only a live connection notes its warnings");
+    }
+
     #[test]
     fn banner_keys_texts_and_actions() {
         assert_eq!(Banner::Disconnected.key(), "disconnected");

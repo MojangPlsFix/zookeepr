@@ -27,6 +27,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `zookeepr agent spawn claude|codex|omp|pi [--prompt TEXT | --prompt-file FILE]` starts a coding agent in a new
+  tab. Claude Code, omp and Pi get a fresh session id (returned as `session_id`) so they can be resumed later; Codex
+  gets `--no-daemon` when the installed version supports it (`[agents] codex_no_daemon`). The prompt is passed on
+  the command line, never typed into the terminal. On Linux and WSL the agent starts through your login shell, so
+  it sees the same `PATH` and environment as a command you type; on Windows the real program is run, not its
+  `.cmd` wrapper. A prompt Windows cannot pass to a `.cmd`-only install fails with `prompt_too_long` or
+  `prompt_unencodable`, and a program that is not installed fails with `harness_not_found`, without opening a tab.
+- The daemon reports which agent programs are installed in its environment (`harnesses` in `zookeepr status`).
+- `zookeepr skill install` and `zookeepr skill remove [--target claude|agents]` install or remove a small
+  `zookeepr` skill for Claude Code (`~/.claude/skills/zookeepr/`) and for Codex, Pi and omp
+  (`~/.agents/skills/zookeepr/`) in the caller's environment. Nothing is written until you ask; an install updates a
+  skill an earlier version wrote, and a `SKILL.md` you edited or wrote yourself is never overwritten or removed.
+- The daemon tracks each terminal's agent status from the agent's own OSC 7501 reports (Claude Code, Codex, Pi,
+  omp, also when started by hand in a shell tab): working, blocked (or an error you have not seen), done (a finished
+  turn you have not seen) and idle. Clients get a `status` event on every change; a result stays until you look at
+  that tab in a focused window (or `terminal.update {seen:true}`), and the status survives daemon restarts.
 - Hovering a row of the Projects tree shows its actions on the right: `+` opens New worktree for that row's
   project, `⋯` opens the palette with that row's actions (rename, move, reorder, remove…). Hovering the Projects
   header, or giving its `+` keyboard focus, shows `+` (Add project).
@@ -36,6 +52,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   once on start, in muted text until the core answers. A stopped WSL distro shows its last known tree under its
   `<distro> is stopped` notice without being started; a renamed distro keeps its tree, a re-registered one starts
   empty. A `ui.json` from an earlier version keeps all its settings.
+- `zookeepr terminal new|list|send|read|close` control terminal tabs from the command line. `terminal new` opens a
+  shell (or the command after `--`) in a worktree (`--worktree`), a directory (`--cwd`) or, from inside a zookeepr
+  terminal, that terminal's worktree, and never takes focus unless `--focus`. `terminal send` types text as one
+  paste (bracketed when the program asked for it) and presses Enter 60 ms after it (`--no-enter` to skip); it is
+  refused whole when over 1 MiB (`input_overflow`), and refused for an agent waiting for your answer unless
+  `--force`. `terminal read` returns the last 60 lines (up to 2000 with `--lines`) without resizing the terminal.
+  `terminal close` ends the program and its child processes and removes the tab; an agent that is working or
+  waiting for an answer needs `--force`. `current` names the calling terminal.
 - The `zookeepr` CLI has `<noun> <verb>` commands with JSON output and exit codes 0/1/2/3; `project add --folder`,
   `project list` and `project remove` work for plain folders.
 - `project add <path>` adds git repositories: a path inside the repository or inside one of its linked worktrees

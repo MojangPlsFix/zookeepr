@@ -150,13 +150,13 @@ let before = repo.tree_digest(&wt);                   // SHA-256 over paths, mod
 
 ### 2.4 `FakeHarness` — scripted claude / codex / pi / omp
 
-One Rust binary, `zk-fake-harness`, installed into `<h>/fakebin/` under the harness names: `claude`, `codex`, `pi`, `omp`. On Windows it is installed as `claude.exe`, `codex.exe` and `node.exe`, plus generated npm-style `.cmd` shims for AGENT-36…39. `argv[0]` decides which harness it plays. It replaces the POSIX-sh fakes of `acceptance/agents-cli.md` with the same observable contract (the `fake.log` record and the `emit`/`probe`/`exit`/`signal` control commands), so one implementation also works on Windows.
+One Rust binary, `zk-fake-harness`, installed into `<h>/fakebin/` under the harness names: `claude`, `codex`, `pi`, `omp`. On Windows it is installed as `claude.exe`, `codex.exe` and `node.exe`, plus generated npm-style `.cmd` shims for AGENT-36…39. `argv[0]` decides which harness it plays (for `node.exe`, the npm entry point it is given). `FakeHarness::install` installs `pi` and `omp` on Windows as such shims. It replaces the POSIX-sh fakes of `acceptance/agents-cli.md` with the same observable contract (the `fake.log` record and the `emit`/`probe`/`exit`/`signal` control commands), so one implementation also works on Windows.
 
 **On start** it appends one JSON line to `<h>/fake.log`:
 ```json
 {"name":"claude","argv":[…],"cwd":"…","pid":…,"ppid":…,"start_time":…,"env":{"PATH":…,"FOO":…,"ZOOKEEPR_TERMINAL_ID":…,"ZOOKEEPR_SOCKET":…,"ZOOKEEPR_ENV":…,"ZOOKEEPR_BIN_DIR":…},"stdin_bytes_first_50ms":0,"script":"claude-turn.zkfake"}
 ```
-It finds `<h>` from its own executable path (`<h>/fakebin/…`), because the terminal environment carries no `ZOOKEEPR_HOME` (D22).
+It finds `<h>` from its own executable path (`<h>/fakebin/…`), because the terminal environment carries no `ZOOKEEPR_HOME` (D22). The record also carries `mode` (`new`, `resume`, `continue`, `open`, `help`, `version`), `session` (given, or the one `--continue`/`codex resume --last` picks: the newest of that harness in that cwd), `prompt` (the first positional) and, for `node <entry>`, `node_entry`. `--version` prints the minimum version of research/agents.md §5 in the harness's own shape, or `[<harness>] version` from the plan; `--help` and `--version` run no script. A resume of a missing session or a `--continue` with none exits 1 before any script, as the real harness does.
 
 **Script selection.** `<h>/fake/plan.toml` maps launches to scripts. The first unconsumed matching entry wins, so the order of launches decides the scripts deterministically:
 ```toml
@@ -188,7 +188,7 @@ script = "idle.zkfake"                # log, then block on ctl until EOF or a si
 | `session create` / `session require` | creates `<h>/fake/sessions/<id>`, or exits 1 with `no such session` if it is missing (so a wrong `--resume` id fails like the real harness) |
 | `wait ctl [label]` | blocks until the test sends `next` on the control channel |
 | `wait input <bytes>` | raw mode; blocks until these bytes arrive on stdin |
-| `wait signal <SIG>` | blocks until the signal arrives |
+| `wait signal <SIG>` | blocks until the signal arrives (Windows: the console event standing in for it, `INT` = Ctrl+C, `TERM`/`HUP` = console close) |
 | `cli <args…>` | runs `zookeepr <args>` found on `PATH` **inside the PTY**, as an agent would. Appends `{argv, exit, stdout, stderr, ms}` to `<h>/fake/<pid>.cli.jsonl` |
 | `spawn-child [--setsid] [--ignore-hup] zk-test-block <pipe>` | starts a descendant for tree-kill and escape tests |
 | `exit <code>` / `kill-self <SIG>` | ends the run |
@@ -284,7 +284,7 @@ All exist only with the cargo feature `test-hooks`, which release builds never e
 | Hook | Where defined | Used by |
 |---|---|---|
 | `<h>/test/bootstrap.toml` passthrough; direct `core serve` | AC-CORE-47, conventions | every int/e2e |
-| `ZOOKEEPR_TEST_FAULT=<point>` (`store.after_tmp`, `store.after_bak`, `store.mid_replace`, `store.before_dirsync`, `spawn.after_first`, `connect.eperm`, `proto.reject`), `ZOOKEEPR_TEST_CLIENT_QUEUE_CAP`, `ZOOKEEPR_TEST_PROTO`; wire `test.screen_dump`. `connect.eperm` makes the connect fail with `EPERM` (AC-CLI-05); `proto.reject` is the forced rejection | `acceptance/core.md`, `acceptance/agents-cli.md` | INT-02/03/05, E2E-03/06/11/16/17 |
+| `ZOOKEEPR_TEST_FAULT=<point>` (`store.after_tmp`, `store.after_bak`, `store.mid_replace`, `store.before_dirsync`, `spawn.after_first`, `connect.eperm`, `proto.reject`, `send.overflow`: the first `terminal.send` of the run is refused with `input_overflow` before anything is written, AC-CLI-23), `ZOOKEEPR_TEST_CLIENT_QUEUE_CAP`, `ZOOKEEPR_TEST_PROTO`; wire `test.screen_dump`. `connect.eperm` makes the connect fail with `EPERM` (AC-CLI-05); `proto.reject` is the forced rejection | `acceptance/core.md`, `acceptance/agents-cli.md` | INT-02/03/05, E2E-03/06/11/16/17 |
 | Fixture HTTP transport `<h>/test/http.json` + `http-requests.jsonl`; `ZOOKEEPR_TEST_HTTP_TIMEOUT_MS` (shortened HTTP timeout); HOLD point `usage.after_provider` (hold after provider completion) | `acceptance/usage-build.md` | E2E-10, INT-14 |
 | `ZOOKEEPR_TEST_INTEROP_LAUNCHER` (fake interop launcher); `ZOOKEEPR_TEST_REGISTRY_FILE` (registry reader); `ZOOKEEPR_TEST_SPAWN_LOG` (spawn recorder); `ZOOKEEPR_TEST_PROC_ROOT` (`/proc` read counter) | `acceptance/terminal-wsl.md` | INT-13, E2E-15, INT-09 |
 | `ZOOKEEPR_TEST_CLOCK=virtual` + wire `test.clock {advance_ms}`. It also covers idle exit; there is no `ZOOKEEPR_TEST_IDLE_MS` | §2.8 | most journeys |
@@ -940,7 +940,7 @@ These hold the integration criteria that no journey and no named suite above cov
 |---|---|---|---|---|
 | INT-08 | Daemon lifecycle, autostart, detach (systemd, setsid), bootstrap channel, versioned copy, layout and socket rules | `daemon_lifecycle.rs`, `autostart.rs`, `detach_linux.rs`, `bootstrap.rs`, `upgrade.rs`, `isolation.rs`, `protocol.rs`, `app_routing.rs`, `layout_fs.rs`, `security_socket.rs`, `idle_timers.rs` | L (systemd cases in `systemd-linux`) | L |
 | INT-09 | PTY and VT against real PTYs | `pty_unix.rs`, `probe_replies.rs`, `vt_events.rs`, `attach_e2e.rs`, `pty_probe.rs` | L | L |
-| INT-10 | Agent launch, status pipeline, Codex identity, resume rules with fake harnesses, notification delivery | `agent_launch.rs`, `agent_status_replay.rs`, `agent_status_e2e.rs`, `codex_session.rs`, `resume_e2e.rs`, `zookeepr-app/src/notify/linux.rs` | L | L |
+| INT-10 | Agent launch, status pipeline, Codex identity, resume rules with fake harnesses, notification delivery | `agent_launch.rs`, `fast_status_replay.rs`, `agent_status_e2e.rs`, `codex_session.rs`, `resume_e2e.rs`, `zookeepr-app/src/notify/linux.rs` | L | L |
 | INT-11 | CLI contract: envelopes, exit codes, selectors, `terminal`/`agent` verbs, `skill` text | `cli_contract.rs`, `cli_terminal.rs`, `cli_agent.rs`, `cli_skill.rs`, `security_socket.rs` | L, W | L, W |
 | INT-12 | Projects, metadata, order, git refresh, worktree flows not in a journey | `projects_folder.rs`, `projects_git.rs`, `project_metadata.rs`, `project_order.rs`, `git_status.rs`, `git_refresh_e2e.rs`, `no_fs_watchers.rs`, `worktree_create.rs`, `worktree_remove.rs`, `worktree_cli_e2e.rs`, `repo_inertness.rs` | L | L + git matrix |
 | INT-13 | WSL deploy, bridge and keeper logic, simulated on Linux (deploy script under `sh` in a temp HOME; fake interop launcher). Real-WSL legs run in E2E-20/21 | `zookeepr-app/tests/wsl_deploy.rs`, `bridge.rs`, `wsl_keepalive.rs`, `env_probe.rs`, `wsl_paths_state.rs` | L | L + WSL |
@@ -1139,7 +1139,7 @@ Size cap: 200 MB per job upload. PTY transcripts keep only their last 4 MiB, and
 | `just e2e-build` | builds `zookeepr` (`test-hooks`), `zookeepr-app` (`ui-test,test-hooks`) and the testkit helpers into `target/e2e/bin/` |
 | `just win-test-int`, `just win-e2e [E2E-nn…]` | Windows-side runs through the `just win` sync |
 | `just e2e-acs <task\|AC\|id>` | prints the journey/suite ↔ AC mapping from §7 |
-| `just e2e-coverage` (M2) | the traceability lint: every AC id in §7 exists; every `e2e`/`integration`/`windows`/`wsl` criterion appears in §7.2 or §7.3; every journey whose milestone is reached has an `e2e_<nn>_*` test whose `#[zk_journey]` AC list equals its §7.2 row (`ci/e2e-coverage.py`). The milestone in progress is the highest with a ticked ROADMAP task. A journey is due from its first §3.1 milestone; its tests tag only ACs of its row, and once its last milestone is reached they tag all of them (before that, the rest is printed as pending). The WSL-only journeys are due once M3.B2 provides the runner |
+| `just e2e-coverage` (M2) | the traceability lint: every AC id in §7 exists; every `e2e`/`integration`/`windows`/`wsl` criterion appears in §7.2 or §7.3; every journey whose milestone is reached has an `e2e_<nn>_*` test whose `#[zk_journey]` AC list equals its §7.2 row (`ci/e2e-coverage.py`). The milestone in progress is the highest with a ticked ROADMAP task; a journey's part in an earlier milestone is due, its part in the milestone in progress is due once every ROADMAP task of that milestone whose entry names the journey (e.g. M3.X4, M3.B2 for `E2E-20 … E2E-23`) is ticked, or, if none names it, once the whole milestone is ticked. A journey's tests are required once its first §3.1 milestone is due; they tag only ACs of its row, and once its last milestone is due they tag all of them (before that, the rest is printed as pending). The WSL-only journeys are due once M3.B2 provides the runner |
 | `just e2e-artifacts [test]` | prints the latest `summary.md` and the artefact paths |
 | `just git-fixtures-record` | re-records the INT-06 porcelain fixtures with the current git |
 

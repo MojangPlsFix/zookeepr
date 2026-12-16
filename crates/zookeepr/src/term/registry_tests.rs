@@ -70,6 +70,12 @@ impl Records for Book {
         lock(&self.log).push(format!("move {id} {order}"));
         Ok(())
     }
+
+    fn set_status(&self, id: &TermId, status: &AgentStatus) {
+        for rec in lock(&self.recs).iter_mut().filter(|rec| rec.id == *id) {
+            rec.status = status.clone();
+        }
+    }
 }
 
 struct Events {
@@ -91,6 +97,14 @@ impl Host for Events {
     fn set_live(&self, _live: u32) {}
 
     fn flush_at(&self, _key: u64, _at: Instant) {}
+
+    fn wall_ms(&self) -> u64 {
+        1_000
+    }
+
+    fn watched(&self, _terminal: &TerminalId) -> bool {
+        false
+    }
 }
 
 struct Fixture {
@@ -166,6 +180,35 @@ fn target(id: &TerminalId) -> TerminalTarget {
     TerminalTarget { id: id.clone() }
 }
 
+/// `terminal.new` with the app's grid: the program starts at that size (its first `stty size` sees it, no resize
+/// first), and the record and the daemon's VT have it too.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_requested_grid_is_the_spawn_size() {
+    let f = fixture(Vec::new(), None);
+    let params = TerminalNew {
+        argv: vec!["sh".to_owned(), "-c".to_owned(), "stty size; exec sleep 30".to_owned()],
+        cols: Some(122),
+        rows: Some(41),
+        ..TerminalNew::default()
+    };
+    let info = f
+        .terms
+        .create(params, Creator::App, &Settings::default(), None)
+        .expect("created");
+    assert_eq!(f.recs()[0].size, (122, 41));
+    assert_eq!(
+        f.terms.with_vt(&info.id, |vt| vt.size().ok()).flatten(),
+        Some((122, 41))
+    );
+    wait_until("stty size", || {
+        f.terms
+            .with_vt(&info.id, |vt| vt.read_text(5).unwrap_or_default())
+            .is_some_and(|text| text.lines().any(|line| line.trim() == "41 122"))
+    });
+    f.terms.close(&target(&info.id)).expect("closed");
+}
+
 /// AC-PERSIST-15 (unit): the record is written before the program starts and holds `exited` before the
 /// `upsert` with `running:false` goes out; closing forgets it before the `remove` event.
 #[cfg(target_os = "linux")]
@@ -186,7 +229,7 @@ fn records_lead_the_lifecycle_events() {
     assert_eq!(rec.start_cwd.as_str(), std::env::temp_dir().to_string_lossy());
     assert_eq!(rec.title_user.as_deref(), Some("job"));
     assert_eq!(rec.created_by, Creator::App);
-    assert_eq!(rec.size, settings::new_grid(None));
+    assert_eq!(rec.size, settings::new_grid((None, None), None));
     assert_eq!(f.log()[0], "add", "recorded before anything is announced");
 
     wait_until("the exit", || f.log().contains(&"upsert running=false".to_owned()));
@@ -214,6 +257,58 @@ fn records_lead_the_lifecycle_events() {
     let tail: Vec<&str> = log.iter().rev().take(2).rev().map(String::as_str).collect();
     assert_eq!(tail, ["remove", format!("remove event {}", info.id).as_str()]);
     assert!(f.terms.list().is_empty());
+}
+
+/// M3.A1: a root OSC 7501 report is persisted in the record and published as a `status` event with its display
+/// state; a child report changes nothing; the program's exit keeps an unseen done; `terminal.update {seen}` makes it
+/// idle, also on the record of an exited terminal.
+#[cfg(target_os = "linux")]
+#[test]
+fn program_status_reaches_record_and_events() {
+    use zookeepr_proto::model::Word;
+
+    let f = fixture(Vec::new(), None);
+    let script =
+        r"printf '\033]7501;state=working:app=pi\033\\\033]7501;state=done:id=sub\033\\\033]7501;state=done\033\\'";
+    let info = create(&f, &["sh", "-c", script]).expect("created");
+    wait_until("the exit", || f.log().contains(&"upsert running=false".to_owned()));
+    let status = f.recs()[0].status.clone();
+    assert_eq!((status.word, status.app.as_deref()), (Some(Word::Done), Some("pi")));
+    assert_eq!(
+        (status.seq, status.completion_gen, status.seen_gen, status.since_ms),
+        (2, 1, 0, 1_000)
+    );
+    let shown: Vec<serde_json::Value> = lock(&f.events.bodies)
+        .iter()
+        .filter_map(|body| match body {
+            EventBody::Status { terminal, status } if *terminal == info.id => Some(status["state"].clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(shown, [serde_json::json!("working"), serde_json::json!("done")]);
+    let seen = TerminalUpdate {
+        id: info.id.clone(),
+        order: None,
+        title: None,
+        seen: Some(true),
+    };
+    f.terms.update(&seen).expect("seen");
+    assert_eq!(f.recs()[0].status.seen_gen, 1);
+    let last = lock(&f.events.bodies).last().cloned();
+    let Some(EventBody::Status { status, .. }) = last else {
+        panic!("no status event: {last:?}")
+    };
+    assert_eq!(
+        (status["state"].as_str(), status["seen"].as_bool()),
+        (Some("idle"), Some(true))
+    );
+    // An earlier run's record is seen the same way.
+    let mut rec = f.recs()[0].clone();
+    f.terms.close(&target(&info.id)).expect("closed");
+    rec.status.completion_gen = 2;
+    lock(&f.book.recs).push(rec.clone());
+    f.terms.seen(&rec.id);
+    assert_eq!(f.recs()[0].status.seen_gen, 2);
 }
 
 /// `terminal.kill` stops the record for good (no resume) before the program is hung up; its exit keeps it.
@@ -362,6 +457,7 @@ fn earlier_runs_are_listed_until_closed() {
         id: one.clone(),
         order,
         title: title.map(str::to_owned),
+        seen: None,
     };
     f.terms.update(&update(Some(2), None)).expect("moved");
     assert_eq!(f.log(), ["move t_00000001 2"]);
@@ -386,6 +482,7 @@ fn earlier_runs_are_listed_until_closed() {
         id: one,
         order: Some(0),
         title: None,
+        seen: None,
     };
     assert_eq!(f.terms.update(&gone).unwrap_err().code, ErrorCode::TerminalNotFound);
 }

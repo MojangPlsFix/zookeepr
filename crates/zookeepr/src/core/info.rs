@@ -137,6 +137,7 @@ impl DaemonInfo {
             live_terminals: live.live_terminals,
             persistence: self.persistence(live),
             warnings: self.warnings.clone(),
+            harnesses: Vec::new(),
         }
     }
 
@@ -165,6 +166,7 @@ impl DaemonInfo {
             app_attached: live.app_attached,
             warnings: self.warnings.clone(),
             paths: self.paths.clone(),
+            harnesses: Vec::new(),
         }
     }
 

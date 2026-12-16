@@ -223,6 +223,9 @@ struct Session {
     epoch: Instant,
     /// The last grid a terminal view fitted: the size the next attach asks for.
     grid: Rc<Cell<(u16, u16)>>,
+    /// The terminal area (logical width, height, scale) as last laid out, tab or not: the size a new terminal
+    /// starts at ([`RootView::new_tab_grid`]).
+    area: Rc<Cell<Option<(f32, f32, f32)>>>,
     mirrors: Mirrors,
     tabs: Entity<Tabs>,
     rail: Entity<Rail>,
