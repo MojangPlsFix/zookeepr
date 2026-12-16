@@ -82,6 +82,7 @@ impl RootView {
             // Minimized or hidden: the working glyph stops turning (AC-PERF-02).
             subs.push(cx.observe_window_visibility(window, |this, _, window, cx| this.sync_spinner(window, cx)));
         }
+        subs.extend(self.lists_subscriptions(window, cx));
         self.window_subs = subs;
         if self.session.is_some() {
             self.refresh_phase(window, cx);

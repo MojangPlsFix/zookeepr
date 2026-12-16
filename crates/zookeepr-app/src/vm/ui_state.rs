@@ -154,6 +154,10 @@ pub struct PanelState {
     pub width: u32,
     pub visible: bool,
     pub agents_collapsed: bool,
+    /// The Attention section's height cap set by its splitter (logical px); `null`: the default (M3.U13).
+    pub attention_height: Option<u32>,
+    /// The Agents section's height cap set by its splitter (logical px); `null`: the default (M3.U13).
+    pub agents_height: Option<u32>,
 }
 
 impl Default for PanelState {
@@ -162,6 +166,8 @@ impl Default for PanelState {
             width: DEFAULT_PANEL_WIDTH,
             visible: true,
             agents_collapsed: false,
+            attention_height: None,
+            agents_height: None,
         }
     }
 }

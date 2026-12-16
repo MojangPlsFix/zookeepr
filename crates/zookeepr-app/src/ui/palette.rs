@@ -208,7 +208,22 @@ fn spans(
         })
 }
 
-fn row(item: &PaletteItem, ranked: &Ranked, selected: bool) -> impl IntoElement {
+/// A `colors.muted` icon in an `ICON_BOX` box.
+fn lead_icon(c: char) -> gpui::Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(ICON_BOX))
+        .font(ui_font(400))
+        .text_size(px(ICON_BOX))
+        .line_height(px(ICON_BOX))
+        .text_color(theme::MUTED)
+        .child(c.to_string())
+}
+
+fn row(item: &PaletteItem, ranked: &Ranked, selected: bool, cx: &gpui::App) -> impl IntoElement {
     let key = item.id.as_ref();
     let title_color = if selected { theme::FG_STRONG } else { theme::FG };
     let mut first = div().flex().items_center().gap(px(ROW_GAP)).overflow_hidden().child(
@@ -246,7 +261,7 @@ fn row(item: &PaletteItem, ranked: &Ranked, selected: bool) -> impl IntoElement 
             &second.text,
             &second.mono,
             &[],
-            &[],
+            &ranked.second,
             theme::MUTED,
             SMALL_SIZE,
             true,
@@ -268,20 +283,22 @@ fn row(item: &PaletteItem, ranked: &Ranked, selected: bool) -> impl IntoElement 
     match item.lead {
         Lead::None => {}
         Lead::Blank => el = el.child(div().flex_none().size(px(ICON_BOX))),
-        Lead::Icon(c) => {
-            el = el.child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .size(px(ICON_BOX))
-                    .font(ui_font(400))
-                    .text_size(px(ICON_BOX))
-                    .line_height(px(ICON_BOX))
-                    .text_color(theme::MUTED)
-                    .child(c.to_string()),
-            )
+        Lead::Icon(c) => el = el.child(lead_icon(c)),
+        // The status glyph slot (empty without a status, so titles align; AC-STAT-02), then the harness icon.
+        Lead::Agent { status, icon } => {
+            let slot = div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(px(theme::STATUS_LEAD_SLOT));
+            let slot = match status {
+                Some(state) => slot.child(crate::ui::status::glyph(state, cx)),
+                None => slot,
+            };
+            el = el
+                .child(ui_id(slot, format!("palette.row.glyph:{key}")))
+                .child(lead_icon(icon));
         }
     }
     el = el.child(text);
@@ -395,7 +412,7 @@ impl Render for PaletteView {
             if selected {
                 selected_child = Some(children);
             }
-            list = list.child(row(item, ranked, selected));
+            list = list.child(row(item, ranked, selected, cx));
             children += 1;
         }
         if selected_child != self.scrolled_to {

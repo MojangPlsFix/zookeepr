@@ -141,6 +141,9 @@ pub(super) struct Tab {
     pub(super) seen: Option<bool>,
 }
 
+/// The longest agent message FakeCore reports (bytes before base64).
+const MSG_SEED_MAX: usize = 1024;
+
 impl Tab {
     /// The OSC 7501 report the tab's program prints before its screen: its status word, the harness's `app` value
     /// (the app draws the harness icon from it) and its message.
@@ -153,7 +156,16 @@ impl Tab {
             other => other.filter(|h| *h != "shell"),
         };
         pairs.extend(app.map(|app| ("app".to_owned(), app.to_owned())));
-        pairs.extend(self.msg.clone().map(|msg| ("msg".to_owned(), msg)));
+        // The VT drops an OSC past its buffer: a longer fixture message (`s-attention-overflow`, AC-PANEL-23) is
+        // seeded cut to its first `MSG_SEED_MAX` bytes, still past what one row shows; the app's own cut is checked
+        // on the full text in `vm/agents_tests.rs`.
+        pairs.extend(self.msg.as_deref().map(|msg| {
+            let mut end = msg.len().min(MSG_SEED_MAX);
+            while !msg.is_char_boundary(end) {
+                end -= 1;
+            }
+            ("msg".to_owned(), msg[..end].to_owned())
+        }));
         Some(zookeepr_testkit::script::status_report(&pairs))
     }
 }

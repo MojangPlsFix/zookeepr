@@ -3,6 +3,7 @@
 
 use gpui::{Context, Window};
 
+use super::agents::{AGENTS_FOCUS, PANEL_RESET_SECTIONS, SESSION_GOTO};
 use super::editing;
 use super::flows;
 use super::{
@@ -67,6 +68,9 @@ impl RootView {
             WORKTREE_MOVE_UP => self.move_row(false, false, cx),
             WORKTREE_MOVE_DOWN => self.move_row(false, true, cx),
             PANEL_RESET_WIDTH => self.reset_panel_width(cx),
+            PANEL_RESET_SECTIONS => self.reset_sections(cx),
+            SESSION_GOTO => self.open_go_to_session(window, cx),
+            AGENTS_FOCUS => self.focus_agents(window, cx),
             PROJECT_ADD => self.open_add_project(window, cx),
             PROJECT_GOTO => self.open_go_to_project(window, cx),
             WORKTREE_CREATE => self.open_new_worktree(window, cx),
@@ -115,12 +119,15 @@ impl RootView {
             | WORKTREE_MOVE_UP
             | WORKTREE_MOVE_DOWN
             | PANEL_RESET_WIDTH
+            | PANEL_RESET_SECTIONS
             | PROJECT_ADD
             | LOGS_OPEN => true,
             CONFIG_OPEN | CONFIG_RELOAD => cx.has_global::<AppConfig>(),
             id if editing::is_edit(id) => self.edit_handles(id, cx),
             WORKTREE_REMOVE | PROJECT_REMOVE | flows::WORKTREE_REVEAL => self.flow_handles(id, cx),
             PROJECT_GOTO
+            | SESSION_GOTO
+            | AGENTS_FOCUS
             | WORKTREE_CREATE
             | CORE_STOP
             | TAB_NEW
@@ -145,9 +152,14 @@ impl RootView {
             .and_then(|g| g.resolve(id))
             .map(|(env, project)| (env.to_owned(), project.to_owned()));
         let moved = self.take_move(id);
+        let session = self.take_session(id);
         self.close_palette(window, cx);
         if let Some(request) = moved {
             self.send_request(request, cx);
+            return true;
+        }
+        if let Some(target) = session {
+            self.open_session(target, window, cx);
             return true;
         }
         match (command, project) {

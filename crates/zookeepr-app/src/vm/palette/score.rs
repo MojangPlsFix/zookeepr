@@ -70,13 +70,21 @@ pub fn fuzzy_match(query: &str, text: &str) -> Option<Match> {
         }
         prev = Some(c);
     }
-    if let Some((score, start, end)) = best {
-        return Some(Match {
-            score,
-            ranges: vec![start..end],
-        });
+    best.map(|(score, start, end)| Match {
+        score,
+        ranges: vec![start..end],
+    })
+    .or_else(|| scatter(query, text))
+}
+
+/// Matches `query` in `text` case-insensitively as one contiguous run (no scattered subsequence); an empty query
+/// matches with no range.
+pub fn run_match(query: &str, text: &str) -> Option<Vec<Span>> {
+    if query.is_empty() {
+        return Some(Vec::new());
     }
-    scatter(query, text)
+    text.char_indices()
+        .find_map(|(start, _)| run_at(query, text, start).map(|end| vec![start..end]))
 }
 
 /// The end of `query` matched contiguously at byte `start` of `text`.
@@ -148,6 +156,8 @@ pub struct Ranked {
     pub ranges: Vec<Span>,
     /// Matched spans of the detail.
     pub detail: Vec<Span>,
+    /// Matched spans of the second line.
+    pub second: Vec<Span>,
 }
 
 /// The better of the title's and the detail's match.
@@ -166,6 +176,7 @@ pub(super) fn match_item(query: &str, item: &PaletteItem) -> Option<(u32, Ranked
             index: 0,
             ranges,
             detail,
+            second: Vec::new(),
         },
     ))
 }
@@ -183,6 +194,7 @@ pub fn rank(query: &str, items: &[PaletteItem]) -> Vec<Ranked> {
                         index: 0,
                         ranges: Vec::new(),
                         detail: Vec::new(),
+                        second: Vec::new(),
                     },
                 )
             } else {
