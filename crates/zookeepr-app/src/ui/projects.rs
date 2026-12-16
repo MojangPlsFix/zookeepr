@@ -28,7 +28,8 @@ use crate::{
         fonts::{mono_font, ui_font},
         panel_search::{PanelSearch, SearchEvent},
         root::UiZoom,
-        tabs::tooltip,
+        status::{self, Spinner},
+        tabs::{note_tooltip, tooltip},
         test_ids::ui_id,
         theme::{self, Color, RowState},
     },
@@ -36,7 +37,8 @@ use crate::{
         filter::Marks,
         keymap::{self, Focus, Keymap, Route},
         metrics::ZoomStep,
-        tabs::ADD_GLYPH,
+        status::TreeStatus,
+        tabs::{ADD_GLYPH, TabStatus},
         tree::{Folder, IconDraw, Outcome, Reorder, Row, RowKey, RowKind, Tree, WorktreeRow, icon_draw, tint},
     },
 };
@@ -86,6 +88,8 @@ pub const EMPTY_LINE: &str = "No projects added.";
 pub const EMPTY_ACTION: &str = "Add project…";
 /// `copy.no_matches` (AC-PANEL-12).
 pub const NO_MATCHES: &str = "No matches";
+/// `type.roles.section_count` weight: a collapsed project's blocked count (AC-TREE-21).
+const COUNT_WEIGHT: u16 = 500;
 /// `type.roles.match`: matched characters (R4).
 const MATCH_WEIGHT: f32 = 600.0;
 /// `type.roles.ancestor`: a filtered row shown only for its matches (AC-PANEL-08).
@@ -132,6 +136,8 @@ pub struct ProjectsView {
     search: Entity<PanelSearch>,
     /// The rows come from a cached snapshot, not (yet) from the core.
     stale: bool,
+    /// Worktree glyphs and collapsed-project counts (M3.U3).
+    status: TreeStatus,
 }
 
 impl EventEmitter<ProjectsEvent> for ProjectsView {}
@@ -148,6 +154,13 @@ impl ProjectsView {
             SearchEvent::Leave => cx.emit(ProjectsEvent::Leave),
         })
         .detach();
+        // The working arc turns with the spinner (M3.U10).
+        cx.observe_global::<Spinner>(|this, cx| {
+            if this.status.shows(TabStatus::Working) {
+                cx.notify();
+            }
+        })
+        .detach();
         let keymap = Keymap::defaults();
         let chord = keymap.chord_for(PANEL_SEARCH).map(|c| c.to_string());
         search.update(cx, |s, _| s.set_chord(chord));
@@ -161,6 +174,15 @@ impl ProjectsView {
             keymap,
             search,
             stale: false,
+            status: TreeStatus::default(),
+        }
+    }
+
+    /// The agents' status marks: worktree glyphs and blocked counts of collapsed projects.
+    pub fn set_status(&mut self, status: TreeStatus, cx: &mut Context<Self>) {
+        if self.status != status {
+            self.status = status;
+            cx.notify();
         }
     }
 
@@ -457,10 +479,27 @@ impl ProjectsView {
             })
             .when_some(state.fill(), |d, fill| d.bg(fill));
         body = match &row.kind {
-            RowKind::Folder(folder) => body.children(folder_cells(&key, folder, row, &marks)),
+            RowKind::Folder(folder) => {
+                let count = match &row.key {
+                    RowKey::Project(id) if !folder.open => self.status.project_count(id),
+                    _ => None,
+                };
+                body.children(folder_cells(&key, folder, row, &marks))
+                    .children(count.map(|count| project_count(&key, count, zoom)))
+            }
             RowKind::Worktree(worktree) => {
                 let tip = worktree.tooltip.clone();
-                body.children(worktree_cells(&key, worktree, &marks, zoom))
+                let glyph = self.status.glyph(&key).zip(self.status.tooltip(&key)).map(|(state, tip)| {
+                    let id = format!("panel.tree.row.glyph:{key}");
+                    ui_id(
+                        status::glyph(state, cx)
+                            .id(SharedString::from(id.clone()))
+                            .tooltip(move |_, cx| note_tooltip(tip.clone(), cx)),
+                        id,
+                    )
+                    .into_any_element()
+                });
+                body.children(worktree_cells(&key, worktree, glyph, &marks, zoom))
                     .tooltip(move |_, cx| tooltip(&tip, cx))
             }
         };
@@ -679,9 +718,32 @@ fn folder_cells(key: &str, folder: &Folder, row: &Row, marks: &Marks) -> Vec<Any
     ]
 }
 
+/// A collapsed project's blocked agents (AC-TREE-21): right-aligned, `type.roles.section_count` metrics in
+/// `status.blocked.color`, no plate.
+fn project_count(key: &str, count: String, zoom: ZoomStep) -> AnyElement {
+    ui_id(
+        div()
+            .ml_auto()
+            .pl(px(COUNTERS_PADDING))
+            .flex_none()
+            .font(ui_font(COUNT_WEIGHT))
+            .text_size(px(zoom.scaled(HEADER_SIZE)))
+            .text_color(theme::BLOCKED.color)
+            .child(count),
+        format!("panel.tree.row.count:{key}"),
+    )
+    .into_any_element()
+}
+
 /// glyph slot · name · branch · counters (AC-TREE-04, AC-TREE-05): a worktree without an agent leaves its slot
 /// empty (D27); the branch shows only for an aliased worktree; the counters only when non-zero, right-aligned.
-fn worktree_cells(key: &str, worktree: &WorktreeRow, marks: &Marks, zoom: ZoomStep) -> Vec<AnyElement> {
+fn worktree_cells(
+    key: &str,
+    worktree: &WorktreeRow,
+    glyph: Option<AnyElement>,
+    marks: &Marks,
+    zoom: ZoomStep,
+) -> Vec<AnyElement> {
     let mono = |d: gpui::Div| {
         d.font(mono_font(false))
             .text_size(px(zoom.scaled(MONO_SIZE)))
@@ -712,7 +774,7 @@ fn worktree_cells(key: &str, worktree: &WorktreeRow, marks: &Marks, zoom: ZoomSt
         .into_any_element()
     });
     let mut cells = vec![
-        lead(key, None).into_any_element(),
+        lead(key, glyph).into_any_element(),
         name_cell(key, &worktree.name, ROW_WEIGHT, marks.name.as_ref()).into_any_element(),
     ];
     cells.extend(branch);

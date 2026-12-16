@@ -11,6 +11,8 @@ pub mod dozen;
 #[cfg(feature = "test-hooks")]
 pub mod e2e_control;
 pub mod font_files;
+#[cfg(feature = "gui")]
+pub mod motion_sys;
 pub mod open_path;
 pub mod reveal_plan;
 #[cfg(feature = "gui")]

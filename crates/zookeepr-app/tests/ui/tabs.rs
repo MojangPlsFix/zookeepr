@@ -96,6 +96,7 @@ fn tab(id: &str, harness: Harness, name: &str) -> TabInput {
         osc_title: None,
         user_title: None,
         status: None,
+        msg: None,
     }
 }
 
@@ -162,7 +163,7 @@ fn open_scaled(id: &str, input: StripInput, scale: f32) -> Opened {
     let sent = daemon.0.clone();
     let mut tabs = None;
     let window = Driver::open_view(&mut cx, WINDOW, notifies.clone(), |_, cx| {
-        let entity = cx.new(|_| Tabs::new(input, Box::new(daemon)));
+        let entity = cx.new(|cx| Tabs::new(input, Box::new(daemon), cx));
         tabs = Some(entity.clone());
         cx.new(|_| Host { tabs: entity })
     });

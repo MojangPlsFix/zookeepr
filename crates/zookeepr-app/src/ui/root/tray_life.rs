@@ -79,6 +79,8 @@ impl RootView {
                 }),
             );
             subs.push(cx.observe_window_activation(window, |this, window, cx| this.push_views(window, cx)));
+            // Minimized or hidden: the working glyph stops turning (AC-PERF-02).
+            subs.push(cx.observe_window_visibility(window, |this, _, window, cx| this.sync_spinner(window, cx)));
         }
         self.window_subs = subs;
         if self.session.is_some() {

@@ -5,6 +5,7 @@ use gpui::{AppContext as _, Context, Focusable as _, Window};
 use zookeepr_proto::msg::TerminalInfo;
 
 use super::RootView;
+use super::status::{tab_harness, tab_msg, tab_status};
 use crate::ui::close_confirm::{ConfirmEvent, ConfirmView};
 use crate::ui::tabs::TabsEvent;
 use crate::ui::titlebar;
@@ -73,11 +74,12 @@ impl RootView {
             .iter()
             .map(|t| TabInput {
                 id: t.id.as_str().to_owned(),
-                harness: Harness::Shell,
+                harness: tab_harness(t),
                 name: t.title.clone(),
                 osc_title: None,
                 user_title: None,
-                status: None,
+                status: tab_status(t),
+                msg: tab_msg(t),
             })
             .chain(pending.into_iter().map(|key| TabInput {
                 id: key,
@@ -86,12 +88,14 @@ impl RootView {
                 osc_title: None,
                 user_title: None,
                 status: None,
+                msg: None,
             }))
             .collect();
         input.active = active;
         input.worktree_label = label;
         s.strip = input.clone();
         s.tabs.update(cx, |tabs, cx| tabs.set_input(input, cx));
+        self.feed_tree_status(cx);
         cx.notify();
     }
 
@@ -167,6 +171,8 @@ impl RootView {
         for (conn, view) in s.envs.iter_mut().zip(views) {
             conn.push_view(view);
         }
+        // Focus and visibility decide whether the working glyph turns (AC-PERF-04).
+        self.sync_spinner(window, cx);
     }
 
     /// `tab.new` and `+`: a shell in the current worktree (the core's home without a project).
@@ -258,8 +264,8 @@ impl RootView {
         let worktree = worktree.unwrap_or_else(|| s.env().spec.name.clone());
         let facts = TabFacts {
             id,
-            harness: Harness::Shell,
-            status: None,
+            harness: tab_harness(info),
+            status: tab_status(info),
             running: info.running,
             foreground_child: info.foreground.as_deref(),
             worktree: &worktree,

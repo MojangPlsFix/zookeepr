@@ -26,16 +26,18 @@ use crate::{
         fonts::ui_font,
         root::UiZoom,
         test_ids::ui_id,
-        theme::{self, Color, StatusGlyph},
+        status::{self, Spinner},
+        theme::{self, Color},
         titlebar::{self, CaptionDrag},
     },
     vm::{
         metrics::ZoomStep,
         rail::{Tone, Tooltip},
+        status as status_vm,
         tabs::{
             ADD_BUTTON, ADD_GLYPH, CLOSE_GLYPH, COLLAPSED_LABEL_GAP, COLLAPSED_LABEL_PADDING_LEFT,
             COLLAPSED_LABEL_PADDING_RIGHT, COLLAPSED_TOGGLE_WIDTH, HAIRLINE, HARNESS_ICON, HEIGHT, Hit, ICON_SMALL,
-            MAXIMIZE_GLYPH, MINIMIZE_GLYPH, Move, PANEL_TOGGLE_GLYPH, RenamePrompt, STATUS_GLYPH, Scroll, Span,
+            MAXIMIZE_GLYPH, MINIMIZE_GLYPH, Move, PANEL_TOGGLE_GLYPH, RenamePrompt, Scroll, Span,
             StripInput, StripLayout, TAB_GAP, TAB_PADDING_X, TITLE_SIZE, TOOLTIP_CLOSE_TAB, TOOLTIP_NEW_TAB,
             TOOLTIP_SHOW_PANEL, TabRequests, TabStatus, TabStrip, WINDOW_CLOSE_GLYPH, label_width,
         },
@@ -58,17 +60,6 @@ fn tone_color(tone: Tone) -> Color {
         Tone::Faint => theme::FAINT,
         Tone::Blocked => theme::BLOCKED.color,
         Tone::Error => theme::ERROR.color,
-    }
-}
-
-fn state_style(status: TabStatus) -> theme::StateStyle {
-    match status {
-        TabStatus::Working => theme::WORKING,
-        TabStatus::Blocked => theme::BLOCKED,
-        TabStatus::Done => theme::DONE,
-        TabStatus::Idle => theme::IDLE,
-        TabStatus::Error => theme::ERROR,
-        TabStatus::Resuming => theme::RESUMING,
     }
 }
 
@@ -136,7 +127,14 @@ pub struct Tabs {
 impl EventEmitter<TabsEvent> for Tabs {}
 
 impl Tabs {
-    pub fn new(input: StripInput, requests: Box<dyn TabRequests>) -> Tabs {
+    pub fn new(input: StripInput, requests: Box<dyn TabRequests>, cx: &mut Context<Self>) -> Tabs {
+        // The working arc turns with the spinner (M3.U10).
+        cx.observe_global::<Spinner>(|this, cx| {
+            if this.model.tabs().iter().any(|t| t.status == Some(TabStatus::Working)) {
+                cx.notify();
+            }
+        })
+        .detach();
         Tabs {
             model: TabStrip::new(input),
             requests,
@@ -216,22 +214,14 @@ impl Tabs {
             )
         });
         let status = tab.status.map(|status| {
-            let style = state_style(status);
-            let mark = match style.glyph {
-                StatusGlyph::Icon(c) => glyph(c, STATUS_GLYPH, style.color),
-                StatusGlyph::Text(text) => div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .size(px(STATUS_GLYPH))
-                    .font(ui_font(theme::BLOCKED_TEXT_WEIGHT))
-                    .text_size(px(theme::BLOCKED_TEXT_SIZE))
-                    .line_height(px(STATUS_GLYPH))
-                    .text_color(style.color)
-                    .child(text),
-            };
-            ui_id(mark.ml(px(TAB_GAP)), format!("tabs.tab.glyph:{id}"))
+            let tip = status_vm::tooltip(status, tab.msg.as_deref());
+            ui_id(
+                status::glyph(status, cx)
+                    .id(SharedString::from(format!("tabs.tab.glyph:{id}")))
+                    .ml(px(TAB_GAP))
+                    .tooltip(move |_, cx| note_tooltip(tip.clone(), cx)),
+                format!("tabs.tab.glyph:{id}"),
+            )
         });
         let (click_id, aux_id, hover_id, drag_id) = (id.clone(), id.clone(), id.clone(), id.clone());
         let weak = cx.entity().downgrade();
@@ -521,11 +511,16 @@ pub(crate) fn tooltip(text: &str, cx: &mut App) -> gpui::AnyView {
         title: text.to_string(),
         note: None,
     };
+    note_tooltip(tip, cx)
+}
+
+/// A tooltip with an optional `muted` second line (a status glyph's message, AC-STAT-16).
+pub(crate) fn note_tooltip(tip: Tooltip, cx: &mut App) -> gpui::AnyView {
     cx.new(|_| StripTooltip(tip)).into()
 }
 
 /// The hover surface (R12 edge, R15 chord), as the rail's: `#000`, a 1 px `line_strong` edge, 12 px text with the
-/// chord in `muted`.
+/// chord and the optional note line in `muted`.
 struct StripTooltip(Tooltip);
 
 impl Render for StripTooltip {
@@ -541,6 +536,8 @@ impl Render for StripTooltip {
         }));
         ui_id(
             div()
+                .flex()
+                .flex_col()
                 .px(px(8.0))
                 .py(px(4.0))
                 .bg(theme::BG)
@@ -550,7 +547,8 @@ impl Render for StripTooltip {
                 .font(ui_font(400))
                 .text_size(UiZoom::px(cx, TOOLTIP_SIZE))
                 .text_color(theme::FG)
-                .child(title),
+                .child(title)
+                .children(self.0.note.clone().map(|note| div().text_color(theme::MUTED).child(note))),
             "tooltip",
         )
     }

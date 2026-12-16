@@ -169,6 +169,8 @@ pub struct TabInput {
     /// `title_user` from `terminal.update {id, title}`.
     pub user_title: Option<String>,
     pub status: Option<TabStatus>,
+    /// The agent's status message (`msg`), unsanitized; the glyph tooltip's second line (AC-STAT-16).
+    pub msg: Option<String>,
 }
 
 /// One new-tab chooser entry; `on_path = false` draws it `faint` (AC-TABS-21).
@@ -622,6 +624,7 @@ pub struct Tab {
     pub harness: Harness,
     pub title: String,
     pub status: Option<TabStatus>,
+    pub msg: Option<String>,
     pub active: bool,
 }
 
@@ -671,6 +674,7 @@ impl TabStrip {
                 id: t.id,
                 harness: t.harness,
                 status: t.status,
+                msg: t.msg,
             })
             .collect();
         TabStrip {
