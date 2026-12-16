@@ -3,6 +3,7 @@
 //! Boundary: no deciding logic here; excluded from mutation testing and covered by the UI pixel tests (D18a).
 
 pub mod actions;
+pub mod agents;
 pub mod close_confirm;
 pub mod edit_modal;
 pub mod env_chooser;

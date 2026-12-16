@@ -98,6 +98,7 @@ pub const ACTIONS: &[ActionDef] = &[
     def("agents.focus", "Focus agents", Ctx::Global),
     def("sidebar.toggle", "Toggle panel", Ctx::Global),
     def("panel.reset_width", "Reset panel width", Ctx::Global),
+    def("panel.reset_sections", "Reset panel sections", Ctx::Global),
     def("project.move_up", "Move project up", Ctx::List),
     def("project.move_down", "Move project down", Ctx::List),
     def("worktree.move_up", "Move worktree up", Ctx::List),

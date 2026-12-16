@@ -80,6 +80,7 @@ impl RootView {
             );
             subs.push(cx.observe_window_activation(window, |this, window, cx| this.push_views(window, cx)));
         }
+        subs.extend(self.lists_subscriptions(window, cx));
         self.window_subs = subs;
         if self.session.is_some() {
             self.refresh_phase(window, cx);

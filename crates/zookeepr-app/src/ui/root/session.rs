@@ -61,6 +61,7 @@ impl RootView {
         let observer = config_generation
             .is_some()
             .then(|| cx.observe_global::<AppConfig>(Self::config_changed));
+        let lists = super::agents::Lists::new(&projects, cx);
         let root = cx.weak_entity();
         let key_layout = cx.on_keyboard_layout_change(move |cx| {
             let layout = actions::platform_key_layout(cx);
@@ -92,6 +93,7 @@ impl RootView {
             window_subs: Vec::new(),
             editing: editing::Editing::default(),
             notice: None,
+            lists,
         }
     }
 
@@ -481,5 +483,6 @@ impl RootView {
         };
         let model = RailModel::build(&input);
         s.rail.update(cx, |rail, cx| rail.set_model(model, cx));
+        self.refresh_lists(cx);
     }
 }

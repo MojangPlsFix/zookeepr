@@ -59,6 +59,7 @@ impl RootView {
     /// core's from now on): its snapshot follows, written by one debounced timer per burst.
     pub(super) fn lists_changed(&mut self, env: usize, projects: bool, cx: &mut Context<Self>) {
         let now = self.now_ms(cx);
+        self.refresh_lists(cx);
         let Some(s) = self.session.as_mut() else { return };
         if projects {
             s.stale[env] = false;

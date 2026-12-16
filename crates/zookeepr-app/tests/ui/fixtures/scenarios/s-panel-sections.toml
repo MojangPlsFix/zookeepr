@@ -1,0 +1,63 @@
+# docs/ui/FIXTURES.md `s-panel-sections`: c3-main with `s-attention-overflow`'s deltas and `s-agents-overflow`'s 9 agent
+# tabs; the splitter drags, restart, short window, double-click and palette reset are driven by tests/ui/agents.rs.
+id = "s-panel-sections"
+available = "M3"
+base = "c3-main"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]
+
+[[delta]]
+op = "insert"
+table = "tab"
+fields = { id = "t_fix_claude", worktree = "w_fix_pty", kind = "agent", harness = "claude", title = "claude", status = "blocked", since = "2026-12-13T14:27:00+00:00", seen = false, screen = "blank", active = true, msg = "Run cargo test\u202E -p zookeepr-app?\u200B\u2066xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" }
+
+[[delta]]
+op = "set"
+id = "t_herdr_omp"
+fields = { status = "done", since = "2026-12-13T14:31:00+00:00", msg = "Split-pane layout plan written to PLAN.md", seen = false }
+
+[[delta]]
+op = "insert"
+table = "tab"
+fields = { id = "t_a1", worktree = "w_scrollback_log", kind = "agent", harness = "claude", title = "claude", status = "working", since = "2026-12-13T14:31:00+00:00", msg = "Trim scrollback ring", screen = "blank", active = true }
+
+[[delta]]
+op = "insert"
+table = "tab"
+fields = { id = "t_a2", worktree = "w_scrollback_log", kind = "agent", harness = "codex", title = "codex", status = "idle", since = "2026-12-13T14:29:00+00:00", screen = "blank", active = true }
+
+[[delta]]
+op = "insert"
+table = "tab"
+fields = { id = "t_a3", worktree = "w_pty_spike", kind = "agent", harness = "omp", title = "omp", status = "working", since = "2026-12-13T14:27:00+00:00", screen = "blank", active = true }
+
+[[delta]]
+op = "insert"
+table = "tab"
+fields = { id = "t_a4", worktree = "w_pty_spike", kind = "agent", harness = "pi", title = "pi", status = "idle", since = "2026-12-13T14:25:00+00:00", screen = "blank", active = true }
+
+[[delta]]
+op = "insert"
+table = "tab"
+fields = { id = "t_a5", worktree = "w_log_replay", kind = "agent", harness = "claude", title = "claude", status = "idle", since = "2026-12-13T14:19:00+00:00", screen = "blank", active = true }
+
+[[delta]]
+op = "insert"
+table = "tab"
+fields = { id = "t_a6", worktree = "w_log_replay", kind = "agent", harness = "codex", title = "codex", status = "working", since = "2026-12-13T14:16:00+00:00", msg = "Replay fixtures", screen = "blank", active = true }
+
+[[delta]]
+op = "insert"
+table = "tab"
+fields = { id = "t_a7", worktree = "w_fix_pty", kind = "agent", harness = "pi", title = "pi", status = "idle", since = "2026-12-13T14:13:00+00:00", screen = "blank", active = true }
+
+[[delta]]
+op = "insert"
+table = "tab"
+fields = { id = "t_a8", worktree = "w_mc_main", kind = "agent", harness = "claude", title = "claude", status = "working", since = "2026-12-13T14:09:00+00:00", msg = "Upgrade to 1.21.4", screen = "blank", active = true }
+
+[[delta]]
+op = "insert"
+table = "tab"
+fields = { id = "t_a9", worktree = "w_dot_main", kind = "agent", harness = "omp", title = "omp", status = "idle", since = "2026-12-13T14:01:00+00:00", screen = "blank", active = true }

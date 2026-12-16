@@ -78,8 +78,9 @@ impl RootView {
                 self.open_palette(Palette::open(Mode::Settings, items), window, cx);
             }
             RailAction::Leave => self.focus_terminal(window, cx),
-            // Go to session (M2) and the usage popover (M3.U9) join with their tasks.
-            RailAction::OpenSearch | RailAction::OpenUsage(_) => {}
+            RailAction::OpenSearch => self.open_go_to_session(window, cx),
+            // The usage popover joins with its task (M4.U6).
+            RailAction::OpenUsage(_) => {}
         }
     }
 

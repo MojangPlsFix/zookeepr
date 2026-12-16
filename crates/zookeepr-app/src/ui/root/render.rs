@@ -185,10 +185,16 @@ impl RootView {
     /// The panel body of the selected environment: the notice of a stopped or starting distro (`Arch is stopped`
     /// with `Start Arch`, `Starting Arch`; AC-STATE-06, AC-STATE-07) over its cached tree when it has one
     /// (AC-STATE-25), else the project list.
-    fn panel_body(&self, s: &Session, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn panel_body(
+        &self,
+        s: &Session,
+        layout: crate::vm::sections::Layout,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let id = &s.env().spec.id;
         let notice = s.rail_state(id, cx).and_then(|state| env_chooser::notice(id, state));
-        match notice {
+        let body = match notice {
             Some(notice) => {
                 let root = cx.entity().downgrade();
                 let row = notice_row(&notice, &self.notice_focus, window, move |window, cx| {
@@ -208,7 +214,27 @@ impl RootView {
                     .into_any_element()
             }
             None => self.projects.clone().into_any_element(),
+        };
+        // Without projects the panel shows only its empty state (no filter, Attention or Agents).
+        if self.projects.read(cx).tree().count().is_none() {
+            return body;
         }
+        // The sections never shrink below their minimums: past that the panel scrolls (AC-PANEL-28).
+        let filter = super::agents::filter_block(UiZoom::get(cx));
+        ui_id(
+            div().id("panel.body").flex_1().min_h_0().overflow_y_scroll().child(
+                div()
+                    .w_full()
+                    .h_full()
+                    .min_h(px(filter + layout.min_body))
+                    .flex()
+                    .flex_col()
+                    .child(body)
+                    .child(self.lists.agents.clone()),
+            ),
+            "panel.body",
+        )
+        .into_any_element()
     }
 
     fn strip(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -338,9 +364,10 @@ impl RootView {
             .child(s.rail.clone());
         if self.ui.panel.visible {
             let env = env_label(&s.env().spec.id, &s.env().spec.name);
+            let layout = self.layout_sections(f32::from(window.viewport_size().height), cx);
             let mut slot = div().relative().h_full().flex_none().child(self.panel(
                 Some(env.into()),
-                self.panel_body(s, window, cx),
+                self.panel_body(s, layout, window, cx),
                 cx,
             ));
             if frozen {

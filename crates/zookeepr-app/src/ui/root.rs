@@ -66,6 +66,7 @@ use crate::vm::rail::{EnvState, RailAction, wsl_env_id};
 use crate::vm::tabs::{Chrome, PendingTabs, StripInput, TabRequests};
 use crate::vm::ui_state::{UiState, UiStore};
 
+mod agents;
 mod commands;
 /// The Edit modal's actions, keys and saves (M2.U5).
 mod editing;
@@ -383,6 +384,8 @@ pub struct RootView {
     editing: editing::Editing,
     /// The create/remove notice above the terminal (M2.U3, `term.notice`).
     notice: Option<crate::vm::remove::Notice>,
+    /// The Attention strip, the Agents list and Go to session (M3.U1, M3.U2, M3.U11, M3.U13).
+    lists: agents::Lists,
 }
 
 impl RootView {

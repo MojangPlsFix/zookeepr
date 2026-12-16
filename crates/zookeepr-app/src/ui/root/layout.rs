@@ -76,6 +76,7 @@ impl RootView {
     }
 
     pub(super) fn resize_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.section_move(event, cx);
         if !self.resize.active() {
             return;
         }
@@ -88,6 +89,7 @@ impl RootView {
     }
 
     pub(super) fn resize_release(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.section_release(cx);
         self.finish_resize(cx);
     }
 
@@ -121,6 +123,7 @@ impl RootView {
     /// `sidebar.toggle` / `panel.head.hide` / `tabs.show_panel`: collapses or restores the panel; the rail stays.
     pub fn toggle_panel(&mut self, cx: &mut Context<Self>) {
         self.resize.cancel();
+        self.cancel_section_drag(cx);
         self.ui.panel.visible = !self.ui.panel.visible;
         self.changed(cx);
         let label = self.worktree_label(cx);
