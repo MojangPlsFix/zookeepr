@@ -14,6 +14,7 @@ use crate::error::ErrorBody;
 use crate::handshake::{Hello, Persistence, Refused, Welcome};
 use crate::ids::{OpId, ProjectId, TerminalId, WorktreeId};
 use crate::mgmt::CoreStatus;
+use crate::model::StatusView;
 
 /// The wire `status` request: `{}` → [`StatusResult`]. Distinct from `core.status` and outside the management
 /// envelope, so a client of a mismatched `proto` cannot use it.
@@ -580,6 +581,9 @@ pub struct TerminalInfo {
     /// `terminal.list` asks; absent while the shell itself is in front and in events.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub foreground: Option<String>,
+    /// The agent status as the `status` event carries it; absent until the program first reports one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<StatusView>,
 }
 
 /// `terminal.kill` / `terminal.close` params.
@@ -862,6 +866,7 @@ mod tests {
             exit_code: Some(3),
             persistence: Persistence::Durable,
             foreground: None,
+            status: None,
         };
         let value = json!({"id":"t_00000001","title":"sh","env":"native","cwd":"/tmp","worktree":"/w/app",
                            "kind":"command","running":false,"exit_code":3,"persistence":"durable"});
@@ -901,6 +906,7 @@ mod tests {
             exit_code: None,
             persistence: Persistence::Durable,
             foreground: None,
+            status: None,
         };
         let event = EventBody::Upsert {
             kind: RecordKind::Terminal,

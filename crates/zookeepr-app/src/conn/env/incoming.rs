@@ -392,6 +392,18 @@ impl EnvConn {
                 self.worktrees.retain(|w| w.id.as_str() != id);
                 vec![Update::Projects]
             }
+            EventBody::Status { terminal, status } => {
+                match (
+                    self.terminals.iter_mut().find(|t| t.id == terminal),
+                    serde_json::from_value(status),
+                ) {
+                    (Some(info), Ok(view)) => {
+                        info.status = Some(view);
+                        vec![Update::Terminals]
+                    }
+                    _ => Vec::new(),
+                }
+            }
             EventBody::Core(core) => {
                 self.state.set_degraded(core.persistence == Persistence::Degraded);
                 self.state.set_warnings(&core.warnings);

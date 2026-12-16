@@ -265,7 +265,7 @@ fn records_lead_the_lifecycle_events() {
 #[cfg(target_os = "linux")]
 #[test]
 fn program_status_reaches_record_and_events() {
-    use zookeepr_proto::model::Word;
+    use zookeepr_proto::model::{Shown, Word};
 
     let f = fixture(Vec::new(), None);
     let script =
@@ -286,6 +286,15 @@ fn program_status_reaches_record_and_events() {
         })
         .collect();
     assert_eq!(shown, [serde_json::json!("working"), serde_json::json!("done")]);
+    assert_eq!(info.status, None, "no record before the first report");
+    let listed = f.terms.list()[0]
+        .status
+        .clone()
+        .expect("the listed record carries the status");
+    assert_eq!(
+        (listed.state, listed.status.word),
+        (Some(Shown::Done), Some(Word::Done))
+    );
     let seen = TerminalUpdate {
         id: info.id.clone(),
         order: None,
@@ -309,6 +318,11 @@ fn program_status_reaches_record_and_events() {
     lock(&f.book.recs).push(rec.clone());
     f.terms.seen(&rec.id);
     assert_eq!(f.recs()[0].status.seen_gen, 2);
+    let dormant = f.terms.list()[0]
+        .status
+        .clone()
+        .expect("an earlier run's record carries its status");
+    assert_eq!((dormant.state, dormant.seen), (Some(Shown::Idle), true));
 }
 
 /// `terminal.kill` stops the record for good (no resume) before the program is hung up; its exit keeps it.

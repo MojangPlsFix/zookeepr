@@ -125,6 +125,36 @@ pub(super) struct Tab {
     /// tab's foreground child.
     #[serde(default)]
     pub(super) foreground_child: Option<String>,
+    /// The program (`shell`, or the agent harness `claude`, `codex`, `omp`, `pi`).
+    #[serde(default)]
+    pub(super) harness: Option<String>,
+    /// The agent status word (`working`, `blocked`, `done`, `idle`, `error`), reported by the tab's program.
+    #[serde(default)]
+    pub(super) status: Option<String>,
+    /// The last status change (RFC 3339); tabs report their statuses in this order.
+    #[serde(default)]
+    pub(super) since: Option<String>,
+    #[serde(default)]
+    pub(super) msg: Option<String>,
+    /// `false`: a result not yet looked at; `true` marks a done or error result seen.
+    #[serde(default)]
+    pub(super) seen: Option<bool>,
+}
+
+impl Tab {
+    /// The OSC 7501 report the tab's program prints before its screen: its status word, the harness's `app` value
+    /// (the app draws the harness icon from it) and its message.
+    pub(super) fn status_report(&self) -> Option<Vec<u8>> {
+        let word = self.status.as_ref()?;
+        let mut pairs = vec![("state".to_owned(), word.clone())];
+        let app = match self.harness.as_deref() {
+            Some("claude") => Some("claude-code"),
+            other => other.filter(|h| *h != "shell"),
+        };
+        pairs.extend(app.map(|app| ("app".to_owned(), app.to_owned())));
+        pairs.extend(self.msg.clone().map(|msg| ("msg".to_owned(), msg)));
+        Some(zookeepr_testkit::script::status_report(&pairs))
+    }
 }
 
 /// Seeding one base's projects into a core.

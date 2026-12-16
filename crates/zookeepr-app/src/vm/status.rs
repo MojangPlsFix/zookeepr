@@ -73,7 +73,10 @@ pub fn blocked_count(statuses: impl IntoIterator<Item = Option<TabStatus>>) -> u
 }
 
 fn urgency(status: TabStatus) -> usize {
-    ROLLUP_PRIORITY.iter().position(|s| *s == status).unwrap_or(ROLLUP_PRIORITY.len())
+    ROLLUP_PRIORITY
+        .iter()
+        .position(|s| *s == status)
+        .unwrap_or(ROLLUP_PRIORITY.len())
 }
 
 /// A worktree row's glyph: the most urgent of its tabs' states; `None` when no tab has one.
@@ -212,7 +215,10 @@ mod tests {
         }
         assert_eq!(shown(None, false), None, "no record: no glyph");
         assert_eq!(shown(None, true), Some(TabStatus::Resuming));
-        assert_eq!(shown(Some(&view(Some(Shown::Working), false)), true), Some(TabStatus::Resuming));
+        assert_eq!(
+            shown(Some(&view(Some(Shown::Working), false)), true),
+            Some(TabStatus::Resuming)
+        );
     }
 
     #[test]
@@ -222,7 +228,15 @@ mod tests {
         for s in [Working, Done, Idle, Resuming] {
             assert!(!counts_blocked(s), "{s:?}");
         }
-        let all = [Some(Blocked), Some(Error), None, Some(Working), Some(Done), Some(Idle), Some(Resuming)];
+        let all = [
+            Some(Blocked),
+            Some(Error),
+            None,
+            Some(Working),
+            Some(Done),
+            Some(Idle),
+            Some(Resuming),
+        ];
         assert_eq!(blocked_count(all), 2);
         assert_eq!(blocked_count([None, Some(Idle)]), 0);
     }
@@ -261,7 +275,10 @@ mod tests {
         assert_eq!(SPINNER_STEP_MS, int("spinner_step_ms") as u64);
         assert_eq!(SPINNER_STEP_DEG, int("spinner_step_deg") as f32);
         assert_eq!(SPINNER_STATIC_DEG, int("spinner_static_deg") as f32);
-        assert_eq!(MSG_MAX_BYTES, spec["limits"]["status_msg_max_bytes"].as_integer().expect("max") as usize);
+        assert_eq!(
+            MSG_MAX_BYTES,
+            spec["limits"]["status_msg_max_bytes"].as_integer().expect("max") as usize
+        );
     }
 
     #[test]
@@ -270,7 +287,11 @@ mod tests {
         assert_eq!(t.title, "Blocked");
         assert_eq!(t.note.as_deref(), Some("Allow edit to docs/PLAN.md?"));
         assert_eq!(tooltip(TabStatus::Working, None).note, None);
-        assert_eq!(tooltip(TabStatus::Idle, Some("\u{200B} ")).note, None, "nothing left to show");
+        assert_eq!(
+            tooltip(TabStatus::Idle, Some("\u{200B} ")).note,
+            None,
+            "nothing left to show"
+        );
         let names: Vec<&str> = [
             TabStatus::Working,
             TabStatus::Blocked,
@@ -287,9 +308,8 @@ mod tests {
     #[test]
     fn ac_panel_23_messages_lose_bidi_and_invisible_characters() {
         let hidden_chars = [
-            '\u{00AD}', '\u{061C}', '\u{180E}', '\u{200B}', '\u{200C}', '\u{200D}', '\u{200E}', '\u{200F}',
-            '\u{202A}', '\u{202B}', '\u{202C}', '\u{202D}', '\u{202E}', '\u{2060}', '\u{2064}', '\u{2066}',
-            '\u{2069}', '\u{FEFF}',
+            '\u{00AD}', '\u{061C}', '\u{180E}', '\u{200B}', '\u{200C}', '\u{200D}', '\u{200E}', '\u{200F}', '\u{202A}',
+            '\u{202B}', '\u{202C}', '\u{202D}', '\u{202E}', '\u{2060}', '\u{2064}', '\u{2066}', '\u{2069}', '\u{FEFF}',
         ];
         for c in hidden_chars {
             assert_eq!(sanitize_msg(&format!("a{c}b")), "ab", "U+{:04X}", c as u32);
@@ -299,7 +319,10 @@ mod tests {
             assert_eq!(sanitize_msg(&format!("a{c}b")), format!("a{c}b"), "U+{:04X}", c as u32);
         }
         assert_eq!(sanitize_msg("  one\nline\ttwo \r"), "one line two");
-        assert_eq!(sanitize_msg("Run cargo test -p zookeepr-app?"), "Run cargo test -p zookeepr-app?");
+        assert_eq!(
+            sanitize_msg("Run cargo test -p zookeepr-app?"),
+            "Run cargo test -p zookeepr-app?"
+        );
     }
 
     #[test]
@@ -356,9 +379,18 @@ mod tests {
             working_visible: true,
         };
         assert!(spinner_runs(on));
-        assert!(!spinner_runs(Motion { shown: false, ..on }), "hidden, minimized or tray-only");
+        assert!(
+            !spinner_runs(Motion { shown: false, ..on }),
+            "hidden, minimized or tray-only"
+        );
         assert!(!spinner_runs(Motion { focused: false, ..on }), "unfocused");
         assert!(!spinner_runs(Motion { reduced: true, ..on }), "reduced motion");
-        assert!(!spinner_runs(Motion { working_visible: false, ..on }), "no working glyph");
+        assert!(
+            !spinner_runs(Motion {
+                working_visible: false,
+                ..on
+            }),
+            "no working glyph"
+        );
     }
 }
