@@ -35,7 +35,7 @@ cd '$root/$slot'
 . "\$HOME/.cargo/env"
 unset CARGO_TARGET_DIR
 export GHOSTTY_VT_LIB_DIR='$repo/target/ghostty-vt'
-export RUSTC_WRAPPER=\$(command -v sccache || true)
+export RUSTC_WRAPPER='$repo/ci/rustc-slot.sh' ZK_RUSTC_INNER=\$(command -v sccache || true) ZK_RUSTC_SLOTS=14
 export SCCACHE_BASEDIRS='$basedirs' SCCACHE_CACHE_SIZE=25G
 export SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS=CARGO_MANIFEST_DIR,CARGO_MANIFEST_PATH
 export CARGO_BUILD_JOBS=4 NEXTEST_TEST_THREADS=6
