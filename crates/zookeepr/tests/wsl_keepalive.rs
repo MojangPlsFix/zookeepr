@@ -1,4 +1,4 @@
-//! The daemon-owned WSL keeper on plain Linux (M1.W4; AC-WSL-37 – 42; INT-13): a `core serve` with
+//! The daemon-owned WSL keeper on plain Linux (M1.W4; AC-WSL-37 – 42, AC-WSL-58; INT-13): a `core serve` with
 //! `WSL_DISTRO_NAME=Test` is a WSL daemon, and the fake interop launcher (`ZOOKEEPR_TEST_INTEROP_LAUNCHER`, a
 //! `test-hooks` hook) runs in place of `wsl.exe`: it records its argv, `WSL_INTEROP`, pid and session, then runs
 //! the keeper part of the argv locally (or holds it, never runs it, or is missing). The real-WSL legs are the S5
@@ -19,6 +19,7 @@ use zookeepr_proto::frame::{Kind, Origin, read_frame, write_frame};
 use zookeepr_proto::handshake::PROTO;
 use zookeepr_proto::layout::{Env, Inputs, Layout, Platform, resolve};
 use zookeepr_proto::msg::{DaemonMsg, Reply, decode_daemon_msg};
+use zookeepr_testkit::FakeHarness;
 
 const DEADLINE: Duration = Duration::from_secs(10);
 const POLL: Duration = Duration::from_millis(10);
@@ -86,6 +87,9 @@ impl Home {
         std::fs::create_dir_all(script.parent().expect("parent")).expect("fakebin");
         std::fs::write(&script, FAKE).expect("fake launcher");
         Command::new("chmod").arg("755").arg(&script).status().expect("chmod");
+        // A `claude` for `agent spawn` (AC-WSL-58), first on the daemon's `PATH`.
+        FakeHarness::install_at(&root, &zookeepr_testkit::bin("zk-fake-harness"), &["claude"]);
+        let path = format!("{}:/usr/bin:/bin", root.join("fakebin").to_str().expect("utf-8"));
         let hook = match launcher {
             Launcher::Fake => script,
             Launcher::Missing => root.join("fakebin").join("missing"),
@@ -94,7 +98,7 @@ impl Home {
         let mut env = vec![
             ("ZOOKEEPR_HOME", root_str.clone()),
             ("HOME", format!("{root_str}/fakehome")),
-            ("PATH", "/usr/bin:/bin".to_owned()),
+            ("PATH", path.clone()),
             ("WSL_DISTRO_NAME", "Test".to_owned()),
         ];
         if interop {
@@ -107,7 +111,7 @@ impl Home {
                 hook.to_str().expect("utf-8").to_owned(),
             ),
             ("ZK_FAKE_DIR", fake.to_str().expect("utf-8").to_owned()),
-            ("PATH", "/usr/bin:/bin".to_owned()),
+            ("PATH", path),
         ];
         if virtual_clock {
             extra.push(("ZOOKEEPR_TEST_CLOCK", "virtual".to_owned()));
@@ -500,6 +504,66 @@ fn no_interop_degraded_everywhere() {
     clock.advance(1_000);
     home.wait_launches(2);
     assert_eq!(home.persistence(), "degraded");
+    home.stop();
+}
+
+/// `<root>/app`: a git repository with one commit, added as project `app`; returns its path.
+fn add_repo(home: &Home) -> String {
+    let repo = home.root.join("app");
+    std::fs::create_dir_all(&repo).expect("repo dir");
+    let git = |args: &[&str]| {
+        let status = Command::new("git")
+            .args(["-c", "user.name=zk", "-c", "user.email=zk@example.invalid", "-c", "init.defaultBranch=main"])
+            .args(args)
+            .current_dir(&repo)
+            .env("HOME", home.root.join("fakehome"))
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .expect("git");
+        assert!(status.success(), "git {args:?}");
+    };
+    git(&["init", "-q"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "init"]);
+    let repo = repo.to_str().expect("utf-8").to_owned();
+    let (v, code) = home.cli(&["project", "add", &repo]);
+    assert_eq!((code, &v["ok"]), (0, &json!(true)), "{v}");
+    repo
+}
+
+/// `agent spawn` and `worktree create` succeed and their results say `degraded` (AC-WSL-58).
+fn assert_agent_worktree_degraded(home: &Home) {
+    let repo = add_repo(home);
+    let (v, code) = home.cli(&["agent", "spawn", "claude", "--cwd", &repo]);
+    assert_eq!((code, &v["ok"]), (0, &json!(true)), "{v}");
+    assert_eq!(v["result"]["persistence"], "degraded", "{v}");
+    let (v, code) = home.cli(&["worktree", "create", "feat/x", "--project", "app"]);
+    assert_eq!((code, &v["ok"]), (0, &json!(true)), "{v}");
+    assert_eq!(v["result"]["persistence"], "degraded", "{v}");
+}
+
+#[test]
+fn no_interop_degraded_agent_worktree() {
+    // AC-WSL-58, with the interop launcher failing as in AC-WSL-39: `WSL_INTEROP` unset.
+    let mut home = Home::new(false, Launcher::Fake, false);
+    home.serve();
+    assert_agent_worktree_degraded(&home);
+    assert_eq!(home.launches().len(), 0);
+    home.stop();
+
+    // The launcher fails with ENOENT.
+    let mut home = Home::new(true, Launcher::Missing, false);
+    home.serve();
+    wait_until("the failed launch", || home.log_count("cannot launch the keeper") >= 1);
+    assert_agent_worktree_degraded(&home);
+    home.stop();
+
+    // A launched keeper that never connects.
+    let mut home = Home::new(true, Launcher::Fake, true);
+    home.set_mode("never");
+    home.serve();
+    home.wait_launches(1);
+    assert_agent_worktree_degraded(&home);
     home.stop();
 }
 

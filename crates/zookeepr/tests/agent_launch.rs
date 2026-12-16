@@ -1,8 +1,9 @@
 //! `agent.spawn` against a real daemon with the fake harnesses (INT-10; M3.A3–A6, D40): the launch argv and
 //! session ids per harness (AC-AGENT-22…24), the cached Codex `--no-daemon` probe (AC-AGENT-25), argv-only
 //! prompts (AC-AGENT-26, 27), the login-shell wrapper and its fallbacks (AC-AGENT-29, 30), a missing harness
-//! (AC-AGENT-31), a non-ASCII cwd (AC-AGENT-32), concurrent durable spawns (AC-AGENT-33), the result's
-//! persistence (AC-AGENT-35), the `harnesses` list, and no harness config written (AC-AGENT-16).
+//! (AC-AGENT-31), a non-ASCII cwd (AC-AGENT-32), concurrent durable spawns (AC-AGENT-33), the headless grid
+//! (AC-AGENT-34), the result's persistence (AC-AGENT-35), the `harnesses` list, and no harness config written
+//! (AC-AGENT-16).
 //! Helpers come from `just e2e-build`.
 #![cfg(all(feature = "test-hooks", target_os = "linux"))]
 
@@ -10,7 +11,7 @@ use std::fs;
 use std::path::Path;
 
 use serde_json::{Value, json};
-use zookeepr_proto::msg::{Event, EventBody, RecordKind};
+use zookeepr_proto::msg::{Event, EventBody, RecordKind, Reply};
 use zookeepr_testkit::{Instance, InstanceBuilder, PATIENCE, TestApp, wait_for};
 
 const UUID_V4: fn(&str) -> bool = |s| {
@@ -390,6 +391,32 @@ fn spawn_headless_reports_persistence() {
     assert_ne!(r["focused"], true);
     let status = inst.cli().args(["status"]).run().assert_ok().clone();
     assert_eq!(r["persistence"], status["core"]["persistence"]);
+}
+
+/// AC-AGENT-34: with no app attached, an agent starts at the grid of the app's last `display.set` (kept in
+/// `core.json`); in an instance that never received one, at 120×32.
+#[test]
+fn headless_spawn_grid() {
+    let inst = instance(Instance::builder());
+    let cwd = src(&inst);
+    let size = |r: &Value| {
+        let read = inst.cli().args(["terminal", "read", &terminal_id(r)]).run().assert_ok().clone();
+        (read["cols"].as_u64(), read["rows"].as_u64())
+    };
+    let fresh = spawn(&inst, &["claude", "--cwd", &cwd]);
+    assert_eq!(size(&fresh), (Some(120), Some(32)));
+
+    let mut app = TestApp::connect(&inst);
+    let display = json!({"fg":"#d0d0d0","bg":"#000000","cursor":"#d0d0d0","palette":["#1d1f21","#cc6666"],
+                         "cell":[8,15],"grid":[130,48]});
+    assert!(matches!(app.call("display.set", display), Reply::Ok(_)));
+    drop(app);
+    wait_for("the app detached", PATIENCE, || {
+        let status = inst.cli().args(["core", "status"]).run().assert_ok().clone();
+        (status["app_attached"] == false).then_some(())
+    });
+    let headless = spawn(&inst, &["pi", "--cwd", &cwd]);
+    assert_eq!(size(&headless), (Some(130), Some(48)));
 }
 
 #[test]

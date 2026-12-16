@@ -230,7 +230,11 @@ impl Terminals {
         };
         // An agent is named by its harness, never by the login shell that wraps it.
         let program = harness.clone().unwrap_or_else(|| program_name(&launch.argv));
-        let (cols, rows) = settings::new_grid((params.cols, params.rows), display);
+        let fallback = match harness {
+            Some(_) => settings::AGENT_GRID,
+            None => settings::DEFAULT_GRID,
+        };
+        let (cols, rows) = settings::new_grid((params.cols, params.rows), display, fallback);
         let start_cwd = EnvPath(cwd.to_string_lossy().into_owned());
         let worktree = self.records.add(TerminalRec {
             id: id.clone(),

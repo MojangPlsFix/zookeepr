@@ -91,6 +91,10 @@ pub const AUTO_SHELL: &str = "auto";
 /// The grid of a terminal created before the app sent a valid one.
 pub const DEFAULT_GRID: (u16, u16) = (80, 24);
 
+/// The grid of an agent spawned before the app sent a valid one (M3.A10): a headless `agent spawn` in a fresh
+/// instance gets room for a harness's TUI.
+pub const AGENT_GRID: (u16, u16) = (120, 32);
+
 /// The configured shell path; `None` for [`AUTO_SHELL`] (or an empty value).
 pub fn configured_shell(settings: &Settings) -> Option<&Path> {
     let shell = settings.shell.as_str();
@@ -98,9 +102,10 @@ pub fn configured_shell(settings: &Settings) -> Option<&Path> {
 }
 
 /// The grid a new terminal starts with: the one `terminal.new` asked for (the app's terminal area) when it is a
-/// valid size, else the app's last grid when that is, else [`DEFAULT_GRID`]. The app's attach as size owner then
-/// sets the tab's real size, a no-op when it was asked for.
-pub fn new_grid(requested: (Option<u16>, Option<u16>), display: Option<&Display>) -> (u16, u16) {
+/// valid size, else the app's last grid when that is (kept in `core.json`, so also with no app attached), else
+/// `fallback` ([`DEFAULT_GRID`], or [`AGENT_GRID`] for an agent). The app's attach as size owner then sets the
+/// tab's real size, a no-op when it was asked for.
+pub fn new_grid(requested: (Option<u16>, Option<u16>), display: Option<&Display>, fallback: (u16, u16)) -> (u16, u16) {
     let valid = |&(cols, rows): &(u16, u16)| owner::valid(cols, rows);
     match requested {
         (Some(cols), Some(rows)) => Some((cols, rows)),
@@ -108,7 +113,7 @@ pub fn new_grid(requested: (Option<u16>, Option<u16>), display: Option<&Display>
     }
     .filter(valid)
     .or_else(|| display.map(|display| (display.grid[0], display.grid[1])).filter(valid))
-    .unwrap_or(DEFAULT_GRID)
+    .unwrap_or(fallback)
 }
 
 /// The cell size in px for the VT's size reports; 0×0 before the app sent its display facts.

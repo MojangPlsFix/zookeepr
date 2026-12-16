@@ -229,7 +229,7 @@ fn records_lead_the_lifecycle_events() {
     assert_eq!(rec.start_cwd.as_str(), std::env::temp_dir().to_string_lossy());
     assert_eq!(rec.title_user.as_deref(), Some("job"));
     assert_eq!(rec.created_by, Creator::App);
-    assert_eq!(rec.size, settings::new_grid((None, None), None));
+    assert_eq!(rec.size, settings::DEFAULT_GRID);
     assert_eq!(f.log()[0], "add", "recorded before anything is announced");
 
     wait_until("the exit", || f.log().contains(&"upsert running=false".to_owned()));
