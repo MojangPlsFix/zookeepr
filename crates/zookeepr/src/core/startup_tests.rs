@@ -183,6 +183,7 @@ fn rec(n: u32, state: TermState, retry: Option<Retry>) -> TerminalRec {
         created_by: Creator::App,
         pid_start: None,
         retry,
+        session_ambiguous: false,
     }
 }
 
