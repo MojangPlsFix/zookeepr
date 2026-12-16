@@ -62,6 +62,16 @@ Rules for contributors and coding agents working on zookeepr.
 - `just gc` removes every mutation tree and agent target under `target/` and every `C:\dev\zk-*`; run it after each
   wave.
 
+## Review council
+
+- Every wave (a collection of merged tasks) gets two independent reviews before its PR merges: one by Claude Opus
+  (`anthropic/claude-opus-5-5`) and one by GPT Astra (`openai-codex/gpt-6.3-astra:auto`), run in parallel on the
+  same diff with the same brief (correctness, decisions/acceptance drift, Windows/WSL behaviour, test gaps, security).
+- Findings that make sense are fixed in the wave before merge; rejected ones are noted with the reason in the PR. If a
+  reviewer model is unavailable, say so in the PR and rerun that review when it is back.
+- Subagent models by task: Opus for open debugging/design and conflict-heavy merges, Sonnet for well-specified
+  features with finished ACs, Haiku (`scout`/`sonic`) for search, data collection and mechanical edits.
+
 ## Mutation gate (D18a)
 
 - `just mutants-diff` must show zero missed mutants in your changed code. Fast unit tests kill mutants; logic covered
