@@ -15,8 +15,8 @@ Notation: `<h>` is the test's isolated `ZOOKEEPR_HOME`. `<state>`, `<run>` and `
 | Tier | What belongs here | What never belongs here | Build | Runtime budget |
 |---|---|---|---|---|
 | **unit** (with **integration-fast**) | Deciding code with an injected `Clock` and fakes (`HttpTransport`, `Runner`, recording IO): state machines, start classification, crash window, retry and backoff, status and completion generations, porcelain parsers, layout and socket resolution, usage scheduling, CLI envelope mapping, app view-models. **Integration-fast** targets named `fast_*` test one crate in memory: codec property tests, envelope fixtures, store publication against a temp dir. | Spawning any process, binding a socket, opening a PTY, running git, the `test-hooks` or `ui-test` features | default features | Whole tier ≤ 60 s test time (target 15 s, AC-BUILD-26); one test ≤ 1 s |
-| **int** (integration) | One subsystem against real dependencies: a real `zookeepr core serve` process in `<h>`, real PTYs, real git in temp repos, real Unix/AF_UNIX sockets, the real `core connect` bridge, fake harnesses (§2.4), the fake interop launcher, the fixture HTTP transport. Driven at the wire level (`TestApp`) or through the `Cli`. No `zookeepr-app` process, except the app-side suites INT-02 (S2) and INT-15, which use `AppDriver` against one daemon. | Whole user journeys across app + daemons + CLI; pixel assertions | `test-hooks` | One test ≤ 10 s (nextest `slow-timeout = 5 s`, terminated at 20 s). PR scale: ≤ 4 min wall in 2 shards |
-| **e2e** | Whole user journeys across process boundaries (§3): `zookeepr-app` through `AppDriver` (§2.6), one daemon per environment, the `core connect` bridges, the CLI called from inside managed terminals, fake harnesses, and on Windows the native + WSL topology. Crash, restart, upgrade, close/reopen, reboot simulation. | Exhaustive input matrices (they belong in unit/int); pixel goldens (UI suite) | `test-hooks`, app with `ui-test` + `test-hooks` | One journey ≤ 30 s target, 90 s hard (PR); ≤ 300 s nightly; WSL soak journeys ≤ 600 s. PR scale: ≤ 4 min wall in 2 shards |
+| **int** (integration) | One subsystem against real dependencies: a real `zookeepr core serve` process in `<h>`, real PTYs, real git in temp repos, real Unix/AF_UNIX sockets, the real `core connect` bridge, fake harnesses (§2.4), the fake interop launcher, the fixture HTTP transport. Driven at the wire level (`TestApp`) or through the `Cli`. No `zookeepr-app` process, except the app-side suites INT-02 (S2) and INT-15, which use `AppDriver` against one daemon. | Whole user journeys across app + daemons + CLI; pixel assertions | `test-hooks` | One test ≤ 10 s (nextest `slow-timeout = 5 s`, terminated at 20 s). PR scale: ≤ 4 min wall |
+| **e2e** | Whole user journeys across process boundaries (§3): `zookeepr-app` through `AppDriver` (§2.6), one daemon per environment, the `core connect` bridges, the CLI called from inside managed terminals, fake harnesses, and on Windows the native + WSL topology. Crash, restart, upgrade, close/reopen, reboot simulation. | Exhaustive input matrices (they belong in unit/int); pixel goldens (UI suite) | `test-hooks`, app with `ui-test` + `test-hooks` | One journey ≤ 30 s target, 90 s hard (PR); ≤ 300 s nightly; WSL soak journeys ≤ 600 s. PR scale: ≤ 4 min wall |
 | **manual** | What automation cannot reach: real harnesses (they cost money), real sandboxes, real reboots, real WSL idle timeouts as evidence of record, launch from Explorer / Windows Terminal / VS Code, IME, keypress→photon, real desktops and taskbars. Evidence is recorded in `docs/checklists/release-evidence.md` (created by M5). | Anything an automated test can observe | release build | Per release (M5.X3, M5.X4) |
 
 Two neighbours are referenced, not redefined: the **ui** suite (`docs/ui/TEST-PLAN.md`; FakeCore, no real daemon, ≤ 60 s) and the **perf** harness (`just perf`, `just perf-win`; release builds, real clocks, `#[ignore]` in `cargo test`).
@@ -35,8 +35,8 @@ A test reads its iteration counts only from `testkit::scale()`, never from liter
 |---|---|---|---|---|---|---|
 | unit + integration-fast | all | all | — (PR covers it) | — | — | via the release builds' test step |
 | mutation (D18a) | `mutants-pr` on changed code (M0.B10) | — | `mutants-nightly.yml` (8 shards; M2.X2) | — | — | `mutation-gate` (M2.X2) |
-| int | `pr` scale, all Linux suites, 2 shards | Windows suites at `pr` scale (INT-16, Windows parts of INT-03/05/07) | `nightly` scale, 4 shards, plus `systemd-linux`, `offline-guard`, `git-matrix`, `shell-matrix` | `nightly` scale, all Windows suites | real-WSL legs of INT-13 | — |
-| e2e | fast tier: E2E-01 … E2E-12, E2E-14 (10 MB), E2E-15 (pseudo-WSL), E2E-16, E2E-17, 2 shards (M1 runs only E2E-03, E2E-04 step 1 and E2E-11, see the milestone note below) | fast subset: E2E-03, E2E-04 (one crash), E2E-11, E2E-13 (a, c, e) | full tier, all Linux journeys, 4 shards; `flake-hunt` (fast tier × 5 seeds, M2) | full: every journey with a Windows column, E2E-13 complete | E2E-20 … E2E-23, plus the WSL variants of E2E-03, E2E-04, E2E-15 | `e2e-gate`: the tagged commit's nightly results must be green |
+| int | `pr` scale, all Linux suites | Windows suites at `pr` scale (INT-16, Windows parts of INT-03/05/07) | `nightly` scale, 4 shards, plus `systemd-linux`, `offline-guard`, `git-matrix`, `shell-matrix` | `nightly` scale, all Windows suites | real-WSL legs of INT-13 | — |
+| e2e | fast tier: E2E-01 … E2E-12, E2E-14 (10 MB), E2E-15 (pseudo-WSL), E2E-16, E2E-17 (M1 runs only E2E-03, E2E-04 step 1 and E2E-11, see the milestone note below) | fast subset: E2E-03, E2E-04 (one crash), E2E-11, E2E-13 (a, c, e) | full tier, all Linux journeys, 4 shards; `flake-hunt` (fast tier × 5 seeds, M2) | full: every journey with a Windows column, E2E-13 complete | E2E-20 … E2E-23, plus the WSL variants of E2E-03, E2E-04, E2E-15 | `e2e-gate`: the tagged commit's nightly results must be green |
 | manual | — | — | — | — | automated *prechecks* of some manual WSL criteria (§3.3) | M5.X3, M5.X4 checklists |
 
 **Milestone note.** M1 ships the testkit (M1.X7), the int suites and three journeys: E2E-03, E2E-04 step 1 and E2E-11. In M1 they drive the daemon at the wire level (`TestApp`, `Cli`), because `AppDriver` is not built yet. M2 adds `AppDriver` (§2.6), `flake-hunt`, the quarantine policy (§5.6) and the `e2e-coverage` / `ui-coverage` lints. The remaining journeys land in the milestone whose features they exercise (the Milestone column of §3.1). Mutation runs always use the fast suites (§5.5); the nightly mutation run, its 90 % gate and the canary arrive with M2.X2.
@@ -45,7 +45,7 @@ A test reads its iteration counts only from `testkit::scale()`, never from liter
 
 Push to all required Linux checks green: **≤ 10 min wall clock** with a warm cache.
 - `linux` builds once: workspace (default features) plus the `test-hooks` binaries, the app with `ui-test,test-hooks`, the testkit helper binaries, and a nextest archive (`cargo nextest archive`). Target ≤ 4 min warm.
-- Then, in parallel, each reusing the archive: `int-linux` (2 shards), `e2e-linux` (2 shards), `ui-linux-*`, `mutants-pr`. Each ≤ 5 min.
+- Then, in parallel, each reusing the archive: `int-e2e-linux` (the int suites, then the fast e2e tier), `ui-linux-*`, `mutants-pr`. Each ≤ 5 min.
 - Windows PR: ≤ 15 min wall clock (MSVC builds are slower), test time ≤ 6 min. It is required as well (D18b).
 
 A job over budget fails with `budget exceeded` (not a retry). The fix is sharding, moving a check to its lowest tier, or moving a journey to nightly with the user's agreement. Assertions are never removed to save time.
@@ -959,11 +959,9 @@ These hold the integration criteria that no journey and no named suite above cov
 | Job | Runner / container | Matrix | Runs | Gating |
 |---|---|---|---|---|
 | `linux` (extended) | `ubuntu-24.04`, container `ghcr.io/<owner>/zk-ci:22.04@sha256:…` (§5.2), user `zk` | — | existing steps; `just test-unit`; `just e2e-build`; `cargo nextest archive --features test-hooks` → artifact `test-bins-linux` (1 day) | yes |
-| `int-linux` | same container | `shard: [1, 2]` | `just test-int --partition hash:${shard}/2` at `pr` scale | yes |
-| `e2e-linux` | same container + lavapipe + `dbus-daemon` | `shard: [1, 2]` | `just e2e --tier fast --partition hash:${shard}/2` | yes |
+| `int-e2e-linux` | same image (lavapipe, `dbus-daemon`) | — | `just test-int` at `pr` scale, then `just e2e --tier fast` | yes |
 | `windows` (extended) | `windows-2025` | — | existing steps; `just e2e-build`; nextest archive → `test-bins-windows` | yes |
-| `int-windows` | `windows-2025` | — | INT-16 and the Windows parts of INT-03/05/07/11 at `pr` scale | yes |
-| `e2e-windows` | `windows-2025` | — | E2E-03, E2E-04 (one crash), E2E-11, E2E-13 (a, c, e) | yes |
+| `int-e2e-windows` | `windows-2025` | — | INT-16 and the Windows parts of INT-03/05/07/11 at `pr` scale, then E2E-03, E2E-04 (one crash), E2E-11, E2E-13 (a, c, e) | yes |
 | `test-policy` | `ubuntu-24.04` | — | `just e2e-coverage` (§7 lint, M2), the quarantine checks (§5.6, M2), the boundary rule for the testkit, the mutants filter check (no `fast_*` target uses the testkit; M2.X2) | yes |
 
 **`e2e-nightly.yml`** (`schedule` daily 02:30 UTC on `main`, plus `workflow_dispatch`; `fail-fast: false`; artefacts with `if: always()`):
@@ -988,11 +986,11 @@ These hold the integration criteria that no journey and no named suite above cov
 
 **`release.yml`** gains `e2e-gate`, which the publishing job needs. It requires green `e2e-linux-full`, `e2e-windows-full` and `e2e-wsl` results for the tagged commit, dispatching `e2e-nightly.yml` on that commit if none exist. It sits next to the existing `release-allowlist`, `no-test-hooks` (`just no-test-hooks`, which reads `ci/test-hook-names.txt`; §2.10) and `mutation-gate` jobs.
 
-**Shape criteria.** AC-BUILD-10 lists the PR jobs, so adding `int-linux`, `e2e-linux`, `int-windows`, `e2e-windows` and `test-policy` changes the criterion together with `ci-lint` (§8).
+**Shape criteria.** AC-BUILD-10 lists the PR jobs, so adding `int-e2e-linux`, `int-e2e-windows` and `test-policy` changes the criterion together with `ci-lint` (§8).
 
 ### 5.2 Images and pins
 
-- **`ci/images/linux/Dockerfile`** → `ghcr.io/<owner>/zk-ci:22.04-<date>`, pinned by digest.
+- **`ci/images/linux/Dockerfile`** → `ghcr.io/<owner>/<repo>/ci-linux` (and the `smoke` target → `ci-linux-smoke`), published by `ci-image.yml` with the hash of its inputs (`ci/image-inputs.sh`) as tag, pinned by digest in `ci.yml`.
   - Base: `ubuntu:22.04@sha256:…`.
   - Packages from a date-pinned `snapshot.ubuntu.com` mirror: git, bash, zsh, fish, procps, `dbus-daemon`, `mesa-vulkan-drivers libvulkan1 libegl1`, `strace` (AC-USE-43), `iproute2`.
   - User `zk` (uid 1000); the Zig and Rust pins of PLAN.
@@ -1232,7 +1230,7 @@ Each of these runs in the test file its criterion names. The suite below owns it
 These are the points where this plan needs a change outside this file. Nothing here changes a product behaviour.
 
 1. **Workspace shape (adopted).** AC-BUILD-02 allows five shipped crates plus the test-only `zookeepr-testkit`, which appears only in `[dev-dependencies]`; the testkit boundary rule (§2.1) is part of `boundary-check`.
-2. **CI job list (adopted).** AC-BUILD-10 lists `int-linux`, `e2e-linux`, `int-windows`, `e2e-windows` and `test-policy`, and `ci-lint` checks the nightly and weekly workflows of §5.1.
+2. **CI job list (adopted).** AC-BUILD-10 lists `int-e2e-linux`, `int-e2e-windows` and `test-policy`, and `ci-lint` checks the nightly and weekly workflows of §5.1.
 3. **Test paths (adopted).** The *Test* fields of the acceptance files already point into the testkit (`crates/zookeepr-testkit/…`).
 4. **Test hooks (adopted).** The hooks of §2.10 are in the plan, and `ci/test-hook-names.txt` (M1.X7) lists every name, including `test.clock`, `test.release` and `--e2e-control`.
 5. **Fake harness (adopted).** The fake harness is one Rust binary instead of POSIX-sh scripts (M3.X3). The `fake.log` record and the control commands are kept, and script files select behaviour.

@@ -13,7 +13,13 @@ mkdir -p "$work/bin"
 cat >"$work/bin/cargo" <<'S'
 #!/usr/bin/env bash
 # stub: `cargo mutants --output DIR …` writes $STUB_OUTCOMES (when set) to DIR/mutants.out and exits $STUB_RC
+# `cargo mutants --list …` prints $STUB_LIST (default: one mutant) instead.
 [[ $1 == mutants ]] || { echo "stub cargo: unexpected $*" >&2; exit 99; }
+if [[ " $* " == *" --list "* ]]; then
+    printf '%s' "${STUB_LIST-x.rs:1:1: replace f -> bool with true
+}"
+    exit 0
+fi
 out=""
 args=("$@")
 for ((i = 0; i < ${#args[@]}; i++)); do [[ ${args[i]} == --output ]] && out=${args[i + 1]}; done
@@ -28,7 +34,7 @@ chmod +x "$work/bin/cargo"
 echo "diff --git a/x b/x" >"$work/diff.patch"
 : >"$work/empty.patch"
 
-# gate WANT_RC RC OUTCOMES(file|-) MODE [args…]
+# gate NAME WANT_RC RC OUTCOMES(file|-) MODE [args…]
 n=0
 gate() {
     local name=$1 want=$2 rc=$3 outcomes=$4 got
@@ -56,6 +62,8 @@ gate "pr usage (exit 1)" 1 1 - pr "$work/diff.patch"
 gate "pr internal (exit 70)" 1 70 - pr "$work/diff.patch"
 gate "pr empty diff runs nothing" 0 99 - pr "$work/empty.patch"
 [[ ! -e $work/o$((n))/stub-args ]] || check "an empty diff still started cargo-mutants"
+STUB_LIST="" gate "pr diff without mutants builds nothing" 0 99 - pr "$work/diff.patch"
+[[ ! -e $work/o$((n))/stub-args ]] || check "a diff without mutants still started a cargo-mutants run"
 gate "pr extra args pass through" 0 0 caught-only pr "$work/diff.patch" --package foo
 grep -q -- '--in-diff .* --package foo' "$work/o$n/stub-args" || check "pr: --in-diff and extra args missing: $(cat "$work/o$n/stub-args")"
 grep -q -- '--jobs 2' "$work/o$n/stub-args" || check "pr: --jobs 2 missing"

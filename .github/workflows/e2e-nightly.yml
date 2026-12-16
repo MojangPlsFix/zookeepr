@@ -87,6 +87,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: linux-glibc2.35-zig-${{ env.ZIG_VERSION }}-ghostty-${{ env.GHOSTTY_VT_VERSION }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: fetch
         run: just fetch
       - name: e2e-build
@@ -116,6 +117,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: windows-msvc-ghostty-${{ env.GHOSTTY_VT_VERSION }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: fetch
         run: just fetch
       - name: e2e-build

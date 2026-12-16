@@ -11,6 +11,10 @@
 #   shard: passes on 0, 2 and 3 so the results get published; fails on the rest.
 # Test binaries run under ci/mutants-limit-mem.sh (an address-space limit, so an allocating endless loop is caught, not fatal).
 # The diff file is read once into a temp file, so `<(git diff …)` works. Output goes to ${MUTANTS_OUTPUT:-.}/mutants.out.
+# Build cost per mutant (measured: 47 CPU s → 7 s per `zookeepr` mutant with all three): the target filter in
+# .cargo/mutants.toml, incremental builds (each scratch tree rebuilds one crate many times) and no debuginfo.
+# Scratch trees never get ./target (cargo-mutants' --copy-target was measured in CI: copying 2.1 GB without reflinks
+# resets the mtimes, so cargo rebuilt every dependency anyway and the per-mutant build got slower).
 set -euo pipefail
 
 usage() { echo "usage: $0 pr <diff-file> [cargo-mutants args…] | $0 shard [cargo-mutants args…]" >&2; exit 64; }
@@ -21,15 +25,22 @@ shift
 # Nextest exits non-zero for an empty selection; a crate without unit tests yet is not a failing baseline.
 export NEXTEST_NO_TESTS=${NEXTEST_NO_TESTS:-pass}
 export CARGO_MUTANTS_MINIMUM_TEST_TIMEOUT=${CARGO_MUTANTS_MINIMUM_TEST_TIMEOUT:-10}
-# Scratch copies have no third_party/ or target/: link the libghostty-vt archive built here (ghostty-vt-sys build.rs).
-# Scratch trees build their own target/ (GBs each): keep them on disk, not on a /tmp tmpfs.
-export TMPDIR=${MUTANTS_TMPDIR:-$PWD/target/mutants-tmp}
+# A scratch tree rebuilds the mutated crate once per mutant: incremental compilation reuses most of it (CI sets
+# CARGO_INCREMENTAL=0 for its one-shot builds), and nobody debugs a mutant build.
+export CARGO_INCREMENTAL=1
+export CARGO_PROFILE_DEV_DEBUG=0
+# Scratch copies have no third_party/: link the libghostty-vt archive built here (ghostty-vt-sys build.rs).
+# Scratch trees build their own target/ (GBs each): keep them on disk, not on a /tmp tmpfs (CI: the runner's temp dir).
+export TMPDIR=${MUTANTS_TMPDIR:-${RUNNER_TEMP:-$PWD/target}/mutants-tmp}
 mkdir -p "$TMPDIR"
 export GHOSTTY_VT_LIB_DIR=${GHOSTTY_VT_LIB_DIR:-$PWD/target/ghostty-vt}
 # MUTANTS_SKIP_VT_LIB=1: the tree under test is a fixture that does not link libghostty-vt (the canary, the selftests).
-if [[ -z ${MUTANTS_SKIP_VT_LIB:-} && ! -f $GHOSTTY_VT_LIB_DIR/x86_64-linux-gnu/lib/libghostty-vt.a ]]; then
-    just vt-lib x86_64-linux-gnu
-fi
+# Built only before a build: a diff without mutants needs none (the Zig build takes minutes).
+vt_lib() {
+    if [[ -z ${MUTANTS_SKIP_VT_LIB:-} && ! -f $GHOSTTY_VT_LIB_DIR/x86_64-linux-gnu/lib/libghostty-vt.a ]]; then
+        just vt-lib x86_64-linux-gnu
+    fi
+}
 # Test binaries run under an address-space limit (ci/mutants-limit-mem.sh): a mutant that loops while pushing into a
 # Vec must fail its test, not starve the machine (cargo-mutants' timeout only fires after seconds of allocation).
 export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/mutants-limit-mem.sh
@@ -39,6 +50,7 @@ mkdir -p "$out"
 command -v jq >/dev/null || { echo "mutants-gate: jq is required" >&2; exit 1; }
 
 run_mutants() {
+    vt_lib
     set +e
     cargo mutants --output "$out" --jobs "${MUTANTS_JOBS:-2}" "$@"
     rc=$?
@@ -62,6 +74,12 @@ pr)
     cat "$diff_src" >"$diff"
     if [[ ! -s $diff ]]; then
         echo "mutants-gate: empty diff, nothing to mutate"
+        exit 0
+    fi
+    # No mutant in this diff (or this shard of it): nothing to build. A listing error falls through to the real run,
+    # which reports it.
+    if listing=$(cargo mutants --list --in-diff "$diff" "$@") && [[ -z $listing ]]; then
+        echo "mutants-gate: pass (no mutants in the changed code)"
         exit 0
     fi
     run_mutants --in-diff "$diff" "$@"
