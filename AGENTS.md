@@ -64,9 +64,11 @@ Rules for contributors and coding agents working on zookeepr.
 
 ## Review council
 
-- Every wave (a collection of merged tasks) gets two independent reviews before its PR merges: one by Claude Opus
-  (`anthropic/claude-opus-5-5`) and one by GPT Astra (`openai-codex/gpt-6.3-astra:auto`), run in parallel on the
-  same diff with the same brief (correctness, decisions/acceptance drift, Windows/WSL behaviour, test gaps, security).
+- Every wave (a collection of merged tasks) gets an independent review before its PR merges, by Claude Opus
+  (`anthropic/claude-opus-5-5`) plus a second, cheaper GPT reviewer (Sol, once it is an approved subagent model), in
+  parallel on the same diff with the same brief (correctness, decisions/acceptance drift, Windows/WSL behaviour, test
+  gaps, security). GPT Astra (`openai-codex/gpt-6.3-astra:auto`) is expensive (one wave review used about a third of
+  the user's 5-hour quota): it reviews only at the end of a milestone, before the milestone's last PR merges.
 - Findings that make sense are fixed in the wave before merge; rejected ones are noted with the reason in the PR. If
   Astra hits a token or usage limit, stop it and proceed on the Opus review (which is always awaited); say so in the
   PR.
