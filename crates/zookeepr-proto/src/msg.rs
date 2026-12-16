@@ -568,6 +568,9 @@ pub struct TerminalInfo {
     #[serde(default)]
     pub worktree: String,
     pub kind: TerminalKind,
+    /// The harness key (`claude`, `codex`, `omp`, `pi`) of an agent terminal; absent for shells and commands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness: Option<String>,
     pub running: bool,
     /// Set once the program exited with a code.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -854,6 +857,7 @@ mod tests {
             cwd: "/tmp".into(),
             worktree: "/w/app".into(),
             kind: TerminalKind::Command,
+            harness: None,
             running: false,
             exit_code: Some(3),
             persistence: Persistence::Durable,
@@ -872,6 +876,13 @@ mod tests {
         let value = serde_json::to_value(&busy).unwrap();
         assert_eq!(value["foreground"], "sleep");
         assert_eq!(serde_json::from_value::<TerminalInfo>(value).unwrap(), busy);
+        let agent = TerminalInfo {
+            harness: Some("claude".into()),
+            ..busy
+        };
+        let value = serde_json::to_value(&agent).unwrap();
+        assert_eq!(value["harness"], "claude");
+        assert_eq!(serde_json::from_value::<TerminalInfo>(value).unwrap(), agent);
     }
 
     #[test]
@@ -885,6 +896,7 @@ mod tests {
             cwd: "/tmp".into(),
             worktree: "/home/u/app".into(),
             kind: TerminalKind::Shell,
+            harness: None,
             running: true,
             exit_code: None,
             persistence: Persistence::Durable,
