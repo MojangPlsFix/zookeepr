@@ -113,7 +113,8 @@ fn unbase64(text: &str) -> Option<Vec<u8>> {
     for group in text.as_bytes().chunks(4) {
         let mut bits = 0u32;
         for &c in group {
-            bits = (bits << 6) | sextet(c)?;
+            // `+` into the cleared low bits: `|` and `^` would be equivalent there.
+            bits = (bits << 6) + sextet(c)?;
         }
         out.extend_from_slice(&bits.to_be_bytes()[1..]);
     }
