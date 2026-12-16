@@ -8,9 +8,7 @@
 //! the codepoint, and it turns about the box centre as the mockups' `rotate()` does (c3:35). The rotation is the
 //! [`Spinner`] global, which the root view steps while a working glyph is visible (AC-STAT-05, AC-PERF-03).
 
-use gpui::{
-    App, Global, ParentElement as _, Styled as _, Transformation, div, px, radians, svg,
-};
+use gpui::{App, Global, ParentElement as _, Styled as _, Transformation, div, px, radians, svg};
 
 use crate::{
     ui::{
@@ -63,7 +61,13 @@ pub fn glyph(status: TabStatus, cx: &App) -> gpui::Div {
         .text_color(style.color);
     if style.animated {
         let turn = Transformation::rotate(radians(Spinner::get(cx).to_radians()));
-        return base.child(svg().data(LOADING_SVG).size(px(size)).text_color(style.color).with_transformation(turn));
+        return base.child(
+            svg()
+                .data(LOADING_SVG)
+                .size(px(size))
+                .text_color(style.color)
+                .with_transformation(turn),
+        );
     }
     match style.glyph {
         StatusGlyph::Icon(c) => base

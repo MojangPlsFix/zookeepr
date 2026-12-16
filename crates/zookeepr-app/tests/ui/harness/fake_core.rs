@@ -182,6 +182,8 @@ struct Expect {
     /// Folded projects and groups (`open = false`), by their tree keys.
     collapsed: Vec<String>,
     tabs: usize,
+    /// Tabs of the environment with an agent status.
+    agents: usize,
     /// Each seeded tab's screen text by the core's tab id: the active tab must show its own.
     screens: HashMap<String, Vec<String>>,
 }
@@ -301,14 +303,33 @@ impl FakeCore {
                     .any(|p| p.id == w.project && p.kind.as_deref() == Some("git"))
             })
             .count();
-        let cwd = expand(&current.path);
         let emit = test_bin("zk-emit");
-        for tab in &tabs {
+        // Every tab of the environment's worktrees, in the order their statuses changed (tabs without one first):
+        // each program reports its status (OSC 7501) as it starts, so the core's `since` follows the fixture's.
+        let mut seeded: Vec<&Tab> = base
+            .tab
+            .iter()
+            .filter(|t| worktrees.iter().any(|w| w.id == t.worktree))
+            .collect();
+        seeded.sort_by_key(|t| t.status.as_ref().map(|_| t.since.clone()));
+        let mut agents = 0;
+        for tab in &seeded {
+            let worktree = worktrees
+                .iter()
+                .find(|w| w.id == tab.worktree)
+                .unwrap_or_else(|| panic!("{base_id}: no worktree {}", tab.worktree));
+            let cwd = expand(&worktree.path);
             let mut screen = screen_path(&tab.screen);
             assert!(screen.is_file(), "{base_id}: no screen {}", screen.display());
-            if let Some(title) = &tab.osc_title {
-                // The program sets its title (OSC 0), then draws the fixture screen.
-                let mut bytes = format!("\x1b]0;{title}\x07").into_bytes();
+            let report = tab.status_report();
+            if tab.osc_title.is_some() || report.is_some() {
+                // The program sets its title (OSC 0) and reports its status, then draws the fixture screen.
+                let mut bytes = tab
+                    .osc_title
+                    .as_ref()
+                    .map(|title| format!("\x1b]0;{title}\x07").into_bytes())
+                    .unwrap_or_default();
+                bytes.extend(report.iter().flatten());
                 bytes.extend(std::fs::read(&screen).unwrap_or_else(|e| panic!("read {}: {e}", screen.display())));
                 let own = home.join("screens").join(format!("{}.vt", tab.id));
                 std::fs::create_dir_all(home.join("screens")).unwrap_or_else(|e| panic!("create screens: {e}"));
@@ -331,7 +352,24 @@ impl FakeCore {
                 .to_owned();
             let vt = std::fs::read_to_string(&screen).unwrap_or_else(|e| panic!("screen {}: {e}", screen.display()));
             screens.insert(id.clone(), screen_lines(&vt));
+            if tab.status.is_some() {
+                agents += 1;
+                client.await_status(&id);
+                if tab.seen == Some(true) {
+                    client.call("terminal.update", json!({ "id": id, "seen": true }));
+                }
+                // The next report lands on a later millisecond.
+                std::thread::sleep(Duration::from_millis(2));
+            }
             seed.ids.insert(tab.id.clone(), id);
+        }
+        // Each worktree's tabs in the fixture's order.
+        for worktree in &worktrees {
+            let own: Vec<&Tab> = base.tab.iter().filter(|t| t.worktree == worktree.id).collect();
+            for (order, tab) in own.iter().enumerate().skip_while(|_| own.len() < 2) {
+                let id = &seed.ids[&tab.id];
+                client.call("terminal.update", json!({ "id": id, "order": order }));
+            }
         }
         let ids = seed.ids;
         FakeCore {
@@ -343,6 +381,7 @@ impl FakeCore {
                 current: ids.get(&current.id).cloned(),
                 collapsed: seed.collapsed,
                 tabs: tabs.len(),
+                agents,
                 screens,
             },
             ids,
@@ -407,6 +446,23 @@ impl Client {
         match reply {
             Reply::Ok(value) => value,
             other => panic!("{method} {params}: {other:?}"),
+        }
+    }
+
+    /// Waits until terminal `id`'s program reported its status to the core.
+    fn await_status(&mut self, id: &str) {
+        let start = Instant::now();
+        loop {
+            let list = self.call("terminal.list", json!({}));
+            let listed = list.as_array().and_then(|tabs| tabs.iter().find(|t| t["id"] == id));
+            if listed.is_some_and(|t| !t["status"].is_null()) {
+                return;
+            }
+            assert!(
+                start.elapsed() < PATIENCE,
+                "FakeCore: {id} never reported its status: {list}"
+            );
+            std::thread::sleep(POLL);
         }
     }
 }
@@ -545,15 +601,16 @@ pub fn settle(driver: &mut Driver) {
             // An open new-worktree step is shown once `worktree.branches` answered (slower with per-call git on
             // Windows than the steps that open it).
             let branches = r.palette().is_some_and(|p| p.read(cx).palette().branches_pending());
+            let agents = r.terminals().iter().filter(|t| t.status.is_some()).count();
             (
                 r.phase(),
                 (tree.projects().len(), worktrees.len(), with_status),
-                r.tab_ids(cx).len(),
+                (r.tab_ids(cx).len(), agents),
                 (active, screen),
                 branches,
             )
         });
-        let (phase, (projects, worktrees, with_status), tabs, (active, screen), branches) = &state;
+        let (phase, (projects, worktrees, with_status), (tabs, agents), (active, screen), branches) = &state;
         let listed = (*projects, *worktrees, *with_status) == (expect.projects, expect.worktrees, expect.with_status);
         // A tab the scenario opened itself has no fixture screen: any painted text will do.
         let want = active.as_ref().and_then(|id| expect.screens.get(id));
@@ -561,7 +618,11 @@ pub fn settle(driver: &mut Driver) {
             let lines: Vec<&str> = text.lines().map(str::trim_end).collect();
             want.is_none_or(|want| want.iter().all(|line| lines.contains(&line.as_str())))
         });
-        let ready = *phase == Some(Phase::Connected) && listed && *tabs == expect.tabs && shown && !*branches;
+        let ready = *phase == Some(Phase::Connected)
+            && listed
+            && (*tabs, *agents) == (expect.tabs, expect.agents)
+            && shown
+            && !*branches;
         stable = if ready && last.as_ref() == Some(screen) {
             stable + 1
         } else {
@@ -574,12 +635,14 @@ pub fn settle(driver: &mut Driver) {
         assert!(
             start.elapsed() < PATIENCE,
             "{}: FakeCore state not shown: phase {phase:?}, projects {projects}/{}, worktrees {worktrees}/{} \
-             ({with_status}/{} with git status), tabs {tabs}/{}, screen {screen:?}, waiting for branches {branches}",
+             ({with_status}/{} with git status), tabs {tabs}/{}, agents {agents}/{}, screen {screen:?}, waiting for \
+             branches {branches}",
             driver.scenario,
             expect.projects,
             expect.worktrees,
             expect.with_status,
-            expect.tabs
+            expect.tabs,
+            expect.agents
         );
         std::thread::sleep(POLL);
     }

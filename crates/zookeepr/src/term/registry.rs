@@ -20,7 +20,7 @@ use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::frame::{CloseReason, Frame, Kind, Payload};
 use zookeepr_proto::handshake::Role;
 use zookeepr_proto::ids::TerminalId;
-use zookeepr_proto::model::{AgentStatus, Creator, EnvPath, TermKind, TermState, TerminalRec};
+use zookeepr_proto::model::{AgentStatus, Creator, EnvPath, StatusView, TermKind, TermState, TerminalRec};
 use zookeepr_proto::msg::{
     AttachResult, Display, EventBody, RecordKind, Settings, TerminalAttach, TerminalClosed, TerminalInfo, TerminalKind,
     TerminalNew, TerminalRead, TerminalTarget, TerminalText,
@@ -684,6 +684,7 @@ fn record(id: &TerminalId, info: &Info, facts: &Facts) -> TerminalInfo {
         exit_code: info.exit.and_then(|exit| exit.code),
         persistence: facts.persistence.get(),
         foreground: None,
+        status: status_view(&info.status),
     }
 }
 
@@ -713,7 +714,13 @@ fn dormant(rec: &TerminalRec, facts: &Facts) -> TerminalInfo {
         },
         persistence: facts.persistence.get(),
         foreground: None,
+        status: status_view(&rec.status),
     }
+}
+
+/// The record's status: none until the program first reported one.
+fn status_view(status: &AgentStatus) -> Option<StatusView> {
+    (status.seq > 0).then(|| status::view(status))
 }
 
 fn upsert(record: &TerminalInfo) -> EventBody {
