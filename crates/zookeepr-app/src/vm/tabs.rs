@@ -598,11 +598,6 @@ pub struct Tab {
 }
 
 impl Tab {
-    /// Text and icon ink: `fg_strong` on the active tab, else `muted` (AC-TABS-04).
-    pub fn tone(&self) -> Tone {
-        if self.active { Tone::FgStrong } else { Tone::Muted }
-    }
-
     /// The `tabs.tab:<id>` element id.
     pub fn element_id(&self) -> String {
         format!("tabs.tab:{}", self.id)
@@ -763,6 +758,18 @@ impl TabStrip {
         }
         self.hovered = hovered.then(|| id.to_string());
         true
+    }
+
+    /// Text and icon ink: `fg_strong` on the active tab, else `muted` (AC-TABS-04); a hovered inactive tab reads
+    /// `fg`, its only hover state (no fill, AC-TABS-05; accepted default 2026-12-16).
+    pub fn tone(&self, tab: &Tab) -> Tone {
+        if tab.active {
+            Tone::FgStrong
+        } else if self.hovered.as_deref() == Some(tab.id.as_str()) {
+            Tone::Fg
+        } else {
+            Tone::Muted
+        }
     }
 
     /// `×` shows on the active and the hovered tab (AC-TABS-05).

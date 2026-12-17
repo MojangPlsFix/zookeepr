@@ -171,7 +171,11 @@ impl RootView {
         };
         let Some(edit) = edit else { return false };
         self.editing.invoker = self.chrome_focus(window, cx);
-        let view = cx.new(|cx| EditModal::new(edit, cx));
+        let view = cx.new(|cx| {
+            let mut view = EditModal::new(edit, cx);
+            view.slide_in(cx);
+            view
+        });
         cx.subscribe_in(&view, window, |this, _, event: &ModalEvent, window, cx| {
             this.edit_event(event.clone(), window, cx);
         })

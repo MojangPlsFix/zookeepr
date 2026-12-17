@@ -16,6 +16,7 @@ use gpui::{
 };
 
 use crate::icons::Icon;
+use crate::ui::motion::{Slide, open_offset};
 use crate::ui::{
     fonts::{mono_font, ui_font},
     icon_picker, icons,
@@ -25,6 +26,7 @@ use crate::ui::{
 };
 use crate::vm::edit::{Edit, GLYPHS, Hsv, IconPick, Info, ModalKey, Outcome, Request, Stop};
 use crate::vm::keymap::{Chord, Key};
+use crate::vm::motion::OPEN_SLIDE_MS;
 
 /// `metrics.modal.*`.
 const WIDTH: f32 = 420.0;
@@ -99,6 +101,8 @@ pub struct EditModal {
     pub(crate) drag: Option<Drag>,
     /// Where the SV square and hue strip were painted.
     picker_bounds: icon_picker::PickerBounds,
+    /// The open slide (`motion.open_slide_ms`).
+    slide: Option<Slide>,
 }
 
 impl EventEmitter<ModalEvent> for EditModal {}
@@ -133,7 +137,13 @@ impl EditModal {
             focus: cx.focus_handle(),
             drag: None,
             picker_bounds: icon_picker::PickerBounds::default(),
+            slide: None,
         }
+    }
+
+    /// The modal opened: it slides in.
+    pub fn slide_in(&mut self, cx: &mut Context<Self>) {
+        self.slide = Slide::start(OPEN_SLIDE_MS, cx);
     }
 
     pub fn edit(&self) -> &Edit {
@@ -371,6 +381,7 @@ impl EditModal {
             .rounded(px(theme::RADIUS_MAX))
             .font(ui_font(if primary { 500 } else { 400 }))
             .text_color(color)
+            .hover(|s| s.bg(theme::FILL_HOVER))
             .child(label)
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.edit.set_focus(stop);
@@ -428,6 +439,8 @@ impl Render for EditModal {
             .child(self.button(Stop::Primary, window, cx));
         let modal = div()
             .id("modal")
+            .relative()
+            .top(px(-open_offset(self.slide.as_ref(), cx)))
             .role(Role::Dialog)
             .aria_label(SharedString::from(self.edit.title().to_owned()))
             .track_focus(&self.focus)

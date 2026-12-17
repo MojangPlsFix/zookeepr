@@ -20,7 +20,11 @@ impl RootView {
         }
         let page = Page::open(&self.skills_envs(cx));
         let read = page.connected();
-        let view = cx.new(|cx| SkillsView::new(page, cx));
+        let view = cx.new(|cx| {
+            let mut view = SkillsView::new(page, cx);
+            view.slide_in(cx);
+            view
+        });
         cx.subscribe_in(&view, window, |this, _, event: &SkillsEvent, window, cx| match event {
             SkillsEvent::Close => this.close_skills(window, cx),
             SkillsEvent::Run(command) => this.skills_command(command.clone(), window, cx),

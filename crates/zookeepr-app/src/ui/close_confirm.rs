@@ -13,6 +13,7 @@ use gpui::{
 };
 
 use crate::icons::Icon;
+use crate::ui::motion::{Slide, open_offset};
 use crate::ui::{
     fonts::ui_font,
     icons::icon,
@@ -20,6 +21,7 @@ use crate::ui::{
     theme,
 };
 use crate::vm::close::{Button, Dialog, DialogKey, DialogState, Resolution};
+use crate::vm::motion::OPEN_SLIDE_MS;
 
 // `metrics.dialog.*`.
 const WIDTH: f32 = 420.0;
@@ -56,6 +58,8 @@ pub struct ConfirmView {
     state: DialogState,
     focus: FocusHandle,
     resolved: bool,
+    /// The open slide (`motion.open_slide_ms`).
+    slide: Option<Slide>,
 }
 
 impl ConfirmView {
@@ -66,7 +70,13 @@ impl ConfirmView {
             dialog,
             focus: cx.focus_handle(),
             resolved: false,
+            slide: None,
         }
+    }
+
+    /// The dialog opened: it slides in.
+    pub fn slide_in(&mut self, cx: &mut Context<Self>) {
+        self.slide = Slide::start(OPEN_SLIDE_MS, cx);
     }
 
     pub fn dialog(&self) -> &Dialog {
@@ -190,6 +200,7 @@ impl ConfirmView {
                 .rounded(px(theme::RADIUS_MAX))
                 .text_size(px(BUTTON_SIZE))
                 .text_color(ink)
+                .hover(|s| s.bg(theme::FILL_HOVER))
                 .child(label)
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.activate(button, cx))),
             id,
@@ -239,10 +250,13 @@ impl Render for ConfirmView {
                     .then(|| self.button(Button::Alternate, window, cx)),
             )
             .child(self.button(Button::Confirm, window, cx));
+        let offset = open_offset(self.slide.as_ref(), cx);
         let option = self.dialog.option.clone().map(|label| self.option(label, window, cx));
         // Title and body are the dialog's accessible name and description (AC-A11Y-08).
         let dialog = div()
             .id("dialog")
+            .relative()
+            .top(px(-offset))
             .role(Role::AlertDialog)
             .aria_label(SharedString::from(self.dialog.title.clone()))
             .aria_description(SharedString::from(self.dialog.body.clone()))

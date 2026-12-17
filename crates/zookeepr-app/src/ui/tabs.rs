@@ -28,7 +28,7 @@ use crate::{
     icons::Icon,
     ui::{
         fonts::ui_font,
-        icons::icon,
+        icons::{icon, icon_hovered},
         root::UiZoom,
         status,
         test_ids::{ui_focus_id, ui_id},
@@ -64,6 +64,7 @@ const AFTER_TABS: isize = 1;
 fn tone_color(tone: Tone) -> Color {
     match tone {
         Tone::FgStrong => theme::FG_STRONG,
+        Tone::Fg => theme::FG,
         Tone::Muted => theme::MUTED,
         Tone::Faint => theme::FAINT,
         Tone::Blocked => theme::BLOCKED.color,
@@ -89,6 +90,9 @@ fn text_width(window: &Window, text: &str, size: f32) -> f32 {
         .shape_line(SharedString::from(text.to_string()), px(size), &[run], None);
     f32::from(line.width)
 }
+
+/// The tab `×`'s hover group: its glyph turns `fg_strong` under the pointer.
+const CLOSE_GROUP: &str = "tabs.tab.close";
 
 /// `icon` centred in a `size` box.
 fn glyph(asset: Icon, size: f32, color: Color) -> gpui::Div {
@@ -266,7 +270,7 @@ impl Tabs {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let tab = &self.model.tabs()[index];
-        let ink = tone_color(tab.tone());
+        let ink = tone_color(self.model.tone(tab));
         let id = tab.id.clone();
         let element_id = tab.element_id();
         let handle = self
@@ -282,7 +286,20 @@ impl Tabs {
         let close = shows_close.then(|| {
             let close_id = id.clone();
             ui_id(
-                glyph(Icon::Close, ICON_SMALL, theme::MUTED)
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .size(px(ICON_SMALL))
+                    .group(CLOSE_GROUP)
+                    .child(icon_hovered(
+                        Icon::Close,
+                        ICON_SMALL,
+                        theme::MUTED,
+                        CLOSE_GROUP,
+                        theme::FG_STRONG,
+                    ))
                     .id(SharedString::from(format!("tabs.tab.close:{id}")))
                     .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                         cx.stop_propagation();
@@ -457,6 +474,7 @@ impl Tabs {
                 .justify_center()
                 .w(px(COLLAPSED_TOGGLE_WIDTH))
                 .h_full()
+                .hover(|s| s.bg(theme::FILL_HOVER))
                 .child(toggle)
                 .tooltip(|_, cx| tooltip(TOOLTIP_SHOW_PANEL, cx)),
             "tabs.show_panel",
@@ -547,6 +565,7 @@ impl Render for Tabs {
                 glyph(Icon::Add, ICON_SMALL, theme::MUTED)
                     .id("tabs.add")
                     .size(px(ADD_BUTTON))
+                    .hover(|s| s.bg(theme::FILL_HOVER))
                     .tooltip(|_, cx| tooltip(TOOLTIP_NEW_TAB, cx)),
                 "tabs.add",
                 TOOLTIP_NEW_TAB,

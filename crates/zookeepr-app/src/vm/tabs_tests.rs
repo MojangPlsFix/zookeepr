@@ -471,8 +471,8 @@ fn a_keyboard_focused_tab_scrolls_into_view() {
 fn active_tone_and_close() {
     let mut s = TabStrip::new(c3());
     let (active, zsh) = (s.tabs()[0].clone(), s.tabs()[1].clone());
-    assert_eq!(active.tone(), Tone::FgStrong);
-    assert_eq!(zsh.tone(), Tone::Muted);
+    assert_eq!(s.tone(&active), Tone::FgStrong);
+    assert_eq!(s.tone(&zsh), Tone::Muted);
     assert_eq!(s.active().map(|t| t.id.as_str()), Some("t_update_ui_plan"));
     assert_eq!(active.title, "Update UI plan");
     assert_eq!(zsh.element_id(), "tabs.tab:t_zsh");
@@ -481,6 +481,12 @@ fn active_tone_and_close() {
     assert!(s.hover("t_zsh", true));
     assert!(!s.hover("t_zsh", true));
     assert!(s.shows_close(&zsh));
+    assert_eq!(s.tone(&zsh), Tone::Fg, "a hovered tab brightens");
+    s.hover("t_update_ui_plan", true);
+    assert_eq!(s.tone(&active), Tone::FgStrong, "the active tab stays fg_strong");
+    assert_eq!(s.tone(&zsh), Tone::Muted);
+    s.hover("t_update_ui_plan", false);
+    s.hover("t_zsh", true);
     // Entering nvim before zsh's leave arrives: the late leave keeps nvim hovered.
     assert!(s.hover("t_nvim", true));
     assert!(!s.shows_close(&zsh));

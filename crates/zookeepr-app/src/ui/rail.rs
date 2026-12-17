@@ -52,6 +52,7 @@ pub fn usage_button_height(cx: &App) -> f32 {
 fn tone_color(tone: Tone) -> Color {
     match tone {
         Tone::FgStrong => theme::FG_STRONG,
+        Tone::Fg => theme::FG,
         Tone::Muted => theme::MUTED,
         Tone::Faint => theme::FAINT,
         Tone::Blocked => theme::BLOCKED.color,

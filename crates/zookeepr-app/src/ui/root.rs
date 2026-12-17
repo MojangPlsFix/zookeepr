@@ -100,6 +100,13 @@ pub use toasts::Toasts;
 
 /// `metrics.rail.width`: the rail, excluding its right hairline (D26).
 pub const RAIL_WIDTH: f32 = 44.0;
+
+/// A running panel slide: `opening` (expanding) or collapsing.
+struct PanelSlide {
+    opening: bool,
+    slide: crate::ui::motion::Slide,
+}
+
 /// `metrics.panel.head_height` = `metrics.strip.height` (R0: both 32 px, hairline at y = 31).
 pub const HEAD_HEIGHT: f32 = 32.0;
 /// `metrics.panel.head_padding_left` / `head_padding_right`.
@@ -437,6 +444,8 @@ pub struct RootView {
     editing: editing::Editing,
     /// The create/remove notice above the terminal (M2.U3, `term.notice`).
     notice: Option<crate::vm::remove::Notice>,
+    /// The panel's collapse or expand slide while it runs (`motion.panel_slide_ms`).
+    panel_slide: Option<PanelSlide>,
     /// The timers that show held status changes (AC-STAT-13).
     releases: status::Releases,
     /// The Attention strip, the Agents list and Go to session (M3.U1, M3.U2, M3.U11, M3.U13).
@@ -601,6 +610,7 @@ fn bar_action(
             .id(SharedString::from(id.clone()))
             .flex_none()
             .text_color(theme::FG)
+            .hover(|s| s.text_color(theme::FG_STRONG))
             .child(label)
             .on_click(on_click),
         id,

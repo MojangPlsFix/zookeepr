@@ -24,6 +24,7 @@ pub mod input_hold;
 pub mod jump;
 pub mod keymap;
 pub mod metrics;
+pub mod motion;
 pub mod new_worktree;
 pub mod palette;
 pub mod panel;

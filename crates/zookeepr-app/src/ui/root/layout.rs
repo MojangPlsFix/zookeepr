@@ -9,9 +9,11 @@ use gpui::{
 };
 
 use super::{RootView, UiZoom};
+use crate::ui::motion::Slide;
 use crate::ui::panel;
 use crate::vm::keymap::{KeyLayout, Keymap};
 use crate::vm::metrics::{CellMetrics, ZoomState, ZoomTarget};
+use crate::vm::motion::PANEL_SLIDE_MS;
 use crate::vm::panel::Press;
 use crate::vm::ui_state::{Rect, SAVE_DEBOUNCE_MS};
 use crate::vm::{panel as panel_vm, ui_state};
@@ -55,10 +57,15 @@ impl RootView {
     /// The panel's width as laid out: the running drag's, the stored one, or 0 while collapsed.
     pub(super) fn panel_width(&self) -> u32 {
         if self.ui.panel.visible {
-            self.resize.width(self.ui.panel.width)
+            self.shown_panel_width()
         } else {
             0
         }
+    }
+
+    /// The panel's width while it is drawn (also while it slides out).
+    pub(super) fn shown_panel_width(&self) -> u32 {
+        self.resize.width(self.ui.panel.width)
     }
 
     /// Restores the default width (double-click on the handle, `panel.reset_width`) and persists it.
@@ -149,6 +156,8 @@ impl RootView {
         self.resize.cancel();
         self.cancel_section_drag(cx);
         self.ui.panel.visible = !self.ui.panel.visible;
+        let opening = self.ui.panel.visible;
+        self.panel_slide = Slide::start(PANEL_SLIDE_MS, cx).map(|slide| super::PanelSlide { opening, slide });
         self.changed(cx);
         let label = self.worktree_label(cx);
         if let Some(s) = self.session.as_mut() {

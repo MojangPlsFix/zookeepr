@@ -22,6 +22,7 @@ use gpui::{
 };
 
 use crate::icons::Icon;
+use crate::ui::motion::{Slide, open_offset};
 use crate::ui::{
     fonts::{mono_font, ui_font},
     icons,
@@ -29,6 +30,7 @@ use crate::ui::{
     text_input::{TextInput, TextInputEvent, TextInputStyle},
     theme::{self, Color},
 };
+use crate::vm::motion::OPEN_SLIDE_MS;
 use crate::vm::{
     keymap::PaletteKey,
     new_worktree::Source,
@@ -87,6 +89,8 @@ pub struct PaletteView {
     scroll: ScrollHandle,
     /// The selection the list last scrolled into view, so a wheel scroll is not undone by the next render.
     scrolled_to: Option<usize>,
+    /// The open slide (`motion.open_slide_ms`), when the palette opened over nothing.
+    slide: Option<Slide>,
 }
 
 impl EventEmitter<PaletteEvent> for PaletteView {}
@@ -108,7 +112,13 @@ impl PaletteView {
             input,
             scroll: ScrollHandle::new(),
             scrolled_to: None,
+            slide: None,
         }
+    }
+
+    /// The palette opened over nothing: it slides in (a step replacing an open palette does not).
+    pub fn slide_in(&mut self, cx: &mut Context<Self>) {
+        self.slide = Slide::start(OPEN_SLIDE_MS, cx);
     }
 
     pub fn palette(&self) -> &Palette {
@@ -348,6 +358,8 @@ fn row(item: &PaletteItem, ranked: &Ranked, selected: bool, cx: &mut Context<Pal
     let clicked = key.to_owned();
     let el = el
         .id(SharedString::from(id.clone()))
+        // R2 on the other rows; the selected row keeps its fill.
+        .when(!selected, |d| d.hover(|s| s.bg(theme::FILL_HOVER)))
         .role(Role::ListBoxOption)
         .aria_label(SharedString::from(item.title.to_string()))
         .when_some(item.detail.as_ref(), |d, detail| {
@@ -472,6 +484,8 @@ impl Render for PaletteView {
         });
 
         let panel = div()
+            .relative()
+            .top(px(-open_offset(self.slide.as_ref(), cx)))
             .flex()
             .flex_col()
             .max_h_full()

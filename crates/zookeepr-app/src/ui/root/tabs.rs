@@ -348,7 +348,11 @@ impl RootView {
             .as_ref()
             .map(|s| s.env().spec.id.clone())
             .unwrap_or_default();
-        let view = cx.new(|cx| ConfirmView::new(dialog, cx));
+        let view = cx.new(|cx| {
+            let mut view = ConfirmView::new(dialog, cx);
+            view.slide_in(cx);
+            view
+        });
         cx.subscribe_in(&view, window, move |this, view, event: &ConfirmEvent, window, cx| {
             let ConfirmEvent::Resolved(resolution) = *event;
             // A dialog that already closed (dismissed) runs nothing.

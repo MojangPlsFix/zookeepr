@@ -156,7 +156,15 @@ impl RootView {
         self.chooser = None;
         self.start_prompt = None;
         self.go_to = None;
-        let view = cx.new(|cx| PaletteView::new(palette, cx));
+        // Over nothing it slides in; a step replacing an open palette stays put.
+        let fresh = self.palette.is_none();
+        let view = cx.new(|cx| {
+            let mut view = PaletteView::new(palette, cx);
+            if fresh {
+                view.slide_in(cx);
+            }
+            view
+        });
         cx.subscribe_in(&view, window, |this, _, event: &PaletteEvent, window, cx| match event {
             PaletteEvent::Complete(prefix) => {
                 if let Some(s) = this.session.as_mut() {

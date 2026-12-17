@@ -9,7 +9,6 @@ use zookeepr_proto::msg::TerminalInfo;
 
 use super::RootView;
 use crate::ui::status::Spinner;
-use crate::ui::window::AppConfig;
 use crate::vm::conn_state::Phase;
 use crate::vm::projects::tab_worktree;
 use crate::vm::resume;
@@ -130,10 +129,7 @@ impl RootView {
     /// tree, Agents, Attention, palette) is painted turning or still. A turning glyph needs no timer and no redraw:
     /// the window moves its sprite before each present.
     pub(super) fn sync_spinner(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let config = cx
-            .try_global::<AppConfig>()
-            .is_some_and(|c| c.config().ui.reduce_motion);
-        let reduced = status_vm::reduce_motion(cx.reduce_motion(), config);
+        let reduced = crate::ui::motion::reduced(cx);
         let shown = self.window.is_some() && window.is_visible();
         let turning = status_vm::spinner_turns(shown, reduced);
         if Spinner::turning(cx) != turning {

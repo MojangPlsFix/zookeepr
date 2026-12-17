@@ -4,7 +4,9 @@
 
 use std::borrow::Cow;
 
-use gpui::{AssetSource, IntoElement, SharedString, Styled as _, Svg, TimedTransformation, px, svg};
+use gpui::{
+    AssetSource, InteractiveElement as _, IntoElement, SharedString, Styled as _, Svg, TimedTransformation, px, svg,
+};
 
 use crate::{
     icons::{self, Icon},
@@ -37,6 +39,14 @@ pub fn application() -> gpui::Application {
 /// `icon` in a `size` px square, tinted `color`.
 pub fn icon(icon: Icon, size: f32, color: Color) -> impl IntoElement {
     ui_icon(square(icon.path(), size, color), icon.path())
+}
+
+/// [`icon`] that turns `hover` while the pointer is over its enclosing `group` (an icon button's own hover state).
+pub fn icon_hovered(icon: Icon, size: f32, color: Color, group: &'static str, hover: Color) -> impl IntoElement {
+    ui_icon(
+        square(icon.path(), size, color).group_hover(group, move |s| s.text_color(hover)),
+        icon.path(),
+    )
 }
 
 /// [`icon`] turned about its centre by `turn`: a fixed pose, or one the window moves before each present without a
