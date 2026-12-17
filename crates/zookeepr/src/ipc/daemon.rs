@@ -36,8 +36,10 @@ use super::server::Projects;
 
 type Ids = Box<dyn FnMut() -> u32 + Send>;
 
-/// How long an orderly stop waits for the daemon's children to end after the hang-up.
-const CHILD_GRACE: Duration = Duration::from_secs(2);
+/// How long an orderly stop waits for the daemon's children to end after the hang-up (Windows: the job ends what
+/// still runs when the daemon exits). Half of AC-CORE-17's 2 s for the terminals' processes to be gone: a program
+/// slow to take its `CTRL_CLOSE_EVENT` (a loaded machine) is ended by the job well within it, not at its edge.
+const CHILD_GRACE: Duration = Duration::from_secs(1);
 
 /// Windows test hook (E2E.md §2.13): the named Job Object `core serve` joins first, so the testkit's cleanup can
 /// kill the daemon's whole tree.
