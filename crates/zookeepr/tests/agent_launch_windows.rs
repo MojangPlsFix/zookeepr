@@ -36,7 +36,7 @@ fn launch_of(inst: &Instance, result: &Value) -> Value {
 }
 
 fn args(launch: &Value) -> Vec<String> {
-    serde_json::from_value(launch["argv"].clone()).unwrap()
+    zookeepr_testkit::fake_harness::launch_argv(launch)
 }
 
 fn daemon_pid(inst: &Instance) -> u64 {

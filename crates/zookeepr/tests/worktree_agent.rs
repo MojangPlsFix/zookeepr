@@ -66,7 +66,7 @@ fn create_with_agent_starts_immediately() {
     assert!(t.starts_with("t_"), "{r}");
     let path = r["worktree"]["path"].as_str().unwrap().to_owned();
     let launch = launch_of(&inst, &t);
-    let argv: Vec<String> = serde_json::from_value(launch["argv"].clone()).unwrap();
+    let argv = zookeepr_testkit::fake_harness::launch_argv(&launch);
     assert_eq!(
         (launch["name"].as_str(), argv.last().map(String::as_str)),
         (Some("claude"), Some("hi there"))

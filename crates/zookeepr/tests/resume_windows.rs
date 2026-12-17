@@ -45,7 +45,7 @@ fn no_duplicate_after_daemon_kill() {
     daemon.wait_exit(PATIENCE);
     inst.start_daemon_direct();
     let resumed = wait_for("the resume launch", PATIENCE, || launches(&inst, &t).get(1).cloned());
-    let args: Vec<String> = serde_json::from_value(resumed["argv"].clone()).unwrap();
+    let args: Vec<String> = zookeepr_testkit::fake_harness::launch_argv(&resumed);
     assert_eq!(
         (resumed["name"].as_str(), args),
         (Some("claude"), vec!["--resume".to_owned(), u])

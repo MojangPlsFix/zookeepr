@@ -167,6 +167,10 @@ pub fn invocation(harness: &str, argv: &[String]) -> Invocation {
                 inv.session = args.next().cloned();
             }
             (_, "--continue" | "-c") => inv.mode = Mode::Continue,
+            // Claude takes `--settings <json|file>`: its value is not the prompt.
+            ("claude", SETTINGS_FLAG) => {
+                args.next();
+            }
             _ if !arg.starts_with('-') => positional.push(arg.clone()),
             _ => {}
         }
@@ -194,6 +198,37 @@ pub fn last_session(log: &str, harness: &str, cwd: &Path) -> Option<String> {
 pub fn ctl_pipe_name(home: &Path, pid: u32) -> String {
     let digest = crate::fnv64(home.to_string_lossy().as_bytes()) as u32;
     format!(r"\\.\pipe\zk-fake-{digest:08x}-{pid}")
+}
+
+/// `--settings`: the launch-scoped statusline zookeepr adds to every Claude launch (M4.Q11, D48).
+const SETTINGS_FLAG: &str = "--settings";
+
+/// `argv` without the statusline injection: the `--settings <json>` pair of a Claude launch, whose JSON must be
+/// `{"statusLine":{"type":"command","command":"<exe> usage report-claude[ --chain <b64>]"}}`. Everything else, the
+/// prompt after `--` included, is returned untouched for exact comparison.
+#[track_caller]
+pub fn without_statusline(argv: Vec<String>) -> Vec<String> {
+    let Some(at) = argv.iter().take_while(|a| *a != "--").position(|a| a == SETTINGS_FLAG) else {
+        return argv;
+    };
+    let json = argv.get(at + 1).expect("--settings has a value");
+    let value: serde_json::Value = serde_json::from_str(json).expect("--settings is JSON");
+    let line = &value["statusLine"];
+    let command = line["command"].as_str().expect("a statusLine command");
+    assert_eq!(line["type"], "command", "{json}");
+    assert!(
+        command.contains(" usage report-claude") && value.as_object().is_some_and(|o| o.len() == 1),
+        "unexpected injected statusline: {json}"
+    );
+    let mut rest = argv;
+    rest.drain(at..at + 2);
+    rest
+}
+
+/// A fake launch record's `argv` (its arguments after the program name) without the statusline injection.
+#[track_caller]
+pub fn launch_argv(launch: &serde_json::Value) -> Vec<String> {
+    without_statusline(serde_json::from_value(launch["argv"].clone()).expect("launch argv"))
 }
 
 #[cfg(test)]
@@ -236,6 +271,14 @@ mod tests {
             (Mode::New, some("U"), some("fix it"))
         );
         assert_eq!(inv("claude", &["--resume", "U"]), (Mode::Resume, some("U"), None));
+        assert_eq!(
+            inv("claude", &["--session-id", "U", "--settings", "{}", "--", "fix it"]),
+            (Mode::New, some("U"), some("fix it"))
+        );
+        assert_eq!(
+            inv("claude", &["--resume", "U", "--settings", "{}"]),
+            (Mode::Resume, some("U"), None)
+        );
         assert_eq!(inv("claude", &["-r", "U", "--x"]), (Mode::Resume, some("U"), None));
         assert_eq!(inv("claude", &["--continue"]), (Mode::Continue, None, None));
         assert_eq!(inv("claude", &["-c", "go"]), (Mode::Continue, None, some("go")));
@@ -339,6 +382,26 @@ mod tests {
         assert_eq!(last_session(&log, "pi", a), some("2"));
         assert_eq!(last_session(&log, "omp", a), None);
         assert_eq!(last_session(&log, "claude", Path::new("/w/b")), some("3"));
+    }
+
+    #[test]
+    fn statusline_injection_is_stripped_and_nothing_else() {
+        let v = |items: &[&str]| items.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        let json = r#"{"statusLine":{"type":"command","command":"/z/zk usage report-claude"}}"#;
+        assert_eq!(
+            without_statusline(v(&["--session-id", "U", "--settings", json, "--", "--settings"])),
+            v(&["--session-id", "U", "--", "--settings"])
+        );
+        assert_eq!(without_statusline(v(&["--resume", "U"])), v(&["--resume", "U"]));
+    }
+
+    #[test]
+    #[should_panic(expected = "unexpected injected statusline")]
+    fn a_foreign_settings_value_is_refused() {
+        without_statusline(vec![
+            "--settings".into(),
+            r#"{"statusLine":{"type":"command","command":"x"}}"#.into(),
+        ]);
     }
 
     #[test]
