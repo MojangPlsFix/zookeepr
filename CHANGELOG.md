@@ -9,6 +9,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `install.ps1` (Windows) installs a release zip for the current user: it checks the zip against `SHA256SUMS`,
+  expands it to `%LOCALAPPDATA%\Programs\zookeepr`, adds a Start-menu shortcut (the toast identity `zookeepr.app`)
+  and starts the app. It refuses while `zookeepr-app.exe` runs, changes `PATH` only with `-AddToPath`, and
+  `-Uninstall` removes the install, shortcut, login entry and `PATH` entry (`-Purge` also deletes the settings and
+  state and stops the core first).
+- `install.sh` (Linux) installs a release tarball after checking `SHA256SUMS`: `~/.local/share/zookeepr`, a
+  `.desktop` entry and the hicolor icons; `--global` adds `~/.local/bin` links, `--uninstall [--purge]` removes them.
+  Nothing outside `~/.local/share` is written without `--global`, and `sudo` is never used.
 - The rail shows the selected environment's usage: each provider's icon over its most constrained percentage, in
   the warning colour from 80 % and the error colour from 90 %, with a tooltip naming its windows; a provider in
   error shows its icon alone and the tooltip says why. Clicking a usage button (or Enter on it) opens the usage

@@ -1,0 +1,235 @@
+#!/usr/bin/env bash
+# dist/install.sh against a fake release tarball (AC-PKG-14, AC-PKG-15, AC-PKG-25): checksum refusal, layout, desktop
+# entry, no write outside the data directory, opt-in links, upgrade and uninstall. Every case runs under a throwaway
+# HOME. `desktop-file-validate` is used when installed (CI_REQUIRE_DESKTOP_VALIDATE=1 makes its absence an error).
+# Run: ci/tests/install_sh.sh [case…]   (`just installers-check`)
+set -euo pipefail
+root=$(cd "$(dirname "$0")/../.." && pwd)
+installer=$root/dist/install.sh
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+fail=0
+bad() { echo "install_sh: FAIL: $case_name: $*" >&2; fail=1; }
+
+# A fake release: the tarball layout of AC-PKG-04 with stub binaries.
+ver=0.0.1
+make_release() { # DIR [VERSION-LABEL] [EXTRA-FILE]
+    local d=$1 label=${2:-v1} t
+    t=$d/tree
+    rm -rf "$d"
+    mkdir -p "$t/bin" "$t/share/applications" "$t/licenses"
+    printf '#!/bin/sh\necho "zookeepr-app %s"\n' "$label" >"$t/bin/zookeepr-app"
+    printf '#!/bin/sh\necho "zookeepr %s"\n' "$label" >"$t/bin/zookeepr"
+    chmod 0755 "$t/bin/"*
+    cp "$root/dist/zookeepr.desktop" "$t/share/applications/"
+    for s in 16x16 24x24 32x32 48x48 64x64 128x128 256x256; do
+        mkdir -p "$t/share/icons/hicolor/$s/apps"
+        printf 'png-%s' "$s" >"$t/share/icons/hicolor/$s/apps/zookeepr.png"
+    done
+    mkdir -p "$t/share/icons/hicolor/scalable/apps"
+    printf '<svg/>' >"$t/share/icons/hicolor/scalable/apps/zookeepr.svg"
+    echo licence >"$t/LICENSE"; echo notices >"$t/THIRD-PARTY-NOTICES"; echo mit >"$t/licenses/MIT.txt"
+    [[ -z ${3:-} ]] || echo extra >"$t/$3"
+    cp "$installer" "$d/install.sh"
+    tar -czf "$d/zookeepr-$ver-linux-x86_64.tar.gz" -C "$t" .
+    (cd "$d" && sha256sum "zookeepr-$ver-linux-x86_64.tar.gz" >SHA256SUMS)
+}
+
+# A fresh HOME with sentinel dotfiles; the stub sudo records any call.
+new_home() {
+    home=$work/home-$case_name
+    rm -rf "$home"; mkdir -p "$home/bin-stub"
+    echo 'export A=1' >"$home/.bashrc"; echo 'export B=2' >"$home/.profile"
+    printf '#!/bin/sh\necho "$@" >>"%s/sudo.log"\nexit 1\n' "$home" >"$home/bin-stub/sudo"
+    chmod +x "$home/bin-stub/sudo"
+}
+run() { # args… (HOME and XDG vars isolated)
+    env -i HOME="$home" PATH="$home/bin-stub:/usr/bin:/bin" TMPDIR="$work" bash "$@"
+}
+# snapshot of everything under HOME outside .local/share (paths, modes, content hashes)
+outside() {
+    (cd "$home" && find . -path ./.local/share -prune -o -path ./bin-stub -prune -o -path ./sudo.log -prune -o ! -path ./.local \
+        -printf '%p %m %y %s\n' | awk '$3 == "d" { $4 = "" } { print }' | sort
+     find . -path ./.local/share -prune -o -type f ! -path './bin-stub/*' ! -name sudo.log -print0 | sort -z | xargs -0 sha256sum)
+}
+share=.local/share
+
+tamper() { # FILE: invert one byte in the middle
+    local f=$1 n b
+    n=$(( $(stat -c %s "$f") / 2 ))
+    b=$(od -An -tu1 -j "$n" -N1 "$f")
+    # shellcheck disable=SC2059
+    printf "$(printf '\\x%02x' $(( (b ^ 255) & 255 )))" | dd of="$f" bs=1 seek="$n" conv=notrunc status=none
+}
+
+validate_desktop() {
+    if command -v desktop-file-validate >/dev/null 2>&1; then
+        desktop-file-validate "$1" || bad "desktop-file-validate rejects $1"
+    elif [[ ${CI_REQUIRE_DESKTOP_VALIDATE:-} == 1 ]]; then
+        bad "desktop-file-validate is not installed"
+    else
+        echo "install_sh: note: desktop-file-validate not installed, skipped" >&2
+    fi
+}
+
+case_rejects_checksum_mismatch() {
+    new_home; make_release "$work/rel-$case_name"
+    local rel=$work/rel-$case_name before out rc
+    tamper "$rel/zookeepr-$ver-linux-x86_64.tar.gz"
+    before=$(outside)
+    set +e; out=$(run "$rel/install.sh" 2>&1); rc=$?; set -e
+    ((rc != 0)) || bad "installed a tampered tarball: $out"
+    grep -q 'SHA256' <<<"$out" || bad "message names no SHA256: $out"
+    [[ ! -e $home/$share/zookeepr && ! -e $home/$share/applications ]] || bad "something was installed"
+    [[ $(outside) == "$before" ]] || bad "files outside the data dir changed"
+    # No entry for the archive, and a missing SHA256SUMS, refuse as well.
+    : >"$rel/SHA256SUMS"
+    run "$rel/install.sh" >/dev/null 2>&1 && bad "installed without an entry in SHA256SUMS"
+    rm "$rel/SHA256SUMS"
+    run "$rel/install.sh" >/dev/null 2>&1 && bad "installed without SHA256SUMS"
+    [[ ! -e $home/$share/zookeepr ]] || bad "something was installed without a checksum"
+}
+
+case_layout_desktop_entry_no_outside_writes() {
+    new_home; make_release "$work/rel-$case_name"
+    local rel=$work/rel-$case_name before d=$home/$share s
+    before=$(outside)
+    run "$rel/install.sh" >"$work/out-$case_name" 2>&1 || { bad "install failed: $(cat "$work/out-$case_name")"; return; }
+    for f in bin/zookeepr-app bin/zookeepr; do
+        [[ -x $d/zookeepr/$f && $(stat -c %a "$d/zookeepr/$f") == 755 ]] || bad "$f is not installed 0755"
+    done
+    for f in LICENSE THIRD-PARTY-NOTICES licenses/MIT.txt; do [[ -f $d/zookeepr/$f ]] || bad "$f missing"; done
+    local desk=$d/applications/zookeepr.desktop
+    [[ -f $desk ]] || { bad "no desktop file"; return; }
+    grep -qx "Exec=$d/zookeepr/bin/zookeepr-app" "$desk" || bad "Exec is not the absolute app path: $(grep ^Exec "$desk")"
+    grep -qx 'Icon=zookeepr' "$desk" || bad "Icon"
+    grep -qx 'Terminal=false' "$desk" || bad "Terminal"
+    validate_desktop "$desk"
+    for s in 16x16 24x24 32x32 48x48 64x64 128x128 256x256; do
+        [[ -f $d/icons/hicolor/$s/apps/zookeepr.png ]] || bad "icon $s"
+    done
+    [[ -f $d/icons/hicolor/scalable/apps/zookeepr.svg ]] || bad "scalable icon"
+    [[ $(outside) == "$before" ]] || bad "files outside the data dir changed"
+    [[ ! -e $home/.local/bin ]] || bad "created ~/.local/bin without --global"
+    [[ ! -e $home/sudo.log ]] || bad "sudo was invoked"
+    [[ ! -e $work/zookeepr-install.* ]] || bad "temp dir left behind"
+}
+
+case_default_install_not_on_path() {
+    new_home; make_release "$work/rel-$case_name"
+    run "$work/rel-$case_name/install.sh" >/dev/null 2>&1 || { bad "install failed"; return; }
+    env -i HOME="$home" PATH=/usr/bin:/bin bash -lc 'command -v zookeepr' >/dev/null 2>&1 && bad "zookeepr is on PATH"
+    [[ ! -e $home/.local/bin/zookeepr ]] || bad "link without --global"
+}
+
+case_global_symlinks_opt_in() {
+    new_home; make_release "$work/rel-$case_name"
+    local rel=$work/rel-$case_name d=$home/$share/zookeepr b=$home/.local/bin
+    run "$rel/install.sh" --global >/dev/null 2>&1 || { bad "install --global failed"; return; }
+    run "$rel/install.sh" --global >/dev/null 2>&1 || { bad "second --global install failed"; return; }
+    for n in zookeepr zookeepr-app; do
+        [[ -L $b/$n && $(readlink "$b/$n") == "$d/bin/$n" ]] || bad "$n is not a link to the installed binary"
+    done
+    [[ $("$b/zookeepr") == "zookeepr v1" ]] || bad "the link does not run the binary"
+    run "$rel/install.sh" --uninstall >/dev/null 2>&1 || bad "uninstall failed"
+    [[ ! -e $b/zookeepr && ! -L $b/zookeepr && ! -L $b/zookeepr-app ]] || bad "uninstall left links"
+    [[ ! -e $d ]] || bad "uninstall left $d: $(find "$d")"
+    [[ ! -e $home/$share/applications/zookeepr.desktop && ! -e $home/$share/icons ]] || bad "uninstall left desktop entry or icons"
+    # A foreign file or a foreign link is left alone on install and on uninstall.
+    run "$rel/install.sh" >/dev/null 2>&1
+    mkdir -p "$b"; echo mine >"$b/zookeepr"; ln -s /etc/hostname "$b/zookeepr-app"
+    run "$rel/install.sh" --global >/dev/null 2>&1 || bad "install --global next to foreign files failed"
+    [[ $(cat "$b/zookeepr") == mine && $(readlink "$b/zookeepr-app") == /etc/hostname ]] || bad "install touched foreign files"
+    run "$rel/install.sh" --uninstall >/dev/null 2>&1
+    [[ $(cat "$b/zookeepr") == mine && $(readlink "$b/zookeepr-app") == /etc/hostname ]] || bad "uninstall touched foreign files"
+}
+
+case_upgrade_keeps_core_and_drops_stale() {
+    new_home
+    local rel1=$work/rel1-$case_name rel2=$work/rel2-$case_name d=$home/$share/zookeepr
+    make_release "$rel1" v1
+    run "$rel1/install.sh" >/dev/null 2>&1 || { bad "install 1 failed"; return; }
+    mkdir -p "$d/core/0.0.1-abcd1234"; echo core >"$d/core/0.0.1-abcd1234/zookeepr"
+    # The tarball of the next release: its binary replaces the old by rename (a running one is never overwritten).
+    make_release "$rel2" v2
+    local ino; ino=$(stat -c %i "$d/bin/zookeepr")
+    run "$rel2/install.sh" >/dev/null 2>&1 || { bad "upgrade failed"; return; }
+    [[ $("$d/bin/zookeepr") == "zookeepr v2" ]] || bad "binary not upgraded"
+    [[ $(stat -c %i "$d/bin/zookeepr") != "$ino" ]] || bad "binary overwritten in place"
+    [[ $(cat "$d/core/0.0.1-abcd1234/zookeepr") == core ]] || bad "upgrade touched core/"
+    run "$rel2/install.sh" --uninstall >/dev/null 2>&1
+    [[ $(cat "$d/core/0.0.1-abcd1234/zookeepr") == core ]] || bad "uninstall removed core/"
+    [[ ! -e $d/bin ]] || bad "uninstall left bin/"
+}
+
+case_stale_file_dropped_on_upgrade() {
+    new_home
+    local rel1=$work/rel1-$case_name rel2=$work/rel2-$case_name d=$home/$share/zookeepr
+    make_release "$rel1" v1
+    mkdir -p "$rel1/tree/licenses"; echo old >"$rel1/tree/licenses/OLD.txt"
+    tar -czf "$rel1/zookeepr-$ver-linux-x86_64.tar.gz" -C "$rel1/tree" .
+    (cd "$rel1" && sha256sum "zookeepr-$ver-linux-x86_64.tar.gz" >SHA256SUMS)
+    run "$rel1/install.sh" >/dev/null 2>&1 || { bad "install 1 failed"; return; }
+    [[ -f $d/licenses/OLD.txt ]] || bad "setup: OLD.txt missing"
+    make_release "$rel2" v2
+    run "$rel2/install.sh" >/dev/null 2>&1 || { bad "upgrade failed"; return; }
+    [[ ! -e $d/licenses/OLD.txt && -f $d/licenses/MIT.txt ]] || bad "stale licence file kept or new one missing"
+}
+
+case_home_with_spaces() {
+    new_home; make_release "$work/rel-$case_name"
+    local h="$work/ho me-$case_name"
+    rm -rf "$h"; mkdir -p "$h"; home=$h
+    run "$work/rel-$case_name/install.sh" >/dev/null 2>&1 || { bad "install failed"; return; }
+    grep -qx "Exec=\"$h/$share/zookeepr/bin/zookeepr-app\"" "$h/$share/applications/zookeepr.desktop" || bad "Exec not quoted: $(grep ^Exec "$h/$share/applications/zookeepr.desktop")"
+    validate_desktop "$h/$share/applications/zookeepr.desktop"
+}
+
+case_sources_extracted_tree_and_download() {
+    new_home; make_release "$work/rel-$case_name"
+    local rel=$work/rel-$case_name out
+    # The extracted tarball: the script beside bin/ installs it, saying that nothing was verified.
+    rm "$rel/zookeepr-$ver-linux-x86_64.tar.gz" "$rel/SHA256SUMS"; cp "$installer" "$rel/tree/install.sh"
+    out=$(run "$rel/tree/install.sh" 2>&1) || { bad "install from the extracted tree failed: $out"; return; }
+    grep -q 'without a checksum' <<<"$out" || bad "no notice about the missing checksum"
+    [[ $("$home/$share/zookeepr/bin/zookeepr") == "zookeepr v1" ]] || bad "tree install did not install"
+    run "$rel/tree/install.sh" --uninstall >/dev/null 2>&1
+    # --version with a local base URL: downloads the archive and SHA256SUMS, verifies.
+    make_release "$rel"
+    run "$work/rel-$case_name/install.sh" --version "v$ver" --base-url "file://$rel" >/dev/null 2>&1 || bad "download install failed"
+    [[ -x $home/$share/zookeepr/bin/zookeepr ]] || bad "download install installed nothing"
+    run "$rel/install.sh" --uninstall >/dev/null 2>&1
+    tamper "$rel/zookeepr-$ver-linux-x86_64.tar.gz"
+    out=$(run "$rel/install.sh" --version "$ver" --base-url "file://$rel" 2>&1) && bad "installed a tampered download"
+    grep -q SHA256 <<<"$out" || bad "download mismatch message: $out"
+    [[ ! -e $home/$share/zookeepr/bin ]] || bad "tampered download installed"
+    # Nothing to install from: usage error.
+    mkdir "$work/empty-$case_name"; cp "$installer" "$work/empty-$case_name/"
+    run "$work/empty-$case_name/install.sh" >/dev/null 2>&1 && bad "installed from nothing"
+}
+
+case_purge_and_autostart() {
+    new_home; make_release "$work/rel-$case_name"
+    local rel=$work/rel-$case_name
+    run "$rel/install.sh" >/dev/null 2>&1 || { bad "install failed"; return; }
+    mkdir -p "$home/.local/state/zookeepr" "$home/.config/zookeepr" "$home/.config/autostart" "$home/$share/zookeepr/core/x"
+    echo s >"$home/.local/state/zookeepr/ui.json"; echo c >"$home/.config/zookeepr/config.toml"
+    printf '[Desktop Entry]\nX-Zookeepr-Managed=true\n' >"$home/.config/autostart/zookeepr.desktop"
+    run "$rel/install.sh" --uninstall >/dev/null 2>&1 || bad "uninstall failed"
+    [[ -f $home/.local/state/zookeepr/ui.json && -f $home/.config/zookeepr/config.toml && -d $home/$share/zookeepr/core/x ]] || bad "uninstall removed data"
+    [[ ! -e $home/.config/autostart/zookeepr.desktop ]] || bad "managed autostart entry kept"
+    printf '[Desktop Entry]\nExec=mine\n' >"$home/.config/autostart/zookeepr.desktop"
+    run "$rel/install.sh" >/dev/null 2>&1; run "$rel/install.sh" --uninstall --purge >/dev/null 2>&1 || bad "purge failed"
+    [[ ! -e $home/.local/state/zookeepr && ! -e $home/.config/zookeepr && ! -e $home/$share/zookeepr ]] || bad "purge left data"
+    [[ -f $home/.config/autostart/zookeepr.desktop ]] || bad "purge removed the user's own autostart file"
+}
+
+cases=("$@")
+((${#cases[@]})) || mapfile -t cases < <(declare -F | sed -n 's/^declare -f case_//p')
+for c in "${cases[@]}"; do
+    case_name=$c
+    echo "install_sh: $c"
+    "case_$c" || true   # a case ends on `run … && bad` lists; its checks are the verdict
+done
+((fail == 0)) && echo "install_sh: ok (${#cases[@]} cases)"
+exit "$fail"

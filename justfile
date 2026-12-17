@@ -804,6 +804,19 @@ boundary-check:
 ci-lint:
     {{ python }} ci/ci-lint.py
 
+# Checksum refusal, layout, shortcut AUMID, PATH opt-in, upgrade, uninstall and -Purge of dist/install.ps1 (Windows
+# PowerShell 5.1 and pwsh 7, a scratch profile and HKCU key; takes minutes) or dist/install.sh against a fake release.
+# ci/tests/install_ps1.ps1 and install_sh.sh; AC-PKG-07 … 15, 25.
+[group('check')]
+[unix]
+installers-check:
+    ci/tests/install_sh.sh
+
+[group('check')]
+[windows]
+installers-check:
+    powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File ci/tests/install_ps1.ps1
+
 # ---- performance (M1.X2) ----------------------------------------------------------------------------------------
 
 # Release run of the `#[ignore]` M1 budget rows (tests/perf_m1/): writes the Linux or (on Windows) the Windows block of
