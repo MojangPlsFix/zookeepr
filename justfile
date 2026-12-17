@@ -107,7 +107,7 @@ build *args:
 # Fully static musl `zookeepr` (release); C code compiles with `zig cc` (PLAN §Linux build).
 [group('build')]
 build-musl *args:
-    CC_x86_64_unknown_linux_musl="zig cc -target x86_64-linux-musl" cargo build --release --locked --target x86_64-unknown-linux-musl -p zookeepr {{ args }}
+    CC_x86_64_unknown_linux_musl="$PWD/ci/zig-cc-musl.sh" cargo build --release --locked --target x86_64-unknown-linux-musl -p zookeepr {{ args }}
 
 # Run zookeepr-app under WSLg with an isolated dev home (never your real one).
 [group('run')]
