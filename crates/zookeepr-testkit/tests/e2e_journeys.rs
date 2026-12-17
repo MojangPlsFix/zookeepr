@@ -7,6 +7,8 @@
 mod app_steps;
 #[path = "journeys/e2e_01.rs"]
 mod e2e_01;
+#[path = "journeys/e2e_02.rs"]
+mod e2e_02;
 #[path = "journeys/e2e_03.rs"]
 mod e2e_03;
 #[path = "journeys/e2e_04.rs"]
