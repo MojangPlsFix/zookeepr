@@ -71,6 +71,11 @@ impl RootView {
                 if let Some(i) = s.envs.iter().position(|e| e.spec.id == id)
                     && i != s.selected
                 {
+                    // What the old environment had open goes with it: dialogs, the Edit modal and the palette
+                    // close as Cancel, and its notice is cleared, so nothing confirms against the new one.
+                    let dismissed = self.dismiss_overlays(cx);
+                    self.notice = None;
+                    let Some(s) = self.session.as_mut() else { return };
                     s.selected = i;
                     s.active = None;
                     *s.tab_wire.borrow_mut() = s.envs[i].wire().cloned();
@@ -80,6 +85,9 @@ impl RootView {
                     self.refresh_phase(window, cx);
                     self.refresh_tabs(window, cx);
                     self.push_views(window, cx);
+                    if dismissed {
+                        self.focus_terminal(window, cx);
+                    }
                 }
             }
             RailAction::OpenSettings => {

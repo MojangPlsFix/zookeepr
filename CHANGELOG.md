@@ -9,6 +9,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Palette rows, including the `⋯` row menus and the new-tab chooser, can be clicked: a click chooses the row as
+  Enter does. A click on the dimmed area around the palette, a dialog or the Edit modal now only closes it; before,
+  the click also reached the rail, tabs or tree underneath (switching environment or opening Go to session).
+- A dialog, the Edit modal or the palette closes, as Cancel, when the visible tab or environment changes under it
+  (Go to session, `terminal new --focus`, a notification click) or when the tab, worktree or project it asks about
+  goes away. A confirmed action always goes to the environment the dialog was opened in, and a notice never
+  outlives an environment switch.
 - `agent wait` no longer misses a turn end that is over before it looks (a short blocked spell, an exit followed by
   a resume), no longer returns `interrupted` or `cleared` for an earlier turn, keeps waiting on an agent whose
   resume is retrying instead of answering `exited`, accepts `current` among its terminals, and stops when its caller

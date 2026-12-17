@@ -1,0 +1,379 @@
+use super::*;
+use crate::vm::rail::{EnvIcon, Tooltip};
+
+fn facts<'a>(harness: Harness, status: Option<TabStatus>, child: Option<&'a str>) -> TabFacts<'a> {
+    TabFacts {
+        id: "t_1",
+        harness,
+        status,
+        running: true,
+        foreground_child: child,
+        worktree: "Login rework",
+    }
+}
+
+fn confirm(decision: TabClose) -> Dialog {
+    match decision {
+        TabClose::Confirm(d) => d,
+        other => panic!("expected a confirmation, got {other:?}"),
+    }
+}
+
+fn close_now() -> TabClose {
+    TabClose::Now(Action::CloseTab { id: "t_1".into() })
+}
+
+#[test]
+fn idle_shell_closes_at_once_and_shell_child_asks() {
+    assert_eq!(tab_close(&facts(Harness::Shell, None, None)), close_now());
+    assert_eq!(tab_close(&facts(Harness::Shell, None, Some(""))), close_now());
+    let d = confirm(tab_close(&facts(Harness::Shell, None, Some("nvim"))));
+    assert_eq!(d.title, "Close a running program?");
+    assert_eq!(
+        d.body,
+        "nvim is still running in Login rework. Closing the tab stops it."
+    );
+    assert_eq!(d.confirm, "Close tab");
+    assert_eq!(d.action, Action::CloseTab { id: "t_1".into() });
+}
+
+#[test]
+fn working_and_blocked_agents_ask_with_the_mockup_copy() {
+    let d = confirm(tab_close(&facts(Harness::Codex, Some(TabStatus::Working), None)));
+    assert_eq!(d.title, "Close a working agent?");
+    assert_eq!(
+        d.body,
+        "Codex is still working in Login rework. Closing the tab stops it."
+    );
+    assert_eq!(d.confirm, "Close tab");
+    let d = confirm(tab_close(&facts(Harness::Claude, Some(TabStatus::Blocked), None)));
+    assert_eq!(d.title, "Close a blocked agent?");
+    assert_eq!(
+        d.body,
+        "Claude Code is waiting for input in Login rework. Closing the tab stops it."
+    );
+    for status in [
+        None,
+        Some(TabStatus::Idle),
+        Some(TabStatus::Done),
+        Some(TabStatus::Error),
+        Some(TabStatus::Resuming),
+    ] {
+        assert_eq!(tab_close(&facts(Harness::Omp, status, None)), close_now(), "{status:?}");
+    }
+    // A foreground child of an agent tab is the agent's own business.
+    assert_eq!(tab_close(&facts(Harness::Pi, None, Some("node"))), close_now());
+}
+
+#[test]
+fn an_exited_tab_never_asks() {
+    let mut shell = facts(Harness::Shell, None, Some("nvim"));
+    shell.running = false;
+    assert_eq!(tab_close(&shell), close_now());
+    let mut agent = facts(Harness::Codex, Some(TabStatus::Working), None);
+    agent.running = false;
+    assert_eq!(tab_close(&agent), close_now());
+}
+
+#[test]
+fn quit_stop_dialog_has_the_destructive_structure() {
+    let d = quit_stop_dialog();
+    assert_eq!(d.title, "Quit and stop all terminals?");
+    assert_eq!(
+        d.body,
+        "Every terminal in every environment stops and its program ends."
+    );
+    assert_eq!(d.confirm, "Stop all terminals");
+    assert_eq!(d.action, Action::QuitAndStop);
+}
+
+#[test]
+fn dialog_focus_and_keys() {
+    let mut s = DialogState::default();
+    assert_eq!(s.focus(), Button::Cancel);
+    // Enter on the default keeps the tab (AC-MODAL-28).
+    assert_eq!(s.clone().handle(DialogKey::Enter), Some(Resolution::Cancelled));
+    assert_eq!(s.handle(DialogKey::Escape), Some(Resolution::Cancelled));
+    // Tab moves to the action, Enter confirms.
+    assert_eq!(s.handle(DialogKey::Next), None);
+    assert_eq!(s.focus(), Button::Confirm);
+    assert_eq!(s.clone().handle(DialogKey::Enter), Some(Resolution::Confirmed));
+    assert_eq!(s.handle(DialogKey::Escape), Some(Resolution::Cancelled));
+    // Tab and Shift+Tab wrap; the arrows stop at the ends.
+    s.handle(DialogKey::Next);
+    assert_eq!(s.focus(), Button::Cancel);
+    s.handle(DialogKey::Prev);
+    assert_eq!(s.focus(), Button::Confirm);
+    s.handle(DialogKey::Prev);
+    assert_eq!(s.focus(), Button::Cancel);
+    s.handle(DialogKey::Left);
+    assert_eq!(s.focus(), Button::Cancel);
+    s.handle(DialogKey::Right);
+    assert_eq!(s.focus(), Button::Confirm);
+    s.handle(DialogKey::Right);
+    assert_eq!(s.focus(), Button::Confirm);
+    s.handle(DialogKey::Left);
+    assert_eq!(s.focus(), Button::Cancel);
+    // Clicks.
+    assert_eq!(s.activate(Button::Confirm), Resolution::Confirmed);
+    assert_eq!(s.focus(), Button::Confirm);
+    assert_eq!(s.activate(Button::Cancel), Resolution::Cancelled);
+    assert_eq!(s.focus(), Button::Cancel);
+    // Without an alternate action the state has two buttons.
+    assert_eq!(DialogState::of(&quit_stop_dialog()), DialogState::default());
+}
+
+#[test]
+fn three_button_dialog_walks_cancel_alternate_confirm() {
+    let mut dialog = quit_stop_dialog();
+    dialog.alternate = Some(Box::new(Alternate {
+        label: "Other".into(),
+        action: Action::QuitAndStop,
+    }));
+    let mut s = DialogState::of(&dialog);
+    assert_eq!(s.focus(), Button::Cancel);
+    let walk = |s: &mut DialogState, key| {
+        assert_eq!(s.handle(key), None);
+        s.focus()
+    };
+    assert_eq!(walk(&mut s, DialogKey::Next), Button::Alternate);
+    assert_eq!(walk(&mut s, DialogKey::Next), Button::Confirm);
+    assert_eq!(walk(&mut s, DialogKey::Next), Button::Cancel);
+    assert_eq!(walk(&mut s, DialogKey::Prev), Button::Confirm);
+    assert_eq!(walk(&mut s, DialogKey::Prev), Button::Alternate);
+    assert_eq!(walk(&mut s, DialogKey::Left), Button::Cancel);
+    assert_eq!(walk(&mut s, DialogKey::Left), Button::Cancel);
+    assert_eq!(walk(&mut s, DialogKey::Right), Button::Alternate);
+    assert_eq!(s.clone().handle(DialogKey::Enter), Some(Resolution::Alternate));
+    assert_eq!(walk(&mut s, DialogKey::Right), Button::Confirm);
+    assert_eq!(walk(&mut s, DialogKey::Right), Button::Confirm);
+    assert_eq!(s.activate(Button::Alternate), Resolution::Alternate);
+    assert_eq!(s.focus(), Button::Alternate);
+}
+
+#[test]
+fn checkbox_follows_the_buttons_and_toggles() {
+    let mut dialog = quit_stop_dialog();
+    dialog.option = Some("Also".into());
+    let mut s = DialogState::of(&dialog);
+    assert!(!s.checked());
+    let walk = |s: &mut DialogState, key| {
+        assert_eq!(s.handle(key), None);
+        s.focus()
+    };
+    assert_eq!(walk(&mut s, DialogKey::Next), Button::Confirm);
+    assert_eq!(walk(&mut s, DialogKey::Next), Button::Option);
+    // The arrows stay on the checkbox; Space and Enter toggle it.
+    assert_eq!(walk(&mut s, DialogKey::Left), Button::Option);
+    assert_eq!(walk(&mut s, DialogKey::Right), Button::Option);
+    assert_eq!(walk(&mut s, DialogKey::Space), Button::Option);
+    assert!(s.checked());
+    assert_eq!(walk(&mut s, DialogKey::Enter), Button::Option);
+    assert!(!s.checked());
+    assert_eq!(walk(&mut s, DialogKey::Next), Button::Cancel);
+    assert_eq!(walk(&mut s, DialogKey::Prev), Button::Option);
+    assert_eq!(s.handle(DialogKey::Escape), Some(Resolution::Cancelled));
+    // Space on a button activates it.
+    assert_eq!(walk(&mut s, DialogKey::Prev), Button::Confirm);
+    assert_eq!(s.handle(DialogKey::Space), Some(Resolution::Confirmed));
+    s.toggle();
+    assert_eq!((s.focus(), s.checked()), (Button::Option, true));
+    assert_eq!(s.activate(Button::Option), Resolution::Cancelled);
+    // With an alternate: Cancel, alternate, action, checkbox.
+    dialog.alternate = Some(Box::new(Alternate {
+        label: "Other".into(),
+        action: Action::QuitAndStop,
+    }));
+    let mut s = DialogState::of(&dialog);
+    assert_eq!(walk(&mut s, DialogKey::Prev), Button::Option);
+    assert_eq!(walk(&mut s, DialogKey::Prev), Button::Confirm);
+    assert_eq!(walk(&mut s, DialogKey::Prev), Button::Alternate);
+    // Other dialogs' actions ignore the checkbox.
+    assert_eq!(
+        dialog.action_for(Resolution::Confirmed, true),
+        Some(Action::QuitAndStop)
+    );
+}
+
+#[test]
+fn dialog_key_from_chord_is_exact() {
+    let c = |t: &str| Chord::parse(t).unwrap_or_else(|| panic!("chord {t}"));
+    assert_eq!(DialogKey::from_chord(c("Enter")), Some(DialogKey::Enter));
+    assert_eq!(DialogKey::from_chord(c("Escape")), Some(DialogKey::Escape));
+    assert_eq!(DialogKey::from_chord(c("Tab")), Some(DialogKey::Next));
+    assert_eq!(DialogKey::from_chord(c("Shift+Tab")), Some(DialogKey::Prev));
+    assert_eq!(DialogKey::from_chord(c("Left")), Some(DialogKey::Left));
+    assert_eq!(DialogKey::from_chord(c("Right")), Some(DialogKey::Right));
+    assert_eq!(DialogKey::from_chord(c("Space")), Some(DialogKey::Space));
+    assert_eq!(DialogKey::from_chord(c("Ctrl+Space")), None);
+    for other in [
+        "Ctrl+Enter",
+        "Shift+Enter",
+        "Alt+Escape",
+        "Ctrl+Tab",
+        "Ctrl+Shift+Tab",
+        "Alt+Shift+Tab",
+        "Ctrl+Shift+W",
+        "Ctrl+Left",
+        "Shift+Right",
+        "Up",
+        "Down",
+        "A",
+    ] {
+        assert_eq!(DialogKey::from_chord(c(other)), None, "{other}");
+    }
+}
+
+#[test]
+fn exit_zero_closes_other_exits_stay() {
+    assert_eq!(on_exit(Some(0)), ExitOutcome::CloseTab);
+    for (code, text) in [
+        (Some(1), "Exited with code 1"),
+        (Some(-1), "Exited with code -1"),
+        (None, "Exited"),
+    ] {
+        assert_eq!(
+            on_exit(code),
+            ExitOutcome::Keep(ExitedBanner {
+                text: text.into(),
+                actions: ["Restart", "Close tab"],
+            })
+        );
+    }
+}
+
+#[test]
+fn window_close_destroys_and_keeps_the_tray_client() {
+    let with_tray = on_window_close(TrayHost::Present);
+    assert!(with_tray.destroy_window && with_tray.release_gpu);
+    assert!(with_tray.keep_events && !with_tray.exit_app && !with_tray.stop_cores);
+    let without = on_window_close(TrayHost::Absent);
+    assert!(without.destroy_window && without.release_gpu);
+    assert!(!without.keep_events && without.exit_app && !without.stop_cores);
+}
+
+#[test]
+fn tray_items() {
+    assert_eq!(on_tray(TrayCommand::Open, false), TrayStep::ShowWindow);
+    assert_eq!(on_tray(TrayCommand::Open, true), TrayStep::ShowWindow);
+    assert_eq!(on_tray(TrayCommand::Quit, true), TrayStep::Exit);
+    assert_eq!(on_tray(TrayCommand::Quit, false), TrayStep::Exit);
+    for (window_open, show_window) in [(true, false), (false, true)] {
+        assert_eq!(
+            on_tray(TrayCommand::QuitAndStop, window_open),
+            TrayStep::Confirm {
+                show_window,
+                dialog: quit_stop_dialog()
+            }
+        );
+    }
+}
+
+fn env(id: &str, state: EnvState) -> EnvButton {
+    EnvButton {
+        id: id.into(),
+        name: id.into(),
+        icon: EnvIcon::Linux,
+        state,
+        selected: false,
+        blocked: 0,
+        tooltip: Tooltip {
+            title: id.into(),
+            note: None,
+        },
+    }
+}
+
+#[test]
+fn quit_stop_targets_connected_cores_and_waits_for_every_answer() {
+    let envs = [
+        env("wsl:Ubuntu", EnvState::Connected),
+        env("wsl:Arch", EnvState::Stopped),
+        env("native", EnvState::Connected),
+        env("wsl:Debian", EnvState::Starting),
+    ];
+    let mut q = QuitStop::new(&envs);
+    assert_eq!(q.targets(), ["native", "wsl:Ubuntu"]);
+    assert_eq!(q.progress(), QuitProgress::Waiting);
+    // Answers for other environments change nothing.
+    assert_eq!(q.record("wsl:Arch", StopResult::Stopped), QuitProgress::Waiting);
+    assert_eq!(q.record("native", StopResult::Stopped), QuitProgress::Waiting);
+    assert_eq!(q.record("wsl:Ubuntu", StopResult::Unreachable), QuitProgress::Exit);
+}
+
+#[test]
+fn quit_stop_reports_failures_only_after_everyone_answered() {
+    let envs = [
+        env("native", EnvState::Connected),
+        env("wsl:Ubuntu", EnvState::Connected),
+    ];
+    let mut q = QuitStop::new(&envs);
+    assert_eq!(
+        q.record("native", StopResult::Failed("busy".into())),
+        QuitProgress::Waiting
+    );
+    assert_eq!(
+        q.record("wsl:Ubuntu", StopResult::Stopped),
+        QuitProgress::Failed(vec![("native".into(), "busy".into())])
+    );
+    // No connected core: nothing to wait for.
+    assert_eq!(
+        QuitStop::new(&[env("wsl:Arch", EnvState::Stopped)]).progress(),
+        QuitProgress::Exit
+    );
+    assert_eq!(QuitStop::new(&[]).progress(), QuitProgress::Exit);
+}
+
+/// The dialog copy is the spec's `[copy]` (accepted by the user on 2026-12-14).
+#[test]
+fn copy_matches_the_spec() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/ui/ui-spec.toml");
+    let spec: toml::Table =
+        toml::from_str(&std::fs::read_to_string(path).expect("read ui-spec.toml")).expect("parse ui-spec.toml");
+    let copy = spec["copy"].as_table().expect("[copy]");
+    for (key, ours) in [
+        ("confirm_title_working", TITLE_WORKING),
+        ("confirm_action_close_tab", ACTION_CLOSE_TAB),
+        ("confirm_title_running", TITLE_RUNNING),
+        ("confirm_title_blocked", TITLE_BLOCKED),
+        ("confirm_title_quit_stop", TITLE_QUIT_STOP),
+        ("confirm_body_quit_stop", BODY_QUIT_STOP),
+        ("confirm_action_quit_stop", ACTION_QUIT_STOP),
+    ] {
+        assert_eq!(copy[key].as_str(), Some(ours), "copy.{key}");
+    }
+}
+
+#[test]
+fn a_dialog_is_moot_once_its_subject_is_gone() {
+    let tab = confirm(tab_close(&facts(Harness::Shell, None, Some("nvim"))));
+    assert_eq!(tab.subject(), Subject::Tab("t_1"));
+    let project = crate::vm::remove::project_dialog("p_1", "zookeepr", 0);
+    assert_eq!(project.subject(), Subject::Project("p_1"));
+    let remove = crate::vm::remove::RemoveWorktree {
+        id: "w_1".into(),
+        name: "fix-pty".into(),
+        force: false,
+        delete_branch: false,
+    };
+    let hide = crate::vm::remove::HideWorktree {
+        id: "w_2".into(),
+        name: "fix-pty".into(),
+        checked: false,
+    };
+    let with = |action| Dialog { action, ..tab.clone() };
+    assert_eq!(with(Action::RemoveWorktree(remove)).subject(), Subject::Worktree("w_1"));
+    assert_eq!(with(Action::HideWorktree(hide)).subject(), Subject::Worktree("w_2"));
+    assert_eq!(quit_stop_dialog().subject(), Subject::App);
+
+    // Each subject is looked up in its own list only.
+    let listed = |ids: &'static [&'static str]| move |id: &str| ids.contains(&id);
+    let lists = |s: Subject<'_>, tabs, worktrees, projects| s.gone(listed(tabs), listed(worktrees), listed(projects));
+    assert!(!lists(Subject::Tab("t_1"), &["t_1"], &[], &[]));
+    assert!(lists(Subject::Tab("t_1"), &["t_2"], &["t_1"], &["t_1"]));
+    assert!(!lists(Subject::Worktree("w_1"), &[], &["w_1"], &[]));
+    assert!(lists(Subject::Worktree("w_1"), &["w_1"], &[], &["w_1"]));
+    assert!(!lists(Subject::Project("p_1"), &[], &[], &["p_1"]));
+    assert!(lists(Subject::Project("p_1"), &["p_1"], &["p_1"], &[]));
+    assert!(!lists(Subject::App, &[], &[], &[]));
+}

@@ -465,6 +465,8 @@ impl Render for EditModal {
             .absolute()
             .inset_0()
             .bg(theme::SCRIM.alpha(theme::SCRIM_OPACITY))
+            // Modal: nothing under the scrim sees the pointer, so a press there only closes the modal.
+            .occlude()
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| this.after(Outcome::Close, window, cx)),

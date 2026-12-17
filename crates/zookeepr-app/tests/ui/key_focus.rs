@@ -1,6 +1,7 @@
 //! KEY area through the real root (ACCEPTANCE §KEY): the global palette and filter chords from every focus state,
 //! Escape restoring the invoker, Enter in the Edit modal and in a dialog, and chords painted only where they
 //! belong. (Terminal chords and dispatch order: `key.rs`, `palette.rs`; `worktree.next/prev`: `tree_actions.rs`.)
+//! Also the mouse on the overlays (rows, buttons, scrims) and overlays against a session switch (AC-MODAL-29).
 
 use std::time::{Duration, Instant};
 
@@ -9,7 +10,7 @@ use zookeepr_app::vm::conn_state::Phase;
 use zookeepr_app::vm::tree::RowKey;
 
 use crate::conn::Home;
-use crate::harness::{Scenario, case, fake_core::real_id, render::Driver, report::untimed};
+use crate::harness::{Backend, Scenario, case, fake_core::real_id, render::Driver, report::untimed};
 use crate::pal::{
     assert_outline, current, cursor, focus, modal_focused, overlays, palette, palette_focused, terminal_focused,
     tree_focused,
@@ -408,6 +409,79 @@ fn ac_key_14_c_chords_only_on_palette_action_rows_in_f3_scenes() {
             // The f3-palette chords are painted (the allowance is used, not vacuous).
             let shot = Scenario::new("f3-palette").render();
             assert!(shot.text().has("Ctrl+Shift+N"), "{:?}", shot.text().strings());
+        },
+    );
+}
+
+/// AC-MODAL-29 (derived), AC-A11Y-06: the mouse works on the real root's overlays. A click on a palette row chooses
+/// it as Enter does (`Remove worktree…` opens its dialog), a dialog button resolves the dialog, and a press on a
+/// scrim only closes its overlay: `rail.search` under it does not open Go to session.
+#[test]
+fn ac_modal_29_d_overlays_take_the_mouse() {
+    case(
+        "ac_modal_29_d_overlays_take_the_mouse",
+        Some("AC-MODAL-29"),
+        "c3-main",
+        "interact",
+        || {
+            let mut d = Scenario::new("c3-main").backend(Backend::NoGpu).open();
+            let remove_dialog = |d: &mut Driver| {
+                d.keys("ctrl-shift-p").type_text("remove worktree");
+                d.click("palette.row:worktree.remove");
+                assert_eq!(
+                    overlays(d),
+                    (false, false, true),
+                    "the row click opened the remove dialog"
+                );
+            };
+            remove_dialog(&mut d);
+            d.click("dialog.btn:cancel");
+            assert_eq!(overlays(&mut d), (false, false, false), "Cancel closed the dialog");
+            d.keys("ctrl-shift-p");
+            d.click("rail.search");
+            assert_eq!(
+                overlays(&mut d),
+                (false, false, false),
+                "the palette scrim took the press"
+            );
+            remove_dialog(&mut d);
+            d.click("rail.search");
+            assert_eq!(
+                overlays(&mut d),
+                (false, false, false),
+                "the dialog scrim took the press"
+            );
+        },
+    );
+}
+
+/// AC-MODAL-29 (derived): a dialog belongs to the session it was opened in. When the visible tab changes under it
+/// (`zookeepr terminal new --focus`) or its tab closes, it closes as Cancel and sends nothing.
+#[test]
+fn ac_modal_29_e_a_session_switch_cancels_the_dialog() {
+    case(
+        "ac_modal_29_e_a_session_switch_cancels_the_dialog",
+        Some("AC-MODAL-29"),
+        "s-confirm-shell-child",
+        "interact",
+        || {
+            let mut home = untimed(Home::new);
+            let mut app = connected(&mut home, "s-confirm-shell-child");
+            let tab = busy_tab(&mut app, &home);
+            ask_close(&mut app);
+            cli(&home, &["terminal", "new", "--focus"]);
+            app.wait("the focused new tab", |a| {
+                a.read(|r, _| r.active_tab().is_some_and(|id| id != tab))
+            });
+            assert!(!dialog_open(&mut app), "the switch closed the dialog");
+            assert!(app.read(|r, cx| r.tab_ids(cx)).contains(&tab), "Cancel: the tab stays");
+            // Back on the busy tab, its dialog goes when the tab closes under it.
+            app.driver.click(&format!("tabs.tab:{tab}"));
+            ask_close(&mut app);
+            cli(&home, &["terminal", "close", &tab]);
+            app.wait("the closed tab", |a| !a.read(|r, cx| r.tab_ids(cx)).contains(&tab));
+            assert!(!dialog_open(&mut app), "the dialog went with its tab");
+            app.kill_bridges();
         },
     );
 }

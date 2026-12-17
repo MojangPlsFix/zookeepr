@@ -7,7 +7,8 @@
 //! lead icon slot, the title with its mono and muted spans and the R4 match highlight, a mono detail, and the
 //! chord or end text right-aligned as plain muted text (AC-PAL-06); or one `No matches` line. Keys reach it
 //! through the root dispatcher (`vm::keymap::dispatch`), which calls [`PaletteView::handle_key`]; ranking, steps
-//! and outcomes live in `vm/palette.rs`.
+//! and outcomes live in `vm/palette.rs`. A click on a row chooses it as Enter does, and a click on the scrim closes
+//! the palette as Escape does; the scrim takes every click, so nothing under it acts.
 
 #![allow(
     clippy::single_range_in_vec_init,
@@ -15,7 +16,7 @@
 )]
 
 use gpui::{
-    AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, HighlightStyle,
+    AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, HighlightStyle,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled as _, StyledText, Window, div, px,
 };
@@ -29,7 +30,7 @@ use crate::ui::{
 use crate::vm::{
     keymap::PaletteKey,
     new_worktree::Source,
-    palette::{Face, Lead, Outcome, Palette, PaletteItem, Ranked, Span, clip, segments},
+    palette::{Face, Lead, Mode, Outcome, Palette, PaletteItem, Ranked, Span, clip, segments},
 };
 
 /// `metrics.palette.*`.
@@ -72,6 +73,9 @@ pub enum PaletteEvent {
     /// The add-project text changed: ask `fs.complete` for this prefix and pass the answer to
     /// [`PaletteView::complete`].
     Complete(String),
+    /// A click chose a row, or closed the palette from the scrim: the outcome, for the host to apply as it applies a
+    /// key's, with the mode the palette was in before it.
+    Clicked(Mode, Outcome),
 }
 
 pub struct PaletteView {
@@ -163,6 +167,14 @@ impl PaletteView {
         cx.notify();
         outcome
     }
+
+    /// A click on row `id`: it becomes the selected row and runs as Enter runs it.
+    fn click_row(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let mode = self.palette.mode().clone();
+        self.palette.select(id);
+        let outcome = self.handle_key(PaletteKey::Enter, window, cx);
+        cx.emit(PaletteEvent::Clicked(mode, outcome));
+    }
 }
 
 impl Focusable for PaletteView {
@@ -229,7 +241,7 @@ fn lead_icon(c: char) -> gpui::Div {
         .child(c.to_string())
 }
 
-fn row(item: &PaletteItem, ranked: &Ranked, selected: bool, cx: &gpui::App) -> impl IntoElement {
+fn row(item: &PaletteItem, ranked: &Ranked, selected: bool, cx: &mut Context<PaletteView>) -> impl IntoElement {
     let key = item.id.as_ref();
     let title_color = if selected { theme::FG_STRONG } else { theme::FG };
     let mut first = div().flex().items_center().gap(px(ROW_GAP)).overflow_hidden().child(
@@ -328,7 +340,12 @@ fn row(item: &PaletteItem, ranked: &Ranked, selected: bool, cx: &gpui::App) -> i
     if selected {
         el = el.bg(theme::FILL_SELECTED);
     }
-    ui_id(el, format!("palette.row:{key}"))
+    let id = format!("palette.row:{key}");
+    let clicked = key.to_owned();
+    let el = el
+        .id(SharedString::from(id.clone()))
+        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.click_row(&clicked, window, cx)));
+    ui_id(el, id)
 }
 
 impl Render for PaletteView {
@@ -448,6 +465,8 @@ impl Render for PaletteView {
             .rounded(px(theme::RADIUS_MAX))
             .font(ui_font(400))
             .text_size(px(ROW_SIZE))
+            // A click inside the box is not a click on the scrim.
+            .occlude()
             .child(ui_id(query, "palette.query"))
             .children(error)
             .children(list);
@@ -456,7 +475,16 @@ impl Render for PaletteView {
             .absolute()
             .inset_0()
             .child(ui_id(
-                div().absolute().inset_0().bg(theme::SCRIM.alpha(theme::SCRIM_OPACITY)),
+                div()
+                    .id("palette.scrim")
+                    .absolute()
+                    .inset_0()
+                    .bg(theme::SCRIM.alpha(theme::SCRIM_OPACITY))
+                    .occlude()
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        let mode = this.palette.mode().clone();
+                        cx.emit(PaletteEvent::Clicked(mode, Outcome::Close));
+                    })),
                 "palette.scrim",
             ))
             .child(

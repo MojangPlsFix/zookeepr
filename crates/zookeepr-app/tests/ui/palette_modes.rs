@@ -60,13 +60,18 @@ struct Host {
 impl Host {
     fn open_palette(&mut self, palette: Palette, select: bool, window: &mut Window, cx: &mut Context<Self>) {
         let view = cx.new(|cx| PaletteView::new(palette, cx));
-        cx.subscribe(&view, |this, view, event: &PaletteEvent, cx| match event {
-            PaletteEvent::Complete(prefix) => {
-                this.asked.push(prefix.clone());
-                let paths = (this.fs)(prefix);
-                view.update(cx, |view, cx| view.complete(prefix, &paths, cx));
-            }
-        })
+        cx.subscribe_in(
+            &view,
+            window,
+            |this, view, event: &PaletteEvent, window, cx| match event {
+                PaletteEvent::Complete(prefix) => {
+                    this.asked.push(prefix.clone());
+                    let paths = (this.fs)(prefix);
+                    view.update(cx, |view, cx| view.complete(prefix, &paths, cx));
+                }
+                PaletteEvent::Clicked(_, outcome) => this.closing(outcome.clone(), window, cx),
+            },
+        )
         .detach();
         view.update(cx, |view, cx| view.prefill(select, window, cx));
         window.focus(&view.focus_handle(cx), cx);
@@ -82,15 +87,22 @@ impl Host {
         let Route::Palette(key) = dispatch(&self.keymap, true, Focus::Field, chord) else {
             return;
         };
-        match view.update(cx, |view, cx| view.handle_key(key, window, cx)) {
+        let outcome = view.update(cx, |view, cx| view.handle_key(key, window, cx));
+        self.closing(outcome, window, cx);
+        cx.stop_propagation();
+    }
+
+    /// A key's or click's outcome: a closing one ends the palette and is recorded.
+    fn closing(&mut self, outcome: Outcome, window: &mut Window, cx: &mut Context<Self>) {
+        match outcome {
             Outcome::Stay | Outcome::Fill(_) => {}
             outcome => {
                 self.palette = None;
                 window.focus(&self.terminal, cx);
                 self.outcomes.push(outcome);
+                cx.notify();
             }
         }
-        cx.stop_propagation();
     }
 }
 

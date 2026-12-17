@@ -329,6 +329,7 @@ impl RootView {
                 self.refresh_title(window);
                 if selected {
                     self.refresh_tabs(window, cx);
+                    self.dismiss_moot_dialog(window, cx);
                     self.finish_jump(env, window, cx);
                 }
             }
@@ -347,6 +348,7 @@ impl RootView {
                 if selected {
                     self.feed_tree(env, cx);
                     self.refresh_tabs(window, cx);
+                    self.dismiss_moot_dialog(window, cx);
                     self.finish_jump(env, window, cx);
                 }
             }
@@ -372,7 +374,8 @@ impl RootView {
             Update::TerminalNewFailed { request, message } => {
                 eprintln!("zookeepr-app: {message}");
                 if let Some(pending) = s.pending.take(env, request) {
-                    if pending.agent {
+                    // The notice belongs to the selected environment (cleared when another is selected).
+                    if pending.agent && selected {
                         self.notice = Some(crate::vm::remove::spawn_failed(&message));
                     }
                     self.drop_pending(vec![pending], window, cx);
