@@ -822,8 +822,9 @@ pub fn result<T: Serialize>(id: u64, result: Result<T, ErrorBody>) -> Response {
     response(id, result.and_then(|ok| to_value(&ok)))
 }
 
-/// The `events.subscribe` answer for request `id` at registry `seq`, with the `live` state of that moment.
-pub fn snapshot(id: u64, seq: u64, info: &DaemonInfo, live: Live) -> Response {
+/// The `events.subscribe` answer for request `id` at registry `seq`, with the `live` state and the terminals
+/// waiting to be resumed of that moment.
+pub fn snapshot(id: u64, seq: u64, info: &DaemonInfo, live: Live, resuming: &[TerminalId]) -> Response {
     let snapshot = Snapshot {
         seq,
         projects: Vec::new(),
@@ -831,7 +832,7 @@ pub fn snapshot(id: u64, seq: u64, info: &DaemonInfo, live: Live) -> Response {
         terminals: Vec::new(),
         agents: Vec::new(),
         usage: Vec::new(),
-        core: info.core_event(live),
+        core: info.core_event(live, resuming),
     };
     response(id, to_value(&snapshot))
 }

@@ -81,13 +81,17 @@ pub trait Records: Send + Sync {
 }
 
 /// The auto-resume engine's view of the terminals (M3.A8): output releases an agent's start slot, an early failed
-/// exit of a resume launch is retried, and a closed or user-stopped terminal is never retried again.
+/// exit of a resume launch is retried once its record says so, and a closed or user-stopped terminal is never
+/// retried again.
 pub trait Watch: Send + Sync {
     /// `id` printed output.
     fn output(&self, id: &TermId);
     /// `id`'s program ended with `exit` while its record carried `retry`: the new retry state when this was a
     /// failed resume attempt (the record takes [`crate::resume::retry::state`] of it), else `None` (`exited`).
+    /// Nothing is scheduled until [`Watch::backoff`].
     fn exited(&self, id: &TermId, exit: (Option<i32>, Option<i32>), retry: Option<&Retry>) -> Option<Retry>;
+    /// `id`'s record durably took `retry` from [`Watch::exited`]: its next attempt, if any, is scheduled.
+    fn backoff(&self, id: &TermId, retry: &Retry);
     /// `id` was closed, removed or stopped by the user.
     fn cancel(&self, id: &TermId);
 }

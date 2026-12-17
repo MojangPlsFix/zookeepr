@@ -201,7 +201,7 @@ impl Shared {
         let git = Arc::new(Git::new());
         let projects = Arc::new(Model::new(Arc::clone(&hub), Arc::clone(&git)));
         hub.set_safe_mode(config.info.safe_mode);
-        let resumer = Arc::new(Resumer::new(Arc::clone(&hub), Arc::clone(&clock)));
+        let resumer = Arc::new(Resumer::new(Arc::clone(&hub), Arc::clone(&clock), config.info.clone()));
         let terminals = Terminals::new(
             Arc::clone(&hub) as Arc<dyn Host>,
             facts,
@@ -477,7 +477,8 @@ impl Server {
         Ok(server)
     }
 
-    /// Auto-resume at the daemon start, once bound (PLAN §Autostart 3.v): nothing in `safe_mode`.
+    /// Auto-resume at the daemon start, once bound (PLAN §Autostart 3.v): nothing in `safe_mode`. Until it has
+    /// planned, the lost terminals count as pending work (`Lifecycle::pending`).
     pub fn resume_start(&self, safe_mode: bool) {
         self.shared.resumer.start(&self.shared, safe_mode);
     }
@@ -493,9 +494,11 @@ impl Server {
         self.shared.projects.lock().take()
     }
 
-    /// Closes admission: from now on every request is answered `busy`.
+    /// Closes admission: from now on every request is answered `busy` and no resume starts a program (one under way
+    /// has started when this returns).
     pub fn close_admission(&self) {
         self.shared.draining.store(true, Ordering::Release);
+        self.shared.resumer.close();
     }
 
     /// Updates the live-terminal and pending counts that `core.status`, `restart_if_idle` and idle exit see.
@@ -563,6 +566,7 @@ impl Server {
 
     fn drain(&mut self) {
         self.shared.draining.store(true, Ordering::Release);
+        self.shared.resumer.close();
         // A server dropped without a daemon drain (tests) still leaves no program running.
         self.shared.terminals.hang_up(&hang_up_reason(StopKind::Restart));
         if let Some(timer) = self.timer.take() {

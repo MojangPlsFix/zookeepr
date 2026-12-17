@@ -678,7 +678,7 @@ fn subscribe_is_handed_to_the_registry() {
 
 #[test]
 fn snapshot_carries_seq_and_empty_collections() {
-    let r = snapshot(11, 41, &info(), Live::default());
+    let r = snapshot(11, 41, &info(), Live::default(), &[TerminalId::from_u32(3)]);
     assert_eq!(r.id, 11);
     let Reply::Ok(v) = r.reply else {
         panic!("expected ok");
@@ -688,6 +688,7 @@ fn snapshot_carries_seq_and_empty_collections() {
         assert_eq!(v[key], json!([]), "{key}");
     }
     assert_eq!(v["core"]["safe_mode"], false);
+    assert_eq!(v["core"]["resuming"], json!([TerminalId::from_u32(3)]));
     assert_eq!(v["core"]["persistence"], "durable");
 }
 

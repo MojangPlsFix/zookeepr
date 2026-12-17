@@ -90,10 +90,12 @@ impl Sink for Report {
     }
 
     /// The exit is on disk before it is announced (AC-PERSIST-15). A failed early resume attempt is `backoff`
-    /// (or `stopped{resume_failed}`) with its retry count instead; any other end clears the retry count.
+    /// (or `stopped{resume_failed}`) with its retry count instead; any other end clears the retry count. The
+    /// record's status ends before the exit is announced, so once the info holds the exit this sink touches the
+    /// record no more (a resume may then replace the terminal); the retry is scheduled after that, and only once
+    /// the record holds it.
     fn exited(&self, terminal: &TerminalId, exit: Exit) {
-        let live = self.running.fetch_sub(1, Ordering::AcqRel).saturating_sub(1);
-        self.host.set_live(live);
+        // Classified before the live count drops: a failed attempt is pending work from the same moment on.
         let (prev, retry) = match &self.watch {
             Some(watch) => {
                 let prev = self
@@ -107,11 +109,16 @@ impl Sink for Report {
             }
             None => (None, None),
         };
+        let live = self.running.fetch_sub(1, Ordering::AcqRel).saturating_sub(1);
+        self.host.set_live(live);
+        // Whether the record took this end (a user stop or a newer start keeps its own).
+        let mut took = false;
         let ended = if retry.is_none() && prev.is_none() {
             self.records.end(terminal, TermState::Exited { code: exit.code })
         } else {
             self.records.update(terminal, &mut |rec| {
-                if rec.state == TermState::Running {
+                took = rec.state == TermState::Running;
+                if took {
                     rec.state = retry
                         .as_ref()
                         .map_or(TermState::Exited { code: exit.code }, resume::retry::state);
@@ -119,11 +126,23 @@ impl Sink for Report {
                 }
             })
         };
-        if let Err(err) = ended {
+        if let Err(err) = &ended {
             tracing::error!(%terminal, error = %err.message, "cannot record the exit");
         }
-        self.update(terminal, |info| info.exit = Some(exit));
         self.status(terminal, Event::Exited);
+        {
+            let mut info = lock(&self.info);
+            info.exit = Some(exit);
+            if !info.removed {
+                self.host.publish(&upsert(&record(terminal, &info, &self.facts)));
+            }
+        }
+        match (&self.watch, &retry) {
+            (Some(watch), Some(retry)) if took && ended.is_ok() => watch.backoff(terminal, retry),
+            // Not recorded as a failed attempt: nothing is retried in this run.
+            (Some(watch), Some(_)) => watch.cancel(terminal),
+            _ => {}
+        }
     }
 
     fn event(&self, terminal: &TerminalId, event: VtEvent) {

@@ -18,13 +18,14 @@ use std::time::Instant;
 
 use serde::Serialize;
 use zookeepr_proto::handshake::Role;
+use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::msg::{AppView, EventBody};
 
 use super::clock::DaemonClock;
 use super::conn::{ClientQueue, encode};
 use crate::core::app::{self, AppConn};
 use crate::core::idle::{IdleTimer, Load, counted};
-use crate::core::info::Live;
+use crate::core::info::{DaemonInfo, Live};
 use crate::core::timer::Cmd;
 use crate::term::Host;
 
@@ -86,6 +87,8 @@ struct Registry {
     keeper: Arc<AtomicBool>,
     /// Safe mode (M3.A9): set by a crash-loop start, cleared by `core.resume_all`.
     safe_mode: bool,
+    /// The terminals waiting to be resumed (`ipc::resumer`): the `core` banner's `resuming`, and `pending`.
+    resuming: Vec<TerminalId>,
 }
 
 impl Registry {
@@ -101,6 +104,19 @@ impl Registry {
             subscribed: e.subscribed,
             view: e.view.as_ref(),
         }))
+    }
+
+    /// Queues `body` under the next `seq` for every subscribed client; returns its `seq`.
+    fn broadcast(&mut self, body: &EventBody) -> u64 {
+        self.seq += 1;
+        let seq = self.seq;
+        let Some(frame) = encode(&EventRef { seq, body }) else {
+            return seq;
+        };
+        for entry in self.clients.values_mut().filter(|e| e.subscribed) {
+            entry.subscribed = entry.queue.push(Arc::clone(&frame));
+        }
+        seq
     }
 
     /// Queues `body` under the next `seq` for client `id`; unsubscribes it when its queue refuses.
@@ -292,16 +308,39 @@ impl Hub {
     /// Queues the snapshot reply built for the current `seq` and live state and registers the client for events,
     /// atomically: every event it receives afterwards has a greater `seq`. A client may subscribe again (a fresh
     /// snapshot).
-    pub(crate) fn subscribe(&self, id: ClientId, reply: impl FnOnce(u64, Live) -> Option<Arc<[u8]>>) {
+    pub(crate) fn subscribe(&self, id: ClientId, reply: impl FnOnce(u64, Live, &[TerminalId]) -> Option<Arc<[u8]>>) {
         let mut reg = self.lock();
-        let seq = reg.seq;
-        let live = reg.live();
-        let Some(entry) = reg.clients.get_mut(&id) else {
+        if !reg.clients.contains_key(&id) {
             return;
-        };
-        if let Some(frame) = reply(seq, live) {
+        }
+        let frame = reply(reg.seq, reg.live(), &reg.resuming);
+        if let (Some(frame), Some(entry)) = (frame, reg.clients.get_mut(&id)) {
             entry.subscribed = entry.queue.push(frame);
         }
+    }
+
+    /// Sets the terminals waiting to be resumed: they are the pending work idle exit and `restart_if_idle` see
+    /// (from the resume plan on; before it, the lost records the daemon started with). Returns whether they changed.
+    pub(crate) fn set_resuming(&self, resuming: Vec<TerminalId>) -> bool {
+        let mut reg = self.lock();
+        let pending = u32::try_from(resuming.len()).unwrap_or(u32::MAX);
+        if reg.pending != pending {
+            reg.pending = pending;
+            reg.retime();
+        }
+        if reg.resuming == resuming {
+            return false;
+        }
+        reg.resuming = resuming;
+        true
+    }
+
+    /// Publishes `info`'s `core` banner with the live state and the terminals waiting to be resumed of the moment
+    /// it is queued; returns its `seq`.
+    pub(crate) fn publish_core(&self, info: &DaemonInfo) -> u64 {
+        let mut reg = self.lock();
+        let event = EventBody::Core(info.core_event(reg.live(), &reg.resuming));
+        reg.broadcast(&event)
     }
 
     /// Enters or leaves safe mode; every later `welcome`, `core.status` and `core` banner says so.
@@ -352,16 +391,7 @@ impl Hub {
     /// Publishes one event to every subscriber under the next `seq`, encoded once. A subscriber whose queue
     /// overflows is shut down and unsubscribed; the others are unaffected. Returns the event's `seq`.
     pub(crate) fn publish(&self, body: &EventBody) -> u64 {
-        let mut reg = self.lock();
-        reg.seq += 1;
-        let seq = reg.seq;
-        let Some(frame) = encode(&EventRef { seq, body }) else {
-            return seq;
-        };
-        for entry in reg.clients.values_mut().filter(|e| e.subscribed) {
-            entry.subscribed = entry.queue.push(Arc::clone(&frame));
-        }
-        seq
+        self.lock().broadcast(body)
     }
 
     /// Arms `deadline` on the timer thread at `at`. Without a timer thread (a server without idle exit) nothing

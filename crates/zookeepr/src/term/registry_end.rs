@@ -1,0 +1,191 @@
+//! How terminals end: `terminal.kill`, `terminal.close`, the discard of forgotten records and the daemon's
+//! hang-up. Each holds the registry's lifecycle lock, so it never interleaves with a start's record write and
+//! entry insertion (a resume either sees the end and refuses, or the end sees the resumed terminal).
+
+use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use zookeepr_proto::error::ErrorBody;
+use zookeepr_proto::frame::CloseReason;
+use zookeepr_proto::ids::TerminalId;
+use zookeepr_proto::model::TermState;
+use zookeepr_proto::msg::{EventBody, RecordKind, TerminalClosed, TerminalTarget};
+
+use super::{Entry, Session, Terminals, dormant, lock, not_found, not_running, upsert};
+use crate::core::lifecycle::STOPPED_BY_USER;
+use crate::term::ExitWait;
+
+/// How often [`Terminals::discard`] looks whether the killed programs have exited.
+const DISCARD_POLL: Duration = Duration::from_millis(10);
+
+impl Terminals {
+    /// `terminal.kill`: the record is `stopped{user}` (durably, so it is never resumed), then hangup now and
+    /// `SIGKILL` after the grace; the tab stays and its streams close `killed`. A terminal waiting to be resumed
+    /// (`pending`, `backoff`, even with the ended tab of a failed attempt) stops retrying instead.
+    pub fn kill(&self, params: &TerminalTarget) -> Result<(), ErrorBody> {
+        let _life = lock(&self.lifecycle);
+        let id = &params.id;
+        let rec = self.persisted(id);
+        if rec
+            .as_ref()
+            .is_some_and(|rec| matches!(rec.state, TermState::Backoff | TermState::Pending))
+        {
+            return self.stop_retrying(id);
+        }
+        let entry = match self.find(id) {
+            Ok(entry) => entry,
+            Err(err) => return Err(rec.map_or(err, |_| not_running(id))),
+        };
+        if entry.session.exit().is_some() {
+            return Err(not_running(id));
+        }
+        self.records.end(
+            id,
+            TermState::Stopped {
+                reason: STOPPED_BY_USER.to_owned(),
+            },
+        )?;
+        self.cancel_retry(id);
+        kill(&entry.session);
+        Ok(())
+    }
+
+    /// A user stop of a terminal waiting to be resumed: it is `exited` (durably), then no more attempt is made.
+    fn stop_retrying(&self, id: &TerminalId) -> Result<(), ErrorBody> {
+        self.records.update(id, &mut |stored| {
+            stored.state = TermState::Exited { code: None };
+            stored.retry = None;
+        })?;
+        self.cancel_retry(id);
+        if let Some(rec) = self.persisted(id) {
+            self.host.publish(&upsert(&dormant(&rec, &self.facts)));
+        }
+        Ok(())
+    }
+
+    /// `terminal.close`: forgets the record (durably), kills the program and removes the tab; its streams close
+    /// `killed` now. A record of an earlier run is only forgotten.
+    pub fn close(&self, params: &TerminalTarget) -> Result<TerminalClosed, ErrorBody> {
+        let _life = lock(&self.lifecycle);
+        if self.find(&params.id).is_err() && self.persisted(&params.id).is_some() {
+            self.records.remove(&params.id)?;
+            self.cancel_retry(&params.id);
+            self.publish_removed(&params.id);
+            return Ok(TerminalClosed { closed: true });
+        }
+        self.find(&params.id)?;
+        self.records.remove(&params.id)?;
+        self.cancel_retry(&params.id);
+        let entry = {
+            let mut inner = self.lock();
+            let at = inner
+                .entries
+                .iter()
+                .position(|entry| entry.id == params.id)
+                .ok_or_else(|| not_found(&params.id))?;
+            let entry = inner.entries.remove(at);
+            inner.streams.retain(|_, other| !Arc::ptr_eq(other, &entry));
+            entry
+        };
+        lock(&entry.info).removed = true;
+        entry.session.close_streams(&CloseReason::Killed);
+        if entry.session.exit().is_none() {
+            kill(&entry.session);
+        }
+        self.publish_removed(&entry.id);
+        Ok(TerminalClosed { closed: true })
+    }
+
+    /// Ends the terminals whose records the workspace already forgot (a removed project, a vanished worktree):
+    /// each tab is removed, a live program is killed and its streams close `killed`. Returns once the programs
+    /// have exited or `wait` has passed: whether every program exited.
+    pub fn discard(&self, ids: &[TerminalId], wait: ExitWait<'_>) -> bool {
+        if ids.is_empty() {
+            return true;
+        }
+        let ended: Vec<Arc<Entry>> = {
+            let _life = lock(&self.lifecycle);
+            for id in ids {
+                self.cancel_retry(id);
+            }
+            let mut inner = self.lock();
+            let mut ended = Vec::new();
+            inner.entries.retain(|entry| {
+                let gone = ids.contains(&entry.id);
+                if gone {
+                    ended.push(Arc::clone(entry));
+                }
+                !gone
+            });
+            inner
+                .streams
+                .retain(|_, other| !ended.iter().any(|entry| Arc::ptr_eq(other, entry)));
+            ended
+        };
+        for entry in &ended {
+            lock(&entry.info).removed = true;
+            entry.session.close_streams(&CloseReason::Killed);
+            if entry.session.exit().is_none() {
+                kill(&entry.session);
+            }
+        }
+        for id in ids {
+            self.publish_removed(id);
+        }
+        let started = Instant::now();
+        let start = wait.clock.map(|now| now());
+        loop {
+            let running =
+                wait.held.is_some_and(|held| held()) || ended.iter().any(|entry| entry.session.exit().is_none());
+            let elapsed = match (wait.clock, start) {
+                (Some(now), Some(start)) => Duration::from_millis(now().saturating_sub(start)),
+                _ => started.elapsed(),
+            };
+            if !running || elapsed >= wait.within {
+                return !running;
+            }
+            thread::sleep(DISCARD_POLL);
+        }
+    }
+
+    fn publish_removed(&self, id: &TerminalId) {
+        self.host.publish(&EventBody::Remove {
+            kind: RecordKind::Terminal,
+            id: id.to_string(),
+        });
+    }
+
+    /// The daemon stops: every stream closes with `reason` and every terminal is hung up.
+    pub fn hang_up(&self, reason: &CloseReason) {
+        let entries = {
+            let _life = lock(&self.lifecycle);
+            let mut inner = self.lock();
+            inner.streams.clear();
+            std::mem::take(&mut inner.entries)
+        };
+        for entry in &entries {
+            lock(&entry.info).removed = true;
+            entry.session.close_streams(reason);
+        }
+        // Dropping the sessions hangs their programs up.
+        drop(entries);
+    }
+}
+
+/// Starts killing `session`'s program; a helper thread sends `SIGKILL` once the grace has passed.
+fn kill(session: &Session) {
+    let mut kill = session.kill(Instant::now());
+    let spawned = thread::Builder::new()
+        .name(format!("zk-kill-{}", session.pid()))
+        .stack_size(64 << 10)
+        .spawn(move || {
+            if let Some(wait) = kill.deadline().checked_duration_since(Instant::now()) {
+                thread::sleep(wait);
+            }
+            kill.poll(Instant::now());
+        });
+    if let Err(err) = spawned {
+        tracing::warn!(%err, "cannot start the kill timer; the program got only the hangup");
+    }
+}

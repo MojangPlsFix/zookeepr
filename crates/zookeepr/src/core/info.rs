@@ -3,6 +3,7 @@
 
 use serde_json::{Map, Value};
 use zookeepr_proto::handshake::{EnvInfo, EnvKind, PROTO, Persistence, Refused, RefusedCode, Welcome};
+use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::layout::{Layout, Platform};
 use zookeepr_proto::mgmt::{CoreStatus, StartClass};
 use zookeepr_proto::msg::CoreEvent;
@@ -172,11 +173,12 @@ impl DaemonInfo {
         }
     }
 
-    /// The `core` banner of the `events.subscribe` snapshot, and the `core` event when persistence moves.
-    pub fn core_event(&self, live: Live) -> CoreEvent {
+    /// The `core` banner of the `events.subscribe` snapshot, and the `core` event when persistence or the
+    /// terminals waiting to be resumed (`resuming`) move.
+    pub fn core_event(&self, live: Live, resuming: &[TerminalId]) -> CoreEvent {
         CoreEvent {
             safe_mode: live.safe_mode,
-            resuming: Vec::new(),
+            resuming: resuming.to_vec(),
             persistence: self.persistence(live),
             warnings: self.warnings.clone(),
         }
@@ -328,8 +330,10 @@ mod tests {
         assert_eq!(s.persistence_note, None);
         assert!(!info.core_status(Live::default()).app_attached);
 
-        let e = info.core_event(LIVE);
+        let e = info.core_event(LIVE, &[]);
         assert!(e.safe_mode && e.resuming.is_empty());
+        let waiting = [TerminalId::from_u32(7)];
+        assert_eq!(info.core_event(LIVE, &waiting).resuming, waiting);
         assert_eq!(
             (e.persistence, e.warnings),
             (Persistence::Degraded, vec!["w".to_owned()])
@@ -339,7 +343,9 @@ mod tests {
             safe_mode: false,
             ..LIVE
         };
-        assert!(!info.welcome(left).safe_mode && !info.core_status(left).safe_mode && !info.core_event(left).safe_mode);
+        assert!(
+            !info.welcome(left).safe_mode && !info.core_status(left).safe_mode && !info.core_event(left, &[]).safe_mode
+        );
     }
 
     #[test]
@@ -367,7 +373,7 @@ mod tests {
         let json = serde_json::to_value(&s).unwrap();
         assert_eq!(json["persistence_note"], OUTER_KILL_JOB_NOTE);
         assert_eq!(info.welcome(LIVE).warnings, ["w", OUTER_KILL_JOB]);
-        assert_eq!(info.core_event(LIVE).persistence, Persistence::Degraded);
+        assert_eq!(info.core_event(LIVE, &[]).persistence, Persistence::Degraded);
         assert!(OUTER_KILL_JOB_NOTE.starts_with("Closing the program that started zookeepr"));
     }
 
@@ -387,7 +393,7 @@ mod tests {
             assert_eq!(info.persistence(live), expected);
             assert_eq!(info.welcome(live).persistence, expected);
             assert_eq!(info.core_status(live).persistence, expected);
-            assert_eq!(info.core_event(live).persistence, expected);
+            assert_eq!(info.core_event(live, &[]).persistence, expected);
         }
         // Interop exists but no keeper is connected (launching, or every launch failing): `keeper_down`.
         assert_eq!(

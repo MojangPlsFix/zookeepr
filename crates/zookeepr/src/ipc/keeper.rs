@@ -11,8 +11,6 @@ use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::{Mutex, PoisonError};
 
-use zookeepr_proto::msg::EventBody;
-
 use super::launch::{DaemonCommand, SpawnError};
 use super::platform;
 use super::server::Shared;
@@ -74,7 +72,7 @@ impl Shell {
         drop(machine);
         shared.hub.arm_keeper(deadline);
         if step.changed {
-            shared.hub.publish(&EventBody::Core(shared.info.core_event(live)));
+            shared.hub.publish_core(&shared.info);
         }
     }
 

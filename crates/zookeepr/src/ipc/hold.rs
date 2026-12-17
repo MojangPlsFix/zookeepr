@@ -5,6 +5,8 @@
 //!   still pending (`timeout` with its `op_…` id, INT-04).
 //! - `worktree.remove.wait_exit` makes the bounded exit wait of a removal count the worktree's terminals as
 //!   still running, so the wait ends in `timeout` once the daemon clock passes its bound (E2E-07, AC-WTREE-21).
+//! - `resume.launch` blocks a resume launch after its plan, right before it starts the program, so a user stop or
+//!   close lands while the launch is under way.
 //!
 //! [`Holds`] itself names no point: the names, the variable and the wire method exist only with the feature, so
 //! none reaches a release binary (`just no-test-hooks`); there every hold is off.
@@ -24,6 +26,8 @@ pub const TEST_RELEASE: &str = "test.release";
 pub const WORKTREE_CREATE: &str = "worktree.create";
 #[cfg(feature = "test-hooks")]
 pub const REMOVE_WAIT_EXIT: &str = "worktree.remove.wait_exit";
+#[cfg(feature = "test-hooks")]
+pub const RESUME_LAUNCH: &str = "resume.launch";
 
 /// `test.release` params (the method itself is routed in `test-hooks` builds only).
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -96,6 +100,12 @@ impl Holds {
     pub fn before_create(&self) {
         #[cfg(feature = "test-hooks")]
         self.wait(WORKTREE_CREATE);
+    }
+
+    /// A resume launch waits here before it starts its program.
+    pub fn before_resume_launch(&self) {
+        #[cfg(feature = "test-hooks")]
+        self.wait(RESUME_LAUNCH);
     }
 
     /// Whether a removal's exit wait counts the terminals as running (`worktree.remove.wait_exit`).

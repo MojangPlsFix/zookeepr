@@ -1,7 +1,9 @@
 //! Which lost terminals come back, and as what (D41, PLAN §Persistence and auto-resume). A shell is a login shell
 //! in its last cwd (else its start cwd, else home); a command never runs again: a fresh login shell in its last cwd
 //! says so; an agent runs its harness's resume argv, built only from the harness table and the stored session id
-//! (never from a stored argv), in its start cwd. Safe mode and `[resume] enabled = false` stop everything.
+//! (never from a stored argv), in its start cwd; a Codex agent without a captured id runs `resume --last` in its
+//! worktree (D40), and at most one such guess per worktree runs at a time. Safe mode and `[resume] enabled =
+//! false` stop everything.
 
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::{TermKind, TermState, TerminalRec};
@@ -15,7 +17,7 @@ pub const WORKTREE_MISSING: &str = "worktree_missing";
 pub const STILL_RUNNING: &str = "still_running";
 /// The stored session id is not a canonical UUID (or the harness is unknown): it is never put in an argv.
 pub const SESSION_INVALID: &str = "session_invalid";
-/// A second Codex terminal without a captured id in the same directory: `resume --last` would guess the same one.
+/// A second Codex terminal without a captured id in the same worktree: `resume --last` would guess the same one.
 pub const SESSION_AMBIGUOUS: &str = "session_ambiguous";
 
 /// How a terminal comes back.
@@ -25,7 +27,8 @@ pub enum Respawn {
     Shell { cwd: String },
     /// A login shell in `cwd` in place of `command`, which is not run again.
     Command { cwd: String, command: String },
-    /// `harness`'s resume of `session` (the latest session in `cwd` when `None`, Codex only), in `cwd`.
+    /// `harness`'s resume of `session` (the latest session in `cwd`, its worktree, when `None`: Codex only), in
+    /// `cwd`.
     Agent {
         harness: Harness,
         session: Option<String>,
@@ -109,7 +112,12 @@ pub fn decide(rec: &TerminalRec, world: &dyn World) -> Decision {
                 id if is_uuid(id) => Some(id.to_owned()),
                 _ => return Decision::Stop(SESSION_INVALID),
             };
-            let Some(cwd) = [start, Some(worktree)].into_iter().flatten().find(|p| world.is_dir(p)) else {
+            // A guess is made in the worktree, the scope that keeps two panes off one guessed session.
+            let cwds = match session {
+                Some(_) => [start, Some(worktree)],
+                None => [Some(worktree), None],
+            };
+            let Some(cwd) = cwds.into_iter().flatten().find(|p| world.is_dir(p)) else {
                 return Decision::Stop(WORKTREE_MISSING);
             };
             Respawn::Agent {
@@ -141,12 +149,42 @@ pub fn resumable(rec: &TerminalRec, with_safe_mode: bool) -> bool {
     }
 }
 
+/// The worktree a Codex agent without a captured id would guess its session in (`resume --last`); `None` for
+/// every other terminal.
+fn guess_scope(rec: &TerminalRec) -> Option<&str> {
+    match &rec.kind {
+        TermKind::Agent { harness, session_id }
+            if session_id.is_empty() && Harness::from_key(harness) == Some(Harness::Codex) =>
+        {
+            Some(rec.worktree.as_str())
+        }
+        _ => None,
+    }
+}
+
+/// Whether `rec`'s program runs or is about to (a resume is queued or backing off).
+fn active(rec: &TerminalRec) -> bool {
+    matches!(rec.state, TermState::Running | TermState::Pending | TermState::Backoff)
+}
+
+/// Whether another of `records` already holds the guess `rec` would make: a Codex agent without a captured id in
+/// the same worktree that runs or is about to. Resuming `rec` with `resume --last` then could bind both panes to
+/// one session (D40).
+pub fn guess_taken(records: &[TerminalRec], rec: &TerminalRec) -> bool {
+    guess_scope(rec).is_some_and(|scope| {
+        records
+            .iter()
+            .any(|other| other.id != rec.id && active(other) && guess_scope(other) == Some(scope))
+    })
+}
+
 /// The plan for `records` (those [`resumable`] with `with_safe_mode`) under `gate`. Agents are ordered by their
-/// last status change, newest first; of several Codex agents without a session id in one directory only the most
-/// recent resumes (`resume --last`), the others stop `session_ambiguous`.
+/// last status change, newest first; of several Codex agents without a session id in one worktree only the most
+/// recent resumes (`resume --last`), the others stop `session_ambiguous`, as does one whose worktree already has
+/// a running or queued guess.
 pub fn plan(records: &[TerminalRec], gate: Gate, with_safe_mode: bool, world: &dyn World) -> Plan {
     let mut plan = Plan::default();
-    let mut agents: Vec<(&TerminalRec, Respawn)> = Vec::new();
+    let mut agents: Vec<&TerminalRec> = Vec::new();
     for rec in records.iter().filter(|rec| resumable(rec, with_safe_mode)) {
         let decision = match gate {
             Gate::SafeMode => Decision::Stop(SAFE_MODE),
@@ -155,19 +193,23 @@ pub fn plan(records: &[TerminalRec], gate: Gate, with_safe_mode: bool, world: &d
         };
         match decision {
             Decision::Stop(reason) => plan.stops.push((rec.id.clone(), reason)),
-            Decision::Respawn(respawn @ Respawn::Agent { .. }) => agents.push((rec, respawn)),
+            Decision::Respawn(Respawn::Agent { .. }) => agents.push(rec),
             Decision::Respawn(_) => plan.shells.push(rec.id.clone()),
         }
     }
-    agents.sort_by_key(|(rec, _)| std::cmp::Reverse(rec.status.since_ms));
-    let mut guessed: Vec<String> = Vec::new();
-    for (rec, respawn) in agents {
-        if let Respawn::Agent { session: None, cwd, .. } = respawn {
-            if guessed.contains(&cwd) {
+    agents.sort_by_key(|rec| std::cmp::Reverse(rec.status.since_ms));
+    let mut guessed: Vec<&str> = records
+        .iter()
+        .filter(|rec| active(rec))
+        .filter_map(guess_scope)
+        .collect();
+    for rec in agents {
+        if let Some(scope) = guess_scope(rec) {
+            if guessed.contains(&scope) {
                 plan.stops.push((rec.id.clone(), SESSION_AMBIGUOUS));
                 continue;
             }
-            guessed.push(cwd);
+            guessed.push(scope);
         }
         plan.agents.push(rec.id.clone());
     }

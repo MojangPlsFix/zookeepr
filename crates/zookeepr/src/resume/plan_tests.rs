@@ -160,6 +160,15 @@ fn agent_runs_in_its_start_cwd_else_its_worktree() {
     let mut loose = Fake::new(&[]);
     loose.worktrees.clear();
     assert_eq!(decide(&claude, &loose), Decision::Stop(WORKTREE_MISSING));
+    // A guess (`resume --last`) is made in the worktree (D40), wherever the agent started.
+    let mut codex = agent(2, "codex", "", 0);
+    codex.start_cwd = EnvPath("/w/sub".into());
+    let cwd = |world: &Fake| match decide(&codex, world) {
+        Decision::Respawn(Respawn::Agent { cwd, .. }) => cwd,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(cwd(&Fake::new(&["/w", "/w/sub"])), "/w");
+    assert_eq!(decide(&codex, &loose), Decision::Stop(WORKTREE_MISSING));
 }
 
 #[test]
@@ -213,12 +222,79 @@ fn ambiguous_codex_never_doubled() {
     let plan = plan(&records, Gate::Resume, false, &Fake::new(&["/w"]));
     assert_eq!(plan.agents, [id(2), id(3)]);
     assert_eq!(plan.stops, [(id(1), SESSION_AMBIGUOUS)]);
-    // Different directories do not collide.
+    // Different start directories of one worktree collide: both would guess in the worktree.
     let mut other = agent(1, "codex", "", 10);
     other.start_cwd = EnvPath("/w/b".into());
+    let records = [other.clone(), agent(2, "codex", "", 20)];
+    let world = Fake::new(&["/w", "/w/b", "/v"]);
+    let plan = super::plan(&records, Gate::Resume, false, &world);
+    assert_eq!(
+        (plan.agents, plan.stops),
+        (vec![id(2)], vec![(id(1), SESSION_AMBIGUOUS)])
+    );
+    // Different worktrees do not.
+    other.worktree = EnvPath("/v".into());
     let records = [other, agent(2, "codex", "", 20)];
-    let plan = super::plan(&records, Gate::Resume, false, &Fake::new(&["/w", "/w/b"]));
+    let plan = super::plan(&records, Gate::Resume, false, &world);
     assert_eq!((plan.agents, plan.stops), (vec![id(2), id(1)], vec![]));
+    // A guess already running (or queued, or backing off) in the worktree holds it (`core.resume_all`).
+    for state in [TermState::Running, TermState::Pending, TermState::Backoff] {
+        let mut live = agent(4, "codex", "", 0);
+        live.state = state.clone();
+        let records = [live, agent(2, "codex", "", 20)];
+        let plan = super::plan(&records, Gate::Resume, true, &world);
+        assert_eq!(
+            (plan.agents, plan.stops),
+            (vec![], vec![(id(2), SESSION_AMBIGUOUS)]),
+            "{state:?}"
+        );
+    }
+    let mut exited = agent(4, "codex", "", 0);
+    exited.state = TermState::Exited { code: Some(0) };
+    let plan = super::plan(&[exited, agent(2, "codex", "", 20)], Gate::Resume, true, &world);
+    assert_eq!(plan.agents, [id(2)]);
+}
+
+#[test]
+fn a_manual_guess_is_refused_while_another_holds_the_worktree() {
+    // D40 for `terminal.resume`: two panes are never bound to one guessed session.
+    let mut mine = agent(1, "codex", "", 0);
+    mine.state = TermState::Stopped {
+        reason: SESSION_AMBIGUOUS.into(),
+    };
+    let mut other = agent(2, "codex", "", 0);
+    other.start_cwd = EnvPath("/w/sub".into());
+    for (state, taken) in [
+        (TermState::Running, true),
+        (TermState::Pending, true),
+        (TermState::Backoff, true),
+        (TermState::Lost, false),
+        (TermState::Exited { code: None }, false),
+    ] {
+        other.state = state.clone();
+        assert_eq!(guess_taken(&[mine.clone(), other.clone()], &mine), taken, "{state:?}");
+    }
+    other.state = TermState::Running;
+    // Only another Codex guess in the same worktree counts; a record never holds its own guess.
+    assert!(!guess_taken(std::slice::from_ref(&mine), &mine));
+    let mut running_self = mine.clone();
+    running_self.state = TermState::Running;
+    assert!(!guess_taken(&[running_self], &mine));
+    let mut elsewhere = other.clone();
+    elsewhere.worktree = EnvPath("/v".into());
+    assert!(!guess_taken(&[mine.clone(), elsewhere], &mine));
+    let mut captured = agent(2, "codex", U, 0);
+    captured.state = TermState::Running;
+    assert!(!guess_taken(&[mine.clone(), captured], &mine));
+    let mut claude = agent(2, "claude", U, 0);
+    claude.state = TermState::Running;
+    assert!(!guess_taken(&[mine.clone(), claude], &mine));
+    // A terminal with a captured id makes no guess.
+    let known = agent(3, "codex", U, 0);
+    assert!(!guess_taken(&[known.clone(), other.clone()], &known));
+    let mut empty_claude = agent(3, "claude", "", 0);
+    empty_claude.state = TermState::Lost;
+    assert!(!guess_taken(&[empty_claude.clone(), other], &empty_claude));
 }
 
 #[test]

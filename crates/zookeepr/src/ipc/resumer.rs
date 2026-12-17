@@ -1,10 +1,15 @@
 //! The daemon side of auto-resume (M3.A8) and safe mode (M3.A9): at start the lost terminals are planned
-//! ([`crate::resume::plan`]) and durably `stopped{reason}` or `pending`, then launched by the schedule
-//! ([`crate::resume::sched`]) on a launch thread the timer wakes; exits, output and user ends come back through
-//! [`Watch`]. `core.resume_all` leaves safe mode and resumes what it held back; `terminal.resume` starts one
-//! terminal now.
+//! ([`crate::resume::plan`]) and durably `stopped{reason}`, `pending`, or `backoff` (a retry whose recorded delay
+//! has not passed), then launched by the schedule ([`crate::resume::sched`]) on a launch thread the timer wakes;
+//! exits, output and user ends come back through [`Watch`]. `core.resume_all` leaves safe mode and resumes what it
+//! held back; `terminal.resume` starts one terminal now.
+//!
+//! The terminals waiting to come back are kept in the hub: they are the daemon's pending work (idle exit,
+//! `restart_if_idle`; until the plan, the lost records are) and the `core` banner's `resuming` in every snapshot and
+//! event. The drain closes the engine: no program starts after [`Resumer::close`] returned.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -12,7 +17,7 @@ use std::time::{Duration, Instant};
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::{Retry, TermState, TerminalRec};
-use zookeepr_proto::msg::{EventBody, TerminalInfo, TerminalNew};
+use zookeepr_proto::msg::{TerminalInfo, TerminalNew};
 use zookeepr_proto::terminal::command_note;
 
 use super::clock::DaemonClock;
@@ -20,18 +25,25 @@ use super::hub::Hub;
 use super::server::Shared;
 use crate::agent::launch::Kind;
 use crate::agent::sys::Request;
+use crate::core::info::DaemonInfo;
 use crate::resume::plan::{self, Decision, Gate, Respawn, World};
-use crate::resume::sched::Sched;
-use crate::resume::{pid, retry};
+use crate::resume::retry;
+use crate::resume::sched::{Lane, Sched};
 use crate::term::{Records, Watch};
 
 /// The resume engine of one daemon.
 pub(crate) struct Resumer {
     hub: Arc<Hub>,
     clock: Arc<DaemonClock>,
+    /// What the `core` banner says besides `resuming`.
+    info: DaemonInfo,
     sched: Mutex<Sched>,
-    /// Serialises launch rounds.
+    /// Serialises launch rounds and `terminal.resume`.
     launching: Mutex<()>,
+    /// Held across each program start, so [`Resumer::close`] returns only once none is under way.
+    starting: Mutex<()>,
+    /// The drain closed the engine: nothing starts any more.
+    closed: AtomicBool,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -74,7 +86,7 @@ impl World for Real {
 
     fn alive(&self, pid_start: (u32, u64)) -> bool {
         loop {
-            if pid::pid_start(pid_start.0) != Some(pid_start) {
+            if crate::pty::sys_pid_start(pid_start.0) != Some(pid_start) {
                 return false;
             }
             if Instant::now() >= self.grace {
@@ -89,39 +101,54 @@ impl World for Real {
     }
 }
 
+/// Whether a failed start means the terminal is no longer to be launched (stopped, closed or started meanwhile, or
+/// the daemon drains) rather than a failed attempt.
+fn superseded(err: &ErrorBody) -> bool {
+    matches!(
+        err.code,
+        ErrorCode::Conflict | ErrorCode::TerminalNotFound | ErrorCode::Busy
+    )
+}
+
 impl Resumer {
-    pub(crate) fn new(hub: Arc<Hub>, clock: Arc<DaemonClock>) -> Resumer {
+    pub(crate) fn new(hub: Arc<Hub>, clock: Arc<DaemonClock>, info: DaemonInfo) -> Resumer {
         Resumer {
             hub,
             clock,
+            info,
             sched: Mutex::new(Sched::new(zookeepr_proto::msg::DEFAULT_MAX_PARALLEL_AGENTS)),
             launching: Mutex::new(()),
+            starting: Mutex::new(()),
+            closed: AtomicBool::new(false),
         }
     }
 
-    /// Arms the timer for the schedule's next wake (`now` when launches wait).
-    fn arm(&self) {
-        let (wake, ready) = {
-            let sched = lock(&self.sched);
-            (sched.wake(), sched.ready())
-        };
-        let (wall, mono) = (self.clock.wall_ms(), self.clock.mono_ms());
-        let at = if ready {
-            Some(mono)
+    /// Under the schedule lock, so concurrent changes reach the timer and the hub in the order they were made:
+    /// arms the timer for the schedule's next wake (now when launches wait, never once closed) and hands the hub
+    /// the terminals waiting to come back, publishing the `core` banner when they changed (or `announce`).
+    fn sync(&self, sched: &Sched, announce: bool) {
+        let at = if self.closed.load(Ordering::Acquire) {
+            None
+        } else if sched.ready() {
+            Some(self.clock.mono_ms())
         } else {
-            wake.map(|at| mono.saturating_add(at.saturating_sub(wall)))
+            sched.wake()
         };
         self.hub.arm_resume(at);
+        if self.hub.set_resuming(sched.resuming()) || announce {
+            self.hub.publish_core(&self.info);
+        }
     }
 
-    /// Publishes the `core` banner with the terminals still waiting to come back.
-    fn publish(&self, shared: &Shared) {
-        let mut event = shared.info.core_event(self.hub.live());
-        event.resuming = lock(&self.sched).resuming();
-        self.hub.publish(&EventBody::Core(event));
+    /// Applies `change` to the schedule, then [`Resumer::sync`]s it.
+    fn change<R>(&self, change: impl FnOnce(&mut Sched) -> R) -> R {
+        let mut sched = lock(&self.sched);
+        let out = change(&mut sched);
+        self.sync(&sched, false);
+        out
     }
 
-    /// The daemon start, once the socket is bound: a `safe_mode` start (crash loop) stops every lost terminal
+    /// The daemon start, once bound: a `safe_mode` start (crash loop) stops every lost terminal
     /// `stopped{safe_mode}`, `[resume] enabled = false` stops them `stopped{resume_disabled}`; otherwise they are
     /// queued (shells first, then agents `[resume] max_parallel_agents` at a time).
     pub(crate) fn start(&self, shared: &Shared, safe_mode: bool) {
@@ -139,17 +166,28 @@ impl Resumer {
         tracing::info!(?gate, queued = queued.len(), "auto-resume planned");
     }
 
-    /// `core.resume_all`: leaves safe mode and resumes every `lost` and `stopped{safe_mode}` terminal; returns the
-    /// ones queued.
+    /// `core.resume_all`: leaves safe mode and resumes every `lost` and `stopped{safe_mode}` terminal now; returns
+    /// the ones queued.
     pub(crate) fn resume_all(&self, shared: &Shared) -> Vec<TerminalId> {
         self.hub.set_safe_mode(false);
         self.begin(shared, Gate::Resume, true)
     }
 
-    /// Plans `records` under `gate`, commits every stop and `pending` in one durable write, then queues and arms.
-    fn begin(&self, shared: &Shared, gate: Gate, with_safe_mode: bool) -> Vec<TerminalId> {
+    /// Plans the records under `gate`, commits every stop and `pending` in one durable write, then queues, arms and
+    /// publishes the banner. At the daemon start a retry whose recorded delay has not passed is `backoff` until
+    /// then; `by_user` (`core.resume_all`) also takes `stopped{safe_mode}` terminals and starts every one now.
+    fn begin(&self, shared: &Shared, gate: Gate, by_user: bool) -> Vec<TerminalId> {
         let records = shared.projects.terminals();
-        let plan = plan::plan(&records, gate, with_safe_mode, &Real::of(shared));
+        let plan = plan::plan(&records, gate, by_user, &Real::of(shared));
+        // One reading of both clocks: a deferred retry is due at its recorded time, however late it is scheduled.
+        let (wall, mono) = (self.clock.wall_ms(), self.clock.mono_ms());
+        let wait = |id: &TerminalId| {
+            records
+                .iter()
+                .find(|rec| rec.id == *id)
+                .and_then(|rec| retry::remaining_ms(rec.retry.as_ref(), wall))
+                .filter(|_| !by_user)
+        };
         let queued: Vec<TerminalId> = plan.shells.iter().chain(&plan.agents).cloned().collect();
         let committed = shared.projects.set_states(|rec| {
             if let Some((_, reason)) = plan.stops.iter().find(|(id, _)| *id == rec.id) {
@@ -157,21 +195,35 @@ impl Resumer {
                     reason: (*reason).to_owned(),
                 });
             }
-            queued.contains(&rec.id).then_some(TermState::Pending)
+            queued.contains(&rec.id).then(|| match wait(&rec.id) {
+                Some(_) => TermState::Backoff,
+                None => TermState::Pending,
+            })
         });
         if let Err(err) = committed {
             tracing::error!(error = %err.message, "cannot record the resume plan; nothing is resumed");
-            self.publish(shared);
+            self.sync(&lock(&self.sched), true);
             return Vec::new();
         }
-        lock(&self.sched).queue(plan.shells, plan.agents);
-        self.publish(shared);
-        self.arm();
+        let mut sched = lock(&self.sched);
+        for (ids, lane) in [(&plan.shells, Lane::Shell), (&plan.agents, Lane::Agent)] {
+            for id in ids {
+                match (wait(id), lane) {
+                    (Some(ms), _) => sched.defer(id.clone(), mono.saturating_add(ms), lane),
+                    (None, Lane::Shell) => sched.queue([id.clone()], []),
+                    (None, Lane::Agent) => sched.queue([], [id.clone()]),
+                }
+            }
+        }
+        self.sync(&sched, true);
         queued
     }
 
     /// The timer: launches what is due on a thread of its own (an agent plan may wait for the login shell).
     pub(crate) fn wake(shared: &Arc<Shared>) {
+        if shared.resumer.closed.load(Ordering::Acquire) {
+            return;
+        }
         let shared = Arc::clone(shared);
         let spawned = thread::Builder::new()
             .name("zk-resume".to_owned())
@@ -181,47 +233,50 @@ impl Resumer {
         }
     }
 
-    /// Launches everything due now, until nothing is, then re-arms and publishes the banner.
+    /// Launches everything due now and records the launches that recovered, until nothing is due, then re-arms.
     fn launch_due(&self, shared: &Shared) {
         let _round = lock(&self.launching);
-        loop {
-            let now = self.clock.wall_ms();
-            let due = lock(&self.sched).due(now);
+        while !self.closed.load(Ordering::Acquire) {
+            let now = self.clock.mono_ms();
+            let (due, settled) = {
+                let mut sched = lock(&self.sched);
+                (sched.due(now), sched.settled(now))
+            };
+            for id in &settled {
+                recovered(shared, id);
+            }
             if due.is_empty() {
                 break;
             }
             for id in due {
-                self.launch_queued(shared, &id, now);
+                self.launch_queued(shared, &id);
             }
         }
-        self.arm();
-        self.publish(shared);
+        self.sync(&lock(&self.sched), false);
     }
 
-    /// Launches queued terminal `id` at `now`, unless it was closed, stopped or started meanwhile. A failed launch
-    /// backs off (durably).
-    fn launch_queued(&self, shared: &Shared, id: &TerminalId, now: u64) {
+    /// Launches queued terminal `id`, unless it was closed, stopped or started meanwhile. A failed launch backs off
+    /// (durably).
+    fn launch_queued(&self, shared: &Shared, id: &TerminalId) {
         let terminals = &shared.terminals;
         let Some(rec) = terminals
             .rec(id)
-            .filter(|rec| matches!(rec.state, TermState::Pending | TermState::Backoff))
+            .filter(|rec| matches!(rec.state, TermState::Pending | TermState::Backoff) && !terminals.is_live(id))
         else {
-            lock(&self.sched).cancel(id);
+            self.change(|sched| sched.cancel(id));
             return;
         };
-        if terminals.is_live(id) {
-            lock(&self.sched).cancel(id);
-            return;
-        }
         let respawn = match plan::decide(&rec, &Real::of(shared)) {
             Decision::Respawn(respawn) => respawn,
             Decision::Stop(reason) => {
-                lock(&self.sched).cancel(id);
+                self.change(|sched| sched.cancel(id));
                 let stopped = shared.projects.update(id, &mut |stored| {
-                    stored.state = TermState::Stopped {
-                        reason: reason.to_owned(),
-                    };
-                    stored.retry = None;
+                    if stored.state == rec.state {
+                        stored.state = TermState::Stopped {
+                            reason: reason.to_owned(),
+                        };
+                        stored.retry = None;
+                    }
                 });
                 if let Err(err) = stopped {
                     tracing::error!(terminal = %id, error = %err.message, "cannot record a stopped resume");
@@ -229,35 +284,63 @@ impl Resumer {
                 return;
             }
         };
-        let agent = matches!(respawn, Respawn::Agent { .. });
-        match spawn(shared, rec.clone(), respawn) {
-            Ok(_) if agent => lock(&self.sched).launched(id, now),
+        let lane = match respawn {
+            Respawn::Agent { .. } => Lane::Agent,
+            Respawn::Shell { .. } | Respawn::Command { .. } => Lane::Shell,
+        };
+        match self.spawn(shared, rec.clone(), respawn) {
+            // An agent left the queue when it launched (its early exit may already have put it back).
+            Ok(_) if lane == Lane::Shell => self.change(|sched| sched.started(id)),
             Ok(_) => {}
+            Err(err) if superseded(&err) => self.change(|sched| sched.cancel(id)),
+            Err(err) => self.failed(shared, &rec, lane, &err),
+        }
+    }
+
+    /// `rec`'s launch failed with `err`: one more failure is recorded (unless it was stopped or closed meanwhile),
+    /// then its retry is scheduled, or it ended `stopped{resume_failed}`. It counts as resuming throughout.
+    fn failed(&self, shared: &Shared, rec: &TerminalRec, lane: Lane, err: &ErrorBody) {
+        let id = &rec.id;
+        self.change(|sched| sched.spawn_failed(id));
+        let next = retry::failed(rec.retry.as_ref(), self.clock.wall_ms());
+        tracing::warn!(terminal = %id, error = %err.message, failures = next.failures, "resume launch failed");
+        let state = retry::state(&next);
+        let mut took = false;
+        let backed = shared.projects.update(id, &mut |stored| {
+            took = stored.state == rec.state;
+            if took {
+                stored.state = state.clone();
+                stored.retry = Some(next.clone());
+            }
+        });
+        match backed {
+            Ok(()) if took => self.reschedule(id, &next, lane),
+            Ok(()) => self.change(|sched| sched.cancel(id)),
             Err(err) => {
-                let next = lock(&self.sched).spawn_failed(id, rec.retry.as_ref(), now);
-                tracing::warn!(terminal = %id, error = %err.message, failures = next.failures, "resume launch failed");
-                let state = retry::state(&next);
-                let backed = shared.projects.update(id, &mut |stored| {
-                    stored.state = state.clone();
-                    stored.retry = Some(next.clone());
-                });
-                if let Err(err) = backed {
-                    tracing::error!(terminal = %id, error = %err.message, "cannot record a resume failure");
-                }
+                tracing::error!(terminal = %id, error = %err.message, "cannot record a resume failure");
+                self.change(|sched| sched.cancel(id));
             }
         }
     }
 
-    /// `terminal.resume`: starts terminal `id` now (its queue place or backoff timer is dropped): a shell in its
-    /// cwd, a command as a fresh shell, an agent through its harness's resume argv. `conflict` while it runs,
-    /// `worktree_not_found` when its worktree is gone.
+    /// `id`'s record took `retry`: its next attempt, if any, is scheduled at the recorded time.
+    fn reschedule(&self, id: &TerminalId, retry: &Retry, lane: Lane) {
+        self.change(|sched| sched.retry(id, retry, lane, self.clock.mono_ms(), self.clock.wall_ms()));
+    }
+
+    /// `terminal.resume`: starts terminal `id` now (its queue place or backoff timer is dropped, and earlier failed
+    /// attempts no longer count): a shell in its cwd, a command as a fresh shell, an agent through its harness's
+    /// resume argv. `conflict` while it runs or while another Codex pane of its worktree holds the guess it would
+    /// make, `worktree_not_found` when its worktree is gone.
     pub(crate) fn resume_one(&self, shared: &Shared, id: &TerminalId) -> Result<TerminalInfo, ErrorBody> {
         let _round = lock(&self.launching);
-        let terminals = &shared.terminals;
-        let rec = terminals
-            .rec(id)
+        let records = shared.projects.terminals();
+        let mut rec = records
+            .iter()
+            .find(|rec| rec.id == *id)
+            .cloned()
             .ok_or_else(|| ErrorBody::new(ErrorCode::TerminalNotFound, format!("no terminal {id}")))?;
-        if terminals.is_live(id) {
+        if shared.terminals.is_live(id) {
             return Err(ErrorBody::new(ErrorCode::Conflict, format!("terminal {id} is running")));
         }
         let respawn = match plan::decide(&rec, &Real::of(shared)) {
@@ -278,69 +361,108 @@ impl Resumer {
                 return Err(ErrorBody::bad_request(format!("{id} cannot be resumed: {reason}")));
             }
         };
-        lock(&self.sched).cancel(id);
-        let agent = matches!(respawn, Respawn::Agent { .. });
-        let started = spawn(shared, rec, respawn)?;
-        if agent {
-            lock(&self.sched).launched(id, self.clock.wall_ms());
+        if matches!(respawn, Respawn::Agent { session: None, .. }) && plan::guess_taken(&records, &rec) {
+            return Err(ErrorBody::new(
+                ErrorCode::Conflict,
+                format!(
+                    "another Codex terminal in {} already resumes its latest session",
+                    rec.worktree.as_str()
+                ),
+            ));
         }
-        self.publish(shared);
-        Ok(started)
+        self.change(|sched| sched.cancel(id));
+        rec.retry = None;
+        self.spawn(shared, rec, respawn)
+    }
+
+    /// Starts `rec`'s program as `respawn` says, at its stored size. An agent's launch counts from just before
+    /// its program starts (its early window and slot); once the engine is closed nothing starts (`busy`).
+    fn spawn(&self, shared: &Shared, mut rec: TerminalRec, respawn: Respawn) -> Result<TerminalInfo, ErrorBody> {
+        let (settings, display) = shared.prefs_now();
+        let agent = matches!(respawn, Respawn::Agent { .. });
+        let (cwd, argv, note) = match respawn {
+            Respawn::Shell { cwd } => (cwd, Vec::new(), None),
+            Respawn::Command { cwd, command } => (cwd, Vec::new(), Some(command_note(&command))),
+            Respawn::Agent { harness, session, cwd } => {
+                let kind = session.as_deref().map_or(Kind::Continue, Kind::Resume);
+                let launch = shared.agents.plan(&Request {
+                    harness,
+                    kind,
+                    codex_no_daemon: settings.agents.codex_no_daemon,
+                    settings: None,
+                    extra: &[],
+                })?;
+                if session.is_none() {
+                    rec.session_ambiguous = true;
+                }
+                (cwd, launch.argv, None)
+            }
+        };
+        let params = TerminalNew {
+            cwd: Some(cwd),
+            argv,
+            cols: Some(rec.size.0),
+            rows: Some(rec.size.1),
+            ..TerminalNew::default()
+        };
+        shared.holds.before_resume_launch();
+        let _starting = lock(&self.starting);
+        if self.closed.load(Ordering::Acquire) {
+            return Err(ErrorBody::new(ErrorCode::Busy, "the daemon is shutting down"));
+        }
+        let id = rec.id.clone();
+        if agent {
+            self.change(|sched| sched.launched(&id, self.clock.mono_ms()));
+        }
+        let started = shared.terminals.respawn(rec, params, note, &settings, display.as_ref());
+        if started.is_err() && agent {
+            self.change(|sched| sched.spawn_failed(&id));
+        }
+        started
+    }
+
+    /// The drain: no program starts from now on. Returns once a start under way has finished (its terminal is
+    /// then hung up with the others).
+    pub(crate) fn close(&self) {
+        {
+            let _starting = lock(&self.starting);
+            self.closed.store(true, Ordering::Release);
+        }
+        self.sync(&lock(&self.sched), false);
     }
 }
 
-/// Starts `rec`'s program as `respawn` says, at its stored size.
-fn spawn(shared: &Shared, rec: TerminalRec, respawn: Respawn) -> Result<TerminalInfo, ErrorBody> {
-    let (settings, display) = shared.prefs_now();
-    let (cwd, argv, note) = match respawn {
-        Respawn::Shell { cwd } => (cwd, Vec::new(), None),
-        Respawn::Command { cwd, command } => (cwd, Vec::new(), Some(command_note(&command))),
-        Respawn::Agent { harness, session, cwd } => {
-            let kind = session.as_deref().map_or(Kind::Continue, Kind::Resume);
-            let launch = shared.agents.plan(&Request {
-                harness,
-                kind,
-                codex_no_daemon: settings.agents.codex_no_daemon,
-                settings: None,
-                extra: &[],
-            })?;
-            if session.is_none() {
-                shared
-                    .projects
-                    .update(&rec.id, &mut |stored| stored.session_ambiguous = true)?;
-            }
-            (cwd, launch.argv, None)
+/// Agent `id`'s resume outlived its early window: its consecutive failures are over.
+fn recovered(shared: &Shared, id: &TerminalId) {
+    let cleared = shared.projects.update(id, &mut |stored| {
+        if stored.state == TermState::Running {
+            stored.retry = None;
         }
-    };
-    let params = TerminalNew {
-        cwd: Some(cwd),
-        argv,
-        cols: Some(rec.size.0),
-        rows: Some(rec.size.1),
-        ..TerminalNew::default()
-    };
-    shared.terminals.respawn(rec, params, note, &settings, display.as_ref())
+    });
+    if let Err(err) = cleared {
+        tracing::error!(terminal = %id, error = %err.message, "cannot record a recovered resume");
+    }
 }
 
 impl Watch for Resumer {
     fn output(&self, id: &TerminalId) {
-        let ready = {
-            let mut sched = lock(&self.sched);
-            sched.output(id);
-            sched.ready()
-        };
-        if ready {
-            self.arm();
+        let mut sched = lock(&self.sched);
+        sched.output(id);
+        if sched.ready() {
+            self.sync(&sched, false);
         }
     }
 
     fn exited(&self, id: &TerminalId, exit: (Option<i32>, Option<i32>), retry: Option<&Retry>) -> Option<Retry> {
-        let next = lock(&self.sched).exited(id, exit, retry, self.clock.wall_ms());
-        self.arm();
-        next
+        let early = self.change(|sched| sched.exited(id, exit, self.clock.mono_ms()));
+        early.then(|| retry::failed(retry, self.clock.wall_ms()))
+    }
+
+    fn backoff(&self, id: &TerminalId, retry: &Retry) {
+        self.reschedule(id, retry, Lane::Agent);
     }
 
     fn cancel(&self, id: &TerminalId) {
-        lock(&self.sched).cancel(id);
+        self.change(|sched| sched.cancel(id));
     }
 }
