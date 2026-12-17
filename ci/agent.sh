@@ -40,6 +40,8 @@ export SCCACHE_BASEDIRS='$basedirs' SCCACHE_CACHE_SIZE=25G
 export SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS=CARGO_MANIFEST_DIR,CARGO_MANIFEST_PATH
 export CARGO_BUILD_JOBS=4 NEXTEST_TEST_THREADS=6
 export WIN_CLONE='C:\\dev\\zk-$slot' WIN_BARE='C:\\dev\\zk-$slot.git'
+# The shared sccache server keeps the TMPDIR of whoever starts it: start it from a directory no slot deletes.
+mkdir -p '$root/.tmp/sccache' && TMPDIR='$root/.tmp/sccache' "\${ZK_RUSTC_INNER:-true}" --start-server >/dev/null 2>&1 || true
 export TMPDIR='$root/.tmp/$slot'
 mkdir -p "\$TMPDIR"
 EOF
