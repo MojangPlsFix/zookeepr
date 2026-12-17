@@ -94,8 +94,10 @@ enum Pending {
     AgentSpawn {
         request: u64,
     },
+    /// `terminal.attach` of `terminal`, sent as request `request`.
     Attach {
         terminal: String,
+        request: u64,
     },
     ProjectAdd {
         path: String,
@@ -316,6 +318,9 @@ pub struct EnvConn {
     ops: HashMap<String, u64>,
     /// Stream → terminal, on the current link.
     streams: HashMap<u32, String>,
+    /// Terminal → the request id of its latest `terminal.attach` still unanswered: the reply of an earlier one
+    /// (detached and attached again before it came) is superseded, and its stream is closed.
+    attaching: HashMap<String, u64>,
     /// Tabs in order.
     pub terminals: Vec<TerminalInfo>,
     /// Projects in the user order.
@@ -344,6 +349,7 @@ impl EnvConn {
             pending: HashMap::new(),
             ops: HashMap::new(),
             streams: HashMap::new(),
+            attaching: HashMap::new(),
             terminals: Vec::new(),
             projects: Vec::new(),
             worktrees: Vec::new(),
@@ -734,13 +740,14 @@ impl EnvConn {
     fn attach(&mut self, id: &str, grid: (u16, u16)) {
         self.sync_grid(grid);
         let params = json!({ "id": id, "cols": grid.0, "rows": grid.1, "owner": true });
-        self.live_request(
-            TERMINAL_ATTACH,
-            params,
-            Pending::Attach {
-                terminal: id.to_owned(),
-            },
-        );
+        let request = self.next_id;
+        let pending = Pending::Attach {
+            terminal: id.to_owned(),
+            request,
+        };
+        if self.live_request(TERMINAL_ATTACH, params, pending) {
+            self.attaching.insert(id.to_owned(), request);
+        }
     }
 
     /// The grid the app shows terminals at is the one `display.set` reports, so a spawn with no app attached

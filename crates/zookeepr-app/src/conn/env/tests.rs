@@ -384,6 +384,67 @@ fn attach_result_after_detach_closes_the_stream() {
     assert_eq!(frames.iter().map(Frame::kind).collect::<Vec<_>>(), [Kind::Close]);
 }
 
+/// Leaving the environment and coming back before the first attach is answered sends a second attach: whichever
+/// reply comes first, only the latest attach's stream feeds the mirror, and the superseded one is closed.
+#[test]
+fn a_superseded_attach_reply_closes_its_stream() {
+    for latest_first in [false, true] {
+        let (mut c, rx, link) = live();
+        c.show(Some("t_a"), (80, 24));
+        let first = last_request(&rx).id;
+        c.detach_all();
+        c.show(Some("t_a"), (80, 24));
+        let second = last_request(&rx).id;
+        let (old, new) = (ok(first, json!({"stream": 3})), ok(second, json!({"stream": 4})));
+        let (old, new) = if latest_first {
+            let attached = c.on_item(link, new, 2);
+            (c.on_item(link, old, 2), attached)
+        } else {
+            let stale = c.on_item(link, old, 2);
+            (stale, c.on_item(link, new, 2))
+        };
+        assert!(old.is_empty(), "latest first: {latest_first}");
+        assert_eq!(
+            new,
+            [Update::Attached {
+                terminal: "t_a".into(),
+                stream: 4
+            }]
+        );
+        let closed: Vec<u32> = sent(&rx)
+            .iter()
+            .filter(|f| f.kind() == Kind::Close)
+            .map(Frame::stream)
+            .collect();
+        assert_eq!(closed, [3], "latest first: {latest_first}");
+        assert_eq!(c.stream_of("t_a"), Some(4));
+    }
+}
+
+/// A superseded attach that failed leaves the tab to the later attach.
+#[test]
+fn a_superseded_attach_failure_keeps_the_later_attach() {
+    let (mut c, rx, link) = live();
+    c.show(Some("t_a"), (80, 24));
+    let first = last_request(&rx).id;
+    c.detach_all();
+    c.show(Some("t_a"), (80, 24));
+    let second = last_request(&rx).id;
+    let refused = Item::Msg(DaemonMsg::Response(Response {
+        id: first,
+        reply: Reply::Err(ErrorBody::new(ErrorCode::TerminalNotFound, "gone")),
+    }));
+    assert!(c.on_item(link, refused, 2).is_empty());
+    assert!(c.plan.is_attached("t_a"));
+    assert_eq!(
+        c.on_item(link, ok(second, json!({"stream": 4})), 2),
+        [Update::Attached {
+            terminal: "t_a".into(),
+            stream: 4
+        }]
+    );
+}
+
 #[test]
 fn requests_need_a_live_connection() {
     let (mut c, rx, link) = conn();
