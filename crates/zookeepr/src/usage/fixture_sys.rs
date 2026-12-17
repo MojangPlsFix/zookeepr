@@ -154,12 +154,13 @@ impl FixtureFile {
         let n = seen.entry(url).or_default();
         let reply = self.load().reply(req.endpoint, *n).cloned();
         *n += 1;
-        let line = json!({"url": url, "headers": headers});
+        // One append per line: `writeln!` may split it into several writes a reader can see half of.
+        let line = format!("{}\n", json!({"url": url, "headers": headers}));
         let logged = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
             .open(&self.log)
-            .and_then(|mut file| writeln!(file, "{line}"));
+            .and_then(|mut file| file.write_all(line.as_bytes()));
         if let Err(err) = logged {
             tracing::error!(%err, "test fixture: cannot append to {}", REQUEST_LOG);
         }

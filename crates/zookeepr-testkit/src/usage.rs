@@ -25,12 +25,17 @@ pub fn http_script(home: &TestHome, script: &Value) {
     fs::write(home.path("test/http.json"), script.to_string()).must("write test/http.json");
 }
 
-/// The requests the fixture transport received: `{url, headers}` per line, in order.
+/// The requests the fixture transport received: `{url, headers}` per line, in order. A last line still being
+/// written (a fetch logging while the test reads) is not a line yet.
 pub fn http_requests(home: &TestHome) -> Vec<Value> {
     fs::read_to_string(home.path("test/http-requests.jsonl"))
         .unwrap_or_default()
-        .lines()
-        .map(|line| serde_json::from_str(line).must(format!("http-requests.jsonl line {line:?}")))
+        .split_inclusive('\n')
+        .filter_map(|line| line.strip_suffix('\n'))
+        .map(|line| {
+            let line = line.trim_end_matches('\r');
+            serde_json::from_str(line).must(format!("http-requests.jsonl line {line:?}"))
+        })
         .collect()
 }
 
