@@ -51,6 +51,7 @@ use crate::ui::{
     palette::PaletteView,
     projects::{ProjectsEvent, ProjectsView},
     rail::Rail,
+    skills::SkillsView,
     tabs::{Tabs, TabsEvent},
     test_ids::ui_id,
     text_input, theme,
@@ -78,6 +79,8 @@ mod layout;
 mod overlays;
 mod render;
 mod session;
+/// The Agent skills page (M3.U12).
+mod skills;
 /// The environment snapshots (`envs/*.json`, M2.D2).
 mod snapshots;
 /// Agent status: glyphs, badges, the spinner timer (M3.U3, M3.U4, M3.U10).
@@ -141,6 +144,7 @@ const TAB_MOVE_RIGHT: &str = "tab.move_right";
 const CONFIG_OPEN: &str = "config.open";
 const CONFIG_RELOAD: &str = "config.reload";
 const LOGS_OPEN: &str = "logs.open";
+const SKILLS_OPEN: &str = "skills.open";
 const CORE_STOP: &str = "core.stop";
 /// The grid an attach asks for before any terminal view has fitted the window.
 const DEFAULT_GRID: (u16, u16) = (80, 24);
@@ -360,6 +364,8 @@ pub struct RootView {
     palette: Option<Entity<PaletteView>>,
     /// The open destructive confirmation (close a busy tab, quit and stop).
     dialog: Option<Entity<ConfirmView>>,
+    /// The open Agent skills page (M3.U12).
+    skills: Option<Entity<SkillsView>>,
     /// The `Environment: <name>` rows of the open command palette.
     chooser: Option<Chooser>,
     /// The rows of the open Go to project palette.

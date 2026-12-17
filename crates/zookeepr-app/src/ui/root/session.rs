@@ -80,6 +80,7 @@ impl RootView {
             focus,
             palette: None,
             dialog: None,
+            skills: None,
             chooser: None,
             go_to: None,
             start_prompt: None,
@@ -425,6 +426,7 @@ impl RootView {
                     self.decide_close(&id, window, cx);
                 }
             }
+            Update::Skill { call, result } => self.skills_answer(env, call, result, cx),
             Update::Failed(message) => eprintln!("zookeepr-app: {message}"),
             // Desktop notifications and the attention badge are the UI's to show; the updates arrive for it.
             Update::Notify(_) | Update::Attention(_) => {}
@@ -507,5 +509,6 @@ impl RootView {
         let model = RailModel::build(&input);
         s.rail.update(cx, |rail, cx| rail.set_model(model, cx));
         self.refresh_lists(cx);
+        self.sync_skills(cx);
     }
 }

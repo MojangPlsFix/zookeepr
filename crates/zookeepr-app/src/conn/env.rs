@@ -23,6 +23,7 @@ use zookeepr_proto::msg::{
     TERMINAL_LIST, TERMINAL_NEW, TerminalInfo,
 };
 use zookeepr_proto::notify::{Attention, Notify};
+use zookeepr_proto::skill::{SKILL_INSTALL, SKILL_REMOVE, SKILL_STATUS, SkillParams, SkillStatus, SkillTarget};
 use zookeepr_proto::worktree::{Branches, WORKTREE_BRANCHES, WORKTREE_REMOVE, WorktreeRemoved};
 
 use super::{Inbox, Incoming, Item, Launch, Link, StreamFrame, THREAD_STACK, Wire};
@@ -118,8 +119,21 @@ enum Pending {
         name: String,
         hidden: bool,
     },
+    /// `skill.*` of the Agent skills page, answered as [`Update::Skill`].
+    Skill(SkillCall),
     /// The result is not used; an error is reported.
     Fire,
+}
+
+/// A `skill.*` request of the Agent skills page (D47).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SkillCall {
+    /// `skill.status {}`.
+    Status,
+    /// `skill.install {target}`: Install and Update.
+    Install(SkillTarget),
+    /// `skill.remove {target}`.
+    Remove(SkillTarget),
 }
 
 /// What changed, for the root view.
@@ -224,6 +238,11 @@ pub enum Update {
         code: ErrorCode,
         message: String,
     },
+    /// `skill.*` `call` ended: the targets' states, or why not.
+    Skill {
+        call: SkillCall,
+        result: Result<SkillStatus, String>,
+    },
     /// A request failed; shown in the log only.
     Failed(String),
 }
@@ -240,6 +259,10 @@ pub fn display(cell: (u16, u16), grid: (u16, u16)) -> Display {
         cell: [cell.0, cell.1],
         grid: [grid.0, grid.1],
     }
+}
+
+fn skill_params(target: SkillTarget) -> Value {
+    serde_json::to_value(SkillParams { target: Some(target) }).unwrap_or(Value::Null)
 }
 
 fn project_view(value: Value) -> Option<ProjectView> {
@@ -544,6 +567,17 @@ impl EnvConn {
         self.live_request(PROJECT_REMOVE, json!({ "id": id }), pending)
     }
 
+    /// `skill.status {}`, `skill.install {target}` or `skill.remove {target}`; the answer comes as
+    /// [`Update::Skill`]. False (nothing sent) without a live connection.
+    pub fn skill(&mut self, call: SkillCall) -> bool {
+        let (method, params) = match call {
+            SkillCall::Status => (SKILL_STATUS, json!({})),
+            SkillCall::Install(target) => (SKILL_INSTALL, skill_params(target)),
+            SkillCall::Remove(target) => (SKILL_REMOVE, skill_params(target)),
+        };
+        self.live_request(method, params, Pending::Skill(call))
+    }
+
     /// `core.stop {}`: the core stops every terminal and exits; the answer comes as [`Update::Stopped`].
     pub fn stop_core(&mut self) -> bool {
         self.request(CORE_STOP, json!({}), Pending::Stop)
@@ -621,6 +655,8 @@ impl EnvConn {
     }
 }
 
+#[cfg(test)]
+mod skill_tests;
 #[cfg(test)]
 mod state_tests;
 #[cfg(test)]

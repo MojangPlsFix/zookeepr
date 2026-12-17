@@ -1358,6 +1358,8 @@ The variant `s-notify-no-toasts` (§7.4) replays the same timeline with `[app] o
 
 Stub fixtures for the D47 page, `available = "M3"`. The mockup `docs/mockups/skills-page.html` (PNGs `s4-skills`, `s4-skills-installed`) is in progress: element ids (TEST-PLAN §2.6) and layout are provisional, goldens stay advisory, and this data is what the page shows once the mockup is final.
 
+Implemented in M3.U12: the `[[skill]]` rows are the data of the fake daemons in `tests/ui/skills.rs` (FakeCore holds only the native environment, so `wsl:Ubuntu` and the stopped `wsl:Arch` exist as rail entries of a host over the real page view). On the real root the two scenarios show the native environment of FakeCore's core, which starts with nothing installed.
+
 - Base `base-c3`. Open the page with `action palette.open`, `type "manage agent skills"`, `keys "enter"`, from `term` focus (the invoker).
 - Environments in rail order: `native` and `wsl:Ubuntu` connected, `wsl:Arch` stopped.
 - FakeCore answers `skill.status` per connected environment (sent once when the page opens), and answers `skill.install {target}` and `skill.remove {target}` with the new status of the targets; it never writes into a "Modified by you" target (`conflict`).

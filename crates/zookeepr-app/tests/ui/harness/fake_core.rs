@@ -34,7 +34,7 @@ use serde_json::{Value, json};
 use zookeepr_app::{
     conn::{Inbox, Item, Launch, Link},
     ui::{root::RootView, window::environments},
-    vm::conn_state::Phase,
+    vm::{conn_state::Phase, skills::Body},
 };
 use zookeepr_proto::{
     handshake::Role,
@@ -616,6 +616,14 @@ pub fn settle(driver: &mut Driver) {
             // Windows than the steps that open it).
             let branches = r.palette().is_some_and(|p| p.read(cx).palette().branches_pending());
             let agents = r.terminals().iter().filter(|t| t.status.is_some()).count();
+            // An open Agent skills page has its answers: no section reading, no action in flight.
+            let skills = r.skills_page(cx).is_none_or(|page| {
+                page.sections().iter().all(|s| match &s.body {
+                    Body::Loading => false,
+                    Body::Rows(rows) => rows.iter().all(|row| !row.busy),
+                    _ => true,
+                })
+            });
             // The tabs of the worktree the active tab belongs to; the current worktree's before one is active.
             let want_tabs = r
                 .active_tab()
@@ -627,10 +635,16 @@ pub fn settle(driver: &mut Driver) {
                 (tree.projects().len(), worktrees.len(), with_status),
                 (r.tab_ids(cx).len(), want_tabs, agents),
                 (active, screen),
-                branches,
+                (branches, skills),
             )
         });
-        let (phase, (projects, worktrees, with_status), (tabs, want_tabs, agents), (active, screen), branches) = &state;
+        let (
+            phase,
+            (projects, worktrees, with_status),
+            (tabs, want_tabs, agents),
+            (active, screen),
+            (branches, skills),
+        ) = &state;
         let listed = (*projects, *worktrees, *with_status) == (expect.projects, expect.worktrees, expect.with_status);
         // A tab the scenario opened itself has no fixture screen: any painted text will do.
         let want = active.as_ref().and_then(|id| expect.screens.get(id));
@@ -642,7 +656,8 @@ pub fn settle(driver: &mut Driver) {
             && listed
             && (*tabs, *agents) == (*want_tabs, expect.agents)
             && shown
-            && !*branches;
+            && !*branches
+            && *skills;
         stable = if ready && last.as_ref() == Some(screen) {
             stable + 1
         } else {

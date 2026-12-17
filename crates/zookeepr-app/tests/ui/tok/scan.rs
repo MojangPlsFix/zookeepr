@@ -376,7 +376,7 @@ fn chrome_scans(name: &str, scenario: &str) {
 }
 
 /// The scenarios the tests below cover, one each.
-const COVERED: [&str; 15] = [
+const COVERED: [&str; 17] = [
     "c3-main",
     "c3-filter",
     "c3-collapsed",
@@ -392,6 +392,8 @@ const COVERED: [&str; 15] = [
     "f3-empty",
     "f3-confirm",
     "f3-go-to-session",
+    "s4-skills",
+    "s4-skills-installed",
 ];
 
 #[test]
@@ -467,6 +469,16 @@ fn ac_tok_02_04_10_f3_confirm() {
 #[test]
 fn ac_tok_02_04_10_f3_empty() {
     chrome_scans("ac_tok_02_04_10_f3_empty", "f3-empty");
+}
+
+#[test]
+fn ac_tok_02_04_10_s4_skills() {
+    chrome_scans("ac_tok_02_04_10_s4_skills", "s4-skills");
+}
+
+#[test]
+fn ac_tok_02_04_10_s4_skills_installed() {
+    chrome_scans("ac_tok_02_04_10_s4_skills_installed", "s4-skills-installed");
 }
 
 #[test]

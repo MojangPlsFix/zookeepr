@@ -34,7 +34,7 @@ impl RootView {
     /// A key release goes where its press went: the visible tab's view, while no dialog or palette is open
     /// (win32-input mode needs every release, `TerminalView::release_key`).
     pub(super) fn capture_key_up(&mut self, event: &KeyUpEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.dialog.is_some() || self.palette.is_some() {
+        if self.dialog.is_some() || self.palette.is_some() || self.skills.is_some() {
             return;
         }
         let Some(s) = self.session.as_ref() else { return };
@@ -53,6 +53,9 @@ impl RootView {
                 dialog.update(cx, |view, cx| view.handle_key(key, cx));
             }
             cx.stop_propagation();
+            return;
+        }
+        if self.palette.is_none() && self.skills_key(event, cx) {
             return;
         }
         if self.edit_key(event, window, cx) {

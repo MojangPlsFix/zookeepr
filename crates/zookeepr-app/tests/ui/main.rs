@@ -29,6 +29,7 @@ mod perf;
 mod projects;
 mod rail;
 mod root_wiring;
+mod skills;
 mod smoke;
 mod stat;
 mod state;

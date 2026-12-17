@@ -8,9 +8,9 @@ use super::editing;
 use super::flows;
 use super::{
     CONFIG_OPEN, CONFIG_RELOAD, CORE_STOP, LOGS_OPEN, PANEL_RESET_WIDTH, PANEL_SEARCH, PROJECT_ADD, PROJECT_GOTO,
-    PROJECT_MOVE_DOWN, PROJECT_MOVE_UP, PROJECT_REMOVE, RootView, SIDEBAR_FOCUS, SIDEBAR_TOGGLE, TAB_CLOSE,
-    TAB_MOVE_LEFT, TAB_MOVE_RIGHT, TAB_NEW, TAB_NEXT, TAB_PREV, TAB_RENAME, WORKTREE_CREATE, WORKTREE_MOVE_DOWN,
-    WORKTREE_MOVE_UP, WORKTREE_NEXT, WORKTREE_PREV, WORKTREE_REMOVE,
+    PROJECT_MOVE_DOWN, PROJECT_MOVE_UP, PROJECT_REMOVE, RootView, SIDEBAR_FOCUS, SIDEBAR_TOGGLE, SKILLS_OPEN,
+    TAB_CLOSE, TAB_MOVE_LEFT, TAB_MOVE_RIGHT, TAB_NEW, TAB_NEXT, TAB_PREV, TAB_RENAME, WORKTREE_CREATE,
+    WORKTREE_MOVE_DOWN, WORKTREE_MOVE_UP, WORKTREE_NEXT, WORKTREE_PREV, WORKTREE_REMOVE,
 };
 use crate::ui::actions;
 use crate::ui::window::AppConfig;
@@ -75,6 +75,7 @@ impl RootView {
             PROJECT_GOTO => self.open_go_to_project(window, cx),
             WORKTREE_CREATE => self.open_new_worktree(window, cx),
             LOGS_OPEN => self.open_logs(cx),
+            SKILLS_OPEN => self.open_skills(window, cx),
             CORE_STOP => self.open_dialog(quit_stop_dialog(), window, cx),
             TAB_NEW => {
                 if let Some(s) = &self.session {
@@ -130,6 +131,7 @@ impl RootView {
             | AGENTS_FOCUS
             | WORKTREE_CREATE
             | CORE_STOP
+            | SKILLS_OPEN
             | TAB_NEW
             | actions::TAB_NEW_SHELL
             | TAB_CLOSE
