@@ -262,7 +262,11 @@ zk_journey! {
 /// The record state of terminal `t` in `workspace.json`.
 fn record_state(inst: &zookeepr_testkit::Instance, t: &str) -> Value {
     inst.workspace_json()
-        .and_then(|w| w["terminals"].as_array().and_then(|ts| ts.iter().find(|r| r["id"] == t).cloned()))
+        .and_then(|w| {
+            w["terminals"]
+                .as_array()
+                .and_then(|ts| ts.iter().find(|r| r["id"] == t).cloned())
+        })
         .map_or(Value::Null, |r| r["state"].clone())
 }
 

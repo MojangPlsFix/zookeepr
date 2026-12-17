@@ -42,7 +42,10 @@ impl Agent<'_> {
     fn ok(&self, args: &str) -> Value {
         let record = self.cli(args);
         let envelope: Value = serde_json::from_str(record["stdout"].as_str().must("stdout")).must("an envelope");
-        assert!(record["exit"] == 0 && envelope["ok"] == true, "`zookeepr {args}` in the agent: {record}");
+        assert!(
+            record["exit"] == 0 && envelope["ok"] == true,
+            "`zookeepr {args}` in the agent: {record}"
+        );
         envelope["result"].clone()
     }
 }
@@ -50,7 +53,10 @@ impl Agent<'_> {
 /// The fake launch of terminal `t`.
 fn launch_of(inst: &Instance, t: &str) -> Value {
     wait_for("the fake launch", PATIENCE, || {
-        inst.fake().launches().into_iter().find(|l| l["env"]["ZOOKEEPR_TERMINAL_ID"] == t)
+        inst.fake()
+            .launches()
+            .into_iter()
+            .find(|l| l["env"]["ZOOKEEPR_TERMINAL_ID"] == t)
     })
 }
 
@@ -62,9 +68,9 @@ fn which_zookeepr(path: &str) -> Option<PathBuf> {
 
 /// The toasts recorded for terminal `t` of `kind`.
 fn toasts(state: &Value, t: &str, kind: &str) -> usize {
-    state["toasts"]
-        .as_array()
-        .map_or(0, |all| all.iter().filter(|x| x["terminal"] == t && x["kind"] == kind).count())
+    state["toasts"].as_array().map_or(0, |all| {
+        all.iter().filter(|x| x["terminal"] == t && x["kind"] == kind).count()
+    })
 }
 
 zk_journey! {

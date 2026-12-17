@@ -107,9 +107,9 @@ impl Driver {
                 })
                 .collect();
             let strip: Vec<Value> = r
-                .tab_statuses(cx)
+                .strip_tabs(cx)
                 .into_iter()
-                .map(|(id, status)| json!({"id": id, "status": status_name(status)}))
+                .map(|t| json!({"id": t.id, "title": t.title, "status": status_name(t.status)}))
                 .collect();
             let sessions = r.sessions_now(cx);
             let session_row = |s: &crate::vm::agents::Session| {
