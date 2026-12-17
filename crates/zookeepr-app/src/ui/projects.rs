@@ -28,7 +28,7 @@ use crate::{
         fonts::{mono_font, ui_font},
         panel_search::{PanelSearch, SearchEvent},
         root::UiZoom,
-        status::{self, Spinner},
+        status,
         tabs::{note_tooltip, tooltip},
         test_ids::{ui_focus_id, ui_id},
         theme::{self, Color, RowState},
@@ -38,7 +38,7 @@ use crate::{
         keymap::{self, Focus, Keymap, Route},
         metrics::ZoomStep,
         status::TreeStatus,
-        tabs::{ADD_GLYPH, TabStatus},
+        tabs::ADD_GLYPH,
         tree::{Folder, IconDraw, Outcome, Reorder, Row, RowKey, RowKind, Tree, WorktreeRow, icon_draw, tint},
     },
 };
@@ -161,13 +161,6 @@ impl ProjectsView {
                 cx.notify();
             }
             SearchEvent::Leave => cx.emit(ProjectsEvent::Leave),
-        })
-        .detach();
-        // The working arc turns with the spinner (M3.U10).
-        cx.observe_global::<Spinner>(|this, cx| {
-            if this.status.shows(TabStatus::Working) {
-                cx.notify();
-            }
         })
         .detach();
         let keymap = Keymap::defaults();

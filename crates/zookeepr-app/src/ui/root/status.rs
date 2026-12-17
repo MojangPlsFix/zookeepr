@@ -139,10 +139,13 @@ impl RootView {
         self.projects.update(cx, |p, cx| p.set_status(status, cx));
     }
 
-    /// Arms or cancels the spinner timer and sets the working glyph's pose (AC-STAT-05/07, AC-PERF-02/03/04). While
-    /// the timer runs it alone steps the pose: a frame drawn at a step boundary before the timer's task has run
-    /// (both are due at the same instant) would otherwise step it too, two steps for one (AC-STAT-06).
-    pub(super) fn sync_spinner(&mut self, window: &Window, cx: &mut Context<Self>) {
+    /// Arms or cancels the spinner timer (AC-STAT-05/07, AC-PERF-02/03/04). Only the timer steps the working glyph
+    /// and every step redraws the window, wherever the glyph is drawn (strip, tree, Agents, Attention, palette). A
+    /// frame drawn for anything else never moves it: not one at a step boundary before the timer's task has run (two
+    /// steps for one, AC-STAT-06), and not the output and input frames of a window whose timer is off (unfocused),
+    /// where the glyph holds its pose instead of jumping to the clock's step at each redraw. Starting the timer shows
+    /// the clock's step; reduced motion shows the static pose.
+    pub(super) fn sync_spinner(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let config = cx
             .try_global::<AppConfig>()
             .is_some_and(|c| c.config().ui.reduce_motion);
@@ -169,18 +172,17 @@ impl RootView {
             reduced,
             working_visible,
         };
-        let runs = status_vm::spinner_runs(motion);
-        if runs && self.spinner.timer.is_some() {
-            return;
-        }
         let now = cx.background_executor().now();
         let zero = *self.spinner.zero.get_or_insert(now);
-        let deg = status_vm::spinner_deg(elapsed_ms(zero, now), reduced);
-        if Spinner::get(cx) != deg {
-            cx.set_global(Spinner { deg });
+        let running = self.spinner.timer.is_some();
+        let (runs, pose) = status_vm::spinner_sync(motion, running, elapsed_ms(zero, now));
+        if let Some(deg) = pose {
+            set_pose(deg, window, cx);
         }
         if !runs {
             self.spinner.timer = None;
+        }
+        if !runs || running {
             return;
         }
         let executor = cx.background_executor().clone();
@@ -190,15 +192,24 @@ impl RootView {
             loop {
                 let wait = status_vm::next_step_in(elapsed_ms(zero, executor.now()));
                 executor.timer(Duration::from_millis(wait)).await;
-                let deg = status_vm::spinner_deg(elapsed_ms(zero, executor.now()), false);
+                let deg = status_vm::spinner_deg(elapsed_ms(zero, executor.now()));
                 if cx
-                    .update_window(handle, |_, _, cx| cx.set_global(Spinner { deg }))
+                    .update_window(handle, |_, window, cx| set_pose(deg, window, cx))
                     .is_err()
                 {
                     break;
                 }
             }
         }));
+    }
+}
+
+/// Shows the working glyph at `deg`, redrawing the window when it turned (a no-op inside a frame being drawn, which
+/// reads the new pose as it goes).
+fn set_pose(deg: f32, window: &mut Window, cx: &mut gpui::App) {
+    if Spinner::get(cx) != deg {
+        cx.set_global(Spinner { deg });
+        window.refresh();
     }
 }
 

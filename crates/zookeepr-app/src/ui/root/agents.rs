@@ -175,9 +175,14 @@ impl RootView {
         self.set_caps(Caps::default(), cx);
     }
 
+    /// A section splitter drag runs.
+    pub(super) fn section_dragging(&self, cx: &gpui::App) -> bool {
+        self.lists.model.read(cx).dragging()
+    }
+
     /// A pointer move while a splitter drag runs; a move without the button ends it.
     pub(super) fn section_move(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
-        if !self.lists.model.read(cx).dragging() {
+        if !self.section_dragging(cx) {
             return;
         }
         if event.pressed_button == Some(MouseButton::Left) {
@@ -190,7 +195,7 @@ impl RootView {
 
     /// The splitter drag ended: its cap is stored and written once (debounced).
     pub(super) fn section_release(&mut self, cx: &mut Context<Self>) {
-        if !self.lists.model.read(cx).dragging() {
+        if !self.section_dragging(cx) {
             return;
         }
         if let Some((split, height)) = self.lists.model.update(cx, |m, cx| m.release(cx)) {

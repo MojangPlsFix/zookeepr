@@ -384,6 +384,7 @@ impl RootView {
         if let Some(modal) = self.edit_modal() {
             row = row.child(modal.clone());
         }
+        let row = row.children(self.drag_layer(cx));
         ui_id(row, "window.root").into_any_element()
     }
 }
@@ -464,6 +465,7 @@ impl RootView {
         if let Some(modal) = self.edit_modal() {
             row = row.child(modal.clone());
         }
+        let row = row.children(self.drag_layer(cx));
         ui_id(row, "window.root").into_any_element()
     }
 

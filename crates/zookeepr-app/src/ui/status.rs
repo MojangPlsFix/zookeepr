@@ -3,10 +3,13 @@
 //! `vm/status.rs`; this file paints them.
 //!
 //! The working glyph is the codicon `loading` outline taken from the embedded Symbols Nerd Font Mono (U+EB19),
-//! drawn as an SVG so it can turn: GPUI rotates sprites, not text runs. Its view box is the font's em square laid
-//! out exactly like the text glyph in a 14 px line (baseline at the ascent), so at 0° it covers the same pixels as
-//! the codepoint, and it turns about the box centre as the mockups' `rotate()` does (c3:35). The rotation is the
-//! [`Spinner`] global, which the root view steps while a working glyph is visible (AC-STAT-05, AC-PERF-03).
+//! drawn as an SVG so it can turn: GPUI rotates sprites, not text runs. The outline is a half ring; the font sits
+//! its ink box in the em square, which leaves the ring's own centre 474 units (3.2 px at 14 px) below the box
+//! centre, so turning the codepoint about its box (the mockups' `rotate()`, c3:35) swings the arc around and past
+//! its box at every step. The view box is the em square with the ring's centre moved onto the box centre, as the
+//! codicon itself draws it (`codicon-loading` turning in place): every pose is the same arc on the same circle,
+//! inside the 14 px box. The rotation is the [`Spinner`] global, which the root view steps while a working glyph is
+//! visible (AC-STAT-05, AC-PERF-03).
 
 use gpui::{
     App, ElementId, Global, InteractiveElement as _, ParentElement as _, Role, Stateful,
@@ -21,9 +24,10 @@ use crate::{
     vm::{status::name, tabs::TabStatus},
 };
 
-/// The `cod-loading` outline of `SymbolsNerdFontMono-Regular.ttf` (2048 units per em, ascent 1638; codicons,
-/// CC-BY-4.0, see THIRD-PARTY-NOTICES), flipped into SVG coordinates.
-const LOADING_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2048 2048"><path transform="matrix(1 0 0 -1 0 1638)" d="M1958 60Q1922 60 1899 83Q1876 106 1876 140Q1876 370 1758 564Q1639 760 1444 878Q1249 996 1020.5 996Q792 996 598 878Q402 760 284 564Q164 369 164 140Q164 106 141 83Q118 60 84 60Q48 60 24 82Q0 104 0 140Q0 422 138 656Q274 888 506 1028Q736 1168 1020 1168Q1304 1168 1534 1028Q1767 888 1908 656Q2048 425 2048 140Q2039 106 2016 82Q1992 60 1958 60Z"/></svg>"#;
+/// The `cod-loading` outline of `SymbolsNerdFontMono-Regular.ttf` (2048 units per em; codicons, CC-BY-4.0, see
+/// THIRD-PARTY-NOTICES), flipped into SVG coordinates with its ring's centre (1024, 140 in font units) on the view
+/// box centre: `y' = 1164 − y`.
+const LOADING_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2048 2048"><path transform="matrix(1 0 0 -1 0 1164)" d="M1958 60Q1922 60 1899 83Q1876 106 1876 140Q1876 370 1758 564Q1639 760 1444 878Q1249 996 1020.5 996Q792 996 598 878Q402 760 284 564Q164 369 164 140Q164 106 141 83Q118 60 84 60Q48 60 24 82Q0 104 0 140Q0 422 138 656Q274 888 506 1028Q736 1168 1020 1168Q1304 1168 1534 1028Q1767 888 1908 656Q2048 425 2048 140Q2039 106 2016 82Q1992 60 1958 60Z"/></svg>"#;
 
 /// The working glyph's rotation in degrees, set by the root view (`vm::status::spinner_deg`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

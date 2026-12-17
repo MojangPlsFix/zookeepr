@@ -307,6 +307,22 @@ impl Driver {
             .unwrap_or_else(|e| panic!("draw {}: {e:#}", self.scenario))
     }
 
+    /// The frame the app drew last, read back without drawing one: what the window shows until the app itself asks
+    /// for a redraw (the test platform draws a dirty window as soon as its effects settle).
+    pub fn presented(&mut self) -> RgbaImage {
+        self.cx.run_until_parked();
+        assert!(
+            self.backend.has_pixels(),
+            "skipped(backend): {} has no pixels on {}",
+            self.scenario,
+            self.backend.name()
+        );
+        self.cx
+            .update_window(self.window, |_, window, _| window.render_to_image())
+            .unwrap_or_else(|e| panic!("presented {}: {e:#}", self.scenario))
+            .unwrap_or_else(|e| panic!("render_to_image: {e:#}"))
+    }
+
     /// Runs until parked, draws one frame and reads it back (TEST-PLAN §2.5 steps 3-6).
     pub fn capture(&mut self) -> Shot {
         self.cx.run_until_parked();
