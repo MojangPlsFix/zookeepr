@@ -232,9 +232,40 @@ impl Home {
         dir
     }
 
-    /// The child environment: this home only ([`core_env`]).
+    /// The child environment: this home only ([`core_env`]), with `<root>/fakebin` (the fake harnesses of
+    /// [`Home::fake_claude`]) first on `PATH`.
     pub(crate) fn env(&self) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
-        core_env(&self.root, &self.root.join("fakehome"))
+        let mut env = core_env(&self.root, &self.root.join("fakehome"));
+        if let Some((_, path)) = env.iter_mut().find(|(key, _)| key == "PATH") {
+            let dirs =
+                std::iter::once(self.root.join("fakebin")).chain(std::env::split_paths(path).collect::<Vec<_>>());
+            *path = std::env::join_paths(dirs).expect("core PATH");
+        }
+        env
+    }
+
+    /// Installs the testkit's fake `claude` into `<root>/fakebin/` (before the core starts, which finds it on its
+    /// `PATH`, on Unix the login shell's: the fake home's `.profile` puts it first): a launch prints `up` and exits
+    /// 1 once `exit 1` is typed; a resume prints `fresh` once `echo fresh` is typed, then stays.
+    pub(crate) fn fake_claude(&self) {
+        #[cfg(unix)]
+        std::fs::write(
+            self.root.join("fakehome/.profile"),
+            format!("PATH=\"{}:$PATH\"\nexport PATH\n", self.root.join("fakebin").display()),
+        )
+        .expect("write .profile");
+        let fake = zookeepr_testkit::FakeHarness::install_at(
+            &self.root,
+            &crate::harness::test_bin("zk-fake-harness"),
+            &["claude"],
+        );
+        fake.plan(
+            "[default]\nscript = \"up.zkfake\"\n\n[[launch]]\nharness = \"claude\"\nargv = [\"--resume\", \"*\"]\n\
+             script = \"fresh.zkfake\"\n",
+        );
+        // Typed text may reach the fake before it waits (the terminal in line mode then hands over `\n`, not `\r`).
+        fake.script("up.zkfake", "print up\nwait input exit 1\nexit 1\n");
+        fake.script("fresh.zkfake", "wait input echo fresh\nprint fresh\nwait ctl\n");
     }
 
     pub(crate) fn spec(&self) -> EnvSpec {
@@ -559,12 +590,26 @@ fn real_daemon_new_tab_with_the_cursor_on_a_project_row() {
 #[test]
 fn real_daemon_relaunched_visible_tab_shows_the_fresh_program() {
     let mut home = Home::new();
+    home.fake_claude();
     let mut app = App::open(&home);
     app.connected(&mut home);
-    app.new_tab_and_run("echo up", "up");
-    let id = app
-        .read(|r, _| r.active_tab().map(str::to_owned))
-        .expect("a visible tab");
+    let project = home.add_project();
+    let spawned = home.cli(
+        &[
+            "agent",
+            "spawn",
+            "claude",
+            "--focus",
+            "--cwd",
+            project.to_str().expect("UTF-8"),
+        ],
+        &[],
+    );
+    let id = spawned["terminal"]["id"].as_str().expect("terminal id").to_owned();
+    app.wait("the agent's tab showing it", |a| {
+        a.read(|r, _| r.active_tab().map(str::to_owned)).as_deref() == Some(id.as_str())
+            && a.screen().is_some_and(|s| s.lines().any(|l| l.trim() == "up"))
+    });
     let running = |a: &mut App, id: &str| {
         a.read(|r, _| {
             r.terminals()
@@ -575,18 +620,7 @@ fn real_daemon_relaunched_visible_tab_shows_the_fresh_program() {
     };
     app.driver.type_text("exit 1").keys("enter");
     app.wait("the exit", |a| running(a, &id) == Some((false, Some(1))));
-    let resumed = Command::new(zookeepr_bin())
-        .args(["agent", "resume", &id])
-        .env_clear()
-        .envs(home.env())
-        .stdin(Stdio::null())
-        .output()
-        .expect("zookeepr agent resume");
-    assert!(
-        resumed.status.success(),
-        "agent resume: {}",
-        String::from_utf8_lossy(&resumed.stdout)
-    );
+    home.cli(&["agent", "resume", &id], &[]);
     app.wait("the program running again", |a| {
         running(a, &id).is_some_and(|(running, _)| running)
     });
