@@ -437,6 +437,19 @@ impl RootView {
         })
     }
 
+    /// The tab strip's glyph per tab id, in strip order.
+    pub fn tab_statuses(&self, cx: &gpui::App) -> Vec<(String, Option<crate::vm::tabs::TabStatus>)> {
+        self.session.as_ref().map_or_else(Vec::new, |s| {
+            s.tabs
+                .read(cx)
+                .model()
+                .tabs()
+                .iter()
+                .map(|t| (t.id.clone(), t.status))
+                .collect()
+        })
+    }
+
     /// The open palette (commands, settings, a confirmation).
     pub fn palette(&self) -> Option<&Entity<PaletteView>> {
         self.palette.as_ref()

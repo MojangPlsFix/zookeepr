@@ -193,6 +193,11 @@ impl ProjectsView {
         }
     }
 
+    /// The agents' status marks as drawn.
+    pub fn status(&self) -> &TreeStatus {
+        &self.status
+    }
+
     /// Whether the rows come from a cached snapshot (drawn `muted`) rather than from the core.
     pub fn set_stale(&mut self, stale: bool, cx: &mut Context<Self>) {
         if self.stale != stale {

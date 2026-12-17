@@ -106,7 +106,7 @@ impl RootView {
     }
 
     /// Every environment the rail shows, in rail order, with its lists.
-    pub(super) fn sessions_now(&self, cx: &gpui::App) -> Vec<Session> {
+    pub(crate) fn sessions_now(&self, cx: &gpui::App) -> Vec<Session> {
         let Some(s) = &self.session else { return Vec::new() };
         let rail = &s.rail.read(cx).model().envs;
         let labels: Vec<(usize, String, bool)> = rail

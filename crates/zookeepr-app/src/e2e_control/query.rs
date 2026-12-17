@@ -2,6 +2,11 @@
 
 use super::*;
 
+/// A status glyph as the journeys name it (`blocked`, `done`, …); `null` without one.
+fn status_name(status: Option<crate::vm::tabs::TabStatus>) -> Value {
+    status.map_or(Value::Null, |s| Value::String(format!("{s:?}").to_lowercase()))
+}
+
 impl Driver {
     pub(super) fn query(&mut self) -> Value {
         let window = self.window();
@@ -80,13 +85,39 @@ impl Driver {
             let rail: Vec<Value> = r
                 .rail_envs(cx)
                 .into_iter()
-                .map(|e| json!({"id": e.id, "name": e.name, "state": format!("{:?}", e.state), "selected": e.selected}))
+                .map(|e| {
+                    json!({"id": e.id, "name": e.name, "state": format!("{:?}", e.state), "selected": e.selected,
+                           "badge": e.badge()})
+                })
                 .collect();
-            let tree = r.projects().read(cx).tree();
+            let projects_view = r.projects().read(cx);
+            let tree = projects_view.tree();
+            let marks = projects_view.status();
             let worktrees: Vec<Value> = tree
                 .worktrees()
                 .iter()
-                .map(|w| json!({"id": w.id.as_str(), "branch": w.branch, "path": w.path.as_str(), "main": w.main}))
+                .map(|w| {
+                    json!({"id": w.id.as_str(), "branch": w.branch, "path": w.path.as_str(), "main": w.main,
+                           "status": status_name(marks.glyph(w.id.as_str()))})
+                })
+                .collect();
+            let strip: Vec<Value> = r
+                .tab_statuses(cx)
+                .into_iter()
+                .map(|(id, status)| json!({"id": id, "status": status_name(status)}))
+                .collect();
+            let sessions = r.sessions_now(cx);
+            let session_row = |s: &crate::vm::agents::Session| {
+                json!({"env": s.env, "tab": s.tab, "worktree": s.worktree, "harness": s.harness.name(),
+                       "status": status_name(s.status), "since_ms": s.since_ms})
+            };
+            let attention: Vec<Value> = crate::vm::agents::attention(&sessions)
+                .into_iter()
+                .map(session_row)
+                .collect();
+            let agents: Vec<Value> = crate::vm::agents::agents(&sessions)
+                .into_iter()
+                .map(session_row)
                 .collect();
             let dialog = r.dialog(cx).map(|d| {
                 json!({"title": d.title, "body": d.body, "action": d.confirm, "option": d.option,
@@ -100,6 +131,9 @@ impl Driver {
                 "phase": r.phase().map(phase_name),
                 "core_pid": r.core_pid(),
                 "tabs": tabs,
+                "strip": strip,
+                "attention": attention,
+                "agents": agents,
                 "active_tab": active,
                 "screen": screen,
                 "input_held": input_held,
