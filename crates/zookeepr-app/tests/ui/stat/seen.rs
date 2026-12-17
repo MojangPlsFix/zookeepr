@@ -1,0 +1,94 @@
+//! A result becomes seen once its tab is visible in the focused window (AC-STAT-10): the app names the tab and
+//! the window's focus in `app.view`, the core marks the result seen and publishes it idle.
+
+use std::time::{Duration, Instant};
+
+use zookeepr_app::vm::{status::shown, tabs::TabStatus};
+
+use super::{assert_glyph, focus, status, token};
+use crate::{
+    harness::{Scenario, case, fake_core::real_id, render::Driver},
+    tree::root_of,
+};
+
+/// Deadline for the core's answers (the app's own frames are fake-time, the core's work is real).
+const PATIENCE: Duration = Duration::from_secs(20);
+
+/// Draws frames until `done`, polling the way FakeCore's settle does.
+fn wait(d: &mut Driver, what: &str, mut done: impl FnMut(&mut Driver) -> bool) {
+    let start = Instant::now();
+    loop {
+        d.frame();
+        if done(d) {
+            return;
+        }
+        assert!(
+            start.elapsed() < PATIENCE,
+            "{}: timed out waiting for {what}",
+            d.scenario
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn glyph_of(d: &mut Driver, tab: &str) -> Option<TabStatus> {
+    let root = root_of(d);
+    d.cx.update(|cx| {
+        let root = root.read(cx);
+        let info = root.terminals().iter().find(|t| t.id.as_str() == tab);
+        info.and_then(|t| shown(t.status.as_ref(), false))
+    })
+}
+
+/// AC-STAT-10 (s-unfocused): a finished agent's tab is shown while the window is unfocused: its glyph stays
+/// `done`, and the core is told `focused:false`. Focusing the window sends `focused:true` for the same tab and the
+/// glyph turns idle.
+#[test]
+fn ac_stat_10_a_result_turns_idle_once_its_tab_is_visible_in_the_focused_window() {
+    case(
+        "ac_stat_10_a_result_turns_idle_once_its_tab_is_visible_in_the_focused_window",
+        Some("AC-STAT-10"),
+        "s-unfocused",
+        "interact",
+        || {
+            let mut d = Scenario::new("s-unfocused").open();
+            assert!(!d.window_active());
+            // A finished agent beside t_zk_codex (the seeded one stays unseen for the cases after this one).
+            let mut extra = d.add_agent("t_zk_codex", "Finished agent", &[("done", "All tests pass")]);
+            let id = extra.id.clone();
+            wait(&mut d, "the app to list the new tab", |d| glyph_of(d, &id).is_some());
+            assert_eq!(
+                glyph_of(&mut d, &id),
+                Some(TabStatus::Done),
+                "an unseen result shows done"
+            );
+
+            // Show the tab in the unfocused window.
+            let worktree = real_id("base-c3", "w_zk_main");
+            d.click(&format!("panel.tree.row:{worktree}"));
+            let tab = format!("tabs.tab:{id}");
+            wait(&mut d, "the tab in the strip", |d| d.capture().has_id(&tab));
+            d.click(&tab);
+            wait(&mut d, "app.view to name the tab", |_| {
+                extra.app_view() == (Some(id.clone()), false)
+            });
+            let glyph = format!("tabs.tab.glyph:{id}");
+            assert_glyph(&d.capture(), &glyph, token("bg"), status("done"));
+            assert_eq!(
+                glyph_of(&mut d, &id),
+                Some(TabStatus::Done),
+                "visible but the window is unfocused"
+            );
+
+            // Focus the window: the same tab, now focused, is seen.
+            focus(&mut d);
+            wait(&mut d, "app.view to say focused", |_| {
+                extra.app_view() == (Some(id.clone()), true)
+            });
+            wait(&mut d, "the result to turn idle", |d| {
+                glyph_of(d, &id) == Some(TabStatus::Idle)
+            });
+            assert_glyph(&d.capture(), &glyph, token("bg"), status("idle"));
+        },
+    );
+}

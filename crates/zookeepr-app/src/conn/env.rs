@@ -19,7 +19,7 @@ use zookeepr_proto::frame::CloseReason;
 use zookeepr_proto::handshake::{Role, Welcome};
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::mgmt::{CORE_RESTART, CORE_STATUS, CORE_STOP};
-use zookeepr_proto::model::{ProjectView, Worktree};
+use zookeepr_proto::model::{ProjectView, StatusView, Worktree};
 use zookeepr_proto::msg::{
     APP_VIEW, Activate, CORE_RESUME_ALL, CORE_SETTINGS, DISPLAY_SET, Display, FocusRequested, Rgb, Settings,
     TERMINAL_ATTACH, TERMINAL_CLOSE, TERMINAL_LIST, TERMINAL_NEW, TERMINAL_RESUME, TerminalInfo,
@@ -33,6 +33,7 @@ use crate::vm::attach_plan::AttachPlan;
 use crate::vm::close::StopResult;
 use crate::vm::conn_state::{ConnState, EnvView};
 use crate::vm::remove::{HideWorktree, RemoveWorktree};
+use crate::vm::status_pace::StatusPacer;
 
 /// `events.subscribe`.
 pub const EVENTS_SUBSCRIBE: &str = "events.subscribe";
@@ -175,6 +176,9 @@ pub enum Update {
     /// Subscribed on a new connection: push `app.view` and attach the visible tab again.
     Subscribed,
     Terminals,
+    /// A terminal's status was held to pace its glyph (AC-STAT-13): call [`EnvConn::release_statuses`] at this
+    /// time (ms on the clock `on_item` runs on).
+    StatusDue(u64),
     /// A listed terminal that was not running runs again under its id: its old streams are gone, so the visible
     /// tab has to attach it afresh.
     Relaunched(String),
@@ -323,6 +327,8 @@ pub struct EnvConn {
     /// Every project's worktrees, by project order, then worktree order.
     worktrees: Vec<Worktree>,
     pub welcome: Option<Welcome>,
+    /// Status events paced per terminal (AC-STAT-13): what is held waits for [`EnvConn::release_statuses`].
+    pace: StatusPacer<StatusView>,
     /// The terminals the core's last `core` event said were waiting to resume.
     resuming: Vec<TerminalId>,
     pub settings: Settings,
@@ -348,10 +354,17 @@ impl EnvConn {
             projects: Vec::new(),
             worktrees: Vec::new(),
             welcome: None,
+            pace: StatusPacer::default(),
             resuming: Vec::new(),
             settings,
             display,
         }
+    }
+
+    /// The number of the current link: what its items carry, so older links' are dropped.
+    #[cfg(feature = "ui-test")]
+    pub fn link_no(&self) -> u64 {
+        self.link_no
     }
 
     /// The core's pid, while connected.

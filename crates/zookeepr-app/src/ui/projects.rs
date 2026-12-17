@@ -514,8 +514,7 @@ impl ProjectsView {
                     .map(|(state, tip)| {
                         let id = format!("panel.tree.row.glyph:{key}");
                         ui_id(
-                            status::glyph(state, cx)
-                                .id(SharedString::from(id.clone()))
+                            status::glyph(state, SharedString::from(id.clone()), cx)
                                 .tooltip(move |_, cx| note_tooltip(tip.clone(), cx)),
                             id,
                         )

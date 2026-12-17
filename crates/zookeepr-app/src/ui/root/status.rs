@@ -32,6 +32,10 @@ pub(super) fn tab_msg(t: &TerminalInfo) -> Option<String> {
     t.status.as_ref().and_then(|s| s.status.msg.clone())
 }
 
+/// The timers that show held statuses (AC-STAT-13): one per environment, armed at its earliest due time.
+#[derive(Default)]
+pub(super) struct Releases(BTreeMap<usize, (u64, gpui::Task<()>)>);
+
 /// The spinner's state: the timer while it runs, and the zero its steps count from.
 #[derive(Default)]
 pub(super) struct SpinnerState {
@@ -47,6 +51,37 @@ impl SpinnerState {
 }
 
 impl RootView {
+    /// `Update::StatusDue(due)` of environment `env`: shows what is held then.
+    pub(super) fn arm_status_release(&mut self, env: usize, due: u64, window: &mut Window, cx: &mut Context<Self>) {
+        if self.releases.0.get(&env).is_some_and(|(at, _)| *at <= due) {
+            return;
+        }
+        let wait = Duration::from_millis(due.saturating_sub(self.now_ms(cx)));
+        let task = cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            // The root may be gone; nothing is left to show then.
+            let _ = this.update_in(cx, |this, window, cx| this.release_statuses(env, window, cx));
+        });
+        self.releases.0.insert(env, (due, task));
+    }
+
+    fn release_statuses(&mut self, env: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.releases.0.remove(&env);
+        let now = self.now_ms(cx);
+        let Some(conn) = self.session.as_mut().and_then(|s| s.envs.get_mut(env)) else {
+            return;
+        };
+        let updates = conn.release_statuses(now);
+        let next = conn.next_status_due();
+        for update in updates {
+            self.apply(env, update, window, cx);
+        }
+        if let Some(due) = next {
+            self.arm_status_release(env, due, window, cx);
+        }
+        cx.notify();
+    }
+
     /// Blocked agents per connected environment id, for the rail badges (AC-RAIL-07); a disconnected or stopped
     /// one shows none, so the title is their sum.
     pub(super) fn blocked_per_env(&self) -> BTreeMap<String, u32> {

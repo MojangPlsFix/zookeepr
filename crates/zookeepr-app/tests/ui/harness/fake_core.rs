@@ -43,8 +43,10 @@ use zookeepr_proto::{
 
 use super::{core_env, git_fixture::Git, render::Driver, test_bin, test_home, ui_dir, zookeepr_bin};
 
+mod extra;
 mod seed;
 
+pub use extra::Extra;
 use seed::{Base, FixtureWorktree, Project, Seed, Tab};
 
 /// Deadline for core start-up, each seeding request and the app's first paint: generous, it only bounds a failure
@@ -449,7 +451,7 @@ impl Client {
         }
     }
 
-    fn call(&mut self, method: &str, params: Value) -> Value {
+    pub fn call(&mut self, method: &str, params: Value) -> Value {
         let id = self.next;
         self.next += 1;
         self.link.wire.request(id, method, params.clone());

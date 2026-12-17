@@ -8,14 +8,17 @@
 //! the codepoint, and it turns about the box centre as the mockups' `rotate()` does (c3:35). The rotation is the
 //! [`Spinner`] global, which the root view steps while a working glyph is visible (AC-STAT-05, AC-PERF-03).
 
-use gpui::{App, Global, ParentElement as _, Styled as _, Transformation, div, px, radians, svg};
+use gpui::{
+    App, ElementId, Global, InteractiveElement as _, ParentElement as _, Role, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Transformation, div, px, radians, svg,
+};
 
 use crate::{
     ui::{
         fonts::ui_font,
         theme::{self, StateStyle, StatusGlyph},
     },
-    vm::tabs::TabStatus,
+    vm::{status::name, tabs::TabStatus},
 };
 
 /// The `cod-loading` outline of `SymbolsNerdFontMono-Regular.ttf` (2048 units per em, ascent 1638; codicons,
@@ -48,11 +51,15 @@ pub fn style(status: TabStatus) -> StateStyle {
     }
 }
 
-/// `status` centred in a `status.glyph_box` box; the working arc at the [`Spinner`] rotation.
-pub fn glyph(status: TabStatus, cx: &App) -> gpui::Div {
+/// `status` centred in a `status.glyph_box` box; the working arc at the [`Spinner`] rotation. The box is an image
+/// named by the state (`Blocked`, `Working`, …): the colour is never the only carrier of the state (AC-A11Y-07).
+pub fn glyph(status: TabStatus, id: impl Into<ElementId>, cx: &App) -> Stateful<gpui::Div> {
     let style = style(status);
     let size = theme::STATUS_GLYPH_BOX;
     let base = div()
+        .id(id)
+        .role(Role::Image)
+        .aria_label(name(status))
         .flex()
         .flex_none()
         .items_center()

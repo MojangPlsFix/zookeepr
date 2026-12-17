@@ -38,6 +38,15 @@ pub fn ui_font(weight: u16) -> Font {
     }
 }
 
+/// Geist at `weight` with tabular numbers (`type.tabular_numbers = "tnum"`): the rail's numbers, the Agents and
+/// Attention times (AC-TYPE-05).
+pub fn tabular_font(weight: u16) -> Font {
+    Font {
+        features: FontFeatures(Arc::new(vec![("tnum".to_owned(), 1)])),
+        ..ui_font(weight)
+    }
+}
+
 /// JetBrains Mono regular (or italic) with the icon fallback; the terminal and the mono chrome roles. Its
 /// contextual alternates and ligatures are off: one glyph per cell (D23, AC-TYPE-11).
 pub fn mono_font(italic: bool) -> Font {

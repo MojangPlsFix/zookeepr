@@ -550,6 +550,64 @@ mod tests {
         assert_eq!(next_step_in(250), 125);
     }
 
+    /// AC-STAT-10: a result is seen once its tab is visible in the focused window. The app names that tab and the
+    /// window's focus in `app.view`; the daemon then publishes the result as idle, which is what the glyph shows.
+    #[test]
+    fn ac_stat_10_a_result_turns_idle_once_its_tab_is_visible_in_the_focused_window() {
+        use crate::vm::conn_state::{ViewInput, view_for};
+
+        let input = ViewInput {
+            shown: true,
+            focused: true,
+            selected_env: "wsl:Ubuntu",
+            selected_project: Some("p_1"),
+            visible_terminal: Some("t_done"),
+        };
+        let seen_by = |input: &ViewInput<'_>| {
+            let view = view_for("wsl:Ubuntu", input);
+            view.visible && view.focused && view.visible_terminal.as_deref() == Some("t_done")
+        };
+        assert!(
+            seen_by(&input),
+            "tab visible in the focused window: sent through app.view"
+        );
+        assert!(
+            !seen_by(&ViewInput {
+                focused: false,
+                ..input
+            }),
+            "unfocused window"
+        );
+        assert!(
+            !seen_by(&ViewInput {
+                visible_terminal: Some("t_other"),
+                ..input
+            }),
+            "another tab"
+        );
+        // Before the view: the result shows done (an error, the error glyph); after it, the daemon says idle.
+        let result = |state, error, seen| StatusView {
+            seen,
+            ..view(Some(state), error)
+        };
+        assert_eq!(
+            shown(Some(&result(Shown::Done, false, false)), false),
+            Some(TabStatus::Done)
+        );
+        assert_eq!(
+            shown(Some(&result(Shown::Blocked, true, false)), false),
+            Some(TabStatus::Error)
+        );
+        assert_eq!(
+            shown(Some(&result(Shown::Idle, false, true)), false),
+            Some(TabStatus::Idle)
+        );
+        assert_eq!(
+            shown(Some(&result(Shown::Idle, true, true)), false),
+            Some(TabStatus::Idle)
+        );
+    }
+
     #[test]
     fn ac_stat_07_reduced_motion_is_static() {
         assert!(reduce_motion(true, false) && reduce_motion(false, true) && reduce_motion(true, true));

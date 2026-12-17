@@ -7,6 +7,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- An agent's status glyph changes at most four times a second: a change after a quiet moment shows at once, those
+  that follow within the quarter second show as the latest of them when it ends. The Agents and Attention times use
+  tabular numerals, and every status glyph is an image named by its state (`Blocked`, `Working`, …) for screen
+  readers.
+
 ### Fixed
 
 - After the core crashed, the app reconnects to its replacement at once. Before, its reconnect could reach the

@@ -134,6 +134,7 @@ impl RootView {
             editing: editing::Editing::default(),
             notice: None,
             spinner: Default::default(),
+            releases: Default::default(),
             lists,
         }
     }
@@ -150,6 +151,19 @@ impl RootView {
     /// [`RootView::connect`] without a window: the connections run tray-only until a window is attached.
     pub fn connect_detached(&mut self, envs: Vec<EnvSpec>, settings: Settings, cx: &mut Context<Self>) {
         self.start_session(envs, settings, tray_life::DETACHED_CHROME, cx);
+    }
+
+    /// Queues `item` as if environment `env`'s current link had delivered it: how the UI harness times the events a
+    /// real core sends whenever it likes (AC-STAT-13).
+    #[cfg(feature = "ui-test")]
+    pub fn deliver(&self, env: usize, item: crate::conn::Item) {
+        if let Some(s) = self.session.as_ref() {
+            s.inbox.push(Incoming {
+                env,
+                link: s.envs[env].link_no(),
+                item,
+            });
+        }
     }
 
     /// After a config reload: `core.settings` from `config` once to every connected core; the others get it
@@ -372,6 +386,7 @@ impl RootView {
                     self.refresh_chooser(cx);
                 }
             }
+            Update::StatusDue(due) => self.arm_status_release(env, due, window, cx),
             Update::Terminals => {
                 close_exited(s, env);
                 self.lists_changed(env, false, cx);

@@ -1,5 +1,7 @@
 //! Events from the core (upserts, removals, banners) as updates to the tab and project lists.
 
+use zookeepr_proto::model::Shown;
+
 use super::*;
 
 #[test]
@@ -212,4 +214,62 @@ fn a_failed_worktree_list_shows_the_projects() {
         [Update::Projects, Update::Failed("nope".into())]
     );
     assert_eq!(c.projects().len(), 1);
+}
+
+/// AC-STAT-13: a terminal's status changes show at most four times a second: the first at once, those inside its
+/// window as the latest of them when it ends (`release_statuses`); an upsert carries the whole record and drops what
+/// was held, and a tray-only app shows everything held at once (`release_all_statuses`).
+#[test]
+fn ac_stat_13_status_events_are_paced_per_terminal() {
+    let (mut c, _rx, link) = conn();
+    c.on_item(link, welcome(Persistence::Durable), 1);
+    c.on_item(link, ok(3, json!({"seq": 0})), 2);
+    c.on_item(link, ok(4, json!([info("t_1"), info("t_2")])), 2);
+    let status = |terminal: &str, state: &str| {
+        event(EventBody::Status {
+            terminal: terminal.parse().unwrap(),
+            status: json!({"word": state, "seq": 1, "since_ms": 0, "state": state, "error": false}),
+        })
+    };
+    let shown = |c: &EnvConn, id: &str| {
+        let t = c.terminals.iter().find(|t| t.id.as_str() == id).unwrap();
+        t.status.as_ref().and_then(|s| s.state)
+    };
+    assert_eq!(c.on_item(link, status("t_1", "working"), 1_000), [Update::Terminals]);
+    assert_eq!(
+        c.on_item(link, status("t_1", "blocked"), 1_010),
+        [Update::StatusDue(1_250)]
+    );
+    assert_eq!(c.on_item(link, status("t_1", "done"), 1_020), []);
+    assert_eq!(shown(&c, "t_1"), Some(Shown::Working), "held");
+    assert_eq!(c.next_status_due(), Some(1_250));
+    // Another terminal has its own window.
+    assert_eq!(c.on_item(link, status("t_2", "idle"), 1_030), [Update::Terminals]);
+    assert_eq!(c.release_statuses(1_249), []);
+    assert_eq!(c.release_statuses(1_250), [Update::Terminals]);
+    assert_eq!(shown(&c, "t_1"), Some(Shown::Done), "the latest of those held");
+    assert_eq!(c.next_status_due(), None);
+    // An upsert supersedes a held status.
+    assert_eq!(
+        c.on_item(link, status("t_1", "working"), 1_260),
+        [Update::StatusDue(1_500)]
+    );
+    c.on_item(
+        link,
+        event(EventBody::Upsert {
+            kind: RecordKind::Terminal,
+            value: info("t_1"),
+        }),
+        1_270,
+    );
+    assert_eq!(c.release_statuses(2_000), []);
+    // Tray-only: held at once.
+    assert_eq!(c.on_item(link, status("t_2", "working"), 3_000), [Update::Terminals]);
+    assert_eq!(
+        c.on_item(link, status("t_2", "blocked"), 3_010),
+        [Update::StatusDue(3_250)]
+    );
+    assert_eq!(c.release_all_statuses(3_011), [Update::Terminals]);
+    assert_eq!(shown(&c, "t_2"), Some(Shown::Blocked));
+    assert_eq!(c.release_all_statuses(3_012), []);
 }

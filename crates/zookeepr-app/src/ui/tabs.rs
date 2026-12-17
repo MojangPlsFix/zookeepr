@@ -216,8 +216,7 @@ impl Tabs {
         let status = tab.status.map(|status| {
             let tip = status_vm::tooltip(status, tab.msg.as_deref());
             ui_id(
-                status::glyph(status, cx)
-                    .id(SharedString::from(format!("tabs.tab.glyph:{id}")))
+                status::glyph(status, SharedString::from(format!("tabs.tab.glyph:{id}")), cx)
                     .ml(px(TAB_GAP))
                     .tooltip(move |_, cx| note_tooltip(tip.clone(), cx)),
                 format!("tabs.tab.glyph:{id}"),

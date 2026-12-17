@@ -316,7 +316,13 @@ fn row(item: &PaletteItem, ranked: &Ranked, selected: bool, cx: &mut Context<Pal
                 .justify_center()
                 .size(px(theme::STATUS_LEAD_SLOT));
             let slot = match status {
-                Some(state) => slot.child(crate::ui::status::glyph(state, cx)),
+                Some(state) => {
+                    let id = format!("palette.row.status:{key}");
+                    slot.child(ui_id(
+                        crate::ui::status::glyph(state, SharedString::from(id.clone()), cx),
+                        id,
+                    ))
+                }
                 None => slot,
             };
             el = el

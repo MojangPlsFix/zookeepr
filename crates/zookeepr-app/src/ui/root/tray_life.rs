@@ -197,6 +197,14 @@ impl RootView {
                     self.feed_tree(env, cx);
                 }
             }
+            // Nothing paints a glyph: the held status shows at once.
+            Update::StatusDue(_) => {
+                let now = self.now_ms(cx);
+                let released = self.session.as_mut().map(|s| s.envs[env].release_all_statuses(now));
+                for update in released.into_iter().flatten() {
+                    self.apply_headless(env, update, cx);
+                }
+            }
             Update::Lost { .. } => {
                 if selected {
                     *s.tab_wire.borrow_mut() = None;

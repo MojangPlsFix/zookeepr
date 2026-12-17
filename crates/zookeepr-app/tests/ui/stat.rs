@@ -1,11 +1,15 @@
 //! Agent status glyphs against the real core (M3.U3, M3.U4, M3.U10): FakeCore's tabs report their fixture status
 //! over OSC 7501, so every glyph, count and the spinner come through the app's real status path. AC-STAT-01,
 //! AC-STAT-05, AC-STAT-07, AC-STAT-16, AC-TABS-12, AC-TREE-21, AC-PERF-02/03/04; and a resumed command's note line
-//! (AC-STATE-21).
+//! (AC-STATE-21). `glyphs`: AC-STAT-02/03/04 and AC-A11Y-07; `motion`: AC-STAT-06 and AC-STAT-13; `seen`: AC-STAT-10.
 
 use std::{cell::Cell, rc::Rc, time::Duration};
 
 use zookeepr_app::ui::{status::Spinner, window::AppConfig};
+
+mod glyphs;
+mod motion;
+mod seen;
 
 use crate::harness::{
     Scenario, Spec, case,
