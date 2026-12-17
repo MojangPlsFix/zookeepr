@@ -64,7 +64,7 @@ use crate::vm::jump::GoToProject;
 use crate::vm::keymap::Keymap;
 use crate::vm::metrics::{TerminalFont, ZoomStep};
 use crate::vm::panel as panel_vm;
-use crate::vm::rail::{EnvState, RailAction, wsl_env_id};
+use crate::vm::rail::{EnvState, NativeOs, RailAction, wsl_env_id};
 use crate::vm::tabs::{Chrome, PendingTabs, StripInput, TabRequests};
 use crate::vm::ui_state::{UiState, UiStore};
 
@@ -179,6 +179,24 @@ impl UiZoom {
     pub fn px(cx: &gpui::App, logical: f32) -> gpui::Pixels {
         px(Self::get(cx).scaled(logical))
     }
+}
+
+/// The OS the rail names and draws the native environment as (AC-RAIL-17): this build's host, unless the UI harness
+/// set a fixture's (`base-c3`'s native environment is Windows on every host).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct NativeHost(NativeOs);
+
+impl gpui::Global for NativeHost {}
+
+/// The rail's native OS: [`NativeOs::CURRENT`], or the harness's.
+fn native_host(cx: &gpui::App) -> NativeOs {
+    cx.try_global::<NativeHost>().map_or(NativeOs::CURRENT, |host| host.0)
+}
+
+/// Under the UI harness: the rail names and draws the native environment as `os`'s, as the fixture declares it.
+#[cfg(feature = "ui-test")]
+pub fn set_test_native_os(cx: &mut gpui::App, os: NativeOs) {
+    cx.set_global(NativeHost(os));
 }
 
 /// What the root asks of the app: requests for the daemon and selection changes.

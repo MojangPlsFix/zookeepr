@@ -6,16 +6,10 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use gpui::AppContext as _;
 use zookeepr_app::{
-    ui::{
-        agents::{AgentsView, PanelAgents},
-        clock::WallClock,
-        palette::PaletteView,
-    },
+    ui::{clock::WallClock, palette::PaletteView},
     vm::{
-        agents::{Session, agents, by_recency},
-        metrics::ZoomStep,
+        agents::{Session, by_recency},
         palette::{Mode, Palette, PaletteItem},
-        sections::Caps,
         session::{item as session_item, rank},
         tabs::{Harness, TabStatus},
     },
@@ -142,8 +136,9 @@ fn dump_of<V: gpui::Render + 'static>(
 /// `last_active`); `f3-reuse` paints `5d` and `1w` from the branches' commit dates. The `2d` the criterion lists
 /// for `f3-reuse` is the row `origin/hotfix/login-fix` of `f3-new-worktree` (`f3-reuse`'s query does not match it).
 ///
-/// The two lists are fed the fixture's sessions at the fixed clock: FakeCore's real core stamps a status when the
-/// program reports it, so through the root every agent reads `0m`. The branch ages are the root's.
+/// `c3-main` is the root's (FakeCore seeds each status at its `since` on the core's clock). The Go to session rows
+/// are fed the fixture's sessions at the fixed clock: a core stamps a shell's `last_active` itself. The branch ages
+/// are the root's.
 #[test]
 fn ac_copy_09_a_agent_and_session_times_from_the_fixed_clock() {
     case(
@@ -152,18 +147,8 @@ fn ac_copy_09_a_agent_and_session_times_from_the_fixed_clock() {
         "c3-main",
         "text",
         || {
-            // c3-main: the Agents list of the selected environment, in the list's stable order.
-            let (sessions, now) = fixture_sessions("base-c3");
-            let ubuntu: Vec<Session> = sessions.into_iter().filter(|s| s.env == "wsl:Ubuntu").collect();
-            let dump = dump_of("c3-main", |_, cx| {
-                let now = fixed_now(cx, now);
-                let model = cx.new(|_| PanelAgents::default());
-                model.update(cx, |m, cx| {
-                    m.set(ubuntu.clone(), "wsl:Ubuntu", now, cx);
-                    m.compute(ZoomStep::DEFAULT, 700.0, 700.0, Caps::default());
-                });
-                cx.new(|cx| AgentsView::new(model, cx))
-            });
+            // c3-main through the root: the Agents list in its stable order, FIXTURES C6 (Windows has no agents; the
+            // Attention rows repeat two of its lines, which are shaped once).
             let age_of = |tab: &str| {
                 match tab {
                     "t_update_ui_plan" => "2m",
@@ -175,11 +160,17 @@ fn ac_copy_09_a_agent_and_session_times_from_the_fixed_clock() {
                 }
                 .to_owned()
             };
-            let listed: Vec<String> = agents(&ubuntu).iter().map(|s| age_of(&s.tab)).collect();
-            assert_eq!(ages(&dump), listed, "c3-main Agents list: {:?}", dump.flow());
-            let mut set = listed;
-            set.sort();
-            assert_eq!(set, ["11m", "2h", "2m", "38m", "4m"]);
+            let listed = [
+                "t_zk_codex",
+                "t_update_ui_plan",
+                "t_login_codex",
+                "t_herdr_omp",
+                "t_dot_pi",
+            ]
+            .map(age_of);
+            let shot = Scenario::new("c3-main").render();
+            let dump = shot.text();
+            assert_eq!(ages(dump), listed, "c3-main Agents list: {:?}", dump.flow());
 
             // f3-go-to-session: the rows the query `plan` leaves, most recent first.
             let (sessions, now) = fixture_sessions("base-f3");
@@ -212,13 +203,18 @@ fn ac_copy_09_a_agent_and_session_times_from_the_fixed_clock() {
     );
 }
 
-/// The relative times of `scenario`'s rows through the root, minus `0m`: its Agents list behind the palette reads
-/// `0m`, as the real core stamped those statuses when they were seeded.
+/// The relative times painted in `scenario`'s palette rows through the root (the Attention and Agents ages behind
+/// the palette are the agents').
 fn branch_ages(scenario: &str) -> Vec<String> {
-    let shot = Scenario::new(scenario).render();
-    let mut ages = ages(shot.text());
-    ages.retain(|age| age != "0m");
-    ages
+    let mut driver = Scenario::new(scenario).open();
+    let painted = ages(&driver.text_dump());
+    let rows = crate::pal::palette(&mut driver).expect("the palette is open");
+    rows.items()
+        .iter()
+        .filter_map(|item| item.end.as_deref()?.split_whitespace().last())
+        .filter(|end| is_age(end) && painted.iter().any(|age| age == end))
+        .map(str::to_owned)
+        .collect()
 }
 
 /// AC-COPY-09 through the root: the branch rows of `f3-reuse` read `5d` and `1w`, from the branches' commit dates

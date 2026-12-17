@@ -1,31 +1,33 @@
 //! FakeCore (TEST-PLAN §2.3): feeds a scenario's fixture state into the real `RootView`.
 //!
 //! What a real core can hold is held by a REAL one: per data base (`fixtures/base-*.toml`) the harness starts one
-//! `zookeepr` core under a temp `ZOOKEEPR_HOME` and a fake `HOME`, and seeds the selected environment through the
-//! wire as a user would. A git project is a real repository ([`git_fixture`]): its main checkout, its linked
-//! worktrees, and each worktree's dirty/ahead/behind state as real commits against an upstream, added with
-//! `project.add`; the core lists its worktrees from `git worktree list --porcelain` and their counters from
-//! `git status`. Icons and colours (`project.rename`), groups (`group.create`, `worktree.move`), aliases
-//! (`worktree.rename`) and the fixture's order (`worktree.update`) follow. The selected worktree's tabs open in it
+//! `zookeepr` core per connected `[[env]]`, each under its own temp `ZOOKEEPR_HOME` and fake `HOME`, and seeds that
+//! environment through the wire as a user would. A git project is a real repository ([`git_fixture`]): its main
+//! checkout, its linked worktrees, and each worktree's dirty/ahead/behind state as real commits against an
+//! upstream, added with `project.add`; the core lists its worktrees from `git worktree list --porcelain` and their
+//! counters from `git status`. Icons and colours (`project.rename`), groups (`group.create`, `worktree.move`), aliases
+//! (`worktree.rename`) and the fixture's order (`worktree.update`) follow. Every worktree's tabs open in it
 //! (`terminal.new` with the fixture title); each runs `zk-emit --screen`, which prints its screen
 //! (`fixtures/screens/<screen>.vt`) and prints it again after every resize, the way a full-screen program redraws,
 //! so the attach repaint and every resize show the fixture text through the app's real protocol, attach and mirror
-//! code, over a PTY on Linux and ConPTY on Windows. The core lives as long as the test process: a reaper blocked on
-//! a pipe that only this process holds open kills it once the process is gone.
+//! code, over a PTY on Linux and ConPTY on Windows. Each core runs on the virtual clock (`test-hooks`), moved to
+//! each tab's `since` before the tab reports its status and to `[clock] now` once seeded, so ages read as in
+//! FIXTURES. The core lives as long as the test process: a reaper blocked on a pipe that only this process holds
+//! open kills it once the process is gone.
 //!
 //! Fixture ids (`p_zookeepr`, `w_ui_mockups`, `g_experiments`) map to the core's ids ([`real_id`]): `p_`/`w_` and
 //! eight hex digits, and `<project id>/<name>` for a group (D31: groups are keyed by name).
 //!
-//! A scenario on `app-root` connects its root to that core ([`connect`]): the fixture's folded projects and groups
-//! are restored, the fixture's current worktree is opened once listed, and [`settle`] waits until the app shows the
-//! seeded state; one app is connected at a time, so attaches and resizes never interleave. States a core cannot
-//! hold before M3–M4 (agents, attention, other environments) stay in the base files for their milestones. The
-//! usage readings, dated at the fixtures' clock, then arrive as the core's `usage.changed` ([`show_usage`]).
+//! The scene's root starts as the fixture's `ui.json` and `config.toml` have it ([`envs::prepare`]): the rail's
+//! environment order and selection, and the discovered distros. A scenario on `app-root` connects that root to every
+//! environment ([`connect`]): the connected ones to their cores, a stopped one to none. The fixture's folded projects
+//! and groups are restored, the fixture's current worktree is opened once listed, and [`settle`] waits until the app
+//! shows the seeded state; one app is connected at a time, so attaches and resizes never interleave. The usage
+//! readings, dated at the fixtures' clock, then arrive as the core's `usage.changed` ([`show_usage`]).
 
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
     sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError},
     time::{Duration, Instant},
 };
@@ -33,21 +35,22 @@ use std::{
 use gpui::Entity;
 use serde_json::{Value, json};
 use zookeepr_app::{
-    conn::{Inbox, Item, Launch, Link},
-    ui::{root::RootView, window::environments},
-    vm::{conn_state::Phase, skills::Body},
+    conn::{Item, Launch},
+    ui::root::RootView,
+    vm::{conn_state::Phase, rail::EnvState, skills::Body},
 };
-use zookeepr_proto::{
-    handshake::Role,
-    msg::{DaemonMsg, Reply, Settings},
-};
+use zookeepr_proto::msg::Settings;
 
-use super::{core_env, git_fixture::Git, render::Driver, test_bin, test_home, ui_dir, zookeepr_bin};
+use super::{render::Driver, test_bin, test_home, ui_dir};
 
+mod client;
+mod envs;
 mod extra;
 mod seed;
+mod start;
 
-use seed::{Base, FixtureWorktree, Project, Seed, Tab};
+pub use client::Client;
+pub use envs::{config, prepare};
 
 /// Deadline for core start-up, each seeding request and the app's first paint: generous, it only bounds a failure
 /// (a Windows `git worktree list` under the suite's load takes seconds).
@@ -173,16 +176,15 @@ fn screen_lines(vt: &str) -> Vec<String> {
     text.lines().map(|l| l.trim_end().to_owned()).collect()
 }
 
-/// The seeded state the app must show once connected.
+/// The seeded state the app must show once connected, with the environment shown.
 struct Expect {
     projects: usize,
-    /// Worktrees of the selected environment, and how many of them carry git counters.
+    /// Worktrees of the environment, and how many of them carry git counters.
     worktrees: usize,
     with_status: usize,
     /// The core's id of the fixture's current worktree.
     current: Option<String>,
-    /// Folded projects and groups (`open = false`), by their tree keys.
-    collapsed: Vec<String>,
+    /// Tabs of the current worktree.
     tabs: usize,
     /// The seeded tabs of each worktree, by the worktree the core reports for them (its path).
     worktree_tabs: HashMap<String, usize>,
@@ -192,10 +194,34 @@ struct Expect {
     screens: HashMap<String, Vec<String>>,
 }
 
-/// One real core holding a data base's state.
-pub struct FakeCore {
+/// One `[[env]]` of a data base.
+struct Env {
+    id: String,
+    /// The name the app gives it: the distro's, or the native host's as the fixture names it (`Windows`).
+    name: String,
+    state: EnvState,
+    /// Its seeded core, when the fixture has it connected.
+    core: Option<EnvCore>,
+}
+
+/// A real core holding one environment's state.
+struct EnvCore {
     launch: Launch,
     expect: Expect,
+    /// The fixture's selection in the environment (`[app] selected`): project, worktree and tab, as the core's ids.
+    selection: Option<(String, String, Option<String>)>,
+}
+
+/// A data base's environments, the connected ones each in its own real core.
+pub struct FakeCore {
+    /// `[[env]]` in the fixture's order, which is the app's: native first, then the distros as discovered.
+    envs: Vec<Env>,
+    /// `[app] selected_env`'s index in `envs`.
+    selected: usize,
+    /// `[app] env_order`: the rail's order.
+    env_order: Vec<String>,
+    /// Folded projects and groups (`open = false`) of every environment, by their tree keys.
+    collapsed: Vec<String>,
     /// Fixture id → the core's id (or a group's tree key).
     ids: HashMap<String, String>,
 }
@@ -208,8 +234,6 @@ static CORES: LazyLock<Mutex<HashMap<String, Arc<OnceLock<Started>>>>> = LazyLoc
 type Started = Result<Arc<FakeCore>, String>;
 /// One connected app at a time: attaches and resizes of two apps would fight over the same terminals.
 static APP: Mutex<()> = Mutex::new(());
-/// The reapers, whose piped stdin stays open while this process lives.
-static REAPERS: Mutex<Vec<Child>> = Mutex::new(Vec::new());
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -236,179 +260,24 @@ impl FakeCore {
         }
     }
 
-    fn start(key: &str) -> FakeCore {
-        let (base_id, scenario) = split_key(key);
-        let path = base_path(base_id);
-        let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
-        let mut table: toml::Table = toml::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        if let Some(scenario) = scenario {
-            for delta in super::scenario::Fixture::load(scenario).deltas() {
-                apply_delta(&mut table, &delta, scenario);
-            }
-        }
-        let base: Base = toml::Value::Table(table)
-            .try_into()
-            .unwrap_or_else(|e| panic!("{key}: {e}"));
-        // One home per key, pruned by the next run if this process dies before its reaper cleans up.
-        let home = test_home(true);
-        let user_home = home.join("home");
-        let expand = |p: &str| match p.strip_prefix("~/") {
-            Some(rest) => user_home.join(rest),
-            None => panic!("{base_id}: path {p:?} is not under ~/"),
-        };
-        let mut launch = Launch::native(zookeepr_bin());
-        launch.env = core_env(&home, &user_home);
-        launch.clear_env = true;
-
-        let env = base.app.selected_env.as_str();
-        let selected = base
-            .app
-            .selected
-            .get(env)
-            .unwrap_or_else(|| panic!("{base_id}: no selection for {env}"));
-        let projects: Vec<&Project> = base.project.iter().filter(|p| p.env == env).collect();
-        assert!(
-            projects.iter().any(|p| p.id == selected.project),
-            "{base_id}: selected project {} is not in {env}",
-            selected.project
-        );
-        let current = base
-            .worktree
-            .iter()
-            .find(|w| w.id == selected.worktree)
-            .unwrap_or_else(|| panic!("{base_id}: no worktree {}", selected.worktree));
-        let tabs: Vec<&Tab> = base.tab.iter().filter(|t| t.worktree == selected.worktree).collect();
-        assert!(!tabs.is_empty(), "{base_id}: the selected worktree has no tabs");
-        let mut screens = HashMap::new();
-
-        let mut client = Client::open(&launch, home.join("state/core.log"));
-        reap_at_exit(client.pid, &home);
-        let mut seed = Seed {
-            base: &base,
-            git: Git::new(&user_home),
-            origins: home.join("origins"),
-            expand: &expand,
-            ids: HashMap::new(),
-            collapsed: Vec::new(),
-        };
-        for project in &projects {
-            seed.project(&mut client, project);
-        }
-        let worktrees: Vec<&FixtureWorktree> = base
-            .worktree
-            .iter()
-            .filter(|w| projects.iter().any(|p| p.id == w.project))
-            .collect();
-        let with_status = worktrees
-            .iter()
-            .filter(|w| {
-                projects
-                    .iter()
-                    .any(|p| p.id == w.project && p.kind.as_deref() == Some("git"))
-            })
-            .count();
-        let emit = test_bin("zk-emit");
-        // Every tab of the environment's worktrees, in the order their statuses changed (tabs without one first):
-        // each program reports its status (OSC 7501) as it starts, so the core's `since` follows the fixture's.
-        let mut seeded: Vec<&Tab> = base
-            .tab
-            .iter()
-            .filter(|t| worktrees.iter().any(|w| w.id == t.worktree))
-            .collect();
-        seeded.sort_by_key(|t| t.status.as_ref().map(|_| t.since.clone()));
-        let mut agents = 0;
-        for tab in &seeded {
-            let worktree = worktrees
-                .iter()
-                .find(|w| w.id == tab.worktree)
-                .unwrap_or_else(|| panic!("{base_id}: no worktree {}", tab.worktree));
-            let cwd = expand(&worktree.path);
-            let mut screen = screen_path(&tab.screen);
-            assert!(screen.is_file(), "{base_id}: no screen {}", screen.display());
-            let report = tab.status_report();
-            let report_sent = report.is_some();
-            let note = tab.resume_note();
-            if tab.osc_title.is_some() || report.is_some() || note.is_some() {
-                // The program sets its title (OSC 0) and reports its status, then draws the fixture screen; on a
-                // resumed command's fresh (cleared) screen the core's note line comes first.
-                let mut bytes = tab
-                    .osc_title
-                    .as_ref()
-                    .map(|title| format!("\x1b]0;{title}\x07").into_bytes())
-                    .unwrap_or_default();
-                bytes.extend(report.iter().flatten());
-                bytes.extend(std::fs::read(&screen).unwrap_or_else(|e| panic!("read {}: {e}", screen.display())));
-                bytes.extend(note.iter().flat_map(|n| n.bytes()));
-                let own = home.join("screens").join(format!("{}.vt", tab.id));
-                std::fs::create_dir_all(home.join("screens")).unwrap_or_else(|e| panic!("create screens: {e}"));
-                std::fs::write(&own, bytes).unwrap_or_else(|e| panic!("write {}: {e}", own.display()));
-                screen = own;
-            }
-            let argv = match &tab.foreground_child {
-                Some(child) => child_argv(&home, &emit, child, &screen),
-                None => json!([emit, "--screen", screen]),
-            };
-            let mut params = json!({ "cwd": cwd, "argv": argv });
-            // A program that sets its own title (OSC) gets no user title, which would win over it.
-            if tab.osc_title.is_none() {
-                params["title"] = json!(tab.title);
-            }
-            let made = client.call("terminal.new", params);
-            let id = made["id"]
-                .as_str()
-                .unwrap_or_else(|| panic!("terminal.new: {made}"))
-                .to_owned();
-            let vt = std::fs::read_to_string(&screen).unwrap_or_else(|e| panic!("screen {}: {e}", screen.display()));
-            screens.insert(id.clone(), screen_lines(&vt));
-            if report_sent {
-                agents += 1;
-                client.await_status(&id);
-                if tab.seen == Some(true) {
-                    client.call("terminal.update", json!({ "id": id, "seen": true }));
-                }
-                // The next report lands on a later millisecond.
-                std::thread::sleep(Duration::from_millis(2));
-            }
-            seed.ids.insert(tab.id.clone(), id);
-        }
-        // Each worktree's tabs in the fixture's order.
-        for worktree in &worktrees {
-            let own: Vec<&Tab> = base.tab.iter().filter(|t| t.worktree == worktree.id).collect();
-            for (order, tab) in own.iter().enumerate().skip_while(|_| own.len() < 2) {
-                let id = &seed.ids[&tab.id];
-                client.call("terminal.update", json!({ "id": id, "order": order }));
-            }
-        }
-        let ids = seed.ids;
-        // A step may show another worktree (`click panel.tree.row:w_login`): its own tabs are then listed. Keyed
-        // as the core reports a terminal's worktree (its path).
-        let mut worktree_tabs: HashMap<String, usize> = HashMap::new();
-        for listed in client.call("terminal.list", json!({})).as_array().into_iter().flatten() {
-            let worktree = listed["worktree"].as_str().unwrap_or_default().to_owned();
-            *worktree_tabs.entry(worktree).or_default() += 1;
-        }
-        FakeCore {
-            launch,
-            expect: Expect {
-                projects: projects.len(),
-                worktrees: worktrees.len(),
-                with_status,
-                current: ids.get(&current.id).cloned(),
-                collapsed: seed.collapsed,
-                tabs: tabs.len(),
-                worktree_tabs,
-                agents,
-                screens,
-            },
-            ids,
-        }
-    }
-
     /// The core's id of fixture id `fixture` (a group's tree key).
     pub fn id(&self, fixture: &str) -> &str {
         self.ids
             .get(fixture)
             .unwrap_or_else(|| panic!("FakeCore: no seeded {fixture}"))
+    }
+
+    /// The selected environment's core.
+    fn selected_core(&self) -> &EnvCore {
+        self.envs[self.selected]
+            .core
+            .as_ref()
+            .unwrap_or_else(|| panic!("FakeCore: the selected environment has no core"))
+    }
+
+    /// The core of environment `id`, when it has one.
+    fn core_of(&self, id: &str) -> Option<&EnvCore> {
+        self.envs.iter().find(|e| e.id == id)?.core.as_ref()
     }
 }
 
@@ -423,116 +292,6 @@ pub fn try_real_id(base: &str, fixture: &str) -> Option<String> {
     FakeCore::get(base).ids.get(fixture).cloned()
 }
 
-/// A `core connect` link used to seed a core; opening it starts the core as the app does.
-pub struct Client {
-    inbox: Inbox,
-    link: Link,
-    pub pid: u32,
-    next: u64,
-    /// The core's log, quoted when a reply never comes.
-    log: PathBuf,
-}
-
-impl Client {
-    pub fn open(launch: &Launch, log: PathBuf) -> Client {
-        let inbox = Inbox::default();
-        let link = Link::spawn(launch, &inbox, 0, 0).unwrap_or_else(|e| panic!("spawn {launch:?}: {e}"));
-        link.wire.hello(Role::Cli);
-        let pid = wait_for(&inbox, &log, "the core's welcome", |msg| match msg {
-            DaemonMsg::Welcome(welcome) => Some(welcome.pid),
-            _ => None,
-        });
-        Client {
-            inbox,
-            link,
-            pid,
-            next: 1,
-            log,
-        }
-    }
-
-    pub fn call(&mut self, method: &str, params: Value) -> Value {
-        let id = self.next;
-        self.next += 1;
-        self.link.wire.request(id, method, params.clone());
-        let reply = wait_for(&self.inbox, &self.log, method, |msg| match msg {
-            DaemonMsg::Response(r) if r.id == id => Some(r.reply.clone()),
-            _ => None,
-        });
-        match reply {
-            Reply::Ok(value) => value,
-            other => panic!("{method} {params}: {other:?}"),
-        }
-    }
-
-    /// Waits until terminal `id`'s program reported its status to the core.
-    fn await_status(&mut self, id: &str) {
-        let start = Instant::now();
-        loop {
-            let list = self.call("terminal.list", json!({}));
-            let listed = list.as_array().and_then(|tabs| tabs.iter().find(|t| t["id"] == id));
-            if listed.is_some_and(|t| !t["status"].is_null()) {
-                return;
-            }
-            assert!(
-                start.elapsed() < PATIENCE,
-                "FakeCore: {id} never reported its status: {list}"
-            );
-            std::thread::sleep(POLL);
-        }
-    }
-}
-
-fn wait_for<T>(inbox: &Inbox, log: &Path, what: &str, mut pick: impl FnMut(&DaemonMsg) -> Option<T>) -> T {
-    let start = Instant::now();
-    loop {
-        for incoming in inbox.drain() {
-            match &incoming.item {
-                Item::Msg(msg) => {
-                    if let Some(found) = pick(msg) {
-                        return found;
-                    }
-                }
-                Item::Ended(why) => panic!("FakeCore link ended waiting for {what}: {why}"),
-                Item::Stream { .. } | Item::NoWelcome => {}
-            }
-        }
-        if start.elapsed() >= PATIENCE {
-            let log = std::fs::read_to_string(log).unwrap_or_default();
-            let lines: Vec<&str> = log.lines().collect();
-            let tail = lines[lines.len().saturating_sub(20)..].join("\n");
-            panic!("FakeCore: timed out waiting for {what}; core log tail:\n{tail}");
-        }
-        std::thread::sleep(POLL);
-    }
-}
-
-/// Once this process is gone (however it ends), kills core `pid` by pid (its terminals go with it) and removes
-/// `home`: a shell blocked reading a pipe whose only writer this process holds.
-fn reap_at_exit(pid: u32, home: &Path) {
-    let mut reaper = Command::new(if cfg!(windows) { "cmd" } else { "/bin/sh" });
-    #[cfg(unix)]
-    reaper
-        .args(["-c", r#"read _; kill -9 "$1"; rm -rf "$2""#, "sh", &pid.to_string()])
-        .arg(home);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt as _;
-        // `cmd /c "…"` strips the outer quotes; `set /p` returns at EOF.
-        reaper.raw_arg(format!(
-            r#"/d /c "set /p _= & taskkill /F /T /PID {pid} >nul 2>&1 & rmdir /s /q "{}" >nul 2>&1""#,
-            home.display()
-        ));
-    }
-    let reaper = reaper
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap_or_else(|e| panic!("FakeCore reaper: {e}"));
-    lock(&REAPERS).push(reaper);
-}
-
 /// A root connected to a FakeCore; dropping it lets the next scenario connect.
 pub struct Connected {
     core: Arc<FakeCore>,
@@ -540,26 +299,26 @@ pub struct Connected {
     _one: MutexGuard<'static, ()>,
 }
 
-/// Connects the scenario's root view (the window's root) to the core of `base` and waits for its state.
+/// Connects the scenario's root view (the window's root) to the environments of `base` and waits for its state.
 pub fn connect(driver: &mut Driver, base: &str) {
     // Seeded and started once per process for every case of the base; then queued behind the connected app.
     let core = super::report::untimed(|| FakeCore::get(base));
     let one = super::report::untimed(|| lock(&APP));
-    let spec = environments(core.launch.clone(), &[]).remove(0);
+    let specs = core.specs();
     let root = driver
         .cx
         .update_window(driver.window, |view, window, cx| {
             let root = view
                 .downcast::<RootView>()
                 .unwrap_or_else(|_| panic!("{}: the scene's root is not a RootView", driver.scenario));
-            root.update(cx, |root, cx| root.connect(vec![spec], Settings::default(), window, cx));
+            root.update(cx, |root, cx| root.connect(specs, Settings::default(), window, cx));
             let projects = root.read(cx).projects().clone();
-            projects.update(cx, |p, cx| p.set_collapsed(&core.expect.collapsed, cx));
+            projects.update(cx, |p, cx| p.set_collapsed(&core.collapsed, cx));
             root
         })
         .unwrap_or_else(|e| panic!("connect {}: {e:#}", driver.scenario));
     // The fixture's current worktree is opened once listed, as a click in the tree would.
-    if let Some(current) = core.expect.current.clone() {
+    if let Some(current) = core.selected_core().expect.current.clone() {
         let start = Instant::now();
         loop {
             driver.frame();
@@ -589,8 +348,8 @@ pub fn connect(driver: &mut Driver, base: &str) {
     show_usage(driver);
 }
 
-/// The scenario's usage readings reach the app as its core's `usage.changed` would bring them (a real core drops
-/// readings dated at the fixtures' clock, [`super::usage_fixture`]); after the snapshot, which would replace them.
+/// The scenario's usage readings reach the app as the selected core's `usage.changed` would bring them (a core
+/// without credentials has none, [`super::usage_fixture`]); after the snapshot, which would replace them.
 fn show_usage(driver: &mut Driver) {
     let readings = super::usage_fixture::selected(&driver.scenario);
     if readings.is_empty() {
@@ -599,8 +358,7 @@ fn show_usage(driver: &mut Driver) {
     let Some(root) = driver.core.as_ref().map(|c| c.root.clone()) else {
         return;
     };
-    let item = super::usage_fixture::changed(&readings);
-    driver.cx.update(|cx| root.update(cx, |root, _| root.deliver(0, item)));
+    driver.deliver(super::usage_fixture::changed(&readings));
     let start = Instant::now();
     loop {
         driver.frame();
@@ -621,22 +379,50 @@ fn show_usage(driver: &mut Driver) {
     }
 }
 
-/// Draws frames until the app shows the seeded state: connected, every project, worktree (with its git counters)
-/// and tab listed, and the visible tab's screen painted at its final size and unchanged for [`STABLE_POLLS`] polls. No-op without a FakeCore or
-/// once the window is closed (tray-only: nothing is shown).
+impl Driver {
+    /// Queues `item` as if the core of the environment the root shows had sent it ([`RootView::deliver`]).
+    pub fn deliver(&mut self, item: Item) {
+        let connected = self
+            .core
+            .as_ref()
+            .unwrap_or_else(|| panic!("{}: no FakeCore to deliver from", self.scenario));
+        let (root, core) = (connected.root.clone(), connected.core.clone());
+        self.cx.update(|cx| {
+            let env = root
+                .read(cx)
+                .selected_env()
+                .and_then(|id| core.envs.iter().position(|e| e.id == id));
+            let env = env.unwrap_or_else(|| panic!("FakeCore: the root shows no environment of its own"));
+            root.update(cx, |root, _| root.deliver(env, item));
+        });
+    }
+}
+
+/// Draws frames until the app shows the seeded state of the environment it shows: connected, every project,
+/// worktree (with its git counters) and tab listed, and the visible tab's screen painted at its final size and
+/// unchanged for [`STABLE_POLLS`] polls; every other environment with a core connected too. A stopped environment
+/// shown waits for the others only. No-op without a FakeCore or once the window is closed (tray-only: nothing is
+/// shown).
 pub fn settle(driver: &mut Driver) {
     if driver.window_count() == 0 {
         return;
     }
     let Some(connected) = &driver.core else { return };
     let (root, core) = (connected.root.clone(), connected.core.clone());
-    let expect = &core.expect;
     let start = Instant::now();
     let (mut last, mut stable) = (None, 0);
     loop {
         driver.frame();
         let state = driver.cx.update(|cx| {
             let r = root.read(cx);
+            let env = r.selected_env().unwrap_or_default().to_owned();
+            let expect = core.core_of(&env).map(|c| &c.expect);
+            // The rail shows every environment that has a core as connected (the selected one included).
+            let rail = r.rail_envs(cx);
+            let others = rail.iter().any(|b| b.id == env)
+                && rail
+                    .iter()
+                    .all(|b| core.core_of(&b.id).is_none() || b.state == EnvState::Connected);
             let active = r.active_tab().map(str::to_owned);
             let screen = r
                 .active_tab()
@@ -661,12 +447,14 @@ pub fn settle(driver: &mut Driver) {
                 })
             });
             // The tabs of the worktree the active tab belongs to; the current worktree's before one is active.
-            let want_tabs = r
-                .active_tab()
-                .and_then(|id| r.terminals().iter().find(|t| t.id.as_str() == id))
-                .and_then(|t| expect.worktree_tabs.get(&t.worktree).copied())
-                .unwrap_or(expect.tabs);
+            let want_tabs = expect.map(|expect| {
+                r.active_tab()
+                    .and_then(|id| r.terminals().iter().find(|t| t.id.as_str() == id))
+                    .and_then(|t| expect.worktree_tabs.get(&t.worktree).copied())
+                    .unwrap_or(expect.tabs)
+            });
             (
+                (env, others),
                 r.phase(),
                 (tree.projects().len(), worktrees.len(), with_status),
                 (r.tab_ids(cx).len(), want_tabs, agents),
@@ -675,25 +463,26 @@ pub fn settle(driver: &mut Driver) {
             )
         });
         let (
+            (env, others),
             phase,
             (projects, worktrees, with_status),
             (tabs, want_tabs, agents),
             (active, screen),
             (branches, skills),
         ) = &state;
-        let listed = (*projects, *worktrees, *with_status) == (expect.projects, expect.worktrees, expect.with_status);
-        // A tab the scenario opened itself has no fixture screen: any painted text will do.
-        let want = active.as_ref().and_then(|id| expect.screens.get(id));
-        let shown = screen.as_deref().is_some_and(|text| {
-            let lines: Vec<&str> = text.lines().map(str::trim_end).collect();
-            want.is_none_or(|want| want.iter().all(|line| lines.contains(&line.as_str())))
+        let expect = core.core_of(env).map(|c| &c.expect);
+        let shows_core = expect.is_none_or(|expect| {
+            let listed =
+                (*projects, *worktrees, *with_status) == (expect.projects, expect.worktrees, expect.with_status);
+            // A tab the scenario opened itself has no fixture screen: any painted text will do.
+            let want = active.as_ref().and_then(|id| expect.screens.get(id));
+            let shown = screen.as_deref().is_some_and(|text| {
+                let lines: Vec<&str> = text.lines().map(str::trim_end).collect();
+                want.is_none_or(|want| want.iter().all(|line| lines.contains(&line.as_str())))
+            });
+            *phase == Some(Phase::Connected) && listed && (Some(*tabs), *agents) == (*want_tabs, expect.agents) && shown
         });
-        let ready = *phase == Some(Phase::Connected)
-            && listed
-            && (*tabs, *agents) == (*want_tabs, expect.agents)
-            && shown
-            && !*branches
-            && *skills;
+        let ready = shows_core && *others && !*branches && *skills;
         stable = if ready && last.as_ref() == Some(screen) {
             stable + 1
         } else {
@@ -703,17 +492,17 @@ pub fn settle(driver: &mut Driver) {
             return;
         }
         last = Some(screen.clone());
+        let want = |field: fn(&Expect) -> usize| expect.map_or(0, field);
         assert!(
             start.elapsed() < PATIENCE,
-            "{}: FakeCore state not shown: phase {phase:?}, projects {projects}/{}, worktrees {worktrees}/{} \
-             ({with_status}/{} with git status), tabs {tabs}/{}, agents {agents}/{}, screen {screen:?}, waiting for \
-             branches {branches}",
+            "{}: FakeCore state of {env} not shown: phase {phase:?}, projects {projects}/{}, worktrees {worktrees}/{} \
+             ({with_status}/{} with git status), tabs {tabs}/{want_tabs:?}, agents {agents}/{}, screen {screen:?}, \
+             waiting for branches {branches}, the other environments connected {others}",
             driver.scenario,
-            expect.projects,
-            expect.worktrees,
-            expect.with_status,
-            want_tabs,
-            expect.agents
+            want(|e| e.projects),
+            want(|e| e.worktrees),
+            want(|e| e.with_status),
+            want(|e| e.agents),
         );
         std::thread::sleep(POLL);
     }

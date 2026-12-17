@@ -620,7 +620,7 @@ impl RootView {
                 .collect(),
             blocked: self.blocked_per_env(),
             usage: self.usage_inputs(),
-            ..RailInput::default()
+            host: super::native_host(cx),
         };
         let model = RailModel::build(&input);
         s.rail.update(cx, |rail, cx| rail.set_model(model, cx));

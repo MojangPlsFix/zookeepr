@@ -592,8 +592,7 @@ fn ac_stat_12_values_change_colour_at_80_and_90() {
             inks(&a, [token("muted"), status("blocked"), status("blocked")]);
             // B: 90 % error, 100 % error, 0 % muted.
             let b = usage_fixture::of("s-usage-thresholds", "wsl:Ubuntu", "usage_b");
-            let root = root_of(&mut d);
-            d.cx.update(|cx| root.update(cx, |root, _| root.deliver(0, usage_fixture::changed(&b))));
+            d.deliver(usage_fixture::changed(&b));
             d.cx.run_until_parked();
             let shot = d.capture();
             let dump = d.text_dump();

@@ -1,4 +1,4 @@
-//! The Agent skills page on the real root, over FakeCore's native environment: the opening from the palette and
+//! The Agent skills page on the real root, over FakeCore's environments: the opening from the palette and
 //! the rail settings button, `skill.status` / `skill.install` / `skill.remove` to a real core, focus back to the
 //! invoker, the goldens, and the generic audits of the two scenarios (AC-COPY-01…11).
 
@@ -60,8 +60,9 @@ fn ac_panel_34_36_real_root_palette_status_install_and_remove() {
             // The scenario's own steps opened the page: `palette.open`, `manage agent skills`, Enter.
             let mut d = Scenario::new("s4-skills").open();
             let page = settled_page(&mut d);
-            assert_eq!(page.sections().len(), 1);
-            assert_eq!(page.sections()[0].env, "native");
+            // A section per environment of the rail (FIXTURES §7.12), native first; its rows come from its real core.
+            let envs: Vec<&str> = page.sections().iter().map(|s| s.env.as_str()).collect();
+            assert_eq!(envs, ["native", "wsl:Ubuntu", "wsl:Arch"]);
             assert_eq!(
                 native_states(&page),
                 [

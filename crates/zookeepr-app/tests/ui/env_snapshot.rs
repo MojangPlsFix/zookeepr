@@ -4,10 +4,9 @@
 //! per-environment selection (project, worktree, tab) comes back after a restart. AC-STATE-25, AC-RAIL-19.
 
 use std::cell::{Cell, RefCell};
-use std::io;
 use std::path::Path;
 use std::rc::Rc;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use gpui::{AppContext as _, Entity};
 use serde_json::json;
@@ -15,7 +14,6 @@ use zookeepr_app::conn::Launch;
 use zookeepr_app::conn::env::EnvSpec;
 use zookeepr_app::ui::root::RootView;
 use zookeepr_app::ui::window::{AppConfig, StdUiFs};
-use zookeepr_app::vm::config::{ConfigFs, ConfigPaths, Stamp};
 use zookeepr_app::vm::conn_state::Phase;
 use zookeepr_app::vm::env_snapshot::{EnvKey, Snapshots};
 use zookeepr_app::vm::palette::Mode;
@@ -26,6 +24,7 @@ use zookeepr_proto::msg::{Settings, TerminalInfo};
 
 use crate::harness::{
     Backend, Spec, case,
+    fake_core::config,
     render::{Driver, new_context},
     scenario::Fixture,
 };
@@ -34,30 +33,6 @@ use crate::tree::{has_ink, part, row};
 
 const WINDOW: (f32, f32) = (1280.0, 800.0);
 const ARCH_GUID: &str = "{0A0A0A0A-1111-4222-8333-444455556666}";
-
-/// `config.toml` that never changes.
-#[derive(Clone)]
-struct Fixed;
-
-impl ConfigFs for Fixed {
-    fn mtime(&self, _: &Path) -> io::Result<Stamp> {
-        Ok(Some(SystemTime::UNIX_EPOCH + Duration::from_secs(1)))
-    }
-    fn read(&self, _: &Path) -> io::Result<Option<String>> {
-        Ok(Some(String::new()))
-    }
-    fn create_new(&self, _: &Path, _: &str) -> io::Result<()> {
-        Err(io::ErrorKind::AlreadyExists.into())
-    }
-}
-
-pub(crate) fn config(distros: Vec<Distro>) -> AppConfig {
-    AppConfig::new(
-        Box::new(Fixed),
-        ConfigPaths::new(Path::new("/cfg"), Path::new("/state")),
-        distros,
-    )
-}
 
 fn project(env: &str, id: &str, name: &str) -> ProjectView {
     serde_json::from_value(

@@ -25,7 +25,7 @@ impl Driver {
             .unwrap_or_else(|| panic!("{}: no FakeCore to add a terminal to", self.scenario));
         let core = connected.core.clone();
         let log = PathBuf::new();
-        let mut client = Client::open(&core.launch, log);
+        let mut client = Client::open(&core.selected_core().launch, log);
         let like = core.id(like).to_owned();
         let listed = client.call("terminal.list", json!({}));
         let cwd = listed

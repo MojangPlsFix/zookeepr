@@ -288,10 +288,11 @@ fn ac_key_15_ctrl_shift_o_opens_go_to_session() {
             let (mut driver, key) = open("c3-main");
             driver.keys("ctrl-shift-o");
             assert_eq!(mode(&mut driver), Some(Mode::GoToSession));
-            // Every terminal of the environment, the blocked agent first (the latest status change).
+            // Every terminal of the connected environments: WSL · Ubuntu's seven and Windows' `pwsh`.
             let keys = palette_keys(&mut driver);
-            assert_eq!(keys.len(), 7, "{keys:?}");
+            assert_eq!(keys.len(), 8, "{keys:?}");
             assert!(keys.contains(&session_key(&mut driver, &key, "t_nvim")));
+            assert!(keys.contains(&format!("session:native/{}", real_id(&key, "t_mc_pwsh"))));
             driver.keys("escape");
             assert_eq!(mode(&mut driver), None);
             // From the focused tree too.

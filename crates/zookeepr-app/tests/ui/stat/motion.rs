@@ -312,7 +312,7 @@ fn ac_stat_13_twenty_status_events_in_a_second_repaint_the_glyph_at_most_four_ti
             for n in 0..20u64 {
                 let (word, state) = cycle[n as usize % cycle.len()];
                 let item = status_event(&terminal, n, word, state);
-                d.cx.update(|cx| root.update(cx, |root, _| root.deliver(0, item)));
+                d.deliver(item);
                 // The twentieth event lands at +950 ms; the count is read at +999 ms.
                 d.advance(Duration::from_millis(if n < 19 { 50 } else { 49 }));
             }
