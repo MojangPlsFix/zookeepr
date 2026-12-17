@@ -227,3 +227,71 @@ fn available_lists_found_harnesses_in_chooser_order() {
     assert_eq!(available(|h| h != Harness::Codex), ["claude", "omp", "pi"]);
     assert!(available(|_| false).is_empty());
 }
+
+fn injection<'a>(user: Option<&'a str>, project: Option<&'a str>, enabled: bool) -> Option<String> {
+    crate::usage::inject::settings(&crate::usage::inject::Inputs {
+        enabled,
+        exe: "/z/zookeepr",
+        windows: false,
+        user,
+        project,
+        local: None,
+    })
+}
+
+#[test]
+fn claude_statusline_injected_when_unset() {
+    let json = injection(None, None, true).unwrap();
+    assert_eq!(
+        json,
+        r#"{"statusLine":{"type":"command","command":"/z/zookeepr usage report-claude"}}"#
+    );
+    let opts = Options {
+        settings: Some(&json),
+        ..Options::default()
+    };
+    assert_eq!(
+        argv(Harness::Claude, new(Some(U), Some("p")), &opts),
+        s(&["claude", "--session-id", U, "--settings", &json, "--", "p"])
+    );
+}
+
+#[test]
+fn claude_statusline_chains_user_scoped_setting() {
+    let user = r#"{"statusLine":{"type":"command","command":"echo hi"}}"#;
+    let json = injection(Some(user), None, true).unwrap();
+    assert!(json.contains("usage report-claude --chain ZWNobyBoaQ=="), "{json}");
+    assert_eq!(injection(Some(user), Some(user), true), None);
+}
+
+#[test]
+fn claude_resume_argv_keeps_statusline() {
+    let json = injection(None, None, true).unwrap();
+    let opts = Options {
+        settings: Some(&json),
+        ..Options::default()
+    };
+    assert_eq!(
+        argv(Harness::Claude, Start::Resume(U), &opts),
+        s(&["claude", "--resume", U, "--settings", &json])
+    );
+    assert_eq!(
+        argv(Harness::Claude, Start::Continue, &opts),
+        s(&["claude", "--continue", "--settings", &json])
+    );
+    for h in [Harness::Codex, Harness::Omp, Harness::Pi] {
+        assert!(
+            !argv(h, Start::Resume(U), &opts).contains(&"--settings".to_owned()),
+            "{h:?}"
+        );
+    }
+}
+
+#[test]
+fn claude_statusline_respects_switches() {
+    assert_eq!(injection(None, None, false), None);
+    assert_eq!(
+        argv(Harness::Claude, Start::Resume(U), &Options::default()),
+        s(&["claude", "--resume", U])
+    );
+}

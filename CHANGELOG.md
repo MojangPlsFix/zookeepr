@@ -68,6 +68,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Claude Code agents report their live 5-hour and weekly usage: every spawn and auto-resume passes a launch-scoped
+  statusline (`claude --settings`), which chains your own `statusLine` from `~/.claude/settings.json` and is left out
+  when the project's or local settings define one. Your settings files are never edited. Turn it off with
+  `usage.claude.statusline = false`.
 - Resuming agents show `↻` and `(resuming)` after their tab title. A resume that gave up reads `Could not resume`
   with `Start fresh` (also Enter) and `Close tab`; an agent that exited or was left unresumed offers `Resume`,
   `Shell` and `Close tab`. After repeated core crashes a banner reads `Core crashed repeatedly` with `Resume all`.

@@ -7,13 +7,18 @@
 //! readings and backoff), [`store`] (the `usage.json` shape and its debounce), [`http`] (the transport contract and
 //! limits) and [`creds`] (the credential watch and auth hold). IO: [`shell`], `http_sys`, `creds_sys`.
 
+mod b64;
 pub mod creds;
 mod creds_sys;
 pub mod http;
 mod http_sys;
+pub mod inject;
+mod inject_sys;
 pub mod manual;
 pub mod merge;
 pub mod provider;
+pub mod reporter;
+pub mod reporter_sys;
 pub mod shell;
 pub mod state;
 pub mod statusline;
@@ -22,4 +27,5 @@ pub mod time;
 
 pub use creds_sys::{fingerprinter, signature_of};
 pub use http_sys::UreqTransport;
+pub use inject_sys::settings as claude_settings;
 pub use shell::{Committer, Host, Usage};
