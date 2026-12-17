@@ -115,6 +115,20 @@ impl Recorder {
                 };
                 // Split the run where its glyphs switch between the requested face and a fallback: the chrome fonts
                 // name one fallback, the icon font (`ui::fonts`), so a glyph from another face is an icon glyph.
+                // Every descriptor gets its own id, but a shaped run names one id per face (cosmic-text the first
+                // loaded, DirectWrite the last): Geist 500 with `tnum` (rail numbers) and without share a face. So a
+                // glyph is the requested face's own when the id it was drawn from resolves the same family, weight
+                // and style; an id no descriptor resolved to is a fallback face.
+                let same_face = |drawn: FontId| {
+                    drawn == id
+                        || log.fonts.get(&drawn).is_some_and(|drawn| {
+                            drawn.iter().any(|d| {
+                                fonts
+                                    .iter()
+                                    .any(|f| (&d.family, d.weight, d.style) == (&f.family, f.weight, f.style))
+                            })
+                        })
+                };
                 let drawn_from = |byte: usize| {
                     line.glyphs
                         .iter()
@@ -126,7 +140,7 @@ impl Recorder {
                 let mut piece_icon = None;
                 for (offset, _) in line.text[start..end].char_indices() {
                     let at = start + offset;
-                    let is_icon = drawn_from(at).is_some_and(|face| face != id);
+                    let is_icon = drawn_from(at).is_some_and(|face| !same_face(face));
                     match piece_icon {
                         None => piece_icon = Some(is_icon),
                         Some(prev) if prev != is_icon => {

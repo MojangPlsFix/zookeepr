@@ -646,9 +646,13 @@ mod tests {
             .args(["/d", "/c", "pause"])
             .current_dir(&dir)
             .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
             .spawn()
             .unwrap();
+        // `CreateProcess` returns before the child's loader opens its working directory; `pause` prompts only
+        // after, so its first output byte says the directory is held.
+        let mut prompt = child.stdout.take().unwrap();
+        assert_ne!(prompt.read(&mut [0; 64]).unwrap(), 0, "cmd.exe exited before pausing");
         let holders = pids_using(&dir).unwrap();
         let refused = std::fs::remove_dir(&dir).unwrap_err().raw_os_error();
         drop(child.stdin.take());
