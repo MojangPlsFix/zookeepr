@@ -264,8 +264,9 @@ impl Session {
         self.shared.vt()
     }
 
-    /// The VT, unless someone holds it (a test standing in for the reader, which waits for it instead).
-    #[cfg(test)]
+    /// The VT, unless someone holds it (a test standing in for the reader, which waits for it instead; the race
+    /// tests run on Linux).
+    #[cfg(all(test, target_os = "linux"))]
     pub(crate) fn try_vt(&self) -> Option<MutexGuard<'_, Terminal>> {
         self.shared.vt.try_lock().ok()
     }
