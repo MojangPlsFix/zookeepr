@@ -385,6 +385,18 @@ impl<I: FnMut() -> u32> Service<I> {
         Ok(Outcome { value, events })
     }
 
+    /// [`Workspace::resolve_path`] against the real filesystem.
+    pub fn resolve_path(&self, raw: &str) -> Result<EnvPath, ErrorBody> {
+        let style = self.ws.style();
+        self.ws.resolve_path(raw, |p| physical(style, p))
+    }
+
+    /// [`Workspace::in_a_worktree`] against the real filesystem.
+    pub fn in_a_worktree(&self, dir: &str) -> bool {
+        let style = self.ws.style();
+        self.ws.in_a_worktree(dir, |p| physical(style, p))
+    }
+
     /// `project add`. The path (relative to home or `~/…` as typed, [`Workspace::resolve_path`]) must be an
     /// existing directory. Without `folder`, the caller resolves the
     /// repository first ([`Service::add_git_project`]); here the request is refused with `not_a_repo` and the
@@ -395,7 +407,7 @@ impl<I: FnMut() -> u32> Service<I> {
         name: Option<&str>,
         folder: bool,
     ) -> Result<Outcome<ProjectView>, ErrorBody> {
-        let root = self.ws.resolve_path(path)?;
+        let root = self.resolve_path(path)?;
         if !Path::new(root.as_str()).is_dir() {
             return Err(ErrorBody::new(
                 ErrorCode::PathNotFound,
@@ -613,15 +625,33 @@ fn worktree_of(ws: &Workspace, cwd: &EnvPath) -> Option<EnvPath> {
         .iter()
         .flat_map(|p| &p.worktrees)
         .map(|w| &w.path)
-        .filter(|w| contains(w.as_str(), cwd.as_str()))
+        .filter(|w| contains(ws.style(), w.as_str(), cwd.as_str()))
         .max_by_key(|w| w.as_str().len())
         .cloned()
 }
 
-/// Whether `path` is `root` or below it.
-pub(crate) fn contains(root: &str, path: &str) -> bool {
-    path.strip_prefix(root)
-        .is_some_and(|rest| rest.is_empty() || root.ends_with(['/', '\\']) || rest.starts_with(['/', '\\']))
+/// Whether `path` is `root` or below it, component-wise in `style`: `\` separates only on Windows, where case
+/// does not matter. Both are absolute and normalised.
+pub(crate) fn contains(style: PathStyle, root: &str, path: &str) -> bool {
+    let absolute = |s: &str| match style {
+        PathStyle::Posix => s.starts_with('/'),
+        PathStyle::Windows => true,
+    };
+    if !absolute(root) || !absolute(path) {
+        return false;
+    }
+    fn parts(style: PathStyle, s: &str) -> Vec<&str> {
+        s.split(|c| style.is_sep(c)).filter(|p| !p.is_empty()).collect()
+    }
+    let (root, path) = (parts(style, root), parts(style, path));
+    path.len() >= root.len()
+        && root.iter().zip(&path).all(|(a, b)| match style {
+            PathStyle::Posix => a == b,
+            PathStyle::Windows => a
+                .chars()
+                .flat_map(char::to_lowercase)
+                .eq(b.chars().flat_map(char::to_lowercase)),
+        })
 }
 
 fn terminal_not_found(id: &TermId) -> ErrorBody {
@@ -795,17 +825,30 @@ impl<I: FnMut() -> u32> Service<I> {
 
 #[cfg(test)]
 mod worktree_tests {
-    use super::contains;
+    use super::{PathStyle, contains};
 
     #[test]
     fn a_worktree_contains_itself_and_what_is_below_it_only() {
-        assert!(contains("/r", "/r"));
-        assert!(contains("/r", "/r/src"));
-        assert!(!contains("/r", "/rs"));
-        assert!(!contains("/r/src", "/r"));
-        assert!(contains("/", "/r"));
-        assert!(contains(r"C:\", r"C:\r"));
-        assert!(contains(r"C:\r", r"C:\r\src"));
-        assert!(!contains(r"C:\r", r"C:\rs"));
+        let (p, w) = (PathStyle::Posix, PathStyle::Windows);
+        assert!(contains(p, "/r", "/r"));
+        assert!(contains(p, "/r", "/r/src"));
+        assert!(!contains(p, "/r", "/rs"));
+        assert!(!contains(p, "/r/src", "/r"));
+        assert!(contains(p, "/", "/r"));
+        assert!(contains(w, r"C:\", r"C:\r"));
+        assert!(contains(w, r"C:\r", r"C:\r\src"));
+        assert!(!contains(w, r"C:\r", r"C:\rs"));
+    }
+
+    #[test]
+    fn a_backslash_separates_only_on_windows() {
+        assert!(!contains(PathStyle::Posix, "/src/repo", r"/src/repo\other"));
+        assert!(contains(PathStyle::Windows, r"C:\src\repo", r"C:\src\repo\other"));
+    }
+
+    #[test]
+    fn windows_paths_compare_ignoring_case() {
+        assert!(contains(PathStyle::Windows, r"C:\Src\Repo", r"c:\src\REPO\x"));
+        assert!(!contains(PathStyle::Posix, "/Src", "/src/x"));
     }
 }

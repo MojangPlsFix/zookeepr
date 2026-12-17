@@ -99,7 +99,7 @@ impl Git {
         name: Option<&str>,
     ) -> Result<Changed<ProjectView>, ErrorBody> {
         let dir = match shared.projects.lock().as_ref() {
-            Some(model) => model.workspace().resolve_path(path)?,
+            Some(model) => model.resolve_path(path)?,
             None => {
                 return Err(ErrorBody::new(
                     ErrorCode::Internal,
@@ -345,7 +345,7 @@ impl Git {
                     .iter()
                     .filter(|p| p.kind == ProjectKind::Git)
                     .flat_map(|p| p.worktrees.iter().map(move |w| (p, w)))
-                    .filter(|(_, w)| contains(w.path.as_str(), cwd.as_str()))
+                    .filter(|(_, w)| contains(ws.style(), w.path.as_str(), cwd.as_str()))
                     .max_by_key(|(_, w)| w.path.as_str().len())
                     .map(|(p, w)| (p.root.as_str().to_owned(), Scope::worktree(w.path.as_str())))
                     .or_else(|| home.map(|root| (root, Scope::Project))),

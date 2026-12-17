@@ -142,13 +142,24 @@ impl Workspace {
         select::select(&scope, sel).cloned()
     }
 
-    /// Whether `dir` (this environment's syntax) lies inside a known worktree.
-    pub fn in_a_worktree(&self, dir: &str) -> bool {
+    /// Whether `dir` (this environment's syntax) lies inside a known worktree. Where `dir` exists (`physical`
+    /// resolves it) its real directory must lie inside the real directory of a worktree, so a symlink out of
+    /// the project is outside it; otherwise the spelling decides.
+    pub fn in_a_worktree(&self, dir: &str, mut physical: impl FnMut(&str) -> Option<String>) -> bool {
         let Ok(dir) = self.normalize_path(dir) else {
             return false;
         };
-        self.worktrees(None)
-            .is_ok_and(|records| select::holding(&records, dir.as_str()).is_some())
+        let style = self.style();
+        let Ok(records) = self.worktrees(None) else {
+            return false;
+        };
+        match physical(dir.as_str()) {
+            Some(real) => records.iter().any(|w| {
+                let root = physical(w.path.as_str()).unwrap_or_else(|| w.path.as_str().to_owned());
+                super::contains(style, &root, &real)
+            }),
+            None => select::holding(style, &records, dir.as_str()).is_some(),
+        }
     }
 
     /// `project` when given (non-empty), else the id of the project holding the caller.
@@ -158,7 +169,9 @@ impl Workspace {
         }
         let records = self.worktrees(None)?;
         self.place(caller)
-            .and_then(|place| select::holding(&records, place.as_str()).map(|w| w.project.as_str().to_owned()))
+            .and_then(|place| {
+                select::holding(self.style(), &records, place.as_str()).map(|w| w.project.as_str().to_owned())
+            })
             .ok_or_else(|| {
                 ErrorBody::new(
                     ErrorCode::ProjectNotFound,

@@ -55,6 +55,12 @@ fn is_sep(windows: bool, c: char) -> bool {
     c == '/' || windows && c == '\\'
 }
 
+/// Whether `path` starts with two separators, which on Windows is a UNC (or verbatim, or device) path.
+fn is_unc(windows: bool, path: &str) -> bool {
+    let mut chars = path.chars();
+    windows && chars.next().is_some_and(|c| is_sep(true, c)) && chars.next().is_some_and(|c| is_sep(true, c))
+}
+
 /// The refusal of a UNC prefix; a WSL share names the environment that owns its files (R6, AC-GIT-20).
 fn unc(windows: bool, prefix: &str) -> ErrorBody {
     let err = ErrorBody::bad_request(format!(
@@ -79,7 +85,7 @@ pub fn plan(windows: bool, home: &str, prefix: &str) -> Result<Listing, ErrorBod
     let style = if windows { PathStyle::Windows } else { PathStyle::Posix };
     let mut chars = prefix.chars();
     let (first, second) = (chars.next(), chars.next());
-    if windows && first.is_some_and(|c| is_sep(true, c)) && second.is_some_and(|c| is_sep(true, c)) {
+    if is_unc(windows, prefix) {
         return Err(unc(windows, prefix));
     }
     // A bare drive names its root, `C:\`; the typed `~` completes to `~/`.
@@ -99,6 +105,10 @@ pub fn plan(windows: bool, home: &str, prefix: &str) -> Result<Listing, ErrorBod
         }
     };
     let dir = resolve(style, home, &head).map_err(ErrorBody::bad_request)?;
+    // `~`, a relative or an empty prefix start at `home`, which may itself be a share.
+    if is_unc(windows, &dir) {
+        return Err(unc(windows, &dir));
+    }
     Ok(Listing {
         dir,
         head,
@@ -253,6 +263,22 @@ mod tests {
         assert_eq!(windows("C:src"), Ok(at(WIN_HOME, "", "C:src")));
         let err = plan(true, "", "x").expect_err("home");
         assert!(err.message.contains("home folder"), "{}", err.message);
+    }
+
+    #[test]
+    fn windows_refuses_a_listing_directory_on_a_share() {
+        const SHARE: &str = "\\\\srv\\share\\u";
+        for prefix in ["", "~", "~/", "~\\x\\y", "sub/", "x"] {
+            let err = plan(true, SHARE, prefix).expect_err(prefix);
+            assert_eq!(err.code, ErrorCode::BadRequest, "{prefix:?}");
+            assert!(err.message.contains("UNC"), "{prefix:?}: {}", err.message);
+        }
+        let wsl = plan(true, "\\\\wsl$\\Ubuntu\\home\\u", "").expect_err("wsl home");
+        assert_eq!(wsl.hint.as_deref(), Some("add it in environment wsl:Ubuntu"));
+        // A drive path typed on top of a share home is still local.
+        assert_eq!(plan(true, SHARE, "C:\\x\\y"), Ok(listing("C:\\x\\", "y")));
+        // POSIX has no UNC.
+        assert!(plan(false, "//srv/share", "").is_ok());
     }
 
     #[test]

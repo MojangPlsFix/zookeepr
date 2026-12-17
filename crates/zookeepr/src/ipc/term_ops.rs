@@ -45,7 +45,7 @@ pub fn placed(
     };
     let given = params.cwd.is_some();
     let dir = params.cwd.as_deref().or(caller.cwd.as_deref());
-    if !dir.is_some_and(|dir| model.workspace().in_a_worktree(dir)) {
+    if !dir.is_some_and(|dir| model.in_a_worktree(dir)) {
         return Err(
             ErrorBody::new(ErrorCode::NotInProject, "a terminal belongs to a project")
                 .with_hint("zookeepr project add <path>"),

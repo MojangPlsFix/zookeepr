@@ -56,6 +56,23 @@ fn not_found(reference: &str) -> ErrorBody {
     ErrorBody::new(ErrorCode::ProjectNotFound, format!("no project {reference:?}"))
 }
 
+/// `path` cut at its first `..` component: what precedes it, with its trailing separator, and what follows it.
+fn split_at_dotdot(style: PathStyle, path: &str) -> Option<(&str, &str)> {
+    let mut start = 0;
+    loop {
+        let end = path[start..]
+            .find(|c| style.is_sep(c))
+            .map_or(path.len(), |at| start + at);
+        if &path[start..end] == ".." {
+            return Some((&path[..start], &path[end..]));
+        }
+        if end == path.len() {
+            return None;
+        }
+        start = end + 1;
+    }
+}
+
 impl Workspace {
     pub fn new(env: EnvId, windows_host: bool) -> Self {
         Self {
@@ -92,7 +109,7 @@ impl Workspace {
         self.projects == other.projects && self.terminals == other.terminals
     }
 
-    pub(super) fn style(&self) -> PathStyle {
+    pub fn style(&self) -> PathStyle {
         PathStyle::of(&self.env, self.windows_host)
     }
 
@@ -117,13 +134,24 @@ impl Workspace {
     }
 
     /// The folder a person typed (`project.add`'s path), resolved like a shell would: `~` and relative paths start
-    /// at [`Workspace::home`] ([`resolve`]), then the result is cleaned in this environment's syntax.
-    pub fn resolve_path(&self, raw: &str) -> Result<EnvPath, ErrorBody> {
+    /// at [`Workspace::home`] ([`resolve`]), then the result is cleaned in this environment's syntax. A `..` is
+    /// applied to the real directory before it (`physical`), as the filesystem does, so `link/..` is the parent
+    /// of what `link` points at, the directory completion listed.
+    pub fn resolve_path(
+        &self,
+        raw: &str,
+        mut physical: impl FnMut(&str) -> Option<String>,
+    ) -> Result<EnvPath, ErrorBody> {
         let style = self.style();
-        resolve(style, &self.home, raw)
-            .and_then(|abs| normalize(style, &abs))
-            .map(EnvPath)
-            .map_err(ErrorBody::bad_request)
+        let sep = style.sep();
+        let mut cur = resolve(style, &self.home, raw).map_err(ErrorBody::bad_request)?;
+        while let Some((head, tail)) = split_at_dotdot(style, &cur) {
+            let head = normalize(style, head).map_err(ErrorBody::bad_request)?;
+            let real = physical(&head).unwrap_or(head);
+            let parent = normalize(style, &format!("{real}{sep}..")).map_err(ErrorBody::bad_request)?;
+            cur = format!("{parent}{sep}{tail}");
+        }
+        normalize(style, &cur).map(EnvPath).map_err(ErrorBody::bad_request)
     }
 
     /// `project list`: every project in user order.

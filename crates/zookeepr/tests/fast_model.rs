@@ -139,11 +139,11 @@ fn in_a_worktree_holds_only_inside_a_project() {
     let mut svc = open(&tmp);
     let notes = tmp.dir("notes");
     let other = tmp.dir("other");
-    assert!(!svc.workspace().in_a_worktree(&notes), "no project yet");
+    assert!(!svc.in_a_worktree(&notes), "no project yet");
     svc.add_project(&notes, None, true).expect("add");
     let inner = TempDir::child(&notes, "src");
     let parent = tmp.0.join("dirs").to_string_lossy().into_owned();
-    let ws = svc.workspace();
+    let ws = &svc;
     assert!(ws.in_a_worktree(&notes));
     assert!(ws.in_a_worktree(&inner));
     assert!(!ws.in_a_worktree(&other));
@@ -846,4 +846,25 @@ fn metadata_is_debounced_image_icons_must_exist_and_everything_survives_reopen()
     let doc = json(&tmp.state());
     assert!(doc["projects"][0].get("icon").is_none() && doc["projects"][0].get("color").is_none());
     assert_eq!(doc["projects"][0]["alias"], "Notes");
+}
+
+/// A symlink out of a project is outside it, and `link/..` is the parent of the link's target, as completion lists.
+#[cfg(unix)]
+#[test]
+fn symlinks_are_judged_by_their_target() {
+    let tmp = TempDir::new();
+    let mut svc = open(&tmp);
+    let proj = tmp.dir("proj");
+    let outside = tmp.dir("far/outside");
+    let link = format!("{proj}/out");
+    std::os::unix::fs::symlink(&outside, &link).expect("symlink");
+    svc.add_project(&proj, None, true).expect("add");
+    assert!(!svc.in_a_worktree(&link), "a link to outside the project");
+    assert!(!svc.in_a_worktree(&format!("{link}/")), "its contents too");
+    let parent = svc.resolve_path(&format!("{link}/..")).expect("resolve");
+    assert_eq!(
+        parent.as_str(),
+        tmp.dir("far"),
+        "the parent of the target, not of the link"
+    );
 }

@@ -26,10 +26,10 @@ fn not_found(sel: &str) -> ErrorBody {
 }
 
 /// The worktree whose directory holds `place` (the deepest one).
-pub fn holding<'a>(records: &'a [Worktree], place: &str) -> Option<&'a Worktree> {
+pub fn holding<'a>(style: PathStyle, records: &'a [Worktree], place: &str) -> Option<&'a Worktree> {
     records
         .iter()
-        .filter(|w| contains(w.path.as_str(), place))
+        .filter(|w| contains(style, w.path.as_str(), place))
         .max_by_key(|w| w.path.as_str().len())
 }
 
@@ -41,7 +41,7 @@ pub fn select<'a>(scope: &Scope<'a>, sel: &str) -> Result<&'a Worktree, ErrorBod
     if sel == "current" {
         return scope
             .place
-            .and_then(|place| holding(scope.records, place))
+            .and_then(|place| holding(scope.style, scope.records, place))
             .ok_or_else(|| ErrorBody::new(ErrorCode::NotInWorktree, "the caller is not inside a known worktree"));
     }
     if let Some((project, rest)) = sel.split_once('/')
@@ -178,8 +178,11 @@ mod tests {
     #[test]
     fn holding_prefers_the_deepest() {
         let r = records();
-        assert_eq!(holding(&r, "/src/app/sub").unwrap().id, r[0].id);
-        assert_eq!(holding(&r, "/src/app.worktrees/x").unwrap().id, r[2].id);
-        assert!(holding(&r, "/src/apple").is_none());
+        assert_eq!(holding(PathStyle::Posix, &r, "/src/app/sub").unwrap().id, r[0].id);
+        assert_eq!(
+            holding(PathStyle::Posix, &r, "/src/app.worktrees/x").unwrap().id,
+            r[2].id
+        );
+        assert!(holding(PathStyle::Posix, &r, "/src/apple").is_none());
     }
 }

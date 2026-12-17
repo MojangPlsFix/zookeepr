@@ -586,8 +586,13 @@ fn adopt_rebinds_environment_and_syntax() {
 fn typed_paths_resolve_against_the_home_folder() {
     let mut ws = posix();
     assert!(ws.home().is_empty(), "unknown until set");
-    assert!(ws.resolve_path("app").unwrap_err().message.contains("home folder"));
-    assert_eq!(ws.resolve_path("/srv/app/").unwrap().as_str(), "/srv/app");
+    assert!(
+        ws.resolve_path("app", no_links)
+            .unwrap_err()
+            .message
+            .contains("home folder")
+    );
+    assert_eq!(ws.resolve_path("/srv/app/", no_links).unwrap().as_str(), "/srv/app");
     ws.set_home("/home/u/");
     assert_eq!(ws.home(), "/home/u", "cleaned");
     for (typed, want) in [
@@ -596,9 +601,9 @@ fn typed_paths_resolve_against_the_home_folder() {
         ("~", "/home/u"),
         ("", "/home/u"),
     ] {
-        assert_eq!(ws.resolve_path(typed).unwrap().as_str(), want, "{typed:?}");
+        assert_eq!(ws.resolve_path(typed, no_links).unwrap().as_str(), want, "{typed:?}");
     }
-    let err = ws.resolve_path("C:\\app").unwrap_err();
+    let err = ws.resolve_path("C:\\app", no_links).unwrap_err();
     assert_eq!(err.code, ErrorCode::BadRequest);
     assert!(err.message.contains("Windows path"), "{}", err.message);
     // A home that is no absolute path is no home.
@@ -616,7 +621,67 @@ fn typed_paths_resolve_against_the_home_folder() {
         ("d:/x", "D:\\x"),
         ("", "C:\\Users\\u"),
     ] {
-        assert_eq!(win.resolve_path(typed).unwrap().as_str(), want, "{typed:?}");
+        assert_eq!(win.resolve_path(typed, no_links).unwrap().as_str(), want, "{typed:?}");
     }
-    assert!(win.resolve_path("\\x").is_err());
+    assert!(win.resolve_path("\\x", no_links).is_err());
+}
+
+/// A filesystem where `/p/link` is a symlink to `/q/real` and `/p/in` one to `/p/app/sub`.
+fn fs_links(path: &str) -> Option<String> {
+    match path {
+        "/p/link" => Some("/q/real".to_owned()),
+        "/p/in" => Some("/p/app/sub".to_owned()),
+        "/p" | "/q" | "/q/real" | "/p/app" | "/p/app/sub" => Some(path.to_owned()),
+        _ => None,
+    }
+}
+
+#[test]
+fn dotdot_after_a_symlink_names_the_parent_of_its_target() {
+    let mut ws = posix();
+    ws.set_home("/home/u");
+    for (typed, want) in [
+        ("/p/link/..", "/q"),
+        ("/p/link/../x", "/q/x"),
+        ("/p/link/../link/..", "/q"),
+        ("/p/a/../b", "/p/b"),
+        ("/p/link", "/p/link"),
+        ("/p/gone/../x", "/p/x"),
+    ] {
+        assert_eq!(ws.resolve_path(typed, fs_links).unwrap().as_str(), want, "{typed:?}");
+    }
+}
+
+#[test]
+fn a_worktree_holds_a_directory_by_its_real_location() {
+    let mut ws = posix();
+    add(&mut ws, "/p/app");
+    assert!(ws.in_a_worktree("/p/app/sub", fs_links));
+    assert!(
+        ws.in_a_worktree("/p/in", fs_links),
+        "a link inside the project that stays inside"
+    );
+    assert!(!ws.in_a_worktree("/p/link", fs_links), "a link out of the project");
+    assert!(
+        ws.in_a_worktree("/p/app/new", no_links),
+        "an unresolvable directory is judged by its spelling"
+    );
+    assert!(!ws.in_a_worktree("/p/application", no_links));
+}
+
+#[test]
+fn a_backslash_is_no_separator_in_a_linux_environment() {
+    let mut ws = posix();
+    add(&mut ws, "/src/repo");
+    assert!(!ws.in_a_worktree("/src/repo\\other", no_links));
+    assert!(ws.in_a_worktree("/src/repo/other", no_links));
+}
+
+#[test]
+fn windows_directories_hold_regardless_of_spelling_case() {
+    let mut ws = windows();
+    add(&mut ws, "C:\\Src\\Repo");
+    assert!(ws.in_a_worktree("c:/src/REPO/sub", no_links));
+    assert!(ws.in_a_worktree("C:\\SRC\\repo", no_links));
+    assert!(!ws.in_a_worktree("C:\\src\\repo2", no_links));
 }

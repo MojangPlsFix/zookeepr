@@ -85,7 +85,7 @@ fn target_project(ws: &Workspace, project: Option<&str>, caller: &Caller) -> Res
         None => {
             let place = place(ws, caller);
             let records = ws.worktrees(None)?;
-            let held = place.and_then(|p| select::holding(&records, p.as_str()).map(|w| w.project.clone()));
+            let held = place.and_then(|p| select::holding(style(ws), &records, p.as_str()).map(|w| w.project.clone()));
             let id = held.ok_or_else(|| {
                 ErrorBody::new(
                     ErrorCode::ProjectNotFound,
@@ -265,7 +265,7 @@ impl Git {
                 .as_ref()
                 .and_then(|t| ws.terminals.iter().find(|r| r.id == *t))
                 .is_some_and(|r| r.worktree == w.path);
-            let in_cwd = cwd.is_some_and(|c| contains(w.path.as_str(), c.as_str()));
+            let in_cwd = cwd.is_some_and(|c| contains(ws.style(), w.path.as_str(), c.as_str()));
             let p = &ws.projects[p];
             (
                 p.root.as_str().to_owned(),
