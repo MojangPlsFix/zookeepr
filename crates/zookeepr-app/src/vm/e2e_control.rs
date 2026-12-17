@@ -19,6 +19,9 @@ use crate::vm::autostart::BACKGROUND_FLAG;
 use crate::vm::conn_state::Phase;
 use crate::vm::rail::EnvState;
 
+mod layout;
+pub use layout::{Delivery, KEYBOARD_LAYOUT, Layout, keyboard_layout};
+
 /// The command-line switch; its one value is [`STDIO`].
 pub const FLAG: &str = "--e2e-control";
 pub const STDIO: &str = "stdio";
@@ -67,6 +70,10 @@ pub enum Request {
     Toast(ToastOp),
     /// Moves the app's virtual clock.
     Advance { ms: u64 },
+    /// Space-separated key presses as made on the keyboard of [`KEYBOARD_LAYOUT`]'s layout, each naming the key by
+    /// the US key at its place (`ctrl-shift-7`, `ctrl-]`, `altgr-q`); the app receives what the platform would
+    /// deliver for them ([`Layout::press`]). Refused without the hook.
+    Press { keys: String },
     /// The pids of the bridges the app runs.
     Bridges,
 }
@@ -654,6 +661,14 @@ mod tests {
         assert_eq!(
             tab_entry("pending:0:1", None, false, None),
             json!({"id": "pending:0:1", "title": null, "active": false, "paints": null, "screen": null})
+        );
+    }
+
+    #[test]
+    fn parses_the_press_request() {
+        assert_eq!(
+            req(r#"{"seq":1,"cmd":"press","keys":"altgr-q"}"#),
+            Request::Press { keys: "altgr-q".into() }
         );
     }
 

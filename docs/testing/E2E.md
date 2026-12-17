@@ -225,7 +225,8 @@ t.run_cli(["worktree", "current"])                                 // really ins
 | Control request | Effect / reply |
 |---|---|
 | `keys "ctrl-shift-p"`, `type "login-fix"`, `click <ui_id>`, `hover <ui_id>`, `action <action_id>` | input through the window's dispatcher (chords come from `ui-spec.toml [keys]`, never literals) |
-| `query` | `{title, focus, selection, ids[], text_runs[], banners[], tabs[], attention[], agents[], rail[], tray_menu, toasts[], platform_log[], app_view_sent[], perf, facts}` (`facts`: §2.14) |
+| `press "altgr-q ctrl-shift-7"` | key presses on the keyboard of `ZOOKEEPR_TEST_KEYBOARD_LAYOUT`, each naming the key by the US key at its place; the app receives what that layout's platform delivers (Windows AltGr as Ctrl+Alt left to the text input, Linux as the character). Refused without the hook |
+| `query` | `{title, focus, selection, ids[], text_runs[], banners[], tabs[], attention[], agents[], rail[], tray_menu, toasts[], platform_log[], app_view_sent[], perf, zoom{terminal, ui}, facts}` (`facts`: §2.14) |
 | `wait {predicate, deadline_ms}` | pumps until a `query` predicate holds (JSONPath + value), or fails with the last state; the time it waits passes on the app's virtual clock (a user watching the window), as does each `AppDriver::idle` poll step of a journey's own polling loop |
 | `window close` / `window focus true\|false` / `window size w h` | close to tray, OS focus change, resize |
 | `tray open\|quit\|quit_and_stop` | tray menu items (D12) |
@@ -298,6 +299,7 @@ All exist only with the cargo feature `test-hooks`, which release builds never e
 | `ZOOKEEPR_TEST_CONPTY=inbox`: forces the inbox-ConPTY path | E2E-13 |
 | `ZOOKEEPR_TEST_JOB=<name>` (Windows): after its own breakaway and membership check, the daemon joins the named test job, so cleanup can kill the whole tree | §2.13 |
 | App `--e2e-control stdio` (M2); app `ZOOKEEPR_TEST_ENVS=<json>`: extra pseudo distros `[{id: "wsl:<name>", argv, env, stopped?}]`, listed as running (stopped with `stopped: true`) and bridged by `argv` with exactly `env` (Linux and Windows) | §2.6, E2E-15, E2E-18, E2E-30 |
+| App `ZOOKEEPR_TEST_KEYBOARD_LAYOUT=de`: the app matches its chords as a German keyboard delivers them (`Ctrl+Shift+<digit>` by position, zoom and letters by character) and answers `press` requests. GPUI cannot type on a layout in a headless window, so the keystrokes a layout delivers are the vendored platform mappers' pinned ones (`vm::e2e_control::Layout`); `us` or unset leaves the platform's mapper | E2E-34 |
 
 ### 2.11 Logs and artefacts on failure
 
@@ -414,6 +416,8 @@ Processes: **APP** `zookeepr-app` (AppDriver) · **BR** `zookeepr core connect` 
 | E2E-32 | Resume and CLI spawns through the app: keys typed while disconnected never arrive, the resumed tab repaints and takes keys, the agent resumes `--resume <id>`; CLI spawns in the same worktree, another worktree and the other environment never steal focus | APP BR D CLI FH GIT | L, W | fast | M3 |
 
 | E2E-31 | Overlays by mouse under the app invariants: the close dialog of a running program (Cancel, scrim, Escape, Close tab), Remove worktree from a row's `⋯`, Remove from list while a program runs, an overlay across a window close and a daemon kill, palette scrim and row clicks, the Edit project modal | APP BR D CLI FH GIT | L, W | fast | M3 |
+| E2E-33 | Paths and projects: the Add project… path forms (`~`, `~/repo`, `repo`, a trailing `/`, dot segments; on Windows `c:/…`) each added in its environment with one normalized absolute path, refusals that keep the step open, a WSL UNC path routed to its distro, and the CLI half of no terminal without a project (`not_in_project`; project removal and hiding a worktree close its terminals) | APP BR D CLI GIT | L, W | fast | M3 |
+| E2E-34 | A German keyboard (`ZOOKEEPR_TEST_KEYBOARD_LAYOUT=de`): AltGr characters and an unbound `Ctrl+Shift+<digit>` reach the program, `Ctrl++`, `Ctrl+=` and `Ctrl+-` zoom, `Ctrl+Shift+]` and the quick-launch digits work by position | APP BR D | L, W | fast | M3 |
 | E2E-20 | WSL: deploy into a fresh distro home, bridge, mixed native + WSL app, `/mnt/wslg` exclusion | APP BR D WSL GIT | WSL | full | M2, M3 |
 | E2E-21 | WSL: headless CLI start, keepalive with every WSL window closed, interop off | D CLI KA WSL APP | WSL | full | M2, M3 |
 | E2E-22 | WSL: distro terminate / `wsl --shutdown` → stopped from cache → selection → resume | APP BR D KA WSL FH | WSL | full | M3 |
@@ -810,6 +814,25 @@ Runs on `windows-2025` with `ZOOKEEPR_ALLOW_ELEVATED=1`.
   5. **Palette** (`e2e_31_palette_by_mouse`). A scrim click closes the palette and the terminal takes keys (AC-PAL-11, AC-TERM-08). The `+` chooser: its scrim opens nothing, a click on Claude Code opens that tab as Enter on Shell opens a shell (AC-TABS-21, AC-PAL-14, AC-PAL-24). A row's `⋯` menu: its scrim closes it, Enter on Edit project… and a click on it both open the modal. Go to session: its scrim jumps nowhere, a click on the distro's shell switches there and Enter switches back (AC-PAL-15, AC-PAL-18).
   6. **Edit project** (`e2e_31_edit_project_by_mouse`). From the row's `⋯`: a click on an icon and a swatch, then Save, stores both (AC-MODAL-09, AC-MODAL-12); Cancel, a scrim click and Escape save nothing (AC-MODAL-29); in a 960×540 window Save and Cancel stay inside and Save still saves (AC-MODAL-01).
 - **ACs:** AC-TABS-13, AC-TABS-20, AC-TABS-21, AC-MODAL-01, AC-MODAL-09, AC-MODAL-12, AC-MODAL-26, AC-MODAL-27, AC-MODAL-28, AC-MODAL-29, AC-MODAL-38, AC-TREE-12, AC-TRAY-01, AC-STATE-08, AC-TERM-08, AC-PAL-11, AC-PAL-14, AC-PAL-15, AC-PAL-18, AC-PAL-24.
+
+#### E2E-33 · Paths and projects
+
+- **Setup:** git-fixture instances; the UNC test adds the pseudo distro `wsl:Fake` (§2.6). The §2.14 invariants run after every step. One test per path:
+- **Steps:**
+  1. **Add project path forms** (`e2e_33_add_project_path_forms`). In the palette's Add project step: `app` (a relative name resolves at the environment's home), `~/repo`, `~/code/lib/` and `~/code/../dots/./` (trailing separator and dot segments cleaned), and `~` itself are each added once, in the native environment, with one absolute path in the environment's syntax (I19: `workspace.json` holds no `~`, dot segment or trailing separator); `repo/`, `./repo` and `~/repo/.` are the first spelling again and add nothing; a folder that is not there is refused with the step still open and its message under the field (AC-STATE-02, AC-STATE-24, AC-PROJ-04). Windows adds `c:/…/x/` as `C:\…\x`, takes the same folder in another case as the same project and refuses `/src/x` (no drive); Linux refuses `c:/src/x` as a Windows path (AC-PROJ-06, AC-PROJ-32).
+  2. **A UNC path routes to its distro** (`e2e_33_unc_path_routes_to_its_distro`). With native selected, `\\wsl$\Fake\…` is added in the distro's core with its Linux path, not in native's, and the environment stays (Linux hosts); `\\wsl$\Absent\…` is refused in both cores (AC-PROJ-32, AC-STATE-24).
+  3. **The CLI half of no terminal without a project** (`e2e_33_cli_no_terminal_without_a_project`). With no project, `terminal new` and `agent spawn` are refused `not_in_project` with the `project add` hint, also with `--cwd` outside every project, and the window has no tab. With a project, a cwd beside its worktrees is still refused and one inside a worktree is placed there. `worktree.hide` closes the hidden worktree's terminals and its strip; `project remove` closes every terminal in the project and empties the window, leaving the folder, and a terminal is refused again (AC-CLI-21, AC-STATE-01, AC-MODAL-38, AC-PROJ-09).
+- **ACs:** AC-STATE-01, AC-STATE-02, AC-STATE-24, AC-PROJ-04, AC-PROJ-06, AC-PROJ-09, AC-PROJ-32, AC-CLI-21, AC-MODAL-38.
+
+#### E2E-34 · A German keyboard
+
+- **Setup:** one git-fixture instance with a project of two worktrees; the app is launched with `ZOOKEEPR_TEST_KEYBOARD_LAYOUT=de` and the journey presses keys with `press`, by the US key at their place (§2.6). A shell tab reports the first key it reads (`keys_steps::arm_reader`). The §2.14 invariants run after every step, and a hidden tab's screen must stay byte-identical (I7). One test:
+- **Steps** (`e2e_34_german_layout_chords`):
+  1. **AltGr is text.** `AltGr+Q E 7 0 ß +` type `@ € { } \ ~` into the visible shell; no chord fires and no tab opens (AC-KEY-03).
+  2. **An unbound chord reaches the program.** `Ctrl+Shift+7` arrives as `Ctrl+/` and the program reads that key (AC-KEY-03).
+  3. **Zoom.** `Ctrl++` (the `+` key), `Ctrl+=` (`Ctrl+Shift+0`) and `Ctrl+-` (the `-` key) zoom the terminal and the next key the program reads is its own `x`; `Ctrl+0` resets (AC-KEY-02).
+  4. **By position.** `Ctrl+Shift+]` (the German `+` key) selects the next worktree and `Ctrl+Shift+1` opens a shell in it, which the core places in that worktree (AC-KEY-10, AC-TABS-25).
+- **ACs:** AC-KEY-02, AC-KEY-03, AC-KEY-10, AC-TABS-25.
 
 ### 3.3 WSL journeys (self-hosted Windows + WSL2, nightly)
 
@@ -1221,9 +1244,9 @@ Size cap: 200 MB per job upload. PTY transcripts keep only their last 4 MiB, and
 | | Criteria |
 |---|---|
 | Criteria in `docs/acceptance/*.md` whose verify method names `e2e`, `integration`, `windows` or `wsl` | 496 |
-| … exercised by at least one E2E journey (§7.2) | 216 |
+| … exercised by at least one E2E journey (§7.2) | 221 |
 | … not in a journey but in a named INT suite INT-01 … INT-07 | 67 |
-| … in neither, assigned below (§7.3) | 213 |
+| … in neither, assigned below (§7.3) | 208 |
 
 UI criteria (`docs/ui/ACCEPTANCE.md`) cited in journeys keep their primary method in the UI suite. The journeys add evidence against real daemons; they do not replace the FakeCore tests.
 
@@ -1252,6 +1275,8 @@ UI criteria (`docs/ui/ACCEPTANCE.md`) cited in journeys keep their primary metho
 | E2E-32 | AC-PERSIST-13, AC-RESUME-01, AC-STATE-08, AC-STATE-10, AC-KEY-11 |
 
 | E2E-31 | AC-TABS-13, AC-TABS-20, AC-TABS-21, AC-MODAL-01, AC-MODAL-09, AC-MODAL-12, AC-MODAL-26, AC-MODAL-27, AC-MODAL-28, AC-MODAL-29, AC-MODAL-38, AC-TREE-12, AC-TRAY-01, AC-STATE-08, AC-TERM-08, AC-PAL-11, AC-PAL-14, AC-PAL-15, AC-PAL-18, AC-PAL-24 |
+| E2E-33 | AC-STATE-01, AC-STATE-02, AC-STATE-24, AC-PROJ-04, AC-PROJ-06, AC-PROJ-09, AC-PROJ-32, AC-CLI-21, AC-MODAL-38 |
+| E2E-34 | AC-KEY-02, AC-KEY-03, AC-KEY-10, AC-TABS-25 |
 | E2E-20 | AC-WSL-01, AC-WSL-04, AC-WSL-21, AC-WSL-26, AC-WSL-31, AC-WSL-33, AC-PROTO-09, AC-ENV-05, AC-ENV-10, AC-ENV-17, AC-PERSIST-22, AC-WSL-51, AC-SHELL-01, AC-SHELL-11, AC-SHELL-18, AC-CORE-25, AC-WSL-13, AC-PTY-13, AC-GIT-05, AC-PROJ-31, AC-SKILL-19, AC-VT-12 |
 | E2E-21 | AC-WSL-08, AC-WSL-09, AC-WSL-12, AC-WSL-37, AC-WSL-38, AC-WSL-39, AC-WSL-40, AC-WSL-41, AC-WSL-45, AC-WSL-58, AC-CORE-43 |
 | E2E-22 | AC-RESUME-26, AC-STATE-06, AC-STATE-07, AC-STATE-25, AC-WSL-21 |
