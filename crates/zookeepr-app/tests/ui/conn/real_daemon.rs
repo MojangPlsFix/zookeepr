@@ -219,3 +219,37 @@ fn real_daemon_agent_glyph_follows_blocked_working_done_seen() {
     app.driver.type_text("go2").keys("enter");
     app.wait("done, then seen", |a| glyph(a) == Some(TabStatus::Idle));
 }
+
+/// Closing the visible tab shows the tab that took its place (its right neighbour), else the left one, not the
+/// first tab.
+#[test]
+fn closing_a_tab_selects_its_neighbour_through_the_root() {
+    let mut home = Home::new();
+    let mut app = App::open(&home);
+    app.connected(&mut home);
+    for (command, marker) in [("echo one", "one"), ("echo two", "two"), ("echo three", "three")] {
+        app.new_tab_and_run(command, marker);
+    }
+    let ids = app.read(|r, cx| r.tab_ids(cx));
+    assert_eq!(ids.len(), 3);
+    app.driver.click(&format!("tabs.tab:{}", ids[1]));
+    app.wait("the middle tab visible", |a| {
+        a.read(|r, _| r.active_tab() == Some(ids[1].as_str()))
+    });
+    app.driver.keys("ctrl-shift-w");
+    app.wait("the middle tab closed", |a| a.read(|r, cx| r.tab_ids(cx)).len() == 2);
+    assert_eq!(
+        app.read(|r, _| r.active_tab().map(str::to_owned))
+            .expect("a visible tab"),
+        ids[2],
+        "the right neighbour takes its place"
+    );
+    app.driver.keys("ctrl-shift-w");
+    app.wait("the last tab closed", |a| a.read(|r, cx| r.tab_ids(cx)).len() == 1);
+    assert_eq!(
+        app.read(|r, _| r.active_tab().map(str::to_owned))
+            .expect("a visible tab"),
+        ids[0],
+        "no right neighbour: the left one"
+    );
+}
