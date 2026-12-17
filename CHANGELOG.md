@@ -62,6 +62,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- The working spinner no longer skips a step when the window redraws at the moment it was due to turn.
 - A tab no longer freezes after a burst of output the app could not keep up with. When the app fell far enough
   behind that the core repainted the tab, the output it had received but not yet shown was never acknowledged, so
   each such repaint left less room for new output until the tab stopped updating (its program still ran).

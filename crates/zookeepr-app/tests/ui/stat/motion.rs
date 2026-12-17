@@ -187,6 +187,39 @@ fn ac_stat_06_f_no_other_timer_fires_behind_a_dialog() {
     );
 }
 
+/// A frame drawn at a step boundary before the spinner timer's task runs (a redraw for output or input due at the
+/// same instant) leaves the step to the timer: one step, not two.
+#[test]
+fn ac_stat_06_g_a_frame_at_a_step_boundary_steps_the_spinner_once() {
+    case(
+        "ac_stat_06_g_a_frame_at_a_step_boundary_steps_the_spinner_once",
+        Some("AC-STAT-06"),
+        "c3-main",
+        "perf",
+        || {
+            let mut d = Scenario::new("c3-main").open();
+            focus(&mut d);
+            let steps = spinner_steps(&mut d);
+            for boundary in 1..=3 {
+                let executor = d.cx.background_executor().clone();
+                let armed = executor
+                    .dispatcher()
+                    .as_test()
+                    .is_some_and(|t| t.advance_clock_to_next_timer());
+                assert!(armed, "the spinner timer is armed");
+                // The frame is drawn before any task runs at the new instant, the timer's included.
+                d.cx.update_window(d.window, |_, window, cx| {
+                    window.refresh();
+                    window.draw(cx).clear(cx);
+                })
+                .expect("window open");
+                d.cx.run_until_parked();
+                assert_eq!(steps.get(), boundary, "one step per boundary");
+            }
+        },
+    );
+}
+
 #[test]
 fn ac_stat_06_a_only_the_spinner_animates_in_the_main_window() {
     case(

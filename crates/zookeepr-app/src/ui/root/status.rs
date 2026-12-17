@@ -139,7 +139,9 @@ impl RootView {
         self.projects.update(cx, |p, cx| p.set_status(status, cx));
     }
 
-    /// Arms or cancels the spinner timer and sets the working glyph's pose (AC-STAT-05/07, AC-PERF-02/03/04).
+    /// Arms or cancels the spinner timer and sets the working glyph's pose (AC-STAT-05/07, AC-PERF-02/03/04). While
+    /// the timer runs it alone steps the pose: a frame drawn at a step boundary before the timer's task has run
+    /// (both are due at the same instant) would otherwise step it too, two steps for one (AC-STAT-06).
     pub(super) fn sync_spinner(&mut self, window: &Window, cx: &mut Context<Self>) {
         let config = cx
             .try_global::<AppConfig>()
@@ -167,17 +169,18 @@ impl RootView {
             reduced,
             working_visible,
         };
+        let runs = status_vm::spinner_runs(motion);
+        if runs && self.spinner.timer.is_some() {
+            return;
+        }
         let now = cx.background_executor().now();
         let zero = *self.spinner.zero.get_or_insert(now);
         let deg = status_vm::spinner_deg(elapsed_ms(zero, now), reduced);
         if Spinner::get(cx) != deg {
             cx.set_global(Spinner { deg });
         }
-        if !status_vm::spinner_runs(motion) {
+        if !runs {
             self.spinner.timer = None;
-            return;
-        }
-        if self.spinner.timer.is_some() {
             return;
         }
         let executor = cx.background_executor().clone();
