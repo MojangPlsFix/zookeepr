@@ -186,23 +186,6 @@ pub fn sys_rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
     std::fs::remove_file(from)
 }
 
-/// Swaps the files at `a` and `b` in one step (`renameat2(RENAME_EXCHANGE)`), so both paths name a file throughout.
-/// `Unsupported` where the kernel or the file system has no such call; `NotFound` when either is missing.
-#[cfg(target_os = "linux")]
-pub fn sys_exchange(a: &Path, b: &Path) -> io::Result<()> {
-    use rustix::fs::{CWD, RenameFlags, renameat_with};
-    use rustix::io::Errno;
-    renameat_with(CWD, a, CWD, b, RenameFlags::EXCHANGE).map_err(|errno| match errno {
-        Errno::INVAL | Errno::NOSYS => io::ErrorKind::Unsupported.into(),
-        errno => errno.into(),
-    })
-}
-
-#[cfg(not(target_os = "linux"))]
-pub fn sys_exchange(_a: &Path, _b: &Path) -> io::Result<()> {
-    Err(io::ErrorKind::Unsupported.into())
-}
-
 /// The executables of the processes this user can inspect (`/proc/<pid>/exe`), to keep version dirs in use.
 #[cfg(target_os = "linux")]
 pub fn sys_running_exes() -> Vec<std::path::PathBuf> {

@@ -302,12 +302,12 @@ fn update_atomic_and_idempotent() {
         std::thread::spawn(move || {
             let mut reads = 0u32;
             while !stop.load(Ordering::Relaxed) {
-                // Windows: a read racing the rename may be refused; it never sees a partial file either.
-                let Ok(text) = fs::read_to_string(&path) else {
-                    #[cfg(unix)]
-                    panic!("{} vanished during an update", path.display());
-                    #[cfg(windows)]
-                    continue;
+                // The name always resolves to a whole file: a missing file fails the test on every platform. A
+                // read the other process's rename briefly refuses (Windows) is not a missing file.
+                let text = match fs::read_to_string(&path) {
+                    Ok(text) => text,
+                    Err(err) if cfg!(windows) && err.kind() != std::io::ErrorKind::NotFound => continue,
+                    Err(err) => panic!("{} unreadable during an update: {err}", path.display()),
                 };
                 assert!(
                     text == earlier || text == current,

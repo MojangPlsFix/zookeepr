@@ -7,8 +7,8 @@
 //! when it equals [`stub`]; an earlier build's when it carries the marker and an intact seal; anything else was
 //! edited or not written by zookeepr and is never overwritten or deleted. A symlink, or anything else that is not
 //! a regular file, is never zookeepr's. A missing file is created only if it is still missing; an existing one is
-//! replaced or deleted only after it is moved aside and proven ours again, so a change made between the read and
-//! the write is never lost.
+//! replaced or deleted only after it is proven ours again (see [`sys`]), so a change made between the read and the
+//! write is never lost.
 
 use std::io;
 use std::path::Path;
