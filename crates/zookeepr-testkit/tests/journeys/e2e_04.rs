@@ -176,15 +176,18 @@ fn cli_ok(inst: &zookeepr_testkit::Instance, args: &[&str]) -> serde_json::Value
     inst.cli().args(args.iter().copied()).run().assert_ok().clone()
 }
 
+/// Terminal `t`'s record in `workspace.json`, once the store wrote it.
+fn find_record(inst: &zookeepr_testkit::Instance, t: &str) -> Option<serde_json::Value> {
+    inst.workspace_json().and_then(|w| {
+        w["terminals"]
+            .as_array()
+            .and_then(|ts| ts.iter().find(|r| r["id"] == t).cloned())
+    })
+}
+
 /// Terminal `t`'s record in `workspace.json`.
 fn record(inst: &zookeepr_testkit::Instance, t: &str) -> serde_json::Value {
-    inst.workspace_json()
-        .and_then(|w| {
-            w["terminals"]
-                .as_array()
-                .and_then(|ts| ts.iter().find(|r| r["id"] == t).cloned())
-        })
-        .unwrap_or_else(|| panic!("no record {t}"))
+    find_record(inst, t).unwrap_or_else(|| panic!("no record {t}"))
 }
 
 /// Terminal `t` as `terminal list` shows it.
@@ -334,14 +337,14 @@ zk_journey! {
         let registers = !cfg!(windows);
         let (codex, _) = spawn("codex");
         if registers {
-            wait_for("codex registered", PATIENCE, || (record(&inst, &codex)["kind"]["session_id"] == U3).then_some(()));
+            wait_for("codex registered", PATIENCE, || find_record(&inst, &codex).filter(|r| r["kind"]["session_id"] == U3));
         }
         let codex2 = registers.then(|| spawn("codex").0);
         let exit_argv: Vec<&str> = if cfg!(windows) { vec!["cmd", "/c", "exit 0"] } else { vec!["sh", "-c", "exit 0"] };
         let mut args = vec!["terminal", "new", "--cwd", &app_dir, "--"];
         args.extend(exit_argv);
         let exited = cli_ok(&inst, &args)["id"].as_str().expect("id").to_owned();
-        wait_for("the exit", PATIENCE, || (record(&inst, &exited)["state"] == json!({"type":"exited","code":0})).then_some(()));
+        wait_for("the exit", PATIENCE, || find_record(&inst, &exited).filter(|r| r["state"] == json!({"type":"exited","code":0})));
         let (killed, _) = spawn("claude");
         let reply = zookeepr_testkit::wire::RawConn::connect(inst.socket())
             .expect("connect")
@@ -541,7 +544,7 @@ zk_journey! {
         let r = cli_ok(&inst, &["agent", "spawn", "pi", "--cwd", dir.to_str().expect("UTF-8")]);
         let t = r["terminal"]["id"].as_str().expect("id").to_owned();
         wait_for("the launch", PATIENCE, || launches(&inst, &t).first().cloned());
-        let failures = || record(&inst, &t)["retry"]["failures"].as_u64();
+        let failures = || find_record(&inst, &t).and_then(|r| r["retry"]["failures"].as_u64());
 
         j.step("an early failed resume backs off on the virtual clock: 1.5 s, then 3 s", &[
             "AC-RESUME-15", "AC-RESUME-16",
@@ -569,7 +572,7 @@ zk_journey! {
                 wait_for(&format!("failure {n}"), PATIENCE, || (failures() >= Some(n)).then_some(()));
             }
             wait_for("stopped", PATIENCE, || {
-                (record(&inst, &t)["state"] == json!({"type":"stopped","reason":"resume_failed"})).then_some(())
+                find_record(&inst, &t).filter(|r| r["state"] == json!({"type":"stopped","reason":"resume_failed"}))
             });
             app.click(&format!("tabs.tab:{t}"));
             let state = app.wait(json!({"path": "$.active_tab", "eq": t}));

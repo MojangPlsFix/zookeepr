@@ -73,9 +73,12 @@ fn var<'a>(listing: &'a str, key: &str) -> Option<&'a str> {
 fn daemon_and_terminals_keep_session_essentials() {
     let home = Home(std::env::temp_dir().join(format!("zklw-{}", std::process::id())));
     let _ = std::fs::remove_dir_all(&home.0);
-    std::fs::create_dir_all(&home.0).expect("home");
-    let cwd = home.0.to_str().expect("utf-8 temp dir");
+    let work = home.0.join("work");
+    std::fs::create_dir_all(&work).expect("home");
+    let cwd = work.to_str().expect("utf-8 temp dir");
     let mut daemon = home.serve();
+    let added = home.cli(&["project", "add", "--folder", cwd]);
+    assert_eq!(added["ok"], true, "{added}");
 
     let created = home.cli(&[
         "terminal",

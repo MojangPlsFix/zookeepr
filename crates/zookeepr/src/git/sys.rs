@@ -2,6 +2,7 @@
 //! (M1.D10), hands the outcome to every waiter, then starts the pending rerun if one queued. Decisions live in
 //! `refresh` and `script`.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
@@ -39,7 +40,9 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 struct Inner {
     mode: Mode,
+    /// The given runner behind the [`Refresher::stop`] check.
     run: Runner,
+    stopped: Arc<AtomicBool>,
     flights: Mutex<Flights<Callback>>,
 }
 
@@ -58,18 +61,37 @@ impl Default for Refresher {
 impl Refresher {
     #[must_use]
     pub fn new(mode: Mode, run: Runner) -> Self {
+        let stopped = Arc::new(AtomicBool::new(false));
+        let gate = Arc::clone(&stopped);
+        let run: Runner = Arc::new(move |req| {
+            if gate.load(Ordering::Acquire) {
+                return Err(ExecError::Pool("the core is stopping".into()));
+            }
+            run(req)
+        });
         Self {
             inner: Arc::new(Inner {
                 mode,
                 run,
+                stopped,
                 flights: Mutex::new(Flights::default()),
             }),
         }
     }
 
+    /// The core is stopping: no refresh starts from now on (its `done` is dropped uncalled), and one in flight
+    /// starts no further command (each fails with [`ExecError::Pool`]), so the daemon's end neither waits for git
+    /// started meanwhile nor cuts it off.
+    pub fn stop(&self) {
+        self.inner.stopped.store(true, Ordering::Release);
+    }
+
     /// Refresh the project whose main checkout is `root` (a path in the daemon's own environment). `done` gets
     /// the outcome: of a run starting now, or, while one is in flight, of the single rerun after it.
     pub fn request(&self, root: &str, scope: Scope, done: Callback) {
+        if self.inner.stopped.load(Ordering::Acquire) {
+            return;
+        }
         let Some(run) = lock(&self.inner.flights).request(root, scope, done) else {
             return;
         };

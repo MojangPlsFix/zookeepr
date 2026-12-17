@@ -376,6 +376,11 @@ impl EnvConn {
         self.terminals = terminals;
     }
 
+    /// Whether a tab close waits for its `terminal.list` read ([`Self::check_close`]).
+    pub fn close_checking(&self) -> bool {
+        self.pending.values().any(|p| matches!(p, Pending::CloseCheck { .. }))
+    }
+
     pub fn stream_of(&self, terminal: &str) -> Option<u32> {
         self.streams.iter().find(|(_, t)| *t == terminal).map(|(s, _)| *s)
     }

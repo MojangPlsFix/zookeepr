@@ -509,6 +509,7 @@ impl Server {
     /// has started when this returns).
     pub fn close_admission(&self) {
         self.shared.draining.store(true, Ordering::Release);
+        self.shared.git.stop();
         self.shared.resumer.close();
     }
 
@@ -587,6 +588,7 @@ impl Server {
 
     fn drain(&mut self) {
         self.shared.draining.store(true, Ordering::Release);
+        self.shared.git.stop();
         self.shared.usage.stop();
         self.shared.usage.flush();
         self.shared.resumer.close();

@@ -440,6 +440,11 @@ impl RootView {
         self.session.as_ref().map(|s| s.env().state.phase())
     }
 
+    /// Whether the selected environment's tab close still waits for the foreground read that decides it.
+    pub fn close_checking(&self) -> bool {
+        self.session.as_ref().is_some_and(|s| s.env().close_checking())
+    }
+
     /// The banner shown now, if any.
     pub fn banner(&self, cx: &Context<Self>) -> Option<Banner> {
         let s = self.session.as_ref()?;

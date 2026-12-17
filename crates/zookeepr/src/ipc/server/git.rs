@@ -78,6 +78,11 @@ impl Git {
         self.shared.get()?.upgrade()
     }
 
+    /// The server drains: no git refresh runs from now on ([`Refresher::stop`]).
+    pub(super) fn stop(&self) {
+        self.refresher.stop();
+    }
+
     /// G3 at `root`, run now.
     fn listing(&self, root: &str) -> Result<Vec<Worktree>, ErrorBody> {
         let out = (self.run)(script::list_request(root)).map_err(|e| resolve::failure("worktree list", &e))?;

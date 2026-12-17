@@ -86,6 +86,14 @@ impl Home {
             .unwrap_or_else(|_| panic!("cli printed {text:?}; stderr {}", String::from_utf8_lossy(&out.stderr)));
         (value, out.status.code().unwrap())
     }
+
+    /// `<root>/work`, added as a folder project of the running daemon: a terminal belongs to a project.
+    fn work(&self) -> PathBuf {
+        let work = self.root.join("work");
+        let (added, code) = self.cli(&["project", "add", "--folder", work.to_str().unwrap()]);
+        assert_eq!(code, 0, "{added}");
+        work
+    }
 }
 
 impl Drop for Home {
@@ -216,7 +224,7 @@ fn core_serve_status_and_a_terminal_over_the_socket() {
     assert_eq!(status["result"]["pid"], json!(daemon.id()), "{status}");
 
     let mut app = Client::try_connect(&home).expect("welcomed");
-    let work = home.root.join("work");
+    let work = home.work();
     let made = app.call(
         "terminal.new",
         json!({"argv":["cmd","/c","echo zk-sock& ping -n 30 127.0.0.1 >NUL"],"cwd":work}),
@@ -343,7 +351,7 @@ fn the_conpty_hook_forces_the_inbox_conpty() {
     let mut app = Client::try_connect(&inbox).expect("welcomed");
     let made = app.call(
         "terminal.new",
-        json!({"argv":["cmd","/c","echo zk-inbox& ping -n 30 127.0.0.1 >NUL"],"cwd":inbox.root.join("work")}),
+        json!({"argv":["cmd","/c","echo zk-inbox& ping -n 30 127.0.0.1 >NUL"],"cwd":inbox.work()}),
     );
     let id = made["id"].clone();
     let start = Instant::now();
