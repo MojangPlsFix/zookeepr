@@ -131,6 +131,26 @@ fn folder_project_add_and_list() {
     assert_eq!(wire["kind"], "folder");
 }
 
+/// The `not_in_project` placement rule's question: a folder inside a project's worktree is in one; its parent, a
+/// sibling and a relative path are not.
+#[test]
+fn in_a_worktree_holds_only_inside_a_project() {
+    let tmp = TempDir::new();
+    let mut svc = open(&tmp);
+    let notes = tmp.dir("notes");
+    let other = tmp.dir("other");
+    assert!(!svc.workspace().in_a_worktree(&notes), "no project yet");
+    svc.add_project(&notes, None, true).expect("add");
+    let inner = TempDir::child(&notes, "src");
+    let parent = tmp.0.join("dirs").to_string_lossy().into_owned();
+    let ws = svc.workspace();
+    assert!(ws.in_a_worktree(&notes));
+    assert!(ws.in_a_worktree(&inner));
+    assert!(!ws.in_a_worktree(&other));
+    assert!(!ws.in_a_worktree(&parent));
+    assert!(!ws.in_a_worktree("notes"), "a relative path is in no worktree");
+}
+
 #[test]
 fn add_is_idempotent_and_persists_once() {
     let tmp = TempDir::new();

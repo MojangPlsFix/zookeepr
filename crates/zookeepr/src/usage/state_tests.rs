@@ -213,3 +213,34 @@ fn error_after_ok_keeps_the_value_but_changes_the_view() {
     assert!(delta.visible);
     assert_eq!(state.reading(Provider::Claude).unwrap().windows[0].used_pct, 40.0);
 }
+
+#[test]
+fn forget_drops_the_reading_and_the_backoff_of_one_provider() {
+    let mut state = UsageState::new(EnvId::Native);
+    state.ingest(claude(Source::ClaudeOauth, 40.0, NOW), NOW);
+    let b = Backoff {
+        fail_streak: 2,
+        retry_at_ms: None,
+    };
+    state.set_backoff(Provider::Claude, b);
+    state.set_backoff(Provider::Codex, b);
+    assert_eq!(
+        state.forget(Provider::Claude),
+        Delta {
+            visible: true,
+            dirty: true
+        }
+    );
+    assert!(state.reading(Provider::Claude).is_none());
+    assert_eq!(state.backoff(Provider::Claude), Backoff::default());
+    assert_eq!(state.backoff(Provider::Codex), b, "another provider is untouched");
+    assert_eq!(state.forget(Provider::Claude), Delta::default(), "nothing left to drop");
+    assert_eq!(
+        state.forget(Provider::Codex),
+        Delta {
+            visible: false,
+            dirty: true
+        },
+        "a backoff alone is not visible"
+    );
+}

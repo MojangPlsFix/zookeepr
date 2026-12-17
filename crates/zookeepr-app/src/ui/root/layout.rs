@@ -1,7 +1,7 @@
 //! Zoom (D30a, M1.U8), the panel's width and visibility, the keymap, and the window bounds and `ui.json` writes
 //! (M1.U3).
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use gpui::{Context, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Window, WindowBounds};
 
@@ -193,7 +193,7 @@ impl RootView {
             return;
         }
         let Some(store) = &self.store else { return };
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let now = self.clock.unix_secs();
         match store.save(&self.ui, now) {
             Ok(()) => self.saved = self.ui.clone(),
             Err(e) => eprintln!("zookeepr-app: {}: {e}", store.file().display()),

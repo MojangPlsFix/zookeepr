@@ -1,8 +1,6 @@
 //! The palette and its steps: opening and closing it, the chooser steps (`New worktree…`, `Go to project…`),
 //! their picks and commands, and the `Add project…` path step.
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use gpui::{AppContext as _, Context, Focusable as _, Window};
 use zookeepr_proto::worktree::Branches;
 
@@ -58,9 +56,7 @@ impl RootView {
             return;
         };
         let home = conn.welcome.as_ref().map_or("", |w| w.env.home.as_str());
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+        let now = self.clock.unix_ms();
         let source = jump::branches_source(view_project, conn.worktrees(), home, branches, now);
         if let Some(Outcome::Worktree(command)) = view.update(cx, |view, cx| view.set_source(source, cx)) {
             self.close_palette(window, cx);
@@ -89,7 +85,7 @@ impl RootView {
 
     /// The new-tab chooser in the palette (AC-TABS-21): the programs on PATH, the last-used kind preselected.
     pub(super) fn open_chooser(&mut self, chooser: tabs_vm::Chooser, window: &mut Window, cx: &mut Context<Self>) {
-        if self.ask_for_project(window, cx) {
+        if self.new_tab_worktree(window, cx).is_none() {
             return;
         }
         // The programs on PATH are read again on every open; a changed answer redraws the open chooser.

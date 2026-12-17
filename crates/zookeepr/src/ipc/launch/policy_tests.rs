@@ -411,6 +411,13 @@ fn classify_by_error_kind() {
 }
 
 #[test]
+fn an_unanswered_close_launches_again_within_the_start_wait() {
+    assert!(relaunches(Duration::ZERO));
+    assert!(relaunches(START_WAIT - Duration::from_millis(1)));
+    assert!(!relaunches(START_WAIT), "a core that never answers ends the caller");
+}
+
+#[test]
 fn caller_from_socket_var() {
     assert_eq!(Caller::from_socket_var(Some("/run/zk/core.sock")), Caller::Managed);
     assert_eq!(Caller::from_socket_var(Some("")), Caller::Unmanaged);

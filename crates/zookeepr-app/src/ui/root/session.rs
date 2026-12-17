@@ -112,6 +112,7 @@ impl RootView {
             resize: panel_vm::Resize::default(),
             projects,
             store,
+            clock: crate::ui::clock::WallClock::of(cx),
             save_task: None,
             snapshot: false,
             keymap,

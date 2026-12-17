@@ -4,6 +4,7 @@
 
 pub mod actions;
 pub mod agents;
+pub mod clock;
 pub mod close_confirm;
 pub mod edit_modal;
 pub mod env_chooser;
