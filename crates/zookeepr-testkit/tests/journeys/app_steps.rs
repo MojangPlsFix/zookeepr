@@ -28,7 +28,8 @@ pub fn new_shell_tab(app: &mut AppDriver) -> String {
             .unwrap_or_default()
     };
     let before = tab_ids(&app.query());
-    app.keys_for("tab.new");
+    // `tab.new` opens the chooser once an agent program is installed (M3.U7); the shell has its own chord.
+    app.keys_for("tab.new_shell");
     let deadline = Instant::now() + PATIENCE;
     loop {
         let state = app.query();

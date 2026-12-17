@@ -13,11 +13,12 @@ fn connected(app: &mut AppDriver) -> Value {
     app.wait(json!({"path": "$.phase", "eq": "connected"}))
 }
 
-/// Opens a tab with the `tab.new` chord and waits for its shell prompt; returns the terminal's id. The tab shows at
+/// Opens a shell tab with the `tab.new_shell` chord (`tab.new` opens the chooser once an agent program is installed,
+/// M3.U7) and waits for its shell prompt; returns the terminal's id. The tab shows at
 /// once under a `pending:` placeholder id until the core's `terminal.new` answer; the prompt is painted only on the
 /// attached terminal, whose id the core keeps.
 fn new_shell_tab(app: &mut AppDriver, tabs_before: usize) -> String {
-    app.keys_for("tab.new");
+    app.keys_for("tab.new_shell");
     app.wait(json!({"path": "$.tabs", "len": tabs_before + 1}));
     app.wait(json!({"path": "$.input_held", "eq": false}));
     // The shell is ready once its prompt is painted.
