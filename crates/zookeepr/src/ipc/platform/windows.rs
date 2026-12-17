@@ -147,6 +147,33 @@ pub fn sys_path_kind(path: &Path) -> io::Result<PathKind> {
     })
 }
 
+/// Whether this process's token is elevated (`TokenElevation`): an Administrator running with full rights.
+pub fn sys_is_elevated() -> io::Result<bool> {
+    use windows_sys::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
+    use windows_sys::Win32::System::Threading::OpenProcessToken;
+    let mut token: HANDLE = std::ptr::null_mut();
+    // SAFETY: `token` is a valid out pointer; the pseudo handle needs no close.
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let mut info = TOKEN_ELEVATION { TokenIsElevated: 0 };
+    let mut len = 0u32;
+    // SAFETY: `info` is a `TOKEN_ELEVATION` of the size passed; `token` is a valid open token, closed once.
+    let ok = unsafe {
+        let ok = GetTokenInformation(
+            token,
+            TokenElevation,
+            (&raw mut info).cast(),
+            size_of::<TOKEN_ELEVATION>() as u32,
+            &mut len,
+        );
+        let err = io::Error::last_os_error();
+        CloseHandle(token);
+        if ok == 0 { Err(err) } else { Ok(()) }
+    };
+    ok.map(|()| info.TokenIsElevated != 0)
+}
+
 /// The "peer uid" Windows can give: ours. `AF_UNIX` on Windows has no `SO_PEERCRED`; the owner check is the
 /// socket's and the run dir's user-only DACL (see [`sys_bind_owner_only`]), which Windows enforces at `connect`, so
 /// every accepted peer runs as this user (or as an administrator, who can change any DACL anyway).

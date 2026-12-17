@@ -378,7 +378,7 @@ first output of M5.B1 (`release.yml`) and M5.B2 (`install.ps1`/`install.sh`), pu
 
 ### Daemon
 - [ ] **M5.D1** Upgrade flow (M): `update_pending` state; the app requires an exact protocol match (no N−1); atomic daemon-side `restart_if_idle` that first stops admitting new work, then returns `busy` if any terminal, pending recovery, pending launch or mutation exists; confirmation with live terminals; mismatched cores handled through the stable management envelope; versioned-dir GC — tests: stop/restart of a mismatched-protocol core through the envelope, concurrent spawn vs `restart_if_idle` (spawn either completes and the restart is `busy`, or is refused before admission), pending resume blocks silent restart. [cd, OA-D12, D11, RA-F6]
-- [ ] **M5.D2** Hardening (S): refuse an elevated daemon on Windows unless `ZOOKEEPR_ALLOW_ELEVATED=1`; tests for `SO_PEERCRED` refusal. [cd, D45]
+- [x] **M5.D2** Hardening (S): refuse an elevated daemon on Windows unless `ZOOKEEPR_ALLOW_ELEVATED=1`; tests for `SO_PEERCRED` refusal. [cd, D45]
 - [ ] **M5.X1** E2E release tier (M) ⟵ M3.X4, M4.X1, D1: completes the journey suite built in M1.X9, M2.X1, M2.X4, M3.X4 and M4.X1 instead of a separate real-PTY suite: E2E-06 with the guarded `restart_if_idle` steps (busy with live terminals, silent restart when idle, a concurrent spawn never killed, a pending resume blocks it, a mismatched-protocol core stopped through the envelope), the full tier on every platform column (E2E-13 complete, E2E-14 at 100 MB, E2E-15, the WSL journeys), and every criterion `just e2e-coverage` reports as skipped on all gating jobs. [cd, testing/E2E.md §3, §7]
 
 ### Terminal

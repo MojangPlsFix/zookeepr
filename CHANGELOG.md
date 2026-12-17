@@ -9,6 +9,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- The Windows daemon refuses to run elevated (token elevation) unless `ZOOKEEPR_ALLOW_ELEVATED=1`: it exits 1 and
+  logs why. `SO_PEERCRED` refusal of another uid is now tested on Linux, and `core.log` records `peer_uid_mismatch`.
 - `README.md` for users: install (Windows zip and Linux tarball, the SmartScreen warning, the libraries Linux needs
   including `libxkbcommon-x11` on Wayland-only systems), environments, keys and `[keys]` rebinding, quit behaviour,
   auto-resume and what a degraded-persistence banner means. `docs/security.md` states who can reach your terminals

@@ -677,7 +677,7 @@ fn accept_loop(listener: &Listener, shared: &Arc<Shared>) {
             return;
         }
         if let Err(refused) = check_peer(platform::sys_peer_uid(&stream), shared.our_uid) {
-            tracing::warn!(?refused, "refusing a connection from another user");
+            tracing::warn!(?refused, "peer_uid_mismatch: refusing a connection from another user");
             let _ = platform::sys_shutdown(&stream);
             continue;
         }

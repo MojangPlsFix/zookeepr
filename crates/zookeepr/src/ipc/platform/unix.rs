@@ -17,6 +17,11 @@ pub fn sys_euid() -> u32 {
     rustix::process::geteuid().as_raw()
 }
 
+/// The elevation refusal is a Windows rule (a root daemon on Unix is the user's own choice): never elevated.
+pub fn sys_is_elevated() -> io::Result<bool> {
+    Ok(false)
+}
+
 /// Binds and listens at `path`, then restricts the socket file to its owner (0600). The run dir is already an
 /// owner-checked 0700 directory, so no other user can reach the socket in between.
 pub fn sys_bind_owner_only(path: &Path) -> io::Result<Listener> {

@@ -3,6 +3,7 @@
 //! bound), serve until a stop reason arrives (`core.stop`, `core.restart`, SIGTERM, 60 s idle), then drain in the
 //! `core::lifecycle` order and exit.
 
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -51,6 +52,34 @@ pub(crate) fn hook(name: &str) -> Option<String> {
         std::env::var(name).ok()
     } else {
         None
+    }
+}
+
+/// Test hook: `1` / `0` stands in for the token elevation, so the refusal runs without an elevated shell.
+pub const ELEVATED_HOOK: &str = "ZOOKEEPR_TEST_ELEVATED";
+
+/// The elevation rule (D45, risk 15c): an elevated daemon would hand an elevated shell to every process of the
+/// normal account that reaches the socket, so it is refused unless `ZOOKEEPR_ALLOW_ELEVATED=1`. A token that
+/// cannot be read is treated as elevated: refusing is the safe side. `Err` is the message for stderr and `core.log`.
+pub(crate) fn elevation_check(elevated: io::Result<bool>, allow: Option<&str>) -> Result<(), String> {
+    let why = match elevated {
+        Ok(false) => return Ok(()),
+        Ok(true) => "the daemon is elevated".to_owned(),
+        Err(err) => format!("cannot tell whether the daemon is elevated ({err})"),
+    };
+    if allow == Some("1") {
+        return Ok(());
+    }
+    Err(format!(
+        "refusing to run elevated: {why}; an elevated daemon gives an elevated shell to every process of your \
+         normal account that can reach its socket. Set ZOOKEEPR_ALLOW_ELEVATED=1 to allow it"
+    ))
+}
+
+fn elevation() -> io::Result<bool> {
+    match hook(ELEVATED_HOOK) {
+        Some(v) => Ok(v == "1"),
+        None => platform::sys_is_elevated(),
     }
 }
 
@@ -445,6 +474,11 @@ pub fn run() -> i32 {
     if let Err(err) = crate::log::init_daemon(&layout.state) {
         eprintln!("zookeepr core serve: logging disabled: {err}");
     }
+    if let Err(msg) = elevation_check(elevation(), std::env::var("ZOOKEEPR_ALLOW_ELEVATED").ok().as_deref()) {
+        tracing::error!("{msg}");
+        eprintln!("zookeepr core serve: {msg}");
+        return 1;
+    }
     let own_job = own_job
         .inspect_err(|err| tracing::warn!(%err, "no daemon job: children may outlive a crash"))
         .ok();
@@ -559,6 +593,22 @@ mod tests {
             unresolved.contains("/h/other/core.sock") && unresolved.contains("$HOME must be set"),
             "{unresolved}"
         );
+    }
+
+    #[test]
+    fn elevated_daemon_refused_unless_allowed() {
+        let ok = |e: bool, a: Option<&str>| elevation_check(Ok(e), a);
+        assert_eq!(ok(false, None), Ok(()));
+        assert_eq!(ok(false, Some("0")), Ok(()));
+        let refused = ok(true, None).unwrap_err();
+        assert!(refused.contains("elevated") && refused.contains("ZOOKEEPR_ALLOW_ELEVATED"), "{refused}");
+        assert!(ok(true, Some("0")).is_err());
+        assert!(ok(true, Some("")).is_err());
+        assert!(ok(true, Some("true")).is_err());
+        assert_eq!(ok(true, Some("1")), Ok(()));
+        // An unreadable token is refused like an elevated one.
+        assert!(elevation_check(Err(io::Error::other("denied")), None).unwrap_err().contains("denied"));
+        assert_eq!(elevation_check(Err(io::Error::other("denied")), Some("1")), Ok(()));
     }
 
     #[test]
