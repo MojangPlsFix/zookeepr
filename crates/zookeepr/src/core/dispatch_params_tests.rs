@@ -105,29 +105,18 @@ fn metadata_methods_decode_their_params_for_the_model() {
 }
 
 #[test]
-fn fs_complete_plans_the_listing_or_refuses() {
+fn fs_complete_carries_the_prefix_as_typed() {
     let mut h = Harness::new();
     h.hello(PROTO, "app");
-    let (prefix, dir) = if cfg!(windows) {
-        ("C:\\src\\zo", "C:\\src\\")
-    } else {
-        ("/src/zo", "/src/")
-    };
-    assert_eq!(
-        h.request(3, "fs.complete", json!({ "prefix": prefix })),
-        Action::Complete {
-            id: 3,
-            listing: fs_complete::Listing {
-                dir: dir.into(),
-                head: dir.into(),
-                partial: "zo".into(),
-            },
-        }
-    );
-    assert_eq!(
-        err(&h.request(4, "fs.complete", json!({ "prefix": "src" })), 4).code,
-        ErrorCode::BadRequest
-    );
+    for prefix in ["/src/zo", "src", "~/", ""] {
+        assert_eq!(
+            h.request(3, "fs.complete", json!({ "prefix": prefix })),
+            Action::Complete {
+                id: 3,
+                prefix: prefix.into(),
+            }
+        );
+    }
     assert_eq!(
         err(&h.request(5, "fs.complete", json!({})), 5).code,
         ErrorCode::BadRequest

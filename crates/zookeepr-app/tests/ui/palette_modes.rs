@@ -69,6 +69,8 @@ impl Host {
         })
         .detach();
         view.update(cx, |view, cx| view.prefill(select, window, cx));
+        // As the root does when the add-project step opens: the empty field asks for home's folders.
+        view.update(cx, |view, cx| view.request_completion(cx));
         window.focus(&view.focus_handle(cx), cx);
         self.palette = Some(view);
         cx.notify();
@@ -535,6 +537,96 @@ fn ac_state_24_completion_rows() {
             assert!(t.outcomes().is_empty());
             t.driver.keys("enter");
             assert_eq!(t.outcomes(), [Outcome::Submit("/src/zookeepr/".into())]);
+        },
+    );
+}
+
+/// What a daemon whose home holds `docs`, `src` (with `app`) and `test` answers for the typed text, spelled as
+/// typed: a bare name or relative path and `~/…` start at home, an empty field lists home.
+fn home_paths(prefix: &str) -> Vec<String> {
+    let found: &[&str] = match prefix {
+        "" => &["docs", "src", "test"],
+        "te" | "test" => &["test"],
+        "src/" => &["src/app"],
+        "~/" => &["~/docs", "~/src", "~/test"],
+        "~/s" => &["~/src"],
+        _ => &[],
+    };
+    found.iter().map(|p| (*p).to_owned()).collect()
+}
+
+fn open_add_project(fs: fn(&str) -> Vec<String>) -> Opened {
+    open(Palette::text(Step::AddProject, ""), false, fs)
+}
+
+fn last_asked(t: &mut Opened) -> Option<String> {
+    t.read(|h, _| h.asked.last().cloned())
+}
+
+fn query(t: &mut Opened) -> Option<String> {
+    t.palette().map(|p| p.query().to_owned())
+}
+
+/// AC-STATE-24, a plain name: the empty field lists the home folders, `test` is asked for as typed (the daemon
+/// resolves it against home), answered with the folder, and Enter adds it as typed.
+#[test]
+fn ac_state_24_plain_name_resolves_at_home() {
+    case(
+        "ac_state_24_plain_name_resolves_at_home",
+        Some("AC-STATE-24"),
+        "f3-empty",
+        "interact",
+        || {
+            let mut t = open_add_project(home_paths);
+            assert_eq!(t.read(|h, _| h.asked.clone()), [""], "asked once the step opened");
+            assert_eq!(t.rows(), ["path:docs", "path:src", "path:test"]);
+            t.driver.type_text("test");
+            assert_eq!(last_asked(&mut t).as_deref(), Some("test"));
+            assert_eq!(t.rows(), ["path:test"]);
+            t.driver.keys("enter");
+            assert_eq!(t.outcomes(), [Outcome::Submit("test".into())]);
+        },
+    );
+}
+
+/// AC-STATE-24, a relative folder from the home list: ↓ Enter takes it into the field, ready for its children.
+#[test]
+fn ac_state_24_relative_folder_descends() {
+    case(
+        "ac_state_24_relative_folder_descends",
+        Some("AC-STATE-24"),
+        "f3-empty",
+        "interact",
+        || {
+            let mut t = open_add_project(home_paths);
+            t.driver.keys("down down enter");
+            assert_eq!(query(&mut t).as_deref(), Some("src/"));
+            assert_eq!(last_asked(&mut t).as_deref(), Some("src/"));
+            assert_eq!(t.rows(), ["path:src/app"]);
+        },
+    );
+}
+
+/// AC-STATE-24, `~/`: the home's folders spelled with the `~/` that was typed; clearing the field lists home again.
+#[test]
+fn ac_state_24_tilde_paths() {
+    case(
+        "ac_state_24_tilde_paths",
+        Some("AC-STATE-24"),
+        "f3-empty",
+        "interact",
+        || {
+            let mut t = open_add_project(home_paths);
+            t.driver.type_text("~/");
+            assert_eq!(last_asked(&mut t).as_deref(), Some("~/"));
+            assert_eq!(t.rows(), ["path:~/docs", "path:~/src", "path:~/test"]);
+            t.driver.type_text("s");
+            assert_eq!(t.rows(), ["path:~/src"]);
+            t.driver.keys("down enter");
+            assert_eq!(query(&mut t).as_deref(), Some("~/src/"));
+            t.driver.keys("ctrl-a backspace");
+            assert_eq!(last_asked(&mut t).as_deref(), Some(""));
+            assert_eq!(t.rows(), ["path:docs", "path:src", "path:test"]);
         },
     );
 }

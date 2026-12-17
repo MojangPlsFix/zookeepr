@@ -99,7 +99,7 @@ impl Git {
         name: Option<&str>,
     ) -> Result<Changed<ProjectView>, ErrorBody> {
         let dir = match shared.projects.lock().as_ref() {
-            Some(model) => model.workspace().normalize_path(path)?,
+            Some(model) => model.workspace().resolve_path(path)?,
             None => {
                 return Err(ErrorBody::new(
                     ErrorCode::Internal,

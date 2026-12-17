@@ -217,6 +217,10 @@ impl RootView {
     /// Opens the add-project step (`Add project ›`, paths completed through `fs.complete`).
     pub(super) fn open_add_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_text(Palette::text(Step::AddProject, ""), false, window, cx);
+        // Nothing typed yet: the environment's home folders are the first rows.
+        if let Some(view) = &self.palette {
+            view.update(cx, |view, cx| view.request_completion(cx));
+        }
     }
 
     /// The text a step submitted: `project.add {path}`, or the tab's new name (`terminal.update {id, title}`).

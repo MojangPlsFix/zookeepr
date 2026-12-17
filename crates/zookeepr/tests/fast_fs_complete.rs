@@ -37,8 +37,14 @@ impl Drop for TempDir {
     }
 }
 
+/// The completions of `prefix` in an environment whose home folder is `home`.
+fn completions_at(home: &str, prefix: &str) -> Vec<String> {
+    complete(&plan(cfg!(windows), home, prefix).unwrap())
+}
+
+/// The completions of an absolute `prefix`.
 fn completions(prefix: &str) -> Vec<String> {
-    complete(&plan(cfg!(windows), prefix).unwrap())
+    completions_at("", prefix)
 }
 
 fn tree() -> TempDir {
@@ -69,6 +75,35 @@ fn lists_matching_subdirectories_only() {
     assert_eq!(completions(&under(".z")), [under(".zcache")]);
     assert_eq!(completions(&under("none")), Vec::<String>::new());
     assert_eq!(completions(&format!("{root}{sep}missing{sep}x")), Vec::<String>::new());
+}
+
+#[test]
+fn home_relative_and_empty_prefixes_list_the_home_folders() {
+    let tmp = tree();
+    let home = tmp.text();
+    let sep = std::path::MAIN_SEPARATOR;
+    let at = |prefix: &str| completions_at(&home, prefix);
+    // Nothing typed: home's folders (the hidden one stays out), spelled as bare names.
+    assert_eq!(at(""), ["other", "zebra", "Zed", "zookeepr"]);
+    // A bare name: the folders of home that start with it.
+    assert_eq!(at("zoo"), ["zookeepr"]);
+    assert_eq!(at(".z"), [".zcache"]);
+    assert_eq!(at("none"), Vec::<String>::new());
+    // `~` completes to `~/`, and `~/zo` keeps the `~/`.
+    assert_eq!(
+        at("~"),
+        [
+            format!("~{sep}other"),
+            format!("~{sep}zebra"),
+            format!("~{sep}Zed"),
+            format!("~{sep}zookeepr")
+        ]
+    );
+    assert_eq!(at("~/zoo"), ["~/zookeepr"]);
+    // A relative path goes down from home.
+    fs::create_dir_all(tmp.0.join("zookeepr").join("crates")).unwrap();
+    assert_eq!(at("zookeepr/c"), ["zookeepr/crates"]);
+    assert_eq!(at("~/zookeepr/"), ["~/zookeepr/crates"]);
 }
 
 #[cfg(unix)]
@@ -121,21 +156,23 @@ fn drive_letter_spellings_are_kept() {
 }
 
 #[test]
-fn unc_and_relative_prefixes_are_refused_on_windows_rules() {
+fn unc_and_driveless_prefixes_are_refused_on_windows_rules() {
     for prefix in [
         r"\\wsl$\Ubuntu\home",
         r"\\wsl.localhost\Ubuntu\",
         r"\\server\share\x",
         r"\\?\C:\x",
-        "src",
         r"C:src\a",
         "c:x/y",
     ] {
-        let err = plan(true, prefix).expect_err(prefix);
+        let err = plan(true, r"C:\Users\u", prefix).expect_err(prefix);
         assert_eq!(err.code, ErrorCode::BadRequest, "{prefix}");
     }
     assert_eq!(
-        plan(true, r"\\wsl$\Ubuntu\home").unwrap_err().hint.as_deref(),
+        plan(true, r"C:\Users\u", r"\\wsl$\Ubuntu\home")
+            .unwrap_err()
+            .hint
+            .as_deref(),
         Some("add it in environment wsl:Ubuntu")
     );
 }
