@@ -16,13 +16,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 LOGO = ROOT / "docs/mockups/logo"
 OUT = ROOT / "assets/icons"
-SS = 6  # supersampling per axis
-HICOLOR = [16, 24, 32, 48, 64, 128, 256]
-ICO_SIZES = [16, 24, 32, 48, 64, 128, 256]
+SS = 15  # supersampling per axis: 3840 samples, divisible by every output size but 512 (the README image is 480)
+HICOLOR = [16, 24, 32, 48, 64, 128, 256]  # metrics.logo.hicolor_sizes
+ICO_SIZES = [16, 20, 24, 32, 40, 48, 64, 128, 256]  # metrics.logo.ico_sizes
 TOAST_PX, TOAST_SCALE, TOAST_MARGIN = 256, 10, 48  # white Huddle on the tile, the 16 px grid at 10x
+TRAY_SIZES = [16, 20, 24, 32]  # metrics.logo.tray_sizes: one strip PNG per variant, left to right, top-aligned
 TILE_R = 56            # the tile's corner radius in the 256 view box
 MARK_K, MARK_OFF = 0.75, 32.0  # the mark on the tile: scale and offset in the 256 view box
-XF = (1.0, 0.0)        # (scale, offset) applied by scale_pts/paint; set while rendering the mark on the tile
+XF = (1.0, 0.0, 0.0)   # (scale, x offset, y offset) applied by scale_pts/paint; set while rendering the mark on the tile
 TILE_PATH = (f"M{TILE_R} 0H{256 - TILE_R}A{TILE_R} {TILE_R} 0 0 1 256 {TILE_R}V{256 - TILE_R}"
              f"A{TILE_R} {TILE_R} 0 0 1 {256 - TILE_R} 256H{TILE_R}A{TILE_R} {TILE_R} 0 0 1 0 {256 - TILE_R}"
              f"V{TILE_R}A{TILE_R} {TILE_R} 0 0 1 {TILE_R} 0Z")
@@ -64,13 +65,6 @@ def grid16(path):
         assert set(a) == {"x", "y", "width", "height"} and a["x"] + a["width"] <= 16 and a["y"] + a["height"] <= 16
         cells |= {(x, y) for y in range(a["y"], a["y"] + a["height"]) for x in range(a["x"], a["x"] + a["width"])}
     return cells
-
-
-def grid_png(cells, rgb):
-    px = bytearray(16 * 16 * 4)
-    for x, y in cells:
-        px[(y * 16 + x) * 4:(y * 16 + x) * 4 + 4] = bytes((*rgb, 255))
-    return png(16, 16, px)
 
 
 def tile_rows():
@@ -265,8 +259,8 @@ def parse_path(d):
 
 
 def scale_pts(pts):
-    k, off = XF
-    return [((px * k + off) * SS, (py * k + off) * SS) for px, py in pts]
+    k, ox, oy = XF
+    return [((px * k + ox) * SS, (py * k + oy) * SS) for px, py in pts]
 
 
 def paint(canvas, el, default_fill=True):
@@ -285,24 +279,36 @@ def paint(canvas, el, default_fill=True):
 
 
 def render_svg(path):
-    """The 256x256 vector mark as a coverage master (list of row ints)."""
+    """The 256x256 vector mark as a coverage master (list of row ints). Supports one `<g transform="translate()">`
+    wrapper (the Huddle mark), `<g mask>` groups, and bare paths."""
+    global XF
+    ns = "{http://www.w3.org/2000/svg}"
     root = ET.parse(path).getroot()
-    q = lambda e: e.tag.split("}")[1]
+    saved = XF
+    top = root
+    wrap = [g for g in root.findall(ns + "g") if g.get("mask") is None]
+    if wrap:
+        top = wrap[0]
+        m = re.fullmatch(r"translate\(([-\d.]+) ([-\d.]+)\)", top.get("transform", "translate(0 0)"))
+        XF = (XF[0], XF[1] + XF[0] * float(m.group(1)), XF[2] + XF[0] * float(m.group(2)))
     masks = {}
-    for m in root.iter("{http://www.w3.org/2000/svg}mask"):
+    for mk in top.iter(ns + "mask"):
         cv = Canvas()
-        for el in list(m)[1:]:  # first child: the white backdrop
+        for el in list(mk)[1:]:  # first child: the white backdrop
             paint(cv, el)
-        masks[m.get("id")] = cv
+        masks[mk.get("id")] = cv
     total = Canvas()
     full = (1 << total.n) - 1
-    for g in root.findall("{http://www.w3.org/2000/svg}g"):
+    for g in top.findall(ns + "g"):
         cv = Canvas()
         for el in g:
             paint(cv, el)
         hole = masks[re.search(r"#(\w+)", g.get("mask")).group(1)]
         for y in range(total.n):
             total.rows[y] |= cv.rows[y] & ~hole.rows[y] & full
+    for el in top.findall(ns + "path"):
+        paint(total, el)
+    XF = saved
     return total.rows
 
 
@@ -327,7 +333,7 @@ def tile_icon(size, mark_rows, tile):
 
 
 def downsample(rows, size, rgb):
-    """Box-filters the 1536 master to size x size RGBA (straight alpha)."""
+    """Box-filters the master to size x size RGBA pixels (straight alpha)."""
     n = len(rows)
     assert n % size == 0, size
     b = n // size
@@ -340,7 +346,27 @@ def downsample(rows, size, rgb):
             if cnt:
                 o = (oy * size + ox) * 4
                 px[o:o + 4] = bytes((*rgb, round(255 * cnt / (b * b))))
-    return png(size, size, px)
+    return px
+
+
+def tray_strip(cells, rows, rgb):
+    """The Huddle tray rasters side by side (TRAY_SIZES, left to right, top-aligned, transparent below the
+    shorter ones); the 16 px one is the hand-drawn grid, the others rasterize the vector Huddle."""
+    w, h = sum(TRAY_SIZES), max(TRAY_SIZES)
+    out = bytearray(w * h * 4)
+    x0 = 0
+    for size in TRAY_SIZES:
+        if size == 16:
+            px = bytearray(16 * 16 * 4)
+            for x, y in cells:
+                px[(y * 16 + x) * 4:(y * 16 + x) * 4 + 4] = bytes((*rgb, 255))
+        else:
+            px = downsample(rows, size, rgb)
+        for y in range(size):
+            o = (y * w + x0) * 4
+            out[o:o + size * 4] = px[y * size * 4:(y + 1) * size * 4]
+        x0 += size
+    return png(w, h, out)
 
 
 def tile_svg(svg):
@@ -359,9 +385,9 @@ def tile_svg(svg):
 # ---- build / check -----------------------------------------------------------------------------------------
 def outputs():
     global XF
-    XF = (MARK_K, MARK_OFF)
+    XF = (MARK_K, MARK_OFF, MARK_OFF)
     mark_rows = render_svg(LOGO / "zookeepr-mark.svg")
-    XF = (1.0, 0.0)
+    XF = (1.0, 0.0, 0.0)
     tile = tile_rows()
     mark16 = grid16(LOGO / "zookeepr-mark-16.svg")
     tray16 = grid16(LOGO / "zookeepr-tray-16.svg")
@@ -372,10 +398,11 @@ def outputs():
         out[f"hicolor/{s}x{s}/apps/zookeepr.png"] = mark(s)
     out["hicolor/scalable/apps/zookeepr.svg"] = tile_svg((LOGO / "zookeepr-mark.svg").read_text()).encode()
     out["zookeepr.ico"] = ico([(s, mark(s)) for s in ICO_SIZES])
-    out["tray-dark.png"] = grid_png(tray16, (255, 255, 255))   # white, for dark taskbars
-    out["tray-light.png"] = grid_png(tray16, (0, 0, 0))        # black, for light taskbars
+    tray_rows = render_svg(LOGO / "zookeepr-tray.svg")
+    out["tray-dark.png"] = tray_strip(tray16, tray_rows, (255, 255, 255))   # white, for dark taskbars
+    out["tray-light.png"] = tray_strip(tray16, tray_rows, (0, 0, 0))        # black, for light taskbars
     out["zookeepr-toast.png"] = toast_png(tray16)
-    out["zookeepr-512.png"] = tile_icon(512, mark_rows, tile)  # README
+    out["zookeepr-readme.png"] = tile_icon(480, mark_rows, tile)  # README image
     return out
 
 
@@ -403,8 +430,9 @@ def check():
         if rel.endswith(".png") and p.is_file():
             dims = png_size(p.read_bytes())
             m = re.search(r"(\d+)x\1/", rel)
-            exp = {"tray-dark.png": (16, 16), "tray-light.png": (16, 16), "zookeepr-toast.png": (TOAST_PX,) * 2,
-                   "zookeepr-512.png": (512, 512)}.get(rel, (int(m.group(1)),) * 2 if m else None)
+            exp = {"tray-dark.png": (sum(TRAY_SIZES), max(TRAY_SIZES)),
+                   "tray-light.png": (sum(TRAY_SIZES), max(TRAY_SIZES)), "zookeepr-toast.png": (TOAST_PX,) * 2,
+                   "zookeepr-readme.png": (480, 480)}.get(rel, (int(m.group(1)),) * 2 if m else None)
             if dims != exp:
                 bad.append(f"{rel}: size {dims}, want {exp}")
     ic = OUT / "zookeepr.ico"
