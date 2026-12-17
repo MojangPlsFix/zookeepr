@@ -198,6 +198,7 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
 - **AC-SKILL-18 follows the UI criteria** (consistency fix, no decision change): the skills page shows one action
   per row and only a start line for a stopped environment (AC-PANEL-35/38, already decided); status is read again
   after a refused write and when an environment connects.
+- **AC-USE-46 follows D48** (consistency fix, no decision change): a project/local statusLine suppresses injection, also when the user defines one.
 - **AC-PERSIST-26 follows D41 safe mode** (consistency fix, no decision change): 50 `kill -9`s in a row are a crash
   loop, so after the third unclean start the kept records are `stopped{safe_mode}` (AC-RESUME-20), not `lost`.
 - **Standard UI/UX choices are delegated** (user, 2026-12-16): copy, labels, error lines, icons and similar details that

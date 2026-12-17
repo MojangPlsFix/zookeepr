@@ -2,7 +2,7 @@
 //! keymap is matched as that layout delivers its keys (PLAN §Keybindings, layout rule) and the journey presses keys
 //! by the US key at their place (`AppDriver::press`). AltGr characters reach the program as text, a
 //! `Ctrl+Shift+<digit>` no action binds reaches the program as the key the layout sends, the zoom chords are the
-//! app's on the keys that type `+`, `=` and `-`, and `Ctrl+Shift+]` and the quick-launch digits work by position.
+//! app's on the keys that type `+`, `=` and `-`, and `Ctrl+Shift+]`, `Ctrl+Shift+[` (the `Ü` key) and the quick-launch digits work by position.
 //! Typed keys change only the visible tab's screen (I7); the §2.14 invariants run after every step.
 //!
 //! GPUI cannot type on a layout in a headless window, so the keystrokes a layout delivers are the vendored
@@ -114,6 +114,12 @@ zk_journey! {
                 std::slice::from_ref(&opened),
                 "the core placed it in the worktree"
             );
+        });
+        j.step("Ctrl+Shift+[ (the Ü key) selects the previous worktree, by position", &["AC-KEY-10"], || {
+            app.press("ctrl-shift-[");
+            app.wait(json!({"path": "$.selected_worktree", "eq": main}));
+            let state = app.check_invariants();
+            assert!(state["palette"].is_null() && state["dialog"].is_null(), "{state:#}");
         });
     }
 }

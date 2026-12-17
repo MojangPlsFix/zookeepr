@@ -230,8 +230,8 @@ fn repo_statusline_sentinel_never_executed() {
     // Repository statuslines only: no injection at all.
     let argv = spawn(&inst, &cwd);
     assert!(!argv.iter().any(|a| a == "--settings"), "{argv:?}");
-    // A user statusline "U" as well: the repository's still wins (AC-USE-01), and if anything were injected it
-    // would chain "U" only; the repository command never appears.
+    // A user statusline "U" as well changes nothing (D48): the repository's still suppresses the injection, so
+    // neither "U" nor the repository command reaches the argv.
     let chain = "cHJpbnRmIFU="; // printf U
     fs::write(
         claude_dir(&inst).join("settings.json"),
@@ -239,15 +239,8 @@ fn repo_statusline_sentinel_never_executed() {
     )
     .unwrap();
     let argv = spawn(&inst, &cwd);
-    if argv.iter().any(|a| a == "--settings") {
-        let setting: Value = serde_json::from_str(settings_arg(&argv)).unwrap();
-        let command = setting["statusLine"]["command"].as_str().unwrap();
-        assert_eq!(
-            command.split_once(" --chain ").map(|c| c.1),
-            Some(chain),
-            "the user's `printf U` only"
-        );
-    }
+    assert!(!argv.iter().any(|a| a == "--settings"), "{argv:?}");
+    assert!(!argv.iter().any(|a| a.contains("--chain") || a.contains(chain)), "{argv:?}");
     let path = sentinel.to_string_lossy();
     assert!(!argv.iter().any(|a| a.contains(path.as_ref())), "{argv:?}");
     // The reporter, with and without the chain, runs only what it was given.

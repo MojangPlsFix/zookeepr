@@ -53,6 +53,10 @@ impl Layout {
             "ctrl-shift-9" => "ctrl-)",
             "ctrl-shift-0" => "ctrl-=",
             "ctrl-shift-]" => "ctrl-*",
+            // The `Ü` key. Windows reports the character; Linux's mapper has no ASCII for `ü`, so GPUI falls back
+            // to the key's US guess (`{`, Shift dropped) and keeps `Ü` as the typed text.
+            "ctrl-shift-[" if windows => "ctrl-Ü",
+            "ctrl-shift-[" => "ctrl-{->Ü",
             _ => return None,
         })
     }
@@ -187,6 +191,7 @@ mod tests {
             ("ctrl-shift-5", "ctrl-%", "ctrl-%"),
             ("ctrl-shift-0", "ctrl-=", "ctrl-="),
             ("ctrl-shift-]", "ctrl-*", "ctrl-*"),
+            ("ctrl-shift-[", "ctrl-Ü", "ctrl-{->Ü"),
             // The same rule for the keys the mappers do not pin.
             ("ctrl-shift-6", "ctrl-&", "ctrl-&"),
             ("ctrl-shift-7", "ctrl-/", "ctrl-/"),
@@ -198,8 +203,8 @@ mod tests {
             assert_eq!(Layout::De.arrival(press, true), Some(windows));
         }
         // Keys no mapper pins stay as written.
-        assert_eq!(Layout::De.arrival("ctrl-shift-[", true), None);
-        assert_eq!(Layout::De.press("ctrl-shift-[", true), Ok(vec![key("ctrl-shift-[")]));
+        assert_eq!(Layout::De.arrival("ctrl-shift-;", true), None);
+        assert_eq!(Layout::De.press("ctrl-shift-;", true), Ok(vec![key("ctrl-shift-;")]));
     }
 
     #[test]

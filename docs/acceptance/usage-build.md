@@ -493,11 +493,11 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 #### AC-USE-46 — Repository-defined statuslines are never executed
 - **Statement:** zookeepr chains a statusline only from **user-scoped** Claude settings (D34).
   - **Repo-only statusline.** A project (`<cwd>/.claude/settings.json`) or local (`<cwd>/.claude/settings.local.json`) `statusLine.command` is a sentinel script that writes a marker file when run. With no user-scoped `statusLine`, a spawn and a resume carry no zookeepr `--settings` argument, so Claude keeps its own project statusline. Passive Claude usage for that project falls back to polling (AC-USE-15 then does not skip the OAuth poll).
-  - **Both defined.** With a user-scoped `statusLine` "U" and a project one "P", the injected command chains only "U" (`--chain` decodes to "U"); "P" never appears in argv, in the `--chain` argument or in any zookeepr log.
+  - **Both defined.** With a user-scoped `statusLine` "U" and a project or local one "P", nothing is injected, exactly as for the repo-only case (D48): the spawn and the resume carry no zookeepr `--settings` argument, and "P" appears in no argv, `--chain` argument or zookeepr log.
   - **Sentinel.** Driving the reporter (`usage report-claude`, with and without `--chain`) and the daemon through spawn, resume and statusline posts never executes the repo-defined command: the marker file is never created, and no process whose argv contains the sentinel path is started (process audit).
   - **Unchanged files.** The repo settings files are not modified.
 - **Verify:** unit (argv and chain decoding); integration (sentinel marker plus process audit)
-- **Test:** `crates/zookeepr/src/agent/harness.rs::tests::claude_project_statusline_not_injected_or_chained`; `crates/zookeepr/tests/usage_reporter.rs::repo_statusline_sentinel_never_executed`
+- **Test:** `crates/zookeepr/src/usage/inject.rs::tests::repo_statusline_suppresses_injection`; `crates/zookeepr/tests/usage_reporter.rs::repo_statusline_sentinel_never_executed`
 - **Source:** D34, D48; PLAN §Usage › Sources and priority; audit finding 1
 - **Milestone:** M4
 

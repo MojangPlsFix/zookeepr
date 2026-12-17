@@ -832,6 +832,7 @@ Runs on `windows-2025` with `ZOOKEEPR_ALLOW_ELEVATED=1`.
   2. **An unbound chord reaches the program.** `Ctrl+Shift+7` arrives as `Ctrl+/` and the program reads that key (AC-KEY-03).
   3. **Zoom.** `Ctrl++` (the `+` key), `Ctrl+=` (`Ctrl+Shift+0`) and `Ctrl+-` (the `-` key) zoom the terminal and the next key the program reads is its own `x`; `Ctrl+0` resets (AC-KEY-02).
   4. **By position.** `Ctrl+Shift+]` (the German `+` key) selects the next worktree and `Ctrl+Shift+1` opens a shell in it, which the core places in that worktree (AC-KEY-10, AC-TABS-25).
+  5. **The `Ü` key.** `Ctrl+Shift+[` selects the previous worktree (Windows delivers `Ctrl+Ü`, Linux `Ctrl+{` typing `Ü`; AC-KEY-10).
 - **ACs:** AC-KEY-02, AC-KEY-03, AC-KEY-10, AC-TABS-25.
 
 ### 3.3 WSL journeys (self-hosted Windows + WSL2, nightly)

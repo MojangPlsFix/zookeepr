@@ -167,6 +167,8 @@ fn german(linux: bool) -> KeyLayout {
             "ctrl-shift-5" => "ctrl-%",
             "ctrl-shift-0" => "ctrl-=",
             "ctrl-shift-]" => "ctrl-*",
+            "ctrl-shift-[" if linux => "ctrl-{->Ü",
+            "ctrl-shift-[" => "ctrl-Ü",
             _ => return written,
         };
         Keystroke::parse(arrives).expect("keystroke")
@@ -217,6 +219,7 @@ fn german_layout_chords_reach_the_app() {
                 assert!(warnings.is_empty(), "{warnings:?}");
                 let mut t = Term::open(1.0, SMALL, keymap, false);
                 let codex = if linux { "ctrl-shift-section->§" } else { "ctrl-§" };
+                let prev = if linux { "ctrl-{->Ü" } else { "ctrl-Ü" };
                 // Ctrl+Shift+1…5, Ctrl+Shift+] (the `+` key), the zoom chords (the `+` key, Shift+0, `-`, `0`) and
                 // Ctrl+Shift+W.
                 for keys in [
@@ -226,6 +229,7 @@ fn german_layout_chords_reach_the_app() {
                     "ctrl-$",
                     "ctrl-%",
                     "ctrl-*",
+                    prev,
                     "ctrl-+",
                     "ctrl-=",
                     "ctrl--",

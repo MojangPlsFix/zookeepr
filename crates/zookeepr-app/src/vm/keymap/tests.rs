@@ -252,6 +252,17 @@ fn german_layout_matches_quick_launch_zoom_and_letters() {
     assert_eq!(again, map);
 }
 
+/// The `Ü` key on Linux: the platform keeps no `ü` key name, so GPUI reports the US guess `{` (Shift dropped).
+#[test]
+fn german_linux_u_umlaut_key_is_worktree_prev() {
+    let linux = KeyLayout::new([('[', c("Ctrl+{")), (']', c("Ctrl+*"))]);
+    let (map, warnings) = Keymap::defaults().with_layout(linux);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(map.action_for(c("Ctrl+{")), Some("worktree.prev"));
+    assert_eq!(map.action_for(c("Ctrl+Shift+[")), None);
+    assert_eq!(map.chord_for("worktree.prev"), Some(c("Ctrl+Shift+[")));
+}
+
 #[test]
 fn a_positional_chord_wins_the_arrival_it_shares() {
     // German `Ctrl+Shift+0` arrives as `Ctrl+=`, zoom in's chord: the positional binding keeps it.
