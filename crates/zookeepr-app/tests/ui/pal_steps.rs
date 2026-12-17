@@ -266,7 +266,7 @@ fn ac_pal_23_f3_go_to_session_golden() {
         || {
             let shot = Scenario::new("f3-go-to-session").render();
             assert!(
-                rows(&shot).iter().any(|row| row.starts_with("t_")),
+                rows(&shot).iter().any(|row| row.starts_with("session:")),
                 "session rows are what the golden shows: {:?}",
                 rows(&shot)
             );

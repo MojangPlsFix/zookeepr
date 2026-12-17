@@ -235,8 +235,16 @@ fn spawn_setup(native: &Home, app: &mut App) -> (String, String) {
 fn spawn(home: &Home, scenario: &str, cwd: &str) -> String {
     let fixture = Fixture::raw(scenario);
     let spawn = &fixture["spawn"][0];
-    let text = |key: &str| spawn[key].as_str().unwrap_or_else(|| panic!("{scenario}: spawn.{key}")).to_owned();
-    let pairs = [("state".to_owned(), text("status")), ("app".to_owned(), text("harness"))];
+    let text = |key: &str| {
+        spawn[key]
+            .as_str()
+            .unwrap_or_else(|| panic!("{scenario}: spawn.{key}"))
+            .to_owned()
+    };
+    let pairs = [
+        ("state".to_owned(), text("status")),
+        ("app".to_owned(), text("harness")),
+    ];
     let screen = home.root.join(format!("{scenario}.vt"));
     std::fs::write(&screen, zookeepr_testkit::script::status_report(&pairs)).expect("screen file");
     let emit = test_bin("zk-emit");
@@ -263,7 +271,10 @@ fn ac_key_11_a_cli_tab_without_focus_steals_nothing() {
     let (work, other) = spawn_setup(&native, &mut app);
     let before = shown(&mut app);
     assert!(before.terminal_focused && before.active.is_some(), "{before:?}");
-    assert_eq!(before.activations, expect["activations"].as_integer().unwrap_or(-1) as u64);
+    assert_eq!(
+        before.activations,
+        expect["activations"].as_integer().unwrap_or(-1) as u64
+    );
     let agents_before = agents(&mut app);
 
     app.driver.type_text("k");
@@ -275,14 +286,24 @@ fn ac_key_11_a_cli_tab_without_focus_steals_nothing() {
     app.driver.type_text("q");
     let strip = before.strip.len();
     native.cli(&["terminal", "new", "--cwd", &work, "--title", "second"], &[]);
-    app.wait("the new tab in the strip", |a| a.read(|r, cx| r.tab_ids(cx).len()) == strip + 1);
+    app.wait("the new tab in the strip", |a| {
+        a.read(|r, cx| r.tab_ids(cx).len()) == strip + 1
+    });
     let after = shown(&mut app);
     assert_eq!(after.strip[..strip], before.strip[..], "the strip keeps its tabs");
-    assert_eq!(Shown { strip: before.strip.clone(), ..after }, before, "a tab in the current worktree");
+    assert_eq!(
+        Shown {
+            strip: before.strip.clone(),
+            ..after
+        },
+        before,
+        "a tab in the current worktree"
+    );
 
     app.driver.type_text("z");
     app.wait("every key on the visible tab", |a| {
-        a.screen().is_some_and(|s| s.lines().any(|l| l.trim_end().ends_with("kqz")))
+        a.screen()
+            .is_some_and(|s| s.lines().any(|l| l.trim_end().ends_with("kqz")))
     });
     let last = shown(&mut app);
     assert_eq!(last.active, before.active);
@@ -317,7 +338,11 @@ fn ac_key_12_a_focus_flag_selects_the_new_tab_and_raises_the_window() {
         a.read(|r, _| r.active_tab().map(str::to_owned)).as_deref() == Some(made.as_str())
     });
     let now = shown(&mut app);
-    assert_eq!(now.worktree.as_deref(), Some(other_worktree.as_str()), "the request's worktree");
+    assert_eq!(
+        now.worktree.as_deref(),
+        Some(other_worktree.as_str()),
+        "the request's worktree"
+    );
     assert_eq!(now.activations, expect["activations"].as_integer().unwrap_or(-1) as u64);
     assert_eq!(now.terminal_focused, expect["focus"].as_str() == Some("term"));
     assert_eq!(now.env, before.env);

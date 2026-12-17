@@ -5,8 +5,8 @@
 //! (the remote is configured but never fetched, D36); a dirty worktree has a modified tracked file. Git runs with no
 //! user or system config and fixed commit dates, so the repositories are the same on every run, and with few
 //! processes, so seeding stays inside the UI suite's time budget. The fixture's other `[[branch]]` refs (a local
-//! branch nobody checked out, an `origin` branch) are dated `last_commit` before the wall clock as far as it is
-//! before `[clock] now`: the app ages refs by the wall clock, so their ages read as in FIXTURES.
+//! branch nobody checked out, an `origin` branch) are dated `last_commit` exactly: the app's injected clock reads
+//! `[clock] now` under the harness, so their ages read as in FIXTURES.
 
 use std::{
     fmt::Write as _,
@@ -52,8 +52,6 @@ pub struct Git {
 /// Every fixture commit's time: 2026-12-13 12:00 UTC (base-c3 `[clock] now` is 14:32 the same day).
 const TIME: &str = "1797163200 +0000";
 const AUTHOR: &str = "Nia Okafor <n.okafor@fastmail.com>";
-/// The fixtures' `[clock] now`, 2026-12-13 14:32 UTC, in Unix seconds.
-const CLOCK_NOW: i64 = 1_797_172_320;
 
 /// Unix seconds of a UTC RFC 3339 time (`2026-12-08T11:40:00+00:00`), the only form the fixtures use.
 fn unix(time: &str) -> i64 {
@@ -76,15 +74,12 @@ fn unix(time: &str) -> i64 {
     days * 86_400 + field(11..13) * 3_600 + field(14..16) * 60 + field(17..19)
 }
 
-/// The commit time of a ref dated `last_commit` at `[clock] now`: as long before the wall clock.
+/// The commit time of a ref dated `last_commit`: that date, exactly (the app's clock reads `[clock] now`).
 fn aged(last_commit: Option<&str>) -> String {
     let Some(time) = last_commit else {
         return TIME.to_owned();
     };
-    let wall = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
-    format!("{} +0000", wall - (CLOCK_NOW - unix(time)))
+    format!("{} +0000", unix(time))
 }
 
 /// A `data` command of a fast-import stream.

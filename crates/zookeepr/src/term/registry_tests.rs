@@ -388,12 +388,17 @@ fn last_active_follows_the_ptys_output() {
     };
     f.terms.send(&typed).expect("sent");
     wait_until("the echo", || f.terms.list()[0].last_active_ms == Some(5_000));
-    let upserted = lock(&f.events.bodies).iter().any(|body| {
-        matches!(body, EventBody::Upsert { value, .. } if value["last_active_ms"] == serde_json::json!(1_000))
-    });
+    let upserted = lock(&f.events.bodies).iter().any(
+        |body| matches!(body, EventBody::Upsert { value, .. } if value["last_active_ms"] == serde_json::json!(1_000)),
+    );
     assert!(upserted, "the start's upsert carries it");
     f.terms.close(&target(&info.id)).expect("closed");
-    lock(&f.book.recs).push(earlier(7, TermKind::Shell, &["sh"], TermState::Exited { code: Some(0) }));
+    lock(&f.book.recs).push(earlier(
+        7,
+        TermKind::Shell,
+        &["sh"],
+        TermState::Exited { code: Some(0) },
+    ));
     assert_eq!(f.terms.list()[0].last_active_ms, None, "an earlier run's record");
 }
 

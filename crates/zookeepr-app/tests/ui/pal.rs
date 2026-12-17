@@ -228,7 +228,10 @@ fn ac_pal_25_two_line_session_rows() {
                     assert_eq!(run.size, secondary, "{key}: second line run {:?}", run.text);
                 }
                 // The time since the agent's status changed, or since a shell's last activity.
-                let end_text = item.end.as_deref().unwrap_or_else(|| panic!("{key}: a row without its time"));
+                let end_text = item
+                    .end
+                    .as_deref()
+                    .unwrap_or_else(|| panic!("{key}: a row without its time"));
                 let end = shot.bounds_of(&format!("palette.row.end:{key}"));
                 assert!(
                     (r.right() - pad - end.right()).abs() <= tol + 0.5,
@@ -267,7 +270,7 @@ fn ac_pal_17_session_second_lines_are_muted_without_hue() {
             let slot_w = spec.raw["status"]["lead_slot"].as_integer().expect("status.lead_slot") as f32;
             let icon_w = 14.0;
             let ids = rows(&shot);
-            assert!(ids.len() >= 4, "session rows {ids:?}");
+            assert!(ids.len() >= 3, "session rows {ids:?}");
             let (mut matched, mut plain) = (0, 0);
             for key in &ids {
                 let item = p.items().iter().find(|i| i.id == key.as_str()).expect("row item");

@@ -257,7 +257,9 @@ fn replay(id: &str) -> Vec<(u64, Option<Toast>, bool, String)> {
 #[test]
 fn ac_tray_14_s_notify_timeline_is_limited_per_terminal() {
     assert_eq!(
-        ui_spec()["limits"]["notify_rate_limit_s"].as_integer().map(|s| s as u64 * 1000),
+        ui_spec()["limits"]["notify_rate_limit_s"]
+            .as_integer()
+            .map(|s| s as u64 * 1000),
         Some(RATE_LIMIT_MS)
     );
     let steps = replay("s-notify");
@@ -281,7 +283,10 @@ fn ac_tray_14_s_notify_timeline_is_limited_per_terminal() {
         raised.iter().map(|(at, _)| *at).collect::<Vec<_>>(),
         [1_000, 6_500, 8_000, 9_000, 13_500]
     );
-    assert_eq!(raised.len() as i64, fixture("s-notify")["expect"]["toasts"].as_integer().unwrap_or(-1));
+    assert_eq!(
+        raised.len() as i64,
+        fixture("s-notify")["expect"]["toasts"].as_integer().unwrap_or(-1)
+    );
     // Two toasts of one terminal are at least the limit apart; different terminals are not held to it.
     for (i, (at, terminal)) in raised.iter().enumerate() {
         for (later, other) in &raised[i + 1..] {
@@ -659,15 +664,22 @@ fn ac_tray_17_payloads_follow_the_copy_templates() {
     let first = {
         let mut n = notifier();
         let s = c3().remove(0);
-        n.on_attention(UBUNTU, &attention(&s.tab, AttentionReason::Blocked), facts(Some(&s), 1_000))
-            .expect("toast")
+        n.on_attention(
+            UBUNTU,
+            &attention(&s.tab, AttentionReason::Blocked),
+            facts(Some(&s), 1_000),
+        )
+        .expect("toast")
     };
     assert_eq!(f3["app_name"].as_str(), Some(APP_NAME));
     assert_eq!(f3["title"].as_str(), Some(first.title.as_str()));
     assert_eq!(f3["body"].as_str(), Some(first.body.as_str()));
     assert_eq!(f3["attribution"].as_str(), first.attribution.as_deref());
     assert_eq!(f3["click"]["env"].as_str(), Some(first.env.as_str()));
-    assert_eq!(first.terminal, Some(tab_id(f3["click"]["tab"].as_str().expect("click tab"))));
+    assert_eq!(
+        first.terminal,
+        Some(tab_id(f3["click"]["tab"].as_str().expect("click tab")))
+    );
 
     let all = c3();
     let mut herdr_blocked = all[1].clone();
@@ -737,13 +749,21 @@ fn ac_tray_19_windows_toast_route_iconuri_then_override() {
     let names = [Route::AumidIconUri, Route::AppLogoOverride, Route::FdoAppIcon].map(Route::name);
     assert_eq!(names, ["aumid_icon_uri", "app_logo_override", "fdo_app_icon"]);
     // `f3-tray-toast`'s three platform states and the route each takes.
-    let routes = fixture("f3-tray-toast")["route"].as_array().cloned().expect("[[route]]");
+    let routes = fixture("f3-tray-toast")["route"]
+        .as_array()
+        .cloned()
+        .expect("[[route]]");
     let got: Vec<&str> = routes
         .iter()
-        .map(|r| match (r["os"].as_str(), r.get("aumid_icon_uri_verified").and_then(toml::Value::as_bool)) {
-            (Some("windows"), Some(verified)) => windows_route(verified).name(),
-            (Some("linux"), None) => Route::FdoAppIcon.name(),
-            other => panic!("unexpected platform state {other:?}"),
+        .map(|r| {
+            match (
+                r["os"].as_str(),
+                r.get("aumid_icon_uri_verified").and_then(toml::Value::as_bool),
+            ) {
+                (Some("windows"), Some(verified)) => windows_route(verified).name(),
+                (Some("linux"), None) => Route::FdoAppIcon.name(),
+                other => panic!("unexpected platform state {other:?}"),
+            }
         })
         .collect();
     let want: Vec<&str> = routes.iter().map(|r| r["route"].as_str().expect("route")).collect();

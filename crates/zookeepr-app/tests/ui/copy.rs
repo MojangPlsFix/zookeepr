@@ -4,10 +4,13 @@
 //! verbs first (AC-COPY-03), placeholders (AC-COPY-08), one state per full frame (AC-COPY-11) and an unmarked
 //! normal state (AC-COPY-12).
 
+use std::time::{Duration, UNIX_EPOCH};
+
 use gpui::AppContext as _;
 use zookeepr_app::{
     ui::{
         agents::{AgentsView, PanelAgents},
+        clock::WallClock,
         palette::PaletteView,
     },
     vm::{
@@ -775,8 +778,18 @@ fn fixture_sessions(base: &str) -> (Vec<Session>, u64) {
     (sessions, now)
 }
 
+/// Sets the app clock (`ui::clock::WallClock`, the injected clock the lists read) to `at_ms` and returns what it
+/// reads.
+fn fixed_now(cx: &gpui::App, at_ms: u64) -> u64 {
+    assert!(
+        WallClock::set_test_now(cx, UNIX_EPOCH + Duration::from_millis(at_ms)),
+        "the harness runs on the test dispatcher"
+    );
+    WallClock::of(cx).unix_ms()
+}
+
 /// The text dump of a window painting `build`'s view alone, as the harness paints a list of the app.
-fn painted<V: gpui::Render + 'static>(
+fn dump_of<V: gpui::Render + 'static>(
     scenario: &str,
     build: impl FnOnce(&mut gpui::Window, &mut gpui::App) -> gpui::Entity<V>,
 ) -> crate::harness::text::TextDump {
@@ -809,9 +822,9 @@ fn painted<V: gpui::Render + 'static>(
 /// The two lists are fed the fixture's sessions at the fixed clock: FakeCore's real core stamps a status when the
 /// program reports it, so through the root every agent reads `0m`. The branch ages are the root's.
 #[test]
-fn ac_copy_09_relative_times_from_the_fixed_clock() {
+fn ac_copy_09_a_agent_and_session_times_from_the_fixed_clock() {
     case(
-        "ac_copy_09_relative_times_from_the_fixed_clock",
+        "ac_copy_09_a_agent_and_session_times_from_the_fixed_clock",
         Some("AC-COPY-09"),
         "c3-main",
         "text",
@@ -819,7 +832,8 @@ fn ac_copy_09_relative_times_from_the_fixed_clock() {
             // c3-main: the Agents list of the selected environment, in the list's stable order.
             let (sessions, now) = fixture_sessions("base-c3");
             let ubuntu: Vec<Session> = sessions.into_iter().filter(|s| s.env == "wsl:Ubuntu").collect();
-            let dump = painted("c3-main", |_, cx| {
+            let dump = dump_of("c3-main", |_, cx| {
+                let now = fixed_now(cx, now);
                 let model = cx.new(|_| PanelAgents::default());
                 model.update(cx, |m, cx| {
                     m.set(ubuntu.clone(), "wsl:Ubuntu", now, cx);
@@ -846,28 +860,70 @@ fn ac_copy_09_relative_times_from_the_fixed_clock() {
 
             // f3-go-to-session: the rows the query `plan` leaves, most recent first.
             let (sessions, now) = fixture_sessions("base-f3");
-            let items: Vec<PaletteItem> = by_recency(&sessions).iter().map(|s| session_item(s, now)).collect();
-            let rows: Vec<PaletteItem> = rank("plan", &items).iter().map(|r| items[r.index].clone()).collect();
-            let titles: Vec<&str> = rows.iter().map(|i| i.title.as_str()).collect();
+            let go_to = |now: u64| -> Vec<PaletteItem> {
+                let items: Vec<PaletteItem> = by_recency(&sessions).iter().map(|s| session_item(s, now)).collect();
+                rank("plan", &items).iter().map(|r| items[r.index].clone()).collect()
+            };
+            let titles: Vec<String> = go_to(now).iter().map(|i| i.title.to_string()).collect();
             assert_eq!(
                 titles,
-                ["Update PLAN.md", "Plan split-pane layout", "Upgrade to 1.21.4", "nvim docs/PLAN.md"],
+                [
+                    "Update PLAN.md",
+                    "Plan split-pane layout",
+                    "Upgrade to 1.21.4",
+                    "nvim docs/PLAN.md"
+                ],
                 "the rows of f3-go-to-session"
             );
-            let dump = painted("f3-go-to-session", |_, cx| {
-                cx.new(|cx| PaletteView::new(Palette::open(Mode::GoToSession, rows.clone()), cx))
+            let dump = dump_of("f3-go-to-session", |_, cx| {
+                let rows = go_to(fixed_now(cx, now));
+                cx.new(|cx| PaletteView::new(Palette::open(Mode::GoToSession, rows), cx))
             });
-            assert_eq!(ages(&dump), ["2m", "6m", "25m", "1d"], "f3-go-to-session: {:?}", dump.flow());
-
-            // f3-reuse: the branches' commit dates, through the root.
-            let shot = Scenario::new("f3-reuse").render();
-            assert_eq!(ages(shot.text()), ["5d", "1w"], "f3-reuse: {:?}", shot.text().flow());
-            let shot = Scenario::new("f3-new-worktree").render();
-            assert!(
-                ages(shot.text()).contains(&"2d".to_owned()),
-                "f3-new-worktree: {:?}",
-                shot.text().flow()
+            assert_eq!(
+                ages(&dump),
+                ["2m", "6m", "25m", "1d"],
+                "f3-go-to-session: {:?}",
+                dump.flow()
             );
+        },
+    );
+}
+
+/// The relative times of `scenario`'s rows through the root, minus `0m`: its Agents list behind the palette reads
+/// `0m`, as the real core stamped those statuses when they were seeded.
+fn branch_ages(scenario: &str) -> Vec<String> {
+    let shot = Scenario::new(scenario).render();
+    let mut ages = ages(shot.text());
+    ages.retain(|age| age != "0m");
+    ages
+}
+
+/// AC-COPY-09 through the root: the branch rows of `f3-reuse` read `5d` and `1w`, from the branches' commit dates
+/// against the fixed clock.
+#[test]
+fn ac_copy_09_b_f3_reuse_branch_ages() {
+    case(
+        "ac_copy_09_b_f3_reuse_branch_ages",
+        Some("AC-COPY-09"),
+        "f3-reuse",
+        "text",
+        || {
+            assert_eq!(branch_ages("f3-reuse"), ["5d", "1w"]);
+        },
+    );
+}
+
+/// AC-COPY-09 through the root: `origin/hotfix/login-fix` of `f3-new-worktree` reads `2d` (the criterion lists it
+/// under `f3-reuse`, whose query does not match that branch).
+#[test]
+fn ac_copy_09_c_f3_new_worktree_branch_age() {
+    case(
+        "ac_copy_09_c_f3_new_worktree_branch_age",
+        Some("AC-COPY-09"),
+        "f3-new-worktree",
+        "text",
+        || {
+            assert!(branch_ages("f3-new-worktree").contains(&"2d".to_owned()));
         },
     );
 }
