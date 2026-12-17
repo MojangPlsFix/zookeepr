@@ -414,8 +414,23 @@ def build():
     print(f"wrote {sum(1 for p in OUT.rglob('*') if p.is_file())} files under assets/icons")
 
 
+def zip_icons_match_spec():
+    """The Windows zip's `icons\\` list in ci/dist-manifest.py equals `metrics.logo.windows_zip_icons` (AC-TRAY-26)."""
+    import importlib.util
+    import tomllib
+
+    spec_path = ROOT / "ci/dist-manifest.py"
+    loader = importlib.util.spec_from_file_location("dist_manifest", spec_path)
+    manifest = importlib.util.module_from_spec(loader)
+    loader.loader.exec_module(manifest)
+    zipped = sorted(e.removeprefix("icons/") for e in manifest.expected("windows") if e.startswith("icons/"))
+    ui = tomllib.loads((ROOT / "docs/ui/ui-spec.toml").read_text(encoding="utf-8"))
+    listed = sorted(ui["metrics"]["logo"]["windows_zip_icons"])
+    return [] if zipped == listed else [f"zip icons\\ {zipped} != metrics.logo.windows_zip_icons {listed}"]
+
+
 def check():
-    bad = []
+    bad = zip_icons_match_spec()
     want = outputs()
     for rel, data in want.items():
         p = OUT / rel

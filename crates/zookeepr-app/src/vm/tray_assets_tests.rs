@@ -205,29 +205,15 @@ fn ac_tray_26_assets_come_from_the_right_mark() {
     }
     assert_eq!(toast.get_pixel(0, 0).0[3], 0, "tile corner is transparent");
 
-    // The Windows zip's `icons\` is exactly the spec list, per the manifest the release checks.
-    let python = if cfg!(windows) { "python" } else { "python3" };
-    let out = std::process::Command::new(python)
-        .arg(repo().join("ci/dist-manifest.py"))
-        .args(["--expect", "windows"])
-        .output()
-        .expect("run ci/dist-manifest.py");
-    assert!(
-        out.status.success(),
-        "dist-manifest: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let manifest = String::from_utf8(out.stdout).expect("utf8");
-    let mut zip_icons: Vec<&str> = manifest.lines().filter_map(|l| l.strip_prefix("icons/")).collect();
-    zip_icons.sort_unstable();
-    let mut spec: Vec<&str> = logo["windows_zip_icons"]
+    // Every file the Windows zip's `icons\` ships exists. That the release manifest (`ci/dist-manifest.py`) lists
+    // exactly these is `just icons-check` (`zip_icons_match_spec`): a view-model test runs no programs (D37 audit).
+    let spec: Vec<&str> = logo["windows_zip_icons"]
         .as_array()
         .expect("windows_zip_icons")
         .iter()
         .map(|v| v.as_str().expect("name"))
         .collect();
-    spec.sort_unstable();
-    assert_eq!(zip_icons, spec);
+    assert!(!spec.is_empty(), "metrics.logo.windows_zip_icons");
     for name in spec {
         assert!(icon(name).is_file(), "assets/icons/{name} is what the zip ships");
     }
