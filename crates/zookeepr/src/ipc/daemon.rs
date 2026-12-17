@@ -349,6 +349,14 @@ impl StartIo for RealStart {
         )
         .map_err(|err| format!("{}: {err}", self.socket.display()))
     }
+
+    fn plan_resume(&mut self, server: &Server, safe_mode: bool) {
+        server.resume_start(safe_mode);
+    }
+
+    fn serve(&mut self, server: &mut Server) -> Result<(), String> {
+        server.open().map_err(|err| format!("{}: {err}", self.socket.display()))
+    }
 }
 
 /// The drain IO over the running daemon.
@@ -502,7 +510,6 @@ pub fn run() -> i32 {
     if let Err(err) = platform::sys_on_terminate(move || stop.request(StopKind::Signal)) {
         tracing::warn!(%err, "cannot watch SIGTERM; it will end the core uncleanly");
     }
-    server.resume_start(started.safe_mode);
     let kind = server.wait_stop();
     tracing::info!(?kind, "core serve draining");
     // `bind` set it; the committed record is the same either way.

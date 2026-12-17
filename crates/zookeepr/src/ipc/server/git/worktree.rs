@@ -28,6 +28,7 @@ use crate::git::run::GitIo;
 use crate::git::{Runner, list};
 use crate::ipc::agent_ops;
 use crate::ipc::conn::{ClientQueue, encode};
+use crate::ipc::hub::Work;
 use crate::ipc::server::Shared;
 use crate::model::{PathStyle, Workspace, contains, normalize};
 use crate::term::ExitWait;
@@ -362,8 +363,9 @@ impl Git {
     }
 
     /// Starts long operation `op` for request `request` of the client behind `queue`: the op id goes out now, the
-    /// result when the operation ends, on its own thread. `false` when the client is gone.
-    pub(crate) fn start_long(&self, request: u64, op: LongOp, queue: &Arc<ClientQueue>) -> bool {
+    /// result when the operation ends, on its own thread; the admitted `work` is pending until then. `false` when
+    /// the client is gone.
+    pub(crate) fn start_long(&self, request: u64, op: LongOp, work: Option<Work>, queue: &Arc<ClientQueue>) -> bool {
         let send = move |queue: &ClientQueue, reply: Reply| {
             encode(&crate::core::dispatch::Outbound::Response(Response {
                 id: request,
@@ -384,6 +386,7 @@ impl Git {
                 LongOp::WorktreeCreate { params, caller, by } => worker.git.create(&worker, params, caller, by),
                 LongOp::WorktreeRemove { params, caller } => worker.git.remove(&worker, params, caller),
             };
+            drop(work);
             finish(&worker, &op_id, outcome, &|reply| send(&client, reply));
         });
         if let Err(err) = started {

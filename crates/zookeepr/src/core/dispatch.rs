@@ -56,10 +56,12 @@ pub const EVENTS_SUBSCRIBE: &str = "events.subscribe";
 #[cfg(feature = "test-hooks")]
 pub const TEST_CLOCK: &str = "test.clock";
 
+mod admission;
 mod replies;
 mod term_update;
 mod usage;
 mod workspace;
+pub use admission::Admission;
 pub use replies::*;
 pub use term_update::*;
 pub use usage::UsageOp;

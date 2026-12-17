@@ -349,3 +349,46 @@ fn uuid_shape() {
     assert!(!is_uuid(&U.replace('a', "g")));
     assert!(!is_uuid(&format!("{{{}}}", &U[..34])));
 }
+
+#[test]
+fn a_commit_takes_only_the_records_still_as_planned() {
+    let mut records = vec![
+        rec(1, TermKind::Shell),
+        agent(2, "claude", U, 0),
+        agent(3, "claude", U, 0),
+    ];
+    records[2].worktree = EnvPath("/gone".into());
+    let mut exited = rec(4, TermKind::Shell);
+    exited.state = TermState::Exited { code: Some(0) };
+    records.push(exited);
+    let world = Fake {
+        worktrees: HashSet::from(["/w", "/gone"]),
+        ..Fake::new(&["/w"])
+    };
+    let plan = plan(&records, Gate::Resume, false, &world);
+    assert_eq!(plan.stops, [(id(3), WORKTREE_MISSING)]);
+    let deferred = |id: &TerminalId| *id == TerminalId::from_u32(2);
+    let commit = |rec: &TerminalRec| plan.commit(&records, rec, deferred);
+    let stopped = TermState::Stopped {
+        reason: WORKTREE_MISSING.into(),
+    };
+    assert_eq!(commit(&records[0]), Some(TermState::Pending));
+    assert_eq!(
+        commit(&records[1]),
+        Some(TermState::Backoff),
+        "its retry is not due yet"
+    );
+    assert_eq!(commit(&records[2]), Some(stopped));
+    assert_eq!(commit(&records[3]), None, "not in the plan");
+    // Changed since the plan read them (resumed, stopped meanwhile), or new: they keep what they have.
+    for (at, state) in [
+        (0, TermState::Running),
+        (1, TermState::Exited { code: None }),
+        (2, TermState::Running),
+    ] {
+        let mut now = records[at].clone();
+        now.state = state;
+        assert_eq!(commit(&now), None, "{at}");
+    }
+    assert_eq!(plan.commit(&records[1..], &records[0], deferred), None, "unread");
+}

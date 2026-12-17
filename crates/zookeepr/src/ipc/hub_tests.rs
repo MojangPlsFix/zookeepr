@@ -161,3 +161,51 @@ fn a_leaving_client_cancels_its_waits_only() {
             .is_none()
     );
 }
+
+#[test]
+fn admitted_work_is_pending_until_done_and_a_stop_closes_admission() {
+    // D11: what a decision admits is applied in the lock it was made in.
+    let hub = Arc::new(hub().0);
+    hub.set_resuming(vec![TerminalId::from_u32(7)]);
+    let admit = |admission| hub.decide(1, |live, closed, _| ((live.pending, closed), None, admission));
+    let (seen, first) = admit(Admission::Work);
+    assert_eq!(seen, (1, false));
+    let (seen, second) = admit(Admission::Work);
+    assert_eq!(seen, (2, false), "the first launch is pending");
+    // A new resume plan replaces the resumes only, never the admitted work.
+    hub.set_resuming(Vec::new());
+    assert_eq!(hub.live().pending, 2);
+    drop(first);
+    assert_eq!(hub.live().pending, 1);
+    assert!(second.is_some());
+    assert!(!hub.draining());
+    let (seen, none) = admit(Admission::Close);
+    assert_eq!((seen, none.is_none()), ((1, false), true));
+    assert!(hub.draining());
+    assert_eq!(
+        admit(Admission::None).0,
+        (1, true),
+        "nothing is admitted after an accepted stop"
+    );
+    drop(second);
+    assert_eq!(hub.live().pending, 0);
+}
+
+#[test]
+fn idle_exit_closes_admission_only_once_due() {
+    let (timer, _rx) = mpsc::channel();
+    let clock = Arc::new(DaemonClock::virtual_at(0));
+    let hub = Hub::with_idle(
+        IdleHook {
+            clock: Arc::clone(&clock),
+            timer,
+        },
+        0,
+        0,
+    );
+    assert!(!hub.close_if_idle());
+    assert!(!hub.draining());
+    clock.advance(60_000);
+    assert!(hub.close_if_idle());
+    assert!(hub.draining());
+}

@@ -44,8 +44,8 @@ pub const TERMINAL_KILL: &str = "terminal.kill";
 pub const TERMINAL_CLOSE: &str = "terminal.close";
 /// `terminal.attach` [`TerminalAttach`] → [`AttachResult`]; the stream's frames follow the result (PLAN §Attach).
 pub const TERMINAL_ATTACH: &str = "terminal.attach";
-/// `terminal.resume` [`TerminalTarget`] → [`TerminalInfo`]: a terminal that is not running starts again (D41;
-/// `conflict` while it runs).
+/// `terminal.resume` [`TerminalTarget`] → [`TerminalInfo`]: an agent that is not running starts again through its
+/// harness's resume argv (D41; `conflict` while it runs, `not_an_agent` for a shell or a command).
 pub const TERMINAL_RESUME: &str = "terminal.resume";
 /// `core.resume_all {}` → [`ResumedAll`]: leaves safe mode and resumes every `lost` / `stopped{safe_mode}` terminal.
 pub const CORE_RESUME_ALL: &str = "core.resume_all";

@@ -8,7 +8,6 @@
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
@@ -143,7 +142,6 @@ pub(crate) struct Shared {
     pub(crate) terminals: Terminals,
     pub(crate) info: DaemonInfo,
     pub(crate) cap: usize,
-    pub(crate) draining: AtomicBool,
     pub(crate) clock: Arc<DaemonClock>,
     /// The timer thread's inbox, when idle exit runs.
     timer: Option<Sender<Cmd<Deadline>>>,
@@ -218,7 +216,6 @@ impl Shared {
             hub,
             info: config.info,
             cap: config.queue_cap,
-            draining: AtomicBool::new(false),
             clock,
             timer,
             our_uid: platform::sys_euid(),
@@ -349,6 +346,8 @@ pub struct Lifecycle {
 pub struct Server {
     shared: Arc<Shared>,
     socket: PathBuf,
+    /// The bound socket until [`Server::open`] hands it to the accept thread.
+    listener: Option<Listener>,
     accept: Option<JoinHandle<()>>,
     timer: Option<JoinHandle<()>>,
     _lock: CoreLock,
@@ -367,25 +366,26 @@ impl Server {
             None,
             None,
         ));
-        Self::serve(lock, listener, shared, socket, None)
+        Self::opened(Self::serve(lock, listener, shared, socket, None)?)
     }
 
     /// [`Server::start`] for the daemon: the idle deadline (60 s after the load last became idle) is measured on
     /// `life.clock` by a timer thread that sleeps until it, and ends the daemon with [`StopKind::Idle`]. Pushed
     /// settings and display facts are kept in memory only.
     pub fn start_daemon(lock: CoreLock, config: Config, life: Lifecycle) -> io::Result<Server> {
-        Self::daemon(lock, config, life, None, None, None, Shell::off())
+        Self::opened(Self::daemon(lock, config, life, None, None, None, Shell::off())?)
     }
 
     /// [`Server::start_daemon`] with `core.json`: the settings and display facts it carries from previous runs
     /// apply from the start, and every changed push is committed to it.
     pub fn start_persisted(lock: CoreLock, config: Config, life: Lifecycle, core: Arc<CoreFile>) -> io::Result<Server> {
-        Self::daemon(lock, config, life, Some(core), None, None, Shell::off())
+        Self::opened(Self::daemon(lock, config, life, Some(core), None, None, Shell::off())?)
     }
 
     /// [`Server::start_persisted`] for `core serve`: new shells get the shell integration in `terms.0` (M1.T12)
     /// while the setting is on, terminals the login-shell `PATH` of the probe `terms.1`, `project.*` runs on
-    /// `projects` until [`Server::take_projects`], and `keeper` keeps a WSL distro running.
+    /// `projects` until [`Server::take_projects`], and `keeper` keeps a WSL distro running. Bound, it serves
+    /// nothing until [`Server::open`]: the start plans its resume first ([`Server::resume_start`]).
     pub fn start_core(
         lock: CoreLock,
         config: Config,
@@ -443,7 +443,7 @@ impl Server {
                 .spawn(move || {
                     timer::run(&mut inbox, |deadline| match deadline {
                         Deadline::Idle => {
-                            if shared.hub.idle_expired() {
+                            if shared.hub.close_if_idle() {
                                 tracing::info!("idle for 60 s with no live terminals and no clients; exiting");
                                 shared.request_stop(StopKind::Idle);
                             }
@@ -469,27 +469,40 @@ impl Server {
         timer: Option<JoinHandle<()>>,
     ) -> io::Result<Server> {
         shared.git.bind(&shared);
-        let accept = {
-            let shared = Arc::clone(&shared);
-            thread::Builder::new()
-                .name("zk-accept".to_owned())
-                .stack_size(CLIENT_STACK)
-                .spawn(move || accept_loop(&listener, &shared))
-        };
-        let mut server = Server {
+        Ok(Server {
             shared,
             socket,
+            listener: Some(listener),
             accept: None,
             timer,
             _lock: lock,
-        };
+        })
+    }
+
+    /// `server`, serving at once: every server but `core serve`'s, which opens once its resume is planned.
+    fn opened(mut server: Server) -> io::Result<Server> {
         // On error, dropping `server` stops the timer thread.
-        server.accept = Some(accept?);
+        server.open()?;
         Ok(server)
     }
 
-    /// Auto-resume at the daemon start, once bound (PLAN §Autostart 3.v): nothing in `safe_mode`. Until it has
-    /// planned, the lost terminals count as pending work (`Lifecycle::pending`).
+    /// Starts accepting connections: from now on requests are served. A no-op once open.
+    pub fn open(&mut self) -> io::Result<()> {
+        let Some(listener) = self.listener.take() else {
+            return Ok(());
+        };
+        let shared = Arc::clone(&self.shared);
+        let accept = thread::Builder::new()
+            .name("zk-accept".to_owned())
+            .stack_size(CLIENT_STACK)
+            .spawn(move || accept_loop(&listener, &shared))?;
+        self.accept = Some(accept);
+        Ok(())
+    }
+
+    /// Auto-resume at the daemon start, once bound and before [`Server::open`] serves (PLAN §Autostart 3.v), so no
+    /// request interleaves with the plan: nothing in `safe_mode`. Until it has planned, the lost terminals count as
+    /// pending work (`Lifecycle::pending`).
     pub fn resume_start(&self, safe_mode: bool) {
         self.shared.resumer.start(&self.shared, safe_mode);
     }
@@ -505,11 +518,12 @@ impl Server {
         self.shared.projects.lock().take()
     }
 
-    /// Closes admission: from now on every request is answered `busy` and no resume starts a program (one under way
-    /// has started when this returns).
+    /// Closes admission: from now on every request is answered `busy` and no program starts (one under way has
+    /// started when this returns, so the hang-up ends it).
     pub fn close_admission(&self) {
-        self.shared.draining.store(true, Ordering::Release);
+        self.shared.hub.close_admission();
         self.shared.git.stop();
+        self.shared.terminals.close_starts();
         self.shared.resumer.close();
     }
 
@@ -598,10 +612,11 @@ impl Server {
     }
 
     fn drain(&mut self) {
-        self.shared.draining.store(true, Ordering::Release);
+        self.shared.hub.close_admission();
         self.shared.git.stop();
         self.shared.usage.stop();
         self.shared.usage.flush();
+        self.shared.terminals.close_starts();
         self.shared.resumer.close();
         // A server dropped without a daemon drain (tests) still leaves no program running.
         self.shared.terminals.hang_up(&hang_up_reason(StopKind::Restart));
@@ -614,7 +629,7 @@ impl Server {
             }
         }
         if let Some(accept) = self.accept.take() {
-            // The accept thread checks `draining` after each accept; a connection of our own wakes it.
+            // The accept thread checks the hub's admission after each accept; a connection of our own wakes it.
             match platform::sys_connect(&self.socket) {
                 Ok(_) => {
                     if accept.join().is_err() {
@@ -648,7 +663,7 @@ fn accept_loop(listener: &Listener, shared: &Arc<Shared>) {
             Ok(stream) => stream,
             Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
             Err(err) => {
-                if shared.draining.load(Ordering::Acquire) {
+                if shared.hub.draining() {
                     return;
                 }
                 tracing::warn!(%err, "accept failed");
@@ -657,7 +672,7 @@ fn accept_loop(listener: &Listener, shared: &Arc<Shared>) {
                 continue;
             }
         };
-        if shared.draining.load(Ordering::Acquire) {
+        if shared.hub.draining() {
             let _ = platform::sys_shutdown(&stream);
             return;
         }
@@ -676,7 +691,7 @@ fn accept_loop(listener: &Listener, shared: &Arc<Shared>) {
 mod tests {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     use std::os::unix::net::{UnixListener, UnixStream};
-    use std::sync::atomic::AtomicU32;
+    use std::sync::atomic::{AtomicU32, Ordering};
 
     use zookeepr_proto::handshake::Persistence;
     use zookeepr_proto::mgmt::StartClass;

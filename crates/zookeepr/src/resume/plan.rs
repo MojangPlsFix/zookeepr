@@ -140,6 +140,37 @@ pub struct Plan {
     pub agents: Vec<TerminalId>,
 }
 
+impl Plan {
+    /// The state record `rec`, as stored when the plan is committed, takes: `stopped{reason}` for a stop, `backoff`
+    /// for a queued terminal whose retry is `deferred`, else `pending`. `None` when the plan leaves it, and when it
+    /// is no longer in the state it had in `planned`, the records the plan was made from (a resume, a stop or a
+    /// close came first): it keeps that newer state.
+    pub fn commit(
+        &self,
+        planned: &[TerminalRec],
+        rec: &TerminalRec,
+        deferred: impl Fn(&TerminalId) -> bool,
+    ) -> Option<TermState> {
+        planned
+            .iter()
+            .find(|read| read.id == rec.id)
+            .filter(|read| read.state == rec.state)?;
+        if let Some((_, reason)) = self.stops.iter().find(|(id, _)| *id == rec.id) {
+            return Some(TermState::Stopped {
+                reason: (*reason).to_owned(),
+            });
+        }
+        let queued = self.shells.iter().chain(&self.agents).any(|id| *id == rec.id);
+        queued.then(|| {
+            if deferred(&rec.id) {
+                TermState::Backoff
+            } else {
+                TermState::Pending
+            }
+        })
+    }
+}
+
 /// Whether `rec` takes part in a resume: `lost`, or (for `core.resume_all`) `stopped{safe_mode}`.
 pub fn resumable(rec: &TerminalRec, with_safe_mode: bool) -> bool {
     match &rec.state {

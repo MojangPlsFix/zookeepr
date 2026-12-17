@@ -4,7 +4,8 @@
 //! serialize, every git call stays within the runner's limit of two (AC-WTREE-14, AC-GIT-04); every reply is a
 //! well-formed envelope, `workspace.json` holds each worktree once, and a subscribed observer sees `seq` strictly
 //! increase. Then a create held open (`ZOOKEEPR_TEST_HOLD=worktree.create`) outlives its CLI's deadline and its
-//! client, and its result is fetched by op id (AC-CLI-07, AC-PROTO-15, AC-WTREE-15). Spawns (AC-AGENT-33),
+//! client, keeps `restart_if_idle` busy (D11), and its result is fetched by op id (AC-CLI-07, AC-PROTO-15,
+//! AC-WTREE-15). Spawns (AC-AGENT-33),
 //! `restart_if_idle` (AC-UPG-09) and `agent wait` (AC-CORE-50) join with their milestones.
 #![cfg(all(feature = "test-hooks", any(target_os = "linux", windows)))]
 
@@ -12,6 +13,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use serde_json::{Value, json};
+use zookeepr_proto::error::ErrorCode;
 use zookeepr_proto::msg::Reply;
 use zookeepr_testkit::repo::ran;
 use zookeepr_testkit::{CliOutput, GitFixture, Instance, PATIENCE, Repo, TestApp, wait_for};
@@ -228,6 +230,15 @@ fn held_create_outlives_its_client_and_is_fetched_by_op_id() {
     let mut app = TestApp::connect(&inst);
     let pending = app.ok("op.result", json!({"op": op}));
     assert_eq!(pending["state"], "pending", "{pending}");
+    // D11: the create is pending work from its admission until it ends, so `restart_if_idle` is `busy`.
+    match app.call("core.restart", json!({"if_idle": true})) {
+        Reply::Err(err) => {
+            assert_eq!(err.code, ErrorCode::Busy, "{err:?}");
+            let busy = err.busy.expect("the busy counts");
+            assert_eq!((busy.live_terminals, busy.pending), (0, 1));
+        }
+        other => panic!("restart accepted during a worktree create: {other:?}"),
+    }
     assert_eq!(
         app.ok("test.release", json!({"point": "worktree.create"}))["released"],
         true
