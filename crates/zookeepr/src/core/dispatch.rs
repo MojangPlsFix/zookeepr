@@ -17,7 +17,9 @@
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use zookeepr_proto::agent::{AGENT_SPAWN, AgentSpawn};
+use zookeepr_proto::agent::{
+    AGENT_LIST, AGENT_OUTPUT, AGENT_SEND, AGENT_SPAWN, AGENT_WAIT, AgentList, AgentSpawn, AgentWait,
+};
 use zookeepr_proto::error::{Busy, ErrorBody, ErrorCode};
 use zookeepr_proto::handshake::{Caller, ConnState, Handshake, HelloDecision, Role};
 use zookeepr_proto::ids::TerminalId;
@@ -54,25 +56,10 @@ pub const EVENTS_SUBSCRIBE: &str = "events.subscribe";
 #[cfg(feature = "test-hooks")]
 pub const TEST_CLOCK: &str = "test.clock";
 
+mod term_update;
 mod workspace;
+pub use term_update::*;
 pub use workspace::*;
-
-/// `terminal.update` [`TerminalUpdate`] → `{}`: moves and/or renames a tab; both persist (debounced).
-pub const TERMINAL_UPDATE: &str = "terminal.update";
-
-/// `terminal.update` params: `order` is the tab's new index among its worktree's tabs (clamped); `title` is the
-/// user's name for the tab, and an empty one clears it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
-pub struct TerminalUpdate {
-    pub id: TerminalId,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub order: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
-    /// `true`: the agent's latest result was seen (D39).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub seen: Option<bool>,
-}
 
 /// `test.clock` params.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
@@ -175,13 +162,17 @@ pub enum Method {
     SkillInstall,
     SkillRemove,
     AgentSpawn,
+    AgentList,
+    AgentSend,
+    AgentOutput,
+    AgentWait,
     Notify,
     TerminalResume,
     CoreResumeAll,
 }
 
 /// The handler table: wire name → method. `test.clock` joins it in `test-hooks` builds only ([`Method::route`]).
-pub const METHODS: [(&str, Method); 43] = [
+pub const METHODS: [(&str, Method); 47] = [
     (CORE_STATUS, Method::CoreStatus),
     (CORE_STOP, Method::CoreStop),
     (CORE_RESTART, Method::CoreRestart),
@@ -222,6 +213,10 @@ pub const METHODS: [(&str, Method); 43] = [
     (SKILL_INSTALL, Method::SkillInstall),
     (SKILL_REMOVE, Method::SkillRemove),
     (AGENT_SPAWN, Method::AgentSpawn),
+    (AGENT_LIST, Method::AgentList),
+    (AGENT_SEND, Method::AgentSend),
+    (AGENT_OUTPUT, Method::AgentOutput),
+    (AGENT_WAIT, Method::AgentWait),
     (NOTIFY, Method::Notify),
     (TERMINAL_RESUME, Method::TerminalResume),
     (CORE_RESUME_ALL, Method::CoreResumeAll),
@@ -337,6 +332,14 @@ pub enum TermOp {
         by: Creator,
         caller: Caller,
     },
+    /// `agent.list`; the scope's selectors resolve against `caller`.
+    AgentList(AgentList, Caller),
+    /// `agent.send`: `terminal.send` for agents.
+    AgentSend(TerminalSend),
+    /// `agent.output`: `terminal.read` for agents.
+    AgentOutput(TerminalRead),
+    /// `agent.wait --until turn-end`.
+    AgentWait(AgentWait),
     Attach(TerminalAttach),
     Update(TerminalUpdate),
     /// `terminal.resume`.
@@ -662,6 +665,16 @@ fn on_request(conn: &Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
             },
             Err(err) => send(req.id, Err(err)),
         },
+        Method::AgentList => match req.params::<AgentList>() {
+            Ok(params) => Action::Terminal {
+                id: req.id,
+                op: TermOp::AgentList(params, caller(conn)),
+            },
+            Err(err) => send(req.id, Err(err)),
+        },
+        Method::AgentSend => terminal(req, TermOp::AgentSend),
+        Method::AgentOutput => terminal(req, TermOp::AgentOutput),
+        Method::AgentWait => terminal(req, TermOp::AgentWait),
         Method::TerminalRead => terminal(req, TermOp::Read),
         Method::TerminalKill => terminal(req, TermOp::Kill),
         Method::TerminalClose => terminal(req, TermOp::Close),

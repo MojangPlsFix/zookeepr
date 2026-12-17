@@ -26,6 +26,11 @@ fn instance() -> Instance {
     git_fixture::serve(Instance::builder().git_shim())
 }
 
+/// [`instance`] with a fake `claude` for `worktree create --agent claude`.
+fn agent_instance() -> Instance {
+    git_fixture::serve(Instance::builder().git_shim().fake_harnesses(&["claude"]))
+}
+
 #[track_caller]
 fn ok(inst: &Instance, args: &[&str]) -> Value {
     inst.cli().args(args.iter().copied()).run().assert_ok().clone()
@@ -138,16 +143,21 @@ fn status_turn(inst: &Instance, app: &mut TestApp, cwd: &Path) {
 #[test]
 fn nothing_written_without_explicit_install() {
     // AC-SKILL-11.
-    let inst = instance();
+    let inst = agent_instance();
     let skills = inst.path("skills");
     let repo = project(&inst);
-    ok(&inst, &["worktree", "create", "feat", "--project", "app"]);
+    let created = ok(
+        &inst,
+        &["worktree", "create", "feat", "--project", "app", "--agent", "claude"],
+    );
+    assert!(created["agent_terminal"].is_string(), "{created}");
     let mut app = TestApp::connect(&inst);
     assert_eq!(app.ok("core.settings", json!({})), json!({}));
     let worktree = repo.root.parent().unwrap().join("app.worktrees").join("feat");
     status_turn(&inst, &mut app, &worktree);
-    // The guide itself is M3.C4's; whatever it prints, it writes nothing.
-    inst.cli().arg("skill").run();
+    let guide = inst.cli().arg("skill").run();
+    assert_eq!(guide.exit, 0, "{guide:?}");
+    assert!(guide.stdout.starts_with("# zookeepr agent guide"), "{guide:?}");
     let status = app.ok("skill.status", json!({}));
     drop(app);
     restart(&inst);
@@ -456,13 +466,17 @@ fn unwritable_root_fails_only_that_target() {
 
 #[test]
 fn repos_never_touched() {
-    // AC-SKILL-08. `worktree create --agent claude` joins with M3.A12; a status turn runs in the worktree here.
-    let inst = instance();
+    // AC-SKILL-08.
+    let inst = agent_instance();
     let repo = project(&inst);
     let porcelain = |dir: &Path| repo.git(dir, &["status", "--porcelain", "--ignored"]);
     let base = repo.root.parent().unwrap().to_owned();
     let main_before = porcelain(&repo.root);
-    ok(&inst, &["worktree", "create", "feat", "--project", "app"]);
+    let created = ok(
+        &inst,
+        &["worktree", "create", "feat", "--project", "app", "--agent", "claude"],
+    );
+    assert!(created["agent_terminal"].is_string(), "{created}");
     let worktree = base.join("app.worktrees").join("feat");
     let wt_before = porcelain(&worktree);
     let before = tree(&base);

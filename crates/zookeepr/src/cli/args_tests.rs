@@ -41,8 +41,14 @@ fn planned(argv: &[&str]) -> Plan {
 fn wired(argv: &[&str]) -> (&'static str, Value) {
     match planned(argv) {
         Plan::Wire(Call { method, params }) => (method, params),
-        Plan::Core(cmd) => panic!("{argv:?} planned {cmd:?}"),
+        other => panic!("{argv:?} planned {other:?}"),
     }
+}
+
+#[test]
+fn bare_skill_is_the_daemon_free_guide() {
+    // AC-CLI-34: the guide is never a request.
+    assert_eq!(planned(&["skill"]), Plan::Guide);
 }
 
 #[test]

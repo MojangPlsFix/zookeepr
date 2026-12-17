@@ -21,6 +21,7 @@ use zookeepr_proto::model::{ProjectView, TermKind, TerminalRec, Worktree};
 use zookeepr_proto::msg::{EventBody, Response, ResumedAll};
 
 use super::agent_ops;
+use super::agent_verbs;
 use super::fs_list;
 use super::hub::ClientId;
 use super::platform::{self, Stream};
@@ -707,6 +708,15 @@ fn terminal(
             result(request, term_ops::send(shared, &params))
         }),
         TermOp::Read(params) => reply(queue, result(request, terminals.read(&params))),
+        TermOp::AgentList(params, caller) => reply(queue, result(request, agent_verbs::list(shared, &params, &caller))),
+        TermOp::AgentSend(params) => offload(id, request, queue, shared, move |shared| {
+            result(request, agent_verbs::send(shared, &params))
+        }),
+        TermOp::AgentOutput(params) => reply(queue, result(request, agent_verbs::output(shared, &params))),
+        // Off the reader: a waiter blocks until the turn ends or its timeout.
+        TermOp::AgentWait(params) => offload(id, request, queue, shared, move |shared| {
+            result(request, agent_verbs::wait(shared, &params))
+        }),
         // Off the reader: an agent's resume plan may wait for the login shell's PATH.
         TermOp::Resume(params) => offload(id, request, queue, shared, move |shared| {
             result(request, shared.resumer.resume_one(shared, &params.id))

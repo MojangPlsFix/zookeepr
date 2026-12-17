@@ -65,11 +65,17 @@ where
         Err(err) => return usage(&err),
     };
     let cwd = std::env::current_dir().ok();
+    let plan = args::plan(cli.noun, cwd.as_deref().unwrap_or(&PathBuf::new()));
+    if plan == Plan::Guide {
+        // Plain text, the same for a pipe and a terminal; a closed stdout leaves only the exit code.
+        let _ = std::io::stdout().lock().write_all(crate::skill::GUIDE.as_bytes());
+        return EXIT_OK;
+    }
     let layout = match crate::layout::resolve_current() {
         Ok(layout) => layout,
         Err(err) => return print(&Err(ErrorBody::new(ErrorCode::Unavailable, err.to_string()))),
     };
-    match args::plan(cli.noun, cwd.as_deref().unwrap_or(&PathBuf::new())) {
+    match plan {
         Plan::Core(cmd) => {
             tracing::debug!(?cmd, socket = %layout.socket.display(), "core management command");
             client::run(&layout, cmd)
@@ -86,6 +92,7 @@ where
                 .and_then(|exe| session::call(&layout, &call, caller, &exe));
             print(&outcome)
         }
+        Plan::Guide => EXIT_OK,
     }
 }
 

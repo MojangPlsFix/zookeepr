@@ -444,6 +444,7 @@ impl Server {
                         Deadline::Keeper => shared.keeper.tick(&shared),
                         Deadline::Git => shared.git.tick(&shared),
                         Deadline::Resume => Resumer::wake(&shared),
+                        Deadline::Wait => shared.hub.wait_due(shared.clock.mono_ms()),
                     });
                 })?
         };

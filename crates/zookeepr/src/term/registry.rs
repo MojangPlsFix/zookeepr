@@ -843,6 +843,10 @@ mod codex;
 #[path = "registry_send.rs"]
 mod send;
 
+#[path = "registry_agent.rs"]
+mod agent;
+pub use agent::AgentState;
+
 /// `terminal.kill`, `terminal.close`, discards and the hang-up.
 #[path = "registry_end.rs"]
 mod end;

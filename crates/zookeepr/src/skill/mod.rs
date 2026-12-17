@@ -34,6 +34,9 @@ const SEAL_TAIL: &str = " -->\n";
 /// The stub's source; it keeps the [`MARKER`] line.
 const SOURCE: &str = include_str!("SKILL.md");
 
+/// The guide `zookeepr skill` prints (M3.C4): version-matched, read from this binary, never from the daemon.
+pub const GUIDE: &str = include_str!("GUIDE.md");
+
 /// The file this build installs.
 pub fn stub() -> String {
     seal(SOURCE)

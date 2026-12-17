@@ -50,6 +50,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Agent skills page (rail settings button, palette action "Manage agent skills"): per environment, the Claude Code
   and Codex / Pi / omp skill files with their status (Not installed, Installed, Update available, Modified by you)
   and Install, Update or Remove; files you modified are never written. A stopped WSL distro only offers to start it.
+- `zookeepr agent list|send|output|wait|resume`: list agents with state, session id and a `session_ambiguous`
+  label for a Codex resume without a captured id; send to and read an agent (`not_an_agent` for anything else); wait
+  for an agent's turn to end (`--until turn-end`, 110 s check-ins) and learn whether it finished, failed, was
+  interrupted, needs a person (`blocked`) or exited.
+- `zookeepr skill` prints the agent guide from the binary, with no daemon involved.
 - Agent status in the app: each agent tab shows its harness icon and a status glyph (working, blocked, done,
   idle, an unseen error, resuming) in the Signal colours; hovering the glyph shows the state and the agent's
   message. Worktree rows show the most urgent status of their tabs, a collapsed project shows how many of its

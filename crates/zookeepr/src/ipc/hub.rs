@@ -41,6 +41,8 @@ pub(crate) enum Deadline {
     Git,
     /// The auto-resume schedule is due (`ipc::resumer`).
     Resume,
+    /// An `agent wait` timeout is due (`ipc::agent_ops`).
+    Wait,
 }
 
 /// Idle-exit wiring: the clock the deadline is measured on and the timer thread that sleeps until it.
@@ -186,10 +188,51 @@ impl Registry {
     }
 }
 
+/// A counter that moves whenever a terminal's record or status changes or a timeout falls due, and wakes the
+/// `agent wait`ers: each reads it before it looks at its agents, so a change between the look and the wait is
+/// not lost.
+#[derive(Default)]
+pub(crate) struct Pulse {
+    count: Mutex<u64>,
+    moved: Condvar,
+}
+
+impl Pulse {
+    pub(crate) fn now(&self) -> u64 {
+        *self.count.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn bump(&self) {
+        *self.count.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+        self.moved.notify_all();
+    }
+
+    /// Blocks until the count is past `seen`, or `limit` has passed (`None`: no limit).
+    pub(crate) fn wait_past(&self, seen: u64, limit: Option<std::time::Duration>) {
+        let guard = self.count.lock().unwrap_or_else(PoisonError::into_inner);
+        match limit {
+            Some(limit) => drop(
+                self.moved
+                    .wait_timeout_while(guard, limit, |count| *count <= seen)
+                    .unwrap_or_else(PoisonError::into_inner),
+            ),
+            None => drop(
+                self.moved
+                    .wait_while(guard, |count| *count <= seen)
+                    .unwrap_or_else(PoisonError::into_inner),
+            ),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Hub {
     reg: Mutex<Registry>,
     changed: Condvar,
+    /// Moves on every terminal change (`agent wait`).
+    pub(crate) pulse: Pulse,
+    /// The timeouts (ms on the daemon clock) of the `agent wait`s in progress; the timer holds the earliest.
+    waits: Mutex<Vec<u64>>,
 }
 
 impl Hub {
@@ -210,6 +253,8 @@ impl Hub {
         Self {
             reg: Mutex::new(reg),
             changed: Condvar::new(),
+            pulse: Pulse::default(),
+            waits: Mutex::default(),
         }
     }
 
@@ -391,7 +436,54 @@ impl Hub {
     /// Publishes one event to every subscriber under the next `seq`, encoded once. A subscriber whose queue
     /// overflows is shut down and unsubscribed; the others are unaffected. Returns the event's `seq`.
     pub(crate) fn publish(&self, body: &EventBody) -> u64 {
-        self.lock().broadcast(body)
+        let seq = self.lock().broadcast(body);
+        if matches!(
+            body,
+            EventBody::Status { .. } | EventBody::Upsert { .. } | EventBody::Remove { .. }
+        ) {
+            self.pulse.bump();
+        }
+        seq
+    }
+
+    /// Arms the timer for the earliest `agent wait` timeout after `after_ms` (none: cancels it).
+    fn arm_wait(&self, after_ms: u64) {
+        let at_ms = self
+            .waits
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .copied()
+            .filter(|&at| at > after_ms)
+            .min();
+        let reg = self.lock();
+        let Some(idle) = &reg.idle else { return };
+        let cmd = at_ms.map_or(Cmd::Cancel(Deadline::Wait), |at| Cmd::Arm(Deadline::Wait, at));
+        // A send fails only while the server shuts down.
+        let _ = idle.hook.timer.send(cmd);
+    }
+
+    /// An `agent wait` that gives up at `at_ms` begins.
+    pub(crate) fn wait_begin(&self, at_ms: u64) {
+        self.waits.lock().unwrap_or_else(PoisonError::into_inner).push(at_ms);
+        self.arm_wait(0);
+    }
+
+    /// The `agent wait` that gave up at `at_ms` is over.
+    pub(crate) fn wait_end(&self, at_ms: u64) {
+        {
+            let mut waits = self.waits.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(at) = waits.iter().position(|&w| w == at_ms) {
+                waits.swap_remove(at);
+            }
+        }
+        self.arm_wait(0);
+    }
+
+    /// The timer reached an `agent wait` timeout: wakes the waiters and keeps the timer on the next one.
+    pub(crate) fn wait_due(&self, now_ms: u64) {
+        self.pulse.bump();
+        self.arm_wait(now_ms);
     }
 
     /// Arms `deadline` on the timer thread at `at`. Without a timer thread (a server without idle exit) nothing

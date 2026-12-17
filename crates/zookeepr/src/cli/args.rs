@@ -63,9 +63,11 @@ pub enum Noun {
         #[arg(long)]
         title: Option<String>,
     },
-    /// The agent skill guide.
-    #[command(subcommand)]
-    Skill(SkillCmd),
+    /// Print the agent guide; `install` and `remove` manage the skill stub.
+    Skill {
+        #[command(subcommand)]
+        cmd: Option<SkillCmd>,
+    },
     /// The core daemon: status, stop, restart.
     #[command(subcommand)]
     Core(CoreVerb),
@@ -380,6 +382,8 @@ pub enum Plan {
     Wire(Call),
     /// A management-envelope command; never autostarts.
     Core(CoreCmd),
+    /// `skill`: the guide as plain text, from this binary; no daemon, socket or layout is touched.
+    Guide,
 }
 
 /// `path` as an absolute path in the caller's environment; a relative one joins `cwd` without its `.` segments.
@@ -445,10 +449,13 @@ pub fn plan(noun: Noun, cwd: &Path) -> Plan {
             "notify",
             fields([("title", text(title)), ("body", Some(Value::String(body)))]),
         ),
-        Noun::Skill(SkillCmd::Install { target }) => {
-            wire("skill.install", fields([("target", target.and_then(choice))]))
-        }
-        Noun::Skill(SkillCmd::Remove { target }) => wire("skill.remove", fields([("target", target.and_then(choice))])),
+        Noun::Skill { cmd: None } => Plan::Guide,
+        Noun::Skill {
+            cmd: Some(SkillCmd::Install { target }),
+        } => wire("skill.install", fields([("target", target.and_then(choice))])),
+        Noun::Skill {
+            cmd: Some(SkillCmd::Remove { target }),
+        } => wire("skill.remove", fields([("target", target.and_then(choice))])),
         Noun::Core(CoreVerb::Status) => Plan::Core(CoreCmd::Status),
         Noun::Core(CoreVerb::Stop) => Plan::Core(CoreCmd::Stop),
         Noun::Core(CoreVerb::Restart { if_idle }) => Plan::Core(CoreCmd::Restart { if_idle }),
