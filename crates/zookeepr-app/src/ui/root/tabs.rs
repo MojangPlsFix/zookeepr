@@ -474,9 +474,30 @@ impl RootView {
             Some(worktree) => Place::Worktree(worktree),
             None => Place::Cwd(place),
         };
-        if conn.spawn_agent(&harness, Some(place)) {
-            conn.close_terminal(id);
-        }
+        // The failed tab goes once the spawn is answered ok (session.rs); a refusal keeps it.
+        self.open_agent_tab(&harness, Some(place), Some(id.to_owned()), window, cx);
+    }
+
+    /// `agent.spawn` behind a pending tab, selected and focused at once like [`Self::open_tab`]: keys typed before
+    /// the agent exists wait in it, never reaching the previous tab. `replaces` is a failed tab closed once the
+    /// spawn succeeds. False when nothing was sent.
+    fn open_agent_tab(
+        &mut self,
+        harness: &str,
+        place: Option<Place<'_>>,
+        replaces: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(s) = self.session.as_mut() else { return false };
+        let env = s.selected;
+        let Some(request) = s.envs[env].spawn_agent(harness, place) else {
+            return false;
+        };
+        let key = s.pending.open_agent(env, request, s.active.clone(), replaces);
+        self.select_tab(Some(key), window, cx);
+        self.refresh_tabs(window, cx);
+        true
     }
 
     /// `agent.next_blocked`: shows the next blocked agent of any connected environment, oldest first.
@@ -500,9 +521,8 @@ impl RootView {
             return;
         }
         let selected = self.projects.read(cx).tree().selected_id().map(str::to_owned);
-        let Some(s) = self.session.as_mut() else { return };
         let place = selected.as_deref().map(Place::Worktree);
-        s.envs[s.selected].spawn_agent(harness.id(), place);
+        self.open_agent_tab(harness.id(), place, None, window, cx);
     }
 
     /// A quick-launch chord or palette action: the program's tab at once when the core reports it, else the

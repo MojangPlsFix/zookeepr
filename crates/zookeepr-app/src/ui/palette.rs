@@ -130,6 +130,12 @@ impl PaletteView {
         outcome
     }
 
+    /// The core's programs changed: the open new-tab chooser lists `items`.
+    pub fn replace_chooser(&mut self, items: Vec<PaletteItem>, cx: &mut Context<Self>) {
+        self.palette.replace_chooser(items);
+        cx.notify();
+    }
+
     /// `worktree.branches` for `project` failed: a held or later Create shows `message`.
     pub fn branches_failed(&mut self, project: &str, message: &str, cx: &mut Context<Self>) {
         self.palette.branches_failed(project, message);

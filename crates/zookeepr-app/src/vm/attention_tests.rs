@@ -184,13 +184,15 @@ fn one_toast_per_terminal_per_5s() {
     let anon = notify(None, Some("CI"), "green");
     assert!(n.on_notify(UBUNTU, &anon, facts(None, 0)).is_some());
     assert!(n.on_notify(UBUNTU, &anon, facts(None, 4_999)).is_none());
-    // `attention` is the daemon's decision and always shows; it then limits the terminal's `notify`.
+    // An `attention` limits the terminal's `notify`, and a `notify` its `attention`: both orders.
     let blocked = attention("t_logincodex", AttentionReason::Blocked);
     assert!(n.on_attention(UBUNTU, &blocked, facts(Some(&all[2]), 10_000)).is_some());
-    assert!(n.on_attention(UBUNTU, &blocked, facts(Some(&all[2]), 10_001)).is_some());
+    assert!(n.on_attention(UBUNTU, &blocked, facts(Some(&all[2]), 14_999)).is_none());
     let after = notify(Some("t_logincodex"), None, "x");
-    assert!(n.on_notify(UBUNTU, &after, facts(Some(&all[2]), 15_000)).is_none());
-    assert!(n.on_notify(UBUNTU, &after, facts(Some(&all[2]), 15_001)).is_some());
+    assert!(n.on_notify(UBUNTU, &after, facts(Some(&all[2]), 14_999)).is_none());
+    assert!(n.on_notify(UBUNTU, &after, facts(Some(&all[2]), 15_000)).is_some());
+    assert!(n.on_attention(UBUNTU, &blocked, facts(Some(&all[2]), 19_999)).is_none());
+    assert!(n.on_attention(UBUNTU, &blocked, facts(Some(&all[2]), 20_000)).is_some());
 }
 
 /// AC-NOTIF-07, AC-TRAY-16: `notify.os_toasts = false` raises no toast for any trigger and records nothing.
@@ -362,7 +364,7 @@ fn toast_text_sanitised() {
         );
     }
     s.title = "\u{202E}".into();
-    let bare = n.on_attention(UBUNTU, &attention("t_1", AttentionReason::Done), facts(Some(&s), 0));
+    let bare = n.on_attention(UBUNTU, &attention("t_1", AttentionReason::Done), facts(Some(&s), 5_000));
     assert_eq!(
         bare.map(|t| (t.title, t.body)),
         Some(("ui -mockups is done".into(), "Codex".into()))
@@ -392,14 +394,72 @@ fn notify_title_falls_back_to_label_then_app_name() {
     assert_eq!(anon.map(|t| t.title), Some("zookeepr".into()));
 }
 
-/// A terminal the app does not list (yet) raises no `attention` toast: there is nothing to name or open.
+/// A terminal the app does not list (yet) raises no `attention` toast at once (nothing to name or open); the
+/// event waits and raises its toast when the terminal is listed, unless that takes `DEFER_MS` or more.
 #[test]
-fn unlisted_terminal_raises_no_attention_toast() {
+fn attention_before_the_tab_is_listed_waits_for_it() {
+    let all = c3();
     let mut n = notifier();
-    assert_eq!(
-        n.on_attention(UBUNTU, &attention("t_x", AttentionReason::Blocked), facts(None, 0)),
-        None
-    );
+    let blocked = attention("t_logincodex", AttentionReason::Blocked);
+    assert_eq!(n.on_attention(UBUNTU, &blocked, facts(None, 1_000)), None);
+    assert!(n.has_deferred());
+    // Still unlisted: it keeps waiting from its first arrival, not from this check.
+    assert!(n.retry_deferred(|_, _| facts(None, 5_000)).is_empty());
+    assert!(n.has_deferred());
+    let toasts = n.retry_deferred(|_, _| facts(Some(&all[2]), 10_999));
+    assert_eq!(toasts.len(), 1);
+    assert_eq!(toasts[0].title, "Login rework needs input");
+    assert!(!n.has_deferred());
+    // Too late: dropped.
+    assert_eq!(n.on_attention(UBUNTU, &blocked, facts(None, 20_000)), None);
+    assert!(n.retry_deferred(|_, _| facts(Some(&all[2]), 30_000)).is_empty());
+    assert!(!n.has_deferred());
+    // A watched or disabled one is never kept; a second one of the terminal replaces the first.
+    let quiet = Facts {
+        watched: true,
+        ..facts(None, 0)
+    };
+    assert_eq!(n.on_attention(UBUNTU, &blocked, quiet), None);
+    assert!(!n.has_deferred());
+    assert_eq!(n.on_attention(UBUNTU, &blocked, facts(None, 40_000)), None);
+    assert_eq!(n.on_attention(UBUNTU, &blocked, facts(None, 40_100)), None);
+    assert_eq!(n.retry_deferred(|_, _| facts(Some(&all[2]), 40_200)).len(), 1);
+}
+
+/// The same terminal id in two environments waits twice; two events of one terminal and environment wait once.
+#[test]
+fn deferred_attention_is_kept_per_environment_and_terminal() {
+    let all = c3();
+    let mut n = notifier();
+    let blocked = attention("t_logincodex", AttentionReason::Blocked);
+    assert_eq!(n.on_attention(UBUNTU, &blocked, facts(None, 0)), None);
+    assert_eq!(n.on_attention(NATIVE, &blocked, facts(None, 0)), None);
+    assert_eq!(n.on_attention(NATIVE, &blocked, facts(None, 1)), None);
+    let mut seen = Vec::new();
+    let toasts = n.retry_deferred(|env, _| {
+        seen.push(env.to_owned());
+        facts(Some(&all[2]), 2)
+    });
+    assert_eq!(toasts.len(), 2);
+    assert_eq!(seen, [UBUNTU, NATIVE]);
+}
+
+/// The wait for an unlisted terminal holds a bounded number of events: the oldest goes first.
+#[test]
+fn deferred_attention_is_bounded() {
+    let all = c3();
+    let mut n = notifier();
+    for i in 0..20 {
+        let ev = attention(&format!("t_x{i}"), AttentionReason::Blocked);
+        assert_eq!(n.on_attention(UBUNTU, &ev, facts(None, 0)), None);
+    }
+    let mut seen = Vec::new();
+    let toasts = n.retry_deferred(|_, a| {
+        seen.push(a.terminal.as_str().to_owned());
+        facts(Some(&all[2]), 1)
+    });
+    assert_eq!(toasts.len(), 16);
+    assert_eq!(seen.first().map(String::as_str), Some("t_x4"));
 }
 
 /// AC-TRAY-17: the templates are ui-spec's `[copy]` strings, and the `s-notify` toasts #1–#5 (the `attention`
@@ -418,9 +478,13 @@ fn ac_tray_17_payloads_follow_the_copy_templates() {
     t.env_label = "{env}".into();
     let mut n = notifier();
     let mut templates = Vec::new();
-    for reason in [AttentionReason::Blocked, AttentionReason::Error, AttentionReason::Done] {
+    for (at, reason) in [
+        (0, AttentionReason::Blocked),
+        (5_000, AttentionReason::Error),
+        (10_000, AttentionReason::Done),
+    ] {
         let toast = n
-            .on_attention(UBUNTU, &attention("t_t", reason), facts(Some(&t), 0))
+            .on_attention(UBUNTU, &attention("t_t", reason), facts(Some(&t), at))
             .expect("toast");
         templates.push(toast.title);
         assert_eq!(toast.body, spec_copy("toast_body"));

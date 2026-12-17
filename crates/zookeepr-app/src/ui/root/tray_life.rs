@@ -167,6 +167,7 @@ impl RootView {
                 self.apply_headless(incoming.env, update, cx);
             }
         }
+        self.flush_deferred_toasts(false, cx);
     }
 
     /// One update while tray-only. What only a window shows (phase, tabs, streams) is rebuilt when one is bound.

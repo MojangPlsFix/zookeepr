@@ -383,6 +383,19 @@ impl Palette {
         }
     }
 
+    /// The open new-tab chooser lists `items` now (the core's programs changed): the row that was selected stays
+    /// selected while it is still there, else the first is. Any other step is left alone.
+    pub fn replace_chooser(&mut self, items: Vec<PaletteItem>) {
+        if self.mode != Mode::NewTab {
+            return;
+        }
+        let held = self.selected().map(|i| i.id.to_string());
+        self.set_items(items);
+        if let Some(held) = held {
+            self.select(&held);
+        }
+    }
+
     /// Moves the selection, stopping at the last row; ↑ from the first row of a field-first step returns to the
     /// field.
     pub fn move_selection(&mut self, down: bool) {
@@ -577,6 +590,20 @@ mod tests {
             .map(Group::slug),
             ["choices", "actions", "worktrees", "local", "remote"]
         );
+    }
+
+    #[test]
+    fn a_chooser_refresh_keeps_a_still_listed_selection() {
+        let mut p = Palette::open(Mode::NewTab, items(&["harness:shell", "harness:codex", "harness:pi"]));
+        p.select("harness:codex");
+        p.replace_chooser(items(&["harness:shell", "harness:claude", "harness:codex"]));
+        assert_eq!(p.items().len(), 3);
+        assert_eq!(p.selected().map(|i| i.id.to_string()).as_deref(), Some("harness:codex"));
+        p.replace_chooser(items(&["harness:shell", "harness:claude"]));
+        assert_eq!(p.selected().map(|i| i.id.to_string()).as_deref(), Some("harness:shell"));
+        let mut other = Palette::open(Mode::Commands, items(&["a"]));
+        other.replace_chooser(items(&["b", "c"]));
+        assert_eq!(other.items().len(), 1, "another step is left alone");
     }
 
     #[test]

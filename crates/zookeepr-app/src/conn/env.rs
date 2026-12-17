@@ -90,6 +90,10 @@ enum Pending {
     TerminalNew {
         request: u64,
     },
+    /// `agent.spawn`, answered like `terminal.new` for `request`.
+    AgentSpawn {
+        request: u64,
+    },
     Attach {
         terminal: String,
     },
@@ -149,6 +153,16 @@ pub enum SkillCall {
     Install(SkillTarget),
     /// `skill.remove {target}`.
     Remove(SkillTarget),
+}
+
+impl SkillCall {
+    /// The target a write names; none for a status read.
+    pub const fn target(self) -> Option<SkillTarget> {
+        match self {
+            SkillCall::Status => None,
+            SkillCall::Install(target) | SkillCall::Remove(target) => Some(target),
+        }
+    }
 }
 
 /// What changed, for the root view.
@@ -608,11 +622,12 @@ impl EnvConn {
         self.live_request(TERMINAL_RESUME, json!({ "id": id }), Pending::Fire)
     }
 
-    /// `agent.spawn` of `harness` in `place` (the core's default without one) with `focus`: a new agent tab the core asks the app to show.
-    pub fn spawn_agent(&mut self, harness: &str, place: Option<Place<'_>>) -> bool {
+    /// `agent.spawn` of `harness` in `place` (the core's default without one): a new agent tab the app shows
+    /// itself, behind a pending tab; the request id its answer ([`Update::TerminalCreated`] or
+    /// [`Update::TerminalNewFailed`]) names, `None` when nothing was sent.
+    pub fn spawn_agent(&mut self, harness: &str, place: Option<Place<'_>>) -> Option<u64> {
         let mut params = AgentSpawn {
             harness: harness.to_owned(),
-            focus: true,
             ..AgentSpawn::default()
         };
         match place {
@@ -621,7 +636,9 @@ impl EnvConn {
             None => {}
         }
         let params = serde_json::to_value(params).unwrap_or(Value::Null);
-        self.live_request(AGENT_SPAWN, params, Pending::Fire)
+        let request = self.next_id;
+        self.live_request(AGENT_SPAWN, params, Pending::AgentSpawn { request })
+            .then_some(request)
     }
 
     /// `skill.status {}`, `skill.install {target}` or `skill.remove {target}`; the answer comes as

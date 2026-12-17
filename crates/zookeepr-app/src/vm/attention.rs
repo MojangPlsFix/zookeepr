@@ -36,6 +36,10 @@ pub const APP_NAME: &str = crate::vm::tray::TITLE;
 pub const RATE_LIMIT_MS: u64 = 5_000;
 /// Clicks resolve for this many recent toasts; older ones have long left the screen.
 pub const KEPT: usize = 64;
+/// An `attention` for a terminal the app does not list yet waits this long (ms) for its listing.
+pub const DEFER_MS: u64 = 10_000;
+/// At most this many unlisted terminals' `attention` events wait.
+const DEFERRED: usize = 16;
 
 /// What raised a toast.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -160,6 +164,8 @@ pub struct Notifier {
     last: HashMap<(String, Option<String>), u64>,
     /// `(id, env, terminal)` of the last [`KEPT`] toasts.
     shown: VecDeque<(u64, String, Option<String>)>,
+    /// `attention` events that arrived before their terminal was listed: `(env, event, arrival ms)`.
+    deferred: Vec<(String, Attention, u64)>,
 }
 
 impl Notifier {
@@ -169,16 +175,56 @@ impl Notifier {
             next: 0,
             last: HashMap::new(),
             shown: VecDeque::new(),
+            deferred: Vec::new(),
         }
     }
 
+    /// Whether an `attention` waits for its terminal to be listed.
+    pub fn has_deferred(&self) -> bool {
+        !self.deferred.is_empty()
+    }
+
+    /// Delivers the deferred `attention` events whose terminal is listed now; `facts_of` reads the facts of one
+    /// event. Those still unlisted wait, until [`DEFER_MS`] passed.
+    pub fn retry_deferred<'a>(&mut self, mut facts_of: impl FnMut(&str, &Attention) -> Facts<'a>) -> Vec<Toast> {
+        let mut toasts = Vec::new();
+        for (env, attention, at) in std::mem::take(&mut self.deferred) {
+            let facts = facts_of(&env, &attention);
+            if facts.now_ms.saturating_sub(at) >= DEFER_MS {
+                continue;
+            }
+            // Unlisted again: `on_attention` puts it back with its first arrival time.
+            let waiting = self.deferred.len();
+            toasts.extend(self.on_attention(&env, &attention, facts));
+            if let Some(kept) = self.deferred.get_mut(waiting) {
+                kept.2 = at;
+            }
+        }
+        toasts
+    }
+
+    fn limited(&self, env: &str, terminal: Option<&str>, now_ms: u64) -> bool {
+        self.last
+            .get(&(env.to_owned(), terminal.map(str::to_owned)))
+            .is_some_and(|&at| now_ms.saturating_sub(at) < RATE_LIMIT_MS)
+    }
+
     /// The toast for the daemon's `attention` event in `env`, unless toasts are off, the tab is watched or the
-    /// terminal is not listed.
+    /// terminal had a toast less than 5 s ago. A terminal not listed yet defers the event until it is
+    /// ([`Self::retry_deferred`]).
     pub fn on_attention(&mut self, env: &str, attention: &Attention, facts: Facts<'_>) -> Option<Toast> {
-        if facts.quiet() {
+        if facts.quiet() || self.limited(env, Some(attention.terminal.as_str()), facts.now_ms) {
             return None;
         }
-        let session = facts.session?;
+        let Some(session) = facts.session else {
+            self.deferred
+                .retain(|(e, a, _)| !(e == env && a.terminal == attention.terminal));
+            if self.deferred.len() == DEFERRED {
+                self.deferred.remove(0);
+            }
+            self.deferred.push((env.to_owned(), attention.clone(), facts.now_ms));
+            return None;
+        };
         let kind = match attention.reason {
             AttentionReason::Blocked => Kind::Blocked,
             AttentionReason::Error => Kind::Error,
@@ -197,12 +243,7 @@ impl Notifier {
     /// unless toasts are off, the tab is watched or its terminal had a toast less than 5 s ago.
     pub fn on_notify(&mut self, env: &str, notify: &Notify, facts: Facts<'_>) -> Option<Toast> {
         let terminal = notify.terminal.as_ref().map(|t| t.as_str());
-        let key = (env.to_owned(), terminal.map(str::to_owned));
-        let limited = self
-            .last
-            .get(&key)
-            .is_some_and(|&at| facts.now_ms.saturating_sub(at) < RATE_LIMIT_MS);
-        if facts.quiet() || limited {
+        if facts.quiet() || self.limited(env, terminal, facts.now_ms) {
             return None;
         }
         let title = notify

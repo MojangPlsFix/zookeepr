@@ -282,6 +282,10 @@ pub struct PendingTab {
     pub key: String,
     /// The tab that was visible before it opened, shown again when the terminal is not created.
     pub previous: Option<String>,
+    /// Opened by `agent.spawn` rather than `terminal.new`: a refusal is shown in the notice bar.
+    pub agent: bool,
+    /// The failed tab a Start fresh spawn replaces: closed once the spawn is answered ok.
+    pub replaces: Option<String>,
     env: usize,
     request: u64,
 }
@@ -295,10 +299,21 @@ pub struct PendingTabs(Vec<PendingTab>);
 impl PendingTabs {
     /// A pending tab for `request` in environment `env`, opened while `previous` was visible; returns its key.
     pub fn open(&mut self, env: usize, request: u64, previous: Option<String>) -> String {
+        self.push(env, request, previous, false, None)
+    }
+
+    /// As [`Self::open`] for an `agent.spawn` `request`, which replaces the failed tab `replaces` when given.
+    pub fn open_agent(&mut self, env: usize, request: u64, previous: Option<String>, replaces: Option<String>) -> String {
+        self.push(env, request, previous, true, replaces)
+    }
+
+    fn push(&mut self, env: usize, request: u64, previous: Option<String>, agent: bool, replaces: Option<String>) -> String {
         let key = format!("{PENDING_PREFIX}{env}:{request}");
         self.0.push(PendingTab {
             key: key.clone(),
             previous,
+            agent,
+            replaces,
             env,
             request,
         });

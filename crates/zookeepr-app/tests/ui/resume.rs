@@ -142,11 +142,17 @@ fn ac_state_15_start_fresh_spawns_the_agent_anew() {
                     app.driver.click("term.banner.action:Start fresh");
                 }
                 if cfg!(unix) {
-                    app.wait(&format!("{key}: agent.spawn and terminal.close"), |_| {
-                        let frames = sent(&log);
-                        frames.contains("agent.spawn") && frames.contains("terminal.close")
-                    });
+                    app.wait(&format!("{key}: agent.spawn"), |_| sent(&log).contains("agent.spawn"));
                     assert!(sent(&log).contains(r#""harness":"codex""#), "{key}: the same program");
+                    // The core has not answered the spawn: the new tab waits as a pending tab and the failed
+                    // tab stays until the spawn succeeds.
+                    let active = app.read(|r, _| r.active_tab().map(str::to_owned));
+                    assert!(
+                        active.as_deref().is_some_and(|id| id.starts_with("pending:")),
+                        "{key}: the pending tab is shown: {active:?}"
+                    );
+                    assert!(!sent(&log).contains("terminal.close"), "{key}: the failed tab is kept");
+                    assert!(app.read(|r, cx| r.tab_ids(cx)).iter().any(|t| t == "t_00000001"));
                 }
                 app.kill_bridge_trees();
                 let _ = std::fs::remove_file(&log);

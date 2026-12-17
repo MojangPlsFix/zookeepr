@@ -296,6 +296,7 @@ impl RootView {
                 self.apply(incoming.env, update, window, cx);
             }
         }
+        self.flush_deferred_toasts(window.is_window_active(), cx);
         cx.notify();
     }
 
@@ -316,6 +317,7 @@ impl RootView {
             Update::Harnesses => {
                 if selected {
                     self.refresh_tabs(window, cx);
+                    self.refresh_chooser(cx);
                 }
             }
             Update::Terminals => {
@@ -351,6 +353,12 @@ impl RootView {
             Update::TerminalCreated { request, terminal } => {
                 // The pending tab becomes the terminal's: its view, focus and held keys stay.
                 if let Some(pending) = s.pending.take(env, request) {
+                    // Start fresh: the failed tab it replaces goes now that the new agent exists.
+                    if let Some(old) = pending.replaces.as_deref()
+                        && s.envs[env].terminals.iter().any(|t| t.id.as_str() == old && !t.running)
+                    {
+                        s.envs[env].close_terminal(old);
+                    }
                     s.mirrors.rename(&pending.key, &terminal);
                     if s.active.as_deref() == Some(pending.key.as_str()) {
                         s.active = Some(terminal.clone());
@@ -364,6 +372,9 @@ impl RootView {
             Update::TerminalNewFailed { request, message } => {
                 eprintln!("zookeepr-app: {message}");
                 if let Some(pending) = s.pending.take(env, request) {
+                    if pending.agent {
+                        self.notice = Some(crate::vm::remove::spawn_failed(&message));
+                    }
                     self.drop_pending(vec![pending], window, cx);
                 }
             }

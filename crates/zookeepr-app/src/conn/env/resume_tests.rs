@@ -201,9 +201,9 @@ fn core_status_refreshes_the_harnesses() {
 fn resume_and_spawn_requests() {
     let (mut c, rx, _link) = live(Vec::new());
     assert!(c.resume_terminal("t_00000001"));
-    assert!(c.spawn_agent("claude", Some(Place::Worktree("w_00000002"))));
-    assert!(c.spawn_agent("pi", Some(Place::Cwd("/srv/x"))));
-    assert!(c.spawn_agent("omp", None));
+    assert!(c.spawn_agent("claude", Some(Place::Worktree("w_00000002"))).is_some());
+    assert!(c.spawn_agent("pi", Some(Place::Cwd("/srv/x"))).is_some());
+    assert!(c.spawn_agent("omp", None).is_some());
     let sent: Vec<(String, Value)> = requests(&rx).into_iter().map(|r| (r.m, r.p)).collect();
     assert_eq!(
         sent,
@@ -211,14 +211,55 @@ fn resume_and_spawn_requests() {
             ("terminal.resume".to_owned(), json!({"id": "t_00000001"})),
             (
                 "agent.spawn".to_owned(),
-                json!({"harness": "claude", "worktree": "w_00000002", "focus": true})
+                json!({"harness": "claude", "worktree": "w_00000002", "focus": false})
             ),
             (
                 "agent.spawn".to_owned(),
-                json!({"harness": "pi", "cwd": "/srv/x", "focus": true})
+                json!({"harness": "pi", "cwd": "/srv/x", "focus": false})
             ),
-            ("agent.spawn".to_owned(), json!({"harness": "omp", "focus": true})),
+            ("agent.spawn".to_owned(), json!({"harness": "omp", "focus": false})),
         ]
     );
     let _ = TerminalId::from_u32(1);
+}
+
+/// An `agent.spawn` answer names its request: the new terminal lists and is created for it; a refusal (or a
+/// reply that is no spawn result) is a failure for it, so the app's pending tab and any tab it replaces stay put.
+#[test]
+fn a_spawn_answer_names_its_request() {
+    let (mut c, rx, link) = live(vec![record("t_00000001", json!({"type": "stopped", "reason": "resume_failed"}))]);
+    let request = c.spawn_agent("codex", None).expect("sent");
+    let sent = requests(&rx);
+    assert_eq!(sent[0].id, request);
+    let spawned = json!({
+        "terminal": {"id": "t_00000002", "title": "codex", "env": "native", "cwd": "/w", "worktree": "/w",
+                     "kind": "command", "harness": "codex", "running": true, "persistence": "durable"},
+        "harness": "codex", "prompt": "none", "focused": false, "persistence": "durable",
+    });
+    assert_eq!(
+        c.on_item(link, ok(request, spawned), 2),
+        [
+            Update::Terminals,
+            Update::TerminalCreated {
+                request,
+                terminal: "t_00000002".into()
+            }
+        ]
+    );
+    assert_eq!(c.terminals.len(), 2);
+    let request = c.spawn_agent("codex", None).expect("sent");
+    let refused = DaemonMsg::Response(Response {
+        id: request,
+        reply: Reply::Err(zookeepr_proto::error::ErrorBody::bad_request("harness missing")),
+    });
+    assert_eq!(
+        c.on_item(link, Item::Msg(refused), 3),
+        [Update::TerminalNewFailed {
+            request,
+            message: "harness missing".into()
+        }]
+    );
+    let request = c.spawn_agent("codex", None).expect("sent");
+    let updates = c.on_item(link, ok(request, json!({"nope": 1})), 4);
+    assert!(matches!(updates[..], [Update::TerminalNewFailed { request: r, .. }] if r == request));
 }
