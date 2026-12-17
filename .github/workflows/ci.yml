@@ -455,8 +455,11 @@ jobs:
           target/release/zookeepr.exe --version
           target/release/zookeepr-app.exe --version
           target/release/zookeepr-app.exe --smoke
-      # dist/install.ps1 against a fake zip, in a scratch profile and HKCU key (AC-PKG-07 … 13, 25).
+      # dist/tests/install_ps1.Tests.ps1 (Pester) against a fake zip, in a scratch profile and HKCU key; the runner is
+      # ephemeral, so Get-StartApps is checked against its real Start menu (AC-PKG-07 … 13, 25).
       - name: install.ps1
+        env:
+          ZK_INSTALL_TEST_REAL_START_MENU: "1"
         run: just installers-check
 
   # The int suites and the fast e2e tier from linux's bundle, as user `zk`. Both run even when the other fails.
@@ -666,7 +669,7 @@ jobs:
           python3 ci/test-policy.py
       - name: testkit boundary rule
         run: just boundary-check
-      # dist/install.sh against a fake tarball (AC-PKG-14, AC-PKG-15, AC-PKG-25).
+      # dist/tests/install_sh.sh against a fake tarball (AC-PKG-14, AC-PKG-15, AC-PKG-25).
       - name: install.sh
         run: |
           sudo apt-get install -y --no-install-recommends desktop-file-utils

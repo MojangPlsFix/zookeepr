@@ -2,7 +2,7 @@
 # dist/install.sh against a fake release tarball (AC-PKG-14, AC-PKG-15, AC-PKG-25): checksum refusal, layout, desktop
 # entry, no write outside the data directory, opt-in links, upgrade and uninstall. Every case runs under a throwaway
 # HOME. `desktop-file-validate` is used when installed (CI_REQUIRE_DESKTOP_VALIDATE=1 makes its absence an error).
-# Run: ci/tests/install_sh.sh [case…]   (`just installers-check`)
+# Run: dist/tests/install_sh.sh [case…]   (`just installers-check`)
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 installer=$root/dist/install.sh
@@ -13,9 +13,10 @@ bad() { echo "install_sh: FAIL: $case_name: $*" >&2; fail=1; }
 
 # A fake release: the tarball layout of AC-PKG-04 with stub binaries.
 ver=0.0.1
+tree_name=zookeepr-$ver-linux-x86_64   # the one top-level folder of the tarball
 make_release() { # DIR [VERSION-LABEL] [EXTRA-FILE]
     local d=$1 label=${2:-v1} t
-    t=$d/tree
+    t=$d/$tree_name
     rm -rf "$d"
     mkdir -p "$t/bin" "$t/share/applications" "$t/licenses"
     printf '#!/bin/sh\necho "zookeepr-app %s"\n' "$label" >"$t/bin/zookeepr-app"
@@ -30,8 +31,9 @@ make_release() { # DIR [VERSION-LABEL] [EXTRA-FILE]
     printf '<svg/>' >"$t/share/icons/hicolor/scalable/apps/zookeepr.svg"
     echo licence >"$t/LICENSE"; echo notices >"$t/THIRD-PARTY-NOTICES"; echo mit >"$t/licenses/MIT.txt"
     [[ -z ${3:-} ]] || echo extra >"$t/$3"
+    cp "$installer" "$t/install.sh"
     cp "$installer" "$d/install.sh"
-    tar -czf "$d/zookeepr-$ver-linux-x86_64.tar.gz" -C "$t" .
+    tar -czf "$d/zookeepr-$ver-linux-x86_64.tar.gz" -C "$d" "$tree_name"
     (cd "$d" && sha256sum "zookeepr-$ver-linux-x86_64.tar.gz" >SHA256SUMS)
 }
 
@@ -166,8 +168,8 @@ case_stale_file_dropped_on_upgrade() {
     new_home
     local rel1=$work/rel1-$case_name rel2=$work/rel2-$case_name d=$home/$share/zookeepr
     make_release "$rel1" v1
-    mkdir -p "$rel1/tree/licenses"; echo old >"$rel1/tree/licenses/OLD.txt"
-    tar -czf "$rel1/zookeepr-$ver-linux-x86_64.tar.gz" -C "$rel1/tree" .
+    mkdir -p "$rel1/$tree_name/licenses"; echo old >"$rel1/$tree_name/licenses/OLD.txt"
+    tar -czf "$rel1/zookeepr-$ver-linux-x86_64.tar.gz" -C "$rel1" "$tree_name"
     (cd "$rel1" && sha256sum "zookeepr-$ver-linux-x86_64.tar.gz" >SHA256SUMS)
     run "$rel1/install.sh" >/dev/null 2>&1 || { bad "install 1 failed"; return; }
     [[ -f $d/licenses/OLD.txt ]] || bad "setup: OLD.txt missing"
@@ -187,16 +189,28 @@ case_home_with_spaces() {
 
 case_sources_extracted_tree_and_download() {
     new_home; make_release "$work/rel-$case_name"
-    local rel=$work/rel-$case_name out
-    # The extracted tarball: the script beside bin/ installs it, saying that nothing was verified.
-    rm "$rel/zookeepr-$ver-linux-x86_64.tar.gz" "$rel/SHA256SUMS"; cp "$installer" "$rel/tree/install.sh"
-    out=$(run "$rel/tree/install.sh" 2>&1) || { bad "install from the extracted tree failed: $out"; return; }
+    local rel=$work/rel-$case_name out unp
+    # The unpacked tarball (`tar xzf` makes the folder) with the tarball and SHA256SUMS beside it: the tarball is
+    # verified and installed; tampered, it is refused.
+    unp=$work/unp-$case_name; mkdir -p "$unp"
+    cp "$rel/zookeepr-$ver-linux-x86_64.tar.gz" "$rel/SHA256SUMS" "$unp/"
+    tar -xzf "$unp/zookeepr-$ver-linux-x86_64.tar.gz" -C "$unp"
+    out=$(run "$unp/$tree_name/install.sh" 2>&1) || { bad "install from the unpacked folder failed: $out"; return; }
+    grep -q 'SHA256 ok' <<<"$out" || bad "the tarball beside the folder was not verified: $out"
+    [[ $("$home/$share/zookeepr/bin/zookeepr") == "zookeepr v1" ]] || bad "unpacked-folder install did not install"
+    run "$unp/$tree_name/install.sh" --uninstall >/dev/null 2>&1
+    tamper "$unp/zookeepr-$ver-linux-x86_64.tar.gz"
+    out=$(run "$unp/$tree_name/install.sh" 2>&1) && bad "installed with a tampered tarball beside the folder"
+    grep -q SHA256 <<<"$out" || bad "tampered tarball beside the folder: $out"
+    [[ ! -e $home/$share/zookeepr/bin ]] || bad "tampered tarball beside the folder installed"
+    # A bare unpacked folder: installs it, saying that nothing was verified.
+    rm "$unp/zookeepr-$ver-linux-x86_64.tar.gz" "$unp/SHA256SUMS"
+    out=$(run "$unp/$tree_name/install.sh" 2>&1) || { bad "install from the bare folder failed: $out"; return; }
     grep -q 'without a checksum' <<<"$out" || bad "no notice about the missing checksum"
-    [[ $("$home/$share/zookeepr/bin/zookeepr") == "zookeepr v1" ]] || bad "tree install did not install"
-    run "$rel/tree/install.sh" --uninstall >/dev/null 2>&1
+    [[ $("$home/$share/zookeepr/bin/zookeepr") == "zookeepr v1" ]] || bad "bare-folder install did not install"
+    run "$unp/$tree_name/install.sh" --uninstall >/dev/null 2>&1
     # --version with a local base URL: downloads the archive and SHA256SUMS, verifies.
-    make_release "$rel"
-    run "$work/rel-$case_name/install.sh" --version "v$ver" --base-url "file://$rel" >/dev/null 2>&1 || bad "download install failed"
+    run "$rel/install.sh" --version "v$ver" --base-url "file://$rel" >/dev/null 2>&1 || bad "download install failed"
     [[ -x $home/$share/zookeepr/bin/zookeepr ]] || bad "download install installed nothing"
     run "$rel/install.sh" --uninstall >/dev/null 2>&1
     tamper "$rel/zookeepr-$ver-linux-x86_64.tar.gz"

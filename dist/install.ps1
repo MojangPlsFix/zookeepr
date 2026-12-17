@@ -15,7 +15,7 @@
                        local directory works too)
       a zip beside this script, with the SHA256SUMS beside it
       the extracted zip this script sits in (zookeepr-app.exe beside it): when <folder name>.zip and SHA256SUMS sit
-                       beside the folder, that zip is verified and installed; otherwise there is nothing to verify, and
+                       beside the folder (or beside the folder holding it), that zip is verified and installed; otherwise there is nothing to verify, and
                        it says so
 
     PATH is changed only with -AddToPath (HKCU\Environment). -Uninstall removes the install directory, the shortcut,
@@ -313,8 +313,15 @@ function Get-Payload($Loc, [string]$Work) {
         elseif (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'zookeepr-app.exe') -PathType Leaf) {
             # An unzipped release: its zip, if it sits beside the folder under the folder's name, is what gets
             # verified and installed.
-            $beside = Join-Path (Split-Path -Parent $PSScriptRoot) ((Split-Path -Leaf $PSScriptRoot) + '.zip')
-            if (Test-Path -LiteralPath $beside -PathType Leaf) { $archive = $beside }
+            # (Explorer's Extract All nests the zip's own top-level folder one level deeper, hence two levels up.)
+            $up = Split-Path -Parent $PSScriptRoot
+            $found = $null
+            foreach ($dir in @($up, $(if ($up) { Split-Path -Parent $up }))) {
+                if (-not $dir) { continue }
+                $candidate = Join-Path $dir ((Split-Path -Leaf $PSScriptRoot) + '.zip')
+                if (Test-Path -LiteralPath $candidate -PathType Leaf) { $found = $candidate; break }
+            }
+            if ($found) { $archive = $found }
             else {
                 Say "no zip beside the script or the folder: installing the extracted release in $PSScriptRoot without a checksum check"
                 $payload = $PSScriptRoot

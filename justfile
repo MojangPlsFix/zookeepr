@@ -822,18 +822,18 @@ icons-check:
 ci-lint:
     {{ python }} ci/ci-lint.py
 
-# Checksum refusal, layout, shortcut AUMID, PATH opt-in, upgrade, uninstall and -Purge of dist/install.ps1 (Windows
-# PowerShell 5.1 and pwsh 7, a scratch profile and HKCU key; takes minutes) or dist/install.sh against a fake release.
-# ci/tests/install_ps1.ps1 and install_sh.sh; AC-PKG-07 … 15, 25.
+# Checksum refusal, layout, shortcut AUMID, PATH opt-in, upgrade, uninstall and -Purge of dist/install.ps1 (Pester, in
+# Windows PowerShell 5.1 and pwsh 7, scratch profile and HKCU key; takes minutes) or dist/install.sh (a fake release,
+# throwaway HOME) against fake releases: dist/tests/install_ps1.Tests.ps1 and install_sh.sh, AC-PKG-07 … 15, 25.
 [group('check')]
 [unix]
 installers-check:
-    ci/tests/install_sh.sh
+    dist/tests/install_sh.sh
 
 [group('check')]
 [windows]
 installers-check:
-    powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File ci/tests/install_ps1.ps1
+    $r = Invoke-Pester -Path dist/tests/install_ps1.Tests.ps1 -PassThru; if ($r.FailedCount -gt 0 -or $r.PassedCount -eq 0) { exit 1 }
 
 # ---- performance (M1.X2) ----------------------------------------------------------------------------------------
 

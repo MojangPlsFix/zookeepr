@@ -100,6 +100,28 @@ mod tests {
         );
     }
 
+    /// The refusal names the connection the method belongs to.
+    #[test]
+    fn refusals_name_the_connection_the_method_needs() {
+        let message = |action: &Action| match action {
+            Action::Send(Outbound::Response(Response {
+                reply: Reply::Err(e), ..
+            })) => e.message.clone(),
+            other => panic!("not a refusal: {other:?}"),
+        };
+        let show = on_request(Method::UsageShow, Some(Role::Cli), &req(USAGE_SHOW, json!({})));
+        assert_eq!(message(&show), "usage.show is accepted only on an app connection");
+        let post = on_request(
+            Method::UsageClaudeStatusline,
+            Some(Role::Cli),
+            &req(USAGE_CLAUDE_STATUSLINE, json!({})),
+        );
+        assert_eq!(
+            message(&post),
+            "usage.claude_statusline is accepted only on a reporter connection"
+        );
+    }
+
     #[test]
     fn refresh_takes_an_optional_provider() {
         let all = on_request(Method::UsageRefresh, Some(Role::App), &req(USAGE_REFRESH, json!({})));
