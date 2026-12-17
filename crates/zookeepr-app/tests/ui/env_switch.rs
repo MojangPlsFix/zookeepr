@@ -123,7 +123,11 @@ fn ac_key_12_focus_requested_from_the_other_environment_selects_it() {
     let other = format!("{work}-other");
     std::fs::create_dir_all(&other).expect("the other folder");
     fake.cli(&["project", "add", "--folder", &other], &[]);
-    let id = |made: serde_json::Value| made["id"].as_str().expect("terminal id").to_owned();
+    // The core asked the app to show the tab (`focused`, D44): the app was attached and subscribed.
+    let id = |made: serde_json::Value| {
+        assert_eq!(made["focused"], true, "the focus request reached the app: {made}");
+        made["id"].as_str().expect("terminal id").to_owned()
+    };
     let made = id(fake.cli(&["terminal", "new", "--focus", "--cwd", &work], &[]));
     app.wait("the focused tab", |a| {
         a.read(|r, _| r.active_tab().map(str::to_owned)).as_deref() == Some(made.as_str())

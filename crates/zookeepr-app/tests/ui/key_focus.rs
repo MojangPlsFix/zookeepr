@@ -329,8 +329,9 @@ fn is_chord(text: &str) -> bool {
         .any(|m| text.contains(m))
 }
 
-/// AC-KEY-14 on `scenario`: every painted string with a chord is the chord of a palette action row.
-fn chords_only_on_palette_rows(scenario: &str) {
+/// AC-KEY-14 on `scenario`: every painted string with a chord is the chord of a palette action row. Returns the
+/// painted strings.
+fn chords_only_on_palette_rows(scenario: &str) -> Vec<String> {
     let mut d = Scenario::new(scenario).open();
     let allowed: Vec<String> = palette(&mut d)
         .map(|p| {
@@ -340,16 +341,13 @@ fn chords_only_on_palette_rows(scenario: &str) {
                 .collect()
         })
         .unwrap_or_default();
-    let dump = d.text_dump();
-    let stray: Vec<String> = dump
-        .strings()
-        .into_iter()
-        .filter(|s| is_chord(s) && !allowed.contains(s))
-        .collect();
+    let painted = d.text_dump().strings();
+    let stray: Vec<&String> = painted.iter().filter(|s| is_chord(s) && !allowed.contains(s)).collect();
     assert!(
         stray.is_empty(),
         "{scenario}: chords outside palette rows and tooltips: {stray:?}"
     );
+    painted
 }
 
 #[test]
@@ -402,15 +400,28 @@ fn ac_key_14_c_chords_only_on_palette_action_rows_in_f3_scenes() {
     case(
         "ac_key_14_c_chords_only_on_palette_action_rows_in_f3_scenes",
         Some("AC-KEY-14"),
-        "f3-palette, f3-new-worktree, f3-reuse, f3-empty",
+        "f3-palette, f3-empty",
         "text",
         || {
-            for scenario in ["f3-palette", "f3-new-worktree", "f3-reuse", "f3-empty"] {
+            // The f3-palette chords are painted (the allowance is used, not vacuous).
+            let painted = chords_only_on_palette_rows("f3-palette");
+            assert!(painted.iter().any(|s| s == "Ctrl+Shift+N"), "{painted:?}");
+            chords_only_on_palette_rows("f3-empty");
+        },
+    );
+}
+
+#[test]
+fn ac_key_14_e_no_stray_chords_in_f3_worktree_scenes() {
+    case(
+        "ac_key_14_e_no_stray_chords_in_f3_worktree_scenes",
+        Some("AC-KEY-14"),
+        "f3-new-worktree, f3-reuse",
+        "text",
+        || {
+            for scenario in ["f3-new-worktree", "f3-reuse"] {
                 chords_only_on_palette_rows(scenario);
             }
-            // The f3-palette chords are painted (the allowance is used, not vacuous).
-            let shot = Scenario::new("f3-palette").render();
-            assert!(shot.text().has("Ctrl+Shift+N"), "{:?}", shot.text().strings());
         },
     );
 }

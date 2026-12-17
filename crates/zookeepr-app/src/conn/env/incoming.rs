@@ -14,10 +14,28 @@ use zookeepr_proto::worktree::{WorktreeCreated, WorktreeRemoved};
 
 use super::{EVENTS_SUBSCRIBE, EnvConn, Item, PROJECT_LIST, Pending, StreamFrame, Update, WORKTREE_LIST, project_view};
 use crate::vm::close::StopResult;
+use crate::vm::conn_state::Phase;
 use crate::vm::palette::completion_answer;
 use crate::vm::status_pace::Offer;
 
 impl EnvConn {
+    /// Whether the link is subscribed and the core's first lists arrived: only then does the app get the core's
+    /// events and app-only requests (`focus_requested`), which a core drops while no subscribed app is attached.
+    /// The `welcome` (phase `Connected`) comes before both.
+    pub fn listed(&self) -> bool {
+        self.link.is_some()
+            && self.state.phase() == Phase::Connected
+            && !self.pending.values().any(|p| {
+                matches!(
+                    p,
+                    Pending::Subscribe
+                        | Pending::TerminalList
+                        | Pending::ProjectList
+                        | Pending::WorktreeList { project: None }
+                )
+            })
+    }
+
     /// One item from the reader thread at `now`.
     pub fn on_item(&mut self, link_no: u64, item: Item, now: u64) -> Vec<Update> {
         if link_no != self.link_no || self.link.is_none() {

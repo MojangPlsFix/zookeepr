@@ -393,6 +393,9 @@ fn ac_usage_08_clock_texts_tick_only_while_focused() {
             // Unfocused: no countdown timer is armed, and a minute later the age has not moved.
             d.assert_idle_quiescent(60);
             assert_eq!(ago(&mut d).as_deref(), Some("3m ago"));
+            // c3-main's working glyph holds still from here (reduced motion): focused, its steps (8 a second,
+            // AC-STAT-05) would redraw the window 480 times over the minute below, none of them for the clock texts.
+            d.cx.update(|cx| cx.set_reduce_motion(true));
             // Focused: the texts catch up at once, and the next change arrives on its minute.
             focus(&mut d);
             assert_eq!(ago(&mut d).as_deref(), Some("4m ago"));

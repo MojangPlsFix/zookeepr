@@ -446,6 +446,11 @@ impl RootView {
         self.session.as_ref().map(|s| s.env().state.phase())
     }
 
+    /// Whether the selected environment's connection is subscribed and its first lists arrived ([`EnvConn::listed`]).
+    pub fn listed(&self) -> bool {
+        self.session.as_ref().is_some_and(|s| s.env().listed())
+    }
+
     /// Whether the selected environment's tab close still waits for the foreground read that decides it.
     pub fn close_checking(&self) -> bool {
         self.session.as_ref().is_some_and(|s| s.env().close_checking())
