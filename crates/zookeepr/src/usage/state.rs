@@ -126,6 +126,16 @@ impl UsageState {
         }
     }
 
+    /// Drops a provider's reading and backoff: its credentials changed, so neither describes the new account.
+    pub fn forget(&mut self, provider: Provider) -> Delta {
+        let reading = self.readings.remove(&provider).is_some();
+        let backoff = self.backoff.remove(&provider).is_some();
+        Delta {
+            visible: reading,
+            dirty: reading || backoff,
+        }
+    }
+
     /// Merges `incoming` into its provider's reading. Another environment's reading is refused.
     pub fn ingest(&mut self, incoming: Reading, now_ms: i64) -> Delta {
         if incoming.env != self.env {

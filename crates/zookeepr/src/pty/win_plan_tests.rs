@@ -322,3 +322,91 @@ fn a_cwd_loses_its_trailing_backslash_except_at_a_root() {
     assert_eq!(trim_cwd(r"\\srv\share\"), r"\\srv\share");
     assert_eq!(trim_cwd(r"\"), r"\");
 }
+
+#[test]
+fn strays_are_what_packaged_members_started_and_their_descendants() {
+    let starts = [(20, 5), (21, 6), (22, 1), (23, 7), (24, 8), (25, 9)];
+    let started = |pid: u32| starts.iter().find(|(p, _)| *p == pid).map(|(_, at)| *at);
+    // 10: packaged pwsh (start 5), in the job with 11 (a non-packaged member).
+    let entries = [
+        (24, 21), // the stray's child, listed before its parent
+        (20, 10), // pwsh's child: stray
+        (21, 20), // its child: stray
+        (22, 10), // "child" older than pwsh: an earlier pid 10's
+        (11, 10), // already a member
+        (23, 11), // child of a non-packaged member: left on purpose
+        (25, 23), // and its child
+        (26, 10), // gone before its start time was read
+    ];
+    let mut out = strays(&[(10, 5)], &[10, 11], &entries, started);
+    out.sort_unstable();
+    assert_eq!(out, [(20, 5), (21, 6), (24, 8)]);
+    assert!(
+        strays(&[], &[10, 11], &entries, started).is_empty(),
+        "no packaged member"
+    );
+    assert_eq!(
+        strays(&[(10, 6)], &[10], &[(20, 10)], started),
+        Vec::<(u32, u64)>::new(),
+        "started before"
+    );
+    assert_eq!(
+        strays(&[(10, 5)], &[10], &[(20, 10)], started),
+        [(20, 5)],
+        "started in the same tick"
+    );
+}
+
+#[test]
+fn a_child_started_before_its_adopted_parent_joined_is_adopted_next_round() {
+    let started = |pid: u32| {
+        [(20, 5), (21, 6), (30, 7)]
+            .iter()
+            .find(|(p, _)| *p == pid)
+            .map(|(_, at)| *at)
+    };
+    // 20 joined the job last round; 21 is its child, started before 20 joined. 30 is a non-adopted member's child.
+    let entries = [(20, 10), (21, 20), (30, 11)];
+    let mut adopted = vec![(20, 5)];
+    keep_adopted(&mut adopted, &[10, 11, 20], started);
+    assert_eq!(adopted, [(20, 5)]);
+    let mut roots = vec![(10, 4)];
+    roots.extend_from_slice(&adopted);
+    assert_eq!(strays(&roots, &[10, 11, 20], &entries, started), [(21, 6)]);
+}
+
+#[test]
+fn adopted_processes_that_left_or_whose_pid_was_reused_are_dropped() {
+    let started = |pid: u32| {
+        [(20, 5), (21, 9), (22, 7)]
+            .iter()
+            .find(|(p, _)| *p == pid)
+            .map(|(_, at)| *at)
+    };
+    let mut adopted = vec![(20, 5), (21, 6), (22, 7), (23, 8)];
+    // 21's pid is another process now; 22 left the job; 23 is gone.
+    keep_adopted(&mut adopted, &[20, 21, 23], started);
+    assert_eq!(adopted, [(20, 5)]);
+}
+
+#[test]
+fn the_warden_runs_only_while_a_packaged_terminal_lives() {
+    let live = |t: &Option<u32>| *t;
+    let mut warden = Warden::new();
+    assert!(
+        !warden.watch(Some(1), false),
+        "a terminal whose program is not packaged"
+    );
+    assert_eq!(warden.round(live), None, "nothing to look after: it stops");
+    assert!(warden.watch(Some(2), true), "the first packaged terminal starts it");
+    assert!(!warden.watch(Some(3), true), "already running");
+    assert_eq!(warden.round(live), Some(vec![2, 3]));
+    let mut warden = Warden::new();
+    warden.watch(None, true);
+    warden.watch(Some(4), true);
+    assert_eq!(warden.round(live), Some(vec![4]), "a gone terminal is dropped");
+    let mut warden = Warden::new();
+    warden.watch(None, true);
+    assert_eq!(warden.round(live), None, "the last one gone: it stops");
+    assert!(warden.watch(Some(5), true), "and starts again for the next");
+}

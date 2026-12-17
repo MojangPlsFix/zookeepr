@@ -52,7 +52,9 @@ zk_journey! {
             "the next unmanaged call autostarts a replacement classified crash",
             &["AC-CORE-06", "AC-PERSIST-13"],
             || {
-                assert_eq!(inst.cli().args(["project", "list"]).run().assert_ok(), &json!([]));
+                // The project the terminal was made in is durable too.
+                let projects = inst.cli().args(["project", "list"]).run().assert_ok().clone();
+                assert_eq!(projects.as_array().map(Vec::len), Some(1), "{projects}");
                 let after = inst.daemon();
                 assert!(!after.same_process(&before), "a new daemon serves");
                 assert!(after.is_alive() && !before.is_alive());
@@ -326,9 +328,15 @@ zk_journey! {
         };
         let (claude, u1) = spawn("claude");
         let (pi, u2) = spawn("pi");
+        // Codex reports its session (OSC 7577, with the pane's token) from Unix launches only (D40, PLAN §Risks 8):
+        // there the first Codex registers and a second one resumes by guess; on Windows the only Codex has no
+        // captured id and resumes by guess itself (a second one in the worktree would stop `session_ambiguous`).
+        let registers = !cfg!(windows);
         let (codex, _) = spawn("codex");
-        wait_for("codex registered", PATIENCE, || (record(&inst, &codex)["kind"]["session_id"] == U3).then_some(()));
-        let (codex2, _) = spawn("codex");
+        if registers {
+            wait_for("codex registered", PATIENCE, || (record(&inst, &codex)["kind"]["session_id"] == U3).then_some(()));
+        }
+        let codex2 = registers.then(|| spawn("codex").0);
         let exit_argv: Vec<&str> = if cfg!(windows) { vec!["cmd", "/c", "exit 0"] } else { vec!["sh", "-c", "exit 0"] };
         let mut args = vec!["terminal", "new", "--cwd", &app_dir, "--"];
         args.extend(exit_argv);
@@ -341,7 +349,7 @@ zk_journey! {
             .expect("terminal.kill");
         assert!(matches!(reply, zookeepr_proto::msg::Reply::Ok(_)), "{reply:?}");
         wait_for("the kill", PATIENCE, || (listed(&inst, &killed)["running"] == false).then_some(()));
-        let agents = [&claude, &pi, &codex, &codex2];
+        let agents: Vec<&String> = [&claude, &pi, &codex].into_iter().chain(codex2.as_ref()).collect();
         let shells = [&first, &shell_a, &shell_b, &command];
 
         let spawn_lock = std::fs::OpenOptions::new()
@@ -410,10 +418,16 @@ zk_journey! {
             assert_eq!(resumed(&claude), ["claude", "--resume", u1.as_deref().expect("U1")]);
             assert_eq!(resumed(&pi), ["pi", "--session-id", u2.as_deref().expect("U2")]);
             let c = resumed(&codex);
-            assert_eq!(&c[c.len() - 2..], ["resume", U3], "{c:?}");
-            let c2 = resumed(&codex2);
-            assert_eq!(&c2[c2.len() - 2..], ["resume", "--last"], "{c2:?}");
-            assert_eq!(record(&inst, &codex2)["session_ambiguous"], true);
+            let guessed = match &codex2 {
+                Some(codex2) => {
+                    assert_eq!(&c[c.len() - 2..], ["resume", U3], "{c:?}");
+                    codex2
+                }
+                None => &codex,
+            };
+            let g = resumed(guessed);
+            assert_eq!(&g[g.len() - 2..], ["resume", "--last"], "{g:?}");
+            assert_eq!(record(&inst, guessed)["session_ambiguous"], true);
             assert_eq!(listed(&inst, &shell_a)["cwd"], json!(sub), "the last cwd");
             assert_eq!(listed(&inst, &shell_b)["cwd"], json!(b0), "its last cwd is gone: the start cwd");
             #[cfg(target_os = "linux")]

@@ -7424,6 +7424,7 @@ dependencies = [
  "gpui_platform",
  "gpui_platform_windows",
  "gpui_renderer_wgpu",
+ "gpui_scheduler",
  "image",
  "log",
  "miniz_oxide 0.8.9",

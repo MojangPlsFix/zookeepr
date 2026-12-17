@@ -3,7 +3,8 @@
 //!
 //! Either end closing is the normal way a bridge ends: the first direction to finish decides, and a peer that
 //! vanished mid-write (`EPIPE`, `ECONNRESET`) counts as closed, not as a failure. Anything else is a transport
-//! error (exit 3).
+//! error (exit 3). A core that closes before sending a byte never served the connection (a killed core's
+//! listener still queues connects for a moment): the launcher runs again, within its start wait.
 
 use std::io;
 
@@ -55,8 +56,13 @@ impl End {
 pub enum Verdict {
     /// An end closed: shut down and exit 0.
     Closed,
+    /// The core closed the connection before sending a byte: connect again (the launcher autostarts its
+    /// successor) and send it what stdin sent; without another connection it is a close.
+    Unanswered,
     /// The transport broke: report the message and exit 3.
     Failed(String),
+    /// The launcher could not reach or start a core after an unanswered close: report its error and exit 3.
+    Unreachable(ErrorBody),
 }
 
 /// Whether `kind` is a peer that went away rather than a fault.
@@ -71,9 +77,11 @@ pub fn is_disconnect(kind: io::ErrorKind) -> bool {
     )
 }
 
-/// The verdict for direction `dir` having ended with `end`.
-pub fn decide(dir: Dir, end: &End) -> Verdict {
+/// The verdict for direction `dir` having ended with `end`, `answered` when the core had sent a byte.
+pub fn decide(dir: Dir, end: &End, answered: bool) -> Verdict {
     match end {
+        End::Eof if dir == Dir::ToStdout && !answered => Verdict::Unanswered,
+        End::Io { kind, .. } if is_disconnect(*kind) && dir == Dir::ToStdout && !answered => Verdict::Unanswered,
         End::Eof => Verdict::Closed,
         End::Io { kind, .. } if is_disconnect(*kind) => Verdict::Closed,
         End::Io { message, .. } => Verdict::Failed(format!("{} failed: {message}", dir.name())),
@@ -83,8 +91,9 @@ pub fn decide(dir: Dir, end: &End) -> Verdict {
 /// What to tell stderr (if anything) and the process exit code for a verdict.
 pub fn report(verdict: &Verdict) -> (Option<ErrorBody>, u8) {
     match verdict {
-        Verdict::Closed => (None, 0),
+        Verdict::Closed | Verdict::Unanswered => (None, 0),
         Verdict::Failed(message) => (Some(failure_body(message)), EXIT_TRANSPORT),
+        Verdict::Unreachable(body) => (Some(body.clone()), EXIT_TRANSPORT),
     }
 }
 
@@ -119,8 +128,32 @@ mod tests {
 
     #[test]
     fn eof_closes_from_either_direction() {
-        assert_eq!(decide(Dir::ToSocket, &End::Eof), Verdict::Closed);
-        assert_eq!(decide(Dir::ToStdout, &End::Eof), Verdict::Closed);
+        assert_eq!(decide(Dir::ToSocket, &End::Eof, true), Verdict::Closed);
+        assert_eq!(decide(Dir::ToStdout, &End::Eof, true), Verdict::Closed);
+        assert_eq!(
+            decide(Dir::ToSocket, &End::Eof, false),
+            Verdict::Closed,
+            "stdin's end is the app's"
+        );
+    }
+
+    /// A killed core's listener can queue a connect after its connections closed, then resets it: the bridge
+    /// reached nobody and connects again instead of ending the app's attempt.
+    #[test]
+    fn a_core_that_closes_before_its_first_byte_is_connected_again() {
+        assert_eq!(decide(Dir::ToStdout, &End::Eof, false), Verdict::Unanswered);
+        assert_eq!(
+            decide(Dir::ToStdout, &io_end(io::ErrorKind::ConnectionReset), false),
+            Verdict::Unanswered
+        );
+        assert_eq!(
+            decide(Dir::ToStdout, &io_end(io::ErrorKind::InvalidData), false),
+            Verdict::Failed("socket to stdout failed: boom".to_owned()),
+            "a broken transport still fails"
+        );
+        assert_eq!(report(&Verdict::Unanswered), (None, 0));
+        let body = ErrorBody::new(ErrorCode::SandboxDenied, "no");
+        assert_eq!(report(&Verdict::Unreachable(body.clone())), (Some(body), 3));
     }
 
     #[test]
@@ -133,7 +166,7 @@ mod tests {
             io::ErrorKind::UnexpectedEof,
         ] {
             assert!(is_disconnect(kind), "{kind:?}");
-            assert_eq!(decide(Dir::ToStdout, &io_end(kind)), Verdict::Closed, "{kind:?}");
+            assert_eq!(decide(Dir::ToStdout, &io_end(kind), true), Verdict::Closed, "{kind:?}");
         }
     }
 
@@ -148,11 +181,11 @@ mod tests {
             assert!(!is_disconnect(kind), "{kind:?}");
         }
         assert_eq!(
-            decide(Dir::ToSocket, &io_end(io::ErrorKind::PermissionDenied)),
+            decide(Dir::ToSocket, &io_end(io::ErrorKind::PermissionDenied), true),
             Verdict::Failed("stdin to socket failed: boom".to_owned())
         );
         assert_eq!(
-            decide(Dir::ToStdout, &io_end(io::ErrorKind::InvalidData)),
+            decide(Dir::ToStdout, &io_end(io::ErrorKind::InvalidData), true),
             Verdict::Failed("socket to stdout failed: boom".to_owned())
         );
     }

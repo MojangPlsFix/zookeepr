@@ -219,6 +219,9 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
   the most urgent tab (a blocked agent, then a working agent, then a program in front of a shell), and its confirm
   forces past the guard. The daemon refuses `worktree.hide` and `worktree.remove` with `busy` while an agent in the
   worktree displays `working` or `blocked`, unless `force` (`worktree remove --force` also discards changes).
+- **Badges of an environment that is not connected** (accepted default under the delegation above): a disconnected
+  or stopped environment shows no attention badge, since the state of its cached agents is unknown; the window
+  title's count is the sum of the rail badges (AC-RAIL-07, AC-NOTIF-10).
 
 ## Scope review (user, 2026-12-14)
 

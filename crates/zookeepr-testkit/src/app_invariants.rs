@@ -15,6 +15,7 @@
 //! - I8: an open dialog, palette step or notice belongs to the selected environment: its target lives there and
 //!   it opened there; a dialog acts on something the window shows now;
 //! - I9: every drawn dialog or modal button lies inside the window;
+//! - I10: the window title's count is the sum of the rail badges (a disconnected environment shows none);
 //! - I11: an Attention row of the selected environment names one of its terminals.
 //!
 //! I12 (a toast click lands on its environment and tab) is checked by
@@ -52,6 +53,7 @@ pub fn violations(state: &Value) -> Vec<String> {
     belongs(f, env, &mut out);
     attachments(f, env, window_open, &mut out);
     buttons_inside(state, &mut out);
+    title_count(state, &mut out);
     if let Some(dialog) = f["dialog"].as_object() {
         let target = dialog.get("target").and_then(Value::as_str).unwrap_or_default();
         let (shown, place) = match dialog.get("kind").and_then(Value::as_str).unwrap_or_default() {
@@ -262,6 +264,36 @@ fn buttons_inside(state: &Value, out: &mut Vec<String>) {
     }
 }
 
+/// I10: the count of the title `(N) zookeepr` (`zookeepr`: none) is the sum of the rail badges; a `9+` badge stands
+/// for more than nine. The reconnecting title carries no count.
+fn title_count(state: &Value, out: &mut Vec<String>) {
+    let Some(title) = state["title"].as_str() else { return };
+    let count = match title.strip_prefix('(').and_then(|t| t.split_once(") zookeepr")) {
+        Some((n, "")) => match n.parse::<u64>() {
+            Ok(n) => n,
+            Err(_) => return,
+        },
+        _ if title == "zookeepr" => 0,
+        _ => return,
+    };
+    let badges: Vec<&str> = state["rail"]
+        .as_array()
+        .map(|rail| rail.iter().filter_map(|b| b["badge"].as_str()).collect())
+        .unwrap_or_default();
+    let (sum, overflow) = badges
+        .iter()
+        .fold((0u64, false), |(sum, over), b| match b.parse::<u64>() {
+            Ok(n) => (sum + n, over),
+            // `9+`: at least ten.
+            Err(_) => (sum + 10, true),
+        });
+    if if overflow { count < sum } else { count != sum } {
+        out.push(format!(
+            "the title {title:?} counts {count}, the rail badges {badges:?} sum to {sum}"
+        ));
+    }
+}
+
 /// Whether `$.screen` has a non-blank line.
 fn shows_text(screen: &Value) -> bool {
     screen
@@ -299,6 +331,46 @@ mod tests {
         let mut state = good();
         edit(&mut state);
         violations(&state)
+    }
+
+    #[test]
+    fn the_title_counts_the_rail_badges() {
+        let with = |title: &str, badges: Value| {
+            broken(|s| {
+                s["title"] = json!(title);
+                s["rail"] = badges;
+            })
+        };
+        let rail = |a: Value, b: Value| json!([{"id": "native", "badge": a}, {"id": "wsl:Fake", "badge": b}]);
+        assert_eq!(with("(2) zookeepr", rail(json!("1"), json!("1"))), Vec::<String>::new());
+        assert_eq!(with("zookeepr", rail(Value::Null, Value::Null)), Vec::<String>::new());
+        assert_eq!(
+            with("(12) zookeepr", rail(json!("9+"), json!("1"))),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            with("Reconnecting… zookeepr", rail(json!("1"), Value::Null)),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            with("(1) zookeepr", rail(json!("1"), json!("1"))),
+            ["the title \"(1) zookeepr\" counts 1, the rail badges [\"1\", \"1\"] sum to 2"]
+        );
+        assert_eq!(
+            with("zookeepr", rail(Value::Null, json!("1"))).len(),
+            1,
+            "a badge the title misses"
+        );
+        assert_eq!(
+            with("(3) zookeepr", rail(json!("1"), Value::Null)).len(),
+            1,
+            "a count no badge shows"
+        );
+        assert_eq!(
+            with("(10) zookeepr", rail(json!("9+"), json!("1"))).len(),
+            1,
+            "9+ and 1 are at least 11"
+        );
     }
 
     #[test]

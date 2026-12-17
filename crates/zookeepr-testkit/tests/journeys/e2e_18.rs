@@ -181,13 +181,18 @@ zk_journey! {
             until(&mut app, "wt-delete and its branch are gone", |_| {
                 (!r.has_ref("refs/heads/wt-delete")).then_some(())
             });
+            // The tree drops its row too before the next click: a row leaving shifts the rows below it.
+            until(&mut app, "wt-delete leaves the tree", |state| {
+                (!state["facts"]["tree_worktrees"].as_array()?.contains(&json!(made[1]))).then_some(())
+            });
         });
         j.step("a dirty worktree: Discard uncommitted changes? Cancel, then Discard and delete", &["AC-MODAL-38"], || {
             for discard in ["cancel", "action"] {
                 open_worktree(&mut app, &made[2]);
                 app.action("worktree.remove");
                 dialog(&mut app, "Remove a worktree?");
-                press(&mut app, "action");
+                // The core's `dirty` answer opens the next dialog: it may be up before a wait for "no dialog" runs.
+                app.click_shown("dialog.btn:action");
                 dialog(&mut app, "Discard uncommitted changes?");
                 press(&mut app, discard);
             }
