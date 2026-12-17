@@ -212,7 +212,10 @@ fn cli_lifecycle_durable_before_reply() {
     };
     // The loop is a crash loop: from the third unclean start the daemon is in safe mode (AC-RESUME-20, D41).
     for id in &kept {
-        let rec = records.iter().find(|r| r["id"] == *id).unwrap_or_else(|| panic!("{id}: record missing"));
+        let rec = records
+            .iter()
+            .find(|r| r["id"] == *id)
+            .unwrap_or_else(|| panic!("{id}: record missing"));
         let post_crash = rec["state"]["type"] == "lost"
             || (rec["state"]["type"] == "stopped" && rec["state"]["reason"] == "safe_mode");
         assert!(post_crash, "{id}: {}", rec["state"]);
