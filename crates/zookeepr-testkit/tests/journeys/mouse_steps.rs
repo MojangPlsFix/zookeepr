@@ -11,9 +11,6 @@ use crate::app_steps::shell_exe;
 use crate::env_steps::live_shell;
 use crate::git_steps::{ok, until};
 
-/// The overlays a scrim covers the window with: the confirmation dialog, the palette and the Edit modal.
-pub const OVERLAYS: [&str; 3] = ["dialog", "palette", "modal"];
-
 /// The rect `(x, y, w, h)` of the first record of `id` in the drawn frame of `state`, drawn or clipped.
 fn rect(state: &Value, id: &str) -> Option<(f64, f64, f64, f64)> {
     let r = state["ids"].as_array()?.iter().find(|r| r["id"] == id)?;
