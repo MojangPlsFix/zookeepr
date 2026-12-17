@@ -110,6 +110,17 @@ fn attach_usage(server: &Server, env: &store::Env, path: PathBuf, claude_root: P
     server.attach_usage(Writer::new(env.clone(), path), file, Some(claude_root));
 }
 
+/// Hands the daemon's providers (this instance's credential roots, the real transport) to the usage scheduler.
+fn register_usage(server: &Server, layout: &Layout) {
+    let plan = crate::usage::wire::Plan::of(
+        layout,
+        std::env::var_os("CLAUDE_CONFIG_DIR").is_some(),
+        std::env::var("ZOOKEEPR_ALLOW_NETWORK").ok().as_deref(),
+    );
+    let transport: Arc<dyn crate::usage::http::Transport> = Arc::new(crate::usage::UreqTransport::new());
+    server.register_usage(crate::usage::wire::providers(&plan, &transport));
+}
+
 /// `workspace.json` in the state dir.
 pub fn workspace_json(layout: &Layout) -> PathBuf {
     layout.state.join("workspace.json")
@@ -452,6 +463,7 @@ pub fn run() -> i32 {
     };
     let server = started.bound;
     attach_usage(&server, &io.env, usage_json(&layout), layout.providers.claude.clone());
+    register_usage(&server, &layout);
     tracing::info!(
         pid = started.core.pid,
         class = ?started.class,

@@ -7,6 +7,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Usage: the daemon reads Claude, Codex and Copilot usage from its environment's own credentials while the app
+  shows and focuses that environment, following the per-provider `[usage]` switches; an isolated instance makes no
+  outbound call unless `ZOOKEEPR_ALLOW_NETWORK=1`.
+
 ### Changed
 
 - With the panel collapsed (`Ctrl+Shift+B`), the rail keeps its usage buttons at the same positions and with the same

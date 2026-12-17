@@ -32,6 +32,7 @@ pub mod state;
 pub mod statusline;
 pub mod store;
 pub mod time;
+pub mod wire;
 
 pub use copilot_sys::provider as copilot_provider;
 pub use cred_fs_sys::StdFs;

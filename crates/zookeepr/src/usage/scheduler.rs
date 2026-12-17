@@ -114,6 +114,11 @@ impl Scheduler {
         }
     }
 
+    /// A provider implementation was registered after construction.
+    pub fn register(&mut self, provider: Provider) {
+        self.slot_mut(provider).registered = true;
+    }
+
     fn slot(&self, provider: Provider) -> &Slot {
         &self.slots[index(provider)]
     }

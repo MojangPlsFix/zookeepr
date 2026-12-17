@@ -343,11 +343,11 @@ Production-mirror measurements (repaint size/time of a 10k-line history and an a
 
 ### UI
 - [ ] **M4.U6** Usage detail popover (M) ⟵ U2: icon and most-constrained percentage per selected-environment account, short window text when space allows; click opens all windows, resets, account, last update and reload. Keyboard accessible. [D51]
-- [ ] **M4.U1** Watched gate (S) ⟵ Q3: focus/visibility/selected env sent as `app.view` (`visible` only on the selected environment's connection); only the selected environment's readings are shown. [u2, D49]
+- [x] **M4.U1** Watched gate (S) ⟵ Q3: focus/visibility/selected env sent as `app.view` (`visible` only on the selected environment's connection); only the selected environment's readings are shown. [u2, D49]
 - [ ] **M4.U2** Rail usage (M) ⟵ U1: selected-environment account icons and most-constrained percentages, 80/90 tones, errors hide values with tooltip details; show short window text when space allows. [ul, u2, u1, D26, D51]
 - [ ] **M4.U3** Usage action (S) ⟵ U2: palette "Reload usage" (`usage.refresh`), plus the detail popover in U6. [ul, u2, D51]
 - [x] **M4.U4** Collapsed layout C (S): `sidebar.toggle` (`Ctrl+Shift+B`) collapses the panel while preserving the rail and its usage icons. [ul, D26]
-- [ ] **M4.U5** Settings (S): `[usage]` keys per PLAN (`show_remaining`, per-provider `enabled`, `usage.claude.poll`/`statusline`) pushed to daemons; no master switches and no disclosure notice. [u2, u1, D50]
+- [x] **M4.U5** Settings (S): `[usage]` keys per PLAN (`show_remaining`, per-provider `enabled`, `usage.claude.poll`/`statusline`) pushed to daemons; no master switches and no disclosure notice. [u2, u1, D50]
 
 ### Docs
 - [x] **M4.O1** Notices (S): Orca (MIT) attribution for ported rules; `ureq`, rustls, ring licences via `cargo-about`. [u2, u1]

@@ -586,6 +586,11 @@ impl Server {
         self.shared.usage.attach(store, file, claude_root);
     }
 
+    /// Registers the usage providers this daemon runs (the credential roots of its layout).
+    pub fn register_usage(&self, providers: crate::usage::provider::Providers) {
+        self.shared.usage.register(providers);
+    }
+
     fn drain(&mut self) {
         self.shared.draining.store(true, Ordering::Release);
         self.shared.git.stop();
