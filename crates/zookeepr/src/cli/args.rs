@@ -529,7 +529,7 @@ fn worktree(cmd: WorktreeCmd) -> Plan {
             delete_branch,
         } => wire(
             "worktree.remove",
-            json!({"id": worktree, "force": force, "delete_branch": delete_branch}),
+            json!({"id": worktree, "force": force, "stop_busy": force, "delete_branch": delete_branch}),
         ),
     }
 }

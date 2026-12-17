@@ -36,8 +36,8 @@ use crate::core::fs_complete;
 use crate::core::queue::{OutQueue, Pop, Push};
 use crate::git::resolve;
 use crate::model::{Choices, Outcome};
-use crate::term::ExitWait;
 use crate::term::attach::Outlet;
+use crate::term::{ExitWait, control};
 
 /// Stack size of every client thread (PLAN §Threading model).
 pub(crate) const CLIENT_STACK: usize = 128 << 10;
@@ -518,29 +518,6 @@ fn project(request: u64, op: ProjectOp, shared: &Shared) -> Response {
         ProjectOp::WorktreeList(params) => shared
             .git
             .before_list(shared, params.project.as_deref(), params.refresh),
-        // Hiding stops the worktree's terminals: `busy` while one of its agents works or waits, unless `force`.
-        ProjectOp::WorktreeHide(params, caller) if params.hidden && !params.force => {
-            let ids: Vec<TerminalId> = {
-                let guard = shared.projects.lock();
-                guard
-                    .as_ref()
-                    .and_then(|model| {
-                        let ws = model.workspace();
-                        let w = ws.select_worktree(&params.id, caller).ok()?;
-                        Some(
-                            ws.terminals
-                                .iter()
-                                .filter(|t| t.worktree == w.path)
-                                .map(|t| t.id.clone())
-                                .collect(),
-                        )
-                    })
-                    .unwrap_or_default()
-            };
-            if let Err(busy) = shared.terminals.removal_guard(&ids, false) {
-                return result::<Value>(request, Err(busy));
-            }
-        }
         _ => {}
     }
     // A removed project's terminals end once its removal is durable (M2.P7).
@@ -628,6 +605,11 @@ fn project(request: u64, op: ProjectOp, shared: &Shared) -> Response {
             .map(|done| (serde_json::to_value(done.value), done.events)),
         ProjectOp::WorktreeHide(params, caller) => {
             model.workspace().select_worktree(&params.id, &caller).and_then(|w| {
+                // Hiding stops the worktree's terminals: `busy` while one of its agents works or waits, unless
+                // `force`; checked in the lock that hides it, so the set it stops is the set it checked.
+                if params.hidden {
+                    control::removal_set(&model.workspace().terminals, &w.path, params.force)?;
+                }
                 let done = model.set_worktree_hidden(w.id.as_str(), params.hidden)?;
                 hidden_closed = done.value;
                 let record = model.worktrees(None)?.into_iter().find(|r| r.id == w.id);

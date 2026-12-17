@@ -30,7 +30,7 @@ use crate::ipc::agent_ops;
 use crate::ipc::conn::{ClientQueue, encode};
 use crate::ipc::server::Shared;
 use crate::model::{PathStyle, Workspace, contains, normalize};
-use crate::term::{ExitWait, Records};
+use crate::term::ExitWait;
 use crate::worktree::{self, branches, create, remove, select};
 
 /// The daemon's git for the flows: its runner, and real pauses.
@@ -217,19 +217,14 @@ impl Git {
     /// Forgets the terminal records of the worktree at `path` and ends their programs, waiting at most `wait` on
     /// the daemon clock (the `worktree.remove.wait_exit` hold counts them as running); whether every program
     /// exited. The closed ids go to `closed`.
-    fn close_terminals(shared: &Shared, path: &EnvPath, wait: Duration, closed: &mut Vec<TerminalId>) -> bool {
-        let ids: Vec<TerminalId> = shared
-            .projects
-            .terminals()
-            .into_iter()
-            .filter(|t| t.worktree == *path)
-            .map(|t| t.id)
-            .collect();
-        for id in &ids {
-            if let Err(err) = Records::remove(&*shared.projects, id) {
-                tracing::warn!(terminal = %id, error = %err.message, "cannot forget a removed worktree's terminal");
-            }
-        }
+    fn close_terminals(
+        shared: &Shared,
+        path: &EnvPath,
+        stop_busy: bool,
+        wait: Duration,
+        closed: &mut Vec<TerminalId>,
+    ) -> Result<bool, ErrorBody> {
+        let ids = shared.projects.take_for_removal(path, stop_busy)?;
         let now = || shared.clock.mono_ms();
         let held = || shared.holds.exit_wait_held();
         let wait = ExitWait {
@@ -239,7 +234,7 @@ impl Git {
         };
         let exited = shared.terminals.discard(&ids, wait);
         *closed = ids;
-        exited
+        Ok(exited)
     }
 
     /// `worktree.remove`.
@@ -283,15 +278,6 @@ impl Git {
                 format!("{path} is the main checkout", path = path.as_str()),
             ));
         }
-        // Its terminals stop with it: `busy` while one of its agents works or waits, unless `force`.
-        let stopped: Vec<TerminalId> = shared
-            .projects
-            .terminals()
-            .into_iter()
-            .filter(|t| t.worktree == path)
-            .map(|t| t.id)
-            .collect();
-        shared.terminals.removal_guard(&stopped, params.force)?;
         let mutation = self.mutation(&root);
         let held = lock(&mutation);
         let target = remove::Target {
@@ -302,8 +288,10 @@ impl Git {
             caller_inside: inside,
         };
         let mut closed = Vec::new();
+        // Its terminals stop with it once git's guards pass: `busy` while one of its agents works or waits, unless
+        // `stop_busy`.
         let done = remove::remove(&mut Live(&self.run), exists, target, params, |wait| {
-            Self::close_terminals(shared, &path, wait, &mut closed)
+            Self::close_terminals(shared, &path, params.stop_busy, wait, &mut closed)
         });
         let removed = match done {
             Ok(removed) => removed,

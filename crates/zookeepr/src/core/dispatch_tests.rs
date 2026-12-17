@@ -296,6 +296,7 @@ fn worktree_mutations_are_long_operations_with_the_caller() {
     let params = WorktreeRemove {
         id: "w_1".into(),
         force: true,
+        stop_busy: false,
         delete_branch: false,
     };
     let want = LongOp::WorktreeRemove { params, caller };

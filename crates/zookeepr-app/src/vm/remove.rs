@@ -9,8 +9,9 @@
 //!   `git worktree remove` with the branch kept unless `Also delete branch` is checked (`--delete-branch`, safe
 //!   `-d`). A hidden worktree comes back when it is picked as an existing checkout.
 //! - Either one stops the worktree's tabs, so it asks first like closing a tab (AC-TABS-20, AC-PROJ-10; consistency
-//!   fix 2026-12-16): a blocked agent, else a working one, else a program in front of a shell. The confirm forces
-//!   the request past the core's busy-agent guard.
+//!   fix 2026-12-16): a blocked agent (an unseen error counts), else a working one, else a program in front of a
+//!   shell, read from a fresh `terminal.list`. The confirm forces the request past the core's busy-agent guard,
+//!   which the core checks, for a delete, only once git's guards pass: a refused delete stops nothing.
 //! - The core guards the removal. `dirty_worktree` asks again to discard the changes (`--force`); the main checkout,
 //!   a locked worktree and every other refusal leave the worktree and say why in the notice.
 //! - While a create or remove runs, the notice shows its progress; the result replaces it: a directory git left
@@ -21,6 +22,7 @@ use zookeepr_proto::error::ErrorCode;
 use zookeepr_proto::worktree::{BranchKept, WorktreeRemoved};
 
 use crate::vm::close::{Action, Alternate, Dialog, TITLE_BLOCKED, TITLE_RUNNING, TITLE_WORKING};
+use crate::vm::status::counts_blocked;
 use crate::vm::tabs::{Harness, TabStatus};
 
 // Copy (ui-spec `[copy]`, accepted by the user 2026-12-16; the R13/R17 structure of the close dialogs).
@@ -47,7 +49,7 @@ pub const DISMISS: &str = "Dismiss";
 pub const REVEAL_WINDOWS: &str = "Open in Explorer";
 pub const REVEAL_LINUX: &str = "Open folder";
 
-/// `worktree.remove {id, force, delete_branch}`; `name` is the worktree's display name for the copy.
+/// `worktree.remove {id, force, stop_busy, delete_branch}`; `name` is the worktree's display name for the copy.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RemoveWorktree {
     pub id: String,
@@ -56,9 +58,8 @@ pub struct RemoveWorktree {
     pub delete_branch: bool,
     /// Once nothing in its tabs asks first ([`delete_step`]) or the user confirmed stopping it.
     pub checked: bool,
-    /// The busy agents' tabs the user agreed to stop: closed (forced) before the delete, which the core's busy
-    /// guard would refuse otherwise.
-    pub stop: Vec<String>,
+    /// The user agreed to stop a working or blocked agent in its tabs: past the core's busy guard.
+    pub stop_busy: bool,
 }
 
 /// `worktree.hide {id, force}` ("Remove from list"); `checked` once nothing in its tabs asks first or the user
@@ -74,19 +75,11 @@ pub struct HideWorktree {
 /// A running tab of the worktree being removed, as the close-tab dialog sees it.
 #[derive(Clone, Copy, Debug)]
 pub struct RunningTab<'a> {
-    pub id: &'a str,
     pub harness: Harness,
     /// The agent state (`None` for a plain shell).
     pub status: Option<TabStatus>,
     /// The program a shell runs in front, when it is not the shell itself.
     pub foreground_child: Option<&'a str>,
-}
-
-impl RunningTab<'_> {
-    /// An agent the core's guard calls busy: working or blocked.
-    fn busy(&self) -> bool {
-        self.harness != Harness::Shell && matches!(self.status, Some(TabStatus::Working | TabStatus::Blocked))
-    }
 }
 
 /// What the app knows about the worktree being removed.
@@ -151,7 +144,8 @@ fn stop_dialog(name: &str, tabs: &[RunningTab<'_>], stops: &str, confirm: &str, 
             .foreground_child
             .filter(|c| !c.is_empty())
             .map(|c| (2, TITLE_RUNNING, format!("{c} is still running in {name}."))),
-        (h, Some(TabStatus::Blocked)) => Some((
+        // An unseen error is blocked too (D39), as the core's busy guard sees it.
+        (h, Some(s)) if counts_blocked(s) => Some((
             0,
             TITLE_BLOCKED,
             format!("{} is waiting for input in {name}.", h.name()),
@@ -190,15 +184,15 @@ pub fn hide_step(request: &HideWorktree, tabs: &[RunningTab<'_>]) -> Option<Dial
     )
 }
 
-/// Before `worktree.remove`: the confirmation to stop what runs in the worktree's running `tabs`; confirmed, its
-/// busy agents are closed first. `None` sends it now.
+/// Before `worktree.remove`: the confirmation to stop what runs in the worktree's running `tabs` (from a fresh
+/// `terminal.list`); confirmed, the core stops its busy agents once git's guards pass. `None` sends it now.
 pub fn delete_step(request: &RemoveWorktree, tabs: &[RunningTab<'_>]) -> Option<Dialog> {
     if request.checked {
         return None;
     }
     let action = Action::RemoveWorktree(RemoveWorktree {
         checked: true,
-        stop: tabs.iter().filter(|t| t.busy()).map(|t| t.id.to_owned()).collect(),
+        stop_busy: true,
         ..request.clone()
     });
     stop_dialog(
@@ -320,7 +314,6 @@ pub fn on_remove_error(request: &RemoveWorktree, code: ErrorCode, message: &str)
             confirm: ACTION_DISCARD.to_owned(),
             action: Action::RemoveWorktree(RemoveWorktree {
                 force: true,
-                stop: Vec::new(),
                 ..request.clone()
             }),
             alternate: None,
@@ -425,14 +418,8 @@ mod tests {
         }
     }
 
-    fn tab(
-        id: &'static str,
-        harness: Harness,
-        status: Option<TabStatus>,
-        child: Option<&'static str>,
-    ) -> RunningTab<'static> {
+    fn tab(harness: Harness, status: Option<TabStatus>, child: Option<&'static str>) -> RunningTab<'static> {
         RunningTab {
-            id,
             harness,
             status,
             foreground_child: child,
@@ -506,8 +493,8 @@ mod tests {
     fn hiding_asks_first_while_a_program_runs() {
         assert_eq!(hide_step(&hide(false), &[]), None);
         let idle = [
-            tab("t_0", Harness::Shell, None, None),
-            tab("t_1", Harness::Claude, Some(TabStatus::Idle), None),
+            tab(Harness::Shell, None, None),
+            tab(Harness::Claude, Some(TabStatus::Idle), None),
         ];
         assert_eq!(
             hide_step(&hide(false), &idle),
@@ -515,8 +502,8 @@ mod tests {
             "an idle shell or agent stops silently"
         );
         let running = [
-            tab("t_1", Harness::Shell, None, Some("npm")),
-            tab("t_2", Harness::Shell, None, Some("vim")),
+            tab(Harness::Shell, None, Some("npm")),
+            tab(Harness::Shell, None, Some("vim")),
         ];
         let d = hide_step(&hide(false), &running).expect("asks");
         assert_eq!(d.title, "Close a running program?");
@@ -532,13 +519,13 @@ mod tests {
     }
 
     /// AC-TABS-20, AC-PROJ-10 (consistency fix 2026-12-16): a working or blocked agent in the worktree asks like
-    /// closing its tab, the most urgent first (blocked, working, a program in front of a shell); confirmed, the
-    /// hide is forced and the delete closes the busy agents first.
+    /// closing its tab, the most urgent first (blocked or an unseen error, working, a program in front of a
+    /// shell); confirmed, the hide is forced and the delete passes `stop_busy`.
     #[test]
     fn removing_asks_first_for_working_and_blocked_agents() {
-        let shell = tab("t_1", Harness::Shell, None, Some("npm"));
-        let working = tab("t_2", Harness::Claude, Some(TabStatus::Working), None);
-        let blocked = tab("t_3", Harness::Codex, Some(TabStatus::Blocked), None);
+        let shell = tab(Harness::Shell, None, Some("npm"));
+        let working = tab(Harness::Claude, Some(TabStatus::Working), None);
+        let blocked = tab(Harness::Codex, Some(TabStatus::Blocked), None);
         let d = hide_step(&hide(false), &[shell, working]).expect("asks");
         assert_eq!(d.title, "Close a working agent?");
         assert_eq!(
@@ -555,7 +542,7 @@ mod tests {
         assert_eq!(d.confirm, "Delete worktree");
         let confirmed = RemoveWorktree {
             checked: true,
-            stop: vec!["t_2".into(), "t_3".into()],
+            stop_busy: true,
             ..request(false, true)
         };
         assert_eq!(
@@ -563,20 +550,20 @@ mod tests {
             Some(Action::RemoveWorktree(confirmed.clone()))
         );
         assert_eq!(delete_step(&confirmed, &[working]), None, "confirmed once: sent");
-        // Only the busy agents are closed first: an idle agent goes with the worktree.
-        let idle = tab("t_5", Harness::Claude, Some(TabStatus::Idle), None);
-        let d = delete_step(&request(false, false), &[idle, working]).expect("asks");
-        let Some(Action::RemoveWorktree(r)) = d.action_for(Resolution::Confirmed, false) else {
-            panic!("a delete")
-        };
-        assert_eq!(r.stop, ["t_2"]);
+        // An unseen error is blocked, as the core's guard sees it.
+        let error = tab(Harness::Codex, Some(TabStatus::Error), None);
+        let d = delete_step(&request(false, false), &[shell, working, error]).expect("asks");
+        assert_eq!(d.title, "Close a blocked agent?");
+        let d = hide_step(&hide(false), &[error]).expect("asks");
+        assert_eq!(d.action, Action::HideWorktree(hide(true)));
         let d = delete_step(&request(false, false), &[shell]).expect("a program in front asks too");
         assert_eq!(d.title, "Close a running program?");
         assert_eq!(
-            delete_step(&request(false, false), &[tab("t_4", Harness::Claude, None, None)]),
+            delete_step(&request(false, false), &[tab(Harness::Claude, None, None)]),
             None
         );
-        // The discard dialog after a dirty refusal does not close the stopped tabs again.
+        // The discard dialog after a dirty refusal keeps the agreement to stop the busy agents, which still run:
+        // the core refused before stopping anything.
         let Refusal::Confirm(d) = on_remove_error(&confirmed, ErrorCode::DirtyWorktree, "x") else {
             panic!("asks to discard")
         };
@@ -584,7 +571,6 @@ mod tests {
             d.action,
             Action::RemoveWorktree(RemoveWorktree {
                 force: true,
-                stop: Vec::new(),
                 ..confirmed
             })
         );

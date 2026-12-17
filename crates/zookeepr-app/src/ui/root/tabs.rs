@@ -300,18 +300,18 @@ impl RootView {
         };
         let env = s.env().spec.id.clone();
         match tab_close(&facts) {
-            TabClose::Now(action) => self.perform(action, &env, window, cx),
+            TabClose::Now(action) => self.perform(action, &env, cx),
             TabClose::Confirm(dialog) => self.open_dialog(dialog, window, cx),
         }
     }
 
     /// A decided (or confirmed) destructive action on environment `env`'s core.
-    fn perform(&mut self, action: Action, env: &str, window: &mut Window, cx: &mut Context<Self>) {
+    fn perform(&mut self, action: Action, env: &str, cx: &mut Context<Self>) {
         if matches!(
             action,
             Action::RemoveWorktree(_) | Action::RemoveProject { .. } | Action::HideWorktree(_)
         ) {
-            self.send_removal(action, env, window, cx);
+            self.send_removal(action, env, cx);
             return;
         }
         let Some(s) = self.session.as_mut() else { return };
@@ -360,7 +360,7 @@ impl RootView {
             this.dialog = None;
             this.restore_invoker(window, cx);
             if let Some(action) = action {
-                this.perform(action, &env, window, cx);
+                this.perform(action, &env, cx);
             }
             cx.notify();
         })

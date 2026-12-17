@@ -197,9 +197,9 @@ impl EnvConn {
                 self.request(TERMINAL_LIST, json!({}), Pending::TerminalList);
                 vec![Update::Phase]
             }
-            Pending::HideCheck(request) => {
+            Pending::RemovalCheck(removal) => {
                 self.terminals = serde_json::from_value(value).unwrap_or_default();
-                vec![Update::Terminals, Update::HideChecked(request)]
+                vec![Update::Terminals, Update::RemovalChecked(removal)]
             }
             Pending::Hide { hidden, .. } => match serde_json::from_value::<Worktree>(value) {
                 Ok(worktree) => {

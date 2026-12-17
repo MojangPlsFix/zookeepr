@@ -719,7 +719,7 @@ On Linux/WSL a project refresh is one `sh -s` exec running G3+G4+G5 for all work
 
 1. Refuse: main checkout (`is_main_worktree`), locked (`locked_worktree`), caller's own worktree (`caller_inside`, from `ZOOKEEPR_TERMINAL_ID`/cwd), dirty without `--force` (`dirty_worktree` with counts).
 2. G13 warning (branch is kept, so never blocking).
-3. Close the worktree's terminals and wait ≤ 10 s for exit (Windows can't delete an in-use cwd).
+3. Under the project's mutation lock and once steps 1–2 pass: `busy` while an agent in the worktree displays `working` or `blocked`, unless `stop_busy` (the CLI's `--force` sets both `force` and `stop_busy`; the app sets `stop_busy` once the user confirmed stopping the agent). The check and the set of terminals to stop are chosen in one model lock; then close those terminals and wait ≤ 10 s for exit (Windows can't delete an in-use cwd). A refusal in steps 1–3 stops nothing.
 4. G14 (`--force` only if forced). Branch kept unless `--delete-branch` → G15 (`-d` only; failure reported as `branch_kept_reason:"not_merged"`).
 5. Refresh and save. Directory left behind (AV/editor locks) → `leftover_path`, no retry loop. Nothing is ever removed automatically.
 
@@ -830,7 +830,7 @@ For `project rename` and `group rename`, at least one of the name, `--icon` or `
 | `group create <name>` | `[--project P] [--icon <name\|U+XXXX\|path>] [--color <swatch\|#rrggbb>]` | created manual group | `project_not_found`, `invalid_name` |
 | `group rename <group> [<name>]` | `[--project P] [--icon <name\|U+XXXX\|path>] [--color <swatch\|#rrggbb>]` | updated manual group name and/or icon and colour | `group_not_found`, `invalid_name` |
 | `group remove <group>` | `[--project P]` | removes folder, not worktrees; members become unassigned | `group_not_found` |
-| `worktree remove <worktree>` | `[--force] [--delete-branch]` | `{removed, terminals_closed, branch, branch_deleted, branch_kept_reason?, warnings:[], leftover_path?}` | `is_main_worktree`, `locked_worktree`, `caller_inside`, `dirty_worktree`, `git_failed` |
+| `worktree remove <worktree>` | `[--force] [--delete-branch]` | `{removed, terminals_closed, branch, branch_deleted, branch_kept_reason?, warnings:[], leftover_path?}` | `is_main_worktree`, `locked_worktree`, `caller_inside`, `dirty_worktree`, `busy`, `git_failed` |
 | `worktree.hide` (wire only; app "Remove from list", user 2026-12-15) | `{id, hidden=true}` | the `Worktree` record (`hidden`); its terminals end; git and disk untouched | `is_main_worktree`, `worktree_not_found` |
 | `terminal new` | `[--worktree W \| --cwd DIR] [--title T] [--focus] [-- argv…]` | `Terminal {id, title, env, project?, worktree?, cwd, kind, harness?, running, exit_code?, persistence, focused}` (no argv = shell) | `worktree_not_found`, `spawn_failed` |
 | `terminal list` | `[--project P \| --worktree W]` | `[Terminal]` in tab order | — |
