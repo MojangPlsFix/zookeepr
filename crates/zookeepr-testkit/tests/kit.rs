@@ -91,10 +91,9 @@ fn cli_environments() {
     assert_eq!(env.get("ZOOKEEPR_TERMINAL_ID"), Some(t.as_str()));
     assert_eq!(env.get("ZOOKEEPR_SOCKET").map(Path::new), Some(inst.socket()));
     // Managed with the live socket works; it never needs ZOOKEEPR_HOME.
-    assert_eq!(
-        Cli::managed(&inst, &env).args(["project", "list"]).run().assert_ok(),
-        &json!([])
-    );
+    let managed = Cli::managed(&inst, &env).args(["project", "list"]).run();
+    let projects = managed.assert_ok().as_array().expect("projects");
+    assert_eq!(projects.len(), 1, "the shell's own project: {projects:?}");
     let usage = inst.cli().args(["project", "nope"]).run();
     assert_eq!(usage.exit, 2);
     // A run that outlives its deadline is killed and reported (and logged with exit -1). It talks to a socket
@@ -116,15 +115,15 @@ fn cli_environments() {
         .collect();
     assert_eq!(
         cli_log.len(),
-        5,
-        "core status, two project lists, the usage error, the late run: {cli_log:?}"
+        6,
+        "core status, two project lists, the shell's project add, the usage error, the late run: {cli_log:?}"
     );
     assert_eq!(cli_log[1]["env_diff"], json!({}), "unmanaged: the base environment");
-    let managed = &cli_log[2]["env_diff"];
+    let managed = &cli_log[3]["env_diff"];
     assert_eq!(managed["ZOOKEEPR_HOME"], serde_json::Value::Null);
     assert_eq!(managed["ZOOKEEPR_TERMINAL_ID"], t.as_str());
-    assert_eq!(cli_log[3]["exit"], 2);
-    assert_eq!(cli_log[4]["exit"], -1);
+    assert_eq!(cli_log[4]["exit"], 2);
+    assert_eq!(cli_log[5]["exit"], -1);
 }
 
 #[test]

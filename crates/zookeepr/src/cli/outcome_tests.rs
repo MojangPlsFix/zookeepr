@@ -6,13 +6,14 @@ use zookeepr_proto::msg::{Event, EventBody, Response};
 use super::*;
 
 /// PLAN §Error codes, the daemon-side list plus the two client-side codes.
-const CANONICAL: [&str; 36] = [
+const CANONICAL: [&str; 37] = [
     "bad_request",
     "project_not_found",
     "worktree_not_found",
     "group_not_found",
     "terminal_not_found",
     "not_in_worktree",
+    "not_in_project",
     "ambiguous",
     "conflict",
     "busy",

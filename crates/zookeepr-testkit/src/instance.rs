@@ -149,6 +149,8 @@ struct Home {
     bootstrap: Vec<(String, String)>,
     sentinels: u64,
     counter: AtomicU32,
+    /// The folder project [`TestHome::project`] added.
+    project: std::sync::OnceLock<PathBuf>,
 }
 
 /// One isolated `<h>`; cheap to clone (shared).
@@ -327,6 +329,37 @@ impl TestHome {
             .current_dir(&self.0.root)
             .stdin(Stdio::null());
         cmd
+    }
+
+    /// Adds `dir` (created if absent) as a folder project of the daemon, which autostarts: terminals and agents
+    /// belong to a project (2026-12-14), so a test adds one before its first `terminal new` or `agent spawn`.
+    #[track_caller]
+    pub fn add_folder(&self, dir: &Path) {
+        fs::create_dir_all(dir).must(format!("create {}", dir.display()));
+        let dir = dir.to_str().must("project path is UTF-8");
+        Cli::new(self)
+            .args(["project", "add", "--folder", dir])
+            .run()
+            .assert_ok();
+    }
+
+    /// The folder `<base>/project`, added as a project on the first call. [`Cli`] runs from it afterwards, so a
+    /// bare `terminal new` lands in it.
+    #[track_caller]
+    pub fn project(&self) -> PathBuf {
+        self.0
+            .project
+            .get_or_init(|| {
+                let dir = self.0.base.join("project");
+                self.add_folder(&dir);
+                dir
+            })
+            .clone()
+    }
+
+    /// The directory a [`Cli`] run starts in: [`TestHome::project`] once added, else `<h>`.
+    pub fn cli_dir(&self) -> PathBuf {
+        self.0.project.get().cloned().unwrap_or_else(|| self.0.root.clone())
     }
 
     /// A number unique within this home (artefact and scratch file names).

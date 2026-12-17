@@ -42,6 +42,7 @@ fn confirmed_close_removes_a_working_agent_tab() {
         "-Command".into(),
         "[Console]::Out.Write([char]27+']7501;state=working'+[char]27+'\\'); Start-Sleep 600".into(),
     ];
+    inst.project();
     let mut args = vec!["terminal", "new", "--"];
     args.extend(argv.iter().map(String::as_str));
     let created = inst.cli().args(args).run().assert_ok().clone();

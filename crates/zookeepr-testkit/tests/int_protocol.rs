@@ -525,7 +525,10 @@ fn slow_bridge_reader_recovers_and_eof_still_ends_the_bridge() {
         sh_quote(&gate.arg()),
         sh_quote(&flood.arg()),
     );
-    let made = bridge.call("terminal.new", json!({"argv": ["sh", "-c", script]}));
+    let made = bridge.call(
+        "terminal.new",
+        json!({"argv": ["sh", "-c", script], "cwd": inst.project()}),
+    );
     let id = made["id"].as_str().must("terminal id").to_owned();
     let attached = bridge.call(
         "terminal.attach",
@@ -633,7 +636,7 @@ fn abrupt_gui_death_ends_the_bridge_and_idle_exit_follows() {
         &mut stdin_w,
         &mut stdout_r,
         "terminal.new",
-        json!({"argv": ["sh", "-c", script]}),
+        json!({"argv": ["sh", "-c", script], "cwd": inst.project()}),
     );
     let id = made["id"].as_str().must("terminal id").to_owned();
     call(

@@ -339,8 +339,16 @@ fn ac_pal_18_go_to_session_in_a_stopped_distro_jumps_once_started() {
     // forbids breakaway (a CI runner's, cargo's) refuses with `breakaway_denied` (D10).
     let core = Client::open(&home.spec().launch.expect("launch"), home.state().join("core.log"));
     home.pids.push(core.pid);
-    let first = cli(&["terminal", "new"])["id"].as_str().expect("id").to_owned();
-    let target = cli(&["terminal", "new"])["id"].as_str().expect("id").to_owned();
+    let project = home.add_project();
+    let project = project.to_str().expect("UTF-8");
+    let first = cli(&["terminal", "new", "--cwd", project])["id"]
+        .as_str()
+        .expect("id")
+        .to_owned();
+    let target = cli(&["terminal", "new", "--cwd", project])["id"]
+        .as_str()
+        .expect("id")
+        .to_owned();
     let dir = state_dir("env-snapshot-goto-stopped");
     let arch = EnvKey {
         id: "wsl:Arch".into(),
@@ -353,7 +361,7 @@ fn ac_pal_18_go_to_session_in_a_stopped_distro_jumps_once_started() {
         (
             Vec::new(),
             Vec::new(),
-            vec![tab("wsl:Arch", &first, "/"), tab("wsl:Arch", &target, "/")],
+            vec![tab("wsl:Arch", &first, project), tab("wsl:Arch", &target, project)],
         ),
     );
     let distros = vec![Distro {
@@ -396,7 +404,7 @@ fn ac_pal_18_go_to_session_in_a_stopped_distro_jumps_once_started() {
     while active_tab(&mut driver, &root).as_deref() != Some(target.as_str()) {
         assert!(
             started.elapsed() < Duration::from_secs(20),
-            "the jump never reached {target}: active {:?}",
+            "the jump never reached {target} (first {first}): active {:?}",
             active_tab(&mut driver, &root)
         );
         driver.capture();

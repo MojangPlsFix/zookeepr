@@ -179,6 +179,7 @@ impl TestHome {
             bootstrap: entries,
             sentinels,
             counter: AtomicU32::new(0),
+            project: std::sync::OnceLock::new(),
         }))
     }
 }

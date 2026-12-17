@@ -394,7 +394,8 @@ fn ac_tray_03_quit_leaves_the_core_running() {
     let mut home = Home::new();
     let mut t = Tray::start(&home, true, TrayHost::Present);
     let pid = t.connected(&mut home);
-    home.cli(&["terminal", "new"]);
+    let dir = home.add_project();
+    home.cli(&["terminal", "new", "--cwd", dir.to_str().expect("UTF-8")]);
     t.tray(TrayCommand::Quit);
     assert!(t.exited.load(Ordering::SeqCst), "Quit exits");
     assert_eq!(t.read(|r, _| r.quit_progress()), None, "no core.stop");
@@ -411,7 +412,8 @@ fn ac_tray_03_quit_and_stop_all_from_the_tray() {
     let mut home = Home::new();
     let mut t = Tray::start(&home, true, TrayHost::Present);
     t.connected(&mut home);
-    home.cli(&["terminal", "new"]);
+    let dir = home.add_project();
+    home.cli(&["terminal", "new", "--cwd", dir.to_str().expect("UTF-8")]);
     t.tray(TrayCommand::QuitAndStop);
     t.wait("the window with the confirmation", |t| t.window().is_some());
     assert_eq!(

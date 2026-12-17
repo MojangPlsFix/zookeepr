@@ -28,6 +28,8 @@ pub fn new_shell_tab(app: &mut AppDriver) -> String {
             })
             .unwrap_or_default()
     };
+    // A tab opens in the selected worktree: the journey added a project first (2026-12-14).
+    app.wait(serde_json::json!({"path": "$.selected_worktree", "exists": true}));
     let before = tab_ids(&app.query());
     // `tab.new` opens the chooser once an agent program is installed (M3.U7); the shell has its own chord.
     app.keys_for("tab.new_shell");

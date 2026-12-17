@@ -34,7 +34,7 @@ fn fixture() -> toml::Table {
 /// A fake `harness` waiting for control lines; returns its terminal id and control channel.
 fn agent(inst: &Instance, harness: &str) -> (String, Ctl) {
     let dir = inst.path(&format!("src/{harness}"));
-    fs::create_dir_all(&dir).unwrap();
+    inst.add_folder(&dir);
     let spawned = inst
         .cli()
         .args(["agent", "spawn", harness, "--cwd", dir.to_str().unwrap()])

@@ -148,6 +148,7 @@ pub struct Cli {
     env: BTreeMap<String, String>,
     stdin: Option<Vec<u8>>,
     deadline: Duration,
+    cwd: Option<std::path::PathBuf>,
 }
 
 impl Cli {
@@ -159,6 +160,7 @@ impl Cli {
             env: home.env().iter().cloned().collect(),
             stdin: None,
             deadline: PATIENCE,
+            cwd: None,
         }
     }
 
@@ -197,6 +199,12 @@ impl Cli {
         self.env("ZOOKEEPR_SOCKET", path)
     }
 
+    /// Runs in `dir` instead of the home's project (or `<h>`): the caller's cwd the daemon places a terminal by.
+    pub fn cwd(mut self, dir: impl AsRef<Path>) -> Cli {
+        self.cwd = Some(dir.as_ref().to_owned());
+        self
+    }
+
     pub fn stdin(mut self, bytes: impl Into<Vec<u8>>) -> Cli {
         self.stdin = Some(bytes.into());
         self
@@ -222,6 +230,7 @@ impl Cli {
             .command(self.home.zookeepr())
             .env_clear()
             .envs(&self.env)
+            .current_dir(self.cwd.clone().unwrap_or_else(|| self.home.cli_dir()))
             .args(&self.args)
             .stdin(if self.stdin.is_some() {
                 Stdio::piped()

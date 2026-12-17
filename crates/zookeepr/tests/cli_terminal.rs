@@ -33,6 +33,7 @@ const BRACKETED: &str = "\\e[?2004h";
 fn instance(builder: zookeepr_testkit::InstanceBuilder) -> Instance {
     let inst = builder.build();
     inst.start_daemon_direct();
+    inst.project();
     inst
 }
 
@@ -159,7 +160,8 @@ fn input_logger() {
 #[test]
 fn terminal_new_list_shapes() {
     // AC-CLI-21.
-    let inst = instance(Instance::builder());
+    let inst = Instance::builder().build();
+    inst.start_daemon_direct();
     let app_dir = inst.path("src").join("app");
     fs::create_dir_all(&app_dir).unwrap();
     let project = ok(&inst, &["project", "add", &s(&app_dir), "--folder"]);
@@ -203,7 +205,11 @@ fn terminal_new_list_shapes() {
 
     let before = ok(&inst, &["terminal", "list"]);
     let missing = s(&inst.path("nonexistent"));
-    err(&inst, &["terminal", "new", "--", &missing], "spawn_failed");
+    err(
+        &inst,
+        &["terminal", "new", "--worktree", &w, "--", &missing],
+        "spawn_failed",
+    );
     err(
         &inst,
         &["terminal", "new", "--worktree", "w_unknown"],
@@ -215,23 +221,42 @@ fn terminal_new_list_shapes() {
         "no tab for a failed start"
     );
 
-    // Outside every project; `--focus` with no app is a no-op.
-    let home = ok(&inst, &["terminal", "new", "--focus"]);
+    // No terminal outside a project (2026-12-14): a cwd outside every worktree is refused, in both verbs, and
+    // leaves no tab.
+    for args in [&["terminal", "new"][..], &["agent", "spawn", "claude"][..]] {
+        let refused = err(&inst, args, "not_in_project");
+        assert_eq!(refused["hint"], "zookeepr project add <path>");
+    }
+    err(
+        &inst,
+        &["terminal", "new", "--cwd", &s(&inst.path("nonexistent"))],
+        "not_in_project",
+    );
+    assert_eq!(
+        ids(&ok(&inst, &["terminal", "list"])),
+        ids(&before),
+        "no tab for a refused start"
+    );
+
+    // From a cwd inside the project, `--focus` with no app is a no-op.
+    let at = |args: &[&str]| inst.cli().cwd(&app_dir).args(args.iter().copied()).run();
+    let home = at(&["terminal", "new", "--focus"]).assert_ok().clone();
     assert_eq!(home["focused"], false);
+    assert_eq!(home["cwd"], s(&app_dir));
     let all = ok(&inst, &["terminal", "list"]);
     assert_eq!(ids(&all), [id_of(&shell), id_of(&cmd), id_of(&home)]);
     assert_eq!(
         ids(&ok(&inst, &["terminal", "list", "--worktree", &w])),
-        [id_of(&shell), id_of(&cmd)]
+        [id_of(&shell), id_of(&cmd), id_of(&home)]
     );
     let p = project["id"].as_str().unwrap();
     assert_eq!(
         ids(&ok(&inst, &["terminal", "list", "--project", p])),
-        [id_of(&shell), id_of(&cmd)]
+        [id_of(&shell), id_of(&cmd), id_of(&home)]
     );
     let workspace = inst.workspace_json().unwrap();
     let tabs = &workspace["projects"][0]["worktrees"][0]["tab_order"];
-    assert_eq!(tabs, &json!([id_of(&shell), id_of(&cmd)]), "{workspace}");
+    assert_eq!(tabs, &json!([id_of(&shell), id_of(&cmd), id_of(&home)]), "{workspace}");
 
     // Inside a managed terminal: a new terminal starts in the caller's worktree, `current` is the caller.
     let inside = |args: &[&str]| {

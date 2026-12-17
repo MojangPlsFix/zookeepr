@@ -215,6 +215,23 @@ impl Home {
         self.root.join("state")
     }
 
+    /// Adds `<root>/project` as a folder project of the running core and returns it: a terminal belongs to a
+    /// project (2026-12-14), so a CLI `terminal new` passes it as `--cwd`.
+    pub(crate) fn add_project(&self) -> PathBuf {
+        let dir = self.root.join("project");
+        std::fs::create_dir_all(&dir).expect("project dir");
+        let out = Command::new(zookeepr_bin())
+            .args(["project", "add", "--folder"])
+            .arg(&dir)
+            .env_clear()
+            .envs(self.env())
+            .stdin(Stdio::null())
+            .output()
+            .expect("zookeepr project add");
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+        dir
+    }
+
     /// The child environment: this home only ([`core_env`]).
     pub(crate) fn env(&self) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
         core_env(&self.root, &self.root.join("fakehome"))

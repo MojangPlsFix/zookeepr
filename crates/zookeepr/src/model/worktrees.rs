@@ -142,6 +142,15 @@ impl Workspace {
         select::select(&scope, sel).cloned()
     }
 
+    /// Whether `dir` (this environment's syntax) lies inside a known worktree.
+    pub fn in_a_worktree(&self, dir: &str) -> bool {
+        let Ok(dir) = self.normalize_path(dir) else {
+            return false;
+        };
+        self.worktrees(None)
+            .is_ok_and(|records| select::holding(&records, dir.as_str()).is_some())
+    }
+
     /// `project` when given (non-empty), else the id of the project holding the caller.
     pub fn project_or_caller(&self, project: &str, caller: &Caller) -> Result<String, ErrorBody> {
         if !project.is_empty() {
