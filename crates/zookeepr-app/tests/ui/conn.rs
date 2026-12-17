@@ -560,6 +560,41 @@ fn real_daemon_reconnect_after_kill() {
     app.new_tab_and_run("echo two", "two");
 }
 
+/// I8 (E2E-31): a close dialog open when the core dies goes with it, as Cancel. What it confirms could not reach
+/// that core, and the core the app reconnects to resumes the tab without the program it asked about.
+#[cfg(target_os = "linux")]
+#[test]
+fn real_daemon_kill_closes_the_open_close_dialog() {
+    let mut home = Home::new();
+    let mut app = App::open(&home);
+    let first = app.connected(&mut home);
+    app.new_tab_and_run("echo one", "one");
+    let tab = app.read(|r, _| r.active_tab().map(str::to_owned)).expect("tab");
+    app.driver.type_text("sleep 30").keys("enter");
+    let start = Instant::now();
+    while !home
+        .cli(&["terminal", "list"], &[])
+        .as_array()
+        .is_some_and(|ts| ts.iter().any(|t| t["id"] == tab.as_str() && t["foreground"] == "sleep"))
+    {
+        assert!(start.elapsed() < PATIENCE, "sleep never came to the front");
+        std::thread::sleep(POLL);
+    }
+    app.driver.keys("ctrl-shift-w");
+    app.wait("the close dialog", |a| a.read(|r, cx| r.dialog(cx).is_some()));
+    kill_pid(first);
+    app.wait("the reconnect", |a| {
+        a.phase() == Some(Phase::Connected) && a.read(|r, _| r.core_pid()).is_some_and(|p| p != first)
+    });
+    home.pids.extend(app.read(|r, _| r.core_pid()));
+    assert_eq!(
+        app.read(|r, _| r.active_tab().map(str::to_owned)),
+        Some(tab),
+        "the tab is resumed"
+    );
+    assert!(app.read(|r, cx| r.dialog(cx).is_none()), "the dialog outlived its core");
+}
+
 /// `core restart` with a shell tab shown: the old core closes the tab's stream before its link ends, and the new one
 /// resumes the shell under the same id. Once the app is subscribed again the visible tab is attached again: its
 /// paint arrives and what is typed reaches the resumed shell (no dead view waiting for a `Relaunched`).

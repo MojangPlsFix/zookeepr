@@ -211,6 +211,11 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
   takes `C:\…`, `C:/…` and forward slashes; a Linux or WSL one takes Linux paths only (`C:\x` is refused as a
   Windows path). The daemon of the environment resolves the text (it knows its home), so `fs.complete` and
   `project.add` accept it unresolved; the CLI still sends absolute paths.
+- **Removing a worktree asks for working/blocked agents like closing a tab** (consistency fix, AC-TABS-20/AC-PROJ-10):
+  Remove from list and Delete worktree stop the worktree's tabs, so either one first asks the close-tab question for
+  the most urgent tab (a blocked agent, then a working agent, then a program in front of a shell), and its confirm
+  forces past the guard. The daemon refuses `worktree.hide` and `worktree.remove` with `busy` while an agent in the
+  worktree displays `working` or `blocked`, unless `force` (`worktree remove --force` also discards changes).
 
 ## Scope review (user, 2026-12-14)
 

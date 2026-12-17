@@ -516,6 +516,29 @@ fn project(request: u64, op: ProjectOp, shared: &Shared) -> Response {
         ProjectOp::WorktreeList(params) => shared
             .git
             .before_list(shared, params.project.as_deref(), params.refresh),
+        // Hiding stops the worktree's terminals: `busy` while one of its agents works or waits, unless `force`.
+        ProjectOp::WorktreeHide(params, caller) if params.hidden && !params.force => {
+            let ids: Vec<TerminalId> = {
+                let guard = shared.projects.lock();
+                guard
+                    .as_ref()
+                    .and_then(|model| {
+                        let ws = model.workspace();
+                        let w = ws.select_worktree(&params.id, caller).ok()?;
+                        Some(
+                            ws.terminals
+                                .iter()
+                                .filter(|t| t.worktree == w.path)
+                                .map(|t| t.id.clone())
+                                .collect(),
+                        )
+                    })
+                    .unwrap_or_default()
+            };
+            if let Err(busy) = shared.terminals.removal_guard(&ids, false) {
+                return result::<Value>(request, Err(busy));
+            }
+        }
         _ => {}
     }
     // A removed project's terminals end once its removal is durable (M2.P7).

@@ -33,6 +33,19 @@ pub fn close_refusal(shown: Option<Shown>, force: bool) -> Option<ErrorBody> {
     })
 }
 
+/// Removing a worktree (`worktree.hide`, `worktree.remove`) stops its terminals: refused like [`close_refusal`]
+/// while one of their agents displays `working` or `blocked` (`shown`, one per terminal), unless `force`
+/// (AC-PROJ-10's rule; consistency fix 2026-12-16).
+pub fn removal_refusal(shown: impl IntoIterator<Item = Option<Shown>>, force: bool) -> Option<ErrorBody> {
+    shown.into_iter().find_map(|s| close_refusal(s, force)).map(|_| {
+        ErrorBody::new(
+            ErrorCode::Busy,
+            "an agent in the worktree is working or waiting for an answer",
+        )
+        .with_hint("pass --force to stop it anyway")
+    })
+}
+
 /// The bytes typing `text` writes: a bracketed paste when the program enabled mode 2004 (`bracketed`), else the
 /// text with `\n` as `\r`; control bytes become spaces, as the app's paste does.
 pub fn paste(text: &str, bracketed: bool) -> Result<Vec<u8>, ErrorBody> {
@@ -94,6 +107,22 @@ mod tests {
         for other in [Some(Shown::Done), Some(Shown::Idle), None] {
             assert_eq!(close_refusal(other, false), None, "{other:?}");
         }
+    }
+
+    #[test]
+    fn removal_refuses_while_any_agent_is_working_or_blocked() {
+        for busy in [Shown::Working, Shown::Blocked] {
+            let shown = [None, Some(Shown::Idle), Some(busy)];
+            let refused = removal_refusal(shown, false).expect("busy");
+            assert_eq!(refused.code, ErrorCode::Busy);
+            assert!(refused.hint.is_some_and(|h| h.contains("--force")));
+            assert_eq!(removal_refusal(shown, true), None);
+        }
+        assert_eq!(
+            removal_refusal([None, Some(Shown::Done), Some(Shown::Idle)], false),
+            None
+        );
+        assert_eq!(removal_refusal([], false), None);
     }
 
     #[test]

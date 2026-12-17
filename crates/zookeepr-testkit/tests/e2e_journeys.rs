@@ -41,3 +41,8 @@ mod git_steps;
 mod e2e_18;
 #[path = "journeys/env_steps.rs"]
 mod env_steps;
+// batch B: overlays by mouse (E2E-31).
+#[path = "journeys/e2e_31_overlays.rs"]
+mod e2e_31_overlays;
+#[path = "journeys/mouse_steps.rs"]
+mod mouse_steps;

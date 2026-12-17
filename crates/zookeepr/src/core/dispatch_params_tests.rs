@@ -44,7 +44,11 @@ fn metadata_methods_decode_their_params_for_the_model() {
     };
     let got = op(&mut h, "worktree.move", json!({"id":"w_1","group":"none"}));
     assert_eq!(got, ProjectOp::WorktreeMove(want, c.clone()));
-    let hide = |id: &str, hidden| WorktreeHide { id: id.into(), hidden };
+    let hide = |id: &str, hidden| WorktreeHide {
+        id: id.into(),
+        hidden,
+        force: false,
+    };
     let got = op(&mut h, "worktree.hide", json!({"id":"w_1"}));
     assert_eq!(
         got,

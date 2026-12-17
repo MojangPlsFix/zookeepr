@@ -152,7 +152,7 @@ pub enum WorktreeCmd {
         #[arg(long)]
         group: String,
     },
-    /// Remove a worktree; refuses a dirty one without --force.
+    /// Remove a worktree; refuses a dirty one, or one with a working or blocked agent, without --force.
     Remove {
         worktree: String,
         #[arg(long)]

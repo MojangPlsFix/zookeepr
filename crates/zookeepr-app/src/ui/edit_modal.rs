@@ -1,12 +1,13 @@
 //! The Edit modal (M2.U5; D31, R6, `layout-c3.html` c3-edit-project, c3-edit-worktree, c3-rename,
 //! c3-edit-custom-icon, c3-edit-custom-color; AC-MODAL-01 – 25).
 //!
-//! Paints [`Edit`] over the scrim: `metrics.modal.width` wide at `metrics.modal.top`, centred, `padding` inside a
-//! `line_strong` edge; the title (`type.roles.dialog_title`), the name field (the tinted icon for projects and
-//! groups, then a [`TextInput`]) with its error line directly under it (no space reserved, AC-MODAL-23), the info
-//! line, the Icon and Colour rows (`ui/icon_picker.rs`), and right-aligned Cancel and the primary button. Keys come
-//! from the root dispatcher ([`EditModal::handle_key`]); every decision is `vm/edit.rs`. The modal tells its host
-//! to close, send or open the file chooser through [`ModalEvent`].
+//! Paints [`Edit`] over the scrim: `metrics.modal.width` wide at `metrics.modal.top` (higher in a window too short
+//! for it, so its buttons stay inside), centred, `padding` inside a `line_strong` edge; the title
+//! (`type.roles.dialog_title`), the name field (the tinted icon for projects and groups, then a [`TextInput`]) with
+//! its error line directly under it (no space reserved, AC-MODAL-23), the info line, the Icon and Colour rows
+//! (`ui/icon_picker.rs`), and right-aligned Cancel and the primary button. Keys come from the root dispatcher
+//! ([`EditModal::handle_key`]); every decision is `vm/edit.rs`. The modal tells its host to close, send or open the
+//! file chooser through [`ModalEvent`].
 
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement as _,
@@ -437,6 +438,7 @@ impl Render for EditModal {
         let modal = div()
             .id("modal")
             .track_focus(&self.focus)
+            .flex_none()
             .w(px(WIDTH))
             .p(px(PADDING))
             .bg(theme::BG)
@@ -471,14 +473,17 @@ impl Render for EditModal {
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| this.after(Outcome::Close, window, cx)),
             );
+        // `TOP` from the top while the window has room; in a short window that gap gives way first, so the buttons
+        // stay inside the window, `PADDING` clear of its bottom edge.
         div().absolute().inset_0().child(ui_id(scrim, "modal.scrim")).child(
             div()
                 .absolute()
-                .top(px(TOP))
-                .left_0()
-                .right_0()
+                .inset_0()
+                .pb(px(PADDING))
                 .flex()
-                .justify_center()
+                .flex_col()
+                .items_center()
+                .child(div().h(px(TOP)))
                 .child(ui_id(modal, "modal")),
         )
     }

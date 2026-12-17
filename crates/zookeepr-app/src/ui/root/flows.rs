@@ -5,6 +5,7 @@
 
 use gpui::{AnyElement, Context, IntoElement as _, ParentElement as _, Styled as _, Window, div, px};
 
+use super::status::{tab_harness, tab_status};
 use super::{
     DISCONNECTED_GLYPH, ICON_BOX, PROJECT_REMOVE, RootView, WORKTREE_REMOVE, bar, bar_action, fonts, not_connected,
 };
@@ -12,10 +13,9 @@ use crate::conn::env::Update;
 use crate::ui::{test_ids::ui_id, theme};
 use crate::vm::close::{Action, Dialog};
 use crate::vm::projects::tab_worktree;
-use crate::vm::remove::HideWorktree;
 use crate::vm::remove::{
-    self, DISMISS, HostOs, Notice, NoticeKind, Refusal, WorktreeFacts, hide_step, on_hide_error, on_remove_error,
-    on_removed,
+    self, DISMISS, HideWorktree, HostOs, Notice, NoticeKind, Refusal, RemoveWorktree, RunningTab, WorktreeFacts,
+    delete_step, hide_step, on_hide_error, on_remove_error, on_removed,
 };
 use crate::vm::tree::RowKey;
 
@@ -109,14 +109,75 @@ impl RootView {
         }
     }
 
+    /// What `step` asks before removing worktree `id` of environment `env` stops its running tabs (as the
+    /// connection lists them); `Err` when the worktree is gone.
+    fn stop_step(
+        &self,
+        env: usize,
+        id: &str,
+        step: impl FnOnce(&[RunningTab<'_>]) -> Option<Dialog>,
+    ) -> Result<Option<Dialog>, ()> {
+        let conn = self.session.as_ref().map(|s| &s.envs[env]).ok_or(())?;
+        let path = conn
+            .worktrees()
+            .iter()
+            .find(|w| w.id.as_str() == id)
+            .ok_or(())?
+            .path
+            .clone();
+        let tabs: Vec<RunningTab<'_>> = conn
+            .terminals
+            .iter()
+            .filter(|t| t.running && tab_worktree(&t.worktree, &t.cwd) == path.as_str())
+            .map(|t| RunningTab {
+                id: t.id.as_str(),
+                harness: tab_harness(t),
+                status: tab_status(t),
+                foreground_child: t.foreground.as_deref(),
+            })
+            .collect();
+        Ok(step(&tabs))
+    }
+
     /// A confirmed removal: the request goes to environment `env`'s core (the one its dialog was opened for); the
-    /// notice shows it running while that environment is the selected one.
-    pub(super) fn send_removal(&mut self, action: Action, env: &str, cx: &mut Context<Self>) {
+    /// notice shows it running while that environment is the selected one. A delete whose tabs run something asks
+    /// first ([`delete_step`]; a hide reads the programs first, `Update::HideChecked`).
+    pub(super) fn send_removal(&mut self, action: Action, env: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Action::RemoveWorktree(request) = &action
+            && !request.checked
+        {
+            let Some(at) = self
+                .session
+                .as_ref()
+                .and_then(|s| s.envs.iter().position(|e| e.spec.id == env))
+            else {
+                return;
+            };
+            let selected = self.session.as_ref().is_some_and(|s| s.selected == at);
+            match self.stop_step(at, &request.id, |tabs| delete_step(request, tabs)) {
+                Ok(Some(dialog)) if selected => self.open_dialog(dialog, window, cx),
+                Ok(Some(_)) | Err(()) => {}
+                Ok(None) => {
+                    let checked = RemoveWorktree {
+                        checked: true,
+                        ..request.clone()
+                    };
+                    self.send_removal(Action::RemoveWorktree(checked), env, window, cx);
+                }
+            }
+            return;
+        }
         let Some(s) = self.session.as_mut() else { return };
         let selected = s.env().spec.id == env;
         let Some(conn) = s.envs.iter_mut().find(|e| e.spec.id == env) else {
             return;
         };
+        if let Action::RemoveWorktree(request) = &action {
+            // The busy agents the user agreed to stop go first: the core refuses the delete while they run.
+            for id in &request.stop {
+                conn.close_terminal(id);
+            }
+        }
         let notice = match action {
             Action::RemoveWorktree(request) if conn.remove_worktree(&request) => remove::removing(&request.name),
             Action::RemoveWorktree(request) => remove::remove_failed(&request.name, &not_connected(&conn.spec.name)),
@@ -125,7 +186,7 @@ impl RootView {
             // Unconfirmed, the programs in its tabs are read first (`Update::HideChecked`).
             Action::HideWorktree(request) if !request.checked && conn.check_hide(&request) => return,
             Action::HideWorktree(request)
-                if request.checked && conn.hide_worktree(&request.id, &request.name, true) =>
+                if request.checked && conn.hide_worktree(&request.id, &request.name, true, request.force) =>
             {
                 return;
             }
@@ -203,36 +264,27 @@ impl RootView {
         cx.notify();
     }
 
-    /// The terminals were read again before "Remove from list": a program running in one of the worktree's tabs
-    /// asks first (only in the selected environment; elsewhere the hide is dropped), else the worktree is hidden now.
+    /// The terminals were read again before "Remove from list": a busy agent or a program running in one of the
+    /// worktree's tabs asks first (only in the selected environment; elsewhere the hide is dropped), else the
+    /// worktree is hidden now.
     fn hide_checked(&mut self, env: usize, request: HideWorktree, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((conn, selected)) = self.session.as_ref().map(|s| (&s.envs[env], s.selected == env)) else {
-            return;
-        };
-        let id = conn.spec.id.clone();
-        let Some(path) = conn
-            .worktrees()
-            .iter()
-            .find(|w| w.id.as_str() == request.id)
-            .map(|w| w.path.clone())
+        let Some((id, selected)) = self
+            .session
+            .as_ref()
+            .map(|s| (s.envs[env].spec.id.clone(), s.selected == env))
         else {
             return;
         };
-        let running: Vec<String> = conn
-            .terminals
-            .iter()
-            .filter(|t| t.running && tab_worktree(&t.worktree, &t.cwd) == path.as_str())
-            .filter_map(|t| t.foreground.clone().filter(|f| !f.is_empty()))
-            .collect();
-        match hide_step(&request, &running) {
-            Some(dialog) if selected => self.open_dialog(dialog, window, cx),
-            Some(_) => {}
-            None => self.send_removal(
+        match self.stop_step(env, &request.id, |tabs| hide_step(&request, tabs)) {
+            Ok(Some(dialog)) if selected => self.open_dialog(dialog, window, cx),
+            Ok(Some(_)) | Err(()) => {}
+            Ok(None) => self.send_removal(
                 Action::HideWorktree(HideWorktree {
                     checked: true,
                     ..request
                 }),
                 &id,
+                window,
                 cx,
             ),
         }
@@ -248,7 +300,11 @@ impl RootView {
                 .iter()
                 .find(|w| w.id.as_str() == worktree && w.hidden)?;
             let name = w.display_name().to_owned();
-            Some((conn.hide_worktree(worktree, &name, false), name, conn.spec.name.clone()))
+            Some((
+                conn.hide_worktree(worktree, &name, false, false),
+                name,
+                conn.spec.name.clone(),
+            ))
         });
         match hidden {
             None => self.open_worktree(worktree, window, cx),
