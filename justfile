@@ -274,9 +274,20 @@ e2e *args:
         nextest=(cargo nextest run --locked -p zookeepr-testkit --features test-hooks)
         "${nextest[@]}" --no-run
     fi
+    # Journeys that measure latency (E2E-14's keystroke bound) run alone after the rest: on a shared runner the
+    # parallel journeys' load would be what they measure.
+    solo='test(/^e2e_14::/)'
+    list=("${nextest[@]}"); list[2]=list
+    count() { "${list[@]}" -E "$1" --message-format oneline 2>/dev/null | grep -c . || true; }
+    batches=()
+    (($(count "($expr) & !($solo)") == 0)) || batches+=("($expr) & !($solo)")
+    (($(count "($expr) & ($solo)") == 0)) || batches+=("($expr) & ($solo)")
+    ((${#batches[@]})) || { echo "e2e: no journey matches $expr" >&2; exit 1; }
     for ((run = 1; run <= repeat; run++)); do
-        "${nextest[@]}" --no-tests=fail -E "$expr" "${extra[@]}" \
-            || { echo "artefacts: target/e2e-artifacts/<binary>/<test>/<seed>/summary.md" >&2; exit 1; }
+        for batch in "${batches[@]}"; do
+            "${nextest[@]}" --no-tests=fail -E "$batch" "${extra[@]}" \
+                || { echo "artefacts: target/e2e-artifacts/<binary>/<test>/<seed>/summary.md" >&2; exit 1; }
+        done
     done
 
 # Local pre-push runs for this change only (ci/affected.sh): unit tests, the integration suites and test targets the

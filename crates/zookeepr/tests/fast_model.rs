@@ -306,7 +306,10 @@ fn remove_forgets_projects_and_terminals_but_touches_no_directory() {
     assert_eq!(doc["projects"].as_array().unwrap().len(), 1);
     assert_eq!(doc["terminals"].as_array().unwrap().len(), 1);
     assert_eq!(doc["terminals"][0]["id"], "t_00000009");
-    assert_eq!(svc.remove_project("a", false).unwrap_err().code, ErrorCode::ProjectNotFound);
+    assert_eq!(
+        svc.remove_project("a", false).unwrap_err().code,
+        ErrorCode::ProjectNotFound
+    );
 }
 
 #[test]

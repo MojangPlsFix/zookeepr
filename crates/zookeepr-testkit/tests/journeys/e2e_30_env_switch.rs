@@ -230,6 +230,22 @@ zk_journey! {
             "AC-CORE-39", "AC-RAIL-19",
         ], || {
             let starts: Vec<(u32, u64)> = bridges.iter().map(|(_, pid)| (*pid, procs::start_time(*pid).must("bridge runs"))).collect();
+            // The selection reaches `ui.json` on the app's debounce (its virtual clock); a kill -9 before it fires
+            // relaunches on what was saved before, which is the product's behaviour, not this step's question.
+            let worktree = app.query()["selected_worktree"].clone();
+            app.advance(Duration::from_millis(600));
+            let ui = t.a.state().join("ui.json");
+            zookeepr_testkit::eventually("ui.json holds the distro's tab", PATIENCE, || {
+                std::fs::read_to_string(&ui)
+                    .ok()
+                    .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+                    .is_some_and(|doc| {
+                        doc["selected_env"] == FAKE
+                            && doc["selection"][FAKE]["worktree"] == worktree
+                            && doc["selection"][FAKE]["tab_per_worktree"][worktree.as_str().unwrap_or_default()]
+                                == tab_b.as_str()
+                    })
+            });
             app.kill();
             until_gone(&starts);
             for inst in [&t.a, &t.b] {

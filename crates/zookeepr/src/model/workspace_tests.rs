@@ -683,7 +683,10 @@ fn a_worktree_holds_a_directory_by_its_real_location() {
         ws.in_a_worktree("/p/in", fs_links).is_some(),
         "a link inside the project that stays inside"
     );
-    assert!(ws.in_a_worktree("/p/link", fs_links).is_none(), "a link out of the project");
+    assert!(
+        ws.in_a_worktree("/p/link", fs_links).is_none(),
+        "a link out of the project"
+    );
     assert!(
         ws.in_a_worktree("/p/app/new", no_links).is_some(),
         "an unresolvable directory is judged by its spelling"
