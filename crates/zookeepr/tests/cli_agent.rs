@@ -29,7 +29,7 @@ fn launch_of(inst: &Instance, t: &str) -> (Vec<String>, String) {
             .find(|l| l["env"]["ZOOKEEPR_TERMINAL_ID"] == t && l["mode"] != "help")
     });
     let mut argv = vec![launch["name"].as_str().unwrap().to_owned()];
-    argv.extend(serde_json::from_value::<Vec<String>>(launch["argv"].clone()).unwrap());
+    argv.extend(zookeepr_testkit::fake_harness::launch_argv(&launch));
     (argv, launch["cwd"].as_str().unwrap().to_owned())
 }
 

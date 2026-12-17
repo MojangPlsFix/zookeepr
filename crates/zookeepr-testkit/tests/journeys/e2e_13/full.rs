@@ -37,7 +37,7 @@ zk_journey! {
                 daemon.wait_exit(PATIENCE);
                 inst.start_daemon_direct();
                 let resumed = wait_for("the resume launch", PATIENCE, || launches(&t).get(1).cloned());
-                let args: Vec<String> = serde_json::from_value(resumed["argv"].clone()).expect("argv");
+                let args = zookeepr_testkit::fake_harness::launch_argv(&resumed);
                 assert_eq!((resumed["name"].as_str(), args), (Some("claude"), vec!["--resume".to_owned(), u]));
                 assert!(!procs::alive(old, old_start), "the old claude.exe {old} survived the daemon");
                 let new = pid_of(&resumed);

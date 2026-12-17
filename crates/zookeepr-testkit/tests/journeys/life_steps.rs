@@ -51,7 +51,7 @@ pub fn launch(inst: &Instance, t: &str, n: usize) -> Value {
 
 /// A launch's harness argv (after the program).
 pub fn argv(launch: &Value) -> Vec<String> {
-    serde_json::from_value(launch["argv"].clone()).expect("argv")
+    zookeepr_testkit::fake_harness::launch_argv(launch)
 }
 
 /// Terminal `t`'s record in `workspace.json`.

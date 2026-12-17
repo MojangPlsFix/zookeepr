@@ -332,7 +332,7 @@ zk_journey! {
             let wt = created["worktree"]["id"].as_str().or_else(|| created["id"].as_str()).must("worktree id").to_owned();
             let (launch, _) = launch_of(&inst, &t);
             let u = agent_listed(&inst, &t)["session_id"].as_str().must("session_id").to_owned();
-            assert_eq!(launch["argv"], json!(["--session-id", u, "--", "fix the login bug"]), "{launch}");
+            assert_eq!(zookeepr_testkit::fake_harness::launch_argv(&launch), ["--session-id", u.as_str(), "--", "fix the login bug"], "{launch}");
             assert_eq!(launch["stdin_bytes_first_50ms"], 0, "nothing typed into the PTY: {launch}");
             let listed = ok(&inst, &["terminal", "list"]);
             let term = listed.as_array().must("terminals").iter().find(|x| x["id"] == t.as_str()).must("listed").clone();

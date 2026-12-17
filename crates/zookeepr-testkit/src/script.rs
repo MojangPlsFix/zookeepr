@@ -376,6 +376,14 @@ impl Plan {
     /// The script for a launch: the first matching `[[launch]]` with uses left (`used[i]` launches served so far),
     /// else the default. Returns the entry index (to count the use) and the script.
     pub fn select(&self, harness: &str, argv: &[String], used: &[u32]) -> Option<(Option<usize>, String)> {
+        // Scripts name the arguments the user's launch has, not zookeepr's statusline injection (M4.Q11).
+        let stripped;
+        let argv = if harness == "claude" {
+            stripped = crate::fake_harness::without_statusline(argv.to_vec());
+            &stripped[..]
+        } else {
+            argv
+        };
         self.launches
             .iter()
             .enumerate()

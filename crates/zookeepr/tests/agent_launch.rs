@@ -44,7 +44,7 @@ fn spawn(inst: &Instance, args: &[&str]) -> Value {
 /// The launch's full argv: the fake logs its personality (`name`) and the arguments after it.
 fn argv(launch: &Value) -> Vec<String> {
     let mut argv = vec![launch["name"].as_str().unwrap().to_owned()];
-    argv.extend(serde_json::from_value::<Vec<String>>(launch["argv"].clone()).unwrap());
+    argv.extend(zookeepr_testkit::fake_harness::launch_argv(launch));
     argv
 }
 
