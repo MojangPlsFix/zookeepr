@@ -463,6 +463,7 @@ reduce_motion_sources = ["os", "ui.reduce_motion"]  # D27; PLAN §config [ui] re
 "project.add" = "none"               # palette only
 "project.goto" = "none"              # palette only
 "tab.rename" = "none"                # palette only (AC-TABS-23)
+"agent.next_blocked" = "none"        # palette only (M3.U7): the next blocked agent, oldest first
 "tab.move_left" = "none"             # palette only; also drag in the strip (AC-TABS-24)
 "tab.move_right" = "none"
 "config.reload" = "none"             # palette only (AC-STATE-26)

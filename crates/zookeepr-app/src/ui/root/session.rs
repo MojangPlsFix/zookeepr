@@ -312,11 +312,18 @@ impl RootView {
                 s.mirrors.drop_ids(&freed);
                 self.push_views(window, cx);
             }
+            Update::Harnesses => {
+                if selected {
+                    self.refresh_tabs(window, cx);
+                }
+            }
             Update::Terminals => {
                 close_exited(s, env);
                 self.lists_changed(env, false, cx);
-                // Status events arrive as terminal changes: the rail badges follow (AC-RAIL-07).
+                // Status events arrive as terminal changes: the rail badges and the window title follow
+                // (AC-RAIL-07, AC-TRAY-23).
                 self.refresh_rail(cx);
+                self.refresh_title(window);
                 if selected {
                     self.refresh_tabs(window, cx);
                     self.finish_jump(env, window, cx);
@@ -456,9 +463,9 @@ impl RootView {
     pub(super) fn refresh_phase(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = self.now_ms(cx);
         self.refresh_rail(cx);
+        self.refresh_title(window);
         let Some(s) = self.session.as_mut() else { return };
         let conn = &s.envs[s.selected];
-        window.set_window_title(conn.state.title());
         s.mirrors.set_open(conn.state.accepts_input(), cx);
         s.fallback = conn.state.banner_changes_at(now).map(|at| {
             let wait = Duration::from_millis(at - now);

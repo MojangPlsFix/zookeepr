@@ -27,6 +27,7 @@ pub mod panel;
 pub mod projects;
 pub mod rail;
 pub mod remove;
+pub mod resume;
 pub mod sections;
 pub mod session;
 pub mod status;

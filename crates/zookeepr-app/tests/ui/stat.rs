@@ -15,16 +15,16 @@ use crate::harness::{
     spec::Rgb,
 };
 
-fn token(name: &str) -> Rgb {
+pub(crate) fn token(name: &str) -> Rgb {
     Spec::get().color(name)
 }
 
-fn status(name: &str) -> Rgb {
+pub(crate) fn status(name: &str) -> Rgb {
     Spec::get().status[name]
 }
 
 /// The pixel in `rect` that differs most from `bg`: the solid ink of a glyph.
-fn peak(shot: &Shot, rect: Rect, bg: Rgb) -> Rgb {
+pub(crate) fn peak(shot: &Shot, rect: Rect, bg: Rgb) -> Rgb {
     let (x0, y0, x1, y1) = shot.device_rect(rect);
     let image = shot.pixels();
     (y0..y1)
@@ -45,7 +45,7 @@ fn assert_ink(shot: &Shot, id: &str, bg: Rgb, ink: Rgb) {
 
 /// A status glyph's ink: its strongest pixel is `bg + α·(colour − bg)` with α near 1 (thin codicon strokes never
 /// reach full coverage), so the hue is the state's and no other.
-fn assert_glyph(shot: &Shot, id: &str, bg: Rgb, ink: Rgb) {
+pub(crate) fn assert_glyph(shot: &Shot, id: &str, bg: Rgb, ink: Rgb) {
     let got = peak(shot, shot.bounds_of(id), bg);
     let (g, b, c) = (got.0.map(f32::from), bg.0.map(f32::from), ink.0.map(f32::from));
     let span: f32 = (0..3).map(|i| (c[i] - b[i]).powi(2)).sum();

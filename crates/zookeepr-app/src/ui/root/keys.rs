@@ -6,7 +6,7 @@ use gpui::{Context, KeyDownEvent, KeyUpEvent, Window};
 use super::RootView;
 use crate::ui::actions;
 use crate::vm::close::DialogKey;
-use crate::vm::keymap::{self, Focus, Route};
+use crate::vm::keymap::{self, Chord, Focus, Key, Route};
 use crate::vm::palette::Outcome;
 
 impl RootView {
@@ -56,6 +56,14 @@ impl RootView {
             return;
         }
         if self.edit_key(event, window, cx) {
+            return;
+        }
+        // Enter on a tab whose resume failed starts it fresh (AC-STATE-15); every other key is the terminal's.
+        if self.palette.is_none()
+            && chord.is_some_and(|c| c == Chord::bare(Key::Enter))
+            && self.start_fresh_key(window, cx)
+        {
+            cx.stop_propagation();
             return;
         }
         if self.palette.is_none() && self.terminal_key(event, window, cx) {

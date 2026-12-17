@@ -93,6 +93,7 @@ pub const ACTIONS: &[ActionDef] = &[
     def("group.rename", "Edit group…", Ctx::List),
     def("group.remove", "Remove group", Ctx::List),
     def("session.goto", "Go to session…", Ctx::Palette),
+    def("agent.next_blocked", "Next blocked agent", Ctx::Global),
     def("panel.search", "Filter projects", Ctx::Global),
     def("sidebar.focus", "Focus projects", Ctx::Global),
     def("agents.focus", "Focus agents", Ctx::Global),

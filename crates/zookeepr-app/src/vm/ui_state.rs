@@ -23,6 +23,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::vm::metrics::{ZoomState, ZoomStep};
+use crate::vm::tabs::Harness;
 
 /// The file name inside the app state dir (PLAN §Paths).
 pub const FILE_NAME: &str = "ui.json";
@@ -59,6 +60,10 @@ pub struct UiState {
     pub selected_env: Option<String>,
     /// Per environment id: what was selected in it (AC-RAIL-19).
     pub selection: BTreeMap<String, EnvSelection>,
+    /// The program of the last tab made from the new-tab chooser (`claude`, `shell`, …): preselected on the next
+    /// open (AC-TABS-21).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_new_tab_kind: Option<String>,
 }
 
 impl Default for UiState {
@@ -73,6 +78,7 @@ impl Default for UiState {
             env_order: Vec::new(),
             selected_env: None,
             selection: BTreeMap::new(),
+            last_new_tab_kind: None,
         }
     }
 }
@@ -105,6 +111,20 @@ impl UiState {
     pub fn record_tab(&mut self, env: &str, worktree: &str, tab: &str) {
         let tabs = &mut self.selection.entry(env.to_owned()).or_default().tab_per_worktree;
         tabs.insert(worktree.to_owned(), tab.to_owned());
+    }
+
+    /// A tab of `kind` was made from the new-tab chooser; true when that changes what the next open preselects.
+    pub fn record_new_tab_kind(&mut self, kind: Harness) -> bool {
+        let changed = self.new_tab_kind() != Some(kind);
+        if changed {
+            self.last_new_tab_kind = Some(kind.id().to_owned());
+        }
+        changed
+    }
+
+    /// The program the new-tab chooser preselects; `None` (the first entry, the shell) when unset or unknown.
+    pub fn new_tab_kind(&self) -> Option<Harness> {
+        self.last_new_tab_kind.as_deref().and_then(Harness::from_id)
     }
 
     /// The tab last visible in `worktree` of `env`.

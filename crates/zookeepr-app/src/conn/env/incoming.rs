@@ -4,9 +4,10 @@
 use serde_json::{Value, json};
 use zookeepr_proto::error::ErrorCode;
 use zookeepr_proto::handshake::Persistence;
-use zookeepr_proto::model::{ProjectView, Worktree};
+use zookeepr_proto::mgmt::CoreStatus;
+use zookeepr_proto::model::{ProjectView, TermState, Worktree};
 use zookeepr_proto::msg::{
-    CORE_SETTINGS, DISPLAY_SET, DaemonMsg, EventBody, RecordKind, Reply, TERMINAL_LIST, TerminalInfo,
+    CORE_SETTINGS, CoreEvent, DISPLAY_SET, DaemonMsg, EventBody, RecordKind, Reply, TERMINAL_LIST, TerminalInfo,
 };
 use zookeepr_proto::worktree::{WorktreeCreated, WorktreeRemoved};
 
@@ -69,6 +70,7 @@ impl EnvConn {
                 self.watchdog = None;
                 self.state.welcomed(welcome.persistence == Persistence::Degraded);
                 self.state.set_warnings(&welcome.warnings);
+                self.state.set_safe_mode(welcome.safe_mode);
                 self.welcome = Some(*welcome);
                 let settings = serde_json::to_value(&self.settings).unwrap_or(Value::Null);
                 let display = serde_json::to_value(&self.display).unwrap_or(Value::Null);
@@ -155,7 +157,13 @@ impl EnvConn {
         };
         match pending {
             Pending::Subscribe => {
-                if let Some(degraded) = value.pointer("/core/persistence").and_then(Value::as_str) {
+                if let Some(core) = value
+                    .get("core")
+                    .and_then(|c| serde_json::from_value::<CoreEvent>(c.clone()).ok())
+                {
+                    // The list that follows is the first one: nothing to read again.
+                    self.apply_core(&core, false);
+                } else if let Some(degraded) = value.pointer("/core/persistence").and_then(Value::as_str) {
                     self.state.set_degraded(degraded == "degraded");
                 }
                 self.request(TERMINAL_LIST, json!({}), Pending::TerminalList);
@@ -164,7 +172,21 @@ impl EnvConn {
             }
             Pending::TerminalList => {
                 self.terminals = serde_json::from_value(value).unwrap_or_default();
+                self.mark_resuming();
                 vec![Update::Terminals]
+            }
+            Pending::CoreStatus => {
+                if let (Ok(status), Some(welcome)) =
+                    (serde_json::from_value::<CoreStatus>(value), self.welcome.as_mut())
+                {
+                    welcome.harnesses = status.harnesses;
+                    self.state.set_safe_mode(status.safe_mode);
+                }
+                vec![Update::Harnesses, Update::Phase]
+            }
+            Pending::ResumeAll => {
+                self.request(TERMINAL_LIST, json!({}), Pending::TerminalList);
+                vec![Update::Phase]
             }
             Pending::HideCheck(request) => {
                 self.terminals = serde_json::from_value(value).unwrap_or_default();
@@ -418,9 +440,11 @@ impl EnvConn {
                 }
             }
             EventBody::Core(core) => {
-                self.state.set_degraded(core.persistence == Persistence::Degraded);
-                self.state.set_warnings(&core.warnings);
-                vec![Update::Phase]
+                let mut updates = vec![Update::Phase];
+                if self.apply_core(&core, true) {
+                    updates.push(Update::Terminals);
+                }
+                updates
             }
             EventBody::AppActivate(target) => vec![Update::Activate(target)],
             EventBody::FocusRequested(target) => vec![Update::FocusRequested(target)],
@@ -429,5 +453,34 @@ impl EnvConn {
             EventBody::OpDone(done) => self.on_op_done(done),
             _ => Vec::new(),
         }
+    }
+
+    /// A `core` banner state: persistence, warnings, safe mode and the terminals waiting to resume. When that
+    /// set moves, the records are read again (`relist`) (a terminal that left it is running, exited or `stopped`); true
+    /// when the cached ones were marked resuming meanwhile.
+    fn apply_core(&mut self, core: &CoreEvent, relist: bool) -> bool {
+        self.state.set_degraded(core.persistence == Persistence::Degraded);
+        self.state.set_warnings(&core.warnings);
+        self.state.set_safe_mode(core.safe_mode);
+        if self.resuming == core.resuming {
+            return false;
+        }
+        self.resuming.clone_from(&core.resuming);
+        if relist {
+            self.request(TERMINAL_LIST, json!({}), Pending::TerminalList);
+        }
+        self.mark_resuming()
+    }
+
+    /// The terminals the core says wait to resume show their state as `pending` until the list says more.
+    fn mark_resuming(&mut self) -> bool {
+        let mut marked = false;
+        for t in self.terminals.iter_mut().filter(|t| !t.running) {
+            if self.resuming.contains(&t.id) && !crate::vm::resume::resuming(t.state.as_ref()) {
+                t.state = Some(TermState::Pending);
+                marked = true;
+            }
+        }
+        marked
     }
 }

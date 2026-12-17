@@ -14,11 +14,11 @@ use super::{
 use crate::ui::env_chooser::notice_row;
 use crate::ui::test_ids::ui_id;
 use crate::ui::{fonts, panel, tabs, theme, titlebar};
-use crate::vm::close::{ExitOutcome, ExitedBanner, on_exit};
 use crate::vm::conn_state::{Banner, DISCONNECTED_GLYPH};
 use crate::vm::env_chooser;
 use crate::vm::palette::NEW_TAB_PLACEHOLDER;
 use crate::vm::rail::env_label;
+use crate::vm::resume::{self, Bar, BarKind};
 use crate::vm::tabs::TOOLTIP_NEW_TAB;
 
 impl RootView {
@@ -37,39 +37,42 @@ impl RootView {
                 )
             })
             .collect();
-        let glyph = div()
-            .font(fonts::ui_font(400))
-            .text_size(px(ICON_BOX))
-            .text_color(theme::ERROR.color)
-            .child(DISCONNECTED_GLYPH.to_string());
         ui_id(
             bar()
-                .child(glyph)
+                .child(banner_glyph())
                 .child(div().flex_1().text_color(theme::FG).child(banner.text()))
                 .children(actions),
             format!("term.banner:{}", banner.key()),
         )
     }
 
-    /// The exited tab's bar (`term.exited`, AC-STATE-16): `Exited with code N`, then Restart and Close tab.
-    fn exited_row(&self, id: &str, exited: ExitedBanner, cx: &mut Context<Self>) -> impl IntoElement {
-        let actions: Vec<AnyElement> = exited
+    /// The visible tab's bar: the exited bar (`term.exited`, AC-STATE-16) with its text and actions, or the
+    /// resume-failed banner (`term.banner:resume_failed`, AC-STATE-15) in the connection banners' dress.
+    fn tab_bar(&self, id: &str, tab_bar: Bar, cx: &mut Context<Self>) -> impl IntoElement {
+        let (action_id, root_id) = match tab_bar.kind {
+            BarKind::Exited => ("term.exited.action".to_owned(), "term.exited".to_owned()),
+            BarKind::Banner(key) => ("term.banner.action".to_owned(), format!("term.banner:{key}")),
+        };
+        let actions: Vec<AnyElement> = tab_bar
             .actions
             .into_iter()
             .map(|label| {
                 let tab = id.to_owned();
                 bar_action(
-                    format!("term.exited.action:{label}"),
+                    format!("{action_id}:{label}"),
                     label.to_owned(),
                     cx.listener(move |this, _, window, cx| this.exited_action(label, &tab, window, cx)),
                 )
             })
             .collect();
+        let row = match tab_bar.kind {
+            BarKind::Exited => bar(),
+            BarKind::Banner(_) => bar().child(banner_glyph()),
+        };
         ui_id(
-            bar()
-                .child(div().flex_1().text_color(theme::FG).child(exited.text))
+            row.child(div().flex_1().text_color(theme::FG).child(tab_bar.text))
                 .children(actions),
-            "term.exited",
+            root_id,
         )
     }
 
@@ -87,10 +90,10 @@ impl RootView {
             .active
             .as_deref()
             .and_then(|id| s.env().terminals.iter().find(|t| t.id.as_str() == id));
-        if let Some(info) = visible.filter(|t| !t.running)
-            && let ExitOutcome::Keep(exited) = on_exit(info.exit_code)
+        if let Some(info) = visible
+            && let Some(tab_bar) = resume::bar(info)
         {
-            term = term.child(self.exited_row(info.id.as_str(), exited, cx));
+            term = term.child(self.tab_bar(info.id.as_str(), tab_bar, cx));
         }
         // The terminal area, measured each frame: a new tab's terminal starts at the grid it will show.
         let area = s.area.clone();
@@ -415,4 +418,13 @@ impl RootView {
         let elapsed = cx.background_executor().now().saturating_duration_since(s.epoch);
         u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
     }
+}
+
+/// The glyph at the start of a banner (`icons.disconnected` in `colors.error`).
+fn banner_glyph() -> gpui::Div {
+    div()
+        .font(fonts::ui_font(400))
+        .text_size(px(ICON_BOX))
+        .text_color(theme::ERROR.color)
+        .child(DISCONNECTED_GLYPH.to_string())
 }

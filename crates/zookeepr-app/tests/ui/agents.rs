@@ -473,3 +473,66 @@ fn ac_panel_42_43_splitters() {
         },
     );
 }
+
+/// AC-TRAY-23 (c3-main, s-attention-empty): the window title is `(N) zookeepr` with N blocked agents (c3-main has
+/// one, `t_update_ui_plan`), and `zookeepr` for none.
+#[test]
+fn ac_tray_23_window_title_counts_blocked_agents() {
+    case(
+        "ac_tray_23_window_title_counts_blocked_agents",
+        Some("AC-TRAY-23"),
+        "c3-main",
+        "unit, text",
+        || {
+            let title = |id: &str| {
+                let (mut driver, _) = open(id);
+                crate::harness::fake_core::settle(&mut driver);
+                let root = root_of(&mut driver);
+                driver.cx.update(|cx| root.read(cx).title())
+            };
+            assert_eq!(title("c3-main").as_deref(), Some("(1) zookeepr"));
+            assert_eq!(title("s-attention-empty").as_deref(), Some("zookeepr"));
+        },
+    );
+}
+
+/// M3.U7 (c3-main): `agent.next_blocked` shows the oldest blocked agent, `t_update_ui_plan`, from another
+/// worktree's tab, with its terminal focused; it is a palette action (no default chord) that sends nothing.
+#[test]
+fn next_blocked_shows_the_blocked_agent() {
+    case(
+        "next_blocked_shows_the_blocked_agent",
+        Some("AC-PANEL-22"),
+        "c3-main",
+        "interact",
+        || {
+            let (mut driver, key) = open("c3-main");
+            crate::harness::fake_core::settle(&mut driver);
+            let root = root_of(&mut driver);
+            let blocked = real_id(&key, "t_update_ui_plan");
+            let active = |d: &mut Driver| d.cx.update(|cx| root.read(cx).active_tab().map(str::to_owned));
+            let run = |d: &mut Driver, id: &str| {
+                d.cx.update_window(d.window, |_, window, cx| {
+                    root.update(cx, |r, cx| r.run_action(id, window, cx))
+                })
+                .expect("window open")
+            };
+            // c3-main opens on the blocked tab: move off it first.
+            assert!(run(&mut driver, "tab.next"));
+            assert_ne!(
+                active(&mut driver).as_deref(),
+                Some(blocked.as_str()),
+                "it starts elsewhere"
+            );
+            assert!(run(&mut driver, "agent.next_blocked"), "the root owns the action");
+            crate::harness::fake_core::settle(&mut driver);
+            assert_eq!(active(&mut driver).as_deref(), Some(blocked.as_str()));
+            assert!(
+                zookeepr_app::vm::keymap::Keymap::defaults()
+                    .chord_for("agent.next_blocked")
+                    .is_none(),
+                "unbound by default"
+            );
+        },
+    );
+}

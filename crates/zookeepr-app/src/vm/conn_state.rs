@@ -31,6 +31,8 @@ pub const CONNECT_TIMEOUT_MS: u64 = 45_000;
 
 /// `copy.window_title` (D30).
 pub const WINDOW_TITLE: &str = "zookeepr";
+/// `copy.window_title_attention`: the title with `{n}` blocked agents (D30, AC-TRAY-23).
+pub const WINDOW_TITLE_ATTENTION: &str = "({n}) zookeepr";
 /// `copy.window_title_reconnecting`.
 pub const WINDOW_TITLE_RECONNECTING: &str = "zookeepr — reconnecting";
 /// `icons.disconnected` (U+EAD0), the banner glyph of every connection banner.
@@ -38,6 +40,10 @@ pub const DISCONNECTED_GLYPH: char = '\u{ead0}';
 pub const DISCONNECTED_TEXT: &str = "Core disconnected, reconnecting";
 pub const NOT_RUNNING_TEXT: &str = "Core not running";
 pub const RESTART_CORE: &str = "Restart core";
+/// The safe-mode banner (PLAN §States, D41): the core did not resume anything after crashing repeatedly.
+pub const SAFE_MODE_TEXT: &str = "Core crashed repeatedly";
+/// Its action: `core.resume_all`.
+pub const RESUME_ALL: &str = "Resume all";
 pub const OPEN_LOGS: &str = "Open logs folder";
 /// `copy.update_pending_title`.
 pub const UPDATE_PENDING_TEXT: &str = "Core update pending";
@@ -116,6 +122,8 @@ pub enum Banner {
     Degraded { text: String },
     /// "Core update pending" with "Restart core (n terminals; agents resume)".
     Update { live_terminals: u32 },
+    /// "Core crashed repeatedly" with "Resume all": nothing was resumed (D41).
+    SafeMode,
 }
 
 impl Banner {
@@ -126,6 +134,7 @@ impl Banner {
             Banner::NotRunning => "reconnect_failed",
             Banner::Degraded { .. } => "degraded",
             Banner::Update { .. } => "update",
+            Banner::SafeMode => "safe_mode",
         }
     }
 
@@ -135,6 +144,7 @@ impl Banner {
             Banner::NotRunning => NOT_RUNNING_TEXT.to_owned(),
             Banner::Degraded { text } => text.clone(),
             Banner::Update { .. } => UPDATE_PENDING_TEXT.to_owned(),
+            Banner::SafeMode => SAFE_MODE_TEXT.to_owned(),
         }
     }
 
@@ -144,6 +154,7 @@ impl Banner {
             Banner::Disconnected | Banner::Degraded { .. } => Vec::new(),
             Banner::NotRunning => vec![RESTART_CORE.to_owned(), OPEN_LOGS.to_owned()],
             Banner::Update { live_terminals } => vec![restart_core_action(*live_terminals)],
+            Banner::SafeMode => vec![RESUME_ALL.to_owned()],
         }
     }
 }
@@ -151,6 +162,15 @@ impl Banner {
 /// The degraded-persistence line, shared by the banner and the environment tooltip (AC-STATE-11).
 pub fn degraded_text(env: &str) -> String {
     format!("Terminals in {env} won't survive closing WSL windows")
+}
+
+/// The title of a connected window: `(N) zookeepr` with N blocked agents, `zookeepr` for none (AC-TRAY-23).
+pub fn window_title(blocked: u32) -> String {
+    if blocked == 0 {
+        WINDOW_TITLE.to_owned()
+    } else {
+        WINDOW_TITLE_ATTENTION.replace("{n}", &blocked.to_string())
+    }
 }
 
 /// `copy.restart_core_action`.
@@ -209,6 +229,8 @@ pub struct ConnState {
     backoff: Backoff,
     /// The welcomed core reported `persistence:"degraded"`.
     degraded: bool,
+    /// The core is in safe mode: it resumed nothing after crashing repeatedly (D41).
+    safe_mode: bool,
     /// The core's last `warnings` (`welcome`, then `core` events).
     warnings: Vec<String>,
     /// The last `app.view` sent on the current connection.
@@ -227,6 +249,7 @@ impl ConnState {
             phase: if deployed { Phase::Starting } else { Phase::NotDeployed },
             backoff: Backoff::default(),
             degraded: false,
+            safe_mode: false,
             warnings: Vec::new(),
             sent_view: None,
             deadline: None,
@@ -274,6 +297,11 @@ impl ConnState {
     /// A `core` event updated the persistence marker.
     pub fn set_degraded(&mut self, degraded: bool) {
         self.degraded = degraded;
+    }
+
+    /// The core reported (`welcome`, `core` event) whether it is in safe mode.
+    pub fn set_safe_mode(&mut self, safe_mode: bool) {
+        self.safe_mode = safe_mode;
     }
 
     /// The core reported its `warnings` (`welcome`, `core` event).
@@ -343,14 +371,20 @@ impl ConnState {
             Phase::Disconnected { since } if now.saturating_sub(since) >= FALLBACK_MS => Some(Banner::NotRunning),
             Phase::Disconnected { .. } => Some(Banner::Disconnected),
             Phase::Refused { live_terminals } => Some(Banner::Update { live_terminals }),
+            Phase::Connected if self.safe_mode => Some(Banner::SafeMode),
             Phase::Connected if self.degraded => Some(Banner::Degraded {
-                text: if self.warned(OUTER_KILL_JOB) {
-                    OUTER_KILL_JOB_TEXT.to_owned()
-                } else {
-                    degraded_text(env)
-                },
+                text: self.degraded_line(env),
             }),
             Phase::NotDeployed | Phase::Starting | Phase::Connected => None,
+        }
+    }
+
+    /// The degraded banner's text, also the tooltip's first line.
+    fn degraded_line(&self, env: &str) -> String {
+        if self.warned(OUTER_KILL_JOB) {
+            OUTER_KILL_JOB_TEXT.to_owned()
+        } else {
+            degraded_text(env)
         }
     }
 
@@ -359,6 +393,8 @@ impl ConnState {
     pub fn note(&self, now: u64, env: &str) -> Option<String> {
         let degraded = match self.banner(now, env) {
             Some(Banner::Degraded { text }) => Some(text),
+            // The safe-mode banner takes the banner's place, not the tooltip's line.
+            Some(Banner::SafeMode) if self.degraded => Some(self.degraded_line(env)),
             _ => None,
         };
         let conpty = (self.phase == Phase::Connected && self.warned(CONPTY_INBOX)).then_some(CONPTY_INBOX_NOTE);
@@ -377,12 +413,13 @@ impl ConnState {
         }
     }
 
-    /// The window title while this environment is selected.
-    pub fn title(&self) -> &'static str {
+    /// The window title while this environment is selected, `blocked` agents waiting across the connected
+    /// environments (AC-TRAY-23); the reconnect title carries no count.
+    pub fn title(&self, blocked: u32) -> String {
         if self.frozen() {
-            WINDOW_TITLE_RECONNECTING
+            WINDOW_TITLE_RECONNECTING.to_owned()
         } else {
-            WINDOW_TITLE
+            window_title(blocked)
         }
     }
 
@@ -397,389 +434,4 @@ impl ConnState {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    const S: u64 = 1_000;
-
-    /// AC-CORE-22: every attempt fails at once; attempts land at 0, 1, 3, 8, 18, 60 s and no 60 s window ever
-    /// holds more than 5; a `welcome` resets the waits.
-    #[test]
-    fn backoff_sequence_and_cap() {
-        let mut b = Backoff::default();
-        let mut at = 0;
-        let mut times = Vec::new();
-        for _ in 0..12 {
-            b.attempted(at);
-            times.push(at);
-            b.failed();
-            at = b.next_at(at);
-        }
-        assert_eq!(&times[..6], &[0, S, 3 * S, 8 * S, 18 * S, 60 * S]);
-        assert_eq!(&times[6..8], &[90 * S, 120 * S]);
-        for (i, &start) in times.iter().enumerate() {
-            let inside = times[i..].iter().filter(|&&t| t < start + CAP_WINDOW_MS).count();
-            assert!(inside <= CAP_ATTEMPTS, "window from {start} holds {inside}");
-        }
-        b.succeeded();
-        assert_eq!(b.next_at(500 * S), 500 * S);
-        b.failed();
-        assert_eq!(b.next_at(500 * S), 501 * S);
-    }
-
-    #[test]
-    fn the_cap_holds_even_after_a_welcome() {
-        let mut b = Backoff::default();
-        for t in 0..5 {
-            b.attempted(t * S);
-            b.succeeded();
-        }
-        assert_eq!(b.next_at(5 * S), 60 * S);
-        b.attempted(60 * S);
-        assert_eq!(b.next_at(61 * S), 61 * S);
-    }
-
-    #[test]
-    fn four_attempts_do_not_reach_the_cap() {
-        let mut b = Backoff::default();
-        for t in 0..4 {
-            b.attempted(t);
-        }
-        assert_eq!(b.next_at(10), 10);
-    }
-
-    /// AC-STATE-08, AC-STATE-09, AC-STATE-10: loss freezes and gates; the banner falls back after 30 s; a welcome
-    /// clears it.
-    #[test]
-    fn disconnect_banner_fallback_and_recovery() {
-        let mut c = ConnState::new(true);
-        assert_eq!(c.phase(), Phase::Starting);
-        assert!(!c.frozen() && !c.accepts_input());
-        assert_eq!(c.banner(0, "Linux"), None);
-        assert_eq!(c.retry_at(0), None);
-        c.attempt(0);
-        c.welcomed(false);
-        assert!(c.accepts_input() && !c.frozen());
-        assert_eq!(c.title(), WINDOW_TITLE);
-        assert_eq!(c.banner(5, "Linux"), None);
-
-        c.lost(100 * S);
-        assert!(c.frozen() && !c.accepts_input());
-        assert_eq!(c.title(), WINDOW_TITLE_RECONNECTING);
-        assert_eq!(c.retry_at(100 * S), Some(100 * S), "the first reconnect is immediate");
-        assert_eq!(c.banner(100 * S, "Linux"), Some(Banner::Disconnected));
-        assert_eq!(c.banner_changes_at(100 * S), Some(130 * S));
-        c.attempt(100 * S);
-        c.lost(101 * S);
-        assert_eq!(
-            c.phase(),
-            Phase::Disconnected { since: 100 * S },
-            "a failed retry keeps the loss time"
-        );
-        assert_eq!(c.retry_at(101 * S), Some(102 * S));
-        assert_eq!(c.banner(130 * S - 1, "Linux"), Some(Banner::Disconnected));
-        assert_eq!(c.banner(130 * S, "Linux"), Some(Banner::NotRunning));
-        assert_eq!(c.banner_changes_at(130 * S), None);
-
-        c.restart();
-        assert_eq!(c.retry_at(131 * S), Some(131 * S), "Restart core retries at once");
-        c.welcomed(false);
-        assert_eq!(c.banner(140 * S, "Linux"), None);
-        assert!(!c.frozen());
-    }
-
-    /// The connection state records its attempts, so the rolling cap holds the sixth failing attempt.
-    #[test]
-    fn conn_state_attempts_feed_the_cap() {
-        let mut c = ConnState::new(true);
-        let mut at = 0;
-        let mut times = Vec::new();
-        for _ in 0..6 {
-            c.attempt(at);
-            times.push(at);
-            c.lost(at);
-            at = c.retry_at(at).expect("retrying");
-        }
-        assert_eq!(times, [0, S, 3 * S, 8 * S, 18 * S, 60 * S]);
-    }
-
-    /// M1.W3: an attempt without `welcome` within `limits.wsl_connect_timeout_s` (45 s) ends and backs off; a
-    /// retry gets a fresh deadline.
-    #[test]
-    fn no_welcome_within_45s_ends_attempt() {
-        let mut c = ConnState::new(true);
-        assert_eq!(c.welcome_deadline(), None, "no attempt yet");
-        assert!(!c.timed_out(u64::MAX));
-        c.attempt(2 * S);
-        assert_eq!(c.welcome_deadline(), Some(47 * S));
-        assert!(!c.timed_out(47 * S - 1));
-        assert!(c.timed_out(47 * S));
-        c.lost(47 * S);
-        assert_eq!(c.phase(), Phase::Disconnected { since: 47 * S });
-        assert_eq!(c.welcome_deadline(), None, "the ended attempt no longer waits");
-        assert!(!c.timed_out(u64::MAX));
-        assert_eq!(c.retry_at(47 * S), Some(48 * S), "a timed-out attempt is a failed one");
-
-        c.attempt(48 * S);
-        assert_eq!(c.welcome_deadline(), Some(93 * S));
-        c.refused(0);
-        assert_eq!(c.welcome_deadline(), None, "a refusal answers the attempt");
-    }
-
-    /// AC-STATE-07: the first attempt reports `Starting` until its `welcome`, or until its deadline ends it.
-    #[test]
-    fn phase_is_starting_until_welcome_or_deadline() {
-        let mut c = ConnState::new(true);
-        c.attempt(0);
-        for now in [0, 44 * S, CONNECT_TIMEOUT_MS - 1] {
-            assert!(!c.timed_out(now));
-            assert_eq!(c.phase(), Phase::Starting);
-            assert_eq!(c.banner(now, "Arch"), None);
-            assert!(!c.frozen() && !c.accepts_input());
-        }
-        c.welcomed(false);
-        assert_eq!(c.phase(), Phase::Connected);
-        assert!(!c.timed_out(u64::MAX), "a welcomed attempt never times out");
-
-        let mut c = ConnState::new(true);
-        c.attempt(0);
-        assert!(c.timed_out(CONNECT_TIMEOUT_MS));
-        c.lost(CONNECT_TIMEOUT_MS);
-        assert_eq!(
-            c.phase(),
-            Phase::Disconnected {
-                since: CONNECT_TIMEOUT_MS
-            }
-        );
-    }
-
-    #[test]
-    fn a_failed_first_attempt_is_a_disconnect() {
-        let mut c = ConnState::new(true);
-        c.attempt(7);
-        c.lost(9);
-        assert_eq!(c.phase(), Phase::Disconnected { since: 9 });
-        assert_eq!(c.retry_at(9), Some(9 + S));
-    }
-
-    #[test]
-    fn not_deployed_never_retries_or_banners() {
-        let mut c = ConnState::new(false);
-        assert_eq!(c.phase(), Phase::NotDeployed);
-        c.lost(5);
-        assert_eq!(c.phase(), Phase::NotDeployed);
-        assert_eq!(c.retry_at(5), None);
-        assert_eq!(c.banner(FALLBACK_MS * 2, "Ubuntu"), None);
-        assert!(!c.frozen() && !c.accepts_input());
-    }
-
-    /// AC-STATE-11, AC-STATE-13.
-    #[test]
-    fn degraded_and_refused_banners() {
-        let mut c = ConnState::new(true);
-        c.welcomed(true);
-        let banner = c.banner(0, "Ubuntu").expect("degraded banner");
-        assert_eq!(banner.key(), "degraded");
-        assert_eq!(banner.text(), "Terminals in Ubuntu won't survive closing WSL windows");
-        assert!(banner.actions().is_empty());
-        c.set_degraded(false);
-        assert_eq!(c.banner(0, "Ubuntu"), None);
-
-        c.refused(4);
-        assert_eq!(c.retry_at(0), None);
-        c.lost(3);
-        assert_eq!(c.phase(), Phase::Refused { live_terminals: 4 });
-        let banner = c.banner(0, "Ubuntu").expect("update banner");
-        assert_eq!(banner.key(), "update");
-        assert_eq!(banner.text(), "Core update pending");
-        assert_eq!(
-            banner.actions(),
-            vec!["Restart core (4 terminals; agents resume)".to_owned()]
-        );
-    }
-
-    /// AC-UPG-11: "Restart core" on the update banner; once the old core exits, the app reconnects at once (spawn-
-    /// if-absent autostarts its own build) and a refusal by the still-draining core retries with the backoff.
-    #[test]
-    fn restart_on_the_update_banner_reconnects_once_the_old_core_exits() {
-        let mut c = ConnState::new(true);
-        c.attempt(0);
-        c.refused(3);
-        c.restart();
-        assert_eq!(
-            c.phase(),
-            Phase::Refused { live_terminals: 3 },
-            "the banner stays until the core exits"
-        );
-        assert_eq!(c.retry_at(S), None);
-        c.lost(2 * S);
-        assert_eq!(c.phase(), Phase::Disconnected { since: 2 * S });
-        assert_eq!(c.retry_at(2 * S), Some(2 * S), "the expected end reconnects at once");
-        assert_eq!(c.banner(2 * S, "Linux"), Some(Banner::Disconnected));
-
-        c.attempt(2 * S);
-        c.refused(3);
-        c.lost(3 * S);
-        assert_eq!(
-            c.phase(),
-            Phase::Disconnected { since: 3 * S },
-            "the restart is still pending"
-        );
-        assert_eq!(c.retry_at(3 * S), Some(4 * S), "a refusal after the restart backs off");
-        c.attempt(4 * S);
-        c.refused(3);
-        c.lost(5 * S);
-        assert_eq!(c.retry_at(5 * S), Some(7 * S), "and further");
-
-        c.attempt(7 * S);
-        c.welcomed(false);
-        c.refused(1);
-        c.lost(8 * S);
-        assert_eq!(
-            c.phase(),
-            Phase::Refused { live_terminals: 1 },
-            "a welcome completes the restart: a later mismatch stays refused"
-        );
-    }
-
-    /// Without "Restart core", a refusing core that exits leaves the update banner; restarting elsewhere does not
-    /// arm a later restart.
-    #[test]
-    fn a_refusal_without_restart_stays_refused() {
-        let mut c = ConnState::new(true);
-        c.restart();
-        c.attempt(0);
-        c.refused(2);
-        c.lost(S);
-        assert_eq!(c.phase(), Phase::Refused { live_terminals: 2 });
-        assert_eq!(c.retry_at(S), None);
-        assert_eq!(c.banner(S, "Linux").map(|b| b.key()), Some("update"));
-    }
-
-    /// AC-STATE-11, AC-STATE-17, AC-STATE-18: the tooltip note per degraded marker and core `warnings`.
-    #[test]
-    fn note_per_degraded_marker_and_warnings() {
-        let warnings = |codes: &[&str]| codes.iter().map(|c| (*c).to_owned()).collect::<Vec<String>>();
-        let degraded = degraded_text("Ubuntu");
-        let mut c = ConnState::new(true);
-        c.welcomed(false);
-        assert_eq!(c.note(0, "Ubuntu"), None, "nothing to note");
-        c.set_warnings(&warnings(&["other"]));
-        assert_eq!(c.note(0, "Ubuntu"), None, "unknown codes add nothing");
-
-        c.set_warnings(&warnings(&["other", CONPTY_INBOX]));
-        assert_eq!(c.note(0, "Ubuntu").as_deref(), Some(CONPTY_INBOX_NOTE));
-        c.set_degraded(true);
-        assert_eq!(c.note(0, "Ubuntu"), Some(format!("{degraded}\n{CONPTY_INBOX_NOTE}")));
-
-        c.set_warnings(&[]);
-        assert_eq!(c.note(0, "Ubuntu"), Some(degraded));
-        c.set_warnings(&warnings(&[OUTER_KILL_JOB]));
-        assert_eq!(c.note(0, "Ubuntu").as_deref(), Some(OUTER_KILL_JOB_TEXT));
-        assert_eq!(
-            c.banner(0, "Ubuntu"),
-            Some(Banner::Degraded {
-                text: OUTER_KILL_JOB_TEXT.to_owned()
-            })
-        );
-        c.set_warnings(&warnings(&[OUTER_KILL_JOB, CONPTY_INBOX]));
-        assert_eq!(
-            c.note(0, "Ubuntu"),
-            Some(format!("{OUTER_KILL_JOB_TEXT}\n{CONPTY_INBOX_NOTE}"))
-        );
-
-        c.lost(S);
-        assert_eq!(c.note(S, "Ubuntu"), None, "only a live connection notes its warnings");
-    }
-
-    #[test]
-    fn banner_keys_texts_and_actions() {
-        assert_eq!(Banner::Disconnected.key(), "disconnected");
-        assert_eq!(Banner::Disconnected.text(), "Core disconnected, reconnecting");
-        assert!(Banner::Disconnected.actions().is_empty());
-        assert_eq!(Banner::NotRunning.key(), "reconnect_failed");
-        assert_eq!(Banner::NotRunning.text(), "Core not running");
-        assert_eq!(
-            Banner::NotRunning.actions(),
-            vec!["Restart core".to_owned(), "Open logs folder".to_owned()]
-        );
-    }
-
-    /// AC-PROTO-38: two connections A and B.
-    #[test]
-    fn visible_only_on_selected_env() {
-        let mut input = ViewInput {
-            shown: true,
-            focused: true,
-            selected_env: "wsl:B",
-            selected_project: Some("p_1"),
-            visible_terminal: Some("t_1"),
-        };
-        let b = view_for("wsl:B", &input);
-        assert_eq!(
-            b,
-            EnvView {
-                visible: true,
-                focused: true,
-                selected_project: Some("p_1".into()),
-                visible_terminal: Some("t_1".into()),
-            }
-        );
-        assert_eq!(view_for("native", &input), EnvView::default());
-        input.shown = false;
-        assert_eq!(view_for("wsl:B", &input), EnvView::default());
-        assert_eq!(view_for("native", &input), EnvView::default());
-    }
-
-    /// AC-TABS-18: the daemon marks a result seen only for the `visible_terminal` of a `focused` view, so the app's
-    /// view names the tab as focused only while the window is focused and the tab is the visible one.
-    #[test]
-    fn ac_tabs_18_done_clears_only_with_tab_and_window_focused() {
-        let seen_by = |view: &EnvView, t: &str| view.focused && view.visible_terminal.as_deref() == Some(t);
-        let base = ViewInput {
-            shown: true,
-            focused: true,
-            selected_env: "wsl:Ubuntu",
-            selected_project: Some("p_1"),
-            visible_terminal: Some("t_done"),
-        };
-        assert!(
-            seen_by(&view_for("wsl:Ubuntu", &base), "t_done"),
-            "tab and window focused"
-        );
-        let unfocused = ViewInput { focused: false, ..base };
-        assert!(
-            !seen_by(&view_for("wsl:Ubuntu", &unfocused), "t_done"),
-            "window unfocused"
-        );
-        let other_tab = ViewInput {
-            visible_terminal: Some("t_shell"),
-            ..base
-        };
-        assert!(
-            !seen_by(&view_for("wsl:Ubuntu", &other_tab), "t_done"),
-            "another tab shown"
-        );
-        let hidden = ViewInput { shown: false, ..base };
-        assert!(!seen_by(&view_for("wsl:Ubuntu", &hidden), "t_done"), "tray-only");
-        assert!(!seen_by(&view_for("native", &base), "t_done"), "another environment");
-    }
-
-    #[test]
-    fn view_pushes_only_changes_on_a_live_connection() {
-        let mut c = ConnState::new(true);
-        let view = EnvView {
-            visible: true,
-            ..EnvView::default()
-        };
-        assert_eq!(c.view_push(view.clone()), None, "not connected");
-        c.welcomed(false);
-        assert_eq!(c.view_push(view.clone()), Some(view.clone()));
-        assert_eq!(c.view_push(view.clone()), None, "unchanged");
-        c.lost(1);
-        c.welcomed(false);
-        assert_eq!(c.view_push(view.clone()), Some(view), "a new connection starts empty");
-        c.refused(0);
-        assert_eq!(c.view_push(EnvView::default()), None);
-    }
-}
+mod tests;

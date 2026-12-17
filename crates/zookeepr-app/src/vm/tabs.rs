@@ -186,6 +186,21 @@ pub const M1_CHOOSER: [ChooserEntry; 1] = [ChooserEntry {
     on_path: true,
 }];
 
+/// The new-tab chooser's entries (AC-TABS-21): the shell and each harness the core reports on PATH
+/// (`welcome.harnesses`, `core.status`), in chooser order. A program that is not on PATH has no entry.
+pub fn chooser_entries(harnesses: &[String]) -> Vec<ChooserEntry> {
+    Harness::ALL
+        .into_iter()
+        .filter(|h| available(*h, harnesses))
+        .map(|harness| ChooserEntry { harness, on_path: true })
+        .collect()
+}
+
+/// Whether `harness` can start a tab: the shell always, an agent when the core reports it.
+pub fn available(harness: Harness, harnesses: &[String]) -> bool {
+    harness == Harness::Shell || harnesses.iter().any(|h| h == harness.id())
+}
+
 /// What the strip shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StripInput {

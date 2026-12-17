@@ -3,7 +3,7 @@
 
 use gpui::{Context, Window};
 
-use super::agents::{AGENTS_FOCUS, PANEL_RESET_SECTIONS, SESSION_GOTO};
+use super::agents::{AGENT_NEXT_BLOCKED, AGENTS_FOCUS, PANEL_RESET_SECTIONS, SESSION_GOTO};
 use super::editing;
 use super::flows;
 use super::{
@@ -20,11 +20,19 @@ use crate::vm::env_chooser::{Chooser, Command};
 use crate::vm::jump;
 use crate::vm::metrics::{ZoomAction, ZoomPick, ZoomTarget};
 use crate::vm::palette::{Mode, Palette};
-use crate::vm::tabs::Move;
+use crate::vm::tabs::{self as tabs_vm, Move};
 
 impl RootView {
     /// Runs action `id` when [`RootView::handles`] accepts it; true when it ran.
     pub fn run_action(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        // A quick-launch chord of a program that is not on PATH opens the chooser (AC-TABS-25): it runs while
+        // the palette lists the action only for available programs.
+        if let Some(harness) = jump::launch_harness(id)
+            && self.session.is_some()
+        {
+            self.quick_launch(harness, window, cx);
+            return true;
+        }
         if !self.handles(id, cx) {
             return false;
         }
@@ -71,6 +79,7 @@ impl RootView {
             PANEL_RESET_SECTIONS => self.reset_sections(cx),
             SESSION_GOTO => self.open_go_to_session(window, cx),
             AGENTS_FOCUS => self.focus_agents(window, cx),
+            AGENT_NEXT_BLOCKED => self.next_blocked(window, cx),
             PROJECT_ADD => self.open_add_project(window, cx),
             PROJECT_GOTO => self.open_go_to_project(window, cx),
             WORKTREE_CREATE => self.open_new_worktree(window, cx),
@@ -81,7 +90,6 @@ impl RootView {
                     s.tabs.update(cx, |tabs, cx| tabs.new_tab(cx));
                 }
             }
-            actions::TAB_NEW_SHELL => self.new_tab(window, cx),
             TAB_CLOSE => {
                 if let Some(id) = self.active_tab().map(str::to_owned) {
                     self.close_tab(&id, window, cx);
@@ -125,20 +133,13 @@ impl RootView {
             CONFIG_OPEN | CONFIG_RELOAD => cx.has_global::<AppConfig>(),
             id if editing::is_edit(id) => self.edit_handles(id, cx),
             WORKTREE_REMOVE | PROJECT_REMOVE | flows::WORKTREE_REVEAL => self.flow_handles(id, cx),
-            PROJECT_GOTO
-            | SESSION_GOTO
-            | AGENTS_FOCUS
-            | WORKTREE_CREATE
-            | CORE_STOP
-            | TAB_NEW
-            | actions::TAB_NEW_SHELL
-            | TAB_CLOSE
-            | TAB_NEXT
-            | TAB_PREV
-            | TAB_RENAME
-            | TAB_MOVE_LEFT
-            | TAB_MOVE_RIGHT => self.session.is_some(),
-            _ => false,
+            PROJECT_GOTO | SESSION_GOTO | AGENTS_FOCUS | AGENT_NEXT_BLOCKED | WORKTREE_CREATE | CORE_STOP | TAB_NEW
+            | TAB_CLOSE | TAB_NEXT | TAB_PREV | TAB_RENAME | TAB_MOVE_LEFT | TAB_MOVE_RIGHT => self.session.is_some(),
+            id => jump::launch_harness(id).is_some_and(|harness| {
+                self.session
+                    .as_ref()
+                    .is_some_and(|s| tabs_vm::available(harness, s.env().harnesses()))
+            }),
         }
     }
 

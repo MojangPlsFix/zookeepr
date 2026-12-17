@@ -453,3 +453,43 @@ fn last_part_of_paths() {
     assert_eq!(last_part("/"), "/");
     assert_eq!(last_part(""), "");
 }
+
+/// M3.U7: `agent.next_blocked` cycles the blocked agents (an unseen error counts) oldest first across the
+/// environments, wrapping, whatever the list's order; it skips every other state and stale environments.
+#[test]
+fn next_blocked_cycles_oldest_first() {
+    let mut ub = ubuntu();
+    let blocked_at = |id: &str, ago, state| tab(UB, id, "/src/zookeepr", id, Some("claude"), Some((state, ago, "")));
+    ub.terminals.extend([
+        blocked_at("t_old", 30, "blocked"),
+        blocked_at("t_err", 20, "error"),
+        blocked_at("t_done", 40, "done"),
+    ]);
+    let all = sessions(&[ub.lists()]);
+    let tab_of = |current: Option<(&str, &str)>| next_blocked(&all, current).map(|s| s.tab.as_str());
+    // Oldest first: t_old (30 min), t_err (20), t_plan (2).
+    assert_eq!(tab_of(None), Some("t_old"));
+    assert_eq!(tab_of(Some((UB, "t_old"))), Some("t_err"));
+    assert_eq!(tab_of(Some((UB, "t_err"))), Some("t_plan"));
+    assert_eq!(tab_of(Some((UB, "t_plan"))), Some("t_old"), "wrapping");
+    assert_eq!(
+        tab_of(Some((UB, "t_zsh"))),
+        Some("t_old"),
+        "from a tab that is not blocked"
+    );
+    assert_eq!(
+        tab_of(Some(("wsl:Other", "t_old"))),
+        Some("t_old"),
+        "another environment's tab of that id"
+    );
+    let arch = arch();
+    let two = [ub.lists(), arch.lists()];
+    let both = sessions(&two);
+    assert!(
+        next_blocked(&both, None).is_some_and(|s| s.env == UB),
+        "the stale environment's agents never count"
+    );
+    ub.stale = true;
+    assert_eq!(next_blocked(&sessions(&[ub.lists()]), None), None);
+    assert_eq!(next_blocked(&[], None), None);
+}

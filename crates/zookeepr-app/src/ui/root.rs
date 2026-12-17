@@ -455,8 +455,8 @@ impl RootView {
     }
 
     /// The window title for the selected environment's phase (what [`Window::set_window_title`] last got).
-    pub fn title(&self) -> Option<&'static str> {
-        self.session.as_ref().map(|s| s.env().state.title())
+    pub fn title(&self) -> Option<String> {
+        self.session.as_ref().map(|s| s.env().state.title(self.title_count()))
     }
 
     /// `(env id, pid)` of every environment's running bridge (`core connect` / `wsl.exe`).

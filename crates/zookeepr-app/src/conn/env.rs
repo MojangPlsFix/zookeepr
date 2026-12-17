@@ -13,14 +13,16 @@ use std::thread;
 use std::time::Duration;
 
 use serde_json::{Value, json};
+use zookeepr_proto::agent::{AGENT_SPAWN, AgentSpawn};
 use zookeepr_proto::error::ErrorCode;
 use zookeepr_proto::frame::CloseReason;
 use zookeepr_proto::handshake::{Role, Welcome};
-use zookeepr_proto::mgmt::{CORE_RESTART, CORE_STOP};
+use zookeepr_proto::ids::TerminalId;
+use zookeepr_proto::mgmt::{CORE_RESTART, CORE_STATUS, CORE_STOP};
 use zookeepr_proto::model::{ProjectView, Worktree};
 use zookeepr_proto::msg::{
-    APP_VIEW, Activate, CORE_SETTINGS, Display, FocusRequested, Rgb, Settings, TERMINAL_ATTACH, TERMINAL_CLOSE,
-    TERMINAL_LIST, TERMINAL_NEW, TerminalInfo,
+    APP_VIEW, Activate, CORE_RESUME_ALL, CORE_SETTINGS, Display, FocusRequested, Rgb, Settings, TERMINAL_ATTACH,
+    TERMINAL_CLOSE, TERMINAL_LIST, TERMINAL_NEW, TERMINAL_RESUME, TerminalInfo,
 };
 use zookeepr_proto::notify::{Attention, Notify};
 use zookeepr_proto::worktree::{Branches, WORKTREE_BRANCHES, WORKTREE_REMOVE, WorktreeRemoved};
@@ -62,6 +64,15 @@ pub struct EnvSpec {
     pub name: String,
     /// `None` while the environment's core is not deployed (WSL before M1.W2).
     pub launch: Option<Launch>,
+}
+
+/// Where `agent.spawn` starts an agent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place<'a> {
+    /// A worktree the core lists, by id.
+    Worktree(&'a str),
+    /// A directory outside every worktree.
+    Cwd(&'a str),
 }
 
 /// What a sent request is waiting for.
@@ -118,6 +129,10 @@ enum Pending {
         name: String,
         hidden: bool,
     },
+    /// `core.status`, read for the harnesses on PATH (the new-tab chooser).
+    CoreStatus,
+    /// `core.resume_all`: its terminals come back as they are listed again.
+    ResumeAll,
     /// The result is not used; an error is reported.
     Fire,
 }
@@ -127,6 +142,8 @@ enum Pending {
 pub enum Update {
     /// The phase, banner or persistence marker may have changed.
     Phase,
+    /// The harnesses on PATH were read again (`core.status`).
+    Harnesses,
     /// Subscribed on a new connection: push `app.view` and attach the visible tab again.
     Subscribed,
     Terminals,
@@ -269,6 +286,8 @@ pub struct EnvConn {
     /// Every project's worktrees, by project order, then worktree order.
     worktrees: Vec<Worktree>,
     pub welcome: Option<Welcome>,
+    /// The terminals the core's last `core` event said were waiting to resume.
+    resuming: Vec<TerminalId>,
     pub settings: Settings,
     pub display: Display,
 }
@@ -292,6 +311,7 @@ impl EnvConn {
             projects: Vec::new(),
             worktrees: Vec::new(),
             welcome: None,
+            resuming: Vec::new(),
             settings,
             display,
         }
@@ -544,6 +564,43 @@ impl EnvConn {
         self.live_request(PROJECT_REMOVE, json!({ "id": id }), pending)
     }
 
+    /// `core.status {}`: the harnesses on PATH are read again; the answer comes as [`Update::Harnesses`].
+    pub fn core_status(&mut self) -> bool {
+        self.live_request(CORE_STATUS, json!({}), Pending::CoreStatus)
+    }
+
+    /// The harness keys (`claude`, `codex`, `omp`, `pi`) the core last reported on PATH (`welcome`, `core.status`).
+    pub fn harnesses(&self) -> &[String] {
+        self.welcome.as_ref().map_or(&[], |w| w.harnesses.as_slice())
+    }
+
+    /// `core.resume_all {}` (the safe-mode banner's action): the core leaves safe mode and resumes every lost
+    /// terminal; the list is read again after its answer.
+    pub fn resume_all(&mut self) -> bool {
+        self.live_request(CORE_RESUME_ALL, json!({}), Pending::ResumeAll)
+    }
+
+    /// `terminal.resume {id}`: the terminal's program starts again; its record follows as an upsert.
+    pub fn resume_terminal(&mut self, id: &str) -> bool {
+        self.live_request(TERMINAL_RESUME, json!({ "id": id }), Pending::Fire)
+    }
+
+    /// `agent.spawn` of `harness` in `place` (the core's default without one) with `focus`: a new agent tab the core asks the app to show.
+    pub fn spawn_agent(&mut self, harness: &str, place: Option<Place<'_>>) -> bool {
+        let mut params = AgentSpawn {
+            harness: harness.to_owned(),
+            focus: true,
+            ..AgentSpawn::default()
+        };
+        match place {
+            Some(Place::Worktree(id)) => params.worktree = Some(id.to_owned()),
+            Some(Place::Cwd(cwd)) => params.cwd = Some(cwd.to_owned()),
+            None => {}
+        }
+        let params = serde_json::to_value(params).unwrap_or(Value::Null);
+        self.live_request(AGENT_SPAWN, params, Pending::Fire)
+    }
+
     /// `core.stop {}`: the core stops every terminal and exits; the answer comes as [`Update::Stopped`].
     pub fn stop_core(&mut self) -> bool {
         self.request(CORE_STOP, json!({}), Pending::Stop)
@@ -621,6 +678,8 @@ impl EnvConn {
     }
 }
 
+#[cfg(test)]
+mod resume_tests;
 #[cfg(test)]
 mod state_tests;
 #[cfg(test)]

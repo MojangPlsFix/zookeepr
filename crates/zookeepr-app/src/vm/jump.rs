@@ -120,6 +120,11 @@ pub const fn quick_launch(harness: Harness) -> &'static str {
     }
 }
 
+/// The program whose quick-launch action is `id` (`tab.new_claude` → Claude Code).
+pub fn launch_harness(id: &str) -> Option<Harness> {
+    Harness::ALL.into_iter().find(|h| quick_launch(*h) == id)
+}
+
 /// The new-tab chooser rows: the entries on PATH in chooser order, each with its harness icon and its
 /// quick-launch chord from `keymap`.
 pub fn harness_items(entries: &[ChooserEntry], keymap: &Keymap) -> Vec<PaletteItem> {
@@ -366,6 +371,15 @@ mod tests {
         let keys: Vec<String> = twice.items().iter().map(|i| i.id.to_string()).collect();
         assert_eq!(keys, ["project:native/p_00000001", "project:wsl:Ubuntu/p_00000001"]);
         assert_eq!(twice.resolve(&keys[1]), Some(("wsl:Ubuntu", P)));
+    }
+
+    #[test]
+    fn quick_launch_ids_name_their_program() {
+        for h in Harness::ALL {
+            assert_eq!(launch_harness(quick_launch(h)), Some(h));
+        }
+        assert_eq!(launch_harness("tab.new"), None);
+        assert_eq!(launch_harness("tab.new_emacs"), None);
     }
 
     #[test]
