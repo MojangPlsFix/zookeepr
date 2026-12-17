@@ -854,7 +854,7 @@ fn ac_copy_09_a_agent_and_session_times_from_the_fixed_clock() {
             };
             let listed: Vec<String> = agents(&ubuntu).iter().map(|s| age_of(&s.tab)).collect();
             assert_eq!(ages(&dump), listed, "c3-main Agents list: {:?}", dump.flow());
-            let mut set = listed.clone();
+            let mut set = listed;
             set.sort();
             assert_eq!(set, ["11m", "2h", "2m", "38m", "4m"]);
 
