@@ -202,8 +202,6 @@ impl RootView {
         for (conn, view) in s.envs.iter_mut().zip(views) {
             conn.push_view(view);
         }
-        // Focus and visibility decide whether the working glyph turns (AC-PERF-04).
-        self.sync_spinner(window, cx);
     }
 
     /// The worktree path a new tab opens in (`Tree::new_tab_target`), made current. Without any worktree (no

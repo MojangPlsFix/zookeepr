@@ -4,7 +4,7 @@
 
 use std::borrow::Cow;
 
-use gpui::{AssetSource, IntoElement, SharedString, Styled as _, Svg, Transformation, px, svg};
+use gpui::{AssetSource, IntoElement, SharedString, Styled as _, Svg, TimedTransformation, px, svg};
 
 use crate::{
     icons::{self, Icon},
@@ -39,9 +39,13 @@ pub fn icon(icon: Icon, size: f32, color: Color) -> impl IntoElement {
     ui_icon(square(icon.path(), size, color), icon.path())
 }
 
-/// [`icon`] turned by `turn` about its centre (the working spinner).
-pub fn turned(icon: Icon, size: f32, color: Color, turn: Transformation) -> impl IntoElement {
-    ui_icon(square(icon.path(), size, color).with_transformation(turn), icon.path())
+/// [`icon`] turned about its centre by `turn`: a fixed pose, or one the window moves before each present without a
+/// redraw (the working spinner).
+pub fn turned(icon: Icon, size: f32, color: Color, turn: impl Into<TimedTransformation>) -> impl IntoElement {
+    ui_icon(
+        square(icon.path(), size, color).with_timed_transformation(turn.into()),
+        icon.path(),
+    )
 }
 
 /// The Symbols Nerd Font glyph `c` a user picked (D31) in a `size` px square, tinted `color`.

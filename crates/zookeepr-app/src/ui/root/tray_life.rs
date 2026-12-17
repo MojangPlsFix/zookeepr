@@ -113,8 +113,6 @@ impl RootView {
         self.flush();
         self.window = None;
         self.window_subs.clear();
-        // No window, no working glyph to turn (AC-PERF-02).
-        self.spinner.stop();
         self.palette = None;
         self.chooser = None;
         self.start_prompt = None;

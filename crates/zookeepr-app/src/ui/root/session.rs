@@ -135,7 +135,6 @@ impl RootView {
             window_subs: Vec::new(),
             editing: editing::Editing::default(),
             notice: None,
-            spinner: Default::default(),
             releases: Default::default(),
             lists,
             usage: None,

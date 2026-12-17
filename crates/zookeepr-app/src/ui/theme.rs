@@ -171,7 +171,7 @@ pub struct StateStyle {
     pub animated: bool,
 }
 
-/// Codicon `loading`, a stepped spinning arc.
+/// Codicon `loading`, a smoothly spinning arc.
 pub const WORKING: StateStyle = StateStyle {
     color: Color::hex(0x55c7ff),
     glyph: StatusGlyph::Icon(Icon::Loading),

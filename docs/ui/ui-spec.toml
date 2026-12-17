@@ -418,13 +418,10 @@ status_glyph = { size = 14, weight = 400, family = "ui", color = "blocked" }    
 
 # ---------------------------------------------------------------------------------------------------------------
 [motion]
-spinner_steps = 8              # D27 "8 positions per second"; R10
-spinner_fps = 8                # D27; PLAN §Performance budgets "≤ 8 fps"
-spinner_step_ms = 125          # 1000 / spinner_fps; c3:35 "1s steps(8)"
-spinner_step_deg = 45          # 360 / spinner_steps; DESIGN-NOTES layout-c2 fix 15
-spinner_period_ms = 1000       # c3:35; f3:14
-spinner_static_deg = 0         # reduced motion: static glyph. CONFLICT: c3:37 leaves 0°, f3:14 leaves 45°
-max_animation_fps = 8          # PLAN §Performance budgets "Working indicator ≤ 8 fps"
+spinner_period_ms = 1000       # one smooth turn (user 2026-12-17, amends D27's 8 steps); c3:35; f3:14
+spinner_fps = 60               # most presents/s while only the spinner moves; GPU rotation, no redraw (2026-12-17)
+spinner_static_deg = 0         # reduced motion or hidden: static glyph. CONFLICT: c3:37 leaves 0°, f3:14 leaves 45°
+max_animation_fps = 60         # PLAN §Performance budgets "Working indicator ≤ 60 fps" (= max_fps)
 animations = ["working_spinner"]  # D27 "it is the only animation"
 transition_ms = 0              # D27 no decorative motion; DESIGN-NOTES §2 "200–300 ms transitions" rejected
 caret_blink = false            # R5 "does not blink"
