@@ -47,7 +47,8 @@ impl SpinnerState {
 }
 
 impl RootView {
-    /// Blocked agents per environment id, for the rail badges (AC-RAIL-07).
+    /// Blocked agents per connected environment id, for the rail badges (AC-RAIL-07); a disconnected or stopped
+    /// one shows none, so the title is their sum.
     pub(super) fn blocked_per_env(&self) -> BTreeMap<String, u32> {
         let Some(s) = self.session.as_ref() else {
             return BTreeMap::new();
@@ -57,7 +58,10 @@ impl RootView {
             .map(|e| {
                 (
                     e.spec.id.clone(),
-                    status_vm::blocked_count(e.terminals.iter().map(tab_status)),
+                    status_vm::badge_count(
+                        e.state.phase() == Phase::Connected,
+                        status_vm::blocked_count(e.terminals.iter().map(tab_status)),
+                    ),
                 )
             })
             .filter(|(_, n)| *n > 0)

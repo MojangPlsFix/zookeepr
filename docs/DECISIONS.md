@@ -211,6 +211,9 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
   takes `C:\…`, `C:/…` and forward slashes; a Linux or WSL one takes Linux paths only (`C:\x` is refused as a
   Windows path). The daemon of the environment resolves the text (it knows its home), so `fs.complete` and
   `project.add` accept it unresolved; the CLI still sends absolute paths.
+- **Badges of an environment that is not connected** (accepted default under the delegation above): a disconnected
+  or stopped environment shows no attention badge, since the state of its cached agents is unknown; the window
+  title's count is the sum of the rail badges (AC-RAIL-07, AC-NOTIF-10).
 
 ## Scope review (user, 2026-12-14)
 
