@@ -12,6 +12,7 @@ use super::{RootView, Update};
 use crate::notify_sys;
 use crate::tray_sys::Sink;
 use crate::ui::window::AppConfig;
+use crate::vm::agents::{Session, with_latest_msgs};
 use crate::vm::attention::{Facts, Notifier, Route, Toast, click_target};
 use crate::vm::session::Target;
 use zookeepr_proto::notify::Attention;
@@ -63,7 +64,7 @@ impl RootView {
             _ => return,
         };
         let watched = focused && env == s.selected && terminal.is_some() && s.active.as_deref() == terminal;
-        let sessions = self.sessions_now(cx);
+        let sessions = self.toast_sessions(cx);
         let facts = Facts {
             enabled: AppConfig::get(cx).config().notify.os_toasts,
             watched,
@@ -88,7 +89,7 @@ impl RootView {
             return;
         }
         let Some(s) = self.session.as_ref() else { return };
-        let sessions = self.sessions_now(cx);
+        let sessions = self.toast_sessions(cx);
         let enabled = AppConfig::get(cx).config().notify.os_toasts;
         let now_ms = self.now_ms(cx);
         let (selected, active) = (s.selected, s.active.as_deref());
@@ -107,6 +108,18 @@ impl RootView {
                 (toasts.show)(&toast);
             }
         });
+    }
+
+    /// The sessions a toast describes: the lists' (`sessions_now`) with each terminal's latest message, not the one
+    /// its paced glyph shows (AC-STAT-13), so a toast says what the agent that raised it says now.
+    fn toast_sessions(&self, cx: &App) -> Vec<Session> {
+        let mut sessions = self.sessions_now(cx);
+        if let Some(s) = self.session.as_ref() {
+            with_latest_msgs(&mut sessions, |env, tab| {
+                s.envs.iter().find(|e| e.spec.id == env)?.status_now(tab)
+            });
+        }
+        sessions
     }
 
     /// Where a click on toast `id` goes, in the lists as they are now.

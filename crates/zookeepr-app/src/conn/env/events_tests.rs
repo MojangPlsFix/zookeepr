@@ -216,6 +216,39 @@ fn a_failed_worktree_list_shows_the_projects() {
     assert_eq!(c.projects().len(), 1);
 }
 
+/// The glyph is paced, the status is not: a status held for the glyph is already the terminal's latest
+/// (`status_now`), which the `attention` toast that follows it tells, not the message before it.
+#[test]
+fn a_status_held_for_the_glyph_is_already_the_latest() {
+    let (mut c, _rx, link) = conn();
+    c.on_item(link, welcome(Persistence::Durable), 1);
+    c.on_item(link, ok(3, json!({"seq": 0})), 2);
+    c.on_item(link, ok(4, json!([info("t_1")])), 2);
+    let status = |state: &str, msg: &str| {
+        event(EventBody::Status {
+            terminal: "t_1".parse().unwrap(),
+            status: json!({"word": state, "msg": msg, "seq": 1, "since_ms": 0, "state": state, "error": false}),
+        })
+    };
+    let msg = |view: Option<&zookeepr_proto::model::StatusView>| view.and_then(|v| v.status.msg.clone());
+    assert_eq!(c.status_now("t_1"), None);
+    c.on_item(link, status("working", "Reading files"), 1_000);
+    assert_eq!(msg(c.status_now("t_1")).as_deref(), Some("Reading files"));
+    assert_eq!(
+        c.on_item(link, status("blocked", "Allow edit?"), 1_010),
+        [Update::StatusDue(1_250)]
+    );
+    assert_eq!(msg(c.status_now("t_1")).as_deref(), Some("Allow edit?"));
+    assert_eq!(
+        msg(c.terminals[0].status.as_ref()).as_deref(),
+        Some("Reading files"),
+        "the glyph's, held"
+    );
+    c.release_statuses(1_250);
+    assert_eq!(msg(c.status_now("t_1")).as_deref(), Some("Allow edit?"));
+    assert_eq!(c.status_now("t_2"), None);
+}
+
 /// AC-STAT-13: a terminal's status changes show at most four times a second: the first at once, those inside its
 /// window as the latest of them when it ends (`release_statuses`); an upsert carries the whole record and drops what
 /// was held, and a tray-only app shows everything held at once (`release_all_statuses`).

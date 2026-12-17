@@ -15,7 +15,7 @@
 
 use std::cmp::Reverse;
 
-use zookeepr_proto::model::{ProjectView, Worktree};
+use zookeepr_proto::model::{ProjectView, StatusView, Worktree};
 use zookeepr_proto::msg::TerminalInfo;
 
 use crate::vm::jump::project_name;
@@ -149,11 +149,24 @@ fn session(env: &EnvLists<'_>, t: &TerminalInfo, place: Option<(&ProjectView, &W
         agent: harness.is_some() || view.is_some(),
         harness: harness.unwrap_or(Harness::Shell),
         status: status::shown(view, resume::resuming(t.state.as_ref())),
-        msg: view
-            .and_then(|v| v.status.msg.as_deref())
-            .map(status::sanitize_msg)
-            .filter(|msg| !msg.is_empty()),
+        msg: msg_of(view),
         since_ms: view.map(|v| v.status.since_ms).or(t.last_active_ms),
+    }
+}
+
+/// The sanitized message of status `view` (AC-PANEL-23).
+fn msg_of(view: Option<&StatusView>) -> Option<String> {
+    view.and_then(|v| v.status.msg.as_deref())
+        .map(status::sanitize_msg)
+        .filter(|msg| !msg.is_empty())
+}
+
+/// `sessions` with the messages of their terminals' latest statuses (`latest(env, tab)`), for what tells the
+/// user now (a toast): the lists pace a terminal's status with its glyph (AC-STAT-13), so theirs may be the one
+/// before.
+pub fn with_latest_msgs<'v>(sessions: &mut [Session], latest: impl Fn(&str, &str) -> Option<&'v StatusView>) {
+    for session in sessions {
+        session.msg = msg_of(latest(&session.env, &session.tab));
     }
 }
 

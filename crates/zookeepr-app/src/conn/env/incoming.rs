@@ -449,6 +449,17 @@ impl EnvConn {
         if shown { vec![Update::Terminals] } else { Vec::new() }
     }
 
+    /// Terminal `id`'s latest status, held or shown: what the agent says now. The terminals' records show the
+    /// paced one (AC-STAT-13), which may still be the status before it.
+    pub fn status_now(&self, id: &str) -> Option<&StatusView> {
+        self.pace.held(id).or_else(|| {
+            self.terminals
+                .iter()
+                .find(|t| t.id.as_str() == id)
+                .and_then(|t| t.status.as_ref())
+        })
+    }
+
     /// When the earliest held status is due (ms), if one is held.
     pub fn next_status_due(&self) -> Option<u64> {
         self.pace.next_due()

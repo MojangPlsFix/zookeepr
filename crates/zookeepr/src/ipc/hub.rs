@@ -1,6 +1,7 @@
 //! The client registry and event fan-out (PLAN §Events). One mutex orders everything that needs a global
 //! order: the event `seq`, the subscription snapshot point, the roles seen by the handshake and the idle load.
-//! Lock order is always registry → client queue, and `agent wait`s → registry.
+//! Lock order is always registry → client queue, and `agent wait`s → registry: a terminal change takes its `seq`
+//! and reaches the waiters under the waits lock, so they get changes in `seq` order.
 //!
 //! With idle exit enabled, every change of the load (a client added or removed, a role accepted, the terminal
 //! counts) re-evaluates the idle deadline under the lock and re-arms the timer thread when it moved.
@@ -236,6 +237,22 @@ impl Waiter {
     fn deliver(&self, at: usize, change: Change) {
         let mut inbox = self.inbox.lock().unwrap_or_else(PoisonError::into_inner);
         inbox.changes.push((at, change));
+    }
+}
+
+/// Hands the terminal change `body` to every waiter of `waits` watching its terminal; it is decoded only for those.
+fn deliver(waits: &[Arc<Waiter>], body: &EventBody) {
+    let Some(terminal) = waits.first().and_then(|_| agent_verbs::terminal_of(body)) else {
+        return;
+    };
+    let mut change = None;
+    for waiter in waits {
+        for (at, _) in waiter.ids.iter().enumerate().filter(|(_, id)| id.as_str() == terminal) {
+            let Some(change) = change.get_or_insert_with(|| agent_verbs::change_of(body)) else {
+                return;
+            };
+            waiter.deliver(at, change.clone());
+        }
     }
 }
 
@@ -509,32 +526,26 @@ impl Hub {
     /// The terminals publish a terminal's changes under its info lock, so its waiters get them in the order they
     /// happened.
     pub(crate) fn publish(&self, body: &EventBody) -> u64 {
-        let seq = self.lock().broadcast(body);
-        if matches!(
+        self.publish_then(body, || ())
+    }
+
+    /// [`Hub::publish`], running `sequenced` once a terminal change has its `seq` and before any waiter has it (a
+    /// test seam). The waits are locked before the `seq` is taken (waits → registry) and held until the waiters
+    /// have the change, so terminal changes reach every waiter in `seq` order, also from concurrent terminals.
+    fn publish_then(&self, body: &EventBody, sequenced: impl FnOnce()) -> u64 {
+        if !matches!(
             body,
             EventBody::Status { .. } | EventBody::Upsert { .. } | EventBody::Remove { .. }
         ) {
-            self.deliver(body);
-            self.pulse.bump();
+            return self.lock().broadcast(body);
         }
-        seq
-    }
-
-    /// Hands the terminal change `body` to every waiter watching its terminal; it is decoded only for those.
-    fn deliver(&self, body: &EventBody) {
         let waits = self.waits();
-        let Some(terminal) = waits.first().and_then(|_| agent_verbs::terminal_of(body)) else {
-            return;
-        };
-        let mut change = None;
-        for waiter in waits.iter() {
-            for (at, _) in waiter.ids.iter().enumerate().filter(|(_, id)| id.as_str() == terminal) {
-                let Some(change) = change.get_or_insert_with(|| agent_verbs::change_of(body)) else {
-                    return;
-                };
-                waiter.deliver(at, change.clone());
-            }
-        }
+        let seq = self.lock().broadcast(body);
+        sequenced();
+        deliver(&waits, body);
+        drop(waits);
+        self.pulse.bump();
+        seq
     }
 
     fn waits(&self) -> MutexGuard<'_, Vec<Arc<Waiter>>> {

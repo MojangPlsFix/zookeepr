@@ -264,6 +264,12 @@ impl Session {
         self.shared.vt()
     }
 
+    /// The VT, unless someone holds it (a test standing in for the reader, which waits for it instead).
+    #[cfg(test)]
+    pub(crate) fn try_vt(&self) -> Option<MutexGuard<'_, Terminal>> {
+        self.shared.vt.try_lock().ok()
+    }
+
     /// How the program ended; `None` while it runs.
     pub fn exit(&self) -> Option<Exit> {
         self.shared.exit.get().copied()

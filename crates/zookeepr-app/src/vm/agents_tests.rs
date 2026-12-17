@@ -269,6 +269,47 @@ fn ac_panel_23_session_messages_are_sanitized() {
     assert!(shown.len() <= 2048 && shown.ends_with('…'));
 }
 
+/// What tells the user now (a toast) takes each terminal's latest message, sanitized, over the one its paced row
+/// still shows (AC-STAT-13).
+#[test]
+fn sessions_take_their_terminals_latest_messages() {
+    let lists = Env {
+        terminals: vec![
+            tab(
+                UB,
+                "t_fix",
+                "/src/herdr-app",
+                "claude",
+                Some("claude"),
+                Some(("working", 5, "Reading")),
+            ),
+            tab(
+                UB,
+                "t_plan",
+                "/src/herdr-app",
+                "claude",
+                Some("claude"),
+                Some(("working", 5, "Planning")),
+            ),
+        ],
+        ..ubuntu()
+    };
+    let latest = tab(
+        UB,
+        "t_fix",
+        "/src/herdr-app",
+        "claude",
+        None,
+        Some(("blocked", 0, "Allow\u{202E} edit?")),
+    );
+    let mut listed = sessions(&[lists.lists()]);
+    with_latest_msgs(&mut listed, |env, tab| {
+        latest.status.as_ref().filter(|_| env == UB && tab == "t_fix")
+    });
+    let msgs: Vec<(&str, Option<&str>)> = listed.iter().map(|s| (s.tab.as_str(), s.msg.as_deref())).collect();
+    assert_eq!(msgs, [("t_fix", Some("Allow edit?")), ("t_plan", None)]);
+}
+
 /// AC-PANEL-25: a stopped environment's cached agents are listed; its statuses raise no attention.
 #[test]
 fn ac_panel_25_cached_agents_of_stopped_environments() {
