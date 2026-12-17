@@ -1,12 +1,13 @@
 //! Keeps what a packaged app starts in its terminal's job. The desktop app runtime starts a packaged app's
 //! children (those of pwsh from the Store) outside every job, even one that forbids breakaway, so neither a tab
 //! close nor the daemon's end would reach them. A warden thread puts them back ([`win_plan::strays`]) every
-//! [`ADOPT_EVERY`], and a kill does once more before it closes the console. Only the jobs that hold a packaged
-//! process take a process snapshot.
+//! [`ADOPT_EVERY`], and a kill does once more before it closes the console. The warden looks after the terminals
+//! whose program is packaged and runs only while one of them lives ([`win_plan::Warden`]); a packaged program a
+//! plain shell starts gets the kill's pass only.
 
 use std::mem::size_of;
 use std::ptr::null_mut;
-use std::sync::{Arc, Mutex, MutexGuard, Once, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread;
 use std::time::Duration;
 
@@ -27,35 +28,36 @@ const ADOPT_EVERY: Duration = Duration::from_millis(250);
 /// Most processes of a job looked at.
 const JOB_MEMBERS: usize = 64;
 
-/// The terminals the warden looks after.
-static WATCHED: Mutex<Vec<Weak<Shared>>> = Mutex::new(Vec::new());
+static WARDEN: Mutex<win_plan::Warden<Weak<Shared>>> = Mutex::new(win_plan::Warden::new());
 
-fn watched() -> MutexGuard<'static, Vec<Weak<Shared>>> {
-    WATCHED.lock().unwrap_or_else(PoisonError::into_inner)
+fn warden() -> MutexGuard<'static, win_plan::Warden<Weak<Shared>>> {
+    WARDEN.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Looks after `shared`'s job from now on, until the terminal is gone.
+/// Looks after `shared`'s job until the terminal is gone, if its program is packaged.
 pub(super) fn watch(shared: &Arc<Shared>) {
-    watched().push(Arc::downgrade(shared));
-    static WARDEN: Once = Once::new();
-    WARDEN.call_once(|| {
-        if let Err(error) = thread::Builder::new()
-            .name("pty-adopt".into())
-            .stack_size(THREAD_STACK)
-            .spawn(warden)
-        {
-            tracing::warn!(%error, "no thread to keep packaged apps' children in their terminals' jobs");
-        }
-    });
+    let packaged = is_packaged(shared.pid);
+    let mut warden = warden();
+    if !warden.watch(Arc::downgrade(shared), packaged) {
+        return;
+    }
+    if let Err(error) = thread::Builder::new()
+        .name("pty-adopt".into())
+        .stack_size(THREAD_STACK)
+        .spawn(rounds)
+    {
+        tracing::warn!(%error, "no thread to keep packaged apps' children in their terminals' jobs");
+        // Nothing runs: the next packaged terminal tries again.
+        let _ = warden.round(|_| None::<()>);
+    }
 }
 
-fn warden() {
+/// The warden thread, until no packaged terminal is left.
+fn rounds() {
     loop {
         thread::sleep(ADOPT_EVERY);
-        let live: Vec<Arc<Shared>> = {
-            let mut watched = watched();
-            watched.retain(|shared| shared.strong_count() > 0);
-            watched.iter().filter_map(Weak::upgrade).collect()
+        let Some(live) = warden().round(Weak::upgrade) else {
+            return;
         };
         let mut all = None;
         for shared in &live {

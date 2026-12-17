@@ -367,6 +367,55 @@ pub fn strays(
     out
 }
 
+/// The terminals the adoption warden looks after ([`strays`]): only those whose program is packaged, so the
+/// warden runs only while one of them lives and never wakes otherwise.
+pub struct Warden<T> {
+    watched: Vec<T>,
+    running: bool,
+}
+
+impl<T> Warden<T> {
+    pub const fn new() -> Warden<T> {
+        Warden {
+            watched: Vec::new(),
+            running: false,
+        }
+    }
+
+    /// Adds a terminal if its program is `packaged`; `true` when the warden must start.
+    pub fn watch(&mut self, terminal: T, packaged: bool) -> bool {
+        if !packaged {
+            return false;
+        }
+        self.watched.push(terminal);
+        !std::mem::replace(&mut self.running, true)
+    }
+
+    /// One round: drops the terminals that are gone (`live` gives `None`) and returns the others, or `None` when
+    /// none is left and the warden must stop.
+    pub fn round<U>(&mut self, live: impl Fn(&T) -> Option<U>) -> Option<Vec<U>> {
+        let mut out = Vec::new();
+        self.watched.retain(|terminal| match live(terminal) {
+            Some(terminal) => {
+                out.push(terminal);
+                true
+            }
+            None => false,
+        });
+        if out.is_empty() {
+            self.running = false;
+            return None;
+        }
+        Some(out)
+    }
+}
+
+impl<T> Default for Warden<T> {
+    fn default() -> Warden<T> {
+        Warden::new()
+    }
+}
+
 /// The short program name of an image path: its file name without a `.exe` suffix (`C:\x\pwsh.exe` → `pwsh`).
 pub fn program_name(image: &str) -> &str {
     let file = image.rsplit(['\\', '/']).next().unwrap_or(image);

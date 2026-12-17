@@ -356,3 +356,25 @@ fn strays_are_what_packaged_members_started_and_their_descendants() {
         "started in the same tick"
     );
 }
+
+#[test]
+fn the_warden_runs_only_while_a_packaged_terminal_lives() {
+    let live = |t: &Option<u32>| *t;
+    let mut warden = Warden::new();
+    assert!(
+        !warden.watch(Some(1), false),
+        "a terminal whose program is not packaged"
+    );
+    assert_eq!(warden.round(live), None, "nothing to look after: it stops");
+    assert!(warden.watch(Some(2), true), "the first packaged terminal starts it");
+    assert!(!warden.watch(Some(3), true), "already running");
+    assert_eq!(warden.round(live), Some(vec![2, 3]));
+    let mut warden = Warden::new();
+    warden.watch(None, true);
+    warden.watch(Some(4), true);
+    assert_eq!(warden.round(live), Some(vec![4]), "a gone terminal is dropped");
+    let mut warden = Warden::new();
+    warden.watch(None, true);
+    assert_eq!(warden.round(live), None, "the last one gone: it stops");
+    assert!(warden.watch(Some(5), true), "and starts again for the next");
+}
