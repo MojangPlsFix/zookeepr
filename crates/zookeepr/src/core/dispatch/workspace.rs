@@ -131,7 +131,7 @@ pub struct ProjectAdd {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct ProjectRemove {
     pub id: String,
-    /// Remove even with working agents (the `busy` guard arrives with agent states, M3).
+    /// Remove even while an agent in one of its worktrees works or waits for an answer (else `busy`).
     #[serde(default)]
     pub force: bool,
 }

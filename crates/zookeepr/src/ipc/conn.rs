@@ -550,7 +550,7 @@ fn project(request: u64, op: ProjectOp, shared: &Shared) -> Response {
             .workspace()
             .resolve(&params.id)
             .map(|at| model.workspace().projects[at].root.as_str().to_owned())
-            .and_then(|root| Ok((root, model.remove_project(&params.id)?)))
+            .and_then(|root| Ok((root, model.remove_project(&params.id, params.force)?)))
             .map(|(root, done)| {
                 ended = Some((root, done.value.clone()));
                 let removed = ProjectRemoved {

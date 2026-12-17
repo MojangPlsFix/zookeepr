@@ -293,9 +293,13 @@ impl Workspace {
     }
 
     /// `project remove`: forgets the project, its worktrees and its terminal records; nothing on disk is touched.
-    /// Every worktree is removed before its project.
-    pub fn remove(&mut self, reference: &str) -> Result<RemoveOutcome, ErrorBody> {
+    /// Every worktree is removed before its project. Refused with `busy` while an agent in one of its worktrees
+    /// works or waits, unless `force` ([`crate::term::control::removal_set`], AC-PROJ-10); nothing changes then.
+    pub fn remove(&mut self, reference: &str, force: bool) -> Result<RemoveOutcome, ErrorBody> {
         let at = self.resolve(reference)?;
+        for worktree in &self.projects[at].worktrees {
+            crate::term::control::removal_set(&self.terminals, &worktree.path, force)?;
+        }
         let gone = self.projects.remove(at);
         let owned: Vec<&EnvPath> = gone.worktrees.iter().map(|w| &w.path).collect();
         let terminals_closed: Vec<TermId> = self

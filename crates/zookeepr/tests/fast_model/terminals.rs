@@ -20,6 +20,25 @@ fn tab_order(doc: &Value, project: usize) -> Vec<String> {
         .collect()
 }
 
+/// A terminal started through a symlink from outside the project into it belongs to the worktree it really
+/// runs in, so it is listed and removed with it.
+#[cfg(unix)]
+#[test]
+fn a_terminal_started_through_an_alias_joins_the_real_worktree() {
+    let tmp = TempDir::new();
+    let mut svc = open(&tmp);
+    let proj = tmp.dir("proj");
+    let inner = tmp.dir("proj/src");
+    let alias = format!("{}/alias", tmp.dir("elsewhere"));
+    std::os::unix::fs::symlink(&inner, &alias).unwrap();
+    svc.add_project(&proj, None, true).unwrap();
+    let admitted = svc.in_a_worktree(&alias).unwrap();
+    assert_eq!(admitted.worktree.as_str(), proj);
+    assert_eq!(admitted.dir.as_str(), inner);
+    assert_eq!(svc.record_terminal(term(1, &alias)).unwrap().events.len(), 1);
+    assert_eq!(svc.workspace().terminals[0].worktree.as_str(), proj);
+}
+
 /// M1.D7: `terminal.new` records belong to the deepest project worktree at or above their cwd; elsewhere their cwd
 /// stands for the worktree. Either way the record is on disk when the call returns.
 #[test]

@@ -248,7 +248,7 @@ fn names_are_unique_and_not_reused() {
         add(&mut ws, &format!("/{dir}/app"));
     }
     assert_eq!(names(&ws), ["app", "app-2", "app-3"]);
-    ws.remove("app").unwrap();
+    ws.remove("app", false).unwrap();
     assert_eq!(names(&ws), ["app-2", "app-3"]);
     add(&mut ws, "/d/app");
     assert_eq!(names(&ws), ["app-2", "app-3", "app-4"]);
@@ -326,7 +326,7 @@ fn remove_emits_remove_then_renumbers_followers() {
     let a = add(&mut ws, "/a").project.project.id;
     add(&mut ws, "/b");
     add(&mut ws, "/c");
-    let out = ws.remove("a").unwrap();
+    let out = ws.remove("a", false).unwrap();
     assert!(out.terminals_closed.is_empty());
     assert_eq!(out.events.len(), 4);
     assert_eq!(
@@ -350,7 +350,7 @@ fn remove_last_project_emits_only_remove() {
     let mut ws = posix();
     add(&mut ws, "/a");
     add(&mut ws, "/b");
-    let out = ws.remove("b").unwrap();
+    let out = ws.remove("b", false).unwrap();
     assert_eq!(out.events.len(), 2);
     assert!(matches!(out.events[1], ProjectEvent::Remove { .. }));
 }
@@ -367,7 +367,7 @@ fn remove_forgets_every_worktree_and_its_facts() {
     ws.sync_worktrees("r", &[listed("/r", "main"), listed("/w", "w")])
         .unwrap();
     ws.add_terminal(term(1, "/w")).unwrap();
-    let out = ws.remove("r").unwrap();
+    let out = ws.remove("r", false).unwrap();
     let id = |p: &str| worktree_id(&EnvId::Native, &EnvPath(p.into()));
     assert_eq!(
         out.events[..2],
@@ -385,8 +385,30 @@ fn remove_unknown_changes_nothing() {
     let mut ws = posix();
     add(&mut ws, "/a");
     let before = ws.clone();
-    assert_eq!(ws.remove("zzz").unwrap_err().code, ErrorCode::ProjectNotFound);
+    assert_eq!(ws.remove("zzz", false).unwrap_err().code, ErrorCode::ProjectNotFound);
     assert_eq!(ws, before);
+}
+
+/// AC-PROJ-10: an agent working or waiting in any of the project's worktrees refuses its removal, unless forced.
+#[test]
+fn remove_is_refused_while_an_agent_in_any_worktree_is_busy() {
+    let mut ws = posix();
+    let repo = GitRoot {
+        root: "/r".to_owned(),
+        default_branch: None,
+    };
+    ws.add_git(&repo, None, counter(), no_links).unwrap();
+    ws.sync_worktrees("r", &[listed("/r", "main"), listed("/w", "w")])
+        .unwrap();
+    ws.add_terminal(term(1, "/r")).unwrap();
+    let mut busy = term(2, "/w");
+    busy.status.word = Some(zookeepr_proto::model::Word::Blocked);
+    ws.add_terminal(busy).unwrap();
+    let before = ws.clone();
+    assert_eq!(ws.remove("r", false).unwrap_err().code, ErrorCode::Busy);
+    assert_eq!(ws, before);
+    let out = ws.remove("r", true).unwrap();
+    assert_eq!(out.terminals_closed, [TermId::from_u32(1), TermId::from_u32(2)]);
 }
 
 #[test]
@@ -397,7 +419,7 @@ fn remove_closes_only_its_own_terminals() {
     ws.add_terminal(term(1, "/a")).unwrap();
     ws.add_terminal(term(2, "/b")).unwrap();
     ws.add_terminal(term(3, "/a")).unwrap();
-    let out = ws.remove("a").unwrap();
+    let out = ws.remove("a", false).unwrap();
     assert_eq!(out.terminals_closed, vec![TermId::from_u32(1), TermId::from_u32(3)]);
     assert_eq!(ws.terminals.len(), 1);
     assert_eq!(ws.terminals[0].id, TermId::from_u32(2));
@@ -656,32 +678,62 @@ fn dotdot_after_a_symlink_names_the_parent_of_its_target() {
 fn a_worktree_holds_a_directory_by_its_real_location() {
     let mut ws = posix();
     add(&mut ws, "/p/app");
-    assert!(ws.in_a_worktree("/p/app/sub", fs_links));
+    assert!(ws.in_a_worktree("/p/app/sub", fs_links).is_some());
     assert!(
-        ws.in_a_worktree("/p/in", fs_links),
+        ws.in_a_worktree("/p/in", fs_links).is_some(),
         "a link inside the project that stays inside"
     );
-    assert!(!ws.in_a_worktree("/p/link", fs_links), "a link out of the project");
+    assert!(ws.in_a_worktree("/p/link", fs_links).is_none(), "a link out of the project");
     assert!(
-        ws.in_a_worktree("/p/app/new", no_links),
+        ws.in_a_worktree("/p/app/new", no_links).is_some(),
         "an unresolvable directory is judged by its spelling"
     );
-    assert!(!ws.in_a_worktree("/p/application", no_links));
+    assert!(ws.in_a_worktree("/p/application", no_links).is_none());
+}
+
+/// `link/..` is the parent of the link's target, as the PTY's chdir finds it: outside the project here.
+#[test]
+fn admission_resolves_dotdot_after_a_link_physically() {
+    let mut ws = posix();
+    add(&mut ws, "/p");
+    let links = |path: &str| match path {
+        "/p/link/.." => Some("/outside".to_owned()),
+        "/p" => Some("/p".to_owned()),
+        _ => None,
+    };
+    assert_eq!(ws.in_a_worktree("/p/link/..", links), None);
+}
+
+/// A directory reached through an alias from outside is owned by the worktree it really lies in, and starts at
+/// its real location.
+#[test]
+fn admission_names_the_worktree_an_alias_reaches() {
+    let mut ws = posix();
+    add(&mut ws, "/p/app");
+    add(&mut ws, "/p/app/inner");
+    let links = |path: &str| match path {
+        "/alias" => Some("/p/app/inner/src".to_owned()),
+        "/p/app" | "/p/app/inner" => Some(path.to_owned()),
+        _ => None,
+    };
+    let admitted = ws.in_a_worktree("/alias", links).unwrap();
+    assert_eq!(admitted.worktree.as_str(), "/p/app/inner");
+    assert_eq!(admitted.dir.as_str(), "/p/app/inner/src");
 }
 
 #[test]
 fn a_backslash_is_no_separator_in_a_linux_environment() {
     let mut ws = posix();
     add(&mut ws, "/src/repo");
-    assert!(!ws.in_a_worktree("/src/repo\\other", no_links));
-    assert!(ws.in_a_worktree("/src/repo/other", no_links));
+    assert!(ws.in_a_worktree("/src/repo\\other", no_links).is_none());
+    assert!(ws.in_a_worktree("/src/repo/other", no_links).is_some());
 }
 
 #[test]
 fn windows_directories_hold_regardless_of_spelling_case() {
     let mut ws = windows();
     add(&mut ws, "C:\\Src\\Repo");
-    assert!(ws.in_a_worktree("c:/src/REPO/sub", no_links));
-    assert!(ws.in_a_worktree("C:\\SRC\\repo", no_links));
-    assert!(!ws.in_a_worktree("C:\\src\\repo2", no_links));
+    assert!(ws.in_a_worktree("c:/src/REPO/sub", no_links).is_some());
+    assert!(ws.in_a_worktree("C:\\SRC\\repo", no_links).is_some());
+    assert!(ws.in_a_worktree("C:\\src\\repo2", no_links).is_none());
 }

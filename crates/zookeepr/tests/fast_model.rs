@@ -139,16 +139,16 @@ fn in_a_worktree_holds_only_inside_a_project() {
     let mut svc = open(&tmp);
     let notes = tmp.dir("notes");
     let other = tmp.dir("other");
-    assert!(!svc.in_a_worktree(&notes), "no project yet");
+    assert!(svc.in_a_worktree(&notes).is_none(), "no project yet");
     svc.add_project(&notes, None, true).expect("add");
     let inner = TempDir::child(&notes, "src");
     let parent = tmp.0.join("dirs").to_string_lossy().into_owned();
     let ws = &svc;
-    assert!(ws.in_a_worktree(&notes));
-    assert!(ws.in_a_worktree(&inner));
-    assert!(!ws.in_a_worktree(&other));
-    assert!(!ws.in_a_worktree(&parent));
-    assert!(!ws.in_a_worktree("notes"), "a relative path is in no worktree");
+    assert!(ws.in_a_worktree(&notes).is_some());
+    assert!(ws.in_a_worktree(&inner).is_some());
+    assert!(ws.in_a_worktree(&other).is_none());
+    assert!(ws.in_a_worktree(&parent).is_none());
+    assert!(ws.in_a_worktree("notes").is_none(), "a relative path is in no worktree");
 }
 
 #[test]
@@ -295,7 +295,7 @@ fn remove_forgets_projects_and_terminals_but_touches_no_directory() {
         svc.add_terminal(term(n, &a)).unwrap();
     }
     svc.add_terminal(term(9, &b)).unwrap();
-    let out = svc.remove_project("a").unwrap();
+    let out = svc.remove_project("a", false).unwrap();
     assert_eq!(out.value, [1, 2, 3].map(TermId::from_u32));
     assert!(matches!(
         out.events[..2],
@@ -306,7 +306,7 @@ fn remove_forgets_projects_and_terminals_but_touches_no_directory() {
     assert_eq!(doc["projects"].as_array().unwrap().len(), 1);
     assert_eq!(doc["terminals"].as_array().unwrap().len(), 1);
     assert_eq!(doc["terminals"][0]["id"], "t_00000009");
-    assert_eq!(svc.remove_project("a").unwrap_err().code, ErrorCode::ProjectNotFound);
+    assert_eq!(svc.remove_project("a", false).unwrap_err().code, ErrorCode::ProjectNotFound);
 }
 
 #[test]
@@ -711,8 +711,8 @@ fn symlinks_are_judged_by_their_target() {
     let link = format!("{proj}/out");
     std::os::unix::fs::symlink(&outside, &link).expect("symlink");
     svc.add_project(&proj, None, true).expect("add");
-    assert!(!svc.in_a_worktree(&link), "a link to outside the project");
-    assert!(!svc.in_a_worktree(&format!("{link}/")), "its contents too");
+    assert!(svc.in_a_worktree(&link).is_none(), "a link to outside the project");
+    assert!(svc.in_a_worktree(&format!("{link}/")).is_none(), "its contents too");
     let parent = svc.resolve_path(&format!("{link}/..")).expect("resolve");
     assert_eq!(
         parent.as_str(),

@@ -64,6 +64,15 @@ fn not_a_repo(project: &Project) -> ErrorBody {
     )
 }
 
+/// Where [`Workspace::in_a_worktree`] admits a directory.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Admitted {
+    /// The directory itself, resolved.
+    pub dir: EnvPath,
+    /// The worktree that owns it.
+    pub worktree: EnvPath,
+}
+
 impl Workspace {
     /// The wire record of `project.worktrees[index]`.
     pub(super) fn record(&self, project: &Project, index: usize) -> Worktree {
@@ -142,23 +151,31 @@ impl Workspace {
         select::select(&scope, sel).cloned()
     }
 
-    /// Whether `dir` (this environment's syntax) lies inside a known worktree. Where `dir` exists (`physical`
-    /// resolves it) its real directory must lie inside the real directory of a worktree, so a symlink out of
-    /// the project is outside it; otherwise the spelling decides.
-    pub fn in_a_worktree(&self, dir: &str, mut physical: impl FnMut(&str) -> Option<String>) -> bool {
-        let Ok(dir) = self.normalize_path(dir) else {
-            return false;
-        };
+    /// The worktree holding `dir` (absolute, this environment's syntax), with the directory a program started
+    /// there runs in. Where `dir` exists, `physical` resolves it as typed, as the filesystem does (`link/..` is
+    /// the parent of the link's target), and that real directory must lie inside the real directory of a
+    /// worktree, the deepest one owning it: a symlink out of the project is outside it, an alias from outside
+    /// into it belongs to the worktree it reaches. Otherwise the cleaned spelling decides.
+    pub fn in_a_worktree(&self, dir: &str, mut physical: impl FnMut(&str) -> Option<String>) -> Option<Admitted> {
+        let spelled = self.normalize_path(dir).ok()?;
         let style = self.style();
-        let Ok(records) = self.worktrees(None) else {
-            return false;
-        };
-        match physical(dir.as_str()) {
-            Some(real) => records.iter().any(|w| {
-                let root = physical(w.path.as_str()).unwrap_or_else(|| w.path.as_str().to_owned());
-                super::contains(style, &root, &real)
+        let records = self.worktrees(None).ok()?;
+        match physical(dir) {
+            Some(real) => records
+                .iter()
+                .filter_map(|w| {
+                    let root = physical(w.path.as_str()).unwrap_or_else(|| w.path.as_str().to_owned());
+                    super::contains(style, &root, &real).then_some((root.len(), w))
+                })
+                .max_by_key(|(depth, _)| *depth)
+                .map(|(_, w)| Admitted {
+                    dir: EnvPath(real),
+                    worktree: w.path.clone(),
+                }),
+            None => select::holding(style, &records, spelled.as_str()).map(|w| Admitted {
+                worktree: w.path.clone(),
+                dir: spelled,
             }),
-            None => select::holding(style, &records, dir.as_str()).is_some(),
         }
     }
 

@@ -17,7 +17,7 @@ use zookeepr_proto::model::{
 use super::groups::Choices;
 use super::path::{PathStyle, normalize};
 use super::workspace::{AddOutcome, RemoveOutcome, Workspace};
-use super::worktrees::{GitRoot, Listed, SyncOutcome};
+use super::worktrees::{Admitted, GitRoot, Listed, SyncOutcome};
 use crate::store::{Env, LoadError, LoadReport, PublishError, Schema, Source, Writer, load, to_bytes};
 
 const SCHEMA: Schema = Schema {
@@ -151,7 +151,7 @@ impl<I: FnMut() -> u32> Service<I> {
     }
 
     /// [`Workspace::in_a_worktree`] against the real filesystem.
-    pub fn in_a_worktree(&self, dir: &str) -> bool {
+    pub fn in_a_worktree(&self, dir: &str) -> Option<Admitted> {
         let style = self.ws.style();
         self.ws.in_a_worktree(dir, |p| physical(style, p))
     }
@@ -200,12 +200,14 @@ impl<I: FnMut() -> u32> Service<I> {
         self.ws.list()
     }
 
-    pub fn remove_project(&mut self, reference: &str) -> Result<Outcome<Vec<TermId>>, ErrorBody> {
+    /// `project remove`: [`Workspace::remove`], refused with `busy` while one of its agents works or waits
+    /// unless `force`.
+    pub fn remove_project(&mut self, reference: &str, force: bool) -> Result<Outcome<Vec<TermId>>, ErrorBody> {
         self.apply(Durability::Sync, |ws, _| {
             let RemoveOutcome {
                 terminals_closed,
                 events,
-            } = ws.remove(reference)?;
+            } = ws.remove(reference, force)?;
             Ok((terminals_closed, events))
         })
     }
@@ -378,17 +380,6 @@ fn is_file(path: &str) -> bool {
     Path::new(path).is_file()
 }
 
-/// The worktree a terminal started in `cwd` belongs to: the deepest one at or above it.
-fn worktree_of(ws: &Workspace, cwd: &EnvPath) -> Option<EnvPath> {
-    ws.projects
-        .iter()
-        .flat_map(|p| &p.worktrees)
-        .map(|w| &w.path)
-        .filter(|w| contains(ws.style(), w.as_str(), cwd.as_str()))
-        .max_by_key(|w| w.as_str().len())
-        .cloned()
-}
-
 /// Whether `path` is `root` or below it, component-wise in `style`: `\` separates only on Windows, where case
 /// does not matter. Both are absolute and normalised.
 pub(crate) fn contains(style: PathStyle, root: &str, path: &str) -> bool {
@@ -438,18 +429,19 @@ impl<I: FnMut() -> u32> Service<I> {
             .ok_or_else(|| terminal_not_found(id))
     }
 
-    /// `terminal.new`: records the terminal, durable before it returns. It belongs to the deepest project worktree
-    /// at or above its start cwd (appended to that worktree's tab order, whose project is upserted); outside every
-    /// project its start cwd stands for the worktree.
+    /// `terminal.new`: records the terminal, durable before it returns. It belongs to the worktree that admits its
+    /// start cwd ([`Service::in_a_worktree`], the same physical judgement as admission; appended to that
+    /// worktree's tab order, whose project is upserted); outside every project its start cwd stands for the
+    /// worktree.
     pub fn record_terminal(&mut self, mut rec: TerminalRec) -> Result<Outcome<()>, ErrorBody> {
+        if let Some(admitted) = self.in_a_worktree(rec.start_cwd.as_str()) {
+            rec.worktree = admitted.worktree;
+            return self.add_terminal(rec);
+        }
         let cwd = self
             .ws
             .normalize_path(rec.start_cwd.as_str())
             .unwrap_or_else(|_| rec.start_cwd.clone());
-        if let Some(worktree) = worktree_of(&self.ws, &cwd) {
-            rec.worktree = worktree;
-            return self.add_terminal(rec);
-        }
         if self.ws.terminals.iter().any(|t| t.id == rec.id) {
             return Err(ErrorBody::new(
                 ErrorCode::Conflict,

@@ -24,7 +24,9 @@ fn worktree_path(shared: &Shared, sel: &str, caller: &Caller) -> Result<String, 
 
 /// `terminal.new`'s working directory (2026-12-14: no terminal outside a project): the selected worktree's path;
 /// with no `--worktree`, a given `--cwd`, else a managed caller's own worktree, else the caller's cwd, which must
-/// lie inside a project's worktree. Anything else is `not_in_project`.
+/// lie inside a project's worktree. Anything else is `not_in_project`. The program starts in the directory as
+/// admission resolved it ([`crate::model::Service::in_a_worktree`]), so the worktree it is recorded in is the
+/// one that admitted it.
 pub fn placed(
     shared: &Shared,
     mut params: TerminalNew,
@@ -43,17 +45,14 @@ pub fn placed(
     let Some(model) = guard.as_ref() else {
         return Ok(params);
     };
-    let given = params.cwd.is_some();
     let dir = params.cwd.as_deref().or(caller.cwd.as_deref());
-    if !dir.is_some_and(|dir| model.in_a_worktree(dir)) {
+    let Some(admitted) = dir.and_then(|dir| model.in_a_worktree(dir)) else {
         return Err(
             ErrorBody::new(ErrorCode::NotInProject, "a terminal belongs to a project")
                 .with_hint("zookeepr project add <path>"),
         );
-    }
-    if !given {
-        params.cwd = caller.cwd.clone();
-    }
+    };
+    params.cwd = Some(admitted.dir.0);
     Ok(params)
 }
 
