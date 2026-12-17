@@ -12,6 +12,7 @@ mkdir -p "$dir"
 
 # sccache refuses incremental compiles (the mutation gate sets CARGO_INCREMENTAL=1): those run rustc directly.
 incremental=false
+[[ ${CARGO_INCREMENTAL:-0} == 1 ]] && incremental=true
 for arg in "$@"; do [[ $arg == incremental=* ]] && incremental=true; done
 
 run() {
