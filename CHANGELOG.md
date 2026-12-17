@@ -34,6 +34,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Resuming agents show `↻` and `(resuming)` after their tab title. A resume that gave up reads `Could not resume`
+  with `Start fresh` (also Enter) and `Close tab`; an agent that exited or was left unresumed offers `Resume`,
+  `Shell` and `Close tab`. After repeated core crashes a banner reads `Core crashed repeatedly` with `Resume all`.
+- The window title is `(N) zookeepr` while N agents are blocked in the connected environments.
+- The new-tab chooser (`Ctrl+Shift+T`, `+`) lists Shell, Claude Code, Codex, omp and Pi, only those installed, and
+  remembers the last one; `Ctrl+Shift+1`…`5` start a program's tab at once, or open the chooser when it is not
+  installed. `Next blocked agent` (palette) shows the oldest blocked agent in any environment.
 - Agent status in the app: each agent tab shows its harness icon and a status glyph (working, blocked, done,
   idle, an unseen error, resuming) in the Signal colours; hovering the glyph shows the state and the agent's
   message. Worktree rows show the most urgent status of their tabs, a collapsed project shows how many of its

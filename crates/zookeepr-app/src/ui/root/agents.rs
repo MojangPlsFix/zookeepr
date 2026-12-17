@@ -17,6 +17,8 @@ use crate::vm::session::{GoToSession, Jump, Target, listed};
 
 /// `session.goto` (`Ctrl+Shift+O`, D30b).
 pub(super) const SESSION_GOTO: &str = "session.goto";
+/// `agent.next_blocked` (palette, unbound by default, M3.U7).
+pub(super) const AGENT_NEXT_BLOCKED: &str = "agent.next_blocked";
 /// `agents.focus` (`Ctrl+Shift+A`).
 pub(super) const AGENTS_FOCUS: &str = "agents.focus";
 /// `panel.reset_sections` (`copy.action_reset_panel_sections`, AC-PANEL-43).
@@ -291,7 +293,7 @@ impl RootView {
     }
 }
 
-fn target_of(s: &Session) -> Target {
+pub(super) fn target_of(s: &Session) -> Target {
     Target {
         env: s.env.clone(),
         project: s.project.clone(),

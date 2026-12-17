@@ -6,6 +6,7 @@ use zookeepr_proto::msg::TerminalInfo;
 
 use super::RootView;
 use super::status::{tab_harness, tab_msg, tab_status};
+use crate::conn::env::Place;
 use crate::ui::close_confirm::{ConfirmEvent, ConfirmView};
 use crate::ui::tabs::TabsEvent;
 use crate::ui::titlebar;
@@ -15,6 +16,7 @@ use crate::vm::close::{
 use crate::vm::conn_state::{ViewInput, view_for};
 use crate::vm::palette::{Palette, Step};
 use crate::vm::projects::tab_worktree;
+use crate::vm::resume::{self, ACTION_RESUME, ACTION_SHELL, ACTION_START_FRESH};
 use crate::vm::tabs::{self as tabs_vm, Harness, Move, PendingTab, StripInput, TabInput};
 
 impl RootView {
@@ -68,14 +70,17 @@ impl RootView {
             self.select_tab(active.clone(), window, cx);
         }
         let label = self.worktree_label(cx);
+        let last_used = self.ui.new_tab_kind();
         let Some(s) = self.session.as_mut() else { return };
         let mut input = StripInput::new(titlebar::chrome(window));
+        input.chooser = tabs_vm::chooser_entries(s.env().harnesses());
+        input.last_used = last_used;
         input.tabs = terminals
             .iter()
             .map(|t| TabInput {
                 id: t.id.as_str().to_owned(),
                 harness: tab_harness(t),
-                name: t.title.clone(),
+                name: resume::tab_title(&t.title, resume::resuming(t.state.as_ref())),
                 osc_title: None,
                 user_title: None,
                 status: tab_status(t),
@@ -362,7 +367,13 @@ impl RootView {
                 self.refresh_tabs(window, cx);
             }
             TabsEvent::Close(id) => self.close_tab(&id, window, cx),
-            TabsEvent::NewTab(_) => self.new_tab(window, cx),
+            TabsEvent::NewTab(harness) => {
+                // A shell-only chooser is no chooser, but the programs on PATH are read again all the same.
+                if let Some(s) = self.session.as_mut() {
+                    s.envs[s.selected].core_status();
+                }
+                self.start_tab(harness, window, cx);
+            }
             TabsEvent::Choose(chooser) => self.open_chooser(chooser, window, cx),
             TabsEvent::ShowPanel => self.toggle_panel(cx),
             TabsEvent::CloseWindow => window.remove_window(),
@@ -405,12 +416,106 @@ impl RootView {
         self.open_text(palette, true, window, cx);
     }
 
-    /// The exited bar's action `label` on tab `id` (AC-STATE-16).
+    /// A bar's action `label` on tab `id`: the exited bar (AC-STATE-16), the resume-failed line (AC-STATE-15) and
+    /// the actions of an exited or lost agent (M3.U5).
     pub(super) fn exited_action(&mut self, label: &str, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         match label {
             ACTION_CLOSE_TAB => self.close_tab(id, window, cx),
-            ACTION_RESTART => self.restart_tab(id, window, cx),
+            ACTION_RESTART | ACTION_SHELL => self.restart_tab(id, window, cx),
+            ACTION_RESUME => {
+                if let Some(s) = self.session.as_mut() {
+                    s.envs[s.selected].resume_terminal(id);
+                }
+            }
+            ACTION_START_FRESH => self.start_fresh(id, window, cx),
             _ => {}
+        }
+    }
+
+    /// Enter on the visible tab whose resume failed starts it fresh (`Could not resume — Start fresh`); true when
+    /// the key was taken.
+    pub(super) fn start_fresh_key(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(s) = self.session.as_ref() else { return false };
+        let failed = s
+            .active
+            .as_deref()
+            .and_then(|id| s.env().terminals.iter().find(|t| t.id.as_str() == id))
+            .filter(|t| !t.running && resume::failed(t.state.as_ref()))
+            .map(|t| t.id.as_str().to_owned());
+        match failed {
+            Some(id) => {
+                self.start_fresh(&id, window, cx);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Start fresh after a failed resume: the same program anew where the tab belongs (an agent through
+    /// `agent.spawn`, anything else as a shell), replacing the failed tab.
+    fn start_fresh(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = self.session.as_mut() else { return };
+        let conn = &mut s.envs[s.selected];
+        let Some(info) = conn.terminals.iter().find(|t| t.id.as_str() == id).cloned() else {
+            return;
+        };
+        let agent = resume::is_agent(&info).then(|| info.harness.clone()).flatten();
+        let Some(harness) = agent else {
+            self.restart_tab(id, window, cx);
+            return;
+        };
+        let place = tab_worktree(&info.worktree, &info.cwd);
+        let listed = conn
+            .worktrees()
+            .iter()
+            .find(|w| w.path.as_str() == place)
+            .map(|w| w.id.as_str().to_owned());
+        let place = match &listed {
+            Some(worktree) => Place::Worktree(worktree),
+            None => Place::Cwd(place),
+        };
+        if conn.spawn_agent(&harness, Some(place)) {
+            conn.close_terminal(id);
+        }
+    }
+
+    /// `agent.next_blocked`: shows the next blocked agent of any connected environment, oldest first.
+    pub(super) fn next_blocked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let all = self.sessions_now(cx);
+        let current = self
+            .session
+            .as_ref()
+            .and_then(|s| Some((s.env().spec.id.as_str(), s.active.as_deref()?)));
+        let target = crate::vm::agents::next_blocked(&all, current).map(super::agents::target_of);
+        if let Some(target) = target {
+            self.open_session(target, window, cx);
+        }
+    }
+
+    /// A new tab of `harness` in the current worktree: a shell through `terminal.new`, an agent through
+    /// `agent.spawn` (the core asks the app to show it).
+    pub(super) fn start_tab(&mut self, harness: Harness, window: &mut Window, cx: &mut Context<Self>) {
+        if harness == Harness::Shell {
+            self.new_tab(window, cx);
+            return;
+        }
+        let selected = self.projects.read(cx).tree().selected_id().map(str::to_owned);
+        let Some(s) = self.session.as_mut() else { return };
+        let place = selected.as_deref().map(Place::Worktree);
+        s.envs[s.selected].spawn_agent(harness.id(), place);
+    }
+
+    /// A quick-launch chord or palette action: the program's tab at once when the core reports it, else the
+    /// new-tab chooser, sending nothing (AC-TABS-25).
+    pub(super) fn quick_launch(&mut self, harness: Harness, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = self.session.as_ref() else { return };
+        if tabs_vm::available(harness, s.env().harnesses()) {
+            self.start_tab(harness, window, cx);
+            return;
+        }
+        let entries = tabs_vm::chooser_entries(s.env().harnesses());
+        if let Some(chooser) = tabs_vm::Chooser::new(entries, self.ui.new_tab_kind()) {
+            self.open_chooser(chooser, window, cx);
         }
     }
 

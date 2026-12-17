@@ -3,7 +3,7 @@
 //! `zk-test-block` holding the link open, as a core that answers nothing else.
 
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use zookeepr_app::conn::Launch;
 use zookeepr_app::conn::env::EnvSpec;
@@ -15,19 +15,48 @@ use crate::state::{App, GLYPH_SPAN, copy, disconnected, hued};
 
 /// One handshake frame, written by `zk-emit` before `zk-test-block` holds the link open.
 fn fake_bridge(handshake: &Handshake) -> Launch {
+    fake_bridge_logging(handshake, None)
+}
+
+/// As [`fake_bridge`], but on Unix the client's frames are collected in `log` instead of being discarded.
+fn fake_bridge_logging(handshake: &Handshake, log: Option<&Path>) -> Launch {
     let mut frame = Vec::new();
     encode_msg(&mut frame, handshake).expect("encode the handshake");
+    scripted_bridge(&frame, log)
+}
+
+/// A core that sends `frame` (encoded daemon frames) and then answers nothing: `zk-emit` writes it, then
+/// `zk-test-block` holds the link open. With `log` (Unix) it reads the client's frames into that file instead (the
+/// app's end of the pipe stays open on descriptor 3).
+pub(crate) fn scripted_bridge(frame: &[u8], log: Option<&Path>) -> Launch {
     let text: String = frame.iter().map(|b| format!("\\x{b:02x}")).collect();
     let (emit, block) = (test_bin("zk-emit"), test_bin("zk-test-block"));
     let (program, args): (PathBuf, Vec<OsString>) = if cfg!(windows) {
         let line = format!("{} --text {text} && {}", emit.display(), block.display());
         ("cmd.exe".into(), vec!["/d".into(), "/c".into(), line.into()])
     } else {
-        let script = r#""$0" --text "$1" && exec "$2""#;
-        (
-            "/bin/sh".into(),
-            vec!["-c".into(), script.into(), emit.into(), text.into(), block.into()],
-        )
+        match log {
+            Some(log) => (
+                "/bin/sh".into(),
+                vec![
+                    "-c".into(),
+                    r#""$0" --text "$1" && exec cat 3>&1 > "$2""#.into(),
+                    emit.into(),
+                    text.into(),
+                    log.into(),
+                ],
+            ),
+            None => (
+                "/bin/sh".into(),
+                vec![
+                    "-c".into(),
+                    r#""$0" --text "$1" && exec "$2""#.into(),
+                    emit.into(),
+                    text.into(),
+                    block.into(),
+                ],
+            ),
+        }
     };
     Launch {
         label: "fake".into(),
@@ -40,6 +69,20 @@ fn fake_bridge(handshake: &Handshake) -> Launch {
 }
 
 fn degraded_welcome() -> Handshake {
+    welcome(Persistence::Degraded, false)
+}
+
+/// A core that crashed repeatedly: it resumed nothing (D41).
+pub(crate) fn safe_mode_welcome() -> Handshake {
+    welcome(Persistence::Durable, true)
+}
+
+pub(crate) fn welcome(persistence: Persistence, safe_mode: bool) -> Handshake {
+    welcome_with(persistence, safe_mode, &[])
+}
+
+/// A welcome reporting the agent `harnesses` on the core's PATH.
+pub(crate) fn welcome_with(persistence: Persistence, safe_mode: bool, harnesses: &[&str]) -> Handshake {
     Handshake::Welcome(Box::new(Welcome {
         proto: PROTO,
         build: "fake".into(),
@@ -54,11 +97,15 @@ fn degraded_welcome() -> Handshake {
         },
         ghostty: "1.1.0".into(),
         features: Vec::new(),
-        safe_mode: false,
+        safe_mode,
         live_terminals: 0,
-        persistence: Persistence::Degraded,
-        warnings: vec!["no_interop".into()],
-        harnesses: Vec::new(),
+        persistence,
+        warnings: if safe_mode {
+            Vec::new()
+        } else {
+            vec!["no_interop".into()]
+        },
+        harnesses: harnesses.iter().map(|h| (*h).to_owned()).collect(),
     }))
 }
 
@@ -73,10 +120,14 @@ fn refused() -> Handshake {
 
 /// The root over a fake bridge answering `handshake`, once its banner `key` shows.
 fn banner_app(scenario: &str, handshake: &Handshake, key: &str) -> App {
+    banner_app_on(scenario, fake_bridge(handshake), key)
+}
+
+pub(crate) fn banner_app_on(scenario: &str, launch: Launch, key: &str) -> App {
     let env = EnvSpec {
         id: "wsl:Ubuntu".into(),
         name: "Ubuntu".into(),
-        launch: Some(fake_bridge(handshake)),
+        launch: Some(launch),
     };
     let mut app = App::open(scenario, env);
     app.wait(&format!("term.banner:{key}"), |a| {
@@ -196,6 +247,62 @@ fn ac_state_20_banners_span_the_work_column() {
             app.kill_bridge_trees();
             let action = copy("restart_core_action").replace("{n}", "4");
             assert_banner_layout(&shot, &dump, "update", &copy("update_pending_title"), &[action]);
+        },
+    );
+}
+
+/// AC-STATE-22 (s-safe-mode): the safe-mode banner follows the banner layout, with `Resume all` as a text action.
+#[test]
+fn ac_state_22_safe_mode_banner_follows_the_banner_layout() {
+    case(
+        "ac_state_22_safe_mode_banner_follows_the_banner_layout",
+        Some("AC-STATE-22"),
+        "s-safe-mode",
+        "probe",
+        || {
+            let mut app = banner_app("s-safe-mode", &safe_mode_welcome(), "safe_mode");
+            let (dump, shot) = (app.driver.text_dump(), app.driver.capture());
+            app.kill_bridge_trees();
+            assert_banner_layout(
+                &shot,
+                &dump,
+                "safe_mode",
+                "Core crashed repeatedly",
+                &["Resume all".to_owned()],
+            );
+        },
+    );
+}
+
+/// AC-STATE-14 (s-safe-mode): `Resume all` sends `core.resume_all` to the core, and the banner reads
+/// `Core crashed repeatedly`. The fake bridge keeps what the app sends (Unix; Windows checks the banner only).
+#[test]
+fn ac_state_14_resume_all_sends_core_resume_all() {
+    case(
+        "ac_state_14_resume_all_sends_core_resume_all",
+        Some("AC-STATE-14"),
+        "s-safe-mode",
+        "interact",
+        || {
+            let log = std::env::temp_dir().join(format!("zk-safe-mode-{}.frames", std::process::id()));
+            let _ = std::fs::remove_file(&log);
+            let mut app = banner_app_on(
+                "s-safe-mode",
+                fake_bridge_logging(&safe_mode_welcome(), Some(&log)),
+                "safe_mode",
+            );
+            let banner = app.banner().expect("the banner");
+            assert_eq!(banner.text(), "Core crashed repeatedly");
+            assert_eq!(banner.actions(), ["Resume all"]);
+            app.driver.capture();
+            let sent = |text: &str| std::fs::read(&log).is_ok_and(|b| String::from_utf8_lossy(&b).contains(text));
+            assert!(!sent("core.resume_all"), "nothing is sent before the click");
+            app.driver.click("term.banner.action:Resume all");
+            if cfg!(unix) {
+                app.wait("core.resume_all", |_| sent("core.resume_all"));
+            }
+            app.kill_bridge_trees();
+            let _ = std::fs::remove_file(&log);
         },
     );
 }

@@ -10,13 +10,15 @@ use zookeepr_proto::msg::TerminalInfo;
 use super::RootView;
 use crate::ui::status::Spinner;
 use crate::ui::window::AppConfig;
+use crate::vm::conn_state::Phase;
 use crate::vm::projects::tab_worktree;
+use crate::vm::resume;
 use crate::vm::status::{self as status_vm, Motion, TreeStatus};
 use crate::vm::tabs::{Harness, TabStatus};
 
 /// What a terminal's glyph shows.
 pub(super) fn tab_status(t: &TerminalInfo) -> Option<TabStatus> {
-    status_vm::shown(t.status.as_ref(), false)
+    status_vm::shown(t.status.as_ref(), resume::resuming(t.state.as_ref()))
 }
 
 /// The harness a terminal runs (its icon and name); a shell without one.
@@ -60,6 +62,25 @@ impl RootView {
             })
             .filter(|(_, n)| *n > 0)
             .collect()
+    }
+
+    /// Blocked agents across the connected environments: the window title's count (AC-TRAY-23).
+    pub(super) fn title_count(&self) -> u32 {
+        self.session.as_ref().map_or(0, |s| {
+            status_vm::title_count(s.envs.iter().map(|e| {
+                (
+                    e.state.phase() == Phase::Connected,
+                    status_vm::blocked_count(e.terminals.iter().map(tab_status)),
+                )
+            }))
+        })
+    }
+
+    /// The OS window's title follows the selected environment's connection and the blocked count.
+    pub(super) fn refresh_title(&self, window: &mut Window) {
+        if let Some(s) = self.session.as_ref() {
+            window.set_window_title(&s.env().state.title(self.title_count()));
+        }
     }
 
     /// The tree's worktree glyphs and collapsed-project counts from the selected environment's tabs.

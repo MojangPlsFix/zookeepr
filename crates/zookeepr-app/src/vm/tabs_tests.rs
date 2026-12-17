@@ -675,3 +675,23 @@ fn span_edges() {
     assert!(s.contains(10.0) && s.contains(14.99));
     assert!(!s.contains(15.0) && !s.contains(9.99));
 }
+
+/// AC-TABS-21: the chooser lists the shell and the reported harnesses in chooser order, whatever order or
+/// duplicates the core reports; an unknown key adds nothing.
+#[test]
+fn chooser_entries_follow_the_reported_harnesses() {
+    let kinds = |reported: &[&str]| -> Vec<Harness> {
+        let reported: Vec<String> = reported.iter().map(|h| (*h).to_owned()).collect();
+        chooser_entries(&reported).into_iter().map(|e| e.harness).collect()
+    };
+    assert_eq!(kinds(&[]), [Harness::Shell]);
+    assert_eq!(
+        kinds(&["omp", "codex", "claude", "claude", "emacs"]),
+        [Harness::Shell, Harness::Claude, Harness::Codex, Harness::Omp]
+    );
+    assert_eq!(kinds(&["pi"]), [Harness::Shell, Harness::Pi]);
+    assert!(chooser_entries(&[]).iter().all(|e| e.on_path));
+    let reported = vec!["codex".to_owned()];
+    assert!(available(Harness::Shell, &[]) && available(Harness::Codex, &reported));
+    assert!(!available(Harness::Claude, &reported) && !available(Harness::Pi, &[]));
+}

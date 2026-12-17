@@ -12,7 +12,6 @@ use crate::vm::jump::{EnvProjects, GoToProject};
 use crate::vm::new_worktree::Command as WorktreeCommand;
 use crate::vm::palette::{Mode, Outcome, Palette, Step, routed_prefix};
 use crate::vm::rail::{RailAction, env_label};
-use crate::vm::tabs::Harness;
 use crate::vm::{jump, tabs as tabs_vm};
 
 impl RootView {
@@ -90,6 +89,10 @@ impl RootView {
 
     /// The new-tab chooser in the palette (AC-TABS-21): the programs on PATH, the last-used kind preselected.
     pub(super) fn open_chooser(&mut self, chooser: tabs_vm::Chooser, window: &mut Window, cx: &mut Context<Self>) {
+        // The programs on PATH are read again on every open; a changed answer redraws the open chooser.
+        if let Some(s) = self.session.as_mut() {
+            s.envs[s.selected].core_status();
+        }
         let items = jump::harness_items(&chooser.entries, &self.keymap);
         let mut palette = Palette::open(Mode::NewTab, items);
         palette.select(&jump::harness_key(chooser.preselected()));
@@ -110,11 +113,12 @@ impl RootView {
             return true;
         }
         if let Some(harness) = jump::harness_of(key) {
-            match harness {
-                Harness::Shell => self.new_tab(window, cx),
-                // Agent tabs start with M3 (A4); the chooser lists only what the daemon reports.
-                other => tracing::warn!("cannot start {} tabs yet", other.name()),
+            if self.ui.record_new_tab_kind(harness) {
+                self.changed(cx);
+                // The strip's chooser preselects the kind from now on.
+                self.refresh_tabs(window, cx);
             }
+            self.start_tab(harness, window, cx);
             return true;
         }
         false

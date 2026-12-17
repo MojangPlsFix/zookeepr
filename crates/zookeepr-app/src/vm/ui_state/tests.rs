@@ -203,6 +203,7 @@ fn new_state() -> UiState {
                 tab_per_worktree: BTreeMap::from([("w_5d1c9a07".into(), "t_7a01c3e2".into())]),
             },
         )]),
+        last_new_tab_kind: Some("codex".into()),
     }
 }
 
@@ -817,4 +818,25 @@ fn siblings_share_the_filesystem_in_the_state_dir() {
     other.save(&new_state(), NOW).expect("save");
     assert_eq!(fs.get("envs/x.json"), Some(to_bytes(&new_state())));
     assert!(tmp_files(&fs).is_empty());
+}
+
+/// AC-TABS-21: the last program made from the chooser is remembered and survives `ui.json`; an unknown key is unset.
+#[test]
+fn the_last_new_tab_kind_is_remembered() {
+    let mut s = UiState::default();
+    assert_eq!(s.new_tab_kind(), None);
+    assert!(s.record_new_tab_kind(Harness::Codex));
+    assert!(!s.record_new_tab_kind(Harness::Codex), "the same kind changes nothing");
+    assert_eq!(s.new_tab_kind(), Some(Harness::Codex));
+    let json = serde_json::to_string(&s).expect("serialise");
+    assert!(json.contains(r#""last_new_tab_kind":"codex""#), "{json}");
+    let back: UiState = serde_json::from_str(&json).expect("parse");
+    assert_eq!(back.new_tab_kind(), Some(Harness::Codex));
+    let unknown: UiState = serde_json::from_str(r#"{"last_new_tab_kind":"emacs"}"#).expect("parse");
+    assert_eq!(unknown.new_tab_kind(), None);
+    assert!(
+        !serde_json::to_string(&UiState::default())
+            .expect("serialise")
+            .contains("last_new_tab_kind")
+    );
 }

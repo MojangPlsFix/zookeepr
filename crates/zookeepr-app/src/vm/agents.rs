@@ -20,6 +20,7 @@ use zookeepr_proto::msg::TerminalInfo;
 
 use crate::vm::jump::project_name;
 use crate::vm::new_worktree::age;
+use crate::vm::resume;
 use crate::vm::status::{self, counts_blocked};
 use crate::vm::tabs::{Harness, TabStatus};
 
@@ -146,7 +147,7 @@ fn session(env: &EnvLists<'_>, t: &TerminalInfo, place: Option<(&ProjectView, &W
         title: t.title.clone(),
         agent: harness.is_some() || view.is_some(),
         harness: harness.unwrap_or(Harness::Shell),
-        status: status::shown(view, false),
+        status: status::shown(view, resume::resuming(t.state.as_ref())),
         msg: view
             .and_then(|v| v.status.msg.as_deref())
             .map(status::sanitize_msg)
@@ -206,6 +207,19 @@ pub fn attention(sessions: &[Session]) -> Vec<&Session> {
         .collect();
     items.sort_by_key(|&(rank, since, _)| (rank, since));
     items.into_iter().map(|(_, _, s)| s).collect()
+}
+
+/// `agent.next_blocked`: the blocked agents (unseen errors included) of the connected environments, oldest first
+/// whatever the list's order, and the one after `current` (environment id, tab id) in that cycle, wrapping. The
+/// oldest when `current` is not blocked; `None` when no agent is.
+pub fn next_blocked<'a>(sessions: &'a [Session], current: Option<(&str, &str)>) -> Option<&'a Session> {
+    let blocked: Vec<&Session> = attention(sessions)
+        .into_iter()
+        .filter(|s| s.status.is_some_and(counts_blocked))
+        .collect();
+    let at = current.and_then(|(env, tab)| blocked.iter().position(|s| s.env == env && s.tab == tab));
+    let next = at.map_or(0, |i| (i + 1) % blocked.len().max(1));
+    blocked.get(next).copied()
 }
 
 /// One row of the Agents list.

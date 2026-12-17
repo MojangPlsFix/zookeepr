@@ -712,6 +712,7 @@ fn record(id: &TerminalId, info: &Info, facts: &Facts) -> TerminalInfo {
         persistence: facts.persistence.get(),
         foreground: None,
         status: status_view(&info.status),
+        state: None,
     }
 }
 
@@ -742,6 +743,7 @@ fn dormant(rec: &TerminalRec, facts: &Facts) -> TerminalInfo {
         persistence: facts.persistence.get(),
         foreground: None,
         status: status_view(&rec.status),
+        state: Some(rec.state.clone()),
     }
 }
 

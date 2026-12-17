@@ -90,6 +90,14 @@ pub fn blocked_count(statuses: impl IntoIterator<Item = Option<TabStatus>>) -> u
         .unwrap_or(u32::MAX)
 }
 
+/// The window title's count (AC-TRAY-23, AC-NOTIF-10): the blocked agents of the environments with a live
+/// connection, each given as `(connected, blocked)`; a disconnected environment's cached agents are old news.
+pub fn title_count(envs: impl IntoIterator<Item = (bool, u32)>) -> u32 {
+    envs.into_iter()
+        .filter(|(connected, _)| *connected)
+        .fold(0, |sum, (_, blocked)| sum.saturating_add(blocked))
+}
+
 fn urgency(status: TabStatus) -> usize {
     ROLLUP_PRIORITY
         .iter()
@@ -310,6 +318,20 @@ mod tests {
         assert_eq!(harness_of(None, Some("oh-my-pi")), Some(Harness::Omp));
         assert_eq!(harness_of(None, Some("vim")), None);
         assert_eq!(harness_of(None, None), None);
+    }
+
+    /// AC-NOTIF-10: only connected environments count toward the window title.
+    #[test]
+    fn title_count_blocked_connected_envs() {
+        assert_eq!(title_count([]), 0);
+        assert_eq!(title_count([(true, 2), (true, 1)]), 3);
+        assert_eq!(
+            title_count([(true, 2), (false, 5)]),
+            2,
+            "a disconnected environment is not counted"
+        );
+        assert_eq!(title_count([(false, 4)]), 0);
+        assert_eq!(title_count([(true, u32::MAX), (true, 1)]), u32::MAX);
     }
 
     #[test]

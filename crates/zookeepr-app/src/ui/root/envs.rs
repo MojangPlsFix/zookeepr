@@ -5,7 +5,7 @@ use gpui::{Context, Window};
 
 use super::RootView;
 use crate::ui::actions;
-use crate::vm::conn_state::{OPEN_LOGS, Phase};
+use crate::vm::conn_state::{OPEN_LOGS, Phase, RESUME_ALL};
 use crate::vm::env_chooser::{self, Command, EnvOp};
 use crate::vm::palette::{Mode, Palette};
 use crate::vm::rail::RailAction;
@@ -102,6 +102,12 @@ impl RootView {
     pub(super) fn banner_action(&mut self, label: &str, cx: &mut Context<Self>) {
         if label == OPEN_LOGS {
             self.open_logs(cx);
+            return;
+        }
+        if label == RESUME_ALL {
+            if let Some(s) = self.session.as_mut() {
+                s.envs[s.selected].resume_all();
+            }
             return;
         }
         let now = self.now_ms(cx);
