@@ -54,7 +54,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `agent wait` no longer misses a turn end that is over before it looks (a short blocked spell, an exit followed by
   a resume), no longer returns `interrupted` or `cleared` for an earlier turn, keeps waiting on an agent whose
   resume is retrying instead of answering `exited`, accepts `current` among its terminals, and stops when its caller
-  goes away. `--timeout` is capped at 600 s.
+  goes away. `--timeout` is capped at 600 s. A turn end landing just as the wait starts is now either part of what
+  the wait starts from or reported by it; before, it could be dropped as already seen. With several agents, the
+  turn end reported is the first one, also when two end at the same moment.
+- `terminal send` and `agent send` never type into an agent that became blocked while the send was being checked,
+  and `terminal close` without `--force` never closes an agent that started working while the close was being
+  checked.
+- A notification for a blocked, failed or finished agent shows the agent's current message; before, it could show
+  the message before it while the status glyph was still catching up.
 - A tab whose resume retries ran out shows `Could not resume` as soon as its last attempt exits; before, it showed
   an ordinary exit.
 - After the app restarts (or is relaunched after a crash), a tab's output above the prompt stays; before, the first

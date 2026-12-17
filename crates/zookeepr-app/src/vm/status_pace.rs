@@ -83,6 +83,11 @@ impl<T> StatusPacer<T> {
         out
     }
 
+    /// The status held for `terminal`: the latest one, which its glyph does not show yet.
+    pub fn held(&self, terminal: &str) -> Option<&T> {
+        self.slots.get(terminal)?.held.as_ref()
+    }
+
     /// When the earliest held status is due, if any is held.
     pub fn next_due(&self) -> Option<u64> {
         self.slots
@@ -167,6 +172,18 @@ mod tests {
         assert_eq!(pace.next_due(), None);
         // The window restarts at the release.
         assert_eq!(pace.offer("t", 30, 3), Offer::Hold { due_ms: 20 + WINDOW_MS });
+    }
+
+    #[test]
+    fn the_held_status_is_the_latest_until_it_shows() {
+        let mut pace = StatusPacer::default();
+        pace.offer("t", 0, 1);
+        assert_eq!(pace.held("t"), None, "shown at once");
+        pace.offer("t", 10, 2);
+        pace.offer("t", 20, 3);
+        assert_eq!((pace.held("t"), pace.held("u")), (Some(&3), None));
+        pace.release(WINDOW_MS);
+        assert_eq!(pace.held("t"), None);
     }
 
     #[test]

@@ -123,6 +123,27 @@ fn terminal_changes_reach_only_the_waiters_watching_them() {
     assert!(other.take().0.is_empty());
 }
 
+/// Two terminals' PTYs publish at once: the change sequenced first reaches the waiters first. The second
+/// publication runs as soon as nothing holds it back, here right after the first took its `seq`.
+#[test]
+fn terminal_changes_reach_the_waiters_in_seq_order() {
+    let (hub, _rx) = hub();
+    let both = waiting(&hub, &[1, 2], 100);
+    let removed = |id: u32| EventBody::Remove {
+        kind: RecordKind::Terminal,
+        id: TerminalId::from_u32(id).to_string(),
+    };
+    let mut second = None;
+    let first = hub.publish_then(&removed(1), || {
+        if hub.waits.try_lock().is_ok() && hub.reg.try_lock().is_ok() {
+            second = Some(hub.publish(&removed(2)));
+        }
+    });
+    let second = second.unwrap_or_else(|| hub.publish(&removed(2)));
+    assert!(first < second);
+    assert_eq!(both.take().0, [(0, Change::Removed), (1, Change::Removed)]);
+}
+
 #[test]
 fn a_leaving_client_cancels_its_waits_only() {
     let (hub, _rx) = hub();

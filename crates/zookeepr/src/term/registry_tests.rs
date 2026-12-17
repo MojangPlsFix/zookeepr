@@ -26,6 +26,7 @@ struct Book {
     /// `add` refuses with this.
     refuse: Option<ErrorBody>,
     before_update: Mutex<Option<Hook>>,
+    before_remove: Mutex<Option<Hook>>,
 }
 
 impl Records for Book {
@@ -44,6 +45,10 @@ impl Records for Book {
     }
 
     fn remove(&self, id: &TermId) -> Result<(), ErrorBody> {
+        let hook = lock(&self.before_remove).take();
+        if let Some(hook) = hook {
+            hook();
+        }
         let mut recs = lock(&self.recs);
         let at = recs.iter().position(|rec| rec.id == *id).ok_or_else(|| not_found(id))?;
         recs.remove(at);
@@ -160,6 +165,7 @@ fn fixture(recs: Vec<TerminalRec>, refuse: Option<ErrorBody>) -> Fixture {
         log: Arc::clone(&log),
         refuse,
         before_update: Mutex::default(),
+        before_remove: Mutex::default(),
     });
     let events = Arc::new(Events {
         log: Arc::clone(&log),
@@ -793,3 +799,7 @@ fn discard_ends_once_released_and_exited() {
     assert!(!early, "held");
     assert!(exited, "released: the killed program has exited");
 }
+
+#[cfg(target_os = "linux")]
+#[path = "registry_race_tests.rs"]
+mod races;

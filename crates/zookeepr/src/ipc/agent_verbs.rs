@@ -19,6 +19,7 @@ use super::term_ops;
 use crate::agent::rows::{self, Home};
 use crate::agent::wait::{Change, Watch, gone};
 use crate::status;
+use crate::term::registry::AgentState;
 
 /// Logged (debug) once a waiter watches its terminals: tests wait for it before they change them.
 const WATCHING: &str = "agent wait watching";
@@ -71,7 +72,8 @@ pub fn output(shared: &Shared, params: &TerminalRead) -> Result<TerminalText, Er
 /// `agent.wait --until turn-end` from client `client`: returns at the first change that ends one of the agents'
 /// turns (an agent already gone answers at once, the first in `ids` order), or after `timeout_s` on the daemon
 /// clock with `timed_out`. Every id is checked first: `terminal_not_found`, `not_an_agent`. The waiter is
-/// registered before the agents are read, so no change after the call is lost; one its client left is dropped.
+/// registered at the moment the agents are read ([`crate::term::registry::Terminals::agent_states`]): every
+/// change after it reaches the waiter and none before it does. One its client left is dropped.
 pub fn wait(shared: &Shared, client: ClientId, params: &AgentWait) -> Result<AgentWaited, ErrorBody> {
     if params.ids.is_empty() {
         return Err(ErrorBody::bad_request("agent wait needs at least one terminal"));
@@ -79,8 +81,11 @@ pub fn wait(shared: &Shared, client: ClientId, params: &AgentWait) -> Result<Age
     let clock = &shared.clock;
     let deadline = clock.mono_ms().saturating_add(params.timeout_s() * 1000);
     let waiter = Waiter::new(client, params.ids.clone(), deadline);
-    let waiter = shared.hub.wait_begin(waiter).ok_or_else(client_left)?;
-    let waited = watch(shared, &waiter);
+    let (waiter, states) = shared
+        .terminals
+        .agent_states(&params.ids, || shared.hub.wait_begin(waiter));
+    let waiter = waiter.ok_or_else(client_left)?;
+    let waited = states.and_then(|states| watch(shared, &waiter, states));
     shared.hub.wait_end(&waiter);
     waited
 }
@@ -89,13 +94,10 @@ fn client_left() -> ErrorBody {
     ErrorBody::new(ErrorCode::Unavailable, "the client of this agent wait left")
 }
 
-/// Waits on `waiter`'s agents, from their state now, until one's turn ends, the timeout or its client leaves.
-fn watch(shared: &Shared, waiter: &Waiter) -> Result<AgentWaited, ErrorBody> {
+/// Waits on `waiter`'s agents, from their `states` when it was registered, until one's turn ends, the timeout or
+/// its client leaves.
+fn watch(shared: &Shared, waiter: &Waiter, states: Vec<AgentState>) -> Result<AgentWaited, ErrorBody> {
     let ids = waiter.ids();
-    let states = ids
-        .iter()
-        .map(|id| shared.terminals.agent_state(id))
-        .collect::<Result<Vec<_>, _>>()?;
     if let Some((at, state)) = states
         .iter()
         .enumerate()

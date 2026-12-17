@@ -9,11 +9,12 @@ use std::time::{Duration, Instant};
 use zookeepr_proto::error::ErrorBody;
 use zookeepr_proto::frame::CloseReason;
 use zookeepr_proto::ids::TerminalId;
-use zookeepr_proto::model::TermState;
+use zookeepr_proto::model::{Shown, TermState};
 use zookeepr_proto::msg::{EventBody, RecordKind, TerminalClosed, TerminalTarget};
 
 use super::{Entry, Session, Terminals, dormant, lock, not_found, not_running, record, upsert};
 use crate::core::lifecycle::STOPPED_BY_USER;
+use crate::status;
 use crate::term::ExitWait;
 use crate::term::control::{self, Kill};
 
@@ -70,28 +71,40 @@ impl Terminals {
     /// `terminal.close`: forgets the record (durably), kills the program and removes the tab; its streams close
     /// `killed` now. A record of an earlier run is only forgotten.
     pub fn close(&self, params: &TerminalTarget) -> Result<TerminalClosed, ErrorBody> {
+        self.close_unless(&params.id, |_| None)
+    }
+
+    /// [`Terminals::close`] of `id` unless `refuse` refuses what its agent displays now, decided in the close's
+    /// transaction: under the lifecycle lock, and under the terminal's info lock (where its status reports land)
+    /// until the tab counts as removed. A report lands before the decision or is dropped with the tab, never in
+    /// between. A terminal of an earlier run displays nothing: its working or blocked status ended with it.
+    pub(super) fn close_unless(
+        &self,
+        id: &TerminalId,
+        refuse: impl FnOnce(Option<Shown>) -> Option<ErrorBody>,
+    ) -> Result<TerminalClosed, ErrorBody> {
         let _life = lock(&self.lifecycle);
-        if self.find(&params.id).is_err() && self.persisted(&params.id).is_some() {
-            self.records.remove(&params.id)?;
-            self.cancel_retry(&params.id);
-            self.publish_removed(&params.id);
+        let Ok(entry) = self.find(id) else {
+            self.persisted(id).ok_or_else(|| not_found(id))?;
+            self.records.remove(id)?;
+            self.cancel_retry(id);
+            self.publish_removed(id);
             return Ok(TerminalClosed { closed: true });
-        }
-        self.find(&params.id)?;
-        self.records.remove(&params.id)?;
-        self.cancel_retry(&params.id);
-        let entry = {
-            let mut inner = self.lock();
-            let at = inner
-                .entries
-                .iter()
-                .position(|entry| entry.id == params.id)
-                .ok_or_else(|| not_found(&params.id))?;
-            let entry = inner.entries.remove(at);
-            inner.streams.retain(|_, other| !Arc::ptr_eq(other, &entry));
-            entry
         };
-        lock(&entry.info).removed = true;
+        {
+            let mut info = lock(&entry.info);
+            if let Some(refused) = refuse(status::shown(&info.status)) {
+                return Err(refused);
+            }
+            self.records.remove(id)?;
+            info.removed = true;
+        }
+        self.cancel_retry(id);
+        {
+            let mut inner = self.lock();
+            inner.entries.retain(|other| !Arc::ptr_eq(other, &entry));
+            inner.streams.retain(|_, other| !Arc::ptr_eq(other, &entry));
+        }
         entry.session.close_streams(&CloseReason::Killed);
         if entry.session.exit().is_none() {
             kill(&entry.session);
