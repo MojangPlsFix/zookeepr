@@ -74,6 +74,7 @@ exclude_globs = [                      # out of scope (D18a); exclusion wins ove
   "crates/zookeepr/src/layout/sys.rs",     # platform syscalls
   "crates/zookeepr/src/usage/http_sys.rs",   # IO shell: ureq + rustls transport; rules live in usage/http.rs
   "crates/zookeepr/src/usage/creds_sys.rs",  # IO shell: credential stat, OS randomness; rules live in usage/creds.rs
+  "crates/zookeepr/src/usage/copilot_sys.rs",  # IO shell: file reads, `gh` spawn, env paths; rules live in usage/copilot.rs
   "crates/zookeepr/src/store/memfs.rs",    # test-only in-memory fs
   "crates/zookeepr/src/store/sys.rs",      # platform syscalls (fsync, rename)
   "crates/zookeepr/src/env/sys.rs",        # platform syscalls

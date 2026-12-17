@@ -7,6 +7,8 @@
 //! readings and backoff), [`store`] (the `usage.json` shape and its debounce), [`http`] (the transport contract and
 //! limits) and [`creds`] (the credential watch and auth hold). IO: [`shell`], `http_sys`, `creds_sys`.
 
+pub mod copilot;
+mod copilot_sys;
 pub mod creds;
 mod creds_sys;
 pub mod http;
@@ -20,6 +22,7 @@ pub mod statusline;
 pub mod store;
 pub mod time;
 
+pub use copilot_sys::provider as copilot_provider;
 pub use creds_sys::{fingerprinter, signature_of};
 pub use http_sys::UreqTransport;
 pub use shell::{Committer, Host, Usage};
