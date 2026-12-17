@@ -560,7 +560,7 @@ pub fn run(background: bool, discover: fn() -> Vec<Distro>) {
     // A launch that opens the window creates GPUI first and asks for windowed explicitly: the platform then
     // creates the GPU device on a thread (~250 ms on NVIDIA, D25a) while the app loads its state below.
     let early = (!background).then(|| {
-        gpui_platform::application().with_windowing(WindowingRequest::Windowed(GraphicalEnvironment::detect()))
+        crate::ui::icons::application().with_windowing(WindowingRequest::Windowed(GraphicalEnvironment::detect()))
     });
     let loaded = match &dir {
         Ok(dir) => Some(load_ui_state(dir)),
@@ -600,7 +600,7 @@ pub fn run(background: bool, discover: fn() -> Vec<Distro>) {
         } else {
             WindowingRequest::Headless
         };
-        gpui_platform::application().with_windowing(windowing)
+        crate::ui::icons::application().with_windowing(windowing)
     });
     application.run(move |cx: &mut App| {
         if let Err(e) = fonts::register(cx.text_system()) {

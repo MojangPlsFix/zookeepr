@@ -14,22 +14,18 @@ use gpui::{
 };
 use image::RgbaImage;
 use zookeepr_app::{
-    ui::{
-        fonts::ui_font,
-        tabs::{Tabs, TabsEvent},
-    },
+    icons::Icon,
+    ui::tabs::{Tabs, TabsEvent},
     vm::tabs::{
-        ADD_BUTTON, ADD_GLYPH, CAPTION_BUTTON_HEIGHT, CAPTION_BUTTON_WIDTH, COLLAPSED_TOGGLE_WIDTH, Chrome,
-        HARNESS_ICON, HEIGHT, Harness, Hit, ICON_SMALL, LayoutInput, MAXIMIZE_GLYPH, MINIMIZE_GLYPH, Scroll,
-        StripInput, TAB_GAP, TAB_MAX_WIDTH, TAB_MIN_WIDTH, TAB_PADDING_X, TabInput, TabRequests, TabStatus,
-        WINDOW_CLOSE_GLYPH, tab_width,
+        ADD_BUTTON, CAPTION_BUTTON_HEIGHT, CAPTION_BUTTON_WIDTH, COLLAPSED_TOGGLE_WIDTH, Chrome, HARNESS_ICON, HEIGHT,
+        Harness, Hit, ICON_SMALL, LayoutInput, Scroll, StripInput, TAB_GAP, TAB_MAX_WIDTH, TAB_MIN_WIDTH,
+        TAB_PADDING_X, TabInput, TabRequests, TabStatus, tab_width,
     },
 };
 
 use crate::harness::{
     Backend, case,
     ids::Rect,
-    probe::{TextRun, calibrate_text},
     render::{Driver, Shot, new_context},
     scenario::Fixture,
     spec::{Rgb, Spec},
@@ -310,31 +306,6 @@ fn assert_ink(shot: &Shot, id: &str, ink: Rgb) {
     );
 }
 
-/// The ink of the 12 px glyph in `id` equals the same glyph painted alone in `ink` (thin strokes, such as the
-/// chrome glyphs', never reach full coverage, so the peak is compared with a calibration raster's).
-fn assert_glyph_ink(shot: &Shot, id: &str, glyph: char, ink: Rgb) {
-    let bg = token("bg");
-    let b = shot.bounds_of(id);
-    let run = TextRun {
-        text: glyph.to_string(),
-        font: ui_font(400),
-        size: ICON_SMALL,
-        origin: (b.x, b.y),
-    };
-    let calibration = calibrate_text(shot, &run, ink, bg);
-    let want = calibration
-        .pixels()
-        .map(Rgb::from_pixel)
-        .max_by_key(|p| p.max_channel_delta(bg))
-        .unwrap_or(bg);
-    let got = peak(shot, b, bg);
-    let tol = Spec::get().limits.text_fit_residual;
-    assert!(
-        got.max_channel_delta(want) <= tol,
-        "{id}: peak ink {got} != calibrated {want} ±{tol}"
-    );
-}
-
 /// One logical row `y` across `x0..x1`.
 fn row(x0: f32, x1: f32, y: f32) -> Rect {
     Rect {
@@ -607,7 +578,10 @@ fn ac_tabs_06_add_button_after_last_tab() {
             assert_near(&shot, "add y", add.y, 0.0);
             shot.assert_width("tabs.add", ADD_BUTTON);
             shot.assert_height("tabs.add", ADD_BUTTON);
-            assert_glyph_ink(&shot, "tabs.add", ADD_GLYPH, token("muted"));
+            assert!(
+                shot.icons_inked(&[("tabs.add", Icon::Add, ICON_SMALL)], token("muted")),
+                "tabs.add muted"
+            );
             // No border or fill: the corners inside the square are `bg`.
             for (x, y) in [
                 (add.x + 2.0, add.y + 2.0),
@@ -632,9 +606,9 @@ fn ac_tabs_07_caption_buttons_and_drag_gap() {
             let strip = shot.bounds_of("tabs");
             let mut right = strip.right();
             for (key, glyph) in [
-                ("close", WINDOW_CLOSE_GLYPH),
-                ("max", MAXIMIZE_GLYPH),
-                ("min", MINIMIZE_GLYPH),
+                ("close", Icon::WindowClose),
+                ("max", Icon::Maximize),
+                ("min", Icon::Minimize),
             ] {
                 let id = format!("tabs.ctl:{key}");
                 let b = shot.bounds_of(&id);
@@ -642,7 +616,11 @@ fn ac_tabs_07_caption_buttons_and_drag_gap() {
                 shot.assert_height(&id, CAPTION_BUTTON_HEIGHT);
                 assert_near(&shot, &format!("{id} right"), b.right(), right);
                 assert_near(&shot, &format!("{id} y"), b.y, 0.0);
-                assert_glyph_ink(&shot, &format!("tabs.ctl.icon:{key}"), glyph, token("muted"));
+                let icon = format!("tabs.ctl.icon:{key}");
+                assert!(
+                    shot.icons_inked(&[(&icon, glyph, ICON_SMALL)], token("muted")),
+                    "{icon} muted"
+                );
                 shot.assert_width(&format!("tabs.ctl.icon:{key}"), ICON_SMALL);
                 right = b.x;
             }

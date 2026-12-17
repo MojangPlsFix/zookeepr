@@ -33,7 +33,7 @@ pub fn run() -> i32 {
     let done = drawn.clone();
     let compositor = Rc::new(Cell::new(""));
     let connected = compositor.clone();
-    gpui_platform::application().run(move |cx: &mut App| {
+    crate::ui::icons::application().run(move |cx: &mut App| {
         // Without DISPLAY or WAYLAND_DISPLAY, GPUI on Linux starts headless and a window would never open.
         connected.set(cx.compositor_name());
         if cx.compositor_name() == "headless" {

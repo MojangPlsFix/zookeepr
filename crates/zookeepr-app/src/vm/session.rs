@@ -149,7 +149,7 @@ pub fn item(session: &Session, now_ms: u64) -> PaletteItem {
         .group(Group::Choices)
         .lead(Lead::Agent {
             status: session.status,
-            icon: session.harness.glyph(),
+            icon: session.harness.icon(),
         })
         .second(second, Vec::new())
         .keywords(format!("{} {}", session.harness.name(), session.harness.id()));

@@ -35,8 +35,6 @@ pub const WINDOW_TITLE: &str = "zookeepr";
 pub const WINDOW_TITLE_ATTENTION: &str = "({n}) zookeepr";
 /// `copy.window_title_reconnecting`.
 pub const WINDOW_TITLE_RECONNECTING: &str = "zookeepr — reconnecting";
-/// `icons.disconnected` (U+EAD0), the banner glyph of every connection banner.
-pub const DISCONNECTED_GLYPH: char = '\u{ead0}';
 pub const DISCONNECTED_TEXT: &str = "Core disconnected, reconnecting";
 pub const NOT_RUNNING_TEXT: &str = "Core not running";
 pub const RESTART_CORE: &str = "Restart core";

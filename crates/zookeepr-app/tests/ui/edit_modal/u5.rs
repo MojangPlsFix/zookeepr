@@ -4,6 +4,7 @@
 
 use serde_json::json;
 use zookeepr_app::{
+    icons::Icon,
     ui::fonts::ui_font,
     vm::{edit::IconPick, edit::Stop, tree::RowKey},
 };
@@ -310,13 +311,16 @@ fn ac_modal_08_colour_row_none_swatches_custom() {
                 near(&shot, b.bounds.h, cell, &format!("{} swatch_cell", b.id));
             }
             let dump = app.driver.text_dump();
-            let none = char::from_u32(
-                u32::from_str_radix(spec.raw["swatches"]["none_glyph"].as_str().expect("none_glyph"), 16).expect("hex"),
-            )
-            .expect("char")
-            .to_string();
-            assert!(
-                dump.runs.iter().any(|r| r.icon && r.text == none),
+            // `swatches.none_glyph` is the `icons.none` asset's codepoint.
+            assert_eq!(
+                spec.raw["swatches"]["none_glyph"].as_str(),
+                spec.raw["icons"]["none"].as_str(),
+                "swatches.none_glyph"
+            );
+            assert_eq!(
+                shot.icons_in(Icon::NoneColor.path(), shot.bounds_of("modal.color:none"))
+                    .len(),
+                1,
                 "the None glyph is painted"
             );
             assert!(dump.has(&copy("modal_custom_colour")), "{:?}", dump.strings());

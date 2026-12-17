@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{AppContext as _, Entity};
 use zookeepr_app::conn::env::EnvSpec;
+use zookeepr_app::icons::Icon;
 use zookeepr_app::ui::root::RootView;
 use zookeepr_app::vm::conn_state::{Banner, Phase};
 use zookeepr_app::vm::ui_state::UiState;
@@ -475,13 +476,12 @@ fn ac_state_08_disconnected_dims_gates_and_titles() {
             assert_eq!(t.app.read(|r, _| r.title()), Some(copy("window_title_reconnecting")));
             let dump = t.app.driver.text_dump();
             assert!(dump.has("Core disconnected, reconnecting"), "{:?}", dump.strings());
-            let glyph = char::from_u32(
-                u32::from_str_radix(Spec::get().raw["icons"]["disconnected"].as_str().expect("icon"), 16).expect("hex"),
-            )
-            .expect("scalar");
-            assert!(
-                dump.runs.iter().any(|r| r.icon && r.text.contains(glyph)),
-                "icons.disconnected painted"
+            assert_eq!(
+                t.lost
+                    .icons_in(Icon::Disconnected.path(), t.lost.bounds_of(banner))
+                    .len(),
+                1,
+                "icons.disconnected painted in the banner"
             );
             // Keys typed while disconnected never reach the core: after the reconnect the screen has no `gated`.
             t.app.driver.type_text("echo gated").keys("enter");

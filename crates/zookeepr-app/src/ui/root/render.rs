@@ -9,14 +9,16 @@ use gpui::{
 
 use super::{
     COLLAPSED_LABEL_PADDING_LEFT, COLLAPSED_LABEL_PADDING_RIGHT, COLLAPSED_TOGGLE_WIDTH, HEAD_HEIGHT, ICON_BOX,
-    PANEL_TOGGLE_ICON, PANEL_TOOL, RAIL_WIDTH, RootView, Session, TERM_PADDING_X, TERM_PADDING_Y, UI_TEXT_SIZE, UiZoom,
-    bar, bar_action, dim,
+    PANEL_TOOL, RAIL_WIDTH, RootView, Session, TERM_PADDING_X, TERM_PADDING_Y, UI_TEXT_SIZE, UiZoom, bar, bar_action,
+    dim,
 };
+use crate::icons::Icon;
 use crate::ui::env_chooser::notice_row;
+use crate::ui::icons::icon;
 use crate::ui::test_ids::{ui_focus_id, ui_id};
 use crate::ui::{fonts, panel, tabs, theme, titlebar};
 use crate::vm::a11y::{Name, activates};
-use crate::vm::conn_state::{Banner, DISCONNECTED_GLYPH};
+use crate::vm::conn_state::Banner;
 use crate::vm::env_chooser;
 use crate::vm::palette::NEW_TAB_PLACEHOLDER;
 use crate::vm::rail::env_label;
@@ -177,15 +179,7 @@ impl RootView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_color(theme::MUTED)
-                .child(
-                    // Symbols Nerd Font cannot be a primary font (D28): the glyph comes from Geist's fallback.
-                    div()
-                        .font(fonts::ui_font(400))
-                        .text_size(px(ICON_BOX))
-                        .line_height(px(ICON_BOX))
-                        .child(PANEL_TOGGLE_ICON.to_string()),
-                )
+                .child(icon(Icon::PanelToggle, ICON_BOX, theme::MUTED))
                 .when(focused && window.last_input_was_keyboard(), |d| {
                     d.child(theme::focus_ring())
                 })
@@ -475,11 +469,7 @@ impl RootView {
     }
 }
 
-/// The glyph at the start of a banner (`icons.disconnected` in `colors.error`).
-fn banner_glyph() -> gpui::Div {
-    div()
-        .font(fonts::ui_font(400))
-        .text_size(px(ICON_BOX))
-        .text_color(theme::ERROR.color)
-        .child(DISCONNECTED_GLYPH.to_string())
+/// The icon at the start of a banner (`icons.disconnected` in `colors.error`).
+pub(super) fn banner_glyph() -> impl IntoElement {
+    icon(Icon::Disconnected, ICON_BOX, theme::ERROR.color)
 }

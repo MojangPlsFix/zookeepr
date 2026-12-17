@@ -5,6 +5,7 @@
 
 use zookeepr_proto::model::{NONE, ProjectView, Worktree};
 
+use crate::icons::Icon;
 use crate::vm::edit::Request;
 use crate::vm::palette::{Group, Lead, PaletteItem};
 use crate::vm::tree::{IconDraw, icon_draw};
@@ -27,12 +28,7 @@ pub struct MoveToGroup {
 impl MoveToGroup {
     /// The step for `worktree` of `project`; `None` when there is nowhere to move it (no other group, not grouped).
     /// Group rows lead with the group's glyph (the default folder otherwise, or for an image icon).
-    pub fn new(
-        project: &ProjectView,
-        worktree: &Worktree,
-        curated: &[(&str, char)],
-        folder: char,
-    ) -> Option<MoveToGroup> {
+    pub fn new(project: &ProjectView, worktree: &Worktree, curated: &[(&str, char)]) -> Option<MoveToGroup> {
         let groups = &project.project.groups;
         let own = worktree
             .group
@@ -42,13 +38,13 @@ impl MoveToGroup {
             .iter()
             .filter(|g| Some(g.name.as_str()) != own)
             .map(|g| {
-                let glyph = match icon_draw(g.icon.as_ref(), curated) {
-                    Some(IconDraw::Glyph(c)) => c,
-                    _ => folder,
+                let lead = match icon_draw(g.icon.as_ref(), curated) {
+                    Some(IconDraw::Glyph(c)) => Lead::Glyph(c),
+                    _ => Lead::Icon(Icon::Folder),
                 };
                 PaletteItem::new(format!("{GROUP_ROW}{}", g.name), g.name.clone())
                     .group(Group::Choices)
-                    .lead(Lead::Icon(glyph))
+                    .lead(lead)
             })
             .collect();
         if own.is_some() {
@@ -123,13 +119,13 @@ mod tests {
 
     #[test]
     fn an_ungrouped_worktree_lists_every_group() {
-        let step = MoveToGroup::new(&project(), &worktree(None), CURATED, 'D').expect("step");
+        let step = MoveToGroup::new(&project(), &worktree(None), CURATED).expect("step");
         assert_eq!(
             rows(&step),
             [
-                ("group:Experiments".into(), "Experiments".into(), Lead::Icon('F')),
-                ("group:Later".into(), "Later".into(), Lead::Icon('D')),
-                ("group:Pics".into(), "Pics".into(), Lead::Icon('D')),
+                ("group:Experiments".into(), "Experiments".into(), Lead::Glyph('F')),
+                ("group:Later".into(), "Later".into(), Lead::Icon(Icon::Folder)),
+                ("group:Pics".into(), "Pics".into(), Lead::Icon(Icon::Folder)),
             ]
         );
         assert!(step.items().iter().all(|i| i.group == Group::Choices));
@@ -147,7 +143,7 @@ mod tests {
 
     #[test]
     fn a_grouped_worktree_leaves_out_its_group_and_offers_no_group() {
-        let step = MoveToGroup::new(&project(), &worktree(Some("Later")), CURATED, 'D').expect("step");
+        let step = MoveToGroup::new(&project(), &worktree(Some("Later")), CURATED).expect("step");
         let keys: Vec<String> = rows(&step).into_iter().map(|(k, _, _)| k).collect();
         assert_eq!(keys, ["group:Experiments", "group:Pics", "nogroup"]);
         assert_eq!(rows(&step)[2], ("nogroup".into(), NO_GROUP.into(), Lead::Blank));
@@ -156,7 +152,7 @@ mod tests {
             Some(json!({"id": "w_1", "group": "none"}))
         );
         // A group that is not (or no longer) one of the project's counts as ungrouped.
-        let step = MoveToGroup::new(&project(), &worktree(Some("Gone")), CURATED, 'D').expect("step");
+        let step = MoveToGroup::new(&project(), &worktree(Some("Gone")), CURATED).expect("step");
         assert_eq!(step.items().len(), 3);
     }
 
@@ -165,11 +161,11 @@ mod tests {
         let mut p = project();
         p.project.groups.truncate(1);
         assert_eq!(
-            MoveToGroup::new(&p, &worktree(Some("Experiments")), CURATED, 'D').map(|s| s.items().len()),
+            MoveToGroup::new(&p, &worktree(Some("Experiments")), CURATED).map(|s| s.items().len()),
             Some(1)
         );
         p.project.groups.clear();
-        assert!(MoveToGroup::new(&p, &worktree(None), CURATED, 'D').is_none());
+        assert!(MoveToGroup::new(&p, &worktree(None), CURATED).is_none());
     }
 
     #[test]

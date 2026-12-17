@@ -6,11 +6,8 @@ use std::{cell::Cell, rc::Rc, time::Duration};
 use gpui::{App, AppContext as _, IntoElement, ParentElement as _, Render, Styled as _, Transformation, div, radians};
 use zookeepr_app::{
     conn::Item,
-    ui::{
-        status::{Spinner, working_arc},
-        test_ids::ui_id,
-        theme,
-    },
+    icons::Icon,
+    ui::{icons::turned, status::Spinner, test_ids::ui_id, theme},
     vm::{status::shown, tabs::TabStatus},
 };
 use zookeepr_proto::{
@@ -208,7 +205,7 @@ impl Render for ArcPose {
         div().size_full().bg(theme::BG).p(gpui::px(16.0)).child(ui_id(
             div()
                 .size(gpui::px(size))
-                .child(working_arc(size, theme::WORKING.color).with_transformation(turn)),
+                .child(turned(Icon::Loading, size, theme::WORKING.color, turn)),
             "arc",
         ))
     }

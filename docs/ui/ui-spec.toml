@@ -585,7 +585,12 @@ rose = { bg = 7.13, fill_selected = 5.91 }
 
 # ---------------------------------------------------------------------------------------------------------------
 [icons]
-# Codepoints (hex, Symbols Nerd Font Mono >= 3.5.1). Harness: c3:206, f3:156. Chrome: c3, f3 as noted.
+# Chrome icons are SVG assets drawn with GPUI svg() at the device scale and tinted by a colour token, never text
+# glyphs (D28 as amended 2026-12-17 [user]). Each key is an asset, crates/zookeepr-app/assets/icons/<key>.svg; its
+# value is the Symbols Nerd Font Mono >= 3.5.1 codepoint (hex) whose outline the asset is (`just chrome-icons`
+# exports them; a unit test keeps them equal), so the shapes and their placement in the icon box are the glyphs'.
+# Project/group glyphs the user picks (curated, Custom) are drawn from the font's outlines the same way.
+# Harness: c3:206, f3:156. Chrome: c3, f3 as noted.
 claude = "ec82"          # cod-claude; PLAN §Fonts
 codex = "ec81"           # cod-openai; PLAN §Fonts
 pi = "f03ff"             # c3:206
@@ -615,6 +620,13 @@ branch_info = "ec6f"     # Rename worktree info line; c3:486
 image = "eaea"           # Choose image…; c3:443
 none = "eabd"            # colour None; c3:451
 disconnected = "ead0"    # PLAN §States banner glyph (U+EAD0)
+folder = "f0256"         # md-folder: the default project/group icon (default_project_icon) as an asset
+loading = "eb19"         # status.working.glyph (spinning); its asset puts the ring centre on the box centre (Icon::flip)
+check = "eab2"           # status.done.glyph; checked option (close confirm); installed skill
+circle = "ebb5"          # status.idle.glyph
+error = "ea87"           # status.error.glyph
+update = "ebff"          # skill with an update available
+modified = "ea73"        # modified skill
 
 curated = [              # D31 curated set, animals first; c3:245-256 (order is the grid order)
   { name = "owl", cp = "f03d2" }, { name = "horse", cp = "f15bf" }, { name = "cat", cp = "f011b" }, { name = "dog", cp = "f0a43" },

@@ -15,9 +15,10 @@ use gpui::{
     Styled as _, Window, div, img, px,
 };
 
+use crate::icons::Icon;
 use crate::ui::{
     fonts::{mono_font, ui_font},
-    icon_picker,
+    icon_picker, icons,
     test_ids::{ui_focus_id, ui_id},
     text_input::{TextInput, TextInputEvent, TextInputStyle},
     theme::{self, Color},
@@ -49,8 +50,6 @@ const CUSTOM_ICON: f32 = 16.0;
 /// `type.roles.row` (the field text, the buttons) and the small roles (12 px).
 pub const TEXT_SIZE: f32 = 13.0;
 pub const SMALL_SIZE: f32 = 12.0;
-/// `icons.branch_info`.
-const BRANCH_ICON: char = '\u{ec6f}';
 /// `copy.modal_cancel`.
 pub const CANCEL: &str = "Cancel";
 
@@ -341,7 +340,7 @@ impl EditModal {
         let row = match info {
             Info::Path(path) => row.child(mono(path)),
             Info::Branch(branch) => row
-                .child(glyph(BRANCH_ICON, ICON_BOX, theme::MUTED))
+                .child(icons::icon(Icon::BranchInfo, ICON_BOX, theme::MUTED))
                 .child(mono(branch)),
         };
         Some(ui_id(row, "modal.info"))
@@ -388,24 +387,13 @@ impl Focusable for EditModal {
     }
 }
 
-/// One Symbols Nerd Font glyph at `size` px in `color`.
-pub fn glyph(c: char, size: f32, color: Color) -> gpui::Div {
-    div()
-        .flex_none()
-        .font(ui_font(400))
-        .text_size(px(size))
-        .line_height(px(size))
-        .text_color(color)
-        .child(c.to_string())
-}
-
 /// The name field's icon (AC-MODAL-09, AC-MODAL-16): a glyph tinted by the colour (muted without one), the default
 /// folder muted, an image untinted at `limits.custom_icon_px`.
 pub fn icon_element(icon: &IconPick, tint: Option<u32>) -> AnyElement {
     let ink = tint.map_or(theme::MUTED, Color::hex);
     match icon {
-        IconPick::Glyph(c) => glyph(*c, ICON_BOX, ink).into_any_element(),
-        IconPick::Folder => glyph(theme::DEFAULT_PROJECT_ICON, ICON_BOX, ink).into_any_element(),
+        IconPick::Glyph(c) => icons::glyph(*c, ICON_BOX, ink).into_any_element(),
+        IconPick::Folder => icons::icon(Icon::Folder, ICON_BOX, ink).into_any_element(),
         IconPick::Image(path) => img(std::path::PathBuf::from(path))
             .w(px(CUSTOM_ICON))
             .h(px(CUSTOM_ICON))

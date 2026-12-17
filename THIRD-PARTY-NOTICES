@@ -40,6 +40,10 @@ Fonts, embedded unmodified:
   licenses/symbols-nerd-font/PowerlineExtra-MIT.txt, licenses/symbols-nerd-font/PowerSymbolsIEC-MIT.txt,
   licenses/symbols-nerd-font/Hack-MIT-and-Bitstream-Vera.md
 
+Chrome icon SVGs (crates/zookeepr-app/assets/icons/*.svg): glyph outlines exported unmodified from the Symbols Nerd
+Font Mono 3.5.1 file above (codicons CC-BY-4.0, Devicons MIT, Font Logos Unlicense, Font Awesome Free CC-BY-4.0,
+Material Design Icons Apache-2.0), under the same licence texts; no other icon source is used.
+
 Herdr (https://github.com/herdrdev/herdr-app, Apache-2.0; the full text is in LICENSE and in the Apache-2.0 section
 below; Herdr ships no NOTICE file). The files below contain code copied from herdr-app or herdr-core and start with a
 "Derived from herdr-<app|core> <path>, Apache-2.0; modified" header:

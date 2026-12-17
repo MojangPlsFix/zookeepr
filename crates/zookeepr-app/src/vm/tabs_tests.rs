@@ -20,11 +20,6 @@ fn num(t: &toml::Table, key: &str) -> f32 {
     }
 }
 
-fn glyph(icons: &toml::Table, key: &str) -> char {
-    let cp = u32::from_str_radix(icons[key].as_str().expect("codepoint"), 16).expect("hex codepoint");
-    char::from_u32(cp).expect("scalar value")
-}
-
 #[derive(Debug, Default, PartialEq)]
 struct Sent(Vec<(String, String)>);
 
@@ -116,19 +111,9 @@ fn metrics_icons_and_copy_equal_ui_spec() {
     for role in ["tab_active", "tab_inactive"] {
         assert_eq!(num(table(roles, role), "size"), TITLE_SIZE, "{role}");
     }
-    let icons = table(&spec, "icons");
-    for (key, ours) in [
-        ("close", CLOSE_GLYPH),
-        ("add", ADD_GLYPH),
-        ("minimize", MINIMIZE_GLYPH),
-        ("maximize", MAXIMIZE_GLYPH),
-        ("window_close", WINDOW_CLOSE_GLYPH),
-        ("panel_toggle", PANEL_TOGGLE_GLYPH),
-    ] {
-        assert_eq!(glyph(icons, key), ours, "icons.{key}");
-    }
+    // Each harness draws the `[icons]` asset keyed by its id (`icons::tests` pins the assets to the spec).
     for harness in Harness::ALL {
-        assert_eq!(glyph(icons, harness.id()), harness.glyph(), "{harness:?}");
+        assert_eq!(harness.icon().key(), harness.id(), "{harness:?}");
     }
     let copy = table(&spec, "copy");
     for (key, ours) in [
