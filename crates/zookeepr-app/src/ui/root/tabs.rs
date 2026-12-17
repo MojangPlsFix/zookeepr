@@ -195,29 +195,35 @@ impl RootView {
         self.sync_spinner(window, cx);
     }
 
-    /// `tab.new` and `+`: a shell in the current worktree.
+    /// `tab.new` and `+`: a shell in the worktree a new tab belongs to.
     fn new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let root = self
-            .projects
-            .read(cx)
-            .tree()
-            .selected()
-            .map(|w| w.path.as_str().to_owned());
-        if let Some(root) = root {
+        if let Some(root) = self.new_tab_worktree(window, cx) {
             self.open_tab(Some(&root), window, cx);
         }
     }
 
-    /// A new tab lives in the current worktree: no terminals outside projects (DECISIONS 2026-12-14). Without one
-    /// (no project yet) the add-project prompt opens instead, the empty state's one action (AC-STATE-02); true
-    /// then.
-    /// Every new tab goes through [`Self::start_tab`] or the chooser ([`Self::open_chooser`]), which ask here.
-    pub(super) fn ask_for_project(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.projects.read(cx).tree().selected().is_some() {
-            return false;
-        }
-        self.open_add_project(window, cx);
-        true
+    /// The worktree path a new tab opens in (`Tree::new_tab_target`), made current. Without any worktree (no
+    /// project yet) the add-project prompt opens instead, the empty state's one action (AC-STATE-02), and this is
+    /// `None`. Every new tab goes through [`Self::start_tab`] or the chooser ([`Self::open_chooser`]), which ask
+    /// here.
+    pub(super) fn new_tab_worktree(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<String> {
+        let visible = self.session.as_ref().and_then(|s| {
+            let id = s.active.as_deref()?;
+            let info = s.env().terminals.iter().find(|t| t.id.as_str() == id)?;
+            Some(tab_worktree(&info.worktree, &info.cwd).to_owned())
+        });
+        let target = self
+            .projects
+            .read(cx)
+            .tree()
+            .new_tab_target(visible.as_deref())
+            .map(|w| (w.id.as_str().to_owned(), w.path.as_str().to_owned()));
+        let Some((id, path)) = target else {
+            self.open_add_project(window, cx);
+            return None;
+        };
+        self.projects.update(cx, |p, cx| p.select(&id, cx));
+        Some(path)
     }
 
     /// `terminal.new` in `cwd` behind a pending tab, selected and focused at once: keys typed before the terminal
@@ -561,11 +567,11 @@ impl RootView {
     /// A new tab of `harness` in the current worktree: a shell through `terminal.new`, an agent through
     /// `agent.spawn` (the core asks the app to show it).
     pub(super) fn start_tab(&mut self, harness: Harness, window: &mut Window, cx: &mut Context<Self>) {
-        if self.ask_for_project(window, cx) {
+        let Some(path) = self.new_tab_worktree(window, cx) else {
             return;
-        }
+        };
         if harness == Harness::Shell {
-            self.new_tab(window, cx);
+            self.open_tab(Some(&path), window, cx);
             return;
         }
         let selected = self.projects.read(cx).tree().selected_id().map(str::to_owned);

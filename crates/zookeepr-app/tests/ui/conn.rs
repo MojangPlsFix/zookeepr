@@ -494,6 +494,27 @@ fn real_daemon_new_tab_echo_hi() {
     assert_eq!(tabs.len(), 1, "{tabs:?}");
 }
 
+/// A real core with a project and the tree cursor on the project's row (no worktree row): the new-tab chord opens
+/// a shell in the project's worktree, not a "a terminal belongs to a project" refusal.
+#[test]
+fn real_daemon_new_tab_with_the_cursor_on_a_project_row() {
+    let mut home = Home::new();
+    let mut app = App::open(&home);
+    app.connected(&mut home);
+    app.in_project();
+    app.driver.keys("ctrl-shift-e up");
+    let on_project = app.read(|r, cx| {
+        matches!(
+            r.projects().read(cx).tree().cursor(),
+            Some(zookeepr_app::vm::tree::RowKey::Project(_))
+        )
+    });
+    assert!(on_project, "the cursor is on the project row");
+    app.new_tab_and_run("echo hi", "hi");
+    assert_eq!(app.banner(), None, "no refusal notice");
+    assert_eq!(app.read(|r, cx| r.tab_ids(cx)).len(), 1);
+}
+
 /// A terminal whose program starts again under the same id in the same daemon run (an early-exit retry of an agent,
 /// `agent resume` of an exited one) takes its visible tab back: the daemon dropped the old program's stream, so the
 /// root attaches the running terminal again, the tab shows its fresh PTY output and keystrokes reach it.
