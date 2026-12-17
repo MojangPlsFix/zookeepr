@@ -242,6 +242,9 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
   `SKILL.md` present (AC-SKILL-14), so an update holds the verified file open against writers and renames over it
   only while it is still that file. An editor that renames its own file over `SKILL.md` in the microseconds between
   that check and the rename is the one window left; the AC names the mechanism.
+- **AC-BUILD-12's Wayland smoke runs weston nested in the Xvfb** (consistency fix, no decision change; D18): weston's
+  headless backend offers no `wl_seat` and GPUI cannot start without one, so the CI smoke starts weston's X11 backend
+  inside the job's Xvfb; it is still a display-less runner.
 
 ## Scope review (user, 2026-12-14)
 

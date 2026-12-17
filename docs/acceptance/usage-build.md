@@ -805,7 +805,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 - **Statement:** In a clean `ubuntu:22.04` container that has only runtime libraries:
   - `zookeepr --version` exits 0 and prints the build version;
   - `objdump -T zookeepr-app` shows no `GLIBC_` symbol version above `2.35`;
-  - `zookeepr-app --smoke` exits 0 under Xvfb (X11) and under headless weston (Wayland).
+  - `zookeepr-app --smoke` exits 0 under Xvfb (X11) and under weston (Wayland) nested in that Xvfb (no display; DECISIONS 2026-12-16).
 - **Verify:** integration (CI `smoke-2204`)
 - **Test:** `.github/workflows/ci.yml::smoke-2204/version-glibc-smoke`
 - **Source:** D3, D18; PLAN §CI matrix; M0.B6, M5.B4
