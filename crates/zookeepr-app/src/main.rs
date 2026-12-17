@@ -3,7 +3,7 @@
 //! Entry point only: everything else lives in the library (`src/lib.rs`).
 //!
 //! On Windows the app is a GUI-subsystem program (D13): no console window opens or flashes. Console output
-//! (`--version`, usage errors) goes to inherited handles or the parent's console ([`console`]).
+//! (`--version`, `--smoke`, usage errors) goes to inherited handles or the parent's console ([`console`]).
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
@@ -48,6 +48,11 @@ fn main() {
             console();
             println!("zookeepr-app {}", env!("CARGO_PKG_VERSION"));
         }
+        // The release smoke test (M5.B4): one frame of the main window, no state, no core.
+        Some("--smoke") => {
+            console();
+            std::process::exit(zookeepr_app::ui::smoke::run());
+        }
         // Dev-only UI fixture window (ui/TEST-PLAN.md §10); absent without the `ui-test` feature.
         #[cfg(feature = "ui-test")]
         Some("--fixture") => {
@@ -60,7 +65,9 @@ fn main() {
         }
         Some(other) => {
             console();
-            eprintln!("zookeepr-app: unknown argument {other:?}; usage: zookeepr-app [--background | --version]");
+            eprintln!(
+                "zookeepr-app: unknown argument {other:?}; usage: zookeepr-app [--background | --smoke | --version]"
+            );
             std::process::exit(2);
         }
     }

@@ -342,7 +342,7 @@ jobs:
       packages: read
     runs-on: ubuntu-24.04
     # Clean image (ci/images/linux/Dockerfile target `smoke`): no toolchain, no build libraries; `binutils` for `objdump`
-    # only, `curl` and `jq` for ci/budget.sh.
+    # only, `curl` and `jq` for ci/budget.sh. The steps are ci/smoke-2204.sh (shared with release.yml's smoke-linux).
     container:
       image: ghcr.io/mojangplsfix/zookeepr/ci-linux-smoke@sha256:55df7997f678586f1da390206429796c6210776a929c81aa4eb0d3bdc037bb59
       credentials:
@@ -350,7 +350,7 @@ jobs:
         password: ${{ secrets.GITHUB_TOKEN }}
     timeout-minutes: 10
     steps:
-      # Only for ci/runtime-packages.txt and the image check.
+      # Only for the smoke scripts, the package lists and the image check.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: image inputs
         run: ci/image-inputs.sh --check
@@ -364,37 +364,16 @@ jobs:
           tar -xzf linux-bins-app.tar.gz
           tar -xzf linux-bins-cli.tar.gz
           # `zookeepr` (CLI and daemon, static musl) runs on the clean image, before any runtime package is installed.
-          ./bin/zookeepr --version
-          out=$(ldd bin/zookeepr 2>&1 || true)
-          if ! grep -qE 'not a dynamic executable|statically linked' <<<"$out"; then
-            echo "zookeepr is not statically linked: $out" >&2
-            exit 1
-          fi
+          ci/smoke-2204.sh cli .
       - name: install ci/runtime-packages.txt
-        env:
-          DEBIAN_FRONTEND: noninteractive
-        run: |
-          set -euo pipefail
-          packages=$(sed 's/#.*//' ci/runtime-packages.txt | tr -s ' \t\n' ' ')
-          echo "runtime packages: $packages"
-          apt-get -o Acquire::Retries=3 update
-          # shellcheck disable=SC2086
-          apt-get -o Acquire::Retries=3 install -y --no-install-recommends $packages
+        run: ci/smoke-2204.sh packages ci/runtime-packages.txt
+      # Then (M5.B4) one frame of the main window under Xvfb (X11) and weston nested in it (Wayland), on lavapipe.
       - name: version-glibc-smoke
         run: |
           set -euo pipefail
-          # `zookeepr-app --smoke` replaces `--version` for the app when M5.B4 lands.
-          ./bin/zookeepr-app --version
-          if ldd bin/zookeepr-app | grep 'not found'; then
-            echo "zookeepr-app has libraries that ci/runtime-packages.txt does not provide" >&2
-            exit 1
-          fi
-          max=$(objdump -T bin/zookeepr-app | grep -oE 'GLIBC_[0-9]+(\.[0-9]+)*' | sed 's/^GLIBC_//' | sort -V | tail -n 1)
-          echo "highest GLIBC_ symbol version in zookeepr-app: ${max:-none}"
-          if [ -n "$max" ] && [ "$(printf '%s\n2.35\n' "$max" | sort -V | tail -n 1)" != "2.35" ]; then
-            echo "zookeepr-app needs glibc $max, above the 2.35 baseline" >&2
-            exit 1
-          fi
+          ci/smoke-2204.sh app .
+          ci/smoke-2204.sh packages ci/smoke-display-packages.txt
+          ci/smoke-display.sh bin/zookeepr-app
       - name: budget
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -467,6 +446,13 @@ jobs:
         run: just fetch
       - name: release build
         run: cargo build --release --locked -p zookeepr-app -p zookeepr
+      # M5.B4: one frame of the main window on the runner's desktop (the build put ghostty-vt.dll beside the exes).
+      - name: ui-smoke
+        run: |
+          set -euo pipefail
+          target/release/zookeepr.exe --version
+          target/release/zookeepr-app.exe --version
+          target/release/zookeepr-app.exe --smoke
 
   # The int suites and the fast e2e tier from linux's bundle, as user `zk`. Both run even when the other fails.
   int-e2e-linux:

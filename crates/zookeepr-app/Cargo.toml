@@ -84,6 +84,11 @@ gpui_renderer_wgpu = { version = "=0.3.0", features = ["test-support"], optional
 # accesskit (same version, same `async-io` executor); `ksni` was not taken because it pulls tokio by default.
 zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"], optional = true }
 
+# `tests/smoke_identity.rs` (AC-PKG-16): reads the app window's WM_CLASS from Xvfb. The pure-Rust connection of the
+# version GPUI's X11 backend already builds with, so no crate enters the tree.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+x11rb = { version = "0.13", default-features = false }
+
 [target.'cfg(windows)'.dependencies]
 # Lxss registry enumeration and WSL service probe for discovery without spawning a process (M1.W1).
 # `JobObjects` + `Security` + `Diagnostics_ToolHelp` (M1.T13, `win_job.rs`): the bridge job and resuming a suspended child.
@@ -213,6 +218,13 @@ required-features = ["gui"]
 name = "tray_dbus"
 path = "tests/tray_dbus.rs"
 required-features = ["gui"]
+
+# AC-PKG-16 (M5.B4): the window's WM_CLASS under Xvfb and app_id under weston equal the desktop file id (needs
+# `target/e2e/bin`, Xvfb and weston; skipped without the display servers).
+[[test]]
+name = "smoke_identity"
+path = "tests/smoke_identity.rs"
+required-features = ["gui", "int-tests"]
 
 # M3.U4 against a real daemon: the app's confirmed close of a working agent tab (needs `target/e2e/bin`).
 [[test]]

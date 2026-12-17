@@ -2,7 +2,8 @@
 """Workflow-shape lints (`just ci-lint`; ROADMAP M0.B6, AC-BUILD-10, AC-BUILD-22 job shape).
 
 Checks .github/workflows/*.yml and .github/actions/*/action.yml. Later tasks extend RULES (M2.B1: e2e-nightly-shape,
-M2.X2: mutants-nightly-shape, M5.B6: e2e-gate, M5.X6: release-mutation-gate). Every violation prints `ci-lint: <rule>: <message>`.
+M2.X2: mutants-nightly-shape, M5.B1/B4: release-shape and ui-smoke in ci/ci_lint_release.py, M5.B6: e2e-gate, M5.X6:
+release-mutation-gate). Every violation prints `ci-lint: <rule>: <message>`.
 Needs python3 and `yq` (mikefarah, preinstalled on GitHub runners) to read YAML; runs `actionlint` when installed
 (CI_LINT_REQUIRE_ACTIONLINT=1 makes a missing actionlint an error).
 
@@ -60,7 +61,9 @@ Rules:
                          `ZOOKEEPR_TEST_UI_BACKEND: no-gpu`; both end with `ci/budget.sh <job> <limit> …` and upload
                          target/ui-report on failure
   ci-passed              the `ci-passed` job (the `main` ruleset's required check) has `if: always()` and lists every other ci.yml job in `needs`
-  smoke-packages         smoke-2204 runs the static `zookeepr --version` before it installs ci/runtime-packages.txt
+  smoke-packages         smoke-2204 (and release.yml's smoke-linux) runs `ci/smoke-2204.sh cli` (the static `zookeepr
+                         --version`) before it installs ci/runtime-packages.txt (ci/ci_lint_release.py)
+  release-shape, ui-smoke  release.yml and the `--smoke` runs (M5.B1, M5.B4): see ci/ci_lint_release.py
   ci-image               ci/images/linux/Dockerfile is `FROM` a pinned `ubuntu:22.04@sha256:` and installs with
                          ci/provision-linux.sh (its package lists exist); ci-image.yml (`packages: write`) builds its `ci` and
                          `smoke` targets into the repository of ci.yml's images and triggers on every file ci/image-inputs.sh
@@ -574,16 +577,6 @@ def check_e2e_pr_shape(rel: str, jobs: dict) -> None:
         if linux and container_of(job) != linux_container:
             err(rule, f"{rel}: job `{name}` must use linux's image, found {container_of(job)!r}")
 
-    smoke = jobs.get("smoke-2204")
-    if smoke is not None:
-        runs = job_runs(smoke)
-        cli = runs.find("./bin/zookeepr --version")
-        install = runs.find("ci/runtime-packages.txt")
-        if not (0 <= cli < install):
-            err("smoke-packages", f"{rel}: job `smoke-2204` must run `./bin/zookeepr --version` before it installs ci/runtime-packages.txt (the static CLI needs no package)")
-        if not (ROOT / "ci/runtime-packages.txt").exists():
-            err("smoke-packages", "ci/runtime-packages.txt does not exist")
-
     for name in ("linux", "lint-linux", "release-linux", "musl-linux"):
         if name in jobs and not re.search(r"ci/budget\.sh linux 600 ", job_runs(jobs[name])):
             err(rule, f"{rel}: job `{name}` must end with `ci/budget.sh linux 600 …` (runtime budget)")
@@ -750,6 +743,7 @@ def main() -> int:
     pins = justfile_pins()
     recipes = justfile_recipes()
     workflows = sorted((ROOT / ".github/workflows").glob("*.yml"))
+    ci_doc = None
     actions = sorted((ROOT / ".github/actions").glob("*/action.yml"))
     if not (ROOT / ".github/workflows/ci.yml").exists():
         err("ci-jobs", ".github/workflows/ci.yml does not exist")
@@ -764,6 +758,7 @@ def main() -> int:
         check_workflow_generic(rel, text, doc, recipes)
         if path.name == "ci.yml":
             check_ci_yml(rel, text, doc, pins)
+            ci_doc = doc
         if path.name == "mutants-nightly.yml":
             check_mutants_nightly(rel, doc, pins)
     for path in actions:
@@ -773,6 +768,7 @@ def main() -> int:
             check_continue_on_error(str(path.relative_to(ROOT)), doc)
     check_nextest()
     __import__("ci_lint_nightly").check(sys.modules[__name__], pins)  # e2e-nightly-shape, test-weekly-shape (M2.B1)
+    __import__("ci_lint_release").check(sys.modules[__name__], pins, ci_doc)  # smoke-packages, release-shape, ui-smoke
     jf = (ROOT / "justfile").read_text()
     if re.search(r"--retries\b", jf):
         err("no-retries", "justfile passes --retries")

@@ -17,6 +17,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Usage: the daemon reads Claude, Codex and Copilot usage from its environment's own credentials while the app
   shows and focuses that environment, following the per-provider `[usage]` switches; an isolated instance makes no
   outbound call unless `ZOOKEEPR_ALLOW_NETWORK=1`.
+- Release downloads: each release publishes `zookeepr-<version>-windows-x86_64.zip` (both programs with
+  `ghostty-vt.dll`, the bundled ConPTY, the Linux core for WSL, icons and licences),
+  `zookeepr-<version>-linux-x86_64.tar.gz` (the app, the static core, the desktop entry and icons) and `SHA256SUMS`;
+  alpha and other pre-release versions are marked as GitHub prereleases. The release notes list the Linux runtime
+  packages.
+- `zookeepr-app --smoke` opens the main window, draws one frame and exits 0 (1 when no window can be shown), without
+  reading or writing any state or starting a core: a quick check that the app can render on this machine.
 
 ### Changed
 

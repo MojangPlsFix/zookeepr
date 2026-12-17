@@ -20,6 +20,7 @@ pub mod projects;
 pub mod rail;
 pub mod root;
 pub mod skills;
+pub mod smoke;
 pub mod sprites;
 pub mod status;
 pub mod tabs;

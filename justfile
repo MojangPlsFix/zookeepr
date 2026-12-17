@@ -654,10 +654,18 @@ notices-check:
 licenses-check:
     {{ python }} ci/licenses-check.py
 
-# Release artifacts: Linux tarball, Windows zip, SHA256SUMS (D55).
+# Release artifacts (D55, M5.B1): the Linux tarball plus target/dist/linux/zookeepr, and SHA256SUMS, in target/dist/.
 [group('release')]
-dist *args:
-    @echo 'available from M5.B1 (release.yml and the packaging it drives)'; exit 1
+[unix]
+dist:
+    ci/dist.sh
+
+# Windows side: the zip (the musl core staged at target\stage\linux\zookeepr by `just win`) and SHA256SUMS.
+[group('release')]
+[windows]
+dist:
+    just fetch
+    powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File ci/dist-win.ps1
 
 # ---- Windows dev loop (WSL -> native MSVC build, D17) ---------------------------------------------------------
 
@@ -666,14 +674,14 @@ dist *args:
 win-preflight:
     ci/win.sh preflight
 
-# Free disk: keep only the target/ entries the recipes own (cargo's own dirs, ghostty-vt, e2e, ui-*, stage, perf) and
+# Free disk: keep only the target/ entries the recipes own (cargo's own dirs, ghostty-vt, e2e, ui-*, stage, perf, dist) and
 # delete the rest (mutation trees, ad-hoc target dirs, logs), then every agent clone C:\dev\zk-* (C:\dev\zookeepr stays).
 # Run after each mutation run or Windows verification.
 [group('windows')]
 gc:
     #!/usr/bin/env bash
     set -euo pipefail
-    keep=' CACHEDIR.TAG debug release x86_64-unknown-linux-musl x86_64-pc-windows-msvc ghostty-vt e2e e2e-artifacts zk ui-report ui-shots ui-timings stage perf nextest '
+    keep=' CACHEDIR.TAG debug release x86_64-unknown-linux-musl x86_64-pc-windows-msvc ghostty-vt e2e e2e-artifacts zk ui-report ui-shots ui-timings stage perf nextest dist '
     for entry in target/* target/.[!.]*; do
         [[ -e $entry ]] || continue
         [[ $keep == *" ${entry#target/} "* ]] || rm -rf -- "$entry"
