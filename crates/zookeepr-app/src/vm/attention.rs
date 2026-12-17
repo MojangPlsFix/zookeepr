@@ -1,0 +1,271 @@
+//! OS notifications (M3.U9; D30, D28a; PLAN §Attention and notifications): what the app's toasts say, when it
+//! raises one, and which tab a click opens.
+//!
+//! - The daemon decides when an agent asks for the user (`attention`, M3.A11: it entered blocked or error, or has a
+//!   new result, while its tab is not watched; at most one per terminal per 5 s). The app turns each such event
+//!   into a toast from the `[copy]` templates (AC-TRAY-17).
+//! - `notify` events (OSC 9/777, `zookeepr notify`) become toasts too, under the same limit of one toast per
+//!   terminal per `limits.notify_rate_limit_s`, counted from that terminal's last toast of either kind.
+//! - `notify.os_toasts = false` raises none (AC-NOTIF-07); neither does a terminal whose tab is shown in the
+//!   focused window (AC-NOTIF-04). Tray-only, nothing is watched (AC-NOTIF-08).
+//! - The payload names the terminal, never a tab index: a click resolves it against the current lists to its
+//!   environment, project, worktree and tab (AC-NOTIF-09, AC-NOTIF-13).
+//! - Route (D28a, AC-TRAY-19): Linux sets the Huddle image as the freedesktop `app_icon`; Windows relies on the
+//!   registry AUMID's `IconUri` when it reads back as the Huddle image, else each toast carries it as
+//!   `appLogoOverride`.
+//!
+//! The platform calls are `notify_sys`; the encodings (toast XML, file URI, the image) are `vm::toast`.
+
+use std::collections::{HashMap, VecDeque};
+
+use zookeepr_proto::notify::{Attention, AttentionReason, Notify};
+
+use crate::vm::agents::{DOT, Session};
+use crate::vm::session::Target;
+use crate::vm::status::sanitize_msg;
+
+/// The AppUserModelID Windows toasts are raised under. The app registers it in `HKCU` ([`AUMID_KEY`]:
+/// `DisplayName`, `IconUri`), so uninstalled builds show toasts too; `install.ps1`'s Start-menu shortcut carries the
+/// same id (M5.B2).
+pub const AUMID: &str = "zookeepr.app";
+/// The `HKCU` key registering [`AUMID`].
+pub const AUMID_KEY: &str = r"Software\Classes\AppUserModelId\zookeepr.app";
+/// The app name a toast shows (the AUMID's `DisplayName`, the freedesktop `app_name`).
+pub const APP_NAME: &str = crate::vm::tray::TITLE;
+/// `limits.notify_rate_limit_s`, in ms.
+pub const RATE_LIMIT_MS: u64 = 5_000;
+/// Clicks resolve for this many recent toasts; older ones have long left the screen.
+pub const KEPT: usize = 64;
+
+/// What raised a toast.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Blocked,
+    Error,
+    Done,
+    /// A `notify` event.
+    Notify,
+}
+
+impl Kind {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Kind::Blocked => "blocked",
+            Kind::Error => "error",
+            Kind::Done => "done",
+            Kind::Notify => "notify",
+        }
+    }
+}
+
+/// How the toast shows the Huddle image (D28a); the recorded platform call names it (AC-TRAY-19).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Route {
+    /// Windows: the registry AUMID's `IconUri`; the toast sets no `appLogoOverride`.
+    AumidIconUri,
+    /// Windows: the toast's `appLogoOverride` image.
+    AppLogoOverride,
+    /// Linux: the `org.freedesktop.Notifications` `app_icon`.
+    FdoAppIcon,
+}
+
+impl Route {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Route::AumidIconUri => "aumid_icon_uri",
+            Route::AppLogoOverride => "app_logo_override",
+            Route::FdoAppIcon => "fdo_app_icon",
+        }
+    }
+}
+
+/// The Windows route: the registry `IconUri` when it is verified, else `appLogoOverride`.
+pub const fn windows_route(icon_uri_verified: bool) -> Route {
+    if icon_uri_verified {
+        Route::AumidIconUri
+    } else {
+        Route::AppLogoOverride
+    }
+}
+
+/// Whether the AUMID's `IconUri` is the Huddle image: the value read back (`read`) is `icon`, which exists.
+pub fn icon_uri_verified(read: Option<&str>, icon: &str, exists: bool) -> bool {
+    exists && read == Some(icon)
+}
+
+/// One toast, the payload every platform shows (AC-TRAY-17).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Toast {
+    /// Identifies the toast in a click.
+    pub id: u64,
+    pub kind: Kind,
+    pub env: String,
+    pub terminal: Option<String>,
+    pub title: String,
+    pub body: String,
+    pub attribution: Option<String>,
+    pub route: Route,
+}
+
+/// What the app knows when an event arrives.
+#[derive(Clone, Copy, Debug)]
+pub struct Facts<'a> {
+    /// `notify.os_toasts`.
+    pub enabled: bool,
+    /// The terminal's tab is shown in the focused window.
+    pub watched: bool,
+    pub now_ms: u64,
+    /// The terminal's session, when the app lists it.
+    pub session: Option<&'a Session>,
+}
+
+impl Facts<'_> {
+    fn quiet(&self) -> bool {
+        !self.enabled || self.watched
+    }
+}
+
+/// `copy.toast_title_blocked`, `toast_title_error`, `toast_title_done` with `{worktree}` = the session's label.
+fn title(reason: AttentionReason, label: &str) -> String {
+    match reason {
+        AttentionReason::Blocked => format!("{label} needs input"),
+        AttentionReason::Error => format!("{label} hit an error"),
+        AttentionReason::Done => format!("{label} is done"),
+    }
+}
+
+/// `copy.toast_body`: the sanitized status message, else the tab title, else the program's name.
+fn body(session: &Session) -> String {
+    session
+        .msg
+        .clone()
+        .or_else(|| Some(sanitize_msg(&session.title)).filter(|t| !t.is_empty()))
+        .unwrap_or_else(|| session.harness.name().to_owned())
+}
+
+/// `copy.toast_attribution` (`{harness} · {project} · {env}`); a terminal outside every project has no project.
+fn attribution(session: &Session) -> String {
+    let mut parts = vec![session.harness.name().to_owned()];
+    parts.extend(session.project_name.as_deref().map(sanitize_msg));
+    parts.push(sanitize_msg(&session.env_label));
+    parts.join(DOT)
+}
+
+/// The toasts raised so far: ids, the per-terminal limit for `notify`, and the click targets of recent toasts.
+#[derive(Clone, Debug)]
+pub struct Notifier {
+    route: Route,
+    next: u64,
+    /// The last toast of each `(env, terminal)`.
+    last: HashMap<(String, Option<String>), u64>,
+    /// `(id, env, terminal)` of the last [`KEPT`] toasts.
+    shown: VecDeque<(u64, String, Option<String>)>,
+}
+
+impl Notifier {
+    pub fn new(route: Route) -> Notifier {
+        Notifier {
+            route,
+            next: 0,
+            last: HashMap::new(),
+            shown: VecDeque::new(),
+        }
+    }
+
+    /// The toast for the daemon's `attention` event in `env`, unless toasts are off, the tab is watched or the
+    /// terminal is not listed.
+    pub fn on_attention(&mut self, env: &str, attention: &Attention, facts: Facts<'_>) -> Option<Toast> {
+        if facts.quiet() {
+            return None;
+        }
+        let session = facts.session?;
+        let kind = match attention.reason {
+            AttentionReason::Blocked => Kind::Blocked,
+            AttentionReason::Error => Kind::Error,
+            AttentionReason::Done => Kind::Done,
+        };
+        let payload = Payload {
+            kind,
+            title: title(attention.reason, &sanitize_msg(&session.label)),
+            body: body(session),
+            attribution: Some(attribution(session)),
+        };
+        Some(self.raise(env, Some(attention.terminal.as_str()), payload, facts.now_ms))
+    }
+
+    /// The toast for a `notify` event in `env`: its title (else the session's label, else the app name) and body,
+    /// unless toasts are off, the tab is watched or its terminal had a toast less than 5 s ago.
+    pub fn on_notify(&mut self, env: &str, notify: &Notify, facts: Facts<'_>) -> Option<Toast> {
+        let terminal = notify.terminal.as_ref().map(|t| t.as_str());
+        let key = (env.to_owned(), terminal.map(str::to_owned));
+        let limited = self
+            .last
+            .get(&key)
+            .is_some_and(|&at| facts.now_ms.saturating_sub(at) < RATE_LIMIT_MS);
+        if facts.quiet() || limited {
+            return None;
+        }
+        let title = notify
+            .title
+            .as_deref()
+            .map(sanitize_msg)
+            .filter(|t| !t.is_empty())
+            .or_else(|| facts.session.map(|s| sanitize_msg(&s.label)))
+            .unwrap_or_else(|| APP_NAME.to_owned());
+        let payload = Payload {
+            kind: Kind::Notify,
+            title,
+            body: sanitize_msg(&notify.body),
+            attribution: facts.session.map(attribution),
+        };
+        Some(self.raise(env, terminal, payload, facts.now_ms))
+    }
+
+    fn raise(&mut self, env: &str, terminal: Option<&str>, payload: Payload, now_ms: u64) -> Toast {
+        self.next += 1;
+        let terminal = terminal.map(str::to_owned);
+        self.last.insert((env.to_owned(), terminal.clone()), now_ms);
+        if self.shown.len() == KEPT {
+            self.shown.pop_front();
+        }
+        self.shown.push_back((self.next, env.to_owned(), terminal.clone()));
+        Toast {
+            id: self.next,
+            kind: payload.kind,
+            env: env.to_owned(),
+            terminal,
+            title: payload.title,
+            body: payload.body,
+            attribution: payload.attribution,
+            route: self.route,
+        }
+    }
+
+    /// The `(env, terminal)` toast `id` was raised for, while it is one of the last [`KEPT`].
+    pub fn clicked(&self, id: u64) -> Option<(&str, Option<&str>)> {
+        self.shown
+            .iter()
+            .find(|(shown, _, _)| *shown == id)
+            .map(|(_, env, terminal)| (env.as_str(), terminal.as_deref()))
+    }
+}
+
+struct Payload {
+    kind: Kind,
+    title: String,
+    body: String,
+    attribution: Option<String>,
+}
+
+/// Where a click on a toast for `(env, terminal)` goes: the terminal's place in the current lists.
+pub fn click_target(env: &str, terminal: Option<&str>, sessions: &[Session]) -> Option<Target> {
+    let terminal = terminal?;
+    sessions
+        .iter()
+        .find(|s| s.env == env && s.tab == terminal)
+        .map(Target::of)
+}
+
+#[cfg(test)]
+#[path = "attention_tests.rs"]
+mod tests;

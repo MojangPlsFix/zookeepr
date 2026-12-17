@@ -26,6 +26,18 @@ pub struct Target {
     pub tab: String,
 }
 
+impl Target {
+    /// The place of `session`: its environment, project, worktree and tab.
+    pub fn of(session: &Session) -> Target {
+        Target {
+            env: session.env.clone(),
+            project: session.project.clone(),
+            worktree: session.worktree.clone(),
+            tab: session.tab.clone(),
+        }
+    }
+}
+
 /// A jump into an environment that has not connected yet (a stopped distro, AC-PAL-18): the target is kept through
 /// the start confirmation and until the environment's lists arrive, then the jump is made.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -139,15 +151,7 @@ impl GoToSession {
         let mut jump = GoToSession::default();
         for session in sessions {
             jump.items.push(item(session, now_ms));
-            jump.targets.push((
-                key(session),
-                Target {
-                    env: session.env.clone(),
-                    project: session.project.clone(),
-                    worktree: session.worktree.clone(),
-                    tab: session.tab.clone(),
-                },
-            ));
+            jump.targets.push((key(session), Target::of(session)));
         }
         jump
     }

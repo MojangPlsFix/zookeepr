@@ -2,7 +2,8 @@
 //! (INT-15, E2E-16). It plays the desktop's tray host, a fake `org.kde.StatusNotifierWatcher` that can go away and
 //! come back, and clicks the app's StatusNotifierItem menu as a user would. An app launched with [`FakeSessionBus::env`]
 //! shows its real tray on this bus instead of the recorded one. It also plays the desktop's notification server, a
-//! fake `org.freedesktop.Notifications` that records every `Notify` call (AC-NOTIF-16).
+//! fake `org.freedesktop.Notifications` that records every `Notify` call (AC-NOTIF-16) and clicks notifications
+//! (`ActionInvoked`, AC-NOTIF-17).
 //!
 //! `dbus-daemon` is a capability (`dbus`): [`FakeSessionBus::start`] returns `None` without it, and panics instead
 //! when the job declares `dbus` in `ZOOKEEPR_TEST_CAPS`.
@@ -29,8 +30,8 @@ pub struct FakeSessionBus {
     /// The watcher's connection while a tray host is present.
     watcher: Option<Connection>,
     items: Arc<Mutex<Vec<String>>>,
-    /// The notification server's connection (kept to keep the name owned).
-    _notifications: Connection,
+    /// The notification server's connection: it owns the name and sends the server's signals.
+    notifications: Connection,
     notified: Arc<Mutex<Vec<NotifyCall>>>,
 }
 
@@ -165,7 +166,7 @@ impl FakeSessionBus {
             client,
             watcher: None,
             items: Arc::default(),
-            _notifications: notifications,
+            notifications,
             notified,
         };
         bus.add_host();
@@ -205,6 +206,20 @@ impl FakeSessionBus {
     /// Every `Notify` call so far, in order.
     pub fn notify_calls(&self) -> Vec<NotifyCall> {
         self.notified.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// The user clicks notification `id` (`action` `default`) or one of its buttons: the server's broadcast
+    /// `ActionInvoked(id, action)` (AC-NOTIF-17).
+    pub fn invoke_action(&self, id: u32, action: &str) {
+        self.notifications
+            .emit_signal(
+                None::<()>,
+                "/org/freedesktop/Notifications",
+                "org.freedesktop.Notifications",
+                "ActionInvoked",
+                &(id, action),
+            )
+            .must("ActionInvoked");
     }
 
     /// Every item registration so far, in order (an item registers again with each new host).

@@ -433,8 +433,11 @@ impl RootView {
                 }
             }
             Update::Failed(message) => eprintln!("zookeepr-app: {message}"),
-            // Desktop notifications and the attention badge are the UI's to show; the updates arrive for it.
-            Update::Notify(_) | Update::Attention(_) => {}
+            // OS notifications (M3.U9); the attention badges follow the status records instead.
+            update @ (Update::Notify(_) | Update::Attention(_)) => {
+                let focused = window.is_window_active();
+                self.raise_toast(env, &update, focused, cx);
+            }
             update @ (Update::WorktreeCreated { .. }
             | Update::WorktreeCreateFailed { .. }
             | Update::WorktreeRemoved { .. }

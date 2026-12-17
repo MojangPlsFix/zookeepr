@@ -1074,7 +1074,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - **Windows route.** A verified registry AUMID `IconUri` (Huddle) is used first; the toast then carries no `appLogoOverride`. If `IconUri` cannot be verified, the toast carries `appLogoOverride` pointing at `icons\zookeepr-toast.png`. A unit test asserts the selected route for both injected registry states. On a clean Windows 11 VM after install, the toast shows the Huddle image and the app name "zookeepr" from the AUMID shortcut, and the Start-menu shortcut keeps the "On the terminal" icon.
   - **Linux route.** The `org.freedesktop.Notifications` `Notify` call carries the Huddle icon as `app_icon` (not `image-data`), with the template's title and attribution.
 - **Verify:** unit (Windows route selection, injected registry facts); manual (checklist: install → spawn a blocking agent → close window to tray → toast shows Huddle image and name "zookeepr"; status `human-pending` until recorded); integration (Linux: a D-Bus mock records `app_icon`, summary and body)
-- **Test:** `crates/zookeepr-app/src/notify.rs::tests::windows_toast_route_iconuri_then_override`; `docs/checklists/release-evidence.md::toast-icon`; `crates/zookeepr-app/tests/notify_dbus.rs::notify_carries_huddle_app_icon_and_template`
+- **Test:** `crates/zookeepr-app/src/vm/attention.rs::tests::ac_tray_19_windows_toast_route_iconuri_then_override`; `docs/checklists/release-evidence.md::toast-icon`; `crates/zookeepr-app/tests/notify_dbus.rs::ac_tray_15_18_21_tray_only_toast_and_click_open_the_exact_tab`
 - **Source:** D28a, D30; PLAN Risk 0c
 - **Milestone:** M5
 
@@ -1569,7 +1569,7 @@ The method, profiles (P1 potato, P2 software), fixtures, warm/cold definitions a
 | `crates/zookeepr-app/tests/smoke_identity.rs` | PKG-16 | M5.B4 |
 | `crates/zookeepr-app/tests/notify_dbus.rs` | PKG-10 | M3.U9 |
 | `crates/zookeepr-app/src/font_files.rs` (unit) | LIC-10 | M1.U1 |
-| `crates/zookeepr-app/src/notify.rs` (unit) | PKG-10 | M3.U9 |
+| `crates/zookeepr-app/src/vm/attention.rs` (unit) | PKG-10 | M3.U9 |
 | `justfile` recipes `boundary-check`, `ci-lint`, `fetch-selftest`, `icons-check`, `licenses-check`, `notices-check` | BUILD-02, BUILD-04, BUILD-08, BUILD-09, BUILD-10, BUILD-18, PKG-22, LIC-01, LIC-03, LIC-05, LIC-06 (hashes), LIC-07, LIC-08, LIC-09, LIC-02 | M0.B4, M0.B6, M0.B7 (licences), M1.X7 and M1.B1 (testkit boundary rule, E2E `ci-lint` rules), M4.O1 (Orca rule), M5.B3, M5.B5 (icons) |
 | `justfile` recipes `test-unit`, `test-int`, `e2e`, `e2e-build`, `e2e-acs`, `e2e-artifacts`, `e2e-coverage`, `e2e-wsl` (test entry points, not criteria) | the journey and suite mapping of `docs/testing/E2E.md` §7 | M1.X7 (`e2e-coverage`: M2; `e2e-wsl`: M3.B2) |
 | `ci/test-hook-names.txt` and `justfile` recipe `no-test-hooks` | BUILD-19; AC-ENV-18 in `core.md` | M1.X7 (`release.yml` reads it: M5.B1) |

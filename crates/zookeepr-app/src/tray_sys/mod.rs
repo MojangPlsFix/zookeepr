@@ -24,6 +24,8 @@ pub enum TrayEvent {
     Command(TrayCommand),
     /// The tray host appeared or went away.
     Host(TrayHost),
+    /// The user clicked the OS notification with this id (`notify_sys`, M3.U9).
+    Toast(u64),
 }
 
 /// Receives [`TrayEvent`]s on the tray's own thread.

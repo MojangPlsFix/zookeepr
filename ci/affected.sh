@@ -58,7 +58,7 @@ for f in "${files[@]}"; do
     esac
     # Windows-specific code: prove it natively (ci/win.sh), not only through the cross clippy.
     case $f in
-        *windows*|*/win_*|*/wsl*|*conpty*|*/tray_sys/*|*/dozen.rs|crates/zookeepr/src/ipc/platform/*|crates/zookeepr-testkit/src/sys_windows*|crates/zookeepr-testkit/src/probe/*)
+        *windows*|*/win_*|*/wsl*|*conpty*|*/tray_sys/*|*/notify_sys/*|*/dozen.rs|crates/zookeepr/src/ipc/platform/*|crates/zookeepr-testkit/src/sys_windows*|crates/zookeepr-testkit/src/probe/*)
             windows=1 ;;
     esac
 done

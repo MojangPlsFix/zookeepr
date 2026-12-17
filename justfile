@@ -190,7 +190,7 @@ test-int *args:
         [INT-12]='projects_folder|projects_git|project_metadata|project_order|git_status|git_refresh_e2e|no_fs_watchers|worktree_create|worktree_remove|worktree_cli_e2e|worktree_agent|repo_inertness'
         [INT-13]='wsl_deploy|int_wsl_deploy|bridge|wsl_keepalive|env_probe|wsl_paths_state'
         [INT-14]='usage_reporter|usage_http|security_network|usage_e2e'
-        [INT-15]='tray_lifecycle|single_instance|autostart|autostart_windows|smoke_identity|env_snapshot|unc_routing'
+        [INT-15]='tray_lifecycle|notify_dbus|single_instance|autostart|autostart_windows|smoke_identity|env_snapshot|unc_routing'
         [INT-16]='pty_conpty|windows_security|uds_windows|git_windows|layout_fs|smoke'
         [core]='lifecycle_daemon|daemon_lifecycle|autostart|launch|launch_systemd|serve_lock|bridge|bridge_eof|detach_linux|bootstrap|upgrade|isolation|int_isolation|protocol|app_routing|idle_timers|persistence|persist_faults'
         [pty]='pty_unix|term_session|term_events|attach_e2e|attach_repaint|resize_owner|shell_integration|probe_replies|vt_events|pty_probe|input_admission|input_queue|backpressure'
@@ -199,7 +199,7 @@ test-int *args:
         [agent]='agent_launch|fast_status_replay|agent_status_e2e|codex_session|resume_e2e|notify_timeline'
         [usage]='usage_reporter|usage_http|security_network|usage_e2e'
         [wsl]='wsl_deploy|int_wsl_deploy|bridge|wsl_keepalive|env_probe|wsl_paths_state'
-        [app]='tray_lifecycle|single_instance|autostart|autostart_windows|smoke_identity|env_snapshot|unc_routing'
+        [app]='tray_lifecycle|notify_dbus|single_instance|autostart|autostart_windows|smoke_identity|env_snapshot|unc_routing'
     )
     filters=() extra=()
     set -- {{ args }}

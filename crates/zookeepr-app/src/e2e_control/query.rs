@@ -135,7 +135,7 @@ impl Driver {
             "host": host == TrayHost::Present,
             "icon": !self.exited.get(),
         });
-        state["toasts"] = json!([]);
+        state["toasts"] = Value::Array(self.toasts.borrow().clone());
         state["platform_log"] = Value::Array(self.platform_log.borrow().clone());
         state["exiting"] = json!(exiting);
         state

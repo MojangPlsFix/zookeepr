@@ -91,6 +91,7 @@ exclude_globs = [                      # out of scope (D18a); exclusion wins ove
   "crates/zookeepr-app/src/e2e_control/**",    # its query snapshot (IO shell over the app state)
   "crates/zookeepr-app/src/wsl_deploy.rs",    # WSL deploy IO shell (wsl.exe pipe, stdin bytes); plan in vm/deploy.rs
   "crates/zookeepr-app/src/tray_sys/**",   # tray icon and Run value IO (Shell_NotifyIconW, StatusNotifierItem over D-Bus); decisions live in vm/tray.rs and vm/autostart.rs
+  "crates/zookeepr-app/src/notify_sys/**", # OS notification IO (WinRT toasts, org.freedesktop.Notifications over D-Bus); decisions live in vm/attention.rs and vm/toast.rs
   "crates/zookeepr-app/src/dozen.rs",      # process bootstrap: WSL-only self re-exec (D25a)
   "**/build.rs",                           # build scripts
   "crates/*/src/main.rs",                  # entry points hand off to modules

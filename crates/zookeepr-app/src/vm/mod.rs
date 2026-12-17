@@ -4,6 +4,7 @@
 
 pub mod agents;
 pub mod attach_plan;
+pub mod attention;
 pub mod autostart;
 pub mod boot;
 pub mod close;
@@ -34,6 +35,7 @@ pub mod status;
 pub mod tabs;
 pub mod terminal_input;
 pub mod text_edit;
+pub mod toast;
 pub mod tray;
 pub mod tree;
 pub mod ui_state;

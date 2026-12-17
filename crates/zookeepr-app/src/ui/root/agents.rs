@@ -44,6 +44,8 @@ pub(super) struct Lists {
     pub(super) jump: Jump,
     /// The minute tick, running while the window is focused.
     tick: Option<Task<()>>,
+    /// The tab a notification click opens once the window it asked for is bound (tray-only, M3.U9).
+    pub(super) toast_jump: Option<Target>,
 }
 
 impl Lists {
@@ -59,6 +61,7 @@ impl Lists {
             go_to: None,
             jump: Jump::default(),
             tick: None,
+            toast_jump: None,
         }
     }
 }
@@ -203,7 +206,7 @@ impl RootView {
             PanelEvent::Open { env, tab } => {
                 let target = self.sessions_now(cx).into_iter().find(|s| s.env == env && s.tab == tab);
                 if let Some(s) = target {
-                    self.open_session(target_of(&s), window, cx);
+                    self.open_session(Target::of(&s), window, cx);
                 }
             }
             PanelEvent::MoreAttention => {

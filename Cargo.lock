@@ -7195,6 +7195,7 @@ dependencies = [
  "tracing-subscriber",
  "ttf-parser",
  "unicode-segmentation",
+ "windows 0.62.2",
  "windows-sys 0.61.2",
  "zbus 5.19.0",
  "zookeepr-proto",

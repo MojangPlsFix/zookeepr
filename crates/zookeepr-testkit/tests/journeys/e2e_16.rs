@@ -3,7 +3,8 @@
 //!
 //! Linux runs the app's real StatusNotifierItem on a `FakeSessionBus` (with its watcher for the tray-host steps,
 //! without it for the no-host step); Windows uses the recorded tray. The daemon runs on the virtual clock, so idle
-//! exit is a `clock.advance`. The "no notification after Quit" check (AC-TRAY-21) arrives with notifications (M3).
+//! exit is a `clock.advance`. After Quit, a fake `claude` agent going blocked raises no notification on the bus
+//! (AC-TRAY-21).
 
 use std::process::Stdio;
 use std::time::{Duration, Instant};
@@ -11,11 +12,13 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use zookeepr_testkit::app_driver::AppDriver;
 use zookeepr_testkit::wire::RawConn;
-use zookeepr_testkit::{Instance, PATIENCE, TestApp, eventually, journey, procs, zk_journey};
+use zookeepr_testkit::{Instance, PATIENCE, TestApp, eventually, journey, procs, wait_for, zk_journey};
 
 use super::app_steps::{connected, copy, new_shell_tab};
 
 const TWO_SECONDS: Duration = Duration::from_secs(2);
+/// Long enough for a notification to arrive if one were raised.
+const QUIET: Duration = Duration::from_millis(100);
 
 /// The variables that put the app's tray on the fake session bus (Linux); none on Windows.
 #[cfg(target_os = "linux")]
@@ -80,7 +83,9 @@ fn assert_quits(app: &mut AppDriver) {
 zk_journey! {
     id = "E2E-16", milestone = "M2", platforms = "linux,windows", tier = "fast",
     fn e2e_16_lifecycle_quit(j) {
-        let inst = j.instance(|b| b.virtual_clock());
+        let inst = j.instance(|b| b.virtual_clock().fake_harnesses(&["claude"]));
+        inst.fake().plan("[default]\nscript = \"ctl.zkfake\"\n");
+        inst.fake().script("ctl.zkfake", "wait ctl\n");
         #[cfg(target_os = "linux")]
         let mut bus = Bus::start().expect("E2E-16 needs dbus-daemon for the tray host");
         #[cfg(target_os = "linux")]
@@ -159,6 +164,37 @@ zk_journey! {
                 assert_eq!(after.core_status()["app_attached"], false);
             },
         );
+
+        j.step("after Quit, a blocked agent raises no notification", &["AC-TRAY-21"], || {
+            let cwd = inst.path("src/claude");
+            std::fs::create_dir_all(&cwd).expect("agent dir");
+            let spawned = inst
+                .cli()
+                .args(["agent", "spawn", "claude", "--cwd", cwd.to_str().expect("UTF-8")])
+                .run()
+                .assert_ok()
+                .clone();
+            let t = spawned["terminal"]["id"].as_str().expect("terminal id").to_owned();
+            let launch = wait_for("the fake launch", PATIENCE, || {
+                inst.fake()
+                    .launches()
+                    .into_iter()
+                    .find(|l| l["env"]["ZOOKEEPR_TERMINAL_ID"] == t.as_str())
+            });
+            inst.fake()
+                .ctl(launch["pid"].as_u64().expect("pid"))
+                .send("emit 7501 state=blocked msg=\"Allow edit to docs/PLAN.md?\"");
+            wait_for("the agent blocked", PATIENCE, || {
+                let list = inst.cli().args(["terminal", "list"]).run().assert_ok().clone();
+                list.as_array()?
+                    .iter()
+                    .any(|x| x["id"] == t.as_str() && x["status"]["word"] == "blocked")
+                    .then_some(())
+            });
+            std::thread::sleep(QUIET);
+            #[cfg(target_os = "linux")]
+            assert_eq!(bus.notify_calls(), [], "no Notify after Quit");
+        });
 
         j.step(
             "Quit and stop all: the core gets core.stop, terminals are stopped/user, the core and app exit",
