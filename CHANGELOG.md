@@ -62,6 +62,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Chrome icons (rail environments, search and settings, harness icons, tree folders and chevrons, `+`, `⋯`, `×`,
+  Hide/Show panel, caption buttons, usage providers, status glyphs) are drawn from SVG instead of the icon font, so
+  they stay sharp and anti-aliased at 125 % and 150 % display scaling. Shapes and sizes are unchanged.
 - Closing the palette, the Edit modal or a dialog returns focus to the control that opened it (a rail button, a
   tab, the tree), not always to the terminal.
 - Hidden tabs use less memory: a tab you switch away from drops its drawn rows at once and, after 10 s hidden,
@@ -77,6 +80,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - The working spinner no longer skips a step when the window redraws at the moment it was due to turn.
+- The working spinner turns in place: the arc stays on one circle inside its 14 px box instead of swinging around
+  it. It steps eight times a second wherever it is drawn (a glyph shown only in the Agents list used to wait for
+  some other redraw), and in an unfocused window it holds still instead of jumping a few steps each time the
+  terminal output redrew the window.
+- Dragging the panel edge or a section splitter keeps the resize cursor for the whole drag, also past the size
+  limits or over the terminal, and nothing under the pointer reacts while the button is held (no row hover, no
+  mouse report to a terminal program).
 - A tab no longer freezes after a burst of output the app could not keep up with. When the app fell far enough
   behind that the core repainted the tab, the output it had received but not yet shown was never acknowledged, so
   each such repaint left less room for new output until the tab stopped updating (its program still ran).

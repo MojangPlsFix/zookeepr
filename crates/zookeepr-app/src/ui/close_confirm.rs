@@ -12,9 +12,11 @@ use gpui::{
     px,
 };
 
+use crate::icons::Icon;
 use crate::ui::motion::{Slide, open_offset};
 use crate::ui::{
     fonts::ui_font,
+    icons::icon,
     test_ids::{ui_focus_id, ui_id},
     theme,
 };
@@ -34,8 +36,7 @@ const BUTTON_PADDING_X: f32 = 12.0;
 const OPTION_MARGIN_TOP: f32 = 12.0;
 const OPTION_BOX: f32 = 14.0;
 const OPTION_GAP: f32 = 8.0;
-/// `status.done.glyph`: codicon check, the checked mark.
-const CHECK_GLYPH: char = '\u{eab2}';
+/// The checked mark (`icons.check`, `status.done.glyph`) size.
 const CHECK_SIZE: f32 = 12.0;
 /// `type.roles.dialog_title` / `dialog_body` / `button`.
 const TITLE_SIZE: f32 = 15.0;
@@ -118,9 +119,11 @@ impl ConfirmView {
             .border(px(theme::HAIRLINE))
             .border_color(if focused { theme::FG_STRONG } else { theme::LINE_STRONG })
             .rounded(px(theme::RADIUS_MAX))
-            .text_size(px(CHECK_SIZE))
-            .text_color(theme::FG_STRONG)
-            .children(self.state.checked().then(|| CHECK_GLYPH.to_string()));
+            .children(
+                self.state
+                    .checked()
+                    .then(|| icon(Icon::Check, CHECK_SIZE, theme::FG_STRONG)),
+            );
         ui_focus_id(
             div()
                 .id("dialog.option")

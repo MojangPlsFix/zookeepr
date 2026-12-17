@@ -47,7 +47,6 @@ use crate::conn::env::{EnvConn, Update};
 use crate::conn::{Inbox, Incoming, Wire};
 use crate::ui::{
     close_confirm::ConfirmView,
-    fonts,
     palette::PaletteView,
     projects::{ProjectsEvent, ProjectsView},
     rail::Rail,
@@ -58,7 +57,7 @@ use crate::ui::{
     window::AppConfig,
 };
 use crate::vm::close::{ExitOutcome, QuitProgress, QuitStop, StopResult, on_exit};
-use crate::vm::conn_state::{Banner, DISCONNECTED_GLYPH, Phase, ViewInput, view_for};
+use crate::vm::conn_state::{Banner, Phase, ViewInput, view_for};
 use crate::vm::env_chooser::{Chooser, StartPrompt};
 use crate::vm::jump::GoToProject;
 use crate::vm::keymap::Keymap;
@@ -124,8 +123,6 @@ pub const TERM_PADDING_Y: f32 = 12.0;
 pub const TERM_PADDING_X: f32 = 16.0;
 /// `metrics.icon_box`.
 pub const ICON_BOX: f32 = 14.0;
-/// `icons.panel_toggle`: Hide/Show panel (Symbols Nerd Font).
-pub const PANEL_TOGGLE_ICON: char = '\u{ebf3}';
 /// The `type.roles.panel_head` size, the chrome default.
 const UI_TEXT_SIZE: f32 = 13.0;
 /// The `sidebar.toggle` action id (PLAN §Keybindings).

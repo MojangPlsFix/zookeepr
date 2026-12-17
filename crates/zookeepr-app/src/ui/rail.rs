@@ -18,8 +18,10 @@ use gpui::{
 };
 
 use crate::{
+    icons::Icon,
     ui::{
         fonts::{tabular_font, ui_font},
+        icons,
         root::UiZoom,
         test_ids::{ui_focus_id, ui_id},
         theme::{self, Color, RowState},
@@ -30,7 +32,7 @@ use crate::{
         PADDING_TOP, RailModel, Stop, Tone, Tooltip, USAGE_BUTTON_HEIGHT, USAGE_BUTTON_WIDTH, USAGE_GAP, USAGE_ICON,
         WIDTH,
     },
-    vm::usage::{provider_glyph, provider_id},
+    vm::usage::{provider_icon, provider_id},
 };
 
 pub use crate::vm::rail::RailAction;
@@ -202,23 +204,8 @@ impl Rail {
         ui_focus_id(button, id, focused).into_any_element()
     }
 
-    fn icon(glyph: char, size: f32, tone: Tone, id: String) -> AnyElement {
-        ui_id(
-            div()
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .w(px(size))
-                .h(px(size))
-                .font(ui_font(400))
-                .text_size(px(size))
-                .line_height(px(size))
-                .text_color(tone_color(tone))
-                .child(glyph.to_string()),
-            id,
-        )
-        .into_any_element()
+    fn icon(icon: Icon, size: f32, tone: Tone, id: String) -> AnyElement {
+        ui_id(icons::icon(icon, size, tone_color(tone)), id).into_any_element()
     }
 
     fn env_buttons(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -227,7 +214,7 @@ impl Rail {
         envs.into_iter()
             .map(|env| {
                 let mut content = vec![Self::icon(
-                    env.icon.glyph(),
+                    env.icon.icon(),
                     ENV_ICON,
                     env.tone(),
                     format!("rail.env.icon:{}", env.id),
@@ -271,7 +258,7 @@ impl Rail {
             .into_iter()
             .map(|u| {
                 let mut content = vec![Self::icon(
-                    provider_glyph(u.provider),
+                    provider_icon(u.provider),
                     USAGE_ICON,
                     u.icon_tone,
                     format!("rail.usage.icon:{}", provider_id(u.provider)),
@@ -305,22 +292,18 @@ impl Rail {
             .collect()
     }
 
-    fn simple_button(&self, stop: Stop, glyph: char, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn simple_button(&self, stop: Stop, glyph: Icon, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let icon = Self::icon(glyph, ENV_ICON, Tone::Muted, format!("{}.icon", stop.element_id()));
         self.button(stop, (BUTTON, BUTTON), false, vec![icon], window, cx)
     }
 }
 
-/// `ui-spec [icons] search` and `config`.
-const SEARCH_GLYPH: char = '\u{ea6d}';
-const CONFIG_GLYPH: char = '\u{eb51}';
-
 impl Render for Rail {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let envs = self.env_buttons(window, cx);
         let usage = self.usage_buttons(window, cx);
-        let search = self.simple_button(Stop::Search, SEARCH_GLYPH, window, cx);
-        let config = self.simple_button(Stop::Config, CONFIG_GLYPH, window, cx);
+        let search = self.simple_button(Stop::Search, Icon::Search, window, cx);
+        let config = self.simple_button(Stop::Config, Icon::Config, window, cx);
 
         // Bottom groups: search, the usage group (absent until a reading exists), settings.
         let mut groups: Vec<AnyElement> = vec![search];

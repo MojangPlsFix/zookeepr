@@ -704,7 +704,7 @@ mod tests {
     use zookeepr_proto::mgmt::StartClass;
 
     use super::*;
-    use crate::core::info::{BUILD, env_info};
+    use crate::core::info::{VERSION, env_info};
 
     struct Temp(PathBuf);
 
@@ -814,7 +814,7 @@ mod tests {
             .expect("free");
         let info = DaemonInfo {
             proto: 1,
-            build: BUILD.to_owned(),
+            build: VERSION.to_owned(),
             pid: 1,
             started_ms: 0,
             env: env_info(zookeepr_proto::layout::Platform::Linux, None, "/", None, 0),

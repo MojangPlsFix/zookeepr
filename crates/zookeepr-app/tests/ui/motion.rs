@@ -4,8 +4,6 @@
 
 use std::time::Duration;
 
-use zookeepr_app::vm::ui_state::SAVE_DEBOUNCE_MS;
-
 use crate::harness::{Backend, Scenario, Spec, case, render::Driver};
 use crate::tree::root_of;
 
@@ -35,11 +33,16 @@ fn run(driver: &mut Driver, action: &str) {
     assert!(ran, "{action} runs");
 }
 
-/// The toggle's `ui.json` save waits `SAVE_DEBOUNCE_MS`; past it, the app is idle: no timer, no frame.
+/// Lets one-shot timers run out (the toggle's `ui.json` save, others the scene arms whatever the slides do; the
+/// scene's own idle budget is AC-PERF-01's), then nothing may be left: a slide that kept its frames running would
+/// still be armed, and requested frames show.
 fn settle_then_idle(driver: &mut Driver) {
-    driver.advance(Duration::from_millis(SAVE_DEBOUNCE_MS));
+    driver.advance(SETTLE);
     driver.assert_idle_quiescent(1);
 }
+
+/// Longer than any one-shot timer of the scene.
+const SETTLE: Duration = Duration::from_secs(30);
 
 /// `id`'s x, drawn or clipped away.
 fn x_of(driver: &mut Driver, id: &str) -> f32 {

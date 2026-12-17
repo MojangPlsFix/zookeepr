@@ -181,8 +181,9 @@ zk_journey! {
                 let exe = new.exe().expect("the new core's image");
                 let versioned = exe.parent().and_then(|d| d.file_name()).map(|n| n.to_string_lossy().into_owned());
                 assert!(
-                    exe.starts_with(&inst.layout().core) && versioned.is_some_and(|v| v.starts_with(&new.build)),
-                    "the new core runs from its versioned copy: {}",
+                    exe.starts_with(&inst.layout().core) && versioned == Some(new.build.replace('+', "-")),
+                    "the new core ({}) runs from its versioned copy: {}",
+                    new.build,
                     exe.display()
                 );
                 // D41 (AC-RESUME-08): the restart left the old core's terminals lost, the new core plans them `pending`

@@ -21,9 +21,11 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, StyledText, Window, div, prelude::FluentBuilder as _, px,
 };
 
+use crate::icons::Icon;
 use crate::ui::motion::{Slide, open_offset};
 use crate::ui::{
     fonts::{mono_font, ui_font},
+    icons,
     test_ids::{ui_focus_id, ui_id},
     text_input::{TextInput, TextInputEvent, TextInputStyle},
     theme::{self, Color},
@@ -242,18 +244,8 @@ fn spans(
 }
 
 /// A `colors.muted` icon in an `ICON_BOX` box.
-fn lead_icon(c: char) -> gpui::Div {
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(px(ICON_BOX))
-        .font(ui_font(400))
-        .text_size(px(ICON_BOX))
-        .line_height(px(ICON_BOX))
-        .text_color(theme::MUTED)
-        .child(c.to_string())
+fn lead_icon(asset: Icon) -> impl IntoElement {
+    icons::icon(asset, ICON_BOX, theme::MUTED)
 }
 
 fn row(item: &PaletteItem, ranked: &Ranked, selected: bool, cx: &mut Context<PaletteView>) -> impl IntoElement {
@@ -316,7 +308,8 @@ fn row(item: &PaletteItem, ranked: &Ranked, selected: bool, cx: &mut Context<Pal
     match item.lead {
         Lead::None => {}
         Lead::Blank => el = el.child(div().flex_none().size(px(ICON_BOX))),
-        Lead::Icon(c) => el = el.child(lead_icon(c)),
+        Lead::Icon(asset) => el = el.child(lead_icon(asset)),
+        Lead::Glyph(c) => el = el.child(icons::glyph(c, ICON_BOX, theme::MUTED)),
         // The status glyph slot (empty without a status, so titles align; AC-STAT-02), then the harness icon.
         Lead::Agent { status, icon } => {
             let slot = div()

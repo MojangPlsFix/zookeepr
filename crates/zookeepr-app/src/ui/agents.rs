@@ -16,8 +16,10 @@ use gpui::{
 };
 
 use crate::{
+    icons::Icon,
     ui::{
         fonts::{tabular_font, ui_font},
+        icons,
         root::UiZoom,
         status,
         tabs::tooltip,
@@ -211,18 +213,8 @@ fn header(title: &'static str, count: usize, id: &'static str, zoom: ZoomStep) -
 }
 
 /// A `colors.muted` icon in a `metrics.icon_box` box.
-fn icon(c: char) -> gpui::Div {
-    div()
-        .flex_none()
-        .size(px(ICON_BOX))
-        .flex()
-        .items_center()
-        .justify_center()
-        .font(ui_font(400))
-        .text_size(px(ICON_BOX))
-        .line_height(px(ICON_BOX))
-        .text_color(theme::MUTED)
-        .child(c.to_string())
+fn icon(asset: Icon) -> impl IntoElement {
+    icons::icon(asset, ICON_BOX, theme::MUTED)
 }
 
 /// The status glyph slot of row `row` (`panel.attention.row`, `panel.agents.row`): the glyph, or empty so labels
@@ -328,7 +320,7 @@ impl AttentionView {
             .flex()
             .items_center()
             .gap(px(ATT_WHO_GAP))
-            .child(icon(s.harness.glyph()))
+            .child(icon(s.harness.icon()))
             .child(
                 div()
                     .min_w_0()
@@ -628,7 +620,7 @@ impl AgentsView {
                     .mr(px(LEAD_MARGIN))
                     .child(glyph_slot(s, "panel.agents.row", cx)),
             )
-            .child(icon(s.harness.glyph()).mr(px(HARNESS_MARGIN)))
+            .child(div().flex_none().mr(px(HARNESS_MARGIN)).child(icon(s.harness.icon())))
             .child(
                 div()
                     .flex_1()

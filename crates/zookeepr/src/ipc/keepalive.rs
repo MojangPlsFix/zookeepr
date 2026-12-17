@@ -10,7 +10,7 @@ use zookeepr_proto::handshake::PROTO;
 use zookeepr_proto::msg::{DaemonMsg, decode_daemon_msg};
 
 use super::platform::{self, Stream};
-use crate::core::info::BUILD;
+use crate::core::info::VERSION;
 
 /// Exit code of every failure.
 const EXIT_FAIL: i32 = 3;
@@ -49,7 +49,7 @@ pub fn run() -> i32 {
         Ok(sock) => sock,
         Err(err) => return fail(&format!("no core is running at {} ({err})", layout.socket.display())),
     };
-    let hello = json!({"hello":{"proto":PROTO,"client":"keepalive","build":BUILD}}).to_string();
+    let hello = json!({"hello":{"proto":PROTO,"client":"keepalive","build":VERSION}}).to_string();
     if let Err(err) = write_frame(&mut sock, 0, Kind::Msg, hello.as_bytes()) {
         return fail(&format!("cannot say hello: {err}"));
     }

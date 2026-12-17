@@ -13,7 +13,7 @@ use serde_json::{Map, Value, json};
 use zookeepr_proto::model::{Choice, Icon, parse_icon};
 
 use crate::core::dispatch::{PROJECT_ADD, PROJECT_LIST, PROJECT_REMOVE, ProjectAdd, ProjectRemove};
-use crate::core::info::BUILD;
+use crate::core::info::VERSION;
 use crate::ipc::client::CoreCmd;
 
 /// The default `agent wait --timeout`, in seconds: under Claude's 2-min Bash default (PLAN §Command table).
@@ -25,7 +25,7 @@ pub const MAX_LINES: u32 = 2000;
 #[derive(Debug, Parser)]
 #[command(
     name = "zookeepr",
-    version = BUILD,
+    version = VERSION,
     about = "Control zookeepr's projects, worktrees, terminals and agents from the command line.",
     long_about = "Control zookeepr's projects, worktrees, terminals and agents from the command line.\n\n\
         Every command prints one JSON envelope on stdout: {\"ok\":true,\"result\":…} or \

@@ -1,5 +1,6 @@
 use super::*;
-use crate::vm::usage::provider_glyph;
+use crate::icons::Icon;
+use crate::vm::usage::provider_icon;
 
 fn spec() -> toml::Table {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/ui/ui-spec.toml");
@@ -19,11 +20,6 @@ fn num(t: &toml::Table, key: &str) -> f32 {
         toml::Value::Integer(i) => *i as f32,
         other => panic!("{key}: {other:?}"),
     }
-}
-
-fn glyph(icons: &toml::Table, key: &str) -> char {
-    let cp = u32::from_str_radix(icons[key].as_str().expect("codepoint"), 16).expect("hex codepoint");
-    char::from_u32(cp).expect("scalar value")
 }
 
 fn distro(name: &str, state: EnvState) -> Distro {
@@ -86,17 +82,13 @@ fn metrics_and_icons_equal_ui_spec() {
     let limits = table(&spec, "limits");
     assert_eq!(num(limits, "usage_warn_pct"), f32::from(USAGE_WARN_PCT));
     assert_eq!(num(limits, "usage_crit_pct"), f32::from(USAGE_CRIT_PCT));
-    let icons = table(&spec, "icons");
-    assert_eq!(glyph(icons, "env_windows"), EnvIcon::Windows.glyph());
-    assert_eq!(glyph(icons, "env_ubuntu"), EnvIcon::Ubuntu.glyph());
-    assert_eq!(glyph(icons, "env_arch"), EnvIcon::Arch.glyph());
-    assert_eq!(glyph(icons, "env_linux"), EnvIcon::Linux.glyph());
+    // `[icons]` assets by key (`icons::tests` pins each asset to its spec codepoint).
+    assert_eq!(EnvIcon::Windows.icon(), Icon::EnvWindows);
+    assert_eq!(EnvIcon::Ubuntu.icon(), Icon::EnvUbuntu);
+    assert_eq!(EnvIcon::Arch.icon(), Icon::EnvArch);
+    assert_eq!(EnvIcon::Linux.icon(), Icon::EnvLinux);
     for provider in Provider::ALL {
-        assert_eq!(
-            glyph(icons, provider_id(provider)),
-            provider_glyph(provider),
-            "{provider:?}"
-        );
+        assert_eq!(provider_icon(provider).key(), provider_id(provider), "{provider:?}");
     }
     assert_eq!(
         GROUP_SPACING, 12.0,

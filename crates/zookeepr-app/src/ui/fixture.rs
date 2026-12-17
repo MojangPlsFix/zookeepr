@@ -14,7 +14,7 @@ pub const FIRST_FRAME: &str = "s-first-frame";
 
 /// Opens the fixture window on the real platform and runs until it is closed.
 pub fn run(scenario: String) {
-    gpui_platform::application().run(move |cx: &mut App| {
+    crate::ui::icons::application().run(move |cx: &mut App| {
         if let Err(e) = fonts::register(cx.text_system()) {
             eprintln!("zookeepr-app: embedded fonts: {e:#}");
         }

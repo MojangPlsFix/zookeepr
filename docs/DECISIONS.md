@@ -59,7 +59,7 @@ Tags: **[user]** means the user decided it explicitly. **[default]** means a rec
 | D26 | Layout **C · Rail** (`docs/mockups/layout-c3.html`), chosen by the user from four mockups. **[user]** From left to right: a 44 px **environment rail** (one icon button per environment with an attention badge; stopped environments dimmed; at the bottom, search, settings and the usage icons), then a **resizable panel** (default 220 px, dragged by its edge, width persisted in `ui.json`) **[user]** for the selected environment, then the work column. The panel holds a search field, the Attention block, the PROJECTS tree and a compact AGENTS list. The work column is a **boxed tab strip** (option 02; on Windows it doubles as the titlebar) over **one terminal**. No splits, no right panel. The panel collapses; the rail stays. Mockup v2 reflects the user's second-round feedback. |
 | D27 | Theme: OLED, true `#000` everywhere, 1 px hairlines. Colour only marks state, always paired with a codicon glyph (set 01). **[user]** The status colours use the **"Signal" palette** **[user]**: working `#55c7ff`, blocked `#ffc044`, done `#65de9a`, idle `#a4a4a4`, error `#ff727c`, resuming `#c89aff`. Each is ≥ 7.9:1 on black, and every state is also distinguishable by its glyph. The idle glyph is the **thin circle** (U+EBB5). Worktrees with no agent show **no status glyph**. **[user]** **Working is animated** **[user]**: a **stepped spinning arc** (codicon `loading`, 8 positions per second). It is drawn only while visible, so a hidden or minimized window costs nothing. It respects the OS reduced-motion setting and `ui.reduce_motion`, and it is the only animation (amended 2026-12-17 **[user]**: plus two minimal slides, see User decisions 2026-12-17). Otherwise: no gradients, shadows or decorative motion. Modals and the palette **dim the background** (a black scrim). **[user]** No left accent bars on selected rows and no tinted block highlights in inputs or search results. **[user]** Selection and match styles follow `docs/mockups/DESIGN-NOTES.md`. |
 | D28a | **Logo.** **[user]** A very minimal black-and-white mark (zebra or zookeeper theme). It must stay legible as a 16 px monochrome tray icon on dark and light taskbars, and it is also used for the app icon, the toast's app icon and the `.desktop` icon. **Chosen** **[user]**: **"On the terminal"** (giraffe, elephant and zebra standing on a terminal window with `>_`) is **the logo itself**: the app icon, `.desktop`/Start-menu icon, installer and README (`docs/mockups/logo/zookeepr-mark.svg`, plus the hand-drawn 16 px version `zookeepr-mark-16.svg`). **"Huddle"** (the three animals as a group portrait) is the **contextual mark**: the tray icon and the toast app icon (`zookeepr-tray.svg`, `zookeepr-tray-16.svg`). On Windows, the toast header icon comes from the AUMID registration. M3 verifies whether a registry AUMID `IconUri` can set Huddle while the Start-menu shortcut keeps "On the terminal". If it can't, Huddle is sent as the toast's `appLogoOverride` image (`icons\zookeepr-toast.png`). On Linux, Huddle is the notification `app_icon`. Other concepts (zebra Herd/Striped head/Zoo sign, Ark) were not chosen. Object marks (key, lantern, birdcage) were rejected: "they don't feel like a zoo". **[user]** The mark must read as zoo **animals**, with zebra the favoured element. The preferred idea **[user]**: the zoo as a metaphor for the app, many agents and projects kept in one place like animals in a zoo. The curated project and group icon set leads with an **animal** section (Nerd Font `md-*` animals), so each project can be "an animal in your zoo". |
-| D28 | Fonts, embedded and unmodified: **Geist** for UI and tabs as **static** weight files (Regular 400, Medium 500, SemiBold 600; GPUI 0.3.0 ignores variable-font weights), **JetBrains Mono** regular + italic for the terminal, **Symbols Nerd Font Mono** (≥ v3.5.1, which has the claude/openai codicons) as the icon fallback for both. The user picked this over the patched JetBrainsMono Nerd Font files; it gives the same glyphs at about half the size. Box-drawing, block, braille and powerline glyphs are drawn as sprites (ported from Herdr). The license of the exact Nerd Font file is cleared in M0, before fonts are committed. **[user]** |
+| D28 | Fonts, embedded and unmodified: **Geist** for UI and tabs as **static** weight files (Regular 400, Medium 500, SemiBold 600; GPUI 0.3.0 ignores variable-font weights), **JetBrains Mono** regular + italic for the terminal, **Symbols Nerd Font Mono** (≥ v3.5.1, which has the claude/openai codicons) as the icon fallback for both (*amended 2026-12-17* **[user]**: chrome icons are SVG assets, and the font is only the fallback for text programs produce; see User decisions 2026-12-17). The user picked this over the patched JetBrainsMono Nerd Font files; it gives the same glyphs at about half the size. Box-drawing, block, braille and powerline glyphs are drawn as sprites (ported from Herdr). The license of the exact Nerd Font file is cleared in M0, before fonts are committed. **[user]** |
 | D29 | Keyboard-first. Global chords are limited to `Ctrl+Shift+<key>` and `Ctrl+Tab`/`Ctrl+Shift+Tab` (**positional**, left to right like a browser; no MRU and no second tab-switch scheme); everything else goes to the terminal. **Exception [user, 2026-12-14]:** the zoom chords `Ctrl+=` (and `Ctrl++`), `Ctrl+-` and `Ctrl+0` are app-global like in any app, zoom the terminal font, and can be rebound or unbound (`"none"`) under `[keys]` for programs that need them; `Ctrl+Shift+-` stays the terminal's. **No `Alt+<digit>` bindings in v1.** **[user]** A command palette (`Ctrl+Shift+P`) is the only menu, prompt and chooser. Its action IDs match CLI verbs. Settings live in `config.toml`, opened with "Open config"; there is no settings UI in v1. Every chord can be rebound under `[keys]`; that is the only fix for harness collisions (e.g. Pi uses `Ctrl+Shift+P`/`O` on Linux). Worktree next/previous on `Ctrl+Shift+]` / `[`. No "jump to most urgent agent" chord. Settings are limited to what the plan needs; there are no theme, harness-icon, font-family, cursor-blink, ligature, kitty-graphics, line-height or fps switches. `config.toml` is opened with "Open config" and reloaded on window focus; "Open logs folder" is a palette action. |
 | D30a | **Accessibility, minimal but real.** **[user]** Text contrast meets WCAG AA on `#000`. A visible 1 px focus ring is drawn on every focusable element. Everything is reachable by keyboard. Status is never shown by colour alone. UI and terminal font sizes are adjustable (zoom). Reduced-motion is respected. Controls have accessible names where the UI toolkit exposes them; GPUI's screen-reader support is a known risk, checked in M0 S3. |
 | D30b | **Search.** **[user]** The panel's search field filters the PROJECTS tree (projects, groups, worktrees, by name, alias or branch). The palette has "Go to project…" and "Go to session…": a session is any terminal or agent tab across all environments, matched by title, harness, worktree or the agent's status message. Keyboard: `Ctrl+Shift+F` focuses the panel search, `Ctrl+Shift+O` opens "Go to session" (rebindable; Pi collision per D29). |
@@ -224,6 +224,12 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
 - **AC-USE-46 follows D48** (consistency fix, no decision change): a project/local statusLine suppresses injection, also when the user defines one.
 - **AC-PERSIST-26 follows D41 safe mode** (consistency fix, no decision change): 50 `kill -9`s in a row are a crash
   loop, so after the third unclean start the kept records are `stopped{safe_mode}` (AC-RESUME-20), not `lost`.
+- **Shift+Insert pastes and Ctrl+Insert copies in a terminal** (implementer default under the delegation below, found
+  from a WSL report where a paste chord typed `2~` into zsh, the shell's reading of the `ESC[2;2~` it was sent): beside
+  `edit.paste` (`Ctrl+Shift+V`) and `edit.copy` (`Ctrl+Shift+C`), the terminal treats the classic Windows-terminal and
+  xterm chords as the same actions. They are not keymap entries (the defaults still equal ui-spec `[keys]`) and follow
+  the actions: with `edit.paste` or `edit.copy` set to `none` its alias is off and the key goes to the program.
+  Plain Insert and the other modifier combinations still reach the program.
 - **Standard UI/UX choices are delegated** (user, 2026-12-16): copy, labels, error lines, icons and similar details that
   follow common platform conventions (Windows/GNOME HIG, VS Code, Windows Terminal) are decided by the implementer and
   recorded as accepted defaults; only product direction, real tradeoffs and things that need the user's machine,
@@ -243,6 +249,20 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
   the most urgent tab (a blocked agent, then a working agent, then a program in front of a shell), and its confirm
   forces past the guard. The daemon refuses `worktree.hide` and `worktree.remove` with `busy` while an agent in the
   worktree displays `working` or `blocked`, unless `force` (`worktree.remove`: `stop_busy`, checked after git's guards; `worktree remove --force` sets it and also discards changes).
+- **Titles drop status glyphs; closing a tab picks a neighbour** (implementer defaults under the delegation above, from
+  the user's Windows test): every list that shows a terminal's title (tabs, Attention, Agents, Go to session) shows the
+  sanitized OSC title, which drops the harness spinner glyphs (`✢ ✳ ✶ ✻ ✽`, Braille, a leading `·`). Closing the visible
+  tab shows the tab that took its place (the right neighbour), else the left one, not the first.
+- **Working spinner geometry and stillness** (accepted defaults under the delegation above, from the user's report
+  that the spinner "looks unstable and laggy"; D27 and `motion.*` unchanged): the `loading` arc turns about its own
+  ring centre, placed on the 14 px box centre as the codicon draws it (VS Code's spinning `codicon-loading`), so
+  every pose is the same arc on one circle inside the box; the mockups' `rotate()` of the font glyph turned it about
+  its ink box and swung it 3 px around. Only the spinner timer moves the glyph: while the timer is off (unfocused
+  window, AC-PERF-04) the glyph holds its last pose rather than taking the clock's step at each redraw.
+- **Panel drags own the pointer** (accepted default under the delegation above; AC-PANEL-32/42 unchanged): while the
+  panel edge or a section splitter is dragged, the whole window shows the resize cursor and nothing under the
+  pointer hovers or receives mouse input until the release (Orca's drag overlay). The bands stay undrawn, as
+  AC-PANEL-42 says; the cursor is the only cue, as in Orca.
 - **Badges of an environment that is not connected** (accepted default under the delegation above): a disconnected
   or stopped environment shows no attention badge, since the state of its cached agents is unknown; the window
   title's count is the sum of the rail badges (AC-RAIL-07, AC-NOTIF-10).
@@ -272,6 +292,22 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
 - **AC-BUILD-12's Wayland smoke runs weston nested in the Xvfb** (consistency fix, no decision change; D18): weston's
   headless backend offers no `wl_seat` and GPUI cannot start without one, so the CI smoke starts weston's X11 backend
   inside the job's Xvfb; it is still a display-less runner.
+
+## User decisions (2026-12-17)
+
+- **Chrome icons are SVG, not icon-font glyphs** **[user]** (amends D28): the rail's Windows and Tux icons looked
+  pixelated at 125–150 % display scaling because icon-font glyphs went through text rasterization. Every icon the
+  chrome draws is an SVG asset painted with GPUI `svg()`, which rasterizes it at the device scale (anti-aliased),
+  and tinted by its colour token: the rail environments, rail search and settings, the harness icons in tabs, rows
+  and the palette, the tree's folder and chevrons, `⋯`, `+`, `×`, Hide/Show panel, the caption buttons, the usage
+  provider icons, and with them the other `ui-spec [icons]` entries (filter, refresh, branch, image, None,
+  disconnected) and the status glyphs. The assets are `crates/zookeepr-app/assets/icons/<key>.svg`, one per
+  `[icons]` key, and are the outlines of the bundled Symbols Nerd Font Mono glyphs the spec names (codicons,
+  devicons, Font Logos, Font Awesome, Material Design Icons), exported by `just chrome-icons` and kept equal by a unit
+  test: the shapes, sizes and placement in the icon box stay exactly those of the glyphs, and no new asset source or
+  licence enters (`licenses/symbols-nerd-font/`). A project or group glyph the user picks (D31: curated or Custom) is
+  drawn the same way from the font's outline. Symbols Nerd Font Mono stays embedded only as the fallback for text
+  programs produce (terminal cells, titles). `ui-spec [icons]`, DESIGN-NOTES and AC-TYPE-01 follow.
 
 ## Scope review (user, 2026-12-14)
 

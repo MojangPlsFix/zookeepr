@@ -18,9 +18,11 @@ use gpui::{
     Styled as _, StyledText, Window, canvas, div, linear_color_stop, linear_gradient, prelude::FluentBuilder as _, px,
 };
 
+use crate::icons::Icon;
 use crate::ui::{
-    edit_modal::{Drag, EditModal, FIELD_HEIGHT, ICON_BOX, SMALL_SIZE, glyph},
+    edit_modal::{Drag, EditModal, FIELD_HEIGHT, ICON_BOX, SMALL_SIZE},
     fonts::{mono_font, ui_font},
+    icons::{glyph, icon},
     tabs::tooltip,
     test_ids::{ui_focus_id, ui_id},
     theme::{self, Color},
@@ -60,11 +62,6 @@ const BAR_WIDTH: f32 = 4.0;
 const BAR_HEIGHT: f32 = 12.0;
 /// `type.roles.match` weight (R4).
 const MATCH_WEIGHT: f32 = 600.0;
-/// `icons.chevron_left`, `icons.search`, `icons.image`, `swatches.none_glyph`.
-const CHEVRON_LEFT: char = '\u{eab5}';
-const SEARCH: char = '\u{ea6d}';
-const IMAGE: char = '\u{eaea}';
-const NONE_GLYPH: char = '\u{eabd}';
 /// `copy.*`.
 pub const ICON_LABEL: &str = "Icon";
 pub const COLOUR_LABEL: &str = "Colour";
@@ -163,13 +160,11 @@ fn icon_grid(modal: &EditModal, (focused, has): (bool, bool), cx: &mut Context<E
             .items_center()
             .justify_center()
             .hover(|s| s.bg(theme::FILL_HOVER))
-            .child(
-                div()
-                    .font(ui_font(400))
-                    .text_size(px(CELL_GLYPH))
-                    .line_height(px(CELL_GLYPH))
-                    .child(c.to_string()),
-            )
+            .child(glyph(
+                *c,
+                CELL_GLYPH,
+                if at == current { theme::FG_STRONG } else { theme::MUTED },
+            ))
             .tooltip({
                 let name = (*name).to_owned();
                 move |_, cx| tooltip(&name, cx)
@@ -231,7 +226,7 @@ fn glyph_view(modal: &EditModal, window: &Window, cx: &mut Context<EditModal>) -
         .flex()
         .items_center()
         .gap(px(LABEL_GAP))
-        .child(glyph(CHEVRON_LEFT, ICON_SMALL, theme::MUTED))
+        .child(icon(Icon::ChevronLeft, ICON_SMALL, theme::MUTED))
         .child(CUSTOM_ICON_LABEL)
         .tooltip(|_, cx| tooltip(BACK_TOOLTIP, cx))
         .on_click(cx.listener(|this, _, window, cx| {
@@ -248,7 +243,7 @@ fn glyph_view(modal: &EditModal, window: &Window, cx: &mut Context<EditModal>) -
         .gap(px(GLYPH_GAP))
         .border_b(px(theme::HAIRLINE))
         .border_color(if focused { theme::FG } else { theme::LINE })
-        .child(glyph(SEARCH, ICON_BOX, theme::MUTED))
+        .child(icon(Icon::Search, ICON_BOX, theme::MUTED))
         .child(div().flex_1().min_w_0().child(query))
         .on_mouse_down(
             MouseButton::Left,
@@ -286,11 +281,11 @@ fn glyph_view(modal: &EditModal, window: &Window, cx: &mut Context<EditModal>) -
                     d.hover(|s| s.bg(theme::FILL_HOVER))
                 }
             })
-            .child(glyph(hit.glyph, CELL_GLYPH, theme::MUTED).text_color(if current {
-                theme::FG_STRONG
-            } else {
-                theme::FG
-            }))
+            .child(glyph(
+                hit.glyph,
+                CELL_GLYPH,
+                if current { theme::FG_STRONG } else { theme::FG },
+            ))
             .child(
                 div()
                     .min_w_0()
@@ -318,7 +313,7 @@ fn glyph_view(modal: &EditModal, window: &Window, cx: &mut Context<EditModal>) -
                 d.hover(|s| s.bg(theme::FILL_HOVER))
             }
         })
-        .child(glyph(IMAGE, CELL_GLYPH, theme::MUTED))
+        .child(icon(Icon::Image, CELL_GLYPH, theme::MUTED))
         .child(CHOOSE_IMAGE);
     list = list.child(ui_id(image, "modal.glyph.image"));
     div()
@@ -353,7 +348,7 @@ fn colour_row(modal: &EditModal, (focused, has): (bool, bool), cx: &mut Context<
     let mut row = div().mt(px(ROWS_MARGIN_TOP)).flex().gap(px(SWATCH_GAP));
     let none = cell("modal.color:none".into(), "None".into(), 0, cx)
         .w(px(SWATCH_CELL))
-        .child(glyph(NONE_GLYPH, ICON_BOX, theme::MUTED))
+        .child(icon(Icon::NoneColor, ICON_BOX, theme::MUTED))
         .tooltip(|_, cx| tooltip("None", cx));
     row = row.child(ui_focus_id(
         outlined(none, current == 0, focused && cursor == 0),

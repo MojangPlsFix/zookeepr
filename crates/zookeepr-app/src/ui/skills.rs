@@ -13,9 +13,11 @@ use gpui::{
 };
 use zookeepr_proto::skill::{SkillState, SkillTarget};
 
+use crate::icons::Icon;
 use crate::ui::motion::{Slide, open_offset};
 use crate::ui::{
     fonts::{mono_font, ui_font},
+    icons::icon,
     test_ids::ui_id,
     theme,
 };
@@ -51,10 +53,6 @@ const BOTTOM_MARGIN: f32 = 24.0;
 /// The room the title, the intro and the paddings take above the sections.
 const CHROME_HEIGHT: f32 = 2.0 * PADDING + 28.0 + 24.0 + 16.0;
 /// Codicon `close`, `check`, `arrow-circle-up`-like `ebff`, `edit`-like `ea73` (skills-page.html `STATUS`).
-const CLOSE_GLYPH: char = '\u{ea76}';
-const INSTALLED_GLYPH: char = '\u{eab2}';
-const UPDATE_GLYPH: char = '\u{ebff}';
-const MODIFIED_GLYPH: char = '\u{ea73}';
 const LOADING: &str = "Reading skills";
 
 /// What the page tells its host.
@@ -148,24 +146,19 @@ impl SkillsView {
             .flex()
             .justify_end()
             .gap(px(ICON_GAP))
-            .children(target_harnesses(target).iter().map(|harness| {
-                div()
-                    .size(px(ICON_BOX))
-                    .flex_none()
-                    .font(ui_font(400))
-                    .text_size(px(ICON_BOX))
-                    .line_height(px(ICON_BOX))
-                    .text_color(theme::MUTED)
-                    .child(harness.glyph().to_string())
-            }))
+            .children(
+                target_harnesses(target)
+                    .iter()
+                    .map(|harness| icon(harness.icon(), ICON_BOX, theme::MUTED)),
+            )
     }
 
     fn status(env: &str, row: &Row) -> impl IntoElement {
         let (glyph, ink) = match row.state {
             SkillState::NotInstalled => (None, theme::MUTED),
-            SkillState::Installed => (Some(INSTALLED_GLYPH), theme::DONE.color),
-            SkillState::UpdateAvailable => (Some(UPDATE_GLYPH), theme::BLOCKED.color),
-            SkillState::Modified => (Some(MODIFIED_GLYPH), theme::MUTED),
+            SkillState::Installed => (Some(Icon::Check), theme::DONE.color),
+            SkillState::UpdateAvailable => (Some(Icon::Update), theme::BLOCKED.color),
+            SkillState::Modified => (Some(Icon::Modified), theme::MUTED),
         };
         ui_id(
             div()
@@ -175,16 +168,7 @@ impl SkillsView {
                 .items_center()
                 .gap(px(COLUMN_GAP))
                 .text_color(if glyph.is_some() { theme::FG } else { theme::MUTED })
-                .children(glyph.map(|g| {
-                    div()
-                        .size(px(ICON_BOX))
-                        .flex_none()
-                        .font(ui_font(400))
-                        .text_size(px(ICON_BOX))
-                        .line_height(px(ICON_BOX))
-                        .text_color(ink)
-                        .child(g.to_string())
-                }))
+                .children(glyph.map(|g| icon(g, ICON_BOX, ink)))
                 .child(status_label(row.state)),
             format!("skills.row.status:{env}:{}", target_key(row.target)),
         )
@@ -395,11 +379,8 @@ impl Render for SkillsView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .font(ui_font(400))
-                .text_size(px(12.0))
-                .text_color(theme::MUTED)
                 .hover(|s| s.bg(theme::FILL_HOVER))
-                .child(CLOSE_GLYPH.to_string())
+                .child(icon(Icon::Close, 12.0, theme::MUTED))
                 .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(SkillsEvent::Close))),
             "skills.close",
         );

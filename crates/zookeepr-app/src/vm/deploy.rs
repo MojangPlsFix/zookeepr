@@ -26,11 +26,20 @@ pub struct Bundle {
     /// `<ver>-<hash8>`: the versioned dir name, `hash8` being FNV-1a 32 of the bytes (the daemon's own launcher
     /// names its versioned copy the same way, so it finds the deployed binary already in place).
     pub key: String,
+    /// `<ver>+<hash8>`: the build the deployed core reports in `welcome` ([`core_build`]).
+    pub build: String,
 }
 
 /// `<ver>-<hash8>`.
 pub fn version_key(version: &str, fnv8: &str) -> String {
     format!("{version}-{fnv8}")
+}
+
+/// The build a core binary of product version `version` whose bytes hash to `fnv8` (FNV-1a 32) reports:
+/// `<ver>+<hash8>`, the key its launcher names the versioned copy after. Two binaries of one version are two
+/// builds, so a link's core of another binary takes the upgrade flow (M5.D1).
+pub fn core_build(version: &str, fnv8: &str) -> String {
+    format!("{version}+{fnv8}")
 }
 
 /// The deploy root relative to the distro user's `$HOME`: [`DEFAULT_ROOT`], or for a Windows-side
@@ -187,7 +196,15 @@ mod tests {
             len: 5_212_000,
             sha256: "ab".repeat(32),
             key: version_key("0.1.0", "af6482d3"),
+            build: core_build("0.1.0", "af6482d3"),
         }
+    }
+
+    #[test]
+    fn a_build_is_the_version_and_the_binary_hash() {
+        // The daemon's `welcome.build` for a binary in `<root>/core/0.1.0-af6482d3/`.
+        assert_eq!(core_build("0.1.0", "af6482d3"), "0.1.0+af6482d3");
+        assert_ne!(core_build("0.1.0", "af6482d3"), core_build("0.1.0", "47de1fda"));
     }
 
     #[test]

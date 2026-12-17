@@ -36,6 +36,7 @@ mod resume;
 mod root_wiring;
 mod skills;
 mod smoke;
+mod splitter;
 mod stat;
 mod state;
 mod state_banner;

@@ -24,12 +24,14 @@ use gpui::{
 };
 
 use crate::{
+    icons::Icon,
     ui::{
         actions::chord_from_keystroke,
         fonts::{mono_font, ui_font},
+        icons,
         panel_search::{PanelSearch, SearchEvent},
         root::UiZoom,
-        status::{self, Spinner},
+        status,
         tabs::{note_tooltip, tooltip},
         test_ids::{ui_focus_id, ui_id},
         theme::{self, Color, RowState},
@@ -39,7 +41,6 @@ use crate::{
         keymap::{self, Focus, Keymap, Route},
         metrics::ZoomStep,
         status::TreeStatus,
-        tabs::{ADD_GLYPH, TabStatus},
         tree::{Folder, IconDraw, Outcome, Reorder, Row, RowKey, RowKind, Tree, WorktreeRow, icon_draw, tint},
     },
 };
@@ -102,7 +103,7 @@ const PANEL_SEARCH: &str = "panel.search";
 
 mod cells;
 
-use cells::{folder_cells, glyph, project_count, worktree_cells};
+use cells::{folder_cells, project_count, worktree_cells};
 
 /// What the tree asks of the root view.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -162,13 +163,6 @@ impl ProjectsView {
                 cx.notify();
             }
             SearchEvent::Leave => cx.emit(ProjectsEvent::Leave),
-        })
-        .detach();
-        // The working arc turns with the spinner (M3.U10).
-        cx.observe_global::<Spinner>(|this, cx| {
-            if this.status.shows(TabStatus::Working) {
-                cx.notify();
-            }
         })
         .detach();
         let keymap = Keymap::defaults();
@@ -408,7 +402,7 @@ impl ProjectsView {
             .items_center()
             .justify_center()
             .opacity(if focused || self.header_hovered { 1.0 } else { 0.0 })
-            .child(glyph(ADD_GLYPH, ICON_SMALL, theme::MUTED))
+            .child(icons::icon(Icon::Add, ICON_SMALL, theme::MUTED))
             .when(focused, |d| d.child(outline(theme::MUTED)))
             .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(ProjectsEvent::AddRequested)))
             .on_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
@@ -566,7 +560,7 @@ impl ProjectsView {
     /// `padding_right` to the row's end (30 px), so the targets tile the strip and no click on it folds the row.
     /// They have no hover state of their own: moving within a row repaints nothing (AC-PERF-08).
     fn actions(&self, ui_key: &str, key: &RowKey, state: RowState, cx: &mut Context<Self>) -> impl IntoElement {
-        let button = |part: &str, c: char, more: bool, (left, right): (f32, f32), cx: &mut Context<Self>| {
+        let button = |part: &str, c: Icon, more: bool, (left, right): (f32, f32), cx: &mut Context<Self>| {
             let key = key.clone();
             let id = format!("panel.tree.row.actions.{part}:{ui_key}");
             let hit = format!("panel.tree.row.actions.{part}.hit:{ui_key}");
@@ -586,7 +580,7 @@ impl ProjectsView {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(glyph(c, ICON_SMALL, theme::MUTED)),
+                            .child(icons::icon(c, ICON_SMALL, theme::MUTED)),
                         id,
                     ))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.row_action(&key, more, cx))),
@@ -594,8 +588,8 @@ impl ProjectsView {
             )
         };
         let half = LEAD_MARGIN / 2.0;
-        let add = button("add", ADD_GLYPH, false, (LEAD_MARGIN, half), cx);
-        let more = button("more", theme::MORE_ICON, true, (half, PADDING_RIGHT), cx);
+        let add = button("add", Icon::Add, false, (LEAD_MARGIN, half), cx);
+        let more = button("more", Icon::More, true, (half, PADDING_RIGHT), cx);
         ui_id(
             div()
                 .absolute()

@@ -121,3 +121,53 @@ fn ac_a11y_08_controls_are_named_where_gpui_exposes_them(cx: &mut TestAppContext
 fn json_has(tree: &A11yTree, text: &str) -> bool {
     tree.nodes.values().any(|n| n.description.as_deref() == Some(text))
 }
+
+/// The keyboard path of a control the pointer reaches without a focus stop of its own.
+enum Path {
+    /// A registered action: palette row and, where it has one, its chord.
+    Action(&'static str),
+    /// A key on the focused overlay (`Escape` cancels it as a click on its scrim does).
+    Key(&'static str),
+}
+
+/// Pointer-only controls of c3-main, f3-palette and c3-edit-project (everything else clickable is a focus stop the
+/// keyboard walk visits, `walk.rs`).
+const POINTER_ONLY: &[(&str, Path)] = &[
+    ("tabs.tab.close", Path::Action("tab.close")),
+    ("panel.tree.row.actions.add", Path::Action("worktree.create")),
+    // `⋯` opens the palette on the row's actions; the palette lists them for the tree cursor.
+    ("panel.tree.row.actions.more", Path::Action("palette.open")),
+    ("panel.tree.header.add", Path::Action("project.add")),
+    ("panel.attention.more", Path::Action("session.goto")),
+    ("panel.resize", Path::Action("panel.reset_width")),
+    ("panel.split", Path::Action("panel.reset_sections")),
+    ("palette.row", Path::Key("down")),
+    ("palette.scrim", Path::Key("escape")),
+    ("modal.scrim", Path::Key("escape")),
+    ("dialog.scrim", Path::Key("escape")),
+];
+
+/// AC-A11Y-06: every pointer-only control has a keyboard path, an action of the registry or a key.
+#[test]
+fn ac_a11y_06_every_pointer_only_control_has_a_keyboard_path() {
+    crate::harness::case(
+        "ac_a11y_06_every_pointer_only_control_has_a_keyboard_path",
+        Some("AC-A11Y-06"),
+        "c3-main, c3-edit-project, f3-palette",
+        "unit",
+        || {
+            for (id, path) in POINTER_ONLY {
+                match path {
+                    Path::Action(action) => assert!(
+                        actions::find(action).is_some() || *action == actions::PALETTE_OPEN,
+                        "{id}: {action} is not a registered action"
+                    ),
+                    Path::Key(key) => assert!(
+                        zookeepr_app::vm::keymap::Chord::parse(key).is_some(),
+                        "{id}: {key} is not a key"
+                    ),
+                }
+            }
+        },
+    );
+}

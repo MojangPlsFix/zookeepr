@@ -13,14 +13,16 @@ use gpui::{
 };
 use zookeepr_proto::usage::Tone as Level;
 
+use crate::icons::Icon;
 use crate::ui::{
     fonts::{tabular_font, ui_font},
+    icons::icon,
     rail::RailTooltip,
     test_ids::{ui_focus_id, ui_id},
     theme::{self, Color, RowState},
 };
 use crate::vm::rail::{Tooltip, WIDTH as RAIL_WIDTH};
-use crate::vm::usage::{Block, Body, Line, Popover, provider_glyph, provider_id, provider_name};
+use crate::vm::usage::{Block, Body, Line, Popover, provider_icon, provider_id, provider_name};
 
 // `ui-spec [metrics.popover]` and `[metrics.rail] popover_gap` (logical px).
 pub const USAGE_WIDTH: f32 = 320.0;
@@ -46,8 +48,6 @@ const PROVIDER_ICON: f32 = 14.0;
 /// The ↻ tool (`.tool`, 24 px square) and its glyph.
 const TOOL: f32 = 24.0;
 const TOOL_ICON: f32 = 16.0;
-/// `ui-spec [icons] refresh`.
-const REFRESH_GLYPH: char = '\u{eb37}';
 /// `copy.usage_title`, `copy.tooltip_refresh`.
 pub const TITLE: &str = "Usage";
 pub const TOOLTIP_REFRESH: &str = "Refresh";
@@ -122,15 +122,7 @@ impl UsagePopover {
             .justify_center()
             .rounded(px(theme::RADIUS_MAX))
             .hover(|s| s.bg(theme::FILL_HOVER))
-            .text_color(theme::MUTED)
-            .child(
-                // Symbols Nerd Font cannot be a primary font (D28): the glyph comes from Geist's fallback.
-                div()
-                    .font(ui_font(400))
-                    .text_size(px(TOOL_ICON))
-                    .line_height(px(TOOL_ICON))
-                    .child(REFRESH_GLYPH.to_string()),
-            )
+            .child(icon(Icon::Refresh, TOOL_ICON, theme::MUTED))
             .when_some(state.outline(), |d, outline| {
                 d.child(
                     div()
@@ -215,16 +207,7 @@ fn block(block: &Block) -> impl IntoElement {
         .gap(px(ROW_GAP))
         .text_color(theme::FG)
         .child(ui_id(
-            div()
-                .flex_none()
-                .w(px(PROVIDER_ICON))
-                .h(px(PROVIDER_ICON))
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_size(px(PROVIDER_ICON))
-                .line_height(px(PROVIDER_ICON))
-                .child(provider_glyph(block.provider).to_string()),
+            icon(provider_icon(block.provider), PROVIDER_ICON, theme::FG),
             format!("usage.popover.icon:{id}"),
         ))
         .child(ui_id(

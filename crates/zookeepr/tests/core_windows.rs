@@ -52,7 +52,11 @@ impl Home {
 
     fn command(&self, args: &[&str]) -> Command {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_zookeepr"));
-        cmd.args(args).env("ZOOKEEPR_HOME", &self.root).stdin(Stdio::null());
+        // Test daemons may run elevated (CI runners are; E2E.md §2.12 rule 10).
+        cmd.args(args)
+            .env("ZOOKEEPR_HOME", &self.root)
+            .env("ZOOKEEPR_ALLOW_ELEVATED", "1")
+            .stdin(Stdio::null());
         cmd
     }
 

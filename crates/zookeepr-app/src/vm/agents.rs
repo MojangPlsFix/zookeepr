@@ -22,7 +22,7 @@ use crate::vm::jump::project_name;
 use crate::vm::new_worktree::age;
 use crate::vm::resume;
 use crate::vm::status::{self, counts_blocked};
-use crate::vm::tabs::{Harness, TabStatus};
+use crate::vm::tabs::{Harness, TabStatus, sanitize_title};
 
 /// Between the environment, project and worktree of a session's place (`WSL · Ubuntu › zookeepr › main`).
 pub const CRUMB: &str = " › ";
@@ -145,7 +145,7 @@ fn session(env: &EnvLists<'_>, t: &TerminalInfo, place: Option<(&ProjectView, &W
         worktree_name,
         label,
         tab: t.id.as_str().to_owned(),
-        title: t.title.clone(),
+        title: sanitize_title(&t.title),
         agent: harness.is_some() || view.is_some(),
         harness: harness.unwrap_or(Harness::Shell),
         status: status::shown(view, resume::resuming(t.state.as_ref())),

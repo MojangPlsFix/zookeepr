@@ -42,6 +42,12 @@ pub fn version_key(ver: &str, hash8: &str) -> String {
     format!("{ver}+{hash8}")
 }
 
+/// The build `<ver>+<hash8>` a version dir `<ver>-<hash8>` of `ver` names; `None` for any other name.
+pub fn dir_build(name: &str, ver: &str) -> Option<String> {
+    let hash8 = name.strip_prefix(ver)?.strip_prefix('-')?;
+    (is_version_dir(name) && hash8.len() == 8).then(|| version_key(ver, hash8))
+}
+
 /// `<ver>-<hash8>`: anything else in the core dir is never collected.
 pub fn is_version_dir(name: &str) -> bool {
     match name.rsplit_once('-') {
@@ -91,6 +97,25 @@ mod tests {
 
     fn names(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_version_dir_names_its_build() {
+        assert_eq!(dir_build("0.1.0-47de1fda", "0.1.0").as_deref(), Some("0.1.0+47de1fda"));
+        // Another version's dir, a dir that is no version dir, a hash that is not 8 lowercase hex digits.
+        for name in [
+            "0.2.0-47de1fda",
+            "0.1.0",
+            "0.1.0-",
+            "0.1.0-47DE1FDA",
+            "0.1.0-47de1fd",
+            "0.1.0-47de1fda0",
+            "0.1.0-rc1-47de1fda",
+            "x0.1.0-47de1fda",
+            "release",
+        ] {
+            assert_eq!(dir_build(name, "0.1.0"), None, "{name}");
+        }
     }
 
     #[test]

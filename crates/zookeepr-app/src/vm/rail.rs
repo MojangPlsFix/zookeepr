@@ -21,6 +21,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use zookeepr_proto::usage::Provider;
 
+use crate::icons::Icon;
+
 use super::usage::{fits, provider_id};
 
 // Metrics (`ui-spec [metrics.rail]`, logical px at scale 1). The unit tests compare them with the spec file.
@@ -111,13 +113,13 @@ impl EnvIcon {
         }
     }
 
-    /// `ui-spec [icons] env_*` (Symbols Nerd Font Mono).
-    pub const fn glyph(self) -> char {
+    /// `ui-spec [icons] env_*`.
+    pub const fn icon(self) -> Icon {
         match self {
-            EnvIcon::Windows => '\u{e70f}',
-            EnvIcon::Ubuntu => '\u{f31b}',
-            EnvIcon::Arch => '\u{f303}',
-            EnvIcon::Linux => '\u{f17c}',
+            EnvIcon::Windows => Icon::EnvWindows,
+            EnvIcon::Ubuntu => Icon::EnvUbuntu,
+            EnvIcon::Arch => Icon::EnvArch,
+            EnvIcon::Linux => Icon::EnvLinux,
         }
     }
 }

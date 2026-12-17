@@ -13,7 +13,6 @@ use zookeepr_proto::msg::{
 use zookeepr_proto::worktree::{WorktreeCreated, WorktreeRemoved};
 
 use super::{EVENTS_SUBSCRIBE, EnvConn, Item, PROJECT_LIST, Pending, StreamFrame, Update, WORKTREE_LIST, project_view};
-use crate::conn::BUILD;
 use crate::vm::close::StopResult;
 use crate::vm::conn_state::Phase;
 use crate::vm::palette::completion_answer;
@@ -58,6 +57,10 @@ impl EnvConn {
                 vec![Update::Stream { terminal, frame }]
             }
             Item::Ended(_) => self.end_link(now),
+            Item::Build(build) => {
+                self.link_build = Some(build);
+                Vec::new()
+            }
             // Dropping the link closes the bridge's stdin, which ends it; its reader's late `Ended` is stale. A
             // `welcome` queued before the deadline item cleared the deadline: then nothing ends.
             Item::NoWelcome if self.state.timed_out(now) => self.end_link(now),
@@ -73,6 +76,7 @@ impl EnvConn {
         self.answered = false;
         self.welcome = None;
         self.upgrade = Upgrade::Current;
+        self.link_build = None;
         self.pending.clear();
         self.ops.clear();
         self.streams.clear();
@@ -108,7 +112,7 @@ impl EnvConn {
                 self.state.welcomed(welcome.persistence == Persistence::Degraded);
                 self.state.set_warnings(&welcome.warnings);
                 self.state.set_safe_mode(welcome.safe_mode);
-                let (upgrade, next) = Upgrade::welcome(&welcome.build, BUILD);
+                let (upgrade, next) = Upgrade::welcome(&welcome.build, self.link_build.as_deref());
                 self.upgrade = upgrade;
                 self.welcome = Some(*welcome);
                 match next {

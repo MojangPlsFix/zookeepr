@@ -3,10 +3,14 @@
 
 use std::time::Duration;
 
-use gpui::{Context, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Window, WindowBounds};
+use gpui::{
+    AnyElement, Context, CursorStyle, IntoElement as _, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    Window, WindowBounds,
+};
 
 use super::{RootView, UiZoom};
 use crate::ui::motion::Slide;
+use crate::ui::panel;
 use crate::vm::keymap::{KeyLayout, Keymap};
 use crate::vm::metrics::{CellMetrics, ZoomState, ZoomTarget};
 use crate::vm::motion::PANEL_SLIDE_MS;
@@ -93,6 +97,26 @@ impl RootView {
         } else if self.resize.moved(f32::from(event.position.x)) {
             cx.notify();
         }
+    }
+
+    /// The pointer layer of a running drag of the panel's width or a section splitter (`panel::drag_layer`), drawn
+    /// over the whole window; `None` while no drag runs.
+    pub(super) fn drag_layer(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let cursor = if self.resize.active() {
+            CursorStyle::ResizeColumn
+        } else if self.section_dragging(cx) {
+            CursorStyle::ResizeRow
+        } else {
+            return None;
+        };
+        Some(
+            panel::drag_layer(
+                cursor,
+                cx.listener(Self::resize_move),
+                cx.listener(Self::resize_release),
+            )
+            .into_any_element(),
+        )
     }
 
     pub(super) fn resize_release(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {

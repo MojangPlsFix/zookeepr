@@ -8,6 +8,7 @@
 
 use std::borrow::Cow;
 
+use crate::icons::Icon;
 use crate::vm::keymap::Chord;
 use crate::vm::tabs::TabStatus;
 
@@ -59,11 +60,13 @@ pub enum Lead {
     None,
     /// An empty slot, so titles of the kind line up (a worktree without an agent: no glyph, D27).
     Blank,
-    /// A `colors.muted` kind icon (`icons.add`, `icons.branch`, a harness icon).
-    Icon(char),
+    /// A `colors.muted` kind icon (`icons.add`, `icons.branch`, a harness icon, the default folder).
+    Icon(Icon),
+    /// A `colors.muted` Symbols Nerd Font glyph the user picked for a group (D31).
+    Glyph(char),
     /// A session (Go to session, AC-PAL-25): its status glyph slot (empty without a status), then its `colors.muted`
     /// harness icon.
-    Agent { status: Option<TabStatus>, icon: char },
+    Agent { status: Option<TabStatus>, icon: Icon },
 }
 
 /// A row's second line (`metrics.palette.row_height_two_line`): `type.roles.secondary`, with `mono` spans in the
@@ -235,7 +238,7 @@ mod tests {
         let item = PaletteItem::new("k", "t")
             .chord(Some(Chord::parse("Ctrl+Shift+N").expect("chord")))
             .group(Group::Local)
-            .lead(Lead::Icon('x'))
+            .lead(Lead::Icon(Icon::Add))
             .mono(vec![0..1])
             .muted(vec![0..1])
             .detail("d")
@@ -243,7 +246,7 @@ mod tests {
             .end("e")
             .fixed();
         assert_eq!(item.chord.map(|c| c.to_string()).as_deref(), Some("Ctrl+Shift+N"));
-        assert_eq!((item.group, item.lead), (Group::Local, Lead::Icon('x')));
+        assert_eq!((item.group, item.lead), (Group::Local, Lead::Icon(Icon::Add)));
         assert_eq!((item.mono.clone(), item.muted.clone()), (vec![0..1], vec![0..1]));
         assert_eq!(item.detail.as_deref(), Some("d"));
         assert_eq!(

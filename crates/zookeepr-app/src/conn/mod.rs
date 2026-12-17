@@ -38,12 +38,24 @@ use zookeepr_proto::frame::{CloseReason, Frame, Kind, Origin, PaintBegin, Payloa
 use zookeepr_proto::handshake::{Handshake, Hello, PROTO, Role};
 use zookeepr_proto::msg::{DaemonMsg, Request, decode_daemon_msg};
 
-use crate::wsl_deploy::Deploy;
+use crate::wsl_deploy::{Deploy, FileMemo};
 
-/// The `build` this app reports in `hello`.
+/// The `build` this app reports in `hello`: its product version. What a link's core is held against is the build
+/// of the `zookeepr` its bridge runs ([`Item::Build`]).
 pub const BUILD: &str = env!("CARGO_PKG_VERSION");
 /// Reader and writer threads (PLAN §Threading model).
 const THREAD_STACK: usize = 128 << 10;
+
+/// The build a native link's bridge starts: `<ver>+<hash8>` of `zookeepr`, the key its launcher names the
+/// versioned copy after (D11), hashed once per file version for the app's life. `None` (logged) when it cannot be
+/// read.
+fn native_build(zookeepr: &Path) -> Option<String> {
+    static BUILDS: FileMemo<String> = FileMemo::new();
+    BUILDS
+        .get(zookeepr, |path| crate::wsl_deploy::core_build_of(path, BUILD))
+        .inspect_err(|err| tracing::warn!(target: "bridge", "cannot read {} for its build: {err}", zookeepr.display()))
+        .ok()
+}
 
 /// The `zookeepr` executable's file name on this OS.
 pub fn bin_name() -> &'static str {
@@ -207,6 +219,9 @@ pub enum Item {
     },
     /// EOF, a read error or an undecodable frame: the link is over.
     Ended(String),
+    /// The build of the core the link's bridge starts (`<ver>+<hash8>` of its `zookeepr`), queued before anything
+    /// the bridge sends: what the core's `welcome.build` is held against (M5.D1).
+    Build(String),
     /// The connect deadline of the link's attempt passed (a UI timer, not a reader thread); the link ends unless
     /// it was answered meanwhile.
     NoWelcome,
@@ -363,7 +378,8 @@ impl Link {
         let Some(deploy) = launch.deploy.clone() else {
             let child = launch.start()?;
             pid.store(child.id(), Ordering::Release);
-            pump(child, rx, inbox, env, link)?;
+            let zookeepr = launch.program.clone();
+            pump(child, rx, inbox, env, link, move || native_build(&zookeepr))?;
             return Ok(Link {
                 wire: Wire::new(tx),
                 pid,
@@ -383,7 +399,7 @@ impl Link {
                         .start()
                         .map_err(|e| format!("cannot start {}: {e}", bridge.program.display()))?;
                     started_pid.store(child.id(), Ordering::Release);
-                    pump(child, rx, &inbox, env, link).map_err(|e| e.to_string())
+                    pump(child, rx, &inbox, env, link, move || Some(outcome.build)).map_err(|e| e.to_string())
                 });
                 if let Err(why) = started {
                     tracing::warn!(target: "deploy", "{why}");
@@ -402,8 +418,15 @@ impl Link {
 }
 
 /// The writer and reader threads of a started bridge `child`: frames from `rx` to its stdin, frames from its
-/// stdout to `inbox`.
-fn pump(mut child: Child, rx: mpsc::Receiver<Vec<u8>>, inbox: &Inbox, env: usize, link: u64) -> std::io::Result<()> {
+/// stdout to `inbox`, after the [`Item::Build`] that `build` (run on the reader thread) knows.
+fn pump(
+    mut child: Child,
+    rx: mpsc::Receiver<Vec<u8>>,
+    inbox: &Inbox,
+    env: usize,
+    link: u64,
+    build: impl FnOnce() -> Option<String> + Send + 'static,
+) -> std::io::Result<()> {
     let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
         let _ = child.kill();
         let _ = child.wait();
@@ -429,7 +452,16 @@ fn pump(mut child: Child, rx: mpsc::Receiver<Vec<u8>>, inbox: &Inbox, env: usize
     thread::Builder::new()
         .name(format!("zk-conn-r{env}"))
         .stack_size(THREAD_STACK)
-        .spawn(move || read_loop(child, stdout, &inbox, env, link))?;
+        .spawn(move || {
+            if let Some(build) = build() {
+                inbox.push(Incoming {
+                    env,
+                    link,
+                    item: Item::Build(build),
+                });
+            }
+            read_loop(child, stdout, &inbox, env, link);
+        })?;
     Ok(())
 }
 
@@ -537,7 +569,11 @@ mod tests {
                 break pid;
             }
             assert!(start.elapsed() < std::time::Duration::from_secs(20), "no bridge pid");
-            let ended: Vec<Incoming> = inbox.drain().into_iter().filter(|i| i.env == 1).collect();
+            let ended: Vec<Incoming> = inbox
+                .drain()
+                .into_iter()
+                .filter(|i| i.env == 1 && matches!(i.item, Item::Ended(_)))
+                .collect();
             assert!(ended.is_empty(), "the deploy failed: {ended:?}");
             thread::sleep(std::time::Duration::from_millis(10));
         };
@@ -565,6 +601,7 @@ mod tests {
         let outcome = crate::wsl_deploy::Outcome {
             root: "/home/u/.local/share/zookeepr".into(),
             key: "0.1.0-af6482d3".into(),
+            build: "0.1.0+af6482d3".into(),
             deployed: false,
         };
         assert_eq!(

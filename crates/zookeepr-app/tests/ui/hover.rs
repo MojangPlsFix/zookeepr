@@ -241,10 +241,18 @@ fn tab_title_brightens_under_the_pointer() {
             if !driver.capture().backend.has_pixels() {
                 return;
             }
-            let zsh = real_id("base-c3", "t_zsh");
+            // A tab other than the active one (which reads `fg_strong`).
+            let root = crate::tree::root_of(&mut driver);
+            let active = driver.cx.update(|cx| root.read(cx).active_tab().map(str::to_owned));
+            let zsh = ["t_zsh", "t_update_ui_plan"]
+                .map(|t| real_id("base-c3", t))
+                .into_iter()
+                .find(|id| Some(id) != active.as_ref())
+                .expect("an inactive tab");
             let title = format!("tabs.tab.title:{zsh}");
             let muted = top("muted");
-            assert!(peak(&driver.capture(), &title) <= muted + 2, "muted at rest");
+            let rest = driver.capture();
+            assert!(peak(&rest, &title) <= muted + 2, "muted at rest");
             driver.hover(&format!("tabs.tab:{zsh}"));
             let shot = driver.capture();
             assert!(peak(&shot, &title) > muted + 16, "brighter than muted when hovered");
