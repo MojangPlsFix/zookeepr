@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::EnvId;
 
-use crate::core::info::BUILD;
+use crate::core::info::VERSION;
 use crate::env::shell_integration;
 use crate::pty::win_plan;
 
@@ -331,7 +331,7 @@ pub fn env(base: impl IntoIterator<Item = (OsString, OsString)>, facts: &EnvFact
         ("TERM", TERM.as_ref()),
         ("COLORTERM", COLORTERM.as_ref()),
         ("TERM_PROGRAM", TERM_PROGRAM.as_ref()),
-        ("TERM_PROGRAM_VERSION", BUILD.as_ref()),
+        ("TERM_PROGRAM_VERSION", VERSION.as_ref()),
         ("ZOOKEEPR_TERMINAL_ID", facts.terminal.as_str().as_ref()),
         ("ZOOKEEPR_ENV", env_id.as_ref()),
         ("ZOOKEEPR_SOCKET", facts.socket.as_os_str()),

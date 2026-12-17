@@ -20,7 +20,7 @@ use zookeepr_proto::msg::{Request, decode_daemon_msg};
 
 use super::args::Call;
 use super::outcome::{self, DEADLINE_HOOK, Inbound, Opening, REQUEST_ID};
-use crate::core::info::{BUILD, PROTO_HOOK, proto_override};
+use crate::core::info::{PROTO_HOOK, VERSION, proto_override};
 use crate::ipc::daemon::hook;
 use crate::ipc::platform::{self, Stream};
 use crate::ipc::{bridge_plan, launch};
@@ -35,7 +35,7 @@ fn opening(call: &Call, caller: Caller) -> Result<(Vec<u8>, Vec<u8>), ErrorBody>
         // `test-hooks` builds take `ZOOKEEPR_TEST_PROTO` to force a mismatch (AC-CLI-06).
         proto: proto_override(hook(PROTO_HOOK).as_deref()),
         client: Role::Cli,
-        build: BUILD.to_owned(),
+        build: VERSION.to_owned(),
         features: Vec::new(),
         caller: Some(caller),
     });

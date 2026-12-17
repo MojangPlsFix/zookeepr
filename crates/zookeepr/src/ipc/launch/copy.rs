@@ -46,6 +46,17 @@ fn hash_file(path: &Path) -> io::Result<String> {
     }
 }
 
+/// The build of the executable at `exe` for product version `version`: `<ver>+<hash8>`, the key of its versioned
+/// copy, so two binaries of one version are two builds (D11). Taken from the name of the versioned dir it runs
+/// from (every launcher-started daemon), else hashed.
+pub fn exe_build(exe: &Path, version: &str) -> io::Result<String> {
+    let dir = exe.parent().and_then(Path::file_name).and_then(|name| name.to_str());
+    match dir.and_then(|name| versions::dir_build(name, version)) {
+        Some(build) => Ok(build),
+        None => Ok(versions::version_key(version, &hash_file(exe)?)),
+    }
+}
+
 /// The copy is complete: its executable has the source's length.
 fn complete(bin: &Path, len: u64) -> bool {
     fs::metadata(bin).is_ok_and(|md| md.is_file() && md.len() == len)
@@ -234,6 +245,29 @@ mod tests {
             .collect();
         names.sort();
         names
+    }
+
+    #[test]
+    fn a_build_is_the_versioned_copy_key_of_the_binary() {
+        // Two binaries of one version are two builds; the copy of either reports what its source does.
+        let (core, _) = core_with(None);
+        let (a, b) = (core.join("a"), core.join("b"));
+        fs::write(&a, b"one binary").unwrap();
+        fs::write(&b, b"another binary").unwrap();
+        let build_a = exe_build(&a, "0.1.0").unwrap();
+        assert_eq!(build_a, versions::version_key("0.1.0", &hash_file(&a).unwrap()));
+        assert_ne!(build_a, exe_build(&b, "0.1.0").unwrap());
+        let dir = core.join(build_a.replace('+', "-"));
+        fs::create_dir_all(&dir).unwrap();
+        fs::copy(&a, dir.join("zk")).unwrap();
+        assert_eq!(exe_build(&dir.join("zk"), "0.1.0").unwrap(), build_a);
+        // In a versioned dir, its name is the build (the launcher named it after the bytes); it is not hashed again.
+        let named = core.join("0.1.0-0123abcd");
+        fs::create_dir_all(&named).unwrap();
+        fs::copy(&b, named.join("zk")).unwrap();
+        assert_eq!(exe_build(&named.join("zk"), "0.1.0").unwrap(), "0.1.0+0123abcd");
+        assert!(exe_build(&core.join("missing"), "0.1.0").is_err());
+        fs::remove_dir_all(&core).unwrap();
     }
 
     #[test]

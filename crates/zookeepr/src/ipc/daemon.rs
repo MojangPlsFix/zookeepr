@@ -210,7 +210,7 @@ fn daemon_info(layout: &Layout, outer_job: Option<u32>) -> DaemonInfo {
     let home = var("HOME").or_else(|| var("USERPROFILE")).unwrap_or_default();
     let mut info = DaemonInfo {
         proto: proto_override(hook(PROTO_HOOK).as_deref()),
-        build: build_override(hook(BUILD_HOOK).as_deref()),
+        build: build_override(hook(BUILD_HOOK).as_deref()).unwrap_or_else(|| super::launch::own_build().to_owned()),
         pid: std::process::id(),
         started_ms: 0,
         env: env_info(

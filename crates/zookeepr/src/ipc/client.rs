@@ -18,7 +18,7 @@ use zookeepr_proto::msg::{DaemonMsg, Reply, decode_daemon_msg};
 use super::launch;
 use super::platform::{self, Stream};
 use super::server::CoreLock;
-use crate::core::info::BUILD;
+use crate::core::info::VERSION;
 
 /// How long `core stop`/`core restart` wait for the old daemon to exit and the new one to answer.
 const WAIT: Duration = Duration::from_secs(15);
@@ -45,7 +45,7 @@ impl Mgmt {
         let mut mgmt = Mgmt {
             sock: platform::sys_connect(socket)?,
         };
-        let hello = json!({"hello":{"proto":PROTO,"client":"cli","build":BUILD}});
+        let hello = json!({"hello":{"proto":PROTO,"client":"cli","build":VERSION}});
         mgmt.send(&hello)?;
         match mgmt.recv()? {
             Some(DaemonMsg::Welcome(_) | DaemonMsg::Refused(_)) => Ok(mgmt),

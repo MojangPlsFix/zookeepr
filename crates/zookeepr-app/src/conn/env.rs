@@ -348,8 +348,10 @@ pub struct EnvConn {
     /// Every project's worktrees, by project order, then worktree order.
     worktrees: Vec<Worktree>,
     pub welcome: Option<Welcome>,
-    /// The current link's core against this app's build: what may be sent, and the update banner (M5.D1).
+    /// The current link's core against the build its bridge starts: what may be sent, and the update banner (M5.D1).
     upgrade: Upgrade,
+    /// The build the current link's bridge starts ([`Item::Build`]); `None` until known.
+    link_build: Option<String>,
     /// Status events paced per terminal (AC-STAT-13): what is held waits for [`EnvConn::release_statuses`].
     pace: StatusPacer<StatusView>,
     /// The terminals the core's last `core` event said were waiting to resume.
@@ -382,6 +384,7 @@ impl EnvConn {
             worktrees: Vec::new(),
             welcome: None,
             upgrade: Upgrade::Current,
+            link_build: None,
             pace: StatusPacer::default(),
             resuming: Vec::new(),
             settings,
@@ -450,6 +453,7 @@ impl EnvConn {
         };
         self.link_no += 1;
         self.answered = false;
+        self.link_build = None;
         self.state.attempt(now);
         match Link::spawn(&launch, inbox, self.index, self.link_no) {
             Ok(link) => {
@@ -498,6 +502,7 @@ impl EnvConn {
     pub fn adopt(&mut self, wire: Wire, now: u64) -> u64 {
         self.link_no += 1;
         self.answered = false;
+        self.link_build = None;
         self.state.attempt(now);
         wire.hello(Role::App);
         self.link = Some(Link::adopted(wire));
