@@ -52,7 +52,9 @@ zk_journey! {
             "the next unmanaged call autostarts a replacement classified crash",
             &["AC-CORE-06", "AC-PERSIST-13"],
             || {
-                assert_eq!(inst.cli().args(["project", "list"]).run().assert_ok(), &json!([]));
+                // The project the terminal was made in is durable too.
+                let projects = inst.cli().args(["project", "list"]).run().assert_ok().clone();
+                assert_eq!(projects.as_array().map(Vec::len), Some(1), "{projects}");
                 let after = inst.daemon();
                 assert!(!after.same_process(&before), "a new daemon serves");
                 assert!(after.is_alive() && !before.is_alive());
@@ -90,6 +92,7 @@ zk_journey! {
         let inst = j.instance(|b| b.virtual_clock());
         let mut app = AppDriver::launch(&inst);
         connected(&mut app);
+        inst.project();
         let tab = new_shell_tab(&mut app);
         let mut before = inst.daemon();
         let spawn_lock = std::fs::OpenOptions::new()

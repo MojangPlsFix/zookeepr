@@ -22,20 +22,35 @@ fn worktree_path(shared: &Shared, sel: &str, caller: &Caller) -> Result<String, 
     Ok(worktree.path.0)
 }
 
-/// `terminal.new`'s working directory: the selected worktree's path; with neither `--worktree` nor `--cwd`, a
-/// managed caller's own worktree (`current`) when it has one, else as given (the daemon's home).
+/// `terminal.new`'s working directory (2026-12-14: no terminal outside a project): the selected worktree's path;
+/// with no `--worktree`, a given `--cwd`, else a managed caller's own worktree, else the caller's cwd, which must
+/// lie inside a project's worktree. Anything else is `not_in_project`.
 pub fn placed(
     shared: &Shared,
     mut params: TerminalNew,
     worktree: Option<&str>,
     caller: &Caller,
 ) -> Result<TerminalNew, ErrorBody> {
-    match worktree {
-        Some(sel) => params.cwd = Some(worktree_path(shared, sel, caller)?),
-        None if params.cwd.is_none() && caller.terminal.is_some() => {
-            params.cwd = worktree_path(shared, "current", caller).ok();
-        }
-        None => {}
+    if let Some(sel) = worktree {
+        params.cwd = Some(worktree_path(shared, sel, caller)?);
+        return Ok(params);
+    }
+    if params.cwd.is_none() && caller.terminal.is_some() {
+        params.cwd = worktree_path(shared, "current", caller).ok();
+    }
+    let guard = shared.projects.lock();
+    // A server without a workspace model (the in-process terminal-engine tests) has no projects to enforce.
+    let Some(model) = guard.as_ref() else {
+        return Ok(params);
+    };
+    let given = params.cwd.is_some();
+    let dir = params.cwd.as_deref().or(caller.cwd.as_deref());
+    if !dir.is_some_and(|dir| model.workspace().in_a_worktree(dir)) {
+        return Err(ErrorBody::new(ErrorCode::NotInProject, "a terminal belongs to a project")
+            .with_hint("zookeepr project add <path>"));
+    }
+    if !given {
+        params.cwd = caller.cwd.clone();
     }
     Ok(params)
 }

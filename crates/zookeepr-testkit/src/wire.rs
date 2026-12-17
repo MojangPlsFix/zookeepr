@@ -452,12 +452,12 @@ impl TestApp {
         self.ok("events.subscribe", json!({}))
     }
 
-    /// `terminal.new` running `argv` in `cwd` (the daemon's home when `None`); returns the terminal id.
+    /// `terminal.new` running `argv` in `cwd` (the home's [`TestHome::project`] when `None`); returns the
+    /// terminal id. `cwd` lies in a project: terminals belong to one (2026-12-14).
     pub fn terminal(&mut self, argv: &[&str], cwd: Option<&Path>) -> String {
+        let cwd = cwd.map_or_else(|| self.home.project(), Path::to_path_buf);
         let mut p = json!({"argv": argv});
-        if let Some(cwd) = cwd {
-            p["cwd"] = json!(cwd);
-        }
+        p["cwd"] = json!(cwd);
         let made = self.ok("terminal.new", p);
         made["id"].as_str().must(format!("terminal.new id: {made}")).to_owned()
     }
@@ -466,8 +466,7 @@ impl TestApp {
     pub fn shell(&mut self, prefix: &str) -> String {
         let argv = eval_shell_argv(&self.home, prefix);
         let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
-        let root = self.home.root().to_path_buf();
-        let id = self.terminal(&argv, Some(&root));
+        let id = self.terminal(&argv, None);
         let ready = self.home.path("test/env").join(format!("{id}.ready"));
         wait_for(&format!("the eval shell {id}"), PATIENCE, || {
             ready.exists().then_some(())

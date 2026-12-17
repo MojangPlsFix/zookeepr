@@ -184,6 +184,9 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
 
 ## User decisions (2026-12-16)
 
+- **Terminals need a project** (consistency fix: the daemon enforces the 2026-12-14 decision): `terminal.new` and
+  `agent.spawn` place the terminal in `--worktree`, else the caller's own worktree (a managed terminal), else the
+  worktree holding the caller's cwd; otherwise they fail with `not_in_project` (exit 1, hint `zookeepr project add <path>`).
 - **Remove dialogs approved:** the remove-worktree, remove-from-list-while-running, discard-and-delete and
   remove-project copy in ui-spec `[copy]` are accepted defaults, no longer PROPOSED.
 - **Row action icon:** worktree rows' `⋯` action uses the codicon ellipsis (`[icons] more`).

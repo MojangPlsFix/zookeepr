@@ -72,7 +72,7 @@ fn record(inst: &Instance, t: &str) -> Option<Value> {
 
 fn src(inst: &Instance) -> String {
     let dir = inst.path("src/w");
-    fs::create_dir_all(&dir).unwrap();
+    inst.add_folder(&dir);
     dir.to_string_lossy().into_owned()
 }
 
@@ -483,7 +483,7 @@ fn missing_harness_leaves_no_tab() {
 fn non_ascii_cwd() {
     let inst = instance(Instance::builder());
     let dir = inst.path("src/zöö keepr 日本");
-    fs::create_dir_all(&dir).unwrap();
+    inst.add_folder(&dir);
     let cwd = dir.to_string_lossy().into_owned();
     let r = spawn(&inst, &["omp", "--cwd", &cwd]);
     let t = terminal_id(&r);

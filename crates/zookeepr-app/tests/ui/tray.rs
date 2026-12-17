@@ -80,6 +80,15 @@ impl Home {
         }
     }
 
+    /// Adds `<root>/project` as a folder project of the running core and returns it: a terminal belongs to a
+    /// project (2026-12-14), so `terminal new` passes it as `--cwd`.
+    fn add_project(&self) -> PathBuf {
+        let dir = self.root.join("project");
+        std::fs::create_dir_all(&dir).expect("project dir");
+        self.cli(&["project", "add", "--folder", dir.to_str().expect("UTF-8")]);
+        dir
+    }
+
     /// `zookeepr <args>` in this home: its JSON `result`.
     fn cli(&self, args: &[&str]) -> serde_json::Value {
         let out = Command::new(zookeepr_bin())
@@ -307,7 +316,10 @@ impl Tray {
     }
 
     /// A shell tab in the window, painted.
-    fn new_tab(&mut self) -> String {
+    fn new_tab(&mut self, home: &Home) -> String {
+        // A tab opens in the selected worktree, so the core needs a project the panel has selected.
+        home.add_project();
+        self.wait("a selected worktree", |t| t.read(|r, cx| r.selected_worktree(cx).is_some()));
         self.run_action("tab.new");
         self.wait("the new tab's paint", |t| {
             t.read(|r, cx| {
@@ -333,7 +345,7 @@ fn ac_tray_01_close_to_tray_keeps_the_connection_and_reopens() {
     assert_eq!(home.core_status()["app_attached"], true);
     t.tray(TrayCommand::Open);
     t.wait("the window", |t| t.window().is_some());
-    let tab = t.new_tab();
+    let tab = t.new_tab(&home);
     let view = t.read(|r, _| r.terminal_view(&tab)).expect("view").downgrade();
 
     // Close: zero windows, the terminal view (and its glyph atlas with the window) gone, the connection kept.
@@ -352,7 +364,8 @@ fn ac_tray_01_close_to_tray_keeps_the_connection_and_reopens() {
     );
 
     // Events while tray-only: a CLI-made terminal, then a second launch's `app.activate` reopens the window.
-    let made = home.cli(&["terminal", "new"]);
+    let dir = home.add_project();
+    let made = home.cli(&["terminal", "new", "--cwd", dir.to_str().expect("UTF-8")]);
     let made = made["id"].as_str().expect("terminal id").to_owned();
     let activated = instance::activate(&home.launch(), instance::ACTIVATE_TIMEOUT).expect("app.activate");
     assert!(activated, "the core had an app to activate");
@@ -391,7 +404,8 @@ fn ac_tray_03_quit_leaves_the_core_running() {
     let mut home = Home::new();
     let mut t = Tray::start(&home, true, TrayHost::Present);
     let pid = t.connected(&mut home);
-    home.cli(&["terminal", "new"]);
+    let dir = home.add_project();
+    home.cli(&["terminal", "new", "--cwd", dir.to_str().expect("UTF-8")]);
     t.tray(TrayCommand::Quit);
     assert!(t.exited.load(Ordering::SeqCst), "Quit exits");
     assert_eq!(t.read(|r, _| r.quit_progress()), None, "no core.stop");
@@ -408,7 +422,8 @@ fn ac_tray_03_quit_and_stop_all_from_the_tray() {
     let mut home = Home::new();
     let mut t = Tray::start(&home, true, TrayHost::Present);
     t.connected(&mut home);
-    home.cli(&["terminal", "new"]);
+    let dir = home.add_project();
+    home.cli(&["terminal", "new", "--cwd", dir.to_str().expect("UTF-8")]);
     t.tray(TrayCommand::QuitAndStop);
     t.wait("the window with the confirmation", |t| t.window().is_some());
     assert_eq!(

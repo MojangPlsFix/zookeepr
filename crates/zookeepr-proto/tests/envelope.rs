@@ -125,6 +125,7 @@ fn request_response_shapes() {
         "group_not_found",
         "terminal_not_found",
         "not_in_worktree",
+        "not_in_project",
         "ambiguous",
         "conflict",
         "busy",

@@ -18,6 +18,8 @@ fn connected(app: &mut AppDriver) -> Value {
 /// once under a `pending:` placeholder id until the core's `terminal.new` answer; the prompt is painted only on the
 /// attached terminal, whose id the core keeps.
 fn new_shell_tab(app: &mut AppDriver, tabs_before: usize) -> String {
+    // A terminal belongs to a project: the tab opens in the selected worktree (2026-12-14).
+    app.wait(json!({"path": "$.selected_worktree", "exists": true}));
     app.keys_for("tab.new_shell");
     app.wait(json!({"path": "$.tabs", "len": tabs_before + 1}));
     app.wait(json!({"path": "$.input_held", "eq": false}));
@@ -36,6 +38,7 @@ fn new_shell_tab(app: &mut AppDriver, tabs_before: usize) -> String {
 #[test]
 fn tab_echo_hi_in_the_mirror_then_close() {
     let inst = Instance::builder().build();
+    inst.project();
     let mut app = AppDriver::launch(&inst);
     let state = connected(&mut app);
     assert_eq!(state["window_open"], true, "{state:#}");
@@ -254,6 +257,7 @@ fn remove_from_list_hides_until_picked_again() {
 #[test]
 fn repeated_keys_reach_the_shell_once_each() {
     let inst = Instance::builder().build();
+    inst.project();
     let mut app = AppDriver::launch(&inst);
     connected(&mut app);
     new_shell_tab(&mut app, 0);
@@ -282,6 +286,7 @@ fn palette_query_backspace() {
 #[test]
 fn kill_and_relaunch_keeps_the_terminal() {
     let inst = Instance::builder().build();
+    inst.project();
     let mut app = AppDriver::launch(&inst);
     connected(&mut app);
     let tab = new_shell_tab(&mut app, 0);

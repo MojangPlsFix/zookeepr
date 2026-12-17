@@ -94,6 +94,7 @@ zk_journey! {
         let env: Vec<(String, String)> = Vec::new();
         let mut app = AppDriver::launch_env(&inst, &[], &env);
         connected(&mut app);
+        inst.project();
         let tab = new_shell_tab(&mut app);
 
         j.step("window close: the tray menu is Open / Quit / Quit and stop all terminals", &["AC-TRAY-02"], || {
@@ -168,7 +169,7 @@ zk_journey! {
 
         j.step("after Quit, a blocked agent raises no notification", &["AC-TRAY-21"], || {
             let cwd = inst.path("src/claude");
-            std::fs::create_dir_all(&cwd).expect("agent dir");
+            inst.add_folder(&cwd);
             let spawned = inst
                 .cli()
                 .args(["agent", "spawn", "claude", "--cwd", cwd.to_str().expect("UTF-8")])
@@ -294,6 +295,7 @@ zk_journey! {
                 let mut app = AppDriver::launch_env(&inst, &[], &env);
                 let state = connected(&mut app);
                 assert_eq!(state["tray"]["host"], false, "{state:#}");
+                inst.project();
                 new_shell_tab(&mut app);
                 let core = inst.daemon();
                 app.window_close();

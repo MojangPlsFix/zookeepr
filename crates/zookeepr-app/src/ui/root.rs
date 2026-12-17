@@ -430,6 +430,11 @@ impl RootView {
         self.session.as_ref().and_then(|s| s.active.as_deref())
     }
 
+    /// The selected worktree, where a new tab opens (a terminal belongs to a project).
+    pub fn selected_worktree(&self, cx: &gpui::App) -> Option<String> {
+        self.projects.read(cx).tree().selected().map(|w| w.id.as_str().to_owned())
+    }
+
     /// The tabs of the strip, in order.
     pub fn tab_ids(&self, cx: &gpui::App) -> Vec<String> {
         self.session.as_ref().map_or_else(Vec::new, |s| {

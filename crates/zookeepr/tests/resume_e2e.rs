@@ -48,6 +48,13 @@ fn dir(inst: &Instance, rel: &str) -> String {
     s(&dir)
 }
 
+/// `<h>/src/w`, added as a folder project: terminals and agents belong to one (2026-12-14).
+fn project_dir(inst: &Instance) -> String {
+    let dir = inst.path("src/w");
+    inst.add_folder(&dir);
+    s(&dir)
+}
+
 fn record(inst: &Instance, t: &str) -> Value {
     inst.workspace_json().unwrap()["terminals"]
         .as_array()
@@ -110,7 +117,7 @@ fn failing_resumes(n: u32) -> Instance {
 
 /// A claude agent in `<h>/src/w`, once launched: (terminal, session).
 fn spawn_claude(inst: &Instance) -> (String, String) {
-    let cwd = dir(inst, "src/w");
+    let cwd = project_dir(inst);
     let r = ok(inst, &["agent", "spawn", "claude", "--cwd", &cwd]);
     let t = r["terminal"]["id"].as_str().unwrap().to_owned();
     let u = r["session_id"].as_str().unwrap().to_owned();
@@ -186,7 +193,7 @@ fn edit_record(doc: &mut Value, t: &str, edit: impl FnOnce(&mut Value)) {
 fn crash_resumes_claude_with_stored_id() {
     // AC-RESUME-01
     let inst = instance();
-    let cwd = dir(&inst, "src/w");
+    let cwd = project_dir(&inst);
     let r = ok(&inst, &["agent", "spawn", "claude", "--cwd", &cwd, "--prompt", "P"]);
     let t = r["terminal"]["id"].as_str().unwrap().to_owned();
     let u = r["session_id"].as_str().unwrap().to_owned();
@@ -207,7 +214,7 @@ fn crash_resumes_claude_with_stored_id() {
 fn codex_ambiguous_resume_last_labelled() {
     // AC-RESUME-03
     let inst = instance();
-    let cwd = dir(&inst, "src/w");
+    let cwd = project_dir(&inst);
     let r = ok(&inst, &["agent", "spawn", "codex", "--cwd", &cwd]);
     let t = r["terminal"]["id"].as_str().unwrap().to_owned();
     wait_for("the first launch", PATIENCE, || {
@@ -234,7 +241,7 @@ fn codex_ambiguous_resume_last_labelled() {
 fn resume_argv_only_from_table() {
     // AC-RESUME-05
     let inst = instance();
-    let cwd = dir(&inst, "src/w");
+    let cwd = project_dir(&inst);
     let spawn = |inst: &Instance| {
         let r = ok(inst, &["agent", "spawn", "claude", "--cwd", &cwd]);
         (
@@ -272,7 +279,7 @@ fn resume_argv_only_from_table() {
 fn exited_terminals_never_resumed() {
     // AC-RESUME-06
     let inst = instance();
-    let cwd = dir(&inst, "src/w");
+    let cwd = project_dir(&inst);
     let zero = new_terminal(&inst, &cwd, &["sh", "-c", "exit 0"]);
     let three = new_terminal(&inst, &cwd, &["sh", "-c", "exit 3"]);
     wait_state(&inst, &zero, json!({"type":"exited","code":0}));
@@ -295,7 +302,7 @@ fn exited_terminals_never_resumed() {
 fn stopped_and_killed_not_resumed() {
     // AC-RESUME-07
     let inst = instance();
-    let cwd = dir(&inst, "src/w");
+    let cwd = project_dir(&inst);
     let shell = new_terminal(&inst, &cwd, &[]);
     let r = ok(&inst, &["agent", "spawn", "claude", "--cwd", &cwd]);
     let agent = r["terminal"]["id"].as_str().unwrap().to_owned();
@@ -338,7 +345,7 @@ fn stopped_and_killed_not_resumed() {
 fn restart_and_sigterm_resume() {
     // AC-RESUME-08
     let inst = instance();
-    let cwd = dir(&inst, "src/w");
+    let cwd = project_dir(&inst);
     let shell = new_terminal(&inst, &cwd, &[]);
     let r = ok(&inst, &["agent", "spawn", "pi", "--cwd", &cwd]);
     let agent = r["terminal"]["id"].as_str().unwrap().to_owned();
@@ -403,7 +410,7 @@ fn shell_resume_cwd_fallback_chain() {
 fn commands_return_as_shell_never_rerun() {
     // AC-RESUME-10
     let inst = instance();
-    let cwd = dir(&inst, "src/w");
+    let cwd = project_dir(&inst);
     let marker = inst.path("marker");
     let script = format!("echo run >> {}; exec sleep 600", s(&marker));
     let t = new_terminal(&inst, &cwd, &["sh", "-c", &script]);
@@ -452,7 +459,7 @@ fn missing_worktree_stops() {
 fn resume_disabled_stops_all() {
     // AC-RESUME-14 (`core.settings` persists in `core.json`; written here while no daemon runs).
     let inst = instance();
-    let cwd = dir(&inst, "src/w");
+    let cwd = project_dir(&inst);
     let shell = new_terminal(&inst, &cwd, &[]);
     let r = ok(&inst, &["agent", "spawn", "claude", "--cwd", &cwd]);
     let agent = r["terminal"]["id"].as_str().unwrap().to_owned();
@@ -481,7 +488,7 @@ fn resume_disabled_stops_all() {
 fn backoff_count_survives_crash() {
     // AC-RESUME-19
     let inst = instance();
-    let cwd = dir(&inst, "src/w");
+    let cwd = project_dir(&inst);
     let r = ok(&inst, &["agent", "spawn", "claude", "--cwd", &cwd]);
     let t = r["terminal"]["id"].as_str().unwrap().to_owned();
     wait_for("the agent", PATIENCE, || (launches(&inst, &t).len() == 1).then_some(()));
@@ -501,7 +508,7 @@ fn backoff_count_survives_crash() {
 /// A shell and a claude agent, then three crashes right after their starts: the third start is in safe mode.
 /// Returns (shell, agent, session).
 fn crash_loop(inst: &Instance) -> (String, String, String) {
-    let cwd = dir(inst, "src/w");
+    let cwd = project_dir(inst);
     let shell = new_terminal(inst, &cwd, &[]);
     let r = ok(inst, &["agent", "spawn", "claude", "--cwd", &cwd]);
     let agent = r["terminal"]["id"].as_str().unwrap().to_owned();
@@ -775,7 +782,7 @@ fn agent_resume_never_doubles_a_codex_guess() {
     // AC-RESUME-04 for `agent resume`: the terminal auto-resume stopped `session_ambiguous` stays stopped while
     // its worktree's guess runs.
     let inst = instance();
-    let cwd = dir(&inst, "src/w");
+    let cwd = project_dir(&inst);
     let spawn = || {
         let r = ok(&inst, &["agent", "spawn", "codex", "--cwd", &cwd]);
         r["terminal"]["id"].as_str().unwrap().to_owned()

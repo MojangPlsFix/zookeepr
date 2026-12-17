@@ -157,6 +157,12 @@ fn single_probe_per_start() {
         assert_eq!(cli.call("core.status", json!({}))["running"], true);
     }
     let cwd = home.root.join("fakehome");
+    // A terminal belongs to a project (2026-12-14).
+    let added = home
+        .command(&["project", "add", "--folder", cwd.to_str().expect("UTF-8")])
+        .output()
+        .expect("project add");
+    assert!(added.status.success(), "{}", String::from_utf8_lossy(&added.stdout));
     for _ in 0..5 {
         let made = cli.call("terminal.new", json!({"argv":["cat"],"cwd":cwd}));
         assert_eq!(made["running"], true, "{made}");

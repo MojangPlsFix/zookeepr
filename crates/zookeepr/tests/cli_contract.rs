@@ -181,13 +181,14 @@ fn cli_lifecycle_durable_before_reply() {
     // AC-PERSIST-26: `kill -9` right after `terminal new` printed its result, 50 times; each run also closes a
     // terminal first.
     let home = Home::new();
+    let project = home.add_project();
     let kill9 = || {
         let pid = home.daemon_pid().to_string();
         assert!(Command::new("kill").args(["-9", &pid]).status().unwrap().success());
         home.wait_gone();
     };
     let new = || {
-        home.run(&["terminal", "new", "--", "/bin/cat"]).ok()["id"]
+        home.run_in(&project, &["terminal", "new", "--", "/bin/cat"]).ok()["id"]
             .as_str()
             .unwrap()
             .to_owned()
@@ -387,7 +388,8 @@ fn core_stop_restart_shapes() {
     home.assert_untouched();
 
     let pid = autostarted(&home);
-    let term = home.run(&["terminal", "new", "--", "/bin/cat"]).ok();
+    let project = home.add_project();
+    let term = home.run_in(&project, &["terminal", "new", "--", "/bin/cat"]).ok();
     assert_eq!(term["running"], true);
     let busy = home.run(&["core", "restart", "--if-idle"]).err(1);
     assert_eq!(busy["code"], "busy");

@@ -195,7 +195,13 @@ impl Home {
 
     /// `terminal new` (a shell); returns the result's `persistence`.
     fn terminal_new(&self) -> Value {
-        let (v, code) = self.cli(&["terminal", "new"]);
+        // A terminal belongs to a project (2026-12-14).
+        let dir = self.root.join("project");
+        std::fs::create_dir_all(&dir).expect("project dir");
+        let dir = dir.to_str().expect("utf-8");
+        let (added, code) = self.cli(&["project", "add", "--folder", dir]);
+        assert_eq!((code, &added["ok"]), (0, &json!(true)), "{added}");
+        let (v, code) = self.cli(&["terminal", "new", "--cwd", dir]);
         assert_eq!((code, &v["ok"]), (0, &json!(true)), "{v}");
         v["result"]["persistence"].clone()
     }

@@ -72,7 +72,7 @@ a person; no result), `interrupted`, `cleared` or `exited`. `completion_gen` cou
 ## Errors
 
 Exit 1 carries `error.code`: `bad_request`, `project_not_found`, `worktree_not_found`, `group_not_found`,
-`terminal_not_found`, `not_in_worktree`, `ambiguous` (the hint lists the candidates), `conflict`, `busy` (an agent
+`terminal_not_found`, `not_in_worktree`, `not_in_project` (hint `zookeepr project add <path>`), `ambiguous` (the hint lists the candidates), `conflict`, `busy` (an agent
 is working or blocked: needs `--force`), `target_blocked`, `not_running`, `not_an_agent`, `not_a_repo` (add it
 with `--folder`), `path_not_found`, `path_exists`, `invalid_name`, `invalid_branch`, `dirty_worktree`,
 `locked_worktree`, `is_main_worktree`, `caller_inside` (you run inside the worktree you are removing),

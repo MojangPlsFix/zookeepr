@@ -17,6 +17,8 @@ pub enum ErrorCode {
     GroupNotFound,
     TerminalNotFound,
     NotInWorktree,
+    /// `terminal.new`/`agent.spawn` with no project to place the terminal in (2026-12-14).
+    NotInProject,
     /// `hint` lists the candidates.
     Ambiguous,
     Conflict,
@@ -56,13 +58,14 @@ pub enum ErrorCode {
 
 impl ErrorCode {
     /// Every code, in PLAN order.
-    pub const ALL: [ErrorCode; 36] = [
+    pub const ALL: [ErrorCode; 37] = [
         ErrorCode::BadRequest,
         ErrorCode::ProjectNotFound,
         ErrorCode::WorktreeNotFound,
         ErrorCode::GroupNotFound,
         ErrorCode::TerminalNotFound,
         ErrorCode::NotInWorktree,
+        ErrorCode::NotInProject,
         ErrorCode::Ambiguous,
         ErrorCode::Conflict,
         ErrorCode::Busy,

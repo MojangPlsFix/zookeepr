@@ -32,6 +32,7 @@ const CORE_KEYS: [&str; 12] = [
 fn instance() -> Instance {
     let inst = Instance::builder().build();
     inst.start_daemon_direct();
+    inst.project();
     inst
 }
 
@@ -86,7 +87,8 @@ fn status_shape() {
     assert!(status.get("app").is_none(), "no app attached: {status}");
 
     // An unmanaged caller outside every project has no caller fields.
-    assert_eq!(ok(&inst, &["status"])["caller"], json!({}));
+    let outside = inst.cli().cwd(inst.root()).arg("status").run().assert_ok().clone();
+    assert_eq!(outside["caller"], json!({}));
 
     let mut app = TestApp::connect(&inst);
     app.subscribe();

@@ -5,7 +5,6 @@
 //! are unit-tested in `status::attention`. Helpers come from `just e2e-build`.
 #![cfg(all(feature = "test-hooks", target_os = "linux"))]
 
-use std::fs;
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -26,7 +25,7 @@ fn instance(builder: InstanceBuilder) -> Instance {
 /// A fake `claude` waiting for control lines; returns its terminal id and control channel.
 fn agent(inst: &Instance) -> (String, zookeepr_testkit::fake::Ctl) {
     let dir = inst.path("src/w");
-    fs::create_dir_all(&dir).unwrap();
+    inst.add_folder(&dir);
     let spawned = inst
         .cli()
         .args(["agent", "spawn", "claude", "--cwd", dir.to_str().unwrap()])
@@ -180,7 +179,7 @@ fn hand_typed_agent_in_shell_tab() {
     let mut app = TestApp::connect(&inst);
     app.subscribe();
     let dir = inst.path("src/w");
-    fs::create_dir_all(&dir).unwrap();
+    inst.add_folder(&dir);
     let new = inst
         .cli()
         .args(["terminal", "new", "--cwd", dir.to_str().unwrap()])

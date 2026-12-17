@@ -199,7 +199,12 @@ fn no_persistent_unit_registered() {
             .unwrap();
         serde_json::from_slice(&out.stdout).unwrap_or_else(|_| panic!("{args:?}: {out:?}"))
     };
-    let created = cli(&["terminal", "new", "--", "sh", "-c", "exit 0"]);
+    let project = root.join("project");
+    fs::create_dir_all(&project).unwrap();
+    let project = project.to_str().unwrap();
+    let added = cli(&["project", "add", "--folder", project]);
+    assert_eq!(added["ok"], true, "{added}");
+    let created = cli(&["terminal", "new", "--cwd", project, "--", "sh", "-c", "exit 0"]);
     assert_eq!(created["ok"], true, "{created}");
     let pattern = format!("{}*", layout.unit_prefix());
     let units = systemctl(&["list-units", "--all", "--plain", "--no-legend", &pattern], &runtime);

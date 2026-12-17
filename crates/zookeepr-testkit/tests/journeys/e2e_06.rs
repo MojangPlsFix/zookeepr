@@ -58,12 +58,23 @@ fn reap(mut child: Child) {
 /// A live terminal on the old core, created by a CLI that speaks its protocol.
 fn old_terminal(inst: &Instance, block: &BlockHandle) -> String {
     let block_exe = inst.helper("zk-test-block");
+    // A terminal belongs to a project (2026-12-14), added through the old protocol as well.
+    let project = inst.base().join("project");
+    std::fs::create_dir_all(&project).expect("project dir");
+    let project = project.to_str().expect("UTF-8");
+    inst.cli()
+        .env("ZOOKEEPR_TEST_PROTO", old_proto())
+        .args(["project", "add", "--folder", project])
+        .run()
+        .assert_ok();
     let created = inst
         .cli()
         .env("ZOOKEEPR_TEST_PROTO", old_proto())
         .args([
             "terminal",
             "new",
+            "--cwd",
+            project,
             "--",
             block_exe.to_str().expect("UTF-8"),
             &block.arg(),

@@ -135,6 +135,9 @@ fn foreground(home: &Home, tab: &str) -> Option<String> {
 /// A tab of `app` running a long foreground child, so closing it asks first (`s-confirm-shell-child`); returns once
 /// the core reports the child.
 fn busy_tab(app: &mut App, home: &Home) -> String {
+    // A tab opens in the selected worktree, so the core needs a project the panel has selected.
+    home.add_project();
+    app.wait("a selected worktree", |a| a.read(|r, cx| r.selected_worktree(cx).is_some()));
     let before = app.read(|r, cx| r.tab_ids(cx));
     app.driver.keys("ctrl-shift-t");
     // Until the core lists it the tab is pending: wait for its real id.
@@ -469,7 +472,8 @@ fn ac_modal_29_e_a_session_switch_cancels_the_dialog() {
             let mut app = connected(&mut home, "s-confirm-shell-child");
             let tab = busy_tab(&mut app, &home);
             ask_close(&mut app);
-            cli(&home, &["terminal", "new", "--focus"]);
+            let dir = home.add_project();
+            cli(&home, &["terminal", "new", "--focus", "--cwd", dir.to_str().expect("UTF-8")]);
             app.wait("the focused new tab", |a| {
                 a.read(|r, _| r.active_tab().is_some_and(|id| id != tab))
             });
@@ -477,6 +481,7 @@ fn ac_modal_29_e_a_session_switch_cancels_the_dialog() {
             assert!(app.read(|r, cx| r.tab_ids(cx)).contains(&tab), "Cancel: the tab stays");
             // Back on the busy tab, its dialog goes when the tab closes under it.
             app.driver.click(&format!("tabs.tab:{tab}"));
+            app.wait("the busy tab shown again", |a| a.read(|r, _| r.active_tab() == Some(tab.as_str())));
             ask_close(&mut app);
             cli(&home, &["terminal", "close", &tab]);
             app.wait("the closed tab", |a| !a.read(|r, cx| r.tab_ids(cx)).contains(&tab));

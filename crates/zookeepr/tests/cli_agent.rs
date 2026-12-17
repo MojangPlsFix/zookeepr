@@ -115,7 +115,7 @@ fn spawn_result_shape() {
     // AC-CLI-26.
     let inst = Instance::builder().fake_harnesses(&["claude", "codex"]).build();
     let dir = inst.path("src/w");
-    std::fs::create_dir_all(&dir).unwrap();
+    inst.add_folder(&dir);
     let dir = s(&dir);
     for (harness, session) in [("claude", true), ("codex", false)] {
         let r = ok(&inst, &["agent", "spawn", harness, "--cwd", &dir]);
@@ -241,6 +241,7 @@ fn agent_list_shape_and_filters() {
     let inst = driven();
     let (a, ctl_a) = agent_in(&inst, "claude", "a");
     let (b, _ctl_b) = agent_in(&inst, "codex", "b");
+    inst.project();
     let shell = ok(&inst, &["terminal", "new"])["id"].as_str().unwrap().to_owned();
     let before = row(&inst, &a);
     assert_eq!(before["state"], Value::Null, "{before}");
@@ -294,6 +295,7 @@ fn agent_send_and_output_only_for_agents() {
     // AC-CLI-23, AC-CLI-24: `not_an_agent` for a shell, `target_blocked` for a blocked agent.
     let inst = driven();
     let (a, ctl) = agent_in(&inst, "claude", "a");
+    inst.project();
     let shell = ok(&inst, &["terminal", "new"])["id"].as_str().unwrap().to_owned();
     for args in [
         ["agent", "send", &shell, "hi"],
@@ -583,6 +585,7 @@ fn wait_timeout_and_first_match() {
         .args(["agent", "wait", &a, "t_00000000", "--until", "turn-end"])
         .run()
         .assert_err("terminal_not_found");
+    inst.project();
     let shell = ok(&inst, &["terminal", "new"])["id"].as_str().unwrap().to_owned();
     inst.cli()
         .args(["agent", "wait", &shell, "--until", "turn-end"])
