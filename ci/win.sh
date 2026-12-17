@@ -6,6 +6,10 @@
 #   build         run `just build-win` inside the Windows clone
 #   launch        start the staged app with a dev ZOOKEEPR_HOME
 #   run RECIPE…   `just fetch`, then `just RECIPE…` inside the Windows clone (`just win-test-int`, `just win-e2e`)
+#   wsl-setup [--wsl2|--remove]   import (or unregister) the WSL test distros with ci/wsl/setup.ps1 (testing/E2E.md §5.3)
+#   stage-wsl     copy target/e2e/bin/linux/ (`just e2e-build-wsl`) into the Windows clone's target/e2e/bin/linux/
+#   wsl2-run      start ci/wsl/run-wsl2.ps1 detached from WSL (it survives `wsl --shutdown`) and follow its log
+#   wsl2-record   turn the clone's target/e2e-wsl2/<HEAD>.json into the note refs/notes/e2e-wsl2 of HEAD
 # Windows programs are called by absolute path (`appendWindowsPath` may be off) from /mnt/c, so cmd.exe never sees a
 # \\wsl$ working directory. Env from the justfile: WIN_CMD, WIN_POWERSHELL, WIN_CLONE, WIN_BARE.
 set -euo pipefail
@@ -184,8 +188,78 @@ build() {
     cmd "cd /d $WIN_CLONE && just build-win"
 }
 
+# The WSL test distros: ZOOKEEPR_TEST_WSL_DISTRO, _SECOND, _NOINTEROP (as `just e2e-wsl`), with their setup variant.
+wsl_distros() {
+    printf '%s default\n%s default\n%s nointerop\n' "${ZOOKEEPR_TEST_WSL_DISTRO:-zk-e2e-ubuntu}" \
+        "${ZOOKEEPR_TEST_WSL_SECOND:-zk-e2e-second}" "${ZOOKEEPR_TEST_WSL_NOINTEROP:-zk-e2e-nointerop}"
+}
+
+# `set NAME=value&&` for each ZOOKEEPR_TEST_WSL_* variable of this shell (cmd.exe does not see the WSL env).
+wsl_env() {
+    local name
+    for name in ZOOKEEPR_TEST_WSL_DISTRO ZOOKEEPR_TEST_WSL_SECOND ZOOKEEPR_TEST_WSL_NOINTEROP; do
+        [[ -z ${!name:-} ]] || printf 'set %s=%s&& ' "$name" "${!name}"
+    done
+}
+
 run() {
-    cmd "cd /d $WIN_CLONE && just fetch && just $*"
+    cmd "cd /d $WIN_CLONE && $(wsl_env)just fetch && $(wsl_env)just $*"
+}
+
+wsl_setup() {
+    local version=1 remove="" name variant
+    case ${1:-} in
+    "") ;;
+    --wsl2) version=2 ;;
+    --remove) remove=" -Remove" ;;
+    *) echo "win: wsl-setup [--wsl2|--remove]" >&2; exit 64 ;;
+    esac
+    while read -r name variant; do
+        ps "\$ErrorActionPreference = 'Stop'
+& '$WIN_CLONE\\ci\\wsl\\setup.ps1' -Name '$name' -Version $version -Variant '$variant' -Root '$WIN_CLONE-wsl'$remove"
+    done < <(wsl_distros)
+}
+
+stage_wsl() {
+    local dir=target/e2e/bin/linux
+    [[ -f $dir/zookeepr ]] || { echo "win: $dir is missing: run \`just e2e-build-wsl\`" >&2; exit 1; }
+    mkdir -p "$clone_wsl/target/e2e/bin/linux"
+    cp -f "$dir"/* "$clone_wsl/target/e2e/bin/linux/"
+    echo "win: staged $dir into $WIN_CLONE\\target\\e2e\\bin\\linux"
+}
+
+wsl2_run() {
+    local sha out log
+    sha=$(git rev-parse HEAD)
+    out="$clone_wsl/target/e2e-wsl2"
+    log="$out/$sha.log"
+    mkdir -p "$out"
+    rm -f "$log" "$out/$sha.json"
+    # Win32_Process.Create starts the run outside every job and console of this WSL session, so it carries on when
+    # its `wsl --shutdown` step stops this distro.
+    ps "\$ErrorActionPreference = 'Stop'
+\$pwsh = Join-Path \$env:ProgramFiles 'PowerShell\\7\\pwsh.exe'
+\$cmd = \"\`\"\$pwsh\`\" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \`\"$WIN_CLONE\\ci\\wsl\\run-wsl2.ps1\`\" -Clone \`\"$WIN_CLONE\`\" -Commit $sha\"
+\$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = \$cmd; CurrentDirectory = '$WIN_CLONE' }
+if (\$r.ReturnValue -ne 0) { throw \"Win32_Process.Create returned \$(\$r.ReturnValue)\" }
+\"win: WSL2 run started (pid \$(\$r.ProcessId)); log $WIN_CLONE\\target\\e2e-wsl2\\$sha.log\""
+    echo "win: following the log; if this session ends at the wsl --shutdown step, the run goes on: afterwards run \`just win-e2e-wsl2 --record\`"
+    for _ in $(seq 1 600); do [[ -f $log ]] && break; sleep 0.1; done
+    tail -n +1 -f "$log" --pid=$$ &
+    local tailer=$!
+    while [[ ! -f $out/$sha.json ]]; do sleep 5; done
+    kill "$tailer" 2>/dev/null || true
+    cat "$out/$sha.json"
+    wsl2_record
+}
+
+wsl2_record() {
+    local sha file
+    sha=$(git rev-parse HEAD)
+    file="$clone_wsl/target/e2e-wsl2/$sha.json"
+    [[ -f $file ]] || { echo "win: no WSL2 result for $sha ($file): run \`just win-e2e-wsl2\`" >&2; exit 1; }
+    git notes --ref=e2e-wsl2 add -f -F "$file" "$sha"
+    echo "win: recorded $(tr -d '\r' <"$file" | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"])') for ${sha:0:12} in refs/notes/e2e-wsl2; push it: git push origin refs/notes/e2e-wsl2"
 }
 
 launch() {
@@ -228,5 +302,9 @@ stage-linux) stage_linux ;;
 build) build ;;
 launch) launch ;;
 run) shift; run "$@" ;;
-*) echo "usage: $0 preflight|gc|sync|stage-linux|build|launch|run RECIPE…" >&2; exit 64 ;;
+wsl-setup) shift; wsl_setup "$@" ;;
+stage-wsl) stage_wsl ;;
+wsl2-run) wsl2_run ;;
+wsl2-record) wsl2_record ;;
+*) echo "usage: $0 preflight|gc|sync|stage-linux|build|launch|run RECIPE…|wsl-setup [--wsl2|--remove]|stage-wsl|wsl2-run|wsl2-record" >&2; exit 64 ;;
 esac

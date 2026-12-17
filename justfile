@@ -382,10 +382,67 @@ e2e-coverage *args:
     {{ python }} ci/e2e-coverage.py --selftest
     {{ python }} ci/e2e-coverage.py {{ args }}
 
-# E2E journeys on the real Windows + WSL topology (syncs the Windows clone like `just win`).
+# The Linux side of the WSL tests (testing/E2E.md §5.3): the musl `zookeepr` with `test-hooks` and the testkit helpers,
+# stripped, into target/e2e/bin/linux/ (the app's deploy finds `linux/zookeepr` beside it; the tests pipe the helpers
+# into the distro). CI ships the directory to the Windows job as `test-bins-wsl`.
+[group('test')]
+e2e-build-wsl:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    target=x86_64-unknown-linux-musl
+    export CC_x86_64_unknown_linux_musl="$PWD/ci/zig-cc-musl.sh"
+    cargo build --locked --target "$target" -p zookeepr --features test-hooks
+    cargo build --locked --target "$target" -p zookeepr-testkit --bins
+    tgt=${CARGO_TARGET_DIR:-target}
+    out=$tgt/e2e/bin/linux
+    mkdir -p "$out"
+    for bin in zookeepr zk-test-block zk-emit zk-fake-harness zk-probe git-shim; do
+        cp -f "$tgt/$target/debug/$bin" "$out/$bin.tmp"
+        strip --strip-debug "$out/$bin.tmp"
+        mv -f "$out/$bin.tmp" "$out/$bin"
+    done
+    grep -qaF ZOOKEEPR_TEST_CLOCK "$out/zookeepr" || { echo "e2e-build-wsl: $out/zookeepr has no test hooks" >&2; exit 1; }
+    echo "e2e-build-wsl: $out"
+
+# The WSL tests on Windows (testing/E2E.md §3.3, §5.3): `binary(e2e_wsl)` (without its `_wsl2` tests unless --wsl2)
+# and int_wsl_deploy, against the distros of ci/wsl/setup.ps1 named by ZOOKEEPR_TEST_WSL_DISTRO, _SECOND, _NOINTEROP.
+# Needs target/e2e/bin/linux/ (`just e2e-build-wsl` on Linux). From the WSL dev box: `just win-e2e-wsl`.
 [group('test')]
 e2e-wsl *args:
-    @echo 'available from M3.B2 (WSL e2e job and distro provisioning)'; exit 1
+    #!/usr/bin/env bash
+    set -euo pipefail
+    [[ ${OS:-} == Windows_NT ]] || { echo "e2e-wsl runs on Windows; from WSL use \`just win-e2e-wsl\`" >&2; exit 2; }
+    wsl2=0 ids=()
+    set -- {{ args }}
+    while (($#)); do
+        case $1 in
+            --wsl2) wsl2=1; shift ;;
+            E2E-[0-9][0-9]) ids+=("test(/(^|::)e2e_${1#E2E-}_/)"); shift ;;
+            *) echo "unknown argument $1 (--wsl2, E2E-nn)" >&2; exit 2 ;;
+        esac
+    done
+    tgt=${CARGO_TARGET_DIR:-target}
+    [[ -f $tgt/e2e/bin/linux/zookeepr ]] || { echo "e2e-wsl: $tgt/e2e/bin/linux/zookeepr is missing: run \`just e2e-build-wsl\` on Linux" >&2; exit 1; }
+    export ZOOKEEPR_TEST_WSL_DISTRO=${ZOOKEEPR_TEST_WSL_DISTRO:-zk-e2e-ubuntu}
+    export ZOOKEEPR_TEST_WSL_SECOND=${ZOOKEEPR_TEST_WSL_SECOND:-zk-e2e-second}
+    export ZOOKEEPR_TEST_WSL_NOINTEROP=${ZOOKEEPR_TEST_WSL_NOINTEROP:-zk-e2e-nointerop}
+    expr='binary(/^e2e_wsl$/) | binary(/^int_wsl_deploy$/)'
+    if ((${#ids[@]})); then
+        joined=$(printf ' | %s' "${ids[@]}")
+        expr="binary(/^e2e_wsl$/) & (${joined:3})"
+    fi
+    # A WSL2-only test's name contains `_wsl2` (journey::Meta::validate).
+    ((wsl2)) || expr="($expr) & !test(/_wsl2/)"
+    [[ -z ${ZOOKEEPR_TEST_FILTER:-} ]] || expr="($expr) & ($ZOOKEEPR_TEST_FILTER)"
+    export ZOOKEEPR_TEST_SCALE=${ZOOKEEPR_TEST_SCALE:-pr}
+    if [[ -n ${ZOOKEEPR_NEXTEST_ARCHIVE:-} ]]; then
+        cargo nextest run --archive-file "$ZOOKEEPR_NEXTEST_ARCHIVE" --extract-to . --extract-overwrite --workspace-remap . \
+            --no-tests=fail -E "$expr"
+    else
+        just e2e-build
+        cargo nextest run --locked --workspace --features zookeepr/test-hooks,zookeepr-testkit/test-hooks,zookeepr-app/int-tests \
+            --no-tests=fail -E "$expr"
+    fi
 
 # Shell preamble of every UI recipe: unsets the variables that change glyph rasterization or adapter choice
 # (ui/TEST-PLAN.md §1.2 rule 3), and on WSL skips the Dozen Vulkan ICD the way the app's re-exec does (D25a).
@@ -724,6 +781,38 @@ win-test-int *args: win-preflight
 win-e2e *args: win-preflight
     ci/win.sh sync
     ci/win.sh run e2e {{ args }}
+
+# Import the WSL test distros on the Windows side (ci/wsl/setup.ps1: WSL1 as in CI, --wsl2 for WSL2); --remove
+# unregisters them. Names: ZOOKEEPR_TEST_WSL_DISTRO, _SECOND, _NOINTEROP (default zk-e2e-ubuntu, -second, -nointerop).
+[group('windows')]
+win-wsl-setup *args: win-preflight
+    ci/win.sh sync
+    ci/win.sh wsl-setup {{ args }}
+
+# The WSL tests through the `just win` sync (`just e2e-wsl` there, with this checkout's `just e2e-build-wsl` staged);
+# arguments as `e2e-wsl` (E2E-nn, --wsl2). The distros come from `just win-wsl-setup`.
+[group('windows')]
+win-e2e-wsl *args: win-preflight
+    ci/win.sh sync
+    just e2e-build-wsl
+    ci/win.sh stage-wsl
+    ci/win.sh run e2e-wsl {{ args }}
+
+# The release-time WSL2 run (DECISIONS 2026-12-17, testing/E2E.md §5.3): fresh WSL2 distros and every WSL test with
+# its `_wsl2` ones, run on the Windows side detached from WSL (its `wsl --shutdown` step ends this session too);
+# `--record` (once WSL is back) turns the result file of HEAD into the note `refs/notes/e2e-wsl2` that release.yml's
+# e2e-gate reads for a stable tag (push it with `git push origin refs/notes/e2e-wsl2`).
+[group('windows')]
+win-e2e-wsl2 *args: win-preflight
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [[ "{{ args }}" == --record ]]; then exec ci/win.sh wsl2-record; fi
+    [[ -z "{{ args }}" ]] || { echo "win-e2e-wsl2 [--record]" >&2; exit 2; }
+    [[ -z $(git status --porcelain) ]] || { echo "win-e2e-wsl2 records a commit: commit or stash first" >&2; exit 1; }
+    ci/win.sh sync
+    just e2e-build-wsl
+    ci/win.sh stage-wsl
+    ci/win.sh wsl2-run
 
 # ---- mutation testing (D18a, PLAN §Mutation testing) ------------------------------------------------------------
 

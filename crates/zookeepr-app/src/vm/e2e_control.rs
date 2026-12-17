@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 
 use crate::vm::autostart::BACKGROUND_FLAG;
 use crate::vm::conn_state::Phase;
-use crate::vm::rail::EnvState;
+use crate::vm::rail::{Distro, EnvState};
 
 mod layout;
 pub use layout::{Delivery, KEYBOARD_LAYOUT, Layout, keyboard_layout};
@@ -321,11 +321,14 @@ pub const TEST_ENVS: &str = "ZOOKEEPR_TEST_ENVS";
 
 /// One pseudo environment of [`TEST_ENVS`]: shown in the rail as the distro `id` names (`wsl:Fake`), running unless
 /// `stopped`, and bridged by `argv` with exactly the variables `env` (a second instance's `core connect`), never
-/// through `wsl.exe`.
+/// through `wsl.exe`. With `real` it is the real distro of that name instead (Windows, the WSL journeys of E2E.md
+/// §3.3): its state comes from WSL discovery and it connects through the production deploy and `wsl.exe` bridge;
+/// it then has no `argv`, `env` or `stopped`. Every distro not listed stays hidden either way.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TestEnv {
     pub id: String,
+    #[serde(default)]
     pub argv: Vec<String>,
     #[serde(default)]
     pub env: Vec<(String, String)>,
@@ -333,6 +336,8 @@ pub struct TestEnv {
     /// start (D37, D42).
     #[serde(default)]
     pub stopped: bool,
+    #[serde(default)]
+    pub real: bool,
 }
 
 impl TestEnv {
@@ -353,7 +358,7 @@ impl TestEnv {
 }
 
 /// [`TEST_ENVS`]'s value (a JSON array of [`TestEnv`]): none when unset or empty. Each id is `wsl:<name>`, unique,
-/// with a program to run.
+/// with a program to run, or `real` with none.
 pub fn test_envs(value: Option<&str>) -> Result<Vec<TestEnv>, String> {
     let Some(value) = value.filter(|v| !v.trim().is_empty()) else {
         return Ok(Vec::new());
@@ -363,7 +368,13 @@ pub fn test_envs(value: Option<&str>) -> Result<Vec<TestEnv>, String> {
         if env.distro().is_empty() {
             return Err(format!("{TEST_ENVS}: {:?} is not a wsl:<name> id", env.id));
         }
-        if env.argv.first().is_none_or(String::is_empty) {
+        if env.real && (!env.argv.is_empty() || !env.env.is_empty() || env.stopped) {
+            return Err(format!(
+                "{TEST_ENVS}: {} is a real distro: no argv, env or stopped",
+                env.id
+            ));
+        }
+        if !env.real && env.argv.first().is_none_or(String::is_empty) {
             return Err(format!("{TEST_ENVS}: {} has no program", env.id));
         }
         if envs[..i].iter().any(|e| e.id == env.id) {
@@ -371,6 +382,27 @@ pub fn test_envs(value: Option<&str>) -> Result<Vec<TestEnv>, String> {
         }
     }
     Ok(envs)
+}
+
+/// The rail's distros for `envs` (`ZOOKEEPR_TEST_ENVS`): a pseudo distro in its declared state, a real one as WSL
+/// discovery `found` it (its registered name and running state); a real one discovery did not find is an error.
+pub fn listed_distros(envs: &[TestEnv], found: &[Distro]) -> Result<Vec<Distro>, String> {
+    envs.iter()
+        .map(|t| {
+            if !t.real {
+                return Ok(Distro {
+                    name: t.distro().to_owned(),
+                    state: t.discovered(),
+                    guid: None,
+                });
+            }
+            found
+                .iter()
+                .find(|d| d.name.eq_ignore_ascii_case(t.distro()))
+                .cloned()
+                .ok_or_else(|| format!("{TEST_ENVS}: WSL discovery found no distro {}", t.distro()))
+        })
+        .collect()
 }
 
 /// `$.phase`.
@@ -407,6 +439,7 @@ mod tests {
                 argv: vec!["zk".into(), "core".into(), "connect".into()],
                 env: vec![("A".into(), "1".into())],
                 stopped: false,
+                real: false,
             }]
         );
         assert_eq!(envs[0].distro(), "Fake");
@@ -417,6 +450,9 @@ mod tests {
             test_envs(Some(r#"[{"id":"wsl:B","argv":["zk"]}]"#)).expect("no env")[0].env,
             []
         );
+        let real = test_envs(Some(r#"[{"id":"wsl:zk-e2e-ubuntu","real":true}]"#)).expect("real");
+        assert!(real[0].real && real[0].argv.is_empty());
+        assert_eq!(real[0].distro(), "zk-e2e-ubuntu");
         for bad in [
             r#"[{"id":"native","argv":["zk"]}]"#,
             r#"[{"id":"wsl:","argv":["zk"]}]"#,
@@ -424,6 +460,10 @@ mod tests {
             r#"[{"id":"wsl:A","argv":[""]}]"#,
             r#"[{"id":"wsl:A","argv":["zk"]},{"id":"wsl:A","argv":["zk"]}]"#,
             r#"[{"id":"wsl:A","argv":["zk"],"x":1}]"#,
+            r#"[{"id":"wsl:A"}]"#,
+            r#"[{"id":"wsl:A","real":true,"argv":["zk"]}]"#,
+            r#"[{"id":"wsl:A","real":true,"env":[["A","1"]]}]"#,
+            r#"[{"id":"wsl:A","real":true,"stopped":true}]"#,
             "{",
         ] {
             assert!(test_envs(Some(bad)).is_err(), "{bad}");
@@ -432,6 +472,43 @@ mod tests {
             test_envs(Some(r#"[{"id":"wsl:A","argv":["a"]},{"id":"wsl:B","argv":["b"]}]"#)).map(|e| e.len()),
             Ok(2)
         );
+    }
+
+    #[test]
+    fn listed_distros_take_real_ones_from_discovery() {
+        let envs = test_envs(Some(
+            r#"[{"id":"wsl:Fake","argv":["zk"],"stopped":true},{"id":"wsl:zk-e2e-ubuntu","real":true}]"#,
+        ))
+        .expect("parses");
+        let found = [
+            Distro {
+                name: "FedoraLinux-45".into(),
+                state: EnvState::Connected,
+                guid: Some("{f}".into()),
+            },
+            Distro {
+                name: "ZK-E2E-Ubuntu".into(),
+                state: EnvState::Stopped,
+                guid: Some("{u}".into()),
+            },
+        ];
+        assert_eq!(
+            listed_distros(&envs, &found),
+            Ok(vec![
+                Distro {
+                    name: "Fake".into(),
+                    state: EnvState::Stopped,
+                    guid: None
+                },
+                Distro {
+                    name: "ZK-E2E-Ubuntu".into(),
+                    state: EnvState::Stopped,
+                    guid: Some("{u}".into())
+                },
+            ])
+        );
+        let err = listed_distros(&envs, &found[..1]).expect_err("an unregistered real distro");
+        assert!(err.contains("found no distro zk-e2e-ubuntu"), "{err}");
     }
 
     #[test]

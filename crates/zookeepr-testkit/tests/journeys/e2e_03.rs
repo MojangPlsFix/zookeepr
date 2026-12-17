@@ -101,7 +101,7 @@ fn tab_a(inst: &Instance, hold: &Hold, block: &BlockHandle) -> Vec<String> {
 }
 
 zk_journey! {
-    id = "E2E-03", milestone = "M1", platforms = "linux,windows,wsl", tier = "fast",
+    id = "E2E-03", milestone = "M1", platforms = "linux,windows", tier = "fast",
     fn e2e_03_close_reopen_repaint(j) {
         let inst = j.instance(|b| b);
         let project = inst.path("src/proj");
@@ -275,7 +275,7 @@ fn assert_screen_hello(state: &serde_json::Value) {
 }
 
 zk_journey! {
-    id = "E2E-03", milestone = "M2", platforms = "linux,windows,wsl", tier = "fast",
+    id = "E2E-03", milestone = "M2", platforms = "linux,windows", tier = "fast",
     fn e2e_03_window_tray_relaunch(j) {
         let inst = j.instance(|b| b);
         let mut app = AppDriver::launch(&inst);

@@ -23,3 +23,13 @@ slow-timeout = { period = "10s", terminate-after = 2 }   # per-test hang guard: 
 
 [profile.ci.junit]
 path = "junit.xml"
+
+# The WSL tests (testing/E2E.md §3.3, §2.13) share their distros, and some terminate or shut them down: one at a time,
+# with the WSL soak bound (≤ 600 s per test) instead of the 2 min hang guard.
+[test-groups]
+wsl = { max-threads = 1 }
+
+[[profile.default.overrides]]
+filter = "binary(/^e2e_wsl$/) | binary(/^int_wsl_deploy$/)"
+test-group = "wsl"
+slow-timeout = { period = "60s", terminate-after = 10 }

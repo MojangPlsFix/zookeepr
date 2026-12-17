@@ -14,7 +14,8 @@
 //!   notification is recorded in `toasts` (M3.U9), and `toast activate` clicks one. WSL discovery is off: only the
 //!   native environment is shown, plus the pseudo distros of `ZOOKEEPR_TEST_ENVS` (E2E.md §2.10): each is listed
 //!   as a running (or `stopped`) distro and bridged by its own argv (a second instance's `core connect`) instead
-//!   of `wsl.exe`.
+//!   of `wsl.exe`. A `real` entry (Windows, E2E.md §3.3) is the real distro of that name: discovery (registry and
+//!   one `wsl.exe -l --running -q`) gives its state, and the production deploy and `wsl.exe` bridge connect it.
 //! - On Linux with `DBUS_SESSION_BUS_ADDRESS` set (the testkit's `FakeSessionBus`), the tray is the real
 //!   StatusNotifierItem on that bus instead, for the tray suites (INT-15, E2E-16); its host comes and goes with
 //!   the bus's watcher. Notifications then also go to the bus's `org.freedesktop.Notifications`, whose
@@ -51,9 +52,9 @@ use crate::vm::close::{QuitProgress, TrayCommand, TrayHost};
 use crate::vm::config::Section;
 use crate::vm::e2e_control::{
     Backend, KEYBOARD_LAYOUT, Layout, MirrorFacts, Predicate, Request, TEST_ENVS, TestEnv, ToastOp, TrayItem, WindowOp,
-    centre, event, keyboard_layout, parse, phase_name, reply_err, reply_ok, screen_lines, tab_entry, test_envs,
+    centre, event, keyboard_layout, listed_distros, parse, phase_name, reply_err, reply_ok, screen_lines, tab_entry,
+    test_envs,
 };
-use crate::vm::rail::Distro;
 use crate::vm::tray::{MENU, MenuItem};
 
 pub use crate::vm::e2e_control::{FLAG, STDIO};
@@ -122,14 +123,18 @@ pub fn run(background: bool) -> ! {
         }
     };
     let loaded = dir.as_ref().ok().map(|dir| window::load_ui_state(dir));
-    let distros = pseudo
-        .iter()
-        .map(|t| Distro {
-            name: t.distro().to_owned(),
-            state: t.discovered(),
-            guid: None,
-        })
-        .collect();
+    let found = if pseudo.iter().any(|t| t.real) {
+        crate::wsl::discover_app()
+    } else {
+        Vec::new()
+    };
+    let distros = match listed_distros(&pseudo, &found) {
+        Ok(distros) => distros,
+        Err(e) => {
+            eprintln!("zookeepr-app: {e}");
+            std::process::exit(2);
+        }
+    };
     let mut config = AppConfig::load(distros);
     window::reconcile_login(config.config().app.start_at_login);
     config.set_on_applied(Box::new(|config, diff| {
@@ -139,7 +144,7 @@ pub fn run(background: bool) -> ! {
     }));
     let mut envs = config.environments(window::native_launch());
     for spec in &mut envs {
-        if let Some(t) = pseudo.iter().find(|t| t.id == spec.id) {
+        if let Some(t) = pseudo.iter().find(|t| t.id == spec.id && !t.real) {
             spec.launch = Some(pseudo_launch(t));
         }
     }
