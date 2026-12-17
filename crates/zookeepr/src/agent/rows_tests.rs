@@ -19,6 +19,7 @@ fn info(harness: Option<&str>, status: Option<StatusView>) -> TerminalInfo {
         persistence: Persistence::Durable,
         foreground: None,
         status,
+        state: None,
     }
 }
 

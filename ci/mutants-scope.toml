@@ -86,6 +86,7 @@ must_exclude = [
   "crates/zookeepr/src/term/registry.rs",  # IO shell: the daemon's sessions and `terminal.*`; decisions in core/ and term/
   "crates/zookeepr/src/term/registry_send.rs", # IO shell: terminal.send/close on the sessions; decisions in term/control.rs
   "crates/zookeepr/src/term/registry_report.rs", # IO shell: the session sink publishing records/status; decisions in status/
+  "crates/zookeepr/src/term/registry_records.rs", # part of the registry shell: wire records of its sessions
   "crates/zookeepr/src/term/registry_codex.rs", # IO shell: Codex pane token, OSC 7577 hook, /proc parent reads; decisions in agent/codex_id.rs
   "crates/zookeepr/src/store/sys.rs",      # platform syscalls
   "crates/zookeepr/src/store/memfs.rs",    # test-only in-memory fs
