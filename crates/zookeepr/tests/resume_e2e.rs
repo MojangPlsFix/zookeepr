@@ -142,7 +142,7 @@ fn crash_resumes_claude_with_stored_id() {
     // AC-RESUME-01
     let inst = instance();
     let cwd = dir(&inst, "src/w");
-    let r = ok(&inst, &["agent", "spawn", "claude", "--cwd", &cwd, "--prompt", "do P"]);
+    let r = ok(&inst, &["agent", "spawn", "claude", "--cwd", &cwd, "--prompt", "P"]);
     let t = r["terminal"]["id"].as_str().unwrap().to_owned();
     let u = r["session_id"].as_str().unwrap().to_owned();
     wait_for("the first launch", PATIENCE, || {

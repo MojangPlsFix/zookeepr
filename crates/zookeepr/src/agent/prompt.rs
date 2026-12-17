@@ -55,29 +55,21 @@ impl From<PromptError> for ErrorBody {
                 ErrorCode::PromptUnencodable,
                 "the harness would read this prompt as a subcommand or a file reference, not as a prompt",
             )
-            .with_hint("add words to a one-word prompt; do not start a Pi prompt with @"),
+            .with_hint("add words to a prompt that is a subcommand name; do not start a Pi prompt with @"),
         }
     }
 }
 
-/// Whether `harness` reads `prompt`, passed after `--`, as the prompt. Claude's parser (commander) still runs a
-/// subcommand named by the whole first operand after `--`, so a one-word prompt that could name one is refused;
-/// Pi reads an `@…` operand as a file to attach even after `--`. Codex (clap) and omp take everything after `--`
-/// as text.
+/// Whether `harness` reads `prompt`, passed after `--`, as the prompt: not when it is exactly one of the harness's
+/// [`Harness::operand_commands`] (Claude's parser still runs that subcommand), nor a Pi prompt starting with `@`,
+/// which Pi attaches as a file even after `--`.
 pub fn check_text(harness: Harness, prompt: &str) -> Result<(), PromptError> {
-    // A command name: an alphanumeric, then alphanumerics, `-` and `_` (an operand starting with `-` names none).
-    let command_like = || {
-        prompt.bytes().next().is_some_and(|b| b.is_ascii_alphanumeric())
-            && prompt
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-    };
-    let refused = match harness {
-        Harness::Claude => command_like(),
-        Harness::Pi => prompt.starts_with('@'),
-        Harness::Codex | Harness::Omp => false,
-    };
-    if refused { Err(PromptError::NotText) } else { Ok(()) }
+    let file_reference = harness == Harness::Pi && prompt.starts_with('@');
+    if file_reference || harness.operand_commands().contains(&prompt) {
+        Err(PromptError::NotText)
+    } else {
+        Ok(())
+    }
 }
 
 /// The prompt in `bytes`, read from a prompt file of at most [`UNIX_ARG_LIMIT`] bytes: no longer prompt fits any

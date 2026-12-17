@@ -67,6 +67,46 @@ impl Harness {
         }
     }
 
+    /// The subcommands (and aliases) a whole operand still names after `--`: Claude's parser (commander)
+    /// dispatches an operand that equals one exactly, case included (`claude --help`, CLI reference); clap (Codex)
+    /// and omp match none after `--`, and Pi checks only its first argument, which is never the prompt.
+    pub fn operand_commands(self) -> &'static [&'static str] {
+        match self {
+            Harness::Claude => &[
+                "agents",
+                "attach",
+                "auth",
+                "auto-mode",
+                "config",
+                "daemon",
+                "doctor",
+                "gateway",
+                "help",
+                "import",
+                "install",
+                "kill",
+                "logs",
+                "mcp",
+                "migrate-installer",
+                "plugin",
+                "plugins",
+                "purge",
+                "rc",
+                "remote-control",
+                "respawn",
+                "rm",
+                "self-hosted-runner",
+                "setup-token",
+                "stop",
+                "udpate",
+                "ultrareview",
+                "update",
+                "upgrade",
+            ],
+            Harness::Codex | Harness::Omp | Harness::Pi => &[],
+        }
+    }
+
     /// Whether zookeepr picks the session id at launch (`--session-id`); Codex's is captured afterwards.
     pub fn owns_session_id(self) -> bool {
         self != Harness::Codex

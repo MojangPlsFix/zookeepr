@@ -146,7 +146,7 @@ fn shim_prompt_limits_fail_closed() {
 
     let before = terminal_ids(&inst);
     let launches = inst.fake().launches().len();
-    let long = "x ".repeat(4500);
+    let long = "x".repeat(9000);
     let err = inst
         .cli()
         .args(["agent", "spawn", "claude", "--cwd", &dir, "--prompt", &long])

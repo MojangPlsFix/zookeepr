@@ -89,22 +89,24 @@ fn errors_carry_their_codes_and_the_file_hint() {
 }
 
 #[test]
-fn claude_refuses_one_word_prompts_that_could_name_a_subcommand() {
-    for word in ["update", "mcp", "setup-token", "doctor", "Help", "x_1", "9"] {
+fn claude_refuses_only_prompts_that_name_a_subcommand() {
+    for word in ["update", "mcp", "setup-token", "doctor", "help", "rc", "plugins"] {
         assert_eq!(check_text(Harness::Claude, word), Err(PromptError::NotText), "{word}");
     }
     for text in [
-        "",
-        "fix it",
+        "hi",
+        "P",
+        "fix",
+        "Update",
+        "update ",
         "update the deps",
-        "fix.",
+        "",
         "--help",
         "-p",
         "@x",
-        "rm:x",
-        "über",
+        "mcp2",
     ] {
-        assert_eq!(check_text(Harness::Claude, text), Ok(()), "{text}");
+        assert_eq!(check_text(Harness::Claude, text), Ok(()), "{text:?}");
     }
 }
 
@@ -112,7 +114,7 @@ fn claude_refuses_one_word_prompts_that_could_name_a_subcommand() {
 fn pi_refuses_file_references_and_the_others_take_any_text() {
     assert_eq!(check_text(Harness::Pi, "@notes.md"), Err(PromptError::NotText));
     assert_eq!(check_text(Harness::Pi, "@"), Err(PromptError::NotText));
-    for text in ["update", "see @notes.md", "--help", "install x"] {
+    for text in ["update", "hi", "see @notes.md", "a@b", "--help", "install x"] {
         assert_eq!(check_text(Harness::Pi, text), Ok(()), "{text}");
     }
     for h in [Harness::Codex, Harness::Omp] {

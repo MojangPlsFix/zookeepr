@@ -165,6 +165,14 @@ fn resume_argv_table() {
 }
 
 #[test]
+fn only_claude_has_subcommands_after_the_end_of_options() {
+    assert!(Harness::Claude.operand_commands().contains(&"mcp"));
+    for h in [Harness::Codex, Harness::Omp, Harness::Pi] {
+        assert!(h.operand_commands().is_empty(), "{h:?}");
+    }
+}
+
+#[test]
 fn option_and_subcommand_like_prompts_come_after_the_end_of_options() {
     let opts = Options::default();
     for prompt in ["--help", "--dangerously-skip-permissions", "resume", "-c", "--"] {

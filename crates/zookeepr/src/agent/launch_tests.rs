@@ -325,7 +325,7 @@ fn prompts_that_cannot_travel_as_argv_fail_the_plan() {
     let nul = plan(Harness::Pi, Kind::New { prompt: Some("a\0") }, Some(U), &opts, &bash());
     assert_eq!(nul, Err(LaunchError::Prompt(PromptError::Unencodable)));
     let shim = Target::Windows(Resolved::Shim(r"C:\b\claude.cmd".to_owned()));
-    let long = "x ".repeat(4500);
+    let long = "x".repeat(9000);
     let too_long = plan(
         Harness::Claude,
         Kind::New { prompt: Some(&long) },

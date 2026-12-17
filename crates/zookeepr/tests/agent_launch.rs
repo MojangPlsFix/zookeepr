@@ -134,7 +134,8 @@ fn codex_launch_argv() {
 }
 
 /// Prompts that look like options or subcommands reach the harness as its prompt, after `--`; what a harness
-/// would still not read as a prompt (a one-word Claude prompt, a Pi `@file`) fails closed and creates nothing.
+/// would still not read as a prompt (a Claude subcommand name, a Pi `@file`) fails closed and creates nothing;
+/// a one-word prompt that names no subcommand is a prompt.
 #[test]
 fn option_and_subcommand_like_prompts_stay_prompts() {
     let inst = instance(Instance::builder());
@@ -145,6 +146,7 @@ fn option_and_subcommand_like_prompts_stay_prompts() {
         ("claude", "--dangerously-skip-permissions"),
         ("omp", "update"),
         ("pi", "--help"),
+        ("claude", "hi"),
     ] {
         // `--prompt=…`: the CLI's own parser takes a dash-led value only so.
         let r = spawn(&inst, &[h, "--cwd", &cwd, &format!("--prompt={prompt}")]);

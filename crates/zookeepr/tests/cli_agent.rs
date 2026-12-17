@@ -57,7 +57,7 @@ fn worktree_create_with_agent_new_and_reused() {
             "--agent",
             "claude",
             "--prompt",
-            "do P",
+            "P",
         ],
     );
     assert_eq!(new["created"], true, "{new}");
@@ -68,7 +68,7 @@ fn worktree_create_with_agent_new_and_reused() {
     assert_eq!(
         launch_of(&inst, &t),
         (
-            vec!["claude".into(), "--session-id".into(), id, "--".into(), "do P".into()],
+            vec!["claude".into(), "--session-id".into(), id, "--".into(), "P".into()],
             path.clone()
         )
     );
@@ -87,7 +87,7 @@ fn worktree_create_with_agent_new_and_reused() {
             "--agent",
             "claude",
             "--prompt",
-            "do P2",
+            "P2",
         ],
     );
     assert_eq!(reused["created"], false, "{reused}");
@@ -98,7 +98,7 @@ fn worktree_create_with_agent_new_and_reused() {
     assert_eq!(
         launch_of(&inst, &second),
         (
-            vec!["claude".into(), "--session-id".into(), id, "--".into(), "do P2".into()],
+            vec!["claude".into(), "--session-id".into(), id, "--".into(), "P2".into()],
             path
         )
     );
