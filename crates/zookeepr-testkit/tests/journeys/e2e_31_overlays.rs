@@ -201,13 +201,13 @@ zk_journey! {
         ], || {
             let discard = copy("confirm_title_discard");
             ask(&mut app, &dirty);
-            press(&mut app, "action");
+            app.click_shown("dialog.btn:action");
             dialog(&mut app, &discard);
             press(&mut app, "cancel");
             let state = app.check_invariants();
             assert!(in_tree(&state, &dirty) && dirty_dir.join("scratch.txt").exists(), "{state:#}");
             ask(&mut app, &dirty);
-            press(&mut app, "action");
+            app.click_shown("dialog.btn:action");
             dialog(&mut app, &discard);
             press(&mut app, "action");
             wait_for("wt-dirty's folder gone", PATIENCE, || (!dirty_dir.exists()).then_some(()));
@@ -331,7 +331,7 @@ zk_journey! {
                 "Claude Code is waiting for input in wt-blocked. Deleting the worktree stops it.",
                 "{state:#}"
             );
-            press(&mut app, "action");
+            app.click_shown("dialog.btn:action");
             // The core refuses `dirty_worktree` before it stops anything.
             dialog(&mut app, &copy("confirm_title_discard"));
             press(&mut app, "cancel");
@@ -342,7 +342,7 @@ zk_journey! {
         });
         j.step("Delete worktree again and discard: the agent and folder go", &["AC-TABS-20", "AC-MODAL-38"], || {
             ask(&mut app, &delete, "action", &copy("confirm_title_blocked"));
-            press(&mut app, "action");
+            app.click_shown("dialog.btn:action");
             dialog(&mut app, &copy("confirm_title_discard"));
             press(&mut app, "action");
             wait_for("wt-blocked's folder gone", PATIENCE, || (!delete_dir.exists()).then_some(()));
