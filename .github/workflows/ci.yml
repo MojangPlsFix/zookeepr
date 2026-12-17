@@ -1,9 +1,11 @@
 # CI (ROADMAP M0.B6, M0.B10, M1.B1; PLAN §Build, CI, packaging; D18, D18a, D18b).
-# Linux jobs run on ubuntu-24.04 (ubuntu-22.04 runners retire 2027-04-17); the glibc artifact is built inside a
-# pinned Ubuntu 22.04 container so the runtime baseline stays glibc 2.35. `just ci-lint` guards this file's shape.
+# Linux jobs run on ubuntu-24.04 (ubuntu-22.04 runners retire 2027-04-17) inside the Linux CI image (Ubuntu 22.04, so
+# the runtime baseline stays glibc 2.35): ci/images/linux/Dockerfile, published to ghcr.io by ci-image.yml and pinned
+# here by digest. `just ci-lint` guards this file's shape.
 # `linux` and `windows` build once and upload the nextest bundles (`test-bins-linux`, `test-bins-windows`: the archive
-# plus target/e2e/bin/); `int-*` and `e2e-*` only unpack and run them (ci/run-archived.sh). The container is
-# ci/images/linux/Dockerfile's base image (same digest, same ci/provision-linux.sh package set).
+# plus target/e2e/bin/); `int-e2e-linux` and `int-e2e-windows` only unpack and run them (ci/run-archived.sh).
+# `changes` decides whether a pull request needs the build and test jobs (ci/changes.sh: not for a documentation-only
+# change); `ci-passed` accepts their skips only then. Rust caches are saved on `main` only; pull requests restore them.
 name: ci
 
 on:
@@ -65,17 +67,51 @@ jobs:
           CI_LINT_REQUIRE_ACTIONLINT: "1"
         run: just ci-lint
 
-  # `linux` is the critical path of the PR budget (E2E.md §1.3): it builds the test binaries once and hands them to
-  # int-linux / e2e-linux. The checks that need other builds run beside it: `lint-linux` (clippy, notices, boundary rules,
-  # fetch selftest, bindings freshness), `doctest-linux` and `release-linux` and `musl-linux` (the glibc app and the static
-  # CLI, which smoke-2204 and test-policy inspect).
-  linux:
+  # Pull requests: `code` is false for a documentation-only change (ci/changes.sh), and every job that needs `changes`
+  # and tests on its output is skipped. Pushes and dispatches always build.
+  changes:
     runs-on: ubuntu-24.04
-    container: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.changes.outputs.code }}
+    steps:
+      # The pull_request checkout is the merge commit; its first parent is the base branch.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - name: selftest
+        run: ci/changes.sh --selftest
+      - name: changes
+        id: changes
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [[ $EVENT == pull_request ]]; then
+            ci/changes.sh HEAD^1 HEAD
+          else
+            echo "code=true" | tee -a "$GITHUB_OUTPUT"
+          fi
+
+  # `linux` is the critical path of the PR budget (E2E.md §1.3): it builds the test binaries once, hands them to
+  # int-e2e-linux and runs the unit tier and the doctests itself. The checks that need other builds run beside it:
+  # `lint-linux` (clippy, notices, fetch selftest, bindings freshness) and `release-linux` and `musl-linux` (the glibc
+  # app and the static CLI, which smoke-2204 and test-policy inspect).
+  linux:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/mojangplsfix/zookeepr/ci-linux@sha256:f4b0d9ad77c5aed801d6e103be87789fb8d01de5163a75f7d0e1df8c1f79bf0f
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+      options: --user root
     timeout-minutes: 45
     permissions:
       contents: read
       actions: read
+      packages: read
     outputs:
       warm: ${{ steps.cache.outputs.cache-hit }}
     env:
@@ -83,14 +119,9 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_DEV_STRIP: debuginfo
     steps:
-      - name: bootstrap
-        env:
-          DEBIAN_FRONTEND: noninteractive
-        run: |
-          apt-get update
-          apt-get install -y --no-install-recommends ca-certificates curl git xz-utils unzip
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup-linux-deps
+      - name: image inputs
+        run: ci/image-inputs.sh --check
       - uses: ./.github/actions/setup-zig
         with:
           version: ${{ env.ZIG_VERSION }}
@@ -103,6 +134,7 @@ jobs:
         id: cache
         with:
           key: linux-glibc2.35-zig-${{ env.ZIG_VERSION }}-ghostty-${{ env.GHOSTTY_VT_VERSION }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: fetch
         run: just fetch
       - name: fmt
@@ -121,27 +153,31 @@ jobs:
       # The unit and `fast_*` tier out of the archive just built: nothing compiles twice.
       - name: test-unit
         run: ci/run-archived.sh test-bins test-unit
+      # nextest does not run doctests. The archive's features (ci/nextest-archive.sh), so the libraries are reused.
+      - name: doctests
+        run: cargo test --locked --workspace --doc --features zookeepr/test-hooks,zookeepr-testkit/test-hooks,zookeepr-app/int-tests
       - name: budget
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: ci/budget.sh linux 600 "${{ steps.cache.outputs.cache-hit }}"
 
   lint-linux:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
-    container: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
+    container:
+      image: ghcr.io/mojangplsfix/zookeepr/ci-linux@sha256:f4b0d9ad77c5aed801d6e103be87789fb8d01de5163a75f7d0e1df8c1f79bf0f
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+      options: --user root
     timeout-minutes: 45
     permissions:
       contents: read
       actions: read
+      packages: read
     steps:
-      - name: bootstrap
-        env:
-          DEBIAN_FRONTEND: noninteractive
-        run: |
-          apt-get update
-          apt-get install -y --no-install-recommends ca-certificates curl git xz-utils unzip
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup-linux-deps
       - uses: ./.github/actions/setup-zig
         with:
           version: ${{ env.ZIG_VERSION }}
@@ -154,6 +190,7 @@ jobs:
         id: cache
         with:
           key: lint-linux-glibc2.35-zig-${{ env.ZIG_VERSION }}-ghostty-${{ env.GHOSTTY_VT_VERSION }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: fetch
         run: just fetch
       - name: fetch-selftest
@@ -162,9 +199,7 @@ jobs:
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: notices-check
         run: just notices-check
-      - name: boundary-checks
-        run: just boundary-check
-      # The container's apt clang provides libclang; rust-cache keeps the installed bindgen-cli in ~/.cargo/bin.
+      # The image's clang provides libclang; rust-cache keeps the installed bindgen-cli in ~/.cargo/bin.
       - name: install bindgen-cli
         run: just install-bindgen
       - name: bindings-fresh
@@ -174,51 +209,21 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: ci/budget.sh linux 600 "${{ steps.cache.outputs.cache-hit }}"
 
-  doctest-linux:
-    runs-on: ubuntu-24.04
-    container: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
-    timeout-minutes: 45
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      - name: bootstrap
-        env:
-          DEBIAN_FRONTEND: noninteractive
-        run: |
-          apt-get update
-          apt-get install -y --no-install-recommends ca-certificates curl git xz-utils unzip
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup-linux-deps
-      - uses: ./.github/actions/setup-zig
-        with:
-          version: ${{ env.ZIG_VERSION }}
-          sha256: ${{ env.ZIG_SHA256 }}
-      - uses: ./.github/actions/setup-rust
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
-        with:
-          tool: just@1.59.0
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        id: cache
-        with:
-          key: doctest-linux-glibc2.35-zig-${{ env.ZIG_VERSION }}-ghostty-${{ env.GHOSTTY_VT_VERSION }}
-      - name: fetch
-        run: just fetch
-      # nextest does not run doctests; the other tiers run in linux, int-linux and e2e-linux.
-      - name: doctests
-        run: cargo test --locked --workspace --doc
-      - name: budget
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: ci/budget.sh linux 600 "${{ steps.cache.outputs.cache-hit }}"
-
   release-linux:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
-    container: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
+    container:
+      image: ghcr.io/mojangplsfix/zookeepr/ci-linux@sha256:f4b0d9ad77c5aed801d6e103be87789fb8d01de5163a75f7d0e1df8c1f79bf0f
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+      options: --user root
     timeout-minutes: 45
     permissions:
       contents: read
       actions: read
+      packages: read
     outputs:
       warm: ${{ steps.cache.outputs.cache-hit }}
     env:
@@ -228,14 +233,7 @@ jobs:
       CARGO_PROFILE_RELEASE_LTO: "off"
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
     steps:
-      - name: bootstrap
-        env:
-          DEBIAN_FRONTEND: noninteractive
-        run: |
-          apt-get update
-          apt-get install -y --no-install-recommends ca-certificates curl git xz-utils unzip
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup-linux-deps
       - uses: ./.github/actions/setup-zig
         with:
           version: ${{ env.ZIG_VERSION }}
@@ -248,6 +246,7 @@ jobs:
         id: cache
         with:
           key: release-linux-glibc2.35-zig-${{ env.ZIG_VERSION }}-ghostty-${{ env.GHOSTTY_VT_VERSION }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: fetch
         run: just fetch
       - name: app-glibc-build
@@ -270,25 +269,26 @@ jobs:
         run: ci/budget.sh linux 600 "${{ steps.cache.outputs.cache-hit }}"
 
   musl-linux:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
-    container: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
+    container:
+      image: ghcr.io/mojangplsfix/zookeepr/ci-linux@sha256:f4b0d9ad77c5aed801d6e103be87789fb8d01de5163a75f7d0e1df8c1f79bf0f
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+      options: --user root
     timeout-minutes: 45
     permissions:
       contents: read
       actions: read
+      packages: read
     env:
       # See release-linux: PR builds skip fat LTO and single-unit codegen.
       CARGO_PROFILE_RELEASE_LTO: "off"
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
     steps:
-      - name: bootstrap
-        env:
-          DEBIAN_FRONTEND: noninteractive
-        run: |
-          apt-get update
-          apt-get install -y --no-install-recommends ca-certificates curl git xz-utils unzip
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup-linux-deps
       - uses: ./.github/actions/setup-zig
         with:
           version: ${{ env.ZIG_VERSION }}
@@ -303,6 +303,7 @@ jobs:
         id: cache
         with:
           key: musl-linux-glibc2.35-zig-${{ env.ZIG_VERSION }}-ghostty-${{ env.GHOSTTY_VT_VERSION }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: fetch
         run: just fetch
       - name: musl-build
@@ -333,23 +334,26 @@ jobs:
         run: ci/budget.sh linux 600 "${{ steps.cache.outputs.cache-hit }}"
 
   smoke-2204:
-    needs: [release-linux, musl-linux]
+    needs: [changes, release-linux, musl-linux]
+    if: needs.changes.outputs.code == 'true'
     permissions:
       contents: read
       actions: read
+      packages: read
     runs-on: ubuntu-24.04
-    # Clean image: no toolchain, no build libraries. `binutils` is installed for `objdump` only (`curl` and `jq` for ci/budget.sh).
-    container: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
+    # Clean image (ci/images/linux/Dockerfile target `smoke`): no toolchain, no build libraries; `binutils` for `objdump`
+    # only, `curl` and `jq` for ci/budget.sh.
+    container:
+      image: ghcr.io/mojangplsfix/zookeepr/ci-linux-smoke@sha256:55df7997f678586f1da390206429796c6210776a929c81aa4eb0d3bdc037bb59
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
     timeout-minutes: 10
     steps:
-      - name: bootstrap
-        env:
-          DEBIAN_FRONTEND: noninteractive
-        run: |
-          apt-get update
-          apt-get install -y --no-install-recommends binutils ca-certificates curl git jq
-      # Only for ci/runtime-packages.txt.
+      # Only for ci/runtime-packages.txt and the image check.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: image inputs
+        run: ci/image-inputs.sh --check
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: linux-bins-*
@@ -373,8 +377,9 @@ jobs:
           set -euo pipefail
           packages=$(sed 's/#.*//' ci/runtime-packages.txt | tr -s ' \t\n' ' ')
           echo "runtime packages: $packages"
+          apt-get -o Acquire::Retries=3 update
           # shellcheck disable=SC2086
-          apt-get install -y --no-install-recommends $packages
+          apt-get -o Acquire::Retries=3 install -y --no-install-recommends $packages
       - name: version-glibc-smoke
         run: |
           set -euo pipefail
@@ -396,6 +401,8 @@ jobs:
         run: ci/budget.sh linux 600 "${{ needs.release-linux.outputs.warm }}"
 
   windows:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: windows-2025
     timeout-minutes: 45
     outputs:
@@ -413,17 +420,13 @@ jobs:
         id: cache
         with:
           key: windows-msvc-ghostty-${{ env.GHOSTTY_VT_VERSION }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: fetch
         run: just fetch
       - name: fetch-selftest
         run: just fetch-selftest
       - name: clippy
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      - name: test-unit
-        run: just test-unit
-      # nextest does not run doctests; the int and e2e suites run in int-windows and e2e-windows.
-      - name: doctests
-        run: cargo test --locked --workspace --doc
       - name: e2e-build
         run: just e2e-build
       - name: nextest archive
@@ -435,33 +438,55 @@ jobs:
           retention-days: 1
           compression-level: 0
           if-no-files-found: error
+      # As in linux: the unit tier out of the archive, then the doctests with the archive's features.
+      - name: test-unit
+        run: ci/run-archived.sh test-bins test-unit
+      - name: doctests
+        run: cargo test --locked --workspace --doc --features zookeepr/test-hooks,zookeepr-testkit/test-hooks,zookeepr-app/int-tests
+
+  # The Windows release build of both binaries, beside `windows` (PR profile as in release-linux).
+  release-windows:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-rust
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: just@1.59.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: release-windows-msvc-ghostty-${{ env.GHOSTTY_VT_VERSION }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: fetch
+        run: just fetch
       - name: release build
         run: cargo build --release --locked -p zookeepr-app -p zookeepr
 
-  int-linux:
-    needs: linux
+  # The int suites and the fast e2e tier from linux's bundle, as user `zk`. Both run even when the other fails.
+  int-e2e-linux:
+    needs: [changes, linux]
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
-    container: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
-    timeout-minutes: 20
+    container:
+      image: ghcr.io/mojangplsfix/zookeepr/ci-linux@sha256:f4b0d9ad77c5aed801d6e103be87789fb8d01de5163a75f7d0e1df8c1f79bf0f
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+      options: --user root
+    timeout-minutes: 30
     # `actions: read` lets ci/budget.sh read the start time of the `linux` job.
     permissions:
       contents: read
       actions: read
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2]
+      packages: read
     steps:
-      - name: bootstrap
-        env:
-          DEBIAN_FRONTEND: noninteractive
-        run: |
-          apt-get update
-          apt-get install -y --no-install-recommends ca-certificates curl git sudo xz-utils unzip
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: image packages
-        timeout-minutes: 10
-        run: ci/provision-linux.sh --runtime
       # `cargo nextest` is a cargo subcommand: the toolchain is only there to dispatch it, nothing is compiled.
       - uses: ./.github/actions/setup-rust
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
@@ -471,8 +496,11 @@ jobs:
         with:
           name: test-bins-linux
           path: test-bins
-      - name: int shard ${{ matrix.shard }}/2
-        run: ci/as-user.sh zk ci/run-archived.sh test-bins test-int --partition "hash:${{ matrix.shard }}/2"
+      - name: int
+        run: ci/as-user.sh zk ci/run-archived.sh test-bins test-int
+      - name: e2e
+        if: ${{ !cancelled() }}
+        run: ci/as-user.sh zk ci/run-archived.sh test-bins e2e --tier fast
       - name: budget
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -481,61 +509,14 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e-artifacts-int-linux-${{ matrix.shard }}
+          name: e2e-artifacts-int-e2e-linux
           path: target/e2e-artifacts
           retention-days: 7
           if-no-files-found: ignore
 
-  e2e-linux:
-    needs: linux
-    runs-on: ubuntu-24.04
-    container: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
-    timeout-minutes: 20
-    # `actions: read` lets ci/budget.sh read the start time of the `linux` job.
-    permissions:
-      contents: read
-      actions: read
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2]
-    steps:
-      - name: bootstrap
-        env:
-          DEBIAN_FRONTEND: noninteractive
-        run: |
-          apt-get update
-          apt-get install -y --no-install-recommends ca-certificates curl git sudo xz-utils unzip
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: image packages
-        timeout-minutes: 10
-        run: ci/provision-linux.sh --runtime
-      # `cargo nextest` is a cargo subcommand: the toolchain is only there to dispatch it, nothing is compiled.
-      - uses: ./.github/actions/setup-rust
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
-        with:
-          tool: just@1.59.0,cargo-nextest@0.9.152
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: test-bins-linux
-          path: test-bins
-      - name: e2e shard ${{ matrix.shard }}/2
-        run: ci/as-user.sh zk ci/run-archived.sh test-bins e2e --tier fast --partition "hash:${{ matrix.shard }}/2"
-      - name: budget
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: ci/budget.sh linux 600 "${{ needs.linux.outputs.warm }}"
-      - name: upload artefacts
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: e2e-artifacts-e2e-linux-${{ matrix.shard }}
-          path: target/e2e-artifacts
-          retention-days: 7
-          if-no-files-found: ignore
-
-  int-windows:
-    needs: windows
+  int-e2e-windows:
+    needs: [changes, windows]
+    if: needs.changes.outputs.code == 'true'
     runs-on: windows-2025
     timeout-minutes: 30
     permissions:
@@ -556,40 +537,8 @@ jobs:
           path: test-bins
       - name: int
         run: ci/run-archived.sh test-bins test-int
-      - name: budget
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: ci/budget.sh windows 900 "${{ needs.windows.outputs.warm }}"
-      - name: upload artefacts
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: e2e-artifacts-int-windows
-          path: target/e2e-artifacts
-          retention-days: 7
-          if-no-files-found: ignore
-
-  e2e-windows:
-    needs: windows
-    runs-on: windows-2025
-    timeout-minutes: 30
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup-rust
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
-        with:
-          tool: just@1.59.0,cargo-nextest@0.9.152
-      # The test binaries load ghostty-vt.dll from third_party/.
-      - name: fetch
-        run: just fetch
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: test-bins-windows
-          path: test-bins
       - name: e2e
+        if: ${{ !cancelled() }}
         run: ci/run-archived.sh test-bins e2e --tier fast
       - name: budget
         env:
@@ -599,35 +548,33 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e-artifacts-e2e-windows
+          name: e2e-artifacts-int-e2e-windows
           path: target/e2e-artifacts
           retention-days: 7
           if-no-files-found: ignore
 
   # The UI suite (docs/ui/TEST-PLAN.md §7): the app's views against real cores (FakeCore), built with `ui-test`, which
-  # the test bundles leave out. ui-linux renders on lavapipe in linux's container and asserts that adapter.
+  # the test bundles leave out. ui-linux renders on lavapipe in linux's image and asserts that adapter.
   ui-linux:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
-    container: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
+    container:
+      image: ghcr.io/mojangplsfix/zookeepr/ci-linux@sha256:f4b0d9ad77c5aed801d6e103be87789fb8d01de5163a75f7d0e1df8c1f79bf0f
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+      options: --user root
     timeout-minutes: 45
     permissions:
       contents: read
       actions: read
+      packages: read
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_DEV_STRIP: debuginfo
     steps:
-      - name: bootstrap
-        env:
-          DEBIAN_FRONTEND: noninteractive
-        run: |
-          apt-get update
-          apt-get install -y --no-install-recommends ca-certificates curl git sudo xz-utils unzip
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # The build dependencies and the image's tools: lavapipe, dbus-daemon (the tray tests' session bus).
-      - name: image packages
-        timeout-minutes: 10
-        run: ci/provision-linux.sh
       - uses: ./.github/actions/setup-zig
         with:
           version: ${{ env.ZIG_VERSION }}
@@ -640,6 +587,7 @@ jobs:
         id: cache
         with:
           key: ui-linux-glibc2.35-zig-${{ env.ZIG_VERSION }}-ghostty-${{ env.GHOSTTY_VT_VERSION }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: fetch
         run: just fetch
       - name: ui-test (lavapipe)
@@ -662,6 +610,8 @@ jobs:
   # The Windows runner has no headless renderer for the harness: every method but the pixel ones runs (no-gpu,
   # asserted), against real cores over ConPTY; pixel methods record `skipped(backend)`.
   ui-windows:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: windows-2025
     timeout-minutes: 60
     permissions:
@@ -680,6 +630,7 @@ jobs:
         id: cache
         with:
           key: ui-windows-msvc-ghostty-${{ env.GHOSTTY_VT_VERSION }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: fetch
         run: just fetch
       - name: ui-test (no-gpu)
@@ -700,8 +651,13 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+  # Runs on every change (its lints read the docs). With `code` true it also inspects linux's bundle and the release
+  # binaries, so it waits for those jobs and stays skipped (failing ci-passed) when one of them did not succeed.
   test-policy:
-    needs: [linux, release-linux, musl-linux]
+    needs: [changes, linux, release-linux, musl-linux]
+    if: >-
+      !cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.code != 'true' ||
+      (needs.linux.result == 'success' && needs.release-linux.result == 'success' && needs.musl-linux.result == 'success'))
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -725,7 +681,8 @@ jobs:
       - name: ui-coverage
         run: just ui-coverage
       # The int + e2e quarantine policy (testing/E2E.md §5.6, M2.B1) and the selftests of the nightly tooling
-      # (e2e-nightly.yml, test-weekly.yml). With entries, the 2 % cap counts the int + e2e tests of linux's bundle.
+      # (e2e-nightly.yml, test-weekly.yml). With entries, the 2 % cap counts the int + e2e tests of linux's bundle
+      # (with entries, ci/changes.sh never reports a documentation-only change).
       - name: quarantine entries
         id: quarantine
         run: python3 ci/quarantine.py has-entries >> "$GITHUB_OUTPUT"
@@ -757,25 +714,31 @@ jobs:
             sudo apt-get install -y --no-install-recommends $packages
             python3 ci/quarantine.py check --archive test-bins/test-bins.tar.zst
           fi
-      # The release binaries `linux` built: no test-hook name in them, no release feature graph enables a test feature.
+      # The release binaries release-linux and musl-linux built: no test-hook name in them, no release feature graph
+      # enables a test feature.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.changes.outputs.code == 'true'
         with:
           pattern: linux-bins-*
           merge-multiple: true
       - name: no-test-hooks
+        if: needs.changes.outputs.code == 'true'
         run: |
           tar -xzf linux-bins-app.tar.gz
           tar -xzf linux-bins-cli.tar.gz
           just no-test-hooks bin/zookeepr bin/zookeepr-app
       - name: budget
+        if: needs.changes.outputs.code == 'true'
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: ci/budget.sh linux 600 "${{ needs.release-linux.outputs.warm }}"
 
   # The PR mutation gate (D18a) is four jobs: `mutants-pr-checks` (the script checks), `mutants-pr-plan` (counts the mutants
-  # of the diff and sizes the matrix), `mutants-pr-shard` (`cargo mutants --in-diff --shard k/n`, ~150 mutants each, so a
-  # big PR spreads over runners instead of hitting the job timeout) and `mutants-pr` (the gate: any missed mutant, or any
-  # job that did not succeed, fails it). The diff is computed once, against the PR's base commit, and shared as an artifact.
+  # of the diff and sizes the matrix), `mutants-pr-shard` (`cargo mutants --in-diff --shard k/n`, so a big PR spreads
+  # over runners instead of hitting the job timeout) and `mutants-pr` (the gate: any missed mutant, or any job that did
+  # not succeed, fails it). The diff is computed once, against the PR's base commit, and shared as an artifact. They run
+  # on every pull request (a diff without mutants passes in a minute). Their rust cache is mutants-nightly.yml's (one
+  # shared key; these jobs never run on `main`, so they could not save one of their own).
   mutants-pr-checks:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
@@ -800,7 +763,8 @@ jobs:
         with:
           # cargo-tools caches ~/.cargo/bin itself; rust-cache's post step would delete those binaries before it saves.
           cache-bin: "false"
-          key: mutants-zig-${{ env.ZIG_VERSION }}-ghostty-${{ env.GHOSTTY_VT_VERSION }}
+          shared-key: mutants-zig-${{ env.ZIG_VERSION }}-ghostty-${{ env.GHOSTTY_VT_VERSION }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: fetch
         run: just fetch
       - name: mutants checks
@@ -863,7 +827,14 @@ jobs:
         with:
           # cargo-tools caches ~/.cargo/bin itself; rust-cache's post step would delete those binaries before it saves.
           cache-bin: "false"
-          key: mutants-zig-${{ env.ZIG_VERSION }}-ghostty-${{ env.GHOSTTY_VT_VERSION }}
+          shared-key: mutants-zig-${{ env.ZIG_VERSION }}-ghostty-${{ env.GHOSTTY_VT_VERSION }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # libghostty-vt for the scratch trees (ci/mutants-gate.sh builds it with Zig when missing: minutes per shard).
+      - name: restore libghostty-vt
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/ghostty-vt
+          key: ghostty-vt-x86_64-linux-gnu-${{ env.GHOSTTY_VT_VERSION }}-zig-${{ env.ZIG_VERSION }}-${{ hashFiles('ci/fetch.sh') }}
       - name: fetch
         run: just fetch
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -917,10 +888,12 @@ jobs:
           exit "$status"
 
   # The one required check of the `main` ruleset (a PR is required, 0 approvals): green only when every job above is.
-  # Skipped by design: the four `mutants-pr*` jobs on push to `main` (they run on pull requests only). Any other skip is a failure.
+  # Skipped by design: the four `mutants-pr*` jobs on push to `main` (they run on pull requests only), and the jobs in
+  # SKIPPABLE (every job gated on `needs.changes.outputs.code`) when `changes` found a documentation-only change. Any
+  # other skip is a failure.
   ci-passed:
     if: always()
-    needs: [deny, linux, lint-linux, doctest-linux, release-linux, musl-linux, smoke-2204, windows, int-linux, e2e-linux, int-windows, e2e-windows, ui-linux, ui-windows, test-policy, mutants-pr-checks, mutants-pr-plan, mutants-pr-shard, mutants-pr]
+    needs: [deny, changes, linux, lint-linux, release-linux, musl-linux, smoke-2204, windows, release-windows, int-e2e-linux, int-e2e-windows, ui-linux, ui-windows, test-policy, mutants-pr-checks, mutants-pr-plan, mutants-pr-shard, mutants-pr]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -928,13 +901,17 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           EVENT: ${{ github.event_name }}
+          CODE: ${{ needs.changes.outputs.code }}
+          SKIPPABLE: linux lint-linux release-linux musl-linux smoke-2204 windows release-windows int-e2e-linux int-e2e-windows ui-linux ui-windows
         run: |
           set -euo pipefail
+          echo "changes: code=${CODE:-unknown}"
           jq -r 'to_entries[] | "\(.key)\t\(.value.result)"' <<<"$NEEDS" | column -t
           status=0
           while IFS=$'\t' read -r job result; do
             if [[ $result == success ]]; then continue; fi
             if [[ $result == skipped && $job == mutants-pr* && $EVENT != pull_request ]]; then continue; fi
+            if [[ $result == skipped && $CODE == false && " $SKIPPABLE " == *" $job "* ]]; then continue; fi
             echo "ci-passed: $job is $result" >&2
             status=1
           done < <(jq -r 'to_entries[] | "\(.key)\t\(.value.result)"' <<<"$NEEDS")

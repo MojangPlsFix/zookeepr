@@ -736,12 +736,13 @@ mutants-diff base="origin/main": _mutants-tools
     GIT_INDEX_FILE=$idx git diff "$(git merge-base "$ref" HEAD)" >"$diff"
     ci/mutants-gate.sh pr "$diff"
 
-# Full local mutation run, --jobs 2; narrow with --shard k/n, --file, --package.
+# Full local mutation run, --jobs 2; narrow with --shard k/n, --file, --package. Same build settings as
+# ci/mutants-gate.sh: incremental rebuilds without debuginfo (the target filter is in .cargo/mutants.toml).
 [group('mutants')]
 mutants *args: _mutants-tools
     [ -f target/ghostty-vt/x86_64-linux-gnu/lib/libghostty-vt.a ] || just vt-lib x86_64-linux-gnu
     mkdir -p target/mutants-tmp
-    TMPDIR="$PWD/target/mutants-tmp" GHOSTTY_VT_LIB_DIR="$PWD/target/ghostty-vt" cargo mutants {{ args }}
+    TMPDIR="$PWD/target/mutants-tmp" GHOSTTY_VT_LIB_DIR="$PWD/target/ghostty-vt" CARGO_INCREMENTAL=1 CARGO_PROFILE_DEV_DEBUG=0 cargo mutants {{ args }}
 
 # Merge mutants.out* directories, print the caught ratio, write target/mutants-report/report.{md,html}; fails below 90 %.
 [group('mutants')]

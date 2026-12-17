@@ -2,6 +2,7 @@
 # The whole in-scope tree is mutated in 8 shards (`--shard k/8 --sharding round-robin --no-shuffle`, the same arguments
 # everywhere), each shard uploads its `mutants.out` as `mutants-shard-k`, and `report` merges them with
 # ci/mutants-report.sh: report.md + report.html (job summary and the `mutants-report` artifact), red below 90 %.
+# The shards share their rust cache with ci.yml's mutants-pr* jobs (one `shared-key`), saved from `main` only.
 # `mutants-canary` runs the gate selftests and the seeded-mutant fixture (a green nightly means the gate can fail).
 # `just ci-lint` guards this file's shape (rule `mutants-nightly-shape`). The pins mirror ci.yml's and are checked
 # against the justfile by the same rules.
@@ -56,7 +57,14 @@ jobs:
         with:
           # cargo-tools caches ~/.cargo/bin itself; rust-cache's post step would delete those binaries before it saves.
           cache-bin: "false"
-          key: mutants-zig-${{ env.ZIG_VERSION }}-ghostty-${{ env.GHOSTTY_VT_VERSION }}
+          shared-key: mutants-zig-${{ env.ZIG_VERSION }}-ghostty-${{ env.GHOSTTY_VT_VERSION }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # libghostty-vt for the scratch trees (ci/mutants-gate.sh builds it with Zig when missing: minutes per shard).
+      - name: restore libghostty-vt
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/ghostty-vt
+          key: ghostty-vt-x86_64-linux-gnu-${{ env.GHOSTTY_VT_VERSION }}-zig-${{ env.ZIG_VERSION }}-${{ hashFiles('ci/fetch.sh') }}
       - name: fetch
         run: just fetch
       - name: mutants shard ${{ matrix.k }}/8
@@ -138,7 +146,9 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-bin: "false"
-          key: mutants-zig-${{ env.ZIG_VERSION }}-ghostty-${{ env.GHOSTTY_VT_VERSION }}
+          shared-key: mutants-zig-${{ env.ZIG_VERSION }}-ghostty-${{ env.GHOSTTY_VT_VERSION }}
+          # Restore only: the fixtures' builds are not the shards' dependency cache.
+          save-if: "false"
       - name: fetch
         run: just fetch
       - name: gate and report selftests
