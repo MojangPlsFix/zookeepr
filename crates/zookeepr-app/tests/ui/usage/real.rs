@@ -169,7 +169,7 @@ fn ac_usage_07_each_reload_sends_one_refresh_and_the_second_fetches_nothing() {
                 count += 1;
                 untimed(|| app.wait(what, |a| answers(a) >= count));
                 for _ in 0..5 {
-                    app.driver.capture();
+                    app.driver.frame();
                 }
                 assert_eq!(answers(app), count, "{what}: one usage.refresh");
                 throttled(app)
