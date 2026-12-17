@@ -20,6 +20,7 @@ pub mod env_snapshot;
 pub mod filter;
 pub mod grid_ops;
 pub mod groups;
+pub mod input_hold;
 pub mod jump;
 pub mod keymap;
 pub mod metrics;

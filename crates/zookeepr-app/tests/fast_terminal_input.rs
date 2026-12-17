@@ -139,6 +139,27 @@ fn ac_key_04_a_disabled_or_moved_binding_frees_its_chord_for_the_terminal() {
     assert!(matches!(route(&keymap, ctrl(shift(stroke("c")))), KeyRoute::Pty(_)));
 }
 
+/// Shift+Insert pasted `2~` in zsh (`ESC[2;2~`) in a WSL tab; it and Ctrl+Insert follow `edit.paste` / `edit.copy`.
+#[test]
+fn shift_insert_pastes_and_ctrl_insert_copies_while_the_actions_are_bound() {
+    let keymap = Keymap::defaults();
+    assert_eq!(route(&keymap, shift(stroke("insert"))), KeyRoute::Paste);
+    assert_eq!(route(&keymap, ctrl(stroke("insert"))), KeyRoute::Copy);
+    // Other Insert chords are the program's.
+    for s in [
+        stroke("insert"),
+        ctrl(shift(stroke("insert"))),
+        alt(shift(stroke("insert"))),
+    ] {
+        assert!(matches!(route(&keymap, s), KeyRoute::Pty(_)), "{s:?}");
+    }
+    // With `edit.paste` unbound nothing pastes; `edit.copy` keeps its alias.
+    let keys: BTreeMap<String, String> = [("edit.paste".to_string(), "none".to_string())].into();
+    let (keymap, _) = Keymap::from_config(&keys, DEFAULT_KEYS.iter().map(|(id, _)| *id));
+    assert!(matches!(route(&keymap, shift(stroke("insert"))), KeyRoute::Pty(_)));
+    assert_eq!(route(&keymap, ctrl(stroke("insert"))), KeyRoute::Copy);
+}
+
 #[test]
 fn keys_follow_the_mirror_modes() {
     // Kitty disambiguation and DECCKM come from what the program set in the mirror.

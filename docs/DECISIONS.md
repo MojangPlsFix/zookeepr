@@ -211,6 +211,12 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
 - **AC-USE-46 follows D48** (consistency fix, no decision change): a project/local statusLine suppresses injection, also when the user defines one.
 - **AC-PERSIST-26 follows D41 safe mode** (consistency fix, no decision change): 50 `kill -9`s in a row are a crash
   loop, so after the third unclean start the kept records are `stopped{safe_mode}` (AC-RESUME-20), not `lost`.
+- **Shift+Insert pastes and Ctrl+Insert copies in a terminal** (implementer default under the delegation below, found
+  from a WSL report where a paste chord typed `2~` into zsh, the shell's reading of the `ESC[2;2~` it was sent): beside
+  `edit.paste` (`Ctrl+Shift+V`) and `edit.copy` (`Ctrl+Shift+C`), the terminal treats the classic Windows-terminal and
+  xterm chords as the same actions. They are not keymap entries (the defaults still equal ui-spec `[keys]`) and follow
+  the actions: with `edit.paste` or `edit.copy` set to `none` its alias is off and the key goes to the program.
+  Plain Insert and the other modifier combinations still reach the program.
 - **Standard UI/UX choices are delegated** (user, 2026-12-16): copy, labels, error lines, icons and similar details that
   follow common platform conventions (Windows/GNOME HIG, VS Code, Windows Terminal) are decided by the implementer and
   recorded as accepted defaults; only product direction, real tradeoffs and things that need the user's machine,

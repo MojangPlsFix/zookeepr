@@ -565,6 +565,30 @@ fn ac_term_10_copy_and_paste_by_chord_never_by_right_click() {
 }
 
 #[test]
+fn ac_term_10_shift_insert_pastes_and_ctrl_insert_copies() {
+    case(
+        "ac_term_10_shift_insert_pastes_and_ctrl_insert_copies",
+        Some("AC-TERM-10"),
+        "term-view",
+        "interact",
+        || {
+            let mut t = open();
+            t.feed("\x1b[?25l\x1b[?2004hhello world");
+            t.set_clipboard("pasted");
+            t.driver.keys("shift-insert");
+            assert_eq!(t.take_sent(), [b"\x1b[200~pasted\x1b[201~".to_vec()]);
+            select(&mut t, (0, 0), (4, 0));
+            t.driver.keys("ctrl-insert");
+            assert_eq!(t.clipboard().as_deref(), Some("hello"));
+            assert!(t.take_sent().is_empty(), "copy sends nothing");
+            // Insert itself still reaches the program.
+            t.driver.keys("insert");
+            assert_eq!(t.take_sent(), [b"\x1b[2~".to_vec()]);
+        },
+    );
+}
+
+#[test]
 fn term_view_selection_fill_sits_under_the_glyphs() {
     case(
         "term_view_selection_fill_sits_under_the_glyphs",
