@@ -420,9 +420,10 @@ pub fn attach_parent_console() {
     }
 }
 
-// The login registration (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, AC-PKG-17).
+// `REG_SZ` values under `HKCU`: the login registration (`…\CurrentVersion\Run`, AC-PKG-17) and the toast AUMID
+// registration (`Software\Classes\AppUserModelId\…`, M3.U9).
 
-fn sys_run_get(key: &str, name: &str) -> io::Result<Option<String>> {
+fn sys_reg_get(key: &str, name: &str) -> io::Result<Option<String>> {
     let key = wide(key);
     let value = wide(name);
     let mut size: u32 = 0;
@@ -464,11 +465,11 @@ fn sys_run_get(key: &str, name: &str) -> io::Result<Option<String>> {
     Ok(Some(String::from_utf16_lossy(&buf[..len])))
 }
 
-fn sys_run_set(key: &str, name: &str, data: &str) -> io::Result<()> {
+fn sys_reg_set(key: &str, name: &str, data: &str) -> io::Result<()> {
     let key = wide(key);
     let value = wide(name);
     let text = wide(data);
-    let bytes = u32::try_from(text.len() * 2).map_err(|_| io::Error::other("Run value too long"))?;
+    let bytes = u32::try_from(text.len() * 2).map_err(|_| io::Error::other("registry value too long"))?;
     // SAFETY: `text` is NUL-terminated and `bytes` is its length in bytes, terminator included; the key is
     // created when missing.
     let rc = unsafe {
@@ -488,7 +489,7 @@ fn sys_run_set(key: &str, name: &str, data: &str) -> io::Result<()> {
     }
 }
 
-fn sys_run_delete(key: &str, name: &str) -> io::Result<()> {
+fn sys_reg_delete(key: &str, name: &str) -> io::Result<()> {
     let key = wide(key);
     let value = wide(name);
     // SAFETY: NUL-terminated strings that outlive the call.
@@ -502,15 +503,25 @@ fn sys_run_delete(key: &str, name: &str) -> io::Result<()> {
 
 /// The app's Run value (`zookeepr`).
 pub fn run_value() -> io::Result<Option<String>> {
-    sys_run_get(RUN_KEY, RUN_VALUE)
+    sys_reg_get(RUN_KEY, RUN_VALUE)
 }
 
 pub fn set_run_value(data: &str) -> io::Result<()> {
-    sys_run_set(RUN_KEY, RUN_VALUE, data)
+    sys_reg_set(RUN_KEY, RUN_VALUE, data)
 }
 
 pub fn delete_run_value() -> io::Result<()> {
-    sys_run_delete(RUN_KEY, RUN_VALUE)
+    sys_reg_delete(RUN_KEY, RUN_VALUE)
+}
+
+/// The `REG_SZ` value `name` of `HKCU\<key>`; `None` when absent.
+pub fn hkcu_string(key: &str, name: &str) -> io::Result<Option<String>> {
+    sys_reg_get(key, name)
+}
+
+/// Sets the `REG_SZ` value `name` of `HKCU\<key>`, creating the key when missing.
+pub fn set_hkcu_string(key: &str, name: &str, data: &str) -> io::Result<()> {
+    sys_reg_set(key, name, data)
 }
 
 #[cfg(test)]
@@ -547,11 +558,11 @@ mod tests {
         let key = "Software\\zookeepr-test";
         let name = format!("run-{}", std::process::id());
         let data = "\"C:\\zk\\zookeepr-app.exe\" --background";
-        assert_eq!(sys_run_get(key, &name).expect("absent"), None);
-        sys_run_set(key, &name, data).expect("set");
-        assert_eq!(sys_run_get(key, &name).expect("get").as_deref(), Some(data));
-        sys_run_delete(key, &name).expect("delete");
-        assert_eq!(sys_run_get(key, &name).expect("gone"), None);
-        sys_run_delete(key, &name).expect("deleting again is fine");
+        assert_eq!(sys_reg_get(key, &name).expect("absent"), None);
+        sys_reg_set(key, &name, data).expect("set");
+        assert_eq!(sys_reg_get(key, &name).expect("get").as_deref(), Some(data));
+        sys_reg_delete(key, &name).expect("delete");
+        assert_eq!(sys_reg_get(key, &name).expect("gone"), None);
+        sys_reg_delete(key, &name).expect("deleting again is fine");
     }
 }

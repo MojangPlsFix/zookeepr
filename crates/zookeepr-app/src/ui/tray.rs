@@ -216,6 +216,15 @@ impl TrayApp {
         let event = match event {
             TrayEvent::Command(command) => Event::Tray(command),
             TrayEvent::Host(host) => Event::Host(host),
+            // A notification click (M3.U9): its tab in the shown window, or in the window it opens (AC-TRAY-18).
+            TrayEvent::Toast(id) => {
+                if self.window.is_some() {
+                    self.in_window(cx, |root, window, cx| root.open_toast(id, window, cx));
+                } else {
+                    self.root.update(cx, |root, cx| root.queue_toast(id, cx));
+                }
+                Event::Activate
+            }
         };
         self.handle(event, cx);
     }

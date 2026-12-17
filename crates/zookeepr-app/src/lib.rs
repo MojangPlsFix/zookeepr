@@ -13,6 +13,8 @@ pub mod e2e_control;
 pub mod font_files;
 #[cfg(feature = "gui")]
 pub mod motion_sys;
+#[cfg(feature = "gui")]
+pub mod notify_sys;
 pub mod open_path;
 pub mod reveal_plan;
 #[cfg(feature = "gui")]

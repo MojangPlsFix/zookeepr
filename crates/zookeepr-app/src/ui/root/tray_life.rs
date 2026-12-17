@@ -99,6 +99,7 @@ impl RootView {
         self.select_tab(active, window, cx);
         self.refresh_tabs(window, cx);
         self.push_views(window, cx);
+        self.finish_toast_jump(window, cx);
     }
 
     /// The window is gone (AC-TRAY-01): its views, terminal mirrors and attach streams are released, `ui.json` is
@@ -216,6 +217,8 @@ impl RootView {
                 cx.emit(RootEvent::ShowWindow);
             }
             Update::Failed(message) => eprintln!("zookeepr-app: {message}"),
+            // Tray-only nothing is watched: every toast the vm allows is raised (AC-NOTIF-08).
+            update @ (Update::Notify(_) | Update::Attention(_)) => self.raise_toast(env, &update, false, cx),
             _ => {}
         }
     }

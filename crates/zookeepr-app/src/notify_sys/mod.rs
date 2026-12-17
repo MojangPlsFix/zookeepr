@@ -1,0 +1,106 @@
+//! OS notifications IO (M3.U9, D30): Windows toasts under the app's AppUserModelID ([`windows`]), Linux
+//! `org.freedesktop.Notifications` over D-Bus ([`linux`]). Each sends from a thread of its own and reports a click
+//! as [`TrayEvent::Toast`] through the tray's [`Sink`], which wakes the UI thread. No decisions live here: payloads,
+//! the route and click targets are `vm/attention.rs`, the encodings and the Huddle image `vm/toast.rs`.
+//!
+//! Neither platform adds a dependency to the tree: Linux uses the tray's blocking `zbus`; Windows uses the `windows`
+//! crate's WinRT projection with the version and features GPUI's Windows platform already builds.
+
+use std::io;
+use std::path::{Path, PathBuf};
+
+use crate::tray_sys::{Sink, TrayEvent};
+use crate::vm::toast::huddle_png;
+use crate::vm::tray::{TRAY_16_SVG, parse_grid};
+
+#[cfg(target_os = "linux")]
+pub mod linux;
+#[cfg(windows)]
+pub mod windows;
+
+/// Called with a toast's id when the user clicks it, on a platform thread.
+pub type Clicks = std::sync::Arc<dyn Fn(u64) + Send + Sync>;
+
+/// The generated Huddle image, in the app state dir.
+pub const ICON_FILE: &str = "zookeepr-toast.png";
+
+/// Writes the Huddle image into `dir` (unless it already holds exactly that) and returns its path.
+pub fn write_icon(dir: &Path) -> io::Result<PathBuf> {
+    let grid = parse_grid(TRAY_16_SVG).map_err(io::Error::other)?;
+    let png = huddle_png(&grid);
+    let path = dir.join(ICON_FILE);
+    if std::fs::read(&path).is_ok_and(|old| old == png) {
+        return Ok(path);
+    }
+    std::fs::create_dir_all(dir)?;
+    let tmp = dir.join(format!("{ICON_FILE}.{}.tmp", std::process::id()));
+    std::fs::write(&tmp, &png)?;
+    std::fs::rename(&tmp, &path)?;
+    Ok(path)
+}
+
+/// The platform's notifications.
+#[cfg(target_os = "linux")]
+pub type Handle = linux::Notifier;
+#[cfg(windows)]
+pub type Handle = windows::Notifier;
+
+/// Starts the platform's notifications with the Huddle image written into `state_dir`. A click on toast `id`
+/// reaches `sink` as `TrayEvent::Toast(id)`.
+#[cfg(target_os = "linux")]
+pub fn start(state_dir: &Path, sink: Sink) -> Result<Handle, String> {
+    let icon = write_icon(state_dir).map_err(|e| format!("{}: {e}", state_dir.join(ICON_FILE).display()))?;
+    let uri = crate::vm::toast::file_uri(&icon.to_string_lossy());
+    linux::start(None, uri, clicks(sink))
+}
+
+/// Starts the platform's notifications: the release's `icons\zookeepr-toast.png` beside the executable when
+/// present, else the Huddle image written into `state_dir`. A click on toast `id` reaches `sink` as
+/// `TrayEvent::Toast(id)`.
+#[cfg(windows)]
+pub fn start(state_dir: &Path, sink: Sink) -> Result<Handle, String> {
+    let shipped = std::env::current_exe()
+        .ok()
+        .and_then(|exe| Some(exe.parent()?.join("icons").join(ICON_FILE)))
+        .filter(|p| p.is_file());
+    let icon = match shipped {
+        Some(icon) => icon,
+        None => write_icon(state_dir).map_err(|e| format!("{}: {e}", state_dir.join(ICON_FILE).display()))?,
+    };
+    windows::start(&icon, clicks(sink))
+}
+
+/// The click callback the platform threads call with a toast id.
+fn clicks(sink: Sink) -> Clicks {
+    std::sync::Arc::new(move |id| sink(TrayEvent::Toast(id)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The image lands in the state dir once; a second start with the same image leaves the file alone.
+    #[test]
+    fn write_icon_writes_once() {
+        let dir = std::env::temp_dir().join(format!("zk-toast-icon-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = write_icon(&dir).expect("write");
+        assert_eq!(path, dir.join(ICON_FILE));
+        let png = std::fs::read(&path).expect("read");
+        assert_eq!(&png[..4], b"\x89PNG");
+        let before = std::fs::metadata(&path).and_then(|m| m.modified()).expect("mtime");
+        std::fs::write(dir.join("marker"), b"").expect("marker");
+        assert_eq!(write_icon(&dir).expect("again"), path);
+        assert_eq!(
+            std::fs::metadata(&path).and_then(|m| m.modified()).expect("mtime"),
+            before
+        );
+        let names: Vec<_> = std::fs::read_dir(&dir)
+            .expect("dir")
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        assert_eq!(names.len(), 2, "no temp file left: {names:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

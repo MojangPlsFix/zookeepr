@@ -10,11 +10,13 @@
 //!   the real connection threads (the scheduler unparks this thread, docs/spikes/b-gpui.md §5). Timers run on
 //!   the virtual clock and move only with `advance`.
 //! - The platform services are recorded: the tray is a model (host present, the menu of `vm::tray::MENU`, an
-//!   icon removed on exit) and every tray, window and focus request lands in `platform_log`. No OS toast exists
-//!   yet, so none is recorded. WSL discovery is off: only the native environment is shown.
+//!   icon removed on exit) and every tray, window and focus request lands in `platform_log`. Every OS
+//!   notification is recorded in `toasts` (M3.U9), and `toast activate` clicks one. WSL discovery is off: only the
+//!   native environment is shown.
 //! - On Linux with `DBUS_SESSION_BUS_ADDRESS` set (the testkit's `FakeSessionBus`), the tray is the real
 //!   StatusNotifierItem on that bus instead, for the tray suites (INT-15, E2E-16); its host comes and goes with
-//!   the bus's watcher.
+//!   the bus's watcher. Notifications then also go to the bus's `org.freedesktop.Notifications`, whose
+//!   `ActionInvoked` clicks them.
 //!
 //! The protocol (requests, replies, predicates) is `vm::e2e_control`.
 
@@ -37,10 +39,11 @@ use serde_json::{Value, json};
 use crate::conn::instance::{self, Instance};
 use crate::tray_sys::TrayEvent;
 use crate::ui::fonts;
-use crate::ui::root::RootView;
+use crate::ui::root::{RootView, Toasts};
 use crate::ui::test_ids::{UiIdRecord, UiIds};
 use crate::ui::tray::{self, Mailbox, TrayApp};
 use crate::ui::window::{self, AppConfig};
+use crate::vm::attention::{Route, Toast, windows_route};
 use crate::vm::close::{QuitProgress, TrayCommand, TrayHost};
 use crate::vm::config::Section;
 use crate::vm::e2e_control::{
@@ -149,6 +152,35 @@ fn real_tray(_: &Mailbox) -> Option<Result<Option<crate::tray_sys::Handle>, Stri
     None
 }
 
+/// The real notifications beside the recorded ones when a session bus is given (Linux).
+#[cfg(target_os = "linux")]
+fn real_toasts(mailbox: &Mailbox) -> Option<crate::notify_sys::Handle> {
+    std::env::var_os("DBUS_SESSION_BUS_ADDRESS").filter(|v| !v.is_empty())?;
+    let dir = window::state_dir().ok()?;
+    crate::notify_sys::start(&dir, mailbox.sink())
+        .map_err(|e| eprintln!("zookeepr-app: ERROR notifications: {e}"))
+        .ok()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn real_toasts(_: &Mailbox) -> Option<crate::notify_sys::Handle> {
+    None
+}
+
+/// A recorded toast, as `query` reports it.
+fn toast_entry(toast: &Toast) -> Value {
+    json!({
+        "id": toast.id.to_string(),
+        "kind": toast.kind.name(),
+        "env": toast.env,
+        "terminal": toast.terminal,
+        "title": toast.title,
+        "body": toast.body,
+        "attribution": toast.attribution,
+        "route": toast.route.name(),
+    })
+}
+
 #[cfg(target_os = "linux")]
 fn text_system() -> Arc<dyn gpui::PlatformTextSystem> {
     Arc::new(gpui_renderer_wgpu::CosmicTextSystem::new_without_system_fonts("Geist"))
@@ -217,6 +249,8 @@ struct Driver {
     drawn_at: Option<Instant>,
     thief: Rc<Cell<Option<AnyWindowHandle>>>,
     platform_log: Rc<RefCell<Vec<Value>>>,
+    /// Every OS notification raised, oldest first.
+    toasts: Rc<RefCell<Vec<Value>>>,
     out: StdoutLock<'static>,
     /// Request lines from stdin, and those already taken off it while a turn of work was cut short for them.
     lines: Receiver<String>,
@@ -252,10 +286,26 @@ impl Driver {
             None => (TrayHost::Present, "recorded", Box::new(Icon(exited.clone()))),
         };
         let listen = mailbox.clone();
+        let toasts: Rc<RefCell<Vec<Value>>> = Rc::default();
+        let recorded = toasts.clone();
+        let real = real_toasts(&mailbox);
         let app = cx.update(move |cx: &mut App| {
             if let Err(e) = fonts::register(cx.text_system()) {
                 eprintln!("zookeepr-app: ERROR embedded fonts: {e:#}");
             }
+            // The recorded platform has no registry: Windows toasts carry the image themselves.
+            let route = match &real {
+                Some(real) => real.route(),
+                None if cfg!(windows) => windows_route(false),
+                None => Route::FdoAppIcon,
+            };
+            let show = move |toast: &Toast| {
+                recorded.borrow_mut().push(toast_entry(toast));
+                if let Some(real) = &real {
+                    real.show(toast);
+                }
+            };
+            Toasts::install(cx, route, Box::new(show));
             let (ui, store, first_run) = match loaded {
                 Some((ui, store, source)) => (ui, Some(store), source == crate::vm::ui_state::Source::Empty),
                 None => (Default::default(), None, false),
@@ -288,6 +338,7 @@ impl Driver {
             drawn_at: None,
             thief: Rc::default(),
             platform_log: Rc::default(),
+            toasts,
             out: std::io::stdout().lock(),
             lines,
             waiting: VecDeque::new(),
@@ -467,7 +518,17 @@ impl Driver {
                 self.pump();
                 Ok(Value::Null)
             }
-            Request::Toast(ToastOp::Activate { toast }) => Err(format!("no toast {toast:?}: none was recorded")),
+            Request::Toast(ToastOp::Activate { toast }) => {
+                let recorded = self.toasts.borrow().iter().any(|t| t["id"] == toast.as_str());
+                let id = toast.parse::<u64>().ok().filter(|_| recorded);
+                let Some(id) = id else {
+                    return Err(format!("no toast {toast:?} was recorded"));
+                };
+                self.log(json!({"toast": "activate", "id": toast}));
+                self.mailbox.push(TrayEvent::Toast(id));
+                self.pump();
+                Ok(Value::Null)
+            }
             Request::Advance { ms } => {
                 self.cx.advance_clock(Duration::from_millis(ms));
                 self.pump();

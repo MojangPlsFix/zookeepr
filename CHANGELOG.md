@@ -33,6 +33,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- OS notifications, on by default and also while the app sits in the tray: an agent that needs input, hits an
+  error, or finishes while its tab is not in view raises a notification (`<worktree> needs input`, the agent's
+  message, `harness · project · environment`), at most one per terminal every 5 s. `zookeepr notify <text>
+  [--title T]` and terminal OSC 9/777 notifications show the same way. Clicking a notification opens the window on
+  that exact tab. `[notify] os_toasts = false` turns them off. Windows shows toasts under the app's own
+  AppUserModelID, which the app registers for the current user; Linux uses the desktop's notification service.
 - Agent status in the app: each agent tab shows its harness icon and a status glyph (working, blocked, done,
   idle, an unseen error, resuming) in the Signal colours; hovering the glyph shows the state and the agent's
   message. Worktree rows show the most urgent status of their tabs, a collapsed project shows how many of its

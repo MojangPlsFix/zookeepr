@@ -38,6 +38,7 @@ use crate::conn::instance::{self, Instance};
 use crate::conn::{Launch, bin_name, locate_zookeepr, wsl_launch};
 use crate::tray_sys;
 use crate::ui::fonts;
+use crate::ui::root::Toasts;
 use crate::ui::titlebar::{REQUESTED_DECORATIONS, titlebar_options};
 use crate::ui::tray::{self, Mailbox, TrayApp};
 use crate::vm::autostart::{self, Location, Os, Step};
@@ -589,6 +590,7 @@ pub fn run(background: bool, discover: fn() -> Vec<Distro>) {
     } else {
         TrayHost::Absent
     };
+    let toasts = dir.as_ref().ok().and_then(|dir| Toasts::platform(dir, mailbox.sink()));
     // A tray-only start holds no GPU device or display connection until a window opens (AC-BUD-05): GPUI
     // starts headless, and `TrayApp` switches to windowed before its first window. A login launch without a
     // tray host opens the window, with the device created here.
@@ -603,6 +605,9 @@ pub fn run(background: bool, discover: fn() -> Vec<Distro>) {
     application.run(move |cx: &mut App| {
         if let Err(e) = fonts::register(cx.text_system()) {
             eprintln!("zookeepr-app: ERROR embedded fonts: {e:#}");
+        }
+        if let Some(toasts) = toasts {
+            Toasts::install_platform(cx, toasts);
         }
         let (ui, store, first_run) = match loaded {
             Some((ui, store, source)) => (ui, Some(store), source == Source::Empty),

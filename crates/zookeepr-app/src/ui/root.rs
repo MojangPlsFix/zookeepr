@@ -83,9 +83,13 @@ mod snapshots;
 /// Agent status: glyphs, badges, the spinner timer (M3.U3, M3.U4, M3.U10).
 mod status;
 mod tabs;
+/// OS notifications (M3.U9): toasts from `attention` and `notify`, a click opening the exact tab.
+mod toasts;
 /// Closing the window without dropping the root (M1.U23): binding to a window, tray-only event handling.
 mod tray_life;
 mod tree;
+
+pub use toasts::Toasts;
 
 /// `metrics.rail.width`: the rail, excluding its right hairline (D26).
 pub const RAIL_WIDTH: f32 = 44.0;

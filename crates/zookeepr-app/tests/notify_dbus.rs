@@ -1,0 +1,207 @@
+//! OS notifications end to end (M3.U9; D30, D28a): the real app (`AppDriver`, `--e2e-control stdio`) closed to the
+//! tray, a fake `claude` agent going blocked, the daemon's `attention` event, the app's toast, and a click.
+//!
+//! - AC-TRAY-15, AC-NOTIF-08: tray-only, the blocked agent raises one toast with the `[copy]` payload (AC-TRAY-17).
+//! - AC-PKG-10, AC-NOTIF-17 (Linux): the toast is one `org.freedesktop.Notifications.Notify` on the session bus (a
+//!   `FakeSessionBus`) with app name `zookeepr`, the Huddle image as `app_icon` and a `default` action, and the
+//!   server's `ActionInvoked(id, "default")` is the click. Windows records the toast (route `app_logo_override`: the
+//!   recorded platform has no registry) and clicks it with `toast activate`.
+//! - AC-TRAY-18, AC-NOTIF-09: the click opens the window on that exact tab, not the first one.
+//! - M3.C1: `zookeepr notify` from a managed terminal is a toast tagged with that terminal.
+//! - AC-TRAY-21: after Quit, a status change raises no notification.
+//! - AC-TRAY-16, AC-NOTIF-07: with `notify.os_toasts = false` the same blocked agent raises none.
+//!
+//! It drives `target/e2e/bin/` (`just e2e-build`), so it runs only with the `int-tests` feature (`just test-int`).
+#![cfg(all(feature = "int-tests", any(target_os = "linux", windows)))]
+
+use std::fs;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use zookeepr_testkit::app_driver::AppDriver;
+use zookeepr_testkit::fake::Ctl;
+use zookeepr_testkit::{Instance, PATIENCE, wait_for};
+
+/// Long enough for a notification to arrive if one were raised.
+const QUIET: Duration = Duration::from_millis(100);
+const MSG: &str = "Allow edit to docs/PLAN.md?";
+
+/// The tray host and notification server: a `FakeSessionBus` on Linux, the recorded platform on Windows.
+#[cfg(target_os = "linux")]
+struct Host(zookeepr_testkit::bus::FakeSessionBus);
+#[cfg(windows)]
+struct Host;
+
+impl Host {
+    #[cfg(target_os = "linux")]
+    fn start() -> Host {
+        Host(zookeepr_testkit::bus::FakeSessionBus::start().expect("notify_dbus needs dbus-daemon"))
+    }
+
+    #[cfg(windows)]
+    fn start() -> Host {
+        Host
+    }
+
+    #[cfg(target_os = "linux")]
+    fn env(&self) -> Vec<(String, String)> {
+        vec![self.0.env()]
+    }
+
+    #[cfg(windows)]
+    fn env(&self) -> Vec<(String, String)> {
+        Vec::new()
+    }
+}
+
+/// An instance with fake `claude` agents that wait for control lines.
+fn instance() -> Instance {
+    let inst = Instance::builder().fake_harnesses(&["claude"]).build();
+    inst.fake().plan("[default]\nscript = \"ctl.zkfake\"\n");
+    inst.fake().script("ctl.zkfake", "wait ctl\n");
+    inst
+}
+
+/// The app with its window, connected, then closed to the tray.
+fn tray_only(inst: &Instance, host: &Host) -> AppDriver {
+    let mut app = AppDriver::launch_env(inst, &[], &host.env());
+    app.wait(json!({"path": "$.phase", "eq": "connected"}));
+    app.window_close();
+    app.wait(json!({"path": "$.window_open", "eq": false}));
+    app
+}
+
+/// A fake `claude` agent in `<h>/src/<dir>`: its terminal id and control channel.
+fn agent(inst: &Instance, dir: &str) -> (String, Ctl) {
+    let cwd = inst.path(&format!("src/{dir}"));
+    fs::create_dir_all(&cwd).expect("agent dir");
+    let spawned = inst
+        .cli()
+        .args(["agent", "spawn", "claude", "--cwd", cwd.to_str().expect("UTF-8")])
+        .run()
+        .assert_ok()
+        .clone();
+    let t = spawned["terminal"]["id"].as_str().expect("terminal id").to_owned();
+    let launch = wait_for("the fake launch", PATIENCE, || {
+        inst.fake()
+            .launches()
+            .into_iter()
+            .find(|l| l["env"]["ZOOKEEPR_TERMINAL_ID"] == t.as_str())
+    });
+    (t, inst.fake().ctl(launch["pid"].as_u64().expect("pid")))
+}
+
+/// The agent reports `state` (OSC 7501); waits until the daemon has it.
+fn report(inst: &Instance, t: &str, ctl: &Ctl, state: &str) {
+    ctl.send(&format!("emit 7501 state={state} msg=\"{MSG}\""));
+    wait_for(&format!("{t} {state}"), PATIENCE, || {
+        let list = inst.cli().args(["terminal", "list"]).run().assert_ok().clone();
+        list.as_array()
+            .into_iter()
+            .flatten()
+            .any(|x| x["id"] == t && x["status"]["word"] == state)
+            .then_some(())
+    });
+}
+
+#[test]
+fn ac_tray_15_18_21_tray_only_toast_and_click_open_the_exact_tab() {
+    // The bus goes before the instance checks for leaked processes.
+    let inst = instance();
+    let host = Host::start();
+    let mut app = tray_only(&inst, &host);
+    let (first, _first_ctl) = agent(&inst, "claude-a");
+    let (blocked, ctl) = agent(&inst, "claude-b");
+    report(&inst, &blocked, &ctl, "working");
+    ctl.send(&format!("emit 7501 state=blocked msg=\"{MSG}\""));
+
+    let state = app.wait(json!({"path": "$.toasts", "len": 1}));
+    let toast = &state["toasts"][0];
+    assert_eq!(toast["kind"], "blocked", "{toast}");
+    assert_eq!(toast["terminal"], blocked.as_str(), "{toast}");
+    assert_eq!(toast["title"], "claude-b needs input", "{toast}");
+    assert_eq!(toast["body"], MSG, "{toast}");
+    let attribution = toast["attribution"].as_str().expect("attribution");
+    assert!(attribution.starts_with("Claude Code · "), "{toast}");
+    #[cfg(target_os = "linux")]
+    {
+        assert_eq!(toast["route"], "fdo_app_icon", "{toast}");
+        let call = wait_for("one Notify", PATIENCE, || host.0.notify_calls().into_iter().next());
+        assert_eq!(call.app_name, "zookeepr");
+        assert_eq!(call.summary, "claude-b needs input");
+        assert_eq!(call.body, format!("{MSG}\n{attribution}"));
+        assert!(call.actions.iter().any(|a| a == "default"), "{call:?}");
+        let icon = call.app_icon.strip_prefix("file://").expect("a file URI app_icon");
+        assert!(icon.ends_with("/zookeepr-toast.png"), "{icon}");
+        let png = fs::read(icon).expect("the Huddle image exists");
+        assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+        // The server numbers its notifications from 1.
+        host.0.invoke_action(1, "default");
+    }
+    #[cfg(windows)]
+    {
+        assert_eq!(toast["route"], "app_logo_override", "{toast}");
+        app.toast_activate(toast["id"].as_str().expect("toast id"))
+            .expect("toast activate");
+    }
+
+    app.wait(json!({"path": "$.window_open", "eq": true}));
+    let state = app.wait(json!({"path": "$.active_tab", "eq": blocked}));
+    assert_eq!(state["toasts"].as_array().map(Vec::len), Some(1), "{state:#}");
+    assert_ne!(first, blocked);
+
+    // M3.C1: `zookeepr notify` from the other agent's terminal is a toast tagged with that terminal.
+    let shown = inst
+        .cli()
+        .env("ZOOKEEPR_SOCKET", inst.socket().to_str().expect("UTF-8"))
+        .env("ZOOKEEPR_TERMINAL_ID", first.as_str())
+        .args(["notify", "build done", "--title", "CI"])
+        .run()
+        .assert_ok()
+        .clone();
+    assert_eq!(shown, json!({"shown": true}));
+    let state = app.wait(json!({"path": "$.toasts", "len": 2}));
+    let toast = &state["toasts"][1];
+    assert_eq!(
+        (&toast["kind"], &toast["terminal"], &toast["title"], &toast["body"]),
+        (&json!("notify"), &json!(first), &json!("CI"), &json!("build done")),
+        "{toast}"
+    );
+    #[cfg(target_os = "linux")]
+    {
+        let call = wait_for("a second Notify", PATIENCE, || host.0.notify_calls().get(1).cloned());
+        assert_eq!(
+            (call.summary.as_str(), call.body.as_str()),
+            ("CI", format!("build done\n{attribution}").as_str())
+        );
+    }
+
+    // AC-TRAY-21: after Quit no status change raises a notification.
+    app.tray("quit");
+    let status = app.wait_exit(Duration::from_secs(2)).expect("the app exits");
+    assert!(status.success(), "{status}");
+    report(&inst, &blocked, &ctl, "working");
+    report(&inst, &blocked, &ctl, "blocked");
+    std::thread::sleep(QUIET);
+    #[cfg(target_os = "linux")]
+    assert_eq!(host.0.notify_calls().len(), 2, "no Notify after Quit");
+}
+
+#[test]
+fn ac_tray_16_os_toasts_off_raises_none() {
+    let inst = instance();
+    let host = Host::start();
+    let config = inst.path("config");
+    fs::create_dir_all(&config).expect("config dir");
+    fs::write(config.join("config.toml"), "[notify]\nos_toasts = false\n").expect("config.toml");
+    let mut app = tray_only(&inst, &host);
+    let (blocked, ctl) = agent(&inst, "claude-b");
+    report(&inst, &blocked, &ctl, "working");
+    report(&inst, &blocked, &ctl, "blocked");
+    // The daemon sent its `attention` event with the status; give it time to land.
+    std::thread::sleep(QUIET);
+    let state: Value = app.query();
+    assert_eq!(state["toasts"], json!([]), "{state:#}");
+    #[cfg(target_os = "linux")]
+    assert_eq!(host.0.notify_calls(), [], "no Notify");
+}
