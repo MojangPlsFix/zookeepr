@@ -49,6 +49,7 @@ Herdr-derived files:
 - crates/zookeepr-app/src/ui/terminal_view.rs
 - crates/zookeepr-app/src/ui/terminal_view/ime.rs
 - crates/zookeepr-app/src/ui/terminal_view/mouse.rs
+- crates/zookeepr-app/src/ui/terminal_view/paint.rs
 - crates/zookeepr-app/src/ui/titlebar.rs
 - crates/zookeepr-app/src/vm/grid_ops.rs
 - crates/zookeepr-app/src/vm/terminal_input.rs
