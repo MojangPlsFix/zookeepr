@@ -6,8 +6,17 @@
 //! and dark notification surfaces alike. The release zip's `icons\zookeepr-toast.png` (M5.B5) replaces it on
 //! Windows when present.
 
-use crate::vm::attention::{Route, Toast};
+use std::collections::VecDeque;
+
+use crate::vm::attention::{KEPT, Route, Toast};
 use crate::vm::tray::{Grid, ICON_SIZE};
+
+/// The object path of the freedesktop notification service.
+pub const FDO_PATH: &str = "/org/freedesktop/Notifications";
+/// The action key a click on the notification body invokes.
+pub const DEFAULT_ACTION: &str = "default";
+/// The capability a server lists when it renders markup in the body.
+pub const BODY_MARKUP: &str = "body-markup";
 
 /// Pixels per grid cell in the image.
 const SCALE: usize = 4;
@@ -55,11 +64,58 @@ pub fn toast_xml(toast: &Toast, logo: &str) -> String {
     xml
 }
 
+/// `text` with `&`, `<` and `>` escaped: the body markup of freedesktop notifications, which a server that lists
+/// [`BODY_MARKUP`] renders, so agent and terminal text shows literally and cannot add links or images.
+fn markup_escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 /// The freedesktop body: freedesktop notifications have no attribution line, so it follows the body on its own line.
-pub fn fdo_body(toast: &Toast) -> String {
+/// `markup` (the server lists [`BODY_MARKUP`]) escapes both lines.
+pub fn fdo_body(toast: &Toast, markup: bool) -> String {
+    let line = |text: &str| if markup { markup_escape(text) } else { text.to_owned() };
     match &toast.attribution {
-        Some(attribution) => format!("{}\n{attribution}", toast.body),
-        None => toast.body.clone(),
+        Some(attribution) => format!("{}\n{}", line(&toast.body), line(attribution)),
+        None => line(&toast.body),
+    }
+}
+
+/// The last [`KEPT`] notifications a freedesktop server accepted, to resolve its `ActionInvoked` signals.
+#[derive(Default)]
+pub struct Sent {
+    /// `(server's bus name, notification id, our toast id)`.
+    kept: VecDeque<(String, u32, u64)>,
+}
+
+impl Sent {
+    /// Notification `server_id` was accepted by the service owned by `owner` for toast `toast`.
+    pub fn record(&mut self, owner: &str, server_id: u32, toast: u64) {
+        if self.kept.len() == KEPT {
+            self.kept.pop_front();
+        }
+        self.kept.push_back((owner.to_owned(), server_id, toast));
+    }
+
+    /// The toast a signal `ActionInvoked(server_id, action)` clicks: only a `default` action, sent by the service
+    /// owner that accepted the notification, from the service's object path.
+    pub fn click(&self, sender: Option<&str>, path: Option<&str>, server_id: u32, action: &str) -> Option<u64> {
+        if action != DEFAULT_ACTION || path != Some(FDO_PATH) {
+            return None;
+        }
+        self.kept
+            .iter()
+            .rev()
+            .find(|(owner, id, _)| *id == server_id && Some(owner.as_str()) == sender)
+            .map(|&(_, _, toast)| toast)
     }
 }
 
@@ -170,9 +226,69 @@ mod tests {
     #[test]
     fn fdo_body_puts_the_attribution_on_its_own_line() {
         let with = toast(Route::FdoAppIcon, Some("Codex · zookeepr · Linux"));
-        assert_eq!(fdo_body(&with), format!("{}\nCodex · zookeepr · Linux", with.body));
+        assert_eq!(
+            fdo_body(&with, false),
+            format!("{}\nCodex · zookeepr · Linux", with.body)
+        );
         let without = toast(Route::FdoAppIcon, None);
-        assert_eq!(fdo_body(&without), without.body);
+        assert_eq!(fdo_body(&without, false), without.body);
+    }
+
+    /// A server with `body-markup` renders the body, so `& < >` of the body and of the attribution are escaped.
+    #[test]
+    fn fdo_body_escapes_markup_for_markup_servers() {
+        let mut t = toast(Route::FdoAppIcon, Some("a<b & c>d"));
+        t.body = "<a href=\"x\">&amp;</a> <img src=y>".into();
+        assert_eq!(
+            fdo_body(&t, true),
+            "&lt;a href=\"x\"&gt;&amp;amp;&lt;/a&gt; &lt;img src=y&gt;\na&lt;b &amp; c&gt;d"
+        );
+        t.attribution = None;
+        assert_eq!(
+            fdo_body(&t, true),
+            "&lt;a href=\"x\"&gt;&amp;amp;&lt;/a&gt; &lt;img src=y&gt;"
+        );
+        assert_eq!(fdo_body(&t, false), t.body);
+    }
+
+    #[test]
+    fn clicks_resolve_only_from_the_accepting_owner_on_the_service_path() {
+        let mut sent = Sent::default();
+        sent.record(":1.5", 3, 70);
+        sent.record(":1.9", 3, 71);
+        let click = |sender, path, id, action| sent.click(sender, path, id, action);
+        assert_eq!(click(Some(":1.5"), Some(FDO_PATH), 3, "default"), Some(70));
+        assert_eq!(click(Some(":1.9"), Some(FDO_PATH), 3, "default"), Some(71));
+        assert_eq!(click(Some(":1.5"), Some(FDO_PATH), 3, "other"), None);
+        assert_eq!(click(Some(":1.5"), Some(FDO_PATH), 4, "default"), None);
+        assert_eq!(click(Some(":1.7"), Some(FDO_PATH), 3, "default"), None, "another peer");
+        assert_eq!(click(None, Some(FDO_PATH), 3, "default"), None, "no sender");
+        assert_eq!(click(Some(":1.5"), Some("/other"), 3, "default"), None, "another path");
+        assert_eq!(click(Some(":1.5"), None, 3, "default"), None, "no path");
+        sent.record(":1.5", 3, 72);
+        assert_eq!(
+            sent.click(Some(":1.5"), Some(FDO_PATH), 3, "default"),
+            Some(72),
+            "a reused id is the newest"
+        );
+    }
+
+    #[test]
+    fn sent_keeps_the_last_kept_notifications() {
+        let mut sent = Sent::default();
+        for id in 0..=KEPT as u32 {
+            sent.record(":1.1", id, u64::from(id) + 100);
+        }
+        assert_eq!(
+            sent.click(Some(":1.1"), Some(FDO_PATH), 0, "default"),
+            None,
+            "the oldest is gone"
+        );
+        assert_eq!(sent.click(Some(":1.1"), Some(FDO_PATH), 1, "default"), Some(101));
+        assert_eq!(
+            sent.click(Some(":1.1"), Some(FDO_PATH), KEPT as u32, "default"),
+            Some(KEPT as u64 + 100)
+        );
     }
 
     #[test]

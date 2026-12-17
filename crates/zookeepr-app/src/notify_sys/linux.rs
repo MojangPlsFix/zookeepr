@@ -3,9 +3,9 @@
 //! (a click on the notification) reports the toast.
 //!
 //! IO shell over blocking `zbus` (no runtime of ours): one parked thread sends, one follows `ActionInvoked`. The
-//! payload is `vm/attention.rs`, the body encoding `vm::toast::fdo_body`.
+//! payload is `vm/attention.rs`, the body encoding and the click table `vm::toast`.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -15,14 +15,11 @@ use zbus::message::Type as MessageType;
 use zbus::zvariant::Value;
 
 use super::Clicks;
-use crate::vm::attention::{APP_NAME, KEPT, Route, Toast};
-use crate::vm::toast::fdo_body;
+use crate::vm::attention::{APP_NAME, Route, Toast};
+use crate::vm::toast::{BODY_MARKUP, DEFAULT_ACTION, FDO_PATH as PATH, Sent, fdo_body};
 
 const SERVER: &str = "org.freedesktop.Notifications";
-const PATH: &str = "/org/freedesktop/Notifications";
-/// The action key a click on the notification body invokes.
-const DEFAULT_ACTION: &str = "default";
-/// Its label, for servers that show the default action as a button.
+/// The default action's label, for servers that show it as a button.
 const OPEN: &str = "Open";
 
 /// Shows toasts; the threads park for the life of the app.
@@ -53,28 +50,33 @@ pub fn start(address: Option<&str>, icon: String, clicks: Clicks) -> Result<Noti
     .map_err(|e| format!("session bus: {e}"))?;
     let rule = MatchRule::builder()
         .msg_type(MessageType::Signal)
-        .interface(SERVER)
+        .path(PATH)
+        .and_then(|b| b.interface(SERVER))
         .and_then(|b| b.member("ActionInvoked"))
         .map(|b| b.build())
         .map_err(|e| format!("{SERVER}: {e}"))?;
     // Subscribed before the first `Notify`, so no click can come before its match rule.
     let actions = MessageIterator::for_match_rule(rule, &conn, Some(16)).map_err(|e| format!("{SERVER}: {e}"))?;
-    // The server's notification id → our toast id, for the last [`KEPT`] toasts.
-    let ids: Arc<Mutex<VecDeque<(u32, u64)>>> = Arc::default();
+    // The notifications the server accepted. The sending thread holds the lock from before each `Notify` until
+    // its id is recorded, so a click the server signals ahead of its reply waits for the id instead of missing it.
+    let sent: Arc<Mutex<Sent>> = Arc::default();
     let (send, queue) = mpsc::channel::<Toast>();
-    let sent = ids.clone();
+    let recorded = sent.clone();
     std::thread::Builder::new()
         .name("notify-send".into())
         .spawn(move || {
+            // Whether the server renders body markup: asked once, until it answers.
+            let mut markup: Option<bool> = None;
             for toast in queue {
-                match notify(&conn, &icon, &toast) {
-                    Ok(server_id) => {
-                        let mut ids = sent.lock().unwrap_or_else(PoisonError::into_inner);
-                        if ids.len() == KEPT {
-                            ids.pop_front();
-                        }
-                        ids.push_back((server_id, toast.id));
-                    }
+                if markup.is_none() {
+                    markup = body_markup(&conn)
+                        .inspect_err(|e| tracing::warn!("{SERVER} GetCapabilities: {e}"))
+                        .ok();
+                }
+                let mut sent = recorded.lock().unwrap_or_else(PoisonError::into_inner);
+                // Unknown capabilities escape: literal text on a plain server, never markup from agent text.
+                match notify(&conn, &icon, &toast, markup.unwrap_or(true)) {
+                    Ok((owner, server_id)) => sent.record(&owner, server_id, toast.id),
                     Err(e) => tracing::warn!("notification {}: {e}", toast.id),
                 }
             }
@@ -87,13 +89,14 @@ pub fn start(address: Option<&str>, icon: String, clicks: Clicks) -> Result<Noti
                 let Ok((server_id, action)) = message.body().deserialize::<(u32, String)>() else {
                     continue;
                 };
-                let toast = ids
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .iter()
-                    .find(|(id, _)| *id == server_id)
-                    .map(|&(_, toast)| toast);
-                if let Some(toast) = toast.filter(|_| action == DEFAULT_ACTION) {
+                let header = message.header();
+                let toast = sent.lock().unwrap_or_else(PoisonError::into_inner).click(
+                    header.sender().map(|s| s.as_str()),
+                    header.path().map(|p| p.as_str()),
+                    server_id,
+                    &action,
+                );
+                if let Some(toast) = toast {
                     clicks(toast);
                 }
             }
@@ -102,8 +105,18 @@ pub fn start(address: Option<&str>, icon: String, clicks: Clicks) -> Result<Noti
     Ok(Notifier { send })
 }
 
-/// One `Notify` call; returns the server's id for the notification.
-fn notify(conn: &Connection, icon: &str, toast: &Toast) -> zbus::Result<u32> {
+/// Whether the server lists [`BODY_MARKUP`] among its capabilities.
+fn body_markup(conn: &Connection) -> zbus::Result<bool> {
+    let reply = conn.call_method(Some(SERVER), PATH, Some(SERVER), "GetCapabilities", &())?;
+    Ok(reply
+        .body()
+        .deserialize::<Vec<String>>()?
+        .iter()
+        .any(|c| c == BODY_MARKUP))
+}
+
+/// One `Notify` call; returns the replying server's bus name and its id for the notification.
+fn notify(conn: &Connection, icon: &str, toast: &Toast, markup: bool) -> zbus::Result<(String, u32)> {
     let hints: HashMap<&str, Value<'_>> = HashMap::new();
     let reply = conn.call_method(
         Some(SERVER),
@@ -115,13 +128,18 @@ fn notify(conn: &Connection, icon: &str, toast: &Toast) -> zbus::Result<u32> {
             0u32,
             icon,
             toast.title.as_str(),
-            fdo_body(toast),
+            fdo_body(toast, markup),
             vec![DEFAULT_ACTION, OPEN],
             hints,
             -1i32,
         ),
     )?;
-    reply.body().deserialize::<u32>()
+    let owner = reply
+        .header()
+        .sender()
+        .map(|s| s.to_string())
+        .ok_or_else(|| zbus::Error::Failure("the reply names no sender".into()))?;
+    Ok((owner, reply.body().deserialize::<u32>()?))
 }
 
 #[cfg(test)]
@@ -167,14 +185,85 @@ mod tests {
         assert_eq!(call.summary, "ui-mockups needs input");
         assert_eq!(call.body, "Allow edit to docs/PLAN.md?\nClaude Code · zookeepr · Linux");
         assert_eq!(call.actions, ["default", "Open"]);
-        // The fake server numbers notifications from 1.
+        // The fake server numbers notifications from 1. Other actions, other ids, another peer sending the signal
+        // and another object path report nothing.
         bus.invoke_action(1, "close");
         bus.invoke_action(2, DEFAULT_ACTION);
+        bus.invoke_action_from_peer(1, DEFAULT_ACTION);
+        bus.invoke_action_at("/org/freedesktop/Other", 1, DEFAULT_ACTION);
         bus.invoke_action(1, DEFAULT_ACTION);
         assert_eq!(clicks_rx.recv_timeout(PATIENCE), Ok(7));
         assert!(
             clicks_rx.recv_timeout(Duration::from_millis(100)).is_err(),
             "one click only"
         );
+    }
+
+    fn toast(id: u64, body: &str, attribution: &str) -> Toast {
+        Toast {
+            id,
+            kind: Kind::Blocked,
+            env: "native".into(),
+            terminal: Some("t_1".into()),
+            title: "title".into(),
+            body: body.into(),
+            attribution: Some(attribution.into()),
+            route: Route::FdoAppIcon,
+        }
+    }
+
+    fn clicks_channel() -> (Clicks, mpsc::Receiver<u64>) {
+        let (clicked, rx) = mpsc::channel();
+        let clicks: Clicks = Arc::new(move |id| {
+            let _ = clicked.send(id);
+        });
+        (clicks, rx)
+    }
+
+    /// A server that lists `body-markup` renders agent text as markup: `& < >` of the body and the attribution are
+    /// escaped, and capabilities are asked once. A server without it gets the text as is.
+    #[test]
+    fn body_markup_servers_get_escaped_bodies() {
+        let Some(bus) = FakeSessionBus::start() else {
+            eprintln!("skipped: no dbus-daemon");
+            return;
+        };
+        bus.set_capabilities(&["actions", "body", "body-markup"]);
+        let (clicks, _rx) = clicks_channel();
+        let notifier = start(Some(bus.address()), "file:///i.png".into(), clicks).expect("start");
+        notifier.show(&toast(1, "<a href=\"x\">a & b</a>", "Codex <zookeepr>"));
+        notifier.show(&toast(2, "second & last", "Linux"));
+        let calls = wait_for("two Notify calls", PATIENCE, || {
+            Some(bus.notify_calls()).filter(|c| c.len() == 2)
+        });
+        assert_eq!(
+            calls[0].body,
+            "&lt;a href=\"x\"&gt;a &amp; b&lt;/a&gt;\nCodex &lt;zookeepr&gt;"
+        );
+        assert_eq!(calls[1].body, "second &amp; last\nLinux");
+        assert_eq!(bus.capability_calls(), 1, "GetCapabilities once");
+
+        let plain = FakeSessionBus::start().expect("a second bus");
+        let (clicks, _rx) = clicks_channel();
+        let notifier = start(Some(plain.address()), "file:///i.png".into(), clicks).expect("start");
+        notifier.show(&toast(1, "a < b & c", "Linux"));
+        let call = wait_for("a Notify call", PATIENCE, || plain.notify_calls().into_iter().next());
+        assert_eq!(call.body, "a < b & c\nLinux");
+        assert_eq!(plain.capability_calls(), 1);
+    }
+
+    /// A click the server signals before its `Notify` reply is not lost: the id is not known yet, and the click
+    /// still reports the toast.
+    #[test]
+    fn a_click_before_the_notify_reply_is_kept() {
+        let Some(bus) = FakeSessionBus::start() else {
+            eprintln!("skipped: no dbus-daemon");
+            return;
+        };
+        bus.click_before_reply();
+        let (clicks, clicks_rx) = clicks_channel();
+        let notifier = start(Some(bus.address()), "file:///i.png".into(), clicks).expect("start");
+        notifier.show(&toast(9, "body", "Linux"));
+        assert_eq!(clicks_rx.recv_timeout(PATIENCE), Ok(9));
     }
 }

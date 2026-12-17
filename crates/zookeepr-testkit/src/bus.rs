@@ -11,9 +11,12 @@
 use std::collections::HashMap;
 use std::io::{BufRead as _, BufReader};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use zbus::blocking::{Connection, connection};
+use zbus::object_server::SignalEmitter;
 use zbus::zvariant::{OwnedValue, Structure, Value};
 
 use crate::Must;
@@ -33,6 +36,18 @@ pub struct FakeSessionBus {
     /// The notification server's connection: it owns the name and sends the server's signals.
     notifications: Connection,
     notified: Arc<Mutex<Vec<NotifyCall>>>,
+    server: Arc<ServerKnobs>,
+}
+
+/// What the fake notification server lists and does, changed by the test while the app runs.
+#[derive(Default)]
+struct ServerKnobs {
+    /// The capabilities `GetCapabilities` lists.
+    capabilities: Mutex<Vec<String>>,
+    /// How many `GetCapabilities` calls came in.
+    capability_calls: AtomicUsize,
+    /// Whether `Notify` signals the click (`ActionInvoked(id, "default")`) before it replies.
+    click_before_reply: Mutex<bool>,
 }
 
 /// One `org.freedesktop.Notifications.Notify` call.
@@ -48,13 +63,15 @@ pub struct NotifyCall {
 /// The fake notification server: every `Notify` is recorded and gets the next id.
 struct Notifications {
     calls: Arc<Mutex<Vec<NotifyCall>>>,
+    knobs: Arc<ServerKnobs>,
 }
 
 #[zbus::interface(name = "org.freedesktop.Notifications")]
 impl Notifications {
     #[allow(clippy::too_many_arguments)]
-    fn notify(
+    async fn notify(
         &self,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
         app_name: &str,
         _replaces_id: u32,
         app_icon: &str,
@@ -64,21 +81,41 @@ impl Notifications {
         _hints: HashMap<String, OwnedValue>,
         _expire_timeout: i32,
     ) -> u32 {
-        let mut calls = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
-        calls.push(NotifyCall {
-            app_name: app_name.to_owned(),
-            app_icon: app_icon.to_owned(),
-            summary: summary.to_owned(),
-            body: body.to_owned(),
-            actions,
-        });
-        u32::try_from(calls.len()).unwrap_or(u32::MAX)
+        let id = {
+            let mut calls = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
+            calls.push(NotifyCall {
+                app_name: app_name.to_owned(),
+                app_icon: app_icon.to_owned(),
+                summary: summary.to_owned(),
+                body: body.to_owned(),
+                actions,
+            });
+            u32::try_from(calls.len()).unwrap_or(u32::MAX)
+        };
+        if *self
+            .knobs
+            .click_before_reply
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+        {
+            let _ = emitter
+                .emit("org.freedesktop.Notifications", "ActionInvoked", &(id, "default"))
+                .await;
+            // The reply trails the signal, so the client has seen the click before it knows the id.
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        id
     }
 
     fn close_notification(&self, _id: u32) {}
 
     fn get_capabilities(&self) -> Vec<String> {
-        vec!["actions".to_owned(), "body".to_owned()]
+        self.knobs.capability_calls.fetch_add(1, Ordering::SeqCst);
+        self.knobs
+            .capabilities
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     fn get_server_information(&self) -> (String, String, String, String) {
@@ -114,6 +151,18 @@ impl Watcher {
     fn protocol_version(&self) -> i32 {
         0
     }
+}
+
+/// Sends `org.freedesktop.Notifications.ActionInvoked(id, action)` from `conn` at `path`.
+fn emit_action(conn: &Connection, path: &str, id: u32, action: &str) {
+    conn.emit_signal(
+        None::<()>,
+        path,
+        "org.freedesktop.Notifications",
+        "ActionInvoked",
+        &(id, action),
+    )
+    .must("ActionInvoked");
 }
 
 /// Whether the job declares capability `cap` (`ZOOKEEPR_TEST_CAPS`, comma-separated).
@@ -152,8 +201,13 @@ impl FakeSessionBus {
             .and_then(|b| b.build())
             .must("a client connection to the private bus");
         let notified = Arc::<Mutex<Vec<NotifyCall>>>::default();
+        let knobs = Arc::new(ServerKnobs {
+            capabilities: Mutex::new(vec!["actions".to_owned(), "body".to_owned()]),
+            ..ServerKnobs::default()
+        });
         let server = Notifications {
             calls: notified.clone(),
+            knobs: knobs.clone(),
         };
         let notifications = connection::Builder::address(address.as_str())
             .and_then(|b| b.serve_at("/org/freedesktop/Notifications", server))
@@ -168,6 +222,7 @@ impl FakeSessionBus {
             items: Arc::default(),
             notifications,
             notified,
+            server: knobs,
         };
         bus.add_host();
         Some(bus)
@@ -211,15 +266,41 @@ impl FakeSessionBus {
     /// The user clicks notification `id` (`action` `default`) or one of its buttons: the server's broadcast
     /// `ActionInvoked(id, action)` (AC-NOTIF-17).
     pub fn invoke_action(&self, id: u32, action: &str) {
-        self.notifications
-            .emit_signal(
-                None::<()>,
-                "/org/freedesktop/Notifications",
-                "org.freedesktop.Notifications",
-                "ActionInvoked",
-                &(id, action),
-            )
-            .must("ActionInvoked");
+        self.invoke_action_at("/org/freedesktop/Notifications", id, action);
+    }
+
+    /// The server's `ActionInvoked(id, action)` from object `path`, which is not the service's own.
+    pub fn invoke_action_at(&self, path: &str, id: u32, action: &str) {
+        emit_action(&self.notifications, path, id, action);
+    }
+
+    /// Another peer on the bus (not the notification server) sends `ActionInvoked(id, action)` from the service's
+    /// object path.
+    pub fn invoke_action_from_peer(&self, id: u32, action: &str) {
+        let peer = connection::Builder::address(self.address.as_str())
+            .and_then(|b| b.build())
+            .must("a peer connection");
+        emit_action(&peer, "/org/freedesktop/Notifications", id, action);
+    }
+
+    /// The capabilities the server lists from now on (`GetCapabilities`).
+    pub fn set_capabilities(&self, capabilities: &[&str]) {
+        *self.server.capabilities.lock().unwrap_or_else(PoisonError::into_inner) =
+            capabilities.iter().map(|c| (*c).to_owned()).collect();
+    }
+
+    /// How many `GetCapabilities` calls the server has answered.
+    pub fn capability_calls(&self) -> usize {
+        self.server.capability_calls.load(Ordering::SeqCst)
+    }
+
+    /// From now on every `Notify` signals the click (`ActionInvoked(id, "default")`) before it replies.
+    pub fn click_before_reply(&self) {
+        *self
+            .server
+            .click_before_reply
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = true;
     }
 
     /// Every item registration so far, in order (an item registers again with each new host).

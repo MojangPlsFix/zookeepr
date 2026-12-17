@@ -180,9 +180,17 @@ fn ac_tray_15_18_21_tray_only_toast_and_click_open_the_exact_tab() {
     app.tray("quit");
     let status = app.wait_exit(Duration::from_secs(2)).expect("the app exits");
     assert!(status.success(), "{status}");
-    report(&inst, &blocked, &ctl, "working");
-    report(&inst, &blocked, &ctl, "blocked");
+    // A terminal that never raised one: the daemon limits attention per terminal (5 s), so re-blocking `blocked`
+    // would be quiet with the app running too.
+    let (fresh, fresh_ctl) = agent(&inst, "claude-c");
+    report(&inst, &fresh, &fresh_ctl, "working");
+    report(&inst, &fresh, &fresh_ctl, "blocked");
     std::thread::sleep(QUIET);
+    assert_eq!(
+        inst.daemon().core_status()["app_attached"],
+        false,
+        "no app is left to show a toast"
+    );
     #[cfg(target_os = "linux")]
     assert_eq!(host.0.notify_calls().len(), 2, "no Notify after Quit");
 }

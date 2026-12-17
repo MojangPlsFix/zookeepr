@@ -192,6 +192,9 @@ zk_journey! {
                     .then_some(())
             });
             std::thread::sleep(QUIET);
+            // Attention goes to the app only, and none is attached: the recorded platform on Windows has no
+            // toasts to read once the app exited, so this is what both platforms can assert.
+            assert_eq!(inst.daemon().core_status()["app_attached"], false, "no app to notify");
             #[cfg(target_os = "linux")]
             assert_eq!(bus.notify_calls(), [], "no Notify after Quit");
         });
