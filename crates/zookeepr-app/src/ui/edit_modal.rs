@@ -16,7 +16,7 @@ use gpui::{
 };
 
 use crate::icons::Icon;
-use crate::ui::motion::{Slide, open_offset};
+use crate::ui::motion::{OverlaySlide, Slides};
 use crate::ui::{
     fonts::{mono_font, ui_font},
     icon_picker, icons,
@@ -26,7 +26,6 @@ use crate::ui::{
 };
 use crate::vm::edit::{Edit, GLYPHS, Hsv, IconPick, Info, ModalKey, Outcome, Request, Stop};
 use crate::vm::keymap::{Chord, Key};
-use crate::vm::motion::OPEN_SLIDE_MS;
 
 /// `metrics.modal.*`.
 const WIDTH: f32 = 420.0;
@@ -101,11 +100,17 @@ pub struct EditModal {
     pub(crate) drag: Option<Drag>,
     /// Where the SV square and hue strip were painted.
     picker_bounds: icon_picker::PickerBounds,
-    /// The open slide (`motion.open_slide_ms`).
-    slide: Option<Slide>,
+    /// The open and close slides.
+    slides: OverlaySlide,
 }
 
 impl EventEmitter<ModalEvent> for EditModal {}
+
+impl Slides for EditModal {
+    fn slides(&mut self) -> &mut OverlaySlide {
+        &mut self.slides
+    }
+}
 
 impl EditModal {
     /// Builds the modal; the host focuses [`Focusable::focus_handle`] (the name) after [`EditModal::prefill`].
@@ -137,13 +142,13 @@ impl EditModal {
             focus: cx.focus_handle(),
             drag: None,
             picker_bounds: icon_picker::PickerBounds::default(),
-            slide: None,
+            slides: OverlaySlide::default(),
         }
     }
 
     /// The modal opened: it slides in.
     pub fn slide_in(&mut self, cx: &mut Context<Self>) {
-        self.slide = Slide::start(OPEN_SLIDE_MS, cx);
+        self.slides.open(cx);
     }
 
     pub fn edit(&self) -> &Edit {
@@ -440,7 +445,6 @@ impl Render for EditModal {
         let modal = div()
             .id("modal")
             .relative()
-            .top(px(-open_offset(self.slide.as_ref(), cx)))
             .role(Role::Dialog)
             .aria_label(SharedString::from(self.edit.title().to_owned()))
             .track_focus(&self.focus)
@@ -468,6 +472,7 @@ impl Render for EditModal {
             .children(self.info_line())
             .children(pickers)
             .child(buttons);
+        let modal = self.slides.place(modal, cx);
         let scrim = div()
             .id("modal.scrim")
             .absolute()
@@ -481,16 +486,20 @@ impl Render for EditModal {
             );
         // `TOP` from the top while the window has room; in a short window that gap gives way first, so the buttons
         // stay inside the window, `PADDING` clear of its bottom edge.
-        div().absolute().inset_0().child(ui_id(scrim, "modal.scrim")).child(
-            div()
-                .absolute()
-                .inset_0()
-                .pb(px(PADDING))
-                .flex()
-                .flex_col()
-                .items_center()
-                .child(div().h(px(TOP)))
-                .child(ui_id(modal, "modal")),
-        )
+        div()
+            .absolute()
+            .inset_0()
+            .children(self.slides.scrim(ui_id(scrim, "modal.scrim")))
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .pb(px(PADDING))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .child(div().h(px(TOP)))
+                    .child(ui_id(modal, "modal")),
+            )
     }
 }

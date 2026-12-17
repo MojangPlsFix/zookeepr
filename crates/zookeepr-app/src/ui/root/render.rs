@@ -15,6 +15,7 @@ use super::{
 use crate::icons::Icon;
 use crate::ui::env_chooser::notice_row;
 use crate::ui::icons::icon;
+use crate::ui::motion::Leaving;
 use crate::ui::test_ids::{ui_focus_id, ui_id};
 use crate::ui::{fonts, panel, tabs, theme, titlebar};
 use crate::vm::a11y::{Name, activates};
@@ -296,27 +297,29 @@ impl RootView {
     /// The panel `slot` as it slides (`motion.panel_slide_ms`). Opening, the slot takes its width at once and
     /// the panel moves in from the left inside it, so the terminal resizes once; collapsing, the work column has
     /// the room at once and the panel moves out over its left edge, drawn after the work column, on `bg`, taking
-    /// the pointer.
+    /// the pointer. Collapsing, the clip is only as wide as the part of the panel still in: the terminal shows to its
+    /// right in every frame, not only once the slide ends (the user's "smooth then abruptly stopped").
     fn sliding(&self, slot: impl IntoElement, slide: Option<(bool, f32)>) -> AnyElement {
         let Some((opening, offset)) = slide else {
             return slot.into_any_element();
         };
-        let clip = div()
-            .w(px(self.shown_panel_width() as f32))
-            .h_full()
-            .flex_none()
-            .overflow_hidden()
-            .child(div().relative().left(px(-offset)).h_full().child(slot));
+        let width = self.shown_panel_width() as f32;
+        let panel = div().relative().left(px(-offset)).w(px(width)).h_full().child(slot);
+        let clip = div().h_full().flex_none().overflow_hidden().child(panel);
         if opening {
-            clip.into_any_element()
+            clip.w(px(width)).into_any_element()
         } else {
-            clip.absolute()
-                .top_0()
-                .bottom_0()
-                .left(px(RAIL_WIDTH + theme::HAIRLINE))
-                .bg(theme::BG)
-                .occlude()
-                .into_any_element()
+            ui_id(
+                clip.w(px((width - offset).max(0.0)))
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(px(RAIL_WIDTH + theme::HAIRLINE))
+                    .bg(theme::BG)
+                    .occlude(),
+                "panel.closing",
+            )
+            .into_any_element()
         }
     }
 
@@ -328,7 +331,7 @@ impl RootView {
             .flex()
             .border_b(px(theme::HAIRLINE))
             .border_color(theme::LINE);
-        if !self.ui.panel.visible {
+        if !self.panel_shown() && !self.squeezed() {
             strip = strip.child(ui_id(
                 div()
                     .h_full()
@@ -356,6 +359,7 @@ impl RootView {
 impl Render for RootView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_spinner(window, cx);
+        self.fit_panel(window, cx);
         let tree = self.render_tree(window, cx);
         // Linux client-side decorations resize from the window edges (M1.U5).
         titlebar::resize_frame(tree, window)
@@ -393,10 +397,10 @@ impl RootView {
             .child(div().w(px(theme::HAIRLINE)).h_full().flex_none().bg(theme::LINE));
         let slide = self.panel_slide_now(cx);
         let mut closing = None;
-        if self.ui.panel.visible || slide.is_some() {
+        if self.panel_shown() || slide.is_some() {
             let body = self.projects.clone().into_any_element();
             let slot = self.sliding(self.panel(None, body, window, cx), slide);
-            if self.ui.panel.visible {
+            if self.panel_shown() {
                 row = row.child(slot);
             } else {
                 closing = Some(slot);
@@ -421,12 +425,13 @@ impl RootView {
                 "term",
             ));
         row = row.child(work).children(closing);
-        if self.ui.panel.visible {
+        if self.panel_shown() {
             row = row.child(panel::resize_handle(
                 self.panel_width(),
                 cx.listener(Self::resize_press),
             ));
         }
+        row = row.children(Leaving::drawn(&mut self.leaving, cx));
         if let Some(palette) = &self.palette {
             row = row.child(palette.clone());
         }
@@ -464,7 +469,7 @@ impl RootView {
             .child(s.rail.clone());
         let slide = self.panel_slide_now(cx);
         let mut closing = None;
-        if self.ui.panel.visible || slide.is_some() {
+        if self.panel_shown() || slide.is_some() {
             let env = env_label(&s.env().spec.id, &s.env().spec.name);
             let layout = self.layout_sections(f32::from(window.viewport_size().height), cx);
             let mut slot = div().relative().h_full().flex_none().child(self.panel(
@@ -477,7 +482,7 @@ impl RootView {
                 slot = slot.child(dim());
             }
             let slot = self.sliding(slot, slide);
-            if self.ui.panel.visible {
+            if self.panel_shown() {
                 row = row.child(slot);
             } else {
                 closing = Some(slot);
@@ -500,7 +505,7 @@ impl RootView {
             .child(s.tabs.clone())
             .child(term);
         row = row.child(work).children(closing);
-        if self.ui.panel.visible {
+        if self.panel_shown() {
             row = row.child(panel::resize_handle(
                 self.panel_width(),
                 cx.listener(Self::resize_press),
@@ -509,6 +514,7 @@ impl RootView {
         if let Some(usage) = self.usage_popover() {
             row = row.child(usage.clone());
         }
+        row = row.children(Leaving::drawn(&mut self.leaving, cx));
         if let Some(skills) = &self.skills {
             row = row.child(skills.clone());
         }

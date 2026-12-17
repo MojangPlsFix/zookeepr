@@ -5,6 +5,7 @@
 //! while it runs and hands the final one back on release, so `ui.json` is written once per drag (the root
 //! schedules the debounced write). Collapsing keeps the stored width: nothing here touches it.
 
+use crate::vm::tabs::{ADD_BUTTON, CAPTION_BUTTON_WIDTH, Chrome, MIN_DRAG_GAP, TAB_MIN_WIDTH};
 use crate::vm::{rail, ui_state::DEFAULT_PANEL_WIDTH};
 
 /// `metrics.panel.width`: the default and reset width, including the right hairline (D26).
@@ -31,6 +32,38 @@ pub fn restore(stored: u32) -> u32 {
 /// The width to store for a reset (double-click, `panel.reset_width`); `None` when `stored` already is the default.
 pub fn reset(stored: u32) -> Option<u32> {
     (stored != DEFAULT_WIDTH).then_some(DEFAULT_WIDTH)
+}
+
+/// The work column's narrowest (AC-TABS-27): the caption buttons and the drag gap with custom chrome, `+` and one
+/// tab at [`TAB_MIN_WIDTH`]. The panel gives way to keep it: down to its minimum width, then it collapses.
+pub const fn work_min_width(chrome: Chrome) -> f32 {
+    let caption = if chrome.caption_buttons() {
+        3.0 * CAPTION_BUTTON_WIDTH + MIN_DRAG_GAP
+    } else {
+        0.0
+    };
+    caption + ADD_BUTTON + TAB_MIN_WIDTH
+}
+
+/// `metrics.window.min_height`: the window's minimum height (with [`window_min_width`], the OS stops a resize there).
+pub const WINDOW_MIN_HEIGHT: f32 = 360.0;
+
+/// The window's minimum width: the rail, its hairline and the work column's minimum `work_min` (the panel
+/// collapses before that, AC-TABS-27).
+pub fn window_min_width(work_min: f32) -> f32 {
+    rail::WIDTH + RAIL_HAIRLINE + work_min
+}
+
+/// The rail's right hairline, between the rail and the panel.
+const RAIL_HAIRLINE: f32 = 1.0;
+
+/// The widest the panel may be drawn in a window `window_width` px wide whose work column needs `work_min` px
+/// (AC-TABS-27): the stored width while there is room for it, less as the window narrows, and `None` once even
+/// [`MIN_WIDTH`] does not fit: the panel collapses on its own (the stored width and `ui.json`'s `visible` stay as
+/// they are) and comes back when the window widens again.
+pub fn room(window_width: f32, work_min: f32) -> Option<u32> {
+    let room = (window_width - rail::WIDTH - RAIL_HAIRLINE - work_min).floor();
+    (room >= MIN_WIDTH as f32).then(|| room.min(MAX_WIDTH as f32) as u32)
 }
 
 /// Window x of the drag handle's left edge for a panel `width` px wide: the right hairline (the panel's last
@@ -112,6 +145,22 @@ impl Resize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// AC-TABS-27: the panel narrows to its minimum as the window does, then collapses on its own, and comes back.
+    #[test]
+    fn the_panel_gives_way_to_the_work_column() {
+        let work = 304.0;
+        assert_eq!(window_min_width(work), 349.0);
+        assert_eq!(WINDOW_MIN_HEIGHT, 360.0);
+        // 1280: room for the widest panel.
+        assert_eq!(room(1280.0, work), Some(MAX_WIDTH));
+        // 640: 640 − 45 − 304 = 291.
+        assert_eq!(room(640.0, work), Some(291));
+        assert_eq!(room(529.0, work), Some(MIN_WIDTH), "the narrowest panel still fits");
+        assert_eq!(room(528.9, work), None, "then it collapses");
+        assert_eq!(room(480.0, work), None);
+        assert_eq!(room(300.0, work), None);
+    }
 
     #[test]
     fn bounds_and_default_are_the_spec_values() {

@@ -65,6 +65,28 @@ pub fn ui_focus_id<E: IntoElement>(element: E, id: impl Into<SharedString>, focu
     }
 }
 
+/// Records `bounds` under `id` for an element that paints a part of its own, such as a scrollbar's thumb (no
+/// element of its own to wrap); nothing without the `ui-test` feature.
+#[cfg(not(feature = "ui-test"))]
+pub fn record(_: &mut gpui::App, _: &gpui::Window, _: String, _: gpui::Bounds<gpui::Pixels>) {}
+
+/// Records `bounds` under `id` for an element that paints a part of its own, such as a scrollbar's thumb (no
+/// element of its own to wrap); nothing without the `ui-test` feature.
+#[cfg(feature = "ui-test")]
+pub fn record(cx: &mut gpui::App, window: &gpui::Window, id: String, bounds: gpui::Bounds<gpui::Pixels>) {
+    let mask = window.content_mask().bounds;
+    let visible = !bounds.is_empty() && !bounds.intersect(&mask).is_empty();
+    let ids = cx.default_global::<UiIds>();
+    let order = ids.records.len();
+    ids.records.push(UiIdRecord {
+        id: id.into(),
+        bounds,
+        order,
+        visible,
+        focused: false,
+    });
+}
+
 #[cfg(feature = "ui-test")]
 pub use recording::{UiIconRecord, UiIdRecord, UiIds};
 

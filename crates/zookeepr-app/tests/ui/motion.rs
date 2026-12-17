@@ -1,6 +1,7 @@
 //! Slides (D27 as amended 2026-12-17, ui-spec `[motion]`): the panel slides `panel_slide_ms` when it collapses or
-//! expands, the palette comes in from `open_slide_px` above over `open_slide_ms`; both end exactly where the
-//! instant layout is, run their timer only while they last, and reduced motion draws the end state at once.
+//! expands, the palette and the dialogs come in from `open_slide_px` above over `open_slide_ms` and go back out over
+//! `close_slide_ms`; every slide ends exactly where the instant layout is, runs its timer only while it lasts, and
+//! reduced motion draws the end state at once.
 
 use std::time::Duration;
 
@@ -100,6 +101,15 @@ fn panel_slides_and_ends_on_the_instant_layout() {
             slid.advance(Duration::from_millis(ms / 2));
             let mid = x_of(&mut slid, "panel");
             assert!(mid < x0 - width / 2.0 && mid > x0 - width, "past half way out: {mid}");
+            // Only the part still in covers the terminal: the room it left shows the terminal in this very frame,
+            // not when the slide ends (the user's "smooth then abruptly stopped").
+            let clip = slid.capture().bounds_of("panel.closing");
+            assert!(
+                // Layout rounds the clip's width and the panel's x each to the pixel.
+                (clip.x - x0).abs() < 0.5 && (clip.right() - (mid + width)).abs() <= 1.0,
+                "the clip ends at the panel's edge: {clip:?}, edge {}",
+                mid + width
+            );
             slid.advance(Duration::from_millis(ms));
             assert_eq!(layout(&mut slid), collapsed, "collapsed: same end state");
             settle_then_idle(&mut slid);
@@ -156,7 +166,90 @@ fn palette_slides_in_and_ends_on_the_instant_layout() {
     );
 }
 
-/// Under reduced motion the panel collapses and the palette opens at once, with no frame armed.
+/// The open state's layout, and the closed state's, of an overlay opened by `action` and closed with Escape, slides
+/// off.
+fn instant_open_and_closed(action: &str) -> (Vec<String>, Vec<String>) {
+    let mut instant = open(false);
+    let closed = layout(&mut instant);
+    run(&mut instant, action);
+    let shown = layout(&mut instant);
+    instant.keys("escape");
+    assert_eq!(layout(&mut instant), closed, "{action}: closed at once with slides off");
+    (shown, closed)
+}
+
+/// The palette closes by sliding back up `open_slide_px` over `close_slide_ms` (user 2026-12-17), then goes; while
+/// it slides out the scrim is gone and its box takes no clicks, and its timer stops with it.
+#[test]
+fn palette_slides_out_and_ends_on_the_instant_layout() {
+    case(
+        "palette_slides_out_and_ends_on_the_instant_layout",
+        None,
+        SCENARIO,
+        "perf",
+        || {
+            let ms = motion_ms("close_slide_ms");
+            let px = Spec::get().motion_value("open_slide_px");
+            let (_, closed) = instant_open_and_closed("palette.open");
+
+            let mut slid = open(true);
+            run(&mut slid, "palette.open");
+            settle_then_idle(&mut slid);
+            let place = slid.capture().bounds_of("palette");
+            slid.keys("escape");
+            let root = root_of(&mut slid);
+            assert!(
+                slid.cx.update(|cx| root.read(cx).palette().is_none()),
+                "closed for the app at once"
+            );
+            let start = slid.capture();
+            assert!((start.bounds_of("palette").y - place.y).abs() < 0.01, "starts in place");
+            start.assert_absent("palette.scrim");
+            slid.advance(Duration::from_millis(ms / 2));
+            let mid = slid.capture().bounds_of("palette").y;
+            assert!(
+                mid < place.y - px / 2.0 && mid > place.y - px,
+                "eased: past half way back up at half time, {mid}"
+            );
+            // A click on the leaving box does nothing: nothing opens, nothing under it runs.
+            slid.click_still(place.center());
+            assert!(slid.cx.update(|cx| root.read(cx).palette().is_none()));
+            slid.advance(Duration::from_millis(ms));
+            assert_eq!(layout(&mut slid), closed, "same end state");
+            settle_then_idle(&mut slid);
+        },
+    );
+}
+
+/// The Agent skills page, a dialog-like overlay of its own view, slides out the same way.
+#[test]
+fn skills_page_slides_out_and_ends_on_the_instant_layout() {
+    case(
+        "skills_page_slides_out_and_ends_on_the_instant_layout",
+        None,
+        SCENARIO,
+        "perf",
+        || {
+            let ms = motion_ms("close_slide_ms");
+            let (_, closed) = instant_open_and_closed("skills.open");
+            let mut slid = open(true);
+            run(&mut slid, "skills.open");
+            settle_then_idle(&mut slid);
+            let place = slid.capture().bounds_of("skills.page").y;
+            slid.keys("escape");
+            let start = slid.capture();
+            assert!((start.bounds_of("skills.page").y - place).abs() < 0.01);
+            start.assert_absent("skills.scrim");
+            assert!(slid.advance_to_next_timer(), "a frame is armed while it slides out");
+            assert!(slid.capture().bounds_of("skills.page").y < place, "on its way up");
+            slid.advance(Duration::from_millis(ms));
+            assert_eq!(layout(&mut slid), closed, "same end state");
+            settle_then_idle(&mut slid);
+        },
+    );
+}
+
+/// Under reduced motion the panel collapses and the palette opens and closes at once, with no frame armed.
 #[test]
 fn reduced_motion_slides_nothing() {
     case(
@@ -174,6 +267,8 @@ fn reduced_motion_slides_nothing() {
                     layout(&mut instant)
                 })
                 .collect();
+            instant.keys("escape");
+            let closed = layout(&mut instant);
             drop(instant);
             let mut reduced = open(true);
             reduced.cx.update(|cx| cx.set_reduce_motion(true));
@@ -182,6 +277,9 @@ fn reduced_motion_slides_nothing() {
                 assert_eq!(layout(&mut reduced), want, "{action}: the end state at once");
                 settle_then_idle(&mut reduced);
             }
+            reduced.keys("escape");
+            assert_eq!(layout(&mut reduced), closed, "the palette closed at once");
+            settle_then_idle(&mut reduced);
         },
     );
 }

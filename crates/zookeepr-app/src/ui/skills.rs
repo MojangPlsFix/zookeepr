@@ -8,20 +8,20 @@
 
 use gpui::{
     ClickEvent, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    ParentElement as _, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use zookeepr_proto::skill::{SkillState, SkillTarget};
 
 use crate::icons::Icon;
-use crate::ui::motion::{Slide, open_offset};
+use crate::ui::motion::{OverlaySlide, Slides};
+use crate::ui::scrollbar::scrollbar;
 use crate::ui::{
     fonts::{mono_font, ui_font},
     icons::icon,
     test_ids::ui_id,
     theme,
 };
-use crate::vm::motion::OPEN_SLIDE_MS;
 use crate::vm::skills::{
     ABOUT, Body, Command, Page, PageKey, Row, Section, Stop, TITLE, display_path, status_label, target_harnesses,
     target_key, target_label,
@@ -66,8 +66,10 @@ pub enum SkillsEvent {
 pub struct SkillsView {
     page: Page,
     focus: FocusHandle,
-    /// The open slide (`motion.open_slide_ms`).
-    slide: Option<Slide>,
+    /// The open and close slides.
+    slides: OverlaySlide,
+    /// The sections' list, which scrolls in a short window.
+    scroll: ScrollHandle,
 }
 
 impl SkillsView {
@@ -76,13 +78,14 @@ impl SkillsView {
         Self {
             page,
             focus: cx.focus_handle(),
-            slide: None,
+            slides: OverlaySlide::default(),
+            scroll: ScrollHandle::new(),
         }
     }
 
     /// The page opened: it slides in.
     pub fn slide_in(&mut self, cx: &mut Context<Self>) {
-        self.slide = Slide::start(OPEN_SLIDE_MS, cx);
+        self.slides.open(cx);
     }
 
     pub fn page(&self) -> &Page {
@@ -352,6 +355,12 @@ impl SkillsView {
 
 impl EventEmitter<SkillsEvent> for SkillsView {}
 
+impl Slides for SkillsView {
+    fn slides(&mut self) -> &mut OverlaySlide {
+        &mut self.slides
+    }
+}
+
 impl Focusable for SkillsView {
     fn focus_handle(&self, _: &gpui::App) -> FocusHandle {
         self.focus.clone()
@@ -401,6 +410,7 @@ impl Render for SkillsView {
             .mt(px(PADDING))
             .max_h(px(room.max(HEADER_HEIGHT)))
             .overflow_y_scroll()
+            .track_scroll(&self.scroll)
             .flex()
             .flex_col()
             .gap(px(SECTION_GAP))
@@ -408,7 +418,6 @@ impl Render for SkillsView {
         let modal = div()
             .id("skills.page")
             .relative()
-            .top(px(-open_offset(self.slide.as_ref(), cx)))
             .w(px(WIDTH))
             .p(px(PADDING))
             .bg(theme::BG)
@@ -423,20 +432,24 @@ impl Render for SkillsView {
             .child(title)
             .child(close)
             .child(about)
-            .child(body);
+            .child(body)
+            .child(scrollbar("skills.scrollbar", &self.scroll));
+        let modal = self.slides.place(modal, cx);
         div()
             .absolute()
             .inset_0()
             .track_focus(&self.focus)
-            .child(ui_id(
-                div()
-                    .id("skills.scrim")
-                    .absolute()
-                    .inset_0()
-                    .bg(theme::SCRIM.alpha(theme::SCRIM_OPACITY))
-                    .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(SkillsEvent::Close))),
-                "skills.scrim",
-            ))
+            .children(
+                self.slides.scrim(ui_id(
+                    div()
+                        .id("skills.scrim")
+                        .absolute()
+                        .inset_0()
+                        .bg(theme::SCRIM.alpha(theme::SCRIM_OPACITY))
+                        .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(SkillsEvent::Close))),
+                    "skills.scrim",
+                )),
+            )
             .child(
                 div()
                     .absolute()

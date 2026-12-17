@@ -1,0 +1,242 @@
+//! The strip layout for a width: [`LayoutInput::layout`].
+
+use super::*;
+
+fn layout(chrome: Chrome, label: Option<f32>, content: f32, width: f32) -> StripLayout {
+    let input = LayoutInput {
+        chrome,
+        add: true,
+        label_width: label,
+        zoom_width: None,
+        content,
+        active: None,
+    };
+    input.layout(width, &mut Scroll::default())
+}
+
+/// The terminal zoom label (`vm::zoom_indicator`) takes the right end of the drag gap, left of the caption
+/// buttons; tabs that overflow leave it its room and the gap beside it.
+#[test]
+fn the_zoom_label_sits_at_the_gap_end_and_tabs_leave_it_room() {
+    let with = |chrome, content, width| {
+        LayoutInput {
+            chrome,
+            add: true,
+            label_width: None,
+            zoom_width: Some(46.0),
+            content,
+            active: None,
+        }
+        .layout(width, &mut Scroll::default())
+    };
+    let l = with(Chrome::Windows, 364.0, 970.0);
+    assert_eq!(l.zoom, Some(Span { x: 786.0, w: 46.0 }));
+    assert_eq!(l.drag, Span { x: 396.0, w: 390.0 });
+    assert_eq!(l.caption.map(|c| c[0].x), Some(832.0));
+    assert_eq!(
+        l.hit(800.0, 16.0),
+        Hit::Client,
+        "the label is a client region, not caption"
+    );
+    assert_eq!(l.hit(500.0, 16.0), Hit::Caption);
+    // Overflowing tabs keep the label and the least drag gap.
+    let l = with(Chrome::Windows, 2000.0, 970.0);
+    assert_eq!(l.viewport.w, 970.0 - 32.0 - 46.0 - 138.0 - 46.0);
+    assert_eq!(l.zoom, Some(Span { x: 786.0, w: 46.0 }));
+    assert_eq!(
+        l.drag,
+        Span {
+            x: l.add.right(),
+            w: MIN_DRAG_GAP
+        }
+    );
+    // Server decorations: the label ends at the strip's right edge.
+    let l = with(Chrome::LinuxServer, 2000.0, 970.0);
+    assert_eq!(l.zoom, Some(Span { x: 924.0, w: 46.0 }));
+    assert_eq!(l.viewport.w, 970.0 - 32.0 - 46.0);
+    assert_eq!(l.drag.w, 0.0);
+    // Without the label nothing changes; in a strip too narrow for it, it gives way to the drag gap (AC-TABS-27).
+    assert_eq!(layout(Chrome::Windows, None, 364.0, 970.0).zoom, None);
+    let l = with(Chrome::Windows, 2000.0, 200.0);
+    assert_eq!(l.zoom, Some(Span { x: 62.0, w: 0.0 }));
+    assert_eq!(l.drag, Span { x: 32.0, w: 30.0 });
+}
+
+#[test]
+fn ac_tabs_07_add_follows_tabs_caption_at_right_end() {
+    let l = layout(Chrome::Windows, None, 364.0, 970.0);
+    assert_eq!(l.label, None);
+    assert_eq!(l.viewport, Span { x: 0.0, w: 364.0 });
+    assert_eq!(l.add, Span { x: 364.0, w: 32.0 });
+    assert_eq!(
+        l.drag,
+        Span {
+            x: 396.0,
+            w: 970.0 - 138.0 - 396.0
+        }
+    );
+    assert_eq!(
+        l.caption,
+        Some([
+            Span { x: 832.0, w: 46.0 },
+            Span { x: 878.0, w: 46.0 },
+            Span { x: 924.0, w: 46.0 },
+        ])
+    );
+    // The collapsed-panel label comes first.
+    let l = layout(Chrome::LinuxClient, Some(80.0), 364.0, 970.0);
+    assert_eq!(l.label, Some(Span { x: 0.0, w: 80.0 }));
+    assert_eq!(l.viewport, Span { x: 80.0, w: 364.0 });
+    assert_eq!(l.add.x, 444.0);
+}
+
+/// AC-STATE-01: without a project the strip draws no `+`: the drag gap starts right after the tabs, and
+/// overflowing tabs get its square too.
+#[test]
+fn ac_state_01_no_project_strip_has_no_add() {
+    let input = |content| LayoutInput {
+        chrome: Chrome::Windows,
+        add: false,
+        label_width: None,
+        zoom_width: None,
+        content,
+        active: None,
+    };
+    let l = input(364.0).layout(970.0, &mut Scroll::default());
+    assert_eq!(l.add, Span { x: 364.0, w: 0.0 });
+    assert_eq!(
+        l.drag,
+        Span {
+            x: 364.0,
+            w: 970.0 - 138.0 - 364.0
+        }
+    );
+    let l = input(2000.0).layout(970.0, &mut Scroll::default());
+    assert_eq!(l.viewport.w, 970.0 - 138.0 - MIN_DRAG_GAP);
+    let strip = TabStrip::new(StripInput { add: false, ..c3() });
+    assert!(!strip.add() && !strip.layout_input(None).add);
+    assert!(TabStrip::new(c3()).add());
+}
+
+#[test]
+fn ac_tabs_08_server_decorations_draw_no_caption() {
+    let l = layout(Chrome::LinuxServer, None, 364.0, 970.0);
+    assert_eq!(l.caption, None);
+    assert_eq!(l.drag, Span { x: 396.0, w: 574.0 });
+    // Overflowing tabs then use the whole width but `+`.
+    let l = layout(Chrome::LinuxServer, None, 2000.0, 970.0);
+    assert_eq!(l.viewport.w, 938.0);
+    assert_eq!(l.drag.w, 0.0);
+    assert!(!Chrome::LinuxServer.caption_buttons());
+    assert!(Chrome::LinuxClient.caption_buttons() && Chrome::Windows.caption_buttons());
+    assert!(Chrome::LinuxClient.client_caption());
+    assert!(!Chrome::Windows.client_caption() && !Chrome::LinuxServer.client_caption());
+}
+
+#[test]
+fn ac_tabs_22_overflow_shrinks_viewport_keeps_drag_gap() {
+    let l = layout(Chrome::Windows, None, 2000.0, 970.0);
+    assert_eq!(
+        l.viewport,
+        Span {
+            x: 0.0,
+            w: 970.0 - 32.0 - 46.0 - 138.0
+        }
+    );
+    assert_eq!(l.add.x, l.viewport.right());
+    assert_eq!(
+        l.drag,
+        Span {
+            x: l.add.right(),
+            w: MIN_DRAG_GAP
+        }
+    );
+}
+
+/// AC-TABS-27: in a narrow strip the caption buttons still end at its right edge; the label gives way first, then
+/// the tabs, and nothing goes negative.
+#[test]
+fn ac_tabs_27_caption_buttons_stay_inside_a_narrow_strip() {
+    use crate::vm::panel::work_min_width;
+    let work_min = work_min_width(Chrome::Windows);
+    assert_eq!(work_min, 3.0 * 46.0 + 46.0 + 32.0 + 88.0);
+    assert_eq!(work_min_width(Chrome::LinuxServer), 32.0 + 88.0);
+    // At the work column's minimum one tab, `+`, the drag gap and the caption buttons fit side by side.
+    let l = layout(Chrome::Windows, None, 2000.0, work_min);
+    assert_eq!(l.viewport.w, TAB_MIN_WIDTH);
+    assert_eq!(l.drag.w, MIN_DRAG_GAP);
+    assert_eq!(l.caption.map(|c| c[2].right()), Some(work_min));
+    // The collapsed label shrinks so one tab keeps its minimum width.
+    let l = layout(Chrome::Windows, Some(150.0), 2000.0, work_min + 100.0);
+    assert_eq!(l.label.map(|s| s.w), Some(100.0));
+    assert_eq!(l.viewport.w, TAB_MIN_WIDTH);
+    let l = layout(Chrome::Windows, Some(150.0), 50.0, work_min + 100.0);
+    assert_eq!(l.label.map(|s| s.w), Some(138.0), "a narrower tab leaves more");
+    assert_eq!(l.caption.map(|c| c[2].right()), Some(work_min + 100.0));
+    // Narrower than the chrome: the label and tabs have no room, the caption buttons still end at the edge.
+    let l = layout(Chrome::Windows, Some(100.0), 2000.0, 200.0);
+    assert_eq!(l.label, Some(Span { x: 0.0, w: 0.0 }));
+    assert_eq!(l.viewport, Span { x: 0.0, w: 0.0 });
+    assert_eq!(l.drag, Span { x: 32.0, w: 30.0 });
+    assert_eq!(l.caption.map(|c| (c[0].x, c[2].right())), Some((62.0, 200.0)));
+    let l = layout(Chrome::Windows, None, 2000.0, 100.0);
+    assert_eq!(l.caption.map(|c| c[0].x), Some(0.0), "nothing negative");
+    assert_eq!(l.drag.w, 0.0);
+    // The zoom label gives way first, then the collapsed-panel label: one tab, `+` and the drag gap keep theirs.
+    let both = |label, width| {
+        LayoutInput {
+            chrome: Chrome::Windows,
+            add: true,
+            label_width: Some(label),
+            zoom_width: Some(46.0),
+            content: 2000.0,
+            active: None,
+        }
+        .layout(width, &mut Scroll::default())
+    };
+    let l = both(40.0, work_min + 100.0);
+    assert_eq!((l.label.map(|s| s.w), l.zoom.map(|z| z.w)), (Some(40.0), Some(46.0)));
+    assert_eq!(l.viewport.w, 266.0 - 40.0 - 32.0 - 46.0 - 46.0);
+    let l = both(80.0, work_min + 100.0);
+    assert_eq!((l.label.map(|s| s.w), l.zoom.map(|z| z.w)), (Some(80.0), Some(20.0)));
+    let l = both(150.0, work_min + 100.0);
+    assert_eq!((l.label.map(|s| s.w), l.zoom.map(|z| z.w)), (Some(100.0), Some(0.0)));
+    assert_eq!((l.viewport.w, l.drag.w), (TAB_MIN_WIDTH, MIN_DRAG_GAP));
+    assert_eq!(l.caption.map(|c| c[2].right()), Some(work_min + 100.0));
+    // Collapsed for want of room, the label has no show-panel tool.
+    assert!(TabStrip::new(c3()).panel_toggle());
+    let squeezed = StripInput {
+        worktree_label: Some("fix-pty".into()),
+        panel_toggle: false,
+        ..c3()
+    };
+    assert!(!TabStrip::new(squeezed).panel_toggle());
+}
+
+#[test]
+fn ac_tabs_09_windows_hit_test() {
+    let l = layout(Chrome::Windows, None, 364.0, 970.0);
+    for (x, y, want) in [
+        (10.0, 16.0, Hit::Client),  // a tab
+        (380.0, 16.0, Hit::Client), // `+`
+        (395.9, 16.0, Hit::Client),
+        (396.0, 16.0, Hit::Caption), // the drag gap starts at `+`'s right edge
+        (600.0, 0.0, Hit::Caption),
+        (831.9, 31.9, Hit::Caption),
+        (832.0, 16.0, Hit::Min),
+        (877.9, 16.0, Hit::Min),
+        (878.0, 16.0, Hit::Max),
+        (924.0, 16.0, Hit::Close),
+        (969.9, 16.0, Hit::Close),
+        (970.0, 16.0, Hit::Client), // beyond the strip
+        (600.0, 32.0, Hit::Client), // below it
+        (600.0, -0.1, Hit::Client),
+        (-1.0, 16.0, Hit::Client),
+    ] {
+        assert_eq!(l.hit(x, y), want, "({x}, {y})");
+    }
+    // Without caption buttons the gap is still a drag region and nothing is a button.
+    let l = layout(Chrome::LinuxServer, None, 364.0, 970.0);
+    assert_eq!(l.hit(969.0, 16.0), Hit::Caption);
+    assert_eq!(l.hit(396.0, 16.0), Hit::Caption);
+}

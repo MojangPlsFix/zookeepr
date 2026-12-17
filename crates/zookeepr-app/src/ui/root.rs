@@ -448,6 +448,11 @@ pub struct RootView {
     notice: Option<crate::vm::remove::Notice>,
     /// The panel's collapse or expand slide while it runs (`motion.panel_slide_ms`).
     panel_slide: Option<PanelSlide>,
+    /// Closed overlays while they slide out (`motion.close_slide_ms`).
+    leaving: Vec<crate::ui::motion::Leaving>,
+    /// The widest the panel may be drawn in the window as it is now; `None` while the window is too narrow for it,
+    /// when it is collapsed on its own (AC-TABS-27). Set before each frame.
+    panel_room: Option<u32>,
     /// The timers that show held status changes (AC-STAT-13).
     releases: status::Releases,
     /// The Attention strip, the Agents list and Go to session (M3.U1, M3.U2, M3.U11, M3.U13).

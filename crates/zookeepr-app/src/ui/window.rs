@@ -39,7 +39,7 @@ use crate::conn::{Launch, bin_name, locate_zookeepr, wsl_launch};
 use crate::tray_sys;
 use crate::ui::fonts;
 use crate::ui::root::Toasts;
-use crate::ui::titlebar::{REQUESTED_DECORATIONS, titlebar_options};
+use crate::ui::titlebar::{self, REQUESTED_DECORATIONS, titlebar_options};
 use crate::ui::tray::{self, Mailbox, TrayApp};
 use crate::vm::autostart::{self, Location, Os, Step};
 use crate::vm::close::TrayHost;
@@ -505,6 +505,7 @@ pub fn window_options(ui: &UiState, cx: &App) -> WindowOptions {
         window_decorations: Some(REQUESTED_DECORATIONS),
         window_background: WindowBackgroundAppearance::Opaque,
         app_id: Some(APP_ID.to_string()),
+        window_min_size: Some(titlebar::min_size()),
         ..Default::default()
     }
 }

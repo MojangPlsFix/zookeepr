@@ -136,6 +136,8 @@ impl RootView {
             editing: editing::Editing::default(),
             notice: None,
             panel_slide: None,
+            leaving: Vec::new(),
+            panel_room: Some(crate::vm::panel::MAX_WIDTH),
             releases: Default::default(),
             lists,
             usage: None,
