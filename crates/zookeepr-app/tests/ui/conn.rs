@@ -190,7 +190,8 @@ static ONE_CORE: Mutex<()> = Mutex::new(());
 
 impl Home {
     pub(crate) fn new() -> Home {
-        let guard = ONE_CORE.lock().unwrap_or_else(PoisonError::into_inner);
+        // Waiting for another case's core is not this case's own work (TEST-PLAN §8).
+        let guard = untimed(|| ONE_CORE.lock().unwrap_or_else(PoisonError::into_inner));
         let mut home = Home::beside_turn();
         home._one = Some(guard);
         home
