@@ -158,7 +158,7 @@ fn ac_pal_15_rows_span_environments_and_read_two_lines() {
         first.lead,
         Lead::Agent {
             status: Some(TabStatus::Blocked),
-            icon: Harness::Claude.glyph()
+            icon: Harness::Claude.icon()
         }
     );
     let second = first.second.as_ref().unwrap();
@@ -178,7 +178,7 @@ fn ac_pal_15_rows_span_environments_and_read_two_lines() {
         shell.lead,
         Lead::Agent {
             status: None,
-            icon: Harness::Shell.glyph()
+            icon: Harness::Shell.icon()
         }
     );
     assert_eq!(

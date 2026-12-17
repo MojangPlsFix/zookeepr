@@ -99,7 +99,7 @@ impl RootView {
         let tree = self.projects.read(cx).tree();
         let worktree = tree.worktrees().iter().find(|w| w.id.as_str() == wid)?;
         let project = tree.projects().iter().find(|p| p.project.id == worktree.project)?;
-        MoveToGroup::new(project, worktree, &theme::CURATED_ICONS, theme::DEFAULT_PROJECT_ICON)
+        MoveToGroup::new(project, worktree, &theme::CURATED_ICONS)
     }
 
     /// The request of row `id` of the open `Move worktree to group…` step, which ends with it.

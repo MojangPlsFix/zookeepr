@@ -1,7 +1,7 @@
 # zookeepr UI design notes (round 3)
 
 Status: binding for the next mockup round, 2026-12-13. `DECISIONS.md` wins on conflict. D27 points here for selection and match styles.
-Fixed by DECISIONS: true `#000`, 1 px hairlines, Geist / JetBrains Mono / Symbols Nerd Font Mono, the Signal palette (D27), colour only for state and always with a glyph, no left accent bars, no tinted block highlights, one animation (the spinning `loading` codicon), the palette as the only chooser and prompt (D29), manual groups only (D31), no setup scripts (D34).
+Fixed by DECISIONS: true `#000`, 1 px hairlines, Geist / JetBrains Mono (Symbols Nerd Font Mono only as the fallback for text programs produce), chrome icons as SVG assets tinted by the colour tokens (D28 as amended 2026-12-17: the `ui-spec [icons]` glyph outlines, drawn with `svg()` so they stay anti-aliased at 125–150 % scaling; never icon-font text), the Signal palette (D27), colour only for state and always with a glyph, no left accent bars, no tinted block highlights, one animation (the spinning `loading` codicon), the palette as the only chooser and prompt (D29), manual groups only (D31), no setup scripts (D34).
 
 Source code was read on 2026-12-13. Line numbers on `main` branches will drift.
 Local refs: Herdr = `/home/mojangplsfix/projects/_refs/herdr-app`, Orca = `/home/mojangplsfix/projects/_refs/orca/src/renderer/src`.

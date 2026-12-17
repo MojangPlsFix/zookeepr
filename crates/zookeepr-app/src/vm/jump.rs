@@ -134,7 +134,7 @@ pub fn harness_items(entries: &[ChooserEntry], keymap: &Keymap) -> Vec<PaletteIt
         .map(|h| {
             PaletteItem::new(format!("{HARNESS}{}", h.id()), h.name())
                 .group(Group::Choices)
-                .lead(Lead::Icon(h.glyph()))
+                .lead(Lead::Icon(h.icon()))
                 .chord(keymap.chord_for(quick_launch(h)))
         })
         .collect()
@@ -407,7 +407,7 @@ mod tests {
         assert_eq!(items[0].chord.map(|c| c.to_string()).as_deref(), Some("Ctrl+Shift+1"));
         assert_eq!(items[1].chord.map(|c| c.to_string()).as_deref(), Some("Ctrl+Shift+2"));
         assert_eq!(items[2].chord, None, "unbound");
-        assert_eq!(items[3].lead, Lead::Icon(Harness::Omp.glyph()));
+        assert_eq!(items[3].lead, Lead::Icon(Harness::Omp.icon()));
         assert!(items.iter().all(|i| i.group == Group::Choices));
         assert_eq!(harness_of("harness:codex"), Some(Harness::Codex));
         assert_eq!(harness_of("harness:nope"), None);

@@ -8,8 +8,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use zookeepr_app::{
+    icons::Icon,
     ui::root::{RootEvent, RootView, WORKTREE_REMOVE},
-    vm::tree::RowKind,
+    vm::{tabs::ICON_SMALL, tree::RowKind},
 };
 use zookeepr_proto::model::{ProjectView, Worktree};
 
@@ -369,8 +370,14 @@ fn ac_tree_07_08_icons_are_tinted_only_by_their_colour() {
                     !has_ink(&shot, shot.bounds_of(&part("name", key)), ink) || key == P_DOT,
                     "{key} name"
                 );
+                // Only dotfiles is folded.
+                let chevron = if key == P_DOT {
+                    Icon::ChevronRight
+                } else {
+                    Icon::ChevronDown
+                };
                 assert!(
-                    has_ink(&shot, shot.bounds_of(&part("chevron", key)), spec.color("muted")),
+                    shot.icons_inked(&[(&part("chevron", key), chevron, ICON_SMALL)], spec.color("muted")),
                     "{key} chevron"
                 );
             }
