@@ -383,6 +383,14 @@ zk_journey! {
             assert!(title.is_some_and(|x| x["title"].as_str().is_some_and(|s| s.ends_with(" (resuming)"))), "{state:#}");
         });
 
+        #[cfg(windows)]
+        j.step("Windows: no harness of the old tree is alive when the resumes launch", &["AC-RESUME-24"], || {
+            for t in &agents {
+                let first = &launches(&inst, t)[0];
+                let (pid, start) = (first["pid"].as_u64().expect("pid"), first["start_time"].as_u64().expect("start"));
+                assert!(!procs::alive(u32::try_from(pid).expect("pid"), start), "{t}'s old harness is gone");
+            }
+        });
         j.step("resume order and argv: shells first, each harness's resume form, the command as a shell", &[
             "AC-RESUME-11", "AC-RESUME-09", "AC-RESUME-01", "AC-AGENT-23", "AC-AGENT-40", "AC-RESUME-03",
             "AC-RESUME-10", "AC-STATE-21", "AC-RESUME-06", "AC-RESUME-07",
@@ -498,5 +506,69 @@ zk_journey! {
             assert_eq!(launch["argv"][0], "--resume", "{launch}");
         });
         drop(block);
+    }
+}
+
+zk_journey! {
+    id = "E2E-04", milestone = "M3", platforms = "linux,windows,wsl", tier = "full",
+    fn e2e_04_failing_resume_backoff_full(j) {
+        let inst = j.instance(|b| b.virtual_clock().fake_harnesses(&["pi"]));
+        inst.fake().script("hold.zkfake", "print ready\nwait ctl\n");
+        inst.fake().script("fail.zkfake", "exit 1\n");
+        // The first launch holds; every resume (`pi --session-id U`, a second launch with the same id) fails.
+        inst.fake().plan(
+            "[[launch]]\nharness = \"pi\"\nscript = \"hold.zkfake\"\ntimes = 1\n[default]\nscript = \"fail.zkfake\"\n",
+        );
+        let mut app = AppDriver::launch(&inst);
+        connected(&mut app);
+        let dir = inst.path("src/w");
+        std::fs::create_dir_all(&dir).expect("dir");
+        let r = cli_ok(&inst, &["agent", "spawn", "pi", "--cwd", dir.to_str().expect("UTF-8")]);
+        let t = r["terminal"]["id"].as_str().expect("id").to_owned();
+        wait_for("the launch", PATIENCE, || launches(&inst, &t).first().cloned());
+        let failures = || record(&inst, &t)["retry"]["failures"].as_u64();
+
+        j.step("an early failed resume backs off on the virtual clock: 1.5 s, then 3 s", &[
+            "AC-RESUME-15", "AC-RESUME-16",
+        ], || {
+            let old = kill9(&inst);
+            reconnected(&mut app, &inst, &old);
+            wait_for("the first failure", PATIENCE, || (failures() == Some(1)).then_some(()));
+            assert_eq!(record(&inst, &t)["state"], json!({"type":"backoff"}));
+            inst.clock().advance(Duration::from_millis(1_400));
+            assert_eq!(launches(&inst, &t).len(), 2, "not before 1.5 s");
+            inst.clock().advance(Duration::from_millis(100));
+            wait_for("the second failure", PATIENCE, || (failures() == Some(2)).then_some(()));
+        });
+
+        j.step("a crash mid-backoff keeps the failure count", &["AC-RESUME-19"], || {
+            let old = kill9(&inst);
+            assert_eq!(failures(), Some(2));
+            reconnected(&mut app, &inst, &old);
+            assert_eq!(failures(), Some(2));
+        });
+
+        j.step("after 5 failures the tab shows resume_failed", &["AC-STATE-15", "AC-RESUME-15"], || {
+            for (n, delay) in [(3, 3_000), (4, 6_000), (5, 12_000)] {
+                inst.clock().advance(Duration::from_millis(delay));
+                wait_for(&format!("failure {n}"), PATIENCE, || (failures() >= Some(n)).then_some(()));
+            }
+            wait_for("stopped", PATIENCE, || {
+                (record(&inst, &t)["state"] == json!({"type":"stopped","reason":"resume_failed"})).then_some(())
+            });
+            app.click(&format!("tabs.tab:{t}"));
+            let state = app.wait(json!({"path": "$.active_tab", "eq": t}));
+            let state = if shows(&state, "term.banner:resume_failed") {
+                state
+            } else {
+                wait_for("the resume_failed banner", PATIENCE, || {
+                    let s = app.query();
+                    shows(&s, "term.banner:resume_failed").then_some(s)
+                })
+            };
+            for label in ["Start fresh", "Close tab"] {
+                assert!(shows(&state, &format!("term.banner.action:{label}")), "{label}: {state:#}");
+            }
+        });
     }
 }
