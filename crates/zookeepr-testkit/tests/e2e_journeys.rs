@@ -36,3 +36,8 @@ mod e2e_16;
 mod e2e_17;
 #[path = "journeys/git_steps.rs"]
 mod git_steps;
+// Two environments, the mouse and the app invariants (E2E-18); later journey batches add their modules below.
+#[path = "journeys/e2e_18.rs"]
+mod e2e_18;
+#[path = "journeys/env_steps.rs"]
+mod env_steps;

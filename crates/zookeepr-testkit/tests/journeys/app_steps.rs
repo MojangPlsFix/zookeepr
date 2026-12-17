@@ -15,8 +15,9 @@ pub fn connected(app: &mut AppDriver) -> Value {
 
 /// Opens a tab with the `tab.new` chord and waits until it is the active tab, attached under its terminal id, with
 /// its shell prompt painted; returns the terminal id. Tabs the core's snapshot adds meanwhile are not mistaken for
-/// it.
+/// it. A tab needs a project: without one, a repository is added first ([`AppDriver::ensure_project`]).
 pub fn new_shell_tab(app: &mut AppDriver) -> String {
+    app.ensure_project();
     let tab_ids = |state: &Value| -> Vec<String> {
         state["tabs"]
             .as_array()

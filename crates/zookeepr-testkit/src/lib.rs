@@ -12,6 +12,7 @@
 //! native Windows (M1.X9), the fake harness's too (M3.X3); the pure parts (output
 //! generators, the fake-harness script language, the `Mirror`, journeys) build everywhere.
 
+pub mod app_invariants;
 pub mod emit;
 pub mod journey;
 pub mod mirror;

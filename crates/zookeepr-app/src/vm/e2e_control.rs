@@ -296,6 +296,48 @@ pub fn tab_entry(id: &str, title: Option<&str>, active: bool, mirror: Option<(u6
     })
 }
 
+/// The variable naming the extra pseudo environments of an E2E run (testing/E2E.md §2.10).
+pub const TEST_ENVS: &str = "ZOOKEEPR_TEST_ENVS";
+
+/// One pseudo environment of [`TEST_ENVS`]: shown in the rail as the running distro `id` names (`wsl:Fake`) and
+/// bridged by `argv` with exactly the variables `env` (a second instance's `core connect`), never through `wsl.exe`.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TestEnv {
+    pub id: String,
+    pub argv: Vec<String>,
+    #[serde(default)]
+    pub env: Vec<(String, String)>,
+}
+
+impl TestEnv {
+    /// The distro name the rail shows: `id` without its `wsl:` prefix (empty when `id` has none).
+    pub fn distro(&self) -> &str {
+        crate::wsl::distro_of_env_id(&self.id).unwrap_or_default()
+    }
+}
+
+/// [`TEST_ENVS`]'s value (a JSON array of [`TestEnv`]): none when unset or empty. Each id is `wsl:<name>`, unique,
+/// with a program to run.
+pub fn test_envs(value: Option<&str>) -> Result<Vec<TestEnv>, String> {
+    let Some(value) = value.filter(|v| !v.trim().is_empty()) else {
+        return Ok(Vec::new());
+    };
+    let envs: Vec<TestEnv> = serde_json::from_str(value).map_err(|e| format!("{TEST_ENVS}: {e}"))?;
+    for (i, env) in envs.iter().enumerate() {
+        if env.distro().is_empty() {
+            return Err(format!("{TEST_ENVS}: {:?} is not a wsl:<name> id", env.id));
+        }
+        if env.argv.first().is_none_or(String::is_empty) {
+            return Err(format!("{TEST_ENVS}: {} has no program", env.id));
+        }
+        if envs[..i].iter().any(|e| e.id == env.id) {
+            return Err(format!("{TEST_ENVS}: {} is listed twice", env.id));
+        }
+    }
+    Ok(envs)
+}
+
 /// `$.phase`.
 pub fn phase_name(phase: Phase) -> &'static str {
     match phase {
@@ -313,6 +355,44 @@ mod tests {
 
     fn req(line: &str) -> Request {
         parse(line).expect("parses").1
+    }
+
+    #[test]
+    fn test_envs_parse_and_refuse() {
+        assert_eq!(test_envs(None), Ok(Vec::new()));
+        assert_eq!(test_envs(Some(" ")), Ok(Vec::new()));
+        let envs = test_envs(Some(
+            r#"[{"id":"wsl:Fake","argv":["zk","core","connect"],"env":[["A","1"]]}]"#,
+        ))
+        .expect("parses");
+        assert_eq!(
+            envs,
+            [TestEnv {
+                id: "wsl:Fake".into(),
+                argv: vec!["zk".into(), "core".into(), "connect".into()],
+                env: vec![("A".into(), "1".into())],
+            }]
+        );
+        assert_eq!(envs[0].distro(), "Fake");
+        assert_eq!(
+            test_envs(Some(r#"[{"id":"wsl:B","argv":["zk"]}]"#)).expect("no env")[0].env,
+            []
+        );
+        for bad in [
+            r#"[{"id":"native","argv":["zk"]}]"#,
+            r#"[{"id":"wsl:","argv":["zk"]}]"#,
+            r#"[{"id":"wsl:A","argv":[]}]"#,
+            r#"[{"id":"wsl:A","argv":[""]}]"#,
+            r#"[{"id":"wsl:A","argv":["zk"]},{"id":"wsl:A","argv":["zk"]}]"#,
+            r#"[{"id":"wsl:A","argv":["zk"],"x":1}]"#,
+            "{",
+        ] {
+            assert!(test_envs(Some(bad)).is_err(), "{bad}");
+        }
+        assert_eq!(
+            test_envs(Some(r#"[{"id":"wsl:A","argv":["a"]},{"id":"wsl:B","argv":["b"]}]"#)).map(|e| e.len()),
+            Ok(2)
+        );
     }
 
     #[test]

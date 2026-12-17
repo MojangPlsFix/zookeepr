@@ -225,7 +225,7 @@ t.run_cli(["worktree", "current"])                                 // really ins
 | Control request | Effect / reply |
 |---|---|
 | `keys "ctrl-shift-p"`, `type "login-fix"`, `click <ui_id>`, `hover <ui_id>`, `action <action_id>` | input through the window's dispatcher (chords come from `ui-spec.toml [keys]`, never literals) |
-| `query` | `{title, focus, selection, ids[], text_runs[], banners[], tabs[], attention[], agents[], rail[], tray_menu, toasts[], platform_log[], app_view_sent[], perf}` |
+| `query` | `{title, focus, selection, ids[], text_runs[], banners[], tabs[], attention[], agents[], rail[], tray_menu, toasts[], platform_log[], app_view_sent[], perf, facts}` (`facts`: §2.14) |
 | `wait {predicate, deadline_ms}` | pumps until a `query` predicate holds (JSONPath + value), or fails with the last state |
 | `window close` / `window focus true\|false` / `window size w h` | close to tray, OS focus change, resize |
 | `tray open\|quit\|quit_and_stop` | tray menu items (D12) |
@@ -235,6 +235,10 @@ t.run_cli(["worktree", "current"])                                 // really ins
 | `bridges` | pids of its `core connect` / `wsl.exe` children |
 
 The test side adds `AppDriver::kill()` (SIGKILL / `TerminateProcess`, simulating an app crash), `pid()`, and relaunch with the same `<h>`.
+
+- **Invariants after every step.** Each `AppDriver` step that changes the app's state (keys, typing, clicks, actions, window, tray and toast requests, `advance`, `wait`) is followed by the app invariant check of §2.14: the driver queries until no checked invariant is broken and fails the step with the broken ones and the full state after `PATIENCE`. `check_invariants()` adds the input probe (a marker typed into the visible shell is echoed, then erased); journey helpers call it after each navigation. A journey that passes through a breaking state on purpose wraps those steps in `AppDriver::transient(|app| …)` with a comment; the state they end in is checked.
+- **Mouse.** `click`/`click_shown <ui_id>` press and release at the centre of the drawn element through the window's own hit testing, so whatever covers it takes the press. Journeys click dialog buttons, palette rows, rail buttons and tree rows instead of running actions.
+- **A second environment.** `app_driver::pseudo_env(&[("wsl:Fake", &other)])` sets `ZOOKEEPR_TEST_ENVS` for `AppDriver::launch_env`: the app lists `wsl:Fake` as a running distro and bridges it with `other`'s installed `zookeepr core connect` and exactly `other`'s environment, so its core is that instance's own daemon (Linux and Windows; its paths are the host's, so a journey adds its projects through `other`'s CLI). `AppDriver::ensure_project()` gives a tab its project when a journey has none (§2.14 I2).
 
 ### 2.7 Journeys, steps and AC tags
 
@@ -293,7 +297,7 @@ All exist only with the cargo feature `test-hooks`, which release builds never e
 | `ZOOKEEPR_TEST_HOLD=<point>` + wire `test.release {point}`: holds a named step open (`worktree.create`, `worktree.remove.wait_exit`, `usage.fetch`, `usage.after_provider`, `resume.spawn`). The acceptance files call this "hold-open" | E2E-06, E2E-07, INT-04 |
 | `ZOOKEEPR_TEST_CONPTY=inbox`: forces the inbox-ConPTY path | E2E-13 |
 | `ZOOKEEPR_TEST_JOB=<name>` (Windows): after its own breakaway and membership check, the daemon joins the named test job, so cleanup can kill the whole tree | §2.13 |
-| App `--e2e-control stdio` (M2); app `ZOOKEEPR_TEST_ENVS=<json>`: extra pseudo environments (id + bridge argv + env) on Linux | §2.6, E2E-15 |
+| App `--e2e-control stdio` (M2); app `ZOOKEEPR_TEST_ENVS=<json>`: extra pseudo distros `[{id: "wsl:<name>", argv, env}]`, listed as running and bridged by `argv` with exactly `env` (Linux and Windows) | §2.6, E2E-15, E2E-18 |
 
 ### 2.11 Logs and artefacts on failure
 
@@ -358,6 +362,27 @@ Artefacts contain only fixture credentials (the sentinel token). A sentinel foun
 
 Cleanup never matches by program name (`pkill zookeepr` is forbidden). It matches only on `<h>`, the instance hash or the test's own process tree, so a developer's real zookeepr is never touched.
 
+### 2.14 App invariants
+
+The catalogue of what must hold in every settled state of the real app (decision audit, 2026-12-17). `zookeepr-testkit/src/app_invariants.rs` checks the rows marked **step** after every `AppDriver` step, on `query`'s `facts` (`zookeepr-app/src/ui/root/e2e_facts.rs`: the selected environment, rail selection, the environment's and the tree's projects and worktrees, the strip and its pending tabs, the visible tab's attachment and mirror, every environment's attachments and last `app.view`, the open dialog and palette with the environment their target lives in, and the environment selected when the open notice, dialog and palette first showed). The others are a journey's own assertions.
+
+| id | Must always hold | Checked |
+|---|---|---|
+| I1 | The rail selects the shown environment; the tree lists exactly its projects and only its worktrees | step |
+| I2 | No tab outside a project: every tab is a terminal of the shown environment in one of its project worktrees | step (the tabs the app shows); E2E-18 asserts the core's `terminal list` |
+| I3 | The strip is the shown environment's terminals of the selected worktree plus its pending tabs | step (membership; order is not checked) |
+| I4 | The visible tab (window open, program running, connected, not pending) is in the strip, attached, has a mirror, holds no input, and a shell shows its prompt | step; `check_invariants()` adds the echo probe |
+| I5 | At most 3 attachments with the window open (D8: the visible tab and an LRU of 2) | step (total across environments) |
+| I6 | With the window open only the shown environment's last `app.view` is visible, naming the visible tab; tray-only none | step (the views the app sent); the daemon's `status.app` in journeys |
+| I7 | Typed keys reach only the visible tab's PTY | `check_invariants()` probe (echo on the visible tab) |
+| I8 | An open dialog, palette step or notice belongs to the shown environment (its target lives there, it opened there); a dialog acts on something shown | step |
+| I9 | Every drawn dialog or modal button lies inside the window, and a click resolves it | step (inside); clicks in E2E-18 |
+| I10 | The title count equals blocked plus unseen errors across connected environments | not checked yet (needs the seen state in `facts`) |
+| I11 | An Attention row names an existing terminal | step (rows of the shown environment) |
+| I12 | A toast click selects the toast's environment and makes its terminal the visible tab | `AppDriver::toast_activate` |
+| I13 | No toast for the visible tab of the focused window; at most one per terminal per 5 s; none after Quit | unit (`vm/attention.rs`) |
+| I14–I26 | One daemon per environment and one app per home; tray-only attachments (I16, step via I5); daemon lifetime; CLI never starts a daemon; stored paths absolute; durable store; resume rules; seen rules; frozen input; `--focus`; discovery never boots; WSL durability | journeys (E2E-03/04/05/16/17/18/20–23) |
+
 ---
 
 ## 3. Journey catalogue
@@ -385,6 +410,7 @@ Processes: **APP** `zookeepr-app` (AppDriver) · **BR** `zookeepr core connect` 
 | E2E-15 | Multi-environment attention ordering, badges, title count and cross-environment notifications | APP BR D FH | L (pseudo-WSL), WSL | fast (L) | M3 |
 | E2E-16 | Lifecycle and quit semantics: tray-only, second launch, Quit, Quit and stop all, no tray host, idle exit | APP BR D CLI | L, W | fast (L) | M2, M3 (no notification after Quit, nothing resumed) |
 | E2E-17 | Isolation: a full product run touches nothing outside `<h>`; two homes side by side | APP BR D CLI FH GIT | L, W | fast (L) | M2, M4 (usage part) |
+| E2E-18 | Two environments and the mouse under the app invariants: environment round trip with live input, toast clicks after a switch, every dialog button and the row menu by mouse, a dialog across a session switch, Add project by relative and `~` path, no tab without a project | APP BR D CLI FH GIT | L, W | fast | M3 |
 | E2E-20 | WSL: deploy into a fresh distro home, bridge, mixed native + WSL app, `/mnt/wslg` exclusion | APP BR D WSL GIT | WSL | full | M2, M3 |
 | E2E-21 | WSL: headless CLI start, keepalive with every WSL window closed, interop off | D CLI KA WSL APP | WSL | full | M2, M3 |
 | E2E-22 | WSL: distro terminate / `wsl --shutdown` → stopped from cache → selection → resume | APP BR D KA WSL FH | WSL | full | M3 |
@@ -739,6 +765,18 @@ Runs on `windows-2025` with `ZOOKEEPR_ALLOW_ELEVATED=1`.
   4. **Spaces and non-ASCII.** A home named `zk home/тест-🦒` works end to end, through CLI verbs too (AC-ENV-16, AC-ENV-20).
   5. **Autostart and units.** Autostart registration is written only under `<h>/autostart/` (AC-PKG-19). No persistent systemd unit or Run entry for `zookeepr` exists afterwards (AC-WSL-55).
 - **ACs:** AC-ENV-03, AC-ENV-11, AC-ENV-12, AC-ENV-13, AC-ENV-16, AC-ENV-19, AC-ENV-20, AC-PKG-19, AC-WSL-55, AC-AGENT-16.
+
+#### E2E-18 · Two environments, sessions and dialogs under the app invariants
+
+- **Setup:** two git-fixture instances; the second is the pseudo distro `wsl:Fake` (`pseudo_env`, §2.6). The §2.14 invariants are checked after every step. One test per path:
+- **Steps:**
+  1. **Round trip** (`e2e_18_env_round_trip_keeps_the_tab_live`). Both environments in the rail (AC-RAIL-03). Add the project by mouse, click its worktree, open a shell and run `echo zk$((6*7))`. Click the distro: its own tree; a shell there. Click native: the same tab, its output still there, and a new command prints (AC-RAIL-14, AC-TERM-08, AC-PROTO-25). The same back in the distro.
+  2. **Toast after a switch** (`e2e_18_toast_after_env_switch_lands_live`). `zookeepr notify` from a native shell with the window unfocused, switch to the distro, click the toast: native, that tab, live input (AC-NOTIF-09, AC-NOTIF-13). Then the reverse direction.
+  3. **Every dialog by mouse** (`e2e_18_every_dialog_button_by_mouse`). A working fake agent's tab `×`: Cancel, then Close tab (AC-TABS-13, AC-TABS-20, AC-MODAL-27, AC-MODAL-28). Remove a worktree: Cancel, Remove from list, Delete with the branch checkbox (AC-MODAL-38). A dirty worktree: Discard uncommitted changes? Cancel, then Discard and delete. The project row's `⋯` menu: click Remove project…, Cancel (AC-TREE-12). Remove project: Cancel, Remove project. Quit and stop all terminals: Cancel, then Stop all terminals quits (AC-TRAY-03).
+  4. **Dialog across a session switch** (`e2e_18_dialog_then_session_switch`). A working agent's close dialog in native, then a toast click into the distro: the dialog is gone and nothing was closed in either environment. A close dialog, then a click on the rail through its scrim: the dialog cancels and the environment stays (AC-MODAL-29). A close dialog whose tab closes under it: the dialog goes.
+  5. **Add project paths** (`e2e_18_add_project_relative_and_home`). `code/app` resolves against the environment's home; `~/` completes the home's folders and `~/code/lib` is added; both stored absolute (AC-STATE-02, AC-STATE-24).
+  6. **No tab without a project** (`e2e_18_no_tab_without_a_project`). With no project, the new-tab chords and `+` open no tab and the core has no terminal (AC-STATE-01, AC-STATE-05, AC-TABS-25). A project's tab closes when the project is removed.
+- **ACs:** AC-RAIL-03, AC-RAIL-14, AC-STATE-01, AC-STATE-02, AC-STATE-05, AC-STATE-24, AC-TERM-08, AC-PROTO-25, AC-NOTIF-09, AC-NOTIF-13, AC-TABS-13, AC-TABS-20, AC-TABS-25, AC-TREE-12, AC-MODAL-27, AC-MODAL-28, AC-MODAL-29, AC-MODAL-38, AC-TRAY-03.
 
 ### 3.3 WSL journeys (self-hosted Windows + WSL2, nightly)
 
@@ -1177,6 +1215,7 @@ UI criteria (`docs/ui/ACCEPTANCE.md`) cited in journeys keep their primary metho
 | E2E-15 | AC-PANEL-20, AC-PANEL-21, AC-PANEL-22, AC-PANEL-25, AC-RAIL-07, AC-NOTIF-10, AC-NOTIF-13, AC-TRAY-23, AC-STAT-14, AC-AGENT-19 |
 | E2E-16 | AC-CORE-12, AC-CORE-14, AC-CORE-15, AC-CORE-16, AC-CORE-17, AC-CORE-38, AC-CORE-39, AC-CORE-42, AC-CORE-43, AC-CORE-44, AC-TRAY-02, AC-TRAY-03, AC-TRAY-04, AC-TRAY-21, AC-TRAY-25, AC-RESUME-07, AC-CLI-18 |
 | E2E-17 | AC-ENV-03, AC-ENV-11, AC-ENV-12, AC-ENV-13, AC-ENV-16, AC-ENV-19, AC-ENV-20, AC-PKG-19, AC-WSL-55, AC-AGENT-16 |
+| E2E-18 | AC-RAIL-03, AC-RAIL-14, AC-STATE-01, AC-STATE-02, AC-STATE-05, AC-STATE-24, AC-TERM-08, AC-PROTO-25, AC-NOTIF-09, AC-NOTIF-13, AC-TABS-13, AC-TABS-20, AC-TABS-25, AC-TREE-12, AC-MODAL-27, AC-MODAL-28, AC-MODAL-29, AC-MODAL-38, AC-TRAY-03 |
 | E2E-20 | AC-WSL-01, AC-WSL-04, AC-WSL-21, AC-WSL-26, AC-WSL-31, AC-WSL-33, AC-PROTO-09, AC-ENV-05, AC-ENV-10, AC-ENV-17, AC-PERSIST-22, AC-WSL-51, AC-SHELL-01, AC-SHELL-11, AC-SHELL-18, AC-CORE-25, AC-WSL-13, AC-PTY-13, AC-GIT-05, AC-PROJ-31, AC-SKILL-19, AC-VT-12 |
 | E2E-21 | AC-WSL-08, AC-WSL-09, AC-WSL-12, AC-WSL-37, AC-WSL-38, AC-WSL-39, AC-WSL-40, AC-WSL-41, AC-WSL-45, AC-WSL-58, AC-CORE-43 |
 | E2E-22 | AC-RESUME-26, AC-STATE-06, AC-STATE-07, AC-STATE-25, AC-WSL-21 |
