@@ -66,6 +66,8 @@ jobs:
         env:
           CI_LINT_REQUIRE_ACTIONLINT: "1"
         run: just ci-lint
+      - name: icons-check
+        run: just icons-check
 
   # Pull requests: `code` is false for a documentation-only change (ci/changes.sh), and every job that needs `changes`
   # and tests on its output is skipped. Pushes and dispatches always build.

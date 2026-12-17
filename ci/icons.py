@@ -19,7 +19,13 @@ OUT = ROOT / "assets/icons"
 SS = 6  # supersampling per axis
 HICOLOR = [16, 24, 32, 48, 64, 128, 256]
 ICO_SIZES = [16, 24, 32, 48, 64, 128, 256]
-TOAST_PX, TOAST_SCALE, TOAST_MARGIN = 256, 10, 48  # white Huddle on #000, the 16 px grid at 10x
+TOAST_PX, TOAST_SCALE, TOAST_MARGIN = 256, 10, 48  # white Huddle on the tile, the 16 px grid at 10x
+TILE_R = 56            # the tile's corner radius in the 256 view box
+MARK_K, MARK_OFF = 0.75, 32.0  # the mark on the tile: scale and offset in the 256 view box
+XF = (1.0, 0.0)        # (scale, offset) applied by scale_pts/paint; set while rendering the mark on the tile
+TILE_PATH = (f"M{TILE_R} 0H{256 - TILE_R}A{TILE_R} {TILE_R} 0 0 1 256 {TILE_R}V{256 - TILE_R}"
+             f"A{TILE_R} {TILE_R} 0 0 1 {256 - TILE_R} 256H{TILE_R}A{TILE_R} {TILE_R} 0 0 1 0 {256 - TILE_R}"
+             f"V{TILE_R}A{TILE_R} {TILE_R} 0 0 1 {TILE_R} 0Z")
 
 
 # ---- PNG / ICO writers -------------------------------------------------------------------------------------
@@ -67,14 +73,40 @@ def grid_png(cells, rgb):
     return png(16, 16, px)
 
 
+def tile_rows():
+    cv = Canvas()
+    for pts, _ in parse_path(TILE_PATH):
+        cv.polygon([scale_pts(pts)])
+    return cv.rows
+
+
+def tile16(cells):
+    """16 px app icon: the pixel mark in white on black, corner pixels cut unless the mark uses them."""
+    px = bytearray(16 * 16 * 4)
+    for y in range(16):
+        for x in range(16):
+            corner = (x in (0, 15)) and (y in (0, 15))
+            o = (y * 16 + x) * 4
+            if (x, y) in cells:
+                px[o:o + 4] = b"\xff\xff\xff\xff"
+            elif not corner:
+                px[o:o + 4] = b"\x00\x00\x00\xff"
+    return png(16, 16, px)
+
+
 def toast_png(cells):
+    """The Huddle grid (10x, white) on the rounded black tile, transparent outside the tile."""
     n, px = TOAST_PX, bytearray(TOAST_PX * TOAST_PX * 4)
-    for i in range(3, n * n * 4, 4):
-        px[i] = 255  # opaque #000
-    for x, y in cells:
-        for yy in range(TOAST_MARGIN + y * TOAST_SCALE, TOAST_MARGIN + (y + 1) * TOAST_SCALE):
-            o = (yy * n + TOAST_MARGIN + x * TOAST_SCALE) * 4
-            px[o:o + TOAST_SCALE * 4] = b"\xff" * (TOAST_SCALE * 4)
+    b = len(tile_rows()) // n
+    tr = tile_rows()
+    block = (1 << b) - 1
+    for y in range(n):
+        for x in range(n):
+            a = sum(((tr[y * b + k] >> (x * b)) & block).bit_count() for k in range(b))
+            cx, cy = x - TOAST_MARGIN, y - TOAST_MARGIN
+            on = cx >= 0 and cy >= 0 and (cx // TOAST_SCALE, cy // TOAST_SCALE) in cells
+            c = 255 if on else 0
+            px[(y * n + x) * 4:(y * n + x) * 4 + 4] = bytes((c, c, c, round(255 * a / (b * b))))
     return png(n, n, px)
 
 
@@ -233,7 +265,8 @@ def parse_path(d):
 
 
 def scale_pts(pts):
-    return [(px * SS, py * SS) for px, py in pts]
+    k, off = XF
+    return [((px * k + off) * SS, (py * k + off) * SS) for px, py in pts]
 
 
 def paint(canvas, el, default_fill=True):
@@ -246,7 +279,7 @@ def paint(canvas, el, default_fill=True):
     if el.get("fill", "#000" if default_fill else "none") != "none":
         canvas.polygon([scale_pts(p) for p, _ in subs])
     if el.get("stroke") and el.get("stroke") != "none":
-        w = float(el.get("stroke-width", 1)) * SS
+        w = float(el.get("stroke-width", 1)) * SS * XF[0]
         for pts, closed in subs:
             canvas.stroke(scale_pts(pts), w, closed, el.get("stroke-linecap") == "round")
 
@@ -273,6 +306,26 @@ def render_svg(path):
     return total.rows
 
 
+def tile_icon(size, mark_rows, tile):
+    """White mark (coverage `mark_rows`) on the black tile (`tile`) as straight-alpha RGBA."""
+    n = len(tile)
+    assert n % size == 0, size
+    b = n // size
+    block = (1 << b) - 1
+    px = bytearray(size * size * 4)
+    for oy in range(size):
+        for ox in range(size):
+            t = m = 0
+            for k in range(oy * b, (oy + 1) * b):
+                t += ((tile[k] >> (ox * b)) & block).bit_count()
+                m += ((mark_rows[k] >> (ox * b)) & block).bit_count()
+            if t:
+                o = (oy * size + ox) * 4
+                c = round(255 * m / t)
+                px[o:o + 4] = bytes((c, c, c, round(255 * t / (b * b))))
+    return png(size, size, px)
+
+
 def downsample(rows, size, rgb):
     """Box-filters the 1536 master to size x size RGBA (straight alpha)."""
     n = len(rows)
@@ -290,22 +343,39 @@ def downsample(rows, size, rgb):
     return png(size, size, px)
 
 
+def tile_svg(svg):
+    """The vector mark, white, scaled onto the black rounded tile (masks keep their black cut shapes)."""
+    i = svg.rindex("</defs>") + len("</defs>")
+    body = svg[i:].replace('stroke="#000"', 'stroke="#fff"')
+    defs = svg[:i]
+    start = defs.index(">") + 1
+    defs_open = defs[:start].replace('fill="#000"', 'fill="#fff"')
+    t = f"translate({MARK_OFF:g} {MARK_OFF:g}) scale({MARK_K:g})"
+    tile = f'<path d="{TILE_PATH}" fill="#000"/>'
+    return (defs_open + tile + f'<g transform="{t}">' + defs[start:] + body[:body.rindex("</svg>")]
+            + "</g></svg>\n")
+
+
 # ---- build / check -----------------------------------------------------------------------------------------
 def outputs():
+    global XF
+    XF = (MARK_K, MARK_OFF)
     mark_rows = render_svg(LOGO / "zookeepr-mark.svg")
+    XF = (1.0, 0.0)
+    tile = tile_rows()
     mark16 = grid16(LOGO / "zookeepr-mark-16.svg")
     tray16 = grid16(LOGO / "zookeepr-tray-16.svg")
     out = {}
     def mark(size):
-        return grid_png(mark16, (0, 0, 0)) if size == 16 else downsample(mark_rows, size, (0, 0, 0))
+        return tile16(mark16) if size == 16 else tile_icon(size, mark_rows, tile)
     for s in HICOLOR:
         out[f"hicolor/{s}x{s}/apps/zookeepr.png"] = mark(s)
-    out["hicolor/scalable/apps/zookeepr.svg"] = (LOGO / "zookeepr-mark.svg").read_bytes()
+    out["hicolor/scalable/apps/zookeepr.svg"] = tile_svg((LOGO / "zookeepr-mark.svg").read_text()).encode()
     out["zookeepr.ico"] = ico([(s, mark(s)) for s in ICO_SIZES])
     out["tray-dark.png"] = grid_png(tray16, (255, 255, 255))   # white, for dark taskbars
     out["tray-light.png"] = grid_png(tray16, (0, 0, 0))        # black, for light taskbars
     out["zookeepr-toast.png"] = toast_png(tray16)
-    out["zookeepr-512.png"] = downsample(mark_rows, 512, (0, 0, 0))  # README
+    out["zookeepr-512.png"] = tile_icon(512, mark_rows, tile)  # README
     return out
 
 
