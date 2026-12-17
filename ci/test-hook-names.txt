@@ -86,3 +86,4 @@ send.overflow
 worktree.remove.wait_exit
 usage.after_provider
 resume.spawn
+serve.signals
