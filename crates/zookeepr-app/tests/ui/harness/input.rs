@@ -125,6 +125,16 @@ impl Driver {
             position,
             ..Default::default()
         }));
+        self.down_up(position, button)
+    }
+
+    /// A left click at logical point `(x, y)` with no pointer move before it, as the first click into a window
+    /// that was not active, or one under a pointer that stood still while the frame below it changed.
+    pub fn click_still(&mut self, (x, y): (f32, f32)) -> &mut Self {
+        self.down_up(Point { x: px(x), y: px(y) }, MouseButton::Left)
+    }
+
+    fn down_up(&mut self, position: Point<gpui::Pixels>, button: MouseButton) -> &mut Self {
         self.dispatch(PlatformInput::MouseDown(MouseDownEvent {
             button,
             position,

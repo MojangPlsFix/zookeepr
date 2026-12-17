@@ -5,11 +5,13 @@
 //! rest) and Agents (when there are agents). Without a stored cap Attention draws at most
 //! `limits.attention_max_rows` items plus a `+N` row and Agents at most `limits.agents_max_height_fraction` of the
 //! panel; a stored cap (`ui.json` `panel.attention_height` / `panel.agents_height`, logical px) replaces that
-//! default. A section with less content stays content-sized; Attention past its cap draws the items that fit plus
-//! `+N`, and Agents past its cap folds its idle rows and scrolls. Projects keeps its header plus
-//! `limits.projects_min_visible_rows` rows: when the window is too short, Agents shrinks first, then Attention,
-//! never below its header plus `limits.section_min_rows` rows, and the stored caps stay as they are. Below that
-//! the panel scrolls (AC-PANEL-28).
+//! default. Attention with less content stays content-sized and past its cap draws the items that fit plus `+N`;
+//! Agents by default is content-sized and past its cap folds its idle rows and scrolls, while a stored Agents cap is
+//! its height, also past its rows (user 2026-12-17: the Agents section is freely resizable). Projects keeps its
+//! header plus `limits.projects_min_visible_rows` rows under the default caps, and only its header once a splitter
+//! has stored a cap. When the window is too short, Agents shrinks first, then Attention, never below its header plus
+//! `limits.section_min_rows` rows, and the stored caps stay as they are. Below that the panel scrolls
+//! (AC-PANEL-28).
 
 /// `limits.attention_max_rows`.
 pub const ATTENTION_MAX_ROWS: usize = 2;
@@ -124,6 +126,12 @@ pub fn projects_min(m: Metrics) -> f32 {
     m.header + PROJECTS_MIN_ROWS as f32 * m.row
 }
 
+/// What Projects keeps under `caps`: [`projects_min`] by default, its header alone once a splitter stored a cap
+/// (the user gave the room away, user 2026-12-17).
+fn projects_floor(m: Metrics, caps: Caps) -> f32 {
+    if caps == Caps::default() { projects_min(m) } else { m.header }
+}
+
 /// The sections of `content` under `caps`.
 pub fn layout(m: Metrics, content: &Content, caps: Caps) -> Layout {
     let items = &content.attention;
@@ -144,14 +152,16 @@ pub fn layout(m: Metrics, content: &Content, caps: Caps) -> Layout {
     let folded = full > agents_cap && content.agents_folded < content.agents;
     let agents_rows = if folded { content.agents_folded } else { content.agents };
     let agents_content = agents_height(m, agents_rows);
-    let mut agents = if content.agents == 0 {
-        0.0
-    } else {
-        agents_content.min(agents_cap).max(agents_min(m, agents_rows))
+    // A stored cap is the height the user dragged, past the rows too; the default stays content-sized.
+    let mut agents = match caps.agents {
+        _ if content.agents == 0 => 0.0,
+        Some(_) => agents_cap.max(agents_min(m, agents_rows)),
+        None => agents_content.min(agents_cap).max(agents_min(m, agents_rows)),
     };
     let mut attention_limit = attention_cap.max(attention_min(m, items));
     // A short window: Agents gives way first, then Attention, each down to its minimum.
-    let room = content.height - projects_min(m) - gap;
+    let floor = projects_floor(m, caps);
+    let room = content.height - floor - gap;
     let wanted = |attention_limit: f32| {
         if items.is_empty() {
             0.0
@@ -176,7 +186,7 @@ pub fn layout(m: Metrics, content: &Content, caps: Caps) -> Layout {
         attention_more: items.len() - attention_rows,
         agents,
         folded,
-        min_body: attention + gap + projects_min(m) + agents,
+        min_body: attention + gap + floor + agents,
     }
 }
 
@@ -240,7 +250,8 @@ impl Drag {
             return Press::Reset;
         }
         let gap = if content.attention.is_empty() { 0.0 } else { SECTION_GAP };
-        let room = content.height - projects_min(m) - gap;
+        // The drag stores a cap, so Projects gives down to its header.
+        let room = content.height - m.header - gap;
         let (origin, min, max) = match split {
             Split::Attention => (
                 layout.attention,
@@ -261,7 +272,7 @@ impl Drag {
     }
 
     /// The pointer moved to window y `pointer_y`: the boundary follows it (down grows Attention, up grows Agents),
-    /// clamped to the section's minimum and to what Projects can give. Returns whether the cap changed.
+    /// clamped to the section's minimum and to what Projects can give down to its header. Returns whether the cap changed.
     pub fn moved(&mut self, pointer_y: f32) -> bool {
         let Some(d) = &mut self.drag else { return false };
         let dy = pointer_y - d.origin_y;

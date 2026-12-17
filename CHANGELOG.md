@@ -80,6 +80,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- A click on a tree row's `⋯` (or `+`) opens its menu on the first click too, also right after the window was
+  activated or a menu closed under a still pointer; it no longer folds the project.
+- The Agents section can be made as tall as you like with its splitter, also with only a few agents: it is limited
+  only by the other sections' headers and the panel height, and keeps the height you dragged.
 - The working spinner no longer skips a step when the window redraws at the moment it was due to turn.
 - The working spinner turns in place: the arc stays on one circle inside its 14 px box instead of swinging around
   it. It steps eight times a second wherever it is drawn (a glyph shown only in the Agents list used to wait for

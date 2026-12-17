@@ -475,6 +475,34 @@ fn ac_panel_42_43_splitters() {
     );
 }
 
+/// AC-PANEL-42 as amended by the user 2026-12-17 (c3-main, a few agents): the Agents splitter grows the section past
+/// its rows by the whole drag, the boundary stays with the pointer, and the height is kept after the release.
+#[test]
+fn ac_panel_42_agents_grow_past_their_rows() {
+    case(
+        "ac_panel_42_agents_grow_past_their_rows",
+        Some("AC-PANEL-42"),
+        "c3-main",
+        "interact",
+        || {
+            let (mut driver, _) = open("c3-main");
+            crate::harness::fake_core::settle(&mut driver);
+            let before = driver.bounds_now("panel.agents");
+            let rows = driver.capture().ids_matching("panel.agents.row:").len();
+            drag(&mut driver, "panel.split:agents", -200.0);
+            let after = driver.bounds_now("panel.agents");
+            assert!((after.h - before.h - 200.0).abs() <= 1.0, "{} → {}", before.h, after.h);
+            assert!((after.bottom() - before.bottom()).abs() <= 0.5, "the section grows upward");
+            assert_eq!(caps(&mut driver).1, Some(after.h.round() as u32));
+            assert_eq!(
+                driver.capture().ids_matching("panel.agents.row:").len(),
+                rows,
+                "the same rows, with room below them"
+            );
+        },
+    );
+}
+
 /// AC-TRAY-23 (c3-main, s-attention-empty): the window title is `(N) zookeepr` with N blocked agents (c3-main has
 /// one, `t_update_ui_plan`), and `zookeepr` for none.
 #[test]

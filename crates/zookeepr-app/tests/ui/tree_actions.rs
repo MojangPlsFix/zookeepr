@@ -212,6 +212,49 @@ fn ac_tree_12_more_opens_the_rows_actions() {
     );
 }
 
+/// AC-TREE-12: a click on `⋯`'s place opens the row's actions even when no pointer move came first (the user's
+/// 2026-12-17 Windows retest: the first click folded the project), and never folds the row; so does `+`'s place.
+#[test]
+fn ac_tree_12_more_without_a_prior_move() {
+    case(
+        "ac_tree_12_more_without_a_prior_move",
+        Some("AC-TREE-12"),
+        "s-hover-project",
+        "interact",
+        || {
+            let mut app = c3_app(Backend::NoGpu, "ac-tree-12-still");
+            let rows = |app: &App| read(app, |root, cx| root.projects().read(cx).tree().rows().len());
+            let before = rows(&app);
+            let shot = app.driver.capture();
+            assert!(shot.ids_matching("panel.tree.row.actions").is_empty(), "nothing hovered");
+            let r = shot.bounds_of(&row(P_HERDR));
+            let pad = crate::layout::metric("tree", "padding_right");
+            let lead = crate::layout::metric("tree", "lead");
+            let margin = crate::layout::metric("tree", "lead_margin");
+            let dots = (r.right() - pad - lead / 2.0, r.center().1);
+            app.driver.click_still(dots);
+            let rows_of = read(&app, palette).map(|(_, rows)| rows);
+            assert_eq!(
+                rows_of,
+                Some(
+                    ["project.rename", "group.create", "project.move_up", "project.move_down"]
+                        .map(String::from)
+                        .to_vec()
+                ),
+                "the first click opened the row's menu"
+            );
+            assert_eq!(rows(&app), before, "the project did not fold");
+            app.driver.keys("escape");
+            let plus = (dots.0 - lead - margin, dots.1);
+            app.driver.click_still(plus);
+            assert_eq!(rows(&app), before, "`+`'s place does not fold the project");
+            // The same kind of click on the row's middle does fold it.
+            app.driver.click_still(r.center());
+            assert_ne!(rows(&app), before, "a click on the row folds it");
+        },
+    );
+}
+
 /// AC-TREE-12 against base-c3's FakeCore: `+` on a project (or on one of its worktrees) opens `New worktree ›` for
 /// that project, not the current worktree's; `⋯` lists the connected row actions too (remove, reveal).
 #[test]

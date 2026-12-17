@@ -194,6 +194,15 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
   and terminal content never animate (`motion.transition_ms` stays 0). No fades. The OS reduced-motion setting and
   `ui.reduce_motion` turn every slide off. A slide repaints at `motion.max_fps` only while it lasts and arms no
   timer once it ends, so the idle budget (AC-PERF-01) is unchanged; AC-STAT-06 counts only animation without input.
+- **The Agents section is freely resizable** **[user]** (refines the 2026-12-14 section splitters, from the
+  2026-12-17 Windows retest: "I can't add more space to the Agents splitter area"): the Agents splitter moves the
+  boundary with the pointer in both directions, limited only by the other sections and the panel height. A stored
+  Agents cap is the section's height, also taller than its rows (the room stays empty below them); only the default
+  (no cap) stays content-sized up to `limits.agents_max_height_fraction`. Projects, which gives and takes the space,
+  gives down to its header row once a splitter has stored a cap; `limits.projects_min_visible_rows` stays its floor
+  under the default caps (AC-PANEL-28). Attention keeps its own rules (content-sized, header plus one item minimum)
+  and is not pushed by the Agents drag. A window too short for the stored caps takes the Projects rows first, then
+  shrinks Agents, then Attention (AC-PANEL-43).
 
 ## User decisions (2026-12-16)
 
