@@ -6,9 +6,10 @@
 //! `vm/terminal_input.rs` (M1.U9); the scroll thumb is a paint-only indicator shown while scrolled back.
 //!
 //! Order (PLAN §Rendering pipeline 3): background runs → selection → text runs (shaped per style run, one grapheme
-//! per cell) → sprites → Nerd Font icons (glyphs of the bundled symbols font fitted to 1–2 cells) → decorations →
-//! cursor (no blink) → scroll thumb. Every quad edge rounds to device pixels, so cells side by side meet without
-//! seams at fractional scales.
+//! per cell; a grapheme JetBrains Mono lacks is drawn from the platform's fallback font, shrunk and centred into the
+//! 1–2 cells the VT gave it) → sprites → Nerd Font icons (glyphs of the bundled symbols font fitted to 1–2 cells) →
+//! decorations → cursor (no blink) → scroll thumb. Every quad edge rounds to device pixels, so cells side by side
+//! meet without seams at fractional scales.
 
 use gpui::{
     App, BorderStyle, Bounds, FontId, GlyphId, Hsla, Pixels, Point, ShapedLine, Size, TextAlign, TextRun,
@@ -72,9 +73,11 @@ enum Op {
         text: String,
         color: Hsla,
     },
-    /// Boxed: a shaped line carries its decoration runs inline, many times the other variants' size.
+    /// Boxed: a shaped line carries its decoration runs inline, many times the other variants' size. The pen
+    /// starts `dx` right of cell `x` (`glyph_x`, or the centring of a fallback glyph).
     Text {
         x: usize,
+        dx: Pixels,
         line: Box<ShapedLine>,
     },
     /// A Nerd Font icon: the symbols font's glyph at its fitted size, pen `offset` from cell `x`'s top-left.
@@ -136,7 +139,7 @@ fn shape(
     italic: bool,
     color: Hsla,
     force_width: Option<Pixels>,
-    m: &GridMetrics,
+    font_size: Pixels,
     window: &Window,
 ) -> ShapedLine {
     let run = TextRun {
@@ -149,7 +152,7 @@ fn shape(
     };
     window
         .text_system()
-        .shape_line(text.into(), m.font_size, &[run], force_width)
+        .shape_line(text.into(), font_size, &[run], force_width)
 }
 
 /// The cell size in whole device px.
@@ -163,7 +166,7 @@ fn device_cell(m: &GridMetrics, scale: f32) -> (u32, u32) {
 fn icon(x: usize, c: char, cells: usize, color: Hsla, m: &GridMetrics, window: &Window) -> Option<Op> {
     let scale = window.scale_factor();
     let fit = terminal_input::fit_icon(c, cells, device_cell(m, scale), scale)?;
-    let line = shape(c.to_string(), false, color, None, m, window);
+    let line = shape(c.to_string(), false, color, None, m.font_size, window);
     let run = line.runs.first()?;
     let glyph = run.glyphs.first()?;
     Some(Op::Icon {
@@ -176,7 +179,66 @@ fn icon(x: usize, c: char, cells: usize, color: Hsla, m: &GridMetrics, window: &
     })
 }
 
-/// A row's ops, coloured and shaped, with its icons split out of their text runs and fitted.
+/// Grapheme `text` (`italic` or not), which the terminal font lacks, fitted into `cells` cells from cell `x` (the
+/// VT's width, not the fallback glyph's advance): shrunk by [`terminal_input::fallback_shrink`], centred across
+/// the cells, its baseline on the cell's. GPUI paints a colour glyph (emoji presentation) in its own colours and
+/// any other in `color`, as Ghostty's colour and grayscale atlases do.
+fn fallback(x: usize, text: &str, cells: usize, italic: bool, color: Hsla, m: &GridMetrics, window: &Window) -> Op {
+    let (scale, ts) = (window.scale_factor(), window.text_system());
+    let mut line = shape(text.to_owned(), italic, color, None, m.font_size, window);
+    let (ascent, descent) = line.runs.iter().fold((0f32, 0f32), |(a, d), run| {
+        let (ra, rd) = (
+            ts.ascent(run.font_id, m.font_size),
+            ts.descent(run.font_id, m.font_size),
+        );
+        (a.max(f32::from(ra)), d.max(-f32::from(rd)))
+    });
+    let shrink = terminal_input::fallback_shrink(
+        f32::from(line.width()) * scale,
+        ascent * scale,
+        descent * scale,
+        cells,
+        device_cell(m, scale),
+        (f32::from(m.baseline) * scale).round() as u32,
+    );
+    if shrink < 1.0 {
+        line = shape(text.to_owned(), italic, color, None, m.font_size * shrink, window);
+    }
+    Op::Text {
+        x,
+        dx: (m.cell.width * cells as f32 - line.width()) / 2.0,
+        line: Box::new(line),
+    }
+}
+
+/// The op that paints cell `x` of `row` alone in `color` (the cell under a block cursor): its icon, sprite,
+/// fallback glyph or text; `None` for an empty cell.
+fn cell_op(row: &[Cell], x: usize, color: Hsla, m: &GridMetrics, window: &Window) -> Option<Op> {
+    let c = row.get(x).filter(|c| !c.text.is_empty())?;
+    let italic = c.attrs.contains(Attrs::ITALIC);
+    let icon = terminal_input::icon_cells(row, x, sprites::is_sprite)
+        .zip(c.text.chars().next())
+        .and_then(|(cells, ch)| icon(x, ch, cells, color, m, window));
+    Some(if let Some(op) = icon {
+        op
+    } else if sprites::is_sprite(&c.text) {
+        Op::Sprite {
+            x,
+            text: c.text.clone(),
+            color,
+        }
+    } else if let Some(cells) = terminal_input::fallback_cells(row, x, italic, sprites::is_sprite) {
+        fallback(x, &c.text, cells, italic, color, m, window)
+    } else {
+        Op::Text {
+            x,
+            dx: m.glyph_x,
+            line: Box::new(shape(c.text.clone(), italic, color, None, m.font_size, window)),
+        }
+    })
+}
+
+/// A row's ops, coloured and shaped, with its icons and fallback glyphs split out of their text runs and fitted.
 fn build(row: &[Cell], m: &GridMetrics, window: &Window) -> Vec<Op> {
     let mut out = Vec::new();
     for op in grid_ops::row_ops(row, sprites::is_sprite) {
@@ -199,7 +261,7 @@ fn build(row: &[Cell], m: &GridMetrics, window: &Window) -> Vec<Op> {
                 italic,
             } => {
                 let (force, color) = ((!wide).then_some(m.cell.width), ink(color));
-                for piece in terminal_input::split_icons(row, x, &text, sprites::is_sprite) {
+                for piece in terminal_input::split_run(row, x, &text, italic, sprites::is_sprite) {
                     let (x, piece_text) = match piece {
                         RunPiece::Icon { x, c, cells } => match icon(x, c, cells, color, m, window) {
                             Some(op) => {
@@ -208,6 +270,10 @@ fn build(row: &[Cell], m: &GridMetrics, window: &Window) -> Vec<Op> {
                             }
                             None => (x, c.to_string()),
                         },
+                        RunPiece::Fallback { x, range, cells } => {
+                            out.push(fallback(x, &text[range], cells, italic, color, m, window));
+                            continue;
+                        }
                         RunPiece::Text { x, range } if range.start == 0 && range.end == text.len() => {
                             (x, std::mem::take(&mut text))
                         }
@@ -215,7 +281,8 @@ fn build(row: &[Cell], m: &GridMetrics, window: &Window) -> Vec<Op> {
                     };
                     out.push(Op::Text {
                         x,
-                        line: Box::new(shape(piece_text, italic, color, force, m, window)),
+                        dx: m.glyph_x,
+                        line: Box::new(shape(piece_text, italic, color, force, m.font_size, window)),
                     });
                 }
             }
@@ -235,12 +302,42 @@ fn build(row: &[Cell], m: &GridMetrics, window: &Window) -> Vec<Op> {
     out
 }
 
-/// Paints `line` with its baseline on the cell's, `glyph_x` across.
-fn paint_text(line: &ShapedLine, at: Point<Pixels>, m: &GridMetrics, window: &mut Window, cx: &mut App) {
+/// Paints `line` with its baseline on the cell's, `dx` across.
+fn paint_text(line: &ShapedLine, at: Point<Pixels>, dx: Pixels, m: &GridMetrics, window: &mut Window, cx: &mut App) {
     let gpui_baseline = (m.cell.height - line.ascent - line.descent) / 2.0 + line.ascent;
-    let origin = at + point(m.glyph_x, m.baseline - gpui_baseline);
+    let origin = at + point(dx, m.baseline - gpui_baseline);
     // A paint error only means the glyphs could not be rasterised this frame; the next frame tries again.
     let _ = line.paint(origin, m.cell.height, TextAlign::Left, None, window, cx);
+}
+
+/// Paints the foreground op `op` of the row whose first cell is at `row` (backgrounds paint in their own pass).
+fn paint_op(op: &Op, row: Point<Pixels>, m: &GridMetrics, window: &mut Window, cx: &mut App) {
+    let at = |x: usize| row + point(m.cell.width * x as f32, px(0.0));
+    match op {
+        Op::Bg { .. } => {}
+        Op::Sprite { x, text, color } => sprites::paint(text, Bounds::new(at(*x), m.cell), *color, window),
+        Op::Text { x, dx, line } => paint_text(line, at(*x), *dx, m, window, cx),
+        Op::Icon {
+            x,
+            font,
+            glyph,
+            size,
+            offset,
+            color,
+        } => {
+            // A glyph that cannot be rasterised this frame is tried again on the next.
+            let _ = window.paint_glyph(at(*x) + *offset, *font, *glyph, *size, *color);
+        }
+        Op::Decoration {
+            from,
+            to,
+            underline,
+            strike,
+        } => {
+            let scale = window.scale_factor();
+            paint_decoration(at(*from), to - from, *underline, *strike, m, scale, window);
+        }
+    }
 }
 
 impl GridPainter {
@@ -291,31 +388,7 @@ impl GridPainter {
         }
         for (y, row) in painted.iter().enumerate() {
             for op in &row.ops {
-                match op {
-                    Op::Bg { .. } => {}
-                    Op::Sprite { x, text, color } => sprites::paint(text, Bounds::new(at(*x, y), cell), *color, window),
-                    Op::Text { x, line } => paint_text(line, at(*x, y), m, window, cx),
-                    Op::Icon {
-                        x,
-                        font,
-                        glyph,
-                        size,
-                        offset,
-                        color,
-                    } => {
-                        // A glyph that cannot be rasterised this frame is tried again on the next.
-                        let _ = window.paint_glyph(at(*x, y) + *offset, *font, *glyph, *size, *color);
-                    }
-                    Op::Decoration {
-                        from,
-                        to,
-                        underline,
-                        strike,
-                    } => {
-                        let origin = at(*from, y);
-                        paint_decoration(origin, to - from, *underline, *strike, m, scale, window);
-                    }
-                }
+                paint_op(op, at(0, y), m, window, cx);
             }
         }
         self.painted = painted;
@@ -331,27 +404,9 @@ impl GridPainter {
                     window.paint_quad(fill(quad(Bounds::new(p, size(w, cell.height))), color));
                     // The cell under the block shows in the background colour (the palette's cursor text).
                     let row = frame.rows.get(cur.y).map(|row| &row.cells[..]).unwrap_or_default();
-                    let under = row.get(cur.x);
-                    if let Some(c) = under.filter(|c| !c.text.is_empty()) {
-                        let ink = hsla(frame.colors.background, false);
-                        let fitted = terminal_input::icon_cells(row, cur.x, sprites::is_sprite)
-                            .zip(c.text.chars().next())
-                            .and_then(|(cells, ch)| icon(cur.x, ch, cells, ink, m, window));
-                        if let Some(Op::Icon {
-                            font,
-                            glyph,
-                            size,
-                            offset,
-                            ..
-                        }) = fitted
-                        {
-                            let _ = window.paint_glyph(p + offset, font, glyph, size, ink);
-                        } else if sprites::is_sprite(&c.text) {
-                            sprites::paint(&c.text, Bounds::new(p, cell), ink, window);
-                        } else {
-                            let line = shape(c.text.clone(), c.attrs.contains(Attrs::ITALIC), ink, None, m, window);
-                            paint_text(&line, p, m, window, cx);
-                        }
+                    let ink = hsla(frame.colors.background, false);
+                    if let Some(op) = cell_op(row, cur.x, ink, m, window) {
+                        paint_op(&op, at(0, cur.y), m, window, cx);
                     }
                 }
                 CursorStyle::Bar => window.paint_quad(fill(quad(Bounds::new(p, size(thick, cell.height))), color)),
