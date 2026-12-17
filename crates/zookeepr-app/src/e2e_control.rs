@@ -13,7 +13,8 @@
 //!   icon removed on exit) and every tray, window and focus request lands in `platform_log`. Every OS
 //!   notification is recorded in `toasts` (M3.U9), and `toast activate` clicks one. WSL discovery is off: only the
 //!   native environment is shown, plus the pseudo distros of `ZOOKEEPR_TEST_ENVS` (E2E.md §2.10): each is listed
-//!   as a running distro and bridged by its own argv (a second instance's `core connect`) instead of `wsl.exe`.
+//!   as a running (or `stopped`) distro and bridged by its own argv (a second instance's `core connect`) instead
+//!   of `wsl.exe`.
 //! - On Linux with `DBUS_SESSION_BUS_ADDRESS` set (the testkit's `FakeSessionBus`), the tray is the real
 //!   StatusNotifierItem on that bus instead, for the tray suites (INT-15, E2E-16); its host comes and goes with
 //!   the bus's watcher. Notifications then also go to the bus's `org.freedesktop.Notifications`, whose
@@ -52,7 +53,7 @@ use crate::vm::e2e_control::{
     Backend, Predicate, Request, TEST_ENVS, TestEnv, ToastOp, TrayItem, WindowOp, centre, event, parse, phase_name,
     reply_err, reply_ok, screen_lines, tab_entry, test_envs, type_keystroke,
 };
-use crate::vm::rail::{Distro, EnvState};
+use crate::vm::rail::Distro;
 use crate::vm::tray::{MENU, MenuItem};
 
 pub use crate::vm::e2e_control::{FLAG, STDIO};
@@ -118,7 +119,7 @@ pub fn run(background: bool) -> ! {
         .iter()
         .map(|t| Distro {
             name: t.distro().to_owned(),
-            state: EnvState::Connected,
+            state: t.discovered(),
             guid: None,
         })
         .collect();

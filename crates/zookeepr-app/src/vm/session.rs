@@ -38,6 +38,20 @@ impl Target {
     }
 }
 
+/// The worktree a focus request (`app.activate`, `focus_requested`) from environment `env` shows: the one it names,
+/// else the named terminal's own, so its tab is in the strip (`terminal new --focus` names only the terminal; AC-KEY-12).
+pub fn focus_worktree(
+    named: Option<String>,
+    terminal: Option<&str>,
+    env: &str,
+    sessions: &[Session],
+) -> Option<String> {
+    named.or_else(|| {
+        let tab = terminal?;
+        sessions.iter().find(|s| s.env == env && s.tab == tab)?.worktree.clone()
+    })
+}
+
 /// A jump into an environment that has not connected yet (a stopped distro, AC-PAL-18): the target is kept through
 /// the start confirmation and until the environment's lists arrive, then the jump is made.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
