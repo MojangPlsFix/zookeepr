@@ -384,7 +384,9 @@ impl Link {
             let child = launch.start()?;
             pid.store(child.id(), Ordering::Release);
             let zookeepr = launch.zookeepr.clone();
-            pump(child, rx, inbox, env, link, move || zookeepr.as_deref().and_then(native_build))?;
+            pump(child, rx, inbox, env, link, move || {
+                zookeepr.as_deref().and_then(native_build)
+            })?;
             return Ok(Link {
                 wire: Wire::new(tx),
                 pid,

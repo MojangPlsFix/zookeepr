@@ -118,7 +118,12 @@ fn strip_clicks_leave_the_focus_where_it_was() {
         "interact, probe",
         || {
             let mut opened = open("c3-main", c3_main());
-            for id in ["tabs.tab.title:t_zsh", "tabs.tab.close:t_update_ui_plan", "tabs.add", "tabs.ctl:close"] {
+            for id in [
+                "tabs.tab.title:t_zsh",
+                "tabs.tab.close:t_update_ui_plan",
+                "tabs.add",
+                "tabs.ctl:close",
+            ] {
                 opened.driver.click(id);
                 assert_eq!(opened.focused(), None, "{id} took the focus");
             }
