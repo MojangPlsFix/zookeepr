@@ -320,7 +320,7 @@ fn agent_path_repository_files_inert() {
             "--agent",
             "claude",
             "--prompt",
-            "hi",
+            "hi there",
         ],
     );
     let t = w["agent_terminal"].as_str().unwrap().to_owned();

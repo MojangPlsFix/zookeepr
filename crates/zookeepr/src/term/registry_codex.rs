@@ -1,7 +1,8 @@
 //! Codex panes' session ids (M3.A7, D40): a Unix Codex agent gets a token of its own in `OSC7577_TOKEN`, and its
 //! OSC 7577 saved-chat registrations, authenticated by that token, the daemon's clock and a `pid` that is the
-//! pane's program or runs below it, store the validated thread UUID on its record. The decisions live in
-//! [`crate::agent::codex_id`]; the token never leaves the daemon and is never logged or persisted.
+//! pane's program or runs below it, store the validated thread UUID on its record. A registration read before the
+//! program's pid is known is held until it is. The decisions live in [`crate::agent::codex_id`]; the token never
+//! leaves the daemon and is never logged or persisted.
 
 use std::ffi::OsString;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -20,8 +21,8 @@ use crate::agent::harness::Harness;
 /// One Codex pane's token and registrations.
 pub(super) struct Watch {
     token: String,
-    /// The pane's direct program, once spawned.
-    root: OnceLock<u32>,
+    /// Where a taken thread goes: the terminal's sink and id, set with its hooks.
+    sink: OnceLock<(Arc<Report>, TerminalId)>,
     pane: Mutex<Pane>,
 }
 
@@ -40,7 +41,7 @@ pub(super) fn arm(agent: Option<&TermKind>, env: &mut Vec<(OsString, OsString)>)
     env.push((codex_id::TOKEN_VAR.into(), token.clone().into()));
     Some(Arc::new(Watch {
         token,
-        root: OnceLock::new(),
+        sink: OnceLock::new(),
         pane: Mutex::default(),
     }))
 }
@@ -48,29 +49,46 @@ pub(super) fn arm(agent: Option<&TermKind>, env: &mut Vec<(OsString, OsString)>)
 impl Watch {
     /// `hooks` with the unknown-OSC hook storing terminal `id`'s registrations through `sink`.
     pub(super) fn hooks(self: &Arc<Watch>, hooks: Hooks, sink: Arc<Report>, id: TerminalId) -> Hooks {
+        // Set once, before the spawn.
+        let _ = self.sink.set((sink, id));
         let watch = Arc::clone(self);
         hooks.on_unknown_osc(move |osc: UnknownOsc<'_>| {
-            if osc.code == codex_id::OSC
-                && let Some(thread) = watch.take(osc.payload)
-            {
-                sink.session(&id, &thread);
+            if osc.code == codex_id::OSC {
+                watch.registered(osc.payload);
             }
         })
     }
 
-    /// The pane's program runs as `pid`.
+    /// The pane's program runs as `pid`: a registration held until now is taken.
     pub(super) fn started(&self, pid: u32) {
-        // Set once, right after the spawn.
-        let _ = self.root.set(pid);
+        let mut pane = lock(&self.pane);
+        let thread = pane.started(pid, from_pane);
+        self.store(thread);
     }
 
-    /// The thread a registration from this pane names.
-    fn take(&self, payload: &[u8]) -> Option<String> {
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
-        let report = codex_id::authenticate(payload, &self.token, now)?;
-        let from_pane = codex_id::descends(report.pid, *self.root.get()?, parent);
-        lock(&self.pane).take(report, from_pane)
+    /// A registration from this pane; stored under the pane's lock, so threads reach the record in report order.
+    fn registered(&self, payload: &[u8]) {
+        let Some(now) = SystemTime::now().duration_since(UNIX_EPOCH).ok() else {
+            return;
+        };
+        let Some(report) = codex_id::authenticate(payload, &self.token, now.as_secs()) else {
+            return;
+        };
+        let mut pane = lock(&self.pane);
+        let thread = pane.report(report, from_pane);
+        self.store(thread);
     }
+
+    fn store(&self, thread: Option<String>) {
+        if let (Some(thread), Some((sink, id))) = (thread, self.sink.get()) {
+            sink.session(id, &thread);
+        }
+    }
+}
+
+/// Whether `pid` is the pane's program `root` or runs below it.
+fn from_pane(pid: u32, root: u32) -> bool {
+    codex_id::descends(pid, root, parent)
 }
 
 /// A process's parent, from `/proc`.

@@ -168,12 +168,37 @@ pub fn stat_parent(stat: &str) -> Option<u32> {
 pub struct Pane {
     /// The `time` of the last report taken: an older one is a replay.
     last: Option<u64>,
+    /// The pid of the pane's program, once spawned.
+    root: Option<u32>,
+    /// The newest report that arrived before the program's pid was known (the PTY is read from the spawn on).
+    early: Option<Report>,
 }
 
 impl Pane {
+    /// The thread an authenticated `report` registers, if taken; `descends(pid, root)` says whether `pid` is the
+    /// pane's program or runs below it. Before [`Pane::started`] the newest report is held for it instead.
+    pub fn report(&mut self, report: Report, descends: impl Fn(u32, u32) -> bool) -> Option<String> {
+        let Some(root) = self.root else {
+            if self.early.as_ref().is_none_or(|held| report.time >= held.time) {
+                self.early = Some(report);
+            }
+            return None;
+        };
+        let from_pane = descends(report.pid, root);
+        self.take(report, from_pane)
+    }
+
+    /// The pane's program runs as `root`: the thread of the report held until now, if it is taken.
+    pub fn started(&mut self, root: u32, descends: impl Fn(u32, u32) -> bool) -> Option<String> {
+        self.root = Some(root);
+        let report = self.early.take()?;
+        let from_pane = descends(report.pid, root);
+        self.take(report, from_pane)
+    }
+
     /// The report's thread if it is newer than the last one taken from this pane, which it then becomes.
     /// `from_pane` says whether its `pid` is the pane's program or runs below it.
-    pub fn take(&mut self, report: Report, from_pane: bool) -> Option<String> {
+    fn take(&mut self, report: Report, from_pane: bool) -> Option<String> {
         if !from_pane || self.last.is_some_and(|last| report.time < last) {
             return None;
         }

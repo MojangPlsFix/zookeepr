@@ -98,6 +98,15 @@ fn roots_by_target() {
 }
 
 #[test]
+fn only_unedited_stubs_are_managed() {
+    use SkillState::{Installed, Modified, NotInstalled, UpdateAvailable};
+    assert_eq!(
+        [NotInstalled, Installed, UpdateAvailable, Modified].map(managed),
+        [false, true, true, false]
+    );
+}
+
+#[test]
 fn steps_never_touch_a_modified_file() {
     use SkillState::{Installed, Modified, NotInstalled, UpdateAvailable};
     let install = Op::Install(None);
@@ -119,14 +128,20 @@ fn steps_never_touch_a_modified_file() {
 fn settle_reports_the_state_after_the_step() {
     use SkillState::{Installed, Modified, NotInstalled, UpdateAvailable};
     let failed = || Err(io::Error::other("denied"));
-    assert_eq!(settle(Step::Keep, Installed, Ok(()), "p"), (Installed, None));
+    let done = || Ok(Outcome::Done);
+    let conflict = || Some(Failure::Conflict("p".into()));
+    assert_eq!(settle(Step::Keep, Installed, done(), "p"), (Installed, None));
     assert_eq!(settle(Step::Keep, NotInstalled, failed(), "p"), (NotInstalled, None));
-    assert_eq!(
-        settle(Step::Conflict, Modified, Ok(()), "p"),
-        (Modified, Some(Failure::Conflict("p".into())))
-    );
-    assert_eq!(settle(Step::Write, UpdateAvailable, Ok(()), "p"), (Installed, None));
-    assert_eq!(settle(Step::Delete, UpdateAvailable, Ok(()), "p"), (NotInstalled, None));
+    assert_eq!(settle(Step::Conflict, Modified, done(), "p"), (Modified, conflict()));
+    assert_eq!(settle(Step::Write, UpdateAvailable, done(), "p"), (Installed, None));
+    assert_eq!(settle(Step::Delete, UpdateAvailable, done(), "p"), (NotInstalled, None));
+    // Changed underneath: left as found, a conflict.
+    for step in [Step::Write, Step::Delete] {
+        assert_eq!(
+            settle(step, Installed, Ok(Outcome::Changed), "p"),
+            (Modified, conflict())
+        );
+    }
     let io = |state| {
         (
             state,

@@ -55,26 +55,29 @@ fn new_session_argv_per_harness() {
     let p = Some("fix it");
     assert_eq!(
         argv(Harness::Claude, new(Some(U), p), &opts),
-        s(&["claude", "--session-id", U, "fix it"])
+        s(&["claude", "--session-id", U, "--", "fix it"])
     );
     assert_eq!(
         argv(Harness::Pi, new(Some(U), p), &opts),
-        s(&["pi", "--session-id", U, "fix it"])
+        s(&["pi", "--session-id", U, "--", "fix it"])
     );
     assert_eq!(
         argv(Harness::Omp, new(Some(U), None), &opts),
         s(&["omp", "--session-id", U])
     );
     assert_eq!(argv(Harness::Claude, new(None, None), &opts), s(&["claude"]));
-    assert_eq!(argv(Harness::Pi, new(None, p), &opts), s(&["pi", "fix it"]));
-    assert_eq!(argv(Harness::Codex, new(Some(U), p), &opts), s(&["codex", "fix it"]));
+    assert_eq!(argv(Harness::Pi, new(None, p), &opts), s(&["pi", "--", "fix it"]));
+    assert_eq!(
+        argv(Harness::Codex, new(Some(U), p), &opts),
+        s(&["codex", "--", "fix it"])
+    );
     let no_daemon = Options {
         codex_no_daemon: true,
         ..Options::default()
     };
     assert_eq!(
         argv(Harness::Codex, new(None, p), &no_daemon),
-        s(&["codex", "--no-daemon", "fix it"])
+        s(&["codex", "--no-daemon", "--", "fix it"])
     );
     assert_eq!(
         argv(Harness::Claude, new(Some(U), None), &no_daemon),
@@ -92,7 +95,17 @@ fn settings_and_extra_arguments() {
     };
     assert_eq!(
         argv(Harness::Claude, new(Some(U), Some("go")), &opts),
-        s(&["claude", "--session-id", U, "--settings", "{}", "--model", "opus", "go"])
+        s(&[
+            "claude",
+            "--session-id",
+            U,
+            "--settings",
+            "{}",
+            "--model",
+            "opus",
+            "--",
+            "go"
+        ])
     );
     assert_eq!(
         argv(Harness::Claude, Start::Resume(U), &opts),
@@ -100,7 +113,7 @@ fn settings_and_extra_arguments() {
     );
     assert_eq!(
         argv(Harness::Pi, new(Some(U), Some("go")), &opts),
-        s(&["pi", "--session-id", U, "--model", "opus", "go"])
+        s(&["pi", "--session-id", U, "--model", "opus", "--", "go"])
     );
     assert_eq!(
         argv(Harness::Codex, Start::Resume(U), &opts),
@@ -149,6 +162,17 @@ fn resume_argv_table() {
     );
     assert_eq!(argv(Harness::Pi, Start::Continue, &opts), s(&["pi", "--continue"]));
     assert_eq!(argv(Harness::Omp, Start::Continue, &opts), s(&["omp", "--continue"]));
+}
+
+#[test]
+fn option_and_subcommand_like_prompts_come_after_the_end_of_options() {
+    let opts = Options::default();
+    for prompt in ["--help", "--dangerously-skip-permissions", "resume", "-c", "--"] {
+        for h in ALL {
+            let argv = argv(h, new(Some(U), Some(prompt)), &opts);
+            assert_eq!(argv[argv.len() - 2..], s(&["--", prompt]), "{h:?}: {argv:?}");
+        }
+    }
 }
 
 #[test]

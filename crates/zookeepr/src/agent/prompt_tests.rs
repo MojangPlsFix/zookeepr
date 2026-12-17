@@ -82,4 +82,53 @@ fn errors_carry_their_codes_and_the_file_hint() {
     assert!(long.hint.as_deref().is_some_and(|hint| hint.contains("file")));
     let bad = ErrorBody::from(PromptError::Unencodable);
     assert_eq!(bad.code, ErrorCode::PromptUnencodable);
+    let not_text = ErrorBody::from(PromptError::NotText);
+    assert_eq!(not_text.code, ErrorCode::PromptUnencodable);
+    assert!(not_text.message.contains("subcommand"), "{}", not_text.message);
+    assert!(not_text.hint.is_some());
+}
+
+#[test]
+fn claude_refuses_one_word_prompts_that_could_name_a_subcommand() {
+    for word in ["update", "mcp", "setup-token", "doctor", "Help", "x_1", "9"] {
+        assert_eq!(check_text(Harness::Claude, word), Err(PromptError::NotText), "{word}");
+    }
+    for text in [
+        "",
+        "fix it",
+        "update the deps",
+        "fix.",
+        "--help",
+        "-p",
+        "@x",
+        "rm:x",
+        "über",
+    ] {
+        assert_eq!(check_text(Harness::Claude, text), Ok(()), "{text}");
+    }
+}
+
+#[test]
+fn pi_refuses_file_references_and_the_others_take_any_text() {
+    assert_eq!(check_text(Harness::Pi, "@notes.md"), Err(PromptError::NotText));
+    assert_eq!(check_text(Harness::Pi, "@"), Err(PromptError::NotText));
+    for text in ["update", "see @notes.md", "--help", "install x"] {
+        assert_eq!(check_text(Harness::Pi, text), Ok(()), "{text}");
+    }
+    for h in [Harness::Codex, Harness::Omp] {
+        for text in ["resume", "@notes.md", "--help", "update", "login"] {
+            assert_eq!(check_text(h, text), Ok(()), "{h:?} {text}");
+        }
+    }
+}
+
+#[test]
+fn a_prompt_file_is_utf8_shorter_than_the_argument_limit() {
+    assert_eq!(file_text(b"fix it\n".to_vec()), Ok("fix it\n".to_owned()));
+    assert_eq!(file_text(vec![0xff]), Err(PromptError::Unencodable));
+    assert_eq!(
+        file_text(vec![b'x'; UNIX_ARG_LIMIT - 1]).map(|t| t.len()),
+        Ok(UNIX_ARG_LIMIT - 1)
+    );
+    assert_eq!(file_text(vec![b'x'; UNIX_ARG_LIMIT]), Err(PromptError::TooLong));
 }

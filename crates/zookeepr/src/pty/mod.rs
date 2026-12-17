@@ -34,6 +34,18 @@ pub fn base_env() -> Vec<(OsString, OsString)> {
     std::env::vars_os().collect()
 }
 
+/// Whether `path` is a file someone may execute: Unix, a file with an execute bit (links followed); Windows runs
+/// any file (the `PATHEXT` search picks which).
+pub fn executable(path: &std::path::Path) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    #[cfg(unix)]
+    return meta.is_file() && std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o111 != 0;
+    #[cfg(not(unix))]
+    meta.is_file()
+}
+
 /// This machine's name as shells put it in OSC 7 (`/proc/sys/kernel/hostname`; Windows `COMPUTERNAME`); empty
 /// when unreadable.
 pub fn hostname() -> String {

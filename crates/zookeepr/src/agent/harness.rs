@@ -17,6 +17,9 @@ pub const ALL: [Harness; 4] = [Harness::Claude, Harness::Codex, Harness::Omp, Ha
 
 /// `claude --settings <json>`: the M4 statusline injection slot (D48).
 const SETTINGS: &str = "--settings";
+/// Ends the options before the prompt, so no prompt is read as an option, nor as a Codex or omp subcommand (clap
+/// and omp match no subcommand after it). What `--` does not cover is refused by [`super::prompt::check_text`].
+const END_OF_OPTIONS: &str = "--";
 
 impl Harness {
     /// The wire and CLI key, also the program name.
@@ -135,7 +138,7 @@ pub fn argv(harness: Harness, start: Start<'_>, opts: &Options<'_>) -> Vec<Strin
         prompt: Some(prompt), ..
     } = start
     {
-        argv.push(prompt.to_owned());
+        argv.extend([END_OF_OPTIONS.to_owned(), prompt.to_owned()]);
     }
     argv
 }

@@ -172,3 +172,69 @@ fn daemon_never_calls_notifications() {
     // The bus goes before the instance's leaked-process check.
     drop(bus);
 }
+
+#[test]
+fn hand_typed_agent_in_shell_tab() {
+    // AC-AGENT-21: the fake `claude` typed into a `terminal new` shell tab.
+    let inst = instance(Instance::builder());
+    let mut app = TestApp::connect(&inst);
+    app.subscribe();
+    let dir = inst.path("src/w");
+    fs::create_dir_all(&dir).unwrap();
+    let new = inst
+        .cli()
+        .args(["terminal", "new", "--cwd", dir.to_str().unwrap()])
+        .run()
+        .assert_ok()
+        .clone();
+    let t = new["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        (&new["kind"], &new["harness"]),
+        (&json!("shell"), &Value::Null),
+        "{new}"
+    );
+    let claude = inst.path("fakebin/claude");
+    inst.cli()
+        .args(["terminal", "send", &t, claude.to_str().unwrap()])
+        .run()
+        .assert_ok();
+    let launch = wait_for("the typed claude", PATIENCE, || {
+        inst.fake()
+            .launches()
+            .into_iter()
+            .find(|l| l["env"]["ZOOKEEPR_TERMINAL_ID"] == t.as_str())
+    });
+    let ctl = inst.fake().ctl(launch["pid"].as_u64().unwrap());
+    let status = report(&mut app, &ctl, "emit 7501 state=working app=claude-code");
+    assert_eq!(status["state"], "working");
+    let list = inst.cli().args(["terminal", "list"]).run().assert_ok().clone();
+    let tab = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == t.as_str())
+        .unwrap()
+        .clone();
+    assert_eq!(
+        (&tab["kind"], &tab["harness"]),
+        (&json!("shell"), &json!("claude")),
+        "{tab}"
+    );
+    // Published too, after the status event.
+    app.until("the upsert with the harness", |a| {
+        a.events
+            .iter()
+            .map(|e| serde_json::to_value(e).unwrap())
+            .any(|e| e["ev"] == "upsert" && e["value"]["id"] == t.as_str() && e["value"]["harness"] == "claude")
+    });
+    // The record stays a shell's: it resumes as a shell.
+    let ws = inst.workspace_json().unwrap();
+    let rec = ws["terminals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == t.as_str())
+        .unwrap()
+        .clone();
+    assert_eq!(rec["kind"]["type"], "shell", "{rec}");
+}

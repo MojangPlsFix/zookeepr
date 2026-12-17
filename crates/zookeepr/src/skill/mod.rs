@@ -5,7 +5,10 @@
 //! Every install writes [`stub`]: the `include_str!` source (its content is M3.C4's), which carries the
 //! [`MARKER`] line, followed by a seal line holding the digest of everything before it. A file is this build's
 //! when it equals [`stub`]; an earlier build's when it carries the marker and an intact seal; anything else was
-//! edited or not written by zookeepr and is never overwritten or deleted.
+//! edited or not written by zookeepr and is never overwritten or deleted. A symlink, or anything else that is not
+//! a regular file, is never zookeepr's. A missing file is created only if it is still missing; an existing one is
+//! replaced or deleted only after it is moved aside and proven ours again, so a change made between the read and
+//! the write is never lost.
 
 use std::io;
 use std::path::Path;
@@ -95,12 +98,21 @@ pub fn root(roots: &SkillRoots, target: SkillTarget) -> &Path {
     }
 }
 
+/// The most a `SKILL.md` zookeepr wrote can hold (64 KiB, far above any stub); a longer file is someone else's and is
+/// not read further.
+pub const READ_LIMIT: u64 = 65_536;
+
+/// Whether a file in `state` is a stub zookeepr wrote and nobody edited, so it may be replaced or deleted.
+pub fn managed(state: SkillState) -> bool {
+    matches!(state, SkillState::Installed | SkillState::UpdateAvailable)
+}
+
 /// What a request does to one target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
     /// Nothing to do.
     Keep,
-    /// Write this build's stub (temp file + rename).
+    /// Write this build's stub (temp file, then a rename that never replaces a file it did not prove ours).
     Write,
     /// Delete the stub, and its `zookeepr/` directory if then empty.
     Delete,
@@ -120,6 +132,14 @@ pub fn step(op: Op, state: SkillState) -> Step {
     }
 }
 
+/// What a `Write` or `Delete` found when it acted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Done,
+    /// The file changed since it was read (created, edited or deleted); it was left as found.
+    Changed,
+}
+
 /// Why a target was not brought to the requested state.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Failure {
@@ -130,13 +150,17 @@ pub enum Failure {
 }
 
 /// A target's state after `step` from `before`, and its failure: `done` is the IO result of a `Write` or `Delete`
-/// (ignored for the other steps), whose failure leaves the file as it was.
-pub fn settle(step: Step, before: SkillState, done: io::Result<()>, path: &str) -> (SkillState, Option<Failure>) {
+/// (ignored for the other steps), whose failure leaves the file as it was. A file that changed underneath is
+/// reported `modified`, as a conflict.
+pub fn settle(step: Step, before: SkillState, done: io::Result<Outcome>, path: &str) -> (SkillState, Option<Failure>) {
     match (step, done) {
         (Step::Keep, _) => (before, None),
         (Step::Conflict, _) => (before, Some(Failure::Conflict(path.to_owned()))),
-        (Step::Write, Ok(())) => (SkillState::Installed, None),
-        (Step::Delete, Ok(())) => (SkillState::NotInstalled, None),
+        (Step::Write | Step::Delete, Ok(Outcome::Changed)) => {
+            (SkillState::Modified, Some(Failure::Conflict(path.to_owned())))
+        }
+        (Step::Write, Ok(Outcome::Done)) => (SkillState::Installed, None),
+        (Step::Delete, Ok(Outcome::Done)) => (SkillState::NotInstalled, None),
         (Step::Write | Step::Delete, Err(err)) => (
             before,
             Some(Failure::Io {

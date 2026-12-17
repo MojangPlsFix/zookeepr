@@ -106,7 +106,7 @@ fn prefers_real_exe_over_shim() {
     // No `cmd.exe` between: the harness is the daemon's direct child.
     assert_eq!(launch["ppid"].as_u64(), Some(daemon_pid(&inst)));
     let session = r["session_id"].as_str().unwrap();
-    assert_eq!(args(&launch), ["--session-id", session, "fix it"]);
+    assert_eq!(args(&launch), ["--session-id", session, "--", "fix it"]);
 }
 
 #[test]
@@ -122,7 +122,7 @@ fn npm_shim_resolves_node_entry() {
     assert_eq!(launch["node_entry"].as_str().map(|e| e.replace('/', "\\")), Some(entry));
     assert_eq!(launch["ppid"].as_u64(), Some(daemon_pid(&inst)));
     let session = r["session_id"].as_str().unwrap();
-    assert_eq!(args(&launch), ["--session-id", session, "fix it"]);
+    assert_eq!(args(&launch), ["--session-id", session, "--", "fix it"]);
 }
 
 #[test]
@@ -146,7 +146,7 @@ fn shim_prompt_limits_fail_closed() {
 
     let before = terminal_ids(&inst);
     let launches = inst.fake().launches().len();
-    let long = "x".repeat(9000);
+    let long = "x ".repeat(4500);
     let err = inst
         .cli()
         .args(["agent", "spawn", "claude", "--cwd", &dir, "--prompt", &long])

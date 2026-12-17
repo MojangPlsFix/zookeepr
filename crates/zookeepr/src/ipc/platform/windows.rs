@@ -18,7 +18,7 @@ use windows_sys::Win32::Foundation::{
     SetHandleInformation,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    FILE_ATTRIBUTE_REPARSE_POINT, FindClose, FindFirstFileW, WIN32_FIND_DATAW,
+    FILE_ATTRIBUTE_REPARSE_POINT, FindClose, FindFirstFileW, MOVEFILE_WRITE_THROUGH, MoveFileExW, WIN32_FIND_DATAW,
 };
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, IsProcessInJob, JOBOBJECT_BASIC_PROCESS_ID_LIST, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
@@ -339,6 +339,22 @@ const _: () = {
     assert!(win::CREATE_BREAKAWAY_FROM_JOB == t::CREATE_BREAKAWAY_FROM_JOB);
     assert!(win::CREATE_NO_WINDOW == t::CREATE_NO_WINDOW);
 };
+
+/// Renames `from` to `to` unless `to` exists (`AlreadyExists` then): `MoveFileExW` without
+/// `MOVEFILE_REPLACE_EXISTING`, so no second name of the file ever exists.
+pub fn sys_rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
+    let (from, to) = (wide(from.as_os_str()), wide(to.as_os_str()));
+    // SAFETY: both are NUL-terminated UTF-16 strings that outlive the call.
+    if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), MOVEFILE_WRITE_THROUGH) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// No atomic exchange on Windows.
+pub fn sys_exchange(_a: &Path, _b: &Path) -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
+}
 
 fn wide(s: &OsStr) -> Vec<u16> {
     s.encode_wide().chain(Some(0)).collect()

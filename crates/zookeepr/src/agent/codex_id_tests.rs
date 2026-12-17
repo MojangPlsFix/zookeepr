@@ -206,15 +206,49 @@ fn a_pane_takes_new_reports_from_itself_only() {
         time,
         thread: thread.map(str::to_owned),
     };
+    let below = |pid: u32, root: u32| pid == root + 1;
     let mut pane = Pane::default();
-    assert_eq!(pane.take(report(NOW, Some(U)), false), None);
-    assert_eq!(pane, Pane::default());
-    assert_eq!(pane.take(report(NOW, Some(U)), true), Some(U.to_owned()));
-    assert_eq!(pane.take(report(NOW, Some("b")), true), Some("b".to_owned()));
-    assert_eq!(pane.take(report(NOW - 1, Some(U)), true), None);
-    assert_eq!(pane.take(report(NOW + 1, None), true), None);
-    assert_eq!(pane.take(report(NOW, Some(U)), true), None);
-    assert_eq!(pane.take(report(NOW + 2, Some(U)), true), Some(U.to_owned()));
+    assert_eq!(pane.started(41, below), None);
+    let started = pane.clone();
+    assert_eq!(pane.report(report(NOW, Some(U)), |_, _| false), None);
+    assert_eq!(pane, started);
+    assert_eq!(pane.report(report(NOW, Some(U)), below), Some(U.to_owned()));
+    assert_eq!(pane.report(report(NOW, Some("b")), below), Some("b".to_owned()));
+    assert_eq!(pane.report(report(NOW - 1, Some(U)), below), None);
+    assert_eq!(pane.report(report(NOW + 1, None), below), None);
+    assert_eq!(pane.report(report(NOW, Some(U)), below), None);
+    assert_eq!(pane.report(report(NOW + 2, Some(U)), below), Some(U.to_owned()));
+}
+
+#[test]
+fn a_registration_before_the_spawn_is_known_is_taken_at_the_spawn() {
+    let report = |time: u64, thread: &str| Report {
+        pid: 42,
+        time,
+        thread: Some(thread.to_owned()),
+    };
+    let below = |pid: u32, root: u32| pid == root + 1;
+    let never = |_: u32, _: u32| -> bool { panic!("no root to compare with yet") };
+    // The newest early report is held (a tie goes to the later one), then checked against the program's pid.
+    let mut pane = Pane::default();
+    assert_eq!(pane.report(report(NOW, "a"), never), None);
+    assert_eq!(pane.report(report(NOW - 1, "old"), never), None);
+    assert_eq!(pane.report(report(NOW, U), never), None);
+    assert_eq!(pane.started(41, below), Some(U.to_owned()));
+    assert_eq!(
+        pane.report(report(NOW - 1, "old"), below),
+        None,
+        "older than the one taken"
+    );
+    assert_eq!(pane.report(report(NOW + 1, "b"), below), Some("b".to_owned()));
+    // An early report from outside the pane is dropped at the spawn.
+    let mut foreign = Pane::default();
+    assert_eq!(foreign.report(report(NOW, U), never), None);
+    assert_eq!(foreign.started(7, below), None);
+    assert_eq!(
+        foreign.report(report(NOW, "c"), |pid, root| pid == 42 && root == 7),
+        Some("c".to_owned())
+    );
 }
 
 #[test]
