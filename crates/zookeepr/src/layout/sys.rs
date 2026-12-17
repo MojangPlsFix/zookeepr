@@ -41,18 +41,57 @@ impl Facts for RealFacts {
 
     fn on_drvfs(&self, path: &str) -> bool {
         // The socket dir may not exist yet; its nearest existing ancestor decides the filesystem.
-        Path::new(path)
+        let Some((dir, magic)) = Path::new(path)
             .ancestors()
-            .find_map(|dir| sys_fs_magic(dir).ok())
-            .is_some_and(is_drvfs_magic)
+            .find_map(|dir| sys_fs_magic(dir).ok().map(|magic| (dir, magic)))
+        else {
+            return false;
+        };
+        if magic != WSLFS_MAGIC {
+            return is_drvfs(magic, None);
+        }
+        let dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+        let mounts = std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
+        is_drvfs(magic, mount_fstype(&mounts, &dir.to_string_lossy()))
     }
 }
 
-/// `statfs` magics of filesystems that cannot host an `AF_UNIX` socket: 9p (WSL2 drvfs) and WSL1 drvfs.
-pub const DRVFS_MAGICS: [i128; 2] = [0x0102_1997, 0x5346_4846];
+/// `statfs` magic of 9p (WSL2 drvfs), which cannot host an `AF_UNIX` socket.
+pub const P9_MAGIC: i128 = 0x0102_1997;
+/// `statfs` magic WSL1 reports for its root filesystem (`wslfs`/`lxfs`, which hosts sockets) and for drvfs alike.
+pub const WSLFS_MAGIC: i128 = 0x5346_4846;
 
-pub fn is_drvfs_magic(magic: i128) -> bool {
-    DRVFS_MAGICS.contains(&magic)
+/// Whether a filesystem with `statfs` magic `magic` is drvfs or 9p (AC-ENV-10). Under WSL1's shared magic the mount
+/// table's type decides (`fstype`, see [`mount_fstype`]); without one it counts as drvfs, the safe answer.
+pub fn is_drvfs(magic: i128, fstype: Option<&str>) -> bool {
+    match magic {
+        P9_MAGIC => true,
+        WSLFS_MAGIC => fstype.is_none_or(|t| t == "drvfs" || t == "9p"),
+        _ => false,
+    }
+}
+
+/// The filesystem type of the mount holding absolute `path`, from `/proc/self/mountinfo` text: the entry with the
+/// longest mount point that is `path` or one of its ancestors.
+pub fn mount_fstype<'a>(mountinfo: &'a str, path: &str) -> Option<&'a str> {
+    let mut best: Option<(usize, &str)> = None;
+    for line in mountinfo.lines() {
+        let fields: Vec<&str> = line.split(' ').collect();
+        let (Some(point), Some(dash)) = (fields.get(4), fields.iter().position(|f| *f == "-")) else {
+            continue;
+        };
+        let Some(fstype) = fields.get(dash + 1) else { continue };
+        let point = point.replace("\\040", " ");
+        let inside = point == "/"
+            || path == point
+            || path
+                .strip_prefix(point.as_str())
+                .is_some_and(|rest| rest.starts_with('/'));
+        if inside && best.is_none_or(|(len, _)| point.len() >= len) {
+            best = Some((point.len(), fstype));
+        }
+    }
+    best.map(|(_, fstype)| fstype)
 }
 
 /// The layout variables of this process. A non-Unicode value is an error, never silently "unset": an ignored
@@ -175,11 +214,38 @@ mod tests {
     use super::*;
 
     #[test]
-    fn drvfs_magics_are_9p_and_wsl1_drvfs() {
-        // AC-ENV-10: the magics of 9p (WSL2 drvfs) and WSL1 drvfs, nothing else.
-        assert!(is_drvfs_magic(0x0102_1997));
-        assert!(is_drvfs_magic(0x5346_4846));
-        assert!(!is_drvfs_magic(0xef53));
-        assert!(!is_drvfs_magic(0x0102_1994));
+    fn drvfs_is_9p_and_wsl1_drvfs_not_the_wsl1_root() {
+        // AC-ENV-10: 9p always; WSL1's shared magic by mount type (its root `wslfs`/`lxfs` hosts sockets).
+        assert!(is_drvfs(P9_MAGIC, None));
+        assert!(is_drvfs(WSLFS_MAGIC, Some("drvfs")));
+        assert!(is_drvfs(WSLFS_MAGIC, None));
+        assert!(!is_drvfs(WSLFS_MAGIC, Some("wslfs")));
+        assert!(!is_drvfs(WSLFS_MAGIC, Some("lxfs")));
+        assert!(!is_drvfs(0xef53, None));
+        assert!(!is_drvfs(0x0102_1994, Some("drvfs")));
+    }
+
+    /// A WSL1 `/proc/self/mountinfo` (Windows 11 26100).
+    const WSL1_MOUNTS: &str = "2 2 0:2 / / rw,noatime - wslfs rootfs rw\n\
+        7 2 0:7 / /run rw,nosuid,nodev shared:5 - tmpfs none rw,mode=755\n\
+        15 2 0:14 / /mnt/c rw,noatime - drvfs C:\\134 rw,uid=0,gid=0,case=off\n\
+        16 2 0:15 / /mnt/my\\040disk rw,noatime - drvfs D:\\134 rw\n";
+
+    #[test]
+    fn mount_fstype_takes_the_longest_mount_point() {
+        assert_eq!(
+            mount_fstype(WSL1_MOUNTS, "/home/zk/.zookeepr-home/ab12cd34/run"),
+            Some("wslfs")
+        );
+        assert_eq!(mount_fstype(WSL1_MOUNTS, "/"), Some("wslfs"));
+        assert_eq!(mount_fstype(WSL1_MOUNTS, "/mnt/c"), Some("drvfs"));
+        assert_eq!(mount_fstype(WSL1_MOUNTS, "/mnt/c/Users/x/run"), Some("drvfs"));
+        assert_eq!(mount_fstype(WSL1_MOUNTS, "/mnt/cdrom"), Some("wslfs"));
+        assert_eq!(mount_fstype(WSL1_MOUNTS, "/run/zk"), Some("tmpfs"));
+        assert_eq!(mount_fstype(WSL1_MOUNTS, "/mnt/my disk/x"), Some("drvfs"));
+        assert_eq!(mount_fstype("garbage line\n", "/x"), None);
+        // A later mount over the same point hides the earlier one.
+        let over = format!("{WSL1_MOUNTS}17 15 0:16 / /mnt/c rw - tmpfs none rw\n");
+        assert_eq!(mount_fstype(&over, "/mnt/c/x"), Some("tmpfs"));
     }
 }
