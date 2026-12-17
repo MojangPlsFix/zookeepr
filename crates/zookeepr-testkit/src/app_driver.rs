@@ -8,11 +8,21 @@
 //! Every request waits for its reply; a failed request panics with the app's error (and, for `wait`, its last
 //! state). Key chords come from `docs/ui/ui-spec.toml [keys]` ([`AppDriver::keys_for`]), never literals. Each
 //! request and reply is appended to `<h>/artifacts/app-<n>.jsonl`, the app's stderr to `app-<n>.stderr`.
+//!
+//! After every step that changes the app's state (keys, typing, clicks, actions, window, tray and toast requests,
+//! clock moves, waits) the driver checks the app invariants ([`crate::app_invariants`]): it queries until none is
+//! broken, and fails the step with the broken ones and the full state after [`PATIENCE`].
+//! [`AppDriver::check_invariants`] adds the input probe (the visible shell echoes what is typed). A journey passing
+//! through a state that breaks one on purpose wraps those steps in [`AppDriver::transient`], with a comment.
+//!
+//! [`pseudo_env`] adds a second environment: another instance's core, shown in the rail as a running WSL distro
+//! (`ZOOKEEPR_TEST_ENVS`, E2E.md §2.10), on Linux and Windows.
 
 use std::fs::File;
 use std::io::{BufRead as _, BufReader, BufWriter, Read as _, Write as _};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -20,10 +30,33 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::instance::TestHome;
-use crate::{Must, PATIENCE, journey, procs};
+use crate::{Must, PATIENCE, POLL, app_invariants, journey, procs};
 
 /// The app's control switch.
 pub const CONTROL_FLAG: &str = "--e2e-control";
+
+/// The app variable listing pseudo environments (E2E.md §2.10).
+pub const TEST_ENVS: &str = "ZOOKEEPR_TEST_ENVS";
+
+/// `ZOOKEEPR_TEST_ENVS` for [`AppDriver::launch_env`]: each `(id, home)` (`("wsl:Fake", &second)`) is a running
+/// distro in the app's rail whose bridge is `home`'s installed `zookeepr core connect` with exactly `home`'s
+/// environment, so its core is that instance's own daemon.
+pub fn pseudo_env(envs: &[(&str, &TestHome)]) -> (String, String) {
+    let list: Vec<Value> = envs
+        .iter()
+        .map(|(id, home)| {
+            json!({
+                "id": id,
+                "argv": [home.zookeepr(), "core", "connect"],
+                "env": home.env(),
+            })
+        })
+        .collect();
+    (TEST_ENVS.to_owned(), Value::Array(list).to_string())
+}
+
+/// Probe markers are unique within the test process, so one left on a screen is never mistaken for the next.
+static PROBES: AtomicU32 = AtomicU32::new(0);
 
 /// The real app under `--e2e-control stdio`.
 pub struct AppDriver {
@@ -46,6 +79,8 @@ pub struct AppDriver {
     writer: Option<JoinHandle<()>>,
     /// The `exit` event, once the app sent it.
     pub exit_event: Option<Value>,
+    /// The invariants are checked after each step (off inside [`AppDriver::transient`]).
+    checking: bool,
 }
 
 impl AppDriver {
@@ -122,10 +157,16 @@ impl AppDriver {
             transcript: Some(transcript),
             writer: Some(writer),
             exit_event: None,
+            checking: true,
         };
         let ready = driver.next_line(PATIENCE).must("the app's ready event");
         assert_eq!(ready["event"], "ready", "the app's first line: {ready}");
         driver
+    }
+
+    /// The home the app runs in.
+    pub fn home(&self) -> &TestHome {
+        &self.home
     }
 
     /// The app's pid.
@@ -220,10 +261,155 @@ impl AppDriver {
         }
     }
 
+    /// Runs `steps`, which pass through a state that breaks an invariant on purpose (say which in a comment at the
+    /// call), without the per-step checks; the state they end in is checked.
+    #[track_caller]
+    pub fn transient<T>(&mut self, steps: impl FnOnce(&mut AppDriver) -> T) -> T {
+        let was = std::mem::replace(&mut self.checking, false);
+        let out = steps(self);
+        self.checking = was;
+        self.after("the transient steps");
+        out
+    }
+
+    /// The per-step check, unless inside [`AppDriver::transient`].
+    #[track_caller]
+    fn after(&mut self, step: &str) {
+        if self.checking {
+            self.settle_invariants(step);
+        }
+    }
+
+    /// Queries until no invariant is broken; returns that state (`Null` once the app is exiting). Fails with the
+    /// broken invariants and the full state after [`PATIENCE`].
+    #[track_caller]
+    fn settle_invariants(&mut self, step: &str) -> Value {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let state = match self.try_request(json!({"cmd": "query"}), PATIENCE) {
+                Ok(state) if state["exiting"] == true => return Value::Null,
+                Ok(state) => state,
+                Err(_) if self.exited() => return Value::Null,
+                Err((error, _)) => panic!("app invariants after {step}: query failed: {error}"),
+            };
+            let broken = app_invariants::violations(&state);
+            if broken.is_empty() {
+                return state;
+            }
+            if Instant::now() >= deadline {
+                journey::record("invariants", json!({"step": step, "broken": broken}));
+                panic!(
+                    "app invariants broken after {step} (for {} s):\n  - {}\nstate: {state:#}",
+                    PATIENCE.as_secs(),
+                    broken.join("\n  - ")
+                );
+            }
+            std::thread::sleep(POLL);
+        }
+    }
+
+    /// The app sent `exit` or its process ended.
+    fn exited(&mut self) -> bool {
+        self.exit_event.is_some() || self.child.try_wait().ok().flatten().is_some()
+    }
+
+    /// Every invariant, plus the input probe: when the visible tab is a running shell with nothing over it, a
+    /// marker typed into it is echoed on its screen, and erased again. Journey helpers call it after each
+    /// navigation; returns the settled state.
+    #[track_caller]
+    pub fn check_invariants(&mut self) -> Value {
+        let state = self.settle_invariants("check_invariants");
+        let facts = &state["facts"];
+        let Some(active) = facts["active"]["id"].as_str() else {
+            return state;
+        };
+        let shell = facts["terminals"]
+            .as_array()
+            .and_then(|ts| ts.iter().find(|t| t["id"] == active))
+            .is_some_and(|t| t["kind"] == "shell" && t["running"] == true);
+        let covered = !state["palette"].is_null() || !state["dialog"].is_null();
+        if !shell || covered || facts["phase"] != "connected" || state["window_open"] != true {
+            return state;
+        }
+        let marker = format!("zkprobe{}", PROBES.fetch_add(1, Ordering::Relaxed) + 1);
+        let echoed = |state: &Value| {
+            state["screen"]
+                .as_array()
+                .is_some_and(|lines| lines.iter().any(|l| l.as_str().is_some_and(|l| l.contains(&marker))))
+        };
+        self.request(json!({"cmd": "type", "text": marker}));
+        self.poll_state(&format!("the visible tab {active} echoes {marker}"), |s| echoed(s));
+        let erase = vec!["backspace"; marker.len()].join(" ");
+        self.request(json!({"cmd": "keys", "keys": erase}));
+        self.poll_state(&format!("the visible tab {active} erases {marker}"), |s| !echoed(s))
+    }
+
+    /// Queries until `holds`; fails with `what` and the last state after [`PATIENCE`].
+    #[track_caller]
+    fn poll_state(&mut self, what: &str, holds: impl Fn(&Value) -> bool) -> Value {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let state = self.query();
+            if holds(&state) {
+                return state;
+            }
+            assert!(Instant::now() < deadline, "{what}: last state {state:#}");
+            std::thread::sleep(POLL);
+        }
+    }
+
+    /// A project worktree selected in the tree, as a tab needs (no tab outside a project, I2): when the app lists
+    /// no project, `<h>/src/shells` (a git repository with one commit) is added through the CLI; when no worktree
+    /// is selected, the first one's tree row is clicked.
+    #[track_caller]
+    pub fn ensure_project(&mut self) {
+        let state = self.query();
+        if state["projects"].as_array().is_none_or(Vec::is_empty) {
+            let dir = self.home.path("src/shells");
+            std::fs::create_dir_all(&dir).must("create <h>/src/shells");
+            let identity = ["-c", "user.name=zk", "-c", "user.email=zk@example.invalid"];
+            for args in [
+                &["init", "-q", "-b", "main"][..],
+                &[&identity[..], &["commit", "-q", "--allow-empty", "-m", "shells"]].concat(),
+            ] {
+                let status = self
+                    .home
+                    .command("git")
+                    .args(args)
+                    .current_dir(&dir)
+                    .status()
+                    .must("run git");
+                assert!(status.success(), "git {args:?} in {}: {status}", dir.display());
+            }
+            let path = dir.to_str().must("UTF-8 <h>").to_owned();
+            crate::Cli::new(&self.home)
+                .args(["project", "add", &path])
+                .run()
+                .assert_ok();
+        }
+        let state = self.poll_state("the tree lists a worktree", |s| {
+            s["worktrees"].as_array().is_some_and(|w| !w.is_empty())
+        });
+        if state["selected_worktree"].is_null() {
+            let id = state["worktrees"][0]["id"].as_str().must("worktree id").to_owned();
+            self.click_shown(&format!("panel.tree.row:{id}"));
+            self.wait(json!({"path": "$.selected_worktree", "eq": id}));
+        }
+    }
+
+    /// Clicks `ui_id` through the window's hit testing once a drawn frame shows it (a real pointer: move, press,
+    /// release at its centre).
+    #[track_caller]
+    pub fn click_shown(&mut self, ui_id: &str) {
+        self.poll_state(&format!("{ui_id} is drawn"), |state| shown(state, ui_id));
+        self.click(ui_id);
+    }
+
     /// Keystrokes in GPUI syntax, space-separated. Prefer [`AppDriver::keys_for`] for bound actions.
     #[track_caller]
     pub fn keys(&mut self, keys: &str) {
         self.request(json!({"cmd": "keys", "keys": keys}));
+        self.after(&format!("keys {keys}"));
     }
 
     /// The default chord of `action` from `ui-spec.toml [keys]`.
@@ -237,11 +423,14 @@ impl AppDriver {
     #[track_caller]
     pub fn type_text(&mut self, text: &str) {
         self.request(json!({"cmd": "type", "text": text}));
+        self.after(&format!("type {text:?}"));
     }
 
+    /// A left click at the centre of the drawn `ui_id`, through the window's hit testing.
     #[track_caller]
     pub fn click(&mut self, ui_id: &str) {
         self.request(json!({"cmd": "click", "ui_id": ui_id}));
+        self.after(&format!("click {ui_id}"));
     }
 
     #[track_caller]
@@ -253,6 +442,7 @@ impl AppDriver {
     #[track_caller]
     pub fn action(&mut self, action: &str) {
         self.request(json!({"cmd": "action", "action": action}));
+        self.after(&format!("action {action}"));
     }
 
     /// The app's state (`title`, `phase`, `tabs`, `screen`, `palette`, `ids`, `banners`, `tray_menu`, …).
@@ -274,7 +464,10 @@ impl AppDriver {
         let ms = u64::try_from(deadline.as_millis()).unwrap_or(u64::MAX);
         let request = json!({"cmd": "wait", "predicate": predicate, "deadline_ms": ms});
         match self.try_request(request, deadline + PATIENCE) {
-            Ok(state) => state,
+            Ok(state) => {
+                self.after(&format!("wait {predicate}"));
+                state
+            }
             Err((error, state)) => panic!(
                 "{error}{}",
                 state.map(|s| format!("\nlast state: {s:#}")).unwrap_or_default()
@@ -286,30 +479,49 @@ impl AppDriver {
     #[track_caller]
     pub fn window_close(&mut self) {
         self.request(json!({"cmd": "window", "op": "close"}));
+        self.after("window close");
     }
 
     /// OS focus gained or lost.
     #[track_caller]
     pub fn window_focus(&mut self, focused: bool) {
         self.request(json!({"cmd": "window", "op": "focus", "focused": focused}));
+        self.after("window focus");
     }
 
     #[track_caller]
     pub fn window_size(&mut self, w: f32, h: f32) {
         self.request(json!({"cmd": "window", "op": "size", "w": w, "h": h}));
+        self.after("window size");
     }
 
     /// A tray menu item: `open`, `quit` or `quit_and_stop`.
     #[track_caller]
     pub fn tray(&mut self, item: &str) {
         self.request(json!({"cmd": "tray", "item": item}));
+        self.after(&format!("tray {item}"));
     }
 
-    /// Clicks the recorded notification `toast`.
+    /// Clicks the recorded notification `toast`. With the checks on, the click must land (I12): the toast's
+    /// environment selected and its terminal the visible tab, then every invariant.
+    #[track_caller]
     pub fn toast_activate(&mut self, toast: &str) -> Result<(), String> {
         self.try_request(json!({"cmd": "toast", "op": "activate", "toast": toast}), PATIENCE)
-            .map(|_| ())
-            .map_err(|(e, _)| e)
+            .map_err(|(e, _)| e)?;
+        if self.checking {
+            let state = self.query();
+            let entry = state["toasts"]
+                .as_array()
+                .and_then(|ts| ts.iter().find(|t| t["id"] == toast))
+                .cloned()
+                .unwrap_or_default();
+            let (env, tab) = (entry["env"].clone(), entry["terminal"].clone());
+            self.poll_state(&format!("toast {toast} lands on {env} tab {tab} (I12)"), |s| {
+                s["facts"]["env"] == env && s["facts"]["active"]["id"] == tab
+            });
+        }
+        self.after(&format!("toast activate {toast}"));
+        Ok(())
     }
 
     /// Moves the app's virtual clock.
@@ -317,6 +529,7 @@ impl AppDriver {
     pub fn advance(&mut self, by: Duration) {
         let ms = u64::try_from(by.as_millis()).unwrap_or(u64::MAX);
         self.request(json!({"cmd": "advance", "ms": ms}));
+        self.after(&format!("advance {ms} ms"));
     }
 
     /// `(env id, pid)` of the app's bridges (`core connect`, `wsl.exe`).
@@ -388,6 +601,13 @@ impl Drop for AppDriver {
             let _ = writer.join();
         }
     }
+}
+
+/// Whether the drawn frame of `state` shows `ui_id`.
+pub fn shown(state: &Value, ui_id: &str) -> bool {
+    state["ids"]
+        .as_array()
+        .is_some_and(|ids| ids.iter().any(|i| i["id"] == ui_id && i["visible"] == true))
 }
 
 fn installed_app(home: &TestHome) -> PathBuf {

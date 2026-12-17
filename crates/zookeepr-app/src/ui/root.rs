@@ -70,6 +70,9 @@ use crate::vm::ui_state::{UiState, UiStore};
 
 mod agents;
 mod commands;
+/// The E2E invariant checker's facts (`$.facts`, testing/E2E.md §2.6).
+#[cfg(feature = "test-hooks")]
+mod e2e_facts;
 /// The Edit modal's actions, keys and saves (M2.U5).
 mod editing;
 mod envs;

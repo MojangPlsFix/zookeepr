@@ -423,6 +423,11 @@ impl ConnState {
         }
     }
 
+    /// The last `app.view` pushed on the current connection.
+    pub fn sent_view(&self) -> Option<&EnvView> {
+        self.sent_view.as_ref()
+    }
+
     /// The `app.view` to push on this connection, when connected and different from the last push.
     pub fn view_push(&mut self, view: EnvView) -> Option<EnvView> {
         if self.phase != Phase::Connected || self.sent_view.as_ref() == Some(&view) {

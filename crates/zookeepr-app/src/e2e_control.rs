@@ -12,7 +12,8 @@
 //! - The platform services are recorded: the tray is a model (host present, the menu of `vm::tray::MENU`, an
 //!   icon removed on exit) and every tray, window and focus request lands in `platform_log`. Every OS
 //!   notification is recorded in `toasts` (M3.U9), and `toast activate` clicks one. WSL discovery is off: only the
-//!   native environment is shown.
+//!   native environment is shown, plus the pseudo distros of `ZOOKEEPR_TEST_ENVS` (E2E.md §2.10): each is listed
+//!   as a running distro and bridged by its own argv (a second instance's `core connect`) instead of `wsl.exe`.
 //! - On Linux with `DBUS_SESSION_BUS_ADDRESS` set (the testkit's `FakeSessionBus`), the tray is the real
 //!   StatusNotifierItem on that bus instead, for the tray suites (INT-15, E2E-16); its host comes and goes with
 //!   the bus's watcher. Notifications then also go to the bus's `org.freedesktop.Notifications`, whose
@@ -36,6 +37,7 @@ use gpui::{
 };
 use serde_json::{Value, json};
 
+use crate::conn::Launch;
 use crate::conn::instance::{self, Instance};
 use crate::tray_sys::TrayEvent;
 use crate::ui::fonts;
@@ -47,9 +49,10 @@ use crate::vm::attention::{Route, Toast, windows_route};
 use crate::vm::close::{QuitProgress, TrayCommand, TrayHost};
 use crate::vm::config::Section;
 use crate::vm::e2e_control::{
-    Backend, Predicate, Request, ToastOp, TrayItem, WindowOp, centre, event, parse, phase_name, reply_err, reply_ok,
-    screen_lines, tab_entry, type_keystroke,
+    Backend, Predicate, Request, TEST_ENVS, TestEnv, ToastOp, TrayItem, WindowOp, centre, event, parse, phase_name,
+    reply_err, reply_ok, screen_lines, tab_entry, test_envs, type_keystroke,
 };
+use crate::vm::rail::{Distro, EnvState};
 use crate::vm::tray::{MENU, MenuItem};
 
 pub use crate::vm::e2e_control::{FLAG, STDIO};
@@ -103,15 +106,35 @@ pub fn run(background: bool) -> ! {
             None
         }
     };
+    let pseudo = match test_envs(std::env::var(TEST_ENVS).ok().as_deref()) {
+        Ok(pseudo) => pseudo,
+        Err(e) => {
+            eprintln!("zookeepr-app: {e}");
+            std::process::exit(2);
+        }
+    };
     let loaded = dir.as_ref().ok().map(|dir| window::load_ui_state(dir));
-    let mut config = AppConfig::load(Vec::new());
+    let distros = pseudo
+        .iter()
+        .map(|t| Distro {
+            name: t.distro().to_owned(),
+            state: EnvState::Connected,
+            guid: None,
+        })
+        .collect();
+    let mut config = AppConfig::load(distros);
     window::reconcile_login(config.config().app.start_at_login);
     config.set_on_applied(Box::new(|config, diff| {
         if diff.contains(Section::App) {
             window::reconcile_login(config.app.start_at_login);
         }
     }));
-    let envs = config.environments(window::native_launch());
+    let mut envs = config.environments(window::native_launch());
+    for spec in &mut envs {
+        if let Some(t) = pseudo.iter().find(|t| t.id == spec.id) {
+            spec.launch = Some(pseudo_launch(t));
+        }
+    }
     let mut driver = Driver::start(backend, background, loaded, envs, config, read_stdin());
     driver.say(&event("ready", json!({"pid": std::process::id()})));
     let reason = driver.serve();
@@ -119,6 +142,18 @@ pub fn run(background: bool) -> ! {
     drop(driver);
     drop(lock);
     std::process::exit(0)
+}
+
+/// A pseudo distro's bridge: its argv with exactly its variables, no deploy.
+fn pseudo_launch(t: &TestEnv) -> Launch {
+    Launch {
+        label: t.distro().to_owned(),
+        program: t.argv[0].clone().into(),
+        args: t.argv[1..].iter().map(Into::into).collect(),
+        env: t.env.iter().map(|(k, v)| (k.into(), v.into())).collect(),
+        clear_env: true,
+        deploy: None,
+    }
 }
 
 /// Stdin lines on a channel; each one unparks this (the UI) thread. The channel closes at EOF.
@@ -257,6 +292,9 @@ struct Driver {
     waiting: VecDeque<String>,
     /// Work ran since the last draw: the recorded `ui_id`s may not show the state a query reports.
     undrawn: bool,
+    /// The open notice, dialog and palette as last seen (`None`: closed), each with the environment selected when
+    /// it first showed ([`Driver::observe`]).
+    overlays: [(Option<String>, Option<String>); 3],
 }
 
 impl Driver {
@@ -343,6 +381,7 @@ impl Driver {
             lines,
             waiting: VecDeque::new(),
             undrawn: true,
+            overlays: Default::default(),
         };
         driver.log(json!({"tray": "icon_shown"}));
         driver.pump();
@@ -680,6 +719,7 @@ impl Driver {
     /// and settles again, so a reply sees the frame's effects.
     fn pump(&mut self) -> bool {
         let busy = self.settle();
+        self.observe();
         let Some(window) = self.window() else {
             self.ids.clear();
             return busy;

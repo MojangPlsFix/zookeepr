@@ -3,6 +3,32 @@
 use super::*;
 
 impl Driver {
+    /// Notes the environment selected when the notice, a dialog or the palette appears (or changes); run after each
+    /// turn of work, so an overlay is seen before a later request switches the environment.
+    pub(super) fn observe(&mut self) {
+        let root = self.root();
+        let (now, env) = self.cx.update(|cx| {
+            let r = root.read(cx);
+            let now = [
+                r.notice().map(|n| n.text.clone()),
+                r.dialog(cx).map(|d| format!("{}\n{}", d.title, d.body)),
+                r.palette().map(|p| format!("{:?}", p.read(cx).palette().mode())),
+            ];
+            (now, r.selected_env().map(str::to_owned))
+        });
+        for (seen, now) in self.overlays.iter_mut().zip(now) {
+            if seen.0 != now {
+                *seen = (now.clone(), now.and(env.clone()));
+            }
+        }
+    }
+
+    /// `$.facts.opened_in`.
+    fn opened_in(&self) -> Value {
+        let [notice, dialog, palette] = &self.overlays;
+        json!({"notice": notice.1, "dialog": dialog.1, "palette": palette.1})
+    }
+
     pub(super) fn query(&mut self) -> Value {
         let window = self.window();
         let root = self.root();
@@ -115,6 +141,7 @@ impl Driver {
                 "selected_worktree": tree.selected().map(|w| w.id.as_str()),
                 "dialog": dialog,
                 "notice": notice,
+                "facts": r.e2e_facts(cx),
             })
         });
         let menu: Vec<&str> = MENU
@@ -135,6 +162,25 @@ impl Driver {
             "host": host == TrayHost::Present,
             "icon": !self.exited.get(),
         });
+        // E2E.md §2.6's lists, from the facts; `opened_in`: the environment selected when the open notice, dialog
+        // and palette first showed (`Driver::observe`).
+        let facts = &state["facts"];
+        let attention = facts["attention"].clone();
+        let agents = facts["agents"].clone();
+        let views: Vec<Value> = facts["envs"]
+            .as_array()
+            .map(|envs| {
+                envs.iter()
+                    .map(|e| json!({"env": e["id"], "view": e["app_view"]}))
+                    .collect()
+            })
+            .unwrap_or_default();
+        state["attention"] = attention;
+        state["agents"] = agents;
+        state["app_view_sent"] = Value::Array(views);
+        if state["facts"].is_object() {
+            state["facts"]["opened_in"] = self.opened_in();
+        }
         state["toasts"] = Value::Array(self.toasts.borrow().clone());
         state["platform_log"] = Value::Array(self.platform_log.borrow().clone());
         state["exiting"] = json!(exiting);

@@ -375,8 +375,10 @@ fn view_pushes_only_changes_on_a_live_connection() {
     assert_eq!(c.view_push(view.clone()), None, "not connected");
     c.welcomed(false);
     assert_eq!(c.view_push(view.clone()), Some(view.clone()));
+    assert_eq!(c.sent_view(), Some(&view));
     assert_eq!(c.view_push(view.clone()), None, "unchanged");
     c.lost(1);
+    assert_eq!(c.sent_view(), None, "a lost connection forgets it");
     c.welcomed(false);
     assert_eq!(c.view_push(view.clone()), Some(view), "a new connection starts empty");
     c.refused(0);
