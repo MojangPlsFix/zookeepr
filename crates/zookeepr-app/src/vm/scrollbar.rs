@@ -11,7 +11,7 @@ pub const INSET: f32 = 2.0;
 /// `metrics.scrollbar.min_thumb`.
 pub const MIN_THUMB: f32 = 20.0;
 /// The track's width: the band at the right edge that takes the pointer while the content overflows.
-pub const TRACK_WIDTH: f32 = THUMB_WIDTH + 2.0 * INSET;
+pub const TRACK_WIDTH: f32 = INSET + THUMB_WIDTH + INSET;
 /// Overflow below this many px (layout rounding) shows no thumb.
 const EPSILON: f32 = 0.5;
 
@@ -118,6 +118,7 @@ mod tests {
     fn a_thumb_shows_only_while_the_content_overflows() {
         assert_eq!(Scroll { max: 0.0, ..LIST }.thumb(), None);
         assert_eq!(Scroll { max: 0.4, ..LIST }.thumb(), None, "rounding is no overflow");
+        assert!(Scroll { max: 0.5, ..LIST }.thumb().is_some(), "half a px is");
         assert!(Scroll { max: 1.0, ..LIST }.thumb().is_some());
         assert_eq!(Scroll { viewport: 0.0, ..LIST }.thumb(), None);
     }
@@ -151,6 +152,14 @@ mod tests {
         assert_eq!(grab.moved(LIST, 1000.0), 600.0, "clamped at the end");
         assert_eq!(grab.moved(LIST, -50.0), 0.0, "clamped at the top");
         assert_eq!(Grab::press(LIST, 60.0), None, "below the thumb");
+        assert_eq!(Grab::press(LIST, 50.0), None, "its bottom edge is below it");
+        let mid = Scroll { offset: 300.0, ..LIST };
+        assert_eq!(
+            Grab::press(mid, 80.0),
+            Some(Grab { at: 5.0 }),
+            "grabbed 5 px below its top"
+        );
+        assert_eq!(Grab::press(mid, 74.0), None, "above the thumb");
         assert_eq!(Grab::press(Scroll { max: 0.0, ..LIST }, 10.0), None, "no thumb");
         let full = Scroll {
             viewport: 20.0,
@@ -166,6 +175,8 @@ mod tests {
         assert_eq!(mid.page_towards(10.0), 100.0, "above the thumb: a page up");
         assert_eq!(mid.page_towards(190.0), 500.0, "below: a page down");
         assert_eq!(mid.page_towards(80.0), 300.0, "on the thumb: nothing");
+        assert_eq!(mid.page_towards(75.0), 300.0, "its top edge is the thumb");
+        assert_eq!(mid.page_towards(125.0), 500.0, "its bottom edge is below it");
         assert_eq!(LIST.page_towards(190.0), 200.0);
         assert_eq!(Scroll { offset: 500.0, ..LIST }.page_towards(199.0), 600.0, "clamped");
         assert_eq!(Scroll { max: 0.0, ..LIST }.page_towards(10.0), 0.0);

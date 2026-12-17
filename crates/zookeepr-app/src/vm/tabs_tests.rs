@@ -417,6 +417,14 @@ fn ac_tabs_26_caption_buttons_stay_inside_a_narrow_strip() {
     let l = layout(Chrome::Windows, None, 2000.0, 100.0);
     assert_eq!(l.caption.map(|c| c[0].x), Some(0.0), "nothing negative");
     assert_eq!(l.drag.w, 0.0);
+    // Collapsed for want of room, the label has no show-panel tool.
+    assert!(TabStrip::new(c3()).panel_toggle());
+    let squeezed = StripInput {
+        worktree_label: Some("fix-pty".into()),
+        panel_toggle: false,
+        ..c3()
+    };
+    assert!(!TabStrip::new(squeezed).panel_toggle());
 }
 
 #[test]
