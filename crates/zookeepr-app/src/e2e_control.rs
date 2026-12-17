@@ -32,9 +32,9 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Entity, HeadlessAppContext, IntoElement, KeyUpEvent, Keystroke, Modifiers,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, OperatingSystem, PlatformInput, Point, Render, Window,
-    WindowOptions, px, size,
+    AnyWindowHandle, App, AppContext as _, Entity, HeadlessAppContext, IntoElement, KeyUpEvent, Keystroke, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, OperatingSystem, PlatformInput, Point, Render, Window, WindowOptions,
+    px, size,
 };
 use serde_json::{Value, json};
 
@@ -50,8 +50,8 @@ use crate::vm::attention::{Route, Toast, windows_route};
 use crate::vm::close::{QuitProgress, TrayCommand, TrayHost};
 use crate::vm::config::Section;
 use crate::vm::e2e_control::{
-    Backend, Predicate, Request, TEST_ENVS, TestEnv, ToastOp, TrayItem, WindowOp, centre, event, parse, phase_name,
-    reply_err, reply_ok, screen_lines, tab_entry, test_envs, type_keystroke,
+    Backend, KEYBOARD_LAYOUT, Layout, Predicate, Request, TEST_ENVS, TestEnv, ToastOp, TrayItem, WindowOp, centre,
+    event, keyboard_layout, parse, phase_name, reply_err, reply_ok, screen_lines, tab_entry, test_envs,
 };
 use crate::vm::rail::Distro;
 use crate::vm::tray::{MENU, MenuItem};
@@ -114,6 +114,13 @@ pub fn run(background: bool) -> ! {
             std::process::exit(2);
         }
     };
+    let layout = match keyboard_layout(std::env::var(KEYBOARD_LAYOUT).ok().as_deref()) {
+        Ok(layout) => layout,
+        Err(e) => {
+            eprintln!("zookeepr-app: {e}");
+            std::process::exit(2);
+        }
+    };
     let loaded = dir.as_ref().ok().map(|dir| window::load_ui_state(dir));
     let distros = pseudo
         .iter()
@@ -137,6 +144,9 @@ pub fn run(background: bool) -> ! {
         }
     }
     let mut driver = Driver::start(backend, background, loaded, envs, config, read_stdin());
+    if let Some(layout) = layout {
+        driver.set_layout(layout);
+    }
     driver.say(&event("ready", json!({"pid": std::process::id()})));
     let reason = driver.serve();
     driver.say(&event("exit", json!({"reason": reason})));
@@ -296,6 +306,8 @@ struct Driver {
     /// The open notice, dialog and palette as last seen (`None`: closed), each with the environment selected when
     /// it first showed ([`Driver::observe`]).
     overlays: [(Option<String>, Option<String>); 3],
+    /// The keyboard layout [`KEYBOARD_LAYOUT`] stands in for; `press` requests need it.
+    layout: Option<Layout>,
 }
 
 impl Driver {
@@ -383,6 +395,7 @@ impl Driver {
             waiting: VecDeque::new(),
             undrawn: true,
             overlays: Default::default(),
+            layout: None,
         };
         driver.log(json!({"tray": "icon_shown"}));
         driver.pump();
@@ -454,38 +467,9 @@ impl Driver {
 
     fn perform(&mut self, request: Request) -> Result<Value, String> {
         match request {
-            Request::Keys { keys } => {
-                let window = self.need_window()?;
-                let mut first = true;
-                for chord in keys.split_whitespace() {
-                    let keystroke =
-                        Keystroke::parse_with_os(chord, host_os()).map_err(|e| format!("keystroke {chord:?}: {e}"))?;
-                    // The chord before the next one is handled and drawn: focus and key contexts come from the frame.
-                    if !first {
-                        self.pump();
-                    }
-                    first = false;
-                    self.dispatch_key(window, keystroke)?;
-                }
-                // The reply does not wait for a turn of work: the next request's turn handles what the keys started,
-                // as a real event loop handles input before its queued work.
-                Ok(Value::Null)
-            }
-            Request::Type { text } => {
-                let window = self.need_window()?;
-                for ch in text.chars() {
-                    let (source, shift) = type_keystroke(ch);
-                    let keystroke = Keystroke::parse_with_os(&source, host_os())
-                        .map_err(|e| format!("keystroke {source:?}: {e}"))?;
-                    let modifiers = Modifiers {
-                        shift: shift || keystroke.modifiers.shift,
-                        ..keystroke.modifiers
-                    };
-                    self.dispatch_key(window, Keystroke { modifiers, ..keystroke })?;
-                }
-                self.pump();
-                Ok(Value::Null)
-            }
+            Request::Keys { keys } => self.keys(&keys),
+            Request::Press { keys } => self.press(&keys),
+            Request::Type { text } => self.type_text(&text),
             Request::Click { ui_id } => {
                 let window = self.need_window()?;
                 let position = self.point(window, &ui_id)?;
@@ -799,6 +783,10 @@ impl Driver {
 /// The `query` snapshot.
 #[path = "e2e_control/query.rs"]
 mod query;
+
+/// The keyboard layout hook and `press` (E2E-34).
+#[path = "e2e_control/keyboard.rs"]
+mod keyboard;
 
 fn rect(r: &UiIdRecord) -> (f32, f32, f32, f32) {
     (

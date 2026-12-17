@@ -63,3 +63,11 @@ mod life_steps;
 mod e2e_31_overlays;
 #[path = "journeys/mouse_steps.rs"]
 mod mouse_steps;
+
+// batch D: paths and keys (E2E-33, E2E-34).
+#[path = "journeys/e2e_33_paths.rs"]
+mod e2e_33_paths;
+#[path = "journeys/e2e_34_layout.rs"]
+mod e2e_34_layout;
+#[path = "journeys/keys_steps.rs"]
+mod keys_steps;

@@ -200,6 +200,7 @@ impl Driver {
                 "projects": tree.projects().iter().map(|p| p.project.id.as_str()).collect::<Vec<_>>(),
                 "worktrees": worktrees,
                 "selected_worktree": tree.selected().map(|w| w.id.as_str()),
+                "zoom": {"terminal": r.zoom().terminal.step(), "ui": r.zoom().ui.step()},
                 "dialog": dialog,
                 "skills": skills,
                 "notice": notice,

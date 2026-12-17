@@ -38,6 +38,12 @@ pub const CONTROL_FLAG: &str = "--e2e-control";
 /// The app variable listing pseudo environments (E2E.md §2.10).
 pub const TEST_ENVS: &str = "ZOOKEEPR_TEST_ENVS";
 
+/// `ZOOKEEPR_TEST_KEYBOARD_LAYOUT` for [`AppDriver::launch_env`]: the app stands in for the `layout` keyboard
+/// (`de`): it matches its chords as that layout delivers them, and [`AppDriver::press`] types on it.
+pub fn keyboard_layout(layout: &str) -> (String, String) {
+    ("ZOOKEEPR_TEST_KEYBOARD_LAYOUT".to_owned(), layout.to_owned())
+}
+
 /// `ZOOKEEPR_TEST_ENVS` for [`AppDriver::launch_env`]: each `(id, home)` (`("wsl:Fake", &second)`) is a running
 /// distro in the app's rail whose bridge is `home`'s installed `zookeepr core connect` with exactly `home`'s
 /// environment, so its core is that instance's own daemon.
@@ -417,6 +423,15 @@ impl AppDriver {
     pub fn keys_for(&mut self, action: &str) {
         let chord = chord_for(action);
         self.keys(&chord);
+    }
+
+    /// Key presses on the keyboard layout the app was launched with ([`keyboard_layout`]), space-separated, each
+    /// naming the key by the US key at its place: `ctrl-shift-7`, `ctrl-]` (the German `+` key), `altgr-q` (`@`).
+    /// The app receives what the platform delivers for them on this OS.
+    #[track_caller]
+    pub fn press(&mut self, keys: &str) {
+        self.request(json!({"cmd": "press", "keys": keys}));
+        self.after(&format!("press {keys}"));
     }
 
     /// Types `text` one character at a time (`\n` is Enter).
