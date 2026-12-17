@@ -178,6 +178,19 @@ impl Spec {
             .unwrap_or_else(|| panic!("ui-spec has no colors.{token}"))
     }
 
+    /// A numeric `[motion]` token; panics on an unknown name.
+    pub fn motion_value(&self, key: &str) -> f32 {
+        let value = self
+            .raw
+            .get("motion")
+            .and_then(|m| m.get(key))
+            .unwrap_or_else(|| panic!("ui-spec has no motion.{key}"));
+        value
+            .as_float()
+            .or_else(|| value.as_integer().map(|i| i as f64))
+            .unwrap_or_else(|| panic!("motion.{key} is not a number")) as f32
+    }
+
     /// The terminal cell height in logical px at the default font: `metrics.terminal.cell_height` (the font's
     /// natural line height, AC-TYPE-10).
     pub fn terminal_line_px(&self) -> f32 {

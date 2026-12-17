@@ -170,6 +170,8 @@ pub fn new_context(backend: Backend) -> (HeadlessAppContext, Rc<RefCell<Vec<Stri
         );
         // The fixtures' reset times read in UTC ("resets Thu 09:00"), whatever the machine's zone.
         zookeepr_app::ui::clock::set_test_zone(cx, 0);
+        // A capture right after an open or a toggle reads the end state; the motion tests turn slides on.
+        zookeepr_app::ui::motion::set_test_slides(cx, false);
         cx.text_system()
             .add_fonts(super::fonts::embedded())
             .unwrap_or_else(|e| panic!("embedded fonts: {e}"));

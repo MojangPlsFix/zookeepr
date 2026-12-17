@@ -22,6 +22,7 @@ mod key;
 mod key_focus;
 mod launch;
 mod layout;
+mod motion;
 mod pal;
 mod pal_steps;
 mod palette;

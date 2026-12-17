@@ -13,11 +13,13 @@ use gpui::{
 };
 use zookeepr_proto::skill::{SkillState, SkillTarget};
 
+use crate::ui::motion::{Slide, open_offset};
 use crate::ui::{
     fonts::{mono_font, ui_font},
     test_ids::ui_id,
     theme,
 };
+use crate::vm::motion::OPEN_SLIDE_MS;
 use crate::vm::skills::{
     ABOUT, Body, Command, Page, PageKey, Row, Section, Stop, TITLE, display_path, status_label, target_harnesses,
     target_key, target_label,
@@ -66,6 +68,8 @@ pub enum SkillsEvent {
 pub struct SkillsView {
     page: Page,
     focus: FocusHandle,
+    /// The open slide (`motion.open_slide_ms`).
+    slide: Option<Slide>,
 }
 
 impl SkillsView {
@@ -74,7 +78,13 @@ impl SkillsView {
         Self {
             page,
             focus: cx.focus_handle(),
+            slide: None,
         }
+    }
+
+    /// The page opened: it slides in.
+    pub fn slide_in(&mut self, cx: &mut Context<Self>) {
+        self.slide = Slide::start(OPEN_SLIDE_MS, cx);
     }
 
     pub fn page(&self) -> &Page {
@@ -417,6 +427,7 @@ impl Render for SkillsView {
         let modal = div()
             .id("skills.page")
             .relative()
+            .top(px(-open_offset(self.slide.as_ref(), cx)))
             .w(px(WIDTH))
             .p(px(PADDING))
             .bg(theme::BG)

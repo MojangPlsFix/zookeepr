@@ -9,7 +9,6 @@ use zookeepr_proto::msg::TerminalInfo;
 
 use super::RootView;
 use crate::ui::status::Spinner;
-use crate::ui::window::AppConfig;
 use crate::vm::conn_state::Phase;
 use crate::vm::projects::tab_worktree;
 use crate::vm::resume;
@@ -143,10 +142,7 @@ impl RootView {
     /// the timer runs it alone steps the pose: a frame drawn at a step boundary before the timer's task has run
     /// (both are due at the same instant) would otherwise step it too, two steps for one (AC-STAT-06).
     pub(super) fn sync_spinner(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let config = cx
-            .try_global::<AppConfig>()
-            .is_some_and(|c| c.config().ui.reduce_motion);
-        let reduced = status_vm::reduce_motion(cx.reduce_motion(), config);
+        let reduced = crate::ui::motion::reduced(cx);
         let working_visible = self.session.as_ref().is_some_and(|s| {
             let strip = s
                 .tabs

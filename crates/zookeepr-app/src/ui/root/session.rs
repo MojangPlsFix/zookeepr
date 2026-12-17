@@ -136,6 +136,7 @@ impl RootView {
             editing: editing::Editing::default(),
             notice: None,
             spinner: Default::default(),
+            panel_slide: None,
             releases: Default::default(),
             lists,
             usage: None,
