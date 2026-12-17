@@ -698,6 +698,7 @@ fn ac_tabs_09_drawn_regions_match_the_hit_test_map() {
                 .sum();
             let layout = LayoutInput {
                 chrome: Chrome::Windows,
+                add: true,
                 label_width: None,
                 content,
                 active: None,

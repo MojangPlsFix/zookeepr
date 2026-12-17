@@ -49,6 +49,7 @@ zk_journey! {
         let emit = shell_exe(&inst, "zk-emit");
         let mut app = AppDriver::launch(&inst);
         connected(&mut app);
+        app.add_folder_project("proj");
         let a = new_shell_tab(&mut app);
         let mut slow = TestApp::connect_as(&inst, "cli");
         let s = slow.attach(&a, 100, 30, false);

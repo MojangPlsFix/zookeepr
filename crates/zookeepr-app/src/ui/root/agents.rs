@@ -6,6 +6,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui::{AppContext as _, Context, Entity, MouseButton, MouseMoveEvent, Subscription, Task, Window};
 
+use super::session::Focus;
 use super::{RootView, UiZoom};
 use crate::ui::agents::{AgentsView, AttentionView, PanelAgents, PanelEvent};
 use crate::ui::projects::ProjectsView;
@@ -46,6 +47,8 @@ pub(super) struct Lists {
     tick: Option<Task<()>>,
     /// The tab a notification click opens once the window it asked for is bound (tray-only, M3.U9).
     pub(super) toast_jump: Option<Target>,
+    /// What an `app.activate` or `focus_requested` names, shown once the window it asked for is bound (tray-only).
+    pub(super) focus_jump: Option<Focus>,
 }
 
 impl Lists {
@@ -62,6 +65,7 @@ impl Lists {
             jump: Jump::default(),
             tick: None,
             toast_jump: None,
+            focus_jump: None,
         }
     }
 }

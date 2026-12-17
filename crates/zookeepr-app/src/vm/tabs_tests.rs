@@ -303,6 +303,7 @@ fn ac_tabs_22_scroll_reveals_active_then_wheel_is_free() {
 fn layout(chrome: Chrome, label: Option<f32>, content: f32, width: f32) -> StripLayout {
     let input = LayoutInput {
         chrome,
+        add: true,
         label_width: label,
         content,
         active: None,
@@ -336,6 +337,33 @@ fn ac_tabs_07_add_follows_tabs_caption_at_right_end() {
     assert_eq!(l.label, Some(Span { x: 0.0, w: 80.0 }));
     assert_eq!(l.viewport, Span { x: 80.0, w: 364.0 });
     assert_eq!(l.add.x, 444.0);
+}
+
+/// AC-STATE-01: without a project the strip draws no `+`: the drag gap starts right after the tabs, and
+/// overflowing tabs get its square too.
+#[test]
+fn ac_state_01_no_project_strip_has_no_add() {
+    let input = |content| LayoutInput {
+        chrome: Chrome::Windows,
+        add: false,
+        label_width: None,
+        content,
+        active: None,
+    };
+    let l = input(364.0).layout(970.0, &mut Scroll::default());
+    assert_eq!(l.add, Span { x: 364.0, w: 0.0 });
+    assert_eq!(
+        l.drag,
+        Span {
+            x: 364.0,
+            w: 970.0 - 138.0 - 364.0
+        }
+    );
+    let l = input(2000.0).layout(970.0, &mut Scroll::default());
+    assert_eq!(l.viewport.w, 970.0 - 138.0 - MIN_DRAG_GAP);
+    let strip = TabStrip::new(StripInput { add: false, ..c3() });
+    assert!(!strip.add() && !strip.layout_input(None).add);
+    assert!(TabStrip::new(c3()).add());
 }
 
 #[test]

@@ -94,6 +94,7 @@ zk_journey! {
         let env: Vec<(String, String)> = Vec::new();
         let mut app = AppDriver::launch_env(&inst, &[], &env);
         connected(&mut app);
+        app.add_folder_project("proj");
         let tab = new_shell_tab(&mut app);
 
         j.step("window close: the tray menu is Open / Quit / Quit and stop all terminals", &["AC-TRAY-02"], || {
@@ -294,6 +295,7 @@ zk_journey! {
                 let mut app = AppDriver::launch_env(&inst, &[], &env);
                 let state = connected(&mut app);
                 assert_eq!(state["tray"]["host"], false, "{state:#}");
+                app.wait(json!({"path": "$.selected_worktree", "ne": null}));
                 new_shell_tab(&mut app);
                 let core = inst.daemon();
                 app.window_close();

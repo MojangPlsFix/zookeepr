@@ -66,7 +66,7 @@ fn ac_state_26_config_reloads_on_focus_and_by_action() {
     use zookeepr_app::ui::window::AppConfig;
     use zookeepr_app::vm::close::TrayHost;
     use zookeepr_app::vm::config::ConfigPaths;
-    use zookeepr_app::vm::palette::Mode;
+    use zookeepr_app::vm::palette::{Mode, Step};
     use zookeepr_app::vm::rail::{Distro, EnvState};
 
     case(
@@ -190,14 +190,10 @@ fn ac_state_26_config_reloads_on_focus_and_by_action() {
             focus(&mut cx);
             assert_eq!(file.reads(), start_reads + 1, "one read on the changed file");
             assert!(!arch(&mut cx), "hidden = [\"wsl:Arch\"] applied");
-            // 3: the new chord reaches its action (the new-tab chooser).
-            // `tab.new` opens the new-tab chooser, or with only a shell on PATH the shell tab itself.
-            let tabs = |cx: &mut gpui::HeadlessAppContext| cx.update(|cx| root.read(cx).tab_ids(cx).len());
-            let before = tabs(&mut cx);
+            // 3: the new chord reaches its action: `tab.new` without a project opens the add-project prompt (no
+            // terminals outside projects).
             keys(&mut cx, "ctrl-shift-y");
-            if !matches!(mode(&mut cx), Some(Mode::NewTab)) {
-                wait(&mut cx, "the new tab", &|r, cx| r.tab_ids(cx).len() > before);
-            }
+            assert_eq!(mode(&mut cx), Some(Mode::Text(Step::AddProject)));
             keys(&mut cx, "escape");
             // 4: focus with the file unchanged reads nothing.
             focus(&mut cx);
@@ -226,11 +222,12 @@ fn ac_state_26_config_reloads_on_focus_and_by_action() {
             });
             cx.run_until_parked();
             assert!(arch(&mut cx), "still listed");
-            let before = tabs(&mut cx);
             keys(&mut cx, "ctrl-shift-y");
-            if !matches!(mode(&mut cx), Some(Mode::NewTab)) {
-                wait(&mut cx, "the chord still works", &|r, cx| r.tab_ids(cx).len() > before);
-            }
+            assert_eq!(
+                mode(&mut cx),
+                Some(Mode::Text(Step::AddProject)),
+                "the chord still works"
+            );
             keys(&mut cx, "escape");
             for (_, pid) in cx.update(|cx| root.read(cx).bridge_pids()) {
                 kill_pid(pid);

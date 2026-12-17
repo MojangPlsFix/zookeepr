@@ -90,6 +90,7 @@ zk_journey! {
         let inst = j.instance(|b| b.virtual_clock());
         let mut app = AppDriver::launch(&inst);
         connected(&mut app);
+        app.add_folder_project("proj");
         let tab = new_shell_tab(&mut app);
         let mut before = inst.daemon();
         let spawn_lock = std::fs::OpenOptions::new()

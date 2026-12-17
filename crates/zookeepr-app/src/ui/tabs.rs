@@ -379,15 +379,17 @@ impl Render for Tabs {
             .label()
             .map(str::to_string)
             .map(|text| self.label(&text, zoom, cx));
-        let add = ui_id(
-            glyph(ADD_GLYPH, ICON_SMALL, theme::MUTED)
-                .id("tabs.add")
-                .size(px(ADD_BUTTON))
-                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.new_tab(cx)))
-                .tooltip(|_, cx| tooltip(TOOLTIP_NEW_TAB, cx)),
-            "tabs.add",
-        )
-        .into_any_element();
+        let add = self.model.add().then(|| {
+            ui_id(
+                glyph(ADD_GLYPH, ICON_SMALL, theme::MUTED)
+                    .id("tabs.add")
+                    .size(px(ADD_BUTTON))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.new_tab(cx)))
+                    .tooltip(|_, cx| tooltip(TOOLTIP_NEW_TAB, cx)),
+                "tabs.add",
+            )
+            .into_any_element()
+        });
         let drag = ui_id(self.caption.region(div().size_full(), chrome), "tabs.drag").into_any_element();
         let caption: Vec<AnyElement> = if chrome.caption_buttons() {
             let tooltips = TabStrip::caption_tooltips();
@@ -456,7 +458,7 @@ impl Render for Tabs {
                 .relative()
                 .size_full()
                 .child(place(layout.drag, drag))
-                .child(place(layout.add, add))
+                .children(add.map(|add| place(layout.add, add)))
                 .children(
                     layout
                         .caption

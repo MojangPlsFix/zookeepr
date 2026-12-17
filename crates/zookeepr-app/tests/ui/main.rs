@@ -13,6 +13,7 @@ mod copy;
 mod edit_modal;
 mod env_chooser;
 mod env_snapshot;
+mod env_switch;
 mod filter;
 mod grid;
 mod harness_selftest;

@@ -338,6 +338,40 @@ fn attach_routes_frames_and_detaches_overflow() {
     assert!(c.on_item(link, closed, 4).is_empty(), "already detached");
 }
 
+/// Leaving the environment (D8): every attached tab is closed and forgotten, its late frames dropped, and showing
+/// it again sends a fresh `terminal.attach`, whose paint fills the new mirror.
+#[test]
+fn detach_all_closes_every_stream_and_the_next_show_attaches_again() {
+    let (mut c, rx, link) = conn();
+    c.on_item(link, welcome(Persistence::Durable), 1);
+    for (n, id) in ["t_a", "t_b"].into_iter().enumerate() {
+        c.show(Some(id), (80, 24));
+        let req = methods(&sent(&rx)).last().map(|(req, _)| *req).unwrap();
+        c.on_item(link, ok(req, json!({"stream": 5 + n})), 2);
+    }
+    assert_eq!(c.detach_all(), ["t_b", "t_a"]);
+    let closed: Vec<u32> = sent(&rx)
+        .iter()
+        .filter(|f| f.kind() == Kind::Close)
+        .map(Frame::stream)
+        .collect();
+    assert_eq!(closed, [6, 5]);
+    assert_eq!((c.stream_of("t_a"), c.plan.attached().count()), (None, 0));
+    let late = Item::Stream {
+        stream: 6,
+        frame: StreamFrame::Data(b"x".to_vec()),
+    };
+    assert!(
+        c.on_item(link, late, 3).is_empty(),
+        "a closed stream's frames are dropped"
+    );
+    c.show(Some("t_b"), (80, 24));
+    assert_eq!(
+        methods(&sent(&rx)).last().map(|(_, m)| m.clone()),
+        Some(TERMINAL_ATTACH.to_owned())
+    );
+}
+
 #[test]
 fn attach_result_after_detach_closes_the_stream() {
     let (mut c, rx, link) = conn();

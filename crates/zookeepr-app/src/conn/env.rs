@@ -708,6 +708,24 @@ impl EnvConn {
         step.detach
     }
 
+    /// The window no longer shows this environment (another one is selected, or the window closed): every attached
+    /// tab is detached (`CLOSE`) and forgotten, so the next [`EnvConn::show`] attaches it again and its paint fills
+    /// a fresh mirror (D8: the app attaches only to the terminals it shows). Returns the tabs whose mirrors are to
+    /// be dropped.
+    pub fn detach_all(&mut self) -> Vec<String> {
+        let attached: Vec<String> = self.plan.attached().map(str::to_owned).collect();
+        for id in &attached {
+            if let Some(stream) = self.stream_of(id) {
+                self.streams.remove(&stream);
+                if let Some(wire) = self.wire() {
+                    wire.close(stream);
+                }
+            }
+            self.plan.forget(id);
+        }
+        attached
+    }
+
     fn attach(&mut self, id: &str, grid: (u16, u16)) {
         self.sync_grid(grid);
         let params = json!({ "id": id, "cols": grid.0, "rows": grid.1, "owner": true });

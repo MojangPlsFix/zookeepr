@@ -6,6 +6,8 @@
 
 use gpui::{AppContext as _, Context, Task, Window};
 
+use super::session::Focus;
+
 use super::{
     CORE_STOP, Chrome, Inbox, Incoming, Mirrors, ProjectsEvent, QuitProgress, QuitStop, RailAction, RootEvent,
     RootView, TabsEvent, Update, ViewInput, close_exited, record_stop, view_for,
@@ -98,6 +100,9 @@ impl RootView {
         let active = s.active.clone();
         self.select_tab(active, window, cx);
         self.refresh_tabs(window, cx);
+        if let Some(focus) = self.lists.focus_jump.take() {
+            self.show_focus(focus, window, cx);
+        }
         self.push_views(window, cx);
         self.finish_toast_jump(window, cx);
     }
@@ -125,13 +130,7 @@ impl RootView {
             }
             s.pending.clear();
             for conn in &mut s.envs {
-                let attached: Vec<String> = conn.plan.attached().map(str::to_owned).collect();
-                for id in attached {
-                    if let (Some(stream), Some(wire)) = (conn.stream_of(&id), conn.wire()) {
-                        wire.close(stream);
-                    }
-                    conn.plan.forget(&id);
-                }
+                conn.detach_all();
             }
         }
         self.push_hidden_views();
@@ -202,19 +201,13 @@ impl RootView {
                 }
             }
             Update::Stopped(result) => record_stop(s, env, result, cx),
+            // What it names is shown once the window it asks for is bound.
             Update::Activate(target) => {
-                if let Some(terminal) = target.terminal {
-                    s.active = Some(terminal.as_str().to_owned());
-                }
+                self.lists.focus_jump = Some(Focus::activate(env, target));
                 cx.emit(RootEvent::ShowWindow);
             }
             Update::FocusRequested(target) => {
-                if let Some(terminal) = target.terminal {
-                    s.active = Some(terminal.as_str().to_owned());
-                }
-                if let Some(project) = target.project {
-                    self.projects.update(cx, |p, cx| p.select(project.as_str(), cx));
-                }
+                self.lists.focus_jump = Some(Focus::requested(env, target));
                 cx.emit(RootEvent::ShowWindow);
             }
             Update::Failed(message) => eprintln!("zookeepr-app: {message}"),

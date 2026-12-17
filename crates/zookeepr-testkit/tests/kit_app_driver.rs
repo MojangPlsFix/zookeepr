@@ -51,6 +51,7 @@ fn tab_echo_hi_in_the_mirror_then_close() {
         "{bridges:?}"
     );
 
+    app.add_folder_project("proj");
     new_shell_tab(&mut app, 0);
     app.type_text("echo hi\n");
     app.wait(json!({"path": "$.screen", "contains": "hi"}));
@@ -256,6 +257,7 @@ fn repeated_keys_reach_the_shell_once_each() {
     let inst = Instance::builder().build();
     let mut app = AppDriver::launch(&inst);
     connected(&mut app);
+    app.add_folder_project("proj");
     new_shell_tab(&mut app, 0);
     app.type_text("echo zk-odd--home-3000\n");
     app.wait(json!({"path": "$.screen", "contains": "zk-odd--home-3000"}));
@@ -284,6 +286,7 @@ fn kill_and_relaunch_keeps_the_terminal() {
     let inst = Instance::builder().build();
     let mut app = AppDriver::launch(&inst);
     connected(&mut app);
+    app.add_folder_project("proj");
     let tab = new_shell_tab(&mut app, 0);
     app.type_text("echo before\n");
     app.wait(json!({"path": "$.screen", "contains": "before"}));

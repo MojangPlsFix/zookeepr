@@ -76,6 +76,10 @@ impl RootView {
                     let dismissed = self.dismiss_overlays(cx);
                     self.notice = None;
                     let Some(s) = self.session.as_mut() else { return };
+                    // The old environment's tabs are no longer shown: detached, their mirrors gone (D8). Back on
+                    // it, the visible tab attaches again and its paint brings its screen and scrollback.
+                    let freed = s.envs[s.selected].detach_all();
+                    s.mirrors.drop_ids(&freed);
                     s.selected = i;
                     s.active = None;
                     *s.tab_wire.borrow_mut() = s.envs[i].wire().cloned();
