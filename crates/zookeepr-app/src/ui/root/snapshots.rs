@@ -4,7 +4,7 @@
 //! boot rule reads the live-agent flag they hold (`vm/boot.rs`).
 
 use std::str::FromStr as _;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use gpui::Context;
 use zookeepr_proto::model::EnvId;
@@ -14,23 +14,18 @@ use crate::ui::window::AppConfig;
 use crate::vm::env_snapshot::{self, EnvKey};
 use crate::vm::rail::wsl_env_id;
 
-fn unix_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
-}
-
 impl RootView {
     /// Opens the snapshots of the environments from index `from` on (those added since the last call) and seeds
     /// their connections from them; a missing or outdated file is written at once (`envs/native.json` after the
     /// first start, AC-PERSIST-24). Without a store (fixtures, tests) there are no snapshots.
     pub(super) fn open_snapshots(&mut self, from: usize, cx: &mut Context<Self>) {
+        let now_ms = self.clock.unix_ms();
         let (Some(store), Some(s)) = (&self.store, self.session.as_mut()) else {
             return;
         };
         let distros = cx.try_global::<AppConfig>().map_or(&[][..], AppConfig::distros);
         let snapshots = s.snapshots.get_or_insert_with(Default::default);
-        let secs = unix_ms() / 1000;
+        let secs = now_ms / 1000;
         for (conn, stale) in s.envs.iter_mut().zip(s.stale.iter_mut()).skip(from) {
             let guid = distros
                 .iter()
@@ -51,7 +46,7 @@ impl RootView {
                 *stale = true;
             }
         }
-        for problem in snapshots.flush(unix_ms()) {
+        for problem in snapshots.flush(now_ms) {
             eprintln!("zookeepr-app: ERROR {problem}");
         }
     }
@@ -81,10 +76,11 @@ impl RootView {
 
     /// Writes every snapshot that changed since its last write.
     pub(super) fn flush_snapshots(&mut self) {
+        let now_ms = self.clock.unix_ms();
         let Some(s) = self.session.as_mut() else { return };
         s.snapshot_task = None;
         let Some(snapshots) = s.snapshots.as_mut() else { return };
-        for problem in snapshots.flush(unix_ms()) {
+        for problem in snapshots.flush(now_ms) {
             eprintln!("zookeepr-app: ERROR {problem}");
         }
     }

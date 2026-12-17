@@ -8,12 +8,12 @@
 #   ci/agent.sh done SLOT         delete the worktree, its target/ and the slot's Windows clone (the branch stays
 #                                 until merged; `git branch -D agent/SLOT` after the merge)
 #   ci/agent.sh list              slots in use, their branch, size and changed files
-# Slots: s1..s8. TMPDIR lives beside the worktrees, not in one: tests that create git repos under TMPDIR must not
+# Slots: s1..s12. TMPDIR lives beside the worktrees, not in one: tests that create git repos under TMPDIR must not
 # find the worktree's repository above them.
 set -euo pipefail
 repo=$(git -C "$(dirname "$0")/.." rev-parse --show-toplevel)
 root=$(dirname "$repo")/zk-wt
-slots=(s1 s2 s3 s4 s5 s6 s7 s8)
+slots=(s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12)
 
 slot_ok() { [[ " ${slots[*]} " == *" $1 "* ]] || { echo "agent: slot must be one of ${slots[*]}" >&2; exit 64; }; }
 
