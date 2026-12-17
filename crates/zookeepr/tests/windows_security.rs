@@ -27,7 +27,10 @@ fn elevated_daemon_refused_unless_allowed() {
     let mut allowed = serve(&inst, "1");
     let end = Instant::now() + Duration::from_secs(15);
     while !inst.daemon_lock_held() {
-        assert!(allowed.try_wait().expect("try_wait").is_none(), "the allowed daemon exited");
+        assert!(
+            allowed.try_wait().expect("try_wait").is_none(),
+            "the allowed daemon exited"
+        );
         assert!(Instant::now() < end, "the allowed daemon never served");
         std::thread::sleep(Duration::from_millis(20));
     }

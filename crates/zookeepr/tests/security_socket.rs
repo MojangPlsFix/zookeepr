@@ -122,7 +122,11 @@ fn foreign_peer_uid_refused_on_the_real_socket() {
     assert!(!gets_welcome(&mut sock), "a foreign-uid peer must not receive welcome");
     let end = Instant::now() + DEADLINE;
     while !daemon.log().contains("peer_uid_mismatch") {
-        assert!(Instant::now() < end, "core.log never recorded peer_uid_mismatch:\n{}", daemon.log());
+        assert!(
+            Instant::now() < end,
+            "core.log never recorded peer_uid_mismatch:\n{}",
+            daemon.log()
+        );
         std::thread::sleep(Duration::from_millis(20));
     }
 }
@@ -155,11 +159,19 @@ fn other_uid_refused_by_peercred() {
         .expect("run the other-uid child");
     let _ = std::fs::remove_dir_all(&copy_dir);
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(out.status.success(), "{stdout} / {}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{stdout} / {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     assert!(stdout.contains("refused") && !stdout.contains("welcome"), "{stdout}");
     let end = Instant::now() + DEADLINE;
     while !daemon.log().contains("peer_uid_mismatch") {
-        assert!(Instant::now() < end, "core.log never recorded peer_uid_mismatch:\n{}", daemon.log());
+        assert!(
+            Instant::now() < end,
+            "core.log never recorded peer_uid_mismatch:\n{}",
+            daemon.log()
+        );
         std::thread::sleep(Duration::from_millis(20));
     }
     // The daemon still serves its own user.
