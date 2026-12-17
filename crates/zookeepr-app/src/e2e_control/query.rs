@@ -77,6 +77,11 @@ impl Driver {
                         .iter()
                         .filter_map(|x| p.items().get(x.index).map(|item| item.id.as_ref()))
                         .collect::<Vec<_>>(),
+                    "ends": p
+                        .results()
+                        .iter()
+                        .filter_map(|x| p.items().get(x.index).map(|item| item.end.as_deref()))
+                        .collect::<Vec<_>>(),
                     "selected": p.selected().map(|item| item.id.as_ref()),
                     "path": p.mode().path(),
                     "error": p.error(),

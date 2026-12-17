@@ -1,8 +1,8 @@
 //! E2E-07 · Worktree removal refusals and timeout, M2 slice: the refusals for the main checkout, a locked and a
 //! dirty worktree (CLI and the app's remove dialog), the bounded exit wait held open by
 //! `ZOOKEEPR_TEST_HOLD=worktree.remove.wait_exit` until the virtual clock passes it, the successful forced removal
-//! after the release, branch handling and no automatic cleanup. The caller-inside case through an agent (step 2,
-//! AC-CLI-43) and the missing worktree on resume (step 7, AC-RESUME-12) join with M3.
+//! after the release, branch handling and no automatic cleanup. `e2e_07_caller_inside_and_missing_on_resume` (M3)
+//! adds the caller-inside case through a fake agent (step 2) and the missing worktree on resume (step 7).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -255,6 +255,67 @@ zk_journey! {
                 assert!(shim_runs(&inst, words).is_empty(), "{words:?} never runs");
             }
             assert_eq!(shim_runs(&inst, &["worktree", "remove"]).len(), 3, "only the three removals asked for");
+        });
+    }
+}
+
+/// The record state of terminal `t` in `workspace.json`.
+fn record_state(inst: &zookeepr_testkit::Instance, t: &str) -> Value {
+    inst.workspace_json()
+        .and_then(|w| w["terminals"].as_array().and_then(|ts| ts.iter().find(|r| r["id"] == t).cloned()))
+        .map_or(Value::Null, |r| r["state"].clone())
+}
+
+zk_journey! {
+    id = "E2E-07", milestone = "M3", platforms = "linux,windows", tier = "fast",
+    fn e2e_07_caller_inside_and_missing_on_resume(j) {
+        let inst = j.instance(|b| b.git_fixture().fake_harnesses(&["claude"]));
+        let repo = Repo::builder(&inst).origin("app", |o| o.commits("main", 2)).clone("app").build();
+        inst.fake().plan("[default]\nscript = \"hold.zkfake\"\n");
+        inst.fake().script("hold.zkfake", "print ready\nwait ctl\nwait ctl\n");
+        ok(&inst, &["project", "add", s(&repo.root)]);
+        let busy = ok(&inst, &["worktree", "create", "wt-busy", "--project", "app", "--agent", "claude"]);
+        let (busy_id, busy_path) = (id_of(&busy["worktree"]), path_of(&busy["worktree"]));
+        let agent = busy["agent_terminal"].as_str().must("agent_terminal").to_owned();
+        let pid_of = |t: &str| -> u64 {
+            wait_for("the fake launch", PATIENCE, || {
+                inst.fake().launches().into_iter().find(|l| l["env"]["ZOOKEEPR_TERMINAL_ID"] == t)
+            })["pid"]
+                .as_u64()
+                .must("pid")
+        };
+        let pid = pid_of(&agent);
+
+        j.step("caller inside: the agent's own `worktree remove current --force` is refused", &["AC-CLI-43"], || {
+            let before = snapshot(&repo, &busy_path);
+            inst.fake().ctl(pid).send("cli worktree remove current --force");
+            let call = wait_for("the agent's remove", PATIENCE, || inst.fake().cli_calls(pid).first().cloned());
+            let envelope: Value = serde_json::from_str(call["stdout"].as_str().must("stdout")).must("envelope");
+            assert_eq!((&call["exit"], &envelope["error"]["code"]), (&json!(1), &json!("caller_inside")), "{call}");
+            assert_unchanged(&before, &repo, &busy_path, "caller inside");
+            assert!(shim_runs(&inst, &["worktree", "remove"]).is_empty());
+            let listed = ok(&inst, &["terminal", "list"]);
+            let row = listed.as_array().must("terminals").iter().find(|t| t["id"] == agent.as_str()).must("agent").clone();
+            assert_eq!(row["running"], true, "the caller keeps running: {row}");
+            assert!(ok(&inst, &["worktree", "list", "--project", "app"]).to_string().contains(&busy_id));
+        });
+
+        j.step("missing worktree on resume: its terminals stop, nothing spawns", &["AC-RESUME-12"], || {
+            let shell = ok(&inst, &["terminal", "new", "--cwd", s(&busy_path)])["id"].as_str().must("id").to_owned();
+            let launches = inst.fake().launches().len();
+            let mut daemon = inst.daemon();
+            daemon.kill9();
+            daemon.wait_exit(PATIENCE);
+            wait_for("wt-busy deleted outside zookeepr", PATIENCE, || std::fs::remove_dir_all(&busy_path).ok());
+            inst.start_daemon_direct();
+            for t in [&agent, &shell] {
+                wait_for(&format!("{t} stopped"), PATIENCE, || {
+                    (record_state(&inst, t) == json!({"type": "stopped", "reason": "worktree_missing"})).then_some(())
+                });
+            }
+            assert_eq!(inst.fake().launches().len(), launches, "nothing spawns");
+            let listed = ok(&inst, &["terminal", "list"]);
+            assert!(listed.as_array().must("terminals").iter().all(|t| t["running"] == false), "{listed}");
         });
     }
 }
