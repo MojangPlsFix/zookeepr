@@ -1,7 +1,7 @@
 //! The palette and its steps: opening and closing it, the chooser steps (`New worktree…`, `Go to project…`),
 //! their picks and commands, and the `Add project…` path step.
 
-use gpui::{AppContext as _, Context, Focusable as _, Window};
+use gpui::{AppContext as _, Context, FocusHandle, Focusable as _, Window};
 use zookeepr_proto::worktree::Branches;
 
 use super::{RootEvent, RootView, not_connected};
@@ -177,22 +177,41 @@ impl RootView {
         cx.notify();
     }
 
-    /// Before a palette or dialog opens over nothing: whether its invoker is the focused tree.
+    /// Before a palette or dialog opens over nothing: its invoker, the chrome focus stop that has focus (`None`
+    /// for the terminal).
     pub(super) fn note_invoker(&mut self, window: &Window, cx: &Context<Self>) {
         if self.palette.is_none() && self.dialog.is_none() && self.skills.is_none() {
-            self.overlay_from_tree = self.projects.read(cx).is_focused(window);
+            self.invoker = self.chrome_focus(window, cx);
         }
     }
 
-    /// Focus back to the invoker of the closed palette or dialog: the tree it was opened from, else the terminal.
+    /// The focused chrome stop (a rail button, the tree, a tab, …); `None` while the terminal or nothing has focus.
+    pub(super) fn chrome_focus(&self, window: &Window, cx: &gpui::App) -> Option<FocusHandle> {
+        let focused = window.focused(cx)?;
+        let terminal = self
+            .active_tab()
+            .and_then(|id| self.terminal_view(id))
+            .is_some_and(|view| view.focus_handle(cx) == focused);
+        (!terminal && focused != self.focus).then_some(focused)
+    }
+
+    /// Focus back to `invoker` (AC-TERM-08, AC-KEY-07) while it is still drawn, else to the terminal.
+    pub(super) fn refocus(&mut self, invoker: Option<FocusHandle>, window: &mut Window, cx: &mut Context<Self>) {
+        match invoker.filter(|handle| handle.is_rendered(window)) {
+            Some(handle) => window.focus(&handle, cx),
+            None => self.focus_terminal(window, cx),
+        }
+    }
+
+    /// Focus back to the invoker of the closed palette or dialog: the chrome stop it was opened from, else the
+    /// terminal.
     pub(super) fn restore_invoker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // A palette opened over the Agent skills page (a distro start) returns to the page.
         if let Some(page) = &self.skills {
             window.focus(&page.focus_handle(cx), cx);
-        } else if std::mem::take(&mut self.overlay_from_tree) {
-            self.projects.update(cx, |p, cx| p.refocus(window, cx));
         } else {
-            self.focus_terminal(window, cx);
+            let invoker = self.invoker.take();
+            self.refocus(invoker, window, cx);
         }
     }
 
@@ -231,7 +250,7 @@ impl RootView {
         self.dialog = None;
         self.usage = None;
         self.drop_edit_modal();
-        self.overlay_from_tree = false;
+        self.invoker = None;
         if open {
             cx.notify();
         }

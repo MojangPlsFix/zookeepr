@@ -15,7 +15,7 @@ use crate::ui::{
     fonts::ui_font,
     root::UiZoom,
     tabs::tooltip,
-    test_ids::ui_id,
+    test_ids::{ui_focus_id, ui_id},
     text_input::{TextInput, TextInputEvent, TextInputStyle},
     theme,
 };
@@ -54,7 +54,7 @@ impl EventEmitter<SearchEvent> for PanelSearch {}
 
 impl PanelSearch {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| TextInput::new(PLACEHOLDER, TextInputStyle::field(), cx));
+        let input = cx.new(|cx| TextInput::new(PLACEHOLDER, TextInputStyle::field(), cx).tab_stop());
         cx.subscribe(&input, |_, input, _: &TextInputEvent, cx| {
             cx.emit(SearchEvent::Changed(input.read(cx).text().to_owned()));
             cx.notify();
@@ -134,9 +134,10 @@ impl Render for PanelSearch {
             .text_size(px(zoom.scaled(TEXT_SIZE)))
             .on_key_down(cx.listener(Self::key_down))
             .child(icon)
-            .child(ui_id(
+            .child(ui_focus_id(
                 div().flex_1().min_w_0().child(self.input.clone()),
                 "panel.filter.input",
+                focused,
             ));
         let field = if focused {
             field

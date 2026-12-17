@@ -8,10 +8,15 @@
 
 use gpui::{
     ClickEvent, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Toggled, Window, div,
+    px,
 };
 
-use crate::ui::{fonts::ui_font, test_ids::ui_id, theme};
+use crate::ui::{
+    fonts::ui_font,
+    test_ids::{ui_focus_id, ui_id},
+    theme,
+};
 use crate::vm::close::{Button, Dialog, DialogKey, DialogState, Resolution};
 
 // `metrics.dialog.*`.
@@ -92,7 +97,7 @@ impl ConfirmView {
 
     /// The checkbox row (`dialog.option`): a `line_strong` square (`fg_strong` while focused) with the check when
     /// checked, then its label.
-    fn option(&self, label: String, cx: &mut Context<Self>) -> impl IntoElement {
+    fn option(&self, label: String, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.state.focus() == Button::Option;
         let mark = div()
             .size(px(OPTION_BOX))
@@ -106,9 +111,16 @@ impl ConfirmView {
             .text_size(px(CHECK_SIZE))
             .text_color(theme::FG_STRONG)
             .children(self.state.checked().then(|| CHECK_GLYPH.to_string()));
-        ui_id(
+        ui_focus_id(
             div()
                 .id("dialog.option")
+                .role(Role::CheckBox)
+                .aria_label(SharedString::from(label.clone()))
+                .aria_toggled(if self.state.checked() {
+                    Toggled::True
+                } else {
+                    Toggled::False
+                })
                 .mt(px(OPTION_MARGIN_TOP))
                 .flex()
                 .items_center()
@@ -116,10 +128,11 @@ impl ConfirmView {
                 .text_size(px(BODY_SIZE))
                 .line_height(px(LINE_HEIGHT))
                 .text_color(theme::FG)
-                .child(mark)
+                .child(ui_id(mark, "dialog.option.box"))
                 .child(SharedString::from(label))
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle(cx))),
             "dialog.option",
+            focused && self.focus.is_focused(window),
         )
     }
 
@@ -129,7 +142,7 @@ impl ConfirmView {
         }
     }
 
-    fn button(&self, button: Button, cx: &mut Context<Self>) -> impl IntoElement {
+    fn button(&self, button: Button, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (id, label, ink) = match button {
             Button::Cancel | Button::Option => (
                 "dialog.btn:cancel",
@@ -160,9 +173,11 @@ impl ConfirmView {
         } else {
             ink
         };
-        ui_id(
+        ui_focus_id(
             div()
                 .id(id)
+                .role(Role::Button)
+                .aria_label(label.clone())
                 .h(px(BUTTON_HEIGHT))
                 .px(px(BUTTON_PADDING_X))
                 .flex()
@@ -175,6 +190,7 @@ impl ConfirmView {
                 .child(label)
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.activate(button, cx))),
             id,
+            focused && self.focus.is_focused(window),
         )
     }
 }
@@ -188,7 +204,7 @@ impl Focusable for ConfirmView {
 }
 
 impl Render for ConfirmView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let title = ui_id(
             div()
                 .font(ui_font(TITLE_WEIGHT))
@@ -212,17 +228,21 @@ impl Render for ConfirmView {
             .flex()
             .justify_end()
             .gap(px(BUTTONS_GAP))
-            .child(self.button(Button::Cancel, cx))
+            .child(self.button(Button::Cancel, window, cx))
             .children(
                 self.dialog
                     .alternate
                     .is_some()
-                    .then(|| self.button(Button::Alternate, cx)),
+                    .then(|| self.button(Button::Alternate, window, cx)),
             )
-            .child(self.button(Button::Confirm, cx));
-        let option = self.dialog.option.clone().map(|label| self.option(label, cx));
+            .child(self.button(Button::Confirm, window, cx));
+        let option = self.dialog.option.clone().map(|label| self.option(label, window, cx));
+        // Title and body are the dialog's accessible name and description (AC-A11Y-08).
         let dialog = div()
             .id("dialog")
+            .role(Role::AlertDialog)
+            .aria_label(SharedString::from(self.dialog.title.clone()))
+            .aria_description(SharedString::from(self.dialog.body.clone()))
             .w(px(WIDTH))
             .p(px(PADDING))
             .bg(theme::BG)

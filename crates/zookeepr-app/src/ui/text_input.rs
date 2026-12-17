@@ -13,8 +13,9 @@ use gpui::{
     ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, Hsla,
     InspectorElementId, InteractiveElement as _, IntoElement, InvalidKeystrokeError, KeyBinding,
     KeyBindingContextPredicate, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad,
-    ParentElement as _, Pixels, Point, Render, ShapedLine, SharedString, Style, Styled as _, TextAlign, TextRun,
-    UTF16Selection, UnderlineStyle, Window, actions, div, fill, point, px, relative, size,
+    ParentElement as _, Pixels, Point, Render, Role, ShapedLine, SharedString, StatefulInteractiveElement as _, Style,
+    Styled as _, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, actions, div, fill, point,
+    prelude::FluentBuilder as _, px, relative, size,
 };
 
 use crate::ui::theme;
@@ -132,6 +133,8 @@ pub struct TextInput {
     focus_handle: FocusHandle,
     edit: TextEdit,
     placeholder: SharedString,
+    /// The accessible name (AC-A11Y-08); the placeholder stands in without one.
+    name: Option<SharedString>,
     style: TextInputStyle,
     /// Horizontal scroll of the text inside the field, set at paint to keep the caret visible.
     scroll_x: Pixels,
@@ -148,12 +151,25 @@ impl TextInput {
             focus_handle: cx.focus_handle(),
             edit: TextEdit::default(),
             placeholder: placeholder.into(),
+            name: None,
             style,
             scroll_x: px(0.0),
             last_layout: None,
             last_bounds: None,
             is_selecting: false,
         }
+    }
+
+    /// Names the field for assistive technology (`Name`, `Hex colour`).
+    pub fn named(mut self, name: impl Into<SharedString>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+
+    /// Makes the field a stop of the chrome Tab cycle (the panel filter, AC-A11Y-04).
+    pub fn tab_stop(mut self) -> Self {
+        self.focus_handle = self.focus_handle.tab_stop(true);
+        self
     }
 
     pub fn text(&self) -> &str {
@@ -397,6 +413,11 @@ impl Focusable for TextInput {
 impl Render for TextInput {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
+            .id("text_input")
+            .role(Role::TextInput)
+            .aria_label(self.name.clone().unwrap_or_else(|| self.placeholder.clone()))
+            .when(self.name.is_some(), |d| d.aria_placeholder(self.placeholder.clone()))
+            .aria_value(SharedString::from(self.edit.content().to_owned()))
             .flex()
             .w_full()
             .min_w_0()

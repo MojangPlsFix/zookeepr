@@ -6,7 +6,7 @@ use zookeepr_app::ui::root::RootEvent;
 
 use crate::harness::{Backend, Spec, case, ids::Rect};
 use crate::layout::metric;
-use crate::panel::{App, focus_next, open_root, state_dir};
+use crate::panel::{App, open_root, state_dir};
 
 fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
     Rect { x, y, w, h }
@@ -102,10 +102,12 @@ fn ac_state_02_add_project_opens_the_path_prompt_by_click_and_by_enter() {
             assert_eq!(shot.bounds_of("palette").y, metric("palette", "top"));
             assert!(events(&app).is_empty());
 
-            // Escape closes it and sends nothing; Tab then Enter on the focused action opens it again.
+            // Escape closes it, sends nothing and returns focus to the action that opened it (AC-KEY-07); Enter
+            // on it opens it again.
             app.driver.keys("escape");
-            app.driver.capture().assert_absent("palette");
-            focus_next(&mut app.driver);
+            let shot = app.driver.capture();
+            shot.assert_absent("palette");
+            assert_eq!(shot.focus(), Some("panel.tree.add_project"));
             app.driver.keys("enter");
             assert!(app.driver.capture().has_id("palette"));
             app.driver.keys("escape");

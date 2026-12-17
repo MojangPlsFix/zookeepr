@@ -419,9 +419,11 @@ pub struct RootView {
     start_prompt: Option<StartPrompt>,
     /// The panel notice's action (`Start Arch`).
     notice_focus: FocusHandle,
-    /// The open palette or dialog was opened from the focused tree: closing it returns focus to the tree, with
-    /// its cursor, instead of the terminal (AC-KEY-07, AC-PAL-11).
-    overlay_from_tree: bool,
+    /// The panel toggle of the panel head (`panel.head.hide`) or, while disconnected, of the strip.
+    tool_focus: FocusHandle,
+    /// The chrome focus stop the open palette or dialog was opened from (the tree, a rail button, …): closing it
+    /// returns focus there, the tree with its cursor, instead of the terminal (AC-KEY-07, AC-PAL-11).
+    invoker: Option<FocusHandle>,
     /// The [`AppConfig::generation`] the keymap and the rail were built from; `None` without the global.
     config_generation: Option<u64>,
     _config: Option<Subscription>,

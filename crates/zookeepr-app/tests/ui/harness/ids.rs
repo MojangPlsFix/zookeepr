@@ -56,6 +56,8 @@ pub struct IdBox {
     /// Prepaint order (z-order proxy: later paints over earlier).
     pub order: usize,
     pub visible: bool,
+    /// The element holds keyboard focus (recorded by `ui_focus_id`).
+    pub focused: bool,
 }
 
 /// Grammar check: `<region>.<part>[.<sub>…][:<key>]`, lower-case ASCII before the first `:`; the key is free.
@@ -99,6 +101,7 @@ impl IdBox {
                 },
                 order: r.order,
                 visible: r.visible,
+                focused: r.focused,
             })
             .collect()
     }
@@ -136,6 +139,18 @@ impl Shot {
         let mut tabs = self.ids_matching("tabs.tab:");
         tabs.sort_by(|a, b| a.bounds.x.total_cmp(&b.bounds.x));
         tabs
+    }
+
+    /// The focus stop holding keyboard focus (TEST-PLAN §3.6 `Shot.focus`); `None` when focus is elsewhere (the
+    /// terminal). Fails the frame when two stops claim it.
+    pub fn focus(&self) -> Option<&str> {
+        let focused: Vec<&str> = self.ids.iter().filter(|b| b.focused).map(|b| b.id.as_str()).collect();
+        assert!(
+            focused.len() <= 1,
+            "{}: several focused stops {focused:?}",
+            self.scenario
+        );
+        focused.first().copied()
     }
 
     pub fn has_id(&self, id: &str) -> bool {
@@ -244,6 +259,7 @@ mod tests {
             bounds: Default::default(),
             order: 0,
             visible: true,
+            focused: false,
         };
         IdBox::from_records("t", vec![record.clone(), record]);
     }

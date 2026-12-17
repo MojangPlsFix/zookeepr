@@ -271,7 +271,8 @@ fn ac_tree_12_plus_opens_new_worktree_for_that_project() {
 }
 
 /// AC-PANEL-16: the header's `+` draws nothing at rest, appears while the header is hovered and while it has
-/// keyboard focus (Shift+Tab from the tree), and runs Add project on a click or Enter.
+/// keyboard focus, and runs Add project on a click or Enter. It is no Tab stop (FIXTURES §7.2.1 goes Attention →
+/// tree): keyboard focus comes back to it when the Add project prompt it opened is cancelled (AC-KEY-07).
 #[test]
 fn ac_panel_16_header_add_shows_on_hover_and_keyboard_focus() {
     case(
@@ -308,17 +309,20 @@ fn ac_panel_16_header_add_shows_on_hover_and_keyboard_focus() {
                 .cx
                 .update_window(app.driver.window, |_, window, cx| window.focus_prev(cx))
                 .expect("window open");
+            assert_ne!(app.driver.capture().focus(), Some(HEADER_ADD), "no Tab stop");
+
+            app.driver.hover(HEADER).click(HEADER_ADD);
+            assert!(add_step(&app), "a click runs Add project");
+            app.driver.hover(&row(W_FIX)).keys("escape");
             assert!(!tree_focused(&mut app));
             let shot = app.driver.capture();
+            assert_eq!(shot.focus(), Some(HEADER_ADD), "Escape returns focus to the `+`");
             if pixels {
                 assert!(muted_glyph(&shot, HEADER_ADD), "shown with keyboard focus");
             }
             app.driver.keys("enter");
             assert!(add_step(&app), "Enter runs Add project");
             app.driver.keys("escape");
-
-            app.driver.hover(HEADER).click(HEADER_ADD);
-            assert!(add_step(&app), "a click runs Add project");
         },
     );
 }

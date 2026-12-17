@@ -58,6 +58,8 @@ pub const PANEL_TOGGLE_GLYPH: char = '\u{ebf3}';
 pub const TOOLTIP_CLOSE_TAB: &str = "Close tab  Ctrl+Shift+W";
 pub const TOOLTIP_NEW_TAB: &str = "New tab  Ctrl+Shift+T";
 pub const TOOLTIP_SHOW_PANEL: &str = "Show panel  Ctrl+Shift+B";
+/// `panel.head.hide` (AC-PANEL-02); the panel head shares the strip's toggle glyph.
+pub const TOOLTIP_HIDE_PANEL: &str = "Hide panel  Ctrl+Shift+B";
 pub const TOOLTIP_MINIMIZE: &str = "Minimize";
 pub const TOOLTIP_MAXIMIZE: &str = "Maximize";
 pub const TOOLTIP_CLOSE: &str = "Close";
@@ -738,6 +740,15 @@ impl TabStrip {
                 .find(|(i, _)| self.tabs[*i].active)
                 .map(|(i, span)| (self.tabs[*i].id.clone(), *span)),
         }
+    }
+
+    /// [`TabStrip::layout_input`] bringing the keyboard-focused tab `focused` into view instead of the active one.
+    pub fn layout_input_revealing(&self, label_width: Option<f32>, focused: &str) -> LayoutInput {
+        let mut input = self.layout_input(label_width);
+        if let Some((i, span)) = self.spans().into_iter().find(|(i, _)| self.tabs[*i].id == focused) {
+            input.active = Some((self.tabs[i].id.clone(), span));
+        }
+        input
     }
 
     /// The pointer entered (`hovered`) or left tab `id`. Leaving a tab clears only that tab, so a late leave

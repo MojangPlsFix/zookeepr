@@ -14,7 +14,7 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, Bounds, Context, FontWeight, HighlightStyle, InteractiveElement as _, IntoElement, MouseButton,
-    MouseDownEvent, MouseMoveEvent, ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _,
+    MouseDownEvent, MouseMoveEvent, ParentElement as _, Pixels, Role, SharedString, StatefulInteractiveElement as _,
     Styled as _, StyledText, Window, canvas, div, linear_color_stop, linear_gradient, prelude::FluentBuilder as _, px,
 };
 
@@ -22,7 +22,7 @@ use crate::ui::{
     edit_modal::{Drag, EditModal, FIELD_HEIGHT, ICON_BOX, SMALL_SIZE, glyph},
     fonts::{mono_font, ui_font},
     tabs::tooltip,
-    test_ids::ui_id,
+    test_ids::{ui_focus_id, ui_id},
     theme::{self, Color},
 };
 use crate::vm::edit::{Hsv, Outcome, Stop};
@@ -122,12 +122,15 @@ fn outlined(cell: gpui::Stateful<gpui::Div>, current: bool, focused: bool) -> gp
 /// The Icon and Colour rows.
 pub fn rows(modal: &EditModal, window: &Window, cx: &mut Context<EditModal>) -> AnyElement {
     let edit = modal.edit();
-    let keyboard = modal.focus_handle_for_rows().is_focused(window) && window.last_input_was_keyboard();
+    // (ring, focused): the keyboard ring is drawn, the row holds keyboard focus (the walk records it).
+    let has = modal.focus_handle_for_rows().is_focused(window);
+    let keyboard = has && window.last_input_was_keyboard();
+    let on = |stop: Stop| (keyboard && edit.focus() == stop, has && edit.focus() == stop);
     let icons = match edit.glyphs() {
         Some(_) => glyph_view(modal, window, cx),
-        None => icon_grid(modal, keyboard && edit.focus() == Stop::Icons, cx),
+        None => icon_grid(modal, on(Stop::Icons), cx),
     };
-    let colours = colour_row(modal, keyboard && edit.focus() == Stop::Colors, cx);
+    let colours = colour_row(modal, on(Stop::Colors), cx);
     let picker = edit.picker().map(|hsv| colour_picker(modal, hsv, window, cx));
     div()
         .flex()
@@ -139,7 +142,7 @@ pub fn rows(modal: &EditModal, window: &Window, cx: &mut Context<EditModal>) -> 
         .into_any_element()
 }
 
-fn icon_grid(modal: &EditModal, focused: bool, cx: &mut Context<EditModal>) -> AnyElement {
+fn icon_grid(modal: &EditModal, (focused, has): (bool, bool), cx: &mut Context<EditModal>) -> AnyElement {
     let edit = modal.edit();
     let current = edit.current_cell();
     let cursor = edit.grid_cursor();
@@ -152,6 +155,9 @@ fn icon_grid(modal: &EditModal, focused: bool, cx: &mut Context<EditModal>) -> A
         let id = format!("modal.icon:{name}");
         let cell = div()
             .id(SharedString::from(id.clone()))
+            .role(Role::Button)
+            .aria_label(*name)
+            .aria_selected(at == current)
             .h(px(CELL_HEIGHT))
             .flex()
             .items_center()
@@ -171,11 +177,15 @@ fn icon_grid(modal: &EditModal, focused: bool, cx: &mut Context<EditModal>) -> A
                 let outcome = this.edit.click_icon(at);
                 this.after(outcome, window, cx);
             }));
-        grid = grid.child(ui_id(outlined(cell, at == current, focused && at == cursor), id));
+        let cell = outlined(cell, at == current, focused && at == cursor);
+        grid = grid.child(ui_focus_id(cell, id, has && at == cursor));
     }
     let custom = edit.custom_cell();
     let cell = div()
         .id("modal.icon.custom")
+        .role(Role::Button)
+        .aria_label(CUSTOM_ICON)
+        .aria_selected(current == custom)
         .col_span(CUSTOM_SPAN)
         .h(px(CELL_HEIGHT))
         .flex()
@@ -187,9 +197,10 @@ fn icon_grid(modal: &EditModal, focused: bool, cx: &mut Context<EditModal>) -> A
             let outcome = this.edit.click_icon(custom);
             this.after(outcome, window, cx);
         }));
-    grid = grid.child(ui_id(
+    grid = grid.child(ui_focus_id(
         outlined(cell, current == custom, focused && cursor == custom),
         "modal.icon.custom",
+        has && cursor == custom,
     ));
     div()
         .flex()
@@ -302,18 +313,21 @@ fn glyph_view(modal: &EditModal, window: &Window, cx: &mut Context<EditModal>) -
         .flex()
         .flex_col()
         .child(label("modal.label:icon", back))
-        .child(ui_id(search, "modal.glyph_search"))
+        .child(ui_focus_id(search, "modal.glyph_search", focused))
         .child(ui_id(list, "modal.glyphs"))
         .into_any_element()
 }
 
-fn colour_row(modal: &EditModal, focused: bool, cx: &mut Context<EditModal>) -> AnyElement {
+fn colour_row(modal: &EditModal, (focused, has): (bool, bool), cx: &mut Context<EditModal>) -> AnyElement {
     let edit = modal.edit();
     let current = edit.current_swatch();
     let cursor = edit.swatch_cursor();
-    let cell = |id: String, at: usize, cx: &mut Context<EditModal>| {
+    let cell = |id: String, name: SharedString, at: usize, cx: &mut Context<EditModal>| {
         div()
             .id(SharedString::from(id))
+            .role(Role::Button)
+            .aria_label(name)
+            .aria_selected(at == current)
             .h(px(SWATCH_CELL))
             .flex()
             .flex_none()
@@ -325,13 +339,14 @@ fn colour_row(modal: &EditModal, focused: bool, cx: &mut Context<EditModal>) -> 
             }))
     };
     let mut row = div().mt(px(ROWS_MARGIN_TOP)).flex().gap(px(SWATCH_GAP));
-    let none = cell("modal.color:none".into(), 0, cx)
+    let none = cell("modal.color:none".into(), "None".into(), 0, cx)
         .w(px(SWATCH_CELL))
         .child(glyph(NONE_GLYPH, ICON_BOX, theme::MUTED))
         .tooltip(|_, cx| tooltip("None", cx));
-    row = row.child(ui_id(
+    row = row.child(ui_focus_id(
         outlined(none, current == 0, focused && cursor == 0),
         "modal.color:none",
+        has && cursor == 0,
     ));
     for (i, (name, rgb)) in theme::SWATCHES.iter().enumerate() {
         let at = i + 1;
@@ -342,20 +357,22 @@ fn colour_row(modal: &EditModal, focused: bool, cx: &mut Context<EditModal>) -> 
             .h(px(SWATCH_DOT))
             .rounded_full()
             .bg(Color::hex(*rgb));
-        let el = cell(id.clone(), at, cx)
+        let el = cell(id.clone(), title.clone().into(), at, cx)
             .w(px(SWATCH_CELL))
             .child(dot)
             .tooltip(move |_, cx| tooltip(&title, cx));
-        row = row.child(ui_id(outlined(el, current == at, focused && cursor == at), id));
+        let el = outlined(el, current == at, focused && cursor == at);
+        row = row.child(ui_focus_id(el, id, has && cursor == at));
     }
     let at = theme::SWATCHES.len() + 1;
-    let custom = cell("modal.color:custom".into(), at, cx)
+    let custom = cell("modal.color:custom".into(), CUSTOM_COLOUR.into(), at, cx)
         .px(px(CUSTOM_PADDING_X))
         .whitespace_nowrap()
         .child(CUSTOM_COLOUR);
-    row = row.child(ui_id(
+    row = row.child(ui_focus_id(
         outlined(custom, current == at, focused && cursor == at),
         "modal.color:custom",
+        has && cursor == at,
     ));
     ui_id(row, "modal.colors").into_any_element()
 }
@@ -532,7 +549,7 @@ fn colour_picker(modal: &EditModal, hsv: Hsv, window: &Window, cx: &mut Context<
             div()
                 .flex_1()
                 .min_w_0()
-                .child(ui_id(field, "modal.picker.hex"))
+                .child(ui_focus_id(field, "modal.picker.hex", focused))
                 .children(hex_error),
         )
         .into_any_element()

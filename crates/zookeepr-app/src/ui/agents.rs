@@ -11,7 +11,7 @@ use std::collections::HashMap;
 
 use gpui::{
     AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, InteractiveElement as _, IntoElement,
-    KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _, Render, ScrollHandle, SharedString,
+    KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _, Render, Role, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
@@ -21,10 +21,11 @@ use crate::{
         root::UiZoom,
         status,
         tabs::tooltip,
-        test_ids::ui_id,
+        test_ids::{ui_focus_id, ui_id},
         theme,
     },
     vm::{
+        a11y::{Rove, rove_to, roving_stop},
         agents::{
             AgentRow, Cursor, Session, agent_rows, agents, attention, cursor_rows, cursor_step, first_idle,
             folded_count, idle_label, more_label,
@@ -264,8 +265,12 @@ fn band(split: Split, top: f32, model: &Entity<PanelAgents>) -> impl IntoElement
 /// The Attention strip.
 pub struct AttentionView {
     model: Entity<PanelAgents>,
-    /// One keyboard stop per row, by tab id.
+    /// One keyboard handle per row, by tab id; the rows are one Tab stop with roving focus (↑/↓, `Home`, `End`).
     focus: HashMap<String, FocusHandle>,
+    /// The drawn rows' tab ids, top to bottom (the last frame's).
+    drawn: Vec<String>,
+    /// The row that had focus last: Tab and Shift+Tab come back to it.
+    last: Option<String>,
 }
 
 impl AttentionView {
@@ -274,16 +279,43 @@ impl AttentionView {
         Self {
             model,
             focus: HashMap::new(),
+            drawn: Vec::new(),
+            last: None,
         }
     }
 
-    fn row(&mut self, s: &Session, zoom: ZoomStep, now: u64, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    /// An arrow, `Home` or `End` on the focused row `tab` moves the focus along the drawn rows.
+    fn rove(&mut self, tab: &str, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let stroke = &event.keystroke;
+        let Some(step) = Rove::parse(&stroke.key, false, !stroke.modifiers.modified()) else {
+            return;
+        };
+        cx.stop_propagation();
+        let drawn: Vec<&str> = self.drawn.iter().map(String::as_str).collect();
+        if let Some(handle) = rove_to(&drawn, tab, step).and_then(|next| self.focus.get(next)) {
+            handle.focus(window, cx);
+            cx.notify();
+        }
+    }
+
+    fn row(
+        &mut self,
+        s: &Session,
+        stop: bool,
+        zoom: ZoomStep,
+        now: u64,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let id = format!("panel.attention.row:{}", s.tab);
         let focus = self
             .focus
             .entry(s.tab.clone())
-            .or_insert_with(|| cx.focus_handle().tab_stop(true))
-            .clone();
+            .or_insert_with(|| cx.focus_handle())
+            .clone()
+            .tab_stop(stop);
+        let focused = focus.is_focused(window);
+        let rove_tab = s.tab.clone();
         let open = PanelEvent::Open {
             env: s.env.clone(),
             tab: s.tab.clone(),
@@ -340,8 +372,12 @@ impl AttentionView {
         });
         let model = self.model.clone();
         let keyed = self.model.clone();
+        let name = tip.clone();
         let body = div()
             .id(SharedString::from(id.clone()))
+            .role(Role::Button)
+            .aria_label(name)
+            .when_some(s.msg.clone(), |d, msg| d.aria_description(msg))
             .track_focus(&focus)
             .relative()
             .flex_none()
@@ -353,19 +389,19 @@ impl AttentionView {
             .text_size(px(zoom.scaled(ROW_TEXT_SIZE)))
             .child(line)
             .children(msg.map(|msg| under_lead(ATT_LEAD, ATT_COLUMN_GAP).child(msg)))
-            .when(focus.is_focused(window) && window.last_input_was_keyboard(), |d| {
-                d.child(outline())
-            })
+            .when(focused && window.last_input_was_keyboard(), |d| d.child(outline()))
             .tooltip(move |_, cx| tooltip(&tip, cx))
             .on_click(move |_: &ClickEvent, _, cx| model.update(cx, |_, cx| cx.emit(click.clone())))
-            .on_key_down(move |event: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                 let stroke = &event.keystroke;
                 if stroke.key == "enter" && !stroke.modifiers.modified() {
                     cx.stop_propagation();
                     keyed.update(cx, |_, cx| cx.emit(key.clone()));
+                    return;
                 }
-            });
-        ui_id(body, id).into_any_element()
+                this.rove(&rove_tab, event, window, cx);
+            }));
+        ui_focus_id(body, id, focused).into_any_element()
     }
 }
 
@@ -395,10 +431,21 @@ impl Render for AttentionView {
             return div().into_any_element();
         }
         self.focus.retain(|tab, _| items.iter().any(|s| &s.tab == tab));
-        let rows: Vec<AnyElement> = items
+        let shown = &items[..layout.attention_rows.min(items.len())];
+        self.drawn = shown.iter().map(|s| s.tab.clone()).collect();
+        let focused = self
+            .focus
             .iter()
-            .take(layout.attention_rows)
-            .map(|s| self.row(s, zoom, now, window, cx))
+            .find(|(_, handle)| handle.is_focused(window))
+            .map(|(tab, _)| tab.clone());
+        if focused.is_some() {
+            self.last.clone_from(&focused);
+        }
+        let drawn: Vec<&str> = self.drawn.iter().map(String::as_str).collect();
+        let stop = roving_stop(&drawn, focused.as_deref(), self.last.as_deref()).map(str::to_owned);
+        let rows: Vec<AnyElement> = shown
+            .iter()
+            .map(|s| self.row(s, stop.as_deref() == Some(s.tab.as_str()), zoom, now, window, cx))
             .collect();
         let more = (layout.attention_more > 0).then(|| {
             let model = self.model.clone();
@@ -522,11 +569,12 @@ impl AgentsView {
         }
     }
 
+    /// One agent row; `(cursor, focused)`: the ring is drawn, the row holds the list's keyboard focus.
     fn row(
         &self,
         s: &Session,
         selected_env: &str,
-        cursor: bool,
+        (cursor, focused): (bool, bool),
         zoom: ZoomStep,
         now: u64,
         cx: &mut Context<Self>,
@@ -560,6 +608,9 @@ impl AgentsView {
         });
         let body = div()
             .id(SharedString::from(id.clone()))
+            .role(Role::ListItem)
+            .aria_label(tip.clone())
+            .when_some(s.msg.clone(), |d, msg| d.aria_description(msg))
             .relative()
             .flex_none()
             .h(px(zoom.scaled(ROW_HEIGHT)))
@@ -590,7 +641,7 @@ impl AgentsView {
             .hover(|d| d.bg(theme::FILL_HOVER))
             .tooltip(move |_, cx| tooltip(&tip, cx))
             .on_click(move |_: &ClickEvent, _, cx| model.update(cx, |_, cx| cx.emit(open.clone())));
-        ui_id(body, id).into_any_element()
+        ui_focus_id(body, id, focused).into_any_element()
     }
 }
 
@@ -610,10 +661,14 @@ impl Render for AgentsView {
         }
         let refs: Vec<&Session> = listed.iter().collect();
         let rows = agent_rows(&refs, layout.folded && !self.unfolded);
-        let cursor = self
-            .cursor
-            .clone()
-            .filter(|_| self.focus.is_focused(window) && window.last_input_was_keyboard());
+        let focused = self.focus.is_focused(window);
+        // Tab enters the list on its first row when the cursor is on no drawn row.
+        let stops = cursor_rows(&refs, &rows);
+        if focused && self.cursor.as_ref().is_none_or(|c| !stops.contains(c)) {
+            self.cursor = cursor_step(&stops, None, true);
+        }
+        let at = self.cursor.clone().filter(|_| focused);
+        let cursor = at.clone().filter(|_| window.last_input_was_keyboard());
         let on_idle = cursor == Some(Cursor::Idle);
         let mut list = div()
             .id("panel.agents.list")
@@ -627,16 +682,11 @@ impl Render for AgentsView {
             list = list.child(match row {
                 AgentRow::Agent(i) => {
                     let s = &listed[i];
-                    self.row(
-                        s,
-                        &selected_env,
-                        matches!(&cursor, Some(Cursor::Agent(tab)) if *tab == s.tab),
-                        zoom,
-                        now,
-                        cx,
-                    )
+                    let on = |c: &Option<Cursor>| matches!(c, Some(Cursor::Agent(tab)) if *tab == s.tab);
+                    let marks = (on(&cursor), on(&at));
+                    self.row(s, &selected_env, marks, zoom, now, cx)
                 }
-                AgentRow::Idle(n) => ui_id(
+                AgentRow::Idle(n) => ui_focus_id(
                     div()
                         .id("panel.agents.more")
                         .relative()
@@ -656,6 +706,7 @@ impl Render for AgentsView {
                             cx.notify();
                         })),
                     "panel.agents.more",
+                    at == Some(Cursor::Idle),
                 )
                 .into_any_element(),
             });

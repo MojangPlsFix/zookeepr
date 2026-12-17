@@ -4,7 +4,7 @@
 //! The values equal `docs/ui/ui-spec.toml` (`[colors]`, `[colors.ansi]`, `[status]`, `[metrics]`) and
 //! `docs/mockups/shared/tokens.css`; the unit tests parse the spec and compare.
 
-use gpui::{Background, Fill, Hsla, Rgba};
+use gpui::{Background, Div, Fill, Hsla, Rgba, Styled as _, div, px};
 
 /// An opaque sRGB colour, `0xRRGGBB`. Converts into the GPUI colour types the styling methods take.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -135,6 +135,18 @@ impl RowState {
     pub const fn label(self) -> Color {
         if self.selected { FG_STRONG } else { FG }
     }
+}
+
+/// The R3 keyboard ring of a focused icon button, tab or row: a [`FOCUS_OUTLINE`] px inset `muted` outline over
+/// its (`relative`) parent, the one focus treatment (AC-A11Y-04, AC-A11Y-05).
+pub fn focus_ring() -> Div {
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .border(px(FOCUS_OUTLINE))
+        .border_color(MUTED)
 }
 
 // State colours and glyphs (D27 "Signal" palette, R10).

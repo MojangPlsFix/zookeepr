@@ -161,7 +161,9 @@ pub fn caption_button(
     if !chrome.client_caption() {
         return button;
     }
-    button.on_click(move |_, window, cx| match hit {
+    // Enter and Space press a focused caption button on key down (`ui::tabs`); GPUI's key-up click is ignored.
+    button.on_click(move |event, window, cx| match hit {
+        _ if event.is_keyboard() => {}
         Hit::Min => window.minimize_window(),
         Hit::Max => window.zoom_window(),
         _ => on_close(window, cx),

@@ -11,14 +11,14 @@
 
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement as _,
-    IntoElement, MouseButton, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, div, img, px,
+    IntoElement, MouseButton, ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div, img, px,
 };
 
 use crate::ui::{
     fonts::{mono_font, ui_font},
     icon_picker,
-    test_ids::ui_id,
+    test_ids::{ui_focus_id, ui_id},
     text_input::{TextInput, TextInputEvent, TextInputStyle},
     theme::{self, Color},
 };
@@ -107,9 +107,10 @@ impl EventEmitter<ModalEvent> for EditModal {}
 impl EditModal {
     /// Builds the modal; the host focuses [`Focusable::focus_handle`] (the name) after [`EditModal::prefill`].
     pub fn new(edit: Edit, cx: &mut Context<Self>) -> Self {
-        let name = cx.new(|cx| TextInput::new("", TextInputStyle::field(), cx));
-        let query = cx.new(|cx| TextInput::new("", TextInputStyle::field(), cx));
-        let hex = cx.new(|cx| TextInput::new("", TextInputStyle::field(), cx));
+        // Accessible names (AC-A11Y-08): the fields carry no visible label of their own.
+        let name = cx.new(|cx| TextInput::new("", TextInputStyle::field(), cx).named("Name"));
+        let query = cx.new(|cx| TextInput::new("", TextInputStyle::field(), cx).named("Glyph name or codepoint"));
+        let hex = cx.new(|cx| TextInput::new("", TextInputStyle::field(), cx).named("Hex colour"));
         cx.subscribe(&name, |this, input, _: &TextInputEvent, cx| {
             this.edit.set_name(input.read(cx).text());
             cx.notify();
@@ -296,7 +297,7 @@ impl EditModal {
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| this.field_clicked(Stop::Name, window, cx)),
             );
-        ui_id(field, "modal.name")
+        ui_focus_id(field, "modal.name", focused)
     }
 
     fn indent(&self) -> f32 {
@@ -360,6 +361,8 @@ impl EditModal {
         };
         let button = div()
             .id(id)
+            .role(Role::Button)
+            .aria_label(SharedString::from(label.to_string()))
             .h(px(BUTTON_HEIGHT))
             .px(px(BUTTON_PADDING_X))
             .flex()
@@ -375,7 +378,7 @@ impl EditModal {
                 let outcome = this.edit.handle(ModalKey::Enter);
                 this.after(outcome, window, cx);
             }));
-        ui_id(button, id)
+        ui_focus_id(button, id, focused)
     }
 }
 
@@ -437,6 +440,8 @@ impl Render for EditModal {
             .child(self.button(Stop::Primary, window, cx));
         let modal = div()
             .id("modal")
+            .role(Role::Dialog)
+            .aria_label(SharedString::from(self.edit.title().to_owned()))
             .track_focus(&self.focus)
             .flex_none()
             .w(px(WIDTH))

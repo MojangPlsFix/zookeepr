@@ -43,8 +43,8 @@ pub(super) fn is_edit(id: &str) -> bool {
 #[derive(Default)]
 pub(super) struct Editing {
     modal: Option<Entity<EditModal>>,
-    /// The tree had focus when it opened (else the terminal did).
-    from_tree: bool,
+    /// The chrome focus stop that had focus when it opened (`None`: the terminal did).
+    invoker: Option<gpui::FocusHandle>,
     /// The open `Move worktree to group…` step.
     move_to: Option<MoveToGroup>,
 }
@@ -170,7 +170,7 @@ impl RootView {
             _ => None,
         };
         let Some(edit) = edit else { return false };
-        self.editing.from_tree = self.projects.read(cx).is_focused(window);
+        self.editing.invoker = self.chrome_focus(window, cx);
         let view = cx.new(|cx| EditModal::new(edit, cx));
         cx.subscribe_in(&view, window, |this, _, event: &ModalEvent, window, cx| {
             this.edit_event(event.clone(), window, cx);
@@ -191,7 +191,7 @@ impl RootView {
     /// The Edit modal goes without saving, and focus is left to the caller (a session switch, `dismiss_overlays`).
     pub(super) fn drop_edit_modal(&mut self) {
         self.editing.modal = None;
-        self.editing.from_tree = false;
+        self.editing.invoker = None;
     }
 
     fn edit_event(&mut self, event: ModalEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -201,11 +201,8 @@ impl RootView {
             ModalEvent::Closed => {}
         }
         self.editing.modal = None;
-        if std::mem::take(&mut self.editing.from_tree) {
-            self.projects.update(cx, |p, cx| p.refocus(window, cx));
-        } else {
-            self.focus_terminal(window, cx);
-        }
+        let invoker = self.editing.invoker.take();
+        self.refocus(invoker, window, cx);
         cx.notify();
     }
 
