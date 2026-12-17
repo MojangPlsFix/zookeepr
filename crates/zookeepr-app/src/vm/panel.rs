@@ -34,7 +34,7 @@ pub fn reset(stored: u32) -> Option<u32> {
     (stored != DEFAULT_WIDTH).then_some(DEFAULT_WIDTH)
 }
 
-/// The work column's narrowest (AC-TABS-26): the caption buttons and the drag gap with custom chrome, `+` and one
+/// The work column's narrowest (AC-TABS-27): the caption buttons and the drag gap with custom chrome, `+` and one
 /// tab at [`TAB_MIN_WIDTH`]. The panel gives way to keep it: down to its minimum width, then it collapses.
 pub const fn work_min_width(chrome: Chrome) -> f32 {
     let caption = if chrome.caption_buttons() {
@@ -49,7 +49,7 @@ pub const fn work_min_width(chrome: Chrome) -> f32 {
 pub const WINDOW_MIN_HEIGHT: f32 = 360.0;
 
 /// The window's minimum width: the rail, its hairline and the work column's minimum `work_min` (the panel
-/// collapses before that, AC-TABS-26).
+/// collapses before that, AC-TABS-27).
 pub fn window_min_width(work_min: f32) -> f32 {
     rail::WIDTH + RAIL_HAIRLINE + work_min
 }
@@ -58,7 +58,7 @@ pub fn window_min_width(work_min: f32) -> f32 {
 const RAIL_HAIRLINE: f32 = 1.0;
 
 /// The widest the panel may be drawn in a window `window_width` px wide whose work column needs `work_min` px
-/// (AC-TABS-26): the stored width while there is room for it, less as the window narrows, and `None` once even
+/// (AC-TABS-27): the stored width while there is room for it, less as the window narrows, and `None` once even
 /// [`MIN_WIDTH`] does not fit: the panel collapses on its own (the stored width and `ui.json`'s `visible` stay as
 /// they are) and comes back when the window widens again.
 pub fn room(window_width: f32, work_min: f32) -> Option<u32> {
@@ -146,7 +146,7 @@ impl Resize {
 mod tests {
     use super::*;
 
-    /// AC-TABS-26: the panel narrows to its minimum as the window does, then collapses on its own, and comes back.
+    /// AC-TABS-27: the panel narrows to its minimum as the window does, then collapses on its own, and comes back.
     #[test]
     fn the_panel_gives_way_to_the_work_column() {
         let work = 304.0;

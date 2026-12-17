@@ -330,8 +330,9 @@ Each is a base scenario plus a delta. Counts, ids and values are those of the sc
 | AC-TABS-22 | Overflow: when tabs overflow, the strip scrolls horizontally so the active tab is fully visible and no `+N` chip or other overflow control is drawn (no `tabs.overflow` element). Tabs out of view are reached by `Ctrl+Tab`, scrolling and Go to session. In `s-tab-overflow` (18 tabs, the last active) the content is wider than the strip, the active tab lies fully inside it, and no element id starts with `tabs.overflow`. | `s-tab-overflow` | layout, interact | PLAN §Tab strip, D29 (scope review), M1.U13 | M1 |
 | AC-TABS-23 | Rename tab: the palette action `Rename tab…` (id `tab.rename`, palette only) opens a palette step with path `copy.palette_rename_tab_path` and the tab's current title as the selected query. Enter on a non-empty name sends exactly one `terminal.update {id, title}`, and the tab then shows that name in preference to any OSC title (AC-TABS-10), also after restart; `Escape` and Enter on an empty name send nothing. No tab ever becomes an inline editable field. | `s-rename-tab` | interact, unit | PLAN §Palette (rename tab), PLAN §Tab strip, PLAN §Wire methods, M1.U13 | M1 |
 | AC-TABS-25 | Quick launch: with the terminal focused, `Ctrl+Shift+1` … `Ctrl+Shift+5` (`tab.new_shell`, `tab.new_claude`, `tab.new_codex`, `tab.new_omp`, `tab.new_pi`) send exactly one create request for that kind in the current worktree with no palette step; the new tab is appended, becomes active and has focus, and the keys typed after the chord reach it (`hi` in `s-quick-launch`). The chord belongs to the program, not to a chooser position. A chord for a program that is not on PATH opens the new-tab chooser and sends nothing (`Ctrl+Shift+5` for Pi). The palette lists the same actions as `copy.quick_launch_actions` with their chords, only for available programs. Each is rebindable or `"none"` under `[keys]`; with `"none"` the chord reaches the terminal and creates nothing. | `s-quick-launch` | interact | user 2026-12-14, D29, PLAN §Tab strip, PLAN §Keybindings, M3.U7 | M3 |
-| AC-TABS-26 | Narrow windows: the caption buttons (`tabs.ctl:min\|max\|close`, custom chrome on Windows and Linux CSD) always end at the window's right edge, side by side and unclipped; the work column keeps at least the caption buttons, the drag gap, `+` and one `tab_min_width` tab (`vm::tabs::work_min_width`, 304 px with custom chrome); in a narrow strip the collapsed-panel label gives way first. As the window narrows the panel narrows to fit, down to `metrics.panel.width_min`, then collapses on its own as if toggled: no panel, the worktree label without the show-panel tool, `sidebar.toggle` and the actions that show the panel do nothing, and `ui.json`'s `panel.visible` and `panel.width` stay unchanged; widening the window brings it back at its width. The main window's minimum size is `metrics.window.min_width` × `metrics.window.min_height` (the rail, its hairline and the work column's minimum). At 300, 480 and 640 px wide the caption buttons are inside the window; with custom chrome the panel is narrowed at 640 and collapsed at 480 and 300. | `c3-main` | layout, interact | accepted default 2026-12-17 (DECISIONS), D26 | M5 |
 | AC-TABS-24 | Move tab: the palette actions `Move tab left` and `Move tab right` (ids `tab.move_left`, `tab.move_right`, palette only) move the active tab one place and send `terminal.update {id, order}` like the drag of AC-TABS-14; at the first or last tab the matching action sends nothing. The new order survives restart. | `c3-main` | interact | PLAN §Keybindings, PLAN §Tab strip, M1.U13 | M1 |
+| AC-TABS-26 | Terminal zoom label: while the terminal zoom is not 100 % the strip shows `tabs.zoom` at its right end, left of the caption buttons (the drag gap keeps its place before it; tabs that overflow leave it its room), reading `copy.zoom_label` with the level of the step (`50%`, `67%`, … `300%`) in `colors.muted` at the `type.roles.tab_inactive` size, padded `metrics.strip.zoom_label_padding_x`; at 100 % no `tabs.zoom` exists. Under the pointer its text is `colors.fg_strong` and its tooltip is `copy.tooltip_reset_zoom`; a click or `Enter`/`Space` resets the terminal zoom to 100 % (the label is gone, the UI zoom is unchanged). It is a focus stop of the keyboard walk after `+` and before the caption buttons, with the 1 px ring. Its accessible name carries the value (`Zoom 120%`, description `Reset zoom`, shortcut `Ctrl+0`). | `c3-main` | layout, interact, a11y | User decision 2026-12-17 (terminal zoom indicator), D30a, AC-A11Y-09 | M1 |
+| AC-TABS-27 | Narrow windows: the caption buttons (`tabs.ctl:min\|max\|close`, custom chrome on Windows and Linux CSD) always end at the window's right edge, side by side and unclipped; the work column keeps at least the caption buttons, the drag gap, `+` and one `tab_min_width` tab (`vm::tabs::work_min_width`, 304 px with custom chrome); in a narrow strip the zoom label (AC-TABS-26) gives way first, then the collapsed-panel label. As the window narrows the panel narrows to fit, down to `metrics.panel.width_min`, then collapses on its own as if toggled: no panel, the worktree label without the show-panel tool, `sidebar.toggle` and the actions that show the panel do nothing, and `ui.json`'s `panel.visible` and `panel.width` stay unchanged; widening the window brings it back at its width. The main window's minimum size is `metrics.window.min_width` × `metrics.window.min_height` (the rail, its hairline and the work column's minimum). At 300, 480 and 640 px wide the caption buttons are inside the window; with custom chrome the panel is narrowed at 640 and collapsed at 480 and 300. | `c3-main` | layout, interact | accepted default 2026-12-17 (DECISIONS), D26 | M5 |
 
 ### TERM · Terminal view chrome
 
@@ -348,6 +349,7 @@ Each is a base scenario plus a delta. Counts, ids and values are those of the sc
 | AC-TERM-09 | Only the visible tab paints; LRU-attached tabs parse but issue no paint calls. | `c3-main` | perf | D8, PLAN §Rendering pipeline 4 | M1 |
 | AC-TERM-10 | `Ctrl+Shift+C`/`V` copy and paste the selection; right-click does neither (no right-click copy or paste). | `c3-main` | interact | D29, PLAN §Keybindings (scope review) | M1 |
 | AC-TERM-11 | Dead keys (US-Intl, DE) and one CJK IME commit text with visible preedit on Windows, X11 and Wayland. | `c3-main` | manual | M1.U11 | M1 |
+| AC-TERM-12 | Terminal zoom pill: every change of the terminal zoom (`Ctrl+=`, `Ctrl+-`, `Ctrl+0`, `Ctrl+wheel`, a palette `copy.palette_zoom_row`, the zoom label) shows `term.zoom_pill` reading `copy.zoom_pill` with the new level, centred `metrics.zoom_pill.top` below the top of the terminal area, on `colors.bg` with a 1 px `colors.line_strong` edge, for `motion.zoom_pill_ms` after the last change, so a change inside that time re-arms it and the pill shows the latest level. A UI zoom change and a zoom command that changes nothing show no pill. One one-shot timer drives it: once it expires no timer is armed and the root is not notified (AC-PERF-01, AC-PERF-05), and while the pill is hidden none is armed. Reduced motion drops only the open slide: the pill still shows. | `c3-main` | interact, perf | User decision 2026-12-17 (terminal zoom indicator), D30a, AC-PERF-01 | M1 |
 
 ### STAT · Status glyphs and animation
 
@@ -782,7 +784,7 @@ Criteria whose scenario is "all mockup scenarios" count for every PNG except `f3
 | D28a | Logos | AC-MODAL-06, AC-TRAY-05, AC-TRAY-06, AC-TRAY-07, AC-TRAY-08, AC-TRAY-09, AC-TRAY-12, AC-TRAY-17, AC-TRAY-19, AC-TRAY-20, AC-TRAY-26 |
 | D29 | Keyboard, palette | AC-RAIL-15, AC-RAIL-20, AC-TREE-12, AC-TABS-15, AC-TABS-16, AC-TABS-21, AC-TABS-25, AC-PAL-24, AC-KEY-15, AC-PAL-01, AC-PAL-07, AC-PAL-09, AC-PAL-11, AC-PAL-12, AC-PAL-13, AC-WT-01, AC-KEY-01, AC-KEY-02, AC-KEY-03, AC-KEY-04, AC-KEY-06, AC-TABS-22, AC-STATE-26 |
 | D30 | Attention and notifications | AC-RAIL-06, AC-RAIL-07, AC-STAT-14, AC-TRAY-13, AC-TRAY-14, AC-TRAY-15, AC-TRAY-16, AC-TRAY-17, AC-TRAY-18, AC-TRAY-19, AC-TRAY-20, AC-TRAY-23 |
-| D30a | Accessibility | AC-STAT-07, AC-USAGE-09, AC-PANEL-33, AC-PANEL-39, AC-MODAL-11, AC-A11Y-01, AC-A11Y-02, AC-A11Y-03, AC-A11Y-04, AC-A11Y-06, AC-A11Y-07, AC-A11Y-08, AC-A11Y-09, AC-A11Y-10, AC-A11Y-11 |
+| D30a | Accessibility | AC-STAT-07, AC-USAGE-09, AC-PANEL-33, AC-PANEL-39, AC-MODAL-11, AC-A11Y-01, AC-A11Y-02, AC-A11Y-03, AC-A11Y-04, AC-A11Y-06, AC-A11Y-07, AC-A11Y-08, AC-A11Y-09, AC-A11Y-10, AC-A11Y-11, AC-TABS-26, AC-TERM-12 |
 | D30b | Search | AC-RAIL-20, AC-PANEL-06, AC-PANEL-07, AC-PANEL-10, AC-PAL-15, AC-PAL-16, AC-PAL-18, AC-PAL-19, AC-PAL-23, AC-PAL-24, AC-PAL-25, AC-KEY-06, AC-KEY-15, AC-PAL-26 |
 | D31 | Groups, aliases, Edit modal, icons, colours | AC-TREE-04, AC-TREE-07, AC-TREE-08, AC-TREE-09, AC-TREE-19, AC-TREE-22, AC-MODAL-01, AC-MODAL-05, AC-MODAL-06, AC-MODAL-08, AC-MODAL-09, AC-MODAL-13, AC-MODAL-14, AC-MODAL-16, AC-MODAL-17, AC-MODAL-18, AC-MODAL-20, AC-MODAL-21, AC-MODAL-22, AC-MODAL-25, AC-MODAL-32, AC-MODAL-33, AC-MODAL-34, AC-MODAL-35 |
 | D33 | Worktree location | AC-WT-02 |
@@ -810,8 +812,8 @@ Criteria whose scenario is "all mockup scenarios" count for every PNG except `f3
 | RAIL | 11 | 1 | 3 | 7 | 0 | 22 | 0 |
 | PANEL | 5 | 14 | 22 | 2 | 1 | 44 | 0 |
 | TREE | 0 | 21 | 2 | 1 | 0 | 24 | 0 |
-| TABS | 18 | 0 | 5 | 1 | 1 | 25 | 1 |
-| TERM | 11 | 0 | 0 | 0 | 0 | 11 | 0 |
+| TABS | 19 | 0 | 5 | 1 | 1 | 26 | 1 |
+| TERM | 12 | 0 | 0 | 0 | 0 | 12 | 0 |
 | STAT | 0 | 0 | 13 | 2 | 0 | 15 | 1 |
 | USAGE | 0 | 0 | 0 | 12 | 0 | 12 | 1 |
 | PAL | 10 | 7 | 8 | 0 | 0 | 25 | 1 |
@@ -823,17 +825,19 @@ Criteria whose scenario is "all mockup scenarios" count for every PNG except `f3
 | STATE | 17 | 2 | 4 | 0 | 2 | 25 | 1 |
 | PERF | 6 | 1 | 3 | 0 | 2 | 12 | 0 |
 | COPY | 9 | 2 | 2 | 1 | 0 | 14 | 0 |
-| **All** | 133 | 98 | 78 | 27 | 23 | 359 | 9 |
+| **All** | 135 | 98 | 78 | 27 | 23 | 361 | 9 |
 
 New in the 2026-12-14 fix-up (appended; no existing ID renumbered): AC-TYPE-15, AC-RAIL-18–21, AC-PANEL-32–41, AC-TABS-20–21, AC-STAT-15, AC-PAL-24–25, AC-MODAL-38, AC-TRAY-26, AC-KEY-15, AC-STATE-22–25, AC-COPY-13–14. Each "Split from" note names the criterion whose later-milestone part it carries.
 
-Counts are active criteria by milestone; withdrawn criteria are counted only in the last column. Total of IDs: 368 (359 active, 9 withdrawn).
+Counts are active criteria by milestone; withdrawn criteria are counted only in the last column. Total of IDs: 370 (361 active, 9 withdrawn).
 
 Scope review (2026-12-14), no ID renumbered. Withdrawn: AC-TOK-13, AC-TABS-11, AC-STAT-11, AC-USAGE-12, AC-PAL-20, AC-TRAY-22, AC-KEY-09, AC-STATE-19. New, appended: AC-RAIL-22, AC-TREE-24, AC-TABS-22, AC-TABS-23, AC-TABS-24, AC-STAT-16, AC-PAL-26, AC-STATE-26.
 
 New with M5.T1 (2026-12-17), appended: AC-PERF-12.
 
-Windows retest (2026-12-17), no ID renumbered. New, appended: AC-PANEL-44 (scrollbars), AC-TABS-26 (narrow windows). Amended in place: AC-PANEL-42 and AC-PANEL-43 (the Agents section is freely resizable), AC-STAT-06 (close slides).
+User decision (2026-12-17, terminal zoom indicator), appended: AC-TABS-26, AC-TERM-12.
+
+Windows retest (2026-12-17), no ID renumbered. New, appended: AC-PANEL-44 (scrollbars), AC-TABS-27 (narrow windows). Amended in place: AC-PANEL-42 and AC-PANEL-43 (the Agents section is freely resizable), AC-STAT-06 (close slides).
 Amended in place: AC-TABS-07, AC-TABS-14, AC-TABS-16, AC-TABS-21, AC-TERM-10, AC-PAL-09, AC-PAL-12, AC-PANEL-20, AC-PANEL-34, AC-PANEL-36, AC-PANEL-37, AC-RAIL-13, AC-RAIL-15, AC-KEY-10, AC-TRAY-13, AC-TRAY-16, AC-TRAY-17, AC-TRAY-23, AC-COPY-03, AC-COPY-04.
 
 User decisions (2026-12-14), no ID renumbered. Withdrawn: AC-WT-12. New, appended: AC-PANEL-42, AC-PANEL-43, AC-TABS-25. Amended in place: AC-TOK-04, AC-TYPE-10, AC-PANEL-14, AC-PANEL-21, AC-PANEL-26, AC-TABS-21, AC-PAL-03, AC-PAL-08, AC-PAL-14, AC-WT-05 and AC-WT-06 (M3 → M2), AC-WT-10, AC-STATE-01, AC-STATE-18, AC-PERF-10, AC-COPY-14.

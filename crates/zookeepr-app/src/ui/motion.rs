@@ -92,6 +92,11 @@ impl Slide {
     }
 }
 
+/// The open slide's offset of a box: how far above its place it is drawn (0 without a slide).
+pub fn open_offset(slide: Option<&Slide>, cx: &App) -> f32 {
+    slide.map_or(0.0, |s| s.remaining(motion::OPEN_SLIDE_PX, cx))
+}
+
 /// An overlay's slides: in from `motion.open_slide_px` above over `motion.open_slide_ms` when it opens, and back up
 /// that far over `motion.close_slide_ms` once it closed (user 2026-12-17), drawn by its host meanwhile
 /// ([`Leaving`]). While it slides out it is gone for input: no scrim (the app under it takes the pointer at once),
@@ -121,7 +126,7 @@ impl OverlaySlide {
         match &self.slide {
             None => 0.0,
             Some(slide) if self.leaving => slide.covered(motion::OPEN_SLIDE_PX, cx),
-            Some(slide) => slide.remaining(motion::OPEN_SLIDE_PX, cx),
+            Some(slide) => open_offset(Some(slide), cx),
         }
     }
 

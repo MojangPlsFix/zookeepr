@@ -1,4 +1,4 @@
-//! Narrow windows (accepted default 2026-12-17, AC-TABS-26): the caption buttons always end inside the window's
+//! Narrow windows (accepted default 2026-12-17, AC-TABS-27): the caption buttons always end inside the window's
 //! right edge, the work column keeps the caption buttons, the drag gap, `+` and one tab, and the panel gives way
 //! first, narrowing to `metrics.panel.width_min`, then collapsing on its own (the saved preference unchanged) and
 //! coming back as the window widens.
@@ -87,10 +87,10 @@ fn assert_caption_inside(d: &mut Driver, width: f32) {
 /// there is no panel, the worktree label shows without the show-panel tool, and `ui.json` still says shown at its
 /// width.
 #[test]
-fn ac_tabs_26_a_caption_buttons_stay_inside_narrow_windows() {
+fn ac_tabs_27_a_caption_buttons_stay_inside_narrow_windows() {
     case(
-        "ac_tabs_26_a_caption_buttons_stay_inside_narrow_windows",
-        Some("AC-TABS-26"),
+        "ac_tabs_27_a_caption_buttons_stay_inside_narrow_windows",
+        Some("AC-TABS-27"),
         "c3-main",
         "layout",
         || {
@@ -149,10 +149,10 @@ const RAIL: f32 = 45.0;
 /// Narrowing a window collapses the panel on its own and widening brings it back at its width; while collapsed,
 /// `sidebar.toggle` changes nothing, and the saved preference never changes.
 #[test]
-fn ac_tabs_26_b_the_panel_collapses_and_comes_back() {
+fn ac_tabs_27_b_the_panel_collapses_and_comes_back() {
     case(
-        "ac_tabs_26_b_the_panel_collapses_and_comes_back",
-        Some("AC-TABS-26"),
+        "ac_tabs_27_b_the_panel_collapses_and_comes_back",
+        Some("AC-TABS-27"),
         "c3-main",
         "interact, layout",
         || {
@@ -184,10 +184,10 @@ fn ac_tabs_26_b_the_panel_collapses_and_comes_back() {
 
 /// The main window's minimum size is the rail and the work column's minimum by `metrics.window.min_height`.
 #[test]
-fn ac_tabs_26_c_window_minimum_size() {
+fn ac_tabs_27_c_window_minimum_size() {
     case(
-        "ac_tabs_26_c_window_minimum_size",
-        Some("AC-TABS-26"),
+        "ac_tabs_27_c_window_minimum_size",
+        Some("AC-TABS-27"),
         "c3-main",
         "unit",
         || {

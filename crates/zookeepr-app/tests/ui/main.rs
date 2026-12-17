@@ -57,6 +57,7 @@ mod type_;
 mod usage;
 mod wt;
 mod zoom;
+mod zoom_indicator;
 
 use harness::{Scenario, golden, report, scenario::Fixture};
 

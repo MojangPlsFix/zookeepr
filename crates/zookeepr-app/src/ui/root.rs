@@ -95,6 +95,8 @@ mod tray_life;
 mod tree;
 /// The rail's usage buttons, the usage popover and the reload (M4.U2, M4.U3, M4.U6).
 mod usage;
+/// The terminal zoom pill.
+mod zoom;
 
 pub use toasts::Toasts;
 
@@ -449,7 +451,7 @@ pub struct RootView {
     /// Closed overlays while they slide out (`motion.close_slide_ms`).
     leaving: Vec<crate::ui::motion::Leaving>,
     /// The widest the panel may be drawn in the window as it is now; `None` while the window is too narrow for it,
-    /// when it is collapsed on its own (AC-TABS-26). Set before each frame.
+    /// when it is collapsed on its own (AC-TABS-27). Set before each frame.
     panel_room: Option<u32>,
     /// The timers that show held status changes (AC-STAT-13).
     releases: status::Releases,
@@ -457,6 +459,8 @@ pub struct RootView {
     lists: agents::Lists,
     /// The open usage popover (M4.U6).
     usage: Option<usage::OpenUsage>,
+    /// The terminal zoom pill while it shows.
+    zoom_pill: Option<zoom::ZoomPill>,
 }
 
 impl RootView {

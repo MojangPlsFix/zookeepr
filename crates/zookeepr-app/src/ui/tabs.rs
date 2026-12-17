@@ -13,8 +13,9 @@
 //! zoomed size, so the tab widths follow within their limits. Icons and spacing stay.
 //!
 //! Keyboard (AC-A11Y-04, FIXTURES §7.2.1): the tabs are one Tab stop with roving focus (←/→, `Home`, `End`;
-//! `Enter`/`Space` activates), then `+` and the caption buttons, each with the 1 px ring while focused. Only the
-//! keyboard focuses them: a press leaves focus where it was ([`keep_focus`]).
+//! `Enter`/`Space` activates), then `+`, the terminal zoom label (while the zoom is not 100 %) and the caption
+//! buttons, each with the 1 px ring while focused. Only the keyboard focuses them: a press leaves focus where it
+//! was ([`keep_focus`]).
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
@@ -47,10 +48,13 @@ use crate::{
             StripInput, StripLayout, TAB_GAP, TAB_PADDING_X, TITLE_SIZE, TOOLTIP_CLOSE_TAB, TOOLTIP_NEW_TAB,
             TOOLTIP_SHOW_PANEL, TabRequests, TabStrip, label_width,
         },
+        zoom_indicator,
     },
 };
 
 pub use crate::vm::tabs::TabsEvent;
+
+mod zoom_label;
 
 /// Tooltip text (`type.roles.secondary` size) and padding (spacing scale 4/8), as the rail's.
 const TOOLTIP_SIZE: f32 = 12.0;
@@ -157,6 +161,9 @@ pub struct Tabs {
     add_focus: FocusHandle,
     show_panel_focus: FocusHandle,
     caption_focus: [FocusHandle; 3],
+    /// The terminal zoom level; the label shows while it is not 100 % (`vm::zoom_indicator`).
+    zoom: ZoomStep,
+    zoom_focus: FocusHandle,
 }
 
 impl EventEmitter<TabsEvent> for Tabs {}
@@ -173,7 +180,22 @@ impl Tabs {
             add_focus: after(cx),
             show_panel_focus: cx.focus_handle().tab_stop(true),
             caption_focus: [after(cx), after(cx), after(cx)],
+            zoom: ZoomStep::DEFAULT,
+            zoom_focus: after(cx),
         }
+    }
+
+    /// The terminal zoom level changed (or is first known): the label follows it.
+    pub fn set_zoom(&mut self, zoom: ZoomStep, cx: &mut Context<Self>) {
+        if self.zoom != zoom {
+            self.zoom = zoom;
+            cx.notify();
+        }
+    }
+
+    /// Whether the zoom label holds keyboard focus.
+    pub fn zoom_focused(&self, window: &Window) -> bool {
+        self.zoom_focus.is_focused(window)
     }
 
     /// The tab holding keyboard focus.
@@ -431,20 +453,19 @@ impl Tabs {
         ui_focus_id(keep_focus(el), element_id, focused).into_any_element()
     }
 
-    /// A focusable icon button of the strip: the accessible name from its tooltip, `ring` while focused,
-    /// `Enter`/`Space` and clicks run `press`.
+    /// A focusable button of the strip: the accessible `name`, `ring` while focused, `Enter`/`Space` and clicks run
+    /// `press`.
     #[allow(clippy::too_many_arguments)]
     fn button(
         el: gpui::Stateful<gpui::Div>,
         id: &'static str,
-        tooltip: &str,
+        name: Name<'_>,
         handle: &FocusHandle,
         ring: fn() -> gpui::Div,
         window: &Window,
         press: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let name = Name::of(tooltip);
         let focused = handle.is_focused(window);
         let press = Rc::new(press);
         let click = press.clone();
@@ -471,7 +492,7 @@ impl Tabs {
 
     /// `tabs.worktree`: the show-panel tool (`tabs.show_panel`) and the worktree name, while the panel is collapsed
     /// (AC-TABS-17); it ends above the strip's bottom hairline, as the disconnected root draws it. Without room for
-    /// the panel there is no tool (AC-TABS-26), and in a narrow strip the name is cut at its span.
+    /// the panel there is no tool (AC-TABS-27), and in a narrow strip the name is cut at its span.
     fn label(&self, text: &str, zoom: ZoomStep, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let toggle = glyph(Icon::PanelToggle, HARNESS_ICON, theme::MUTED);
         let show_panel = self.model.panel_toggle().then(|| {
@@ -488,7 +509,7 @@ impl Tabs {
                     .child(toggle)
                     .tooltip(|_, cx| tooltip(TOOLTIP_SHOW_PANEL, cx)),
                 "tabs.show_panel",
-                TOOLTIP_SHOW_PANEL,
+                Name::of(TOOLTIP_SHOW_PANEL),
                 &self.show_panel_focus,
                 // The label already ends above the hairline.
                 theme::focus_ring,
@@ -542,16 +563,21 @@ impl Render for Tabs {
             .model
             .label()
             .map(|text| label_width(text_width(window, text, title_size), self.model.panel_toggle()));
+        let zoom_text = zoom_indicator::label(self.zoom);
+        let zoom_w = zoom_text
+            .as_deref()
+            .map(|text| zoom_indicator::label_width(text_width(window, text, title_size)));
         for tab in self.model.tabs() {
             if !self.focus.contains_key(&tab.id) {
                 self.focus.insert(tab.id.clone(), cx.focus_handle());
             }
         }
         let focused = self.focused_tab(window);
-        let input = match &focused {
+        let mut input = match &focused {
             Some(id) => self.model.layout_input_revealing(label_w, id),
             None => self.model.layout_input(label_w),
         };
+        input.zoom_width = zoom_w;
         let chrome = self.model.chrome();
         let ids = self.drawn_ids();
         let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
@@ -580,7 +606,7 @@ impl Render for Tabs {
                     .hover(|s| s.bg(theme::FILL_HOVER))
                     .tooltip(|_, cx| tooltip(TOOLTIP_NEW_TAB, cx)),
                 "tabs.add",
-                TOOLTIP_NEW_TAB,
+                Name::of(TOOLTIP_NEW_TAB),
                 &self.add_focus,
                 strip_ring,
                 window,
@@ -588,6 +614,7 @@ impl Render for Tabs {
                 cx,
             )
         });
+        let zoom_label = zoom_text.map(|text| self.zoom_label(&text, height, title_size, window, cx));
         let drag = ui_id(self.caption.region(div().size_full(), chrome), "tabs.drag").into_any_element();
         let caption: Vec<AnyElement> = if chrome.caption_buttons() {
             let tooltips = TabStrip::caption_tooltips();
@@ -679,6 +706,7 @@ impl Render for Tabs {
                 .size_full()
                 .child(place(layout.drag, drag))
                 .children(add.map(|add| place(layout.add, add)))
+                .children(layout.zoom.zip(zoom_label).map(|(span, el)| place(span, el)))
                 .children(
                     layout
                         .caption

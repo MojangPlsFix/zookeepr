@@ -220,6 +220,56 @@ fn real_daemon_agent_glyph_follows_blocked_working_done_seen() {
     app.wait("done, then seen", |a| glyph(a) == Some(TabStatus::Idle));
 }
 
+/// Claude Code typed into a shell tab answers an AskUserQuestion (its OSC 7501 reports: working, blocked with
+/// `kind=question`, working again once answered, done) while the user looks at another tab: the glyph leaves blocked
+/// once the agent works again, shows done once it finishes, and turns idle (seen) when its tab is shown.
+#[test]
+fn real_daemon_hand_typed_claude_question_ends_done_then_seen() {
+    use zookeepr_app::vm::{status::shown, tabs::TabStatus};
+    let mut home = Home::new();
+    home.fake_claude_launch("print up\nwait ctl\n");
+    let mut app = App::open(&home);
+    app.connected(&mut home);
+    crate::stat::focus(&mut app.driver);
+    let fake = zookeepr_testkit::FakeHarness::install_at(
+        &home.root,
+        &crate::harness::test_bin("zk-fake-harness"),
+        &["claude"],
+    );
+    // By its path: a shell's PATH (a PowerShell profile on Windows) may find an installed `claude` first.
+    let claude = fake.exe("claude");
+    app.new_tab_by_and_run("ctrl-shift-1", claude.to_str().expect("UTF-8"), "up");
+    let id = app
+        .read(|r, _| r.active_tab().map(str::to_owned))
+        .expect("claude's tab");
+    let launch = fake.wait_launches(1).remove(0);
+    let ctl = fake.ctl(launch["pid"].as_u64().expect("pid"));
+    let glyph = |a: &mut App| {
+        a.driver.advance(std::time::Duration::from_millis(300));
+        a.read(|r, _| {
+            r.terminals()
+                .iter()
+                .find(|t| t.id.as_str() == id)
+                .and_then(|t| shown(t.status.as_ref(), false))
+        })
+    };
+    ctl.send("emit 7501 state=working app=claude-code");
+    app.wait("working", |a| glyph(a) == Some(TabStatus::Working));
+    ctl.send("emit 7501 state=blocked app=claude-code kind=question msg=answer:_Pick_a_color");
+    app.wait("blocked", |a| glyph(a) == Some(TabStatus::Blocked));
+    // The user looks at another tab while the agent goes on.
+    app.driver.keys("ctrl-shift-1");
+    app.wait("another tab shown", |a| {
+        a.read(|r, _| r.active_tab().is_some_and(|t| t != id))
+    });
+    ctl.send("emit 7501 state=working app=claude-code");
+    app.wait("working after the answer", |a| glyph(a) == Some(TabStatus::Working));
+    ctl.send("emit 7501 state=done app=claude-code");
+    app.wait("done, unseen", |a| glyph(a) == Some(TabStatus::Done));
+    app.driver.keys("ctrl-shift-tab");
+    app.wait("seen once its tab shows", |a| glyph(a) == Some(TabStatus::Idle));
+}
+
 /// Closing the visible tab shows the tab that took its place (its right neighbour), else the left one, not the
 /// first tab.
 #[test]
