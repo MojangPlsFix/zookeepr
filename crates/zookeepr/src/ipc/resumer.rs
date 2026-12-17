@@ -289,8 +289,6 @@ impl Resumer {
             Respawn::Shell { .. } | Respawn::Command { .. } => Lane::Shell,
         };
         match self.spawn(shared, rec.clone(), respawn) {
-            // An agent left the queue when it launched (its early exit may already have put it back).
-            Ok(_) if lane == Lane::Shell => self.change(|sched| sched.started(id)),
             Ok(_) => {}
             Err(err) if superseded(&err) => self.change(|sched| sched.cancel(id)),
             Err(err) => self.failed(shared, &rec, lane, &err),
@@ -373,10 +371,13 @@ impl Resumer {
         self.change(|sched| sched.cancel(id));
         rec.retry = None;
         self.spawn(shared, rec, respawn)
+            .inspect_err(|_| self.change(|sched| sched.cancel(id)))
     }
 
-    /// Starts `rec`'s program as `respawn` says, at its stored size. An agent's launch counts from just before
-    /// its program starts (its early window and slot); once the engine is closed nothing starts (`busy`).
+    /// Starts `rec`'s program as `respawn` says, at its stored size. From just before its program starts until
+    /// the live count holds it (or its failure is in the schedule), the launch is resuming: pending work is never
+    /// zero in between, so `restart_if_idle` cannot slip into the hand-over. An agent's launch counts from then too
+    /// (its early window and slot); once the engine is closed nothing starts (`busy`).
     fn spawn(&self, shared: &Shared, mut rec: TerminalRec, respawn: Respawn) -> Result<TerminalInfo, ErrorBody> {
         let (settings, display) = shared.prefs_now();
         let agent = matches!(respawn, Respawn::Agent { .. });
@@ -405,19 +406,22 @@ impl Resumer {
             rows: Some(rec.size.1),
             ..TerminalNew::default()
         };
-        shared.holds.before_resume_launch();
-        let _starting = lock(&self.starting);
-        if self.closed.load(Ordering::Acquire) {
-            return Err(ErrorBody::new(ErrorCode::Busy, "the daemon is shutting down"));
-        }
         let id = rec.id.clone();
-        if agent {
-            self.change(|sched| sched.launched(&id, self.clock.mono_ms()));
-        }
-        let started = shared.terminals.respawn(rec, params, note, &settings, display.as_ref());
-        if started.is_err() && agent {
-            self.change(|sched| sched.spawn_failed(&id));
-        }
+        let lane = if agent { Lane::Agent } else { Lane::Shell };
+        self.change(|sched| sched.start(&id, lane, self.clock.mono_ms()));
+        shared.holds.before_resume_launch();
+        let started = {
+            let _starting = lock(&self.starting);
+            if self.closed.load(Ordering::Acquire) {
+                Err(ErrorBody::new(ErrorCode::Busy, "the daemon is shutting down"))
+            } else {
+                shared.terminals.respawn(rec, params, note, &settings, display.as_ref())
+            }
+        };
+        self.change(|sched| match &started {
+            Ok(_) => sched.started(&id),
+            Err(_) => sched.spawn_failed(&id),
+        });
         started
     }
 
@@ -453,13 +457,14 @@ impl Watch for Resumer {
         }
     }
 
-    fn exited(&self, id: &TerminalId, exit: (Option<i32>, Option<i32>), retry: Option<&Retry>) -> Option<Retry> {
-        let early = self.change(|sched| sched.exited(id, exit, self.clock.mono_ms()));
-        early.then(|| retry::failed(retry, self.clock.wall_ms()))
+    fn exited(&self, id: &TerminalId, exit: (Option<i32>, Option<i32>), retry: Option<&Retry>) -> Option<(Retry, u64)> {
+        let launch = self.change(|sched| sched.exited(id, exit, self.clock.mono_ms()));
+        launch.map(|launch| (retry::failed(retry, self.clock.wall_ms()), launch))
     }
 
-    fn backoff(&self, id: &TerminalId, retry: &Retry) {
-        self.reschedule(id, retry, Lane::Agent);
+    fn settle(&self, id: &TerminalId, launch: u64, retry: Option<&Retry>) {
+        let (now, wall) = (self.clock.mono_ms(), self.clock.wall_ms());
+        self.change(|sched| sched.settle(id, launch, retry, Lane::Agent, now, wall));
     }
 
     fn cancel(&self, id: &TerminalId) {

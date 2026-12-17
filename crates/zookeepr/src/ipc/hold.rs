@@ -5,8 +5,8 @@
 //!   still pending (`timeout` with its `op_…` id, INT-04).
 //! - `worktree.remove.wait_exit` makes the bounded exit wait of a removal count the worktree's terminals as
 //!   still running, so the wait ends in `timeout` once the daemon clock passes its bound (E2E-07, AC-WTREE-21).
-//! - `resume.launch` blocks a resume launch after its plan, right before it starts the program, so a user stop or
-//!   close lands while the launch is under way.
+//! - `resume.launch` blocks a resume launch after its plan, right before it starts the program (it already counts
+//!   as starting), so a user stop, a close or `restart_if_idle` lands while the launch is under way.
 //!
 //! [`Holds`] itself names no point: the names, the variable and the wire method exist only with the feature, so
 //! none reaches a release binary (`just no-test-hooks`); there every hold is off.
@@ -88,9 +88,12 @@ impl Holds {
         was
     }
 
-    /// Blocks while `point` is held.
+    /// Blocks while `point` is held; logs that it waits (tests read `core.log` to know the step reached it).
     pub fn wait(&self, point: &str) {
         let mut held = self.lock();
+        if held.contains(point) {
+            tracing::info!("test hold: {point} waits for its release");
+        }
         while held.contains(point) {
             held = self.released.wait(held).unwrap_or_else(PoisonError::into_inner);
         }

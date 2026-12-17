@@ -17,11 +17,15 @@ use crate::term::ExitWait;
 /// What the fake records and host saw, in order.
 type Log = Arc<Mutex<Vec<String>>>;
 
+/// Runs before the next record update.
+type Hook = Box<dyn FnOnce() + Send>;
+
 struct Book {
     recs: Mutex<Vec<TerminalRec>>,
     log: Log,
     /// `add` refuses with this.
     refuse: Option<ErrorBody>,
+    before_update: Mutex<Option<Hook>>,
 }
 
 impl Records for Book {
@@ -58,6 +62,10 @@ impl Records for Book {
     }
 
     fn update(&self, id: &TermId, change: &mut dyn FnMut(&mut TerminalRec)) -> Result<(), ErrorBody> {
+        let hook = lock(&self.before_update).take();
+        if let Some(hook) = hook {
+            hook();
+        }
         let mut recs = lock(&self.recs);
         let rec = recs.iter_mut().find(|rec| rec.id == *id).ok_or_else(|| not_found(id))?;
         change(rec);
@@ -101,6 +109,8 @@ impl Records for Book {
 struct Events {
     log: Log,
     bodies: Mutex<Vec<EventBody>>,
+    /// The latest flush a session asked for.
+    flush: Mutex<Option<Instant>>,
 }
 
 impl Host for Events {
@@ -121,7 +131,9 @@ impl Host for Events {
 
     fn set_live(&self, _live: u32) {}
 
-    fn flush_at(&self, _key: u64, _at: Instant) {}
+    fn flush_at(&self, _key: u64, at: Instant) {
+        *lock(&self.flush) = Some(at);
+    }
 
     fn wall_ms(&self) -> u64 {
         1_000
@@ -145,10 +157,12 @@ fn fixture(recs: Vec<TerminalRec>, refuse: Option<ErrorBody>) -> Fixture {
         recs: Mutex::new(recs),
         log: Arc::clone(&log),
         refuse,
+        before_update: Mutex::default(),
     });
     let events = Arc::new(Events {
         log: Arc::clone(&log),
         bodies: Mutex::default(),
+        flush: Mutex::default(),
     });
     let facts = Facts {
         env: EnvId::Native,
@@ -348,6 +362,68 @@ fn program_status_reaches_record_and_events() {
         .clone()
         .expect("an earlier run's record carries its status");
     assert_eq!((dormant.state, dormant.seen), (Some(Shown::Idle), true));
+}
+
+/// A program that titles itself at once, its coalescing window over before the registry lists it: subscribers get
+/// its title last, never the record without it after the title.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_title_set_before_the_listing_reaches_subscribers_last() {
+    let f = fixture(Vec::new(), None);
+    // The record update after the spawn waits until the title's window has ended.
+    let events = Arc::clone(&f.events);
+    *lock(&f.book.before_update) = Some(Box::new(move || {
+        wait_until("the title's window", || {
+            lock(&events.flush).is_some_and(|at| Instant::now() >= at)
+        });
+    }));
+    let params = TerminalNew {
+        argv: vec![
+            "sh".to_owned(),
+            "-c".to_owned(),
+            r"printf '\033]2;named\007'; exec sleep 30".to_owned(),
+        ],
+        ..TerminalNew::default()
+    };
+    let info = f
+        .terms
+        .create(params, Creator::App, &Settings::default(), None)
+        .expect("created");
+    let titles: Vec<String> = lock(&f.events.bodies)
+        .iter()
+        .filter_map(|body| match body {
+            EventBody::Upsert { value, .. } if value["id"] == info.id.as_str() => {
+                value["title"].as_str().map(str::to_owned)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(titles.last().map(String::as_str), Some("named"), "{titles:?}");
+    assert_eq!(f.terms.list()[0].title, "named");
+    f.terms.close(&target(&info.id)).expect("closed");
+}
+
+/// A kill while the program's exit is still being recorded (it has exited, its record still says `running`)
+/// stops the record: the exit keeps the stop instead of a retry.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_kill_racing_the_exit_stops_the_record() {
+    let f = fixture(Vec::new(), None);
+    let info = create(&f, &["sh", "-c", "exit 1"]).expect("created");
+    wait_until("the exit", || !f.terms.is_live(&info.id));
+    lock(&f.book.recs)[0].state = TermState::Running;
+    f.terms.kill(&target(&info.id)).expect("stopped");
+    assert_eq!(
+        f.recs()[0].state,
+        TermState::Stopped {
+            reason: STOPPED_BY_USER.to_owned()
+        }
+    );
+    assert_eq!(f.terms.kill(&target(&info.id)).unwrap_err().code, ErrorCode::NotRunning);
+    assert_eq!(
+        f.terms.kill(&target(&TerminalId::from_u32(9))).unwrap_err().code,
+        ErrorCode::TerminalNotFound
+    );
 }
 
 /// `terminal.kill` stops the record for good (no resume) before the program is hung up; its exit keeps it.

@@ -81,8 +81,8 @@ fn fault_overflow() -> Option<ErrorBody> {
     None
 }
 
-/// `terminal.send`: the text now, then Enter [`control::ENTER_DELAY`] after the text reached the PTY (blocks for
-/// it: run off the reader).
+/// `terminal.send`: the text, then Enter [`control::ENTER_DELAY`] after the text reached the PTY, admitted as one
+/// input that the terminal's writer delivers in order.
 pub fn send(shared: &Shared, params: &TerminalSend) -> Result<Value, ErrorBody> {
     if let Some(fault) = fault_overflow() {
         return Err(fault);

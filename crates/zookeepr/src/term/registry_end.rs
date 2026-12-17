@@ -15,6 +15,7 @@ use zookeepr_proto::msg::{EventBody, RecordKind, TerminalClosed, TerminalTarget}
 use super::{Entry, Session, Terminals, dormant, lock, not_found, not_running, upsert};
 use crate::core::lifecycle::STOPPED_BY_USER;
 use crate::term::ExitWait;
+use crate::term::control::{self, Kill};
 
 /// How often [`Terminals::discard`] looks whether the killed programs have exited.
 const DISCARD_POLL: Duration = Duration::from_millis(10);
@@ -22,46 +23,50 @@ const DISCARD_POLL: Duration = Duration::from_millis(10);
 impl Terminals {
     /// `terminal.kill`: the record is `stopped{user}` (durably, so it is never resumed), then hangup now and
     /// `SIGKILL` after the grace; the tab stays and its streams close `killed`. A terminal waiting to be resumed
-    /// (`pending`, `backoff`, even with the ended tab of a failed attempt) stops retrying instead.
+    /// (`pending`, `backoff`, even with the ended tab of a failed attempt) is `exited` and stops retrying instead.
+    /// The stop is decided on the record in the same update that writes it, so an exit recorded meanwhile (a
+    /// failed attempt's `backoff`) is stopped too, and an exit recorded after it keeps the stop.
     pub fn kill(&self, params: &TerminalTarget) -> Result<(), ErrorBody> {
         let _life = lock(&self.lifecycle);
         let id = &params.id;
-        let rec = self.persisted(id);
-        if rec
-            .as_ref()
-            .is_some_and(|rec| matches!(rec.state, TermState::Backoff | TermState::Pending))
-        {
-            return self.stop_retrying(id);
-        }
-        let entry = match self.find(id) {
-            Ok(entry) => entry,
-            Err(err) => return Err(rec.map_or(err, |_| not_running(id))),
-        };
-        if entry.session.exit().is_some() {
-            return Err(not_running(id));
-        }
-        self.records.end(
-            id,
-            TermState::Stopped {
-                reason: STOPPED_BY_USER.to_owned(),
-            },
-        )?;
-        self.cancel_retry(id);
-        kill(&entry.session);
-        Ok(())
-    }
-
-    /// A user stop of a terminal waiting to be resumed: it is `exited` (durably), then no more attempt is made.
-    fn stop_retrying(&self, id: &TerminalId) -> Result<(), ErrorBody> {
+        let entry = self.find(id).ok();
+        let exited = entry.as_ref().map(|entry| entry.session.exit().is_some());
+        let mut decided = None;
         self.records.update(id, &mut |stored| {
-            stored.state = TermState::Exited { code: None };
-            stored.retry = None;
+            let plan = control::kill(Some(&stored.state), exited);
+            match plan {
+                Kill::Stop => {
+                    stored.state = TermState::Stopped {
+                        reason: STOPPED_BY_USER.to_owned(),
+                    };
+                }
+                Kill::StopRetrying => {
+                    stored.state = TermState::Exited { code: None };
+                    stored.retry = None;
+                }
+                Kill::NotRunning => {}
+            }
+            decided = Some(plan);
         })?;
-        self.cancel_retry(id);
-        if let Some(rec) = self.persisted(id) {
-            self.host.publish(&upsert(&dormant(&rec, &self.facts)));
+        // No record was updated: nothing persists, only a live program can be stopped.
+        match decided.unwrap_or_else(|| control::kill(None, exited)) {
+            Kill::Stop => {
+                self.cancel_retry(id);
+                if let Some(entry) = entry.filter(|entry| entry.session.exit().is_none()) {
+                    kill(&entry.session);
+                }
+                Ok(())
+            }
+            Kill::StopRetrying => {
+                self.cancel_retry(id);
+                if let Some(rec) = self.persisted(id) {
+                    self.host.publish(&upsert(&dormant(&rec, &self.facts)));
+                }
+                Ok(())
+            }
+            Kill::NotRunning if entry.is_none() && decided.is_none() => Err(not_found(id)),
+            Kill::NotRunning => Err(not_running(id)),
         }
-        Ok(())
     }
 
     /// `terminal.close`: forgets the record (durably), kills the program and removes the tab; its streams close

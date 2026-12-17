@@ -444,12 +444,10 @@ impl Terminals {
             tracing::warn!(terminal = %id, %err, "cannot apply the display colours");
         }
         let entry = Arc::new(Entry { key, id, session, info });
-        let record = self.record(&entry);
         let replaced = self.insert(Arc::clone(&entry));
-        // The program may have titled itself, and its window ended, before it was listed: the timer's flush found
-        // no terminal and left the change pending.
+        let record = report::publish(&*self.host, &entry.id, &lock(&entry.info), &self.facts);
+        // A title whose window ended before the listing was left pending by the timer: it follows the record.
         flush_due(&entry, Some(Instant::now()));
-        self.host.publish(&upsert(&record));
         if let Some(old) = replaced {
             lock(&old.info).removed = true;
         }

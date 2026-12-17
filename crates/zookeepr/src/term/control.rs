@@ -1,11 +1,11 @@
-//! `terminal.send` and `terminal.close` decisions (M3.C2, D44, D46): whether the program's displayed agent state
-//! (D39) refuses them, the bytes one send writes, and the delay before its Enter. Pure; the registry and the
-//! connection perform them.
+//! `terminal.send`, `terminal.close` and `terminal.kill` decisions (M3.C2, D44, D46): whether the program's
+//! displayed agent state (D39) refuses them, the bytes one send writes, the delay before its Enter, and what a
+//! kill does to the record it finds. Pure; the registry and the connection perform them.
 
 use std::time::Duration;
 
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
-use zookeepr_proto::model::Shown;
+use zookeepr_proto::model::{Shown, TermState};
 
 /// How long after the text reached the PTY `terminal.send` presses Enter, so a TUI sees the paste end before the
 /// key: the 50 ms minimum the program must see (D44, AC-CLI-22) plus 50 ms for the delivery jitter on the way to
@@ -13,10 +13,6 @@ use zookeepr_proto::model::Shown;
 /// to a scheduler quantum or two (15.6 ms each on Windows) when the machine is loaded; the measured worst case on
 /// a saturated Windows 11 host was 17 ms, so 60 ms left Enter 43 ms behind the text on about one send in six.
 pub const ENTER_DELAY: Duration = Duration::from_millis(100);
-
-/// The longest `terminal.send` waits for its text to reach the PTY before timing the Enter (a program that stops
-/// reading must not hold the request past the CLI's 10 s deadline); the Enter then queues behind the text.
-pub const WRITE_WAIT: Duration = Duration::from_secs(5);
 
 /// The Enter key.
 pub const ENTER: &[u8] = b"\r";
@@ -50,6 +46,28 @@ pub fn paste(text: &str, bracketed: bool) -> Result<Vec<u8>, ErrorBody> {
 /// What one send writes in total: the paste plus Enter when asked.
 pub fn sent(paste: usize, enter: bool) -> u64 {
     (paste + if enter { ENTER.len() } else { 0 }) as u64
+}
+
+/// What `terminal.kill` does, decided in the same record update that writes it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kill {
+    /// The record becomes `stopped{user}`, the program (if it still runs) is killed.
+    Stop,
+    /// A terminal waiting to be resumed is `exited` and its retry dropped.
+    StopRetrying,
+    /// Nothing to stop.
+    NotRunning,
+}
+
+/// The kill of a terminal whose record is in `state` (`None`: it has none, nothing persists) and whose tab in this
+/// daemon has `exited` its program (`None`: no tab). A running record with a tab is stopped even when its program
+/// has just exited but the exit is not recorded yet: the exit then keeps the stop and nothing is retried.
+pub fn kill(state: Option<&TermState>, exited: Option<bool>) -> Kill {
+    match (state, exited) {
+        (Some(TermState::Pending | TermState::Backoff), _) => Kill::StopRetrying,
+        (Some(TermState::Running), Some(_)) | (None, Some(false)) => Kill::Stop,
+        _ => Kill::NotRunning,
+    }
 }
 
 #[cfg(test)]
@@ -89,5 +107,31 @@ mod tests {
     fn sent_counts_the_enter() {
         assert_eq!(sent(5, true), 6);
         assert_eq!(sent(5, false), 5);
+    }
+
+    #[test]
+    fn kill_decides_on_the_record_it_finds() {
+        let ended = [
+            TermState::Exited { code: Some(0) },
+            TermState::Stopped { reason: "user".into() },
+            TermState::Lost,
+        ];
+        for tab in [None, Some(false), Some(true)] {
+            for waiting in [TermState::Pending, TermState::Backoff] {
+                assert_eq!(kill(Some(&waiting), tab), Kill::StopRetrying, "{waiting:?} {tab:?}");
+            }
+            for state in &ended {
+                assert_eq!(kill(Some(state), tab), Kill::NotRunning, "{state:?} {tab:?}");
+            }
+        }
+        // Running with its tab: stopped, also while its exit is still being recorded.
+        assert_eq!(kill(Some(&TermState::Running), Some(false)), Kill::Stop);
+        assert_eq!(kill(Some(&TermState::Running), Some(true)), Kill::Stop);
+        // A record still `running` from an earlier run has no program here.
+        assert_eq!(kill(Some(&TermState::Running), None), Kill::NotRunning);
+        // Without records only a live program is stopped.
+        assert_eq!(kill(None, Some(false)), Kill::Stop);
+        assert_eq!(kill(None, Some(true)), Kill::NotRunning);
+        assert_eq!(kill(None, None), Kill::NotRunning);
     }
 }

@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use zookeepr_proto::msg::{EventBody, Reply};
 use zookeepr_testkit::probe::Term;
 use zookeepr_testkit::script::unescape;
+use zookeepr_testkit::wire::RawConn;
 use zookeepr_testkit::{Instance, PATIENCE, TestApp, procs, wait_for};
 
 /// The libtest filter that runs [`input_logger`] as a program.
@@ -317,6 +318,34 @@ fn concurrent_sends_never_interleave() {
     let mut want: Vec<Vec<u8>> = words.iter().map(|w| format!("{w}\r").into_bytes()).collect();
     want.sort_unstable();
     assert_eq!(lines, want.iter().map(Vec::as_slice).collect::<Vec<_>>(), "{got:?}");
+}
+
+#[test]
+fn an_input_never_lands_between_a_send_and_its_enter() {
+    // AC-CLI-22, D46: every input of a terminal goes through one ordered writer. A `--no-enter` send that arrives
+    // while another send's Enter is still due is written after that Enter, never between the text and the Enter
+    // (which would submit both).
+    let inst = instance(Instance::builder());
+    let (t, log) = logger(&inst, "");
+    let mut first = RawConn::connect(inst.socket()).unwrap();
+    let mut second = RawConn::connect(inst.socket()).unwrap();
+    std::thread::scope(|scope| {
+        let sending = scope.spawn(|| {
+            first
+                .call("terminal.send", json!({"id": t, "text": "aaaa", "enter": true}))
+                .unwrap()
+        });
+        // The text reached the program: its Enter is due 100 ms later.
+        received(&log, 4);
+        let typed = second
+            .call("terminal.send", json!({"id": t, "text": "bbbb", "enter": false}))
+            .unwrap();
+        assert!(matches!(typed, Reply::Ok(_)), "{typed:?}");
+        let sent = sending.join().unwrap();
+        assert!(matches!(sent, Reply::Ok(_)), "{sent:?}");
+    });
+    let got = received(&log, 9);
+    assert_eq!(concat(&got), b"aaaa\rbbbb", "{got:?}");
 }
 
 #[test]
