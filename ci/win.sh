@@ -208,7 +208,8 @@ Start-Process -FilePath $exe -WorkingDirectory $dir
 gc() {
     local root entry slot slots
     root=$(dirname "$clone_wsl")
-    slots=$(dirname "$PWD")/zk-wt
+    # The slots sit beside the main checkout, also when gc runs from inside a slot's worktree.
+    slots=$(dirname "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")")/zk-wt
     for entry in "$root"/zk-*; do
         [[ -e $entry ]] || continue
         [[ $entry == "$clone_wsl" || $entry == "$bare_wsl" ]] && continue

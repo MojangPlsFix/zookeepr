@@ -834,7 +834,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target/ghostty-vt
-          key: ghostty-vt-x86_64-linux-gnu-${{ env.GHOSTTY_VT_VERSION }}-zig-${{ env.ZIG_VERSION }}-${{ hashFiles('ci/fetch.sh') }}
+          key: ghostty-vt-x86_64-linux-gnu-${{ env.GHOSTTY_VT_VERSION }}-zig-${{ env.ZIG_VERSION }}-${{ hashFiles('ci/fetch.sh', 'justfile') }}
       - name: fetch
         run: just fetch
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

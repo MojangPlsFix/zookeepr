@@ -48,7 +48,8 @@ fi
 base=${1:?usage: ci/changes.sh <base> <head> | ci/changes.sh --selftest}
 head=${2:?usage: ci/changes.sh <base> <head> | ci/changes.sh --selftest}
 code=true
-if git diff --name-only "$base" "$head" | docs_only; then
+# --no-renames lists both sides of a move, so code moved to a docs path still counts as code.
+if git diff --no-renames --name-only "$base" "$head" | docs_only; then
     entries=$(python3 ci/quarantine.py has-entries)
     if [[ $entries == entries=0 ]]; then code=false; fi
 fi
