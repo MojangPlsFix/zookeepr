@@ -526,7 +526,11 @@ fn stop_runs_no_further_git() {
         assert_eq!(log.lock().unwrap().len(), 1, "{mode:?}: no command after the stop");
 
         let (tx, never) = mpsc::channel::<Done>();
-        r.request("/q", Scope::Project, Box::new(move |d: &Done| tx.send(d.clone()).unwrap()));
+        r.request(
+            "/q",
+            Scope::Project,
+            Box::new(move |d: &Done| tx.send(d.clone()).unwrap()),
+        );
         assert_eq!(
             never.recv_timeout(WAIT),
             Err(mpsc::RecvTimeoutError::Disconnected),

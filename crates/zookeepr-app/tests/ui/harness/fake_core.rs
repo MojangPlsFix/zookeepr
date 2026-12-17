@@ -46,7 +46,6 @@ use super::{core_env, git_fixture::Git, render::Driver, test_bin, test_home, ui_
 mod extra;
 mod seed;
 
-pub use extra::Extra;
 use seed::{Base, FixtureWorktree, Project, Seed, Tab};
 
 /// Deadline for core start-up, each seeding request and the app's first paint: generous, it only bounds a failure

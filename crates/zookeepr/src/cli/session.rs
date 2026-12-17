@@ -159,6 +159,9 @@ mod tests {
         let answered = AtomicBool::new(false);
         read_loop(&[][..], &tx, &answered);
         assert!(!answered.load(Ordering::Acquire));
-        assert_eq!(rx.recv().expect("the end"), Err("the core closed the connection".to_owned()));
+        assert_eq!(
+            rx.recv().expect("the end"),
+            Err("the core closed the connection".to_owned())
+        );
     }
 }

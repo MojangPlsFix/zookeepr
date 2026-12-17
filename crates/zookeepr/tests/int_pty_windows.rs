@@ -82,7 +82,11 @@ impl Home {
             .stdin(Stdio::null())
             .output()
             .unwrap();
-        assert!(added.status.success(), "project add: {}", String::from_utf8_lossy(&added.stdout));
+        assert!(
+            added.status.success(),
+            "project add: {}",
+            String::from_utf8_lossy(&added.stdout)
+        );
         home
     }
 
