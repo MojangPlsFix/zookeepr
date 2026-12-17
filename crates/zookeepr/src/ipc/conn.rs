@@ -396,6 +396,7 @@ fn perform(id: ClientId, role: Option<Role>, action: Action, queue: &Arc<ClientQ
                     &shared.info,
                     live,
                     resuming,
+                    shared.usage.snapshot(),
                 )))
             });
             true
@@ -425,6 +426,7 @@ fn perform(id: ClientId, role: Option<Role>, action: Action, queue: &Arc<ClientQ
         Action::Skill { id: request, op } => offload(id, request, queue, shared, move |_| {
             result(request, crate::skill::sys::perform(op))
         }),
+        Action::Usage { id: request, op } => shared.usage_op(request, op, queue),
         Action::Close(reason) => {
             tracing::debug!(client = id, %reason, "closing client after a protocol error");
             false

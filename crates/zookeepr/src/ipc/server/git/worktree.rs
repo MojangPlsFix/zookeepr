@@ -398,7 +398,12 @@ impl Git {
 }
 
 /// Records `op`'s outcome, tells subscribers (`op.done`) and answers the requester.
-fn finish(shared: &Shared, op: &OpId, outcome: Result<Value, ErrorBody>, answer: &dyn Fn(Reply) -> bool) {
+pub(in crate::ipc::server) fn finish(
+    shared: &Shared,
+    op: &OpId,
+    outcome: Result<Value, ErrorBody>,
+    answer: &dyn Fn(Reply) -> bool,
+) {
     let (stored, reply) = match outcome {
         Ok(v) => (OpOutcome::Ok(v.clone()), Reply::Ok(v)),
         Err(e) => (OpOutcome::Err(e.clone()), Reply::Err(e)),

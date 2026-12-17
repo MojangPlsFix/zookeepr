@@ -39,7 +39,9 @@ use crate::term::{Facts, Host, Records, Watch};
 
 mod git;
 mod model;
+mod usage;
 
+use crate::usage::Usage;
 pub(crate) use git::CLOSE_WAIT;
 use git::Git;
 pub use model::Projects;
@@ -165,6 +167,8 @@ pub(crate) struct Shared {
     pub(crate) agents: Agents,
     /// Auto-resume and safe mode (M3.A8, M3.A9).
     pub(crate) resumer: Arc<Resumer>,
+    /// The usage readings and their `usage.json` (M4.Q3, Q13).
+    pub(crate) usage: Arc<Usage>,
 }
 
 /// The facts the terminals of a daemon described by `info` and serving `socket` need; `core` is `core serve`'s
@@ -198,6 +202,7 @@ impl Shared {
         let probe = terminals.as_ref().map(|(_, probe)| Arc::clone(probe));
         let agents = Agents::new(probe, config.info.env.kind == zookeepr_proto::handshake::EnvKind::Wsl);
         let facts = term_facts(&config.info, &config.socket, terminals, &hub);
+        let usage = Arc::new(usage::service(&facts.env, &hub, &clock));
         let git = Arc::new(Git::new());
         let projects = Arc::new(Model::new(Arc::clone(&hub), Arc::clone(&git)));
         hub.set_safe_mode(config.info.safe_mode);
@@ -228,6 +233,7 @@ impl Shared {
             holds: super::hold::Holds::from_env(),
             agents,
             resumer,
+            usage,
         }
     }
 
@@ -445,6 +451,7 @@ impl Server {
                         Deadline::Git => shared.git.tick(&shared),
                         Deadline::Resume => Resumer::wake(&shared),
                         Deadline::Wait => shared.hub.wait_due(shared.clock.mono_ms()),
+                        Deadline::Usage => shared.usage.tick(),
                     });
                 })?
         };
@@ -565,8 +572,19 @@ impl Server {
     /// Drains and stops serving (the same as dropping the server).
     pub fn shutdown(self) {}
 
+    /// Starts saving the usage readings through `store` (`usage.json`), first taking what `file` holds.
+    pub fn attach_usage(
+        &self,
+        store: Arc<dyn crate::usage::Committer>,
+        file: Option<crate::usage::store::UsageFile>,
+        claude_root: Option<std::path::PathBuf>,
+    ) {
+        self.shared.usage.attach(store, file, claude_root);
+    }
+
     fn drain(&mut self) {
         self.shared.draining.store(true, Ordering::Release);
+        self.shared.usage.flush();
         self.shared.resumer.close();
         // A server dropped without a daemon drain (tests) still leaves no program running.
         self.shared.terminals.hang_up(&hang_up_reason(StopKind::Restart));

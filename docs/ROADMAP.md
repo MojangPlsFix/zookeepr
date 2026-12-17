@@ -326,11 +326,11 @@ Production-mirror measurements (repaint size/time of a 10k-line history and an a
 - **E2E and integration tier.** E2E-10 (fixture HTTP → watched polling → 429 / `Retry-After` → manual refresh throttle → authentication strikes) and the usage part of E2E-17 pass in the PR tier, INT-14 passes at both scales, and the nightly `offline-guard` job shows that no test needs the network.
 
 ### Usage (daemon)
-- [ ] **M4.Q1** Types (S): `Provider`, `Source`, `Status`, `Failure`, `WinKind`, `Window`, `AccountKey`, `Reading` with serde in `zookeepr-proto` (the app can't depend on `zookeepr`). [u2, u1]
-- [ ] **M4.Q2** Time helpers (S): RFC 3339/ISO → unix s (offsets, fractions), epoch s/ms heuristic, `fmt_countdown`, edge-case tests. [u1]
-- [ ] **M4.Q3** Protocol (S) ⟵ Q1: `usage.show` and `usage.refresh` (op id), both used by the app only (no CLI verbs), `usage.claude_statusline`, `usage.changed` event; the watch comes from the connection-scoped `app.view` (M1.D9), cleared on EOF. [u2, cd]
+- [x] **M4.Q1** Types (S): `Provider`, `Source`, `Status`, `Failure`, `WinKind`, `Window`, `AccountKey`, `Reading` with serde in `zookeepr-proto` (the app can't depend on `zookeepr`). [u2, u1]
+- [x] **M4.Q2** Time helpers (S): RFC 3339/ISO → unix s (offsets, fractions), epoch s/ms heuristic, `fmt_countdown`, edge-case tests. [u1]
+- [x] **M4.Q3** Protocol (S) ⟵ Q1: `usage.show` and `usage.refresh` (op id), both used by the app only (no CLI verbs), `usage.claude_statusline`, `usage.changed` event; the watch comes from the connection-scoped `app.view` (M1.D9), cleared on EOF. [u2, cd]
 - [ ] **M4.Q4** Scheduler thread (M) ⟵ Q3: `recv_timeout` loop; automatic fetch only when provider enabled ∧ watched (window visible + focused, environment selected) ∧ not rate-limited; 15 min cadence; refetch on focus if ≥ 5 min old; credential changes invalidate cached state without bypassing that predicate; failure backoff 30 s → 15 min honouring `Retry-After`; manual reload bypasses the watch but not provider switches or `Retry-After`, ≥ 30 s apart, joins in-flight; per-fetch worker threads; change-only emit. [u2, u1, D50]
-- [ ] **M4.Q5** Merge + stale policy (S): same-window max, older ignored, reset-passed drop, statusline stale-window rule, keep-through-error with 30 min / 24 h limits, clear on signed-out; tests. [u2, u1]
+- [x] **M4.Q5** Merge + stale policy (S): same-window max, older ignored, reset-passed drop, statusline stale-window rule, keep-through-error with 30 min / 24 h limits, clear on signed-out; tests. [u2, u1]
 - [x] **M4.Q6** Credential watch + auth hold (S): len + mtime signature → invalidation and hold reset; HMAC token fingerprint, 3 authentication-class strikes (401/403) then hold, one manual retry; transient failures follow the 30 s → 15 min backoff instead; skip expired Claude tokens (never refresh). Credential roots come from the instance layout. [u2, D51, D52]
 - [x] **M4.Q7** `http.rs` (S): `ureq` 3 + rustls with the ring provider, platform verifier, 10 s timeout, redirects off, 256 KiB cap, env proxy, `Retry-After` (delta and HTTP-date, 24 h cap), `User-Agent: zookeepr/<ver>`, hard-coded hosts only, off in isolated mode unless enabled; builds for musl and MSVC in CI. [u2, u1, D51, D52]
 - [ ] **M4.Q8** Claude (M) ⟵ Q7: `.credentials.json` `claudeAiOauth` (plan from `subscriptionType`/`rateLimitTier`), `.claude.json` account id/email, `GET api.anthropic.com/api/oauth/usage`, mapping (5 h, weekly, `weekly_scoped`), error classification. [u2, u1, D48]
@@ -338,7 +338,7 @@ Production-mirror measurements (repaint size/time of a 10k-line history and an a
 - [ ] **M4.Q10** Statusline reporter (S) ⟵ Q3: hidden verb `zookeepr usage report-claude` (D44): connects with role `reporter`, stdin cap, `"rate_limits"` prefilter, 15 s throttle (stamps under the instance layout), 200 ms socket timeout, silent, runs and prints the chained user statusline. [u2, u1, D10]
 - [ ] **M4.Q11** Statusline injection (S) ⟵ Q10, M3.A3: detect the effective `statusLine` across user/project/local settings; inject a launch-scoped one via `claude --settings` on spawn and on auto-resume, chaining any existing statusline (`usage.claude.statusline`); never edit the user's files. [u2, u1, D48]
 - [ ] **M4.Q12** Copilot (S): JSONC config and cache readers (env-local paths), `gh api --hostname … /copilot_internal/user` with login match and stderr classification, bucket mapping (AIC, Chat, Completions; entitlement-0 rule), fallback to `copilot-user-cache.json`. [u2, u1, D48]
-- [ ] **M4.Q13** `usage.json` persistence (S) ⟵ Q5: per daemon, debounced and atomic, readings + backoff, never tokens. [u2, u1]
+- [x] **M4.Q13** `usage.json` persistence (S) ⟵ Q5: per daemon, debounced and atomic, readings + backoff, never tokens. [u2, u1]
 - [ ] **M4.Q14** Usage timeline test (S) ⟵ Q4, Q6: injected clock + fake providers: new install, focus changes, credential changes, manual refresh, `Retry-After`. [D50, RS-F10]
 
 ### UI
