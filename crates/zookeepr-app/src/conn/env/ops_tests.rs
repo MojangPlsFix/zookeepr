@@ -69,8 +69,8 @@ fn worktree_remove_reports_result_and_refusal() {
     let request = RemoveWorktree {
         id: "w_00000009".into(),
         name: "login-fix".into(),
-        force: false,
         delete_branch: true,
+        ..RemoveWorktree::default()
     };
     assert!(c.remove_worktree(&request));
     let req = last_request(&rx);

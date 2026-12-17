@@ -441,6 +441,65 @@ fn palette_rows(app: &App) -> Option<Vec<String>> {
     })
 }
 
+/// I9 (E2E-31): in a short window (960×540) the gap above the modal gives way, so Cancel and Save stay inside the
+/// window, and a click on Save still closes it.
+#[test]
+fn ac_modal_12_buttons_stay_inside_a_short_window() {
+    case(
+        "ac_modal_12_buttons_stay_inside_a_short_window",
+        Some("AC-MODAL-12"),
+        "c3-edit-project",
+        "layout, interact",
+        || {
+            let mut app = c3_app(Backend::NoGpu, "ac-modal-12-short");
+            let window = app.driver.window;
+            app.driver
+                .cx
+                .update_window(window, |_, w, _| w.resize(gpui::size(gpui::px(960.0), gpui::px(540.0))))
+                .expect("window open");
+            // The test window reports a resize only through a scale change; the scale stays 1.
+            app.driver.cx.simulate_window_scale_factor_change(window, 1.0);
+            app.driver.logical = (960.0, 540.0);
+            open(&mut app, "project.rename", zk());
+            let shot = app.driver.capture();
+            assert!(
+                shot.bounds_of("modal").y < metric("modal", "top"),
+                "the gap above gives way"
+            );
+            for id in ["modal.btn:cancel", "modal.btn:primary"] {
+                let b = shot.bounds_of(id);
+                assert!(
+                    b.y >= 0.0 && b.y + b.h <= 540.0,
+                    "{id} at {b:?} leaves the 960×540 window"
+                );
+            }
+            app.driver.click("modal.btn:primary");
+            assert!(edit(&app).is_none());
+        },
+    );
+}
+
+/// AC-TRAY-01, I8 (E2E-31): the window closing to the tray takes an open modal with it, unsaved, so the reopened
+/// window shows none.
+#[test]
+fn ac_tray_01_a_window_close_drops_the_modal() {
+    case(
+        "ac_tray_01_a_window_close_drops_the_modal",
+        Some("AC-TRAY-01"),
+        "c3-edit-project",
+        "interact",
+        || {
+            let mut app = c3_app(Backend::NoGpu, "ac-tray-01-modal");
+            open(&mut app, "project.rename", zk());
+            app.driver.click("modal.color:sand");
+            let root = app.root.clone();
+            app.driver.cx.update(|cx| root.update(cx, |r, cx| r.detach_window(cx)));
+            assert!(edit(&app).is_none(), "the modal outlived its window");
+            assert!(requests(&app).is_empty());
+        },
+    );
+}
+
 /// D31, AC-PAL-13: `Move worktree to group…` is a palette step over the project's groups; Enter sends
 /// `worktree.move`. A grouped worktree is offered `No group` instead of its own group.
 #[test]

@@ -353,13 +353,12 @@ fn a_dialog_is_moot_once_its_subject_is_gone() {
     let remove = crate::vm::remove::RemoveWorktree {
         id: "w_1".into(),
         name: "fix-pty".into(),
-        force: false,
-        delete_branch: false,
+        ..Default::default()
     };
     let hide = crate::vm::remove::HideWorktree {
         id: "w_2".into(),
         name: "fix-pty".into(),
-        checked: false,
+        ..Default::default()
     };
     let with = |action| Dialog { action, ..tab.clone() };
     assert_eq!(with(Action::RemoveWorktree(remove)).subject(), Subject::Worktree("w_1"));

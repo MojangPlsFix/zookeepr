@@ -535,8 +535,8 @@ fn ac_modal_38_remove_worktree_asks_first() {
                 Request::WorktreeRemove(RemoveWorktree {
                     id: "w_fix_pty".into(),
                     name: "fix-pty".into(),
-                    force: false,
                     delete_branch,
+                    ..RemoveWorktree::default()
                 })
             };
             let mut t = open("s-confirm-remove-worktree", "t_zsh");
@@ -626,7 +626,7 @@ fn ac_modal_38_remove_worktree_asks_first() {
                 Some(&Request::WorktreeHide(HideWorktree {
                     id: "w_fix_pty".into(),
                     name: "fix-pty".into(),
-                    checked: false,
+                    ..HideWorktree::default()
                 })),
                 "Remove from list ignores the checkbox"
             );

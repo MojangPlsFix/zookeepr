@@ -57,3 +57,9 @@ mod e2e_05;
 mod e2e_32_resume_app;
 #[path = "journeys/life_steps.rs"]
 mod life_steps;
+
+// batch B: overlays by mouse (E2E-31).
+#[path = "journeys/e2e_31_overlays.rs"]
+mod e2e_31_overlays;
+#[path = "journeys/mouse_steps.rs"]
+mod mouse_steps;
