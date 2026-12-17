@@ -445,6 +445,29 @@ fn a_superseded_attach_failure_keeps_the_later_attach() {
     );
 }
 
+/// Nothing but `hello` goes out before the core answers it: the bridge sends what it got before the core's first
+/// byte again to a replacement core, so an early `core.stop` could stop both.
+#[test]
+fn only_hello_goes_out_before_the_core_answers() {
+    let (mut c, rx, link) = conn();
+    assert!(!c.stop_core() && !c.restart_core());
+    assert_eq!(methods(&sent(&rx)), [(0, "hello".to_owned())]);
+    let refused = Item::Msg(DaemonMsg::Refused(zookeepr_proto::handshake::Refused {
+        code: zookeepr_proto::handshake::RefusedCode::ProtoMismatch,
+        have: PROTO + 1,
+        build: "t".into(),
+        live_terminals: 1,
+    }));
+    c.on_item(link, refused, 1);
+    assert!(c.restart_core(), "a refused connection still takes management requests");
+    assert_eq!(methods(&sent(&rx)).last().map(|(_, m)| m.as_str()), Some(CORE_RESTART));
+    c.on_item(link, Item::Ended(String::new()), 2);
+    let (tx, rx) = mpsc::channel();
+    c.adopt(Wire::new(tx), 3);
+    assert!(!c.stop_core(), "a new link waits for its own answer");
+    assert_eq!(methods(&sent(&rx)), [(0, "hello".to_owned())]);
+}
+
 #[test]
 fn requests_need_a_live_connection() {
     let (mut c, rx, link) = conn();

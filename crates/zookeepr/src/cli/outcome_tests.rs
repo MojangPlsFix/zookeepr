@@ -191,3 +191,34 @@ fn deadline_hook_replaces_the_method_deadline() {
         assert_eq!(deadline_override(bad, base), base, "{bad:?}");
     }
 }
+
+/// The request goes out only once a core answered `hello`, so a core that dies before answering never had it:
+/// only `hello` is sent again to its successor, and a core that answered is never replaced.
+#[test]
+fn the_request_waits_for_the_handshake_answer() {
+    let event = || {
+        Ok(Ok(DaemonMsg::Event(Event {
+            seq: 1,
+            body: EventBody::Unknown,
+        })))
+    };
+    let early = Duration::from_millis(5);
+    assert_eq!(opening(event(), true, early), Opening::Send);
+    let closed = || Ok(Err("the core closed the connection".to_owned()));
+    assert_eq!(opening(closed(), false, early), Opening::Relaunch);
+    assert_eq!(
+        opening(closed(), true, early),
+        Opening::Unavailable("the core closed the connection".to_owned()),
+        "a core that sent a byte served the connection"
+    );
+    assert_eq!(
+        opening(closed(), false, crate::ipc::launch::policy::START_WAIT),
+        Opening::Unavailable("the core closed the connection".to_owned()),
+        "only within the start wait"
+    );
+    assert_eq!(opening(Err(RecvTimeoutError::Timeout), false, early), Opening::TimedOut);
+    assert!(matches!(
+        opening(Err(RecvTimeoutError::Disconnected), false, early),
+        Opening::Unavailable(_)
+    ));
+}

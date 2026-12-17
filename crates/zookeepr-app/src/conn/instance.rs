@@ -67,9 +67,10 @@ pub fn activate(launch: &Launch, timeout: Duration) -> Result<bool, String> {
     };
     let (tx, rx) = mpsc::channel::<Vec<u8>>();
     let wire = Wire::new(tx);
+    // Only `hello` until the core answers: the bridge sends what it got before the core's first byte again to the
+    // core that replaces one that closed unanswered, so the request goes out after the `welcome`.
     wire.hello(Role::Cli);
-    wire.request(1, APP_ACTIVATE, json!({}));
-    drop(wire);
+    let mut wire = Some(wire);
     let writer = thread::spawn(move || {
         let mut stdin = stdin;
         for bytes in rx {
@@ -89,6 +90,12 @@ pub fn activate(launch: &Launch, timeout: Duration) -> Result<bool, String> {
                         continue;
                     };
                     match decode_daemon_msg(bytes) {
+                        Ok(DaemonMsg::Welcome(_)) => {
+                            // The last frame: dropping the wire ends the writer, which keeps stdin open.
+                            if let Some(wire) = wire.take() {
+                                wire.request(1, APP_ACTIVATE, json!({}));
+                            }
+                        }
                         Ok(DaemonMsg::Response(r)) if r.id == 1 => {
                             break match r.reply {
                                 Reply::Ok(v) => serde_json::from_value::<ActivateResult>(v)
@@ -112,10 +119,11 @@ pub fn activate(launch: &Launch, timeout: Duration) -> Result<bool, String> {
     let answer = answer_rx
         .recv_timeout(deadline.saturating_duration_since(Instant::now()))
         .unwrap_or_else(|_| Err("no answer from the core".to_owned()));
-    // Closing stdin ends the bridge; the kill covers a bridge stuck in its autostart.
-    drop(writer.join());
+    // The kill ends the bridge (also one stuck in its autostart) and with its stdout the reader, whose wire kept
+    // the writer waiting when no `welcome` came; then stdin closes.
     let _ = child.kill();
     let _ = child.wait();
+    drop(writer.join());
     answer
 }
 

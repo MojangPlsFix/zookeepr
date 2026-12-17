@@ -48,6 +48,7 @@ impl EnvConn {
         let stopping = self.pending.values().any(|p| *p == Pending::Stop);
         self.watchdog = None;
         self.link = None;
+        self.answered = false;
         self.welcome = None;
         self.pending.clear();
         self.ops.clear();
@@ -80,6 +81,7 @@ impl EnvConn {
         match msg {
             DaemonMsg::Welcome(welcome) => {
                 self.watchdog = None;
+                self.answered = true;
                 self.state.welcomed(welcome.persistence == Persistence::Degraded);
                 self.state.set_warnings(&welcome.warnings);
                 self.state.set_safe_mode(welcome.safe_mode);
@@ -93,6 +95,7 @@ impl EnvConn {
             }
             DaemonMsg::Refused(refused) => {
                 self.watchdog = None;
+                self.answered = true;
                 self.state.refused(refused.live_terminals);
                 vec![Update::Phase]
             }

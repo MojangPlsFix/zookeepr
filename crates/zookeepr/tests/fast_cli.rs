@@ -10,6 +10,7 @@ mod cli_home;
 use std::fs;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::thread;
+use std::time::Duration;
 
 use cli_home::Home;
 use serde_json::{Value, json};
@@ -33,11 +34,21 @@ fn welcome() -> Value {
         "ghostty": "0", "safe_mode": false, "live_terminals": 0, "persistence": "durable"}})
 }
 
-/// Runs the CLI as a managed caller against a fake daemon that `script` drives; returns the run and what the
-/// CLI sent (`hello`, request).
+/// `msg` framed as a stream-0 message.
+fn framed(msg: &Value) -> Vec<u8> {
+    let mut out = Vec::new();
+    write_frame(&mut out, 0, Kind::Msg, &serde_json::to_vec(msg).unwrap()).unwrap();
+    out
+}
+
+/// Runs the CLI as a managed caller against a fake daemon that answers its `hello` with `answer` (raw bytes),
+/// then reads the request, if one comes, and lets `script` drive the rest; returns the run and what the CLI sent
+/// (`hello`, request or null). Nothing but `hello` may come before the answer: a core that recorded a request
+/// and died before answering would otherwise have it run again by its successor.
 fn against(
     args: &[&str],
     terminal: Option<&str>,
+    answer: Vec<u8>,
     script: impl FnOnce(&mut UnixStream, &Value) + Send + 'static,
 ) -> (cli_home::Run, Value, Value) {
     let home = Home::new();
@@ -46,8 +57,23 @@ fn against(
     let server = thread::spawn(move || {
         let (mut sock, _) = listener.accept().unwrap();
         let hello = next(&mut sock);
-        let request = next(&mut sock);
-        script(&mut sock, &request);
+        sock.set_read_timeout(Some(Duration::from_millis(50))).unwrap();
+        let early = std::io::Read::read(&mut sock, &mut [0u8; 1]);
+        assert!(
+            early
+                .as_ref()
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::WouldBlock),
+            "the request came before the answer: {early:?}"
+        );
+        sock.set_read_timeout(None).unwrap();
+        std::io::Write::write_all(&mut sock, &answer).unwrap();
+        let request = match read_frame(&mut sock, Origin::Client) {
+            Ok(Some(frame)) => serde_json::from_slice(frame.payload()).unwrap(),
+            _ => Value::Null,
+        };
+        if !request.is_null() {
+            script(&mut sock, &request);
+        }
         (hello, request)
     });
     let mut vars = vec![("ZOOKEEPR_SOCKET", socket.to_str().unwrap())];
@@ -59,7 +85,7 @@ fn against(
     if !server.is_finished() {
         drop(UnixStream::connect(&socket));
     }
-    let (hello, request) = server.join().expect("the CLI did not send hello and a request");
+    let (hello, request) = server.join().expect("the CLI did not send hello");
     assert!(
         !home.layout.core_lock().exists(),
         "a managed caller never starts a daemon"
@@ -69,10 +95,14 @@ fn against(
 
 #[test]
 fn fast_cli_hello_carries_the_caller_context() {
-    let (run, hello, request) = against(&["project", "list"], Some("t_9f2c1a00"), |sock, req| {
-        send(sock, &welcome());
-        send(sock, &json!({"id": req["id"], "ok": [{"id": "p_1"}]}));
-    });
+    let (run, hello, request) = against(
+        &["project", "list"],
+        Some("t_9f2c1a00"),
+        framed(&welcome()),
+        |sock, req| {
+            send(sock, &json!({"id": req["id"], "ok": [{"id": "p_1"}]}));
+        },
+    );
     assert_eq!(run.ok(), json!([{"id": "p_1"}]));
     let hello = &hello["hello"];
     assert_eq!(hello["client"], "cli");
@@ -87,10 +117,14 @@ fn fast_cli_hello_carries_the_caller_context() {
 
 #[test]
 fn fast_cli_request_params_resolve_paths_against_the_cwd() {
-    let (run, hello, request) = against(&["project", "add", "app", "--folder"], None, |sock, req| {
-        send(sock, &welcome());
-        send(sock, &json!({"id": req["id"], "ok": {"id": "p_1"}}));
-    });
+    let (run, hello, request) = against(
+        &["project", "add", "app", "--folder"],
+        None,
+        framed(&welcome()),
+        |sock, req| {
+            send(sock, &json!({"id": req["id"], "ok": {"id": "p_1"}}));
+        },
+    );
     run.ok();
     assert!(hello["hello"]["caller"].get("terminal").is_none());
     let cwd = hello["hello"]["caller"]["cwd"].as_str().unwrap();
@@ -100,8 +134,7 @@ fn fast_cli_request_params_resolve_paths_against_the_cwd() {
 
 #[test]
 fn fast_cli_long_operation_then_final_result_exits_0() {
-    let (run, _, _) = against(&["status"], None, |sock, req| {
-        send(sock, &welcome());
+    let (run, _, _) = against(&["status"], None, framed(&welcome()), |sock, req| {
         send(sock, &json!({"ev": "activity", "seq": 1, "terminal": "t_1"}));
         // A frame of another stream is not a stream-0 message.
         write_frame(sock, 5, Kind::Data, b"not json").unwrap();
@@ -115,8 +148,7 @@ fn fast_cli_long_operation_then_final_result_exits_0() {
 
 #[test]
 fn fast_cli_command_error_exits_1() {
-    let (run, _, _) = against(&["project", "remove", "p_x"], None, |sock, req| {
-        send(sock, &welcome());
+    let (run, _, _) = against(&["project", "remove", "p_x"], None, framed(&welcome()), |sock, req| {
         send(
             sock,
             &json!({"id": req["id"], "err": {"code": "busy", "message": "agents working", "hint": "use --force"}}),
@@ -131,23 +163,20 @@ fn fast_cli_command_error_exits_1() {
 
 #[test]
 fn fast_cli_refused_handshake_is_a_transport_error() {
-    let (run, _, _) = against(&["project", "list"], None, |sock, req| {
-        send(
-            sock,
-            &json!({"refused": {"code": "proto_mismatch", "have": PROTO + 1, "build": "x", "live_terminals": 0}}),
-        );
+    let refused = json!({"refused": {"code": "proto_mismatch", "have": PROTO + 1, "build": "x", "live_terminals": 0}});
+    let (run, _, request) = against(&["project", "list"], None, framed(&refused), |sock, req| {
         send(
             sock,
             &json!({"id": req["id"], "err": {"code": "proto_mismatch", "message": "m", "hint": "run `zookeepr core restart`"}}),
         );
     });
     assert_eq!(run.err(3)["code"], "proto_mismatch");
+    assert_eq!(request["m"], "project.list", "a refused hello still gets the request");
 }
 
 #[test]
 fn fast_cli_closed_connection_exits_3() {
-    let (run, _, _) = against(&["project", "list"], None, |sock, _| {
-        send(sock, &welcome());
+    let (run, _, _) = against(&["project", "list"], None, framed(&welcome()), |sock, _| {
         sock.shutdown(std::net::Shutdown::Both).unwrap();
     });
     let err = run.err(3);
@@ -157,9 +186,8 @@ fn fast_cli_closed_connection_exits_3() {
 
 #[test]
 fn fast_cli_broken_frame_exits_3() {
-    let (run, _, _) = against(&["project", "list"], None, |sock, _| {
-        std::io::Write::write_all(sock, &[0xff; 16]).unwrap();
-    });
+    let (run, _, request) = against(&["project", "list"], None, vec![0xff; 16], |_, _| {});
+    assert!(request.is_null(), "a broken answer gets no request: {request}");
     let err = run.err(3);
     assert!(
         err["message"]

@@ -310,6 +310,10 @@ pub struct EnvConn {
     pub plan: AttachPlan,
     link: Option<Link>,
     link_no: u64,
+    /// The core answered the current link's `hello` (`welcome` or `refused`). Until then nothing but `hello` goes
+    /// out: the bridge sends what it got before the core's first byte again to the core that replaces one that
+    /// closed unanswered, so a request sent early could run twice.
+    answered: bool,
     /// Dropping it stops the running attempt's deadline thread: the attempt was answered or is over.
     watchdog: Option<Sender<()>>,
     next_id: u64,
@@ -344,6 +348,7 @@ impl EnvConn {
             plan: AttachPlan::default(),
             link: None,
             link_no: 0,
+            answered: false,
             watchdog: None,
             next_id: 1,
             pending: HashMap::new(),
@@ -403,6 +408,7 @@ impl EnvConn {
             return Err(format!("{} is not deployed", self.spec.id));
         };
         self.link_no += 1;
+        self.answered = false;
         self.state.attempt(now);
         match Link::spawn(&launch, inbox, self.index, self.link_no) {
             Ok(link) => {
@@ -450,14 +456,18 @@ impl EnvConn {
     /// Uses an already running link (tests drive the wire directly).
     pub fn adopt(&mut self, wire: Wire, now: u64) -> u64 {
         self.link_no += 1;
+        self.answered = false;
         self.state.attempt(now);
         wire.hello(Role::App);
         self.link = Some(Link::adopted(wire));
         self.link_no
     }
 
+    /// Sends a request on the current link once its `hello` was answered; false (nothing sent) otherwise.
     fn request(&mut self, method: &str, params: Value, pending: Pending) -> bool {
-        let Some(link) = &self.link else { return false };
+        let Some(link) = self.link.as_ref().filter(|_| self.answered) else {
+            return false;
+        };
         let id = self.next_id;
         self.next_id += 1;
         link.wire.request(id, method, params);
