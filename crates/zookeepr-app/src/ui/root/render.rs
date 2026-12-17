@@ -402,6 +402,9 @@ impl RootView {
                 cx.listener(Self::resize_press),
             ));
         }
+        if let Some(skills) = &self.skills {
+            row = row.child(skills.clone());
+        }
         if let Some(palette) = &self.palette {
             row = row.child(palette.clone());
         }

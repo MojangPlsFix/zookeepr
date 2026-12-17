@@ -13,9 +13,17 @@ use crate::vm::rail::RailAction;
 impl RootView {
     /// The panel notice's `Start <distro>`: the palette confirmation, never the start itself (AC-STATE-06).
     pub(super) fn ask_to_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.session.as_ref().map(|s| s.env().spec.id.clone()) else {
+            return;
+        };
+        self.ask_to_start_env(&id, window, cx);
+    }
+
+    /// The same confirmation for distro `id` (the Agent skills page's stopped line, M3.U12).
+    pub(super) fn ask_to_start_env(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(s) = &self.session else { return };
         let envs = &s.rail.read(cx).model().envs;
-        let Some((palette, prompt)) = env_chooser::start_confirmation(envs, &s.env().spec.id) else {
+        let Some((palette, prompt)) = env_chooser::start_confirmation(envs, id) else {
             return;
         };
         self.open_palette(palette, window, cx);

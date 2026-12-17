@@ -151,6 +151,10 @@ impl EnvConn {
                         name,
                         message: err.message,
                     }],
+                    Pending::Skill(call) => vec![Update::Skill {
+                        call,
+                        result: Err(err.message),
+                    }],
                     _ => vec![Update::Failed(err.message)],
                 };
             }
@@ -305,6 +309,10 @@ impl EnvConn {
                     message: e.to_string(),
                 }],
             },
+            Pending::Skill(call) => vec![Update::Skill {
+                call,
+                result: serde_json::from_value(value).map_err(|e| format!("skill reply: {e}")),
+            }],
             Pending::ProjectRemove { .. } | Pending::Fire => Vec::new(),
         }
     }

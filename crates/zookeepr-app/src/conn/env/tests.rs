@@ -10,7 +10,7 @@ use zookeepr_proto::msg::{
 use super::*;
 use crate::vm::conn_state::{CONNECT_TIMEOUT_MS, Phase};
 
-fn conn() -> (EnvConn, Receiver<Vec<u8>>, u64) {
+pub(super) fn conn() -> (EnvConn, Receiver<Vec<u8>>, u64) {
     let spec = EnvSpec {
         id: "native".into(),
         name: "Linux".into(),
@@ -23,7 +23,7 @@ fn conn() -> (EnvConn, Receiver<Vec<u8>>, u64) {
 }
 
 /// Every client frame sent so far.
-fn sent(rx: &Receiver<Vec<u8>>) -> Vec<Frame> {
+pub(super) fn sent(rx: &Receiver<Vec<u8>>) -> Vec<Frame> {
     let mut dec = Decoder::new(Origin::Client);
     for bytes in rx.try_iter() {
         dec.feed(&bytes);
@@ -73,7 +73,7 @@ fn welcome(persistence: Persistence) -> Item {
     })))
 }
 
-fn ok(id: u64, value: Value) -> Item {
+pub(super) fn ok(id: u64, value: Value) -> Item {
     Item::Msg(DaemonMsg::Response(Response {
         id,
         reply: Reply::Ok(value),
@@ -99,7 +99,7 @@ fn op_done(bits: u32, outcome: zookeepr_proto::msg::OpOutcome) -> Item {
 }
 
 /// A welcomed and subscribed connection; the frames so far are drained.
-fn live() -> (EnvConn, Receiver<Vec<u8>>, u64) {
+pub(super) fn live() -> (EnvConn, Receiver<Vec<u8>>, u64) {
     let (mut c, rx, link) = conn();
     c.on_item(link, welcome(Persistence::Durable), 1);
     c.on_item(link, ok(3, json!({"seq": 0})), 1);
@@ -107,7 +107,7 @@ fn live() -> (EnvConn, Receiver<Vec<u8>>, u64) {
     (c, rx, link)
 }
 
-fn last_request(rx: &Receiver<Vec<u8>>) -> zookeepr_proto::msg::Request {
+pub(super) fn last_request(rx: &Receiver<Vec<u8>>) -> zookeepr_proto::msg::Request {
     let frames = sent(rx);
     match frames.last().map(|f| decode_client_msg(f.payload())) {
         Some(Ok(ClientMsg::Request(r))) => r,

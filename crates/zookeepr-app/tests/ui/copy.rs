@@ -267,11 +267,15 @@ fn bound(scenario: &str) -> Vec<String> {
             copy("modal_cancel"),
             copy("confirm_action_close_tab"),
         ],
+        // The page's heading, intro and targets (the rows' statuses depend on the core under test).
+        "s4-skills" | "s4-skills-installed" => ["skills_title", "skills_about", "skills_target_claude"]
+            .map(copy)
+            .to_vec(),
         other => panic!("AC-COPY-10: no [copy] binding for {other}"),
     }
 }
 
-fn copy_audit(name: &str, scenario: &str) {
+pub(crate) fn copy_audit(name: &str, scenario: &str) {
     case(name, Some("AC-COPY-01"), scenario, "text", || {
         let shot = Scenario::new(scenario).render();
         let data = ScenarioData::of(scenario);
@@ -294,7 +298,7 @@ fn copy_audit(name: &str, scenario: &str) {
     });
 }
 
-const COVERED: [&str; 15] = [
+const COVERED: [&str; 17] = [
     "c3-main",
     "c3-filter",
     "c3-collapsed",
@@ -310,6 +314,8 @@ const COVERED: [&str; 15] = [
     "f3-reuse",
     "f3-empty",
     "f3-confirm",
+    "s4-skills",
+    "s4-skills-installed",
 ];
 
 #[test]
@@ -676,7 +682,7 @@ fn ac_copy_12_normal_state_is_unmarked() {
 
 /// AC-COPY-11: one state per full-size frame, no specification or demo content, and the frame against its
 /// approved baseline (advisory until approved).
-fn one_state_per_frame(name: &str, scenario: &str) {
+pub(crate) fn one_state_per_frame(name: &str, scenario: &str) {
     case(name, Some("AC-COPY-11"), scenario, "golden", || {
         let shot = Scenario::new(scenario).render();
         let fixture = crate::harness::scenario::Fixture::load(scenario);

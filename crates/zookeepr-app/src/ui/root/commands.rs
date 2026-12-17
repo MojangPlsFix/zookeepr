@@ -8,9 +8,9 @@ use super::editing;
 use super::flows;
 use super::{
     CONFIG_OPEN, CONFIG_RELOAD, CORE_STOP, LOGS_OPEN, PANEL_RESET_WIDTH, PANEL_SEARCH, PROJECT_ADD, PROJECT_GOTO,
-    PROJECT_MOVE_DOWN, PROJECT_MOVE_UP, PROJECT_REMOVE, RootView, SIDEBAR_FOCUS, SIDEBAR_TOGGLE, TAB_CLOSE,
-    TAB_MOVE_LEFT, TAB_MOVE_RIGHT, TAB_NEW, TAB_NEXT, TAB_PREV, TAB_RENAME, WORKTREE_CREATE, WORKTREE_MOVE_DOWN,
-    WORKTREE_MOVE_UP, WORKTREE_NEXT, WORKTREE_PREV, WORKTREE_REMOVE,
+    PROJECT_MOVE_DOWN, PROJECT_MOVE_UP, PROJECT_REMOVE, RootView, SIDEBAR_FOCUS, SIDEBAR_TOGGLE, SKILLS_OPEN,
+    TAB_CLOSE, TAB_MOVE_LEFT, TAB_MOVE_RIGHT, TAB_NEW, TAB_NEXT, TAB_PREV, TAB_RENAME, WORKTREE_CREATE,
+    WORKTREE_MOVE_DOWN, WORKTREE_MOVE_UP, WORKTREE_NEXT, WORKTREE_PREV, WORKTREE_REMOVE,
 };
 use crate::ui::actions;
 use crate::ui::window::AppConfig;
@@ -84,6 +84,7 @@ impl RootView {
             PROJECT_GOTO => self.open_go_to_project(window, cx),
             WORKTREE_CREATE => self.open_new_worktree(window, cx),
             LOGS_OPEN => self.open_logs(cx),
+            SKILLS_OPEN => self.open_skills(window, cx),
             CORE_STOP => self.open_dialog(quit_stop_dialog(), window, cx),
             TAB_NEW => {
                 if let Some(s) = &self.session {
@@ -133,8 +134,10 @@ impl RootView {
             CONFIG_OPEN | CONFIG_RELOAD => cx.has_global::<AppConfig>(),
             id if editing::is_edit(id) => self.edit_handles(id, cx),
             WORKTREE_REMOVE | PROJECT_REMOVE | flows::WORKTREE_REVEAL => self.flow_handles(id, cx),
-            PROJECT_GOTO | SESSION_GOTO | AGENTS_FOCUS | AGENT_NEXT_BLOCKED | WORKTREE_CREATE | CORE_STOP | TAB_NEW
-            | TAB_CLOSE | TAB_NEXT | TAB_PREV | TAB_RENAME | TAB_MOVE_LEFT | TAB_MOVE_RIGHT => self.session.is_some(),
+            PROJECT_GOTO | SESSION_GOTO | AGENTS_FOCUS | AGENT_NEXT_BLOCKED | WORKTREE_CREATE | CORE_STOP
+            | SKILLS_OPEN | TAB_NEW | TAB_CLOSE | TAB_NEXT | TAB_PREV | TAB_RENAME | TAB_MOVE_LEFT | TAB_MOVE_RIGHT => {
+                self.session.is_some()
+            }
             id => jump::launch_harness(id).is_some_and(|harness| {
                 self.session
                     .as_ref()

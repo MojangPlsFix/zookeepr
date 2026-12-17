@@ -144,8 +144,9 @@ impl Fixture {
         let mut table: toml::Table = toml::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         // `[[delta]]` edits are FakeCore's, read by `Fixture::own_deltas`. `s-notify`'s window state, status
         // `[[timeline]]` and `[expect]` totals (FIXTURES §7.11) are replayed against a daemon by
-        // `tests/notify_timeline.rs`, not by this harness.
-        for key in ["delta", "window", "timeline", "expect"] {
+        // `tests/notify_timeline.rs`, not by this harness. The Agent skills page's `[[skill]]` rows (FIXTURES
+        // §7.12) are the data of `tests/ui/skills.rs`' fake daemons, read by `Fixture::raw`.
+        for key in ["delta", "window", "timeline", "expect", "skill"] {
             table.remove(key);
         }
         let fixture: Fixture = toml::Value::Table(table)
@@ -185,6 +186,13 @@ impl Fixture {
                 .collect(),
             Some(_) => panic!("{}: `delta` is not an array of tables", path.display()),
         }
+    }
+
+    /// The fixture file as a table, for the keys `Fixture` itself does not model (`[[skill]]`, `[expect]`).
+    pub fn raw(id: &str) -> toml::Table {
+        let path = fixture_path(id);
+        let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+        toml::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
     }
 
     /// The `[[delta]]` edits of this fixture's chain of scenario bases, the farthest base's first.

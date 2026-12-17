@@ -169,14 +169,17 @@ impl RootView {
 
     /// Before a palette or dialog opens over nothing: whether its invoker is the focused tree.
     pub(super) fn note_invoker(&mut self, window: &Window, cx: &Context<Self>) {
-        if self.palette.is_none() && self.dialog.is_none() {
+        if self.palette.is_none() && self.dialog.is_none() && self.skills.is_none() {
             self.overlay_from_tree = self.projects.read(cx).is_focused(window);
         }
     }
 
     /// Focus back to the invoker of the closed palette or dialog: the tree it was opened from, else the terminal.
     pub(super) fn restore_invoker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if std::mem::take(&mut self.overlay_from_tree) {
+        // A palette opened over the Agent skills page (a distro start) returns to the page.
+        if let Some(page) = &self.skills {
+            window.focus(&page.focus_handle(cx), cx);
+        } else if std::mem::take(&mut self.overlay_from_tree) {
             self.projects.update(cx, |p, cx| p.refocus(window, cx));
         } else {
             self.focus_terminal(window, cx);
