@@ -28,7 +28,7 @@ use crate::{
     ui::{
         fonts::ui_font,
         root::UiZoom,
-        status::{self, Spinner},
+        status,
         test_ids::{ui_focus_id, ui_id},
         theme::{self, Color},
         titlebar::{self, CaptionDrag},
@@ -43,7 +43,7 @@ use crate::{
             COLLAPSED_LABEL_PADDING_RIGHT, COLLAPSED_TOGGLE_WIDTH, HAIRLINE, HARNESS_ICON, HEIGHT, Hit, ICON_SMALL,
             MAXIMIZE_GLYPH, MINIMIZE_GLYPH, Move, PANEL_TOGGLE_GLYPH, RenamePrompt, Scroll, Span, StripInput,
             StripLayout, TAB_GAP, TAB_PADDING_X, TITLE_SIZE, TOOLTIP_CLOSE_TAB, TOOLTIP_NEW_TAB, TOOLTIP_SHOW_PANEL,
-            TabRequests, TabStatus, TabStrip, WINDOW_CLOSE_GLYPH, label_width,
+            TabRequests, TabStrip, WINDOW_CLOSE_GLYPH, label_width,
         },
     },
 };
@@ -154,13 +154,6 @@ impl EventEmitter<TabsEvent> for Tabs {}
 
 impl Tabs {
     pub fn new(input: StripInput, requests: Box<dyn TabRequests>, cx: &mut Context<Self>) -> Tabs {
-        // The working arc turns with the spinner (M3.U10).
-        cx.observe_global::<Spinner>(|this, cx| {
-            if this.model.tabs().iter().any(|t| t.status == Some(TabStatus::Working)) {
-                cx.notify();
-            }
-        })
-        .detach();
         let after = |cx: &mut Context<Self>| cx.focus_handle().tab_index(AFTER_TABS).tab_stop(true);
         Tabs {
             model: TabStrip::new(input),

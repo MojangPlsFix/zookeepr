@@ -240,6 +240,16 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
   the user's Windows test): every list that shows a terminal's title (tabs, Attention, Agents, Go to session) shows the
   sanitized OSC title, which drops the harness spinner glyphs (`✢ ✳ ✶ ✻ ✽`, Braille, a leading `·`). Closing the visible
   tab shows the tab that took its place (the right neighbour), else the left one, not the first.
+- **Working spinner geometry and stillness** (accepted defaults under the delegation above, from the user's report
+  that the spinner "looks unstable and laggy"; D27 and `motion.*` unchanged): the `loading` arc turns about its own
+  ring centre, placed on the 14 px box centre as the codicon draws it (VS Code's spinning `codicon-loading`), so
+  every pose is the same arc on one circle inside the box; the mockups' `rotate()` of the font glyph turned it about
+  its ink box and swung it 3 px around. Only the spinner timer moves the glyph: while the timer is off (unfocused
+  window, AC-PERF-04) the glyph holds its last pose rather than taking the clock's step at each redraw.
+- **Panel drags own the pointer** (accepted default under the delegation above; AC-PANEL-32/42 unchanged): while the
+  panel edge or a section splitter is dragged, the whole window shows the resize cursor and nothing under the
+  pointer hovers or receives mouse input until the release (Orca's drag overlay). The bands stay undrawn, as
+  AC-PANEL-42 says; the cursor is the only cue, as in Orca.
 - **Badges of an environment that is not connected** (accepted default under the delegation above): a disconnected
   or stopped environment shows no attention badge, since the state of its cached agents is unknown; the window
   title's count is the sum of the rail badges (AC-RAIL-07, AC-NOTIF-10).
