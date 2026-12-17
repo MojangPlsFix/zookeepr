@@ -8,8 +8,9 @@
 //!
 //! A program starts suspended, joins its terminal's kill-on-close Job Object (with breakaway allowed, so a
 //! daemon started from inside a terminal can leave it) and only then runs, so everything it starts is in the
-//! job unless it breaks away (a packaged app's children do: pwsh from the Store). The job closes when the terminal
-//! is gone and its threads ended, or when the daemon dies: everything still in it is killed. A bare name is found
+//! job unless it breaks away. A packaged app's children (pwsh from the Store) start outside every job; the daemon
+//! puts them back ([`adopt`]). The job closes when the terminal is gone and its threads ended, or when the daemon
+//! dies: everything still in it is killed. A bare name is found
 //! on the child's `PATH` with `PATHEXT`; a `.cmd`/`.bat` runs through `cmd.exe /d /s /c` with BatBadBut-safe
 //! escaping ([`win_plan::batch_line`]).
 //!
@@ -63,6 +64,7 @@ use foreground::{family, read_process};
 use super::win_plan;
 use super::{EXIT_DRAIN, Escalation, Exit, Foreground, KILL_GRACE, READ_BUFFER, Size, Spawn, escalation};
 
+mod adopt;
 mod conpty;
 mod env;
 mod foreground;
@@ -281,6 +283,7 @@ impl Pty {
             state: Mutex::new(State::default()),
             changed: Condvar::new(),
         });
+        adopt::watch(&shared);
         // 128 KiB stacks (PLAN §Threading model, M1.T7); the reader's 64 KiB buffer is on the heap.
         let reader = thread::Builder::new()
             .name(format!("pty-r-{pid}"))
@@ -351,6 +354,8 @@ pub struct Kill {
 
 impl Kill {
     fn start(shared: Arc<Shared>, now: Instant) -> Kill {
+        // What a packaged program started just now joins the job before the escalation can terminate it.
+        adopt::adopt(&shared, &mut None);
         shared.console.close();
         Kill {
             shared,

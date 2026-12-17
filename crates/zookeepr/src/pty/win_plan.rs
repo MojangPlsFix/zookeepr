@@ -331,6 +331,42 @@ pub fn in_front(root: u32, procs: &[ProcInfo]) -> u32 {
         .map_or(root, |proc| proc.pid)
 }
 
+/// The processes to put back into a terminal's job. A packaged app's children (pwsh from the Store) start outside
+/// every job: the desktop app runtime lets them leave even a job that forbids breakaway. `packaged` are the job's
+/// packaged members (pid, start time), `members` all its pids, `entries` every live process (pid, parent), and
+/// `started` a process's start time. A stray is a non-member whose parent is a packaged member or a stray, started
+/// no earlier than that parent (an older one is the child of an earlier process with the same id). A program that
+/// left the job on purpose (a core started in the terminal) has a parent that is not packaged and stays out.
+pub fn strays(
+    packaged: &[(u32, u64)],
+    members: &[u32],
+    entries: &[(u32, u32)],
+    mut started: impl FnMut(u32) -> Option<u64>,
+) -> Vec<u32> {
+    let mut parents: Vec<(u32, u64)> = packaged.to_vec();
+    let mut out = Vec::new();
+    let mut seen: Vec<u32> = members.to_vec();
+    let mut grew = true;
+    while grew {
+        grew = false;
+        for &(pid, parent) in entries {
+            if seen.contains(&pid) {
+                continue;
+            }
+            let Some(&(_, parent_started)) = parents.iter().find(|(p, _)| *p == parent) else {
+                continue;
+            };
+            seen.push(pid);
+            if let Some(at) = started(pid).filter(|at| *at >= parent_started) {
+                parents.push((pid, at));
+                out.push(pid);
+                grew = true;
+            }
+        }
+    }
+    out
+}
+
 /// The short program name of an image path: its file name without a `.exe` suffix (`C:\x\pwsh.exe` → `pwsh`).
 pub fn program_name(image: &str) -> &str {
     let file = image.rsplit(['\\', '/']).next().unwrap_or(image);

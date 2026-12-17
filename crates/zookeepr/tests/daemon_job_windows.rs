@@ -126,3 +126,78 @@ fn a_killed_daemon_leaves_no_console_host_or_program_behind() {
     daemon.wait_exit(Duration::from_secs(20));
     none_left(&children, Duration::from_secs(5));
 }
+
+/// The Store's pwsh (a packaged app): the desktop app runtime starts its children outside every job.
+fn store_pwsh() -> Option<String> {
+    let alias = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join(r"Microsoft\WindowsApps\pwsh.exe");
+    alias.exists().then(|| alias.to_string_lossy().into_owned())
+}
+
+#[allow(unsafe_code)]
+fn in_a_job(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::JobObjects::IsProcessInJob;
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    let mut result = 0;
+    // SAFETY: plain calls; the handle is closed once.
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return false;
+        }
+        IsProcessInJob(process, std::ptr::null_mut(), &raw mut result);
+        CloseHandle(process);
+    }
+    result != 0
+}
+
+/// A terminal whose Store pwsh starts a ping on a console of its own (only the job reaches it, never the console
+/// close); returns the terminal and the ping (pid, start time) once it is in the terminal's job.
+fn packaged_shell_ping(app: &mut TestApp, daemon: &DaemonHandle, pwsh: &str) -> (String, BTreeMap<u32, (u64, String)>) {
+    let before: Vec<u32> = descendants(daemon.pid).into_keys().collect();
+    let id = app.terminal(
+        &[
+            pwsh,
+            "-NoLogo",
+            "-NoProfile",
+            "-NoExit",
+            "-Command",
+            "Start-Process ping -ArgumentList '-n','120','127.0.0.1' -WindowStyle Hidden",
+        ],
+        None,
+    );
+    let start = Instant::now();
+    loop {
+        let ping: BTreeMap<_, _> = descendants(daemon.pid)
+            .into_iter()
+            .filter(|(pid, (_, image))| image == "ping.exe" && !before.contains(pid))
+            .collect();
+        if ping.len() == 1 && ping.keys().all(|&pid| in_a_job(pid)) {
+            return (id, ping);
+        }
+        assert!(start.elapsed() < Duration::from_secs(20), "{ping:?}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn what_a_packaged_shell_started_ends_with_its_tab_and_with_a_killed_daemon() {
+    let Some(pwsh) = store_pwsh() else {
+        eprintln!("no pwsh from the Store here: nothing starts outside the terminal's job");
+        return;
+    };
+    let inst = Instance::builder().build();
+    let mut daemon = inst.start_daemon_direct();
+    let mut app = TestApp::connect(&inst);
+    let (closed, first) = packaged_shell_ping(&mut app, &daemon, &pwsh);
+    let (_, second) = packaged_shell_ping(&mut app, &daemon, &pwsh);
+    inst.cli().args(["terminal", "close", &closed]).run().assert_ok();
+    none_left(&first, Duration::from_secs(10));
+    assert!(
+        second.iter().all(|(pid, (st, _))| alive(*pid, *st)),
+        "the other tab's ping ended too"
+    );
+    daemon.kill9();
+    daemon.wait_exit(Duration::from_secs(20));
+    none_left(&second, Duration::from_secs(5));
+}

@@ -322,3 +322,37 @@ fn a_cwd_loses_its_trailing_backslash_except_at_a_root() {
     assert_eq!(trim_cwd(r"\\srv\share\"), r"\\srv\share");
     assert_eq!(trim_cwd(r"\"), r"\");
 }
+
+#[test]
+fn strays_are_what_packaged_members_started_and_their_descendants() {
+    let starts = [(20, 5), (21, 6), (22, 1), (23, 7), (24, 8), (25, 9)];
+    let started = |pid: u32| starts.iter().find(|(p, _)| *p == pid).map(|(_, at)| *at);
+    // 10: packaged pwsh (start 5), in the job with 11 (a non-packaged member).
+    let entries = [
+        (24, 21), // the stray's child, listed before its parent
+        (20, 10), // pwsh's child: stray
+        (21, 20), // its child: stray
+        (22, 10), // "child" older than pwsh: an earlier pid 10's
+        (11, 10), // already a member
+        (23, 11), // child of a non-packaged member: left on purpose
+        (25, 23), // and its child
+        (26, 10), // gone before its start time was read
+    ];
+    let mut out = strays(&[(10, 5)], &[10, 11], &entries, started);
+    out.sort_unstable();
+    assert_eq!(out, [20, 21, 24]);
+    assert!(
+        strays(&[], &[10, 11], &entries, started).is_empty(),
+        "no packaged member"
+    );
+    assert_eq!(
+        strays(&[(10, 6)], &[10], &[(20, 10)], started),
+        Vec::<u32>::new(),
+        "started before"
+    );
+    assert_eq!(
+        strays(&[(10, 5)], &[10], &[(20, 10)], started),
+        [20],
+        "started in the same tick"
+    );
+}
