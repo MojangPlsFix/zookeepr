@@ -14,7 +14,9 @@
 //! A core that closes the connection before sending a byte never served it: a killed core's listener can still
 //! queue a connect after its client connections closed (the kernel releases them first), so a bridge started at
 //! the old connection's EOF may reach it. The launcher then runs again and what stdin sent is sent again on the
-//! new connection, so the app's attempt reaches the core that replaces it.
+//! new connection, so the app's attempt reaches the core that replaces it. That is only ever the `hello`: the app
+//! sends nothing else until the core answered it (`conn::env`, `conn::instance`), so a request a dying core may
+//! have recorded never reaches its successor too.
 
 use std::io::{self, Read, Write};
 use std::process::ExitCode;

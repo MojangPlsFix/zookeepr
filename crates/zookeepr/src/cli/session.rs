@@ -1,13 +1,13 @@
 //! The CLI's one-request connection (D43, PLAN §Handshake, §Requests): connect through the launcher (which
 //! autostarts the daemon only for an unmanaged caller and reports `sandbox_denied` / `unavailable`), send
-//! `hello` as `cli` with the caller context and the request in one write, then wait for the final reply under
-//! the method deadline while a reader thread decodes stream 0.
+//! `hello` as `cli` with the caller context, send the request once the core answered it, then wait for the final
+//! reply under the method deadline while a reader thread decodes stream 0.
 
 use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Sender};
 use std::thread;
 use std::time::Instant;
 
@@ -19,17 +19,18 @@ use zookeepr_proto::layout::{Env, Layout};
 use zookeepr_proto::msg::{Request, decode_daemon_msg};
 
 use super::args::Call;
-use super::outcome::{self, DEADLINE_HOOK, Inbound, REQUEST_ID};
+use super::outcome::{self, DEADLINE_HOOK, Inbound, Opening, REQUEST_ID};
 use crate::core::info::{BUILD, PROTO_HOOK, proto_override};
 use crate::ipc::daemon::hook;
+use crate::ipc::platform::{self, Stream};
 use crate::ipc::{bridge_plan, launch};
 
 fn unavailable(message: impl Into<String>) -> ErrorBody {
     ErrorBody::new(ErrorCode::Unavailable, message)
 }
 
-/// `hello` and the request, framed back to back.
-fn opening(call: &Call, caller: Caller) -> Result<Vec<u8>, ErrorBody> {
+/// The framed `hello` and the framed request.
+fn opening(call: &Call, caller: Caller) -> Result<(Vec<u8>, Vec<u8>), ErrorBody> {
     let hello = Handshake::Hello(Hello {
         // `test-hooks` builds take `ZOOKEEPR_TEST_PROTO` to force a mismatch (AC-CLI-06).
         proto: proto_override(hook(PROTO_HOOK).as_deref()),
@@ -43,11 +44,11 @@ fn opening(call: &Call, caller: Caller) -> Result<Vec<u8>, ErrorBody> {
         m: call.method.to_owned(),
         p: call.params.clone(),
     };
-    let mut out = Vec::new();
-    encode_msg(&mut out, &hello)
-        .and_then(|()| encode_msg(&mut out, &request))
+    let (mut hello_bytes, mut request_bytes) = (Vec::new(), Vec::new());
+    encode_msg(&mut hello_bytes, &hello)
+        .and_then(|()| encode_msg(&mut request_bytes, &request))
         .map_err(|err| ErrorBody::bad_request(format!("{}: {err}", call.method)))?;
-    Ok(out)
+    Ok((hello_bytes, request_bytes))
 }
 
 /// A reader that sets `answered` at the first byte it reads.
@@ -87,54 +88,66 @@ fn read_loop(sock: impl Read, tx: &Sender<Inbound>, answered: &AtomicBool) {
     let _ = tx.send(Err(end));
 }
 
-/// Sends `call` to the daemon at `layout` and returns its final result. A core that closes the connection before
-/// answering never served it (a killed core's listener, `launch::policy::relaunches`): the launcher runs again
-/// and the call goes to the core it finds or starts, under the same deadline.
+/// Sends `call` to the daemon at `layout` and returns its final result. Only `hello` goes out until the core
+/// answers it; the request follows on that connection alone. A core that closes the connection before answering
+/// never served it (a killed core's listener, `launch::policy::relaunches`): the launcher runs again and `hello`
+/// goes to the core it finds or starts, under the same deadline. Sending the request with `hello` instead would
+/// let a core that recorded it and died before its first byte have it run again by its successor.
 pub fn call(layout: &Layout, call: &Call, caller: Caller, exe: &Path) -> Result<Value, ErrorBody> {
-    let bytes = opening(call, caller)?;
+    let (hello, request) = opening(call, caller)?;
     let env = launch::caller_env();
     let deadline = outcome::deadline_override(hook(DEADLINE_HOOK).as_deref(), super::deadline::deadline_for(call));
-    let (mut rx, mut answered) = send(layout, &env, exe, &bytes)?;
     let start = Instant::now();
+    let mut conn = connect(layout, &env, exe, &hello)?;
     loop {
-        // The first message is the handshake's answer, which `await_reply` skips.
-        match rx.recv_timeout(deadline.saturating_sub(start.elapsed())) {
-            Ok(Err(_)) if !answered.load(Ordering::Acquire) && launch::policy::relaunches(start.elapsed()) => {
+        let got = conn.rx.recv_timeout(deadline.saturating_sub(start.elapsed()));
+        match outcome::opening(got, conn.answered.load(Ordering::Acquire), start.elapsed()) {
+            Opening::Send => {
+                write(&mut conn.sock, &request)?;
+                return outcome::await_reply(&conn.rx, call.method, start, deadline);
+            }
+            Opening::Relaunch => {
                 // The old core is still going away: give it a poll interval, as the launcher's own waits do.
                 thread::sleep(launch::policy::POLL);
-                (rx, answered) = send(layout, &env, exe, &bytes)?;
+                conn = connect(layout, &env, exe, &hello)?;
             }
-            Ok(Err(why)) => return Err(unavailable(why)),
-            Ok(Ok(_)) | Err(_) => return outcome::await_reply(&rx, call.method, start, deadline),
+            Opening::Unavailable(why) => return Err(unavailable(why)),
+            Opening::TimedOut => return Err(outcome::timeout(call.method, deadline, None)),
         }
     }
 }
 
-/// Connects through the launcher and sends `bytes`; returns the reader thread's messages and whether the core
-/// answered at all.
-fn send(
-    layout: &Layout,
-    env: &Env,
-    exe: &Path,
-    bytes: &[u8],
-) -> Result<(Receiver<Inbound>, Arc<AtomicBool>), ErrorBody> {
-    let mut sock = launch::connect(layout, env, exe).map_err(|err| err.body())?;
+/// One connection: its socket's writing side, the reader thread's messages, and whether the core sent a byte.
+struct Conn {
+    sock: Stream,
+    rx: mpsc::Receiver<Inbound>,
+    answered: Arc<AtomicBool>,
+}
+
+/// Writes `bytes`; a core that went away shows as the connection's end, which the reader passes on.
+fn write(sock: &mut impl Write, bytes: &[u8]) -> Result<(), ErrorBody> {
     match sock.write_all(bytes) {
-        // A core that went away shows as the connection's end, which the reader passes on.
         Err(err) if !bridge_plan::is_disconnect(err.kind()) => {
-            return Err(unavailable(format!("cannot send to the core: {err}")));
+            Err(unavailable(format!("cannot send to the core: {err}")))
         }
-        _ => {}
+        _ => Ok(()),
     }
+}
+
+/// Connects through the launcher, sends `hello` and starts the reader thread.
+fn connect(layout: &Layout, env: &Env, exe: &Path, hello: &[u8]) -> Result<Conn, ErrorBody> {
+    let mut sock = launch::connect(layout, env, exe).map_err(|err| err.body())?;
+    write(&mut sock, hello)?;
+    let reader = platform::sys_try_clone(&sock).map_err(|err| unavailable(format!("cannot read the core: {err}")))?;
     let (tx, rx) = mpsc::channel();
     let answered = Arc::new(AtomicBool::new(false));
     let seen = Arc::clone(&answered);
     // The thread ends with the connection; the process may exit while it still blocks in a read.
     thread::Builder::new()
         .name("zk-cli-read".to_owned())
-        .spawn(move || read_loop(sock, &tx, &seen))
+        .spawn(move || read_loop(reader, &tx, &seen))
         .map_err(|err| unavailable(format!("cannot start the reader: {err}")))?;
-    Ok((rx, answered))
+    Ok(Conn { sock, rx, answered })
 }
 
 #[cfg(test)]
@@ -151,6 +164,29 @@ mod tests {
         assert!(answered.load(Ordering::Acquire));
         let why = rx.recv().expect("the end").expect_err("no message");
         assert!(why.starts_with("the connection to the core broke"), "{why}");
+    }
+
+    /// A writer that fails every write with `kind`.
+    struct Failing(std::io::ErrorKind);
+
+    impl Write for Failing {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(self.0.into())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// A core gone under the write is left to the reader, which reports the connection's end (and may relaunch);
+    /// any other write failure is `unavailable` at once.
+    #[test]
+    fn only_a_vanished_core_is_left_to_the_reader() {
+        assert_eq!(write(&mut Failing(std::io::ErrorKind::BrokenPipe), b"x"), Ok(()));
+        let err = write(&mut Failing(std::io::ErrorKind::PermissionDenied), b"x").expect_err("a failure");
+        assert_eq!(err.code, ErrorCode::Unavailable);
+        assert!(err.message.starts_with("cannot send to the core: "), "{}", err.message);
+        assert_eq!(write(&mut Vec::new(), b"x"), Ok(()));
     }
 
     #[test]

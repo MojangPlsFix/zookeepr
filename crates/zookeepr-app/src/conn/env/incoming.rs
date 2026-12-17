@@ -49,10 +49,12 @@ impl EnvConn {
         let stopping = self.pending.values().any(|p| *p == Pending::Stop);
         self.watchdog = None;
         self.link = None;
+        self.answered = false;
         self.welcome = None;
         self.pending.clear();
         self.ops.clear();
         self.streams.clear();
+        self.attaching.clear();
         self.state.lost(now);
         let mut updates = vec![
             Update::Lost {
@@ -66,10 +68,21 @@ impl EnvConn {
         updates
     }
 
+    /// The reply to attach `request` of `terminal` came: whether it is the tab's latest attach (which is then no
+    /// longer awaited) rather than one superseded by a later attach.
+    fn attach_answered(&mut self, terminal: &str, request: u64) -> bool {
+        let current = self.attaching.get(terminal) == Some(&request);
+        if current {
+            self.attaching.remove(terminal);
+        }
+        current
+    }
+
     fn on_msg(&mut self, msg: DaemonMsg, now: u64) -> Vec<Update> {
         match msg {
             DaemonMsg::Welcome(welcome) => {
                 self.watchdog = None;
+                self.answered = true;
                 self.state.welcomed(welcome.persistence == Persistence::Degraded);
                 self.state.set_warnings(&welcome.warnings);
                 self.state.set_safe_mode(welcome.safe_mode);
@@ -83,6 +96,7 @@ impl EnvConn {
             }
             DaemonMsg::Refused(refused) => {
                 self.watchdog = None;
+                self.answered = true;
                 self.state.refused(refused.live_terminals);
                 vec![Update::Phase]
             }
@@ -126,7 +140,11 @@ impl EnvConn {
                         prefix: typed,
                         paths: Vec::new(),
                     }],
-                    Pending::Attach { terminal } => {
+                    Pending::Attach { terminal, request } => {
+                        if !self.attach_answered(&terminal, request) {
+                            // A later attach of the tab is on its way: its reply decides.
+                            return Vec::new();
+                        }
                         self.plan.forget(&terminal);
                         vec![Update::Failed(format!("attach {terminal}: {}", err.message))]
                     }
@@ -260,13 +278,15 @@ impl EnvConn {
                     message: err.to_string(),
                 }],
             },
-            Pending::Attach { terminal } => {
+            Pending::Attach { terminal, request } => {
+                let current = self.attach_answered(&terminal, request);
                 let Some(stream) = value.get("stream").and_then(Value::as_u64) else {
                     return vec![Update::Failed(format!("attach {terminal}: no stream"))];
                 };
                 let stream = u32::try_from(stream).unwrap_or(0);
-                if !self.plan.is_attached(&terminal) {
-                    // Detached before the attach completed.
+                if !current || !self.plan.is_attached(&terminal) {
+                    // Detached before the attach completed, or attached again since (that attach's own stream
+                    // feeds the mirror): two streams must never feed one mirror.
                     if let Some(wire) = self.wire() {
                         wire.close(stream);
                     }
