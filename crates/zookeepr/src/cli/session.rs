@@ -125,7 +125,7 @@ struct Conn {
 }
 
 /// Writes `bytes`; a core that went away shows as the connection's end, which the reader passes on.
-fn write(sock: &mut Stream, bytes: &[u8]) -> Result<(), ErrorBody> {
+fn write(sock: &mut impl Write, bytes: &[u8]) -> Result<(), ErrorBody> {
     match sock.write_all(bytes) {
         Err(err) if !bridge_plan::is_disconnect(err.kind()) => {
             Err(unavailable(format!("cannot send to the core: {err}")))
@@ -164,6 +164,29 @@ mod tests {
         assert!(answered.load(Ordering::Acquire));
         let why = rx.recv().expect("the end").expect_err("no message");
         assert!(why.starts_with("the connection to the core broke"), "{why}");
+    }
+
+    /// A writer that fails every write with `kind`.
+    struct Failing(std::io::ErrorKind);
+
+    impl Write for Failing {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(self.0.into())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// A core gone under the write is left to the reader, which reports the connection's end (and may relaunch);
+    /// any other write failure is `unavailable` at once.
+    #[test]
+    fn only_a_vanished_core_is_left_to_the_reader() {
+        assert_eq!(write(&mut Failing(std::io::ErrorKind::BrokenPipe), b"x"), Ok(()));
+        let err = write(&mut Failing(std::io::ErrorKind::PermissionDenied), b"x").expect_err("a failure");
+        assert_eq!(err.code, ErrorCode::Unavailable);
+        assert!(err.message.starts_with("cannot send to the core: "), "{}", err.message);
+        assert_eq!(write(&mut Vec::new(), b"x"), Ok(()));
     }
 
     #[test]
