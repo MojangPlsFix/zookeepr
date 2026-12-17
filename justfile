@@ -799,6 +799,16 @@ boundary-check:
     ci/boundary-check.sh
     ci/boundary-check.sh --selftest
 
+# Regenerate assets/icons/ from docs/mockups/logo/*.svg (M5.B5; stdlib Python, no rasterizer needed).
+[group('release')]
+icons:
+    {{ python }} ci/icons.py build
+
+# The icon assets exist, are current against the logo SVGs, and have the sizes the packaging expects.
+[group('check')]
+icons-check:
+    {{ python }} ci/icons.py check
+
 # Workflow shape: actions pinned by SHA, no continue-on-error, the ci.yml job set, pins and caches.
 [group('check')]
 ci-lint:
