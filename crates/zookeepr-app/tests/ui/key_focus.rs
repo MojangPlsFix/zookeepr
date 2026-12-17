@@ -471,7 +471,9 @@ fn ac_modal_29_e_a_session_switch_cancels_the_dialog() {
             let mut app = connected(&mut home, "s-confirm-shell-child");
             let tab = busy_tab(&mut app, &home);
             ask_close(&mut app);
-            cli(&home, &["terminal", "new", "--focus"]);
+            // Re-adding the project returns it unchanged (AC-CLI-19); the new tab opens in its worktree.
+            let work = crate::conn::add_work_project(&home.env());
+            cli(&home, &["terminal", "new", "--focus", "--cwd", &work]);
             app.wait("the focused new tab", |a| {
                 a.read(|r, _| r.active_tab().is_some_and(|id| id != tab))
             });
