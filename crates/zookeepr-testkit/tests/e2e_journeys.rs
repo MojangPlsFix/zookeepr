@@ -49,3 +49,11 @@ mod e2e_15;
 mod e2e_30_env_switch;
 #[path = "journeys/envs2_steps.rs"]
 mod envs2_steps;
+
+// batch C: lifecycle and resume (E2E-05, E2E-32)
+#[path = "journeys/e2e_05.rs"]
+mod e2e_05;
+#[path = "journeys/e2e_32_resume_app.rs"]
+mod e2e_32_resume_app;
+#[path = "journeys/life_steps.rs"]
+mod life_steps;

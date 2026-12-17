@@ -411,6 +411,7 @@ Processes: **APP** `zookeepr-app` (AppDriver) · **BR** `zookeepr core connect` 
 | E2E-16 | Lifecycle and quit semantics: tray-only, second launch, Quit, Quit and stop all, no tray host, idle exit | APP BR D CLI | L, W | fast (L) | M2, M3 (no notification after Quit, nothing resumed) |
 | E2E-17 | Isolation: a full product run touches nothing outside `<h>`; two homes side by side | APP BR D CLI FH GIT | L, W | fast (L) | M2, M4 (usage part) |
 | E2E-18 | Two environments and the mouse under the app invariants: environment round trip with live input, toast clicks after a switch, every dialog button and the row menu by mouse, a dialog across a session switch, Add project by relative and `~` path, no tab without a project | APP BR D CLI FH GIT | L, W | fast | M3 |
+| E2E-32 | Resume and CLI spawns through the app: keys typed while disconnected never arrive, the resumed tab repaints and takes keys, the agent resumes `--resume <id>`; CLI spawns in the same worktree, another worktree and the other environment never steal focus | APP BR D CLI FH GIT | L, W | fast | M3 |
 | E2E-20 | WSL: deploy into a fresh distro home, bridge, mixed native + WSL app, `/mnt/wslg` exclusion | APP BR D WSL GIT | WSL | full | M2, M3 |
 | E2E-21 | WSL: headless CLI start, keepalive with every WSL window closed, interop off | D CLI KA WSL APP | WSL | full | M2, M3 |
 | E2E-22 | WSL: distro terminate / `wsl --shutdown` → stopped from cache → selection → resume | APP BR D KA WSL FH | WSL | full | M3 |
@@ -530,7 +531,7 @@ Processes: **APP** `zookeepr-app` (AppDriver) · **BR** `zookeepr core connect` 
 
 - **Setup:** `boot_id` = `{"id":"A"}`, virtual clock, `app.start_at_login = true` with the isolated autostart root `<h>/autostart/`. A shell, a blocked `claude` (U), and two earlier unclean starts recorded in the crash window.
 - **Steps:**
-  1. **Power-off.** `inst.simulate_reboot()`:
+  1. **Power-off.** `inst.simulate_reboot()` (the instance is built with `.boot_id("A")`):
      - SIGKILL (Windows: terminate) of the app, the bridges, the daemon and every terminal process;
      - rewrite `boot_id` to `{"id":"B","booted_ms":now-30s}`;
      - advance virtual time by 90 s.
@@ -540,8 +541,8 @@ Processes: **APP** `zookeepr-app` (AppDriver) · **BR** `zookeepr core connect` 
      - The two old entries are older than `booted_ms` and are cleared, so this start is not safe mode (AC-RESUME-21).
      - The shell and the agent resume with no window: `["claude","--resume",U]` (AC-RESUME-01).
      - The resumed agent's blocked report raises a tray-only toast (AC-NOTIF-08).
-  4. **Open.** `tray open` shows the resumed tabs.
-  5. **Duplicate guard** (Linux without systemd). Run again, but keep the fake `claude` alive (launched through `spawn-child --setsid --ignore-hup`) and keep `boot_id` unchanged. The agent becomes `Stopped{still_running}` and `fake.log` has no second claude launch (AC-RESUME-13).
+  4. **Open.** Clicking the toast opens the window on the agent's tab; the strip shows both resumed tabs, and the resumed shell takes keys (I12, I4).
+  5. **Duplicate guard** (Linux without systemd). Run again, but keep the fake `claude` alive (it catches the SIGHUP the daemon's death sends through its PTY, `wait signal HUP`) and keep `boot_id` unchanged: `kill -9` of the daemon only. The agent becomes `Stopped{still_running}` and `fake.log` has no second claude launch (AC-RESUME-13).
 - **WSL boot rule:** E2E-23.
 - **ACs:** AC-PERSIST-12, AC-RESUME-01, AC-RESUME-13, AC-RESUME-21, AC-CORE-45, AC-PKG-20, AC-TRAY-24, AC-NOTIF-08.
 
@@ -786,6 +787,14 @@ Runs on `windows-2025` with `ZOOKEEPR_ALLOW_ELEVATED=1`.
   3. **Close and reopen with two environments** (`e2e_30_close_reopen_two_envs`). Window close: both bridges stay, neither environment keeps an attachment, each core still counts the app, unfocused with no visible terminal (AC-TRAY-01, AC-CORE-41, I5, I16). Open: the distro's tab with its history, live, and native's tab live too, on the same bridges (AC-TRAY-03). App `kill -9`: both bridges end and both cores drop the app; the relaunch shows the distro's tab, live (AC-CORE-39, AC-RAIL-19).
   4. **Core restart beside a live tab** (`e2e_30_restart_core_keeps_the_other_env_live`). The distro shows a shell while `zookeepr core restart` replaces native's core: the distro's tab keeps echoing, its core keeps its pid, no connection banner shows (AC-TERM-08). Back in native, its shell was resumed by the new core and takes input (AC-RAIL-14, AC-CLI-41).
 - **ACs:** AC-KEY-11, AC-KEY-12, AC-RAIL-14, AC-RAIL-19, AC-TRAY-01, AC-TRAY-03, AC-STATE-06, AC-STATE-25, AC-TERM-08, AC-CORE-39, AC-CORE-41, AC-CLI-41.
+
+#### E2E-32 · Resume and CLI spawns through the app
+
+- **Setup:** the real app against the real daemon (§2.6), the §2.14 invariants checked after every step. One test per path:
+- **Steps:**
+  1. **Crash under a visible shell** (`e2e_32_crash_resume_takes_keys`). A shell tab (visible) and a fake `claude` (U) in a folder project. `kill -9` of the daemon while the test holds `spawn.lock`: the tab stays, frozen; `zkfrozen` typed now is not sent (AC-STATE-08). Release the lock: the replacement starts `crash` (AC-PERSIST-13), the same tab's shell resumes, repaints and echoes typed keys (I4, AC-STATE-10), and `zkfrozen` never reaches the shell, on the app's screen or in `terminal read` (I23). The agent resumes with exactly `["--resume",U]` and no typed bytes (AC-RESUME-01); both tabs stay live by mouse.
+  2. **No focus steal** (`e2e_32_cli_spawns_never_steal_focus`). Two environments (§2.6 `wsl:Fake`). While keys are typed one at a time into the visible shell, the CLI runs `terminal new` in the same worktree, in another worktree, in the other environment, and `agent spawn` in the same worktree: the environment, tree selection, visible tab, keyboard focus and window stay as they were, no window request is made, and every key shows in the shell (I24, AC-KEY-11).
+- **ACs:** AC-PERSIST-13, AC-RESUME-01, AC-STATE-08, AC-STATE-10, AC-KEY-11.
 
 ### 3.3 WSL journeys (self-hosted Windows + WSL2, nightly)
 
@@ -1225,6 +1234,7 @@ UI criteria (`docs/ui/ACCEPTANCE.md`) cited in journeys keep their primary metho
 | E2E-16 | AC-CORE-12, AC-CORE-14, AC-CORE-15, AC-CORE-16, AC-CORE-17, AC-CORE-38, AC-CORE-39, AC-CORE-42, AC-CORE-43, AC-CORE-44, AC-TRAY-02, AC-TRAY-03, AC-TRAY-04, AC-TRAY-21, AC-TRAY-25, AC-RESUME-07, AC-CLI-18 |
 | E2E-17 | AC-ENV-03, AC-ENV-11, AC-ENV-12, AC-ENV-13, AC-ENV-16, AC-ENV-19, AC-ENV-20, AC-PKG-19, AC-WSL-55, AC-AGENT-16 |
 | E2E-18 | AC-RAIL-03, AC-RAIL-14, AC-STATE-01, AC-STATE-02, AC-STATE-05, AC-STATE-24, AC-TERM-08, AC-PROTO-25, AC-NOTIF-09, AC-NOTIF-13, AC-TABS-13, AC-TABS-20, AC-TABS-25, AC-TREE-12, AC-MODAL-27, AC-MODAL-28, AC-MODAL-29, AC-MODAL-38, AC-TRAY-03 |
+| E2E-32 | AC-PERSIST-13, AC-RESUME-01, AC-STATE-08, AC-STATE-10, AC-KEY-11 |
 | E2E-20 | AC-WSL-01, AC-WSL-04, AC-WSL-21, AC-WSL-26, AC-WSL-31, AC-WSL-33, AC-PROTO-09, AC-ENV-05, AC-ENV-10, AC-ENV-17, AC-PERSIST-22, AC-WSL-51, AC-SHELL-01, AC-SHELL-11, AC-SHELL-18, AC-CORE-25, AC-WSL-13, AC-PTY-13, AC-GIT-05, AC-PROJ-31, AC-SKILL-19, AC-VT-12 |
 | E2E-21 | AC-WSL-08, AC-WSL-09, AC-WSL-12, AC-WSL-37, AC-WSL-38, AC-WSL-39, AC-WSL-40, AC-WSL-41, AC-WSL-45, AC-WSL-58, AC-CORE-43 |
 | E2E-22 | AC-RESUME-26, AC-STATE-06, AC-STATE-07, AC-STATE-25, AC-WSL-21 |

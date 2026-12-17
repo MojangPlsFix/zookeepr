@@ -42,7 +42,8 @@ pub fn violations(state: &Value) -> Vec<String> {
     let mut out = Vec::new();
     let window_open = state["window_open"] != false;
     let rail = strs("rail_selected");
-    if rail != [env] {
+    // The rail and the strip are the window's: tray-only (a login start draws neither) they show nothing.
+    if window_open && rail != [env] {
         out.push(format!("the rail selects {rail:?} while the window shows {env}"));
     }
     let strip = strs("strip");
@@ -95,7 +96,7 @@ pub fn violations(state: &Value) -> Vec<String> {
     let pending = strs("pending");
     let selected = f["tree_selected"].as_str();
     let selected_path = selected.and_then(|s| env_worktrees.iter().find(|(id, _)| *id == s).map(|(_, p)| *p));
-    if selected.is_some() && f["strip_worktree"].as_str() != selected {
+    if window_open && selected.is_some() && f["strip_worktree"].as_str() != selected {
         out.push(format!(
             "the tab strip shows worktree {}, the tree selects {}",
             f["strip_worktree"],
@@ -122,7 +123,7 @@ pub fn violations(state: &Value) -> Vec<String> {
             ));
         }
     }
-    if let Some(path) = selected_path {
+    if let Some(path) = selected_path.filter(|_| window_open) {
         for t in terminals.iter().filter(|t| t["worktree"] == path) {
             let id = t["id"].as_str().unwrap_or_default();
             if !strip.contains(&id) {
@@ -320,6 +321,31 @@ mod tests {
         assert_eq!(v, ["tab t9 is not a terminal of native"]);
         let v = broken(|s| s["facts"]["strip_worktree"] = json!("w2"));
         assert_eq!(v, ["the tab strip shows worktree \"w2\", the tree selects w1"]);
+    }
+
+    #[test]
+    fn tray_only_shows_no_rail_and_no_strip() {
+        // A login start before any window: no rail selection and no strip, while the tree has its selection.
+        let tray_only = |s: &mut Value| {
+            s["window_open"] = json!(false);
+            s["facts"]["rail_selected"] = json!([]);
+            s["facts"]["strip_worktree"] = Value::Null;
+            s["facts"]["strip"] = json!([]);
+            s["facts"]["active"] = Value::Null;
+        };
+        assert_eq!(broken(tray_only), Vec::<String>::new());
+        let v = broken(|s| {
+            tray_only(s);
+            s["window_open"] = json!(true);
+        });
+        assert_eq!(
+            v,
+            [
+                "the rail selects [] while the window shows native",
+                "the tab strip shows worktree null, the tree selects w1",
+                "terminal t1 of the selected worktree has no tab in the strip",
+            ]
+        );
     }
 
     #[test]

@@ -567,7 +567,7 @@ impl RootView {
     /// The rail from the environments' connections and discovery (M1.U16): native, then the discovered distros
     /// minus `[environments] hidden`, each with the state its connection and discovery give
     /// ([`env_chooser::env_state`]); degraded ones carry their note.
-    fn refresh_rail(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn refresh_rail(&mut self, cx: &mut Context<Self>) {
         let now = self.now_ms(cx);
         let Some(s) = self.session.as_ref() else { return };
         let state = |id: &str, discovered: EnvState| {

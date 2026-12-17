@@ -1,6 +1,7 @@
 //! E2E-13 · Windows: ConPTY, job objects, breakaway — the PR steps (a, c, e; M2.X4). The inbox-ConPTY, app-kill
 //! pipe and launcher-job steps (b, d, f) need `ZOOKEEPR_TEST_CONPTY` / `ZOOKEEPR_TEST_JOB` and run nightly; the
-//! harness-resolution step (g) is M3.
+//! harness-resolution step (g, M3) runs nightly too: through the app, a real `.exe` before an npm shim, an npm shim
+//! resolved to its node entry, a long prompt, and an opaque shim's prompt limits failing closed.
 //!
 //! Terminals are driven over the wire (`TestApp`) with PowerShell 7 and `cmd.exe` programs; the app (`AppDriver`)
 //! supplies the real topology: its bridge job, and the daemon its bridge autostarted with breakaway.
@@ -357,4 +358,97 @@ zk_journey! {
         );
         inst.assert_sentinels_untouched();
     }
+}
+
+zk_journey! {
+    id = "E2E-13", milestone = "M3", platforms = "windows", tier = "full",
+    fn e2e_13_harness_resolution_full(j) {
+        use crate::git_steps::{ok, until};
+        use crate::life_steps::{argv, launch};
+
+        let inst = j.instance(|b| b.fake_harnesses(&["claude", "pi", "codex"]));
+        // `claude` is installed twice: a real `.exe` and an npm `.cmd`; `pi` only as an npm shim (`install`).
+        inst.fake().npm_shim("claude");
+        let mut app = AppDriver::launch(&inst);
+        app.wait(json!({"path": "$.phase", "eq": "connected"}));
+        let dir = app.add_folder_project("app");
+        let cwd = dir.to_str().expect("UTF-8").to_owned();
+        let core = u64::from(inst.daemon().pid);
+        // Spawns through the CLI; the app shows the agent's tab. Returns the launch and the spawn result.
+        let mut spawn = |inst: &zookeepr_testkit::Instance, args: &[&str]| -> (serde_json::Value, serde_json::Value) {
+            let mut all = vec!["agent", "spawn"];
+            all.extend_from_slice(args);
+            let r = ok(inst, &all);
+            let t = r["terminal"]["id"].as_str().expect("terminal id").to_owned();
+            until(&mut app, &format!("{t}'s tab"), |state| {
+                state["facts"]["strip"].as_array()?.contains(&json!(t)).then_some(())
+            });
+            (launch(inst, &t, 0), r)
+        };
+
+        j.step("a real .exe is preferred over the npm shim, started with no cmd.exe between", &["AC-AGENT-36"], || {
+            let (l, r) = spawn(&inst, &["claude", "--cwd", &cwd, "--prompt", "fix it"]);
+            assert_eq!((&l["name"], &l["node_entry"]), (&json!("claude"), &serde_json::Value::Null), "{l}");
+            assert_eq!(l["ppid"].as_u64(), Some(core), "the harness is the daemon's own child: {l}");
+            let session = r["session_id"].as_str().expect("session id");
+            assert_eq!(argv(&l), ["--session-id", session, "--", "fix it"]);
+        });
+
+        j.step("an npm shim resolves to its node entry point, which runs directly", &["AC-AGENT-37"], || {
+            let (l, r) = spawn(&inst, &["pi", "--cwd", &cwd, "--prompt", "fix it"]);
+            let entry = inst.fake().npm_entry_path("pi").to_string_lossy().replace('/', "\\");
+            assert_eq!(l["node_entry"].as_str().map(|e| e.replace('/', "\\")), Some(entry), "{l}");
+            assert_eq!(l["ppid"].as_u64(), Some(core), "no cmd.exe between: {l}");
+            let session = r["session_id"].as_str().expect("session id");
+            assert_eq!(argv(&l), ["--session-id", session, "--", "fix it"]);
+        });
+
+        j.step("a long prompt reaches a real .exe byte for byte", &["AC-AGENT-39"], || {
+            let prompt: String = "日本 \"q\" & x ".repeat(2000).chars().take(20_000).collect();
+            let (l, r) = spawn(&inst, &["codex", "--cwd", &cwd, "--prompt", &prompt]);
+            assert_eq!(r["prompt"], "argv", "{r}");
+            assert_eq!(argv(&l).last(), Some(&prompt));
+        });
+        drop(spawn);
+        // The app goes first: its console children name no home, so the second instance would take them for its own.
+        drop(app);
+
+        j.step("only an opaque shim: its prompt limits fail closed and nothing is spawned", &["AC-AGENT-38"], || {
+            let shim = j_instance_shim();
+            // A batch file running a copy of the fake under another name, in `fakebin` where the fake finds its home.
+            std::fs::copy(shim.helper("zk-fake-harness"), shim.path("fakebin/claude-real.exe")).expect("copy the fake");
+            std::fs::write(shim.path("fakebin/claude.cmd"), "@\"%~dp0claude-real.exe\" %*\r\n").expect("write the shim");
+            let dir = shim.path("src/w");
+            std::fs::create_dir_all(&dir).expect("create the cwd");
+            let cwd = dir.to_str().expect("UTF-8");
+            let r = ok(&shim, &["agent", "spawn", "claude", "--cwd", cwd, "--prompt", "fix it"]);
+            let t = r["terminal"]["id"].as_str().expect("terminal id");
+            let l = launch(&shim, t, 0);
+            assert_ne!(l["ppid"].as_u64(), Some(u64::from(shim.daemon().pid)), "a shim runs through cmd.exe: {l}");
+            assert_eq!(argv(&l).last().map(String::as_str), Some("fix it"));
+            let terminals = || ok(&shim, &["terminal", "list"]).as_array().map_or(0, Vec::len);
+            let (before, launches) = (terminals(), shim.fake().launches().len());
+            let long = "x".repeat(9000);
+            let err = shim
+                .cli()
+                .args(["agent", "spawn", "claude", "--cwd", cwd, "--prompt", &long])
+                .run()
+                .assert_err("prompt_too_long")
+                .clone();
+            assert!(err["hint"].as_str().is_some_and(|h| h.contains("file")), "{err}");
+            shim.cli()
+                .args(["agent", "spawn", "claude", "--cwd", cwd, "--prompt", "two\nlines"])
+                .run()
+                .assert_err("prompt_unencodable");
+            assert_eq!((terminals(), shim.fake().launches().len()), (before, launches), "nothing was spawned");
+        });
+        inst.assert_sentinels_untouched();
+    }
+}
+
+/// The second instance of E2E-13 (g): no harness but the opaque shim the step writes.
+fn j_instance_shim() -> zookeepr_testkit::Instance {
+    zookeepr_testkit::Instance::builder()
+        .test_name("e2e_13_harness_resolution_full")
+        .build()
 }

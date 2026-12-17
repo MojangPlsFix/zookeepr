@@ -9,6 +9,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Started at login (tray only, before any window was opened), the app now shows notifications for blocked, failed
+  and finished agents, and clicking one opens the window on that tab; before, it showed none until a window had been
+  opened once.
+
 - `Add project ›` takes the folder the way a shell does: `test` or `src/app` is a folder under the environment's home,
   `~` and `~/…` are the home, an empty field lists the home's folders, and a folder that is not there says so with its
   full path instead of `is not an absolute path`.

@@ -181,10 +181,14 @@ impl RootView {
                 let grid = s.attach_grid(self.font, self.ui.zoom_state().terminal);
                 s.envs[env].resync(grid);
                 self.push_hidden_views();
+                self.refresh_rail(cx);
             }
+            // The rail's environments are what the sessions (toasts, Attention, the title count) list, with or
+            // without a window: a login start has none yet (AC-NOTIF-08).
             Update::Terminals => {
                 close_exited(s, env);
                 self.lists_changed(env, false, cx);
+                self.refresh_rail(cx);
             }
             Update::Projects => {
                 self.lists_changed(env, true, cx);
@@ -199,6 +203,7 @@ impl RootView {
                 if s.quit.is_none() {
                     self.schedule_retry(env, cx);
                 }
+                self.refresh_rail(cx);
             }
             Update::Stopped(result) => record_stop(s, env, result, cx),
             // What it names is shown once the window it asks for is bound.

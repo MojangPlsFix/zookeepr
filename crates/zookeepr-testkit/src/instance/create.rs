@@ -12,7 +12,7 @@ use zookeepr_proto::layout::{DirFacts, Env, Facts, Inputs, Platform, resolve};
 
 #[cfg(windows)]
 use super::pwsh;
-use super::{HELPERS, Home, SENTINELS, TestHome, chmod, fingerprint, live, render_bootstrap, unique_base};
+use super::{HELPERS, Home, SENTINELS, TestHome, boot, chmod, fingerprint, live, render_bootstrap, unique_base};
 use crate::clock::VIRTUAL_EPOCH_MS;
 use crate::{Must, bin_dir};
 
@@ -22,6 +22,7 @@ impl TestHome {
         bootstrap: Vec<(String, String)>,
         virtual_clock: bool,
         git_shim: bool,
+        boot_id: Option<&str>,
     ) -> TestHome {
         let base = unique_base(name);
         let root = name.map_or_else(|| base.clone(), |n| base.join(n));
@@ -107,6 +108,17 @@ impl TestHome {
             entries.push(("ZOOKEEPR_TEST_CLOCK".to_owned(), "virtual".to_owned()));
             let clock = format!("{{\"now_ms\":{VIRTUAL_EPOCH_MS}}}\n");
             fs::write(root.join("test").join("clock.json"), clock).must("write clock.json");
+        }
+        if let Some(id) = boot_id {
+            let start = if virtual_clock {
+                VIRTUAL_EPOCH_MS
+            } else {
+                boot::wall_ms()
+            };
+            let booted = start - u64::try_from(boot::FIRST_BOOT_AGO.as_millis()).must("ms");
+            let file = root.join(boot::BOOT_ID_FILE);
+            fs::write(&file, boot::boot_record(id, booted)).must("write the boot file");
+            entries.push((boot::BOOT_ID_HOOK.to_owned(), file.display().to_string()));
         }
         entries.extend(bootstrap);
         fs::write(root.join("test").join("bootstrap.toml"), render_bootstrap(&entries)).must("write bootstrap.toml");
