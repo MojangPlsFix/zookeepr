@@ -12,6 +12,7 @@ must_include = [
   "crates/zookeepr/src/pty/win_plan.rs",  # bridge EOF/exit/JSON-line decisions
   "crates/zookeepr/src/agent/**/*.rs",
   "crates/zookeepr/src/status/**/*.rs",
+  "crates/zookeepr/src/resume/**/*.rs",
   "crates/zookeepr/src/skill/**/*.rs",
   "crates/zookeepr/src/usage/**/*.rs",
   "crates/zookeepr/src/git/**/*.rs",
