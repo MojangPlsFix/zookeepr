@@ -58,10 +58,15 @@ mkdir -p "$out"
 
 command -v jq >/dev/null || { echo "mutants-gate: jq is required" >&2; exit 1; }
 
-# cargo-mutants never copies a gitignored path, target/ included: copying target/ means copying every ignored file
-# (in CI that is third_party/ and the restored target/; mutants.out and .git stay out).
-copy_args=(--copy-target="$copy_target")
-if [[ $copy_target == true ]]; then copy_args+=(--gitignore=false); fi
+# cargo-mutants never copies a gitignored path, target/ included, so copying target/ means copying every ignored file
+# (in CI: third_party/ and the restored target/; mutants.out and .git stay out). Its command line refuses
+# --copy-target beside --gitignore, so copy_target comes from a copy of .cargo/mutants.toml.
+copy_args=()
+if [[ $copy_target == true ]]; then
+    config=$TMPDIR/mutants-copy-target.toml
+    { echo "copy_target = true"; cat .cargo/mutants.toml; } >"$config"
+    copy_args=(--config "$config" --gitignore=false)
+fi
 
 run_mutants() {
     vt_lib
