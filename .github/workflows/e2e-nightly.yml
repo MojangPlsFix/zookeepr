@@ -28,6 +28,8 @@ permissions:
   contents: read
 
 env:
+  # GitHub's Windows runners run elevated; the daemon refuses that (M5.D2, D45) unless allowed.
+  ZOOKEEPR_ALLOW_ELEVATED: "1"
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
   ZIG_VERSION: "0.17.1"

@@ -63,6 +63,8 @@ impl Home {
         let mut child = Command::new(env!("CARGO_BIN_EXE_zookeepr"))
             .args(["core", "serve"])
             .env("ZOOKEEPR_HOME", &home.root)
+            // Test daemons may run elevated (CI runners are; E2E.md §2.12 rule 10).
+            .env("ZOOKEEPR_ALLOW_ELEVATED", "1")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .spawn()
