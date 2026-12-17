@@ -168,6 +168,19 @@ impl RootView {
         self.flush_deferred_toasts(false, cx);
     }
 
+    /// Every status environment `env` holds shows now: no window paints the glyphs (tray-only), so none is paced.
+    pub(super) fn release_held_statuses(&mut self, env: usize, cx: &mut Context<Self>) {
+        let now = self.now_ms(cx);
+        let released = self
+            .session
+            .as_mut()
+            .and_then(|s| s.envs.get_mut(env))
+            .map(|conn| conn.release_all_statuses(now));
+        for update in released.into_iter().flatten() {
+            self.apply_headless(env, update, cx);
+        }
+    }
+
     /// One update while tray-only. What only a window shows (phase, tabs, streams) is rebuilt when one is bound.
     fn apply_headless(&mut self, env: usize, update: Update, cx: &mut Context<Self>) {
         let Some(s) = self.session.as_mut() else { return };
@@ -196,13 +209,7 @@ impl RootView {
                 }
             }
             // Nothing paints a glyph: the held status shows at once.
-            Update::StatusDue(_) => {
-                let now = self.now_ms(cx);
-                let released = self.session.as_mut().map(|s| s.envs[env].release_all_statuses(now));
-                for update in released.into_iter().flatten() {
-                    self.apply_headless(env, update, cx);
-                }
-            }
+            Update::StatusDue(_) => self.release_held_statuses(env, cx),
             Update::Lost { .. } => {
                 if selected {
                     *s.tab_wire.borrow_mut() = None;

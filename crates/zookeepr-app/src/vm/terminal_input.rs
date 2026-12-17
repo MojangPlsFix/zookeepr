@@ -66,37 +66,27 @@ pub enum KeyRoute<'a> {
 /// nothing else is bound to the Insert chord, they do the same, so a paste never reaches the shell as `ESC[2;2~`
 /// (zsh types `2~`).
 pub fn route_key<'a>(keymap: &Keymap, chord: Option<Chord>, stroke: Stroke<'a>) -> KeyRoute<'a> {
-    if let Some(chord) = chord {
-        match keymap::dispatch(keymap, false, Focus::Terminal, chord) {
-            Route::Global(action) => {
-                return match action {
-                    COPY => KeyRoute::Copy,
-                    PASTE => KeyRoute::Paste,
-                    _ => KeyRoute::App(action),
-                };
-            }
-            Route::Terminal => {
-                if let Some(route) = insert_alias(keymap, chord) {
-                    return route;
-                }
-            }
-            _ => {}
-        }
+    let action = chord.and_then(|chord| match keymap::dispatch(keymap, false, Focus::Terminal, chord) {
+        Route::Global(action) => Some(action),
+        Route::Terminal => insert_alias(keymap, chord),
+        _ => None,
+    });
+    match action {
+        Some(COPY) => KeyRoute::Copy,
+        Some(PASTE) => KeyRoute::Paste,
+        Some(action) => KeyRoute::App(action),
+        None => key_press(stroke).map_or(KeyRoute::Ignore, KeyRoute::Pty),
     }
-    key_press(stroke).map_or(KeyRoute::Ignore, KeyRoute::Pty)
 }
 
-/// `Shift+Insert` is paste and `Ctrl+Insert` is copy, while the keymap still has a chord for the action.
-fn insert_alias<'a>(keymap: &Keymap, chord: Chord) -> Option<KeyRoute<'a>> {
+/// The action an Insert chord stands for: `Shift+Insert` is `edit.paste` and `Ctrl+Insert` is `edit.copy`, while
+/// the keymap still has a chord for the action. It is then the very action its own chord runs.
+fn insert_alias(keymap: &Keymap, chord: Chord) -> Option<&'static str> {
     if chord.key != keymap::Key::Insert || chord.alt || chord.ctrl == chord.shift {
         return None;
     }
-    let (action, route) = if chord.shift {
-        (PASTE, KeyRoute::Paste)
-    } else {
-        (COPY, KeyRoute::Copy)
-    };
-    keymap.chord_for(action).is_some().then_some(route)
+    let action = if chord.shift { PASTE } else { COPY };
+    keymap.chord_for(action).is_some().then_some(action)
 }
 
 /// What a key press in the focused terminal is.

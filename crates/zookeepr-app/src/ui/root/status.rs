@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use gpui::{Context, Window};
+use gpui::{AppContext as _, Context, Window};
 use zookeepr_proto::msg::TerminalInfo;
 
 use super::RootView;
@@ -36,16 +36,33 @@ pub(super) fn tab_msg(t: &TerminalInfo) -> Option<String> {
 pub(super) struct Releases(BTreeMap<usize, (u64, gpui::Task<()>)>);
 
 impl RootView {
-    /// `Update::StatusDue(due)` of environment `env`: shows what is held then.
-    pub(super) fn arm_status_release(&mut self, env: usize, due: u64, window: &mut Window, cx: &mut Context<Self>) {
+    /// `Update::StatusDue(due)` of environment `env`: shows what is held then. The timer belongs to the root, not
+    /// to a window: an armed timer is what later holds wait for, so it fires even when the window closed meanwhile
+    /// or cannot be updated at that moment, and the held statuses show headless then.
+    pub(super) fn arm_status_release(&mut self, env: usize, due: u64, cx: &mut Context<Self>) {
         if self.releases.0.get(&env).is_some_and(|(at, _)| *at <= due) {
             return;
         }
         let wait = Duration::from_millis(due.saturating_sub(self.now_ms(cx)));
-        let task = cx.spawn_in(window, async move |this, cx| {
+        let task = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
             // The root may be gone; nothing is left to show then.
-            let _ = this.update_in(cx, |this, window, cx| this.release_statuses(env, window, cx));
+            let Ok(window) = this.read_with(cx, |root, _| root.window) else {
+                return;
+            };
+            if let Some(handle) = window
+                && cx
+                    .update_window(handle, |_, window, cx| {
+                        this.update(cx, |this, cx| this.release_statuses(env, window, cx))
+                    })
+                    .is_ok()
+            {
+                return;
+            }
+            let _ = this.update(cx, |this, cx| {
+                this.releases.0.remove(&env);
+                this.release_held_statuses(env, cx);
+            });
         });
         self.releases.0.insert(env, (due, task));
     }
@@ -62,7 +79,7 @@ impl RootView {
             self.apply(env, update, window, cx);
         }
         if let Some(due) = next {
-            self.arm_status_release(env, due, window, cx);
+            self.arm_status_release(env, due, cx);
         }
         cx.notify();
     }
