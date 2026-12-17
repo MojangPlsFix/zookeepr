@@ -91,7 +91,7 @@ fn claude_launch_argv_and_session_id() {
     );
     assert_eq!(
         argv(&launch_of(&inst, &t)),
-        ["claude", "--session-id", &session, "fix it"]
+        ["claude", "--session-id", &session, "--", "fix it"]
     );
     assert_eq!(r["prompt"], "argv");
     assert_eq!(r["terminal"]["title"], "claude");
@@ -108,7 +108,7 @@ fn pi_omp_launch_argv() {
         assert!(UUID_V4(&session), "{session}");
         assert_eq!(
             argv(&launch_of(&inst, &terminal_id(&r))),
-            [h, "--session-id", &session, "P"]
+            [h, "--session-id", &session, "--", "P"]
         );
         seen.push(session);
     }
@@ -122,12 +122,121 @@ fn codex_launch_argv() {
     let cwd = src(&inst);
     let r = spawn(&inst, &["codex", "--cwd", &cwd, "--prompt", "P"]);
     assert!(r.get("session_id").is_none(), "{r}");
-    assert_eq!(argv(&launch_of(&inst, &terminal_id(&r))), ["codex", "--no-daemon", "P"]);
+    assert_eq!(
+        argv(&launch_of(&inst, &terminal_id(&r))),
+        ["codex", "--no-daemon", "--", "P"]
+    );
 
     let without = instance(Instance::builder());
     let cwd = src(&without);
     let r = spawn(&without, &["codex", "--cwd", &cwd, "--prompt", "P"]);
-    assert_eq!(argv(&launch_of(&without, &terminal_id(&r))), ["codex", "P"]);
+    assert_eq!(argv(&launch_of(&without, &terminal_id(&r))), ["codex", "--", "P"]);
+}
+
+/// Prompts that look like options or subcommands reach the harness as its prompt, after `--`; what a harness
+/// would still not read as a prompt (a Claude subcommand name, a Pi `@file`) fails closed and creates nothing;
+/// a one-word prompt that names no subcommand is a prompt.
+#[test]
+fn option_and_subcommand_like_prompts_stay_prompts() {
+    let inst = instance(Instance::builder());
+    let cwd = src(&inst);
+    for (h, prompt) in [
+        ("codex", "resume"),
+        ("codex", "--help"),
+        ("claude", "--dangerously-skip-permissions"),
+        ("omp", "update"),
+        ("pi", "--help"),
+        ("claude", "hi"),
+    ] {
+        // `--prompt=…`: the CLI's own parser takes a dash-led value only so.
+        let r = spawn(&inst, &[h, "--cwd", &cwd, &format!("--prompt={prompt}")]);
+        let launch = launch_of(&inst, &terminal_id(&r));
+        assert_eq!(
+            (launch["mode"].as_str(), launch["prompt"].as_str()),
+            (Some(if h == "omp" || h == "pi" { "open" } else { "new" }), Some(prompt)),
+            "{h} {prompt}: {launch}"
+        );
+    }
+    let ids = |inst: &Instance| -> Vec<Value> {
+        let list = inst.cli().args(["terminal", "list"]).run().assert_ok().clone();
+        list.as_array().unwrap().iter().map(|t| t["id"].clone()).collect()
+    };
+    let before = ids(&inst);
+    let launches = inst.fake().launches().len();
+    for (h, prompt) in [("claude", "update"), ("claude", "doctor"), ("pi", "@/etc/passwd")] {
+        inst.cli()
+            .args(["agent", "spawn", h, "--cwd", &cwd, "--prompt", prompt])
+            .run()
+            .assert_err("prompt_unencodable");
+    }
+    assert_eq!(ids(&inst), before);
+    assert_eq!(inst.fake().launches().len(), launches);
+}
+
+/// A `claude` in `<h>/home/bin` (the real home's, to an isolated instance), first on the login `PATH` as a user's
+/// profile puts it; it logs each run to `<h>/sentinel.log`, which this returns.
+fn home_sentinel(inst: &Instance) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+
+    let bin = inst.path("home/bin");
+    fs::create_dir_all(&bin).unwrap();
+    let log = inst.path("sentinel.log");
+    let sentinel = bin.join("claude");
+    fs::write(&sentinel, format!("#!/bin/sh\necho \"$@\" >> '{}'\n", log.display())).unwrap();
+    fs::set_permissions(&sentinel, fs::Permissions::from_mode(0o755)).unwrap();
+    let profile = inst.path("home/.bash_profile");
+    let text = fs::read_to_string(&profile).unwrap_or_default();
+    fs::write(&profile, format!("{text}\nexport PATH=\"$HOME/bin:$PATH\"\n")).unwrap();
+    log
+}
+
+/// D52, AC-ENV-12: an isolated instance finds no harness in the real home. Lists leave it out, `agent spawn`
+/// reports it missing, and it is never run (probe or launch).
+#[test]
+fn isolated_instance_ignores_real_home_harnesses() {
+    let inst = Instance::builder().fake_harnesses(&["omp"]).build();
+    let log = home_sentinel(&inst);
+    inst.start_daemon_direct();
+    let cwd = src(&inst);
+    wait_for("the login PATH", PATIENCE, || {
+        let status = inst.cli().args(["core", "status"]).run().assert_ok().clone();
+        (status["harnesses"] == json!(["omp"])).then_some(())
+    });
+    inst.cli()
+        .args(["agent", "spawn", "claude", "--cwd", &cwd])
+        .run()
+        .assert_err("harness_not_found");
+    // The spawn waited for the login PATH: the list is now drawn from it too.
+    let status = inst.cli().args(["core", "status"]).run().assert_ok().clone();
+    assert_eq!(status["harnesses"], json!(["omp"]));
+    assert!(!log.exists(), "the real home's claude ran");
+}
+
+/// The harness found is the one launched: an earlier `claude` the lookup skips (the real home's, or one without
+/// an execute bit) never runs in its place by a second lookup of the name.
+#[test]
+fn the_found_harness_is_the_one_launched() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let inst = Instance::builder().fake_harnesses(&["claude"]).build();
+    let log = home_sentinel(&inst);
+    let noexec = inst.path("noexec");
+    fs::create_dir_all(&noexec).unwrap();
+    fs::write(noexec.join("claude"), "#!/bin/sh\nexit 9\n").unwrap();
+    fs::set_permissions(noexec.join("claude"), fs::Permissions::from_mode(0o644)).unwrap();
+    let profile = inst.path("home/.bash_profile");
+    let text = fs::read_to_string(&profile).unwrap();
+    fs::write(
+        &profile,
+        format!("{text}\nexport PATH=\"{}:$PATH\"\n", noexec.display()),
+    )
+    .unwrap();
+    inst.start_daemon_direct();
+    let cwd = src(&inst);
+    let r = spawn(&inst, &["claude", "--cwd", &cwd, "--prompt", "fix it"]);
+    let launch = launch_of(&inst, &terminal_id(&r));
+    assert_eq!(launch["prompt"], "fix it");
+    assert!(!log.exists(), "the real home's claude ran");
 }
 
 fn help_calls(inst: &Instance) -> usize {
@@ -213,6 +322,35 @@ fn prompt_file_and_exclusive_flags() {
         .run();
     assert_eq!(both.exit, 2, "{both:?}");
     assert_eq!(ids(&inst), before);
+
+    // A FIFO would hold the daemon's worker forever, and an oversized file is not read whole: both fail at once.
+    let fifo = inst.path("test/prompt.fifo");
+    let made = std::process::Command::new("mkfifo").arg(&fifo).status().unwrap();
+    assert!(made.success());
+    let spawn_file = |file: &Path, code: &str| {
+        inst.cli()
+            .args([
+                "agent",
+                "spawn",
+                "omp",
+                "--cwd",
+                &cwd,
+                "--prompt-file",
+                file.to_str().unwrap(),
+            ])
+            .run()
+            .assert_err(code)
+            .clone()
+    };
+    let err = spawn_file(&fifo, "bad_request");
+    assert!(
+        err["message"].as_str().is_some_and(|m| m.contains("regular file")),
+        "{err}"
+    );
+    let big = inst.path("test/big.txt");
+    fs::write(&big, "x ".repeat(1 << 20)).unwrap();
+    spawn_file(&big, "prompt_too_long");
+    assert_eq!(ids(&inst), before);
 }
 
 /// The daemon's pid.
@@ -264,7 +402,7 @@ fn launches_exactly(inst: &Instance) {
     let session = r["session_id"].as_str().unwrap().to_owned();
     assert_eq!(
         argv(&launch_of(inst, &terminal_id(&r))),
-        ["claude", "--session-id", &session, "fix it"]
+        ["claude", "--session-id", &session, "--", "fix it"]
     );
 }
 

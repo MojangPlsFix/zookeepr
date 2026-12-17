@@ -3,6 +3,9 @@
 //! command line cannot carry) creates no terminal. `worktree create --agent` (M3.A12) plans before it touches git
 //! and starts the agent in the worktree after.
 
+use std::fs::File;
+use std::io::{self, Read};
+
 use zookeepr_proto::agent::{AgentSpawn, AgentSpawned};
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::handshake::Caller;
@@ -13,6 +16,7 @@ use super::server::Shared;
 use super::term_ops;
 use crate::agent::harness::Harness;
 use crate::agent::launch::{Kind, Plan};
+use crate::agent::prompt::{self, PromptError, UNIX_ARG_LIMIT};
 use crate::agent::sys::Request;
 use crate::core::app;
 
@@ -21,14 +25,32 @@ fn prompt(params: &AgentSpawn) -> Result<Option<String>, ErrorBody> {
     match (&params.prompt, &params.prompt_file) {
         (Some(_), Some(_)) => Err(ErrorBody::bad_request("give --prompt or --prompt-file, not both")),
         (Some(text), None) => Ok(Some(text.clone())),
-        (None, Some(file)) => match std::fs::read(file) {
-            Ok(bytes) => String::from_utf8(bytes)
-                .map(Some)
-                .map_err(|_| ErrorBody::new(ErrorCode::PromptUnencodable, format!("{file} is not UTF-8 text"))),
-            Err(err) => Err(ErrorBody::bad_request(format!("cannot read {file}: {err}"))),
-        },
+        (None, Some(file)) => prompt_file(file).map(Some),
         (None, None) => Ok(None),
     }
+}
+
+/// The text of the prompt file `file`: a regular file (a FIFO or a device could hold this worker forever), of
+/// which no more than the longest prompt is read.
+fn prompt_file(file: &str) -> Result<String, ErrorBody> {
+    let cannot = |err: io::Error| ErrorBody::bad_request(format!("cannot read {file}: {err}"));
+    let not_regular = || ErrorBody::bad_request(format!("{file} is not a regular file"));
+    if !std::fs::metadata(file).map_err(cannot)?.is_file() {
+        return Err(not_regular());
+    }
+    let opened = File::open(file).map_err(cannot)?;
+    if !opened.metadata().map_err(cannot)?.is_file() {
+        return Err(not_regular());
+    }
+    let mut bytes = Vec::new();
+    opened
+        .take(UNIX_ARG_LIMIT as u64)
+        .read_to_end(&mut bytes)
+        .map_err(cannot)?;
+    prompt::file_text(bytes).map_err(|err| match err {
+        PromptError::Unencodable => ErrorBody::new(ErrorCode::PromptUnencodable, format!("{file} is not UTF-8 text")),
+        err => err.into(),
+    })
 }
 
 /// The root of project `reference`.
@@ -105,6 +127,7 @@ pub fn spawn(shared: &Shared, params: AgentSpawn, by: Creator, caller: &Caller) 
     Ok(AgentSpawned {
         persistence: terminal.persistence,
         terminal,
+        harness: harness.key().to_owned(),
         session_id: plan.session_id,
         prompt: plan.prompt,
         focused,

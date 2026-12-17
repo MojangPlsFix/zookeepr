@@ -17,6 +17,9 @@ pub const ALL: [Harness; 4] = [Harness::Claude, Harness::Codex, Harness::Omp, Ha
 
 /// `claude --settings <json>`: the M4 statusline injection slot (D48).
 const SETTINGS: &str = "--settings";
+/// Ends the options before the prompt, so no prompt is read as an option, nor as a Codex or omp subcommand (clap
+/// and omp match no subcommand after it). What `--` does not cover is refused by [`super::prompt::check_text`].
+const END_OF_OPTIONS: &str = "--";
 
 impl Harness {
     /// The wire and CLI key, also the program name.
@@ -61,6 +64,46 @@ impl Harness {
             Harness::Codex => Version(0, 163, 0),
             Harness::Omp => Version(18, 10, 3),
             Harness::Pi => Version(1, 1, 0),
+        }
+    }
+
+    /// The subcommands (and aliases) a whole operand still names after `--`: Claude's parser (commander)
+    /// dispatches an operand that equals one exactly, case included (`claude --help`, CLI reference); clap (Codex)
+    /// and omp match none after `--`, and Pi checks only its first argument, which is never the prompt.
+    pub fn operand_commands(self) -> &'static [&'static str] {
+        match self {
+            Harness::Claude => &[
+                "agents",
+                "attach",
+                "auth",
+                "auto-mode",
+                "config",
+                "daemon",
+                "doctor",
+                "gateway",
+                "help",
+                "import",
+                "install",
+                "kill",
+                "logs",
+                "mcp",
+                "migrate-installer",
+                "plugin",
+                "plugins",
+                "purge",
+                "rc",
+                "remote-control",
+                "respawn",
+                "rm",
+                "self-hosted-runner",
+                "setup-token",
+                "stop",
+                "udpate",
+                "ultrareview",
+                "update",
+                "upgrade",
+            ],
+            Harness::Codex | Harness::Omp | Harness::Pi => &[],
         }
     }
 
@@ -135,7 +178,7 @@ pub fn argv(harness: Harness, start: Start<'_>, opts: &Options<'_>) -> Vec<Strin
         prompt: Some(prompt), ..
     } = start
     {
-        argv.push(prompt.to_owned());
+        argv.extend([END_OF_OPTIONS.to_owned(), prompt.to_owned()]);
     }
     argv
 }

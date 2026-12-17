@@ -41,12 +41,23 @@ fn other_shells_fall_back_to_bin_sh() {
 }
 
 #[test]
-fn unix_find_walks_path_in_order_skipping_empty_and_windows_dirs() {
-    let files = ["/claude", "/b/claude", "/c/claude", "/mnt/c/bin/claude"];
+fn unix_find_walks_path_in_order_skipping_empty_relative_and_windows_dirs() {
+    let files = [
+        "/claude",
+        "/b/claude",
+        "/c/claude",
+        "/mnt/c/bin/claude",
+        "rel/claude",
+        "./claude",
+    ];
     let is_file = |f: &str| files.contains(&f);
     assert_eq!(
         unix_find("claude", ":/x:/b/:/c", None, is_file).as_deref(),
         Some("/b/claude")
+    );
+    assert_eq!(
+        unix_find("claude", "rel:.:/c", None, is_file).as_deref(),
+        Some("/c/claude")
     );
     assert_eq!(
         unix_find("claude", "/mnt/c/bin:/c", Some("/mnt/"), is_file).as_deref(),
@@ -57,6 +68,44 @@ fn unix_find_walks_path_in_order_skipping_empty_and_windows_dirs() {
         Some("/mnt/c/bin/claude")
     );
     assert_eq!(unix_find("claude", "/x", None, is_file), None);
+}
+
+#[test]
+fn the_windows_search_adds_the_fresh_path_after_the_daemons() {
+    assert_eq!(windows_path(r"C:\a", Some(r"C:\b;C:\c")), r"C:\a;C:\b;C:\c");
+    assert_eq!(windows_path(r"C:\a", Some("")), r"C:\a");
+    assert_eq!(windows_path(r"C:\a", None), r"C:\a");
+}
+
+#[test]
+fn an_open_fence_allows_everything_without_resolving() {
+    let fence = Fence::default();
+    assert!(fence.is_open());
+    assert!(fence.allows(|| panic!("an open fence resolves nothing")));
+}
+
+#[test]
+fn a_fence_keeps_out_the_home_but_not_an_instance_inside_it() {
+    let p = PathBuf::from;
+    let some = |path: &'static str| move || Some(PathBuf::from(path));
+    let fence = Fence::new(p("/home/u"), Some(p("/home/u/zk-dev")));
+    assert!(!fence.is_open());
+    assert!(!fence.allows(some("/home/u/.local/bin/claude")));
+    assert!(!fence.allows(some("/home/u")));
+    assert!(fence.allows(some("/home/u/zk-dev/bin/claude")));
+    assert!(fence.allows(some("/home/user2/bin/claude")), "whole components only");
+    assert!(fence.allows(some("/usr/bin/claude")));
+    assert!(!fence.allows(|| None), "an unresolvable file is not used");
+    // An instance holding the home (the test layout `<h>` with `HOME=<h>/home`), equal to it or elsewhere lets
+    // nothing of the home through.
+    for instance in ["/home", "/home/u", "/tmp/zk"] {
+        let fence = Fence::new(p("/home/u"), Some(p(instance)));
+        assert!(!fence.allows(some("/home/u/.local/bin/claude")), "{instance}");
+        assert!(fence.allows(some("/tmp/zk/fakebin/claude")), "{instance}");
+    }
+    let fence = Fence::new(p("/home/u"), None);
+    assert!(!fence.allows(some("/home/u/zk-dev/bin/claude")));
+    assert!(fence.allows(some("/opt/claude")));
 }
 
 /// A fake Windows file system: paths (case-insensitive, as on NTFS) and file texts.
@@ -178,6 +227,7 @@ fn resolved_replaces_the_program() {
 
 fn bash() -> Target {
     Target::Unix {
+        program: "/opt/bin/claude".to_owned(),
         shell: Some("/bin/bash".to_owned()),
     }
 }
@@ -197,15 +247,36 @@ fn a_new_session_carries_the_id_and_the_prompt_as_one_argument() {
             "-lic",
             POSIX_SCRIPT,
             "zookeepr",
-            "claude",
+            "/opt/bin/claude",
             "--session-id",
             U,
+            "--",
             "fix it",
         ]),
         session_id: Some(U.to_owned()),
         prompt: PromptDelivery::Argv,
     };
     assert_eq!(plan, Ok(want));
+}
+
+#[test]
+fn prompts_a_harness_would_not_read_as_text_fail_the_plan() {
+    let opts = Options::default();
+    let refused = Err(LaunchError::Prompt(PromptError::NotText));
+    let new = |h, prompt| plan(h, Kind::New { prompt: Some(prompt) }, Some(U), &opts, &bash());
+    assert_eq!(new(Harness::Claude, "update"), refused);
+    assert_eq!(new(Harness::Pi, "@/etc/passwd"), refused);
+    let exe = Target::Windows(Resolved::Exe(r"C:\b\claude.exe".to_owned()));
+    let windows = plan(
+        Harness::Claude,
+        Kind::New { prompt: Some("doctor") },
+        Some(U),
+        &opts,
+        &exe,
+    );
+    assert_eq!(windows, refused);
+    assert!(new(Harness::Codex, "resume").is_ok());
+    assert!(new(Harness::Claude, "--help").is_ok());
 }
 
 #[test]
@@ -218,7 +289,7 @@ fn codex_gets_no_session_id_of_ours() {
         &bash(),
     );
     let want = Plan {
-        argv: s(&["/bin/bash", "-lic", POSIX_SCRIPT, "zookeepr", "codex"]),
+        argv: s(&["/bin/bash", "-lic", POSIX_SCRIPT, "zookeepr", "/opt/bin/claude"]),
         session_id: None,
         prompt: PromptDelivery::None,
     };
@@ -228,12 +299,15 @@ fn codex_gets_no_session_id_of_ours() {
 #[test]
 fn resume_and_continue_carry_no_prompt() {
     let opts = Options::default();
-    let target = Target::Unix { shell: None };
+    let target = Target::Unix {
+        program: "/x/pi".to_owned(),
+        shell: None,
+    };
     let resumed = plan(Harness::Pi, Kind::Resume(U), Some("other"), &opts, &target);
     assert_eq!(
         resumed,
         Ok(Plan {
-            argv: s(&["/bin/sh", "-c", POSIX_SCRIPT, "zookeepr", "pi", "--session-id", U]),
+            argv: s(&["/bin/sh", "-c", POSIX_SCRIPT, "zookeepr", "/x/pi", "--session-id", U]),
             session_id: Some(U.to_owned()),
             prompt: PromptDelivery::None,
         })

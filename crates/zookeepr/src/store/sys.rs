@@ -35,9 +35,7 @@ impl Fs for RealFs {
     }
 
     fn rename_noreplace(&self, from: &Path, to: &Path) -> io::Result<()> {
-        // `hard_link` fails with `AlreadyExists` instead of replacing, on every platform.
-        fs::hard_link(from, to)?;
-        fs::remove_file(from)
+        crate::ipc::platform::sys_rename_noreplace(from, to)
     }
 
     fn replace(&self, tmp: &Path, file: &Path) -> io::Result<()> {

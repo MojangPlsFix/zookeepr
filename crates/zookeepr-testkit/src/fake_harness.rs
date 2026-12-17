@@ -145,6 +145,8 @@ pub fn invocation(harness: &str, argv: &[String]) -> Invocation {
     let mut positional = Vec::new();
     while let Some(arg) = args.next() {
         match (harness, arg.as_str()) {
+            // The end of options: what follows is positional, never a flag or a subcommand.
+            (_, "--") => positional.extend(args.by_ref().cloned()),
             ("codex", "resume") if positional.is_empty() => {
                 inv.mode = Mode::Continue;
                 for rest in args.by_ref() {
@@ -165,7 +167,6 @@ pub fn invocation(harness: &str, argv: &[String]) -> Invocation {
                 inv.session = args.next().cloned();
             }
             (_, "--continue" | "-c") => inv.mode = Mode::Continue,
-            (_, "--") => positional.extend(args.by_ref().cloned()),
             _ if !arg.starts_with('-') => positional.push(arg.clone()),
             _ => {}
         }
@@ -274,6 +275,12 @@ mod tests {
         // `resume` as the prompt's later word is not the subcommand.
         assert_eq!(inv("codex", &["fix", "resume"]), (Mode::New, None, some("fix")));
         assert_eq!(inv("codex", &["--session-id", "X"]), (Mode::New, None, some("X")));
+        // After `--`, `resume` and flags are the prompt (clap).
+        assert_eq!(
+            inv("codex", &["--no-daemon", "--", "resume"]),
+            (Mode::New, None, some("resume"))
+        );
+        assert_eq!(inv("codex", &["--", "--help"]), (Mode::New, None, some("--help")));
     }
 
     #[test]

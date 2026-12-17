@@ -288,7 +288,7 @@ impl Terminals {
             .map_err(|err| spawn_failed(err.to_string()))?;
         let codex = codex::arm(agent.as_ref(), &mut env);
         let command = launch.argv.first().cloned().unwrap_or_default();
-        let resolved = spawn::resolve(Os::HOST, &command, &env, &executable)
+        let resolved = spawn::resolve(Os::HOST, &command, &env, &crate::pty::executable)
             .ok_or_else(|| spawn_failed(format!("{}: command not found", command.to_string_lossy())))?;
         if let Some(first) = launch.argv.first_mut() {
             *first = resolved.into_os_string();
@@ -784,19 +784,6 @@ fn colors(display: &Display) -> Colors {
         *slot = rgb(color);
     }
     colors
-}
-
-/// Whether `path` is a file someone may execute.
-#[cfg(unix)]
-fn executable(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
-}
-
-/// Whether `path` is a file (Windows runs any file; [`spawn::resolve`] picks the `PATHEXT` ones).
-#[cfg(windows)]
-fn executable(path: &Path) -> bool {
-    path.is_file()
 }
 
 /// The login shell in the user's passwd entry.

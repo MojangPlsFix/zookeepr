@@ -43,10 +43,12 @@ pub enum PromptDelivery {
     None,
 }
 
-/// `agent.spawn` result.
+/// `agent.spawn` result: `{terminal, harness, session_id?, prompt, focused, persistence}` (AC-CLI-26).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentSpawned {
     pub terminal: TerminalInfo,
+    /// The harness key (`claude`, `codex`, `omp`, `pi`).
+    pub harness: String,
     /// zookeepr's session id; absent for Codex until its own id is captured.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,

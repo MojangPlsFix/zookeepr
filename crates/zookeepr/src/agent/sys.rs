@@ -2,17 +2,18 @@
 //! cached `codex --help` run, and fresh session ids. The decisions live in [`super::launch`], [`super::probe`]
 //! and [`super::prompt`].
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use zookeepr_proto::msg::AutoBool;
 
 use super::harness::{self, Harness, Options};
-use super::launch::{self, Kind, LaunchError, Plan, Target};
+use super::launch::{self, Fence, Kind, LaunchError, Plan, Target};
 use super::probe::CodexProbe;
 use crate::env::Probe;
 use crate::exec::{self, ExecRequest};
-use crate::pty::win_plan;
+use crate::pty::{self, win_plan};
 use crate::term::spawn::Os;
 
 /// Bound on `codex --help`.
@@ -25,6 +26,8 @@ pub struct Agents {
     probe: Option<Arc<Probe>>,
     /// A WSL daemon's Windows drive root (`/mnt/`), skipped in the `PATH` search.
     skip: Option<String>,
+    /// What an isolated instance keeps out of the search (D52).
+    fence: Fence,
     codex: CodexProbe,
 }
 
@@ -58,55 +61,79 @@ impl Agents {
         Agents {
             probe,
             skip,
+            fence: fence(),
             codex: CodexProbe::default(),
         }
     }
 
-    /// The `PATH` harnesses are looked up on: the login shell's (waiting for it when `wait`), else the daemon's.
-    fn path(&self, wait: bool) -> String {
-        let login = self.probe.as_deref().and_then(|probe| {
-            if wait {
-                probe.login_path()
-            } else {
-                probe.login_path_ready()
+    /// The `PATH` and `PATHEXT` harnesses are looked up on. Unix: the login shell's `PATH` (waiting for it when
+    /// `wait`), else the daemon's. Windows: the daemon's, then, unless the instance is isolated (the registry is
+    /// the real user's), the `PATH` and `PATHEXT` a new terminal gets ([`pty::base_env`]).
+    fn search(&self, wait: bool) -> (String, String) {
+        let own = |key: &str| std::env::var(key).ok();
+        let pathext = || own("PATHEXT").unwrap_or_else(|| win_plan::DEFAULT_PATHEXT.to_owned());
+        match Os::HOST {
+            Os::Unix => {
+                let login = self.probe.as_deref().and_then(|probe| {
+                    if wait {
+                        probe.login_path()
+                    } else {
+                        probe.login_path_ready()
+                    }
+                });
+                let path = login.map_or_else(|| own("PATH").unwrap_or_default(), str::to_owned);
+                (path, pathext())
             }
-        });
-        login.map_or_else(|| std::env::var("PATH").unwrap_or_default(), str::to_owned)
+            Os::Windows if self.fence.is_open() => {
+                let fresh = pty::base_env();
+                let var = |key: &str| {
+                    fresh
+                        .iter()
+                        .find(|(name, _)| name.eq_ignore_ascii_case(key))
+                        .and_then(|(_, value)| value.to_str())
+                };
+                let path = launch::windows_path(&own("PATH").unwrap_or_default(), var("PATH"));
+                (path, var("PATHEXT").map_or_else(pathext, str::to_owned))
+            }
+            Os::Windows => (own("PATH").unwrap_or_default(), pathext()),
+        }
     }
 
-    /// Where `harness` is installed, if anywhere.
-    fn find(&self, harness: Harness, path: &str) -> Option<Target> {
-        let is_file = |file: &str| std::path::Path::new(file).is_file();
+    /// Where `harness` is installed, if anywhere: an executable file the fence allows, found where a typed
+    /// command would be.
+    fn find(&self, harness: Harness, (path, pathext): &(String, String)) -> Option<Target> {
+        let usable =
+            |file: &str| pty::executable(Path::new(file)) && self.fence.allows(|| std::fs::canonicalize(file).ok());
         match Os::HOST {
-            Os::Unix => launch::unix_find(harness.program(), path, self.skip.as_deref(), is_file).map(|_| {
+            Os::Unix => launch::unix_find(harness.program(), path, self.skip.as_deref(), usable).map(|program| {
                 let shell = self
                     .probe
                     .as_deref()
                     .and_then(|p| p.shell.as_deref()?.to_str().map(str::to_owned));
-                Target::Unix { shell }
+                Target::Unix { program, shell }
             }),
             Os::Windows => {
-                let pathext = std::env::var("PATHEXT").unwrap_or_else(|_| win_plan::DEFAULT_PATHEXT.to_owned());
                 let read = |file: &str| std::fs::read_to_string(file).ok();
-                launch::windows_find(harness.program(), path, &pathext, &is_file, &read).map(Target::Windows)
+                launch::windows_find(harness.program(), path, pathext, &usable, &read).map(Target::Windows)
             }
         }
     }
 
     /// `welcome` / `core.status` `harnesses`: the harnesses installed now. Never waits for the login shell.
     pub fn harnesses(&self) -> Vec<String> {
-        let path = self.path(false);
-        harness::available(|h| self.find(h, &path).is_some())
+        let search = self.search(false);
+        harness::available(|h| self.find(h, &search).is_some())
     }
 
     /// The launch of `req`, or why there is none (no terminal may be created then).
     pub fn plan(&self, req: &Request<'_>) -> Result<Plan, LaunchError> {
-        let path = self.path(true);
+        let search = self.search(true);
+        let path = &search.0;
         let target = self
-            .find(req.harness, &path)
+            .find(req.harness, &search)
             .ok_or(LaunchError::NotFound(req.harness))?;
         let codex_no_daemon =
-            req.harness == Harness::Codex && self.codex.no_daemon(req.codex_no_daemon, || codex_help(&target, &path));
+            req.harness == Harness::Codex && self.codex.no_daemon(req.codex_no_daemon, || codex_help(&target, path));
         let session = match req.kind {
             Kind::New { .. } if req.harness.owns_session_id() => Some(new_session_id()?),
             _ => None,
@@ -120,12 +147,30 @@ impl Agents {
     }
 }
 
+/// The search fence of this process's instance layout: open unless isolated without `ZOOKEEPR_ALLOW_REAL_HOME=1`;
+/// closed around `$HOME` (`%USERPROFILE%`) when the layout cannot be resolved. Both roots are canonical, as the
+/// files compared with them are.
+fn fence() -> Fence {
+    let canonical = |path: PathBuf| std::fs::canonicalize(&path).unwrap_or(path);
+    let instance = match crate::layout::resolve_current() {
+        Ok(layout) if layout.real_home => return Fence::default(),
+        Ok(layout) => layout.home,
+        Err(err) => {
+            tracing::warn!(%err, "no instance layout; harnesses under the home are not looked up");
+            None
+        }
+    };
+    crate::env::sys::home().map_or_else(Fence::default, |home| {
+        Fence::new(canonical(home), instance.map(canonical))
+    })
+}
+
 /// `codex --help`'s stdout, run as the launch would run Codex (Unix: on the login `PATH`, for its node shebang).
 fn codex_help(target: &Target, path: &str) -> Option<String> {
-    let argv = vec![Harness::Codex.program().to_owned(), "--help".to_owned()];
+    let help = "--help".to_owned();
     let argv = match target {
-        Target::Unix { .. } => argv,
-        Target::Windows(resolved) => resolved.argv(argv),
+        Target::Unix { program, .. } => vec![program.clone(), help],
+        Target::Windows(resolved) => resolved.argv(vec![Harness::Codex.program().to_owned(), help]),
     };
     let req = ExecRequest::new(argv).env("PATH", path).timeout(HELP_TIMEOUT);
     exec::run(req)

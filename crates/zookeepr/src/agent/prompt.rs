@@ -1,11 +1,13 @@
 //! Initial prompt delivery (M3.A6, D40): the prompt is one argv element, never typed into a terminal. What
 //! cannot travel as argv fails closed before any terminal exists: over `cmd.exe`'s line limit (a batch shim) or
 //! `CreateProcessW`'s, `prompt_too_long`; text a command line cannot carry (NUL, or a line break for a batch
-//! shim), `prompt_unencodable`. There is no paste fallback.
+//! shim), or that the harness would read as something other than a prompt even after `--`, `prompt_unencodable`.
+//! There is no paste fallback.
 
 use zookeepr_proto::agent::PromptDelivery;
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 
+use super::harness::Harness;
 use super::launch::Resolved;
 use crate::pty::win_plan;
 
@@ -33,6 +35,8 @@ pub fn delivery(prompt: Option<&str>) -> PromptDelivery {
 pub enum PromptError {
     TooLong,
     Unencodable,
+    /// The harness would read it as a subcommand or a file reference, not as the prompt.
+    NotText,
 }
 
 impl From<PromptError> for ErrorBody {
@@ -47,8 +51,34 @@ impl From<PromptError> for ErrorBody {
                 ErrorCode::PromptUnencodable,
                 "the prompt cannot be passed on this harness's command line",
             ),
+            PromptError::NotText => ErrorBody::new(
+                ErrorCode::PromptUnencodable,
+                "the harness would read this prompt as a subcommand or a file reference, not as a prompt",
+            )
+            .with_hint("add words to a prompt that is a subcommand name; do not start a Pi prompt with @"),
         }
     }
+}
+
+/// Whether `harness` reads `prompt`, passed after `--`, as the prompt: not when it is exactly one of the harness's
+/// [`Harness::operand_commands`] (Claude's parser still runs that subcommand), nor a Pi prompt starting with `@`,
+/// which Pi attaches as a file even after `--`.
+pub fn check_text(harness: Harness, prompt: &str) -> Result<(), PromptError> {
+    let file_reference = harness == Harness::Pi && prompt.starts_with('@');
+    if file_reference || harness.operand_commands().contains(&prompt) {
+        Err(PromptError::NotText)
+    } else {
+        Ok(())
+    }
+}
+
+/// The prompt in `bytes`, read from a prompt file of at most [`UNIX_ARG_LIMIT`] bytes: no longer prompt fits any
+/// command line.
+pub fn file_text(bytes: Vec<u8>) -> Result<String, PromptError> {
+    if bytes.len() >= UNIX_ARG_LIMIT {
+        return Err(PromptError::TooLong);
+    }
+    String::from_utf8(bytes).map_err(|_| PromptError::Unencodable)
 }
 
 /// A Unix argv element holds no NUL and fits `execve`'s per-argument limit.

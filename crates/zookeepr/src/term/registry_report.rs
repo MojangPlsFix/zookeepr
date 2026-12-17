@@ -6,12 +6,13 @@ use std::time::Instant;
 
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::{AgentStatus, TermState};
-use zookeepr_proto::msg::{EventBody, InputRejected};
+use zookeepr_proto::msg::{EventBody, InputRejected, TerminalKind};
 use zookeepr_proto::notify::Attention;
 
 use super::super::session::{Mark, Sink, VtEvent};
 use super::super::{Facts, Host, Records, Watch};
 use super::{Info, lock, record, upsert};
+use crate::agent::harness::Harness;
 use crate::pty::Exit;
 use crate::resume;
 use crate::status::{self, Event, attention};
@@ -44,7 +45,9 @@ impl Report {
 
     /// Applies a status `event`; a change is persisted and published, a result the user watches is seen at once,
     /// and an attention it raises (M3.A11) goes to the attached app after the `status` event. Every known harness
-    /// reports `done` (`research/agents.md` §Orca matrix).
+    /// reports `done` (`research/agents.md` §Orca matrix). A shell tab's harness is the one its latest root
+    /// report's `app` names (a hand-typed agent, AC-AGENT-21); its record's kind, and so its resume, stay a
+    /// shell's.
     fn status(&self, terminal: &TerminalId, event: Event<'_>) {
         let now = self.host.wall_ms();
         let mut info = lock(&self.info);
@@ -64,6 +67,14 @@ impl Report {
                 terminal: terminal.clone(),
                 reason,
             }));
+        }
+        if info.kind == TerminalKind::Shell {
+            let harness = info.status.app.as_deref().and_then(Harness::from_app);
+            let harness = harness.map(|h| h.key().to_owned());
+            if harness != info.harness {
+                info.harness = harness;
+                self.host.publish(&upsert(&record(terminal, &info, &self.facts)));
+            }
         }
     }
 

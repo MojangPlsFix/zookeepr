@@ -68,7 +68,7 @@ fn worktree_create_with_agent_new_and_reused() {
     assert_eq!(
         launch_of(&inst, &t),
         (
-            vec!["claude".into(), "--session-id".into(), id, "P".into()],
+            vec!["claude".into(), "--session-id".into(), id, "--".into(), "P".into()],
             path.clone()
         )
     );
@@ -97,6 +97,45 @@ fn worktree_create_with_agent_new_and_reused() {
     let id = session(&inst, &second);
     assert_eq!(
         launch_of(&inst, &second),
-        (vec!["claude".into(), "--session-id".into(), id, "P2".into()], path)
+        (
+            vec!["claude".into(), "--session-id".into(), id, "--".into(), "P2".into()],
+            path
+        )
     );
+}
+
+#[test]
+fn spawn_result_shape() {
+    // AC-CLI-26.
+    let inst = Instance::builder().fake_harnesses(&["claude", "codex"]).build();
+    let dir = inst.path("src/w");
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = s(&dir);
+    for (harness, session) in [("claude", true), ("codex", false)] {
+        let r = ok(&inst, &["agent", "spawn", harness, "--cwd", &dir]);
+        let mut keys: Vec<&str> = r.as_object().unwrap().keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        let mut want = vec!["focused", "harness", "persistence", "prompt", "terminal"];
+        if session {
+            want.push("session_id");
+        }
+        want.sort_unstable();
+        assert_eq!(keys, want, "{r}");
+        assert_eq!(
+            (
+                &r["harness"],
+                &r["terminal"]["harness"],
+                &r["terminal"]["running"],
+                &r["prompt"]
+            ),
+            (
+                &Value::from(harness),
+                &Value::from(harness),
+                &Value::Bool(true),
+                &Value::from("none")
+            ),
+            "{r}"
+        );
+        assert!(r["persistence"].is_string(), "{r}");
+    }
 }
