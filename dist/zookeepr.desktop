@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=zookeepr
+GenericName=Terminal multiplexer for coding agents
+Comment=Run and watch coding agents in terminals, worktrees and WSL distros
+Exec=zookeepr-app
+TryExec=zookeepr-app
+Icon=zookeepr
+Terminal=false
+Categories=System;TerminalEmulator;
+Keywords=terminal;agents;multiplexer;worktree;development;
+StartupWMClass=zookeepr

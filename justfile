@@ -807,10 +807,33 @@ boundary-check:
     ci/boundary-check.sh
     ci/boundary-check.sh --selftest
 
+# Regenerate assets/icons/ from docs/mockups/logo/*.svg (M5.B5; stdlib Python, no rasterizer needed).
+[group('release')]
+icons:
+    {{ python }} ci/icons.py build
+
+# The icon assets exist, are current against the logo SVGs, and have the sizes the packaging expects.
+[group('check')]
+icons-check:
+    {{ python }} ci/icons.py check
+
 # Workflow shape: actions pinned by SHA, no continue-on-error, the ci.yml job set, pins and caches.
 [group('check')]
 ci-lint:
     {{ python }} ci/ci-lint.py
+
+# Checksum refusal, layout, shortcut AUMID, PATH opt-in, upgrade, uninstall and -Purge of dist/install.ps1 (Windows
+# PowerShell 5.1 and pwsh 7, a scratch profile and HKCU key; takes minutes) or dist/install.sh against a fake release.
+# ci/tests/install_ps1.ps1 and install_sh.sh; AC-PKG-07 … 15, 25.
+[group('check')]
+[unix]
+installers-check:
+    ci/tests/install_sh.sh
+
+[group('check')]
+[windows]
+installers-check:
+    powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File ci/tests/install_ps1.ps1
 
 # ---- performance (M1.X2) ----------------------------------------------------------------------------------------
 

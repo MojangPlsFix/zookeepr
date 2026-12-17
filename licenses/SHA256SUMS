@@ -4,6 +4,16 @@ e7fbaadee6ab20c28b87730a510ee5f5815d8fb4bd88d1d54d282dc2a74c0726  ConPTY-NOTICE.
 021caa749f89fecd7c2e40a50499de29e84d2bc19251659b47d499c2fbfffc17  Geist-OFL-1.1.txt
 30f0c136e3c88e422d0791acd97238870f9054a9729bc34cf2ff0d4ed8cac4ad  JetBrainsMono-OFL-1.1.txt
 386211873e5b7a02f663ae4d7adf96285999f91608f8f9f31fecfd0f4095e6f1  libghostty-vt-MIT.txt
+0dd70fe17c4cffeba2c47f45af831acf5b83a063d2f561e4495740c162b663ac  libghostty-vt-deps/aro-MIT.txt
+361d7912957842f2ce61c774b14afba41ae91df84882982e6f7e749e01c07c91  libghostty-vt-deps/aro-Unicode-3.0.txt
+43070e2d4e532684de521b885f385d0841030efa2b1a20bafb76133a5e1379c1  libghostty-vt-deps/highway-Apache-2.0.txt
+d25e82e26acd42ca3ccc9993622631163425b869b9e16284226d534cff6470f2  libghostty-vt-deps/highway-BSD-3-Clause.txt
+3d34610fc6b5e1b0bfe4e2f36171c2d62c28ef05cb8d704f5a0073be41a43b3d  libghostty-vt-deps/simdutf-Apache-2.0.txt
+fc8dbc04e03ad4efc08a647ffe7f995b811a95bc04c0e85a56d5277c6593fa5f  libghostty-vt-deps/simdutf-MIT.txt
+5c537d6853e005298a285d508cff9ac7192cea23576c840d485b2b586a7ff177  libghostty-vt-deps/translate_c-MIT.txt
+312e901e142be2477b4ca859e9311f9e3f80d33372991759b7921c1893605f33  libghostty-vt-deps/uucode-MIT-and-Unicode-3.0.md
+0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594  libghostty-vt-deps/wuffs-Apache-2.0.txt
+bb811a4b485eac3caeb8bdc58bbafb355fbcb6116010a7ea9179e5c70b0bc878  libghostty-vt-deps/wuffs-MIT.txt
 cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30  symbols-nerd-font/Apache-2.0.txt
 d6239afa918961b465b07bf7411cbe34ff6685854f58553db7966f4881a0211f  symbols-nerd-font/Codicons-CC-BY-4.0.txt
 121194741d4a915b9f5890fdd6dd95121f9b1f816517c792358d72d7c838d664  symbols-nerd-font/Devicons-MIT.txt

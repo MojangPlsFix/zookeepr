@@ -66,6 +66,8 @@ jobs:
         env:
           CI_LINT_REQUIRE_ACTIONLINT: "1"
         run: just ci-lint
+      - name: icons-check
+        run: just icons-check
 
   # Pull requests: `code` is false for a documentation-only change (ci/changes.sh), and every job that needs `changes`
   # and tests on its output is skipped. Pushes and dispatches always build.
@@ -453,6 +455,9 @@ jobs:
           target/release/zookeepr.exe --version
           target/release/zookeepr-app.exe --version
           target/release/zookeepr-app.exe --smoke
+      # dist/install.ps1 against a fake zip, in a scratch profile and HKCU key (AC-PKG-07 … 13, 25).
+      - name: install.ps1
+        run: just installers-check
 
   # The int suites and the fast e2e tier from linux's bundle, as user `zk`. Both run even when the other fails.
   int-e2e-linux:
@@ -661,6 +666,11 @@ jobs:
           python3 ci/test-policy.py
       - name: testkit boundary rule
         run: just boundary-check
+      # dist/install.sh against a fake tarball (AC-PKG-14, AC-PKG-15, AC-PKG-25).
+      - name: install.sh
+        run: |
+          sudo apt-get install -y --no-install-recommends desktop-file-utils
+          CI_REQUIRE_DESKTOP_VALIDATE=1 just installers-check
       # Traceability (testing/E2E.md §6, §7; ui/TEST-PLAN.md §6, M2.X5): each recipe runs its lint's selftest first.
       - name: e2e-coverage
         run: just e2e-coverage

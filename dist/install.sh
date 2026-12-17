@@ -1,0 +1,276 @@
+#!/usr/bin/env bash
+# zookeepr installer for Linux (M5.B2, D55, AC-PKG-14/15). Per user: nothing is written outside the data directory
+# (~/.local/share), except the opt-in links in ~/.local/bin; sudo is never used.
+#
+#   install.sh [--archive FILE] [--checksums FILE] [--version V [--base-url URL]] [--global]
+#   install.sh --uninstall [--purge]
+#
+# Where the release comes from, first match wins:
+#   --archive FILE   a zookeepr-<ver>-linux-x86_64.tar.gz, verified against SHA256SUMS (--checksums, default: the file
+#                    beside it)
+#   --version V      downloads that release's tarball and SHA256SUMS (--base-url overrides the GitHub release URL)
+#   a tarball beside this script, verified against the SHA256SUMS beside it
+#   the unpacked tarball this script sits in (bin/zookeepr-app beside it): when <folder name>.tar.gz and SHA256SUMS sit
+#                    beside the folder, that tarball is verified and installed; otherwise there is nothing to verify, and
+#                    it says so
+#
+# Files go to ${XDG_DATA_HOME:-~/.local/share}/zookeepr/{bin,LICENSE,THIRD-PARTY-NOTICES,licenses} (its core/ directory,
+# where the daemon keeps its versioned copies, is never touched), ~/.local/share/applications/zookeepr.desktop and the
+# hicolor icons. --global also links ~/.local/bin/zookeepr and zookeepr-app. Every installed path is listed in
+# <install dir>/.install-manifest, which --uninstall follows. --purge (with --uninstall) also stops the core and deletes
+# the install dir completely, the state (~/.local/state/zookeepr) and the config (~/.config/zookeepr).
+set -euo pipefail
+umask 022
+
+REPO_URL=https://github.com/MojangPlsFix/zookeepr/releases/download
+MANIFEST_NAME=.install-manifest
+
+die() { echo "install.sh: $*" >&2; exit 1; }
+note() { echo "install.sh: $*"; }
+usage() { sed -n '2,/^set -euo/p' "${BASH_SOURCE[0]:-/dev/null}" | sed '$d; s/^# \{0,1\}//'; }
+
+archive='' checksums='' version='' base_url='' global=0 uninstall=0 purge=0
+while (($#)); do
+    case $1 in
+        --archive) (($# > 1)) || die "$1 needs a value"; archive=$2; shift 2 ;;
+        --checksums) (($# > 1)) || die "$1 needs a value"; checksums=$2; shift 2 ;;
+        --version) (($# > 1)) || die "$1 needs a value"; version=${2#v}; shift 2 ;;
+        --base-url) (($# > 1)) || die "$1 needs a value"; base_url=$2; shift 2 ;;
+        --global) global=1; shift ;;
+        --uninstall) uninstall=1; shift ;;
+        --purge) purge=1; shift ;;
+        -h|--help) usage; exit 0 ;;
+        *) usage >&2; die "unknown argument $1" ;;
+    esac
+done
+((!purge || uninstall)) || die "--purge goes with --uninstall"
+[[ -n ${HOME:-} && $HOME == /* ]] || die "HOME is not an absolute path"
+
+data=${XDG_DATA_HOME:-}
+[[ $data == /* ]] || data=$HOME/.local/share
+dest=$data/zookeepr
+manifest=$dest/$MANIFEST_NAME
+apps=$data/applications
+icons=$data/icons/hicolor
+bindir=$HOME/.local/bin
+state=${XDG_STATE_HOME:-}; [[ $state == /* ]] || state=$HOME/.local/state
+config=${XDG_CONFIG_HOME:-}; [[ $config == /* ]] || config=$HOME/.config
+LINKS=(zookeepr zookeepr-app)
+
+# ---- uninstall ---------------------------------------------------------------------------------------------------
+
+# A link is ours only while it still points into the install dir.
+remove_links() {
+    local name link target
+    for name in "${LINKS[@]}"; do
+        link=$bindir/$name
+        [[ -L $link ]] || continue
+        target=$(readlink "$link")
+        case $target in
+            "$dest"/*) rm -f -- "$link"; note "removed $link" ;;
+            *) note "left $link (it points to $target)" ;;
+        esac
+    done
+}
+
+do_uninstall() {
+    local rel
+    remove_links
+    if ((purge)) && [[ -x $dest/bin/zookeepr ]]; then
+        "$dest/bin/zookeepr" core stop >/dev/null 2>&1 || true
+    fi
+    if [[ -f $manifest ]]; then
+        while IFS= read -r rel; do
+            [[ -n $rel && $rel != /* && $rel != *..* ]] || continue
+            rm -f -- "$data/$rel"
+            # Empty parents (an icon size directory, bin/, licenses/) go with the last file; data itself stays.
+            rel=$(dirname "$rel")
+            while [[ $rel != . && $rel != / ]]; do rmdir -- "$data/$rel" 2>/dev/null || break; rel=$(dirname "$rel"); done
+        done <"$manifest"
+        rm -f -- "$manifest"
+    else
+        note "no $MANIFEST_NAME in $dest: nothing of an installation to remove there"
+    fi
+    # The login entry the app wrote for itself (marker `X-Zookeepr-Managed=true`, AC-PKG-18) would start a deleted app.
+    local autostart=$config/autostart/zookeepr.desktop
+    if [[ -f $autostart ]] && grep -qx 'X-Zookeepr-Managed=true' "$autostart"; then
+        rm -f -- "$autostart"
+        note "removed $autostart"
+    fi
+    if ((purge)); then
+        rm -rf -- "$dest" "$state/zookeepr" "$config/zookeepr"
+        note "purged $dest, $state/zookeepr and $config/zookeepr"
+    else
+        rmdir -- "$dest" 2>/dev/null || true
+        note "uninstalled; $dest/core, $state/zookeepr and $config/zookeepr are kept (--purge removes them)"
+    fi
+}
+
+if ((uninstall)); then
+    do_uninstall
+    exit 0
+fi
+
+# ---- the source --------------------------------------------------------------------------------------------------
+
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/zookeepr-install.XXXXXX")
+trap 'rm -rf -- "$tmp"' EXIT
+
+script_dir=''
+if [[ -n ${BASH_SOURCE[0]:-} && -f ${BASH_SOURCE[0]} ]]; then
+    script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+fi
+
+fetch() { # URL OUT
+    if command -v curl >/dev/null 2>&1; then curl -fsSL --retry 2 -o "$2" "$1"
+    elif command -v wget >/dev/null 2>&1; then wget -q -O "$2" "$1"
+    else die "downloading needs curl or wget"
+    fi
+}
+
+sha256_of() {
+    if command -v sha256sum >/dev/null 2>&1; then sha256sum -- "$1" | cut -d' ' -f1
+    elif command -v shasum >/dev/null 2>&1; then shasum -a 256 -- "$1" | cut -d' ' -f1
+    else die "no sha256sum or shasum to verify the archive with"
+    fi
+}
+
+# verify ARCHIVE SUMS: SHA256SUMS has one `<hash>  <name>` line per release asset; ours is the one naming the archive.
+verify() {
+    local file=$1 sums=$2 name want got
+    [[ -f $sums ]] || die "SHA256SUMS not found at $sums (download it beside the archive, or pass --checksums)"
+    name=$(basename -- "$file")
+    want=$(awk -v n="$name" '{ f = $2; sub(/^\*/, "", f); if (f == n) { print tolower($1); exit } }' "$sums")
+    [[ -n $want ]] || die "SHA256SUMS lists no entry for $name"
+    got=$(sha256_of "$file")
+    [[ $got == "$want" ]] || die "SHA256 mismatch for $name: SHA256SUMS says $want, the file is $got; nothing was installed"
+    note "SHA256 ok: $name"
+}
+
+payload=''
+if [[ -n $archive ]]; then
+    [[ -f $archive ]] || die "archive $archive not found"
+elif [[ -n $version ]]; then
+    base=${base_url:-$REPO_URL/v$version}
+    archive=$tmp/zookeepr-$version-linux-x86_64.tar.gz
+    note "downloading $base/$(basename "$archive")"
+    fetch "${base%/}/$(basename "$archive")" "$archive" || die "cannot download the archive from $base"
+    fetch "${base%/}/SHA256SUMS" "$tmp/SHA256SUMS" || die "cannot download SHA256SUMS from $base"
+    checksums=$tmp/SHA256SUMS
+elif [[ -n $script_dir ]]; then
+    shopt -s nullglob
+    found=("$script_dir"/zookeepr-*-linux-x86_64.tar.gz)
+    shopt -u nullglob
+    if ((${#found[@]} > 1)); then die "several archives beside the script (${found[*]##*/}): pick one with --archive"; fi
+    if ((${#found[@]} == 1)); then
+        archive=${found[0]}
+    elif [[ -x $script_dir/bin/zookeepr-app ]]; then
+        # An unpacked release: its tarball, if it sits beside the folder under the folder's name, is what gets
+        # verified and installed.
+        if [[ -f $(dirname -- "$script_dir")/$(basename -- "$script_dir").tar.gz ]]; then
+            archive=$(dirname -- "$script_dir")/$(basename -- "$script_dir").tar.gz
+        else
+            payload=$script_dir
+            note "no archive beside the script or the folder: installing the extracted release in $script_dir without a checksum check"
+        fi
+    fi
+fi
+[[ -n $archive || -n $payload ]] || { usage >&2; die "no release to install: pass --archive FILE or --version V"; }
+
+if [[ -n $archive ]]; then
+    verify "$archive" "${checksums:-$(dirname -- "$archive")/SHA256SUMS}"
+    mkdir "$tmp/x"
+    tar -xzf "$archive" -C "$tmp/x" --no-same-owner || die "cannot extract $archive"
+    payload=$tmp/x
+    if [[ ! -e $payload/bin/zookeepr-app ]]; then
+        # A single top-level folder.
+        top=("$payload"/*/)
+        if ((${#top[@]} == 1)) && [[ -e ${top[0]}bin/zookeepr-app ]]; then payload=${top[0]%/}; fi
+    fi
+fi
+
+for need in bin/zookeepr-app bin/zookeepr share/applications/zookeepr.desktop share/icons/hicolor; do
+    [[ -e $payload/$need ]] || die "the release has no $need (is this a zookeepr linux tarball?)"
+done
+
+# ---- install -----------------------------------------------------------------------------------------------------
+
+# The value of an Exec line for the absolute path $1: double-quoted when it holds a character the Desktop Entry spec
+# reserves. The few that would need escaping layers (quote, backtick, dollar, backslash, percent) are refused.
+exec_quote() {
+    case $1 in
+        *[\"\`\$\\%]* | *$'\n'*) die "$1 holds a character a desktop entry cannot carry safely; set XDG_DATA_HOME to another path" ;;
+    esac
+    if [[ $1 =~ [[:space:]\'\<\>\~\|\&\;\*\?\#\(\)] ]]; then printf '"%s"' "$1"; else printf '%s' "$1"; fi
+}
+
+new_manifest=$tmp/manifest
+: >"$new_manifest"
+
+# put MODE SRC REL: install SRC as $data/REL through a temp name in the same directory and a rename, so a running
+# binary (ETXTBSY) is replaced, never overwritten.
+put() {
+    local mode=$1 src=$2 rel=$3 to=$data/$3
+    mkdir -p -- "$(dirname -- "$to")"
+    install -m "$mode" -- "$src" "$to.new.$$"
+    mv -f -- "$to.new.$$" "$to"
+    printf '%s\n' "$rel" >>"$new_manifest"
+}
+
+put_tree() { # SRC_DIR REL_DIR: every regular file below SRC_DIR with mode 0644
+    local f
+    [[ -d $1 ]] || return 0
+    while IFS= read -r -d '' f; do put 0644 "$f" "$2/${f#"$1"/}"; done < <(find "$1" -type f -print0 | sort -z)
+}
+
+# What the previous install put there; whatever the new release no longer ships is removed after the new files are in.
+old=$tmp/old-manifest
+if [[ -f $manifest ]]; then cp -- "$manifest" "$old"; else : >"$old"; fi
+
+put 0755 "$payload/bin/zookeepr-app" zookeepr/bin/zookeepr-app
+put 0755 "$payload/bin/zookeepr" zookeepr/bin/zookeepr
+for doc in LICENSE THIRD-PARTY-NOTICES; do
+    [[ ! -f $payload/$doc ]] || put 0644 "$payload/$doc" "zookeepr/$doc"
+done
+put_tree "$payload/licenses" zookeepr/licenses
+
+# The desktop entry: the shipped file with Exec and TryExec made absolute.
+app=$dest/bin/zookeepr-app
+mkdir -p -- "$apps"
+exec_line=Exec=$(exec_quote "$app")
+while IFS= read -r line || [[ -n $line ]]; do
+    case $line in
+        Exec=*) printf '%s\n' "$exec_line" ;;
+        TryExec=*) printf 'TryExec=%s\n' "$app" ;;
+        *) printf '%s\n' "$line" ;;
+    esac
+done <"$payload/share/applications/zookeepr.desktop" >"$tmp/zookeepr.desktop"
+put 0644 "$tmp/zookeepr.desktop" applications/zookeepr.desktop
+
+# Icons: the hicolor tree as shipped (size directories and scalable).
+put_tree "$payload/share/icons/hicolor" icons/hicolor
+
+# Commit the manifest last: a failed install leaves the previous one (or none) behind.
+mv -f -- "$new_manifest" "$manifest"
+chmod 0644 "$manifest"
+while IFS= read -r rel; do
+    [[ -n $rel && $rel != /* && $rel != *..* ]] || continue
+    grep -qxF -- "$rel" "$manifest" || rm -f -- "$data/$rel"
+done <"$old"
+
+if ((global)); then
+    mkdir -p -- "$bindir"
+    for name in "${LINKS[@]}"; do
+        link=$bindir/$name
+        if [[ -e $link || -L $link ]] && [[ ! -L $link || $(readlink "$link") != "$dest"/* ]]; then
+            note "left $link: something that is not ours is there"
+            continue
+        fi
+        ln -sfn -- "$dest/bin/$name" "$link"
+    done
+    case ":${PATH:-}:" in *":$bindir:"*) ;; *) note "$bindir is not on your PATH" ;; esac
+fi
+
+note "installed to $dest ($("$dest/bin/zookeepr" --version 2>/dev/null | head -n1 || true))"
+((global)) || note "zookeepr is not on your PATH (it is inside zookeepr's own terminals); --global links it into $bindir"
+note "start it from your application menu, or run $app"

@@ -13,7 +13,11 @@ Rules (docs/acceptance/usage-build.md):
                                version >= 3.5.1, cleared, and its glyph sets (each with a licence and texts named in its
                                NOTICE.md) add up to the recorded codepoint count
   allowlist-sync    D19        about.toml `accepted` equals deny.toml `[licenses].allow`
-M4.O1 adds the Orca rule, M5.B3 the Zig-dependency and notices-cover-tree rules.
+  herdr-headers     AC-LIC-08  the .rs files under crates/ whose header says `Derived from herdr-<app|core>` are exactly the
+                               "Herdr-derived files" list of THIRD-PARTY-NOTICES (about.hbs)
+  zig-deps          AC-LIC-05  every package of deps/libghostty-vt.txt (in the fetched libghostty-vt source, when present)
+                               has a licence text in licenses/libghostty-vt-deps/
+M4.O1 adds the Orca rule, notices-cover-tree stays with its own task.
 """
 
 import hashlib
@@ -180,16 +184,50 @@ def check_allowlist_sync() -> None:
         err(rule, f"deny.toml [licenses].allow has {lic}, about.toml `accepted` does not")
 
 
+def check_herdr_headers() -> None:
+    rule = "herdr-headers"
+    header = re.compile(r"Derived from herdr-(app|core) ")
+    found = {
+        p.relative_to(ROOT).as_posix()
+        for p in (ROOT / "crates").rglob("*.rs")
+        if header.search(p.read_text(encoding="utf-8"))
+    }
+    text = NOTICES.read_text(encoding="utf-8")
+    m = re.search(r"^Herdr-derived files:\n((?:- \S+\n)+)", text, re.M)
+    listed = {line[2:] for line in m[1].splitlines()} if m else set()
+    if not m:
+        err(rule, "THIRD-PARTY-NOTICES has no `Herdr-derived files:` list (about.hbs, then `just notices`)")
+    for rel in sorted(found - listed):
+        err(rule, f"{rel} has a Herdr header but is not in THIRD-PARTY-NOTICES's Herdr-derived files list")
+    for rel in sorted(listed - found):
+        err(rule, f"THIRD-PARTY-NOTICES lists {rel} as Herdr-derived, but it has no `Derived from herdr-` header")
+
+
+def check_zig_deps() -> None:
+    rule = "zig-deps"
+    lists = sorted((ROOT / "third_party").glob("libghostty-vt-*/deps/libghostty-vt.txt"))
+    if not lists:
+        return  # `just fetch` has not run; CI jobs that fetch run this check for real
+    folder = {p.name for p in (LICENSES / "libghostty-vt-deps").iterdir()}
+    for path in lists:
+        for url in path.read_text(encoding="utf-8").split():
+            name = url.rsplit("/", 1)[-1].split("-", 1)[0]
+            if not any(f.startswith(f"{name}-") for f in folder):
+                err(rule, f"{path.relative_to(ROOT)} lists `{name}`: no licences/libghostty-vt-deps/{name}-* text")
+
+
 def main() -> int:
     check_project_license()
     sums = check_licenses_folder()
     check_fonts(sums)
     check_allowlist_sync()
+    check_herdr_headers()
+    check_zig_deps()
     for e in errors:
         print(e, file=sys.stderr)
     if errors:
         return 1
-    print("licenses-check: ok (project-license, licenses-folder, font-hashes, allowlist-sync)")
+    print("licenses-check: ok (project-license, licenses-folder, font-hashes, allowlist-sync, herdr-headers, zig-deps)")
     return 0
 
 

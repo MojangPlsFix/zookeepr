@@ -10,8 +10,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::tray_sys::{Sink, TrayEvent};
-use crate::vm::toast::huddle_png;
-use crate::vm::tray::{TRAY_16_SVG, parse_grid};
+use crate::vm::toast::HUDDLE_PNG;
 
 #[cfg(target_os = "linux")]
 pub mod linux;
@@ -21,20 +20,19 @@ pub mod windows;
 /// Called with a toast's id when the user clicks it, on a platform thread.
 pub type Clicks = std::sync::Arc<dyn Fn(u64) + Send + Sync>;
 
-/// The generated Huddle image, in the app state dir.
+/// The Huddle image's file name, in the app state dir.
 pub const ICON_FILE: &str = "zookeepr-toast.png";
 
-/// Writes the Huddle image into `dir` (unless it already holds exactly that) and returns its path.
+/// Writes the embedded Huddle image into `dir` (unless it already holds exactly that) and returns its path.
 pub fn write_icon(dir: &Path) -> io::Result<PathBuf> {
-    let grid = parse_grid(TRAY_16_SVG).map_err(io::Error::other)?;
-    let png = huddle_png(&grid);
+    let png = HUDDLE_PNG;
     let path = dir.join(ICON_FILE);
     if std::fs::read(&path).is_ok_and(|old| old == png) {
         return Ok(path);
     }
     std::fs::create_dir_all(dir)?;
     let tmp = dir.join(format!("{ICON_FILE}.{}.tmp", std::process::id()));
-    std::fs::write(&tmp, &png)?;
+    std::fs::write(&tmp, png)?;
     std::fs::rename(&tmp, &path)?;
     Ok(path)
 }

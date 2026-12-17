@@ -1,0 +1,59 @@
+# Security
+
+What zookeepr protects, what it does not, and what it keeps on disk.
+
+## Trust boundary: your user account
+
+zookeepr trusts **everything that runs as you** and nobody else.
+
+- **Access to the core's socket is full terminal control.** Anything that can connect to it can create terminals, type into any terminal, read any screen and run commands as you. There is no password, no token and no per-client permission; zookeepr never listens on TCP.
+- **Agents are not isolated from one another.** Every agent runs as you inside a terminal that has the socket's address in its environment (`ZOOKEEPR_SOCKET`), so one agent can read or drive another agent's terminal, answer its permission prompts, or start new terminals. The `zookeepr` command and the agent guide say agents should not do this to terminals they did not create, but nothing enforces it. Do not run an agent you do not trust next to ones holding secrets.
+- **Client roles are not security.** The `client` name a connection gives in its handshake (`app`, `cli`, `keepalive`, `reporter`, …) only tells the core whether to count the connection when deciding to exit after 60 idle seconds. Any local client can claim any role.
+- **Other users are refused.** On Linux, a connection whose peer user id (`SO_PEERCRED`) is not yours is closed, and the socket's folder must be owned by you with mode `0700`. On Windows, the folder is created with a user-only ACL and the socket file's ACL is checked as well. Root and Administrators can still read anything of yours; that is outside this model.
+- **Sandboxes.** An agent whose sandbox forbids connecting to the socket gets `sandbox_denied` from the `zookeepr` command and nothing is started for it. Letting it through (escalating permissions) gives it everything above.
+
+## Elevated processes
+
+On Windows the core refuses to run elevated (as Administrator). A core run that way would hand an elevated shell to every process of your normal account that can reach the socket. Setting `ZOOKEEPR_ALLOW_ELEVATED=1` overrides the refusal; only do that deliberately.
+
+## Where things live
+
+| What | Linux (and inside WSL) | Windows |
+|---|---|---|
+| Socket `core.sock` | `$ZOOKEEPR_SOCKET`, else `$XDG_RUNTIME_DIR/zookeepr/` if that folder is yours with mode `0700` and not under `/mnt/wslg` (WSLg shares it between distros), else `~/.local/state/zookeepr/run/` (checked the same way) | `%LOCALAPPDATA%\zookeepr\run\` |
+| State: `workspace.json`, `core.json`, `usage.json`, `ui.json`, `envs\`, locks, logs | `$XDG_STATE_HOME/zookeepr/` (`~/.local/state/zookeepr/`) | `%LOCALAPPDATA%\zookeepr\` |
+| Settings `config.toml` | `$XDG_CONFIG_HOME/zookeepr/` (`~/.config/zookeepr/`) | `%APPDATA%\zookeepr\` |
+| Core programs `core/<version>-<hash>/` | `$XDG_DATA_HOME/zookeepr/` (`~/.local/share/zookeepr/`) | `%LOCALAPPDATA%\zookeepr\` |
+| Agent skill files, only if you install them | `~/.claude/skills/zookeepr/`, `~/.agents/skills/zookeepr/` | the same under `%USERPROFILE%` |
+
+With `ZOOKEEPR_HOME=<folder>` everything moves under that folder. A WSL distro keeps its own copies of the Linux rows; the Windows app only writes a cached copy of each distro's project list (`envs\wsl-*.json`).
+
+Logs (`app.log`, `core.log`, 5 MiB with one rotation) hold events and errors, not terminal output. Check them before attaching one to a bug report: file paths and project names can appear in them.
+
+## What is saved to disk
+
+`workspace.json` is a **list of records**, written so that terminals can resume after a restart:
+
+- projects (folder, name, alias, groups) and worktrees (path, alias, tab order);
+- for each terminal: its kind (shell, agent or command) and, for an agent, the harness and the session id zookeepr generated for it; **the command line it was started with** (the program and its arguments, which include a prompt you gave an agent at start, so keep secrets out of prompts); start and last working directory; a title you set; size; state; the process id and start time used to check that an old process is gone; and the agent's status, including the one-line `msg` the agent reports (for example `approve Bash: cargo test`);
+- `core.json` holds start times, the boot id, crash counts and a few settings; `ui.json` holds window size, panel layout, selections and zoom.
+
+**Never written:** screen contents, scrollback, the text you type, terminal environment variables, and provider credentials or tokens. Scrollback (10,000 lines or 8 MiB per terminal by default) lives in the core's memory and goes away with it. After a restart, a resumed terminal starts fresh.
+
+Files are replaced atomically (temp file, sync, rename), with a `.bak` of the previous version for `workspace.json` and `core.json`. They are readable by your user like the rest of your profile; zookeepr does not encrypt them.
+
+## Credentials and tokens
+
+- Usage display reads the sign-in files that Claude Code, Codex and GitHub Copilot already keep in the environment's home. The core never refreshes, stores or logs a token; error messages leave the value out.
+- A credential goes only to that provider's own, built-in host, with redirects turned off and an honest `User-Agent: zookeepr/<version>`. Turn a provider off with `enabled = false` under its `[usage.*]` table.
+- A core started under `ZOOKEEPR_HOME` (a test or development instance) reads no real credentials and makes no outbound call unless started with `ZOOKEEPR_ALLOW_NETWORK=1`.
+- With the Claude statusline option on (`[usage.claude] statusline = true`), zookeepr adds a `--settings` argument to the Claude Code command line it starts so that Claude's own usage figures reach the core; it chains whatever statusline you configured.
+- zookeepr never runs a command taken from a repository. The command used to resume an agent comes from a table built into the program, never from a project file, a terminal's output or a record's text; the only value read from an agent's output for this is a validated session id.
+
+## Clipboard
+
+A program in a terminal cannot read or write your clipboard: OSC 52 clipboard writes and reads are switched off in this version. Copy and paste go through `Ctrl+Shift+C` / `Ctrl+Shift+V` only.
+
+## Network
+
+Besides the usage requests above, the app and core make no network connections of their own: no telemetry, no update check. The Linux core is a static program and the app talks to the core over standard input and output, through `zookeepr core connect`. Under WSL the Windows app starts the Linux core with `wsl.exe` and copies it into the distro (`~/.local/share/zookeepr/core/…`) after checking its length and SHA-256.

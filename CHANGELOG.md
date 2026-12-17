@@ -9,6 +9,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `README.md` for users: install (Windows zip and Linux tarball, the SmartScreen warning, the libraries Linux needs
+  including `libxkbcommon-x11` on Wayland-only systems), environments, keys and `[keys]` rebinding, quit behaviour,
+  auto-resume and what a degraded-persistence banner means. `docs/security.md` states who can reach your terminals
+  and what is saved to disk.
+- `THIRD-PARTY-NOTICES` now names libghostty-vt's bundled Zig packages and vendored simdutf, the ConPTY notices, the
+  fonts, GPUI and the files derived from Herdr, with their licence texts in `licenses/libghostty-vt-deps/`;
+  `just licenses-check` verifies the Herdr list against the file headers.
+- Icon assets under `assets/icons/` (`zookeepr.ico` 16–256, the Linux hicolor PNGs and SVG, the tray, toast and README images), generated from the logo SVGs by `just icons` (the app icon is the white mark on a black rounded tile) with every 16 px size taken from the hand-drawn pixel SVGs; `just icons-check` verifies them. `zookeepr-app.exe` embeds the icon, and the toast image is now the shipped 256 px asset.
+- `install.ps1` (Windows) installs a release zip for the current user: it checks the zip against `SHA256SUMS`,
+  expands it to `%LOCALAPPDATA%\Programs\zookeepr`, adds a Start-menu shortcut (the toast identity `zookeepr.app`)
+  and starts the app. It refuses while `zookeepr-app.exe` runs, changes `PATH` only with `-AddToPath`, and
+  `-Uninstall` removes the install, shortcut, login entry and `PATH` entry (`-Purge` also deletes the settings and
+  state and stops the core first).
+- `install.sh` (Linux) installs a release tarball after checking `SHA256SUMS`: `~/.local/share/zookeepr`, a
+  `.desktop` entry and the hicolor icons; `--global` adds `~/.local/bin` links, `--uninstall [--purge]` removes them.
+  Nothing outside `~/.local/share` is written without `--global`, and `sudo` is never used.
 - The rail shows the selected environment's usage: each provider's icon over its most constrained percentage, in
   the warning colour from 80 % and the error colour from 90 %, with a tooltip naming its windows; a provider in
   error shows its icon alone and the tooltip says why. Clicking a usage button (or Enter on it) opens the usage
