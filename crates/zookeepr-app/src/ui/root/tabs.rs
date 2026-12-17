@@ -105,8 +105,15 @@ impl RootView {
     }
 
     /// Makes `id` the visible tab: its mirror exists before the attach goes out; the attach plan detaches the
-    /// LRU's overflow.
+    /// LRU's overflow. Moving away from a visible tab closes the overlays it owned (as Cancel).
     pub(super) fn select_tab(&mut self, id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .session
+            .as_ref()
+            .is_some_and(|s| s.active.is_some() && s.active != id)
+        {
+            self.dismiss_overlays(cx);
+        }
         let keymap = self.keymap.clone();
         let zoom = self.ui.zoom_state().terminal;
         let font = self.font;
@@ -281,25 +288,28 @@ impl RootView {
             foreground_child: info.foreground.as_deref(),
             worktree: &worktree,
         };
+        let env = s.env().spec.id.clone();
         match tab_close(&facts) {
-            TabClose::Now(action) => self.perform(action, cx),
+            TabClose::Now(action) => self.perform(action, &env, cx),
             TabClose::Confirm(dialog) => self.open_dialog(dialog, window, cx),
         }
     }
 
-    /// A decided (or confirmed) destructive action.
-    fn perform(&mut self, action: Action, cx: &mut Context<Self>) {
+    /// A decided (or confirmed) destructive action on environment `env`'s core.
+    fn perform(&mut self, action: Action, env: &str, cx: &mut Context<Self>) {
         if matches!(
             action,
             Action::RemoveWorktree(_) | Action::RemoveProject { .. } | Action::HideWorktree(_)
         ) {
-            self.send_removal(action, cx);
+            self.send_removal(action, env, cx);
             return;
         }
         let Some(s) = self.session.as_mut() else { return };
         match action {
             Action::CloseTab { id } => {
-                s.envs[s.selected].close_terminal(&id);
+                if let Some(conn) = s.envs.iter_mut().find(|e| e.spec.id == env) {
+                    conn.close_terminal(&id);
+                }
             }
             Action::QuitAndStop => {
                 let envs = s.rail.read(cx).model().envs.clone();
@@ -319,16 +329,28 @@ impl RootView {
         }
     }
 
+    /// Opens `dialog` for the selected environment: its action goes to that environment's core, and it closes as
+    /// Cancel when the visible session moves on (`dismiss_overlays`) or its subject leaves the lists
+    /// (`dismiss_moot_dialog`).
     pub(super) fn open_dialog(&mut self, dialog: Dialog, window: &mut Window, cx: &mut Context<Self>) {
+        let env = self
+            .session
+            .as_ref()
+            .map(|s| s.env().spec.id.clone())
+            .unwrap_or_default();
         let view = cx.new(|cx| ConfirmView::new(dialog, cx));
-        cx.subscribe_in(&view, window, |this, view, event: &ConfirmEvent, window, cx| {
+        cx.subscribe_in(&view, window, move |this, view, event: &ConfirmEvent, window, cx| {
             let ConfirmEvent::Resolved(resolution) = *event;
+            // A dialog that already closed (dismissed) runs nothing.
+            if this.dialog.as_ref() != Some(view) {
+                return;
+            }
             let view = view.read(cx);
             let action = view.dialog().action_for(resolution, view.state().checked());
             this.dialog = None;
             this.restore_invoker(window, cx);
             if let Some(action) = action {
-                this.perform(action, cx);
+                this.perform(action, &env, cx);
             }
             cx.notify();
         })
@@ -337,6 +359,25 @@ impl RootView {
         window.focus(&view.focus_handle(cx), cx);
         self.dialog = Some(view);
         cx.notify();
+    }
+
+    /// The selected environment's lists changed: an open dialog whose subject left them (its tab closed, its
+    /// worktree or project went elsewhere) closes as Cancel.
+    pub(super) fn dismiss_moot_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(view), Some(s)) = (&self.dialog, &self.session) else {
+            return;
+        };
+        let conn = s.env();
+        let gone = view.read(cx).dialog().subject().gone(
+            |id| conn.terminals.iter().any(|t| t.id.as_str() == id),
+            |id| conn.worktrees().iter().any(|w| w.id.as_str() == id),
+            |id| conn.projects().iter().any(|p| p.project.id.as_str() == id),
+        );
+        if gone {
+            self.dialog = None;
+            self.restore_invoker(window, cx);
+            cx.notify();
+        }
     }
 
     /// `tab.next` / `tab.prev`, wrapping.

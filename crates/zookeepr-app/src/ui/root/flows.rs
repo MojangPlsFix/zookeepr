@@ -109,11 +109,15 @@ impl RootView {
         }
     }
 
-    /// A confirmed removal: the request goes to the selected environment's core; the notice shows it running.
-    pub(super) fn send_removal(&mut self, action: Action, cx: &mut Context<Self>) {
+    /// A confirmed removal: the request goes to environment `env`'s core (the one its dialog was opened for); the
+    /// notice shows it running while that environment is the selected one.
+    pub(super) fn send_removal(&mut self, action: Action, env: &str, cx: &mut Context<Self>) {
         let Some(s) = self.session.as_mut() else { return };
-        let conn = &mut s.envs[s.selected];
-        self.notice = Some(match action {
+        let selected = s.env().spec.id == env;
+        let Some(conn) = s.envs.iter_mut().find(|e| e.spec.id == env) else {
+            return;
+        };
+        let notice = match action {
             Action::RemoveWorktree(request) if conn.remove_worktree(&request) => remove::removing(&request.name),
             Action::RemoveWorktree(request) => remove::remove_failed(&request.name, &not_connected(&conn.spec.name)),
             Action::RemoveProject { id, name } if conn.remove_project(&id, &name) => return,
@@ -127,8 +131,11 @@ impl RootView {
             }
             Action::HideWorktree(request) => remove::remove_failed(&request.name, &not_connected(&conn.spec.name)),
             Action::CloseTab { .. } | Action::QuitAndStop => return,
-        });
-        cx.notify();
+        };
+        if selected {
+            self.notice = Some(notice);
+            cx.notify();
+        }
     }
 
     /// A create was sent (`Some(branch)`), or could not be: the notice says so.
@@ -146,21 +153,27 @@ impl RootView {
         cx.notify();
     }
 
-    /// The end of a create or remove from environment `env`.
+    /// The end of a create or remove from environment `env`. The notice and the dialogs belong to the selected
+    /// environment: a result from another one (its notice was cleared when the user moved away) shows nothing.
     pub(super) fn flow_update(&mut self, env: usize, update: Update, window: &mut Window, cx: &mut Context<Self>) {
         let selected = self.session.as_ref().is_some_and(|s| s.selected == env);
+        if !selected {
+            // "Remove from list" was confirmed: the hide still goes to its own core when nothing runs there.
+            if let Update::HideChecked(request) = update {
+                self.hide_checked(env, request, window, cx);
+            }
+            return;
+        }
         match update {
             Update::WorktreeCreated { worktree, created } => {
                 self.notice = None;
-                if selected {
-                    self.feed_tree(env, cx);
-                    self.open_worktree(worktree.id.as_str(), window, cx);
-                    // A new worktree opens one focused shell tab (user 2026-12-14); a reused one is only opened.
-                    if created {
-                        self.open_tab(Some(worktree.path.as_str()), window, cx);
-                    } else {
-                        self.focus_terminal(window, cx);
-                    }
+                self.feed_tree(env, cx);
+                self.open_worktree(worktree.id.as_str(), window, cx);
+                // A new worktree opens one focused shell tab (user 2026-12-14); a reused one is only opened.
+                if created {
+                    self.open_tab(Some(worktree.path.as_str()), window, cx);
+                } else {
+                    self.focus_terminal(window, cx);
                 }
             }
             Update::WorktreeCreateFailed { branch, message } => {
@@ -179,10 +192,8 @@ impl RootView {
             }
             Update::HideChecked(request) => self.hide_checked(env, request, window, cx),
             Update::WorktreeShown(id) => {
-                if selected {
-                    self.feed_tree(env, cx);
-                    self.open_worktree(&id, window, cx);
-                }
+                self.feed_tree(env, cx);
+                self.open_worktree(&id, window, cx);
             }
             Update::WorktreeHideFailed { name, code, message } => {
                 self.notice = Some(on_hide_error(&name, code, &message));
@@ -193,11 +204,12 @@ impl RootView {
     }
 
     /// The terminals were read again before "Remove from list": a program running in one of the worktree's tabs
-    /// asks first, else the worktree is hidden now.
+    /// asks first (only in the selected environment; elsewhere the hide is dropped), else the worktree is hidden now.
     fn hide_checked(&mut self, env: usize, request: HideWorktree, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(conn) = self.session.as_ref().map(|s| &s.envs[env]) else {
+        let Some((conn, selected)) = self.session.as_ref().map(|s| (&s.envs[env], s.selected == env)) else {
             return;
         };
+        let id = conn.spec.id.clone();
         let Some(path) = conn
             .worktrees()
             .iter()
@@ -213,12 +225,14 @@ impl RootView {
             .filter_map(|t| t.foreground.clone().filter(|f| !f.is_empty()))
             .collect();
         match hide_step(&request, &running) {
-            Some(dialog) => self.open_dialog(dialog, window, cx),
+            Some(dialog) if selected => self.open_dialog(dialog, window, cx),
+            Some(_) => {}
             None => self.send_removal(
                 Action::HideWorktree(HideWorktree {
                     checked: true,
                     ..request
                 }),
+                &id,
                 cx,
             ),
         }

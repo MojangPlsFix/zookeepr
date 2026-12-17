@@ -158,7 +158,7 @@ impl RootView {
         self.start_prompt = None;
         self.go_to = None;
         let view = cx.new(|cx| PaletteView::new(palette, cx));
-        cx.subscribe(&view, |this, _, event: &PaletteEvent, _| match event {
+        cx.subscribe_in(&view, window, |this, _, event: &PaletteEvent, window, cx| match event {
             PaletteEvent::Complete(prefix) => {
                 if let Some(s) = this.session.as_mut() {
                     // Completed where the path would be added (M2.P7): a WSL UNC prefix by its distro.
@@ -169,6 +169,7 @@ impl RootView {
                     }
                 }
             }
+            PaletteEvent::Clicked(mode, outcome) => this.palette_outcome(mode, outcome.clone(), window, cx),
         })
         .detach();
         self.note_invoker(window, cx);
@@ -205,13 +206,35 @@ impl RootView {
     }
 
     pub(super) fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.drop_palette();
+        self.restore_invoker(window, cx);
+        cx.notify();
+    }
+
+    /// The palette and the state of its step go (a jump waiting for its start confirmation with them).
+    fn drop_palette(&mut self) {
         self.palette = None;
         self.chooser = None;
         self.start_prompt = None;
         self.go_to = None;
         self.lists.jump.dismiss();
-        self.restore_invoker(window, cx);
-        cx.notify();
+    }
+
+    /// The visible session changed (another tab or environment) under the overlays it owned: an open dialog or
+    /// Edit modal closes as Cancel, sending nothing, and the palette closes. Focus is the caller's: it shows the
+    /// new session. True when something was open.
+    pub(super) fn dismiss_overlays(&mut self, cx: &mut Context<Self>) -> bool {
+        let open = self.palette.is_some() || self.dialog.is_some() || self.edit_modal().is_some();
+        if self.palette.is_some() {
+            self.drop_palette();
+        }
+        self.dialog = None;
+        self.drop_edit_modal();
+        self.overlay_from_tree = false;
+        if open {
+            cx.notify();
+        }
+        open
     }
 
     /// Opens the add-project step (`Add project ›`, paths completed through `fs.complete`).

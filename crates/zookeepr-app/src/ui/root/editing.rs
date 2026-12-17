@@ -188,6 +188,12 @@ impl RootView {
         self.editing.modal.as_ref()
     }
 
+    /// The Edit modal goes without saving, and focus is left to the caller (a session switch, `dismiss_overlays`).
+    pub(super) fn drop_edit_modal(&mut self) {
+        self.editing.modal = None;
+        self.editing.from_tree = false;
+    }
+
     fn edit_event(&mut self, event: ModalEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             ModalEvent::ChooseImage => return self.choose_image(window, cx),

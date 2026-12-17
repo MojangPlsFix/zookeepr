@@ -7,7 +7,7 @@ use super::RootView;
 use crate::ui::actions;
 use crate::vm::close::DialogKey;
 use crate::vm::keymap::{self, Chord, Focus, Key, Route};
-use crate::vm::palette::Outcome;
+use crate::vm::palette::{Mode, Outcome};
 
 impl RootView {
     pub(super) fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -78,23 +78,8 @@ impl RootView {
         match keymap::dispatch(&self.keymap, true, Focus::Field, chord) {
             Route::Palette(key) => {
                 let mode = view.read(cx).palette().mode().clone();
-                match view.update(cx, |view, cx| view.handle_key(key, window, cx)) {
-                    Outcome::Stay | Outcome::Fill(_) => {}
-                    Outcome::Close => self.close_palette(window, cx),
-                    Outcome::Run(id) => {
-                        if !self.run_row(&id, window, cx) {
-                            tracing::warn!("palette row {id} has no handler");
-                        }
-                    }
-                    Outcome::Submit(text) => {
-                        self.close_palette(window, cx);
-                        self.submit_step(&mode, &text, window, cx);
-                    }
-                    Outcome::Worktree(command) => {
-                        self.close_palette(window, cx);
-                        self.worktree_command(command, window, cx);
-                    }
-                }
+                let outcome = view.update(cx, |view, cx| view.handle_key(key, window, cx));
+                self.palette_outcome(&mode, outcome, window, cx);
             }
             Route::Global(id) => {
                 self.close_palette(window, cx);
@@ -103,5 +88,32 @@ impl RootView {
             Route::PaletteQuery | Route::Field | Route::List(_) | Route::Terminal | Route::Ignore => return,
         }
         cx.stop_propagation();
+    }
+
+    /// What a palette key or click ended in, the palette having been in `mode`.
+    pub(super) fn palette_outcome(
+        &mut self,
+        mode: &Mode,
+        outcome: Outcome,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match outcome {
+            Outcome::Stay | Outcome::Fill(_) => {}
+            Outcome::Close => self.close_palette(window, cx),
+            Outcome::Run(id) => {
+                if !self.run_row(&id, window, cx) {
+                    tracing::warn!("palette row {id} has no handler");
+                }
+            }
+            Outcome::Submit(text) => {
+                self.close_palette(window, cx);
+                self.submit_step(mode, &text, window, cx);
+            }
+            Outcome::Worktree(command) => {
+                self.close_palette(window, cx);
+                self.worktree_command(command, window, cx);
+            }
+        }
     }
 }
