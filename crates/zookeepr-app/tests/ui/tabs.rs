@@ -37,6 +37,7 @@ use crate::harness::{
 
 mod actions;
 mod cycle;
+mod keys;
 
 /// The c3 work column: 1280 − rail 44 − hairline − panel 264 − hairline.
 const STRIP_WIDTH: f32 = 970.0;

@@ -5,6 +5,7 @@ use gpui::{Context, KeyDownEvent, KeyUpEvent, Window};
 
 use super::RootView;
 use crate::ui::actions;
+use crate::vm::a11y::Traverse;
 use crate::vm::close::DialogKey;
 use crate::vm::keymap::{self, Chord, Focus, Key, Route};
 use crate::vm::palette::{Mode, Outcome};
@@ -18,6 +19,24 @@ impl RootView {
         // passed on, the platform would type its character (`!` for US `Ctrl+Shift+1`, `§` for German `3`).
         if let Route::Global(id) = keymap::dispatch(&self.keymap, false, Focus::Terminal, chord) {
             self.run_action(id, window, cx);
+            cx.stop_propagation();
+            return;
+        }
+        // Tab and Shift+Tab walk the chrome focus stops (FIXTURES §7.2.1, AC-A11Y-04). The terminal takes them
+        // first; the Edit modal, a dialog and the skills page walk their own stops, the palette keeps its query
+        // field and the usage popover its one stop.
+        let overlay = self.palette.is_some()
+            || self.dialog.is_some()
+            || self.skills.is_some()
+            || self.edit_modal().is_some()
+            || self.usage.is_some();
+        if let Some(step) = Traverse::from_chord(chord)
+            && !overlay
+        {
+            match step {
+                Traverse::Next => window.focus_next(cx),
+                Traverse::Prev => window.focus_prev(cx),
+            }
             cx.stop_propagation();
         }
     }

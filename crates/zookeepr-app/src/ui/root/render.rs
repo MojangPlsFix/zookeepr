@@ -2,8 +2,9 @@
 //! connected work column.
 
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, px,
+    AnyElement, ClickEvent, Context, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
+    ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, canvas, div,
+    prelude::FluentBuilder as _, px,
 };
 
 use super::{
@@ -12,14 +13,15 @@ use super::{
     bar, bar_action, dim,
 };
 use crate::ui::env_chooser::notice_row;
-use crate::ui::test_ids::ui_id;
+use crate::ui::test_ids::{ui_focus_id, ui_id};
 use crate::ui::{fonts, panel, tabs, theme, titlebar};
+use crate::vm::a11y::{Name, activates};
 use crate::vm::conn_state::{Banner, DISCONNECTED_GLYPH};
 use crate::vm::env_chooser;
 use crate::vm::palette::NEW_TAB_PLACEHOLDER;
 use crate::vm::rail::env_label;
 use crate::vm::resume::{self, Bar, BarKind};
-use crate::vm::tabs::TOOLTIP_NEW_TAB;
+use crate::vm::tabs::{TOOLTIP_HIDE_PANEL, TOOLTIP_NEW_TAB, TOOLTIP_SHOW_PANEL};
 
 impl RootView {
     /// The connection banner above the terminal (`term.banner:<key>`).
@@ -149,10 +151,26 @@ impl RootView {
         )
     }
 
-    fn tool(&self, id: &'static str, width: f32, cx: &mut Context<Self>) -> impl IntoElement {
-        ui_id(
+    /// The panel toggle (`panel.head.hide`, or `tabs.show_panel` while disconnected): one Tab stop, the 1 px ring
+    /// while focused, `Enter`/`Space` or a click toggles the panel.
+    fn tool(
+        &self,
+        id: &'static str,
+        width: f32,
+        tooltip: &'static str,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let name = Name::of(tooltip);
+        let focused = self.tool_focus.is_focused(window);
+        ui_focus_id(
             div()
                 .id(id)
+                .role(Role::Button)
+                .aria_label(name.label)
+                .when_some(name.chord, |d, chord| d.aria_keyshortcuts(chord))
+                .track_focus(&self.tool_focus)
+                .relative()
                 .w(px(width))
                 .h(px(PANEL_TOOL))
                 .flex_none()
@@ -168,19 +186,41 @@ impl RootView {
                         .line_height(px(ICON_BOX))
                         .child(PANEL_TOGGLE_ICON.to_string()),
                 )
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_panel(cx))),
+                .when(focused && window.last_input_was_keyboard(), |d| {
+                    d.child(theme::focus_ring())
+                })
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                    if activates(&event.keystroke.key, !event.keystroke.modifiers.modified()) {
+                        cx.stop_propagation();
+                        this.toggle_panel(cx);
+                    }
+                }))
+                // Enter and Space act on key down; GPUI's key-up click for them is ignored.
+                .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                    if !event.is_keyboard() {
+                        this.toggle_panel(cx);
+                    }
+                }))
+                .tooltip(move |_, cx| tabs::tooltip(tooltip, cx)),
             id,
+            focused,
         )
     }
 
     /// The panel; `env` is the selected environment's label for the head (AC-PANEL-02), `None` before connecting;
     /// `body` is the project list or the environment's notice.
-    fn panel(&self, env: Option<SharedString>, body: AnyElement, cx: &mut Context<Self>) -> impl IntoElement {
+    fn panel(
+        &self,
+        env: Option<SharedString>,
+        body: AnyElement,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         panel::slot(
             self.panel_width(),
             UiZoom::get(cx),
             env,
-            self.tool("panel.head.hide", PANEL_TOOL, cx),
+            self.tool("panel.head.hide", PANEL_TOOL, TOOLTIP_HIDE_PANEL, window, cx),
             body,
         )
     }
@@ -240,7 +280,7 @@ impl RootView {
         .into_any_element()
     }
 
-    fn strip(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn strip(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut strip = div()
             .w_full()
             .h(UiZoom::px(cx, HEAD_HEIGHT))
@@ -259,7 +299,13 @@ impl RootView {
                     .pr(px(COLLAPSED_LABEL_PADDING_RIGHT))
                     .border_r(px(theme::HAIRLINE))
                     .border_color(theme::LINE)
-                    .child(self.tool("tabs.show_panel", COLLAPSED_TOGGLE_WIDTH, cx)),
+                    .child(self.tool(
+                        "tabs.show_panel",
+                        COLLAPSED_TOGGLE_WIDTH,
+                        TOOLTIP_SHOW_PANEL,
+                        window,
+                        cx,
+                    )),
                 "tabs.worktree",
             ));
         }
@@ -307,7 +353,7 @@ impl RootView {
             .child(div().w(px(theme::HAIRLINE)).h_full().flex_none().bg(theme::LINE));
         if self.ui.panel.visible {
             let body = self.projects.clone().into_any_element();
-            row = row.child(self.panel(None, body, cx));
+            row = row.child(self.panel(None, body, window, cx));
         }
         let work = div()
             .flex_1()
@@ -315,7 +361,7 @@ impl RootView {
             .h_full()
             .flex()
             .flex_col()
-            .child(self.strip(cx))
+            .child(self.strip(window, cx))
             .child(ui_id(
                 div()
                     .flex_1()
@@ -372,6 +418,7 @@ impl RootView {
             let mut slot = div().relative().h_full().flex_none().child(self.panel(
                 Some(env.into()),
                 self.panel_body(s, layout, window, cx),
+                window,
                 cx,
             ));
             if frozen {

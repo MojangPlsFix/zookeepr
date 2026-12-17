@@ -17,9 +17,9 @@ use std::ops::Range;
 
 use gpui::{
     AnyElement, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable as _, FontWeight,
-    HighlightStyle, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, ScrollStrategy,
-    SharedString, StatefulInteractiveElement as _, Styled as _, StyledText, UniformListScrollHandle, Window, div, img,
-    prelude::FluentBuilder as _, px, uniform_list,
+    HighlightStyle, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, Role,
+    ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _, StyledText, UniformListScrollHandle,
+    Window, div, img, prelude::FluentBuilder as _, px, uniform_list,
 };
 
 use crate::{
@@ -30,7 +30,7 @@ use crate::{
         root::UiZoom,
         status::{self, Spinner},
         tabs::{note_tooltip, tooltip},
-        test_ids::ui_id,
+        test_ids::{ui_focus_id, ui_id},
         theme::{self, Color, RowState},
     },
     vm::{
@@ -86,6 +86,8 @@ const BRANCH_SHRINK: f32 = 1000.0;
 pub const HEADER_TITLE: &str = "Projects";
 pub const EMPTY_LINE: &str = "No projects added.";
 pub const EMPTY_ACTION: &str = "Add project…";
+/// The accessible name of the header's `+` (it has no tooltip; the palette row is `Add project…`).
+const HEADER_ADD_NAME: &str = "Add project";
 /// `copy.no_matches` (AC-PANEL-12).
 pub const NO_MATCHES: &str = "No matches";
 /// `type.roles.section_count` weight: a collapsed project's blocked count (AC-TREE-21).
@@ -130,7 +132,8 @@ pub struct ProjectsView {
     /// The tree's keyboard focus (one stop; the cursor moves inside it).
     focus: FocusHandle,
     add_focus: FocusHandle,
-    /// The header's `+` (Add project): a tab stop, drawn while it has keyboard focus or the header is hovered.
+    /// The header's `+` (Add project): focusable but no Tab stop, drawn while it has keyboard focus or the header
+    /// is hovered.
     header_add: FocusHandle,
     header_hovered: bool,
     scroll: UniformListScrollHandle,
@@ -174,7 +177,9 @@ impl ProjectsView {
             tree: Tree::default(),
             focus: cx.focus_handle().tab_stop(true),
             add_focus: cx.focus_handle().tab_stop(true),
-            header_add: cx.focus_handle().tab_stop(true),
+            // Focusable (a screen reader can focus it) but off the Tab cycle, which goes Attention → tree
+            // (FIXTURES §7.2.1); the keyboard reaches Add project from the palette (`project.add`).
+            header_add: cx.focus_handle(),
             header_hovered: false,
             scroll: UniformListScrollHandle::new(),
             keymap,
@@ -290,12 +295,6 @@ impl ProjectsView {
         cx.notify();
     }
 
-    /// Gives keyboard focus back to the tree with its cursor where it was (an overlay it opened closed, AC-KEY-07).
-    pub fn refocus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        window.focus(&self.focus, cx);
-        cx.notify();
-    }
-
     /// Whether the tree has keyboard focus.
     pub fn is_focused(&self, window: &Window) -> bool {
         self.focus.is_focused(window)
@@ -379,7 +378,7 @@ impl ProjectsView {
     }
 
     /// The `Projects` header: the title, once there are projects their count, and its `+` (Add project), drawn
-    /// only while the header is hovered or the `+` has keyboard focus (it stays laid out, so it stays a tab stop).
+    /// only while the header is hovered or the `+` has keyboard focus (it stays laid out, so it stays focusable).
     /// Below the filter it needs no margin of its own (the filter's `filter_margin_bottom` is the gap); without it,
     /// it keeps that gap itself.
     fn header(&self, zoom: ZoomStep, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -392,9 +391,12 @@ impl ProjectsView {
             .tree
             .count()
             .map(|n| ui_id(div().child(n.to_string()), "panel.tree.header.count"));
-        let focused = self.header_add.is_focused(window) && window.last_input_was_keyboard();
+        let has_focus = self.header_add.is_focused(window);
+        let focused = has_focus && window.last_input_was_keyboard();
         let add = div()
             .id("panel.tree.header.add")
+            .role(Role::Button)
+            .aria_label(HEADER_ADD_NAME)
             .track_focus(&self.header_add)
             .ml_auto()
             .relative()
@@ -430,7 +432,7 @@ impl ProjectsView {
                 .text_color(theme::MUTED)
                 .child(HEADER_TITLE)
                 .children(count)
-                .child(ui_id(add, "panel.tree.header.add"))
+                .child(ui_focus_id(add, "panel.tree.header.add", has_focus))
                 .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                     if this.header_hovered != *hovered {
                         this.header_hovered = *hovered;
@@ -443,8 +445,9 @@ impl ProjectsView {
 
     fn rows(&mut self, range: Range<usize>, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let zoom = UiZoom::get(cx);
-        let cursor = self.focus.is_focused(window) && window.last_input_was_keyboard();
-        let cursor = self.tree.cursor().filter(|_| cursor).cloned();
+        let focused = self.focus.is_focused(window);
+        let at = self.tree.cursor().filter(|_| focused).cloned();
+        let cursor = at.clone().filter(|_| window.last_input_was_keyboard());
         let this = &*self;
         let start = range.start;
         this.tree
@@ -461,7 +464,7 @@ impl ProjectsView {
                     cursor: cursor.as_ref() == Some(&row.key),
                 };
                 let marks = this.tree.marks().get(start + i);
-                this.row(row, state, marks, zoom, cx)
+                this.row(row, state, at.as_ref() == Some(&row.key), marks, zoom, cx)
             })
             .collect()
     }
@@ -470,6 +473,7 @@ impl ProjectsView {
         &self,
         row: &Row,
         state: RowState,
+        focused: bool,
         marks: Option<&Marks>,
         zoom: ZoomStep,
         cx: &mut Context<Self>,
@@ -478,8 +482,17 @@ impl ProjectsView {
         let marks = marks.cloned().unwrap_or_default();
         let key = row.key.ui_key();
         let element_id = format!("panel.tree.row:{key}");
+        let (name, open) = match &row.kind {
+            RowKind::Folder(folder) => (folder.name.clone(), Some(folder.open)),
+            RowKind::Worktree(worktree) => (worktree.name.clone(), None),
+        };
         let mut body = div()
             .id(SharedString::from(element_id.clone()))
+            .role(Role::TreeItem)
+            .aria_label(name)
+            .aria_level(row.level + 1)
+            .aria_selected(state.selected)
+            .when_some(open, |d, open| d.aria_expanded(open))
             .relative()
             .w_full()
             .h(px(zoom.scaled(ROW_HEIGHT)))
@@ -535,7 +548,7 @@ impl ProjectsView {
                     cx.notify();
                 }
             }));
-        ui_id(body, element_id).into_any_element()
+        ui_focus_id(body, element_id, focused).into_any_element()
     }
 
     /// R2's row actions, right-aligned over the row's end on its own fill (they cover the counters while shown):
@@ -602,6 +615,8 @@ impl ProjectsView {
         );
         let action = div()
             .id("panel.tree.add_project")
+            .role(Role::Button)
+            .aria_label(EMPTY_ACTION)
             .track_focus(&self.add_focus)
             .h(px(zoom.scaled(ROW_HEIGHT)))
             .px(px(SIDE_PADDING))
@@ -621,11 +636,11 @@ impl ProjectsView {
                     cx.emit(ProjectsEvent::AddRequested);
                 }
             }));
-        div()
-            .flex()
-            .flex_col()
-            .child(line)
-            .child(ui_id(action, "panel.tree.add_project"))
+        div().flex().flex_col().child(line).child(ui_focus_id(
+            action,
+            "panel.tree.add_project",
+            self.add_focus.is_focused(window),
+        ))
     }
 }
 
@@ -643,6 +658,10 @@ fn outline(ink: Color) -> impl IntoElement {
 impl Render for ProjectsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let zoom = UiZoom::get(cx);
+        // Tab entered the tree with its cursor on no visible row: the cursor goes where `sidebar.focus` puts it.
+        if self.focus.is_focused(window) && self.tree.cursor_index().is_none() {
+            self.tree.focus();
+        }
         let mut tree = div()
             .w_full()
             .flex_1()

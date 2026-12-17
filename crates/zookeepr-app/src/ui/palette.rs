@@ -17,13 +17,13 @@
 
 use gpui::{
     AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, HighlightStyle,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, StyledText, Window, div, px,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled as _, StyledText, Window, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::ui::{
     fonts::{mono_font, ui_font},
-    test_ids::ui_id,
+    test_ids::{ui_focus_id, ui_id},
     text_input::{TextInput, TextInputEvent, TextInputStyle},
     theme::{self, Color},
 };
@@ -355,6 +355,15 @@ fn row(item: &PaletteItem, ranked: &Ranked, selected: bool, cx: &mut Context<Pal
     let clicked = key.to_owned();
     let el = el
         .id(SharedString::from(id.clone()))
+        .role(Role::ListBoxOption)
+        .aria_label(SharedString::from(item.title.to_string()))
+        .when_some(item.detail.as_ref(), |d, detail| {
+            d.aria_description(SharedString::from(detail.to_string()))
+        })
+        .when_some(item.chord, |d, chord| {
+            d.aria_keyshortcuts(SharedString::from(chord.to_string()))
+        })
+        .aria_selected(selected)
         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.click_row(&clicked, window, cx)));
     ui_id(el, id)
 }
@@ -384,7 +393,11 @@ impl Render for PaletteView {
             .border_b(px(theme::HAIRLINE))
             .border_color(if focused { theme::FG } else { theme::BG })
             .children(path)
-            .child(ui_id(div().flex_1().child(self.input.clone()), "palette.query.input"));
+            .child(ui_focus_id(
+                div().flex_1().child(self.input.clone()),
+                "palette.query.input",
+                focused,
+            ));
 
         let row_line = || {
             div()

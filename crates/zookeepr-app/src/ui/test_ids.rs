@@ -1,8 +1,10 @@
 //! Stable element ids (ui/TEST-PLAN.md §2.6): `ui_id(element, "panel.tree.row:w_login")`.
 //!
 //! Every element an acceptance criterion names is wrapped once. With the `ui-test` feature the wrapper is a
-//! thin [`Element`] that records `(id, bounds, paint order, visibility)` into the [`UiIds`] global during
-//! prepaint; without it, `ui_id` returns the element unchanged and records nothing.
+//! thin [`Element`] that records `(id, bounds, paint order, visibility, keyboard focus)` into the [`UiIds`] global
+//! during prepaint; without it, `ui_id` returns the element unchanged and records nothing. A focusable control is
+//! wrapped with [`ui_focus_id`], which also records whether it holds keyboard focus (the keyboard walk reads it,
+//! AC-A11Y-04).
 
 use gpui::{IntoElement, SharedString};
 
@@ -18,6 +20,26 @@ pub fn ui_id<E: IntoElement>(element: E, id: impl Into<SharedString>) -> impl In
 pub fn ui_id<E: IntoElement>(element: E, id: impl Into<SharedString>) -> impl IntoElement {
     recording::Tracked {
         id: id.into(),
+        focused: false,
+        child: element.into_any_element(),
+    }
+}
+
+/// [`ui_id`] for a focus stop: `focused` says whether it holds keyboard focus now (its own handle, or the cursor
+/// row of a focused list).
+#[cfg(not(feature = "ui-test"))]
+pub fn ui_focus_id<E: IntoElement>(element: E, id: impl Into<SharedString>, focused: bool) -> impl IntoElement {
+    let _ = (id, focused);
+    element
+}
+
+/// [`ui_id`] for a focus stop: `focused` says whether it holds keyboard focus now (its own handle, or the cursor
+/// row of a focused list).
+#[cfg(feature = "ui-test")]
+pub fn ui_focus_id<E: IntoElement>(element: E, id: impl Into<SharedString>, focused: bool) -> impl IntoElement {
+    recording::Tracked {
+        id: id.into(),
+        focused,
         child: element.into_any_element(),
     }
 }
@@ -44,6 +66,8 @@ mod recording {
         pub order: usize,
         /// False when the bounds are empty or entirely outside the current content mask.
         pub visible: bool,
+        /// The element holds keyboard focus ([`super::ui_focus_id`]).
+        pub focused: bool,
     }
 
     /// The ids recorded since the last [`UiIds::clear`]. The harness clears it right before each draw it
@@ -67,6 +91,7 @@ mod recording {
 
     pub struct Tracked {
         pub id: SharedString,
+        pub focused: bool,
         pub child: AnyElement,
     }
 
@@ -110,6 +135,7 @@ mod recording {
                 bounds,
                 order,
                 visible,
+                focused: self.focused,
             });
             self.child.prepaint(window, cx);
         }

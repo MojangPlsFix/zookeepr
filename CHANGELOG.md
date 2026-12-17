@@ -12,6 +12,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Release builds are gated on the tagged commit's nightly results: the caught-mutant ratio must be at least 90 % and
   the full Linux and Windows end-to-end tiers must be green (and WSL's, except that a pre-release may publish without
   a WSL verdict). The release notes end with the end-to-end test report and say when WSL was not verified.
+- Keyboard access to the whole window: outside the terminal, `Tab` and `Shift+Tab` walk the rail, the panel's hide
+  button, the filter, Attention, the tree, Agents, the tab strip, `+` and the caption buttons. Lists are one stop
+  each, with arrows, `Home` and `End` inside; the tab strip moves focus with ←/→ and activates with `Enter`.
+  Every focused control shows a 1 px ring.
+- Screen readers (Narrator, NVDA, Orca) get names and roles for rail buttons, tabs, tree rows, Attention and Agents
+  rows, palette rows, text fields, icon and colour cells, buttons and dialogs (title and body), with chords as
+  keyboard shortcuts. `docs/accessibility.md` lists what is exposed and GPUI's limits (no spoken notifications,
+  the terminal text is not exposed).
+- The panel's hide button has its tooltip `Hide panel  Ctrl+Shift+B`.
 - The Windows daemon refuses to run elevated (token elevation) unless `ZOOKEEPR_ALLOW_ELEVATED=1`: it exits 1 and
   logs why. `SO_PEERCRED` refusal of another uid is now tested on Linux, and `core.log` records `peer_uid_mismatch`.
 - Upgrading the app no longer restarts a busy core behind your back. When the core runs another build, the app asks it
@@ -53,6 +62,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Closing the palette, the Edit modal or a dialog returns focus to the control that opened it (a rail button, a
+  tab, the tree), not always to the terminal.
 - Hidden tabs use less memory: a tab you switch away from drops its drawn rows at once and, after 10 s hidden,
   its render state too (about 3.9 MB per hidden tab before, under 0.1 MB after). It keeps receiving output, and
   shows its screen and scrollback unchanged when you return to it.

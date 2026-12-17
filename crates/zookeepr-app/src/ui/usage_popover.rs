@@ -8,15 +8,15 @@
 
 use gpui::{
     AppContext as _, ClickEvent, Context, EventEmitter, FocusHandle, InteractiveElement as _, IntoElement,
-    KeyDownEvent, MouseButton, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, div, prelude::FluentBuilder as _, px,
+    KeyDownEvent, MouseButton, ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use zookeepr_proto::usage::Tone as Level;
 
 use crate::ui::{
     fonts::{tabular_font, ui_font},
     rail::RailTooltip,
-    test_ids::ui_id,
+    test_ids::{ui_focus_id, ui_id},
     theme::{self, Color, RowState},
 };
 use crate::vm::rail::{Tooltip, WIDTH as RAIL_WIDTH};
@@ -110,6 +110,8 @@ impl UsagePopover {
         };
         let tool = div()
             .id("usage.popover.refresh")
+            .role(Role::Button)
+            .aria_label(TOOLTIP_REFRESH)
             .track_focus(&self.refresh)
             .relative()
             .flex_none()
@@ -186,7 +188,11 @@ impl UsagePopover {
                     .child(self.model.ago.clone()),
                 "usage.popover.ago",
             ))
-            .child(ui_id(tool, "usage.popover.refresh"))
+            .child(ui_focus_id(
+                tool,
+                "usage.popover.refresh",
+                self.refresh.is_focused(window),
+            ))
             .into_any_element()
     }
 }

@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle, HighlightStyle,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, SharedString,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, StyledText, Window, div, prelude::FluentBuilder as _, px,
 };
 
@@ -21,9 +21,10 @@ use crate::{
     ui::{
         fonts::{tabular_font, ui_font},
         root::UiZoom,
-        test_ids::ui_id,
+        test_ids::{ui_focus_id, ui_id},
         theme::{self, Color, RowState},
     },
+    vm::a11y::Name,
     vm::rail::{
         BADGE_BOTTOM, BADGE_RIGHT, BUTTON, BUTTON_RADIUS, ENV_ICON, GAP, GROUP_SPACING, Nav, NavKey, PADDING_BOTTOM,
         PADDING_TOP, RailModel, Stop, Tone, Tooltip, USAGE_BUTTON_HEIGHT, USAGE_BUTTON_WIDTH, USAGE_GAP, USAGE_ICON,
@@ -140,10 +141,16 @@ impl Rail {
         };
         let id = stop.element_id();
         let tooltip = self.model.tooltip(&stop);
+        let name = Name::of(&tooltip.title);
+        let focused = handle.is_focused(window);
         let click_stop = stop.clone();
         let key_stop = stop;
         let button = div()
             .id(SharedString::from(id.clone()))
+            .role(Role::Button)
+            .aria_label(name.label.to_string())
+            .when_some(name.chord, |d, chord| d.aria_keyshortcuts(chord.to_string()))
+            .when(selected, |d| d.aria_selected(true))
             .track_focus(&handle)
             .relative()
             .flex()
@@ -191,7 +198,7 @@ impl Rail {
                 }
             }))
             .tooltip(move |_, cx| cx.new(|_| RailTooltip(tooltip.clone())).into());
-        ui_id(button, id).into_any_element()
+        ui_focus_id(button, id, focused).into_any_element()
     }
 
     fn icon(glyph: char, size: f32, tone: Tone, id: String) -> AnyElement {

@@ -135,6 +135,7 @@ fn metrics_icons_and_copy_equal_ui_spec() {
         ("tooltip_close_tab", TOOLTIP_CLOSE_TAB),
         ("tooltip_new_tab", TOOLTIP_NEW_TAB),
         ("tooltip_show_panel", TOOLTIP_SHOW_PANEL),
+        ("tooltip_hide_panel", TOOLTIP_HIDE_PANEL),
         ("tooltip_minimize", TOOLTIP_MINIMIZE),
         ("tooltip_maximize", TOOLTIP_MAXIMIZE),
         ("tooltip_close", TOOLTIP_CLOSE),
@@ -456,6 +457,29 @@ fn layout_scrolls_active_into_view_and_maps_pointer() {
     s.set_title_widths(vec![21.0; 18]);
     let l = s.layout_input(Some(50.0)).layout(970.0, &mut Scroll::default());
     assert_eq!(l.content_x(50.0), l.offset);
+}
+
+#[test]
+fn a_keyboard_focused_tab_scrolls_into_view() {
+    // 18 tabs of 88 px, t17 active at the far right: focusing t1 scrolls back to it.
+    let s = strip(
+        StripInput {
+            tabs: (0..18).map(|i| tab(&format!("t{i}"), Harness::Shell, "zsh")).collect(),
+            active: Some("t17".into()),
+            ..StripInput::new(Chrome::Windows)
+        },
+        21.0,
+    );
+    let mut scroll = Scroll::default();
+    assert!(s.layout_input(None).layout(970.0, &mut scroll).offset > 0.0);
+    let input = s.layout_input_revealing(None, "t1");
+    assert_eq!(input.active, Some(("t1".to_string(), Span { x: 88.0, w: 88.0 })));
+    assert_eq!(input.layout(970.0, &mut scroll).offset, 88.0);
+    // An id the strip does not show keeps the active tab.
+    assert_eq!(
+        s.layout_input_revealing(None, "gone").active,
+        s.layout_input(None).active
+    );
 }
 
 #[test]

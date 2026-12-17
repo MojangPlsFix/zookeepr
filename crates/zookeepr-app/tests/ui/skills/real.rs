@@ -126,7 +126,8 @@ fn ac_panel_34_real_root_from_the_rail_settings_button() {
             assert!(crate::pal::palette(&mut d).is_none());
             d.keys("escape");
             assert!(page_of(&mut d).is_none());
-            assert!(crate::pal::terminal_focused(&mut d));
+            // The invoker of the chain (AC-TERM-08): the settings button the palette was opened from.
+            assert_eq!(d.capture().focus(), Some("rail.config"));
         },
     );
 }
