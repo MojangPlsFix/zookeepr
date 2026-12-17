@@ -1,9 +1,9 @@
-//! E2E-06 · Upgrade and Restart core — the protocol-mismatch steps (M2.X4).
+//! E2E-06 · Upgrade and Restart core: the protocol-mismatch steps (M2.X4) here, the guarded `restart_if_idle`
+//! steps (M5.X1) in `e2e_06/restart.rs`.
 //!
-//! The "old" core is the current binary started directly with `ZOOKEEPR_TEST_PROTO=<proto − 1>`; the app and the
-//! CLI are the current build. The app's guarded `restart_if_idle` steps (build mismatch, the race, pending work)
-//! join with the release tier (M5.X1; the flow is M5.D1's); here the CLI's `--if-idle` is refused while terminals
-//! live.
+//! An "old" core is the current binary started directly with `ZOOKEEPR_TEST_PROTO=<proto − 1>` (another protocol)
+//! or `ZOOKEEPR_TEST_BUILD=0.0.1+0ld0ld00` (another build of the same protocol); the app and the CLI are the
+//! current build.
 
 use std::process::{Child, Stdio};
 
@@ -21,16 +21,23 @@ fn old_proto() -> String {
     (PROTO - 1).to_string()
 }
 
-/// An old core: `core serve` with the instance's bootstrap and `ZOOKEEPR_TEST_PROTO=<proto − 1>`, once `core
-/// status` (through the management envelope) reports it.
+/// An old core of another protocol: `core serve` with the instance's bootstrap and `ZOOKEEPR_TEST_PROTO=<proto − 1>`,
+/// once `core status` (through the management envelope) reports it.
 fn start_old_core(inst: &Instance) -> (Child, DaemonHandle) {
+    let (child, handle) = start_core_with(inst, &inst.zookeepr(), &[("ZOOKEEPR_TEST_PROTO", old_proto())]);
+    assert_eq!(handle.proto, u64::from(PROTO - 1), "the old core's proto");
+    (child, handle)
+}
+
+/// `<exe> core serve` with the instance's bootstrap and `env`, once `core status` reports it.
+fn start_core_with(inst: &Instance, exe: &std::path::Path, env: &[(&str, String)]) -> (Child, DaemonHandle) {
     let n = inst.next_id();
     let log = std::fs::File::create(inst.path(&format!("test/old-serve-{n}.log"))).expect("old serve log");
     let child = inst
-        .command(inst.zookeepr())
+        .command(exe)
         .args(["core", "serve"])
         .envs(inst.bootstrap().iter().map(|(k, v)| (k, v)))
-        .env("ZOOKEEPR_TEST_PROTO", old_proto())
+        .envs(env.iter().map(|(k, v)| (k, v)))
         .stdin(Stdio::null())
         .stdout(log.try_clone().expect("clone log"))
         .stderr(log)
@@ -39,13 +46,12 @@ fn start_old_core(inst: &Instance) -> (Child, DaemonHandle) {
     procs::own(child.id());
     journey::record(
         "spawn",
-        json!({"pid": child.id(), "argv": ["zookeepr", "core", "serve"], "proto": old_proto()}),
+        json!({"pid": child.id(), "argv": ["zookeepr", "core", "serve"], "env": env}),
     );
     let pid = child.id();
     let handle = wait_for("the old core to serve", PATIENCE, || {
         DaemonHandle::from_status(inst).filter(|d| d.pid == pid)
     });
-    assert_eq!(handle.proto, u64::from(PROTO - 1), "the old core's proto");
     (child, handle)
 }
 
@@ -58,19 +64,25 @@ fn reap(mut child: Child) {
 
 /// A live terminal on the old core, created by a CLI that speaks its protocol.
 fn old_terminal(inst: &Instance, block: &BlockHandle) -> String {
+    terminal_with(inst, block, &[("ZOOKEEPR_TEST_PROTO", old_proto())])
+}
+
+/// A live `zk-test-block` terminal in the instance's `project` folder, through a CLI with `env`.
+fn terminal_with(inst: &Instance, block: &BlockHandle, env: &[(&str, String)]) -> String {
     let block_exe = inst.helper("zk-test-block");
     // A terminal belongs to a project (2026-12-14), added through the old protocol as well.
     let project = inst.base().join("project");
     std::fs::create_dir_all(&project).expect("project dir");
     let project = project.to_str().expect("UTF-8");
-    inst.cli()
-        .env("ZOOKEEPR_TEST_PROTO", old_proto())
-        .args(["project", "add", "--folder", project])
-        .run()
-        .assert_ok();
-    let created = inst
-        .cli()
-        .env("ZOOKEEPR_TEST_PROTO", old_proto())
+    let cli = || {
+        let mut cli = inst.cli();
+        for (k, v) in env {
+            cli = cli.env(k, v);
+        }
+        cli
+    };
+    cli().args(["project", "add", "--folder", project]).run().assert_ok();
+    let created = cli()
         .args([
             "terminal",
             "new",
@@ -193,3 +205,6 @@ zk_journey! {
         inst.assert_sentinels_untouched();
     }
 }
+
+#[path = "e2e_06/restart.rs"]
+mod restart;

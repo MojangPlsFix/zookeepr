@@ -21,8 +21,8 @@ use super::server::{Config, CoreLock, Lifecycle, Server};
 use crate::core::boot::{BOOT_ID_HOOK, BootFacts, parse_hook};
 use crate::core::dispatch::StopKind;
 use crate::core::info::{
-    BUILD, DaemonInfo, NO_INTEROP, OUTER_KILL_JOB, OUTER_KILL_JOB_NOTE, PROTO_HOOK, env_info, kills_on_close,
-    layout_paths, proto_override, wsl_distro,
+    BUILD_HOOK, DaemonInfo, NO_INTEROP, OUTER_KILL_JOB, OUTER_KILL_JOB_NOTE, PROTO_HOOK, build_override, env_info,
+    kills_on_close, layout_paths, proto_override, wsl_distro,
 };
 use crate::core::keeper::{self, Keeper};
 use crate::core::lifecycle::{self, Drain, final_state, load_of};
@@ -210,7 +210,7 @@ fn daemon_info(layout: &Layout, outer_job: Option<u32>) -> DaemonInfo {
     let home = var("HOME").or_else(|| var("USERPROFILE")).unwrap_or_default();
     let mut info = DaemonInfo {
         proto: proto_override(hook(PROTO_HOOK).as_deref()),
-        build: BUILD.to_owned(),
+        build: build_override(hook(BUILD_HOOK).as_deref()),
         pid: std::process::id(),
         started_ms: 0,
         env: env_info(
@@ -519,7 +519,7 @@ pub fn run() -> i32 {
         service: None,
         lock: Some(lock),
         socket: layout.socket.clone(),
-        shell_dir: shell_integration::shell_dir(&layout.core_version_dir(BUILD)),
+        shell_dir: shell_integration::shell_dir(&layout.core_version_dir(&info.build)),
         keeper: Some(keeper_shell(&layout, &info, &probe, clock.mono_ms())),
         probe,
         info,

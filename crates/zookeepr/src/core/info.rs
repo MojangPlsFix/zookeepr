@@ -19,6 +19,18 @@ pub const BUILD: &str = env!("CARGO_PKG_VERSION");
 /// Test hook (`test-hooks` builds only): the daemon speaks this protocol number instead of [`PROTO`].
 pub const PROTO_HOOK: &str = "ZOOKEEPR_TEST_PROTO";
 
+/// Test hook (`test-hooks` builds only): the daemon reports this build (`<ver>+<hash8>`) and names its versioned
+/// dir after it, so an "old core" of another build runs without an old binary (E2E-06).
+pub const BUILD_HOOK: &str = "ZOOKEEPR_TEST_BUILD";
+
+/// The build for a hook value: a non-blank one, trimmed, else [`BUILD`].
+pub fn build_override(hook: Option<&str>) -> String {
+    hook.map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(BUILD)
+        .to_owned()
+}
+
 /// The protocol for a hook value: a valid number, else [`PROTO`].
 pub fn proto_override(hook: Option<&str>) -> u32 {
     hook.and_then(|value| value.trim().parse().ok()).unwrap_or(PROTO)
@@ -270,6 +282,13 @@ mod tests {
         assert_eq!(proto_override(Some("7")), 7);
         assert_eq!(proto_override(Some(" 8\n")), 8);
         assert_eq!(proto_override(Some("x")), PROTO);
+    }
+
+    #[test]
+    fn build_hook_overrides_only_when_set() {
+        assert_eq!(build_override(None), BUILD);
+        assert_eq!(build_override(Some(" 0.0.1+0ld0ld00\n")), "0.0.1+0ld0ld00");
+        assert_eq!(build_override(Some(" ")), BUILD);
     }
 
     #[test]
