@@ -93,12 +93,18 @@ impl RawConn {
         RawConn::connect(socket).is_ok()
     }
 
-    /// Request `m` → its reply.
-    pub fn call(&mut self, m: &str, p: Value) -> std::io::Result<Reply> {
+    /// Sends request `m` without reading its reply (a client that may leave before it comes); returns its id.
+    pub fn send(&mut self, m: &str, p: Value) -> std::io::Result<u64> {
         self.next_id += 1;
         let id = self.next_id;
         self.sock
             .write_all(&msg_frame(&json!({"id": id, "m": m, "p": p})).to_bytes())?;
+        Ok(id)
+    }
+
+    /// Request `m` → its reply.
+    pub fn call(&mut self, m: &str, p: Value) -> std::io::Result<Reply> {
+        let id = self.send(m, p)?;
         loop {
             let frame = read_frame(&mut self.sock, Origin::Daemon)
                 .map_err(|err| std::io::Error::other(format!("{err:?}")))?

@@ -320,7 +320,7 @@ pub enum AgentCmd {
         terminals: Vec<String>,
         #[arg(long, value_enum)]
         until: Until,
-        /// Seconds before returning `timed_out:true`.
+        /// Seconds before returning `timed_out:true` (at most 600).
         #[arg(long, default_value_t = WAIT_TIMEOUT_S)]
         timeout: u64,
     },

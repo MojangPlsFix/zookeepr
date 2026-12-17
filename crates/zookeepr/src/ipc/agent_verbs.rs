@@ -1,22 +1,27 @@
 //! The connection side of `agent list|send|output|wait` (M3.C3, PLAN §Command table): the terminal verbs
-//! restricted to agents (`not_an_agent`), the listing, and the server-side waiter on the completion generation.
-//! The decisions are `agent::rows`' and `agent::wait`'s.
+//! restricted to agents (`not_an_agent`), the listing, and the server-side waiter, which the hub hands every
+//! change published for its terminals. The decisions are `agent::rows`' and `agent::wait`'s.
 
 use std::time::Duration;
 
+use serde::Deserialize;
 use zookeepr_proto::agent::{Agent, AgentList, AgentWait, AgentWaited};
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::handshake::Caller;
 use zookeepr_proto::ids::TerminalId;
-use zookeepr_proto::model::{AgentStatus, TermKind};
-use zookeepr_proto::msg::{TerminalRead, TerminalText};
+use zookeepr_proto::model::{AgentStatus, Reason, TermKind, TermState};
+use zookeepr_proto::msg::{EventBody, RecordKind, TerminalRead, TerminalText};
 use zookeepr_proto::terminal::{TerminalScope, TerminalSend};
 
+use super::hub::{ClientId, Waiter};
 use super::server::Shared;
 use super::term_ops;
 use crate::agent::rows::{self, Home};
-use crate::agent::wait::Watch;
+use crate::agent::wait::{Change, Watch, gone};
 use crate::status;
+
+/// Logged (debug) once a waiter watches its terminals: tests wait for it before they change them.
+const WATCHING: &str = "agent wait watching";
 
 /// `agent.list` within `list`'s scope, in tab order.
 pub fn list(shared: &Shared, list: &AgentList, caller: &Caller) -> Result<Vec<Agent>, ErrorBody> {
@@ -63,70 +68,106 @@ pub fn output(shared: &Shared, params: &TerminalRead) -> Result<TerminalText, Er
     shared.terminals.read(params)
 }
 
-/// One watched agent: its id, the turn watch and the last status seen (a tab closed meanwhile has exited).
-struct Watched {
-    id: TerminalId,
-    watch: Watch,
-    last: AgentStatus,
-}
-
-/// `agent.wait --until turn-end`: returns when one of the agents ends its turn (the first in `ids` order if
-/// several have), or after `timeout_s` on the daemon clock with `timed_out`. Every id is checked first:
-/// `terminal_not_found`, `not_an_agent`.
-pub fn wait(shared: &Shared, params: &AgentWait) -> Result<AgentWaited, ErrorBody> {
+/// `agent.wait --until turn-end` from client `client`: returns at the first change that ends one of the agents'
+/// turns (an agent already gone answers at once, the first in `ids` order), or after `timeout_s` on the daemon
+/// clock with `timed_out`. Every id is checked first: `terminal_not_found`, `not_an_agent`. The waiter is
+/// registered before the agents are read, so no change after the call is lost; one its client left is dropped.
+pub fn wait(shared: &Shared, client: ClientId, params: &AgentWait) -> Result<AgentWaited, ErrorBody> {
     if params.ids.is_empty() {
         return Err(ErrorBody::bad_request("agent wait needs at least one terminal"));
     }
-    let mut watched = Vec::with_capacity(params.ids.len());
-    for id in &params.ids {
-        let state = shared.terminals.agent_state(id)?;
-        watched.push(Watched {
-            id: id.clone(),
-            watch: Watch::new(&state.status),
-            last: state.status,
-        });
-    }
     let clock = &shared.clock;
-    let deadline = clock.mono_ms().saturating_add(params.timeout_s().saturating_mul(1000));
-    shared.hub.wait_begin(deadline);
-    let waited = loop {
+    let deadline = clock.mono_ms().saturating_add(params.timeout_s() * 1000);
+    let waiter = Waiter::new(client, params.ids.clone(), deadline);
+    let waiter = shared.hub.wait_begin(waiter).ok_or_else(client_left)?;
+    let waited = watch(shared, &waiter);
+    shared.hub.wait_end(&waiter);
+    waited
+}
+
+fn client_left() -> ErrorBody {
+    ErrorBody::new(ErrorCode::Unavailable, "the client of this agent wait left")
+}
+
+/// Waits on `waiter`'s agents, from their state now, until one's turn ends, the timeout or its client leaves.
+fn watch(shared: &Shared, waiter: &Waiter) -> Result<AgentWaited, ErrorBody> {
+    let ids = waiter.ids();
+    let states = ids
+        .iter()
+        .map(|id| shared.terminals.agent_state(id))
+        .collect::<Result<Vec<_>, _>>()?;
+    if let Some((at, state)) = states
+        .iter()
+        .enumerate()
+        .find(|(_, state)| gone(state.running, state.state.as_ref()))
+    {
+        return Ok(waited(ids[at].clone(), &state.status, Some(Reason::Exited), false));
+    }
+    let mut watches: Vec<Watch> = states.into_iter().map(|state| Watch::new(state.status)).collect();
+    tracing::debug!(terminals = ?ids, deadline = waiter.deadline(), "{WATCHING}");
+    shared.holds.before_agent_wait();
+    let clock = &shared.clock;
+    loop {
         let seen = shared.hub.pulse.now();
-        let ended = watched
-            .iter_mut()
-            .find_map(|w| match shared.terminals.agent_state(&w.id) {
-                Ok(state) => {
-                    let reason = w.watch.observe(&state.status, state.running);
-                    w.last = state.status;
-                    reason.map(|reason| (w.id.clone(), w.last.clone(), reason))
-                }
-                Err(err) if err.code == ErrorCode::TerminalNotFound => {
-                    let closed = w.last.clone();
-                    Some((w.id.clone(), closed, zookeepr_proto::model::Reason::Exited))
-                }
-                Err(_) => None,
-            });
-        if let Some((terminal, status, reason)) = ended {
-            break waited(terminal, &status, Some(reason), false);
+        let (changes, cancelled) = waiter.take();
+        for (at, change) in changes {
+            if let Some(reason) = watches[at].observe(&change) {
+                return Ok(waited(ids[at].clone(), watches[at].last(), Some(reason), false));
+            }
+        }
+        if cancelled {
+            tracing::debug!(terminals = ?ids, "agent wait dropped: its client left");
+            return Err(client_left());
         }
         let now = clock.mono_ms();
-        if now >= deadline {
-            break waited(watched[0].id.clone(), &watched[0].last, None, true);
+        if now >= waiter.deadline() {
+            return Ok(waited(ids[0].clone(), watches[0].last(), None, true));
         }
         // A real clock also bounds the sleep itself; a virtual one moves only with `test.clock`, which fires the
         // timeout deadline.
-        let limit = (!clock.is_virtual()).then(|| Duration::from_millis(deadline - now));
+        let limit = (!clock.is_virtual()).then(|| Duration::from_millis(waiter.deadline() - now));
         shared.hub.pulse.wait_past(seen, limit);
-    };
-    shared.hub.wait_end(deadline);
-    Ok(waited)
+    }
 }
 
-fn waited(
-    terminal: TerminalId,
-    status: &AgentStatus,
-    reason: Option<zookeepr_proto::model::Reason>,
-    timed_out: bool,
-) -> AgentWaited {
+/// The terminal a published event is about, for the waiters: a `status`, or a terminal's `upsert` or `remove`.
+pub(super) fn terminal_of(body: &EventBody) -> Option<&str> {
+    match body {
+        EventBody::Status { terminal, .. } => Some(terminal.as_str()),
+        EventBody::Upsert {
+            kind: RecordKind::Terminal,
+            value,
+        } => value.get("id")?.as_str(),
+        EventBody::Remove {
+            kind: RecordKind::Terminal,
+            id,
+        } => Some(id),
+        _ => None,
+    }
+}
+
+/// The fields of a terminal's `upsert` a waiter reads.
+#[derive(Deserialize)]
+struct Upserted {
+    running: bool,
+    #[serde(default)]
+    state: Option<TermState>,
+}
+
+/// The change a published terminal event (see [`terminal_of`]) brings to a waiter.
+pub(super) fn change_of(body: &EventBody) -> Option<Change> {
+    match body {
+        EventBody::Status { status, .. } => AgentStatus::deserialize(status).ok().map(Change::Status),
+        EventBody::Upsert { value, .. } => Upserted::deserialize(value).ok().map(|rec| Change::Record {
+            running: rec.running,
+            state: rec.state,
+        }),
+        EventBody::Remove { .. } => Some(Change::Removed),
+        _ => None,
+    }
+}
+
+fn waited(terminal: TerminalId, status: &AgentStatus, reason: Option<Reason>, timed_out: bool) -> AgentWaited {
     AgentWaited {
         terminal,
         state: status::shown(status),

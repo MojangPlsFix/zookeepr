@@ -21,7 +21,7 @@ pub(super) fn record(id: &TerminalId, info: &Info, facts: &Facts) -> TerminalInf
         persistence: facts.persistence.get(),
         foreground: None,
         status: status_view(&info.status),
-        state: None,
+        state: info.state.clone(),
     }
 }
 

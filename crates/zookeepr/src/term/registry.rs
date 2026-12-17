@@ -102,6 +102,9 @@ struct Info {
     /// The harness of an agent terminal.
     harness: Option<String>,
     exit: Option<Exit>,
+    /// Its record's state once the program ended (`exited`, `backoff` after a failed resume attempt,
+    /// `stopped{…}`): what its `upsert`s say from then on.
+    state: Option<TermState>,
     /// `terminal.close` removed it: its end publishes nothing.
     removed: bool,
     /// When the session asked for its coalesced reports to be flushed.
@@ -379,6 +382,7 @@ impl Terminals {
             kind,
             harness,
             exit: None,
+            state: None,
             removed: false,
             flush: None,
             status: resumed.as_ref().map(|rec| rec.status.clone()).unwrap_or_default(),
@@ -499,14 +503,20 @@ impl Terminals {
     }
 
     /// `terminal.list`: every terminal in the records' order (live ones without a record follow in creation
-    /// order), each running one with the program in front read now.
+    /// order), each running one with the program in front read now, each ended one with its stored state.
     pub fn list(&self) -> Vec<TerminalInfo> {
         let mut entries = self.lock().entries.clone();
         let records = self.records.terminals();
         let mut list = Vec::with_capacity(records.len() + entries.len());
         for rec in &records {
             match entries.iter().position(|entry| entry.id == rec.id) {
-                Some(at) => list.push(self.listed(&entries.remove(at))),
+                Some(at) => {
+                    let mut info = self.listed(&entries.remove(at));
+                    if !info.running {
+                        info.state = Some(rec.state.clone());
+                    }
+                    list.push(info);
+                }
                 None => list.push(dormant(rec, &self.facts)),
             }
         }

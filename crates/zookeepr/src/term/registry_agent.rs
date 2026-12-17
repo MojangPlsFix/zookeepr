@@ -3,7 +3,7 @@
 
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::ids::TerminalId;
-use zookeepr_proto::model::{AgentStatus, TermKind, TerminalRec};
+use zookeepr_proto::model::{AgentStatus, TermKind, TermState, TerminalRec};
 
 use super::{Terminals, lock, not_found};
 
@@ -11,6 +11,8 @@ use super::{Terminals, lock, not_found};
 pub struct AgentState {
     pub status: AgentStatus,
     pub running: bool,
+    /// Its record's state once no program of this run backs it (`backoff` after a failed resume attempt).
+    pub state: Option<TermState>,
 }
 
 impl Terminals {
@@ -30,6 +32,7 @@ impl Terminals {
                 Some(_) => Ok(AgentState {
                     status: info.status.clone(),
                     running: info.exit.is_none(),
+                    state: info.state.clone(),
                 }),
                 None => Err(not_an_agent()),
             };
@@ -38,6 +41,7 @@ impl Terminals {
             Some(rec) if matches!(rec.kind, TermKind::Agent { .. }) => Ok(AgentState {
                 status: rec.status,
                 running: false,
+                state: Some(rec.state),
             }),
             Some(_) => Err(not_an_agent()),
             None => Err(not_found(id)),

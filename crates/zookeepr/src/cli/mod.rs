@@ -145,9 +145,14 @@ mod tests {
             Duration::from_secs(12)
         );
         assert_eq!(deadline_for(&call("agent.wait", json!({}))), Duration::from_secs(115));
+        // The daemon cuts a longer timeout to 600 s.
+        assert_eq!(
+            deadline_for(&call("agent.wait", json!({"timeout_s": 600}))),
+            Duration::from_secs(605)
+        );
         assert_eq!(
             deadline_for(&call("agent.wait", json!({"timeout_s": u64::MAX}))),
-            Duration::from_secs(u64::MAX)
+            Duration::from_secs(605)
         );
     }
 

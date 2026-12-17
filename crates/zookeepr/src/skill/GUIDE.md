@@ -56,7 +56,7 @@ More commands:
 
 `agent wait` returns when an agent ends its turn: `reason` is `done` or `error` (a result), `blocked` (it needs
 a person; no result), `interrupted`, `cleared` or `exited`. `completion_gen` counts results. It also returns after
-`--timeout` seconds (110 by default) with `timed_out:true`: that is a check-in, wait again.
+`--timeout` seconds (110 by default, at most 600) with `timed_out:true`: that is a check-in, wait again.
 
 ## Rules
 

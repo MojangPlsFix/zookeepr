@@ -121,6 +121,10 @@ pub enum Until {
 /// The default `agent wait` timeout, in seconds; it stays under Claude's 2-minute Bash default.
 pub const WAIT_TIMEOUT_S: u64 = 110;
 
+/// The longest `agent wait` timeout, in seconds (PLAN §Command table): a larger one is cut to it, so a waiter whose
+/// caller went away unnoticed never holds the daemon longer.
+pub const WAIT_TIMEOUT_MAX_S: u64 = 600;
+
 /// `agent wait` params: the first of `ids` to end its turn wins.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentWait {
@@ -131,9 +135,9 @@ pub struct AgentWait {
 }
 
 impl AgentWait {
-    /// The timeout in seconds.
+    /// The timeout in seconds, at most [`WAIT_TIMEOUT_MAX_S`].
     pub fn timeout_s(&self) -> u64 {
-        self.timeout_s.unwrap_or(WAIT_TIMEOUT_S)
+        self.timeout_s.unwrap_or(WAIT_TIMEOUT_S).min(WAIT_TIMEOUT_MAX_S)
     }
 }
 
@@ -178,6 +182,10 @@ mod tests {
         assert_eq!(w.timeout_s(), 110);
         let w: AgentWait = serde_json::from_value(json!({"ids":["t_1"],"until":"turn-end","timeout_s":7})).unwrap();
         assert_eq!(w.timeout_s(), 7);
+        let w: AgentWait = serde_json::from_value(json!({"ids":["t_1"],"until":"turn-end","timeout_s":600})).unwrap();
+        assert_eq!(w.timeout_s(), 600);
+        let w: AgentWait = serde_json::from_value(json!({"ids":["t_1"],"until":"turn-end","timeout_s":601})).unwrap();
+        assert_eq!(w.timeout_s(), WAIT_TIMEOUT_MAX_S, "capped");
         assert!(serde_json::from_value::<AgentWait>(json!({"ids":["t_1"],"until":"idle"})).is_err());
         let list: AgentList = serde_json::from_value(json!({"state":"blocked"})).unwrap();
         assert_eq!(list.state, Some(Shown::Blocked));

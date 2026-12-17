@@ -278,8 +278,9 @@ impl Resumer {
                         stored.retry = None;
                     }
                 });
-                if let Err(err) = stopped {
-                    tracing::error!(terminal = %id, error = %err.message, "cannot record a stopped resume");
+                match stopped {
+                    Ok(()) => terminals.state_changed(id),
+                    Err(err) => tracing::error!(terminal = %id, error = %err.message, "cannot record a stopped resume"),
                 }
                 return;
             }
@@ -312,7 +313,10 @@ impl Resumer {
             }
         });
         match backed {
-            Ok(()) if took => self.reschedule(id, &next, lane),
+            Ok(()) if took => {
+                shared.terminals.state_changed(id);
+                self.reschedule(id, &next, lane);
+            }
             Ok(()) => self.change(|sched| sched.cancel(id)),
             Err(err) => {
                 tracing::error!(terminal = %id, error = %err.message, "cannot record a resume failure");

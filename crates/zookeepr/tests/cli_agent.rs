@@ -6,12 +6,14 @@
 mod git_fixture;
 
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use git_fixture::{Repo, s};
 use serde_json::{Value, json};
+use zookeepr_proto::msg::Reply;
 use zookeepr_testkit::fake::Ctl;
-use zookeepr_testkit::{Instance, PATIENCE, wait_for};
+use zookeepr_testkit::wire::RawConn;
+use zookeepr_testkit::{CliOutput, Instance, PATIENCE, wait_for};
 
 #[track_caller]
 fn ok(inst: &Instance, args: &[&str]) -> Value {
@@ -146,12 +148,24 @@ fn spawn_result_shape() {
 
 // ---- agent list / send / output / wait against fake agents driven over their control channel ----
 
+/// The daemon's debug line once an `agent wait` watches its agents (`ipc::agent_verbs`).
+const WATCHING: &str = "agent wait watching";
+
 /// An instance whose fake agents wait for control lines, on the virtual clock.
 fn driven() -> Instance {
-    let inst = Instance::builder()
+    driven_holding(None)
+}
+
+/// [`driven`] whose daemon logs when a waiter watches and holds the test hold points `hold`.
+fn driven_holding(hold: Option<&str>) -> Instance {
+    let mut builder = Instance::builder()
         .fake_harnesses(&["claude", "codex"])
         .virtual_clock()
-        .build();
+        .bootstrap_env("ZOOKEEPR_LOG", "info,zookeepr::ipc::agent_verbs=debug");
+    if let Some(points) = hold {
+        builder = builder.bootstrap_env("ZOOKEEPR_TEST_HOLD", points);
+    }
+    let inst = builder.build();
     inst.fake().plan("[default]\nscript = \"ctl.zkfake\"\n");
     inst.fake().script("ctl.zkfake", "wait ctl\n");
     inst.start_daemon_direct();
@@ -197,18 +211,28 @@ fn report(inst: &Instance, t: &str, ctl: &Ctl, lines: &[&str], state: &str) {
     });
 }
 
-/// Runs `args` as a CLI call on a thread and calls `step` until it returns; the step is what makes the wait end,
-/// repeated because the call registers its baseline at some moment the test cannot see.
-fn driving(inst: &Instance, args: &[&str], mut step: impl FnMut()) -> Value {
+/// How many waiters have watched so far.
+fn watching(inst: &Instance) -> usize {
+    inst.core_log().matches(WATCHING).count()
+}
+
+/// Runs `args` as a CLI call on a thread and calls `step` once the daemon watches its agents; returns the result.
+fn driving(inst: &Instance, args: &[&str], step: impl FnOnce()) -> Value {
+    let before = watching(inst);
     let cli = inst.cli().args(args.iter().copied());
     let call = thread::spawn(move || cli.run());
-    thread::sleep(Duration::from_millis(50));
-    while !call.is_finished() {
-        step();
-        thread::sleep(Duration::from_millis(5));
-    }
-    let out = call.join().unwrap();
-    out.assert_ok().clone()
+    wait_for("the waiter watching", PATIENCE, || {
+        (watching(inst) > before).then_some(())
+    });
+    step();
+    call.join().unwrap().assert_ok().clone()
+}
+
+/// Waits until terminal `t`'s row shows `msg` (the daemon has taken the report).
+fn shows_msg(inst: &Instance, t: &str, msg: &str) {
+    wait_for(&format!("{t} showing {msg}"), PATIENCE, || {
+        (row(inst, t)["msg"] == msg).then_some(())
+    });
 }
 
 #[test]
@@ -296,7 +320,7 @@ fn agent_send_and_output_only_for_agents() {
 
 #[test]
 fn wait_turn_end_reasons() {
-    // AC-CLI-28: each transition ends the wait with its reason; only a result moves `completion_gen`.
+    // AC-CLI-28: each transition ends the wait with its reason within 1 s; only a result moves `completion_gen`.
     let inst = driven();
     let cases: [(&[&str], &str, bool); 5] = [
         (&["emit 7501 state=working", "emit 7501 state=done"], "done", true),
@@ -315,11 +339,15 @@ fn wait_turn_end_reasons() {
     ];
     for (n, (lines, reason, result)) in cases.into_iter().enumerate() {
         let (t, ctl) = agent_in(&inst, "claude", &format!("w{n}"));
+        let mut sent = None;
         let waited = driving(&inst, &["agent", "wait", &t, "--until", "turn-end"], || {
             for line in lines {
                 ctl.send(line);
             }
+            sent = Some(Instant::now());
         });
+        let took = sent.unwrap().elapsed();
+        assert!(took < Duration::from_secs(1), "{reason} answered after {took:?}");
         assert_eq!(
             (&waited["terminal"], &waited["reason"], &waited["timed_out"]),
             (&json!(t), &json!(reason), &json!(false)),
@@ -331,27 +359,30 @@ fn wait_turn_end_reasons() {
     // Process exit while working.
     let (t, ctl) = agent_in(&inst, "claude", "gone");
     report(&inst, &t, &ctl, &["emit 7501 state=working"], "working");
-    let mut gone = false;
     let waited = driving(&inst, &["agent", "wait", &t, "--until", "turn-end"], || {
-        if !std::mem::replace(&mut gone, true) {
-            ctl.send("exit 0");
-        }
+        ctl.send("exit 0");
     });
     assert_eq!(waited["reason"], "exited", "{waited}");
     assert_eq!(waited["timed_out"], false);
+    // An agent that already exited answers at once.
+    let waited = ok(&inst, &["agent", "wait", &t, "--until", "turn-end"]);
+    assert_eq!(
+        (&waited["reason"], &waited["timed_out"]),
+        (&json!("exited"), &json!(false))
+    );
 }
 
 #[test]
 fn wait_turn_end_ignores_non_results() {
     // AC-CLI-29: a repeated `working`, a child-id report, a `msg`-only change and `blocked → working` leave the
-    // waiter pending until its timeout (test clock).
+    // waiter pending until its timeout (test clock), which passes only once the daemon took them.
     let inst = driven();
     let clock = inst.clock();
     let (a, ctl_a) = agent_in(&inst, "claude", "a");
     let (b, ctl_b) = agent_in(&inst, "claude", "b");
     report(&inst, &a, &ctl_a, &["emit 7501 state=working"], "working");
     report(&inst, &b, &ctl_b, &["emit 7501 state=blocked kind=question"], "blocked");
-    for (t, ctl, lines) in [
+    for (t, ctl, lines, last) in [
         (
             &a,
             &ctl_a,
@@ -360,11 +391,13 @@ fn wait_turn_end_ignores_non_results() {
                 "emit 7501 state=done id=sub1",
                 "emit 7501 state=working msg=thinking",
             ][..],
+            "thinking",
         ),
         (
             &b,
             &ctl_b,
             &["emit 7501 state=working", "emit 7501 state=working msg=again"][..],
+            "again",
         ),
     ] {
         let waited = driving(
@@ -374,6 +407,7 @@ fn wait_turn_end_ignores_non_results() {
                 for line in lines {
                     ctl.send(line);
                 }
+                shows_msg(&inst, t, last);
                 clock.advance(Duration::from_secs(11));
             },
         );
@@ -381,6 +415,132 @@ fn wait_turn_end_ignores_non_results() {
         assert!(waited.get("reason").is_none(), "{waited}");
         assert_eq!(waited["completion_gen"], 0, "{waited}");
     }
+}
+
+#[test]
+fn wait_ignores_an_earlier_interrupt_or_clear() {
+    // AC-CLI-29: the record still names the interrupt (or clear) of an earlier turn; a later `msg`-only report is
+    // no new one, and the waiter stays pending until its timeout.
+    let inst = driven();
+    let clock = inst.clock();
+    let (a, ctl_a) = agent_in(&inst, "claude", "a");
+    let (b, ctl_b) = agent_in(&inst, "claude", "b");
+    report(&inst, &a, &ctl_a, &["emit 7501 state=working"], "working");
+    report(&inst, &a, &ctl_a, &["emit 7501 state=idle"], "idle");
+    report(&inst, &b, &ctl_b, &["emit 7501 state=working"], "working");
+    ctl_b.send("emit 7501 state=clear msg=first");
+    shows_msg(&inst, &b, "first");
+    for (t, ctl, line, msg) in [
+        (&a, &ctl_a, "emit 7501 state=idle msg=later", "later"),
+        (&b, &ctl_b, "emit 7501 state=clear msg=again", "again"),
+    ] {
+        let waited = driving(
+            &inst,
+            &["agent", "wait", t, "--until", "turn-end", "--timeout", "10"],
+            || {
+                ctl.send(line);
+                shows_msg(&inst, t, msg);
+                clock.advance(Duration::from_secs(11));
+            },
+        );
+        assert_eq!(
+            (&waited["timed_out"], waited.get("reason")),
+            (&json!(true), None),
+            "{waited}"
+        );
+    }
+}
+
+/// Starts `agent wait <t>` on a thread, held (`agent.wait`) once it watches; returns the call.
+fn held_wait(inst: &Instance, t: &str) -> thread::JoinHandle<CliOutput> {
+    let cli = inst.cli().args(["agent", "wait", t, "--until", "turn-end"]);
+    let call = thread::spawn(move || cli.run());
+    wait_for("the waiter at its hold", PATIENCE, || {
+        inst.core_log()
+            .contains("test hold: agent.wait waits for its release")
+            .then_some(())
+    });
+    call
+}
+
+/// Releases the held waiter, then passes its timeout: a waiter that missed what happened while held times out.
+fn release(inst: &Instance, call: thread::JoinHandle<CliOutput>) -> Value {
+    let mut conn = RawConn::connect(inst.socket()).unwrap();
+    let released = conn.call("test.release", json!({"point": "agent.wait"})).unwrap();
+    assert!(
+        matches!(&released, Reply::Ok(v) if v["released"] == true),
+        "{released:?}"
+    );
+    inst.clock().advance(Duration::from_secs(111));
+    call.join().unwrap().assert_ok().clone()
+}
+
+#[test]
+fn wait_catches_a_spell_over_before_it_looks() {
+    // AC-CLI-28: `working → blocked → working` while the waiter is not looking still ends its wait `blocked`.
+    let inst = driven_holding(Some("agent.wait"));
+    let (t, ctl) = agent_in(&inst, "claude", "a");
+    report(&inst, &t, &ctl, &["emit 7501 state=working"], "working");
+    let call = held_wait(&inst, &t);
+    report(&inst, &t, &ctl, &["emit 7501 state=blocked kind=permission"], "blocked");
+    report(&inst, &t, &ctl, &["emit 7501 state=working"], "working");
+    let waited = release(&inst, call);
+    assert_eq!(
+        (
+            &waited["terminal"],
+            &waited["reason"],
+            &waited["state"],
+            &waited["timed_out"]
+        ),
+        (&json!(t), &json!("blocked"), &json!("blocked"), &json!(false)),
+        "{waited}"
+    );
+}
+
+#[test]
+fn wait_catches_an_exit_resumed_before_it_looks() {
+    // AC-CLI-28: the program ended (a user stop) and was resumed under the same id while the waiter was not
+    // looking: its wait ends `exited`.
+    let inst = driven_holding(Some("agent.wait"));
+    let (t, _ctl) = agent_in(&inst, "claude", "a");
+    let call = held_wait(&inst, &t);
+    let mut conn = RawConn::connect(inst.socket()).unwrap();
+    let stopped = conn.call("terminal.kill", json!({"id": t})).unwrap();
+    assert!(matches!(stopped, Reply::Ok(_)), "{stopped:?}");
+    wait_for("the stop", PATIENCE, || {
+        (row(&inst, &t)["running"] == false).then_some(())
+    });
+    ok(&inst, &["agent", "resume", &t]);
+    wait_for("the resume", PATIENCE, || {
+        (row(&inst, &t)["running"] == true).then_some(())
+    });
+    let waited = release(&inst, call);
+    assert_eq!(
+        (&waited["terminal"], &waited["reason"], &waited["timed_out"]),
+        (&json!(t), &json!("exited"), &json!(false)),
+        "{waited}"
+    );
+}
+
+#[test]
+fn wait_dropped_when_its_client_leaves() {
+    // A caller that went away (Ctrl-C, a killed Bash tool call) takes its waiter with it at once, not at its timeout.
+    let inst = driven();
+    let (t, ctl) = agent_in(&inst, "claude", "a");
+    report(&inst, &t, &ctl, &["emit 7501 state=working"], "working");
+    let before = watching(&inst);
+    let mut conn = RawConn::connect_as(inst.socket(), "cli").unwrap();
+    let params = json!({"ids": [t], "until": "turn-end", "timeout_s": 600});
+    conn.send("agent.wait", params).unwrap();
+    wait_for("the waiter watching", PATIENCE, || {
+        (watching(&inst) > before).then_some(())
+    });
+    drop(conn);
+    wait_for("the waiter dropped", PATIENCE, || {
+        inst.core_log()
+            .contains("agent wait dropped: its client left")
+            .then_some(())
+    });
 }
 
 #[test]
@@ -392,13 +552,21 @@ fn wait_timeout_and_first_match() {
     let (b, ctl_b) = agent_in(&inst, "claude", "b");
     report(&inst, &a, &ctl_a, &["emit 7501 state=working"], "working");
     report(&inst, &b, &ctl_b, &["emit 7501 state=working"], "working");
-    // The default timeout is 110 s.
+    // The default timeout is 110 s: not one second earlier.
     let waited = driving(&inst, &["agent", "wait", &a, &b, "--until", "turn-end"], || {
-        clock.advance(Duration::from_secs(110));
+        clock.advance(Duration::from_secs(109));
+        ctl_a.send("emit 7501 state=working msg=still");
+        shows_msg(&inst, &a, "still");
+        clock.advance(Duration::from_secs(1));
     });
     assert_eq!(
-        (&waited["terminal"], &waited["state"], &waited["timed_out"]),
-        (&json!(a), &json!("working"), &json!(true)),
+        (
+            &waited["terminal"],
+            &waited["state"],
+            &waited["msg"],
+            &waited["timed_out"]
+        ),
+        (&json!(a), &json!("working"), &json!("still"), &json!(true)),
         "{waited}"
     );
     // The first of several to match names itself.

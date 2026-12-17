@@ -1,6 +1,6 @@
 //! The client registry and event fan-out (PLAN §Events). One mutex orders everything that needs a global
 //! order: the event `seq`, the subscription snapshot point, the roles seen by the handshake and the idle load.
-//! Lock order is always registry → client queue.
+//! Lock order is always registry → client queue, and `agent wait`s → registry.
 //!
 //! With idle exit enabled, every change of the load (a client added or removed, a role accepted, the terminal
 //! counts) re-evaluates the idle deadline under the lock and re-arms the timer thread when it moved.
@@ -21,8 +21,10 @@ use zookeepr_proto::handshake::Role;
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::msg::{AppView, EventBody};
 
+use super::agent_verbs;
 use super::clock::DaemonClock;
 use super::conn::{ClientQueue, encode};
+use crate::agent::wait::Change;
 use crate::core::app::{self, AppConn};
 use crate::core::idle::{IdleTimer, Load, counted};
 use crate::core::info::{DaemonInfo, Live};
@@ -41,7 +43,7 @@ pub(crate) enum Deadline {
     Git,
     /// The auto-resume schedule is due (`ipc::resumer`).
     Resume,
-    /// An `agent wait` timeout is due (`ipc::agent_ops`).
+    /// An `agent wait` timeout is due (`ipc::agent_verbs`).
     Wait,
 }
 
@@ -188,9 +190,56 @@ impl Registry {
     }
 }
 
-/// A counter that moves whenever a terminal's record or status changes or a timeout falls due, and wakes the
-/// `agent wait`ers: each reads it before it looks at its agents, so a change between the look and the wait is
-/// not lost.
+/// One `agent wait` in progress (`ipc::agent_verbs`): the client that asked, the terminals it watches, when it gives
+/// up (ms on the daemon clock), and what was published about those terminals since it was registered.
+pub(crate) struct Waiter {
+    client: ClientId,
+    ids: Vec<TerminalId>,
+    deadline: u64,
+    inbox: Mutex<Inbox>,
+}
+
+/// What reached a waiter: each change with the index of its terminal in `ids`, in publish order, and whether its
+/// client left.
+#[derive(Default)]
+struct Inbox {
+    changes: Vec<(usize, Change)>,
+    cancelled: bool,
+}
+
+impl Waiter {
+    pub(crate) fn new(client: ClientId, ids: Vec<TerminalId>, deadline: u64) -> Waiter {
+        Waiter {
+            client,
+            ids,
+            deadline,
+            inbox: Mutex::default(),
+        }
+    }
+
+    pub(crate) fn ids(&self) -> &[TerminalId] {
+        &self.ids
+    }
+
+    pub(crate) fn deadline(&self) -> u64 {
+        self.deadline
+    }
+
+    /// The changes that reached it since the last call, and whether its client left.
+    pub(crate) fn take(&self) -> (Vec<(usize, Change)>, bool) {
+        let mut inbox = self.inbox.lock().unwrap_or_else(PoisonError::into_inner);
+        (std::mem::take(&mut inbox.changes), inbox.cancelled)
+    }
+
+    fn deliver(&self, at: usize, change: Change) {
+        let mut inbox = self.inbox.lock().unwrap_or_else(PoisonError::into_inner);
+        inbox.changes.push((at, change));
+    }
+}
+
+/// A counter that moves whenever a terminal's record or status changes, a timeout falls due or a waiter's client
+/// leaves, and wakes the `agent wait`ers: each reads it before it takes its inbox, so a change delivered between
+/// the take and the wait is not slept through.
 #[derive(Default)]
 pub(crate) struct Pulse {
     count: Mutex<u64>,
@@ -231,8 +280,8 @@ pub(crate) struct Hub {
     changed: Condvar,
     /// Moves on every terminal change (`agent wait`).
     pub(crate) pulse: Pulse,
-    /// The timeouts (ms on the daemon clock) of the `agent wait`s in progress; the timer holds the earliest.
-    waits: Mutex<Vec<u64>>,
+    /// The `agent wait`s in progress; the timer holds the earliest timeout. Lock order: waits → registry.
+    waits: Mutex<Vec<Arc<Waiter>>>,
 }
 
 impl Hub {
@@ -303,6 +352,7 @@ impl Hub {
         id
     }
 
+    /// Client `id` left: its entry goes, and so do its `agent wait`s (nothing would read their answers).
     pub(crate) fn remove(&self, id: ClientId) {
         let mut reg = self.lock();
         reg.clients.remove(&id);
@@ -310,6 +360,14 @@ impl Hub {
         reg.keeper_moved();
         drop(reg);
         self.changed.notify_all();
+        let mut cancelled = false;
+        for waiter in self.waits().iter().filter(|waiter| waiter.client == id) {
+            waiter.inbox.lock().unwrap_or_else(PoisonError::into_inner).cancelled = true;
+            cancelled = true;
+        }
+        if cancelled {
+            self.pulse.bump();
+        }
     }
 
     /// Runs `decide` against the current live state and app connection under the registry lock and records the
@@ -434,26 +492,51 @@ impl Hub {
     }
 
     /// Publishes one event to every subscriber under the next `seq`, encoded once. A subscriber whose queue
-    /// overflows is shut down and unsubscribed; the others are unaffected. Returns the event's `seq`.
+    /// overflows is shut down and unsubscribed; the others are unaffected. A terminal change also reaches the
+    /// `agent wait`ers watching that terminal. Returns the event's `seq`.
+    ///
+    /// The terminals publish a terminal's changes under its info lock, so its waiters get them in the order they
+    /// happened.
     pub(crate) fn publish(&self, body: &EventBody) -> u64 {
         let seq = self.lock().broadcast(body);
         if matches!(
             body,
             EventBody::Status { .. } | EventBody::Upsert { .. } | EventBody::Remove { .. }
         ) {
+            self.deliver(body);
             self.pulse.bump();
         }
         seq
     }
 
-    /// Arms the timer for the earliest `agent wait` timeout after `after_ms` (none: cancels it).
-    fn arm_wait(&self, after_ms: u64) {
-        let at_ms = self
-            .waits
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+    /// Hands the terminal change `body` to every waiter watching its terminal; it is decoded only for those.
+    fn deliver(&self, body: &EventBody) {
+        let waits = self.waits();
+        let Some(terminal) = waits.first().and_then(|_| agent_verbs::terminal_of(body)) else {
+            return;
+        };
+        let mut change = None;
+        for waiter in waits.iter() {
+            for (at, _) in waiter.ids.iter().enumerate().filter(|(_, id)| id.as_str() == terminal) {
+                let Some(change) = change.get_or_insert_with(|| agent_verbs::change_of(body)) else {
+                    return;
+                };
+                waiter.deliver(at, change.clone());
+            }
+        }
+    }
+
+    fn waits(&self) -> MutexGuard<'_, Vec<Arc<Waiter>>> {
+        self.waits.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Arms the timer for the earliest timeout after `after_ms` among `waits`, whose lock the caller holds through
+    /// the send: concurrent callers arm in the order they changed the waits, so a stale choice never replaces a
+    /// newer one (none: cancels it).
+    fn arm_wait(&self, waits: &[Arc<Waiter>], after_ms: u64) {
+        let at_ms = waits
             .iter()
-            .copied()
+            .map(|waiter| waiter.deadline)
             .filter(|&at| at > after_ms)
             .min();
         let reg = self.lock();
@@ -463,27 +546,32 @@ impl Hub {
         let _ = idle.hook.timer.send(cmd);
     }
 
-    /// An `agent wait` that gives up at `at_ms` begins.
-    pub(crate) fn wait_begin(&self, at_ms: u64) {
-        self.waits.lock().unwrap_or_else(PoisonError::into_inner).push(at_ms);
-        self.arm_wait(0);
+    /// Registers `waiter`, which receives every change to its terminals from now on, and arms its timeout. `None`
+    /// when its client already left: nothing would read the answer.
+    pub(crate) fn wait_begin(&self, waiter: Waiter) -> Option<Arc<Waiter>> {
+        let mut waits = self.waits();
+        // Checked under the waits lock: a client that leaves after this finds the waiter and cancels it.
+        if !self.lock().clients.contains_key(&waiter.client) {
+            return None;
+        }
+        let waiter = Arc::new(waiter);
+        waits.push(Arc::clone(&waiter));
+        self.arm_wait(&waits, 0);
+        Some(waiter)
     }
 
-    /// The `agent wait` that gave up at `at_ms` is over.
-    pub(crate) fn wait_end(&self, at_ms: u64) {
-        {
-            let mut waits = self.waits.lock().unwrap_or_else(PoisonError::into_inner);
-            if let Some(at) = waits.iter().position(|&w| w == at_ms) {
-                waits.swap_remove(at);
-            }
-        }
-        self.arm_wait(0);
+    /// `waiter`'s `agent wait` is over.
+    pub(crate) fn wait_end(&self, waiter: &Arc<Waiter>) {
+        let mut waits = self.waits();
+        waits.retain(|other| !Arc::ptr_eq(other, waiter));
+        self.arm_wait(&waits, 0);
     }
 
     /// The timer reached an `agent wait` timeout: wakes the waiters and keeps the timer on the next one.
     pub(crate) fn wait_due(&self, now_ms: u64) {
         self.pulse.bump();
-        self.arm_wait(now_ms);
+        let waits = self.waits();
+        self.arm_wait(&waits, now_ms);
     }
 
     /// Arms `deadline` on the timer thread at `at`. Without a timer thread (a server without idle exit) nothing
@@ -549,3 +637,7 @@ impl Host for Hub {
             .is_some_and(|view| crate::status::watched(&view, terminal))
     }
 }
+
+#[cfg(test)]
+#[path = "hub_tests.rs"]
+mod tests;

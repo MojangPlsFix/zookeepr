@@ -19,20 +19,29 @@ const TARGETED: [&str; 6] = [
     "agent.output",
 ];
 
-/// Replaces a `current` terminal selector in `call` with the caller's terminal id; outside a managed terminal it
-/// is `terminal_not_found`.
+/// Methods whose `ids` param is a list of `<terminal>` selectors.
+const TARGETED_ALL: [&str; 1] = ["agent.wait"];
+
+/// Replaces each `current` terminal selector in `call` with the caller's terminal id; outside a managed terminal
+/// it is `terminal_not_found`.
 pub fn resolve_current(call: &mut Call, caller: Option<&str>) -> Result<(), ErrorBody> {
-    if !TARGETED.contains(&call.method) {
-        return Ok(());
-    }
-    let Some(id) = call.params.get_mut("id").filter(|id| *id == CURRENT) else {
-        return Ok(());
+    let selectors: Vec<&mut Value> = if TARGETED.contains(&call.method) {
+        call.params.get_mut("id").into_iter().collect()
+    } else if TARGETED_ALL.contains(&call.method) {
+        match call.params.get_mut("ids") {
+            Some(Value::Array(ids)) => ids.iter_mut().collect(),
+            _ => Vec::new(),
+        }
+    } else {
+        Vec::new()
     };
-    let own = caller.ok_or_else(|| {
-        ErrorBody::new(ErrorCode::TerminalNotFound, "`current` names no terminal here")
-            .with_hint("run it inside a zookeepr terminal, or pass a terminal id")
-    })?;
-    *id = Value::String(own.to_owned());
+    for id in selectors.into_iter().filter(|id| **id == CURRENT) {
+        let own = caller.ok_or_else(|| {
+            ErrorBody::new(ErrorCode::TerminalNotFound, "`current` names no terminal here")
+                .with_hint("run it inside a zookeepr terminal, or pass a terminal id")
+        })?;
+        *id = Value::String(own.to_owned());
+    }
     Ok(())
 }
 
@@ -53,6 +62,24 @@ mod tests {
             resolve_current(&mut c, Some("t_1")).expect("resolved");
             assert_eq!(c.params, json!({"id":"t_1","text":"x"}), "{method}");
         }
+    }
+
+    #[test]
+    fn current_among_wait_ids_becomes_the_callers_terminal() {
+        // `agent wait current t_2 --until turn-end`: each selector is resolved, explicit ids stay.
+        let mut c = call("agent.wait", json!({"ids":["t_2","current"],"until":"turn-end"}));
+        resolve_current(&mut c, Some("t_1")).expect("resolved");
+        assert_eq!(c.params, json!({"ids":["t_2","t_1"],"until":"turn-end"}));
+        let mut c = call("agent.wait", json!({"ids":["current"]}));
+        let err = resolve_current(&mut c, None).expect_err("no caller");
+        assert_eq!(err.code, ErrorCode::TerminalNotFound);
+        let mut c = call("agent.wait", json!({"ids":["t_2"]}));
+        resolve_current(&mut c, None).expect("explicit ids need no caller");
+        assert_eq!(c.params, json!({"ids":["t_2"]}));
+        // `ids` is only a selector list for `agent.wait`.
+        let mut c = call("terminal.read", json!({"ids":["current"]}));
+        resolve_current(&mut c, Some("t_1")).expect("untouched");
+        assert_eq!(c.params, json!({"ids":["current"]}));
     }
 
     #[test]
