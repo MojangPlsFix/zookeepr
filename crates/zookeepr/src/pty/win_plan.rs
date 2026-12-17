@@ -331,6 +331,91 @@ pub fn in_front(root: u32, procs: &[ProcInfo]) -> u32 {
         .map_or(root, |proc| proc.pid)
 }
 
+/// The processes to put back into a terminal's job. A packaged app's children (pwsh from the Store) start outside
+/// every job: the desktop app runtime lets them leave even a job that forbids breakaway. `packaged` are the job's
+/// packaged members (pid, start time), `members` all its pids, `entries` every live process (pid, parent), and
+/// `started` a process's start time. A stray is a non-member whose parent is a packaged member or a stray, started
+/// no earlier than that parent (an older one is the child of an earlier process with the same id). A program that
+/// left the job on purpose (a core started in the terminal) has a parent that is not packaged and stays out.
+pub fn strays(
+    packaged: &[(u32, u64)],
+    members: &[u32],
+    entries: &[(u32, u32)],
+    mut started: impl FnMut(u32) -> Option<u64>,
+) -> Vec<u32> {
+    let mut parents: Vec<(u32, u64)> = packaged.to_vec();
+    let mut out = Vec::new();
+    let mut seen: Vec<u32> = members.to_vec();
+    let mut grew = true;
+    while grew {
+        grew = false;
+        for &(pid, parent) in entries {
+            if seen.contains(&pid) {
+                continue;
+            }
+            let Some(&(_, parent_started)) = parents.iter().find(|(p, _)| *p == parent) else {
+                continue;
+            };
+            seen.push(pid);
+            if let Some(at) = started(pid).filter(|at| *at >= parent_started) {
+                parents.push((pid, at));
+                out.push(pid);
+                grew = true;
+            }
+        }
+    }
+    out
+}
+
+/// The terminals the adoption warden looks after ([`strays`]): only those whose program is packaged, so the
+/// warden runs only while one of them lives and never wakes otherwise.
+pub struct Warden<T> {
+    watched: Vec<T>,
+    running: bool,
+}
+
+impl<T> Warden<T> {
+    pub const fn new() -> Warden<T> {
+        Warden {
+            watched: Vec::new(),
+            running: false,
+        }
+    }
+
+    /// Adds a terminal if its program is `packaged`; `true` when the warden must start.
+    pub fn watch(&mut self, terminal: T, packaged: bool) -> bool {
+        if !packaged {
+            return false;
+        }
+        self.watched.push(terminal);
+        !std::mem::replace(&mut self.running, true)
+    }
+
+    /// One round: drops the terminals that are gone (`live` gives `None`) and returns the others, or `None` when
+    /// none is left and the warden must stop.
+    pub fn round<U>(&mut self, live: impl Fn(&T) -> Option<U>) -> Option<Vec<U>> {
+        let mut out = Vec::new();
+        self.watched.retain(|terminal| match live(terminal) {
+            Some(terminal) => {
+                out.push(terminal);
+                true
+            }
+            None => false,
+        });
+        if out.is_empty() {
+            self.running = false;
+            return None;
+        }
+        Some(out)
+    }
+}
+
+impl<T> Default for Warden<T> {
+    fn default() -> Warden<T> {
+        Warden::new()
+    }
+}
+
 /// The short program name of an image path: its file name without a `.exe` suffix (`C:\x\pwsh.exe` → `pwsh`).
 pub fn program_name(image: &str) -> &str {
     let file = image.rsplit(['\\', '/']).next().unwrap_or(image);

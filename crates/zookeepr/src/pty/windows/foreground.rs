@@ -26,39 +26,46 @@ use super::win_plan::ProcInfo;
 use super::{Foreground, check, raw, win_plan};
 
 /// The terminal's program `root` and the live processes that name it as their parent, from a snapshot of every
-/// process: not only its job's, since a packaged app's children (pwsh from the Store) break away from the job.
+/// process: not only its job's, since a packaged app's children (pwsh from the Store) start outside the job.
 pub(super) fn family(root: u32) -> Vec<ProcInfo> {
     let Some(info) = proc_info(root) else {
         return Vec::new();
     };
     let mut procs = vec![info];
+    procs.extend(
+        processes()
+            .into_iter()
+            .filter(|&(pid, parent)| parent == root && pid != root)
+            .filter_map(|(pid, _)| proc_info(pid)),
+    );
+    procs
+}
+
+/// Every live process as (pid, parent pid), from one snapshot; empty when no snapshot can be taken.
+pub(super) fn processes() -> Vec<(u32, u32)> {
     // SAFETY: a process snapshot; a valid result is a new handle owned below.
     let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
     if snapshot == INVALID_HANDLE_VALUE {
-        return procs;
+        return Vec::new();
     }
     // SAFETY: as above.
     let snapshot = unsafe { owned(snapshot) };
     // SAFETY: an all-zero PROCESSENTRY32W is valid; `dwSize` is set before use.
     let mut entry: PROCESSENTRY32W = unsafe { zeroed() };
     entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+    let mut all = Vec::new();
     // SAFETY: a valid snapshot handle and a writable entry whose `dwSize` is set.
     let mut more = unsafe { Process32FirstW(raw(&snapshot), &raw mut entry) };
     while more != 0 {
-        if entry.th32ParentProcessID == root
-            && entry.th32ProcessID != root
-            && let Some(child) = proc_info(entry.th32ProcessID)
-        {
-            procs.push(child);
-        }
+        all.push((entry.th32ProcessID, entry.th32ParentProcessID));
         // SAFETY: as for Process32FirstW.
         more = unsafe { Process32NextW(raw(&snapshot), &raw mut entry) };
     }
-    procs
+    all
 }
 
 /// An open process handle.
-fn open(pid: u32, access: u32) -> io::Result<OwnedHandle> {
+pub(super) fn open(pid: u32, access: u32) -> io::Result<OwnedHandle> {
     // SAFETY: plain call; a non-null result is a new handle owned only here.
     let handle = unsafe { OpenProcess(access, 0, pid) };
     if handle.is_null() {
@@ -97,7 +104,7 @@ fn image_path(process: &OwnedHandle) -> io::Result<String> {
     Ok(String::from_utf16_lossy(&path[..len as usize]))
 }
 
-fn proc_info(pid: u32) -> Option<ProcInfo> {
+pub(super) fn proc_info(pid: u32) -> Option<ProcInfo> {
     let process = open(pid, PROCESS_QUERY_LIMITED_INFORMATION).ok()?;
     let basic = basic_info(&process).ok()?;
     let mut times = [FILETIME {
