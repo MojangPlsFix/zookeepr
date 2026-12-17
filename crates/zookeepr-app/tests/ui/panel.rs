@@ -599,3 +599,35 @@ fn ac_panel_32_restore_clamps_a_hand_edited_width() {
         },
     );
 }
+
+/// AC-PANEL-30: the `c3-main` frame against its approved baseline; advisory until the baseline is approved.
+#[test]
+fn ac_panel_30_c3_main_golden() {
+    case(
+        "ac_panel_30_c3_main_golden",
+        Some("AC-PANEL-30"),
+        "c3-main",
+        "golden",
+        || {
+            let shot = crate::harness::Scenario::new("c3-main").render();
+            assert!(shot.has_id("panel"), "the panel is what the golden shows");
+            shot.golden();
+        },
+    );
+}
+
+/// AC-PANEL-31: the `c3-filter` frame against its approved baseline; advisory until the baseline is approved.
+#[test]
+fn ac_panel_31_c3_filter_golden() {
+    case(
+        "ac_panel_31_c3_filter_golden",
+        Some("AC-PANEL-31"),
+        "c3-filter",
+        "golden",
+        || {
+            let shot = crate::harness::Scenario::new("c3-filter").render();
+            assert!(shot.has_id("panel"), "the panel is what the golden shows");
+            shot.golden();
+        },
+    );
+}

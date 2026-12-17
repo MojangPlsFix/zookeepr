@@ -752,3 +752,20 @@ fn ac_tabs_17_collapsed_label_precedes_tabs() {
         },
     );
 }
+
+/// AC-TABS-19: the `c3-collapsed` frame (900×700, panel collapsed) against its approved baseline; advisory until the
+/// baseline is approved.
+#[test]
+fn ac_tabs_19_c3_collapsed_golden() {
+    case(
+        "ac_tabs_19_c3_collapsed_golden",
+        Some("AC-TABS-19"),
+        "c3-collapsed",
+        "golden",
+        || {
+            let shot = crate::harness::Scenario::new("c3-collapsed").render();
+            assert!(!shot.has_id("panel"), "the panel is collapsed in the golden");
+            shot.golden();
+        },
+    );
+}

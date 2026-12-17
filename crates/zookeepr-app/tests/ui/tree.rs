@@ -783,3 +783,19 @@ fn ac_tree_17_reorder_reaches_the_core_and_moves_the_rows() {
         },
     );
 }
+
+/// AC-TREE-23: the `c3-keyboard` frame against its approved baseline; advisory until the baseline is approved.
+#[test]
+fn ac_tree_23_c3_keyboard_golden() {
+    case(
+        "ac_tree_23_c3_keyboard_golden",
+        Some("AC-TREE-23"),
+        "c3-keyboard",
+        "golden",
+        || {
+            let shot = Scenario::new("c3-keyboard").render();
+            assert!(shot.has_id("panel"), "the panel is what the golden shows");
+            shot.golden();
+        },
+    );
+}
