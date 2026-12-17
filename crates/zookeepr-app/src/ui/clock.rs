@@ -31,7 +31,6 @@ impl WallClock {
     /// which it moves only with `advance_clock`. False on a real dispatcher, which keeps the system clock.
     #[cfg(feature = "ui-test")]
     pub fn set_test_now(cx: &gpui::App, at: SystemTime) -> bool {
-        use gpui::PlatformDispatcher as _;
         match cx.background_executor().dispatcher().as_test() {
             Some(test) => {
                 test.scheduler().clock().set_utc_now(at);
