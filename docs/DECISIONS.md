@@ -230,6 +230,10 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
   the most urgent tab (a blocked agent, then a working agent, then a program in front of a shell), and its confirm
   forces past the guard. The daemon refuses `worktree.hide` and `worktree.remove` with `busy` while an agent in the
   worktree displays `working` or `blocked`, unless `force` (`worktree.remove`: `stop_busy`, checked after git's guards; `worktree remove --force` sets it and also discards changes).
+- **Titles drop status glyphs; closing a tab picks a neighbour** (implementer defaults under the delegation above, from
+  the user's Windows test): every list that shows a terminal's title (tabs, Attention, Agents, Go to session) shows the
+  sanitized OSC title, which drops the harness spinner glyphs (`✢ ✳ ✶ ✻ ✽`, Braille, a leading `·`). Closing the visible
+  tab shows the tab that took its place (the right neighbour), else the left one, not the first.
 - **Badges of an environment that is not connected** (accepted default under the delegation above): a disconnected
   or stopped environment shows no attention badge, since the state of its cached agents is unknown; the window
   title's count is the sum of the rail badges (AC-RAIL-07, AC-NOTIF-10).
