@@ -575,6 +575,14 @@ fn early_exit_retried_after_backoff() {
     wait_state(&inst, &t, json!({"type":"backoff"}));
     assert_eq!(record(&inst, &t)["retry"]["failures"], 1);
     assert_eq!(launches(&inst, &t).len(), 2);
+    // The failed attempt is not the agent's end: `agent wait` keeps waiting (here, to its timeout).
+    wait_for("the failed exit", PATIENCE, || (!running(&inst, &t)).then_some(()));
+    let waited = ok(&inst, &["agent", "wait", &t, "--until", "turn-end", "--timeout", "0"]);
+    assert_eq!(
+        (&waited["timed_out"], waited.get("reason")),
+        (&json!(true), None),
+        "{waited}"
+    );
     // Waiting to come back is pending work, and every banner lists it.
     let reply = call(&inst, "core.restart", json!({"if_idle": true}));
     assert!(
@@ -608,6 +616,8 @@ fn exhausted_retries_resume_on_demand_as_a_fresh_attempt() {
     let inst = failing_resumes(5);
     let (t, u) = spawn_claude(&inst);
     crash(&inst);
+    let mut app = TestApp::connect(inst.home());
+    app.subscribe();
     let failures = || record(&inst, &t)["retry"]["failures"].as_u64();
     wait_for("the first failure", PATIENCE, || (failures() == Some(1)).then_some(()));
     for (n, delay) in [(2, 1_500), (3, 3_000), (4, 6_000), (5, 12_000)] {
@@ -619,6 +629,15 @@ fn exhausted_retries_resume_on_demand_as_a_fresh_attempt() {
     wait_state(&inst, &t, json!({"type":"stopped","reason":"resume_failed"}));
     wait_for("the last exit", PATIENCE, || (!running(&inst, &t)).then_some(()));
     assert_eq!(launches(&inst, &t).len(), 6, "every retry launched");
+    // AC-STATE-15: the ended tab says why, on its exit's upsert and on a relist.
+    let failed = json!({"type":"stopped","reason":"resume_failed"});
+    app.until("the exit upsert", |a| {
+        a.events.iter().any(|e| {
+            matches!(&e.body, EventBody::Upsert { value, .. } if value["id"] == t.as_str() && value["state"] == failed)
+        })
+    });
+    assert_eq!(listed(&inst, &t)["state"], failed);
+    drop(app);
     let resumed = ok(&inst, &["agent", "resume", &t]);
     assert_eq!(resumed["running"], true);
     let launch = wait_for("the resume", PATIENCE, || launches(&inst, &t).get(6).cloned());

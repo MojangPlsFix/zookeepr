@@ -713,9 +713,9 @@ fn terminal(
             result(request, agent_verbs::send(shared, &params))
         }),
         TermOp::AgentOutput(params) => reply(queue, result(request, agent_verbs::output(shared, &params))),
-        // Off the reader: a waiter blocks until the turn ends or its timeout.
+        // Off the reader: a waiter blocks until the turn ends, its timeout or its client leaves.
         TermOp::AgentWait(params) => offload(id, request, queue, shared, move |shared| {
-            result(request, agent_verbs::wait(shared, &params))
+            result(request, agent_verbs::wait(shared, id, &params))
         }),
         // Off the reader: an agent's resume plan may wait for the login shell's PATH.
         TermOp::Resume(params) => offload(id, request, queue, shared, move |shared| {

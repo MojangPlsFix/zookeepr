@@ -105,8 +105,9 @@ impl Sink for Report {
         self.host.publish(&EventBody::InputRejected(rejected));
     }
 
-    /// The exit is on disk before it is announced (AC-PERSIST-15). A failed early resume attempt is `backoff`
-    /// (or `stopped{resume_failed}`) with its retry count instead; any other end clears the retry count. The
+    /// The exit is on disk before it is announced (AC-PERSIST-15), and the announcement carries the record's
+    /// stored state. A failed early resume attempt is `backoff` (or `stopped{resume_failed}`) with its retry count
+    /// instead; any other end clears the retry count. The
     /// record's status ends before the exit is announced, so once the info holds the exit this sink touches the
     /// record no more (a resume may then replace the terminal); the retry is scheduled after that, only once the
     /// record holds it, and only for this launch (never for its replacement).
@@ -145,9 +146,12 @@ impl Sink for Report {
             tracing::error!(%terminal, error = %err.message, "cannot record the exit");
         }
         self.status(terminal, Event::Exited);
+        // What the record holds now: this end, or the user stop that kept its own.
+        let stored = self.records.terminals().into_iter().find(|rec| rec.id == *terminal);
         {
             let mut info = lock(&self.info);
             info.exit = Some(exit);
+            info.state = stored.map(|rec| rec.state);
             if !info.removed {
                 self.host.publish(&upsert(&record(terminal, &info, &self.facts)));
             }

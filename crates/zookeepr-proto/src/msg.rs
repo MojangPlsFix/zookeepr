@@ -583,8 +583,9 @@ pub struct TerminalInfo {
     /// The agent status as the `status` event carries it; absent until the program first reports one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<StatusView>,
-    /// The record's state while no program of this run backs it (`pending`, `backoff`, `lost`, `stopped`, `exited`);
-    /// absent while the terminal runs. The app tells a resuming terminal and a failed resume from it.
+    /// The record's state while no program of this run backs it (`pending`, `backoff`, `lost`, `stopped`, `exited`),
+    /// also once the program of an ended tab exited (`backoff` after a failed resume attempt, `stopped{resume_failed}`
+    /// after the last); absent while the terminal runs. The app tells a resuming terminal and a failed resume from it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<TermState>,
 }

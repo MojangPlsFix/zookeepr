@@ -9,6 +9,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `agent wait` no longer misses a turn end that is over before it looks (a short blocked spell, an exit followed by
+  a resume), no longer returns `interrupted` or `cleared` for an earlier turn, keeps waiting on an agent whose
+  resume is retrying instead of answering `exited`, accepts `current` among its terminals, and stops when its caller
+  goes away. `--timeout` is capped at 600 s.
+- A tab whose resume retries ran out shows `Could not resume` as soon as its last attempt exits; before, it showed
+  an ordinary exit.
 - A tab whose program starts again under the same id (an agent's early-exit retry, `agent resume` of an exited tab)
   shows the new program's output and takes keystrokes again; before, the visible tab stayed a dead screen. Keys
   typed while it attaches again wait for its first paint instead of being dropped.

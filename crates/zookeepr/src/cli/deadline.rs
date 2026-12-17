@@ -4,6 +4,8 @@
 
 use std::time::Duration;
 
+use zookeepr_proto::agent::WAIT_TIMEOUT_MAX_S;
+
 use super::args::{Call, WAIT_TIMEOUT_S};
 
 /// The deadline of a method with no override.
@@ -11,7 +13,7 @@ pub const DEFAULT_DEADLINE: Duration = Duration::from_secs(10);
 
 /// The CLI deadline of `call`. `worktree create`: fetch 10 s + add 600 s and margin; `worktree remove`: dirty check
 /// 30 s + terminal exit 10 s + remove 600 s + branch 10 s and margin; `core restart` 30 s; `agent wait`: its
-/// `--timeout` + 5 s.
+/// `--timeout` (at most the daemon's cap) + 5 s.
 pub fn deadline_for(call: &Call) -> Duration {
     match call.method {
         "worktree.create" => Duration::from_secs(900),
@@ -19,7 +21,7 @@ pub fn deadline_for(call: &Call) -> Duration {
         "core.restart" => Duration::from_secs(30),
         "agent.wait" => {
             let wait = call.params["timeout_s"].as_u64().unwrap_or(WAIT_TIMEOUT_S);
-            Duration::from_secs(wait.saturating_add(5))
+            Duration::from_secs(wait.min(WAIT_TIMEOUT_MAX_S) + 5)
         }
         _ => DEFAULT_DEADLINE,
     }

@@ -12,7 +12,7 @@ use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::TermState;
 use zookeepr_proto::msg::{EventBody, RecordKind, TerminalClosed, TerminalTarget};
 
-use super::{Entry, Session, Terminals, dormant, lock, not_found, not_running, upsert};
+use super::{Entry, Session, Terminals, dormant, lock, not_found, not_running, record, upsert};
 use crate::core::lifecycle::STOPPED_BY_USER;
 use crate::term::ExitWait;
 use crate::term::control::{self, Kill};
@@ -59,9 +59,7 @@ impl Terminals {
             }
             Kill::StopRetrying => {
                 self.cancel_retry(id);
-                if let Some(rec) = self.persisted(id) {
-                    self.host.publish(&upsert(&dormant(&rec, &self.facts)));
-                }
+                self.state_changed(id);
                 Ok(())
             }
             Kill::NotRunning if entry.is_none() && decided.is_none() => Err(not_found(id)),
@@ -152,6 +150,27 @@ impl Terminals {
             }
             thread::sleep(DISCARD_POLL);
         }
+    }
+
+    /// The record of `id` changed state while no program of this run backs it (a resume launch failed or was
+    /// stopped, its retries were stopped): its `upsert` (of the ended tab, else of the record) says so.
+    pub fn state_changed(&self, id: &TerminalId) {
+        let Some(rec) = self.persisted(id) else {
+            return;
+        };
+        let record = match self.find(id) {
+            Ok(entry) => {
+                let mut info = lock(&entry.info);
+                // A running program's record shows its state when it ends; a closed tab shows nothing.
+                if info.exit.is_none() || info.removed {
+                    return;
+                }
+                info.state = Some(rec.state);
+                record(&entry.id, &info, &self.facts)
+            }
+            Err(_) => dormant(&rec, &self.facts),
+        };
+        self.host.publish(&upsert(&record));
     }
 
     fn publish_removed(&self, id: &TerminalId) {
