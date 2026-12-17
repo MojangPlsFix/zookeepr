@@ -130,7 +130,17 @@ impl Usage {
         let now = self.host.wall_ms();
         let mut ack = None;
         match msg {
-            Msg::Watch(watched) => self.lock().sched.set_watched(watched, now),
+            Msg::Watch(watched) => {
+                let changed = {
+                    let mut inner = self.lock();
+                    let changed = inner.sched.watched() != watched;
+                    inner.sched.set_watched(watched, now);
+                    changed
+                };
+                if changed {
+                    tracing::info!(watched, "usage: the app {} this environment", watch_verb(watched));
+                }
+            }
             Msg::Switches(switches) => self.lock().sched.set_switches(switches),
             Msg::Wake => {}
             Msg::Sync(done) => ack = Some(done),
@@ -168,6 +178,11 @@ impl Usage {
             self.lock().sched.end_flight(provider);
         }
     }
+}
+
+/// How the log names a watch transition (tests wait for it before they move the clock).
+const fn watch_verb(watched: bool) -> &'static str {
+    if watched { "watches" } else { "stopped watching" }
 }
 
 fn run(weak: &Weak<Usage>, rx: &mpsc::Receiver<Msg>) {

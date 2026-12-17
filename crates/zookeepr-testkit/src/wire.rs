@@ -447,6 +447,30 @@ impl TestApp {
         }
     }
 
+    /// Request `m` of a long operation → `(its op id, its final reply)`; a reply without the `op` progress frame
+    /// first has no op id.
+    #[track_caller]
+    pub fn call_op(&mut self, m: &str, p: Value) -> (Option<String>, Reply) {
+        match self.call(m, p) {
+            Reply::Op(op) => {
+                let id = self.next_id;
+                let deadline = Instant::now() + PATIENCE;
+                loop {
+                    let left = deadline.saturating_duration_since(Instant::now());
+                    let item = self
+                        .next(left)
+                        .unwrap_or_else(|| panic!("{m}: no final reply within {PATIENCE:?}"));
+                    match self.handle(item) {
+                        Ok(Some(DaemonMsg::Response(r))) if r.id == id => return (Some(op.to_string()), r.reply),
+                        Ok(_) => {}
+                        Err(err) => panic!("{m}: {err}"),
+                    }
+                }
+            }
+            reply => (None, reply),
+        }
+    }
+
     /// `events.subscribe` → the snapshot; events follow into [`TestApp::events`].
     pub fn subscribe(&mut self) -> Value {
         self.ok("events.subscribe", json!({}))

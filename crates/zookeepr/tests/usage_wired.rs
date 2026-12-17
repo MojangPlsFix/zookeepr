@@ -60,10 +60,12 @@ fn readings_are_served_only_for_an_enabled_provider_while_watched() {
     creds(&home);
     let fixture = Arc::new((0..20).fold(Fixture::new(), |f, _| f.reply(Ok(reply()))));
     let server = home.serve_daemon();
-    // Isolated mode keeps outbound calls off unless `ZOOKEEPR_ALLOW_NETWORK=1`.
+    // Isolated mode keeps outbound calls off unless `ZOOKEEPR_ALLOW_NETWORK=1`: its providers watch no credential.
     let off = Plan::of(&home.layout, false, None);
     let transport: Arc<dyn Transport> = fixture.clone();
-    assert!(providers(&off, &transport).is_empty());
+    let offline = providers(&off, &transport);
+    assert_eq!(offline.len(), 3);
+    assert!(offline.iter().all(|p| p.credential_files().is_empty()));
     let plan = Plan::of(&home.layout, false, Some("1"));
     server.register_usage(providers(&plan, &transport));
 

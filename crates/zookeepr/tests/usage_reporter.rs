@@ -1,7 +1,7 @@
 //! The Claude statusline injection and reporter against a real daemon with the fake harnesses (M4.Q10, Q11,
-//! INT-14; AC-USE-01, -02, -04, -06, -07): the `--settings` argv of a spawn, a chained user statusline, user
-//! files left alone, and a reporter post that reaches `usage.claude_statusline` and becomes `usage.changed`.
-//! Helpers come from `just e2e-build`.
+//! INT-14; AC-USE-01, -02, -04, -06, -07, -08, -09, -10, -46): the `--settings` argv of a spawn, a chained user
+//! statusline, user and repository files left alone and never run, and a reporter post that reaches
+//! `usage.claude_statusline` and becomes `usage.changed`. Helpers come from `just e2e-build`.
 #![cfg(all(feature = "test-hooks", target_os = "linux"))]
 
 use std::fs;
@@ -153,9 +153,15 @@ fn injection_never_touches_user_settings() {
 
 /// `zookeepr usage report-claude` with `stdin`, as a statusline in terminal [`TERMINAL`]; returns its stdout.
 fn report(inst: &Instance, args: &[&str], stdin: &[u8]) -> Vec<u8> {
+    report_env(inst, args, stdin, &[])
+}
+
+/// [`report`] with extra variables.
+fn report_env(inst: &Instance, args: &[&str], stdin: &[u8], env: &[(&str, &Path)]) -> Vec<u8> {
     let mut cmd: Command = inst.command(inst.zookeepr());
     cmd.args(["usage", "report-claude"])
         .args(args)
+        .envs(env.iter().copied())
         .env("ZOOKEEPR_TERMINAL_ID", TERMINAL)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -188,14 +194,75 @@ fn reporter_posts_and_daemon_emits_changed() {
 }
 
 #[test]
-fn chain_output_is_the_users_byte_for_byte() {
-    let inst = instance();
+fn chain_output_byte_identical() {
     let coded = "cHJpbnRmICdteS1saW5lXG4nOyB3YyAtYw=="; // printf 'my-line\n'; wc -c
-    let out = report(&inst, &["--chain", coded], LIMITS.as_bytes());
-    assert_eq!(out, format!("my-line\n{}\n", LIMITS.len()).into_bytes());
-    // Input without rate limits sends nothing and the chain still runs.
-    let out = report(&inst, &["--chain", coded], b"{}");
-    assert_eq!(out, b"my-line\n2\n");
+    // With the daemon up and with none to reach: the chained command's stdout, its stdin the reporter's own.
+    for inst in [instance(), Instance::builder().build()] {
+        let out = report(&inst, &["--chain", coded], LIMITS.as_bytes());
+        assert_eq!(out, format!("my-line\n{}\n", LIMITS.len()).into_bytes());
+        // Input without rate limits sends nothing and the chain still runs.
+        let out = report(&inst, &["--chain", coded], b"{}");
+        assert_eq!(out, b"my-line\n2\n");
+    }
+}
+
+#[test]
+fn repo_statusline_sentinel_never_executed() {
+    let inst = instance();
+    let cwd = project(&inst);
+    let marker = inst.path("test/sentinel-ran");
+    let sentinel = inst.path("test/sentinel.sh");
+    fs::write(&sentinel, format!("#!/bin/sh\ntouch '{}'\n", marker.display())).unwrap();
+    fs::set_permissions(
+        &sentinel,
+        <fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o755),
+    )
+    .unwrap();
+    let repo_line = format!(
+        r#"{{"statusLine":{{"type":"command","command":"{}"}}}}"#,
+        sentinel.display()
+    );
+    fs::create_dir_all(cwd.join(".claude")).unwrap();
+    for name in ["settings.json", "settings.local.json"] {
+        fs::write(cwd.join(".claude").join(name), &repo_line).unwrap();
+    }
+    let repo_files = snapshot(&cwd.join(".claude"));
+    // Repository statuslines only: no injection at all.
+    let argv = spawn(&inst, &cwd);
+    assert!(!argv.iter().any(|a| a == "--settings"), "{argv:?}");
+    // A user statusline "U" as well: the repository's still wins (AC-USE-01), and if anything were injected it
+    // would chain "U" only; the repository command never appears.
+    let chain = "cHJpbnRmIFU="; // printf U
+    fs::write(
+        claude_dir(&inst).join("settings.json"),
+        r#"{"statusLine":{"type":"command","command":"printf U"}}"#,
+    )
+    .unwrap();
+    let argv = spawn(&inst, &cwd);
+    if argv.iter().any(|a| a == "--settings") {
+        let setting: Value = serde_json::from_str(settings_arg(&argv)).unwrap();
+        let command = setting["statusLine"]["command"].as_str().unwrap();
+        assert_eq!(
+            command.split_once(" --chain ").map(|c| c.1),
+            Some(chain),
+            "the user's `printf U` only"
+        );
+    }
+    let path = sentinel.to_string_lossy();
+    assert!(!argv.iter().any(|a| a.contains(path.as_ref())), "{argv:?}");
+    // The reporter, with and without the chain, runs only what it was given.
+    assert_eq!(report(&inst, &["--chain", chain], LIMITS.as_bytes()), b"U");
+    assert!(report(&inst, &[], LIMITS.as_bytes()).is_empty());
+    assert!(!marker.exists(), "the repository statusline ran");
+    assert!(
+        !inst.core_log().contains(path.as_ref()),
+        "the repository command reached core.log"
+    );
+    assert_eq!(
+        snapshot(&cwd.join(".claude")),
+        repo_files,
+        "the repository settings are untouched"
+    );
 }
 
 #[test]
@@ -226,7 +293,35 @@ fn reporter_throttle_stamp_in_instance_layout() {
 }
 
 #[test]
-fn reporter_edge_inputs_and_no_daemon_are_silent() {
+fn reporter_edge_inputs_send_nothing() {
+    let inst = Instance::builder().build();
+    let socket = inst.path("test/watch.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let big = format!(
+        r#"{{"rate_limits":{{"five_hour":{{"used_percentage":1}}}},"pad":"{}"}}"#,
+        "a".repeat(1 << 20)
+    );
+    let env = [("ZOOKEEPR_SOCKET", socket.as_path())];
+    for input in [&b"{\"x\":1}"[..], big.as_bytes(), b"not json \"rate_limits\"", b""] {
+        assert!(report_env(&inst, &[], input, &env).is_empty());
+        let accepted = listener.accept();
+        assert!(
+            accepted
+                .as_ref()
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::WouldBlock),
+            "{:?}: the reporter connected",
+            String::from_utf8_lossy(&input[..input.len().min(40)])
+        );
+    }
+    // The same listener does see a valid post: the checks above could have failed.
+    report_env(&inst, &[], LIMITS.as_bytes(), &env);
+    listener.set_nonblocking(false).unwrap();
+    assert!(listener.accept().is_ok(), "a valid post connects");
+}
+
+#[test]
+fn reporter_without_daemon_is_silent_and_never_spawns() {
     let inst = Instance::builder().build();
     let big = format!(
         r#"{{"rate_limits":{{"five_hour":{{"used_percentage":1}}}},"pad":"{}"}}"#,

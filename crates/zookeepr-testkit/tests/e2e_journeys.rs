@@ -71,3 +71,7 @@ mod e2e_33_paths;
 mod e2e_34_layout;
 #[path = "journeys/keys_steps.rs"]
 mod keys_steps;
+
+// batch M4.X1: usage (E2E-10).
+#[path = "journeys/e2e_10.rs"]
+mod e2e_10;

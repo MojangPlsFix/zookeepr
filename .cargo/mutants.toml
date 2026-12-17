@@ -85,6 +85,7 @@ exclude_globs = [                      # out of scope (D18a); exclusion wins ove
   "crates/zookeepr/src/skill/sys.rs",      # IO shell: SKILL.md read, no-replace publish, verified exchange/move and delete; decisions live in skill/mod.rs
   "crates/zookeepr/src/usage/inject_sys.rs", # IO shell: settings file reads, current exe; rules live in usage/inject.rs
   "crates/zookeepr/src/usage/reporter_sys.rs", # IO shell: stdin, chained command, stamp, post to the daemon; rules live in usage/reporter.rs
+  "crates/zookeepr/src/usage/fixture_sys.rs", # compiled only with `test-hooks` (the fixture transport of the e2e tests); the mutation suite builds without it
   "crates/zookeepr/src/usage/scheduler_sys.rs", # IO shell: the scheduler thread (recv_timeout) and fetch workers; decisions live in usage/scheduler.rs
   "crates/zookeepr/src/usage/shell.rs",    # IO shell: sequences usage/ decisions, publishes, writes usage.json; decisions live in usage/{merge,manual,state,persist}.rs
   "crates/zookeepr-app/src/wsl_sys.rs",    # registry and wsl.exe IO (Windows)
@@ -112,4 +113,5 @@ exclude_re = [                         # out-of-scope code inside in-scope files
   "<impl Debug for .*>::fmt",              # formatting only, no behaviour contract
   "replace sys_[a-z0-9_]+ ",               # thin syscall wrappers named `sys_*` (platform code is otherwise confined to pty/ and ipc/platform/)
   "replace discover_app ",                 # wsl.rs IO shell over SystemHost (Windows only); constant empty elsewhere, logic lives in discover/rail_distros
+  "replace <impl UsageProvider for Offline>::credential_files ",  # equivalent mutant: an offline provider watches no file, so `vec![]` is its body
 ]

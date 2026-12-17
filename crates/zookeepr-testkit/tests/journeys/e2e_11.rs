@@ -1,5 +1,5 @@
-//! E2E-11 · Managed-terminal CLI without a reachable socket (M1: `zookeepr project list`; M3: `zookeepr status`; the
-//! usage reporter joins in M4). Each case runs as a command line typed into a real terminal and through
+//! E2E-11 · Managed-terminal CLI without a reachable socket (M1: `zookeepr project list`; M3: `zookeepr status`; M4:
+//! the usage reporter with no daemon). Each case runs as a command line typed into a real terminal and through
 //! `Cli::managed` with that terminal's environment. Windows runs cases 1, 2 and 4 (no mode-000 directory there),
 //! typed into a PowerShell tab.
 
@@ -135,6 +135,32 @@ zk_journey! {
         }
         drop(app);
         inst.assert_sentinels_untouched();
+
+        let quiet = j.instance(|b| b);
+        j.step("the statusline reporter with no daemon is silent and starts none", &["AC-CORE-53", "AC-USE-10"], || {
+            let limits = r#"{"rate_limits":{"five_hour":{"used_percentage":1}}}"#;
+            for input in ["{}", limits] {
+                let mut cmd = quiet.command(quiet.zookeepr());
+                cmd.args(["usage", "report-claude"])
+                    .env("ZOOKEEPR_TERMINAL_ID", "t_00000001")
+                    .stdin(std::process::Stdio::piped())
+                    .stdout(std::process::Stdio::piped())
+                    .stderr(std::process::Stdio::piped());
+                let started = std::time::Instant::now();
+                let mut child = cmd.spawn().expect("run the reporter");
+                std::io::Write::write_all(&mut child.stdin.take().expect("stdin"), input.as_bytes()).expect("stdin");
+                let out = child.wait_with_output().expect("the reporter ends");
+                let took = started.elapsed();
+                assert!(out.status.success(), "{input}: {:?}", out.status);
+                assert!(out.stdout.is_empty() && out.stderr.is_empty(), "{input}: {out:?}");
+                assert!(took < std::time::Duration::from_millis(200), "{input}: took {took:?}");
+            }
+            assert!(quiet.serve_processes().is_empty(), "no core serve for <h>");
+            assert_eq!(socket_kind(quiet.socket()), None, "no socket");
+            for path in [quiet.layout().core_lock(), quiet.layout().spawn_lock()] {
+                assert!(!path.exists(), "{} exists", path.display());
+            }
+        });
 
         let control = j.instance(|b| b);
         j.step("control: unmanaged over a missing socket autostarts exactly one daemon", &["AC-CORE-03"], || {

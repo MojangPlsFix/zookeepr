@@ -1,7 +1,8 @@
-//! E2E-17 · Isolation of a full product run — the M1 slice (M2.X4): the app, a project, a shell tab, `core restart`
-//! and app quit touch nothing outside `<h>`; every process agrees on the layout; two homes with one basename run
-//! side by side; a home with spaces and non-ASCII works end to end; the login registration lands under
-//! `<h>/autostart/` only. Worktrees, agents, skills and the usage/reporter part join with M3 and M4.
+//! E2E-17 · Isolation of a full product run (M2.X4, M4.X1): the app, a project, a shell tab, an agent of each fake
+//! harness, a usage reload (the fixture transport, Claude credentials under `<h>/providers/`) and a statusline
+//! reporter post, `core restart` and app quit touch nothing outside `<h>` and write no harness configuration; every
+//! process agrees on the layout; two homes with one basename run side by side; a home with spaces and non-ASCII
+//! works end to end; the login registration lands under `<h>/autostart/` only.
 //!
 //! On Linux every `zookeepr` process (CLI calls, the app's bridges and the daemons they start) runs under the strace
 //! fs audit (`FsAudit`); the app itself, whose stdout is its control channel, is covered by the read-only,
@@ -11,7 +12,8 @@ use std::path::Path;
 
 use serde_json::json;
 use zookeepr_testkit::app_driver::AppDriver;
-use zookeepr_testkit::{Instance, PATIENCE, TestApp, eventually, zk_journey};
+use zookeepr_testkit::usage::{CLAUDE_URL, claude_200, claude_credentials, http_calls, http_script};
+use zookeepr_testkit::{Instance, Must, PATIENCE, TestApp, eventually, wait_for, zk_journey};
 
 use super::app_steps::{connected, new_shell_tab};
 
@@ -25,14 +27,68 @@ fn add_folder(inst: &Instance, name: &str) {
         .assert_ok();
 }
 
-/// The product run of step 1 on `inst`: app, project, shell tab, `core restart`, the app's reconnect, Quit.
+/// The fake harnesses step 1 spawns.
+const HARNESSES: [&str; 4] = ["claude", "codex", "pi", "omp"];
+/// Above the fixture's 42 %, so the statusline reading is the one the app shows.
+const STATUSLINE: &str = r#"{"rate_limits":{"five_hour":{"used_percentage":63.0,"resets_at":4102444800}}}"#;
+
+/// The product run of step 1 on `inst`: app, project, shell tab, an agent of each fake harness, a usage reload and
+/// a reporter post, `core restart`, the app's reconnect, Quit.
 fn product_run(inst: &Instance) {
     let mut app = AppDriver::launch(inst);
     connected(&mut app);
-    app.add_folder_project("proj");
+    let proj = app.add_folder_project("proj");
     new_shell_tab(&mut app);
     app.type_text("echo zk-isolated\n");
     app.wait(json!({"path": "$.screen", "contains": "zk-isolated"}));
+    let mut claude_terminal = String::new();
+    for harness in HARNESSES {
+        let made = inst
+            .cli()
+            .args(["agent", "spawn", harness, "--cwd", proj.to_str().must("UTF-8")])
+            .run();
+        let t = made.assert_ok()["terminal"]["id"]
+            .as_str()
+            .must("terminal id")
+            .to_owned();
+        wait_for(&format!("the fake {harness} runs"), PATIENCE, || {
+            inst.fake()
+                .launches()
+                .into_iter()
+                .find(|l| l["env"]["ZOOKEEPR_TERMINAL_ID"] == t.as_str() && l["mode"] != "help")
+        });
+        if harness == "claude" {
+            claude_terminal = t;
+        }
+    }
+    app.action("usage.refresh");
+    app.wait(json!({"path": "$.usage.answers", "eq": 1}));
+    // The poll of the watched window may have fetched first; either way Claude went through the fixture transport.
+    assert!(
+        http_calls(inst, CLAUDE_URL) >= 1,
+        "the reload fetched Claude through the fixture transport"
+    );
+    let mut reporter = inst.command(inst.zookeepr());
+    reporter
+        .args(["usage", "report-claude"])
+        .env("ZOOKEEPR_TERMINAL_ID", &claude_terminal)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let mut child = reporter.spawn().must("run the reporter");
+    std::io::Write::write_all(&mut child.stdin.take().must("stdin"), STATUSLINE.as_bytes()).must("post");
+    let out = child.wait_with_output().must("the reporter ends");
+    assert!(
+        out.status.success() && out.stdout.is_empty() && out.stderr.is_empty(),
+        "{out:?}"
+    );
+    super::git_steps::until(&mut app, "the posted statusline reading reaches the app", |s| {
+        let readings = s["usage"]["readings"].as_array()?;
+        readings
+            .iter()
+            .any(|r| r["source"] == "claude_statusline")
+            .then_some(())
+    });
     let before = inst.daemon();
     inst.cli().args(["core", "restart"]).run().assert_ok();
     eventually("a new core serves", PATIENCE, || {
@@ -66,17 +122,31 @@ fn entries(dir: &Path) -> Vec<String> {
 zk_journey! {
     id = "E2E-17", milestone = "M2", platforms = "linux,windows", tier = "fast",
     fn e2e_17_isolation(j) {
-        let inst = j.instance(|b| b);
+        let inst = j.instance(|b| b.fake_harnesses(&HARNESSES));
         #[cfg(target_os = "linux")]
         let audit = zookeepr_testkit::FsAudit::install(&inst);
 
         j.step(
-            "a full product run touches nothing outside <h>; the isolated flags keep their defaults",
-            &["AC-ENV-11", "AC-ENV-12"],
+            "a full product run, usage and reporter included, touches nothing outside <h>; no harness configuration is \
+             written; the isolated flags keep their defaults",
+            &["AC-ENV-11", "AC-ENV-12", "AC-ENV-19", "AC-AGENT-16"],
             || {
+                claude_credentials(&inst);
+                http_script(&inst, &json!({"claude": [claude_200(42.0, 18.0)]}));
+                let providers = zookeepr_testkit::instance::fingerprint(&inst.path("providers"));
                 product_run(&inst);
+                assert_eq!(
+                    zookeepr_testkit::instance::fingerprint(&inst.path("providers")),
+                    providers,
+                    "the harness homes under <h>/providers/ are unchanged"
+                );
+                // An agent spawn resolves `$HOME` itself, never anything under it: the isolated harness lookup fences
+                // the home off (`agent::sys::fence`).
                 #[cfg(target_os = "linux")]
-                audit.assert_clean(&[inst.path("home")], &zookeepr_testkit::fs_audit::Allow::default());
+                audit.assert_clean(
+                    &[inst.path("home")],
+                    &zookeepr_testkit::fs_audit::Allow { roots: Vec::new(), exact: vec![inst.path("home")] },
+                );
                 inst.assert_sentinels_untouched();
                 let layout = inst.layout();
                 assert!(layout.is_isolated(), "{layout:?}");

@@ -112,15 +112,40 @@ fn attach_usage(server: &Server, env: &store::Env, path: PathBuf, claude_root: P
     server.attach_usage(Writer::new(env.clone(), path), file, Some(claude_root));
 }
 
-/// Hands the daemon's providers (this instance's credential roots, the real transport) to the usage scheduler.
+/// Hands the daemon's providers (this instance's credential roots, the real transport) to the usage scheduler. In a
+/// `test-hooks` build an isolated instance with a `<h>/test/http.json` script uses the fixture transport instead,
+/// which reaches no network, so its providers are registered whatever `ZOOKEEPR_ALLOW_NETWORK` says.
 fn register_usage(server: &Server, layout: &Layout) {
-    let plan = crate::usage::wire::Plan::of(
+    let mut plan = crate::usage::wire::Plan::of(
         layout,
         std::env::var_os("CLAUDE_CONFIG_DIR").is_some(),
         std::env::var("ZOOKEEPR_ALLOW_NETWORK").ok().as_deref(),
     );
-    let transport: Arc<dyn crate::usage::http::Transport> = Arc::new(crate::usage::UreqTransport::new());
+    let transport: Arc<dyn crate::usage::http::Transport> = match fixture_transport(server, layout) {
+        Some(fixture) => {
+            plan.network = true;
+            fixture
+        }
+        None => Arc::new(crate::usage::UreqTransport::new()),
+    };
     server.register_usage(crate::usage::wire::providers(&plan, &transport));
+}
+
+/// The usage fixture transport of an isolated instance whose home holds the script.
+#[cfg(feature = "test-hooks")]
+fn fixture_transport(server: &Server, layout: &Layout) -> Option<Arc<dyn crate::usage::http::Transport>> {
+    let home = layout.home.as_deref()?;
+    let fixture = crate::usage::fixture_sys::FixtureFile::of(home, server.holds())?;
+    tracing::info!(
+        "test fixture: usage requests go to {}",
+        crate::usage::fixture_sys::SCRIPT
+    );
+    Some(Arc::new(fixture))
+}
+
+#[cfg(not(feature = "test-hooks"))]
+fn fixture_transport(_: &Server, _: &Layout) -> Option<Arc<dyn crate::usage::http::Transport>> {
+    None
 }
 
 /// `workspace.json` in the state dir.

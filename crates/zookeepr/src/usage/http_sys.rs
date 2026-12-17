@@ -2,6 +2,7 @@
 
 use super::http::{MAX_BODY, MAX_REDIRECTS, Request, Response, TIMEOUT, Transport, TransportError, user_agent};
 use std::sync::Arc;
+use std::time::Duration;
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
 /// Blocking HTTPS client: 10 s deadline, no redirects, platform certificate verifier, proxy from the environment.
@@ -12,13 +13,29 @@ pub struct UreqTransport {
 impl UreqTransport {
     #[must_use]
     pub fn new() -> Self {
+        Self::build(RootCerts::PlatformVerifier, TIMEOUT)
+    }
+
+    /// The same client trusting only `roots` (DER certificates) and ending a request after `timeout`: the HTTP
+    /// client tests' local TLS server (INT-14, `tests/usage_http.rs`).
+    #[cfg(feature = "test-hooks")]
+    #[must_use]
+    pub fn trusting(roots: &[&[u8]], timeout: Duration) -> Self {
+        let certs = roots
+            .iter()
+            .map(|der| ureq::tls::Certificate::from_der(der).to_owned())
+            .collect();
+        Self::build(RootCerts::Specific(Arc::new(certs)), timeout)
+    }
+
+    fn build(roots: RootCerts, timeout: Duration) -> Self {
         let tls = TlsConfig::builder()
             .provider(TlsProvider::Rustls)
-            .root_certs(RootCerts::PlatformVerifier)
+            .root_certs(roots)
             .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
             .build();
         let config = ureq::Agent::config_builder()
-            .timeout_global(Some(TIMEOUT))
+            .timeout_global(Some(timeout))
             .max_redirects(MAX_REDIRECTS)
             .https_only(true)
             .http_status_as_error(false)

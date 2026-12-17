@@ -9,6 +9,8 @@
 //!   as starting), so a user stop, a close or `restart_if_idle` lands while the launch is under way.
 //! - `agent.wait` blocks an `agent wait` once it watches its agents and before it first looks at what changed, so
 //!   changes that are over before it looks (a short blocked spell, an exit and a resume) land meanwhile.
+//! - `usage.fetch` blocks the answer of the usage fixture transport (`usage::fixture_sys`) to a logged request, so
+//!   a manual reload lands while an automatic fetch is in flight (E2E-10, AC-USE-33).
 //!
 //! [`Holds`] itself names no point: the names, the variable and the wire method exist only with the feature, so
 //! none reaches a release binary (`just no-test-hooks`); there every hold is off.

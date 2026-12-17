@@ -1,18 +1,20 @@
 //! Which providers a daemon registers and where each reads (M4.Q8, Q9, Q12; D48, D52): the environment-local
 //! credential roots of the instance layout, handed to the three providers with the transport that reaches their
-//! hosts. Outbound calls are off in isolated mode unless enabled ([`network_allowed`]): then nothing is registered.
+//! hosts. Outbound calls are off in isolated mode unless enabled ([`network_allowed`]): then each provider is an
+//! [`Offline`] one, which reads and sends nothing and reports `unavailable` (AC-USE-43).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use zookeepr_proto::layout::{Layout, ProviderRoots};
+use zookeepr_proto::usage::{Failure, Provider, Reading, Source};
 
 use super::claude::Claude;
 use super::codex::Codex;
 use super::copilot_sys::provider as copilot_provider;
 use super::cred_fs_sys::StdFs;
 use super::http::{Transport, network_allowed};
-use super::provider::Providers;
+use super::provider::{FetchCtx, FetchError, Providers, UsageProvider};
 
 /// The machine-wide Codex config files a daemon outside isolation also checks for a rerouted usage host.
 #[cfg(unix)]
@@ -81,11 +83,42 @@ impl Plan {
     }
 }
 
-/// The providers this daemon runs: none while outbound calls are off.
+/// A provider of a daemon whose outbound calls are off (D52): it opens no credential file, sends nothing, starts
+/// no `gh`, and answers `unavailable`, so a reload still reports every provider.
+struct Offline(Provider);
+
+/// Why an [`Offline`] provider has no reading.
+const OFFLINE: &str = "Usage reads are off in an isolated instance; ZOOKEEPR_ALLOW_NETWORK=1 turns them on.";
+
+impl UsageProvider for Offline {
+    fn provider(&self) -> Provider {
+        self.0
+    }
+
+    fn credential_files(&self) -> Vec<PathBuf> {
+        Vec::new()
+    }
+
+    fn fetch(&self, _: &FetchCtx<'_>) -> Result<Reading, FetchError> {
+        let source = match self.0 {
+            Provider::Claude => Source::ClaudeOauth,
+            Provider::Codex => Source::CodexHttp,
+            Provider::Copilot => Source::CopilotGh,
+        };
+        let mut err = FetchError::new(Failure::Unavailable, source);
+        err.message = Some(OFFLINE.into());
+        Err(err)
+    }
+}
+
+/// The providers this daemon runs: [`Offline`] ones while outbound calls are off.
 #[must_use]
 pub fn providers(plan: &Plan, transport: &Arc<dyn Transport>) -> Providers {
     if !plan.network {
-        return Vec::new();
+        return Provider::ALL
+            .iter()
+            .map(|&provider| Box::new(Offline(provider)) as Box<dyn UsageProvider>)
+            .collect();
     }
     let fs = Arc::new(StdFs);
     vec![
@@ -165,14 +198,45 @@ mod tests {
     }
 
     #[test]
-    fn no_provider_runs_while_calls_are_off_and_all_three_otherwise() {
+    fn while_calls_are_off_every_provider_reports_unavailable_and_touches_nothing() {
+        let fixture = Arc::new(super::super::http::Fixture::new());
+        let transport: Arc<dyn Transport> = fixture.clone();
+        let offline = providers(&plan(false), &transport);
+        let kinds: Vec<Provider> = offline.iter().map(|p| p.provider()).collect();
+        assert_eq!(kinds, [Provider::Claude, Provider::Codex, Provider::Copilot]);
+        let switches = zookeepr_proto::msg::UsageSwitches::default();
+        let ctx = FetchCtx {
+            env: &zookeepr_proto::model::EnvId::Native,
+            now_ms: 7,
+            switches: &switches,
+            manual: true,
+        };
+        let sources = [Source::ClaudeOauth, Source::CodexHttp, Source::CopilotGh];
+        for (p, source) in offline.iter().zip(sources) {
+            assert!(
+                p.credential_files().is_empty(),
+                "{:?} watches no credential file",
+                p.provider()
+            );
+            let err = p.fetch(&ctx).unwrap_err();
+            assert_eq!(
+                (err.failure, err.source, err.auth),
+                (Failure::Unavailable, source, false)
+            );
+            assert_eq!(err.message.as_deref(), Some(OFFLINE));
+        }
+        assert!(fixture.requests().is_empty(), "nothing is sent");
+    }
+
+    #[test]
+    fn all_three_run_while_calls_are_on() {
         let transport: Arc<dyn Transport> = Arc::new(super::super::http::Fixture::new());
-        assert!(providers(&plan(false), &transport).is_empty());
         let kinds: Vec<Provider> = providers(&plan(true), &transport)
             .iter()
             .map(|p| p.provider())
             .collect();
         assert_eq!(kinds, [Provider::Claude, Provider::Codex, Provider::Copilot]);
+        assert!(!providers(&plan(true), &transport)[0].credential_files().is_empty());
     }
 
     #[test]

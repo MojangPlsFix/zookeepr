@@ -61,6 +61,10 @@ e2e_control
 # The bootstrap channel.
 test/bootstrap.toml
 
+# The usage fixture transport (its script and request log under `<h>/test/`).
+test/http.json
+http-requests.jsonl
+
 # Cargo features.
 test-hooks
 ui-test
