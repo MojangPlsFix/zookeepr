@@ -288,7 +288,8 @@ pub struct ProcInfo {
 
 /// A pseudo console has no foreground process group. What stands in for one: when the terminal's program `root`
 /// is a known shell, the newest live process it started itself (console hosts aside); otherwise, and while the
-/// shell runs nothing, `root`. A program run directly keeps its place when it starts helpers.
+/// shell runs nothing, `root`. A program run directly keeps its place when it starts helpers. A process that names
+/// `root` as its parent but is older than it was started by an earlier process with the same id.
 pub fn in_front(root: u32, procs: &[ProcInfo]) -> u32 {
     let is_shell = |name: &str| {
         let name = program_name(name).to_ascii_lowercase();
@@ -311,9 +312,13 @@ pub fn in_front(root: u32, procs: &[ProcInfo]) -> u32 {
                 | "ion"
         )
     };
-    if !procs.iter().any(|proc| proc.pid == root && is_shell(&proc.name)) {
+    let Some(born) = procs
+        .iter()
+        .find(|proc| proc.pid == root && is_shell(&proc.name))
+        .map(|proc| proc.started)
+    else {
         return root;
-    }
+    };
     let is_host = |name: &str| {
         ["conhost.exe", "OpenConsole.exe"]
             .iter()
@@ -321,7 +326,7 @@ pub fn in_front(root: u32, procs: &[ProcInfo]) -> u32 {
     };
     procs
         .iter()
-        .filter(|proc| proc.parent == root && proc.pid != root && !is_host(&proc.name))
+        .filter(|proc| proc.parent == root && proc.pid != root && proc.started >= born && !is_host(&proc.name))
         .max_by_key(|proc| proc.started)
         .map_or(root, |proc| proc.pid)
 }

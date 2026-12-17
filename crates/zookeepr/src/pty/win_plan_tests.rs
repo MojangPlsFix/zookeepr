@@ -270,6 +270,19 @@ fn the_newest_program_a_shell_started_is_in_front() {
         proc(14, 12, 5, "node.exe"),
     ];
     assert_eq!(in_front(10, &procs), 12);
+    let reused = [
+        proc(10, 1, 5, "cmd.exe"),
+        proc(11, 10, 4, "ping.exe"),
+        proc(12, 10, 6, "node.exe"),
+    ];
+    assert_eq!(
+        in_front(10, &reused),
+        12,
+        "a child of an earlier pid 10 is not the shell's"
+    );
+    assert_eq!(in_front(10, &reused[..2]), 10);
+    let same_tick = [proc(10, 1, 5, "cmd.exe"), proc(11, 10, 5, "ping.exe")];
+    assert_eq!(in_front(10, &same_tick), 11, "started in the shell's clock tick");
     let hosts_only = [proc(10, 1, 1, "cmd.exe"), proc(13, 10, 4, "CONHOST.EXE")];
     assert_eq!(in_front(10, &hosts_only), 10);
 }

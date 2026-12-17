@@ -1,8 +1,9 @@
 //! Real ConPTY tests (M1.T6, M1.X1 Windows half): the bundled ConPTY runs `cmd /c echo`, a `.cmd` found through
 //! `PATHEXT` gets hostile arguments literally (BatBadBut), Ctrl+C is the byte `0x03`, a kill closes the console and
 //! terminates the job, the kill-on-close job ends what a terminal left behind, the exit waits for the final output
-//! but not for a descendant holding the console, the job-based foreground, and `terminal.new` + `terminal.attach`
-//! through `term::registry`. Each test uses its own temp dir; waits poll in 5 ms steps up to a deadline.
+//! but not for a descendant holding the console, the foreground (also a child that left the job), and
+//! `terminal.new` + `terminal.attach` through `term::registry`. Each test uses its own temp dir; waits poll in 5 ms
+//! steps up to a deadline.
 #![cfg(windows)]
 
 use std::ffi::OsString;
@@ -325,6 +326,105 @@ fn the_foreground_is_the_newest_program_the_shell_started() {
         std::fs::canonicalize(temp.path()).unwrap(),
         "{fg:?}"
     );
+    let mut kill = term.pty().kill(Instant::now());
+    eventually("the kill", || kill.poll(Instant::now()));
+    term.wait_exit();
+}
+
+/// A ping that `parent` started and that left its job, as a packaged app's children do (pwsh from the Store);
+/// terminated on drop, since the job's kill-on-close does not reach it.
+struct Escaped {
+    process: std::os::windows::io::OwnedHandle,
+    pid: u32,
+}
+
+impl Escaped {
+    #[allow(unsafe_code)]
+    fn start(parent: u32) -> Escaped {
+        use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+        use windows_sys::Win32::System::Threading::{
+            CREATE_BREAKAWAY_FROM_JOB, CREATE_NO_WINDOW, CreateProcessW, DeleteProcThreadAttributeList,
+            EXTENDED_STARTUPINFO_PRESENT, InitializeProcThreadAttributeList, OpenProcess,
+            PROC_THREAD_ATTRIBUTE_PARENT_PROCESS, PROCESS_CREATE_PROCESS, PROCESS_INFORMATION, STARTUPINFOEXW,
+            UpdateProcThreadAttribute,
+        };
+        // SAFETY: plain calls on valid arguments; every handle returned is owned right away; the attribute list
+        // lives in `storage` until it is deleted, after CreateProcessW.
+        unsafe {
+            let parent = OpenProcess(PROCESS_CREATE_PROCESS, 0, parent);
+            assert!(!parent.is_null(), "{}", std::io::Error::last_os_error());
+            let parent = OwnedHandle::from_raw_handle(parent);
+            let mut size = 0usize;
+            InitializeProcThreadAttributeList(std::ptr::null_mut(), 1, 0, &raw mut size);
+            let mut storage = vec![0u64; size.div_ceil(8)];
+            let list = storage.as_mut_ptr().cast();
+            assert_ne!(InitializeProcThreadAttributeList(list, 1, 0, &raw mut size), 0);
+            let handle = parent.as_raw_handle();
+            assert_ne!(
+                UpdateProcThreadAttribute(
+                    list,
+                    0,
+                    PROC_THREAD_ATTRIBUTE_PARENT_PROCESS as usize,
+                    (&raw const handle).cast(),
+                    size_of_val(&handle),
+                    std::ptr::null_mut(),
+                    std::ptr::null(),
+                ),
+                0
+            );
+            let mut startup: STARTUPINFOEXW = std::mem::zeroed();
+            startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
+            startup.lpAttributeList = list;
+            let mut line: Vec<u16> = "ping -n 60 127.0.0.1\0".encode_utf16().collect();
+            let mut info: PROCESS_INFORMATION = std::mem::zeroed();
+            let ok = CreateProcessW(
+                std::ptr::null(),
+                line.as_mut_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                0,
+                EXTENDED_STARTUPINFO_PRESENT | CREATE_BREAKAWAY_FROM_JOB | CREATE_NO_WINDOW,
+                std::ptr::null(),
+                std::ptr::null(),
+                &raw const startup.StartupInfo,
+                &raw mut info,
+            );
+            let error = std::io::Error::last_os_error();
+            DeleteProcThreadAttributeList(list);
+            assert_ne!(ok, 0, "{error}");
+            drop(OwnedHandle::from_raw_handle(info.hThread));
+            Escaped {
+                process: OwnedHandle::from_raw_handle(info.hProcess),
+                pid: info.dwProcessId,
+            }
+        }
+    }
+}
+
+impl Drop for Escaped {
+    #[allow(unsafe_code)]
+    fn drop(&mut self) {
+        use std::os::windows::io::AsRawHandle;
+        // SAFETY: the process handle is open.
+        unsafe { windows_sys::Win32::System::Threading::TerminateProcess(self.process.as_raw_handle(), 1) };
+    }
+}
+
+#[test]
+fn a_program_the_shell_started_outside_the_job_is_in_front() {
+    let temp = Temp::new();
+    let term = Term::start(&spec(temp.path(), &["cmd", "/q"], None));
+    term.wait_text(">");
+    let ping = Escaped::start(term.pty().pid());
+    let fg = term.pty().foreground(Path::new("")).unwrap();
+    assert_eq!(fg.pid, ping.pid, "{fg:?}");
+    assert!(fg.comm.eq_ignore_ascii_case("ping"), "{fg:?}");
+    drop(ping);
+    eventually("the shell in front again", || {
+        term.pty()
+            .foreground(Path::new(""))
+            .is_ok_and(|fg| fg.pid == term.pty().pid())
+    });
     let mut kill = term.pty().kill(Instant::now());
     eventually("the kill", || kill.poll(Instant::now()));
     term.wait_exit();

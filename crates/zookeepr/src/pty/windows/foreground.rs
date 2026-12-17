@@ -1,5 +1,5 @@
-//! The foreground program of a terminal: the live processes of its job and the image, command line and cwd of
-//! the one in front, read from its PEB.
+//! The foreground program of a terminal: its program and the processes that program started, and the image,
+//! command line and cwd of the one in front, read from its PEB.
 //!
 //! Derived from herdr-core crates/herdr-core/src/platform/windows_foreground.rs, Apache-2.0; modified.
 
@@ -12,49 +12,49 @@ use std::path::PathBuf;
 use std::ptr::null_mut;
 
 use windows_sys::Wdk::System::Threading::{NtQueryInformationProcess, ProcessBasicInformation};
-use windows_sys::Win32::Foundation::{ERROR_MORE_DATA, FILETIME, GetLastError};
+use windows_sys::Win32::Foundation::{FILETIME, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
-use windows_sys::Win32::System::JobObjects::{JobObjectBasicProcessIdList, QueryInformationJobObject};
+use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+};
 use windows_sys::Win32::System::Threading::{
     GetProcessTimes, OpenProcess, PROCESS_BASIC_INFORMATION, PROCESS_NAME_WIN32, PROCESS_QUERY_INFORMATION,
     PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ, QueryFullProcessImageNameW,
 };
 
 use super::win_plan::ProcInfo;
-use super::{Foreground, JOB_PROCESSES, check, raw, win_plan};
+use super::{Foreground, check, raw, win_plan};
 
-/// The live processes of `job`, as far as the first [`JOB_PROCESSES`] go.
-pub(super) fn job_processes(job: &OwnedHandle) -> Vec<ProcInfo> {
-    #[repr(C)]
-    struct Ids {
-        assigned: u32,
-        listed: u32,
-        ids: [usize; JOB_PROCESSES],
-    }
-    let mut list = Ids {
-        assigned: 0,
-        listed: 0,
-        ids: [0; JOB_PROCESSES],
-    };
-    // SAFETY: `list` is a JOBOBJECT_BASIC_PROCESS_ID_LIST with room for JOB_PROCESSES ids, of the given size.
-    let ok = unsafe {
-        QueryInformationJobObject(
-            raw(job),
-            JobObjectBasicProcessIdList,
-            (&raw mut list).cast(),
-            size_of::<Ids>() as u32,
-            null_mut(),
-        )
-    };
-    // SAFETY: reading this thread's last error.
-    if ok == 0 && unsafe { GetLastError() } != ERROR_MORE_DATA {
+/// The terminal's program `root` and the live processes that name it as their parent, from a snapshot of every
+/// process: not only its job's, since a packaged app's children (pwsh from the Store) break away from the job.
+pub(super) fn family(root: u32) -> Vec<ProcInfo> {
+    let Some(info) = proc_info(root) else {
         return Vec::new();
+    };
+    let mut procs = vec![info];
+    // SAFETY: a process snapshot; a valid result is a new handle owned below.
+    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+    if snapshot == INVALID_HANDLE_VALUE {
+        return procs;
     }
-    let listed = (list.listed as usize).min(JOB_PROCESSES);
-    list.ids[..listed]
-        .iter()
-        .filter_map(|&pid| u32::try_from(pid).ok().and_then(proc_info))
-        .collect()
+    // SAFETY: as above.
+    let snapshot = unsafe { owned(snapshot) };
+    // SAFETY: an all-zero PROCESSENTRY32W is valid; `dwSize` is set before use.
+    let mut entry: PROCESSENTRY32W = unsafe { zeroed() };
+    entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+    // SAFETY: a valid snapshot handle and a writable entry whose `dwSize` is set.
+    let mut more = unsafe { Process32FirstW(raw(&snapshot), &raw mut entry) };
+    while more != 0 {
+        if entry.th32ParentProcessID == root
+            && entry.th32ProcessID != root
+            && let Some(child) = proc_info(entry.th32ProcessID)
+        {
+            procs.push(child);
+        }
+        // SAFETY: as for Process32FirstW.
+        more = unsafe { Process32NextW(raw(&snapshot), &raw mut entry) };
+    }
+    procs
 }
 
 /// An open process handle.
