@@ -653,7 +653,11 @@ pub fn fallback_cells(row: &[Cell], x: usize, italic: bool, is_sprite: impl Fn(&
 /// included) within the cells, its font's `ascent` above the baseline and `descent` below it; never grown. Lengths
 /// in device px at the terminal font size.
 pub fn fallback_shrink(advance: f32, ascent: f32, descent: f32, cells: usize, cell: (u32, u32), baseline: u32) -> f32 {
-    let room = |space: f32, need: f32| if need > 0.0 { space / need } else { f32::INFINITY };
+    // A glyph that needs no room (or reports a negative extent) never shrinks on that axis.
+    let room = |space: f32, need: f32| match need.partial_cmp(&0.0) {
+        Some(std::cmp::Ordering::Greater) => space / need,
+        _ => f32::INFINITY,
+    };
     let width = cell.0 as f32 * cells as f32;
     let below = cell.1.saturating_sub(baseline) as f32;
     1f32.min(room(width, advance))
