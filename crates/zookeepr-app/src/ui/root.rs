@@ -150,7 +150,7 @@ const CONFIG_RELOAD: &str = "config.reload";
 const LOGS_OPEN: &str = "logs.open";
 const SKILLS_OPEN: &str = "skills.open";
 const CORE_STOP: &str = "core.stop";
-/// The grid an attach asks for before any terminal view has fitted the window.
+/// The grid an attach asks for before the terminal area was laid out.
 const DEFAULT_GRID: (u16, u16) = (80, 24);
 /// The banner row above the terminal (`metrics.strip.height`).
 const BANNER_HEIGHT: f32 = 32.0;
@@ -233,10 +233,8 @@ struct Session {
     selected: usize,
     /// Zero of the millisecond clock the connection states run on.
     epoch: Instant,
-    /// The last grid a terminal view fitted: the size the next attach asks for.
-    grid: Rc<Cell<(u16, u16)>>,
     /// The terminal area (logical width, height, scale) as last laid out, tab or not: the size a new terminal
-    /// starts at ([`RootView::new_tab_grid`]).
+    /// starts at and an attach asks for ([`Session::area_grid`]).
     area: Rc<Cell<Option<(f32, f32, f32)>>>,
     mirrors: Mirrors,
     tabs: Entity<Tabs>,
@@ -275,6 +273,24 @@ struct Session {
 impl Session {
     fn env(&self) -> &EnvConn {
         &self.envs[self.selected]
+    }
+
+    /// The grid a terminal view fits into the terminal area at `font` and terminal zoom `zoom`: what a new terminal
+    /// starts at; `None` before the area was laid out.
+    fn area_grid(&self, font: TerminalFont, zoom: ZoomStep) -> Option<(u16, u16)> {
+        let (width, height, scale) = self.area.get()?;
+        let metrics = crate::vm::metrics::CellMetrics::terminal(font, zoom, scale)?;
+        Some(crate::vm::terminal_input::grid_size(
+            (width, height),
+            (crate::ui::grid_paint::PADDING_X, crate::ui::grid_paint::PADDING_Y),
+            (metrics.advance as f32 / scale, metrics.height as f32 / scale),
+        ))
+    }
+
+    /// The grid an attach asks for: the one its view will fit, so attaching never resizes the program and back
+    /// (a relaunched app attaching at a default size made the shell redraw over its own output).
+    fn attach_grid(&self, font: TerminalFont, zoom: ZoomStep) -> (u16, u16) {
+        self.area_grid(font, zoom).unwrap_or(DEFAULT_GRID)
     }
 
     /// The rail's state of environment `id`, while the rail lists it.

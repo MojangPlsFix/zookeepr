@@ -33,7 +33,11 @@ fn events_update_tabs_projects_and_banners() {
         json!({"id": id, "project": project, "env": "native", "name": id, "path": format!("/{id}"),
                "main": order == 0, "order": order})
     };
-    c.on_item(link, ok(5, json!([project("p_b", 1), project("p_a", 0)])), 4);
+    // The project list is published with its worktrees: until they are listed, no worktree would be current.
+    assert_eq!(
+        c.on_item(link, ok(5, json!([project("p_b", 1), project("p_a", 0)])), 4),
+        []
+    );
     let ids = |c: &EnvConn| {
         c.projects()
             .iter()
@@ -179,4 +183,33 @@ fn events_update_tabs_projects_and_banners() {
     assert_eq!(c.state.banner(6, "Linux").map(|b| b.key()), Some("degraded"));
     let activate = event(EventBody::AppActivate(Activate::default()));
     assert_eq!(c.on_item(link, activate, 7), [Update::Activate(Activate::default())]);
+}
+
+/// A failed worktree list still shows the project list it waited for, with the failure.
+#[test]
+fn a_failed_worktree_list_shows_the_projects() {
+    let (mut c, rx, link) = conn();
+    c.on_item(link, welcome(Persistence::Durable), 1);
+    let project = json!({"env": "native", "id": "p_a", "name": "a", "root": "/a", "kind": "git", "order": 0});
+    let (sub, _) = methods(&sent(&rx))
+        .into_iter()
+        .find(|(_, m)| m == EVENTS_SUBSCRIBE)
+        .unwrap();
+    c.on_item(link, ok(sub, json!({"seq": 0})), 2);
+    let (list, _) = methods(&sent(&rx))
+        .into_iter()
+        .find(|(_, m)| m == PROJECT_LIST)
+        .unwrap();
+    assert_eq!(c.on_item(link, ok(list, json!([project])), 2), []);
+    let (list, method) = methods(&sent(&rx)).last().cloned().unwrap();
+    assert_eq!(method, WORKTREE_LIST);
+    let err = Item::Msg(DaemonMsg::Response(Response {
+        id: list,
+        reply: Reply::Err(zookeepr_proto::error::ErrorBody::bad_request("nope")),
+    }));
+    assert_eq!(
+        c.on_item(link, err, 3),
+        [Update::Projects, Update::Failed("nope".into())]
+    );
+    assert_eq!(c.projects().len(), 1);
 }

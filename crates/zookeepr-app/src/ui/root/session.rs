@@ -186,7 +186,6 @@ impl RootView {
             envs: conns,
             selected: 0,
             epoch: cx.background_executor().now(),
-            grid: Rc::new(Cell::new(DEFAULT_GRID)),
             area: Rc::new(Cell::new(None)),
             mirrors: Mirrors::default(),
             tabs,
@@ -346,7 +345,7 @@ impl RootView {
                 if selected {
                     *s.tab_wire.borrow_mut() = s.envs[env].wire().cloned();
                 }
-                let grid = s.grid.get();
+                let grid = s.attach_grid(self.font, self.ui.zoom_state().terminal);
                 let freed = s.envs[env].resync(grid);
                 s.mirrors.drop_ids(&freed);
                 // The visible tab's stream may have ended with the old core (a `core restart` closes it before the
