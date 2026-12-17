@@ -364,7 +364,11 @@ impl Palette {
         let items = paths
             .iter()
             .map(|p| PaletteItem::new(format!("path:{p}"), p.clone()).group(Group::Choices))
-            .collect();
+            .collect::<Vec<PaletteItem>>();
+        // The same answer again (a repeated request for the same text) keeps the user's selection.
+        if items == self.items {
+            return;
+        }
         self.set_items(items);
     }
 
@@ -643,6 +647,16 @@ mod tests {
                 .iter()
                 .all(|i| i.group == Group::Choices && i.title.starts_with("/home/u/s"))
         );
+        assert_eq!(p.selected_index(), None);
+        // The same answer again (a repeated request for the same text) keeps the selected row.
+        p.handle(PaletteKey::Down);
+        p.handle(PaletteKey::Down);
+        assert_eq!(p.selected_index(), Some(1));
+        p.complete("/home/u/s", &["/home/u/src".into(), "/home/u/snap".into()]);
+        assert_eq!(p.selected_index(), Some(1));
+        // A different answer replaces the rows and clears the selection.
+        p.complete("/home/u/s", &["/home/u/src".into()]);
+        assert_eq!(keys(&p), ["path:/home/u/src"]);
         assert_eq!(p.selected_index(), None);
         let rename = Palette::text(Step::RenameTab("t".into()), "x");
         assert_eq!(rename.completion_prefix(), None);
