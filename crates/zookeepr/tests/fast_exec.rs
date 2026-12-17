@@ -62,6 +62,15 @@ fn env_is_set_on_top_of_the_inherited_environment() {
 }
 
 #[test]
+fn env_remove_drops_an_inherited_variable_before_env_is_applied() {
+    let out = run(sh(r#"printf '%s|%s' "${HOME-unset}" "$ZK_A""#)
+        .env_remove("HOME")
+        .env("ZK_A", "1"))
+    .unwrap();
+    assert_eq!(out.stdout, "unset|1");
+}
+
+#[test]
 fn elapsed_counts_the_run_not_the_queue_wait() {
     let pool = Pool::new(1).unwrap();
     let slow = pool.submit(sh("sleep 0.1"));

@@ -51,6 +51,13 @@ pub(super) fn service(env: &EnvId, hub: &Arc<Hub>, clock: &Arc<DaemonClock>) -> 
 }
 
 impl Shared {
+    /// The attached app's `app.view` changed or an app connection left: the usage scheduler polls only while the
+    /// app shows and focuses this environment (D50).
+    pub(crate) fn usage_view_changed(&self) {
+        let watched = self.hub.app_view().is_some_and(|view| view.visible && view.focused);
+        self.usage.watch(watched);
+    }
+
     /// Performs a decoded `usage.*` request for the client behind `queue`; `false` when it is gone.
     pub(crate) fn usage_op(self: &Arc<Self>, request: u64, op: UsageOp, queue: &Arc<ClientQueue>) -> bool {
         let send = move |queue: &ClientQueue, response: Response| {

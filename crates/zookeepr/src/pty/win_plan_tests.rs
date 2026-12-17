@@ -340,21 +340,53 @@ fn strays_are_what_packaged_members_started_and_their_descendants() {
     ];
     let mut out = strays(&[(10, 5)], &[10, 11], &entries, started);
     out.sort_unstable();
-    assert_eq!(out, [20, 21, 24]);
+    assert_eq!(out, [(20, 5), (21, 6), (24, 8)]);
     assert!(
         strays(&[], &[10, 11], &entries, started).is_empty(),
         "no packaged member"
     );
     assert_eq!(
         strays(&[(10, 6)], &[10], &[(20, 10)], started),
-        Vec::<u32>::new(),
+        Vec::<(u32, u64)>::new(),
         "started before"
     );
     assert_eq!(
         strays(&[(10, 5)], &[10], &[(20, 10)], started),
-        [20],
+        [(20, 5)],
         "started in the same tick"
     );
+}
+
+#[test]
+fn a_child_started_before_its_adopted_parent_joined_is_adopted_next_round() {
+    let started = |pid: u32| {
+        [(20, 5), (21, 6), (30, 7)]
+            .iter()
+            .find(|(p, _)| *p == pid)
+            .map(|(_, at)| *at)
+    };
+    // 20 joined the job last round; 21 is its child, started before 20 joined. 30 is a non-adopted member's child.
+    let entries = [(20, 10), (21, 20), (30, 11)];
+    let mut adopted = vec![(20, 5)];
+    keep_adopted(&mut adopted, &[10, 11, 20], started);
+    assert_eq!(adopted, [(20, 5)]);
+    let mut roots = vec![(10, 4)];
+    roots.extend_from_slice(&adopted);
+    assert_eq!(strays(&roots, &[10, 11, 20], &entries, started), [(21, 6)]);
+}
+
+#[test]
+fn adopted_processes_that_left_or_whose_pid_was_reused_are_dropped() {
+    let started = |pid: u32| {
+        [(20, 5), (21, 9), (22, 7)]
+            .iter()
+            .find(|(p, _)| *p == pid)
+            .map(|(_, at)| *at)
+    };
+    let mut adopted = vec![(20, 5), (21, 6), (22, 7), (23, 8)];
+    // 21's pid is another process now; 22 left the job; 23 is gone.
+    keep_adopted(&mut adopted, &[20, 21, 23], started);
+    assert_eq!(adopted, [(20, 5)]);
 }
 
 #[test]

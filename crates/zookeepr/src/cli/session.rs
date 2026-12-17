@@ -50,15 +50,28 @@ fn opening(call: &Call, caller: Caller) -> Result<Vec<u8>, ErrorBody> {
     Ok(out)
 }
 
-/// Decodes stream-0 messages until the connection ends (passing on why) or nobody listens any more; `answered`
-/// is set at the first frame.
-fn read_loop(mut sock: impl Read, tx: &Sender<Inbound>, answered: &AtomicBool) {
-    let end = loop {
-        let frame = read_frame(&mut sock, Origin::Daemon);
-        if matches!(frame, Ok(Some(_))) {
-            answered.store(true, Ordering::Release);
+/// A reader that sets `answered` at the first byte it reads.
+struct Marking<'a, R> {
+    inner: R,
+    answered: &'a AtomicBool,
+}
+
+impl<R: Read> Read for Marking<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        if n > 0 {
+            self.answered.store(true, Ordering::Release);
         }
-        match frame {
+        Ok(n)
+    }
+}
+
+/// Decodes stream-0 messages until the connection ends (passing on why) or nobody listens any more; `answered`
+/// is set at the first byte: a core that sent anything, even a broken frame, served the connection.
+fn read_loop(sock: impl Read, tx: &Sender<Inbound>, answered: &AtomicBool) {
+    let mut sock = Marking { inner: sock, answered };
+    let end = loop {
+        match read_frame(&mut sock, Origin::Daemon) {
             Ok(Some(frame)) if frame.kind() == Kind::Msg => {
                 let msg = decode_daemon_msg(frame.payload()).map_err(|bad| bad.error.message);
                 if tx.send(msg).is_err() {
@@ -122,4 +135,30 @@ fn send(
         .spawn(move || read_loop(sock, &tx, &seen))
         .map_err(|err| unavailable(format!("cannot start the reader: {err}")))?;
     Ok((rx, answered))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A core that sent bytes served the connection even when they are no frame: the CLI reports the broken
+    /// connection instead of launching again.
+    #[test]
+    fn a_broken_first_frame_counts_as_answered() {
+        let (tx, rx) = mpsc::channel();
+        let answered = AtomicBool::new(false);
+        read_loop(&[0xff_u8; 16][..], &tx, &answered);
+        assert!(answered.load(Ordering::Acquire));
+        let why = rx.recv().expect("the end").expect_err("no message");
+        assert!(why.starts_with("the connection to the core broke"), "{why}");
+    }
+
+    #[test]
+    fn a_close_before_any_byte_is_unanswered() {
+        let (tx, rx) = mpsc::channel();
+        let answered = AtomicBool::new(false);
+        read_loop(&[][..], &tx, &answered);
+        assert!(!answered.load(Ordering::Acquire));
+        assert_eq!(rx.recv().expect("the end"), Err("the core closed the connection".to_owned()));
+    }
 }

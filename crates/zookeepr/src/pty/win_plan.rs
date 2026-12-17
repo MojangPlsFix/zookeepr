@@ -332,18 +332,19 @@ pub fn in_front(root: u32, procs: &[ProcInfo]) -> u32 {
 }
 
 /// The processes to put back into a terminal's job. A packaged app's children (pwsh from the Store) start outside
-/// every job: the desktop app runtime lets them leave even a job that forbids breakaway. `packaged` are the job's
-/// packaged members (pid, start time), `members` all its pids, `entries` every live process (pid, parent), and
-/// `started` a process's start time. A stray is a non-member whose parent is a packaged member or a stray, started
-/// no earlier than that parent (an older one is the child of an earlier process with the same id). A program that
-/// left the job on purpose (a core started in the terminal) has a parent that is not packaged and stays out.
+/// every job: the desktop app runtime lets them leave even a job that forbids breakaway. `roots` are the job's
+/// packaged members and the members adopted earlier ([`keep_adopted`]) (pid, start time), `members` all its pids,
+/// `entries` every live process (pid, parent), and `started` a process's start time. A stray (pid, start time) is
+/// a non-member whose parent is a root or a stray, started no earlier than that parent (an older one is the child
+/// of an earlier process with the same id). A program that left the job on purpose (a core started in the
+/// terminal) has a parent that is neither and stays out.
 pub fn strays(
-    packaged: &[(u32, u64)],
+    roots: &[(u32, u64)],
     members: &[u32],
     entries: &[(u32, u32)],
     mut started: impl FnMut(u32) -> Option<u64>,
-) -> Vec<u32> {
-    let mut parents: Vec<(u32, u64)> = packaged.to_vec();
+) -> Vec<(u32, u64)> {
+    let mut parents: Vec<(u32, u64)> = roots.to_vec();
     let mut out = Vec::new();
     let mut seen: Vec<u32> = members.to_vec();
     let mut grew = true;
@@ -359,12 +360,19 @@ pub fn strays(
             seen.push(pid);
             if let Some(at) = started(pid).filter(|at| *at >= parent_started) {
                 parents.push((pid, at));
-                out.push(pid);
+                out.push((pid, at));
                 grew = true;
             }
         }
     }
     out
+}
+
+/// Drops from `adopted` (pid, start time of what the warden put into a job) the processes no longer in the job:
+/// gone, or their pid now another process's (a different start time). The rest stay roots of [`strays`], so a
+/// child a stray started before it joined is adopted on a later round.
+pub fn keep_adopted(adopted: &mut Vec<(u32, u64)>, members: &[u32], mut started: impl FnMut(u32) -> Option<u64>) {
+    adopted.retain(|&(pid, at)| members.contains(&pid) && started(pid) == Some(at));
 }
 
 /// The terminals the adoption warden looks after ([`strays`]): only those whose program is packaged, so the

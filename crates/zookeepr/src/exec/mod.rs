@@ -33,6 +33,8 @@ pub struct ExecRequest {
     pub max_output: usize,
     /// Variables set in the child on top of the inherited environment.
     pub env: Vec<(String, String)>,
+    /// Variables removed from the child's environment (applied before `env`).
+    pub env_remove: Vec<String>,
 }
 
 impl ExecRequest {
@@ -49,7 +51,15 @@ impl ExecRequest {
             timeout: DEFAULT_TIMEOUT,
             max_output: DEFAULT_MAX_OUTPUT,
             env: Vec::new(),
+            env_remove: Vec::new(),
         }
+    }
+
+    /// Remove `key` from the child's inherited environment.
+    #[must_use]
+    pub fn env_remove(mut self, key: impl Into<String>) -> Self {
+        self.env_remove.push(key.into());
+        self
     }
 
     /// Set `key=value` in the child's environment.
