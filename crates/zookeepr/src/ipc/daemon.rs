@@ -604,13 +604,20 @@ mod tests {
         assert_eq!(ok(false, None), Ok(()));
         assert_eq!(ok(false, Some("0")), Ok(()));
         let refused = ok(true, None).unwrap_err();
-        assert!(refused.contains("elevated") && refused.contains("ZOOKEEPR_ALLOW_ELEVATED"), "{refused}");
+        assert!(
+            refused.contains("elevated") && refused.contains("ZOOKEEPR_ALLOW_ELEVATED"),
+            "{refused}"
+        );
         assert!(ok(true, Some("0")).is_err());
         assert!(ok(true, Some("")).is_err());
         assert!(ok(true, Some("true")).is_err());
         assert_eq!(ok(true, Some("1")), Ok(()));
         // An unreadable token is refused like an elevated one.
-        assert!(elevation_check(Err(io::Error::other("denied")), None).unwrap_err().contains("denied"));
+        assert!(
+            elevation_check(Err(io::Error::other("denied")), None)
+                .unwrap_err()
+                .contains("denied")
+        );
         assert_eq!(elevation_check(Err(io::Error::other("denied")), Some("1")), Ok(()));
     }
 
