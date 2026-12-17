@@ -238,7 +238,17 @@ impl SkillsView {
                     .text_color(theme::MUTED)
                     .truncate()
                     .child(SharedString::from(display_path(&row.path, home))),
-            );
+            )
+            .children(row.error.as_ref().map(|error| {
+                ui_id(
+                    div()
+                        .text_size(px(PATH_SIZE))
+                        .line_height(px(PATH_LINE_HEIGHT))
+                        .text_color(theme::BLOCKED.color)
+                        .child(SharedString::from(error.clone())),
+                    format!("skills.row.error:{env}:{key}"),
+                )
+            }));
         ui_id(
             div()
                 .id(SharedString::from(format!("skills.row:{env}:{key}")))

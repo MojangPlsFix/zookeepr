@@ -36,8 +36,8 @@ fn fixture_page() -> Page {
     use SkillState::*;
     use SkillTarget::*;
     let mut page = Page::open(&rail());
-    page.answered("native", &status(&[(Claude, Installed), (Agents, NotInstalled)]));
-    page.answered("wsl:Ubuntu", &status(&[(Claude, UpdateAvailable), (Agents, Modified)]));
+    page.answered("native", &status(&[(Claude, Installed), (Agents, NotInstalled)]), None);
+    page.answered("wsl:Ubuntu", &status(&[(Claude, UpdateAvailable), (Agents, Modified)]), None);
     page
 }
 
@@ -98,18 +98,18 @@ fn rows_in_target_order_with_their_paths() {
     use SkillState::*;
     use SkillTarget::*;
     let mut page = Page::open(&rail());
-    page.answered("native", &status(&[(Agents, NotInstalled), (Claude, Installed)]));
+    page.answered("native", &status(&[(Agents, NotInstalled), (Claude, Installed)]), None);
     let native = rows(&page, "native");
     assert_eq!(native.iter().map(|r| r.target).collect::<Vec<_>>(), [Claude, Agents]);
     assert_eq!(native[0].path, "~/.claude/skills/zookeepr/SKILL.md");
     assert_eq!(native[1].state, NotInstalled);
     assert!(native.iter().all(|r| !r.busy));
     // An answer for a stopped environment's section changes nothing.
-    page.answered("wsl:Arch", &status(&[(Claude, Installed)]));
+    page.answered("wsl:Arch", &status(&[(Claude, Installed)]), None);
     assert!(matches!(body(&page, "wsl:Arch"), Body::Stopped(_)));
     // Nor one for an environment the page does not list.
     let before = page.clone();
-    page.answered("wsl:Nope", &status(&[(Claude, Installed)]));
+    page.answered("wsl:Nope", &status(&[(Claude, Installed)]), None);
     assert_eq!(page, before);
 }
 
@@ -146,19 +146,19 @@ fn focus_starts_on_the_first_stop_whichever_answer_comes_first() {
         page.focused().map(|s| s.id()).as_deref(),
         Some("skills.notice:wsl:Arch")
     );
-    page.answered("wsl:Ubuntu", &status(&[(Claude, Installed), (Agents, Installed)]));
+    page.answered("wsl:Ubuntu", &status(&[(Claude, Installed), (Agents, Installed)]), None);
     assert_eq!(
         page.focused().map(|s| s.id()).as_deref(),
         Some("skills.row.action:wsl:Ubuntu:claude")
     );
-    page.answered("native", &status(&[(Claude, Installed), (Agents, Installed)]));
+    page.answered("native", &status(&[(Claude, Installed), (Agents, Installed)]), None);
     assert_eq!(
         page.focused().map(|s| s.id()).as_deref(),
         Some("skills.row.action:native:claude")
     );
     // Once the user moved, answers keep the focus where it is.
     page.step(true);
-    page.answered("native", &status(&[(Agents, Modified)]));
+    page.answered("native", &status(&[(Agents, Modified)]), None);
     assert_eq!(
         page.focused().map(|s| s.id()).as_deref(),
         Some("skills.row:native:agents")
@@ -239,7 +239,7 @@ fn activating_sends_one_request_per_action() {
         })
     );
     // The answer frees the row with its new state.
-    page.answered("native", &status(&[(Agents, SkillState::Installed)]));
+    page.answered("native", &status(&[(Agents, SkillState::Installed)]), Some(Agents));
     let native = rows(&page, "native");
     assert_eq!((native[1].state, native[1].busy), (SkillState::Installed, false));
     // The other target of the section kept its busy flag and state.
@@ -301,8 +301,8 @@ fn installed_fixture_state() {
     use SkillState::*;
     use SkillTarget::*;
     let mut page = fixture_page();
-    page.answered("native", &status(&[(Agents, Installed)]));
-    page.answered("wsl:Ubuntu", &status(&[(Claude, Installed)]));
+    page.answered("native", &status(&[(Agents, Installed)]), None);
+    page.answered("wsl:Ubuntu", &status(&[(Claude, Installed)]), None);
     let states = |env| rows(&page, env).iter().map(|r| r.state).collect::<Vec<_>>();
     assert_eq!(states("native"), [Installed, Installed]);
     assert_eq!(states("wsl:Ubuntu"), [Installed, Modified]);
@@ -328,7 +328,7 @@ fn an_answer_keeps_the_focus_on_its_stop() {
         env: "wsl:Ubuntu".into(),
         target: Agents
     }));
-    page.answered("wsl:Ubuntu", &status(&[(Claude, Installed)]));
+    page.answered("wsl:Ubuntu", &status(&[(Claude, Installed)]), None);
     assert_eq!(
         page.focused().map(|s| s.id()).as_deref(),
         Some("skills.row:wsl:Ubuntu:agents")
@@ -338,7 +338,7 @@ fn an_answer_keeps_the_focus_on_its_stop() {
         env: "native".into(),
         target: Agents,
     }));
-    page.answered("native", &status(&[(Agents, Modified)]));
+    page.answered("native", &status(&[(Agents, Modified)]), None);
     assert_eq!(
         page.focused().map(|s| s.id()).as_deref(),
         Some("skills.row:native:agents")
@@ -359,13 +359,14 @@ fn failures_keep_rows_and_free_busy_actions() {
     use SkillTarget::*;
     let mut page = Page::open(&rail());
     // The first read failed: the message stands in for the rows.
-    page.failed("native", "skill root unreadable");
+    page.failed("native", None, "skill root unreadable");
     assert_eq!(body(&page, "native"), &Body::Failed("skill root unreadable".into()));
     assert_eq!(body(&page, "wsl:Ubuntu"), &Body::Loading);
     // A later answer replaces it.
     page.answered(
         "native",
         &status(&[(Claude, SkillState::Installed), (Agents, SkillState::NotInstalled)]),
+        None,
     );
     assert_eq!(rows(&page, "native").len(), 2);
     // An action that failed: the rows stay, the busy one is free again.
@@ -374,17 +375,39 @@ fn failures_keep_rows_and_free_busy_actions() {
         target: Agents,
     };
     assert!(page.activate(&stop).is_some());
-    page.failed("native", "conflict");
-    assert!(rows(&page, "native").iter().all(|r| !r.busy));
+    assert!(page.activate(&Stop::Action { env: "native".into(), target: Claude }).is_some());
+    page.failed("native", Some(Agents), "conflict");
+    let native = rows(&page, "native");
+    assert_eq!(
+        native.iter().map(|r| (r.busy, r.error.as_deref())).collect::<Vec<_>>(),
+        [(true, None), (false, Some("conflict"))],
+        "only the refused row is free and shows why; the other action is still in flight"
+    );
+    // A status re-read keeps both while nothing changed.
+    page.answered("native", &status(&[(Claude, SkillState::Installed), (Agents, SkillState::NotInstalled)]), None);
+    let native = rows(&page, "native");
+    assert_eq!(
+        native.iter().map(|r| (r.busy, r.error.as_deref())).collect::<Vec<_>>(),
+        [(true, None), (false, Some("conflict"))]
+    );
+    // Trying again clears the error; a row that changed loses it with its answer.
     assert!(page.activate(&stop).is_some());
+    assert_eq!(rows(&page, "native")[1].error, None);
+    page.failed("native", Some(Agents), "again");
+    page.answered("native", &status(&[(Agents, SkillState::Installed)]), None);
+    assert_eq!(rows(&page, "native")[1].error, None, "its state changed");
+    page.failed("native", Some(Agents), "again");
+    page.answered("native", &status(&[(Agents, SkillState::Installed)]), Some(Agents));
+    assert_eq!(rows(&page, "native")[1].error, None, "its write was answered");
+    assert!(rows(&page, "native")[0].busy, "the other action is still in flight");
     // A stopped environment shows no failure; an unknown one is ignored.
-    page.failed("wsl:Arch", "nope");
+    page.failed("wsl:Arch", None, "nope");
     assert!(matches!(body(&page, "wsl:Arch"), Body::Stopped(_)));
     let before = page.clone();
-    page.failed("wsl:Nope", "nope");
+    page.failed("wsl:Nope", None, "nope");
     assert_eq!(page, before);
     // A failed read does not wipe rows already shown.
-    page.failed("native", "late");
+    page.failed("native", None, "late");
     assert!(matches!(body(&page, "native"), Body::Rows(_)));
 }
 
@@ -408,7 +431,7 @@ fn sync_reads_a_newly_connected_environment() {
     assert_eq!(page.sync(&envs), ["wsl:Arch"]);
     assert_eq!(body(&page, "wsl:Arch"), &Body::Loading);
     assert_eq!(rows(&page, "native").len(), 2);
-    page.answered("wsl:Arch", &status(&[(Claude, NotInstalled), (Agents, NotInstalled)]));
+    page.answered("wsl:Arch", &status(&[(Claude, NotInstalled), (Agents, NotInstalled)]), None);
     assert_eq!(rows(&page, "wsl:Arch").len(), 2);
     // A connection that dropped shows its starting line; when it is back its rows are read again.
     envs[1].state = EnvState::Starting;

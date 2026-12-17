@@ -2,6 +2,7 @@
 //! `op.done` of long operations, and the event stream folded into the cached terminals, projects and worktrees.
 
 use serde_json::{Value, json};
+use zookeepr_proto::agent::AgentSpawned;
 use zookeepr_proto::error::ErrorCode;
 use zookeepr_proto::handshake::Persistence;
 use zookeepr_proto::mgmt::CoreStatus;
@@ -129,7 +130,7 @@ impl EnvConn {
                         vec![Update::Failed(format!("attach {terminal}: {}", err.message))]
                     }
                     Pending::Stop => vec![Update::Stopped(StopResult::Failed(err.message))],
-                    Pending::TerminalNew { request } => vec![Update::TerminalNewFailed {
+                    Pending::TerminalNew { request } | Pending::AgentSpawn { request } => vec![Update::TerminalNewFailed {
                         request,
                         message: err.message,
                     }],
@@ -234,6 +235,17 @@ impl EnvConn {
                 Ok(info) => {
                     let terminal = info.id.as_str().to_owned();
                     self.upsert_terminal(info);
+                    vec![Update::Terminals, Update::TerminalCreated { request, terminal }]
+                }
+                Err(err) => vec![Update::TerminalNewFailed {
+                    request,
+                    message: err.to_string(),
+                }],
+            },
+            Pending::AgentSpawn { request } => match serde_json::from_value::<AgentSpawned>(value) {
+                Ok(spawned) => {
+                    let terminal = spawned.terminal.id.as_str().to_owned();
+                    self.upsert_terminal(spawned.terminal);
                     vec![Update::Terminals, Update::TerminalCreated { request, terminal }]
                 }
                 Err(err) => vec![Update::TerminalNewFailed {

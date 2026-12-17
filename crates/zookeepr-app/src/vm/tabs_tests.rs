@@ -581,6 +581,10 @@ fn pending_tabs_follow_their_requests() {
     assert_eq!((taken.key, taken.previous.as_deref()), (a.clone(), Some("t_a")));
     assert!(!p.contains(&a));
     assert_eq!(p.take(0, 7), None, "answered once");
+    let agent = p.open_agent(0, 9, None, Some("t_old".into()));
+    let spawned = p.take(0, 9).expect("agent pending");
+    assert_eq!((spawned.key, spawned.agent, spawned.replaces.as_deref()), (agent, true, Some("t_old")));
+    assert!(!taken.agent && taken.replaces.is_none(), "terminal.new opens plain tabs");
     let lost: Vec<String> = p.take_env(0).into_iter().map(|t| t.key).collect();
     assert_eq!(lost, [b]);
     assert_eq!(keys(&p, 1), std::slice::from_ref(&c));

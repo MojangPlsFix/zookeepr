@@ -14,6 +14,7 @@ use crate::tray_sys::Sink;
 use crate::ui::window::AppConfig;
 use crate::vm::attention::{Facts, Notifier, Route, Toast, click_target};
 use crate::vm::session::Target;
+use zookeepr_proto::notify::Attention;
 
 /// The app's notifications: the platform's `show` and the toasts raised so far.
 pub struct Toasts {
@@ -76,6 +77,33 @@ impl RootView {
                 _ => None,
             };
             if let Some(toast) = toast {
+                (toasts.show)(&toast);
+            }
+        });
+    }
+
+    /// Delivers the `attention` events that waited for their terminal to be listed, now that it may be.
+    pub(super) fn flush_deferred_toasts(&mut self, focused: bool, cx: &mut Context<Self>) {
+        if !cx.has_global::<Toasts>() || !cx.global::<Toasts>().notifier.has_deferred() {
+            return;
+        }
+        let Some(s) = self.session.as_ref() else { return };
+        let sessions = self.sessions_now(cx);
+        let enabled = AppConfig::get(cx).config().notify.os_toasts;
+        let now_ms = self.now_ms(cx);
+        let (selected, active) = (s.selected, s.active.as_deref());
+        let envs: Vec<&str> = s.envs.iter().map(|e| e.spec.id.as_str()).collect();
+        let facts_of = |env: &str, attention: &Attention| {
+            let terminal = attention.terminal.as_str();
+            Facts {
+                enabled,
+                watched: focused && envs.get(selected) == Some(&env) && active == Some(terminal),
+                now_ms,
+                session: sessions.iter().find(|x| x.env == env && x.tab == terminal),
+            }
+        };
+        cx.update_global::<Toasts, _>(|toasts, _| {
+            for toast in toasts.notifier.retry_deferred(facts_of) {
                 (toasts.show)(&toast);
             }
         });

@@ -216,6 +216,11 @@ pub fn create_failed(branch: &str, message: &str) -> Notice {
     Notice::new(NoticeKind::Error, format!("Could not create {branch}: {message}"))
 }
 
+/// An `agent.spawn` the core refused (a quick launch, or Start fresh, which then keeps the failed tab).
+pub fn spawn_failed(message: &str) -> Notice {
+    Notice::new(NoticeKind::Error, format!("Could not start the agent: {message}"))
+}
+
 /// `copy.notice_remove_failed`: a project or worktree the core did not remove.
 pub fn remove_failed(name: &str, message: &str) -> Notice {
     Notice::new(NoticeKind::Error, format!("Could not remove {name}: {message}"))
@@ -572,6 +577,9 @@ mod tests {
         assert_eq!(failed.text, "Could not create login-fix: path exists");
         assert_eq!(failed.kind, NoticeKind::Error);
         assert_eq!(remove_failed("zookeepr", "busy").kind, NoticeKind::Error);
+        let spawn = spawn_failed("harness_not_found");
+        assert_eq!(spawn.text, "Could not start the agent: harness_not_found");
+        assert_eq!(spawn.kind, NoticeKind::Error);
     }
 
     #[test]

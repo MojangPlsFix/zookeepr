@@ -124,6 +124,8 @@ pub struct Row {
     pub state: SkillState,
     /// Its action was sent and has no answer yet: a second activation sends nothing.
     pub busy: bool,
+    /// Why its last action was refused, shown on the row until the row changes or is tried again.
+    pub error: Option<String>,
 }
 
 impl Row {
@@ -347,8 +349,10 @@ impl Page {
     }
 
     /// `skill.status` / `skill.install` / `skill.remove` of `env` answered: the rows of its targets take the new
-    /// state (the first answer of a section lists the targets it names, claude first).
-    pub fn answered(&mut self, env: &str, status: &SkillStatus) {
+    /// state (the first answer of a section lists the targets it names, claude first). `wrote` is the target of
+    /// the install or remove that was answered (`None` for a status read): only its row stops being busy and
+    /// loses its error; another row keeps an action still in flight, and an error stays while its state does.
+    pub fn answered(&mut self, env: &str, status: &SkillStatus, wrote: Option<SkillTarget>) {
         self.keeping_focus(|page| {
             let Some(section) = page.section_mut(env) else { return };
             if matches!(section.body, Body::Stopped(_) | Body::Starting(_)) {
@@ -361,7 +365,13 @@ impl Page {
             };
             for reply in &status.targets {
                 match rows.iter_mut().find(|r| r.target == reply.target) {
-                    Some(row) => *row = row_of(reply),
+                    Some(row) => {
+                        let mut new = row_of(reply);
+                        let wrote = wrote == Some(reply.target);
+                        new.busy = row.busy && !wrote;
+                        new.error = row.error.take().filter(|_| !wrote && row.state == new.state);
+                        *row = new;
+                    }
                     None => rows.push(row_of(reply)),
                 }
             }
@@ -370,12 +380,17 @@ impl Page {
     }
 
     /// A request to `env` was refused or never answered: a section without rows shows `message`; one with rows
-    /// keeps them, every action free to be tried again.
-    pub fn failed(&mut self, env: &str, message: &str) {
+    /// keeps them, and the write of `target` (none for a status read) stops being busy with `message` on its row.
+    pub fn failed(&mut self, env: &str, target: Option<SkillTarget>, message: &str) {
         self.keeping_focus(|page| {
             let Some(section) = page.section_mut(env) else { return };
             match &mut section.body {
-                Body::Rows(rows) => rows.iter_mut().for_each(|r| r.busy = false),
+                Body::Rows(rows) => {
+                    for row in rows.iter_mut().filter(|r| Some(r.target) == target) {
+                        row.busy = false;
+                        row.error = Some(message.to_owned());
+                    }
+                }
                 Body::Loading | Body::Failed(_) => section.body = Body::Failed(message.to_owned()),
                 Body::Stopped(_) | Body::Starting(_) => {}
             }
@@ -433,6 +448,7 @@ impl Page {
                 let row = rows.iter_mut().find(|r| r.target == *target)?;
                 let action = row.action().filter(|_| !row.busy)?;
                 row.busy = true;
+                row.error = None;
                 Some(Command::Send {
                     env: env.clone(),
                     target: *target,
@@ -455,6 +471,7 @@ fn row_of(reply: &SkillRow) -> Row {
         path: reply.path.clone(),
         state: reply.state,
         busy: false,
+        error: None,
     }
 }
 

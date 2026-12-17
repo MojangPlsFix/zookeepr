@@ -76,7 +76,7 @@ impl RootView {
         }
         let message = not_connected(&conn.spec.name);
         if let Some(view) = self.skills.clone() {
-            view.update(cx, |view, cx| view.update_page(cx, |page| page.failed(env, &message)));
+            view.update(cx, |view, cx| view.update_page(cx, |page| page.failed(env, call.target(), &message)));
         }
     }
 
@@ -109,9 +109,9 @@ impl RootView {
             return;
         };
         match result {
-            Ok(status) => view.update(cx, |view, cx| view.update_page(cx, |page| page.answered(&id, &status))),
+            Ok(status) => view.update(cx, |view, cx| view.update_page(cx, |page| page.answered(&id, &status, call.target()))),
             Err(message) => {
-                view.update(cx, |view, cx| view.update_page(cx, |page| page.failed(&id, &message)));
+                view.update(cx, |view, cx| view.update_page(cx, |page| page.failed(&id, call.target(), &message)));
                 // The row may have changed under the page (a target modified since): read it again. A failed read
                 // is not retried.
                 if call != SkillCall::Status {

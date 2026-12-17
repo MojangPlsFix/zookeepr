@@ -141,6 +141,14 @@ fn ac_tabs_21_chooser_and_quick_launch_on_a_core_with_agents() {
                 );
             }
             assert_eq!(palette(&mut app), None, "no palette step");
+            if cfg!(unix) {
+                // The core has not answered: keys typed now wait in the new (pending) tab, not the old one.
+                let active = app.read(|r, _| r.active_tab().map(str::to_owned));
+                assert!(
+                    active.as_deref().is_some_and(|id| id.starts_with("pending:")),
+                    "the new agent's tab is shown at once: {active:?}"
+                );
+            }
             app.driver.keys("ctrl-shift-5");
             let (mode, rows) = palette(&mut app).expect("the chooser opens for Pi");
             assert_eq!((mode, rows.len()), (Mode::NewTab, 4));

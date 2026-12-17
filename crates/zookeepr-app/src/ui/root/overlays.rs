@@ -99,6 +99,16 @@ impl RootView {
         self.open_palette(palette, window, cx);
     }
 
+    /// The selected environment's programs changed: an open new-tab chooser lists them now.
+    pub(super) fn refresh_chooser(&mut self, cx: &mut Context<Self>) {
+        let (Some(view), Some(s)) = (self.palette.clone(), self.session.as_ref()) else {
+            return;
+        };
+        let entries = tabs_vm::chooser_entries(s.env().harnesses());
+        let items = jump::harness_items(&entries, &self.keymap);
+        view.update(cx, |view, cx| view.replace_chooser(items, cx));
+    }
+
     /// Go to project's choice: its environment becomes the selected one, then the project the current one.
     pub(super) fn go_to_project(&mut self, env: String, project: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.rail_action(RailAction::SelectEnv(env), window, cx);
