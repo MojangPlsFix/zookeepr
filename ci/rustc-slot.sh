@@ -10,8 +10,12 @@ dir=${XDG_RUNTIME_DIR:-/tmp}/zk-rustc-slots
 slots=${ZK_RUSTC_SLOTS:-14}
 mkdir -p "$dir"
 
+# sccache refuses incremental compiles (the mutation gate sets CARGO_INCREMENTAL=1): those run rustc directly.
+incremental=false
+for arg in "$@"; do [[ $arg == incremental=* ]] && incremental=true; done
+
 run() {
-    if [[ -n ${ZK_RUSTC_INNER:-} ]]; then exec "$ZK_RUSTC_INNER" "$@"; fi
+    if [[ -n ${ZK_RUSTC_INNER:-} && $incremental == false ]]; then exec "$ZK_RUSTC_INNER" "$@"; fi
     exec "$@"
 }
 
