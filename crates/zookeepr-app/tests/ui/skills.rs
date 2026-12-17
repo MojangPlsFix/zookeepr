@@ -199,7 +199,9 @@ impl Host {
 
     fn answer(&mut self, env: &str, status: &SkillStatus, cx: &mut Context<Self>) {
         if let Some(view) = self.page.clone() {
-            view.update(cx, |view, cx| view.update_page(cx, |page| page.answered(env, status, None)));
+            view.update(cx, |view, cx| {
+                view.update_page(cx, |page| page.answered(env, status, None))
+            });
         }
     }
 

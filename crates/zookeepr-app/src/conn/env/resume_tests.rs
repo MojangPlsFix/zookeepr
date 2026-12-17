@@ -227,7 +227,10 @@ fn resume_and_spawn_requests() {
 /// reply that is no spawn result) is a failure for it, so the app's pending tab and any tab it replaces stay put.
 #[test]
 fn a_spawn_answer_names_its_request() {
-    let (mut c, rx, link) = live(vec![record("t_00000001", json!({"type": "stopped", "reason": "resume_failed"}))]);
+    let (mut c, rx, link) = live(vec![record(
+        "t_00000001",
+        json!({"type": "stopped", "reason": "resume_failed"}),
+    )]);
     let request = c.spawn_agent("codex", None).expect("sent");
     let sent = requests(&rx);
     assert_eq!(sent[0].id, request);

@@ -130,10 +130,12 @@ impl EnvConn {
                         vec![Update::Failed(format!("attach {terminal}: {}", err.message))]
                     }
                     Pending::Stop => vec![Update::Stopped(StopResult::Failed(err.message))],
-                    Pending::TerminalNew { request } | Pending::AgentSpawn { request } => vec![Update::TerminalNewFailed {
-                        request,
-                        message: err.message,
-                    }],
+                    Pending::TerminalNew { request } | Pending::AgentSpawn { request } => {
+                        vec![Update::TerminalNewFailed {
+                            request,
+                            message: err.message,
+                        }]
+                    }
                     Pending::WorktreeCreate { branch } => vec![Update::WorktreeCreateFailed {
                         branch,
                         message: err.message,

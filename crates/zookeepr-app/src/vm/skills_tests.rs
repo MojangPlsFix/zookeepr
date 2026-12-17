@@ -37,7 +37,11 @@ fn fixture_page() -> Page {
     use SkillTarget::*;
     let mut page = Page::open(&rail());
     page.answered("native", &status(&[(Claude, Installed), (Agents, NotInstalled)]), None);
-    page.answered("wsl:Ubuntu", &status(&[(Claude, UpdateAvailable), (Agents, Modified)]), None);
+    page.answered(
+        "wsl:Ubuntu",
+        &status(&[(Claude, UpdateAvailable), (Agents, Modified)]),
+        None,
+    );
     page
 }
 
@@ -375,7 +379,13 @@ fn failures_keep_rows_and_free_busy_actions() {
         target: Agents,
     };
     assert!(page.activate(&stop).is_some());
-    assert!(page.activate(&Stop::Action { env: "native".into(), target: Claude }).is_some());
+    assert!(
+        page.activate(&Stop::Action {
+            env: "native".into(),
+            target: Claude
+        })
+        .is_some()
+    );
     page.failed("native", Some(Agents), "conflict");
     let native = rows(&page, "native");
     assert_eq!(
@@ -384,7 +394,11 @@ fn failures_keep_rows_and_free_busy_actions() {
         "only the refused row is free and shows why; the other action is still in flight"
     );
     // A status re-read keeps both while nothing changed.
-    page.answered("native", &status(&[(Claude, SkillState::Installed), (Agents, SkillState::NotInstalled)]), None);
+    page.answered(
+        "native",
+        &status(&[(Claude, SkillState::Installed), (Agents, SkillState::NotInstalled)]),
+        None,
+    );
     let native = rows(&page, "native");
     assert_eq!(
         native.iter().map(|r| (r.busy, r.error.as_deref())).collect::<Vec<_>>(),
@@ -431,7 +445,11 @@ fn sync_reads_a_newly_connected_environment() {
     assert_eq!(page.sync(&envs), ["wsl:Arch"]);
     assert_eq!(body(&page, "wsl:Arch"), &Body::Loading);
     assert_eq!(rows(&page, "native").len(), 2);
-    page.answered("wsl:Arch", &status(&[(Claude, NotInstalled), (Agents, NotInstalled)]), None);
+    page.answered(
+        "wsl:Arch",
+        &status(&[(Claude, NotInstalled), (Agents, NotInstalled)]),
+        None,
+    );
     assert_eq!(rows(&page, "wsl:Arch").len(), 2);
     // A connection that dropped shows its starting line; when it is back its rows are read again.
     envs[1].state = EnvState::Starting;

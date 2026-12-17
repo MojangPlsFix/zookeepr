@@ -1,0 +1,91 @@
+//! Tabs opened before their terminal exists (`tab.new`, quick launch, Start fresh), bound to their request.
+
+/// Prefix of a pending tab's id; daemon terminal ids (`t_…`) never start with it.
+pub const PENDING_PREFIX: &str = "pending:";
+
+/// One tab whose `terminal.new` is in flight.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingTab {
+    /// Its tab and mirror id until the terminal exists.
+    pub key: String,
+    /// The tab that was visible before it opened, shown again when the terminal is not created.
+    pub previous: Option<String>,
+    /// Opened by `agent.spawn` rather than `terminal.new`: a refusal is shown in the notice bar.
+    pub agent: bool,
+    /// The failed tab a Start fresh spawn replaces: closed once the spawn is answered ok.
+    pub replaces: Option<String>,
+    pub(super) env: usize,
+    pub(super) request: u64,
+}
+
+/// Tabs opened before their terminal exists (`tab.new`, `+`, Restart): selected and focused at once, so keys
+/// typed right after the chord wait in the new tab (and go out after its first paint) instead of reaching the
+/// previous tab's program. Each is bound to its `terminal.new` request in environment `env`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PendingTabs(Vec<PendingTab>);
+
+impl PendingTabs {
+    /// A pending tab for `request` in environment `env`, opened while `previous` was visible; returns its key.
+    pub fn open(&mut self, env: usize, request: u64, previous: Option<String>) -> String {
+        self.push(env, request, previous, false, None)
+    }
+
+    /// As [`Self::open`] for an `agent.spawn` `request`, which replaces the failed tab `replaces` when given.
+    pub fn open_agent(
+        &mut self,
+        env: usize,
+        request: u64,
+        previous: Option<String>,
+        replaces: Option<String>,
+    ) -> String {
+        self.push(env, request, previous, true, replaces)
+    }
+
+    fn push(
+        &mut self,
+        env: usize,
+        request: u64,
+        previous: Option<String>,
+        agent: bool,
+        replaces: Option<String>,
+    ) -> String {
+        let key = format!("{PENDING_PREFIX}{env}:{request}");
+        self.0.push(PendingTab {
+            key: key.clone(),
+            previous,
+            agent,
+            replaces,
+            env,
+            request,
+        });
+        key
+    }
+
+    /// Whether `id` is a pending tab's key.
+    pub fn contains(&self, id: &str) -> bool {
+        self.0.iter().any(|p| p.key == id)
+    }
+
+    /// The pending tabs of environment `env`, oldest first.
+    pub fn of_env(&self, env: usize) -> impl Iterator<Item = &PendingTab> {
+        self.0.iter().filter(move |p| p.env == env)
+    }
+
+    /// `request` of `env` was answered (created or refused): its pending tab is over.
+    pub fn take(&mut self, env: usize, request: u64) -> Option<PendingTab> {
+        let at = self.0.iter().position(|p| p.env == env && p.request == request)?;
+        Some(self.0.remove(at))
+    }
+
+    /// The link of `env` ended: no answer comes for its requests, so its pending tabs are over.
+    pub fn take_env(&mut self, env: usize) -> Vec<PendingTab> {
+        let (over, keep) = std::mem::take(&mut self.0).into_iter().partition(|p| p.env == env);
+        self.0 = keep;
+        over
+    }
+
+    /// Every pending tab is over (the window that showed them closed).
+    pub fn clear(&mut self) {
+        self.0.clear();
+    }
+}
