@@ -253,6 +253,9 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
   the user's Windows test): every list that shows a terminal's title (tabs, Attention, Agents, Go to session) shows the
   sanitized OSC title, which drops the harness spinner glyphs (`✢ ✳ ✶ ✻ ✽`, Braille, a leading `·`). Closing the visible
   tab shows the tab that took its place (the right neighbour), else the left one, not the first.
+- **Clicks on the tab strip leave the keyboard focus where it was** (accepted default under the delegation above):
+  clicking a tab, `+` or a caption button acts but does not move focus; only Tab/Shift+Tab focuses the strip (as
+  `:focus-visible` buttons in browsers). A chooser closed by clicking outside returns focus to the terminal.
 - **Working spinner geometry and stillness** (accepted defaults under the delegation above, from the user's report
   that the spinner "looks unstable and laggy"; D27 and `motion.*` unchanged): the `loading` arc turns about its own
   ring centre, placed on the 14 px box centre as the codicon draws it (VS Code's spinning `codicon-loading`), so
