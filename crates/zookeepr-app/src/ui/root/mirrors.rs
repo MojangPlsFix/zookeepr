@@ -135,6 +135,13 @@ impl Mirrors {
         }
     }
 
+    /// Tab `id`'s attach goes out: keys typed until its paint ends wait for it.
+    pub fn hold(&mut self, id: &str, cx: &mut Context<RootView>) {
+        if let Some(m) = self.0.get(id) {
+            m.view.update(cx, |v, _| v.hold_input());
+        }
+    }
+
     pub fn detached(&mut self, id: &str) {
         if let Some(m) = self.0.get(id) {
             m.port.borrow_mut().detached();

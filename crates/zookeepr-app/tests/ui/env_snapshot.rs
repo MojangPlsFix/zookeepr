@@ -314,7 +314,7 @@ fn ac_pal_18_go_to_session_in_a_stopped_distro_jumps_once_started() {
     use std::process::{Command, Stdio};
 
     use crate::conn::Home;
-    use crate::harness::zookeepr_bin;
+    use crate::harness::{fake_core::Client, zookeepr_bin};
 
     let mut home = Home::new();
     let env = home.env();
@@ -334,14 +334,13 @@ fn ac_pal_18_go_to_session_in_a_stopped_distro_jumps_once_started() {
         let reply: serde_json::Value = serde_json::from_slice(&out.stdout).expect("json");
         reply["result"].clone()
     };
+    // The core starts as the app starts one, through a `core connect` link in a job of its own, from which the daemon
+    // breaks away. The CLI's autostart from this process would break away from the test's job, which a job that
+    // forbids breakaway (a CI runner's, cargo's) refuses with `breakaway_denied` (D10).
+    let core = Client::open(&home.spec().launch.expect("launch"), home.state().join("core.log"));
+    home.pids.push(core.pid);
     let first = cli(&["terminal", "new"])["id"].as_str().expect("id").to_owned();
     let target = cli(&["terminal", "new"])["id"].as_str().expect("id").to_owned();
-    if let Some(pid) = cli(&["status"])["core"]["pid"]
-        .as_u64()
-        .and_then(|p| u32::try_from(p).ok())
-    {
-        home.pids.push(pid);
-    }
     let dir = state_dir("env-snapshot-goto-stopped");
     let arch = EnvKey {
         id: "wsl:Arch".into(),

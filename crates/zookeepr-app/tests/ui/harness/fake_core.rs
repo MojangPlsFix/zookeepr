@@ -421,18 +421,18 @@ pub fn try_real_id(base: &str, fixture: &str) -> Option<String> {
     FakeCore::get(base).ids.get(fixture).cloned()
 }
 
-/// A `core connect` link used to seed a core.
-struct Client {
+/// A `core connect` link used to seed a core; opening it starts the core as the app does.
+pub struct Client {
     inbox: Inbox,
     link: Link,
-    pid: u32,
+    pub pid: u32,
     next: u64,
     /// The core's log, quoted when a reply never comes.
     log: PathBuf,
 }
 
 impl Client {
-    fn open(launch: &Launch, log: PathBuf) -> Client {
+    pub fn open(launch: &Launch, log: PathBuf) -> Client {
         let inbox = Inbox::default();
         let link = Link::spawn(launch, &inbox, 0, 0).unwrap_or_else(|e| panic!("spawn {launch:?}: {e}"));
         link.wire.hello(Role::Cli);

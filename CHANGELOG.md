@@ -10,7 +10,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - A tab whose program starts again under the same id (an agent's early-exit retry, `agent resume` of an exited tab)
-  shows the new program's output and takes keystrokes again; before, the visible tab stayed a dead screen.
+  shows the new program's output and takes keystrokes again; before, the visible tab stayed a dead screen. Keys
+  typed while it attaches again wait for its first paint instead of being dropped.
 - Go to session on a tab of a stopped WSL distro keeps the chosen tab through the start confirmation and shows it
   once the distro's lists arrive; before, you landed on whatever tab the distro showed first.
 - The Agents list's keyboard cursor follows the rows drawn: with the idle agents folded, `Ctrl+Shift+A` starts on the

@@ -114,7 +114,13 @@ impl RootView {
         let conn = &mut s.envs[s.selected];
         // A pending tab has no terminal to attach yet: the previous tab only stops being the visible one.
         let attach = id.as_deref().filter(|id| !s.pending.contains(id));
+        // A mirror whose stream ended (a relaunched program, an exited one shown again) is attached anew: keys
+        // typed until that attach paints wait for it, as they do for a new mirror, instead of going nowhere.
+        let reattach = attach.filter(|id| !conn.plan.is_attached(id));
         let freed = conn.show(attach, grid);
+        if let Some(id) = reattach {
+            s.mirrors.hold(id, cx);
+        }
         s.mirrors.drop_ids(&freed);
         let plan = conn.plan.clone();
         s.mirrors.show(&plan, cx);
