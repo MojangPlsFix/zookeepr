@@ -63,6 +63,8 @@ Rules for contributors and coding agents working on zookeepr.
   once the result is reported.
 - Never kill processes by name or pattern (`pkill`, `killall`, `pkill -f`): other agents run the same programs.
   Stop only the process ids you started.
+- Never use `git stash` in a slot: the stash is shared by every worktree of the repository, so another agent's
+  `stash pop` takes yours. Commit work in progress on your branch instead.
 - `just gc` removes every mutation tree and agent target under `target/` and every `C:\dev\zk-*`; run it after each
   wave.
 
