@@ -44,6 +44,30 @@ def png_size(data):
     return struct.unpack(">II", data[16:24])
 
 
+def canon(data):
+    """What an asset shows, independent of the zlib build that compressed it (zlib-ng and stock zlib write different
+    bytes for the same pixels): a PNG's header and inflated image data, an ICO's entries in that form, else the bytes."""
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        pos, ihdr, idat = 8, b"", b""
+        while pos < len(data):
+            (n,) = struct.unpack(">I", data[pos:pos + 4])
+            kind, body = data[pos + 4:pos + 8], data[pos + 8:pos + 8 + n]
+            if kind == b"IHDR":
+                ihdr = body
+            elif kind == b"IDAT":
+                idat += body
+            pos += 12 + n
+        return ("png", ihdr, zlib.decompress(idat))
+    if data[:4] == b"\0\0\1\0":
+        (count,) = struct.unpack("<H", data[4:6])
+        entries = []
+        for i in range(count):
+            size, _, _, _, _, _, length, offset = struct.unpack("<BBBBHHII", data[6 + 16 * i:22 + 16 * i])
+            entries.append((size, canon(data[offset:offset + length])))
+        return ("ico", entries)
+    return ("raw", data)
+
+
 def ico(images):
     head = struct.pack("<HHH", 0, 1, len(images))
     offset = 6 + 16 * len(images)
@@ -436,7 +460,7 @@ def check():
         p = OUT / rel
         if not p.is_file():
             bad.append(f"missing {rel}")
-        elif p.read_bytes() != data:
+        elif canon(p.read_bytes()) != canon(data):
             bad.append(f"stale {rel} (run just icons)")
     extra = {str(p.relative_to(OUT)) for p in OUT.rglob("*") if p.is_file()} - set(want)
     bad += [f"unexpected {e}" for e in sorted(extra)]
