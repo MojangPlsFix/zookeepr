@@ -297,7 +297,7 @@ All exist only with the cargo feature `test-hooks`, which release builds never e
 | `ZOOKEEPR_TEST_HOLD=<point>` + wire `test.release {point}`: holds a named step open (`worktree.create`, `worktree.remove.wait_exit`, `usage.fetch`, `usage.after_provider`, `resume.spawn`). The acceptance files call this "hold-open" | E2E-06, E2E-07, INT-04 |
 | `ZOOKEEPR_TEST_CONPTY=inbox`: forces the inbox-ConPTY path | E2E-13 |
 | `ZOOKEEPR_TEST_JOB=<name>` (Windows): after its own breakaway and membership check, the daemon joins the named test job, so cleanup can kill the whole tree | §2.13 |
-| App `--e2e-control stdio` (M2); app `ZOOKEEPR_TEST_ENVS=<json>`: extra pseudo distros `[{id: "wsl:<name>", argv, env}]`, listed as running and bridged by `argv` with exactly `env` (Linux and Windows) | §2.6, E2E-15, E2E-18 |
+| App `--e2e-control stdio` (M2); app `ZOOKEEPR_TEST_ENVS=<json>`: extra pseudo distros `[{id: "wsl:<name>", argv, env, stopped?}]`, listed as running (stopped with `stopped: true`) and bridged by `argv` with exactly `env` (Linux and Windows) | §2.6, E2E-15, E2E-18, E2E-30 |
 
 ### 2.11 Logs and artefacts on failure
 
@@ -377,11 +377,11 @@ The catalogue of what must hold in every settled state of the real app (decision
 | I7 | Typed keys reach only the visible tab's PTY | `check_invariants()` probe (echo on the visible tab) |
 | I8 | An open dialog, palette step or notice belongs to the shown environment (its target lives there, it opened there); a dialog acts on something shown | step |
 | I9 | Every drawn dialog or modal button lies inside the window, and a click resolves it | step (inside); clicks in E2E-18 |
-| I10 | The title count equals blocked plus unseen errors across connected environments | not checked yet (needs the seen state in `facts`) |
+| I10 | The title count equals blocked plus unseen errors across connected environments | E2E-15 (title, badges and Attention across both environments and a disconnected one) |
 | I11 | An Attention row names an existing terminal | step (rows of the shown environment) |
 | I12 | A toast click selects the toast's environment and makes its terminal the visible tab | `AppDriver::toast_activate` |
 | I13 | No toast for the visible tab of the focused window; at most one per terminal per 5 s; none after Quit | unit (`vm/attention.rs`) |
-| I14–I26 | One daemon per environment and one app per home; tray-only attachments (I16, step via I5); daemon lifetime; CLI never starts a daemon; stored paths absolute; durable store; resume rules; seen rules; frozen input; `--focus`; discovery never boots; WSL durability | journeys (E2E-03/04/05/16/17/18/20–23) |
+| I14–I26 | One daemon per environment and one app per home; tray-only attachments (I16, step via I5); daemon lifetime; CLI never starts a daemon; stored paths absolute; durable store; resume rules; seen rules; frozen input; `--focus`; discovery never boots; WSL durability | journeys (E2E-03/04/05/16/17/18/20–23; I5/I16 two environments and I24 `--focus`: E2E-30) |
 
 ---
 
@@ -415,6 +415,7 @@ Processes: **APP** `zookeepr-app` (AppDriver) · **BR** `zookeepr core connect` 
 | E2E-21 | WSL: headless CLI start, keepalive with every WSL window closed, interop off | D CLI KA WSL APP | WSL | full | M2, M3 |
 | E2E-22 | WSL: distro terminate / `wsl --shutdown` → stopped from cache → selection → resume | APP BR D KA WSL FH | WSL | full | M3 |
 | E2E-23 | WSL: D42 boot rule at login start (only distros with live agents, plus the selected one) | APP D WSL FH | WSL | full | M3 |
+| E2E-30 | Two environments: `--focus` from the other environment (also tray-only), a stopped distro's snapshot, close/reopen and an app crash, a core restart beside a live tab | APP BR D CLI | L, W | fast | M3 |
 
 ### 3.2 Journeys (Linux and Windows native)
 
@@ -720,21 +721,19 @@ Runs on `windows-2025` with `ZOOKEEPR_ALLOW_ELEVATED=1`.
 
 #### E2E-15 · Attention across environments
 
-- **Setup:** two environments in one app:
-  - **Linux:** `native` plus a pseudo-WSL environment `wsl:Fake`, which is a second real daemon in its own instance root reached through `ZOOKEEPR_TEST_ENVS`, with the fake interop launcher.
+- **Setup:** two environments in one app, a fake `claude` in each:
+  - **Linux:** `native` plus a pseudo-WSL environment `wsl:Fake`, which is a second real daemon in its own instance root reached through `ZOOKEEPR_TEST_ENVS` (`e2e_15_attention_across_envs`).
   - **Self-hosted:** `native` plus a real distro.
 
-  Virtual clocks are shared.
+  The window is focused on a native shell; the agents run unfocused (no `--focus`) and report through their control channels, one change at a time, so their order is known.
 - **Steps:**
-  1. **Set the scene.** With the window focused on `native`, make agents in both environments blocked, errored and done at known virtual times: `native` blocked at t=10 s, `wsl:Fake` blocked at t=5 s, `native` error-unseen at t=20 s, `native` done-unseen at t=15 s and t=25 s.
-  2. **Attention block** of `native`: blocked (incl. unseen error) oldest first, then done-unseen oldest first; the header count equals the rows (AC-PANEL-20). Overflow past the row limit shows `+N` (AC-PANEL-21).
-  3. **Cross-environment counts.**
-     - Rail badges per environment equal their blocked counts (AC-RAIL-07).
-     - The title count is across both environments (AC-NOTIF-10, AC-TRAY-23).
-     - The Agents list includes both environments (AC-PANEL-25).
-     - Every surface agrees for each terminal (AC-STAT-14), and status events match `agent list` in each environment (AC-AGENT-19).
-  4. **Notifications.** A blocked agent in the non-selected `wsl:Fake` raises a toast. Activating it switches environment, project, worktree and tab (AC-NOTIF-13). Enter on an attention row does the same (AC-PANEL-22).
-  5. **Reconnect.** Kill and restart `wsl:Fake`'s daemon: after resume and reconnect, the order is recomputed with no duplicates, and done-unseen stays unseen (seen lives in the daemon).
+  1. **Blocked in both environments.** `wsl:Fake`'s agent blocks, then a native agent; a second native agent is done. Attention lists blocked oldest first across both environments, then done-unseen (AC-PANEL-20); the title is `(2) zookeepr` and each rail badge reads `1` (AC-RAIL-07, AC-NOTIF-10, AC-TRAY-23). The distro's agent raised a toast though native is shown and focused (AC-NOTIF-13).
+  2. **Overflow.** Two rows and `+1` are drawn; clicking `+1` lists the third item in the palette (AC-PANEL-21).
+  3. **Agreement.** The Agents list holds both environments' agents (AC-PANEL-25), each in the state its daemon's `agent list` reports (AC-AGENT-19); the tab and tree glyphs agree (AC-STAT-14).
+  4. **Switching.** Activating the distro's toast shows its environment, worktree and tab (AC-NOTIF-13); a click on native's Attention row shows native, its worktree and that tab (AC-PANEL-22).
+  5. **Seen.** An error in native's hidden agent counts as blocked (`(2)`); once it and the done agent are shown in the focused window they are seen in the daemon, the title reads `(1) zookeepr`, native's badge is gone and the distro's stays `1`.
+  6. **Disconnect.** `wsl:Fake`'s daemon is killed and kept down (its `spawn.lock` held): its count leaves the title (`zookeepr`) and its rows leave Attention, while Agents keeps its cached agent (I10, I11).
+  7. **Reconnect.** With the lock released the app's reconnect starts a new core, which resumes the agent; Attention has no duplicate, and the title and every agent's state match both daemons' `agent list` again.
 - **ACs:** AC-PANEL-20, AC-PANEL-21, AC-PANEL-22, AC-PANEL-25, AC-RAIL-07, AC-NOTIF-10, AC-NOTIF-13, AC-TRAY-23, AC-STAT-14, AC-AGENT-19.
 
 #### E2E-16 · Lifecycle and quit semantics
@@ -777,6 +776,16 @@ Runs on `windows-2025` with `ZOOKEEPR_ALLOW_ELEVATED=1`.
   5. **Add project paths** (`e2e_18_add_project_relative_and_home`). `code/app` resolves against the environment's home; `~/` completes the home's folders and `~/code/lib` is added; both stored absolute (AC-STATE-02, AC-STATE-24).
   6. **No tab without a project** (`e2e_18_no_tab_without_a_project`). With no project, the new-tab chords and `+` open no tab and the core has no terminal (AC-STATE-01, AC-STATE-05, AC-TABS-25). A project's tab closes when the project is removed.
 - **ACs:** AC-RAIL-03, AC-RAIL-14, AC-STATE-01, AC-STATE-02, AC-STATE-05, AC-STATE-24, AC-TERM-08, AC-PROTO-25, AC-NOTIF-09, AC-NOTIF-13, AC-TABS-13, AC-TABS-20, AC-TABS-25, AC-TREE-12, AC-MODAL-27, AC-MODAL-28, AC-MODAL-29, AC-MODAL-38, AC-TRAY-03.
+
+#### E2E-30 · Two environments across focus requests, a stopped distro, the window's lifecycle and a core restart
+
+- **Setup:** two git-fixture instances; the second is the pseudo distro `wsl:Fake` (`pseudo_env`, §2.6; listed stopped with `stopped: true`). The §2.14 invariants are checked after every step. One test per path:
+- **Steps:**
+  1. **Focus from the other environment** (`e2e_30_focus_from_the_other_env`). Native shows a shell. The distro's CLI `terminal new --worktree` without `--focus` changes neither the environment, the worktree, the tab nor focus, and typed keys still reach the native shell (AC-KEY-11, I24). With `--focus` in the distro's second worktree the app shows the distro, that worktree and the new tab, live, and native keeps no attachment (AC-KEY-12, AC-RAIL-14). Tray-only with native selected, `--focus` in the distro's main worktree opens the window on the distro, that worktree (not the one it had current) and the tab, with the unfocused tab beside it (AC-KEY-12, AC-TRAY-01).
+  2. **Stopped distro** (`e2e_30_stopped_env_snapshot`). A first run leaves a shell in each environment and Quits; the distro's core is killed. Relaunched with the distro listed stopped: no core starts for it (AC-STATE-06). Clicked, it shows its cached project, worktree and tab with the Start notice (AC-STATE-25). New tab, close and Remove project reach no core: the distro stays stopped and native's terminals and projects are unchanged. The notice's Start asks first; confirmed, the distro connects and its shell, resumed, takes input.
+  3. **Close and reopen with two environments** (`e2e_30_close_reopen_two_envs`). Window close: both bridges stay, neither environment keeps an attachment, each core still counts the app, unfocused with no visible terminal (AC-TRAY-01, AC-CORE-41, I5, I16). Open: the distro's tab with its history, live, and native's tab live too, on the same bridges (AC-TRAY-03). App `kill -9`: both bridges end and both cores drop the app; the relaunch shows the distro's tab, live (AC-CORE-39, AC-RAIL-19).
+  4. **Core restart beside a live tab** (`e2e_30_restart_core_keeps_the_other_env_live`). The distro shows a shell while `zookeepr core restart` replaces native's core: the distro's tab keeps echoing, its core keeps its pid, no connection banner shows (AC-TERM-08). Back in native, its shell was resumed by the new core and takes input (AC-RAIL-14, AC-CLI-41).
+- **ACs:** AC-KEY-11, AC-KEY-12, AC-RAIL-14, AC-RAIL-19, AC-TRAY-01, AC-TRAY-03, AC-STATE-06, AC-STATE-25, AC-TERM-08, AC-CORE-39, AC-CORE-41, AC-CLI-41.
 
 ### 3.3 WSL journeys (self-hosted Windows + WSL2, nightly)
 
@@ -1220,6 +1229,7 @@ UI criteria (`docs/ui/ACCEPTANCE.md`) cited in journeys keep their primary metho
 | E2E-21 | AC-WSL-08, AC-WSL-09, AC-WSL-12, AC-WSL-37, AC-WSL-38, AC-WSL-39, AC-WSL-40, AC-WSL-41, AC-WSL-45, AC-WSL-58, AC-CORE-43 |
 | E2E-22 | AC-RESUME-26, AC-STATE-06, AC-STATE-07, AC-STATE-25, AC-WSL-21 |
 | E2E-23 | AC-CORE-54, AC-WSL-53, AC-WSL-54, AC-WSL-56 |
+| E2E-30 | AC-KEY-11, AC-KEY-12, AC-RAIL-14, AC-RAIL-19, AC-TRAY-01, AC-TRAY-03, AC-STATE-06, AC-STATE-25, AC-TERM-08, AC-CORE-39, AC-CORE-41, AC-CLI-41 |
 | INT-01 | AC-PROTO-03, AC-PROTO-04, AC-PROTO-06, AC-PROTO-10, AC-PROTO-44 |
 | INT-02 | AC-CORE-04, AC-CORE-06, AC-CORE-15, AC-CORE-50, AC-PROTO-07, AC-PROTO-29, AC-PROTO-35, AC-STATE-10 |
 | INT-03 | AC-PROTO-19, AC-PROTO-20, AC-PROTO-21, AC-PROTO-22, AC-PROTO-28, AC-PROTO-30, AC-PROTO-31, AC-PROTO-32, AC-PROTO-33, AC-PROTO-34, AC-PROTO-36, AC-PTY-09, AC-PTY-31, AC-PTY-32, AC-PTY-33, AC-PTY-34, AC-VT-21, AC-VT-27 |

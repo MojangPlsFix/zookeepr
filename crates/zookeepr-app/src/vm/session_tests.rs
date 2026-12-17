@@ -339,3 +339,29 @@ fn a_target_is_listed_with_its_tab_and_worktree() {
         "a tab outside every worktree needs none"
     );
 }
+
+/// AC-KEY-12: a focus request shows the worktree it names, else its terminal's own (in that request's environment).
+#[test]
+fn ac_key_12_focus_shows_the_terminals_worktree() {
+    let all = f3();
+    let named = Some("w_login".to_owned());
+    assert_eq!(
+        focus_worktree(named, Some("t_uishell"), UB, &all).as_deref(),
+        Some("w_login")
+    );
+    assert_eq!(
+        focus_worktree(None, Some("t_uishell"), UB, &all).as_deref(),
+        Some("w_ui")
+    );
+    assert_eq!(
+        focus_worktree(None, Some("t_mcclaude"), WIN, &all).as_deref(),
+        Some("w_mc")
+    );
+    assert_eq!(
+        focus_worktree(None, Some("t_mcclaude"), UB, &all),
+        None,
+        "another environment's terminal"
+    );
+    assert_eq!(focus_worktree(None, Some("t_gone"), UB, &all), None);
+    assert_eq!(focus_worktree(None, None, UB, &all), None);
+}

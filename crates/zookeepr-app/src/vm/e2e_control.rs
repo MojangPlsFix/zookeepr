@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 
 use crate::vm::autostart::BACKGROUND_FLAG;
 use crate::vm::conn_state::Phase;
+use crate::vm::rail::EnvState;
 
 /// The command-line switch; its one value is [`STDIO`].
 pub const FLAG: &str = "--e2e-control";
@@ -299,8 +300,9 @@ pub fn tab_entry(id: &str, title: Option<&str>, active: bool, mirror: Option<(u6
 /// The variable naming the extra pseudo environments of an E2E run (testing/E2E.md §2.10).
 pub const TEST_ENVS: &str = "ZOOKEEPR_TEST_ENVS";
 
-/// One pseudo environment of [`TEST_ENVS`]: shown in the rail as the running distro `id` names (`wsl:Fake`) and
-/// bridged by `argv` with exactly the variables `env` (a second instance's `core connect`), never through `wsl.exe`.
+/// One pseudo environment of [`TEST_ENVS`]: shown in the rail as the distro `id` names (`wsl:Fake`), running unless
+/// `stopped`, and bridged by `argv` with exactly the variables `env` (a second instance's `core connect`), never
+/// through `wsl.exe`.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TestEnv {
@@ -308,12 +310,26 @@ pub struct TestEnv {
     pub argv: Vec<String>,
     #[serde(default)]
     pub env: Vec<(String, String)>,
+    /// Discovery lists the distro as stopped: the app shows its snapshot and connects it only after a confirmed
+    /// start (D37, D42).
+    #[serde(default)]
+    pub stopped: bool,
 }
 
 impl TestEnv {
     /// The distro name the rail shows: `id` without its `wsl:` prefix (empty when `id` has none).
     pub fn distro(&self) -> &str {
-        crate::wsl::distro_of_env_id(&self.id).unwrap_or_default()
+        // Not `crate::wsl`: view models never reach the WSL module (D37, `fast_env_audit`).
+        self.id.strip_prefix("wsl:").unwrap_or_default()
+    }
+
+    /// The state discovery reports for the distro.
+    pub fn discovered(&self) -> EnvState {
+        if self.stopped {
+            EnvState::Stopped
+        } else {
+            EnvState::Connected
+        }
     }
 }
 
@@ -371,9 +387,13 @@ mod tests {
                 id: "wsl:Fake".into(),
                 argv: vec!["zk".into(), "core".into(), "connect".into()],
                 env: vec![("A".into(), "1".into())],
+                stopped: false,
             }]
         );
         assert_eq!(envs[0].distro(), "Fake");
+        assert_eq!(envs[0].discovered(), EnvState::Connected);
+        let stopped = test_envs(Some(r#"[{"id":"wsl:B","argv":["zk"],"stopped":true}]"#)).expect("stopped");
+        assert_eq!(stopped[0].discovered(), EnvState::Stopped);
         assert_eq!(
             test_envs(Some(r#"[{"id":"wsl:B","argv":["zk"]}]"#)).expect("no env")[0].env,
             []

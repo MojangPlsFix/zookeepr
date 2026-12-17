@@ -112,11 +112,15 @@ fn ac_tray_18_a_click_after_an_environment_switch_shows_the_live_tab() {
 }
 
 /// AC-KEY-12: `terminal new --focus` in the environment that is not shown selects that environment and shows the new
-/// tab; tray-only, the same happens once the window is bound again.
+/// tab; tray-only, the same happens once the window is bound again, in a worktree other than the one the environment
+/// had current, and it stays so once the window's events are delivered.
 #[test]
 fn ac_key_12_focus_requested_from_the_other_environment_selects_it() {
     let (mut app, _native, fake) = two_envs();
     let work = crate::conn::add_work_project(&fake.env());
+    let other = format!("{work}-other");
+    std::fs::create_dir_all(&other).expect("the other folder");
+    fake.cli(&["project", "add", "--folder", &other], &[]);
     let id = |made: serde_json::Value| made["id"].as_str().expect("terminal id").to_owned();
     let made = id(fake.cli(&["terminal", "new", "--focus", "--cwd", &work], &[]));
     app.wait("the focused tab", |a| {
@@ -141,7 +145,7 @@ fn ac_key_12_focus_requested_from_the_other_environment_selects_it() {
         })
         .detach();
     });
-    let later = id(fake.cli(&["terminal", "new", "--focus", "--cwd", &work], &[]));
+    let later = id(fake.cli(&["terminal", "new", "--focus", "--cwd", &other], &[]));
     let start = std::time::Instant::now();
     while !shown.get() {
         assert!(
@@ -157,10 +161,19 @@ fn ac_key_12_focus_requested_from_the_other_environment_selects_it() {
             root.update(cx, |r, cx| r.attach_window(window, cx))
         })
         .expect("window");
+    app.driver.cx.run_until_parked();
     assert_eq!(
         app.read(|r, _| r.selected_env().map(str::to_owned)).as_deref(),
         Some(FAKE)
     );
+    let current = app.read(|r, cx| {
+        r.projects()
+            .read(cx)
+            .tree()
+            .selected()
+            .map(|w| w.path.as_str().to_owned())
+    });
+    assert_eq!(current.as_deref(), Some(other.as_str()), "the request's worktree");
     assert_eq!(active(&mut app).as_deref(), Some(later.as_str()));
 }
 

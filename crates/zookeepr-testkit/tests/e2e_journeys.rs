@@ -41,3 +41,11 @@ mod git_steps;
 mod e2e_18;
 #[path = "journeys/env_steps.rs"]
 mod env_steps;
+// batch A: two environments (E2E-15, E2E-30).
+#[cfg(target_os = "linux")]
+#[path = "journeys/e2e_15.rs"]
+mod e2e_15;
+#[path = "journeys/e2e_30_env_switch.rs"]
+mod e2e_30_env_switch;
+#[path = "journeys/envs2_steps.rs"]
+mod envs2_steps;

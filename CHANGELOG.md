@@ -20,6 +20,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   (Go to session, `terminal new --focus`, a notification click) or when the tab, worktree or project it asks about
   goes away. A confirmed action always goes to the environment the dialog was opened in, and a notice never
   outlives an environment switch.
+- `terminal new --focus` in a worktree other than the current one shows that worktree with the new tab, also when
+  the window was closed; before, the app switched environment but stayed on the worktree it had current and showed
+  its old tab.
 - `agent wait` no longer misses a turn end that is over before it looks (a short blocked spell, an exit followed by
   a resume), no longer returns `interrupted` or `cleared` for an earlier turn, keeps waiting on an agent whose
   resume is retrying instead of answering `exited`, accepts `current` among its terminals, and stops when its caller

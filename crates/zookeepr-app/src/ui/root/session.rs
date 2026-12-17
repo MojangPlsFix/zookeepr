@@ -28,6 +28,7 @@ use crate::ui::{actions, titlebar};
 use crate::vm::keymap::Keymap;
 use crate::vm::metrics::TerminalFont;
 use crate::vm::rail::{Distro, EnvState, NATIVE_ID, RailAction, RailInput, RailModel, wsl_env_id};
+use crate::vm::session::focus_worktree;
 use crate::vm::tabs::{Chrome, PendingTabs, StripInput};
 use crate::vm::ui_state::{UiState, UiStore};
 use crate::vm::{boot, env_chooser, panel as panel_vm};
@@ -531,9 +532,12 @@ impl RootView {
         else {
             return;
         };
+        let worktree = focus_worktree(worktree, terminal.as_deref(), &id, &self.sessions_now(cx));
         self.rail_action(RailAction::SelectEnv(id), window, cx);
         match (worktree, project) {
-            (Some(worktree), _) => self.projects.update(cx, |p, cx| p.select(&worktree, cx)),
+            // As a tree click: remembered at once, so the worktree the switch restored does not come back when the
+            // tree's `Selected` events are delivered.
+            (Some(worktree), _) => self.open_worktree(&worktree, window, cx),
             (None, Some(project)) => self.projects.update(cx, |p, cx| p.select_project(&project, cx)),
             (None, None) => {}
         }
