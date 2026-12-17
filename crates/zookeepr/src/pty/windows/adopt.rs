@@ -18,7 +18,7 @@ use windows_sys::Win32::System::JobObjects::{
 };
 use windows_sys::Win32::System::Threading::{PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA, PROCESS_TERMINATE};
 
-use super::foreground::{open, proc_info, processes};
+use super::foreground::{created, open, proc_info, processes};
 use super::{Shared, THREAD_STACK, raw, win_plan};
 
 /// How long a packaged app's child may run outside its terminal's job: a daemon that dies within it leaves the
@@ -69,23 +69,36 @@ fn rounds() {
 /// Puts the strays of `shared`'s job into it. `all` is the process snapshot, taken on first need and shared by
 /// the jobs of one round.
 pub(super) fn adopt(shared: &Shared, all: &mut Option<Vec<(u32, u32)>>) {
+    let started = |pid| proc_info(pid).map(|info| info.started);
     let members = members(shared);
-    let packaged: Vec<(u32, u64)> = members
+    let mut adopted = shared.adopted.lock().unwrap_or_else(PoisonError::into_inner);
+    win_plan::keep_adopted(&mut adopted, &members, started);
+    let mut roots: Vec<(u32, u64)> = members
         .iter()
         .filter(|&&pid| is_packaged(pid))
-        .filter_map(|&pid| proc_info(pid).map(|info| (pid, info.started)))
+        .filter_map(|&pid| started(pid).map(|at| (pid, at)))
         .collect();
-    if packaged.is_empty() {
+    roots.extend_from_slice(&adopted);
+    if roots.is_empty() {
         return;
     }
     let all = all.get_or_insert_with(processes);
-    for pid in win_plan::strays(&packaged, &members, all, |pid| proc_info(pid).map(|info| info.started)) {
-        let joined = open(pid, PROCESS_SET_QUOTA | PROCESS_TERMINATE).and_then(|process| {
+    for (pid, at) in win_plan::strays(&roots, &members, all, started) {
+        // The start time is checked on the handle that joins the job: a pid reused since cannot slip in.
+        let joined = open(
+            pid,
+            PROCESS_SET_QUOTA | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION,
+        )
+        .and_then(|process| {
+            if created(&process) != Some(at) {
+                return Err(std::io::Error::other("the pid was reused"));
+            }
             // SAFETY: both handles are open.
             super::check(unsafe { AssignProcessToJobObject(raw(&shared.job), raw(&process)) })
         });
-        if let Err(error) = joined {
-            tracing::debug!(pid, %error, "a packaged app's child stays outside its terminal's job");
+        match joined {
+            Ok(()) => adopted.push((pid, at)),
+            Err(error) => tracing::debug!(pid, %error, "a packaged app's child stays outside its terminal's job"),
         }
     }
 }

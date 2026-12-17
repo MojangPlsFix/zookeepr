@@ -104,21 +104,27 @@ fn image_path(process: &OwnedHandle) -> io::Result<String> {
     Ok(String::from_utf16_lossy(&path[..len as usize]))
 }
 
-pub(super) fn proc_info(pid: u32) -> Option<ProcInfo> {
-    let process = open(pid, PROCESS_QUERY_LIMITED_INFORMATION).ok()?;
-    let basic = basic_info(&process).ok()?;
+/// When `process` (opened with at least `PROCESS_QUERY_LIMITED_INFORMATION`) was created, in FILETIME ticks.
+pub(super) fn created(process: &OwnedHandle) -> Option<u64> {
     let mut times = [FILETIME {
         dwLowDateTime: 0,
         dwHighDateTime: 0,
     }; 4];
     let [created, exited, kernel, user] = &mut times;
     // SAFETY: four writable FILETIMEs.
-    check(unsafe { GetProcessTimes(raw(&process), created, exited, kernel, user) }).ok()?;
+    check(unsafe { GetProcessTimes(raw(process), created, exited, kernel, user) }).ok()?;
+    Some((u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime))
+}
+
+pub(super) fn proc_info(pid: u32) -> Option<ProcInfo> {
+    let process = open(pid, PROCESS_QUERY_LIMITED_INFORMATION).ok()?;
+    let basic = basic_info(&process).ok()?;
+    let started = created(&process)?;
     let image = image_path(&process).ok()?;
     Some(ProcInfo {
         pid,
         parent: u32::try_from(basic.InheritedFromUniqueProcessId).unwrap_or(0),
-        started: (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime),
+        started,
         name: image.rsplit('\\').next().unwrap_or_default().to_owned(),
     })
 }
