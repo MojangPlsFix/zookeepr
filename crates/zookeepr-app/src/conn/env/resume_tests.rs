@@ -29,7 +29,7 @@ fn conn() -> (EnvConn, Receiver<Vec<u8>>, u64) {
 fn welcome(safe_mode: bool, harnesses: &[&str]) -> Item {
     Item::Msg(DaemonMsg::Welcome(Box::new(Welcome {
         proto: PROTO,
-        build: "t".into(),
+        build: crate::conn::BUILD.into(),
         pid: 42,
         started_ms: 1,
         env: EnvInfo {

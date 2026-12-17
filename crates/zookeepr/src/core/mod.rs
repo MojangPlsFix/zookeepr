@@ -9,6 +9,7 @@
 //! - `idle`: idle-exit accounting (roles, load, the 60 s deadline).
 //! - `timer`: the timer thread's deadline set and loop.
 //! - `lifecycle`: shutdown kinds, final record states and the drain order.
+//! - `restart`: the admission gate and the atomic `restart_if_idle` decision (D11).
 //! - `settings`: the app's `core.settings` / `display.set` pushes and their `core.json` keys.
 //! - `app`: app routing (`app.view`, `app.activate`, `focus_requested`).
 //! - `keeper`: the WSL keeper's launch schedule and argv, and the persistence the daemon reports.
@@ -24,6 +25,7 @@ pub mod keeper;
 pub mod lifecycle;
 pub mod ops;
 pub mod queue;
+pub mod restart;
 pub mod settings;
 pub mod startup;
 pub mod timer;

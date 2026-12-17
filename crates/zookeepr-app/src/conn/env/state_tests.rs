@@ -39,7 +39,7 @@ fn conn(id: &str, name: &str) -> (EnvConn, u64, mpsc::Receiver<Vec<u8>>) {
 fn welcome(env: &str, kind: EnvKind, persistence: Persistence, warnings: &[&str]) -> Item {
     Item::Msg(DaemonMsg::Welcome(Box::new(Welcome {
         proto: PROTO,
-        build: "t".into(),
+        build: crate::conn::BUILD.into(),
         pid: 42,
         started_ms: 1,
         env: EnvInfo {

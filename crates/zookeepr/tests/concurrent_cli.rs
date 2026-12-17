@@ -5,8 +5,8 @@
 //! well-formed envelope, `workspace.json` holds each worktree once, and a subscribed observer sees `seq` strictly
 //! increase. Then a create held open (`ZOOKEEPR_TEST_HOLD=worktree.create`) outlives its CLI's deadline and its
 //! client, keeps `restart_if_idle` busy (D11), and its result is fetched by op id (AC-CLI-07, AC-PROTO-15,
-//! AC-WTREE-15). Spawns (AC-AGENT-33),
-//! `restart_if_idle` (AC-UPG-09) and `agent wait` (AC-CORE-50) join with their milestones.
+//! AC-WTREE-15). Spawns (AC-AGENT-33) and `agent wait` (AC-CORE-50) join with their milestones; spawns racing
+//! `restart_if_idle` (AC-UPG-09) are `tests/upgrade.rs`.
 #![cfg(all(feature = "test-hooks", any(target_os = "linux", windows)))]
 
 use std::collections::BTreeSet;

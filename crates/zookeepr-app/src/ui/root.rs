@@ -464,6 +464,11 @@ impl RootView {
         self.session.as_ref().map(|s| s.env().state.phase())
     }
 
+    /// Where the selected environment's core stands against this app's build (M5.D1).
+    pub fn upgrade(&self) -> Option<crate::vm::upgrade::Upgrade> {
+        self.session.as_ref().map(|s| s.env().upgrade())
+    }
+
     /// Whether the selected environment's connection is subscribed and its first lists arrived ([`EnvConn::listed`]).
     pub fn listed(&self) -> bool {
         self.session.as_ref().is_some_and(|s| s.env().listed())

@@ -20,11 +20,10 @@ use serde_json::Value;
 use zookeepr_proto::agent::{
     AGENT_LIST, AGENT_OUTPUT, AGENT_SEND, AGENT_SPAWN, AGENT_WAIT, AgentList, AgentSpawn, AgentWait,
 };
-use zookeepr_proto::error::{Busy, ErrorBody, ErrorCode};
+use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::handshake::{Caller, ConnState, Handshake, HelloDecision, Role};
 use zookeepr_proto::mgmt::{
-    CORE_RESTART, CORE_STATUS, CORE_STOP, CoreRestartParams, CoreRestartResult, CoreStatusParams, CoreStopParams,
-    CoreStopResult,
+    CORE_RESTART, CORE_STATUS, CORE_STOP, CoreRestartParams, CoreStatusParams, CoreStopParams, CoreStopResult,
 };
 use zookeepr_proto::model::Creator;
 use zookeepr_proto::msg::{
@@ -44,6 +43,7 @@ use zookeepr_proto::worktree::{
 use crate::core::app::{self, AppConn};
 use crate::core::fs_complete::{FS_COMPLETE, FsComplete};
 use crate::core::info::{DaemonInfo, Live};
+use crate::core::restart;
 use crate::core::settings::Push;
 use crate::skill::Op as SkillOp;
 
@@ -646,7 +646,11 @@ fn on_request(conn: &Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
             Ok(ok) => stop(req.id, ok, StopKind::Stop),
             Err(err) => send(req.id, Err(err)),
         },
-        Method::CoreRestart => match restart(req, live) {
+        Method::CoreRestart => match req
+            .params::<CoreRestartParams>()
+            .and_then(|params| restart::decide(params.if_idle, live))
+            .and_then(|ok| to_value(&ok))
+        {
             Ok(ok) => stop(req.id, ok, StopKind::Restart),
             Err(err) => send(req.id, Err(err)),
         },
@@ -802,22 +806,6 @@ fn project<P: DeserializeOwned>(req: &Request, op: impl FnOnce(P) -> ProjectOp) 
         },
         Err(err) => send(req.id, Err(err)),
     }
-}
-
-fn restart(req: &Request, live: Live) -> Result<Value, ErrorBody> {
-    let params = req.params::<CoreRestartParams>()?;
-    if params.if_idle && (live.live_terminals > 0 || live.pending > 0) {
-        let mut err = ErrorBody::new(ErrorCode::Busy, "the core has live terminals or pending work");
-        err.busy = Some(Busy {
-            live_terminals: live.live_terminals,
-            pending: live.pending,
-        });
-        return Err(err);
-    }
-    to_value(&CoreRestartResult {
-        restarted: true,
-        terminals: live.live_terminals,
-    })
 }
 
 /// The answer to request `id` from a performed operation's result.

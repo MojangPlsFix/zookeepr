@@ -1,8 +1,9 @@
 //! E2E-06 · Upgrade and Restart core — the protocol-mismatch steps (M2.X4).
 //!
 //! The "old" core is the current binary started directly with `ZOOKEEPR_TEST_PROTO=<proto − 1>`; the app and the
-//! CLI are the current build. The guarded `restart_if_idle` steps of the app (build mismatch, the race, pending
-//! work) arrive with the upgrade flow (M5.D1, M5.X1); here the CLI's `--if-idle` is refused while terminals live.
+//! CLI are the current build. The app's guarded `restart_if_idle` steps (build mismatch, the race, pending work)
+//! join with the release tier (M5.X1; the flow is M5.D1's); here the CLI's `--if-idle` is refused while terminals
+//! live.
 
 use std::process::{Child, Stdio};
 

@@ -19,6 +19,8 @@
 pub mod env;
 pub mod instance;
 pub mod mirror;
+#[cfg(test)]
+mod upgrade;
 
 use std::collections::VecDeque;
 use std::ffi::OsString;

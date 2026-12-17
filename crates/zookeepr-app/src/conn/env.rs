@@ -27,7 +27,7 @@ use zookeepr_proto::msg::{
 use zookeepr_proto::notify::{Attention, Notify};
 use zookeepr_proto::skill::{SKILL_INSTALL, SKILL_REMOVE, SKILL_STATUS, SkillParams, SkillStatus, SkillTarget};
 use zookeepr_proto::usage::USAGE_REFRESH;
-use zookeepr_proto::worktree::{Branches, WORKTREE_BRANCHES, WORKTREE_REMOVE, WorktreeRemoved};
+use zookeepr_proto::worktree::{Branches, WorktreeRemoved};
 
 use super::{Inbox, Incoming, Item, Launch, Link, StreamFrame, THREAD_STACK, Wire};
 use crate::vm::attach_plan::AttachPlan;
@@ -35,6 +35,7 @@ use crate::vm::close::{Action, StopResult};
 use crate::vm::conn_state::{ConnState, EnvView};
 use crate::vm::remove::RemoveWorktree;
 use crate::vm::status_pace::StatusPacer;
+use crate::vm::upgrade::Upgrade;
 use crate::vm::usage::UsageStore;
 
 /// `events.subscribe`.
@@ -58,6 +59,7 @@ pub const PROJECT_REMOVE: &str = "project.remove";
 pub const WORKTREE_HIDE: &str = "worktree.hide";
 
 mod incoming;
+mod projects;
 
 /// What an environment is and how to reach it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -82,6 +84,8 @@ pub enum Place<'a> {
 /// What a sent request is waiting for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Pending {
+    /// The guarded `core.restart {if_idle:true}` of a core of another build (D11).
+    RestartIfIdle,
     Subscribe,
     TerminalList,
     ProjectList,
@@ -344,6 +348,8 @@ pub struct EnvConn {
     /// Every project's worktrees, by project order, then worktree order.
     worktrees: Vec<Worktree>,
     pub welcome: Option<Welcome>,
+    /// The current link's core against this app's build: what may be sent, and the update banner (M5.D1).
+    upgrade: Upgrade,
     /// Status events paced per terminal (AC-STAT-13): what is held waits for [`EnvConn::release_statuses`].
     pace: StatusPacer<StatusView>,
     /// The terminals the core's last `core` event said were waiting to resume.
@@ -375,6 +381,7 @@ impl EnvConn {
             projects: Vec::new(),
             worktrees: Vec::new(),
             welcome: None,
+            upgrade: Upgrade::Current,
             pace: StatusPacer::default(),
             resuming: Vec::new(),
             settings,
@@ -387,6 +394,11 @@ impl EnvConn {
     #[cfg(feature = "ui-test")]
     pub fn link_no(&self) -> u64 {
         self.link_no
+    }
+
+    /// Where the current link's core stands against this app's build.
+    pub fn upgrade(&self) -> Upgrade {
+        self.upgrade
     }
 
     /// The core's pid, while connected.
@@ -492,9 +504,15 @@ impl EnvConn {
         self.link_no
     }
 
-    /// Sends a request on the current link once its `hello` was answered; false (nothing sent) otherwise.
+    /// Sends a request on the current link once its `hello` was answered and its core takes it (only the
+    /// management envelope while the core refused the handshake or is being restarted); false (nothing sent)
+    /// otherwise.
     fn request(&mut self, method: &str, params: Value, pending: Pending) -> bool {
-        let Some(link) = self.link.as_ref().filter(|_| self.answered) else {
+        let Some(link) = self
+            .link
+            .as_ref()
+            .filter(|_| self.answered && self.upgrade.sends(method))
+        else {
             return false;
         };
         let id = self.next_id;
@@ -539,122 +557,6 @@ impl EnvConn {
     /// confirming), so it is forced past the daemon's busy-agent guard (D44, AC-CLI-25).
     pub fn close_terminal(&mut self, id: &str) -> bool {
         self.live_request(TERMINAL_CLOSE, json!({ "id": id, "force": true }), Pending::Fire)
-    }
-
-    /// `project.add`: a repository becomes a git project (M2.G2); a directory the core finds no repository in
-    /// (`not_a_repo`) is added again as a plain folder (D37).
-    pub fn add_project(&mut self, path: &str) -> bool {
-        self.send_add(path, false)
-    }
-
-    fn send_add(&mut self, path: &str, folder: bool) -> bool {
-        self.live_request(
-            PROJECT_ADD,
-            json!({ "path": path, "folder": folder }),
-            Pending::ProjectAdd {
-                path: path.to_owned(),
-                folder,
-            },
-        )
-    }
-
-    /// `project.update {id, order}`: moves a project in the user order (AC-TREE-17).
-    pub fn update_project_order(&mut self, id: &str, order: u32) -> bool {
-        self.live_request(PROJECT_UPDATE, json!({ "id": id, "order": order }), Pending::Fire)
-    }
-
-    /// `worktree.update {id, order}`: moves a linked worktree among its project's (AC-TREE-17).
-    pub fn update_worktree_order(&mut self, id: &str, order: u32) -> bool {
-        self.live_request(WORKTREE_UPDATE, json!({ "id": id, "order": order }), Pending::Fire)
-    }
-
-    /// An Edit modal's save (M2.U5): `project.rename`, `group.rename`, `group.create` or `worktree.rename` with
-    /// the modal's params; the tree follows the core's events.
-    pub fn edit(&mut self, method: &str, params: Value) -> bool {
-        self.live_request(method, params, Pending::Fire)
-    }
-
-    /// `worktree.branches {project}`: the answer comes as [`Update::Branches`], a refusal as
-    /// [`Update::BranchesFailed`].
-    pub fn worktree_branches(&mut self, project: &str) -> bool {
-        let pending = Pending::Branches {
-            project: project.to_owned(),
-        };
-        self.live_request(WORKTREE_BRANCHES, json!({ "project": project }), pending)
-    }
-
-    /// `fs.complete {prefix: routed}` for the add-project text `typed` (`routed` is `typed` in this environment's
-    /// spelling, [`crate::vm::palette::routed_prefix`]): the answer comes as [`Update::Completed`] keyed by
-    /// `typed`, its paths in the typed spelling (none when refused).
-    pub fn fs_complete(&mut self, typed: &str, routed: &str) -> bool {
-        let pending = Pending::FsComplete {
-            typed: typed.to_owned(),
-            routed: routed.to_owned(),
-        };
-        self.live_request(FS_COMPLETE, json!({ "prefix": routed }), pending)
-    }
-
-    /// `worktree.create` from the palette's new-worktree step: a new `branch` from `from`, or the existing branch
-    /// `existing` (a remote one checks out its tracking branch); UI creates focus (PLAN §Create flow).
-    pub fn create_worktree(&mut self, project: &str, branch: &str, from: Option<&str>, existing: bool) -> bool {
-        let mut params = json!({ "name": branch, "project": project, "focus": true });
-        if existing {
-            params["existing"] = json!(branch);
-        } else {
-            params["branch"] = json!(branch);
-            if let Some(from) = from {
-                params["from"] = json!(from);
-            }
-        }
-        let pending = Pending::WorktreeCreate {
-            branch: branch.to_owned(),
-        };
-        self.live_request(WORKTREE_CREATE, params, pending)
-    }
-
-    /// `worktree.remove {id, force, stop_busy, delete_branch}`: the end comes as [`Update::WorktreeRemoved`] or
-    /// [`Update::WorktreeRemoveFailed`].
-    pub fn remove_worktree(&mut self, request: &RemoveWorktree) -> bool {
-        let params = json!({
-            "id": request.id,
-            "force": request.force,
-            "stop_busy": request.stop_busy,
-            "delete_branch": request.delete_branch,
-        });
-        self.live_request(WORKTREE_REMOVE, params, Pending::WorktreeRemove(request.clone()))
-    }
-
-    /// `terminal.list` before hiding or deleting a worktree (`removal`); the answer ends in
-    /// [`Update::RemovalChecked`].
-    pub fn check_removal(&mut self, removal: &Action) -> bool {
-        self.live_request(TERMINAL_LIST, json!({}), Pending::RemovalCheck(removal.clone()))
-    }
-
-    /// `worktree.hide {id, hidden, force}`: "Remove from list", or back; `force` once the user confirmed stopping
-    /// a busy agent in its tabs (the core refuses `busy` otherwise). The tree follows the core's events, a refusal
-    /// comes as [`Update::WorktreeHideFailed`] and showing one again as [`Update::WorktreeShown`].
-    pub fn hide_worktree(&mut self, id: &str, name: &str, hidden: bool, force: bool) -> bool {
-        let pending = Pending::Hide {
-            name: name.to_owned(),
-            hidden,
-        };
-        self.live_request(
-            WORKTREE_HIDE,
-            json!({ "id": id, "hidden": hidden, "force": force }),
-            pending,
-        )
-    }
-
-    /// The worktrees the tree and the palette list: every one not removed from the list.
-    pub fn listed_worktrees(&self) -> Vec<Worktree> {
-        self.worktrees.iter().filter(|w| !w.hidden).cloned().collect()
-    }
-
-    /// `project.remove {id}`: the project leaves through the core's `remove` event; a refusal comes as
-    /// [`Update::ProjectRemoveFailed`].
-    pub fn remove_project(&mut self, id: &str, name: &str) -> bool {
-        let pending = Pending::ProjectRemove { name: name.to_owned() };
-        self.live_request(PROJECT_REMOVE, json!({ "id": id }), pending)
     }
 
     /// `core.status {}`: the harnesses on PATH are read again; the answer comes as [`Update::Harnesses`].
@@ -718,8 +620,14 @@ impl EnvConn {
         self.request(CORE_STOP, json!({}), Pending::Stop)
     }
 
-    /// `core.restart {if_idle:false}` (the update banner's action).
+    /// `core.restart {if_idle:false}`, the update banner's action: to a core that refused the handshake, or, once
+    /// the user confirms, to a core of another build that refused the silent restart (sent once). False (nothing
+    /// sent) otherwise.
     pub fn restart_core(&mut self) -> bool {
+        if self.upgrade != Upgrade::Mismatch && !self.upgrade.confirm() {
+            return false;
+        }
+        self.state.set_update(None);
         self.request(CORE_RESTART, json!({ "if_idle": false }), Pending::Fire)
     }
 
@@ -734,6 +642,9 @@ impl EnvConn {
 
     /// `app.view`, when it differs from the last one on this connection.
     pub fn push_view(&mut self, view: EnvView) {
+        if !self.upgrade.connects() {
+            return;
+        }
         if let Some(view) = self.state.view_push(view) {
             let mut params = json!({ "visible": view.visible, "focused": view.focused });
             for (key, value) in [
