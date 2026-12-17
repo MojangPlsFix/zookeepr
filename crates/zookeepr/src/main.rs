@@ -26,6 +26,11 @@ fn main() -> ExitCode {
             let rest: Vec<String> = args[3..].iter().map(|a| a.to_string_lossy().into_owned()).collect();
             zookeepr::ipc::bridge::run(&rest)
         }
+        // The hidden statusline reporter (D44): not part of the public grammar, never autostarts a daemon.
+        Some([usage, report]) if usage == "usage" && report == "report-claude" => {
+            let rest: Vec<String> = args[3..].iter().map(|a| a.to_string_lossy().into_owned()).collect();
+            exit(zookeepr::usage::reporter_sys::run(&rest))
+        }
         _ => exit(zookeepr::cli::run(args)),
     }
 }

@@ -102,6 +102,8 @@ must_exclude = [
   "crates/zookeepr/src/skill/sys.rs",      # IO shell: SKILL.md read, write, delete
   "crates/zookeepr/src/usage/shell.rs",    # IO shell: sequences usage/ decisions, publishes, writes usage.json; decisions live in usage/{merge,manual,state,persist}.rs
   "crates/zookeepr/src/usage/scheduler_sys.rs", # IO shell: the scheduler thread (recv_timeout) and fetch workers; decisions live in usage/scheduler.rs
+  "crates/zookeepr/src/usage/inject_sys.rs", # IO shell: settings file reads, current exe; rules live in usage/inject.rs
+  "crates/zookeepr/src/usage/reporter_sys.rs", # IO shell: stdin, chained command, stamp, post to the daemon; rules live in usage/reporter.rs
   "crates/zookeepr-app/src/wsl_sys.rs",    # registry and wsl.exe IO
   "crates/zookeepr-app/src/motion_sys.rs", # OS reduced-motion read (SystemParametersInfoW, gsettings); decision in vm/status.rs
   "crates/zookeepr-app/src/conn/**",       # IO shell: core connect children, wire threads; decisions live in vm/conn_state.rs and vm/attach_plan.rs

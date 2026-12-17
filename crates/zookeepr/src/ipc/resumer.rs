@@ -390,11 +390,14 @@ impl Resumer {
             Respawn::Command { cwd, command } => (cwd, Vec::new(), Some(command_note(&command))),
             Respawn::Agent { harness, session, cwd } => {
                 let kind = session.as_deref().map_or(Kind::Continue, Kind::Resume);
+                let injected = (harness == crate::agent::harness::Harness::Claude)
+                    .then(|| crate::usage::claude_settings(&settings.usage.claude, Some(cwd.as_str())))
+                    .flatten();
                 let launch = shared.agents.plan(&Request {
                     harness,
                     kind,
                     codex_no_daemon: settings.agents.codex_no_daemon,
-                    settings: None,
+                    settings: injected.as_deref(),
                     extra: &[],
                 })?;
                 if session.is_none() {

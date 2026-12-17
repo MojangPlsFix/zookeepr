@@ -8,6 +8,7 @@
 //! limits), [`creds`] (the credential watch and auth hold) and [`scheduler`] (what to fetch and when). IO: [`shell`],
 //! `scheduler_sys` (the scheduler thread), `http_sys`, `creds_sys`.
 
+mod b64;
 pub mod claude;
 pub mod codex;
 pub mod copilot;
@@ -18,9 +19,13 @@ pub mod creds;
 mod creds_sys;
 pub mod http;
 mod http_sys;
+pub mod inject;
+mod inject_sys;
 pub mod manual;
 pub mod merge;
 pub mod provider;
+pub mod reporter;
+pub mod reporter_sys;
 pub mod scheduler;
 pub mod shell;
 pub mod state;
@@ -32,4 +37,5 @@ pub use copilot_sys::provider as copilot_provider;
 pub use cred_fs_sys::StdFs;
 pub use creds_sys::{fingerprinter, signature_of};
 pub use http_sys::UreqTransport;
+pub use inject_sys::settings as claude_settings;
 pub use shell::{Committer, Host, Usage};

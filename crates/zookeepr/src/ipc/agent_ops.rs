@@ -66,14 +66,23 @@ fn project_root(shared: &Shared, reference: &str) -> Result<String, ErrorBody> {
 
 /// The new-session launch of harness `key` with `prompt` and the user's `extra` arguments; a missing harness or a
 /// prompt the command line cannot carry fails here, before anything is created.
-pub fn plan(shared: &Shared, key: &str, prompt: Option<&str>, extra: &[String]) -> Result<(Harness, Plan), ErrorBody> {
+pub fn plan(
+    shared: &Shared,
+    key: &str,
+    prompt: Option<&str>,
+    extra: &[String],
+    cwd: Option<&str>,
+) -> Result<(Harness, Plan), ErrorBody> {
     let harness = Harness::from_key(key).ok_or_else(|| ErrorBody::bad_request(format!("unknown harness {key}")))?;
     let settings = shared.prefs_now().0;
+    let injected = (harness == Harness::Claude)
+        .then(|| crate::usage::claude_settings(&settings.usage.claude, cwd))
+        .flatten();
     let plan = shared.agents.plan(&Request {
         harness,
         kind: Kind::New { prompt },
         codex_no_daemon: settings.agents.codex_no_daemon,
-        settings: None,
+        settings: injected.as_deref(),
         extra,
     })?;
     Ok((harness, plan))
@@ -115,7 +124,13 @@ pub fn spawn(shared: &Shared, params: AgentSpawn, by: Creator, caller: &Caller) 
         ..TerminalNew::default()
     };
     let new = term_ops::placed(shared, new, params.worktree.as_deref(), caller)?;
-    let (harness, plan) = plan(shared, &params.harness, text.as_deref(), &params.extra)?;
+    let (harness, plan) = plan(
+        shared,
+        &params.harness,
+        text.as_deref(),
+        &params.extra,
+        new.cwd.as_deref(),
+    )?;
     let terminal = start(shared, harness, &plan, new, by)?;
     let focused = params.focus
         && shared.hub.to_app(&app::focus_requested(

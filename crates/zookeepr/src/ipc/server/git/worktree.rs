@@ -165,7 +165,13 @@ impl Git {
         };
         create::requested(params)?;
         let agent = match &params.agent {
-            Some(key) => Some(agent_ops::plan(shared, key, params.prompt.as_deref(), &[])?),
+            Some(key) => Some(agent_ops::plan(
+                shared,
+                key,
+                params.prompt.as_deref(),
+                &[],
+                Some(root.as_str()),
+            )?),
             None => None,
         };
         shared.holds.before_create();
