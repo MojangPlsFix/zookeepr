@@ -23,6 +23,8 @@ mod e2e_08;
 mod e2e_09;
 #[path = "journeys/e2e_11.rs"]
 mod e2e_11;
+#[path = "journeys/e2e_12.rs"]
+mod e2e_12;
 #[cfg(windows)]
 #[path = "journeys/e2e_13.rs"]
 mod e2e_13;

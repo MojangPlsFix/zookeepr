@@ -124,6 +124,28 @@ impl Driver {
                 .into_iter()
                 .map(session_row)
                 .collect();
+            let skills = r.skills_page(cx).map(|page| {
+                use crate::vm::skills::{Body, status_label, target_key};
+                let sections: Vec<Value> = page
+                    .sections()
+                    .iter()
+                    .map(|sec| {
+                        let rows: Vec<Value> = match &sec.body {
+                            Body::Rows(rows) => rows
+                                .iter()
+                                .map(|row| {
+                                    json!({"target": target_key(row.target), "path": row.path,
+                                           "status": status_label(row.state),
+                                           "action": row.action().map(|a| a.label()), "error": row.error})
+                                })
+                                .collect(),
+                            _ => Vec::new(),
+                        };
+                        json!({"env": sec.env, "rows": rows})
+                    })
+                    .collect();
+                sections
+            });
             let dialog = r.dialog(cx).map(|d| {
                 json!({"title": d.title, "body": d.body, "action": d.confirm, "option": d.option,
                        "alternate": d.alternate.as_ref().map(|a| a.label.clone())})
@@ -153,6 +175,7 @@ impl Driver {
                 "worktrees": worktrees,
                 "selected_worktree": tree.selected().map(|w| w.id.as_str()),
                 "dialog": dialog,
+                "skills": skills,
                 "notice": notice,
             })
         });
