@@ -263,6 +263,24 @@ impl Home {
     pub(crate) fn cli(&self, args: &[&str], extra: &[(&str, &str)]) -> serde_json::Value {
         cli(&self.env(), args, extra)
     }
+
+    /// `zookeepr core restart`: the CLI stops this home's core and starts the new one itself, breaking it away from
+    /// the caller's job (D10). A job that forbids breakaway refuses that (`breakaway_denied`), and the CI runner
+    /// runs this test binary in one. On Windows the CLI therefore runs as the app runs its helpers: in a kill-on-close
+    /// job of its own that allows breakaway (`win_job`), so the new core leaves it and stays only in the jobs
+    /// around this process, as every core the app starts does.
+    pub(crate) fn restart_core(&self) {
+        let args = ["core", "restart"];
+        let mut cmd = command(&self.env(), &args, &[]);
+        #[cfg(windows)]
+        let out = zookeepr_app::win_job::bridge_job().and_then(|job| {
+            let child = zookeepr_app::win_job::spawn_in(&job, cmd.stdout(Stdio::piped()).stderr(Stdio::piped()))?;
+            child.wait_with_output()
+        });
+        #[cfg(not(windows))]
+        let out = cmd.output();
+        reply(&args, out);
+    }
 }
 
 pub(crate) type CoreEnv = Vec<(std::ffi::OsString, std::ffi::OsString)>;
@@ -289,14 +307,23 @@ pub(crate) fn has_worktree(r: &RootView, cx: &gpui::App) -> bool {
 
 /// The `zookeepr` CLI with exactly the environment `env` plus `extra`; its `result`.
 fn cli(env: &CoreEnv, args: &[&str], extra: &[(&str, &str)]) -> serde_json::Value {
-    let out = Command::new(zookeepr_bin())
-        .args(args)
+    reply(args, command(env, args, extra).output())
+}
+
+/// The `zookeepr` CLI with `args` against the core `env` describes, with `extra` variables.
+fn command(env: &CoreEnv, args: &[&str], extra: &[(&str, &str)]) -> Command {
+    let mut cmd = Command::new(zookeepr_bin());
+    cmd.args(args)
         .env_clear()
         .envs(env.iter().cloned())
         .envs(extra.iter().copied())
-        .stdin(Stdio::null())
-        .output()
-        .unwrap_or_else(|e| panic!("zookeepr {args:?}: {e}"));
+        .stdin(Stdio::null());
+    cmd
+}
+
+/// The `result` of a CLI run that must have succeeded.
+fn reply(args: &[&str], out: std::io::Result<std::process::Output>) -> serde_json::Value {
+    let out = out.unwrap_or_else(|e| panic!("zookeepr {args:?}: {e}"));
     assert!(
         out.status.success(),
         "zookeepr {args:?}: {}{}",
@@ -443,9 +470,11 @@ impl App {
             .expect("banner")
     }
 
+    /// Waits until the selected environment is subscribed and listed, not only welcomed: a core drops an app-only
+    /// request (`terminal new --focus`) while no subscribed app is attached.
     pub(crate) fn connected(&mut self, home: &mut Home) -> u32 {
         self.wait("the core's welcome and snapshot", |a| {
-            a.phase() == Some(Phase::Connected)
+            a.phase() == Some(Phase::Connected) && a.read(|r, _| r.listed())
         });
         let pid = self.read(|r, _| r.core_pid()).expect("core pid");
         home.pids.push(pid);
@@ -642,7 +671,7 @@ fn real_daemon_core_restart_reattaches_the_visible_tab() {
     let first = app.connected(&mut home);
     app.new_tab_and_run("echo one", "one");
     let tab = app.read(|r, _| r.active_tab().map(str::to_owned)).expect("tab");
-    home.cli(&["core", "restart"], &[]);
+    home.restart_core();
     app.wait("the new core", |a| {
         a.phase() == Some(Phase::Connected) && a.read(|r, _| r.core_pid()).is_some_and(|p| p != first)
     });
