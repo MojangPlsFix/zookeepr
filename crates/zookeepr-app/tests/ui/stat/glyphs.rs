@@ -97,7 +97,12 @@ fn ac_stat_02_a_glyphs_sit_centred_in_their_lead_slots() {
                 }
             }
             // The tab strip has no slot: its glyph is the same box, centred on the tab's line.
-            let tabs = shot.ids_matching("tabs.tab.glyph:");
+            // Only the drawn ones: on Windows the caption buttons narrow the strip, which scrolls the last tabs out.
+            let tabs: Vec<_> = shot
+                .ids_matching("tabs.tab.glyph:")
+                .into_iter()
+                .filter(|g| g.visible)
+                .collect();
             assert!(!tabs.is_empty(), "no tab glyph in s-all-statuses");
             for g in tabs {
                 let key = g.id.split_once(':').map(|(_, k)| k).unwrap_or_default();
