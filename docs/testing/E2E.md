@@ -378,7 +378,7 @@ Processes: **APP** `zookeepr-app` (AppDriver) · **BR** `zookeepr core connect` 
 | E2E-08 | Reuse of an existing worktree for a branch (inside and outside `<repo>.worktrees/`) | APP BR D CLI GIT FH | L, W | fast (L) | M2, M3 |
 | E2E-09 | Groups, aliases, icons, colours and manual order persist across restart, crash and app relaunch | APP BR D CLI GIT | L, W | fast (L) | M2 |
 | E2E-10 | Usage: fixture provider HTTP → watched polling → 429 / Retry-After → manual refresh throttle → auth strikes | APP BR D CLI FH | L, W | fast (L) | M4 |
-| E2E-11 | Managed-terminal CLI with an unreachable socket → `sandbox_denied`, nothing spawned | D CLI | L, W | fast | M1, M3 (`status`) |
+| E2E-11 | Managed-terminal CLI with an unreachable socket → `sandbox_denied`, nothing spawned | D CLI | L, W | fast | M1, M3 (`status`), M4 (reporter) |
 | E2E-12 | Agent skills page: install, update, remove, modified-file protection | APP BR D CLI GIT | L, W | fast (L) | M3 |
 | E2E-13 | Windows: bundled vs inbox ConPTY, job-object cleanup, breakaway from the app's job | APP BR D CLI FH | W | fast (a, c, e) / full | M2, M3 (agents) |
 | E2E-14 | `cat` of 100 MB in a visible tab without a UI stall | APP BR D | L, W, WSL | fast (10 MB) / full | M2 |

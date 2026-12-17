@@ -707,7 +707,7 @@ fn stop_during_a_resume_launch_wins() {
     // AC-RESUME-18: a user stop while the launch is under way (held after its plan) starts nothing.
     let inst = Instance::builder()
         .fake_harnesses(&["claude"])
-        .bootstrap_env("ZOOKEEPR_TEST_HOLD", "resume.launch")
+        .bootstrap_env("ZOOKEEPR_TEST_HOLD", "resume.spawn")
         .build();
     inst.fake().plan(HOLD);
     inst.fake().script("hold.zkfake", "print ready\nwait ctl\n");
@@ -718,7 +718,7 @@ fn stop_during_a_resume_launch_wins() {
     let reply = call(&inst, "terminal.kill", json!({"id": t}));
     assert!(matches!(reply, Reply::Ok(_)), "{reply:?}");
     assert_eq!(state(&inst, &t), json!({"type":"exited","code":null}));
-    let released = call(&inst, "test.release", json!({"point": "resume.launch"}));
+    let released = call(&inst, "test.release", json!({"point": "resume.spawn"}));
     assert!(
         matches!(&released, Reply::Ok(v) if v["released"] == true),
         "{released:?}"
@@ -739,7 +739,7 @@ fn restart_if_idle_never_slips_into_a_resume_launch() {
     // comes back once the launch goes on.
     let inst = Instance::builder()
         .fake_harnesses(&["claude"])
-        .bootstrap_env("ZOOKEEPR_TEST_HOLD", "resume.launch")
+        .bootstrap_env("ZOOKEEPR_TEST_HOLD", "resume.spawn")
         .build();
     inst.fake().plan(HOLD);
     inst.fake().script("hold.zkfake", "print ready\nwait ctl\n");
@@ -748,7 +748,7 @@ fn restart_if_idle_never_slips_into_a_resume_launch() {
     crash(&inst);
     wait_for("the resume launch at its hold", PATIENCE, || {
         inst.core_log()
-            .contains("test hold: resume.launch waits for its release")
+            .contains("test hold: resume.spawn waits for its release")
             .then_some(())
     });
     match call(&inst, "core.restart", json!({"if_idle": true})) {
@@ -759,7 +759,7 @@ fn restart_if_idle_never_slips_into_a_resume_launch() {
         }
         other => panic!("restart accepted during a resume launch: {other:?}"),
     }
-    let released = call(&inst, "test.release", json!({"point": "resume.launch"}));
+    let released = call(&inst, "test.release", json!({"point": "resume.spawn"}));
     assert!(
         matches!(&released, Reply::Ok(v) if v["released"] == true),
         "{released:?}"

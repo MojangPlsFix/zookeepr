@@ -7,6 +7,8 @@
 mod app_steps;
 #[path = "journeys/e2e_01.rs"]
 mod e2e_01;
+#[path = "journeys/e2e_02.rs"]
+mod e2e_02;
 #[path = "journeys/e2e_03.rs"]
 mod e2e_03;
 #[path = "journeys/e2e_04.rs"]
@@ -21,6 +23,8 @@ mod e2e_08;
 mod e2e_09;
 #[path = "journeys/e2e_11.rs"]
 mod e2e_11;
+#[path = "journeys/e2e_12.rs"]
+mod e2e_12;
 #[cfg(windows)]
 #[path = "journeys/e2e_13.rs"]
 mod e2e_13;

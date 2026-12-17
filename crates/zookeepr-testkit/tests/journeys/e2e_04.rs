@@ -11,11 +11,11 @@
 use std::io::ErrorKind;
 use std::time::Duration;
 
-use serde_json::json;
+use serde_json::{Value, json};
 use zookeepr_testkit::app_driver::AppDriver;
 use zookeepr_testkit::clock::VIRTUAL_EPOCH_MS;
 use zookeepr_testkit::wire::{connect, socket_kind};
-use zookeepr_testkit::{BlockHandle, PATIENCE, TestApp, wait_for, zk_journey};
+use zookeepr_testkit::{BlockHandle, PATIENCE, TestApp, procs, wait_for, zk_journey};
 
 use super::app_steps::{connected, connection_banners, copy, new_shell_tab, shows, wait_no_connection_banner};
 
@@ -148,5 +148,427 @@ zk_journey! {
         );
         drop(app);
         inst.assert_sentinels_untouched();
+    }
+}
+
+/// The Codex session the first `codex` registers through OSC 7577.
+const U3: &str = "0b4c5c1e-1111-4222-8333-444455556666";
+/// The resume hold point.
+const RESUME_SPAWN: &str = "resume.spawn";
+
+/// Codex's recorded registration form (see `codex_session.rs`), its volatile fields as placeholders.
+fn codex_fixture() -> String {
+    use zookeepr_testkit::script::base64;
+    format!(
+        "pid={{pid}}:time={{time}}:argv={},{},{{uuid64}}:cwd={}:mac={{mac}}",
+        base64(b"/usr/lib/node_modules/@openai/codex/vendor/x86_64-unknown-linux-musl/codex/codex"),
+        base64(b"resume"),
+        base64(b"/home/user/src/app"),
+    )
+}
+
+/// `zookeepr <args>` (unmanaged), which must succeed; its `result`.
+#[track_caller]
+fn cli_ok(inst: &zookeepr_testkit::Instance, args: &[&str]) -> serde_json::Value {
+    inst.cli().args(args.iter().copied()).run().assert_ok().clone()
+}
+
+/// Terminal `t`'s record in `workspace.json`.
+fn record(inst: &zookeepr_testkit::Instance, t: &str) -> serde_json::Value {
+    inst.workspace_json()
+        .and_then(|w| {
+            w["terminals"]
+                .as_array()
+                .and_then(|ts| ts.iter().find(|r| r["id"] == t).cloned())
+        })
+        .unwrap_or_else(|| panic!("no record {t}"))
+}
+
+/// Terminal `t` as `terminal list` shows it.
+fn listed(inst: &zookeepr_testkit::Instance, t: &str) -> serde_json::Value {
+    cli_ok(inst, &["terminal", "list"])
+        .as_array()
+        .and_then(|ts| ts.iter().find(|x| x["id"] == t).cloned())
+        .unwrap_or_else(|| panic!("{t} is not listed"))
+}
+
+/// The fake's launches of terminal `t`, in order (`--help` probes aside).
+fn launches(inst: &zookeepr_testkit::Instance, t: &str) -> Vec<serde_json::Value> {
+    inst.fake()
+        .launches()
+        .into_iter()
+        .filter(|l| l["env"]["ZOOKEEPR_TERMINAL_ID"] == t && l["mode"] != "help")
+        .collect()
+}
+
+/// `test.release {point}` on the current daemon; whether the point was held.
+fn release(inst: &zookeepr_testkit::Instance, point: &str) -> bool {
+    let reply = zookeepr_testkit::wire::RawConn::connect(inst.socket())
+        .expect("connect")
+        .call("test.release", json!({"point": point}))
+        .expect("test.release");
+    matches!(&reply, zookeepr_proto::msg::Reply::Ok(v) if v["released"] == true)
+}
+
+/// The strip glyph of tab `t` in `state`.
+fn strip_status(state: &serde_json::Value, t: &str) -> serde_json::Value {
+    state["strip"]
+        .as_array()
+        .and_then(|s| s.iter().find(|x| x["id"] == t))
+        .map_or(serde_json::Value::Null, |x| x["status"].clone())
+}
+
+/// `kill -9` of the current daemon, once gone.
+fn kill9(inst: &zookeepr_testkit::Instance) -> zookeepr_testkit::DaemonHandle {
+    let mut daemon = inst.daemon();
+    daemon.kill9();
+    daemon.wait_exit(PATIENCE);
+    daemon
+}
+
+/// Waits until the app is connected to a daemon other than `old`; returns the new one.
+fn reconnected(
+    app: &mut AppDriver,
+    inst: &zookeepr_testkit::Instance,
+    old: &zookeepr_testkit::DaemonHandle,
+) -> zookeepr_testkit::DaemonHandle {
+    wait_for("a new daemon", PATIENCE, || {
+        inst.try_daemon().filter(|d| !d.same_process(old) && d.is_alive())
+    });
+    let daemon = inst.daemon();
+    app.wait(json!({"path": "$.core_pid", "eq": daemon.pid}));
+    connected(app);
+    daemon
+}
+
+/// The command tab's program, run in `<h>/src/app`: a script that appends `run` to `marker`, then blocks. A short
+/// command line keeps the resumed note on one line of the grid.
+fn command_argv(inst: &zookeepr_testkit::Instance, marker: &std::path::Path, block: &BlockHandle) -> Vec<String> {
+    let exe = inst.helper("zk-test-block");
+    let (exe, marker) = (exe.to_str().expect("UTF-8"), marker.to_str().expect("UTF-8"));
+    #[cfg(windows)]
+    {
+        use zookeepr_testkit::ps_quote;
+        let script = format!(
+            "Add-Content -Path {} -Value run\n& {} {}\n",
+            ps_quote(marker),
+            ps_quote(exe),
+            ps_quote(&block.arg())
+        );
+        std::fs::write(inst.path("src/app/cmd.ps1"), script).expect("write cmd.ps1");
+        let pwsh = zookeepr_testkit::instance::pwsh();
+        vec![
+            pwsh.to_str().expect("UTF-8").to_owned(),
+            "-NoProfile".into(),
+            "-File".into(),
+            "cmd.ps1".into(),
+        ]
+    }
+    #[cfg(not(windows))]
+    {
+        use zookeepr_testkit::sh_quote;
+        let script = format!(
+            "echo run >> {}\nexec {} {}\n",
+            sh_quote(marker),
+            sh_quote(exe),
+            sh_quote(&block.arg())
+        );
+        std::fs::write(inst.path("src/app/cmd.sh"), script).expect("write cmd.sh");
+        vec!["sh".into(), "cmd.sh".into()]
+    }
+}
+
+zk_journey! {
+    id = "E2E-04", milestone = "M3", platforms = "linux,windows,wsl", tier = "fast",
+    fn e2e_04_resume_order_safe_mode(j) {
+        let inst = j.instance(|b| {
+            b.virtual_clock().fake_harnesses(&["claude", "pi", "codex"]).bootstrap_env("ZOOKEEPR_TEST_HOLD", RESUME_SPAWN)
+        });
+        inst.fake().script("7577.fixture", &codex_fixture());
+        inst.fake().script("hold.zkfake", "print ready\nwait ctl\n");
+        inst.fake().script("reg.zkfake", &format!("emit 7577 {U3}\nprint registered\nwait ctl\n"));
+        inst.fake().plan(
+            "[[launch]]\nharness = \"codex\"\nscript = \"reg.zkfake\"\ntimes = 1\n[default]\nscript = \"hold.zkfake\"\n",
+        );
+        let mut app = AppDriver::launch(&inst);
+        connected(&mut app);
+        let dir = |rel: &str| -> String {
+            let p = inst.path(rel);
+            std::fs::create_dir_all(&p).expect("create dir");
+            p.to_str().expect("UTF-8").to_owned()
+        };
+        let app_dir = dir("src/app");
+        cli_ok(&inst, &["project", "add", &app_dir, "--folder"]);
+        // A tab shown first: the app's grid is then the one `display.set` reports, which the terminals the CLI
+        // creates start at, so attaching them later resizes nothing.
+        let state = app.wait(json!({"path": "$.worktrees", "len": 1}));
+        crate::git_steps::select_worktree(&mut app, state["worktrees"][0]["id"].as_str().expect("worktree id"));
+        let first = new_shell_tab(&mut app);
+        let sub = dir("src/app/sub");
+        let shell_a = cli_ok(&inst, &["terminal", "new", "--cwd", &sub])["id"].as_str().expect("id").to_owned();
+        let b0 = dir("src/app/b0");
+        let b1 = dir("src/app/b1");
+        let shell_b = cli_ok(&inst, &["terminal", "new", "--cwd", &b0])["id"].as_str().expect("id").to_owned();
+        let marker = inst.path("marker");
+        let block = BlockHandle::new(&inst);
+        let argv = command_argv(&inst, &marker, &block);
+        let mut args: Vec<&str> = vec!["terminal", "new", "--cwd", &app_dir, "--"];
+        args.extend(argv.iter().map(String::as_str));
+        let command = cli_ok(&inst, &args)["id"].as_str().expect("id").to_owned();
+        let marker_lines = || std::fs::read_to_string(&marker).unwrap_or_default().lines().count();
+        wait_for("the command ran", PATIENCE, || (marker_lines() == 1).then_some(()));
+        let spawn = |harness: &str| -> (String, Option<String>) {
+            let r = cli_ok(&inst, &["agent", "spawn", harness, "--cwd", &app_dir]);
+            let t = r["terminal"]["id"].as_str().expect("id").to_owned();
+            wait_for("the agent's launch", PATIENCE, || launches(&inst, &t).first().cloned());
+            (t, r["session_id"].as_str().map(str::to_owned))
+        };
+        let (claude, u1) = spawn("claude");
+        let (pi, u2) = spawn("pi");
+        let (codex, _) = spawn("codex");
+        wait_for("codex registered", PATIENCE, || (record(&inst, &codex)["kind"]["session_id"] == U3).then_some(()));
+        let (codex2, _) = spawn("codex");
+        let exit_argv: Vec<&str> = if cfg!(windows) { vec!["cmd", "/c", "exit 0"] } else { vec!["sh", "-c", "exit 0"] };
+        let mut args = vec!["terminal", "new", "--cwd", &app_dir, "--"];
+        args.extend(exit_argv);
+        let exited = cli_ok(&inst, &args)["id"].as_str().expect("id").to_owned();
+        wait_for("the exit", PATIENCE, || (record(&inst, &exited)["state"] == json!({"type":"exited","code":0})).then_some(()));
+        let (killed, _) = spawn("claude");
+        let reply = zookeepr_testkit::wire::RawConn::connect(inst.socket())
+            .expect("connect")
+            .call("terminal.kill", json!({"id": killed}))
+            .expect("terminal.kill");
+        assert!(matches!(reply, zookeepr_proto::msg::Reply::Ok(_)), "{reply:?}");
+        wait_for("the kill", PATIENCE, || (listed(&inst, &killed)["running"] == false).then_some(()));
+        let agents = [&claude, &pi, &codex, &codex2];
+        let shells = [&first, &shell_a, &shell_b, &command];
+
+        let spawn_lock = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(inst.layout().spawn_lock())
+            .expect("open spawn.lock");
+        let before = j.step("crash: kill -9 with shell b's last cwd gone; the app reconnects to a crash start", &[
+            "AC-PERSIST-13",
+        ], || {
+            spawn_lock.lock().expect("hold spawn.lock");
+            let old = kill9(&inst);
+            app.wait(json!({"path": "$.banners", "contains": "disconnected"}));
+            // The shell's last cwd (reported by OSC 7 in use) is a directory deleted before the next start.
+            let mut ws = inst.workspace_json().expect("workspace.json");
+            for rec in ws["terminals"].as_array_mut().expect("terminals") {
+                if rec["id"] == shell_b.as_str() {
+                    rec["last_cwd"] = json!(b1);
+                }
+            }
+            std::fs::write(inst.state().join("workspace.json"), serde_json::to_string(&ws).expect("json")).expect("write");
+            std::fs::remove_dir(&b1).expect("remove b1");
+            spawn_lock.unlock().expect("release spawn.lock");
+            let daemon = reconnected(&mut app, &inst, &old);
+            assert_eq!(daemon.core_status()["start_class"], "crash");
+            daemon
+        });
+
+        j.step("resuming: the tabs show the static resuming glyph while the launches are held", &["AC-STAT-08"], || {
+            for t in shells.iter().chain(agents.iter()) {
+                assert_ne!(record(&inst, t)["state"]["type"], "running", "{t} waits for the hold");
+            }
+            let state = wait_for("a resuming tab", PATIENCE, || {
+                let state = app.query();
+                (strip_status(&state, &shell_a) == "resuming").then_some(state)
+            });
+            let title = state["strip"].as_array().and_then(|ts| ts.iter().find(|x| x["id"] == shell_a.as_str()));
+            assert!(title.is_some_and(|x| x["title"].as_str().is_some_and(|s| s.ends_with(" (resuming)"))), "{state:#}");
+        });
+
+        #[cfg(windows)]
+        j.step("Windows: no harness of the old tree is alive when the resumes launch", &["AC-RESUME-24"], || {
+            for t in &agents {
+                let first = &launches(&inst, t)[0];
+                let (pid, start) = (first["pid"].as_u64().expect("pid"), first["start_time"].as_u64().expect("start"));
+                assert!(!procs::alive(u32::try_from(pid).expect("pid"), start), "{t}'s old harness is gone");
+            }
+        });
+        j.step("resume order and argv: shells first, each harness's resume form, the command as a shell", &[
+            "AC-RESUME-11", "AC-RESUME-09", "AC-RESUME-01", "AC-AGENT-23", "AC-AGENT-40", "AC-RESUME-03",
+            "AC-RESUME-10", "AC-STATE-21", "AC-RESUME-06", "AC-RESUME-07",
+        ], || {
+            assert!(release(&inst, RESUME_SPAWN), "the resume launches were held");
+            for t in shells.iter().chain(agents.iter()) {
+                wait_for(&format!("{t} running"), PATIENCE, || (listed(&inst, t)["running"] == true).then_some(()));
+            }
+            let resumed = |t: &str| -> Vec<String> {
+                let l = wait_for(&format!("{t}'s resume launch"), PATIENCE, || launches(&inst, t).get(1).cloned());
+                let mut argv = vec![l["name"].as_str().expect("name").to_owned()];
+                argv.extend(serde_json::from_value::<Vec<String>>(l["argv"].clone()).expect("argv"));
+                assert_eq!((&l["prompt"], &l["stdin_bytes_first_50ms"]), (&Value::Null, &json!(0)), "{l}");
+                argv
+            };
+            assert_eq!(resumed(&claude), ["claude", "--resume", u1.as_deref().expect("U1")]);
+            assert_eq!(resumed(&pi), ["pi", "--session-id", u2.as_deref().expect("U2")]);
+            let c = resumed(&codex);
+            assert_eq!(&c[c.len() - 2..], ["resume", U3], "{c:?}");
+            let c2 = resumed(&codex2);
+            assert_eq!(&c2[c2.len() - 2..], ["resume", "--last"], "{c2:?}");
+            assert_eq!(record(&inst, &codex2)["session_ambiguous"], true);
+            assert_eq!(listed(&inst, &shell_a)["cwd"], json!(sub), "the last cwd");
+            assert_eq!(listed(&inst, &shell_b)["cwd"], json!(b0), "its last cwd is gone: the start cwd");
+            #[cfg(target_os = "linux")]
+            {
+                // Shells start before any agent (clock ticks: a tie is allowed).
+                let daemon = inst.daemon();
+                let agent_pids: Vec<u64> = agents.iter().map(|t| launches(&inst, t)[1]["pid"].as_u64().expect("pid")).collect();
+                let first_agent = agents.iter().map(|t| launches(&inst, t)[1]["start_time"].as_u64().expect("start")).min();
+                let shells_started: Vec<u64> = procs::scan(inst.base(), false)
+                    .into_iter()
+                    .filter(|p| p.stat.ppid == daemon.pid && !agent_pids.contains(&u64::from(p.pid)))
+                    .map(|p| p.stat.start)
+                    .collect();
+                assert_eq!(shells_started.len(), shells.len(), "the resumed shells");
+                assert!(shells_started.iter().all(|s| Some(*s) <= first_agent), "{shells_started:?} vs {first_agent:?}");
+            }
+            assert_eq!(marker_lines(), 1, "the command is not re-run");
+            app.click(&format!("tabs.tab:{command}"));
+            let note = copy("resumed_command_note").replace("{command}", &argv.join(" "));
+            app.wait(json!({"path": "$.screen", "contains": note}));
+            // The app closes a tab whose program exited 0, so its record is gone; either way it never runs again.
+            let ws = inst.workspace_json().expect("workspace.json");
+            let kept = ws["terminals"].as_array().and_then(|ts| ts.iter().find(|r| r["id"] == exited.as_str()).cloned());
+            assert!(kept.is_none_or(|r| r["state"] == json!({"type":"exited","code":0})), "the exited terminal");
+            assert_eq!(record(&inst, &killed)["state"], json!({"type":"stopped","reason":"user"}));
+            assert_eq!(listed(&inst, &killed)["running"], false);
+            assert_eq!(launches(&inst, &killed).len(), 1, "the killed agent is not resumed");
+        });
+
+        j.step("the banner clears and the shown tab resyncs", &["AC-STATE-10"], || {
+            let state = wait_no_connection_banner(&mut app);
+            assert_eq!(strip_status(&state, &shell_a), Value::Null, "running: no resuming glyph");
+            let read = cli_ok(&inst, &["terminal", "read", &command]);
+            let last = read["text"].as_str().expect("text").lines().rfind(|l| !l.trim().is_empty()).expect("a line").to_owned();
+            app.wait(json!({"path": "$.screen", "contains": last.trim_end()}));
+        });
+
+        let mut current = before;
+        j.step("crash loop: three kill -9s right after the starts; the third start is in safe mode", &[
+            "AC-RESUME-20", "AC-STATE-14",
+        ], || {
+            // A fresh crash window: the first crash is older than 5 minutes now.
+            inst.clock().advance(Duration::from_secs(301));
+            for n in 1..=3 {
+                let old = kill9(&inst);
+                current = reconnected(&mut app, &inst, &old);
+                assert_eq!(current.core_status()["safe_mode"], n == 3, "start {n}");
+            }
+            let status = cli_ok(&inst, &["status"]);
+            assert_eq!(status["core"]["safe_mode"], true, "{status}");
+            for t in shells.iter().chain(agents.iter()) {
+                assert_eq!(record(&inst, t)["state"], json!({"type":"stopped","reason":"safe_mode"}), "{t}");
+            }
+            let state = app.wait(json!({"path": "$.banners", "contains": "safe_mode"}));
+            assert!(shows(&state, "term.banner:safe_mode"), "{state:#}");
+        });
+
+        j.step("no core: reconnect-failed copy past the fallback", &["AC-STATE-09"], || {
+            spawn_lock.lock().expect("hold spawn.lock");
+            let old = kill9(&inst);
+            app.wait(json!({"path": "$.banners", "contains": "disconnected"}));
+            app.advance(Duration::from_secs(31));
+            let state = app.wait(json!({"path": "$.banners", "contains": "reconnect_failed"}));
+            assert!(shows(&state, "term.banner:reconnect_failed"), "{state:#}");
+            spawn_lock.unlock().expect("release spawn.lock");
+            app.click(&format!("term.banner.action:{}", "Restart core"));
+            // The retry runs on the app's virtual clock.
+            wait_for("the restart", PATIENCE, || {
+                app.advance(Duration::from_secs(1));
+                inst.try_daemon().filter(|d| !d.same_process(&old) && d.is_alive())
+            });
+            current = reconnected(&mut app, &inst, &old);
+            assert_eq!(current.core_status()["safe_mode"], true, "still within the crash window");
+        });
+
+        j.step("Resume all: safe mode ends and every lost terminal resumes; agent resume brings back one", &[
+            "AC-RESUME-22", "AC-RESUME-23",
+        ], || {
+            app.wait(json!({"path": "$.banners", "contains": "safe_mode"}));
+            app.click(&format!("term.banner.action:{}", "Resume all"));
+            wait_for("safe mode over", PATIENCE, || (cli_ok(&inst, &["status"])["core"]["safe_mode"] == false).then_some(()));
+            assert!(release(&inst, RESUME_SPAWN), "the resumes wait at the hold");
+            for t in shells.iter().chain(agents.iter()) {
+                wait_for(&format!("{t} running"), PATIENCE, || (listed(&inst, t)["running"] == true).then_some(()));
+            }
+            wait_no_connection_banner(&mut app);
+            let n = launches(&inst, &killed).len();
+            let resumed = cli_ok(&inst, &["agent", "resume", &killed]);
+            assert_eq!(resumed["running"], true, "{resumed}");
+            let launch = wait_for("the single resume", PATIENCE, || launches(&inst, &killed).get(n).cloned());
+            assert_eq!(launch["argv"][0], "--resume", "{launch}");
+        });
+        drop(block);
+    }
+}
+
+zk_journey! {
+    id = "E2E-04", milestone = "M3", platforms = "linux,windows,wsl", tier = "full",
+    fn e2e_04_failing_resume_backoff_full(j) {
+        let inst = j.instance(|b| b.virtual_clock().fake_harnesses(&["pi"]));
+        inst.fake().script("hold.zkfake", "print ready\nwait ctl\n");
+        inst.fake().script("fail.zkfake", "exit 1\n");
+        // The first launch holds; every resume (`pi --session-id U`, a second launch with the same id) fails.
+        inst.fake().plan(
+            "[[launch]]\nharness = \"pi\"\nscript = \"hold.zkfake\"\ntimes = 1\n[default]\nscript = \"fail.zkfake\"\n",
+        );
+        let mut app = AppDriver::launch(&inst);
+        connected(&mut app);
+        let dir = inst.path("src/w");
+        std::fs::create_dir_all(&dir).expect("dir");
+        let r = cli_ok(&inst, &["agent", "spawn", "pi", "--cwd", dir.to_str().expect("UTF-8")]);
+        let t = r["terminal"]["id"].as_str().expect("id").to_owned();
+        wait_for("the launch", PATIENCE, || launches(&inst, &t).first().cloned());
+        let failures = || record(&inst, &t)["retry"]["failures"].as_u64();
+
+        j.step("an early failed resume backs off on the virtual clock: 1.5 s, then 3 s", &[
+            "AC-RESUME-15", "AC-RESUME-16",
+        ], || {
+            let old = kill9(&inst);
+            reconnected(&mut app, &inst, &old);
+            wait_for("the first failure", PATIENCE, || (failures() == Some(1)).then_some(()));
+            assert_eq!(record(&inst, &t)["state"], json!({"type":"backoff"}));
+            inst.clock().advance(Duration::from_millis(1_400));
+            assert_eq!(launches(&inst, &t).len(), 2, "not before 1.5 s");
+            inst.clock().advance(Duration::from_millis(100));
+            wait_for("the second failure", PATIENCE, || (failures() == Some(2)).then_some(()));
+        });
+
+        j.step("a crash mid-backoff keeps the failure count", &["AC-RESUME-19"], || {
+            let old = kill9(&inst);
+            assert_eq!(failures(), Some(2));
+            reconnected(&mut app, &inst, &old);
+            assert_eq!(failures(), Some(2));
+        });
+
+        j.step("after 5 failures the tab shows resume_failed", &["AC-STATE-15", "AC-RESUME-15"], || {
+            for (n, delay) in [(3, 3_000), (4, 6_000), (5, 12_000)] {
+                inst.clock().advance(Duration::from_millis(delay));
+                wait_for(&format!("failure {n}"), PATIENCE, || (failures() >= Some(n)).then_some(()));
+            }
+            wait_for("stopped", PATIENCE, || {
+                (record(&inst, &t)["state"] == json!({"type":"stopped","reason":"resume_failed"})).then_some(())
+            });
+            app.click(&format!("tabs.tab:{t}"));
+            let state = app.wait(json!({"path": "$.active_tab", "eq": t}));
+            let state = if shows(&state, "term.banner:resume_failed") {
+                state
+            } else {
+                wait_for("the resume_failed banner", PATIENCE, || {
+                    let s = app.query();
+                    shows(&s, "term.banner:resume_failed").then_some(s)
+                })
+            };
+            for label in ["Start fresh", "Close tab"] {
+                assert!(shows(&state, &format!("term.banner.action:{label}")), "{label}: {state:#}");
+            }
+        });
     }
 }
