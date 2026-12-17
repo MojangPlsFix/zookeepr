@@ -7,11 +7,15 @@
 //! Nothing it did not prove zookeepr's is ever overwritten or deleted, whatever changes between its read and its
 //! write: a missing file is published with a rename that fails when a file appeared meanwhile; an existing one is
 //! read again exactly as it is replaced or deleted. An update exchanges the new stub with it in one step (Linux;
-//! readers always find a file), then reads what it displaced and swaps back if that was not a managed stub. With
-//! no exchange (Windows) the file is read again and the new stub renamed over it, so the name never stops
-//! resolving to a whole file, and a user's edit in the instant between the two is the one thing that can be lost;
-//! elsewhere without an exchange, and for a delete, the file is moved aside to a name of its own, read there, and
-//! then deleted or moved back. A symlink is never followed: it is not a regular file, so it is never zookeepr's.
+//! readers always find a file), then reads what it displaced and swaps back if that was not a managed stub. On
+//! Windows, which has no exchange, the file is held open so nobody can write to it from the read that proves it a
+//! managed stub until the new stub is renamed over it, and only while the name still resolves to that file, so the
+//! name never stops resolving to a whole file. Elsewhere without an exchange, and for a delete, the file is moved
+//! aside to a name of its own, read there, and then deleted or moved back. A symlink is never followed: it is not
+//! a regular file, so it is never zookeepr's.
+//!
+//! Scratch names are claimed without replacing anything: a name something already has is passed over, and only
+//! files this request created are ever removed.
 
 use std::io;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -26,6 +30,9 @@ use crate::ipc::platform::PinnedDir;
 
 /// Makes this process's temp file names unique.
 static SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Fresh scratch names tried before a request gives up on finding a free one.
+const SCRATCH_TRIES: usize = 16;
 
 /// Held for a whole request: two requests never hold the same skill root open at once (on Windows the second open
 /// of a root a first still holds is refused).
@@ -96,13 +103,28 @@ fn scratch(what: &str) -> String {
     )
 }
 
+/// The first of `names` that `claim` (an exclusive create or a no-replace rename to it) succeeds on. A name that
+/// already exists (`AlreadyExists`) is passed over, never replaced or removed; any other error ends the search.
+fn claim(names: impl IntoIterator<Item = String>, mut claim: impl FnMut(&str) -> io::Result<()>) -> io::Result<String> {
+    let mut taken = io::Error::new(io::ErrorKind::AlreadyExists, "no free scratch name");
+    for name in names {
+        match claim(&name) {
+            Ok(()) => return Ok(name),
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => taken = err,
+            Err(err) => return Err(err),
+        }
+    }
+    Err(taken)
+}
+
+/// [`SCRATCH_TRIES`] fresh scratch names for `what`.
+fn scratches(what: &str) -> impl Iterator<Item = String> {
+    (0..SCRATCH_TRIES).map(move |_| scratch(what))
+}
+
 /// A synced temp file in `dir` holding `bytes`; none is left behind on failure.
 fn staged(dir: &PinnedDir, bytes: &[u8]) -> io::Result<String> {
-    let tmp = scratch("tmp");
-    dir.create_new_synced(&tmp, bytes).inspect_err(|_| {
-        let _ = dir.remove_file(&tmp);
-    })?;
-    Ok(tmp)
+    claim(scratches("tmp"), |tmp| dir.create_new_synced(tmp, bytes))
 }
 
 /// Renames `tmp` to `SKILL.md` unless a file (or a symlink) appeared there: then `Changed`. `tmp` is gone after.
@@ -132,12 +154,11 @@ fn ours(dir: &PinnedDir, held: &str, current: &str) -> bool {
 /// `SKILL.md` moved aside in `dir` (`None`: it is gone), and whether the file moved is a stub zookeepr wrote: no
 /// other process names it any more, so what is read there is exactly what a delete would remove.
 fn take(dir: &PinnedDir, current: &str) -> io::Result<Option<(String, bool)>> {
-    let taken = scratch("old");
-    match dir.rename(FILE, &taken) {
-        Ok(()) => {}
+    let taken = match claim(scratches("old"), |taken| dir.rename_noreplace(FILE, taken)) {
+        Ok(taken) => taken,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(err) => return Err(err),
-    }
+    };
     let ours = ours(dir, &taken, current);
     Ok(Some((taken, ours)))
 }
@@ -163,8 +184,10 @@ fn swap(dir: &PinnedDir, bytes: &[u8], current: &str) -> io::Result<Outcome> {
     let tmp = staged(dir, bytes)?;
     match dir.exchange(&tmp, FILE) {
         Ok(()) => exchanged(dir, &tmp, bytes, current),
-        Err(err) if err.kind() == io::ErrorKind::Unsupported && PinnedDir::MOVE_ASIDE => moved(dir, &tmp, current),
+        #[cfg(windows)]
         Err(err) if err.kind() == io::ErrorKind::Unsupported => overwritten(dir, &tmp, current),
+        #[cfg(not(windows))]
+        Err(err) if err.kind() == io::ErrorKind::Unsupported => moved(dir, &tmp, current),
         Err(err) => {
             let _ = dir.remove_file(&tmp);
             // Gone since the read: deleted by someone else, and not recreated.
@@ -201,34 +224,44 @@ fn exchanged(dir: &PinnedDir, tmp: &str, bytes: &[u8], current: &str) -> io::Res
     }
 }
 
-/// [`swap`] without an exchange where a file may be moved aside: `SKILL.md` is moved aside, proven a managed stub
-/// and replaced, or moved back.
-fn moved(dir: &PinnedDir, tmp: &str, current: &str) -> io::Result<Outcome> {
-    let swapped = match take(dir, current) {
-        // The stale stub goes whether the new one landed or a file appeared in its place meanwhile.
-        Ok(Some((taken, true))) => match place(dir, tmp) {
-            Ok(outcome) => dir.remove_file(&taken).map(|()| outcome),
-            Err(err) => put_back(dir, &taken).and(Err(err)),
-        },
-        Ok(Some((taken, false))) => put_back(dir, &taken).map(|()| Outcome::Changed),
-        Ok(None) => Ok(Outcome::Changed),
+/// [`swap`] on Windows: `SKILL.md` is held, proven a managed stub through the hold and replaced by `tmp` while it
+/// is still the held file. `tmp` is gone after, and nothing else of that name is removed.
+#[cfg(windows)]
+fn overwritten(dir: &PinnedDir, tmp: &str, current: &str) -> io::Result<Outcome> {
+    let done = match dir.hold(FILE) {
+        Ok(Some(held)) if managed(classify(&held.read(READ_LIMIT).map(Some), current)) => dir
+            .replace_held(&held, tmp, FILE)
+            .map(|replaced| if replaced { Outcome::Done } else { Outcome::Changed }),
+        Ok(_) => Ok(Outcome::Changed),
         Err(err) => Err(err),
     };
-    let _ = dir.remove_file(tmp);
-    swapped
+    if !matches!(done, Ok(Outcome::Done)) {
+        let _ = dir.remove_file(tmp);
+    }
+    done
 }
 
-/// [`swap`] without an exchange where the name must never stop resolving to a file (Windows): `SKILL.md` is read
-/// again and, if it is a managed stub, `tmp` is renamed over it.
-fn overwritten(dir: &PinnedDir, tmp: &str, current: &str) -> io::Result<Outcome> {
-    let held = dir.read(FILE, READ_LIMIT);
-    let done = if managed(classify(&held, current)) {
-        dir.rename(tmp, FILE).map(|()| Outcome::Done)
-    } else {
-        Ok(Outcome::Changed)
+/// [`swap`] without an exchange elsewhere: `SKILL.md` is moved aside, proven a managed stub and replaced by `tmp`,
+/// or moved back. `tmp` is gone after, and nothing else of that name is removed.
+#[cfg(any(not(windows), test))]
+fn moved(dir: &PinnedDir, tmp: &str, current: &str) -> io::Result<Outcome> {
+    let (taken, ours) = match take(dir, current) {
+        Ok(Some(taken)) => taken,
+        gone => {
+            let _ = dir.remove_file(tmp);
+            return gone.map(|_| Outcome::Changed);
+        }
     };
-    let _ = dir.remove_file(tmp);
-    done
+    if !ours {
+        let _ = dir.remove_file(tmp);
+        return put_back(dir, &taken).map(|()| Outcome::Changed);
+    }
+    // The stale stub goes whether the new one landed or a file appeared in its place meanwhile; `place` disposes
+    // of `tmp` either way.
+    match place(dir, tmp) {
+        Ok(outcome) => dir.remove_file(&taken).map(|()| outcome),
+        Err(err) => put_back(dir, &taken).and(Err(err)),
+    }
 }
 
 /// Deletes the stub `SKILL.md` if it is still a stub zookeepr wrote, then `dir` only if nothing else is in it

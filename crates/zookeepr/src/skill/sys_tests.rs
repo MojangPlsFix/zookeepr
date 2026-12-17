@@ -90,13 +90,16 @@ fn a_stub_edited_after_the_read_is_neither_replaced_nor_deleted() {
     let held = open(&dir);
     assert_eq!(swap(&held, current.as_bytes(), &current).unwrap(), Outcome::Changed);
     assert_eq!(fs::read_to_string(&file).unwrap(), edited);
-    // Without an atomic exchange too, whether the file is moved aside or read and renamed over.
+    // Without an atomic exchange too, whether the file is moved aside or held and renamed over.
     let tmp = staged(&held, current.as_bytes()).unwrap();
     assert_eq!(moved(&held, &tmp, &current).unwrap(), Outcome::Changed);
     assert_eq!(fs::read_to_string(&file).unwrap(), edited);
-    let tmp = staged(&held, current.as_bytes()).unwrap();
-    assert_eq!(overwritten(&held, &tmp, &current).unwrap(), Outcome::Changed);
-    assert_eq!(fs::read_to_string(&file).unwrap(), edited);
+    #[cfg(windows)]
+    {
+        let tmp = staged(&held, current.as_bytes()).unwrap();
+        assert_eq!(overwritten(&held, &tmp, &current).unwrap(), Outcome::Changed);
+        assert_eq!(fs::read_to_string(&file).unwrap(), edited);
+    }
     assert_eq!(delete(held, &current).unwrap(), Outcome::Changed);
     assert_eq!(fs::read_to_string(&file).unwrap(), edited);
     assert_eq!(names(&dir), [FILE]);
@@ -111,8 +114,11 @@ fn a_stub_deleted_after_the_read_is_not_recreated() {
     assert_eq!(swap(&held, current.as_bytes(), &current).unwrap(), Outcome::Changed);
     let tmp = staged(&held, current.as_bytes()).unwrap();
     assert_eq!(moved(&held, &tmp, &current).unwrap(), Outcome::Changed);
-    let tmp = staged(&held, current.as_bytes()).unwrap();
-    assert_eq!(overwritten(&held, &tmp, &current).unwrap(), Outcome::Changed);
+    #[cfg(windows)]
+    {
+        let tmp = staged(&held, current.as_bytes()).unwrap();
+        assert_eq!(overwritten(&held, &tmp, &current).unwrap(), Outcome::Changed);
+    }
     assert_eq!(delete(held, &current).unwrap(), Outcome::Changed);
     assert!(names(&dir).is_empty());
 }
@@ -132,13 +138,120 @@ fn an_unchanged_stub_is_replaced_and_deleted() {
     assert_eq!(moved(&held, &tmp, &current).unwrap(), Outcome::Done);
     assert_eq!(fs::read_to_string(&file).unwrap(), current);
     assert_eq!(names(&dir), [FILE]);
-    fs::write(&file, seal(EARLIER)).unwrap();
-    let tmp = staged(&held, current.as_bytes()).unwrap();
-    assert_eq!(overwritten(&held, &tmp, &current).unwrap(), Outcome::Done);
-    assert_eq!(fs::read_to_string(&file).unwrap(), current);
-    assert_eq!(names(&dir), [FILE]);
+    #[cfg(windows)]
+    {
+        fs::write(&file, seal(EARLIER)).unwrap();
+        let tmp = staged(&held, current.as_bytes()).unwrap();
+        assert_eq!(overwritten(&held, &tmp, &current).unwrap(), Outcome::Done);
+        assert_eq!(fs::read_to_string(&file).unwrap(), current);
+        assert_eq!(names(&dir), [FILE]);
+    }
     assert_eq!(delete(held, &current).unwrap(), Outcome::Done);
     assert!(!dir.exists(), "the emptied skill root is removed");
+}
+
+/// A scratch name something already has (a stale file of an earlier process with the same pid, or anyone's) is
+/// passed over: neither the exclusive create of a temp file nor the move aside replaces or removes it.
+#[test]
+fn scratch_names_in_use_are_passed_over_and_kept() {
+    let tmp = TempDir::new();
+    let (dir, file) = tmp.root();
+    let held = open(&dir);
+    let (a, b) = (dir.join("a"), dir.join("b"));
+    fs::write(&a, MINE).unwrap();
+    let names = || ["a", "b"].map(str::to_owned);
+    assert_eq!(
+        claim(names(), |name| held.create_new_synced(name, b"new")).unwrap(),
+        "b"
+    );
+    assert_eq!(fs::read_to_string(&a).unwrap(), MINE);
+    assert_eq!(fs::read_to_string(&b).unwrap(), "new");
+    fs::remove_file(&b).unwrap();
+    fs::write(&file, EARLIER).unwrap();
+    assert_eq!(claim(names(), |name| held.rename_noreplace(FILE, name)).unwrap(), "b");
+    assert_eq!(fs::read_to_string(&a).unwrap(), MINE);
+    assert_eq!(fs::read_to_string(&b).unwrap(), EARLIER);
+    // Every name in use: the claim fails and touches nothing.
+    let err = claim(names(), |name| held.create_new_synced(name, b"x")).unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+    assert_eq!(fs::read_to_string(&a).unwrap(), MINE);
+    assert_eq!(fs::read_to_string(&b).unwrap(), EARLIER);
+    // Another error ends the search at once: the source is gone, so no later name is tried.
+    let tried = std::cell::Cell::new(0);
+    let err = claim(["c", "d"].map(str::to_owned), |name| {
+        tried.set(tried.get() + 1);
+        held.rename_noreplace(FILE, name)
+    })
+    .unwrap_err();
+    assert_eq!((err.kind(), tried.get()), (io::ErrorKind::NotFound, 1));
+}
+
+/// A held file cannot be opened for writing but can still be read, and one renamed over meanwhile (an editor's
+/// atomic save) is not replaced: the rename goes ahead only while the name is still the held file.
+#[cfg(windows)]
+#[test]
+fn a_held_file_is_not_written_and_one_renamed_over_is_not_replaced() {
+    let tmp = TempDir::new();
+    let (dir, file) = tmp.root();
+    fs::write(&file, EARLIER).unwrap();
+    let pinned = open(&dir);
+    let held = pinned.hold(FILE).unwrap().expect("the file exists");
+    assert!(
+        fs::OpenOptions::new().write(true).open(&file).is_err(),
+        "written while held"
+    );
+    assert_eq!(fs::read_to_string(&file).unwrap(), EARLIER);
+    assert_eq!(held.read(READ_LIMIT).unwrap(), EARLIER.as_bytes());
+    let saved = dir.join("saved");
+    fs::write(&saved, MINE).unwrap();
+    fs::rename(&saved, &file).unwrap();
+    let new = staged(&pinned, b"new").unwrap();
+    assert!(!pinned.replace_held(&held, &new, FILE).unwrap());
+    assert_eq!(fs::read_to_string(&file).unwrap(), MINE);
+    drop(held);
+    let held = pinned.hold(FILE).unwrap().expect("the file exists");
+    assert!(pinned.replace_held(&held, &new, FILE).unwrap());
+    assert_eq!(fs::read_to_string(&file).unwrap(), "new");
+    drop(held);
+    assert_eq!(names(&dir), [FILE]);
+    assert!(pinned.hold("missing").unwrap().is_none());
+}
+
+/// An update on Windows never replaces a stub that an editor, holding it open for writing (without
+/// `FILE_SHARE_DELETE`) across the update's read, changes before it lets go (D47, AC-SKILL-16): the hold waits for
+/// the editor's handle, so the file is read only once the edit is in.
+#[cfg(windows)]
+#[test]
+fn a_stub_edited_through_a_held_handle_during_an_update_is_kept() {
+    use std::io::{Seek, Write};
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+
+    let tmp = TempDir::new();
+    let (dir, file) = tmp.root();
+    let current = stub();
+    fs::write(&file, seal(EARLIER)).unwrap();
+    let edited = seal(EARLIER).replace("Run", "Please run");
+    let mut editor = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .open(&file)
+        .unwrap();
+    let held = open(&dir);
+    let outcome = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            editor.set_len(0).unwrap();
+            editor.rewind().unwrap();
+            editor.write_all(edited.as_bytes()).unwrap();
+            drop(editor);
+        });
+        swap(&held, current.as_bytes(), &current)
+    });
+    assert!(!matches!(outcome, Ok(Outcome::Done)), "{outcome:?}");
+    assert_eq!(fs::read_to_string(&file).unwrap(), edited);
+    assert_eq!(names(&dir), [FILE]);
 }
 
 #[test]

@@ -32,13 +32,18 @@ impl PinnedDir {
         let Some(file) = self.open_file(name)? else {
             return Ok(None);
         };
-        let mut bytes = Vec::new();
-        file.take(limit + 1).read_to_end(&mut bytes)?;
-        if bytes.len() as u64 > limit {
-            return Err(io::Error::other("too long for a zookeepr stub"));
-        }
-        Ok(Some(bytes))
+        read_limited(file, limit).map(Some)
     }
+}
+
+/// The bytes of `file`, at most `limit` of them; more is an error.
+fn read_limited(file: impl Read, limit: u64) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    file.take(limit + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        return Err(io::Error::other("too long for a zookeepr stub"));
+    }
+    Ok(bytes)
 }
 
 /// The error of a path that is a link, or not a regular file or directory where one is required.

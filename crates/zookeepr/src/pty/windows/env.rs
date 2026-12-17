@@ -14,6 +14,7 @@ use windows_sys::Win32::System::Environment::{
     CreateEnvironmentBlock, DestroyEnvironmentBlock, ExpandEnvironmentStringsForUserW,
 };
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+use windows_sys::Win32::UI::Shell::GetUserProfileDirectoryW;
 
 use super::{check, owned, raw, wide};
 
@@ -51,6 +52,26 @@ pub(super) fn user_env() -> io::Result<Vec<(OsString, OsString)>> {
         }
     }
     Ok(env)
+}
+
+/// The profile folder of this process's user (`GetUserProfileDirectoryW`), whatever `USERPROFILE` says.
+pub fn profile_dir() -> io::Result<OsString> {
+    let mut token = null_mut();
+    // SAFETY: `token` is writable; on success the handle is new and owned only here.
+    check(unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw mut token) })?;
+    // SAFETY: as above.
+    let token = unsafe { owned(token) };
+    let mut len = 0u32;
+    // SAFETY: a null buffer with a zero size only asks for the size, which `len` receives.
+    let sized = unsafe { GetUserProfileDirectoryW(raw(&token), null_mut(), &raw mut len) };
+    if sized != 0 || len == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let mut dir = vec![0u16; len as usize];
+    // SAFETY: `dir` is writable for `len` units.
+    check(unsafe { GetUserProfileDirectoryW(raw(&token), dir.as_mut_ptr(), &raw mut len) })?;
+    let end = dir.iter().position(|&unit| unit == 0).unwrap_or(dir.len());
+    Ok(OsString::from_wide(&dir[..end]))
 }
 
 fn expand(value: &OsStr, token: &OwnedHandle) -> io::Result<OsString> {
