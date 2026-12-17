@@ -17,25 +17,29 @@ pub struct Home<'a> {
 /// id) and the workspace `home` of its worktree, if it has one.
 pub fn row(info: &TerminalInfo, session_id: &str, ambiguous: bool, home: Option<Home<'_>>) -> Option<Agent> {
     let harness = info.harness.clone()?;
-    let (state, app, kind, msg, since_ms, seen) = match &info.status {
-        Some(view) => (
-            view.state,
-            view.status.app.clone(),
-            view.status.kind,
-            view.status.msg.clone(),
-            view.status.since_ms,
-            view.seen,
-        ),
-        None => (None, None, None, None, 0, true),
-    };
+    let (state, seen) = info
+        .status
+        .as_ref()
+        .map_or((None, true), |view| (view.state, view.seen));
+    let status = info
+        .status
+        .as_ref()
+        .map(|view| &view.status)
+        .cloned()
+        .unwrap_or_default();
     Some(Agent {
         terminal: info.id.clone(),
         harness,
-        app,
+        app: status.app,
         state,
-        kind,
-        msg,
-        since_ms,
+        word: status.word,
+        kind: status.kind,
+        msg: status.msg,
+        since_ms: status.since_ms,
+        seq: status.seq,
+        completion_gen: status.completion_gen,
+        seen_gen: status.seen_gen,
+        last_reason: status.last_reason,
         seen,
         session_id: Some(session_id.to_owned()).filter(|id| !id.is_empty()),
         session_ambiguous: ambiguous && session_id.is_empty(),

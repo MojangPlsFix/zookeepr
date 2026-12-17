@@ -1,6 +1,6 @@
 use zookeepr_proto::handshake::Persistence;
 use zookeepr_proto::ids::TerminalId;
-use zookeepr_proto::model::{AgentStatus, BlockKind, Shown, StatusView, Word};
+use zookeepr_proto::model::{AgentStatus, BlockKind, Reason, Shown, StatusView, Word};
 use zookeepr_proto::msg::{TerminalInfo, TerminalKind};
 
 use super::*;
@@ -77,6 +77,20 @@ fn a_row_carries_status_session_and_home() {
             Some("p_1"),
             "w_1"
         )
+    );
+}
+
+#[test]
+fn a_row_carries_the_status_generations() {
+    // AC-AGENT-14, AC-AGENT-19.
+    let mut view = blocked();
+    view.status.completion_gen = 4;
+    view.status.seen_gen = 3;
+    view.status.last_reason = Some(Reason::Blocked);
+    let r = row(&info(Some("claude"), Some(view)), "", false, None).unwrap();
+    assert_eq!(
+        (r.word, r.seq, r.completion_gen, r.seen_gen, r.last_reason),
+        (Some(Word::Blocked), 3, 4, 3, Some(Reason::Blocked))
     );
 }
 

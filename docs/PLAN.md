@@ -838,7 +838,7 @@ For `project rename` and `group rename`, at least one of the name, `--icon` or `
 | `terminal read <t>` | `[--lines N=60, max 2000]` | `{terminal, cols, rows, alt_screen, cursor:[x,y], text}` from the daemon VT | `terminal_not_found` |
 | `terminal close <t>` | `[--force]` | `{closed}` (kills the process tree, removes the tab) | `busy` (agent working/blocked, needs `--force`) |
 | `agent spawn <harness>` | `[--worktree W \| --project P \| --cwd DIR] [--prompt TEXT \| --prompt-file F] [--title T] [--focus] [-- extra…]` | `{terminal:Terminal, harness, session_id?, prompt:"argv"\|"none", persistence}`; success = process started | `harness_not_found`, `prompt_too_long`, `prompt_unencodable` |
-| `agent list` | `[--project P \| --worktree W] [--state working\|blocked\|done\|idle]` | `[Agent {terminal, harness, app?, state, kind?, msg?, since_ms, seen, session_id?, project, worktree}]` | — |
+| `agent list` | `[--project P \| --worktree W] [--state working\|blocked\|done\|idle]` | `[Agent {terminal, harness, app?, state, word?, kind?, msg?, since_ms, seq, completion_gen, seen_gen, last_reason?, seen, session_id?, project, worktree}]` | — |
 | `agent send <t> <text>` | `[--no-enter] [--force]` | as `terminal send`; target must be an agent | + `not_an_agent` |
 | `agent output <t>` | `[--lines N]` | as `terminal read` | + `not_an_agent` |
 | `agent wait <t>…` | `--until turn-end` (the only mode) `[--timeout S=110]` (at most 600; a larger value is cut to it) | `{terminal, state, reason?:"done"\|"error"\|"interrupted"\|"blocked"\|"exited", msg?, completion_gen, timed_out}`; conditions per [Status](#status-pipeline-and-lifecycle); first match wins; 110 s stays under Claude's 2-min Bash default; `timed_out` is a check-in, not a failure | `terminal_not_found` |

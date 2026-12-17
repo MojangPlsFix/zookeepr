@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::handshake::Persistence;
 use crate::ids::TerminalId;
-use crate::model::{BlockKind, Reason, Shown};
+use crate::model::{BlockKind, Reason, Shown, Word};
 use crate::msg::TerminalInfo;
 
 /// `agent.spawn` [`AgentSpawn`] → [`AgentSpawned`].
@@ -96,6 +96,19 @@ pub struct Agent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub msg: Option<String>,
     pub since_ms: u64,
+    /// The status record's reported word (AC-AGENT-14/19); `state` is what it displays.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub word: Option<Word>,
+    /// The status generations a consumer compares across polls: the report sequence, the completion count, the
+    /// count the user has seen and the reason of the latest transition.
+    #[serde(default)]
+    pub seq: u64,
+    #[serde(default)]
+    pub completion_gen: u32,
+    #[serde(default)]
+    pub seen_gen: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_reason: Option<Reason>,
     pub seen: bool,
     /// The harness session; absent for Codex until its own id is captured.
     #[serde(default, skip_serializing_if = "Option::is_none")]
