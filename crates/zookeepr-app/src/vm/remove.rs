@@ -563,6 +563,13 @@ mod tests {
             Some(Action::RemoveWorktree(confirmed.clone()))
         );
         assert_eq!(delete_step(&confirmed, &[working]), None, "confirmed once: sent");
+        // Only the busy agents are closed first: an idle agent goes with the worktree.
+        let idle = tab("t_5", Harness::Claude, Some(TabStatus::Idle), None);
+        let d = delete_step(&request(false, false), &[idle, working]).expect("asks");
+        let Some(Action::RemoveWorktree(r)) = d.action_for(Resolution::Confirmed, false) else {
+            panic!("a delete")
+        };
+        assert_eq!(r.stop, ["t_2"]);
         let d = delete_step(&request(false, false), &[shell]).expect("a program in front asks too");
         assert_eq!(d.title, "Close a running program?");
         assert_eq!(
