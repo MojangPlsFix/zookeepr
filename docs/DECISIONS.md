@@ -203,6 +203,14 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
   accounts or taste go to the user. Accepted on that basis: the edit-dialog lines "Name can't be empty",
   "None is reserved for no group", "Use six hex digits, like #7fb4ca", "Choose a PNG or SVG file"; the group row
   "No group"; the palette step placeholder "Move to group".
+- **Add project path input follows a shell and file dialogs** (implementer default under the delegation above, found
+  from a WSL report where `test` was refused with `"test" is not an absolute path`): `~` and `~/…` expand to the
+  environment's home folder; a plain name or relative path (`test`, `src/app`) resolves against that home; an empty
+  field lists home's folders and completions list the folders under home while typing, spelled as typed. A missing
+  folder gets the usual `… is not an existing directory` error with the resolved path. A Windows environment also
+  takes `C:\…`, `C:/…` and forward slashes; a Linux or WSL one takes Linux paths only (`C:\x` is refused as a
+  Windows path). The daemon of the environment resolves the text (it knows its home), so `fs.complete` and
+  `project.add` accept it unresolved; the CLI still sends absolute paths.
 
 ## Scope review (user, 2026-12-14)
 

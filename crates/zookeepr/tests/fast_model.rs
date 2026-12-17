@@ -166,13 +166,55 @@ fn missing_or_file_path_rejected() {
 }
 
 #[test]
-fn relative_path_is_bad_request() {
+fn a_relative_path_without_a_known_home_is_bad_request() {
     let tmp = TempDir::new();
     let mut svc = open(&tmp);
+    for path in ["notes", "~", "~/notes", ""] {
+        let err = svc.add_project(path, None, true).unwrap_err();
+        assert_eq!(err.code, ErrorCode::BadRequest, "{path:?}");
+        assert!(err.message.contains("home folder"), "{path:?}: {}", err.message);
+    }
+}
+
+#[test]
+fn typed_paths_start_at_the_home_folder() {
+    let tmp = TempDir::new();
+    let mut svc = open(&tmp);
+    let home = tmp.dir("home");
+    let app = tmp.dir("home/work/app");
+    svc.set_home(&home);
+    let first = svc.add_project("work/app", None, true).expect("relative").value;
     assert_eq!(
-        svc.add_project("notes", None, true).unwrap_err().code,
-        ErrorCode::BadRequest
+        first.project.root.as_str(),
+        app,
+        "a relative path resolves against home"
     );
+    // The same folder spelled with `~` is the project that exists.
+    for same in ["~/work/app", "~/work/../work/app/", &app] {
+        let again = svc.add_project(same, None, true).expect(same).value;
+        assert_eq!(again.project.id, first.project.id, "{same}");
+    }
+    assert_eq!(svc.list_projects().len(), 1);
+    // Home itself, by `~` and by nothing.
+    for home_spelling in ["~", ""] {
+        let added = svc.add_project(home_spelling, None, true).expect(home_spelling).value;
+        assert_eq!(added.project.root.as_str(), home);
+    }
+}
+
+#[test]
+fn a_missing_home_relative_folder_is_not_found_with_the_resolved_path() {
+    let tmp = TempDir::new();
+    let mut svc = open(&tmp);
+    let home = tmp.dir("home");
+    svc.set_home(&home);
+    let missing = TempDir::child(&home, "test");
+    for typed in ["test", "~/test"] {
+        let err = svc.add_project(typed, None, true).unwrap_err();
+        assert_eq!(err.code, ErrorCode::PathNotFound, "{typed}");
+        assert_eq!(err.message, format!("{missing} is not an existing directory"));
+    }
+    assert!(svc.list_projects().is_empty());
 }
 
 #[test]

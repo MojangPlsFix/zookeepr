@@ -130,6 +130,64 @@ fn ac_state_24_add_project_completes_through_the_core() {
     assert!(palette_of(&mut app).is_none());
 }
 
+/// A plain name, `~/…` and an empty field in the add-project step against a real core: the core resolves them at
+/// its home (the test's `fakehome`), lists home's folders for them, and adds the folder; a missing folder is
+/// refused with its resolved path.
+#[test]
+fn ac_state_24_add_project_relative_and_home_paths() {
+    let mut home = Home::new();
+    let fake = home.root.join("fakehome");
+    for dir in ["test", "src/app", "tools"] {
+        std::fs::create_dir_all(fake.join(dir)).expect("dir");
+    }
+    let mut app = App::open(&home);
+    app.connected(&mut home);
+    let added = |a: &mut App| a.read(|r, cx| r.projects().read(cx).tree().projects().len());
+    // An empty field lists home's folders.
+    assert!(with_root(&mut app, |r, w, cx| r.run_action("project.add", w, cx)));
+    app.wait("home's folders", |a| {
+        let rows = listed(a);
+        ["path:src", "path:test", "path:tools"]
+            .iter()
+            .all(|r| rows.iter().any(|x| x == r))
+    });
+    // A bare name completes in home, and Enter adds that folder.
+    app.driver.type_text("te");
+    app.wait("the name's completion", |a| listed(a) == ["path:test"]);
+    app.driver.type_text("st").keys("enter");
+    app.wait("the project", |a| added(a) == 1);
+    assert!(palette_of(&mut app).is_none());
+    let root = |a: &mut App| {
+        a.read(|r, cx| {
+            r.projects()
+                .read(cx)
+                .tree()
+                .projects()
+                .iter()
+                .map(|p| p.project.root.to_string())
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(root(&mut app), [fake.join("test").to_string_lossy().into_owned()]);
+    // `~/…` completes spelled with the `~/`, and adds the folder under home.
+    assert!(with_root(&mut app, |r, w, cx| r.run_action("project.add", w, cx)));
+    app.driver.type_text("~/src/");
+    app.wait("the folder under ~", |a| listed(a) == ["path:~/src/app"]);
+    app.driver.type_text("app").keys("enter");
+    app.wait("the second project", |a| added(a) == 2);
+    // A folder that does not exist: the not-found refusal names the resolved path, never "absolute".
+    assert!(with_root(&mut app, |r, w, cx| r.run_action("project.add", w, cx)));
+    app.driver.type_text("nope").keys("enter");
+    let missing = fake.join("nope").to_string_lossy().into_owned();
+    app.wait("the refusal", |a| palette_of(a).is_some_and(|p| p.error().is_some()));
+    let message = palette_of(&mut app)
+        .and_then(|p| p.error().map(str::to_owned))
+        .unwrap_or_default();
+    assert!(message.contains(&missing), "{message}");
+    assert!(!message.contains("absolute"), "{message}");
+    assert_eq!(added(&mut app), 2);
+}
+
 /// The jump rows and Go to project make a project current; `Ctrl+Shift+N` opens the new-worktree step for it.
 #[test]
 fn m2_u2_jump_go_to_project_and_new_worktree() {

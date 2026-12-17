@@ -356,6 +356,11 @@ impl<I: FnMut() -> u32> Service<I> {
         &self.ws
     }
 
+    /// Sets the home folder that `project add` paths starting with `~` or without a root begin at.
+    pub fn set_home(&mut self, home: &str) {
+        self.ws.set_home(home);
+    }
+
     pub fn writer(&self) -> &Arc<Writer> {
         &self.writer
     }
@@ -380,7 +385,8 @@ impl<I: FnMut() -> u32> Service<I> {
         Ok(Outcome { value, events })
     }
 
-    /// `project add`. The path must be an existing directory. Without `folder`, the caller resolves the
+    /// `project add`. The path (relative to home or `~/…` as typed, [`Workspace::resolve_path`]) must be an
+    /// existing directory. Without `folder`, the caller resolves the
     /// repository first ([`Service::add_git_project`]); here the request is refused with `not_a_repo` and the
     /// `--folder` hint.
     pub fn add_project(
@@ -389,7 +395,7 @@ impl<I: FnMut() -> u32> Service<I> {
         name: Option<&str>,
         folder: bool,
     ) -> Result<Outcome<ProjectView>, ErrorBody> {
-        let root = self.ws.normalize_path(path)?;
+        let root = self.ws.resolve_path(path)?;
         if !Path::new(root.as_str()).is_dir() {
             return Err(ErrorBody::new(
                 ErrorCode::PathNotFound,

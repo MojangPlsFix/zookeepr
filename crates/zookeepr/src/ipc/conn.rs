@@ -32,6 +32,7 @@ use crate::core::dispatch::{
     Action, Conn, Ctx, Outbound, ProjectAdd, ProjectOp, ProjectRemoved, TermOp, activate_reply, clock_reply, decode,
     done, notify_reply, on_msg, prefs_reply, result, snapshot,
 };
+use crate::core::fs_complete;
 use crate::core::queue::{OutQueue, Pop, Push};
 use crate::git::resolve;
 use crate::model::{Choices, Outcome};
@@ -409,8 +410,17 @@ fn perform(id: ClientId, role: Option<Role>, action: Action, queue: &Arc<ClientQ
             let released = shared.holds.release(&point);
             reply(queue, result(request, Ok(super::hold::ReleaseResult { released })))
         }
-        Action::Complete { id: request, listing } => offload(id, request, queue, shared, move |_| {
-            result(request, Ok(fs_list::complete(&listing)))
+        Action::Complete { id: request, prefix } => offload(id, request, queue, shared, move |shared| {
+            let home = shared
+                .projects
+                .lock()
+                .as_ref()
+                .map(|model| model.workspace().home().to_owned())
+                .unwrap_or_default();
+            result(
+                request,
+                fs_complete::plan(cfg!(windows), &home, &prefix).map(|listing| fs_list::complete(&listing)),
+            )
         }),
         Action::Skill { id: request, op } => offload(id, request, queue, shared, move |_| {
             result(request, crate::skill::sys::perform(op))

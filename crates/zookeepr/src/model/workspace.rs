@@ -11,7 +11,7 @@ use zookeepr_proto::model::{
 };
 
 use super::names::{unique_name, validate_name};
-use super::path::{PathStyle, base_name, dedupe_key, normalize};
+use super::path::{PathStyle, base_name, dedupe_key, normalize, resolve};
 use super::worktrees::{Facts, GitRoot};
 
 /// The `workspace.json` schema version this build reads and writes. Version 2 (M2.D1) adds git projects and pins
@@ -30,6 +30,9 @@ pub struct Workspace {
     /// Whether paths are Windows syntax; a property of the host, never persisted.
     #[serde(skip, default)]
     windows_host: bool,
+    /// The environment's home folder, where typed relative paths and `~` start; empty when unknown. Runtime only.
+    #[serde(skip, default)]
+    home: String,
     /// Git facts per worktree path from the last listing and status scan; runtime only (D31: always re-read).
     #[serde(skip, default)]
     pub(super) facts: BTreeMap<EnvPath, Facts>,
@@ -61,8 +64,20 @@ impl Workspace {
             projects: Vec::new(),
             terminals: Vec::new(),
             windows_host,
+            home: String::new(),
             facts: BTreeMap::new(),
         }
+    }
+
+    /// Sets the home folder that typed paths start at. Anything but an absolute path in this environment's syntax
+    /// leaves it unknown.
+    pub fn set_home(&mut self, home: &str) {
+        self.home = normalize(self.style(), home).unwrap_or_default();
+    }
+
+    /// The home folder that typed paths start at; empty when unknown.
+    pub fn home(&self) -> &str {
+        &self.home
     }
 
     /// Binds a loaded document to this daemon's environment and host syntax.
@@ -99,6 +114,16 @@ impl Workspace {
         normalize(self.style(), raw).map(EnvPath).map_err(|why| {
             ErrorBody::bad_request(why).with_hint(format!("environment {} needs an absolute path", self.env))
         })
+    }
+
+    /// The folder a person typed (`project.add`'s path), resolved like a shell would: `~` and relative paths start
+    /// at [`Workspace::home`] ([`resolve`]), then the result is cleaned in this environment's syntax.
+    pub fn resolve_path(&self, raw: &str) -> Result<EnvPath, ErrorBody> {
+        let style = self.style();
+        resolve(style, &self.home, raw)
+            .and_then(|abs| normalize(style, &abs))
+            .map(EnvPath)
+            .map_err(ErrorBody::bad_request)
     }
 
     /// `project list`: every project in user order.

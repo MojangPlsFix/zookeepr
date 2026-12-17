@@ -1,9 +1,10 @@
 //! `fs.complete {prefix}` → `[path]` (PLAN §Wire methods; the palette's add-project prompt, M2.U2, AC-STATE-24).
 //!
-//! Deciding code only: [`plan`] splits a typed prefix into the directory to list and the partial name, refusing
-//! relative paths and every UNC form (`\\server\share`, `\\wsl$\…`, `\\?\…`: D32, D37, completion never touches a
-//! network share or boots a distro through `\\wsl$`); [`select`] filters that directory's entries. The IO shell
-//! (`ipc::conn`) reads the directory between the two.
+//! Deciding code only: [`plan`] splits a typed prefix into the directory to list and the partial name (`~`, a
+//! relative path and an empty prefix start at the environment's home folder, as in a shell) and refuses every UNC
+//! form (`\\server\share`, `\\wsl$\…`, `\\?\…`: D32, D37, completion never touches a network share or boots a
+//! distro through `\\wsl$`); [`select`] filters that directory's entries. The IO shell (`ipc::conn`) reads the
+//! directory between the two.
 //!
 //! Paths keep the user's spelling: the completions are the prefix's directory part followed by each matching
 //! subdirectory name, so `c:/src/zo` completes to `c:/src/zookeepr`. Only directories are offered (a project is a
@@ -12,6 +13,8 @@
 
 use serde::{Deserialize, Serialize};
 use zookeepr_proto::error::ErrorBody;
+
+use crate::model::{PathStyle, resolve};
 
 /// The wire method.
 pub const FS_COMPLETE: &str = "fs.complete";
@@ -31,9 +34,10 @@ pub struct FsComplete {
 /// What to read for a prefix: the directory and the partial name its entries must start with.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Listing {
-    /// The directory to read, as the OS takes it (`C:\` for a bare `C:`).
+    /// The directory to read, as the OS takes it: absolute (`C:\` for a bare `C:`, home for a relative prefix).
     pub dir: String,
-    /// The text every completion starts with: the prefix up to its last separator (`C:\` for a bare `C:`).
+    /// The text every completion starts with: the prefix up to its last separator, as typed (`C:\` for a bare
+    /// `C:`, `~/` for a bare `~`, empty for a bare name).
     pub head: String,
     /// The typed part of the last component.
     pub partial: String,
@@ -67,42 +71,38 @@ fn unc(windows: bool, prefix: &str) -> ErrorBody {
     }
 }
 
-/// Splits `prefix` for listing: an absolute POSIX path (`/home/u/sr`), or on Windows a drive path (`C:\src\a`,
-/// `c:/src/a`, or a bare `C:`). Relative and UNC prefixes are refused with `bad_request`.
-pub fn plan(windows: bool, prefix: &str) -> Result<Listing, ErrorBody> {
+/// Splits `prefix` for listing, the way a shell completes a word: the part up to the last separator names the
+/// directory, the rest is the partial name. `~` and `~/…` start at `home`, as does a relative or empty prefix;
+/// an absolute POSIX path, or on Windows a drive path (`C:\src\a`, `c:/src/a`, or a bare `C:`), is listed as typed.
+/// UNC prefixes and the other syntax's absolute paths are refused with `bad_request`.
+pub fn plan(windows: bool, home: &str, prefix: &str) -> Result<Listing, ErrorBody> {
+    let style = if windows { PathStyle::Windows } else { PathStyle::Posix };
     let mut chars = prefix.chars();
     let (first, second) = (chars.next(), chars.next());
     if windows && first.is_some_and(|c| is_sep(true, c)) && second.is_some_and(|c| is_sep(true, c)) {
         return Err(unc(windows, prefix));
     }
-    // A drive path names its root: `C:`, `C:\` or `C:/`; `C:src\a` is relative to that drive's current folder.
-    let absolute = if windows {
-        first.is_some_and(|c| c.is_ascii_alphabetic())
-            && second == Some(':')
-            && prefix
-                .get(2..)
-                .is_some_and(|rest| rest.is_empty() || rest.starts_with(['\\', '/']))
+    // A bare drive names its root, `C:\`; the typed `~` completes to `~/`.
+    let bare = if windows && prefix.len() == 2 && first.is_some_and(|c| c.is_ascii_alphabetic()) && second == Some(':')
+    {
+        Some(format!("{prefix}\\"))
+    } else if prefix == "~" {
+        Some(format!("~{}", style.sep()))
     } else {
-        first == Some('/')
+        None
     };
-    if !absolute {
-        return Err(ErrorBody::bad_request(format!("{prefix:?} is not an absolute path")));
-    }
-    if windows && prefix.len() == 2 {
-        let head = format!("{prefix}\\");
-        return Ok(Listing {
-            dir: head.clone(),
-            head,
-            partial: String::new(),
-        });
-    }
-    // An absolute prefix holds a separator: the root's at least.
-    let at = prefix.rfind(|c| is_sep(windows, c)).unwrap_or_default();
-    let head = &prefix[..=at];
+    let (head, partial) = match bare {
+        Some(head) => (head, ""),
+        None => {
+            let at = prefix.rfind(|c| is_sep(windows, c)).map_or(0, |at| at + 1);
+            (prefix[..at].to_owned(), &prefix[at..])
+        }
+    };
+    let dir = resolve(style, home, &head).map_err(ErrorBody::bad_request)?;
     Ok(Listing {
-        dir: head.to_owned(),
-        head: head.to_owned(),
-        partial: prefix[at + 1..].to_owned(),
+        dir,
+        head,
+        partial: partial.to_owned(),
     })
 }
 
@@ -156,33 +156,103 @@ mod tests {
             .collect()
     }
 
+    const HOME: &str = "/home/u";
+    const WIN_HOME: &str = "C:\\Users\\u";
+
+    /// A listing of `dir` for the text `head` and `partial`, when they differ from `dir`.
+    fn at(dir: &str, head: &str, partial: &str) -> Listing {
+        Listing {
+            dir: dir.into(),
+            head: head.into(),
+            partial: partial.into(),
+        }
+    }
+
+    fn posix(prefix: &str) -> Result<Listing, ErrorBody> {
+        plan(false, HOME, prefix)
+    }
+
+    fn windows(prefix: &str) -> Result<Listing, ErrorBody> {
+        plan(true, WIN_HOME, prefix)
+    }
+
     #[test]
     fn posix_prefixes_split_at_the_last_slash() {
-        assert_eq!(plan(false, "/home/u/sr"), Ok(listing("/home/u/", "sr")));
-        assert_eq!(plan(false, "/home/u/"), Ok(listing("/home/u/", "")));
-        assert_eq!(plan(false, "/"), Ok(listing("/", "")));
+        assert_eq!(posix("/home/u/sr"), Ok(listing("/home/u/", "sr")));
+        assert_eq!(posix("/home/u/"), Ok(listing("/home/u/", "")));
+        assert_eq!(posix("/"), Ok(listing("/", "")));
         // `//` is no UNC prefix on POSIX: an ordinary absolute path.
-        assert_eq!(plan(false, "//srv/x"), Ok(listing("//srv/", "x")));
+        assert_eq!(posix("//srv/x"), Ok(listing("//srv/", "x")));
         // A backslash is an ordinary name character on POSIX.
-        assert_eq!(plan(false, "/a\\b"), Ok(listing("/", "a\\b")));
-        for relative in ["", "src", "~/src", "./a", "C:\\src", "\\\\srv\\share"] {
-            let err = plan(false, relative).expect_err(relative);
-            assert_eq!(err.code, ErrorCode::BadRequest, "{relative}");
+        assert_eq!(posix("/a\\b"), Ok(listing("/", "a\\b")));
+        // An absolute prefix lists as typed, whatever the home.
+        assert_eq!(plan(false, "", "/src/zo"), Ok(listing("/src/", "zo")));
+    }
+
+    #[test]
+    fn posix_relative_prefixes_start_at_home() {
+        // Nothing typed, or a bare name: home's folders, completions spelled as typed.
+        assert_eq!(posix(""), Ok(at(HOME, "", "")));
+        assert_eq!(posix("te"), Ok(at(HOME, "", "te")));
+        assert_eq!(posix("src/ap"), Ok(at("/home/u/src/", "src/", "ap")));
+        assert_eq!(posix("src/"), Ok(at("/home/u/src/", "src/", "")));
+        assert_eq!(posix("./a"), Ok(at("/home/u/./", "./", "a")));
+        assert_eq!(posix("../x"), Ok(at("/home/u/../", "../", "x")));
+        // `~` completes to `~/`; `~user` is a name.
+        assert_eq!(posix("~"), Ok(at(HOME, "~/", "")));
+        assert_eq!(posix("~/"), Ok(at(HOME, "~/", "")));
+        assert_eq!(posix("~/sr"), Ok(at(HOME, "~/", "sr")));
+        assert_eq!(posix("~/a/b"), Ok(at("/home/u/a/", "~/a/", "b")));
+        assert_eq!(posix("~u"), Ok(at(HOME, "", "~u")));
+        assert_eq!(plan(false, "/home/u/", "x/y"), Ok(at("/home/u/x/", "x/", "y")));
+    }
+
+    #[test]
+    fn posix_refuses_windows_paths_and_an_unknown_home() {
+        for bad in ["C:/src/x", "C:/", "c:\\x/y"] {
+            let err = posix(bad).expect_err(bad);
+            assert_eq!(err.code, ErrorCode::BadRequest, "{bad}");
+            assert!(err.message.contains("Windows path"), "{bad}: {}", err.message);
+        }
+        for relative in ["", "x", "~", "~/x", "x/y"] {
+            let err = plan(false, "", relative).expect_err(relative);
+            assert!(err.message.contains("home folder"), "{relative}: {}", err.message);
         }
     }
 
     #[test]
     fn windows_drive_prefixes_keep_their_spelling() {
-        assert_eq!(plan(true, "C:\\src\\zo"), Ok(listing("C:\\src\\", "zo")));
-        assert_eq!(plan(true, "c:/src/zo"), Ok(listing("c:/src/", "zo")));
-        assert_eq!(plan(true, "D:\\"), Ok(listing("D:\\", "")));
-        assert_eq!(plan(true, "C:"), Ok(listing("C:\\", "")));
-        for bad in [
-            "", "C", "src\\a", "\\src", "/src", "C:src", "C:src\\a", "c:x/y", "1:\\a", "é:\\a",
-        ] {
-            let err = plan(true, bad).expect_err(bad);
+        assert_eq!(windows("C:\\src\\zo"), Ok(listing("C:\\src\\", "zo")));
+        assert_eq!(windows("c:/src/zo"), Ok(listing("c:/src/", "zo")));
+        assert_eq!(windows("D:\\"), Ok(listing("D:\\", "")));
+        assert_eq!(windows("C:"), Ok(listing("C:\\", "")));
+        assert_eq!(windows("z:"), Ok(listing("z:\\", "")));
+    }
+
+    #[test]
+    fn windows_relative_prefixes_start_at_home() {
+        assert_eq!(windows(""), Ok(at(WIN_HOME, "", "")));
+        assert_eq!(windows("C"), Ok(at(WIN_HOME, "", "C")));
+        assert_eq!(windows("te"), Ok(at(WIN_HOME, "", "te")));
+        assert_eq!(windows("src\\ap"), Ok(at("C:\\Users\\u\\src\\", "src\\", "ap")));
+        assert_eq!(windows("src/ap"), Ok(at("C:\\Users\\u\\src/", "src/", "ap")));
+        assert_eq!(windows("~"), Ok(at(WIN_HOME, "~\\", "")));
+        assert_eq!(windows("~\\sr"), Ok(at(WIN_HOME, "~\\", "sr")));
+        assert_eq!(windows("~/sr"), Ok(at(WIN_HOME, "~/", "sr")));
+        assert_eq!(windows("~/a\\b"), Ok(at("C:\\Users\\u\\a\\", "~/a\\", "b")));
+    }
+
+    #[test]
+    fn windows_refuses_forms_without_a_folder_to_start_from() {
+        for bad in ["\\src", "/src", "C:src\\a", "c:x/y", "1:\\a", "é:\\a", "a:b\\c"] {
+            let err = windows(bad).expect_err(bad);
             assert_eq!((err.code, err.hint), (ErrorCode::BadRequest, None), "{bad}");
+            assert!(!err.message.contains("absolute"), "{bad}: {}", err.message);
         }
+        // No separator yet: `C:src` is the start of a name for now.
+        assert_eq!(windows("C:src"), Ok(at(WIN_HOME, "", "C:src")));
+        let err = plan(true, "", "x").expect_err("home");
+        assert!(err.message.contains("home folder"), "{}", err.message);
     }
 
     #[test]
@@ -200,7 +270,7 @@ mod tests {
             ("\\\\?\\UNC\\srv\\share", None),
             ("\\/x", None),
         ] {
-            let err = plan(true, prefix).expect_err(prefix);
+            let err = windows(prefix).expect_err(prefix);
             assert_eq!(err.code, ErrorCode::BadRequest, "{prefix}");
             assert!(err.message.contains("UNC"), "{prefix}: {}", err.message);
             assert_eq!(err.hint.as_deref(), hint, "{prefix}");

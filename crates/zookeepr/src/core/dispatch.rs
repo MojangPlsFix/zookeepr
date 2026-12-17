@@ -42,7 +42,7 @@ use zookeepr_proto::worktree::{
 };
 
 use crate::core::app::{self, AppConn};
-use crate::core::fs_complete::{self, FS_COMPLETE, FsComplete, Listing};
+use crate::core::fs_complete::{FS_COMPLETE, FsComplete};
 use crate::core::info::{DaemonInfo, Live};
 use crate::core::settings::Push;
 use crate::skill::Op as SkillOp;
@@ -458,10 +458,11 @@ pub enum Action {
         id: u64,
         op: ProjectOp,
     },
-    /// List the directory of `listing` and answer request `id` with [`fs_complete::select`]'s paths.
+    /// Plan `prefix` against the environment's home ([`crate::core::fs_complete::plan`]), list its directory and answer request
+    /// `id` with [`crate::core::fs_complete::select`]'s paths.
     Complete {
         id: u64,
-        listing: Listing,
+        prefix: String,
     },
     /// Start `op` as a long operation: answer request `id` with its op id now and with its result when it ends.
     Long {
@@ -732,11 +733,8 @@ fn on_request(conn: &Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
             },
             Err(err) => send(req.id, Err(err)),
         },
-        Method::FsComplete => match req
-            .params::<FsComplete>()
-            .and_then(|p| fs_complete::plan(cfg!(windows), &p.prefix))
-        {
-            Ok(listing) => Action::Complete { id: req.id, listing },
+        Method::FsComplete => match req.params::<FsComplete>() {
+            Ok(FsComplete { prefix }) => Action::Complete { id: req.id, prefix },
             Err(err) => send(req.id, Err(err)),
         },
         Method::SkillStatus => Action::Skill {

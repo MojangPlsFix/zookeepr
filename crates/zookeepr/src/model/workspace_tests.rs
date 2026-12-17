@@ -581,3 +581,42 @@ fn adopt_rebinds_environment_and_syntax() {
     native.adopt(EnvId::Native, true);
     assert_eq!(native.normalize_path("c:/x").unwrap().as_str(), "C:\\x");
 }
+
+#[test]
+fn typed_paths_resolve_against_the_home_folder() {
+    let mut ws = posix();
+    assert!(ws.home().is_empty(), "unknown until set");
+    assert!(ws.resolve_path("app").unwrap_err().message.contains("home folder"));
+    assert_eq!(ws.resolve_path("/srv/app/").unwrap().as_str(), "/srv/app");
+    ws.set_home("/home/u/");
+    assert_eq!(ws.home(), "/home/u", "cleaned");
+    for (typed, want) in [
+        ("app", "/home/u/app"),
+        ("~/a/../b", "/home/u/b"),
+        ("~", "/home/u"),
+        ("", "/home/u"),
+    ] {
+        assert_eq!(ws.resolve_path(typed).unwrap().as_str(), want, "{typed:?}");
+    }
+    let err = ws.resolve_path("C:\\app").unwrap_err();
+    assert_eq!(err.code, ErrorCode::BadRequest);
+    assert!(err.message.contains("Windows path"), "{}", err.message);
+    // A home that is no absolute path is no home.
+    ws.set_home("relative/home");
+    assert!(ws.home().is_empty());
+    ws.set_home("C:\\Users\\u");
+    assert!(ws.home().is_empty(), "a Windows path is no Linux home");
+
+    let mut win = windows();
+    win.set_home("c:/Users/u");
+    assert_eq!(win.home(), "C:\\Users\\u");
+    for (typed, want) in [
+        ("src/app", "C:\\Users\\u\\src\\app"),
+        ("~\\x", "C:\\Users\\u\\x"),
+        ("d:/x", "D:\\x"),
+        ("", "C:\\Users\\u"),
+    ] {
+        assert_eq!(win.resolve_path(typed).unwrap().as_str(), want, "{typed:?}");
+    }
+    assert!(win.resolve_path("\\x").is_err());
+}

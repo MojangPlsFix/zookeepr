@@ -349,11 +349,10 @@ impl Palette {
         }
     }
 
-    /// The prefix to complete through `fs.complete`: the add-project step's non-empty text.
+    /// The prefix to complete through `fs.complete`: the add-project step's text, empty included (the
+    /// environment lists its home folder's folders for it).
     pub fn completion_prefix(&self) -> Option<&str> {
-        matches!(self.mode, Mode::Text(Step::AddProject))
-            .then_some(self.query.as_str())
-            .filter(|q| !q.is_empty())
+        matches!(self.mode, Mode::Text(Step::AddProject)).then_some(self.query.as_str())
     }
 
     /// `fs.complete`'s answer for `prefix` becomes the rows, unless the text moved on since it was asked.
@@ -661,8 +660,11 @@ mod tests {
 
     #[test]
     fn completions_follow_the_text() {
+        let mut empty = Palette::text(Step::AddProject, "");
+        assert_eq!(empty.completion_prefix(), Some(""), "the home folder's folders");
+        empty.complete("", &["src".into(), "snap".into()]);
+        assert_eq!(keys(&empty), ["path:src", "path:snap"]);
         let mut p = Palette::text(Step::AddProject, "");
-        assert_eq!(p.completion_prefix(), None, "nothing to complete");
         p.set_query("/home/u/s");
         assert_eq!(p.completion_prefix(), Some("/home/u/s"));
         p.complete("/home/u/", &["/home/u/x".into()]);

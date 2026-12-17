@@ -9,6 +9,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `Add project ›` takes the folder the way a shell does: `test` or `src/app` is a folder under the environment's home,
+  `~` and `~/…` are the home, an empty field lists the home's folders, and a folder that is not there says so with its
+  full path instead of `is not an absolute path`.
+
 - `agent wait` no longer misses a turn end that is over before it looks (a short blocked spell, an exit followed by
   a resume), no longer returns `interrupted` or `cleared` for an earlier turn, keeps waiting on an agent whose
   resume is retrying instead of answering `exited`, accepts `current` among its terminals, and stops when its caller
