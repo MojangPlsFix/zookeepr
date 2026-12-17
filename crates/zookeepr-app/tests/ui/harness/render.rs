@@ -10,7 +10,7 @@ use std::{
 
 use gpui::{
     AnyWindowHandle, App, Bounds, DevicePixels, Entity, Global, HeadlessAppContext, HeadlessAtlas, PlatformAtlas,
-    PlatformHeadlessRenderer, Render, ScaledPixels, Scene, Size, Window, px, size,
+    PlatformHeadlessRenderer, Render, ScaledPixels, Scene, Size, SpriteAnimationId, Window, px, size,
 };
 use image::RgbaImage;
 use zookeepr_app::ui::test_ids::{UiIdRecord, UiIds};
@@ -141,6 +141,8 @@ pub fn fixture_now() -> std::time::SystemTime {
 pub struct GlyphSprite {
     pub bounds: Bounds<ScaledPixels>,
     pub colour: bool,
+    /// The window moves the sprite before each present (`Svg::with_timed_transformation`) without a redraw.
+    pub animated: bool,
 }
 
 /// The glyph sprites of the last frame read back, on every backend (`no-gpu` too: the glyphs are rasterised for
@@ -160,13 +162,20 @@ struct GlyphRecorder {
 
 impl PlatformHeadlessRenderer for GlyphRecorder {
     fn render_scene_to_image(&mut self, scene: &Scene, size: Size<DevicePixels>) -> gpui::Result<RgbaImage> {
-        let mono = scene.monochrome_sprites.iter().map(|s| (s.bounds, false));
-        let subpixel = scene.subpixel_sprites.iter().map(|s| (s.bounds, false));
-        let colour = scene.polychrome_sprites.iter().map(|s| (s.bounds, true));
+        let mono = scene
+            .monochrome_sprites
+            .iter()
+            .map(|s| (s.bounds, false, s.animation != SpriteAnimationId::NONE));
+        let subpixel = scene.subpixel_sprites.iter().map(|s| (s.bounds, false, false));
+        let colour = scene.polychrome_sprites.iter().map(|s| (s.bounds, true, false));
         *self.log.0.borrow_mut() = mono
             .chain(subpixel)
             .chain(colour)
-            .map(|(bounds, colour)| GlyphSprite { bounds, colour })
+            .map(|(bounds, colour, animated)| GlyphSprite {
+                bounds,
+                colour,
+                animated,
+            })
             .collect();
         match &mut self.inner {
             Some(inner) => inner.render_scene_to_image(scene, size),

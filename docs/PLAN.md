@@ -598,7 +598,7 @@ OLED, true `#000`, 1 px hairlines, no gradients or shadows (D27). The theme, har
 | `input_selection` | `#3a3a3a` | text selection inside inputs |
 | `fg` / `fg_strong` | `#d0d0d0` / `#f0f0f0` | text / current row, active tab, matched characters (weight 600) |
 | `muted` / `faint` | `#8a8a8a` / `#6b6b6b` | meaningful secondary text / icons and stopped states only |
-| `working` | `#55c7ff` | stepped spinning arc |
+| `working` | `#55c7ff` | smoothly spinning arc (one turn/s) |
 | `blocked` | `#ffc044` | blocked glyph and count |
 | `error` | `#ff727c` | error glyph |
 | `done` | `#65de9a` | done glyph |
@@ -1366,7 +1366,7 @@ This is the **one canonical budget matrix**; M0 measures the GPUI-dependent rows
 | Metric | Target (P1 unless stated) | How measured |
 |---|---|---|
 | App-owned timers while idle | **0** registered timers/animation frames in app, daemon, bridge, keeper when no output and window unfocused or hidden; no working-animation timer when unfocused, hidden, reduced motion is enabled, or no working agents are visible | trace instrumentation of every timer/`recv_timeout` arm; this is a pass/fail code property |
-| Working indicator | ≤ 8 fps only while a working agent is visible in the focused window; static under reduced motion | frame/timer traces across visibility, focus and reduced-motion transitions |
+| Working indicator | GPU rotation, ≤ 60 presents/s and no redraw or timer, only while a working glyph is visible in a shown window (focused or not); static under reduced motion | frame/timer traces across visibility, focus and reduced-motion transitions |
 | Observed idle wakeups (same scenario) | daemon, bridge, keeper: ≤ 0.1/s each; app: ≤ 1/s incl. GPUI, compositor and driver wakeups, reported separately | `perf stat -e sched:sched_switch` / `pidstat -w`; Windows ETW CSwitch |
 | First frame after launch | p95 < 300 ms warm, < 1 s cold; black from the first frame | process start → first present (trace log) |
 | App private memory, tray-only, zero windows | ≤ 40 MB | `RssAnon` (`/proc/self/status`) on Linux, `PrivateUsage` on Windows; after window and GPU resources are destroyed. Not total RSS, which counts shared-library code the app cannot release (D25a). **Accepted exception:** Linux llvmpipe-GL on the software-rendering P2 profile measured 41.7 MiB; no `malloc_trim`. Default and hardware paths keep 40 MB |

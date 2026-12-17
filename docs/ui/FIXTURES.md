@@ -1013,12 +1013,12 @@ Base `c3-main` means base-c3 with no steps. "+" adds steps or deltas. Each scena
 
 | ID | Fixture | Purpose |
 |---|---|---|
-| `s-reduced-motion` | c3-main + config `[ui] reduce_motion = true` | Static working glyph (frame 0), no spinner timer |
+| `s-reduced-motion` | c3-main + config `[ui] reduce_motion = true` | Static working glyph at `motion.spinner_static_deg`, no animated sprite, no timer |
 | `s-os-reduced-motion` | c3-main + `os_reduce_motion = true` (FakePlatformServices); at +2 s flip it to `false` | OS setting honoured live |
-| `s-unfocused` | c3-main + window `focused = false` | No spinner timer or age tick; `app.view` sends `focused:false` |
+| `s-unfocused` | c3-main + window `focused = false` | The working glyph still turns (GPU rotation, no timer or redraw); no age tick; `app.view` sends `focused:false` |
 | `s-minimized` | c3-main + `minimized = true` | Nothing drawn or armed |
 | `s-tray-only` | c3-main + step "close window" (caption close) | Model check: 0 windows, 0 renderer handles, 0 atlases in the app counters; process alive; core events still received; 0 timers. GPU device destruction is the release `bench` trace (AC-BUD-05) |
-| `s-spinner-steps` | c3-main; capture at +0, +125, …, +1000 ms (9 captures) | Step k uses rotation k×45°; capture 8 equals capture 0 |
+| `s-spinner-steps` | c3-main, focused; captures at +0, +125, +333, +500 and +1000 ms | The `login-fix` working glyph is one animated sprite centred on its box, turning one turn per `motion.spinner_period_ms` at ≤ `motion.spinner_fps`; every capture shows the same box (no redraw moves it) |
 | `s-first-frame` | c3-main, captured before FakeCore sends the snapshot (the first frame the app renders; the harness renders offscreen and does not present) | Every pixel is `bg` (AC-TOK-16). Presentation and timing are `bench` checks on release builds (AC-BUD-04, AC-PERF-06) |
 
 ### 7.2 Hover, focus, mouse
