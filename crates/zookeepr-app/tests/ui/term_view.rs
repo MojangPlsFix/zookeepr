@@ -588,6 +588,36 @@ fn ac_term_10_shift_insert_pastes_and_ctrl_insert_copies() {
     );
 }
 
+/// Shift+Insert pasted `^[[200~https://…~` into zsh in a WSL tab where Ctrl+Shift+V worked: both chords are the one
+/// paste, wrapped in the markers exactly when the program enabled bracketed paste (DECSET 2004), and nothing else
+/// (no key of their own, no second paste) reaches the program.
+#[test]
+fn ac_term_10_both_paste_chords_follow_the_programs_bracketed_paste_mode() {
+    case(
+        "ac_term_10_both_paste_chords_follow_the_programs_bracketed_paste_mode",
+        Some("AC-TERM-10"),
+        "term-view",
+        "interact",
+        || {
+            const URL: &str = "https://i.imgur.com/GWKdbtn.png";
+            let mut t = open();
+            t.set_clipboard(URL);
+            for chord in ["ctrl-shift-v", "shift-insert"] {
+                t.feed("\x1b[?2004l");
+                t.driver.keys(chord);
+                assert_eq!(t.take_sent(), [URL.as_bytes().to_vec()], "{chord}, bracketed paste off");
+                t.feed("\x1b[?2004h");
+                t.driver.keys(chord);
+                assert_eq!(
+                    t.take_sent(),
+                    [format!("\x1b[200~{URL}\x1b[201~").into_bytes()],
+                    "{chord}, bracketed paste on"
+                );
+            }
+        },
+    );
+}
+
 #[test]
 fn term_view_selection_fill_sits_under_the_glyphs() {
     case(
