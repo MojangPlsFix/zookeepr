@@ -13,6 +13,7 @@ pub mod fixture;
 pub mod fonts;
 pub mod grid_paint;
 pub mod icon_picker;
+pub mod icons;
 pub mod palette;
 pub mod panel;
 pub mod panel_search;

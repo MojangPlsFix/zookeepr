@@ -11,8 +11,10 @@ use gpui::{
     KeyDownEvent, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
+use crate::icons::Icon;
 use crate::ui::{
     fonts::ui_font,
+    icons::icon,
     root::UiZoom,
     tabs::tooltip,
     test_ids::{ui_focus_id, ui_id},
@@ -30,8 +32,6 @@ const GAP: f32 = 8.0;
 const ICON_BOX: f32 = 14.0;
 /// `type.roles.row` size: the query and the placeholder.
 const TEXT_SIZE: f32 = 13.0;
-/// `icons.filter`.
-const FILTER_ICON: char = '\u{eaf1}';
 /// `copy.panel_filter_placeholder`.
 pub const PLACEHOLDER: &str = "Filter projects";
 
@@ -103,21 +103,7 @@ impl Render for PanelSearch {
         let zoom = UiZoom::get(cx);
         let focused = self.input.focus_handle(cx).is_focused(window);
         let tip = self.tooltip.clone();
-        let icon = ui_id(
-            div()
-                .w(px(ICON_BOX))
-                .h(px(ICON_BOX))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .font(ui_font(400))
-                .text_size(px(ICON_BOX))
-                .line_height(px(ICON_BOX))
-                .text_color(theme::MUTED)
-                .child(FILTER_ICON.to_string()),
-            "panel.filter.icon",
-        );
+        let icon = ui_id(icon(Icon::Filter, ICON_BOX, theme::MUTED), "panel.filter.icon");
         let field = div()
             .id("panel.filter")
             .h(px(zoom.scaled(HEIGHT)))

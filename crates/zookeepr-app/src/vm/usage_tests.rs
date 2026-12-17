@@ -512,5 +512,8 @@ fn ac_usage_08_the_tick_waits_for_the_next_text_change() {
 fn provider_names_ids_and_icons() {
     assert_eq!(Provider::ALL.map(provider_id), ["claude", "codex", "copilot"]);
     assert_eq!(Provider::ALL.map(provider_name), ["Claude", "Codex", "Copilot"]);
-    assert_eq!(Provider::ALL.map(provider_glyph), ['\u{ec82}', '\u{ec81}', '\u{ec1e}']);
+    assert_eq!(
+        Provider::ALL.map(provider_icon),
+        [Icon::Claude, Icon::Codex, Icon::Copilot]
+    );
 }

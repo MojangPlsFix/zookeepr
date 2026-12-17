@@ -3,12 +3,10 @@
 //! tree `Delete`) behind their confirmation dialogs, the core's guards and results in the notice bar
 //! (`term.notice`), and "Open in Explorer" (`worktree.reveal`). The decisions are `vm/remove.rs`'s.
 
-use gpui::{AnyElement, Context, IntoElement as _, ParentElement as _, Styled as _, Window, div, px};
+use gpui::{AnyElement, Context, IntoElement as _, ParentElement as _, Styled as _, Window, div};
 
 use super::status::{tab_harness, tab_status};
-use super::{
-    DISCONNECTED_GLYPH, ICON_BOX, PROJECT_REMOVE, RootView, WORKTREE_REMOVE, bar, bar_action, fonts, not_connected,
-};
+use super::{PROJECT_REMOVE, RootView, WORKTREE_REMOVE, bar, bar_action, not_connected, render::banner_glyph};
 use crate::conn::env::Update;
 use crate::ui::{test_ids::ui_id, theme};
 use crate::vm::close::{Action, Dialog};
@@ -378,13 +376,7 @@ impl RootView {
             .collect();
         let mut row = bar();
         if notice.kind == NoticeKind::Error {
-            row = row.child(
-                div()
-                    .font(fonts::ui_font(400))
-                    .text_size(px(ICON_BOX))
-                    .text_color(theme::ERROR.color)
-                    .child(DISCONNECTED_GLYPH.to_string()),
-            );
+            row = row.child(banner_glyph());
         }
         let ink = if notice.kind == NoticeKind::Progress {
             theme::MUTED

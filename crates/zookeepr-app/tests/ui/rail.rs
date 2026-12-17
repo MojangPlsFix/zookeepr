@@ -637,9 +637,9 @@ fn ac_rail_16_collapsed_panel_window_keeps_the_rail_bounds() {
 }
 
 #[test]
-fn ac_rail_17_every_icon_draws_ink_from_the_icon_font() {
+fn ac_rail_17_every_env_icon_draws_its_own_ink() {
     case(
-        "ac_rail_17_every_icon_draws_ink_from_the_icon_font",
+        "ac_rail_17_every_env_icon_draws_its_own_ink",
         Some("AC-RAIL-17"),
         "c3-main",
         "probe",
@@ -685,6 +685,58 @@ fn ac_rail_17_every_icon_draws_ink_from_the_icon_font() {
                 }
             }
         },
+    );
+}
+
+/// The env icons are SVG assets rasterized at the device scale (D28 as amended 2026-12-17): at `scale` each icon's
+/// outline blends into `bg` part-way (anti-aliased) where icon-font glyphs went pixelated on Windows; an aliased
+/// raster has no partial outline pixel at all. Every kind is drawn: native Windows, Ubuntu, Arch and another
+/// distro's Tux, all `muted` on `bg` (none selected).
+fn assert_env_icons_antialiased(scale: f32) {
+    let mut input = c3_main();
+    input.distros[1].state = EnvState::Connected;
+    input.distros.push(Distro {
+        name: "Debian".into(),
+        state: EnvState::Connected,
+        guid: None,
+    });
+    input.order.clear();
+    input.selected = None;
+    input.blocked.clear();
+    let (bg, ink) = (token("bg"), token("muted"));
+    let shot = open_sized("c3-main", &input, (640.0, 400.0), scale).driver.capture();
+    for env in ["native", "wsl:Ubuntu", "wsl:Arch", "wsl:Debian"] {
+        let id = format!("rail.env.icon:{env}");
+        let rect = shot.device_rect(shot.bounds_of(&id));
+        let (outline, partial) = crate::harness::probe::outline_coverage(shot.pixels(), rect, bg, ink);
+        assert!(outline >= 16, "@{scale}: {id}: {outline} outline pixels");
+        // The Windows logo's straight edges land on whole pixels in places; a third partial is far from none.
+        assert!(
+            partial * 3 >= outline,
+            "@{scale}: {id}: only {partial} of {outline} outline pixels are anti-aliased"
+        );
+    }
+}
+
+#[test]
+fn ac_rail_17_env_icons_are_antialiased_at_125_percent() {
+    case(
+        "ac_rail_17_env_icons_are_antialiased_at_125_percent",
+        Some("AC-RAIL-17"),
+        "c3-main",
+        "probe",
+        || assert_env_icons_antialiased(1.25),
+    );
+}
+
+#[test]
+fn ac_rail_17_env_icons_are_antialiased_at_150_percent() {
+    case(
+        "ac_rail_17_env_icons_are_antialiased_at_150_percent",
+        Some("AC-RAIL-17"),
+        "c3-main",
+        "probe",
+        || assert_env_icons_antialiased(1.5),
     );
 }
 

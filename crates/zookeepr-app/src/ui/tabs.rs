@@ -25,8 +25,10 @@ use gpui::{
 };
 
 use crate::{
+    icons::Icon,
     ui::{
         fonts::ui_font,
+        icons::icon,
         root::UiZoom,
         status::{self, Spinner},
         test_ids::{ui_focus_id, ui_id},
@@ -39,11 +41,10 @@ use crate::{
         rail::{Tone, Tooltip},
         status as status_vm,
         tabs::{
-            ADD_BUTTON, ADD_GLYPH, CLOSE_GLYPH, COLLAPSED_LABEL_GAP, COLLAPSED_LABEL_PADDING_LEFT,
-            COLLAPSED_LABEL_PADDING_RIGHT, COLLAPSED_TOGGLE_WIDTH, HAIRLINE, HARNESS_ICON, HEIGHT, Hit, ICON_SMALL,
-            MAXIMIZE_GLYPH, MINIMIZE_GLYPH, Move, PANEL_TOGGLE_GLYPH, RenamePrompt, Scroll, Span, StripInput,
-            StripLayout, TAB_GAP, TAB_PADDING_X, TITLE_SIZE, TOOLTIP_CLOSE_TAB, TOOLTIP_NEW_TAB, TOOLTIP_SHOW_PANEL,
-            TabRequests, TabStatus, TabStrip, WINDOW_CLOSE_GLYPH, label_width,
+            ADD_BUTTON, COLLAPSED_LABEL_GAP, COLLAPSED_LABEL_PADDING_LEFT, COLLAPSED_LABEL_PADDING_RIGHT,
+            COLLAPSED_TOGGLE_WIDTH, HAIRLINE, HARNESS_ICON, HEIGHT, Hit, ICON_SMALL, Move, RenamePrompt, Scroll, Span,
+            StripInput, StripLayout, TAB_GAP, TAB_PADDING_X, TITLE_SIZE, TOOLTIP_CLOSE_TAB, TOOLTIP_NEW_TAB,
+            TOOLTIP_SHOW_PANEL, TabRequests, TabStatus, TabStrip, label_width,
         },
     },
 };
@@ -89,19 +90,15 @@ fn text_width(window: &Window, text: &str, size: f32) -> f32 {
     f32::from(line.width)
 }
 
-/// A glyph centred in a `size` box.
-fn glyph(c: char, size: f32, color: Color) -> gpui::Div {
+/// `icon` centred in a `size` box.
+fn glyph(asset: Icon, size: f32, color: Color) -> gpui::Div {
     div()
         .flex()
         .flex_none()
         .items_center()
         .justify_center()
         .size(px(size))
-        .font(ui_font(400))
-        .text_size(px(size))
-        .line_height(px(size))
-        .text_color(color)
-        .child(c.to_string())
+        .child(icon(asset, size, color))
 }
 
 /// The ring of a focused strip button (`+`, the caption buttons): the R3 inset `muted` loop, ending above the
@@ -292,7 +289,7 @@ impl Tabs {
         let close = shows_close.then(|| {
             let close_id = id.clone();
             ui_id(
-                glyph(CLOSE_GLYPH, ICON_SMALL, theme::MUTED)
+                glyph(Icon::Close, ICON_SMALL, theme::MUTED)
                     .id(SharedString::from(format!("tabs.tab.close:{id}")))
                     .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                         cx.stop_propagation();
@@ -344,7 +341,7 @@ impl Tabs {
                 )
             })
             .child(ui_id(
-                glyph(tab.harness.glyph(), HARNESS_ICON, ink),
+                glyph(tab.harness.icon(), HARNESS_ICON, ink),
                 format!("tabs.tab.icon:{id}"),
             ))
             .child(ui_id(
@@ -457,7 +454,7 @@ impl Tabs {
     /// `tabs.worktree`: the show-panel tool (`tabs.show_panel`) and the worktree name, while the panel is collapsed
     /// (AC-TABS-17); it ends above the strip's bottom hairline, as the disconnected root draws it.
     fn label(&self, text: &str, zoom: ZoomStep, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let toggle = glyph(PANEL_TOGGLE_GLYPH, HARNESS_ICON, theme::MUTED);
+        let toggle = glyph(Icon::PanelToggle, HARNESS_ICON, theme::MUTED);
         let show_panel = Self::button(
             div()
                 .id("tabs.show_panel")
@@ -554,7 +551,7 @@ impl Render for Tabs {
             .map(|text| self.label(&text, zoom, window, cx));
         let add = self.model.add().then(|| {
             Self::button(
-                glyph(ADD_GLYPH, ICON_SMALL, theme::MUTED)
+                glyph(Icon::Add, ICON_SMALL, theme::MUTED)
                     .id("tabs.add")
                     .size(px(ADD_BUTTON))
                     .tooltip(|_, cx| tooltip(TOOLTIP_NEW_TAB, cx)),
@@ -571,9 +568,9 @@ impl Render for Tabs {
         let caption: Vec<AnyElement> = if chrome.caption_buttons() {
             let tooltips = TabStrip::caption_tooltips();
             [
-                (Hit::Min, MINIMIZE_GLYPH),
-                (Hit::Max, MAXIMIZE_GLYPH),
-                (Hit::Close, WINDOW_CLOSE_GLYPH),
+                (Hit::Min, Icon::Minimize),
+                (Hit::Max, Icon::Maximize),
+                (Hit::Close, Icon::WindowClose),
             ]
             .into_iter()
             .zip(tooltips)

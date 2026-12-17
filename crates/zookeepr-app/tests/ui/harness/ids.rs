@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use zookeepr_app::ui::test_ids::UiIdRecord;
+use zookeepr_app::ui::test_ids::{UiIconRecord, UiIdRecord};
 
 use super::{render::Shot, spec::Spec};
 
@@ -107,9 +107,40 @@ impl IdBox {
     }
 }
 
+/// One chrome icon painted in a captured frame: its asset path (`icons/<key>.svg`, `glyph/<hex>.svg`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct IconBox {
+    pub path: String,
+    pub bounds: Rect,
+    pub visible: bool,
+}
+
+impl IconBox {
+    pub fn from_record(r: UiIconRecord) -> IconBox {
+        IconBox {
+            path: r.path.to_string(),
+            bounds: Rect {
+                x: f32::from(r.bounds.origin.x),
+                y: f32::from(r.bounds.origin.y),
+                w: f32::from(r.bounds.size.width),
+                h: f32::from(r.bounds.size.height),
+            },
+            visible: r.visible,
+        }
+    }
+}
+
 impl Shot {
     pub fn id(&self, id: &str) -> Option<&IdBox> {
         self.ids.iter().find(|b| b.id == id)
+    }
+
+    /// The visible icons with asset `path` painted inside `within` (logical px).
+    pub fn icons_in(&self, path: &str, within: Rect) -> Vec<&IconBox> {
+        self.icons
+            .iter()
+            .filter(|i| i.visible && i.path == path && within.contains(&i.bounds))
+            .collect()
     }
 
     /// Logical bounds of a visible id; panics with the known ids when absent.

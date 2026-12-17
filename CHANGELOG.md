@@ -62,6 +62,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Chrome icons (rail environments, search and settings, harness icons, tree folders and chevrons, `+`, `⋯`, `×`,
+  Hide/Show panel, caption buttons, usage providers, status glyphs) are drawn from SVG instead of the icon font, so
+  they stay sharp and anti-aliased at 125 % and 150 % display scaling. Shapes and sizes are unchanged.
 - Closing the palette, the Edit modal or a dialog returns focus to the control that opened it (a rail button, a
   tab, the tree), not always to the terminal.
 - Hidden tabs use less memory: a tab you switch away from drops its drawn rows at once and, after 10 s hidden,

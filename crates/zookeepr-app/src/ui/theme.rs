@@ -6,6 +6,8 @@
 
 use gpui::{Background, Div, Fill, Hsla, Rgba, Styled as _, div, px};
 
+use crate::icons::Icon;
+
 /// An opaque sRGB colour, `0xRRGGBB`. Converts into the GPUI colour types the styling methods take.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Color(u32);
@@ -154,8 +156,8 @@ pub fn focus_ring() -> Div {
 /// What a status draws in its 14 px box.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StatusGlyph {
-    /// A Symbols Nerd Font Mono codicon.
-    Icon(char),
+    /// An icon asset (`status.<state>.glyph` is its source codepoint).
+    Icon(Icon),
     /// Text in the UI font at [`BLOCKED_TEXT_SIZE`] / [`BLOCKED_TEXT_WEIGHT`] (blocked's "!").
     Text(&'static str),
 }
@@ -172,7 +174,7 @@ pub struct StateStyle {
 /// Codicon `loading`, a stepped spinning arc.
 pub const WORKING: StateStyle = StateStyle {
     color: Color::hex(0x55c7ff),
-    glyph: StatusGlyph::Icon('\u{EB19}'),
+    glyph: StatusGlyph::Icon(Icon::Loading),
     animated: true,
 };
 /// Geist "!" at regular weight (R10).
@@ -184,25 +186,25 @@ pub const BLOCKED: StateStyle = StateStyle {
 /// Codicon `check`.
 pub const DONE: StateStyle = StateStyle {
     color: Color::hex(0x65de9a),
-    glyph: StatusGlyph::Icon('\u{EAB2}'),
+    glyph: StatusGlyph::Icon(Icon::Check),
     animated: false,
 };
 /// The thin circle U+EBB5 (D27).
 pub const IDLE: StateStyle = StateStyle {
     color: Color::hex(0xa4a4a4),
-    glyph: StatusGlyph::Icon('\u{EBB5}'),
+    glyph: StatusGlyph::Icon(Icon::Circle),
     animated: false,
 };
 /// Codicon `error`.
 pub const ERROR: StateStyle = StateStyle {
     color: Color::hex(0xff727c),
-    glyph: StatusGlyph::Icon('\u{EA87}'),
+    glyph: StatusGlyph::Icon(Icon::Error),
     animated: false,
 };
 /// Codicon `refresh`, static (PLAN §Theme tokens).
 pub const RESUMING: StateStyle = StateStyle {
     color: Color::hex(0xc89aff),
-    glyph: StatusGlyph::Icon('\u{EB37}'),
+    glyph: StatusGlyph::Icon(Icon::Refresh),
     animated: false,
 };
 
@@ -281,14 +283,6 @@ pub const CURATED_ICONS: [(&str, char); 48] = [
     ("palette", '\u{f0e0c}'),
     ("briefcase", '\u{f0814}'),
 ];
-
-/// `[icons] default_project_icon` (`folder`), drawn `muted` (R8, AC-TREE-07).
-pub const DEFAULT_PROJECT_ICON: char = '\u{f0256}';
-/// `[icons] chevron_down` / `chevron_right`: an unfolded / folded project or group (R8).
-pub const CHEVRON_DOWN: char = '\u{eab4}';
-pub const CHEVRON_RIGHT: char = '\u{eab6}';
-/// `[icons] more`: R2's row action `⋯` (codicon `ellipsis`); `+` is `[icons] add`.
-pub const MORE_ICON: char = '\u{ea7c}';
 
 /// A terminal colour scheme: ANSI 0-15, default foreground/background and the block cursor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -434,13 +428,6 @@ mod tests {
             .map(|e| (e["name"].as_str().expect("name"), cp(&e["cp"])))
             .collect();
         assert_eq!(CURATED_ICONS.to_vec(), curated);
-        assert_eq!(cp(&icons["chevron_down"]), CHEVRON_DOWN);
-        assert_eq!(cp(&icons["chevron_right"]), CHEVRON_RIGHT);
-        let default = icons["default_project_icon"].as_str().expect("default_project_icon");
-        assert_eq!(
-            curated.iter().find(|(n, _)| *n == default).map(|(_, c)| *c),
-            Some(DEFAULT_PROJECT_ICON)
-        );
     }
 
     #[test]
@@ -535,9 +522,9 @@ mod tests {
             let s = table(status, name);
             assert_eq!(hex(&s["color"]), Some(style.color), "{name} color");
             match (style.glyph, s.get("glyph"), s.get("text")) {
-                (StatusGlyph::Icon(c), Some(cp), None) => {
+                (StatusGlyph::Icon(icon), Some(cp), None) => {
                     let cp = u32::from_str_radix(cp.as_str().expect("glyph"), 16).expect("hex");
-                    assert_eq!(c as u32, cp, "{name} glyph");
+                    assert_eq!(u32::from(icon.source()), cp, "{name} glyph");
                 }
                 (StatusGlyph::Text(ours), None, Some(text)) => assert_eq!(Some(ours), text.as_str(), "{name} text"),
                 other => panic!("{name}: glyph/text {other:?}"),
@@ -547,7 +534,8 @@ mod tests {
             let contrast = (luminance(style.color) + 0.05) / (luminance(BG) + 0.05);
             assert!(contrast >= min_contrast, "{name}: {contrast:.2}:1 < {min_contrast}");
         }
-        assert_eq!(IDLE.glyph, StatusGlyph::Icon('\u{EBB5}'), "D27 thin circle");
+        assert_eq!(IDLE.glyph, StatusGlyph::Icon(Icon::Circle), "D27 thin circle");
+        assert_eq!(Icon::Circle.source(), '\u{EBB5}', "D27 thin circle");
         let blocked = table(status, "blocked");
         assert_eq!(float(blocked, "size"), BLOCKED_TEXT_SIZE);
         assert_eq!(float(blocked, "weight"), f32::from(BLOCKED_TEXT_WEIGHT));

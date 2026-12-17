@@ -23,9 +23,11 @@ use gpui::{
 };
 
 use crate::{
+    icons::Icon,
     ui::{
         actions::chord_from_keystroke,
         fonts::{mono_font, ui_font},
+        icons,
         panel_search::{PanelSearch, SearchEvent},
         root::UiZoom,
         status::{self, Spinner},
@@ -38,7 +40,7 @@ use crate::{
         keymap::{self, Focus, Keymap, Route},
         metrics::ZoomStep,
         status::TreeStatus,
-        tabs::{ADD_GLYPH, TabStatus},
+        tabs::TabStatus,
         tree::{Folder, IconDraw, Outcome, Reorder, Row, RowKey, RowKind, Tree, WorktreeRow, icon_draw, tint},
     },
 };
@@ -101,7 +103,7 @@ const PANEL_SEARCH: &str = "panel.search";
 
 mod cells;
 
-use cells::{folder_cells, glyph, project_count, worktree_cells};
+use cells::{folder_cells, project_count, worktree_cells};
 
 /// What the tree asks of the root view.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -407,7 +409,7 @@ impl ProjectsView {
             .items_center()
             .justify_center()
             .opacity(if focused || self.header_hovered { 1.0 } else { 0.0 })
-            .child(glyph(ADD_GLYPH, ICON_SMALL, theme::MUTED))
+            .child(icons::icon(Icon::Add, ICON_SMALL, theme::MUTED))
             .when(focused, |d| d.child(outline(theme::MUTED)))
             .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(ProjectsEvent::AddRequested)))
             .on_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
@@ -554,7 +556,7 @@ impl ProjectsView {
     /// R2's row actions, right-aligned over the row's end on its own fill (they cover the counters while shown):
     /// `+` then `⋯`, `muted` `icon_small` glyphs in `lead` squares `lead_margin` apart.
     fn actions(&self, ui_key: &str, key: &RowKey, state: RowState, cx: &mut Context<Self>) -> impl IntoElement {
-        let button = |id: String, c: char, more: bool, cx: &mut Context<Self>| {
+        let button = |id: String, c: Icon, more: bool, cx: &mut Context<Self>| {
             let key = key.clone();
             ui_id(
                 div()
@@ -565,18 +567,13 @@ impl ProjectsView {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(glyph(c, ICON_SMALL, theme::MUTED))
+                    .child(icons::icon(c, ICON_SMALL, theme::MUTED))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.row_action(&key, more, cx))),
                 id,
             )
         };
-        let add = button(format!("panel.tree.row.actions.add:{ui_key}"), ADD_GLYPH, false, cx);
-        let more = button(
-            format!("panel.tree.row.actions.more:{ui_key}"),
-            theme::MORE_ICON,
-            true,
-            cx,
-        );
+        let add = button(format!("panel.tree.row.actions.add:{ui_key}"), Icon::Add, false, cx);
+        let more = button(format!("panel.tree.row.actions.more:{ui_key}"), Icon::More, true, cx);
         ui_id(
             div()
                 .absolute()

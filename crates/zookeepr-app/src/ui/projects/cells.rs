@@ -19,16 +19,6 @@ fn lead(key: &str, content: Option<AnyElement>) -> impl IntoElement {
     )
 }
 
-/// One Symbols Nerd Font glyph at `size` px in `color`.
-pub(super) fn glyph(c: char, size: f32, color: Color) -> impl IntoElement {
-    div()
-        .font(ui_font(400))
-        .text_size(px(size))
-        .line_height(px(size))
-        .text_color(color)
-        .child(c.to_string())
-}
-
 /// `text` with its filter match (R4, AC-PANEL-08): `fg_strong` at `type.roles.match` weight, no background.
 fn matched(text: &str, range: Option<&Range<usize>>) -> StyledText {
     let highlight = HighlightStyle {
@@ -58,19 +48,19 @@ fn name_cell(key: &str, name: &str, weight: u16, highlight: Option<&Range<usize>
 /// colour when it is a glyph (AC-TREE-08), the default folder `muted` (AC-TREE-07), an image untinted.
 pub(super) fn folder_cells(key: &str, folder: &Folder, row: &Row, marks: &Marks) -> Vec<AnyElement> {
     let chevron = if folder.open {
-        theme::CHEVRON_DOWN
+        Icon::ChevronDown
     } else {
-        theme::CHEVRON_RIGHT
+        Icon::ChevronRight
     };
     let ink = tint(folder.color.as_deref(), &theme::SWATCHES).map_or(theme::MUTED, Color::hex);
     let icon = match icon_draw(folder.icon.as_ref(), &theme::CURATED_ICONS) {
-        Some(IconDraw::Glyph(c)) => glyph(c, ICON_BOX, ink).into_any_element(),
+        Some(IconDraw::Glyph(c)) => icons::glyph(c, ICON_BOX, ink).into_any_element(),
         Some(IconDraw::Image(path)) => img(std::path::PathBuf::from(path))
             .w(px(CUSTOM_ICON))
             .h(px(CUSTOM_ICON))
             .flex_none()
             .into_any_element(),
-        None => glyph(theme::DEFAULT_PROJECT_ICON, ICON_BOX, theme::MUTED).into_any_element(),
+        None => icons::icon(Icon::Folder, ICON_BOX, theme::MUTED).into_any_element(),
     };
     let weight = if marks.ancestor {
         ANCESTOR_WEIGHT
@@ -80,7 +70,7 @@ pub(super) fn folder_cells(key: &str, folder: &Folder, row: &Row, marks: &Marks)
         ROW_WEIGHT
     };
     let chevron = ui_id(
-        glyph(chevron, ICON_SMALL, theme::MUTED),
+        icons::icon(chevron, ICON_SMALL, theme::MUTED),
         format!("panel.tree.row.chevron:{key}"),
     );
     vec![

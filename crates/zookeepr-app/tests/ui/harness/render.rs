@@ -10,11 +10,11 @@ use std::{
 
 use gpui::{AnyWindowHandle, App, Entity, HeadlessAppContext, Render, Window, px, size};
 use image::RgbaImage;
-use zookeepr_app::ui::test_ids::{UiIdRecord, UiIds};
+use zookeepr_app::ui::test_ids::{UiIconRecord, UiIdRecord, UiIds};
 
 use super::{
     env_var,
-    ids::{IdBox, Rect},
+    ids::{IconBox, IdBox, Rect},
     logger,
     scenario::Fixture,
     scenes,
@@ -23,7 +23,8 @@ use super::{
 /// `ZOOKEEPR_TEST_UI_BACKEND=auto|gpu-headless|gpu-native-hidden|no-gpu`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Backend {
-    /// `HeadlessAppContext` + `gpui_platform::current_headless_renderer` (Linux: wgpu; lavapipe/llvmpipe in CI).
+    /// `HeadlessAppContext` + [`headless_renderer`] (wgpu: Linux, lavapipe/llvmpipe in CI; Windows, D3D12 or
+    /// Vulkan, only when chosen explicitly).
     GpuHeadless,
     /// Real platform window, `show: false` (Windows WARP / macOS). Not available on Linux.
     GpuNativeHidden,
@@ -70,6 +71,21 @@ impl Backend {
             })
         });
         *SELECTED
+    }
+}
+
+/// The `gpu-headless` renderer: GPUI's for the platform (wgpu on Linux). GPUI has none for Windows, where the
+/// harness builds the same wgpu headless renderer, so `ZOOKEEPR_TEST_UI_BACKEND=gpu-headless` runs the pixel
+/// probes natively there (DirectWrite text); `auto` stays `no-gpu` on Windows, as CI runs it.
+pub fn headless_renderer() -> gpui::Result<Option<Box<dyn gpui::PlatformHeadlessRenderer>>> {
+    #[cfg(windows)]
+    {
+        gpui_renderer_wgpu::WgpuHeadlessRenderer::new()
+            .map(|renderer| Some(Box::new(renderer) as Box<dyn gpui::PlatformHeadlessRenderer>))
+    }
+    #[cfg(not(windows))]
+    {
+        gpui_platform::current_headless_renderer()
     }
 }
 
@@ -149,10 +165,14 @@ pub fn new_context(backend: Backend) -> (HeadlessAppContext, Rc<RefCell<Vec<Stri
     let recorder = Arc::new(super::text::Recorder::new(platform_text_system()));
     let text_system: Arc<dyn gpui::PlatformTextSystem> = recorder.clone();
     let mut cx = match backend {
-        Backend::GpuHeadless => {
-            HeadlessAppContext::with_platform(text_system, Arc::new(()), gpui_platform::current_headless_renderer)
+        Backend::GpuHeadless => HeadlessAppContext::with_platform(
+            text_system,
+            Arc::new(zookeepr_app::ui::icons::Assets),
+            headless_renderer,
+        ),
+        Backend::NoGpu => {
+            HeadlessAppContext::with_platform(text_system, Arc::new(zookeepr_app::ui::icons::Assets), || Ok(None))
         }
-        Backend::NoGpu => HeadlessAppContext::with_platform(text_system, Arc::new(()), || Ok(None)),
         Backend::GpuNativeHidden => panic!(
             "gpu-native-hidden is the Windows/macOS pixel backend (TEST-PLAN §1.1 fallback 1, MAN-WARP); \
              use gpu-headless or no-gpu on {}",
@@ -289,7 +309,7 @@ impl Driver {
         self.draw(false);
     }
 
-    fn draw(&mut self, readback: bool) -> (Vec<UiIdRecord>, Option<RgbaImage>) {
+    fn draw(&mut self, readback: bool) -> (Vec<UiIdRecord>, Vec<UiIconRecord>, Option<RgbaImage>) {
         let pixels = readback && self.backend.has_pixels();
         self.cx
             .update_window(self.window, |_, window, cx| {
@@ -297,12 +317,13 @@ impl Driver {
                 window.refresh();
                 window.draw(cx).clear(cx);
                 let ids = UiIds::take(cx);
+                let icons = UiIds::take_icons(cx);
                 let image = pixels.then(|| {
                     window
                         .render_to_image()
                         .unwrap_or_else(|e| panic!("render_to_image: {e:#}"))
                 });
-                (ids, image)
+                (ids, icons, image)
             })
             .unwrap_or_else(|e| panic!("draw {}: {e:#}", self.scenario))
     }
@@ -311,10 +332,10 @@ impl Driver {
     pub fn capture(&mut self) -> Shot {
         self.cx.run_until_parked();
         let want = self.device_size();
-        let (mut records, mut image) = self.draw(true);
+        let (mut records, mut icons, mut image) = self.draw(true);
         // 0.3.0 has no rendered-frame-size guard: redraw once if the readback has a stale size.
         if image.as_ref().is_some_and(|image| image.dimensions() != want) {
-            (records, image) = self.draw(true);
+            (records, icons, image) = self.draw(true);
         }
         if let Some(image) = &image {
             assert_eq!(
@@ -345,6 +366,7 @@ impl Driver {
             logical: self.logical,
             image,
             ids,
+            icons: icons.into_iter().map(IconBox::from_record).collect(),
             missing_glyphs: self.missing.borrow().clone(),
             adapter,
             backend: self.backend,
@@ -362,6 +384,8 @@ pub struct Shot {
     /// Device pixels; `None` on `no-gpu`.
     pub image: Option<RgbaImage>,
     pub ids: Vec<IdBox>,
+    /// The chrome icons painted in the frame (`ui_icon`), in paint order.
+    pub icons: Vec<IconBox>,
     pub missing_glyphs: Vec<String>,
     pub adapter: String,
     pub backend: Backend,
