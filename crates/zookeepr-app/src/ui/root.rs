@@ -378,6 +378,8 @@ pub struct RootView {
     /// The state last written (or loaded); `flush` writes only when `ui` differs.
     saved: UiState,
     store: Option<UiStore>,
+    /// The wall clock ages and saves read (`ui::clock`): the test clock under the harness.
+    clock: crate::ui::clock::WallClock,
     save_task: Option<Task<()>>,
     /// The first snapshot arrived: draw the layout instead of the all-bg first frame.
     snapshot: bool,
