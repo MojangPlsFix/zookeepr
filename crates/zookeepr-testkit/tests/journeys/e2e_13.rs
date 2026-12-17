@@ -410,6 +410,8 @@ zk_journey! {
             assert_eq!(argv(&l).last(), Some(&prompt));
         });
         drop(spawn);
+        // The app goes first: its console children name no home, so the second instance would take them for its own.
+        drop(app);
 
         j.step("only an opaque shim: its prompt limits fail closed and nothing is spawned", &["AC-AGENT-38"], || {
             let shim = j_instance_shim();
@@ -440,7 +442,6 @@ zk_journey! {
                 .assert_err("prompt_unencodable");
             assert_eq!((terminals(), shim.fake().launches().len()), (before, launches), "nothing was spawned");
         });
-        drop(app);
         inst.assert_sentinels_untouched();
     }
 }
