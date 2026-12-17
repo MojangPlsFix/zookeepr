@@ -43,7 +43,7 @@ export WIN_CLONE='C:\\dev\\zk-$slot' WIN_BARE='C:\\dev\\zk-$slot.git'
 # The shared sccache server keeps the TMPDIR of whoever starts it: start it from a directory no slot deletes, and
 # never let it idle out (a compile in a slot would restart it with the TMPDIR of that slot, which done deletes).
 mkdir -p '$root/.tmp/sccache' && SCCACHE_IDLE_TIMEOUT=0 TMPDIR='$root/.tmp/sccache' "\${ZK_RUSTC_INNER:-true}" --start-server >/dev/null 2>&1 || true
-export TMPDIR='$root/.tmp/$slot'
+export TMPDIR='$root/.tmp/$slot' SCCACHE_IDLE_TIMEOUT=0
 mkdir -p "\$TMPDIR"
 EOF
     ;;
@@ -56,6 +56,8 @@ done)
     fi
     git -C "$repo" worktree prune
     rm -rf "/mnt/c/dev/zk-$slot" "/mnt/c/dev/zk-$slot.git" "$root/.tmp/$slot"
+    # A shared sccache server may have been started from this slot's env: keep its TMPDIR existing (empty).
+    mkdir -p "$root/.tmp/$slot"
     echo "agent: slot $slot freed (branch agent/$slot kept)"
     ;;
 list)
