@@ -9,6 +9,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- With the panel collapsed (`Ctrl+Shift+B`), the rail keeps its usage buttons at the same positions and with the same
+  values as with the panel open.
 - An agent's status glyph changes at most four times a second: a change after a quiet moment shows at once, those
   that follow within the quarter second show as the latest of them when it ends. The Agents and Attention times use
   tabular numerals, and every status glyph is an image named by its state (`Blocked`, `Working`, …) for screen
