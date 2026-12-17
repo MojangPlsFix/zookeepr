@@ -18,6 +18,7 @@ use zookeepr_app::ui::window::{AppConfig, StdUiFs};
 use zookeepr_app::vm::config::{ConfigFs, ConfigPaths, Stamp};
 use zookeepr_app::vm::conn_state::Phase;
 use zookeepr_app::vm::env_snapshot::{EnvKey, Snapshots};
+use zookeepr_app::vm::palette::Mode;
 use zookeepr_app::vm::rail::{Distro, EnvState};
 use zookeepr_app::vm::ui_state::UiStore;
 use zookeepr_proto::model::{ProjectView, Worktree};
@@ -303,6 +304,105 @@ fn ac_state_25_stopped_distro_shows_its_cached_tree_muted() {
             }
         },
     );
+}
+
+/// AC-PAL-18 through the root against a real core: Go to session on a tab of a stopped distro (listed from its
+/// snapshot) selects the distro and asks to start it; confirming starts its core, and once its lists arrive the
+/// jump is made to the chosen tab, not the distro's first one.
+#[test]
+fn ac_pal_18_go_to_session_in_a_stopped_distro_jumps_once_started() {
+    use std::process::{Command, Stdio};
+
+    use crate::conn::Home;
+    use crate::harness::zookeepr_bin;
+
+    let mut home = Home::new();
+    let env = home.env();
+    let cli = |args: &[&str]| -> serde_json::Value {
+        let out = Command::new(zookeepr_bin())
+            .args(args)
+            .env_clear()
+            .envs(env.clone())
+            .stdin(Stdio::null())
+            .output()
+            .expect("zookeepr");
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+        let reply: serde_json::Value = serde_json::from_slice(&out.stdout).expect("json");
+        reply["result"].clone()
+    };
+    let first = cli(&["terminal", "new"])["id"].as_str().expect("id").to_owned();
+    let target = cli(&["terminal", "new"])["id"].as_str().expect("id").to_owned();
+    if let Some(pid) = cli(&["status"])["core"]["pid"]
+        .as_u64()
+        .and_then(|p| u32::try_from(p).ok())
+    {
+        home.pids.push(pid);
+    }
+    let dir = state_dir("env-snapshot-goto-stopped");
+    let arch = EnvKey {
+        id: "wsl:Arch".into(),
+        name: "Arch".into(),
+        guid: None,
+    };
+    seed(
+        &dir,
+        arch,
+        (
+            Vec::new(),
+            Vec::new(),
+            vec![tab("wsl:Arch", &first, "/"), tab("wsl:Arch", &target, "/")],
+        ),
+    );
+    let distros = vec![Distro {
+        name: "Arch".into(),
+        state: EnvState::Stopped,
+        guid: None,
+    }];
+    let (mut driver, root) = open(Backend::NoGpu, &dir, Some(config(distros)));
+    let mut arch_launch = home.spec().launch.expect("launch");
+    arch_launch.label = "Arch".into();
+    connect(
+        &mut driver,
+        &root,
+        vec![
+            spec("native", "native", None),
+            spec("wsl:Arch", "Arch", Some(arch_launch)),
+        ],
+    );
+    driver.keys("ctrl-shift-o");
+    driver.type_text(&format!("tab {target}"));
+    driver.keys("enter");
+    assert_eq!(
+        driver.cx.update(|cx| root.read(cx).selected_env().map(str::to_owned)),
+        Some("wsl:Arch".into())
+    );
+    let mode = driver
+        .cx
+        .update(|cx| root.read(cx).palette().map(|p| p.read(cx).palette().mode().clone()));
+    assert!(
+        matches!(mode, Some(Mode::Confirm { .. })),
+        "the start is asked first: {mode:?}"
+    );
+    assert_eq!(
+        active_tab(&mut driver, &root).as_deref(),
+        Some(first.as_str()),
+        "the distro's first tab shows until the jump"
+    );
+    driver.keys("enter");
+    let started = std::time::Instant::now();
+    while active_tab(&mut driver, &root).as_deref() != Some(target.as_str()) {
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "the jump never reached {target}: active {:?}",
+            active_tab(&mut driver, &root)
+        );
+        driver.capture();
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 /// The D42 boot rule through the root (M3.A13; the decision is AC-WSL-53 in `tests/wsl_boot_policy.rs`): at start,

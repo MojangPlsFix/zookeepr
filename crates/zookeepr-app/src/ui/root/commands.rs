@@ -16,7 +16,7 @@ use crate::ui::actions;
 use crate::ui::window::AppConfig;
 use crate::vm::close::quit_stop_dialog;
 use crate::vm::config::Trigger;
-use crate::vm::env_chooser::Chooser;
+use crate::vm::env_chooser::{Chooser, Command};
 use crate::vm::jump;
 use crate::vm::metrics::{ZoomAction, ZoomPick, ZoomTarget};
 use crate::vm::palette::{Mode, Palette};
@@ -153,6 +153,10 @@ impl RootView {
             .map(|(env, project)| (env.to_owned(), project.to_owned()));
         let moved = self.take_move(id);
         let session = self.take_session(id);
+        // Closing the start confirmation would drop a jump that asked for it: the start keeps it.
+        if let Some(Command::Start(env)) = &command {
+            self.lists.jump.confirm(env);
+        }
         self.close_palette(window, cx);
         if let Some(request) = moved {
             self.send_request(request, cx);

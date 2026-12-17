@@ -113,6 +113,7 @@ impl RootView {
         self.chooser = None;
         self.start_prompt = None;
         self.go_to = None;
+        self.lists.jump.cancel();
         self.dialog = None;
         if let Some(s) = self.session.as_mut() {
             s.mirrors = Mirrors::default();

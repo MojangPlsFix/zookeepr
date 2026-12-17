@@ -58,6 +58,7 @@ impl RootView {
     pub(super) fn rail_action(&mut self, action: RailAction, window: &mut Window, cx: &mut Context<Self>) {
         match action {
             RailAction::SelectEnv(id) => {
+                self.lists.jump.moved_to(&id);
                 let Some(s) = self.session.as_mut() else { return };
                 if let Some(i) = s.envs.iter().position(|e| e.spec.id == id)
                     && i != s.selected

@@ -9,6 +9,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- A tab whose program starts again under the same id (an agent's early-exit retry, `agent resume` of an exited tab)
+  shows the new program's output and takes keystrokes again; before, the visible tab stayed a dead screen.
+- Go to session on a tab of a stopped WSL distro keeps the chosen tab through the start confirmation and shows it
+  once the distro's lists arrive; before, you landed on whatever tab the distro showed first.
+- The Agents list's keyboard cursor follows the rows drawn: with the idle agents folded, `Ctrl+Shift+A` starts on the
+  first row shown, Down reaches `+n idle`, and Enter on it opens the fold.
 - A worktree created from the app (or with `--from origin/<default>`) is based on a freshly fetched
   `origin/<default>`, like the default create.
 - Typing the exact name of a checked-out branch in New worktree puts that branch first, so Enter opens its

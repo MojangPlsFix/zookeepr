@@ -372,6 +372,52 @@ fn ac_panel_26_cap_and_idle_fold() {
     );
 }
 
+/// AC-PANEL-26, AC-PANEL-27 (s-agents-overflow): the keyboard follows the rows the list draws. With the idle agents
+/// folded, `Ctrl+Shift+A` puts the cursor on the first row shown and Enter shows that agent; Down walks the shown
+/// rows to `+n idle`, where Enter opens the fold.
+#[test]
+fn ac_panel_26_27_keyboard_follows_the_drawn_rows() {
+    case(
+        "ac_panel_26_27_keyboard_follows_the_drawn_rows",
+        Some("AC-PANEL-27"),
+        "s-agents-overflow",
+        "interact",
+        || {
+            const ROW: &str = "panel.agents.row:";
+            let drawn = |driver: &mut Driver| -> Vec<String> {
+                let shot = driver.capture();
+                let mut rows = shot.ids_matching(ROW);
+                rows.sort_by(|a, b| a.bounds.y.total_cmp(&b.bounds.y));
+                rows.iter()
+                    .filter(|b| b.visible)
+                    .map(|b| b.id.trim_start_matches(ROW).to_owned())
+                    .collect()
+            };
+            let (mut driver, key) = open("s-agents-overflow");
+            assert!(
+                driver.capture().has_id("panel.agents.more"),
+                "the idle agents are folded"
+            );
+            let shown = drawn(&mut driver);
+            assert!(!shown.is_empty());
+            let hidden_first = real_id(&key, "t_a2");
+            assert!(!shown.contains(&hidden_first), "an idle agent is folded away");
+
+            driver.keys("ctrl-shift-a enter");
+            assert_eq!(active(&mut driver), Some(shown[0].clone()), "the first drawn row opens");
+
+            driver.keys("ctrl-shift-a");
+            for _ in 0..shown.len() {
+                driver.keys("down");
+            }
+            driver.keys("enter");
+            let shot = driver.capture();
+            shot.assert_absent("panel.agents.more");
+            assert!(drawn(&mut driver).len() > shown.len(), "the fold opened");
+        },
+    );
+}
+
 /// AC-PANEL-28 (s-short-window): the filter, the Projects header and three rows stay; Attention ≤ 2 rows.
 #[test]
 fn ac_panel_28_short_window() {

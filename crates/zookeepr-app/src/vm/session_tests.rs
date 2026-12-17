@@ -250,3 +250,92 @@ fn ac_copy_14_session_placeholder() {
     assert!(SESSION_PLACEHOLDER.chars().count() <= 24);
     assert!(!SESSION_PLACEHOLDER.contains("Ctrl"));
 }
+
+fn target(env: &str, tab: &str) -> Target {
+    Target {
+        env: env.into(),
+        project: Some("p_zk".into()),
+        worktree: Some("w_ui".into()),
+        tab: tab.into(),
+    }
+}
+
+/// AC-PAL-18: a jump into a stopped distro is kept through the start confirmation: confirming the start of its
+/// environment makes it wait, and it is due once that environment lists the tab and worktree, once.
+#[test]
+fn a_jump_survives_the_start_confirmation_and_is_due_once_listed() {
+    let t = target(UB, "t_uishell");
+    let mut jump = Jump::default();
+    assert_eq!(jump.due(UB, |_| true), None, "nothing to do");
+    jump.ask(t.clone());
+    assert_eq!(jump.due(UB, |_| true), None, "still asking: nothing started");
+    jump.confirm(WIN);
+    assert_eq!(
+        jump,
+        Jump::Asking(t.clone()),
+        "another environment's start is not this jump's"
+    );
+    jump.confirm(UB);
+    assert_eq!(jump, Jump::Waiting(t.clone()));
+    assert_eq!(jump.due(WIN, |_| true), None, "another environment's lists");
+    assert_eq!(jump.due(UB, |_| false), None, "the tab is not listed yet");
+    assert_eq!(jump, Jump::Waiting(t.clone()), "it waits");
+    assert_eq!(jump.due(UB, |_| true), Some(t));
+    assert_eq!(jump, Jump::Idle);
+    assert_eq!(jump.due(UB, |_| true), None, "made once");
+}
+
+/// A dismissed confirmation drops the jump; one waiting on a started environment is dropped by going to another
+/// environment (not by going to its own), a new jump replaces the old one, and `cancel` drops any.
+#[test]
+fn a_jump_is_dropped_when_the_user_moves_on() {
+    let t = target(UB, "t_uishell");
+    let mut jump = Jump::default();
+    jump.ask(t.clone());
+    jump.dismiss();
+    assert_eq!(jump, Jump::Idle);
+    jump.wait(t.clone());
+    jump.dismiss();
+    assert_eq!(jump, Jump::Waiting(t.clone()), "a started environment keeps waiting");
+    jump.moved_to(UB);
+    assert_eq!(jump, Jump::Waiting(t.clone()));
+    jump.moved_to(WIN);
+    assert_eq!(jump, Jump::Idle);
+    jump.ask(t.clone());
+    jump.moved_to(WIN);
+    assert_eq!(
+        jump,
+        Jump::Idle,
+        "a confirmation for another environment is dropped too"
+    );
+    jump.wait(t);
+    let other = target(WIN, "t_mcclaude");
+    jump.ask(other.clone());
+    assert_eq!(jump, Jump::Asking(other), "the newest jump wins");
+    jump.cancel();
+    assert_eq!(jump, Jump::Idle);
+}
+
+/// A target is listed once its tab, and its worktree when it names one, are in the environment's lists.
+#[test]
+fn a_target_is_listed_with_its_tab_and_worktree() {
+    let worktrees = vec![worktree(UB, "w_ui", "p_zk", "/src/zookeepr.wt/ui-mockups", false)];
+    let terminals = vec![tab(
+        UB,
+        "t_uishell",
+        "/src/zookeepr.wt/ui-mockups",
+        "shell",
+        "shell",
+        None,
+    )];
+    let t = target(UB, "t_uishell");
+    assert!(listed(&t, &terminals, &worktrees));
+    assert!(!listed(&t, &[], &worktrees), "no tab");
+    assert!(!listed(&t, &terminals, &[]), "no worktree yet");
+    assert!(!listed(&target(UB, "t_other"), &terminals, &worktrees));
+    let loose = Target { worktree: None, ..t };
+    assert!(
+        listed(&loose, &terminals, &[]),
+        "a tab outside every worktree needs none"
+    );
+}

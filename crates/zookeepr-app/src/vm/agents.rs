@@ -232,6 +232,39 @@ pub fn agent_rows(agents: &[&Session], fold: bool) -> Vec<AgentRow> {
     rows
 }
 
+/// The Agents list's keyboard cursor: a rendered row, an agent (by tab id) or the `+n idle` entry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Cursor {
+    Agent(String),
+    Idle,
+}
+
+/// The cursor stops of the rendered `rows` of `agents`, in row order.
+pub fn cursor_rows(agents: &[&Session], rows: &[AgentRow]) -> Vec<Cursor> {
+    rows.iter()
+        .map(|row| match *row {
+            AgentRow::Agent(i) => Cursor::Agent(agents[i].tab.clone()),
+            AgentRow::Idle(_) => Cursor::Idle,
+        })
+        .collect()
+}
+
+/// The stop one row down (or up) from `at`, held at the ends; the first row when `at` is not a rendered row (none
+/// yet, or its agent is folded away).
+pub fn cursor_step(rows: &[Cursor], at: Option<&Cursor>, down: bool) -> Option<Cursor> {
+    let to = match at.and_then(|at| rows.iter().position(|r| r == at)) {
+        Some(i) if down => (i + 1).min(rows.len().saturating_sub(1)),
+        Some(i) => i.saturating_sub(1),
+        None => 0,
+    };
+    rows.get(to).cloned()
+}
+
+/// The agent the cursor lands on when `+n idle` opens: the first idle one.
+pub fn first_idle<'a>(agents: &[&'a Session]) -> Option<&'a Session> {
+    agents.iter().copied().find(|a| a.idle())
+}
+
 /// The row count with the idle agents folded (one `+n idle` row in their place).
 pub fn folded_count(agents: &[&Session]) -> usize {
     let idle = agents.iter().filter(|a| a.idle()).count();

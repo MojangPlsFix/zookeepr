@@ -9,6 +9,9 @@
 //!   so `plan` finds `Update PLAN.md` but not `codex` on `login`. Matches are highlighted in both lines (R4).
 //! - The Attention `+N` entry opens the same mode over the items the strip does not show (AC-PANEL-21).
 
+use zookeepr_proto::model::Worktree;
+use zookeepr_proto::msg::TerminalInfo;
+
 use crate::vm::agents::{DOT, Session};
 use crate::vm::palette::{Group, Lead, PaletteItem, Ranked, run_match};
 
@@ -21,6 +24,80 @@ pub struct Target {
     pub project: Option<String>,
     pub worktree: Option<String>,
     pub tab: String,
+}
+
+/// A jump into an environment that has not connected yet (a stopped distro, AC-PAL-18): the target is kept through
+/// the start confirmation and until the environment's lists arrive, then the jump is made.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Jump {
+    #[default]
+    Idle,
+    /// The start confirmation is open for this target.
+    Asking(Target),
+    /// The environment is starting: the jump waits for its lists.
+    Waiting(Target),
+}
+
+impl Jump {
+    /// The jump to `target` waits on the open start confirmation.
+    pub fn ask(&mut self, target: Target) {
+        *self = Jump::Asking(target);
+    }
+
+    /// The jump to `target` waits for an environment already starting.
+    pub fn wait(&mut self, target: Target) {
+        *self = Jump::Waiting(target);
+    }
+
+    /// The confirmation closed without starting anything.
+    pub fn dismiss(&mut self) {
+        if matches!(self, Jump::Asking(_)) {
+            *self = Jump::Idle;
+        }
+    }
+
+    /// The confirmation started environment `env`: a jump asked for it now waits for its lists.
+    pub fn confirm(&mut self, env: &str) {
+        if let Jump::Asking(target) = self
+            && target.env == env
+        {
+            *self = Jump::Waiting(target.clone());
+        }
+    }
+
+    /// The user went to environment `env`: a jump to another one is dropped.
+    pub fn moved_to(&mut self, env: &str) {
+        if let Jump::Asking(target) | Jump::Waiting(target) = self
+            && target.env != env
+        {
+            *self = Jump::Idle;
+        }
+    }
+
+    /// Nothing is pending any more.
+    pub fn cancel(&mut self) {
+        *self = Jump::Idle;
+    }
+
+    /// The target to jump to now: a waiting one of environment `env` whose tab and worktree `listed` finds.
+    pub fn due(&mut self, env: &str, listed: impl FnOnce(&Target) -> bool) -> Option<Target> {
+        let Jump::Waiting(target) = self else { return None };
+        if target.env != env || !listed(target) {
+            return None;
+        }
+        let target = target.clone();
+        *self = Jump::Idle;
+        Some(target)
+    }
+}
+
+/// Whether `target`'s tab, and its worktree when it has one, are in an environment's lists.
+pub fn listed(target: &Target, terminals: &[TerminalInfo], worktrees: &[Worktree]) -> bool {
+    terminals.iter().any(|t| t.id.as_str() == target.tab)
+        && target
+            .worktree
+            .as_deref()
+            .is_none_or(|w| worktrees.iter().any(|x| x.id.as_str() == w))
 }
 
 /// The open Go to session palette: its rows and their targets.
