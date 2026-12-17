@@ -112,6 +112,9 @@ mod tests {
         assert!(post(br#"{"model":1}"#, Some(T), None).is_none());
         assert!(post(br#"{"rate_limit":{"five_hour":{"used_percentage":1}}}"#, Some(T), None).is_none());
         assert!(post(&input("{}"), Some(T), None).is_none());
+        // The prefilter looks at the bytes, not the parsed keys: an escaped key is not seen.
+        let escaped = br#"{"\u0072ate_limits":{"five_hour":{"used_percentage":1}}}"#;
+        assert!(post(escaped, Some(T), None).is_none());
         assert!(post(&input(r#"{"five_hour":{"used_percentage":"x"}}"#), Some(T), None).is_none());
         assert!(post(&input("null"), Some(T), None).is_none());
         assert!(post(b"[\"rate_limits\"]", Some(T), None).is_none());
