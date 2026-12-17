@@ -243,6 +243,7 @@ impl Shared {
         if !prefs.apply(push) {
             return Ok(());
         }
+        self.usage.switches(prefs.effective_settings().usage);
         match &self.core_file {
             Some(file) => file.update(|record| prefs.store(&mut record.rest)),
             None => Ok(()),
@@ -281,6 +282,7 @@ impl Shared {
     pub(crate) fn advance_clock(&self, ms: u64) -> u64 {
         let now = self.clock.advance(ms);
         self.sync_timers();
+        self.usage.sync();
         now
     }
 
@@ -431,6 +433,7 @@ impl Server {
         shared.hub.arm_keeper(keeper.deadline());
         shared.keeper = keeper;
         let shared = Arc::new(shared);
+        shared.usage.start(shared.prefs_now().0.usage);
         let timer = {
             let shared = Arc::clone(&shared);
             let mut inbox = TimerInbox { rx, clock: life.clock };
@@ -584,6 +587,7 @@ impl Server {
 
     fn drain(&mut self) {
         self.shared.draining.store(true, Ordering::Release);
+        self.shared.usage.stop();
         self.shared.usage.flush();
         self.shared.resumer.close();
         // A server dropped without a daemon drain (tests) still leaves no program running.
