@@ -42,9 +42,16 @@ pub fn two_envs(j: &mut Journey) -> TwoEnvs {
     TwoEnvs { a, b, repo_a }
 }
 
-/// The app of `t.a` with `t.b` as the running distro `wsl:Fake`.
+/// The app of `t.a` with `t.b` as the running distro `wsl:Fake`, once both environments are connected.
 pub fn launch_two(t: &TwoEnvs) -> AppDriver {
-    AppDriver::launch_env(&t.a, &[], &[pseudo_env(&[(FAKE, &t.b)])])
+    let mut app = AppDriver::launch_env(&t.a, &[], &[pseudo_env(&[(FAKE, &t.b)])]);
+    // `$.phase` is only the shown environment's; the distro's link comes up on its own, and what its core does
+    // before then (a `--focus`, an add) never reaches the app.
+    until(&mut app, "both environments connected", |state| {
+        let envs = state["facts"]["envs"].as_array()?;
+        (envs.len() == 2 && envs.iter().all(|e| e["phase"] == "connected")).then_some(())
+    });
+    app
 }
 
 /// The main worktree id of `inst`'s project `name`.
