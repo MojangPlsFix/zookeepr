@@ -45,6 +45,8 @@ pub(crate) enum Deadline {
     Resume,
     /// An `agent wait` timeout is due (`ipc::agent_verbs`).
     Wait,
+    /// The debounced `usage.json` save is due (`usage::shell`).
+    Usage,
 }
 
 /// Idle-exit wiring: the clock the deadline is measured on and the timer thread that sleeps until it.
@@ -465,6 +467,15 @@ impl Hub {
         let reg = self.lock();
         let Some(idle) = &reg.idle else { return };
         let cmd = at_ms.map_or(Cmd::Cancel(Deadline::Git), |at| Cmd::Arm(Deadline::Git, at));
+        // A send fails only while the server shuts down.
+        let _ = idle.hook.timer.send(cmd);
+    }
+
+    /// Arms the `usage.json` save deadline (ms on the daemon clock) on the timer thread, or cancels it.
+    pub(crate) fn arm_usage(&self, at_ms: Option<u64>) {
+        let reg = self.lock();
+        let Some(idle) = &reg.idle else { return };
+        let cmd = at_ms.map_or(Cmd::Cancel(Deadline::Usage), |at| Cmd::Arm(Deadline::Usage, at));
         // A send fails only while the server shuts down.
         let _ = idle.hook.timer.send(cmd);
     }

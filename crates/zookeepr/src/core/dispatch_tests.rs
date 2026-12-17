@@ -231,7 +231,13 @@ fn table_routes_exactly_the_skeleton_methods() {
     assert_eq!(Method::route("agent.output"), Some(Method::AgentOutput));
     assert_eq!(Method::route("agent.wait"), Some(Method::AgentWait));
     assert_eq!(Method::route("notify"), Some(Method::Notify));
-    assert_eq!(METHODS.len(), 47);
+    assert_eq!(Method::route("usage.show"), Some(Method::UsageShow));
+    assert_eq!(Method::route("usage.refresh"), Some(Method::UsageRefresh));
+    assert_eq!(
+        Method::route("usage.claude_statusline"),
+        Some(Method::UsageClaudeStatusline)
+    );
+    assert_eq!(METHODS.len(), 50);
 }
 
 #[test]
@@ -682,7 +688,7 @@ fn subscribe_is_handed_to_the_registry() {
 
 #[test]
 fn snapshot_carries_seq_and_empty_collections() {
-    let r = snapshot(11, 41, &info(), Live::default(), &[TerminalId::from_u32(3)]);
+    let r = snapshot(11, 41, &info(), Live::default(), &[TerminalId::from_u32(3)], Vec::new());
     assert_eq!(r.id, 11);
     let Reply::Ok(v) = r.reply else {
         panic!("expected ok");

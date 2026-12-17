@@ -90,6 +90,26 @@ pub fn core_json(layout: &Layout) -> PathBuf {
     layout.state.join("core.json")
 }
 
+/// `usage.json` in the state dir.
+pub fn usage_json(layout: &Layout) -> PathBuf {
+    layout.state.join("usage.json")
+}
+
+/// Takes the readings a previous run saved (no network involved) and starts saving them.
+fn attach_usage(server: &Server, env: &store::Env, path: PathBuf, claude_root: PathBuf) {
+    let file = match store::load::<crate::usage::store::UsageFile>(env, &path, &crate::usage::store::SCHEMA) {
+        Ok(loaded) => {
+            report(&path, &loaded.report);
+            loaded.value
+        }
+        Err(err) => {
+            tracing::warn!(file = %path.display(), %err, "usage.json is unreadable; starting without readings");
+            None
+        }
+    };
+    server.attach_usage(Writer::new(env.clone(), path), file, Some(claude_root));
+}
+
 /// `workspace.json` in the state dir.
 pub fn workspace_json(layout: &Layout) -> PathBuf {
     layout.state.join("workspace.json")
@@ -429,6 +449,7 @@ pub fn run() -> i32 {
         }
     };
     let server = started.bound;
+    attach_usage(&server, &io.env, usage_json(&layout), layout.providers.claude.clone());
     tracing::info!(
         pid = started.core.pid,
         class = ?started.class,
