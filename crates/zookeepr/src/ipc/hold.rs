@@ -11,6 +11,8 @@
 //!   changes that are over before it looks (a short blocked spell, an exit and a resume) land meanwhile.
 //! - `usage.fetch` blocks the answer of the usage fixture transport (`usage::fixture_sys`) to a logged request, so
 //!   a manual reload lands while an automatic fetch is in flight (E2E-10, AC-USE-33).
+//! - `serve.signals` blocks `core serve` once it serves, before its stop takes SIGTERM, so a TERM lands in the
+//!   window between the socket answering and the drain being reachable (AC-CORE-19).
 //!
 //! [`Holds`] itself names no point: the names, the variable and the wire method exist only with the feature, so
 //! none reaches a release binary (`just no-test-hooks`); there every hold is off.
@@ -34,6 +36,8 @@ pub const REMOVE_WAIT_EXIT: &str = "worktree.remove.wait_exit";
 pub const RESUME_SPAWN: &str = "resume.spawn";
 #[cfg(feature = "test-hooks")]
 pub const AGENT_WAIT: &str = "agent.wait";
+#[cfg(feature = "test-hooks")]
+pub const SERVE_SIGNALS: &str = "serve.signals";
 
 /// `test.release` params (the method itself is routed in `test-hooks` builds only).
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -121,6 +125,12 @@ impl Holds {
     pub fn before_agent_wait(&self) {
         #[cfg(feature = "test-hooks")]
         self.wait(AGENT_WAIT);
+    }
+
+    /// `core serve` waits here once it serves, before its stop takes SIGTERM.
+    pub fn before_signals(&self) {
+        #[cfg(feature = "test-hooks")]
+        self.wait(SERVE_SIGNALS);
     }
 
     /// Whether a removal's exit wait counts the terminals as running (`worktree.remove.wait_exit`).

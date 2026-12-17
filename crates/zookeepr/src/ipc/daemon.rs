@@ -17,7 +17,7 @@ use super::clock::{CLOCK_HOOK, DaemonClock, parse_clock_file, real_wall_ms};
 use super::core_file::CoreFile;
 use super::keeper::{INTEROP_LAUNCHER_HOOK, Shell};
 use super::platform;
-use super::server::{Config, CoreLock, Lifecycle, Server};
+use super::server::{Config, CoreLock, Lifecycle, Server, StopHandle};
 use crate::core::boot::{BOOT_ID_HOOK, BootFacts, parse_hook};
 use crate::core::dispatch::StopKind;
 use crate::core::info::{
@@ -25,7 +25,7 @@ use crate::core::info::{
     kills_on_close, layout_paths, proto_override, wsl_distro,
 };
 use crate::core::keeper::{self, Keeper};
-use crate::core::lifecycle::{self, Drain, final_state, load_of};
+use crate::core::lifecycle::{self, Deferred, Drain, final_state, load_of};
 use crate::core::queue::{QUEUE_CAP_HOOK, queue_cap};
 use crate::core::startup::{self, CORE_VERSION, CoreRecord, Facts, StartIo, reconcile_state};
 use crate::env::{Probe, shell_integration};
@@ -490,6 +490,14 @@ pub fn run() -> i32 {
         eprintln!("zookeepr core serve: {err}");
         return 1;
     }
+    // SIGTERM is watched before anything is bound: one that comes while the daemon starts, or after its socket
+    // answers but before the server's stop exists, is kept and drains the daemon as soon as it can (AC-CORE-19);
+    // without the watch its default action would end the daemon uncleanly.
+    let term = Arc::new(Deferred::<StopHandle>::default());
+    let on_term = Arc::clone(&term);
+    if let Err(err) = platform::sys_on_terminate(move || on_term.fire(|stop| stop.request(StopKind::Signal))) {
+        tracing::warn!(%err, "cannot watch SIGTERM; it will end the core uncleanly");
+    }
     // Once per start, before the store work so the login shell overlaps it; terminals wait for it on first use.
     let probe = Arc::new(Probe::detect());
     let clock = Arc::new(daemon_clock(&layout));
@@ -543,10 +551,9 @@ pub fn run() -> i32 {
         socket = %layout.socket.display(),
         "core serve started"
     );
-    let stop = server.stop_handle();
-    if let Err(err) = platform::sys_on_terminate(move || stop.request(StopKind::Signal)) {
-        tracing::warn!(%err, "cannot watch SIGTERM; it will end the core uncleanly");
-    }
+    #[cfg(feature = "test-hooks")]
+    server.holds().before_signals();
+    term.arm(server.stop_handle(), |stop| stop.request(StopKind::Signal));
     let kind = server.wait_stop();
     tracing::info!(?kind, "core serve draining");
     // `bind` set it; the committed record is the same either way.
