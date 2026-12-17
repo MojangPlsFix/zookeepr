@@ -445,7 +445,10 @@ impl Terminals {
         }
         let entry = Arc::new(Entry { key, id, session, info });
         let record = self.record(&entry);
-        let replaced = self.insert(entry);
+        let replaced = self.insert(Arc::clone(&entry));
+        // The program may have titled itself, and its window ended, before it was listed: the timer's flush found
+        // no terminal and left the change pending.
+        flush_due(&entry, Some(Instant::now()));
         self.host.publish(&upsert(&record));
         if let Some(old) = replaced {
             lock(&old.info).removed = true;
@@ -672,11 +675,23 @@ impl Terminals {
     pub fn flush(&self, key: u64) {
         let entry = self.lock().entries.iter().find(|entry| entry.key == key).cloned();
         if let Some(entry) = entry {
-            let due = lock(&entry.info).flush.take();
-            if let Some(at) = due {
-                entry.session.flush(at);
-            }
+            flush_due(&entry, None);
         }
+    }
+}
+
+/// Emits the coalesced changes `entry`'s session asked to flush for: always, or (`now`) only once their window has
+/// ended.
+fn flush_due(entry: &Entry, now: Option<Instant>) {
+    let due = {
+        let mut info = lock(&entry.info);
+        match info.flush {
+            Some(at) if now.is_none_or(|now| at <= now) => info.flush.take(),
+            _ => None,
+        }
+    };
+    if let Some(at) = due {
+        entry.session.flush(at);
     }
 }
 

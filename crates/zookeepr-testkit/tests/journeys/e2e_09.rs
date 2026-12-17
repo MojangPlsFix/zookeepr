@@ -179,6 +179,10 @@ zk_journey! {
             wait_for("other first", PATIENCE, || {
                 (ok(&inst, &["project", "list"])[0]["id"] == other_id.as_str()).then_some(())
             });
+            // The tree re-lays out on the core's event; a click before it lands on a row that is moving.
+            until(&mut app, "the app's tree lists other first", |state| {
+                (state["projects"][0] == other_id.as_str()).then_some(())
+            });
             select_worktree(&mut app, &c);
             app.action("worktree.move_up");
             wait_for("feat/c before feat/b", PATIENCE, || {
@@ -196,6 +200,17 @@ zk_journey! {
                 (json!(ids) == want).then(|| state.clone())
             });
             assert_eq!(state["active_tab"], tabs[2].as_str());
+            // The app tells the core asynchronously; the core's debounce starts when it has the order, so the
+            // virtual clock advances only then.
+            wait_for("the core's tab order", PATIENCE, || {
+                let projects = ok(&inst, &["project", "list"]);
+                let order = projects.as_array()?.iter().find(|p| p["id"] == app_id.as_str())?["worktrees"]
+                    .as_array()?
+                    .iter()
+                    .find(|w| w["path"] == s(&c_path))?["tab_order"]
+                    .clone();
+                (order == want).then_some(())
+            });
             clock.advance(DEBOUNCE);
             wait_for("tab_order in workspace.json", PATIENCE, || (tab_order(&inst, s(&c_path)) == want).then_some(()));
         });
@@ -288,10 +303,11 @@ zk_journey! {
                     .must("feat/a");
                 assert!(w["group"].is_null(), "{what}: unassigned: {w}");
             };
-            check(&inst, "at once");
-            a_digest.assert_same(&tree_digest(&a_path), "the removed group's member");
+            // The action is the app's request to the core; its tree drops the row on the core's event.
             let row = format!("panel.tree.row:{app_id}/experiments");
             until(&mut app, "the group row gone", |state| (!shows(state, &row)).then_some(()));
+            check(&inst, "at once");
+            a_digest.assert_same(&tree_digest(&a_path), "the removed group's member");
             clock.advance(DEBOUNCE);
             ok(&inst, &["core", "restart"]);
             reconnected(&inst, &mut app);
