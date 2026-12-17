@@ -140,11 +140,6 @@ zk_journey! {
                 let state = if connection_banners(&state).is_empty() { state } else { wait_no_connection_banner(&mut app) };
                 reap(child);
                 assert!(!old.is_alive());
-                let ws = inst.workspace_json().expect("workspace.json");
-                for id in &terminals {
-                    let record = ws["terminals"].as_array().and_then(|l| l.iter().find(|t| t["id"] == id.as_str()));
-                    assert_eq!(record.map(|t| t["state"]["type"].clone()), Some(json!("lost")), "{ws}");
-                }
                 let new = inst.daemon();
                 assert_eq!(new.proto, u64::from(PROTO), "the app's protocol");
                 assert_eq!(state["core_pid"], new.pid, "{state:#}");
@@ -156,15 +151,18 @@ zk_journey! {
                     "the new core runs from its versioned copy: {}",
                     exe.display()
                 );
-                // The old core's terminals are records of the new one, no longer running (resumed from M3).
-                let list = inst.cli().args(["terminal", "list"]).run().assert_ok().clone();
-                for id in &terminals {
-                    let record = list
-                        .as_array()
-                        .and_then(|l| l.iter().find(|t| t["id"] == id.as_str()))
-                        .unwrap_or_else(|| panic!("{id} lost across the restart: {list}"));
-                    assert_eq!(record["running"], Value::Bool(false), "{record}");
-                }
+                // D41 (AC-RESUME-08): the restart left the old core's terminals lost, the new core plans them `pending`
+                // and resumes them, so they run again.
+                eventually("the old core's terminals are resumed", PATIENCE, || {
+                    let list = inst.cli().args(["terminal", "list"]).run().assert_ok().clone();
+                    terminals.iter().all(|id| {
+                        let record = list
+                            .as_array()
+                            .and_then(|l| l.iter().find(|t| t["id"] == id.as_str()))
+                            .unwrap_or_else(|| panic!("{id} lost across the restart: {list}"));
+                        record["running"] == Value::Bool(true)
+                    })
+                });
                 eventually("the app is attached", PATIENCE, || new.core_status()["app_attached"] == true);
             },
         );

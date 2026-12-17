@@ -3,7 +3,7 @@
 //! and [`super::prompt`].
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use zookeepr_proto::msg::AutoBool;
@@ -26,8 +26,9 @@ pub struct Agents {
     probe: Option<Arc<Probe>>,
     /// A WSL daemon's Windows drive root (`/mnt/`), skipped in the `PATH` search.
     skip: Option<String>,
-    /// What an isolated instance keeps out of the search (D52).
-    fence: Fence,
+    /// What an isolated instance keeps out of the search (D52). Resolved on first use: it canonicalises `$HOME`,
+    /// which an isolated instance's audit forbids until a harness file is actually checked.
+    fence: LazyLock<Fence>,
     codex: CodexProbe,
 }
 
@@ -61,7 +62,7 @@ impl Agents {
         Agents {
             probe,
             skip,
-            fence: fence(),
+            fence: LazyLock::new(fence),
             codex: CodexProbe::default(),
         }
     }

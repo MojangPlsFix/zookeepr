@@ -1,6 +1,7 @@
 //! E2E-04 · Crash, auto-resume, safe mode, Resume all — step 1 (wire level, M1): `kill -9` of the daemon, the
 //! stale socket replaced by the next lock holder, the start classified `crash`, the terminal created just before
-//! the kill durable, and the virtual clock continuing across daemons. Resume (steps 2–5) lands with M3.
+//! the kill durable and resumed by the next daemon (D41), and the virtual clock continuing across daemons. The
+//! resume order, backoff and safe mode (steps 2–5) are INT-10 (`resume_e2e`).
 //! Windows ("one crash"): the kill is `TerminateProcess`.
 //!
 //! `e2e_04_crash_banner` (M2.X4, `AppDriver`) is step 1 seen from the real app: the disconnected banner and title
@@ -14,7 +15,7 @@ use serde_json::json;
 use zookeepr_testkit::app_driver::AppDriver;
 use zookeepr_testkit::clock::VIRTUAL_EPOCH_MS;
 use zookeepr_testkit::wire::{connect, socket_kind};
-use zookeepr_testkit::{BlockHandle, PATIENCE, TestApp, zk_journey};
+use zookeepr_testkit::{BlockHandle, PATIENCE, TestApp, wait_for, zk_journey};
 
 use super::app_steps::{connected, connection_banners, copy, new_shell_tab, shows, wait_no_connection_banner};
 
@@ -60,17 +61,19 @@ zk_journey! {
             },
         );
 
-        j.step("the terminal created before the kill exists, not running", &["AC-PERSIST-14"], || {
+        j.step("the terminal created before the kill is resumed by the new daemon", &["AC-PERSIST-14"], || {
             let mut app = TestApp::connect(&inst);
-            let list = app.ok("terminal.list", json!({}));
-            let record = list
-                .as_array()
-                .expect("terminal list")
-                .iter()
-                .find(|t| t["id"] == terminal.as_str())
-                .unwrap_or_else(|| panic!("{terminal} lost across the crash: {list}"))
-                .clone();
-            assert_eq!(record["running"], false, "{record}");
+            // D41: the lost record turns pending and then runs again; a missing record fails at once.
+            wait_for("the terminal to be resumed", PATIENCE, || {
+                let list = app.ok("terminal.list", json!({}));
+                let record = list
+                    .as_array()
+                    .expect("terminal list")
+                    .iter()
+                    .find(|t| t["id"] == terminal.as_str())
+                    .unwrap_or_else(|| panic!("{terminal} lost across the crash: {list}"));
+                (record["running"] == true).then_some(())
+            });
         });
 
         j.step("virtual time continues across daemons", &[], || {
@@ -130,15 +133,16 @@ zk_journey! {
                 assert_eq!(state["core_pid"], after.pid, "{state:#}");
                 assert_eq!(after.core_status()["start_class"], "crash");
                 assert_eq!(inst.serve_processes().len(), 1, "exactly one core serve for <h>");
-                // The terminal created before the kill is still a record, no longer running.
+                // The terminal created before the kill is still a record; D41 resumes it.
                 let mut wire = TestApp::connect_as(&inst, "cli");
-                let list = wire.ok("terminal.list", json!({}));
-                let record = list
-                    .as_array()
-                    .and_then(|l| l.iter().find(|t| t["id"] == tab.as_str()))
-                    .unwrap_or_else(|| panic!("{tab} lost across the crash: {list}"))
-                    .clone();
-                assert_eq!(record["running"], false, "{record}");
+                wait_for("the tab's terminal to be resumed", PATIENCE, || {
+                    let list = wire.ok("terminal.list", json!({}));
+                    let record = list
+                        .as_array()
+                        .and_then(|l| l.iter().find(|t| t["id"] == tab.as_str()))
+                        .unwrap_or_else(|| panic!("{tab} lost across the crash: {list}"));
+                    (record["running"] == true).then_some(())
+                });
                 app.wait(json!({"path": "$.tabs[0].id", "eq": tab}));
             },
         );
