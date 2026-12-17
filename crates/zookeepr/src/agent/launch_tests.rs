@@ -82,6 +82,34 @@ fn an_open_fence_allows_everything_without_resolving() {
     let fence = Fence::default();
     assert!(fence.is_open());
     assert!(fence.allows(|| panic!("an open fence resolves nothing")));
+    assert_eq!(fence.access(true, || panic!("unresolved")), Access::Usable);
+    assert_eq!(fence.access(false, || panic!("unresolved")), Access::Missing);
+}
+
+/// An isolated instance whose home cannot be established keeps everything out (fails closed).
+#[test]
+fn an_isolated_fence_without_a_home_allows_nothing() {
+    let fence = Fence::isolated(None, Some(PathBuf::from("/tmp/zk")));
+    assert!(!fence.is_open());
+    assert!(!fence.allows(|| Some(PathBuf::from("/usr/bin/claude"))));
+    assert!(!fence.allows(|| Some(PathBuf::from("/tmp/zk/fakebin/claude"))));
+    assert_eq!(
+        Fence::isolated(Some(PathBuf::from("/home/u")), None),
+        Fence::new(PathBuf::from("/home/u"), None)
+    );
+}
+
+#[test]
+fn access_tells_missing_files_from_forbidden_ones() {
+    let fence = Fence::new(PathBuf::from("/home/u"), None);
+    let at = |path: &'static str| move || Some(PathBuf::from(path));
+    assert_eq!(fence.access(true, at("/usr/bin/claude")), Access::Usable);
+    assert_eq!(fence.access(true, at("/home/u/bin/claude")), Access::Forbidden);
+    assert_eq!(fence.access(true, || None), Access::Forbidden);
+    assert_eq!(
+        fence.access(false, || panic!("a missing file is not resolved")),
+        Access::Missing
+    );
 }
 
 #[test]
@@ -120,9 +148,19 @@ impl Fs {
     }
 
     fn find(&self, path: &str) -> Option<Resolved> {
-        let is_file = |f: &str| self.get(f).is_some();
+        self.find_fenced(path, &[])
+    }
+
+    /// [`Fs::find`] with the files `fenced` resolving into the home (through a junction, say): they exist, and the
+    /// fence keeps them out.
+    fn find_fenced(&self, path: &str, fenced: &[&str]) -> Option<Resolved> {
+        let access = |f: &str| match self.get(f) {
+            None => Access::Missing,
+            Some(_) if fenced.iter().any(|fenced| fenced.eq_ignore_ascii_case(f)) => Access::Forbidden,
+            Some(_) => Access::Usable,
+        };
         let read = |f: &str| self.get(f).map(str::to_owned);
-        windows_find("claude", path, ".com;.exe;.bat;.cmd", &is_file, &read)
+        windows_find("claude", path, ".com;.exe;.bat;.cmd", &access, &read)
     }
 }
 
@@ -180,6 +218,65 @@ fn a_shim_without_node_entry_or_node_runs_as_a_shim() {
         (r"C:\npm\node.exe", ""),
     ]));
     assert_eq!(opaque.find(r"C:\npm"), shim);
+}
+
+/// An allowed shim never runs what the fence keeps out (D52): a forbidden entry script, a forbidden node beside it,
+/// or a forbidden `node` the shim would find first on `PATH` rejects the shim, and the search goes on to the next
+/// one. Node running the entry directly passes over a forbidden node on `PATH`.
+#[test]
+fn a_shim_that_would_run_a_forbidden_entry_or_node_is_passed_over() {
+    let shim = || Some(Resolved::Shim(r"C:\npm\claude.cmd".to_owned()));
+    let node = |node: &str| {
+        Some(Resolved::Node {
+            node: node.to_owned(),
+            entry: ENTRY.to_owned(),
+        })
+    };
+    let fs = Fs(HashMap::from([
+        (r"C:\npm\claude.cmd", NPM_SHIM),
+        (ENTRY, ""),
+        (r"C:\npm\node.exe", ""),
+        (r"C:\n\node.exe", ""),
+        (r"C:\b\claude.cmd", "@echo off\r\nreal.bat %*\r\n"),
+    ]));
+    // The entry resolves into the home: the shim is not run; a later shim on `PATH` is.
+    assert_eq!(fs.find_fenced(r"C:\npm", &[ENTRY]), None);
+    assert_eq!(
+        fs.find_fenced(r"C:\npm;C:\b", &[ENTRY]),
+        Some(Resolved::Shim(r"C:\b\claude.cmd".to_owned()))
+    );
+    // The node beside the shim is forbidden: node from `PATH` runs the entry; without one, the shim (which would
+    // pick the forbidden node) is not run.
+    assert_eq!(
+        fs.find_fenced(r"C:\npm;C:\n", &[r"C:\npm\node.exe"]),
+        node(r"C:\n\node.exe")
+    );
+    assert_eq!(fs.find_fenced(r"C:\npm", &[r"C:\npm\node.exe"]), None);
+    let no_beside = Fs(HashMap::from([
+        (r"C:\npm\claude.cmd", NPM_SHIM),
+        (ENTRY, ""),
+        (r"C:\h\node.exe", ""),
+        (r"C:\n\node.exe", ""),
+    ]));
+    assert_eq!(
+        no_beside.find_fenced(r"C:\npm;C:\h;C:\n", &[r"C:\h\node.exe"]),
+        node(r"C:\n\node.exe")
+    );
+    assert_eq!(no_beside.find_fenced(r"C:\npm;C:\h", &[r"C:\h\node.exe"]), None);
+    // A missing entry: the shim runs unless the node it would pick is forbidden.
+    let missing_entry = Fs(HashMap::from([
+        (r"C:\npm\claude.cmd", NPM_SHIM),
+        (r"C:\h\node.exe", ""),
+    ]));
+    assert_eq!(missing_entry.find_fenced(r"C:\npm;C:\h", &[]), shim());
+    assert_eq!(missing_entry.find_fenced(r"C:\npm;C:\h", &[r"C:\h\node.exe"]), None);
+    // A forbidden node later on `PATH` than the one the shim picks does not matter.
+    let later = Fs(HashMap::from([
+        (r"C:\npm\claude.cmd", NPM_SHIM),
+        (r"C:\n\node.exe", ""),
+        (r"C:\h\node.exe", ""),
+    ]));
+    assert_eq!(later.find_fenced(r"C:\npm;C:\n;C:\h", &[r"C:\h\node.exe"]), shim());
 }
 
 #[test]

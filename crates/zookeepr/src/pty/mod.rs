@@ -22,7 +22,7 @@ pub mod win_plan;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub use windows::{Kill, Pty};
+pub use windows::{Kill, Pty, profile_dir};
 
 /// The base a new terminal's environment is built from: the daemon's own; on Windows refreshed from the registry
 /// first (user and system variables as a new logon would see them), so a `PATH` the user changed after the

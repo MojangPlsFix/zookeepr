@@ -58,6 +58,7 @@ use windows_sys::Win32::System::Threading::{
 };
 
 use conpty::load;
+pub use env::profile_dir;
 use env::user_env;
 use foreground::{family, read_process};
 

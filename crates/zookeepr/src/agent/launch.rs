@@ -9,7 +9,7 @@
 //!   (`node.exe <entry.js> …`), and only then the shim itself, which the PTY runs via `cmd.exe /d /s /c`.
 //!
 //! An isolated instance (`ZOOKEEPR_HOME` without `ZOOKEEPR_ALLOW_REAL_HOME=1`, D52) finds no harness under the real
-//! home: see [`Fence`].
+//! home, and runs no shim whose entry script or node is there: see [`Fence`] and [`Access`].
 //!
 //! Pure: [`super::sys`] gathers the facts (shell, `PATH`, files, the Codex probe) and spawns.
 
@@ -68,39 +68,74 @@ pub fn windows_path(own: &str, fresh: Option<&str>) -> String {
 /// `ZOOKEEPR_HOME` when it lies inside it. Paths are compared as given ([`super::sys`] passes canonical ones), by
 /// whole components. The default fence is open: real-home discovery is on.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Fence {
-    /// The real home, when its harnesses are off limits.
-    home: Option<PathBuf>,
-    /// `ZOOKEEPR_HOME`, when it lies below `home`.
-    instance: Option<PathBuf>,
+pub enum Fence {
+    /// Real-home discovery is on.
+    #[default]
+    Open,
+    /// Nothing under `home` but what is under `instance`.
+    Home {
+        home: PathBuf,
+        /// `ZOOKEEPR_HOME`, when it lies below `home`.
+        instance: Option<PathBuf>,
+    },
+    /// The home is off limits but unknown: nothing is allowed.
+    Shut,
 }
 
 impl Fence {
     /// Nothing under `home` but what is under `instance` (only when `instance` lies below `home`).
     pub fn new(home: PathBuf, instance: Option<PathBuf>) -> Fence {
         let instance = instance.filter(|instance| instance != &home && instance.starts_with(&home));
-        Fence {
-            home: Some(home),
-            instance,
-        }
+        Fence::Home { home, instance }
+    }
+
+    /// The fence of an isolated instance: around `home`, and around everything when no home could be established
+    /// (fails closed).
+    pub fn isolated(home: Option<PathBuf>, instance: Option<PathBuf>) -> Fence {
+        home.map_or(Fence::Shut, |home| Fence::new(home, instance))
     }
 
     pub fn is_open(&self) -> bool {
-        self.home.is_none()
+        *self == Fence::Open
     }
 
-    /// Whether a harness file may be used: always without a home to keep out of, else when `canonical` (its path
+    /// Whether a harness file may be used: always when open, never when shut, else when `canonical` (its path
     /// with every link resolved; `None`: unresolvable) is outside the home or inside the instance.
     pub fn allows(&self, canonical: impl FnOnce() -> Option<PathBuf>) -> bool {
-        let Some(home) = &self.home else {
-            return true;
+        let (home, instance) = match self {
+            Fence::Open => return true,
+            Fence::Shut => return false,
+            Fence::Home { home, instance } => (home, instance),
         };
         let Some(file) = canonical() else {
             return false;
         };
         let inside = |root: &Path| file.starts_with(root);
-        !inside(home) || self.instance.as_deref().is_some_and(inside)
+        !inside(home) || instance.as_deref().is_some_and(inside)
     }
+
+    /// What a launch may do with the file at `path`: `exists` (an executable file there, links followed), and
+    /// `canonical` as for [`Fence::allows`].
+    pub fn access(&self, exists: bool, canonical: impl FnOnce() -> Option<PathBuf>) -> Access {
+        if !exists {
+            Access::Missing
+        } else if self.allows(canonical) {
+            Access::Usable
+        } else {
+            Access::Forbidden
+        }
+    }
+}
+
+/// What a launch may do with a file it would run or have node run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Access {
+    /// An executable file the [`Fence`] allows.
+    Usable,
+    /// No executable file there.
+    Missing,
+    /// A file the [`Fence`] keeps out: it never runs, directly or through a shim.
+    Forbidden,
 }
 
 /// What runs a harness on Windows.
@@ -125,35 +160,77 @@ impl Resolved {
     }
 }
 
-/// The Windows resolution order of D40 over `PATH`, `PATHEXT` and the file system (`read` returns a file's
-/// text).
+/// The Windows resolution order of D40 over `PATH`, `PATHEXT` and the file system (`access` judges a file, `read`
+/// returns its text). A shim that would run a [`Access::Forbidden`] entry script or node is passed over like a
+/// forbidden harness.
 pub fn windows_find(
     program: &str,
     path: &str,
     pathext: &str,
-    is_file: &dyn Fn(&str) -> bool,
+    access: &dyn Fn(&str) -> Access,
     read: &dyn Fn(&str) -> Option<String>,
 ) -> Option<Resolved> {
-    if let Some(exe) = win_plan::resolve(program, path, ".exe", is_file) {
+    let usable = |file: &str| access(file) == Access::Usable;
+    if let Some(exe) = win_plan::resolve(program, path, ".exe", usable) {
         return Some(Resolved::Exe(exe));
     }
-    let found = win_plan::resolve(program, path, pathext, is_file)?;
-    if !win_plan::is_batch(&found) {
-        return Some(Resolved::Exe(found));
+    // The plan of the last batch file judged: the one found, when the search ends on a batch file.
+    let shim = std::cell::RefCell::new(None);
+    let found = win_plan::resolve(program, path, pathext, |file| {
+        if !usable(file) {
+            return false;
+        }
+        if !win_plan::is_batch(file) {
+            return true;
+        }
+        let plan = windows_shim(file, path, pathext, access, read);
+        let runs = plan.is_some();
+        *shim.borrow_mut() = plan;
+        runs
+    })?;
+    Some(shim.into_inner().unwrap_or(Resolved::Exe(found)))
+}
+
+/// What runs the batch file `shim` (`None`: it would run a forbidden file). An npm shim's entry script runs under
+/// node directly when both are usable; otherwise the shim runs, unless its entry script or the node it would pick
+/// (the one beside it, else the first `node` on `PATH`) is forbidden. An opaque shim runs as it is.
+fn windows_shim(
+    shim: &str,
+    path: &str,
+    pathext: &str,
+    access: &dyn Fn(&str) -> Access,
+    read: &dyn Fn(&str) -> Option<String>,
+) -> Option<Resolved> {
+    let run_shim = || Some(Resolved::Shim(shim.to_owned()));
+    let Some(entry) = read(shim).and_then(|text| npm_entry(shim, &text)) else {
+        return run_shim();
+    };
+    let entry_access = access(&entry);
+    if entry_access == Access::Forbidden {
+        return None;
     }
-    let node_entry = read(&found)
-        .and_then(|text| npm_entry(&found, &text))
-        .filter(|e| is_file(e));
-    let Some(entry) = node_entry else {
-        return Some(Resolved::Shim(found));
+    let beside = format!("{}\\node.exe", parent(shim));
+    let beside_access = access(&beside);
+    if entry_access == Access::Usable {
+        let node = if beside_access == Access::Usable {
+            Some(beside)
+        } else {
+            win_plan::resolve("node", path, ".exe", |file| access(file) == Access::Usable)
+        };
+        if let Some(node) = node {
+            return Some(Resolved::Node { node, entry });
+        }
+    }
+    let shim_node = match beside_access {
+        Access::Missing => win_plan::resolve("node", path, pathext, |file| access(file) != Access::Missing)
+            .map_or(Access::Missing, |node| access(&node)),
+        found => found,
     };
-    let beside = format!("{}\\node.exe", parent(&found));
-    let node = if is_file(&beside) {
-        Some(beside)
+    if shim_node == Access::Forbidden {
+        None
     } else {
-        win_plan::resolve("node", path, ".exe", is_file)
-    };
-    Some(node.map_or(Resolved::Shim(found), |node| Resolved::Node { node, entry }))
+        run_shim()
+    }
 }
 
 /// The directory part of a Windows path.

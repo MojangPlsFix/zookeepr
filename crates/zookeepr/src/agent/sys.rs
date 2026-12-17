@@ -9,7 +9,7 @@ use std::time::Duration;
 use zookeepr_proto::msg::AutoBool;
 
 use super::harness::{self, Harness, Options};
-use super::launch::{self, Fence, Kind, LaunchError, Plan, Target};
+use super::launch::{self, Access, Fence, Kind, LaunchError, Plan, Target};
 use super::probe::CodexProbe;
 use crate::env::Probe;
 use crate::exec::{self, ExecRequest};
@@ -103,10 +103,12 @@ impl Agents {
     /// Where `harness` is installed, if anywhere: an executable file the fence allows, found where a typed
     /// command would be.
     fn find(&self, harness: Harness, (path, pathext): &(String, String)) -> Option<Target> {
-        let usable =
-            |file: &str| pty::executable(Path::new(file)) && self.fence.allows(|| std::fs::canonicalize(file).ok());
+        let access = |file: &str| access(&self.fence, file);
         match Os::HOST {
-            Os::Unix => launch::unix_find(harness.program(), path, self.skip.as_deref(), usable).map(|program| {
+            Os::Unix => launch::unix_find(harness.program(), path, self.skip.as_deref(), |file| {
+                access(file) == Access::Usable
+            })
+            .map(|program| {
                 let shell = self
                     .probe
                     .as_deref()
@@ -115,7 +117,7 @@ impl Agents {
             }),
             Os::Windows => {
                 let read = |file: &str| std::fs::read_to_string(file).ok();
-                launch::windows_find(harness.program(), path, pathext, &usable, &read).map(Target::Windows)
+                launch::windows_find(harness.program(), path, pathext, &access, &read).map(Target::Windows)
             }
         }
     }
@@ -148,22 +150,31 @@ impl Agents {
     }
 }
 
+/// What a launch may do with `file`: an executable file there (links followed), judged by `fence` on its canonical
+/// path.
+fn access(fence: &Fence, file: &str) -> Access {
+    fence.access(pty::executable(Path::new(file)), || std::fs::canonicalize(file).ok())
+}
+
 /// The search fence of this process's instance layout: open unless isolated without `ZOOKEEPR_ALLOW_REAL_HOME=1`;
-/// closed around `$HOME` (`%USERPROFILE%`) when the layout cannot be resolved. Both roots are canonical, as the
-/// files compared with them are.
+/// closed around the user's home ([`crate::env::sys::home`]: `$HOME`, `%USERPROFILE%` on Windows) when the layout
+/// cannot be resolved, and around everything when no absolute home can be established. Both roots are canonical,
+/// as the files compared with them are.
 fn fence() -> Fence {
     let canonical = |path: PathBuf| std::fs::canonicalize(&path).unwrap_or(path);
     let instance = match crate::layout::resolve_current() {
-        Ok(layout) if layout.real_home => return Fence::default(),
+        Ok(layout) if layout.real_home => return Fence::Open,
         Ok(layout) => layout.home,
         Err(err) => {
             tracing::warn!(%err, "no instance layout; harnesses under the home are not looked up");
             None
         }
     };
-    crate::env::sys::home().map_or_else(Fence::default, |home| {
-        Fence::new(canonical(home), instance.map(canonical))
-    })
+    let home = crate::env::sys::home().filter(|home| home.is_absolute());
+    if home.is_none() {
+        tracing::warn!("no home directory; no harness is looked up");
+    }
+    Fence::isolated(home.map(canonical), instance.map(canonical))
 }
 
 /// `codex --help`'s stdout, run as the launch would run Codex (Unix: on the login `PATH`, for its node shebang).
@@ -186,3 +197,7 @@ pub fn new_session_id() -> Result<String, LaunchError> {
     getrandom::fill(&mut bytes).map_err(|err| LaunchError::NoRandom(err.to_string()))?;
     Ok(harness::uuid_v4(bytes))
 }
+
+#[cfg(all(test, windows))]
+#[path = "sys_tests.rs"]
+mod tests;

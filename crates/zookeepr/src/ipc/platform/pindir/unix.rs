@@ -7,7 +7,7 @@ use std::io::{self, Write};
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 
-use rustix::fs::{AtFlags, Mode, OFlags, linkat, openat, renameat, unlinkat};
+use rustix::fs::{AtFlags, Mode, OFlags, linkat, openat, unlinkat};
 use rustix::io::Errno;
 
 use super::{refused, regular};
@@ -64,17 +64,14 @@ impl PinnedDir {
         }
     }
 
-    /// Creates `name` holding `bytes`, synced; fails when anything (a link too) has the name.
+    /// Creates `name` holding `bytes`, synced; fails when anything (a link too) has the name. A file it created is
+    /// removed again when the write fails.
     pub fn create_new_synced(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
         let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
         let mut file = File::from(openat(&self.dir, name, flags, Mode::from_raw_mode(0o666))?);
-        file.write_all(bytes)?;
-        file.sync_all()
-    }
-
-    /// Renames `from` to `to`, replacing a file there.
-    pub fn rename(&self, from: &str, to: &str) -> io::Result<()> {
-        renameat(&self.dir, from, &self.dir, to).map_err(io::Error::from)
+        file.write_all(bytes).and_then(|()| file.sync_all()).inspect_err(|_| {
+            let _ = unlinkat(&self.dir, name, AtFlags::empty());
+        })
     }
 
     /// Renames `from` to `to` unless `to` exists (`AlreadyExists` then): `renameat2(RENAME_NOREPLACE)`, else, where
@@ -91,9 +88,6 @@ impl PinnedDir {
         linkat(&self.dir, from, &self.dir, to, AtFlags::empty())?;
         unlinkat(&self.dir, from, AtFlags::empty()).map_err(io::Error::from)
     }
-
-    /// Whether a file that is replaced without an exchange may be moved aside first: the name is briefly absent.
-    pub const MOVE_ASIDE: bool = true;
 
     /// Swaps the files `a` and `b` in one step (`renameat2(RENAME_EXCHANGE)`), so both names hold a file
     /// throughout. `Unsupported` where the kernel or the file system has no such call; `NotFound` when either is

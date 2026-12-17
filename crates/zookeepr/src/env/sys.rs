@@ -6,11 +6,20 @@ use std::time::Duration;
 use super::probe;
 use crate::exec::{self, ExecRequest, Pending};
 
+/// This user's home ([`probe::pick_home`]): `$HOME`; on Windows `%USERPROFILE%`, else the profile folder.
 pub fn home() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .filter(|h| !h.is_empty())
-        .map(PathBuf::from)
+    probe::pick_home(cfg!(windows), |key| std::env::var_os(key), profile)
+}
+
+/// The profile folder of this process's user, from the OS rather than the environment.
+fn profile() -> Option<PathBuf> {
+    #[cfg(windows)]
+    return crate::pty::profile_dir()
+        .inspect_err(|err| tracing::warn!(%err, "cannot read the user profile folder"))
+        .ok()
+        .map(PathBuf::from);
+    #[cfg(not(windows))]
+    None
 }
 
 #[cfg(unix)]
