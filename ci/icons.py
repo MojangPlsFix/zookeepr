@@ -1,0 +1,356 @@
+#!/usr/bin/env python3
+"""M5.B5 icon assets: `ci/icons.py build` renders assets/icons/ from docs/mockups/logo/*.svg, `check` verifies them.
+
+Standard library only (no rsvg/inkscape/ImageMagick on the dev or CI images). Every 16 px output is the hand-drawn
+pixel SVG's `<rect>` grid, never a downscale; other sizes rasterize the vector marks with a small renderer covering
+exactly the subset those files use (paths M/L/H/V/C/A/Z, round-joined strokes, `<mask>`), 6x6 supersampled.
+"""
+import math
+import re
+import struct
+import sys
+import zlib
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+LOGO = ROOT / "docs/mockups/logo"
+OUT = ROOT / "assets/icons"
+SS = 6  # supersampling per axis
+HICOLOR = [16, 24, 32, 48, 64, 128, 256]
+ICO_SIZES = [16, 24, 32, 48, 64, 128, 256]
+TOAST_PX, TOAST_SCALE, TOAST_MARGIN = 256, 10, 48  # white Huddle on #000, the 16 px grid at 10x
+
+
+# ---- PNG / ICO writers -------------------------------------------------------------------------------------
+def png(w, h, rgba):
+    def chunk(kind, data):
+        body = kind + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body))
+    raw = b"".join(b"\0" + bytes(rgba[y * w * 4:(y + 1) * w * 4]) for y in range(h))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
+
+
+def png_size(data):
+    assert data[:8] == b"\x89PNG\r\n\x1a\n", "not a PNG"
+    return struct.unpack(">II", data[16:24])
+
+
+def ico(images):
+    head = struct.pack("<HHH", 0, 1, len(images))
+    offset = 6 + 16 * len(images)
+    entries, blobs = b"", b""
+    for size, data in images:
+        entries += struct.pack("<BBBBHHII", size % 256, size % 256, 0, 0, 1, 32, len(data), offset)
+        blobs += data
+        offset += len(data)
+    return head + entries + blobs
+
+
+# ---- 16 px pixel SVGs --------------------------------------------------------------------------------------
+def grid16(path):
+    svg = Path(path).read_text()
+    assert 'viewBox="0 0 16 16"' in svg, f"{path}: not a 16x16 view box"
+    cells = set()
+    for m in re.finditer(r"<rect([^>]*)/>", svg):
+        a = {k: int(v) for k, v in re.findall(r'(x|y|width|height)="(\d+)"', m.group(1))}
+        assert set(a) == {"x", "y", "width", "height"} and a["x"] + a["width"] <= 16 and a["y"] + a["height"] <= 16
+        cells |= {(x, y) for y in range(a["y"], a["y"] + a["height"]) for x in range(a["x"], a["x"] + a["width"])}
+    return cells
+
+
+def grid_png(cells, rgb):
+    px = bytearray(16 * 16 * 4)
+    for x, y in cells:
+        px[(y * 16 + x) * 4:(y * 16 + x) * 4 + 4] = bytes((*rgb, 255))
+    return png(16, 16, px)
+
+
+def toast_png(cells):
+    n, px = TOAST_PX, bytearray(TOAST_PX * TOAST_PX * 4)
+    for i in range(3, n * n * 4, 4):
+        px[i] = 255  # opaque #000
+    for x, y in cells:
+        for yy in range(TOAST_MARGIN + y * TOAST_SCALE, TOAST_MARGIN + (y + 1) * TOAST_SCALE):
+            o = (yy * n + TOAST_MARGIN + x * TOAST_SCALE) * 4
+            px[o:o + TOAST_SCALE * 4] = b"\xff" * (TOAST_SCALE * 4)
+    return png(n, n, px)
+
+
+# ---- tiny vector renderer (the subset the logo SVGs use) ---------------------------------------------------
+class Canvas:
+    """Coverage as one Python int per row (bit x = sample x set); the master is 256*SS samples square. All
+    coordinates are in sample units (view-box units times SS)."""
+    def __init__(self):
+        self.n = 256 * SS
+        self.rows = [0] * self.n
+
+    def span(self, y, x0, x1):
+        a, b = max(0, math.ceil(x0 - 0.5)), min(self.n - 1, math.ceil(x1 - 0.5) - 1)
+        if b >= a:
+            self.rows[y] |= ((1 << (b - a + 1)) - 1) << a
+
+    def rows_of(self, ys):
+        lo, hi = min(ys), max(ys)
+        return range(max(0, math.ceil(lo - 0.5)), min(self.n - 1, math.ceil(hi - 0.5) - 1) + 1)
+
+    def polygon(self, polys):  # nonzero winding over all subpaths
+        edges = [(p[i], p[(i + 1) % len(p)]) for p in polys if len(p) > 1 for i in range(len(p))]
+        if not edges:
+            return
+        for y in self.rows_of([pt[1] for e in edges for pt in e]):
+            sy, xs = y + 0.5, []
+            for (ax, ay), (bx, by) in edges:
+                if (ay <= sy) != (by <= sy):
+                    xs.append((ax + (sy - ay) / (by - ay) * (bx - ax), 1 if by > ay else -1))
+            xs.sort()
+            wind = 0
+            for i, (x, d) in enumerate(xs[:-1]):
+                wind += d
+                if wind:
+                    self.span(y, x, xs[i + 1][0])
+
+    def circle(self, cx, cy, r):
+        for y in self.rows_of([cy - r, cy + r]):
+            dy = y + 0.5 - cy
+            if abs(dy) < r:
+                w = math.sqrt(r * r - dy * dy)
+                self.span(y, cx - w, cx + w)
+
+    def stroke(self, pts, width, closed, caps):
+        r = width / 2
+        segs = list(zip(pts, pts[1:] + ([pts[0]] if closed else [])))
+        for (ax, ay), (bx, by) in segs:
+            dx, dy = bx - ax, by - ay
+            d = math.hypot(dx, dy)
+            if d == 0:
+                continue
+            nx, ny = -dy / d * r, dx / d * r
+            self.polygon([[(ax + nx, ay + ny), (bx + nx, by + ny), (bx - nx, by - ny), (ax - nx, ay - ny)]])
+        for i, (x, y) in enumerate(pts):  # round joins; round caps at open ends
+            if closed or caps or 0 < i < len(pts) - 1:
+                self.circle(x, y, r)
+
+
+def arc_points(x1, y1, rx, ry, rot, fa, fs, x2, y2):
+    if (x1, y1) == (x2, y2):
+        return []
+    if rx == 0 or ry == 0:
+        return [(x2, y2)]
+    phi = math.radians(rot)
+    c, s = math.cos(phi), math.sin(phi)
+    dx, dy = (x1 - x2) / 2, (y1 - y2) / 2
+    x1p, y1p = c * dx + s * dy, -s * dx + c * dy
+    rx, ry = abs(rx), abs(ry)
+    lam = x1p ** 2 / rx ** 2 + y1p ** 2 / ry ** 2
+    if lam > 1:
+        rx, ry = rx * math.sqrt(lam), ry * math.sqrt(lam)
+    num = rx ** 2 * ry ** 2 - rx ** 2 * y1p ** 2 - ry ** 2 * x1p ** 2
+    den = rx ** 2 * y1p ** 2 + ry ** 2 * x1p ** 2
+    k = (-1 if fa == fs else 1) * math.sqrt(max(0, num / den))
+    cxp, cyp = k * rx * y1p / ry, -k * ry * x1p / rx
+    cx, cy = c * cxp - s * cyp + (x1 + x2) / 2, s * cxp + c * cyp + (y1 + y2) / 2
+    ang = lambda ux, uy, vx, vy: math.atan2(ux * vy - uy * vx, ux * vx + uy * vy)
+    t1 = ang(1, 0, (x1p - cxp) / rx, (y1p - cyp) / ry)
+    dt = ang((x1p - cxp) / rx, (y1p - cyp) / ry, (-x1p - cxp) / rx, (-y1p - cyp) / ry)
+    if not fs and dt > 0:
+        dt -= 2 * math.pi
+    elif fs and dt < 0:
+        dt += 2 * math.pi
+    steps = max(8, int(abs(dt) * max(rx, ry) * SS / 3))
+    out = []
+    for i in range(1, steps + 1):
+        t = t1 + dt * i / steps
+        ex, ey = rx * math.cos(t), ry * math.sin(t)
+        out.append((c * ex - s * ey + cx, s * ex + c * ey + cy))
+    return out
+
+
+def parse_path(d):
+    """Subpaths as (points, closed)."""
+    toks = re.findall(r"[MmLlHhVvCcAaZz]|-?\d*\.?\d+(?:e-?\d+)?", d)
+    subs, cur, i, cmd = [], None, 0, None
+    x = y = sx = sy = 0.0
+    def num(n):
+        nonlocal i
+        v = [float(t) for t in toks[i:i + n]]
+        i += n
+        return v
+    while i < len(toks):
+        if re.match(r"[A-Za-z]", toks[i]):
+            cmd = toks[i]
+            i += 1
+        rel = cmd.islower()
+        k = cmd.upper()
+        if k == "Z":
+            if cur:
+                subs.append((cur, True))
+            cur, x, y = None, sx, sy
+            continue
+        if k == "M":
+            a, b = num(2)
+            x, y = (x + a, y + b) if rel else (a, b)
+            sx, sy = x, y
+            if cur:
+                subs.append((cur, False))
+            cur = [(x, y)]
+            cmd = "l" if rel else "L"
+            continue
+        if cur is None:
+            cur = [(x, y)]
+        if k == "L":
+            a, b = num(2)
+            x, y = (x + a, y + b) if rel else (a, b)
+            cur.append((x, y))
+        elif k == "H":
+            (a,) = num(1)
+            x = x + a if rel else a
+            cur.append((x, y))
+        elif k == "V":
+            (a,) = num(1)
+            y = y + a if rel else a
+            cur.append((x, y))
+        elif k == "C":
+            v = num(6)
+            if rel:
+                v = [v[j] + (x if j % 2 == 0 else y) for j in range(6)]
+            (x1, y1, x2, y2, x3, y3) = v
+            for j in range(1, 25):
+                t = j / 24
+                u = 1 - t
+                cur.append((u**3 * x + 3 * u * u * t * x1 + 3 * u * t * t * x2 + t**3 * x3,
+                            u**3 * y + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t**3 * y3))
+            x, y = x3, y3
+        elif k == "A":
+            rx, ry, rot, fa, fs, a, b = num(7)
+            ex, ey = (x + a, y + b) if rel else (a, b)
+            cur += arc_points(x, y, rx, ry, rot, int(fa), int(fs), ex, ey)
+            x, y = ex, ey
+    if cur:
+        subs.append((cur, False))
+    return subs
+
+
+def scale_pts(pts):
+    return [(px * SS, py * SS) for px, py in pts]
+
+
+def paint(canvas, el, default_fill=True):
+    """Draws one <path>/<rect> element's fill and stroke into the canvas (all black in these files)."""
+    if el.tag.endswith("rect"):
+        x, y, w, h = (float(el.get(k)) for k in ("x", "y", "width", "height"))
+        subs = [([(x, y), (x + w, y), (x + w, y + h), (x, y + h)], True)]
+    else:
+        subs = parse_path(el.get("d"))
+    if el.get("fill", "#000" if default_fill else "none") != "none":
+        canvas.polygon([scale_pts(p) for p, _ in subs])
+    if el.get("stroke") and el.get("stroke") != "none":
+        w = float(el.get("stroke-width", 1)) * SS
+        for pts, closed in subs:
+            canvas.stroke(scale_pts(pts), w, closed, el.get("stroke-linecap") == "round")
+
+
+def render_svg(path):
+    """The 256x256 vector mark as a coverage master (list of row ints)."""
+    root = ET.parse(path).getroot()
+    q = lambda e: e.tag.split("}")[1]
+    masks = {}
+    for m in root.iter("{http://www.w3.org/2000/svg}mask"):
+        cv = Canvas()
+        for el in list(m)[1:]:  # first child: the white backdrop
+            paint(cv, el)
+        masks[m.get("id")] = cv
+    total = Canvas()
+    full = (1 << total.n) - 1
+    for g in root.findall("{http://www.w3.org/2000/svg}g"):
+        cv = Canvas()
+        for el in g:
+            paint(cv, el)
+        hole = masks[re.search(r"#(\w+)", g.get("mask")).group(1)]
+        for y in range(total.n):
+            total.rows[y] |= cv.rows[y] & ~hole.rows[y] & full
+    return total.rows
+
+
+def downsample(rows, size, rgb):
+    """Box-filters the 1536 master to size x size RGBA (straight alpha)."""
+    n = len(rows)
+    assert n % size == 0, size
+    b = n // size
+    block = (1 << b) - 1
+    px = bytearray(size * size * 4)
+    for oy in range(size):
+        sub = rows[oy * b:(oy + 1) * b]
+        for ox in range(size):
+            cnt = sum(((r >> (ox * b)) & block).bit_count() for r in sub)
+            if cnt:
+                o = (oy * size + ox) * 4
+                px[o:o + 4] = bytes((*rgb, round(255 * cnt / (b * b))))
+    return png(size, size, px)
+
+
+# ---- build / check -----------------------------------------------------------------------------------------
+def outputs():
+    mark_rows = render_svg(LOGO / "zookeepr-mark.svg")
+    mark16 = grid16(LOGO / "zookeepr-mark-16.svg")
+    tray16 = grid16(LOGO / "zookeepr-tray-16.svg")
+    out = {}
+    def mark(size):
+        return grid_png(mark16, (0, 0, 0)) if size == 16 else downsample(mark_rows, size, (0, 0, 0))
+    for s in HICOLOR:
+        out[f"hicolor/{s}x{s}/apps/zookeepr.png"] = mark(s)
+    out["hicolor/scalable/apps/zookeepr.svg"] = (LOGO / "zookeepr-mark.svg").read_bytes()
+    out["zookeepr.ico"] = ico([(s, mark(s)) for s in ICO_SIZES])
+    out["tray-dark.png"] = grid_png(tray16, (255, 255, 255))   # white, for dark taskbars
+    out["tray-light.png"] = grid_png(tray16, (0, 0, 0))        # black, for light taskbars
+    out["zookeepr-toast.png"] = toast_png(tray16)
+    out["zookeepr-512.png"] = downsample(mark_rows, 512, (0, 0, 0))  # README
+    return out
+
+
+def build():
+    for rel, data in outputs().items():
+        p = OUT / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(data)
+    print(f"wrote {sum(1 for p in OUT.rglob('*') if p.is_file())} files under assets/icons")
+
+
+def check():
+    bad = []
+    want = outputs()
+    for rel, data in want.items():
+        p = OUT / rel
+        if not p.is_file():
+            bad.append(f"missing {rel}")
+        elif p.read_bytes() != data:
+            bad.append(f"stale {rel} (run just icons)")
+    extra = {str(p.relative_to(OUT)) for p in OUT.rglob("*") if p.is_file()} - set(want)
+    bad += [f"unexpected {e}" for e in sorted(extra)]
+    for rel in want:
+        p = OUT / rel
+        if rel.endswith(".png") and p.is_file():
+            dims = png_size(p.read_bytes())
+            m = re.search(r"(\d+)x\1/", rel)
+            exp = {"tray-dark.png": (16, 16), "tray-light.png": (16, 16), "zookeepr-toast.png": (TOAST_PX,) * 2,
+                   "zookeepr-512.png": (512, 512)}.get(rel, (int(m.group(1)),) * 2 if m else None)
+            if dims != exp:
+                bad.append(f"{rel}: size {dims}, want {exp}")
+    ic = OUT / "zookeepr.ico"
+    if ic.is_file():
+        d = ic.read_bytes()
+        count = struct.unpack("<H", d[4:6])[0]
+        sizes = sorted((d[6 + 16 * i] or 256) for i in range(count))
+        if sizes != ICO_SIZES:
+            bad.append(f"zookeepr.ico sizes {sizes}, want {ICO_SIZES}")
+    if bad:
+        print("\n".join(bad), file=sys.stderr)
+        sys.exit(1)
+    print("icons ok")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2 or sys.argv[1] not in ("build", "check"):
+        sys.exit("usage: ci/icons.py build|check")
+    build() if sys.argv[1] == "build" else check()

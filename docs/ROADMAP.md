@@ -394,7 +394,7 @@ first output of M5.B1 (`release.yml`) and M5.B2 (`install.ps1`/`install.sh`), pu
 - [ ] **M5.B2** Install scripts (M) ⟵ B1, B5: `install.ps1` (verify SHA256SUMS, expand to `%LOCALAPPDATA%\Programs\zookeepr`, Start-menu shortcut with the matching toast AUMID, refuse while running, `-AddToPath` opt-in, uninstall with `-Purge`); `install.sh` (`~/.local/share/zookeepr`, opt-in `~/.local/bin` symlinks) + `.desktop` and hicolor icons. [ar, D55]
 - [x] **M5.B3** Notices final (S): libghostty-vt bundled Zig deps from `deps/libghostty-vt.txt`, ConPTY MIT + NOTICE, Herdr-derived files list, GPUI, fonts (licence cleared in M0.B9); check whether Wayland-only distros need `dlopen` of `libxkbcommon-x11`. [tc, us, ar, D28]
 - [ ] **M5.B4** UI smoke (M): `zookeepr-app --smoke` renders one frame and exits 0; CI runs it under headless weston/Xvfb, in the clean Ubuntu 22.04 smoke job, and on the Windows runner. [ar, D18]
-- [ ] **M5.B5** Icon assets (M): from the chosen marks (D28a), produce the following, with every 16 px size taken from the hand-drawn pixel SVGs:
+- [x] **M5.B5** Icon assets (M): from the chosen marks (D28a), produce the following, with every 16 px size taken from the hand-drawn pixel SVGs:
   - **"On the terminal"** (`docs/mockups/logo/zookeepr-mark*.svg`): app icon ICO 16–256, Start-menu and `.desktop` hicolor PNGs, README image.
   - **"Huddle"** (`zookeepr-tray*.svg`): tray icons (white for dark taskbars, black for light), and the toast app icon referenced by the AUMID shortcut.
 

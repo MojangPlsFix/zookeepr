@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `THIRD-PARTY-NOTICES` now names libghostty-vt's bundled Zig packages and vendored simdutf, the ConPTY notices, the
   fonts, GPUI and the files derived from Herdr, with their licence texts in `licenses/libghostty-vt-deps/`;
   `just licenses-check` verifies the Herdr list against the file headers.
+- Icon assets under `assets/icons/` (`zookeepr.ico` 16–256, the Linux hicolor PNGs and SVG, the tray, toast and README images), generated from the logo SVGs by `just icons` with every 16 px size taken from the hand-drawn pixel SVGs; `just icons-check` verifies them. `zookeepr-app.exe` embeds the icon, and the toast image is now the shipped 256 px asset.
 - The rail shows the selected environment's usage: each provider's icon over its most constrained percentage, in
   the warning colour from 80 % and the error colour from 90 %, with a tooltip naming its windows; a provider in
   error shows its icon alone and the tooltip says why. Clicking a usage button (or Enter on it) opens the usage
