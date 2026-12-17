@@ -20,6 +20,7 @@
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 use std::io::{BufRead as _, StdoutLock, Write as _};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -57,6 +58,8 @@ const POLL: Duration = Duration::from_millis(10);
 /// The most ready work one settle runs: a frame at `motion.max_fps` (60). A real event loop handles input between
 /// tasks; running until parked instead would hold every request behind an output flood that never parks.
 const TURN: Duration = Duration::from_millis(16);
+/// The least ready work a turn runs before a waiting request cuts it short: half a frame.
+const INPUT_SHARE: Duration = Duration::from_millis(8);
 /// Lines of mirror text a query reports.
 const SCREEN_LINES: usize = 200;
 
@@ -106,11 +109,9 @@ pub fn run(background: bool) -> ! {
         }
     }));
     let envs = config.environments(window::native_launch());
-    let lines = read_stdin();
-
-    let mut driver = Driver::start(backend, background, loaded, envs, config);
+    let mut driver = Driver::start(backend, background, loaded, envs, config, read_stdin());
     driver.say(&event("ready", json!({"pid": std::process::id()})));
-    let reason = driver.serve(&lines);
+    let reason = driver.serve();
     driver.say(&event("exit", json!({"reason": reason})));
     drop(driver);
     drop(lock);
@@ -217,6 +218,11 @@ struct Driver {
     thief: Rc<Cell<Option<AnyWindowHandle>>>,
     platform_log: Rc<RefCell<Vec<Value>>>,
     out: StdoutLock<'static>,
+    /// Request lines from stdin, and those already taken off it while a turn of work was cut short for them.
+    lines: Receiver<String>,
+    waiting: VecDeque<String>,
+    /// Work ran since the last draw: the recorded `ui_id`s may not show the state a query reports.
+    undrawn: bool,
 }
 
 impl Driver {
@@ -230,6 +236,7 @@ impl Driver {
         )>,
         envs: Vec<crate::conn::env::EnvSpec>,
         config: AppConfig,
+        lines: Receiver<String>,
     ) -> Driver {
         let mut cx = context(backend);
         cx.allow_parking();
@@ -282,6 +289,9 @@ impl Driver {
             thief: Rc::default(),
             platform_log: Rc::default(),
             out: std::io::stdout().lock(),
+            lines,
+            waiting: VecDeque::new(),
+            undrawn: true,
         };
         driver.log(json!({"tray": "icon_shown"}));
         driver.pump();
@@ -297,14 +307,31 @@ impl Driver {
         self.platform_log.borrow_mut().push(entry);
     }
 
+    /// Whether a request line is waiting; one taken off the channel to find out is kept for [`Driver::next_line`].
+    fn request_waiting(&mut self) -> bool {
+        if self.waiting.is_empty()
+            && let Ok(line) = self.lines.try_recv()
+        {
+            self.waiting.push_back(line);
+        }
+        !self.waiting.is_empty()
+    }
+
+    fn next_line(&mut self) -> Result<String, TryRecvError> {
+        match self.waiting.pop_front() {
+            Some(line) => Ok(line),
+            None => self.lines.try_recv(),
+        }
+    }
+
     /// Serves requests until the app quits or stdin closes; returns why.
-    fn serve(&mut self, lines: &Receiver<String>) -> &'static str {
+    fn serve(&mut self) -> &'static str {
         loop {
             let busy = self.pump();
             if self.exiting() {
                 return "quit";
             }
-            match lines.try_recv() {
+            match self.next_line() {
                 Ok(line) => {
                     let reply = self.handle(&line);
                     self.say(&reply);
@@ -324,6 +351,10 @@ impl Driver {
         if let Request::Wait { predicate, deadline_ms } = &request {
             return self.wait(seq, predicate, Duration::from_millis(*deadline_ms));
         }
+        // Input, clicks and actions change the state at once, without a turn of work.
+        if !matches!(request, Request::Query) {
+            self.undrawn = true;
+        }
         match self.perform(request) {
             Ok(result) => reply_ok(seq, result),
             Err(e) => reply_err(Some(seq), &e, None),
@@ -334,12 +365,19 @@ impl Driver {
         match request {
             Request::Keys { keys } => {
                 let window = self.need_window()?;
+                let mut first = true;
                 for chord in keys.split_whitespace() {
                     let keystroke =
                         Keystroke::parse_with_os(chord, host_os()).map_err(|e| format!("keystroke {chord:?}: {e}"))?;
+                    // The chord before the next one is handled and drawn: focus and key contexts come from the frame.
+                    if !first {
+                        self.pump();
+                    }
+                    first = false;
                     self.dispatch_key(window, keystroke)?;
-                    self.pump();
                 }
+                // The reply does not wait for a turn of work: the next request's turn handles what the keys started,
+                // as a real event loop handles input before its queued work.
                 Ok(Value::Null)
             }
             Request::Type { text } => {
@@ -503,8 +541,18 @@ impl Driver {
 
     fn wait(&mut self, seq: u64, predicate: &Predicate, deadline: Duration) -> String {
         let start = Instant::now();
+        // The turn before this request ran (`serve`): a predicate that already holds is answered at once, with a frame
+        // of the state it holds in (the reply's `ui_id`s).
+        let mut first = true;
         loop {
-            self.pump();
+            if !first {
+                self.pump();
+            } else if self.undrawn
+                && let Some(window) = self.window()
+            {
+                self.draw(window);
+            }
+            first = false;
             let state = self.query();
             if predicate.holds(&state) {
                 return reply_ok(seq, state);
@@ -549,11 +597,16 @@ impl Driver {
         let executor = self.cx.background_executor().clone();
         let Some(dispatcher) = executor.dispatcher().as_test() else {
             self.cx.run_until_parked();
+            self.undrawn = true;
             return false;
         };
         let start = Instant::now();
         while dispatcher.tick(false) {
-            if start.elapsed() >= TURN {
+            self.undrawn = true;
+            // Input first: once the turn had its share, a waiting request ends it (the work left stays queued for
+            // the next one). The share keeps output flowing while requests come back to back.
+            let ran = start.elapsed();
+            if ran >= TURN || (ran >= INPUT_SHARE && self.request_waiting()) {
                 return true;
             }
         }
@@ -598,6 +651,7 @@ impl Driver {
         });
         if let Ok(ids) = drawn {
             self.ids = ids;
+            self.undrawn = false;
         }
     }
 
