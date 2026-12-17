@@ -291,16 +291,28 @@ pub fn screen_lines(text: &str) -> Vec<String> {
     lines
 }
 
-/// One `$.tabs[]` entry. `mirror` is the tab's grid paint count and mirror text while it has a mirror (the
-/// visible tab and the LRU-attached hidden ones): a hidden tab keeps parsing, so its `screen` moves, while its
-/// `paints` stays until it is shown (AC-TERM-09).
-pub fn tab_entry(id: &str, title: Option<&str>, active: bool, mirror: Option<(u64, &str)>) -> Value {
+/// What a tab's mirror tells the query.
+#[derive(Clone, Copy, Debug)]
+pub struct MirrorFacts<'a> {
+    /// Grid paints so far.
+    pub paints: u64,
+    /// It holds a render state: false once freed after 10 s hidden (AC-PERF-12), until its next paint.
+    pub render: bool,
+    /// The mirror's text.
+    pub text: &'a str,
+}
+
+/// One `$.tabs[]` entry. `mirror` is present while the tab has a mirror (the visible tab and the LRU-attached
+/// hidden ones): a hidden tab keeps parsing, so its `screen` moves, while its `paints` stays until it is shown
+/// (AC-TERM-09) and its `render` turns false once it has been hidden for 10 s (AC-PERF-12).
+pub fn tab_entry(id: &str, title: Option<&str>, active: bool, mirror: Option<MirrorFacts<'_>>) -> Value {
     json!({
         "id": id,
         "title": title,
         "active": active,
-        "paints": mirror.map(|(paints, _)| paints),
-        "screen": mirror.map(|(_, text)| screen_lines(text)),
+        "paints": mirror.map(|m| m.paints),
+        "render": mirror.map(|m| m.render),
+        "screen": mirror.map(|m| screen_lines(m.text)),
     })
 }
 
@@ -655,12 +667,34 @@ mod tests {
     #[test]
     fn tab_entries() {
         assert_eq!(
-            tab_entry("t1", Some("bash"), true, Some((7, "$ ls  \nfile\n\n"))),
-            json!({"id": "t1", "title": "bash", "active": true, "paints": 7, "screen": ["$ ls", "file"]})
+            tab_entry(
+                "t1",
+                Some("bash"),
+                true,
+                Some(MirrorFacts {
+                    paints: 7,
+                    render: true,
+                    text: "$ ls  \nfile\n\n"
+                })
+            ),
+            json!({"id": "t1", "title": "bash", "active": true, "paints": 7, "render": true, "screen": ["$ ls", "file"]})
+        );
+        assert_eq!(
+            tab_entry(
+                "t2",
+                None,
+                false,
+                Some(MirrorFacts {
+                    paints: 3,
+                    render: false,
+                    text: "x"
+                })
+            )["render"],
+            json!(false)
         );
         assert_eq!(
             tab_entry("pending:0:1", None, false, None),
-            json!({"id": "pending:0:1", "title": null, "active": false, "paints": null, "screen": null})
+            json!({"id": "pending:0:1", "title": null, "active": false, "paints": null, "render": null, "screen": null})
         );
     }
 

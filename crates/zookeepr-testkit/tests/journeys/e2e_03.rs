@@ -347,8 +347,9 @@ zk_journey! {
 
         j.step(
             "window open: with the app's mirror attached the probe still gets one reply each; titles coalesce; \
-             the LRU-hidden tab parses but does not paint",
-            &["AC-VT-13", "AC-VT-17", "AC-TERM-09"],
+             the LRU-hidden tab parses but does not paint, frees its render state after 10 s hidden and comes \
+             back intact",
+            &["AC-VT-13", "AC-VT-17", "AC-TERM-09", "AC-PERF-12"],
             || {
                 let hidden = |state: &serde_json::Value| {
                     state["tabs"]
@@ -381,6 +382,26 @@ zk_journey! {
                 });
                 assert_eq!(hidden(&state)["paints"], json!(before), "a hidden tab issues no paint calls: {state:#}");
 
+                // AC-PERF-12: hidden for more than 10 s, the tab frees its render state; it stays attached and its
+                // mirror keeps what it parsed.
+                app.advance(Duration::from_secs(11));
+                let state = app.query();
+                assert_eq!(hidden(&state)["render"], false, "hidden 11 s, the render state is freed: {state:#}");
+                assert_eq!(hidden(&state)["paints"], json!(before), "{state:#}");
+                assert!(
+                    hidden(&state)["screen"]
+                        .as_array()
+                        .is_some_and(|lines| lines.contains(&json!("zk-lru-out"))),
+                    "the mirror keeps its screen: {state:#}"
+                );
+                assert!(
+                    state["facts"]["envs"][0]["attached"]
+                        .as_array()
+                        .is_some_and(|ids| ids.contains(&json!(tab))),
+                    "the tab stays attached (D8): {state:#}"
+                );
+
+                // The probe reads this key and exits: its tab closes and `tab` is shown again.
                 app.type_text("x");
                 assert_eq!(assert_probe_passed(&out), colours, "the same display facts, window open or closed");
 
@@ -416,6 +437,19 @@ zk_journey! {
                 let shown = app.wait(json!({"path": "$.screen", "contains": "zk-lru-out"}));
                 let after = hidden(&shown)["paints"].as_u64().unwrap_or(0);
                 assert!(after > before, "shown, the tab paints again ({before} → {after}): {shown:#}");
+                // AC-PERF-12: with a fresh render state, its screen and the scrollback above it are the core's.
+                assert_eq!(hidden(&shown)["render"], true, "shown, the tab renders again: {shown:#}");
+                let core = cli.read(&tab, 200);
+                let mut lines: Vec<String> = core["text"]
+                    .as_str()
+                    .expect("text")
+                    .lines()
+                    .map(|l| l.trim_end().to_owned())
+                    .collect();
+                while lines.last().is_some_and(String::is_empty) {
+                    lines.pop();
+                }
+                assert_eq!(shown["screen"], json!(lines), "screen and scrollback come back intact: {shown:#}");
             },
         );
 

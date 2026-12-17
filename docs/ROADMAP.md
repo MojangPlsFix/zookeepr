@@ -382,7 +382,7 @@ first output of M5.B1 (`release.yml`) and M5.B2 (`install.ps1`/`install.sh`), pu
 - [ ] **M5.X1** E2E release tier (M) ⟵ M3.X4, M4.X1, D1: completes the journey suite built in M1.X9, M2.X1, M2.X4, M3.X4 and M4.X1 instead of a separate real-PTY suite: E2E-06 with the guarded `restart_if_idle` steps (busy with live terminals, silent restart when idle, a concurrent spawn never killed, a pending resume blocks it, a mismatched-protocol core stopped through the envelope), the full tier on every platform column (E2E-13 complete, E2E-14 at 100 MB, E2E-15, the WSL journeys), and every criterion `just e2e-coverage` reports as skipped on all gating jobs. [cd, testing/E2E.md §3, §7]
 
 ### Terminal
-- [ ] **M5.T1** Memory/perf (S): free RenderState for tabs hidden > 10 s; ConPTY rows = visible rows; drop GPU/atlas resources of hidden tabs. [tc, OA-D16]
+- [x] **M5.T1** Memory/perf (S): free RenderState for tabs hidden > 10 s; ConPTY rows = visible rows; drop GPU/atlas resources of hidden tabs. (Done: a hidden view drops its shaped grid rows at once and its render state after 10 s on the scheduler clock, AC-PERF-12 in the UI suite and E2E-03 step 5; ConPTY was already created and resized at the visible grid, now pinned by `conpty_rows_are_the_visible_rows` in `pty_windows.rs`; the glyph atlas is per window and shared by the tabs, so it goes with the window, AC-TRAY-01; hidden-tab memory 3.9 MB → 0.06–0.10 MB in `docs/perf.md`.) [tc, OA-D16]
 
 ### UI
 - [ ] **M5.U3** Accessibility pass (M) ⟵ M0.S7: WCAG AA text contrast, visible 1 px focus rings, keyboard access to all controls, non-colour status cues, adjustable UI and terminal zoom, reduced motion and accessible names where supported; document GPUI screen-reader limitations and test supported paths. [D30a]

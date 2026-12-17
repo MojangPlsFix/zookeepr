@@ -50,8 +50,8 @@ use crate::vm::attention::{Route, Toast, windows_route};
 use crate::vm::close::{QuitProgress, TrayCommand, TrayHost};
 use crate::vm::config::Section;
 use crate::vm::e2e_control::{
-    Backend, KEYBOARD_LAYOUT, Layout, Predicate, Request, TEST_ENVS, TestEnv, ToastOp, TrayItem, WindowOp, centre,
-    event, keyboard_layout, parse, phase_name, reply_err, reply_ok, screen_lines, tab_entry, test_envs,
+    Backend, KEYBOARD_LAYOUT, Layout, MirrorFacts, Predicate, Request, TEST_ENVS, TestEnv, ToastOp, TrayItem, WindowOp,
+    centre, event, keyboard_layout, parse, phase_name, reply_err, reply_ok, screen_lines, tab_entry, test_envs,
 };
 use crate::vm::rail::Distro;
 use crate::vm::tray::{MENU, MenuItem};

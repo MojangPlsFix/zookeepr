@@ -592,6 +592,7 @@ Each is a base scenario plus a delta. Counts, ids and values are those of the sc
 | AC-PERF-09 | While a visible tab receives the 100 MB flood the UI keeps ≥ `limits.ui_fps_during_flood` fps, and during auto-resume of 6 agents no UI frame exceeds `limits.resume_max_frame_ms` (release `just perf`, recorded as AC-BUD-12 and AC-BUD-17). | `c3-main` | bench | PLAN §Performance budgets | M5 |
 | AC-PERF-10 | Full 200×60 redraw sustains ≥ `limits.software_redraw_fps_p5` fps (p5) on WARP and llvmpipe, on the `s-gate-grid` window, which holds all 60 rows of `metrics.terminal.cell_height` px (release `just perf`, recorded as AC-BUD-15). | `s-gate-grid` | bench | D25, M0.S3 | M1 |
 | AC-PERF-11 | The UI suite runs each test within `limits.max_test_ms` and the whole suite within `limits.suite_budget_s`. `bench` checks (AC-PERF-05 real part, AC-PERF-06, AC-PERF-07, AC-PERF-09, AC-PERF-10, the secondary checks of AC-TOK-16 and AC-TRAY-01) are `#[ignore]` in the suite and do not count. | all mockup scenarios except `f3-tray-toast` | perf | ROADMAP Conventions (test rule) | M1 |
+| AC-PERF-12 | Hidden tabs hold no paint resources: a hidden tab keeps no shaped grid rows, and once hidden for more than 10 s (fake clock) it frees its render state while its mirror keeps parsing. Shown again, it paints the screen it showed before it was hidden, with its scrollback intact; a show within the 10 s keeps the render state. The attach budget is unchanged (visible tab plus an LRU of `limits.lru_attached_tabs`). | `c3-main` | perf | D8, OA-D16, M5.T1 | M5 |
 
 ### COPY · Copy
 
@@ -818,15 +819,17 @@ Criteria whose scenario is "all mockup scenarios" count for every PNG except `f3
 | KEY | 7 | 4 | 3 | 0 | 0 | 14 | 1 |
 | A11Y | 3 | 0 | 1 | 0 | 7 | 11 | 0 |
 | STATE | 17 | 2 | 4 | 0 | 2 | 25 | 1 |
-| PERF | 6 | 1 | 3 | 0 | 1 | 11 | 0 |
+| PERF | 6 | 1 | 3 | 0 | 2 | 12 | 0 |
 | COPY | 9 | 2 | 2 | 1 | 0 | 14 | 0 |
-| **All** | 133 | 98 | 78 | 27 | 20 | 356 | 9 |
+| **All** | 133 | 98 | 78 | 27 | 21 | 357 | 9 |
 
 New in the 2026-12-14 fix-up (appended; no existing ID renumbered): AC-TYPE-15, AC-RAIL-18–21, AC-PANEL-32–41, AC-TABS-20–21, AC-STAT-15, AC-PAL-24–25, AC-MODAL-38, AC-TRAY-26, AC-KEY-15, AC-STATE-22–25, AC-COPY-13–14. Each "Split from" note names the criterion whose later-milestone part it carries.
 
-Counts are active criteria by milestone; withdrawn criteria are counted only in the last column. Total of IDs: 365 (356 active, 9 withdrawn).
+Counts are active criteria by milestone; withdrawn criteria are counted only in the last column. Total of IDs: 366 (357 active, 9 withdrawn).
 
 Scope review (2026-12-14), no ID renumbered. Withdrawn: AC-TOK-13, AC-TABS-11, AC-STAT-11, AC-USAGE-12, AC-PAL-20, AC-TRAY-22, AC-KEY-09, AC-STATE-19. New, appended: AC-RAIL-22, AC-TREE-24, AC-TABS-22, AC-TABS-23, AC-TABS-24, AC-STAT-16, AC-PAL-26, AC-STATE-26.
+
+New with M5.T1 (2026-12-17), appended: AC-PERF-12.
 Amended in place: AC-TABS-07, AC-TABS-14, AC-TABS-16, AC-TABS-21, AC-TERM-10, AC-PAL-09, AC-PAL-12, AC-PANEL-20, AC-PANEL-34, AC-PANEL-36, AC-PANEL-37, AC-RAIL-13, AC-RAIL-15, AC-KEY-10, AC-TRAY-13, AC-TRAY-16, AC-TRAY-17, AC-TRAY-23, AC-COPY-03, AC-COPY-04.
 
 User decisions (2026-12-14), no ID renumbered. Withdrawn: AC-WT-12. New, appended: AC-PANEL-42, AC-PANEL-43, AC-TABS-25. Amended in place: AC-TOK-04, AC-TYPE-10, AC-PANEL-14, AC-PANEL-21, AC-PANEL-26, AC-TABS-21, AC-PAL-03, AC-PAL-08, AC-PAL-14, AC-WT-05 and AC-WT-06 (M3 → M2), AC-WT-10, AC-STATE-01, AC-STATE-18, AC-PERF-10, AC-COPY-14.

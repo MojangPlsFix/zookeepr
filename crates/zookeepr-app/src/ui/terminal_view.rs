@@ -11,24 +11,23 @@
 //! chords are global and never reach the program, D29 exception). `Ctrl+wheel` never scrolls: it asks the host to
 //! zoom the terminal ([`TerminalEvent::Zoom`]). Only a visible view paints; a hidden one keeps parsing (AC-TERM-09).
 //!
+//! Hidden views hold no paint resources (M5.T1, AC-PERF-12): a hide drops the grid's shaped rows at once, and a view
+//! hidden longer than `vm::attach_plan::HIDDEN_RENDER_FREE` (10 s, on the scheduler's clock) frees its render state
+//! too. Shown again, its first frame builds a fresh render state from the mirror, which never stopped parsing, so
+//! the screen and scrollback come back as they are; the attach stream is untouched (D8). The glyph atlas is the
+//! window's, shared by every tab, and goes with the window (AC-TRAY-01). Painting lives in `terminal_view/paint.rs`.
+//!
 //! Attach streams (M1.U12): [`TerminalView::begin_paint`] replaces the mirror with a fresh one at the paint's size
 //! and holds typed input; [`TerminalView::end_paint`] parses the whole paint, then sends the held input encoded
 //! against the new mirror's modes (D46, AC-PROTO-23). The mirror has no `write_pty` hook, so it never answers a
 //! query (D8, AC-PROTO-24).
 
-use std::{
-    cell::RefCell,
-    future::poll_fn,
-    rc::Rc,
-    task::Poll,
-    time::{Duration, Instant},
-};
+use std::{cell::RefCell, future::poll_fn, rc::Rc, task::Poll, time::Instant};
 
 use gpui::{
-    App, Bounds, ClipboardItem, Context, ElementInputHandler, Entity, EventEmitter, FocusHandle, Focusable,
+    App, ClipboardItem, Context, ElementInputHandler, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton as GpuiButton,
-    ParentElement as _, Pixels, Point, Render, Styled as _, Subscription, Task, TextAlign, TextRun, UnderlineStyle,
-    WeakEntity, Window, canvas, div, fill, point, px, size,
+    ParentElement as _, Pixels, Point, Render, Styled as _, Subscription, Task, WeakEntity, Window, canvas, div,
 };
 use zookeepr_vt::{
     Error, Hooks, Terminal,
@@ -39,12 +38,11 @@ use zookeepr_vt::{
 
 use crate::{
     ui::{
-        actions, fonts,
-        grid_paint::{self, GridMetrics, GridPainter, GridView},
+        actions,
+        grid_paint::{GridMetrics, GridPainter},
         theme,
     },
     vm::{
-        grid_ops::Scrollback,
         keymap::Keymap,
         metrics::{CellMetrics, TerminalFont, WheelZoom, ZoomStep},
         terminal_input::{self, Button, Drag, DrainTurn, HeldInput, InputHold, KeyRoute, Press, Stroke},
@@ -60,6 +58,7 @@ enum HeldKey {
 
 mod ime;
 mod mouse;
+mod paint;
 
 /// Where the mirror's output comes from: the attach stream's DATA (M1.U12), or bytes a test feeds.
 pub trait ByteSource: 'static {
@@ -97,7 +96,8 @@ struct Cells {
 pub struct TerminalView {
     focus: FocusHandle,
     term: Terminal,
-    render: RenderState,
+    /// `None` once freed while hidden ([`TerminalView::free_render`]); the next paint builds a fresh one.
+    render: Option<RenderState>,
     keys: KeyEncoder,
     mouse: MouseEncoder,
     source: Box<dyn ByteSource>,
@@ -128,6 +128,8 @@ pub struct TerminalView {
     pump_queued: bool,
     /// The render hold deadline a frame is scheduled for.
     hold: Option<(Instant, Task<()>)>,
+    /// While hidden: the timer that frees the render state once `HIDDEN_RENDER_FREE` has passed.
+    free_render: Option<Task<()>>,
     /// Typed input held while a paint is in progress.
     input_hold: InputHold<HeldKey>,
     /// The terminal the host's text input belongs to, shared by the host's views ([`TerminalView::set_input_owner`]).
@@ -250,7 +252,7 @@ impl TerminalView {
         Self {
             focus,
             term,
-            render,
+            render: Some(render),
             keys,
             mouse,
             source,
@@ -271,6 +273,7 @@ impl TerminalView {
             dead: false,
             pump_queued: false,
             hold: None,
+            free_render: None,
             input_hold: InputHold::default(),
             owner: None,
             _focus_subscriptions: [gained, lost],
@@ -290,7 +293,7 @@ impl TerminalView {
         self.drag = None;
         self.held.clear();
         self.wheel = 0.0;
-        self.render.invalidate();
+        self.invalidate_render();
         self.input_hold.hold();
         cx.notify();
         Ok(())
@@ -353,18 +356,6 @@ impl TerminalView {
 
     pub fn set_keymap(&mut self, keymap: Keymap) {
         self.keymap = keymap;
-    }
-
-    /// The visible tab paints; LRU-attached tabs keep parsing without painting (D8, PLAN §Rendering pipeline 4).
-    pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
-        if self.visible == visible {
-            return;
-        }
-        self.visible = visible;
-        if visible {
-            self.render.invalidate();
-            cx.notify();
-        }
     }
 
     /// The terminal font: `font` (`config [terminal] font_size` and `line_height`) at terminal zoom `zoom` (M1.U8).
@@ -634,138 +625,6 @@ impl TerminalView {
         }
         cx.notify();
     }
-
-    /// The cell geometry at `scale`, recomputed when the scale or font changed.
-    fn cells_at(&mut self, scale: f32) -> Option<Cells> {
-        let key = (scale, self.font.0, self.font.1);
-        if let Some(c) = self.cells
-            && c.key == key
-        {
-            return Some(c);
-        }
-        let metrics = CellMetrics::terminal(self.font.0, self.font.1, scale)?;
-        let (strike, strike_thickness) = terminal_input::strike_line(&metrics)?;
-        let l = |d: u32| px(d as f32 / scale);
-        let cells = Cells {
-            key,
-            metrics,
-            grid: GridMetrics {
-                cell: size(l(metrics.advance), l(metrics.height)),
-                font_size: px(metrics.size_px),
-                glyph_x: px(0.0),
-                baseline: l(metrics.baseline),
-                underline: l(metrics.underline_top),
-                underline_thickness: l(metrics.underline_thickness),
-                strike: l(strike),
-                strike_thickness: l(strike_thickness),
-            },
-        };
-        self.cells = Some(cells);
-        self.render.invalidate();
-        Some(cells)
-    }
-
-    /// Fits the mirror to `bounds` and, when visible, paints it.
-    fn paint(&mut self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        let scale = window.scale_factor();
-        let Some(c) = self.cells_at(scale) else { return };
-        let grid = terminal_input::grid_size(
-            (f32::from(bounds.size.width), f32::from(bounds.size.height)),
-            (grid_paint::PADDING_X, grid_paint::PADDING_Y),
-            (f32::from(c.grid.cell.width), f32::from(c.grid.cell.height)),
-        );
-        if grid != self.grid {
-            report(self.term.resize(grid.0, grid.1, c.metrics.advance, c.metrics.height));
-            self.grid = grid;
-            self.sink.resize(grid.0, grid.1);
-        }
-        self.origin = grid_paint::grid_origin(bounds, scale);
-        if !self.visible {
-            return;
-        }
-        let now = Instant::now();
-        let frame = match self.render.render(&mut self.term, now) {
-            Ok(frame) => frame,
-            Err(e) => return report(Err(e)),
-        };
-        self.schedule_hold(cx);
-        let (selection, scrollbar) = match (self.term.selection(), self.term.scrollbar()) {
-            (Ok(sel), Ok(sb)) => (sel, sb),
-            (Err(e), _) | (_, Err(e)) => return report(Err(e)),
-        };
-        self.painter.set_selection(
-            selection
-                .map(|sel| terminal_input::selection_spans(&sel, scrollbar.offset, self.grid))
-                .unwrap_or_default(),
-        );
-        let view = GridView {
-            focused: self.focus.is_focused(window),
-            scroll: Some(Scrollback {
-                total: scrollbar.total,
-                offset: scrollbar.offset,
-                len: scrollbar.len,
-            }),
-        };
-        self.painter.paint_grid(bounds, &frame, &c.grid, view, window, cx);
-        if let (Some(text), Some((x, y))) = (self.marked.as_deref(), frame.cursor.position) {
-            let at = self.origin + point(c.grid.cell.width * f32::from(x), c.grid.cell.height * f32::from(y));
-            let (fg, bg) = (hsla(frame.colors.foreground), hsla(frame.colors.background));
-            paint_preedit(text, at, &c.grid, fg, bg, window, cx);
-        }
-        self.paints += 1;
-    }
-
-    /// A frame at the end of a render hold, so held output shows without more bytes (PLAN §Rendering pipeline 2).
-    fn schedule_hold(&mut self, cx: &mut Context<Self>) {
-        let deadline = self.render.hold_deadline();
-        if self.hold.as_ref().map(|(d, _)| *d) == deadline {
-            return;
-        }
-        self.hold = deadline.map(|deadline| {
-            let wait = deadline.saturating_duration_since(Instant::now()) + Duration::from_millis(1);
-            let task = cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(wait).await;
-                let _ = this.update(cx, |this, cx| {
-                    this.hold = None;
-                    cx.notify();
-                });
-            });
-            (deadline, task)
-        });
-    }
-}
-
-/// IME preedit over the cursor: the composition on the terminal background, underlined.
-fn paint_preedit(
-    text: &str,
-    at: Point<Pixels>,
-    m: &GridMetrics,
-    fg: gpui::Hsla,
-    bg: gpui::Hsla,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let run = TextRun {
-        len: text.len(),
-        font: fonts::mono_font(false),
-        color: fg,
-        background_color: None,
-        underline: Some(UnderlineStyle {
-            thickness: m.underline_thickness,
-            color: Some(fg),
-            wavy: false,
-        }),
-        strikethrough: None,
-    };
-    let line = window
-        .text_system()
-        .shape_line(text.to_owned().into(), m.font_size, &[run], None);
-    let cells = (f32::from(line.width) / f32::from(m.cell.width)).ceil().max(1.0);
-    window.paint_quad(fill(Bounds::new(at, size(m.cell.width * cells, m.cell.height)), bg));
-    let gpui_baseline = (m.cell.height - line.ascent - line.descent) / 2.0 + line.ascent;
-    let origin = at + point(m.glyph_x, m.baseline - gpui_baseline);
-    // A paint error only means the glyphs could not be rasterised this frame; the next frame tries again.
-    let _ = line.paint(origin, m.cell.height, TextAlign::Left, None, window, cx);
 }
 
 impl Focusable for TerminalView {

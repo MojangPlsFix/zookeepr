@@ -2,8 +2,8 @@
 //! `PATHEXT` gets hostile arguments literally (BatBadBut), Ctrl+C is the byte `0x03`, a kill closes the console and
 //! terminates the job, the kill-on-close job ends what a terminal left behind, the exit waits for the final output
 //! but not for a descendant holding the console, the foreground (also a child that left the job), and
-//! `terminal.new` + `terminal.attach` through `term::registry`. Each test uses its own temp dir; waits poll in 5 ms
-//! steps up to a deadline.
+//! `terminal.new` + `terminal.attach` through `term::registry`, and the console buffer is exactly the visible grid
+//! (M5.T1). Each test uses its own temp dir; waits poll in 5 ms steps up to a deadline.
 #![cfg(windows)]
 
 use std::ffi::OsString;
@@ -19,7 +19,7 @@ use zookeepr::pty::{Exit, Pty, Size, Spawn};
 use zookeepr::term::registry::Terminals;
 use zookeepr::term::{Facts, Host, Records};
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
-use zookeepr_proto::frame::{Frame, Kind, Origin, read_frame};
+use zookeepr_proto::frame::{Frame, Kind, Origin, SizeMsg, read_frame};
 use zookeepr_proto::handshake::{Persistence, Role};
 use zookeepr_proto::model::{AgentStatus, Creator, EnvId, EnvPath, TermId, TermState, TerminalRec};
 use zookeepr_proto::msg::{EventBody, Settings, TerminalAttach, TerminalNew, TerminalRead, TerminalTarget};
@@ -815,32 +815,26 @@ fn a_sessions_last_mark_comes_before_its_exit_every_time() {
     }
 }
 
-/// `terminal.new` with the app's grid: pwsh's very first look at its window (`$Host.UI.RawUI.WindowSize`, read
-/// before anything could resize it) already gives that size, from the ConPTY created at it.
+/// ConPTY rows = visible rows (M5.T1): the pseudo console's screen buffer is exactly the grid the app shows, never
+/// taller (conhost repaints every row it holds), and the daemon's VT has the same size: at spawn, where pwsh's very
+/// first look at its window (read before anything could resize it) already gives `terminal.new`'s grid, at the
+/// owner's attach and after each `RESIZE`. pwsh reports its window and buffer size on every line it reads.
 #[test]
-fn pwsh_starts_at_the_requested_grid() {
+fn conpty_rows_are_the_visible_rows() {
     let temp = Temp::new();
     let terms = terminals(&temp);
-    let script =
-        "$s = $Host.UI.RawUI.WindowSize; Write-Output ('zk-size=' + $s.Width + 'x' + $s.Height); Start-Sleep 30";
-    let info = terms
-        .create(
-            TerminalNew {
-                cwd: Some(temp.path().to_string_lossy().into_owned()),
-                argv: ["pwsh", "-NoLogo", "-NoProfile", "-Command", script]
-                    .iter()
-                    .map(|arg| (*arg).to_owned())
-                    .collect(),
-                cols: Some(101),
-                rows: Some(33),
-                ..TerminalNew::default()
-            },
-            Creator::App,
-            &Settings::default(),
-            None,
-        )
-        .unwrap();
-    let id = info.id;
+    let script = "$p = { $w = $Host.UI.RawUI.WindowSize; $b = $Host.UI.RawUI.BufferSize; \
+                  Write-Output ('zk-rows=' + $w.Width + 'x' + $w.Height + '/' + $b.Width + 'x' + $b.Height) }; \
+                  & $p; while ($null -ne [Console]::ReadLine()) { & $p }";
+    let argv = ["pwsh", "-NoLogo", "-NoProfile", "-Command", script];
+    let new = TerminalNew {
+        cwd: Some(temp.path().to_string_lossy().into_owned()),
+        argv: argv.iter().map(|arg| (*arg).to_owned()).collect(),
+        cols: Some(101),
+        rows: Some(33),
+        ..TerminalNew::default()
+    };
+    let id = terms.create(new, Creator::App, &Settings::default(), None).unwrap().id;
     let read = || {
         terms
             .read(&TerminalRead {
@@ -849,9 +843,51 @@ fn pwsh_starts_at_the_requested_grid() {
             })
             .unwrap()
     };
-    eventually("pwsh's window size", || read().text.contains("zk-size="));
-    let text = read();
-    assert!(text.text.contains("zk-size=101x33"), "{}", text.text);
-    assert_eq!((text.cols, text.rows), (101, 33));
+    let sized = |cols: u16, rows: u16| {
+        let window = format!("zk-rows={cols}x{rows}/");
+        eventually(&format!("pwsh at {cols}x{rows}"), || read().text.contains(&window));
+        let text = read();
+        let buffer = format!("{window}{cols}x{rows}");
+        assert!(
+            text.text.contains(&buffer),
+            "the console buffer is the visible grid:\n{}",
+            text.text
+        );
+        assert_eq!((text.cols, text.rows), (cols, rows), "the daemon VT has the same size");
+    };
+    sized(101, 33);
+
+    let outlet = Arc::new(Collect::default());
+    let mut stream = 0;
+    let attach = TerminalAttach {
+        id: id.clone(),
+        cols: 120,
+        rows: 40,
+        owner: true,
+    };
+    terms
+        .attach(1, Some(Role::App), outlet.clone(), &attach, (8, 16), |result| {
+            stream = result.stream;
+            true
+        })
+        .unwrap();
+    eventually("the paint", || {
+        outlet.frames().iter().any(|f| f.kind() == Kind::PaintEnd)
+    });
+    let enter = || terms.frame(1, Frame::new(stream, Kind::Data, b"\r".to_vec()).unwrap(), (8, 16));
+    enter();
+    sized(120, 40);
+
+    let size = SizeMsg {
+        seq: 1,
+        cols: 90,
+        rows: 20,
+    };
+    terms.frame(1, Frame::resize(stream, size), (8, 16));
+    eventually("SIZE_APPLIED", || {
+        outlet.frames().iter().any(|f| f.kind() == Kind::SizeApplied)
+    });
+    enter();
+    sized(90, 20);
     terms.close(&TerminalTarget { id }).unwrap();
 }
