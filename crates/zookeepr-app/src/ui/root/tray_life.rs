@@ -178,7 +178,7 @@ impl RootView {
                 if selected {
                     *s.tab_wire.borrow_mut() = s.envs[env].wire().cloned();
                 }
-                let grid = s.grid.get();
+                let grid = s.attach_grid(self.font, self.ui.zoom_state().terminal);
                 s.envs[env].resync(grid);
                 self.push_hidden_views();
             }

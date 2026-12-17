@@ -1,6 +1,4 @@
-use std::cell::Cell;
 use std::collections::HashMap;
-use std::rc::Rc;
 
 use gpui::{AnyElement, AppContext as _, Context, Entity, Focusable as _, IntoElement as _, Subscription, Window};
 
@@ -33,7 +31,6 @@ impl Mirrors {
         keymap: &Keymap,
         font: TerminalFont,
         zoom: ZoomStep,
-        grid: &Rc<Cell<(u16, u16)>>,
         open: bool,
         window: &mut Window,
         cx: &mut Context<RootView>,
@@ -46,13 +43,7 @@ impl Mirrors {
             Err(e) => return eprintln!("zookeepr-app: ERROR terminal mirror: {e}"),
         };
         let port = StreamPort::new();
-        let (source, sink) = (
-            MirrorFeed(port.clone()),
-            StreamSink {
-                port: port.clone(),
-                grid: grid.clone(),
-            },
-        );
+        let (source, sink) = (MirrorFeed(port.clone()), StreamSink(port.clone()));
         let keymap = keymap.clone();
         let view = cx.new(|cx| {
             let mut view = TerminalView::with_vt(vt, Box::new(source), Box::new(sink), keymap, window, cx);

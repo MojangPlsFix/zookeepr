@@ -122,9 +122,9 @@ impl RootView {
         let Some(s) = self.session.as_mut() else { return };
         if let Some(id) = &id {
             let open = s.envs[s.selected].state.accepts_input();
-            s.mirrors.ensure(id, &keymap, font, zoom, &s.grid, open, window, cx);
+            s.mirrors.ensure(id, &keymap, font, zoom, open, window, cx);
         }
-        let grid = s.grid.get();
+        let grid = s.attach_grid(font, zoom);
         let conn = &mut s.envs[s.selected];
         // A pending tab has no terminal to attach yet: the previous tab only stops being the visible one.
         let attach = id.as_deref().filter(|id| !s.pending.contains(id));
@@ -220,24 +220,12 @@ impl RootView {
         true
     }
 
-    /// The grid a terminal view fits into the terminal area at the current terminal font and zoom (what its
-    /// attach will ask for); `None` before the area was laid out.
-    fn new_tab_grid(&self) -> Option<(u16, u16)> {
-        let (width, height, scale) = self.session.as_ref()?.area.get()?;
-        let zoom = self.ui.zoom_state().terminal;
-        let metrics = crate::vm::metrics::CellMetrics::terminal(self.font, zoom, scale)?;
-        Some(crate::vm::terminal_input::grid_size(
-            (width, height),
-            (crate::ui::grid_paint::PADDING_X, crate::ui::grid_paint::PADDING_Y),
-            (metrics.advance as f32 / scale, metrics.height as f32 / scale),
-        ))
-    }
-
     /// `terminal.new` in `cwd` behind a pending tab, selected and focused at once: keys typed before the terminal
     /// exists wait in it and go out after its first paint, never to the previous tab. False when nothing was sent.
     pub(super) fn open_tab(&mut self, cwd: Option<&str>, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let grid = self.new_tab_grid();
+        let zoom = self.ui.zoom_state().terminal;
         let Some(s) = self.session.as_mut() else { return false };
+        let grid = s.area_grid(self.font, zoom);
         let env = s.selected;
         let Some(request) = s.envs[env].new_terminal(cwd, grid) else {
             return false;

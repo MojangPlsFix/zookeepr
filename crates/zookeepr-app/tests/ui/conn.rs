@@ -102,17 +102,10 @@ fn mirror_has_no_write_pty() {
             let (tx, rx) = mpsc::channel();
             let port = StreamPort::new();
             port.borrow_mut().attached(Wire::new(tx), 3);
-            let grid = Rc::new(std::cell::Cell::new((80, 24)));
             let mut view = None;
             let notifies = Rc::new(std::cell::Cell::new(0));
             let window = Driver::open_view(&mut cx, SMALL, notifies.clone(), |window, cx| {
-                let (source, sink) = (
-                    MirrorFeed(port.clone()),
-                    StreamSink {
-                        port: port.clone(),
-                        grid: grid.clone(),
-                    },
-                );
+                let (source, sink) = (MirrorFeed(port.clone()), StreamSink(port.clone()));
                 let v = cx.new(|cx| {
                     zookeepr_app::ui::terminal_view::TerminalView::new(
                         Box::new(source),
@@ -163,10 +156,7 @@ fn sink_gates_input_while_disconnected() {
     let (tx, rx) = mpsc::channel();
     let port = StreamPort::new();
     port.borrow_mut().attached(Wire::new(tx), 1);
-    let mut sink = StreamSink {
-        port: port.clone(),
-        grid: Rc::new(std::cell::Cell::new((80, 24))),
-    };
+    let mut sink = StreamSink(port.clone());
     port.borrow_mut().set_open(false);
     sink.send(b"ls\r");
     assert_eq!(rx.try_iter().count(), 0);
@@ -587,6 +577,39 @@ fn real_daemon_core_restart_reattaches_the_visible_tab() {
     app.wait("`two` from the resumed shell", |a| {
         a.screen().is_some_and(|s| s.lines().any(|l| l.trim() == "two"))
     });
+}
+
+/// A tab shown before any terminal view fitted the window (the first one after a launch or a relaunch) attaches at
+/// the grid its view fits, not at a default 80×24: its program is not resized there and back (a shell redrawing its
+/// wrapped prompt for that round trip erased the line above it), and the core's spawn grid (`display.set`,
+/// AC-AGENT-34) is the window's at once.
+#[test]
+fn real_daemon_first_attach_asks_for_the_window_grid() {
+    let mut home = Home::new();
+    let mut app = App::open(&home);
+    app.connected(&mut home);
+    let work = add_work_project(&home.env());
+    app.wait("the project's worktree", |a| a.read(has_worktree));
+    let id = |made: serde_json::Value| made["id"].as_str().expect("terminal id").to_owned();
+    let shown = id(home.cli(&["terminal", "new", "--focus", "--cwd", &work], &[]));
+    app.wait("the shown tab's paint", |a| {
+        a.read(|r, cx| {
+            r.active_tab() == Some(shown.as_str())
+                && r.terminal_view(&shown)
+                    .is_some_and(|v| v.read(cx).paints() > 0 && !v.read(cx).input_held())
+        })
+    });
+    let fitted = app
+        .read(|r, cx| r.terminal_view(&shown).map(|v| v.read(cx).grid()))
+        .expect("the shown tab's view");
+    assert_ne!(fitted, (80, 24), "the window's grid is not the default");
+    let later = id(home.cli(&["terminal", "new", "--cwd", &work], &[]));
+    let read = home.cli(&["terminal", "read", &later], &[]);
+    assert_eq!(
+        (read["cols"].as_u64(), read["rows"].as_u64()),
+        (Some(u64::from(fitted.0)), Some(u64::from(fitted.1))),
+        "the attach reported the window's grid"
+    );
 }
 
 /// AC-TRAY-25 (with AC-CORE-38's exit): a second `zookeepr-app` in the same home finds `app.lock` held, sends

@@ -29,6 +29,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   goes away. `--timeout` is capped at 600 s.
 - A tab whose resume retries ran out shows `Could not resume` as soon as its last attempt exits; before, it showed
   an ordinary exit.
+- After the app restarts (or is relaunched after a crash), a tab's output above the prompt stays; before, the first
+  tab shown was resized to 80×24 and back, and the shell's redraw of a long prompt could erase the line above it.
+  The tab strip also no longer empties for a moment while the projects load, so the visible tab stays shown.
 - Switching to another environment and back, or clicking a notification after switching, shows the tab live again
   with its history; before, it came back as an empty screen with only a cursor that took no input. A hidden
   environment no longer keeps tabs attached.

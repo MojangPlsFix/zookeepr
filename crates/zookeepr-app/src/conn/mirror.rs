@@ -8,7 +8,7 @@
 //!
 //! [`TerminalView`]: crate::ui::terminal_view::TerminalView
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 
@@ -104,16 +104,12 @@ impl ByteSource for MirrorFeed {
     }
 }
 
-/// The view's input sink. `grid` is shared by every tab: the last size any view fitted, the size the next attach
-/// asks for.
-pub struct StreamSink {
-    pub port: Port,
-    pub grid: Rc<Cell<(u16, u16)>>,
-}
+/// The view's input sink.
+pub struct StreamSink(pub Port);
 
 impl InputSink for StreamSink {
     fn send(&mut self, bytes: &[u8]) {
-        let port = self.port.borrow();
+        let port = self.0.borrow();
         if port.open
             && let Some((wire, stream)) = &port.wire
         {
@@ -122,8 +118,7 @@ impl InputSink for StreamSink {
     }
 
     fn resize(&mut self, cols: u16, rows: u16) {
-        self.grid.set((cols, rows));
-        let mut port = self.port.borrow_mut();
+        let mut port = self.0.borrow_mut();
         if !port.owner || !port.open {
             return;
         }
@@ -183,10 +178,7 @@ mod tests {
     #[test]
     fn input_flows_only_while_open_and_attached() {
         let (port, rx) = port();
-        let mut sink = StreamSink {
-            port: port.clone(),
-            grid: Rc::new(Cell::new((80, 24))),
-        };
+        let mut sink = StreamSink(port.clone());
         sink.send(b"a");
         port.borrow_mut().set_open(false);
         sink.send(b"b");
@@ -198,17 +190,12 @@ mod tests {
         assert_eq!(sent[0].parse_payload().unwrap(), Payload::Data(b"a"));
     }
 
-    /// Only the visible attachment resizes; every fit still updates the shared grid.
+    /// Only the visible attachment resizes.
     #[test]
     fn only_the_owner_resizes() {
         let (port, rx) = port();
-        let grid = Rc::new(Cell::new((80, 24)));
-        let mut sink = StreamSink {
-            port: port.clone(),
-            grid: grid.clone(),
-        };
+        let mut sink = StreamSink(port.clone());
         sink.resize(100, 30);
-        assert_eq!(grid.get(), (100, 30));
         assert!(frames(&rx).is_empty());
         port.borrow_mut().set_owner(true);
         sink.resize(120, 40);

@@ -158,6 +158,8 @@ impl EnvConn {
                         call,
                         result: Err(err.message),
                     }],
+                    // The project list waited for this one: the tree shows the projects without their worktrees.
+                    Pending::WorktreeList { project: None } => vec![Update::Projects, Update::Failed(err.message)],
                     _ => vec![Update::Failed(err.message)],
                 };
             }
@@ -215,11 +217,13 @@ impl EnvConn {
                 self.terminals = serde_json::from_value(value).unwrap_or_default();
                 vec![Update::Terminals, Update::CloseChecked(terminal)]
             }
+            // The tree follows once the worktrees are listed too: projects without their worktrees have no current
+            // worktree, so the strip would drop every tab (and the visible one) until the worktree list arrives.
             Pending::ProjectList => {
                 self.projects = serde_json::from_value(value).unwrap_or_default();
                 self.projects.sort_by_key(|p| p.project.order);
                 self.request(WORKTREE_LIST, json!({}), Pending::WorktreeList { project: None });
-                vec![Update::Projects]
+                Vec::new()
             }
             Pending::WorktreeList { project } => {
                 let listed: Vec<Worktree> = serde_json::from_value(value).unwrap_or_default();
