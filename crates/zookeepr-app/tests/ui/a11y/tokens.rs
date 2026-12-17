@@ -1,7 +1,9 @@
 //! Token contrast computed from the spec (AC-A11Y-01, AC-A11Y-02), and the painted check that no text uses
 //! `colors.faint` (AC-A11Y-01, c3-main).
 
-use crate::harness::{Scenario, Spec, case, contrast::contrast_ratio, spec::Rgb};
+use std::collections::HashMap;
+
+use crate::harness::{Scenario, Spec, case, contrast::contrast_ratio, ids::Rect, render::Shot, spec::Rgb};
 
 fn names(key: &str) -> Vec<String> {
     Spec::get().raw["colors"][key]
@@ -59,6 +61,92 @@ fn ac_a11y_01_text_tokens_reach_text_contrast_and_no_text_is_faint() {
             assert!(!colours.is_empty(), "no painted glyphs recorded");
             let faint_glyphs = colours.iter().filter(|c| **c == faint).count();
             assert_eq!(faint_glyphs, 1, "glyphs painted in colors.faint besides the Arch icon");
+        },
+    );
+}
+
+/// Elements whose bounds hold text and nothing else drawn (no hairline, no icon), by id prefix.
+const TEXT_IDS: &[&str] = &[
+    "panel.head.name",
+    "panel.tree.header.count",
+    "panel.tree.row.name:",
+    "panel.tree.row.branch:",
+    "panel.tree.row.git:",
+    "panel.attention.row.time:",
+    "panel.agents.row.time:",
+    "tabs.tab.title:",
+    "rail.usage.value:",
+    "rail.env.badge:",
+    "palette.group:",
+    "palette.row.chord:",
+    "palette.row.end:",
+    "modal.title",
+    "modal.label:",
+];
+
+/// The run's background (the most frequent pixel of `region`) and its peak ink (the pixel of highest contrast
+/// against it), `None` when nothing but the background is painted there.
+fn ink_on_background(shot: &Shot, region: Rect) -> Option<(Rgb, Rgb)> {
+    let (x0, y0, x1, y1) = shot.device_rect(region);
+    let pixels: Vec<Rgb> = (y0..y1)
+        .flat_map(|y| (x0..x1).map(move |x| (x, y)))
+        .map(|(x, y)| shot.pixel(x, y))
+        .collect();
+    let mut counts: HashMap<Rgb, usize> = HashMap::new();
+    for p in &pixels {
+        *counts.entry(*p).or_default() += 1;
+    }
+    let bg = counts.into_iter().max_by_key(|(_, n)| *n)?.0;
+    let ink = pixels
+        .into_iter()
+        .max_by(|a, b| contrast_ratio(*a, bg).total_cmp(&contrast_ratio(*b, bg)))?;
+    (ink != bg).then_some((bg, ink))
+}
+
+/// AC-A11Y-03: in c3-main, f3-palette and c3-edit-project the peak ink of every painted text element against the
+/// background sampled under it reaches `a11y.text_contrast_min`. Content dimmed by the palette's or the modal's
+/// scrim is exempt: there only the overlay's own text is measured.
+#[test]
+fn ac_a11y_03_measured_text_contrast() {
+    case(
+        "ac_a11y_03_measured_text_contrast",
+        Some("AC-A11Y-03"),
+        "c3-main, f3-palette, c3-edit-project",
+        "a11y",
+        || {
+            let min = Spec::get().a11y.text_contrast_min;
+            for (scenario, overlay) in [
+                ("c3-main", None),
+                ("f3-palette", Some("palette.")),
+                ("c3-edit-project", Some("modal.")),
+            ] {
+                let shot = Scenario::new(scenario).render();
+                if !shot.backend.has_pixels() {
+                    return;
+                }
+                let mut measured = 0;
+                let mut bad = Vec::new();
+                for b in shot
+                    .ids
+                    .iter()
+                    .filter(|b| b.visible && b.bounds.w >= 1.0 && b.bounds.h >= 1.0)
+                {
+                    let text = TEXT_IDS.iter().any(|p| b.id.starts_with(p));
+                    if !text || overlay.is_some_and(|o| !b.id.starts_with(o)) {
+                        continue;
+                    }
+                    let Some((bg, ink)) = ink_on_background(&shot, b.bounds) else {
+                        continue;
+                    };
+                    measured += 1;
+                    let ratio = contrast_ratio(ink, bg);
+                    if ratio < min {
+                        bad.push(format!("{}: {ink} on {bg} = {ratio:.2}", b.id));
+                    }
+                }
+                assert!(measured >= 3, "{scenario}: measured only {measured} text elements");
+                assert!(bad.is_empty(), "{scenario}: text below {min}:1: {bad:#?}");
+            }
         },
     );
 }

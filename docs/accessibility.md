@@ -35,10 +35,21 @@ Computed from `docs/ui/ui-spec.toml` (WCAG 2.x relative luminance); AC-A11Y-01/0
 All chrome text pairs reach 4.5:1 (AA). `faint` (3.94:1) is for icons only and passes the 3:1 non-text minimum.
 
 The terminal palette (`[colors.ansi]`) is the program's choice of colours, not chrome text, so AC-A11Y-01 does not
-cover it. On `#000` every colour but two reaches 4.5:1: `black` #1e1e1e (1.26:1, used as a background by
-convention) and `bright_black` #6b6b6b (3.94:1). Selected terminal text sits on `input_selection` #3a3a3a, where
-`red` (3.56), `magenta` (3.86), `blue` (4.81 ok), `cyan` (4.80 ok) and `bright_black` (2.13) are low. Raising
-`bright_black` or giving the terminal selection its own token is a ui-spec decision (open).
+cover it. Selected terminal cells are filled with `input_selection` #3a3a3a under their text. The ratios below are
+computed; the proposals are the nearest values reaching 4.5:1 (open: a ui-spec decision, the spec is unchanged).
+
+| ANSI colour | on `default_bg` #000 | on selection #3a3a3a | Proposal |
+|---|---|---|---|
+| `black` #1e1e1e | 1.26 | 1.47 | none: a background colour by convention |
+| `bright_black` #6b6b6b | **3.94** | **2.13** | #757575 (4.56 on #000, still 2.47 selected); #a3a3a3 reaches 4.51 selected |
+| `red` #e06c75 | 6.57 | **3.56** | #e68991 (4.52 selected, 8.35 on #000) |
+| `magenta` #c678dd | 7.13 | **3.86** | #cd8ae1 (4.51 selected, 8.32 on #000) |
+| `blue` #61afef | 8.89 | 4.81 | — |
+| `cyan` #56b6c2 | 8.87 | 4.80 | — |
+| `green`, `yellow`, `white` | ≥ 10.42 | ≥ 5.64 | — |
+
+Alternative for the selected cells: a terminal-only selection fill #292929 keeps `red` (4.55), `magenta` (4.94),
+`blue` and `cyan` (≥ 6.1) at AA unchanged; `bright_black` #757575 on it is 3.16.
 
 ## Status without colour
 
@@ -86,7 +97,9 @@ Limitations:
 
 - `tests/ui/a11y/walk.rs`: the `s-keyboard-walk` walk, focus after every key, the ring of each stop, the
   expected id set (AC-A11Y-04, AC-A11Y-05).
-- `tests/ui/a11y/names.rs`: the AccessKit tree after activation names the controls (AC-A11Y-08).
-- `tests/ui/a11y/tokens.rs`: token contrast (AC-A11Y-01, AC-A11Y-02).
+- `tests/ui/a11y/names.rs`: the AccessKit tree after activation names the controls (AC-A11Y-08); every
+  pointer-only control has a keyboard path, a registered action or a key (AC-A11Y-06).
+- `tests/ui/a11y/tokens.rs`: token contrast (AC-A11Y-01, AC-A11Y-02) and the measured contrast of painted text
+  against the background under it in c3-main, f3-palette and c3-edit-project (AC-A11Y-03, pixel backends).
 - `tests/ui/tabs/keys.rs`: roving focus in the strip and the caption buttons by keyboard.
 - `src/vm/a11y.rs`: names from tooltips, the Tab keys, roving steps.
