@@ -298,8 +298,11 @@ zk_journey! {
         );
         let mut app = AppDriver::launch(&inst);
         connected(&mut app);
+        // Joined part by part: the core stores the directory it resolved, in the platform's separators.
         let dir = |rel: &str| -> String {
-            let p = inst.path(rel);
+            let mut parts = rel.split('/');
+            let first = parts.next().expect("a relative path");
+            let p = parts.fold(inst.path(first), |acc, part| acc.join(part));
             std::fs::create_dir_all(&p).expect("create dir");
             p.to_str().expect("UTF-8").to_owned()
         };
