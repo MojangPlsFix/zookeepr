@@ -12,12 +12,23 @@ by ci/ci-lint.py with itself as `lint` (its err/load_yaml/steps_of/runs_on/needs
                   but GITHUB_TOKEN (AC-PKG-06), no build with `--features` (AC-BUILD-19)
   smoke-packages  every clean-22.04 smoke job (ci.yml `smoke-2204`, release.yml `smoke-linux`) runs `ci/smoke-2204.sh cli`
                   (the static CLI needs no package) before it installs ci/runtime-packages.txt, then `ci/smoke-2204.sh app`
+  e2e-gate        (M5.B6) release.yml's `e2e-gate` runs ci/release-gate.py (selftest, then `e2e` with the tag's commit and the
+                  version job's `prerelease`), has `actions: write` (it dispatches e2e-nightly.yml) and no `if`, uploads
+                  the `e2e-gate` artifact that `publish` downloads and appends to the release body, outside the assets
+                  (AC-PKG-06: three assets). ci/release-gate.py requires `e2e-linux-full`, `e2e-windows-full` and `e2e-wsl`
+                  and waives only `e2e-wsl`, only on a pre-release; e2e-nightly.yml defines the first two
+  release-mutation-gate  (M5.X6) `mutation-gate` runs ci/check-mutants-skips.sh, ci/release-gate.py `mutants` and
+                  ci/mutants-report.sh (the one place the 90 % threshold lives) on the shards, with `actions: write` and no
+                  `if`; release.yml never states the threshold itself
   ui-smoke        (M5.B4) those jobs then install ci/smoke-display-packages.txt and run ci/smoke-display.sh (Xvfb and
                   headless weston); ci.yml `release-windows` and release.yml `windows` run `zookeepr-app.exe --smoke`
 """
 import re
+from pathlib import Path
 
 RELEASE = "release-shape"
+E2E_GATE = "e2e-gate"
+MUTATION_GATE = "release-mutation-gate"
 SMOKE_PKGS = "smoke-packages"
 UI_SMOKE = "ui-smoke"
 
@@ -56,6 +67,76 @@ def check_ci_yml(lint, rel: str, jobs: dict) -> None:
         check_windows_smoke(lint, rel, "release-windows", jobs["release-windows"])
 
 
+def gate_job(lint, rule: str, rel: str, jobs: dict, name: str):
+    """The gate job `name` when it exists and cannot be skipped or run without `actions: write`."""
+    job = jobs.get(name)
+    if job is None:
+        lint.err(rule, f"{rel}: job `{name}` is missing")
+        return None
+    if "if" in job:
+        lint.err(rule, f"{rel}: job `{name}` must always run (no `if`): `publish` needs it")
+    if (job.get("permissions") or {}).get("actions") != "write":
+        lint.err(rule, f"{rel}: job `{name}` needs `permissions: actions: write` (it dispatches the nightly workflow)")
+    return job
+
+
+def uploads_artifact(lint, job: dict, name: str) -> bool:
+    return name in lint.job_artifacts(job, "upload")
+
+
+def check_gates(lint, rel: str, jobs: dict) -> None:
+    gate = Path(lint.ROOT / "ci/release-gate.py")
+    gate_text = gate.read_text() if gate.exists() else ""
+    if not gate_text:
+        lint.err(E2E_GATE, "ci/release-gate.py does not exist")
+
+    e2e = gate_job(lint, E2E_GATE, rel, jobs, "e2e-gate")
+    if e2e is not None:
+        runs = lint.job_runs(e2e)
+        if "ci/release-gate.py --selftest" not in runs:
+            lint.err(E2E_GATE, f"{rel}: job `e2e-gate` must run `ci/release-gate.py --selftest`")
+        m = re.search(r"ci/release-gate\.py e2e\b[^\n]*(?:\\\n[^\n]*)*", runs)
+        if not m or '--sha "$GITHUB_SHA"' not in m.group(0) or '--prerelease "$PRERELEASE"' not in m.group(0):
+            lint.err(E2E_GATE, f"{rel}: job `e2e-gate` must run `ci/release-gate.py e2e --sha \"$GITHUB_SHA\" … --prerelease \"$PRERELEASE\"`")
+        if (e2e.get("env") or {}).get("PRERELEASE") != "${{ needs.version.outputs.prerelease }}":
+            lint.err(E2E_GATE, f"{rel}: job `e2e-gate` must take PRERELEASE from the version job's `prerelease` output")
+        if "version" not in lint.needs_list(e2e):
+            lint.err(E2E_GATE, f"{rel}: job `e2e-gate` must need `version`")
+        if not uploads_artifact(lint, e2e, "e2e-gate"):
+            lint.err(E2E_GATE, f"{rel}: job `e2e-gate` must upload the `e2e-gate` artifact (report and release notes)")
+        pub = jobs.get("publish", {})
+        if "e2e-gate" not in [(s.get("with") or {}).get("name") for s in lint.steps_of(pub) if isinstance(s, dict)]:
+            lint.err(E2E_GATE, f"{rel}: job `publish` must download the `e2e-gate` artifact")
+        if "gate/notes-e2e.md" not in lint.job_runs(pub):
+            lint.err(E2E_GATE, f"{rel}: job `publish` must append gate/notes-e2e.md (the test report) to the release body")
+        downloads = [s.get("with") or {} for s in lint.steps_of(pub) if isinstance(s, dict)]
+        if any(w.get("name") == "e2e-gate" and w.get("path") == "assets" for w in downloads):
+            lint.err(E2E_GATE, f"{rel}: the e2e-gate artifact must not land in assets/ (the release has exactly three assets)")
+    # The required groups live in ci/release-gate.py; the nightly must define the ones that can run today.
+    m = re.search(r"^REQUIRED_E2E = \((.*?)\)", gate_text, re.M)
+    required = re.findall(r'"([^"]+)"', m.group(1)) if m else []
+    if required != ["e2e-linux-full", "e2e-windows-full", "e2e-wsl"]:
+        lint.err(E2E_GATE, f"ci/release-gate.py: REQUIRED_E2E must be e2e-linux-full, e2e-windows-full, e2e-wsl, found {required}")
+    if not re.search(r'^WAIVABLE_E2E = "e2e-wsl"$', gate_text, re.M):
+        lint.err(E2E_GATE, "ci/release-gate.py: only e2e-wsl may be waived (WAIVABLE_E2E)")
+    nightly = lint.ROOT / ".github/workflows/e2e-nightly.yml"
+    nightly_doc = lint.load_yaml(nightly) if nightly.exists() else None
+    for name in required[:2]:
+        if name not in ((nightly_doc or {}).get("jobs") or {}):
+            lint.err(E2E_GATE, f"e2e-nightly.yml does not define `{name}`, which the e2e-gate requires")
+
+    mut = gate_job(lint, MUTATION_GATE, rel, jobs, "mutation-gate")
+    if mut is not None:
+        runs = lint.job_runs(mut)
+        for needle in ("ci/check-mutants-skips.sh", "ci/release-gate.py mutants", "ci/mutants-report.sh", "ci/release-gate.py --selftest"):
+            if needle not in runs:
+                lint.err(MUTATION_GATE, f"{rel}: job `mutation-gate` must run `{needle}`")
+        if re.search(r"\b90\b|MIN_PERCENT", runs):
+            lint.err(MUTATION_GATE, f"{rel}: job `mutation-gate` must not state the threshold: ci/mutants-report.sh owns it")
+        if not (re.search(r"ci/release-gate\.py mutants\b", runs) and runs.find("ci/release-gate.py mutants") < runs.find("ci/mutants-report.sh")):
+            lint.err(MUTATION_GATE, f"{rel}: job `mutation-gate` must fetch the shards before it judges them")
+
+
 def check_release(lint, rel: str, text: str, doc, pins: dict, linux_image) -> None:
     err = lambda msg: lint.err(RELEASE, f"{rel}: {msg}")  # noqa: E731
     on = doc.get("on", doc.get(True)) or {}
@@ -68,7 +149,7 @@ def check_release(lint, rel: str, text: str, doc, pins: dict, linux_image) -> No
     for name in ("version", "linux", "smoke-linux", "windows", "publish"):
         if name not in jobs:
             err(f"job `{name}` is missing")
-    # The gates of M5.B6 (`e2e-gate`) and M5.X6 (`mutation-gate`) join later; publish needs them like the rest.
+    check_gates(lint, rel, jobs)  # `e2e-gate` (M5.B6) and `mutation-gate` (M5.X6); publish needs them like the rest.
     unexpected = set(jobs) - {"version", "linux", "smoke-linux", "windows", "publish", "e2e-gate", "mutation-gate"}
     if unexpected:
         err(f"unexpected jobs {sorted(unexpected)}")

@@ -184,6 +184,11 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
 
 ## User decisions (2026-12-16)
 
+- **Alpha tags may publish without an e2e-wsl verdict** (accepted default, awaiting user review; Main, 2026-12-17):
+  while the self-hosted WSL runner (M3.B2) is missing, a pre-release tag (version with `-`) may publish when
+  `e2e-wsl` has no verdict (no job, skipped or cancelled); the `e2e-gate` warns and the release notes say the WSL
+  journeys were not verified by automation. A failed `e2e-wsl`, a missing Linux or Windows full tier, and every stable
+  tag still block the release. The e2e report goes into the release body, so the release keeps its three assets.
 - **App icon on a tile** (accepted default, awaiting user review; Main, 2026-12-17): the app icon is the white "On the
   terminal" mark on a black rounded-square tile (OLED-black brand; legible on light and dark taskbars and Start menus).
   It applies to the `.ico`, the hicolor PNGs, the scalable SVG, the README image and the toast image; 16 px sizes are the

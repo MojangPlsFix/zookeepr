@@ -9,6 +9,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Release builds are gated on the tagged commit's nightly results: the caught-mutant ratio must be at least 90 % and
+  the full Linux and Windows end-to-end tiers must be green (and WSL's, except that a pre-release may publish without
+  a WSL verdict). The release notes end with the end-to-end test report and say when WSL was not verified.
 - The Windows daemon refuses to run elevated (token elevation) unless `ZOOKEEPR_ALLOW_ELEVATED=1`: it exits 1 and
   logs why. `SO_PEERCRED` refusal of another uid is now tested on Linux, and `core.log` records `peer_uid_mismatch`.
 - Upgrading the app no longer restarts a busy core behind your back. When the core runs another build, the app asks it

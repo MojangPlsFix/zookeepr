@@ -703,7 +703,9 @@ jobs:
           python3 ci/quarantine.py --selftest
           python3 ci/e2e-report.py --selftest
           python3 ci/flake-review.py --selftest
+          python3 ci/release-gate.py --selftest
           bash ci/tests/e2e_nightly_lint.sh
+          bash ci/tests/release_gate_lint.sh
           if [[ $ENTRIES == 0 ]]; then
             python3 ci/quarantine.py check
           else

@@ -1,9 +1,16 @@
-# Release (ROADMAP M5.B1, M5.B4; PLAN §Release artifacts; D16, D18, D55; AC-PKG-01 … 06, AC-BUILD-16, AC-BUILD-19).
+# Release (ROADMAP M5.B1, M5.B4, M5.B6, M5.X6; PLAN §Release artifacts; D16, D18, D18a, D18b, D55; AC-PKG-01 … 06,
+# AC-BUILD-10, AC-BUILD-16, AC-BUILD-19, AC-BUILD-25).
 # A `v*` tag builds, smoke-tests and publishes `zookeepr-<ver>-linux-x86_64.tar.gz`, `zookeepr-<ver>-windows-x86_64.zip`
 # and `SHA256SUMS` as a GitHub Release whose body is the tag's CHANGELOG.md section; a SemVer pre-release tag
 # (`v0.1.0-alpha.1`) makes a prerelease. `workflow_dispatch` on a branch is a dry run: everything but `publish`
-# (dispatched on a tag, it publishes that tag). Any failed check (versions, manifests, smoke, imports, hashes, test hooks)
-# fails its job, and `publish` needs every job, so no release is created. Builds are clean (no Rust cache) with the
+# (dispatched on a tag, it publishes that tag). Any failed check (versions, manifests, smoke, imports, hashes, test hooks,
+# the two test gates) fails its job, and `publish` needs every job, so no release is created.
+# The gates judge the nightly runs of the tagged commit (ci/release-gate.py; a run is dispatched when there is none and
+# waited for, so a gate can take hours; a dry run on a branch does the same for the branch's commit). `mutation-gate`:
+# every skip has its reason, and ci/mutants-report.sh (caught + timeout over caught + timeout + missed, >= 90 %) judges
+# the 8 shards of mutants-nightly.yml. `e2e-gate`: e2e-linux-full, e2e-windows-full and e2e-wsl are green; a
+# pre-release may publish without an e2e-wsl verdict (no runner, skipped, cancelled; a failure still fails) and its
+# release notes say so. The e2e-report.md goes into the release body, not into the assets (AC-PKG-06: three assets). Builds are clean (no Rust cache) with the
 # real release profile. The archives are built by `just dist` (ci/dist.sh, ci/dist-win.ps1); `just ci-lint` guards
 # this file's shape (rules `release-shape`, `ui-smoke`, ci/ci_lint_release.py).
 name: release
@@ -220,9 +227,84 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
+  # The nightly e2e of the tagged commit (ROADMAP M5.B6, testing/E2E.md §5.1). `actions: write` dispatches
+  # e2e-nightly.yml when the commit has no run; ci/release-gate.py documents the rules, including the pre-release waiver.
+  e2e-gate:
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    permissions:
+      contents: read
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PRERELEASE: ${{ needs.version.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: gate-selftest
+        run: python3 ci/release-gate.py --selftest
+      - name: nightly-e2e
+        run: |
+          set -euo pipefail
+          python3 ci/release-gate.py e2e --sha "$GITHUB_SHA" --ref "$GITHUB_REF_NAME" --prerelease "$PRERELEASE" \
+            --out gate --evidence-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+      - name: job summary
+        if: always()
+        run: |
+          if [[ -f gate/e2e-report.md ]]; then cat gate/e2e-report.md >>"$GITHUB_STEP_SUMMARY"; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-gate
+          path: |
+            gate/e2e-report.md
+            gate/notes-e2e.md
+          retention-days: 90
+          if-no-files-found: error
+
+  # The nightly mutation run of the tagged commit (ROADMAP M5.X6, D18a): its shards are judged by ci/mutants-report.sh,
+  # the one place the 90 % threshold lives.
+  mutation-gate:
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    permissions:
+      contents: read
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: skips-check
+        run: ci/check-mutants-skips.sh
+      - name: gate-selftest
+        run: python3 ci/release-gate.py --selftest
+      - name: nightly-mutants
+        run: python3 ci/release-gate.py mutants --sha "$GITHUB_SHA" --ref "$GITHUB_REF_NAME" --out gate
+      - name: caught-ratio
+        env:
+          REPORT_DIR: gate/report
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          dirs=(gate/shards/mutants-shard-*)
+          ci/mutants-report.sh "${dirs[@]}"
+      - name: job summary
+        if: always()
+        run: |
+          if [[ -f gate/report/report.md ]]; then cat gate/report/report.md >>"$GITHUB_STEP_SUMMARY"; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: mutation-gate
+          path: gate/report
+          retention-days: 90
+          if-no-files-found: ignore
+
   # Tags only. The single job with write access; GITHUB_TOKEN is the only secret (unsigned, D55).
   publish:
-    needs: [version, linux, smoke-linux, windows]
+    needs: [version, linux, smoke-linux, windows, e2e-gate, mutation-gate]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -241,6 +323,11 @@ jobs:
         with:
           name: release-windows
           path: assets
+      # Outside assets/: the release has exactly three assets; the report goes into the body (AC-PKG-06).
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: e2e-gate
+          path: gate
       - name: sha256sums
         run: |
           set -euo pipefail
@@ -263,6 +350,12 @@ jobs:
         run: |
           set -euo pipefail
           ci/release-notes.sh "$VERSION" >notes.md
+          # The e2e-gate's test report (and its pre-release warning) under "Test report"; GitHub caps a body at 125 000 characters.
+          printf '\n' >>notes.md
+          cat gate/notes-e2e.md >>notes.md
+          chars=$(wc -m <notes.md)
+          echo "release notes: $chars characters"
+          [[ $chars -le 124000 ]]
           args=(--verify-tag --title "zookeepr $VERSION" --notes-file notes.md)
           if [[ $PRERELEASE == true ]]; then args+=(--prerelease); fi
           gh release create "$TAG" "${args[@]}" assets/SHA256SUMS \
