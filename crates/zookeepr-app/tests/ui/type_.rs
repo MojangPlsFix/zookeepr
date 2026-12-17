@@ -23,6 +23,7 @@ use crate::harness::{
 
 mod fixture;
 mod runs;
+mod tabular;
 
 const SIZE: (f32, f32) = (560.0, 200.0);
 const GEIST_WEIGHTS: [u16; 3] = [400, 500, 600];

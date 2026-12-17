@@ -6,7 +6,7 @@ use zookeepr_proto::agent::AgentSpawned;
 use zookeepr_proto::error::ErrorCode;
 use zookeepr_proto::handshake::Persistence;
 use zookeepr_proto::mgmt::CoreStatus;
-use zookeepr_proto::model::{ProjectView, TermState, Worktree};
+use zookeepr_proto::model::{ProjectView, StatusView, TermState, Worktree};
 use zookeepr_proto::msg::{
     CORE_SETTINGS, CoreEvent, DISPLAY_SET, DaemonMsg, EventBody, RecordKind, Reply, TERMINAL_LIST, TerminalInfo,
 };
@@ -15,6 +15,7 @@ use zookeepr_proto::worktree::{WorktreeCreated, WorktreeRemoved};
 use super::{EVENTS_SUBSCRIBE, EnvConn, Item, PROJECT_LIST, Pending, StreamFrame, Update, WORKTREE_LIST, project_view};
 use crate::vm::close::StopResult;
 use crate::vm::palette::completion_answer;
+use crate::vm::status_pace::Offer;
 
 impl EnvConn {
     /// One item from the reader thread at `now`.
@@ -23,7 +24,7 @@ impl EnvConn {
             return Vec::new();
         }
         match item {
-            Item::Msg(msg) => self.on_msg(msg),
+            Item::Msg(msg) => self.on_msg(msg, now),
             Item::Stream { stream, frame } => {
                 let Some(terminal) = self.streams.get(&stream).cloned() else {
                     return Vec::new();
@@ -65,7 +66,7 @@ impl EnvConn {
         updates
     }
 
-    fn on_msg(&mut self, msg: DaemonMsg) -> Vec<Update> {
+    fn on_msg(&mut self, msg: DaemonMsg, now: u64) -> Vec<Update> {
         match msg {
             DaemonMsg::Welcome(welcome) => {
                 self.watchdog = None;
@@ -98,7 +99,7 @@ impl EnvConn {
                 }
                 (None, _) => Vec::new(),
             },
-            DaemonMsg::Event(event) => self.on_event(event.body),
+            DaemonMsg::Event(event) => self.on_event(event.body, now),
         }
     }
 
@@ -180,7 +181,7 @@ impl EnvConn {
                 vec![Update::Subscribed, Update::Phase]
             }
             Pending::TerminalList => {
-                self.terminals = serde_json::from_value(value).unwrap_or_default();
+                self.set_terminals(value);
                 self.mark_resuming();
                 vec![Update::Terminals]
             }
@@ -198,7 +199,7 @@ impl EnvConn {
                 vec![Update::Phase]
             }
             Pending::HideCheck(request) => {
-                self.terminals = serde_json::from_value(value).unwrap_or_default();
+                self.set_terminals(value);
                 vec![Update::Terminals, Update::HideChecked(request)]
             }
             Pending::Hide { hidden, .. } => match serde_json::from_value::<Worktree>(value) {
@@ -214,7 +215,7 @@ impl EnvConn {
                 Err(e) => vec![Update::Failed(format!("worktree.hide: {e}"))],
             },
             Pending::CloseCheck { terminal } => {
-                self.terminals = serde_json::from_value(value).unwrap_or_default();
+                self.set_terminals(value);
                 vec![Update::Terminals, Update::CloseChecked(terminal)]
             }
             // The tree follows once the worktrees are listed too: projects without their worktrees have no current
@@ -353,6 +354,8 @@ impl EnvConn {
     /// Lists `info`; whether it is a terminal that was not running and now is, under the same id (a retried or
     /// resumed program): the daemon dropped the old program's streams, so nothing is attached to it.
     fn upsert_terminal(&mut self, info: TerminalInfo) -> bool {
+        // The record is whole and newer than any status held for it.
+        self.pace.forget(info.id.as_str());
         match self.terminals.iter_mut().find(|t| t.id == info.id) {
             Some(slot) => {
                 let relaunched = !slot.running && info.running;
@@ -364,6 +367,40 @@ impl EnvConn {
                 false
             }
         }
+    }
+
+    /// The terminals as the core listed them: nothing held for the old list applies any more.
+    fn set_terminals(&mut self, list: Value) {
+        self.pace.clear();
+        self.terminals = serde_json::from_value(list).unwrap_or_default();
+    }
+
+    /// The held statuses whose window ended by `now` (after an [`Update::StatusDue`]): the terminals' glyphs change.
+    pub fn release_statuses(&mut self, now: u64) -> Vec<Update> {
+        let released = self.pace.release(now);
+        self.show_statuses(released)
+    }
+
+    /// Every held status at once: no window paints the glyphs (tray-only).
+    pub fn release_all_statuses(&mut self, now: u64) -> Vec<Update> {
+        let released = self.pace.release_all(now);
+        self.show_statuses(released)
+    }
+
+    fn show_statuses(&mut self, released: Vec<(String, StatusView)>) -> Vec<Update> {
+        let mut shown = false;
+        for (id, view) in released {
+            if let Some(info) = self.terminals.iter_mut().find(|t| t.id.as_str() == id) {
+                info.status = Some(view);
+                shown = true;
+            }
+        }
+        if shown { vec![Update::Terminals] } else { Vec::new() }
+    }
+
+    /// When the earliest held status is due (ms), if one is held.
+    pub fn next_status_due(&self) -> Option<u64> {
+        self.pace.next_due()
     }
 
     fn upsert_project(&mut self, view: ProjectView) {
@@ -391,7 +428,7 @@ impl EnvConn {
         self.worktrees.sort_by_key(rank);
     }
 
-    fn on_event(&mut self, body: EventBody) -> Vec<Update> {
+    fn on_event(&mut self, body: EventBody, now: u64) -> Vec<Update> {
         match body {
             EventBody::Upsert {
                 kind: RecordKind::Terminal,
@@ -412,6 +449,7 @@ impl EnvConn {
                 id,
             } => {
                 self.terminals.retain(|t| t.id.as_str() != id);
+                self.pace.forget(&id);
                 if let Some(stream) = self.stream_of(&id) {
                     self.streams.remove(&stream);
                 }
@@ -458,10 +496,14 @@ impl EnvConn {
                     self.terminals.iter_mut().find(|t| t.id == terminal),
                     serde_json::from_value(status),
                 ) {
-                    (Some(info), Ok(view)) => {
-                        info.status = Some(view);
-                        vec![Update::Terminals]
-                    }
+                    (Some(info), Ok(view)) => match self.pace.offer(terminal.as_str(), now, view) {
+                        Offer::Apply(view) => {
+                            info.status = Some(view);
+                            vec![Update::Terminals]
+                        }
+                        Offer::Hold { due_ms } => vec![Update::StatusDue(due_ms)],
+                        Offer::Held => Vec::new(),
+                    },
                     _ => Vec::new(),
                 }
             }

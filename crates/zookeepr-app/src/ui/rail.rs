@@ -9,17 +9,17 @@
 //! The badge and usage numbers and the tooltip text follow the UI zoom ([`UiZoom`]); the usage button grows by
 //! what its number line grew. The rail width and the icons stay.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::collections::BTreeMap;
 
 use gpui::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Font, FontFeatures,
-    HighlightStyle, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, SharedString,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle, HighlightStyle,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, StyledText, Window, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::{
     ui::{
-        fonts::ui_font,
+        fonts::{tabular_font, ui_font},
         root::UiZoom,
         test_ids::ui_id,
         theme::{self, Color, RowState},
@@ -47,14 +47,6 @@ fn tone_color(tone: Tone) -> Color {
         Tone::Faint => theme::FAINT,
         Tone::Blocked => theme::BLOCKED.color,
         Tone::Error => theme::ERROR.color,
-    }
-}
-
-/// Geist with tabular numbers (`type.tabular_numbers = "tnum"`).
-fn number_font(weight: u16) -> Font {
-    Font {
-        features: FontFeatures(Arc::new(vec![("tnum".to_string(), 1)])),
-        ..ui_font(weight)
     }
 }
 
@@ -235,7 +227,7 @@ impl Rail {
                                 .bottom(px(BADGE_BOTTOM))
                                 .h(px(zoom.scaled(NUMBER_LINE)))
                                 .line_height(px(zoom.scaled(NUMBER_LINE)))
-                                .font(number_font(500))
+                                .font(tabular_font(500))
                                 .text_size(px(zoom.scaled(NUMBER_SIZE)))
                                 .text_color(tone_color(Tone::Blocked))
                                 .child(badge),
@@ -277,7 +269,7 @@ impl Rail {
                                 .mt(px(USAGE_GAP))
                                 .h(px(number_line))
                                 .line_height(px(number_line))
-                                .font(number_font(400))
+                                .font(tabular_font(400))
                                 .text_size(px(zoom.scaled(NUMBER_SIZE)))
                                 .text_color(tone_color(u.value_tone))
                                 .child(value),

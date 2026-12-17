@@ -420,6 +420,8 @@ pub struct RootView {
     notice: Option<crate::vm::remove::Notice>,
     /// The working glyph's timer (M3.U10).
     spinner: status::SpinnerState,
+    /// The timers that show held status changes (AC-STAT-13).
+    releases: status::Releases,
     /// The Attention strip, the Agents list and Go to session (M3.U1, M3.U2, M3.U11, M3.U13).
     lists: agents::Lists,
 }

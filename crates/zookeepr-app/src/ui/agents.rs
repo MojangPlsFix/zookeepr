@@ -16,7 +16,14 @@ use gpui::{
 };
 
 use crate::{
-    ui::{fonts::ui_font, root::UiZoom, status, tabs::tooltip, test_ids::ui_id, theme},
+    ui::{
+        fonts::{tabular_font, ui_font},
+        root::UiZoom,
+        status,
+        tabs::tooltip,
+        test_ids::ui_id,
+        theme,
+    },
     vm::{
         agents::{
             AgentRow, Cursor, Session, agent_rows, agents, attention, cursor_rows, cursor_step, first_idle,
@@ -217,18 +224,20 @@ fn icon(c: char) -> gpui::Div {
         .child(c.to_string())
 }
 
-/// The status glyph slot: the glyph, or empty so labels align.
-fn glyph_slot(session: &Session, cx: &App) -> gpui::Div {
+/// The status glyph slot of row `row` (`panel.attention.row`, `panel.agents.row`): the glyph, or empty so labels
+/// align. The slot is `<row>.lead:<tab>` and the glyph's box `<row>.glyph:<tab>`.
+fn glyph_slot(session: &Session, row: &str, cx: &App) -> impl IntoElement {
     let slot = div()
         .flex_none()
         .size(px(theme::STATUS_LEAD_SLOT))
         .flex()
         .items_center()
         .justify_center();
-    match session.status {
-        Some(state) => slot.child(status::glyph(state, cx)),
-        None => slot,
-    }
+    let glyph = session.status.map(|state| {
+        let id = format!("{row}.glyph:{}", session.tab);
+        ui_id(status::glyph(state, SharedString::from(id.clone()), cx), id)
+    });
+    ui_id(slot.children(glyph), format!("{row}.lead:{}", session.tab))
 }
 
 /// A splitter band: absolutely placed `top` px from its section's top, row-resize cursor, nothing drawn.
@@ -302,15 +311,19 @@ impl AttentionView {
             .flex()
             .items_center()
             .gap(px(ATT_COLUMN_GAP))
-            .child(glyph_slot(s, cx).w(px(ATT_LEAD)))
+            .child(glyph_slot(s, "panel.attention.row", cx))
             .child(who)
             .children(s.age(now).map(|age| {
-                div()
-                    .flex_none()
-                    .pl(px(TIME_PADDING))
-                    .text_size(px(zoom.scaled(SMALL_TEXT_SIZE)))
-                    .text_color(theme::MUTED)
-                    .child(age)
+                ui_id(
+                    div()
+                        .flex_none()
+                        .pl(px(TIME_PADDING))
+                        .font(tabular_font(400))
+                        .text_size(px(zoom.scaled(SMALL_TEXT_SIZE)))
+                        .text_color(theme::MUTED)
+                        .child(age),
+                    format!("panel.attention.row.time:{}", s.tab),
+                )
             }));
         let msg = s.msg.clone().map(|msg| {
             div()
@@ -538,6 +551,7 @@ impl AgentsView {
                 div()
                     .flex_none()
                     .pl(px(TIME_PADDING))
+                    .font(tabular_font(400))
                     .text_size(px(zoom.scaled(SMALL_TEXT_SIZE)))
                     .text_color(theme::MUTED)
                     .child(age),
@@ -555,7 +569,12 @@ impl AgentsView {
             .items_center()
             .whitespace_nowrap()
             .text_color(if s.stale { theme::MUTED } else { theme::FG })
-            .child(glyph_slot(s, cx).mr(px(LEAD_MARGIN)))
+            .child(
+                div()
+                    .flex_none()
+                    .mr(px(LEAD_MARGIN))
+                    .child(glyph_slot(s, "panel.agents.row", cx)),
+            )
             .child(icon(s.harness.glyph()).mr(px(HARNESS_MARGIN)))
             .child(
                 div()

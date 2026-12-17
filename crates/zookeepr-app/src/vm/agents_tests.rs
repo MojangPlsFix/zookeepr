@@ -493,3 +493,69 @@ fn next_blocked_cycles_oldest_first() {
     assert_eq!(next_blocked(&sessions(&[ub.lists()]), None), None);
     assert_eq!(next_blocked(&[], None), None);
 }
+
+/// AC-STAT-14: for one terminal, after every status event the tab glyph, the tree glyph (and the collapsed project's
+/// count), the Attention row, the Agents row, the window title count and the rail badge describe the same state.
+#[test]
+fn ac_stat_14_every_surface_agrees_after_each_status_event() {
+    use crate::vm::status::{TreeStatus, badge_count, blocked_count, title_count};
+    use crate::vm::tabs::TabStatus::{Blocked, Done, Error, Idle, Working};
+
+    const WT: &str = "/src/zookeepr.wt/login";
+    // The daemon's display state → its glyph, whether Attention lists it, the blocked agents it adds up to.
+    let events = [
+        ("working", Working, false, 0),
+        ("blocked", Blocked, true, 1),
+        ("working", Working, false, 0),
+        ("error", Error, true, 1),
+        ("done", Done, true, 0),
+        ("idle", Idle, false, 0),
+        ("blocked", Blocked, true, 1),
+        ("done", Done, true, 0),
+    ];
+    let mut env = Env {
+        id: UB,
+        label: "WSL · Ubuntu",
+        stale: false,
+        projects: vec![project(UB, "p_zk", "zookeepr", 0)],
+        worktrees: vec![worktree(UB, "w_login", "p_zk", WT, false, json!({}))],
+        terminals: Vec::new(),
+    };
+    for (n, (state, glyph, attention_row, blocked)) in events.into_iter().enumerate() {
+        env.terminals = vec![tab(UB, "t_login", WT, "codex", Some("codex"), Some((state, 1, "msg")))];
+        let on_tab = status::shown(env.terminals[0].status.as_ref(), false);
+        assert_eq!(on_tab, Some(glyph), "event {n} ({state}): the tab glyph");
+        let tree = TreeStatus::new(&env.worktrees, [(WT, on_tab, Some("msg"))]);
+        assert_eq!(tree.glyph("w_login"), on_tab, "event {n} ({state}): the tree glyph");
+        assert_eq!(
+            tree.project_count("p_zk"),
+            (blocked > 0).then(|| blocked.to_string()),
+            "event {n} ({state}): the collapsed project's count"
+        );
+        let all = sessions(&[env.lists()]);
+        let status_in = |rows: Vec<&Session>| rows.into_iter().find(|s| s.tab == "t_login").map(|s| s.status);
+        assert_eq!(
+            status_in(agents(&all)),
+            Some(on_tab),
+            "event {n} ({state}): the Agents row"
+        );
+        assert_eq!(
+            status_in(attention(&all)),
+            attention_row.then_some(on_tab),
+            "event {n} ({state}): the Attention row"
+        );
+        let count = blocked_count([on_tab]);
+        assert_eq!(count, blocked, "event {n} ({state}): blocked agents");
+        assert_eq!(badge_count(true, count), blocked, "event {n} ({state}): the rail badge");
+        assert_eq!(
+            badge_count(false, count),
+            0,
+            "event {n} ({state}): a lost connection shows none"
+        );
+        assert_eq!(
+            title_count([(true, count)]),
+            blocked,
+            "event {n} ({state}): the window title"
+        );
+    }
+}

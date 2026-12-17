@@ -107,6 +107,9 @@ impl Recorder {
                 let end = (start + len).min(line.text.len());
                 let fonts = log.fonts.get(&id).cloned().unwrap_or_default();
                 let first = fonts.first().cloned().unwrap_or_else(|| font("?"));
+                let tabular = fonts
+                    .iter()
+                    .any(|f| f.features.0.iter().any(|(tag, on)| tag == "tnum" && *on == 1));
                 let weights: Vec<u16> = {
                     let mut w: Vec<u16> = fonts.iter().map(|f| f.weight.0.round() as u16).collect();
                     w.sort_unstable();
@@ -144,7 +147,15 @@ impl Recorder {
                     match piece_icon {
                         None => piece_icon = Some(is_icon),
                         Some(prev) if prev != is_icon => {
-                            runs.push(TextRun::new(line, line_index, piece_start..at, &first, &weights, prev));
+                            runs.push(TextRun::new(
+                                line,
+                                line_index,
+                                piece_start..at,
+                                &first,
+                                &weights,
+                                prev,
+                                tabular,
+                            ));
                             piece_start = at;
                             piece_icon = Some(is_icon);
                         }
@@ -159,6 +170,7 @@ impl Recorder {
                         &first,
                         &weights,
                         piece_icon.unwrap_or(false),
+                        tabular,
                     ));
                 }
                 start = end;
@@ -310,6 +322,9 @@ pub struct TextRun {
     pub size: f32,
     /// Every glyph comes from the icon font (`type.icon`, through the run's fallback).
     pub icon: bool,
+    /// Some descriptor requested for the run's face has tabular numerals (`tnum`). Linux gives each feature set
+    /// its own face; where a platform shares one face between them, this is also true of plain text of that weight.
+    pub tabular: bool,
 }
 
 impl TextRun {
@@ -320,6 +335,7 @@ impl TextRun {
         font: &Font,
         weights: &[u16],
         icon: bool,
+        tabular: bool,
     ) -> TextRun {
         TextRun {
             text: line.text[range].to_owned(),
@@ -330,6 +346,7 @@ impl TextRun {
             italic: font.style == FontStyle::Italic,
             size: line.size,
             icon,
+            tabular,
         }
     }
 
