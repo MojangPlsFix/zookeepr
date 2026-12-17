@@ -41,3 +41,10 @@ mod git_steps;
 mod e2e_18;
 #[path = "journeys/env_steps.rs"]
 mod env_steps;
+// batch C: lifecycle and resume (E2E-05, E2E-32)
+#[path = "journeys/e2e_05.rs"]
+mod e2e_05;
+#[path = "journeys/e2e_32_resume_app.rs"]
+mod e2e_32_resume_app;
+#[path = "journeys/life_steps.rs"]
+mod life_steps;

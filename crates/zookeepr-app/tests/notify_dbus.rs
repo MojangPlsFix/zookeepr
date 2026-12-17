@@ -71,10 +71,15 @@ fn tray_only(inst: &Instance, host: &Host) -> AppDriver {
     app
 }
 
-/// A fake `claude` agent in `<h>/src/<dir>`: its terminal id and control channel.
+/// A fake `claude` agent in `<h>/src/<dir>`, a folder project (no tab outside a project): its terminal id and
+/// control channel.
 fn agent(inst: &Instance, dir: &str) -> (String, Ctl) {
     let cwd = inst.path(&format!("src/{dir}"));
     fs::create_dir_all(&cwd).expect("agent dir");
+    inst.cli()
+        .args(["project", "add", "--folder", cwd.to_str().expect("UTF-8")])
+        .run()
+        .assert_ok();
     let spawned = inst
         .cli()
         .args(["agent", "spawn", "claude", "--cwd", cwd.to_str().expect("UTF-8")])
@@ -167,6 +172,9 @@ fn ac_tray_15_18_21_tray_only_toast_and_click_open_the_exact_tab() {
         (&json!("notify"), &json!(first), &json!("CI"), &json!("build done")),
         "{toast}"
     );
+    // Attributed to the terminal it came from, in its own project.
+    let attribution = toast["attribution"].as_str().expect("attribution");
+    assert!(attribution.starts_with("Claude Code · claude-a"), "{toast}");
     #[cfg(target_os = "linux")]
     {
         let call = wait_for("a second Notify", PATIENCE, || host.0.notify_calls().get(1).cloned());
@@ -212,4 +220,30 @@ fn ac_tray_16_os_toasts_off_raises_none() {
     assert_eq!(state["toasts"], json!([]), "{state:#}");
     #[cfg(target_os = "linux")]
     assert_eq!(host.0.notify_calls(), [], "no Notify");
+}
+
+/// AC-NOTIF-08 at a login start: the app started tray-only (`--background`, no window ever shown) raises the toast
+/// of a blocked agent, and its click opens the window on that tab.
+#[test]
+fn login_start_toasts_before_any_window() {
+    let inst = instance();
+    let host = Host::start();
+    let mut app = AppDriver::launch_env(&inst, &["--background"], &host.env());
+    let state = app.wait(json!({"path": "$.phase", "eq": "connected"}));
+    assert_eq!(state["window_open"], false, "{state:#}");
+    let (blocked, ctl) = agent(&inst, "claude-b");
+    report(&inst, &blocked, &ctl, "working");
+    report(&inst, &blocked, &ctl, "blocked");
+    let state = app.wait(json!({"path": "$.toasts", "len": 1}));
+    let toast = &state["toasts"][0];
+    assert_eq!(
+        (&toast["kind"], &toast["terminal"]),
+        (&json!("blocked"), &json!(blocked)),
+        "{toast}"
+    );
+    assert_eq!(state["window_open"], false, "{state:#}");
+    app.toast_activate(toast["id"].as_str().expect("toast id"))
+        .expect("toast activate");
+    app.wait(json!({"path": "$.window_open", "eq": true}));
+    app.wait(json!({"path": "$.active_tab", "eq": blocked}));
 }

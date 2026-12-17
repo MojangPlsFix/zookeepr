@@ -174,6 +174,49 @@ fn daemon_never_calls_notifications() {
 }
 
 #[test]
+fn probe_gated_harness_reports_headless() {
+    // AC-AGENT-18: a `pi` that asks `OSC 7501;?` and reports working only once answered, with no app attached.
+    let inst = Instance::builder().fake_harnesses(&["pi"]).build();
+    inst.fake().plan("[default]\nscript = \"probe.zkfake\"\n");
+    inst.fake()
+        .script("probe.zkfake", "probe\nemit 7501 state=working app=pi\nwait ctl\n");
+    let dir = inst.path("src/w");
+    fs::create_dir_all(&dir).unwrap();
+    let spawned = inst
+        .cli()
+        .args(["agent", "spawn", "pi", "--cwd", dir.to_str().unwrap()])
+        .run()
+        .assert_ok()
+        .clone();
+    let t = spawned["terminal"]["id"].as_str().unwrap().to_owned();
+    assert_eq!(inst.daemon().core_status()["app_attached"], false, "no app attached");
+    let launch = wait_for("the fake launch", PATIENCE, || {
+        inst.fake()
+            .launches()
+            .into_iter()
+            .find(|l| l["env"]["ZOOKEEPR_TERMINAL_ID"] == t.as_str())
+    });
+    // The 1 s runs from the harness's start: its probe, the reply, then the report.
+    let state = || -> Option<Value> {
+        let list = inst.cli().args(["agent", "list"]).run().assert_ok().clone();
+        list.as_array()?
+            .iter()
+            .find(|r| r["terminal"] == t.as_str())
+            .map(|r| r["state"].clone())
+    };
+    wait_for("display working within 1 s", Duration::from_secs(1), || {
+        (state() == Some(json!("working"))).then_some(())
+    });
+    let probes = inst.fake().probes(launch["pid"].as_u64().unwrap());
+    assert_eq!(probes.len(), 1, "{probes:?}");
+    assert_eq!(probes[0]["replied"], true, "the probe was answered: {probes:?}");
+    assert!(
+        probes[0]["reply"].as_str().is_some_and(|r| r.starts_with("\x1b]7501;")),
+        "{probes:?}"
+    );
+}
+
+#[test]
 fn hand_typed_agent_in_shell_tab() {
     // AC-AGENT-21: the fake `claude` typed into a `terminal new` shell tab.
     let inst = instance(Instance::builder());

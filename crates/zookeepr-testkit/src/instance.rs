@@ -38,6 +38,7 @@ use crate::daemon::DaemonHandle;
 use crate::procs::{self, ProcInfo};
 use crate::{Must, POLL, artifacts, fnv64, journey};
 
+pub mod boot;
 mod create;
 
 /// The sentinel directories of the fake HOME (AC-ENV-11).
@@ -405,6 +406,7 @@ pub struct InstanceBuilder {
     test: Option<String>,
     artifacts: Option<PathBuf>,
     fake_harnesses: Vec<String>,
+    boot_id: Option<String>,
 }
 
 impl InstanceBuilder {
@@ -426,6 +428,14 @@ impl InstanceBuilder {
     /// directory of the instance is outside every repository unless the test makes one.
     pub fn git_shim(mut self) -> Self {
         self.git_shim = true;
+        self
+    }
+
+    /// The daemon's boot is `id` (E2E.md §2.8): its boot facts come from `<h>/test/boot_id`
+    /// ([`boot::BOOT_ID_HOOK`]), booted [`boot::FIRST_BOOT_AGO`] before the instance's start;
+    /// [`Instance::simulate_reboot`] moves on to the next boot.
+    pub fn boot_id(mut self, id: &str) -> Self {
+        self.boot_id = Some(id.to_owned());
         self
     }
 
@@ -461,6 +471,7 @@ impl InstanceBuilder {
             self.bootstrap,
             self.virtual_clock,
             self.git_shim,
+            self.boot_id.as_deref(),
         );
         let test = self
             .test
