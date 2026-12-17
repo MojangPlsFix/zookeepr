@@ -359,6 +359,28 @@ fn waits_on_its_control_channel() {
 }
 
 #[test]
+fn back_to_back_writers_lose_no_line() {
+    // Each `send` is a writer of its own that closes at once: one opening while the fake reads the previous one's
+    // end must still be read (a test sends `working` then `idle` this way).
+    let h = Home::new("ctl-burst");
+    h.fake.plan("[default]\nscript = \"ctl.zkfake\"\n");
+    h.fake.script("ctl.zkfake", "wait ctl\nexit 0\n");
+    let mut child = h.command("pi", &[]).stdout(Stdio::piped()).spawn().unwrap();
+    let rx = stream(child.stdout.take().unwrap());
+    let pid = h.fake.wait_launches(1)[0]["pid"].as_u64().unwrap();
+    let ctl = h.fake.ctl(pid);
+    for n in 0..300 {
+        ctl.send(&format!("print {n}"));
+    }
+    ctl.next();
+    let mut seen = Vec::new();
+    read_rest(&rx, &mut seen);
+    assert_eq!(wait_code(&mut child), Some(0));
+    let expected: String = (0..300).map(|n| format!("{n}\n")).collect();
+    assert_eq!(text(&seen), expected);
+}
+
+#[test]
 fn node_entry_and_long_prompt() {
     let h = Home::new("node");
     h.fake.plan("[default]\nscript = \"done.zkfake\"\n");
