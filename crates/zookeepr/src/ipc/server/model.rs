@@ -12,7 +12,7 @@ use zookeepr_proto::msg::{EventBody, RecordKind};
 use super::git::Git;
 use crate::ipc::hub::Hub;
 use crate::model::{Outcome, Service};
-use crate::term::{Host, Records};
+use crate::term::{Host, Records, control};
 
 /// The daemon's workspace model (M1.D11), with random project ids.
 pub type Projects = Service<Box<dyn FnMut() -> u32 + Send>>;
@@ -82,6 +82,26 @@ impl Model {
     ) -> Result<Vec<TermId>, ErrorBody> {
         self.change(false, |model| model.set_terminal_states(next).map(unchanged))
             .unwrap_or(Ok(Vec::new()))
+    }
+
+    /// Removing worktree `path` (`worktree.remove`): checks its terminals ([`control::removal_set`]) and forgets
+    /// the ones it chose in the same lock, so no terminal joins or reports a status between the check and the
+    /// choice. Returns the forgotten ids, for the caller to stop; empty without a model.
+    pub(crate) fn take_for_removal(&self, path: &EnvPath, stop_busy: bool) -> Result<Vec<TermId>, ErrorBody> {
+        self.change(false, |model| {
+            let ids = control::removal_set(&model.workspace().terminals, path, stop_busy)?;
+            let mut events = Vec::new();
+            for id in &ids {
+                match model.forget_terminal(id) {
+                    Ok(done) => events.extend(done.events),
+                    Err(err) => {
+                        tracing::warn!(terminal = %id, error = %err.message, "cannot forget a removed worktree's terminal");
+                    }
+                }
+            }
+            Ok(Outcome { value: ids, events })
+        })
+        .unwrap_or(Ok(Vec::new()))
     }
 
     /// The paths of every project worktree.

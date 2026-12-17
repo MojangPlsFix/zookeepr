@@ -30,9 +30,9 @@ use zookeepr_proto::worktree::{Branches, WORKTREE_BRANCHES, WORKTREE_REMOVE, Wor
 
 use super::{Inbox, Incoming, Item, Launch, Link, StreamFrame, THREAD_STACK, Wire};
 use crate::vm::attach_plan::AttachPlan;
-use crate::vm::close::StopResult;
+use crate::vm::close::{Action, StopResult};
 use crate::vm::conn_state::{ConnState, EnvView};
-use crate::vm::remove::{HideWorktree, RemoveWorktree};
+use crate::vm::remove::RemoveWorktree;
 use crate::vm::status_pace::StatusPacer;
 
 /// `events.subscribe`.
@@ -130,8 +130,9 @@ enum Pending {
     ProjectRemove {
         name: String,
     },
-    /// `terminal.list` read before hiding a worktree, for the programs in its tabs.
-    HideCheck(HideWorktree),
+    /// `terminal.list` read before hiding or deleting a worktree (an unconfirmed `HideWorktree` or
+    /// `RemoveWorktree`), for the programs and agents in its tabs.
+    RemovalCheck(Action),
     /// `worktree.hide {id, hidden}` of worktree `name`.
     Hide {
         name: String,
@@ -266,8 +267,9 @@ pub enum Update {
         name: String,
         message: String,
     },
-    /// The terminals were read again before hiding a worktree: their `foreground` is current.
-    HideChecked(HideWorktree),
+    /// The terminals were read again before hiding or deleting a worktree (the removal `Action`): their
+    /// `foreground` and status are current.
+    RemovalChecked(Action),
     /// `worktree.hide {hidden:false}` listed `id` again (a hidden checkout picked in the new-worktree step).
     WorktreeShown(String),
     WorktreeHideFailed {
@@ -601,16 +603,22 @@ impl EnvConn {
         self.live_request(WORKTREE_CREATE, params, pending)
     }
 
-    /// `worktree.remove {id, force, delete_branch}`: the end comes as [`Update::WorktreeRemoved`] or
+    /// `worktree.remove {id, force, stop_busy, delete_branch}`: the end comes as [`Update::WorktreeRemoved`] or
     /// [`Update::WorktreeRemoveFailed`].
     pub fn remove_worktree(&mut self, request: &RemoveWorktree) -> bool {
-        let params = json!({ "id": request.id, "force": request.force, "delete_branch": request.delete_branch });
+        let params = json!({
+            "id": request.id,
+            "force": request.force,
+            "stop_busy": request.stop_busy,
+            "delete_branch": request.delete_branch,
+        });
         self.live_request(WORKTREE_REMOVE, params, Pending::WorktreeRemove(request.clone()))
     }
 
-    /// `terminal.list` before hiding a worktree; the answer ends in [`Update::HideChecked`].
-    pub fn check_hide(&mut self, request: &HideWorktree) -> bool {
-        self.live_request(TERMINAL_LIST, json!({}), Pending::HideCheck(request.clone()))
+    /// `terminal.list` before hiding or deleting a worktree (`removal`); the answer ends in
+    /// [`Update::RemovalChecked`].
+    pub fn check_removal(&mut self, removal: &Action) -> bool {
+        self.live_request(TERMINAL_LIST, json!({}), Pending::RemovalCheck(removal.clone()))
     }
 
     /// `worktree.hide {id, hidden, force}`: "Remove from list", or back; `force` once the user confirmed stopping

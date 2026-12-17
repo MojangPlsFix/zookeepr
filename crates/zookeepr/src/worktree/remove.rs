@@ -1,7 +1,8 @@
 //! `worktree remove` (M2.P6; D35; PLAN §Remove flow, "Git command table" G3, G12–G15): refuse the main checkout,
 //! a locked worktree and the caller's own (even with `--force`), and a dirty one without `--force`; warn about
-//! commits on no remote; close the worktree's terminals and wait at most 10 s for them to exit (a survivor stops
-//! the removal before git runs); `git worktree remove`; keep the branch unless `--delete-branch`, and then delete
+//! commits on no remote; once those pass, refuse a worktree whose agent works or waits unless `stop_busy`, else
+//! close the worktree's terminals and wait at most 10 s for them to exit (a survivor stops the removal before git
+//! runs); `git worktree remove`; keep the branch unless `--delete-branch`, and then delete
 //! it only with the safe `-d`, never the default branch. A directory git could not delete is reported, never
 //! retried or deleted. Runs under the project's mutation lock, which the caller holds. Pure over the injected
 //! [`GitIo`], path probe and terminal closer.
@@ -183,14 +184,15 @@ fn delete_branch(io: &mut impl GitIo, target: &Target<'_>, branch: &str) -> (boo
     }
 }
 
-/// Runs the remove flow; `close` ends the worktree's terminals and reports whether every program exited within
-/// the wait it is given. The caller holds the project's mutation lock.
+/// Runs the remove flow; `close`, called only once git's guards pass, checks the worktree's terminals (`busy`
+/// refuses), ends them and reports whether every program exited within the wait it is given. The caller holds the
+/// project's mutation lock.
 pub fn remove(
     io: &mut impl GitIo,
     exists: impl Fn(&str) -> bool,
     target: Target<'_>,
     ask: &WorktreeRemove,
-    close: impl FnOnce(Duration) -> bool,
+    close: impl FnOnce(Duration) -> Result<bool, ErrorBody>,
 ) -> Result<Removed, ErrorBody> {
     let w = guard(&target, &listing(io, target.root)?)?;
     if !ask.force {
@@ -198,7 +200,7 @@ pub fn remove(
     }
     let branch = branch_of(&w).map(str::to_owned);
     let warnings: Vec<String> = unpushed(io, &w.path, branch.as_deref()).into_iter().collect();
-    if !close(EXIT_WAIT) {
+    if !close(EXIT_WAIT)? {
         return Err(ErrorBody::new(
             ErrorCode::Timeout,
             format!(

@@ -25,6 +25,7 @@ fn ask(force: bool, delete_branch: bool) -> WorktreeRemove {
     WorktreeRemove {
         id: "w_1".into(),
         force,
+        stop_busy: false,
         delete_branch,
     }
 }
@@ -55,8 +56,8 @@ fn none(_: &str) -> bool {
     false
 }
 
-fn exited(_: Duration) -> bool {
-    true
+fn exited(_: Duration) -> Result<bool, ErrorBody> {
+    Ok(true)
 }
 
 #[test]
@@ -66,7 +67,7 @@ fn exit_wait_timeout_skips_remove() {
     let waited = Cell::new(None);
     let e = remove(&mut io, none, target(), &ask(false, true), |wait| {
         waited.set(Some(wait));
-        false
+        Ok(false)
     })
     .unwrap_err();
     assert_eq!(e.code, ErrorCode::Timeout);
@@ -80,13 +81,33 @@ fn exit_wait_timeout_skips_remove() {
 }
 
 #[test]
+fn busy_refusal_comes_after_the_guards_and_removes_nothing() {
+    // The busy check runs only once git's guards passed (a dirty refusal never reaches it, `dirty_needs_force`),
+    // and its refusal stops the removal before git removes anything.
+    let mut io = Fake::new([listed(Some("feat/x"), ""), ok(), count(0)]);
+    let e = remove(&mut io, none, target(), &ask(false, false), |_| {
+        Err(ErrorBody::new(ErrorCode::Busy, "an agent works"))
+    })
+    .unwrap_err();
+    assert_eq!(e.code, ErrorCode::Busy);
+    assert_eq!(
+        io.commands(),
+        [
+            "worktree list --porcelain",
+            "--no-optional-locks status --porcelain -z",
+            "rev-list --count HEAD --not --remotes",
+        ]
+    );
+}
+
+#[test]
 fn clean_removal_keeps_the_branch() {
     // AC-WTREE-22: the branch stays, with a warning about its 2 unpushed commits; no `branch` call.
     let mut io = Fake::new([listed(Some("feat/x"), ""), ok(), count(2), ok(), main_only()]);
     let closed = Cell::new(false);
     let r = remove(&mut io, none, target(), &ask(false, false), |_| {
         closed.set(true);
-        true
+        Ok(true)
     })
     .unwrap();
     assert!(closed.get());
@@ -137,7 +158,7 @@ fn unpushed_warning_is_best_effort() {
 fn guards_refuse_before_anything_changes() {
     // AC-WTREE-19: main, locked and the caller's own worktree are refused even with `--force`; nothing runs after
     // G3 and no terminal is closed.
-    let never = |_: Duration| -> bool { panic!("terminals closed before the guards passed") };
+    let never = |_: Duration| -> Result<bool, ErrorBody> { panic!("terminals closed before the guards passed") };
     let main = Target { path: ROOT, ..target() };
     let mut io = Fake::new([listed(Some("feat/x"), "")]);
     assert_eq!(
@@ -181,7 +202,7 @@ fn guards_refuse_before_anything_changes() {
 #[test]
 fn dirty_needs_force() {
     // AC-WTREE-19 (dirty) and AC-WTREE-20.
-    let never = |_: Duration| -> bool { panic!("terminals closed for a dirty worktree") };
+    let never = |_: Duration| -> Result<bool, ErrorBody> { panic!("terminals closed for a dirty worktree") };
     let status = "M  staged.txt\0 M work.txt\0?? new.txt\0UU both.txt\0";
     let mut io = Fake::new([listed(Some("feat/x"), ""), out(0, status, "")]);
     let e = remove(&mut io, none, target(), &ask(false, false), never).unwrap_err();

@@ -77,7 +77,7 @@ fn worktree_remove_reports_result_and_refusal() {
     assert_eq!(req.m, WORKTREE_REMOVE);
     assert_eq!(
         req.p,
-        json!({"id": "w_00000009", "force": false, "delete_branch": true})
+        json!({"id": "w_00000009", "force": false, "stop_busy": false, "delete_branch": true})
     );
     c.on_item(link, op(req.id, 1), 2);
     let err = ErrorBody::new(ErrorCode::DirtyWorktree, "dirty");
