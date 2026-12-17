@@ -6,7 +6,7 @@
 use gpui::{Bounds, ClipboardItem, Context, EntityInputHandler, Pixels, Point, UTF16Selection, Window, point};
 
 use super::{TerminalView, report};
-use crate::vm::terminal_input::HeldInput;
+use crate::vm::input_hold::HeldInput;
 
 impl EntityInputHandler for TerminalView {
     fn text_for_range(

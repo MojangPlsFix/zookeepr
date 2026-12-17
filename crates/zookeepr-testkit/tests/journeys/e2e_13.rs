@@ -101,7 +101,8 @@ zk_journey! {
                 let dir = exe.parent().expect("the versioned dir").to_path_buf();
                 assert!(dir.starts_with(&inst.layout().core), "{}", exe.display());
                 let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                assert!(name.starts_with(&core.build) && name.len() == core.build.len() + 9, "versioned dir {name}");
+                // AC-UPG-01: the dir is `<ver>-<hash8>` of the build `<ver>+<hash8>` the daemon reports.
+                assert_eq!(name, core.build.replace('+', "-"), "versioned dir");
                 for file in [r"conpty\conpty.dll", r"conpty\x64\OpenConsole.exe"] {
                     assert!(dir.join(file).is_file(), "{} lacks {file}", dir.display());
                 }

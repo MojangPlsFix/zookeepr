@@ -49,6 +49,16 @@ macro_rules! icons {
                 }
             }
 
+            /// The line the outline is flipped about (`y' = flip − y`, font units): the ascent, so the glyph sits
+            /// where the codepoint did, except for the working arc, whose ring centre (1024, 140) goes onto the box
+            /// centre so it turns in place (DECISIONS 2026-12-16, "Working spinner geometry and stillness").
+            pub const fn flip(self) -> Option<f32> {
+                match self {
+                    Icon::Loading => Some(1164.0),
+                    _ => None,
+                }
+            }
+
             /// The embedded SVG.
             pub const fn svg(self) -> &'static [u8] {
                 match self {
@@ -141,12 +151,17 @@ pub fn load(path: &str) -> Option<Cow<'static, [u8]>> {
 /// The outline of Symbols Nerd Font Mono's glyph for the PUA codepoint `c` as an SVG over the font's em square,
 /// flipped so the baseline sits at the ascent; `None` outside the PUA or when the font lacks `c`.
 pub fn glyph_svg(c: char) -> Option<String> {
+    glyph_svg_flipped(c, None)
+}
+
+/// [`glyph_svg`] flipped about `flip` instead of the ascent ([`Icon::flip`]).
+pub fn glyph_svg_flipped(c: char, flip: Option<f32>) -> Option<String> {
     let face = FontFile::Icons.face()?;
     let glyph = pua_glyph(c)?;
     let em = face.units_per_em();
     let mut path = SvgPath {
         d: String::new(),
-        ascent: f32::from(face.ascender()),
+        ascent: flip.unwrap_or(f32::from(face.ascender())),
     };
     face.outline_glyph(glyph, &mut path)?;
     Some(format!(
@@ -230,7 +245,7 @@ mod tests {
         for icon in Icon::ALL {
             let key = icon.key();
             assert_eq!(icons.get(key).map(codepoint), Some(icon.source()), "[icons] {key}");
-            let want = glyph_svg(icon.source()).unwrap_or_else(|| panic!("{key}: no outline"));
+            let want = glyph_svg_flipped(icon.source(), icon.flip()).unwrap_or_else(|| panic!("{key}: no outline"));
             if write {
                 let file = repo(&format!("crates/zookeepr-app/assets/{}", icon.path()));
                 std::fs::write(&file, &want).unwrap_or_else(|e| panic!("{}: {e}", file.display()));

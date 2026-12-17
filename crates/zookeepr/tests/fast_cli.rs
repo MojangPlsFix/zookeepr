@@ -198,6 +198,24 @@ fn fast_cli_broken_frame_exits_3() {
     );
 }
 
+/// `--version` prints the binary's build `<ver>+<hash8>` (FNV-1a 32 of its bytes, its versioned copy's key): two
+/// binaries of one version are two builds (AC-UPG-01), and a daemon of this binary reports the same build.
+#[test]
+fn fast_cli_version_is_the_build_of_the_binary() {
+    let home = Home::new();
+    let mut fnv = zookeepr::ipc::launch::versions::Fnv32::default();
+    fnv.update(&fs::read(env!("CARGO_BIN_EXE_zookeepr")).unwrap());
+    let run = home.run(&["--version"]);
+    assert_eq!(
+        (run.code, run.stdout.as_str()),
+        (
+            0,
+            format!("zookeepr {}+{}\n", env!("CARGO_PKG_VERSION"), fnv.hash8()).as_str()
+        )
+    );
+    home.assert_untouched();
+}
+
 #[test]
 fn fast_cli_usage_error_touches_nothing() {
     let home = Home::new();

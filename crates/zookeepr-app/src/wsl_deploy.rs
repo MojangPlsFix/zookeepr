@@ -49,17 +49,76 @@ impl Fnv32 {
             self.0 = self.0.wrapping_mul(0x0100_0193);
         }
     }
+
+    fn hash8(&self) -> String {
+        format!("{:08x}", self.0)
+    }
+}
+
+impl Default for Fnv32 {
+    fn default() -> Self {
+        Fnv32(0x811c_9dc5)
+    }
 }
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// A value worked out from one file, kept for the app's life while the file is unchanged (path, length, mtime).
+pub(crate) struct FileMemo<T>(Mutex<Option<Kept<T>>>);
+
+struct Kept<T> {
+    path: PathBuf,
+    stamp: (u64, Option<SystemTime>),
+    value: T,
+}
+
+impl<T: Clone> FileMemo<T> {
+    pub(crate) const fn new() -> Self {
+        FileMemo(Mutex::new(None))
+    }
+
+    /// The value for the file at `path`: the kept one while that file is unchanged, else `compute`'s.
+    pub(crate) fn get(&self, path: &Path, compute: impl FnOnce(&Path) -> io::Result<T>) -> io::Result<T> {
+        let meta = std::fs::metadata(path)?;
+        let stamp = (meta.len(), meta.modified().ok());
+        let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(kept) = kept.as_ref()
+            && kept.path == path
+            && kept.stamp == stamp
+        {
+            return Ok(kept.value.clone());
+        }
+        let value = compute(path)?;
+        *kept = Some(Kept {
+            path: path.to_owned(),
+            stamp,
+            value: value.clone(),
+        });
+        Ok(value)
+    }
+}
+
+/// The build the core binary at `path` reports, for app version `version`: `<ver>+<hash8>`
+/// ([`deploy::core_build`]).
+pub fn core_build_of(path: &Path, version: &str) -> io::Result<String> {
+    let mut file = File::open(path)?;
+    let mut fnv = Fnv32::default();
+    let mut buf = vec![0u8; 256 << 10];
+    loop {
+        match file.read(&mut buf)? {
+            0 => return Ok(deploy::core_build(version, &fnv.hash8())),
+            n => fnv.update(&buf[..n]),
+        }
+    }
+}
+
 /// Length, SHA-256 and `<ver>-<hash8>` of the file at `path`, for app version `version`.
 pub fn hash_bundle(path: &Path, version: &str) -> io::Result<Bundle> {
     let mut file = File::open(path)?;
     let mut sha = Sha256::new();
-    let mut fnv = Fnv32(0x811c_9dc5);
+    let mut fnv = Fnv32::default();
     let mut len = 0u64;
     let mut buf = vec![0u8; 256 << 10];
     loop {
@@ -72,29 +131,19 @@ pub fn hash_bundle(path: &Path, version: &str) -> io::Result<Bundle> {
             }
         }
     }
+    let hash8 = fnv.hash8();
     Ok(Bundle {
         len,
         sha256: hex(&sha.finalize()),
-        key: deploy::version_key(version, &format!("{:08x}", fnv.0)),
+        key: deploy::version_key(version, &hash8),
+        build: deploy::core_build(version, &hash8),
     })
 }
 
 /// [`hash_bundle`] for this app's version, hashed once per file version (path, length, mtime) for the app's life.
 pub fn bundle(path: &Path) -> io::Result<Bundle> {
-    type Cached = (PathBuf, u64, Option<SystemTime>, Bundle);
-    static CACHE: Mutex<Option<Cached>> = Mutex::new(None);
-    let meta = std::fs::metadata(path)?;
-    let stamp = (meta.len(), meta.modified().ok());
-    let mut cache = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some((p, len, modified, bundle)) = cache.as_ref()
-        && p == path
-        && (*len, *modified) == stamp
-    {
-        return Ok(bundle.clone());
-    }
-    let bundle = hash_bundle(path, env!("CARGO_PKG_VERSION"))?;
-    *cache = Some((path.to_owned(), stamp.0, stamp.1, bundle.clone()));
-    Ok(bundle)
+    static BUNDLE: FileMemo<Bundle> = FileMemo::new();
+    BUNDLE.get(path, |path| hash_bundle(path, env!("CARGO_PKG_VERSION")))
 }
 
 /// A finished script call.
@@ -112,6 +161,8 @@ pub struct Outcome {
     pub root: String,
     /// `<ver>-<hash8>`.
     pub key: String,
+    /// `<ver>+<hash8>`: the build the deployed core reports in `welcome`.
+    pub build: String,
     /// Whether the `deploy` call ran (the binary was missing or corrupt).
     pub deployed: bool,
 }
@@ -198,6 +249,7 @@ impl Deploy {
                     return Ok(Outcome {
                         root,
                         key: bundle.key,
+                        build: bundle.build,
                         deployed: mode == Mode::Deploy,
                     });
                 }
@@ -310,6 +362,8 @@ mod tests {
         );
         // FNV-1a 32 of "abc".
         assert_eq!(b.key, "0.1.0-1a47e90b");
+        assert_eq!(b.build, "0.1.0+1a47e90b");
+        assert_eq!(core_build_of(&file, "0.1.0").unwrap(), b.build);
         assert_eq!(bundle(&file).unwrap().len, 3);
         let _ = std::fs::remove_dir_all(&dir);
     }

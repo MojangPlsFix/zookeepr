@@ -8,7 +8,10 @@ use std::{
     time::Duration,
 };
 
-use gpui::{AnyWindowHandle, App, Entity, HeadlessAppContext, Render, Window, px, size};
+use gpui::{
+    AnyWindowHandle, App, Bounds, DevicePixels, Entity, Global, HeadlessAppContext, HeadlessAtlas, PlatformAtlas,
+    PlatformHeadlessRenderer, Render, ScaledPixels, Scene, Size, Window, px, size,
+};
 use image::RgbaImage;
 use zookeepr_app::ui::test_ids::{UiIconRecord, UiIdRecord, UiIds};
 
@@ -148,8 +151,62 @@ pub fn fixture_now() -> std::time::SystemTime {
     std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_797_172_320)
 }
 
-/// Creates the deterministic context: embedded fonts only, a missing-glyph sink, the backend's renderer and the
-/// app clock at [`fixture_now`].
+/// A glyph a frame drew: its device-px bounds (the platform's raster bounds where the window placed them) and
+/// whether it is a colour glyph (an emoji, drawn in its own colours).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GlyphSprite {
+    pub bounds: Bounds<ScaledPixels>,
+    pub colour: bool,
+}
+
+/// The glyph sprites of the last frame read back, on every backend (`no-gpu` too: the glyphs are rasterised for
+/// the scene whether or not a GPU draws it).
+#[derive(Clone, Default)]
+struct GlyphLog(Rc<RefCell<Vec<GlyphSprite>>>);
+
+impl Global for GlyphLog {}
+
+/// The backend's renderer (`None` on `no-gpu`) behind a recorder of each read-back scene's glyph sprites.
+struct GlyphRecorder {
+    inner: Option<Box<dyn PlatformHeadlessRenderer>>,
+    /// The atlas a window without a renderer gets.
+    atlas: Arc<dyn PlatformAtlas>,
+    log: GlyphLog,
+}
+
+impl PlatformHeadlessRenderer for GlyphRecorder {
+    fn render_scene_to_image(&mut self, scene: &Scene, size: Size<DevicePixels>) -> gpui::Result<RgbaImage> {
+        let mono = scene.monochrome_sprites.iter().map(|s| (s.bounds, false));
+        let subpixel = scene.subpixel_sprites.iter().map(|s| (s.bounds, false));
+        let colour = scene.polychrome_sprites.iter().map(|s| (s.bounds, true));
+        *self.log.0.borrow_mut() = mono
+            .chain(subpixel)
+            .chain(colour)
+            .map(|(bounds, colour)| GlyphSprite { bounds, colour })
+            .collect();
+        match &mut self.inner {
+            Some(inner) => inner.render_scene_to_image(scene, size),
+            None => Err(std::io::Error::other("no-gpu: no renderer").into()),
+        }
+    }
+
+    fn render_scene(&mut self, scene: &Scene, size: Size<DevicePixels>) -> gpui::Result<()> {
+        match &mut self.inner {
+            Some(inner) => inner.render_scene(scene, size),
+            None => Ok(()),
+        }
+    }
+
+    fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
+        match &self.inner {
+            Some(inner) => inner.sprite_atlas(),
+            None => self.atlas.clone(),
+        }
+    }
+}
+
+/// Creates the deterministic context: embedded fonts only, a missing-glyph sink, the backend's renderer (behind
+/// the glyph recorder) and the app clock at [`fixture_now`].
 pub fn new_context(backend: Backend) -> (HeadlessAppContext, Rc<RefCell<Vec<String>>>) {
     logger::init();
     let set: Vec<&str> = PINNED_ENV
@@ -164,25 +221,29 @@ pub fn new_context(backend: Backend) -> (HeadlessAppContext, Rc<RefCell<Vec<Stri
     // Every shaped line goes through the recorder of the `text` method (TEST-PLAN §3.8).
     let recorder = Arc::new(super::text::Recorder::new(platform_text_system()));
     let text_system: Arc<dyn gpui::PlatformTextSystem> = recorder.clone();
-    let mut cx = match backend {
-        Backend::GpuHeadless => HeadlessAppContext::with_platform(
-            text_system,
-            Arc::new(zookeepr_app::ui::icons::Assets),
-            headless_renderer,
-        ),
-        Backend::NoGpu => {
-            HeadlessAppContext::with_platform(text_system, Arc::new(zookeepr_app::ui::icons::Assets), || Ok(None))
-        }
+    let inner: fn() -> gpui::Result<Option<Box<dyn PlatformHeadlessRenderer>>> = match backend {
+        Backend::GpuHeadless => headless_renderer,
+        Backend::NoGpu => || Ok(None),
         Backend::GpuNativeHidden => panic!(
             "gpu-native-hidden is the Windows/macOS pixel backend (TEST-PLAN §1.1 fallback 1, MAN-WARP); \
              use gpu-headless or no-gpu on {}",
             std::env::consts::OS
         ),
     };
+    let log = GlyphLog::default();
+    let glyphs = log.clone();
+    let mut cx = HeadlessAppContext::with_platform(text_system, Arc::new(zookeepr_app::ui::icons::Assets), move || {
+        Ok(Some(Box::new(GlyphRecorder {
+            inner: inner()?,
+            atlas: Arc::new(HeadlessAtlas::default()),
+            log: glyphs.clone(),
+        })))
+    });
     let missing: Rc<RefCell<Vec<String>>> = Rc::default();
     let sink = missing.clone();
     cx.update(move |cx: &mut App| {
         cx.set_global(super::text::TextLog(recorder));
+        cx.set_global(log);
         // The app's injected clock starts at the fixtures' `[clock] now`, so every age reads as in FIXTURES.
         assert!(
             zookeepr_app::ui::clock::WallClock::set_test_now(cx, fixture_now()),
@@ -303,6 +364,20 @@ impl Driver {
         )
     }
 
+    /// The glyphs of a frame drawn now ([`GlyphSprite`]), on every backend.
+    pub fn glyph_sprites(&mut self) -> Vec<GlyphSprite> {
+        self.cx.run_until_parked();
+        self.cx
+            .update_window(self.window, |_, window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+                // `no-gpu` has nothing to read back; the recorder saw the scene before saying so.
+                let _ = window.render_to_image();
+            })
+            .unwrap_or_else(|e| panic!("draw {}: {e:#}", self.scenario));
+        self.cx.update(|cx| cx.global::<GlyphLog>().0.borrow().clone())
+    }
+
     /// Runs until parked and lays out and paints one frame without reading it back (lets views fit their bounds).
     pub fn frame(&mut self) {
         self.cx.run_until_parked();
@@ -326,6 +401,22 @@ impl Driver {
                 (ids, icons, image)
             })
             .unwrap_or_else(|e| panic!("draw {}: {e:#}", self.scenario))
+    }
+
+    /// The frame the app drew last, read back without drawing one: what the window shows until the app itself asks
+    /// for a redraw (the test platform draws a dirty window as soon as its effects settle).
+    pub fn presented(&mut self) -> RgbaImage {
+        self.cx.run_until_parked();
+        assert!(
+            self.backend.has_pixels(),
+            "skipped(backend): {} has no pixels on {}",
+            self.scenario,
+            self.backend.name()
+        );
+        self.cx
+            .update_window(self.window, |_, window, _| window.render_to_image())
+            .unwrap_or_else(|e| panic!("presented {}: {e:#}", self.scenario))
+            .unwrap_or_else(|e| panic!("render_to_image: {e:#}"))
     }
 
     /// Runs until parked, draws one frame and reads it back (TEST-PLAN §2.5 steps 3-6).

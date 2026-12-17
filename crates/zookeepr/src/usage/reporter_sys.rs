@@ -16,7 +16,7 @@ use zookeepr_proto::msg::{DaemonMsg, decode_daemon_msg};
 use zookeepr_proto::usage::{Statusline, USAGE_CLAUDE_STATUSLINE};
 
 use super::reporter;
-use crate::core::info::BUILD;
+use crate::core::info::VERSION;
 use crate::ipc::platform::{self, Stream};
 
 /// The next stream-0 message; `None` at EOF.
@@ -44,7 +44,7 @@ fn deliver(socket: &Path, post: &Statusline) -> io::Result<()> {
     let mut sock = platform::sys_connect(socket)?;
     send(
         &mut sock,
-        &json!({"hello":{"proto":PROTO,"client":"reporter","build":BUILD}}),
+        &json!({"hello":{"proto":PROTO,"client":"reporter","build":VERSION}}),
     )?;
     if !matches!(recv(&mut sock)?, Some(DaemonMsg::Welcome(_))) {
         return Ok(());

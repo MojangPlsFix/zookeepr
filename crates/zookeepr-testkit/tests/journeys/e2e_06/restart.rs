@@ -42,6 +42,36 @@ fn start_old_build(inst: &Instance, extra: &[(&str, String)]) -> (Child, DaemonH
     (child, old)
 }
 
+/// FNV-1a 32 of `bytes`, 8 lowercase hex digits: a binary's `<hash8>`.
+fn fnv8(bytes: &[u8]) -> String {
+    let hash = bytes
+        .iter()
+        .fold(0x811c_9dc5_u32, |h, &b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193));
+    format!("{hash:08x}")
+}
+
+/// An old core of the app's own version but another binary, with no build hook (the user's WSL core of 2026-12-17:
+/// an earlier build of this version): the install dir's binary with one byte appended, from its versioned dir
+/// `<core>/<ver>-<hash8>/`. It reports its own build, `<ver>+<hash8>`.
+fn start_other_binary(inst: &Instance) -> (Child, DaemonHandle) {
+    let mut bytes = std::fs::read(inst.zookeepr()).expect("read the install-dir binary");
+    bytes.push(0);
+    let build = format!("{}+{}", env!("CARGO_PKG_VERSION"), fnv8(&bytes));
+    let dir = inst.layout().core_version_dir(&build);
+    copy_dir(&inst.path("install"), &dir);
+    let exe = dir.join(inst.zookeepr().file_name().expect("the binary's name"));
+    if std::fs::metadata(&exe).expect("the copied binary").len() != bytes.len() as u64 {
+        std::fs::write(&exe, &bytes).expect("write the other binary");
+    }
+    let (child, old) = start_core_with(inst, &exe, &[]);
+    assert_eq!(
+        (old.build.as_str(), old.proto),
+        (build.as_str(), u64::from(PROTO)),
+        "the old core reports the build of its own binary"
+    );
+    (child, old)
+}
+
 /// Copies the files under `from` to `to` (an existing copy is kept: a running old core may hold it).
 fn copy_dir(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).expect("create the versioned dir");
@@ -87,10 +117,18 @@ fn assert_current_core(inst: &Instance, old: &DaemonHandle) -> DaemonHandle {
         .parent()
         .and_then(|d| d.file_name())
         .map(|n| n.to_string_lossy().into_owned());
+    // Its build is its versioned copy's key: `<ver>+<hash8>` in `<core>/<ver>-<hash8>/`.
     assert!(
-        exe.starts_with(&inst.layout().core) && versioned.is_some_and(|v| v.starts_with(&new.build)),
-        "the new core runs from its versioned copy: {}",
+        exe.starts_with(&inst.layout().core) && versioned == Some(new.build.replace('+', "-")),
+        "the new core ({}) runs from its versioned copy: {}",
+        new.build,
         exe.display()
+    );
+    let install = std::fs::read(inst.zookeepr()).expect("read the install-dir binary");
+    assert_eq!(
+        new.build,
+        format!("{}+{}", env!("CARGO_PKG_VERSION"), fnv8(&install)),
+        "the app's build is the install dir's binary"
     );
     new
 }
@@ -185,6 +223,51 @@ zk_journey! {
             },
         );
         drop(app);
+        drop(block);
+        inst.assert_sentinels_untouched();
+    }
+}
+
+zk_journey! {
+    id = "E2E-06", milestone = "M5", platforms = "linux,windows", tier = "fast",
+    fn e2e_06_same_version_rebuild(j) {
+        let inst = j.instance(|b| b);
+        let block = BlockHandle::new(&inst);
+
+        j.step(
+            "idle: a core of the app's version but another binary is another build; the guarded restart replaces it",
+            &["AC-STATE-12", "AC-UPG-01", "AC-UPG-13"],
+            || {
+                let (child, old) = start_other_binary(&inst);
+                let exited = reap_at_exit(child);
+                let mut app = AppDriver::launch(&inst);
+                let state = connected_clean(&mut app, &old);
+                exited.recv_timeout(PATIENCE).expect("the old core exits");
+                let new = assert_current_core(&inst, &old);
+                assert_eq!(state["core_pid"], new.pid, "{state:#}");
+                assert!(!shows(&state, "term.banner:update"), "{state:#}");
+                drop(app);
+                inst.cli().args(["core", "stop"]).run().assert_ok();
+            },
+        );
+
+        j.step(
+            "busy: with a live terminal it keeps serving the app behind the update banner, unrestarted",
+            &["AC-STATE-12", "AC-STATE-23"],
+            || {
+                let (child, old) = start_other_binary(&inst);
+                let terminal = terminal_with(&inst, &block, &[]);
+                let mut app = AppDriver::launch(&inst);
+                let (state, _) = banner_action(&mut app, 1);
+                assert!(shows(&state, "term.banner:update"), "{state:#}");
+                assert_eq!(state["core_pid"], old.pid, "the app works with the old core: {state:#}");
+                assert!(old.is_alive(), "no restart before consent");
+                drop(app);
+                inst.cli().args(["terminal", "close", &terminal, "--force"]).run().assert_ok();
+                inst.cli().args(["core", "stop"]).run().assert_ok();
+                reap(child);
+            },
+        );
         drop(block);
         inst.assert_sentinels_untouched();
     }

@@ -174,3 +174,82 @@ fn real_daemon_first_attach_asks_for_the_window_grid() {
         "the attach reported the window's grid"
     );
 }
+
+/// An agent's status glyph follows its reports through a real core: blocked, working, done, and `done` turns
+/// idle (seen) once its tab is visible in the focused window.
+#[test]
+fn real_daemon_agent_glyph_follows_blocked_working_done_seen() {
+    use zookeepr_app::vm::{status::shown, tabs::TabStatus};
+    let mut home = Home::new();
+    home.fake_claude_launch(
+        "print up\nemit 7501 state=blocked app=claude msg=Allow\nwait input go1\nemit 7501 state=working app=claude\n\
+         wait input go2\nemit 7501 state=done app=claude msg=Finished\nwait ctl\n",
+    );
+    let mut app = App::open(&home);
+    app.connected(&mut home);
+    let project = home.add_project();
+    let spawned = home.cli(
+        &[
+            "agent",
+            "spawn",
+            "claude",
+            "--focus",
+            "--cwd",
+            project.to_str().expect("UTF-8"),
+        ],
+        &[],
+    );
+    let id = spawned["terminal"]["id"].as_str().expect("terminal id").to_owned();
+    // The status pacing (a glyph shows for a minimum dwell) runs on the test clock: each poll lets it pass.
+    let glyph = |a: &mut App| {
+        a.driver.advance(std::time::Duration::from_millis(300));
+        a.read(|r, _| {
+            r.terminals()
+                .iter()
+                .find(|t| t.id.as_str() == id)
+                .and_then(|t| shown(t.status.as_ref(), false))
+        })
+    };
+    app.wait("blocked", |a| glyph(a) == Some(TabStatus::Blocked));
+    app.wait("the tab showing the program", |a| {
+        a.screen().is_some_and(|s| s.lines().any(|l| l.trim() == "up"))
+    });
+    app.driver.type_text("go1").keys("enter");
+    app.wait("working", |a| glyph(a) == Some(TabStatus::Working));
+    app.driver.type_text("go2").keys("enter");
+    app.wait("done, then seen", |a| glyph(a) == Some(TabStatus::Idle));
+}
+
+/// Closing the visible tab shows the tab that took its place (its right neighbour), else the left one, not the
+/// first tab.
+#[test]
+fn closing_a_tab_selects_its_neighbour_through_the_root() {
+    let mut home = Home::new();
+    let mut app = App::open(&home);
+    app.connected(&mut home);
+    for (command, marker) in [("echo one", "one"), ("echo two", "two"), ("echo three", "three")] {
+        app.new_tab_and_run(command, marker);
+    }
+    let ids = app.read(|r, cx| r.tab_ids(cx));
+    assert_eq!(ids.len(), 3);
+    app.driver.click(&format!("tabs.tab:{}", ids[1]));
+    app.wait("the middle tab visible", |a| {
+        a.read(|r, _| r.active_tab() == Some(ids[1].as_str()))
+    });
+    app.driver.keys("ctrl-shift-w");
+    app.wait("the middle tab closed", |a| a.read(|r, cx| r.tab_ids(cx)).len() == 2);
+    assert_eq!(
+        app.read(|r, _| r.active_tab().map(str::to_owned))
+            .expect("a visible tab"),
+        ids[2],
+        "the right neighbour takes its place"
+    );
+    app.driver.keys("ctrl-shift-w");
+    app.wait("the last tab closed", |a| a.read(|r, cx| r.tab_ids(cx)).len() == 1);
+    assert_eq!(
+        app.read(|r, _| r.active_tab().map(str::to_owned))
+            .expect("a visible tab"),
+        ids[0],
+        "no right neighbour: the left one"
+    );
+}

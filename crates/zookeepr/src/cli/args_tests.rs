@@ -461,7 +461,7 @@ fn help_and_version_are_not_usage_errors() {
         );
         assert_eq!(err.exit_code(), 0);
     }
-    assert_eq!(Cli::command().get_version(), Some(BUILD));
+    assert_eq!(Cli::command().get_version(), Some(VERSION));
 }
 
 #[test]

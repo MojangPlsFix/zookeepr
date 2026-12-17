@@ -249,6 +249,11 @@ impl Home {
     /// `PATH`, on Unix the login shell's: the fake home's `.profile` puts it first): a launch prints `up` and exits
     /// 1 once `exit 1` is typed; a resume prints `fresh` once `echo fresh` is typed, then stays.
     pub(crate) fn fake_claude(&self) {
+        self.fake_claude_launch("print up\nwait input exit 1\nexit 1\n");
+    }
+
+    /// [`Self::fake_claude`] with `launch` as the script of a fresh launch.
+    pub(crate) fn fake_claude_launch(&self, launch: &str) {
         #[cfg(unix)]
         std::fs::write(
             self.root.join("fakehome/.profile"),
@@ -265,7 +270,7 @@ impl Home {
              script = \"fresh.zkfake\"\n",
         );
         // Typed text may reach the fake before it waits (the terminal in line mode then hands over `\n`, not `\r`).
-        fake.script("up.zkfake", "print up\nwait input exit 1\nexit 1\n");
+        fake.script("up.zkfake", launch);
         fake.script("fresh.zkfake", "wait input echo fresh\nprint fresh\nwait ctl\n");
     }
 

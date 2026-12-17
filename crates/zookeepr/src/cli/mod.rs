@@ -35,8 +35,13 @@ fn print(outcome: &Result<Value, ErrorBody>) -> i32 {
 }
 
 /// A clap error: help and version print and exit 0; anything else is a usage error (exit 2) with clap's text
-/// on stderr and a `bad_request` envelope on stdout.
+/// on stderr and a `bad_request` envelope on stdout. The version is this binary's build (`<ver>+<hash8>`, the name
+/// of its versioned copy), worked out only when asked for.
 fn usage(err: &clap::Error) -> i32 {
+    if err.kind() == clap::error::ErrorKind::DisplayVersion {
+        let _ = writeln!(std::io::stdout(), "zookeepr {}", crate::ipc::launch::own_build());
+        return EXIT_OK;
+    }
     if err.exit_code() == EXIT_OK {
         let _ = err.print();
         return EXIT_OK;

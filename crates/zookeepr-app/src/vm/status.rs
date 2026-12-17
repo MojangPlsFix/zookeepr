@@ -12,7 +12,8 @@
 //!   [`MSG_MAX_BYTES`] bytes ending in `…` when cut.
 //! - Spinner (AC-STAT-05/07, AC-PERF-02/03/04): the working glyph turns by [`SPINNER_STEP_DEG`] every
 //!   [`SPINNER_STEP_MS`], its step read from the clock; static at [`SPINNER_STATIC_DEG`] under reduced motion; a
-//!   timer runs only while a working glyph is visible in a shown, focused window and motion is allowed.
+//!   timer runs only while a working glyph is visible in a shown, focused window and motion is allowed, and only
+//!   that timer turns the glyph ([`spinner_sync`]).
 
 use std::collections::BTreeMap;
 
@@ -160,11 +161,6 @@ impl TreeStatus {
         self.glyphs.get(worktree).map(|(s, _)| *s)
     }
 
-    /// Whether some worktree row shows `state` (the working arc repaints on each spinner step).
-    pub fn shows(&self, state: TabStatus) -> bool {
-        self.glyphs.values().any(|(s, _)| *s == state)
-    }
-
     /// A worktree glyph's tooltip (AC-STAT-16).
     pub fn tooltip(&self, worktree: &str) -> Option<Tooltip> {
         self.glyphs.get(worktree).map(|(s, msg)| tooltip(*s, msg.as_deref()))
@@ -242,11 +238,8 @@ pub const fn spinner_step(elapsed_ms: u64) -> u64 {
     (elapsed_ms / SPINNER_STEP_MS) % SPINNER_STEPS
 }
 
-/// The working glyph's rotation in degrees.
-pub fn spinner_deg(elapsed_ms: u64, reduced: bool) -> f32 {
-    if reduced {
-        return SPINNER_STATIC_DEG;
-    }
+/// The working glyph's rotation in degrees at `elapsed_ms`.
+pub fn spinner_deg(elapsed_ms: u64) -> f32 {
     // At most 7 × 45: exact in f32.
     spinner_step(elapsed_ms) as f32 * SPINNER_STEP_DEG
 }
@@ -273,6 +266,17 @@ pub struct Motion {
 /// with no working glyph on screen.
 pub const fn spinner_runs(m: Motion) -> bool {
     m.shown && m.focused && !m.reduced && m.working_visible
+}
+
+/// The spinner synced to `m` (each frame, focus or visibility change) with its timer `running` at `elapsed_ms`:
+/// whether the timer should run, and the pose to show now. Only a starting timer sets the clock's step and reduced
+/// motion the static pose; otherwise (`None`) the glyph keeps its pose, so the frames drawn for output or input
+/// never step it: the running timer alone does, and with the timer off the glyph holds still.
+pub fn spinner_sync(m: Motion, running: bool, elapsed_ms: u64) -> (bool, Option<f32>) {
+    if !spinner_runs(m) {
+        return (false, m.reduced.then_some(SPINNER_STATIC_DEG));
+    }
+    (true, (!running).then(|| spinner_deg(elapsed_ms)))
 }
 
 #[cfg(test)]
@@ -428,7 +432,6 @@ mod tests {
         );
         assert_eq!(t.tooltip("w_b").map(|t| t.note), Some(None));
         assert_eq!(t.tooltip("w_d"), None);
-        assert!(!t.shows(Working) && t.shows(Blocked));
         assert_eq!(t.project_count("p_1").as_deref(), Some("3"));
         assert_eq!(t.project_count("p_2"), None, "no blocked agent: no count");
         assert_eq!(t.project_count("p_x"), None);
@@ -437,7 +440,6 @@ mod tests {
             [("/p2/d", Some(Working), None), ("/p2/d", Some(Idle), None)],
         );
         assert_eq!(t.glyph("w_d"), Some(Working));
-        assert!(t.shows(Working) && !t.shows(Idle) && !t.shows(Blocked));
         assert_eq!(
             TreeStatus::new(&worktrees, [("/p2/d", None, None)]),
             TreeStatus::default()
@@ -536,12 +538,12 @@ mod tests {
 
     #[test]
     fn ac_stat_05_spinner_steps_from_the_clock() {
-        let degs: Vec<f32> = (0..8).map(|k| spinner_deg(k * SPINNER_STEP_MS, false)).collect();
+        let degs: Vec<f32> = (0..8).map(|k| spinner_deg(k * SPINNER_STEP_MS)).collect();
         assert_eq!(degs, [0.0, 45.0, 90.0, 135.0, 180.0, 225.0, 270.0, 315.0]);
-        assert_eq!(spinner_deg(1000, false), spinner_deg(0, false), "one period later");
-        assert_eq!(spinner_deg(62, false), 0.0, "half a step changes nothing");
-        assert_eq!(spinner_deg(124, false), 0.0);
-        assert_eq!(spinner_deg(125 + 124, false), 45.0);
+        assert_eq!(spinner_deg(1000), spinner_deg(0), "one period later");
+        assert_eq!(spinner_deg(62), 0.0, "half a step changes nothing");
+        assert_eq!(spinner_deg(124), 0.0);
+        assert_eq!(spinner_deg(125 + 124), 45.0);
         assert_eq!(spinner_step(7 * 125 + 1), 7);
         assert_eq!(spinner_step(8 * 125), 0);
         assert_eq!(next_step_in(0), 125);
@@ -612,8 +614,42 @@ mod tests {
     fn ac_stat_07_reduced_motion_is_static() {
         assert!(reduce_motion(true, false) && reduce_motion(false, true) && reduce_motion(true, true));
         assert!(!reduce_motion(false, false));
+        let reduced = Motion {
+            shown: true,
+            focused: true,
+            reduced: true,
+            working_visible: true,
+        };
         for ms in [0, 125, 300, 999] {
-            assert_eq!(spinner_deg(ms, true), SPINNER_STATIC_DEG);
+            assert_eq!(spinner_sync(reduced, false, ms), (false, Some(SPINNER_STATIC_DEG)));
+            assert_eq!(spinner_sync(reduced, true, ms), (false, Some(SPINNER_STATIC_DEG)));
+        }
+    }
+
+    /// Only a starting timer moves the glyph: frames drawn while the timer runs, or while it is off (an unfocused
+    /// window streaming output), leave the pose alone.
+    #[test]
+    fn ac_stat_06_only_the_timer_turns_the_glyph() {
+        let on = Motion {
+            shown: true,
+            focused: true,
+            reduced: false,
+            working_visible: true,
+        };
+        assert_eq!(spinner_sync(on, false, 3 * SPINNER_STEP_MS + 7), (true, Some(135.0)));
+        for ms in [0, 62, 125, 333, 999] {
+            assert_eq!(spinner_sync(on, true, ms), (true, None), "running, {ms} ms");
+            for off in [
+                Motion { focused: false, ..on },
+                Motion { shown: false, ..on },
+                Motion {
+                    working_visible: false,
+                    ..on
+                },
+            ] {
+                assert_eq!(spinner_sync(off, true, ms), (false, None), "{off:?}, {ms} ms");
+                assert_eq!(spinner_sync(off, false, ms), (false, None), "{off:?}, {ms} ms");
+            }
         }
     }
 

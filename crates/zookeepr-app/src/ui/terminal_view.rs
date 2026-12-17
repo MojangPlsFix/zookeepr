@@ -43,9 +43,10 @@ use crate::{
         theme,
     },
     vm::{
+        input_hold::{HeldInput, InputHold},
         keymap::Keymap,
         metrics::{CellMetrics, TerminalFont, WheelZoom, ZoomStep},
-        terminal_input::{self, Button, Drag, DrainTurn, HeldInput, InputHold, KeyRoute, Press, Stroke},
+        terminal_input::{self, Button, Drag, DrainTurn, KeyRoute, Press, Stroke},
     },
 };
 

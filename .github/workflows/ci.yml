@@ -22,6 +22,8 @@ permissions:
   contents: read
 
 env:
+  # GitHub's Windows runners run elevated; the daemon refuses that (M5.D2, D45) unless allowed.
+  ZOOKEEPR_ALLOW_ELEVATED: "1"
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
   # Pins that also key the Rust cache. ZIG_SHA256 is the x86_64-linux tarball hash from ziglang.org/download/index.json.

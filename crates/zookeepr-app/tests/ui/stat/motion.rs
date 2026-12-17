@@ -14,7 +14,7 @@ use zookeepr_proto::{
     msg::{DaemonMsg, Event, EventBody},
 };
 
-use super::{focus, glyphs::glyph_ids, spinner_steps};
+use super::{align, crop, focus, glyphs::glyph_ids, spinner, spinner_steps, token, working_glyph};
 use crate::{
     harness::{
         Scenario, Spec, case,
@@ -29,8 +29,9 @@ use crate::{
 /// Offsets (ms) of the captures: off-period and mid-step ones catch any animation whose period divides a second.
 const OFFSETS: [u64; 10] = [0, 62, 125, 250, 333, 500, 750, 1000, 1500, 2000];
 
-/// How far the turning arc reaches past its box (logical px).
-const SWEEP: f32 = 3.0;
+/// The margin around a working glyph box that its turning may change: the antialiased rim of the arc, which turns
+/// in place on a circle as wide as the box (logical px).
+const SWEEP: f32 = 1.0;
 
 /// The boxes of the glyphs drawn in the working colour: the only pixels allowed to change.
 fn working_boxes(shot: &Shot) -> Vec<Rect> {
@@ -56,7 +57,6 @@ fn working_boxes(shot: &Shot) -> Vec<Rect> {
             .max_by(|a, b| cos(a).total_cmp(&cos(b)))
             .copied()
             .unwrap_or("idle");
-        // The arc turns about the box centre and its tips sweep up to about 2.2 px past the 14 px box.
         if nearest == "working" {
             out.push(rect.inset(-SWEEP));
         }
@@ -215,6 +215,126 @@ fn ac_stat_06_g_a_frame_at_a_step_boundary_steps_the_spinner_once() {
                 .expect("window open");
                 d.cx.run_until_parked();
                 assert_eq!(steps.get(), boundary, "one step per boundary");
+            }
+        },
+    );
+}
+
+/// s-env-native shows the Ubuntu agents' working glyphs only in the Agents list (no working tab in the strip, no
+/// working worktree in Windows' tree): every step still redraws the window, so the frame on screen turns with the
+/// timer, a pose per step.
+#[test]
+fn ac_stat_05_b_each_step_redraws_a_glyph_only_the_agents_list_shows() {
+    case(
+        "ac_stat_05_b_each_step_redraws_a_glyph_only_the_agents_list_shows",
+        Some("AC-STAT-05"),
+        "s-env-native",
+        "interact",
+        || {
+            let mut d = Scenario::new("s-env-native").open();
+            focus(&mut d);
+            align(&mut d);
+            let shot = d.capture();
+            let boxes = working_boxes(&shot);
+            assert!(!boxes.is_empty(), "a working glyph in the Agents list");
+            let agents = shot.bounds_of("panel.agents");
+            assert!(
+                boxes.iter().all(|b| agents.contains(&b.inset(SWEEP))),
+                "the only working glyphs are the Agents list's: {boxes:?}"
+            );
+            let (x0, y0, x1, y1) = shot.device_rect(boxes[0]);
+            let ink = |image: image::RgbaImage| {
+                let image = &image;
+                (y0..y1)
+                    .flat_map(|y| (x0..x1).map(move |x| image.get_pixel(x, y).0))
+                    .collect::<Vec<_>>()
+            };
+            let mut before = ink(d.presented());
+            for step in 1..=4 {
+                assert!(d.advance_to_next_timer(), "the spinner timer is armed");
+                let now = ink(d.presented());
+                assert_ne!(now, before, "step {step}: the frame on screen did not turn");
+                before = now;
+            }
+        },
+    );
+}
+
+/// An unfocused window has no spinner timer (AC-PERF-04): frames drawn for anything else (output, a reload) leave
+/// the working glyph exactly as it is, instead of jumping it to the clock's step at each redraw.
+#[test]
+fn ac_perf_04_b_an_unfocused_window_holds_the_working_glyph_still() {
+    case(
+        "ac_perf_04_b_an_unfocused_window_holds_the_working_glyph_still",
+        Some("AC-PERF-04"),
+        "s-unfocused",
+        "perf",
+        || {
+            let mut d = Scenario::new("s-unfocused").open();
+            assert!(!d.window_active(), "s-unfocused needs an unfocused window");
+            let first = d.capture();
+            let masks = working_boxes(&first);
+            assert!(!masks.is_empty(), "a working glyph");
+            let pose = spinner(&mut d);
+            let id = working_glyph();
+            let still = crop(&first, &id);
+            let mut at = 0;
+            for t in [62, 125, 250, 333, 500, 1000, 1500] {
+                d.advance(Duration::from_millis(t - at));
+                at = t;
+                let shot = d.capture();
+                assert_eq!(spinner(&mut d), pose, "+{t} ms: a redraw turned the glyph");
+                assert_eq!(crop(&shot, &id), still, "+{t} ms: the glyph moved");
+            }
+        },
+    );
+}
+
+/// The arc turns in place: in each of the 8 poses its ink stays inside the glyph box, which itself never moves or
+/// resizes, and lies on the box's rim, farther than a third of the box from its centre: one ring segment turning
+/// about its own centre. (Turned about its ink box instead, the half ring's top passes 3.8 px from the centre and
+/// the arc swings around the box at every step.)
+#[test]
+fn ac_stat_05_c_the_arc_turns_in_place_inside_its_box() {
+    case(
+        "ac_stat_05_c_the_arc_turns_in_place_inside_its_box",
+        Some("AC-STAT-05"),
+        "s-spinner-steps",
+        "interact",
+        || {
+            let mut d = Scenario::new("s-spinner-steps").open();
+            focus(&mut d);
+            align(&mut d);
+            let id = working_glyph();
+            let first = d.capture().bounds_of(&id);
+            let bg = token("bg");
+            for step in 0..8 {
+                let shot = d.capture();
+                let rect = shot.bounds_of(&id);
+                assert_eq!(rect, first, "pose {step}: the glyph box moved");
+                let (bx0, by0, bx1, by1) = shot.device_rect(rect);
+                let (x0, y0, x1, y1) = shot.device_rect(rect.inset(-4.0));
+                let (cx, cy) = ((bx0 + bx1) as f32 / 2.0, (by0 + by1) as f32 / 2.0);
+                let hole = (bx1 - bx0) as f32 / 3.0;
+                let image = shot.pixels();
+                for y in y0..y1 {
+                    for x in x0..x1 {
+                        if Rgb::from_pixel(image.get_pixel(x, y)).max_channel_delta(bg) <= 24 {
+                            continue;
+                        }
+                        assert!(
+                            (bx0..bx1).contains(&x) && (by0..by1).contains(&y),
+                            "pose {step}: ink at device ({x}, {y}) outside the glyph box {:?}",
+                            (bx0, by0, bx1, by1)
+                        );
+                        let r = (x as f32 + 0.5 - cx).hypot(y as f32 + 0.5 - cy);
+                        assert!(
+                            r > hole,
+                            "pose {step}: ink at device ({x}, {y}) is {r:.1} px from the box centre"
+                        );
+                    }
+                }
+                d.advance(Duration::from_millis(125));
             }
         },
     );

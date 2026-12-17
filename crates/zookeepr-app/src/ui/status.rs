@@ -3,9 +3,13 @@
 //! `vm/status.rs`; this file paints them.
 //!
 //! Every glyph but blocked's "!" is an icon asset (D28 as amended 2026-12-17) drawn with `svg()` in the box, so it
-//! rasterizes at the device scale. The working arc (codicon `loading`) turns about the box centre as the mockups'
-//! `rotate()` does (c3:35); GPUI rotates sprites, not text runs. The rotation is the [`Spinner`] global, which the
-//! root view steps while a working glyph is visible (AC-STAT-05, AC-PERF-03).
+//! rasterizes at the device scale. The working glyph is the codicon `loading` outline (U+EB19), a half ring; the
+//! font sits its ink box in the em square, which leaves the ring's own centre 474 units (3.2 px at 14 px) below the
+//! box centre, so turning the codepoint about its box (the mockups' `rotate()`, c3:35) would swing the arc around
+//! and past its box at every step. Its asset (`icons/loading.svg`) is the em square with the ring's centre moved
+//! onto the box centre, as the codicon itself draws it (`codicon-loading` turning in place): every pose is the same
+//! arc on the same circle, inside the 14 px box. GPUI rotates sprites, not text runs. The rotation is the
+//! [`Spinner`] global, which the root view steps while a working glyph is visible (AC-STAT-05, AC-PERF-03).
 
 use gpui::{
     App, ElementId, Global, InteractiveElement as _, ParentElement as _, Role, Stateful,

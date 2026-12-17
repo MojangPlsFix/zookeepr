@@ -296,6 +296,43 @@ fn sigterm_is_resumable_shutdown() {
     wait_exit(&mut daemon);
 }
 
+/// AC-CORE-19 in the window between the socket answering and the server's stop taking SIGTERM (the hold point
+/// `serve.signals` keeps it open): the TERM is kept and drains the daemon once it can, the same planned, resumable
+/// shutdown, never the default action that kills it.
+#[cfg(feature = "test-hooks")]
+#[test]
+fn sigterm_while_the_daemon_comes_up_is_resumable_shutdown() {
+    let mut home = Home::new();
+    home.extra_env.push(("ZOOKEEPR_TEST_HOLD", "serve.signals".to_owned()));
+    home.seed_workspace(&[json!({"type":"running"}), json!({"type":"exited","code":3})]);
+    let mut daemon = home.serve();
+    let start = Instant::now();
+    while !std::fs::read_to_string(home.layout.core_log())
+        .unwrap_or_default()
+        .contains("test hold: serve.signals waits")
+    {
+        assert!(start.elapsed() < DEADLINE, "core serve never reached serve.signals");
+        thread::sleep(POLL);
+    }
+    // Without a watch yet, the default action ends the daemon here: no release, exit by signal.
+    sigterm(&daemon);
+    let mut client = Client::connect(&home, "cli");
+    assert_eq!(
+        client
+            .call("test.release", json!({"point": "serve.signals"}))
+            .expect("released")["released"],
+        true
+    );
+    assert_eq!(wait_exit(&mut daemon).code(), Some(0));
+    assert_eq!(home.core()["clean_exit"], true);
+    assert_eq!(
+        home.states(),
+        vec![json!({"type":"lost"}), json!({"type":"exited","code":3})]
+    );
+    let log = std::fs::read_to_string(home.layout.core_log()).expect("core.log");
+    assert!(log.contains("Signal"), "{log}");
+}
+
 #[test]
 fn core_restart_marks_lost_and_respawns() {
     // AC-CORE-18 record form: the seeded shell is resumed (M3.A8), then restarted with the daemon; the CLI starts
