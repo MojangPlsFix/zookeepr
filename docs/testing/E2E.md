@@ -264,7 +264,7 @@ fn e2e_04_crash_resume_safe_mode(j: &mut Journey) {
 
 Product timers (idle exit, debounce, reconnect backoff, resume backoff, usage cadence, notification rate limit, op retention, kill escalation, fetch timeout) read an injected `Clock` (PLAN §Testing strategy; `acceptance/core.md` §Time). The testkit controls the **process-level** clocks:
 - **Daemon.** The bootstrap sets `ZOOKEEPR_TEST_CLOCK=virtual`. The daemon's monotonic and wall clocks then start at the value in `<h>/test/clock.json` and move only through the `test-hooks` wire method `test.clock {advance_ms}`. It returns after every timer due at or before the new time has fired and its synchronous effects (state commits, events) are done. Effects that involve other processes (a spawn) are awaited by event.
-- **App.** `AppDriver` sends `advance <ms>` to the app's FakeClock (TEST-PLAN §2.4).
+- **App.** `AppDriver` sends `advance <ms>` to the app's FakeClock (TEST-PLAN §2.4). The app's timers, its reconnect backoff included, move only then. After a core goes away the app's immediate reconnect can still reach the dying core's listener and end with no `welcome` (more likely under load); its retry then waits one backoff step, so a journey that waits for a reconnect advances the app's clock while it waits (`envs2_steps::advance_until`), as wall time would pass.
 - **One call.** `clock.advance(Duration)` advances every registered participant in a fixed order (daemons by env id, then the app) and persists the new offset in `clock.json`. A restarted daemon continues from the same virtual time, which the crash window and safe mode need (E2E-04, E2E-05).
 - **Boot identity.** `ZOOKEEPR_TEST_BOOT_ID_FILE=<h>/test/boot_id` replaces `/proc/sys/kernel/random/boot_id` and the Windows boot identifier with `{"id":"A","booted_ms":…}`. `inst.simulate_reboot()` rewrites it (§3, E2E-05).
 - **Real time** still flows for the OS: pipes, process exits, PTY reads. A test never asserts a real duration except as a deadline, and never mixes virtual-time assertions with wall-clock measurements. The throughput journey (E2E-14) uses the real clock on purpose.
@@ -301,10 +301,10 @@ All exist only with the cargo feature `test-hooks`, which release builds never e
 
 ### 2.11 Logs and artefacts on failure
 
-Each test owns `target/e2e-artifacts/<binary>/<test>/<seed>/`. It is filled when the test fails (a panic hook plus `Drop` checking `thread::panicking()`), or always with `ZOOKEEPR_TEST_KEEP_ARTIFACTS=1`.
+Each test owns `target/e2e-artifacts/<binary>/<test>/<seed>/`. It is filled when the test fails (a panic hook plus `Drop` checking `thread::panicking()`), or always with `ZOOKEEPR_TEST_KEEP_ARTIFACTS=1`. The seed, and so the directory, is the same for every run of a test, so the next run (`just e2e --repeat N`) moves a failed run's directory aside to `<seed>-failed-<n>` instead of clearing it.
 - **`summary.md`**: failing step, its AC ids, seed, the reproduce command (`just e2e E2E-04 --seed 9137`), the last 50 lines of every `core.log`, and the leak-check result.
 - **Daemon state per instance:** `core.log` (+ the rotated file), `core.json`, `workspace.json` (+ `.bak` and any `*.corrupt-*`), `usage.json`, `http-requests.jsonl`, `test/fs-audit/` (strace logs).
-- **App state:** `ui.json`, `envs/*.json`, `config.toml`, the `AppDriver` control transcript, `query` snapshots at each step and at failure, `platform_log` (toasts, tray, autostart), and screenshots `shot-<step>.png` on gpu backends.
+- **App state:** `app.log` (+ the rotated file; it carries each bridge's stderr), `ui.json`, `envs/*.json`, `config.toml`, the `AppDriver` control transcript, `query` snapshots at each step and at failure, `platform_log` (toasts, tray, autostart), and screenshots `shot-<step>.png` on gpu backends.
 - **PTY transcripts:**
   - every attach stream the test or the app opened, as raw `t_<id>.vt` (the last 4 MiB) plus `t_<id>.paint-<n>.vt`;
   - the final `test.screen_dump` as `t_<id>.screen.txt`;
@@ -377,7 +377,7 @@ The catalogue of what must hold in every settled state of the real app (decision
 | I7 | Typed keys reach only the visible tab's PTY | `check_invariants()` probe (echo on the visible tab) |
 | I8 | An open dialog, palette step or notice belongs to the shown environment (its target lives there, it opened there); a dialog acts on something shown | step |
 | I9 | Every drawn dialog or modal button lies inside the window, and a click resolves it | step (inside); clicks in E2E-18 |
-| I10 | The title count equals blocked plus unseen errors across connected environments | E2E-15 (title, badges and Attention across both environments and a disconnected one) |
+| I10 | The title count equals blocked plus unseen errors across connected environments, the sum of the rail badges (a disconnected or stopped environment shows none, DECISIONS 2026-12-16) | step (title vs rail badges); E2E-15 (counts against each daemon's `agent list`) |
 | I11 | An Attention row names an existing terminal | step (rows of the shown environment) |
 | I12 | A toast click selects the toast's environment and makes its terminal the visible tab | `AppDriver::toast_activate` |
 | I13 | No toast for the visible tab of the focused window; at most one per terminal per 5 s; none after Quit | unit (`vm/attention.rs`) |
@@ -735,7 +735,7 @@ Runs on `windows-2025` with `ZOOKEEPR_ALLOW_ELEVATED=1`.
   3. **Agreement.** The Agents list holds both environments' agents (AC-PANEL-25), each in the state its daemon's `agent list` reports (AC-AGENT-19); the tab and tree glyphs agree (AC-STAT-14).
   4. **Switching.** Activating the distro's toast shows its environment, worktree and tab (AC-NOTIF-13); a click on native's Attention row shows native, its worktree and that tab (AC-PANEL-22).
   5. **Seen.** An error in native's hidden agent counts as blocked (`(2)`); once it and the done agent are shown in the focused window they are seen in the daemon, the title reads `(1) zookeepr`, native's badge is gone and the distro's stays `1`.
-  6. **Disconnect.** `wsl:Fake`'s daemon is killed and kept down (its `spawn.lock` held): its count leaves the title (`zookeepr`) and its rows leave Attention, while Agents keeps its cached agent (I10, I11).
+  6. **Disconnect.** `wsl:Fake`'s daemon is killed and kept down (its `spawn.lock` held): its count leaves the title (`zookeepr`) and its badge goes (AC-RAIL-07), its rows leave Attention, while Agents keeps its cached agent (I10, I11).
   7. **Reconnect.** With the lock released the app's reconnect starts a new core, which resumes the agent; Attention has no duplicate, and the title and every agent's state match both daemons' `agent list` again.
 - **ACs:** AC-PANEL-20, AC-PANEL-21, AC-PANEL-22, AC-PANEL-25, AC-RAIL-07, AC-NOTIF-10, AC-NOTIF-13, AC-TRAY-23, AC-STAT-14, AC-AGENT-19.
 
