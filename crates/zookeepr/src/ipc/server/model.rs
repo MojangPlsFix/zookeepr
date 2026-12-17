@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use zookeepr_proto::error::ErrorBody;
-use zookeepr_proto::model::{AgentStatus, EnvPath, ProjectEvent, TermId, TermState, TerminalRec};
+use zookeepr_proto::model::{AgentStatus, EnvPath, ProjectEvent, TermId, TermState, TerminalRec, Word};
 use zookeepr_proto::msg::{EventBody, RecordKind};
 
 use super::git::Git;
@@ -148,6 +148,12 @@ fn cosmetic<T>(what: &str, id: &TermId, done: Option<Result<T, ErrorBody>>) {
     }
 }
 
+/// Whether a status record moving from word `before` to `after` is a state transition (a working agent has edited
+/// the checkout by the time it is done or blocked, D36); a message or generation update within one word is not.
+fn transition(before: Option<Word>, after: Option<Word>) -> bool {
+    before != after
+}
+
 fn unchanged<T>(value: T) -> Outcome<T> {
     Outcome {
         value,
@@ -215,7 +221,21 @@ impl Records for Model {
     }
 
     fn set_status(&self, id: &TermId, status: &AgentStatus) {
-        let done = self.change(true, |model| model.set_terminal_status(id, status).map(unchanged));
+        let done = self.change(true, |model| {
+            let before = model
+                .workspace()
+                .terminals
+                .iter()
+                .find(|t| t.id == *id)
+                .map(|t| t.status.word);
+            let changed = model.set_terminal_status(id, status)?;
+            Ok(unchanged(
+                changed && before.is_some_and(|word| transition(word, status.word)),
+            ))
+        });
+        if matches!(done, Some(Ok(true))) {
+            self.git.command_finished(id);
+        }
         cosmetic("status", id, done);
     }
 
@@ -244,5 +264,18 @@ fn upsert_or_remove(event: &ProjectEvent) -> EventBody {
             kind: RecordKind::Worktree,
             id: id.as_str().to_owned(),
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_word_change_is_a_transition() {
+        assert!(transition(Some(Word::Working), Some(Word::Done)));
+        assert!(transition(Some(Word::Done), None));
+        assert!(!transition(Some(Word::Working), Some(Word::Working)));
+        assert!(!transition(None, None));
     }
 }

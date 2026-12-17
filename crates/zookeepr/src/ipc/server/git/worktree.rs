@@ -191,15 +191,19 @@ impl Git {
             drop(guard);
             worktree.hidden = false;
         }
-        let agent_terminal = match &agent {
-            Some((harness, plan)) => {
+        // The preflight planned against the project root; the injection (a Claude statusline reads the checkout's own
+        // settings) and the command line are decided again for the checkout the agent really starts in.
+        let agent_terminal = match (&agent, &params.agent) {
+            (Some(_), Some(key)) => {
+                let path = worktree.path.as_str();
+                let (harness, plan) = agent_ops::plan(shared, key, params.prompt.as_deref(), &[], Some(path))?;
                 let new = TerminalNew {
-                    cwd: Some(worktree.path.as_str().to_owned()),
+                    cwd: Some(path.to_owned()),
                     ..TerminalNew::default()
                 };
-                Some(agent_ops::start(shared, *harness, plan, new, by.clone())?.id)
+                Some(agent_ops::start(shared, harness, &plan, new, by.clone())?.id)
             }
-            None => None,
+            _ => None,
         };
         let focused = params.focus
             && shared.hub.to_app(&app::focus_requested(

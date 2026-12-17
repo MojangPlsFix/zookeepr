@@ -363,7 +363,7 @@ impl Git {
         shared.hub.arm_git(triggers.deadline());
     }
 
-    /// OSC 133 D: a command finished in terminal `id`; its worktree is refreshed.
+    /// OSC 133 D: a command finished in terminal `id`, or its agent changed state (D36); its worktree is refreshed.
     pub(crate) fn command_finished(&self, id: &TermId) {
         self.event(id, None);
     }

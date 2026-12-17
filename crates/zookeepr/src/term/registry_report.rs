@@ -55,19 +55,17 @@ impl Report {
             status, attention_ms, ..
         } = &mut *info;
         let applied = attention::apply(status, event, true, || self.host.watched(terminal), attention_ms, now);
-        if !applied.changed {
-            return;
-        }
-        status_changed(terminal, status, &*self.host, &*self.records);
-        if let Some(reason) = applied.attention {
-            self.host.to_app(&EventBody::Attention(Attention {
-                terminal: terminal.clone(),
-                reason,
-            }));
+        if applied.changed {
+            status_changed(terminal, status, &*self.host, &*self.records);
+            if let Some(reason) = applied.attention {
+                self.host.to_app(&EventBody::Attention(Attention {
+                    terminal: terminal.clone(),
+                    reason,
+                }));
+            }
         }
         if info.kind == TerminalKind::Shell {
-            let harness = info.status.app.as_deref().and_then(Harness::from_app);
-            let harness = harness.map(|h| h.key().to_owned());
+            let harness = shell_harness(event, info.status.app.as_deref(), info.harness.as_deref());
             if harness != info.harness {
                 info.harness = harness;
                 self.host.publish(&upsert(&record(terminal, &info, &self.facts)));
@@ -80,6 +78,17 @@ impl Report {
         if !lock(&self.info).removed {
             self.records.set_session(terminal, session);
         }
+    }
+}
+
+/// The harness a shell tab shows after `event`: a report names it by its latest root `app`; the prompt's return
+/// (OSC 133 A) ends the hand-typed agent, whatever result the status record still retains for the user; any other
+/// event leaves it as it was.
+fn shell_harness(event: Event<'_>, app: Option<&str>, current: Option<&str>) -> Option<String> {
+    match event {
+        Event::Report(_) => app.and_then(Harness::from_app).map(|h| h.key().to_owned()),
+        Event::PromptStart => None,
+        Event::Exited | Event::Seen => current.map(str::to_owned),
     }
 }
 
@@ -190,5 +199,28 @@ impl Sink for Report {
     fn flush_at(&self, _terminal: &TerminalId, at: Instant) {
         lock(&self.info).flush = Some(at);
         self.host.flush_at(self.key, at);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_returned_prompt_ends_the_hand_typed_agent_even_with_a_retained_result() {
+        // AC-AGENT-21: the retained `app` of a finished result must not keep `agent send` pointed at the shell.
+        assert_eq!(
+            shell_harness(Event::PromptStart, Some("claude-code"), Some("claude")),
+            None
+        );
+        assert_eq!(
+            shell_harness(Event::Seen, Some("claude-code"), None),
+            None,
+            "a stale app never revives the harness"
+        );
+        assert_eq!(
+            shell_harness(Event::Seen, Some("claude-code"), Some("claude")).as_deref(),
+            Some("claude")
+        );
     }
 }
