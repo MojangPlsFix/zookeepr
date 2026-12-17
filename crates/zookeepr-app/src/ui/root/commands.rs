@@ -2,6 +2,7 @@
 //! actions.
 
 use gpui::{Context, Window};
+use zookeepr_proto::usage::USAGE_REFRESH;
 
 use super::agents::{AGENT_NEXT_BLOCKED, AGENTS_FOCUS, PANEL_RESET_SECTIONS, SESSION_GOTO};
 use super::editing;
@@ -85,6 +86,7 @@ impl RootView {
             WORKTREE_CREATE => self.open_new_worktree(window, cx),
             LOGS_OPEN => self.open_logs(cx),
             SKILLS_OPEN => self.open_skills(window, cx),
+            USAGE_REFRESH => self.reload_usage(),
             CORE_STOP => self.open_dialog(quit_stop_dialog(), window, cx),
             TAB_NEW => {
                 if let Some(s) = &self.session {
@@ -135,9 +137,8 @@ impl RootView {
             id if editing::is_edit(id) => self.edit_handles(id, cx),
             WORKTREE_REMOVE | PROJECT_REMOVE | flows::WORKTREE_REVEAL => self.flow_handles(id, cx),
             PROJECT_GOTO | SESSION_GOTO | AGENTS_FOCUS | AGENT_NEXT_BLOCKED | WORKTREE_CREATE | CORE_STOP
-            | SKILLS_OPEN | TAB_NEW | TAB_CLOSE | TAB_NEXT | TAB_PREV | TAB_RENAME | TAB_MOVE_LEFT | TAB_MOVE_RIGHT => {
-                self.session.is_some()
-            }
+            | SKILLS_OPEN | USAGE_REFRESH | TAB_NEW | TAB_CLOSE | TAB_NEXT | TAB_PREV | TAB_RENAME | TAB_MOVE_LEFT
+            | TAB_MOVE_RIGHT => self.session.is_some(),
             id => jump::launch_harness(id).is_some_and(|harness| {
                 self.session
                     .as_ref()

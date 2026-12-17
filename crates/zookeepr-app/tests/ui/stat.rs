@@ -75,7 +75,7 @@ fn crop(shot: &Shot, id: &str) -> Vec<u8> {
 }
 
 /// Gives the scenario window OS focus (HeadlessAppContext windows open unfocused).
-fn focus(d: &mut Driver) {
+pub(crate) fn focus(d: &mut Driver) {
     d.cx.update_window(d.window, |_, window, _| window.activate_window())
         .expect("window open");
     d.cx.run_until_parked();

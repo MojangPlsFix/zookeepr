@@ -18,6 +18,11 @@ fn ac_copy_01_02_05_06_07_10_c3_collapsed() {
 }
 
 #[test]
+fn ac_copy_01_02_05_06_07_10_c3_usage() {
+    copy_audit("ac_copy_01_02_05_06_07_10_c3_usage", "c3-usage");
+}
+
+#[test]
 fn ac_copy_01_02_05_06_07_10_c3_keyboard() {
     copy_audit("ac_copy_01_02_05_06_07_10_c3_keyboard", "c3-keyboard");
 }

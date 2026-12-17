@@ -10,9 +10,10 @@ use zookeepr_app::{
     ui::rail::{Rail, RailAction},
     vm::rail::{
         BADGE_BOTTOM, BADGE_RIGHT, BUTTON, Distro, EnvState, GAP, GROUP_SPACING, NativeOs, PADDING_BOTTOM, PADDING_TOP,
-        Provider, RailInput, RailModel, Stop, UsageInput, UsageReading, WIDTH,
+        RailInput, RailModel, Stop, Tooltip, UsageInput, UsageReading, WIDTH,
     },
 };
+use zookeepr_proto::usage::Provider;
 
 use crate::harness::{
     Backend, case,
@@ -55,7 +56,11 @@ fn usage(provider: Provider, reading: UsageReading, tooltip: &str) -> UsageInput
     UsageInput {
         provider,
         reading,
-        tooltip: tooltip.into(),
+        short: None,
+        tooltip: Tooltip {
+            title: tooltip.into(),
+            note: None,
+        },
         open: false,
     }
 }
@@ -551,7 +556,7 @@ fn ac_rail_11_errored_provider_shows_the_icon_alone() {
             input.usage[1] = usage(
                 Provider::Codex,
                 UsageReading::Error,
-                "Codex updates the next time Codex runs",
+                "Codex: updates the next time Codex runs",
             );
             let shot = open("s-usage-error", &input).driver.capture();
             assert!(shot.has_id("rail.usage.icon:codex"));

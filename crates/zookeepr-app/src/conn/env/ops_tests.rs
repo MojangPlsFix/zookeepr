@@ -1,4 +1,4 @@
-//! Worktree and project operations over a live connection: replies, `op` progress and refusals.
+//! Worktree, project and usage operations over a live connection: replies, `op` progress and refusals.
 
 use super::*;
 
@@ -136,4 +136,48 @@ fn project_remove_refusal_is_reported() {
         c.on_item(link, ok(req.id, json!({"removed": true, "terminals_closed": []})), 3),
         []
     );
+}
+
+#[test]
+fn usage_follows_the_snapshot_and_events_and_reloads_are_answered() {
+    let reading = json!({"provider": "claude", "env": "native", "status": "ok", "source": "claude_oauth",
+                         "windows": [{"kind": "five_hour", "used_pct": 42.0, "window_min": 300}],
+                         "observed_at_ms": 1, "checked_at_ms": 1});
+    let (mut c, rx, link) = conn();
+    c.on_item(link, welcome(Persistence::Durable), 1);
+    let updates = c.on_item(link, ok(3, json!({"seq": 0, "usage": [reading]})), 1);
+    assert_eq!(updates, [Update::Subscribed, Update::Phase, Update::Usage]);
+    assert_eq!(c.usage.readings().len(), 1);
+    let changed = |readings| {
+        event(EventBody::UsageChanged {
+            env: "native".into(),
+            readings,
+        })
+    };
+    assert_eq!(c.on_item(link, changed(json!([reading])), 2), [], "nothing new");
+    assert_eq!(c.on_item(link, changed(json!([])), 2), [Update::Usage]);
+    assert!(c.usage.readings().is_empty());
+    sent(&rx);
+    // A reload is a long operation; its answer records what it skipped.
+    assert!(c.usage_refresh());
+    let req = last_request(&rx);
+    assert_eq!((req.m.as_str(), req.p.clone()), (USAGE_REFRESH, json!({})));
+    assert_eq!(c.on_item(link, op(req.id, 7), 3), []);
+    let answer = json!({"readings": [], "throttled": [{"provider": "codex", "until_ms": 9, "reason": "min_interval"}]});
+    let done = op_done(7, zookeepr_proto::msg::OpOutcome::Ok(answer));
+    assert_eq!(c.on_item(link, done, 4), [Update::Usage]);
+    assert_eq!((c.usage.answers(), c.usage.throttled().len()), (1, 1));
+    // A refusal is reported and clears the throttle.
+    assert!(c.usage_refresh());
+    let req = last_request(&rx);
+    let err = ErrorBody::new(ErrorCode::UsageDisabled, "off");
+    let refused = Item::Msg(DaemonMsg::Response(Response {
+        id: req.id,
+        reply: Reply::Err(err),
+    }));
+    assert_eq!(
+        c.on_item(link, refused, 5),
+        [Update::Usage, Update::Failed("usage.refresh: off".into())]
+    );
+    assert_eq!((c.usage.answers(), c.usage.throttled().len()), (2, 0));
 }

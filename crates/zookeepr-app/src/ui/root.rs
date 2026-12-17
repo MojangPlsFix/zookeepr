@@ -94,6 +94,8 @@ mod toasts;
 /// Closing the window without dropping the root (M1.U23): binding to a window, tray-only event handling.
 mod tray_life;
 mod tree;
+/// The rail's usage buttons, the usage popover and the reload (M4.U2, M4.U3, M4.U6).
+mod usage;
 
 pub use toasts::Toasts;
 
@@ -424,6 +426,8 @@ pub struct RootView {
     releases: status::Releases,
     /// The Attention strip, the Agents list and Go to session (M3.U1, M3.U2, M3.U11, M3.U13).
     lists: agents::Lists,
+    /// The open usage popover (M4.U6).
+    usage: Option<usage::OpenUsage>,
 }
 
 impl RootView {

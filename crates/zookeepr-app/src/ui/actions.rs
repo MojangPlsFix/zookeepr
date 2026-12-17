@@ -109,7 +109,7 @@ pub const ACTIONS: &[ActionDef] = &[
     def("zoom.in", "Zoom in", Ctx::Global),
     def("zoom.out", "Zoom out", Ctx::Global),
     def("zoom.reset", "Reset zoom", Ctx::Global),
-    def("usage.refresh", "Refresh usage", Ctx::Global),
+    def("usage.refresh", "Reload usage", Ctx::Global),
     def("config.open", "Open config", Ctx::Global),
     def("config.reload", "Reload config", Ctx::Global),
     def("skills.open", "Manage agent skills", Ctx::Global),
@@ -231,7 +231,7 @@ mod tests {
             ("New group…", "group.create"),
             ("Edit group…", "group.rename"),
             ("Remove group", "group.remove"),
-            ("Refresh usage", "usage.refresh"),
+            ("Reload usage", "usage.refresh"),
             ("Quit and stop all terminals", "core.stop"),
         ] {
             assert_eq!(ACTIONS.iter().find(|a| a.title == title).map(|a| a.id), Some(method));

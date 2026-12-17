@@ -160,10 +160,11 @@ fn run_audit(name: &str, scenario: &str) {
     });
 }
 
-const COVERED: [&str; 17] = [
+const COVERED: [&str; 18] = [
     "c3-main",
     "c3-filter",
     "c3-collapsed",
+    "c3-usage",
     "c3-keyboard",
     "c3-rename",
     "c3-edit-project",
@@ -237,6 +238,11 @@ fn ac_type_01_02_03_c3_filter() {
 #[test]
 fn ac_type_01_02_03_c3_collapsed() {
     run_audit("ac_type_01_02_03_c3_collapsed", "c3-collapsed");
+}
+
+#[test]
+fn ac_type_01_02_03_c3_usage() {
+    run_audit("ac_type_01_02_03_c3_usage", "c3-usage");
 }
 
 #[test]

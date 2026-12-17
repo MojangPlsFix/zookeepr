@@ -19,7 +19,8 @@
 //! A scenario on `app-root` connects its root to that core ([`connect`]): the fixture's folded projects and groups
 //! are restored, the fixture's current worktree is opened once listed, and [`settle`] waits until the app shows the
 //! seeded state; one app is connected at a time, so attaches and resizes never interleave. States a core cannot
-//! hold before M3–M4 (agents, attention, usage, other environments) stay in the base files for their milestones.
+//! hold before M3–M4 (agents, attention, other environments) stay in the base files for their milestones. The
+//! usage readings, dated at the fixtures' clock, then arrive as the core's `usage.changed` ([`show_usage`]).
 
 use std::{
     collections::HashMap,
@@ -585,6 +586,39 @@ pub fn connect(driver: &mut Driver, base: &str) {
     }
     driver.core = Some(Connected { core, root, _one: one });
     settle(driver);
+    show_usage(driver);
+}
+
+/// The scenario's usage readings reach the app as its core's `usage.changed` would bring them (a real core drops
+/// readings dated at the fixtures' clock, [`super::usage_fixture`]); after the snapshot, which would replace them.
+fn show_usage(driver: &mut Driver) {
+    let readings = super::usage_fixture::selected(&driver.scenario);
+    if readings.is_empty() {
+        return;
+    }
+    let Some(root) = driver.core.as_ref().map(|c| c.root.clone()) else {
+        return;
+    };
+    let item = super::usage_fixture::changed(&readings);
+    driver.cx.update(|cx| root.update(cx, |root, _| root.deliver(0, item)));
+    let start = Instant::now();
+    loop {
+        driver.frame();
+        let shown = driver.cx.update(|cx| {
+            root.read(cx)
+                .usage_store()
+                .is_some_and(|store| store.readings() == readings.as_slice())
+        });
+        if shown {
+            return;
+        }
+        assert!(
+            start.elapsed() < PATIENCE,
+            "{}: the usage readings never reached the app",
+            driver.scenario
+        );
+        std::thread::sleep(POLL);
+    }
 }
 
 /// Draws frames until the app shows the seeded state: connected, every project, worktree (with its git counters)

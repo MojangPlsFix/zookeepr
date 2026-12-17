@@ -100,8 +100,7 @@ impl RootView {
             }
             RailAction::Leave => self.focus_terminal(window, cx),
             RailAction::OpenSearch => self.open_go_to_session(window, cx),
-            // The usage popover joins with its task (M4.U6).
-            RailAction::OpenUsage(_) => {}
+            RailAction::OpenUsage(provider) => self.open_usage(provider, window, cx),
         }
     }
 

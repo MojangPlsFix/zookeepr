@@ -1,4 +1,5 @@
 use super::*;
+use crate::vm::usage::provider_glyph;
 
 fn spec() -> toml::Table {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/ui/ui-spec.toml");
@@ -54,7 +55,8 @@ fn usage(provider: Provider, reading: UsageReading) -> UsageInput {
     UsageInput {
         provider,
         reading,
-        tooltip: format!("{} tooltip", provider.id()),
+        short: None,
+        tooltip: Tooltip::plain(&format!("{} tooltip", provider_id(provider))),
         open: false,
     }
 }
@@ -90,7 +92,11 @@ fn metrics_and_icons_equal_ui_spec() {
     assert_eq!(glyph(icons, "env_arch"), EnvIcon::Arch.glyph());
     assert_eq!(glyph(icons, "env_linux"), EnvIcon::Linux.glyph());
     for provider in Provider::ALL {
-        assert_eq!(glyph(icons, provider.id()), provider.glyph(), "{provider:?}");
+        assert_eq!(
+            glyph(icons, provider_id(provider)),
+            provider_glyph(provider),
+            "{provider:?}"
+        );
     }
     assert_eq!(
         GROUP_SPACING, 12.0,
@@ -339,14 +345,14 @@ fn ac_rail_08_usage_value_tones_and_order() {
             (Provider::Copilot, Some("93%"), Tone::Error),
         ]
     );
-    assert_eq!(model.usage[0].tooltip, "claude tooltip");
+    assert_eq!(model.usage[0].tooltip.title, "claude tooltip");
 }
 
 #[test]
 fn ac_rail_11_12_error_shows_no_value_and_open_fills() {
     let mut input = c3();
     let mut errored = usage(Provider::Codex, UsageReading::Error);
-    errored.tooltip = "Codex updates the next time Codex runs".into();
+    errored.tooltip = Tooltip::plain("Codex: updates the next time Codex runs");
     let mut open = usage(Provider::Claude, UsageReading::Percent(42));
     open.open = true;
     input.usage = vec![open, errored];
@@ -360,7 +366,43 @@ fn ac_rail_11_12_error_shows_no_value_and_open_fills() {
         (codex.value.as_deref(), codex.open, codex.icon_tone),
         (None, false, Tone::Muted)
     );
-    assert_eq!(codex.tooltip, "Codex updates the next time Codex runs");
+    assert_eq!(codex.tooltip.title, "Codex: updates the next time Codex runs");
+}
+
+#[test]
+fn ac_usage_11_short_line_only_where_it_fits() {
+    let mut input = c3();
+    let mut claude = usage(Provider::Claude, UsageReading::Percent(42));
+    claude.short = Some("5h 42% · wk 18%".into());
+    let mut fitting = usage(Provider::Codex, UsageReading::Percent(7));
+    // Four characters: 26 px.
+    fitting.short = Some("wk 7".into());
+    input.usage = vec![claude, fitting];
+    let model = RailModel::build(&input);
+    assert_eq!(
+        model.usage[0].value.as_deref(),
+        Some("42%"),
+        "the 32 px button has no room for the short line"
+    );
+    assert_eq!(
+        model.usage[1].value.as_deref(),
+        Some("wk 7"),
+        "a line that fits replaces the percentage"
+    );
+}
+
+#[test]
+fn ac_usage_01_popover_bottom_follows_its_trigger() {
+    let model = with_usage();
+    let h = USAGE_BUTTON_HEIGHT;
+    let base = PADDING_BOTTOM + BUTTON + GROUP_SPACING;
+    assert_eq!(model.usage_bottom_inset(Provider::Codex, h), Some(base));
+    assert_eq!(model.usage_bottom_inset(Provider::Claude, h), Some(base + h + GAP));
+    assert_eq!(
+        model.usage_bottom_inset(Provider::Claude, h + 3.0),
+        Some(base + h + 3.0 + GAP)
+    );
+    assert_eq!(model.usage_bottom_inset(Provider::Copilot, h), None);
 }
 
 #[test]

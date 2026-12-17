@@ -21,6 +21,7 @@ pub mod scenario;
 pub mod scenes;
 pub mod spec;
 pub mod text;
+pub mod usage_fixture;
 
 use std::{
     ffi::OsString,

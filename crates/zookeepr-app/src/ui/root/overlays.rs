@@ -223,11 +223,13 @@ impl RootView {
     /// Edit modal closes as Cancel, sending nothing, and the palette closes. Focus is the caller's: it shows the
     /// new session. True when something was open.
     pub(super) fn dismiss_overlays(&mut self, cx: &mut Context<Self>) -> bool {
-        let open = self.palette.is_some() || self.dialog.is_some() || self.edit_modal().is_some();
+        let open =
+            self.palette.is_some() || self.dialog.is_some() || self.edit_modal().is_some() || self.usage.is_some();
         if self.palette.is_some() {
             self.drop_palette();
         }
         self.dialog = None;
+        self.usage = None;
         self.drop_edit_modal();
         self.overlay_from_tree = false;
         if open {

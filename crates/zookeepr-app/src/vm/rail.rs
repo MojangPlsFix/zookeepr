@@ -19,6 +19,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use zookeepr_proto::usage::Provider;
+
+use super::usage::{fits, provider_id};
+
 // Metrics (`ui-spec [metrics.rail]`, logical px at scale 1). The unit tests compare them with the spec file.
 
 /// The rail column, excluding its 1 px right hairline.
@@ -246,36 +250,6 @@ pub fn badge_text(count: u32) -> Option<String> {
     }
 }
 
-/// The usage providers, in rail order (AC-RAIL-08).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Provider {
-    Claude,
-    Codex,
-    Copilot,
-}
-
-impl Provider {
-    pub const ALL: [Provider; 3] = [Provider::Claude, Provider::Codex, Provider::Copilot];
-
-    /// The key in element ids (`rail.usage:claude`).
-    pub const fn id(self) -> &'static str {
-        match self {
-            Provider::Claude => "claude",
-            Provider::Codex => "codex",
-            Provider::Copilot => "copilot",
-        }
-    }
-
-    /// `ui-spec [icons] claude|codex|copilot`.
-    pub const fn glyph(self) -> char {
-        match self {
-            Provider::Claude => '\u{ec82}',
-            Provider::Codex => '\u{ec81}',
-            Provider::Copilot => '\u{ec1e}',
-        }
-    }
-}
-
 /// What the usage store knows about one provider in the selected environment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UsageReading {
@@ -290,8 +264,10 @@ pub enum UsageReading {
 pub struct UsageInput {
     pub provider: Provider,
     pub reading: UsageReading,
-    /// `Claude: 5-hour 42% · weekly 18%`, or the error reason (AC-RAIL-11/18); built by the usage view model.
-    pub tooltip: String,
+    /// `5h 42% · wk 18%`: shown instead of the percentage where it fits (D51); `None` in error.
+    pub short: Option<String>,
+    /// `Claude: 5-hour 42% · weekly 18%`, or the error reason (AC-RAIL-11/18); built by `vm::usage`.
+    pub tooltip: Tooltip,
     /// The usage popover is open on this button (AC-RAIL-12).
     pub open: bool,
 }
@@ -308,7 +284,7 @@ pub struct UsageButton {
     pub icon_tone: Tone,
     /// Filled like a selected environment while the popover is open (R11, AC-RAIL-12).
     pub open: bool,
-    pub tooltip: String,
+    pub tooltip: Tooltip,
 }
 
 /// `muted` below 80 %, `blocked` from 80 %, `error` from 90 % (D51).
@@ -325,7 +301,13 @@ pub fn usage_tone(percent: u8) -> Tone {
 impl UsageButton {
     fn new(input: &UsageInput) -> UsageButton {
         let (value, value_tone) = match input.reading {
-            UsageReading::Percent(p) => (Some(format!("{p}%")), usage_tone(p)),
+            UsageReading::Percent(p) => {
+                let text = match &input.short {
+                    Some(short) if fits(short, USAGE_BUTTON_WIDTH) => short.clone(),
+                    _ => format!("{p}%"),
+                };
+                (Some(text), usage_tone(p))
+            }
             UsageReading::Error => (None, Tone::Muted),
         };
         UsageButton {
@@ -376,7 +358,7 @@ impl Stop {
         match self {
             Stop::Env(id) => format!("rail.env:{id}"),
             Stop::Search => "rail.search".to_string(),
-            Stop::Usage(provider) => format!("rail.usage:{}", provider.id()),
+            Stop::Usage(provider) => format!("rail.usage:{}", provider_id(*provider)),
             Stop::Config => "rail.config".to_string(),
         }
     }
@@ -482,9 +464,18 @@ impl RailModel {
                 .usage
                 .iter()
                 .find(|u| u.provider == *provider)
-                .map_or_else(|| Tooltip::plain(provider.id()), |u| Tooltip::plain(&u.tooltip)),
+                .map_or_else(|| Tooltip::plain(provider_id(*provider)), |u| u.tooltip.clone()),
             Stop::Config => Tooltip::plain(SETTINGS_TOOLTIP),
         }
+    }
+
+    /// Distance from the window's bottom edge to the bottom of `provider`'s usage button, whose buttons are
+    /// `button_height` tall (taller at UI zoom): the usage popover's bottom aligns with it (AC-USAGE-01). Below
+    /// it come the later usage buttons, the group spacing, the settings button and the bottom padding.
+    pub fn usage_bottom_inset(&self, provider: Provider, button_height: f32) -> Option<f32> {
+        let at = self.usage.iter().position(|u| u.provider == provider)?;
+        let below = (self.usage.len() - 1 - at) as f32;
+        Some(PADDING_BOTTOM + BUTTON + GROUP_SPACING + below * (button_height + GAP))
     }
 
     /// Every button in visual (and Tab) order.

@@ -231,6 +231,12 @@ fn bound(scenario: &str) -> Vec<String> {
         // The query `log` replaces the placeholder.
         "c3-filter" => vec![copy("section_projects")],
         "c3-collapsed" => vec![],
+        "c3-usage" => {
+            let mut v = tree();
+            v.extend(["usage_title", "usage_ago_fixture"].map(copy));
+            v.extend(copy_list("usage_rows"));
+            v
+        }
         "c3-rename" => {
             let mut v = modal(
                 fill("modal_new_group", &[("project", "zookeepr")]),
@@ -311,10 +317,11 @@ pub(crate) fn copy_audit(name: &str, scenario: &str) {
     });
 }
 
-const COVERED: [&str; 17] = [
+const COVERED: [&str; 18] = [
     "c3-main",
     "c3-filter",
     "c3-collapsed",
+    "c3-usage",
     "c3-keyboard",
     "c3-rename",
     "c3-edit-project",

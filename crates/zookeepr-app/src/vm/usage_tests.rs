@@ -1,0 +1,483 @@
+use serde_json::json;
+use zookeepr_proto::model::EnvId;
+use zookeepr_proto::usage::{AccountKey, Source, ThrottleReason, Tone as Level};
+
+use super::*;
+
+/// FIXTURES `[clock] now`: 2026-12-13T14:32:00Z.
+const NOW: i64 = 1_797_172_320_000;
+/// `fetched_at` of the c3 readings: 14:29, three minutes earlier.
+const FETCHED: i64 = 1_797_172_140_000;
+const MIN: i64 = 60_000;
+const UTC: &dyn Fn(i64) -> i32 = &|_| 0;
+
+fn win(kind: WinKind, used_pct: f32, resets_at_ms: Option<i64>) -> Window {
+    Window {
+        kind,
+        used_pct,
+        window_min: 0,
+        resets_at_ms,
+    }
+}
+
+fn reading(provider: Provider, account: &str, windows: Vec<Window>) -> Reading {
+    Reading {
+        provider,
+        env: EnvId::Wsl("Ubuntu".into()),
+        account: Some(AccountKey(account.into())),
+        account_label: Some(account.into()),
+        plan: None,
+        windows,
+        status: Status::Ok,
+        failure: None,
+        message: None,
+        source: Source::ClaudeOauth,
+        observed_at_ms: FETCHED,
+        checked_at_ms: FETCHED,
+        retry_at_ms: None,
+    }
+}
+
+fn error(provider: Provider, failure: Option<Failure>) -> Reading {
+    Reading {
+        status: Status::Error,
+        failure,
+        account: None,
+        account_label: None,
+        ..reading(provider, "", Vec::new())
+    }
+}
+
+/// base-c3's `wsl:Ubuntu` readings (FIXTURES §2), as the core reports them.
+fn c3() -> Vec<Reading> {
+    let sonnet = WinKind::ModelWeekly("sonnet".into());
+    vec![
+        reading(
+            Provider::Copilot,
+            "mojangplsfix",
+            vec![win(WinKind::Bucket("AIC".into()), 93.0, Some(1_798_761_600_000))],
+        ),
+        reading(
+            Provider::Claude,
+            "n.okafor@fastmail.com",
+            vec![
+                win(sonnet, 31.0, Some(1_797_498_000_000)),
+                win(WinKind::FiveHour, 42.0, Some(1_797_180_300_000)),
+                win(WinKind::Weekly, 18.0, Some(1_797_498_000_000)),
+            ],
+        ),
+        reading(
+            Provider::Codex,
+            "n.okafor@fastmail.com",
+            vec![
+                win(WinKind::FiveHour, 82.0, Some(1_797_174_600_000)),
+                win(WinKind::Weekly, 47.0, Some(1_797_258_000_000)),
+            ],
+        ),
+    ]
+}
+
+/// base-c3's `native` readings: Claude 5-hour 12 %, weekly 18 %.
+fn native() -> Vec<Reading> {
+    vec![reading(
+        Provider::Claude,
+        "n.okafor@fastmail.com",
+        vec![
+            win(WinKind::FiveHour, 12.0, Some(1_797_184_920_000)),
+            win(WinKind::Weekly, 18.0, Some(1_797_498_000_000)),
+        ],
+    )]
+}
+
+fn store_of(readings: &[Reading]) -> UsageStore {
+    let mut store = UsageStore::default();
+    assert!(store.set(&serde_json::to_value(readings).unwrap()));
+    store
+}
+
+#[test]
+fn store_follows_snapshots_and_changes_only_on_new_readings() {
+    let mut store = store_of(&c3());
+    assert_eq!(store.readings(), c3().as_slice());
+    assert!(
+        !store.set(&serde_json::to_value(c3()).unwrap()),
+        "same readings: no change"
+    );
+    assert!(!store.set(&json!({"not": "readings"})), "garbage changes nothing");
+    assert_eq!(store.readings().len(), 3);
+    assert!(store.set(&json!([])));
+    assert!(store.readings().is_empty());
+}
+
+#[test]
+fn store_counts_answers_and_keeps_the_last_throttle() {
+    let mut store = UsageStore::default();
+    let throttled = Throttled {
+        provider: Provider::Codex,
+        until_ms: NOW + 30_000,
+        reason: ThrottleReason::MinInterval,
+    };
+    store.answered(Some(RefreshResult {
+        readings: c3(),
+        throttled: vec![throttled],
+        disabled: Vec::new(),
+    }));
+    assert_eq!((store.answers(), store.throttled()), (1, [throttled].as_slice()));
+    assert!(
+        store.readings().is_empty(),
+        "readings come as usage.changed, not from the answer"
+    );
+    store.answered(None);
+    assert_eq!((store.answers(), store.throttled()), (2, [].as_slice()));
+}
+
+#[test]
+fn ac_rail_08_18_buttons_tooltips_and_short_lines_follow_the_readings() {
+    let inputs = rail_inputs(&c3(), None);
+    let shown: Vec<(Provider, UsageReading, Option<&str>, &str)> = inputs
+        .iter()
+        .map(|u| (u.provider, u.reading, u.short.as_deref(), u.tooltip.title.as_str()))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            (
+                Provider::Claude,
+                UsageReading::Percent(42),
+                Some("5h 42% · wk 18%"),
+                "Claude: 5-hour 42% · weekly 18%"
+            ),
+            (
+                Provider::Codex,
+                UsageReading::Percent(82),
+                Some("5h 82% · wk 47%"),
+                "Codex: 5-hour 82% · weekly 47%"
+            ),
+            (
+                Provider::Copilot,
+                UsageReading::Percent(93),
+                Some("premium 93%"),
+                "Copilot: premium requests 93%"
+            ),
+        ]
+    );
+    assert!(inputs.iter().all(|u| !u.open && u.tooltip.note.is_none()));
+    let open: Vec<bool> = rail_inputs(&c3(), Some(Provider::Codex))
+        .iter()
+        .map(|u| u.open)
+        .collect();
+    assert_eq!(open, [false, true, false]);
+}
+
+#[test]
+fn ac_usage_11_short_line_formatter() {
+    assert_eq!(short_line(&c3()[1]), "5h 42% · wk 18%");
+    assert!(!fits("5h 42% · wk 18%", crate::vm::rail::USAGE_BUTTON_WIDTH));
+    assert!(fits("42%", crate::vm::rail::USAGE_BUTTON_WIDTH));
+    assert!(fits("abcd", 26.0), "4 × 6.5 px fits 26 px exactly");
+    assert!(!fits("abcd", 25.9));
+}
+
+#[test]
+fn ac_rail_09_each_environment_shows_only_its_own_readings() {
+    let (ubuntu, native) = (store_of(&c3()), store_of(&native()));
+    let shown = |store: &UsageStore| -> Vec<(Provider, UsageReading)> {
+        rail_inputs(store.readings(), None)
+            .iter()
+            .map(|u| (u.provider, u.reading))
+            .collect()
+    };
+    assert_eq!(
+        shown(&native),
+        [(Provider::Claude, UsageReading::Percent(18))],
+        "the most constrained of 12 % and 18 %; no Codex or Copilot"
+    );
+    assert_eq!(shown(&ubuntu).len(), 3);
+}
+
+#[test]
+fn ac_rail_10_a_button_needs_a_reading_or_an_actionable_error() {
+    assert!(rail_inputs(&[], None).is_empty(), "first run: nothing");
+    let no_windows = reading(Provider::Claude, "a", Vec::new());
+    assert!(rail_inputs(std::slice::from_ref(&no_windows), None).is_empty());
+    let fetching = Reading {
+        status: Status::Fetching,
+        ..c3()[1].clone()
+    };
+    assert_eq!(rail_inputs(&[fetching], None)[0].reading, UsageReading::Percent(42));
+    let fetching_empty = Reading {
+        status: Status::Fetching,
+        ..no_windows
+    };
+    assert!(rail_inputs(&[fetching_empty], None).is_empty());
+    let unavailable = Reading {
+        status: Status::Unavailable,
+        ..c3()[1].clone()
+    };
+    assert!(rail_inputs(&[unavailable], None).is_empty(), "s-usage-none");
+    for failure in [
+        Failure::MissingCredentials,
+        Failure::NoSubscription,
+        Failure::CliUnavailable,
+        Failure::Unavailable,
+    ] {
+        assert!(
+            rail_inputs(&[error(Provider::Codex, Some(failure))], None).is_empty(),
+            "{failure:?}"
+        );
+    }
+    for failure in [
+        Some(Failure::StaleToken),
+        Some(Failure::MissingScope),
+        Some(Failure::RateLimited),
+        Some(Failure::Network),
+        Some(Failure::Server),
+        Some(Failure::Parse),
+        None,
+    ] {
+        let inputs = rail_inputs(&[error(Provider::Codex, failure)], None);
+        assert_eq!(inputs[0].reading, UsageReading::Error, "{failure:?}");
+    }
+}
+
+#[test]
+fn ac_rail_11_an_error_hides_the_value_and_its_tooltip_says_why() {
+    let mut stale = error(Provider::Codex, Some(Failure::StaleToken));
+    stale.message = Some("token expired".into());
+    let mut readings = c3();
+    readings[2] = stale;
+    let inputs = rail_inputs(&readings, None);
+    let codex = &inputs[1];
+    assert_eq!(
+        (codex.provider, codex.reading, codex.short.as_deref()),
+        (Provider::Codex, UsageReading::Error, None)
+    );
+    assert_eq!(codex.tooltip.title, "Codex: updates the next time Codex runs");
+    assert_eq!(codex.tooltip.note.as_deref(), Some("token expired"));
+    // A second reading of a provider never shows: the first one that shows wins.
+    readings.push(c3()[2].clone());
+    assert_eq!(rail_inputs(&readings, None)[1].reading, UsageReading::Error);
+}
+
+#[test]
+fn reasons_name_the_provider() {
+    let says = |failure| reason(&error(Provider::Codex, failure));
+    assert_eq!(says(Some(Failure::StaleToken)), "updates the next time Codex runs");
+    assert_eq!(
+        says(Some(Failure::MissingScope)),
+        "sign in to Codex again to allow usage reads"
+    );
+    assert_eq!(
+        says(Some(Failure::RateLimited)),
+        "Codex is rate limiting requests; trying again later"
+    );
+    assert_eq!(says(Some(Failure::Network)), "Codex could not be reached");
+    assert_eq!(says(Some(Failure::Server)), "Codex's server failed to answer");
+    assert_eq!(
+        says(Some(Failure::Parse)),
+        "Codex sent an answer zookeepr does not understand"
+    );
+    assert_eq!(says(None), "usage is unavailable");
+    assert_eq!(says(Some(Failure::Unavailable)), "usage is unavailable");
+}
+
+#[test]
+fn labels_and_percentages() {
+    assert_eq!(window_label(&WinKind::FiveHour), "5-hour");
+    assert_eq!(window_label(&WinKind::Weekly), "Weekly");
+    assert_eq!(window_label(&WinKind::Monthly), "Monthly");
+    assert_eq!(window_label(&WinKind::ModelWeekly("sonnet".into())), "Weekly · Sonnet");
+    assert_eq!(window_label(&WinKind::ModelWeekly("".into())), "Weekly · ");
+    assert_eq!(window_label(&WinKind::Bucket("AIC".into())), "Premium requests");
+    assert_eq!(window_label(&WinKind::Bucket("Chat".into())), "Chat");
+    let monthly = reading(
+        Provider::Codex,
+        "a",
+        vec![
+            win(WinKind::Bucket("Chat".into()), 5.0, None),
+            win(WinKind::Monthly, 7.0, None),
+            win(WinKind::ModelWeekly("Opus".into()), 3.0, None),
+        ],
+    );
+    assert_eq!(short_line(&monthly), "mo 7%");
+    let only_scoped = reading(
+        Provider::Claude,
+        "a",
+        vec![
+            win(WinKind::ModelWeekly("Opus".into()), 3.0, None),
+            win(WinKind::Bucket("Chat".into()), 9.0, None),
+        ],
+    );
+    assert_eq!(
+        short_line(&only_scoped),
+        "chat 9%",
+        "no account-wide window: the headline one"
+    );
+    let scoped = reading(
+        Provider::Claude,
+        "a",
+        vec![win(WinKind::ModelWeekly("Opus".into()), 3.0, None)],
+    );
+    assert_eq!(short_line(&scoped), "wk opus 3%");
+    assert_eq!(percent(&win(WinKind::Weekly, 41.5, None)), 42);
+    assert_eq!(percent(&win(WinKind::Weekly, 41.4, None)), 41);
+    assert_eq!(percent(&win(WinKind::Weekly, 130.0, None)), 100);
+    assert_eq!(percent(&win(WinKind::Weekly, -3.0, None)), 0);
+}
+
+#[test]
+fn ac_usage_02_06_popover_content_matches_c3_usage() {
+    let shown = popover(&c3(), NOW, UTC).expect("readings show");
+    assert_eq!(shown.ago, "3m ago");
+    let line = |label: &str, value: &str, tone, reset: &str| Line {
+        label: label.into(),
+        value: value.into(),
+        tone,
+        reset: Some(reset.into()),
+    };
+    let account = Some("n.okafor@fastmail.com".to_owned());
+    assert_eq!(
+        shown.blocks,
+        [
+            Block {
+                provider: Provider::Claude,
+                account: account.clone(),
+                body: Body::Lines(vec![
+                    line("5-hour", "42%", Level::Normal, "resets in 2h 13m"),
+                    line("Weekly", "18%", Level::Normal, "resets Thu 09:00"),
+                    line("Weekly · Sonnet", "31%", Level::Normal, "resets Thu 09:00"),
+                ]),
+            },
+            Block {
+                provider: Provider::Codex,
+                account,
+                body: Body::Lines(vec![
+                    line("5-hour", "82%", Level::Warn, "resets in 38m"),
+                    line("Weekly", "47%", Level::Normal, "resets Mon 14:20"),
+                ]),
+            },
+            Block {
+                provider: Provider::Copilot,
+                account: Some("mojangplsfix".into()),
+                body: Body::Lines(vec![line("Premium requests", "93%", Level::Critical, "resets Jan 1")]),
+            },
+        ]
+    );
+    assert!(popover(&[], NOW, UTC).is_none());
+}
+
+#[test]
+fn ac_usage_10_an_error_shows_its_reason_instead_of_values() {
+    let mut readings = c3();
+    readings[2] = Reading {
+        account_label: Some("n.okafor@fastmail.com".into()),
+        checked_at_ms: NOW - 5 * MIN,
+        ..error(Provider::Codex, Some(Failure::StaleToken))
+    };
+    let shown = popover(&readings, NOW, UTC).expect("readings show");
+    assert_eq!(shown.ago, "3m ago", "the newest check");
+    assert_eq!(
+        shown.blocks[1],
+        Block {
+            provider: Provider::Codex,
+            account: Some("n.okafor@fastmail.com".into()),
+            body: Body::Reason("updates the next time Codex runs".into()),
+        }
+    );
+    let no_reset = reading(Provider::Claude, "a", vec![win(WinKind::FiveHour, 5.0, None)]);
+    let lines = popover_lines(&no_reset);
+    assert_eq!(lines[0].reset, None);
+}
+
+fn popover_lines(reading: &Reading) -> Vec<Line> {
+    match &popover(std::slice::from_ref(reading), NOW, UTC).unwrap().blocks[0].body {
+        Body::Lines(lines) => lines.clone(),
+        Body::Reason(r) => panic!("reason {r}"),
+    }
+}
+
+#[test]
+fn accounts_prefer_the_label_and_copilot_shows_its_login() {
+    let mut copilot = c3()[0].clone();
+    copilot.account_label = None;
+    copilot.account = Some(AccountKey("github.com:mojangplsfix".into()));
+    assert_eq!(account(&copilot).as_deref(), Some("mojangplsfix"));
+    copilot.account = Some(AccountKey("mojangplsfix".into()));
+    assert_eq!(account(&copilot).as_deref(), Some("mojangplsfix"));
+    copilot.account = None;
+    assert_eq!(account(&copilot), None);
+    let mut claude = c3()[1].clone();
+    claude.account_label = None;
+    assert_eq!(account(&claude), None, "an account uuid is not a name");
+}
+
+#[test]
+fn ac_copy_13_last_update_reads_an_age() {
+    assert_eq!(ago_text(NOW, FETCHED), "3m ago");
+    assert_eq!(ago_text(NOW, NOW - MIN + 1), "just now");
+    assert_eq!(ago_text(NOW, NOW - MIN), "1m ago");
+    assert_eq!(ago_text(NOW, NOW - 2 * 3_600_000), "2h ago");
+    assert_eq!(ago_text(NOW, NOW + MIN), "just now", "a check from a clock ahead");
+}
+
+#[test]
+fn reset_texts_by_distance() {
+    let hour = 60 * MIN;
+    assert_eq!(reset_text(NOW, NOW, 0), "resets now");
+    assert_eq!(reset_text(NOW, NOW - 1, 0), "resets now");
+    assert_eq!(reset_text(NOW, NOW + 1, 0), "resets in <1m");
+    assert_eq!(reset_text(NOW, NOW + 38 * MIN + 59_999, 0), "resets in 38m");
+    assert_eq!(reset_text(NOW, NOW + 3 * hour, 0), "resets in 3h");
+    assert_eq!(reset_text(NOW, NOW + 12 * hour - 1, 0), "resets in 11h 59m");
+    // 2026-12-14T02:32Z, a Monday.
+    assert_eq!(reset_text(NOW, NOW + 12 * hour, 0), "resets Mon 02:32");
+    assert_eq!(reset_text(NOW, NOW + 12 * hour, 3600), "resets Mon 03:32", "local time");
+    assert_eq!(reset_text(NOW, NOW + 12 * hour, -3 * 3600), "resets Sun 23:32");
+    assert_eq!(reset_text(NOW, NOW + 7 * 24 * hour - 1, 0), "resets Sun 14:31");
+    assert_eq!(reset_text(NOW, NOW + 7 * 24 * hour, 0), "resets Dec 20");
+    // 2026-12-31T23:59Z read an hour ahead is New Year's Day.
+    assert_eq!(reset_text(NOW, 1_798_761_540_000, 3600), "resets Jan 1");
+    assert_eq!(reset_text(NOW, 1_798_761_540_000, 0), "resets Dec 31");
+}
+
+#[test]
+fn civil_dates() {
+    let day = |ms: i64| month_day(ms.div_euclid(86_400_000));
+    assert_eq!(day(0), (1, 1));
+    assert_eq!(day(1_709_208_000_000), (2, 29), "leap day");
+    assert_eq!(day(1_709_251_200_000), (3, 1));
+    assert_eq!(day(1_798_761_540_000), (12, 31));
+    assert_eq!(day(1_798_761_600_000), (1, 1));
+    assert_eq!(day(-86_400_000), (12, 31), "before the epoch");
+}
+
+#[test]
+fn ac_usage_08_the_tick_waits_for_the_next_text_change() {
+    // Checked 3 min ago on the minute; the nearest reset is 38 min away on the minute: one minute.
+    assert_eq!(next_change_ms(&c3(), NOW), 60_000);
+    assert_eq!(next_change_ms(&c3(), NOW + 15_000), 45_000);
+    assert_eq!(next_change_ms(&[], NOW), 60_000);
+    let mut odd = c3()[1].clone();
+    odd.checked_at_ms = NOW - 50_000;
+    odd.windows = vec![win(WinKind::FiveHour, 5.0, Some(NOW + 90_000 + 7_000))];
+    assert_eq!(next_change_ms(&[odd.clone()], NOW), 10_000, "the age turns 1m in 10 s");
+    odd.checked_at_ms = NOW;
+    assert_eq!(
+        next_change_ms(&[odd.clone()], NOW),
+        37_000,
+        "the countdown turns in 37 s"
+    );
+    odd.windows = vec![win(WinKind::FiveHour, 5.0, Some(NOW - 1))];
+    assert_eq!(next_change_ms(&[odd], NOW), 60_000, "a passed reset never ticks");
+    let mut failed = error(Provider::Codex, Some(Failure::Network));
+    failed.checked_at_ms = NOW - 20_000;
+    failed.windows = vec![win(WinKind::FiveHour, 5.0, Some(NOW + 1_000))];
+    assert_eq!(next_change_ms(&[failed], NOW), 40_000, "an error shows no countdown");
+}
+
+#[test]
+fn provider_names_ids_and_icons() {
+    assert_eq!(Provider::ALL.map(provider_id), ["claude", "codex", "copilot"]);
+    assert_eq!(Provider::ALL.map(provider_name), ["Claude", "Codex", "Copilot"]);
+    assert_eq!(Provider::ALL.map(provider_glyph), ['\u{ec82}', '\u{ec81}', '\u{ec1e}']);
+}

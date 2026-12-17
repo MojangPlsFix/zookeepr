@@ -26,6 +26,7 @@ use zookeepr_proto::msg::{
 };
 use zookeepr_proto::notify::{Attention, Notify};
 use zookeepr_proto::skill::{SKILL_INSTALL, SKILL_REMOVE, SKILL_STATUS, SkillParams, SkillStatus, SkillTarget};
+use zookeepr_proto::usage::USAGE_REFRESH;
 use zookeepr_proto::worktree::{Branches, WORKTREE_BRANCHES, WORKTREE_REMOVE, WorktreeRemoved};
 
 use super::{Inbox, Incoming, Item, Launch, Link, StreamFrame, THREAD_STACK, Wire};
@@ -34,6 +35,7 @@ use crate::vm::close::StopResult;
 use crate::vm::conn_state::{ConnState, EnvView};
 use crate::vm::remove::{HideWorktree, RemoveWorktree};
 use crate::vm::status_pace::StatusPacer;
+use crate::vm::usage::UsageStore;
 
 /// `events.subscribe`.
 pub const EVENTS_SUBSCRIBE: &str = "events.subscribe";
@@ -143,6 +145,8 @@ enum Pending {
     ResumeAll,
     /// `skill.*` of the Agent skills page, answered as [`Update::Skill`].
     Skill(SkillCall),
+    /// `usage.refresh {}` (a long operation), answered as [`Update::Usage`].
+    UsageRefresh,
     /// The result is not used; an error is reported.
     Fire,
 }
@@ -175,6 +179,8 @@ pub enum Update {
     Phase,
     /// The harnesses on PATH were read again (`core.status`).
     Harnesses,
+    /// The usage readings changed, or a `usage.refresh` was answered ([`EnvConn::usage`]).
+    Usage,
     /// Subscribed on a new connection: push `app.view` and attach the visible tab again.
     Subscribed,
     Terminals,
@@ -342,6 +348,8 @@ pub struct EnvConn {
     resuming: Vec<TerminalId>,
     pub settings: Settings,
     pub display: Display,
+    /// The core's usage readings (M4.U2).
+    pub usage: UsageStore,
 }
 
 impl EnvConn {
@@ -369,6 +377,7 @@ impl EnvConn {
             resuming: Vec::new(),
             settings,
             display,
+            usage: UsageStore::default(),
         }
     }
 
@@ -689,6 +698,11 @@ impl EnvConn {
             SkillCall::Remove(target) => (SKILL_REMOVE, skill_params(target)),
         };
         self.live_request(method, params, Pending::Skill(call))
+    }
+
+    /// `usage.refresh {}` (↻, palette `Reload usage`): every provider; false without a live connection.
+    pub fn usage_refresh(&mut self) -> bool {
+        self.live_request(USAGE_REFRESH, json!({}), Pending::UsageRefresh)
     }
 
     /// `core.stop {}`: the core stops every terminal and exits; the answer comes as [`Update::Stopped`].

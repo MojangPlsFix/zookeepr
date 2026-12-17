@@ -7,6 +7,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- The rail shows the selected environment's usage: each provider's icon over its most constrained percentage, in
+  the warning colour from 80 % and the error colour from 90 %, with a tooltip naming its windows; a provider in
+  error shows its icon alone and the tooltip says why. Clicking a usage button (or Enter on it) opens the usage
+  popover with every window, its reset time, the account and the last update; ↻ there and the palette's `Reload
+  usage` ask the core for fresh readings. Escape or a click outside closes it.
+
 ### Changed
 
 - An agent's status glyph changes at most four times a second: a change after a quiet moment shows at once, those

@@ -177,6 +177,10 @@ impl EnvConn {
                         call,
                         result: Err(err.message),
                     }],
+                    Pending::UsageRefresh => {
+                        self.usage.answered(None);
+                        vec![Update::Usage, Update::Failed(format!("usage.refresh: {}", err.message))]
+                    }
                     // The project list waited for this one: the tree shows the projects without their worktrees.
                     Pending::WorktreeList { project: None } => vec![Update::Projects, Update::Failed(err.message)],
                     _ => vec![Update::Failed(err.message)],
@@ -196,7 +200,12 @@ impl EnvConn {
                 }
                 self.request(TERMINAL_LIST, json!({}), Pending::TerminalList);
                 self.request(PROJECT_LIST, json!({}), Pending::ProjectList);
-                vec![Update::Subscribed, Update::Phase]
+                let mut updates = vec![Update::Subscribed, Update::Phase];
+                // The cached readings (AC-USE-21): absent from an older core, which has none to show.
+                if value.get("usage").is_some_and(|usage| self.usage.set(usage)) {
+                    updates.push(Update::Usage);
+                }
+                updates
             }
             Pending::TerminalList => {
                 self.set_terminals(value);
@@ -235,6 +244,10 @@ impl EnvConn {
             Pending::CloseCheck { terminal } => {
                 self.set_terminals(value);
                 vec![Update::Terminals, Update::CloseChecked(terminal)]
+            }
+            Pending::UsageRefresh => {
+                self.usage.answered(serde_json::from_value(value).ok());
+                vec![Update::Usage]
             }
             // The tree follows once the worktrees are listed too: projects without their worktrees have no current
             // worktree, so the strip would drop every tab (and the visible one) until the worktree list arrives.
@@ -539,6 +552,7 @@ impl EnvConn {
             EventBody::Notify(notify) => vec![Update::Notify(notify)],
             EventBody::Attention(attention) => vec![Update::Attention(attention)],
             EventBody::OpDone(done) => self.on_op_done(done),
+            EventBody::UsageChanged { readings, .. } if self.usage.set(&readings) => vec![Update::Usage],
             _ => Vec::new(),
         }
     }

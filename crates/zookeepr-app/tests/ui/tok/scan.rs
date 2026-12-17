@@ -376,10 +376,11 @@ fn chrome_scans(name: &str, scenario: &str) {
 }
 
 /// The scenarios the tests below cover, one each.
-const COVERED: [&str; 17] = [
+const COVERED: [&str; 18] = [
     "c3-main",
     "c3-filter",
     "c3-collapsed",
+    "c3-usage",
     "c3-keyboard",
     "c3-rename",
     "c3-edit-project",
@@ -414,6 +415,11 @@ fn ac_tok_02_04_10_c3_filter() {
 #[test]
 fn ac_tok_02_04_10_c3_collapsed() {
     chrome_scans("ac_tok_02_04_10_c3_collapsed", "c3-collapsed");
+}
+
+#[test]
+fn ac_tok_02_04_10_c3_usage() {
+    chrome_scans("ac_tok_02_04_10_c3_usage", "c3-usage");
 }
 
 #[test]

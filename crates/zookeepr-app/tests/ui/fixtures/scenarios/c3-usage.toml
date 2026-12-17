@@ -1,0 +1,11 @@
+# docs/ui/FIXTURES.md `c3-usage`: base-c3, 1280×800 @1, step `click rail.usage:claude`. The usage popover opened from
+# the Claude percentage: every selected-environment provider's windows, resets, account, `3m ago` and ↻.
+id = "c3-usage"
+available = "M4"
+base = "base-c3"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]
+
+[[step]]
+click = "rail.usage:claude"

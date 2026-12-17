@@ -41,6 +41,27 @@ impl WallClock {
     }
 }
 
+/// A fixed UTC offset (seconds) that replaces the system zone: set by the UI harness, whose fixture texts are UTC.
+#[derive(Clone, Copy)]
+struct FixedZone(i32);
+
+impl gpui::Global for FixedZone {}
+
+/// The local zone's UTC offset in seconds at unix ms `at_ms`, for reset times (`vm::usage::reset_text`): the
+/// system zone's, or the harness's fixed one.
+pub fn utc_offset_s(cx: &gpui::App, at_ms: i64) -> i32 {
+    if let Some(FixedZone(offset)) = cx.try_global::<FixedZone>() {
+        return *offset;
+    }
+    jiff::Timestamp::from_millisecond(at_ms).map_or(0, |at| jiff::tz::TimeZone::system().to_offset(at).seconds())
+}
+
+/// Under the UI harness: reset times read in this fixed UTC offset instead of the system zone.
+#[cfg(feature = "ui-test")]
+pub fn set_test_zone(cx: &mut gpui::App, offset_s: i32) {
+    cx.set_global(FixedZone(offset_s));
+}
+
 /// `at` in milliseconds since the Unix epoch (0 before it).
 fn unix_ms(at: SystemTime) -> u64 {
     at.duration_since(UNIX_EPOCH)

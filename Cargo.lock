@@ -7426,6 +7426,7 @@ dependencies = [
  "gpui_renderer_wgpu",
  "gpui_scheduler",
  "image",
+ "jiff",
  "log",
  "miniz_oxide 0.8.9",
  "serde",

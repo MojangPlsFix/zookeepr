@@ -336,6 +336,15 @@ impl App {
 
     /// The root connected to the environments `specs` (the first selected), with `config` as its `AppConfig`.
     pub(crate) fn open_envs(specs: Vec<EnvSpec>, config: Option<zookeepr_app::ui::window::AppConfig>) -> App {
+        App::open_envs_with(specs, config, Settings::default())
+    }
+
+    /// [`App::open_envs`] pushing `settings` to every core (`core.settings`).
+    pub(crate) fn open_envs_with(
+        specs: Vec<EnvSpec>,
+        config: Option<zookeepr_app::ui::window::AppConfig>,
+        settings: Settings,
+    ) -> App {
         let backend = Backend::NoGpu;
         let (mut cx, missing) = new_context(backend);
         // The palette text steps edit with the app's key bindings, as in production.
@@ -362,7 +371,7 @@ impl App {
             })
             .collect();
         cx.update_window(window, |_, window, cx| {
-            root.update(cx, |root, cx| root.connect(specs, Settings::default(), window, cx))
+            root.update(cx, |root, cx| root.connect(specs, settings, window, cx))
         })
         .expect("connect");
         let fixture = fixture("conn-real-daemon");

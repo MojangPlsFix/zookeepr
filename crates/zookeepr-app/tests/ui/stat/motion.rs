@@ -220,6 +220,28 @@ fn ac_stat_06_c_only_the_spinner_animates_behind_a_dialog() {
     );
 }
 
+#[test]
+fn ac_stat_15_a_only_the_spinner_animates_behind_the_usage_popover() {
+    case(
+        "ac_stat_15_a_only_the_spinner_animates_behind_the_usage_popover",
+        Some("AC-STAT-15"),
+        "c3-usage",
+        "scan",
+        || only_the_spinner_moves("c3-usage"),
+    );
+}
+
+#[test]
+fn ac_stat_15_b_no_other_timer_fires_behind_the_usage_popover() {
+    case(
+        "ac_stat_15_b_no_other_timer_fires_behind_the_usage_popover",
+        Some("AC-STAT-15"),
+        "c3-usage",
+        "perf",
+        || only_the_spinner_ticks("c3-usage"),
+    );
+}
+
 /// A status event of the daemon for `terminal`, as its link would deliver it.
 fn status_event(terminal: &TerminalId, n: u64, word: Word, state: Shown) -> Item {
     let view = StatusView {

@@ -222,6 +222,16 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
 - **Badges of an environment that is not connected** (accepted default under the delegation above): a disconnected
   or stopped environment shows no attention badge, since the state of its cached agents is unknown; the window
   title's count is the sum of the rail badges (AC-RAIL-07, AC-NOTIF-10).
+- **Usage display details** (accepted defaults under the delegation above, M4.U2/U3/U6, D51): a provider has no
+  rail button while it is not set up in the environment (`unavailable`, or the failures `missing_credentials`,
+  `no_subscription`, `cli_unavailable`); any other error shows its icon alone, the tooltip `<Provider>: <reason>`
+  (`updates the next time Codex runs` for `stale_token`; sign in again, rate limiting, unreachable, server failure,
+  unreadable answer for the others) and the reason on its popover line instead of values. The tooltip and the short
+  line name the account-wide windows only (5-hour, weekly, monthly, premium requests: `Claude: 5-hour 42% · weekly
+  18%`, `5h 42% · wk 18%`); per-model limits and other buckets are popover-only. Values round to whole percent and
+  the 80/90 tones follow the rounded value. Reset texts read `resets in 2h 13m` within 12 hours, `resets Thu 09:00`
+  (local time) within a week, else `resets Jan 1`; the last update reads `just now` under a minute, else `3m ago`.
+  The palette action is `Reload usage`.
 
 ## Scope review (user, 2026-12-14)
 

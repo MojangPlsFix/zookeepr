@@ -4,7 +4,8 @@
 use std::time::Duration;
 
 use zookeepr_app::ui::rail::RailAction;
-use zookeepr_app::vm::rail::{Provider, Stop};
+use zookeepr_app::vm::rail::Stop;
+use zookeepr_proto::usage::Provider;
 
 use super::{assert_ink, c3_main, fill_point, open, token};
 use crate::harness::case;

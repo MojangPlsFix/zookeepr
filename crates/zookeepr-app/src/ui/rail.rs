@@ -29,6 +29,7 @@ use crate::{
         PADDING_TOP, RailModel, Stop, Tone, Tooltip, USAGE_BUTTON_HEIGHT, USAGE_BUTTON_WIDTH, USAGE_GAP, USAGE_ICON,
         WIDTH,
     },
+    vm::usage::{provider_glyph, provider_id},
 };
 
 pub use crate::vm::rail::RailAction;
@@ -38,6 +39,11 @@ const NUMBER_LINE: f32 = 12.0;
 const NUMBER_SIZE: f32 = 11.0;
 /// Tooltip text (`type.roles.secondary` size) and padding (spacing scale 4/8).
 const TOOLTIP_SIZE: f32 = 12.0;
+
+/// A usage button's height at the current UI zoom: its number line grows with the text.
+pub fn usage_button_height(cx: &App) -> f32 {
+    USAGE_BUTTON_HEIGHT + (UiZoom::get(cx).scaled(NUMBER_LINE) - NUMBER_LINE)
+}
 
 /// `tone` as a theme colour.
 fn tone_color(tone: Tone) -> Color {
@@ -251,15 +257,16 @@ impl Rail {
     fn usage_buttons(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let zoom = UiZoom::get(cx);
         let number_line = zoom.scaled(NUMBER_LINE);
+        let height = usage_button_height(cx);
         let usage = self.model.usage.clone();
         usage
             .into_iter()
             .map(|u| {
                 let mut content = vec![Self::icon(
-                    u.provider.glyph(),
+                    provider_glyph(u.provider),
                     USAGE_ICON,
                     u.icon_tone,
-                    format!("rail.usage.icon:{}", u.provider.id()),
+                    format!("rail.usage.icon:{}", provider_id(u.provider)),
                 )];
                 if let Some(value) = u.value {
                     content.push(
@@ -273,14 +280,14 @@ impl Rail {
                                 .text_size(px(zoom.scaled(NUMBER_SIZE)))
                                 .text_color(tone_color(u.value_tone))
                                 .child(value),
-                            format!("rail.usage.value:{}", u.provider.id()),
+                            format!("rail.usage.value:{}", provider_id(u.provider)),
                         )
                         .into_any_element(),
                     );
                 }
                 self.button(
                     Stop::Usage(u.provider),
-                    (USAGE_BUTTON_WIDTH, USAGE_BUTTON_HEIGHT + (number_line - NUMBER_LINE)),
+                    (USAGE_BUTTON_WIDTH, height),
                     u.open,
                     content,
                     window,
@@ -358,7 +365,7 @@ impl Render for Rail {
 
 /// The hover surface (R12 edge, R15 chord): `#000` with a 1 px `line_strong` edge, 12 px text, the chord and
 /// the optional note in `muted`.
-struct RailTooltip(Tooltip);
+pub(crate) struct RailTooltip(pub(crate) Tooltip);
 
 impl Render for RailTooltip {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

@@ -168,6 +168,8 @@ pub fn new_context(backend: Backend) -> (HeadlessAppContext, Rc<RefCell<Vec<Stri
             zookeepr_app::ui::clock::WallClock::set_test_now(cx, fixture_now()),
             "the harness runs on the test dispatcher"
         );
+        // The fixtures' reset times read in UTC ("resets Thu 09:00"), whatever the machine's zone.
+        zookeepr_app::ui::clock::set_test_zone(cx, 0);
         cx.text_system()
             .add_fonts(super::fonts::embedded())
             .unwrap_or_else(|e| panic!("embedded fonts: {e}"));

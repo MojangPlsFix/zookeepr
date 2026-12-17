@@ -137,6 +137,7 @@ impl RootView {
             spinner: Default::default(),
             releases: Default::default(),
             lists,
+            usage: None,
         }
     }
 
@@ -381,6 +382,7 @@ impl RootView {
                 }
                 self.push_views(window, cx);
             }
+            Update::Usage => self.usage_changed(env, window, cx),
             Update::Harnesses => {
                 if selected {
                     self.refresh_tabs(window, cx);
@@ -617,6 +619,7 @@ impl RootView {
                 .filter_map(|e| Some((e.spec.id.clone(), e.state.note(now, &e.spec.name)?)))
                 .collect(),
             blocked: self.blocked_per_env(),
+            usage: self.usage_inputs(),
             ..RailInput::default()
         };
         let model = RailModel::build(&input);

@@ -148,9 +148,10 @@ impl Fixture {
         // harness, and so are the `[app]` overrides of its variant `s-notify-no-toasts` and the `[[route]]` states
         // of `f3-tray-toast`. The Agent skills page's `[[skill]]`
         // rows (FIXTURES §7.12) are the data of `tests/ui/skills.rs`' fake daemons; `s-cli-spawn`'s `[[spawn]]`
-        // is the CLI call `tests/ui/env_switch.rs` makes. All are read by `Fixture::raw`.
+        // is the CLI call `tests/ui/env_switch.rs` makes. The `[[usage]]` readings (and `s-usage-thresholds`'
+        // state B, `[[usage_b]]`) are `usage_fixture`'s. All are read by `Fixture::raw`.
         for key in [
-            "delta", "window", "timeline", "expect", "skill", "app", "route", "spawn",
+            "delta", "window", "timeline", "expect", "skill", "app", "route", "spawn", "usage", "usage_b",
         ] {
             table.remove(key);
         }
