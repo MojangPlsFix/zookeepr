@@ -478,7 +478,7 @@ Processes: **APP** `zookeepr-app` (AppDriver) · **BR** `zookeepr core connect` 
      - The bridge's stdout reaches EOF and the bridge exits within 1 s (AC-PROTO-35).
      - The stale socket is replaced only by the next lock holder (AC-CORE-06).
      - The app's reconnect autostarts the daemon; `core status` shows `start_class:"crash"` (AC-PERSIST-13).
-     - The terminal created just before the kill exists in the new daemon (AC-PERSIST-14, one iteration; INT-05 loops it).
+     - The terminal created just before the kill is a record of the new daemon, and D41 resumes it: `pending`, then running (AC-PERSIST-14, one iteration; INT-05 loops it).
   2. **Resume order.** From `fake.log` and spawn records:
      - Both shells start before any agent; at most 2 agents are between launch and first output at any time (AC-RESUME-11).
      - Shell cwd follows the `last_cwd` → start cwd → home chain (AC-RESUME-09).
@@ -528,7 +528,7 @@ Processes: **APP** `zookeepr-app` (AppDriver) · **BR** `zookeepr core connect` 
   - (b) **Busy.** The old core has 2 live terminals.
     - `restart_if_idle` returns `busy`, the banner reads "Restart core (2 terminals; agents resume)", and pids are unchanged (AC-STATE-12, AC-STATE-23).
     - `zookeepr core restart --if-idle` also exits 1 `busy` (AC-UPG-10).
-    - Confirming sends `{if_idle:false}`: terminals become `Lost` and are resumed by the new core (AC-CLI-41, AC-RESUME-08).
+    - Confirming sends `{if_idle:false}`: the old core's terminals are persisted `lost`, then the new core plans them `pending` and resumes them, so they end up running (D41; AC-CLI-41, AC-RESUME-08).
   - (c) **Pending work.** 0 live terminals but a held `worktree.create` (`ZOOKEEPR_TEST_HOLD`), or an agent in `Backoff`: `restart_if_idle` is `busy`. Release the hold and the next check restarts.
   - (d) **Race.** 50 real races of `zookeepr terminal new` against `restart_if_idle`. Each run ends (spawn ok, restart busy) or (spawn busy, restart ok), and no spawned PTY pid dies (AC-UPG-09). The 1 000 seeded interleavings are a unit test.
   - (e) **Protocol mismatch.** The old core has proto N−1.
@@ -536,7 +536,7 @@ Processes: **APP** `zookeepr-app` (AppDriver) · **BR** `zookeepr core connect` 
     - It shows the update banner (AC-STATE-13).
     - The current CLI exits 3 with `proto_mismatch` and the restart hint (AC-PROTO-14, AC-CLI-06).
     - `core status`, `core stop` and `core restart` work through the envelope (AC-UPG-12, AC-PROTO-11).
-    - Confirm: the old core stops, the current one autostarts, and the app connects.
+    - Confirm: the old core stops, the current one autostarts, the app connects, and the old core's terminals are resumed (D41, AC-RESUME-08).
   - (f) **Install-dir replacement.** The install-dir binary is replaced and then deleted while the daemon serves; both succeed, including on Windows with its exe lock (AC-UPG-02).
 - **PR fast tier (Linux):** a, b, e.
 - **ACs:** AC-UPG-01, AC-UPG-02, AC-UPG-09, AC-UPG-10, AC-UPG-11, AC-UPG-12, AC-UPG-13, AC-PROTO-10, AC-PROTO-11, AC-PROTO-14, AC-CLI-06, AC-CLI-41, AC-RESUME-08, AC-STATE-12, AC-STATE-13, AC-STATE-23.
