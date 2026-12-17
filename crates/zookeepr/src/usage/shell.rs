@@ -5,7 +5,6 @@
 //! Lock order: the state lock is never held while publishing (a publish takes the hub lock, and `events.subscribe`
 //! holds the hub lock while it reads the readings) or while writing a file.
 
-use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
@@ -16,9 +15,9 @@ use zookeepr_proto::model::EnvId;
 use zookeepr_proto::msg::{EventBody, UsageSwitches};
 use zookeepr_proto::usage::{Provider, Reading, RefreshResult, Statusline, UsageRefresh};
 
-use super::manual::{self, Facts, enabled};
 use super::provider::{FetchCtx, Providers};
-use super::state::{Backoff, Delta, UsageState};
+use super::scheduler::Scheduler;
+use super::state::{Delta, UsageState};
 use super::store::{SavePolicy, UsageFile};
 use crate::store::to_bytes;
 
@@ -48,8 +47,8 @@ struct Inner {
     state: UsageState,
     save: SavePolicy,
     store: Option<Arc<dyn Committer>>,
-    last_manual_ms: BTreeMap<Provider, i64>,
-    in_flight: BTreeSet<Provider>,
+    /// What to fetch and when; knows which fetches are running.
+    sched: Scheduler,
     /// Reloads parked on a fetch that was already running.
     joiners: usize,
 }
@@ -61,6 +60,8 @@ pub struct Usage {
     inner: Mutex<Inner>,
     /// Signalled whenever a fetch ends, for the reloads that joined it.
     fetched: Condvar,
+    /// The scheduler thread (`scheduler_sys`).
+    link: Mutex<sys::Link>,
 }
 
 impl Inner {
@@ -68,7 +69,7 @@ impl Inner {
     /// reports the fetch still being in flight).
     #[cfg(test)]
     fn waiting_for_fetch(&self) -> bool {
-        !self.in_flight.is_empty() && self.joiners > 0
+        self.sched.any_in_flight() && self.joiners > 0
     }
 }
 
@@ -80,7 +81,7 @@ struct Flight<'a> {
 
 impl Drop for Flight<'_> {
     fn drop(&mut self) {
-        self.usage.lock().in_flight.remove(&self.provider);
+        self.usage.lock().sched.end_flight(self.provider);
         self.usage.fetched.notify_all();
     }
 }
@@ -88,6 +89,7 @@ impl Drop for Flight<'_> {
 impl Usage {
     /// A service for environment `env` with the providers this build has. Nothing is saved until [`Usage::attach`].
     pub fn new(env: EnvId, host: Arc<dyn Host>, providers: Providers) -> Self {
+        let registered: Vec<Provider> = providers.iter().map(|p| p.provider()).collect();
         Self {
             host,
             providers,
@@ -95,11 +97,11 @@ impl Usage {
                 state: UsageState::new(env),
                 save: SavePolicy::default(),
                 store: None,
-                last_manual_ms: BTreeMap::new(),
-                in_flight: BTreeSet::new(),
+                sched: Scheduler::new(&registered, UsageSwitches::default()),
                 joiners: 0,
             }),
             fetched: Condvar::new(),
+            link: Mutex::new(sys::Link::default()),
         }
     }
 
@@ -118,6 +120,9 @@ impl Usage {
             inner.state = file.into_state(&env, now);
         }
         inner.state.set_claude_root(claude_root);
+        for (provider, backoff) in inner.state.backoffs() {
+            inner.sched.restore(provider, backoff);
+        }
         inner.store = Some(store);
     }
 
@@ -177,25 +182,8 @@ impl Usage {
     pub fn refresh(&self, request: &UsageRefresh, switches: &UsageSwitches) -> Result<RefreshResult, ErrorBody> {
         let now = self.host.wall_ms();
         let wanted: Vec<Provider> = request.provider.map_or_else(|| Provider::ALL.to_vec(), |p| vec![p]);
-        let plan = {
-            let mut inner = self.lock();
-            let facts: Vec<Facts> = wanted
-                .iter()
-                .map(|&provider| Facts {
-                    provider,
-                    enabled: enabled(switches, provider),
-                    in_flight: inner.in_flight.contains(&provider),
-                    last_manual_ms: inner.last_manual_ms.get(&provider).copied(),
-                    retry_at_ms: inner.state.backoff(provider).retry_at_ms,
-                })
-                .collect();
-            let plan = manual::plan(&facts, now);
-            for provider in &plan.fetch {
-                inner.last_manual_ms.insert(*provider, now);
-                inner.in_flight.insert(*provider);
-            }
-            plan
-        };
+        self.check_credentials();
+        let plan = self.lock().sched.manual(&wanted, switches, now);
         if plan.disabled.len() == wanted.len() {
             return Err(ErrorBody::new(
                 ErrorCode::UsageDisabled,
@@ -214,10 +202,10 @@ impl Usage {
         });
         drop(flights);
         let mut inner = self.lock();
-        if plan.join.iter().any(|p| inner.in_flight.contains(p)) {
+        if plan.join.iter().any(|&p| inner.sched.in_flight(p)) {
             inner.joiners += 1;
             tracing::debug!(joiners = inner.joiners, "a reload joins the fetch already running");
-            while plan.join.iter().any(|p| inner.in_flight.contains(p)) {
+            while plan.join.iter().any(|&p| inner.sched.in_flight(p)) {
                 inner = self.fetched.wait(inner).unwrap_or_else(PoisonError::into_inner);
             }
             inner.joiners -= 1;
@@ -244,19 +232,12 @@ impl Usage {
             manual,
         };
         let outcome = implementation.fetch(&ctx);
-        let streak = self.lock().state.backoff(provider).fail_streak;
-        let (reading, backoff) = match outcome {
-            Ok(reading) => (reading, Backoff::default()),
-            Err(err) => {
-                let reading = err.into_reading(provider, &env, now);
-                let backoff = Backoff {
-                    fail_streak: streak.saturating_add(1),
-                    retry_at_ms: reading.retry_at_ms,
-                };
-                (reading, backoff)
-            }
-        };
         let mut inner = self.lock();
+        let backoff = inner.sched.finish(provider, outcome.as_ref().map(|_| ()), now);
+        let reading = match outcome {
+            Ok(reading) => reading,
+            Err(err) => err.into_reading(provider, &env, now),
+        };
         let delta = inner.state.ingest(reading, now);
         let backoff_delta = inner.state.set_backoff(provider, backoff);
         let delta = Delta {
@@ -316,6 +297,13 @@ impl Usage {
     }
 }
 
+#[path = "scheduler_sys.rs"]
+mod sys;
+
 #[cfg(test)]
 #[path = "shell_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "timeline_tests.rs"]
+mod timeline;

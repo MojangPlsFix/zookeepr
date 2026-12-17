@@ -395,7 +395,7 @@ fn a_reload_during_a_fetch_waits_for_it_and_gets_the_same_readings() {
     assert_eq!(first, second);
     assert_eq!(first.readings.len(), 1);
     assert!(first.throttled.is_empty());
-    assert!(usage.lock().in_flight.is_empty());
+    assert!(!usage.lock().sched.any_in_flight());
 }
 
 #[test]

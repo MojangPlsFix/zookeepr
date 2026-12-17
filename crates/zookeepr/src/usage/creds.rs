@@ -241,6 +241,34 @@ impl Guard {
         }
     }
 
+    /// A guard that remembers what a previous run saved: `streak` consecutive failures (the next backoff step
+    /// continues from it) and a `Retry-After` still binding until `retry_after_until_ms`. Strikes, holds and the
+    /// backoff time itself do not survive a restart.
+    #[must_use]
+    pub const fn restored(streak: u32, retry_after_until_ms: i64) -> Self {
+        Self {
+            streak,
+            retry_after_until_ms,
+            ..Self::new()
+        }
+    }
+
+    /// Consecutive failures since the last success.
+    #[must_use]
+    pub const fn streak(&self) -> u32 {
+        self.streak
+    }
+
+    /// Unix ms a `Retry-After` binds until (automatic and manual), if one is still recorded.
+    #[must_use]
+    pub const fn retry_after_until_ms(&self) -> Option<i64> {
+        if self.retry_after_until_ms > 0 {
+            Some(self.retry_after_until_ms)
+        } else {
+            None
+        }
+    }
+
     /// Consecutive authentication failures of the current token.
     #[must_use]
     pub const fn strikes(&self) -> u32 {

@@ -280,3 +280,37 @@ fn no_retry_outcome_blocks_auto_until_invalidated() {
     g.invalidate();
     assert_eq!(g.admit(f, Trigger::Auto, T0), Gate::Send);
 }
+
+#[test]
+fn restored_guard_continues_the_streak_and_keeps_retry_after() {
+    let f = fpr().fingerprint("t");
+    let mut g = Guard::restored(3, T0 + 120_000);
+    assert_eq!(g.streak(), 3);
+    assert_eq!(g.retry_after_until_ms(), Some(T0 + 120_000));
+    assert_eq!(
+        g.admit(f, Trigger::Manual, T0),
+        Gate::RetryAfter { until_ms: T0 + 120_000 }
+    );
+    assert_eq!(g.admit(f, Trigger::Auto, T0 + 120_000), Gate::Send);
+    g.record(f, transient(), T0 + 120_000);
+    assert_eq!(g.streak(), 4, "the next step continues from the saved streak");
+    assert_eq!(g.next_auto_ms(), Some(T0 + 120_000 + backoff_ms(4)));
+    assert_eq!(Guard::restored(0, 0), Guard::new());
+}
+
+#[test]
+fn retry_after_getter_is_none_until_one_is_recorded() {
+    let f = fpr().fingerprint("t");
+    let mut g = Guard::new();
+    assert_eq!(g.retry_after_until_ms(), None);
+    g.record(f, transient(), T0);
+    assert_eq!(g.retry_after_until_ms(), None, "a backoff is not a Retry-After");
+    g.record(
+        f,
+        Outcome::Transient {
+            retry_after: Some(Duration::from_secs(60)),
+        },
+        T0,
+    );
+    assert_eq!(g.retry_after_until_ms(), Some(T0 + 60_000));
+}
