@@ -8,9 +8,10 @@
 //!
 //! A program starts suspended, joins its terminal's kill-on-close Job Object (with breakaway allowed, so a
 //! daemon started from inside a terminal can leave it) and only then runs, so everything it starts is in the
-//! job. The job closes when the terminal is gone and its threads ended, or when the daemon dies: everything
-//! still in it is killed. A bare name is found on the child's `PATH` with `PATHEXT`; a `.cmd`/`.bat` runs through
-//! `cmd.exe /d /s /c` with BatBadBut-safe escaping ([`win_plan::batch_line`]).
+//! job unless it breaks away (a packaged app's children do: pwsh from the Store). The job closes when the terminal
+//! is gone and its threads ended, or when the daemon dies: everything still in it is killed. A bare name is found
+//! on the child's `PATH` with `PATHEXT`; a `.cmd`/`.bat` runs through `cmd.exe /d /s /c` with BatBadBut-safe
+//! escaping ([`win_plan::batch_line`]).
 //!
 //! Threads: the reader blocks in `ReadFile` on the output pipe; the writer writes each input item whole (Ctrl+C
 //! is the byte `0x03`, which the console host turns into a `CTRL_C_EVENT`); the waiter waits for the direct
@@ -57,7 +58,7 @@ use windows_sys::Win32::System::Threading::{
 
 use conpty::load;
 use env::user_env;
-use foreground::{job_processes, read_process};
+use foreground::{family, read_process};
 
 use super::win_plan;
 use super::{EXIT_DRAIN, Escalation, Exit, Foreground, KILL_GRACE, READ_BUFFER, Size, Spawn, escalation};
@@ -75,9 +76,6 @@ const CLOSE_WAIT: Duration = Duration::from_secs(2);
 
 /// How often the waiter repeats `CancelSynchronousIo` until the reader has left `ReadFile`.
 const CANCEL_RETRY: Duration = Duration::from_millis(10);
-
-/// Most processes of a job [`Pty::foreground`] looks at.
-const JOB_PROCESSES: usize = 64;
 
 type CreatePc = unsafe extern "system" fn(COORD, HANDLE, HANDLE, u32, *mut HPCON) -> i32;
 type ResizePc = unsafe extern "system" fn(HPCON, COORD) -> i32;
@@ -321,11 +319,11 @@ impl Pty {
         self.shared.console.resize(size)
     }
 
-    /// The process in front ([`win_plan::in_front`] over the terminal's job): its image name, command line and
-    /// current directory, read from the process itself. `_proc` is the Unix `/proc` root and unused here. Only
-    /// ever called on demand.
+    /// The process in front ([`win_plan::in_front`] over the program and what it started): its image name, command
+    /// line and current directory, read from the process itself. `_proc` is the Unix `/proc` root and unused here.
+    /// Only ever called on demand.
     pub fn foreground(&self, _proc: &Path) -> io::Result<Foreground> {
-        let procs = job_processes(&self.shared.job);
+        let procs = family(self.shared.pid);
         read_process(win_plan::in_front(self.shared.pid, &procs))
     }
 
