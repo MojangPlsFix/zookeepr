@@ -169,7 +169,7 @@ zk_journey! {
 
         j.step("after Quit, a blocked agent raises no notification", &["AC-TRAY-21"], || {
             let cwd = inst.path("src/claude");
-            std::fs::create_dir_all(&cwd).expect("agent dir");
+            inst.add_folder(&cwd);
             let spawned = inst
                 .cli()
                 .args(["agent", "spawn", "claude", "--cwd", cwd.to_str().expect("UTF-8")])
