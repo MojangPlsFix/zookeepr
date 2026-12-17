@@ -414,7 +414,7 @@ zk_journey! {
             let resumed = |t: &str| -> Vec<String> {
                 let l = wait_for(&format!("{t}'s resume launch"), PATIENCE, || launches(&inst, t).get(1).cloned());
                 let mut argv = vec![l["name"].as_str().expect("name").to_owned()];
-                argv.extend(serde_json::from_value::<Vec<String>>(l["argv"].clone()).expect("argv"));
+                argv.extend(zookeepr_testkit::fake_harness::launch_argv(&l));
                 assert_eq!((&l["prompt"], &l["stdin_bytes_first_50ms"]), (&Value::Null, &json!(0)), "{l}");
                 argv
             };
@@ -521,7 +521,7 @@ zk_journey! {
             let resumed = cli_ok(&inst, &["agent", "resume", &killed]);
             assert_eq!(resumed["running"], true, "{resumed}");
             let launch = wait_for("the single resume", PATIENCE, || launches(&inst, &killed).get(n).cloned());
-            assert_eq!(launch["argv"][0], "--resume", "{launch}");
+            assert_eq!(zookeepr_testkit::fake_harness::launch_argv(&launch)[0], "--resume", "{launch}");
         });
         drop(block);
     }

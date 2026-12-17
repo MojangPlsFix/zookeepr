@@ -201,13 +201,13 @@ zk_journey! {
         ], || {
             let discard = copy("confirm_title_discard");
             ask(&mut app, &dirty);
-            press(&mut app, "action");
+            app.click_shown("dialog.btn:action");
             dialog(&mut app, &discard);
             press(&mut app, "cancel");
             let state = app.check_invariants();
             assert!(in_tree(&state, &dirty) && dirty_dir.join("scratch.txt").exists(), "{state:#}");
             ask(&mut app, &dirty);
-            press(&mut app, "action");
+            app.click_shown("dialog.btn:action");
             dialog(&mut app, &discard);
             press(&mut app, "action");
             wait_for("wt-dirty's folder gone", PATIENCE, || (!dirty_dir.exists()).then_some(()));
@@ -321,15 +321,29 @@ zk_journey! {
             });
             assert!(hide_dir.join(".git").exists() && r.has_ref("refs/heads/wt-working"));
         });
-        j.step("Delete worktree with a blocked agent: Close a blocked agent? then the agent and folder go", &[
+        j.step("Delete worktree with a blocked agent in a dirty worktree: Cancel on the discard question stops nothing", &[
             "AC-TABS-20", "AC-MODAL-38",
         ], || {
+            std::fs::write(delete_dir.join("scratch.txt"), "x").expect("dirty the worktree");
             let state = ask(&mut app, &delete, "action", &copy("confirm_title_blocked"));
             assert_eq!(
                 state["dialog"]["body"],
                 "Claude Code is waiting for input in wt-blocked. Deleting the worktree stops it.",
                 "{state:#}"
             );
+            app.click_shown("dialog.btn:action");
+            // The core refuses `dirty_worktree` before it stops anything.
+            dialog(&mut app, &copy("confirm_title_discard"));
+            press(&mut app, "cancel");
+            let state = app.check_invariants();
+            assert!(in_tree(&state, &delete), "{state:#}");
+            assert!(delete_dir.exists(), "the worktree stays");
+            assert!(terminals(&inst).contains(&blocked) && procs::alive(blocked_proc.0, blocked_proc.1));
+        });
+        j.step("Delete worktree again and discard: the agent and folder go", &["AC-TABS-20", "AC-MODAL-38"], || {
+            ask(&mut app, &delete, "action", &copy("confirm_title_blocked"));
+            app.click_shown("dialog.btn:action");
+            dialog(&mut app, &copy("confirm_title_discard"));
             press(&mut app, "action");
             wait_for("wt-blocked's folder gone", PATIENCE, || (!delete_dir.exists()).then_some(()));
             leaves_tree(&mut app, &delete);

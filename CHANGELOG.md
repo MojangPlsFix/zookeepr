@@ -14,9 +14,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   error shows its icon alone and the tooltip says why. Clicking a usage button (or Enter on it) opens the usage
   popover with every window, its reset time, the account and the last update; ↻ there and the palette's `Reload
   usage` ask the core for fresh readings. Escape or a click outside closes it.
+- Usage: the daemon reads Claude, Codex and Copilot usage from its environment's own credentials while the app
+  shows and focuses that environment, following the per-provider `[usage]` switches; an isolated instance makes no
+  outbound call unless `ZOOKEEPR_ALLOW_NETWORK=1`.
 
 ### Changed
 
+- With the panel collapsed (`Ctrl+Shift+B`), the rail keeps its usage buttons at the same positions and with the same
+  values as with the panel open.
 - An agent's status glyph changes at most four times a second: a change after a quiet moment shows at once, those
   that follow within the quarter second show as the latest of them when it ends. The Agents and Attention times use
   tabular numerals, and every status glyph is an image named by its state (`Blocked`, `Working`, …) for screen

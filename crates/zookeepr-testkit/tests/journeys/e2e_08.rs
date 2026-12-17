@@ -97,8 +97,8 @@ zk_journey! {
             let launch = zookeepr_testkit::wait_for("the agent's launch", zookeepr_testkit::PATIENCE, || {
                 inst.fake().launches().into_iter().find(|l| l["env"]["ZOOKEEPR_TERMINAL_ID"] == t.as_str())
             });
-            assert_eq!(launch["argv"][3], "fix it", "{launch}");
-            assert_eq!(launch["argv"][0], "--session-id", "{launch}");
+            let args = zookeepr_testkit::fake_harness::launch_argv(&launch);
+            assert_eq!((args[0].as_str(), args[2].as_str(), args[3].as_str()), ("--session-id", "--", "fix it"), "{launch}");
             assert_eq!(Path::new(launch["cwd"].as_str().must("cwd")), Path::new(z["worktree"]["path"].as_str().must("path")));
         });
         j.step("a new branch whose name is taken is refused with the --existing hint", &["AC-WTREE-12"], || {

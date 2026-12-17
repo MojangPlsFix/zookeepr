@@ -59,8 +59,13 @@ pub struct WorktreeCreated {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorktreeRemove {
     pub id: String,
+    /// Discards uncommitted changes (`git worktree remove --force`).
     #[serde(default)]
     pub force: bool,
+    /// Stops a working or blocked agent in the worktree instead of refusing `busy`; checked, like the terminals
+    /// stopped, only once git's guards pass.
+    #[serde(default)]
+    pub stop_busy: bool,
     #[serde(default)]
     pub delete_branch: bool,
 }

@@ -216,12 +216,15 @@ fn worktree_and_group_verbs_map() {
         wired(&["worktree", "remove", "w_1"]),
         (
             "worktree.remove",
-            json!({"id":"w_1","force":false,"delete_branch":false})
+            json!({"id":"w_1","force":false,"stop_busy":false,"delete_branch":false})
         )
     );
     assert_eq!(
         wired(&["worktree", "remove", "w_1", "--force", "--delete-branch"]),
-        ("worktree.remove", json!({"id":"w_1","force":true,"delete_branch":true}))
+        (
+            "worktree.remove",
+            json!({"id":"w_1","force":true,"stop_busy":true,"delete_branch":true})
+        )
     );
     assert_eq!(
         wired(&[

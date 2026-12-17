@@ -6,7 +6,7 @@
 //! holds the hub lock while it reads the readings) or while writing a file.
 
 use std::path::PathBuf;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
 
 use serde_json::Value;
@@ -56,7 +56,7 @@ struct Inner {
 /// One daemon's usage service.
 pub struct Usage {
     host: Arc<dyn Host>,
-    providers: Providers,
+    providers: OnceLock<Providers>,
     inner: Mutex<Inner>,
     /// Signalled whenever a fetch ends, for the reloads that joined it.
     fetched: Condvar,
@@ -90,9 +90,14 @@ impl Usage {
     /// A service for environment `env` with the providers this build has. Nothing is saved until [`Usage::attach`].
     pub fn new(env: EnvId, host: Arc<dyn Host>, providers: Providers) -> Self {
         let registered: Vec<Provider> = providers.iter().map(|p| p.provider()).collect();
+        let cell = OnceLock::new();
+        if !providers.is_empty() {
+            // A new cell cannot be full.
+            let _ = cell.set(providers);
+        }
         Self {
             host,
-            providers,
+            providers: cell,
             inner: Mutex::new(Inner {
                 state: UsageState::new(env),
                 save: SavePolicy::default(),
@@ -103,6 +108,27 @@ impl Usage {
             fetched: Condvar::new(),
             link: Mutex::new(sys::Link::default()),
         }
+    }
+
+    /// The registered providers (none until [`Usage::register`] when the service was built without).
+    fn providers(&self) -> &[Box<dyn super::provider::UsageProvider>] {
+        self.providers.get().map_or(&[], Vec::as_slice)
+    }
+
+    /// Registers the providers of a service built without any (the daemon, once its credential roots are known):
+    /// the scheduler then fetches them while watched. Only the first registration counts.
+    pub fn register(&self, providers: Providers) {
+        let kinds: Vec<Provider> = providers.iter().map(|p| p.provider()).collect();
+        if self.providers.set(providers).is_err() {
+            tracing::warn!("usage providers are already registered");
+            return;
+        }
+        let mut inner = self.lock();
+        for kind in kinds {
+            inner.sched.register(kind);
+        }
+        drop(inner);
+        self.send(sys::Msg::Wake);
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -220,7 +246,7 @@ impl Usage {
 
     /// Fetches `provider` with the registered implementation (none: nothing to do) and ingests the outcome.
     pub fn fetch_one(&self, provider: Provider, switches: &UsageSwitches, manual: bool) {
-        let Some(implementation) = self.providers.iter().find(|p| p.provider() == provider) else {
+        let Some(implementation) = self.providers().iter().find(|p| p.provider() == provider) else {
             return;
         };
         let env = self.lock().state.env().clone();

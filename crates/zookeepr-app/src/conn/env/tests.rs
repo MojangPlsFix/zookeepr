@@ -9,6 +9,7 @@ use zookeepr_proto::msg::{
 
 use super::*;
 use crate::vm::conn_state::{CONNECT_TIMEOUT_MS, Phase};
+use crate::vm::remove::HideWorktree;
 
 pub(super) fn conn() -> (EnvConn, Receiver<Vec<u8>>, u64) {
     let spec = EnvSpec {
@@ -781,12 +782,12 @@ fn hide_checks_programs_then_hides_and_shows_again() {
         name: "login-fix".into(),
         ..HideWorktree::default()
     };
-    assert!(c.check_hide(&request));
+    assert!(c.check_removal(&Action::HideWorktree(request.clone())));
     let req = last_request(&rx);
     assert_eq!(req.m, TERMINAL_LIST);
     assert_eq!(
         c.on_item(link, ok(req.id, json!([info("t_1")])), 2),
-        [Update::Terminals, Update::HideChecked(request.clone())]
+        [Update::Terminals, Update::RemovalChecked(Action::HideWorktree(request))]
     );
     assert_eq!(c.terminals.len(), 1, "the foreground programs are current");
     let worktree = |hidden: bool| {

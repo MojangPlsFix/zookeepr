@@ -130,7 +130,6 @@ impl RootView {
             .iter()
             .filter(|t| t.running && tab_worktree(&t.worktree, &t.cwd) == path.as_str())
             .map(|t| RunningTab {
-                id: t.id.as_str(),
                 harness: tab_harness(t),
                 status: tab_status(t),
                 foreground_child: t.foreground.as_deref(),
@@ -140,51 +139,29 @@ impl RootView {
     }
 
     /// A confirmed removal: the request goes to environment `env`'s core (the one its dialog was opened for); the
-    /// notice shows it running while that environment is the selected one. A delete whose tabs run something asks
-    /// first ([`delete_step`]; a hide reads the programs first, `Update::HideChecked`).
-    pub(super) fn send_removal(&mut self, action: Action, env: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if let Action::RemoveWorktree(request) = &action
-            && !request.checked
-        {
-            let Some(at) = self
-                .session
-                .as_ref()
-                .and_then(|s| s.envs.iter().position(|e| e.spec.id == env))
-            else {
-                return;
-            };
-            let selected = self.session.as_ref().is_some_and(|s| s.selected == at);
-            match self.stop_step(at, &request.id, |tabs| delete_step(request, tabs)) {
-                Ok(Some(dialog)) if selected => self.open_dialog(dialog, window, cx),
-                Ok(Some(_)) | Err(()) => {}
-                Ok(None) => {
-                    let checked = RemoveWorktree {
-                        checked: true,
-                        ..request.clone()
-                    };
-                    self.send_removal(Action::RemoveWorktree(checked), env, window, cx);
-                }
-            }
-            return;
-        }
+    /// notice shows it running while that environment is the selected one. A hide or delete first reads the
+    /// worktree's tabs again (`Update::RemovalChecked`): one that runs something asks first ([`hide_step`],
+    /// [`delete_step`]).
+    pub(super) fn send_removal(&mut self, action: Action, env: &str, cx: &mut Context<Self>) {
         let Some(s) = self.session.as_mut() else { return };
         let selected = s.env().spec.id == env;
         let Some(conn) = s.envs.iter_mut().find(|e| e.spec.id == env) else {
             return;
         };
-        if let Action::RemoveWorktree(request) = &action {
-            // The busy agents the user agreed to stop go first: the core refuses the delete while they run.
-            for id in &request.stop {
-                conn.close_terminal(id);
-            }
-        }
         let notice = match action {
-            Action::RemoveWorktree(request) if conn.remove_worktree(&request) => remove::removing(&request.name),
+            // Unconfirmed, the programs and agents in its tabs are read first (`Update::RemovalChecked`).
+            Action::RemoveWorktree(RemoveWorktree { checked: false, .. })
+            | Action::HideWorktree(HideWorktree { checked: false, .. })
+                if conn.check_removal(&action) =>
+            {
+                return;
+            }
+            Action::RemoveWorktree(request) if request.checked && conn.remove_worktree(&request) => {
+                remove::removing(&request.name)
+            }
             Action::RemoveWorktree(request) => remove::remove_failed(&request.name, &not_connected(&conn.spec.name)),
             Action::RemoveProject { id, name } if conn.remove_project(&id, &name) => return,
             Action::RemoveProject { name, .. } => remove::remove_failed(&name, &not_connected(&conn.spec.name)),
-            // Unconfirmed, the programs in its tabs are read first (`Update::HideChecked`).
-            Action::HideWorktree(request) if !request.checked && conn.check_hide(&request) => return,
             Action::HideWorktree(request)
                 if request.checked && conn.hide_worktree(&request.id, &request.name, true, request.force) =>
             {
@@ -219,9 +196,9 @@ impl RootView {
     pub(super) fn flow_update(&mut self, env: usize, update: Update, window: &mut Window, cx: &mut Context<Self>) {
         let selected = self.session.as_ref().is_some_and(|s| s.selected == env);
         if !selected {
-            // "Remove from list" was confirmed: the hide still goes to its own core when nothing runs there.
-            if let Update::HideChecked(request) = update {
-                self.hide_checked(env, request, window, cx);
+            // A removal was confirmed: it still goes to its own core when nothing runs there.
+            if let Update::RemovalChecked(removal) = update {
+                self.removal_checked(env, removal, window, cx);
             }
             return;
         }
@@ -251,7 +228,7 @@ impl RootView {
             Update::ProjectRemoveFailed { name, message } => {
                 self.notice = Some(remove::remove_failed(&name, &message));
             }
-            Update::HideChecked(request) => self.hide_checked(env, request, window, cx),
+            Update::RemovalChecked(removal) => self.removal_checked(env, removal, window, cx),
             Update::WorktreeShown(id) => {
                 self.feed_tree(env, cx);
                 self.open_worktree(&id, window, cx);
@@ -264,10 +241,10 @@ impl RootView {
         cx.notify();
     }
 
-    /// The terminals were read again before "Remove from list": a busy agent or a program running in one of the
-    /// worktree's tabs asks first (only in the selected environment; elsewhere the hide is dropped), else the
-    /// worktree is hidden now.
-    fn hide_checked(&mut self, env: usize, request: HideWorktree, window: &mut Window, cx: &mut Context<Self>) {
+    /// The terminals were read again before "Remove from list" or "Delete worktree" (`removal`): a busy agent or a
+    /// program running in one of the worktree's tabs asks first (only in the selected environment; elsewhere the
+    /// removal is dropped), else the removal is sent now.
+    fn removal_checked(&mut self, env: usize, removal: Action, window: &mut Window, cx: &mut Context<Self>) {
         let Some((id, selected)) = self
             .session
             .as_ref()
@@ -275,18 +252,27 @@ impl RootView {
         else {
             return;
         };
-        match self.stop_step(env, &request.id, |tabs| hide_step(&request, tabs)) {
-            Ok(Some(dialog)) if selected => self.open_dialog(dialog, window, cx),
-            Ok(Some(_)) | Err(()) => {}
-            Ok(None) => self.send_removal(
+        let (step, checked) = match removal {
+            Action::HideWorktree(request) => (
+                self.stop_step(env, &request.id, |tabs| hide_step(&request, tabs)),
                 Action::HideWorktree(HideWorktree {
                     checked: true,
                     ..request
                 }),
-                &id,
-                window,
-                cx,
             ),
+            Action::RemoveWorktree(request) => (
+                self.stop_step(env, &request.id, |tabs| delete_step(&request, tabs)),
+                Action::RemoveWorktree(RemoveWorktree {
+                    checked: true,
+                    ..request
+                }),
+            ),
+            _ => return,
+        };
+        match step {
+            Ok(Some(dialog)) if selected => self.open_dialog(dialog, window, cx),
+            Ok(Some(_)) | Err(()) => {}
+            Ok(None) => self.send_removal(checked, &id, cx),
         }
     }
 

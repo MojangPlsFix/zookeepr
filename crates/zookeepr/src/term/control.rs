@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
-use zookeepr_proto::model::{Shown, TermState};
+use zookeepr_proto::model::{EnvPath, Shown, TermId, TermState, TerminalRec};
 
 /// How long after the text reached the PTY `terminal.send` presses Enter, so a TUI sees the paste end before the
 /// key: the 50 ms minimum the program must see (D44, AC-CLI-22) plus 50 ms for the delivery jitter on the way to
@@ -44,6 +44,20 @@ pub fn removal_refusal(shown: impl IntoIterator<Item = Option<Shown>>, force: bo
         )
         .with_hint("pass --force to stop it anyway")
     })
+}
+
+/// The terminals removing worktree `path` stops, chosen from `records` in the same model lock that checks them:
+/// `busy` ([`removal_refusal`]) while one running there displays `working` or `blocked`, unless `stop_busy`. A
+/// record of an earlier run is not running: its working or blocked status ended with it.
+pub fn removal_set(records: &[TerminalRec], path: &EnvPath, stop_busy: bool) -> Result<Vec<TermId>, ErrorBody> {
+    let inside = || records.iter().filter(|t| t.worktree == *path);
+    let shown = inside()
+        .filter(|t| t.state == TermState::Running)
+        .map(|t| crate::status::shown(&t.status));
+    match removal_refusal(shown, stop_busy) {
+        Some(busy) => Err(busy),
+        None => Ok(inside().map(|t| t.id.clone()).collect()),
+    }
 }
 
 /// The bytes typing `text` writes: a bracketed paste when the program enabled mode 2004 (`bracketed`), else the
@@ -123,6 +137,47 @@ mod tests {
             None
         );
         assert_eq!(removal_refusal([], false), None);
+    }
+
+    #[test]
+    fn removal_set_checks_running_agents_and_takes_every_terminal_of_the_worktree() {
+        use zookeepr_proto::model::{AgentStatus, Creator, TermKind, Word};
+        let rec = |id: u32, worktree: &str, state: TermState, word: Option<Word>| TerminalRec {
+            id: TermId::from_u32(id),
+            worktree: EnvPath(worktree.to_owned()),
+            kind: TermKind::Shell,
+            argv: Vec::new(),
+            start_cwd: EnvPath(worktree.to_owned()),
+            last_cwd: None,
+            title_user: None,
+            size: (80, 24),
+            state,
+            status: AgentStatus {
+                word,
+                ..AgentStatus::default()
+            },
+            created_by: Creator::App,
+            pid_start: None,
+            retry: None,
+            session_ambiguous: false,
+        };
+        let path = EnvPath("/r/a".to_owned());
+        let idle = rec(1, "/r/a", TermState::Running, Some(Word::Idle));
+        let stale = rec(2, "/r/a", TermState::Exited { code: None }, Some(Word::Working));
+        let other = rec(3, "/r/b", TermState::Running, Some(Word::Working));
+        let working = rec(4, "/r/a", TermState::Running, Some(Word::Working));
+        let records = [idle.clone(), stale.clone(), other.clone()];
+        assert_eq!(
+            removal_set(&records, &path, false),
+            Ok(vec![idle.id.clone(), stale.id]),
+            "an earlier run's status and another worktree's agent never refuse"
+        );
+        let records = [idle.clone(), working.clone(), other];
+        assert_eq!(
+            removal_set(&records, &path, false).map_err(|e| e.code),
+            Err(ErrorCode::Busy)
+        );
+        assert_eq!(removal_set(&records, &path, true), Ok(vec![idle.id, working.id]));
     }
 
     #[test]
