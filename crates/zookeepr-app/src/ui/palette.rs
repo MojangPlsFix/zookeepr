@@ -93,9 +93,7 @@ impl PaletteView {
         let input = cx.new(|cx| TextInput::new(placeholder, TextInputStyle::palette(), cx));
         cx.subscribe(&input, |this, input, _: &TextInputEvent, cx| {
             this.palette.set_query(input.read(cx).text());
-            if let Some(prefix) = this.palette.completion_prefix() {
-                cx.emit(PaletteEvent::Complete(prefix.to_owned()));
-            }
+            this.request_completion(cx);
             cx.notify();
         })
         .detach();
@@ -109,6 +107,13 @@ impl PaletteView {
 
     pub fn palette(&self) -> &Palette {
         &self.palette
+    }
+
+    /// Asks the host for the add-project text's completions (nothing for any other step).
+    pub fn request_completion(&self, cx: &mut Context<Self>) {
+        if let Some(prefix) = self.palette.completion_prefix() {
+            cx.emit(PaletteEvent::Complete(prefix.to_owned()));
+        }
     }
 
     /// Puts the step's starting text in the field, selected when `select` (a rename's current name, AC-TABS-23).

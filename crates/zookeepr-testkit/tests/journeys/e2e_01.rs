@@ -1,7 +1,9 @@
-//! E2E-01 · First run to a seen agent, M2 slice (steps 1–4): first run, add project, and the three worktree
-//! sources through the real app (`AppDriver`): a new branch from `origin/main` (with the `from…` ref step), an
-//! existing local branch and a remote-only branch checked out as its tracking branch. Steps 5–9 (agents,
-//! notifications) join with M3.
+//! E2E-01 · First run to a seen agent through the real app (`AppDriver`). `e2e_01_first_run_to_worktrees` (M2,
+//! steps 1–4): first run, add project, and the three worktree sources: a new branch from `origin/main` (with the
+//! `from…` ref step), an existing local branch and a remote-only branch checked out as its tracking branch.
+//! `e2e_01_agent_blocked_to_seen` (M3, steps 5–9): an agent with a prompt, blocked while unfocused, the toast
+//! focusing its tab, done while watched (seen) and done while not watched. The prompt comes from the CLI form
+//! (`worktree create --agent --prompt`): the app has no prompt step (DECISIONS, user 2026-12-14).
 
 use std::path::MAIN_SEPARATOR;
 use std::time::Duration;
@@ -12,7 +14,7 @@ use zookeepr_testkit::repo::{ran, shim_args};
 use zookeepr_testkit::{GitFixture, Must, PATIENCE, Repo, eventually, procs, zk_journey};
 
 use crate::app_steps::{connected, copy, shows};
-use crate::git_steps::{err, ok, results, s, select_row, select_worktree, shim_runs, tree_row, until};
+use crate::git_steps::{err, ok, results, s, select_row, select_worktree, shim_runs, tree_row, tree_worktree, until};
 
 /// The state files AC-PERSIST-01 names.
 const STATE_FILES: [&str; 7] = [
@@ -238,5 +240,208 @@ zk_journey! {
             err(&inst, &["worktree", "create", "nope", "--existing", "origin/nope", "--project", "app"], "invalid_branch");
         });
         assert!(inst.git_shim_log().iter().all(|l| l["env"]["SHIM_GIT_CONFIG"] == "gitconfig"));
+    }
+}
+
+/// The `claude-turn.zkfake` of the journey: working, blocked on "Allow edit?" until `y` is typed, then done.
+const CLAUDE_TURN: &str = "emit 7501 state=working app=claude\nwait ctl\n\
+emit 7501 state=blocked app=claude kind=permission msg=\"Allow edit?\"\nwait input y\n\
+emit 7501 state=working app=claude\nemit 7501 state=done app=claude\nwait ctl\n";
+/// A second agent's turn: working then done on `next`.
+const SECOND_TURN: &str = "wait ctl\nemit 7501 state=working app=claude\nemit 7501 state=done app=claude\nwait ctl\n";
+
+/// The fake launch of terminal `t` and its control channel.
+fn launch_of(inst: &zookeepr_testkit::Instance, t: &str) -> (Value, zookeepr_testkit::fake::Ctl) {
+    let launch = zookeepr_testkit::wait_for("the fake launch", PATIENCE, || {
+        inst.fake()
+            .launches()
+            .into_iter()
+            .find(|l| l["env"]["ZOOKEEPR_TERMINAL_ID"] == t)
+    });
+    let ctl = inst.fake().ctl(launch["pid"].as_u64().must("pid"));
+    (launch, ctl)
+}
+
+/// The row of terminal `t` in the query list `list` (`attention`, `agents`, `strip`).
+fn row<'a>(state: &'a Value, list: &str, key: &str, t: &str) -> Option<&'a Value> {
+    state[list].as_array()?.iter().find(|r| r[key] == t)
+}
+
+/// The toasts recorded for terminal `t`.
+fn toasts_for(state: &Value, t: &str) -> Vec<Value> {
+    state["toasts"]
+        .as_array()
+        .map(|all| all.iter().filter(|x| x["terminal"] == t).cloned().collect())
+        .unwrap_or_default()
+}
+
+/// Every surface shows terminal `t` in `status` (AC-STAT-14): the tab glyph, the tree glyph of its worktree, the
+/// Agents row, and, for blocked, the Attention row, the rail badge and the title count.
+fn surfaces_agree(state: &Value, t: &str, worktree: &str, status: &str) -> bool {
+    let tab = row(state, "strip", "id", t).is_some_and(|r| r["status"] == status);
+    let agent = row(state, "agents", "tab", t).is_some_and(|r| r["status"] == status);
+    let tree = state["worktrees"]
+        .as_array()
+        .and_then(|ws| ws.iter().find(|w| w["id"] == worktree))
+        .is_some_and(|w| w["status"] == status);
+    let attention = row(state, "attention", "tab", t);
+    let blocked = status == "blocked";
+    let attention_ok = if blocked || status == "done" {
+        attention.is_some_and(|r| r["status"] == status)
+    } else {
+        attention.is_none()
+    };
+    let badge = if blocked { json!("1") } else { Value::Null };
+    let title = if blocked { "(1) zookeepr" } else { "zookeepr" };
+    tab && agent && tree && attention_ok && state["rail"][0]["badge"] == badge && state["title"] == title
+}
+
+/// `agent list` row of `t`.
+fn agent_listed(inst: &zookeepr_testkit::Instance, t: &str) -> Value {
+    ok(inst, &["agent", "list"])
+        .as_array()
+        .and_then(|a| a.iter().find(|r| r["terminal"] == t).cloned())
+        .unwrap_or_else(|| panic!("agent list has no {t}"))
+}
+
+zk_journey! {
+    id = "E2E-01", milestone = "M3", platforms = "linux,windows", tier = "fast",
+    fn e2e_01_agent_blocked_to_seen(j) {
+        let inst = j.instance(|b| {
+            b.git_fixture().fake_harnesses(&["claude"]).virtual_clock().bootstrap_env("ZOOKEEPR_TEST_HOLD", "agent.wait")
+        });
+        let repo = Repo::builder(&inst).origin("app", |o| o.commits("main", 2)).clone("app").build();
+        inst.fake().plan(
+            "[[launch]]\nharness = \"claude\"\nargv = [\"**\"]\nscript = \"claude-turn.zkfake\"\ntimes = 1\n\
+             [default]\nscript = \"second.zkfake\"\n",
+        );
+        inst.fake().script("claude-turn.zkfake", CLAUDE_TURN);
+        inst.fake().script("second.zkfake", SECOND_TURN);
+        let mut app = AppDriver::launch(&inst);
+        connected(&mut app);
+        ok(&inst, &["project", "add", s(&repo.root)]);
+
+        let (t, wt) = j.step("agent with a prompt: created with the worktree, the prompt one argv element", &[
+            "AC-WTREE-16", "AC-AGENT-22", "AC-AGENT-26",
+        ], || {
+            let created = ok(&inst, &[
+                "worktree", "create", "login-fix", "--project", "app", "--agent", "claude", "--prompt", "fix the login bug",
+            ]);
+            let t = created["agent_terminal"].as_str().must("agent_terminal").to_owned();
+            assert_eq!(created["focused"], false, "{created}");
+            let wt = created["worktree"]["id"].as_str().or_else(|| created["id"].as_str()).must("worktree id").to_owned();
+            let (launch, _) = launch_of(&inst, &t);
+            let u = agent_listed(&inst, &t)["session_id"].as_str().must("session_id").to_owned();
+            assert_eq!(launch["argv"], json!(["--session-id", u, "--", "fix the login bug"]), "{launch}");
+            assert_eq!(launch["stdin_bytes_first_50ms"], 0, "nothing typed into the PTY: {launch}");
+            let listed = ok(&inst, &["terminal", "list"]);
+            let term = listed.as_array().must("terminals").iter().find(|x| x["id"] == t.as_str()).must("listed").clone();
+            assert_eq!(term["running"], true, "{term}");
+            (t, wt)
+        });
+        let (_, ctl) = launch_of(&inst, &t);
+        select_worktree(&mut app, &wt);
+        app.click(&format!("tabs.tab:{t}"));
+        app.wait(json!({"path": "$.active_tab", "eq": t}));
+
+        j.step("the working report reaches the app", &["AC-AGENT-19"], || {
+            until(&mut app, "working on every surface", |state| surfaces_agree(state, &t, &wt, "working").then_some(()));
+            assert_eq!(agent_listed(&inst, &t)["state"], "working");
+        });
+
+        let shim_status = || shim_runs(&inst, &["status"]).len();
+        let quiet = j.step("blocked while unfocused: one toast, the title count, every surface agrees, no git", &[
+            "AC-NOTIF-01", "AC-TRAY-13", "AC-NOTIF-10", "AC-TRAY-23", "AC-STAT-14", "AC-GIT-14",
+        ], || {
+            app.window_focus(false);
+            app.wait(json!({"path": "$.focus", "eq": false}));
+            inst.clock().advance(Duration::from_secs(5));
+            let before = shim_status();
+            ctl.send("emit 133 D;0");
+            ctl.next();
+            let state = until(&mut app, "blocked on every surface", |state| {
+                surfaces_agree(state, &t, &wt, "blocked").then(|| state.clone())
+            });
+            let toasts = toasts_for(&state, &t);
+            assert_eq!(toasts.len(), 1, "exactly one toast: {toasts:?}");
+            assert_eq!(toasts[0]["kind"], "blocked", "{toasts:?}");
+            assert_eq!(agent_listed(&inst, &t)["state"], "blocked");
+            // Past the 300 ms debounce of the 133 D and the agent's state change: no git while unfocused.
+            inst.clock().advance(Duration::from_secs(2));
+            ok(&inst, &["agent", "list"]);
+            assert_eq!(shim_status(), before, "no git while unfocused");
+            before
+        });
+
+        j.step("the toast focuses the exact tab; a focus request from a CLI connection moves focus", &[
+            "AC-NOTIF-09", "AC-TRAY-18", "AC-PROTO-40",
+        ], || {
+            let toast = toasts_for(&app.query(), &t)[0]["id"].as_str().must("toast id").to_owned();
+            app.toast_activate(&toast).must("activate the toast");
+            let state = app.wait(json!({"path": "$.active_tab", "eq": t}));
+            assert_eq!(state["selected_worktree"], wt.as_str(), "{state:#}");
+            assert_eq!(state["rail"][0]["selected"], true);
+            app.wait(json!({"path": "$.window_open", "eq": true}));
+            let mut conn = zookeepr_testkit::wire::RawConn::connect_as(inst.socket(), "cli").must("cli connection");
+            let wt_path = tree_worktree(&state, "login-fix").must("login-fix")["path"].as_str().must("path").to_owned();
+            let reply = conn.call("terminal.new", json!({"cwd": wt_path, "focus": true})).must("terminal.new");
+            let zookeepr_proto::msg::Reply::Ok(made) = reply else { panic!("terminal.new: {reply:?}") };
+            assert_eq!(made["focused"], true, "{made}");
+            let shell = made["id"].as_str().must("id").to_owned();
+            app.wait(json!({"path": "$.active_tab", "eq": shell}));
+            app.click(&format!("tabs.tab:{t}"));
+            app.wait(json!({"path": "$.active_tab", "eq": t}));
+            app.window_focus(true);
+            app.wait(json!({"path": "$.focus", "eq": true}));
+            // The worktree marked stale while unfocused is refreshed on focus.
+            eventually("the stale worktree refreshed on focus", PATIENCE, || shim_status() > quiet);
+        });
+
+        j.step("done while watched: no toast, seen in the daemon, the wait returns done", &[
+            "AC-NOTIF-04", "AC-AGENT-10", "AC-STAT-10", "AC-CLI-27", "AC-CLI-28",
+        ], || {
+            let toasts = toasts_for(&app.query(), &t).len();
+            let waiter = {
+                let cli = inst.cli().args(["agent", "wait", t.as_str(), "--until", "turn-end"]);
+                std::thread::spawn(move || cli.run())
+            };
+            zookeepr_testkit::wait_for("the wait at its hold", PATIENCE, || {
+                inst.core_log().contains("test hold: agent.wait waits for its release").then_some(())
+            });
+            app.type_text("y");
+            let released = zookeepr_testkit::wire::RawConn::connect(inst.socket())
+                .must("connect")
+                .call("test.release", json!({"point": "agent.wait"}))
+                .must("test.release");
+            assert!(matches!(&released, zookeepr_proto::msg::Reply::Ok(v) if v["released"] == true), "{released:?}");
+            let out = waiter.join().must("the waiter");
+            let result = out.assert_ok();
+            assert_eq!((&result["reason"], &result["timed_out"]), (&json!("done"), &json!(false)), "{result}");
+            until(&mut app, "idle on every surface", |state| surfaces_agree(state, &t, &wt, "idle").then_some(()));
+            let listed = agent_listed(&inst, &t);
+            assert_eq!((&listed["state"], &listed["seen"]), (&json!("idle"), &json!(true)), "{listed}");
+            for key in ["terminal", "harness", "state", "since_ms", "seen", "project", "worktree"] {
+                assert!(listed.get(key).is_some(), "agent list lacks {key}: {listed}");
+            }
+            assert_eq!(toasts_for(&app.query(), &t).len(), toasts, "no toast for a watched terminal");
+        });
+
+        j.step("done while not watched: one completion toast; focusing the tab marks it seen", &["AC-NOTIF-03"], || {
+            let spawned = ok(&inst, &["agent", "spawn", "claude", "--worktree", &wt]);
+            let t2 = spawned["terminal"]["id"].as_str().or_else(|| spawned["id"].as_str()).must("id").to_owned();
+            let (_, ctl2) = launch_of(&inst, &t2);
+            until(&mut app, "the second agent's tab", |state| row(state, "strip", "id", &t2).map(|_| ()));
+            assert_eq!(app.query()["active_tab"], t.as_str(), "the first agent stays shown");
+            ctl2.next();
+            let state = until(&mut app, "done on the second agent", |state| {
+                surfaces_agree(state, &t2, &wt, "done").then(|| state.clone())
+            });
+            let toasts = toasts_for(&state, &t2);
+            assert_eq!(toasts.len(), 1, "one completion toast: {toasts:?}");
+            assert_eq!(toasts[0]["kind"], "done");
+            app.click(&format!("tabs.tab:{t2}"));
+            until(&mut app, "the second agent seen", |state| surfaces_agree(state, &t2, &wt, "idle").then_some(()));
+            assert_eq!(agent_listed(&inst, &t2)["seen"], true);
+        });
     }
 }

@@ -226,7 +226,7 @@ impl StartIo for RealStart {
 
     fn read_records(&mut self) -> Result<(), String> {
         let ids: Ids = Box::new(random_ids());
-        let (service, loaded) = Service::open(
+        let (mut service, loaded) = Service::open(
             self.env.clone(),
             self.workspace.clone(),
             self.env_id.clone(),
@@ -235,6 +235,8 @@ impl StartIo for RealStart {
         )
         .map_err(|err| err.to_string())?;
         report(&self.workspace, &loaded);
+        let home = std::env::var(if self.windows_host { "USERPROFILE" } else { "HOME" });
+        service.set_home(home.as_deref().unwrap_or_default());
         self.service = Some(service);
         Ok(())
     }

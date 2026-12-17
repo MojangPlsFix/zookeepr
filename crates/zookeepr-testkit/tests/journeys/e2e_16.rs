@@ -161,7 +161,8 @@ zk_journey! {
                 let after = inst.daemon();
                 assert!(after.same_process(&core), "Quit stops no core");
                 assert_eq!(after.core_status()["live_terminals"], live);
-                assert_eq!(after.core_status()["app_attached"], false);
+                // The core learns of the app's exit from its connection's EOF, after the bridges are gone.
+                eventually("the core sees no app", TWO_SECONDS, || after.core_status()["app_attached"] == false);
             },
         );
 
@@ -219,12 +220,16 @@ zk_journey! {
         );
 
         j.step(
-            "core stop with 2 live terminals: {stopped:true, terminals:2}; the next start is clean",
-            &["AC-CORE-17", "AC-CLI-18"],
+            "core stop with 2 live terminals: {stopped:true, terminals:2}; the next start is clean and resumes nothing",
+            &["AC-CORE-17", "AC-CLI-18", "AC-RESUME-07"],
             || {
+                let launches = inst.fake().launches().len();
                 let mut wire = TestApp::connect_as(&inst, "cli");
-                let start = wire.ok("core.status", json!({}))["start_class"].clone();
-                assert_eq!(start, "clean", "after Quit and stop all");
+                let status = wire.ok("core.status", json!({}));
+                assert_eq!(status["start_class"], "clean", "after Quit and stop all");
+                // The shell and the blocked agent stopped by Quit and stop all stay stopped.
+                assert_eq!(status["live_terminals"], 0, "nothing is resumed: {status}");
+                assert_eq!(inst.fake().launches().len(), launches, "the agent is not relaunched");
                 let block = zookeepr_testkit::BlockHandle::new(&inst);
                 let block_exe = inst.helper("zk-test-block");
                 let argv = [block_exe.to_str().expect("UTF-8"), &block.arg()];

@@ -61,6 +61,8 @@ Rules for contributors and coding agents working on zookeepr.
   `../zk-wt/<slot>/`.
 - Mutation scratch goes in `TMPDIR=$PWD/target/mutants-tmp-<name>` and outputs in `target/mutants-<name>`; delete both
   once the result is reported.
+- Never kill processes by name or pattern (`pkill`, `killall`, `pkill -f`): other agents run the same programs.
+  Stop only the process ids you started.
 - `just gc` removes every mutation tree and agent target under `target/` and every `C:\dev\zk-*`; run it after each
   wave.
 

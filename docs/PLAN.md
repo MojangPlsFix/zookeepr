@@ -421,7 +421,7 @@ The app creates a fresh mirror VT per paint, registers **no** `WRITE_PTY` callba
 | `events.subscribe` | → `{seq, projects, worktrees, terminals, agents, usage, core}`; events follow | app |
 | `app.view` | `{visible, focused, selected_project?, visible_terminal?}` → ok; `visible` is true only on the connection of the **selected** environment while the window is shown; connection-scoped, cleared on EOF | app on every change (git refresh D36, seen D39, usage predicate D50) |
 | `app.activate` | `{project?, worktree?, terminal?}` → `{shown:bool}` | second `zookeepr-app` launch, via the native core (D9) |
-| `fs.complete` | `{prefix}` → `[path]` | palette add-project prompt |
+| `fs.complete` | `{prefix}` → `[path]`: the folders matching the text as typed; `~`, `~/…`, a relative path and an empty prefix start at the environment's home, and the answers keep the typed spelling (`~/src` → `~/src/app`); UNC prefixes are refused | palette add-project prompt |
 | `project.add` / `project.list` / `project.remove` / `project.rename` / `project.update` | see CLI; `rename` accepts optional name, icon and color; `update` = order | CLI, app |
 | `worktree.list` / `worktree.current` / `worktree.create` / `worktree.rename` / `worktree.move` / `worktree.remove` / `worktree.update` | see CLI; `update` = order (app only, mirrors `project.update`) | CLI, app |
 | `worktree.branches` | `{project}` → `{base, branches:[{name, remote, worktree?, upstream?, ahead, behind, committed_ms?}]}`: local then `origin` branches, newest first; `base` is the default base a new branch starts at (no fetch) | app new-worktree step (D33a) |
@@ -818,7 +818,7 @@ For `project rename` and `group rename`, at least one of the name, `--icon` or `
 | Command | Args | Result (`result`) | Errors |
 |---|---|---|---|
 | `status` | — | `{core:{running, build, proto, pid, env, started_ms, start_class, safe_mode, live_terminals, persistence, app_attached, warnings}, caller:{terminal?, worktree?, project?}, app:{visible_terminal?, focused}?, ops:[{op, method, state, result?}]}` (`app` from the attached app's `app.view`; `ops` = long operations of the last 10 min) | — |
-| `project add <path>` | `[--name N] [--folder] [--focus]` | `Project {id, name, env, root, kind, default_branch?}`; idempotent on root; path inside a linked worktree resolves to main | `not_a_repo` (hint `--folder`), `path_not_found`, `git_missing`, `git_too_old` |
+| `project add <path>` | `[--name N] [--folder] [--focus]`; the CLI sends an absolute path (relative to its cwd), the app sends the Add project text as typed and the daemon reads it as a shell would: `~`, `~/…`, a relative path and an empty text start at the environment's home, a Windows daemon also takes `C:\…` and `/`, a Linux or WSL daemon only Linux paths | `Project {id, name, env, root, kind, default_branch?}`; idempotent on root; path inside a linked worktree resolves to main | `not_a_repo` (hint `--folder`), `path_not_found`, `git_missing`, `git_too_old` |
 | `project list` | — | `[Project]` in user order | — |
 | `project remove <project>` | `[--force]` | `{removed, terminals_closed:[t]}`; forgets only, no disk changes | `project_not_found`, `busy` (agents working, needs `--force`) |
 | `project rename <project> [<name>]` | `[--icon <name\|U+XXXX\|path>] [--color <swatch\|#rrggbb>]` | updated project alias and/or icon and colour | `project_not_found`, `invalid_name` |

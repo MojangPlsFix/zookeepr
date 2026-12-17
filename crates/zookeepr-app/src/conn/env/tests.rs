@@ -184,6 +184,39 @@ fn connect_sequence() {
     assert_eq!(names, ["hello", CORE_SETTINGS, DISPLAY_SET, EVENTS_SUBSCRIBE]);
 }
 
+/// AC-AGENT-34 (app part): the grid the app attaches at is what `display.set` reports: a changed grid is sent
+/// before the attach that uses it, an unchanged one is not sent again, and a new connection reports it.
+#[test]
+fn display_follows_the_attach_grid() {
+    let (mut c, rx, link) = live();
+    c.show(Some("t_1"), (132, 41));
+    let frames = sent(&rx);
+    let names: Vec<String> = methods(&frames).into_iter().map(|(_, m)| m).collect();
+    assert_eq!(names, [DISPLAY_SET, TERMINAL_ATTACH]);
+    let Ok(ClientMsg::Request(display)) = decode_client_msg(frames[0].payload()) else {
+        panic!()
+    };
+    assert_eq!(
+        (&display.p["grid"], &display.p["cell"]),
+        (&json!([132, 41]), &json!([8, 17]))
+    );
+    c.show(Some("t_2"), (132, 41));
+    let names: Vec<String> = methods(&sent(&rx)).into_iter().map(|(_, m)| m).collect();
+    assert_eq!(names, [TERMINAL_ATTACH], "the same grid is not sent again");
+    c.on_item(link, Item::Ended("eof".into()), 3);
+    let (tx, rx) = mpsc::channel();
+    let link = c.adopt(Wire::new(tx), 4);
+    c.on_item(link, welcome(Persistence::Durable), 5);
+    let frames = sent(&rx);
+    let Ok(ClientMsg::Request(display)) = decode_client_msg(frames[2].payload()) else {
+        panic!()
+    };
+    assert_eq!(
+        (display.m.as_str(), &display.p["grid"]),
+        (DISPLAY_SET, &json!([132, 41]))
+    );
+}
+
 #[test]
 fn stale_links_are_ignored() {
     let (mut c, _rx, link) = conn();
@@ -261,7 +294,7 @@ fn attach_routes_frames_and_detaches_overflow() {
     sent(&rx);
     assert!(c.show(Some("t_a"), (100, 30)).is_empty());
     let frames = sent(&rx);
-    let Ok(ClientMsg::Request(req)) = decode_client_msg(frames[0].payload()) else {
+    let Ok(ClientMsg::Request(req)) = decode_client_msg(frames.last().expect("the attach").payload()) else {
         panic!()
     };
     assert_eq!(req.m, TERMINAL_ATTACH);

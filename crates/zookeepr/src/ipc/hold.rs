@@ -5,7 +5,7 @@
 //!   still pending (`timeout` with its `op_…` id, INT-04).
 //! - `worktree.remove.wait_exit` makes the bounded exit wait of a removal count the worktree's terminals as
 //!   still running, so the wait ends in `timeout` once the daemon clock passes its bound (E2E-07, AC-WTREE-21).
-//! - `resume.launch` blocks a resume launch after its plan, right before it starts the program (it already counts
+//! - `resume.spawn` blocks a resume launch after its plan, right before it starts the program (it already counts
 //!   as starting), so a user stop, a close or `restart_if_idle` lands while the launch is under way.
 //! - `agent.wait` blocks an `agent wait` once it watches its agents and before it first looks at what changed, so
 //!   changes that are over before it looks (a short blocked spell, an exit and a resume) land meanwhile.
@@ -29,7 +29,7 @@ pub const WORKTREE_CREATE: &str = "worktree.create";
 #[cfg(feature = "test-hooks")]
 pub const REMOVE_WAIT_EXIT: &str = "worktree.remove.wait_exit";
 #[cfg(feature = "test-hooks")]
-pub const RESUME_LAUNCH: &str = "resume.launch";
+pub const RESUME_SPAWN: &str = "resume.spawn";
 #[cfg(feature = "test-hooks")]
 pub const AGENT_WAIT: &str = "agent.wait";
 
@@ -112,7 +112,7 @@ impl Holds {
     /// A resume launch waits here before it starts its program.
     pub fn before_resume_launch(&self) {
         #[cfg(feature = "test-hooks")]
-        self.wait(RESUME_LAUNCH);
+        self.wait(RESUME_SPAWN);
     }
 
     /// An `agent wait` waits here once it watches its agents.

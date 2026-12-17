@@ -493,7 +493,10 @@ mod sys {
     /// The control FIFO `<h>/fake/<pid>.ctl`; every writer's lines in turn.
     pub struct Ctl {
         path: PathBuf,
-        reader: Option<BufReader<File>>,
+        /// The read end, opened (blocking until the first writer) by the first [`Ctl::line`], and a write end of
+        /// our own beside it: with it the FIFO never reads EOF and never loses its last reader, so a line a writer
+        /// puts in while the previous writer closes is never dropped with the pipe.
+        reader: Option<(BufReader<File>, File)>,
     }
 
     impl Ctl {
@@ -505,19 +508,17 @@ mod sys {
         }
 
         pub fn line(&mut self) -> Result<String, String> {
-            loop {
-                let reader = match &mut self.reader {
-                    Some(reader) => reader,
-                    None => self.reader.insert(BufReader::new(File::open(&self.path).map_err(err)?)),
-                };
-                let mut line = String::new();
-                if reader.read_line(&mut line).map_err(err)? == 0 {
-                    // Every writer closed: wait for the next one.
-                    self.reader = None;
-                    continue;
+            let (reader, _keep) = match &mut self.reader {
+                Some(open) => open,
+                None => {
+                    let read = File::open(&self.path).map_err(err)?;
+                    let keep = std::fs::OpenOptions::new().write(true).open(&self.path).map_err(err)?;
+                    self.reader.insert((BufReader::new(read), keep))
                 }
-                return Ok(line.trim().to_owned());
-            }
+            };
+            let mut line = String::new();
+            reader.read_line(&mut line).map_err(err)?;
+            Ok(line.trim().to_owned())
         }
     }
 }

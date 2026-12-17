@@ -21,8 +21,8 @@ use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::mgmt::{CORE_RESTART, CORE_STATUS, CORE_STOP};
 use zookeepr_proto::model::{ProjectView, Worktree};
 use zookeepr_proto::msg::{
-    APP_VIEW, Activate, CORE_RESUME_ALL, CORE_SETTINGS, Display, FocusRequested, Rgb, Settings, TERMINAL_ATTACH,
-    TERMINAL_CLOSE, TERMINAL_LIST, TERMINAL_NEW, TERMINAL_RESUME, TerminalInfo,
+    APP_VIEW, Activate, CORE_RESUME_ALL, CORE_SETTINGS, DISPLAY_SET, Display, FocusRequested, Rgb, Settings,
+    TERMINAL_ATTACH, TERMINAL_CLOSE, TERMINAL_LIST, TERMINAL_NEW, TERMINAL_RESUME, TerminalInfo,
 };
 use zookeepr_proto::notify::{Attention, Notify};
 use zookeepr_proto::skill::{SKILL_INSTALL, SKILL_REMOVE, SKILL_STATUS, SkillParams, SkillStatus, SkillTarget};
@@ -709,6 +709,7 @@ impl EnvConn {
     }
 
     fn attach(&mut self, id: &str, grid: (u16, u16)) {
+        self.sync_grid(grid);
         let params = json!({ "id": id, "cols": grid.0, "rows": grid.1, "owner": true });
         self.live_request(
             TERMINAL_ATTACH,
@@ -717,6 +718,19 @@ impl EnvConn {
                 terminal: id.to_owned(),
             },
         );
+    }
+
+    /// The grid the app shows terminals at is the one `display.set` reports, so a spawn with no app attached
+    /// starts at it (AC-AGENT-34): a changed grid is sent before the attach that uses it. Without a live
+    /// connection it goes out with the next `welcome`.
+    fn sync_grid(&mut self, grid: (u16, u16)) {
+        let grid = [grid.0, grid.1];
+        if self.display.grid == grid {
+            return;
+        }
+        self.display.grid = grid;
+        let display = serde_json::to_value(&self.display).unwrap_or(Value::Null);
+        self.live_request(DISPLAY_SET, display, Pending::Fire);
     }
 
     /// A new connection is subscribed: the visible tab is attached again (its paint replaces the frozen mirror).

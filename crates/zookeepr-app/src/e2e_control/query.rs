@@ -2,6 +2,11 @@
 
 use super::*;
 
+/// A status glyph as the journeys name it (`blocked`, `done`, …); `null` without one.
+fn status_name(status: Option<crate::vm::tabs::TabStatus>) -> Value {
+    status.map_or(Value::Null, |s| Value::String(format!("{s:?}").to_lowercase()))
+}
+
 impl Driver {
     /// Notes the environment selected when the notice, a dialog or the palette appears (or changes); run after each
     /// turn of work, so an overlay is seen before a later request switches the environment.
@@ -98,6 +103,11 @@ impl Driver {
                         .iter()
                         .filter_map(|x| p.items().get(x.index).map(|item| item.id.as_ref()))
                         .collect::<Vec<_>>(),
+                    "ends": p
+                        .results()
+                        .iter()
+                        .filter_map(|x| p.items().get(x.index).map(|item| item.end.as_deref()))
+                        .collect::<Vec<_>>(),
                     "selected": p.selected().map(|item| item.id.as_ref()),
                     "path": p.mode().path(),
                     "error": p.error(),
@@ -106,14 +116,62 @@ impl Driver {
             let rail: Vec<Value> = r
                 .rail_envs(cx)
                 .into_iter()
-                .map(|e| json!({"id": e.id, "name": e.name, "state": format!("{:?}", e.state), "selected": e.selected}))
+                .map(|e| {
+                    json!({"id": e.id, "name": e.name, "state": format!("{:?}", e.state), "selected": e.selected,
+                           "badge": e.badge()})
+                })
                 .collect();
-            let tree = r.projects().read(cx).tree();
+            let projects_view = r.projects().read(cx);
+            let tree = projects_view.tree();
+            let marks = projects_view.status();
             let worktrees: Vec<Value> = tree
                 .worktrees()
                 .iter()
-                .map(|w| json!({"id": w.id.as_str(), "branch": w.branch, "path": w.path.as_str(), "main": w.main}))
+                .map(|w| {
+                    json!({"id": w.id.as_str(), "branch": w.branch, "path": w.path.as_str(), "main": w.main,
+                           "status": status_name(marks.glyph(w.id.as_str()))})
+                })
                 .collect();
+            let strip: Vec<Value> = r
+                .strip_tabs(cx)
+                .into_iter()
+                .map(|t| json!({"id": t.id, "title": t.title, "status": status_name(t.status)}))
+                .collect();
+            let sessions = r.sessions_now(cx);
+            let session_row = |s: &crate::vm::agents::Session| {
+                json!({"env": s.env, "tab": s.tab, "worktree": s.worktree, "harness": s.harness.name(),
+                       "status": status_name(s.status), "since_ms": s.since_ms})
+            };
+            let attention: Vec<Value> = crate::vm::agents::attention(&sessions)
+                .into_iter()
+                .map(session_row)
+                .collect();
+            let agents: Vec<Value> = crate::vm::agents::agents(&sessions)
+                .into_iter()
+                .map(session_row)
+                .collect();
+            let skills = r.skills_page(cx).map(|page| {
+                use crate::vm::skills::{Body, status_label, target_key};
+                let sections: Vec<Value> = page
+                    .sections()
+                    .iter()
+                    .map(|sec| {
+                        let rows: Vec<Value> = match &sec.body {
+                            Body::Rows(rows) => rows
+                                .iter()
+                                .map(|row| {
+                                    json!({"target": target_key(row.target), "path": row.path,
+                                           "status": status_label(row.state),
+                                           "action": row.action().map(|a| a.label()), "error": row.error})
+                                })
+                                .collect(),
+                            _ => Vec::new(),
+                        };
+                        json!({"env": sec.env, "rows": rows})
+                    })
+                    .collect();
+                sections
+            });
             let dialog = r.dialog(cx).map(|d| {
                 json!({"title": d.title, "body": d.body, "action": d.confirm, "option": d.option,
                        "alternate": d.alternate.as_ref().map(|a| a.label.clone())})
@@ -126,6 +184,9 @@ impl Driver {
                 "phase": r.phase().map(phase_name),
                 "core_pid": r.core_pid(),
                 "tabs": tabs,
+                "strip": strip,
+                "attention": attention,
+                "agents": agents,
                 "active_tab": active,
                 "screen": screen,
                 "input_held": input_held,
@@ -140,6 +201,7 @@ impl Driver {
                 "worktrees": worktrees,
                 "selected_worktree": tree.selected().map(|w| w.id.as_str()),
                 "dialog": dialog,
+                "skills": skills,
                 "notice": notice,
                 "facts": r.e2e_facts(cx),
             })
