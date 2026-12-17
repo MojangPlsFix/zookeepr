@@ -1,8 +1,9 @@
 //! Scene builders named by a fixture's `scene` key: the app's own root, or a synthetic gate scene from FIXTURES.md.
 //!
-//! App scenes open `RootView` with nothing persisted: `app-fixture` before the first snapshot (the all-`bg` first
-//! frame) and `app-root` after it. A scenario on `app-root` with a data base then connects the root to that base's
-//! FakeCore (`scenario.rs`, `fake_core.rs`); without one the root keeps its unconnected layout.
+//! App scenes open `RootView`: `app-fixture` with nothing persisted before the first snapshot (the all-`bg` first
+//! frame) and `app-root` after it. An `app-root` scenario with a data base starts from that base's `ui.json` and
+//! `config.toml` and then connects the root to its FakeCore (`scenario.rs`, `fake_core.rs`); without one the root
+//! keeps its unconnected layout.
 
 use std::{cell::Cell, rc::Rc};
 
@@ -72,10 +73,10 @@ pub fn open(
     notifies: Rc<Cell<u64>>,
 ) -> AnyWindowHandle {
     let id = fixture.id.clone();
-    let root = |snapshot: bool| {
+    let root = |snapshot: bool, ui: UiState| {
         move |window: &mut Window, cx: &mut gpui::App| {
             cx.new(|cx| {
-                let mut root = RootView::new(UiState::default(), None, window, cx);
+                let mut root = RootView::new(ui, None, window, cx);
                 if snapshot {
                     root.show_layout(cx);
                 }
@@ -84,8 +85,13 @@ pub fn open(
         }
     };
     match fixture.scene.as_str() {
-        "app-fixture" => Driver::open_view(cx, logical, notifies, root(false)),
-        "app-root" => Driver::open_view(cx, logical, notifies, root(true)),
+        "app-fixture" => Driver::open_view(cx, logical, notifies, root(false, UiState::default())),
+        "app-root" => {
+            let ui = fixture
+                .core_key()
+                .map_or_else(UiState::default, |key| super::fake_core::prepare(cx, &key));
+            Driver::open_view(cx, logical, notifies, root(true, ui))
+        }
         "gate-grid" => Driver::open_view(cx, logical, notifies, |_, cx| cx.new(|_| GateGrid::new())),
         "font-fixture" => Driver::open_view(cx, logical, notifies, |_, cx| cx.new(|_| FontFixture)),
         other => panic!("{id}: unknown scene {other:?}; known: {SCENES:?}"),

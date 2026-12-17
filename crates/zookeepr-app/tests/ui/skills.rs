@@ -1,10 +1,10 @@
 //! M3.U12 Agent skills page (ACCEPTANCE §PANEL, AC-PANEL-34..41; `s4-skills`, `s4-skills-installed`).
 //!
-//! The environments of FIXTURES §7.12 (`native` and `wsl:Ubuntu` connected, `wsl:Arch` stopped) exist only as
-//! rail entries, so the page is played by a host over the real view, palette and start confirmation with a fake
-//! daemon per environment that answers from the fixture's `[[skill]]` rows and records every request. The wiring
-//! on the real root (palette and rail entry, `skill.status` / `skill.install` to a real core, focus back to the
-//! invoker) runs on `s4-skills` with FakeCore's native environment.
+//! The page's data is the fixture's `[[skill]]` rows (FIXTURES §7.12: `native` and `wsl:Ubuntu` connected,
+//! `wsl:Arch` stopped), which no real core holds, so the page is played by a host over the real view, palette and
+//! start confirmation with a fake daemon per environment that answers from those rows and records every request.
+//! The wiring on the real root (palette and rail entry, `skill.status` / `skill.install` to a real core, focus back
+//! to the invoker) runs on `s4-skills` with FakeCore's environments.
 
 use std::{cell::Cell, rc::Rc};
 

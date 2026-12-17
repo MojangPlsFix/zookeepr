@@ -396,9 +396,10 @@ if [[ -n ${WSL_DISTRO_NAME:-} || -e /proc/sys/fs/binfmt_misc/WSLInterop ]] \
     export VK_LOADER_DRIVERS_DISABLE='*dzn*'
 fi
 ui_cargo=(cargo test --locked -p zookeepr-app --features ui-test --test ui)
-# The real core, the FakeCore tabs' `zk-emit`, the fake bridges' `zk-test-block` and the real cores' fake agent
-# `zk-fake-harness` (unless prebuilt binaries are given, as in CI).
-[[ -n ${ZOOKEEPR_TEST_BIN_DIR:-} ]] || cargo build --locked -p zookeepr --bin zookeepr -p zookeepr-testkit --bin zk-emit --bin zk-test-block --bin zk-fake-harness
+# The real core (with `test-hooks`: FakeCore seeds its statuses on the virtual clock), the FakeCore tabs' `zk-emit`,
+# the fake bridges' `zk-test-block` and the real cores' fake agent `zk-fake-harness` (unless prebuilt binaries are
+# given, as in CI).
+[[ -n ${ZOOKEEPR_TEST_BIN_DIR:-} ]] || cargo build --locked -p zookeepr --bin zookeepr --features zookeepr/test-hooks -p zookeepr-testkit --bin zk-emit --bin zk-test-block --bin zk-fake-harness
 '''
 
 # Prints the backend/adapter line and the 10 slowest tests; the whole suite must finish within `limits.suite_budget_s`.

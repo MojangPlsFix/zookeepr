@@ -51,12 +51,14 @@ fn ac_a11y_01_text_tokens_reach_text_contrast_and_no_text_is_faint() {
                 }
             }
             assert!(bad.is_empty(), "text contrast: {bad:#?}");
-            // No glyph of c3-main is painted in `faint`: the token is for icons only (and c3-main paints none).
+            // No text of c3-main is painted in `faint`: the token is for icons only, and c3-main's one faint glyph
+            // is the icon of the stopped WSL · Arch on the rail (AC-RAIL-04).
             let faint = spec.color("faint");
             let shot = Scenario::new("c3-main").render();
             let colours = &shot.text().glyph_colors;
             assert!(!colours.is_empty(), "no painted glyphs recorded");
-            assert!(!colours.contains(&faint), "a run is painted in colors.faint");
+            let faint_glyphs = colours.iter().filter(|c| **c == faint).count();
+            assert_eq!(faint_glyphs, 1, "glyphs painted in colors.faint besides the Arch icon");
         },
     );
 }

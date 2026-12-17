@@ -14,7 +14,7 @@ use zookeepr_app::vm::palette::{Mode, Step};
 use zookeepr_app::vm::rail::{Distro, EnvState};
 
 use crate::conn::{App, Home};
-use crate::env_snapshot::config;
+use crate::harness::fake_core::config;
 use crate::harness::{scenario::Fixture, test_bin};
 use crate::pal::terminal_focused;
 

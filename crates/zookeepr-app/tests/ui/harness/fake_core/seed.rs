@@ -16,6 +16,10 @@ use crate::harness::git_fixture::{self, Checkout, Git};
 #[derive(Debug, Deserialize)]
 pub(super) struct Base {
     pub(super) app: App,
+    /// `[clock] now`: where every core's virtual clock ends once seeded.
+    pub(super) clock: Clock,
+    /// The environments, in the rail's discovery order (native first).
+    pub(super) env: Vec<FixtureEnv>,
     pub(super) project: Vec<Project>,
     #[serde(default)]
     pub(super) worktree: Vec<FixtureWorktree>,
@@ -42,7 +46,25 @@ pub(super) struct FixtureBranch {
 }
 
 #[derive(Debug, Deserialize)]
+pub(super) struct Clock {
+    pub(super) now: String,
+}
+
+/// An `[[env]]`: the native environment (`kind = "native"`, named after its OS) or a WSL distro.
+#[derive(Debug, Deserialize)]
+pub(super) struct FixtureEnv {
+    pub(super) id: String,
+    pub(super) name: String,
+    #[serde(default)]
+    pub(super) distro: Option<String>,
+    /// `connected` (a seeded core), `starting` or `stopped` (none).
+    pub(super) state: String,
+}
+
+#[derive(Debug, Deserialize)]
 pub(super) struct App {
+    #[serde(default)]
+    pub(super) env_order: Vec<String>,
     pub(super) selected_env: String,
     pub(super) selected: HashMap<String, Selected>,
 }
@@ -51,6 +73,8 @@ pub(super) struct App {
 pub(super) struct Selected {
     pub(super) worktree: String,
     pub(super) project: String,
+    #[serde(default)]
+    pub(super) tab: Option<String>,
 }
 
 pub(super) fn open() -> bool {

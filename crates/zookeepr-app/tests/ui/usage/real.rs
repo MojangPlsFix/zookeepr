@@ -10,7 +10,7 @@ use zookeepr_proto::msg::{ClaudeUsage, Settings, UsageSwitches};
 use zookeepr_proto::usage::{Provider, ThrottleReason};
 
 use crate::conn::{App, Home};
-use crate::env_snapshot::config;
+use crate::harness::fake_core::config;
 use crate::harness::{Spec, case, report::untimed};
 
 const FAKE: &str = "wsl:Fake";

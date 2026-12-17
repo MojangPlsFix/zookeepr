@@ -12,10 +12,7 @@ use std::{
 use gpui::{AppContext as _, TestAppContext, size};
 use zookeepr_app::{
     ui::{fonts::ui_font, root::RootView, window::StdUiFs},
-    vm::{
-        rail::NativeOs,
-        ui_state::{SAVE_DEBOUNCE_MS, Source, UiState, UiStore, WindowGeometry},
-    },
+    vm::ui_state::{SAVE_DEBOUNCE_MS, Source, UiState, UiStore, WindowGeometry},
 };
 
 use crate::harness::{
@@ -119,11 +116,11 @@ fn ac_panel_02_head_names_the_environment() {
             );
             assert!(name.right() <= shot.bounds_of("panel.head.hide").x);
             if shot.backend.has_pixels() {
-                // The FakeCore environment is the native one: its host's name at `type.roles.panel_head`.
+                // c3-main shows `wsl:Ubuntu`: its label at `type.roles.panel_head`.
                 let spec = Spec::get();
                 let (bg, strong) = (spec.color("bg"), spec.color("fg_strong"));
                 let run = TextRun {
-                    text: NativeOs::CURRENT.name().into(),
+                    text: "WSL · Ubuntu".into(),
                     font: ui_font(500),
                     size: 13.0,
                     origin: (name.x, name.y),
