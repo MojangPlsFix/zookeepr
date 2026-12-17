@@ -302,10 +302,19 @@ impl EnvConn {
         self.on_reply(pending, reply)
     }
 
-    fn upsert_terminal(&mut self, info: TerminalInfo) {
+    /// Lists `info`; whether it is a terminal that was not running and now is, under the same id (a retried or
+    /// resumed program): the daemon dropped the old program's streams, so nothing is attached to it.
+    fn upsert_terminal(&mut self, info: TerminalInfo) -> bool {
         match self.terminals.iter_mut().find(|t| t.id == info.id) {
-            Some(slot) => *slot = info,
-            None => self.terminals.push(info),
+            Some(slot) => {
+                let relaunched = !slot.running && info.running;
+                *slot = info;
+                relaunched
+            }
+            None => {
+                self.terminals.push(info);
+                false
+            }
         }
     }
 
@@ -341,8 +350,12 @@ impl EnvConn {
                 value,
             } => match serde_json::from_value::<TerminalInfo>(value) {
                 Ok(info) => {
-                    self.upsert_terminal(info);
-                    vec![Update::Terminals]
+                    let id = info.id.as_str().to_owned();
+                    let mut updates = vec![Update::Terminals];
+                    if self.upsert_terminal(info) {
+                        updates.push(Update::Relaunched(id));
+                    }
+                    updates
                 }
                 Err(_) => Vec::new(),
             },

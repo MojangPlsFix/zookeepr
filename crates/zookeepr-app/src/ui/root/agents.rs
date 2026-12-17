@@ -13,7 +13,7 @@ use crate::vm::agents::{EnvLists, Session, attention, by_recency, sessions};
 use crate::vm::palette::{Mode, Palette};
 use crate::vm::rail::{EnvState, env_label};
 use crate::vm::sections::{self, Caps};
-use crate::vm::session::{GoToSession, Target};
+use crate::vm::session::{GoToSession, Jump, Target, listed};
 
 /// `session.goto` (`Ctrl+Shift+O`, D30b).
 pub(super) const SESSION_GOTO: &str = "session.goto";
@@ -38,6 +38,8 @@ pub(super) struct Lists {
     pub(super) agents: Entity<AgentsView>,
     /// The rows of the open Go to session palette.
     go_to: Option<GoToSession>,
+    /// A jump into an environment that is not connected yet, kept until its lists arrive.
+    pub(super) jump: Jump,
     /// The minute tick, running while the window is focused.
     tick: Option<Task<()>>,
 }
@@ -53,6 +55,7 @@ impl Lists {
             model,
             agents,
             go_to: None,
+            jump: Jump::default(),
             tick: None,
         }
     }
@@ -231,23 +234,43 @@ impl RootView {
         target
     }
 
-    /// Shows `target`: its environment (a stopped distro asks to start first, AC-PAL-18), worktree and tab, with
-    /// the terminal focused (AC-PANEL-22).
+    /// Shows `target`: its environment (a stopped distro asks to start first, AC-PAL-18, and the jump is made once
+    /// the started environment's lists arrive), worktree and tab, with the terminal focused (AC-PANEL-22).
     pub(super) fn open_session(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
         self.rail_action(crate::vm::rail::RailAction::SelectEnv(target.env.clone()), window, cx);
-        let stopped = self
-            .session
-            .as_ref()
-            .and_then(|s| s.rail_state(&target.env, cx))
-            .is_some_and(|state| state != EnvState::Connected);
-        if stopped {
-            self.ask_to_start(window, cx);
+        let state = self.session.as_ref().and_then(|s| s.rail_state(&target.env, cx));
+        match state {
+            Some(EnvState::Stopped) => {
+                self.ask_to_start(window, cx);
+                self.lists.jump.ask(target);
+            }
+            Some(EnvState::Starting) => self.lists.jump.wait(target),
+            Some(EnvState::Connected) | None => self.show_session(&target, window, cx),
+        }
+    }
+
+    /// The jump waiting for `env` is made once its tab and worktree are listed.
+    pub(super) fn finish_jump(&mut self, env: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = self.session.as_ref() else { return };
+        // The snapshot's lists are not the core's: only the connected environment's lists count.
+        if env != s.selected || s.stale[env] {
             return;
         }
+        let conn = s.env();
+        let target = self
+            .lists
+            .jump
+            .due(&conn.spec.id, |t| listed(t, &conn.terminals, conn.worktrees()));
+        if let Some(target) = target {
+            self.show_session(&target, window, cx);
+        }
+    }
+
+    fn show_session(&mut self, target: &Target, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(worktree) = &target.worktree {
             self.open_worktree(worktree, window, cx);
         }
-        self.select_tab(Some(target.tab), window, cx);
+        self.select_tab(Some(target.tab.clone()), window, cx);
         self.refresh_tabs(window, cx);
         self.focus_terminal(window, cx);
         self.push_views(window, cx);

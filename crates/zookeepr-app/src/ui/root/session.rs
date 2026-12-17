@@ -319,6 +319,17 @@ impl RootView {
                 self.refresh_rail(cx);
                 if selected {
                     self.refresh_tabs(window, cx);
+                    self.finish_jump(env, window, cx);
+                }
+            }
+            Update::Relaunched(terminal) => {
+                // The visible tab's program started again (an early-exit retry, a resume): its stream ended with
+                // the old one, so it attaches again (a hidden one attaches when it is next shown).
+                if selected
+                    && s.active.as_deref() == Some(terminal.as_str())
+                    && !s.envs[env].plan.is_attached(&terminal)
+                {
+                    self.select_tab(Some(terminal), window, cx);
                 }
             }
             Update::Projects => {
@@ -326,6 +337,7 @@ impl RootView {
                 if selected {
                     self.feed_tree(env, cx);
                     self.refresh_tabs(window, cx);
+                    self.finish_jump(env, window, cx);
                 }
             }
             Update::TerminalCreated { request, terminal } => {

@@ -381,6 +381,54 @@ fn real_daemon_new_tab_echo_hi() {
     assert_eq!(tabs.len(), 1, "{tabs:?}");
 }
 
+/// A terminal whose program starts again under the same id in the same daemon run (an early-exit retry of an agent,
+/// `agent resume` of an exited one) takes its visible tab back: the daemon dropped the old program's stream, so the
+/// root attaches the running terminal again, the tab shows its fresh PTY output and keystrokes reach it.
+#[test]
+fn real_daemon_relaunched_visible_tab_shows_the_fresh_program() {
+    let mut home = Home::new();
+    let mut app = App::open(&home);
+    app.connected(&mut home);
+    app.new_tab_and_run("echo up", "up");
+    let id = app
+        .read(|r, _| r.active_tab().map(str::to_owned))
+        .expect("a visible tab");
+    let running = |a: &mut App, id: &str| {
+        a.read(|r, _| {
+            r.terminals()
+                .iter()
+                .find(|t| t.id.as_str() == id)
+                .map(|t| (t.running, t.exit_code))
+        })
+    };
+    app.driver.type_text("exit 1").keys("enter");
+    app.wait("the exit", |a| running(a, &id) == Some((false, Some(1))));
+    let resumed = Command::new(zookeepr_bin())
+        .args(["agent", "resume", &id])
+        .env_clear()
+        .envs(home.env())
+        .stdin(Stdio::null())
+        .output()
+        .expect("zookeepr agent resume");
+    assert!(
+        resumed.status.success(),
+        "agent resume: {}",
+        String::from_utf8_lossy(&resumed.stdout)
+    );
+    app.wait("the program running again", |a| {
+        running(a, &id).is_some_and(|(running, _)| running)
+    });
+    assert_eq!(
+        app.read(|r, _| r.active_tab().map(str::to_owned)).as_deref(),
+        Some(id.as_str()),
+        "the same tab stays visible"
+    );
+    app.driver.type_text("echo fresh").keys("enter");
+    app.wait("output of the new program", |a| {
+        a.screen().is_some_and(|s| s.lines().any(|l| l.trim() == "fresh"))
+    });
+}
+
 /// AC-STATE-08, AC-STATE-10 against a real core: `kill -9` of the core freezes the window behind the reconnect
 /// banner; the app respawns `core connect` (which autostarts a new core), the banner goes away, and a new tab
 /// works.

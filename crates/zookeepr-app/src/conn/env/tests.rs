@@ -646,6 +646,65 @@ fn ac_key_13_upserts_only_refresh_the_lists() {
     assert_eq!(c.on_item(link, upsert, 3), [Update::Projects]);
 }
 
+/// A terminal that was not running and runs again under its id (an early-exit retry, a resume) is announced as
+/// relaunched, once: its old stream ended with the old program, so the visible tab attaches it afresh. A fresh
+/// terminal, a title change of a running one and an exit are not relaunches.
+#[test]
+fn a_terminal_running_again_is_relaunched() {
+    let (mut c, rx, link) = conn();
+    c.on_item(link, welcome(Persistence::Durable), 1);
+    c.on_item(link, ok(3, json!({"seq": 0})), 2);
+    c.on_item(link, ok(4, json!([info("t_1")])), 2);
+    sent(&rx);
+    assert_eq!(c.show(Some("t_1"), (80, 24)), Vec::<String>::new());
+    let id = methods(&sent(&rx)).last().map(|(id, _)| *id).unwrap();
+    c.on_item(link, ok(id, json!({"stream": 5})), 2);
+    let upsert = |patch: Value| {
+        let mut value = info("t_1");
+        if let (Some(value), Some(patch)) = (value.as_object_mut(), patch.as_object()) {
+            value.extend(patch.clone());
+        }
+        event(EventBody::Upsert {
+            kind: RecordKind::Terminal,
+            value,
+        })
+    };
+    let exit = Item::Stream {
+        stream: 5,
+        frame: StreamFrame::Close(Some(CloseReason::Exited { code: 1 })),
+    };
+    c.on_item(link, exit, 3);
+    assert_eq!(
+        c.on_item(link, upsert(json!({"running": false, "exit_code": 1})), 3),
+        [Update::Terminals]
+    );
+    assert!(!c.plan.is_attached("t_1"), "the ended stream is forgotten");
+    assert_eq!(
+        c.on_item(link, upsert(json!({"running": true})), 4),
+        [Update::Terminals, Update::Relaunched("t_1".into())]
+    );
+    assert_eq!(
+        c.on_item(link, upsert(json!({"title": "vim"})), 5),
+        [Update::Terminals],
+        "already running"
+    );
+    let other = event(EventBody::Upsert {
+        kind: RecordKind::Terminal,
+        value: info("t_2"),
+    });
+    assert_eq!(
+        c.on_item(link, other, 5),
+        [Update::Terminals],
+        "a new terminal is not a relaunch"
+    );
+    // Showing the tab again sends the attach the relaunch needs.
+    assert!(c.show(Some("t_1"), (80, 24)).is_empty());
+    assert_eq!(
+        methods(&sent(&rx)).last().map(|(_, m)| m.clone()),
+        Some(TERMINAL_ATTACH.to_owned())
+    );
+}
+
 /// A `status` event lands on its terminal's record; one for an unknown terminal or with a malformed payload changes
 /// nothing.
 #[test]

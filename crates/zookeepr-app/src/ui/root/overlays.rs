@@ -192,6 +192,7 @@ impl RootView {
         self.chooser = None;
         self.start_prompt = None;
         self.go_to = None;
+        self.lists.jump.dismiss();
         self.restore_invoker(window, cx);
         cx.notify();
     }

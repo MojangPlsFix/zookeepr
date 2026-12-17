@@ -130,6 +130,9 @@ pub enum Update {
     /// Subscribed on a new connection: push `app.view` and attach the visible tab again.
     Subscribed,
     Terminals,
+    /// A listed terminal that was not running runs again under its id: its old streams are gone, so the visible
+    /// tab has to attach it afresh.
+    Relaunched(String),
     Projects,
     /// `terminal.new` `request` created `terminal`.
     TerminalCreated {

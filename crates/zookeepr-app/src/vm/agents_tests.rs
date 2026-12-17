@@ -390,6 +390,51 @@ fn ac_panel_26_idle_agents_fold() {
     assert_eq!((idle_label(6), more_label(2)), ("+6 idle".to_owned(), "+2".to_owned()));
 }
 
+/// The keyboard cursor walks the rendered rows: past the cap the folded idle agents are skipped and `+n idle` is a
+/// stop of its own, so the first row is the first agent shown, Down reaches the fold and stops there, Up goes back.
+#[test]
+fn the_cursor_walks_the_rendered_rows() {
+    let lists = Env {
+        terminals: vec![
+            tab(UB, "t_1", "/src/zookeepr", "a", Some("pi"), Some(("idle", 3, ""))),
+            tab(UB, "t_2", "/src/zookeepr", "b", Some("pi"), Some(("working", 3, ""))),
+            tab(UB, "t_3", "/src/zookeepr", "c", Some("claude"), None),
+            tab(UB, "t_4", "/src/zookeepr", "d", Some("pi"), Some(("blocked", 3, ""))),
+        ],
+        ..ubuntu()
+    };
+    let all = sessions(&[lists.lists()]);
+    let listed = agents(&all);
+    let agent = |tab: &str| Cursor::Agent(tab.to_owned());
+    let folded = cursor_rows(&listed, &agent_rows(&listed, true));
+    assert_eq!(folded, [agent("t_2"), agent("t_4"), Cursor::Idle]);
+    let open = cursor_rows(&listed, &agent_rows(&listed, false));
+    assert_eq!(open, [agent("t_1"), agent("t_2"), agent("t_3"), agent("t_4")]);
+
+    // Nothing selected: the first rendered row, whichever way it goes.
+    assert_eq!(cursor_step(&folded, None, true), Some(agent("t_2")));
+    assert_eq!(cursor_step(&folded, None, false), Some(agent("t_2")));
+    // A cursor on a folded-away agent is not a rendered row either.
+    assert_eq!(cursor_step(&folded, Some(&agent("t_1")), true), Some(agent("t_2")));
+    assert_eq!(cursor_step(&folded, Some(&agent("t_2")), true), Some(agent("t_4")));
+    assert_eq!(cursor_step(&folded, Some(&agent("t_4")), true), Some(Cursor::Idle));
+    assert_eq!(
+        cursor_step(&folded, Some(&Cursor::Idle), true),
+        Some(Cursor::Idle),
+        "held at the end"
+    );
+    assert_eq!(cursor_step(&folded, Some(&Cursor::Idle), false), Some(agent("t_4")));
+    assert_eq!(
+        cursor_step(&folded, Some(&agent("t_2")), false),
+        Some(agent("t_2")),
+        "held at the top"
+    );
+    assert_eq!(cursor_step(&[], None, true), None);
+    // Opening `+2 idle` puts the cursor on the first idle agent.
+    assert_eq!(first_idle(&listed).map(|s| s.tab.as_str()), Some("t_1"));
+    assert!(first_idle(&[listed[1], listed[3]]).is_none());
+}
+
 /// Go to session's order: the latest status change first, then the terminals without one in list order.
 #[test]
 fn recency_order() {

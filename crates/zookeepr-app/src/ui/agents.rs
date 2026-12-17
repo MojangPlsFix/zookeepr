@@ -18,7 +18,10 @@ use gpui::{
 use crate::{
     ui::{fonts::ui_font, root::UiZoom, status, tabs::tooltip, test_ids::ui_id, theme},
     vm::{
-        agents::{AgentRow, Session, agent_rows, agents, attention, folded_count, idle_label, more_label},
+        agents::{
+            AgentRow, Cursor, Session, agent_rows, agents, attention, cursor_rows, cursor_step, first_idle,
+            folded_count, idle_label, more_label,
+        },
         metrics::ZoomStep,
         sections::{self, Caps, Content, Drag, Layout, Metrics, Press, RESIZE_HIT, SECTION_GAP, Split},
     },
@@ -429,8 +432,8 @@ impl Render for AttentionView {
 pub struct AgentsView {
     model: Entity<PanelAgents>,
     focus: FocusHandle,
-    /// The keyboard cursor: a tab id.
-    cursor: Option<String>,
+    /// The keyboard cursor: a rendered row.
+    cursor: Option<Cursor>,
     scroll: ScrollHandle,
     /// The `+n idle` row was opened: every idle agent is listed (scrolling).
     unfolded: bool,
@@ -450,8 +453,12 @@ impl AgentsView {
 
     /// `agents.focus` (AC-PANEL-27): keyboard focus on the list, the cursor on its first row.
     pub fn focus_list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let first = agents(self.model.read(cx).sessions()).first().map(|s| s.tab.clone());
-        let Some(first) = first else { return false };
+        let model = self.model.read(cx);
+        let listed = agents(model.sessions());
+        let rows = agent_rows(&listed, model.layout().folded && !self.unfolded);
+        let Some(first) = cursor_step(&cursor_rows(&listed, &rows), None, true) else {
+            return false;
+        };
         self.cursor = Some(first);
         window.focus(&self.focus, cx);
         cx.notify();
@@ -469,26 +476,30 @@ impl AgentsView {
         }
         let model = self.model.read(cx);
         let listed = agents(model.sessions());
-        let at = self
-            .cursor
-            .as_ref()
-            .and_then(|c| listed.iter().position(|s| &s.tab == c));
-        let step = |down: bool| match at {
-            Some(i) if down => (i + 1).min(listed.len().saturating_sub(1)),
-            Some(i) => i.saturating_sub(1),
-            None => 0,
-        };
+        // The rows the last frame drew, folded the way it folded them.
+        let stops = cursor_rows(&listed, &agent_rows(&listed, model.layout().folded && !self.unfolded));
         let event = match stroke.key.as_str() {
             "down" | "up" => {
-                self.cursor = listed.get(step(stroke.key == "down")).map(|s| s.tab.clone());
+                self.cursor = cursor_step(&stops, self.cursor.as_ref(), stroke.key == "down");
                 cx.stop_propagation();
                 cx.notify();
                 return;
             }
-            "enter" => at.and_then(|i| listed.get(i)).map(|s| PanelEvent::Open {
-                env: s.env.clone(),
-                tab: s.tab.clone(),
-            }),
+            "enter" => match self.cursor.as_ref().filter(|c| stops.contains(c)) {
+                Some(Cursor::Agent(tab)) => listed.iter().find(|s| &s.tab == tab).map(|s| PanelEvent::Open {
+                    env: s.env.clone(),
+                    tab: s.tab.clone(),
+                }),
+                // `+n idle` opens: the cursor lands on the first agent it revealed.
+                Some(Cursor::Idle) => {
+                    self.cursor = first_idle(&listed).map(|s| Cursor::Agent(s.tab.clone()));
+                    self.unfolded = true;
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
+                }
+                None => None,
+            },
             "escape" => Some(PanelEvent::Leave),
             _ => None,
         };
@@ -584,6 +595,7 @@ impl Render for AgentsView {
             .cursor
             .clone()
             .filter(|_| self.focus.is_focused(window) && window.last_input_was_keyboard());
+        let on_idle = cursor == Some(Cursor::Idle);
         let mut list = div()
             .id("panel.agents.list")
             .flex_1()
@@ -599,7 +611,7 @@ impl Render for AgentsView {
                     self.row(
                         s,
                         &selected_env,
-                        cursor.as_deref() == Some(s.tab.as_str()),
+                        matches!(&cursor, Some(Cursor::Agent(tab)) if *tab == s.tab),
                         zoom,
                         now,
                         cx,
@@ -608,6 +620,7 @@ impl Render for AgentsView {
                 AgentRow::Idle(n) => ui_id(
                     div()
                         .id("panel.agents.more")
+                        .relative()
                         .flex_none()
                         .h(px(zoom.scaled(ROW_HEIGHT)))
                         .pl(px(SIDE_PADDING))
@@ -618,6 +631,7 @@ impl Render for AgentsView {
                         .text_size(px(zoom.scaled(SMALL_TEXT_SIZE)))
                         .text_color(theme::MUTED)
                         .child(idle_label(n))
+                        .when(on_idle, |d| d.child(outline()))
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                             this.unfolded = true;
                             cx.notify();
