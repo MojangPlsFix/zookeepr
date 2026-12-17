@@ -4,7 +4,9 @@
 //! - The PTY's reader thread parses every output chunk into this terminal's VT, holding the VT mutex for that one
 //!   chunk only. The VT's query replies go to the input queue's reply lane from inside that call.
 //! - The PTY's writer thread drains the input queue ([`super::queue`]): replies first, then admitted inputs, each
-//!   written whole. Closing the session ends the queue, which stops the writer.
+//!   written whole, a send's Enter its delay after the send's text was written. Every input (sends, `agent send`,
+//!   attach `DATA`, focus reports) is admitted to that one queue, so they reach the program in admission order.
+//!   Closing the session ends the queue, which stops the writer.
 //! - On exit (reported after the last output was parsed) the VT and the exit stay readable until the session is
 //!   dropped; input from then on is refused with `not_running`.
 //! - Attach streams (M1.T9, [`super::attach`]) are fed from the same VT critical section: a paint, its
@@ -23,7 +25,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use zookeepr_proto::frame::{CloseReason, SizeMsg};
 use zookeepr_proto::ids::TerminalId;
@@ -146,11 +148,7 @@ impl Drop for LostOnPanic<'_> {
 #[derive(Default)]
 struct Input {
     queue: Mutex<Queue>,
-    /// Held by one `terminal.send` from its text to its Enter, so concurrent sends never interleave.
-    turn: Mutex<()>,
     ready: Condvar,
-    /// Signalled each time the writer finished an item (or the queue ended).
-    written: Condvar,
 }
 
 /// The PTY writer's item source: blocks until the next item, ends when the queue closes.
@@ -277,34 +275,11 @@ impl Session {
         self.shared.input.admit(bytes)
     }
 
-    /// One logical input made of `bytes`, then `tail` once `delay` has passed since `bytes` reached the PTY (the
-    /// wait for that is capped at `wait`): the two are admitted in order with no other send between them and
-    /// `tail`'s room reserved up front, so the input is refused whole or delivered whole. Blocks for the delay.
-    pub fn send_then(
-        &self,
-        bytes: Vec<u8>,
-        tail: &[u8],
-        delay: std::time::Duration,
-        wait: std::time::Duration,
-    ) -> Result<(), RejectReason> {
-        let input = &self.shared.input;
-        let _turn = input.turn.lock().unwrap_or_else(PoisonError::into_inner);
-        input.admit_reserving(bytes, tail)?;
-        self.wait_written(wait);
-        std::thread::sleep(delay);
-        input.admit_reserved(tail.to_vec())
-    }
-
-    /// Waits up to `within` until every admitted input has been written to the PTY (or the queue ended); returns
-    /// whether it was.
-    fn wait_written(&self, within: std::time::Duration) -> bool {
-        let input = &self.shared.input;
-        let queue = input.lock();
-        let (queue, _) = input
-            .written
-            .wait_timeout_while(queue, within, |queue| queue.input_bytes() > 0)
-            .unwrap_or_else(PoisonError::into_inner);
-        queue.input_bytes() == 0
+    /// One logical input made of `bytes`, then `tail` once `delay` has passed since the writer finished writing
+    /// `bytes` to the PTY, with no other input between them: admitted whole (or refused whole) at once, written by
+    /// the writer in order. Never blocks on the program.
+    pub fn send_then(&self, bytes: Vec<u8>, tail: &[u8], delay: Duration) -> Result<(), RejectReason> {
+        self.shared.input.admit_then(bytes, tail.to_vec(), delay)
     }
 
     /// Raw input from attach stream `stream` (one `DATA` frame): admitted whole, or refused whole with an
@@ -575,15 +550,8 @@ impl Input {
         Ok(())
     }
 
-    /// Admits `bytes` and reserves room for `tail`'s length.
-    fn admit_reserving(&self, bytes: Vec<u8>, tail: &[u8]) -> Result<(), RejectReason> {
-        self.lock().admit_reserving(bytes, tail.len())?;
-        self.ready.notify_one();
-        Ok(())
-    }
-
-    fn admit_reserved(&self, tail: Vec<u8>) -> Result<(), RejectReason> {
-        self.lock().admit_reserved(tail)?;
+    fn admit_then(&self, bytes: Vec<u8>, tail: Vec<u8>, delay: Duration) -> Result<(), RejectReason> {
+        self.lock().admit_then(bytes, tail, delay)?;
         self.ready.notify_one();
         Ok(())
     }
@@ -602,22 +570,29 @@ impl Input {
     fn close(&self) {
         self.lock().close();
         self.ready.notify_all();
-        self.written.notify_all();
     }
 }
 
 impl Iterator for Writer {
     type Item = Vec<u8>;
 
+    /// Called once the previous item was written whole: the delay of a send's Enter counts from here.
     fn next(&mut self) -> Option<Vec<u8>> {
         let mut queue = self.0.lock();
         loop {
-            let next = queue.take_next();
-            self.0.written.notify_all();
-            match next {
+            let now = Instant::now();
+            match queue.take_next(now) {
                 Next::Write(item) => return Some(item),
                 Next::End => return None,
                 Next::Wait => queue = self.0.ready.wait(queue).unwrap_or_else(PoisonError::into_inner),
+                Next::Until(at) => {
+                    let (woken, _) = self
+                        .0
+                        .ready
+                        .wait_timeout(queue, at.saturating_duration_since(now))
+                        .unwrap_or_else(PoisonError::into_inner);
+                    queue = woken;
+                }
             }
         }
     }

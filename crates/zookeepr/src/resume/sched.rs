@@ -35,10 +35,25 @@ pub struct Sched {
     gated: Vec<(TerminalId, u64)>,
     /// Retries due at the given time, with the queue they go back to.
     backoff: Vec<(TerminalId, u64, Lane)>,
-    /// Handed out by [`Sched::due`], or failed, and neither started, rescheduled nor cancelled yet.
+    /// Handed out by [`Sched::due`], or failed to start, and neither started, rescheduled nor cancelled yet.
     taken: Vec<TerminalId>,
-    /// Agent resume launches still inside the early-failure window, with their start.
-    launched: Vec<(TerminalId, u64)>,
+    /// Programs being started ([`Sched::start`]) until they run or failed to start.
+    starting: Vec<TerminalId>,
+    /// Agent resume launches still inside the early-failure window.
+    launched: Vec<Launch>,
+    /// Launches that failed early, until their record took the failure ([`Sched::settle`]).
+    failed: Vec<(TerminalId, u64)>,
+    /// The number of the latest launch.
+    launches: u64,
+}
+
+/// One agent resume launch inside its early window.
+#[derive(Debug)]
+struct Launch {
+    id: TerminalId,
+    started: u64,
+    /// Which launch of the daemon this is: callbacks about an earlier one never touch it.
+    number: u64,
 }
 
 fn drop_id(list: &mut Vec<(TerminalId, u64)>, id: &TerminalId) -> Option<u64> {
@@ -73,7 +88,7 @@ impl Sched {
 
     /// The terminals to launch at `now`, in order: the retries whose delay has passed join the back of their
     /// queues, then every queued shell, then agents while a slot is free. Each agent returned holds a slot from
-    /// `now` (until [`Sched::launched`] says when it started); each terminal returned is still resuming until it
+    /// `now` (until [`Sched::start`] says when it started); each terminal returned is still resuming until it
     /// started, failed or was cancelled.
     pub fn due(&mut self, now: u64) -> Vec<TerminalId> {
         self.gated
@@ -112,7 +127,7 @@ impl Sched {
         let settle = self
             .launched
             .iter()
-            .map(|(_, started)| started.saturating_add(retry::EARLY_MS));
+            .map(|launch| launch.started.saturating_add(retry::EARLY_MS));
         release.into_iter().chain(retry).chain(settle).min()
     }
 
@@ -121,20 +136,31 @@ impl Sched {
         !self.shells.is_empty() || (!self.agents.is_empty() && self.gated.len() < self.max_agents)
     }
 
-    /// Agent `id`'s resume started at `now`: its slot is held from then, and an unsuccessful exit within the early
-    /// window is a failure.
-    pub fn launched(&mut self, id: &TerminalId, now: u64) {
+    /// `id`'s program (from its `lane`) starts at `now`, queued or asked for: it is resuming until
+    /// [`Sched::started`] or [`Sched::spawn_failed`]. An agent holds its slot from now, and an unsuccessful exit
+    /// within its early window is a failure.
+    pub fn start(&mut self, id: &TerminalId, lane: Lane, now: u64) {
         self.taken.retain(|other| other != id);
+        self.starting.push(id.clone());
+        if lane == Lane::Shell {
+            return;
+        }
         if let Some(slot) = self.gated.iter_mut().find(|(other, _)| other == id) {
             slot.1 = now;
         }
-        drop_id(&mut self.launched, id);
-        self.launched.push((id.clone(), now));
+        self.launches += 1;
+        self.launched.retain(|launch| launch.id != *id);
+        self.launched.push(Launch {
+            id: id.clone(),
+            started: now,
+            number: self.launches,
+        });
     }
 
-    /// Shell `id`'s resume started.
+    /// `id`'s program runs (its live count includes it): it is no longer resuming.
     pub fn started(&mut self, id: &TerminalId) {
         self.taken.retain(|other| other != id);
+        self.starting.retain(|other| other != id);
     }
 
     /// `id` printed output: its slot is free.
@@ -142,30 +168,57 @@ impl Sched {
         drop_id(&mut self.gated, id);
     }
 
-    /// `id`'s launch failed: its slot is free; one handed out by [`Sched::due`] is still resuming until
-    /// [`Sched::retry`] or [`Sched::cancel`].
+    /// `id`'s program did not start: its slot is free; one handed out by [`Sched::due`] or being started is still
+    /// resuming until [`Sched::retry`] or [`Sched::cancel`].
     pub fn spawn_failed(&mut self, id: &TerminalId) {
-        drop_id(&mut self.gated, id);
-        drop_id(&mut self.launched, id);
-    }
-
-    /// `id`'s program ended at `now` with (`code`, `signal`): its slot is free; whether this was a resume launch
-    /// that failed early. Such a one is resuming again from now on, its retry scheduled by [`Sched::retry`] once
-    /// recorded (or dropped by [`Sched::cancel`]).
-    pub fn exited(&mut self, id: &TerminalId, (code, signal): (Option<i32>, Option<i32>), now: u64) -> bool {
-        drop_id(&mut self.gated, id);
-        let early =
-            drop_id(&mut self.launched, id).is_some_and(|launched| retry::early_failure(code, signal, launched, now));
-        if early {
+        if let Some(at) = self.starting.iter().position(|other| other == id) {
+            self.starting.remove(at);
             self.taken.push(id.clone());
         }
-        early
+        drop_id(&mut self.gated, id);
+        self.launched.retain(|launch| launch.id != *id);
     }
 
-    /// `id` failed and its record took `retry`: its next attempt, if any, joins `lane` at the recorded time
-    /// (`retry.next_at_ms` on the wall clock, which reads `wall` now that the monotonic clock reads `now`).
+    /// `id`'s program ended at `now` with (`code`, `signal`): its slot is free. Returns the launch when this was a
+    /// resume launch that failed early: that one is resuming again from now on, until [`Sched::settle`] (or
+    /// [`Sched::cancel`]).
+    pub fn exited(&mut self, id: &TerminalId, (code, signal): (Option<i32>, Option<i32>), now: u64) -> Option<u64> {
+        drop_id(&mut self.gated, id);
+        let at = self.launched.iter().position(|launch| launch.id == *id)?;
+        let launch = self.launched.remove(at);
+        let early = retry::early_failure(code, signal, launch.started, now);
+        early.then(|| {
+            self.failed.push((id.clone(), launch.number));
+            launch.number
+        })
+    }
+
+    /// The early failure of `id`'s `launch` was recorded with `retry` (its next attempt, if any, joins `lane` at
+    /// the recorded time, see [`Sched::retry`]), or was not (`None`: nothing is retried). Ignored once that failure
+    /// is no longer pending (cancelled, or the terminal started anew): it never touches a later launch.
+    pub fn settle(&mut self, id: &TerminalId, launch: u64, retry: Option<&Retry>, lane: Lane, now: u64, wall: u64) {
+        let Some(at) = self
+            .failed
+            .iter()
+            .position(|(other, number)| other == id && *number == launch)
+        else {
+            return;
+        };
+        self.failed.remove(at);
+        if let Some(retry) = retry {
+            self.reschedule(id, retry, lane, now, wall);
+        }
+    }
+
+    /// `id`'s launch failed to start and its record took `retry`: its next attempt, if any, joins `lane` at the
+    /// recorded time (`retry.next_at_ms` on the wall clock, which reads `wall` now that the monotonic clock reads
+    /// `now`).
     pub fn retry(&mut self, id: &TerminalId, retry: &Retry, lane: Lane, now: u64, wall: u64) {
         self.taken.retain(|other| other != id);
+        self.reschedule(id, retry, lane, now, wall);
+    }
+
+    fn reschedule(&mut self, id: &TerminalId, retry: &Retry, lane: Lane, now: u64, wall: u64) {
         self.backoff.retain(|(other, ..)| other != id);
         if retry.eligible {
             self.defer(
@@ -181,31 +234,41 @@ impl Sched {
         let (done, open): (Vec<_>, Vec<_>) = self
             .launched
             .drain(..)
-            .partition(|(_, started)| now >= started.saturating_add(retry::EARLY_MS));
+            .partition(|launch| now >= launch.started.saturating_add(retry::EARLY_MS));
         self.launched = open;
-        done.into_iter().map(|(id, _)| id).collect()
+        done.into_iter().map(|launch| launch.id).collect()
     }
 
-    /// `id` was closed, stopped by the user or its worktree removed: nothing more is launched or retried for it.
+    /// `id` was closed, stopped by the user or its worktree removed: nothing more is launched or retried for it. A
+    /// start under way still ends in [`Sched::started`] or [`Sched::spawn_failed`].
     pub fn cancel(&mut self, id: &TerminalId) {
         self.shells.retain(|other| other != id);
         self.agents.retain(|other| other != id);
         self.taken.retain(|other| other != id);
         drop_id(&mut self.gated, id);
         self.backoff.retain(|(other, ..)| other != id);
-        drop_id(&mut self.launched, id);
+        self.launched.retain(|launch| launch.id != *id);
+        self.failed.retain(|(other, _)| other != id);
     }
 
-    /// The terminals waiting to come back: queued, being launched, or in backoff (the `core` event's `resuming`,
-    /// and the daemon's pending work).
+    /// The terminals waiting to come back, each once: queued, being launched, failed and not yet rescheduled, or in
+    /// backoff (the `core` event's `resuming`, and the daemon's pending work).
     pub fn resuming(&self) -> Vec<TerminalId> {
-        self.shells
+        let mut out: Vec<TerminalId> = Vec::new();
+        let all = self
+            .shells
             .iter()
             .chain(&self.agents)
             .chain(&self.taken)
-            .chain(self.backoff.iter().map(|(id, ..)| id))
-            .cloned()
-            .collect()
+            .chain(&self.starting)
+            .chain(self.failed.iter().map(|(id, _)| id))
+            .chain(self.backoff.iter().map(|(id, ..)| id));
+        for id in all {
+            if !out.contains(id) {
+                out.push(id.clone());
+            }
+        }
+        out
     }
 }
 

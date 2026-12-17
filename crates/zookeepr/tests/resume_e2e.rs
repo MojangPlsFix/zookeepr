@@ -695,6 +695,44 @@ fn stop_during_a_resume_launch_wins() {
 }
 
 #[test]
+fn restart_if_idle_never_slips_into_a_resume_launch() {
+    // D11: a resume launch is pending work until its program counts as live. `restart_if_idle` while the launch is
+    // handed over (planned and left the queue, its program not started yet: held there) is `busy`, and the agent
+    // comes back once the launch goes on.
+    let inst = Instance::builder()
+        .fake_harnesses(&["claude"])
+        .bootstrap_env("ZOOKEEPR_TEST_HOLD", "resume.launch")
+        .build();
+    inst.fake().plan(HOLD);
+    inst.fake().script("hold.zkfake", "print ready\nwait ctl\n");
+    inst.start_daemon_direct();
+    let (t, _) = spawn_claude(&inst);
+    crash(&inst);
+    wait_for("the resume launch at its hold", PATIENCE, || {
+        inst.core_log()
+            .contains("test hold: resume.launch waits for its release")
+            .then_some(())
+    });
+    match call(&inst, "core.restart", json!({"if_idle": true})) {
+        Reply::Err(err) => {
+            assert_eq!(err.code, ErrorCode::Busy, "{err:?}");
+            let busy = err.busy.expect("the busy counts");
+            assert_eq!((busy.live_terminals, busy.pending), (0, 1));
+        }
+        other => panic!("restart accepted during a resume launch: {other:?}"),
+    }
+    let released = call(&inst, "test.release", json!({"point": "resume.launch"}));
+    assert!(
+        matches!(&released, Reply::Ok(v) if v["released"] == true),
+        "{released:?}"
+    );
+    wait_for("the resume", PATIENCE, || {
+        (launches(&inst, &t).len() == 2).then_some(())
+    });
+    assert!(running(&inst, &t));
+}
+
+#[test]
 fn agent_resume_never_doubles_a_codex_guess() {
     // AC-RESUME-04 for `agent resume`: the terminal auto-resume stopped `session_ambiguous` stays stopped while
     // its worktree's guess runs.

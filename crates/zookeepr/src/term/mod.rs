@@ -86,12 +86,13 @@ pub trait Records: Send + Sync {
 pub trait Watch: Send + Sync {
     /// `id` printed output.
     fn output(&self, id: &TermId);
-    /// `id`'s program ended with `exit` while its record carried `retry`: the new retry state when this was a
-    /// failed resume attempt (the record takes [`crate::resume::retry::state`] of it), else `None` (`exited`).
-    /// Nothing is scheduled until [`Watch::backoff`].
-    fn exited(&self, id: &TermId, exit: (Option<i32>, Option<i32>), retry: Option<&Retry>) -> Option<Retry>;
-    /// `id`'s record durably took `retry` from [`Watch::exited`]: its next attempt, if any, is scheduled.
-    fn backoff(&self, id: &TermId, retry: &Retry);
+    /// `id`'s program ended with `exit` while its record carried `retry`: when this was a failed resume attempt,
+    /// the new retry state (the record takes [`crate::resume::retry::state`] of it) and the launch that failed,
+    /// else `None` (`exited`). Nothing is scheduled until [`Watch::settle`].
+    fn exited(&self, id: &TermId, exit: (Option<i32>, Option<i32>), retry: Option<&Retry>) -> Option<(Retry, u64)>;
+    /// The failure of `id`'s `launch` from [`Watch::exited`] was durably recorded with `retry` (its next attempt,
+    /// if any, is scheduled) or was not (`None`, nothing is retried). It never affects a later launch of `id`.
+    fn settle(&self, id: &TermId, launch: u64, retry: Option<&Retry>);
     /// `id` was closed, removed or stopped by the user.
     fn cancel(&self, id: &TermId);
 }

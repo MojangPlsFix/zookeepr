@@ -95,7 +95,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `zookeepr terminal new|list|send|read|close` control terminal tabs from the command line. `terminal new` opens a
   shell (or the command after `--`) in a worktree (`--worktree`), a directory (`--cwd`) or, from inside a zookeepr
   terminal, that terminal's worktree, and never takes focus unless `--focus`. `terminal send` types text as one
-  paste (bracketed when the program asked for it) and presses Enter 60 ms after it (`--no-enter` to skip); it is
+  paste (bracketed when the program asked for it) and presses Enter 100 ms after the program got it, with no other
+  input (another send, your typing) between the two (`--no-enter` to skip); it is
   refused whole when over 1 MiB (`input_overflow`), and refused for an agent waiting for your answer unless
   `--force`. `terminal read` returns the last 60 lines (up to 2000 with `--lines`) without resizing the terminal.
   `terminal close` ends the program and its child processes and removes the tab; an agent that is working or

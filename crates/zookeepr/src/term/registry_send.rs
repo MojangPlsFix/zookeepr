@@ -13,9 +13,9 @@ use crate::term::queue::send_error;
 impl Terminals {
     /// `terminal.send`: refused for a terminal that is not running and (unless `force`) a program
     /// (agent) displaying `blocked`; else the text is typed (a bracketed paste in mode 2004) as one logical input, admitted
-    /// whole or refused whole (`input_overflow`). With `enter`, Enter follows [`control::ENTER_DELAY`] after the text
-    /// reached the PTY, in the same admission (no other send between, its byte reserved up front): blocks for
-    /// it, so run off the reader. Returns the bytes written.
+    /// whole or refused whole (`input_overflow`). With `enter`, Enter follows [`control::ENTER_DELAY`] after the
+    /// text reached the PTY, in the same admission: the terminal's writer writes both in order with no other input
+    /// (send, keystroke) between them. Returns once admitted, with the bytes it writes.
     pub fn send(&self, params: &TerminalSend) -> Result<usize, ErrorBody> {
         let entry = match self.find(&params.id) {
             Ok(entry) => entry,
@@ -36,9 +36,7 @@ impl Terminals {
         let bytes = control::paste(&params.text, bracketed)?;
         let len = bytes.len();
         let sent = if params.enter {
-            entry
-                .session
-                .send_then(bytes, control::ENTER, control::ENTER_DELAY, control::WRITE_WAIT)
+            entry.session.send_then(bytes, control::ENTER, control::ENTER_DELAY)
         } else {
             entry.session.send(bytes)
         };

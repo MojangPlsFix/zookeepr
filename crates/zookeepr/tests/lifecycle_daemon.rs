@@ -323,6 +323,14 @@ fn core_restart_marks_lost_and_respawns() {
         version.trim()
     );
     assert_eq!(status["start_class"], "clean");
+    // The record was committed `lost` before the old daemon exited: its drain changed it, and the new daemon (which
+    // rewrites workspace.json at once) found nothing left running to reconcile.
+    let log = std::fs::read_to_string(home.layout.core_log()).expect("core.log");
+    let after = log
+        .split_once("committed final terminal states kind=Restart terminals=1")
+        .unwrap_or_else(|| panic!("the old daemon's final commit: {log}"))
+        .1;
+    assert!(!after.contains("reconciled the previous run's terminals"), "{log}");
     // The lost shell comes back in the new daemon (M3.A8), in home: its worktree `/w` does not exist.
     let start = Instant::now();
     while home.states() != vec![json!({"type":"running"})] {

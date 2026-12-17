@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::{AgentStatus, TermState};
-use zookeepr_proto::msg::{EventBody, InputRejected, TerminalKind};
+use zookeepr_proto::msg::{EventBody, InputRejected, TerminalInfo, TerminalKind};
 use zookeepr_proto::notify::Attention;
 
 use super::super::session::{Mark, Sink, VtEvent};
@@ -33,13 +33,10 @@ pub(super) struct Report {
 impl Report {
     /// Updates the record with `change` and publishes it, unless the tab was removed.
     fn update(&self, terminal: &TerminalId, change: impl FnOnce(&mut Info)) {
-        let record = {
-            let mut info = lock(&self.info);
-            change(&mut info);
-            (!info.removed).then(|| record(terminal, &info, &self.facts))
-        };
-        if let Some(record) = record {
-            self.host.publish(&upsert(&record));
+        let mut info = lock(&self.info);
+        change(&mut info);
+        if !info.removed {
+            publish(&*self.host, terminal, &info, &self.facts);
         }
     }
 
@@ -86,6 +83,14 @@ impl Report {
     }
 }
 
+/// Publishes terminal `id`'s record read from `info`, whose lock the caller holds, and returns it: concurrent
+/// updates (the timer's flush, the listing's first record) reach subscribers in the order the info changed.
+pub(super) fn publish(host: &dyn Host, id: &TerminalId, info: &Info, facts: &Facts) -> TerminalInfo {
+    let record = record(id, info, facts);
+    host.publish(&upsert(&record));
+    record
+}
+
 /// Persists terminal `id`'s changed status, then publishes its `status` event.
 pub(super) fn status_changed(id: &TerminalId, status: &AgentStatus, host: &dyn Host, records: &dyn Records) {
     records.set_status(id, status);
@@ -103,11 +108,11 @@ impl Sink for Report {
     /// The exit is on disk before it is announced (AC-PERSIST-15). A failed early resume attempt is `backoff`
     /// (or `stopped{resume_failed}`) with its retry count instead; any other end clears the retry count. The
     /// record's status ends before the exit is announced, so once the info holds the exit this sink touches the
-    /// record no more (a resume may then replace the terminal); the retry is scheduled after that, and only once
-    /// the record holds it.
+    /// record no more (a resume may then replace the terminal); the retry is scheduled after that, only once the
+    /// record holds it, and only for this launch (never for its replacement).
     fn exited(&self, terminal: &TerminalId, exit: Exit) {
         // Classified before the live count drops: a failed attempt is pending work from the same moment on.
-        let (prev, retry) = match &self.watch {
+        let (prev, failed) = match &self.watch {
             Some(watch) => {
                 let prev = self
                     .records
@@ -115,11 +120,12 @@ impl Sink for Report {
                     .into_iter()
                     .find(|rec| rec.id == *terminal)
                     .and_then(|rec| rec.retry);
-                let retry = watch.exited(terminal, (exit.code, exit.signal), prev.as_ref());
-                (prev, retry)
+                let failed = watch.exited(terminal, (exit.code, exit.signal), prev.as_ref());
+                (prev, failed)
             }
             None => (None, None),
         };
+        let retry = failed.as_ref().map(|(retry, _)| retry);
         let live = self.running.fetch_sub(1, Ordering::AcqRel).saturating_sub(1);
         self.host.set_live(live);
         // Whether the record took this end (a user stop or a newer start keeps its own).
@@ -130,10 +136,8 @@ impl Sink for Report {
             self.records.update(terminal, &mut |rec| {
                 took = rec.state == TermState::Running;
                 if took {
-                    rec.state = retry
-                        .as_ref()
-                        .map_or(TermState::Exited { code: exit.code }, resume::retry::state);
-                    rec.retry.clone_from(&retry);
+                    rec.state = retry.map_or(TermState::Exited { code: exit.code }, resume::retry::state);
+                    rec.retry = retry.cloned();
                 }
             })
         };
@@ -148,11 +152,9 @@ impl Sink for Report {
                 self.host.publish(&upsert(&record(terminal, &info, &self.facts)));
             }
         }
-        match (&self.watch, &retry) {
-            (Some(watch), Some(retry)) if took && ended.is_ok() => watch.backoff(terminal, retry),
-            // Not recorded as a failed attempt: nothing is retried in this run.
-            (Some(watch), Some(_)) => watch.cancel(terminal),
-            _ => {}
+        if let (Some(watch), Some((retry, launch))) = (&self.watch, &failed) {
+            // Not recorded as a failed attempt (a user stop came first): nothing is retried in this run.
+            watch.settle(terminal, *launch, (took && ended.is_ok()).then_some(retry));
         }
     }
 
