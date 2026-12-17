@@ -771,10 +771,10 @@ fn restart_if_idle_never_slips_into_a_resume_launch() {
         matches!(&released, Reply::Ok(v) if v["released"] == true),
         "{released:?}"
     );
+    // The fake records its launch before the core records the terminal running again.
     wait_for("the resume", PATIENCE, || {
-        (launches(&inst, &t).len() == 2).then_some(())
+        (launches(&inst, &t).len() == 2 && running(&inst, &t)).then_some(())
     });
-    assert!(running(&inst, &t));
 }
 
 #[test]
