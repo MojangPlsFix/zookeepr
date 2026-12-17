@@ -27,6 +27,10 @@ struct Daemon {
 
 impl Daemon {
     fn start(tag: &str) -> Self {
+        Self::start_with(tag, &[])
+    }
+
+    fn start_with(tag: &str, env: &[(&str, &str)]) -> Self {
         let root = std::env::temp_dir().join(format!("zksc-{}-{tag}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("fakehome")).expect("home");
@@ -36,6 +40,7 @@ impl Daemon {
             .env("ZOOKEEPR_HOME", &root)
             .env("HOME", root.join("fakehome"))
             .env("PATH", "/usr/bin:/bin")
+            .envs(env.iter().copied())
             .stdin(Stdio::null())
             .spawn()
             .expect("spawn core serve");
@@ -106,6 +111,23 @@ fn same_uid_gets_welcome() {
     assert!(!daemon.log().contains("peer_uid_mismatch"), "{}", daemon.log());
 }
 
+/// Always runs: the daemon is told (`test-hooks`) that every peer has another uid, so the real accept path
+/// refuses before any frame is read, logs `peer_uid_mismatch` and the client sees a close, not a `welcome`.
+#[cfg(feature = "test-hooks")]
+#[test]
+fn foreign_peer_uid_refused_on_the_real_socket() {
+    let ours = rustix::process::geteuid().as_raw();
+    let daemon = Daemon::start_with("foreign", &[("ZOOKEEPR_TEST_PEER_UID", &(ours + 1).to_string())]);
+    let mut sock = UnixStream::connect(daemon.socket()).expect("connect");
+    assert!(!gets_welcome(&mut sock), "a foreign-uid peer must not receive welcome");
+    let end = Instant::now() + DEADLINE;
+    while !daemon.log().contains("peer_uid_mismatch") {
+        assert!(Instant::now() < end, "core.log never recorded peer_uid_mismatch:\n{}", daemon.log());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// The real other-uid connection; root only, for the root CI jobs (`--user root`).
 #[test]
 fn other_uid_refused_by_peercred() {
     if rustix::process::geteuid().as_raw() != 0 {

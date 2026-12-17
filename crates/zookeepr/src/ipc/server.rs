@@ -108,6 +108,9 @@ fn bind(_lock: &CoreLock, socket: &Path) -> io::Result<Listener> {
     platform::sys_bind_owner_only(socket)
 }
 
+/// `test-hooks` seam: every peer is seen as this uid, so the refusal runs on the real socket without a second user.
+pub const PEER_UID_HOOK: &str = "ZOOKEEPR_TEST_PEER_UID";
+
 /// Why a connecting peer was refused before any frame was read.
 #[derive(Debug, PartialEq, Eq)]
 pub enum PeerRefused {
@@ -676,7 +679,11 @@ fn accept_loop(listener: &Listener, shared: &Arc<Shared>) {
             let _ = platform::sys_shutdown(&stream);
             return;
         }
-        if let Err(refused) = check_peer(platform::sys_peer_uid(&stream), shared.our_uid) {
+        let peer = match crate::ipc::daemon::hook(PEER_UID_HOOK).and_then(|v| v.parse::<u32>().ok()) {
+            Some(uid) => Ok(uid),
+            None => platform::sys_peer_uid(&stream),
+        };
+        if let Err(refused) = check_peer(peer, shared.our_uid) {
             tracing::warn!(?refused, "peer_uid_mismatch: refusing a connection from another user");
             let _ = platform::sys_shutdown(&stream);
             continue;
