@@ -75,11 +75,7 @@ fn parse_creds(raw: &str) -> Option<OauthCreds> {
     let root: Value = serde_json::from_str(raw).ok()?;
     let oauth = root.get("claudeAiOauth")?;
     let token = Zeroizing::new(text(oauth, "accessToken")?.to_owned());
-    let expires_at_ms = oauth
-        .get("expiresAt")
-        .and_then(Value::as_f64)
-        .filter(|f| f.is_finite())
-        .map(|f| f as i64);
+    let expires_at_ms = oauth.get("expiresAt").and_then(Value::as_f64).map(|f| f as i64);
     Some(OauthCreds {
         token,
         expires_at_ms,
@@ -102,13 +98,13 @@ fn parse_identity(raw: &str) -> (Option<AccountKey>, Option<Box<str>>) {
 }
 
 fn percent(value: Option<&Value>) -> Option<f32> {
-    let f = value?.as_f64().filter(|f| f.is_finite())?;
+    let f = value?.as_f64()?;
     Some(f.clamp(0.0, 100.0) as f32)
 }
 
 fn reset_ms(value: Option<&Value>) -> Option<i64> {
     let ms = match value? {
-        Value::Number(n) => epoch_to_ms(n.as_f64().filter(|f| f.is_finite())?.round() as i64),
+        Value::Number(n) => epoch_to_ms(n.as_f64()?.round() as i64),
         Value::String(s) => match s.trim().parse::<f64>() {
             Ok(f) if f.is_finite() => epoch_to_ms(f.round() as i64),
             _ => parse_iso_ms(s)?,

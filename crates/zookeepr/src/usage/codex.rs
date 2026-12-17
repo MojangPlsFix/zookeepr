@@ -70,7 +70,7 @@ fn b64url(text: &str) -> Option<Vec<u8>> {
             b'_' => 63,
             _ => return None,
         };
-        acc = (acc << 6) | u32::from(v);
+        acc = acc * 64 + u32::from(v);
         bits += 6;
         if bits >= 8 {
             bits -= 8;
@@ -184,12 +184,12 @@ struct Raw {
 }
 
 fn secs_ms(value: Option<&Value>) -> Option<i64> {
-    let secs = value?.as_f64().filter(|f| f.is_finite() && *f > 0.0)?;
+    let secs = value?.as_f64().filter(|f| *f > 0.0)?;
     Some((secs * 1000.0).round() as i64)
 }
 
 fn pct(value: Option<&Value>) -> Option<f32> {
-    Some(value?.as_f64().filter(|f| f.is_finite())?.clamp(0.0, 100.0) as f32)
+    Some(value?.as_f64()?.clamp(0.0, 100.0) as f32)
 }
 
 fn raw_window(value: Option<&Value>) -> Option<Raw> {
@@ -197,7 +197,7 @@ fn raw_window(value: Option<&Value>) -> Option<Raw> {
     let minutes = value
         .get("limit_window_seconds")
         .and_then(Value::as_f64)
-        .filter(|s| s.is_finite() && *s > 0.0)
+        .filter(|s| *s > 0.0)
         .map(|s| (s / 60.0).ceil() as u32);
     Some(Raw {
         used_pct: pct(value.get("used_percent"))?,

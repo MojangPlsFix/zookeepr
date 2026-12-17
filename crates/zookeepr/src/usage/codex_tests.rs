@@ -188,6 +188,18 @@ fn durations_tolerate_one_minute_and_keep_legacy_slots_otherwise() {
 }
 
 #[test]
+fn zero_resets_and_lengths_count_as_absent() {
+    let zero = body(
+        json!({"used_percent": 5, "limit_window_seconds": 0, "reset_at": 0}),
+        json!({"used_percent": 6, "limit_window_seconds": 604_800, "reset_at": 0.5}),
+    );
+    let (codex, _) = setup(&good_auth(), Ok(zero));
+    let w = run(&codex).unwrap().windows;
+    assert_eq!((w[0].window_min, w[0].resets_at_ms), (300, None));
+    assert_eq!(w[1].resets_at_ms, Some(500), "a positive fraction of a second is kept");
+}
+
+#[test]
 fn individual_limit_is_monthly_only_without_plan_windows() {
     let monthly = json!({"plan_type": "team", "spend_control": {"individual_limit": {"remaining_percent": 30, "reset_at": 1_700_500_000}}});
     let (codex, _) = setup(&good_auth(), Ok(Response::new(200, monthly.to_string())));

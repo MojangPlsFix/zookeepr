@@ -279,6 +279,8 @@ fn percentages_clamp_and_resets_parse_every_shape() {
     assert_eq!(reset_ms(Some(&json!(true))), None);
     assert_eq!(reset_ms(Some(&json!(1_700_000_000.4))), Some(1_700_000_000_000));
     assert_eq!(reset_ms(None), None);
+    assert_eq!(reset_ms(Some(&json!("NaN"))), None);
+    assert_eq!(reset_ms(Some(&json!("inf"))), None);
 }
 
 #[test]
