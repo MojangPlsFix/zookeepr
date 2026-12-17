@@ -240,7 +240,10 @@ fn repo_statusline_sentinel_never_executed() {
     .unwrap();
     let argv = spawn(&inst, &cwd);
     assert!(!argv.iter().any(|a| a == "--settings"), "{argv:?}");
-    assert!(!argv.iter().any(|a| a.contains("--chain") || a.contains(chain)), "{argv:?}");
+    assert!(
+        !argv.iter().any(|a| a.contains("--chain") || a.contains(chain)),
+        "{argv:?}"
+    );
     let path = sentinel.to_string_lossy();
     assert!(!argv.iter().any(|a| a.contains(path.as_ref())), "{argv:?}");
     // The reporter, with and without the chain, runs only what it was given.
