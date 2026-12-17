@@ -19,7 +19,7 @@ use crate::env_steps::{
     FAKE, echo_product, launch_two, live_shell, main_worktree, open_worktree, screen_has, select_env, two_envs,
 };
 use crate::envs2_steps::{
-    advance_until, attached, daemon_app, env_facts, kill_core, launch_stopped, project_ids, rail, running, terminal_ids,
+    attached, daemon_app, env_facts, kill_core, launch_stopped, project_ids, rail, running, terminal_ids,
 };
 use crate::git_steps::{id_of, ok, s, until};
 
@@ -281,8 +281,8 @@ zk_journey! {
             echo_product(&mut app, 3, 19);
             let new = t.a.daemon().pid;
             assert_ne!(new, old.pid, "a new native core");
-            let state = advance_until(&mut app, "native connected to its new core", |state| {
-                env_facts(state, "native")["phase"] == "connected"
+            let state = until(&mut app, "native connected to its new core", |state| {
+                (env_facts(state, "native")["phase"] == "connected").then(|| state.clone())
             });
             assert_eq!(t.b.daemon().pid, distro.pid, "the distro's core is untouched");
             assert_eq!((&state["facts"]["env"], &state["active_tab"]), (&json!(FAKE), &json!(tab_b)), "{state:#}");
@@ -294,8 +294,8 @@ zk_journey! {
         j.step("back in native: its tab was resumed by the new core and takes input", &["AC-RAIL-14", "AC-CLI-41"], || {
             until(&mut app, "native's shell resumed", |_| running(&t.a, &tab_a).then_some(()));
             select_env(&mut app, "native");
-            advance_until(&mut app, "native on its new core", |state| {
-                state["core_pid"] == new && state["phase"] == "connected"
+            until(&mut app, "native on its new core", |state| {
+                (state["core_pid"] == new && state["phase"] == "connected").then_some(())
             });
             app.wait(json!({"path": "$.active_tab", "eq": tab_a}));
             app.check_invariants();

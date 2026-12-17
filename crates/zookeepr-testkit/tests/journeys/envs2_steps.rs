@@ -1,13 +1,11 @@
 //! Steps of the two-environment journeys of batch A (E2E-15, E2E-30), beside E2E-18's `env_steps`: the pseudo
 //! distro listed as stopped, each environment's attachments and rail button as the app reports them, the app as each
-//! daemon sees it, a daemon killed, and the reconnect that follows on the app's virtual clock.
-
-use std::time::{Duration, Instant};
+//! daemon sees it, and a daemon killed.
 
 use serde_json::{Value, json};
 use zookeepr_testkit::app_driver::{AppDriver, pseudo_env};
 use zookeepr_testkit::wire::RawConn;
-use zookeepr_testkit::{Instance, Must, PATIENCE, POLL};
+use zookeepr_testkit::{Instance, Must, PATIENCE};
 
 use crate::env_steps::{FAKE, TwoEnvs};
 use crate::git_steps::ok;
@@ -94,21 +92,4 @@ pub fn kill_core(inst: &Instance) {
     daemon.kill9();
     // How fast SIGKILL takes effect is the OS's, not under test.
     daemon.wait_exit(PATIENCE);
-}
-
-/// Queries until `holds`, advancing the app's virtual clock by a second each time it does not (E2E.md §2.8), and
-/// returns that state. After a core goes away the app's immediate reconnect can reach the dying core's listener and
-/// end with no `welcome`; its backed-off retry runs on that clock, which only moves when a journey advances it.
-#[track_caller]
-pub fn advance_until(app: &mut AppDriver, what: &str, holds: impl Fn(&Value) -> bool) -> Value {
-    let deadline = Instant::now() + PATIENCE;
-    loop {
-        let state = app.query();
-        if holds(&state) {
-            return state;
-        }
-        assert!(Instant::now() < deadline, "{what}: last state {state:#}");
-        app.advance(Duration::from_secs(1));
-        std::thread::sleep(POLL);
-    }
 }

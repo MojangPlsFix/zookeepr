@@ -15,7 +15,7 @@ use zookeepr_testkit::{GitFixture, Instance, Must, PATIENCE, wait_for, zk_journe
 
 use crate::app_steps::{connected, shows};
 use crate::env_steps::{FAKE, TwoEnvs, fake_claude, launch_two, live_shell, main_worktree, open_worktree, repo};
-use crate::envs2_steps::{advance_until, env_facts, kill_core, rail, running};
+use crate::envs2_steps::{env_facts, kill_core, rail, running};
 use crate::git_steps::{ok, results, s, until};
 
 /// [`crate::env_steps::two_envs`] with the fake `claude` in both environments and `app` a project of native too.
@@ -290,7 +290,7 @@ zk_journey! {
             "AC-AGENT-19", "AC-PANEL-20", "AC-NOTIF-10",
         ], || {
             drop(lock);
-            advance_until(&mut app, "the distro reconnected", |state| env_facts(state, FAKE)["phase"] == "connected");
+            until(&mut app, "the distro reconnected", |state| (env_facts(state, FAKE)["phase"] == "connected").then_some(()));
             until(&mut app, "the distro's agent resumed", |_| running(&t.b, &b1).then_some(()));
             let state = until(&mut app, "the app agrees with both daemons again", |state| {
                 let blocked = agrees(state, "native", &t.a)? + agrees(state, FAKE, &t.b)?;
