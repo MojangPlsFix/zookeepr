@@ -127,6 +127,20 @@ The Linux rerun at 2026-12-15 05:23 UTC, checking the Windows idle-wakeup fix, m
 | App private memory, 4 terminals: 1 visible + LRU 2 + 1 detached (AC-BUD-07) | < 150 MB | same as AC-BUD-06 |
 | App idle timers (AC-BUD-01) | 0 | a code property checked by the UI `perf` area and the daemon idle-timer suite, not by this run |
 
+### Memory per hidden tab (M5.T1, 2026-12-17)
+
+`term_view::memory::hidden_tab_memory_{within,after}_10_s` in the UI suite (`#[ignore]`, one test per process, run
+with `-- --ignored --exact … --nocapture`): 24 terminal views at 131×49 cells, each mirror holding 2,000 lines of
+256-colour text plus a full screen, are shown once each and hidden again; the `RssAnon` delta over the 23 tabs
+hidden after the baseline, divided by 23, is what one hidden tab holds beyond its mirror. Debug test build, Linux
+(WSLg), `gpu-headless` backend, 3 runs each.
+
+| Hidden tab holds (beyond its mirror) | Before (wave14) | After |
+|---|---|---|
+| hidden < 10 s | 3,853–3,974 KiB | 912–1,038 KiB (no shaped rows) |
+| hidden > 10 s | 3,851–3,963 KiB | 61–96 KiB (no shaped rows, no render state) |
+| each mirror (unchanged, D8) | 3,091–3,346 KiB | 3,096–3,366 KiB |
+
 <!-- perf:windows:begin (written by `just perf` on Windows; edit outside the markers) -->
 ### Windows
 

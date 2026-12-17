@@ -7,8 +7,15 @@
 //! reconnect every stream is gone; only the visible tab is attached again (a full resync: its paint replaces the
 //! frozen mirror). Pure: the connection layer performs the [`Step`]s.
 
+use std::time::Duration;
+
 /// `limits.lru_attached_tabs` (D8): hidden tabs kept attached.
 pub const LRU_ATTACHED: usize = 2;
+
+/// A hidden tab's view frees its render state once hidden longer than this (M5.T1; research/terminal-core.md
+/// §Session data flow). It stays attached and keeps parsing; its first frame when shown again rebuilds every row
+/// from the mirror.
+pub const HIDDEN_RENDER_FREE: Duration = Duration::from_secs(10);
 
 /// What to send for one selection change.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

@@ -31,6 +31,7 @@ use crate::harness::{
 };
 
 mod glyphs;
+mod memory;
 mod output;
 
 /// Output waiting for the mirror, shared with the test.

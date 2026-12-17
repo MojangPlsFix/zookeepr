@@ -45,6 +45,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Hidden tabs use less memory: a tab you switch away from drops its drawn rows at once and, after 10 s hidden,
+  its render state too (about 3.9 MB per hidden tab before, under 0.1 MB after). It keeps receiving output, and
+  shows its screen and scrollback unchanged when you return to it.
 - With the panel collapsed (`Ctrl+Shift+B`), the rail keeps its usage buttons at the same positions and with the same
   values as with the panel open.
 - An agent's status glyph changes at most four times a second: a change after a quiet moment shows at once, those

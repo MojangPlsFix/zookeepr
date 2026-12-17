@@ -488,7 +488,7 @@ Processes: **APP** `zookeepr-app` (AppDriver) · **BR** `zookeepr core connect` 
      - The mirror equals `test.screen_dump` (AC-PROTO-17).
      - The size change goes through `RESIZE` and `SIZE_APPLIED`, and only the owner resizes (AC-PROTO-27).
   4. **Release the held sequence.** The suffix `1mHello` arrives. The mirror shows red `Hello`, never a literal `mHello` (AC-PROTO-18, AC-VT-20). Keys typed during the paint are delivered after `PAINT_END`.
-  5. **LRU.** The hidden tab B parses but issues no paint calls (AC-TERM-09).
+  5. **LRU.** The hidden tab B parses but issues no paint calls (AC-TERM-09). Hidden for more than 10 s (`advance`), it frees its render state while its mirror stays attached; shown again, it paints the same screen and scrollback (AC-PERF-12).
   6. **App crash.** `AppDriver::kill()`.
      - The bridge exits within 1 s and the client count drops (AC-PROTO-35).
      - `app.view` is cleared (AC-PROTO-37).
@@ -496,7 +496,7 @@ Processes: **APP** `zookeepr-app` (AppDriver) · **BR** `zookeepr core connect` 
      - Relaunch: `app.lock` is free and the new app is primary (AC-CORE-39); steps 3–4 repeat with equal results.
 - **Windows:** pwsh tabs through the bundled ConPTY.
 - **WSL:** the same steps on a `wsl:` tab, nightly on the self-hosted runner.
-- **ACs:** AC-CORE-01, AC-TRAY-01, AC-TRAY-03, AC-PROTO-16, AC-PROTO-17, AC-PROTO-18, AC-PROTO-27, AC-PROTO-35, AC-PROTO-37, AC-PROTO-42, AC-VT-12, AC-VT-13, AC-VT-14, AC-VT-17, AC-VT-20, AC-VT-22, AC-CORE-39, AC-TERM-09.
+- **ACs:** AC-CORE-01, AC-TRAY-01, AC-TRAY-03, AC-PROTO-16, AC-PROTO-17, AC-PROTO-18, AC-PROTO-27, AC-PROTO-35, AC-PROTO-37, AC-PROTO-42, AC-VT-12, AC-VT-13, AC-VT-14, AC-VT-17, AC-VT-20, AC-VT-22, AC-CORE-39, AC-TERM-09, AC-PERF-12.
 
 #### E2E-04 · Crash, auto-resume, safe mode, Resume all
 
@@ -1257,7 +1257,7 @@ UI criteria (`docs/ui/ACCEPTANCE.md`) cited in journeys keep their primary metho
 |---|---|
 | E2E-01 | AC-STATE-01, AC-STATE-02, AC-STATE-24, AC-PERSIST-01, AC-PERSIST-24, AC-CORE-09, AC-PROTO-41, AC-PROJ-05, AC-PROJ-07, AC-WT-01, AC-WT-02, AC-WT-05, AC-WT-06, AC-WT-07, AC-WT-09, AC-WTREE-01, AC-WTREE-08, AC-WTREE-10, AC-WTREE-11, AC-WTREE-16, AC-AGENT-22, AC-AGENT-26, AC-AGENT-19, AC-AGENT-10, AC-NOTIF-01, AC-NOTIF-03, AC-NOTIF-04, AC-NOTIF-09, AC-NOTIF-10, AC-TRAY-13, AC-TRAY-18, AC-TRAY-23, AC-STAT-10, AC-STAT-14, AC-CLI-27, AC-CLI-28, AC-PROTO-40, AC-GIT-10, AC-GIT-14 |
 | E2E-02 | AC-TRAY-01, AC-CORE-41, AC-CORE-51, AC-CLI-09, AC-CLI-11, AC-CLI-14, AC-CLI-24, AC-CLI-26, AC-CLI-28, AC-CLI-32, AC-CLI-40, AC-WTREE-29, AC-AGENT-24, AC-AGENT-34, AC-AGENT-35, AC-AGENT-45, AC-PROTO-08, AC-PROTO-17, AC-PROTO-43, AC-NOTIF-08, AC-TRAY-15, AC-SHELL-20, AC-UPG-05, AC-PKG-25 |
-| E2E-03 | AC-CORE-01, AC-TRAY-01, AC-TRAY-03, AC-PROTO-16, AC-PROTO-17, AC-PROTO-18, AC-PROTO-27, AC-PROTO-35, AC-PROTO-37, AC-PROTO-42, AC-VT-12, AC-VT-13, AC-VT-14, AC-VT-17, AC-VT-20, AC-VT-22, AC-CORE-39, AC-TERM-09 |
+| E2E-03 | AC-CORE-01, AC-TRAY-01, AC-TRAY-03, AC-PROTO-16, AC-PROTO-17, AC-PROTO-18, AC-PROTO-27, AC-PROTO-35, AC-PROTO-37, AC-PROTO-42, AC-VT-12, AC-VT-13, AC-VT-14, AC-VT-17, AC-VT-20, AC-VT-22, AC-CORE-39, AC-TERM-09, AC-PERF-12 |
 | E2E-04 | AC-CORE-06, AC-PROTO-35, AC-PERSIST-13, AC-PERSIST-14, AC-RESUME-01, AC-RESUME-03, AC-RESUME-06, AC-RESUME-07, AC-RESUME-09, AC-RESUME-10, AC-RESUME-11, AC-RESUME-15, AC-RESUME-16, AC-RESUME-19, AC-RESUME-20, AC-RESUME-22, AC-RESUME-23, AC-RESUME-24, AC-AGENT-23, AC-AGENT-40, AC-STATE-08, AC-STATE-09, AC-STATE-10, AC-STATE-14, AC-STATE-15, AC-STATE-21, AC-STAT-08 |
 | E2E-05 | AC-PERSIST-12, AC-RESUME-01, AC-RESUME-13, AC-RESUME-21, AC-CORE-45, AC-PKG-20, AC-TRAY-24, AC-NOTIF-08 |
 | E2E-06 | AC-UPG-01, AC-UPG-02, AC-UPG-09, AC-UPG-10, AC-UPG-11, AC-UPG-12, AC-UPG-13, AC-PROTO-10, AC-PROTO-11, AC-PROTO-14, AC-CLI-06, AC-CLI-41, AC-RESUME-08, AC-STATE-12, AC-STATE-13, AC-STATE-23 |
