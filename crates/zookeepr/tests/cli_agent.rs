@@ -728,6 +728,7 @@ fn resume_all_that_cannot_record_stays_in_safe_mode() {
 }
 
 /// Terminal `t`'s stored state.
+#[cfg(unix)]
 fn stored_state(inst: &Instance, t: &str) -> Value {
     let ws = inst.workspace_json().unwrap();
     ws["terminals"]
