@@ -41,7 +41,8 @@ impl RootView {
 
     /// Escape, the close button or the scrim: the page closes and focus returns to its invoker.
     fn close_skills(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.skills.take().is_some() {
+        if let Some(view) = self.skills.take() {
+            self.leave(view, cx);
             self.restore_invoker(window, cx);
             cx.notify();
         }

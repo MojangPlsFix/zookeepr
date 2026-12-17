@@ -363,7 +363,7 @@ impl RootView {
             }
             let view = view.read(cx);
             let action = view.dialog().action_for(resolution, view.state().checked());
-            this.dialog = None;
+            this.close_dialog(cx);
             this.restore_invoker(window, cx);
             if let Some(action) = action {
                 this.perform(action, &env, cx);
@@ -390,7 +390,7 @@ impl RootView {
             |id| conn.projects().iter().any(|p| p.project.id.as_str() == id),
         );
         if gone {
-            self.dialog = None;
+            self.close_dialog(cx);
             self.restore_invoker(window, cx);
             cx.notify();
         }
@@ -405,7 +405,7 @@ impl RootView {
         if view.read(cx).dialog().subject() == Subject::App {
             return;
         }
-        self.dialog = None;
+        self.close_dialog(cx);
         self.restore_invoker(window, cx);
         cx.notify();
     }

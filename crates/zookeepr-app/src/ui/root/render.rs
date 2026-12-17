@@ -15,6 +15,7 @@ use super::{
 use crate::icons::Icon;
 use crate::ui::env_chooser::notice_row;
 use crate::ui::icons::icon;
+use crate::ui::motion::Leaving;
 use crate::ui::test_ids::{ui_focus_id, ui_id};
 use crate::ui::{fonts, panel, tabs, theme, titlebar};
 use crate::vm::a11y::{Name, activates};
@@ -295,27 +296,29 @@ impl RootView {
     /// The panel `slot` as it slides (`motion.panel_slide_ms`). Opening, the slot takes its width at once and
     /// the panel moves in from the left inside it, so the terminal resizes once; collapsing, the work column has
     /// the room at once and the panel moves out over its left edge, drawn after the work column, on `bg`, taking
-    /// the pointer.
+    /// the pointer. Collapsing, the clip is only as wide as the part of the panel still in: the terminal shows to its
+    /// right in every frame, not only once the slide ends (the user's "smooth then abruptly stopped").
     fn sliding(&self, slot: impl IntoElement, slide: Option<(bool, f32)>) -> AnyElement {
         let Some((opening, offset)) = slide else {
             return slot.into_any_element();
         };
-        let clip = div()
-            .w(px(self.shown_panel_width() as f32))
-            .h_full()
-            .flex_none()
-            .overflow_hidden()
-            .child(div().relative().left(px(-offset)).h_full().child(slot));
+        let width = self.shown_panel_width() as f32;
+        let panel = div().relative().left(px(-offset)).w(px(width)).h_full().child(slot);
+        let clip = div().h_full().flex_none().overflow_hidden().child(panel);
         if opening {
-            clip.into_any_element()
+            clip.w(px(width)).into_any_element()
         } else {
-            clip.absolute()
-                .top_0()
-                .bottom_0()
-                .left(px(RAIL_WIDTH + theme::HAIRLINE))
-                .bg(theme::BG)
-                .occlude()
-                .into_any_element()
+            ui_id(
+                clip.w(px((width - offset).max(0.0)))
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(px(RAIL_WIDTH + theme::HAIRLINE))
+                    .bg(theme::BG)
+                    .occlude(),
+                "panel.closing",
+            )
+            .into_any_element()
         }
     }
 
@@ -424,6 +427,7 @@ impl RootView {
                 cx.listener(Self::resize_press),
             ));
         }
+        row = row.children(Leaving::drawn(&mut self.leaving, cx));
         if let Some(palette) = &self.palette {
             row = row.child(palette.clone());
         }
@@ -506,6 +510,7 @@ impl RootView {
         if let Some(usage) = self.usage_popover() {
             row = row.child(usage.clone());
         }
+        row = row.children(Leaving::drawn(&mut self.leaving, cx));
         if let Some(skills) = &self.skills {
             row = row.child(skills.clone());
         }

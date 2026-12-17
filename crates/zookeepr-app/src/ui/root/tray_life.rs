@@ -120,6 +120,7 @@ impl RootView {
         self.lists.jump.cancel();
         self.dialog = None;
         self.drop_edit_modal();
+        self.leaving.clear();
         if let Some(s) = self.session.as_mut() {
             s.mirrors = Mirrors::default();
             // Their views went with the window: keys held there are dropped, and the terminals they wait for

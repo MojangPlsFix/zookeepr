@@ -422,11 +422,12 @@ spinner_period_ms = 1000       # one smooth turn (user 2026-12-17, amends D27's 
 spinner_fps = 60               # most presents/s while only the spinner moves; GPU rotation, no redraw (2026-12-17)
 spinner_static_deg = 0         # reduced motion or hidden: static glyph. CONFLICT: c3:37 leaves 0°, f3:14 leaves 45°
 max_animation_fps = 60         # PLAN §Performance budgets "Working indicator ≤ 60 fps" (= max_fps)
-animations = ["working_spinner", "panel_slide", "open_slide"]  # D27 as amended by the user 2026-12-17: the spinner and two minimal slides
+animations = ["working_spinner", "panel_slide", "open_slide", "close_slide"]  # D27 as amended by the user 2026-12-17: the spinner and minimal slides (closing slides too, user 2026-12-17)
 transition_ms = 0              # D27: hover, focus, tab switches and terminal content change at once; DESIGN-NOTES §2 "200–300 ms transitions" rejected
 panel_slide_ms = 150           # user 2026-12-17: the side panel slides (ease-out cubic) when it collapses or expands
-open_slide_ms = 120            # user 2026-12-17: palette, row menu and dialogs slide in when they open; closing is instant
-open_slide_px = 6              # the open slide starts this far above the box's place
+open_slide_ms = 120            # user 2026-12-17: palette, row menu and dialogs slide in when they open
+close_slide_ms = 80            # user 2026-12-17 (retest): closing, they slide back up open_slide_px (ease-out cubic), then go
+open_slide_px = 6              # the open slide starts this far above the box's place, the close slide ends there
 caret_blink = false            # R5 "does not blink"
 cursor_blink = false           # D23; fixed, no switch (scope review)
 max_fps = 60                   # PLAN §Performance defaults: 60 fps cap (fixed)

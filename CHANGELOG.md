@@ -66,6 +66,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Chrome icons (rail environments, search and settings, harness icons, tree folders and chevrons, `+`, `⋯`, `×`,
   Hide/Show panel, caption buttons, usage providers, status glyphs) are drawn from SVG instead of the icon font, so
   they stay sharp and anti-aliased at 125 % and 150 % display scaling. Shapes and sizes are unchanged.
+- The palette, the row `⋯` menu, the dialogs, the Edit modal and the Agent skills page slide out briefly (80 ms)
+  when they close, instead of vanishing; the app takes clicks and keys at once. Reduced motion closes them at once.
 - Closing the palette, the Edit modal or a dialog returns focus to the control that opened it (a rail button, a
   tab, the tree), not always to the terminal.
 - Hidden tabs use less memory: a tab you switch away from drops its drawn rows at once and, after 10 s hidden,
@@ -82,6 +84,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - A click on a tree row's `⋯` (or `+`) opens its menu on the first click too, also right after the window was
   activated or a menu closed under a still pointer; it no longer folds the project.
+- Collapsing the panel ends smoothly: the terminal shows in the room the panel leaves while it slides out, instead
+  of appearing at once when the slide ends.
 - The Agents section can be made as tall as you like with its splitter, also with only a few agents: it is limited
   only by the other sections' headers and the panel height, and keeps the height you dragged.
 - The working spinner no longer skips a step when the window redraws at the moment it was due to turn.

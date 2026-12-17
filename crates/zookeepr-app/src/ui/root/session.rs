@@ -136,6 +136,7 @@ impl RootView {
             editing: editing::Editing::default(),
             notice: None,
             panel_slide: None,
+            leaving: Vec::new(),
             releases: Default::default(),
             lists,
             usage: None,
