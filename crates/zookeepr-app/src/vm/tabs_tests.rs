@@ -303,6 +303,7 @@ fn ac_tabs_22_scroll_reveals_active_then_wheel_is_free() {
 fn layout(chrome: Chrome, label: Option<f32>, content: f32, width: f32) -> StripLayout {
     let input = LayoutInput {
         chrome,
+        add: true,
         label_width: label,
         content,
         active: None,
@@ -336,6 +337,33 @@ fn ac_tabs_07_add_follows_tabs_caption_at_right_end() {
     assert_eq!(l.label, Some(Span { x: 0.0, w: 80.0 }));
     assert_eq!(l.viewport, Span { x: 80.0, w: 364.0 });
     assert_eq!(l.add.x, 444.0);
+}
+
+/// AC-STATE-01: without a project the strip draws no `+`: the drag gap starts right after the tabs, and
+/// overflowing tabs get its square too.
+#[test]
+fn ac_state_01_no_project_strip_has_no_add() {
+    let input = |content| LayoutInput {
+        chrome: Chrome::Windows,
+        add: false,
+        label_width: None,
+        content,
+        active: None,
+    };
+    let l = input(364.0).layout(970.0, &mut Scroll::default());
+    assert_eq!(l.add, Span { x: 364.0, w: 0.0 });
+    assert_eq!(
+        l.drag,
+        Span {
+            x: 364.0,
+            w: 970.0 - 138.0 - 364.0
+        }
+    );
+    let l = input(2000.0).layout(970.0, &mut Scroll::default());
+    assert_eq!(l.viewport.w, 970.0 - 138.0 - MIN_DRAG_GAP);
+    let strip = TabStrip::new(StripInput { add: false, ..c3() });
+    assert!(!strip.add() && !strip.layout_input(None).add);
+    assert!(TabStrip::new(c3()).add());
 }
 
 #[test]
@@ -583,8 +611,14 @@ fn pending_tabs_follow_their_requests() {
     assert_eq!(p.take(0, 7), None, "answered once");
     let agent = p.open_agent(0, 9, None, Some("t_old".into()));
     let spawned = p.take(0, 9).expect("agent pending");
-    assert_eq!((spawned.key, spawned.agent, spawned.replaces.as_deref()), (agent, true, Some("t_old")));
-    assert!(!taken.agent && taken.replaces.is_none(), "terminal.new opens plain tabs");
+    assert_eq!(
+        (spawned.key, spawned.agent, spawned.replaces.as_deref()),
+        (agent, true, Some("t_old"))
+    );
+    assert!(
+        !taken.agent && taken.replaces.is_none(),
+        "terminal.new opens plain tabs"
+    );
     let lost: Vec<String> = p.take_env(0).into_iter().map(|t| t.key).collect();
     assert_eq!(lost, [b]);
     assert_eq!(keys(&p, 1), std::slice::from_ref(&c));

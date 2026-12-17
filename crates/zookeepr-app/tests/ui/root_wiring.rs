@@ -243,6 +243,7 @@ fn keys_typed_before_a_new_tabs_attach_all_arrive() {
     let mut home = Home::new();
     let mut app = App::open(&home);
     app.connected(&mut home);
+    app.in_project();
     let root = app.root.clone();
     let (typed, _typist) = type_on_new_tab(&mut app, "echo early-bird", |_| true);
     assert!(run(&mut app.driver, &root, "tab.new"));

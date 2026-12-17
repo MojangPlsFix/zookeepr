@@ -286,7 +286,7 @@ zk_journey! {
             inst.cli().args(["project", "add", "--folder", folder.to_str().expect("UTF-8")]).run().assert_ok();
         };
         add_folder("proj");
-        app.wait(json!({"path": "$.selected_worktree", "exists": true}));
+        app.wait(json!({"path": "$.selected_worktree", "ne": null}));
         let tab = new_shell_tab(&mut app);
         let hold = Hold::new(&inst);
         let emit = shell_exe(&inst, "zk-emit");

@@ -306,8 +306,9 @@ impl Tray {
             .expect("action");
     }
 
-    /// A shell tab in the window, painted.
+    /// A shell tab in the window, painted, once the tree has a current worktree (a project the test added).
     fn new_tab(&mut self) -> String {
+        self.wait("the project's worktree", |t| t.read(crate::conn::has_worktree));
         self.run_action("tab.new");
         self.wait("the new tab's paint", |t| {
             t.read(|r, cx| {
@@ -331,6 +332,7 @@ fn ac_tray_01_close_to_tray_keeps_the_connection_and_reopens() {
     let pid = t.connected(&mut home);
     assert_eq!(t.windows(), 0, "the login launch is tray-only");
     assert_eq!(home.core_status()["app_attached"], true);
+    let work = crate::conn::add_work_project(&home.env());
     t.tray(TrayCommand::Open);
     t.wait("the window", |t| t.window().is_some());
     let tab = t.new_tab();
@@ -351,8 +353,9 @@ fn ac_tray_01_close_to_tray_keeps_the_connection_and_reopens() {
         (true.into(), pid.into())
     );
 
-    // Events while tray-only: a CLI-made terminal, then a second launch's `app.activate` reopens the window.
-    let made = home.cli(&["terminal", "new"]);
+    // Events while tray-only: a CLI-made terminal in the project, then a second launch's `app.activate` reopens
+    // the window.
+    let made = home.cli(&["terminal", "new", "--cwd", &work]);
     let made = made["id"].as_str().expect("terminal id").to_owned();
     let activated = instance::activate(&home.launch(), instance::ACTIVATE_TIMEOUT).expect("app.activate");
     assert!(activated, "the core had an app to activate");

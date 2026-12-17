@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{AppContext as _, Context, Window};
-use zookeepr_proto::msg::Settings;
+use zookeepr_proto::msg::{Activate, FocusRequested, Settings};
 
 use super::editing;
 use super::layout;
@@ -27,10 +27,47 @@ use crate::ui::window::AppConfig;
 use crate::ui::{actions, titlebar};
 use crate::vm::keymap::Keymap;
 use crate::vm::metrics::TerminalFont;
-use crate::vm::rail::{Distro, EnvState, NATIVE_ID, RailInput, RailModel, wsl_env_id};
+use crate::vm::rail::{Distro, EnvState, NATIVE_ID, RailAction, RailInput, RailModel, wsl_env_id};
 use crate::vm::tabs::{Chrome, PendingTabs, StripInput};
 use crate::vm::ui_state::{UiState, UiStore};
 use crate::vm::{boot, env_chooser, panel as panel_vm};
+
+/// What an `app.activate` or `focus_requested` from environment `env` (index into the session's) asks to show.
+pub(super) struct Focus {
+    env: usize,
+    project: Option<String>,
+    worktree: Option<String>,
+    terminal: Option<String>,
+}
+
+impl Focus {
+    pub(super) fn activate(env: usize, target: Activate) -> Focus {
+        Focus {
+            env,
+            project: target.project.map(|p| p.as_str().to_owned()),
+            worktree: target.worktree.map(|w| w.as_str().to_owned()),
+            terminal: target.terminal.map(|t| t.as_str().to_owned()),
+        }
+    }
+
+    /// Its `env` field is the core's own name for itself; the connection it came on is what the rail selects.
+    pub(super) fn requested(env: usize, target: FocusRequested) -> Focus {
+        let FocusRequested {
+            project,
+            worktree,
+            terminal,
+            ..
+        } = target;
+        Focus::activate(
+            env,
+            Activate {
+                project,
+                worktree,
+                terminal,
+            },
+        )
+    }
+}
 
 impl RootView {
     /// `ui` is the loaded `ui.json`; `store` is `None` where nothing may be persisted (fixtures, tests).
@@ -312,6 +349,16 @@ impl RootView {
                 let grid = s.grid.get();
                 let freed = s.envs[env].resync(grid);
                 s.mirrors.drop_ids(&freed);
+                // The visible tab's stream may have ended with the old core (a `core restart` closes it before the
+                // link goes): its plan forgot it, so the resync attached nothing. It attaches again here; waiting for
+                // its `Relaunched` misses it when that arrives before the new link.
+                let lost = s
+                    .active
+                    .clone()
+                    .filter(|a| selected && !s.pending.contains(a) && !s.envs[env].plan.is_attached(a));
+                if lost.is_some() {
+                    self.select_tab(lost, window, cx);
+                }
                 self.push_views(window, cx);
             }
             Update::Harnesses => {
@@ -426,19 +473,8 @@ impl RootView {
                 self.flows_lost();
             }
             Update::Stopped(result) => record_stop(s, env, result, cx),
-            Update::Activate(target) => {
-                let terminal = target.terminal.map(|t| t.as_str().to_owned());
-                self.activate(terminal, window, cx);
-            }
-            Update::FocusRequested(target) => {
-                match (target.worktree, target.project) {
-                    (Some(worktree), _) => self.projects.update(cx, |p, cx| p.select(worktree.as_str(), cx)),
-                    (None, Some(project)) => self.projects.update(cx, |p, cx| p.select_project(project.as_str(), cx)),
-                    (None, None) => {}
-                }
-                let terminal = target.terminal.map(|t| t.as_str().to_owned());
-                self.activate(terminal, window, cx);
-            }
+            Update::Activate(target) => self.activate(Focus::activate(env, target), window, cx),
+            Update::FocusRequested(target) => self.activate(Focus::requested(env, target), window, cx),
             Update::CloseChecked(id) => {
                 if selected {
                     self.decide_close(&id, window, cx);
@@ -462,17 +498,46 @@ impl RootView {
         }
     }
 
-    /// Raises and focuses the window (`app.activate`, `focus_requested`), showing `terminal` when given.
-    fn activate(&mut self, terminal: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+    /// Raises and focuses the window (`app.activate`, `focus_requested`), showing what `focus` names.
+    fn activate(&mut self, focus: Focus, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(s) = self.session.as_mut() {
             s.activations += 1;
         }
         window.activate_window();
+        self.show_focus(focus, window, cx);
+        self.push_views(window, cx);
+    }
+
+    /// Shows what `focus` names: its environment (the one that asked), then its worktree (else its project's first)
+    /// and its terminal. A bare `app.activate` (a second launch) names nothing and changes nothing.
+    pub(super) fn show_focus(&mut self, focus: Focus, window: &mut Window, cx: &mut Context<Self>) {
+        let Focus {
+            env,
+            project,
+            worktree,
+            terminal,
+        } = focus;
+        if project.is_none() && worktree.is_none() && terminal.is_none() {
+            return;
+        }
+        let Some(id) = self
+            .session
+            .as_ref()
+            .and_then(|s| s.envs.get(env))
+            .map(|c| c.spec.id.clone())
+        else {
+            return;
+        };
+        self.rail_action(RailAction::SelectEnv(id), window, cx);
+        match (worktree, project) {
+            (Some(worktree), _) => self.projects.update(cx, |p, cx| p.select(&worktree, cx)),
+            (None, Some(project)) => self.projects.update(cx, |p, cx| p.select_project(&project, cx)),
+            (None, None) => {}
+        }
         if let Some(id) = terminal {
             self.select_tab(Some(id), window, cx);
             self.refresh_tabs(window, cx);
         }
-        self.push_views(window, cx);
     }
 
     /// Title, rail, banner timer and input gating after a phase change.

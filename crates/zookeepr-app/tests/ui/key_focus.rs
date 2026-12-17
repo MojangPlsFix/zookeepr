@@ -134,6 +134,8 @@ fn foreground(home: &Home, tab: &str) -> Option<String> {
 /// A tab of `app` running a long foreground child, so closing it asks first (`s-confirm-shell-child`); returns once
 /// the core reports the child.
 fn busy_tab(app: &mut App, home: &Home) -> String {
+    crate::conn::add_work_project(&home.env());
+    app.wait("the project's worktree", |a| a.read(crate::conn::has_worktree));
     let before = app.read(|r, cx| r.tab_ids(cx));
     app.driver.keys("ctrl-shift-t");
     // Until the core lists it the tab is pending: wait for its real id.

@@ -241,6 +241,8 @@ fn disconnected_after(scenario: &str, typed: Option<&str>) -> Lost {
     let mut app = App::open(scenario, spec_through(&home, &bridge));
     app.wait("the core's welcome", |a| a.phase() == Some(Phase::Connected));
     home.pids.extend(app.read(|r, _| r.core_pid()));
+    crate::conn::add_work_project(&home.env());
+    app.wait("the project's worktree", |a| a.read(crate::conn::has_worktree));
     let before = app.read(|r, cx| r.tab_ids(cx));
     app.driver.keys("ctrl-shift-t");
     app.wait("the new tab", |a| {

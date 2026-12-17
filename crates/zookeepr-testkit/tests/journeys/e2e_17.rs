@@ -29,8 +29,7 @@ fn add_folder(inst: &Instance, name: &str) {
 fn product_run(inst: &Instance) {
     let mut app = AppDriver::launch(inst);
     connected(&mut app);
-    add_folder(inst, "proj");
-    app.wait(json!({"path": "$.selected_worktree", "exists": true}));
+    app.add_folder_project("proj");
     new_shell_tab(&mut app);
     app.type_text("echo zk-isolated\n");
     app.wait(json!({"path": "$.screen", "contains": "zk-isolated"}));
@@ -131,6 +130,7 @@ zk_journey! {
                 assert_ne!(a.socket(), b.socket());
                 assert_ne!(a.layout().core_lock(), b.layout().core_lock());
                 assert_ne!(a.layout().unit_prefix(), b.layout().unit_prefix());
+                apps[0].add_folder_project("proj");
                 let in_a = new_shell_tab(&mut apps[0]);
                 let listed = TestApp::connect_as(&b, "cli").ok("terminal.list", json!({}));
                 assert!(!listed.to_string().contains(&in_a), "{in_a} leaked into the other home: {listed}");
@@ -156,6 +156,7 @@ zk_journey! {
                 assert!(odd.root().to_string_lossy().ends_with("zk home/тест-🦒") || cfg!(windows));
                 let mut app = AppDriver::launch(&odd);
                 connected(&mut app);
+                app.add_folder_project("proj");
                 new_shell_tab(&mut app);
                 app.type_text("echo zk-odd-home\n");
                 app.wait(json!({"path": "$.screen", "contains": "zk-odd-home"}));

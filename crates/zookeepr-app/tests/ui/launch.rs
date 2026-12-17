@@ -35,6 +35,13 @@ fn palette(app: &mut impl Reads) -> Option<(Mode, Vec<String>)> {
     })
 }
 
+/// The scripted core's project `/w` is the current worktree (new tabs need one).
+fn in_project(app: &mut crate::state::App) {
+    app.wait("the current worktree", |a| {
+        a.read(|r, cx| r.projects().read(cx).tree().selected_id().is_some())
+    });
+}
+
 /// AC-TABS-25: `Ctrl+Shift+2` with no `claude` on PATH opens the new-tab chooser (the shell's row only) and makes
 /// no tab; the command palette lists `New shell tab` and `Next blocked agent` but no `New Claude Code tab`.
 #[test]
@@ -48,6 +55,7 @@ fn ac_tabs_25_a_chord_for_a_program_off_path_opens_the_chooser() {
             let mut home = Home::new();
             let mut app = App::open(&home);
             app.connected(&mut home);
+            app.in_project();
             let before = app.read(|r, cx| r.tab_ids(cx));
             app.driver.keys("ctrl-shift-2");
             assert_eq!(
@@ -93,8 +101,9 @@ fn ac_tabs_21_chooser_and_quick_launch_on_a_core_with_agents() {
             use crate::state_banner::welcome_with;
             use zookeepr_proto::handshake::Persistence;
             let welcome = welcome_with(Persistence::Durable, false, &["claude", "codex", "omp"]);
-            let bytes = crate::resume::script(&welcome, &[], vec![shell(1)]);
+            let bytes = crate::resume::script_in_project(&welcome, vec![shell(1)]);
             let (mut app, log) = open("s-new-tab-chooser", "launch", &bytes, "t_00000001");
+            in_project(&mut app);
             let spawned =
                 |log: &std::path::Path, harness: &str| sent(log).matches(&format!(r#""harness":"{harness}""#)).count();
 
@@ -183,8 +192,9 @@ fn ac_pal_24_chooser_and_go_to_session_are_palette_steps() {
             use crate::state_banner::welcome_with;
             use zookeepr_proto::handshake::Persistence;
             let welcome = welcome_with(Persistence::Durable, false, &["claude"]);
-            let bytes = crate::resume::script(&welcome, &[], vec![shell(1)]);
+            let bytes = crate::resume::script_in_project(&welcome, vec![shell(1)]);
             let (mut app, log) = open("s-new-tab-chooser", "steps", &bytes, "t_00000001");
+            in_project(&mut app);
             app.driver.keys("ctrl-shift-t");
             assert_eq!(palette(&mut app).map(|(mode, _)| mode), Some(Mode::NewTab));
             app.driver.keys("escape");

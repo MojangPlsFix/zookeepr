@@ -35,10 +35,33 @@ pub(crate) fn shell(n: u32) -> Value {
 /// The core's frames: the welcome, then the answers to `events.subscribe` (with the `core` banner state),
 /// `terminal.list` and `project.list`, whose ids the app's first requests have.
 pub(crate) fn script(welcome: &Handshake, resuming: &[&str], terminals: Vec<Value>) -> Vec<u8> {
+    script_with(welcome, resuming, terminals, json!([]), &[])
+}
+
+/// [`script`] where the terminals' folder `/w` is a project the core lists, so new tabs have a current worktree
+/// (no terminals outside projects): `project.list` lists it, and the `worktree.list` that answer asks for (its
+/// id follows the `app.view` and settings requests in between) lists its main checkout.
+pub(crate) fn script_in_project(welcome: &Handshake, terminals: Vec<Value>) -> Vec<u8> {
+    let project = json!({"env": "wsl:Ubuntu", "id": "p_0000000w", "name": "w", "root": "/w", "kind": "folder",
+                         "order": 0});
+    let worktree = json!({"id": "w_0000000w", "project": "p_0000000w", "env": "wsl:Ubuntu", "name": "w",
+                          "path": "/w", "main": true, "order": 0});
+    let worktrees: Vec<(u64, Value)> = (6..=12).map(|id| (id, json!([worktree]))).collect();
+    script_with(welcome, &[], terminals, json!([project]), &worktrees)
+}
+
+fn script_with(
+    welcome: &Handshake,
+    resuming: &[&str],
+    terminals: Vec<Value>,
+    projects: Value,
+    later: &[(u64, Value)],
+) -> Vec<u8> {
     let mut bytes = Vec::new();
     encode_msg(&mut bytes, welcome).expect("encode the welcome");
     let subscribed = json!({"seq": 0, "core": {"safe_mode": false, "resuming": resuming, "persistence": "durable"}});
-    for (id, value) in [(3, subscribed), (4, json!(terminals)), (5, json!([]))] {
+    let first = [(3, subscribed), (4, json!(terminals)), (5, projects)];
+    for (id, value) in first.into_iter().chain(later.iter().cloned()) {
         let response = Response {
             id,
             reply: Reply::Ok(value),

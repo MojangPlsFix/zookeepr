@@ -299,6 +299,20 @@ impl AppDriver {
         self.request(json!({"cmd": "window", "op": "size", "w": w, "h": h}));
     }
 
+    /// Adds `<h>/src/<name>` as a plain-folder project through the CLI and waits until the app shows a current
+    /// worktree, where new tabs open (no terminals outside projects, DECISIONS 2026-12-14). Returns the folder.
+    #[track_caller]
+    pub fn add_folder_project(&mut self, name: &str) -> PathBuf {
+        let folder = self.home.path(&format!("src/{name}"));
+        std::fs::create_dir_all(&folder).must(format!("create {}", folder.display()));
+        crate::Cli::new(&self.home)
+            .args(["project", "add", "--folder", folder.to_str().must("a UTF-8 path")])
+            .run()
+            .assert_ok();
+        self.wait(json!({"path": "$.selected_worktree", "ne": null}));
+        folder
+    }
+
     /// A tray menu item: `open`, `quit` or `quit_and_stop`.
     #[track_caller]
     pub fn tray(&mut self, item: &str) {

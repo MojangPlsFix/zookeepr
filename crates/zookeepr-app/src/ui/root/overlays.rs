@@ -89,6 +89,9 @@ impl RootView {
 
     /// The new-tab chooser in the palette (AC-TABS-21): the programs on PATH, the last-used kind preselected.
     pub(super) fn open_chooser(&mut self, chooser: tabs_vm::Chooser, window: &mut Window, cx: &mut Context<Self>) {
+        if self.ask_for_project(window, cx) {
+            return;
+        }
         // The programs on PATH are read again on every open; a changed answer redraws the open chooser.
         if let Some(s) = self.session.as_mut() {
             s.envs[s.selected].core_status();

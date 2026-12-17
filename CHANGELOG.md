@@ -9,6 +9,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Switching to another environment and back, or clicking a notification after switching, shows the tab live again
+  with its history; before, it came back as an empty screen with only a cursor that took no input. A hidden
+  environment no longer keeps tabs attached.
+- `terminal new --focus` (or `agent spawn --focus`) from an environment that is not shown now switches to that
+  environment and shows the tab, also when the window opens from the tray.
+- No tab opens outside a project: without one, `+` is gone from the tab strip, and `Ctrl+Shift+T`, the quick-launch
+  shortcuts and the new-tab chooser open Add project instead of a shell in the home folder.
 - A tab whose program starts again under the same id (an agent's early-exit retry, `agent resume` of an exited tab)
   shows the new program's output and takes keystrokes again; before, the visible tab stayed a dead screen. Keys
   typed while it attaches again wait for its first paint instead of being dropped.

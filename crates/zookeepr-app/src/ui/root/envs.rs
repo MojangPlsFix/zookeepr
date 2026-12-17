@@ -71,6 +71,10 @@ impl RootView {
                 if let Some(i) = s.envs.iter().position(|e| e.spec.id == id)
                     && i != s.selected
                 {
+                    // The old environment's tabs are no longer shown: detached, their mirrors gone (D8). Back on
+                    // it, the visible tab attaches again and its paint brings its screen and scrollback.
+                    let freed = s.envs[s.selected].detach_all();
+                    s.mirrors.drop_ids(&freed);
                     s.selected = i;
                     s.active = None;
                     *s.tab_wire.borrow_mut() = s.envs[i].wire().cloned();

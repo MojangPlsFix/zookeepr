@@ -49,6 +49,7 @@ impl RootView {
             .filter(|tab| terminals.iter().any(|t| t.id.as_str() == *tab))
             .map(str::to_owned);
         let first_worktree = s.strip_worktree.is_none() && worktree.is_some();
+        let add = worktree.is_some();
         s.strip_worktree = worktree;
         let ids: Vec<String> = s.env().terminals.iter().map(|t| t.id.as_str().to_owned()).collect();
         let pending = &s.pending;
@@ -98,6 +99,7 @@ impl RootView {
             .collect();
         input.active = active;
         input.worktree_label = label;
+        input.add = add;
         s.strip = input.clone();
         s.tabs.update(cx, |tabs, cx| tabs.set_input(input, cx));
         self.feed_tree_status(cx);
@@ -186,15 +188,29 @@ impl RootView {
         self.sync_spinner(window, cx);
     }
 
-    /// `tab.new` and `+`: a shell in the current worktree (the core's home without a project).
-    pub(super) fn new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// `tab.new` and `+`: a shell in the current worktree.
+    fn new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let root = self
             .projects
             .read(cx)
             .tree()
             .selected()
             .map(|w| w.path.as_str().to_owned());
-        self.open_tab(root.as_deref(), window, cx);
+        if let Some(root) = root {
+            self.open_tab(Some(&root), window, cx);
+        }
+    }
+
+    /// A new tab lives in the current worktree: no terminals outside projects (DECISIONS 2026-12-14). Without one
+    /// (no project yet) the add-project prompt opens instead, the empty state's one action (AC-STATE-02); true
+    /// then.
+    /// Every new tab goes through [`Self::start_tab`] or the chooser ([`Self::open_chooser`]), which ask here.
+    pub(super) fn ask_for_project(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.projects.read(cx).tree().selected().is_some() {
+            return false;
+        }
+        self.open_add_project(window, cx);
+        true
     }
 
     /// The grid a terminal view fits into the terminal area at the current terminal font and zoom (what its
@@ -516,13 +532,17 @@ impl RootView {
     /// A new tab of `harness` in the current worktree: a shell through `terminal.new`, an agent through
     /// `agent.spawn` (the core asks the app to show it).
     pub(super) fn start_tab(&mut self, harness: Harness, window: &mut Window, cx: &mut Context<Self>) {
+        if self.ask_for_project(window, cx) {
+            return;
+        }
         if harness == Harness::Shell {
             self.new_tab(window, cx);
             return;
         }
         let selected = self.projects.read(cx).tree().selected_id().map(str::to_owned);
-        let place = selected.as_deref().map(Place::Worktree);
-        self.open_agent_tab(harness.id(), place, None, window, cx);
+        if let Some(worktree) = selected {
+            self.open_agent_tab(harness.id(), Some(Place::Worktree(&worktree)), None, window, cx);
+        }
     }
 
     /// A quick-launch chord or palette action: the program's tab at once when the core reports it, else the

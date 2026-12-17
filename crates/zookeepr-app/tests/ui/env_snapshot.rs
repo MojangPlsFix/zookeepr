@@ -51,7 +51,7 @@ impl ConfigFs for Fixed {
     }
 }
 
-fn config(distros: Vec<Distro>) -> AppConfig {
+pub(crate) fn config(distros: Vec<Distro>) -> AppConfig {
     AppConfig::new(
         Box::new(Fixed),
         ConfigPaths::new(Path::new("/cfg"), Path::new("/state")),

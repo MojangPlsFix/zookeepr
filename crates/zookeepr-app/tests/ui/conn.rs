@@ -32,6 +32,7 @@ use zookeepr_proto::msg::Settings;
 use crate::harness::{
     Backend, case, core_env, kill_pid, remove_home,
     render::{Driver, new_context},
+    report::untimed,
     scenario::Fixture,
     test_home, zookeepr_bin,
 };
@@ -190,7 +191,8 @@ fn fixture(id: &str) -> Fixture {
 pub(crate) struct Home {
     pub(crate) root: PathBuf,
     pub(crate) pids: Vec<u32>,
-    _one: MutexGuard<'static, ()>,
+    /// The one-core turn; a second home of the same scenario ([`Home::beside`]) shares its first home's.
+    _one: Option<MutexGuard<'static, ()>>,
 }
 
 /// One real core at a time: the scenarios share the machine with the pixel suite's timing budgets.
@@ -199,12 +201,23 @@ static ONE_CORE: Mutex<()> = Mutex::new(());
 impl Home {
     pub(crate) fn new() -> Home {
         let guard = ONE_CORE.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut home = Home::beside_turn();
+        home._one = Some(guard);
+        home
+    }
+
+    /// A second home in the turn of a [`Home::new`] the caller holds: the core of a second environment.
+    pub(crate) fn beside(_first: &Home) -> Home {
+        Home::beside_turn()
+    }
+
+    fn beside_turn() -> Home {
         let root = test_home(false);
         std::fs::create_dir_all(root.join("fakehome")).expect("home");
         Home {
             root,
             pids: Vec::new(),
-            _one: guard,
+            _one: None,
         }
     }
 
@@ -227,6 +240,64 @@ impl Home {
             launch: Some(launch),
         }
     }
+
+    /// This home's core as environment `id` named `name` (a second environment shown as a distro).
+    pub(crate) fn spec_as(&self, id: &str, name: &str) -> EnvSpec {
+        let mut spec = self.spec();
+        spec.id = id.into();
+        spec.name = name.into();
+        if let Some(launch) = spec.launch.as_mut() {
+            launch.label = name.into();
+        }
+        spec
+    }
+
+    /// Runs the `zookeepr` CLI against this home's core, with `extra` variables; its `result`.
+    pub(crate) fn cli(&self, args: &[&str], extra: &[(&str, &str)]) -> serde_json::Value {
+        cli(&self.env(), args, extra)
+    }
+}
+
+pub(crate) type CoreEnv = Vec<(std::ffi::OsString, std::ffi::OsString)>;
+
+/// Adds the `work` folder of the fake user home of the core `env` describes as a plain-folder project, where new
+/// tabs open (no terminals outside projects, DECISIONS 2026-12-14); returns its path.
+pub(crate) fn add_work_project(env: &CoreEnv) -> String {
+    let home = env
+        .iter()
+        .find(|(k, _)| k == "HOME")
+        .map(|(_, v)| PathBuf::from(v))
+        .expect("HOME");
+    let work = home.join("work");
+    std::fs::create_dir_all(&work).expect("work dir");
+    let work = work.to_str().expect("UTF-8").to_owned();
+    untimed(|| cli(env, &["project", "add", "--folder", &work], &[]));
+    work
+}
+
+/// True once the root has a current worktree.
+pub(crate) fn has_worktree(r: &RootView, cx: &gpui::App) -> bool {
+    r.projects().read(cx).tree().selected_id().is_some()
+}
+
+/// The `zookeepr` CLI with exactly the environment `env` plus `extra`; its `result`.
+fn cli(env: &CoreEnv, args: &[&str], extra: &[(&str, &str)]) -> serde_json::Value {
+    let out = Command::new(zookeepr_bin())
+        .args(args)
+        .env_clear()
+        .envs(env.iter().cloned())
+        .envs(extra.iter().copied())
+        .stdin(Stdio::null())
+        .output()
+        .unwrap_or_else(|e| panic!("zookeepr {args:?}: {e}"));
+    assert!(
+        out.status.success(),
+        "zookeepr {args:?}: {}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let reply: serde_json::Value = serde_json::from_slice(&out.stdout).expect("json reply");
+    reply["result"].clone()
 }
 
 impl Drop for Home {
@@ -242,6 +313,8 @@ impl Drop for Home {
 pub(crate) struct App {
     pub(crate) driver: Driver,
     pub(crate) root: Entity<RootView>,
+    /// Per environment id: its core's environment, for the CLI.
+    pub(crate) cores: Vec<(String, CoreEnv)>,
 }
 
 impl App {
@@ -251,6 +324,11 @@ impl App {
 
     /// [`App::open`] with `config` as the app's `AppConfig` global (its `core.settings` follow reloads).
     pub(crate) fn open_with_config(home: &Home, config: Option<zookeepr_app::ui::window::AppConfig>) -> App {
+        App::open_envs(vec![home.spec()], config)
+    }
+
+    /// The root connected to the environments `specs` (the first selected), with `config` as its `AppConfig`.
+    pub(crate) fn open_envs(specs: Vec<EnvSpec>, config: Option<zookeepr_app::ui::window::AppConfig>) -> App {
         let backend = Backend::NoGpu;
         let (mut cx, missing) = new_context(backend);
         // The palette text steps edit with the app's key bindings, as in production.
@@ -267,14 +345,41 @@ impl App {
             r
         });
         let root = root.expect("root");
-        let spec = home.spec();
+        let cores = specs
+            .iter()
+            .map(|s| {
+                (
+                    s.id.clone(),
+                    s.launch.as_ref().map(|l| l.env.clone()).unwrap_or_default(),
+                )
+            })
+            .collect();
         cx.update_window(window, |_, window, cx| {
-            root.update(cx, |root, cx| root.connect(vec![spec], Settings::default(), window, cx))
+            root.update(cx, |root, cx| root.connect(specs, Settings::default(), window, cx))
         })
         .expect("connect");
         let fixture = fixture("conn-real-daemon");
         let driver = Driver::from_parts(cx, window, backend, &fixture, 1.0, logical, missing, notifies);
-        App { driver, root }
+        App { driver, root, cores }
+    }
+
+    /// Makes sure the selected environment has a current worktree for new tabs (a tab lives in a project,
+    /// DECISIONS 2026-12-14): without one, its core's home `work` folder is added as a project and becomes current.
+    pub(crate) fn in_project(&mut self) {
+        if self.read(has_worktree) {
+            return;
+        }
+        let env = self
+            .read(|r, _| r.selected_env().map(str::to_owned))
+            .expect("connected");
+        let core = &self
+            .cores
+            .iter()
+            .find(|(id, _)| *id == env)
+            .expect("the environment's core")
+            .1;
+        add_work_project(core);
+        untimed(|| self.wait("the project's worktree", |a| a.read(has_worktree)));
     }
 
     pub(crate) fn read<R>(&mut self, f: impl FnOnce(&RootView, &gpui::App) -> R) -> R {
@@ -356,6 +461,7 @@ impl App {
 
     /// [`Self::new_tab_and_run`] with the tab opened by the keystrokes `keys`.
     pub(crate) fn new_tab_by_and_run(&mut self, keys: &str, command: &str, want: &str) {
+        self.in_project();
         let before = self.read(|r, cx| r.tab_ids(cx));
         self.driver.keys(keys);
         self.wait("the new tab", |a| {
@@ -452,6 +558,35 @@ fn real_daemon_reconnect_after_kill() {
     home.pids.push(second);
     assert_eq!(app.banner(), None, "the banner clears on reconnect");
     app.new_tab_and_run("echo two", "two");
+}
+
+/// `core restart` with a shell tab shown: the old core closes the tab's stream before its link ends, and the new one
+/// resumes the shell under the same id. Once the app is subscribed again the visible tab is attached again: its
+/// paint arrives and what is typed reaches the resumed shell (no dead view waiting for a `Relaunched`).
+#[test]
+fn real_daemon_core_restart_reattaches_the_visible_tab() {
+    let mut home = Home::new();
+    let mut app = App::open(&home);
+    let first = app.connected(&mut home);
+    app.new_tab_and_run("echo one", "one");
+    let tab = app.read(|r, _| r.active_tab().map(str::to_owned)).expect("tab");
+    home.cli(&["core", "restart"], &[]);
+    app.wait("the new core", |a| {
+        a.phase() == Some(Phase::Connected) && a.read(|r, _| r.core_pid()).is_some_and(|p| p != first)
+    });
+    home.pids.extend(app.read(|r, _| r.core_pid()));
+    assert_eq!(app.read(|r, _| r.active_tab().map(str::to_owned)), Some(tab));
+    app.wait("the reattached tab's paint", |a| {
+        a.read(|r, cx| {
+            r.active_tab()
+                .and_then(|id| r.terminal_view(id))
+                .is_some_and(|v| !v.read(cx).input_held())
+        })
+    });
+    app.driver.type_text("echo two").keys("enter");
+    app.wait("`two` from the resumed shell", |a| {
+        a.screen().is_some_and(|s| s.lines().any(|l| l.trim() == "two"))
+    });
 }
 
 /// AC-TRAY-25 (with AC-CORE-38's exit): a second `zookeepr-app` in the same home finds `app.lock` held, sends

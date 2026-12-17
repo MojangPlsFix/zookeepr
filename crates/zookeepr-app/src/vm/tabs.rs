@@ -213,6 +213,9 @@ pub struct StripInput {
     pub chooser: Vec<ChooserEntry>,
     /// The kind the chooser preselects (`last_harness` in `ui.json`).
     pub last_used: Option<Harness>,
+    /// `tabs.add` is drawn: there is a current worktree for a new tab. Without a project there is none, and the
+    /// strip holds only the caption buttons (AC-STATE-01; no terminals outside projects).
+    pub add: bool,
 }
 
 impl StripInput {
@@ -225,6 +228,7 @@ impl StripInput {
             worktree_label: None,
             chooser: M1_CHOOSER.to_vec(),
             last_used: None,
+            add: true,
         }
     }
 }
@@ -303,11 +307,24 @@ impl PendingTabs {
     }
 
     /// As [`Self::open`] for an `agent.spawn` `request`, which replaces the failed tab `replaces` when given.
-    pub fn open_agent(&mut self, env: usize, request: u64, previous: Option<String>, replaces: Option<String>) -> String {
+    pub fn open_agent(
+        &mut self,
+        env: usize,
+        request: u64,
+        previous: Option<String>,
+        replaces: Option<String>,
+    ) -> String {
         self.push(env, request, previous, true, replaces)
     }
 
-    fn push(&mut self, env: usize, request: u64, previous: Option<String>, agent: bool, replaces: Option<String>) -> String {
+    fn push(
+        &mut self,
+        env: usize,
+        request: u64,
+        previous: Option<String>,
+        agent: bool,
+        replaces: Option<String>,
+    ) -> String {
         let key = format!("{PENDING_PREFIX}{env}:{request}");
         self.0.push(PendingTab {
             key: key.clone(),
@@ -591,6 +608,8 @@ impl StripLayout {
 #[derive(Clone, Debug, PartialEq)]
 pub struct LayoutInput {
     pub chrome: Chrome,
+    /// `tabs.add` takes its square (see [`StripInput::add`]).
+    pub add: bool,
     pub label_width: Option<f32>,
     /// Total width of the tabs.
     pub content: f32,
@@ -614,14 +633,15 @@ impl LayoutInput {
         };
         let label = self.label_width.map(|w| Span { x: 0.0, w });
         let start = label.map_or(0.0, Span::right);
-        let room = (width - start - ADD_BUTTON - min_drag - caption_width).max(0.0);
+        let add_width = if self.add { ADD_BUTTON } else { 0.0 };
+        let room = (width - start - add_width - min_drag - caption_width).max(0.0);
         let viewport = Span {
             x: start,
             w: self.content.min(room),
         };
         let add = Span {
             x: viewport.right(),
-            w: ADD_BUTTON,
+            w: add_width,
         };
         let caption_x = (width - caption_width).max(add.right());
         let drag = Span {
@@ -689,6 +709,7 @@ pub struct TabStrip {
     label: Option<String>,
     chooser: Vec<ChooserEntry>,
     last_used: Option<Harness>,
+    add: bool,
     hovered: Option<String>,
     drag: Option<Drag>,
 }
@@ -714,6 +735,7 @@ impl TabStrip {
             label: input.worktree_label,
             chooser: input.chooser,
             last_used: input.last_used,
+            add: input.add,
             hovered: None,
             drag: None,
         }
@@ -737,6 +759,11 @@ impl TabStrip {
 
     pub fn label(&self) -> Option<&str> {
         self.label.as_deref()
+    }
+
+    /// Whether `tabs.add` is drawn.
+    pub fn add(&self) -> bool {
+        self.add
     }
 
     pub fn active(&self) -> Option<&Tab> {
@@ -789,6 +816,7 @@ impl TabStrip {
         let spans = self.spans();
         LayoutInput {
             chrome: self.chrome,
+            add: self.add,
             label_width,
             content: spans.last().map_or(0.0, |(_, s)| s.right()),
             active: spans

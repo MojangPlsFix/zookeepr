@@ -252,7 +252,8 @@ fn open_envs(home: &Home) -> App {
         step: Vec::new(),
     };
     let driver = Driver::from_parts(cx, window, backend, &fixture, 1.0, logical, missing, notifies);
-    App { driver, root }
+    let cores = vec![("native".into(), home.env()), ("wsl:Ubuntu".into(), home.env())];
+    App { driver, root, cores }
 }
 
 /// The `\\wsl.localhost\<distro>\…` spelling of the Linux path `path`.
