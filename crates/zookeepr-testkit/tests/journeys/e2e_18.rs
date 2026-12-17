@@ -7,12 +7,12 @@
 
 use serde_json::json;
 use zookeepr_testkit::app_driver::AppDriver;
-use zookeepr_testkit::{BlockHandle, GitFixture, Must, PATIENCE, zk_journey};
+use zookeepr_testkit::{GitFixture, Must, PATIENCE, zk_journey};
 
 use crate::app_steps::{connected, shows};
 use crate::env_steps::{
-    FAKE, block_in_shell, echo_product, launch_two, live_shell, main_worktree, notify_from_shell, open_worktree,
-    plain_repo, repo, screen_has, select_env, two_envs,
+    FAKE, echo_product, fake_claude, launch_two, live_shell, main_worktree, notify_from_shell, open_worktree,
+    plain_repo, repo, screen_has, select_env, two_envs, working_agent,
 };
 use crate::git_steps::{id_of, ok, results, s, until};
 
@@ -125,7 +125,8 @@ zk_journey! {
 zk_journey! {
     id = "E2E-18", milestone = "M3", platforms = "linux,windows", tier = "fast",
     fn e2e_18_every_dialog_button_by_mouse(j) {
-        let inst = j.instance(|b| b.git_fixture());
+        let inst = j.instance(|b| b.git_fixture().fake_harnesses(&["claude"]));
+        fake_claude(&inst);
         let r = repo(&inst, "app");
         ok(&inst, &["project", "add", s(&r.root)]);
         let made: Vec<String> = ["wt-hide", "wt-delete", "wt-dirty"]
@@ -145,19 +146,17 @@ zk_journey! {
         connected(&mut app);
         let main = main_worktree(&inst, "app");
         open_worktree(&mut app, &main);
-        let tab = live_shell(&mut app);
-        let block = BlockHandle::new(&inst);
 
-        j.step("close a shell with a foreground child: Cancel keeps it, Close tab closes it", &[
-            "AC-TABS-13", "AC-MODAL-27", "AC-MODAL-28",
+        j.step("close a working agent with its ×: Cancel keeps it, Close tab closes it", &[
+            "AC-TABS-13", "AC-TABS-20", "AC-MODAL-27", "AC-MODAL-28",
         ], || {
-            block_in_shell(&mut app, &inst, &tab, &block);
-            app.keys_for("tab.close");
-            dialog(&mut app, "Close a running program?");
+            let tab = working_agent(&mut app, &inst, "app");
+            app.click_shown(&format!("tabs.tab.close:{tab}"));
+            dialog(&mut app, "Close a working agent?");
             press(&mut app, "cancel");
             app.wait(json!({"path": "$.active_tab", "eq": tab}));
             app.keys_for("tab.close");
-            dialog(&mut app, "Close a running program?");
+            dialog(&mut app, "Close a working agent?");
             press(&mut app, "action");
             app.wait(json!({"path": "$.tabs", "len": 0}));
             until(&mut app, "the terminal is gone", |_| {
@@ -242,15 +241,14 @@ zk_journey! {
         let toast = notify_from_shell(&mut app, "zk-switch");
         select_env(&mut app, "native");
         open_worktree(&mut app, &main_worktree(&t.a, "app"));
-        let tab_a = live_shell(&mut app);
-        let block = BlockHandle::new(&t.a);
-        block_in_shell(&mut app, &t.a, &tab_a, &block);
+        live_shell(&mut app);
+        let tab_a = working_agent(&mut app, &t.a, "app");
 
         j.step("a close dialog in native, then a toast click switches to the distro: the dialog goes", &[
             "AC-NOTIF-09", "AC-MODAL-28",
         ], || {
             app.keys_for("tab.close");
-            dialog(&mut app, "Close a running program?");
+            dialog(&mut app, "Close a working agent?");
             app.toast_activate(&toast).must("toast activate");
             let state = app.check_invariants();
             assert_eq!((&state["active_tab"], &state["dialog"]), (&json!(tab_b), &json!(null)), "{state:#}");
@@ -267,14 +265,14 @@ zk_journey! {
             "AC-MODAL-28", "AC-MODAL-29",
         ], || {
             app.keys_for("tab.close");
-            dialog(&mut app, "Close a running program?");
+            dialog(&mut app, "Close a working agent?");
             app.click_shown(&format!("rail.env:{FAKE}"));
             let state = app.wait(json!({"path": "$.dialog", "exists": false}));
             assert_eq!((&state["facts"]["env"], &state["active_tab"]), (&json!("native"), &json!(tab_a)), "{state:#}");
         });
         j.step("a close dialog, then its tab closes under it: the dialog goes", &["AC-MODAL-28"], || {
             app.keys_for("tab.close");
-            dialog(&mut app, "Close a running program?");
+            dialog(&mut app, "Close a working agent?");
             ok(&t.a, &["terminal", "close", &tab_a]);
             app.wait(json!({"path": "$.tabs", "len": 0}));
             app.wait(json!({"path": "$.dialog", "exists": false}));

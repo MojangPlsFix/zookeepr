@@ -1,15 +1,15 @@
 //! Steps of the journeys that drive the real app across two environments and by mouse (E2E-18): the second
 //! environment (`wsl:Fake`, another instance's core reached through `ZOOKEEPR_TEST_ENVS`), clicks on the rail and
-//! the tree, shell tabs checked for live input, notifications from a shell, and the close dialog's foreground child.
+//! the tree, shell tabs checked for live input, notifications from a shell, and a working fake agent to close.
 
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 use zookeepr_testkit::app_driver::{AppDriver, pseudo_env};
 use zookeepr_testkit::journey::Journey;
-use zookeepr_testkit::{BlockHandle, GitFixture, Instance, Repo};
+use zookeepr_testkit::{GitFixture, Instance, PATIENCE, Repo, wait_for};
 
-use crate::app_steps::{new_shell_tab, shell_exe};
+use crate::app_steps::new_shell_tab;
 use crate::git_steps::{ok, s, until};
 
 /// The pseudo distro's environment id.
@@ -33,7 +33,8 @@ pub fn repo(inst: &Instance, name: &str) -> Repo {
 /// The two instances; `b`'s repository is already a project of its core (added through its CLI, in its own
 /// path syntax, since the app treats a distro's paths as Linux paths).
 pub fn two_envs(j: &mut Journey) -> TwoEnvs {
-    let a = j.instance(|b| b.git_fixture());
+    let a = j.instance(|b| b.git_fixture().fake_harnesses(&["claude"]));
+    fake_claude(&a);
     let b = j.instance(|b| b.git_fixture());
     let repo_a = repo(&a, "app");
     let repo_b = repo(&b, "lib");
@@ -113,25 +114,43 @@ pub fn notify_from_shell(app: &mut AppDriver, body: &str) -> String {
     id.as_str().expect("toast id").to_owned()
 }
 
-/// Starts `zk-test-block` in the visible shell of `inst` and waits until its terminal `tab` lists it as the
-/// foreground program, so closing the tab asks first (AC-TABS-13).
+/// The fake `claude` every agent of these journeys runs: it waits for its control channel.
+pub fn fake_claude(inst: &Instance) {
+    inst.fake().plan("[default]\nscript = \"ctl.zkfake\"\n");
+    inst.fake().script("ctl.zkfake", "wait ctl\n");
+}
+
+/// A fake `claude` spawned through `inst`'s CLI in the main checkout of `project`, reporting `working`, and made
+/// the visible tab with a click on its tab; returns its terminal id. Closing it asks first (AC-TABS-20).
 #[track_caller]
-pub fn block_in_shell(app: &mut AppDriver, inst: &Instance, tab: &str, block: &BlockHandle) {
-    let arg = block.arg();
-    let arg = if cfg!(windows) {
-        zookeepr_testkit::ps_quote(&arg)
-    } else {
-        zookeepr_testkit::sh_quote(&arg)
-    };
-    app.type_text(&format!("{} {arg}\n", shell_exe(inst, "zk-test-block")));
-    until(app, "zk-test-block in front", |_| {
-        let listed = ok(inst, &["terminal", "list"]);
-        let t = listed.as_array()?.iter().find(|t| t["id"] == tab)?.clone();
-        t["foreground"]
-            .as_str()
-            .is_some_and(|f| f.contains("zk-test-block"))
+pub fn working_agent(app: &mut AppDriver, inst: &Instance, project: &str) -> String {
+    let listed = ok(inst, &["worktree", "list", "--project", project]);
+    let main = listed
+        .as_array()
+        .and_then(|ws| ws.iter().find(|w| w["main"] == true))
+        .expect("main worktree");
+    let cwd = main["path"].as_str().expect("path");
+    let spawned = ok(inst, &["agent", "spawn", "claude", "--cwd", cwd]);
+    let tab = spawned["terminal"]["id"].as_str().expect("terminal id").to_owned();
+    let launch = wait_for("the fake launch", PATIENCE, || {
+        inst.fake()
+            .launches()
+            .into_iter()
+            .find(|l| l["env"]["ZOOKEEPR_TERMINAL_ID"] == tab.as_str())
+    });
+    inst.fake()
+        .ctl(launch["pid"].as_u64().expect("pid"))
+        .send("emit 7501 state=working msg=\"Building\"");
+    wait_for("the agent working", PATIENCE, || {
+        let list = ok(inst, &["terminal", "list"]);
+        list.as_array()?
+            .iter()
+            .any(|x| x["id"] == tab.as_str() && x["status"]["word"] == "working")
             .then_some(())
     });
+    app.click_shown(&format!("tabs.tab:{tab}"));
+    app.wait(json!({"path": "$.active_tab", "eq": tab}));
+    tab
 }
 
 /// A git repository with one commit at `dir` (made with `inst`'s environment), outside the git fixture.
