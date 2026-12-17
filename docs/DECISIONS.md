@@ -232,6 +232,10 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
   the 80/90 tones follow the rounded value. Reset texts read `resets in 2h 13m` within 12 hours, `resets Thu 09:00`
   (local time) within a week, else `resets Jan 1`; the last update reads `just now` under a minute, else `3m ago`.
   The palette action is `Reload usage`.
+- **AC-SKILL-16 on Windows** (consistency fix, no decision change; D47): Windows has no move-aside that keeps
+  `SKILL.md` present (AC-SKILL-14), so an update holds the verified file open against writers and renames over it
+  only while it is still that file. An editor that renames its own file over `SKILL.md` in the microseconds between
+  that check and the rename is the one window left; the AC names the mechanism.
 
 ## Scope review (user, 2026-12-14)
 
