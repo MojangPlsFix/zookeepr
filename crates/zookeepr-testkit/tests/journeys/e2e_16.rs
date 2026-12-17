@@ -161,7 +161,8 @@ zk_journey! {
                 let after = inst.daemon();
                 assert!(after.same_process(&core), "Quit stops no core");
                 assert_eq!(after.core_status()["live_terminals"], live);
-                assert_eq!(after.core_status()["app_attached"], false);
+                // The core learns of the app's exit from its connection's EOF, after the bridges are gone.
+                eventually("the core sees no app", TWO_SECONDS, || after.core_status()["app_attached"] == false);
             },
         );
 

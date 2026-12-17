@@ -33,8 +33,8 @@ export CARGO_MUTANTS_MINIMUM_TEST_TIMEOUT := "10"
 # ---- Windows dev loop (D17): absolute paths, `appendWindowsPath` may be off ------------------------------------
 export WIN_CMD := "/mnt/c/Windows/System32/cmd.exe"
 export WIN_POWERSHELL := "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
-export WIN_CLONE := 'C:\dev\zookeepr'
-export WIN_BARE := 'C:\dev\zookeepr.git'
+export WIN_CLONE := env('WIN_CLONE', 'C:\dev\zookeepr')
+export WIN_BARE := env('WIN_BARE', 'C:\dev\zookeepr.git')
 
 [private]
 default:

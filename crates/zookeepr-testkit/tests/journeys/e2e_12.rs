@@ -29,7 +29,8 @@ fn row(app: &mut AppDriver, target: &str, status: &str) -> Value {
     wait_for(&format!("{target} reads {status}"), PATIENCE, || {
         let state = app.query();
         let rows = state["skills"][0]["rows"].as_array()?.clone();
-        rows.into_iter().find(|r| r["target"] == target && r["status"] == status)
+        rows.into_iter()
+            .find(|r| r["target"] == target && r["status"] == status)
     })
 }
 
@@ -42,7 +43,11 @@ fn wire(inst: &Instance, method: &str, params: Value) -> zookeepr_proto::msg::Re
 
 fn names(dir: &Path) -> Vec<String> {
     std::fs::read_dir(dir)
-        .map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
+        .map(|d| {
+            d.flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
         .unwrap_or_default()
 }
 
