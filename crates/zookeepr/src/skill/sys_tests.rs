@@ -3,7 +3,9 @@
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
+#[cfg(unix)]
 use zookeepr_proto::layout::SkillRoots;
+#[cfg(unix)]
 use zookeepr_proto::skill::SkillTarget;
 
 use super::*;

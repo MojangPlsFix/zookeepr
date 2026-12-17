@@ -351,6 +351,10 @@ impl Host for Events {
         self.0.lock().unwrap().push(body.clone());
     }
 
+    fn to_app(&self, _: &EventBody) -> bool {
+        false
+    }
+
     fn set_live(&self, _: u32) {}
 
     fn flush_at(&self, _: u64, _: Instant) {}

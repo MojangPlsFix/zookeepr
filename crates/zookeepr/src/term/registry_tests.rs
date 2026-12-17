@@ -1,7 +1,9 @@
 //! Unit tests of the registry's records (M1.D7: written before the program starts, ended before the end is
 //! announced, forgotten on close; earlier runs listed until closed) and of `foreground` on a real PTY (M1.U14).
 
+#[cfg(target_os = "linux")]
 use std::thread;
+#[cfg(target_os = "linux")]
 use std::time::Duration;
 
 use zookeepr_proto::model::{EnvId, TermId};
@@ -9,6 +11,7 @@ use zookeepr_proto::msg::TerminalTarget;
 
 use super::*;
 use crate::core::lifecycle::STOPPED_BY_USER;
+#[cfg(target_os = "linux")]
 use crate::term::ExitWait;
 
 /// What the fake records and host saw, in order.
