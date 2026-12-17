@@ -118,7 +118,7 @@ impl Driver {
                 .into_iter()
                 .map(|e| {
                     json!({"id": e.id, "name": e.name, "state": format!("{:?}", e.state), "selected": e.selected,
-                           "badge": e.badge()})
+                           "badge": e.badge(), "tooltip": e.tooltip.title, "tooltip_note": e.tooltip.note})
                 })
                 .collect();
             let projects_view = r.projects().read(cx);
