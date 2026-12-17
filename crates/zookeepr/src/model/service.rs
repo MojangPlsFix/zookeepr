@@ -834,6 +834,9 @@ mod worktree_tests {
         assert!(contains(p, "/r", "/r/src"));
         assert!(!contains(p, "/r", "/rs"));
         assert!(!contains(p, "/r/src", "/r"));
+        // A relative side is never inside, whichever side it is.
+        assert!(!contains(p, "/r", "r/src"));
+        assert!(!contains(p, "r", "/r/src"));
         assert!(contains(p, "/", "/r"));
         assert!(contains(w, r"C:\", r"C:\r"));
         assert!(contains(w, r"C:\r", r"C:\r\src"));
