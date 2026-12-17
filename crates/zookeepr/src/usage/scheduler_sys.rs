@@ -73,7 +73,7 @@ impl Usage {
         }
     }
 
-    fn send(&self, msg: Msg) {
+    pub(super) fn send(&self, msg: Msg) {
         if let Some(tx) = &self.link.lock().unwrap_or_else(PoisonError::into_inner).tx {
             // A send fails only after the thread ended (shutdown).
             let _ = tx.send(msg);
@@ -101,7 +101,7 @@ impl Usage {
     /// Re-reads the credential files' signatures: a changed one drops that provider's reading and backoff. No
     /// fetch follows by itself.
     pub(super) fn check_credentials(&self) {
-        for implementation in &self.providers {
+        for implementation in self.providers() {
             let provider = implementation.provider();
             let signatures: Vec<_> = implementation
                 .credential_files()

@@ -135,6 +135,15 @@ fn only_registered_providers_are_scheduled() {
 }
 
 #[test]
+fn a_provider_registered_later_is_scheduled_from_then_on() {
+    let mut s = Scheduler::new(&[], UsageSwitches::default());
+    s.set_watched(true, T0);
+    assert!(s.due(T0 + S, &NONE).is_empty());
+    s.register(Provider::Copilot);
+    assert_eq!(s.due(T0 + S, &NONE), [Provider::Copilot]);
+}
+
+#[test]
 fn regular_cadence_15_min() {
     let mut sim = Sim::new(watched());
     sim.run_until(T0 + S + 60 * MIN);

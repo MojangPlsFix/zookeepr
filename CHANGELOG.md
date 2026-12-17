@@ -7,6 +7,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Usage: the daemon reads Claude, Codex and Copilot usage from its environment's own credentials while the app
+  shows and focuses that environment, following the per-provider `[usage]` switches; an isolated instance makes no
+  outbound call unless `ZOOKEEPR_ALLOW_NETWORK=1`.
+
 ### Changed
 
 - An agent's status glyph changes at most four times a second: a change after a quiet moment shows at once, those
