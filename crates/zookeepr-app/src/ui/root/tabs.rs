@@ -195,13 +195,6 @@ impl RootView {
         self.sync_spinner(window, cx);
     }
 
-    /// `tab.new` and `+`: a shell in the worktree a new tab belongs to.
-    fn new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(root) = self.new_tab_worktree(window, cx) {
-            self.open_tab(Some(&root), window, cx);
-        }
-    }
-
     /// The worktree path a new tab opens in (`Tree::new_tab_target`), made current. Without any worktree (no
     /// project yet) the add-project prompt opens instead, the empty state's one action (AC-STATE-02), and this is
     /// `None`. Every new tab goes through [`Self::start_tab`] or the chooser ([`Self::open_chooser`]), which ask

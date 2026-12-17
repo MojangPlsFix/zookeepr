@@ -8,12 +8,12 @@
 #   ci/agent.sh done SLOT         delete the worktree, its target/ and the slot's Windows clone (the branch stays
 #                                 until merged; `git branch -D agent/SLOT` after the merge)
 #   ci/agent.sh list              slots in use, their branch, size and changed files
-# Slots: s1..s10. TMPDIR lives beside the worktrees, not in one: tests that create git repos under TMPDIR must not
+# Slots: s1..s12. TMPDIR lives beside the worktrees, not in one: tests that create git repos under TMPDIR must not
 # find the worktree's repository above them.
 set -euo pipefail
 repo=$(git -C "$(dirname "$0")/.." rev-parse --show-toplevel)
 root=$(dirname "$repo")/zk-wt
-slots=(s1 s2 s3 s4 s5 s6 s7 s8 s9 s10)
+slots=(s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12)
 
 slot_ok() { [[ " ${slots[*]} " == *" $1 "* ]] || { echo "agent: slot must be one of ${slots[*]}" >&2; exit 64; }; }
 
@@ -43,7 +43,7 @@ export WIN_CLONE='C:\\dev\\zk-$slot' WIN_BARE='C:\\dev\\zk-$slot.git'
 # The shared sccache server keeps the TMPDIR of whoever starts it: start it from a directory no slot deletes, and
 # never let it idle out (a compile in a slot would restart it with the TMPDIR of that slot, which done deletes).
 mkdir -p '$root/.tmp/sccache' && SCCACHE_IDLE_TIMEOUT=0 TMPDIR='$root/.tmp/sccache' "\${ZK_RUSTC_INNER:-true}" --start-server >/dev/null 2>&1 || true
-export TMPDIR='$root/.tmp/$slot'
+export TMPDIR='$root/.tmp/$slot' SCCACHE_IDLE_TIMEOUT=0
 mkdir -p "\$TMPDIR"
 EOF
     ;;
@@ -56,6 +56,8 @@ done)
     fi
     git -C "$repo" worktree prune
     rm -rf "/mnt/c/dev/zk-$slot" "/mnt/c/dev/zk-$slot.git" "$root/.tmp/$slot"
+    # A shared sccache server may have been started from this slot's env: keep its TMPDIR existing (empty).
+    mkdir -p "$root/.tmp/$slot"
     echo "agent: slot $slot freed (branch agent/$slot kept)"
     ;;
 list)

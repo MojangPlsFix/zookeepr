@@ -208,6 +208,7 @@ fn start_threads(
             shared.hub.remove(id);
             // The app may be the one that left (EOF clears its `app.view`).
             shared.git.view_changed(&shared);
+            shared.usage_view_changed();
             tracing::debug!(client = id, "client disconnected");
         })
         .map(drop)
@@ -360,6 +361,7 @@ fn perform(id: ClientId, role: Option<Role>, action: Action, queue: &Arc<ClientQ
                 shared.terminals.seen(&terminal);
             }
             shared.git.view_changed(shared);
+            shared.usage_view_changed();
             reply(queue, done(request))
         }
         Action::Activate { id: request, target } => {

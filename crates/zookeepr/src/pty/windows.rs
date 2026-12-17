@@ -143,6 +143,8 @@ struct Shared {
     /// Kill-on-close: closing the last handle (this one, when the terminal and its threads are gone) kills
     /// whatever is still in it.
     job: OwnedHandle,
+    /// What the adoption warden put into `job` (pid, start time): their later children are strays too.
+    adopted: Mutex<Vec<(u32, u64)>>,
     /// Write end of the console's input pipe.
     input: OwnedHandle,
     /// Read end of the console's output pipe.
@@ -279,6 +281,7 @@ impl Pty {
             input: in_write,
             output: out_read,
             console,
+            adopted: Mutex::new(Vec::new()),
             cancelled: AtomicBool::new(false),
             state: Mutex::new(State::default()),
             changed: Condvar::new(),

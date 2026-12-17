@@ -5,8 +5,11 @@
 //! Pure parts: [`time`] (timestamp and countdown helpers), [`merge`] (how readings combine and go stale),
 //! [`statusline`] (the Claude post to a reading), [`manual`] (the manual reload decision), [`state`] (the held
 //! readings and backoff), [`store`] (the `usage.json` shape and its debounce), [`http`] (the transport contract and
-//! limits) and [`creds`] (the credential watch and auth hold). IO: [`shell`], `http_sys`, `creds_sys`.
+//! limits), [`creds`] (the credential watch and auth hold) and [`scheduler`] (what to fetch and when). IO: [`shell`],
+//! `scheduler_sys` (the scheduler thread), `http_sys`, `creds_sys`.
 
+pub mod copilot;
+mod copilot_sys;
 pub mod creds;
 mod creds_sys;
 pub mod http;
@@ -14,12 +17,14 @@ mod http_sys;
 pub mod manual;
 pub mod merge;
 pub mod provider;
+pub mod scheduler;
 pub mod shell;
 pub mod state;
 pub mod statusline;
 pub mod store;
 pub mod time;
 
+pub use copilot_sys::provider as copilot_provider;
 pub use creds_sys::{fingerprinter, signature_of};
 pub use http_sys::UreqTransport;
 pub use shell::{Committer, Host, Usage};

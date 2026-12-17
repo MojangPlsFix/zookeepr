@@ -2,7 +2,7 @@
 //! M3.U11, M3.U13): filling the lists from every environment the rail shows, laying the sections out each frame,
 //! persisting the splitter caps, and jumping to a session.
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use gpui::{AppContext as _, Context, Entity, MouseButton, MouseMoveEvent, Subscription, Task, Window};
 
@@ -70,12 +70,6 @@ impl Lists {
     }
 }
 
-fn unix_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
-}
-
 impl RootView {
     /// The window-bound subscriptions: the lists' events, and the minute tick following window focus.
     pub(super) fn lists_subscriptions(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<Subscription> {
@@ -96,13 +90,13 @@ impl RootView {
             self.lists.tick = None;
             return;
         }
-        let model = self.lists.model.clone();
-        model.update(cx, |m, cx| m.tick(unix_ms(), cx));
+        let (model, clock) = (self.lists.model.clone(), self.clock.clone());
+        model.update(cx, |m, cx| m.tick(clock.unix_ms(), cx));
         let model = model.downgrade();
         self.lists.tick = Some(cx.spawn(async move |_, cx| {
             loop {
                 cx.background_executor().timer(TICK).await;
-                if model.update(cx, |m, cx| m.tick(unix_ms(), cx)).is_err() {
+                if model.update(cx, |m, cx| m.tick(clock.unix_ms(), cx)).is_err() {
                     break;
                 }
             }
@@ -146,9 +140,8 @@ impl RootView {
             .as_ref()
             .map(|s| s.env().spec.id.clone())
             .unwrap_or_default();
-        self.lists
-            .model
-            .update(cx, |m, cx| m.set(all, &selected, unix_ms(), cx));
+        let now = self.clock.unix_ms();
+        self.lists.model.update(cx, |m, cx| m.set(all, &selected, now, cx));
     }
 
     /// Lays the sections out for this frame: the panel below the head and the filter in a window `height` px tall.
@@ -231,7 +224,7 @@ impl RootView {
     }
 
     fn open_sessions(&mut self, rows: &[&Session], window: &mut Window, cx: &mut Context<Self>) {
-        let go_to = GoToSession::new(rows, unix_ms());
+        let go_to = GoToSession::new(rows, self.clock.unix_ms());
         self.open_palette(Palette::open(Mode::GoToSession, go_to.items()), window, cx);
         self.lists.go_to = Some(go_to);
     }
