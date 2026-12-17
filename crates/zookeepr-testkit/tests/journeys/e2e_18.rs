@@ -273,8 +273,10 @@ zk_journey! {
         j.step("a close dialog, then its tab closes under it: the dialog goes", &["AC-MODAL-28"], || {
             app.keys_for("tab.close");
             dialog(&mut app, "Close a working agent?");
-            ok(&t.a, &["terminal", "close", &tab_a]);
-            app.wait(json!({"path": "$.tabs", "len": 0}));
+            ok(&t.a, &["terminal", "close", &tab_a, "--force"]);
+            until(&mut app, "the agent's tab leaves the strip", |state| {
+                (!state["facts"]["strip"].as_array()?.contains(&json!(tab_a))).then_some(())
+            });
             app.wait(json!({"path": "$.dialog", "exists": false}));
         });
     }
