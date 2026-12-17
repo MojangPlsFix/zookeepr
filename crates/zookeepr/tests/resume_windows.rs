@@ -3,8 +3,6 @@
 //! helpers come from `just e2e-build`.
 #![cfg(all(feature = "test-hooks", windows))]
 
-use std::fs;
-
 use serde_json::Value;
 use zookeepr_testkit::{Instance, PATIENCE, procs, wait_for};
 
@@ -28,7 +26,7 @@ fn no_duplicate_after_daemon_kill() {
     inst.fake().script("hold.zkfake", "print ready\nwait ctl\n");
     inst.start_daemon_direct();
     let cwd = inst.path("src/w");
-    fs::create_dir_all(&cwd).unwrap();
+    inst.add_folder(&cwd);
     let cwd = cwd.to_string_lossy().into_owned();
     let r = inst
         .cli()

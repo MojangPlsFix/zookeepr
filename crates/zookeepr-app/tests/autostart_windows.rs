@@ -23,6 +23,7 @@ fn query(program: &str, args: &[&str]) -> String {
 #[test]
 fn only_app_run_entry() {
     let inst = Instance::builder().build();
+    inst.project();
     let pwsh = pwsh();
     let created = inst
         .cli()

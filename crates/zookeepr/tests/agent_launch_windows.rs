@@ -47,7 +47,7 @@ fn daemon_pid(inst: &Instance) -> u64 {
 
 fn cwd(inst: &Instance) -> String {
     let dir = inst.path("src/w");
-    fs::create_dir_all(&dir).unwrap();
+    inst.add_folder(&dir);
     dir.to_string_lossy().into_owned()
 }
 
