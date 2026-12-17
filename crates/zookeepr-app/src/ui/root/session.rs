@@ -390,7 +390,7 @@ impl RootView {
                     self.refresh_chooser(cx);
                 }
             }
-            Update::StatusDue(due) => self.arm_status_release(env, due, window, cx),
+            Update::StatusDue(due) => self.arm_status_release(env, due, cx),
             Update::Terminals => {
                 close_exited(s, env);
                 self.lists_changed(env, false, cx);
