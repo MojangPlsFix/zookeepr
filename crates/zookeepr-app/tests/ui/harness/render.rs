@@ -127,7 +127,13 @@ pub struct Driver {
     pub core: Option<super::fake_core::Connected>,
 }
 
-/// Creates the deterministic context: embedded fonts only, a missing-glyph sink, and the backend's renderer.
+/// The fixtures' `[clock] now`: 2026-12-13T14:32:00Z.
+pub fn fixture_now() -> std::time::SystemTime {
+    std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_797_172_320)
+}
+
+/// Creates the deterministic context: embedded fonts only, a missing-glyph sink, the backend's renderer and the
+/// app clock at [`fixture_now`].
 pub fn new_context(backend: Backend) -> (HeadlessAppContext, Rc<RefCell<Vec<String>>>) {
     logger::init();
     let set: Vec<&str> = PINNED_ENV
@@ -157,6 +163,11 @@ pub fn new_context(backend: Backend) -> (HeadlessAppContext, Rc<RefCell<Vec<Stri
     let sink = missing.clone();
     cx.update(move |cx: &mut App| {
         cx.set_global(super::text::TextLog(recorder));
+        // The app's injected clock starts at the fixtures' `[clock] now`, so every age reads as in FIXTURES.
+        assert!(
+            zookeepr_app::ui::clock::WallClock::set_test_now(cx, fixture_now()),
+            "the harness runs on the test dispatcher"
+        );
         cx.text_system()
             .add_fonts(super::fonts::embedded())
             .unwrap_or_else(|e| panic!("embedded fonts: {e}"));

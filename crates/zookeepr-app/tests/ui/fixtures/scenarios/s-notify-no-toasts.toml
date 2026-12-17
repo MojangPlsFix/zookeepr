@@ -1,0 +1,14 @@
+# docs/ui/FIXTURES.md §7.4 `s-notify-no-toasts`: s-notify's window, deltas and `[[timeline]]` with
+# `[app] os_toasts = false`. No toast at any step; the title counts are s-notify's (AC-TRAY-16).
+id = "s-notify-no-toasts"
+available = "M3"
+base = "s-notify"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]
+
+[app]
+os_toasts = false
+
+[expect]
+toasts = 0

@@ -253,3 +253,24 @@ fn ac_pal_22_f3_palette_golden() {
         },
     );
 }
+
+/// AC-PAL-23: the `f3-go-to-session` frame (the session rows for the query `plan`, the first selected) against its
+/// approved baseline; advisory until the baseline is approved.
+#[test]
+fn ac_pal_23_f3_go_to_session_golden() {
+    case(
+        "ac_pal_23_f3_go_to_session_golden",
+        Some("AC-PAL-23"),
+        "f3-go-to-session",
+        "golden",
+        || {
+            let shot = Scenario::new("f3-go-to-session").render();
+            assert!(
+                rows(&shot).iter().any(|row| row.starts_with("session:")),
+                "session rows are what the golden shows: {:?}",
+                rows(&shot)
+            );
+            shot.golden();
+        },
+    );
+}

@@ -63,7 +63,8 @@ pub struct Session {
     pub status: Option<TabStatus>,
     /// The sanitized agent message (AC-PANEL-23).
     pub msg: Option<String>,
-    /// The last status change (Unix ms), when there is a status record.
+    /// The last status change (Unix ms) when there is a status record, else the terminal's last activity (its last
+    /// PTY output, else its start): what a shell row's time reads (`TerminalInfo::last_active_ms`).
     pub since_ms: Option<u64>,
 }
 
@@ -152,7 +153,7 @@ fn session(env: &EnvLists<'_>, t: &TerminalInfo, place: Option<(&ProjectView, &W
             .and_then(|v| v.status.msg.as_deref())
             .map(status::sanitize_msg)
             .filter(|msg| !msg.is_empty()),
-        since_ms: view.map(|v| v.status.since_ms),
+        since_ms: view.map(|v| v.status.since_ms).or(t.last_active_ms),
     }
 }
 

@@ -4,8 +4,33 @@
 //! verbs first (AC-COPY-03), placeholders (AC-COPY-08), one state per full frame (AC-COPY-11) and an unmarked
 //! normal state (AC-COPY-12).
 
+use std::time::{Duration, UNIX_EPOCH};
+
+use gpui::AppContext as _;
+use zookeepr_app::{
+    ui::{
+        agents::{AgentsView, PanelAgents},
+        clock::WallClock,
+        palette::PaletteView,
+    },
+    vm::{
+        agents::{Session, agents, by_recency},
+        metrics::ZoomStep,
+        palette::{Mode, Palette, PaletteItem},
+        sections::Caps,
+        session::{item as session_item, rank},
+        tabs::{Harness, TabStatus},
+    },
+};
+
 use crate::harness::{
-    Scenario, Spec, case, fake_core::try_real_id, fixture_data::ScenarioData, mockups, render::Shot, ui_dir,
+    Backend, Scenario, Spec, case,
+    fake_core::try_real_id,
+    fixture_data::ScenarioData,
+    mockups,
+    render::{Driver, Shot, new_context},
+    scenario::Fixture,
+    ui_dir,
 };
 
 fn copy(key: &str) -> String {
@@ -676,6 +701,229 @@ fn ac_copy_12_normal_state_is_unmarked() {
                 }
             }
             assert!(bad.is_empty(), "marked normal state (AC-COPY-12): {bad:#?}");
+        },
+    );
+}
+
+/// A painted word that is a relative time (`2m`, `1d`, `1w`).
+fn is_age(word: &str) -> bool {
+    word.strip_suffix(['m', 'h', 'd', 'w', 'y'])
+        .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+}
+
+/// The relative times painted in a frame, in paint order.
+fn ages(dump: &crate::harness::text::TextDump) -> Vec<String> {
+    dump.flow()
+        .into_iter()
+        .flat_map(|line| line.split_whitespace().map(str::to_owned).collect::<Vec<_>>())
+        .filter(|word| is_age(word))
+        .collect()
+}
+
+/// The sessions (`vm::agents::Session`) of data base `base` (`base-c3`, `base-f3`), every environment, from its
+/// projects, worktrees and tabs with the fixture's own `since`; and the base's fixed clock in Unix ms.
+fn fixture_sessions(base: &str) -> (Vec<Session>, u64) {
+    let text = std::fs::read_to_string(ui_dir().join("fixtures").join(format!("{base}.toml"))).expect("base file");
+    let table: toml::Table = toml::from_str(&text).expect("base toml");
+    let rows = |key: &str| table[key].as_array().cloned().unwrap_or_default();
+    let field = |row: &toml::Value, key: &str| row.get(key).and_then(toml::Value::as_str).map(str::to_owned);
+    let stamp = |s: &str| minutes(s).expect("an RFC 3339 stamp") as u64 * 60_000;
+    let now = stamp(table["clock"]["now"].as_str().expect("[clock] now"));
+    let (projects, worktrees) = (rows("project"), rows("worktree"));
+    let sessions = rows("tab")
+        .iter()
+        .map(|tab| {
+            let id = |key: &str| field(tab, key).expect("a tab field");
+            let worktree = worktrees
+                .iter()
+                .find(|w| field(w, "id") == Some(id("worktree")))
+                .expect("the tab's worktree");
+            let project = projects
+                .iter()
+                .find(|p| field(p, "id") == field(worktree, "project"))
+                .expect("the worktree's project");
+            let env = field(project, "env").expect("project env");
+            let status = field(tab, "status").map(|word| match word.as_str() {
+                "working" => TabStatus::Working,
+                "blocked" => TabStatus::Blocked,
+                "done" => TabStatus::Done,
+                "idle" => TabStatus::Idle,
+                "error" => TabStatus::Error,
+                other => panic!("{base}: unknown status {other}"),
+            });
+            Session {
+                env_label: match env.strip_prefix("wsl:") {
+                    Some(distro) => format!("WSL · {distro}"),
+                    None => "Windows".to_owned(),
+                },
+                env,
+                stale: false,
+                project: field(project, "id"),
+                project_name: field(project, "name"),
+                worktree: field(worktree, "id"),
+                worktree_name: field(worktree, "name").expect("worktree name"),
+                label: field(worktree, "name").expect("worktree name"),
+                tab: id("id"),
+                title: id("title"),
+                harness: Harness::from_id(&id("harness")).expect("a harness"),
+                agent: id("kind") == "agent",
+                status,
+                msg: field(tab, "msg"),
+                since_ms: field(tab, "since")
+                    .or_else(|| field(tab, "last_active"))
+                    .map(|since| stamp(&since)),
+            }
+        })
+        .collect();
+    (sessions, now)
+}
+
+/// Sets the app clock (`ui::clock::WallClock`, the injected clock the lists read) to `at_ms` and returns what it
+/// reads.
+fn fixed_now(cx: &gpui::App, at_ms: u64) -> u64 {
+    assert!(
+        WallClock::set_test_now(cx, UNIX_EPOCH + Duration::from_millis(at_ms)),
+        "the harness runs on the test dispatcher"
+    );
+    WallClock::of(cx).unix_ms()
+}
+
+/// The text dump of a window painting `build`'s view alone, as the harness paints a list of the app.
+fn dump_of<V: gpui::Render + 'static>(
+    scenario: &str,
+    build: impl FnOnce(&mut gpui::Window, &mut gpui::App) -> gpui::Entity<V>,
+) -> crate::harness::text::TextDump {
+    const WINDOW: (f32, f32) = (1280.0, 800.0);
+    let backend = Backend::NoGpu;
+    let (mut cx, missing) = new_context(backend);
+    let notifies = std::rc::Rc::new(std::cell::Cell::new(0));
+    let window = Driver::open_view(&mut cx, WINDOW, notifies.clone(), build);
+    let fixture = Fixture {
+        id: scenario.into(),
+        available: "M3".into(),
+        base: None,
+        scene: "lists".into(),
+        size: Some([WINDOW.0, WINDOW.1]),
+        scales: vec![1.0],
+        clock: String::new(),
+        step: Vec::new(),
+    };
+    let mut driver = Driver::from_parts(cx, window, backend, &fixture, 1.0, WINDOW, missing, notifies);
+    driver.capture();
+    driver.text_dump()
+}
+
+/// AC-COPY-09: relative times read the fixed clock (`2026-12-13T14:32`). The Agents list of `c3-main` shows its
+/// agents' times `2m`, `11m`, `4m`, `38m`, `2h` against their fixture `since`; the Go to session rows of
+/// `f3-go-to-session` (query `plan`) `2m`, `6m`, `25m` and, for the shell `nvim docs/PLAN.md`, `1d` (its
+/// `last_active`); `f3-reuse` paints `5d` and `1w` from the branches' commit dates. The `2d` the criterion lists
+/// for `f3-reuse` is the row `origin/hotfix/login-fix` of `f3-new-worktree` (`f3-reuse`'s query does not match it).
+///
+/// The two lists are fed the fixture's sessions at the fixed clock: FakeCore's real core stamps a status when the
+/// program reports it, so through the root every agent reads `0m`. The branch ages are the root's.
+#[test]
+fn ac_copy_09_a_agent_and_session_times_from_the_fixed_clock() {
+    case(
+        "ac_copy_09_a_agent_and_session_times_from_the_fixed_clock",
+        Some("AC-COPY-09"),
+        "c3-main",
+        "text",
+        || {
+            // c3-main: the Agents list of the selected environment, in the list's stable order.
+            let (sessions, now) = fixture_sessions("base-c3");
+            let ubuntu: Vec<Session> = sessions.into_iter().filter(|s| s.env == "wsl:Ubuntu").collect();
+            let dump = dump_of("c3-main", |_, cx| {
+                let now = fixed_now(cx, now);
+                let model = cx.new(|_| PanelAgents::default());
+                model.update(cx, |m, cx| {
+                    m.set(ubuntu.clone(), "wsl:Ubuntu", now, cx);
+                    m.compute(ZoomStep::DEFAULT, 700.0, 700.0, Caps::default());
+                });
+                cx.new(|cx| AgentsView::new(model, cx))
+            });
+            let age_of = |tab: &str| {
+                match tab {
+                    "t_update_ui_plan" => "2m",
+                    "t_login_codex" => "11m",
+                    "t_herdr_omp" => "4m",
+                    "t_zk_codex" => "38m",
+                    "t_dot_pi" => "2h",
+                    other => panic!("c3-main: no expected time for {other}"),
+                }
+                .to_owned()
+            };
+            let listed: Vec<String> = agents(&ubuntu).iter().map(|s| age_of(&s.tab)).collect();
+            assert_eq!(ages(&dump), listed, "c3-main Agents list: {:?}", dump.flow());
+            let mut set = listed.clone();
+            set.sort();
+            assert_eq!(set, ["11m", "2h", "2m", "38m", "4m"]);
+
+            // f3-go-to-session: the rows the query `plan` leaves, most recent first.
+            let (sessions, now) = fixture_sessions("base-f3");
+            let go_to = |now: u64| -> Vec<PaletteItem> {
+                let items: Vec<PaletteItem> = by_recency(&sessions).iter().map(|s| session_item(s, now)).collect();
+                rank("plan", &items).iter().map(|r| items[r.index].clone()).collect()
+            };
+            let titles: Vec<String> = go_to(now).iter().map(|i| i.title.to_string()).collect();
+            assert_eq!(
+                titles,
+                [
+                    "Update PLAN.md",
+                    "Plan split-pane layout",
+                    "Upgrade to 1.21.4",
+                    "nvim docs/PLAN.md"
+                ],
+                "the rows of f3-go-to-session"
+            );
+            let dump = dump_of("f3-go-to-session", |_, cx| {
+                let rows = go_to(fixed_now(cx, now));
+                cx.new(|cx| PaletteView::new(Palette::open(Mode::GoToSession, rows), cx))
+            });
+            assert_eq!(
+                ages(&dump),
+                ["2m", "6m", "25m", "1d"],
+                "f3-go-to-session: {:?}",
+                dump.flow()
+            );
+        },
+    );
+}
+
+/// The relative times of `scenario`'s rows through the root, minus `0m`: its Agents list behind the palette reads
+/// `0m`, as the real core stamped those statuses when they were seeded.
+fn branch_ages(scenario: &str) -> Vec<String> {
+    let shot = Scenario::new(scenario).render();
+    let mut ages = ages(shot.text());
+    ages.retain(|age| age != "0m");
+    ages
+}
+
+/// AC-COPY-09 through the root: the branch rows of `f3-reuse` read `5d` and `1w`, from the branches' commit dates
+/// against the fixed clock.
+#[test]
+fn ac_copy_09_b_f3_reuse_branch_ages() {
+    case(
+        "ac_copy_09_b_f3_reuse_branch_ages",
+        Some("AC-COPY-09"),
+        "f3-reuse",
+        "text",
+        || {
+            assert_eq!(branch_ages("f3-reuse"), ["5d", "1w"]);
+        },
+    );
+}
+
+/// AC-COPY-09 through the root: `origin/hotfix/login-fix` of `f3-new-worktree` reads `2d` (the criterion lists it
+/// under `f3-reuse`, whose query does not match that branch).
+#[test]
+fn ac_copy_09_c_f3_new_worktree_branch_age() {
+    case(
+        "ac_copy_09_c_f3_new_worktree_branch_age",
+        Some("AC-COPY-09"),
+        "f3-new-worktree",
+        "text",
+        || {
+            assert!(branch_ages("f3-new-worktree").contains(&"2d".to_owned()));
         },
     );
 }

@@ -85,7 +85,11 @@ fn f3() -> Vec<crate::vm::agents::Session> {
             "codex",
             Some(("done", 4, "Tests pass, ready for review")),
         ),
-        tab(UB, "t_zknvim", "/src/zookeepr", "nvim docs/PLAN.md", "shell", None),
+        TerminalInfo {
+            // base-f3 `last_active` 2026-12-12T14:32: a day before the clock.
+            last_active_ms: Some(NOW - 24 * 60 * MIN),
+            ..tab(UB, "t_zknvim", "/src/zookeepr", "nvim docs/PLAN.md", "shell", None)
+        },
         tab(
             UB,
             "t_herdromp",
@@ -168,7 +172,7 @@ fn ac_pal_15_rows_span_environments_and_read_two_lines() {
         windows.second.as_ref().unwrap().text,
         "Windows › mc-modpack › main · Writing the upgrade plan to NOTES.md"
     );
-    // A shell: no glyph, the shell icon, no message, no time.
+    // A shell: no glyph, the shell icon, no message; its time is its last activity (AC-COPY-09).
     let shell = p.items().iter().find(|i| i.title == "nvim docs/PLAN.md").unwrap();
     assert_eq!(
         shell.lead,
@@ -179,8 +183,11 @@ fn ac_pal_15_rows_span_environments_and_read_two_lines() {
     );
     assert_eq!(
         (shell.second.as_ref().unwrap().text.as_ref(), shell.end.as_deref()),
-        ("WSL · Ubuntu › zookeepr › main", None)
+        ("WSL · Ubuntu › zookeepr › main", Some("1d"))
     );
+    // A shell without a recorded activity (a daemon that predates the field) has no time.
+    let silent = p.items().iter().find(|i| i.title == "cargo watch").unwrap();
+    assert_eq!(silent.end, None);
     // Keys resolve to their environment, project, worktree and tab.
     let target = jump.resolve(&first.id).unwrap();
     assert_eq!(

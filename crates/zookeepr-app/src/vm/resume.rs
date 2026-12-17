@@ -119,6 +119,7 @@ mod tests {
             foreground: None,
             status: None,
             state: None,
+            last_active_ms: None,
         }
     }
 
