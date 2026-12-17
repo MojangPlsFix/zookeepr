@@ -56,7 +56,9 @@ Rules for contributors and coding agents working on zookeepr.
 - Parallel agents each get a worktree slot (`ci/agent.sh new|env|done s1…s8`): their own checkout and `target/`, so
   no agent builds a peer's half-written edit or waits on another build's cargo lock. Dependencies come from the shared
   sccache, `CARGO_BUILD_JOBS`/`NEXTEST_TEST_THREADS` keep the machine responsive, and the agent commits to
-  `agent/<slot>` (never pushes); the orchestrator merges and runs `ci/agent.sh done <slot>`.
+  `agent/<slot>` (never pushes); the orchestrator merges and runs `ci/agent.sh done <slot>`. File tools (read/edit/
+  write) resolve relative paths against the main checkout, not the slot: always pass absolute paths under
+  `../zk-wt/<slot>/`.
 - Mutation scratch goes in `TMPDIR=$PWD/target/mutants-tmp-<name>` and outputs in `target/mutants-<name>`; delete both
   once the result is reported.
 - `just gc` removes every mutation tree and agent target under `target/` and every `C:\dev\zk-*`; run it after each
