@@ -10,8 +10,9 @@ use std::time::Duration;
 
 use std::process::ExitCode;
 
-use zookeepr::ipc::bridge::{finish, pump, run};
+use zookeepr::ipc::bridge::{finish, pump, relay, run};
 use zookeepr::ipc::bridge_plan::Verdict;
+use zookeepr_proto::error::{ErrorBody, ErrorCode};
 
 const PATIENCE: Duration = Duration::from_secs(10);
 
@@ -193,6 +194,81 @@ fn a_dead_daemon_under_a_write_is_a_close() {
     drop(daemon);
     let _ = app_in.write_all(b"request");
     assert_eq!(verdict.join().expect("pump"), Verdict::Closed);
+    assert_eq!(read_to_end(&mut app_out), b"");
+}
+
+/// A killed core's listener queued the connect, then reset it without a byte: the next connection gets what the
+/// app sent on the dead one and serves it; the app sees only the new core's answer.
+#[test]
+fn a_core_that_closes_unanswered_is_replaced_and_gets_the_bytes_again() {
+    let (mut app_in, stdin) = pair();
+    let (stdout, mut app_out) = pair();
+    let (mut corpse, sock) = pair();
+    let (mut core, next) = pair();
+    let mut next = Some(next);
+    let verdict = thread::spawn(move || relay(stdin, stdout, sock, move || next.take().map(Ok)));
+    app_in.write_all(b"hello").expect("app writes");
+    assert_eq!(read_exact_len(&mut corpse, 5), b"hello");
+    drop(corpse);
+    assert_eq!(
+        read_exact_len(&mut core, 5),
+        b"hello",
+        "sent again on the new connection"
+    );
+    core.write_all(b"welcome").expect("core answers");
+    assert_eq!(read_exact_len(&mut app_out, 7), b"welcome");
+    app_in.write_all(b"req").expect("app writes");
+    assert_eq!(read_exact_len(&mut core, 3), b"req", "answered: nothing is sent twice");
+    drop(core);
+    assert_eq!(
+        verdict.join().expect("relay"),
+        Verdict::Closed,
+        "an answered core's close ends the bridge"
+    );
+    assert_eq!(read_to_end(&mut app_out), b"");
+}
+
+/// One byte from the core and the connection is served: its close ends the bridge, nothing is launched again and
+/// nothing is sent twice.
+#[test]
+fn a_core_that_answered_one_byte_is_never_relaunched_or_replayed() {
+    let (mut app_in, stdin) = pair();
+    let (stdout, mut app_out) = pair();
+    let (mut core, sock) = pair();
+    let relaunched = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let asked = std::sync::Arc::clone(&relaunched);
+    let verdict = thread::spawn(move || {
+        relay(stdin, stdout, sock, move || {
+            asked.store(true, std::sync::atomic::Ordering::SeqCst);
+            None
+        })
+    });
+    app_in.write_all(b"hello").expect("app writes");
+    assert_eq!(read_exact_len(&mut core, 5), b"hello");
+    core.write_all(b"w").expect("core answers one byte");
+    assert_eq!(read_exact_len(&mut app_out, 1), b"w");
+    drop(core);
+    assert_eq!(verdict.join().expect("relay"), Verdict::Closed);
+    assert!(
+        !relaunched.load(std::sync::atomic::Ordering::SeqCst),
+        "an answered core is never replaced"
+    );
+    assert_eq!(read_to_end(&mut app_out), b"");
+}
+
+#[test]
+fn an_unanswered_close_the_launcher_cannot_replace_fails_with_its_error() {
+    let (_app_in, stdin) = pair();
+    let (stdout, mut app_out) = pair();
+    let (corpse, sock) = pair();
+    let body = ErrorBody::new(
+        ErrorCode::Unavailable,
+        "the core did not answer within 15 s of its start",
+    );
+    let failure = body.clone();
+    let verdict = thread::spawn(move || relay(stdin, stdout, sock, move || Some(Err(failure.clone()))));
+    drop(corpse);
+    assert_eq!(verdict.join().expect("relay"), Verdict::Unreachable(body));
     assert_eq!(read_to_end(&mut app_out), b"");
 }
 

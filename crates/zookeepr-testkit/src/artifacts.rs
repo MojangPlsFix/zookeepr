@@ -9,6 +9,7 @@ use crate::instance::TestHome;
 /// Whether a state-dir file is collected: logs, the JSON state with its backups and quarantined copies.
 pub fn wanted_state_file(name: &str) -> bool {
     name.starts_with("core.log")
+        || name.starts_with("app.log")
         || ["core.json", "workspace.json", "usage.json", "ui.json", "config.toml"]
             .iter()
             .any(|base| {
@@ -166,6 +167,8 @@ mod tests {
         for name in [
             "core.log",
             "core.log.1",
+            "app.log",
+            "app.log.1",
             "core.json",
             "workspace.json",
             "workspace.json.bak",

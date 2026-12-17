@@ -304,7 +304,7 @@ All exist only with the cargo feature `test-hooks`, which release builds never e
 Each test owns `target/e2e-artifacts/<binary>/<test>/<seed>/`. It is filled when the test fails (a panic hook plus `Drop` checking `thread::panicking()`), or always with `ZOOKEEPR_TEST_KEEP_ARTIFACTS=1`.
 - **`summary.md`**: failing step, its AC ids, seed, the reproduce command (`just e2e E2E-04 --seed 9137`), the last 50 lines of every `core.log`, and the leak-check result.
 - **Daemon state per instance:** `core.log` (+ the rotated file), `core.json`, `workspace.json` (+ `.bak` and any `*.corrupt-*`), `usage.json`, `http-requests.jsonl`, `test/fs-audit/` (strace logs).
-- **App state:** `ui.json`, `envs/*.json`, `config.toml`, the `AppDriver` control transcript, `query` snapshots at each step and at failure, `platform_log` (toasts, tray, autostart), and screenshots `shot-<step>.png` on gpu backends.
+- **App state:** `app.log` (+ the rotated file, with each bridge's stderr), `ui.json`, `envs/*.json`, `config.toml`, the `AppDriver` control transcript, `query` snapshots at each step and at failure, `platform_log` (toasts, tray, autostart), and screenshots `shot-<step>.png` on gpu backends.
 - **PTY transcripts:**
   - every attach stream the test or the app opened, as raw `t_<id>.vt` (the last 4 MiB) plus `t_<id>.paint-<n>.vt`;
   - the final `test.screen_dump` as `t_<id>.screen.txt`;
