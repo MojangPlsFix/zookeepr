@@ -12,12 +12,11 @@
     reason = "span lists (mono, muted, matched) often hold one range"
 )]
 
-use crate::vm::palette::{Group, Lead, PaletteItem};
+use crate::{
+    icons::Icon,
+    vm::palette::{Group, Lead, PaletteItem},
+};
 
-/// `icons.add`: the Create rows.
-pub const ADD_ICON: char = '\u{ea60}';
-/// `icons.branch`: branch and ref rows.
-pub const BRANCH_ICON: char = '\u{f418}';
 /// `copy.open_worktree_end`.
 pub const OPEN_WORKTREE: &str = "Open worktree";
 
@@ -161,7 +160,7 @@ fn branch_item(branch: &Branch, key: &str) -> PaletteItem {
     let group = if branch.remote { Group::Remote } else { Group::Local };
     let item = PaletteItem::new(format!("{key}:{}", branch.name), branch.name.clone())
         .group(group)
-        .lead(Lead::Icon(BRANCH_ICON))
+        .lead(Lead::Icon(Icon::Branch))
         .mono(vec![0..branch.name.len()]);
     match (&branch.checkout, &branch.end) {
         (
@@ -210,7 +209,7 @@ pub fn name_items(source: &Source, query: &str) -> Vec<PaletteItem> {
         items.push(
             PaletteItem::new(format!("create:{name}"), title)
                 .group(Group::Choices)
-                .lead(Lead::Icon(ADD_ICON))
+                .lead(Lead::Icon(Icon::Add))
                 .mono(mono)
                 .second(path, vec![0..path_len])
                 .fixed(),
@@ -218,7 +217,7 @@ pub fn name_items(source: &Source, query: &str) -> Vec<PaletteItem> {
         items.push(
             PaletteItem::new(format!("create_from:{name}"), format!("{CREATE}{name}{FROM_ELLIPSIS}"))
                 .group(Group::Choices)
-                .lead(Lead::Icon(ADD_ICON))
+                .lead(Lead::Icon(Icon::Add))
                 .mono(vec![named])
                 .fixed(),
         );
@@ -239,7 +238,7 @@ pub fn from_items(source: &Source) -> Vec<PaletteItem> {
     let base = source.base.as_ref().map(|base| {
         PaletteItem::new(format!("ref:{base}"), base.clone())
             .group(Group::Choices)
-            .lead(Lead::Icon(BRANCH_ICON))
+            .lead(Lead::Icon(Icon::Branch))
             .mono(vec![0..base.len()])
     });
     base.into_iter()
@@ -405,7 +404,7 @@ mod tests {
         let create = row(&p, "create:login-fix");
         assert_eq!(create.title, "Create branch login-fix from origin/main");
         assert_eq!(create.mono, [14..23, 29..40]);
-        assert_eq!(create.lead, Lead::Icon(ADD_ICON));
+        assert_eq!(create.lead, Lead::Icon(Icon::Add));
         assert_eq!(
             create.second,
             Some(Line {
@@ -426,7 +425,7 @@ mod tests {
         let firefox = row(&p, "branch:fix/login-firefox");
         assert_eq!(
             (firefox.group, firefox.lead, firefox.mono.clone()),
-            (Group::Local, Lead::Icon(BRANCH_ICON), vec![0..17])
+            (Group::Local, Lead::Icon(Icon::Branch), vec![0..17])
         );
         assert_eq!(firefox.end.as_deref(), Some(OPEN_WORKTREE));
         assert_eq!(

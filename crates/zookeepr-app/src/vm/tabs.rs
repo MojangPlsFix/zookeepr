@@ -11,6 +11,7 @@
 
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::icons::Icon;
 use crate::vm::rail::{Tone, Tooltip};
 
 // Metrics (`ui-spec [metrics.strip]`, `[metrics]`, `[limits]`; logical px at scale 1).
@@ -43,15 +44,6 @@ pub const TITLE_SIZE: f32 = 13.0;
 pub const TITLE_MAX_CHARS: usize = 40;
 /// The drag gap kept free when tabs overflow, so a custom-chrome window can always be moved: one caption button.
 pub const MIN_DRAG_GAP: f32 = CAPTION_BUTTON_WIDTH;
-
-// Glyphs (`ui-spec [icons]`, Symbols Nerd Font Mono).
-
-pub const CLOSE_GLYPH: char = '\u{ea76}';
-pub const ADD_GLYPH: char = '\u{ea60}';
-pub const MINIMIZE_GLYPH: char = '\u{eaba}';
-pub const MAXIMIZE_GLYPH: char = '\u{eab9}';
-pub const WINDOW_CLOSE_GLYPH: char = '\u{eab8}';
-pub const PANEL_TOGGLE_GLYPH: char = '\u{ebf3}';
 
 // Copy (`ui-spec [copy]`).
 
@@ -101,14 +93,14 @@ impl Harness {
         Harness::ALL.into_iter().find(|h| h.id() == id)
     }
 
-    /// `ui-spec [icons]`.
-    pub const fn glyph(self) -> char {
+    /// `ui-spec [icons]`: the asset keyed by the harness id.
+    pub const fn icon(self) -> Icon {
         match self {
-            Harness::Shell => '\u{ea85}',
-            Harness::Claude => '\u{ec82}',
-            Harness::Codex => '\u{ec81}',
-            Harness::Omp => '\u{f0400}',
-            Harness::Pi => '\u{f03ff}',
+            Harness::Shell => Icon::Shell,
+            Harness::Claude => Icon::Claude,
+            Harness::Codex => Icon::Codex,
+            Harness::Omp => Icon::Omp,
+            Harness::Pi => Icon::Pi,
         }
     }
 

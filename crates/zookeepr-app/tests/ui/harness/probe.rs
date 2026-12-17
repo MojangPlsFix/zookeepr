@@ -1,13 +1,14 @@
 //! The `probe` method (TEST-PLAN §3.1): exact token colours at solid fill interiors, hairlines with the
 //! `metrics.hairline_snap` rule, and anti-aliased text/glyph colour checked against a calibration raster.
 
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, collections::BTreeMap, rc::Rc};
 
 use gpui::{
     AppContext as _, Context, Font, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Window, div,
-    px, rgb,
+    px, rgb, svg,
 };
 use image::RgbaImage;
+use zookeepr_app::icons::Icon;
 
 use super::{
     ids::Rect,
@@ -237,6 +238,67 @@ impl Shot {
     }
 
     /// The glyph in `region` has `token` ink and its mask matches the calibration raster (IoU ≥ 0.9).
+    /// The most common colour of the 1 px ring just outside `rect` (device px): the fill an icon sits on.
+    fn ring_fill(&self, (x0, y0, x1, y1): (u32, u32, u32, u32)) -> Rgb {
+        let image = self.pixels();
+        let (left, top) = (x0.saturating_sub(1), y0.saturating_sub(1));
+        let (right, bottom) = (x1.min(image.width() - 1), y1.min(image.height() - 1));
+        let ring = (left..=right)
+            .flat_map(|x| [(x, top), (x, bottom)])
+            .chain((top..=bottom).flat_map(|y| [(left, y), (right, y)]));
+        let mut counts: BTreeMap<[u8; 3], usize> = BTreeMap::new();
+        for (x, y) in ring {
+            *counts.entry(self.pixel(x, y).0).or_default() += 1;
+        }
+        counts
+            .into_iter()
+            .max_by_key(|&(_, n)| n)
+            .map_or(Rgb([0; 3]), |(c, _)| Rgb(c))
+    }
+
+    /// Whether each `(id, icon, size)` paints its `size` px icon, centred in the id's box, in `ink`: the box's
+    /// peak equals the peak of the same asset painted alone in `ink` over the same fill (the ring around the box),
+    /// from one calibration render of every icon at the same device positions (thin strokes never reach full
+    /// coverage), within `text_fit_residual`.
+    pub fn icons_inked(&self, icons: &[(&str, Icon, f32)], ink: Rgb) -> bool {
+        let placed: Vec<CalibrationIcon> = icons
+            .iter()
+            .map(|&(id, icon, size)| {
+                let b = self.bounds_of(id);
+                let at = Rect {
+                    x: b.x + (b.w - size) / 2.0,
+                    y: b.y + (b.h - size) / 2.0,
+                    w: size,
+                    h: size,
+                };
+                let fill = self.ring_fill(self.device_rect(at));
+                CalibrationIcon { icon, at, ink, fill }
+            })
+            .collect();
+        let peaks: Vec<(Rect, Rgb)> = placed.iter().map(|i| (i.at, i.fill)).collect();
+        let calibration = calibrate(self, CalibrationIcons { icons: placed });
+        let tol = Spec::get().limits.text_fit_residual;
+        peaks.into_iter().all(|(at, fill)| {
+            let rect = self.device_rect(at);
+            let peak = |image: &RgbaImage| {
+                (rect.1..rect.3)
+                    .flat_map(|y| (rect.0..rect.2).map(move |x| (x, y)))
+                    .map(|(x, y)| Rgb::from_pixel(image.get_pixel(x, y)))
+                    .max_by_key(|p| p.max_channel_delta(fill))
+                    .unwrap_or(fill)
+            };
+            let (got, want) = (peak(self.pixels()), peak(&calibration));
+            let ok = got.max_channel_delta(want) <= tol;
+            if !ok {
+                eprintln!(
+                    "{}: icon in {at:?}: peak {got} != calibrated {want} ±{tol} on {fill}",
+                    self.scenario
+                );
+            }
+            ok
+        })
+    }
+
     pub fn probe_glyph(&self, region: Rect, calibration: &RgbaImage, bg: Rgb, token: Rgb) {
         self.probe_text(region, calibration, bg, token);
         let rect = self.device_rect(region);
@@ -350,6 +412,39 @@ pub fn ink_mass(image: &RgbaImage, (x0, y0, x1, y1): (u32, u32, u32, u32), bg: R
         .sum()
 }
 
+/// The outline pixels of the ink in `rect` (inked pixels with a 4-neighbour of `bg`) and how many of them blend
+/// `ink` into `bg` part-way (coverage 0.1–0.9 on the largest channel difference): an anti-aliased shape's outline
+/// is mostly partial, an aliased one (pixelated) is all solid.
+pub fn outline_coverage(
+    image: &RgbaImage,
+    (x0, y0, x1, y1): (u32, u32, u32, u32),
+    bg: Rgb,
+    ink: Rgb,
+) -> (usize, usize) {
+    let span = f32::from(ink.max_channel_delta(bg)).max(1.0);
+    let alpha = |x: u32, y: u32| f32::from(Rgb::from_pixel(image.get_pixel(x, y)).max_channel_delta(bg)) / span;
+    let (x1, y1) = (x1.min(image.width()), y1.min(image.height()));
+    let inked = |x: u32, y: u32| (x0..x1).contains(&x) && (y0..y1).contains(&y) && alpha(x, y) > 0.02;
+    let (mut outline, mut partial) = (0, 0);
+    for y in y0..y1 {
+        for x in x0..x1 {
+            if !inked(x, y) {
+                continue;
+            }
+            let open = [(x.wrapping_sub(1), y), (x + 1, y), (x, y.wrapping_sub(1)), (x, y + 1)]
+                .into_iter()
+                .any(|(nx, ny)| !inked(nx, ny));
+            if open {
+                outline += 1;
+                if (0.1..=0.9).contains(&alpha(x, y)) {
+                    partial += 1;
+                }
+            }
+        }
+    }
+    (outline, partial)
+}
+
 /// Intersection over union of two equally sized masks; two empty masks count as identical.
 pub fn iou(a: &[bool], b: &[bool]) -> f32 {
     let inter = a.iter().zip(b).filter(|(x, y)| **x && **y).count();
@@ -396,12 +491,36 @@ pub struct TextRun {
     pub origin: (f32, f32),
 }
 
+/// Chrome icons (`[icons]` SVG assets), each in a `size` px square of its fill with its box at a logical origin,
+/// tinted its ink: the calibration view of [`Shot::icons_inked`].
+struct CalibrationIcons {
+    icons: Vec<CalibrationIcon>,
+}
+
+struct CalibrationIcon {
+    icon: Icon,
+    at: Rect,
+    ink: Rgb,
+    fill: Rgb,
+}
+
+impl Render for CalibrationIcons {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().relative().children(self.icons.iter().map(|i| {
+            div()
+                .absolute()
+                .left(px(i.at.x))
+                .top(px(i.at.y))
+                .size(px(i.at.w))
+                .bg(to_rgba(i.fill))
+                .child(svg().path(i.icon.path()).size(px(i.at.w)).text_color(to_rgba(i.ink)))
+        }))
+    }
+}
+
 /// Renders `run` in `color` on `bg` in a hidden window of `shot`'s size and scale (same sub-pixel phase): the
 /// reference raster for `probe_text`/`probe_glyph`/`probe_weight`.
 pub fn calibrate_text(shot: &Shot, run: &TextRun, color: Rgb, bg: Rgb) -> RgbaImage {
-    // A shot without pixels has nothing to compare against: `skipped(backend)`.
-    shot.pixels();
-    let (mut cx, _) = new_context(shot.backend);
     let view = CalibrationText {
         text: run.text.clone().into(),
         font: run.font.clone(),
@@ -410,6 +529,13 @@ pub fn calibrate_text(shot: &Shot, run: &TextRun, color: Rgb, bg: Rgb) -> RgbaIm
         color,
         bg,
     };
+    calibrate(shot, view)
+}
+
+fn calibrate<V: Render>(shot: &Shot, view: V) -> RgbaImage {
+    // A shot without pixels has nothing to compare against: `skipped(backend)`.
+    shot.pixels();
+    let (mut cx, _) = new_context(shot.backend);
     let window = Driver::open_view(&mut cx, shot.logical, Rc::new(Cell::new(0)), |_, cx| cx.new(|_| view));
     cx.simulate_window_scale_factor_change(window, shot.scale);
     cx.run_until_parked();
@@ -426,6 +552,31 @@ mod tests {
     use image::Rgba;
 
     use super::*;
+
+    #[test]
+    fn harness_outline_coverage_tells_antialiased_from_aliased_ink() {
+        let (bg, ink) = (Rgb([0, 0, 0]), Rgb([0xa4, 0xa4, 0xa4]));
+        // A 4x4 solid square in an 8x8 image: every outline pixel is solid (pixelated).
+        let mut aliased = RgbaImage::from_pixel(8, 8, Rgba([0, 0, 0, 255]));
+        for y in 2..6 {
+            for x in 2..6 {
+                aliased.put_pixel(x, y, Rgba([0xa4, 0xa4, 0xa4, 255]));
+            }
+        }
+        assert_eq!(outline_coverage(&aliased, (0, 0, 8, 8), bg, ink), (12, 0));
+        // The same square half a pixel off: its outline ring blends at half coverage, the corners at a quarter.
+        let mut smooth = aliased.clone();
+        for i in 1..7 {
+            for (x, y) in [(i, 1), (i, 6), (1, i), (6, i)] {
+                let corner = (x == 1 || x == 6) && (y == 1 || y == 6);
+                let v = if corner { 0x29 } else { 0x52 };
+                smooth.put_pixel(x, y, Rgba([v, v, v, 255]));
+            }
+        }
+        assert_eq!(outline_coverage(&smooth, (0, 0, 8, 8), bg, ink), (20, 20));
+        // Pixels outside `rect` do not count, and the rect's border is open.
+        assert_eq!(outline_coverage(&aliased, (2, 2, 6, 6), bg, ink), (12, 0));
+    }
 
     #[test]
     fn harness_hairline_coverage_counts_solid_and_partial_pixels() {

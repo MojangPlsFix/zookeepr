@@ -97,6 +97,7 @@ exclude_globs = [                      # out of scope (D18a); exclusion wins ove
   "**/*_tests.rs",                         # unit-test modules
   "**/tests/**",                           # unit-test module trees (e.g. vm/tree/tests/)
   "crates/zookeepr-app/src/font_files.rs", # embedded font data and licence table
+  "crates/zookeepr-app/src/icons.rs",      # embedded chrome icon assets; the outline export is pinned byte-for-byte by its unit test
   "crates/zookeepr-app/src/win_job.rs",    # Windows job objects and CREATE_NO_WINDOW spawn (syscalls)
   "crates/zookeepr-app/src/open_path.rs",  # file manager spawn IO shell; decision in reveal_plan.rs
   "crates/zookeepr-app/src/e2e_control.rs",    # test-hooks control channel IO shell (stdin/stdout JSON lines); logic in vm/e2e_control.rs

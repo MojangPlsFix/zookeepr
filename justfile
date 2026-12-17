@@ -906,6 +906,13 @@ icons:
 icons-check:
     {{ python }} ci/icons.py check
 
+# Re-export crates/zookeepr-app/assets/icons/*.svg (the chrome icons, D28 as amended 2026-12-17) from the bundled
+# Symbols Nerd Font outlines of the `ui-spec [icons]` codepoints; the unit test that runs here checks them otherwise.
+[group('release')]
+[unix]
+chrome-icons:
+    ZOOKEEPR_WRITE_ICONS=1 cargo test --locked -q -p zookeepr-app --no-default-features --lib icons::tests::assets_are_the_spec_glyph_outlines
+
 # Workflow shape: actions pinned by SHA, no continue-on-error, the ci.yml job set, pins and caches.
 [group('check')]
 ci-lint:

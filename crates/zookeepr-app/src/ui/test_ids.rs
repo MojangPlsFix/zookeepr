@@ -4,7 +4,8 @@
 //! thin [`Element`] that records `(id, bounds, paint order, visibility, keyboard focus)` into the [`UiIds`] global
 //! during prepaint; without it, `ui_id` returns the element unchanged and records nothing. A focusable control is
 //! wrapped with [`ui_focus_id`], which also records whether it holds keyboard focus (the keyboard walk reads it,
-//! AC-A11Y-04).
+//! AC-A11Y-04). Every chrome icon is wrapped with [`ui_icon`], which records the painted asset path and its
+//! bounds beside the ids (icons repeat, so they are not ids).
 
 use gpui::{IntoElement, SharedString};
 
@@ -21,6 +22,25 @@ pub fn ui_id<E: IntoElement>(element: E, id: impl Into<SharedString>) -> impl In
     recording::Tracked {
         id: id.into(),
         focused: false,
+        icon: false,
+        child: element.into_any_element(),
+    }
+}
+
+/// Wraps the icon `element` (`ui::icons`) so the UI harness sees which asset `path` was painted where.
+#[cfg(not(feature = "ui-test"))]
+pub fn ui_icon<E: IntoElement>(element: E, path: impl Into<SharedString>) -> impl IntoElement {
+    let _ = path;
+    element
+}
+
+/// Wraps the icon `element` (`ui::icons`) so the UI harness sees which asset `path` was painted where.
+#[cfg(feature = "ui-test")]
+pub fn ui_icon<E: IntoElement>(element: E, path: impl Into<SharedString>) -> impl IntoElement {
+    recording::Tracked {
+        id: path.into(),
+        focused: false,
+        icon: true,
         child: element.into_any_element(),
     }
 }
@@ -40,12 +60,13 @@ pub fn ui_focus_id<E: IntoElement>(element: E, id: impl Into<SharedString>, focu
     recording::Tracked {
         id: id.into(),
         focused,
+        icon: false,
         child: element.into_any_element(),
     }
 }
 
 #[cfg(feature = "ui-test")]
-pub use recording::{UiIdRecord, UiIds};
+pub use recording::{UiIconRecord, UiIdRecord, UiIds};
 
 #[cfg(feature = "ui-test")]
 mod recording {
@@ -70,28 +91,47 @@ mod recording {
         pub focused: bool,
     }
 
-    /// The ids recorded since the last [`UiIds::clear`]. The harness clears it right before each draw it
-    /// captures, so it holds exactly one frame.
+    /// One painted icon ([`super::ui_icon`]): its asset path (`icons/<key>.svg`, `glyph/<hex>.svg`).
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct UiIconRecord {
+        pub path: SharedString,
+        /// Logical bounds.
+        pub bounds: Bounds<Pixels>,
+        /// False when the bounds are empty or entirely outside the current content mask.
+        pub visible: bool,
+    }
+
+    /// The ids and icons recorded since the last [`UiIds::clear`]. The harness clears it right before each draw
+    /// it captures, so it holds exactly one frame.
     #[derive(Default)]
     pub struct UiIds {
         pub records: Vec<UiIdRecord>,
+        pub icons: Vec<UiIconRecord>,
     }
 
     impl Global for UiIds {}
 
     impl UiIds {
         pub fn clear(cx: &mut App) {
-            cx.default_global::<UiIds>().records.clear();
+            let ids = cx.default_global::<UiIds>();
+            ids.records.clear();
+            ids.icons.clear();
         }
 
         pub fn take(cx: &mut App) -> Vec<UiIdRecord> {
             std::mem::take(&mut cx.default_global::<UiIds>().records)
+        }
+
+        pub fn take_icons(cx: &mut App) -> Vec<UiIconRecord> {
+            std::mem::take(&mut cx.default_global::<UiIds>().icons)
         }
     }
 
     pub struct Tracked {
         pub id: SharedString,
         pub focused: bool,
+        /// `id` is an icon's asset path ([`super::ui_icon`]).
+        pub icon: bool,
         pub child: AnyElement,
     }
 
@@ -128,15 +168,23 @@ mod recording {
         ) {
             let mask = window.content_mask().bounds;
             let visible = !bounds.is_empty() && !bounds.intersect(&mask).is_empty();
-            let records = &mut cx.default_global::<UiIds>().records;
-            let order = records.len();
-            records.push(UiIdRecord {
-                id: self.id.clone(),
-                bounds,
-                order,
-                visible,
-                focused: self.focused,
-            });
+            let ids = cx.default_global::<UiIds>();
+            if self.icon {
+                ids.icons.push(UiIconRecord {
+                    path: self.id.clone(),
+                    bounds,
+                    visible,
+                });
+            } else {
+                let order = ids.records.len();
+                ids.records.push(UiIdRecord {
+                    id: self.id.clone(),
+                    bounds,
+                    order,
+                    visible,
+                    focused: self.focused,
+                });
+            }
             self.child.prepaint(window, cx);
         }
 

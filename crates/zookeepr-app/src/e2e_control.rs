@@ -244,12 +244,16 @@ fn text_system() -> Arc<dyn gpui::PlatformTextSystem> {
 
 fn context(backend: Backend) -> HeadlessAppContext {
     match backend {
-        Backend::NoGpu => HeadlessAppContext::with_platform(text_system(), Arc::new(()), || Ok(None)),
-        Backend::GpuHeadless { required: true } => {
-            HeadlessAppContext::with_platform(text_system(), Arc::new(()), gpui_platform::current_headless_renderer)
+        Backend::NoGpu => {
+            HeadlessAppContext::with_platform(text_system(), Arc::new(crate::ui::icons::Assets), || Ok(None))
         }
+        Backend::GpuHeadless { required: true } => HeadlessAppContext::with_platform(
+            text_system(),
+            Arc::new(crate::ui::icons::Assets),
+            gpui_platform::current_headless_renderer,
+        ),
         Backend::GpuHeadless { required: false } => {
-            HeadlessAppContext::with_platform(text_system(), Arc::new(()), || {
+            HeadlessAppContext::with_platform(text_system(), Arc::new(crate::ui::icons::Assets), || {
                 Ok(gpui_platform::current_headless_renderer().ok().flatten())
             })
         }

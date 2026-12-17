@@ -20,6 +20,8 @@
 use serde_json::Value;
 use zookeepr_proto::usage::{self, Failure, Provider, Reading, RefreshResult, Status, Throttled, WinKind, Window};
 
+use crate::icons::Icon;
+
 use super::new_worktree::age;
 use super::rail::{Tooltip, UsageInput, UsageReading};
 
@@ -56,11 +58,11 @@ pub const fn provider_name(provider: Provider) -> &'static str {
 }
 
 /// `ui-spec [icons] claude|codex|copilot`.
-pub const fn provider_glyph(provider: Provider) -> char {
+pub const fn provider_icon(provider: Provider) -> Icon {
     match provider {
-        Provider::Claude => '\u{ec82}',
-        Provider::Codex => '\u{ec81}',
-        Provider::Copilot => '\u{ec1e}',
+        Provider::Claude => Icon::Claude,
+        Provider::Codex => Icon::Codex,
+        Provider::Copilot => Icon::Copilot,
     }
 }
 

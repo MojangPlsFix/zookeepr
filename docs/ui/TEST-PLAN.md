@@ -223,7 +223,7 @@ shot.golden("c3-filter", Tol::from_spec(&spec));
 
 | Backend | When | Context | Pixels |
 |---|---|---|---|
-| `gpu-headless` | Linux (lavapipe or llvmpipe GL, or a real GPU locally) | `HeadlessAppContext::with_platform(text, assets, gpui_platform::current_headless_renderer)` | `render_to_image()` |
+| `gpu-headless` | Linux (lavapipe or llvmpipe GL, or a real GPU locally); Windows only when set explicitly (the same wgpu headless renderer on D3D12 or Vulkan, local runs; `auto` is `no-gpu` there) | `HeadlessAppContext::with_platform(text, assets, gpui_platform::current_headless_renderer)` | `render_to_image()` |
 | `gpu-native-hidden` | Windows (fallback 1 of §1.1), macOS dev boxes | real platform `Application`, window `show: false, focus: false`, driven by FakeClock | `render_to_image()` (D3D11/WARP, Metal) |
 | `no-gpu` | any OS where no renderer is available; `unit`/`layout`/`interact`/`a11y`/`perf` | `HeadlessAppContext::with_platform(text, assets, \|\| Ok(None))` | none: pixel methods report **skipped(backend)**, never pass |
 
@@ -298,7 +298,7 @@ Grammar: `<region>.<part>[.<sub>…][:<key>]`, lower-case ASCII, `.` between par
 - **`probe_weight(id, expected)`.** Weight-600 matched characters vs weight-400 neighbours, compared on equal text (same string and size, from a reference render of the same glyphs at both weights in a hidden calibration window). The run's ink mass must be closer to the expected weight's reference.
 - **`probe_glyph(id, codepoint, token)`.** The icon or status glyph in its box.
   - Ink colour by the `probe_text` fit.
-  - The ink mask matches a reference raster of that codepoint from the embedded Symbols NF at the same size: IoU ≥ 0.9.
+  - The ink mask matches a reference raster of that icon's SVG asset (`[icons]`, the outline of that codepoint) at the same size: IoU ≥ 0.9.
   - The spinner checks rotation step k by IoU against the 8 reference rotations.
 
 ### 3.2 `scan`

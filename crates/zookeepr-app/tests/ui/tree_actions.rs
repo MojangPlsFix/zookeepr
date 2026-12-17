@@ -7,10 +7,12 @@ use std::collections::BTreeMap;
 
 use serde_json::json;
 use zookeepr_app::{
+    icons::Icon,
     ui::root::{RootEvent, RootView},
     vm::{
         keymap::{DEFAULT_KEYS, Keymap},
         palette::{Mode, Step},
+        tabs::ICON_SMALL,
         tree::RowKey,
     },
 };
@@ -76,18 +78,9 @@ fn blank(shot: &crate::harness::render::Shot, id: &str) -> bool {
     (y0..y1).all(|y| (x0..x1).all(|x| shot.pixel(x, y) == bg))
 }
 
-/// Whether `id` holds an antialiased `muted` glyph: ink up to `colors.muted` (a 12 px glyph off the pixel grid
-/// peaks a few levels below it), never brighter.
-fn muted_glyph(shot: &crate::harness::render::Shot, id: &str) -> bool {
-    let muted = Spec::get().color("muted");
-    let (x0, y0, x1, y1) = shot.device_rect(shot.bounds_of(id));
-    let peak = (y0..y1)
-        .flat_map(|y| (x0..x1).map(move |x| (x, y)))
-        .map(|(x, y)| shot.pixel(x, y).0.into_iter().max().unwrap_or(0))
-        .max()
-        .unwrap_or(0);
-    let top = muted.0.into_iter().max().unwrap_or(0);
-    (top.saturating_sub(16)..=top.saturating_add(2)).contains(&peak)
+/// Whether `id` holds the `muted` 12 px `icon` (`metrics.icon_small`), centred.
+fn muted_icon(shot: &crate::harness::render::Shot, id: &str, icon: Icon) -> bool {
+    shot.icons_inked(&[(id, icon, ICON_SMALL)], Spec::get().color("muted"))
 }
 
 /// AC-TREE-11: no row shows actions at rest; the hovered worktree or project row shows `+` then `⋯`
@@ -137,7 +130,10 @@ fn ac_tree_11_hover_reveals_the_row_actions() {
                 }
                 let hover = Spec::get().color("fill_hover");
                 assert!(
-                    muted_glyph(&shot, &add(key)) && muted_glyph(&shot, &more(key)),
+                    shot.icons_inked(
+                        &[(&add(key), Icon::Add, ICON_SMALL), (&more(key), Icon::More, ICON_SMALL)],
+                        Spec::get().color("muted")
+                    ),
                     "{key}: muted glyphs"
                 );
                 let a = shot.bounds_of(&actions(key));
@@ -297,7 +293,7 @@ fn ac_panel_16_header_add_shows_on_hover_and_keyboard_focus() {
             app.driver.hover(HEADER);
             let shot = app.driver.capture();
             if pixels {
-                assert!(muted_glyph(&shot, HEADER_ADD), "shown on hover");
+                assert!(muted_icon(&shot, HEADER_ADD, Icon::Add), "shown on hover");
             }
             app.driver.hover(&row(W_FIX));
             if pixels {
@@ -318,7 +314,7 @@ fn ac_panel_16_header_add_shows_on_hover_and_keyboard_focus() {
             let shot = app.driver.capture();
             assert_eq!(shot.focus(), Some(HEADER_ADD), "Escape returns focus to the `+`");
             if pixels {
-                assert!(muted_glyph(&shot, HEADER_ADD), "shown with keyboard focus");
+                assert!(muted_icon(&shot, HEADER_ADD, Icon::Add), "shown with keyboard focus");
             }
             app.driver.keys("enter");
             assert!(add_step(&app), "Enter runs Add project");
