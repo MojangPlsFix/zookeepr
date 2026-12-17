@@ -608,13 +608,13 @@ fn icon_cells_one_when_followed_two_when_spaced() {
 fn text_runs_split_around_icons() {
     let plain = row(&["a", "b"]);
     assert_eq!(
-        split_icons(&plain, 0, "ab", sprite),
+        split_run(&plain, 0, "ab", false, sprite),
         vec![RunPiece::Text { x: 0, range: 0..2 }]
     );
     let r = row(&["x", "a", CLAUDE, "|", "b"]);
     let text = format!("a{CLAUDE}|b");
     assert_eq!(
-        split_icons(&r, 1, &text, sprite),
+        split_run(&r, 1, &text, false, sprite),
         vec![
             RunPiece::Text { x: 1, range: 0..1 },
             RunPiece::Icon {
@@ -628,7 +628,7 @@ fn text_runs_split_around_icons() {
     // An icon at the end of a run, before a blank, gets two cells.
     let r = row(&["a", CLAUDE, " "]);
     assert_eq!(
-        split_icons(&r, 0, &format!("a{CLAUDE}"), sprite),
+        split_run(&r, 0, &format!("a{CLAUDE}"), false, sprite),
         vec![
             RunPiece::Text { x: 0, range: 0..1 },
             RunPiece::Icon {
@@ -641,7 +641,7 @@ fn text_runs_split_around_icons() {
     // An icon first, then text; and text the cells do not hold stays one text piece from where they differ.
     let r = row(&[CLAUDE, "|"]);
     assert_eq!(
-        split_icons(&r, 0, &format!("{CLAUDE}|z"), sprite),
+        split_run(&r, 0, &format!("{CLAUDE}|z"), false, sprite),
         vec![
             RunPiece::Icon {
                 x: 0,
@@ -653,7 +653,7 @@ fn text_runs_split_around_icons() {
     );
     let r = row(&[CLAUDE]);
     assert_eq!(
-        split_icons(&r, 0, &format!("{CLAUDE}z"), sprite),
+        split_run(&r, 0, &format!("{CLAUDE}z"), false, sprite),
         vec![
             RunPiece::Icon {
                 x: 0,
@@ -663,6 +663,55 @@ fn text_runs_split_around_icons() {
             RunPiece::Text { x: 1, range: 3..4 },
         ]
     );
+}
+
+/// Claude Code's `[✔]`: the heavy check mark JetBrains Mono lacks is its own piece, one cell wide as the VT says;
+/// the brackets around it stay text.
+#[test]
+fn text_runs_split_around_graphemes_the_mono_font_lacks() {
+    let r = row(&["[", "\u{2714}", "]", "a"]);
+    let text = "[\u{2714}]a";
+    let fallback = RunPiece::Fallback {
+        x: 1,
+        range: 1..4,
+        cells: 1,
+    };
+    assert_eq!(
+        split_run(&r, 0, text, false, sprite),
+        vec![
+            RunPiece::Text { x: 0, range: 0..1 },
+            fallback.clone(),
+            RunPiece::Text { x: 2, range: 4..6 },
+        ]
+    );
+    assert_eq!(
+        split_run(&r, 0, text, true, sprite)[1],
+        fallback,
+        "the italic face lacks it too"
+    );
+    // A wide emoji fits its two cells; VS16 asks for emoji presentation even of a character the font has.
+    let mut wide = row(&["\u{1F600}", ""]);
+    wide[0].width = CellWidth::Wide;
+    assert_eq!(fallback_cells(&wide, 0, false, sprite), Some(2));
+    assert_eq!(fallback_cells(&row(&["#\u{FE0F}"]), 0, false, sprite), Some(1));
+    // Letters, sprites, icons and empty cells are not fallback glyphs.
+    for text in ["a", "é", "\u{2500}", CLAUDE, ""] {
+        assert_eq!(fallback_cells(&row(&[text]), 0, false, sprite), None, "{text:?}");
+    }
+}
+
+#[test]
+fn fallback_glyphs_shrink_to_their_cells_never_grow() {
+    // An 8×17 cell with its baseline 13 px down (JetBrains Mono at 13 px).
+    let cell = (8, 17);
+    // Fits as is.
+    assert_eq!(fallback_shrink(8.0, 12.0, 3.0, 1, cell, 13), 1.0);
+    // An advance of 16 px into one cell, or two.
+    assert_eq!(fallback_shrink(16.0, 12.0, 3.0, 1, cell, 13), 0.5);
+    assert_eq!(fallback_shrink(16.0, 12.0, 3.0, 2, cell, 13), 1.0);
+    // A tall ascent or a deep descent shrinks it under the baseline.
+    assert_eq!(fallback_shrink(6.0, 26.0, 3.0, 1, cell, 13), 0.5);
+    assert_eq!(fallback_shrink(6.0, 12.0, 8.0, 1, cell, 13), 0.5);
 }
 
 /// The device-px box `fit` puts the outline of `c` in, from the first cell's left edge and top.

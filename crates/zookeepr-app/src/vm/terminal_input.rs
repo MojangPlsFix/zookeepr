@@ -1,6 +1,7 @@
 //! Terminal view decisions (M1.U10, M1.U9): which keys the terminal encodes and which the app keeps, the key event a
 //! GPUI keystroke becomes, who owns a mouse press, selection gestures, wheel scrolling, the grid size, the 6 ms drain
-//! budget, and Nerd Font icon fitting. `ui/terminal_view.rs` and `ui/grid_paint.rs` only adapt GPUI events and paint.
+//! budget, and the fitting of Nerd Font icons and fallback-font glyphs. `ui/terminal_view.rs` and `ui/grid_paint.rs`
+//! only adapt GPUI events and paint.
 //!
 //! Derived from herdr-app src/terminal.rs (`key_bytes_with_alt_override`, `map_key`, `scroll_steps`,
 //! `selection_scroll_lines`, `grid_size`, `output_turn`, the icon fit in `row_ops`), Apache-2.0; modified: no macOS
@@ -612,20 +613,59 @@ pub fn icon_cells(row: &[Cell], x: usize, is_sprite: impl Fn(&str) -> bool) -> O
     })
 }
 
-/// A piece of a text run: plain text, or an icon to fit.
+/// Cells the grapheme in cell `x` of `row` is fitted into when the terminal font (JetBrains Mono, `italic` or not)
+/// has no glyph for it, so the platform draws it from a fallback font (emoji, dingbats, CJK): the width the VT
+/// gave the cell, 2 for a wide cell, else 1, whatever the fallback glyph's advance. A grapheme asking for emoji
+/// presentation (VS16) counts as lacking too. `None` for an empty cell, a sprite or a Nerd Font icon.
+pub fn fallback_cells(row: &[Cell], x: usize, italic: bool, is_sprite: impl Fn(&str) -> bool) -> Option<usize> {
+    let cell = row.get(x)?;
+    let first = cell.text.chars().next()?;
+    if is_sprite(&cell.text) || font_files::pua_glyph(first).is_some() {
+        return None;
+    }
+    let face = if italic {
+        FontFile::MonoItalic
+    } else {
+        FontFile::MonoRegular
+    };
+    let lacks = face.glyph(first).is_none() || cell.text.contains('\u{FE0F}');
+    lacks.then_some(if cell.width == CellWidth::Wide { 2 } else { 1 })
+}
+
+/// How much a glyph from a fallback font shrinks to fit `cells` cells of `cell` device px whose baseline is
+/// `baseline` device px down (Ghostty's `fit` constraint, the VT's cell width): its `advance` (side bearings
+/// included) within the cells, its font's `ascent` above the baseline and `descent` below it; never grown. Lengths
+/// in device px at the terminal font size.
+pub fn fallback_shrink(advance: f32, ascent: f32, descent: f32, cells: usize, cell: (u32, u32), baseline: u32) -> f32 {
+    let room = |space: f32, need: f32| if need > 0.0 { space / need } else { f32::INFINITY };
+    let width = cell.0 as f32 * cells as f32;
+    let below = cell.1.saturating_sub(baseline) as f32;
+    1f32.min(room(width, advance))
+        .min(room(baseline as f32, ascent))
+        .min(room(below, descent))
+}
+
+/// A piece of a text run: plain text, an icon to fit, or a grapheme from a fallback font to fit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RunPiece {
     /// Bytes `range` of the run's text, from cell `x`.
     Text { x: usize, range: std::ops::Range<usize> },
     /// Icon `c` in cell `x`, fitted into `cells` cells.
     Icon { x: usize, c: char, cells: usize },
+    /// Bytes `range` of the run's text, the grapheme in cell `x`, fitted into `cells` cells ([`fallback_cells`]).
+    Fallback {
+        x: usize,
+        range: std::ops::Range<usize>,
+        cells: usize,
+    },
 }
 
-/// Splits the text run `text` starting at cell `x` of `row` (one grapheme per cell, or one wide character) around
-/// its icons ([`icon_cells`]). A run without Private Use characters stays one piece.
-pub fn split_icons(row: &[Cell], x: usize, text: &str, is_sprite: impl Fn(&str) -> bool) -> Vec<RunPiece> {
+/// Splits the text run `text` (`italic` or not) starting at cell `x` of `row` (one grapheme per cell, or one wide
+/// character) around its icons ([`icon_cells`]) and the graphemes the terminal font lacks ([`fallback_cells`]).
+/// An ASCII run stays one piece.
+pub fn split_run(row: &[Cell], x: usize, text: &str, italic: bool, is_sprite: impl Fn(&str) -> bool) -> Vec<RunPiece> {
     let mut pieces = Vec::new();
-    if !text.chars().any(font_files::is_pua) {
+    if text.is_ascii() {
         pieces.push(RunPiece::Text {
             x,
             range: 0..text.len(),
@@ -639,14 +679,22 @@ pub fn split_icons(row: &[Cell], x: usize, text: &str, is_sprite: impl Fn(&str) 
         .get(cell)
         .filter(|c| !c.text.is_empty() && text[at..].starts_with(c.text.as_str()))
     {
-        match (icon_cells(row, cell, &is_sprite), c.text.chars().next()) {
-            (Some(cells), Some(ch)) => {
+        let piece = match (icon_cells(row, cell, &is_sprite), c.text.chars().next()) {
+            (Some(cells), Some(ch)) => Some(RunPiece::Icon { x: cell, c: ch, cells }),
+            _ => fallback_cells(row, cell, italic, &is_sprite).map(|cells| RunPiece::Fallback {
+                x: cell,
+                range: at..at + c.text.len(),
+                cells,
+            }),
+        };
+        match piece {
+            Some(piece) => {
                 if let Some((tx, from)) = open.take() {
                     pieces.push(RunPiece::Text { x: tx, range: from..at });
                 }
-                pieces.push(RunPiece::Icon { x: cell, c: ch, cells });
+                pieces.push(piece);
             }
-            _ => {
+            None => {
                 open.get_or_insert((cell, at));
             }
         }
