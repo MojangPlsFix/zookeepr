@@ -192,6 +192,9 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
   (`int-e2e-linux`, `int-e2e-windows`), doctests run inside `linux`/`windows`, the Linux jobs use the pinned ghcr image
   built from `ci/images/linux/Dockerfile`, doc-only PRs skip the build and test jobs, and mutant builds compile only
   the targets the mutants profile runs (AC-BUILD-10 updated accordingly).
+- **AC-SKILL-18 follows the UI criteria** (consistency fix, no decision change): the skills page shows one action
+  per row and only a start line for a stopped environment (AC-PANEL-35/38, already decided); status is read again
+  after a refused write and when an environment connects.
 - **AC-PERSIST-26 follows D41 safe mode** (consistency fix, no decision change): 50 `kill -9`s in a row are a crash
   loop, so after the third unclean start the kept records are `stopped{safe_mode}` (AC-RESUME-20), not `lost`.
 - **Standard UI/UX choices are delegated** (user, 2026-12-16): copy, labels, error lines, icons and similar details that
