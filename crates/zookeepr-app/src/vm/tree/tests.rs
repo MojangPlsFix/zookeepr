@@ -751,3 +751,83 @@ fn the_filter_drops_a_cursor_it_hides_and_keeps_a_shown_one() {
 
 /// Hover, row actions and what updates leave alone (AC-TREE-11, AC-TREE-12, AC-KEY-13).
 mod actions;
+
+/// A tree with nothing current (the state a new tab must still resolve).
+fn unselected() -> Tree {
+    let mut tree = c3_tree();
+    tree.selected = None;
+    tree
+}
+
+fn target(tree: &Tree, visible: Option<&str>) -> Option<String> {
+    tree.new_tab_target(visible).map(|w| w.id.as_str().to_owned())
+}
+
+#[test]
+fn new_tab_opens_in_the_current_worktree_first() {
+    let mut tree = c3_tree();
+    tree.select(W_FIX);
+    tree.set_cursor(&proj(P_HERDR));
+    assert_eq!(target(&tree, Some("/src/dot_main")).as_deref(), Some(W_FIX));
+}
+
+#[test]
+fn new_tab_without_a_current_worktree_uses_the_cursor_projects_primary() {
+    let mut tree = unselected();
+    tree.set_cursor(&proj(P_HERDR));
+    assert_eq!(target(&tree, Some("/src/dot_main")).as_deref(), Some(W_HERDR_MAIN));
+    tree.set_cursor(&group());
+    assert_eq!(target(&tree, None).as_deref(), Some(W_ZK_MAIN));
+}
+
+#[test]
+fn a_projects_primary_is_its_main_worktree_else_its_first() {
+    let (projects, mut worktrees) = c3();
+    // zookeepr's main checkout moves to the end of its list; herdr has none flagged main.
+    for w in &mut worktrees {
+        if w.id.as_str() == W_ZK_MAIN {
+            w.order = 9;
+        }
+        if w.id.as_str() == W_HERDR_MAIN {
+            w.main = false;
+            w.order = 5;
+        }
+        if w.id.as_str() == W_SCROLL {
+            w.order = 0;
+        }
+    }
+    let mut tree = Tree::default();
+    tree.refresh(&projects, &worktrees);
+    tree.selected = None;
+    tree.set_cursor(&proj(P_ZK));
+    assert_eq!(target(&tree, None).as_deref(), Some(W_ZK_MAIN));
+    tree.set_cursor(&proj(P_HERDR));
+    assert_eq!(target(&tree, None).as_deref(), Some(W_SCROLL));
+}
+
+#[test]
+fn new_tab_without_a_cursor_project_uses_the_visible_tabs_worktree() {
+    let mut tree = unselected();
+    tree.cursor = None;
+    assert_eq!(target(&tree, Some("/src/scroll")).as_deref(), Some(W_SCROLL));
+}
+
+#[test]
+fn new_tab_falls_back_to_the_first_projects_primary() {
+    let mut tree = unselected();
+    tree.cursor = None;
+    assert_eq!(target(&tree, None).as_deref(), Some(W_ZK_MAIN));
+    assert_eq!(target(&tree, Some("/elsewhere")).as_deref(), Some(W_ZK_MAIN));
+}
+
+#[test]
+fn new_tab_skips_projects_without_a_worktree_and_is_none_without_any() {
+    let (projects, worktrees) = c3();
+    let mut tree = Tree::default();
+    tree.refresh(&projects, &worktrees[8..]);
+    tree.selected = None;
+    tree.cursor = None;
+    assert_eq!(target(&tree, None).as_deref(), Some(W_DOT_MAIN));
+    tree.refresh(&projects, &[]);
+    assert_eq!(target(&tree, None), None);
+}

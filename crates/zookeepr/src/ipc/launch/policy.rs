@@ -25,6 +25,15 @@ pub const EXIT_TRANSPORT: i32 = 3;
 pub const SANDBOX_HINT: &str =
     "the core socket is blocked, probably by a sandbox: rerun the command with escalated permissions";
 
+/// Whether a connection whose core closed it before sending a byte is followed by another launch, `elapsed`
+/// after the caller first connected. A killed core's listener can still queue a connect for a moment after its
+/// client connections closed (the kernel releases them first), so a caller that reconnects at their EOF may
+/// reach it; the next launch finds or starts its successor. Only within [`START_WAIT`], so a core that never
+/// answers still ends the caller.
+pub fn relaunches(elapsed: Duration) -> bool {
+    elapsed < START_WAIT
+}
+
 /// Who is connecting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Caller {

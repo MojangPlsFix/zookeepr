@@ -170,6 +170,8 @@ zk_journey! {
                     "-Command".to_owned(),
                     "'zk-verbs-ok'; Read-Host".to_owned(),
                 ];
+                // The CLI runs inside a folder project of its own (a terminal belongs to a project, 2026-12-14).
+                odd.project();
                 let created = odd.cli().args(["terminal", "new", "--"]).args(argv).run();
                 let id = created.assert_ok()["id"].as_str().expect("id").to_owned();
                 eventually("terminal read shows the output", PATIENCE, || {

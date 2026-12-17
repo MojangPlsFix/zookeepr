@@ -240,6 +240,29 @@ impl Tree {
         self.worktrees.iter().find(|w| w.id.as_str() == id)
     }
 
+    /// The worktree a new tab opens in (no terminal outside a project, DECISIONS 2026-12-14): the current
+    /// worktree; else the primary (main, else first) worktree of the project the cursor is on; else the worktree
+    /// whose path is `visible_tab` (the visible tab's); else the first project's primary worktree. `None` when
+    /// there is no worktree at all.
+    pub fn new_tab_target(&self, visible_tab: Option<&str>) -> Option<&Worktree> {
+        if let Some(current) = self.selected() {
+            return Some(current);
+        }
+        let cursor_project = self.cursor.as_ref().and_then(|key| self.project_of(key));
+        let primary = |project: &ProjectView| {
+            let members = self.members(project);
+            members.iter().copied().find(|w| w.main).or_else(|| members.first().copied())
+        };
+        cursor_project
+            .and_then(|id| self.projects.iter().find(|p| p.project.id.as_str() == id))
+            .and_then(primary)
+            .or_else(|| {
+                let path = visible_tab?;
+                self.worktrees.iter().find(|w| w.path.as_str() == path)
+            })
+            .or_else(|| self.projects.iter().find_map(primary))
+    }
+
     /// The project of the current worktree.
     pub fn selected_project(&self) -> Option<&ProjectView> {
         let worktree = self.selected()?;

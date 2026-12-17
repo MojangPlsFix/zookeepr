@@ -9,6 +9,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- After the core crashed, the app reconnects to its replacement at once. Before, its reconnect could reach the
+  crashed core while the system was still closing it, and then waited for the next retry; a `zookeepr` command run
+  at that moment failed with `the core closed the connection`.
+
 - Started at login (tray only, before any window was opened), the app now shows notifications for blocked, failed
   and finished agents, and clicking one opens the window on that tab; before, it showed none until a window had been
   opened once.
