@@ -1,0 +1,25 @@
+//! Usage (M4; PLAN §Usage, D48–D51): the readings an environment's daemon gathers on that environment's
+//! credentials, token-free. The providers' own readers and the scheduler plug into [`provider::UsageProvider`] and
+//! [`shell::Usage`].
+//!
+//! Pure parts: [`time`] (timestamp and countdown helpers), [`merge`] (how readings combine and go stale),
+//! [`statusline`] (the Claude post to a reading), [`manual`] (the manual reload decision), [`state`] (the held
+//! readings and backoff), [`store`] (the `usage.json` shape and its debounce), [`http`] (the transport contract and
+//! limits) and [`creds`] (the credential watch and auth hold). IO: [`shell`], `http_sys`, `creds_sys`.
+
+pub mod creds;
+mod creds_sys;
+pub mod http;
+mod http_sys;
+pub mod manual;
+pub mod merge;
+pub mod provider;
+pub mod shell;
+pub mod state;
+pub mod statusline;
+pub mod store;
+pub mod time;
+
+pub use creds_sys::{fingerprinter, signature_of};
+pub use http_sys::UreqTransport;
+pub use shell::{Committer, Host, Usage};

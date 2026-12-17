@@ -205,6 +205,9 @@ pub mod registry {
         pub fn close_guarded(&self, params: &TerminalClose) -> Result<TerminalClosed, ErrorBody> {
             Err(not_found(&params.id))
         }
+        pub fn removal_guard(&self, _ids: &[TerminalId], _force: bool) -> Result<(), ErrorBody> {
+            Ok(())
+        }
         pub fn attach(
             &self,
             _conn: u64,

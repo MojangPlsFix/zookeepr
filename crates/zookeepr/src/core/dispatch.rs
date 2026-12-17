@@ -22,21 +22,21 @@ use zookeepr_proto::agent::{
 };
 use zookeepr_proto::error::{Busy, ErrorBody, ErrorCode};
 use zookeepr_proto::handshake::{Caller, ConnState, Handshake, HelloDecision, Role};
-use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::mgmt::{
     CORE_RESTART, CORE_STATUS, CORE_STOP, CoreRestartParams, CoreRestartResult, CoreStatusParams, CoreStopParams,
     CoreStopResult,
 };
 use zookeepr_proto::model::Creator;
 use zookeepr_proto::msg::{
-    APP_ACTIVATE, APP_VIEW, Activate, ActivateResult, AppView, BadMessage, CORE_RESUME_ALL, CORE_SETTINGS, ClientMsg,
-    DISPLAY_SET, Display, OP_RESULT, OpResultParams, Reply, Request, Response, STATUS, Settings, StatusCaller,
-    StatusResult, TERMINAL_ATTACH, TERMINAL_CLOSE, TERMINAL_KILL, TERMINAL_LIST, TERMINAL_NEW, TERMINAL_READ,
-    TERMINAL_RESUME, TerminalAttach, TerminalNew, TerminalRead, TerminalTarget, decode_client_msg,
+    APP_ACTIVATE, APP_VIEW, Activate, AppView, BadMessage, CORE_RESUME_ALL, CORE_SETTINGS, ClientMsg, DISPLAY_SET,
+    Display, OP_RESULT, OpResultParams, Reply, Request, Response, STATUS, Settings, StatusCaller, StatusResult,
+    TERMINAL_ATTACH, TERMINAL_CLOSE, TERMINAL_KILL, TERMINAL_LIST, TERMINAL_NEW, TERMINAL_READ, TERMINAL_RESUME,
+    TerminalAttach, TerminalNew, TerminalRead, TerminalTarget, decode_client_msg,
 };
-use zookeepr_proto::notify::{NOTIFY, Notify, NotifyResult};
+use zookeepr_proto::notify::{NOTIFY, Notify};
 use zookeepr_proto::skill::{SKILL_INSTALL, SKILL_REMOVE, SKILL_STATUS, SkillParams, SkillTarget};
 use zookeepr_proto::terminal::{TERMINAL_SEND, TerminalClose, TerminalNewAt, TerminalScope, TerminalSend};
+use zookeepr_proto::usage::{USAGE_CLAUDE_STATUSLINE, USAGE_REFRESH, USAGE_SHOW};
 use zookeepr_proto::worktree::{
     WORKTREE_BRANCHES, WORKTREE_CREATE, WORKTREE_REMOVE, WorktreeBranches, WorktreeCreate, WorktreeRemove,
 };
@@ -56,9 +56,13 @@ pub const EVENTS_SUBSCRIBE: &str = "events.subscribe";
 #[cfg(feature = "test-hooks")]
 pub const TEST_CLOCK: &str = "test.clock";
 
+mod replies;
 mod term_update;
+mod usage;
 mod workspace;
+pub use replies::*;
 pub use term_update::*;
+pub use usage::UsageOp;
 pub use workspace::*;
 
 /// `test.clock` params.
@@ -169,10 +173,13 @@ pub enum Method {
     Notify,
     TerminalResume,
     CoreResumeAll,
+    UsageShow,
+    UsageRefresh,
+    UsageClaudeStatusline,
 }
 
 /// The handler table: wire name → method. `test.clock` joins it in `test-hooks` builds only ([`Method::route`]).
-pub const METHODS: [(&str, Method); 47] = [
+pub const METHODS: [(&str, Method); 50] = [
     (CORE_STATUS, Method::CoreStatus),
     (CORE_STOP, Method::CoreStop),
     (CORE_RESTART, Method::CoreRestart),
@@ -220,6 +227,9 @@ pub const METHODS: [(&str, Method); 47] = [
     (NOTIFY, Method::Notify),
     (TERMINAL_RESUME, Method::TerminalResume),
     (CORE_RESUME_ALL, Method::CoreResumeAll),
+    (USAGE_SHOW, Method::UsageShow),
+    (USAGE_REFRESH, Method::UsageRefresh),
+    (USAGE_CLAUDE_STATUSLINE, Method::UsageClaudeStatusline),
 ];
 
 /// Wire methods that exist only in `test-hooks` builds (never in a release binary, `just no-test-hooks`).
@@ -410,7 +420,7 @@ impl LongOp {
 }
 
 /// What the IO shell does with a decided message.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     Send(Outbound),
     /// Register the connection for events and answer request `id` with [`snapshot`] at the registry's current
@@ -491,6 +501,12 @@ pub enum Action {
     Notify {
         id: u64,
         notify: Notify,
+    },
+    /// Perform `op` on the usage service and answer request `id` (`usage.refresh`: an op id now, the result when
+    /// the reload ends).
+    Usage {
+        id: u64,
+        op: UsageOp,
     },
     /// A protocol error: close this connection only.
     Close(String),
@@ -737,6 +753,9 @@ fn on_request(conn: &Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
             Ok(FsComplete { prefix }) => Action::Complete { id: req.id, prefix },
             Err(err) => send(req.id, Err(err)),
         },
+        Method::UsageShow | Method::UsageRefresh | Method::UsageClaudeStatusline => {
+            usage::on_request(method, conn.role(), req)
+        }
         Method::SkillStatus => Action::Skill {
             id: req.id,
             op: SkillOp::Status,
@@ -799,53 +818,9 @@ fn restart(req: &Request, live: Live) -> Result<Value, ErrorBody> {
     })
 }
 
-/// The `test.clock` answer for request `id` once the clock reads `now_ms`.
-pub fn clock_reply(id: u64, now_ms: u64) -> Response {
-    response(id, to_value(&TestClockResult { now_ms }))
-}
-
-/// The empty `ok` (`{}`) of a request that returns nothing.
-pub fn done(id: u64) -> Response {
-    response(id, Ok(Value::Object(serde_json::Map::new())))
-}
-
-/// The answer to a `core.settings` / `display.set` once applied: `{}`, or `internal` when `core.json` could not
-/// be written (the values still apply to this run).
-pub fn prefs_reply(id: u64, persisted: Result<(), String>) -> Response {
-    match persisted {
-        Ok(()) => done(id),
-        Err(message) => response(id, Err(ErrorBody::new(ErrorCode::Internal, message))),
-    }
-}
-
-/// The `app.activate` answer: whether the attached app was sent the event.
-pub fn activate_reply(id: u64, shown: bool) -> Response {
-    response(id, to_value(&ActivateResult { shown }))
-}
-
-/// The `notify` answer: whether the attached app was sent the event.
-pub fn notify_reply(id: u64, shown: bool) -> Response {
-    response(id, to_value(&NotifyResult { shown }))
-}
-
 /// The answer to request `id` from a performed operation's result.
 pub fn result<T: Serialize>(id: u64, result: Result<T, ErrorBody>) -> Response {
     response(id, result.and_then(|ok| to_value(&ok)))
-}
-
-/// The `events.subscribe` answer for request `id` at registry `seq`, with the `live` state and the terminals
-/// waiting to be resumed of that moment.
-pub fn snapshot(id: u64, seq: u64, info: &DaemonInfo, live: Live, resuming: &[TerminalId]) -> Response {
-    let snapshot = Snapshot {
-        seq,
-        projects: Vec::new(),
-        worktrees: Vec::new(),
-        terminals: Vec::new(),
-        agents: Vec::new(),
-        usage: Vec::new(),
-        core: info.core_event(live, resuming),
-    };
-    response(id, to_value(&snapshot))
 }
 
 fn to_value<T: Serialize>(value: &T) -> Result<Value, ErrorBody> {

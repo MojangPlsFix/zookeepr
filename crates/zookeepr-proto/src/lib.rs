@@ -16,4 +16,5 @@ pub mod msg;
 pub mod notify;
 pub mod skill;
 pub mod terminal;
+pub mod usage;
 pub mod worktree;

@@ -272,26 +272,31 @@ zk_journey! {
         let tab_b = live_shell(&mut app);
         let distro = t.b.daemon();
 
-        j.step("native's core restarts while the distro shows its tab: the distro's tab stays live throughout", &[
+        let new = j.step("native's core restarts while the distro shows its tab: the distro's tab stays live throughout", &[
             "AC-TERM-08", "AC-CLI-41",
         ], || {
             let old = t.a.daemon();
             let restarted = ok(&t.a, &["core", "restart"]);
             assert_eq!(restarted["restarted"], true, "{restarted}");
             echo_product(&mut app, 3, 19);
+            let new = t.a.daemon().pid;
+            assert_ne!(new, old.pid, "a new native core");
             let state = until(&mut app, "native connected to its new core", |state| {
                 (env_facts(state, "native")["phase"] == "connected").then(|| state.clone())
             });
-            assert_ne!(t.a.daemon().pid, old.pid, "a new native core");
             assert_eq!(t.b.daemon().pid, distro.pid, "the distro's core is untouched");
             assert_eq!((&state["facts"]["env"], &state["active_tab"]), (&json!(FAKE), &json!(tab_b)), "{state:#}");
             assert_eq!(connection_banners(&state), Vec::<String>::new(), "{state:#}");
             app.check_invariants();
             echo_product(&mut app, 4, 19);
+            new
         });
         j.step("back in native: its tab was resumed by the new core and takes input", &["AC-RAIL-14", "AC-CLI-41"], || {
             until(&mut app, "native's shell resumed", |_| running(&t.a, &tab_a).then_some(()));
             select_env(&mut app, "native");
+            until(&mut app, "native on its new core", |state| {
+                (state["core_pid"] == new && state["phase"] == "connected").then_some(())
+            });
             app.wait(json!({"path": "$.active_tab", "eq": tab_a}));
             app.check_invariants();
             echo_product(&mut app, 5, 19);

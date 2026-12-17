@@ -269,14 +269,19 @@ zk_journey! {
             }
         });
         let lock = hold_spawn_lock(&t.b);
-        j.step("the distro's daemon killed and kept down: its count leaves the title, its rows Attention", &[
-            "AC-NOTIF-10", "AC-TRAY-23", "AC-PANEL-20", "AC-PANEL-25",
+        j.step("the distro's daemon killed and kept down: its count leaves the title and its badge, its rows Attention", &[
+            "AC-NOTIF-10", "AC-TRAY-23", "AC-RAIL-07", "AC-PANEL-20", "AC-PANEL-25",
         ], || {
             kill_core(&t.b);
-            let state = until(&mut app, "the distro disconnected", |state| {
-                (env_facts(state, FAKE)["phase"] != "connected").then(|| state.clone())
+            until(&mut app, "the distro disconnected", |state| {
+                (env_facts(state, FAKE)["phase"] != "connected").then_some(())
             });
-            let state = if state["title"] == title(0) { state } else { app.wait(json!({"path": "$.title", "eq": title(0)})) };
+            app.wait(json!({"path": "$.title", "eq": title(0)}));
+            // Its state is unknown while it is not connected: no badge (DECISIONS 2026-12-16), title = Σ badges (I10).
+            let state = until(&mut app, "the distro's badge gone", |state| {
+                rail(state, FAKE)["badge"].is_null().then(|| state.clone())
+            });
+            assert_eq!(counts(&state), (title(0), Value::Null, Value::Null), "{state:#}");
             assert_eq!(attention(&state), Vec::<String>::new(), "{state:#}");
             assert!(row(&state, "agents", &b1).is_some(), "Agents keeps the distro's cached agent: {state:#}");
             app.check_invariants();
@@ -285,9 +290,7 @@ zk_journey! {
             "AC-AGENT-19", "AC-PANEL-20", "AC-NOTIF-10",
         ], || {
             drop(lock);
-            until(&mut app, "the distro reconnected", |state| {
-                (env_facts(state, FAKE)["phase"] == "connected").then_some(())
-            });
+            until(&mut app, "the distro reconnected", |state| (env_facts(state, FAKE)["phase"] == "connected").then_some(()));
             until(&mut app, "the distro's agent resumed", |_| running(&t.b, &b1).then_some(()));
             let state = until(&mut app, "the app agrees with both daemons again", |state| {
                 let blocked = agrees(state, "native", &t.a)? + agrees(state, FAKE, &t.b)?;

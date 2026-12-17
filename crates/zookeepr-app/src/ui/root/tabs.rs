@@ -11,7 +11,7 @@ use crate::ui::close_confirm::{ConfirmEvent, ConfirmView};
 use crate::ui::tabs::TabsEvent;
 use crate::ui::titlebar;
 use crate::vm::close::{
-    ACTION_CLOSE_TAB, ACTION_RESTART, Action, Dialog, QuitProgress, QuitStop, TabClose, TabFacts, tab_close,
+    ACTION_CLOSE_TAB, ACTION_RESTART, Action, Dialog, QuitProgress, QuitStop, Subject, TabClose, TabFacts, tab_close,
 };
 use crate::vm::conn_state::{ViewInput, view_for};
 use crate::vm::palette::{Palette, Step};
@@ -294,18 +294,18 @@ impl RootView {
         };
         let env = s.env().spec.id.clone();
         match tab_close(&facts) {
-            TabClose::Now(action) => self.perform(action, &env, cx),
+            TabClose::Now(action) => self.perform(action, &env, window, cx),
             TabClose::Confirm(dialog) => self.open_dialog(dialog, window, cx),
         }
     }
 
     /// A decided (or confirmed) destructive action on environment `env`'s core.
-    fn perform(&mut self, action: Action, env: &str, cx: &mut Context<Self>) {
+    fn perform(&mut self, action: Action, env: &str, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(
             action,
             Action::RemoveWorktree(_) | Action::RemoveProject { .. } | Action::HideWorktree(_)
         ) {
-            self.send_removal(action, env, cx);
+            self.send_removal(action, env, window, cx);
             return;
         }
         let Some(s) = self.session.as_mut() else { return };
@@ -354,7 +354,7 @@ impl RootView {
             this.dialog = None;
             this.restore_invoker(window, cx);
             if let Some(action) = action {
-                this.perform(action, &env, cx);
+                this.perform(action, &env, window, cx);
             }
             cx.notify();
         })
@@ -382,6 +382,20 @@ impl RootView {
             self.restore_invoker(window, cx);
             cx.notify();
         }
+    }
+
+    /// The selected environment's core is gone (a crash, a restart): an open dialog that acts on its tabs,
+    /// worktrees or projects closes as Cancel. Its action could not reach that core, and the one the app reconnects
+    /// to may have resumed them differently (I8, E2E-31). `Quit and stop all terminals` spans every environment and
+    /// stays.
+    pub(super) fn dismiss_unreachable_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(view) = &self.dialog else { return };
+        if view.read(cx).dialog().subject() == Subject::App {
+            return;
+        }
+        self.dialog = None;
+        self.restore_invoker(window, cx);
+        cx.notify();
     }
 
     /// `tab.next` / `tab.prev`, wrapping.

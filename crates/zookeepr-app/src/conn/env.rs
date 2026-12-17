@@ -579,14 +579,19 @@ impl EnvConn {
         self.live_request(TERMINAL_LIST, json!({}), Pending::HideCheck(request.clone()))
     }
 
-    /// `worktree.hide {id, hidden}`: "Remove from list", or back; the tree follows the core's events, a refusal
+    /// `worktree.hide {id, hidden, force}`: "Remove from list", or back; `force` once the user confirmed stopping
+    /// a busy agent in its tabs (the core refuses `busy` otherwise). The tree follows the core's events, a refusal
     /// comes as [`Update::WorktreeHideFailed`] and showing one again as [`Update::WorktreeShown`].
-    pub fn hide_worktree(&mut self, id: &str, name: &str, hidden: bool) -> bool {
+    pub fn hide_worktree(&mut self, id: &str, name: &str, hidden: bool, force: bool) -> bool {
         let pending = Pending::Hide {
             name: name.to_owned(),
             hidden,
         };
-        self.live_request(WORKTREE_HIDE, json!({ "id": id, "hidden": hidden }), pending)
+        self.live_request(
+            WORKTREE_HIDE,
+            json!({ "id": id, "hidden": hidden, "force": force }),
+            pending,
+        )
     }
 
     /// The worktrees the tree and the palette list: every one not removed from the list.

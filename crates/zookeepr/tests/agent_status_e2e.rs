@@ -180,7 +180,7 @@ fn probe_gated_harness_reports_headless() {
     inst.fake()
         .script("probe.zkfake", "probe\nemit 7501 state=working app=pi\nwait ctl\n");
     let dir = inst.path("src/w");
-    fs::create_dir_all(&dir).unwrap();
+    inst.add_folder(&dir);
     let spawned = inst
         .cli()
         .args(["agent", "spawn", "pi", "--cwd", dir.to_str().unwrap()])

@@ -695,7 +695,7 @@ fn hide_checks_programs_then_hides_and_shows_again() {
     let request = HideWorktree {
         id: "w_00000009".into(),
         name: "login-fix".into(),
-        checked: false,
+        ..HideWorktree::default()
     };
     assert!(c.check_hide(&request));
     let req = last_request(&rx);
@@ -709,16 +709,19 @@ fn hide_checks_programs_then_hides_and_shows_again() {
         json!({"id": "w_00000009", "project": "p_00000001", "env": "native", "name": "login-fix",
                "path": "/src/z.worktrees/login-fix", "main": false, "order": 1, "hidden": hidden})
     };
-    assert!(c.hide_worktree("w_00000009", "login-fix", true));
+    assert!(c.hide_worktree("w_00000009", "login-fix", true, true));
     let req = last_request(&rx);
     assert_eq!(
         (req.m.as_str(), req.p.clone()),
-        (WORKTREE_HIDE, json!({"id": "w_00000009", "hidden": true}))
+        (
+            WORKTREE_HIDE,
+            json!({"id": "w_00000009", "hidden": true, "force": true})
+        )
     );
     assert_eq!(c.on_item(link, ok(req.id, worktree(true)), 3), [Update::Projects]);
     assert_eq!(c.worktrees().len(), 1, "kept for the new-worktree step");
     assert!(c.listed_worktrees().is_empty(), "left out of the tree and the palette");
-    assert!(c.hide_worktree("w_00000009", "login-fix", false));
+    assert!(c.hide_worktree("w_00000009", "login-fix", false, false));
     let req = last_request(&rx);
     assert_eq!(
         c.on_item(link, ok(req.id, worktree(false)), 4),
@@ -726,7 +729,7 @@ fn hide_checks_programs_then_hides_and_shows_again() {
     );
     assert_eq!(c.listed_worktrees().len(), 1);
     // A refusal is reported; a bad answer is logged.
-    assert!(c.hide_worktree("w_00000001", "main", true));
+    assert!(c.hide_worktree("w_00000001", "main", true, false));
     let req = last_request(&rx);
     let err = ErrorBody::new(ErrorCode::IsMainWorktree, "main");
     assert_eq!(
@@ -744,7 +747,7 @@ fn hide_checks_programs_then_hides_and_shows_again() {
             message: "main".into()
         }]
     );
-    assert!(c.hide_worktree("w_00000009", "login-fix", true));
+    assert!(c.hide_worktree("w_00000009", "login-fix", true, true));
     let req = last_request(&rx);
     assert!(matches!(
         &c.on_item(link, ok(req.id, json!(null)), 6)[..],

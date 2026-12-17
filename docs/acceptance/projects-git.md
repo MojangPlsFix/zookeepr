@@ -809,6 +809,7 @@ PLAN leaves the following points open. The criteria below fix them so they can b
   | The caller's own worktree, by `ZOOKEEPR_TERMINAL_ID` of a terminal in it | `caller_inside` | Yes |
   | The caller's own worktree, by cwd inside it with no terminal id | `caller_inside` | Yes |
   | A dirty worktree with 1 staged, 1 unstaged, 1 untracked and 1 conflicted file, without `--force` | `dirty_worktree`, `message` containing `1 staged`, `1 unstaged`, `1 untracked`, `1 conflicted` | — |
+  | A worktree with an agent displaying `working` or `blocked`, without `--force` (M3; also `worktree.hide` without `force`, consistency fix 2026-12-16) | `busy` | — |
 
   After every refusal:
   - the worktree's `tree_digest` is unchanged;
@@ -816,7 +817,7 @@ PLAN leaves the following points open. The criteria below fix them so they can b
   - `.git/worktrees/<id>` is unchanged;
   - every terminal in that worktree is still running, because terminals are closed only after the guards pass.
 - **Verify:** integration
-- **Test:** `crates/zookeepr/tests/worktree_remove.rs::guards_refuse_without_side_effects`
+- **Test:** `crates/zookeepr/tests/worktree_remove.rs::guards_refuse_without_side_effects`; the `busy` row: `crates/zookeepr/src/term/control.rs::removal_refuses_while_any_agent_is_working_or_blocked` and E2E-31
 - **Source:** D35; PLAN §Remove flow step 1; M2 exit
 - **Milestone:** M2
 

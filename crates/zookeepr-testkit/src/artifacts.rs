@@ -6,7 +6,8 @@ use std::path::Path;
 
 use crate::instance::TestHome;
 
-/// Whether a state-dir file is collected: logs, the JSON state with its backups and quarantined copies.
+/// Whether a state-dir file is collected: the core's and the app's logs (the app's holds its bridges' stderr), the
+/// JSON state with its backups and quarantined copies.
 pub fn wanted_state_file(name: &str) -> bool {
     name.starts_with("core.log")
         || name.starts_with("app.log")

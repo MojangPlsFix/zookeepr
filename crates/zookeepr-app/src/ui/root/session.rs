@@ -341,7 +341,12 @@ impl RootView {
         let Some(s) = self.session.as_mut() else { return };
         let selected = env == s.selected;
         match update {
-            Update::Phase => self.refresh_phase(window, cx),
+            Update::Phase => {
+                if selected && !s.envs[env].state.accepts_input() {
+                    self.dismiss_unreachable_dialog(window, cx);
+                }
+                self.refresh_phase(window, cx);
+            }
             Update::Subscribed => {
                 if selected {
                     *s.tab_wire.borrow_mut() = s.envs[env].wire().cloned();

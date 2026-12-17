@@ -4,7 +4,7 @@
 //! decisions live in `git::{resolve, list, refresh}`; folder projects never reach it (D37). Worktree create, remove
 //! and branch inspection (M2.P1, P6, P9) are in `worktree`.
 
-mod worktree;
+pub(super) mod worktree;
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;

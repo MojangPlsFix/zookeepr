@@ -69,6 +69,9 @@ pub struct WorktreeHide {
     pub id: String,
     #[serde(default = "yes")]
     pub hidden: bool,
+    /// Hide even while an agent in its terminals is working or blocked (else `busy`, like `worktree.remove`).
+    #[serde(default)]
+    pub force: bool,
 }
 
 fn yes() -> bool {

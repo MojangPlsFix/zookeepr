@@ -283,6 +283,15 @@ impl Git {
                 format!("{path} is the main checkout", path = path.as_str()),
             ));
         }
+        // Its terminals stop with it: `busy` while one of its agents works or waits, unless `force`.
+        let stopped: Vec<TerminalId> = shared
+            .projects
+            .terminals()
+            .into_iter()
+            .filter(|t| t.worktree == path)
+            .map(|t| t.id)
+            .collect();
+        shared.terminals.removal_guard(&stopped, params.force)?;
         let mutation = self.mutation(&root);
         let held = lock(&mutation);
         let target = remove::Target {
@@ -389,7 +398,12 @@ impl Git {
 }
 
 /// Records `op`'s outcome, tells subscribers (`op.done`) and answers the requester.
-fn finish(shared: &Shared, op: &OpId, outcome: Result<Value, ErrorBody>, answer: &dyn Fn(Reply) -> bool) {
+pub(in crate::ipc::server) fn finish(
+    shared: &Shared,
+    op: &OpId,
+    outcome: Result<Value, ErrorBody>,
+    answer: &dyn Fn(Reply) -> bool,
+) {
     let (stored, reply) = match outcome {
         Ok(v) => (OpOutcome::Ok(v.clone()), Reply::Ok(v)),
         Err(e) => (OpOutcome::Err(e.clone()), Reply::Err(e)),

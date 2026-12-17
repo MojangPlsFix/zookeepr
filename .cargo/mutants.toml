@@ -72,6 +72,8 @@ exclude_globs = [                      # out of scope (D18a); exclusion wins ove
   "crates/zookeepr/src/term/registry_records.rs", # part of the registry shell: wire records of its sessions
   "crates/zookeepr/src/term/registry_codex.rs", # IO shell; Codex token, OSC 7577 hook and /proc reads, decisions in agent/codex_id.rs
   "crates/zookeepr/src/layout/sys.rs",     # platform syscalls
+  "crates/zookeepr/src/usage/http_sys.rs",   # IO shell: ureq + rustls transport; rules live in usage/http.rs
+  "crates/zookeepr/src/usage/creds_sys.rs",  # IO shell: credential stat, OS randomness; rules live in usage/creds.rs
   "crates/zookeepr/src/store/memfs.rs",    # test-only in-memory fs
   "crates/zookeepr/src/store/sys.rs",      # platform syscalls (fsync, rename)
   "crates/zookeepr/src/env/sys.rs",        # platform syscalls
@@ -79,6 +81,7 @@ exclude_globs = [                      # out of scope (D18a); exclusion wins ove
   "crates/zookeepr/src/exec/sys.rs",       # platform syscalls and thread IO (spawn, pipes, killpg)
   "crates/zookeepr/src/git/sys.rs",        # IO shell: refresh threads and runner calls; decisions live in git/refresh.rs and git/script.rs
   "crates/zookeepr/src/skill/sys.rs",      # IO shell: SKILL.md read, no-replace publish, verified exchange/move and delete; decisions live in skill/mod.rs
+  "crates/zookeepr/src/usage/shell.rs",    # IO shell: sequences usage/ decisions, publishes, writes usage.json; decisions live in usage/{merge,manual,state,persist}.rs
   "crates/zookeepr-app/src/wsl_sys.rs",    # registry and wsl.exe IO (Windows)
   "crates/zookeepr-app/src/motion_sys.rs", # OS reduced-motion read (SystemParametersInfoW, gsettings); decision in vm/status.rs
   "crates/zookeepr-app/src/conn/**",       # IO shell; decisions live in vm/conn_state.rs and vm/attach_plan.rs

@@ -396,6 +396,7 @@ fn perform(id: ClientId, role: Option<Role>, action: Action, queue: &Arc<ClientQ
                     &shared.info,
                     live,
                     resuming,
+                    shared.usage.snapshot(),
                 )))
             });
             true
@@ -425,6 +426,7 @@ fn perform(id: ClientId, role: Option<Role>, action: Action, queue: &Arc<ClientQ
         Action::Skill { id: request, op } => offload(id, request, queue, shared, move |_| {
             result(request, crate::skill::sys::perform(op))
         }),
+        Action::Usage { id: request, op } => shared.usage_op(request, op, queue),
         Action::Close(reason) => {
             tracing::debug!(client = id, %reason, "closing client after a protocol error");
             false
@@ -516,6 +518,29 @@ fn project(request: u64, op: ProjectOp, shared: &Shared) -> Response {
         ProjectOp::WorktreeList(params) => shared
             .git
             .before_list(shared, params.project.as_deref(), params.refresh),
+        // Hiding stops the worktree's terminals: `busy` while one of its agents works or waits, unless `force`.
+        ProjectOp::WorktreeHide(params, caller) if params.hidden && !params.force => {
+            let ids: Vec<TerminalId> = {
+                let guard = shared.projects.lock();
+                guard
+                    .as_ref()
+                    .and_then(|model| {
+                        let ws = model.workspace();
+                        let w = ws.select_worktree(&params.id, caller).ok()?;
+                        Some(
+                            ws.terminals
+                                .iter()
+                                .filter(|t| t.worktree == w.path)
+                                .map(|t| t.id.clone())
+                                .collect(),
+                        )
+                    })
+                    .unwrap_or_default()
+            };
+            if let Err(busy) = shared.terminals.removal_guard(&ids, false) {
+                return result::<Value>(request, Err(busy));
+            }
+        }
         _ => {}
     }
     // A removed project's terminals end once its removal is durable (M2.P7).

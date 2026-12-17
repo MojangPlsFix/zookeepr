@@ -2,6 +2,7 @@
 //! `term::control`'s.
 
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
+use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::msg::{TerminalClosed, TerminalTarget};
 use zookeepr_proto::terminal::{TerminalClose, TerminalSend};
 
@@ -42,6 +43,19 @@ impl Terminals {
         };
         sent.map_err(|reason| ErrorBody::new(send_error(reason), format!("terminal {} refused the input", entry.id)))?;
         Ok(len)
+    }
+
+    /// The guard of a removal that stops `ids` (`worktree.hide`, `worktree.remove`): `busy` while one of them runs
+    /// an agent displaying `working` or `blocked`, unless `force`.
+    pub fn removal_guard(&self, ids: &[TerminalId], force: bool) -> Result<(), ErrorBody> {
+        if force {
+            return Ok(());
+        }
+        let shown = ids
+            .iter()
+            .filter_map(|id| self.find(id).ok())
+            .map(|entry| status::shown(&lock(&entry.info).status));
+        control::removal_refusal(shown, false).map_or(Ok(()), Err)
     }
 
     /// `terminal.close` with its guard: a program (agent) displaying `working` or `blocked` is `busy` unless `force`.
