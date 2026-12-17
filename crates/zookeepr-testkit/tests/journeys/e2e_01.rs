@@ -356,6 +356,10 @@ zk_journey! {
             app.window_focus(false);
             app.wait(json!({"path": "$.focus", "eq": false}));
             inst.clock().advance(Duration::from_secs(5));
+            // A barrier: the worktree create's refresh may still run (its status scans after its listing, slow on
+            // a loaded machine), and the advance may have fired a trigger queued while focused. An explicit
+            // refresh returns only once those and its own are applied, so no git runs from here on.
+            ok(&inst, &["worktree", "list", "--refresh", "--project", "app"]);
             let before = shim_status();
             ctl.send("emit 133 D;0");
             ctl.next();
@@ -369,7 +373,8 @@ zk_journey! {
             // Past the 300 ms debounce of the 133 D and the agent's state change: no git while unfocused.
             inst.clock().advance(Duration::from_secs(2));
             ok(&inst, &["agent", "list"]);
-            assert_eq!(shim_status(), before, "no git while unfocused");
+            let runs = shim_runs(&inst, &["status"]);
+            assert_eq!(runs.len(), before, "no git while unfocused: {:#?}", runs.get(before..));
             before
         });
 

@@ -344,7 +344,13 @@ zk_journey! {
         let mut args = vec!["terminal", "new", "--cwd", &app_dir, "--"];
         args.extend(exit_argv);
         let exited = cli_ok(&inst, &args)["id"].as_str().expect("id").to_owned();
-        wait_for("the exit", PATIENCE, || find_record(&inst, &exited).filter(|r| r["state"] == json!({"type":"exited","code":0})));
+        // `terminal new` wrote the record before it answered. The app closes a tab whose program exited 0
+        // (AC-STATE-16), which forgets the record moments after its exit was written: either way nothing resumes it.
+        wait_for("the exit", PATIENCE, || {
+            let ws = inst.workspace_json()?;
+            let rec = ws["terminals"].as_array()?.iter().find(|r| r["id"] == exited.as_str());
+            rec.is_none_or(|r| r["state"] == json!({"type":"exited","code":0})).then_some(())
+        });
         let (killed, _) = spawn("claude");
         let reply = zookeepr_testkit::wire::RawConn::connect(inst.socket())
             .expect("connect")

@@ -132,8 +132,11 @@ zk_journey! {
 
         j.step("Ctrl+C during a second run stops it promptly", &["AC-PERF-09"], || {
             let mut hold = Hold::new(&inst);
+            // The marker follows `&&`: it shows only when `zk-emit` itself ran to its end. After `;` it would show
+            // whenever the shell goes on with its line, and PowerShell at times does after `zk-emit` ended on the
+            // console's CTRL_C_EVENT (`$LASTEXITCODE` STATUS_CONTROL_C_EXIT, the marker printed after it).
             app.type_text(&format!(
-                "{emit} --ansi-mix {bytes} --seed 7 --hold-at {} --release {}; echo {DONE_TYPED}-2\n",
+                "{emit} --ansi-mix {bytes} --seed 7 --hold-at {} --release {} && echo {DONE_TYPED}-2\n",
                 bytes / 2,
                 hold.arg()
             ));
