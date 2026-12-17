@@ -13,7 +13,8 @@ use std::fs::File;
 use std::io::{BufRead as _, BufReader, BufWriter, Read as _, Write as _};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, ExitStatus, Stdio};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -33,9 +34,16 @@ pub struct AppDriver {
     env: Vec<(String, String)>,
     child: Child,
     stdin: Option<ChildStdin>,
-    rx: Receiver<Value>,
+    /// The app's stdout lines, each with the moment the reader thread got it.
+    rx: Receiver<(Instant, Value)>,
     seq: u64,
-    transcript: BufWriter<File>,
+    /// When the last request was written to the app, and when the last line from it arrived: the app's own
+    /// latency, without this process's own work in between ([`AppDriver::last_sent`]).
+    sent_at: Instant,
+    received_at: Instant,
+    /// Lines for the transcript file, written by a thread of its own so its IO never runs inside a timed step.
+    transcript: Option<Sender<String>>,
+    writer: Option<JoinHandle<()>>,
     /// The `exit` event, once the app sent it.
     pub exit_event: Option<Value>,
 }
@@ -88,12 +96,19 @@ impl AppDriver {
             for line in BufReader::new(stdout).lines() {
                 let Ok(line) = line else { break };
                 let value = serde_json::from_str(&line).unwrap_or_else(|_| json!({"unparsed": line}));
-                if tx.send(value).is_err() {
+                if tx.send((Instant::now(), value)).is_err() {
                     break;
                 }
             }
         });
-        let transcript = File::create(home.path(&format!("artifacts/app-{n}.jsonl"))).must("create app transcript");
+        let file = File::create(home.path(&format!("artifacts/app-{n}.jsonl"))).must("create app transcript");
+        let (transcript, lines) = mpsc::channel::<String>();
+        let writer = std::thread::spawn(move || {
+            let mut file = BufWriter::new(file);
+            for line in lines {
+                let _ = writeln!(file, "{line}").and_then(|()| file.flush());
+            }
+        });
         let mut driver = AppDriver {
             home: home.clone(),
             args,
@@ -102,7 +117,10 @@ impl AppDriver {
             child,
             rx,
             seq: 0,
-            transcript: BufWriter::new(transcript),
+            sent_at: Instant::now(),
+            received_at: Instant::now(),
+            transcript: Some(transcript),
+            writer: Some(writer),
             exit_event: None,
         };
         let ready = driver.next_line(PATIENCE).must("the app's ready event");
@@ -117,13 +135,15 @@ impl AppDriver {
 
     fn note(&mut self, dir: &str, value: &Value) {
         let line = json!({"t_ms": journey::now_ms(), "dir": dir, "line": value});
-        let _ = writeln!(self.transcript, "{line}");
-        let _ = self.transcript.flush();
+        if let Some(transcript) = &self.transcript {
+            let _ = transcript.send(line.to_string());
+        }
     }
 
     fn next_line(&mut self, within: Duration) -> Option<Value> {
         match self.rx.recv_timeout(within) {
-            Ok(value) => {
+            Ok((at, value)) => {
+                self.received_at = at;
                 self.note("in", &value);
                 if value["event"] == "exit" {
                     self.exit_event = Some(value.clone());
@@ -151,6 +171,7 @@ impl AppDriver {
                     .map_err(|e| format!("write to the app: {e}"))
             });
         sent.map_err(|e| (e, None))?;
+        self.sent_at = Instant::now();
         let deadline = Instant::now() + within;
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
@@ -174,6 +195,17 @@ impl AppDriver {
                 ))
             };
         }
+    }
+
+    /// When the last request was written to the app's stdin.
+    pub fn last_sent(&self) -> Instant {
+        self.sent_at
+    }
+
+    /// When the reader thread got the app's last line (a reply is timed by its arrival, not by when this thread got
+    /// to it after its transcript writes).
+    pub fn last_received(&self) -> Instant {
+        self.received_at
     }
 
     /// [`AppDriver::try_request`] that must succeed.
@@ -350,6 +382,11 @@ impl Drop for AppDriver {
             let _ = self.child.wait();
         }
         procs::disown(self.pid());
+        // The transcript is complete once its writer has drained the channel.
+        self.transcript = None;
+        if let Some(writer) = self.writer.take() {
+            let _ = writer.join();
+        }
     }
 }
 

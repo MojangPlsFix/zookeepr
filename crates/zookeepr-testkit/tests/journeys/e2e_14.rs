@@ -32,12 +32,13 @@ fn screen_ends_line(state: &serde_json::Value, text: &str) -> bool {
         .is_some_and(|l| l.iter().any(|l| l.as_str().is_some_and(|l| l.ends_with(text))))
 }
 
-/// Sends `chord` and returns how long until the app's state shows `path` `test`.
+/// Sends `chord` and returns how long from writing it to the app until the reply showing `predicate` arrived:
+/// the app's latency, not this process's own work in between (its transcript writes).
 fn reflected(app: &mut AppDriver, chord: &str, predicate: serde_json::Value) -> Duration {
-    let start = Instant::now();
     app.keys(chord);
+    let sent = app.last_sent();
     app.wait_within(predicate, PATIENCE);
-    start.elapsed()
+    app.last_received().saturating_duration_since(sent)
 }
 
 zk_journey! {
