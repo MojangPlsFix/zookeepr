@@ -220,7 +220,13 @@ fn spawn_setup(native: &Home, app: &mut App) -> (String, String) {
     app.new_tab_and_run("echo first", "first");
     let home = native.env().into_iter().find(|(k, _)| k == "HOME").expect("HOME").1;
     // Native separators: the worktree paths the app lists are compared with `other` (`C:\…` on Windows).
-    let path = |name: &str| std::path::Path::new(&home).join(name).to_str().expect("UTF-8").to_owned();
+    let path = |name: &str| {
+        std::path::Path::new(&home)
+            .join(name)
+            .to_str()
+            .expect("UTF-8")
+            .to_owned()
+    };
     let (work, other) = (path("work"), path("work-other"));
     std::fs::create_dir_all(&other).expect("the other folder");
     native.cli(&["project", "add", "--folder", &other], &[]);

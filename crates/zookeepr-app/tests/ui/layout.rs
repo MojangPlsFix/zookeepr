@@ -13,7 +13,7 @@ use gpui::{AppContext as _, TestAppContext, size};
 use zookeepr_app::{
     ui::{fonts::ui_font, root::RootView, window::StdUiFs},
     vm::{
-        rail::{NativeOs, Provider, RailInput, RailModel, UsageInput, UsageReading},
+        rail::NativeOs,
         ui_state::{SAVE_DEBOUNCE_MS, Source, UiState, UiStore, WindowGeometry},
     },
 };
@@ -230,8 +230,8 @@ fn ac_rail_16_collapsed_panel_keeps_the_rail() {
 }
 
 /// AC-RAIL-21: the usage buttons the rail shows with the panel open are the same ones, at the same bounds and
-/// with the same ink, with it collapsed (D26: the rail never collapses). The readings are fed straight to the rail
-/// view, which is what the usage feed does.
+/// with the same ink, with it collapsed (D26: the rail never collapses). The readings are c3-main's, which reach the
+/// root as its core's `usage.changed` (`harness::usage_fixture`).
 #[test]
 fn ac_rail_21_collapsed_panel_keeps_the_usage_buttons() {
     case(
@@ -241,33 +241,6 @@ fn ac_rail_21_collapsed_panel_keeps_the_usage_buttons() {
         "layout",
         || {
             let mut driver = Scenario::new("c3-main").size(900.0, 700.0).open();
-            let root = crate::tree::root_of(&mut driver);
-            let rail = driver
-                .cx
-                .update(|cx| root.read(cx).rail())
-                .expect("the root has its rail");
-            let reading = |provider, percent: u8, tooltip: &str| UsageInput {
-                provider,
-                reading: UsageReading::Percent(percent),
-                tooltip: tooltip.into(),
-                open: false,
-            };
-            let input = RailInput {
-                usage: vec![
-                    reading(Provider::Claude, 42, "Claude: 5-hour 42% · weekly 18%"),
-                    reading(Provider::Codex, 82, "Codex: 5-hour 82% · weekly 47%"),
-                    reading(Provider::Copilot, 93, "Copilot: premium requests 93%"),
-                ],
-                ..RailInput::default()
-            };
-            let usage = RailModel::build(&input).usage;
-            driver.cx.update(|cx| {
-                rail.update(cx, |rail, cx| {
-                    let mut model = rail.model().clone();
-                    model.usage = usage.clone();
-                    rail.set_model(model, cx);
-                })
-            });
             let open = driver.capture();
 
             driver.keys("ctrl-shift-b");
@@ -298,8 +271,6 @@ fn ac_rail_21_collapsed_panel_keeps_the_usage_buttons() {
                     "the rail's pixels changed with the panel collapsed"
                 );
             }
-            // The model behind them is the same, values and tooltips included.
-            assert_eq!(driver.cx.update(|cx| rail.read(cx).model().usage.clone()), usage);
         },
     );
 }

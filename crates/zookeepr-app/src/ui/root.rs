@@ -507,11 +507,6 @@ impl RootView {
             .map_or_else(Vec::new, |s| s.rail.read(cx).model().envs.clone())
     }
 
-    /// The rail view, whichever way the panel is shown (it never collapses: D26), for tests to feed and read.
-    pub fn rail(&self) -> Option<Entity<crate::ui::rail::Rail>> {
-        self.session.as_ref().map(|s| s.rail.clone())
-    }
-
     /// The terminal view of tab `id`, while it is attached.
     pub fn terminal_view(&self, id: &str) -> Option<Entity<crate::ui::terminal_view::TerminalView>> {
         self.session.as_ref().and_then(|s| s.mirrors.view(id))

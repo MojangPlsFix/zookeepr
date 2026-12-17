@@ -457,7 +457,6 @@ pub fn next_change_ms(readings: &[Reading], now_ms: i64) -> u64 {
             Shown::Error(_) => None,
         })
         .flat_map(|r| r.windows.iter().filter_map(|w| w.resets_at_ms))
-        .filter(|at| *at > now_ms)
         .map(|at| to_next_minute(now_ms - at));
     let next = ages.chain(resets).min().unwrap_or(MINUTE_MS);
     u64::try_from(next).unwrap_or(0)

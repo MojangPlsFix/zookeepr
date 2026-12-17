@@ -441,6 +441,35 @@ fn reset_texts_by_distance() {
 }
 
 #[test]
+fn windows_order_and_errors_follow_the_open_trigger() {
+    let copilot = reading(
+        Provider::Copilot,
+        "mojangplsfix",
+        vec![
+            win(WinKind::Bucket("Chat".into()), 5.0, None),
+            win(WinKind::Bucket("AIC".into()), 7.0, None),
+            win(WinKind::Bucket("Completions".into()), 3.0, None),
+        ],
+    );
+    let labels: Vec<String> = popover_lines(&copilot).into_iter().map(|l| l.label).collect();
+    assert_eq!(labels, ["Premium requests", "Chat", "Completions"]);
+    let failed = [error(Provider::Codex, Some(Failure::Network))];
+    assert!(rail_inputs(&failed, Some(Provider::Codex))[0].open);
+    assert!(!rail_inputs(&failed, Some(Provider::Claude))[0].open);
+}
+
+#[test]
+fn civil_dates_across_centuries() {
+    let on = month_day;
+    assert_eq!(on(47_540), (2, 28), "2100 is no leap year");
+    assert_eq!(on(47_541), (3, 1));
+    assert_eq!(on(11_016), (2, 29), "2000 is one");
+    assert_eq!(on(11_017), (3, 1));
+    assert_eq!(on(-25_508), (3, 1), "1900-03-01");
+    assert_eq!(on(11_381), (2, 28));
+}
+
+#[test]
 fn civil_dates() {
     let day = |ms: i64| month_day(ms.div_euclid(86_400_000));
     assert_eq!(day(0), (1, 1));
@@ -468,7 +497,11 @@ fn ac_usage_08_the_tick_waits_for_the_next_text_change() {
         "the countdown turns in 37 s"
     );
     odd.windows = vec![win(WinKind::FiveHour, 5.0, Some(NOW - 1))];
-    assert_eq!(next_change_ms(&[odd], NOW), 60_000, "a passed reset never ticks");
+    assert_eq!(
+        next_change_ms(&[odd], NOW),
+        59_999,
+        "a passed reset (the core drops it soon) ticks like an age"
+    );
     let mut failed = error(Provider::Codex, Some(Failure::Network));
     failed.checked_at_ms = NOW - 20_000;
     failed.windows = vec![win(WinKind::FiveHour, 5.0, Some(NOW + 1_000))];
