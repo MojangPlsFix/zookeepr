@@ -510,6 +510,32 @@ fn per_command_keeps_failed_sections_as_none() {
     assert_eq!(o.batch.status, [("/p/a".to_owned(), None)]);
 }
 
+/// The core is stopping (the daemon drains): a refresh in flight starts no further git command, and a refresh
+/// asked for afterwards runs nothing (its callback is dropped uncalled).
+#[test]
+fn stop_runs_no_further_git() {
+    for mode in [Mode::Batch, Mode::PerCommand] {
+        let (runner, log, entered, release) = fake(reply_ok(10), Some("/p"));
+        let r = Refresher::new(mode, runner);
+        let (cb, rx) = sink();
+        r.request("/p", Scope::Project, cb());
+        entered.recv_timeout(WAIT).unwrap();
+        r.stop();
+        release.send(()).unwrap();
+        let _ = rx.recv_timeout(WAIT).unwrap();
+        assert_eq!(log.lock().unwrap().len(), 1, "{mode:?}: no command after the stop");
+
+        let (tx, never) = mpsc::channel::<Done>();
+        r.request("/q", Scope::Project, Box::new(move |d: &Done| tx.send(d.clone()).unwrap()));
+        assert_eq!(
+            never.recv_timeout(WAIT),
+            Err(mpsc::RecvTimeoutError::Disconnected),
+            "{mode:?}: no refresh after the stop"
+        );
+        assert_eq!(log.lock().unwrap().len(), 1, "{mode:?}");
+    }
+}
+
 #[test]
 fn native_mode() {
     assert_eq!(

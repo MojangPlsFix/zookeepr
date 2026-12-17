@@ -8,7 +8,6 @@ pub(super) mod worktree;
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak, mpsc};
 use std::time::Duration;
 
@@ -42,9 +41,6 @@ pub(crate) struct Git {
     shared: OnceLock<Weak<Shared>>,
     run: Runner,
     refresher: Refresher,
-    /// Set when the server drains: no refresh starts and a running one starts no further git command, so the
-    /// daemon's end does not wait for (or cut off) git it started while stopping.
-    stopped: Arc<AtomicBool>,
     triggers: Mutex<Triggers>,
     /// Roots of the git projects this daemon run has listed successfully.
     listed: Mutex<HashSet<String>>,
@@ -60,21 +56,10 @@ pub(crate) struct Git {
 impl Git {
     pub(super) fn new() -> Git {
         let run: Runner = Arc::new(exec::run);
-        let stopped = Arc::new(AtomicBool::new(false));
-        let refresh_run: Runner = {
-            let (run, stopped) = (Arc::clone(&run), Arc::clone(&stopped));
-            Arc::new(move |req| {
-                if stopped.load(Ordering::Acquire) {
-                    return Err(exec::ExecError::Pool("the core is stopping".into()));
-                }
-                run(req)
-            })
-        };
         Git {
             shared: OnceLock::new(),
-            refresher: Refresher::new(Mode::native(), refresh_run),
+            refresher: Refresher::new(Mode::native(), Arc::clone(&run)),
             run,
-            stopped,
             triggers: Mutex::new(Triggers::default()),
             listed: Mutex::new(HashSet::new()),
             mutations: Mutex::default(),
@@ -93,9 +78,9 @@ impl Git {
         self.shared.get()?.upgrade()
     }
 
-    /// The server drains: refreshes stop (see [`Git::stopped`]).
+    /// The server drains: no git refresh runs from now on ([`Refresher::stop`]).
     pub(super) fn stop(&self) {
-        self.stopped.store(true, Ordering::Release);
+        self.refresher.stop();
     }
 
     /// G3 at `root`, run now.
@@ -182,9 +167,6 @@ impl Git {
         let Some(weak) = self.shared.get().cloned() else {
             return;
         };
-        if self.stopped.load(Ordering::Acquire) {
-            return;
-        }
         let owned = root.to_owned();
         let asked = self.adoptions(root);
         self.refresher.request(
