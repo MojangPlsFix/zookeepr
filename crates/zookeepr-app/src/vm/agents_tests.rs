@@ -600,3 +600,18 @@ fn ac_stat_14_every_surface_agrees_after_each_status_event() {
         );
     }
 }
+
+/// A harness's spinner glyph in the terminal's title never reaches Attention, Agents or Go to session rows.
+#[test]
+fn session_titles_drop_the_spinner_glyph() {
+    let env = Env {
+        id: "native",
+        label: "Native",
+        stale: false,
+        projects: Vec::new(),
+        worktrees: Vec::new(),
+        terminals: vec![tab("native", "t_1", "/w", "✳ Ask tool questions…", Some("claude"), None)],
+    };
+    let all = sessions(&[env.lists()]);
+    assert_eq!(all[0].title, "Ask tool questions…");
+}

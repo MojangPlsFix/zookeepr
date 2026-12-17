@@ -334,7 +334,7 @@ pub enum Move {
 fn is_spinner(c: char) -> bool {
     matches!(c,
         '\u{2800}'..='\u{28ff}'
-        | '\u{2722}' | '\u{2733}' | '\u{2736}' | '\u{273b}' | '\u{273d}'
+        | '\u{2722}'..='\u{2723}' | '\u{2731}' | '\u{2733}'..='\u{273e}'
         | '\u{25d0}'..='\u{25d3}' | '\u{25f4}'..='\u{25f7}')
 }
 
@@ -352,7 +352,7 @@ pub fn sanitize_title(raw: &str) -> String {
     for c in raw.chars() {
         if c.is_whitespace() || c.is_control() {
             space = !clean.is_empty();
-        } else if !is_spinner(c) && !is_invisible(c) {
+        } else if !is_spinner(c) && !is_invisible(c) && !(c == '\u{b7}' && clean.is_empty()) {
             if space {
                 clean.push(' ');
                 space = false;
@@ -365,6 +365,17 @@ pub fn sanitize_title(raw: &str) -> String {
         clean.truncate(clean.trim_end().len());
     }
     clean
+}
+
+/// The tab that takes the place of the closed active tab: the next one to its right that is still listed, else the
+/// nearest to its left. `None` when `active` was not in `before` or nothing it neighboured remains.
+pub fn neighbour_after_close<'a>(before: &[&str], active: &str, now: &'a [&str]) -> Option<&'a str> {
+    let at = before.iter().position(|t| *t == active)?;
+    let listed = |id: &&str| now.iter().copied().find(|n| n == id);
+    before[at + 1..]
+        .iter()
+        .find_map(listed)
+        .or_else(|| before[..at].iter().rev().find_map(listed))
 }
 
 /// Title precedence: the user's name, else the sanitized OSC title, else the harness or shell name.

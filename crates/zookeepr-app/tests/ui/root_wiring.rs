@@ -804,3 +804,25 @@ fn ac_pal_07_keys_bind_and_reload_through_the_root() {
         },
     );
 }
+
+/// Closing the visible tab shows the tab that took its place (its right neighbour), else the left one, not the
+/// first tab.
+#[test]
+fn closing_a_tab_selects_its_neighbour_through_the_root() {
+    let mut home = Home::new();
+    let mut app = App::open(&home);
+    app.connected(&mut home);
+    for (command, marker) in [("echo one", "one"), ("echo two", "two"), ("echo three", "three")] {
+        app.new_tab_and_run(command, marker);
+    }
+    let ids = tabs(&mut app);
+    assert_eq!(ids.len(), 3);
+    app.driver.click(&format!("tabs.tab:{}", ids[1]));
+    app.wait("the middle tab visible", |a| active(a) == ids[1]);
+    app.driver.keys("ctrl-shift-w");
+    app.wait("the middle tab closed", |a| tabs(a).len() == 2);
+    assert_eq!(active(&mut app), ids[2], "the right neighbour takes its place");
+    app.driver.keys("ctrl-shift-w");
+    app.wait("the last tab closed", |a| tabs(a).len() == 1);
+    assert_eq!(active(&mut app), ids[0], "no right neighbour: the left one");
+}
