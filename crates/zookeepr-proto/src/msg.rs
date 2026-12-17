@@ -588,6 +588,11 @@ pub struct TerminalInfo {
     /// after the last); absent while the terminal runs. The app tells a resuming terminal and a failed resume from it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<TermState>,
+    /// The daemon's wall clock (Unix ms) at the terminal's last PTY output (a typed key echoes or runs, so input
+    /// counts), else at its start: Go to session shows it as a shell row's time. Absent for a record of an earlier
+    /// run and from a daemon that predates the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_active_ms: Option<u64>,
 }
 
 /// `terminal.kill` / `terminal.close` params.

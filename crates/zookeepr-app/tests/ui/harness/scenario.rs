@@ -144,9 +144,11 @@ impl Fixture {
         let mut table: toml::Table = toml::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         // `[[delta]]` edits are FakeCore's, read by `Fixture::own_deltas`. `s-notify`'s window state, status
         // `[[timeline]]` and `[expect]` totals (FIXTURES §7.11) are replayed against a daemon by
-        // `tests/notify_timeline.rs`, not by this harness. The Agent skills page's `[[skill]]` rows (FIXTURES
-        // §7.12) are the data of `tests/ui/skills.rs`' fake daemons, read by `Fixture::raw`.
-        for key in ["delta", "window", "timeline", "expect", "skill"] {
+        // `tests/notify_timeline.rs`, not by this harness, and so are the `[app]` overrides of its variant
+        // `s-notify-no-toasts` and the `[[route]]` states of `f3-tray-toast`. The Agent skills page's `[[skill]]`
+        // rows (FIXTURES §7.12) are the data of `tests/ui/skills.rs`' fake daemons; `s-cli-spawn`'s `[[spawn]]`
+        // is the CLI call `tests/ui/env_switch.rs` makes. All are read by `Fixture::raw`.
+        for key in ["delta", "window", "timeline", "expect", "skill", "app", "route", "spawn"] {
             table.remove(key);
         }
         let fixture: Fixture = toml::Value::Table(table)

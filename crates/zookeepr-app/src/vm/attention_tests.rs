@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use zookeepr_proto::notify::{Attention, AttentionReason, Notify};
 
 use super::*;
@@ -6,10 +8,37 @@ use crate::vm::tabs::{Harness, TabStatus};
 const UBUNTU: &str = "wsl:Ubuntu";
 const NATIVE: &str = "native";
 
-fn spec_copy(key: &str) -> String {
+fn ui_spec() -> toml::Table {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/ui/ui-spec.toml");
-    let spec: toml::Table = toml::from_str(&std::fs::read_to_string(path).expect("ui-spec")).expect("toml");
-    spec["copy"][key].as_str().expect("copy string").to_owned()
+    toml::from_str(&std::fs::read_to_string(path).expect("ui-spec")).expect("toml")
+}
+
+fn spec_copy(key: &str) -> String {
+    ui_spec()["copy"][key].as_str().expect("copy string").to_owned()
+}
+
+/// Scenario fixture `id` (`tests/ui/fixtures/scenarios`) with its scenario bases' keys underneath: a key of the
+/// fixture itself replaces the base's whole (`s-notify-no-toasts` adds `[app]` and its own `[expect]` to
+/// `s-notify`'s timeline).
+fn fixture(id: &str) -> toml::Table {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/ui/fixtures/scenarios")
+        .join(format!("{id}.toml"));
+    let own: toml::Table = toml::from_str(&std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{id}: {e}")))
+        .unwrap_or_else(|e| panic!("{id}: {e}"));
+    let base = own.get("base").and_then(toml::Value::as_str).unwrap_or_default();
+    let mut merged = if path.with_file_name(format!("{base}.toml")).is_file() {
+        fixture(base)
+    } else {
+        toml::Table::new()
+    };
+    merged.extend(own);
+    merged
+}
+
+/// A fixture terminal id (`t_update_ui_plan`) as the daemon spells it in these tests (`t_updateuiplan`).
+fn tab_id(fixture: &str) -> String {
+    format!("t_{}", fixture.trim_start_matches("t_").replace('_', ""))
 }
 
 /// A session of `env` in project `project` (by name) labelled `label`.
@@ -158,11 +187,134 @@ fn watched_terminal_never_notifies() {
     );
 }
 
+/// What the app does with the `s-notify` timeline (FIXTURES §7.11) of fixture `id`: for each step, its time, the
+/// toast its `attention` raised (`None`: no `attention` was due, or the app raised none) and whether one was due.
+/// The daemon's transitions are the steps that move a terminal into blocked or error, or into done; a terminal
+/// is watched while the window is focused and shows that tab (`w_ui_mockups` is current: `t_update_ui_plan`).
+/// `os_toasts` is the fixture's `[app]`.
+fn replay(id: &str) -> Vec<(u64, Option<Toast>, bool, String)> {
+    let fx = fixture(id);
+    let enabled = fx
+        .get("app")
+        .and_then(|a| a.get("os_toasts"))
+        .and_then(toml::Value::as_bool)
+        .unwrap_or(true);
+    let mut focused = fx
+        .get("window")
+        .and_then(|w| w.get("focused"))
+        .and_then(toml::Value::as_bool)
+        .unwrap_or(true);
+    let mut sessions: HashMap<String, Session> = c3().into_iter().map(|s| (s.tab.clone(), s)).collect();
+    let mut state: HashMap<String, String> = sessions.keys().map(|t| (t.clone(), "working".into())).collect();
+    let mut n = notifier();
+    let mut steps = Vec::new();
+    for step in fx["timeline"].as_array().expect("[[timeline]]") {
+        let at = step["t_ms"].as_integer().expect("t_ms") as u64;
+        let want = step
+            .get("expect")
+            .and_then(|e| e.get("toast"))
+            .and_then(toml::Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let (mut toast, mut due) = (None, false);
+        if let Some(platform) = step.get("platform")
+            && platform["kind"].as_str() == Some("window_focus")
+        {
+            focused = platform["focused"].as_bool().expect("focused");
+        }
+        if let Some(event) = step.get("event") {
+            let tab = tab_id(event["terminal"].as_str().expect("terminal"));
+            let now = event["status"].as_str().expect("status");
+            let session = sessions.get_mut(&tab).expect("a base-c3 agent");
+            session.msg = event.get("msg").and_then(toml::Value::as_str).map(str::to_owned);
+            let before = state.insert(tab.clone(), now.to_owned());
+            let reason = match now {
+                "blocked" => Some(AttentionReason::Blocked),
+                "error" => Some(AttentionReason::Error),
+                "done" => Some(AttentionReason::Done),
+                _ => None,
+            };
+            if let (Some(reason), true) = (reason, before.as_deref() != Some(now)) {
+                due = true;
+                let facts = Facts {
+                    enabled,
+                    watched: focused && tab == tab_id("t_update_ui_plan"),
+                    now_ms: at,
+                    session: Some(&*session),
+                };
+                toast = n.on_attention(UBUNTU, &attention(&tab, reason), facts);
+            }
+        }
+        steps.push((at, toast, due, want));
+    }
+    steps
+}
+
+/// AC-TRAY-14 (`s-notify`, fixed clock): the timeline raises exactly the toasts its steps name (#1–#5) and nothing
+/// for the transition that comes 2 s after #1 on the same terminal ("suppressed"), though another terminal's
+/// 1.5 s after #2 is raised: the limit is `limits.notify_rate_limit_s`, per terminal, counted from the last toast
+/// actually raised (+6.5 s is 5.5 s after #1 and only 3.5 s after the suppressed +3 s).
+#[test]
+fn ac_tray_14_s_notify_timeline_is_limited_per_terminal() {
+    assert_eq!(
+        ui_spec()["limits"]["notify_rate_limit_s"].as_integer().map(|s| s as u64 * 1000),
+        Some(RATE_LIMIT_MS)
+    );
+    let steps = replay("s-notify");
+    let mut raised = Vec::new();
+    for (at, toast, due, want) in &steps {
+        match want.strip_prefix('#') {
+            Some(id) => assert_eq!(
+                toast.as_ref().map(|t| t.id.to_string()),
+                Some(id.to_owned()),
+                "+{at} ms raises toast #{id}"
+            ),
+            None => {
+                assert_eq!(toast, &None, "+{at} ms raises nothing");
+                // A step the fixture calls suppressed is a transition the limit refused.
+                assert!(*due || want != "suppressed", "+{at} ms: no transition to suppress");
+            }
+        }
+        raised.extend(toast.iter().map(|t| (*at, t.terminal.clone().unwrap_or_default())));
+    }
+    assert_eq!(
+        raised.iter().map(|(at, _)| *at).collect::<Vec<_>>(),
+        [1_000, 6_500, 8_000, 9_000, 13_500]
+    );
+    assert_eq!(raised.len() as i64, fixture("s-notify")["expect"]["toasts"].as_integer().unwrap_or(-1));
+    // Two toasts of one terminal are at least the limit apart; different terminals are not held to it.
+    for (i, (at, terminal)) in raised.iter().enumerate() {
+        for (later, other) in &raised[i + 1..] {
+            if other == terminal {
+                assert!(later - at >= RATE_LIMIT_MS, "{terminal}: toasts at {at} and {later} ms");
+            }
+        }
+    }
+    assert!(raised[2].0 - raised[1].0 < RATE_LIMIT_MS && raised[1].1 != raised[2].1);
+}
+
+/// AC-TRAY-16 (`s-notify-no-toasts`): with `[app] os_toasts = false` the same timeline raises no toast at any
+/// step, though every transition of `s-notify` still reaches the app; with it on, `s-notify` raises its five.
+#[test]
+fn ac_tray_16_s_notify_no_toasts_raises_none_at_any_step() {
+    let on = replay("s-notify");
+    let off = replay("s-notify-no-toasts");
+    assert_eq!(fixture("s-notify-no-toasts")["app"]["os_toasts"].as_bool(), Some(false));
+    assert_eq!(fixture("s-notify-no-toasts")["expect"]["toasts"].as_integer(), Some(0));
+    assert_eq!(on.iter().filter(|s| s.1.is_some()).count(), 5);
+    assert_eq!(off.iter().filter(|s| s.1.is_some()).count(), 0);
+    assert_eq!(
+        on.iter().map(|s| (s.0, s.2)).collect::<Vec<_>>(),
+        off.iter().map(|s| (s.0, s.2)).collect::<Vec<_>>(),
+        "the same transitions arrive"
+    );
+}
+
 /// AC-NOTIF-05 for `notify` (the daemon limits `attention` itself): triggers at 0, 1 and 4.9 s raise one, one at
 /// 5.0 s is allowed; another terminal and another environment are limited on their own. An `attention` toast
 /// counts as the terminal's last toast.
 #[test]
-fn one_toast_per_terminal_per_5s() {
+fn ac_tray_14_one_toast_per_terminal_per_5s() {
     let all = c3();
     let mut n = notifier();
     let t1 = notify(Some("t_updateuiplan"), None, "build done");
@@ -501,6 +653,22 @@ fn ac_tray_17_payloads_follow_the_copy_templates() {
         ["toast_title_blocked", "toast_title_error", "toast_title_done"].map(spec_copy)
     );
 
+    // The first is the `f3-tray-toast` toast: the fixture's expected payload, raised in its environment for its tab.
+    let f3_fixture = fixture("f3-tray-toast");
+    let f3 = &f3_fixture["timeline"][0]["expect"];
+    let first = {
+        let mut n = notifier();
+        let s = c3().remove(0);
+        n.on_attention(UBUNTU, &attention(&s.tab, AttentionReason::Blocked), facts(Some(&s), 1_000))
+            .expect("toast")
+    };
+    assert_eq!(f3["app_name"].as_str(), Some(APP_NAME));
+    assert_eq!(f3["title"].as_str(), Some(first.title.as_str()));
+    assert_eq!(f3["body"].as_str(), Some(first.body.as_str()));
+    assert_eq!(f3["attribution"].as_str(), first.attribution.as_deref());
+    assert_eq!(f3["click"]["env"].as_str(), Some(first.env.as_str()));
+    assert_eq!(first.terminal, Some(tab_id(f3["click"]["tab"].as_str().expect("click tab"))));
+
     let all = c3();
     let mut herdr_blocked = all[1].clone();
     herdr_blocked.msg = Some("Write the plan to PLAN.md?".into());
@@ -568,6 +736,18 @@ fn ac_tray_19_windows_toast_route_iconuri_then_override() {
     assert_eq!(windows_route(false), Route::AppLogoOverride);
     let names = [Route::AumidIconUri, Route::AppLogoOverride, Route::FdoAppIcon].map(Route::name);
     assert_eq!(names, ["aumid_icon_uri", "app_logo_override", "fdo_app_icon"]);
+    // `f3-tray-toast`'s three platform states and the route each takes.
+    let routes = fixture("f3-tray-toast")["route"].as_array().cloned().expect("[[route]]");
+    let got: Vec<&str> = routes
+        .iter()
+        .map(|r| match (r["os"].as_str(), r.get("aumid_icon_uri_verified").and_then(toml::Value::as_bool)) {
+            (Some("windows"), Some(verified)) => windows_route(verified).name(),
+            (Some("linux"), None) => Route::FdoAppIcon.name(),
+            other => panic!("unexpected platform state {other:?}"),
+        })
+        .collect();
+    let want: Vec<&str> = routes.iter().map(|r| r["route"].as_str().expect("route")).collect();
+    assert_eq!(got, want);
     for route in [Route::AumidIconUri, Route::AppLogoOverride, Route::FdoAppIcon] {
         let mut n = Notifier::new(route);
         let toast = n

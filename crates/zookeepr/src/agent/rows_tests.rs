@@ -20,6 +20,7 @@ fn info(harness: Option<&str>, status: Option<StatusView>) -> TerminalInfo {
         foreground: None,
         status,
         state: None,
+        last_active_ms: None,
     }
 }
 

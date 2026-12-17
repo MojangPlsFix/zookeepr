@@ -111,6 +111,8 @@ struct Events {
     bodies: Mutex<Vec<EventBody>>,
     /// The latest flush a session asked for.
     flush: Mutex<Option<Instant>>,
+    /// The daemon's wall clock, ms.
+    wall: std::sync::atomic::AtomicU64,
 }
 
 impl Host for Events {
@@ -136,7 +138,7 @@ impl Host for Events {
     }
 
     fn wall_ms(&self) -> u64 {
-        1_000
+        self.wall.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     fn watched(&self, _terminal: &TerminalId) -> bool {
@@ -163,6 +165,7 @@ fn fixture(recs: Vec<TerminalRec>, refuse: Option<ErrorBody>) -> Fixture {
         log: Arc::clone(&log),
         bodies: Mutex::default(),
         flush: Mutex::default(),
+        wall: std::sync::atomic::AtomicU64::new(1_000),
     });
     let facts = Facts {
         env: EnvId::Native,
@@ -362,6 +365,36 @@ fn program_status_reaches_record_and_events() {
         .clone()
         .expect("an earlier run's record carries its status");
     assert_eq!((dormant.state, dormant.seen), (Some(Shown::Idle), true));
+}
+
+/// A terminal's `last_active_ms` is its start on the daemon's wall clock until the program prints, then the time
+/// of that output (typing echoes, so input counts); the listing and the upserts carry it, an earlier run's record
+/// has none (Go to session shows it as a shell row's time).
+#[cfg(target_os = "linux")]
+#[test]
+fn last_active_follows_the_ptys_output() {
+    use std::sync::atomic::Ordering;
+
+    let f = fixture(Vec::new(), None);
+    let info = create(&f, &["sh", "-c", "read line; sleep 30"]).expect("created");
+    assert_eq!(info.last_active_ms, Some(1_000), "the start");
+    assert_eq!(f.terms.list()[0].last_active_ms, Some(1_000), "nothing printed yet");
+    f.events.wall.store(5_000, Ordering::Relaxed);
+    let typed = zookeepr_proto::terminal::TerminalSend {
+        id: info.id.clone(),
+        text: "go".to_owned(),
+        enter: true,
+        force: false,
+    };
+    f.terms.send(&typed).expect("sent");
+    wait_until("the echo", || f.terms.list()[0].last_active_ms == Some(5_000));
+    let upserted = lock(&f.events.bodies).iter().any(|body| {
+        matches!(body, EventBody::Upsert { value, .. } if value["last_active_ms"] == serde_json::json!(1_000))
+    });
+    assert!(upserted, "the start's upsert carries it");
+    f.terms.close(&target(&info.id)).expect("closed");
+    lock(&f.book.recs).push(earlier(7, TermKind::Shell, &["sh"], TermState::Exited { code: Some(0) }));
+    assert_eq!(f.terms.list()[0].last_active_ms, None, "an earlier run's record");
 }
 
 /// A program that titles itself at once, its coalescing window over before the registry lists it: subscribers get

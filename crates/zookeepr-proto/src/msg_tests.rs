@@ -153,6 +153,7 @@ fn terminal_shapes() {
         foreground: None,
         status: None,
         state: None,
+        last_active_ms: None,
     };
     let value = json!({"id":"t_00000001","title":"sh","env":"native","cwd":"/tmp","worktree":"/w/app",
                        "kind":"command","running":false,"exit_code":3,"persistence":"durable"});
@@ -178,6 +179,13 @@ fn terminal_shapes() {
     let value = serde_json::to_value(&stopped).unwrap();
     assert_eq!(value["state"], json!({"type":"stopped","reason":"resume_failed"}));
     assert_eq!(serde_json::from_value::<TerminalInfo>(value).unwrap(), stopped);
+    let active = TerminalInfo {
+        last_active_ms: Some(1_797_172_320_000),
+        ..busy.clone()
+    };
+    let value = serde_json::to_value(&active).unwrap();
+    assert_eq!(value["last_active_ms"], 1_797_172_320_000_u64);
+    assert_eq!(serde_json::from_value::<TerminalInfo>(value).unwrap(), active);
     let agent = TerminalInfo {
         harness: Some("claude".into()),
         ..busy
@@ -205,6 +213,7 @@ fn terminal_info_worktree_round_trips_and_defaults_when_absent() {
         foreground: None,
         status: None,
         state: None,
+        last_active_ms: None,
     };
     let event = EventBody::Upsert {
         kind: RecordKind::Terminal,

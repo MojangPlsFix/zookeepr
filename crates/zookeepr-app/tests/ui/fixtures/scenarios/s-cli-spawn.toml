@@ -1,0 +1,25 @@
+# docs/ui/FIXTURES.md §7.4 `s-cli-spawn`: c3-main; the core's CLI opens `t_cli_codex` (a codex agent, working) in
+# `w_fix_pty` without `--focus` while keys are typed in the visible tab. Selection, active tab and keyboard focus are
+# unchanged, the window is not raised, and the Agents list gains a row (AC-KEY-11, D44). The step is a CLI call
+# (`tests/ui/env_switch.rs` makes it against a real core); `[[spawn]]` is what the core then reports.
+id = "s-cli-spawn"
+available = "M3"
+base = "c3-main"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]
+
+[[spawn]]
+core = "wsl:Ubuntu"
+terminal = "t_cli_codex"
+harness = "codex"
+status = "working"
+worktree = "w_fix_pty"
+title = "codex"
+focus = false
+
+[expect]
+selected = "wsl:Ubuntu/p_zookeepr/w_ui_mockups/t_update_ui_plan"
+focus = "term"
+activations = 0
+agents_added = 1

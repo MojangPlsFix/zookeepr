@@ -113,6 +113,8 @@ struct Info {
     status: AgentStatus,
     /// When this terminal last raised attention (M3.A11 rate limit), on the daemon's wall clock.
     attention_ms: Option<u64>,
+    /// The daemon's wall clock at the last PTY output, else at the start (`TerminalInfo::last_active_ms`).
+    last_active_ms: u64,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -387,6 +389,7 @@ impl Terminals {
             flush: None,
             status: resumed.as_ref().map(|rec| rec.status.clone()).unwrap_or_default(),
             attention_ms: None,
+            last_active_ms: self.host.wall_ms(),
         }));
         let key = {
             let mut inner = self.lock();

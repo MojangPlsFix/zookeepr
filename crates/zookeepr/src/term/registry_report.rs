@@ -171,6 +171,7 @@ impl Sink for Report {
             }
             VtEvent::Notify(notify) => self.host.publish(&EventBody::Notify(notify)),
             VtEvent::Activity => {
+                lock(&self.info).last_active_ms = self.host.wall_ms();
                 if let Some(watch) = &self.watch {
                     watch.output(terminal);
                 }

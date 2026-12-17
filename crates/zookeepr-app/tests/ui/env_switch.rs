@@ -15,6 +15,8 @@ use zookeepr_app::vm::rail::{Distro, EnvState};
 
 use crate::conn::{App, Home};
 use crate::env_snapshot::config;
+use crate::harness::{scenario::Fixture, test_bin};
+use crate::pal::terminal_focused;
 
 const FAKE: &str = "wsl:Fake";
 
@@ -175,6 +177,150 @@ fn ac_key_12_focus_requested_from_the_other_environment_selects_it() {
     });
     assert_eq!(current.as_deref(), Some(other.as_str()), "the request's worktree");
     assert_eq!(active(&mut app).as_deref(), Some(later.as_str()));
+}
+
+/// What a CLI spawn must leave alone, and what it may add (AC-KEY-11, AC-KEY-12).
+#[derive(Debug, PartialEq)]
+struct Shown {
+    env: Option<String>,
+    worktree: Option<String>,
+    active: Option<String>,
+    strip: Vec<String>,
+    terminal_focused: bool,
+    activations: u64,
+}
+
+fn shown(app: &mut App) -> Shown {
+    let (env, worktree, active, strip, activations) = app.read(|r, cx| {
+        (
+            r.selected_env().map(str::to_owned),
+            r.selected_worktree(cx),
+            r.active_tab().map(str::to_owned),
+            r.tab_ids(cx),
+            r.activations(),
+        )
+    });
+    Shown {
+        env,
+        worktree,
+        active,
+        strip,
+        terminal_focused: terminal_focused(&mut app.driver),
+        activations,
+    }
+}
+
+fn agents(app: &mut App) -> usize {
+    app.read(|r, _| r.terminals().iter().filter(|t| t.status.is_some()).count())
+}
+
+/// A native app in the home's `work` project with one shell tab running, and `<work>-other` as a second project:
+/// the worktree where `s-cli-spawn`'s `t_cli_codex` opens while `work` stays current.
+fn spawn_setup(native: &Home, app: &mut App) -> (String, String) {
+    app.new_tab_and_run("echo first", "first");
+    let home = native.env().into_iter().find(|(k, _)| k == "HOME").expect("HOME").1;
+    let work = format!("{}/work", home.to_str().expect("UTF-8"));
+    let other = format!("{work}-other");
+    std::fs::create_dir_all(&other).expect("the other folder");
+    native.cli(&["project", "add", "--folder", &other], &[]);
+    app.wait("both projects listed", |a| {
+        a.read(|r, cx| r.projects().read(cx).tree().worktrees().len() == 2)
+    });
+    (work, other)
+}
+
+/// The `[[spawn]]` of fixture `scenario` run through the CLI of `home`'s core in `cwd`: a program that reports the
+/// fixture's status for its harness (OSC 7501, as an agent's program does) and holds its screen. Returns the new
+/// terminal's id.
+fn spawn(home: &Home, scenario: &str, cwd: &str) -> String {
+    let fixture = Fixture::raw(scenario);
+    let spawn = &fixture["spawn"][0];
+    let text = |key: &str| spawn[key].as_str().unwrap_or_else(|| panic!("{scenario}: spawn.{key}")).to_owned();
+    let pairs = [("state".to_owned(), text("status")), ("app".to_owned(), text("harness"))];
+    let screen = home.root.join(format!("{scenario}.vt"));
+    std::fs::write(&screen, zookeepr_testkit::script::status_report(&pairs)).expect("screen file");
+    let emit = test_bin("zk-emit");
+    let (emit, screen) = (emit.to_str().expect("UTF-8"), screen.to_str().expect("UTF-8"));
+    let title = text("title");
+    let mut args = vec!["terminal", "new", "--cwd", cwd, "--title", title.as_str()];
+    if spawn["focus"].as_bool() == Some(true) {
+        args.push("--focus");
+    }
+    args.extend(["--", emit, "--screen", screen]);
+    home.cli(&args, &[])["id"].as_str().expect("terminal id").to_owned()
+}
+
+/// AC-KEY-11 (`s-cli-spawn`): an agent opened through the CLI without `--focus`, in another worktree and then in the
+/// current one, while keys are typed, changes neither the environment, the current worktree, the visible tab nor
+/// keyboard focus and does not raise the window; every key reaches the tab that was visible. The Agents list gains
+/// the agent, and the current worktree's strip gains the shell tab beside the visible one.
+#[test]
+fn ac_key_11_a_cli_tab_without_focus_steals_nothing() {
+    let expect = Fixture::raw("s-cli-spawn")["expect"].clone();
+    let mut native = Home::new();
+    let mut app = App::open(&native);
+    app.connected(&mut native);
+    let (work, other) = spawn_setup(&native, &mut app);
+    let before = shown(&mut app);
+    assert!(before.terminal_focused && before.active.is_some(), "{before:?}");
+    assert_eq!(before.activations, expect["activations"].as_integer().unwrap_or(-1) as u64);
+    let agents_before = agents(&mut app);
+
+    app.driver.type_text("k");
+    spawn(&native, "s-cli-spawn", &other);
+    let added = expect["agents_added"].as_integer().expect("agents_added") as usize;
+    app.wait("the agent listed", |a| agents(a) == agents_before + added);
+    assert_eq!(shown(&mut app), before, "an agent in another worktree");
+
+    app.driver.type_text("q");
+    let strip = before.strip.len();
+    native.cli(&["terminal", "new", "--cwd", &work, "--title", "second"], &[]);
+    app.wait("the new tab in the strip", |a| a.read(|r, cx| r.tab_ids(cx).len()) == strip + 1);
+    let after = shown(&mut app);
+    assert_eq!(after.strip[..strip], before.strip[..], "the strip keeps its tabs");
+    assert_eq!(Shown { strip: before.strip.clone(), ..after }, before, "a tab in the current worktree");
+
+    app.driver.type_text("z");
+    app.wait("every key on the visible tab", |a| {
+        a.screen().is_some_and(|s| s.lines().any(|l| l.trim_end().ends_with("kqz")))
+    });
+    let last = shown(&mut app);
+    assert_eq!(last.active, before.active);
+    assert!(last.terminal_focused);
+    assert_eq!(last.activations, 0, "the window was not raised");
+}
+
+/// AC-KEY-12 (`s-focus-requested`): the same agent opened with `--focus` selects its worktree and tab and raises the
+/// window once; keyboard focus is in the new tab's terminal.
+#[test]
+fn ac_key_12_a_focus_flag_selects_the_new_tab_and_raises_the_window() {
+    let expect = Fixture::raw("s-focus-requested")["expect"].clone();
+    let mut native = Home::new();
+    let mut app = App::open(&native);
+    app.connected(&mut native);
+    let (_, other) = spawn_setup(&native, &mut app);
+    let before = shown(&mut app);
+    assert_eq!(before.activations, 0);
+    let other_worktree = app
+        .read(|r, cx| {
+            r.projects()
+                .read(cx)
+                .tree()
+                .worktrees()
+                .iter()
+                .find(|w| w.path.as_str() == other)
+                .map(|w| w.id.as_str().to_owned())
+        })
+        .expect("the other worktree is listed");
+    let made = spawn(&native, "s-focus-requested", &other);
+    app.wait("the requested tab shown", |a| {
+        a.read(|r, _| r.active_tab().map(str::to_owned)).as_deref() == Some(made.as_str())
+    });
+    let now = shown(&mut app);
+    assert_eq!(now.worktree.as_deref(), Some(other_worktree.as_str()), "the request's worktree");
+    assert_eq!(now.activations, expect["activations"].as_integer().unwrap_or(-1) as u64);
+    assert_eq!(now.terminal_focused, expect["focus"].as_str() == Some("term"));
+    assert_eq!(now.env, before.env);
 }
 
 /// AC-STATE-01, AC-STATE-02: connected without a project, the strip has no `+`, and `tab.new`, a quick-launch chord

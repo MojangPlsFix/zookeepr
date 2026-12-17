@@ -1,0 +1,43 @@
+# docs/ui/FIXTURES.md `f3-tray-toast`: base-c3 with no app window (tray-only). Not an app render: the OS draws the
+# tray menu and the toast, so this file carries the data of their models, not a frame. `t_update_ui_plan` works,
+# then blocks at +1 s: the toast of AC-TRAY-17 (the payload is s-notify's #1) and the click target the tab opens at.
+# The tray menu model is `s-tray-only`'s (AC-TRAY-02). `[[route]]` is the D28a icon route per platform state
+# (AC-TRAY-19).
+id = "f3-tray-toast"
+available = "M3"
+base = "base-c3"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]
+
+[window]
+visible = false
+
+[[delta]]
+op = "set"
+id = "t_update_ui_plan"
+fields = { status = "working", since = "2026-12-13T14:31:00+00:00", msg = "Reading docs/PLAN.md" }
+
+[[timeline]]
+t_ms = 1000
+core = "wsl:Ubuntu"
+event = { kind = "status", terminal = "t_update_ui_plan", status = "blocked", msg = "Allow edit to docs/PLAN.md?" }
+expect = { toast = "#1", app_name = "zookeepr", title = "ui-mockups needs input", body = "Allow edit to docs/PLAN.md?", attribution = "Claude Code · zookeepr · WSL · Ubuntu", click = { env = "wsl:Ubuntu", worktree = "w_ui_mockups", tab = "t_update_ui_plan" } }
+
+[[route]]
+os = "windows"
+aumid_icon_uri_verified = true
+route = "aumid_icon_uri"
+
+[[route]]
+os = "windows"
+aumid_icon_uri_verified = false
+route = "app_logo_override"
+image = 'icons\zookeepr-toast.png'
+
+[[route]]
+os = "linux"
+route = "fdo_app_icon"
+
+[expect]
+toasts = 1

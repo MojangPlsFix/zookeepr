@@ -22,6 +22,7 @@ pub(super) fn record(id: &TerminalId, info: &Info, facts: &Facts) -> TerminalInf
         foreground: None,
         status: status_view(&info.status),
         state: info.state.clone(),
+        last_active_ms: Some(info.last_active_ms),
     }
 }
 
@@ -53,6 +54,7 @@ pub(super) fn dormant(rec: &TerminalRec, facts: &Facts) -> TerminalInfo {
         foreground: None,
         status: status_view(&rec.status),
         state: Some(rec.state.clone()),
+        last_active_ms: None,
     }
 }
 

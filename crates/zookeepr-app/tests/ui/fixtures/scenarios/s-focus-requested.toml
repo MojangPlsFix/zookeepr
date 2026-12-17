@@ -1,0 +1,23 @@
+# docs/ui/FIXTURES.md §7.4 `s-focus-requested`: s-cli-spawn's tab created with `--focus` (the core emits
+# `focus_requested {env, worktree, terminal}`). Selection moves to `w_fix_pty` / `t_cli_codex` and the window is
+# raised (FakePlatform records an activate; here `RootView::activations`). AC-KEY-12, D44.
+id = "s-focus-requested"
+available = "M3"
+base = "s-cli-spawn"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]
+
+[[spawn]]
+core = "wsl:Ubuntu"
+terminal = "t_cli_codex"
+harness = "codex"
+status = "working"
+worktree = "w_fix_pty"
+title = "codex"
+focus = true
+
+[expect]
+selected = "wsl:Ubuntu/p_zookeepr/w_fix_pty/t_cli_codex"
+focus = "term"
+activations = 1
