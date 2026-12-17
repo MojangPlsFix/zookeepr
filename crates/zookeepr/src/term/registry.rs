@@ -13,26 +13,24 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
-use zookeepr_proto::frame::{CloseReason, Frame, Kind, Payload};
+use zookeepr_proto::frame::{Frame, Kind, Payload};
 use zookeepr_proto::handshake::Role;
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::{AgentStatus, Creator, EnvPath, StatusView, TermKind, TermState, TerminalRec};
 use zookeepr_proto::msg::{
-    AttachResult, Display, EventBody, RecordKind, Settings, TerminalAttach, TerminalClosed, TerminalInfo, TerminalKind,
-    TerminalNew, TerminalRead, TerminalTarget, TerminalText,
+    AttachResult, Display, EventBody, RecordKind, Settings, TerminalAttach, TerminalInfo, TerminalKind, TerminalNew,
+    TerminalRead, TerminalText,
 };
 use zookeepr_vt::{Colors, Hooks, ProgramStatus, Rgb};
 
 use super::attach::{Key, Outlet};
 use super::session::{Session, Sink, VtEvent};
 use super::spawn::{self, EnvFacts, Lookup, Os, Program, ShellFacts};
-use super::{ExitWait, Facts, Host, Records, Watch, owner};
+use super::{Facts, Host, Records, Watch, owner};
 use crate::core::dispatch::TerminalUpdate;
-use crate::core::lifecycle::STOPPED_BY_USER;
 use crate::core::settings;
 use crate::env::shell_integration;
 use crate::model::random_ids;
@@ -41,9 +39,6 @@ use crate::status::{self, Event};
 
 /// Where the foreground process is read (unused on Windows).
 const PROC: &str = "/proc";
-
-/// How often [`Terminals::discard`] looks whether the killed programs have exited.
-const DISCARD_POLL: Duration = Duration::from_millis(10);
 
 /// Every terminal of this daemon.
 pub struct Terminals {
@@ -57,13 +52,17 @@ pub struct Terminals {
     scripts: OnceLock<Option<PathBuf>>,
     /// The auto-resume engine, told about output, exits and user ends (set once, before any terminal starts).
     watch: OnceLock<Arc<dyn Watch>>,
+    /// Held from a start's record write until its entry is in place, and by every end (kill, close, discard,
+    /// hang-up): an end sees either the record before the start (and the start then refuses) or the started entry.
+    lifecycle: Mutex<()>,
 }
 
 /// Where a terminal's program comes from.
 enum Origin {
     /// A new terminal created by `by`, recorded as `agent` when it is one.
     New { by: Creator, agent: Option<TermKind> },
-    /// The record of an earlier run comes back (auto-resume, `terminal.resume`), first showing `note`.
+    /// The record of an earlier run comes back (auto-resume, `terminal.resume`), first showing `note`; `rec` is the
+    /// record the resume was decided on, and carries the retry state and ambiguity label the record takes.
     Resume {
         rec: Box<TerminalRec>,
         note: Option<String>,
@@ -135,6 +134,7 @@ impl Terminals {
             running: Arc::new(AtomicU32::new(0)),
             scripts: OnceLock::new(),
             watch: OnceLock::new(),
+            lifecycle: Mutex::default(),
         }
     }
 
@@ -149,9 +149,9 @@ impl Terminals {
         }
     }
 
-    /// Whether terminal `id`'s program runs in this daemon now.
+    /// Whether terminal `id`'s program runs in this daemon now, or its end is still being recorded.
     pub fn is_live(&self, id: &TerminalId) -> bool {
-        self.find(id).is_ok_and(|entry| entry.session.exit().is_none())
+        self.find(id).is_ok_and(|entry| lock(&entry.info).exit.is_none())
     }
 
     /// The persisted record of `id`, if any.
@@ -159,10 +159,12 @@ impl Terminals {
         self.persisted(id)
     }
 
-    /// Starts the program `params.argv` (a shell when empty) under the record `rec` of an earlier run: the record
-    /// keeps its id, tab and history and is `running` again (durably) before the program starts; `note` is shown
-    /// first. A record that is live in this daemon is refused (`conflict`). On a failed start the record keeps
-    /// the state it had.
+    /// Starts the program `params.argv` (a shell when empty) under the record `rec` of an earlier run (or of an
+    /// earlier program of this run, whose ended tab it replaces): the record keeps its id, tab and history and is
+    /// `running` again (durably, with `rec`'s retry state and ambiguity label) before the program starts; `note`
+    /// is shown first. Refused with `conflict` while the terminal is live, and when its record is no longer in the
+    /// state `rec` was read in (a stop or close came first); `terminal_not_found` once it is forgotten. On a failed
+    /// start the record keeps the state it had.
     pub fn respawn(
         &self,
         rec: TerminalRec,
@@ -171,12 +173,6 @@ impl Terminals {
         settings: &Settings,
         display: Option<&Display>,
     ) -> Result<TerminalInfo, ErrorBody> {
-        if self.find(&rec.id).is_ok() {
-            return Err(ErrorBody::new(
-                ErrorCode::Conflict,
-                format!("terminal {} is running", rec.id),
-            ));
-        }
         let origin = Origin::Resume {
             rec: Box::new(rec),
             note,
@@ -314,6 +310,9 @@ impl Terminals {
             .iter()
             .map(|arg| arg.to_string_lossy().into_owned())
             .collect();
+        let _life = lock(&self.lifecycle);
+        // What the record held before a resume took it, restored when the program does not start.
+        let mut before = None;
         let (worktree, resumed, note) = match origin {
             Origin::New { by, .. } => {
                 let worktree = self.records.add(TerminalRec {
@@ -341,12 +340,27 @@ impl Terminals {
                 (worktree, None, None)
             }
             Origin::Resume { rec, note } => {
+                if self.is_live(&id) {
+                    return Err(ErrorBody::new(ErrorCode::Conflict, format!("terminal {id} is running")));
+                }
                 self.records.update(&id, &mut |stored| {
+                    if stored.state != rec.state {
+                        return;
+                    }
+                    before = Some((stored.state.clone(), stored.retry.clone(), stored.session_ambiguous));
                     stored.argv.clone_from(&launched);
                     stored.size = (cols, rows);
                     stored.state = TermState::Running;
                     stored.pid_start = None;
+                    stored.retry.clone_from(&rec.retry);
+                    stored.session_ambiguous = rec.session_ambiguous;
                 })?;
+                if before.is_none() {
+                    return Err(ErrorBody::new(
+                        ErrorCode::Conflict,
+                        format!("terminal {id} was stopped while it was being resumed"),
+                    ));
+                }
                 (rec.worktree.clone(), Some(rec), note)
             }
         };
@@ -396,9 +410,13 @@ impl Terminals {
         };
         let session = Session::spawn(id.clone(), &spec, settings.scrollback, hooks, sink).map_err(|err| {
             self.running.fetch_sub(1, Ordering::AcqRel);
-            let undone = match &resumed {
+            let undone = match &before {
                 None => self.records.remove(&id),
-                Some(rec) => self.records.update(&id, &mut |stored| stored.state = rec.state.clone()),
+                Some((state, retry, ambiguous)) => self.records.update(&id, &mut |stored| {
+                    stored.state = state.clone();
+                    stored.retry.clone_from(retry);
+                    stored.session_ambiguous = *ambiguous;
+                }),
             };
             if let Err(undo) = undone {
                 tracing::error!(terminal = %id, error = %undo.message, "cannot undo the record of a terminal that never started");
@@ -413,7 +431,7 @@ impl Terminals {
             session.vt().write(note.as_bytes());
         }
         // The duplicate guard's identity of the direct child (Unix), durable before anyone can crash on it.
-        if let Some(pid_start) = crate::resume::pid::pid_start(session.pid())
+        if let Some(pid_start) = crate::pty::sys_pid_start(session.pid())
             && let Err(err) = self
                 .records
                 .update(&id, &mut |stored| stored.pid_start = Some(pid_start))
@@ -427,9 +445,25 @@ impl Terminals {
         }
         let entry = Arc::new(Entry { key, id, session, info });
         let record = self.record(&entry);
-        self.lock().entries.push(entry);
+        let replaced = self.insert(entry);
         self.host.publish(&upsert(&record));
+        if let Some(old) = replaced {
+            lock(&old.info).removed = true;
+        }
         Ok(record)
+    }
+
+    /// Adds `entry` to the tabs, in the place of an ended entry with its id (a resume of this run's terminal),
+    /// whose streams are dropped; returns that one.
+    fn insert(&self, entry: Arc<Entry>) -> Option<Arc<Entry>> {
+        let mut inner = self.lock();
+        let Some(at) = inner.entries.iter().position(|other| other.id == entry.id) else {
+            inner.entries.push(entry);
+            return None;
+        };
+        let old = std::mem::replace(&mut inner.entries[at], entry);
+        inner.streams.retain(|_, other| !Arc::ptr_eq(other, &old));
+        Some(old)
     }
 
     /// An id no live terminal and no record has.
@@ -502,136 +536,6 @@ impl Terminals {
             cursor: [x, y],
             text: vt.read_text(params.line_count()).map_err(internal)?,
         })
-    }
-
-    /// `terminal.kill`: the record is `stopped{user}` (durably, so it is never resumed), then hangup now and
-    /// `SIGKILL` after the grace; the tab stays and its streams close `killed`.
-    pub fn kill(&self, params: &TerminalTarget) -> Result<(), ErrorBody> {
-        self.cancel_retry(&params.id);
-        let entry = match self.find(&params.id) {
-            Ok(entry) => entry,
-            Err(err) => {
-                return match self.persisted(&params.id) {
-                    Some(rec) if matches!(rec.state, TermState::Backoff | TermState::Pending) => {
-                        self.stop_retrying(&params.id)
-                    }
-                    Some(_) => Err(not_running(&params.id)),
-                    None => Err(err),
-                };
-            }
-        };
-        if entry.session.exit().is_some() {
-            return Err(not_running(&entry.id));
-        }
-        self.records.end(
-            &entry.id,
-            TermState::Stopped {
-                reason: STOPPED_BY_USER.to_owned(),
-            },
-        )?;
-        kill(&entry.session);
-        Ok(())
-    }
-
-    /// A user stop of a terminal waiting to be resumed: no more attempts, and it is `exited` (durably).
-    fn stop_retrying(&self, id: &TerminalId) -> Result<(), ErrorBody> {
-        self.records.update(id, &mut |stored| {
-            stored.state = TermState::Exited { code: None };
-            stored.retry = None;
-        })?;
-        if let Some(rec) = self.persisted(id) {
-            self.host.publish(&upsert(&dormant(&rec, &self.facts)));
-        }
-        Ok(())
-    }
-
-    /// `terminal.close`: forgets the record (durably), kills the program and removes the tab; its streams close
-    /// `killed` now. A record of an earlier run is only forgotten.
-    pub fn close(&self, params: &TerminalTarget) -> Result<TerminalClosed, ErrorBody> {
-        self.cancel_retry(&params.id);
-        if self.find(&params.id).is_err() && self.persisted(&params.id).is_some() {
-            self.records.remove(&params.id)?;
-            self.publish_removed(&params.id);
-            return Ok(TerminalClosed { closed: true });
-        }
-        self.find(&params.id)?;
-        self.records.remove(&params.id)?;
-        let entry = {
-            let mut inner = self.lock();
-            let at = inner
-                .entries
-                .iter()
-                .position(|entry| entry.id == params.id)
-                .ok_or_else(|| not_found(&params.id))?;
-            let entry = inner.entries.remove(at);
-            inner.streams.retain(|_, other| !Arc::ptr_eq(other, &entry));
-            entry
-        };
-        lock(&entry.info).removed = true;
-        entry.session.close_streams(&CloseReason::Killed);
-        if entry.session.exit().is_none() {
-            kill(&entry.session);
-        }
-        self.publish_removed(&entry.id);
-        Ok(TerminalClosed { closed: true })
-    }
-
-    /// Ends the terminals whose records the workspace already forgot (a removed project, a vanished worktree):
-    /// each tab is removed, a live program is killed and its streams close `killed`. Returns once the programs
-    /// have exited or `wait` has passed: whether every program exited.
-    pub fn discard(&self, ids: &[TerminalId], wait: ExitWait<'_>) -> bool {
-        if ids.is_empty() {
-            return true;
-        }
-        for id in ids {
-            self.cancel_retry(id);
-        }
-        let ended: Vec<Arc<Entry>> = {
-            let mut inner = self.lock();
-            let mut ended = Vec::new();
-            inner.entries.retain(|entry| {
-                let gone = ids.contains(&entry.id);
-                if gone {
-                    ended.push(Arc::clone(entry));
-                }
-                !gone
-            });
-            inner
-                .streams
-                .retain(|_, other| !ended.iter().any(|entry| Arc::ptr_eq(other, entry)));
-            ended
-        };
-        for entry in &ended {
-            lock(&entry.info).removed = true;
-            entry.session.close_streams(&CloseReason::Killed);
-            if entry.session.exit().is_none() {
-                kill(&entry.session);
-            }
-        }
-        for id in ids {
-            self.publish_removed(id);
-        }
-        let started = Instant::now();
-        let start = wait.clock.map(|now| now());
-        loop {
-            let running =
-                wait.held.is_some_and(|held| held()) || ended.iter().any(|entry| entry.session.exit().is_none());
-            let elapsed = match (wait.clock, start) {
-                (Some(now), Some(start)) => Duration::from_millis(now().saturating_sub(start)),
-                _ => started.elapsed(),
-            };
-            if !running || elapsed >= wait.within {
-                return !running;
-            }
-            thread::sleep(DISCARD_POLL);
-        }
-    }
-
-    fn publish_removed(&self, id: &TerminalId) {
-        self.host.publish(&EventBody::Remove {
-            kind: RecordKind::Terminal,
-            id: id.to_string(),
-        });
     }
 
     /// `terminal.update`: the user's title (an empty one clears it) shows at once and is upserted; the title and
@@ -773,38 +677,6 @@ impl Terminals {
                 entry.session.flush(at);
             }
         }
-    }
-
-    /// The daemon stops: every stream closes with `reason` and every terminal is hung up.
-    pub fn hang_up(&self, reason: &CloseReason) {
-        let entries = {
-            let mut inner = self.lock();
-            inner.streams.clear();
-            std::mem::take(&mut inner.entries)
-        };
-        for entry in &entries {
-            lock(&entry.info).removed = true;
-            entry.session.close_streams(reason);
-        }
-        // Dropping the sessions hangs their programs up.
-        drop(entries);
-    }
-}
-
-/// Starts killing `session`'s program; a helper thread sends `SIGKILL` once the grace has passed.
-fn kill(session: &Session) {
-    let mut kill = session.kill(Instant::now());
-    let spawned = thread::Builder::new()
-        .name(format!("zk-kill-{}", session.pid()))
-        .stack_size(64 << 10)
-        .spawn(move || {
-            if let Some(wait) = kill.deadline().checked_duration_since(Instant::now()) {
-                thread::sleep(wait);
-            }
-            kill.poll(Instant::now());
-        });
-    if let Err(err) = spawned {
-        tracing::warn!(%err, "cannot start the kill timer; the program got only the hangup");
     }
 }
 
@@ -968,6 +840,10 @@ mod codex;
 /// `terminal.send` and the guarded `terminal.close` (M3.C2).
 #[path = "registry_send.rs"]
 mod send;
+
+/// `terminal.kill`, `terminal.close`, discards and the hang-up.
+#[path = "registry_end.rs"]
+mod end;
 
 #[cfg(test)]
 #[path = "registry_tests.rs"]

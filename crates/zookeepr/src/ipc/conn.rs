@@ -386,8 +386,14 @@ fn perform(id: ClientId, role: Option<Role>, action: Action, queue: &Arc<ClientQ
             reply(queue, result(request, Ok(status)))
         }
         Action::Subscribe { id: request } => {
-            shared.hub.subscribe(id, |seq, live| {
-                encode(&Outbound::Response(snapshot(request, seq, &shared.info, live)))
+            shared.hub.subscribe(id, |seq, live, resuming| {
+                encode(&Outbound::Response(snapshot(
+                    request,
+                    seq,
+                    &shared.info,
+                    live,
+                    resuming,
+                )))
             });
             true
         }

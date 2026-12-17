@@ -4,7 +4,10 @@ use zookeepr_proto::model::TermState;
 use super::*;
 use crate::core::boot::BootFacts;
 use crate::core::startup::{CoreRecord, RESUME_FAILED, classify};
-use crate::resume::retry::{DELAYS_MS, EARLY_MS, MAX_FAILURES, delay_ms, early_failure, failed, state};
+use crate::resume::retry::{DELAYS_MS, EARLY_MS, MAX_FAILURES, delay_ms, early_failure, failed, remaining_ms, state};
+
+/// Wall-clock ms at monotonic 0 in these tests: the schedule's windows never read the wall clock.
+const WALL: u64 = 1_765_612_300_000;
 
 fn id(n: u32) -> TerminalId {
     TerminalId::from_u32(n)
@@ -14,13 +17,22 @@ fn ids(ns: &[u32]) -> Vec<TerminalId> {
     ns.iter().map(|n| id(*n)).collect()
 }
 
-/// Runs the schedule with every launch's start recorded, releasing agents in `outputs` when they print at the
-/// given time, until nothing is left; returns (time, id) per launch.
+fn retry(failures: u32) -> Retry {
+    Retry {
+        failures,
+        next_at_ms: 0,
+        eligible: true,
+    }
+}
+
+/// Runs the schedule with every launch started at once, releasing agents in `outputs` when they print at the given
+/// time, until nothing is left; returns (time, id) per launch.
 fn drive(sched: &mut Sched, outputs: &[(u32, u64)]) -> Vec<(u64, u32)> {
     let mut launches = Vec::new();
     let mut now = 0;
     loop {
         for started in sched.due(now) {
+            sched.started(&started);
             launches.push((now, ids_of(&started)));
         }
         let next_output = outputs
@@ -94,6 +106,23 @@ fn slot_release_is_at_exactly_three_seconds() {
 }
 
 #[test]
+fn a_slot_and_the_early_window_count_from_the_actual_start() {
+    // The round began at 0, but agent 1's plan took 2 s: its slot is held until 5 s, not 3 s.
+    let mut sched = Sched::new(1);
+    sched.queue([], ids(&[1, 2]));
+    assert_eq!(sched.due(0), ids(&[1]));
+    sched.launched(&id(1), 2_000);
+    assert!(sched.due(RELEASE_MS).is_empty());
+    assert_eq!(sched.wake(), Some(2_000 + RELEASE_MS));
+    assert_eq!(sched.due(2_000 + RELEASE_MS), ids(&[2]));
+    // An unsuccessful exit 10 s after the round began is still within 10 s of the start.
+    assert!(sched.exited(&id(1), (Some(1), None), EARLY_MS + 1_999));
+    let mut late = Sched::new(1);
+    late.launched(&id(1), 2_000);
+    assert!(!late.exited(&id(1), (Some(1), None), EARLY_MS + 2_000));
+}
+
+#[test]
 fn ready_says_whether_a_launch_waits() {
     let mut sched = Sched::new(1);
     assert!(!sched.ready());
@@ -118,14 +147,7 @@ fn retry_delays_and_states() {
     let first = failed(None, 1_000);
     assert_eq!((first.failures, first.next_at_ms, first.eligible), (1, 2_500, true));
     assert_eq!(state(&first), TermState::Backoff);
-    let fourth = failed(
-        Some(&Retry {
-            failures: 3,
-            next_at_ms: 0,
-            eligible: true,
-        }),
-        0,
-    );
+    let fourth = failed(Some(&retry(3)), 0);
     assert_eq!((fourth.failures, fourth.next_at_ms, fourth.eligible), (4, 12_000, true));
     let fifth = failed(Some(&fourth), 50);
     assert_eq!((fifth.failures, fifth.eligible), (MAX_FAILURES, false));
@@ -138,13 +160,29 @@ fn retry_delays_and_states() {
 }
 
 #[test]
+fn a_recorded_retry_keeps_its_remaining_delay() {
+    let due = Retry {
+        failures: 2,
+        next_at_ms: WALL + 3_000,
+        eligible: true,
+    };
+    assert_eq!(remaining_ms(Some(&due), WALL), Some(3_000));
+    assert_eq!(remaining_ms(Some(&due), WALL + 2_999), Some(1));
+    assert_eq!(remaining_ms(Some(&due), WALL + 3_000), None);
+    assert_eq!(remaining_ms(Some(&due), WALL + 9_000), None);
+    let exhausted = Retry { eligible: false, ..due };
+    assert_eq!(remaining_ms(Some(&exhausted), WALL), None);
+    assert_eq!(remaining_ms(None, WALL), None);
+}
+
+#[test]
 fn spawn_failure_backoff_then_resume_failed() {
     // AC-RESUME-15
     let t = id(7);
     let mut sched = Sched::new(2);
     sched.queue([], [t.clone()]);
     let mut now = 0;
-    let mut retry: Option<Retry> = None;
+    let mut last: Option<Retry> = None;
     let mut attempts = vec![];
     loop {
         let due = sched.due(now);
@@ -159,11 +197,14 @@ fn spawn_failure_backoff_then_resume_failed() {
         }
         assert_eq!(due, std::slice::from_ref(&t));
         attempts.push(now);
-        retry = Some(sched.spawn_failed(&t, retry.as_ref(), now));
+        sched.spawn_failed(&t);
+        let next = failed(last.as_ref(), WALL + now);
+        sched.retry(&t, &next, Lane::Agent, now, WALL + now);
+        last = Some(next);
     }
     let delays: Vec<u64> = attempts.windows(2).map(|w| w[1] - w[0]).collect();
     assert_eq!(delays, DELAYS_MS[..4]);
-    let last = retry.unwrap();
+    let last = last.unwrap();
     assert_eq!((last.failures, last.eligible), (5, false));
     // An hour later nothing is due.
     assert!(sched.due(now + 3_600_000).is_empty());
@@ -182,21 +223,26 @@ fn early_failure_window_10s() {
     let t = id(1);
     let mut sched = Sched::new(2);
     sched.launched(&t, 1_000);
-    let retry = sched.exited(&t, (Some(2), None), None, 9_999).unwrap();
-    assert_eq!((retry.failures, retry.next_at_ms), (1, 9_999 + 1_500));
+    assert!(sched.exited(&t, (Some(2), None), 9_999));
+    // It is resuming again at once, but nothing is scheduled until the record took the retry.
+    assert_eq!(sched.resuming(), std::slice::from_ref(&t));
+    assert_eq!(sched.wake(), None);
+    let next = failed(None, WALL + 9_999);
+    assert_eq!((next.failures, next.next_at_ms), (1, WALL + 9_999 + 1_500));
+    sched.retry(&t, &next, Lane::Agent, 9_999, WALL + 9_999);
     assert_eq!(sched.resuming(), std::slice::from_ref(&t));
     assert_eq!(sched.wake(), Some(11_499));
 
     let mut late = Sched::new(2);
     late.launched(&t, 1_000);
-    assert_eq!(late.exited(&t, (Some(2), None), None, 11_000), None);
+    assert!(!late.exited(&t, (Some(2), None), 11_000));
     assert_eq!(late.wake(), None);
     // Only a resume launch is classified; a second exit report is no failure either.
-    assert_eq!(late.exited(&t, (Some(2), None), None, 11_001), None);
+    assert!(!late.exited(&t, (Some(2), None), 11_001));
     // A relaunch restarts the window.
     late.launched(&t, 5_000);
     late.launched(&t, 20_000);
-    assert!(late.exited(&t, (None, Some(9)), None, 29_000).is_some());
+    assert!(late.exited(&t, (None, Some(9)), 29_000));
 }
 
 #[test]
@@ -205,10 +251,25 @@ fn clean_early_exit_not_retried() {
     let t = id(1);
     let mut sched = Sched::new(2);
     sched.launched(&t, 0);
-    assert_eq!(sched.exited(&t, (Some(0), None), None, 1_000), None);
+    assert!(!sched.exited(&t, (Some(0), None), 1_000));
     assert_eq!(sched.wake(), None);
     assert!(sched.resuming().is_empty());
     assert!(sched.due(u64::MAX / 2).is_empty());
+}
+
+#[test]
+fn a_launch_outliving_its_early_window_recovered() {
+    let mut sched = Sched::new(2);
+    sched.launched(&id(1), 100);
+    sched.launched(&id(2), 5_000);
+    assert_eq!(sched.wake(), Some(100 + EARLY_MS));
+    assert!(sched.settled(100 + EARLY_MS - 1).is_empty());
+    assert_eq!(sched.settled(100 + EARLY_MS), ids(&[1]));
+    assert_eq!(sched.wake(), Some(5_000 + EARLY_MS));
+    // A recovered launch's exit is an ordinary one.
+    assert!(!sched.exited(&id(1), (Some(1), None), 100 + EARLY_MS));
+    assert_eq!(sched.settled(u64::MAX), ids(&[2]));
+    assert_eq!(sched.wake(), None);
 }
 
 #[test]
@@ -219,7 +280,8 @@ fn close_stop_remove_cancel_backoff() {
         let mut sched = Sched::new(2);
         sched.queue([], [t.clone(), id(50)]);
         sched.due(0);
-        sched.spawn_failed(&t, None, 0);
+        sched.spawn_failed(&t);
+        sched.retry(&t, &failed(None, WALL), Lane::Agent, 0, WALL);
         assert_eq!(sched.wake(), Some(1_500));
         sched.cancel(&t);
         sched.cancel(&id(50));
@@ -227,16 +289,62 @@ fn close_stop_remove_cancel_backoff() {
         assert!(sched.due(3_600_000).is_empty());
         assert!(sched.resuming().is_empty());
     }
+    // Cancelling one retry leaves the others.
+    let mut sched = Sched::new(1);
+    sched.retry(&id(1), &failed(None, WALL), Lane::Agent, 0, WALL);
+    sched.retry(&id(2), &failed(Some(&retry(1)), WALL), Lane::Agent, 0, WALL);
+    sched.cancel(&id(1));
+    assert_eq!((sched.resuming(), sched.wake()), (ids(&[2]), Some(3_000)));
     // Cancelling a queued terminal (closed before its turn) drops it from both queues.
     let mut sched = Sched::new(1);
     sched.queue(ids(&[1, 4]), ids(&[2, 3]));
     sched.cancel(&id(1));
     sched.cancel(&id(2));
     assert_eq!(sched.due(0), ids(&[4, 3]));
-    // Its early-exit window is gone too.
-    sched.launched(&id(3), 0);
+    // Cancelling one being launched frees its slot and its place in `resuming`.
+    sched.queue([], ids(&[5]));
     sched.cancel(&id(3));
-    assert_eq!(sched.exited(&id(3), (Some(1), None), None, 1), None);
+    assert_eq!(sched.resuming(), ids(&[5, 4]));
+    assert_eq!(sched.due(0), ids(&[5]));
+    // Its early-exit window is gone too.
+    sched.launched(&id(5), 0);
+    sched.cancel(&id(5));
+    assert!(!sched.exited(&id(5), (Some(1), None), 1));
+}
+
+#[test]
+fn terminals_being_launched_are_still_resuming() {
+    let mut sched = Sched::new(2);
+    sched.queue(ids(&[1]), ids(&[2, 3]));
+    assert_eq!(sched.due(0), ids(&[1, 2, 3]));
+    assert_eq!(sched.resuming(), ids(&[1, 2, 3]));
+    sched.started(&id(1));
+    assert_eq!(sched.resuming(), ids(&[2, 3]));
+    sched.launched(&id(2), 0);
+    assert_eq!(sched.resuming(), ids(&[3]));
+    // A failed launch is resuming until its retry is scheduled (or dropped).
+    sched.spawn_failed(&id(3));
+    assert_eq!(sched.resuming(), ids(&[3]));
+    sched.retry(&id(3), &failed(Some(&retry(4)), WALL), Lane::Agent, 0, WALL);
+    assert!(sched.resuming().is_empty());
+    // So is an early failed exit.
+    assert!(sched.exited(&id(2), (Some(1), None), 1));
+    assert_eq!(sched.resuming(), ids(&[2]));
+    sched.cancel(&id(2));
+    assert!(sched.resuming().is_empty());
+}
+
+#[test]
+fn a_retry_scheduled_late_keeps_its_recorded_time() {
+    let mut sched = Sched::new(1);
+    let next = failed(None, WALL);
+    // Recorded at wall WALL (due at WALL + 1.5 s), scheduled 1 s later.
+    sched.retry(&id(1), &next, Lane::Agent, 1_000, WALL + 1_000);
+    assert_eq!(sched.wake(), Some(1_500));
+    // Scheduled after its time: due at once.
+    sched.retry(&id(1), &next, Lane::Agent, 5_000, WALL + 5_000);
+    assert_eq!(sched.wake(), Some(5_000));
+    assert_eq!(sched.due(5_000), ids(&[1]));
 }
 
 #[test]
@@ -244,55 +352,80 @@ fn spawn_failure_frees_the_slot_and_retry_replaces_the_old_timer() {
     let mut sched = Sched::new(1);
     sched.queue([], ids(&[1, 2]));
     assert_eq!(sched.due(0), ids(&[1]));
-    let retry = sched.spawn_failed(&id(1), None, 0);
+    sched.launched(&id(1), 0);
+    sched.spawn_failed(&id(1));
+    let first = failed(None, WALL);
+    sched.retry(&id(1), &first, Lane::Agent, 0, WALL);
+    // A failed launch is no early exit.
+    assert!(!sched.exited(&id(1), (Some(1), None), 1));
     assert_eq!(sched.due(0), ids(&[2]));
+    sched.launched(&id(2), 0);
+    sched.output(&id(2));
     // A second failure before the first timer fired keeps a single timer.
-    let again = sched.spawn_failed(&id(1), Some(&retry), 100);
+    let again = failed(Some(&first), WALL + 100);
     assert_eq!(again.failures, 2);
+    sched.retry(&id(1), &again, Lane::Agent, 100, WALL + 100);
     assert_eq!(sched.resuming(), ids(&[1]));
     assert_eq!(sched.wake(), Some(100 + 3_000));
     assert!(sched.due(100 + 2_999).is_empty());
     assert_eq!(sched.due(100 + 3_000), ids(&[1]));
+    // The last failure ends the timer.
+    sched.retry(&id(1), &failed(Some(&retry(4)), WALL), Lane::Agent, 200, WALL + 200);
+    sched.started(&id(1));
+    assert!(sched.resuming().is_empty());
 }
 
 #[test]
-fn wake_takes_the_earlier_of_release_and_retry() {
+fn retried_agents_wait_for_a_slot_and_shells_do_not() {
     let mut sched = Sched::new(1);
     sched.queue([], ids(&[1, 2]));
-    sched.due(0);
+    assert_eq!(sched.due(0), ids(&[1]));
     sched.launched(&id(1), 0);
-    sched.exited(&id(1), (Some(1), None), None, 100);
-    // id 1 exited: its slot is free, so 2 starts now and 1 retries at 1.6 s.
+    assert!(sched.exited(&id(1), (Some(1), None), 100));
+    sched.retry(&id(1), &failed(None, WALL + 100), Lane::Agent, 100, WALL + 100);
+    // 1 exited: its slot is free, so 2 starts now; 2 holds it when 1's retry is due at 1.6 s.
     assert_eq!(sched.due(100), ids(&[2]));
+    sched.launched(&id(2), 100);
     assert_eq!(sched.wake(), Some(1_600));
-    sched.queue([], ids(&[3]));
-    assert_eq!(sched.wake(), Some(1_600));
+    assert!(sched.due(1_600).is_empty());
+    assert_eq!(sched.resuming(), ids(&[1]));
+    assert_eq!(sched.wake(), Some(100 + RELEASE_MS));
+    assert_eq!(sched.due(100 + RELEASE_MS), ids(&[1]));
+    // A shell's retry needs no slot.
+    sched.retry(&id(3), &failed(None, WALL + 4_000), Lane::Shell, 4_000, WALL + 4_000);
+    assert_eq!(sched.due(5_500), ids(&[3]));
+}
+
+#[test]
+fn deferred_terminals_join_their_queue_when_due() {
+    let mut sched = Sched::new(1);
+    sched.defer(id(1), 900, Lane::Agent);
+    sched.defer(id(1), 500, Lane::Agent);
+    sched.defer(id(2), 700, Lane::Shell);
+    assert_eq!(sched.resuming(), ids(&[1, 2]));
+    assert!(!sched.ready());
+    assert_eq!(sched.wake(), Some(500));
+    assert!(sched.due(499).is_empty());
+    assert_eq!(sched.due(500), ids(&[1]));
+    assert_eq!(sched.due(700), ids(&[2]));
+    assert!(sched.due(900).is_empty());
+}
+
+#[test]
+fn wake_takes_the_earliest_of_release_retry_and_recovery() {
     let mut late = Sched::new(1);
     late.queue([], ids(&[1, 2]));
     late.due(0);
-    late.spawn_failed(
-        &id(5),
-        Some(&Retry {
-            failures: 4,
-            next_at_ms: 0,
-            eligible: true,
-        }),
-        0,
-    );
-    late.spawn_failed(
-        &id(6),
-        Some(&Retry {
-            failures: 3,
-            next_at_ms: 0,
-            eligible: true,
-        }),
-        0,
-    );
-    // Release at 3 s, retry of 6 at 12 s, 5 failed for good.
+    late.retry(&id(5), &failed(Some(&retry(4)), WALL), Lane::Agent, 0, WALL);
+    late.retry(&id(6), &failed(Some(&retry(3)), WALL), Lane::Agent, 0, WALL);
+    // Release at 3 s, retry of 6 at 12 s, 5 failed for good; another terminal's failures leave 6's retry alone.
+    late.retry(&id(7), &failed(Some(&retry(4)), WALL), Lane::Agent, 0, WALL);
     assert_eq!(late.wake(), Some(3_000));
     late.output(&id(1));
     assert_eq!(late.due(1), ids(&[2]));
     assert_eq!(late.wake(), Some(12_000));
+    late.launched(&id(2), 1_000);
+    assert_eq!(late.wake(), Some(1_000 + EARLY_MS));
 }
 
 /// A previous run's record for [`classify`].

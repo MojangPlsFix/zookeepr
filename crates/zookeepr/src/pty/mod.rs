@@ -54,6 +54,20 @@ pub fn warnings() -> Vec<String> {
     Vec::new()
 }
 
+/// The pid and start time of live process `pid` (the resume duplicate guard's identity, PLAN Risk 6c), read from
+/// `/proc`.
+#[cfg(target_os = "linux")]
+pub fn sys_pid_start(pid: u32) -> Option<(u32, u64)> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    crate::resume::pid::stat_start(&stat).map(|start| (pid, start))
+}
+
+/// No process identity outside Linux: the duplicate guard never holds a resume back there.
+#[cfg(not(target_os = "linux"))]
+pub fn sys_pid_start(_pid: u32) -> Option<(u32, u64)> {
+    None
+}
+
 /// Bound on the final-output drain after the direct child exits. A descendant that still holds the terminal
 /// does not delay the exit event beyond it.
 pub const EXIT_DRAIN: Duration = Duration::from_millis(200);
@@ -142,5 +156,21 @@ mod tests {
         );
         assert_eq!(escalation(true, start, deadline), Escalation::Done);
         assert_eq!(escalation(true, deadline, deadline), Escalation::Done);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn own_process_has_a_start_time() {
+        let me = std::process::id();
+        let stat = std::fs::read_to_string("/proc/self/stat").unwrap();
+        let start = crate::resume::pid::stat_start(&stat).unwrap();
+        assert_eq!(sys_pid_start(me), Some((me, start)));
+        assert_eq!(sys_pid_start(u32::MAX), None);
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn no_process_identity_elsewhere() {
+        assert_eq!(sys_pid_start(std::process::id()), None);
     }
 }

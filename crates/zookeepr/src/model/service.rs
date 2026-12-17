@@ -288,6 +288,16 @@ mod tests {
             (session(&kinds, 0), session(&kinds, 1)),
             (String::new(), "u".to_owned())
         );
+        // A guessed session (`resume --last`) is no guess once its id is bound; a refused id keeps the label.
+        svc.update_terminal(&two, |rec| rec.session_ambiguous = true).unwrap();
+        svc.update_terminal(&one, |rec| rec.session_ambiguous = true).unwrap();
+        assert_eq!(svc.set_agent_session(&one, "u"), Ok(false));
+        assert!(svc.workspace().terminals[0].session_ambiguous);
+        assert_eq!(svc.set_agent_session(&two, "u"), Ok(true));
+        assert!(!svc.workspace().terminals[1].session_ambiguous);
+        let doc: Workspace = serde_json::from_slice(&fs.files()[&file]).unwrap();
+        assert!(!doc.terminals[1].session_ambiguous && doc.terminals[0].session_ambiguous);
+        assert_eq!(svc.set_agent_session(&two, "u"), Ok(false));
         // A shell has no session; an unknown terminal is an error.
         assert_eq!(svc.set_agent_session(&three, "w"), Ok(false));
         assert_eq!(on_disk(&fs)[2], TermKind::Shell);
@@ -698,21 +708,26 @@ impl<I: FnMut() -> u32> Service<I> {
     }
 
     /// An agent's captured session id (Codex, M3.A7), durable: resume reads it. An id another record already holds
-    /// is never bound twice (D40): this record's id is cleared instead. Returns whether it changed.
+    /// is never bound twice (D40): this record's id is cleared instead. A bound id is no guess: the record loses
+    /// its `session_ambiguous` label. Returns whether it changed.
     pub fn set_agent_session(&mut self, id: &TermId, session: &str) -> Result<bool, ErrorBody> {
         let at = self.terminal_at(id)?;
         let holds =
             |rec: &TerminalRec| matches!(&rec.kind, TermKind::Agent { session_id, .. } if session_id == session);
         let taken = self.ws.terminals.iter().any(|rec| rec.id != *id && holds(rec));
         let wanted = if taken { "" } else { session };
-        match &self.ws.terminals[at].kind {
-            TermKind::Agent { session_id, .. } if session_id != wanted => {}
+        let rec = &self.ws.terminals[at];
+        let ambiguous = rec.session_ambiguous && wanted.is_empty();
+        match &rec.kind {
+            TermKind::Agent { session_id, .. } if session_id != wanted || rec.session_ambiguous != ambiguous => {}
             _ => return Ok(false),
         }
         let mut next = self.ws.clone();
-        if let TermKind::Agent { session_id, .. } = &mut next.terminals[at].kind {
+        let rec = &mut next.terminals[at];
+        if let TermKind::Agent { session_id, .. } = &mut rec.kind {
             wanted.clone_into(session_id);
         }
+        rec.session_ambiguous = ambiguous;
         self.swap_in(Durability::Sync, next)?;
         Ok(true)
     }

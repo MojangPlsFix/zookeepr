@@ -1,9 +1,15 @@
 //! Unit tests of the registry's records (M1.D7: written before the program starts, ended before the end is
 //! announced, forgotten on close; earlier runs listed until closed) and of `foreground` on a real PTY (M1.U14).
 
+use std::thread;
+use std::time::Duration;
+
 use zookeepr_proto::model::{EnvId, TermId};
+use zookeepr_proto::msg::TerminalTarget;
 
 use super::*;
+use crate::core::lifecycle::STOPPED_BY_USER;
+use crate::term::ExitWait;
 
 /// What the fake records and host saw, in order.
 type Log = Arc<Mutex<Vec<String>>>;
@@ -355,6 +361,93 @@ fn kill_stops_the_record_for_good() {
     wait_until("the exit", || f.log().contains(&"upsert running=false".to_owned()));
     assert_eq!(f.recs()[0].state, stopped, "the exit does not replace the stop");
     assert_eq!(f.terms.kill(&target(&info.id)).unwrap_err().code, ErrorCode::NotRunning);
+}
+
+#[cfg(target_os = "linux")]
+fn sleeper() -> TerminalNew {
+    TerminalNew {
+        cwd: Some(std::env::temp_dir().to_string_lossy().into_owned()),
+        argv: vec!["sleep".to_owned(), "30".to_owned()],
+        ..TerminalNew::default()
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn respawn(f: &Fixture, rec: TerminalRec) -> Result<TerminalInfo, ErrorBody> {
+    f.terms.respawn(rec, sleeper(), None, &Settings::default(), None)
+}
+
+/// A resume decided on a record that a user stop (or a close) changed meanwhile never starts over it.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_resume_never_overrides_a_stop_or_a_close() {
+    let stopped = TermState::Exited { code: None };
+    let f = fixture(vec![earlier(1, TermKind::Shell, &["sh"], stopped.clone())], None);
+    let mut decided = f.recs()[0].clone();
+    decided.state = TermState::Pending;
+    assert_eq!(respawn(&f, decided.clone()).unwrap_err().code, ErrorCode::Conflict);
+    assert_eq!(f.recs()[0].state, stopped);
+    assert!(!f.terms.list()[0].running);
+    assert!(!f.terms.is_live(&decided.id));
+    let closed = fixture(Vec::new(), None);
+    assert_eq!(respawn(&closed, decided).unwrap_err().code, ErrorCode::TerminalNotFound);
+    assert!(closed.terms.list().is_empty());
+}
+
+/// A resume of a terminal whose program ended in this run replaces its ended tab (one entry per id), and the
+/// record takes the decided retry state and ambiguity label; a live one is refused.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_resume_replaces_this_runs_ended_tab() {
+    let f = fixture(Vec::new(), None);
+    let first = create(&f, &["sh", "-c", "exit 3"]).expect("created");
+    wait_until("the exit", || !f.terms.is_live(&first.id));
+    let mut rec = f.recs()[0].clone();
+    lock(&f.book.recs)[0].retry = Some(zookeepr_proto::model::Retry {
+        failures: 5,
+        next_at_ms: 0,
+        eligible: false,
+    });
+    rec.session_ambiguous = true;
+    let resumed = respawn(&f, rec.clone()).expect("resumed");
+    assert!(resumed.running);
+    let listed = f.terms.list();
+    assert_eq!(listed.len(), 1);
+    assert_eq!((&listed[0].id, listed[0].running), (&first.id, true));
+    let stored = &f.recs()[0];
+    assert_eq!(stored.state, TermState::Running);
+    assert_eq!((stored.retry.clone(), stored.session_ambiguous), (None, true));
+    rec.state = TermState::Running;
+    assert_eq!(respawn(&f, rec).unwrap_err().code, ErrorCode::Conflict);
+    f.terms.close(&target(&first.id)).expect("closed");
+}
+
+/// A user stop of a terminal waiting to be resumed sticks even while the ended tab of its failed attempt shows.
+#[cfg(target_os = "linux")]
+#[test]
+fn stopping_a_waiting_resume_sticks_beside_its_ended_tab() {
+    for waiting in [TermState::Backoff, TermState::Pending] {
+        let f = fixture(Vec::new(), None);
+        let info = create(&f, &["sh", "-c", "exit 1"]).expect("created");
+        wait_until("the exit", || !f.terms.is_live(&info.id));
+        {
+            let mut recs = lock(&f.book.recs);
+            recs[0].state = waiting.clone();
+            recs[0].retry = Some(zookeepr_proto::model::Retry {
+                failures: 1,
+                next_at_ms: 0,
+                eligible: true,
+            });
+        }
+        f.terms.kill(&target(&info.id)).expect("stopped");
+        let stored = &f.recs()[0];
+        assert_eq!(
+            (stored.state.clone(), stored.retry.clone()),
+            (TermState::Exited { code: None }, None),
+            "{waiting:?}"
+        );
+        assert_eq!(f.terms.kill(&target(&info.id)).unwrap_err().code, ErrorCode::NotRunning);
+    }
 }
 
 /// A terminal whose record cannot be written is not started.

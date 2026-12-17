@@ -298,14 +298,20 @@ fn sigterm_is_resumable_shutdown() {
 
 #[test]
 fn core_restart_marks_lost_and_respawns() {
-    // AC-CORE-18 record form; the CLI starts its own build once the old daemon is gone, which resumes the shell.
+    // AC-CORE-18 record form: the seeded shell is resumed (M3.A8), then restarted with the daemon; the CLI starts
+    // its own build once the old daemon is gone, which resumes the shell again.
     let home = Home::new();
     home.seed_workspace(&[json!({"type":"running"})]);
     let mut old = home.serve();
-    let (v, code) = home.cli(&["core", "restart", "--if-idle"]);
+    let start = Instant::now();
+    while home.status()["live_terminals"] != 1 {
+        assert!(start.elapsed() < DEADLINE, "not resumed: {:?}", home.states());
+        thread::sleep(POLL);
+    }
+    let (v, code) = home.cli(&["core", "restart"]);
     assert_eq!(
         (code, v),
-        (0, json!({"ok":true,"result":{"restarted":true,"terminals":0}}))
+        (0, json!({"ok":true,"result":{"restarted":true,"terminals":1}}))
     );
     assert!(wait_exit(&mut old).success());
     let status = home.status();

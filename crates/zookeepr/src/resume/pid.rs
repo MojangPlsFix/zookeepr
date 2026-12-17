@@ -1,5 +1,5 @@
 //! The Unix duplicate guard's process identity (PLAN §Core daemon, Risk 6c): a pid plus its start time, so a
-//! reused pid is never mistaken for the old terminal's program.
+//! reused pid is never mistaken for the old terminal's program. Reading it is `crate::pty::sys_pid_start`.
 
 /// The start time (clock ticks after boot, field 22) in a Linux `/proc/<pid>/stat` line of a process that still
 /// runs: a zombie (`Z`) or dead (`X`) one has none. The command name (field 2) may hold spaces and parentheses, so
@@ -10,15 +10,6 @@ pub fn stat_start(stat: &str) -> Option<u64> {
         return None;
     }
     fields.nth(18)?.parse().ok()
-}
-
-/// The pid and start time of live process `pid`, read from `/proc` (Linux only; `None` elsewhere).
-pub fn pid_start(pid: u32) -> Option<(u32, u64)> {
-    if !cfg!(target_os = "linux") {
-        return None;
-    }
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    stat_start(&stat).map(|start| (pid, start))
 }
 
 #[cfg(test)]
@@ -40,18 +31,5 @@ mod tests {
         assert_eq!(stat_start(&line.replace(") S ", ") Z ")), None);
         assert_eq!(stat_start(&line.replace(") S ", ") X ")), None);
         assert_eq!(stat_start(&line.replace(") S ", ") R ")), Some(987_654));
-    }
-
-    #[test]
-    fn own_process_has_a_start_time_on_linux() {
-        let me = std::process::id();
-        let own = pid_start(me);
-        if cfg!(target_os = "linux") {
-            let stat = std::fs::read_to_string("/proc/self/stat").unwrap();
-            assert_eq!(own, Some((me, stat_start(&stat).unwrap())));
-        } else {
-            assert_eq!(own, None);
-        }
-        assert_eq!(pid_start(u32::MAX), None);
     }
 }

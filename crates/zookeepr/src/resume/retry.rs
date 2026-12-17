@@ -38,6 +38,14 @@ pub fn failed(prev: Option<&Retry>, now_ms: u64) -> Retry {
     }
 }
 
+/// How long, from `now_ms` (wall ms), a recorded retry still waits: its persisted attempt time is ahead (a
+/// daemon that restarts mid-backoff keeps the delay). `None` when it may launch now or has no attempt left.
+pub fn remaining_ms(retry: Option<&Retry>, now_ms: u64) -> Option<u64> {
+    retry
+        .filter(|retry| retry.eligible && retry.next_at_ms > now_ms)
+        .map(|retry| retry.next_at_ms - now_ms)
+}
+
 /// The record state `retry` puts a terminal in: `backoff` while another attempt is due, else
 /// `stopped{resume_failed}`.
 pub fn state(retry: &Retry) -> TermState {

@@ -37,14 +37,15 @@ pub fn hang_up_reason(kind: StopKind) -> CloseReason {
 }
 
 /// `(live terminals, pending)` of a record set: `running` records are live; `pending` and `backoff` are pending
-/// work. Both hold the daemon up and are what `core.stop`/`core.restart` report.
+/// work, and so are `lost` ones at the daemon start until the resume plan decided them. Both hold the daemon up and
+/// are what `core.stop`/`core.restart` report.
 pub fn load_of(records: &[TerminalRec]) -> (u32, u32) {
     let count = |want: fn(&TermState) -> bool| {
         u32::try_from(records.iter().filter(|rec| want(&rec.state)).count()).unwrap_or(u32::MAX)
     };
     (
         count(|state| *state == TermState::Running),
-        count(|state| matches!(state, TermState::Pending | TermState::Backoff)),
+        count(|state| matches!(state, TermState::Pending | TermState::Backoff | TermState::Lost)),
     )
 }
 
@@ -168,7 +169,7 @@ mod tests {
             rec(TermState::Exited { code: Some(0) }),
             rec(stopped("user")),
         ];
-        assert_eq!(load_of(&records), (2, 2));
+        assert_eq!(load_of(&records), (2, 3));
         assert_eq!(load_of(&[]), (0, 0));
     }
 

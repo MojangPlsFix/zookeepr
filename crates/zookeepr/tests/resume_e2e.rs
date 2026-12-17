@@ -2,15 +2,20 @@
 //! agent comes back through its harness's resume argv (AC-RESUME-01, 05), exited and stopped terminals never do
 //! (AC-RESUME-06, 07), planned shutdowns resume (AC-RESUME-08), shells follow the cwd chain (AC-RESUME-09),
 //! commands come back as shells and never run again (AC-RESUME-10), a missing worktree stops (AC-RESUME-12),
-//! `[resume] enabled = false` stops everything (AC-RESUME-14), the retry count survives a crash (AC-RESUME-19),
-//! a crash loop enters safe mode (AC-RESUME-20) and `agent resume --all` leaves it (AC-RESUME-22).
+//! `[resume] enabled = false` stops everything (AC-RESUME-14), an early failed resume backs off and comes back
+//! (AC-RESUME-16), a user stop ends retries (AC-RESUME-18), the retry count survives a crash (AC-RESUME-19), a
+//! crash loop enters safe mode (AC-RESUME-20), `agent resume --all` leaves it (AC-RESUME-22) and `agent resume`
+//! brings back a terminal of this run (AC-RESUME-23) but never a second guessed Codex session (AC-RESUME-04).
+//! Exited and stopped records are never planned, so they are in their final state as soon as the daemon serves.
 //! Helpers come from `just e2e-build`.
 #![cfg(all(feature = "test-hooks", target_os = "linux"))]
 
 use std::fs;
 use std::path::Path;
+use std::time::Duration;
 
 use serde_json::{Value, json};
+use zookeepr_proto::error::ErrorCode;
 use zookeepr_proto::msg::{EventBody, Reply};
 use zookeepr_testkit::wire::RawConn;
 use zookeepr_testkit::{Instance, PATIENCE, TestApp, wait_for};
@@ -77,6 +82,35 @@ fn listed(inst: &Instance, t: &str) -> Value {
 
 fn running(inst: &Instance, t: &str) -> bool {
     listed(inst, t)["running"] == true
+}
+
+/// An instance on the virtual clock whose fake claude's first `n` resume launches exit 1 at once (later launches
+/// hold), with a started daemon.
+fn failing_resumes(n: u32) -> Instance {
+    let inst = Instance::builder().fake_harnesses(&["claude"]).virtual_clock().build();
+    inst.fake().plan(&format!(
+        "{HOLD}\n[[launch]]\nharness = \"claude\"\nargv = [\"--resume\", \"*\"]\nscript = \"fail.zkfake\"\ntimes = {n}\n"
+    ));
+    inst.fake().script("hold.zkfake", "print ready\nwait ctl\n");
+    inst.fake().script("fail.zkfake", "exit 1\n");
+    inst.start_daemon_direct();
+    inst
+}
+
+/// A claude agent in `<h>/src/w`, once launched: (terminal, session).
+fn spawn_claude(inst: &Instance) -> (String, String) {
+    let cwd = dir(inst, "src/w");
+    let r = ok(inst, &["agent", "spawn", "claude", "--cwd", &cwd]);
+    let t = r["terminal"]["id"].as_str().unwrap().to_owned();
+    let u = r["session_id"].as_str().unwrap().to_owned();
+    wait_for("the first launch", PATIENCE, || {
+        (launches(inst, &t).len() == 1).then_some(())
+    });
+    (t, u)
+}
+
+fn call(inst: &Instance, method: &str, params: Value) -> Reply {
+    RawConn::connect(inst.socket()).unwrap().call(method, params).unwrap()
 }
 
 /// `kill -9` of the daemon, once it is gone.
@@ -155,7 +189,7 @@ fn crash_resumes_claude_with_stored_id() {
     assert_eq!(resumed["prompt"], Value::Null);
     assert_eq!(launches(&inst, &t).len(), 2);
     wait_state(&inst, &t, json!({"type":"running"}));
-    assert!(running(&inst, &t));
+    wait_for("the terminal running", PATIENCE, || running(&inst, &t).then_some(()));
 }
 
 #[test]
@@ -228,7 +262,6 @@ fn exited_terminals_never_resumed() {
     kill9(&inst);
     assert_eq!(state(&inst, &three), json!({"type":"exited","code":3}));
     inst.start_daemon_direct();
-    std::thread::sleep(std::time::Duration::from_millis(300));
     for (t, code) in [(&zero, 0), (&three, 3)] {
         assert_eq!(state(&inst, t), json!({"type":"exited","code":code}));
         let me = listed(&inst, t);
@@ -258,7 +291,9 @@ fn stopped_and_killed_not_resumed() {
         assert_eq!(state(&inst, t), json!({"type":"stopped","reason":"user"}));
     }
     inst.start_daemon_direct();
-    std::thread::sleep(std::time::Duration::from_millis(300));
+    for t in [&shell, &agent] {
+        assert_eq!(state(&inst, t), json!({"type":"stopped","reason":"user"}));
+    }
     assert!(!running(&inst, &shell) && !running(&inst, &agent));
     assert_eq!(launches(&inst, &agent).len(), 1);
 
@@ -275,7 +310,7 @@ fn stopped_and_killed_not_resumed() {
     assert!(matches!(reply, Reply::Ok(_)), "{reply:?}");
     wait_for("the kill", PATIENCE, || (!running(&inst, &killed)).then_some(()));
     crash(&inst);
-    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(state(&inst, &killed), json!({"type":"stopped","reason":"user"}));
     assert!(!running(&inst, &killed));
     assert_eq!(launches(&inst, &killed).len(), 1);
 }
@@ -365,7 +400,10 @@ fn commands_return_as_shell_never_rerun() {
     assert_eq!(ok(&inst, &["agent", "resume", "--all"]), json!({"resumed": []}));
     crash(&inst);
     wait_for("the fresh shell again", PATIENCE, || running(&inst, &t).then_some(()));
-    std::thread::sleep(std::time::Duration::from_millis(300));
+    wait_for("the note again", PATIENCE, || {
+        screen(&inst, &t).contains("not re-run").then_some(())
+    });
+    assert!(!record(&inst, &t)["argv"].to_string().contains("marker"));
     assert_eq!(lines(), 1);
 }
 
@@ -466,17 +504,18 @@ fn three_crashes_in_5min_enter_safe_mode() {
     // AC-RESUME-20
     let inst = instance();
     let (shell, agent, _) = crash_loop(&inst);
+    let launched = launches(&inst, &agent).len();
     let status = ok(&inst, &["status"]);
     assert_eq!(status["core"]["safe_mode"], true, "{status}");
     let mut app = TestApp::connect(inst.home());
     assert_eq!(app.welcome["safe_mode"], true, "{}", app.welcome);
     let snapshot = app.subscribe();
     assert_eq!(snapshot["core"]["safe_mode"], true, "{snapshot}");
+    // Stopped before the first request was served: nothing was queued, so nothing launches.
+    assert_eq!(snapshot["core"]["resuming"], json!([]), "{snapshot}");
     for t in [&shell, &agent] {
         assert!(!running(&inst, t));
     }
-    let launched = launches(&inst, &agent).len();
-    std::thread::sleep(std::time::Duration::from_millis(300));
     assert_eq!(launches(&inst, &agent).len(), launched, "nothing launches in safe mode");
 }
 
@@ -496,17 +535,193 @@ fn resume_all_leaves_safe_mode() {
     assert_eq!(resumed, want);
     assert_eq!(ok(&inst, &["status"])["core"]["safe_mode"], false);
     // The banner goes: a `core` event says safe mode is over.
-    app.drain_for(std::time::Duration::from_millis(200));
-    assert!(
+    app.until("a core event without safe mode", |app| {
         app.events
             .iter()
-            .any(|e| matches!(&e.body, EventBody::Core(core) if !core.safe_mode)),
-        "{:?}",
-        app.events
-    );
+            .any(|e| matches!(&e.body, EventBody::Core(core) if !core.safe_mode))
+    });
     wait_for("both running", PATIENCE, || {
         (running(&inst, &shell) && running(&inst, &agent)).then_some(())
     });
     let launch = wait_for("the resume", PATIENCE, || launches(&inst, &agent).get(before).cloned());
     assert_eq!(argv(&launch), ["claude", "--resume", &u]);
+}
+
+#[test]
+fn early_exit_retried_after_backoff() {
+    // AC-RESUME-16 against a real daemon: the resume exits 1 at once (its exit may beat the launch's return).
+    let inst = failing_resumes(1);
+    let (t, u) = spawn_claude(&inst);
+    crash(&inst);
+    wait_state(&inst, &t, json!({"type":"backoff"}));
+    assert_eq!(record(&inst, &t)["retry"]["failures"], 1);
+    assert_eq!(launches(&inst, &t).len(), 2);
+    // Waiting to come back is pending work, and every banner lists it.
+    let reply = call(&inst, "core.restart", json!({"if_idle": true}));
+    assert!(
+        matches!(&reply, Reply::Err(err) if err.code == ErrorCode::Busy),
+        "{reply:?}"
+    );
+    let mut app = TestApp::connect(inst.home());
+    assert_eq!(app.subscribe()["core"]["resuming"], json!([t]));
+    drop(app);
+    // A crash mid-backoff keeps the recorded delay.
+    crash(&inst);
+    wait_state(&inst, &t, json!({"type":"backoff"}));
+    assert_eq!(launches(&inst, &t).len(), 2);
+    inst.clock().advance(Duration::from_millis(1_500));
+    let retried = wait_for("the retry", PATIENCE, || launches(&inst, &t).get(2).cloned());
+    assert_eq!(argv(&retried), ["claude", "--resume", &u]);
+    wait_state(&inst, &t, json!({"type":"running"}));
+    wait_for("the terminal running", PATIENCE, || running(&inst, &t).then_some(()));
+    assert_eq!(record(&inst, &t)["retry"]["failures"], 1);
+    // Past the early window it has recovered: its failures no longer count.
+    inst.clock().advance(Duration::from_millis(10_000));
+    wait_for("the recovery", PATIENCE, || {
+        record(&inst, &t)["retry"].is_null().then_some(())
+    });
+    assert_eq!(launches(&inst, &t).len(), 3);
+}
+
+#[test]
+fn exhausted_retries_resume_on_demand_as_a_fresh_attempt() {
+    // AC-RESUME-15 against a real daemon, then AC-RESUME-23 on the `stopped{resume_failed}` terminal.
+    let inst = failing_resumes(5);
+    let (t, u) = spawn_claude(&inst);
+    crash(&inst);
+    let failures = || record(&inst, &t)["retry"]["failures"].as_u64();
+    wait_for("the first failure", PATIENCE, || (failures() == Some(1)).then_some(()));
+    for (n, delay) in [(2, 1_500), (3, 3_000), (4, 6_000), (5, 12_000)] {
+        inst.clock().advance(Duration::from_millis(delay));
+        wait_for(&format!("failure {n}"), PATIENCE, || {
+            (failures() == Some(n)).then_some(())
+        });
+    }
+    wait_state(&inst, &t, json!({"type":"stopped","reason":"resume_failed"}));
+    wait_for("the last exit", PATIENCE, || (!running(&inst, &t)).then_some(()));
+    assert_eq!(launches(&inst, &t).len(), 6, "every retry launched");
+    let resumed = ok(&inst, &["agent", "resume", &t]);
+    assert_eq!(resumed["running"], true);
+    let launch = wait_for("the resume", PATIENCE, || launches(&inst, &t).get(6).cloned());
+    assert_eq!(argv(&launch), ["claude", "--resume", &u]);
+    assert!(record(&inst, &t)["retry"].is_null());
+    // So a later crash resumes it instead of keeping it failed.
+    crash(&inst);
+    let again = wait_for("the resume after the crash", PATIENCE, || {
+        launches(&inst, &t).get(7).cloned()
+    });
+    assert_eq!(argv(&again), ["claude", "--resume", &u]);
+    wait_state(&inst, &t, json!({"type":"running"}));
+}
+
+#[test]
+fn user_stop_in_backoff_sticks() {
+    // AC-RESUME-18 against a real daemon: the ended tab of the failed attempt still shows.
+    let inst = failing_resumes(1);
+    let (t, u) = spawn_claude(&inst);
+    crash(&inst);
+    wait_state(&inst, &t, json!({"type":"backoff"}));
+    let reply = call(&inst, "terminal.kill", json!({"id": t}));
+    assert!(matches!(reply, Reply::Ok(_)), "{reply:?}");
+    let stopped = json!({"type":"exited","code":null});
+    assert_eq!(state(&inst, &t), stopped);
+    // Past the retry's delay (and short of the idle exit).
+    inst.clock().advance(Duration::from_millis(2_000));
+    crash(&inst);
+    assert_eq!(state(&inst, &t), stopped);
+    assert!(!running(&inst, &t));
+    assert_eq!(launches(&inst, &t).len(), 2);
+    // `agent resume` brings it back over its ended tab.
+    let resumed = ok(&inst, &["agent", "resume", &t]);
+    assert_eq!(resumed["running"], true);
+    let launch = wait_for("the resume", PATIENCE, || launches(&inst, &t).get(2).cloned());
+    assert_eq!(argv(&launch), ["claude", "--resume", &u]);
+}
+
+#[test]
+fn agent_resume_of_a_terminal_ended_in_this_run() {
+    // AC-RESUME-23: the killed agent's tab is still listed; resuming replaces it.
+    let inst = instance();
+    let (t, u) = spawn_claude(&inst);
+    let reply = call(&inst, "terminal.kill", json!({"id": t}));
+    assert!(matches!(reply, Reply::Ok(_)), "{reply:?}");
+    wait_for("the kill", PATIENCE, || (!running(&inst, &t)).then_some(()));
+    let resumed = ok(&inst, &["agent", "resume", &t]);
+    assert_eq!(
+        (resumed["id"].as_str(), resumed["running"].as_bool()),
+        (Some(t.as_str()), Some(true))
+    );
+    let launch = wait_for("the resume", PATIENCE, || launches(&inst, &t).get(1).cloned());
+    assert_eq!(argv(&launch), ["claude", "--resume", &u]);
+    let listed: Vec<Value> = ok(&inst, &["terminal", "list"])
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|x| x["id"] == t)
+        .cloned()
+        .collect();
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    assert_eq!(listed[0]["running"], true);
+}
+
+#[test]
+fn stop_during_a_resume_launch_wins() {
+    // AC-RESUME-18: a user stop while the launch is under way (held after its plan) starts nothing.
+    let inst = Instance::builder()
+        .fake_harnesses(&["claude"])
+        .bootstrap_env("ZOOKEEPR_TEST_HOLD", "resume.launch")
+        .build();
+    inst.fake().plan(HOLD);
+    inst.fake().script("hold.zkfake", "print ready\nwait ctl\n");
+    inst.start_daemon_direct();
+    let (t, _) = spawn_claude(&inst);
+    crash(&inst);
+    wait_state(&inst, &t, json!({"type":"pending"}));
+    let reply = call(&inst, "terminal.kill", json!({"id": t}));
+    assert!(matches!(reply, Reply::Ok(_)), "{reply:?}");
+    assert_eq!(state(&inst, &t), json!({"type":"exited","code":null}));
+    let released = call(&inst, "test.release", json!({"point": "resume.launch"}));
+    assert!(
+        matches!(&released, Reply::Ok(v) if v["released"] == true),
+        "{released:?}"
+    );
+    // `agent resume` runs after the held launch is done: only its own launch starts the terminal.
+    let resumed = ok(&inst, &["agent", "resume", &t]);
+    assert_eq!(resumed["running"], true);
+    wait_for("the resume", PATIENCE, || {
+        (launches(&inst, &t).len() == 2).then_some(())
+    });
+    assert_eq!(launches(&inst, &t).len(), 2);
+}
+
+#[test]
+fn agent_resume_never_doubles_a_codex_guess() {
+    // AC-RESUME-04 for `agent resume`: the terminal auto-resume stopped `session_ambiguous` stays stopped while
+    // its worktree's guess runs.
+    let inst = instance();
+    let cwd = dir(&inst, "src/w");
+    let spawn = || {
+        let r = ok(&inst, &["agent", "spawn", "codex", "--cwd", &cwd]);
+        r["terminal"]["id"].as_str().unwrap().to_owned()
+    };
+    let (a, b) = (spawn(), spawn());
+    wait_for("both launches", PATIENCE, || {
+        (launches(&inst, &a).len() == 1 && launches(&inst, &b).len() == 1).then_some(())
+    });
+    crash(&inst);
+    let ambiguous = json!({"type":"stopped","reason":"session_ambiguous"});
+    let (guessed, stopped) = wait_for("the ambiguous stop", PATIENCE, || {
+        let (sa, sb) = (state(&inst, &a), state(&inst, &b));
+        (sa == ambiguous)
+            .then(|| (b.clone(), a.clone()))
+            .or_else(|| (sb == ambiguous).then(|| (a.clone(), b.clone())))
+    });
+    let resumed = wait_for("the guess", PATIENCE, || launches(&inst, &guessed).get(1).cloned());
+    assert_eq!(argv(&resumed), ["codex", "resume", "--last"]);
+    inst.cli()
+        .args(["agent", "resume", &stopped])
+        .run()
+        .assert_err("conflict");
+    assert_eq!(launches(&inst, &stopped).len(), 1);
+    assert_eq!(state(&inst, &stopped), ambiguous);
 }
