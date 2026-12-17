@@ -15,7 +15,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Keyboard access to the whole window: outside the terminal, `Tab` and `Shift+Tab` walk the rail, the panel's hide
   button, the filter, Attention, the tree, Agents, the tab strip, `+` and the caption buttons. Lists are one stop
   each, with arrows, `Home` and `End` inside; the tab strip moves focus with ←/→ and activates with `Enter`.
-  Every focused control shows a 1 px ring.
+  Every focused control shows a 1 px ring. A click on a tab, `+` or a caption button leaves the keys in the
+  terminal.
 - Screen readers (Narrator, NVDA, Orca) get names and roles for rail buttons, tabs, tree rows, Attention and Agents
   rows, palette rows, text fields, icon and colour cells, buttons and dialogs (title and body), with chords as
   keyboard shortcuts. `docs/accessibility.md` lists what is exposed and GPUI's limits (no spoken notifications,
