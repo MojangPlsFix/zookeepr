@@ -179,7 +179,7 @@ test-int *args:
         [INT-01]='proto_fuzz_live|fast_codec_props'
         [INT-02]='reconnect_storm|int_storms'
         [INT-03]='attach_repaint|input_admission|input_queue|bridge_eof|resize_owner|backpressure'
-        [INT-04]='concurrent_cli'
+        [INT-04]='concurrent_cli|upgrade'
         [INT-05]='persist_faults|persistence|fast_store'
         [INT-06]='fast_git_porcelain|git_status|worktree_create|worktree_remove'
         [INT-07]='shell_integration|terminal_env'

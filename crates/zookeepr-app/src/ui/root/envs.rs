@@ -117,7 +117,8 @@ impl RootView {
     }
 
     /// The banner's action `label`: "Restart core" retries at once (spawn-if-absent), "Open logs folder" opens
-    /// the state dir, the update banner's action restarts the core.
+    /// the state dir, the update banner's action restarts the core: a refusing one, or (the user's confirmation,
+    /// D11) a connected one of another build.
     pub(super) fn banner_action(&mut self, label: &str, cx: &mut Context<Self>) {
         if label == OPEN_LOGS {
             self.open_logs(cx);
@@ -140,6 +141,12 @@ impl RootView {
                     s.envs[env].state.lost(now);
                     self.schedule_retry(env, cx);
                 }
+            }
+            Phase::Connected => {
+                // The update banner (AC-STATE-12): the core drains and exits, and the link's end reconnects to the
+                // app's own build.
+                s.envs[env].restart_core();
+                cx.notify();
             }
             _ => {
                 s.envs[env].state.restart();

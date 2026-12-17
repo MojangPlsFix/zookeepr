@@ -1,5 +1,7 @@
 //! Worktree, project and usage operations over a live connection: replies, `op` progress and refusals.
 
+use zookeepr_proto::worktree::WORKTREE_REMOVE;
+
 use super::*;
 
 #[test]

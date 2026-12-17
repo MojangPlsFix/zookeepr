@@ -427,3 +427,42 @@ fn safe_mode_banner_with_resume_all() {
     c.lost(5);
     assert_eq!(c.banner(5, "Linux"), Some(Banner::Disconnected));
 }
+
+/// AC-STATE-12: a welcomed core of another build that refused the silent restart shows the update banner with its
+/// live terminals, under safe mode's and over the degraded one, until confirmed; a new connection starts without it.
+#[test]
+fn update_pending_banner_until_confirmed() {
+    let mut c = ConnState::new(true);
+    c.attempt(0);
+    c.welcomed(true);
+    c.set_update(Some(0));
+    assert_eq!(c.banner(0, "Linux"), Some(Banner::Update { live_terminals: 0 }));
+    c.set_update(Some(7));
+    let banner = c.banner(0, "Linux").expect("a banner");
+    assert_eq!(banner.actions(), ["Restart core (7 terminals; agents resume)"]);
+    assert_eq!(
+        c.note(0, "Linux"),
+        Some(degraded_text("Linux")),
+        "the update banner takes the degraded banner's place, not the tooltip's"
+    );
+    c.set_safe_mode(true);
+    assert_eq!(c.banner(0, "Linux"), Some(Banner::SafeMode));
+    c.set_safe_mode(false);
+    c.set_update(None);
+    assert!(matches!(c.banner(0, "Linux"), Some(Banner::Degraded { .. })));
+    c.set_update(Some(2));
+    c.lost(5);
+    assert_eq!(c.banner(5, "Linux"), Some(Banner::Disconnected));
+    c.attempt(5);
+    c.welcomed(false);
+    assert_eq!(c.banner(6, "Linux"), None, "a new connection starts without it");
+    // A refusing core's update banner says nothing about the last connection's persistence.
+    c.lost(7);
+    c.attempt(7);
+    c.welcomed(true);
+    c.lost(8);
+    c.attempt(8);
+    c.refused(4);
+    assert_eq!(c.banner(9, "Linux"), Some(Banner::Update { live_terminals: 4 }));
+    assert_eq!(c.note(9, "Linux"), None);
+}

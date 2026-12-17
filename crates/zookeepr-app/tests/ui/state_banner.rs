@@ -85,7 +85,7 @@ pub(crate) fn welcome(persistence: Persistence, safe_mode: bool) -> Handshake {
 pub(crate) fn welcome_with(persistence: Persistence, safe_mode: bool, harnesses: &[&str]) -> Handshake {
     Handshake::Welcome(Box::new(Welcome {
         proto: PROTO,
-        build: "fake".into(),
+        build: zookeepr_app::conn::BUILD.into(),
         pid: 1,
         started_ms: 0,
         env: EnvInfo {
@@ -124,16 +124,21 @@ fn banner_app(scenario: &str, handshake: &Handshake, key: &str) -> App {
 }
 
 pub(crate) fn banner_app_on(scenario: &str, launch: Launch, key: &str) -> App {
+    let mut app = open_on(scenario, launch);
+    app.wait(&format!("term.banner:{key}"), |a| {
+        a.banner().is_some_and(|b| b.key() == key)
+    });
+    app
+}
+
+/// The root over the bridge `launch` as `wsl:Ubuntu`, without waiting for anything.
+pub(crate) fn open_on(scenario: &str, launch: Launch) -> App {
     let env = EnvSpec {
         id: "wsl:Ubuntu".into(),
         name: "Ubuntu".into(),
         launch: Some(launch),
     };
-    let mut app = App::open(scenario, env);
-    app.wait(&format!("term.banner:{key}"), |a| {
-        a.banner().is_some_and(|b| b.key() == key)
-    });
-    app
+    App::open(scenario, env)
 }
 
 /// AC-STATE-11 (probe part): in `term.banner:degraded` only the glyph is coloured.
@@ -172,7 +177,13 @@ fn ac_state_11_degraded_banner_colours_only_its_glyph() {
 
 /// AC-STATE-20: banners span the work column directly under `tabs` on `colors.bg` with a `colors.line` bottom
 /// hairline; only the glyph is coloured, the text is `type.roles.row`, actions are text, not filled buttons.
-fn assert_banner_layout(shot: &Shot, dump: &crate::harness::text::TextDump, key: &str, text: &str, actions: &[String]) {
+pub(crate) fn assert_banner_layout(
+    shot: &Shot,
+    dump: &crate::harness::text::TextDump,
+    key: &str,
+    text: &str,
+    actions: &[String],
+) {
     let id = format!("term.banner:{key}");
     let (banner, tabs, term) = (shot.bounds_of(&id), shot.bounds_of("tabs"), shot.bounds_of("term"));
     let tol = shot.layout_tolerance();

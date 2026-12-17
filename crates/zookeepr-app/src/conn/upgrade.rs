@@ -1,0 +1,222 @@
+//! The upgrade flow through one environment's connection, frames out (AC-UPG-07, AC-UPG-11 unit; AC-STATE-12
+//! decision part). The decisions are `vm/upgrade.rs`; `conn::env` sends them.
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc::{self, Receiver};
+
+    use serde_json::{Value, json};
+    use zookeepr_proto::error::{Busy, ErrorBody, ErrorCode};
+    use zookeepr_proto::frame::{Decoder, Kind, Origin};
+    use zookeepr_proto::handshake::{EnvInfo, EnvKind, PROTO, Persistence, Refused, RefusedCode, Welcome};
+    use zookeepr_proto::msg::{ClientMsg, DaemonMsg, Reply, Request, Response, Settings, decode_client_msg};
+
+    use crate::conn::env::{EnvConn, EnvSpec, display};
+    use crate::conn::{BUILD, Item, Launch, Wire};
+    use crate::vm::conn_state::{Banner, Phase};
+
+    const OLD: &str = "0.0.1+0ld0ld00";
+
+    fn busy(live_terminals: u32, pending: u32) -> Busy {
+        Busy {
+            live_terminals,
+            pending,
+        }
+    }
+
+    fn err(code: ErrorCode, busy: Option<Busy>) -> ErrorBody {
+        let mut err = ErrorBody::new(code, "refused");
+        err.busy = busy;
+        err
+    }
+
+    /// A connection on an adopted wire: (connection, link, the client frames it sends).
+    fn conn() -> (EnvConn, u64, Receiver<Vec<u8>>) {
+        let spec = EnvSpec {
+            id: "native".into(),
+            name: "Linux".into(),
+            launch: Some(Launch::native("/nowhere/zookeepr".into())),
+        };
+        let mut conn = EnvConn::new(0, spec, Settings::default(), display((8, 17), (80, 24)));
+        let (tx, rx) = mpsc::channel();
+        let link = conn.adopt(Wire::new(tx), 0);
+        (conn, link, rx)
+    }
+
+    /// The requests sent since the last call (the `hello` left out).
+    fn requests(rx: &Receiver<Vec<u8>>) -> Vec<Request> {
+        let mut dec = Decoder::new(Origin::Client);
+        for bytes in rx.try_iter() {
+            dec.feed(&bytes);
+        }
+        let mut out = Vec::new();
+        while let Ok(Some(frame)) = dec.next_frame() {
+            if frame.kind() != Kind::Msg {
+                continue;
+            }
+            if let Ok(ClientMsg::Request(r)) = decode_client_msg(frame.payload()) {
+                out.push(r);
+            }
+        }
+        out
+    }
+
+    fn names(requests: &[Request]) -> Vec<&str> {
+        requests.iter().map(|r| r.m.as_str()).collect()
+    }
+
+    /// The `core.restart` requests among `requests`, by their `if_idle`.
+    fn restarts(requests: &[Request]) -> Vec<Value> {
+        requests
+            .iter()
+            .filter(|r| r.m == "core.restart")
+            .map(|r| r.p["if_idle"].clone())
+            .collect()
+    }
+
+    fn welcome(build: &str, live_terminals: u32) -> Item {
+        Item::Msg(DaemonMsg::Welcome(Box::new(Welcome {
+            proto: PROTO,
+            build: build.into(),
+            pid: 42,
+            started_ms: 1,
+            env: EnvInfo {
+                id: "native".into(),
+                kind: EnvKind::Native,
+                home: "/home/u".into(),
+                shell: "/bin/sh".into(),
+                uid: Some(1000),
+            },
+            ghostty: "1.1.0".into(),
+            features: Vec::new(),
+            harnesses: Vec::new(),
+            safe_mode: false,
+            live_terminals,
+            persistence: Persistence::Durable,
+            warnings: Vec::new(),
+        })))
+    }
+
+    fn reply(id: u64, reply: Reply) -> Item {
+        Item::Msg(DaemonMsg::Response(Response { id, reply }))
+    }
+
+    /// The user acts on everything a connection offers: shows a tab, opens one, pushes its view and settings.
+    fn act(c: &mut EnvConn) {
+        c.show(Some("t_00000001"), (100, 30));
+        c.new_terminal(Some("/w"), Some((100, 30)));
+        c.push_view(crate::vm::conn_state::EnvView {
+            visible: true,
+            ..Default::default()
+        });
+        c.push_settings(Settings::default());
+        c.resume_all();
+    }
+
+    #[test]
+    fn never_restart_silently_with_work() {
+        // AC-UPG-07: a core of another build gets exactly the guarded restart first, whatever it reports live; `busy`
+        // shows the banner and nothing restarts until the user confirms, which sends the unguarded restart once.
+        for (what, live, answer) in [
+            ("3 live terminals", 3, busy(3, 0)),
+            ("0 live terminals and a queued resume", 0, busy(0, 1)),
+        ] {
+            let (mut c, link, rx) = conn();
+            c.on_item(link, welcome(OLD, live), 1);
+            let first = requests(&rx);
+            assert_eq!(
+                (names(&first), restarts(&first)),
+                (vec!["core.restart"], vec![json!(true)]),
+                "{what}"
+            );
+            act(&mut c);
+            assert_eq!(
+                names(&requests(&rx)),
+                Vec::<&str>::new(),
+                "{what}: nothing else before the answer"
+            );
+            let refused = err(ErrorCode::Busy, Some(answer));
+            c.on_item(link, reply(first[0].id, Reply::Err(refused)), 2);
+            assert_eq!(
+                c.state.banner(2, "Linux"),
+                Some(Banner::Update {
+                    live_terminals: answer.live_terminals
+                }),
+                "{what}"
+            );
+            // The usual connect sequence follows; the app works, and still nothing restarts.
+            let connect = requests(&rx);
+            assert_eq!(
+                names(&connect),
+                ["core.settings", "display.set", "events.subscribe"],
+                "{what}"
+            );
+            act(&mut c);
+            assert_eq!(
+                restarts(&requests(&rx)),
+                Vec::<Value>::new(),
+                "{what}: no restart before consent"
+            );
+            assert!(c.restart_core(), "{what}: the confirmation sends");
+            assert!(!c.restart_core(), "{what}: once");
+            assert_eq!(restarts(&requests(&rx)), [json!(false)], "{what}");
+            assert_eq!(c.state.banner(3, "Linux"), None, "{what}: the banner is gone");
+        }
+
+        // 0 live terminals and nothing pending: `ok`, the core drains; its end reconnects at once to the app's build.
+        let (mut c, link, rx) = conn();
+        c.on_item(link, welcome(OLD, 0), 1);
+        let first = requests(&rx);
+        assert_eq!(restarts(&first), [json!(true)]);
+        c.on_item(
+            link,
+            reply(first[0].id, Reply::Ok(json!({"restarted": true, "terminals": 0}))),
+            2,
+        );
+        assert_eq!(c.state.banner(2, "Linux"), None, "no banner");
+        act(&mut c);
+        assert_eq!(
+            names(&requests(&rx)),
+            Vec::<&str>::new(),
+            "nothing goes to a draining core"
+        );
+        assert!(!c.restart_core(), "no further restart");
+        c.on_item(link, Item::Ended("eof".into()), 3);
+        assert_eq!(c.state.retry_at(3), Some(3), "reconnects at once");
+        let (tx, rx) = mpsc::channel();
+        let link = c.adopt(Wire::new(tx), 3);
+        c.on_item(link, welcome(BUILD, 0), 4);
+        assert_eq!(c.welcome.as_ref().map(|w| w.build.as_str()), Some(BUILD));
+        assert_eq!(c.state.phase(), Phase::Connected);
+        let connect = requests(&rx);
+        assert_eq!(names(&connect), ["core.settings", "display.set", "events.subscribe"]);
+    }
+
+    #[test]
+    fn mismatch_uses_envelope_only() {
+        // AC-UPG-11 (unit): after `refused`, only management-envelope requests go to that core; the confirmation sends
+        // the unguarded restart.
+        let (mut c, link, rx) = conn();
+        let refused = Item::Msg(DaemonMsg::Refused(Refused {
+            code: RefusedCode::ProtoMismatch,
+            have: PROTO - 1,
+            build: OLD.into(),
+            live_terminals: 2,
+        }));
+        c.on_item(link, refused, 1);
+        assert_eq!(c.state.phase(), Phase::Refused { live_terminals: 2 });
+        act(&mut c);
+        c.core_status();
+        c.add_project("/srv/repo");
+        assert_eq!(
+            names(&requests(&rx)),
+            Vec::<&str>::new(),
+            "no subscribe, attach or anything else"
+        );
+        assert!(c.stop_core(), "core.stop goes through the envelope");
+        assert!(c.restart_core(), "and so does core.restart");
+        let sent = requests(&rx);
+        assert_eq!(names(&sent), ["core.stop", "core.restart"]);
+        assert_eq!(restarts(&sent), [json!(false)]);
+    }
+}

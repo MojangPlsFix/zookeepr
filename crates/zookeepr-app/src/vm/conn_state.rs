@@ -240,6 +240,9 @@ pub struct ConnState {
     /// "Restart core" was chosen on the update banner: once the refusing core is gone, reconnect (the app's own
     /// build autostarts) instead of staying refused.
     restart: Restart,
+    /// Update pending (M5.D1): the welcomed core runs another build and refused the silent restart with this many
+    /// live terminals; the update banner shows until the user confirms.
+    update: Option<u32>,
 }
 
 impl ConnState {
@@ -254,6 +257,7 @@ impl ConnState {
             sent_view: None,
             deadline: None,
             restart: Restart::None,
+            update: None,
         }
     }
 
@@ -281,6 +285,7 @@ impl ConnState {
     pub fn welcomed(&mut self, degraded: bool) {
         self.deadline = None;
         self.restart = Restart::None;
+        self.update = None;
         self.phase = Phase::Connected;
         self.degraded = degraded;
         self.backoff.succeeded();
@@ -292,6 +297,12 @@ impl ConnState {
         self.deadline = None;
         self.phase = Phase::Refused { live_terminals };
         self.sent_view = None;
+    }
+
+    /// The welcomed core refused the silent restart with `live_terminals` live (the update banner), or the update
+    /// is no longer pending (`None`: the user confirmed).
+    pub fn set_update(&mut self, live_terminals: Option<u32>) {
+        self.update = live_terminals;
     }
 
     /// A `core` event updated the persistence marker.
@@ -372,6 +383,9 @@ impl ConnState {
             Phase::Disconnected { .. } => Some(Banner::Disconnected),
             Phase::Refused { live_terminals } => Some(Banner::Update { live_terminals }),
             Phase::Connected if self.safe_mode => Some(Banner::SafeMode),
+            Phase::Connected if self.update.is_some() => Some(Banner::Update {
+                live_terminals: self.update.unwrap_or_default(),
+            }),
             Phase::Connected if self.degraded => Some(Banner::Degraded {
                 text: self.degraded_line(env),
             }),
@@ -393,8 +407,10 @@ impl ConnState {
     pub fn note(&self, now: u64, env: &str) -> Option<String> {
         let degraded = match self.banner(now, env) {
             Some(Banner::Degraded { text }) => Some(text),
-            // The safe-mode banner takes the banner's place, not the tooltip's line.
-            Some(Banner::SafeMode) if self.degraded => Some(self.degraded_line(env)),
+            // The safe-mode and update banners of a connected core take the banner's place, not the tooltip's line.
+            Some(Banner::SafeMode | Banner::Update { .. }) if self.degraded && self.phase == Phase::Connected => {
+                Some(self.degraded_line(env))
+            }
             _ => None,
         };
         let conpty = (self.phase == Phase::Connected && self.warned(CONPTY_INBOX)).then_some(CONPTY_INBOX_NOTE);

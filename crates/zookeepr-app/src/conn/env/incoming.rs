@@ -3,9 +3,9 @@
 
 use serde_json::{Value, json};
 use zookeepr_proto::agent::AgentSpawned;
-use zookeepr_proto::error::ErrorCode;
+use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::handshake::Persistence;
-use zookeepr_proto::mgmt::CoreStatus;
+use zookeepr_proto::mgmt::{CORE_RESTART, CoreStatus};
 use zookeepr_proto::model::{ProjectView, StatusView, TermState, Worktree};
 use zookeepr_proto::msg::{
     CORE_SETTINGS, CoreEvent, DISPLAY_SET, DaemonMsg, EventBody, RecordKind, Reply, TERMINAL_LIST, TerminalInfo,
@@ -13,10 +13,12 @@ use zookeepr_proto::msg::{
 use zookeepr_proto::worktree::{WorktreeCreated, WorktreeRemoved};
 
 use super::{EVENTS_SUBSCRIBE, EnvConn, Item, PROJECT_LIST, Pending, StreamFrame, Update, WORKTREE_LIST, project_view};
+use crate::conn::BUILD;
 use crate::vm::close::StopResult;
 use crate::vm::conn_state::Phase;
 use crate::vm::palette::completion_answer;
 use crate::vm::status_pace::Offer;
+use crate::vm::upgrade::{Upgrade, Welcomed};
 
 impl EnvConn {
     /// Whether the link is subscribed and the core's first lists arrived: only then does the app get the core's
@@ -25,6 +27,7 @@ impl EnvConn {
     pub fn listed(&self) -> bool {
         self.link.is_some()
             && self.state.phase() == Phase::Connected
+            && self.upgrade.connects()
             && !self.pending.values().any(|p| {
                 matches!(
                     p,
@@ -69,6 +72,7 @@ impl EnvConn {
         self.link = None;
         self.answered = false;
         self.welcome = None;
+        self.upgrade = Upgrade::Current;
         self.pending.clear();
         self.ops.clear();
         self.streams.clear();
@@ -104,17 +108,22 @@ impl EnvConn {
                 self.state.welcomed(welcome.persistence == Persistence::Degraded);
                 self.state.set_warnings(&welcome.warnings);
                 self.state.set_safe_mode(welcome.safe_mode);
+                let (upgrade, next) = Upgrade::welcome(&welcome.build, BUILD);
+                self.upgrade = upgrade;
                 self.welcome = Some(*welcome);
-                let settings = serde_json::to_value(&self.settings).unwrap_or(Value::Null);
-                let display = serde_json::to_value(&self.display).unwrap_or(Value::Null);
-                self.request(CORE_SETTINGS, settings, Pending::Fire);
-                self.request(DISPLAY_SET, display, Pending::Fire);
-                self.request(EVENTS_SUBSCRIBE, json!({}), Pending::Subscribe);
+                match next {
+                    Welcomed::Connect => self.connect_sequence(),
+                    // Update pending (D11): the core decides, atomically, whether it can restart silently.
+                    Welcomed::RestartIfIdle => {
+                        self.request(CORE_RESTART, json!({ "if_idle": true }), Pending::RestartIfIdle);
+                    }
+                }
                 vec![Update::Phase]
             }
             DaemonMsg::Refused(refused) => {
                 self.watchdog = None;
                 self.answered = true;
+                self.upgrade = Upgrade::Mismatch;
                 self.state.refused(refused.live_terminals);
                 vec![Update::Phase]
             }
@@ -135,12 +144,35 @@ impl EnvConn {
         }
     }
 
+    /// After `welcome` (or a refused silent restart): `core.settings`, `display.set`, then `events.subscribe`.
+    fn connect_sequence(&mut self) {
+        let settings = serde_json::to_value(&self.settings).unwrap_or(Value::Null);
+        let display = serde_json::to_value(&self.display).unwrap_or(Value::Null);
+        self.request(CORE_SETTINGS, settings, Pending::Fire);
+        self.request(DISPLAY_SET, display, Pending::Fire);
+        self.request(EVENTS_SUBSCRIBE, json!({}), Pending::Subscribe);
+    }
+
+    /// The answer to the guarded restart: the core drains (its end reconnects), or the update banner shows and
+    /// the app connects as usual.
+    fn guarded_answer(&mut self, reply: Result<(), &ErrorBody>) -> Vec<Update> {
+        let live = self.welcome.as_ref().map_or(0, |w| w.live_terminals);
+        let (upgrade, connect) = Upgrade::guarded(reply, live);
+        self.upgrade = upgrade;
+        self.state.set_update(upgrade.banner().map(|busy| busy.live_terminals));
+        if connect {
+            self.connect_sequence();
+        }
+        vec![Update::Phase]
+    }
+
     fn on_reply(&mut self, pending: Pending, reply: Reply) -> Vec<Update> {
         let value = match reply {
             Reply::Ok(value) => value,
             Reply::Op(_) => return Vec::new(),
             Reply::Err(err) => {
                 return match pending {
+                    Pending::RestartIfIdle => self.guarded_answer(Err(&err)),
                     Pending::ProjectAdd { path, folder: false }
                         if err.code == ErrorCode::NotARepo && err.detail.is_none() && self.send_add(&path, true) =>
                     {
@@ -225,6 +257,7 @@ impl EnvConn {
                 }
                 updates
             }
+            Pending::RestartIfIdle => self.guarded_answer(Ok(())),
             Pending::TerminalList => {
                 self.set_terminals(value);
                 self.mark_resuming();

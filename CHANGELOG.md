@@ -11,6 +11,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - The Windows daemon refuses to run elevated (token elevation) unless `ZOOKEEPR_ALLOW_ELEVATED=1`: it exits 1 and
   logs why. `SO_PEERCRED` refusal of another uid is now tested on Linux, and `core.log` records `peer_uid_mismatch`.
+- Upgrading the app no longer restarts a busy core behind your back. When the core runs another build, the app asks it
+  to restart only if nothing would be lost; the core decides atomically (no new work is admitted while it checks). An
+  idle core restarts silently into the new build. Otherwise the "Core update pending" banner offers
+  "Restart core (N terminals; agents resume)", and only that action restarts it. A core of another protocol is only
+  ever sent status, stop and restart requests.
 - `README.md` for users: install (Windows zip and Linux tarball, the SmartScreen warning, the libraries Linux needs
   including `libxkbcommon-x11` on Wayland-only systems), environments, keys and `[keys]` rebinding, quit behaviour,
   auto-resume and what a degraded-persistence banner means. `docs/security.md` states who can reach your terminals

@@ -38,6 +38,7 @@ mod stat;
 mod state;
 mod state_banner;
 mod state_config;
+mod state_update;
 mod tabs;
 mod term;
 mod term_view;
