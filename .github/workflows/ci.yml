@@ -738,7 +738,7 @@ jobs:
   # over runners instead of hitting the job timeout) and `mutants-pr` (the gate: any missed mutant, or any job that did
   # not succeed, fails it). The diff is computed once, against the PR's base commit, and shared as an artifact. They run
   # on every pull request (a diff without mutants passes in a minute). Their rust cache is mutants-nightly.yml's (one
-  # shared key): the shards copy its dependencies into each scratch tree (MUTANTS_COPY_TARGET).
+  # shared key; these jobs never run on `main`, so they could not save one of their own).
   mutants-pr-checks:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
@@ -844,7 +844,6 @@ jobs:
       - name: mutants shard ${{ matrix.k }}/${{ needs.mutants-pr-plan.outputs.shards }}
         env:
           SHARDS: ${{ needs.mutants-pr-plan.outputs.shards }}
-          MUTANTS_COPY_TARGET: "true"
         run: ci/mutants-gate.sh pr "$RUNNER_TEMP/diff/mutants-pr.diff" --shard "${{ matrix.k }}/$SHARDS" --sharding round-robin --no-shuffle
       - name: upload mutants.out
         if: always()
