@@ -2,9 +2,12 @@
 //! mirror from its attach stream, and the [`InputSink`] that sends its input back.
 //!
 //! [`MirrorFeed`] yields paint and live `DATA` in order and credits live bytes as the mirror consumes them (paint
-//! bytes are never credited). [`StreamSink`] sends each logical input as one `DATA` frame, only while the stream
-//! is live on a connected link (input is gated while disconnected, AC-STATE-08), and sends `RESIZE` only for the
-//! visible attachment. The mirror itself answers nothing: the view's VT has no `write_pty` hook (AC-PROTO-24).
+//! bytes are never credited). Live bytes a `PAINT_BEGIN` discards unparsed are credited then: the core counts every
+//! live byte it sent against the window until it is credited, across paints, so each recovery paint would otherwise
+//! shrink the window for good until the stream stalls. [`StreamSink`] sends each logical input as one `DATA` frame,
+//! only while the stream is live on a connected link (input is gated while disconnected, AC-STATE-08), and sends
+//! `RESIZE` only for the visible attachment. The mirror itself answers nothing: the view's VT has no `write_pty` hook
+//! (AC-PROTO-24).
 //!
 //! [`TerminalView`]: crate::ui::terminal_view::TerminalView
 
@@ -68,9 +71,20 @@ impl StreamPort {
         self.open = open;
     }
 
-    /// `PAINT_BEGIN`: output still waiting belongs to the replaced mirror.
+    /// `PAINT_BEGIN`: output still waiting belongs to the replaced mirror. Its live bytes are dropped as consumed:
+    /// credited, or the core's window stays short of them.
     pub fn paint_begin(&mut self) {
-        self.chunks.clear();
+        let live: usize = self
+            .chunks
+            .drain(..)
+            .filter(|(_, live)| *live)
+            .map(|(c, _)| c.len())
+            .sum();
+        if live > 0
+            && let Some((wire, stream)) = &self.wire
+        {
+            wire.credit(*stream, u32::try_from(live).unwrap_or(u32::MAX));
+        }
         self.painting = true;
     }
 
@@ -156,7 +170,6 @@ mod tests {
     #[test]
     fn live_bytes_are_credited_paint_bytes_are_not() {
         let (port, rx) = port();
-        port.borrow_mut().data(b"stale".to_vec());
         port.borrow_mut().paint_begin();
         port.borrow_mut().data(b"paint".to_vec());
         port.borrow_mut().paint_end();
@@ -173,6 +186,30 @@ mod tests {
             (sent[0].stream(), sent[0].parse_payload().unwrap()),
             (4, Payload::Credit(6))
         );
+    }
+
+    /// A recovery paint discards the live bytes the mirror had not parsed yet; they are credited with it, or each
+    /// recovery would leave the core's 1 MiB window short of them until the stream stalls (E2E-14 on a slow host).
+    #[test]
+    fn live_bytes_a_paint_discards_are_credited() {
+        let (port, rx) = port();
+        port.borrow_mut().data(b"stale".to_vec());
+        port.borrow_mut().data(b"xy".to_vec());
+        let mut feed = MirrorFeed(port.clone());
+        assert_eq!(feed.next_chunk(), Some(b"stale".to_vec()));
+        port.borrow_mut().data(b"more".to_vec());
+        port.borrow_mut().paint_begin();
+        port.borrow_mut().data(b"paint".to_vec());
+        port.borrow_mut().paint_end();
+        // The next paint before this one was parsed: paint bytes are dropped uncredited.
+        port.borrow_mut().paint_begin();
+        port.borrow_mut().data(b"again".to_vec());
+        port.borrow_mut().paint_end();
+        assert_eq!(feed.next_chunk(), Some(b"again".to_vec()));
+        assert_eq!(feed.next_chunk(), None);
+        let sent = frames(&rx);
+        let credits: Vec<_> = sent.iter().map(|f| (f.stream(), f.parse_payload().unwrap())).collect();
+        assert_eq!(credits, [(4, Payload::Credit(5)), (4, Payload::Credit(6))]);
     }
 
     #[test]

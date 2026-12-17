@@ -52,6 +52,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- A tab no longer freezes after a burst of output the app could not keep up with. When the app fell far enough
+  behind that the core repainted the tab, the output it had received but not yet shown was never acknowledged, so
+  each such repaint left less room for new output until the tab stopped updating (its program still ran).
+
 - After the core crashed, the app reconnects to its replacement at once. Before, its reconnect could reach the
   crashed core while the system was still closing it, and then waited for the next retry; a `zookeepr` command run
   at that moment failed with `the core closed the connection`.
