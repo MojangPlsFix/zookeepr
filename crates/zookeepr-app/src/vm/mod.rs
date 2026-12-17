@@ -46,3 +46,4 @@ pub mod tree;
 pub mod ui_state;
 pub mod upgrade;
 pub mod usage;
+pub mod zoom_indicator;

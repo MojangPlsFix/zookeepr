@@ -119,7 +119,8 @@ impl RootView {
         let body = match s.active.as_deref().and_then(|id| s.mirrors.element(id)) {
             Some(view) => body.child(view),
             None => body.py(px(TERM_PADDING_Y)).px(px(TERM_PADDING_X)),
-        };
+        }
+        .children(self.zoom_pill(cx));
         // A current worktree without tabs (AC-STATE-05): one centred text action, its chord in the tooltip.
         let body = if s.active.is_none() && self.projects.read(cx).tree().selected_id().is_some() {
             body.flex()
@@ -410,11 +411,13 @@ impl RootView {
             .child(self.strip(window, cx))
             .child(ui_id(
                 div()
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     .w_full()
                     .py(px(TERM_PADDING_Y))
-                    .px(px(TERM_PADDING_X)),
+                    .px(px(TERM_PADDING_X))
+                    .children(self.zoom_pill(cx)),
                 "term",
             ));
         row = row.child(work).children(closing);

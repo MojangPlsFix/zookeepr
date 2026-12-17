@@ -9,6 +9,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- The terminal zoom level is shown. While it is not 100 %, a muted label (`120%`) at the right end of the tab strip
+  shows it; hover for "Reset zoom  Ctrl+0", click (or `Enter`/`Space` when focused) to go back to 100 %. After every
+  zoom change (chord, `Ctrl+wheel`, palette) a pill `Zoom 120%` shows at the top of the terminal area for 1.2 s. No
+  timer runs while it is hidden, and reduced motion only drops its slide.
 - Release builds are gated on the tagged commit's nightly results: the caught-mutant ratio must be at least 90 % and
   the full Linux and Windows end-to-end tiers must be green (and WSL's, except that a pre-release may publish without
   a WSL verdict). The release notes end with the end-to-end test report and say when WSL was not verified.

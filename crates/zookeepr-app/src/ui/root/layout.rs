@@ -16,6 +16,7 @@ use crate::vm::metrics::{CellMetrics, ZoomState, ZoomTarget};
 use crate::vm::motion::PANEL_SLIDE_MS;
 use crate::vm::panel::Press;
 use crate::vm::ui_state::{Rect, SAVE_DEBOUNCE_MS};
+use crate::vm::zoom_indicator;
 use crate::vm::{panel as panel_vm, ui_state};
 
 impl RootView {
@@ -36,9 +37,10 @@ impl RootView {
     }
 
     /// Applies `change` to the zoom levels; a change reaches the terminal views and the chrome and is written to
-    /// `ui.json` (debounced).
+    /// `ui.json` (debounced). A new terminal level shows the zoom pill and the strip's label.
     pub(super) fn change_zoom(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut ZoomState) -> bool) {
-        let mut zoom = self.ui.zoom_state();
+        let before = self.ui.zoom_state();
+        let mut zoom = before;
         if !change(&mut zoom) {
             return;
         }
@@ -46,8 +48,14 @@ impl RootView {
         cx.set_global(UiZoom(zoom.ui));
         if let Some(s) = self.session.as_mut() {
             s.mirrors.set_font(self.font, zoom.terminal, cx);
-            s.tabs.update(cx, |_, cx| cx.notify());
+            s.tabs.update(cx, |tabs, cx| {
+                tabs.set_zoom(zoom.terminal, cx);
+                cx.notify();
+            });
             s.rail.update(cx, |_, cx| cx.notify());
+        }
+        if let Some(step) = zoom_indicator::pill_after(before.terminal, zoom.terminal) {
+            self.show_zoom_pill(step, cx);
         }
         self.projects.update(cx, |_, cx| cx.notify());
         self.changed(cx);

@@ -248,6 +248,8 @@ pub enum TabsEvent {
     Choose(Chooser),
     /// The collapsed-panel show-panel tool (`sidebar.toggle`).
     ShowPanel,
+    /// The zoom label: the terminal zoom goes back to 100 %.
+    ResetZoom,
     /// The caption close button (Linux CSD; on Windows the OS sends the close request).
     CloseWindow,
     /// A drag or `tab.move_left`/`tab.move_right` moved a tab and sent its order; the host's tab list follows the
@@ -491,8 +493,10 @@ pub struct StripLayout {
     /// The tabs' scroll offset inside the viewport.
     pub offset: f32,
     pub add: Span,
-    /// The free gap between `+` and the caption buttons.
+    /// The free gap between `+` and the zoom label or the caption buttons.
     pub drag: Span,
+    /// The terminal zoom label, at the gap's right end.
+    pub zoom: Option<Span>,
     /// Minimize, maximize, close.
     pub caption: Option<[Span; 3]>,
 }
@@ -530,6 +534,8 @@ pub struct LayoutInput {
     /// `tabs.add` takes its square (see [`StripInput::add`]).
     pub add: bool,
     pub label_width: Option<f32>,
+    /// The terminal zoom label's width, while it shows (`vm::zoom_indicator`).
+    pub zoom_width: Option<f32>,
     /// Total width of the tabs.
     pub content: f32,
     /// The active tab and its span in content coordinates.
@@ -553,7 +559,8 @@ impl LayoutInput {
         let label = self.label_width.map(|w| Span { x: 0.0, w });
         let start = label.map_or(0.0, Span::right);
         let add_width = if self.add { ADD_BUTTON } else { 0.0 };
-        let room = (width - start - add_width - min_drag - caption_width).max(0.0);
+        let zoom_width = self.zoom_width.unwrap_or(0.0);
+        let room = (width - start - add_width - min_drag - caption_width - zoom_width).max(0.0);
         let viewport = Span {
             x: start,
             w: self.content.min(room),
@@ -563,9 +570,14 @@ impl LayoutInput {
             w: add_width,
         };
         let caption_x = (width - caption_width).max(add.right());
+        let gap = caption_x - add.right();
+        let zoom = self.zoom_width.map(|w| {
+            let w = w.min(gap);
+            Span { x: caption_x - w, w }
+        });
         let drag = Span {
             x: add.right(),
-            w: caption_x - add.right(),
+            w: gap - zoom.map_or(0.0, |z| z.w),
         };
         let caption = self.chrome.caption_buttons().then(|| {
             [0.0, 1.0, 2.0].map(|i| Span {
@@ -581,6 +593,7 @@ impl LayoutInput {
             offset,
             add,
             drag,
+            zoom,
             caption,
         }
     }
@@ -732,6 +745,7 @@ impl TabStrip {
             chrome: self.chrome,
             add: self.add,
             label_width,
+            zoom_width: None,
             content: spans.last().map_or(0.0, |(_, s)| s.right()),
             active: spans
                 .iter()

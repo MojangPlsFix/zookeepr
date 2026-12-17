@@ -10,7 +10,7 @@ use crate::harness::case;
 
 impl Opened {
     /// `Tab` / `Shift+Tab` as the root runs them outside the terminal (`window.focus_next/prev`).
-    fn walk(&mut self, forward: bool) -> Option<String> {
+    pub(super) fn walk(&mut self, forward: bool) -> Option<String> {
         self.driver
             .cx
             .update_window(self.driver.window, |_, window, cx| {
@@ -24,7 +24,7 @@ impl Opened {
         self.focused()
     }
 
-    fn focused(&mut self) -> Option<String> {
+    pub(super) fn focused(&mut self) -> Option<String> {
         self.driver.capture().focus().map(str::to_owned)
     }
 }

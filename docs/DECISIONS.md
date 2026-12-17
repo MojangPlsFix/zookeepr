@@ -194,6 +194,20 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
   and terminal content never animate (`motion.transition_ms` stays 0). No fades. The OS reduced-motion setting and
   `ui.reduce_motion` turn every slide off. A slide repaints at `motion.max_fps` only while it lasts and arms no
   timer once it ends, so the idle budget (AC-PERF-01) is unchanged; AC-STAT-06 counts only animation without input.
+- **Terminal zoom indicator** **[user]** (extends D30a and the 2026-12-14 zoom decision; 2026-12-17: "an indicator of
+  the current terminal zoom level"). The user asked for it; the details are accepted defaults. (1) *Label:* while the
+  terminal zoom is not 100 %, the tab strip's right end, left of the caption buttons, shows the level (`120%`,
+  `copy.zoom_label`) in `muted` at the tab title size (`metrics.strip.zoom_label_padding_x` = 8). Under the pointer it
+  turns `fg_strong`; its tooltip is "Reset zoom  Ctrl+0" (`copy.tooltip_reset_zoom`, the chord after two spaces like
+  every R15 tooltip); a click or `Enter`/`Space` resets the terminal zoom to 100 %, and the label is gone at 100 %. It
+  is a focus stop of the strip (after `+`, before the caption buttons) with the 1 px ring. (2) *Pill:* after every change
+  of the terminal level (chord, `Ctrl+wheel`, a palette row, the label) a pill `Zoom 120%` (`copy.zoom_pill`) shows
+  centred `metrics.zoom_pill.top` = 8 px below the top of the terminal area, on the overlay surface (`bg`, 1 px
+  `line_strong` edge, `radius_max`) with `fg` text, for `motion.zoom_pill_ms` = 1200. One one-shot timer ends it and each
+  change re-arms it; no timer exists while no pill shows, so AC-PERF-01 and AC-PERF-05 are unchanged. A UI zoom change
+  shows no pill. The pill comes in with the open slide (`motion.open_slide_*`; re-arming does not restart it) and
+  reduced motion drops only that slide: the pill still shows. (3) *Screen readers:* the label is a button named
+  `Zoom 120%` (its value) with the description "Reset zoom" and the shortcut `Ctrl+0`. AC-TABS-26, AC-TERM-12.
 
 ## User decisions (2026-12-16)
 

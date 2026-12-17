@@ -447,6 +447,17 @@ impl RootView {
             }
             TabsEvent::Choose(chooser) => self.open_chooser(chooser, window, cx),
             TabsEvent::ShowPanel => self.toggle_panel(cx),
+            TabsEvent::ResetZoom => {
+                // The label goes away with the reset: keyboard focus on it moves to the terminal.
+                let held = self
+                    .session
+                    .as_ref()
+                    .is_some_and(|s| s.tabs.read(cx).zoom_focused(window));
+                self.run_action("zoom.reset", window, cx);
+                if held {
+                    self.focus_terminal(window, cx);
+                }
+            }
             TabsEvent::CloseWindow => window.remove_window(),
             TabsEvent::Moved => self.follow_strip(cx),
         }

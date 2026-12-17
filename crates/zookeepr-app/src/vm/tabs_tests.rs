@@ -291,10 +291,59 @@ fn layout(chrome: Chrome, label: Option<f32>, content: f32, width: f32) -> Strip
         chrome,
         add: true,
         label_width: label,
+        zoom_width: None,
         content,
         active: None,
     };
     input.layout(width, &mut Scroll::default())
+}
+
+/// The terminal zoom label (`vm::zoom_indicator`) takes the right end of the drag gap, left of the caption
+/// buttons; tabs that overflow leave it its room and the gap beside it.
+#[test]
+fn the_zoom_label_sits_at_the_gap_end_and_tabs_leave_it_room() {
+    let with = |chrome, content, width| {
+        LayoutInput {
+            chrome,
+            add: true,
+            label_width: None,
+            zoom_width: Some(46.0),
+            content,
+            active: None,
+        }
+        .layout(width, &mut Scroll::default())
+    };
+    let l = with(Chrome::Windows, 364.0, 970.0);
+    assert_eq!(l.zoom, Some(Span { x: 786.0, w: 46.0 }));
+    assert_eq!(l.drag, Span { x: 396.0, w: 390.0 });
+    assert_eq!(l.caption.map(|c| c[0].x), Some(832.0));
+    assert_eq!(
+        l.hit(800.0, 16.0),
+        Hit::Client,
+        "the label is a client region, not caption"
+    );
+    assert_eq!(l.hit(500.0, 16.0), Hit::Caption);
+    // Overflowing tabs keep the label and the least drag gap.
+    let l = with(Chrome::Windows, 2000.0, 970.0);
+    assert_eq!(l.viewport.w, 970.0 - 32.0 - 46.0 - 138.0 - 46.0);
+    assert_eq!(l.zoom, Some(Span { x: 786.0, w: 46.0 }));
+    assert_eq!(
+        l.drag,
+        Span {
+            x: l.add.right(),
+            w: MIN_DRAG_GAP
+        }
+    );
+    // Server decorations: the label ends at the strip's right edge.
+    let l = with(Chrome::LinuxServer, 2000.0, 970.0);
+    assert_eq!(l.zoom, Some(Span { x: 924.0, w: 46.0 }));
+    assert_eq!(l.viewport.w, 970.0 - 32.0 - 46.0);
+    assert_eq!(l.drag.w, 0.0);
+    // Without the label nothing changes; in a strip too narrow for it, it is cut to the gap.
+    assert_eq!(layout(Chrome::Windows, None, 364.0, 970.0).zoom, None);
+    let l = with(Chrome::Windows, 2000.0, 200.0);
+    assert_eq!(l.zoom, Some(Span { x: 32.0, w: 30.0 }));
+    assert_eq!(l.drag, Span { x: 32.0, w: 0.0 });
 }
 
 #[test]
@@ -333,6 +382,7 @@ fn ac_state_01_no_project_strip_has_no_add() {
         chrome: Chrome::Windows,
         add: false,
         label_width: None,
+        zoom_width: None,
         content,
         active: None,
     };

@@ -139,6 +139,7 @@ impl RootView {
             releases: Default::default(),
             lists,
             usage: None,
+            zoom_pill: None,
         }
     }
 
@@ -193,6 +194,8 @@ impl RootView {
         };
         let strip = StripInput::new(chrome);
         let tabs = cx.new(|cx| Tabs::new(strip.clone(), Box::new(requests), cx));
+        let zoom = self.ui.zoom_state().terminal;
+        tabs.update(cx, |tabs, cx| tabs.set_zoom(zoom, cx));
         let rail = cx.new(|cx| Rail::new(RailModel::build(&RailInput::default()), cx));
         let pump = tray_life::pump(inbox.clone(), cx);
         let retry = conns.iter().map(|_| None).collect();

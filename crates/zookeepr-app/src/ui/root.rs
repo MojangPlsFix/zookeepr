@@ -95,6 +95,8 @@ mod tray_life;
 mod tree;
 /// The rail's usage buttons, the usage popover and the reload (M4.U2, M4.U3, M4.U6).
 mod usage;
+/// The terminal zoom pill.
+mod zoom;
 
 pub use toasts::Toasts;
 
@@ -452,6 +454,8 @@ pub struct RootView {
     lists: agents::Lists,
     /// The open usage popover (M4.U6).
     usage: Option<usage::OpenUsage>,
+    /// The terminal zoom pill while it shows.
+    zoom_pill: Option<zoom::ZoomPill>,
 }
 
 impl RootView {
