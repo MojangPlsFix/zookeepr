@@ -279,14 +279,15 @@ fn the_kill_on_close_job_ends_what_the_terminal_left_behind() {
 #[test]
 fn the_exit_waits_for_the_last_output_but_not_for_a_console_holder() {
     let temp = Temp::new();
-    let term = Term::start(&spec(
-        temp.path(),
-        &["cmd", "/c", "for /L %i in (1,1,2000) do @echo zk-line %i"],
-        None,
-    ));
+    // The console host still flushes when cmd exits. Every console write is a round trip between cmd and the console
+    // host, which under CPU load waits for the scheduler (tens of ms; 2000 `echo`s took minutes in a plain console
+    // window), so the output is a few dozen writes, not thousands.
+    let lines: String = (1..=300).map(|i| format!("zk-line {i}\r\n")).collect();
+    std::fs::write(temp.path().join("lines.txt"), lines).unwrap();
+    let term = Term::start(&spec(temp.path(), &["cmd", "/c", "type lines.txt"], None));
     let (exit, _) = term.wait_exit();
     assert_eq!(exit.code, Some(0));
-    assert!(term.text().contains("zk-line 2000"), "the final output was lost");
+    assert!(term.text().contains("zk-line 300\r\n"), "the final output was lost");
 
     // `start /b` leaves ping attached to the console after cmd exits: the console closes at the exit.
     let holder = Term::start(&spec(
