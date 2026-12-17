@@ -89,11 +89,18 @@ fn assert_exactly_one_reply_each(lines: &[String]) {
 
 const ALL: &str = "--queries da1,dsr,cpr,osc7501,osc7501-bel --print '\\e[2J\\e[Habc'";
 
-/// Events other than terminal record upserts and activity (a clipboard, notify, bell or status event).
+/// Events other than terminal record upserts and activity (a clipboard, notify, bell or status event). The daemon's
+/// `core` banner is no terminal's doing: a daemon still starting when the test subscribed announces it once its
+/// resume plan is made.
 fn foreign_events(app: &TestApp) -> Vec<String> {
     app.events
         .iter()
-        .filter(|e| !matches!(e.body, EventBody::Upsert { .. } | EventBody::Activity { .. }))
+        .filter(|e| {
+            !matches!(
+                e.body,
+                EventBody::Upsert { .. } | EventBody::Activity { .. } | EventBody::Core(_)
+            )
+        })
         .map(|e| format!("{:?}", e.body))
         .collect()
 }
