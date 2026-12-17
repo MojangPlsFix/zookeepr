@@ -430,7 +430,7 @@ The app creates a fresh mirror VT per paint, registers **no** `WRITE_PTY` callba
 | `terminal.new` / `terminal.list` / `terminal.send` / `terminal.read` / `terminal.close` | see CLI | CLI, app |
 | `terminal.attach` | `{id, cols, rows, owner}` → `{stream}` | app |
 | `terminal.update` | `{id, title?, order?, seen?}` → record | app (rename, reorder, seen) |
-| `terminal.resume` | `{id}` → record (`conflict` if running) | app Resume button, `agent resume <id>` |
+| `terminal.resume` | `{id}` of an agent → record (`conflict` if running, `not_an_agent` for a shell or command) | app Resume button, `agent resume <id>` |
 | `terminal.kill` | `{id, signal}` → ok (record → Exited, tab stays) | app |
 | `agent.spawn` / `agent.list` / `agent.send` / `agent.output` / `agent.wait` | see CLI | CLI, app |
 | `notify` | `{title?, body}` → `{shown}`; routed to the attached app as a `notify` event tagged with the caller's terminal; `shown:false` (dropped) with no app | CLI |

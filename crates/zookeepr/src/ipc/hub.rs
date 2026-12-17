@@ -26,6 +26,7 @@ use super::clock::DaemonClock;
 use super::conn::{ClientQueue, encode};
 use crate::agent::wait::Change;
 use crate::core::app::{self, AppConn};
+use crate::core::dispatch::Admission;
 use crate::core::idle::{IdleTimer, Load, counted};
 use crate::core::info::{DaemonInfo, Live};
 use crate::core::timer::Cmd;
@@ -87,7 +88,12 @@ struct Registry {
     next_id: ClientId,
     clients: HashMap<ClientId, Entry>,
     live_terminals: u32,
+    /// Pending records and queued resumes ([`Hub::set_resuming`], [`Hub::set_terminals`]).
     pending: u32,
+    /// Admitted launches and mutations under way ([`Work`]): pending work too.
+    work: u32,
+    /// Admission is closed (an accepted stop, idle exit, the drain): every request is answered `busy`.
+    closed: bool,
     idle: Option<IdleState>,
     /// Whether a `keepalive` connection is accepted, readable without the lock (terminal records).
     keeper: Arc<AtomicBool>,
@@ -139,10 +145,15 @@ impl Registry {
         entry.subscribed
     }
 
+    /// Everything pending: records and resumes, and the admitted work.
+    fn pending(&self) -> u32 {
+        self.pending.saturating_add(self.work)
+    }
+
     fn live(&self) -> Live {
         Live {
             live_terminals: self.live_terminals,
-            pending: self.pending,
+            pending: self.pending(),
             app_attached: self.has_role(Role::App),
             keeper_connected: self.has_role(Role::Keepalive),
             safe_mode: self.safe_mode,
@@ -153,7 +164,7 @@ impl Registry {
         let clients = self.clients.values().filter(|e| counted(e.role)).count();
         Load {
             live_terminals: self.live_terminals,
-            pending: self.pending,
+            pending: self.pending(),
             clients: u32::try_from(clients).unwrap_or(u32::MAX),
         }
     }
@@ -313,8 +324,8 @@ impl Hub {
         self.reg.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Updates the terminal counts (live terminals; pending/backoff records, queued resumes, admitted spawns and
-    /// long operations).
+    /// Updates the terminal counts (live terminals; pending/backoff records and queued resumes). Admitted launches
+    /// and mutations count beside them ([`Work`]).
     pub(crate) fn set_terminals(&self, live_terminals: u32, pending: u32) {
         let mut reg = self.lock();
         reg.live_terminals = live_terminals;
@@ -329,12 +340,26 @@ impl Hub {
         reg.retime();
     }
 
-    /// Whether the idle deadline has passed (checked again when the timer fires: a client may have connected).
-    pub(crate) fn idle_expired(&self) -> bool {
-        let reg = self.lock();
-        reg.idle
+    /// Whether the idle deadline has passed (checked again when the timer fires: a client may have connected); if
+    /// so, admission closes in the same lock, so no request is admitted into the idle exit.
+    pub(crate) fn close_if_idle(&self) -> bool {
+        let mut reg = self.lock();
+        let expired = reg
+            .idle
             .as_ref()
-            .is_some_and(|idle| idle.timer.expired(idle.hook.clock.mono_ms()))
+            .is_some_and(|idle| idle.timer.expired(idle.hook.clock.mono_ms()));
+        reg.closed |= expired;
+        expired
+    }
+
+    /// Closes admission: from now on every request is answered `busy` and no connection is accepted.
+    pub(crate) fn close_admission(&self) {
+        self.lock().closed = true;
+    }
+
+    /// Whether admission is closed: the daemon is stopping.
+    pub(crate) fn draining(&self) -> bool {
+        self.lock().closed
     }
 
     pub(crate) fn add(&self, queue: Arc<ClientQueue>) -> ClientId {
@@ -372,15 +397,18 @@ impl Hub {
         }
     }
 
-    /// Runs `decide` against the current live state and app connection under the registry lock and records the
-    /// role it returns, so two `keepalive` hellos can never both be welcomed.
+    /// Runs `decide` against the current live state, whether admission is closed and the app connection under the
+    /// registry lock, records the role it returns, so two `keepalive` hellos can never both be welcomed, and applies
+    /// its [`Admission`] in the same lock (D11): an accepted stop closes admission, and a launch or mutation is
+    /// pending work until the returned [`Work`] is dropped. So `restart_if_idle` sees every admitted launch, and
+    /// nothing is admitted once it said yes.
     pub(crate) fn decide<A>(
-        &self,
+        self: &Arc<Self>,
         id: ClientId,
-        decide: impl FnOnce(Live, Option<AppConn<'_>>) -> (A, Option<Role>),
-    ) -> A {
+        decide: impl FnOnce(Live, bool, Option<AppConn<'_>>) -> (A, Option<Role>, Admission),
+    ) -> (A, Option<Work>) {
         let mut reg = self.lock();
-        let (action, role) = decide(reg.live(), reg.app());
+        let (action, role, admission) = decide(reg.live(), reg.closed, reg.app());
         if let Some(entry) = reg.clients.get_mut(&id)
             && entry.role != role
         {
@@ -388,7 +416,19 @@ impl Hub {
             reg.retime();
             reg.keeper_moved();
         }
-        action
+        let work = match admission {
+            Admission::None => None,
+            Admission::Close => {
+                reg.closed = true;
+                None
+            }
+            Admission::Work => {
+                reg.work = reg.work.saturating_add(1);
+                reg.retime();
+                Some(Work(Arc::clone(self)))
+            }
+        };
+        (action, work)
     }
 
     /// The live state now.
@@ -646,6 +686,17 @@ impl Host for Hub {
     fn watched(&self, terminal: &zookeepr_proto::ids::TerminalId) -> bool {
         self.app_view()
             .is_some_and(|view| crate::status::watched(&view, terminal))
+    }
+}
+
+/// An admitted launch or mutation ([`Hub::decide`]): pending work until it is dropped.
+pub(crate) struct Work(Arc<Hub>);
+
+impl Drop for Work {
+    fn drop(&mut self) {
+        let mut reg = self.0.lock();
+        reg.work = reg.work.saturating_sub(1);
+        reg.retime();
     }
 }
 

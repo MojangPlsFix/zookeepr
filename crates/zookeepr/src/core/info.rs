@@ -72,7 +72,7 @@ fn persistence_note(warnings: &[String], env: &EnvInfo, live: Live) -> Option<St
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Live {
     pub live_terminals: u32,
-    /// Pending/backoff records, queued resumes, admitted spawns and in-flight long operations.
+    /// Pending/backoff records, queued resumes, and the admitted launches and mutations under way (D11).
     pub pending: u32,
     /// A connection with the `app` role is open.
     pub app_attached: bool,

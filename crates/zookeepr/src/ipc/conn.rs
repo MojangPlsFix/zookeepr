@@ -7,7 +7,6 @@
 //! frames from the client go to the terminal registry; the connection's end detaches its streams.
 
 use std::io::{BufReader, BufWriter, Write};
-use std::sync::atomic::Ordering;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
@@ -23,7 +22,7 @@ use zookeepr_proto::msg::{EventBody, Response, ResumedAll};
 use super::agent_ops;
 use super::agent_verbs;
 use super::fs_list;
-use super::hub::ClientId;
+use super::hub::{ClientId, Work};
 use super::platform::{self, Stream};
 use super::server::{CLOSE_WAIT, Shared};
 use super::term_ops;
@@ -277,19 +276,20 @@ fn read_frames(
             continue;
         }
         let msg = decode(frame.payload());
-        let action = shared.hub.decide(id, |live, app| {
+        let (action, work) = shared.hub.decide(id, |live, draining, app| {
             let ctx = Ctx {
                 info: &shared.info,
                 harnesses: &|| shared.agents.harnesses(),
                 live,
-                draining: shared.draining.load(Ordering::Acquire),
+                draining,
                 test_clock: shared.test_clock(),
                 app,
             };
             let action = on_msg(conn, msg, &ctx);
-            (action, conn.role())
+            let admission = action.admission();
+            (action, conn.role(), admission)
         });
-        if !perform(id, conn.role(), action, queue, shared) {
+        if !perform(id, conn.role(), action, work, queue, shared) {
             queue.kill();
             return;
         }
@@ -300,21 +300,24 @@ fn reply(queue: &ClientQueue, response: Response) -> bool {
     encode(&Outbound::Response(response)).is_some_and(|frame| queue.push(frame))
 }
 
-/// Answers request `request` with what `work` returns, on a worker thread: git and filesystem waits never hold
-/// up the reader, so the link's attach streams keep flowing (M2.G5). The reply goes through the client's queue.
+/// Answers request `request` with what `run` returns, on a worker thread: git and filesystem waits never hold
+/// up the reader, so the link's attach streams keep flowing (M2.G5). The reply goes through the client's queue;
+/// the admitted `work` stays pending until just before it.
 fn offload(
-    id: ClientId,
-    request: u64,
+    (id, request): (ClientId, u64),
     queue: &Arc<ClientQueue>,
     shared: &Arc<Shared>,
-    work: impl FnOnce(&Shared) -> Response + Send + 'static,
+    work: Option<Work>,
+    run: impl FnOnce(&Shared) -> Response + Send + 'static,
 ) -> bool {
     let (theirs, server) = (Arc::clone(queue), Arc::clone(shared));
     let spawned = thread::Builder::new()
         .name(format!("zk-client-{id}-work"))
         .stack_size(CLIENT_STACK)
         .spawn(move || {
-            reply(&theirs, work(&server));
+            let response = run(&server);
+            drop(work);
+            reply(&theirs, response);
         });
     match spawned {
         Ok(_) => true,
@@ -331,15 +334,24 @@ fn offload(
     }
 }
 
-/// Performs a decided action; `false` closes the connection.
-fn perform(id: ClientId, role: Option<Role>, action: Action, queue: &Arc<ClientQueue>, shared: &Arc<Shared>) -> bool {
+/// Performs a decided action, its admitted `work` pending until done; `false` closes the connection.
+fn perform(
+    id: ClientId,
+    role: Option<Role>,
+    action: Action,
+    work: Option<Work>,
+    queue: &Arc<ClientQueue>,
+    shared: &Arc<Shared>,
+) -> bool {
     match action {
-        Action::Terminal { id: request, op } => terminal(id, role, request, op, queue, shared),
+        Action::Terminal { id: request, op } => terminal((id, request), role, op, work, queue, shared),
         Action::Project { id: request, op } if op.blocks() => {
-            offload(id, request, queue, shared, move |shared| project(request, op, shared))
+            offload((id, request), queue, shared, work, move |shared| {
+                project(request, op, shared)
+            })
         }
         Action::Project { id: request, op } => reply(queue, project(request, op, shared)),
-        Action::Long { id: request, op } => shared.git.start_long(request, op, queue),
+        Action::Long { id: request, op } => shared.git.start_long(request, op, work, queue),
         Action::OpResult { id: request, op } => {
             let poll = shared
                 .ops
@@ -413,7 +425,7 @@ fn perform(id: ClientId, role: Option<Role>, action: Action, queue: &Arc<ClientQ
             let released = shared.holds.release(&point);
             reply(queue, result(request, Ok(super::hold::ReleaseResult { released })))
         }
-        Action::Complete { id: request, prefix } => offload(id, request, queue, shared, move |shared| {
+        Action::Complete { id: request, prefix } => offload((id, request), queue, shared, work, move |shared| {
             let home = shared
                 .projects
                 .lock()
@@ -425,7 +437,7 @@ fn perform(id: ClientId, role: Option<Role>, action: Action, queue: &Arc<ClientQ
                 fs_complete::plan(cfg!(windows), &home, &prefix).map(|listing| fs_list::complete(&listing)),
             )
         }),
-        Action::Skill { id: request, op } => offload(id, request, queue, shared, move |_| {
+        Action::Skill { id: request, op } => offload((id, request), queue, shared, work, move |_| {
             result(request, crate::skill::sys::perform(op))
         }),
         Action::Usage { id: request, op } => shared.usage_op(request, op, queue),
@@ -681,12 +693,12 @@ fn project(request: u64, op: ProjectOp, shared: &Shared) -> Response {
     }
 }
 
-/// Performs a `terminal.*` request of connection `id` on the registry.
+/// Performs a `terminal.*` request of connection `id` on the registry, its admitted `work` pending until done.
 fn terminal(
-    id: ClientId,
+    (id, request): (ClientId, u64),
     role: Option<Role>,
-    request: u64,
     op: TermOp,
+    work: Option<Work>,
     queue: &Arc<ClientQueue>,
     shared: &Arc<Shared>,
 ) -> bool {
@@ -720,30 +732,33 @@ fn terminal(
         }
         TermOp::List(scope, caller) => reply(queue, result(request, term_ops::listed(shared, &scope, &caller))),
         // Off the reader: the plan may wait for the login shell's PATH and run `codex --help` once.
-        TermOp::Spawn { params, by, caller } => offload(id, request, queue, shared, move |shared| {
+        TermOp::Spawn { params, by, caller } => offload((id, request), queue, shared, work, move |shared| {
             result(request, agent_ops::spawn(shared, params, by, &caller))
         }),
-        TermOp::Send(params) => offload(id, request, queue, shared, move |shared| {
+        TermOp::Send(params) => offload((id, request), queue, shared, work, move |shared| {
             result(request, term_ops::send(shared, &params))
         }),
         TermOp::Read(params) => reply(queue, result(request, terminals.read(&params))),
         TermOp::AgentList(params, caller) => reply(queue, result(request, agent_verbs::list(shared, &params, &caller))),
-        TermOp::AgentSend(params) => offload(id, request, queue, shared, move |shared| {
+        TermOp::AgentSend(params) => offload((id, request), queue, shared, work, move |shared| {
             result(request, agent_verbs::send(shared, &params))
         }),
         TermOp::AgentOutput(params) => reply(queue, result(request, agent_verbs::output(shared, &params))),
         // Off the reader: a waiter blocks until the turn ends, its timeout or its client leaves.
-        TermOp::AgentWait(params) => offload(id, request, queue, shared, move |shared| {
+        TermOp::AgentWait(params) => offload((id, request), queue, shared, work, move |shared| {
             result(request, agent_verbs::wait(shared, id, &params))
         }),
-        // Off the reader: an agent's resume plan may wait for the login shell's PATH.
-        TermOp::Resume(params) => offload(id, request, queue, shared, move |shared| {
+        // Off the reader: an agent's resume plan may wait for the login shell's PATH, and both wait for a launch
+        // round under way.
+        TermOp::Resume(params) => offload((id, request), queue, shared, work, move |shared| {
             result(request, shared.resumer.resume_one(shared, &params.id))
         }),
-        TermOp::ResumeAll => {
-            let resumed = shared.resumer.resume_all(shared);
-            reply(queue, result(request, Ok(ResumedAll { resumed })))
-        }
+        TermOp::ResumeAll => offload((id, request), queue, shared, work, move |shared| {
+            result(
+                request,
+                shared.resumer.resume_all(shared).map(|resumed| ResumedAll { resumed }),
+            )
+        }),
         TermOp::Kill(params) => match terminals.kill(&params) {
             Ok(()) => reply(queue, done(request)),
             Err(err) => reply(queue, result::<Value>(request, Err(err))),

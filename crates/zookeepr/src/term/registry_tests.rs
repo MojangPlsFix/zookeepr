@@ -567,6 +567,20 @@ fn stopping_a_waiting_resume_sticks_beside_its_ended_tab() {
     }
 }
 
+/// Once the drain closed starts, neither a new terminal nor a resume starts (`busy`), and nothing is recorded.
+#[cfg(target_os = "linux")]
+#[test]
+fn nothing_starts_once_starts_are_closed() {
+    let f = fixture(vec![earlier(1, TermKind::Shell, &["sh"], TermState::Pending)], None);
+    f.terms.close_starts();
+    assert_eq!(create(&f, &["sh", "-c", "exit 0"]).unwrap_err().code, ErrorCode::Busy);
+    let rec = f.recs()[0].clone();
+    assert_eq!(respawn(&f, rec.clone()).unwrap_err().code, ErrorCode::Busy);
+    assert_eq!(f.recs(), [rec]);
+    assert!(f.log().is_empty(), "nothing announced: {:?}", f.log());
+    assert_eq!(f.terms.running.load(Ordering::Acquire), 0);
+}
+
 /// A terminal whose record cannot be written is not started.
 #[cfg(target_os = "linux")]
 #[test]

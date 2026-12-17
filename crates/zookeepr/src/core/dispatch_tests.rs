@@ -16,6 +16,8 @@ use zookeepr_proto::msg::{
 use super::*;
 use crate::core::info::{DaemonInfo, Live, env_info};
 
+#[path = "dispatch_admission_tests.rs"]
+mod admission;
 #[path = "dispatch_params_tests.rs"]
 mod params;
 

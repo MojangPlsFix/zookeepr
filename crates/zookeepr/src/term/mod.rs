@@ -223,5 +223,6 @@ pub mod registry {
         }
         pub fn flush(&self, _key: u64) {}
         pub fn hang_up(&self, _reason: &CloseReason) {}
+        pub fn close_starts(&self) {}
     }
 }

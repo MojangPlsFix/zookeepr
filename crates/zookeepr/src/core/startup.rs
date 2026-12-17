@@ -133,6 +133,7 @@ pub enum Step {
     CommitCore,
     Reconcile,
     Bind,
+    Serve,
 }
 
 /// A start that cannot go on; the daemon exits non-zero.
@@ -153,8 +154,12 @@ pub trait StartIo {
     fn commit_core(&mut self, record: &CoreRecord) -> Result<(), String>;
     /// Applies [`reconcile_state`] to every record and publishes the result.
     fn reconcile(&mut self) -> Result<(), String>;
-    /// Binds the socket, serving as a daemon that started as `class` with the committed `core`.
+    /// Binds the socket for a daemon that started as `class` with the committed `core`; nothing is served yet.
     fn bind(&mut self, core: &CoreRecord, class: StartClass) -> Result<Self::Bound, String>;
+    /// Plans the auto-resume of the lost terminals (nothing in `safe_mode`) and commits the plan.
+    fn plan_resume(&mut self, bound: &Self::Bound, safe_mode: bool);
+    /// Starts serving requests.
+    fn serve(&mut self, bound: &mut Self::Bound) -> Result<(), String>;
 }
 
 /// A committed, bound start.
@@ -167,8 +172,9 @@ pub struct Started<B> {
     pub bound: B,
 }
 
-/// Runs a start in the one safe order: read both files → classify → commit `core.json` → reconcile → bind.
-/// Nothing is bound (so nothing can be spawned) before the marker commit returned.
+/// Runs a start in the one safe order: read both files → classify → commit `core.json` → reconcile → bind → plan
+/// the resume → serve. Nothing is bound (so nothing can be spawned) before the marker commit returned, and the
+/// resume plan is committed before any request is served, so none can interleave with it.
 pub fn start<I: StartIo>(io: &mut I, facts: &Facts) -> Result<Started<I::Bound>, StartError> {
     let at = |step| move |message| StartError { step, message };
     let prev = io.read_core().map_err(at(Step::ReadCore))?;
@@ -177,10 +183,13 @@ pub fn start<I: StartIo>(io: &mut I, facts: &Facts) -> Result<Started<I::Bound>,
     let core = CoreRecord::next(prev.as_ref(), facts, window);
     io.commit_core(&core).map_err(at(Step::CommitCore))?;
     io.reconcile().map_err(at(Step::Reconcile))?;
-    let bound = io.bind(&core, class).map_err(at(Step::Bind))?;
+    let mut bound = io.bind(&core, class).map_err(at(Step::Bind))?;
+    let safe_mode = class == StartClass::CrashLoop;
+    io.plan_resume(&bound, safe_mode);
+    io.serve(&mut bound).map_err(at(Step::Serve))?;
     Ok(Started {
         class,
-        safe_mode: class == StartClass::CrashLoop,
+        safe_mode,
         core,
         bound,
     })

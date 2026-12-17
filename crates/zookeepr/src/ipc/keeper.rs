@@ -8,7 +8,6 @@
 //! `hello`, within the connect deadline.
 
 use std::path::PathBuf;
-use std::sync::atomic::Ordering;
 use std::sync::{Mutex, PoisonError};
 
 use super::launch::{DaemonCommand, SpawnError};
@@ -50,7 +49,7 @@ impl Shell {
     pub(crate) fn tick(&self, shared: &Shared) {
         let live = shared.hub.live();
         let now = shared.clock.mono_ms();
-        let draining = shared.draining.load(Ordering::Acquire);
+        let draining = shared.hub.draining();
         let mut machine = self.machine.lock().unwrap_or_else(PoisonError::into_inner);
         let step = machine.step(live.keeper_connected, now);
         if step.changed {

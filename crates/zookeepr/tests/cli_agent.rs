@@ -1,6 +1,7 @@
 //! The agent CLI against a real daemon with real git repos and the fake harnesses: `worktree create --agent
-//! --prompt` on a new worktree and on a branch already checked out elsewhere (AC-AGENT-45, M3.A12; D34, D44). The
-//! daemon's `git` is the testkit's `git-shim` (`just e2e-build`).
+//! --prompt` on a new worktree and on a branch already checked out elsewhere (AC-AGENT-45, M3.A12; D34, D44), and
+//! `agent resume` of one agent (AC-RESUME-23) or of all (a failed write keeps safe mode). The daemon's `git` is the
+//! testkit's `git-shim` (`just e2e-build`).
 #![cfg(all(feature = "test-hooks", any(target_os = "linux", windows)))]
 
 mod git_fixture;
@@ -591,4 +592,149 @@ fn wait_timeout_and_first_match() {
         .args(["agent", "wait", &shell, "--until", "turn-end"])
         .run()
         .assert_err("not_an_agent");
+}
+
+// ---- agent resume ----
+
+/// The fake's launches of terminal `t`, in order (`--help` runs aside).
+fn launches(inst: &Instance, t: &str) -> Vec<Value> {
+    inst.fake()
+        .launches()
+        .into_iter()
+        .filter(|l| l["env"]["ZOOKEEPR_TERMINAL_ID"] == t && l["mode"] != "help")
+        .collect()
+}
+
+/// `terminal.kill` of `t`, once its program has ended.
+fn kill(inst: &Instance, t: &str) {
+    let mut conn = RawConn::connect(inst.socket()).unwrap();
+    let killed = conn.call("terminal.kill", json!({"id": t})).unwrap();
+    assert!(matches!(killed, Reply::Ok(_)), "{killed:?}");
+    wait_for("the stop", PATIENCE, || {
+        (row(inst, t)["running"] == false).then_some(())
+    });
+}
+
+/// Terminal `t`'s stored state type and retry failures.
+fn retry_of(inst: &Instance, t: &str) -> (Value, Value) {
+    let ws = inst.workspace_json().unwrap();
+    let rec = ws["terminals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == t)
+        .unwrap()
+        .clone();
+    (rec["state"]["type"].clone(), rec["retry"]["failures"].clone())
+}
+
+#[test]
+fn agent_resume_single() {
+    // AC-RESUME-23: an exited agent comes back through its harness's resume argv; a running agent is `conflict`, a
+    // shell (running or not) `not_an_agent`, an agent whose worktree is gone `worktree_not_found`.
+    let inst = driven();
+    let (a, _ctl) = agent_in(&inst, "claude", "a");
+    let (gone, _gone_ctl) = agent_in(&inst, "claude", "gone");
+    inst.project();
+    let shell = ok(&inst, &["terminal", "new"])["id"].as_str().unwrap().to_owned();
+    let resume = |t: &str| inst.cli().args(["agent", "resume", t]).run();
+    resume(&a).assert_err("conflict");
+    resume(&shell).assert_err("not_an_agent");
+    let mut conn = RawConn::connect(inst.socket()).unwrap();
+    let killed = conn.call("terminal.kill", json!({"id": shell})).unwrap();
+    assert!(matches!(killed, Reply::Ok(_)), "{killed:?}");
+    resume(&shell).assert_err("not_an_agent");
+    kill(&inst, &a);
+    let resumed = resume(&a).assert_ok().clone();
+    assert_eq!(
+        (&resumed["id"], &resumed["running"]),
+        (&json!(a), &json!(true)),
+        "{resumed}"
+    );
+    let launch = wait_for("the resume launch", PATIENCE, || launches(&inst, &a).get(1).cloned());
+    let mut argv = vec![launch["name"].as_str().unwrap().to_owned()];
+    argv.extend(zookeepr_testkit::fake_harness::launch_argv(&launch));
+    assert_eq!(argv, ["claude", "--resume", &session(&inst, &a)]);
+    kill(&inst, &gone);
+    std::fs::remove_dir_all(inst.path("src/gone")).unwrap();
+    resume(&gone).assert_err("worktree_not_found");
+}
+
+#[test]
+fn a_failed_agent_resume_is_retried_after_its_backoff() {
+    // A manual resume whose launch fails is a failed attempt like an automatic one (D41): recorded, as the first
+    // of a fresh count, and retried once its delay has passed, also when the agent was already backing off.
+    let inst = driven();
+    let (t, _ctl) = agent_in(&inst, "claude", "a");
+    kill(&inst, &t);
+    ok(&inst, &["agent", "resume", &t]);
+    let launch = wait_for("the resume launch", PATIENCE, || launches(&inst, &t).get(1).cloned());
+    // Its program exits 1 at once: an early failure, so the agent backs off.
+    inst.fake().ctl(launch["pid"].as_u64().unwrap()).send("exit 1");
+    wait_for("the backoff", PATIENCE, || {
+        (retry_of(&inst, &t) == (json!("backoff"), json!(1)) && row(&inst, &t)["running"] == false).then_some(())
+    });
+    std::fs::remove_file(inst.path(&format!("fakebin/claude{}", std::env::consts::EXE_SUFFIX))).unwrap();
+    inst.cli()
+        .args(["agent", "resume", &t])
+        .run()
+        .assert_err("harness_not_found");
+    assert_eq!(retry_of(&inst, &t), (json!("backoff"), json!(1)));
+    // Past the first delay (1.5 s) the retry runs, and fails again.
+    inst.clock().advance(Duration::from_millis(2_000));
+    wait_for("the retry", PATIENCE, || {
+        (retry_of(&inst, &t).1 == json!(2)).then_some(())
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn resume_all_that_cannot_record_stays_in_safe_mode() {
+    // `core.resume_all` whose plan cannot be written answers the error and leaves nothing changed: still in safe
+    // mode, the terminal still `stopped{safe_mode}`. Once the write succeeds it resumes and leaves safe mode.
+    use std::os::unix::fs::PermissionsExt;
+    let inst = Instance::builder().build();
+    inst.start_daemon_direct();
+    inst.project();
+    let shell = ok(&inst, &["terminal", "new"])["id"].as_str().unwrap().to_owned();
+    for _ in 0..3 {
+        let mut daemon = inst.daemon();
+        daemon.kill9();
+        daemon.wait_exit(PATIENCE);
+        inst.start_daemon_direct();
+    }
+    let status = |conn: &mut RawConn| match conn.call("core.status", json!({})).unwrap() {
+        Reply::Ok(status) => status["safe_mode"].clone(),
+        other => panic!("core.status: {other:?}"),
+    };
+    let mut conn = RawConn::connect(inst.socket()).unwrap();
+    assert_eq!(status(&mut conn), true);
+    let state = inst.state().to_path_buf();
+    let mode = std::fs::metadata(&state).unwrap().permissions().mode();
+    std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let refused = conn.call("core.resume_all", json!({})).unwrap();
+    std::fs::set_permissions(&state, std::fs::Permissions::from_mode(mode)).unwrap();
+    assert!(matches!(refused, Reply::Err(_)), "{refused:?}");
+    assert_eq!(status(&mut conn), true, "still in safe mode");
+    assert_eq!(
+        stored_state(&inst, &shell),
+        json!({"type":"stopped","reason":"safe_mode"})
+    );
+    match conn.call("core.resume_all", json!({})).unwrap() {
+        Reply::Ok(all) => assert_eq!(all["resumed"], json!([shell])),
+        other => panic!("core.resume_all: {other:?}"),
+    }
+    assert_eq!(status(&mut conn), false);
+}
+
+/// Terminal `t`'s stored state.
+fn stored_state(inst: &Instance, t: &str) -> Value {
+    let ws = inst.workspace_json().unwrap();
+    ws["terminals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == t)
+        .unwrap()["state"]
+        .clone()
 }

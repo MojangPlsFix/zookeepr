@@ -54,7 +54,8 @@ pub struct Terminals {
     watch: OnceLock<Arc<dyn Watch>>,
     /// Held from a start's record write until its entry is in place, and by every end (kill, close, discard,
     /// hang-up): an end sees either the record before the start (and the start then refuses) or the started entry.
-    lifecycle: Mutex<()>,
+    /// `true` once the drain closed starts ([`Terminals::close_starts`]).
+    lifecycle: Mutex<bool>,
 }
 
 /// Where a terminal's program comes from.
@@ -141,6 +142,12 @@ impl Terminals {
             watch: OnceLock::new(),
             lifecycle: Mutex::default(),
         }
+    }
+
+    /// The drain: no program starts from now on (`busy`). Returns once a start under way has its entry in place,
+    /// so the hang-up ends it.
+    pub fn close_starts(&self) {
+        *lock(&self.lifecycle) = true;
     }
 
     /// Connects the auto-resume engine; only the first call counts.
@@ -315,7 +322,10 @@ impl Terminals {
             .iter()
             .map(|arg| arg.to_string_lossy().into_owned())
             .collect();
-        let _life = lock(&self.lifecycle);
+        let closed = lock(&self.lifecycle);
+        if *closed {
+            return Err(ErrorBody::new(ErrorCode::Busy, "the daemon is shutting down"));
+        }
         // What the record held before a resume took it, restored when the program does not start.
         let mut before = None;
         let (worktree, resumed, note) = match origin {
