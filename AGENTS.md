@@ -53,7 +53,7 @@ Rules for contributors and coding agents working on zookeepr.
 
 - Build output is the disk cost; a Windows debug target of this workspace is tens of GB. Keep at most one Windows
   clone per agent, named `C:\dev\zk-<agent>` (`WIN_CLONE`/`WIN_BARE`), and delete it when the task ends.
-- Parallel agents each get a worktree slot (`ci/agent.sh new|env|done s1…s10`): their own checkout and `target/`, so
+- Parallel agents each get a worktree slot (`ci/agent.sh new|env|done s1…s12`): their own checkout and `target/`, so
   no agent builds a peer's half-written edit or waits on another build's cargo lock. Dependencies come from the shared
   sccache, `CARGO_BUILD_JOBS`/`NEXTEST_TEST_THREADS` keep the machine responsive, and the agent commits to
   `agent/<slot>` (never pushes); the orchestrator merges and runs `ci/agent.sh done <slot>`. File tools (read/edit/
