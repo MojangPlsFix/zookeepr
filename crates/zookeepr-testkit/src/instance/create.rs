@@ -80,6 +80,15 @@ impl TestHome {
                 link_tree(&path, &root.join("install").join("conpty"));
             }
         }
+        // The musl core of `just e2e-build-wsl`, which the app deploys into a distro (`<exe dir>/linux/zookeepr`).
+        #[cfg(windows)]
+        if bins.join("linux").join("zookeepr").is_file() {
+            fs::create_dir_all(root.join("install").join("linux")).must("create <h>/install/linux");
+            link(
+                &bins.join("linux").join("zookeepr"),
+                &root.join("install").join("linux").join("zookeepr"),
+            );
+        }
         for helper in HELPERS {
             let path = bins.join(exe(helper));
             if path.is_file() {
