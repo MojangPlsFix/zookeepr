@@ -4,6 +4,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::handshake::Persistence;
+use crate::ids::TerminalId;
+use crate::model::{BlockKind, Reason, Shown};
 use crate::msg::TerminalInfo;
 
 /// `agent.spawn` [`AgentSpawn`] → [`AgentSpawned`].
@@ -59,6 +61,96 @@ pub struct AgentSpawned {
     pub persistence: Persistence,
 }
 
+/// `agent.list` [`AgentList`] → `[`[`Agent`]`]`.
+pub const AGENT_LIST: &str = "agent.list";
+/// `agent.send` ([`crate::terminal::TerminalSend`]) → [`crate::terminal::TerminalSent`]: `terminal.send`, refused
+/// with `not_an_agent` for a terminal that is no agent.
+pub const AGENT_SEND: &str = "agent.send";
+/// `agent.output` ([`crate::msg::TerminalRead`]) → [`crate::msg::TerminalText`]: `terminal.read` for agents.
+pub const AGENT_OUTPUT: &str = "agent.output";
+/// `agent.wait` [`AgentWait`] → [`AgentWaited`].
+pub const AGENT_WAIT: &str = "agent.wait";
+
+/// `agent.list` params: only the agents of one project or one worktree (selectors), and/or showing one state.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentList {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<Shown>,
+}
+
+/// One `agent.list` row (PLAN §Command table). `state` is the displayed state, absent (`null`) until the agent
+/// first reports one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Agent {
+    pub terminal: TerminalId,
+    pub harness: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<String>,
+    pub state: Option<Shown>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<BlockKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub msg: Option<String>,
+    pub since_ms: u64,
+    pub seen: bool,
+    /// The harness session; absent for Codex until its own id is captured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    /// A Codex resume without a captured id: its session is a guess (`resume --last`, D40).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub session_ambiguous: bool,
+    pub running: bool,
+    /// The project holding the agent's worktree, when it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    /// The worktree id, else the worktree path.
+    pub worktree: String,
+}
+
+/// `agent wait --until`: the only mode (D44).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Until {
+    #[serde(rename = "turn-end")]
+    TurnEnd,
+}
+
+/// The default `agent wait` timeout, in seconds; it stays under Claude's 2-minute Bash default.
+pub const WAIT_TIMEOUT_S: u64 = 110;
+
+/// `agent wait` params: the first of `ids` to end its turn wins.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentWait {
+    pub ids: Vec<TerminalId>,
+    pub until: Until,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_s: Option<u64>,
+}
+
+impl AgentWait {
+    /// The timeout in seconds.
+    pub fn timeout_s(&self) -> u64 {
+        self.timeout_s.unwrap_or(WAIT_TIMEOUT_S)
+    }
+}
+
+/// `agent wait` result: the terminal that matched (the first id on a timeout), why it did, and its latest result
+/// generation. `timed_out` is a check-in, not a failure.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentWaited {
+    pub terminal: TerminalId,
+    pub state: Option<Shown>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<Reason>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub msg: Option<String>,
+    pub completion_gen: u32,
+    pub timed_out: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -78,6 +170,17 @@ mod tests {
         let full = json!({"harness":"pi","worktree":"w_1","prompt":"go","focus":true,"extra":["--model","x"]});
         let p: AgentSpawn = serde_json::from_value(full.clone()).unwrap();
         assert_eq!(serde_json::to_value(&p).unwrap(), full);
+    }
+
+    #[test]
+    fn wait_params_default_and_wire_words() {
+        let w: AgentWait = serde_json::from_value(json!({"ids":["t_1"],"until":"turn-end"})).unwrap();
+        assert_eq!(w.timeout_s(), 110);
+        let w: AgentWait = serde_json::from_value(json!({"ids":["t_1"],"until":"turn-end","timeout_s":7})).unwrap();
+        assert_eq!(w.timeout_s(), 7);
+        assert!(serde_json::from_value::<AgentWait>(json!({"ids":["t_1"],"until":"idle"})).is_err());
+        let list: AgentList = serde_json::from_value(json!({"state":"blocked"})).unwrap();
+        assert_eq!(list.state, Some(Shown::Blocked));
     }
 
     #[test]

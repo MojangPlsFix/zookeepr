@@ -124,6 +124,14 @@ fn authenticated_7577_captures_uuid() {
     shown(&inst, &t, "registered");
     // Stored durably by the time the registration was parsed, so before this request is answered.
     assert_eq!(session(&inst, &t), U1);
+    let listed = inst.cli().args(["agent", "list"]).run().assert_ok().clone();
+    let row = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["terminal"] == t.as_str())
+        .unwrap();
+    assert_eq!(row["session_id"], U1, "{row}");
     // Other harnesses get no token.
     let c = spawn(&inst, "claude", &src(&inst));
     assert_eq!(launch_of(&inst, &c)["env"].get("OSC7577_TOKEN"), None);

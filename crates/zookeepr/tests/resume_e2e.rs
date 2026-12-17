@@ -80,6 +80,17 @@ fn listed(inst: &Instance, t: &str) -> Value {
         .unwrap()
 }
 
+/// Terminal `t`'s `agent list` row.
+fn agent_row(inst: &Instance, t: &str) -> Value {
+    ok(inst, &["agent", "list"])
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["terminal"] == t)
+        .cloned()
+        .unwrap()
+}
+
 fn running(inst: &Instance, t: &str) -> bool {
     listed(inst, t)["running"] == true
 }
@@ -204,11 +215,19 @@ fn codex_ambiguous_resume_last_labelled() {
     });
     assert_eq!(record(&inst, &t)["kind"]["session_id"], "");
     assert!(record(&inst, &t).get("session_ambiguous").is_none());
+    let row = agent_row(&inst, &t);
+    assert!(
+        row.get("session_id").is_none() && row.get("session_ambiguous").is_none(),
+        "{row}"
+    );
     crash(&inst);
     let resumed = wait_for("the resume launch", PATIENCE, || launches(&inst, &t).get(1).cloned());
     assert_eq!(argv(&resumed), ["codex", "resume", "--last"]);
     assert_eq!(resumed["cwd"], cwd);
     assert_eq!(record(&inst, &t)["session_ambiguous"], true);
+    let row = agent_row(&inst, &t);
+    assert_eq!(row["session_ambiguous"], true, "{row}");
+    assert!(row.get("session_id").is_none(), "{row}");
 }
 
 #[test]

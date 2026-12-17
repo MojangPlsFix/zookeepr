@@ -47,6 +47,7 @@ exclude_globs = [                      # out of scope (D18a); exclusion wins ove
   "crates/zookeepr/src/ipc/bridge.rs",            # IO shell; decisions live in core/
   "crates/zookeepr/src/ipc/client.rs",   # IO shell; decisions live in core/ and ipc/launch/
   "crates/zookeepr/src/ipc/term_ops.rs", # IO shell; decisions live in term/control.rs
+  "crates/zookeepr/src/ipc/agent_verbs.rs", # IO shell: `agent list|send|output|wait` gather facts and block on the pulse; decisions live in agent/rows.rs and agent/wait.rs
   "crates/zookeepr/src/ipc/agent_ops.rs", # IO shell: `agent.spawn` placement, prompt file read; decisions live in agent/
   "crates/zookeepr/src/ipc/resumer.rs",  # IO shell: resume start, launch thread, `terminal.resume`/`core.resume_all`; decisions live in resume/
   "crates/zookeepr/src/ipc/clock.rs",   # IO shell; decisions live in core/ and ipc/launch/
@@ -66,6 +67,7 @@ exclude_globs = [                      # out of scope (D18a); exclusion wins ove
   "crates/zookeepr/src/term/attach.rs",    # IO shell; stream decisions live in term/flow.rs and term/owner.rs
   "crates/zookeepr/src/term/registry.rs",  # IO shell; the daemon's sessions and `terminal.*`
   "crates/zookeepr/src/term/registry_send.rs", # IO shell; decisions in term/control.rs
+  "crates/zookeepr/src/term/registry_agent.rs", # IO shell: one terminal's agent facts for `agent send|output|wait`; decisions in agent/wait.rs and agent/rows.rs
   "crates/zookeepr/src/term/registry_report.rs", # IO shell; the session sink, decisions in status/
   "crates/zookeepr/src/term/registry_codex.rs", # IO shell; Codex token, OSC 7577 hook and /proc reads, decisions in agent/codex_id.rs
   "crates/zookeepr/src/layout/sys.rs",     # platform syscalls

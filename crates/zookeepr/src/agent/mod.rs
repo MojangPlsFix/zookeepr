@@ -5,4 +5,6 @@ pub mod harness;
 pub mod launch;
 pub mod probe;
 pub mod prompt;
+pub mod rows;
 pub mod sys;
+pub mod wait;

@@ -226,8 +226,12 @@ fn table_routes_exactly_the_skeleton_methods() {
     assert_eq!(Method::route("skill.install"), Some(Method::SkillInstall));
     assert_eq!(Method::route("skill.remove"), Some(Method::SkillRemove));
     assert_eq!(Method::route("agent.spawn"), Some(Method::AgentSpawn));
+    assert_eq!(Method::route("agent.list"), Some(Method::AgentList));
+    assert_eq!(Method::route("agent.send"), Some(Method::AgentSend));
+    assert_eq!(Method::route("agent.output"), Some(Method::AgentOutput));
+    assert_eq!(Method::route("agent.wait"), Some(Method::AgentWait));
     assert_eq!(Method::route("notify"), Some(Method::Notify));
-    assert_eq!(METHODS.len(), 43);
+    assert_eq!(METHODS.len(), 47);
 }
 
 #[test]

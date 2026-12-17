@@ -1,0 +1,88 @@
+# zookeepr agent guide
+
+zookeepr is a terminal app that keeps your coding agents in tabs, one set of worktrees per project. This CLI drives
+it from inside one of its terminals: create worktrees, open terminals, start other agents, read them and wait on
+them. Every command prints one JSON object and exits 0 (ok), 1 (the command failed), 2 (usage error) or 3
+(zookeepr is unreachable). Failures look like `{"ok":false,"error":{"code","message","hint"}}`: read the `hint`.
+
+## Concepts
+
+- A project is a folder or git repo; each of its worktrees (the main checkout and the linked ones) holds tabs.
+- A tab is a terminal: a shell, a command, or an agent (claude, codex, omp or pi). Ids are opaque: `p_…` for
+  projects, `w_…` for worktrees, `t_…` for terminals. Pass them back verbatim.
+- `$ZOOKEEPR_TERMINAL_ID` is your own terminal. `current` stands for it (`terminal read current`) or, for a
+  worktree, for the one you are in (`--worktree current`). With no `--project` or `--worktree` the commands default
+  to where you are.
+- A worktree is named by its id, `<project>/<branch-or-slug>`, or its path; a project by id or name.
+- Agent states: `working`, `blocked` (waiting for a person: a permission prompt or a question), `done` (a result
+  nobody looked at yet) and `idle`.
+
+## Inspect first
+
+    zookeepr status                       who you are, the daemon, long operations still running
+    zookeepr project list                 projects
+    zookeepr worktree list                worktrees with their git status and tabs
+    zookeepr worktree current             the worktree you are in
+    zookeepr terminal list                every terminal (--project P or --worktree W narrows it)
+    zookeepr agent list                   agents with state, since_ms, seen and session_id
+    zookeepr agent list --state blocked   only the agents that need someone
+
+## Flows
+
+Start an agent on a task in its own worktree, then supervise it:
+
+    zookeepr worktree create login-fix --project app --agent claude --prompt "Fix the login redirect; run the tests."
+    zookeepr agent wait t_… --until turn-end      # repeat while the result says "timed_out":true
+    zookeepr agent output t_… --lines 80          # what it printed (screen text, not a transcript)
+    zookeepr agent send t_… "Also cover logout."  # types the text and presses Enter
+    zookeepr worktree remove app/login-fix        # refuses a dirty worktree; the branch is kept
+
+More commands:
+
+    zookeepr agent spawn codex --worktree app/login-fix --prompt "Review the diff."   (also --project, --cwd,
+                                          --prompt-file F, --title T; harness arguments after --)
+    zookeepr agent resume t_…             start a stopped agent again; --all resumes every stopped one
+    zookeepr terminal new --worktree W [--title T] [-- argv…]    a shell, or the command after --
+    zookeepr terminal send t_… "text" [--no-enter] [--force]
+    zookeepr terminal read t_… [--lines N]       (60 lines by default, 2000 at most)
+    zookeepr terminal close t_… [--force]        kills its processes and removes the tab
+    zookeepr worktree create NAME [--branch B | --existing B] [--from REF]
+    zookeepr worktree rename W NAME  |  worktree move W --group G  |  worktree remove W [--force] [--delete-branch]
+    zookeepr group create|rename|remove ...      folders that group worktrees in the app
+    zookeepr project add PATH [--name N] [--folder]  |  project rename P NAME  |  project remove P [--force]
+    zookeepr notify "build finished" [--title T] a notification tagged with your terminal
+    zookeepr skill install|remove [--target claude|agents]   install or remove the skill stub that points here
+    zookeepr core status|stop|restart    the daemon itself; `stop` ends every agent's run, so only the user does that
+
+`agent wait` returns when an agent ends its turn: `reason` is `done` or `error` (a result), `blocked` (it needs
+a person; no result), `interrupted`, `cleared` or `exited`. `completion_gen` counts results. It also returns after
+`--timeout` seconds (110 by default) with `timed_out:true`: that is a check-in, wait again.
+
+## Rules
+
+- Never pass `--focus` unless the user asked you to show a tab; new tabs never take focus on their own.
+- Never answer another agent's permission prompt or question. A `blocked` agent is the user's to answer: tell the
+  user, and do not `agent send` into it (zookeepr refuses with `target_blocked` anyway; `--force` is not yours to use).
+- Use `agent wait`, never a sleep loop, to wait for an agent.
+- Close or remove only what you created. `terminal close`, `worktree remove` and `project remove` act at once.
+- Give an agent its task with `--prompt` (or `--prompt-file`) at the start, not by typing into a fresh tab.
+- Every JSON result is for you; do not paste raw ids or output at the user without saying what they are.
+- If a command fails with `sandbox_denied`, re-run it with escalated permissions: your sandbox hides the socket.
+
+## Errors
+
+Exit 1 carries `error.code`: `bad_request`, `project_not_found`, `worktree_not_found`, `group_not_found`,
+`terminal_not_found`, `not_in_worktree`, `ambiguous` (the hint lists the candidates), `conflict`, `busy` (an agent
+is working or blocked: needs `--force`), `target_blocked`, `not_running`, `not_an_agent`, `not_a_repo` (add it
+with `--folder`), `path_not_found`, `path_exists`, `invalid_name`, `invalid_branch`, `dirty_worktree`,
+`locked_worktree`, `is_main_worktree`, `caller_inside` (you run inside the worktree you are removing),
+`git_missing`, `git_too_old`, `git_failed`, `harness_not_found`, `prompt_too_long`, `prompt_unencodable`,
+`spawn_failed`, `input_overflow`, `usage_disabled`, `timeout` (a long operation outlived the CLI: the hint names
+its op, and `zookeepr status` shows the result), `proto_mismatch` (run `zookeepr core restart`), `breakaway_denied`
+and `internal`. Exit 3 carries `unavailable` (no daemon and none could start) or `sandbox_denied`.
+
+## WSL
+
+Everything here acts on the environment you run in: paths you pass (`--cwd`, `--prompt-file`, project paths)
+are in your own environment's syntax, relative to your cwd, and the worktrees and agents you create live there.
+Inside a WSL distro the CLI talks to that distro's own daemon; Windows paths are not understood there.

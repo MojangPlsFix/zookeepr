@@ -11,6 +11,7 @@
 //! Platform syscalls (socket types, `SO_PEERCRED`, boot facts, SIGTERM) live in `platform`.
 
 pub(crate) mod agent_ops;
+mod agent_verbs;
 pub mod bridge;
 pub mod bridge_plan;
 pub mod client;
