@@ -11,10 +11,14 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 use zookeepr_testkit::app_driver::AppDriver;
 use zookeepr_testkit::instance::pwsh;
-use zookeepr_testkit::sys_windows::{image_path, modules, processes};
+use zookeepr_testkit::probe::{DA1_REPLY, field, hex};
+use zookeepr_testkit::sys_windows::{command_line, image_path, modules, processes};
 use zookeepr_testkit::{BlockHandle, Hold, PATIENCE, TestApp, eventually, procs, ps_quote, wait_for, zk_journey};
 
 const TWO_SECONDS: Duration = Duration::from_secs(2);
+
+/// `zk-probe`, built with this test target.
+const PROBE: &str = env!("CARGO_BIN_EXE_zk-probe");
 
 /// Every process below `root` (children, grandchildren, …), by parent pid.
 fn descendants(root: u32) -> Vec<u32> {
@@ -119,6 +123,32 @@ zk_journey! {
         );
 
         j.step(
+            "zk-probe through the bundled ConPTY: DA1, DSR and the 7501 probe each get exactly one reply",
+            &["AC-PTY-02"],
+            || {
+                let out = inst.path(&format!("test/probe-{}.txt", inst.next_id()));
+                std::fs::create_dir_all(out.parent().expect("a parent")).expect("create the report dir");
+                let out_arg = out.to_str().expect("UTF-8");
+                let argv = [PROBE, "--out", out_arg, "--queries", "da1,dsr,osc7501", "--print", "\\e[2J\\e[Habc"];
+                let id = wire.terminal(&argv, None);
+                // The probe writes its report whole (through a rename) and exits 0 exactly when every query passed.
+                let text = wait_for("the probe's report", PATIENCE, || std::fs::read_to_string(&out).ok());
+                eventually("the probe's terminal ends", PATIENCE, || !running(&mut wire, &id));
+                let lines: Vec<&str> = text.lines().collect();
+                assert_eq!(lines.last(), Some(&"result=PASS"), "{text}");
+                for name in ["da1", "dsr", "osc7501"] {
+                    let l = lines
+                        .iter()
+                        .find(|l| field(l, "query") == Some(name))
+                        .unwrap_or_else(|| panic!("no {name} line in {text}"));
+                    assert_eq!((field(l, "replies"), field(l, "ok")), (Some("1"), Some("1")), "{l}");
+                }
+                let da1 = lines.iter().find(|l| field(l, "query") == Some("da1")).expect("da1 line");
+                assert_eq!(field(da1, "reply"), Some(hex(DA1_REPLY).as_str()), "{da1}");
+            },
+        );
+
+        j.step(
             "a pwsh tab passes OSC 2 titles; cmd /c echo arrives promptly and its close does not deadlock",
             &["AC-PTY-01", "AC-PTY-29"],
             || {
@@ -174,6 +204,39 @@ zk_journey! {
             wait_line(&mut owner, &id, "w=117");
             owner.ok("terminal.close", json!({"id": id, "force": true}));
         });
+
+        j.step(
+            "a default pwsh tab starts with the shell integration and its cwd event follows Set-Location",
+            &["AC-SHELL-04"],
+            || {
+                let mut owner = TestApp::connect(&inst);
+                let made = owner.ok("terminal.new", json!({"cwd": inst.project()}));
+                let id = made["id"].as_str().expect("terminal id").to_owned();
+                let s = owner.attach(&id, 100, 30, true);
+                owner.until_painted(s);
+                let shell = wait_for("the integrated pwsh", PATIENCE, || {
+                    children_named(core.pid, "pwsh.exe").into_iter().find(|&p| {
+                        command_line(p).is_some_and(|c| c.contains("-NoExit") && c.contains("-EncodedCommand"))
+                    })
+                });
+                let line = command_line(shell).expect("the shell's command line");
+                assert!(line.contains("-NoLogo"), "{line}");
+                let dir = inst.path("src/zk-cwd");
+                std::fs::create_dir_all(&dir).expect("create the cwd");
+                let want = |p: &str| p.trim_start_matches(r"\\?\").replace('/', "\\").to_lowercase();
+                let target = want(dir.to_str().expect("UTF-8"));
+                wait_for("the first prompt", PATIENCE, || {
+                    owner.read(&id, 50)["text"].as_str().is_some_and(|t| t.contains("PS ")).then_some(())
+                });
+                owner.input(s, format!("Set-Location '{}'\r", dir.display()).as_bytes());
+                wait_for("the cwd event", PATIENCE, || {
+                    let list = owner.ok("terminal.list", json!({}));
+                    let rec = list.as_array()?.iter().find(|t| t["id"] == id.as_str())?.clone();
+                    (rec["cwd"].as_str().map(want) == Some(target.clone())).then_some(())
+                });
+                owner.ok("terminal.close", json!({"id": id, "force": true}));
+            },
+        );
 
         let block = BlockHandle::new(&inst);
         let block_exe = ps_quote(inst.helper("zk-test-block").to_str().expect("UTF-8"));
@@ -264,12 +327,13 @@ zk_journey! {
 zk_journey! {
     id = "E2E-13", milestone = "M2", platforms = "windows", tier = "full",
     fn e2e_13_inbox_and_app_kill_full(j) {
+        let inbox = j_instance_inbox();
         j.step(
             "inbox ConPTY: the core warns conpty_inbox and terminals run without the bundled console host",
             &["AC-PTY-21"],
             || {
-                let inst = j_instance_inbox();
-                let mut wire = TestApp::connect_as(&inst, "cli");
+                let inst = &inbox;
+                let mut wire = TestApp::connect_as(inst, "cli");
                 let core = inst.daemon();
                 let warnings = core.core_status()["warnings"].clone();
                 assert!(warnings.as_array().is_some_and(|w| w.contains(&json!("conpty_inbox"))), "{warnings}");
@@ -278,10 +342,22 @@ zk_journey! {
                 assert!(!modules(core.pid).iter().any(|m| m == "conpty.dll"), "the bundled ConPTY is loaded");
                 assert!(children_named(core.pid, "openconsole.exe").is_empty(), "the bundled console host runs");
                 wire.ok("terminal.close", json!({"id": id, "force": true}));
-                drop(wire);
-                inst.assert_sentinels_untouched();
             },
         );
+
+        j.step(
+            "inbox ConPTY: the app's environment tooltip says Status degraded (inbox ConPTY)",
+            &["AC-STATE-17"],
+            || {
+                let mut app = AppDriver::launch(&inbox);
+                let state = app.wait(json!({"path": "$.phase", "eq": "connected"}));
+                let native = state["rail"].as_array().and_then(|r| r.iter().find(|e| e["id"] == "native"));
+                let native = native.unwrap_or_else(|| panic!("no native rail button: {state:#}"));
+                let note = native["tooltip_note"].as_str().unwrap_or_default();
+                assert_eq!(note.lines().last(), Some("Status degraded (inbox ConPTY)"), "{state:#}");
+            },
+        );
+        inbox.assert_sentinels_untouched();
 
         let inst = j.instance(|b| b);
         j.step(
@@ -328,7 +404,7 @@ zk_journey! {
 
         j.step(
             "the app under an outer job: the core still starts, inside the outer job, and reports degraded",
-            &["AC-WSL-11"],
+            &["AC-WSL-11", "AC-STATE-18"],
             || {
                 let mut app = AppDriver::launch(&inst);
                 app.wait(json!({"path": "$.phase", "eq": "connected"}));
@@ -338,6 +414,13 @@ zk_journey! {
                 assert_eq!(status["persistence"], "degraded", "{status}");
                 assert!(status["warnings"].as_array().is_some_and(|w| w.contains(&json!("outer_kill_job"))), "{status}");
                 assert_eq!(status["persistence_note"], super::app_steps::copy("outer_kill_job"), "{status}");
+                // The app's banner and environment tooltip read the launcher copy, not the generic failure text.
+                let want = super::app_steps::copy("outer_kill_job");
+                let state = app.wait(json!({"path": "$.banners", "contains": "degraded"}));
+                let native = state["rail"].as_array().and_then(|r| r.iter().find(|e| e["id"] == "native"));
+                let note = native.map(|e| e["tooltip_note"].clone()).unwrap_or_default();
+                assert_eq!(note, want.as_str(), "{state:#}");
+                assert!(!note.as_str().unwrap_or_default().contains("Can't start a persistent core"), "{note}");
                 app.tray("quit");
                 assert!(app.wait_exit(PATIENCE).is_some_and(|s| s.success()));
                 inst.cli().args(["core", "stop"]).run().assert_ok();
@@ -425,7 +508,7 @@ zk_journey! {
             std::fs::copy(shim.helper("zk-fake-harness"), shim.path("fakebin/claude-real.exe")).expect("copy the fake");
             std::fs::write(shim.path("fakebin/claude.cmd"), "@\"%~dp0claude-real.exe\" %*\r\n").expect("write the shim");
             let dir = shim.path("src/w");
-            std::fs::create_dir_all(&dir).expect("create the cwd");
+            shim.add_folder(&dir);
             let cwd = dir.to_str().expect("UTF-8");
             let r = ok(&shim, &["agent", "spawn", "claude", "--cwd", cwd, "--prompt", "fix it"]);
             let t = r["terminal"]["id"].as_str().expect("terminal id");
@@ -448,6 +531,92 @@ zk_journey! {
                 .assert_err("prompt_unencodable");
             assert_eq!((terminals(), shim.fake().launches().len()), (before, launches), "nothing was spawned");
         });
+        inst.assert_sentinels_untouched();
+    }
+}
+
+zk_journey! {
+    id = "E2E-13", milestone = "M3", platforms = "windows", tier = "full",
+    fn e2e_13_resume_after_daemon_kill_full(j) {
+        let inst = j.instance(|b| b.fake_harnesses(&["claude"]));
+        inst.fake().plan("[default]\nscript = \"hold.zkfake\"\n");
+        inst.fake().script("hold.zkfake", "print ready\nwait ctl\n");
+        inst.start_daemon_direct();
+        let cwd = inst.path("src/w");
+        inst.add_folder(&cwd);
+        let cwd = cwd.to_string_lossy().into_owned();
+        let launches = |t: &str| -> Vec<serde_json::Value> {
+            inst.fake()
+                .launches()
+                .into_iter()
+                .filter(|l| l["env"]["ZOOKEEPR_TERMINAL_ID"] == t && l["mode"] != "help")
+                .collect()
+        };
+        let pid_of = |l: &serde_json::Value| u32::try_from(l["pid"].as_u64().expect("pid")).expect("pid");
+
+        j.step(
+            "daemon killed: no claude.exe of the old tree survives, so exactly one resume runs after the next start",
+            &["AC-RESUME-24"],
+            || {
+                let r = inst.cli().args(["agent", "spawn", "claude", "--cwd", &cwd]).run().assert_ok().clone();
+                let t = r["terminal"]["id"].as_str().expect("terminal id").to_owned();
+                let u = r["session_id"].as_str().expect("session id").to_owned();
+                let first = wait_for("the first launch", PATIENCE, || launches(&t).first().cloned());
+                let old = pid_of(&first);
+                let old_start = procs::start_time(old).expect("the first claude.exe runs");
+
+                let mut daemon = inst.daemon();
+                daemon.kill9();
+                daemon.wait_exit(PATIENCE);
+                inst.start_daemon_direct();
+                let resumed = wait_for("the resume launch", PATIENCE, || launches(&t).get(1).cloned());
+                let args: Vec<String> = serde_json::from_value(resumed["argv"].clone()).expect("argv");
+                assert_eq!((resumed["name"].as_str(), args), (Some("claude"), vec!["--resume".to_owned(), u]));
+                assert!(!procs::alive(old, old_start), "the old claude.exe {old} survived the daemon");
+                let new = pid_of(&resumed);
+                assert!(procs::start_time(new).is_some_and(|s| procs::alive(new, s)), "the resumed claude.exe runs");
+                assert_eq!(launches(&t).len(), 2, "exactly one resume");
+            },
+        );
+        inst.assert_sentinels_untouched();
+    }
+}
+
+zk_journey! {
+    id = "E2E-13", milestone = "M2", platforms = "windows", tier = "full",
+    fn e2e_13_install_dir_full(j) {
+        use zookeepr_proto::msg::Reply;
+        use zookeepr_testkit::wire::RawConn;
+
+        let inst = j.instance(|b| b);
+        inst.project();
+        let core = inst.daemon();
+
+        j.step(
+            "the install-dir exe is overwritten and then deleted while the daemon serves",
+            &["AC-UPG-02"],
+            || {
+                let exe = inst.zookeepr();
+                let original = std::fs::read(&exe).expect("read the install-dir exe");
+                let status = || {
+                    let mut conn = RawConn::connect_as(inst.socket(), "cli").expect("connect to the daemon");
+                    matches!(conn.call("core.status", json!({})).expect("core.status"), Reply::Ok(_))
+                };
+                assert!(status());
+                // The harness installs a hard link to the shared test binary, which another instance's running
+                // bridge pins; a release install is its own file. Make it one first.
+                std::fs::remove_file(&exe).expect("detach the hard link");
+                std::fs::write(&exe, &original).expect("install a private copy");
+                let mut longer = original.clone();
+                longer.push(0);
+                std::fs::write(&exe, &longer).expect("overwrite the install-dir exe");
+                assert!(core.is_alive() && status(), "the daemon serves after the overwrite");
+                std::fs::remove_file(&exe).expect("delete the install-dir exe");
+                assert!(core.is_alive() && status(), "the daemon serves after the delete");
+                // Put it back: the harness stops the daemon through it.
+                std::fs::write(&exe, &original).expect("restore the install-dir exe");
+            },
+        );
         inst.assert_sentinels_untouched();
     }
 }
