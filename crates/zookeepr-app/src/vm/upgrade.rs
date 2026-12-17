@@ -1,7 +1,8 @@
 //! The upgrade flow of one link's core (M5.D1; D11, RA-F6, PLAN §Upgrades). Pure; `conn::env` sends what it
 //! decides (its tests through a connection are `conn/upgrade.rs`).
 //!
-//! - **Update pending** (`welcome.build` ≠ this app's build, same protocol): the first and only request is the
+//! - **Update pending** (`welcome.build` ≠ the build the link's bridge starts, `<ver>+<hash8>` of the `zookeepr` it
+//!   runs, so another binary of the same version is another build; same protocol): the first and only request is the
 //!   guarded `core.restart {if_idle:true}`, whatever the core's live-terminal count; the app never decides from a
 //!   snapshot, the core does, atomically. `ok`: the core drains and exits, and the link's end reconnects to the app's
 //!   own build. `busy {live_terminals, pending}`: the app connects as usual and shows the update banner; it never
@@ -38,12 +39,12 @@ pub enum Welcomed {
 }
 
 impl Upgrade {
-    /// The `welcome` of a core of `build`, this app being `app_build`.
-    pub fn welcome(build: &str, app_build: &str) -> (Upgrade, Welcomed) {
-        if build == app_build {
-            (Upgrade::Current, Welcomed::Connect)
-        } else {
-            (Upgrade::Guarded, Welcomed::RestartIfIdle)
+    /// The `welcome` of a core of `build` on a link whose bridge starts `expected` (`None`: not known, as for a
+    /// `zookeepr` the app could not read; never a reason to restart).
+    pub fn welcome(build: &str, expected: Option<&str>) -> (Upgrade, Welcomed) {
+        match expected {
+            Some(expected) if expected != build => (Upgrade::Guarded, Welcomed::RestartIfIdle),
+            _ => (Upgrade::Current, Welcomed::Connect),
         }
     }
 
@@ -118,14 +119,19 @@ mod tests {
 
     #[test]
     fn a_welcome_of_another_build_asks_the_guarded_restart_alone() {
-        assert_eq!(
-            Upgrade::welcome("0.1.0", "0.1.0"),
-            (Upgrade::Current, Welcomed::Connect)
-        );
-        assert_eq!(
-            Upgrade::welcome(OLD, "0.1.0"),
-            (Upgrade::Guarded, Welcomed::RestartIfIdle)
-        );
+        const APP: &str = "0.1.0+32be7311";
+        assert_eq!(Upgrade::welcome(APP, Some(APP)), (Upgrade::Current, Welcomed::Connect));
+        // Another version, the same version of another binary (the user's WSL core of 2026-12-17), a core older than
+        // builds with a hash.
+        for old in [OLD, "0.1.0+47de1fda", "0.1.0"] {
+            assert_eq!(
+                Upgrade::welcome(old, Some(APP)),
+                (Upgrade::Guarded, Welcomed::RestartIfIdle),
+                "{old}"
+            );
+        }
+        // A bridge whose build is not known never restarts the core.
+        assert_eq!(Upgrade::welcome(OLD, None), (Upgrade::Current, Welcomed::Connect));
     }
 
     #[test]

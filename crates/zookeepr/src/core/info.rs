@@ -13,8 +13,9 @@ use super::keeper;
 /// The libghostty-vt version the daemon's terminals use (D16).
 pub const GHOSTTY_VERSION: &str = "1.1.0";
 
-/// The daemon's build id. The `+<hash8>` suffix of the versioned copy arrives with the launcher (M1.D5).
-pub const BUILD: &str = env!("CARGO_PKG_VERSION");
+/// The product version: what clients report as their `hello` build and terminals get as `TERM_PROGRAM_VERSION`.
+/// The daemon's build is `<ver>+<hash8>` of its binary (`launch::own_build`): one version has many builds.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Test hook (`test-hooks` builds only): the daemon speaks this protocol number instead of [`PROTO`].
 pub const PROTO_HOOK: &str = "ZOOKEEPR_TEST_PROTO";
@@ -23,12 +24,9 @@ pub const PROTO_HOOK: &str = "ZOOKEEPR_TEST_PROTO";
 /// dir after it, so an "old core" of another build runs without an old binary (E2E-06).
 pub const BUILD_HOOK: &str = "ZOOKEEPR_TEST_BUILD";
 
-/// The build for a hook value: a non-blank one, trimmed, else [`BUILD`].
-pub fn build_override(hook: Option<&str>) -> String {
-    hook.map(str::trim)
-        .filter(|value| !value.is_empty())
-        .unwrap_or(BUILD)
-        .to_owned()
+/// The build a hook value sets: a non-blank one, trimmed; `None` leaves the binary's own build.
+pub fn build_override(hook: Option<&str>) -> Option<String> {
+    hook.map(str::trim).filter(|value| !value.is_empty()).map(str::to_owned)
 }
 
 /// The protocol for a hook value: a valid number, else [`PROTO`].
@@ -286,9 +284,12 @@ mod tests {
 
     #[test]
     fn build_hook_overrides_only_when_set() {
-        assert_eq!(build_override(None), BUILD);
-        assert_eq!(build_override(Some(" 0.0.1+0ld0ld00\n")), "0.0.1+0ld0ld00");
-        assert_eq!(build_override(Some(" ")), BUILD);
+        assert_eq!(build_override(None), None);
+        assert_eq!(
+            build_override(Some(" 0.0.1+0ld0ld00\n")).as_deref(),
+            Some("0.0.1+0ld0ld00")
+        );
+        assert_eq!(build_override(Some(" ")), None);
     }
 
     #[test]

@@ -91,7 +91,7 @@ fn wait_for<T>(inbox: &Inbox, log: &Path, what: &str, mut pick: impl FnMut(&Daem
                     }
                 }
                 Item::Ended(why) => panic!("FakeCore link ended waiting for {what}: {why}"),
-                Item::Stream { .. } | Item::NoWelcome => {}
+                Item::Stream { .. } | Item::NoWelcome | Item::Build(_) => {}
             }
         }
         if start.elapsed() >= PATIENCE {

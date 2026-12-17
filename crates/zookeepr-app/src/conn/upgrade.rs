@@ -12,10 +12,12 @@ mod tests {
     use zookeepr_proto::msg::{ClientMsg, DaemonMsg, Reply, Request, Response, Settings, decode_client_msg};
 
     use crate::conn::env::{EnvConn, EnvSpec, display};
-    use crate::conn::{BUILD, Item, Launch, Wire};
+    use crate::conn::{Item, Launch, Wire};
     use crate::vm::conn_state::{Banner, Phase};
 
     const OLD: &str = "0.0.1+0ld0ld00";
+    /// The build the links' bridges start.
+    const CURRENT: &str = "0.1.0+32be7311";
 
     fn busy(live_terminals: u32, pending: u32) -> Busy {
         Busy {
@@ -40,7 +42,27 @@ mod tests {
         let mut conn = EnvConn::new(0, spec, Settings::default(), display((8, 17), (80, 24)));
         let (tx, rx) = mpsc::channel();
         let link = conn.adopt(Wire::new(tx), 0);
+        conn.on_item(link, Item::Build(CURRENT.into()), 0);
         (conn, link, rx)
+    }
+
+    #[test]
+    fn another_binary_of_the_same_version_is_another_build() {
+        // The user's WSL core of 2026-12-17: the app's version, another binary. The guarded restart goes alone.
+        let (mut c, link, rx) = conn();
+        c.on_item(link, welcome("0.1.0+47de1fda", 0), 1);
+        let first = requests(&rx);
+        assert_eq!(
+            (names(&first), restarts(&first)),
+            (vec!["core.restart"], vec![json!(true)])
+        );
+        // The build of the bridge's binary: the usual connect sequence.
+        let (mut c, link, rx) = conn();
+        c.on_item(link, welcome(CURRENT, 0), 1);
+        assert_eq!(
+            names(&requests(&rx)),
+            ["core.settings", "display.set", "events.subscribe"]
+        );
     }
 
     /// The requests sent since the last call (the `hello` left out).
@@ -185,8 +207,9 @@ mod tests {
         assert_eq!(c.state.retry_at(3), Some(3), "reconnects at once");
         let (tx, rx) = mpsc::channel();
         let link = c.adopt(Wire::new(tx), 3);
-        c.on_item(link, welcome(BUILD, 0), 4);
-        assert_eq!(c.welcome.as_ref().map(|w| w.build.as_str()), Some(BUILD));
+        c.on_item(link, Item::Build(CURRENT.into()), 4);
+        c.on_item(link, welcome(CURRENT, 0), 4);
+        assert_eq!(c.welcome.as_ref().map(|w| w.build.as_str()), Some(CURRENT));
         assert_eq!(c.state.phase(), Phase::Connected);
         let connect = requests(&rx);
         assert_eq!(names(&connect), ["core.settings", "display.set", "events.subscribe"]);

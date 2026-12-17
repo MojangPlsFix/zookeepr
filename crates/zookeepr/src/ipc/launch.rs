@@ -17,6 +17,7 @@ use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use zookeepr_proto::layout::{ENV_KEYS, Env, Layout};
@@ -32,7 +33,22 @@ pub const FAULT_HOOK: &str = "ZOOKEEPR_TEST_FAULT";
 const FAULT_CONNECT_EPERM: &str = "connect.eperm";
 
 /// The product version of the versioned copy's `<ver>`.
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub use crate::core::info::VERSION;
+
+/// This executable's build, `<ver>+<hash8>` ([`copy::exe_build`]), worked out once: what the daemon reports in
+/// `welcome`, `core.status` and `core.json`, and what `--version` prints. The bare version when the executable
+/// cannot be read.
+pub fn own_build() -> &'static str {
+    static BUILD: LazyLock<String> = LazyLock::new(|| {
+        std::env::current_exe()
+            .and_then(|exe| copy::exe_build(&exe, VERSION))
+            .unwrap_or_else(|err| {
+                tracing::warn!(%err, "cannot read this executable for its build");
+                VERSION.to_owned()
+            })
+    });
+    &BUILD
+}
 
 /// What a direct (non-systemd) spawn starts; the platform turns it into a double-fork `setsid` or a breakaway
 /// `CreateProcessW`.
