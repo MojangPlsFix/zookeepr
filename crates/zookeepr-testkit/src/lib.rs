@@ -50,6 +50,8 @@ pub mod resize;
 #[cfg(windows)]
 pub mod sys_windows;
 #[cfg(any(target_os = "linux", windows))]
+pub mod usage;
+#[cfg(any(target_os = "linux", windows))]
 pub mod wire;
 
 use std::fmt::{Debug, Display};

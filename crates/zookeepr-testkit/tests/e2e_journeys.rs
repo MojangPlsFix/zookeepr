@@ -63,3 +63,7 @@ mod life_steps;
 mod e2e_31_overlays;
 #[path = "journeys/mouse_steps.rs"]
 mod mouse_steps;
+
+// batch M4.X1: usage (E2E-10).
+#[path = "journeys/e2e_10.rs"]
+mod e2e_10;

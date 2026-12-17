@@ -230,7 +230,11 @@ impl Usage {
         let mut inner = self.lock();
         if plan.join.iter().any(|&p| inner.sched.in_flight(p)) {
             inner.joiners += 1;
-            tracing::debug!(joiners = inner.joiners, "a reload joins the fetch already running");
+            let joiners = inner.joiners;
+            drop(inner);
+            // Tests wait for this line before they release a held fetch (E2E-10).
+            tracing::info!(joiners, "a reload joins the fetch already running");
+            inner = self.lock();
             while plan.join.iter().any(|&p| inner.sched.in_flight(p)) {
                 inner = self.fetched.wait(inner).unwrap_or_else(PoisonError::into_inner);
             }

@@ -179,6 +179,43 @@ impl Driver {
             let notice = r
                 .notice()
                 .map(|n| json!({"kind": format!("{:?}", n.kind), "text": n.text}));
+            let usage = r.usage_store().map(|store| {
+                use crate::vm::rail::UsageReading;
+                use crate::vm::usage::{Body, rail_inputs};
+                let rail: Vec<Value> = rail_inputs(store.readings(), None)
+                    .into_iter()
+                    .map(|u| {
+                        let value = match u.reading {
+                            UsageReading::Percent(p) => json!(format!("{p}%")),
+                            UsageReading::Error => Value::Null,
+                        };
+                        json!({"provider": u.provider, "value": value, "short": u.short,
+                               "tooltip": u.tooltip.title, "note": u.tooltip.note})
+                    })
+                    .collect();
+                let popover = r.usage_popover().map(|p| {
+                    let model = p.read(cx).model();
+                    let blocks: Vec<Value> = model
+                        .blocks
+                        .iter()
+                        .map(|b| match &b.body {
+                            Body::Lines(lines) => {
+                                let lines: Vec<Value> = lines
+                                    .iter()
+                                    .map(|l| json!({"label": l.label, "value": l.value, "reset": l.reset}))
+                                    .collect();
+                                json!({"provider": b.provider, "account": b.account, "lines": lines})
+                            }
+                            Body::Reason(reason) => {
+                                json!({"provider": b.provider, "account": b.account, "reason": reason})
+                            }
+                        })
+                        .collect();
+                    json!({"ago": model.ago, "blocks": blocks})
+                });
+                json!({"rail": rail, "popover": popover, "throttled": store.throttled(),
+                       "answers": store.answers(), "readings": store.readings()})
+            });
             json!({
                 "title": r.title(),
                 "phase": r.phase().map(phase_name),
@@ -203,6 +240,7 @@ impl Driver {
                 "dialog": dialog,
                 "skills": skills,
                 "notice": notice,
+                "usage": usage,
                 "facts": r.e2e_facts(cx),
             })
         });

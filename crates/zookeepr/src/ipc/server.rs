@@ -162,7 +162,7 @@ pub(crate) struct Shared {
     /// Long operations of the last 10 min (`worktree.create`, `worktree.remove`).
     pub(crate) ops: Mutex<Ops<Box<dyn FnMut() -> u32 + Send>>>,
     /// The `test-hooks` hold points (none in other builds).
-    pub(crate) holds: super::hold::Holds,
+    pub(crate) holds: Arc<super::hold::Holds>,
     /// Harness lookup, the cached Codex probe and launch plans (M3.A4–A6).
     pub(crate) agents: Agents,
     /// Auto-resume and safe mode (M3.A8, M3.A9).
@@ -230,7 +230,7 @@ impl Shared {
             git,
             keeper: Shell::off(),
             ops: Mutex::new(Ops::new(Box::new(crate::model::random_ids()))),
-            holds: super::hold::Holds::from_env(),
+            holds: Arc::new(super::hold::Holds::from_env()),
             agents,
             resumer,
             usage,
@@ -584,6 +584,12 @@ impl Server {
         claude_root: Option<std::path::PathBuf>,
     ) {
         self.shared.usage.attach(store, file, claude_root);
+    }
+
+    /// The daemon's hold points (the usage fixture transport waits on one).
+    #[cfg(feature = "test-hooks")]
+    pub fn holds(&self) -> Arc<super::hold::Holds> {
+        Arc::clone(&self.shared.holds)
     }
 
     /// Registers the usage providers this daemon runs (the credential roots of its layout).

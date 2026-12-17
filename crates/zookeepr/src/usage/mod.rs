@@ -17,6 +17,8 @@ pub mod cred_fs;
 mod cred_fs_sys;
 pub mod creds;
 mod creds_sys;
+#[cfg(feature = "test-hooks")]
+pub mod fixture_sys;
 pub mod http;
 mod http_sys;
 pub mod inject;
