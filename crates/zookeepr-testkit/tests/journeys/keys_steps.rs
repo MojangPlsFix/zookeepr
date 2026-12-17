@@ -49,9 +49,7 @@ pub fn altgr_line(app: &mut AppDriver, before: &str, altgr: &str, after: &str, w
 #[track_caller]
 pub fn arm_reader(app: &mut AppDriver, n: u32) {
     let line = if cfg!(windows) {
-        format!(
-            "(\"zkre\" + \"ady{n}\"); $k = [Console]::ReadKey($true); \"zk{n}:$([int]$k.Key)\"\n"
-        )
+        format!("(\"zkre\" + \"ady{n}\"); $k = [Console]::ReadKey($true); \"zk{n}:$([int]$k.Key)\"\n")
     } else {
         format!(
             "stty -icanon -echo min 1 time 0; echo zkre\"\"ady{n}; \

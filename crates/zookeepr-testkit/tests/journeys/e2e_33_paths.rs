@@ -258,7 +258,7 @@ fn in_worktree(inst: &Instance, w: &str) -> Vec<String> {
         .as_array()
         .must("terminals")
         .iter()
-        .map(|t| id_of(t))
+        .map(id_of)
         .collect()
 }
 
@@ -314,7 +314,7 @@ zk_journey! {
         j.step("hiding a worktree closes its terminals and its strip", &["AC-MODAL-38"], || {
             open_worktree(&mut app, &second.0);
             let tab = live_shell(&mut app);
-            assert_eq!(in_worktree(&inst, &second.0), [tab.clone()]);
+            assert_eq!(in_worktree(&inst, &second.0), std::slice::from_ref(&tab));
             let mut wire = TestApp::connect_as(&inst, "cli");
             let hidden = wire.ok("worktree.hide", json!({"id": second.0}));
             assert_eq!(hidden["hidden"], true, "{hidden}");

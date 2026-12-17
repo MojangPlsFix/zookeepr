@@ -51,7 +51,7 @@ zk_journey! {
         let hidden = press_opens_tab(&mut app, "ctrl-shift-1");
         let visible = press_opens_tab(&mut app, "ctrl-shift-1");
         app.check_invariants();
-        let tabs = vec![hidden.clone(), visible.clone()];
+        let tabs = vec![hidden.clone(), visible];
         let hidden_before = tab_screen(&app.query(), &hidden);
         assert!(hidden_before.is_array(), "the hidden tab keeps its mirror: {hidden_before}");
 
@@ -111,7 +111,7 @@ zk_journey! {
                     .iter()
                     .map(id_of)
                     .collect::<Vec<_>>(),
-                [opened.clone()],
+                std::slice::from_ref(&opened),
                 "the core placed it in the worktree"
             );
         });
