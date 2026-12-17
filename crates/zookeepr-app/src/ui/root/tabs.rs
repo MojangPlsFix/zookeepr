@@ -82,6 +82,7 @@ impl RootView {
             self.select_tab(active.clone(), window, cx);
         }
         let label = self.worktree_label(cx);
+        let toggle = !self.squeezed();
         let last_used = self.ui.new_tab_kind();
         let Some(s) = self.session.as_mut() else { return };
         let mut input = StripInput::new(titlebar::chrome(window));
@@ -110,6 +111,7 @@ impl RootView {
             .collect();
         input.active = active;
         input.worktree_label = label;
+        input.panel_toggle = toggle;
         input.add = add;
         s.strip = input.clone();
         s.tabs.update(cx, |tabs, cx| tabs.set_input(input, cx));

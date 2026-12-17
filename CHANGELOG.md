@@ -22,6 +22,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   keyboard shortcuts. `docs/accessibility.md` lists what is exposed and GPUI's limits (no spoken notifications,
   the terminal text is not exposed).
 - The panel's hide button has its tooltip `Hide panel  Ctrl+Shift+B`.
+- Scrollable lists (the Projects tree, Agents, the palette and the Agent skills page) show a thin scrollbar while
+  their content overflows: drag it, or click beside it to jump a page. It stays while the list overflows, so
+  nothing animates while idle.
 - The Windows daemon refuses to run elevated (token elevation) unless `ZOOKEEPR_ALLOW_ELEVATED=1`: it exits 1 and
   logs why. `SO_PEERCRED` refusal of another uid is now tested on Linux, and `core.log` records `peer_uid_mismatch`.
 - Upgrading the app no longer restarts a busy core behind your back. When the core runs another build, the app asks it
@@ -84,6 +87,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - A click on a tree row's `⋯` (or `+`) opens its menu on the first click too, also right after the window was
   activated or a menu closed under a still pointer; it no longer folds the project.
+- Narrowing the window no longer pushes the minimize, maximize and close buttons and the tabs off its right edge:
+  the panel narrows, then hides on its own (and comes back when the window widens, without changing your
+  setting), and the window stops shrinking where the buttons, `+` and one tab still fit.
 - Collapsing the panel ends smoothly: the terminal shows in the room the panel leaves while it slides out, instead
   of appearing at once when the slide ends.
 - The Agents section can be made as tall as you like with its splitter, also with only a few agents: it is limited

@@ -150,6 +150,8 @@ scale = 1.0                 # scenario contract
 narrow_width = 900          # tok:57 .window.narrow (scenario c3-collapsed)
 narrow_height = 700         # tok:57
 short_height = 480          # PROPOSED: s-short-window height for PLAN "At short heights … scroll the panel"
+min_width = 349             # accepted default 2026-12-17 (AC-TABS-26): rail 44 + hairline 1 + work column minimum 304 (3 × caption 46 + drag gap 46 + add 32 + tab_min_width 88)
+min_height = 360            # accepted default 2026-12-17 (AC-TABS-26): the OS stops a resize below min_width × min_height
 
 [metrics.rail]
 width = 44                  # D26 "44 px environment rail"; PLAN §Layout. Excludes its 1 px right hairline (c3:40 width 45 incl. border; f3:23 draws 44 incl. border = CONFLICT, off by 1)
@@ -327,6 +329,16 @@ row_height_two_line = 44    # f3:77
 row_gap = 8                 # f3:76
 row_padding_x = 12          # f3:76
 two_line_gap = 2            # f3:79
+
+[metrics.scrollbar]
+# Accepted default 2026-12-17 (DECISIONS): overlay scrollbars of the scrollable chrome lists (Projects tree, Agents,
+# palette results, Agent skills page; Attention never scrolls; the terminal keeps its own indicator, `colors.scroll_thumb`).
+# A thumb shows while the content overflows and stays (no fade-out timer); no track fill, no arrows.
+thumb_width = 4                # thumb width
+inset = 2                      # thumb gap from the viewport's right edge; the track (pointer band) is thumb_width + 2 × inset wide
+min_thumb = 20                 # shortest thumb
+thumb_color = "line_strong"    # at rest: low contrast
+thumb_color_active = "muted"   # hovered or dragged (no fg_muted token exists; muted is the R0 secondary grey)
 
 [metrics.tray]
 # Mockup-only geometry: the tray menu and the toast are drawn by the OS (D12, D30); tests check content, not these.

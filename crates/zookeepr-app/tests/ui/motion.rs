@@ -198,7 +198,10 @@ fn palette_slides_out_and_ends_on_the_instant_layout() {
             let place = slid.capture().bounds_of("palette");
             slid.keys("escape");
             let root = root_of(&mut slid);
-            assert!(slid.cx.update(|cx| root.read(cx).palette().is_none()), "closed for the app at once");
+            assert!(
+                slid.cx.update(|cx| root.read(cx).palette().is_none()),
+                "closed for the app at once"
+            );
             let start = slid.capture();
             assert!((start.bounds_of("palette").y - place.y).abs() < 0.01, "starts in place");
             start.assert_absent("palette.scrim");

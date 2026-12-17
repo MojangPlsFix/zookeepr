@@ -45,6 +45,15 @@ pub fn titlebar_options(title: SharedString) -> TitlebarOptions {
     }
 }
 
+/// The main window's minimum size (AC-TABS-26): the rail and the work column's minimum with custom chrome (the
+/// caption buttons, the drag gap, `+` and one tab) by `metrics.window.min_height`. The OS stops a resize there;
+/// the panel has collapsed before that.
+pub fn min_size() -> gpui::Size<Pixels> {
+    use crate::vm::panel;
+    let width = panel::window_min_width(panel::work_min_width(Chrome::Windows));
+    gpui::size(px(width), px(panel::WINDOW_MIN_HEIGHT))
+}
+
 /// Who draws the frame of `window` now: on Linux whatever the compositor granted, re-read every frame since
 /// it can change at runtime.
 pub fn chrome(window: &Window) -> Chrome {

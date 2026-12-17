@@ -23,6 +23,7 @@ use gpui::{
     StyledText, UniformListScrollHandle, Window, div, img, prelude::FluentBuilder as _, px, uniform_list,
 };
 
+use crate::ui::scrollbar::scrollbar;
 use crate::{
     icons::Icon,
     ui::{
@@ -576,18 +577,22 @@ impl ProjectsView {
                 .child({
                     let square = div().w(px(LEAD)).h(px(LEAD));
                     if shown {
-                        let glyph = square
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(icons::icon(c, ICON_SMALL, theme::MUTED));
+                        let glyph = square.flex().items_center().justify_center().child(icons::icon(
+                            c,
+                            ICON_SMALL,
+                            theme::MUTED,
+                        ));
                         ui_id(glyph, format!("panel.tree.row.actions.{part}:{ui_key}")).into_any_element()
                     } else {
                         square.into_any_element()
                     }
                 })
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.row_action(&key, more, cx)));
-            if shown { ui_id(target, hit).into_any_element() } else { target.into_any_element() }
+            if shown {
+                ui_id(target, hit).into_any_element()
+            } else {
+                target.into_any_element()
+            }
         };
         let half = LEAD_MARGIN / 2.0;
         let add = button("add", Icon::Add, false, (LEAD_MARGIN, half), cx);
@@ -713,7 +718,8 @@ impl Render for ProjectsView {
                     .min_h_0()
                     .flex()
                     .flex_col()
-                    .child(list),
+                    .child(list)
+                    .child(scrollbar("panel.tree.scrollbar", &self.scroll.0.borrow().base_handle)),
                 "panel.tree.list",
             ));
         }

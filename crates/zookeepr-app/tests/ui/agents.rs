@@ -492,7 +492,10 @@ fn ac_panel_42_agents_grow_past_their_rows() {
             drag(&mut driver, "panel.split:agents", -200.0);
             let after = driver.bounds_now("panel.agents");
             assert!((after.h - before.h - 200.0).abs() <= 1.0, "{} → {}", before.h, after.h);
-            assert!((after.bottom() - before.bottom()).abs() <= 0.5, "the section grows upward");
+            assert!(
+                (after.bottom() - before.bottom()).abs() <= 0.5,
+                "the section grows upward"
+            );
             assert_eq!(caps(&mut driver).1, Some(after.h.round() as u32));
             assert_eq!(
                 driver.capture().ids_matching("panel.agents.row:").len(),

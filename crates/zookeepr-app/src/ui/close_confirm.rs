@@ -281,17 +281,19 @@ impl Render for ConfirmView {
             .absolute()
             .inset_0()
             .track_focus(&self.focus)
-            .children(self.slides.scrim(ui_id(
-                div()
-                    .id("dialog.scrim")
-                    .absolute()
-                    .inset_0()
-                    .bg(theme::SCRIM.alpha(theme::SCRIM_OPACITY))
-                    // The dialog is modal: nothing under the scrim sees the pointer, so a click there only cancels.
-                    .occlude()
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.activate(Button::Cancel, cx))),
-                "dialog.scrim",
-            )))
+            .children(
+                self.slides.scrim(ui_id(
+                    div()
+                        .id("dialog.scrim")
+                        .absolute()
+                        .inset_0()
+                        .bg(theme::SCRIM.alpha(theme::SCRIM_OPACITY))
+                        // The dialog is modal: nothing under the scrim sees the pointer, so a click there only cancels.
+                        .occlude()
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.activate(Button::Cancel, cx))),
+                    "dialog.scrim",
+                )),
+            )
             .child(
                 div()
                     .absolute()

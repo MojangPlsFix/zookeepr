@@ -225,10 +225,10 @@ fn ac_panel_42_drag_moves_and_clamps() {
     // Agents up as far as it goes: the Projects header is left below the drawn Attention.
     drag.press(Split::Agents, 1, 600.0, M, &c, &shown);
     drag.moved(-5000.0);
-    let top = Some((728.0 - 24.0 - 12.0 - shown.attention) as u32);
-    assert_eq!(drag.caps(caps).agents, top);
+    let top = (728.0 - 24.0 - 12.0 - shown.attention) as u32;
+    assert_eq!(drag.caps(caps).agents, Some(top));
     let tallest = layout(M, &c, drag.caps(grown));
-    assert_eq!((tallest.agents, tallest.attention), (top.unwrap() as f32, shown.attention));
+    assert_eq!((tallest.agents, tallest.attention), (top as f32, shown.attention));
     drag.cancel();
     assert_eq!((drag.active(), drag.caps(caps)), (false, caps));
 }
@@ -294,7 +294,11 @@ fn agents_grow_past_their_rows() {
     assert_eq!(layout(M, &c, drag.caps(Caps::default())).agents, 61.0);
     let (split, height) = drag.release().expect("a drag ran");
     let stored = store(Caps::default(), split, height + 300);
-    assert_eq!(layout(M, &c, stored).agents, (height + 300) as f32, "a stored cap is the height");
+    assert_eq!(
+        layout(M, &c, stored).agents,
+        (height + 300) as f32,
+        "a stored cap is the height"
+    );
 }
 
 /// A press where Projects already has no room to give: the drag cannot shrink the section below its minimum or

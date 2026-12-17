@@ -226,7 +226,10 @@ fn ac_tree_12_more_without_a_prior_move() {
             let rows = |app: &App| read(app, |root, cx| root.projects().read(cx).tree().rows().len());
             let before = rows(&app);
             let shot = app.driver.capture();
-            assert!(shot.ids_matching("panel.tree.row.actions").is_empty(), "nothing hovered");
+            assert!(
+                shot.ids_matching("panel.tree.row.actions").is_empty(),
+                "nothing hovered"
+            );
             let r = shot.bounds_of(&row(P_HERDR));
             let pad = crate::layout::metric("tree", "padding_right");
             let lead = crate::layout::metric("tree", "lead");

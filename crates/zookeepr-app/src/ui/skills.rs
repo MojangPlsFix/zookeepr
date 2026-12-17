@@ -8,13 +8,14 @@
 
 use gpui::{
     ClickEvent, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    ParentElement as _, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use zookeepr_proto::skill::{SkillState, SkillTarget};
 
 use crate::icons::Icon;
 use crate::ui::motion::{OverlaySlide, Slides};
+use crate::ui::scrollbar::scrollbar;
 use crate::ui::{
     fonts::{mono_font, ui_font},
     icons::icon,
@@ -67,6 +68,8 @@ pub struct SkillsView {
     focus: FocusHandle,
     /// The open and close slides.
     slides: OverlaySlide,
+    /// The sections' list, which scrolls in a short window.
+    scroll: ScrollHandle,
 }
 
 impl SkillsView {
@@ -76,6 +79,7 @@ impl SkillsView {
             page,
             focus: cx.focus_handle(),
             slides: OverlaySlide::default(),
+            scroll: ScrollHandle::new(),
         }
     }
 
@@ -406,6 +410,7 @@ impl Render for SkillsView {
             .mt(px(PADDING))
             .max_h(px(room.max(HEADER_HEIGHT)))
             .overflow_y_scroll()
+            .track_scroll(&self.scroll)
             .flex()
             .flex_col()
             .gap(px(SECTION_GAP))
@@ -427,21 +432,24 @@ impl Render for SkillsView {
             .child(title)
             .child(close)
             .child(about)
-            .child(body);
+            .child(body)
+            .child(scrollbar("skills.scrollbar", &self.scroll));
         let modal = self.slides.place(modal, cx);
         div()
             .absolute()
             .inset_0()
             .track_focus(&self.focus)
-            .children(self.slides.scrim(ui_id(
-                div()
-                    .id("skills.scrim")
-                    .absolute()
-                    .inset_0()
-                    .bg(theme::SCRIM.alpha(theme::SCRIM_OPACITY))
-                    .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(SkillsEvent::Close))),
-                "skills.scrim",
-            )))
+            .children(
+                self.slides.scrim(ui_id(
+                    div()
+                        .id("skills.scrim")
+                        .absolute()
+                        .inset_0()
+                        .bg(theme::SCRIM.alpha(theme::SCRIM_OPACITY))
+                        .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(SkillsEvent::Close))),
+                    "skills.scrim",
+                )),
+            )
             .child(
                 div()
                     .absolute()

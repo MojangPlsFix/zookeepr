@@ -330,7 +330,7 @@ impl RootView {
             .flex()
             .border_b(px(theme::HAIRLINE))
             .border_color(theme::LINE);
-        if !self.ui.panel.visible {
+        if !self.panel_shown() && !self.squeezed() {
             strip = strip.child(ui_id(
                 div()
                     .h_full()
@@ -358,6 +358,7 @@ impl RootView {
 impl Render for RootView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_spinner(window, cx);
+        self.fit_panel(window, cx);
         let tree = self.render_tree(window, cx);
         // Linux client-side decorations resize from the window edges (M1.U5).
         titlebar::resize_frame(tree, window)
@@ -395,10 +396,10 @@ impl RootView {
             .child(div().w(px(theme::HAIRLINE)).h_full().flex_none().bg(theme::LINE));
         let slide = self.panel_slide_now(cx);
         let mut closing = None;
-        if self.ui.panel.visible || slide.is_some() {
+        if self.panel_shown() || slide.is_some() {
             let body = self.projects.clone().into_any_element();
             let slot = self.sliding(self.panel(None, body, window, cx), slide);
-            if self.ui.panel.visible {
+            if self.panel_shown() {
                 row = row.child(slot);
             } else {
                 closing = Some(slot);
@@ -421,7 +422,7 @@ impl RootView {
                 "term",
             ));
         row = row.child(work).children(closing);
-        if self.ui.panel.visible {
+        if self.panel_shown() {
             row = row.child(panel::resize_handle(
                 self.panel_width(),
                 cx.listener(Self::resize_press),
@@ -465,7 +466,7 @@ impl RootView {
             .child(s.rail.clone());
         let slide = self.panel_slide_now(cx);
         let mut closing = None;
-        if self.ui.panel.visible || slide.is_some() {
+        if self.panel_shown() || slide.is_some() {
             let env = env_label(&s.env().spec.id, &s.env().spec.name);
             let layout = self.layout_sections(f32::from(window.viewport_size().height), cx);
             let mut slot = div().relative().h_full().flex_none().child(self.panel(
@@ -478,7 +479,7 @@ impl RootView {
                 slot = slot.child(dim());
             }
             let slot = self.sliding(slot, slide);
-            if self.ui.panel.visible {
+            if self.panel_shown() {
                 row = row.child(slot);
             } else {
                 closing = Some(slot);
@@ -501,7 +502,7 @@ impl RootView {
             .child(s.tabs.clone())
             .child(term);
         row = row.child(work).children(closing);
-        if self.ui.panel.visible {
+        if self.panel_shown() {
             row = row.child(panel::resize_handle(
                 self.panel_width(),
                 cx.listener(Self::resize_press),

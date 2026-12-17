@@ -486,16 +486,20 @@ impl Render for EditModal {
             );
         // `TOP` from the top while the window has room; in a short window that gap gives way first, so the buttons
         // stay inside the window, `PADDING` clear of its bottom edge.
-        div().absolute().inset_0().children(self.slides.scrim(ui_id(scrim, "modal.scrim"))).child(
-            div()
-                .absolute()
-                .inset_0()
-                .pb(px(PADDING))
-                .flex()
-                .flex_col()
-                .items_center()
-                .child(div().h(px(TOP)))
-                .child(ui_id(modal, "modal")),
-        )
+        div()
+            .absolute()
+            .inset_0()
+            .children(self.slides.scrim(ui_id(scrim, "modal.scrim")))
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .pb(px(PADDING))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .child(div().h(px(TOP)))
+                    .child(ui_id(modal, "modal")),
+            )
     }
 }

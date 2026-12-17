@@ -15,6 +15,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
+use crate::ui::scrollbar::scrollbar;
 use crate::{
     icons::Icon,
     ui::{
@@ -723,6 +724,7 @@ impl Render for AgentsView {
             .text_size(px(zoom.scaled(ROW_TEXT_SIZE)))
             .child(header(AGENTS_TITLE, listed.len(), "panel.agents.header", zoom))
             .child(list)
+            .child(scrollbar("panel.agents.scrollbar", &self.scroll))
             // The band straddles the top hairline.
             .child(band(Split::Agents, -RESIZE_HIT - theme::HAIRLINE, &self.model));
         ui_id(section, "panel.agents").into_any_element()

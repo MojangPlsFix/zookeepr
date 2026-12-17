@@ -21,6 +21,7 @@ pub mod panel_search;
 pub mod projects;
 pub mod rail;
 pub mod root;
+pub mod scrollbar;
 pub mod skills;
 pub mod smoke;
 pub mod sprites;

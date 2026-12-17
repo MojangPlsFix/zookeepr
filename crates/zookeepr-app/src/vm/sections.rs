@@ -129,7 +129,11 @@ pub fn projects_min(m: Metrics) -> f32 {
 /// What Projects keeps under `caps`: [`projects_min`] by default, its header alone once a splitter stored a cap
 /// (the user gave the room away, user 2026-12-17).
 fn projects_floor(m: Metrics, caps: Caps) -> f32 {
-    if caps == Caps::default() { projects_min(m) } else { m.header }
+    if caps == Caps::default() {
+        projects_min(m)
+    } else {
+        m.header
+    }
 }
 
 /// The sections of `content` under `caps`.

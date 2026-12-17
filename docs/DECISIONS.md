@@ -211,6 +211,27 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
   under the default caps (AC-PANEL-28). Attention keeps its own rules (content-sized, header plus one item minimum)
   and is not pushed by the Agents drag. A window too short for the stored caps takes the Projects rows first, then
   shrinks Agents, then Attention (AC-PANEL-43).
+- **Overlay scrollbars on the chrome's lists** (accepted default, awaiting user review; Main, 2026-12-17, from the
+  Windows retest: a small panel section overflowed with no scrollbar): every scrollable list (the Projects tree, the
+  Agents list, the palette's results and the Agent skills page; Attention never scrolls, it draws the rows that fit
+  plus `+N`) shows a thin overlay thumb whenever its content overflows, and keeps it while it does: no fade-out
+  timer, so nothing ticks while idle. The thumb is `metrics.scrollbar.thumb_width` = 4 px wide, `inset` = 2 px from
+  the right edge, at least `min_thumb` = 20 px long, `line_strong` at rest and `muted` while hovered or dragged (no
+  `fg_muted` token exists; `muted` is the R0 secondary grey). No track fill, no arrows. The thumb drags, a press on
+  the track (the 8 px band at the right edge) jumps a page towards it, the wheel is unchanged; the track takes the
+  pointer from the rows under it, and where a panel list's track lies under the panel edge's resize band (its inner
+  `resize_hit` px, AC-PANEL-32) the press goes to the scrollbar. The terminal keeps its own indicator (out of scope).
+  AC-PANEL-44.
+- **Narrow windows keep the caption buttons** (accepted default, awaiting user review; Main, 2026-12-17, from the
+  Windows retest: narrowing the window pushed the caption buttons and the tab strip off its right edge): the caption
+  buttons are always visible and never clipped (Windows' custom title bar and Linux CSD); the work column keeps at
+  least the caption buttons, the drag gap (the window stays movable), `+` and one `tab_min_width` tab, and the
+  collapsed-panel label in the strip gives way first. As the window narrows the panel narrows to
+  `metrics.panel.width_min`, then collapses on its own as if toggled, without changing the saved preference
+  (`ui.json` keeps `panel.visible` and `panel.width`), and comes back when there is room again; while it is
+  collapsed that way the strip's label has no show-panel tool and `sidebar.toggle`, `sidebar.focus`, `panel.search`
+  and `agents.focus` do nothing. The window's minimum size is `metrics.window.min_width` = 349 (rail, hairline and
+  the work column's 304) × `min_height` = 360, so the OS stops a resize there. AC-TABS-26.
 
 ## User decisions (2026-12-16)
 

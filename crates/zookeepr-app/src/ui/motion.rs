@@ -6,8 +6,7 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyView, App, Context, Entity, Global, InteractiveElement as _, ParentElement, Render, Styled,
-    Task, div, px,
+    AnyView, App, Context, Entity, Global, InteractiveElement as _, ParentElement, Render, Styled, Task, div, px,
 };
 
 use crate::{

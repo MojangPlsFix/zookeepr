@@ -23,6 +23,7 @@ use gpui::{
 
 use crate::icons::Icon;
 use crate::ui::motion::{OverlaySlide, Slides};
+use crate::ui::scrollbar::scrollbar;
 use crate::ui::{
     fonts::{mono_font, ui_font},
     icons,
@@ -504,25 +505,28 @@ impl Render for PaletteView {
             .occlude()
             .child(ui_id(query, "palette.query"))
             .children(error)
-            .children(list);
+            .children(list)
+            .child(scrollbar("palette.scrollbar", &self.scroll));
         let panel = self.slides.place(panel, cx);
 
         div()
             .absolute()
             .inset_0()
-            .children(self.slides.scrim(ui_id(
-                div()
-                    .id("palette.scrim")
-                    .absolute()
-                    .inset_0()
-                    .bg(theme::SCRIM.alpha(theme::SCRIM_OPACITY))
-                    .occlude()
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        let mode = this.palette.mode().clone();
-                        cx.emit(PaletteEvent::Clicked(mode, Outcome::Close));
-                    })),
-                "palette.scrim",
-            )))
+            .children(
+                self.slides.scrim(ui_id(
+                    div()
+                        .id("palette.scrim")
+                        .absolute()
+                        .inset_0()
+                        .bg(theme::SCRIM.alpha(theme::SCRIM_OPACITY))
+                        .occlude()
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            let mode = this.palette.mode().clone();
+                            cx.emit(PaletteEvent::Clicked(mode, Outcome::Close));
+                        })),
+                    "palette.scrim",
+                )),
+            )
             .child(
                 // `TOP` from the top, and as much clear below: the box never runs past the window.
                 div()

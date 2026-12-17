@@ -204,6 +204,9 @@ pub struct StripInput {
     pub chrome: Chrome,
     /// The worktree name shown before the tabs while the panel is collapsed (`tabs.worktree`, AC-TABS-17).
     pub worktree_label: Option<String>,
+    /// The label carries the show-panel tool (`tabs.show_panel`); not while the window is too narrow for the panel
+    /// (it collapsed on its own, AC-TABS-26).
+    pub panel_toggle: bool,
     pub chooser: Vec<ChooserEntry>,
     /// The kind the chooser preselects (`last_harness` in `ui.json`).
     pub last_used: Option<Harness>,
@@ -220,6 +223,7 @@ impl StripInput {
             active: None,
             chrome,
             worktree_label: None,
+            panel_toggle: true,
             chooser: M1_CHOOSER.to_vec(),
             last_used: None,
             add: true,
@@ -390,15 +394,15 @@ pub fn tab_width(title_width: f32, status: bool, active: bool) -> f32 {
     content.ceil().clamp(TAB_MIN_WIDTH, TAB_MAX_WIDTH)
 }
 
-/// The collapsed-panel label's width, whole px: padding · tool · gap · name · padding · right hairline.
-pub fn label_width(text_width: f32) -> f32 {
-    (COLLAPSED_LABEL_PADDING_LEFT
-        + COLLAPSED_TOGGLE_WIDTH
-        + COLLAPSED_LABEL_GAP
-        + text_width
-        + COLLAPSED_LABEL_PADDING_RIGHT
-        + HAIRLINE)
-        .ceil()
+/// The collapsed-panel label's width, whole px: padding · tool · gap · name · padding · right hairline (no tool
+/// and gap without `toggle`).
+pub fn label_width(text_width: f32, toggle: bool) -> f32 {
+    let tool = if toggle {
+        COLLAPSED_TOGGLE_WIDTH + COLLAPSED_LABEL_GAP
+    } else {
+        0.0
+    };
+    (COLLAPSED_LABEL_PADDING_LEFT + tool + text_width + COLLAPSED_LABEL_PADDING_RIGHT + HAIRLINE).ceil()
 }
 
 /// A horizontal extent, logical px.
@@ -538,7 +542,9 @@ pub struct LayoutInput {
 
 impl LayoutInput {
     /// Lays the strip out in `width` and fits `scroll`: label, viewport (shrinks once tabs overflow, keeping
-    /// [`MIN_DRAG_GAP`] free with custom chrome), `+` right after it, the drag gap, caption buttons at the end.
+    /// [`MIN_DRAG_GAP`] free with custom chrome), `+` right after it, the drag gap, caption buttons at the end. The
+    /// caption buttons always end at the strip's right edge (AC-TABS-26): in a narrow strip the label gives way
+    /// first, then the tabs.
     pub fn layout(&self, width: f32, scroll: &mut Scroll) -> StripLayout {
         let caption_width = if self.chrome.caption_buttons() {
             3.0 * CAPTION_BUTTON_WIDTH
@@ -550,10 +556,16 @@ impl LayoutInput {
         } else {
             0.0
         };
-        let label = self.label_width.map(|w| Span { x: 0.0, w });
-        let start = label.map_or(0.0, Span::right);
         let add_width = if self.add { ADD_BUTTON } else { 0.0 };
-        let room = (width - start - add_width - min_drag - caption_width).max(0.0);
+        let caption_x = (width - caption_width).max(0.0);
+        // The label leaves one tab its minimum width.
+        let one_tab = self.content.min(TAB_MIN_WIDTH);
+        let label = self.label_width.map(|w| Span {
+            x: 0.0,
+            w: w.min((caption_x - add_width - min_drag - one_tab).max(0.0)),
+        });
+        let start = label.map_or(0.0, Span::right);
+        let room = (caption_x - start - add_width - min_drag).max(0.0);
         let viewport = Span {
             x: start,
             w: self.content.min(room),
@@ -562,10 +574,9 @@ impl LayoutInput {
             x: viewport.right(),
             w: add_width,
         };
-        let caption_x = (width - caption_width).max(add.right());
         let drag = Span {
             x: add.right(),
-            w: caption_x - add.right(),
+            w: (caption_x - add.right()).max(0.0),
         };
         let caption = self.chrome.caption_buttons().then(|| {
             [0.0, 1.0, 2.0].map(|i| Span {
@@ -621,6 +632,7 @@ pub struct TabStrip {
     widths: Vec<f32>,
     chrome: Chrome,
     label: Option<String>,
+    panel_toggle: bool,
     chooser: Vec<ChooserEntry>,
     last_used: Option<Harness>,
     add: bool,
@@ -647,6 +659,7 @@ impl TabStrip {
             widths: Vec::new(),
             chrome: input.chrome,
             label: input.worktree_label,
+            panel_toggle: input.panel_toggle,
             chooser: input.chooser,
             last_used: input.last_used,
             add: input.add,
@@ -673,6 +686,11 @@ impl TabStrip {
 
     pub fn label(&self) -> Option<&str> {
         self.label.as_deref()
+    }
+
+    /// Whether the label carries the show-panel tool.
+    pub fn panel_toggle(&self) -> bool {
+        self.panel_toggle
     }
 
     /// Whether `tabs.add` is drawn.

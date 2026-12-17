@@ -470,30 +470,33 @@ impl Tabs {
     }
 
     /// `tabs.worktree`: the show-panel tool (`tabs.show_panel`) and the worktree name, while the panel is collapsed
-    /// (AC-TABS-17); it ends above the strip's bottom hairline, as the disconnected root draws it.
+    /// (AC-TABS-17); it ends above the strip's bottom hairline, as the disconnected root draws it. Without room for
+    /// the panel there is no tool (AC-TABS-26), and in a narrow strip the name is cut at its span.
     fn label(&self, text: &str, zoom: ZoomStep, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let toggle = glyph(Icon::PanelToggle, HARNESS_ICON, theme::MUTED);
-        let show_panel = Self::button(
-            div()
-                .id("tabs.show_panel")
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .w(px(COLLAPSED_TOGGLE_WIDTH))
-                .h_full()
-                .hover(|s| s.bg(theme::FILL_HOVER))
-                .child(toggle)
-                .tooltip(|_, cx| tooltip(TOOLTIP_SHOW_PANEL, cx)),
-            "tabs.show_panel",
-            TOOLTIP_SHOW_PANEL,
-            &self.show_panel_focus,
-            // The label already ends above the hairline.
-            theme::focus_ring,
-            window,
-            |_, _, cx| cx.emit(TabsEvent::ShowPanel),
-            cx,
-        );
+        let show_panel = self.model.panel_toggle().then(|| {
+            Self::button(
+                div()
+                    .id("tabs.show_panel")
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .w(px(COLLAPSED_TOGGLE_WIDTH))
+                    .h_full()
+                    .hover(|s| s.bg(theme::FILL_HOVER))
+                    .child(toggle)
+                    .tooltip(|_, cx| tooltip(TOOLTIP_SHOW_PANEL, cx)),
+                "tabs.show_panel",
+                TOOLTIP_SHOW_PANEL,
+                &self.show_panel_focus,
+                // The label already ends above the hairline.
+                theme::focus_ring,
+                window,
+                |_, _, cx| cx.emit(TabsEvent::ShowPanel),
+                cx,
+            )
+        });
         ui_id(
             div()
                 .w_full()
@@ -504,9 +507,10 @@ impl Tabs {
                 .gap(px(COLLAPSED_LABEL_GAP))
                 .pl(px(COLLAPSED_LABEL_PADDING_LEFT))
                 .pr(px(COLLAPSED_LABEL_PADDING_RIGHT))
+                .overflow_hidden()
                 .border_r_1()
                 .border_color(theme::LINE)
-                .child(show_panel)
+                .children(show_panel)
                 .child(
                     div()
                         .flex_none()
@@ -537,7 +541,7 @@ impl Render for Tabs {
         let label_w = self
             .model
             .label()
-            .map(|text| label_width(text_width(window, text, title_size)));
+            .map(|text| label_width(text_width(window, text, title_size), self.model.panel_toggle()));
         for tab in self.model.tabs() {
             if !self.focus.contains_key(&tab.id) {
                 self.focus.insert(tab.id.clone(), cx.focus_handle());

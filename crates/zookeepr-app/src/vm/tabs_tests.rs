@@ -166,8 +166,9 @@ fn ac_tabs_02_width_is_content_clamped_to_88_200() {
     assert_eq!(tab_width(111.0, true, true), TAB_MAX_WIDTH);
     assert_eq!(tab_width(110.0, true, true), 199.0);
     assert_eq!(tab_width(500.0, true, true), TAB_MAX_WIDTH);
-    assert_eq!(label_width(70.0), 4.0 + 32.0 + 4.0 + 70.0 + 12.0 + 1.0);
-    assert_eq!(label_width(69.5), 123.0);
+    assert_eq!(label_width(70.0, true), 4.0 + 32.0 + 4.0 + 70.0 + 12.0 + 1.0);
+    assert_eq!(label_width(69.5, true), 123.0);
+    assert_eq!(label_width(70.0, false), 4.0 + 70.0 + 12.0 + 1.0, "no tool, no gap");
 }
 
 #[test]
@@ -385,11 +386,37 @@ fn ac_tabs_22_overflow_shrinks_viewport_keeps_drag_gap() {
             w: MIN_DRAG_GAP
         }
     );
-    // A window too narrow for the chrome: nothing goes negative, the caption stays right of `+`.
+}
+
+/// AC-TABS-26: in a narrow strip the caption buttons still end at its right edge; the label gives way first, then
+/// the tabs, and nothing goes negative.
+#[test]
+fn ac_tabs_26_caption_buttons_stay_inside_a_narrow_strip() {
+    use crate::vm::panel::work_min_width;
+    let work_min = work_min_width(Chrome::Windows);
+    assert_eq!(work_min, 3.0 * 46.0 + 46.0 + 32.0 + 88.0);
+    assert_eq!(work_min_width(Chrome::LinuxServer), 32.0 + 88.0);
+    // At the work column's minimum one tab, `+`, the drag gap and the caption buttons fit side by side.
+    let l = layout(Chrome::Windows, None, 2000.0, work_min);
+    assert_eq!(l.viewport.w, TAB_MIN_WIDTH);
+    assert_eq!(l.drag.w, MIN_DRAG_GAP);
+    assert_eq!(l.caption.map(|c| c[2].right()), Some(work_min));
+    // The collapsed label shrinks so one tab keeps its minimum width.
+    let l = layout(Chrome::Windows, Some(150.0), 2000.0, work_min + 100.0);
+    assert_eq!(l.label.map(|s| s.w), Some(100.0));
+    assert_eq!(l.viewport.w, TAB_MIN_WIDTH);
+    let l = layout(Chrome::Windows, Some(150.0), 50.0, work_min + 100.0);
+    assert_eq!(l.label.map(|s| s.w), Some(138.0), "a narrower tab leaves more");
+    assert_eq!(l.caption.map(|c| c[2].right()), Some(work_min + 100.0));
+    // Narrower than the chrome: the label and tabs have no room, the caption buttons still end at the edge.
     let l = layout(Chrome::Windows, Some(100.0), 2000.0, 200.0);
-    assert_eq!(l.viewport, Span { x: 100.0, w: 0.0 });
+    assert_eq!(l.label, Some(Span { x: 0.0, w: 0.0 }));
+    assert_eq!(l.viewport, Span { x: 0.0, w: 0.0 });
+    assert_eq!(l.drag, Span { x: 32.0, w: 30.0 });
+    assert_eq!(l.caption.map(|c| (c[0].x, c[2].right())), Some((62.0, 200.0)));
+    let l = layout(Chrome::Windows, None, 2000.0, 100.0);
+    assert_eq!(l.caption.map(|c| c[0].x), Some(0.0), "nothing negative");
     assert_eq!(l.drag.w, 0.0);
-    assert_eq!(l.caption.map(|c| c[0].x), Some(l.add.right()));
 }
 
 #[test]
