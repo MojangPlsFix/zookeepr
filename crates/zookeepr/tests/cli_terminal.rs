@@ -76,10 +76,12 @@ fn logger(inst: &Instance, print: &str) -> (String, PathBuf) {
     (t, log)
 }
 
-/// The logged chunks: arrival in ms since the logger started, and the bytes.
+/// The logged chunks: arrival in ms since the logger started, and the bytes. A last line still being written
+/// (no newline yet) is left for the next read.
 fn chunks(log: &Path) -> Vec<(u64, Vec<u8>)> {
-    fs::read_to_string(log)
-        .unwrap()
+    let text = fs::read_to_string(log).unwrap();
+    let complete = text.rfind('\n').map_or("", |end| &text[..end]);
+    complete
         .lines()
         .map(|line| {
             let (ms, hex) = line.split_once(' ').unwrap();

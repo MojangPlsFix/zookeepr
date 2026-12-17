@@ -298,6 +298,16 @@ fn kill_and_relaunch_keeps_the_terminal() {
     let (_, bridge) = app.bridges().into_iter().next().expect("a bridge");
     let bridge_start = procs::start_time(bridge).expect("the bridge runs");
     let core = inst.daemon();
+    // The selection is written to `ui.json` on the app's debounce; a kill before it fires would relaunch on the
+    // previous worktree, which has no tab.
+    let selected = app.query()["selected_worktree"].clone();
+    let ui = inst.state().join("ui.json");
+    eventually("ui.json holds the tab's worktree", PATIENCE, || {
+        std::fs::read_to_string(&ui)
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .is_some_and(|doc| doc["selection"]["native"]["worktree"] == selected)
+    });
 
     app.kill();
     eventually("the bridge ends with the app", PATIENCE, || {

@@ -239,14 +239,20 @@ zk_journey! {
             || {
                 let tree = descendants(core.pid);
                 assert!(!tree.is_empty(), "the daemon has terminal processes");
-                let tree: Vec<(u32, u64)> =
-                    tree.into_iter().filter_map(|p| procs::start_time(p).map(|s| (p, s))).collect();
+                let tree: Vec<(u32, u64, String)> = tree
+                    .into_iter()
+                    .filter_map(|p| {
+                        let image = image_path(p).map(|i| i.display().to_string()).unwrap_or_default();
+                        procs::start_time(p).map(|s| (p, s, image))
+                    })
+                    .collect();
                 drop(wire);
                 let mut core = inst.daemon();
                 core.kill9();
                 core.wait_exit(PATIENCE);
-                for (pid, start) in tree {
-                    eventually("the terminal process dies with the daemon", PATIENCE, || !procs::alive(pid, start));
+                for (pid, start, image) in tree {
+                    let what = format!("{pid} ({image}) dies with the daemon");
+                    eventually(&what, PATIENCE, || !procs::alive(pid, start));
                 }
             },
         );

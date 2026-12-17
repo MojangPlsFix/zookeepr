@@ -16,7 +16,7 @@ pub fn mono_role(line: &str, data: &ScenarioData) -> Option<&'static str> {
             .all(|c| matches!(c, '*' | '↑' | '↓' | ' ') || c.is_ascii_digit())
     {
         Some("git_counters")
-    } else if line.starts_with("~/") || line.starts_with(r"~\") || line.starts_with('/') {
+    } else if line.starts_with("~/") || line.starts_with(r"~\") || line.starts_with('/') || drive_path(line) {
         Some("path")
     } else if hex(line) {
         Some("glyph_codepoint")
@@ -25,6 +25,12 @@ pub fn mono_role(line: &str, data: &ScenarioData) -> Option<&'static str> {
     } else {
         None
     }
+}
+
+/// An absolute Windows path (`C:\…`): the native environment's paths outside the home on Windows.
+fn drive_path(line: &str) -> bool {
+    let b = line.as_bytes();
+    b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\'
 }
 
 /// A line that has a mono role by its shape alone (counters, paths, codepoints), so drawing it in `type.ui` is
