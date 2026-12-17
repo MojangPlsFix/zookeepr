@@ -610,7 +610,14 @@ fn session_titles_drop_the_spinner_glyph() {
         stale: false,
         projects: Vec::new(),
         worktrees: Vec::new(),
-        terminals: vec![tab("native", "t_1", "/w", "✳ Ask tool questions…", Some("claude"), None)],
+        terminals: vec![tab(
+            "native",
+            "t_1",
+            "/w",
+            "✳ Ask tool questions…",
+            Some("claude"),
+            None,
+        )],
     };
     let all = sessions(&[env.lists()]);
     assert_eq!(all[0].title, "Ask tool questions…");

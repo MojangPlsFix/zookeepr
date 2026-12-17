@@ -761,7 +761,11 @@ fn chooser_entries_follow_the_reported_harnesses() {
 #[test]
 fn sanitize_strips_claudes_whole_spinner_cycle_and_the_leading_dot() {
     for glyph in ["✢", "✳", "✶", "✻", "✽", "·", "⠋", "⠿"] {
-        assert_eq!(sanitize_title(&format!("{glyph} Ask tool questions…")), "Ask tool questions…", "{glyph}");
+        assert_eq!(
+            sanitize_title(&format!("{glyph} Ask tool questions…")),
+            "Ask tool questions…",
+            "{glyph}"
+        );
     }
     assert_eq!(sanitize_title("a · b"), "a · b", "an inner dot is text");
 }
@@ -772,8 +776,16 @@ fn closing_the_active_tab_selects_its_right_neighbour_else_the_left() {
     assert_eq!(pick(&["a", "b", "c"], "b", &["a", "c"]), Some("c"));
     assert_eq!(pick(&["a", "b", "c"], "c", &["a", "b"]), Some("b"));
     assert_eq!(pick(&["a", "b", "c"], "a", &["b", "c"]), Some("b"));
-    assert_eq!(pick(&["a", "b", "c", "d"], "b", &["a", "d"]), Some("d"), "skips other tabs that left");
-    assert_eq!(pick(&["a", "b", "c"], "b", &["a", "b", "c"]), Some("c"), "the tab itself is never its replacement");
+    assert_eq!(
+        pick(&["a", "b", "c", "d"], "b", &["a", "d"]),
+        Some("d"),
+        "skips other tabs that left"
+    );
+    assert_eq!(
+        pick(&["a", "b", "c"], "b", &["a", "b", "c"]),
+        Some("c"),
+        "the tab itself is never its replacement"
+    );
     assert_eq!(pick(&["a", "b"], "b", &[]), None);
     assert_eq!(pick(&["a"], "z", &["a"]), None);
 }

@@ -189,7 +189,14 @@ fn real_daemon_agent_glyph_follows_blocked_working_done_seen() {
     app.connected(&mut home);
     let project = home.add_project();
     let spawned = home.cli(
-        &["agent", "spawn", "claude", "--focus", "--cwd", project.to_str().expect("UTF-8")],
+        &[
+            "agent",
+            "spawn",
+            "claude",
+            "--focus",
+            "--cwd",
+            project.to_str().expect("UTF-8"),
+        ],
         &[],
     );
     let id = spawned["terminal"]["id"].as_str().expect("terminal id").to_owned();
