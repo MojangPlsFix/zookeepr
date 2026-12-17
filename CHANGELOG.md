@@ -9,6 +9,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `README.md` for users: install (Windows zip and Linux tarball, the SmartScreen warning, the libraries Linux needs
+  including `libxkbcommon-x11` on Wayland-only systems), environments, keys and `[keys]` rebinding, quit behaviour,
+  auto-resume and what a degraded-persistence banner means. `docs/security.md` states who can reach your terminals
+  and what is saved to disk.
+- `THIRD-PARTY-NOTICES` now names libghostty-vt's bundled Zig packages and vendored simdutf, the ConPTY notices, the
+  fonts, GPUI and the files derived from Herdr, with their licence texts in `licenses/libghostty-vt-deps/`;
+  `just licenses-check` verifies the Herdr list against the file headers.
 - The rail shows the selected environment's usage: each provider's icon over its most constrained percentage, in
   the warning colour from 80 % and the error colour from 90 %, with a tooltip naming its windows; a provider in
   error shows its icon alone and the tooltip says why. Clicking a usage button (or Enter on it) opens the usage

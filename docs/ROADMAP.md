@@ -392,7 +392,7 @@ first output of M5.B1 (`release.yml`) and M5.B2 (`install.ps1`/`install.sh`), pu
 ### Build / release
 - [ ] **M5.B1** `release.yml` (M): Linux job on `ubuntu-24.04` building in the pinned Ubuntu 22.04 container (glibc `zookeepr-app` + musl `zookeepr`); Windows zip with both exes, `ghostty-vt.dll` beside both exes (S2, D16), `conpty\conpty.dll` + `conpty\x64\OpenConsole.exe`, `linux\zookeepr` from the Linux job, `icons\` (`zookeepr.ico`, `tray-dark.png`, `tray-light.png`, `zookeepr-toast.png`), LICENSE, notices, `install.ps1`; `--version` smoke; `vcruntime140` import check (both exes and `ghostty-vt.dll`); `just no-test-hooks` on the built artifacts; `just dist`; `SHA256SUMS`; GitHub Release from `CHANGELOG.md`. [ar, tc, D18, D55]
 - [ ] **M5.B2** Install scripts (M) ⟵ B1, B5: `install.ps1` (verify SHA256SUMS, expand to `%LOCALAPPDATA%\Programs\zookeepr`, Start-menu shortcut with the matching toast AUMID, refuse while running, `-AddToPath` opt-in, uninstall with `-Purge`); `install.sh` (`~/.local/share/zookeepr`, opt-in `~/.local/bin` symlinks) + `.desktop` and hicolor icons. [ar, D55]
-- [ ] **M5.B3** Notices final (S): libghostty-vt bundled Zig deps from `deps/libghostty-vt.txt`, ConPTY MIT + NOTICE, Herdr-derived files list, GPUI, fonts (licence cleared in M0.B9); check whether Wayland-only distros need `dlopen` of `libxkbcommon-x11`. [tc, us, ar, D28]
+- [x] **M5.B3** Notices final (S): libghostty-vt bundled Zig deps from `deps/libghostty-vt.txt`, ConPTY MIT + NOTICE, Herdr-derived files list, GPUI, fonts (licence cleared in M0.B9); check whether Wayland-only distros need `dlopen` of `libxkbcommon-x11`. [tc, us, ar, D28]
 - [ ] **M5.B4** UI smoke (M): `zookeepr-app --smoke` renders one frame and exits 0; CI runs it under headless weston/Xvfb, in the clean Ubuntu 22.04 smoke job, and on the Windows runner. [ar, D18]
 - [ ] **M5.B5** Icon assets (M): from the chosen marks (D28a), produce the following, with every 16 px size taken from the hand-drawn pixel SVGs:
   - **"On the terminal"** (`docs/mockups/logo/zookeepr-mark*.svg`): app icon ICO 16–256, Start-menu and `.desktop` hicolor PNGs, README image.
@@ -409,9 +409,9 @@ first output of M5.B1 (`release.yml`) and M5.B2 (`install.ps1`/`install.sh`), pu
 - [ ] **M5.B6** `e2e-gate` (S) ⟵ B1, M2.B1, M3.B2: `release.yml` job `e2e-gate` that the publishing job needs: it requires green `e2e-linux-full`, `e2e-windows-full` and `e2e-wsl` results for the tagged commit (dispatching `e2e-nightly.yml` on it if none exist) and attaches `e2e-report.md` to the GitHub Release; `release.yml` also runs `just no-test-hooks`, which searches for every name in `ci/test-hook-names.txt` (AC-ENV-18, AC-BUILD-19). [testing/E2E.md §5.1, §2.10]
 
 ### Docs
-- [ ] **M5.O1** `README.md` for users (S): install, environments, keyboard (incl. `[keys]` rebinding for harness collisions), quit semantics, auto-resume, `persistence:"degraded"`, SmartScreen note.
+- [x] **M5.O1** `README.md` for users (S): install, environments, keyboard (incl. `[keys]` rebinding for harness collisions), quit semantics, auto-resume, `persistence:"degraded"`, SmartScreen note.
 - [ ] **M5.O2** `AGENTS.md` final for contributors (S): the M0 stub plus build/test recipes and the release checklist. [ar §12]
-- [ ] **M5.O3** `docs/security.md` (S): same-user trust boundary (socket access grants full terminal control; agents are not isolated from one another; client roles are not security), socket and state locations, what is persisted (records with argv, cwd, titles, status `msg`; never screen contents or scrollback), elevated refusal, token handling, OSC 52 writes disabled. [ar, cd, D23, RS-F18]
+- [x] **M5.O3** `docs/security.md` (S): same-user trust boundary (socket access grants full terminal control; agents are not isolated from one another; client roles are not security), socket and state locations, what is persisted (records with argv, cwd, titles, status `msg`; never screen contents or scrollback), elevated refusal, token handling, OSC 52 writes disabled. [ar, cd, D23, RS-F18]
 
 ---
 
