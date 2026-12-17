@@ -165,3 +165,51 @@ fn guide_covers_verbs_codes_and_rules() {
     assert!(stub().contains("Run `zookeepr skill`"));
     assert!(GUIDE.lines().count() >= 60, "{} lines", GUIDE.lines().count());
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn skill_guide_is_identical_on_a_terminal() {
+    // AC-CLI-34: the same bytes whether stdout is a pipe or a PTY (a PTY only turns `\n` into `\r\n`).
+    use std::io::Read;
+    use std::os::fd::OwnedFd;
+    use std::process::Stdio;
+
+    let inst = Instance::builder().build();
+    let piped = inst.cli().arg("skill").run().stdout;
+    let master = rustix::pty::openpt(rustix::pty::OpenptFlags::RDWR | rustix::pty::OpenptFlags::NOCTTY).unwrap();
+    rustix::pty::grantpt(&master).unwrap();
+    rustix::pty::unlockpt(&master).unwrap();
+    let name = rustix::pty::ptsname(&master, Vec::new()).unwrap();
+    let slave = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(name.to_str().unwrap())
+        .unwrap();
+    let mut master = fs::File::from(master);
+    // Drain while the child writes: the guide is larger than the PTY buffer.
+    let reader = std::thread::spawn(move || {
+        let mut out = Vec::new();
+        let mut buf = [0u8; 4096];
+        while let Ok(n) = master.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            out.extend_from_slice(&buf[..n]);
+        }
+        out
+    });
+    let mut child = inst
+        .home()
+        .command(inst.home().zookeepr())
+        .env_clear()
+        .envs(inst.home().env().iter().cloned())
+        .arg("skill")
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(OwnedFd::from(slave)))
+        .spawn()
+        .unwrap();
+    assert_eq!(child.wait().unwrap().code(), Some(0));
+    let text = String::from_utf8(reader.join().unwrap()).unwrap().replace("\r\n", "\n");
+    assert_eq!(text, piped);
+    assert_eq!(text, GUIDE);
+}
