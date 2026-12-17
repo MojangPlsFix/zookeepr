@@ -188,6 +188,8 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
   remove-project copy in ui-spec `[copy]` are accepted defaults, no longer PROPOSED.
 - **Row action icon:** worktree rows' `⋯` action uses the codicon ellipsis (`[icons] more`).
 - **Review council per wave** and subagent models by task (AGENTS.md §Review council).
+- **AC-PERSIST-26 follows D41 safe mode** (consistency fix, no decision change): 50 `kill -9`s in a row are a crash
+  loop, so after the third unclean start the kept records are `stopped{safe_mode}` (AC-RESUME-20), not `lost`.
 - **Standard UI/UX choices are delegated** (user, 2026-12-16): copy, labels, error lines, icons and similar details that
   follow common platform conventions (Windows/GNOME HIG, VS Code, Windows Terminal) are decided by the implementer and
   recorded as accepted defaults; only product direction, real tradeoffs and things that need the user's machine,

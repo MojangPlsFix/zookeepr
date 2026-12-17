@@ -210,8 +210,12 @@ fn cli_lifecycle_durable_before_reply() {
             .find(|r| r["id"] == id)
             .map(|r| r["state"]["type"].clone())
     };
+    // The loop is a crash loop: from the third unclean start the daemon is in safe mode (AC-RESUME-20, D41).
     for id in &kept {
-        assert_eq!(state(id), Some(json!("lost")), "{id}");
+        let rec = records.iter().find(|r| r["id"] == *id).unwrap_or_else(|| panic!("{id}: record missing"));
+        let post_crash = rec["state"]["type"] == "lost"
+            || (rec["state"]["type"] == "stopped" && rec["state"]["reason"] == "safe_mode");
+        assert!(post_crash, "{id}: {}", rec["state"]);
     }
     for id in &closed {
         assert_eq!(state(id), None, "{id}: a closed terminal leaves no record");
