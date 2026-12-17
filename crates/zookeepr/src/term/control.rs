@@ -8,9 +8,11 @@ use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::model::Shown;
 
 /// How long after the text reached the PTY `terminal.send` presses Enter, so a TUI sees the paste end before the
-/// key: the 50 ms minimum the program must see (D44, AC-CLI-22) plus 10 ms for the PTY's delivery jitter (ConPTY hands a chunk
-/// to the program up to ~6 ms late, measured on Windows 11).
-pub const ENTER_DELAY: Duration = Duration::from_millis(60);
+/// key: the 50 ms minimum the program must see (D44, AC-CLI-22) plus 50 ms for the delivery jitter on the way to
+/// the program. The jitter is the PTY's hand-over plus the program's own wake-up for the text: ~6 ms idle, but up
+/// to a scheduler quantum or two (15.6 ms each on Windows) when the machine is loaded; the measured worst case on
+/// a saturated Windows 11 host was 17 ms, so 60 ms left Enter 43 ms behind the text on about one send in six.
+pub const ENTER_DELAY: Duration = Duration::from_millis(100);
 
 /// The longest `terminal.send` waits for its text to reach the PTY before timing the Enter (a program that stops
 /// reading must not hold the request past the CLI's 10 s deadline); the Enter then queues behind the text.

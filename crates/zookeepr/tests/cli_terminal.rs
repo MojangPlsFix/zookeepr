@@ -290,7 +290,7 @@ fn send_bracketed_paste_then_enter() {
         json!({"sent": 5})
     );
     received(&log, 5);
-    // Longer than the 60 ms Enter delay: an Enter that was going to follow would have arrived.
+    // No Enter follows `--no-enter`; the wait is the longest the suite sleeps.
     std::thread::sleep(Duration::from_millis(100));
     assert_eq!(concat(&chunks(&log)), b"hello", "no Enter with --no-enter");
 }
