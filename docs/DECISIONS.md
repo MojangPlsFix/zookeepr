@@ -243,6 +243,15 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
   the 80/90 tones follow the rounded value. Reset texts read `resets in 2h 13m` within 12 hours, `resets Thu 09:00`
   (local time) within a week, else `resets Jan 1`; the last update reads `just now` under a minute, else `3m ago`.
   The palette action is `Reload usage`.
+- **Hover states and the row menu** (accepted defaults under the delegation above, from the 2026-12-17 Windows user
+  test): every clickable row (tree, Attention, Agents, `+N`, `+n idle`, palette, icon picker) fills `fill_hover`
+  under the pointer unless it carries `fill_selected`; icon buttons (strip `+`, panel toggle, show-panel, skills close)
+  and bordered dialog buttons fill `fill_hover` too, as the rail and caption buttons already did. Where a fill is not
+  allowed the ink brightens: an inactive tab reads `fg` (AC-TABS-05 keeps tabs unfilled), text actions (`New tab`,
+  banner actions) and the tab `×` read `fg_strong`. Row actions have no hover state of their own (moving within a row
+  repaints nothing, AC-PERF-08). The row `⋯` click target is the row's full height and 30 px wide, running through
+  `padding_right` to the row's end, and `+` takes the rest of the strip, so no click on the actions folds a project.
+  The actions also show on the keyboard cursor row, and a right-click on a tree row opens the same menu as its `⋯`.
 - **AC-SKILL-16 on Windows** (consistency fix, no decision change; D47): Windows has no move-aside that keeps
   `SKILL.md` present (AC-SKILL-14), so an update holds the verified file open against writers and renames over it
   only while it is still that file. An editor that renames its own file over `SKILL.md` in the microseconds between

@@ -389,6 +389,7 @@ impl AttentionView {
             .text_size(px(zoom.scaled(ROW_TEXT_SIZE)))
             .child(line)
             .children(msg.map(|msg| under_lead(ATT_LEAD, ATT_COLUMN_GAP).child(msg)))
+            .hover(|d| d.bg(theme::FILL_HOVER))
             .when(focused && window.last_input_was_keyboard(), |d| d.child(outline()))
             .tooltip(move |_, cx| tooltip(&tip, cx))
             .on_click(move |_: &ClickEvent, _, cx| model.update(cx, |_, cx| cx.emit(click.clone())))
@@ -461,6 +462,7 @@ impl Render for AttentionView {
                     .child(div().flex_none().w(px(ATT_LEAD)))
                     .text_size(px(zoom.scaled(SMALL_TEXT_SIZE)))
                     .text_color(theme::MUTED)
+                    .hover(|d| d.bg(theme::FILL_HOVER))
                     .child(more_label(layout.attention_more))
                     .on_click(move |_: &ClickEvent, _, cx| {
                         model.update(cx, |_, cx| cx.emit(PanelEvent::MoreAttention))
@@ -699,6 +701,7 @@ impl Render for AgentsView {
                         .child(div().flex_none().w(px(theme::STATUS_LEAD_SLOT)))
                         .text_size(px(zoom.scaled(SMALL_TEXT_SIZE)))
                         .text_color(theme::MUTED)
+                        .hover(|d| d.bg(theme::FILL_HOVER))
                         .child(idle_label(n))
                         .when(on_idle, |d| d.child(outline()))
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {

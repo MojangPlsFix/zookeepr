@@ -17,6 +17,7 @@ mod env_switch;
 mod filter;
 mod grid;
 mod harness_selftest;
+mod hover;
 mod key;
 mod key_focus;
 mod launch;

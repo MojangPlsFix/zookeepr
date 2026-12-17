@@ -355,6 +355,8 @@ fn row(item: &PaletteItem, ranked: &Ranked, selected: bool, cx: &mut Context<Pal
     let clicked = key.to_owned();
     let el = el
         .id(SharedString::from(id.clone()))
+        // R2 on the other rows; the selected row keeps its fill.
+        .when(!selected, |d| d.hover(|s| s.bg(theme::FILL_HOVER)))
         .role(Role::ListBoxOption)
         .aria_label(SharedString::from(item.title.to_string()))
         .when_some(item.detail.as_ref(), |d, detail| {

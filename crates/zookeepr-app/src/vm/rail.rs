@@ -174,6 +174,7 @@ pub fn env_label(id: &str, name: &str) -> String {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
     FgStrong,
+    Fg,
     Muted,
     Faint,
     /// `status.blocked.color`.

@@ -63,6 +63,7 @@ const AFTER_TABS: isize = 1;
 fn tone_color(tone: Tone) -> Color {
     match tone {
         Tone::FgStrong => theme::FG_STRONG,
+        Tone::Fg => theme::FG,
         Tone::Muted => theme::MUTED,
         Tone::Faint => theme::FAINT,
         Tone::Blocked => theme::BLOCKED.color,
@@ -276,7 +277,7 @@ impl Tabs {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let tab = &self.model.tabs()[index];
-        let ink = tone_color(tab.tone());
+        let ink = tone_color(self.model.tone(tab));
         let id = tab.id.clone();
         let element_id = tab.element_id();
         let handle = self
@@ -294,6 +295,7 @@ impl Tabs {
             ui_id(
                 glyph(CLOSE_GLYPH, ICON_SMALL, theme::MUTED)
                     .id(SharedString::from(format!("tabs.tab.close:{id}")))
+                    .hover(|s| s.text_color(theme::FG_STRONG))
                     .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                         cx.stop_propagation();
                         cx.emit(TabsEvent::Close(close_id.clone()));
@@ -467,6 +469,7 @@ impl Tabs {
                 .justify_center()
                 .w(px(COLLAPSED_TOGGLE_WIDTH))
                 .h_full()
+                .hover(|s| s.bg(theme::FILL_HOVER))
                 .child(toggle)
                 .tooltip(|_, cx| tooltip(TOOLTIP_SHOW_PANEL, cx)),
             "tabs.show_panel",
@@ -557,6 +560,7 @@ impl Render for Tabs {
                 glyph(ADD_GLYPH, ICON_SMALL, theme::MUTED)
                     .id("tabs.add")
                     .size(px(ADD_BUTTON))
+                    .hover(|s| s.bg(theme::FILL_HOVER))
                     .tooltip(|_, cx| tooltip(TOOLTIP_NEW_TAB, cx)),
                 "tabs.add",
                 TOOLTIP_NEW_TAB,

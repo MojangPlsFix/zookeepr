@@ -606,6 +606,7 @@ fn bar_action(
             .id(SharedString::from(id.clone()))
             .flex_none()
             .text_color(theme::FG)
+            .hover(|s| s.text_color(theme::FG_STRONG))
             .child(label)
             .on_click(on_click),
         id,

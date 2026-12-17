@@ -372,6 +372,7 @@ impl EditModal {
             .rounded(px(theme::RADIUS_MAX))
             .font(ui_font(if primary { 500 } else { 400 }))
             .text_color(color)
+            .hover(|s| s.bg(theme::FILL_HOVER))
             .child(label)
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.edit.set_focus(stop);

@@ -630,7 +630,13 @@ fn ac_modal_25_rename_is_never_inline() {
             assert!(edit(&app).is_none());
             let shot = app.driver.capture();
             no_field(&shot);
-            let after: Vec<String> = shot.ids_matching("panel.tree").iter().map(|b| b.id.clone()).collect();
+            // The keyboard cursor row shows its actions (DECISIONS 2026-12-16 hover states); they are no field.
+            let after: Vec<String> = shot
+                .ids_matching("panel.tree")
+                .iter()
+                .map(|b| b.id.clone())
+                .filter(|id| !id.starts_with("panel.tree.row.actions"))
+                .collect();
             assert_eq!(before.len(), after.len(), "the tree's elements are unchanged");
             // The palette's Rename worktree… runs the same modal on the current worktree.
             assert!(with_root(&mut app, |r, w, cx| r.run_action("worktree.rename", w, cx)));

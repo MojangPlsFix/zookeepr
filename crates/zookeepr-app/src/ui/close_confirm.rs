@@ -187,6 +187,7 @@ impl ConfirmView {
                 .rounded(px(theme::RADIUS_MAX))
                 .text_size(px(BUTTON_SIZE))
                 .text_color(ink)
+                .hover(|s| s.bg(theme::FILL_HOVER))
                 .child(label)
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.activate(button, cx))),
             id,

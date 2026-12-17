@@ -142,6 +142,7 @@ impl RootView {
             div()
                 .id("term.new_tab")
                 .text_color(theme::FG)
+                .hover(|s| s.text_color(theme::FG_STRONG))
                 .child(NEW_TAB_PLACEHOLDER)
                 .tooltip(|_, cx| tabs::tooltip(TOOLTIP_NEW_TAB, cx))
                 .on_click(cx.listener(|this, _, window, cx| {
@@ -178,6 +179,7 @@ impl RootView {
                 .items_center()
                 .justify_center()
                 .text_color(theme::MUTED)
+                .hover(|s| s.bg(theme::FILL_HOVER))
                 .child(
                     // Symbols Nerd Font cannot be a primary font (D28): the glyph comes from Geist's fallback.
                     div()

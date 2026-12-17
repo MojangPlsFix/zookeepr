@@ -204,6 +204,7 @@ impl SkillsView {
                 .rounded(px(theme::RADIUS_MAX))
                 .text_color(if focused { theme::FG_STRONG } else { theme::FG })
                 .when(row.busy, |d| d.text_color(theme::MUTED))
+                .hover(|s| s.bg(theme::FILL_HOVER))
                 .child(action.label())
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.click(&stop, cx))),
             id,
@@ -387,6 +388,7 @@ impl Render for SkillsView {
                 .font(ui_font(400))
                 .text_size(px(12.0))
                 .text_color(theme::MUTED)
+                .hover(|s| s.bg(theme::FILL_HOVER))
                 .child(CLOSE_GLYPH.to_string())
                 .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(SkillsEvent::Close))),
             "skills.close",

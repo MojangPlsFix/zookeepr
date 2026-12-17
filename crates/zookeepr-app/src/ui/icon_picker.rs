@@ -162,6 +162,7 @@ fn icon_grid(modal: &EditModal, (focused, has): (bool, bool), cx: &mut Context<E
             .flex()
             .items_center()
             .justify_center()
+            .hover(|s| s.bg(theme::FILL_HOVER))
             .child(
                 div()
                     .font(ui_font(400))
@@ -192,6 +193,7 @@ fn icon_grid(modal: &EditModal, (focused, has): (bool, bool), cx: &mut Context<E
         .items_center()
         .justify_center()
         .whitespace_nowrap()
+        .hover(|s| s.bg(theme::FILL_HOVER))
         .child(CUSTOM_ICON)
         .on_click(cx.listener(move |this, _, window, cx| {
             let outcome = this.edit.click_icon(custom);
@@ -277,7 +279,13 @@ fn glyph_view(modal: &EditModal, window: &Window, cx: &mut Context<EditModal>) -
         let id = format!("modal.glyph:{}", hit.name);
         let el = row(id.clone(), at, cx)
             .text_color(if current { theme::FG_STRONG } else { theme::FG })
-            .when(current, |d| d.bg(theme::FILL_SELECTED))
+            .map(|d| {
+                if current {
+                    d.bg(theme::FILL_SELECTED)
+                } else {
+                    d.hover(|s| s.bg(theme::FILL_HOVER))
+                }
+            })
             .child(glyph(hit.glyph, CELL_GLYPH, theme::MUTED).text_color(if current {
                 theme::FG_STRONG
             } else {
@@ -303,8 +311,12 @@ fn glyph_view(modal: &EditModal, window: &Window, cx: &mut Context<EditModal>) -
     }
     let image = row("modal.glyph.image".into(), hits.len(), cx)
         .mt(px(ROWS_MARGIN_TOP))
-        .when(selected == hits.len(), |d| {
-            d.bg(theme::FILL_SELECTED).text_color(theme::FG_STRONG)
+        .map(|d| {
+            if selected == hits.len() {
+                d.bg(theme::FILL_SELECTED).text_color(theme::FG_STRONG)
+            } else {
+                d.hover(|s| s.bg(theme::FILL_HOVER))
+            }
         })
         .child(glyph(IMAGE, CELL_GLYPH, theme::MUTED))
         .child(CHOOSE_IMAGE);
