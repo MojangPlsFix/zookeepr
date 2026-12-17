@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use serde_json::{Value, json};
+use zookeepr_testkit::PATIENCE;
 use zookeepr_testkit::app_driver::AppDriver;
-use zookeepr_testkit::{PATIENCE, POLL};
 
 /// Waits for the selected environment's connection to be welcomed and subscribed.
 pub fn connected(app: &mut AppDriver) -> Value {
@@ -42,7 +42,7 @@ pub fn new_shell_tab(app: &mut AppDriver) -> String {
             return active;
         }
         assert!(Instant::now() < deadline, "no new attached shell tab: {state:#}");
-        std::thread::sleep(POLL);
+        app.idle();
     }
 }
 
@@ -81,7 +81,7 @@ pub fn wait_no_connection_banner(app: &mut AppDriver) -> Value {
             return state;
         }
         assert!(Instant::now() < deadline, "a connection banner stays: {state:#}");
-        std::thread::sleep(POLL);
+        app.idle();
     }
 }
 

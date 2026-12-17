@@ -8,7 +8,7 @@
 //! - The window is the UI harness's headless window (`HeadlessAppContext`, TEST-PLAN §2.5): `no-gpu` unless
 //!   `ZOOKEEPR_TEST_UI_BACKEND` asks for a renderer. Its loop is pumped by control requests and by wake-ups from
 //!   the real connection threads (the scheduler unparks this thread, docs/spikes/b-gpui.md §5). Timers run on
-//!   the virtual clock and move only with `advance`.
+//!   the virtual clock, which moves with `advance` and while a `wait` request waits.
 //! - The platform services are recorded: the tray is a model (host present, the menu of `vm::tray::MENU`, an
 //!   icon removed on exit) and every tray, window and focus request lands in `platform_log`. Every OS
 //!   notification is recorded in `toasts` (M3.U9), and `toast activate` clicks one. WSL discovery is off: only the
@@ -667,7 +667,11 @@ impl Driver {
                 );
                 return reply_err(Some(seq), &why, Some(state));
             }
+            // A waiting journey is a user watching the window: the time it waits passes on the virtual clock too,
+            // so what the app holds back for a moment (a status change inside its repaint window) shows.
+            let parked = Instant::now();
             std::thread::park_timeout(POLL);
+            self.cx.advance_clock(parked.elapsed());
         }
     }
 

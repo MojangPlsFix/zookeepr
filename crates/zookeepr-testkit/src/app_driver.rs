@@ -304,7 +304,7 @@ impl AppDriver {
                     broken.join("\n  - ")
                 );
             }
-            std::thread::sleep(POLL);
+            self.idle();
         }
     }
 
@@ -354,7 +354,7 @@ impl AppDriver {
                 return state;
             }
             assert!(Instant::now() < deadline, "{what}: last state {state:#}");
-            std::thread::sleep(POLL);
+            self.idle();
         }
     }
 
@@ -536,6 +536,18 @@ impl AppDriver {
         }
         self.after(&format!("toast activate {toast}"));
         Ok(())
+    }
+
+    /// One poll step of a journey waiting for the app: sleeps [`POLL`] and lets the same time pass on the app's
+    /// virtual clock, as it passes for a user watching the window. Without it, what the app holds back for a
+    /// moment (a status change inside its repaint window, `vm::status_pace`) would never show to a poll. Time
+    /// moves only while a journey waits; [`AppDriver::advance`] is still how it jumps.
+    #[track_caller]
+    pub fn idle(&mut self) {
+        let start = Instant::now();
+        std::thread::sleep(POLL);
+        let ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+        self.request(json!({"cmd": "advance", "ms": ms}));
     }
 
     /// Moves the app's virtual clock.

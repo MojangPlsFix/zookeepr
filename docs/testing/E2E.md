@@ -226,7 +226,7 @@ t.run_cli(["worktree", "current"])                                 // really ins
 |---|---|
 | `keys "ctrl-shift-p"`, `type "login-fix"`, `click <ui_id>`, `hover <ui_id>`, `action <action_id>` | input through the window's dispatcher (chords come from `ui-spec.toml [keys]`, never literals) |
 | `query` | `{title, focus, selection, ids[], text_runs[], banners[], tabs[], attention[], agents[], rail[], tray_menu, toasts[], platform_log[], app_view_sent[], perf, facts}` (`facts`: §2.14) |
-| `wait {predicate, deadline_ms}` | pumps until a `query` predicate holds (JSONPath + value), or fails with the last state |
+| `wait {predicate, deadline_ms}` | pumps until a `query` predicate holds (JSONPath + value), or fails with the last state; the time it waits passes on the app's virtual clock (a user watching the window), as does each `AppDriver::idle` poll step of a journey's own polling loop |
 | `window close` / `window focus true\|false` / `window size w h` | close to tray, OS focus change, resize |
 | `tray open\|quit\|quit_and_stop` | tray menu items (D12) |
 | `toast activate <id>` | clicks a recorded notification (AC-NOTIF-09) |

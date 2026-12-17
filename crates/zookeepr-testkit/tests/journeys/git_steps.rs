@@ -7,7 +7,7 @@ use std::time::Instant;
 use serde_json::{Value, json};
 use zookeepr_testkit::app_driver::AppDriver;
 use zookeepr_testkit::repo::ran;
-use zookeepr_testkit::{Instance, PATIENCE, POLL};
+use zookeepr_testkit::{Instance, PATIENCE};
 
 use crate::app_steps::shows;
 
@@ -39,7 +39,7 @@ pub fn until<T>(app: &mut AppDriver, what: &str, mut check: impl FnMut(&Value) -
             return found;
         }
         assert!(Instant::now() < deadline, "{what}: last state {state:#}");
-        std::thread::sleep(POLL);
+        app.idle();
     }
 }
 
