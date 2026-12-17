@@ -32,6 +32,7 @@ impl RootView {
         .detach();
         self.note_invoker(window, cx);
         window.focus(&view.focus_handle(cx), cx);
+        self.replace_leaving();
         self.skills = Some(view);
         for env in read {
             self.skills_send(&env, SkillCall::Status, cx);

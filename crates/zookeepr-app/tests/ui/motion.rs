@@ -249,6 +249,52 @@ fn skills_page_slides_out_and_ends_on_the_instant_layout() {
     );
 }
 
+/// An overlay opening while a closed one still slides out replaces it at once (the user's 2026-12-17 regression: a
+/// refusal dialog right after a confirmation showed its buttons twice, and a click on `dialog.btn:action` reached
+/// the leaving box): only the open dialog's controls are drawn, and a click on them acts.
+#[test]
+fn an_overlay_opening_replaces_the_one_sliding_out() {
+    case(
+        "an_overlay_opening_replaces_the_one_sliding_out",
+        None,
+        SCENARIO,
+        "interact",
+        || {
+            let mut slid = open(true);
+            run(&mut slid, "worktree.remove");
+            let root = root_of(&mut slid);
+            let dialog = |d: &mut Driver| d.cx.update(|cx| root.read(cx).dialog(cx).is_some());
+            assert!(dialog(&mut slid), "removing a worktree asks");
+            slid.keys("escape");
+            assert!(slid.capture().has_id("dialog"), "the closed dialog slides out");
+            run(&mut slid, "worktree.remove");
+            let shot = slid.capture();
+            assert_eq!(shot.ids_matching("dialog.btn:action").len(), 1, "one dialog's buttons");
+            let titles = shot
+                .ids_matching("dialog.title")
+                .into_iter()
+                .filter(|b| b.id == "dialog.title")
+                .count();
+            assert_eq!(titles, 1);
+            slid.click("dialog.btn:cancel");
+            assert!(!dialog(&mut slid), "the click reached the open dialog");
+            // The palette over a dialog sliding out, and over a palette sliding out, likewise.
+            run(&mut slid, "palette.open");
+            slid.keys("escape");
+            run(&mut slid, "palette.open");
+            let shot = slid.capture();
+            let palettes = shot
+                .ids_matching("palette")
+                .into_iter()
+                .filter(|b| b.id == "palette")
+                .count();
+            assert_eq!(palettes, 1, "one palette");
+            shot.assert_absent("dialog");
+            settle_then_idle(&mut slid);
+        },
+    );
+}
+
 /// Under reduced motion the panel collapses and the palette opens and closes at once, with no frame armed.
 #[test]
 fn reduced_motion_slides_nothing() {

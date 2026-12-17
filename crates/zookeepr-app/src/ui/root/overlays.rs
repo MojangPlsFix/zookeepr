@@ -182,6 +182,7 @@ impl RootView {
         .detach();
         self.note_invoker(window, cx);
         window.focus(&view.focus_handle(cx), cx);
+        self.replace_leaving();
         self.palette = Some(view);
         cx.notify();
     }
@@ -273,6 +274,13 @@ impl RootView {
     /// at once.
     pub(super) fn leave<V: Slides>(&mut self, view: Entity<V>, cx: &mut Context<Self>) {
         self.leaving.extend(Leaving::start(view, cx));
+    }
+
+    /// An overlay opens: the closed ones still sliding out go at once, as a palette step replacing an open palette
+    /// does not slide. Two dialogs in a row (a refusal after a confirmation) never show the same controls twice, and
+    /// the one the user sees is the only one there.
+    pub(super) fn replace_leaving(&mut self) {
+        self.leaving.clear();
     }
 
     /// The open dialog, if any, closes (sliding out); focus is the caller's.
