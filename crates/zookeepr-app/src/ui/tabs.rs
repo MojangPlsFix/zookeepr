@@ -13,7 +13,8 @@
 //! zoomed size, so the tab widths follow within their limits. Icons and spacing stay.
 //!
 //! Keyboard (AC-A11Y-04, FIXTURES §7.2.1): the tabs are one Tab stop with roving focus (←/→, `Home`, `End`;
-//! `Enter`/`Space` activates), then `+` and the caption buttons, each with the 1 px ring while focused.
+//! `Enter`/`Space` activates), then `+` and the caption buttons, each with the 1 px ring while focused. Only the
+//! keyboard focuses them: a press leaves focus where it was ([`keep_focus`]).
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
@@ -60,6 +61,13 @@ const PADDING_SHRINK: f32 = 1000.0;
 /// The tab index of `+` and the caption buttons. The strip paints them before the tabs (AC-TABS-03); this index
 /// puts them after every other chrome stop, so Tab goes tabs → `+` → min → max → close (FIXTURES §7.2.1).
 const AFTER_TABS: isize = 1;
+
+/// A press on a strip stop leaves keyboard focus where it was (GPUI would focus a pressed `track_focus` element):
+/// a click on a tab, `+` or a caption button never takes the terminal's keys, and an overlay it opens returns focus
+/// to the terminal when cancelled (AC-TERM-08).
+fn keep_focus<E: gpui::InteractiveElement>(el: E) -> E {
+    el.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+}
 
 fn tone_color(tone: Tone) -> Color {
     match tone {
@@ -403,7 +411,7 @@ impl Tabs {
                 });
                 cx.new(|_| DragGhost)
             });
-        ui_focus_id(el, element_id, focused).into_any_element()
+        ui_focus_id(keep_focus(el), element_id, focused).into_any_element()
     }
 
     /// A focusable icon button of the strip: the accessible name from its tooltip, `ring` while focused,
@@ -441,7 +449,7 @@ impl Tabs {
                     click(this, window, cx);
                 }
             }));
-        ui_focus_id(el, id, focused).into_any_element()
+        ui_focus_id(keep_focus(el), id, focused).into_any_element()
     }
 
     /// `tabs.worktree`: the show-panel tool (`tabs.show_panel`) and the worktree name, while the panel is collapsed
@@ -596,7 +604,7 @@ impl Render for Tabs {
                     }
                 }))
                 .tooltip(move |_, cx| cx.new(|_| StripTooltip(tip.clone())).into());
-                ui_focus_id(button, id, focused).into_any_element()
+                ui_focus_id(keep_focus(button), id, focused).into_any_element()
             })
             .collect()
         } else {

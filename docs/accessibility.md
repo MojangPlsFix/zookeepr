@@ -18,7 +18,8 @@ is tested. Criteria: `docs/ui/ACCEPTANCE.md` §A11Y, §KEY, §STAT.
   the palette row `Add project…`. Row actions (`+`, `⋯`) on hover have palette equivalents.
 - **Focus ring**: every focused control shows one 1 px ring (AC-A11Y-04/05): rows, cells and icon buttons an
   inset `muted` outline, inputs their `fg` hairline, text buttons an `fg_strong` border. The ring shows after
-  keyboard input only (a click focuses without a ring, R3).
+  keyboard input only (a click focuses without a ring, R3). A click on a tab, `+` or a caption button leaves focus
+  where it was, so the terminal keeps its keys and an overlay opened by a click returns focus to the terminal.
 
 ## Contrast
 

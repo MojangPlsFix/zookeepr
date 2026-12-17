@@ -141,6 +141,7 @@ fn stopped_core(dir: &Path) -> Launch {
         env: Vec::new(),
         clear_env: false,
         deploy: None,
+        zookeepr: None,
     }
 }
 

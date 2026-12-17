@@ -106,3 +106,23 @@ fn strip_keys_rove_the_tabs_then_walk_the_buttons() {
         },
     );
 }
+
+/// Only the keyboard focuses the strip's stops: a click on a tab, its close, `+` or a caption button leaves focus
+/// where it was (the terminal, in the window), so an overlay the click opens returns focus there (AC-TERM-08).
+#[test]
+fn strip_clicks_leave_the_focus_where_it_was() {
+    case(
+        "strip_clicks_leave_the_focus_where_it_was",
+        Some("AC-TERM-08"),
+        "c3-main",
+        "interact, probe",
+        || {
+            let mut opened = open("c3-main", c3_main());
+            for id in ["tabs.tab.title:t_zsh", "tabs.tab.close:t_update_ui_plan", "tabs.add", "tabs.ctl:close"] {
+                opened.driver.click(id);
+                assert_eq!(opened.focused(), None, "{id} took the focus");
+            }
+            assert_eq!(opened.take_events().len(), 4, "each click still acts");
+        },
+    );
+}

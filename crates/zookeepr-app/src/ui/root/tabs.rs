@@ -36,9 +36,9 @@ impl RootView {
             .collect()
     }
 
-    /// Rebuilds the strip; keeps the visible tab when it is still listed, else shows the worktree's remembered tab
-    /// (AC-RAIL-19), else the first. The strip's first worktree (the tree filled after the tabs) shows its
-    /// remembered tab even over a listed one.
+    /// Rebuilds the strip; keeps the visible tab when it is still listed, else shows its neighbour when it closed,
+    /// else the worktree's remembered tab (AC-RAIL-19), else the first. The strip's first worktree (the tree filled
+    /// after the tabs) shows its remembered tab even over a listed one.
     pub(super) fn refresh_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let terminals = self.visible_terminals(cx);
         let worktree = self.projects.read(cx).tree().selected_id().map(str::to_owned);
@@ -64,12 +64,14 @@ impl RootView {
                 pending.iter().any(|p| p == a) || (!first_worktree && terminals.iter().any(|t| t.id.as_str() == *a))
             })
             .map(str::to_owned);
+        // A closed visible tab gives way to its neighbour; the first worktree's strip was a different list (every
+        // tab), so it keeps the remembered-tab rule above.
         let before: Vec<&str> = s.strip.tabs.iter().map(|t| t.id.as_str()).collect();
         let now: Vec<&str> = terminals.iter().map(|t| t.id.as_str()).collect();
         let neighbour = s
             .active
             .as_deref()
-            .filter(|_| keep.is_none())
+            .filter(|_| keep.is_none() && !first_worktree)
             .and_then(|a| tabs_vm::neighbour_after_close(&before, a, &now))
             .map(str::to_owned);
         let active = keep

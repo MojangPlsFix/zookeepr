@@ -4,6 +4,7 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 use zookeepr_app::conn::Launch;
 use zookeepr_app::conn::env::EnvSpec;
@@ -25,9 +26,17 @@ fn fake_bridge_logging(handshake: &Handshake, log: Option<&Path>) -> Launch {
     scripted_bridge(&frame, log)
 }
 
+/// The build of the scripted core: that of `zk-emit`, the binary that plays it, as a real core's is the build of its
+/// `zookeepr` (M5.D1). A welcome of [`SCRIPTED_BUILD`] is current; any other build takes the update flow.
+static SCRIPTED_BUILD: LazyLock<String> = LazyLock::new(|| {
+    let emit = test_bin("zk-emit");
+    zookeepr_app::wsl_deploy::core_build_of(&emit, zookeepr_app::conn::BUILD)
+        .unwrap_or_else(|e| panic!("read {}: {e}", emit.display()))
+});
+
 /// A core that sends `frame` (encoded daemon frames) and then answers nothing: `zk-emit` writes it, then
 /// `zk-test-block` holds the link open. With `log` (Unix) it reads the client's frames into that file instead (the
-/// app's end of the pipe stays open on descriptor 3).
+/// app's end of the pipe stays open on descriptor 3). Its build is [`SCRIPTED_BUILD`].
 pub(crate) fn scripted_bridge(frame: &[u8], log: Option<&Path>) -> Launch {
     let text: String = frame.iter().map(|b| format!("\\x{b:02x}")).collect();
     let (emit, block) = (test_bin("zk-emit"), test_bin("zk-test-block"));
@@ -65,6 +74,7 @@ pub(crate) fn scripted_bridge(frame: &[u8], log: Option<&Path>) -> Launch {
         env: Vec::new(),
         clear_env: false,
         deploy: None,
+        zookeepr: Some(test_bin("zk-emit")),
     }
 }
 
@@ -85,7 +95,7 @@ pub(crate) fn welcome(persistence: Persistence, safe_mode: bool) -> Handshake {
 pub(crate) fn welcome_with(persistence: Persistence, safe_mode: bool, harnesses: &[&str]) -> Handshake {
     Handshake::Welcome(Box::new(Welcome {
         proto: PROTO,
-        build: zookeepr_app::conn::BUILD.into(),
+        build: SCRIPTED_BUILD.clone(),
         pid: 1,
         started_ms: 0,
         env: EnvInfo {

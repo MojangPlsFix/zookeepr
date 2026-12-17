@@ -18,6 +18,7 @@ fn fake_bridge() -> Launch {
     let mut launch = Launch::native(PathBuf::from(program));
     launch.label = "Ubuntu-24.04".to_owned();
     launch.args = args.iter().map(OsString::from).collect();
+    launch.zookeepr = None;
     launch
 }
 

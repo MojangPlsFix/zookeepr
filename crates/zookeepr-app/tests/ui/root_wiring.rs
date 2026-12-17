@@ -579,6 +579,7 @@ fn silent(label: &str, marker: Option<&Path>) -> Launch {
         env: Vec::new(),
         clear_env: false,
         deploy: None,
+        zookeepr: None,
     }
 }
 
