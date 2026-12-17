@@ -15,7 +15,7 @@ Download the archive for your system, and `SHA256SUMS`, from the [Releases](../.
 ### Windows 10 22H2 / 11 (x64)
 
 1. Unzip `zookeepr-<version>-windows-x86_64.zip`.
-2. Run `install.ps1` from the unzipped folder (right-click › Run with PowerShell, or `powershell -ExecutionPolicy Bypass -File .\install.ps1`). It checks the files against `SHA256SUMS`, copies them to `%LOCALAPPDATA%\Programs\zookeepr` and adds a Start-menu shortcut. It stops if zookeepr is running. It does not touch `PATH` unless you pass `-AddToPath`.
+2. Run `install.ps1` from the unzipped folder (right-click › Run with PowerShell, or `powershell -ExecutionPolicy Bypass -File .\install.ps1`). It verifies the zip against `SHA256SUMS` when the zip and `SHA256SUMS` are beside the script or beside the unzipped folder (the folder named like the zip), or when you pass `-Version <version>` to download both. Run from a bare unzipped folder it installs without any check and warns that nothing was verified. It then copies the files to `%LOCALAPPDATA%\Programs\zookeepr` and adds a Start-menu shortcut. It stops if zookeepr is running. It does not touch `PATH` unless you pass `-AddToPath`.
 3. Start **zookeepr** from the Start menu.
 
 Without the script, the unzipped folder also runs as it is: start `zookeepr-app.exe`. Keep the files of the zip together (`ghostty-vt.dll`, `conpty\`, `linux\`, `icons\` belong beside the executables).
@@ -27,7 +27,7 @@ To remove it, run `install.ps1` again with `-Uninstall`; add `-Purge` to delete 
 ### Linux (x86_64, glibc 2.35 or newer, X11 or Wayland)
 
 1. Unpack `zookeepr-<version>-linux-x86_64.tar.gz`.
-2. Run `./install.sh`. It checks the files, copies them to `~/.local/share/zookeepr`, and adds a `.desktop` entry and icons so the app shows in your launcher. It puts `zookeepr` and `zookeepr-app` into `~/.local/bin` only with `--global`.
+2. Run `./install.sh`. It verifies the tarball against `SHA256SUMS` when both are beside the script (or beside the unpacked folder, named like the tarball), or when you pass `--version <version>` to download them; from a bare unpacked folder it installs without any check and says so. It then copies the files to `~/.local/share/zookeepr`, and adds a `.desktop` entry and icons so the app shows in your launcher. It puts `zookeepr` and `zookeepr-app` into `~/.local/bin` only with `--global`.
 3. Start **zookeepr** from the launcher, or run `bin/zookeepr-app`.
 
 The app needs a few system libraries. On Ubuntu and Debian:
