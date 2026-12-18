@@ -260,13 +260,31 @@ fn cmp_folded(a: &[u16], b: &[u16]) -> Ordering {
     a.iter().map(fold).cmp(b.iter().map(fold))
 }
 
+/// Where the user's profile is. `CreateEnvironmentBlock` takes these from the logon's profile, not from the
+/// registry's environment, so the refresh keeps the daemon's own: a daemon started on another profile (an isolated
+/// test home) keeps its terminals' shell history, profile scripts and settings there.
+const PROFILE_VARS: [&str; 6] = [
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "HOMESHARE",
+];
+
 /// The daemon's environment `base` refreshed with `fresh`, the user and system variables the registry holds now:
 /// a fresh value replaces the base one of the same name (any case), and base-only variables (the process's own)
-/// stay.
+/// stay, as do the [`PROFILE_VARS`] the daemon has.
 pub fn refresh_env(
     base: impl IntoIterator<Item = (OsString, OsString)>,
     fresh: Vec<(OsString, OsString)>,
 ) -> Vec<(OsString, OsString)> {
+    let base: Vec<_> = base.into_iter().collect();
+    let kept = |name: &OsString| {
+        PROFILE_VARS.iter().any(|var| name.eq_ignore_ascii_case(var))
+            && base.iter().any(|(own, _)| own.eq_ignore_ascii_case(name))
+    };
+    let fresh: Vec<_> = fresh.into_iter().filter(|(name, _)| !kept(name)).collect();
     let mut env: Vec<_> = base
         .into_iter()
         .filter(|(name, _)| !fresh.iter().any(|(new, _)| new.eq_ignore_ascii_case(name)))

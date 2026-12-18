@@ -12,7 +12,7 @@ use zookeepr_proto::layout::{DirFacts, Env, Facts, Inputs, Platform, resolve};
 
 #[cfg(windows)]
 use super::pwsh;
-use super::{HELPERS, Home, SENTINELS, TestHome, boot, chmod, fingerprint, live, render_bootstrap, unique_base};
+use super::{HELPERS, Home, SENTINELS, TestHome, boot, chmod, home_fingerprint, live, render_bootstrap, unique_base};
 use crate::clock::VIRTUAL_EPOCH_MS;
 use crate::{Must, bin_dir};
 
@@ -158,6 +158,8 @@ impl TestHome {
                     ("ComSpec", format!(r"{sys}\System32\cmd.exe")),
                     ("PATHEXT", ".COM;.EXE;.BAT;.CMD".to_owned()),
                     ("USERPROFILE", home_str.clone()),
+                    ("HOMEDRIVE", home_str.get(..2).unwrap_or("C:").to_owned()),
+                    ("HOMEPATH", home_str.get(2..).unwrap_or_default().to_owned()),
                     ("APPDATA", format!(r"{home_str}\AppData\Roaming")),
                     ("LOCALAPPDATA", format!(r"{home_str}\AppData\Local")),
                     ("TEMP", tmp.clone()),
@@ -178,7 +180,7 @@ impl TestHome {
             }
         }
         env.push(("HOME".to_owned(), home_str));
-        let sentinels = fingerprint(&fake_home);
+        let sentinels = home_fingerprint(&fake_home);
         live().push(base.clone());
         TestHome(Arc::new(Home {
             base,

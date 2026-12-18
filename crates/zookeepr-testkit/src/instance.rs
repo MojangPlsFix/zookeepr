@@ -17,8 +17,9 @@
 //! The product creates `state/`, `run/` and `core/` itself.
 //!
 //! Windows: `<h>` is `target\zk\<8 hex>` or `C:\zkt\<8 hex>`; the base environment carries the system variables
-//! a Windows process needs (`SystemRoot`, `PATHEXT`, …) with `USERPROFILE`, `HOME`, `APPDATA`, `LOCALAPPDATA`,
-//! `TEMP` under `<h>`, and `ZOOKEEPR_ALLOW_ELEVATED=1` (E2E.md §2.12 rule 10).
+//! a Windows process needs (`SystemRoot`, `PATHEXT`, …) with `USERPROFILE`, `HOMEDRIVE`/`HOMEPATH`, `HOME`,
+//! `APPDATA`, `LOCALAPPDATA`, `TEMP` under `<h>`, and `ZOOKEEPR_ALLOW_ELEVATED=1` (E2E.md §2.12 rule 10). The core
+//! keeps that profile for its terminals, so their shells' history, profiles and settings stay in `<h>`.
 
 use std::fs;
 #[cfg(unix)]
@@ -115,10 +116,24 @@ pub fn render_bootstrap(entries: &[(String, String)]) -> String {
 
 /// A fingerprint of everything under `dir`: relative paths, kinds, modes, sizes and contents.
 pub fn fingerprint(dir: &Path) -> u64 {
-    fn walk(root: &Path, dir: &Path, acc: &mut Vec<u8>) {
+    fingerprint_skipping(dir, &[])
+}
+
+/// [`fingerprint`] of the fake HOME without its `AppData`: on Windows it is the terminals' profile too, and their
+/// shells keep their history and caches there (PSReadLine, PowerShell's module cache), as in a real profile.
+fn home_fingerprint(home: &Path) -> u64 {
+    fingerprint_skipping(home, &["AppData"])
+}
+
+/// [`fingerprint`] without the entries of `dir` itself named in `skip`.
+fn fingerprint_skipping(dir: &Path, skip: &[&str]) -> u64 {
+    fn walk(root: &Path, dir: &Path, skip: &[&str], acc: &mut Vec<u8>) {
         let mut entries: Vec<_> = fs::read_dir(dir).into_iter().flatten().flatten().collect();
         entries.sort_by_key(|e| e.file_name());
         for entry in entries {
+            if dir == root && skip.iter().any(|name| entry.file_name() == *name) {
+                continue;
+            }
             let path = entry.path();
             let Ok(meta) = fs::symlink_metadata(&path) else {
                 continue;
@@ -130,12 +145,12 @@ pub fn fingerprint(dir: &Path) -> u64 {
             if meta.is_file() {
                 acc.extend_from_slice(&fs::read(&path).unwrap_or_default());
             } else if meta.is_dir() {
-                walk(root, &path, acc);
+                walk(root, &path, skip, acc);
             }
         }
     }
     let mut acc = Vec::new();
-    walk(dir, dir, &mut acc);
+    walk(dir, dir, skip, &mut acc);
     fnv64(&acc)
 }
 
@@ -367,15 +382,32 @@ impl TestHome {
         self.0.counter.fetch_add(1, Ordering::Relaxed) + 1
     }
 
-    /// The fake HOME's sentinels are exactly as created.
+    /// The fake HOME's sentinels are exactly as created, and on Windows the real PowerShell history (this test
+    /// process's `%APPDATA%`) names nothing of this instance: its terminals kept theirs in the fake profile.
     #[track_caller]
     pub fn assert_sentinels_untouched(&self) {
         assert_eq!(
-            fingerprint(&self.path("home")),
+            home_fingerprint(&self.path("home")),
             self.0.sentinels,
             "something under the fake HOME {} changed",
             self.path("home").display()
         );
+        #[cfg(windows)]
+        if let Some(appdata) = std::env::var_os("APPDATA") {
+            let history = Path::new(&appdata).join(r"Microsoft\Windows\PowerShell\PSReadLine\ConsoleHost_history.txt");
+            let base = self.0.base.to_string_lossy();
+            let text = fs::read(&history).unwrap_or_default();
+            let leaked = String::from_utf8_lossy(&text)
+                .lines()
+                .filter(|l| l.contains(&*base))
+                .count();
+            assert_eq!(
+                leaked,
+                0,
+                "{leaked} lines of {} name this instance {base}",
+                history.display()
+            );
+        }
     }
 
     fn json(&self, name: &str) -> Option<Value> {

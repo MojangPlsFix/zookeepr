@@ -131,6 +131,14 @@ pub fn core_env(home: &Path, user_home: &Path) -> Vec<(OsString, OsString)> {
             ("ComSpec".into(), format!(r"{root}\System32\cmd.exe").into()),
             ("PATHEXT".into(), ".COM;.EXE;.BAT;.CMD".into()),
             ("USERPROFILE".into(), user_home.into()),
+            (
+                "HOMEDRIVE".into(),
+                user_home.to_string_lossy().get(..2).unwrap_or("C:").into(),
+            ),
+            (
+                "HOMEPATH".into(),
+                user_home.to_string_lossy().get(2..).unwrap_or_default().into(),
+            ),
             ("APPDATA".into(), user_home.join(r"AppData\Roaming").into()),
             ("LOCALAPPDATA".into(), user_home.join(r"AppData\Local").into()),
             ("TEMP".into(), tmp.clone().into()),

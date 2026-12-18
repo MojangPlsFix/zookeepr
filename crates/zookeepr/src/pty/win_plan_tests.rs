@@ -249,6 +249,32 @@ fn the_registry_refresh_replaces_by_name_and_keeps_process_variables() {
     );
 }
 
+#[test]
+fn the_registry_refresh_keeps_the_daemons_profile() {
+    let pairs = |list: &[(&str, &str)]| -> Vec<(OsString, OsString)> {
+        list.iter()
+            .map(|(name, value)| ((*name).into(), (*value).into()))
+            .collect()
+    };
+    // A daemon started on an isolated profile: the logon's profile does not replace it; what it lacks comes in.
+    let base = pairs(&[("UserProfile", r"C:\h\home"), ("APPDATA", r"C:\h\home\AppData\Roaming")]);
+    let fresh = pairs(&[
+        ("USERPROFILE", r"C:\Users\u"),
+        ("APPDATA", r"C:\Users\u\AppData\Roaming"),
+        ("HOMEPATH", r"\Users\u"),
+        ("Path", "new"),
+    ]);
+    assert_eq!(
+        refresh_env(base, fresh),
+        pairs(&[
+            ("UserProfile", r"C:\h\home"),
+            ("APPDATA", r"C:\h\home\AppData\Roaming"),
+            ("HOMEPATH", r"\Users\u"),
+            ("Path", "new"),
+        ])
+    );
+}
+
 fn proc(pid: u32, parent: u32, started: u64, name: &str) -> ProcInfo {
     ProcInfo {
         pid,
