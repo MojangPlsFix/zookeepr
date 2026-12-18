@@ -1,0 +1,40 @@
+name: vt-lib
+description: >-
+  libghostty-vt.a for one Zig target in target/ghostty-vt/<target>/lib, restored from the Actions cache or built with
+  `just vt-lib`. The ghostty-vt-sys build script links it instead of running its own Zig build, which takes 160 to 270
+  seconds per job on a hosted runner and is not kept by rust-cache (testing/E2E.md §1.3). Needs zig, just, and
+  `just fetch` before it unless `build` is "false".
+inputs:
+  target:
+    description: Zig target, x86_64-linux-gnu or x86_64-linux-musl.
+    required: true
+  build:
+    description: Build on a cache miss. "false" restores only (ci/mutants-gate.sh builds the archive itself, only when needed).
+    default: "true"
+runs:
+  using: composite
+  steps:
+    # The key covers everything the archive is built from: the source and deps pins, the recipe, the unpacking and
+    # the Zig version. It does not hash the whole justfile, which most changes touch.
+    - name: libghostty-vt cache key
+      id: key
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+      run: |
+        set -euo pipefail
+        h=$({ just --evaluate GHOSTTY_VT_SRC_SHA256; just --evaluate GHOSTTY_VT_DEPS_SHA256; just --show vt-lib
+              cat ci/fetch.sh; zig version; } | sha256sum | cut -c1-32)
+        echo "key=ghostty-vt-$TARGET-$(just --evaluate GHOSTTY_VT_VERSION)-$h" >> "$GITHUB_OUTPUT"
+    - name: restore libghostty-vt
+      id: cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: target/ghostty-vt/${{ inputs.target }}/lib
+        key: ${{ steps.key.outputs.key }}
+    - name: just vt-lib
+      if: inputs.build == 'true' && steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+      run: just vt-lib "$TARGET"

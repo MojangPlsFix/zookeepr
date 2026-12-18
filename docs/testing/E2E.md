@@ -47,6 +47,7 @@ A test reads its iteration counts only from `testkit::scale()`, never from liter
 
 Push to all required Linux checks green: **≤ 10 min wall clock** with a warm cache.
 - `linux` builds once: workspace (default features) plus the `test-hooks` binaries, the app with `ui-test,test-hooks`, the testkit helper binaries, and a nextest archive (`cargo nextest archive`). Target ≤ 4 min warm.
+- Warm includes `libghostty-vt.a`. Every Linux job restores it from the Actions cache (`.github/actions/vt-lib`, keyed on the source and deps pins, the `vt-lib` recipe, `ci/fetch.sh` and the Zig version) before it builds. rust-cache does not keep the ghostty-vt-sys build script's own Zig build, and that build takes 160 to 270 s per job, up to half of `linux`.
 - Then, in parallel, each reusing the archive: `int-e2e-linux` (the int suites, then the fast e2e tier), `ui-linux-*`, `mutants-pr`. Each ≤ 5 min.
 - Windows PR: ≤ 15 min wall clock (MSVC builds are slower), test time ≤ 6 min. It is required as well (D18b).
 
