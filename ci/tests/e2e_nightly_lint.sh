@@ -52,6 +52,9 @@ break_it $wf $rule "report misses a job" 'missing \[.offline-guard.\]' 's = s.re
 break_it $wf $rule "issues off main" 'only under' "s = s.replace(\"if: github.ref == 'refs/heads/main'\", \"if: always()\")"
 break_it $wf $rule "report retention" 'e2e-report. under' 's = s.replace("retention-days: 90", "retention-days: 30")'
 break_it $wf $rule "no junit profile" 'NEXTEST_PROFILE' 's = s.replace("NEXTEST_PROFILE: ci", "NEXTEST_PROFILE: default")'
+break_it $wf $rule "wsl2 in CI" 'import WSL1 distros' 's = s.replace("-Version 1 -Variant", "-Version 2 -Variant")'
+break_it $wf $rule "wsl2 tests in CI" 'never --wsl2' 's = s.replace("ci/nightly-run.sh e2e-wsl e2e-wsl\n", "ci/nightly-run.sh e2e-wsl e2e-wsl --wsl2\n", 1)'
+break_it $wf $rule "no musl bins" 'just e2e-build-wsl' 's = s.replace("          just e2e-build-wsl\n", "", 1)'
 break_it ci/images/git/Dockerfile $rule "pin dropped from the image" 'git-build matrix' 's = s.replace("    2.31.8) sha=", "    2.31.7) sha=")'
 
 wf=.github/workflows/test-weekly.yml

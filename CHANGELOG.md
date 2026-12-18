@@ -16,8 +16,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   zoom change (chord, `Ctrl+wheel`, palette) a pill `Zoom 120%` shows at the top of the terminal area for 1.2 s. No
   timer runs while it is hidden, and reduced motion only drops its slide.
 - Release builds are gated on the tagged commit's nightly results: the caught-mutant ratio must be at least 90 % and
-  the full Linux and Windows end-to-end tiers must be green (and WSL's, except that a pre-release may publish without
-  a WSL verdict). The release notes end with the end-to-end test report and say when WSL was not verified.
+  the full Linux, Windows and WSL end-to-end tiers must be green. WSL runs under WSL1 in CI; a stable release also
+  needs the WSL2-only checks recorded from a local run for its commit, and a pre-release without them says so in its
+  release notes, which end with the end-to-end test report.
 - Keyboard access to the whole window: outside the terminal, `Tab` and `Shift+Tab` walk the rail, the panel's hide
   button, the filter, Attention, the tree, Agents, the tab strip, `+` and the caption buttons. Lists are one stop
   each, with arrows, `Home` and `End` inside; the tab strip moves focus with ←/→ and activates with `Enter`.
@@ -94,6 +95,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - With ClearType on, Windows text no longer has colour fringes (nor Linux text on GPUs that drew it subpixel): every
   window draws text with grayscale anti-aliasing, which also looks clean on OLED panels whose subpixels are not an
   RGB stripe.
+- The core starts in a WSL1 distro: it no longer mistakes the distro's own filesystem for a Windows drive (drvfs)
+  and refuses to open its socket there.
+- In a WSL1 distro the core sees that interop works and launches its keeper, so its terminals are durable instead of
+  degraded.
+- A WSL distro stopped from outside (`wsl --terminate`, `wsl --shutdown`) is shown as stopped and is not booted again
+  by the app's reconnect; it starts when you start it from the app.
 - A click on a tree row's `⋯` (or `+`) opens its menu on the first click too, also right after the window was
   activated or a menu closed under a still pointer; it no longer folds the project.
 - Narrowing the window no longer pushes the minimize, maximize and close buttons and the tabs off its right edge:

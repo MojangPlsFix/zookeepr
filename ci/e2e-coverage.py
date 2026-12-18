@@ -12,13 +12,17 @@ Rules (each violation prints `e2e-coverage: <rule>: <message>`):
                §7.2 or §7.3
   counts       the §7.1 counts equal the ones computed from §7.2 and §7.3
   catalogue    §3.1, the per-journey `ACs:` lines of §3.2/§3.3 and the §7.2 rows name the same journeys and ACs
-  journey      every journey whose first §3.1 milestone is due has an `e2e_<nn>_*` test declared with
-               `zk_journey!`, each with the row's id and platforms, one of the row's milestones and a tier the row
-               allows (a row without `fast` has only `full` tests; a row with `fast` has at least one fast test)
+  journey      every journey whose first §3.1 milestone is due has `e2e_<nn>_*` tests declared with `zk_journey!`,
+               each with the row's id, platforms out of the row's, one of the row's milestones and a tier the row
+               allows (a row without `fast` has only `full` tests; a row with `fast` has at least one fast test);
+               together they cover every platform of the row
   journey-acs  a journey's tests tag only ACs of its §7.2 row; once its last milestone is due, their union equals
                the row. Until then the ACs still missing are printed as pending, not failed.
 A journey's §3.1 milestone is due when earlier than the one in progress or, in it, once every ROADMAP task of that
-milestone whose entry names the journey is ticked (none names it: once all its tasks are). The WSL-only journeys (§3.3) run on the self-hosted runner, so they are due once its task (M3.B2) is ticked.
+milestone whose entry names the journey is ticked (none names it: once all its tasks are). WSL platforms (§3.1 `WSL`:
+a test with platform `wsl`, run by CI's WSL1 `e2e-wsl`; `WSL2`: platform `wsl2`, run by the local `just win-e2e-wsl2`,
+whose recorded result covers them, DECISIONS 2026-12-17) are due once their task (M3.B2) is ticked: until then the
+WSL-only journeys (§3.3) and the missing WSL tests of the others are pending.
 """
 import re
 import sys
@@ -34,8 +38,9 @@ from coverage_common import (  # noqa: E402
 CORE_COLUMNS = {"stmt": 1, "verify": 2, "ms": 5}
 UI_COLUMNS = {"stmt": 1, "verify": 3, "ms": 5}
 TRACED = re.compile(r"\b(e2e|integration|windows|wsl)\b", re.I)
-PLATFORM = {"L": "linux", "W": "windows", "WSL": "wsl"}
-WSL_RUNNER_TASK = "M3.B2"
+PLATFORM = {"L": "linux", "W": "windows", "WSL": "wsl", "WSL2": "wsl2"}
+WSL_PLATFORMS = {"wsl", "wsl2"}
+WSL_TASK = "M3.B2"
 JOURNEY = re.compile(r"zk_journey!\s*\{")
 META = re.compile(r'\b(id|milestone|platforms|tier)\s*=\s*"([^"]*)"')
 QUOTED_AC = re.compile(r'"(AC-[A-Z0-9]+-\d+)"')
@@ -104,6 +109,10 @@ def journey_tests(root: Path) -> list[dict]:
     return found
 
 
+def platforms_of(test: dict) -> set[str]:
+    return {p.strip() for p in test.get("platforms", "").split(",") if p.strip()}
+
+
 def lint(root: Path, current: int | None = None) -> tuple[list[str], list[str]]:
     """(problems, pending notes)."""
     problems: list[str] = []
@@ -161,7 +170,7 @@ def lint(root: Path, current: int | None = None) -> tuple[list[str], list[str]]:
         row = journeys[t["id"]]
         if not re.fullmatch(rf"e2e_{nn}_\w+", t["name"]):
             problems.append(f"journey: {t['where']}: `{t['name']}` must be named e2e_{nn}_<what>")
-        if set(p.strip() for p in t.get("platforms", "").split(",")) != row["platforms"]:
+        if not platforms_of(t) <= row["platforms"]:
             problems.append(f"journey: {t['where']}: `{t['name']}` platforms {t.get('platforms')!r}, §3.1 says "
                             f"{','.join(sorted(row['platforms']))}")
         if milestone(t.get("milestone", "")) not in row["milestones"]:
@@ -181,10 +190,10 @@ def lint(root: Path, current: int | None = None) -> tuple[list[str], list[str]]:
             continue
         mine_tasks = owners(roadmap, jid)
         done = [m for m in row["milestones"] if due(m, mine_tasks, ticked, current, every=True)]
-        wsl_only = row["platforms"] == {"wsl"}
-        if wsl_only and not ticked.get(WSL_RUNNER_TASK):
+        wsl_due = bool(ticked.get(WSL_TASK))
+        if row["platforms"] <= WSL_PLATFORMS and not wsl_due:
             if done:
-                pending.append(f"{jid} (WSL only) is due once {WSL_RUNNER_TASK} provides the self-hosted runner")
+                pending.append(f"{jid} (WSL only) is due once {WSL_TASK} (the WSL jobs) is ticked")
             continue
         if row["milestones"][0] not in done:
             continue
@@ -194,6 +203,12 @@ def lint(root: Path, current: int | None = None) -> tuple[list[str], list[str]]:
             continue
         if "fast" in row["tier"] and not any(t.get("tier") == "fast" for t in mine):
             problems.append(f"journey: {jid} runs {row['tier']!r} in §3.1 but has no fast test")
+        lacking = row["platforms"] - set().union(*map(platforms_of, mine))
+        later = lacking & WSL_PLATFORMS if not wsl_due else set()
+        if later:
+            pending.append(f"{jid}: its {', '.join(sorted(later))} test(s) are due once {WSL_TASK} is ticked")
+        if lacking - later:
+            problems.append(f"journey: {jid} (M{row['milestones'][0]}, reached) has no test for {sorted(lacking - later)}")
         missing = [a for a in table72.get(jid, []) if not any(a in t["acs"] for t in mine)]
         if not missing:
             continue
@@ -234,7 +249,7 @@ FIXTURE = {
     ),
     "docs/testing/E2E.md": (
         "### 3.1 Summary\n\n| ID | Journey | Processes | Platforms | Tier | Milestone |\n|---|---|---|---|---|---|\n"
-        "| E2E-03 | close | APP | L, W | fast | M1 |\n"
+        "| E2E-03 | close | APP | L, W, WSL | fast | M1 |\n"
         "| E2E-04 | crash | APP | L | fast (one crash) / full | M1 (step 1), M3 |\n"
         "| E2E-20 | wsl | APP | WSL | full | M1 |\n"
         "\n### 3.2 Journeys\n\n#### E2E-03 · close\n- **ACs:** AC-CORE-01, AC-TRAY-01.\n"
@@ -282,7 +297,9 @@ def selftest() -> int:
         if absent is not None and any(p.startswith(absent) for p in problems):
             failures.append(f"{absent!r} was reported before it is due (got {problems})")
         if expect is None and current is None and not any("E2E-20" in p for p in pending):
-            failures.append(f"the WSL-only journey was not pending before {WSL_RUNNER_TASK} (got {pending})")
+            failures.append(f"the WSL-only journey was not pending before {WSL_TASK} (got {pending})")
+        if expect is None and current is None and not any(p.startswith("E2E-03: its wsl test") for p in pending):
+            failures.append(f"E2E-03's WSL test was not pending before {WSL_TASK} (got {pending})")
         if expect is None and current is None and not any(p.startswith("E2E-04: 1 AC") for p in pending):
             failures.append(f"E2E-04's M3 part was not pending (got {pending})")
 
@@ -299,11 +316,12 @@ def selftest() -> int:
     j03 = "crates/zookeepr-testkit/tests/journeys/e2e_03.rs"
     run({j03: ('id = "E2E-03"', 'id = "E2E-09"')}, "journey: crates/zookeepr-testkit/tests/journeys/e2e_03.rs:1")
     run({j03: ("fn e2e_03_close", "fn e2e_3_close")}, "journey: crates/zookeepr-testkit/tests/journeys/e2e_03.rs:1: `e2e_3_close` must be named")
-    run({j03: ('platforms = "linux,windows"', 'platforms = "linux"')}, "journey: crates/zookeepr-testkit/tests/journeys/e2e_03.rs:1: `e2e_03_close` platforms")
+    run({j03: ('platforms = "linux,windows"', 'platforms = "linux"')}, "journey: E2E-03 (M1, reached) has no test for ['windows']")
+    run({j03: ('platforms = "linux,windows"', 'platforms = "linux,windows,wsl2"')}, "journey: crates/zookeepr-testkit/tests/journeys/e2e_03.rs:1: `e2e_03_close` platforms")
     run({j03: ('milestone = "M1"', 'milestone = "M2"')}, "journey: crates/zookeepr-testkit/tests/journeys/e2e_03.rs:1: `e2e_03_close` milestone")
     run({j03: ('tier = "fast"', 'tier = "full"')}, "journey: crates/zookeepr-testkit/tests/journeys/e2e_03.rs:1: `e2e_03_close` tier")
     run({j03: ('tier = "fast",\n    fn e2e_03_close', 'tier = "full",\n    fn e2e_03_close_full')}, "journey: E2E-03 runs 'fast'")
-    run({e2e: ("| E2E-03 | close | APP | L, W | fast | M1 |", "| E2E-03 | close | APP | L, W | full | M1 |")},
+    run({e2e: ("| E2E-03 | close | APP | L, W, WSL | fast | M1 |", "| E2E-03 | close | APP | L, W, WSL | full | M1 |")},
         "journey: crates/zookeepr-testkit/tests/journeys/e2e_03.rs:1: `e2e_03_close` is fast")
     run({j03: ("zk_journey!", "not_a_journey!")}, "journey: E2E-03 (M1, reached) has no e2e_03_* test")
     run({j03: ('&["AC-TRAY-01"]', '&["AC-TRAY-01", "AC-CORE-03"]')}, "journey-acs: crates/zookeepr-testkit/tests/journeys/e2e_03.rs:1: `e2e_03_close` tags ['AC-CORE-03']")
@@ -315,8 +333,9 @@ def selftest() -> int:
     run({"docs/ROADMAP.md": ("- [ ] **M2.X1** later\n", m3.replace("[ ] **M3.X4", "[x] **M3.X4"))}, acs04, current=3)
     run({"docs/ROADMAP.md": ("- [ ] **M2.X1** later\n", "- [ ] **M3.Y1** other\n")}, None, current=3, absent=acs04)
     run({"docs/ROADMAP.md": ("- [ ] **M2.X1** later\n", "- [x] **M3.Y1** other\n")}, acs04)
-    run({"docs/ROADMAP.md": ("- [ ] **M2.X1** later\n", f"- [x] **{WSL_RUNNER_TASK}** runner\n")},
-        "journey: E2E-20 (M1, reached) has no e2e_20_* test")
+    wsl_ticked = {"docs/ROADMAP.md": ("- [ ] **M2.X1** later\n", f"- [x] **{WSL_TASK}** WSL jobs\n")}
+    run(wsl_ticked, "journey: E2E-20 (M1, reached) has no e2e_20_* test")
+    run(wsl_ticked, "journey: E2E-03 (M1, reached) has no test for ['wsl']")
     for f in failures:
         print(f"e2e-coverage: selftest: {f}", file=sys.stderr)
     if failures:

@@ -53,6 +53,8 @@ pub mod sys_windows;
 pub mod usage;
 #[cfg(any(target_os = "linux", windows))]
 pub mod wire;
+#[cfg(windows)]
+pub mod wsl;
 
 use std::fmt::{Debug, Display};
 use std::path::PathBuf;

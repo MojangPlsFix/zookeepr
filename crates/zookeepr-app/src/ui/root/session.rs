@@ -324,6 +324,39 @@ impl RootView {
         }
     }
 
+    /// `env`'s link ended: a real distro's running state is asked first (one `wsl.exe -l --running -q`, off the UI
+    /// thread); a distro that stopped is drawn stopped and not booted again until a confirmed start, anything else
+    /// reconnects at its backoff time.
+    fn after_loss(&mut self, env: usize, cx: &mut Context<Self>) {
+        let Some(s) = self.session.as_mut() else { return };
+        let Some(launch) = s.envs[env].spec.launch.clone().filter(|l| l.deploy.is_some()) else {
+            self.schedule_retry(env, cx);
+            return;
+        };
+        let name = s.envs[env].spec.name.clone();
+        s.retry[env] = Some(cx.spawn(async move |this, cx| {
+            let running = cx
+                .background_executor()
+                .spawn(async move { launch.distro_running() })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if env_chooser::reconnects_after_loss(running) {
+                    this.schedule_retry(env, cx);
+                    return;
+                }
+                tracing::info!("{name} stopped; it starts again only when started from the app");
+                if cx.has_global::<AppConfig>() {
+                    cx.global_mut::<AppConfig>().set_distro_state(&name, EnvState::Stopped);
+                }
+                if let Some(s) = this.session.as_mut() {
+                    s.linked[env] = false;
+                }
+                this.refresh_rail(cx);
+                cx.notify();
+            });
+        }));
+    }
+
     /// Arms the reconnect of `env` at its backoff time; it runs with or without a window (tray-only).
     pub(super) fn schedule_retry(&mut self, env: usize, cx: &mut Context<Self>) {
         let now = self.now_ms(cx);
@@ -503,7 +536,7 @@ impl RootView {
                 let lost = s.pending.take_env(env);
                 // A stopped core is not restarted while the app quits.
                 if s.quit.is_none() {
-                    self.schedule_retry(env, cx);
+                    self.after_loss(env, cx);
                 }
                 if !lost.is_empty() {
                     self.drop_pending(lost, window, cx);

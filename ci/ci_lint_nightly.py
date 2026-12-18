@@ -6,7 +6,9 @@ ci/ci-lint.py with itself as `lint` (its err/steps_of/runs_on/job_runs/job_artif
                      ci/nextest-archive.sh bundles for 1 day; int-linux-full and e2e-linux-full: linux's pinned
                      container, `shard: [1, 2, 3, 4]`, `fail-fast: false`, ZOOKEEPR_TEST_SCALE=nightly, `--partition
                      hash:<shard>/4` (e2e: `--tier full`); int-windows-full/e2e-windows-full: windows-2025, nightly
-                     scale (e2e: `--tier full`); flake-hunt: `seed: [1..5]`, `e2e --tier fast --seed <seed>`;
+                     scale (e2e: `--tier full`); e2e-wsl: windows-2025, imports WSL1 distros (`ci/wsl/setup.ps1 …
+                     -Version 1`), runs `ci/nightly-run.sh <label> e2e-wsl` (never `--wsl2`), and build-linux builds its
+                     `test-bins-wsl` (`just e2e-build-wsl`); flake-hunt: `seed: [1..5]`, `e2e --tier fast --seed <seed>`;
                      systemd-linux: ubuntu-24.04 without a container, `loginctl enable-linger`,
                      ZOOKEEPR_REQUIRE_SYSTEMD=1; offline-guard runs ci/offline-run.sh; git-build builds exactly the
                      pins of ci/images/git/Dockerfile and git-matrix runs them plus `distro` with `just
@@ -59,7 +61,7 @@ def check_e2e_nightly(lint, root: Path, rel: str, doc, pins: dict) -> None:
         err("env NEXTEST_PROFILE must be `ci` (the JUnit report every run keeps)")
     need = ["plan", "build-linux", "build-windows", "int-linux-full", "e2e-linux-full", "flake-hunt", "systemd-linux",
             "offline-guard", "git-build", "git-matrix", "shell-build", "shell-matrix", "int-windows-full",
-            "e2e-windows-full", "report"]
+            "e2e-windows-full", "e2e-wsl", "report"]
     for name in need:
         if name not in jobs:
             err(f"job `{name}` is missing")
@@ -92,6 +94,15 @@ def check_e2e_nightly(lint, root: Path, rel: str, doc, pins: dict) -> None:
             err(f"{name} must set ZOOKEEPR_TEST_SCALE=nightly")
         if not re.search(rf"ci/nightly-run\.sh (?!--quarantined)\S+ {re.escape(cmd)}\s*$", lint.job_runs(job), re.M):
             err(f"{name} must run `ci/nightly-run.sh <label> {cmd}`")
+
+    wsl = jobs.get("e2e-wsl", {})
+    wruns = lint.job_runs(wsl)
+    if lint.runs_on(wsl) != "windows-2025" or not re.search(r"ci/wsl/setup\.ps1 .*-Version 1\b", wruns):
+        err("e2e-wsl must run on windows-2025 and import WSL1 distros (`ci/wsl/setup.ps1 … -Version 1`)")
+    if not re.search(r"ci/nightly-run\.sh (?!--quarantined)\S+ e2e-wsl\s*$", wruns, re.M) or "--wsl2" in wruns:
+        err("e2e-wsl must run `ci/nightly-run.sh <label> e2e-wsl` (the WSL1 tests, never --wsl2)")
+    if "just e2e-build-wsl" not in lint.job_runs(jobs.get("build-linux", {})):
+        err("build-linux must build e2e-wsl's musl binaries (`just e2e-build-wsl`)")
 
     hunt = jobs.get("flake-hunt", {})
     if matrix(hunt, "seed") != [1, 2, 3, 4, 5]:

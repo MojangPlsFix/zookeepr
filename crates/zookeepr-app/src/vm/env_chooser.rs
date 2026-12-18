@@ -202,6 +202,13 @@ pub fn connects(discovered: EnvState, started: bool) -> bool {
     discovered == EnvState::Connected || started
 }
 
+/// After a distro's bridge ended, whether the app reconnects: not when one running-state query (`running`, `None`
+/// when it failed) says the distro has stopped (`wsl --terminate`, a shutdown): it is then drawn stopped and boots
+/// only on a confirmed start, as at app start (D37, AC-STATE-06, AC-WSL-21).
+pub fn reconnects_after_loss(running: Option<bool>) -> bool {
+    running != Some(false)
+}
+
 /// The rail state of an environment from what discovery reported and its connection `phase`; `linked` is whether
 /// the app connects it ([`connects`]). Welcomed is connected; a linked one in any other phase is starting (its
 /// core connects, reconnects or waits for an update); otherwise discovery's state stands.
@@ -391,6 +398,22 @@ mod tests {
         assert_eq!(content(EnvState::Connected), Content::Live);
         assert_eq!(content(EnvState::Starting), Content::Cached);
         assert_eq!(content(EnvState::Stopped), Content::Cached);
+    }
+
+    #[test]
+    fn a_stopped_distro_is_not_reconnected_after_its_bridge_ends() {
+        assert!(
+            !reconnects_after_loss(Some(false)),
+            "a terminated distro is not booted by the reconnect"
+        );
+        assert!(
+            reconnects_after_loss(Some(true)),
+            "a lost core in a running distro reconnects"
+        );
+        assert!(
+            reconnects_after_loss(None),
+            "an unanswered query keeps the old behaviour"
+        );
     }
 
     #[test]
