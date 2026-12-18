@@ -114,7 +114,7 @@ zk_journey! {
         let side = WslSide::prepare(&inst, &distro, &[], &[]);
         let (mut app, _held, _repo) = app_in_distro(&inst, &distro, &side);
         let flood = side.path("test/flood.bin");
-        side.distro().sh(&format!("{} --ansi-mix 10M --seed 7 > {flood}", side.path("fakebin/zk-emit")));
+        side.distro().sh(&format!("{} --ansi-mix 10485760 --seed 7 > {flood}", side.path("fakebin/zk-emit")));
         live_shell(&mut app);
 
         j.step("10 MB through the WSL tab: the app keeps answering, and the tab takes input afterwards", &["AC-PERF-09"], || {

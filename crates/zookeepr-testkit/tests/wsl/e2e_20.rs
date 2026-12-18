@@ -109,16 +109,17 @@ zk_journey! {
             app.wait_within(json!({"path": "$.phase", "eq": "connected"}), Duration::from_secs(60));
         });
 
-        j.step("started, the skills page installs into the distro's home only", &["AC-SKILL-19"], || {
+        j.step("started, the skills page installs into the distro only", &["AC-SKILL-19"], || {
             app.action("skills.open");
             let action = format!("skills.row.action:{}:claude", distro.env_id());
             until(&mut app, "the distro's Install", |s| shows(s, &action).then_some(()));
             app.click(&action);
-            let stub = format!("{}/.claude/skills/zookeepr/SKILL.md", distro.home());
+            // An isolated ZOOKEEPR_HOME keeps the skill roots under the instance root (D52).
+            let stub = side.path("skills/claude/zookeepr/SKILL.md");
             wait_for("the stub in the distro", PATIENCE, || {
                 distro.exec(&format!("test -f {}", sh_quote(&stub)), false).status.success().then_some(())
             });
-            assert!(!inst.path("home/.claude/skills").exists(), "nothing written into the Windows home");
+            assert!(!inst.path("skills/claude/zookeepr").exists(), "nothing written for native");
             app.keys("escape");
         });
 
