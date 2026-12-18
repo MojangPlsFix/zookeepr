@@ -159,18 +159,11 @@ zk_journey! {
             echo_product(&mut app, 3, 19);
         });
 
-        j.step("without systemd the core runs in its own session, and core stop ends a re-sessioned child", &[
-            "AC-PTY-13",
-        ], || {
+        j.step("without systemd the core runs in its own session (setsid)", &[], || {
             let serve = side.pids("core serve");
             assert_eq!(serve.len(), 1, "{:?}", side.processes());
             let sid = side.distro().sh(&format!("ps -o sid= -p {}", serve[0]));
-            assert_eq!(sid.trim(), serve[0].to_string(), "the core leads its session (setsid)");
-            side.ok(&["terminal", "new", "--cwd", &repo, "--", "setsid", "sleep", "600"]);
-            let sleeping = || side.processes().iter().any(|(_, c)| c.starts_with("sleep 600"));
-            wait_for("the re-sessioned sleep", PATIENCE, || sleeping().then_some(()));
-            side.ok(&["core", "stop"]);
-            wait_for("the re-sessioned sleep gone with its core", PATIENCE, || (!sleeping()).then_some(()));
+            assert_eq!(sid.trim(), serve[0].to_string(), "the core leads its session");
             app.kill();
         });
 
@@ -276,6 +269,17 @@ zk_journey! {
             let serve = side.pids("core serve");
             let cgroup = distro.sh(&format!("cat /proc/{}/cgroup", serve.first().must("core serve")));
             assert!(cgroup.contains(&unit), "the core runs in its unit: {cgroup}");
+        });
+
+        j.step("core stop ends a re-sessioned child: the unit takes its whole cgroup", &["AC-PTY-13"], || {
+            let repo = distro_repo(&side, "lib");
+            side.ok(&["project", "add", &repo]);
+            side.ok(&["terminal", "new", "--cwd", &repo, "--", "setsid", "sleep", "600"]);
+            let sleeping = || side.processes().iter().any(|(_, c)| c.starts_with("sleep 600"));
+            wait_for("the re-sessioned sleep", PATIENCE, || sleeping().then_some(()));
+            app.kill();
+            side.ok(&["core", "stop"]);
+            wait_for("the re-sessioned sleep gone with its core", PATIENCE, || (!sleeping()).then_some(()));
         });
 
         j.step("the socket is not under /mnt/wslg", &["AC-ENV-05"], || {
