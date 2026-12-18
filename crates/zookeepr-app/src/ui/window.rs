@@ -655,5 +655,4 @@ fn second_launch() -> ! {
 }
 
 #[cfg(test)]
-#[path = "window_tests.rs"]
 mod tests;
