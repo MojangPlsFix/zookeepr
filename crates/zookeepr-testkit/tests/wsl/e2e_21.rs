@@ -46,13 +46,14 @@ zk_journey! {
         let side = WslSide::prepare(&inst, &distro, &["claude"], &[]);
         side.fake_plan(HOLD_PLAN.0, &[("hold.zkfake", HOLD_PLAN.1)]);
         deployed_and_stopped(&inst, &distro, &side);
-        let home = distro.home();
         let mut agent = String::new();
 
         j.step("headless spawn in a stopped distro: durable once its one keeper runs; a second keeper is refused", &[
             "AC-WSL-37", "AC-WSL-38", "AC-WSL-40",
         ], || {
-            let spawned = side.ok(&["agent", "spawn", "claude", "--cwd", &home]);
+            let repo = distro_repo(&side, "lib");
+            side.ok(&["project", "add", &repo]);
+            let spawned = side.ok(&["agent", "spawn", "claude", "--cwd", &repo]);
             assert_eq!(spawned["persistence"], "durable", "{spawned:#}");
             agent = spawned["terminal"]["id"].as_str().must("terminal id").to_owned();
             let running = keepers(&side);
@@ -118,8 +119,9 @@ zk_journey! {
         let side = WslSide::prepare(&inst, &distro, &["claude"], &[]);
         side.fake_plan(HOLD_PLAN.0, &[("hold.zkfake", HOLD_PLAN.1)]);
         deployed_and_stopped(&inst, &distro, &side);
-        let home = distro.home();
-        let spawned = side.ok(&["agent", "spawn", "claude", "--cwd", &home]);
+        let repo = distro_repo(&side, "lib");
+        side.ok(&["project", "add", &repo]);
+        let spawned = side.ok(&["agent", "spawn", "claude", "--cwd", &repo]);
         let agent = spawned["terminal"]["id"].as_str().must("terminal id").to_owned();
         let serve = side.pids("core serve");
 

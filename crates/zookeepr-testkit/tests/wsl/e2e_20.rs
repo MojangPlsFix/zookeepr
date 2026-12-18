@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use serde_json::json;
 use zookeepr_testkit::wsl::{Distro, WslSide};
-use zookeepr_testkit::{Must, PATIENCE, sh_quote, wait_for, zk_journey};
+use zookeepr_testkit::{GitFixture, Must, PATIENCE, sh_quote, wait_for, zk_journey};
 
 use crate::app_steps::{connected, copy, shows};
 use crate::env_steps::{echo_product, live_shell, open_worktree, screen_has, select_env};
@@ -40,7 +40,7 @@ fn main_worktree_of(side: &WslSide, path: &str) -> String {
 zk_journey! {
     id = "E2E-20", milestone = "M3", platforms = "wsl", tier = "full",
     fn e2e_20_deploy_bridge_full(j) {
-        let inst = j.instance(|b| b);
+        let inst = j.instance(|b| b.git_fixture());
         let distro = Distro::main();
         let side = WslSide::prepare(&inst, &distro, &[], &[]);
         let bundle = zookeepr_testkit::wsl::linux_path(&inst.path("install/linux/zookeepr"));
