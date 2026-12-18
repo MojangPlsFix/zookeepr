@@ -622,3 +622,34 @@ fn session_titles_drop_the_spinner_glyph() {
     let all = sessions(&[env.lists()]);
     assert_eq!(all[0].title, "Ask tool questions…");
 }
+
+/// The minute tick redraws only when a drawn age moves: an agent's `2m` → `3m` or `1h` → `2h`, never a shell's
+/// time, which no list draws (AC-BUD-02: a focused window of quiet shells draws nothing).
+#[test]
+fn ages_move_only_with_an_agent_age() {
+    let ub = ubuntu();
+    let all = sessions(&[ub.lists()]);
+    assert!(ages_move(&all, NOW, NOW + MIN), "t_plan, blocked 2 min ago, reads 3m");
+    assert!(!ages_move(&all, NOW, NOW + MIN - 1), "every age still reads the same");
+
+    let mut shell = tab("native", "t_sh", "/w", "zsh", None, None);
+    shell.last_active_ms = Some(NOW - 5 * MIN);
+    let agent = tab("native", "t_a", "/w", "claude", Some("claude"), Some(("idle", 90, "")));
+    let env = |terminals| Env {
+        id: "native",
+        label: "Native",
+        stale: false,
+        projects: Vec::new(),
+        worktrees: Vec::new(),
+        terminals,
+    };
+    let shells = env(vec![shell.clone()]);
+    let shells = sessions(&[shells.lists()]);
+    assert_eq!(shells[0].age(NOW + MIN).as_deref(), Some("6m"), "a shell has a time");
+    assert!(!ages_move(&shells, NOW, NOW + MIN), "no list draws it");
+
+    let both = env(vec![shell, agent]);
+    let both = sessions(&[both.lists()]);
+    assert!(!ages_move(&both, NOW, NOW + MIN), "the agent reads 1h before and after");
+    assert!(ages_move(&both, NOW + 29 * MIN, NOW + 30 * MIN), "1h → 2h");
+}

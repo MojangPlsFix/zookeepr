@@ -359,6 +359,27 @@ pub fn discover_app() -> Vec<rail::Distro> {
     Vec::new()
 }
 
+/// Whether distro `name` runs, from one `wsl.exe -l --running -q` (never boots it); `None` when that fails or off
+/// Windows. Asked when a distro's bridge ended (D37: an event, not a poll), so a terminated distro is not booted again
+/// by the reconnect.
+pub fn distro_running(name: &str) -> Option<bool> {
+    #[cfg(windows)]
+    {
+        distro_running_on(&SystemHost, name)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = name;
+        None
+    }
+}
+
+/// [`distro_running`] against `host`: one `list_running`, `None` when it fails.
+pub fn distro_running_on(host: &impl WslHost, name: &str) -> Option<bool> {
+    let bytes = host.list_running().ok()?;
+    Some(parse_list_quiet(&bytes).iter().any(|n| same_name(n, name)))
+}
+
 /// Queries running state with exactly one `wsl.exe -l --running -q` (none when there is nothing to
 /// classify). On failure every distro becomes Unknown and the error is returned for logging.
 pub fn refresh_running(host: &impl WslHost, distros: &mut [Distro]) -> Result<(), String> {

@@ -17,7 +17,7 @@ use zookeepr_app::ui::{
     window::AppConfig,
 };
 
-mod glyphs;
+pub(crate) mod glyphs;
 mod motion;
 mod seen;
 

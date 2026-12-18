@@ -52,10 +52,13 @@ Rules:
                          musl-linux, and every Linux job ends with `ci/budget.sh linux 600`; test-policy: ubuntu-24.04, runs
                          ci/test-policy.py, `just boundary-check` and `just no-test-hooks`; no job in any workflow names a
                          self-hosted runner
-  changes-gate           (#9) `changes` runs ci/changes.sh and exports `code`; every job whose `if` is
+  changes-gate           (#9) `changes` runs ci/changes.sh and exports `code` and `wsl`; every job whose `if` is
                          `needs.changes.outputs.code == 'true'` needs `changes`, and exactly those jobs are ci-passed's
-                         SKIPPABLE (accepted as skipped only when CODE is false); deny, test-policy and the mutants jobs are
-                         never gated; test-policy runs under `!cancelled()` and needs `changes` successful
+                         SKIPPABLE (accepted as skipped only when CODE is false); `e2e-wsl` is the one job gated with
+                         `needs.changes.outputs.wsl == 'true'` (ci-passed's WSL_SKIPPABLE, accepted as skipped only when WSL
+                         is not true), runs on windows-2025, imports its distros with `ci/wsl/setup.ps1 … -Version 1` and
+                         runs `ci/run-archived.sh test-bins e2e-wsl` (never `--wsl2`); deny, test-policy and the mutants jobs
+                         are never gated; test-policy runs under `!cancelled()` and needs `changes` successful
   ui-suite               (M1.U0, ui/TEST-PLAN.md §7) ui-linux: ubuntu-24.04, linux's pinned container, runs `just ui-soft-vk`
                          (lavapipe, adapter asserted); ui-windows: windows-2025, runs `just ui-test` with
                          `ZOOKEEPR_TEST_UI_BACKEND: no-gpu`; both end with `ci/budget.sh <job> <limit> …` and upload
@@ -325,15 +328,25 @@ def check_changes_gate(rel: str, jobs: dict) -> None:
         return
     if not re.search(r"^\s*ci/changes\.sh HEAD\^1 HEAD\s*$", job_runs(changes), re.M):
         err(rule, f"{rel}: job `changes` must run `ci/changes.sh HEAD^1 HEAD` on pull requests")
-    if "steps.changes.outputs.code" not in str((changes.get("outputs") or {}).get("code")):
-        err(rule, f"{rel}: job `changes` must export `code` from its `changes` step")
+    for output in ("code", "wsl"):
+        if f"steps.changes.outputs.{output}" not in str((changes.get("outputs") or {}).get(output)):
+            err(rule, f"{rel}: job `changes` must export `{output}` from its `changes` step")
     gated = [n for n, j in jobs.items() if str(j.get("if", "")).strip() == "needs.changes.outputs.code == 'true'"]
-    for name in gated:
+    wsl_gated = [n for n, j in jobs.items() if str(j.get("if", "")).strip() == "needs.changes.outputs.wsl == 'true'"]
+    if wsl_gated != ["e2e-wsl"]:
+        err(rule, f"{rel}: exactly job `e2e-wsl` is gated with `if: needs.changes.outputs.wsl == 'true'`, found {wsl_gated}")
+    for name in gated + wsl_gated:
         if "changes" not in needs_list(jobs[name]):
-            err(rule, f"{rel}: job `{name}` tests `needs.changes.outputs.code` but does not need `changes`")
+            err(rule, f"{rel}: job `{name}` tests `needs.changes.outputs` but does not need `changes`")
     for name, job in jobs.items():
-        if name not in gated and name != "test-policy" and "needs.changes" in str(job.get("if", "")):
+        if name not in gated + wsl_gated and name != "test-policy" and "needs.changes" in str(job.get("if", "")):
             err(rule, f"{rel}: job `{name}` must be gated with exactly `if: needs.changes.outputs.code == 'true'`")
+    wsl_job = jobs.get("e2e-wsl", {})
+    wruns = job_runs(wsl_job)
+    if runs_on(wsl_job) != "windows-2025" or not re.search(r"ci/wsl/setup\.ps1 .*-Version 1\b", wruns):
+        err(rule, f"{rel}: e2e-wsl must run on windows-2025 and import WSL1 distros (`ci/wsl/setup.ps1 … -Version 1`)")
+    if "ci/run-archived.sh test-bins e2e-wsl" not in wruns or "--wsl2" in wruns:
+        err(rule, f"{rel}: e2e-wsl must run `ci/run-archived.sh test-bins e2e-wsl` (the WSL1 tests, never --wsl2)")
     for name in ("deny", "changes", "test-policy", "mutants-pr-checks", "mutants-pr-plan", "mutants-pr-shard", "mutants-pr"):
         if name in gated:
             err(rule, f"{rel}: job `{name}` runs on every change; it must not be gated on `changes`")
@@ -355,6 +368,10 @@ def check_changes_gate(rel: str, jobs: dict) -> None:
         err(rule, f"{rel}: ci-passed SKIPPABLE {sorted(skippable)} != the jobs gated on `changes` {sorted(gated)}")
     if "needs.changes.outputs.code" not in str(env.get("CODE")) or "$CODE == false" not in str(step.get("run", "")):
         err(rule, f"{rel}: ci-passed must accept a SKIPPABLE skip only when CODE (needs.changes.outputs.code) is false")
+    if sorted(str(env.get("WSL_SKIPPABLE", "")).split()) != sorted(wsl_gated):
+        err(rule, f"{rel}: ci-passed WSL_SKIPPABLE must be the jobs gated on `needs.changes.outputs.wsl` {sorted(wsl_gated)}")
+    if "needs.changes.outputs.wsl" not in str(env.get("WSL")) or "$WSL != true" not in str(step.get("run", "")):
+        err(rule, f"{rel}: ci-passed must accept a WSL_SKIPPABLE skip only when WSL (needs.changes.outputs.wsl) is not true")
 
 
 def check_mutants_pr(rel: str, jobs: dict) -> None:

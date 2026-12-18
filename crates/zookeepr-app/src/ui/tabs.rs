@@ -13,8 +13,9 @@
 //! zoomed size, so the tab widths follow within their limits. Icons and spacing stay.
 //!
 //! Keyboard (AC-A11Y-04, FIXTURES §7.2.1): the tabs are one Tab stop with roving focus (←/→, `Home`, `End`;
-//! `Enter`/`Space` activates), then `+` and the caption buttons, each with the 1 px ring while focused. Only the
-//! keyboard focuses them: a press leaves focus where it was ([`keep_focus`]).
+//! `Enter`/`Space` activates), then `+`, the terminal zoom label (while the zoom is not 100 %) and the caption
+//! buttons, each with the 1 px ring while focused. Only the keyboard focuses them: a press leaves focus where it
+//! was ([`keep_focus`]).
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
@@ -25,6 +26,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 
+use crate::ui::theme::Hairlines as _;
 use crate::{
     icons::Icon,
     ui::{
@@ -47,10 +49,13 @@ use crate::{
             StripInput, StripLayout, TAB_GAP, TAB_PADDING_X, TITLE_SIZE, TOOLTIP_CLOSE_TAB, TOOLTIP_NEW_TAB,
             TOOLTIP_SHOW_PANEL, TabRequests, TabStrip, label_width,
         },
+        zoom_indicator,
     },
 };
 
 pub use crate::vm::tabs::TabsEvent;
+
+mod zoom_label;
 
 /// Tooltip text (`type.roles.secondary` size) and padding (spacing scale 4/8), as the rail's.
 const TOOLTIP_SIZE: f32 = 12.0;
@@ -115,14 +120,14 @@ fn glyph(asset: Icon, size: f32, color: Color) -> gpui::Div {
 
 /// The ring of a focused strip button (`+`, the caption buttons): the R3 inset `muted` loop, ending above the
 /// strip's bottom hairline, which paints over the buttons (AC-A11Y-04).
-fn strip_ring() -> gpui::Div {
+fn strip_ring(window: &Window) -> gpui::Div {
     div()
         .absolute()
         .top_0()
         .left_0()
         .right_0()
-        .bottom(px(HAIRLINE))
-        .border(px(theme::FOCUS_OUTLINE))
+        .bottom(theme::hairline(window))
+        .border(theme::hairline(window))
         .border_color(theme::MUTED)
 }
 
@@ -157,6 +162,9 @@ pub struct Tabs {
     add_focus: FocusHandle,
     show_panel_focus: FocusHandle,
     caption_focus: [FocusHandle; 3],
+    /// The terminal zoom level; the label shows while it is not 100 % (`vm::zoom_indicator`).
+    zoom: ZoomStep,
+    zoom_focus: FocusHandle,
 }
 
 impl EventEmitter<TabsEvent> for Tabs {}
@@ -173,7 +181,22 @@ impl Tabs {
             add_focus: after(cx),
             show_panel_focus: cx.focus_handle().tab_stop(true),
             caption_focus: [after(cx), after(cx), after(cx)],
+            zoom: ZoomStep::DEFAULT,
+            zoom_focus: after(cx),
         }
+    }
+
+    /// The terminal zoom level changed (or is first known): the label follows it.
+    pub fn set_zoom(&mut self, zoom: ZoomStep, cx: &mut Context<Self>) {
+        if self.zoom != zoom {
+            self.zoom = zoom;
+            cx.notify();
+        }
+    }
+
+    /// Whether the zoom label holds keyboard focus.
+    pub fn zoom_focused(&self, window: &Window) -> bool {
+        self.zoom_focus.is_focused(window)
     }
 
     /// The tab holding keyboard focus.
@@ -343,8 +366,6 @@ impl Tabs {
             .flex_row()
             .items_center()
             .pl(px(TAB_PADDING_X))
-            .border_r_1()
-            .border_color(if ring { theme::MUTED } else { theme::LINE })
             .when(tab.active, |d| {
                 // The active tab is boxed: `bg` over the strip's bottom hairline and a left hairline over the
                 // previous tab's right one (the mockup's `margin-left: -1px`).
@@ -352,8 +373,8 @@ impl Tabs {
                     div()
                         .absolute()
                         .top_0()
-                        .left(px(-HAIRLINE))
-                        .w(px(HAIRLINE))
+                        .left(-theme::hairline(window))
+                        .w(theme::hairline(window))
                         .h_full()
                         .bg(theme::LINE),
                 )
@@ -386,22 +407,27 @@ impl Tabs {
                     .min_w(px(HOVER_PADDING_MIN))
                     .h_full(),
             )
-            // The ring's right side is the tab's own right hairline turned `muted` (borders paint over children),
-            // so the focused tab shows one loop and no hairline beside it (AC-A11Y-05).
+            // The ring's right side is the tab's own right hairline turned `muted`, so the focused tab shows one loop
+            // and no hairline beside it (AC-A11Y-05).
             .when(ring, |d| {
                 d.child(
                     div()
                         .absolute()
                         .top_0()
                         .left_0()
-                        .w(px(span.w - HAIRLINE))
+                        .w(px(span.w) - theme::hairline(window))
                         .h_full()
-                        .border_t(px(theme::FOCUS_OUTLINE))
-                        .border_l(px(theme::FOCUS_OUTLINE))
-                        .border_b(px(theme::FOCUS_OUTLINE))
+                        .border_t(theme::hairline(window))
+                        .border_l(theme::hairline(window))
+                        .border_b(theme::hairline(window))
                         .border_color(theme::MUTED),
                 )
             })
+            .hairlines(
+                theme::Sides::RIGHT,
+                if ring { theme::MUTED } else { theme::LINE },
+                window,
+            )
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                 this.tab_key(&key_id, event, window, cx);
             }))
@@ -431,20 +457,19 @@ impl Tabs {
         ui_focus_id(keep_focus(el), element_id, focused).into_any_element()
     }
 
-    /// A focusable icon button of the strip: the accessible name from its tooltip, `ring` while focused,
-    /// `Enter`/`Space` and clicks run `press`.
+    /// A focusable button of the strip: the accessible `name`, `ring` while focused, `Enter`/`Space` and clicks run
+    /// `press`.
     #[allow(clippy::too_many_arguments)]
     fn button(
         el: gpui::Stateful<gpui::Div>,
         id: &'static str,
-        tooltip: &str,
+        name: Name<'_>,
         handle: &FocusHandle,
-        ring: fn() -> gpui::Div,
+        ring: fn(&Window) -> gpui::Div,
         window: &Window,
         press: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let name = Name::of(tooltip);
         let focused = handle.is_focused(window);
         let press = Rc::new(press);
         let click = press.clone();
@@ -454,7 +479,7 @@ impl Tabs {
             .when_some(name.chord, |d, chord| d.aria_keyshortcuts(chord.to_string()))
             .track_focus(handle)
             .relative()
-            .when(focused && window.last_input_was_keyboard(), |d| d.child(ring()))
+            .when(focused && window.last_input_was_keyboard(), |d| d.child(ring(window)))
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                 if activates(&event.keystroke.key, !event.keystroke.modifiers.modified()) {
                     cx.stop_propagation();
@@ -470,32 +495,36 @@ impl Tabs {
     }
 
     /// `tabs.worktree`: the show-panel tool (`tabs.show_panel`) and the worktree name, while the panel is collapsed
-    /// (AC-TABS-17); it ends above the strip's bottom hairline, as the disconnected root draws it.
+    /// (AC-TABS-17); it ends above the strip's bottom hairline, as the disconnected root draws it. Without room for
+    /// the panel there is no tool (AC-TABS-27), and in a narrow strip the name is cut at its span.
     fn label(&self, text: &str, zoom: ZoomStep, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let toggle = glyph(Icon::PanelToggle, HARNESS_ICON, theme::MUTED);
-        let show_panel = Self::button(
-            div()
-                .id("tabs.show_panel")
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .w(px(COLLAPSED_TOGGLE_WIDTH))
-                .h_full()
-                .hover(|s| s.bg(theme::FILL_HOVER))
-                .child(toggle)
-                .tooltip(|_, cx| tooltip(TOOLTIP_SHOW_PANEL, cx)),
-            "tabs.show_panel",
-            TOOLTIP_SHOW_PANEL,
-            &self.show_panel_focus,
-            // The label already ends above the hairline.
-            theme::focus_ring,
-            window,
-            |_, _, cx| cx.emit(TabsEvent::ShowPanel),
-            cx,
-        );
+        let show_panel = self.model.panel_toggle().then(|| {
+            Self::button(
+                div()
+                    .id("tabs.show_panel")
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .w(px(COLLAPSED_TOGGLE_WIDTH))
+                    .h_full()
+                    .hover(|s| s.bg(theme::FILL_HOVER))
+                    .child(toggle)
+                    .tooltip(|_, cx| tooltip(TOOLTIP_SHOW_PANEL, cx)),
+                "tabs.show_panel",
+                Name::of(TOOLTIP_SHOW_PANEL),
+                &self.show_panel_focus,
+                // The label already ends above the hairline.
+                theme::focus_ring,
+                window,
+                |_, _, cx| cx.emit(TabsEvent::ShowPanel),
+                cx,
+            )
+        });
         ui_id(
             div()
+                .relative()
                 .w_full()
                 .h(px(zoom.scaled(HEIGHT) - HAIRLINE))
                 .flex()
@@ -504,9 +533,8 @@ impl Tabs {
                 .gap(px(COLLAPSED_LABEL_GAP))
                 .pl(px(COLLAPSED_LABEL_PADDING_LEFT))
                 .pr(px(COLLAPSED_LABEL_PADDING_RIGHT))
-                .border_r_1()
-                .border_color(theme::LINE)
-                .child(show_panel)
+                .overflow_hidden()
+                .children(show_panel)
                 .child(
                     div()
                         .flex_none()
@@ -515,7 +543,8 @@ impl Tabs {
                         .text_size(px(zoom.scaled(TITLE_SIZE)))
                         .text_color(theme::MUTED)
                         .child(text.to_string()),
-                ),
+                )
+                .hairlines(theme::Sides::RIGHT, theme::LINE, window),
             "tabs.worktree",
         )
         .into_any_element()
@@ -537,17 +566,22 @@ impl Render for Tabs {
         let label_w = self
             .model
             .label()
-            .map(|text| label_width(text_width(window, text, title_size)));
+            .map(|text| label_width(text_width(window, text, title_size), self.model.panel_toggle()));
+        let zoom_text = zoom_indicator::label(self.zoom);
+        let zoom_w = zoom_text
+            .as_deref()
+            .map(|text| zoom_indicator::label_width(text_width(window, text, title_size)));
         for tab in self.model.tabs() {
             if !self.focus.contains_key(&tab.id) {
                 self.focus.insert(tab.id.clone(), cx.focus_handle());
             }
         }
         let focused = self.focused_tab(window);
-        let input = match &focused {
+        let mut input = match &focused {
             Some(id) => self.model.layout_input_revealing(label_w, id),
             None => self.model.layout_input(label_w),
         };
+        input.zoom_width = zoom_w;
         let chrome = self.model.chrome();
         let ids = self.drawn_ids();
         let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
@@ -576,7 +610,7 @@ impl Render for Tabs {
                     .hover(|s| s.bg(theme::FILL_HOVER))
                     .tooltip(|_, cx| tooltip(TOOLTIP_NEW_TAB, cx)),
                 "tabs.add",
-                TOOLTIP_NEW_TAB,
+                Name::of(TOOLTIP_NEW_TAB),
                 &self.add_focus,
                 strip_ring,
                 window,
@@ -584,6 +618,7 @@ impl Render for Tabs {
                 cx,
             )
         });
+        let zoom_label = zoom_text.map(|text| self.zoom_label(&text, height, title_size, window, cx));
         let drag = ui_id(self.caption.region(div().size_full(), chrome), "tabs.drag").into_any_element();
         let caption: Vec<AnyElement> = if chrome.caption_buttons() {
             let tooltips = TabStrip::caption_tooltips();
@@ -608,7 +643,9 @@ impl Render for Tabs {
                 .aria_label(name)
                 .track_focus(&handle)
                 .relative()
-                .when(focused && window.last_input_was_keyboard(), |d| d.child(strip_ring()))
+                .when(focused && window.last_input_was_keyboard(), |d| {
+                    d.child(strip_ring(window))
+                })
                 // The keyboard presses the button as the pointer does (Windows hit-tests the pointer, so the
                 // element has no click of its own there).
                 .on_key_down(cx.listener(move |_, event: &KeyDownEvent, window, cx| {
@@ -638,6 +675,7 @@ impl Render for Tabs {
 
         let frame = self.frame.clone();
         let content = input.content;
+        let hairline = theme::hairline(window);
         let strip = container_query(move |size, _, _| {
             let mut frame = frame.borrow_mut();
             let layout = input.layout(f32::from(size.width), &mut frame.scroll);
@@ -675,6 +713,7 @@ impl Render for Tabs {
                 .size_full()
                 .child(place(layout.drag, drag))
                 .children(add.map(|add| place(layout.add, add)))
+                .children(layout.zoom.zip(zoom_label).map(|(span, el)| place(span, el)))
                 .children(
                     layout
                         .caption
@@ -689,7 +728,7 @@ impl Render for Tabs {
                         .left_0()
                         .bottom_0()
                         .w_full()
-                        .h(px(HAIRLINE))
+                        .h(hairline)
                         .bg(theme::LINE),
                 )
                 // The label (left of the tabs, clear of the hairline) before the tabs: Tab reaches its button
@@ -744,7 +783,7 @@ pub(crate) fn note_tooltip(tip: Tooltip, cx: &mut App) -> gpui::AnyView {
 struct StripTooltip(Tooltip);
 
 impl Render for StripTooltip {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let title = StyledText::new(self.0.title.clone()).with_highlights(self.0.chord().map(|range| {
             (
                 range,
@@ -760,9 +799,8 @@ impl Render for StripTooltip {
                 .flex_col()
                 .px(px(8.0))
                 .py(px(4.0))
+                .relative()
                 .bg(theme::BG)
-                .border_1()
-                .border_color(theme::LINE_STRONG)
                 .rounded(px(theme::RADIUS_MAX))
                 .font(ui_font(400))
                 .text_size(UiZoom::px(cx, TOOLTIP_SIZE))
@@ -773,7 +811,8 @@ impl Render for StripTooltip {
                         .note
                         .clone()
                         .map(|note| div().text_color(theme::MUTED).child(note)),
-                ),
+                )
+                .hairline_frame(theme::LINE_STRONG, window),
             "tooltip",
         )
     }

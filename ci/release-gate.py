@@ -11,10 +11,12 @@ Both gates judge the nightly run of the tagged commit SHA (`gh`, GH_TOKEN and GH
     its run watched. Only `schedule` and `workflow_dispatch` runs count.
   - e2e: a run qualifies when every group of REQUIRED_E2E has jobs and all of them succeeded (a matrix group is its
     jobs `<group> (<shard>)`). A group with no job, or only skipped or cancelled jobs, has no verdict and fails the
-    gate by name. On a pre-release only, `e2e-wsl` with no verdict is waived (the self-hosted WSL runner of M3.B2 may
-    not exist yet): the gate passes with a warning and the release notes say so; a failed `e2e-wsl` still fails, and
-    the Linux and Windows groups are never waived. Writes DIR/e2e-report.md (the gate result over the nightly's report)
-    and DIR/notes-e2e.md (its "Test report" section of the release body, within GitHub's body limit).
+    gate by name; no group is ever waived (`e2e-wsl` is the WSL1 job on GitHub's runner, DECISIONS 2026-12-17). The
+    WSL2-only tests run on the user's PC (`just win-e2e-wsl2`), whose result is the git note WSL2_NOTES of SHA
+    (fetched from origin): a stable tag needs a `pass` record of SHA, a pre-release without one passes with a warning
+    in its release notes, and a `fail` record (or one of another commit) fails every tag. Writes DIR/e2e-report.md
+    (the gate result over the nightly's report) and DIR/notes-e2e.md (its "Test report" section of the release body,
+    within GitHub's body limit).
   - mutants: a run qualifies when its artifacts hold every `mutants-shard-k` (the shard count is read from the
     nightly workflow). They are downloaded to DIR/shards; ci/mutants-report.sh, the one place the 90 % threshold
     lives, judges them in the next step of the job.
@@ -32,7 +34,8 @@ ROOT = Path(__file__).resolve().parent.parent
 E2E_WORKFLOW = "e2e-nightly.yml"
 MUTANTS_WORKFLOW = "mutants-nightly.yml"
 REQUIRED_E2E = ("e2e-linux-full", "e2e-windows-full", "e2e-wsl")
-WAIVABLE_E2E = "e2e-wsl"
+# The local WSL2 run's record (ci/win.sh wsl2-record): JSON with `commit` and `result` (`pass` | `fail`).
+WSL2_NOTES = "refs/notes/e2e-wsl2"
 EVENTS = ("schedule", "workflow_dispatch")
 # GitHub caps a release body at 125 000 characters; the changelog section and the install notes take the rest.
 NOTES_LIMIT = 100_000
@@ -63,19 +66,35 @@ def group_state(jobs: list, group: str) -> tuple[str, str]:
     return "green", f"{len(mine)} job(s) succeeded"
 
 
-def judge_e2e(jobs: list, prerelease: bool) -> dict:
-    """{"ok", "groups": {name: (state, detail)}, "waived": [name], "problems": [str]} for one nightly run's jobs."""
-    groups, waived, problems = {}, [], []
+def judge_e2e(jobs: list) -> dict:
+    """{"ok", "groups": {name: (state, detail)}, "problems": [str]} for one nightly run's jobs."""
+    groups, problems = {}, []
     for group in REQUIRED_E2E:
         state, detail = group_state(jobs, group)
         groups[group] = (state, detail)
-        if state == "green":
-            continue
-        if state == "none" and prerelease and group == WAIVABLE_E2E:
-            waived.append(group)
-            continue
-        problems.append(f"{group}: {detail}")
-    return {"ok": not problems, "groups": groups, "waived": waived, "problems": problems}
+        if state != "green":
+            problems.append(f"{group}: {detail}")
+    return {"ok": not problems, "groups": groups, "problems": problems}
+
+
+def judge_wsl2(note: str | None, sha: str, prerelease: bool) -> dict:
+    """{"ok", "state", "detail"} of the WSL2 record `note` (the text of SHA's WSL2_NOTES note, None without one)."""
+    if note is None:
+        if prerelease:
+            return {"ok": True, "state": "waived", "detail": "no WSL2 record for this commit (pre-release)"}
+        return {"ok": False, "state": "none", "detail": f"no WSL2 record ({WSL2_NOTES}) for this commit: run "
+                                                      "`just win-e2e-wsl2` on it and push the note"}
+    try:
+        record = json.loads(note)
+    except ValueError:
+        record = None
+    if not isinstance(record, dict):
+        return {"ok": False, "state": "red", "detail": "the WSL2 record is not a JSON object"}
+    if record.get("commit") != sha:
+        return {"ok": False, "state": "red", "detail": f"the WSL2 record names commit {record.get('commit')!r}"}
+    if record.get("result") != "pass":
+        return {"ok": False, "state": "red", "detail": f"the WSL2 run failed ({record.get('finished', '?')})"}
+    return {"ok": True, "state": "green", "detail": f"passed {record.get('finished', '?')} on {record.get('host', '?')}"}
 
 
 def eligible(runs: list, sha: str) -> list:
@@ -113,22 +132,23 @@ def truncate_report(text: str, limit: int, link: str) -> str:
     return (cut[:nl] if nl > 0 else cut) + tail
 
 
-def e2e_header(sha: str, run: dict, verdict: dict, prerelease: bool) -> str:
-    rows = "\n".join(f"| `{g}` | {'waived (no verdict)' if g in verdict['waived'] else s} | {d} |"
-                     for g, (s, d) in verdict["groups"].items())
-    out = [f"## e2e-gate: {'passed' if verdict['ok'] else 'FAILED'}", "",
+def e2e_header(sha: str, run: dict, verdict: dict, wsl2: dict, prerelease: bool) -> str:
+    rows = [f"| `{g}` | {s} | {d} |" for g, (s, d) in verdict["groups"].items()]
+    rows.append(f"| WSL2 record (`just win-e2e-wsl2`) | {wsl2['state']} | {wsl2['detail']} |")
+    ok = verdict["ok"] and wsl2["ok"]
+    out = [f"## e2e-gate: {'passed' if ok else 'FAILED'}", "",
            f"Commit `{sha}`, nightly run {run.get('url', run.get('databaseId'))} "
            f"({'pre-release' if prerelease else 'release'}).", "",
-           "| Group | Result | Detail |", "|---|---|---|", rows, ""]
-    for g in verdict["waived"]:
-        out += [f"**WARNING: `{g}` was not run for this commit.** " + wsl_note(), ""]
+           "| Group | Result | Detail |", "|---|---|---|", *rows, ""]
+    if wsl2["state"] == "waived":
+        out += ["**WARNING: the WSL2-only tests were not run for this commit.** " + wsl2_note(), ""]
     return "\n".join(out)
 
 
-def wsl_note() -> str:
-    return ("The WSL journeys (E2E-20 … E2E-23 and the WSL variants of E2E-03, E2E-04, E2E-14 and E2E-15) were not "
-            "verified by automation: this pre-release was published without an `e2e-wsl` verdict, because the "
-            "self-hosted WSL runner is not available.")
+def wsl2_note() -> str:
+    return ("The WSL journeys ran under WSL1 in CI (`e2e-wsl`), but the steps only WSL2 has (the VM idle shutdown and "
+            "the keeper across it, `wsl --shutdown` and its recovery, systemd, WSLg) were not verified by automation: "
+            "this pre-release was published without a WSL2 record (`just win-e2e-wsl2`).")
 
 
 def e2e_notes(header: str, report: str, evidence_url: str) -> str:
@@ -201,10 +221,22 @@ def acquire(workflow: str, sha: str, ref: str, judge, sleep=time.sleep, runs_of=
 
 # ---- gates ---------------------------------------------------------------------------------------------------------
 
+def wsl2_record(sha: str) -> str | None:
+    """The text of SHA's WSL2_NOTES note, fetched from origin; None when there is none."""
+    fetch = subprocess.run(["git", "fetch", "--quiet", "origin", f"+{WSL2_NOTES}:{WSL2_NOTES}"], capture_output=True,
+                           text=True)
+    if fetch.returncode != 0:
+        print(f"release-gate: no {WSL2_NOTES} on origin ({fetch.stderr.strip()})", flush=True)
+        return None
+    show = subprocess.run(["git", "notes", f"--ref={WSL2_NOTES}", "show", sha], capture_output=True, text=True)
+    return show.stdout if show.returncode == 0 else None
+
+
 def gate_e2e(sha: str, ref: str, prerelease: bool, out: Path, evidence_url: str) -> int:
     def judge(run):
-        return judge_e2e(run_jobs(run["databaseId"]), prerelease)
+        return judge_e2e(run_jobs(run["databaseId"]))
 
+    wsl2 = judge_wsl2(wsl2_record(sha), sha, prerelease)
     try:
         run, verdict = acquire(E2E_WORKFLOW, sha, ref, judge)
         out.mkdir(parents=True, exist_ok=True)
@@ -213,12 +245,15 @@ def gate_e2e(sha: str, ref: str, prerelease: bool, out: Path, evidence_url: str)
     except (GateError, OSError) as e:
         print(f"release-gate: e2e-gate FAILED: {e}", file=sys.stderr)
         return 1
-    header = e2e_header(sha, run, verdict, prerelease)
+    header = e2e_header(sha, run, verdict, wsl2, prerelease)
     (out / "e2e-report.md").write_text(header + "\n" + report)
     (out / "notes-e2e.md").write_text(e2e_notes(header, report, evidence_url))
     print(header)
-    for g in verdict["waived"]:
-        print(f"::warning title=e2e-gate::{g} has no verdict; waived for a pre-release. Release notes say so.")
+    if not wsl2["ok"]:
+        print(f"release-gate: e2e-gate FAILED: {wsl2['detail']}", file=sys.stderr)
+        return 1
+    if wsl2["state"] == "waived":
+        print("::warning title=e2e-gate::no WSL2 record for this commit; waived for a pre-release. Release notes say so.")
     return 0
 
 
@@ -253,29 +288,32 @@ def selftest() -> int:
         return {"name": name, "status": status, "conclusion": conclusion}
 
     full = [job("e2e-linux-full (1)"), job("e2e-linux-full (2)"), job("e2e-windows-full"), job("e2e-wsl")]
-    check(judge_e2e(full, False)["ok"], "all green passes")
+    check(judge_e2e(full)["ok"], "all green passes")
     # a shard failing, or any shard not finishing, is red/pending for the group
     red = [job("e2e-linux-full (1)"), job("e2e-linux-full (2)", "failure"), job("e2e-windows-full"), job("e2e-wsl")]
-    v = judge_e2e(red, True)
+    v = judge_e2e(red)
     check(not v["ok"] and v["problems"] == ["e2e-linux-full: failed: e2e-linux-full (2)"], f"red shard: {v}")
     check(group_state([job("e2e-linux-full (1)", None, "in_progress")], "e2e-linux-full")[0] == "pending", "pending")
     check(group_state([job("e2e-linux-fullish")], "e2e-linux-full")[0] == "none", "a group is not a name prefix")
     check(group_state([job("e2e-linux-full (1)", "skipped")], "e2e-linux-full")[0] == "none", "skipped has no verdict")
-    # the WSL group: explicit failure on a stable tag, waived only without a verdict on a pre-release
+    # every group is required on every tag: the WSL1 job too
     no_wsl = full[:3]
-    v = judge_e2e(no_wsl, False)
-    check(not v["ok"] and v["problems"] == ["e2e-wsl: no job in the run, so no verdict"], f"stable, no wsl: {v}")
-    v = judge_e2e(no_wsl, True)
-    check(v["ok"] and v["waived"] == ["e2e-wsl"], f"alpha, no wsl: {v}")
-    for conclusion in ("skipped", "cancelled"):
-        v = judge_e2e(full[:3] + [job("e2e-wsl", conclusion)], True)
-        check(v["ok"] and v["waived"] == ["e2e-wsl"], f"alpha, wsl {conclusion}: {v}")
-        check(not judge_e2e(full[:3] + [job("e2e-wsl", conclusion)], False)["ok"], f"stable, wsl {conclusion}")
-    for conclusion in ("failure", "timed_out"):
-        check(not judge_e2e(full[:3] + [job("e2e-wsl", conclusion)], True)["ok"], f"alpha, wsl {conclusion} is real")
-    check(not judge_e2e([job("e2e-linux-full (1)"), job("e2e-wsl")], True)["ok"], "windows is never waived")
-    check(not judge_e2e(full[:2] + [job("e2e-wsl")], True)["ok"], "windows absent fails an alpha")
-    check(not judge_e2e([job("e2e-windows-full"), job("e2e-wsl")], True)["ok"], "linux absent fails an alpha")
+    v = judge_e2e(no_wsl)
+    check(not v["ok"] and v["problems"] == ["e2e-wsl: no job in the run, so no verdict"], f"no wsl: {v}")
+    for conclusion in ("skipped", "cancelled", "failure", "timed_out"):
+        check(not judge_e2e(full[:3] + [job("e2e-wsl", conclusion)])["ok"], f"wsl {conclusion}")
+    check(not judge_e2e(full[:2] + [job("e2e-wsl")])["ok"], "windows absent fails")
+    check(not judge_e2e([job("e2e-windows-full"), job("e2e-wsl")])["ok"], "linux absent fails")
+    # the local WSL2 record: needed by a stable tag, waived on a pre-release, a failure or another commit fails both
+    passed = json.dumps({"commit": "s1", "result": "pass", "finished": "t", "host": "PC"})
+    check(judge_wsl2(passed, "s1", False) == {"ok": True, "state": "green", "detail": "passed t on PC"}, "pass record")
+    check(not judge_wsl2(None, "s1", False)["ok"], "a stable tag needs the record")
+    check(judge_wsl2(None, "s1", True)["state"] == "waived" and judge_wsl2(None, "s1", True)["ok"], "alpha waiver")
+    failed = json.dumps({"commit": "s1", "result": "fail"})
+    for prerelease in (False, True):
+        check(not judge_wsl2(failed, "s1", prerelease)["ok"], f"a failed record fails (prerelease {prerelease})")
+        check(not judge_wsl2(passed, "s2", prerelease)["ok"], f"another commit's record fails (prerelease {prerelease})")
+        check(not judge_wsl2("not json", "s1", prerelease)["ok"], f"garbage fails (prerelease {prerelease})")
 
     # run choice
     def run(i, status="completed", event="schedule", sha="s1", at="2026-12-17T02:30:00Z"):
@@ -326,9 +364,13 @@ def selftest() -> int:
     check(truncate_report("short\n", 1000, "URL") == "short\n", "short text is kept")
     notes = e2e_notes("## e2e-gate: passed\n", text, "URL")
     check(len(notes) <= NOTES_LIMIT and notes.startswith("### Test report\n\n#### e2e-gate: passed"), "notes shape and limit")
-    head = e2e_header("abc", run(2), judge_e2e(no_wsl, True), True)
-    check("WARNING: `e2e-wsl` was not run" in head and "waived (no verdict)" in head, f"waiver text: {head}")
-    check("WARNING" not in e2e_header("abc", run(2), judge_e2e(full, True), True), "no warning when wsl ran")
+    head = e2e_header("abc", run(2), judge_e2e(full), judge_wsl2(None, "abc", True), True)
+    check("WARNING: the WSL2-only tests were not run" in head and "| waived |" in head, f"waiver text: {head}")
+    check(head.startswith("## e2e-gate: passed"), f"a waived record passes an alpha: {head}")
+    green = e2e_header("abc", run(2), judge_e2e(full), judge_wsl2(passed.replace("s1", "abc"), "abc", False), False)
+    check("WARNING" not in green and green.startswith("## e2e-gate: passed"), f"no warning with a record: {green}")
+    check(e2e_header("abc", run(2), judge_e2e(full), judge_wsl2(None, "abc", False), False).startswith(
+        "## e2e-gate: FAILED"), "a stable tag without a record fails")
 
     # mutants
     wf = "run: ci/mutants-gate.sh shard --shard ${{ matrix.k }}/8 --sharding round-robin"

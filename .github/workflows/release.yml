@@ -8,9 +8,10 @@
 # The gates judge the nightly runs of the tagged commit (ci/release-gate.py; a run is dispatched when there is none and
 # waited for, so a gate can take hours; a dry run on a branch does the same for the branch's commit). `mutation-gate`:
 # every skip has its reason, and ci/mutants-report.sh (caught + timeout over caught + timeout + missed, >= 90 %) judges
-# the 8 shards of mutants-nightly.yml. `e2e-gate`: e2e-linux-full, e2e-windows-full and e2e-wsl are green; a
-# pre-release may publish without an e2e-wsl verdict (no runner, skipped, cancelled; a failure still fails) and its
-# release notes say so. The e2e-report.md goes into the release body, not into the assets (AC-PKG-06: three assets). Builds are clean (no Rust cache) with the
+# the 8 shards of mutants-nightly.yml. `e2e-gate`: e2e-linux-full, e2e-windows-full and e2e-wsl (WSL1) are green, and a
+# stable tag's commit has a passing WSL2 record (the note refs/notes/e2e-wsl2 of `just win-e2e-wsl2`); a pre-release
+# without one publishes and its release notes say so (DECISIONS 2026-12-17). The e2e-report.md goes into the release
+# body, not into the assets (AC-PKG-06: three assets). Builds are clean (no Rust cache) with the
 # real release profile. The archives are built by `just dist` (ci/dist.sh, ci/dist-win.ps1); `just ci-lint` guards
 # this file's shape (rules `release-shape`, `ui-smoke`, ci/ci_lint_release.py).
 name: release

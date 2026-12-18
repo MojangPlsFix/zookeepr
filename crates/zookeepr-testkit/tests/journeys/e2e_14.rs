@@ -42,7 +42,7 @@ fn reflected(app: &mut AppDriver, chord: &str, predicate: serde_json::Value) -> 
 }
 
 zk_journey! {
-    id = "E2E-14", milestone = "M2", platforms = "linux,windows,wsl", tier = "fast",
+    id = "E2E-14", milestone = "M2", platforms = "linux,windows", tier = "fast",
     fn e2e_14_flood_visible_tab(j) {
         let inst = j.instance(|b| b);
         let bytes = scale().flood_bytes();

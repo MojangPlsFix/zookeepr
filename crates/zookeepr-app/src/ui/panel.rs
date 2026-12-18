@@ -11,6 +11,7 @@ use gpui::{
     ParentElement as _, SharedString, Styled as _, Window, div, px,
 };
 
+use crate::ui::theme::Hairlines as _;
 use crate::{
     ui::{
         fonts,
@@ -37,6 +38,7 @@ pub fn slot(
     name: Option<SharedString>,
     tool: impl IntoElement,
     body: impl IntoElement,
+    window: &Window,
 ) -> impl IntoElement {
     let name = name.map(|name| {
         ui_id(
@@ -57,26 +59,26 @@ pub fn slot(
             .w(px(width as f32))
             .h_full()
             .flex_none()
+            .relative()
             .flex()
             .flex_col()
-            .border_r(px(theme::HAIRLINE))
-            .border_color(theme::LINE)
             .child(ui_id(
                 div()
+                    .relative()
                     .h(px(zoom.scaled(HEAD_HEIGHT)))
                     .flex_none()
                     .flex()
                     .items_center()
                     .pl(px(HEAD_PADDING_LEFT))
                     .pr(px(HEAD_PADDING_RIGHT))
-                    .border_b(px(theme::HAIRLINE))
-                    .border_color(theme::LINE)
                     .children(name)
                     .child(div().flex_1())
-                    .child(tool),
+                    .child(tool)
+                    .hairlines(theme::Sides::BOTTOM, theme::LINE, window),
                 "panel.head",
             ))
-            .child(body),
+            .child(body)
+            .hairlines(theme::Sides::RIGHT, theme::LINE, window),
         "panel",
     )
 }

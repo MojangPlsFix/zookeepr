@@ -1,7 +1,7 @@
 # Weekly test review (ROADMAP M2.B1; testing/E2E.md §5.1, §5.6): `flake-review` builds flake-report.md from the last 7
 # days of e2e-nightly.yml runs and ci.yml runs on `main`, the `flaky` issues and the quarantine entries with their days
-# left (ci/flake-review.py), for the user's Monday review. `wsl-image-refresh` arrives with M3.B2. `just ci-lint`
-# guards this file's shape (rule `test-weekly-shape`, ci/ci_lint_nightly.py).
+# left (ci/flake-review.py), for the user's Monday review. `just ci-lint` guards this file's shape (rule
+# `test-weekly-shape`, ci/ci_lint_nightly.py).
 name: test-weekly
 
 on:

@@ -171,7 +171,7 @@ fn show_tab(app: &mut AppDriver, tab: &str) {
 }
 
 zk_journey! {
-    id = "E2E-15", milestone = "M3", platforms = "linux,wsl", tier = "fast",
+    id = "E2E-15", milestone = "M3", platforms = "linux", tier = "fast",
     fn e2e_15_attention_across_envs(j) {
         let t = two_envs_with_agents(j);
         let mut app = launch_two(&t);

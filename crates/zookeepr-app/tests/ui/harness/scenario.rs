@@ -3,7 +3,10 @@
 use std::{
     collections::HashMap,
     path::PathBuf,
-    sync::{Arc, LazyLock, Mutex},
+    sync::{
+        Arc, LazyLock, Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use serde::Deserialize;
@@ -253,8 +256,16 @@ pub struct Scenario {
     steps: Vec<(String, Step)>,
 }
 
-/// Process-wide shot cache keyed by scenario, step labels, scale and backend (TEST-PLAN §2.2).
-static SHOTS: LazyLock<Mutex<HashMap<String, Arc<Shot>>>> = LazyLock::new(Mutex::default);
+/// Process-wide shot cache keyed by scenario, step labels, scale and backend (TEST-PLAN §2.2). A case asking for a
+/// shot another case is rendering waits for it, untimed, instead of rendering it again.
+static SHOTS: LazyLock<Mutex<HashMap<String, Arc<ShotCell>>>> = LazyLock::new(Mutex::default);
+
+/// One cached shot, set once by the case that claimed it first.
+#[derive(Default)]
+struct ShotCell {
+    claimed: AtomicBool,
+    shot: OnceLock<Arc<Shot>>,
+}
 
 impl Scenario {
     pub fn new(id: &str) -> Scenario {
@@ -339,31 +350,39 @@ impl Scenario {
 
     /// The shot of this scenario if a case already rendered it, without rendering one.
     pub fn cached(&self) -> Option<Arc<Shot>> {
-        let shot = SHOTS
+        let cell = SHOTS
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(&self.cache_key())
             .cloned()?;
+        let shot = cell.shot.get()?.clone();
         super::report::attach_shot(&shot);
         Some(shot)
     }
 
     /// Renders (or reuses) the shot of this scenario.
     pub fn render(self) -> Arc<Shot> {
-        let key = self.cache_key();
-        let cached = SHOTS.lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned();
-        let shot = cached.unwrap_or_else(|| {
+        let cell = SHOTS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(self.cache_key())
+            .or_default()
+            .clone();
+        let render = || {
             let mut driver = self.open();
             let mut shot = driver.capture();
             shot.text = Some(Arc::new(driver.text_dump()));
             let shot = Arc::new(shot);
             super::report::shot_rendered(&shot);
-            SHOTS
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert(key, shot.clone());
             shot
-        });
+        };
+        // The first case to ask renders; a later one waits outside its budget, as for a FakeCore's connected app
+        // (and renders itself only if the first one failed).
+        let shot = if cell.claimed.swap(true, Ordering::AcqRel) {
+            super::report::untimed(|| cell.shot.get_or_init(render).clone())
+        } else {
+            cell.shot.get_or_init(render).clone()
+        };
         super::report::attach_shot(&shot);
         shot
     }

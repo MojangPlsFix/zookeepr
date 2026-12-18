@@ -187,15 +187,15 @@ test-int *args:
         [INT-09]='pty_unix|probe_replies|vt_events|attach_e2e|pty_probe|term_session|term_events'
         [INT-10]='agent_launch|fast_status_replay|agent_status_e2e|codex_session|resume_e2e|notify_timeline'
         [INT-11]='cli_contract|cli_terminal|cli_agent|cli_skill|cli_status|security_socket'
-        [INT-12]='projects_folder|projects_git|project_metadata|project_order|git_status|git_refresh_e2e|no_fs_watchers|worktree_create|worktree_remove|worktree_cli_e2e|worktree_agent|repo_inertness'
+        [INT-12]='projects_folder|projects_git|project_metadata|project_order|git_status|git_refresh_e2e|no_fs_watchers|worktree_create|worktree_remove|worktree_cli_e2e|worktree_agent|repo_inertness|worktree_matrix'
         [INT-13]='wsl_deploy|int_wsl_deploy|bridge|wsl_keepalive|env_probe|wsl_paths_state'
         [INT-14]='usage_reporter|usage_http|security_network|usage_e2e'
         [INT-15]='tray_lifecycle|notify_dbus|single_instance|autostart|autostart_windows|smoke_identity|env_snapshot|unc_routing'
-        [INT-16]='pty_conpty|windows_security|uds_windows|git_windows|layout_fs|smoke'
+        [INT-16]='pty_conpty|windows_security|uds_windows|git_windows|layout_fs|smoke|worktree_matrix'
         [core]='lifecycle_daemon|daemon_lifecycle|autostart|launch|launch_systemd|serve_lock|bridge|bridge_eof|detach_linux|bootstrap|upgrade|isolation|int_isolation|protocol|app_routing|idle_timers|persistence|persist_faults'
         [pty]='pty_unix|term_session|term_events|attach_e2e|attach_repaint|resize_owner|shell_integration|probe_replies|vt_events|pty_probe|input_admission|input_queue|backpressure'
         [cli]='cli_contract|cli_terminal|cli_agent|cli_skill|cli_status|concurrent_cli|security_socket'
-        [git]='projects_folder|projects_git|project_metadata|project_order|git_status|git_refresh_e2e|no_fs_watchers|worktree_create|worktree_remove|worktree_cli_e2e|worktree_agent|repo_inertness'
+        [git]='projects_folder|projects_git|project_metadata|project_order|git_status|git_refresh_e2e|no_fs_watchers|worktree_create|worktree_remove|worktree_cli_e2e|worktree_agent|repo_inertness|worktree_matrix'
         [agent]='agent_launch|fast_status_replay|agent_status_e2e|codex_session|resume_e2e|notify_timeline'
         [usage]='usage_reporter|usage_http|security_network|usage_e2e'
         [wsl]='wsl_deploy|int_wsl_deploy|bridge|wsl_keepalive|env_probe|wsl_paths_state'
@@ -311,7 +311,7 @@ test-affected base="":
     if ((windows)); then echo "affected: Windows-specific files changed: run the same natively (ci/win.sh)"; fi
 
 # Build the binaries under test into target/e2e/bin/: `zookeepr` with `test-hooks`, the app with its test features,
-# and the testkit helpers (zk-test-block, zk-emit, zk-fake-harness, git-shim).
+# and the testkit helpers (zk-test-block, zk-test-serve, zk-emit, zk-fake-harness, git-shim).
 [group('test')]
 e2e-build:
     #!/usr/bin/env bash
@@ -327,7 +327,7 @@ e2e-build:
     exe=""
     [[ ${OS:-} == Windows_NT ]] && exe=.exe
     mkdir -p "$out"
-    for bin in zookeepr zk-test-block zk-emit zk-fake-harness git-shim zookeepr-app; do
+    for bin in zookeepr zk-test-block zk-test-serve zk-emit zk-fake-harness git-shim zookeepr-app; do
         cp -f "$tgt/debug/$bin$exe" "$out/$bin$exe.tmp" && mv -f "$out/$bin$exe.tmp" "$out/$bin$exe"
     done
     # Windows: the daemon copies the sidecars the build put beside the binaries (ghostty-vt.dll, conpty\) into its
@@ -382,10 +382,67 @@ e2e-coverage *args:
     {{ python }} ci/e2e-coverage.py --selftest
     {{ python }} ci/e2e-coverage.py {{ args }}
 
-# E2E journeys on the real Windows + WSL topology (syncs the Windows clone like `just win`).
+# The Linux side of the WSL tests (testing/E2E.md §5.3): the musl `zookeepr` with `test-hooks` and the testkit helpers,
+# stripped, into target/e2e/bin/linux/ (the app's deploy finds `linux/zookeepr` beside it; the tests pipe the helpers
+# into the distro). CI ships the directory to the Windows job as `test-bins-wsl`.
+[group('test')]
+e2e-build-wsl:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    target=x86_64-unknown-linux-musl
+    export CC_x86_64_unknown_linux_musl="$PWD/ci/zig-cc-musl.sh"
+    cargo build --locked --target "$target" -p zookeepr --features test-hooks
+    cargo build --locked --target "$target" -p zookeepr-testkit --bins
+    tgt=${CARGO_TARGET_DIR:-target}
+    out=$tgt/e2e/bin/linux
+    mkdir -p "$out"
+    for bin in zookeepr zk-test-block zk-emit zk-fake-harness zk-probe git-shim; do
+        cp -f "$tgt/$target/debug/$bin" "$out/$bin.tmp"
+        strip --strip-debug "$out/$bin.tmp"
+        mv -f "$out/$bin.tmp" "$out/$bin"
+    done
+    grep -qaF ZOOKEEPR_TEST_CLOCK "$out/zookeepr" || { echo "e2e-build-wsl: $out/zookeepr has no test hooks" >&2; exit 1; }
+    echo "e2e-build-wsl: $out"
+
+# The WSL tests on Windows (testing/E2E.md §3.3, §5.3): `binary(e2e_wsl)` (without its `_wsl2` tests unless --wsl2)
+# and int_wsl_deploy, against the distros of ci/wsl/setup.ps1 named by ZOOKEEPR_TEST_WSL_DISTRO, _SECOND, _NOINTEROP.
+# Needs target/e2e/bin/linux/ (`just e2e-build-wsl` on Linux). From the WSL dev box: `just win-e2e-wsl`.
 [group('test')]
 e2e-wsl *args:
-    @echo 'available from M3.B2 (WSL e2e job and distro provisioning)'; exit 1
+    #!/usr/bin/env bash
+    set -euo pipefail
+    [[ ${OS:-} == Windows_NT ]] || { echo "e2e-wsl runs on Windows; from WSL use \`just win-e2e-wsl\`" >&2; exit 2; }
+    wsl2=0 ids=()
+    set -- {{ args }}
+    while (($#)); do
+        case $1 in
+            --wsl2) wsl2=1; shift ;;
+            E2E-[0-9][0-9]) ids+=("test(/(^|::)e2e_${1#E2E-}_/)"); shift ;;
+            *) echo "unknown argument $1 (--wsl2, E2E-nn)" >&2; exit 2 ;;
+        esac
+    done
+    tgt=${CARGO_TARGET_DIR:-target}
+    [[ -f $tgt/e2e/bin/linux/zookeepr ]] || { echo "e2e-wsl: $tgt/e2e/bin/linux/zookeepr is missing: run \`just e2e-build-wsl\` on Linux" >&2; exit 1; }
+    export ZOOKEEPR_TEST_WSL_DISTRO=${ZOOKEEPR_TEST_WSL_DISTRO:-zk-e2e-ubuntu}
+    export ZOOKEEPR_TEST_WSL_SECOND=${ZOOKEEPR_TEST_WSL_SECOND:-zk-e2e-second}
+    export ZOOKEEPR_TEST_WSL_NOINTEROP=${ZOOKEEPR_TEST_WSL_NOINTEROP:-zk-e2e-nointerop}
+    expr='binary(/^e2e_wsl$/) | binary(/^int_wsl_deploy$/)'
+    if ((${#ids[@]})); then
+        joined=$(printf ' | %s' "${ids[@]}")
+        expr="binary(/^e2e_wsl$/) & (${joined:3})"
+    fi
+    # A WSL2-only test's name contains `_wsl2` (journey::Meta::validate).
+    ((wsl2)) || expr="($expr) & !test(/_wsl2/)"
+    [[ -z ${ZOOKEEPR_TEST_FILTER:-} ]] || expr="($expr) & ($ZOOKEEPR_TEST_FILTER)"
+    export ZOOKEEPR_TEST_SCALE=${ZOOKEEPR_TEST_SCALE:-pr}
+    if [[ -n ${ZOOKEEPR_NEXTEST_ARCHIVE:-} ]]; then
+        cargo nextest run --archive-file "$ZOOKEEPR_NEXTEST_ARCHIVE" --extract-to . --extract-overwrite --workspace-remap . \
+            --no-tests=fail -E "$expr"
+    else
+        just e2e-build
+        cargo nextest run --locked --workspace --features zookeepr/test-hooks,zookeepr-testkit/test-hooks,zookeepr-app/int-tests \
+            --no-tests=fail -E "$expr"
+    fi
 
 # Shell preamble of every UI recipe: unsets the variables that change glyph rasterization or adapter choice
 # (ui/TEST-PLAN.md §1.2 rule 3), and on WSL skips the Dozen Vulkan ICD the way the app's re-exec does (D25a).
@@ -459,6 +516,35 @@ ui-test *args:
     fi
     echo "--- suite: ${elapsed} s (budget ${budget} s on Linux)"
     exit "$status"
+
+# Frame times of the terminal, the panel and the tab strip on a software renderer (M5.U2), release build: llvmpipe
+# (lavapipe) on Linux, WARP (`GPUI_DEVICE_ID` 008c through wgpu's D3D12) on Windows. Prints the docs/perf.md table.
+# gpui_renderer_wgpu 0.3.0 asks wgpu for Vulkan and GL only, so WARP (a D3D12 adapter) is never listed: on Windows the
+# run builds against a throwaway copy with D3D12 added (as `just perf`'s WARP app; nothing is vendored) and puts
+# Cargo.lock back afterwards.
+[group('ui')]
+ui-frames:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    {{ UI_PREAMBLE }}
+    if [[ ${OS:-} == Windows_NT ]]; then
+        export GPUI_DEVICE_ID=008c ZOOKEEPR_TEST_UI_ADAPTER='Basic Render' ZOOKEEPR_TEST_BIN_DIR=$(cygpath -w "$PWD/target/debug")
+        src=$(ls -d "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/gpui_renderer_wgpu-0.3.0 | head -n1)
+        warp=$(dirname "$PWD")/zk-warp-wgpu
+        rm -rf "$warp" && cp -r "$src" "$warp"
+        sed -i 's/backends: wgpu::Backends::VULKAN | wgpu::Backends::GL,/backends: wgpu::Backends::VULKAN | wgpu::Backends::GL | wgpu::Backends::DX12,/' "$warp/src/wgpu_context.rs"
+        grep -q 'Backends::GL | wgpu::Backends::DX12' "$warp/src/wgpu_context.rs" || { echo "ui-frames: the wgpu instance line moved" >&2; exit 1; }
+        trap 'git checkout -q -- Cargo.lock; rm -rf "$warp"' EXIT
+        ZOOKEEPR_TEST_UI_BACKEND=gpu-headless cargo test --release -p zookeepr-app --features ui-test --test ui \
+            --config "patch.crates-io.gpui_renderer_wgpu.path='$(cygpath -m "$warp")'" \
+            -- --ignored --exact frames::ui_frames --nocapture
+        exit
+    else
+        icd=$(ls /usr/share/vulkan/icd.d/lvp_icd.*.json 2>/dev/null | head -n1)
+        [[ -n $icd ]] || { echo "lavapipe ICD not found: install mesa-vulkan-drivers" >&2; exit 1; }
+        export VK_DRIVER_FILES=$icd ZOOKEEPR_TEST_UI_ADAPTER='llvmpipe,(vulkan)' ZOOKEEPR_TEST_BIN_DIR=$PWD/target/debug
+    fi
+    ZOOKEEPR_TEST_UI_BACKEND=gpu-headless "${ui_cargo[@]}" --release -- --ignored --exact frames::ui_frames --nocapture
 
 # Render UI scenarios (default: all) at every fixture scale to target/ui-shots/<platform>/ without asserting.
 [group('ui')]
@@ -725,6 +811,38 @@ win-e2e *args: win-preflight
     ci/win.sh sync
     ci/win.sh run e2e {{ args }}
 
+# Import the WSL test distros on the Windows side (ci/wsl/setup.ps1: WSL1 as in CI, --wsl2 for WSL2); --remove
+# unregisters them. Names: ZOOKEEPR_TEST_WSL_DISTRO, _SECOND, _NOINTEROP (default zk-e2e-ubuntu, -second, -nointerop).
+[group('windows')]
+win-wsl-setup *args: win-preflight
+    ci/win.sh sync
+    ci/win.sh wsl-setup {{ args }}
+
+# The WSL tests through the `just win` sync (`just e2e-wsl` there, with this checkout's `just e2e-build-wsl` staged);
+# arguments as `e2e-wsl` (E2E-nn, --wsl2). The distros come from `just win-wsl-setup`.
+[group('windows')]
+win-e2e-wsl *args: win-preflight
+    ci/win.sh sync
+    just e2e-build-wsl
+    ci/win.sh stage-wsl
+    ci/win.sh run e2e-wsl {{ args }}
+
+# The release-time WSL2 run (DECISIONS 2026-12-17, testing/E2E.md §5.3): fresh WSL2 distros and every WSL test with
+# its `_wsl2` ones, run on the Windows side detached from WSL (its `wsl --shutdown` step ends this session too);
+# `--record` (once WSL is back) turns the result file of HEAD into the note `refs/notes/e2e-wsl2` that release.yml's
+# e2e-gate reads for a stable tag (push it with `git push origin refs/notes/e2e-wsl2`).
+[group('windows')]
+win-e2e-wsl2 *args: win-preflight
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [[ "{{ args }}" == --record ]]; then exec ci/win.sh wsl2-record; fi
+    [[ -z "{{ args }}" ]] || { echo "win-e2e-wsl2 [--record]" >&2; exit 2; }
+    [[ -z $(git status --porcelain) ]] || { echo "win-e2e-wsl2 records a commit: commit or stash first" >&2; exit 1; }
+    ci/win.sh sync
+    just e2e-build-wsl
+    ci/win.sh stage-wsl
+    ci/win.sh wsl2-run
+
 # ---- mutation testing (D18a, PLAN §Mutation testing) ------------------------------------------------------------
 
 [private]
@@ -863,10 +981,13 @@ perf *args:
         if [[ -f target/stage/linux/zookeepr ]]; then mkdir -p "$out/linux" && put target/stage/linux/zookeepr linux/zookeepr; fi
         # cargo runs its children in a kill-on-close job that forbids breakaway, where a persistent core refuses to
         # start (D10, `breakaway_denied`): the test binary runs outside cargo, with the build's DLLs on PATH.
+        # The test's own artifact: the testkit's helper binaries built alongside report executables too.
         exe=$(cargo test --release --locked -p zookeepr-testkit --test perf_m1 --no-run --message-format=json \
-            | sed -n 's/.*"executable":"\([^"]*\)".*/\1/p' | tail -n1)
+            | grep -F '"kind":["test"]' | sed -n 's/.*"executable":"\([^"]*\)".*/\1/p' | tail -n1)
         [[ -n $exe ]] || { echo "perf: cargo reported no perf_m1 test binary" >&2; exit 1; }
-        ZOOKEEPR_TEST_BIN_DIR=$(cygpath -w "$PWD/$out") PATH="$PWD/target/release:$PATH" \
+        # Started from Git bash (`just perf-budget`), PWD arrives as `C:/…`, whose colon would split PATH.
+        root=$(cygpath -u "$PWD")
+        ZOOKEEPR_TEST_BIN_DIR=$(cygpath -w "$root/$out") PATH="$root/target/release:$PATH" \
             ZOOKEEPR_PERF_BUILD="release; x86_64-pc-windows-msvc, +crt-static; bundled ConPTY $CONPTY_VERSION" \
             "$(cygpath -u "${exe//\\\\/\\}")" --ignored --nocapture {{ args }}
     else
@@ -878,6 +999,49 @@ perf *args:
         ZOOKEEPR_TEST_BIN_DIR="$PWD/$out" ZOOKEEPR_PERF_BUILD="release; zookeepr static musl (zig cc)" \
             cargo test --release --locked -p zookeepr-testkit --test perf_m1 -- --ignored --nocapture {{ args }}
     fi
+
+# M5.X5: every row of PLAN's budget table on the release build, written to docs/perf/<date>-<linux|windows>.md and
+# committed per release. The code-property rows (timers, frames: debug test builds on fake time) run first; then
+# `just perf` with PLAN's statistics (3 × 60 s idle windows, 60 s memory settle, max of 5 runs, 30 latency samples)
+# adds the rest of the table. Fails on a failed row; `human-pending` rows need other hardware or hands. Windows: run
+# it there (`ci/win.sh run perf-budget`); ZOOKEEPR_PERF_WSL_DISTRO and ZOOKEEPR_PERF_WARP_APP as for `just perf`.
+[group('test')]
+perf-budget *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    os=linux
+    [[ ${OS:-} == Windows_NT ]] && os=windows
+    mkdir -p target/perf docs/perf
+    report=$PWD/docs/perf/$(date -u +%F)-$os.md
+    code=$PWD/target/perf/code-rows.tsv
+    if [[ $os == windows ]]; then report=$(cygpath -w "$report"); code=$(cygpath -w "$code"); fi
+    : > target/perf/code-rows.tsv
+    # prop IDS METRIC BUDGET LOG TEST…: one code-property row, PASS when LOG shows every TEST (a name prefix) `ok`.
+    prop() {
+        local ids=$1 metric=$2 budget=$3 log=$4 verdict=PASS t
+        shift 4
+        for t in "$@"; do
+            grep -Eq "^test ([^ ]*::)?$t[^ ]* \.\.\. ok$" "$log" || verdict=FAIL
+            ! grep -Eq "^test ([^ ]*::)?$t[^ ]* \.\.\. FAILED$" "$log" || verdict=FAIL
+        done
+        printf '%s\t%s\t%s\t%s\t%s (%s)\n' "$ids" "$verdict" "$metric" "$budget" "$*" "$log" >> target/perf/code-rows.tsv
+    }
+    ui=(ac_perf_01_ ac_perf_05_ perf_app_fixture_idle_quiescent perf_tray_only_zero_windows ac_usage_08_
+        ac_perf_02_ ac_perf_03_ ac_perf_04_ ac_stat_05_ ac_stat_06_)
+    just ui-test "${ui[@]}" > target/perf/code-ui.log 2>&1 || true
+    cargo test --locked -p zookeepr --lib shells_first_then_two_agents_gated > target/perf/code-resume.log 2>&1 || true
+    prop AC-BUD-01 "App: no timer or animation frame while idle, unfocused or tray-only" "0" target/perf/code-ui.log \
+        "${ui[@]:0:4}"
+    prop AC-BUD-03 "App: usage countdowns arm no timer while unfocused, catch up on focus" "0 timers unfocused" \
+        target/perf/code-ui.log ac_usage_08_
+    prop "AC-PERF-02, AC-PERF-03, AC-PERF-04" "Working indicator: turns only while shown, no redraw or app timer" \
+        "≤ 60 presents/s, 0 timers, static under reduced motion" target/perf/code-ui.log "${ui[@]:5}"
+    prop AC-BUD-17 "Auto-resume: at most 2 agent spawns in flight (scheduler)" "≤ 2" target/perf/code-resume.log \
+        shells_first_then_two_agents_gated
+    ZOOKEEPR_PERF_REPORT=$report ZOOKEEPR_PERF_CODE_ROWS=$code \
+        ZOOKEEPR_PERF_IDLE_S=${ZOOKEEPR_PERF_IDLE_S:-60} ZOOKEEPR_PERF_SETTLE_S=${ZOOKEEPR_PERF_SETTLE_S:-60} \
+        ZOOKEEPR_PERF_RUNS=${ZOOKEEPR_PERF_RUNS:-5} ZOOKEEPR_PERF_SAMPLES=${ZOOKEEPR_PERF_SAMPLES:-30} \
+        just perf {{ args }}
 
 # The Windows rows of `just perf` through the `just win` sync (run from WSL; the Windows clone's docs/perf.md gets the
 # block: copy it back). ZOOKEEPR_PERF_WSL_DISTRO (a throwaway distro) and ZOOKEEPR_PERF_WARP_APP add those rows.

@@ -23,7 +23,8 @@ pub struct Meta {
     /// `E2E-03`.
     pub id: &'static str,
     pub milestone: &'static str,
-    /// Comma list of `linux`, `windows`, `wsl`.
+    /// Comma list of `linux`, `windows`, or exactly one of `wsl` (a real distro from the Windows side, WSL1 or WSL2:
+    /// CI's WSL1 `e2e-wsl`) and `wsl2` (needs WSL2: the local `just win-e2e-wsl2`; the test name contains `_wsl2`).
     pub platforms: &'static str,
     /// `fast` or `full`; a `full` journey's test name ends in `_full` so `just e2e --tier fast` can leave it out.
     pub tier: &'static str,
@@ -32,7 +33,8 @@ pub struct Meta {
 }
 
 impl Meta {
-    /// Checks the naming rules: `E2E-<nn>` → `e2e_<nn>_…`, a known tier (`full` ↔ `_full`) and platform list.
+    /// Checks the naming rules: `E2E-<nn>` → `e2e_<nn>_…`, a known tier (`full` ↔ `_full`) and platform list
+    /// (`wsl2` ↔ `_wsl2` in the name).
     pub fn validate(&self) -> Result<(), String> {
         let nn = self
             .id
@@ -57,18 +59,37 @@ impl Meta {
             (other, _) => return Err(format!("{}: tier {other:?} is not fast|full", self.test)),
         }
         let platforms: Vec<&str> = self.platforms.split(',').map(str::trim).collect();
-        if platforms.iter().any(|p| !matches!(*p, "linux" | "windows" | "wsl")) {
+        if platforms
+            .iter()
+            .any(|p| !matches!(*p, "linux" | "windows" | "wsl" | "wsl2"))
+        {
             return Err(format!(
-                "{}: platforms {:?} must be linux|windows|wsl",
+                "{}: platforms {:?} must be linux|windows|wsl|wsl2",
                 self.test, self.platforms
+            ));
+        }
+        let wsl = platforms.iter().filter(|p| p.starts_with("wsl")).count();
+        if wsl > 0 && platforms.len() > 1 {
+            return Err(format!(
+                "{}: a WSL test names only `wsl` or only `wsl2`, not {:?}",
+                self.test, self.platforms
+            ));
+        }
+        if platforms.contains(&"wsl2") != self.test.contains("_wsl2") {
+            return Err(format!(
+                "{}: platform `wsl2` and `_wsl2` in the name go together",
+                self.test
             ));
         }
         Ok(())
     }
 
-    /// Whether the journey's platform list names `os` (`std::env::consts::OS`).
+    /// Whether the journey runs on `os` (`std::env::consts::OS`); a WSL journey runs from the Windows side.
     pub fn runs_on(&self, os: &str) -> bool {
-        self.platforms.split(',').map(str::trim).any(|p| p == os)
+        self.platforms
+            .split(',')
+            .map(str::trim)
+            .any(|p| p == os || (os == "windows" && p.starts_with("wsl")))
     }
 }
 
@@ -76,7 +97,7 @@ impl Meta {
 ///
 /// ```ignore
 /// zk_journey! {
-///     id = "E2E-03", milestone = "M1", platforms = "linux,windows,wsl", tier = "fast",
+///     id = "E2E-03", milestone = "M1", platforms = "linux,windows", tier = "fast",
 ///     fn e2e_03_close_reopen(j) { j.step("close", &["AC-TRAY-01"], || {}); }
 /// }
 /// ```
@@ -389,10 +410,15 @@ mod tests {
     #[test]
     fn validate_naming_rules() {
         assert_eq!(
-            meta("E2E-03", "e2e_03_close", "fast", "linux,windows, wsl").validate(),
+            meta("E2E-03", "e2e_03_close", "fast", "linux, windows").validate(),
             Ok(())
         );
         assert_eq!(meta("E2E-04", "e2e_04_loop_full", "full", "linux").validate(), Ok(()));
+        assert_eq!(meta("E2E-22", "e2e_22_stop_full", "full", "wsl").validate(), Ok(()));
+        assert_eq!(
+            meta("E2E-22", "e2e_22_shutdown_wsl2_full", "full", "wsl2").validate(),
+            Ok(())
+        );
         for (m, needle) in [
             (meta("E2E-3", "e2e_3_x", "fast", "linux"), "is not E2E-<nn>"),
             (meta("E2E-0a", "e2e_0a_x", "fast", "linux"), "is not E2E-<nn>"),
@@ -405,7 +431,17 @@ mod tests {
             (meta("E2E-03", "e2e_03_x_full", "fast", "linux"), "disagree"),
             (meta("E2E-03", "e2e_03_x", "full", "linux"), "disagree"),
             (meta("E2E-03", "e2e_03_x", "slow", "linux"), "is not fast|full"),
-            (meta("E2E-03", "e2e_03_x", "fast", "linux,mac"), "linux|windows|wsl"),
+            (
+                meta("E2E-03", "e2e_03_x", "fast", "linux,mac"),
+                "linux|windows|wsl|wsl2",
+            ),
+            (
+                meta("E2E-03", "e2e_03_x", "fast", "linux,wsl"),
+                "names only `wsl` or only `wsl2`",
+            ),
+            (meta("E2E-22", "e2e_22_x_full", "full", "wsl,wsl2"), "names only"),
+            (meta("E2E-22", "e2e_22_x_full", "full", "wsl2"), "go together"),
+            (meta("E2E-22", "e2e_22_x_wsl2_full", "full", "wsl"), "go together"),
         ] {
             let err = m.validate().unwrap_err();
             assert!(err.contains(needle), "{err}");
@@ -417,6 +453,10 @@ mod tests {
         let m = meta("E2E-03", "e2e_03_x", "fast", "linux, windows");
         assert!(m.runs_on("linux") && m.runs_on("windows"));
         assert!(!m.runs_on("wsl") && !m.runs_on("macos"));
+        for p in ["wsl", "wsl2"] {
+            let w = meta("E2E-20", "e2e_20_x_full", "full", p);
+            assert!(w.runs_on("windows") && !w.runs_on("linux"), "{p}");
+        }
     }
 
     #[test]

@@ -5,6 +5,4 @@
 
 mod sys;
 
-pub use sys::{
-    DRVFS_MAGICS, RealFacts, current_platform, is_drvfs_magic, prepare_run_dir, process_env, resolve_current,
-};
+pub use sys::{RealFacts, current_platform, is_drvfs, mount_fstype, prepare_run_dir, process_env, resolve_current};

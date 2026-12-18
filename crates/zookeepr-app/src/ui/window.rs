@@ -39,7 +39,7 @@ use crate::conn::{Launch, bin_name, locate_zookeepr, wsl_launch};
 use crate::tray_sys;
 use crate::ui::fonts;
 use crate::ui::root::Toasts;
-use crate::ui::titlebar::{REQUESTED_DECORATIONS, titlebar_options};
+use crate::ui::titlebar::{self, REQUESTED_DECORATIONS, titlebar_options};
 use crate::ui::tray::{self, Mailbox, TrayApp};
 use crate::vm::autostart::{self, Location, Os, Step};
 use crate::vm::close::TrayHost;
@@ -371,9 +371,17 @@ impl AppConfig {
         keymap
     }
 
-    /// Every registered distro (`docker-desktop*` removed, hidden ones included) with its state at start.
+    /// Every registered distro (`docker-desktop*` removed, hidden ones included) with its state at start, or as a
+    /// later running-state query found it ([`AppConfig::set_distro_state`]).
     pub fn distros(&self) -> &[Distro] {
         &self.distros
+    }
+
+    /// Records that distro `name` was found in `state` (its bridge ended and it no longer runs).
+    pub fn set_distro_state(&mut self, name: &str, state: crate::vm::rail::EnvState) {
+        if let Some(d) = self.distros.iter_mut().find(|d| d.name == name) {
+            d.state = state;
+        }
     }
 
     /// `[environments] hidden`: environment ids (`wsl:Arch`).
@@ -505,6 +513,7 @@ pub fn window_options(ui: &UiState, cx: &App) -> WindowOptions {
         window_decorations: Some(REQUESTED_DECORATIONS),
         window_background: WindowBackgroundAppearance::Opaque,
         app_id: Some(APP_ID.to_string()),
+        window_min_size: Some(titlebar::min_size()),
         ..Default::default()
     }
 }
@@ -603,7 +612,7 @@ pub fn run(background: bool, discover: fn() -> Vec<Distro>) {
         crate::ui::icons::application().with_windowing(windowing)
     });
     application.run(move |cx: &mut App| {
-        if let Err(e) = fonts::register(cx.text_system()) {
+        if let Err(e) = fonts::register(cx) {
             eprintln!("zookeepr-app: ERROR embedded fonts: {e:#}");
         }
         if let Some(toasts) = toasts {
@@ -646,168 +655,4 @@ fn second_launch() -> ! {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::cell::RefCell;
-    use std::rc::Rc;
-    use std::time::{Duration, SystemTime};
-
-    use super::*;
-    use crate::wsl::{self, Lxss, LxssKey, WslHost};
-
-    /// `config.toml` in memory, with a settable mtime.
-    #[derive(Clone, Default)]
-    struct MemFs(Rc<RefCell<Option<(SystemTime, String)>>>);
-
-    impl MemFs {
-        fn put(&self, secs: u64, text: &str) {
-            *self.0.borrow_mut() = Some((SystemTime::UNIX_EPOCH + Duration::from_secs(secs), text.to_owned()));
-        }
-    }
-
-    impl ConfigFs for MemFs {
-        fn mtime(&self, _: &Path) -> io::Result<Stamp> {
-            Ok(self.0.borrow().as_ref().map(|(m, _)| *m))
-        }
-
-        fn read(&self, _: &Path) -> io::Result<Option<String>> {
-            Ok(self.0.borrow().as_ref().map(|(_, t)| t.clone()))
-        }
-
-        fn create_new(&self, _: &Path, _: &str) -> io::Result<()> {
-            Err(io::Error::from(io::ErrorKind::AlreadyExists))
-        }
-    }
-
-    /// The AC-WSL-20 registry: `Ubuntu` (default), `Debian`, `my-docker-desktop` and Docker Desktop's two.
-    struct Registry;
-
-    impl WslHost for Registry {
-        fn read_lxss(&self) -> Option<Lxss> {
-            let key = |guid: &str, name: &str| LxssKey {
-                guid: guid.to_owned(),
-                name: Some(name.to_owned()),
-                version: Some(2),
-            };
-            Some(Lxss {
-                default_guid: Some("{1}".to_owned()),
-                subkeys: vec![
-                    key("{1}", "Ubuntu"),
-                    key("{2}", "Debian"),
-                    key("{3}", "docker-desktop"),
-                    key("{4}", "docker-desktop-data"),
-                    key("{5}", "my-docker-desktop"),
-                ],
-            })
-        }
-
-        fn service_present(&self) -> bool {
-            true
-        }
-
-        fn list_quiet(&self) -> Result<Vec<u8>, String> {
-            Err("not expected: the registry answered".to_owned())
-        }
-
-        fn list_running(&self) -> Result<Vec<u8>, String> {
-            Err("not expected: discovery does not query running state".to_owned())
-        }
-    }
-
-    fn ids(config: &AppConfig) -> Vec<String> {
-        config
-            .environments(Launch::native(PathBuf::from("zookeepr")))
-            .into_iter()
-            .map(|spec| spec.id)
-            .collect()
-    }
-
-    /// AC-WSL-20, AC-RAIL-22: the environments are native then the registry's distros minus `docker-desktop*`
-    /// and `[environments] hidden`; a reload that drops the entry brings the distro back without rediscovery.
-    #[test]
-    fn environments_list_registry_distros_minus_hidden_and_docker_desktop() {
-        let fs = MemFs::default();
-        fs.put(1, "[environments]\nhidden = [\"wsl:Debian\"]\n");
-        let paths = ConfigPaths::new(Path::new("/h/config"), Path::new("/h/state"));
-        let discovered = wsl::discover(&Registry, &[]);
-        let mut config = AppConfig::new(Box::new(fs.clone()), paths, wsl::rail_distros(&discovered.distros));
-        assert_eq!(ids(&config), ["native", "wsl:Ubuntu", "wsl:my-docker-desktop"]);
-        let specs = config.environments(Launch::native(PathBuf::from("zookeepr")));
-        assert!(specs[0].launch.is_some(), "the native core is launched");
-        let deployed: Vec<Option<&str>> = specs[1..]
-            .iter()
-            .map(|s| {
-                s.launch
-                    .as_ref()
-                    .and_then(|l| l.deploy.as_ref())
-                    .map(|d| d.label.as_str())
-            })
-            .collect();
-        assert_eq!(
-            deployed,
-            [Some("Ubuntu"), Some("my-docker-desktop")],
-            "each distro deploys its core, then bridges"
-        );
-        assert_eq!(specs[1].name, "Ubuntu");
-        let registered: Vec<&str> = config.distros().iter().map(|d| d.name.as_str()).collect();
-        assert_eq!(
-            registered,
-            ["Ubuntu", "Debian", "my-docker-desktop"],
-            "hidden kept for the rail"
-        );
-
-        fs.put(2, "[environments]\nhidden = []\n");
-        assert!(config.check(Trigger::Focus));
-        assert_eq!(config.generation(), 1);
-        assert_eq!(
-            ids(&config),
-            ["native", "wsl:Ubuntu", "wsl:Debian", "wsl:my-docker-desktop"]
-        );
-        assert!(!config.check(Trigger::Focus), "unchanged mtime: nothing reloaded");
-        assert_eq!(config.generation(), 1);
-    }
-
-    /// `core.settings` per environment: a distro core always takes `[shell] unix`; the native core this OS's.
-    #[test]
-    fn settings_follow_the_core_os() {
-        let fs = MemFs::default();
-        fs.put(
-            1,
-            "[shell]\nwindows = \"pwsh.exe\"\nunix = \"/bin/fish\"\n[terminal]\nscrollback_lines = 100\n",
-        );
-        let paths = ConfigPaths::new(Path::new("/h/config"), Path::new("/h/state"));
-        let config = AppConfig::new(Box::new(fs), paths, Vec::new());
-        let native = if cfg!(windows) { "pwsh.exe" } else { "/bin/fish" };
-        assert_eq!(config.settings_for(NATIVE_ID).shell, native);
-        assert_eq!(config.settings_for("wsl:Ubuntu").shell, "/bin/fish");
-        assert_eq!(config.settings_for(NATIVE_ID).scrollback.lines, 100);
-    }
-
-    /// An applied reload runs the hook with the changed sections (the login registration follows `[app]`); a
-    /// broken file keeps the previous settings and runs nothing.
-    #[test]
-    fn applied_reloads_run_the_hook_and_failed_ones_do_not() {
-        let fs = MemFs::default();
-        fs.put(1, "");
-        let paths = ConfigPaths::new(Path::new("/h/config"), Path::new("/h/state"));
-        let mut config = AppConfig::new(Box::new(fs.clone()), paths, Vec::new());
-        let seen = Rc::new(RefCell::new(Vec::new()));
-        let log = seen.clone();
-        config.set_on_applied(Box::new(move |c, diff| {
-            log.borrow_mut()
-                .push((c.app.start_at_login, diff.contains(Section::App)))
-        }));
-        fs.put(2, "[app]\nstart_at_login = false\n");
-        assert!(config.check(Trigger::Focus));
-        fs.put(3, "[app\n");
-        assert!(!config.check(Trigger::Focus));
-        assert!(
-            !config.config().app.start_at_login,
-            "the previous settings stay in force"
-        );
-        assert!(!config.check(Trigger::Action), "still broken");
-        fs.put(4, "[app]\nstart_at_login = false\n");
-        assert!(config.check(Trigger::Action));
-        assert_eq!(*seen.borrow(), [(false, true), (false, false)]);
-        assert_eq!(config.generation(), 2);
-    }
-}
+mod tests;

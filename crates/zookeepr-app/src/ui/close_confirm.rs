@@ -13,7 +13,8 @@ use gpui::{
 };
 
 use crate::icons::Icon;
-use crate::ui::motion::{Slide, open_offset};
+use crate::ui::motion::{OverlaySlide, Slides};
+use crate::ui::theme::Hairlines as _;
 use crate::ui::{
     fonts::ui_font,
     icons::icon,
@@ -21,7 +22,6 @@ use crate::ui::{
     theme,
 };
 use crate::vm::close::{Button, Dialog, DialogKey, DialogState, Resolution};
-use crate::vm::motion::OPEN_SLIDE_MS;
 
 // `metrics.dialog.*`.
 const WIDTH: f32 = 420.0;
@@ -58,8 +58,8 @@ pub struct ConfirmView {
     state: DialogState,
     focus: FocusHandle,
     resolved: bool,
-    /// The open slide (`motion.open_slide_ms`).
-    slide: Option<Slide>,
+    /// The open and close slides.
+    slides: OverlaySlide,
 }
 
 impl ConfirmView {
@@ -70,13 +70,13 @@ impl ConfirmView {
             dialog,
             focus: cx.focus_handle(),
             resolved: false,
-            slide: None,
+            slides: OverlaySlide::default(),
         }
     }
 
     /// The dialog opened: it slides in.
     pub fn slide_in(&mut self, cx: &mut Context<Self>) {
-        self.slide = Slide::start(OPEN_SLIDE_MS, cx);
+        self.slides.open(cx);
     }
 
     pub fn dialog(&self) -> &Dialog {
@@ -111,19 +111,19 @@ impl ConfirmView {
     fn option(&self, label: String, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.state.focus() == Button::Option;
         let mark = div()
+            .relative()
             .size(px(OPTION_BOX))
             .flex_none()
             .flex()
             .items_center()
             .justify_center()
-            .border(px(theme::HAIRLINE))
-            .border_color(if focused { theme::FG_STRONG } else { theme::LINE_STRONG })
             .rounded(px(theme::RADIUS_MAX))
             .children(
                 self.state
                     .checked()
                     .then(|| icon(Icon::Check, CHECK_SIZE, theme::FG_STRONG)),
-            );
+            )
+            .hairline_frame(if focused { theme::FG_STRONG } else { theme::LINE_STRONG }, window);
         ui_focus_id(
             div()
                 .id("dialog.option")
@@ -191,17 +191,17 @@ impl ConfirmView {
                 .id(id)
                 .role(Role::Button)
                 .aria_label(label.clone())
+                .relative()
                 .h(px(BUTTON_HEIGHT))
                 .px(px(BUTTON_PADDING_X))
                 .flex()
                 .items_center()
-                .border(px(theme::HAIRLINE))
-                .border_color(if focused { theme::FG_STRONG } else { theme::LINE_STRONG })
                 .rounded(px(theme::RADIUS_MAX))
                 .text_size(px(BUTTON_SIZE))
                 .text_color(ink)
                 .hover(|s| s.bg(theme::FILL_HOVER))
                 .child(label)
+                .hairline_frame(if focused { theme::FG_STRONG } else { theme::LINE_STRONG }, window)
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.activate(button, cx))),
             id,
             focused && self.focus.is_focused(window),
@@ -210,6 +210,12 @@ impl ConfirmView {
 }
 
 impl EventEmitter<ConfirmEvent> for ConfirmView {}
+
+impl Slides for ConfirmView {
+    fn slides(&mut self) -> &mut OverlaySlide {
+        &mut self.slides
+    }
+}
 
 impl Focusable for ConfirmView {
     fn focus_handle(&self, _: &gpui::App) -> FocusHandle {
@@ -250,21 +256,17 @@ impl Render for ConfirmView {
                     .then(|| self.button(Button::Alternate, window, cx)),
             )
             .child(self.button(Button::Confirm, window, cx));
-        let offset = open_offset(self.slide.as_ref(), cx);
         let option = self.dialog.option.clone().map(|label| self.option(label, window, cx));
         // Title and body are the dialog's accessible name and description (AC-A11Y-08).
         let dialog = div()
             .id("dialog")
             .relative()
-            .top(px(-offset))
             .role(Role::AlertDialog)
             .aria_label(SharedString::from(self.dialog.title.clone()))
             .aria_description(SharedString::from(self.dialog.body.clone()))
             .w(px(WIDTH))
             .p(px(PADDING))
             .bg(theme::BG)
-            .border(px(theme::HAIRLINE))
-            .border_color(theme::LINE_STRONG)
             .rounded(px(theme::RADIUS_MAX))
             .font(ui_font(REGULAR))
             // A click inside the box is not a click on the scrim.
@@ -272,22 +274,26 @@ impl Render for ConfirmView {
             .child(title)
             .child(body)
             .children(option)
-            .child(buttons);
+            .child(buttons)
+            .hairline_frame(theme::LINE_STRONG, window);
+        let dialog = self.slides.place(dialog, cx);
         div()
             .absolute()
             .inset_0()
             .track_focus(&self.focus)
-            .child(ui_id(
-                div()
-                    .id("dialog.scrim")
-                    .absolute()
-                    .inset_0()
-                    .bg(theme::SCRIM.alpha(theme::SCRIM_OPACITY))
-                    // The dialog is modal: nothing under the scrim sees the pointer, so a click there only cancels.
-                    .occlude()
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.activate(Button::Cancel, cx))),
-                "dialog.scrim",
-            ))
+            .children(
+                self.slides.scrim(ui_id(
+                    div()
+                        .id("dialog.scrim")
+                        .absolute()
+                        .inset_0()
+                        .bg(theme::SCRIM.alpha(theme::SCRIM_OPACITY))
+                        // The dialog is modal: nothing under the scrim sees the pointer, so a click there only cancels.
+                        .occlude()
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.activate(Button::Cancel, cx))),
+                    "dialog.scrim",
+                )),
+            )
             .child(
                 div()
                     .absolute()

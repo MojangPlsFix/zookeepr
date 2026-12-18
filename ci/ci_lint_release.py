@@ -15,8 +15,9 @@ by ci/ci-lint.py with itself as `lint` (its err/load_yaml/steps_of/runs_on/needs
   e2e-gate        (M5.B6) release.yml's `e2e-gate` runs ci/release-gate.py (selftest, then `e2e` with the tag's commit and the
                   version job's `prerelease`), has `actions: write` (it dispatches e2e-nightly.yml) and no `if`, uploads
                   the `e2e-gate` artifact that `publish` downloads and appends to the release body, outside the assets
-                  (AC-PKG-06: three assets). ci/release-gate.py requires `e2e-linux-full`, `e2e-windows-full` and `e2e-wsl`
-                  and waives only `e2e-wsl`, only on a pre-release; e2e-nightly.yml defines the first two
+                  (AC-PKG-06: three assets). ci/release-gate.py requires `e2e-linux-full`, `e2e-windows-full` and `e2e-wsl`,
+                  waives none of them, and reads the local WSL2 record from `WSL2_NOTES = "refs/notes/e2e-wsl2"`;
+                  e2e-nightly.yml defines the first two
   release-mutation-gate  (M5.X6) `mutation-gate` runs ci/check-mutants-skips.sh, ci/release-gate.py `mutants` and
                   ci/mutants-report.sh (the one place the 90 % threshold lives) on the shards, with `actions: write` and no
                   `if`; release.yml never states the threshold itself
@@ -117,8 +118,10 @@ def check_gates(lint, rel: str, jobs: dict) -> None:
     required = re.findall(r'"([^"]+)"', m.group(1)) if m else []
     if required != ["e2e-linux-full", "e2e-windows-full", "e2e-wsl"]:
         lint.err(E2E_GATE, f"ci/release-gate.py: REQUIRED_E2E must be e2e-linux-full, e2e-windows-full, e2e-wsl, found {required}")
-    if not re.search(r'^WAIVABLE_E2E = "e2e-wsl"$', gate_text, re.M):
-        lint.err(E2E_GATE, "ci/release-gate.py: only e2e-wsl may be waived (WAIVABLE_E2E)")
+    if "WAIVABLE" in gate_text:
+        lint.err(E2E_GATE, "ci/release-gate.py: no e2e group may be waived (e2e-wsl runs on GitHub's runner under WSL1)")
+    if not re.search(r'^WSL2_NOTES = "refs/notes/e2e-wsl2"$', gate_text, re.M):
+        lint.err(E2E_GATE, "ci/release-gate.py: the local WSL2 record must be read from WSL2_NOTES = \"refs/notes/e2e-wsl2\"")
     nightly = lint.ROOT / ".github/workflows/e2e-nightly.yml"
     nightly_doc = lint.load_yaml(nightly) if nightly.exists() else None
     for name in required[:2]:

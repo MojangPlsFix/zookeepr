@@ -17,6 +17,7 @@ use zookeepr_app::{
     vm::{
         close::quit_stop_dialog,
         keymap::Keymap,
+        metrics::ZoomStep,
         palette::{Mode, Palette},
         rail::{EnvState, RailInput, RailModel},
         tabs::{Chrome, Harness, StripInput, TabInput, TabRequests},
@@ -170,4 +171,45 @@ fn ac_a11y_06_every_pointer_only_control_has_a_keyboard_path() {
             }
         },
     );
+}
+
+/// The strip alone, for the zoom label.
+struct StripHost(Entity<Tabs>);
+
+impl Render for StripHost {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().child(self.0.clone())
+    }
+}
+
+/// AC-TABS-26: the terminal zoom label is a button whose accessible name is its value, with the reset as its
+/// description and `Ctrl+0` as its shortcut; at 100 % there is no such node.
+#[gpui::test]
+fn ac_tabs_26_the_zoom_labels_name_carries_its_value(cx: &mut TestAppContext) {
+    let (host, cx) = cx.add_window_view(|_, cx| {
+        let strip = StripInput {
+            tabs: vec![tab("t_zsh", "zsh")],
+            active: Some("t_zsh".into()),
+            ..StripInput::new(Chrome::LinuxClient)
+        };
+        StripHost(cx.new(|cx| Tabs::new(strip, Box::new(NoDaemon), cx)))
+    });
+    cx.simulate_accessibility_activation();
+    let tabs = cx.read(|cx| host.read(cx).0.clone());
+    let tree = |cx: &mut gpui::VisualTestContext| {
+        cx.run_until_parked();
+        let json = cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+            window.debug_a11y_tree_json()
+        });
+        A11yTree::parse(&json.expect("a11y tree after activation")).expect("tree json")
+    };
+    assert!(tree(cx).find_label("Zoom 125%").is_none(), "no label at 100 %");
+    cx.update(|_, cx| tabs.update(cx, |tabs, cx| tabs.set_zoom(ZoomStep::new(2), cx)));
+    let tree = tree(cx);
+    let node = tree.find_label("Zoom 125%").expect("the label is named by its value");
+    assert_eq!(node.role, "Button");
+    assert_eq!(node.description.as_deref(), Some("Reset zoom"));
+    assert_eq!(node.shortcut.as_deref(), Some("Ctrl+0"));
 }

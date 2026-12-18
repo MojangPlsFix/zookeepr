@@ -22,7 +22,9 @@ use gpui::{
 };
 
 use crate::icons::Icon;
-use crate::ui::motion::{Slide, open_offset};
+use crate::ui::motion::{OverlaySlide, Slides};
+use crate::ui::scrollbar::scrollbar;
+use crate::ui::theme::Hairlines as _;
 use crate::ui::{
     fonts::{mono_font, ui_font},
     icons,
@@ -30,7 +32,6 @@ use crate::ui::{
     text_input::{TextInput, TextInputEvent, TextInputStyle},
     theme::{self, Color},
 };
-use crate::vm::motion::OPEN_SLIDE_MS;
 use crate::vm::{
     keymap::PaletteKey,
     new_worktree::Source,
@@ -89,11 +90,17 @@ pub struct PaletteView {
     scroll: ScrollHandle,
     /// The selection the list last scrolled into view, so a wheel scroll is not undone by the next render.
     scrolled_to: Option<usize>,
-    /// The open slide (`motion.open_slide_ms`), when the palette opened over nothing.
-    slide: Option<Slide>,
+    /// The open slide when the palette opened over nothing, and the close slide.
+    slides: OverlaySlide,
 }
 
 impl EventEmitter<PaletteEvent> for PaletteView {}
+
+impl Slides for PaletteView {
+    fn slides(&mut self) -> &mut OverlaySlide {
+        &mut self.slides
+    }
+}
 
 impl PaletteView {
     /// Builds the overlay; the host focuses [`Focusable::focus_handle`] (the query) after opening, and calls
@@ -112,13 +119,13 @@ impl PaletteView {
             input,
             scroll: ScrollHandle::new(),
             scrolled_to: None,
-            slide: None,
+            slides: OverlaySlide::default(),
         }
     }
 
     /// The palette opened over nothing: it slides in (a step replacing an open palette does not).
     pub fn slide_in(&mut self, cx: &mut Context<Self>) {
-        self.slide = Slide::start(OPEN_SLIDE_MS, cx);
+        self.slides.open(cx);
     }
 
     pub fn palette(&self) -> &Palette {
@@ -388,6 +395,7 @@ impl Render for PaletteView {
             )
         });
         let query = div()
+            .relative()
             .flex_none()
             .h(px(QUERY_HEIGHT))
             .px(px(QUERY_PADDING_X))
@@ -395,14 +403,17 @@ impl Render for PaletteView {
             .items_center()
             .text_size(px(QUERY_SIZE))
             .line_height(px(QUERY_LINE))
-            .border_b(px(theme::HAIRLINE))
-            .border_color(if focused { theme::FG } else { theme::BG })
             .children(path)
             .child(ui_focus_id(
                 div().flex_1().child(self.input.clone()),
                 "palette.query.input",
                 focused,
-            ));
+            ))
+            .hairlines(
+                theme::Sides::BOTTOM,
+                if focused { theme::FG } else { theme::BG },
+                window,
+            );
 
         let row_line = || {
             div()
@@ -485,14 +496,11 @@ impl Render for PaletteView {
 
         let panel = div()
             .relative()
-            .top(px(-open_offset(self.slide.as_ref(), cx)))
             .flex()
             .flex_col()
             .max_h_full()
             .w(px(WIDTH))
             .bg(theme::BG)
-            .border(px(theme::HAIRLINE))
-            .border_color(theme::LINE_STRONG)
             .rounded(px(theme::RADIUS_MAX))
             .font(ui_font(400))
             .text_size(px(ROW_SIZE))
@@ -500,24 +508,29 @@ impl Render for PaletteView {
             .occlude()
             .child(ui_id(query, "palette.query"))
             .children(error)
-            .children(list);
+            .children(list)
+            .child(scrollbar("palette.scrollbar", &self.scroll))
+            .hairline_frame(theme::LINE_STRONG, window);
+        let panel = self.slides.place(panel, cx);
 
         div()
             .absolute()
             .inset_0()
-            .child(ui_id(
-                div()
-                    .id("palette.scrim")
-                    .absolute()
-                    .inset_0()
-                    .bg(theme::SCRIM.alpha(theme::SCRIM_OPACITY))
-                    .occlude()
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        let mode = this.palette.mode().clone();
-                        cx.emit(PaletteEvent::Clicked(mode, Outcome::Close));
-                    })),
-                "palette.scrim",
-            ))
+            .children(
+                self.slides.scrim(ui_id(
+                    div()
+                        .id("palette.scrim")
+                        .absolute()
+                        .inset_0()
+                        .bg(theme::SCRIM.alpha(theme::SCRIM_OPACITY))
+                        .occlude()
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            let mode = this.palette.mode().clone();
+                            cx.emit(PaletteEvent::Clicked(mode, Outcome::Close));
+                        })),
+                    "palette.scrim",
+                )),
+            )
             .child(
                 // `TOP` from the top, and as much clear below: the box never runs past the window.
                 div()

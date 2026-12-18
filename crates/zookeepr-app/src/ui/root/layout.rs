@@ -16,6 +16,7 @@ use crate::vm::metrics::{CellMetrics, ZoomState, ZoomTarget};
 use crate::vm::motion::PANEL_SLIDE_MS;
 use crate::vm::panel::Press;
 use crate::vm::ui_state::{Rect, SAVE_DEBOUNCE_MS};
+use crate::vm::zoom_indicator;
 use crate::vm::{panel as panel_vm, ui_state};
 
 impl RootView {
@@ -36,9 +37,10 @@ impl RootView {
     }
 
     /// Applies `change` to the zoom levels; a change reaches the terminal views and the chrome and is written to
-    /// `ui.json` (debounced).
+    /// `ui.json` (debounced). A new terminal level shows the zoom pill and the strip's label.
     pub(super) fn change_zoom(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut ZoomState) -> bool) {
-        let mut zoom = self.ui.zoom_state();
+        let before = self.ui.zoom_state();
+        let mut zoom = before;
         if !change(&mut zoom) {
             return;
         }
@@ -46,8 +48,14 @@ impl RootView {
         cx.set_global(UiZoom(zoom.ui));
         if let Some(s) = self.session.as_mut() {
             s.mirrors.set_font(self.font, zoom.terminal, cx);
-            s.tabs.update(cx, |_, cx| cx.notify());
+            s.tabs.update(cx, |tabs, cx| {
+                tabs.set_zoom(zoom.terminal, cx);
+                cx.notify();
+            });
             s.rail.update(cx, |_, cx| cx.notify());
+        }
+        if let Some(step) = zoom_indicator::pill_after(before.terminal, zoom.terminal) {
+            self.show_zoom_pill(step, cx);
         }
         self.projects.update(cx, |_, cx| cx.notify());
         self.changed(cx);
@@ -56,16 +64,56 @@ impl RootView {
 
     /// The panel's width as laid out: the running drag's, the stored one, or 0 while collapsed.
     pub(super) fn panel_width(&self) -> u32 {
-        if self.ui.panel.visible {
+        if self.panel_shown() {
             self.shown_panel_width()
         } else {
             0
         }
     }
 
-    /// The panel's width while it is drawn (also while it slides out).
+    /// The panel's width while it is drawn (also while it slides out): the running drag's or the stored one, less
+    /// in a window too narrow for it (AC-TABS-27).
     pub(super) fn shown_panel_width(&self) -> u32 {
-        self.resize.width(self.ui.panel.width)
+        let width = self.resize.width(self.ui.panel.width);
+        self.panel_room.map_or(width, |room| width.min(room))
+    }
+
+    /// Whether the panel is drawn: shown (`ui.json`) and the window has room for it.
+    pub(super) fn panel_shown(&self) -> bool {
+        self.ui.panel.visible && self.panel_room.is_some()
+    }
+
+    /// Whether the window is too narrow for the panel, which collapsed on its own (AC-TABS-27): the show-panel tool
+    /// is not drawn and the actions that show the panel do nothing until the window widens.
+    pub(super) fn squeezed(&self) -> bool {
+        self.panel_room.is_none()
+    }
+
+    /// Before each frame: the panel gives way to the work column's minimum, narrowing down to its minimum width,
+    /// then collapsing; the strip's label follows when that changes. A drag under it ends.
+    pub(super) fn fit_panel(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let work_min = panel_vm::work_min_width(crate::ui::titlebar::chrome(window));
+        let room = panel_vm::room(f32::from(window.viewport_size().width), work_min);
+        if room.is_some() == self.panel_room.is_some() {
+            self.panel_room = room;
+            return;
+        }
+        self.panel_room = room;
+        self.resize.cancel();
+        self.cancel_section_drag(cx);
+        self.sync_strip_label(cx);
+    }
+
+    /// The strip's collapsed-panel label as the panel is now drawn.
+    fn sync_strip_label(&mut self, cx: &mut Context<Self>) {
+        let label = self.worktree_label(cx);
+        let toggle = !self.squeezed();
+        if let Some(s) = self.session.as_mut() {
+            s.strip.worktree_label = label;
+            s.strip.panel_toggle = toggle;
+            let input = s.strip.clone();
+            s.tabs.update(cx, |tabs, cx| tabs.set_input(input, cx));
+        }
     }
 
     /// Restores the default width (double-click on the handle, `panel.reset_width`) and persists it.
@@ -81,7 +129,7 @@ impl RootView {
     pub(super) fn resize_press(&mut self, event: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
         let x = f32::from(event.position.x);
-        if self.resize.press(event.click_count, x, self.ui.panel.width) == Press::Reset {
+        if self.resize.press(event.click_count, x, self.shown_panel_width()) == Press::Reset {
             self.reset_panel_width(cx);
         }
     }
@@ -153,24 +201,22 @@ impl RootView {
 
     /// `sidebar.toggle` / `panel.head.hide` / `tabs.show_panel`: collapses or restores the panel; the rail stays.
     pub fn toggle_panel(&mut self, cx: &mut Context<Self>) {
+        if self.squeezed() {
+            return;
+        }
         self.resize.cancel();
         self.cancel_section_drag(cx);
         self.ui.panel.visible = !self.ui.panel.visible;
         let opening = self.ui.panel.visible;
         self.panel_slide = Slide::start(PANEL_SLIDE_MS, cx).map(|slide| super::PanelSlide { opening, slide });
         self.changed(cx);
-        let label = self.worktree_label(cx);
-        if let Some(s) = self.session.as_mut() {
-            s.strip.worktree_label = label;
-            let input = s.strip.clone();
-            s.tabs.update(cx, |tabs, cx| tabs.set_input(input, cx));
-        }
+        self.sync_strip_label(cx);
         cx.notify();
     }
 
     /// The current worktree's name, shown before the tabs while the panel is collapsed.
     pub(super) fn worktree_label(&self, cx: &gpui::App) -> Option<String> {
-        if self.ui.panel.visible {
+        if self.panel_shown() {
             return None;
         }
         self.projects

@@ -117,6 +117,9 @@ impl RootView {
 
     /// `sidebar.focus` (AC-TREE-15): shows the panel when hidden and puts keyboard focus on the current row.
     pub(super) fn focus_tree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.squeezed() {
+            return;
+        }
         if !self.ui.panel.visible {
             self.toggle_panel(cx);
         }
@@ -125,6 +128,9 @@ impl RootView {
 
     /// `panel.search` (AC-PANEL-06): shows the panel when hidden and focuses its filter.
     pub(super) fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.squeezed() {
+            return;
+        }
         if !self.ui.panel.visible {
             self.toggle_panel(cx);
         }

@@ -15,6 +15,8 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
+use crate::ui::scrollbar::scrollbar;
+use crate::ui::theme::Hairlines as _;
 use crate::{
     icons::Icon,
     ui::{
@@ -29,7 +31,7 @@ use crate::{
     vm::{
         a11y::{Rove, rove_to, roving_stop},
         agents::{
-            AgentRow, Cursor, Session, agent_rows, agents, attention, cursor_rows, cursor_step, first_idle,
+            AgentRow, Cursor, Session, agent_rows, agents, ages_move, attention, cursor_rows, cursor_step, first_idle,
             folded_count, idle_label, more_label,
         },
         metrics::ZoomStep,
@@ -119,9 +121,10 @@ impl PanelAgents {
         self.tick(now_ms, cx);
     }
 
-    /// The minute tick: ages move on.
+    /// The minute tick: ages move on. A tick that changes no drawn age redraws nothing (AC-BUD-02: a frame costs
+    /// every rasterizer thread a wakeup on llvmpipe).
     pub fn tick(&mut self, now_ms: u64, cx: &mut Context<Self>) {
-        if self.now_ms / 60_000 != now_ms / 60_000 {
+        if ages_move(&self.sessions, self.now_ms, now_ms) {
             cx.notify();
         }
         self.now_ms = now_ms;
@@ -382,7 +385,9 @@ impl AttentionView {
             .child(line)
             .children(msg.map(|msg| under_lead(ATT_LEAD, ATT_COLUMN_GAP).child(msg)))
             .hover(|d| d.bg(theme::FILL_HOVER))
-            .when(focused && window.last_input_was_keyboard(), |d| d.child(outline()))
+            .when(focused && window.last_input_was_keyboard(), |d| {
+                d.child(outline(window))
+            })
             .tooltip(move |_, cx| tooltip(&tip, cx))
             .on_click(move |_: &ClickEvent, _, cx| model.update(cx, |_, cx| cx.emit(click.clone())))
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
@@ -404,11 +409,11 @@ fn under_lead(lead: f32, gap: f32) -> gpui::Div {
 }
 
 /// The 1 px inset `muted` keyboard outline (R3).
-fn outline() -> impl IntoElement {
+fn outline(window: &Window) -> impl IntoElement {
     div()
         .absolute()
         .inset_0()
-        .border(px(theme::FOCUS_OUTLINE))
+        .border(theme::hairline(window))
         .border_color(theme::MUTED)
 }
 
@@ -569,10 +574,11 @@ impl AgentsView {
         s: &Session,
         selected_env: &str,
         (cursor, focused): (bool, bool),
-        zoom: ZoomStep,
         now: u64,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let zoom = UiZoom::get(cx);
         let id = format!("panel.agents.row:{}", s.tab);
         let open = PanelEvent::Open {
             env: s.env.clone(),
@@ -631,7 +637,7 @@ impl AgentsView {
             )
             .children(tag)
             .children(time)
-            .when(cursor, |d| d.child(outline()))
+            .when(cursor, |d| d.child(outline(window)))
             .hover(|d| d.bg(theme::FILL_HOVER))
             .tooltip(move |_, cx| tooltip(&tip, cx))
             .on_click(move |_: &ClickEvent, _, cx| model.update(cx, |_, cx| cx.emit(open.clone())));
@@ -678,7 +684,7 @@ impl Render for AgentsView {
                     let s = &listed[i];
                     let on = |c: &Option<Cursor>| matches!(c, Some(Cursor::Agent(tab)) if *tab == s.tab);
                     let marks = (on(&cursor), on(&at));
-                    self.row(s, &selected_env, marks, zoom, now, cx)
+                    self.row(s, &selected_env, marks, now, window, cx)
                 }
                 AgentRow::Idle(n) => ui_focus_id(
                     div()
@@ -695,7 +701,7 @@ impl Render for AgentsView {
                         .text_color(theme::MUTED)
                         .hover(|d| d.bg(theme::FILL_HOVER))
                         .child(idle_label(n))
-                        .when(on_idle, |d| d.child(outline()))
+                        .when(on_idle, |d| d.child(outline(window)))
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                             this.unfolded = true;
                             cx.notify();
@@ -713,8 +719,6 @@ impl Render for AgentsView {
             .relative()
             .flex_none()
             .h(px(layout.agents))
-            .border_t(px(theme::HAIRLINE))
-            .border_color(theme::LINE)
             .pt(px(AGENTS_PADDING_TOP))
             .pb(px(AGENTS_PADDING_BOTTOM))
             .flex()
@@ -723,6 +727,8 @@ impl Render for AgentsView {
             .text_size(px(zoom.scaled(ROW_TEXT_SIZE)))
             .child(header(AGENTS_TITLE, listed.len(), "panel.agents.header", zoom))
             .child(list)
+            .child(scrollbar("panel.agents.scrollbar", &self.scroll))
+            .hairlines(theme::Sides::TOP, theme::LINE, window)
             // The band straddles the top hairline.
             .child(band(Split::Agents, -RESIZE_HIT - theme::HAIRLINE, &self.model));
         ui_id(section, "panel.agents").into_any_element()

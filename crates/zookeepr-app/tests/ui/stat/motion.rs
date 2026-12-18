@@ -502,3 +502,67 @@ fn ac_stat_13_twenty_status_events_in_a_second_repaint_the_glyph_at_most_four_ti
         },
     );
 }
+
+/// AC-STAT-13 across a window close: a status held for its terminal's window when the window closes still shows
+/// once the window ends, and the glyph keeps following the agent once a window shows the root again. (A question
+/// answered within the window kept its blocked glyph for good: the held working waited for a timer of the closed
+/// window, and every later status waited behind it.)
+#[test]
+fn ac_stat_13_a_status_held_when_the_window_closes_still_shows() {
+    case(
+        "ac_stat_13_a_status_held_when_the_window_closes_still_shows",
+        Some("AC-STAT-13"),
+        "c3-main",
+        "interact",
+        || {
+            let mut d = Scenario::new("c3-main").open();
+            focus(&mut d);
+            let root = root_of(&mut d);
+            let terminal: TerminalId = real_id("base-c3", "t_login_codex").parse().expect("terminal id");
+            let glyph = |d: &mut Driver| {
+                d.cx.update(|cx| {
+                    let root = root.read(cx);
+                    let info = root.terminals().iter().find(|t| t.id == terminal);
+                    info.and_then(|t| shown(t.status.as_ref(), false))
+                })
+            };
+            let window = Duration::from_millis(300);
+            d.advance(window);
+            d.deliver(status_event(&terminal, 1, Word::Blocked, Shown::Blocked));
+            d.advance(Duration::from_millis(1));
+            assert_eq!(glyph(&mut d), Some(TabStatus::Blocked));
+            d.deliver(status_event(&terminal, 2, Word::Working, Shown::Working));
+            d.advance(Duration::from_millis(1));
+            assert_eq!(
+                glyph(&mut d),
+                Some(TabStatus::Blocked),
+                "the answer waits for the window"
+            );
+
+            // Closed to the tray before the window ends.
+            d.close_window();
+            d.cx.update(|cx| root.update(cx, |r, cx| r.detach_window(cx)));
+            d.advance(window);
+            assert_eq!(
+                glyph(&mut d),
+                Some(TabStatus::Working),
+                "the held status, with no window"
+            );
+
+            // A window again: later statuses still show.
+            let reopened =
+                d.cx.open_window(gpui::size(gpui::px(1280.0), gpui::px(800.0)), |_, _| root.clone())
+                    .expect("a new window");
+            d.cx.update_window(reopened.into(), |_, window, cx| {
+                root.update(cx, |r, cx| r.attach_window(window, cx))
+            })
+            .expect("attach");
+            d.advance(window);
+            d.deliver(status_event(&terminal, 3, Word::Blocked, Shown::Blocked));
+            d.advance(Duration::from_millis(1));
+            d.deliver(status_event(&terminal, 4, Word::Done, Shown::Done));
+            d.advance(window);
+            assert_eq!(glyph(&mut d), Some(TabStatus::Done), "the agent's latest status");
+        },
+    );
+}

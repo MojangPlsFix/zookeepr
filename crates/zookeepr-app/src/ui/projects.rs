@@ -23,6 +23,7 @@ use gpui::{
     StyledText, UniformListScrollHandle, Window, div, img, prelude::FluentBuilder as _, px, uniform_list,
 };
 
+use crate::ui::scrollbar::scrollbar;
 use crate::{
     icons::Icon,
     ui::{
@@ -403,7 +404,7 @@ impl ProjectsView {
             .justify_center()
             .opacity(if focused || self.header_hovered { 1.0 } else { 0.0 })
             .child(icons::icon(Icon::Add, ICON_SMALL, theme::MUTED))
-            .when(focused, |d| d.child(outline(theme::MUTED)))
+            .when(focused, |d| d.child(outline(theme::MUTED, window)))
             .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(ProjectsEvent::AddRequested)))
             .on_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
                 let stroke = &event.keystroke;
@@ -439,7 +440,6 @@ impl ProjectsView {
     }
 
     fn rows(&mut self, range: Range<usize>, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let zoom = UiZoom::get(cx);
         let focused = self.focus.is_focused(window);
         let at = self.tree.cursor().filter(|_| focused).cloned();
         let cursor = at.clone().filter(|_| window.last_input_was_keyboard());
@@ -459,7 +459,7 @@ impl ProjectsView {
                     cursor: cursor.as_ref() == Some(&row.key),
                 };
                 let marks = this.tree.marks().get(start + i);
-                this.row(row, state, at.as_ref() == Some(&row.key), marks, zoom, cx)
+                this.row(row, state, at.as_ref() == Some(&row.key), marks, window, cx)
             })
             .collect()
     }
@@ -470,9 +470,10 @@ impl ProjectsView {
         state: RowState,
         focused: bool,
         marks: Option<&Marks>,
-        zoom: ZoomStep,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let zoom = UiZoom::get(cx);
         let ancestor = marks.is_some_and(|m| m.ancestor);
         let marks = marks.cloned().unwrap_or_default();
         let key = row.key.ui_key();
@@ -536,10 +537,8 @@ impl ProjectsView {
         let menu = row.key.clone();
         let hover = row.key.clone();
         let body = body
-            .when(state.hovered || state.cursor, |d| {
-                d.child(self.actions(&key, &row.key, state, cx))
-            })
-            .when_some(state.outline(), |d, ink| d.child(outline(ink)))
+            .child(self.actions(&key, &row.key, state, cx))
+            .when_some(state.outline(), |d, ink| d.child(outline(ink, window)))
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.clicked(&click, window, cx)))
             // A right-click opens the `⋯` menu, as on any desktop list.
             .on_mouse_down(
@@ -558,50 +557,60 @@ impl ProjectsView {
     /// `+` then `⋯`, `muted` `icon_small` glyphs in `lead` squares `lead_margin` apart. Each glyph's click target
     /// is the full row height and reaches half way into the margin between them; the `⋯` target runs on through
     /// `padding_right` to the row's end (30 px), so the targets tile the strip and no click on it folds the row.
-    /// They have no hover state of their own: moving within a row repaints nothing (AC-PERF-08).
-    fn actions(&self, ui_key: &str, key: &RowKey, state: RowState, cx: &mut Context<Self>) -> impl IntoElement {
+    /// They have no hover state of their own: moving within a row repaints nothing (AC-PERF-08). The targets are laid
+    /// out on every row, drawn or not, so a click there acts by where it lands, not by a hover an earlier pointer move
+    /// left: a first click with no move before it (the window just activated, a menu just closed over the row) opens
+    /// the menu too.
+    fn actions(&self, ui_key: &str, key: &RowKey, state: RowState, cx: &mut Context<Self>) -> AnyElement {
+        let shown = state.hovered || state.cursor;
         let button = |part: &str, c: Icon, more: bool, (left, right): (f32, f32), cx: &mut Context<Self>| {
             let key = key.clone();
-            let id = format!("panel.tree.row.actions.{part}:{ui_key}");
             let hit = format!("panel.tree.row.actions.{part}.hit:{ui_key}");
-            ui_id(
-                div()
-                    .id(SharedString::from(hit.clone()))
-                    .h_full()
-                    .pl(px(left))
-                    .pr(px(right))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .child(ui_id(
-                        div()
-                            .w(px(LEAD))
-                            .h(px(LEAD))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(icons::icon(c, ICON_SMALL, theme::MUTED)),
-                        id,
-                    ))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.row_action(&key, more, cx))),
-                hit,
-            )
+            let target = div()
+                .id(SharedString::from(hit.clone()))
+                .h_full()
+                .pl(px(left))
+                .pr(px(right))
+                .flex_none()
+                .flex()
+                .items_center()
+                .child({
+                    let square = div().w(px(LEAD)).h(px(LEAD));
+                    if shown {
+                        let glyph = square.flex().items_center().justify_center().child(icons::icon(
+                            c,
+                            ICON_SMALL,
+                            theme::MUTED,
+                        ));
+                        ui_id(glyph, format!("panel.tree.row.actions.{part}:{ui_key}")).into_any_element()
+                    } else {
+                        square.into_any_element()
+                    }
+                })
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.row_action(&key, more, cx)));
+            if shown {
+                ui_id(target, hit).into_any_element()
+            } else {
+                target.into_any_element()
+            }
         };
         let half = LEAD_MARGIN / 2.0;
         let add = button("add", Icon::Add, false, (LEAD_MARGIN, half), cx);
         let more = button("more", Icon::More, true, (half, PADDING_RIGHT), cx);
-        ui_id(
-            div()
-                .absolute()
-                .top_0()
-                .right_0()
-                .h_full()
-                .flex()
-                .when_some(state.fill(), |d, fill| d.bg(fill))
-                .child(add)
-                .child(more),
-            format!("panel.tree.row.actions:{ui_key}"),
-        )
+        let strip = div()
+            .absolute()
+            .top_0()
+            .right_0()
+            .h_full()
+            .flex()
+            .when(shown, |d| d.when_some(state.fill(), |d, fill| d.bg(fill)))
+            .child(add)
+            .child(more);
+        if shown {
+            ui_id(strip, format!("panel.tree.row.actions:{ui_key}")).into_any_element()
+        } else {
+            strip.into_any_element()
+        }
     }
 
     /// R16: the reason as one muted line and the one text action, in the order f3-empty draws them.
@@ -636,7 +645,7 @@ impl ProjectsView {
             .text_color(theme::FG)
             .hover(|s| s.bg(theme::FILL_HOVER))
             .child(EMPTY_ACTION)
-            .when_some(state.outline(), |d, ink| d.child(outline(ink)))
+            .when_some(state.outline(), |d, ink| d.child(outline(ink, window)))
             .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(ProjectsEvent::AddRequested)))
             .on_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
                 let stroke = &event.keystroke;
@@ -654,13 +663,13 @@ impl ProjectsView {
 }
 
 /// The R3 keyboard cursor: a [`theme::FOCUS_OUTLINE`] px inset outline in `ink` over its parent (`relative`).
-fn outline(ink: Color) -> impl IntoElement {
+fn outline(ink: Color, window: &Window) -> impl IntoElement {
     div()
         .absolute()
         .top_0()
         .left_0()
         .size_full()
-        .border(px(theme::FOCUS_OUTLINE))
+        .border(theme::hairline(window))
         .border_color(ink)
 }
 
@@ -709,7 +718,8 @@ impl Render for ProjectsView {
                     .min_h_0()
                     .flex()
                     .flex_col()
-                    .child(list),
+                    .child(list)
+                    .child(scrollbar("panel.tree.scrollbar", &self.scroll.0.borrow().base_handle)),
                 "panel.tree.list",
             ));
         }

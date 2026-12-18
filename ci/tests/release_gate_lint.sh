@@ -48,8 +48,9 @@ break_it $wf $rule "no artifact" 'upload the .e2e-gate. artifact' 's = s.replace
 break_it $wf $rule "publish ignores the report" 'append gate/notes-e2e.md' 's = s.replace("          cat gate/notes-e2e.md >>notes.md\n", "", 1)'
 break_it $wf $rule "report becomes an asset" 'exactly three assets' 's = s.replace("          name: e2e-gate\n          path: gate\n", "          name: e2e-gate\n          path: assets\n", 1)'
 break_it $wf release-shape "publish skips the gate" 'must need every other job' 's = s.replace("windows, e2e-gate, mutation-gate]", "windows, mutation-gate]", 1)'
-break_it ci/release-gate.py $rule "wsl dropped from the requirements" 'REQUIRED_E2E must be' 's = s.replace("\"e2e-windows-full\", \"e2e-wsl\")\nWAIVABLE", "\"e2e-windows-full\")\nWAIVABLE", 1)'
-break_it ci/release-gate.py $rule "windows waivable" 'only e2e-wsl may be waived' 's = s.replace("WAIVABLE_E2E = \"e2e-wsl\"", "WAIVABLE_E2E = \"e2e-windows-full\"", 1)'
+break_it ci/release-gate.py $rule "wsl dropped from the requirements" 'REQUIRED_E2E must be' 's = s.replace("\"e2e-windows-full\", \"e2e-wsl\")\n", "\"e2e-windows-full\")\n", 1)'
+break_it ci/release-gate.py $rule "a waiver" 'no e2e group may be waived' 's = s.replace("WSL2_NOTES = ", "WAIVABLE_E2E = \"e2e-wsl\"\nWSL2_NOTES = ", 1)'
+break_it ci/release-gate.py $rule "no WSL2 record" 'WSL2_NOTES' 's = s.replace("WSL2_NOTES = \"refs/notes/e2e-wsl2\"", "WSL2_NOTES = \"refs/notes/other\"", 1)'
 break_it .github/workflows/e2e-nightly.yml $rule "nightly lost a required job" 'does not define .e2e-windows-full.' 's = s.replace("\n  e2e-windows-full:\n", "\n  e2e-windows-ful:\n", 1)'
 
 rule=release-mutation-gate

@@ -32,6 +32,7 @@ impl RootView {
         .detach();
         self.note_invoker(window, cx);
         window.focus(&view.focus_handle(cx), cx);
+        self.replace_leaving();
         self.skills = Some(view);
         for env in read {
             self.skills_send(&env, SkillCall::Status, cx);
@@ -41,7 +42,8 @@ impl RootView {
 
     /// Escape, the close button or the scrim: the page closes and focus returns to its invoker.
     fn close_skills(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.skills.take().is_some() {
+        if let Some(view) = self.skills.take() {
+            self.leave(view, cx);
             self.restore_invoker(window, cx);
             cx.notify();
         }

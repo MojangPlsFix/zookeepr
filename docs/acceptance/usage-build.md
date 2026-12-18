@@ -771,12 +771,13 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
     - `int-e2e-linux` on `ubuntu-24.04` in the same image as `linux`, running the int suites and then the fast e2e tier (D18b);
     - `int-e2e-windows` on `windows-2025`, the same two runs;
     - `test-policy` on `ubuntu-24.04` (M1: the no-retry check, the testkit boundary rule, and fails a `fast_*` target that imports `zookeepr_testkit`; from M2: also `just e2e-coverage`, `just ui-coverage` and the quarantine policy checks).
-    - All of the above are required checks (through `ci-passed`), none has `continue-on-error`, and `linux` and `windows` upload the nextest archives (`test-bins-linux`, `test-bins-windows`) that `int-e2e-*` consume. On a pull request that changes documentation only (`ci/changes.sh`), the build and test jobs are skipped and `ci-passed` accepts exactly those skips; `deny`, `test-policy` and the `mutants-pr*` jobs run on every change.
+    - From M3.B2, `e2e-wsl` on `windows-2025` (DECISIONS 2026-12-17): it imports its distros as WSL1 (`ci/wsl/setup.ps1 … -Version 1`, Ubuntu's WSL image pinned by SHA-256) and runs the WSL1 tests (`just e2e-wsl`, never `--wsl2`) over `test-bins-windows` and `musl-linux`'s `test-bins-wsl`, on a pull request only when `ci/changes.sh` reports a WSL-relevant change (`wsl=true`).
+    - All of the above are required checks (through `ci-passed`), none has `continue-on-error`, and `linux` and `windows` upload the nextest archives (`test-bins-linux`, `test-bins-windows`) that `int-e2e-*` consume. On a pull request that changes documentation only (`ci/changes.sh`), the build and test jobs are skipped and `ci-passed` accepts exactly those skips, and `e2e-wsl`'s skip only when the change is not WSL-relevant; `deny`, `test-policy` and the `mutants-pr*` jobs run on every change.
   - **Other workflows.**
     - `e2e-nightly.yml` (`schedule` and `workflow_dispatch` only, `fail-fast: false`) defines `build-linux`, `build-windows`, `int-linux-full`, `e2e-linux-full`, `systemd-linux`, `offline-guard`, `git-matrix`, `shell-matrix`, `int-windows-full`, `e2e-windows-full`, `e2e-wsl`, `flake-hunt` and `report`.
-    - `e2e-wsl` runs on `[self-hosted, Windows, X64, wsl2, zk-e2e]` and checks `github.event_name` and the actor before any step; no job that `pull_request` can trigger names a self-hosted runner.
-    - `test-weekly.yml` defines `flake-review` and `wsl-image-refresh`.
-    - `release.yml` defines `e2e-gate`, which the publishing job lists in `needs`.
+    - `e2e-wsl` runs on `windows-2025` with WSL1 distros, as in `ci.yml`; no job in any workflow names a self-hosted runner.
+    - `test-weekly.yml` defines `flake-review`.
+    - `release.yml` defines `e2e-gate`, which the publishing job lists in `needs`; it requires every e2e group and, for a stable tag, the passing WSL2 record of the tagged commit (`refs/notes/e2e-wsl2`, written by `just win-e2e-wsl2`).
   - **No retries.** No nextest profile sets `retries`, and no workflow or `justfile` recipe passes `--retries`.
   - **No 22.04 runner.** No job uses `runs-on: ubuntu-22.04`.
   - **Pinned actions.** Every `uses:` reference is pinned to a 40-hex commit SHA.
@@ -1323,7 +1324,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 
 ## BUD — system performance budgets (PLAN §Performance budgets, D25 gate, D5)
 
-The method, profiles (P1 potato, P2 software), fixtures, warm/cold definitions and statistics are those of PLAN's measurement-conditions table. Each run records CPU, RAM, compositor, GPU adapter and backend, and build id in `docs/perf.md`. Processes are measured separately and summed.
+The method, profiles (P1 potato, P2 software), fixtures, warm/cold definitions and statistics are those of PLAN's measurement-conditions table. Each run records CPU, RAM, compositor, GPU adapter and backend, and build id in its `docs/perf/` report (`just perf-budget`). Processes are measured separately and summed.
 
 #### AC-BUD-01 — No app-owned timers while idle
 - **Statement:** Each process exposes instrumented counters of armed timers, `recv_timeout` deadlines and animation frames. With 4 quiet terminals open (no output), once every event-coalescing deadline has drained, the counters read 0 for:
@@ -1503,8 +1504,8 @@ The method, profiles (P1 potato, P2 software), fixtures, warm/cold definitions a
 - **Milestone:** M0
 
 #### AC-BUD-22 — Budgets are recorded per release
-- **Statement:** For each release, `docs/perf.md` has one entry per row of PLAN's budget table. Each entry has the profile, CPU, RAM, compositor, adapter/backend, build id, sample count, p50/p95 or max as that row specifies, and PASS/FAIL. The M5 exit requires every row to PASS on the named profiles, including WARP and llvmpipe.
-- **Verify:** manual (release checklist review of `docs/perf.md`)
+- **Statement:** For each release, `docs/perf/<date>-<platform>.md` (written by `just perf-budget`, DECISIONS 2026-12-18) has one entry per row of PLAN's budget table. Each entry has the profile, CPU, RAM, compositor, adapter/backend, build id, sample count, p50/p95 or max as that row specifies, and PASS/FAIL. The M5 exit requires every row to PASS on the named profiles, including WARP and llvmpipe.
+- **Verify:** manual (release checklist review of the release's `docs/perf/` reports)
 - **Test:** `docs/checklists/release-evidence.md::perf-table`
 - **Source:** D5; PLAN §Performance budgets; RS-F13; M5.X5
 - **Milestone:** M5
@@ -1571,13 +1572,13 @@ The method, profiles (P1 potato, P2 software), fixtures, warm/cold definitions a
 | `crates/zookeepr-app/src/font_files.rs` (unit) | LIC-10 | M1.U1 |
 | `crates/zookeepr-app/src/vm/attention.rs` (unit) | PKG-10 | M3.U9 |
 | `justfile` recipes `boundary-check`, `ci-lint`, `fetch-selftest`, `icons-check`, `licenses-check`, `notices-check` | BUILD-02, BUILD-04, BUILD-08, BUILD-09, BUILD-10, BUILD-18, PKG-22, LIC-01, LIC-03, LIC-05, LIC-06 (hashes), LIC-07, LIC-08, LIC-09, LIC-02 | M0.B4, M0.B6, M0.B7 (licences), M1.X7 and M1.B1 (testkit boundary rule, E2E `ci-lint` rules), M4.O1 (Orca rule), M5.B3, M5.B5 (icons) |
-| `justfile` recipes `test-unit`, `test-int`, `e2e`, `e2e-build`, `e2e-acs`, `e2e-artifacts`, `e2e-coverage`, `e2e-wsl` (test entry points, not criteria) | the journey and suite mapping of `docs/testing/E2E.md` §7 | M1.X7 (`e2e-coverage`: M2; `e2e-wsl`: M3.B2) |
+| `justfile` recipes `test-unit`, `test-int`, `e2e`, `e2e-build`, `e2e-acs`, `e2e-artifacts`, `e2e-coverage`, `e2e-build-wsl`, `e2e-wsl`, `win-wsl-setup`, `win-e2e-wsl`, `win-e2e-wsl2` (test entry points, not criteria) | the journey and suite mapping of `docs/testing/E2E.md` §7 | M1.X7 (`e2e-coverage`: M2; the WSL recipes: M3.B2) |
 | `ci/test-hook-names.txt` and `justfile` recipe `no-test-hooks` | BUILD-19; AC-ENV-18 in `core.md` | M1.X7 (`release.yml` reads it: M5.B1) |
 | `ci/boundary-fixtures/*.toml`, `ci/deny-fixtures/gpl-dep` | BUILD-02, BUILD-08, LIC-04 | M0.B6, M0.B7, M1.X7 (`testkit-normal-dep.toml`) |
 | `.github/workflows/ci.yml` (jobs `deny`, `linux`, `smoke-2204`, `windows`) | BUILD-01, BUILD-05, BUILD-06, BUILD-07, BUILD-10, BUILD-12, BUILD-13, BUILD-14, BUILD-15, BUILD-16, BUILD-20, BUD-16, LIC-04 | M0.B6 (extended by M5.B4) |
 | `.github/workflows/ci.yml` (jobs `int-e2e-linux`, `int-e2e-windows`, `test-policy`; `linux` and `windows` extended with `just e2e-build` and the nextest archives) | BUILD-02 (via `test-policy`), BUILD-10 | M1.B1 (`test-policy` gains `e2e-coverage`, `ui-coverage` and the quarantine checks in M2) |
-| `.github/workflows/e2e-nightly.yml`, `.github/workflows/test-weekly.yml` | BUILD-10 | M2.B1 (`e2e-wsl` and `wsl-image-refresh` added by M3.B2) |
-| `ci/images/linux/Dockerfile`, `ci/images/git/Dockerfile`, `ci/wsl/{images.toml,VERSION,wsl-provision.ps1}` (job inputs, not criteria) | BUILD-10 (the jobs that use them) | M1.B1, M2.B1, M3.B2 |
+| `.github/workflows/e2e-nightly.yml`, `.github/workflows/test-weekly.yml` | BUILD-10 | M2.B1 (`e2e-wsl` added by M3.B2) |
+| `ci/images/linux/Dockerfile`, `ci/images/git/Dockerfile`, `ci/wsl/{setup.ps1,run-wsl2.ps1}` (job inputs, not criteria) | BUILD-10 (the jobs that use them) | M1.B1, M2.B1, M3.B2 |
 | `crates/zookeepr-testkit/` (`Cargo.toml`, harness unit tests, `tests/e2e_journeys.rs`, `tests/e2e_windows.rs`, `tests/e2e_wsl.rs`, `tests/int_storms.rs`, `QUARANTINE.toml`) | BUILD-02 (membership); the journeys' criteria are listed in `docs/testing/E2E.md` §7.2 | M1.X7 (M1 journeys: E2E-03, E2E-04 step 1, E2E-11; AppDriver and `QUARANTINE.toml`: M2; other journeys with the milestone where their features land: M2.X1, M3.X4, M4.X1, M5.X1) |
 | `.github/workflows/release.yml` | BUILD-10 (`e2e-gate`), BUILD-16, BUILD-19, BUILD-25 (`mutation-gate`), PKG-01 to PKG-06, BUD-16 | M5.B1, M5.X6, M5.B6 |
 | `.github/workflows/ci.yml` (job `mutants-pr`: the PR gate; its `scope-check`, `filter-check` and `skips-check` steps and the job `mutants-canary`) | BUILD-22 (job shape); BUILD-21, BUILD-23, BUILD-24, BUILD-26 (steps and canary) | M0.B10 (`mutants-pr` gate); M2.X2 (steps, `mutants-canary`) |
@@ -1594,4 +1595,4 @@ The method, profiles (P1 potato, P2 software), fixtures, warm/cold definitions a
 | `dist/tests/install_sh.sh` (clean `ubuntu:22.04` container) | PKG-14, PKG-15, PKG-25 | M5.B2 |
 | `docs/checklists/release-evidence.md` (manual rows) | SEC-13, BUILD-11, BUILD-17, PKG-06, PKG-10, PKG-21, PKG-23, PKG-24, PKG-26, LIC-07, BUD-18, BUD-22 | M5.O2 (the single release and manual evidence file, created by M5); the BUILD-11 and BUILD-17 rows are performed in M0.B6/M0.B2 and carried into it |
 | `docs/spikes/a-ghostty.md`, `b-gpui.md`, `d-wsl.md` | BUD-13, BUD-20, BUD-21, BUD-19 | M0.S1, M0.S3, M0.S5 |
-| `docs/perf.md` | BUD-02 to BUD-22 (recorded results) | M1.X2, M5.X5 |
+| `docs/perf.md` (M1.X2), `docs/perf/<date>-<platform>.md` (`just perf-budget`) | BUD-02 to BUD-22 (recorded results) | M1.X2, M5.X5 |

@@ -32,8 +32,8 @@ impl Host for DaemonHost {
         self.clock.mono_ms()
     }
 
-    fn publish(&self, body: &EventBody) {
-        self.hub.publish(body);
+    fn publish_with(&self, build: &dyn Fn() -> Option<EventBody>) {
+        self.hub.publish_built(build);
     }
 
     fn arm_save(&self, at_ms: Option<u64>) {

@@ -2,8 +2,9 @@
 //! ingests statusline posts, performs a manual reload over the registered providers, publishes `usage.changed`
 //! and saves `usage.json`. Every decision is made by the pure modules; this sequences them.
 //!
-//! Lock order: the state lock is never held while publishing (a publish takes the hub lock, and `events.subscribe`
-//! holds the hub lock while it reads the readings) or while writing a file.
+//! Lock order: a credential check's `checks`, then the hub lock, then the state lock (`events.subscribe` reads the
+//! readings under the hub lock, and a `usage.changed` is built under it); the state lock is never held while
+//! publishing or while writing a file.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -27,7 +28,9 @@ pub trait Host: Send + Sync {
     fn wall_ms(&self) -> i64;
     /// Daemon-clock monotonic ms (the save debounce).
     fn mono_ms(&self) -> u64;
-    fn publish(&self, body: &EventBody);
+    /// Publishes the event `build` returns, if any, building it under the hub's lock: events then carry readings
+    /// in the order they were read, never older than the event (or subscription snapshot) before them.
+    fn publish_with(&self, build: &dyn Fn() -> Option<EventBody>);
     /// Arms (or cancels) the save deadline, in monotonic ms, on the timer thread.
     fn arm_save(&self, at_ms: Option<u64>);
 }
@@ -51,6 +54,8 @@ struct Inner {
     sched: Scheduler,
     /// Reloads parked on a fetch that was already running.
     joiners: usize,
+    /// The readings changed since the last `usage.changed` was built.
+    unpublished: bool,
 }
 
 /// One daemon's usage service.
@@ -60,6 +65,8 @@ pub struct Usage {
     inner: Mutex<Inner>,
     /// Signalled whenever a fetch ends, for the reloads that joined it.
     fetched: Condvar,
+    /// Held through a credential check, from the first stat to the last observation.
+    checks: Mutex<()>,
     /// The scheduler thread (`scheduler_sys`).
     link: Mutex<sys::Link>,
 }
@@ -104,8 +111,10 @@ impl Usage {
                 store: None,
                 sched: Scheduler::new(&registered, UsageSwitches::default()),
                 joiners: 0,
+                unpublished: false,
             }),
             fetched: Condvar::new(),
+            checks: Mutex::new(()),
             link: Mutex::new(sys::Link::default()),
         }
     }
@@ -176,17 +185,28 @@ impl Usage {
                 arm = inner.save.deadline_ms();
             }
         }
-        let event = delta.visible.then(|| EventBody::UsageChanged {
-            env: inner.state.env().to_string(),
-            readings: serde_json::to_value(inner.state.readings()).unwrap_or(Value::Null),
-        });
+        inner.unpublished |= delta.visible;
         drop(inner);
         if let Some(at) = arm {
             self.host.arm_save(Some(at));
         }
-        if let Some(event) = event {
-            self.host.publish(&event);
+        if delta.visible {
+            self.host.publish_with(&|| self.change());
         }
+    }
+
+    /// The `usage.changed` of the readings held now, unless an event already carries them. Built under the hub's
+    /// lock: two fetches ending together each publish the latest readings or nothing, never an older reading set
+    /// after a newer one (each event replaces the app's readings).
+    fn change(&self) -> Option<EventBody> {
+        let mut inner = self.lock();
+        if !std::mem::take(&mut inner.unpublished) {
+            return None;
+        }
+        Some(EventBody::UsageChanged {
+            env: inner.state.env().to_string(),
+            readings: serde_json::to_value(inner.state.readings()).unwrap_or(Value::Null),
+        })
     }
 
     /// `usage.claude_statusline`: ingested at any time (it costs nothing), unless Claude usage is switched off.

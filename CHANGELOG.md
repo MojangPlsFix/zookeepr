@@ -9,9 +9,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Adding a git project that lives on a Windows drive inside WSL (`/mnt/c/…`) shows a notice above the terminal: it
+  works, but it is slow there, so prefer the Windows environment.
+- The terminal zoom level is shown. While it is not 100 %, a muted label (`120%`) at the right end of the tab strip
+  shows it; hover for "Reset zoom  Ctrl+0", click (or `Enter`/`Space` when focused) to go back to 100 %. After every
+  zoom change (chord, `Ctrl+wheel`, palette) a pill `Zoom 120%` shows at the top of the terminal area for 1.2 s. No
+  timer runs while it is hidden, and reduced motion only drops its slide.
 - Release builds are gated on the tagged commit's nightly results: the caught-mutant ratio must be at least 90 % and
-  the full Linux and Windows end-to-end tiers must be green (and WSL's, except that a pre-release may publish without
-  a WSL verdict). The release notes end with the end-to-end test report and say when WSL was not verified.
+  the full Linux, Windows and WSL end-to-end tiers must be green. WSL runs under WSL1 in CI; a stable release also
+  needs the WSL2-only checks recorded from a local run for its commit, and a pre-release without them says so in its
+  release notes, which end with the end-to-end test report.
 - Keyboard access to the whole window: outside the terminal, `Tab` and `Shift+Tab` walk the rail, the panel's hide
   button, the filter, Attention, the tree, Agents, the tab strip, `+` and the caption buttons. Lists are one stop
   each, with arrows, `Home` and `End` inside; the tab strip moves focus with ←/→ and activates with `Enter`.
@@ -22,6 +29,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   keyboard shortcuts. `docs/accessibility.md` lists what is exposed and GPUI's limits (no spoken notifications,
   the terminal text is not exposed).
 - The panel's hide button has its tooltip `Hide panel  Ctrl+Shift+B`.
+- Scrollable lists (the Projects tree, Agents, the palette and the Agent skills page) show a thin scrollbar while
+  their content overflows: drag it, or click beside it to jump a page. It stays while the list overflows, so
+  nothing animates while idle.
 - The Windows daemon refuses to run elevated (token elevation) unless `ZOOKEEPR_ALLOW_ELEVATED=1`: it exits 1 and
   logs why. `SO_PEERCRED` refusal of another uid is now tested on Linux, and `core.log` records `peer_uid_mismatch`.
 - Upgrading the app no longer restarts a busy core behind your back. When the core runs another build, the app asks it
@@ -66,6 +76,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Chrome icons (rail environments, search and settings, harness icons, tree folders and chevrons, `+`, `⋯`, `×`,
   Hide/Show panel, caption buttons, usage providers, status glyphs) are drawn from SVG instead of the icon font, so
   they stay sharp and anti-aliased at 125 % and 150 % display scaling. Shapes and sizes are unchanged.
+- The palette, the row `⋯` menu, the dialogs, the Edit modal and the Agent skills page slide out briefly (80 ms)
+  when they close, instead of vanishing; the app takes clicks and keys at once. Reduced motion closes them at once.
 - Closing the palette, the Edit modal or a dialog returns focus to the control that opened it (a rail button, a
   tab, the tree), not always to the terminal.
 - Hidden tabs use less memory: a tab you switch away from drops its drawn rows at once and, after 10 s hidden,
@@ -80,6 +92,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- A focused window no longer redraws every minute when no age on screen changes: the Agents ages' minute tick
+  redraws only when one of them moves on (`3m`, or the hour of a `2h`), so a window of shells draws nothing while
+  idle. Under software rendering each redraw woke every rasterizer thread.
+- The usage rail no longer loses a provider when several usage fetches end at once: the core could send an older
+  set of readings after a newer one, and the app kept the older one until the next change.
+- With ClearType on, Windows text no longer has colour fringes (nor Linux text on GPUs that drew it subpixel): every
+  window draws text with grayscale anti-aliasing, which also looks clean on OLED panels whose subpixels are not an
+  RGB stripe.
+- The core starts in a WSL1 distro: it no longer mistakes the distro's own filesystem for a Windows drive (drvfs)
+  and refuses to open its socket there.
+- In a WSL1 distro the core sees that interop works and launches its keeper, so its terminals are durable instead of
+  degraded.
+- A WSL distro stopped from outside (`wsl --terminate`, `wsl --shutdown`) is shown as stopped and is not booted again
+  by the app's reconnect; it starts when you start it from the app.
+- At 125–200 % display scale every hairline, focus ring and control edge is a solid line of whole pixels as wide as
+  the scale rounds to: 2 px at 150 % (it was 1 px for borders, and 1 or 2 px for the rail and tab separators,
+  depending on where they landed). The layout is unchanged.
+- A click on a tree row's `⋯` (or `+`) opens its menu on the first click too, also right after the window was
+  activated or a menu closed under a still pointer; it no longer folds the project.
+- Narrowing the window no longer pushes the minimize, maximize and close buttons and the tabs off its right edge:
+  the panel narrows, then hides on its own (and comes back when the window widens, without changing your
+  setting), and the window stops shrinking where the buttons, `+` and one tab still fit.
+- Collapsing the panel ends smoothly: the terminal shows in the room the panel leaves while it slides out, instead
+  of appearing at once when the slide ends.
+- The Agents section can be made as tall as you like with its splitter, also with only a few agents: it is limited
+  only by the other sections' headers and the panel height, and keeps the height you dragged.
 - The working spinner no longer skips a step when the window redraws at the moment it was due to turn.
 - The working spinner turns in place: the arc stays on one circle inside its 14 px box instead of swinging around
   it. It steps eight times a second wherever it is drawn (a glyph shown only in the Agents list used to wait for

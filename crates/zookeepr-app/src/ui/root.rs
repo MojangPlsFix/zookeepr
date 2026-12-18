@@ -45,6 +45,7 @@ use zookeepr_proto::msg::TerminalInfo;
 
 use crate::conn::env::{EnvConn, Update};
 use crate::conn::{Inbox, Incoming, Wire};
+use crate::ui::theme::Hairlines as _;
 use crate::ui::{
     close_confirm::ConfirmView,
     palette::PaletteView,
@@ -95,6 +96,8 @@ mod tray_life;
 mod tree;
 /// The rail's usage buttons, the usage popover and the reload (M4.U2, M4.U3, M4.U6).
 mod usage;
+/// The terminal zoom pill.
+mod zoom;
 
 pub use toasts::Toasts;
 
@@ -446,12 +449,19 @@ pub struct RootView {
     notice: Option<crate::vm::remove::Notice>,
     /// The panel's collapse or expand slide while it runs (`motion.panel_slide_ms`).
     panel_slide: Option<PanelSlide>,
+    /// Closed overlays while they slide out (`motion.close_slide_ms`).
+    leaving: Vec<crate::ui::motion::Leaving>,
+    /// The widest the panel may be drawn in the window as it is now; `None` while the window is too narrow for it,
+    /// when it is collapsed on its own (AC-TABS-27). Set before each frame.
+    panel_room: Option<u32>,
     /// The timers that show held status changes (AC-STAT-13).
     releases: status::Releases,
     /// The Attention strip, the Agents list and Go to session (M3.U1, M3.U2, M3.U11, M3.U13).
     lists: agents::Lists,
     /// The open usage popover (M4.U6).
     usage: Option<usage::OpenUsage>,
+    /// The terminal zoom pill while it shows.
+    zoom_pill: Option<zoom::ZoomPill>,
 }
 
 impl RootView {
@@ -584,9 +594,11 @@ fn to_u16(v: u32) -> u16 {
     u16::try_from(v).unwrap_or(u16::MAX)
 }
 
-/// A bar above the terminal (`metrics.strip.height`): the connection banner, the exited bar.
-fn bar() -> gpui::Div {
+/// A bar above the terminal (`metrics.strip.height`): the connection banner, the exited bar. Its children paint no
+/// fill, so its bottom hairline can come first.
+fn bar(window: &Window) -> gpui::Div {
     div()
+        .relative()
         .w_full()
         .h(px(BANNER_HEIGHT))
         .flex_none()
@@ -595,8 +607,7 @@ fn bar() -> gpui::Div {
         .items_center()
         .gap(px(8.0))
         .px(px(TERM_PADDING_X))
-        .border_b(px(theme::HAIRLINE))
-        .border_color(theme::LINE)
+        .hairlines(theme::Sides::BOTTOM, theme::LINE, window)
 }
 
 /// One text action of a [`bar`], with element and `ui_id` `id`, run by `on_click`.

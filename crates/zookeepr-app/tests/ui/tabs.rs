@@ -34,6 +34,7 @@ use crate::harness::{
 mod actions;
 mod cycle;
 mod keys;
+mod zoom;
 
 /// The c3 work column: 1280 − rail 44 − hairline − panel 264 − hairline.
 const STRIP_WIDTH: f32 = 970.0;
@@ -679,6 +680,7 @@ fn ac_tabs_09_drawn_regions_match_the_hit_test_map() {
                 chrome: Chrome::Windows,
                 add: true,
                 label_width: None,
+                zoom_width: None,
                 content,
                 active: None,
             }

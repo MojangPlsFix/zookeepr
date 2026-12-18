@@ -155,6 +155,11 @@ zk_journey! {
             calls_reach(&inst, CLAUDE_URL, 1);
             let claude = rail_value(&mut app, "claude", "42%");
             assert_eq!(claude["short"], "5h 42% · wk 18%", "{claude}");
+            // Each provider's first reading may add a rail button, moving the bottom-anchored ones: a click
+            // whose press and release straddle that is no click.
+            until(&mut app, "a reading of every provider", |s| {
+                (s["usage"]["readings"].as_array()?.len() == 3).then_some(())
+            });
             app.click_shown("rail.usage:claude");
             let state = until(&mut app, "the popover lists Claude", |s| {
                 let blocks = s["usage"]["popover"]["blocks"].as_array()?;

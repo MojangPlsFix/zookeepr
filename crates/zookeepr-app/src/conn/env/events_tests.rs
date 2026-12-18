@@ -306,3 +306,31 @@ fn ac_stat_13_status_events_are_paced_per_terminal() {
     assert_eq!(shown(&c, "t_2"), Some(Shown::Blocked));
     assert_eq!(c.release_all_statuses(3_012), []);
 }
+
+/// M5.X3: a git project added in a distro under `/mnt/<drive>` brings the drvfs notice, and no other add does.
+#[test]
+fn adding_a_project_on_a_windows_drive_in_a_distro_brings_the_drvfs_notice() {
+    let (mut c, rx, link) = conn();
+    c.on_item(link, welcome(Persistence::Durable), 1);
+    c.on_item(link, ok(3, json!({"seq": 0})), 2);
+    c.on_item(link, ok(4, json!([])), 2);
+    let added = |c: &mut EnvConn, env: &str, root: &str, kind: &str| {
+        assert!(c.add_project(root));
+        let id = methods(&sent(&rx)).last().map(|(id, _)| *id).unwrap();
+        let view = json!({"env": env, "id": "p_x", "name": "app", "root": root, "kind": kind, "order": 0});
+        c.on_item(link, ok(id, view), 4)
+    };
+    let notice = |c: &mut EnvConn, env: &str, root: &str, kind: &str| {
+        added(c, env, root, kind).into_iter().find_map(|u| match u {
+            Update::ProjectNotice(n) => Some(n.text),
+            _ => None,
+        })
+    };
+    assert_eq!(
+        notice(&mut c, "wsl:Ubuntu", "/mnt/c/src/app", "git").as_deref(),
+        Some("app is on a Windows drive, which is slow in WSL. Prefer the Windows environment.")
+    );
+    assert_eq!(notice(&mut c, "wsl:Ubuntu", "/home/u/app", "git"), None);
+    assert_eq!(notice(&mut c, "wsl:Ubuntu", "/mnt/c/Users/u", "folder"), None);
+    assert_eq!(notice(&mut c, "native", "C:\\src\\app", "git"), None);
+}

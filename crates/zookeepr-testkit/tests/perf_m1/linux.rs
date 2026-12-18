@@ -11,6 +11,7 @@ use zookeepr_testkit::{
     BlockHandle, Instance, Must, PATIENCE, TestApp, TestHome, bin_dir, emit, procs, sh_quote, wait_for,
 };
 
+use super::timers::Allowed;
 use super::*;
 
 const BEGIN: &str = "<!-- perf:linux:begin (written by `just perf`; edit outside the markers) -->";
@@ -41,13 +42,13 @@ fn status_kib(pid: u32, key: &str) -> u64 {
 }
 
 /// `RssAnon` and `VmRSS` in MB (10^6 bytes; `/proc` counts KiB).
-fn memory(pid: u32) -> (f64, f64) {
+pub(super) fn memory(pid: u32) -> (f64, f64) {
     let mb = |kib: u64| kib as f64 * 1024.0 / 1e6;
     (mb(status_kib(pid, "RssAnon")), mb(status_kib(pid, "VmRSS")))
 }
 
 /// Voluntary plus involuntary context switches summed over every thread of `pid`.
-fn switches(pid: u32) -> u64 {
+pub(super) fn switches(pid: u32) -> u64 {
     let tasks = fs::read_dir(format!("/proc/{pid}/task")).must(format!("list /proc/{pid}/task"));
     tasks
         .flatten()
@@ -89,7 +90,7 @@ fn gated(app: &mut TestApp, home: &TestHome, script: &str) -> (String, BlockHand
 }
 
 /// Whether a process other than this one has `path` open.
-fn holds_open(path: &Path) -> bool {
+pub(super) fn holds_open(path: &Path) -> bool {
     let me = std::process::id();
     fs::read_dir("/proc").into_iter().flatten().flatten().any(|e| {
         e.file_name()
@@ -106,7 +107,12 @@ fn holds_open(path: &Path) -> bool {
 
 // ---- the app ----------------------------------------------------------------------------------------------------
 
-fn launch_app(home: &TestHome) -> Child {
+pub(super) fn launch_app(home: &TestHome, args: &[&str]) -> Child {
+    launch_app_without(home, args, &[], &[])
+}
+
+/// [`launch_app`] without the session variables `unset` and with `set` added (a renderer or display choice).
+pub(super) fn launch_app_without(home: &TestHome, args: &[&str], unset: &[&str], set: &[(&str, &str)]) -> Child {
     let exe = home.root().join("install").join("zookeepr-app");
     assert!(
         exe.is_file(),
@@ -118,12 +124,15 @@ fn launch_app(home: &TestHome) -> Child {
     let app_home = home.path("app-home");
     fs::create_dir_all(&app_home).must("create the app's HOME");
     let mut cmd = home.command(exe);
-    cmd.env("HOME", app_home);
-    for key in SESSION_VARS {
+    cmd.args(args)
+        .env("HOME", app_home)
+        .env("ZOOKEEPR_LOG", super::budget::LOG_FILTER);
+    for key in SESSION_VARS.iter().filter(|k| !unset.contains(k)) {
         if let Some(value) = std::env::var_os(key) {
             cmd.env(key, value);
         }
     }
+    cmd.envs(set.iter().copied());
     let child = cmd
         .stdout(Stdio::null())
         .stderr(stderr)
@@ -134,7 +143,7 @@ fn launch_app(home: &TestHome) -> Child {
 }
 
 /// SIGKILLs the app and waits until nothing holds its `app.lock` (the next launch must be the primary instance).
-fn stop_app(home: &TestHome, mut child: Child) {
+pub(super) fn stop_app(home: &TestHome, mut child: Child) {
     let _ = child.kill();
     let _ = child.wait();
     procs::disown(child.id());
@@ -145,7 +154,7 @@ fn stop_app(home: &TestHome, mut child: Child) {
 }
 
 /// The app's `core connect` children.
-fn bridges_of(app: u32) -> Vec<u32> {
+pub(super) fn bridges_of(app: u32) -> Vec<u32> {
     fs::read_dir("/proc")
         .must("list /proc")
         .flatten()
@@ -293,7 +302,8 @@ fn attach_paint(k: &Knobs) -> Vec<Row> {
     ]
 }
 
-fn daemon_memory(k: &Knobs) -> Vec<Row> {
+/// One run of the daemon rows: the daemon with 0, 1 and 4 terminals at full scrollback, then the bridge.
+fn daemon_memory_run(k: &Knobs) -> (Vec<(f64, f64)>, (f64, f64)) {
     let inst = Instance::builder().test_name("perf_rss").build();
     let mut app = TestApp::connect(&inst);
     let daemon = inst.daemon().pid;
@@ -312,12 +322,19 @@ fn daemon_memory(k: &Knobs) -> Vec<Row> {
             taken.push(memory(daemon));
         }
     }
-    let bridge = memory(app.pid());
-    let show = |(anon, rss): (f64, f64)| format!("{anon:.1} MB RssAnon ({rss:.1} MB VmRSS)");
+    (taken, memory(app.pid()))
+}
+
+fn daemon_memory(k: &Knobs) -> Vec<Row> {
+    let runs: Vec<_> = (0..k.runs).map(|_| daemon_memory_run(k)).collect();
+    let show = |(m, n): ((f64, f64), usize)| format!("{:.1} MB RssAnon ({:.1} MB VmRSS); max of {n} run(s)", m.0, m.1);
+    let col = |i: usize| max_run(&runs.iter().map(|r| r.0[i]).collect::<Vec<_>>());
+    let bridge = max_run(&runs.iter().map(|r| r.1).collect::<Vec<_>>());
     let mut rows: Vec<Row> = [(0, 15.0), (1, 25.0), (4, 55.0)]
         .into_iter()
-        .zip(&taken)
-        .map(|((n, limit), &m)| {
+        .enumerate()
+        .map(|(i, (n, limit))| {
+            let m = col(i);
             row(
                 &match n {
                     0 => "Daemon memory, no terminal (AC-BUD-08)".to_owned(),
@@ -326,7 +343,7 @@ fn daemon_memory(k: &Knobs) -> Vec<Row> {
                 },
                 &format!("≤ {limit:.0} MB"),
                 show(m),
-                gate(m.0 <= limit),
+                gate(m.0.0 <= limit),
                 "gated on RssAnon (private memory, D25a); libghostty `MEMORY_USAGE` is not exposed yet",
             )
         })
@@ -335,7 +352,7 @@ fn daemon_memory(k: &Knobs) -> Vec<Row> {
         "Bridge `core connect` memory (AC-BUD-09)",
         "≤ 5 MB",
         show(bridge),
-        gate(bridge.0 <= 5.0),
+        gate(bridge.0.0 <= 5.0),
         "after carrying the paints of the 4 terminals",
     ));
     rows
@@ -356,7 +373,7 @@ fn app_rows(k: &Knobs) -> Vec<Row> {
     let mut app = None;
     for i in 0..=k.samples {
         let spawned = SystemTime::now();
-        let mut child = launch_app(&inst);
+        let mut child = launch_app(&inst, &[]);
         let exited = || child.try_wait().ok().flatten().map(|s| s.to_string());
         let (frame, main) = first_frame_ms(&inst, exited, i, spawned);
         if i > 0 {
@@ -378,6 +395,17 @@ fn app_rows(k: &Knobs) -> Vec<Row> {
     });
 
     window(k.settle);
+    // A focused window keeps the Agents minute tick (M5.U2); anything else holds no timer.
+    let app_allowed = |focus: Option<bool>| {
+        if focus == Some(true) {
+            Allowed::MinuteTick
+        } else {
+            Allowed::Nothing
+        }
+    };
+    let allowed = app_allowed(super::budget::last_activation(&inst));
+    let drained =
+        super::linux_budget::quiesce(&[(daemon, Allowed::Nothing), (bridge, Allowed::Nothing), (pid, allowed)]);
     settle_quiet(&[daemon, bridge, pid], |ps| ps.iter().map(|&p| switches(p)).collect());
     let pids = [daemon, bridge, pid];
     let mut rates = vec![Vec::new(); pids.len()];
@@ -390,6 +418,20 @@ fn app_rows(k: &Knobs) -> Vec<Row> {
         }
     }
     let app_mem = memory(pid);
+    let focus = super::budget::last_activation(&inst);
+    let scene = match focus {
+        Some(true) => "window focused as the compositor left it (its last activation record: active=true)",
+        Some(false) => "window unfocused as the compositor left it (its last activation record: active=false)",
+        None => "no activation record: the window was never focused or unfocused",
+    };
+    let timed = super::linux_budget::timed_rows(
+        &[
+            ("Daemon", daemon, Allowed::Nothing),
+            ("Bridge `core connect`", bridge, Allowed::Nothing),
+            ("App", pid, app_allowed(focus)),
+        ],
+        &format!("{scene}; timers drained {drained:.0} s after the settle"),
+    );
     stop_app(&inst, child);
 
     let mut rows = vec![first_frame_row(
@@ -402,7 +444,7 @@ fn app_rows(k: &Knobs) -> Vec<Row> {
         &[("Daemon", 0.1), ("Bridge `core connect`", 0.1), ("App", 1.0)],
         &rates,
         k,
-        "voluntary + involuntary context switches over every thread; window focus as the compositor left it",
+        &format!("voluntary + involuntary context switches over every thread; {scene}"),
     ));
     rows.push(row(
         "App private memory, window open, 4 quiet terminals",
@@ -411,6 +453,7 @@ fn app_rows(k: &Knobs) -> Vec<Row> {
         Verdict::Record,
         "after the idle windows; no tab is driven from outside the app",
     ));
+    rows.extend(timed);
     rows
 }
 
@@ -482,12 +525,19 @@ fn perf_m1_linux() {
     let facts = machine(&workspace_root());
     let mut rows = guarded("`cat` 100 MB (AC-BUD-12)", throughput);
     rows.extend(guarded("Attach paint (AC-BUD-11)", || attach_paint(&k)));
-    rows.extend(guarded("Daemon and bridge memory (AC-BUD-08, -09)", || {
+    rows.extend(guarded("Daemon and bridge memory (AC-BUD-08, AC-BUD-09)", || {
         daemon_memory(&k)
     }));
-    rows.extend(guarded("First frame and idle wakeups (AC-BUD-04, -02)", || {
-        app_rows(&k)
-    }));
-
-    publish(BEGIN, END, &render("Linux", &facts, &rows, &k), &rows);
+    rows.extend(guarded(
+        "First frame and idle wakeups (AC-BUD-04, AC-BUD-02, AC-BUD-01)",
+        || app_rows(&k),
+    ));
+    match k.report.clone() {
+        Some(report) => {
+            rows.extend(super::linux_budget::rows(&k));
+            let pending = super::linux_budget::pending();
+            super::budget::write_report(&report, "Linux", &facts, rows, pending, &k);
+        }
+        None => publish(BEGIN, END, &render("Linux", &facts, &rows, &k), &rows),
+    }
 }

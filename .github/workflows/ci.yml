@@ -5,7 +5,9 @@
 # `linux` and `windows` build once and upload the nextest bundles (`test-bins-linux`, `test-bins-windows`: the archive
 # plus target/e2e/bin/); `int-e2e-linux` and `int-e2e-windows` only unpack and run them (ci/run-archived.sh).
 # `changes` decides whether a pull request needs the build and test jobs (ci/changes.sh: not for a documentation-only
-# change); `ci-passed` accepts their skips only then. Rust caches are saved on `main` only; pull requests restore them.
+# change); `ci-passed` accepts their skips only then. It also says whether the change is WSL-relevant (`wsl`): only then
+# does a pull request run `e2e-wsl`, the WSL1 journeys on windows-2025 (DECISIONS 2026-12-17; e2e-nightly.yml runs it
+# every night). Rust caches are saved on `main` only; pull requests restore them.
 name: ci
 
 on:
@@ -78,6 +80,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       code: ${{ steps.changes.outputs.code }}
+      wsl: ${{ steps.changes.outputs.wsl }}
     steps:
       # The pull_request checkout is the merge commit; its first parent is the base branch.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -94,7 +97,7 @@ jobs:
           if [[ $EVENT == pull_request ]]; then
             ci/changes.sh HEAD^1 HEAD
           else
-            echo "code=true" | tee -a "$GITHUB_OUTPUT"
+            printf 'code=true\nwsl=true\n' | tee -a "$GITHUB_OUTPUT"
           fi
 
   # `linux` is the critical path of the PR budget (E2E.md §1.3): it builds the test binaries once, hands them to
@@ -332,6 +335,20 @@ jobs:
           path: linux-bins-cli.tar.gz
           retention-days: 1
           if-no-files-found: error
+      # The Linux side of e2e-wsl: the musl `zookeepr` with `test-hooks` and the testkit helpers (target/e2e/bin/linux).
+      - name: e2e-build-wsl
+        if: needs.changes.outputs.wsl == 'true'
+        run: |
+          set -euo pipefail
+          just e2e-build-wsl
+          tar -C target/e2e/bin -cf test-bins-wsl.tar linux
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: needs.changes.outputs.wsl == 'true'
+        with:
+          name: test-bins-wsl
+          path: test-bins-wsl.tar
+          retention-days: 1
+          if-no-files-found: error
       - name: budget
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -545,6 +562,54 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: e2e-artifacts-int-e2e-windows
+          path: target/e2e-artifacts
+          retention-days: 7
+          if-no-files-found: ignore
+
+  # The WSL1 journeys (testing/E2E.md §3.3, §5.3) for a WSL-relevant change: fresh WSL1 distros from Ubuntu's pinned WSL
+  # image (ci/wsl/setup.ps1, as Orca's setup-wsl-test-runtime), then the `wsl` tests of e2e_wsl and int_wsl_deploy over
+  # windows' and musl-linux's bundles. The WSL2-only tests run locally (`just win-e2e-wsl2`).
+  e2e-wsl:
+    needs: [changes, windows, musl-linux]
+    if: needs.changes.outputs.wsl == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-rust
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: just@1.59.0,cargo-nextest@0.9.152
+      # The test binaries load ghostty-vt.dll from third_party/.
+      - name: fetch
+        run: just fetch
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: test-bins-windows
+          path: test-bins
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: test-bins-wsl
+          path: test-bins-wsl
+      - name: WSL1 distros
+        shell: pwsh
+        run: |
+          foreach ($d in @(@('zk-e2e-ubuntu', 'default'), @('zk-e2e-second', 'default'), @('zk-e2e-nointerop', 'nointerop'))) {
+            & ci/wsl/setup.ps1 -Name $d[0] -Version 1 -Variant $d[1] -Root "$env:RUNNER_TEMP\zk-wsl"
+          }
+          wsl.exe --version
+          wsl.exe --list --verbose
+      - name: e2e-wsl (WSL1)
+        run: |
+          set -euo pipefail
+          mkdir -p target/e2e/bin
+          tar -C target/e2e/bin -xf test-bins-wsl/test-bins-wsl.tar
+          ci/run-archived.sh test-bins e2e-wsl
+      - name: upload artefacts
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-artifacts-e2e-wsl
           path: target/e2e-artifacts
           retention-days: 7
           if-no-files-found: ignore
@@ -891,12 +956,12 @@ jobs:
           exit "$status"
 
   # The one required check of the `main` ruleset (a PR is required, 0 approvals): green only when every job above is.
-  # Skipped by design: the four `mutants-pr*` jobs on push to `main` (they run on pull requests only), and the jobs in
-  # SKIPPABLE (every job gated on `needs.changes.outputs.code`) when `changes` found a documentation-only change. Any
-  # other skip is a failure.
+  # Skipped by design: the four `mutants-pr*` jobs on push to `main` (they run on pull requests only), the jobs in
+  # SKIPPABLE (every job gated on `needs.changes.outputs.code`) when `changes` found a documentation-only change, and
+  # e2e-wsl (WSL_SKIPPABLE) when it found no WSL-relevant change. Any other skip is a failure.
   ci-passed:
     if: always()
-    needs: [deny, changes, linux, lint-linux, release-linux, musl-linux, smoke-2204, windows, release-windows, int-e2e-linux, int-e2e-windows, ui-linux, ui-windows, test-policy, mutants-pr-checks, mutants-pr-plan, mutants-pr-shard, mutants-pr]
+    needs: [deny, changes, linux, lint-linux, release-linux, musl-linux, smoke-2204, windows, release-windows, int-e2e-linux, int-e2e-windows, e2e-wsl, ui-linux, ui-windows, test-policy, mutants-pr-checks, mutants-pr-plan, mutants-pr-shard, mutants-pr]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -906,6 +971,8 @@ jobs:
           EVENT: ${{ github.event_name }}
           CODE: ${{ needs.changes.outputs.code }}
           SKIPPABLE: linux lint-linux release-linux musl-linux smoke-2204 windows release-windows int-e2e-linux int-e2e-windows ui-linux ui-windows
+          WSL: ${{ needs.changes.outputs.wsl }}
+          WSL_SKIPPABLE: e2e-wsl
         run: |
           set -euo pipefail
           echo "changes: code=${CODE:-unknown}"
@@ -915,6 +982,7 @@ jobs:
             if [[ $result == success ]]; then continue; fi
             if [[ $result == skipped && $job == mutants-pr* && $EVENT != pull_request ]]; then continue; fi
             if [[ $result == skipped && $CODE == false && " $SKIPPABLE " == *" $job "* ]]; then continue; fi
+            if [[ $result == skipped && $WSL != true && " $WSL_SKIPPABLE " == *" $job "* ]]; then continue; fi
             echo "ci-passed: $job is $result" >&2
             status=1
           done < <(jq -r 'to_entries[] | "\(.key)\t\(.value.result)"' <<<"$NEEDS")

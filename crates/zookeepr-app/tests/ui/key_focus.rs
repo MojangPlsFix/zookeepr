@@ -422,16 +422,28 @@ fn ac_key_14_c_chords_only_on_palette_action_rows_in_f3_scenes() {
 }
 
 #[test]
-fn ac_key_14_e_no_stray_chords_in_f3_worktree_scenes() {
+fn ac_key_14_e_no_stray_chords_in_f3_new_worktree() {
+    // One test per palette scene: each opens its own app for the palette's rows (`limits.max_test_ms`).
     case(
-        "ac_key_14_e_no_stray_chords_in_f3_worktree_scenes",
+        "ac_key_14_e_no_stray_chords_in_f3_new_worktree",
         Some("AC-KEY-14"),
-        "f3-new-worktree, f3-reuse",
+        "f3-new-worktree",
         "text",
         || {
-            for scenario in ["f3-new-worktree", "f3-reuse"] {
-                chords_only_on_palette_rows(scenario);
-            }
+            chords_only_on_palette_rows("f3-new-worktree");
+        },
+    );
+}
+
+#[test]
+fn ac_key_14_f_no_stray_chords_in_f3_reuse() {
+    case(
+        "ac_key_14_f_no_stray_chords_in_f3_reuse",
+        Some("AC-KEY-14"),
+        "f3-reuse",
+        "text",
+        || {
+            chords_only_on_palette_rows("f3-reuse");
         },
     );
 }

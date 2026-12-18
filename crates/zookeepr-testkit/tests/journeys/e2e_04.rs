@@ -22,7 +22,7 @@ use super::app_steps::{connected, connection_banners, copy, new_shell_tab, shows
 const ONE_SECOND: Duration = Duration::from_secs(1);
 
 zk_journey! {
-    id = "E2E-04", milestone = "M1", platforms = "linux,windows,wsl", tier = "fast",
+    id = "E2E-04", milestone = "M1", platforms = "linux,windows", tier = "fast",
     fn e2e_04_crash_restart(j) {
         let inst = j.instance(|b| b.virtual_clock());
         let clock = inst.clock();
@@ -87,7 +87,7 @@ zk_journey! {
 }
 
 zk_journey! {
-    id = "E2E-04", milestone = "M2", platforms = "linux,windows,wsl", tier = "fast",
+    id = "E2E-04", milestone = "M2", platforms = "linux,windows", tier = "fast",
     fn e2e_04_crash_banner(j) {
         let inst = j.instance(|b| b.virtual_clock());
         let mut app = AppDriver::launch(&inst);
@@ -285,7 +285,7 @@ fn command_argv(inst: &zookeepr_testkit::Instance, marker: &std::path::Path, blo
 }
 
 zk_journey! {
-    id = "E2E-04", milestone = "M3", platforms = "linux,windows,wsl", tier = "fast",
+    id = "E2E-04", milestone = "M3", platforms = "linux,windows", tier = "fast",
     fn e2e_04_resume_order_safe_mode(j) {
         let inst = j.instance(|b| {
             b.virtual_clock().fake_harnesses(&["claude", "pi", "codex"]).bootstrap_env("ZOOKEEPR_TEST_HOLD", RESUME_SPAWN)
@@ -537,7 +537,7 @@ zk_journey! {
 }
 
 zk_journey! {
-    id = "E2E-04", milestone = "M3", platforms = "linux,windows,wsl", tier = "full",
+    id = "E2E-04", milestone = "M3", platforms = "linux,windows", tier = "full",
     fn e2e_04_failing_resume_backoff_full(j) {
         let inst = j.instance(|b| b.virtual_clock().fake_harnesses(&["pi"]));
         inst.fake().script("hold.zkfake", "print ready\nwait ctl\n");

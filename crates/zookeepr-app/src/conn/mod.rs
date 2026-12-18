@@ -127,6 +127,13 @@ pub struct Launch {
 }
 
 impl Launch {
+    /// For a distro's launch (one that deploys), whether that distro runs now (one `wsl.exe -l --running -q`, which
+    /// boots nothing); `None` for any other launch or when the query fails. Asked off the UI thread when the bridge
+    /// ended, so a terminated distro is not booted again by the reconnect (D37).
+    pub fn distro_running(&self) -> Option<bool> {
+        self.deploy.as_ref().and_then(|d| crate::wsl::distro_running(&d.label))
+    }
+
     /// `<zookeepr> core connect` for the native environment.
     pub fn native(zookeepr: PathBuf) -> Launch {
         Launch {
@@ -406,6 +413,7 @@ impl Link {
                         .start()
                         .map_err(|e| format!("cannot start {}: {e}", bridge.program.display()))?;
                     started_pid.store(child.id(), Ordering::Release);
+                    tracing::info!(target: "deploy", "bridge[{}] link {link} started, pid {}", bridge.label, child.id());
                     pump(child, rx, &inbox, env, link, move || Some(outcome.build)).map_err(|e| e.to_string())
                 });
                 if let Err(why) = started {

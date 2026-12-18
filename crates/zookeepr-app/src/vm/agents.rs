@@ -204,6 +204,15 @@ pub fn agents(sessions: &[Session]) -> Vec<&Session> {
     sessions.iter().filter(|s| s.agent).collect()
 }
 
+/// Whether an age the panel lists draw reads differently at `to_ms` than at `from_ms`: what makes the minute tick
+/// redraw. Only agents show one (the Agents rows; the Attention strip holds agents, a status record makes one).
+pub fn ages_move(sessions: &[Session], from_ms: u64, to_ms: u64) -> bool {
+    sessions
+        .iter()
+        .filter(|s| s.agent)
+        .any(|s| s.age(from_ms) != s.age(to_ms))
+}
+
 /// The Attention strip (AC-PANEL-20): blocked (unseen errors included) oldest first, then done-unseen oldest
 /// first; none from a stale environment.
 pub fn attention(sessions: &[Session]) -> Vec<&Session> {

@@ -68,6 +68,27 @@ Rules for contributors and coding agents working on zookeepr.
 - `just gc` removes every mutation tree and agent target under `target/` and every `C:\dev\zk-*`; run it after each
   wave.
 
+## Getting started
+
+- Toolchain: `rustup` (the pinned toolchain installs itself from `rust-toolchain.toml`), `zig` (builds C code for the
+  static musl core, `just build-musl`) and a C toolchain. `just install-tools` installs the pinned cargo tools
+  (nextest, mutants, deny, about, xwin, bindgen-cli).
+- Terminal library: `just fetch` downloads the SHA-256 pinned libghostty-vt sources into `third_party/`, then
+  `just vt-lib` builds `libghostty-vt.a` into `target/ghostty-vt/<target>/`. Point `GHOSTTY_VT_LIB_DIR` at that
+  directory (e.g. `target/ghostty-vt`) when cargo builds `ghostty-vt-sys`.
+- Build and run: `just build` (debug workspace), `just dev` (app under WSLg with an isolated `.dev-home`),
+  `just wslg-soft` (same on software GL).
+- Checks: `just fmt`, `just lint` (format, clippy `-D warnings`, cargo-deny, file sizes), `just boundary-check`,
+  `just mutants-diff <base>` (the mutation gate on your diff). Run `just --list` for everything else.
+- Tests by tier: `just test-unit [crate]` (unit + `fast_*`), `just test-int <area>` (core, pty, cli, git, agent,
+  usage, wsl, app), `just e2e <id>` / `just e2e --tier fast|full`, `just ui-test` + `just ui-report`, `just perf`;
+  `just test-affected` picks the right ones for your change. `just test` runs the whole workspace.
+- Windows (from WSL): `ci/win.sh preflight|sync|run <recipe>` syncs the checkout into the Windows clone and runs a
+  recipe there; `just win`, `just win-test-int`, `just win-e2e` and `just win-check` wrap it. Clean up with `just gc`
+  (see Disk).
+- Parallel agents: `ci/agent.sh new <slot>`, then `eval "$(ci/agent.sh env <slot>)"` and work in `../zk-wt/<slot>`
+  on branch `agent/<slot>`; `ci/agent.sh list` shows slots, `ci/agent.sh done <slot>` is the orchestrator's.
+
 ## Review council
 
 - Every wave (a collection of merged tasks) gets an independent review before its PR merges, by Claude Opus
@@ -98,3 +119,22 @@ Rules for contributors and coding agents working on zookeepr.
 5. UI tasks: `just ui-test` passes and the `just ui-report` side-by-side is checked; put its path in the summary.
 6. `human-pending` criteria and `advisory` goldens are listed in the summary; neither counts as passed.
 7. Criteria apply only to scenarios and features available at the task's milestone.
+
+## Release checklist
+
+Releases are cut by pushing a tag `v<semver>`; alpha builds are `v0.1.0-alpha.N` and become GitHub prereleases
+(any version with a `-` suffix is a prerelease). `release.yml` runs on the tag; `workflow_dispatch` on a branch is a
+dry run that does everything except `publish`. Before tagging:
+
+1. `CHANGELOG.md` has the version's section (the release notes come from it, `ci/release-notes.sh`).
+2. The wave/milestone review council has finished and the ROADMAP items for the release are ticked.
+3. `just lint`, `just notices-check`, `just licenses-check`, `just installers-check` and `just icons-check` are green.
+4. Manual and `human-pending` evidence is recorded in `docs/checklists/release-evidence.md` (created by M5.X4;
+   spike evidence stays in `docs/spikes/*.md`).
+
+`release.yml` gates, all of which `publish` needs: `linux` (`just dist`, `just no-test-hooks`, artifact manifest),
+`smoke-linux` (Ubuntu 22.04 runtime packages), `windows` (`just dist`, import check, `zookeepr-app --smoke`,
+`just no-test-hooks`), `e2e-gate` (green `e2e-linux-full`, `e2e-windows-full` and `e2e-wsl` of the tagged commit,
+dispatching `e2e-nightly.yml` if none) and `mutation-gate` (at least 90 % caught from the `mutants-nightly.yml`
+shards of the tagged commit, plus the skips check). The gates can take hours. Any failure means no release is created:
+fix the cause on the branch and tag a new `-alpha.N`; never retag, and never loosen a gate to publish.

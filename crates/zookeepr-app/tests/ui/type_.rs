@@ -21,6 +21,7 @@ use crate::harness::{
     spec::Rgb,
 };
 
+mod aa;
 mod fixture;
 mod runs;
 mod tabular;

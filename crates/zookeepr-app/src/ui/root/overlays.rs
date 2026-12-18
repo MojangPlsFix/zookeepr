@@ -1,10 +1,11 @@
 //! The palette and its steps: opening and closing it, the chooser steps (`New worktree…`, `Go to project…`),
 //! their picks and commands, and the `Add project…` path step.
 
-use gpui::{AppContext as _, Context, FocusHandle, Focusable as _, Window};
+use gpui::{AppContext as _, Context, Entity, FocusHandle, Focusable as _, Window};
 use zookeepr_proto::worktree::Branches;
 
 use super::{RootEvent, RootView, not_connected};
+use crate::ui::motion::{Leaving, Slides};
 use crate::ui::palette::{PaletteEvent, PaletteView};
 use crate::vm::jump::{EnvProjects, GoToProject};
 use crate::vm::new_worktree::Command as WorktreeCommand;
@@ -181,6 +182,7 @@ impl RootView {
         .detach();
         self.note_invoker(window, cx);
         window.focus(&view.focus_handle(cx), cx);
+        self.replace_leaving();
         self.palette = Some(view);
         cx.notify();
     }
@@ -232,14 +234,17 @@ impl RootView {
     }
 
     pub(super) fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.drop_palette();
+        self.drop_palette(cx);
         self.restore_invoker(window, cx);
         cx.notify();
     }
 
-    /// The palette and the state of its step go (a jump waiting for its start confirmation with them).
-    fn drop_palette(&mut self) {
-        self.palette = None;
+    /// The palette and the state of its step go (a jump waiting for its start confirmation with them); the palette
+    /// slides out.
+    fn drop_palette(&mut self, cx: &mut Context<Self>) {
+        if let Some(view) = self.palette.take() {
+            self.leave(view, cx);
+        }
         self.chooser = None;
         self.start_prompt = None;
         self.go_to = None;
@@ -253,16 +258,36 @@ impl RootView {
         let open =
             self.palette.is_some() || self.dialog.is_some() || self.edit_modal().is_some() || self.usage.is_some();
         if self.palette.is_some() {
-            self.drop_palette();
+            self.drop_palette(cx);
         }
-        self.dialog = None;
+        self.close_dialog(cx);
         self.usage = None;
-        self.drop_edit_modal();
+        self.close_edit_modal(cx);
         self.invoker = None;
         if open {
             cx.notify();
         }
         open
+    }
+
+    /// A closed overlay slides out (`motion.close_slide_ms`), drawn under any open one; under reduced motion it goes
+    /// at once.
+    pub(super) fn leave<V: Slides>(&mut self, view: Entity<V>, cx: &mut Context<Self>) {
+        self.leaving.extend(Leaving::start(view, cx));
+    }
+
+    /// An overlay opens: the closed ones still sliding out go at once, as a palette step replacing an open palette
+    /// does not slide. Two dialogs in a row (a refusal after a confirmation) never show the same controls twice, and
+    /// the one the user sees is the only one there.
+    pub(super) fn replace_leaving(&mut self) {
+        self.leaving.clear();
+    }
+
+    /// The open dialog, if any, closes (sliding out); focus is the caller's.
+    pub(super) fn close_dialog(&mut self, cx: &mut Context<Self>) {
+        if let Some(view) = self.dialog.take() {
+            self.leave(view, cx);
+        }
     }
 
     /// Opens the add-project step (`Add project ›`, paths completed through `fs.complete`).

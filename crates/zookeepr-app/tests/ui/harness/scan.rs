@@ -244,9 +244,18 @@ impl Shot {
         self.scan_region(region, &allowed, exclude_ids);
     }
 
-    /// `no_accent_bar(row_id)` (R1, D27).
+    /// `no_accent_bar(row_id)` (R1, D27). A list's scrollbar thumb over the row's end (ui-spec `[metrics.scrollbar]`)
+    /// is no accent: the row is scanned up to its track.
     pub fn no_accent_bar(&self, row_id: &str, fill: Rgb) {
-        let rect = self.device_rect(self.bounds_of(row_id));
+        let mut row = self.bounds_of(row_id);
+        let track = 2.0 * crate::layout::metric("scrollbar", "inset");
+        for thumb in self.ids.iter().filter(|b| b.id.ends_with(".scrollbar.thumb")) {
+            let t = thumb.bounds;
+            if t.x < row.right() && t.right() > row.x && t.y < row.bottom() && t.bottom() > row.y {
+                row.w = row.w.min(t.x - track / 2.0 - row.x);
+            }
+        }
+        let rect = self.device_rect(row);
         let bars = accent_bars(
             self.pixels(),
             rect,

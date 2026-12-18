@@ -31,13 +31,15 @@ A test reads its iteration counts only from `testkit::scale()`, never from liter
 
 ### 1.2 Where each tier runs
 
-| Tier | PR Linux (`ubuntu-24.04`, pinned `ubuntu:22.04` container) | PR Windows (`windows-2025`) | Nightly Linux | Nightly Windows | Nightly self-hosted Windows + WSL2 | Release (`release.yml`) |
+| Tier | PR Linux (`ubuntu-24.04`, pinned `ubuntu:22.04` container) | PR Windows (`windows-2025`) | Nightly Linux | Nightly Windows | Nightly Windows + WSL1 (`e2e-wsl`, also PRs that change WSL code) | Release (`release.yml`) |
 |---|---|---|---|---|---|---|
 | unit + integration-fast | all | all | — (PR covers it) | — | — | via the release builds' test step |
 | mutation (D18a) | `mutants-pr` on changed code (M0.B10) | — | `mutants-nightly.yml` (8 shards; M2.X2) | — | — | `mutation-gate` (M2.X2) |
 | int | `pr` scale, all Linux suites | Windows suites at `pr` scale (INT-16, Windows parts of INT-03/05/07) | `nightly` scale, 4 shards, plus `systemd-linux`, `offline-guard`, `git-matrix`, `shell-matrix` | `nightly` scale, all Windows suites | real-WSL legs of INT-13 | — |
-| e2e | fast tier: E2E-01 … E2E-12, E2E-14 (10 MB), E2E-15 (pseudo-WSL), E2E-16, E2E-17 (M1 runs only E2E-03, E2E-04 step 1 and E2E-11, see the milestone note below) | fast subset: E2E-03, E2E-04 (one crash), E2E-11, E2E-13 (a, c, e) | full tier, all Linux journeys, 4 shards; `flake-hunt` (fast tier × 5 seeds, M2) | full: every journey with a Windows column, E2E-13 complete | E2E-20 … E2E-23, plus the WSL variants of E2E-03, E2E-04, E2E-15 | `e2e-gate`: the tagged commit's nightly results must be green |
+| e2e | fast tier: E2E-01 … E2E-12, E2E-14 (10 MB), E2E-15 (pseudo-WSL), E2E-16, E2E-17 (M1 runs only E2E-03, E2E-04 step 1 and E2E-11, see the milestone note below) | fast subset: E2E-03, E2E-04 (one crash), E2E-11, E2E-13 (a, c, e) | full tier, all Linux journeys, 4 shards; `flake-hunt` (fast tier × 5 seeds, M2) | full: every journey with a Windows column, E2E-13 complete | the `wsl` tests of E2E-20 … E2E-23 and the WSL variants of E2E-03, E2E-04, E2E-14, E2E-15 | `e2e-gate`: the tagged commit's nightly results must be green, and a stable tag needs the local WSL2 record (§5.3) |
 | manual | — | — | — | — | automated *prechecks* of some manual WSL criteria (§3.3) | M5.X3, M5.X4 checklists |
+
+**WSL2-only steps** (DECISIONS 2026-12-17): GitHub's hosted runners cannot run WSL2, so the `e2e-wsl` job imports its distros as WSL1. The tests that need WSL2 (platform `wsl2`, §2.7: the VM idle shutdown and the D7 keeper across it, `wsl --shutdown` and the `reboot` recovery, systemd, WSLg) run on the user's PC before each release through `just win-e2e-wsl2` (§5.3, §6), which records the result for the commit.
 
 **Milestone note.** M1 ships the testkit (M1.X7), the int suites and three journeys: E2E-03, E2E-04 step 1 and E2E-11. In M1 they drive the daemon at the wire level (`TestApp`, `Cli`), because `AppDriver` is not built yet. M2 adds `AppDriver` (§2.6), `flake-hunt`, the quarantine policy (§5.6) and the `e2e-coverage` / `ui-coverage` lints. The remaining journeys land in the milestone whose features they exercise (the Milestone column of §3.1). Mutation runs always use the fast suites (§5.5); the nightly mutation run, its 90 % gate and the canary arrive with M2.X2.
 
@@ -87,6 +89,7 @@ crates/zookeepr-testkit/
 ├─ src/bin/
 │  ├─ zk-fake-harness.rs   # installed as claude, codex, pi, omp (+ .exe, .cmd shims on Windows)
 │  ├─ zk-test-block.rs     # blocking child workload (§2.9)
+│  ├─ zk-test-serve.rs     # the busy dev server of the Windows matrix (§2.9)
 │  ├─ zk-probe.rs          # raw-mode DA1/DSR/OSC 7501;? probe (from M0.S4)
 │  ├─ zk-emit.rs           # deterministic output generator (lines, split corpus, ANSI mix, hold points)
 │  └─ git-shim.rs          # the git recorder from projects-git.md conventions
@@ -237,14 +240,14 @@ t.run_cli(["worktree", "current"])                                 // really ins
 
 The test side adds `AppDriver::kill()` (SIGKILL / `TerminateProcess`, simulating an app crash), `pid()`, and relaunch with the same `<h>`.
 
-- **Invariants after every step.** Each `AppDriver` step that changes the app's state (keys, typing, clicks, actions, window, tray and toast requests, `advance`, `wait`) is followed by the app invariant check of §2.14: the driver queries until no checked invariant is broken and fails the step with the broken ones and the full state after `PATIENCE`. `check_invariants()` adds the input probe (a marker typed into the visible shell is echoed, then erased); journey helpers call it after each navigation. A journey that passes through a breaking state on purpose wraps those steps in `AppDriver::transient(|app| …)` with a comment; the state they end in is checked.
+- **Invariants after every step.** Each `AppDriver` step that changes the app's state (keys, typing, clicks, actions, window, tray and toast requests, `advance`, `wait`) is followed by the app invariant check of §2.14: the driver queries until no checked invariant is broken and fails the step with the broken ones and the full state after `PATIENCE`. `check_invariants()` adds the input probe (a marker typed into the visible shell is echoed on its input line, the last line on screen, then erased from it); journey helpers call it after each navigation. A journey that passes through a breaking state on purpose wraps those steps in `AppDriver::transient(|app| …)` with a comment; the state they end in is checked.
 - **Mouse.** `click`/`click_shown <ui_id>` press and release at the centre of the drawn element through the window's own hit testing, so whatever covers it takes the press. Journeys click dialog buttons, palette rows, rail buttons and tree rows instead of running actions.
 - **A second environment.** `app_driver::pseudo_env(&[("wsl:Fake", &other)])` sets `ZOOKEEPR_TEST_ENVS` for `AppDriver::launch_env`: the app lists `wsl:Fake` as a running distro and bridges it with `other`'s installed `zookeepr core connect` and exactly `other`'s environment, so its core is that instance's own daemon (Linux and Windows; its paths are the host's, so a journey adds its projects through `other`'s CLI). `AppDriver::ensure_project()` gives a tab its project when a journey has none (§2.14 I2).
 
 ### 2.7 Journeys, steps and AC tags
 
 ```rust
-#[zk_journey(id = "E2E-04", milestone = "M3", platforms = "linux,windows,wsl", tier = "fast")]
+#[zk_journey(id = "E2E-04", milestone = "M3", platforms = "linux,windows", tier = "fast")]
 fn e2e_04_crash_resume_safe_mode(j: &mut Journey) {
     let inst = j.instance(|b| b.virtual_clock().fake_harnesses(&["claude", "pi", "codex"]));
     j.step("kill -9 the daemon", &["AC-PERSIST-13"], || { … });
@@ -259,6 +262,7 @@ fn e2e_04_crash_resume_safe_mode(j: &mut Journey) {
   - lists its ACs as the union of its steps' ACs. `just e2e-coverage` (M2) compares that list with §7.
 - **Steps.** `j.step(name, acs, f)` records the step in `timeline.jsonl` with a monotonic timestamp. A failure names the step and its AC ids in `summary.md`.
 - **Platform columns.** A journey whose platform list includes the current OS must run there; otherwise it is not compiled for that OS (`cfg`). It never skips at runtime.
+- **WSL platforms.** A test that drives a real distro from the Windows side lives in the `e2e_wsl` binary (Windows only) and names exactly one platform: `wsl` (it runs under WSL1 and WSL2; CI's `e2e-wsl` runs it on WSL1) or `wsl2` (it needs WSL2; its name contains `_wsl2`, so `just e2e-wsl` leaves it out unless `--wsl2` asks for it, and only `just win-e2e-wsl2` runs it). A journey with steps of both kinds has one test of each; `just e2e-coverage` checks that a journey's tests together cover its §3.1 platforms.
 - **Capabilities.** A test that needs a capability absent from a job (`systemd-user`, `fish`, `git-2.31`, `wsl`) fails if the job declares the capability in `ZOOKEEPR_TEST_CAPS`, and otherwise records `skipped(cap)`. As in the UI rule, a test skipped on every gating job counts as `fail` for its ACs (§5.6).
 
 ### 2.8 `Clock` — injected time control
@@ -273,6 +277,7 @@ Product timers (idle exit, debounce, reconnect backoff, resume backoff, usage ca
 ### 2.9 `zk-test-block` and the other helper programs
 
 - **`zk-test-block [--ignore-hup] [<pipe>]`** (contract in `acceptance/terminal-wsl.md` §Shared test fixtures). It blocks on a read of the pipe (EOF releases it) or until SIGTERM/SIGHUP; with `--ignore-hup` it ignores SIGHUP. On Windows it reads a named pipe and exits on `CTRL_CLOSE`/termination. `BlockHandle::new(&inst)` creates the pipe; dropping the handle releases the process. It replaces `sleep N` in every child workload.
+- **`zk-test-serve <port-file>`** (M5.X3): the busy dev server. It listens on `127.0.0.1` at an OS-chosen port, publishes the port in `<port-file>` and answers every connection with `200 ok` until killed. It keeps the working directory it was started in, so a terminal started in a worktree holds that directory as `npx http-server` does.
 - **`zk-probe`**: the raw-mode DA1 / DSR / `OSC 7501;?` probe (M0.S4, AC-VT-12/13, AC-PTY-02).
 - **`zk-emit`**: deterministic output generator:
   - `--lines N`;
@@ -298,7 +303,7 @@ All exist only with the cargo feature `test-hooks`, which release builds never e
 | `ZOOKEEPR_TEST_HOLD=<point>` + wire `test.release {point}`: holds a named step open (`worktree.create`, `worktree.remove.wait_exit`, `usage.fetch`, `usage.after_provider`, `resume.spawn`, `serve.signals`). The acceptance files call this "hold-open" | E2E-06, E2E-07, INT-04 |
 | `ZOOKEEPR_TEST_CONPTY=inbox`: forces the inbox-ConPTY path | E2E-13 |
 | `ZOOKEEPR_TEST_JOB=<name>` (Windows): after its own breakaway and membership check, the daemon joins the named test job, so cleanup can kill the whole tree | §2.13 |
-| App `--e2e-control stdio` (M2); app `ZOOKEEPR_TEST_ENVS=<json>`: extra pseudo distros `[{id: "wsl:<name>", argv, env, stopped?}]`, listed as running (stopped with `stopped: true`) and bridged by `argv` with exactly `env` (Linux and Windows) | §2.6, E2E-15, E2E-18, E2E-30 |
+| App `--e2e-control stdio` (M2); app `ZOOKEEPR_TEST_ENVS=<json>`: extra pseudo distros `[{id: "wsl:<name>", argv, env, stopped?}]`, listed as running (stopped with `stopped: true`) and bridged by `argv` with exactly `env` (Linux and Windows); on Windows a `{id: "wsl:<distro>", real: true}` entry is a real distro instead: its running state from `wsl.exe -l --running -q`, the production deploy and `wsl.exe` bridge (§3.3) | §2.6, E2E-15, E2E-18, E2E-30, E2E-20 … E2E-23 |
 | App `ZOOKEEPR_TEST_KEYBOARD_LAYOUT=de`: the app matches its chords as a German keyboard delivers them (`Ctrl+Shift+<digit>` by position, zoom and letters by character) and answers `press` requests. GPUI cannot type on a layout in a headless window, so the keystrokes a layout delivers are the vendored platform mappers' pinned ones (`vm::e2e_control::Layout`); `us` or unset leaves the platform's mapper | E2E-34 |
 
 ### 2.11 Logs and artefacts on failure
@@ -321,7 +326,7 @@ Artefacts contain only fixture credentials (the sentinel token). A sentinel foun
 ### 2.12 Determinism rules
 
 1. **Isolation.** Every test uses a fresh `<h>` and the fake HOME. It never sets `ZOOKEEPR_ALLOW_NETWORK` or `ZOOKEEPR_ALLOW_REAL_HOME`, never touches a real instance socket, real harness home or real credentials (ROADMAP test rule, D52), and never runs a bare dev `zookeepr` outside `<h>`.
-2. **Time.** Product timers run on virtual time (§2.8). Real waits are `wait_for(predicate, deadline)` on events, files or frames. Polling at ≤ 10 ms intervals is allowed. No sleep exceeds 100 ms. Only the WSL soak journeys use **observation windows** (named, nightly, self-hosted only), because real WSL idle timeouts cannot be injected (`acceptance/terminal-wsl.md` §Verify methods).
+2. **Time.** Product timers run on virtual time (§2.8). Real waits are `wait_for(predicate, deadline)` on events, files or frames. Polling at ≤ 10 ms intervals is allowed. No sleep exceeds 100 ms. Only the WSL soak journeys use **observation windows** (named; nightly in `e2e-wsl`, the WSL2 ones in `just win-e2e-wsl2`), because real WSL idle timeouts cannot be injected (`acceptance/terminal-wsl.md` §Verify methods).
 3. **Seeds.** Every random choice (interleavings, fuzz inputs, kill timing, shard order) comes from `ZOOKEEPR_TEST_SEED`. The default seed is a hash of the test name, printed in `summary.md`. `flake-hunt` (M2) runs the fast tier with 5 other seeds.
 4. **Environment.** The test process and `Cli` use `LANG=C.UTF-8`, `TZ=UTC`, no `TERM`, and an explicit `SHELL` (`/bin/bash` unless stated) with fixture rc files in the fake HOME. Grid 120×32 unless stated. Git identity and dates are fixed (§2.3).
 5. **No network.** Providers go through the fixture transport and `gh` through a fake on the bootstrap `PATH`. The nightly `offline-guard` job proves it (§5.1).
@@ -343,7 +348,7 @@ Artefacts contain only fixture credentials (the sentinel token). A sentinel foun
   | `systemd` | 4 | the user manager is shared |
   | `app-gpu` | 2 per runner | lavapipe is CPU-heavy |
   | `wsl-distro-<name>` | 1 | tests that terminate or stop that distro |
-  | `wsl-shutdown` | 1, exclusive with every WSL group | `wsl --shutdown` stops every distro; self-hosted runner only, enabled by `ZOOKEEPR_TEST_ALLOW_WSL_SHUTDOWN=1` |
+  | `wsl-shutdown` | 1, exclusive with every WSL group | `wsl --shutdown` stops every distro, the developer's own included: only `_wsl2` tests use it, and only with `ZOOKEEPR_TEST_ALLOW_WSL_SHUTDOWN=1`, which `just win-e2e-wsl2` sets for its run detached from WSL (§5.3) |
   | `windows-session` | 1 | second local user, job policies |
   | `perf` | 1 | — |
 
@@ -391,7 +396,7 @@ The catalogue of what must hold in every settled state of the real app (decision
 
 ### 3.1 Summary
 
-Processes: **APP** `zookeepr-app` (AppDriver) · **BR** `zookeepr core connect` bridge · **D** `zookeepr core serve` (per environment) · **CLI** `zookeepr` CLI (from the test or inside a terminal) · **FH** fake harness · **GIT** git through git-shim · **KA** `core keepalive` · **WSL** `wsl.exe`. Platforms: **L** Linux, **W** Windows native, **WSL** self-hosted Windows + WSL2. Tier: **fast** = PR, **full** = nightly only.
+Processes: **APP** `zookeepr-app` (AppDriver) · **BR** `zookeepr core connect` bridge · **D** `zookeepr core serve` (per environment) · **CLI** `zookeepr` CLI (from the test or inside a terminal) · **FH** fake harness · **GIT** git through git-shim · **KA** `core keepalive` · **WSL** `wsl.exe`. Platforms: **L** Linux, **W** Windows native, **WSL** Windows + a real distro under WSL1 or WSL2 (CI's `e2e-wsl` runs WSL1), **WSL2** the steps that need WSL2 (the local `just win-e2e-wsl2`, §5.3). Tier: **fast** = PR, **full** = nightly only.
 
 | ID | Journey | Processes | Platforms | Tier | Milestone |
 |---|---|---|---|---|---|
@@ -418,9 +423,9 @@ Processes: **APP** `zookeepr-app` (AppDriver) · **BR** `zookeepr core connect` 
 | E2E-31 | Overlays by mouse under the app invariants: the close dialog of a running program (Cancel, scrim, Escape, Close tab), Remove worktree from a row's `⋯`, Remove from list while a program runs, an overlay across a window close and a daemon kill, palette scrim and row clicks, the Edit project modal | APP BR D CLI FH GIT | L, W | fast | M3 |
 | E2E-33 | Paths and projects: the Add project… path forms (`~`, `~/repo`, `repo`, a trailing `/`, dot segments; on Windows `c:/…`) each added in its environment with one normalized absolute path, refusals that keep the step open, a WSL UNC path routed to its distro, and the CLI half of no terminal without a project (`not_in_project`; project removal and hiding a worktree close its terminals) | APP BR D CLI GIT | L, W | fast | M3 |
 | E2E-34 | A German keyboard (`ZOOKEEPR_TEST_KEYBOARD_LAYOUT=de`): AltGr characters and an unbound `Ctrl+Shift+<digit>` reach the program, `Ctrl++`, `Ctrl+=` and `Ctrl+-` zoom, `Ctrl+Shift+]` and the quick-launch digits work by position | APP BR D | L, W | fast | M3 |
-| E2E-20 | WSL: deploy into a fresh distro home, bridge, mixed native + WSL app, `/mnt/wslg` exclusion | APP BR D WSL GIT | WSL | full | M2, M3 |
-| E2E-21 | WSL: headless CLI start, keepalive with every WSL window closed, interop off | D CLI KA WSL APP | WSL | full | M2, M3 |
-| E2E-22 | WSL: distro terminate / `wsl --shutdown` → stopped from cache → selection → resume | APP BR D KA WSL FH | WSL | full | M3 |
+| E2E-20 | WSL: deploy into a fresh distro home, bridge, mixed native + WSL app, a newer app and an old core, `/mnt/wslg` exclusion | APP BR D WSL GIT | WSL, WSL2 | full | M2, M3 |
+| E2E-21 | WSL: headless CLI start, keepalive with every WSL window closed, interop off | D CLI KA WSL APP | WSL, WSL2 | full | M2, M3 |
+| E2E-22 | WSL: distro terminate / `wsl --shutdown` → stopped from cache → selection → resume | APP BR D KA WSL FH | WSL, WSL2 | full | M3 |
 | E2E-23 | WSL: D42 boot rule at login start (only distros with live agents, plus the selected one) | APP D WSL FH | WSL | full | M3 |
 | E2E-30 | Two environments: `--focus` from the other environment (also tray-only), a stopped distro's snapshot, close/reopen and an app crash, a core restart beside a live tab | APP BR D CLI | L, W | fast | M3 |
 
@@ -495,7 +500,7 @@ Processes: **APP** `zookeepr-app` (AppDriver) · **BR** `zookeepr core connect` 
      - A colour query is still answered from cached display facts (AC-PROTO-42).
      - Relaunch: `app.lock` is free and the new app is primary (AC-CORE-39); steps 3–4 repeat with equal results.
 - **Windows:** pwsh tabs through the bundled ConPTY.
-- **WSL:** the same steps on a `wsl:` tab, nightly on the self-hosted runner.
+- **WSL:** steps 1–3 on a `wsl:` tab of a real distro (`e2e_03_wsl_close_reopen_full`, WSL1 in CI).
 - **ACs:** AC-CORE-01, AC-TRAY-01, AC-TRAY-03, AC-PROTO-16, AC-PROTO-17, AC-PROTO-18, AC-PROTO-27, AC-PROTO-35, AC-PROTO-37, AC-PROTO-42, AC-VT-12, AC-VT-13, AC-VT-14, AC-VT-17, AC-VT-20, AC-VT-22, AC-CORE-39, AC-TERM-09, AC-PERF-12.
 
 #### E2E-04 · Crash, auto-resume, safe mode, Resume all
@@ -529,7 +534,7 @@ Processes: **APP** `zookeepr-app` (AppDriver) · **BR** `zookeepr core connect` 
      - The app shows the safe-mode banner (AC-STATE-14). After `advance` past the fallback, it shows reconnect-failed copy while no core runs (AC-STATE-09).
   5. **Resume all.** `click term.banner:safe_mode` action sends `core.resume_all`. Safe mode is left and every lost terminal resumes (AC-RESUME-22). The CLI variant uses `zookeepr agent resume --all`, and `agent resume <t>` resumes a single one (AC-RESUME-23).
 - **Windows:** step 1 uses `TerminateProcess`. No fake `claude.exe` from the old tree is alive when the resume launches (AC-RESUME-24).
-- **WSL:** the same steps in a distro (nightly).
+- **WSL:** step 1 and the resume of step 2 in a real distro (`e2e_04_wsl_crash_resume_full`, WSL1 in CI): `kill -9` of the in-distro core, the app's reconnect starts a new one through the deploy, and the shell and the fake agent resume.
 - **PR fast tier:** steps 1–2 and 4–5; step 3 nightly.
 - **ACs:** AC-CORE-06, AC-PROTO-35, AC-PERSIST-13, AC-PERSIST-14, AC-RESUME-01, AC-RESUME-03, AC-RESUME-06, AC-RESUME-07, AC-RESUME-09, AC-RESUME-10, AC-RESUME-11, AC-RESUME-15, AC-RESUME-16, AC-RESUME-19, AC-RESUME-20, AC-RESUME-22, AC-RESUME-23, AC-RESUME-24, AC-AGENT-23, AC-AGENT-40, AC-STATE-08, AC-STATE-09, AC-STATE-10, AC-STATE-14, AC-STATE-15, AC-STATE-21, AC-STAT-08.
 
@@ -596,7 +601,7 @@ Processes: **APP** `zookeepr-app` (AppDriver) · **BR** `zookeepr core connect` 
   5. **Branch handling.** Removing `wt-clean` keeps the branch and warns about the unpushed commit (AC-WTREE-22). `--delete-branch` uses a safe `-d` and keeps the default branch (AC-WTREE-23).
   6. **No automatic cleanup.** After all of this, the prunable entries and the leftover branches are still there (AC-WTREE-25).
   7. **Missing worktree on resume.** A worktree directory deleted outside zookeepr, followed by a crash: its terminals become `Stopped{worktree_missing}` and nothing spawns (AC-RESUME-12).
-- **Windows (nightly):** the same refusals with `git.exe`. The leftover-path case runs in INT-12 (`worktree_remove.rs`), and removal next to a busy dev server stays in the M5.X3 checklist.
+- **Windows (nightly):** the same refusals with `git.exe`. The leftover-path case runs in INT-12 (`worktree_remove.rs`), and removal next to a busy dev server runs in INT-12 and INT-16 (`worktree_matrix.rs`, M5.X3; results in `docs/windows-matrix.md`). Only the rows that need the Windows app, a real WSL distro or the desktop stay in the M5.X3 checklist.
 - **ACs:** AC-WTREE-19, AC-WTREE-20, AC-WTREE-21, AC-WTREE-22, AC-WTREE-23, AC-WTREE-25, AC-WTREE-27, AC-CLI-43, AC-RESUME-12.
 
 #### E2E-08 · Reuse an existing worktree
@@ -724,13 +729,14 @@ Runs on `windows-2025` with `ZOOKEEPR_ALLOW_ELEVATED=1`.
      - A's mirror equals `test.screen_dump` (AC-PROTO-17);
      - the scrollback is ≤ 10,000 lines, and daemon RSS stays within the per-terminal cap plus 15 MB (AC-VT-22);
      - Ctrl+C during a second run stops it promptly.
+- **WSL:** steps 1, 4 and 5's screen check through a WSL bash tab (`e2e_14_wsl_flood_full`, 10 MB at `pr` scale; WSL1 in CI): the flood crosses the `wsl.exe` bridge.
 - **ACs:** AC-PROTO-05, AC-PROTO-17, AC-PROTO-21, AC-PROTO-22, AC-VT-22, AC-VT-27, AC-PERF-09, AC-BUD-12 (functional precheck; the budget numbers are recorded by `just perf`).
 
 #### E2E-15 · Attention across environments
 
 - **Setup:** two environments in one app, a fake `claude` in each:
   - **Linux:** `native` plus a pseudo-WSL environment `wsl:Fake`, which is a second real daemon in its own instance root reached through `ZOOKEEPR_TEST_ENVS` (`e2e_15_attention_across_envs`).
-  - **Self-hosted:** `native` plus a real distro.
+  - **WSL:** `native` plus a real distro (`e2e_15_wsl_attention_full`: steps 1, 3 and 5).
 
   The window is focused on a native shell; the agents run unfocused (no `--focus`) and report through their control channels, one change at a time, so their order is known.
 - **Steps:**
@@ -835,9 +841,22 @@ Runs on `windows-2025` with `ZOOKEEPR_ALLOW_ELEVATED=1`.
   5. **The `Ü` key.** `Ctrl+Shift+[` selects the previous worktree (Windows delivers `Ctrl+Ü`, Linux `Ctrl+{` typing `Ü`; AC-KEY-10).
 - **ACs:** AC-KEY-02, AC-KEY-03, AC-KEY-10, AC-TABS-25.
 
-### 3.3 WSL journeys (self-hosted Windows + WSL2, nightly)
+### 3.3 WSL journeys (Windows + WSL1 in CI, WSL2 locally)
 
-These run from the Windows side (`e2e_wsl.rs`) against the `zk-e2e-*` distros provisioned in §5.3. The testkit refuses any distro whose name does not start with `zk-e2e-`. `wsl --shutdown` steps run only with `ZOOKEEPR_TEST_ALLOW_WSL_SHUTDOWN=1`, which only the self-hosted runner sets, never a developer box, where it would also stop the developer's own distro.
+These run from the Windows side (`crates/zookeepr-testkit/tests/e2e_wsl.rs`) against throwaway distros imported fresh by `ci/wsl/setup.ps1` (§5.3) and named by `ZOOKEEPR_TEST_WSL_DISTRO`, `ZOOKEEPR_TEST_WSL_SECOND` and `ZOOKEEPR_TEST_WSL_NOINTEROP` (CI: `zk-e2e-ubuntu`, `zk-e2e-second`, `zk-e2e-nointerop`). The testkit refuses any distro whose name does not start with `zk-e2e-` or `zk-ci-`. The app sees only those distros: a `ZOOKEEPR_TEST_ENVS` entry `{"id": "wsl:<distro>", "real": true}` (§2.10) keeps the production deploy and `wsl.exe` bridge and the real discovery of that distro, and hides every other one.
+
+**Classification** (DECISIONS 2026-12-17). Each journey's steps are split between a `wsl` test, which runs under WSL1 (CI's `e2e-wsl`) and WSL2 alike, and a `wsl2` test for what only WSL2 has: its VM and the idle timeouts that stop it (D7's keeper exists for them), `wsl --shutdown` with a new boot id, systemd and WSLg. The `wsl2` tests run in `just win-e2e-wsl2` on the user's PC; `wsl --shutdown` steps run only there, with `ZOOKEEPR_TEST_ALLOW_WSL_SHUTDOWN=1`, from a run detached from WSL. On a PC whose own distros keep the WSL2 VM up, the idle steps observe the distro's own stop (`instanceIdleTimeout`) and the VM's is a precheck left to M5.X4.
+
+| Journey | `wsl` test (WSL1 CI and WSL2) | `wsl2` test (local WSL2 only) |
+|---|---|---|
+| E2E-20 | `e2e_20_deploy_bridge_full`: steps 1–4, step 5 without systemd (setsid), steps 6–9 | `e2e_20_systemd_wslg_wsl2_full`: step 5 with systemd, step 3's `/mnt/wslg` check |
+| E2E-21 | `e2e_21_headless_keeper_full`: steps 1, 4, 5 and step 6 without the VM | `e2e_21_idle_wsl2_full`: steps 2 and 3, step 6's distro stop |
+| E2E-22 | `e2e_22_terminate_full`: steps 1 and 2 | `e2e_22_shutdown_wsl2_full`: step 3 |
+| E2E-23 | `e2e_23_boot_rule_full`: every step, stopping the distros with `wsl --terminate` | — |
+| E2E-03, E2E-04, E2E-14, E2E-15 (WSL variants) | `e2e_03_wsl_close_reopen_full`, `e2e_04_wsl_crash_resume_full`, `e2e_14_wsl_flood_full` (10 MB at `pr` scale), `e2e_15_wsl_attention_full` | — |
+| INT-13 real-WSL legs | `int_wsl_deploy` with `ZOOKEEPR_TEST_WSL_DISTRO` | — |
+
+WSL1 is a CI vehicle, not a product platform (D3 supports WSL2): it has no WSL2 VM, every start of a distro gets a new kernel boot id (a terminated distro restarts as `reboot`, E2E-22), and a keeper launched from a bridge's session runs in that session, so it dies with the app and the distro with its last `wsl.exe`. The `wsl` tests that kill or relaunch the app therefore keep the distro running with a `wsl.exe` of their own; the keeper's survival is the `wsl2` tests'.
 
 **Manual criteria.** Some criteria are `wsl (manual)` because real WSL idle timeouts cannot be injected. The journeys run them as **automated prechecks** with named observation windows. A precheck failure fails the nightly. A pass does **not** change the criterion's status: it stays `human-pending` until the M5.X4 checklist records human evidence (ACCEPTANCE §Result classes).
 
@@ -863,6 +882,7 @@ These run from the Windows side (`e2e_wsl.rs`) against the `zk-e2e-*` distros pr
   6. **Projects and git.** Add a project inside the distro and create a worktree: the shim log shows Linux git, never `git.exe` (AC-GIT-05). Selectors resolve only in their own environment (AC-PROJ-31).
   7. **Mixed environments.** One app has a native pwsh tab and a WSL bash tab. Both stay live across `window close`/`open`; the cross-environment parts of E2E-15 rerun here.
   8. **Skills per environment.** The skills page installs into the distro's home for `wsl:` and into the Windows home for `native`. A stopped distro shows its notice and is not booted (AC-SKILL-19, precheck).
+  9. **A newer app and an old core.** With no app attached, the distro's core is replaced by one that reports an older build (`ZOOKEEPR_TEST_BUILD`) and stays idle; the app then starts and selects the distro: the idle old core is replaced silently by the bundled build (`restart_if_idle`) and the new core's build is the app's. With a live terminal in the old core instead, the app keeps it and shows the update banner ("Restart core (N terminals; agents resume)") rather than reusing it silently (AC-WSL-26).
 - **ACs:** AC-WSL-01, AC-WSL-04, AC-WSL-21, AC-WSL-26, AC-WSL-31, AC-WSL-33, AC-PROTO-09, AC-ENV-05, AC-ENV-10, AC-ENV-17, AC-PERSIST-22, AC-WSL-51, AC-SHELL-01, AC-SHELL-11, AC-SHELL-18, AC-CORE-25, AC-WSL-13, AC-PTY-13, AC-GIT-05, AC-PROJ-31, AC-SKILL-19, AC-VT-12.
 
 #### E2E-21 · Headless start and keepalive with every WSL window closed
@@ -886,18 +906,18 @@ These run from the Windows side (`e2e_wsl.rs`) against the `zk-e2e-*` distros pr
      - The bridge EOFs.
      - The environment is drawn from its cached snapshot as stopped (AC-STATE-06, AC-STATE-25).
      - It is not booted again while unselected (`wsl -l --running` unchanged; AC-WSL-21).
-  2. **Select it.** It shows `Starting …` (AC-STATE-07). It boots and connects; the start class is `crash` (same kernel boot id); the agent resumes with `--resume`.
-  3. **Shutdown** (`wsl-shutdown` group). `wsl --shutdown`, then select: the start class is `reboot`, and the agent and shell resume (precheck of AC-RESUME-26).
+  2. **Select it.** It shows `Starting …` (AC-STATE-07). It boots and connects; the start class follows how the core ended and the kernel boot id: `clean` under WSL2 with systemd (the terminate stops the unit with SIGTERM, a planned resumable shutdown), `crash` under WSL2 without it, `reboot` under WSL1 (every start of a distro has a new boot id); either way the shell and the agent resume, the agent with `--resume`.
+  3. **Shutdown** (`wsl-shutdown` group, WSL2). `wsl --shutdown`, then select: the start class is `reboot`, and the agent and shell resume (precheck of AC-RESUME-26).
 - **ACs:** AC-RESUME-26, AC-STATE-06, AC-STATE-07, AC-STATE-25, AC-WSL-21.
 
 #### E2E-23 · D42 boot rule at login start
 
 - **Setup:** two distros, `zk-e2e-ubuntu` (a running fake `claude`) and `zk-e2e-second` (a shell only). `native` is selected. The app saved snapshots with `had_live_agents` true and false (AC-WSL-54).
 - **Steps:**
-  1. **Stop everything.** `wsl --shutdown` and kill the app.
+  1. **Stop everything.** Kill the app and `wsl --terminate` both distros (each stops as under `wsl --shutdown`; the `reboot` class is E2E-22 step 3's).
   2. **Login start.** Launch the app with the login command line.
      - Within 2 min, `wsl -l --running` lists `zk-e2e-ubuntu` only.
-     - The spawn recorder (`ZOOKEEPR_TEST_SPAWN_LOG`) shows no `wsl.exe -d zk-e2e-second` (AC-WSL-53, AC-CORE-54).
+     - The app has a bridge to `zk-e2e-ubuntu` and none to `zk-e2e-second` (`AppDriver::bridges`), and `wsl -l --running` never lists `zk-e2e-second` (AC-WSL-53, AC-CORE-54); the app has no spawn recorder (`ZOOKEEPR_TEST_SPAWN_LOG` is the daemon's).
      - No window exists.
      - `tray open` shows the Ubuntu agent resumed with `claude --resume <uuid>` (precheck of AC-WSL-56; a real reboot stays manual).
 - **ACs:** AC-CORE-54, AC-WSL-53, AC-WSL-54, AC-WSL-56.
@@ -1037,11 +1057,11 @@ These hold the integration criteria that no journey and no named suite above cov
 | INT-09 | PTY and VT against real PTYs | `pty_unix.rs`, `probe_replies.rs`, `vt_events.rs`, `attach_e2e.rs`, `pty_probe.rs` | L | L |
 | INT-10 | Agent launch, status pipeline, Codex identity, resume rules with fake harnesses, notification delivery | `agent_launch.rs`, `fast_status_replay.rs`, `agent_status_e2e.rs`, `codex_session.rs`, `resume_e2e.rs`, `zookeepr-app/src/notify_sys/linux.rs` | L | L |
 | INT-11 | CLI contract: envelopes, exit codes, selectors, `terminal`/`agent` verbs, `status`/`notify`, `skill` text | `cli_contract.rs`, `cli_terminal.rs`, `cli_agent.rs`, `cli_status.rs`, `cli_skill.rs`, `security_socket.rs` | L, W | L, W |
-| INT-12 | Projects, metadata, order, git refresh, worktree flows not in a journey | `projects_folder.rs`, `projects_git.rs`, `project_metadata.rs`, `project_order.rs`, `git_status.rs`, `git_refresh_e2e.rs`, `no_fs_watchers.rs`, `worktree_create.rs`, `worktree_remove.rs`, `worktree_cli_e2e.rs`, `repo_inertness.rs` | L | L + git matrix |
+| INT-12 | Projects, metadata, order, git refresh, worktree flows not in a journey | `projects_folder.rs`, `projects_git.rs`, `project_metadata.rs`, `project_order.rs`, `git_status.rs`, `git_refresh_e2e.rs`, `no_fs_watchers.rs`, `worktree_create.rs`, `worktree_remove.rs`, `worktree_cli_e2e.rs`, `repo_inertness.rs`, `worktree_matrix.rs` | L | L + git matrix |
 | INT-13 | WSL deploy, bridge and keeper logic, simulated on Linux (deploy script under `sh` in a temp HOME; fake interop launcher). Real-WSL legs run in E2E-20/21 | `zookeepr-app/tests/wsl_deploy.rs`, `bridge.rs`, `wsl_keepalive.rs`, `env_probe.rs`, `wsl_paths_state.rs` | L | L + WSL |
 | INT-14 | Usage reporter, HTTP client parameters, isolated-mode network, credential routing | `usage_reporter.rs`, `usage_http.rs`, `security_network.rs`, `usage_e2e.rs` | L | L, W |
 | INT-15 | App-side integration with one real daemon: tray lifecycle and notifications on a private D-Bus, single instance, autostart registration, window identity, env snapshots | `zookeepr-app/tests/{tray_lifecycle,notify_dbus,single_instance,autostart,smoke_identity,env_snapshot,unc_routing}.rs` | L | L, W |
-| INT-16 | Windows platform: ConPTY details, ACLs, second user, elevation, `uds_windows`, Windows git, installer Pester tests | `pty_conpty.rs`, `windows_security.rs`, `uds_windows.rs`, `git_windows.rs`, `layout_fs.rs`, `ghostty-vt-sys/tests/smoke.rs`, `dist/tests/install_ps1.Tests.ps1` | W | W (`windows-session` group for the second-user tests) |
+| INT-16 | Windows platform: ConPTY details, ACLs, second user, elevation, `uds_windows`, Windows git, installer Pester tests | `pty_conpty.rs`, `windows_security.rs`, `uds_windows.rs`, `git_windows.rs`, `worktree_matrix.rs`, `layout_fs.rs`, `ghostty-vt-sys/tests/smoke.rs`, `dist/tests/install_ps1.Tests.ps1` | W | W (`windows-session` group for the second-user tests) |
 
 ---
 
@@ -1066,20 +1086,21 @@ These hold the integration criteria that no journey and no named suite above cov
 | `build-linux`, `build-windows` | as in PR | — | `just e2e-build`, nextest archives, musl `linux/zookeepr` with `test-hooks` (for WSL) |
 | `int-linux-full` | Linux container | `shard: [1..4]` | `just test-int` with `ZOOKEEPR_TEST_SCALE=nightly` |
 | `e2e-linux-full` | Linux container | `shard: [1..4]` | `just e2e --tier full` (E2E-14 at 100 MB) |
-| `systemd-linux` | `ubuntu-24.04` VM, no container, `loginctl enable-linger` for the runner user | — | nextest group `systemd`: AC-CORE-25/26, AC-PTY-13, AC-WSL-13 and the systemd variants of E2E-04/E2E-16. [INFERENCE] The hosted image can run a user manager with linger; M0.S5 confirms. If not, these run on the self-hosted runner's `zk-e2e-ubuntu` |
+| `systemd-linux` | `ubuntu-24.04` VM, no container, `loginctl enable-linger` for the runner user | — | nextest group `systemd`: AC-CORE-25/26, AC-PTY-13, AC-WSL-13 and the systemd variants of E2E-04/E2E-16. [INFERENCE] The hosted image can run a user manager with linger; M0.S5 confirms. If not, these run in the local WSL2 run (`just win-e2e-wsl2`, systemd distros) |
 | `offline-guard` | Linux container with `--network none` | — | `int-linux` and `e2e-linux` fast sets with no network at all (proves the fixture transport and `gh` fake cover every call) |
 | `git-matrix` | Linux containers | `git: [2.31.8, 2.36.6, distro, latest]` | INT-06 |
 | `shell-matrix` | Linux containers + `windows-2025` | `set: [linux-distro, linux-latest, windows]` | INT-07 |
 | `int-windows-full`, `e2e-windows-full` | `windows-2025` | — | every Windows suite and journey at `nightly` scale, E2E-13 complete |
-| `e2e-wsl` | `[self-hosted, Windows, X64, wsl2, zk-e2e]` | — | `wsl-provision` (§5.3), E2E-20…23, the WSL variants of E2E-03/04/14/15, the real-WSL legs of INT-13, then distro teardown |
+| `e2e-wsl` | `windows-2025` | — | `ci/wsl/setup.ps1` imports `zk-e2e-ubuntu`, `zk-e2e-second` and `zk-e2e-nointerop` as WSL1 (§5.3), then `just e2e-wsl` over `test-bins-windows` and `test-bins-wsl` (`build-linux`'s musl `zookeepr` with `test-hooks` and helpers): the `wsl` tests of E2E-20…23, the WSL variants of E2E-03/04/14/15 and the real-WSL legs of INT-13 (`int_wsl_deploy`) |
 | `flake-hunt` (M2) | Linux container | `seed: [1..5]` | `just e2e --tier fast --seed ${seed}` (§5.6) |
 | `report` | `ubuntu-24.04` | — | merges JUnit from every job → `e2e-report.md` (per journey, per AC result, skipped-everywhere ACs, flakes) in the job summary and as an artifact |
 
 **`test-weekly.yml`** (Mondays 06:00 UTC):
 - `flake-review` builds `flake-report.md` from the last 7 nightlies and the `main` PR runs (§5.6).
-- `wsl-image-refresh` rebuilds the cached distro images from the pinned inputs (§5.3) and fails if their hashes drifted.
 
-**`release.yml`** gains `e2e-gate`, which the publishing job needs. It requires green `e2e-linux-full`, `e2e-windows-full` and `e2e-wsl` results for the tagged commit, dispatching `e2e-nightly.yml` on that commit if none exist. It sits next to the existing `release-allowlist`, `no-test-hooks` (`just no-test-hooks`, which reads `ci/test-hook-names.txt`; §2.10) and `mutation-gate` jobs.
+**`ci.yml`** also runs `e2e-wsl` (the same job, `pr` scale) on a pull request when `ci/changes.sh` reports a WSL-relevant change (`wsl=true`: the app's WSL and connection code, the daemon's IPC, keeper, environment and layout code, the protocol, the WSL tests and `ci/wsl/`); `ci-passed` accepts its skip only then.
+
+**`release.yml`** gains `e2e-gate`, which the publishing job needs. It requires green `e2e-linux-full`, `e2e-windows-full` and `e2e-wsl` results for the tagged commit, dispatching `e2e-nightly.yml` on that commit if none exist, and for a stable tag a passing WSL2 record of the commit (`refs/notes/e2e-wsl2`, §5.3); a pre-release without one publishes with a warning. It sits next to the existing `release-allowlist`, `no-test-hooks` (`just no-test-hooks`, which reads `ci/test-hook-names.txt`; §2.10) and `mutation-gate` jobs.
 
 **Shape criteria.** AC-BUILD-10 lists the PR jobs, so adding `int-e2e-linux`, `int-e2e-windows` and `test-policy` changes the criterion together with `ci-lint` (§8).
 
@@ -1093,35 +1114,20 @@ These hold the integration criteria that no journey and no named suite above cov
 - **`ci/images/git/Dockerfile`** builds git from the kernel.org tarball (SHA-256 pinned) for each matrix version.
 - **Bumps.** Image digests, git versions and shell versions change only through a PR that updates the pins and passes the nightly matrix once (workflow dispatch on the branch).
 
-### 5.3 Self-hosted Windows + WSL2 runner
+### 5.3 WSL: hosted WSL1 in CI, WSL2 on the user's PC
 
-**Requirements:**
+DECISIONS 2026-12-17: no self-hosted runner. As Orca does (`windows-wsl-e2e.yml`, `setup-wsl-test-runtime`), CI uses GitHub's `windows-2025` image (WSL1 enabled, Store WSL installed) and imports its distros as WSL1, since hosted runners cannot run WSL2.
 
-| Item | Requirement |
-|---|---|
-| Host | Windows 11 23H2+ x64 (Windows 10 22H2 accepted), ≥ 4 cores, ≥ 16 GB RAM, ≥ 100 GB free SSD, virtualization on. Close to profile P1 where possible, but this runner gates correctness, not budgets |
-| WSL | Store WSL ≥ the version recorded in `ci/wsl/VERSION` (checked at job start with `wsl --version`). Default `.wslconfig` idle timeouts (no overrides: the journeys observe the real ones). WSLg enabled (for the `/mnt/wslg` case) |
-| Session | The runner runs as a **normal user in an interactive logon session** (autologon + a logon-triggered scheduled task), not as a service. WSL distros are per user, and `wsl.exe` and interop need the user session. A desktop session also lets `gpu-native-hidden` create windows (WARP or a real GPU) |
-| Accounts | Runner user `zkci` (not administrator for the journeys; a separate elevated step does provisioning), plus a second local user `zk-other` for the second-user denial tests (AC-SEC-05, AC-WSL-18) |
-| Tools | Git for Windows, pwsh 7, just, the Rust MSVC toolchain at the D16 pin, Visual Studio 2026 Build Tools 18.x (only if it builds; by default it downloads `test-bins-windows` and the musl artifact from `build-*`), cargo-nextest at the pin |
-| Defender | On, with no exclusions (S6 requires it to work with Defender on) |
-| Labels | `self-hosted, Windows, X64, wsl2, zk-e2e` |
-| Trust | Only `schedule`, `workflow_dispatch` by maintainers, and `release.yml` may target it. **Never** `pull_request` from forks. The workflow checks `github.event_name` and the actor before any step runs |
-| Hygiene | A pre-job step kills leftover `zookeepr*.exe` whose image is under `C:\zkt\`, unregisters stray `zk-e2e-*` distros and wipes `C:\zkt\`. A post-job step (`if: always()`) unregisters every `zk-e2e-*` distro. The user's own distros are never touched (prefix rule, §3.3) |
+**Distros, `ci/wsl/setup.ps1 -Name <name> -Version 1|2 [-Variant default|nointerop] [-Root <dir>] [-Remove]`:**
+1. Refuse any name that does not start with `zk-e2e-` or `zk-ci-`; unregister a stale distro of that name.
+2. Download Ubuntu's WSL image (`ubuntu-24.04.4-wsl-amd64.wsl`) into `<root>\images\` unless already there, and refuse it unless its SHA-256 is the pinned one.
+3. `wsl --import <name> <root>\distros\<name> <image> --version <1|2>`: a fresh, empty home on every run (AC-WSL-01).
+4. As root: user `zk` (uid 1000) as the default user, Linux git, `/etc/wsl.conf` with `appendWindowsPath=false`, `[boot] systemd=true` on WSL2 (WSL1 has no systemd), and `[interop] enabled=false` for the `nointerop` variant; the image's first-run setup is removed.
+5. Restart it and check that it starts as `zk` (and, with systemd, that the system reaches `running` or `degraded`). `-Remove` unregisters the distro and deletes its directory.
 
-**Distro provisioning, outline of `ci/wsl/wsl-provision.ps1`:**
-1. Read `ci/wsl/images.toml`: for each distro, its name (`zk-e2e-ubuntu`, `zk-e2e-second`, `zk-e2e-nosysd`, `zk-e2e-nointerop`), the base rootfs URL and SHA-256 (Ubuntu 22.04 WSL rootfs; the second distro uses the same base), and the `wsl.conf` variant.
-2. Cache check: if `C:\zkt-images\<name>-<sha of inputs + script>.tar` exists, go to step 7.
-3. Download the rootfs into `C:\zkt-images\dl\` and verify its SHA-256 (refuse on mismatch).
-4. `wsl --import <name>-build C:\zkt-distros\<name>-build <tar> --version 2`.
-5. Inside it as root (`wsl -d <name>-build -u root --exec /bin/sh -c …`):
-   - create user `zk` (uid 1000) with an empty home;
-   - install git, bash, zsh, fish and `dbus-user-session` from the date-pinned apt snapshot;
-   - write `/etc/wsl.conf` with `[user] default=zk`, and per variant `[boot] systemd=true|false` and `[interop] enabled=true|false`, `appendWindowsPath=false` (AC-GIT-05 adds a distro with `appendWindowsPath=true` and no Linux git as a sub-variant);
-   - clean the apt caches.
-6. `wsl --terminate`. Check: `systemctl --user is-system-running` (systemd variants) or `ps -p 1` (others) within a deadline, then `wsl --export` to the cache tar, and unregister the build distro.
-7. Per nightly: `wsl --import <name> C:\zkt-distros\<name> <cached tar>`. This is a **fresh home** for every run (AC-WSL-01). Record `wsl --version`, `wsl -l -v` and the image hashes in the artefacts.
-8. Teardown (`if: always()`): `wsl --unregister <name>` for every `zk-e2e-*`.
+**CI (`e2e-wsl`, nightly and on WSL-relevant pull requests):** `build-linux` (nightly) or `musl-linux` (PR) builds the musl `zookeepr` with `test-hooks` and the testkit helpers (`just e2e-build-wsl` → `target/e2e/bin/linux/`, artifact `test-bins-wsl`). The Windows job unpacks `test-bins-windows` and `test-bins-wsl`, imports `zk-e2e-ubuntu`, `zk-e2e-second` and `zk-e2e-nointerop` as WSL1, records `wsl --version` and `wsl -l -v`, and runs `just e2e-wsl` (the `wsl` tests and `int_wsl_deploy`, never a `_wsl2` test). The runner is discarded after the job, so it needs no hygiene step.
+
+**Local WSL2 (`just win-e2e-wsl2`, before each release):** from the WSL dev box it syncs the Windows clone (`ci/win.sh sync`), builds the musl test binaries here (`just e2e-build-wsl`) and stages them into the clone, then starts `ci/wsl/run-wsl2.ps1` on the Windows side **detached from WSL**, because `wsl --shutdown` (E2E-22 step 3) stops every distro, the dev box included. That script builds the Windows test binaries, imports the three distros as WSL2 under `zk-e2e-*` names, runs `just e2e-wsl --wsl2` (every `wsl` and `wsl2` test, `ZOOKEEPR_TEST_ALLOW_WSL_SHUTDOWN=1`), unregisters the distros and writes `target\e2e-wsl2\<commit>.json` in the clone (commit, result, nextest summary, `wsl --version`, date). The dev box follows its log until the run ends or WSL is shut down under it; `just win-e2e-wsl2 --record` (after WSL is back) copies that file into the note `refs/notes/e2e-wsl2` of the commit, which the user pushes with the tag (`git push origin refs/notes/e2e-wsl2`). The user's own distros are never touched (prefix rule), but their sessions end at the `wsl --shutdown` step.
 
 **Within a run**, each test still uses its own isolated instance root (`$HOME/.zookeepr-home/<hash8 of the Windows <h>>`, AC-WSL-31). Distros are shared only through the nextest groups of §2.13.
 
@@ -1228,7 +1234,10 @@ Size cap: 200 MB per job upload. PTY transcripts keep only their last 4 MiB, and
 | `just test-int [INT-nn\|area\|filter…] [--seed S] [--partition …]` | `just e2e-build`, then `cargo nextest run --profile int --features test-hooks` filtered by suite id (from §4), area (`core`, `pty`, `git`, `cli`, `agent`, `usage`, `wsl`, `app`) or a nextest filter; `ZOOKEEPR_TEST_SCALE` defaults to `pr` |
 | `just e2e [E2E-nn…] [--tier fast\|full] [--seed S] [--repeat N] [--partition …]` | `just e2e-build`, then `cargo nextest run --profile e2e -E 'binary(e2e_journeys) \| binary(e2e_windows)'`. Ids map to `test(/^e2e_<nn>_/)`; the default is `--tier fast` |
 | `just e2e <id>` | the same, for one journey (`just e2e E2E-04`) |
-| `just e2e-wsl [E2E-nn…]` | Needs the Windows host. From the WSL dev box it syncs the Windows clone like `just win`, builds the musl `linux/zookeepr` with `test-hooks` in WSL, provisions or refreshes the `zk-e2e-*` distros if missing (`ci/wsl/wsl-provision.ps1 -Local`), and runs `e2e_wsl` on the Windows side with `ZOOKEEPR_TEST_WSL_DISTRO=zk-e2e-ubuntu`. The `wsl-shutdown` group is excluded unless `ZOOKEEPR_TEST_ALLOW_WSL_SHUTDOWN=1`, which only the self-hosted runner sets |
+| `just e2e-build-wsl` | (Linux) builds the musl `zookeepr` with `test-hooks` and the testkit helpers (`zk-fake-harness`, `zk-test-block`, `zk-probe`, `zk-emit`, `git-shim`) for `x86_64-unknown-linux-musl` into `target/e2e/bin/linux/`, which the WSL tests pipe into the distro (the app's deploy finds `linux/zookeepr` beside it) |
+| `just e2e-wsl [--wsl2] [E2E-nn…]` | (Windows) the WSL tests (`binary(e2e_wsl)`, `_wsl2` tests only with `--wsl2`) and `int_wsl_deploy` against the distros named by `ZOOKEEPR_TEST_WSL_DISTRO`, `ZOOKEEPR_TEST_WSL_SECOND` and `ZOOKEEPR_TEST_WSL_NOINTEROP` (defaults `zk-e2e-ubuntu`, `zk-e2e-second`, `zk-e2e-nointerop`, imported by `ci/wsl/setup.ps1`); needs `target/e2e/bin/linux/` (`just e2e-build-wsl` on Linux, or the `test-bins-wsl` artifact) |
+| `just win-wsl-setup [--wsl2]`, `just win-e2e-wsl [E2E-nn…]` | from the WSL dev box: import the three test distros on the Windows side (`ci/wsl/setup.ps1`, WSL1 unless `--wsl2`), and run `just e2e-wsl` there through the `just win` sync with this checkout's `just e2e-build-wsl` staged; `just win-wsl-setup --remove` unregisters them |
+| `just win-e2e-wsl2 [--record]` | the release-time WSL2 run of §5.3 (detached from WSL, `--wsl2`, `ZOOKEEPR_TEST_ALLOW_WSL_SHUTDOWN=1`); `--record` turns its result file into the commit's `refs/notes/e2e-wsl2` note |
 | `just e2e-build` | builds `zookeepr` (`test-hooks`), `zookeepr-app` (`ui-test,test-hooks`) and the testkit helpers into `target/e2e/bin/` |
 | `just win-test-int`, `just win-e2e [E2E-nn…]` | Windows-side runs through the `just win` sync |
 | `just e2e-acs <task\|AC\|id>` | prints the journey/suite ↔ AC mapping from §7 |
@@ -1337,4 +1346,4 @@ These are the points where this plan needs a change outside this file. Nothing h
 4. **Test hooks (adopted).** The hooks of §2.10 are in the plan, and `ci/test-hook-names.txt` (M1.X7) lists every name, including `test.clock`, `test.release` and `--e2e-control`.
 5. **Fake harness (adopted).** The fake harness is one Rust binary instead of POSIX-sh scripts (M3.X3). The `fake.log` record and the control commands are kept, and script files select behaviour.
 6. **AppDriver mode (open).** `AppDriver` (M2) depends on M0.S3 confirming that the headless window can be pumped by real IO (§2.6); the fallback is a hidden or weston-headless window.
-7. **Self-hosted runner.** The self-hosted Windows + WSL2 runner (§5.3) is a user action: a machine, an autologon account and runner registration.
+7. **WSL runner (decided).** No self-hosted runner: CI runs WSL1 on hosted runners and the WSL2-only tests run locally before each release (DECISIONS 2026-12-17, §5.3).

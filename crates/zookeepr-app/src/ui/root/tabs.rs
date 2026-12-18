@@ -82,6 +82,7 @@ impl RootView {
             self.select_tab(active.clone(), window, cx);
         }
         let label = self.worktree_label(cx);
+        let toggle = !self.squeezed();
         let last_used = self.ui.new_tab_kind();
         let Some(s) = self.session.as_mut() else { return };
         let mut input = StripInput::new(titlebar::chrome(window));
@@ -110,6 +111,7 @@ impl RootView {
             .collect();
         input.active = active;
         input.worktree_label = label;
+        input.panel_toggle = toggle;
         input.add = add;
         s.strip = input.clone();
         s.tabs.update(cx, |tabs, cx| tabs.set_input(input, cx));
@@ -363,7 +365,7 @@ impl RootView {
             }
             let view = view.read(cx);
             let action = view.dialog().action_for(resolution, view.state().checked());
-            this.dialog = None;
+            this.close_dialog(cx);
             this.restore_invoker(window, cx);
             if let Some(action) = action {
                 this.perform(action, &env, cx);
@@ -373,6 +375,7 @@ impl RootView {
         .detach();
         self.note_invoker(window, cx);
         window.focus(&view.focus_handle(cx), cx);
+        self.replace_leaving();
         self.dialog = Some(view);
         cx.notify();
     }
@@ -390,7 +393,7 @@ impl RootView {
             |id| conn.projects().iter().any(|p| p.project.id.as_str() == id),
         );
         if gone {
-            self.dialog = None;
+            self.close_dialog(cx);
             self.restore_invoker(window, cx);
             cx.notify();
         }
@@ -405,7 +408,7 @@ impl RootView {
         if view.read(cx).dialog().subject() == Subject::App {
             return;
         }
-        self.dialog = None;
+        self.close_dialog(cx);
         self.restore_invoker(window, cx);
         cx.notify();
     }
@@ -447,6 +450,17 @@ impl RootView {
             }
             TabsEvent::Choose(chooser) => self.open_chooser(chooser, window, cx),
             TabsEvent::ShowPanel => self.toggle_panel(cx),
+            TabsEvent::ResetZoom => {
+                // The label goes away with the reset: keyboard focus on it moves to the terminal.
+                let held = self
+                    .session
+                    .as_ref()
+                    .is_some_and(|s| s.tabs.read(cx).zoom_focused(window));
+                self.run_action("zoom.reset", window, cx);
+                if held {
+                    self.focus_terminal(window, cx);
+                }
+            }
             TabsEvent::CloseWindow => window.remove_window(),
             TabsEvent::Moved => self.follow_strip(cx),
         }

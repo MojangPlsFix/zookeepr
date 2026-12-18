@@ -19,6 +19,7 @@ use gpui::{
 };
 
 use crate::icons::Icon;
+use crate::ui::theme::Hairlines as _;
 use crate::ui::{
     edit_modal::{Drag, EditModal, FIELD_HEIGHT, ICON_BOX, SMALL_SIZE},
     fonts::{mono_font, ui_font},
@@ -95,7 +96,12 @@ fn label(id: &str, content: impl IntoElement) -> impl IntoElement {
 }
 
 /// A choice cell: `fg_strong` 1 px inset outline when current; a `muted` one inside it when focused.
-fn outlined(cell: gpui::Stateful<gpui::Div>, current: bool, focused: bool) -> gpui::Stateful<gpui::Div> {
+fn outlined(
+    cell: gpui::Stateful<gpui::Div>,
+    current: bool,
+    focused: bool,
+    window: &Window,
+) -> gpui::Stateful<gpui::Div> {
     let ring = |inset: f32, color: Color| {
         div()
             .absolute()
@@ -103,7 +109,7 @@ fn outlined(cell: gpui::Stateful<gpui::Div>, current: bool, focused: bool) -> gp
             .left(px(inset))
             .right(px(inset))
             .bottom(px(inset))
-            .border(px(theme::FOCUS_OUTLINE))
+            .border(theme::hairline(window))
             .border_color(color)
             .rounded(px(theme::RADIUS_MAX))
     };
@@ -125,9 +131,9 @@ pub fn rows(modal: &EditModal, window: &Window, cx: &mut Context<EditModal>) -> 
     let on = |stop: Stop| (keyboard && edit.focus() == stop, has && edit.focus() == stop);
     let icons = match edit.glyphs() {
         Some(_) => glyph_view(modal, window, cx),
-        None => icon_grid(modal, on(Stop::Icons), cx),
+        None => icon_grid(modal, on(Stop::Icons), window, cx),
     };
-    let colours = colour_row(modal, on(Stop::Colors), cx);
+    let colours = colour_row(modal, on(Stop::Colors), window, cx);
     let picker = edit.picker().map(|hsv| colour_picker(modal, hsv, window, cx));
     div()
         .flex()
@@ -139,7 +145,12 @@ pub fn rows(modal: &EditModal, window: &Window, cx: &mut Context<EditModal>) -> 
         .into_any_element()
 }
 
-fn icon_grid(modal: &EditModal, (focused, has): (bool, bool), cx: &mut Context<EditModal>) -> AnyElement {
+fn icon_grid(
+    modal: &EditModal,
+    (focused, has): (bool, bool),
+    window: &Window,
+    cx: &mut Context<EditModal>,
+) -> AnyElement {
     let edit = modal.edit();
     let current = edit.current_cell();
     let cursor = edit.grid_cursor();
@@ -173,7 +184,7 @@ fn icon_grid(modal: &EditModal, (focused, has): (bool, bool), cx: &mut Context<E
                 let outcome = this.edit.click_icon(at);
                 this.after(outcome, window, cx);
             }));
-        let cell = outlined(cell, at == current, focused && at == cursor);
+        let cell = outlined(cell, at == current, focused && at == cursor, window);
         grid = grid.child(ui_focus_id(cell, id, has && at == cursor));
     }
     let custom = edit.custom_cell();
@@ -195,7 +206,7 @@ fn icon_grid(modal: &EditModal, (focused, has): (bool, bool), cx: &mut Context<E
             this.after(outcome, window, cx);
         }));
     grid = grid.child(ui_focus_id(
-        outlined(cell, current == custom, focused && cursor == custom),
+        outlined(cell, current == custom, focused && cursor == custom, window),
         "modal.icon.custom",
         has && cursor == custom,
     ));
@@ -237,14 +248,18 @@ fn glyph_view(modal: &EditModal, window: &Window, cx: &mut Context<EditModal>) -
     let focused = edit.focus() == Stop::Glyphs && gpui::Focusable::focus_handle(query.read(cx), cx).is_focused(window);
     let search = div()
         .id("modal.glyph_search")
+        .relative()
         .h(px(FIELD_HEIGHT))
         .flex()
         .items_center()
         .gap(px(GLYPH_GAP))
-        .border_b(px(theme::HAIRLINE))
-        .border_color(if focused { theme::FG } else { theme::LINE })
         .child(icon(Icon::Search, ICON_BOX, theme::MUTED))
         .child(div().flex_1().min_w_0().child(query))
+        .hairlines(
+            theme::Sides::BOTTOM,
+            if focused { theme::FG } else { theme::LINE },
+            window,
+        )
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(|this, _, window, cx| {
@@ -325,7 +340,12 @@ fn glyph_view(modal: &EditModal, window: &Window, cx: &mut Context<EditModal>) -
         .into_any_element()
 }
 
-fn colour_row(modal: &EditModal, (focused, has): (bool, bool), cx: &mut Context<EditModal>) -> AnyElement {
+fn colour_row(
+    modal: &EditModal,
+    (focused, has): (bool, bool),
+    window: &Window,
+    cx: &mut Context<EditModal>,
+) -> AnyElement {
     let edit = modal.edit();
     let current = edit.current_swatch();
     let cursor = edit.swatch_cursor();
@@ -351,7 +371,7 @@ fn colour_row(modal: &EditModal, (focused, has): (bool, bool), cx: &mut Context<
         .child(icon(Icon::NoneColor, ICON_BOX, theme::MUTED))
         .tooltip(|_, cx| tooltip("None", cx));
     row = row.child(ui_focus_id(
-        outlined(none, current == 0, focused && cursor == 0),
+        outlined(none, current == 0, focused && cursor == 0, window),
         "modal.color:none",
         has && cursor == 0,
     ));
@@ -368,7 +388,7 @@ fn colour_row(modal: &EditModal, (focused, has): (bool, bool), cx: &mut Context<
             .w(px(SWATCH_CELL))
             .child(dot)
             .tooltip(move |_, cx| tooltip(&title, cx));
-        let el = outlined(el, current == at, focused && cursor == at);
+        let el = outlined(el, current == at, focused && cursor == at, window);
         row = row.child(ui_focus_id(el, id, has && cursor == at));
     }
     let at = theme::SWATCHES.len() + 1;
@@ -377,7 +397,7 @@ fn colour_row(modal: &EditModal, (focused, has): (bool, bool), cx: &mut Context<
         .whitespace_nowrap()
         .child(CUSTOM_COLOUR);
     row = row.child(ui_focus_id(
-        outlined(custom, current == at, focused && cursor == at),
+        outlined(custom, current == at, focused && cursor == at, window),
         "modal.color:custom",
         has && cursor == at,
     ));
@@ -445,7 +465,7 @@ fn colour_picker(modal: &EditModal, hsv: Hsv, window: &Window, cx: &mut Context<
         .w(px(RING))
         .h(px(RING))
         .rounded_full()
-        .border(px(theme::HAIRLINE))
+        .border(theme::hairline(window))
         .border_color(theme::PICKER_HANDLE);
     let sv = div()
         .id("modal.picker.sv")
@@ -489,7 +509,7 @@ fn colour_picker(modal: &EditModal, hsv: Hsv, window: &Window, cx: &mut Context<
         .top(px((HUE_HEIGHT - BAR_HEIGHT) / 2.0))
         .w(px(BAR_WIDTH))
         .h(px(BAR_HEIGHT))
-        .border(px(theme::HAIRLINE))
+        .border(theme::hairline(window))
         .border_color(theme::PICKER_HANDLE);
     let hue = hue
         .child(bar)
@@ -511,20 +531,20 @@ fn colour_picker(modal: &EditModal, hsv: Hsv, window: &Window, cx: &mut Context<
             "modal.picker.error",
         )
     });
+    let line = if hex_error.is_some() {
+        theme::ERROR.color
+    } else if focused {
+        theme::FG
+    } else {
+        theme::LINE
+    };
     let field = div()
         .id("modal.picker.hex")
+        .relative()
         .h(px(FIELD_HEIGHT))
         .flex()
         .items_center()
         .gap(px(GLYPH_GAP))
-        .border_b(px(theme::HAIRLINE))
-        .border_color(if hex_error.is_some() {
-            theme::ERROR.color
-        } else if focused {
-            theme::FG
-        } else {
-            theme::LINE
-        })
         .child(
             div()
                 .w(px(SWATCH_DOT))
@@ -534,6 +554,7 @@ fn colour_picker(modal: &EditModal, hsv: Hsv, window: &Window, cx: &mut Context<
                 .bg(Color::hex(tint)),
         )
         .child(div().flex_1().min_w_0().child(hex))
+        .hairlines(theme::Sides::BOTTOM, line, window)
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(|this, _, window, cx| {

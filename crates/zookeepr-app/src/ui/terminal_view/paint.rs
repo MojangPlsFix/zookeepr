@@ -140,6 +140,15 @@ impl TerminalView {
             paint_preedit(text, at, &c.grid, fg, bg, window, cx);
         }
         self.paints += 1;
+        if let Some(w) = self.frame_rate.paint(Instant::now()) {
+            tracing::debug!(
+                target: "zookeepr::perf::frames",
+                frames = w.frames,
+                span_ms = w.span.as_millis() as u64,
+                worst_gap_ms = w.worst_gap.as_millis() as u64,
+                "terminal frames"
+            );
+        }
     }
 
     /// A frame at the end of a render hold (`deadline`), so held output shows without more bytes (PLAN §Rendering

@@ -1,6 +1,7 @@
 //! Slides (D27 as amended 2026-12-17, ui-spec `[motion]`): the panel slides `panel_slide_ms` when it collapses or
-//! expands, the palette comes in from `open_slide_px` above over `open_slide_ms`; both end exactly where the
-//! instant layout is, run their timer only while they last, and reduced motion draws the end state at once.
+//! expands, the palette and the dialogs come in from `open_slide_px` above over `open_slide_ms` and go back out over
+//! `close_slide_ms`; every slide ends exactly where the instant layout is, runs its timer only while it lasts, and
+//! reduced motion draws the end state at once.
 
 use std::time::Duration;
 
@@ -47,6 +48,13 @@ const SETTLE: Duration = Duration::from_secs(30);
 /// `id`'s x, drawn or clipped away.
 fn x_of(driver: &mut Driver, id: &str) -> f32 {
     driver.capture().id(id).unwrap_or_else(|| panic!("no {id}")).bounds.x
+}
+
+/// A sliding-out box's bounds: drawn, but paint-only, so it reads as not visible to the pointer and the harness.
+fn leaving(shot: &crate::harness::render::Shot, id: &str) -> crate::harness::ids::Rect {
+    let b = shot.id(id).unwrap_or_else(|| panic!("{id} is not drawn"));
+    assert!(!b.visible, "{id} sliding out takes no pointer input");
+    b.bounds
 }
 
 /// Every recorded element and its bounds: the frame's layout.
@@ -100,6 +108,15 @@ fn panel_slides_and_ends_on_the_instant_layout() {
             slid.advance(Duration::from_millis(ms / 2));
             let mid = x_of(&mut slid, "panel");
             assert!(mid < x0 - width / 2.0 && mid > x0 - width, "past half way out: {mid}");
+            // Only the part still in covers the terminal: the room it left shows the terminal in this very frame,
+            // not when the slide ends (the user's "smooth then abruptly stopped").
+            let clip = slid.capture().bounds_of("panel.closing");
+            assert!(
+                // Layout rounds the clip's width and the panel's x each to the pixel.
+                (clip.x - x0).abs() < 0.5 && (clip.right() - (mid + width)).abs() <= 1.0,
+                "the clip ends at the panel's edge: {clip:?}, edge {}",
+                mid + width
+            );
             slid.advance(Duration::from_millis(ms));
             assert_eq!(layout(&mut slid), collapsed, "collapsed: same end state");
             settle_then_idle(&mut slid);
@@ -156,7 +173,196 @@ fn palette_slides_in_and_ends_on_the_instant_layout() {
     );
 }
 
-/// Under reduced motion the panel collapses and the palette opens at once, with no frame armed.
+/// The open state's layout, and the closed state's, of an overlay opened by `action` and closed with Escape, slides
+/// off.
+fn instant_open_and_closed(action: &str) -> (Vec<String>, Vec<String>) {
+    let mut instant = open(false);
+    let closed = layout(&mut instant);
+    run(&mut instant, action);
+    let shown = layout(&mut instant);
+    instant.keys("escape");
+    assert_eq!(layout(&mut instant), closed, "{action}: closed at once with slides off");
+    (shown, closed)
+}
+
+/// The palette closes by sliding back up `open_slide_px` over `close_slide_ms` (user 2026-12-17), then goes; while
+/// it slides out the scrim is gone and its box takes no clicks, and its timer stops with it.
+#[test]
+fn palette_slides_out_and_ends_on_the_instant_layout() {
+    case(
+        "palette_slides_out_and_ends_on_the_instant_layout",
+        None,
+        SCENARIO,
+        "perf",
+        || {
+            let ms = motion_ms("close_slide_ms");
+            let px = Spec::get().motion_value("open_slide_px");
+            let (_, closed) = instant_open_and_closed("palette.open");
+
+            let mut slid = open(true);
+            run(&mut slid, "palette.open");
+            settle_then_idle(&mut slid);
+            let place = slid.capture().bounds_of("palette");
+            slid.keys("escape");
+            let root = root_of(&mut slid);
+            assert!(
+                slid.cx.update(|cx| root.read(cx).palette().is_none()),
+                "closed for the app at once"
+            );
+            let start = slid.capture();
+            assert!((leaving(&start, "palette").y - place.y).abs() < 0.01, "starts in place");
+            start.assert_absent("palette.scrim");
+            slid.advance(Duration::from_millis(ms / 2));
+            let mid = leaving(&slid.capture(), "palette").y;
+            assert!(
+                mid < place.y - px / 2.0 && mid > place.y - px,
+                "eased: past half way back up at half time, {mid}"
+            );
+            slid.advance(Duration::from_millis(ms));
+            assert_eq!(layout(&mut slid), closed, "same end state");
+            settle_then_idle(&mut slid);
+        },
+    );
+}
+
+/// The Agent skills page, a dialog-like overlay of its own view, slides out the same way.
+#[test]
+fn skills_page_slides_out_and_ends_on_the_instant_layout() {
+    case(
+        "skills_page_slides_out_and_ends_on_the_instant_layout",
+        None,
+        SCENARIO,
+        "perf",
+        || {
+            let ms = motion_ms("close_slide_ms");
+            let (_, closed) = instant_open_and_closed("skills.open");
+            let mut slid = open(true);
+            run(&mut slid, "skills.open");
+            settle_then_idle(&mut slid);
+            let place = slid.capture().bounds_of("skills.page").y;
+            slid.keys("escape");
+            let start = slid.capture();
+            assert!((leaving(&start, "skills.page").y - place).abs() < 0.01);
+            start.assert_absent("skills.scrim");
+            assert!(slid.advance_to_next_timer(), "a frame is armed while it slides out");
+            assert!(leaving(&slid.capture(), "skills.page").y < place, "on its way up");
+            slid.advance(Duration::from_millis(ms));
+            assert_eq!(layout(&mut slid), closed, "same end state");
+            settle_then_idle(&mut slid);
+        },
+    );
+}
+
+/// An overlay opening while a closed one still slides out replaces it at once (the user's 2026-12-17 regression: a
+/// refusal dialog right after a confirmation showed its buttons twice, and a click on `dialog.btn:action` reached
+/// the leaving box): only the open dialog's controls are drawn, and a click on them acts.
+#[test]
+fn an_overlay_opening_replaces_the_one_sliding_out() {
+    case(
+        "an_overlay_opening_replaces_the_one_sliding_out",
+        None,
+        SCENARIO,
+        "interact",
+        || {
+            let mut slid = open(true);
+            run(&mut slid, "worktree.remove");
+            let root = root_of(&mut slid);
+            let dialog = |d: &mut Driver| d.cx.update(|cx| root.read(cx).dialog(cx).is_some());
+            assert!(dialog(&mut slid), "removing a worktree asks");
+            slid.keys("escape");
+            leaving(&slid.capture(), "dialog");
+            run(&mut slid, "worktree.remove");
+            let shot = slid.capture();
+            assert_eq!(shot.ids_matching("dialog.btn:action").len(), 1, "one dialog's buttons");
+            let titles = shot
+                .ids_matching("dialog.title")
+                .into_iter()
+                .filter(|b| b.id == "dialog.title")
+                .count();
+            assert_eq!(titles, 1);
+            slid.click("dialog.btn:cancel");
+            assert!(!dialog(&mut slid), "the click reached the open dialog");
+            // The palette over a dialog sliding out, and over a palette sliding out, likewise.
+            run(&mut slid, "palette.open");
+            slid.keys("escape");
+            run(&mut slid, "palette.open");
+            let shot = slid.capture();
+            let palettes = shot
+                .ids_matching("palette")
+                .into_iter()
+                .filter(|b| b.id == "palette")
+                .count();
+            assert_eq!(palettes, 1, "one palette");
+            shot.assert_absent("dialog");
+            settle_then_idle(&mut slid);
+        },
+    );
+}
+
+/// A sliding-out box takes no pointer input (DECISIONS 2026-12-17): a click on a tree row under a dialog during its
+/// close slide reaches the row from the moment the close starts, and the row under it shows its hover.
+#[test]
+fn a_row_under_a_closing_dialog_takes_the_click() {
+    case(
+        "a_row_under_a_closing_dialog_takes_the_click",
+        None,
+        SCENARIO,
+        "interact",
+        || {
+            // A window narrow enough for the dialog to lie over the panel's tree.
+            let mut slid = Scenario::new(SCENARIO)
+                .size(640.0, 800.0)
+                .backend(Backend::NoGpu)
+                .open();
+            slid.cx.update(|cx| zookeepr_app::ui::motion::set_test_slides(cx, true));
+            let root = root_of(&mut slid);
+            let selected = |d: &mut Driver| {
+                d.cx.update(|cx| {
+                    root.read(cx)
+                        .projects()
+                        .read(cx)
+                        .tree()
+                        .selected_id()
+                        .map(str::to_owned)
+                })
+            };
+            let before = selected(&mut slid);
+            run(&mut slid, "worktree.remove");
+            let shot = slid.capture();
+            let dialog = shot.bounds_of("dialog");
+            let worktrees: Vec<String> = slid.cx.update(|cx| {
+                let tree = root.read(cx).projects().read(cx).tree();
+                tree.worktrees()
+                    .iter()
+                    .map(|w| format!("panel.tree.row:{}", w.id.as_str()))
+                    .collect()
+            });
+            let worktree = |id: &str| worktrees.iter().any(|w| w == id);
+            let target = shot
+                .ids_matching("panel.tree.row:")
+                .into_iter()
+                .filter(|b| b.visible && dialog.contains_point(b.bounds.center()))
+                .map(|b| (b.id.to_string(), b.bounds.center()))
+                .find(|(id, _)| worktree(id) && Some(id.trim_start_matches("panel.tree.row:")) != before.as_deref())
+                .expect("an unselected worktree row under the dialog");
+            slid.keys("escape");
+            let start = slid.capture();
+            leaving(&start, "dialog");
+            slid.click_at(target.1);
+            assert!(
+                slid.cx.update(|cx| root.read(cx).dialog(cx).is_none()),
+                "nothing reopened"
+            );
+            assert_eq!(
+                selected(&mut slid).as_deref(),
+                Some(target.0.trim_start_matches("panel.tree.row:")),
+                "the row under the closing dialog opened"
+            );
+        },
+    );
+}
+
+/// Under reduced motion the panel collapses and the palette opens and closes at once, with no frame armed.
 #[test]
 fn reduced_motion_slides_nothing() {
     case(
@@ -174,6 +380,8 @@ fn reduced_motion_slides_nothing() {
                     layout(&mut instant)
                 })
                 .collect();
+            instant.keys("escape");
+            let closed = layout(&mut instant);
             drop(instant);
             let mut reduced = open(true);
             reduced.cx.update(|cx| cx.set_reduce_motion(true));
@@ -182,6 +390,9 @@ fn reduced_motion_slides_nothing() {
                 assert_eq!(layout(&mut reduced), want, "{action}: the end state at once");
                 settle_then_idle(&mut reduced);
             }
+            reduced.keys("escape");
+            assert_eq!(layout(&mut reduced), closed, "the palette closed at once");
+            settle_then_idle(&mut reduced);
         },
     );
 }

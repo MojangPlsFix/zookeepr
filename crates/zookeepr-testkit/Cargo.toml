@@ -54,6 +54,10 @@ name = "zk-test-block"
 path = "src/bin/zk-test-block.rs"
 
 [[bin]]
+name = "zk-test-serve"
+path = "src/bin/zk-test-serve.rs"
+
+[[bin]]
 name = "zk-emit"
 path = "src/bin/zk-emit.rs"
 
@@ -114,6 +118,13 @@ path = "tests/perf_m1/main.rs"
 [[test]]
 name = "e2e_journeys"
 path = "tests/e2e_journeys.rs"
+required-features = ["test-hooks"]
+
+# The WSL journeys (testing/E2E.md §3.3) from the Windows side against real throwaway distros (`just e2e-wsl`); empty
+# elsewhere.
+[[test]]
+name = "e2e_wsl"
+path = "tests/e2e_wsl.rs"
 required-features = ["test-hooks"]
 
 # `AppDriver` against the real app of `target/e2e/bin/` (`zookeepr-app --e2e-control stdio`, M2.X3; an int suite:

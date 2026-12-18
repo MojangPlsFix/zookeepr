@@ -136,9 +136,12 @@ impl RootView {
             editing: editing::Editing::default(),
             notice: None,
             panel_slide: None,
+            leaving: Vec::new(),
+            panel_room: Some(crate::vm::panel::MAX_WIDTH),
             releases: Default::default(),
             lists,
             usage: None,
+            zoom_pill: None,
         }
     }
 
@@ -169,6 +172,25 @@ impl RootView {
         }
     }
 
+    /// Whether a request sent on any environment's link is still unanswered.
+    #[cfg(feature = "ui-test")]
+    pub fn requests_pending(&self) -> bool {
+        self.session
+            .as_ref()
+            .is_some_and(|s| s.envs.iter().any(EnvConn::requests_pending))
+    }
+
+    /// A read on every connected link ([`EnvConn::sync`]): once [`Self::requests_pending`] is false again, the app
+    /// has read everything its cores queued for it before.
+    #[cfg(feature = "ui-test")]
+    pub fn sync_links(&mut self) {
+        if let Some(s) = self.session.as_mut() {
+            for env in &mut s.envs {
+                env.sync();
+            }
+        }
+    }
+
     /// After a config reload: `core.settings` from `config` once to every connected core; the others get it
     /// with their next connect (AC-PROTO-41, AC-PROTO-46).
     pub fn push_settings(&mut self, config: &AppConfig) {
@@ -193,6 +215,8 @@ impl RootView {
         };
         let strip = StripInput::new(chrome);
         let tabs = cx.new(|cx| Tabs::new(strip.clone(), Box::new(requests), cx));
+        let zoom = self.ui.zoom_state().terminal;
+        tabs.update(cx, |tabs, cx| tabs.set_zoom(zoom, cx));
         let rail = cx.new(|cx| Rail::new(RailModel::build(&RailInput::default()), cx));
         let pump = tray_life::pump(inbox.clone(), cx);
         let retry = conns.iter().map(|_| None).collect();
@@ -319,6 +343,39 @@ impl RootView {
         }
     }
 
+    /// `env`'s link ended: a real distro's running state is asked first (one `wsl.exe -l --running -q`, off the UI
+    /// thread); a distro that stopped is drawn stopped and not booted again until a confirmed start, anything else
+    /// reconnects at its backoff time.
+    fn after_loss(&mut self, env: usize, cx: &mut Context<Self>) {
+        let Some(s) = self.session.as_mut() else { return };
+        let Some(launch) = s.envs[env].spec.launch.clone().filter(|l| l.deploy.is_some()) else {
+            self.schedule_retry(env, cx);
+            return;
+        };
+        let name = s.envs[env].spec.name.clone();
+        s.retry[env] = Some(cx.spawn(async move |this, cx| {
+            let running = cx
+                .background_executor()
+                .spawn(async move { launch.distro_running() })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if env_chooser::reconnects_after_loss(running) {
+                    this.schedule_retry(env, cx);
+                    return;
+                }
+                tracing::info!("{name} stopped; it starts again only when started from the app");
+                if cx.has_global::<AppConfig>() {
+                    cx.global_mut::<AppConfig>().set_distro_state(&name, EnvState::Stopped);
+                }
+                if let Some(s) = this.session.as_mut() {
+                    s.linked[env] = false;
+                }
+                this.refresh_rail(cx);
+                cx.notify();
+            });
+        }));
+    }
+
     /// Arms the reconnect of `env` at its backoff time; it runs with or without a window (tray-only).
     pub(super) fn schedule_retry(&mut self, env: usize, cx: &mut Context<Self>) {
         let now = self.now_ms(cx);
@@ -390,7 +447,7 @@ impl RootView {
                     self.refresh_chooser(cx);
                 }
             }
-            Update::StatusDue(due) => self.arm_status_release(env, due, window, cx),
+            Update::StatusDue(due) => self.arm_status_release(env, due, cx),
             Update::Terminals => {
                 close_exited(s, env);
                 self.lists_changed(env, false, cx);
@@ -458,6 +515,12 @@ impl RootView {
                     self.projects.update(cx, |p, cx| p.select_project(&id, cx));
                 }
             }
+            Update::ProjectNotice(notice) => {
+                if selected {
+                    self.notice = Some(notice);
+                    cx.notify();
+                }
+            }
             Update::ProjectAddFailed { path, message } => self.add_project_failed(&path, &message, window, cx),
             Update::Branches { project, branches } => self.branches_arrived(env, &project, &branches, window, cx),
             Update::BranchesFailed { project, message } => {
@@ -492,7 +555,7 @@ impl RootView {
                 let lost = s.pending.take_env(env);
                 // A stopped core is not restarted while the app quits.
                 if s.quit.is_none() {
-                    self.schedule_retry(env, cx);
+                    self.after_loss(env, cx);
                 }
                 if !lost.is_empty() {
                     self.drop_pending(lost, window, cx);

@@ -201,6 +201,13 @@ pub fn hairline_px(scale: f32) -> u32 {
     (f64::from(scale).round() as u32).max(1)
 }
 
+/// The logical width that draws a 1 px stroke (hairline, focus ring, control edge) as [`hairline_px`] whole device
+/// px (AC-TOK-07). A plain 1 px would not: GPUI snaps a stroke half toward zero (one device px at 150 %), and a
+/// 1 px box covers one or two device px at 125 % and 150 % depending on where it lands.
+pub fn hairline(scale: f32) -> f32 {
+    hairline_px(scale) as f32 / scale
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Zoom
 

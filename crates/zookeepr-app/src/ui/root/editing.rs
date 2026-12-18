@@ -182,6 +182,7 @@ impl RootView {
         .detach();
         view.update(cx, |modal, cx| modal.prefill(window, cx));
         window.focus(&view.focus_handle(cx), cx);
+        self.replace_leaving();
         self.editing.modal = Some(view);
         cx.notify();
         true
@@ -192,9 +193,18 @@ impl RootView {
         self.editing.modal.as_ref()
     }
 
-    /// The Edit modal goes without saving, and focus is left to the caller (a session switch, `dismiss_overlays`).
+    /// The Edit modal goes without saving, at once (the window went), and focus is left to the caller.
     pub(super) fn drop_edit_modal(&mut self) {
         self.editing.modal = None;
+        self.editing.invoker = None;
+    }
+
+    /// The Edit modal closes without saving, sliding out, and focus is left to the caller (a session switch,
+    /// `dismiss_overlays`).
+    pub(super) fn close_edit_modal(&mut self, cx: &mut Context<Self>) {
+        if let Some(view) = self.editing.modal.take() {
+            self.leave(view, cx);
+        }
         self.editing.invoker = None;
     }
 
@@ -204,7 +214,9 @@ impl RootView {
             ModalEvent::Save(request) => self.send_request(request, cx),
             ModalEvent::Closed => {}
         }
-        self.editing.modal = None;
+        if let Some(view) = self.editing.modal.take() {
+            self.leave(view, cx);
+        }
         let invoker = self.editing.invoker.take();
         self.refocus(invoker, window, cx);
         cx.notify();

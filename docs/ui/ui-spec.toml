@@ -150,6 +150,8 @@ scale = 1.0                 # scenario contract
 narrow_width = 900          # tok:57 .window.narrow (scenario c3-collapsed)
 narrow_height = 700         # tok:57
 short_height = 480          # PROPOSED: s-short-window height for PLAN "At short heights … scroll the panel"
+min_width = 349             # accepted default 2026-12-17 (AC-TABS-27): rail 44 + hairline 1 + work column minimum 304 (3 × caption 46 + drag gap 46 + add 32 + tab_min_width 88)
+min_height = 360            # accepted default 2026-12-17 (AC-TABS-27): the OS stops a resize below min_width × min_height
 
 [metrics.rail]
 width = 44                  # D26 "44 px environment rail"; PLAN §Layout. Excludes its 1 px right hairline (c3:40 width 45 incl. border; f3:23 draws 44 incl. border = CONFLICT, off by 1)
@@ -219,6 +221,14 @@ collapsed_toggle_width = 32 # c3:105 (.wt .tool, shown when the panel is collaps
 collapsed_label_padding_left = 4   # c3:104
 collapsed_label_padding_right = 12 # c3:104
 collapsed_label_gap = 4     # c3:104
+zoom_label_padding_x = 8    # accepted default (user, 2026-12-17): the terminal zoom label at the strip's right end, left of the caption buttons (AC-TABS-26)
+
+[metrics.zoom_pill]
+# The terminal zoom pill (user, 2026-12-17; AC-TERM-12): centred at the top of the terminal area, on the overlay surface
+# (bg, 1 px colors.line_strong edge, metrics.radius_max), text `type.roles.tab_inactive` size in colors.fg.
+top = 8                     # accepted default: from the top of the terminal area
+padding_x = 8               # accepted default: the tooltip's padding
+padding_y = 4
 
 [metrics.terminal]
 padding_y = 12              # c3:107; f3:63
@@ -328,6 +338,16 @@ row_gap = 8                 # f3:76
 row_padding_x = 12          # f3:76
 two_line_gap = 2            # f3:79
 
+[metrics.scrollbar]
+# Accepted default 2026-12-17 (DECISIONS): overlay scrollbars of the scrollable chrome lists (Projects tree, Agents,
+# palette results, Agent skills page; Attention never scrolls; the terminal keeps its own indicator, `colors.scroll_thumb`).
+# A thumb shows while the content overflows and stays (no fade-out timer); no track fill, no arrows.
+thumb_width = 4                # thumb width
+inset = 2                      # thumb gap from the viewport's right edge; the track (pointer band) is thumb_width + 2 × inset wide
+min_thumb = 20                 # shortest thumb
+thumb_color = "line_strong"    # at rest: low contrast
+thumb_color_active = "muted"   # hovered or dragged (no fg_muted token exists; muted is the R0 secondary grey)
+
 [metrics.tray]
 # Mockup-only geometry: the tray menu and the toast are drawn by the OS (D12, D30); tests check content, not these.
 menu_width = 248            # f3:107
@@ -371,7 +391,9 @@ antialiasing = "grayscale"         # PLAN §Rendering pipeline 4
 # Zoom (D30a; user decision 2026-12-14, D29 exception): the terminal's and the chrome's levels, each one of these
 # steps, persisted in ui.json (`terminal_zoom`, `zoom`, as steps from 100). Ctrl+= / Ctrl++, Ctrl+-, Ctrl+0 and
 # Ctrl+wheel over the terminal zoom the terminal; the palette lists copy.palette_zoom_row (terminal) and
-# copy.palette_ui_zoom_row (rail, panel and tab strip text) for every step.
+# copy.palette_ui_zoom_row (rail, panel and tab strip text) for every step. The terminal level is shown while it is not
+# 100 % (copy.zoom_label at the strip's right end, AC-TABS-26) and for motion.zoom_pill_ms after each change (copy.zoom_pill,
+# AC-TERM-12); user request 2026-12-17.
 [type.zoom]
 steps = [50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300]   # percent; the familiar browser set
 default = 100
@@ -422,11 +444,13 @@ spinner_period_ms = 1000       # one smooth turn (user 2026-12-17, amends D27's 
 spinner_fps = 60               # most presents/s while only the spinner moves; GPU rotation, no redraw (2026-12-17)
 spinner_static_deg = 0         # reduced motion or hidden: static glyph. CONFLICT: c3:37 leaves 0°, f3:14 leaves 45°
 max_animation_fps = 60         # PLAN §Performance budgets "Working indicator ≤ 60 fps" (= max_fps)
-animations = ["working_spinner", "panel_slide", "open_slide"]  # D27 as amended by the user 2026-12-17: the spinner and two minimal slides
+animations = ["working_spinner", "panel_slide", "open_slide", "close_slide"]  # D27 as amended by the user 2026-12-17: the spinner and minimal slides (closing slides too, user 2026-12-17)
 transition_ms = 0              # D27: hover, focus, tab switches and terminal content change at once; DESIGN-NOTES §2 "200–300 ms transitions" rejected
 panel_slide_ms = 150           # user 2026-12-17: the side panel slides (ease-out cubic) when it collapses or expands
-open_slide_ms = 120            # user 2026-12-17: palette, row menu and dialogs slide in when they open; closing is instant
-open_slide_px = 6              # the open slide starts this far above the box's place
+open_slide_ms = 120            # user 2026-12-17: palette, row menu and dialogs slide in when they open
+close_slide_ms = 80            # user 2026-12-17 (retest): closing, they slide back up open_slide_px (ease-out cubic), then go
+open_slide_px = 6              # the open slide starts this far above the box's place, the close slide ends there
+zoom_pill_ms = 1200            # user 2026-12-17: the terminal zoom pill shows this long after the last zoom change; one one-shot timer, re-armed by each change, none while idle (AC-TERM-12)
 caret_blink = false            # R5 "does not blink"
 cursor_blink = false           # D23; fixed, no switch (scope review)
 max_fps = 60                   # PLAN §Performance defaults: 60 fps cap (fixed)
@@ -508,7 +532,7 @@ tab_max_width = 200              # R7; PLAN §Tab strip
 tab_title_max_chars = 40         # PLAN §Tab strip "sanitized OSC title … ≤ 40 chars"
 attention_max_rows = 2           # M3.U2 "at most 2 visible rows plus a +N entry"
 agents_max_height_fraction = 0.40  # M3.U1 "40 % height cap + scroll"
-projects_min_visible_rows = 3    # approved by the user 2026-12-14: M3.U2 minimum PROJECTS area; also the Projects floor for the section splitters
+projects_min_visible_rows = 3    # approved by the user 2026-12-14: M3.U2 minimum PROJECTS area under the default caps; once a splitter stored a cap Projects gives down to its header (user 2026-12-17)
 section_min_rows = 1             # user 2026-12-14: Attention and Agents are never dragged below their header plus this many rows (AC-PANEL-42)
 tree_max_levels = 3              # R8 "the tree is at most 3 levels"
 group_depth = 1                  # D31 "one level deep"
@@ -678,6 +702,9 @@ tooltip_refresh = "Refresh"                    # R12; c3:411
 tooltip_minimize = "Minimize"                  # c3:399
 tooltip_maximize = "Maximize"                  # c3:399
 tooltip_close = "Close"                        # c3:399
+tooltip_reset_zoom = "Reset zoom  Ctrl+0"      # user 2026-12-17: the terminal zoom label's hover text, chord after two spaces as every R15 tooltip (AC-TABS-26)
+zoom_label = "{percent}%"                      # user 2026-12-17: the terminal zoom label while the level is not 100 % (AC-TABS-26)
+zoom_pill = "Zoom {percent}%"                  # user 2026-12-17: the pill after each terminal zoom change (AC-TERM-12)
 usage_title = "Usage"                          # R12; c3:411
 usage_ago_fixture = "3m ago"                   # R12; c3:411
 usage_rows = ["5-hour", "Weekly", "Weekly · Sonnet", "Premium requests"]   # DESIGN-NOTES layout-c2 fix 12; c3:405-408
@@ -725,6 +752,7 @@ notice_locked_refused = "{worktree} is locked and stays."            # PROPOSED:
 notice_leftover = "{path} was left behind."            # PROPOSED: leftover_path, with the reveal action
 notice_branch_not_merged = "{branch} is not merged and is kept."     # PROPOSED: branch_kept_reason not_merged
 notice_branch_default = "{branch} is the default branch and is kept."   # PROPOSED: branch_kept_reason default_branch
+notice_drvfs = "{name} is on a Windows drive, which is slow in WSL. Prefer the Windows environment."   # DECISIONS 2026-12-18 (M5.X3): a git project added in a WSL environment under /mnt/<drive>
 notice_dismiss = "Dismiss"                             # PROPOSED: term.notice action
 reveal_windows = "Open in Explorer"                    # PROPOSED: worktree.reveal and the leftover notice on Windows (explorer.exe; WSL paths via the wslpath -w mapping)
 reveal_linux = "Open folder"                           # PROPOSED: the same on Linux (xdg-open)

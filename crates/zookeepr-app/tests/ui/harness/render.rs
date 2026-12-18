@@ -104,32 +104,46 @@ pub const PINNED_ENV: [&str; 4] = [
     "GPUI_DEVICE_ID",
 ];
 
+/// Set by `just ui-frames`: its frame times are taken on the adapter `GPUI_DEVICE_ID` names (WARP on Windows), not
+/// compared with goldens, so that one pinned variable may choose the adapter.
+static DEVICE_CHOICE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Lets `GPUI_DEVICE_ID` choose the adapter in this process ([`DEVICE_CHOICE`]).
+pub fn allow_device_choice() {
+    DEVICE_CHOICE.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The family `.SystemUIFont` names in a text system without system fonts.
+const EMBEDDED_UI_FONT: &str = "Geist";
+
 /// The embedded fonts alone; under [`super::text::with_system_fonts`] the production text system instead, with
 /// system font discovery on (as `gpui_platform_linux` builds it), for AC-TYPE-07.
 #[cfg(target_os = "linux")]
-fn platform_text_system() -> Arc<dyn gpui::PlatformTextSystem> {
+pub fn platform_text_system() -> Arc<dyn gpui::PlatformTextSystem> {
     if super::text::system_fonts() {
         return Arc::new(gpui_renderer_wgpu::CosmicTextSystem::new("IBM Plex Sans"));
     }
-    Arc::new(gpui_renderer_wgpu::CosmicTextSystem::new_without_system_fonts("Geist"))
+    Arc::new(gpui_renderer_wgpu::CosmicTextSystem::new_without_system_fonts(
+        EMBEDDED_UI_FONT,
+    ))
 }
 
 /// The headless Windows platform has a no-op text system (fixed advances, no missing glyphs): DirectWrite over the
 /// embedded fonts alone instead (a `PATCHES.md` patch). Under [`super::text::with_system_fonts`], the production
 /// platform's DirectWrite with the system collection.
 #[cfg(windows)]
-fn platform_text_system() -> Arc<dyn gpui::PlatformTextSystem> {
+pub fn platform_text_system() -> Arc<dyn gpui::PlatformTextSystem> {
     if super::text::system_fonts() {
         return gpui_platform::current_platform(false).text_system();
     }
     Arc::new(
-        gpui_platform_windows::DirectWriteTextSystem::new_without_system_fonts("Geist")
+        gpui_platform_windows::DirectWriteTextSystem::new_without_system_fonts(EMBEDDED_UI_FONT)
             .unwrap_or_else(|e| panic!("DirectWrite text system: {e:#}")),
     )
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]
-fn platform_text_system() -> Arc<dyn gpui::PlatformTextSystem> {
+pub fn platform_text_system() -> Arc<dyn gpui::PlatformTextSystem> {
     gpui_platform::current_platform(true).text_system()
 }
 
@@ -137,7 +151,7 @@ fn platform_text_system() -> Arc<dyn gpui::PlatformTextSystem> {
 /// another reuses (TEST-PLAN §8 budgets): a fresh context would parse every font again and build a renderer's
 /// pipelines per window (tens of ms on lavapipe). An atlas keys its glyphs by the text system's font ids, so a
 /// kit's renderers and atlas serve only contexts on the kit's own text system; one context holds a kit at a time,
-/// so missing-glyph reports never reach another context. See [`Kit::reused`] for Windows.
+/// so missing-glyph reports never reach another context.
 struct Kit {
     text: Arc<dyn gpui::PlatformTextSystem>,
     /// Built under [`super::text::with_system_fonts`].
@@ -149,16 +163,6 @@ struct Kit {
     atlas: Arc<HeadlessAtlas>,
     /// Every descriptor the text system resolved to each font id, in any context.
     fonts: Mutex<HashMap<FontId, Vec<Font>>>,
-}
-
-impl Kit {
-    /// Whether the kit goes back to [`KITS`] after its context. DirectWrite names the font of a glyph run by the
-    /// address of the run's face object, so a text system that has served many contexts draws a face's glyphs from
-    /// ids no context of its own resolved (the `text` method takes them for icon glyphs): on Windows only the
-    /// system-font kit is reused, which few contexts take and whose platform takes long to build.
-    fn reused(&self) -> bool {
-        self.system_fonts || !cfg!(windows)
-    }
 }
 
 /// Kits no context holds.
@@ -205,6 +209,15 @@ impl Lease {
     pub fn fonts(&self) -> MutexGuard<'_, HashMap<FontId, Vec<Font>>> {
         lock(&self.kit().fonts)
     }
+
+    /// The family a descriptor resolves to: `.SystemUIFont` is [`EMBEDDED_UI_FONT`] in a kit without system
+    /// fonts. (With them it is the platform's UI font, which the app never requests by name.)
+    pub fn family<'f>(&self, font: &'f Font) -> &'f str {
+        match font.family.as_ref() {
+            ".SystemUIFont" if !self.kit().system_fonts => EMBEDDED_UI_FONT,
+            family => family,
+        }
+    }
 }
 
 impl std::ops::Deref for Lease {
@@ -217,7 +230,7 @@ impl std::ops::Deref for Lease {
 
 impl Drop for Lease {
     fn drop(&mut self) {
-        if let Some(kit) = self.0.take().filter(Kit::reused) {
+        if let Some(kit) = self.0.take() {
             lock(&KITS).push(kit);
         }
     }
@@ -321,10 +334,11 @@ impl PlatformHeadlessRenderer for GlyphRecorder {
 /// the glyph recorder), all on a [`Kit`] it holds until dropped, and the app clock at [`fixture_now`].
 pub fn new_context(backend: Backend) -> (HeadlessAppContext, Rc<RefCell<Vec<String>>>) {
     logger::init();
+    let chosen = DEVICE_CHOICE.load(std::sync::atomic::Ordering::Relaxed);
     let set: Vec<&str> = PINNED_ENV
         .iter()
         .copied()
-        .filter(|key| std::env::var_os(key).is_some())
+        .filter(|key| std::env::var_os(key).is_some() && !(chosen && *key == "GPUI_DEVICE_ID"))
         .collect();
     assert!(
         set.is_empty(),

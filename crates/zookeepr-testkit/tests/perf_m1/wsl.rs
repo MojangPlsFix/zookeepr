@@ -13,30 +13,34 @@ use std::time::Instant;
 use serde_json::json;
 use zookeepr_testkit::{Instance, Must, PATIENCE, TestApp, TestHome, bin_dir, emit, sys_windows, wait_for};
 
+use super::timers::{Allowed, Timers, look_script, parse_looks, timer_row};
 use super::windows::{CAT_LIMIT, GPUI_WINDOW, bridges_of, launch_app, mb, memory, sample, show_memory, stop_app};
 use super::*;
 
 /// The core and the fixtures inside the distro.
 const ROOT: &str = "/root/zk-perf";
+/// The folder project every in-distro terminal starts in (terminals belong to a project, 2026-12-14).
+const PROJECT: &str = "/root/zk-perf/project";
 
 /// One in-distro `zookeepr` process: pid, role, `RssAnon` and `VmRSS` in MB, context switches over its threads.
 #[derive(Clone, Debug)]
 struct Guest {
     pid: u32,
-    role: String,
+    role: &'static str,
     anon: f64,
     rss: f64,
     switches: u64,
 }
 
-/// Lists the distro's `zookeepr core serve|connect|keepalive` processes. The patterns carry escaped spaces, so this
-/// script's own command line (and its subshells') never matches them.
+/// Lists the distro's processes whose command line runs `zookeepr core …`, the command line last ([`guest_role`]
+/// classifies it). The pattern carries escaped spaces, so this script's own command line (and its subshells') never
+/// matches it.
 const PROBE: &str = r#"for d in /proc/[0-9]*; do p=${d#/proc/}; [ "$p" = "$$" ] && continue
 c=$(tr '\0' ' ' < $d/cmdline 2>/dev/null) || continue
-case "$c" in *zookeepr\ core\ serve*) r=serve;; *zookeepr\ core\ connect*) r=connect;; *zookeepr\ core\ keepalive*) r=keepalive;; *) continue;; esac
+case "$c" in *zookeepr\ core\ *) ;; *) continue;; esac
 a=$(awk '/^RssAnon/{print $2}' $d/status); v=$(awk '/^VmRSS/{print $2}' $d/status)
 s=$(cat $d/task/*/status 2>/dev/null | awk '/ctxt_switches/{s+=$2} END{print s+0}')
-echo "$p $r $a $v $s"; done"#;
+echo "$p $a $v $s $c"; done"#;
 
 fn wsl_exe() -> PathBuf {
     std::env::var_os("SystemRoot").map_or_else(
@@ -106,7 +110,9 @@ impl Distro {
             "core",
             "connect",
         ]);
-        TestApp::connect_with(home, cmd, "app")
+        let mut app = TestApp::connect_with(home, cmd, "app");
+        app.ok("project.add", json!({"path": PROJECT, "folder": true}));
+        app
     }
 
     /// Ends every `zookeepr` process of the distro (it is a throwaway one) and waits for the Windows-side keeper to
@@ -126,13 +132,20 @@ impl Distro {
                 let kib = |s: &str| s.parse::<f64>().ok().map(|k| k * 1024.0 / 1e6);
                 Some(Guest {
                     pid: f.first()?.parse().ok()?,
-                    role: (*f.get(1)?).to_owned(),
-                    anon: kib(f.get(2)?)?,
-                    rss: kib(f.get(3)?)?,
-                    switches: f.get(4)?.parse().ok()?,
+                    role: guest_role(f.get(4..)?)?,
+                    anon: kib(f.get(1)?)?,
+                    rss: kib(f.get(2)?)?,
+                    switches: f.get(3)?.parse().ok()?,
                 })
             })
             .collect()
+    }
+
+    /// AC-BUD-01 for in-distro processes: per pid of `pids`, its timed waits and armed timerfds over 10 looks
+    /// 100 ms apart (`timers::look_script`).
+    fn timers(&self, pids: &[u32]) -> Vec<Timers> {
+        let out = self.sh(&look_script(pids, 10), None);
+        parse_looks(&out, pids, 10).iter().map(|l| Timers::of(l)).collect()
     }
 
     /// The one in-distro process of `role`.
@@ -170,7 +183,7 @@ fn show_guest(g: &Guest) -> String {
 /// `sh -c` behind a read of the terminal's own input: the test releases it by typing a newline.
 fn gated(app: &mut TestApp, then: &str) -> (String, u32) {
     let script = format!("stty -echo; read zk_go; {then}");
-    let id = app.terminal(&["/bin/sh", "-c", &script], None);
+    let id = app.terminal(&["/bin/sh", "-c", &script], Some(std::path::Path::new(PROJECT)));
     let s = app.attach(&id, COLS, ROWS, true);
     app.until_painted(s);
     (id, s)
@@ -181,6 +194,7 @@ pub(super) fn rows(k: &Knobs, distro: &Distro) -> Vec<Row> {
     let core = bin_dir().join("linux").join("zookeepr");
     let bytes = std::fs::read(&core).must(format!("{} (`just perf-win` stages the musl core)", core.display()));
     distro.stop_all();
+    distro.sh(&format!("mkdir -p {PROJECT}"), None);
     distro.put(&format!("{ROOT}/zookeepr"), &bytes);
     distro.put(&format!("{ROOT}/cat.ansi"), &emit::ansi_mix(CAT_BYTES, 100));
     let mut fill = emit::ansi_mix(FILL_BYTES, 11);
@@ -191,11 +205,14 @@ pub(super) fn rows(k: &Knobs, distro: &Distro) -> Vec<Row> {
     alt.extend_from_slice(b"\x1b[H\x1b[0mZKALT");
     distro.put(&format!("{ROOT}/alt.ansi"), &alt);
 
-    let mut rows = guarded("WSL: `cat` 100 MB and attach paint (AC-BUD-12, -11)", || {
+    let mut rows = guarded("WSL: `cat` 100 MB and attach paint (AC-BUD-12, AC-BUD-11)", || {
         throughput_and_paint(k, distro)
     });
     distro.stop_all();
-    rows.extend(guarded("WSL: idle and memory (AC-BUD-02, -09)", || idle(k, distro)));
+    rows.extend(guarded(
+        "WSL: idle and memory (AC-BUD-01, AC-BUD-02, AC-BUD-09)",
+        || idle(k, distro),
+    ));
     distro.stop_all();
     rows.extend(guarded("Product total, native + 1 WSL environment (AC-BUD-10)", || {
         product_total(k, distro, &core)
@@ -292,15 +309,15 @@ fn idle(k: &Knobs, distro: &Distro) -> Vec<Row> {
     let mut app = distro.connect(&inst, &format!("{ROOT}/home-idle"));
     app.subscribe();
     for _ in 0..4 {
-        app.terminal(&["/bin/sh", "-c", "exec cat"], None);
+        app.terminal(&["/bin/sh", "-c", "exec cat"], Some(std::path::Path::new(PROJECT)));
     }
     let keeper = wait_for(
         "the Windows-side keeper (`wsl.exe … core keepalive`)",
         PATIENCE,
         || windows_keeper(&distro.name),
     );
-    let roles = ["serve", "connect", "keepalive"];
-    wait_for("the in-distro daemon, bridge and keeper", PATIENCE, || {
+    let roles = ["serve", "connect", "keepalive", "relay"];
+    wait_for("the in-distro daemon, bridge, keeper and its relay", PATIENCE, || {
         let all = distro.guests();
         roles.iter().all(|r| all.iter().any(|g| g.role == *r)).then_some(())
     });
@@ -330,6 +347,7 @@ fn idle(k: &Knobs, distro: &Distro) -> Vec<Row> {
             ("In-distro daemon", 0.1),
             ("In-distro `core connect`", 0.1),
             ("In-distro `core keepalive`", 0.1),
+            ("In-distro interop relay of the keeper's `wsl.exe` (`/init`)", 0.1),
             ("Windows-side `wsl.exe` bridge", 0.1),
             ("Windows-side `wsl.exe` keeper", 0.1),
         ],
@@ -337,10 +355,28 @@ fn idle(k: &Knobs, distro: &Distro) -> Vec<Row> {
         k,
         "WSL environment; in-distro: `/proc` context switches through `wsl.exe`; Windows side: `SystemProcessInformation`",
     );
+    let labels = [
+        "In-distro daemon",
+        "In-distro `core connect`",
+        "In-distro `core keepalive`",
+    ];
+    for (label, timers) in labels.into_iter().zip(distro.timers(&pids)) {
+        rows.push(timer_row(
+            label,
+            &timers,
+            Allowed::Nothing,
+            "WSL environment, 4 quiet terminals; `/proc/<pid>/task/*/syscall` of every thread and `/proc/<pid>/fdinfo` of every timerfd through `wsl.exe`, 10 looks 100 ms apart after the idle windows",
+        ));
+    }
     for (role, metric, limit) in [
         ("connect", "In-distro `core connect` memory (AC-BUD-09)", Some(5.0)),
-        ("keepalive", "In-distro `core keepalive` memory (AC-WSL)", Some(5.0)),
+        ("keepalive", "In-distro `core keepalive` memory (AC-BUD-09)", Some(5.0)),
         ("serve", "In-distro daemon memory, 4 quiet terminals", None),
+        (
+            "relay",
+            "In-distro interop relay of the keeper's `wsl.exe` memory (`/init`)",
+            None,
+        ),
     ] {
         let g = distro.guest(role);
         rows.push(row(
@@ -375,7 +411,7 @@ fn product_total(k: &Knobs, distro: &Distro, core: &std::path::Path) -> Vec<Row>
     super::windows::show_only(&inst, Some(&distro.name));
     let child = launch_app(&inst, &[]);
     let pid = child.id();
-    let wsl_bridge = wait_for("the app's `wsl.exe` bridge", std::time::Duration::from_secs(90), || {
+    wait_for("the app's `wsl.exe` bridge", std::time::Duration::from_secs(90), || {
         sys_windows::process_counters()
             .into_iter()
             .find(|p| p.ppid == pid && p.name.eq_ignore_ascii_case("wsl.exe"))
@@ -387,14 +423,21 @@ fn product_total(k: &Knobs, distro: &Distro, core: &std::path::Path) -> Vec<Row>
     let keeper = wait_for("the Windows-side keeper", std::time::Duration::from_secs(90), || {
         windows_keeper(&distro.name)
     });
-    wait_for("the in-distro daemon, bridge and keeper", PATIENCE, || {
+    wait_for("the in-distro daemon, bridge, keeper and its relay", PATIENCE, || {
         let all = distro.guests();
-        ["serve", "connect", "keepalive"]
+        ["serve", "connect", "keepalive", "relay"]
             .iter()
             .all(|r| all.iter().any(|g| g.role == *r))
             .then_some(())
     });
     window(k.settle.max(std::time::Duration::from_secs(10)));
+    // The first bridge can end while the app deploys the core and reconnects: take the one alive now.
+    let wsl_bridge = wait_for("the app's settled `wsl.exe` bridge", PATIENCE, || {
+        sys_windows::process_counters()
+            .into_iter()
+            .find(|p| p.ppid == pid && p.name.eq_ignore_ascii_case("wsl.exe"))
+            .map(|p| p.pid)
+    });
     let daemon = inst.daemon().pid;
     assert!(
         !sys_windows::top_windows(pid, GPUI_WINDOW).is_empty(),

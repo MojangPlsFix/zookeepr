@@ -15,7 +15,7 @@ pub const FIRST_FRAME: &str = "s-first-frame";
 /// Opens the fixture window on the real platform and runs until it is closed.
 pub fn run(scenario: String) {
     crate::ui::icons::application().run(move |cx: &mut App| {
-        if let Err(e) = fonts::register(cx.text_system()) {
+        if let Err(e) = fonts::register(cx) {
             eprintln!("zookeepr-app: embedded fonts: {e:#}");
         }
         let bounds = Bounds::centered(None, size(px(DEFAULT_WINDOW.0), px(DEFAULT_WINDOW.1)), cx);

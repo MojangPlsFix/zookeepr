@@ -1,10 +1,15 @@
 //! A running slide (`vm::motion`): its start on the app clock and the timer that repaints its view once per frame
 //! until it ends. Reduced motion (the OS setting or `ui.reduce_motion`) starts none, so the view draws its end
-//! state at once.
+//! state at once. Overlays (the palette, the dialogs, the Edit modal, the Agent skills page) slide in when they open
+//! and back out when they close ([`OverlaySlide`], [`Leaving`]).
 
+use std::panic::Location;
 use std::time::{Duration, Instant};
 
-use gpui::{App, Context, Global, Task};
+use gpui::{
+    AnyElement, AnyView, App, Bounds, ContentMask, Context, Element, ElementId, Entity, Global, GlobalElementId,
+    InspectorElementId, IntoElement, LayoutId, Pixels, Render, Styled, Task, Window, px,
+};
 
 use crate::{
     ui::window::AppConfig,
@@ -69,9 +74,19 @@ impl Slide {
         motion::remaining(distance, self.elapsed(cx), self.ms)
     }
 
+    /// How far `distance` px has been covered now (a box going back out).
+    pub fn covered(&self, distance: f32, cx: &App) -> f32 {
+        motion::covered(distance, self.elapsed(cx), self.ms)
+    }
+
     /// Whether the slide is still under way.
     pub fn running(&self, cx: &App) -> bool {
         self.elapsed(cx) < self.ms
+    }
+
+    /// When it ends on the app clock.
+    pub fn ends(&self) -> Instant {
+        self.zero + Duration::from_millis(self.ms)
     }
 
     fn elapsed(&self, cx: &App) -> u64 {
@@ -79,9 +94,142 @@ impl Slide {
     }
 }
 
-/// The open slide's offset of an overlay box: how far above its place it is drawn (0 without a slide).
+/// The open slide's offset of a box: how far above its place it is drawn (0 without a slide).
 pub fn open_offset(slide: Option<&Slide>, cx: &App) -> f32 {
     slide.map_or(0.0, |s| s.remaining(motion::OPEN_SLIDE_PX, cx))
+}
+
+/// An overlay's slides: in from `motion.open_slide_px` above over `motion.open_slide_ms` when it opens, and back up
+/// that far over `motion.close_slide_ms` once it closed (user 2026-12-17), drawn by its host meanwhile
+/// ([`Leaving`]). While it slides out it is gone for input: no scrim, and its box is drawn [`Inert`], so the pointer
+/// reaches the app under it at once.
+#[derive(Default)]
+pub struct OverlaySlide {
+    slide: Option<Slide>,
+    leaving: bool,
+}
+
+impl OverlaySlide {
+    /// The overlay opened: it slides in.
+    pub fn open<V: 'static>(&mut self, cx: &mut Context<V>) {
+        self.slide = Slide::start(motion::OPEN_SLIDE_MS, cx);
+    }
+
+    /// The overlay closed: it slides back out, until the returned instant; `None` under reduced motion (it goes at
+    /// once).
+    fn close<V: 'static>(&mut self, cx: &mut Context<V>) -> Option<Instant> {
+        self.slide = Slide::start(motion::CLOSE_SLIDE_MS, cx);
+        self.leaving = self.slide.is_some();
+        self.slide.as_ref().map(Slide::ends)
+    }
+
+    /// How far above its place the box is drawn now.
+    fn offset(&self, cx: &App) -> f32 {
+        match &self.slide {
+            None => 0.0,
+            Some(slide) if self.leaving => slide.covered(motion::OPEN_SLIDE_PX, cx),
+            Some(slide) => open_offset(Some(slide), cx),
+        }
+    }
+
+    /// The overlay's box (`relative`) at its slide's offset.
+    pub fn place<E: Styled>(&self, boxed: E, cx: &App) -> E {
+        boxed.top(px(-self.offset(cx)))
+    }
+
+    /// The overlay's scrim, except while it slides out.
+    pub fn scrim<E>(&self, scrim: E) -> Option<E> {
+        (!self.leaving).then_some(scrim)
+    }
+}
+
+/// An overlay view with an [`OverlaySlide`].
+pub trait Slides: Render {
+    fn slides(&mut self) -> &mut OverlaySlide;
+}
+
+/// A closed overlay sliding out: its host draws it, under any open overlay, until the slide ends.
+pub struct Leaving {
+    view: AnyView,
+    ends: Instant,
+}
+
+impl Leaving {
+    /// `view` closed: it slides out; `None` under reduced motion, when it goes at once.
+    pub fn start<V: Slides>(view: Entity<V>, cx: &mut App) -> Option<Self> {
+        let ends = view.update(cx, |v, cx| v.slides().close(cx))?;
+        Some(Self {
+            view: view.into(),
+            ends,
+        })
+    }
+
+    /// The views of `leaving` still sliding out, paint-only ([`Inert`]); those whose slide ended are dropped.
+    pub fn drawn(leaving: &mut Vec<Leaving>, cx: &App) -> Vec<Inert> {
+        let now = cx.background_executor().now();
+        leaving.retain(|l| now < l.ends);
+        leaving
+            .iter()
+            .map(|l| Inert(l.view.clone().into_any_element()))
+            .collect()
+    }
+}
+
+/// A subtree that paints and takes no pointer input: a closed overlay sliding out. Its hitboxes are inserted under
+/// an empty content mask, so none is ever hit: the pointer, hover, cursor, tooltips and the wheel reach whatever
+/// lies under it from the moment the close starts (DECISIONS 2026-12-17, "the leaving box takes no clicks"). Its
+/// paint keeps the window's mask; its recorded ids read as not visible.
+pub struct Inert(AnyElement);
+
+impl Element for Inert {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.0.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let none = ContentMask {
+            bounds: Bounds::default(),
+        };
+        window.with_content_mask(Some(none), |window| self.0.prepaint(window, cx));
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.0.paint(window, cx);
+    }
 }
 
 fn elapsed_ms(zero: Instant, now: Instant) -> u64 {

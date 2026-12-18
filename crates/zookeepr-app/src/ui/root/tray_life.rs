@@ -80,7 +80,12 @@ impl RootView {
                     this.rail_action(action.clone(), window, cx)
                 }),
             );
-            subs.push(cx.observe_window_activation(window, |this, window, cx| this.push_views(window, cx)));
+            subs.push(cx.observe_window_activation(window, |this, window, cx| {
+                // The focus trace `just perf-budget` reads: the unfocused-window idle rows (AC-BUD-03) hold only
+                // while the last record says `active=false`.
+                tracing::info!(target: "zookeepr::perf", active = window.is_window_active(), "window activation");
+                this.push_views(window, cx)
+            }));
             // Minimized or hidden: the working glyph stops turning (AC-PERF-02).
             subs.push(cx.observe_window_visibility(window, |this, _, window, cx| this.sync_spinner(window, cx)));
         }
@@ -120,6 +125,7 @@ impl RootView {
         self.lists.jump.cancel();
         self.dialog = None;
         self.drop_edit_modal();
+        self.leaving.clear();
         if let Some(s) = self.session.as_mut() {
             s.mirrors = Mirrors::default();
             // Their views went with the window: keys held there are dropped, and the terminals they wait for
@@ -168,6 +174,19 @@ impl RootView {
         self.flush_deferred_toasts(false, cx);
     }
 
+    /// Every status environment `env` holds shows now: no window paints the glyphs (tray-only), so none is paced.
+    pub(super) fn release_held_statuses(&mut self, env: usize, cx: &mut Context<Self>) {
+        let now = self.now_ms(cx);
+        let released = self
+            .session
+            .as_mut()
+            .and_then(|s| s.envs.get_mut(env))
+            .map(|conn| conn.release_all_statuses(now));
+        for update in released.into_iter().flatten() {
+            self.apply_headless(env, update, cx);
+        }
+    }
+
     /// One update while tray-only. What only a window shows (phase, tabs, streams) is rebuilt when one is bound.
     fn apply_headless(&mut self, env: usize, update: Update, cx: &mut Context<Self>) {
         let Some(s) = self.session.as_mut() else { return };
@@ -196,13 +215,7 @@ impl RootView {
                 }
             }
             // Nothing paints a glyph: the held status shows at once.
-            Update::StatusDue(_) => {
-                let now = self.now_ms(cx);
-                let released = self.session.as_mut().map(|s| s.envs[env].release_all_statuses(now));
-                for update in released.into_iter().flatten() {
-                    self.apply_headless(env, update, cx);
-                }
-            }
+            Update::StatusDue(_) => self.release_held_statuses(env, cx),
             Update::Lost { .. } => {
                 if selected {
                     *s.tab_wire.borrow_mut() = None;
