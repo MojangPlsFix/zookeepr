@@ -212,9 +212,16 @@ zk_journey! {
     }
 }
 
+/// The versioned dir suffix of the "old" core [`start_old_core`] makes.
+const OLD: &str = "-01d01d01";
+
 /// `<ver>+<hash8>` of the deployed core (its versioned dir with `+`).
 fn deployed_build(side: &WslSide) -> serde_json::Value {
-    json!(versioned_dirs(side)[0].replacen('-', "+", 1))
+    let dir = versioned_dirs(side)
+        .into_iter()
+        .find(|d| !d.ends_with(OLD))
+        .must("the bundled versioned dir");
+    json!(dir.replacen('-', "+", 1))
 }
 
 /// Kills the app, stops the side's core, and starts an "old" core: the deployed binary plus one byte in
@@ -225,10 +232,10 @@ fn start_old_core(app: &mut zookeepr_testkit::app_driver::AppDriver, side: &WslS
     wait_for("no core", PATIENCE, || side.pids("core serve").is_empty().then_some(()));
     let current = versioned_dirs(side)
         .into_iter()
-        .find(|d| !d.ends_with("-01d01d01"))
+        .find(|d| !d.ends_with(OLD))
         .must("versioned dir");
     let ver = current.split('-').next().must("version").to_owned();
-    let dir = side.path(&format!("core/{ver}-01d01d01"));
+    let dir = side.path(&format!("core/{ver}{OLD}"));
     let r = sh_quote(side.root());
     side.distro().sh(&format!(
         "set -e; mkdir -p {d}; cat {r}/core/{current}/zookeepr > {d}/zookeepr; printf x >> {d}/zookeepr; \
