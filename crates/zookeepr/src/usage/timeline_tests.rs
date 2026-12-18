@@ -32,8 +32,9 @@ impl Host for FakeHost {
         0
     }
 
-    fn publish(&self, body: &EventBody) {
-        self.events.lock().unwrap().push(body.clone());
+    fn publish_with(&self, build: &dyn Fn() -> Option<EventBody>) {
+        let mut events = self.events.lock().unwrap();
+        events.extend(build());
     }
 
     fn arm_save(&self, _at_ms: Option<u64>) {}

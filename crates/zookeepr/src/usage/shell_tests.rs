@@ -18,6 +18,8 @@ struct FakeHost {
     mono: AtomicU64,
     events: Mutex<Vec<EventBody>>,
     arms: Mutex<Vec<Option<u64>>>,
+    /// Runs once as the next publish begins: what another thread does meanwhile.
+    before_publish: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl FakeHost {
@@ -45,8 +47,13 @@ impl Host for FakeHost {
         self.mono.load(Ordering::SeqCst)
     }
 
-    fn publish(&self, body: &EventBody) {
-        self.events.lock().unwrap().push(body.clone());
+    fn publish_with(&self, build: &dyn Fn() -> Option<EventBody>) {
+        let meanwhile = self.before_publish.lock().unwrap().take();
+        if let Some(meanwhile) = meanwhile {
+            meanwhile();
+        }
+        let mut events = self.events.lock().unwrap();
+        events.extend(build());
     }
 
     fn arm_save(&self, at_ms: Option<u64>) {
@@ -174,6 +181,32 @@ fn statusline_publishes_once_per_visible_change_and_honours_the_switch() {
     assert_eq!(readings[0]["provider"], "claude");
     assert_eq!(readings[0]["windows"][0]["used_pct"], 10.0);
     assert_eq!(usage.snapshot(), *readings.as_array().unwrap());
+}
+
+#[test]
+fn a_fetch_ending_meanwhile_never_leaves_older_readings_last() {
+    let claude = Script::new(Provider::Claude, Ok(ok(Provider::Claude, 42.0)));
+    let codex = Script::new(Provider::Codex, Ok(ok(Provider::Codex, 10.0)));
+    let (usage, host) = service(vec![Box::new(Handle(claude)), Box::new(Handle(codex))]);
+    let usage = Arc::new(usage);
+    let other = Arc::clone(&usage);
+    // Codex's fetch ends while Claude's change is on its way to the hub (CI: the app kept a stale reading set).
+    *host.before_publish.lock().unwrap() = Some(Box::new(move || {
+        other.fetch_one(Provider::Codex, &UsageSwitches::default(), false);
+    }));
+    usage.fetch_one(Provider::Claude, &UsageSwitches::default(), false);
+    let events = host.events();
+    let [EventBody::UsageChanged { readings, .. }] = events.as_slice() else {
+        panic!("one usage.changed for both, nothing older after it: {events:?}");
+    };
+    let mut providers: Vec<&str> = readings
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|r| r["provider"].as_str())
+        .collect();
+    providers.sort_unstable();
+    assert_eq!(providers, ["claude", "codex"]);
 }
 
 #[test]

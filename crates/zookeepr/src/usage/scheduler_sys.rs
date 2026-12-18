@@ -101,6 +101,9 @@ impl Usage {
     /// Re-reads the credential files' signatures: a changed one drops that provider's reading and backoff. No
     /// fetch follows by itself.
     pub(super) fn check_credentials(&self) {
+        // One check at a time (the scheduler's and a reload's): a check that stat'ed before another one's newer
+        // observation would record its older signatures after it, two changes for one.
+        let _one = self.checks.lock().unwrap_or_else(PoisonError::into_inner);
         for implementation in self.providers() {
             let provider = implementation.provider();
             let signatures: Vec<_> = implementation

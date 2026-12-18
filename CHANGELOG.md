@@ -92,6 +92,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- The usage rail no longer loses a provider when several usage fetches end at once: the core could send an older
+  set of readings after a newer one, and the app kept the older one until the next change.
 - With ClearType on, Windows text no longer has colour fringes (nor Linux text on GPUs that drew it subpixel): every
   window draws text with grayscale anti-aliasing, which also looks clean on OLED panels whose subpixels are not an
   RGB stripe.

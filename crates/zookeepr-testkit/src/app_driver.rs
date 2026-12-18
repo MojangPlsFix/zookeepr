@@ -320,8 +320,12 @@ impl AppDriver {
     }
 
     /// Every invariant, plus the input probe: when the visible tab is a running shell with nothing over it, a
-    /// marker typed into it is echoed on its screen, and erased again. Journey helpers call it after each
-    /// navigation; returns the settled state.
+    /// marker typed into it is echoed on its input line (the last line on screen), and erased from it again.
+    /// Journey helpers call it after each navigation; returns the settled state.
+    ///
+    /// The input line, not the whole screen: a shell still running its startup files (Ubuntu's once-a-day MOTD in
+    /// a fresh WSL distro) lets the terminal echo the typed-ahead marker into that output, where no backspace
+    /// reaches it; its line editor then shows the marker on the prompt's line once it starts.
     #[track_caller]
     pub fn check_invariants(&mut self) -> Value {
         let state = self.settle_invariants("check_invariants");
@@ -341,7 +345,9 @@ impl AppDriver {
         let echoed = |state: &Value| {
             state["screen"]
                 .as_array()
-                .is_some_and(|lines| lines.iter().any(|l| l.as_str().is_some_and(|l| l.contains(&marker))))
+                .and_then(|lines| lines.last())
+                .and_then(Value::as_str)
+                .is_some_and(|line| line.contains(&marker))
         };
         self.request(json!({"cmd": "type", "text": marker}));
         self.poll_state(&format!("the visible tab {active} echoes {marker}"), |s| echoed(s));

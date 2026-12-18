@@ -543,6 +543,16 @@ impl Hub {
         reg.push_event(id, body)
     }
 
+    /// Publishes the event `build` returns, if any, built under the registry lock as a subscription's snapshot is:
+    /// what concurrent publishers read inside `build` reaches every subscriber in the order they read it, and never
+    /// older than a snapshot sent before it. Not for terminal changes ([`Hub::publish`] tells their waiters).
+    pub(crate) fn publish_built(&self, build: impl FnOnce() -> Option<EventBody>) {
+        let mut reg = self.lock();
+        if let Some(body) = build() {
+            reg.broadcast(&body);
+        }
+    }
+
     /// Publishes one event to every subscriber under the next `seq`, encoded once. A subscriber whose queue
     /// overflows is shut down and unsubscribed; the others are unaffected. A terminal change also reaches the
     /// `agent wait`ers watching that terminal. Returns the event's `seq`.

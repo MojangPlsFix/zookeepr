@@ -5,7 +5,7 @@
 //! A daemon reads the script's presence once, at start: write it before the first CLI call or app launch.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
@@ -66,6 +66,16 @@ fn provider_dir(home: &TestHome, name: &str) -> PathBuf {
     dir
 }
 
+/// Writes a credential file in one step: a sibling written whole, then renamed over it. The daemon stats the
+/// credential files whenever its scheduler wakes, which any client leaving does at any moment; a plain write lets
+/// it see the truncated file first and the full one next, two credential changes and two fetches for one.
+fn write_credential(file: &Path, text: &str) {
+    let mut tmp = file.as_os_str().to_owned();
+    tmp.push(".tmp");
+    fs::write(&tmp, text).must(format!("write {}.tmp", file.display()));
+    fs::rename(&tmp, file).must(format!("rename onto {}", file.display()));
+}
+
 /// Claude's OAuth credentials (the sentinel as the access token) and account file under `<h>/providers/claude`;
 /// returns the credentials file.
 pub fn claude_credentials(home: &TestHome) -> PathBuf {
@@ -75,9 +85,9 @@ pub fn claude_credentials(home: &TestHome) -> PathBuf {
         "subscriptionType": "max", "rateLimitTier": "default_claude_max_5x"
     }});
     let file = dir.join(".credentials.json");
-    fs::write(&file, oauth.to_string()).must("write .credentials.json");
+    write_credential(&file, &oauth.to_string());
     let account = json!({"oauthAccount": {"accountUuid": "acc-zk", "emailAddress": "claude@example.com"}});
-    fs::write(dir.join(".claude.json"), account.to_string()).must("write .claude.json");
+    write_credential(&dir.join(".claude.json"), &account.to_string());
     file
 }
 
@@ -117,7 +127,7 @@ pub fn codex_credentials(home: &TestHome, account: &str) -> PathBuf {
                    "id_token": jwt(&json!({"email": "codex@example.com"})), "account_id": account}
     });
     let file = dir.join("auth.json");
-    fs::write(&file, auth.to_string()).must("write auth.json");
+    write_credential(&file, &auth.to_string());
     file
 }
 
@@ -129,7 +139,7 @@ pub fn copilot_with_fake_gh(home: &TestHome, login: &str, used: f64) {
     use std::os::unix::fs::PermissionsExt;
     let dir = provider_dir(home, "copilot");
     let config = json!({"lastLoggedInUser": {"host": "https://github.com", "login": login}});
-    fs::write(dir.join("config.json"), config.to_string()).must("write copilot config.json");
+    write_credential(&dir.join("config.json"), &config.to_string());
     let answer = home.path("fake/gh-user.json");
     let user = json!({"login": login, "copilot_plan": "individual", "quota_reset_date_utc": "2100-01-01T00:00:00.000Z",
         "quota_snapshots": {"premium_interactions": {"entitlement": 300, "remaining": 300.0 * (100.0 - used) / 100.0,
