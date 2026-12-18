@@ -244,6 +244,24 @@ impl Rig {
             .count()
     }
 
+    /// The `usage.changed` events so far show every change: each differs from the one before, and the last
+    /// carries the readings held. Fetches that end together may share one event, so there is not one per fetch.
+    fn assert_events_show_the_readings(&self) {
+        let events = self.host.events.lock().unwrap();
+        let changed: Vec<&Value> = events
+            .iter()
+            .filter_map(|e| match e {
+                EventBody::UsageChanged { readings, .. } => Some(readings),
+                _ => None,
+            })
+            .collect();
+        for pair in changed.windows(2) {
+            assert_ne!(pair[0], pair[1], "a usage.changed without a change");
+        }
+        let held = serde_json::to_value(self.usage.readings()).unwrap();
+        assert_eq!(changed.last(), Some(&&held), "the last usage.changed carries the readings held");
+    }
+
     fn providers_read(&self) -> Vec<Provider> {
         self.usage.readings().iter().map(|r| r.provider).collect()
     }
@@ -282,12 +300,12 @@ fn a_new_install_fetches_nothing_until_watched_and_then_each_provider_once() {
         assert_eq!(fake.times(), [began]);
     }
     assert_eq!(rig.providers_read(), Provider::ALL);
-    assert_eq!(rig.changed_events(), 3, "one change per provider");
+    rig.assert_events_show_the_readings();
 
     rig.advance(15 * MIN);
     assert_eq!(rig.total(), 6, "the next fetch is 15 min after the last check");
     assert_eq!(rig.codex.times(), [began, began + 15 * MIN]);
-    assert_eq!(rig.changed_events(), 6);
+    rig.assert_events_show_the_readings();
 }
 
 #[test]
