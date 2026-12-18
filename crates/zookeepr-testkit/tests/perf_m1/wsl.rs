@@ -18,6 +18,8 @@ use super::*;
 
 /// The core and the fixtures inside the distro.
 const ROOT: &str = "/root/zk-perf";
+/// The folder project every in-distro terminal starts in (terminals belong to a project, 2026-12-14).
+const PROJECT: &str = "/root/zk-perf/project";
 
 /// One in-distro `zookeepr` process: pid, role, `RssAnon` and `VmRSS` in MB, context switches over its threads.
 #[derive(Clone, Debug)]
@@ -106,7 +108,9 @@ impl Distro {
             "core",
             "connect",
         ]);
-        TestApp::connect_with(home, cmd, "app")
+        let mut app = TestApp::connect_with(home, cmd, "app");
+        app.ok("project.add", json!({"path": PROJECT, "folder": true}));
+        app
     }
 
     /// Ends every `zookeepr` process of the distro (it is a throwaway one) and waits for the Windows-side keeper to
@@ -202,7 +206,7 @@ fn show_guest(g: &Guest) -> String {
 /// `sh -c` behind a read of the terminal's own input: the test releases it by typing a newline.
 fn gated(app: &mut TestApp, then: &str) -> (String, u32) {
     let script = format!("stty -echo; read zk_go; {then}");
-    let id = app.terminal(&["/bin/sh", "-c", &script], None);
+    let id = app.terminal(&["/bin/sh", "-c", &script], Some(std::path::Path::new(PROJECT)));
     let s = app.attach(&id, COLS, ROWS, true);
     app.until_painted(s);
     (id, s)
@@ -213,6 +217,7 @@ pub(super) fn rows(k: &Knobs, distro: &Distro) -> Vec<Row> {
     let core = bin_dir().join("linux").join("zookeepr");
     let bytes = std::fs::read(&core).must(format!("{} (`just perf-win` stages the musl core)", core.display()));
     distro.stop_all();
+    distro.sh(&format!("mkdir -p {PROJECT}"), None);
     distro.put(&format!("{ROOT}/zookeepr"), &bytes);
     distro.put(&format!("{ROOT}/cat.ansi"), &emit::ansi_mix(CAT_BYTES, 100));
     let mut fill = emit::ansi_mix(FILL_BYTES, 11);
@@ -327,7 +332,7 @@ fn idle(k: &Knobs, distro: &Distro) -> Vec<Row> {
     let mut app = distro.connect(&inst, &format!("{ROOT}/home-idle"));
     app.subscribe();
     for _ in 0..4 {
-        app.terminal(&["/bin/sh", "-c", "exec cat"], None);
+        app.terminal(&["/bin/sh", "-c", "exec cat"], Some(std::path::Path::new(PROJECT)));
     }
     let keeper = wait_for(
         "the Windows-side keeper (`wsl.exe … core keepalive`)",
@@ -423,7 +428,7 @@ fn product_total(k: &Knobs, distro: &Distro, core: &std::path::Path) -> Vec<Row>
     super::windows::show_only(&inst, Some(&distro.name));
     let child = launch_app(&inst, &[]);
     let pid = child.id();
-    let wsl_bridge = wait_for("the app's `wsl.exe` bridge", std::time::Duration::from_secs(90), || {
+    wait_for("the app's `wsl.exe` bridge", std::time::Duration::from_secs(90), || {
         sys_windows::process_counters()
             .into_iter()
             .find(|p| p.ppid == pid && p.name.eq_ignore_ascii_case("wsl.exe"))
@@ -443,6 +448,13 @@ fn product_total(k: &Knobs, distro: &Distro, core: &std::path::Path) -> Vec<Row>
             .then_some(())
     });
     window(k.settle.max(std::time::Duration::from_secs(10)));
+    // The first bridge can end while the app deploys the core and reconnects: take the one alive now.
+    let wsl_bridge = wait_for("the app's settled `wsl.exe` bridge", PATIENCE, || {
+        sys_windows::process_counters()
+            .into_iter()
+            .find(|p| p.ppid == pid && p.name.eq_ignore_ascii_case("wsl.exe"))
+            .map(|p| p.pid)
+    });
     let daemon = inst.daemon().pid;
     assert!(
         !sys_windows::top_windows(pid, GPUI_WINDOW).is_empty(),

@@ -227,7 +227,9 @@ fn cli_ms(home: &TestHome, args: &[&str], runs: usize) -> Vec<f64> {
 pub(super) fn cli_rows(limit_ms: f64) -> Vec<Row> {
     let inst = zookeepr_testkit::Instance::builder().test_name("perf_cli").build();
     let mut app = TestApp::connect(&inst);
-    app.terminal(&["cat"], None);
+    // `zk-test-block` with no pipe: a quiet program on every platform (Windows has no `cat`).
+    let block = inst.helper("zk-test-block");
+    app.terminal(&[block.to_str().must("UTF-8 path")], None);
     let rows = [(&["core", "status"][..], "AC-BUD-14"), (&["status"][..], "AC-BUD-23")]
         .into_iter()
         .map(|(args, id)| {
