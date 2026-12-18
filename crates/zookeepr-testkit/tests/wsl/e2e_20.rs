@@ -222,7 +222,8 @@ zk_journey! {
         ], || {
             // An old core: the deployed binary with one byte more, in its own versioned dir, so it reports another
             // build (as an installed upgrade leaves the previous core running).
-            let mut old = start_old_core(&mut app, &side);
+            let bundle_dir = versioned_dirs(&side).pop().must("the bundled versioned dir");
+            let mut old = start_old_core(&mut app, &side, &bundle_dir);
             app.relaunch();
             connected(&mut app);
             select_env(&mut app, &distro.env_id());
@@ -230,9 +231,9 @@ zk_journey! {
             let state = app.wait_within(json!({"path": "$.phase", "eq": "connected"}), Duration::from_secs(60));
             assert!(!shows(&state, "term.banner:update"), "{state:#}");
             wait_for("the old core gone", PATIENCE, || (!side.pids("core serve").contains(&old)).then_some(()));
-            assert_eq!(core_status(&side)["build"], deployed_build(&side), "the bundled build runs");
+            assert_eq!(core_status(&side)["build"], build_of(&bundle_dir), "the bundled build runs");
 
-            old = start_old_core(&mut app, &side);
+            old = start_old_core(&mut app, &side, &bundle_dir);
             side.ok(&["terminal", "new", "--cwd", &repo, "--", "sleep", "600"]);
             app.relaunch();
             connected(&mut app);
@@ -246,47 +247,33 @@ zk_journey! {
     }
 }
 
-/// The versioned dir suffix of the "old" core [`start_old_core`] makes.
-const OLD: &str = "-01d01d01";
-
-/// `<ver>+<hash8>` of the deployed core (its versioned dir with `+`).
-fn deployed_build(side: &WslSide) -> serde_json::Value {
-    let dir = versioned_dirs(side)
-        .into_iter()
-        .find(|d| !d.ends_with(OLD))
-        .must("the bundled versioned dir");
+/// `<ver>+<hash8>` of the versioned dir `dir`: the build its core reports.
+fn build_of(dir: &str) -> serde_json::Value {
     json!(dir.replacen('-', "+", 1))
 }
 
-/// Kills the app, stops the side's core, and starts an "old" core: the deployed binary plus one byte in
-/// `<root>/core/<ver>-<fnv8>/`, run detached with `ZOOKEEPR_HOME=<root>`; its pid.
-fn start_old_core(app: &mut zookeepr_testkit::app_driver::AppDriver, side: &WslSide) -> u32 {
+/// Kills the app, stops the side's core, and starts an "old" core: the bundled binary `bundle_dir` holds plus one
+/// byte, run once as the CLI, so the launcher puts it into its own versioned dir and autostarts it the production
+/// way (a systemd unit, else setsid) and it reports another build; its pid.
+fn start_old_core(app: &mut zookeepr_testkit::app_driver::AppDriver, side: &WslSide, bundle_dir: &str) -> u32 {
     app.kill();
     let _ = side.cli(&["core", "stop"]);
     wait_for("no core", PATIENCE, || side.pids("core serve").is_empty().then_some(()));
-    let current = versioned_dirs(side)
-        .into_iter()
-        .find(|d| !d.ends_with(OLD))
-        .must("versioned dir");
-    let ver = current.split('-').next().must("version").to_owned();
-    let dir = side.path(&format!("core/{ver}{OLD}"));
     let r = sh_quote(side.root());
     side.distro().sh(&format!(
-        "set -e; mkdir -p {d}; cat {r}/core/{current}/zookeepr > {d}/zookeepr; printf x >> {d}/zookeepr; \
-         chmod 755 {d}/zookeepr; cd {d}; ZOOKEEPR_HOME={r} setsid nohup ./zookeepr core serve >/dev/null 2>&1 &",
-        d = sh_quote(&dir)
+        "set -e; t={r}/test/old; mkdir -p $t; cat {r}/core/{bundle_dir}/zookeepr > $t/zookeepr; printf x >> $t/zookeepr; \
+         chmod 755 $t/zookeepr; ZOOKEEPR_HOME={r} $t/zookeepr status >/dev/null"
     ));
     let pid = wait_for("the old core serving", PATIENCE, || {
         let pids = side.pids("core serve");
-        (pids.len() == 1 && side.cli(&["status"]).0 == 0).then(|| pids[0])
+        (pids.len() == 1).then(|| pids[0])
     });
-    let build = core_status(side)["build"].clone();
-    assert_ne!(build, deployed_build_of(&current), "the old core reports another build");
+    assert_ne!(
+        core_status(side)["build"],
+        build_of(bundle_dir),
+        "the old core reports another build"
+    );
     pid
-}
-
-fn deployed_build_of(dir: &str) -> serde_json::Value {
-    json!(dir.replacen('-', "+", 1))
 }
 
 zk_journey! {
