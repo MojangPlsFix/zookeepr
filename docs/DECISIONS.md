@@ -397,7 +397,8 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
   `"edit.paste" = "Ctrl+Shift+V"` keeps only that one; the program then reads `^V` (0x16). Text fields (palette query,
   filter, Edit modal) keep their own `Ctrl+V` paste. Claude Code's image paste on Windows is `Alt+V`, so it is
   unaffected; on Linux and WSL, Claude Code reads images from `Ctrl+V`, which then pastes the clipboard's text instead
-  (or nothing for an image-only clipboard) unless `edit.paste` is rebound. AC-KEY-02, AC-TERM-10.
+  unless `edit.paste` is rebound (a clipboard without text: see the agent decision "`Ctrl+V` without text on the
+  clipboard goes to the program" below). AC-KEY-02, AC-TERM-10.
 - **The rail shows when an agent in another environment is done** **[user]** (retest 2: viewing the Windows
   environment while Claude in WSL finished, only the OS toast said so; the badge counts blocked agents only). Accepted
   default, amending AC-RAIL-07: an environment with agents in the done-unseen display state and no blocked agent shows
@@ -410,6 +411,20 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
   counting blocked agents only.
 
 ## Agent decisions (2026-12-18)
+- **`Ctrl+V` without text on the clipboard goes to the program** **[Main, 2026-12-18]** (accepted default; user
+  report: a screenshot pasted into Claude Code in a WSL tab sent nothing; amends the user decision "Ctrl+V pastes in
+  the terminal", AC-TERM-10 and AC-KEY-02): a paste chord pastes the clipboard's text. Without text it pastes copied
+  files' paths (Explorer `Ctrl+C`, `CF_HDROP`) as Windows Terminal does, separated by spaces and each in double quotes
+  when it holds a space (Windows Terminal pastes the first one only, unquoted). With neither (an image only, or an
+  empty clipboard) the chord goes to the program as its own key: `Ctrl+V` as `^V` (0x16, or its kitty encoding, then
+  its release when the program asked for releases), while the `Shift+Insert` alias sends nothing (never `ESC[2;2~`).
+  Claude Code on Linux and in WSL (`chat:imagePaste` is `Ctrl+V` there; in WSL it reads the Windows clipboard through
+  `powershell.exe`) and Codex read the image from the clipboard on that key. `Alt+V`, Claude Code's image key on
+  native Windows, is bound to nothing and always reaches the program. Windows Terminal 1.24+ (microsoft/terminal#20037),
+  GNOME Terminal and VS Code send an empty bracketed paste (`ESC[200~ESC[201~`) for a clipboard without text instead;
+  Claude Code takes that as an image paste only on macOS and in WSL (anthropics/claude-code#101869), whereas `^V` also
+  reaches its image paste on native Linux, so zookeepr sends the key. The cost: a shell gets `^V` (readline's quoted
+  insert) where Windows Terminal sends nothing. The decision is `vm::terminal_input::clipboard_text`.
 - **`zookeepr-app` size budget: 25 MB on Windows, 40 MB on Linux** (Main, user delegated: "do what is best";
   amends PLAN §Performance budgets "Binaries" and AC-BUD-16): the Linux release binary measured 36.3 MB with fat LTO,
   one codegen unit, strip and no debug info; Windows measured 21.5 MB. No single crate dominates (`std` 2.9 MiB, `zbus`

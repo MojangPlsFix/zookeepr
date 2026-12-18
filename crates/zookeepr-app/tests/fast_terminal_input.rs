@@ -112,9 +112,20 @@ fn global_chords_stay_the_apps_and_copy_paste_are_the_terminals() {
     assert_eq!(route(&keymap, ctrl(shift(stroke("p")))), KeyRoute::App("palette.open"));
     assert_eq!(route(&keymap, ctrl(stroke("tab"))), KeyRoute::App("tab.next"));
     assert_eq!(route(&keymap, ctrl(shift(stroke("c")))), KeyRoute::Copy);
-    assert_eq!(route(&keymap, ctrl(shift(stroke("v")))), KeyRoute::Paste);
-    // Ctrl+V pastes like in Windows Terminal (D29 exception, user decision 2026-12-18).
-    assert_eq!(route(&keymap, ctrl(stroke("v"))), KeyRoute::Paste);
+    // Ctrl+V pastes like in Windows Terminal (D29 exception, user decision 2026-12-18). Without text on the
+    // clipboard, each paste chord goes to the program as its own key: Ctrl+V as `^V`, the key Claude Code and Codex
+    // read an image from the clipboard on.
+    for s in [ctrl(shift(stroke("v"))), ctrl(stroke("v"))] {
+        assert_eq!(route(&keymap, s), KeyRoute::Paste(key_press(s)), "{s:?}");
+    }
+    assert_eq!(bytes("", ctrl(stroke("v"))), b"\x16");
+    // Alt+V, Claude Code's image paste on Windows, is always the program's.
+    let alt_v = alt(Stroke {
+        key_char: Some("v"),
+        ..stroke("v")
+    });
+    assert!(matches!(route(&keymap, alt_v), KeyRoute::Pty(_)));
+    assert_eq!(bytes("", alt_v), b"\x1bv");
     // No chord (Super, or an unknown key name) still encodes.
     let sup = Stroke {
         super_key: true,
@@ -145,7 +156,8 @@ fn ac_key_04_a_disabled_or_moved_binding_frees_its_chord_for_the_terminal() {
 #[test]
 fn shift_insert_pastes_and_ctrl_insert_copies_while_the_actions_are_bound() {
     let keymap = Keymap::defaults();
-    assert_eq!(route(&keymap, shift(stroke("insert"))), KeyRoute::Paste);
+    // Without text on the clipboard the alias sends nothing (never `ESC[2;2~`).
+    assert_eq!(route(&keymap, shift(stroke("insert"))), KeyRoute::Paste(None));
     assert_eq!(route(&keymap, ctrl(stroke("insert"))), KeyRoute::Copy);
     // Other Insert chords are the program's.
     for s in [
@@ -172,6 +184,34 @@ fn ac_key_04_unbound_or_moved_paste_gives_ctrl_v_to_the_program() {
         assert!(matches!(route(&keymap, ctrl(stroke("v"))), KeyRoute::Pty(_)), "{value}");
         assert_eq!(bytes("", ctrl(stroke("v"))), b"\x16", "{value}");
     }
+}
+
+/// A paste chord pastes the clipboard's text; without text, copied files' paths as Windows Terminal does; with
+/// neither (an image only), nothing, and the chord goes to the program (user decision 2026-12-18).
+#[test]
+fn ac_term_10_paste_takes_text_then_file_paths_and_leaves_an_image_to_the_program() {
+    let none: [&Path; 0] = [];
+    assert_eq!(clipboard_text(["a ", "b"], none), Some("a b".into()));
+    assert_eq!(
+        clipboard_text(["x"], [Path::new("/tmp/f.png")]),
+        Some("x".into()),
+        "text wins over files"
+    );
+    let files = [
+        Path::new(r"C:\Users\me\shot.png"),
+        Path::new(r"C:\Users\me\My Pictures\b.png"),
+    ];
+    assert_eq!(
+        clipboard_text([], files),
+        Some(r#"C:\Users\me\shot.png "C:\Users\me\My Pictures\b.png""#.into())
+    );
+    assert_eq!(
+        clipboard_text([""], files[..1].iter().copied()),
+        Some(r"C:\Users\me\shot.png".into())
+    );
+    // An image only (no text entry, no files), or an empty text: nothing to paste.
+    assert_eq!(clipboard_text([], none), None);
+    assert_eq!(clipboard_text([""], none), None);
 }
 
 #[test]
