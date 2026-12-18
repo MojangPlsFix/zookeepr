@@ -2,6 +2,8 @@
 //! and the write plan with an optional hold point. Pure, so a test computes the exact bytes (and hold offsets) the
 //! program produces.
 
+use std::collections::VecDeque;
+
 use crate::Rng;
 
 /// `1\n` … `n\n`.
@@ -60,32 +62,89 @@ pub fn split_hold_mid_csi() -> usize {
 /// `--ansi-mix SIZE --seed S`: exactly `size` bytes of printable words, SGR colours, CR LF, multi-byte UTF-8 and
 /// cursor moves, the same for the same seed. Sequences are never cut, so the size is reached with spaces.
 pub fn ansi_mix(size: usize, seed: u64) -> Vec<u8> {
-    const PIECES: [&[u8]; 8] = [
-        b"\x1b[0m",
-        b"\x1b[1;32m",
-        b"\x1b[38;5;208m",
-        b"\r\n",
-        "é€🦒".as_bytes(),
-        b"\x1b[2C",
-        b"\x1b[K",
-        b"\t",
-    ];
-    let mut rng = Rng::new(seed);
     let mut out = Vec::with_capacity(size);
-    while out.len() < size {
-        let piece: Vec<u8> = if rng.below(3) == 0 {
-            PIECES[rng.below(PIECES.len() as u64) as usize].to_vec()
-        } else {
-            let len = 1 + rng.below(12) as usize;
-            (0..len).map(|_| b'a' + rng.below(26) as u8).chain(*b" ").collect()
-        };
-        if out.len() + piece.len() > size {
-            out.resize(size, b' ');
-        } else {
-            out.extend_from_slice(&piece);
+    AnsiMix::new(size, seed).for_each(|chunk| out.extend_from_slice(&chunk));
+    out
+}
+
+/// The bytes of one write of a flood, as `cat` writes a file (not a line at a time). Each write to a Windows console
+/// is a round trip to its host, and under CPU load every round trip waits for the scheduler: at 4 KiB a 10 MB flood
+/// was 2 560 of them.
+pub const FLOOD_WRITE: usize = 64 << 10;
+
+/// [`ansi_mix`] made as it is written: [`FLOOD_WRITE`] bytes per chunk (the last one shorter), so the writer keeps one
+/// chunk at a time and a hold point waits only for the bytes before it, not for the whole mix to be made.
+pub struct AnsiMix {
+    rng: Rng,
+    /// Bytes still to make.
+    left: usize,
+    /// Made but not yet handed out: at most one piece past a chunk.
+    made: Vec<u8>,
+}
+
+impl AnsiMix {
+    pub fn new(size: usize, seed: u64) -> AnsiMix {
+        AnsiMix {
+            rng: Rng::new(seed),
+            left: size,
+            made: Vec::with_capacity(FLOOD_WRITE + 16),
         }
     }
-    out
+
+    /// Appends the next piece, or the spaces up to the size when the piece would pass it.
+    fn piece(&mut self) {
+        const PIECES: [&[u8]; 8] = [
+            b"\x1b[0m",
+            b"\x1b[1;32m",
+            b"\x1b[38;5;208m",
+            b"\r\n",
+            "é€🦒".as_bytes(),
+            b"\x1b[2C",
+            b"\x1b[K",
+            b"\t",
+        ];
+        let rng = &mut self.rng;
+        // A word is its letters and a space; its letters are drawn only once it fits (a piece that does not fit
+        // ends the mix, so the draws it skips change nothing).
+        let (len, piece) = if rng.below(3) == 0 {
+            let piece = PIECES[rng.below(PIECES.len() as u64) as usize];
+            (piece.len(), Some(piece))
+        } else {
+            (2 + rng.below(12) as usize, None)
+        };
+        if len > self.left {
+            self.made.resize(self.made.len() + self.left, b' ');
+            self.left = 0;
+            return;
+        }
+        match piece {
+            Some(piece) => self.made.extend_from_slice(piece),
+            None => {
+                self.made.extend((1..len).map(|_| b'a' + rng.below(26) as u8));
+                self.made.push(b' ');
+            }
+        }
+        self.left -= len;
+    }
+}
+
+impl Iterator for AnsiMix {
+    type Item = Vec<u8>;
+
+    fn next(&mut self) -> Option<Vec<u8>> {
+        while self.made.len() < FLOOD_WRITE && self.left > 0 {
+            self.piece();
+        }
+        if self.made.is_empty() {
+            return None;
+        }
+        let mut next = Vec::with_capacity(if self.left > 0 { FLOOD_WRITE + 16 } else { 0 });
+        if self.made.len() > FLOOD_WRITE {
+            next.extend_from_slice(&self.made[FLOOD_WRITE..]);
+            self.made.truncate(FLOOD_WRITE);
+        }
+        Some(std::mem::replace(&mut self.made, next))
+    }
 }
 
 /// One step of `zk-emit`'s output.
@@ -98,31 +157,36 @@ pub enum Step {
 }
 
 /// The chunks as writes, with a [`Step::Hold`] after exactly `hold_at` bytes (splitting a chunk when needed). A
-/// hold at or past the end comes after the last write.
-pub fn plan(chunks: Vec<Vec<u8>>, hold_at: Option<usize>) -> Vec<Step> {
-    let mut steps = Vec::with_capacity(chunks.len() + 2);
+/// hold at or past the end comes after the last write. Lazy: a chunk is taken when its write is due.
+pub fn plan(chunks: impl IntoIterator<Item = Vec<u8>>, hold_at: Option<usize>) -> impl Iterator<Item = Step> {
+    let mut chunks = chunks.into_iter();
     let mut written = 0usize;
     let mut pending = hold_at;
-    for chunk in chunks {
-        let len = chunk.len();
-        match pending {
-            Some(at) if at < written + len => {
-                let cut = at - written;
-                if cut > 0 {
-                    steps.push(Step::Write(chunk[..cut].to_vec()));
-                }
-                steps.push(Step::Hold);
-                steps.push(Step::Write(chunk[cut..].to_vec()));
-                pending = None;
-            }
-            _ => steps.push(Step::Write(chunk)),
+    let mut queued = VecDeque::new();
+    std::iter::from_fn(move || {
+        if let Some(step) = queued.pop_front() {
+            return Some(step);
         }
-        written += len;
-    }
-    if pending.is_some() {
-        steps.push(Step::Hold);
-    }
-    steps
+        let Some(mut chunk) = chunks.next() else {
+            return pending.take().map(|_| Step::Hold);
+        };
+        let start = written;
+        written += chunk.len();
+        match pending {
+            Some(at) if at < written => {
+                pending = None;
+                let tail = chunk.split_off(at - start);
+                queued.push_back(Step::Hold);
+                queued.push_back(Step::Write(tail));
+                if chunk.is_empty() {
+                    queued.pop_front()
+                } else {
+                    Some(Step::Write(chunk))
+                }
+            }
+            _ => Some(Step::Write(chunk)),
+        }
+    })
 }
 
 #[cfg(test)]
@@ -203,13 +267,25 @@ mod tests {
         );
         // A piece that fits exactly is written, not padded.
         assert_eq!(ansi_mix(3, 1), b"\x1b[K");
+        // Past one write: the pieces cut by a write boundary go on in the next write.
+        assert_eq!(crate::fnv64(&ansi_mix(200_000, 5)), 10_760_729_213_142_483_277);
+    }
+
+    #[test]
+    fn ansi_mix_is_written_in_flood_writes() {
+        let size = 3 * FLOOD_WRITE + 5;
+        let chunks: Vec<Vec<u8>> = AnsiMix::new(size, 2).collect();
+        let lens: Vec<usize> = chunks.iter().map(Vec::len).collect();
+        assert_eq!(lens, [FLOOD_WRITE, FLOOD_WRITE, FLOOD_WRITE, 5]);
+        assert_eq!(chunks.concat(), ansi_mix(size, 2));
+        assert_eq!(AnsiMix::new(0, 2).count(), 0);
     }
 
     #[test]
     fn plan_without_hold_is_the_chunks() {
         let chunks = vec![b"ab".to_vec(), b"cd".to_vec()];
         assert_eq!(
-            plan(chunks, None),
+            plan(chunks, None).collect::<Vec<_>>(),
             vec![Step::Write(b"ab".to_vec()), Step::Write(b"cd".to_vec())]
         );
     }
@@ -217,8 +293,9 @@ mod tests {
     #[test]
     fn plan_holds_after_exactly_n_bytes() {
         let chunks = || vec![b"abc".to_vec(), b"def".to_vec()];
+        let plan = |at| plan(chunks(), Some(at)).collect::<Vec<_>>();
         assert_eq!(
-            plan(chunks(), Some(4)),
+            plan(4),
             vec![
                 Step::Write(b"abc".to_vec()),
                 Step::Write(b"d".to_vec()),
@@ -228,20 +305,20 @@ mod tests {
         );
         // On a chunk boundary: no empty write.
         assert_eq!(
-            plan(chunks(), Some(3)),
+            plan(3),
             vec![Step::Write(b"abc".to_vec()), Step::Hold, Step::Write(b"def".to_vec())]
         );
         assert_eq!(
-            plan(chunks(), Some(0)),
+            plan(0),
             vec![Step::Hold, Step::Write(b"abc".to_vec()), Step::Write(b"def".to_vec())]
         );
         assert_eq!(
-            plan(chunks(), Some(6)),
+            plan(6),
             vec![Step::Write(b"abc".to_vec()), Step::Write(b"def".to_vec()), Step::Hold]
         );
-        assert_eq!(plan(chunks(), Some(99)).last(), Some(&Step::Hold));
+        assert_eq!(plan(99).last(), Some(&Step::Hold));
         for at in 0..=6 {
-            let steps = plan(chunks(), Some(at));
+            let steps = plan(at);
             assert_eq!(flat(&steps), b"abcdef");
             assert_eq!(steps.iter().filter(|s| **s == Step::Hold).count(), 1);
             let before = steps
