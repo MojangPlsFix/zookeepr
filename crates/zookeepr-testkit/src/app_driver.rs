@@ -34,6 +34,9 @@ use crate::{Must, PATIENCE, POLL, app_invariants, journey, procs};
 
 /// The app's control switch.
 pub const CONTROL_FLAG: &str = "--e2e-control";
+/// How long a failed query waits for the app's exit before it counts as a failure: a quitting app has closed its
+/// end of the control pipe and ends within this.
+const EXIT_GRACE: Duration = Duration::from_secs(2);
 
 /// The app variable listing pseudo environments (E2E.md §2.10).
 pub const TEST_ENVS: &str = "ZOOKEEPR_TEST_ENVS";
@@ -295,7 +298,9 @@ impl AppDriver {
             let state = match self.try_request(json!({"cmd": "query"}), PATIENCE) {
                 Ok(state) if state["exiting"] == true => return Value::Null,
                 Ok(state) => state,
-                Err(_) if self.exited() => return Value::Null,
+                // A step that quits (tray Quit) can end the app before the query reaches it: the write meets a
+                // closed pipe while the process is still ending, so its exit is awaited, not only polled once.
+                Err(_) if self.exited() || self.wait_exit(EXIT_GRACE).is_some() => return Value::Null,
                 Err((error, _)) => panic!("app invariants after {step}: query failed: {error}"),
             };
             let broken = app_invariants::violations(&state);
