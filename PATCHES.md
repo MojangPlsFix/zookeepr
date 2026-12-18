@@ -165,7 +165,7 @@ The app hits both whenever bold or italic text falls back to another family, for
 - `font_style_from_dwrite` matches the named constants, as upstream #729 does.
 - Test `served_faces_read_back_as_their_own_style`: in Segoe UI, Consolas and Times New Roman, the italic file and an oblique simulation of the regular file each read back as their own style. The italic file resolves to an equal face reference (`IDWriteFontFaceReference::Equals`); the oblique simulation resolves to an oblique simulation, not the italic file. Without the fix, the italic file reads back as oblique.
 
-**Effect.** The UI suite on Windows, with every kit reused: 600 passed, 0 failed. While another slot's perf run shared the Windows host, 3–14 text-dump tests failed in any build, af60751 included, and each passed when rerun alone.
+**Effect.** The UI suite on Windows, with every kit reused: 600 passed, 0 failed. Other runs failed 3–14 text-dump tests in any build, af60751 included, depending on test order. The cause was the harness, not DirectWrite: two descriptors for one face (`Geist` and GPUI's default `.SystemUIFont`) share its glyph runs' id, and the text recorder took runs named by the `.SystemUIFont` id for fallback glyphs. The recorder now resolves `.SystemUIFont` to the kit's UI family; the suite then passed 3 runs in a row on Windows.
 
 **Drop when.** For each fix separately: a `gpui_platform_windows` release has a demand-driven Windows frame loop (1), bundled fallback families (3), an early or async device creation (2), a missing-glyph sink and a system-font-free text system (4), glyph runs named by a held face or a stable face identity (5), or upstream #729 (6), and D25's exact pin moves to it.
 

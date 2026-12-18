@@ -123,14 +123,16 @@ impl Recorder {
                 // loaded, DirectWrite the last): Geist 500 with `tnum` (rail numbers) and without share a face. So a
                 // glyph is the requested face's own when the id it was drawn from resolves the same family, weight
                 // and style; an id no descriptor resolved to is a fallback face. The text system outlives the context
-                // (a `Kit`), so the face's id may be one an earlier context resolved.
+                // (a `Kit`), so the face's id may be one an earlier context resolved, `.SystemUIFont` among them
+                // (GPUI's default family, which names the UI font).
                 let same_face = |drawn: FontId| {
                     drawn == id
                         || resolved.get(&drawn).is_some_and(|drawn| {
                             drawn.iter().any(|d| {
-                                fonts
-                                    .iter()
-                                    .any(|f| (&d.family, d.weight, d.style) == (&f.family, f.weight, f.style))
+                                fonts.iter().any(|f| {
+                                    (self.inner.family(d), d.weight, d.style)
+                                        == (self.inner.family(f), f.weight, f.style)
+                                })
                             })
                         })
                 };

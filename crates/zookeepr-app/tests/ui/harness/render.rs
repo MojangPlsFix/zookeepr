@@ -113,6 +113,9 @@ pub fn allow_device_choice() {
     DEVICE_CHOICE.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// The family `.SystemUIFont` names in a text system without system fonts.
+const EMBEDDED_UI_FONT: &str = "Geist";
+
 /// The embedded fonts alone; under [`super::text::with_system_fonts`] the production text system instead, with
 /// system font discovery on (as `gpui_platform_linux` builds it), for AC-TYPE-07.
 #[cfg(target_os = "linux")]
@@ -120,7 +123,9 @@ pub fn platform_text_system() -> Arc<dyn gpui::PlatformTextSystem> {
     if super::text::system_fonts() {
         return Arc::new(gpui_renderer_wgpu::CosmicTextSystem::new("IBM Plex Sans"));
     }
-    Arc::new(gpui_renderer_wgpu::CosmicTextSystem::new_without_system_fonts("Geist"))
+    Arc::new(gpui_renderer_wgpu::CosmicTextSystem::new_without_system_fonts(
+        EMBEDDED_UI_FONT,
+    ))
 }
 
 /// The headless Windows platform has a no-op text system (fixed advances, no missing glyphs): DirectWrite over the
@@ -132,7 +137,7 @@ pub fn platform_text_system() -> Arc<dyn gpui::PlatformTextSystem> {
         return gpui_platform::current_platform(false).text_system();
     }
     Arc::new(
-        gpui_platform_windows::DirectWriteTextSystem::new_without_system_fonts("Geist")
+        gpui_platform_windows::DirectWriteTextSystem::new_without_system_fonts(EMBEDDED_UI_FONT)
             .unwrap_or_else(|e| panic!("DirectWrite text system: {e:#}")),
     )
 }
@@ -203,6 +208,15 @@ impl Lease {
     /// Every descriptor the kit's text system resolved to each font id (the `text` method's recorder logs them).
     pub fn fonts(&self) -> MutexGuard<'_, HashMap<FontId, Vec<Font>>> {
         lock(&self.kit().fonts)
+    }
+
+    /// The family a descriptor resolves to: `.SystemUIFont` is [`EMBEDDED_UI_FONT`] in a kit without system
+    /// fonts. (With them it is the platform's UI font, which the app never requests by name.)
+    pub fn family<'f>(&self, font: &'f Font) -> &'f str {
+        match font.family.as_ref() {
+            ".SystemUIFont" if !self.kit().system_fonts => EMBEDDED_UI_FONT,
+            family => family,
+        }
     }
 }
 
