@@ -89,6 +89,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- With ClearType on, Windows text no longer has colour fringes (nor Linux text on GPUs that drew it subpixel): every
+  window draws text with grayscale anti-aliasing, which also looks clean on OLED panels whose subpixels are not an
+  RGB stripe.
 - A click on a tree row's `⋯` (or `+`) opens its menu on the first click too, also right after the window was
   activated or a menu closed under a still pointer; it no longer folds the project.
 - Narrowing the window no longer pushes the minimize, maximize and close buttons and the tabs off its right edge:

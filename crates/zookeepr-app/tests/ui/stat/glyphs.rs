@@ -43,7 +43,7 @@ const GLYPHS: [&str; 5] = [
     "palette.row.status:",
 ];
 
-pub(super) fn glyph_ids(shot: &Shot) -> Vec<String> {
+pub(crate) fn glyph_ids(shot: &Shot) -> Vec<String> {
     GLYPHS
         .iter()
         .flat_map(|prefix| shot.ids_matching(prefix))

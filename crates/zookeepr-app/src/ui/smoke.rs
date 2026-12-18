@@ -41,7 +41,7 @@ pub fn run() -> i32 {
             cx.quit();
             return;
         }
-        if let Err(e) = fonts::register(cx.text_system()) {
+        if let Err(e) = fonts::register(cx) {
             eprintln!("zookeepr-app: smoke FAILED: embedded fonts: {e:#}");
             cx.quit();
             return;
