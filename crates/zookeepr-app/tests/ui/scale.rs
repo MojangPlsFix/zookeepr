@@ -183,20 +183,42 @@ fn ac_a11y_10_the_layout_scales_proportionally() {
     );
 }
 
-/// The window's minimum size (AC-TABS-27) at every scale: the same layout as at 100 %, nothing clipped.
+/// The window's minimum size (AC-TABS-27) at `scale`: the same layout as at 100 %, nothing clipped. One test per
+/// scale, each rendering its own scale against the shared 100 % shot (`limits.max_test_ms`).
+fn minimum_window_scales_proportionally(scale: f32) {
+    let size = Some(min_window());
+    assert_proportional(&at(size, 1.0), &at(size, scale));
+}
+
 #[test]
-fn ac_a11y_10_the_minimum_window_scales_proportionally() {
+fn ac_a11y_10_the_minimum_window_scales_proportionally_at_125() {
     case(
-        "ac_a11y_10_the_minimum_window_scales_proportionally",
+        "ac_a11y_10_the_minimum_window_scales_proportionally_at_125",
+        Some("AC-A11Y-10"),
+        "s-scale-125",
+        "layout",
+        || minimum_window_scales_proportionally(SCALED[0].1),
+    );
+}
+
+#[test]
+fn ac_a11y_10_the_minimum_window_scales_proportionally_at_150() {
+    case(
+        "ac_a11y_10_the_minimum_window_scales_proportionally_at_150",
         Some("AC-A11Y-10"),
         "s-scale-150",
         "layout",
-        || {
-            let size = Some(min_window());
-            let base = at(size, 1.0);
-            for (_, scale) in SCALED {
-                assert_proportional(&base, &at(size, scale));
-            }
-        },
+        || minimum_window_scales_proportionally(SCALED[1].1),
+    );
+}
+
+#[test]
+fn ac_a11y_10_the_minimum_window_scales_proportionally_at_200() {
+    case(
+        "ac_a11y_10_the_minimum_window_scales_proportionally_at_200",
+        Some("AC-A11Y-10"),
+        "s-scale-200",
+        "layout",
+        || minimum_window_scales_proportionally(SCALED[2].1),
     );
 }
