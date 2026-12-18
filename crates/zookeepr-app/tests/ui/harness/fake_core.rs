@@ -409,7 +409,12 @@ fn show_usage(driver: &mut Driver) {
 }
 
 impl Driver {
-    /// Queues `item` as if the core of the environment the root shows had sent it ([`RootView::deliver`]).
+    /// Queues `item` as if the core of the environment the root shows had sent it ([`RootView::deliver`]), and
+    /// returns once the app's event pump took it, at the current fake time.
+    ///
+    /// Running until parked is not enough: the cores' reader threads push to the same inbox, and one that took the
+    /// pump's waker may not have scheduled the pump yet when the scheduler parks. A push after it finds no waker
+    /// (the pump is due to run), so `item` would wait for that thread, past the steps that read its effect.
     pub fn deliver(&mut self, item: Item) {
         let connected = self
             .core
@@ -424,6 +429,19 @@ impl Driver {
             let env = env.unwrap_or_else(|| panic!("FakeCore: the root shows no environment of its own"));
             root.update(cx, |root, _| root.deliver(env, item));
         });
+        let start = Instant::now();
+        loop {
+            self.cx.run_until_parked();
+            if !self.cx.update(|cx| root.read(cx).inbox_pending()) {
+                return;
+            }
+            assert!(
+                start.elapsed() < PATIENCE,
+                "{}: the app never took a delivered item",
+                self.scenario
+            );
+            std::thread::yield_now();
+        }
     }
 }
 

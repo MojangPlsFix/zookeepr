@@ -173,6 +173,12 @@ impl RootView {
         }
     }
 
+    /// Whether items wait in the inbox for the event pump.
+    #[cfg(feature = "ui-test")]
+    pub fn inbox_pending(&self) -> bool {
+        self.session.as_ref().is_some_and(|s| !s.inbox.is_empty())
+    }
+
     /// Whether a request sent on any environment's link is still unanswered.
     #[cfg(feature = "ui-test")]
     pub fn requests_pending(&self) -> bool {
@@ -181,14 +187,15 @@ impl RootView {
             .is_some_and(|s| s.envs.iter().any(EnvConn::requests_pending))
     }
 
-    /// A read on every connected link ([`EnvConn::sync`]): once [`Self::requests_pending`] is false again, the app
-    /// has read everything its cores queued for it before.
+    /// A read on the link of the environment shown ([`EnvConn::sync`]): once [`Self::requests_pending`] is false
+    /// again, the app has read everything its core queued for it before, and what its git refreshes in flight
+    /// published. Only that core hears of the window's focus and selection (`app.view`); the others keep the
+    /// default view, which refreshes nothing.
     #[cfg(feature = "ui-test")]
-    pub fn sync_links(&mut self) {
+    pub fn sync_shown_link(&mut self) {
         if let Some(s) = self.session.as_mut() {
-            for env in &mut s.envs {
-                env.sync();
-            }
+            let shown = s.selected;
+            s.envs[shown].sync();
         }
     }
 
