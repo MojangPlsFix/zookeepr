@@ -95,7 +95,7 @@ zk_journey! {
             app.click_shown(&format!("rail.env:{id}"));
             app.wait(json!({"path": "$.facts.env", "eq": id}));
             let state = app.query();
-            assert!(distro.is_running() == false, "selecting asks before it boots: {state:#}");
+            assert!(!distro.is_running(), "selecting asks before it boots: {state:#}");
             select_and_start(&mut app, &distro);
             // The class follows how the core ended and the kernel boot id: under WSL2 with systemd the terminate
             // stops the core's unit with SIGTERM, a planned resumable shutdown (`clean`); without systemd the core is

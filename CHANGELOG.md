@@ -92,6 +92,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - The core starts in a WSL1 distro: it no longer mistakes the distro's own filesystem for a Windows drive (drvfs)
   and refuses to open its socket there.
+- In a WSL1 distro the core sees that interop works and launches its keeper, so its terminals are durable instead of
+  degraded.
+- A WSL distro stopped from outside (`wsl --terminate`, `wsl --shutdown`) is shown as stopped and is not booted again
+  by the app's reconnect; it starts when you start it from the app.
 - A click on a tree row's `⋯` (or `+`) opens its menu on the first click too, also right after the window was
   activated or a menu closed under a still pointer; it no longer folds the project.
 - Narrowing the window no longer pushes the minimize, maximize and close buttons and the tabs off its right edge:
