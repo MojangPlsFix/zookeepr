@@ -229,11 +229,19 @@ fn daemon_info(layout: &Layout, outer_job: Option<u32>) -> DaemonInfo {
         paths: layout_paths(layout),
     };
     // WSL without interop (`[interop] enabled=false`): no keeper can be launched (P2).
-    if wsl_distro(&info.env).is_some() && var("WSL_INTEROP").is_none_or(|v| v.is_empty()) {
+    if wsl_distro(&info.env).is_some()
+        && !keeper::interop_available(
+            var("WSL_INTEROP").as_deref(),
+            &std::fs::read_to_string("/proc/version").unwrap_or_default(),
+            std::fs::read_to_string("/proc/sys/fs/binfmt_misc/WSLInterop")
+                .ok()
+                .as_deref(),
+        )
+    {
         info.no_interop();
         tracing::warn!(
             code = NO_INTEROP,
-            "WSL_INTEROP is unset: no keeper can be launched; terminals won't survive closing WSL windows"
+            "WSL interop is off: no keeper can be launched; terminals won't survive closing WSL windows"
         );
     }
     // Windows: the launcher left the app's job, but a host's kill-on-close job it could not leave still holds the

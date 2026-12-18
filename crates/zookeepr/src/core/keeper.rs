@@ -2,8 +2,8 @@
 //! persistence the daemon reports, the launch argv, and when to launch, give up on and relaunch the Windows-side
 //! `core keepalive`. Pure; the IO shell is `ipc::keeper`.
 //!
-//! A WSL daemon is `durable` only while a keeper is connected. With `WSL_INTEROP` unset it never launches (the
-//! `WSLInterop` binfmt entry stays enabled VM-wide, so it is no signal). Otherwise it launches at start, counts a
+//! A WSL daemon is `durable` only while a keeper is connected. Without interop ([`interop_available`]) it never
+//! launches. Otherwise it launches at start, counts a
 //! launch whose keeper has not connected within [`CONNECT_DEADLINE_MS`] as failed (with interop off, the
 //! `wsl.exe` launched through `1_interop` hangs instead of failing), and relaunches after a failure or a lost
 //! keeper with the backoff of [`BACKOFF_MS`].
@@ -17,6 +17,18 @@ use zookeepr_proto::handshake::Persistence;
 /// lifetime, outside every user job. Never the daemon's inherited `WSL_INTEROP`, a session's socket that dies
 /// with its `wsl.exe` (and puts the keeper into the app's kill job when that session is a bridge).
 pub const INIT_INTEROP: &str = "/run/WSL/1_interop";
+
+/// Whether a WSL daemon can launch Windows programs (P2): WSL2 sets `WSL_INTEROP` exactly when interop is on (its
+/// `WSLInterop` binfmt entry stays enabled VM-wide, so it is no signal there). WSL1 never sets the variable; there
+/// the distro's own `WSLInterop` binfmt entry (`/proc/sys/fs/binfmt_misc/WSLInterop`, absent with `[interop]
+/// enabled=false`) says it. `proc_version` is `/proc/version` (WSL1: `…-Microsoft`), `binfmt` that entry's text.
+pub fn interop_available(wsl_interop: Option<&str>, proc_version: &str, binfmt: Option<&str>) -> bool {
+    if wsl_interop.is_some_and(|v| !v.is_empty()) {
+        return true;
+    }
+    let wsl1 = proc_version.contains("-Microsoft");
+    wsl1 && binfmt.is_some_and(|text| text.lines().next() == Some("enabled"))
+}
 
 /// A launched keeper that has not said `hello` by then counts as a failed launch (P2).
 pub const CONNECT_DEADLINE_MS: u64 = 30_000;
@@ -294,6 +306,25 @@ mod tests {
         assert_eq!(k.step(false, 100_000), NO);
         assert_eq!(k.step(true, 100_000), NO, "a keeper of a native daemon changes nothing");
         assert_eq!(k.deadline(), None);
+    }
+
+    #[test]
+    fn interop_from_the_variable_on_wsl2_and_the_binfmt_entry_on_wsl1() {
+        const WSL1: &str = "Linux version 4.4.0-26100-Microsoft (Microsoft@Microsoft.com) (gcc version 5.4.0)";
+        const WSL2: &str = "Linux version 6.18.58.1-microsoft-standard-WSL2 (root@x) (gcc 13)";
+        let enabled = Some("enabled\ninterpreter /init\n");
+        assert!(interop_available(Some("/run/WSL/8_interop"), WSL2, enabled));
+        assert!(
+            !interop_available(None, WSL2, enabled),
+            "WSL2's binfmt entry is VM-wide: no signal"
+        );
+        assert!(!interop_available(Some(""), WSL2, enabled));
+        assert!(interop_available(None, WSL1, enabled), "WSL1 never sets WSL_INTEROP");
+        assert!(
+            !interop_available(None, WSL1, None),
+            "WSL1 with interop off has no entry"
+        );
+        assert!(!interop_available(None, WSL1, Some("disabled\ninterpreter /init\n")));
     }
 
     #[test]
