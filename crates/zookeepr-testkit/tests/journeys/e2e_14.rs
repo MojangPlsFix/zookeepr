@@ -32,6 +32,16 @@ fn screen_ends_line(state: &serde_json::Value, text: &str) -> bool {
         .is_some_and(|l| l.iter().any(|l| l.as_str().is_some_and(|l| l.ends_with(text))))
 }
 
+/// The last non-empty line of the app's screen, trailing blanks trimmed.
+fn last_line(state: &serde_json::Value) -> String {
+    state["screen"]
+        .as_array()
+        .and_then(|l| l.iter().rev().filter_map(|l| l.as_str()).find(|l| !l.trim().is_empty()))
+        .unwrap_or_default()
+        .trim_end()
+        .to_owned()
+}
+
 /// Sends `chord` and returns how long from writing it to the app until the reply showing `predicate` arrived:
 /// the app's latency, not this process's own work in between (its transcript writes).
 fn reflected(app: &mut AppDriver, chord: &str, predicate: serde_json::Value) -> Duration {
@@ -132,35 +142,42 @@ zk_journey! {
 
         j.step("Ctrl+C during a second run stops it promptly", &["AC-PERF-09"], || {
             let mut hold = Hold::new(&inst);
+            // Windows: the interrupted run is cmd.exe's (DECISIONS 2026-12-18): pwsh can crash when Ctrl+C meets
+            // the end of the program it interrupts (PowerShell/PowerShell#28299), and the step tests the terminal's
+            // interrupt path, not pwsh. cmd.exe echoes `""` as typed, so its markers hide behind `^` instead.
+            let (run, marker, after) = if cfg!(windows) {
+                app.type_text("cmd\n");
+                wait_for("cmd.exe's prompt", PATIENCE, || {
+                    let last = last_line(&app.query());
+                    (last.ends_with('>') && !last.starts_with("PS ")).then_some(())
+                });
+                let exe = inst.helper("zk-emit");
+                (format!("\"{}\"", exe.display()), "zk-flood^-done", "echo zk-after^-int\n")
+            } else {
+                (emit.clone(), DONE_TYPED, "echo zk-after\"\"-int\n")
+            };
             // The marker follows `&&`: it shows only when `zk-emit` itself ran to its end. After `;` it would show
-            // whenever the shell goes on with its line, and PowerShell at times does after `zk-emit` ended on the
-            // console's CTRL_C_EVENT (`$LASTEXITCODE` STATUS_CONTROL_C_EXIT, the marker printed after it).
+            // whenever the shell goes on with its line.
             app.type_text(&format!(
-                "{emit} --ansi-mix {bytes} --seed 7 --hold-at {} --release {} && echo {DONE_TYPED}-2\n",
+                "{run} --ansi-mix {bytes} --seed 7 --hold-at {} --release {} && echo {marker}-2\n",
                 bytes / 2,
                 hold.arg()
             ));
             hold.wait_reached();
             let start = Instant::now();
             app.keys("ctrl-c");
-            // The shell discards what is typed while it returns to its prompt (PowerShell flushes console input):
-            // type once a prompt ends the screen.
+            // The shell may discard what is typed while it returns to its prompt: type once a prompt ends the
+            // screen.
             let deadline = Instant::now() + PATIENCE;
             loop {
                 let state = app.query();
-                let last = state["screen"]
-                    .as_array()
-                    .and_then(|l| l.iter().rev().filter_map(|l| l.as_str()).find(|l| !l.trim().is_empty()))
-                    .unwrap_or_default()
-                    .trim_end()
-                    .to_owned();
-                if ['>', '$', '%', '#'].iter().any(|p| last.ends_with(*p)) {
+                if ['>', '$', '%', '#'].iter().any(|p| last_line(&state).ends_with(*p)) {
                     break;
                 }
                 assert!(Instant::now() < deadline, "no prompt after Ctrl+C: {state:#}");
                 std::thread::sleep(zookeepr_testkit::POLL);
             }
-            app.type_text("echo zk-after\"\"-int\n");
+            app.type_text(after);
             let deadline = Instant::now() + PATIENCE;
             while !screen_ends_line(&app.query(), "zk-after-int") {
                 assert!(Instant::now() < deadline, "no output after Ctrl+C: {:#}", app.query());

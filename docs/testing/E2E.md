@@ -728,7 +728,7 @@ Runs on `windows-2025` with `ZOOKEEPR_ALLOW_ELEVATED=1`.
   5. After `cat` ends:
      - A's mirror equals `test.screen_dump` (AC-PROTO-17);
      - the scrollback is ≤ 10,000 lines, and daemon RSS stays within the per-terminal cap plus 15 MB (AC-VT-22);
-     - Ctrl+C during a second run stops it promptly.
+     - Ctrl+C during a second run stops it promptly (on Windows that run is typed into `cmd.exe`, DECISIONS 2026-12-18: PowerShell/PowerShell#28299).
 - **WSL:** steps 1, 4 and 5's screen check through a WSL bash tab (`e2e_14_wsl_flood_full`, 10 MB at `pr` scale; WSL1 in CI): the flood crosses the `wsl.exe` bridge.
 - **ACs:** AC-PROTO-05, AC-PROTO-17, AC-PROTO-21, AC-PROTO-22, AC-VT-22, AC-VT-27, AC-PERF-09, AC-BUD-12 (functional precheck; the budget numbers are recorded by `just perf`).
 

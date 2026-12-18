@@ -444,6 +444,13 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
   `~/.claude/skills/zookeepr/` is never written by tests). `just ui-golden-update` also skips windowless scenes
   (`f3-tray-toast`, drawn by the OS).
 
+- **E2E-14's Ctrl+C step runs in cmd.exe on Windows** **[Main, 2026-12-18]** (accepted default, AC-PERF-09):
+  pwsh 7.6/7.7 can crash on Ctrl+C when the program it interrupts ends at that moment
+  (PowerShell/PowerShell#28299: `ObjectDisposedException` in `PipelineProcessor.Stop` from
+  `ConsoleHost.HandleBreak`); under CPU load E2E-14 hit it about once in 20 runs. The step tests the terminal's
+  interrupt path (app → core → ConPTY → the program), not pwsh, so on Windows the interrupted run is typed into
+  `cmd.exe` started in the tab; the rest of E2E-14 stays on the default shell. Revisit once upstream fixes #28299.
+
 ## Scope review (user, 2026-12-14)
 
 The user reviewed every feature the planners added (`docs/research/_scope-audit.md`).
