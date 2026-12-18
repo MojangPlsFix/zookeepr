@@ -99,6 +99,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- On Windows, symbols the terminal font lacks and that default to text presentation, such as the `✔` of Claude
+  Code's ticked boxes, are drawn in the program's colour from Segoe UI Symbol, no longer as a small colour emoji.
+  Emoji (wide, or asked for with `U+FE0F`) keep their colours.
 - The palette's worktree rows show the worktree's agent glyph (a working spinner, a blocked `!`, …) before the name,
   as the tree does.
 - On the tree's keyboard cursor row, the `+` and `⋯` actions now cover the row's git counters instead of drawing

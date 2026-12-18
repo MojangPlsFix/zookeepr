@@ -677,6 +677,14 @@ pub fn fallback_cells(row: &[Cell], x: usize, italic: bool, is_sprite: impl Fn(&
     lacks.then_some(if cell.width == CellWidth::Wide { 2 } else { 1 })
 }
 
+/// Whether fallback grapheme `text`, which the VT gave `cells` cells, is drawn in text presentation (one colour, the
+/// cell's) rather than emoji presentation: VS16 asks for emoji and VS15 for text; otherwise the VT's width says, as
+/// every default-emoji code point is wide (Unicode `Emoji_Presentation` lies within East Asian Wide) and a narrow
+/// one such as U+2714 defaults to text.
+pub fn text_presentation(text: &str, cells: usize) -> bool {
+    !text.contains('\u{FE0F}') && (cells == 1 || text.contains('\u{FE0E}'))
+}
+
 /// How much a glyph from a fallback font shrinks to fit `cells` cells of `cell` device px whose baseline is
 /// `baseline` device px down (Ghostty's `fit` constraint, the VT's cell width): its `advance` (side bearings
 /// included) within the cells, its font's `ascent` above the baseline and `descent` below it; never grown. Lengths

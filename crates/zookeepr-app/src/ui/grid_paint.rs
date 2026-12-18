@@ -12,7 +12,7 @@
 //! meet without seams at fractional scales.
 
 use gpui::{
-    App, BorderStyle, Bounds, FontId, GlyphId, Hsla, Pixels, Point, ShapedLine, Size, TextAlign, TextRun,
+    App, BorderStyle, Bounds, Font, FontId, GlyphId, Hsla, Pixels, Point, ShapedLine, Size, TextAlign, TextRun,
     UnderlineStyle, Window, fill, outline, point, px, size,
 };
 use zookeepr_vt::{
@@ -136,7 +136,7 @@ pub fn grid_origin(bounds: Bounds<Pixels>, scale: f32) -> Point<Pixels> {
 
 fn shape(
     text: String,
-    italic: bool,
+    font: Font,
     color: Hsla,
     force_width: Option<Pixels>,
     font_size: Pixels,
@@ -144,7 +144,7 @@ fn shape(
 ) -> ShapedLine {
     let run = TextRun {
         len: text.len(),
-        font: fonts::mono_font(italic),
+        font,
         color,
         background_color: None,
         underline: None,
@@ -166,7 +166,7 @@ fn device_cell(m: &GridMetrics, scale: f32) -> (u32, u32) {
 fn icon(x: usize, c: char, cells: usize, color: Hsla, m: &GridMetrics, window: &Window) -> Option<Op> {
     let scale = window.scale_factor();
     let fit = terminal_input::fit_icon(c, cells, device_cell(m, scale), scale)?;
-    let line = shape(c.to_string(), false, color, None, m.font_size, window);
+    let line = shape(c.to_string(), fonts::mono_font(false), color, None, m.font_size, window);
     let run = line.runs.first()?;
     let glyph = run.glyphs.first()?;
     Some(Op::Icon {
@@ -181,11 +181,17 @@ fn icon(x: usize, c: char, cells: usize, color: Hsla, m: &GridMetrics, window: &
 
 /// Grapheme `text` (`italic` or not), which the terminal font lacks, fitted into `cells` cells from cell `x` (the
 /// VT's width, not the fallback glyph's advance): shrunk by [`terminal_input::fallback_shrink`], centred across
-/// the cells, its baseline on the cell's. GPUI paints a colour glyph (emoji presentation) in its own colours and
-/// any other in `color`, as Ghostty's colour and grayscale atlases do.
+/// the cells, its baseline on the cell's. GPUI paints a colour glyph in its own colours and any other in `color`, as
+/// Ghostty's colour and grayscale atlases do; a grapheme in text presentation
+/// ([`terminal_input::text_presentation`]) asks for a monochrome symbol font before the system fallback's emoji.
 fn fallback(x: usize, text: &str, cells: usize, italic: bool, color: Hsla, m: &GridMetrics, window: &Window) -> Op {
     let (scale, ts) = (window.scale_factor(), window.text_system());
-    let mut line = shape(text.to_owned(), italic, color, None, m.font_size, window);
+    let font = if terminal_input::text_presentation(text, cells) {
+        fonts::mono_text_font(italic)
+    } else {
+        fonts::mono_font(italic)
+    };
+    let mut line = shape(text.to_owned(), font.clone(), color, None, m.font_size, window);
     let (ascent, descent) = line.runs.iter().fold((0f32, 0f32), |(a, d), run| {
         let (ra, rd) = (
             ts.ascent(run.font_id, m.font_size),
@@ -202,7 +208,7 @@ fn fallback(x: usize, text: &str, cells: usize, italic: bool, color: Hsla, m: &G
         (f32::from(m.baseline) * scale).round() as u32,
     );
     if shrink < 1.0 {
-        line = shape(text.to_owned(), italic, color, None, m.font_size * shrink, window);
+        line = shape(text.to_owned(), font, color, None, m.font_size * shrink, window);
     }
     Op::Text {
         x,
@@ -233,7 +239,14 @@ fn cell_op(row: &[Cell], x: usize, color: Hsla, m: &GridMetrics, window: &Window
         Op::Text {
             x,
             dx: m.glyph_x,
-            line: Box::new(shape(c.text.clone(), italic, color, None, m.font_size, window)),
+            line: Box::new(shape(
+                c.text.clone(),
+                fonts::mono_font(italic),
+                color,
+                None,
+                m.font_size,
+                window,
+            )),
         }
     })
 }
@@ -282,7 +295,14 @@ fn build(row: &[Cell], m: &GridMetrics, window: &Window) -> Vec<Op> {
                     out.push(Op::Text {
                         x,
                         dx: m.glyph_x,
-                        line: Box::new(shape(piece_text, italic, color, force, m.font_size, window)),
+                        line: Box::new(shape(
+                            piece_text,
+                            fonts::mono_font(italic),
+                            color,
+                            force,
+                            m.font_size,
+                            window,
+                        )),
                     });
                 }
             }

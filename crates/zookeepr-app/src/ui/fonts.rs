@@ -66,6 +66,22 @@ pub fn mono_font(italic: bool) -> Font {
     }
 }
 
+/// [`mono_font`] for a grapheme in text presentation that JetBrains Mono lacks ([`TEXT_SYMBOL_FAMILY`]).
+pub fn mono_text_font(italic: bool) -> Font {
+    Font {
+        fallbacks: Some(FontFallbacks::from_fonts(vec![
+            ICON_FAMILY.to_string(),
+            TEXT_SYMBOL_FAMILY.to_string(),
+        ])),
+        ..mono_font(italic)
+    }
+}
+
+/// Windows' monochrome symbol font, asked for ahead of the system fallback, which serves dingbats such as U+2714 from
+/// the colour Segoe UI Emoji (drawn in its own colours, not the cell's). Elsewhere the family is not installed and
+/// the text system drops it.
+const TEXT_SYMBOL_FAMILY: &str = "Segoe UI Symbol";
+
 fn icon_fallback() -> FontFallbacks {
     FontFallbacks::from_fonts(vec![ICON_FAMILY.to_string()])
 }
