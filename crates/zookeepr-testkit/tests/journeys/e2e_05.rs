@@ -13,9 +13,8 @@ use crate::app_steps::{connected, new_shell_tab};
 use crate::git_steps::{ok, s, until};
 use crate::life_steps::{argv, ctl, kill9, launch, login_command, reconnected, record, running, spawn_claude};
 
-/// The resumed claude reports blocked at once; every other launch waits for its control channel.
-const PLAN: &str = "[[launch]]\nharness = \"claude\"\nargv = [\"--resume\", \"*\"]\nscript = \"resumed.zkfake\"\n\
-                    [default]\nscript = \"ctl.zkfake\"\n";
+/// Every launch, the resumed claude's included, waits for its control channel.
+const PLAN: &str = "[default]\nscript = \"ctl.zkfake\"\n";
 const BLOCKED: &str = "emit 7501 state=blocked app=claude-code msg=\"Allow edit?\"";
 
 /// The crash window's entries of `core.json`.
@@ -42,7 +41,6 @@ zk_journey! {
         let inst = j.instance(|b| b.virtual_clock().boot_id("A").fake_harnesses(&["claude"]));
         inst.fake().plan(PLAN);
         inst.fake().script("ctl.zkfake", "wait ctl\n");
-        inst.fake().script("resumed.zkfake", &format!("{BLOCKED}\nwait ctl\n"));
         let mut app = AppDriver::launch(&inst);
         connected(&mut app);
         let dir = app.add_folder_project("app");
@@ -107,6 +105,13 @@ zk_journey! {
         );
 
         let toast = j.step("the resumed agent's blocked report raises a toast while tray-only", &["AC-NOTIF-08"], || {
+            // An attention reaches only an app that has subscribed, never a later one (D30), and the daemon resumes
+            // before a login start's app subscribes: the agent reports once the app lists it (it lists after its
+            // snapshot), not at its launch.
+            until(&mut app, "the app lists the resumed agent", |state| {
+                state["facts"]["terminals"].as_array()?.iter().any(|t| t["id"] == agent.as_str()).then_some(())
+            });
+            ctl(&inst, &agent, BLOCKED);
             status_word(&inst, &agent, "blocked");
             let toast = until(&mut app, "a toast for the resumed agent", |state| {
                 state["toasts"].as_array()?.iter().find(|t| t["terminal"] == agent.as_str()).map(|t| t["id"].clone())
