@@ -127,6 +127,28 @@ The Linux rerun at 2026-12-15 05:23 UTC, checking the Windows idle-wakeup fix, m
 | App private memory, 4 terminals: 1 visible + LRU 2 + 1 detached (AC-BUD-07) | < 150 MB | same as AC-BUD-06 |
 | App idle timers (AC-BUD-01) | 0 | a code property checked by the UI `perf` area and the daemon idle-timer suite, not by this run |
 
+### UI frame times on a software renderer (M5.U2, 2026-12-18)
+
+`just ui-frames` (release, `tests/ui/frames.rs`, `#[ignore]`): the UI harness on `gpu-headless`, 120 timed frames per
+row after 10. A frame is the app's update with GPUI's draw of the window (layout, prepaint, paint: GPUI draws the
+whole window for any change), then the raster of the scene read back to the CPU (a present does not read back, so
+these are upper bounds). The terminal row also parses one screen of output per frame. Linux, P3 dev box (WSLg),
+`llvmpipe (LLVM 23.1.6, 256 bits)` through lavapipe; load average 0.9 for the 16-thread run, 5.3 for the
+`LP_NUM_THREADS=4` run (about P2's 4 vCPU).
+
+| Frame | llvmpipe, 16 threads: total p50 / p95 / max (ms) | llvmpipe, 4 threads: p50 / p95 / max (ms) | update + draw p95 (ms) | glyph sprites |
+|---|---|---|---|---|
+| Tab strip: the hover moves to the next tab (c3-main, 1280 × 800) | 5.9 / 7.2 / 8.2 | 5.6 / 6.1 / 6.9 | 0.9–1.0 | 903 |
+| Panel: the hover moves to the next tree row (c3-main, 1280 × 800) | 5.6 / 6.4 / 6.9 | 5.5 / 6.1 / 6.8 | 0.9–1.1 | 904 |
+| Terminal: a new 122 × 43 screen of 256-colour text, parsed and painted (1015 × 768 px) | 6.5 / 7.3 / 7.7 | 7.0 / 7.8 / 10.4 | 1.4–1.5 | 5,247 |
+| Gate grid: the static 200 × 60 grid redrawn (`s-gate-grid`) | 6.5 / 7.0 / 7.6 | 8.7 / 12.9 / 18.0 | 1.1–1.6 | 12,012 |
+
+Every row stays far inside 33 ms (30 fps): the raster is 75–90 % of a frame and grows little with 13 × the glyph
+sprites (gate grid against the chrome), so sprites do not dominate and the optional `tiny-skia` sprite atlas is not
+needed. **WARP not measured yet:** with `GPUI_DEVICE_ID=008c` the harness's wgpu adapter list on the dev box still
+chose the RTX 5080 over Vulkan (the recipe's adapter check stops the run), so wgpu offers no WARP adapter there as
+asked. The Intel-iGPU (P1) run is human-pending.
+
 ### Memory per hidden tab (M5.T1, 2026-12-17)
 
 `term_view::memory::hidden_tab_memory_{within,after}_10_s` in the UI suite (`#[ignore]`, one test per process, run
