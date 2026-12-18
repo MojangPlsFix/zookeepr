@@ -257,11 +257,14 @@ fn real_daemon_hand_typed_claude_question_ends_done_then_seen() {
     app.wait("working", |a| glyph(a) == Some(TabStatus::Working));
     ctl.send("emit 7501 state=blocked app=claude-code kind=question msg=answer:_Pick_a_color");
     app.wait("blocked", |a| glyph(a) == Some(TabStatus::Blocked));
-    // The user looks at another tab while the agent goes on.
-    app.driver.keys("ctrl-shift-1");
-    app.wait("another tab shown", |a| {
-        a.read(|r, _| r.active_tab().is_some_and(|t| t != id))
-    });
+    // The user looks at another tab while the agent goes on. Its output shows once the core has read every frame
+    // the app sent before its keys, the `app.view` naming the new tab included; until then the core may still
+    // count the agent's tab as watched and see `done` at once.
+    app.new_tab_by_and_run("ctrl-shift-1", "echo away", "away");
+    assert_ne!(
+        app.read(|r, _| r.active_tab().map(str::to_owned)).as_deref(),
+        Some(id.as_str())
+    );
     ctl.send("emit 7501 state=working app=claude-code");
     app.wait("working after the answer", |a| glyph(a) == Some(TabStatus::Working));
     ctl.send("emit 7501 state=done app=claude-code");
