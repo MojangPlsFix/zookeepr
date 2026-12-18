@@ -727,3 +727,18 @@ fn path_errors_display_distinct_messages() {
     }
     assert!(msgs[8].contains("Debian"));
 }
+
+/// A distro's running state comes from one `-l --running -q` and matches its name case-insensitively; a failed
+/// query is unknown, not stopped.
+#[test]
+fn distro_running_on_reads_one_running_list() {
+    let host = FakeHost {
+        running: Some(Ok(b"Ubuntu\nDebian\n".to_vec())),
+        ..FakeHost::default()
+    };
+    assert_eq!(distro_running_on(&host, "debian"), Some(true));
+    assert_eq!(distro_running_on(&host, "Arch"), Some(false));
+    assert_eq!(*host.spawns.borrow(), vec!["-l --running -q", "-l --running -q"]);
+    let failing = FakeHost::default();
+    assert_eq!(distro_running_on(&failing, "Ubuntu"), None);
+}

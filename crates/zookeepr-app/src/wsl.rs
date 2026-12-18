@@ -365,14 +365,19 @@ pub fn discover_app() -> Vec<rail::Distro> {
 pub fn distro_running(name: &str) -> Option<bool> {
     #[cfg(windows)]
     {
-        let bytes = SystemHost.list_running().ok()?;
-        Some(parse_list_quiet(&bytes).iter().any(|n| same_name(n, name)))
+        distro_running_on(&SystemHost, name)
     }
     #[cfg(not(windows))]
     {
         let _ = name;
         None
     }
+}
+
+/// [`distro_running`] against `host`: one `list_running`, `None` when it fails.
+pub fn distro_running_on(host: &impl WslHost, name: &str) -> Option<bool> {
+    let bytes = host.list_running().ok()?;
+    Some(parse_list_quiet(&bytes).iter().any(|n| same_name(n, name)))
 }
 
 /// Queries running state with exactly one `wsl.exe -l --running -q` (none when there is nothing to
