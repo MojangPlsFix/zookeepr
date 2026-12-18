@@ -17,12 +17,15 @@ use crate::e2e_22::HOLD_PLAN;
 use crate::git_steps::until;
 use crate::steps::{distro_repo, hold, launch_real, quit_and_stop, select_and_start};
 
-/// The Windows-side keepers (`wsl.exe … core keepalive`) of the side.
+/// The Windows-side keepers (`wsl.exe … core keepalive`) of the side; a `wsl.exe` the keeper itself started (WSL1
+/// runs it as a pair) is the same keeper.
 fn keepers(side: &WslSide) -> Vec<ProcInfo> {
-    procs::scan(Path::new(side.root()), false)
+    let all: Vec<ProcInfo> = procs::scan(Path::new(side.root()), false)
         .into_iter()
         .filter(|p| p.cmdline.contains("keepalive"))
-        .collect()
+        .collect();
+    let pids: Vec<u32> = all.iter().map(|p| p.pid).collect();
+    all.into_iter().filter(|p| !pids.contains(&p.stat.ppid)).collect()
 }
 
 /// Deploys the core into the side's distro with the app (select and start), then quits the app, stops the core and

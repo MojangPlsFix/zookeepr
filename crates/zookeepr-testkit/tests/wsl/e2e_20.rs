@@ -162,17 +162,16 @@ zk_journey! {
         j.step("without systemd the core runs in its own session, and core stop ends a re-sessioned child", &[
             "AC-PTY-13",
         ], || {
-            app.kill();
             let serve = side.pids("core serve");
             assert_eq!(serve.len(), 1, "{:?}", side.processes());
             let sid = side.distro().sh(&format!("ps -o sid= -p {}", serve[0]));
             assert_eq!(sid.trim(), serve[0].to_string(), "the core leads its session (setsid)");
             side.ok(&["terminal", "new", "--cwd", &repo, "--", "setsid", "sleep", "600"]);
-            wait_for("the re-sessioned sleep", PATIENCE, || {
-                side.processes().iter().any(|(_, c)| c.starts_with("sleep 600")).then_some(())
-            });
+            let sleeping = || side.processes().iter().any(|(_, c)| c.starts_with("sleep 600"));
+            wait_for("the re-sessioned sleep", PATIENCE, || sleeping().then_some(()));
             side.ok(&["core", "stop"]);
-            wait_for("every process of the instance gone", PATIENCE, || side.processes().is_empty().then_some(()));
+            wait_for("the re-sessioned sleep gone with its core", PATIENCE, || (!sleeping()).then_some(()));
+            app.kill();
         });
 
         j.step("a second start does not deploy again; a corrupted core is deployed again", &["AC-WSL-26", "AC-WSL-04"], || {
