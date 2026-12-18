@@ -25,20 +25,21 @@ const PROJECT: &str = "/root/zk-perf/project";
 #[derive(Clone, Debug)]
 struct Guest {
     pid: u32,
-    role: String,
+    role: &'static str,
     anon: f64,
     rss: f64,
     switches: u64,
 }
 
-/// Lists the distro's `zookeepr core serve|connect|keepalive` processes. The patterns carry escaped spaces, so this
-/// script's own command line (and its subshells') never matches them.
+/// Lists the distro's processes whose command line runs `zookeepr core …`, the command line last ([`guest_role`]
+/// classifies it). The pattern carries escaped spaces, so this script's own command line (and its subshells') never
+/// matches it.
 const PROBE: &str = r#"for d in /proc/[0-9]*; do p=${d#/proc/}; [ "$p" = "$$" ] && continue
 c=$(tr '\0' ' ' < $d/cmdline 2>/dev/null) || continue
-case "$c" in *zookeepr\ core\ serve*) r=serve;; *zookeepr\ core\ connect*) r=connect;; *zookeepr\ core\ keepalive*) r=keepalive;; *) continue;; esac
+case "$c" in *zookeepr\ core\ *) ;; *) continue;; esac
 a=$(awk '/^RssAnon/{print $2}' $d/status); v=$(awk '/^VmRSS/{print $2}' $d/status)
 s=$(cat $d/task/*/status 2>/dev/null | awk '/ctxt_switches/{s+=$2} END{print s+0}')
-echo "$p $r $a $v $s"; done"#;
+echo "$p $a $v $s $c"; done"#;
 
 fn wsl_exe() -> PathBuf {
     std::env::var_os("SystemRoot").map_or_else(
@@ -130,10 +131,10 @@ impl Distro {
                 let kib = |s: &str| s.parse::<f64>().ok().map(|k| k * 1024.0 / 1e6);
                 Some(Guest {
                     pid: f.first()?.parse().ok()?,
-                    role: (*f.get(1)?).to_owned(),
-                    anon: kib(f.get(2)?)?,
-                    rss: kib(f.get(3)?)?,
-                    switches: f.get(4)?.parse().ok()?,
+                    role: guest_role(f.get(4..)?)?,
+                    anon: kib(f.get(1)?)?,
+                    rss: kib(f.get(2)?)?,
+                    switches: f.get(3)?.parse().ok()?,
                 })
             })
             .collect()
@@ -339,8 +340,8 @@ fn idle(k: &Knobs, distro: &Distro) -> Vec<Row> {
         PATIENCE,
         || windows_keeper(&distro.name),
     );
-    let roles = ["serve", "connect", "keepalive"];
-    wait_for("the in-distro daemon, bridge and keeper", PATIENCE, || {
+    let roles = ["serve", "connect", "keepalive", "relay"];
+    wait_for("the in-distro daemon, bridge, keeper and its relay", PATIENCE, || {
         let all = distro.guests();
         roles.iter().all(|r| all.iter().any(|g| g.role == *r)).then_some(())
     });
@@ -370,6 +371,7 @@ fn idle(k: &Knobs, distro: &Distro) -> Vec<Row> {
             ("In-distro daemon", 0.1),
             ("In-distro `core connect`", 0.1),
             ("In-distro `core keepalive`", 0.1),
+            ("In-distro interop relay of the keeper's `wsl.exe` (`/init`)", 0.1),
             ("Windows-side `wsl.exe` bridge", 0.1),
             ("Windows-side `wsl.exe` keeper", 0.1),
         ],
@@ -394,6 +396,11 @@ fn idle(k: &Knobs, distro: &Distro) -> Vec<Row> {
         ("connect", "In-distro `core connect` memory (AC-BUD-09)", Some(5.0)),
         ("keepalive", "In-distro `core keepalive` memory (AC-BUD-09)", Some(5.0)),
         ("serve", "In-distro daemon memory, 4 quiet terminals", None),
+        (
+            "relay",
+            "In-distro interop relay of the keeper's `wsl.exe` memory (`/init`)",
+            None,
+        ),
     ] {
         let g = distro.guest(role);
         rows.push(row(
@@ -440,9 +447,9 @@ fn product_total(k: &Knobs, distro: &Distro, core: &std::path::Path) -> Vec<Row>
     let keeper = wait_for("the Windows-side keeper", std::time::Duration::from_secs(90), || {
         windows_keeper(&distro.name)
     });
-    wait_for("the in-distro daemon, bridge and keeper", PATIENCE, || {
+    wait_for("the in-distro daemon, bridge, keeper and its relay", PATIENCE, || {
         let all = distro.guests();
-        ["serve", "connect", "keepalive"]
+        ["serve", "connect", "keepalive", "relay"]
             .iter()
             .all(|r| all.iter().any(|g| g.role == *r))
             .then_some(())
