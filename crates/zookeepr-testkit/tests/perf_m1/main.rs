@@ -292,6 +292,24 @@ fn idle_rows(watched: &[(&str, f64)], rates: &[Vec<f64>], k: &Knobs, note: &str)
         .collect()
 }
 
+/// The role of an in-distro process from its argv: `serve`, `connect` or `keepalive` for `zookeepr core <role>`,
+/// `relay` for WSL's interop relay of a Windows program running one (a Windows program a Linux process starts runs
+/// under `/init` as binfmt interpreter, which stays in the distro with the program's argv after its own: the
+/// daemon's launch of the keeper's `wsl.exe … core keepalive` leaves one, which is not a second keeper), else `None`.
+/// Used by the WSL rows (`wsl.rs`).
+fn guest_role(argv: &[&str]) -> Option<&'static str> {
+    let role = argv.windows(3).find_map(|w| match w {
+        [bin, "core", role] if bin.rsplit('/').next() == Some("zookeepr") => match *role {
+            "serve" => Some("serve"),
+            "connect" => Some("connect"),
+            "keepalive" => Some("keepalive"),
+            _ => None,
+        },
+        _ => None,
+    })?;
+    Some(if argv.first() == Some(&"/init") { "relay" } else { role })
+}
+
 // ---- the document -----------------------------------------------------------------------------------------------
 
 fn render(title: &str, machine: &[(&str, String)], rows: &[Row], k: &Knobs) -> String {
@@ -400,6 +418,38 @@ fn log_stamps_and_dates_convert() {
     assert_eq!(civil_from_days(days_from_civil(2024, 2, 29)), (2024, 2, 29));
     assert_eq!(civil_from_days(days_from_civil(2026, 12, 14)), (2026, 12, 14));
     assert_eq!(days_from_civil(1970, 1, 1), 0);
+}
+
+#[test]
+fn keeper_relay_is_not_a_second_keeper() {
+    // `ps` of a WSL2 distro with one daemon, its keeper and the app's bridge (2026-12-18).
+    let wsl = "/mnt/c/Windows/System32/wsl.exe";
+    let core = "/home/zk/zkh/core/0.1.0-f6efa153/zookeepr";
+    let relay = [
+        "/init",
+        wsl,
+        wsl,
+        "-d",
+        "zk",
+        "--exec",
+        "env",
+        "ZOOKEEPR_HOME=/home/zk/zkh",
+        core,
+        "core",
+        "keepalive",
+    ];
+    assert_eq!(guest_role(&relay), Some("relay"));
+    assert_eq!(guest_role(&[core, "core", "keepalive"]), Some("keepalive"));
+    assert_eq!(guest_role(&[core, "core", "serve"]), Some("serve"));
+    assert_eq!(
+        guest_role(&["/home/zk/zk/zookeepr", "core", "connect"]),
+        Some("connect")
+    );
+    assert_eq!(guest_role(&["zookeepr", "core", "serve"]), Some("serve"));
+    assert_eq!(guest_role(&["/init"]), None);
+    assert_eq!(guest_role(&[core, "core", "status"]), None);
+    assert_eq!(guest_role(&["/bin/zookeepr-app", "core", "serve"]), None);
+    assert_eq!(guest_role(&["/bin/sh", "-c", "zookeepr\\ core\\ serve"]), None);
 }
 
 #[test]
