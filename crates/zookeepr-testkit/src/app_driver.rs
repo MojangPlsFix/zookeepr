@@ -582,18 +582,7 @@ impl AppDriver {
     /// `(env id, pid)` of the app's bridges (`core connect`, `wsl.exe`).
     #[track_caller]
     pub fn bridges(&mut self) -> Vec<(String, u32)> {
-        let reply = self.request(json!({"cmd": "bridges"}));
-        reply
-            .as_array()
-            .must("bridges is an array")
-            .iter()
-            .map(|b| {
-                (
-                    b["env"].as_str().must("bridge env").to_owned(),
-                    u32::try_from(b["pid"].as_u64().must("bridge pid")).must("pid"),
-                )
-            })
-            .collect()
+        parse_bridges(&self.request(json!({"cmd": "bridges"})))
     }
 
     /// Waits up to `within` for the app to exit; `None` if it still runs.
@@ -611,13 +600,28 @@ impl AppDriver {
         }
     }
 
-    /// SIGKILL / `TerminateProcess`: an app crash. Its bridges end with it (stdin EOF; the Windows bridge job).
+    /// SIGKILL / `TerminateProcess`: an app crash. Its bridges end with it (stdin EOF; the Windows bridge job),
+    /// and this returns once they have: a `wsl.exe` started while WSL1 still tears a killed bridge's session down
+    /// can fail with `Wsl/Service/0xd0000225` (E2E-20 on CI, 40 ms after the kill).
     pub fn kill(&mut self) {
         journey::record("kill", json!({"pid": self.pid(), "what": "zookeepr-app"}));
+        // Asked before the kill; an app that does not answer names none.
+        let bridges: Vec<(u32, u64)> = self
+            .try_request(json!({"cmd": "bridges"}), Duration::from_secs(5))
+            .map(|reply| parse_bridges(&reply))
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|(_, pid)| Some((pid, procs::start_time(pid)?)))
+            .collect();
         let _ = self.child.kill();
         let _ = self.child.wait();
         procs::disown(self.pid());
         self.stdin = None;
+        for (pid, start) in bridges {
+            crate::eventually(&format!("bridge {pid} ended with the app"), PATIENCE, || {
+                !procs::alive(pid, start)
+            });
+        }
     }
 
     /// Starts the app again with the same `<h>` and arguments; the previous process must have exited (call
@@ -631,6 +635,21 @@ impl AppDriver {
         // The old process is reaped; dropping it runs no kill.
         let _ = std::mem::replace(self, next);
     }
+}
+
+/// `(env, pid)` of each bridge in a `bridges` reply.
+fn parse_bridges(reply: &Value) -> Vec<(String, u32)> {
+    reply
+        .as_array()
+        .must("bridges is an array")
+        .iter()
+        .map(|b| {
+            (
+                b["env"].as_str().must("bridge env").to_owned(),
+                u32::try_from(b["pid"].as_u64().must("bridge pid")).must("pid"),
+            )
+        })
+        .collect()
 }
 
 impl Drop for AppDriver {
