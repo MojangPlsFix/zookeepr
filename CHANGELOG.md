@@ -89,6 +89,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- At 125–200 % display scale every hairline, focus ring and control edge is a solid line of whole pixels as wide as
+  the scale rounds to: 2 px at 150 % (it was 1 px for borders, and 1 or 2 px for the rail and tab separators,
+  depending on where they landed). The layout is unchanged.
 - A click on a tree row's `⋯` (or `+`) opens its menu on the first click too, also right after the window was
   activated or a menu closed under a still pointer; it no longer folds the project.
 - Narrowing the window no longer pushes the minimize, maximize and close buttons and the tabs off its right edge:

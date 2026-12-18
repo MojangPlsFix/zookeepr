@@ -182,6 +182,43 @@ fn ac_tabs_27_b_the_panel_collapses_and_comes_back() {
     );
 }
 
+/// The window at its minimum size, at every `a11y.scales` value: the caption buttons (custom chrome) or the strip and
+/// `+` end inside the window, and the strip keeps the worktree label (the panel collapsed on its own) or the panel
+/// fits beside the work column's minimum.
+#[test]
+fn ac_tabs_27_d_the_minimum_window_at_every_scale() {
+    case(
+        "ac_tabs_27_d_the_minimum_window_at_every_scale",
+        Some("AC-TABS-27"),
+        "c3-main",
+        "layout",
+        || {
+            let min = zookeepr_app::ui::titlebar::min_size();
+            let (width, height) = (f32::from(min.width), f32::from(min.height));
+            for &scale in &crate::harness::Spec::get().a11y.scales {
+                let mut d = Scenario::new("c3-main")
+                    .size(width, height)
+                    .scale(scale)
+                    .backend(Backend::NoGpu)
+                    .open();
+                assert_caption_inside(&mut d, width);
+                let work = work_min(&mut d);
+                let shot = d.capture();
+                match zookeepr_app::vm::panel::room(width, work) {
+                    Some(_) => assert!(
+                        shot.bounds_of("tabs").w >= work - 0.5,
+                        "{scale}: the work column's minimum"
+                    ),
+                    None => {
+                        shot.assert_absent("panel");
+                        assert!(shot.has_id("tabs.worktree"), "{scale}: the worktree label shows");
+                    }
+                }
+            }
+        },
+    );
+}
+
 /// The main window's minimum size is the rail and the work column's minimum by `metrics.window.min_height`.
 #[test]
 fn ac_tabs_27_c_window_minimum_size() {
