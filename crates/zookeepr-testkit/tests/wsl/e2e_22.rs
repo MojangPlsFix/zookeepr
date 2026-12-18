@@ -97,9 +97,18 @@ zk_journey! {
             let state = app.query();
             assert!(distro.is_running() == false, "selecting asks before it boots: {state:#}");
             select_and_start(&mut app, &distro);
-            // WSL1 gives every start of a distro a new kernel boot id; WSL2 keeps the VM's: the class follows it.
-            let want = if distro.sh("cat /proc/sys/kernel/random/boot_id") == boot { "crash" } else { "reboot" };
-            assert_eq!(side.ok(&["core", "status"])["start_class"], want);
+            // The class follows how the core ended and the kernel boot id: under WSL2 with systemd the terminate
+            // stops the core's unit with SIGTERM, a planned resumable shutdown (`clean`); without systemd the core is
+            // killed (`crash`), and WSL1 gives every start of a distro a new boot id (`reboot`).
+            let class = side.ok(&["core", "status"])["start_class"].clone();
+            let same_boot = distro.sh("cat /proc/sys/kernel/random/boot_id") == boot;
+            let systemd = distro.exec("systemctl --user is-system-running", false).status.code().is_some_and(|c| c <= 1);
+            let want = match (same_boot, systemd) {
+                (false, _) => "reboot",
+                (true, true) => "clean",
+                (true, false) => "crash",
+            };
+            assert_eq!(class, want, "same boot {same_boot}, systemd {systemd}");
             running_again(&side, &shell);
             running_again(&side, &agent);
             resumed(&side, &agent);

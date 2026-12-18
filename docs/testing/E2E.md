@@ -904,7 +904,7 @@ WSL1 is a CI vehicle, not a product platform (D3 supports WSL2): it has no WSL2 
      - The bridge EOFs.
      - The environment is drawn from its cached snapshot as stopped (AC-STATE-06, AC-STATE-25).
      - It is not booted again while unselected (`wsl -l --running` unchanged; AC-WSL-21).
-  2. **Select it.** It shows `Starting …` (AC-STATE-07). It boots and connects; the start class follows the kernel boot id: `crash` under WSL2 (the VM kept its boot id), `reboot` under WSL1 (every start of a distro has a new one); the agent resumes with `--resume`.
+  2. **Select it.** It shows `Starting …` (AC-STATE-07). It boots and connects; the start class follows how the core ended and the kernel boot id: `clean` under WSL2 with systemd (the terminate stops the unit with SIGTERM, a planned resumable shutdown), `crash` under WSL2 without it, `reboot` under WSL1 (every start of a distro has a new boot id); either way the shell and the agent resume, the agent with `--resume`.
   3. **Shutdown** (`wsl-shutdown` group, WSL2). `wsl --shutdown`, then select: the start class is `reboot`, and the agent and shell resume (precheck of AC-RESUME-26).
 - **ACs:** AC-RESUME-26, AC-STATE-06, AC-STATE-07, AC-STATE-25, AC-WSL-21.
 
