@@ -553,7 +553,8 @@ impl ProjectsView {
         ui_focus_id(body, element_id, focused).into_any_element()
     }
 
-    /// R2's row actions, right-aligned over the row's end on its own fill (they cover the counters while shown):
+    /// R2's row actions, right-aligned over the row's end on its own fill, `bg` on a cursor row without one (they
+    /// cover the counters while shown):
     /// `+` then `⋯`, `muted` `icon_small` glyphs in `lead` squares `lead_margin` apart. Each glyph's click target
     /// is the full row height and reaches half way into the margin between them; the `⋯` target runs on through
     /// `padding_right` to the row's end (30 px), so the targets tile the strip and no click on it folds the row.
@@ -603,7 +604,7 @@ impl ProjectsView {
             .right_0()
             .h_full()
             .flex()
-            .when(shown, |d| d.when_some(state.fill(), |d, fill| d.bg(fill)))
+            .when(shown, |d| d.bg(state.fill().unwrap_or(theme::BG)))
             .child(add)
             .child(more);
         if shown {

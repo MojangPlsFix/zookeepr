@@ -659,6 +659,36 @@ fn ac_tabs_08_server_decorations_draw_no_caption_buttons() {
     );
 }
 
+/// AC-TABS-07/08 through the real root: with the fixtures' default custom titlebar (FIXTURES "Defaults") the app's
+/// strip ends with the three caption buttons, as `c3-main` draws them; with server-side decorations
+/// (`s-linux-ssd`) it draws none.
+#[test]
+fn ac_tabs_07_08_the_real_root_follows_the_fixture_titlebar() {
+    case(
+        "ac_tabs_07_08_the_real_root_follows_the_fixture_titlebar",
+        Some("AC-TABS-07"),
+        "c3-main",
+        "layout",
+        || {
+            let ids = |scenario: &str| {
+                let shot = crate::harness::Scenario::new(scenario).backend(Backend::NoGpu).render();
+                let mut ids: Vec<String> = shot
+                    .ids_matching("tabs.ctl:")
+                    .into_iter()
+                    .map(|b| b.id.clone())
+                    .collect();
+                ids.sort();
+                ids
+            };
+            assert_eq!(ids("c3-main"), ["tabs.ctl:close", "tabs.ctl:max", "tabs.ctl:min"]);
+            assert!(
+                ids("s-linux-ssd").is_empty(),
+                "server-side decorations draw no caption buttons"
+            );
+        },
+    );
+}
+
 #[test]
 fn ac_tabs_09_drawn_regions_match_the_hit_test_map() {
     case(

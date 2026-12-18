@@ -127,7 +127,7 @@ impl Seeding<'_> {
         }
         let tabs = selected.map_or(0, |s| base.tab.iter().filter(|t| t.worktree == s.worktree).count());
         assert!(
-            tabs > 0 || env != base.app.selected_env,
+            tabs > 0 || selected.is_none() || env != base.app.selected_env,
             "{base_id}: the selected worktree has no tabs"
         );
         let worktrees: Vec<&FixtureWorktree> = base
@@ -143,20 +143,23 @@ impl Seeding<'_> {
                     .any(|p| p.id == w.project && p.kind.as_deref() == Some("git"))
             })
             .count();
-        // Every tab of the environment's worktrees, in the order their statuses changed (tabs without one first):
-        // each program reports its status (OSC 7501) as it starts, at its `since` on the core's clock.
+        // Every tab of the environment's worktrees, in the order of its time on the core's clock: each program
+        // reports its status (OSC 7501) as it starts, at its `since`; a tab without one starts (its last activity:
+        // the screen it prints) at its `last_active`, else with the first status, before the tab reporting it.
         let mut seeded: Vec<&Tab> = base
             .tab
             .iter()
             .filter(|t| worktrees.iter().any(|w| w.id == t.worktree))
             .collect();
-        seeded.sort_by_key(|t| t.status.as_ref().map(|_| t.since.clone()));
         let since = |tab: &Tab| tab.status.as_ref().and(tab.since.as_deref()).map(unix_ms);
-        let mut clock = seeded
-            .iter()
-            .find_map(|t| since(t))
-            .unwrap_or(self.now_ms)
-            .min(self.now_ms);
+        let first_status = seeded.iter().filter_map(|t| since(t)).min().unwrap_or(self.now_ms);
+        let at = |tab: &Tab| {
+            since(tab)
+                .or_else(|| tab.last_active.as_deref().map(unix_ms))
+                .unwrap_or(first_status)
+        };
+        seeded.sort_by_key(|t| (at(t), t.status.is_some()));
+        let mut clock = seeded.first().map_or(self.now_ms, |t| at(t)).min(self.now_ms);
         // The autostarted daemon takes the clock hook from `test/bootstrap.toml` and starts at `test/clock.json`.
         let test = home.join("test");
         let hook = [("ZOOKEEPR_TEST_CLOCK".to_owned(), "virtual".to_owned())];
@@ -226,9 +229,7 @@ impl Seeding<'_> {
             if tab.osc_title.is_none() {
                 params["title"] = json!(tab.title);
             }
-            if report_sent && let Some(at) = since(tab) {
-                advance(&mut client, at);
-            }
+            advance(&mut client, at(tab));
             let made = client.call("terminal.new", params);
             let id = made["id"]
                 .as_str()

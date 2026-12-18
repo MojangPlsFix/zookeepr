@@ -53,7 +53,11 @@ impl RootView {
                 };
                 let mut items = actions::command_items_with_envs(&self.keymap, &chooser, &|id| self.handles(id, cx));
                 if let Some(s) = &self.session {
-                    items.extend(jump::worktree_items(s.env().projects(), &s.env().listed_worktrees()));
+                    items.extend(jump::worktree_items(
+                        s.env().projects(),
+                        &s.env().listed_worktrees(),
+                        self.projects.read(cx).status(),
+                    ));
                 }
                 self.open_palette(Palette::open(Mode::Commands, items), window, cx);
                 self.chooser = Some(chooser);

@@ -90,6 +90,8 @@ pub fn open(
             let ui = fixture
                 .core_key()
                 .map_or_else(UiState::default, |key| super::fake_core::prepare(cx, &key));
+            let client = fixture.client_decorations();
+            cx.update(|cx| zookeepr_app::ui::titlebar::set_test_client_decorations(cx, client));
             Driver::open_view(cx, logical, notifies, root(true, ui))
         }
         "gate-grid" => Driver::open_view(cx, logical, notifies, |_, cx| cx.new(|_| GateGrid::new())),

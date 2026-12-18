@@ -92,6 +92,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- The palette's worktree rows show the worktree's agent glyph (a working spinner, a blocked `!`, …) before the name,
+  as the tree does.
+- On the tree's keyboard cursor row, the `+` and `⋯` actions now cover the row's git counters instead of drawing
+  over them.
 - A focused window no longer redraws every minute when no age on screen changes: the Agents ages' minute tick
   redraws only when one of them moves on (`3m`, or the hour of a `2h`), so a window of shells draws nothing while
   idle. Under software rendering each redraw woke every rasterizer thread.

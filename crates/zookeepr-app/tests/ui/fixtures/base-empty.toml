@@ -1,0 +1,40 @@
+# docs/ui/FIXTURES.md §5 `base-empty` (f3-empty), transcribed. The environments of `base-c3`: Windows and
+# WSL · Ubuntu connected with no projects, tabs or usage readings; WSL · Arch stopped with no cached snapshot.
+
+[meta]
+source = "docs/mockups/flows-v3.html"
+
+[clock]
+now = "2026-12-13T14:32:00+00:00"
+
+[app]
+env_order = ["native", "wsl:Ubuntu", "wsl:Arch"]
+selected_env = "wsl:Ubuntu"
+selected = {}
+panel_visible = true
+
+[[env]]
+id = "native"
+name = "Windows"
+kind = "native"
+state = "connected"
+proto = "current"
+persistence = "durable"
+conpty = "bundled"
+
+[[env]]
+id = "wsl:Ubuntu"
+name = "WSL · Ubuntu"
+kind = "wsl"
+distro = "Ubuntu"
+state = "connected"
+proto = "current"
+persistence = "durable"
+harnesses_on_path = ["claude", "codex", "omp", "pi"]
+
+[[env]]
+id = "wsl:Arch"
+name = "WSL · Arch"
+kind = "wsl"
+distro = "Arch"
+state = "stopped"

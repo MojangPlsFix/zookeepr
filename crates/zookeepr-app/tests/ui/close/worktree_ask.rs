@@ -31,7 +31,9 @@ fn ac_modal_38_remove_worktree_asks_first() {
             };
             run(&mut t);
             assert!(t.dialog_open());
-            let shot = t.driver.capture();
+            let mut shot = t.driver.capture();
+            // The strip host's frame, not the app's: dumped under its own name.
+            shot.variant = "~strip".into();
             crate::harness::report::shot_rendered(&shot);
             crate::harness::report::attach_shot(&shot);
             // AC-MODAL-27 structure (user 2026-12-15): title, sentence, the branch checkbox, then Cancel,

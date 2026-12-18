@@ -36,6 +36,7 @@ use crate::vm::{
     keymap::PaletteKey,
     new_worktree::Source,
     palette::{Face, Lead, Mode, Outcome, Palette, PaletteItem, Ranked, Span, clip, segments},
+    tabs::TabStatus,
 };
 
 /// `metrics.palette.*`.
@@ -255,6 +256,22 @@ fn lead_icon(asset: Icon) -> impl IntoElement {
     icons::icon(asset, ICON_BOX, theme::MUTED)
 }
 
+/// A `size` px slot holding row `key`'s status glyph (`palette.row.status:<key>`), empty without one.
+fn status_slot(key: &str, status: Option<TabStatus>, size: f32, cx: &mut Context<PaletteView>) -> impl IntoElement {
+    let slot = div().flex().flex_none().items_center().justify_center().size(px(size));
+    let slot = match status {
+        Some(state) => {
+            let id = format!("palette.row.status:{key}");
+            slot.child(ui_id(
+                crate::ui::status::glyph(state, SharedString::from(id.clone()), cx),
+                id,
+            ))
+        }
+        None => slot,
+    };
+    ui_id(slot, format!("palette.row.glyph:{key}"))
+}
+
 fn row(item: &PaletteItem, ranked: &Ranked, selected: bool, cx: &mut Context<PaletteView>) -> impl IntoElement {
     let key = item.id.as_ref();
     let title_color = if selected { theme::FG_STRONG } else { theme::FG };
@@ -317,26 +334,12 @@ fn row(item: &PaletteItem, ranked: &Ranked, selected: bool, cx: &mut Context<Pal
         Lead::Blank => el = el.child(div().flex_none().size(px(ICON_BOX))),
         Lead::Icon(asset) => el = el.child(lead_icon(asset)),
         Lead::Glyph(c) => el = el.child(icons::glyph(c, ICON_BOX, theme::MUTED)),
+        // In the kind slot, so the title lines up with the worktree rows without an agent (`Lead::Blank`).
+        Lead::Status(state) => el = el.child(status_slot(key, Some(state), ICON_BOX, cx)),
         // The status glyph slot (empty without a status, so titles align; AC-STAT-02), then the harness icon.
         Lead::Agent { status, icon } => {
-            let slot = div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .size(px(theme::STATUS_LEAD_SLOT));
-            let slot = match status {
-                Some(state) => {
-                    let id = format!("palette.row.status:{key}");
-                    slot.child(ui_id(
-                        crate::ui::status::glyph(state, SharedString::from(id.clone()), cx),
-                        id,
-                    ))
-                }
-                None => slot,
-            };
             el = el
-                .child(ui_id(slot, format!("palette.row.glyph:{key}")))
+                .child(status_slot(key, status, theme::STATUS_LEAD_SLOT, cx))
                 .child(lead_icon(icon));
         }
     }

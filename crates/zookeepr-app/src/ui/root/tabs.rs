@@ -85,7 +85,7 @@ impl RootView {
         let toggle = !self.squeezed();
         let last_used = self.ui.new_tab_kind();
         let Some(s) = self.session.as_mut() else { return };
-        let mut input = StripInput::new(titlebar::chrome(window));
+        let mut input = StripInput::new(titlebar::chrome(window, cx));
         input.chooser = tabs_vm::chooser_entries(s.env().harnesses());
         input.last_used = last_used;
         input.tabs = terminals

@@ -159,6 +159,43 @@ fn ac_tree_11_hover_reveals_the_row_actions() {
     );
 }
 
+/// AC-TREE-11 on the keyboard cursor row, which shows the actions too (DECISIONS "Hover states and the row menu") but
+/// has no fill: the strip still covers what the row draws beneath it, so fix-pty's `↓1` does not show through `⋯`.
+/// Its pixels equal those of the strip on pty-spike, a cursor row with no counters.
+#[test]
+fn ac_tree_11_the_cursor_rows_actions_cover_its_counters() {
+    case(
+        "ac_tree_11_the_cursor_rows_actions_cover_its_counters",
+        Some("AC-TREE-11"),
+        "c3-keyboard",
+        "probe",
+        || {
+            let mut app = c3_app(Backend::selected(), "ac-tree-11-cursor");
+            app.driver.keys("ctrl-shift-e down");
+            assert_eq!(cursor(&app), Some(RowKey::Worktree(W_FIX.into())));
+            let fix = app.driver.capture();
+            app.driver.keys("down down down");
+            assert_eq!(cursor(&app), Some(RowKey::Worktree(W_SPIKE.into())));
+            let spike = app.driver.capture();
+            if !fix.backend.has_pixels() {
+                return;
+            }
+            let (x0, y0, x1, y1) = fix.device_rect(fix.bounds_of(&actions(W_FIX)));
+            let (sx, sy, sx1, sy1) = spike.device_rect(spike.bounds_of(&actions(W_SPIKE)));
+            assert_eq!((x1 - x0, y1 - y0), (sx1 - sx, sy1 - sy), "same strip size");
+            for y in 0..y1 - y0 {
+                for x in 0..x1 - x0 {
+                    assert_eq!(
+                        fix.pixel(x0 + x, y0 + y),
+                        spike.pixel(sx + x, sy + y),
+                        "({x}, {y}) of the strip: the row shows through"
+                    );
+                }
+            }
+        },
+    );
+}
+
 /// AC-TREE-12: `⋯` opens the palette of that row's actions (those the disconnected root runs), with the cursor on
 /// the row so they act on it; the row's own click does not run.
 #[test]

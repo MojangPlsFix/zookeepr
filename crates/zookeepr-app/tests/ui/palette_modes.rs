@@ -29,7 +29,8 @@ use zookeepr_app::{
         keymap::{Focus, Keymap, Route, dispatch},
         new_worktree::{Branch, Checkout, Command, Source},
         palette::{Mode, Outcome, Palette, Step},
-        tabs::{ChooserEntry, Harness},
+        status::TreeStatus,
+        tabs::{ChooserEntry, Harness, TabStatus},
     },
 };
 use zookeepr_proto::model::{EnvId, EnvPath, Project, ProjectKind, ProjectView, Worktree};
@@ -260,8 +261,13 @@ fn ac_pal_08_09_jump_rows_and_headings() {
                 worktree("w_00000001", ZOOKEEPR, "zookeepr", "main", true),
                 worktree(LOGIN, ZOOKEEPR, "Login rework", "feat/login", false),
             ];
+            // f3-palette's `[working] Login rework`: the tree's roll-up glyph leads the jump row.
+            let status = TreeStatus::new(
+                &worktrees,
+                [("/home/u/src/Login rework", Some(TabStatus::Working), None)],
+            );
             let mut items = actions::command_items(&Keymap::defaults(), &|_| true);
-            items.extend(jump::worktree_items(&projects, &worktrees));
+            items.extend(jump::worktree_items(&projects, &worktrees, &status));
             let mut t = open(Palette::open(Mode::Commands, items), false, no_paths);
             // One kind: no headings (AC-PAL-08).
             t.driver.type_text("previous");
@@ -306,8 +312,9 @@ fn ac_pal_08_09_jump_rows_and_headings() {
             let query = shot.bounds_of("palette.query");
             let gap = metric("list_padding_y") + metric("group_heading_margin_top");
             assert!((heading.y - query.bottom() - gap).abs() < 1.0, "{heading:?} {query:?}");
-            // The jump row: one line, the project as right-aligned end text.
+            // The jump row: one line after its status glyph, the project as right-aligned end text.
             shot.assert_height(&format!("palette.row:{wt}"), metric("row_height"));
+            shot.assert_inside(&format!("palette.row.status:{wt}"), &format!("palette.row:{wt}"));
             let row = shot.bounds_of(&format!("palette.row:{wt}"));
             let end = shot.bounds_of(&format!("palette.row.end:{wt}"));
             assert!(

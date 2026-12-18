@@ -54,19 +54,46 @@ pub fn min_size() -> gpui::Size<Pixels> {
     gpui::size(px(width), px(panel::WINDOW_MIN_HEIGHT))
 }
 
+/// The decorations the UI harness's fixture says the compositor granted (`[window] titlebar`), which GPUI's test
+/// window cannot report: it always answers server-side.
+#[cfg(not(windows))]
+struct GrantedChrome(Chrome);
+
+#[cfg(not(windows))]
+impl gpui::Global for GrantedChrome {}
+
 /// Who draws the frame of `window` now: on Linux whatever the compositor granted, re-read every frame since
 /// it can change at runtime.
-pub fn chrome(window: &Window) -> Chrome {
+pub fn chrome(window: &Window, cx: &App) -> Chrome {
     #[cfg(windows)]
     {
-        let _ = window;
+        let _ = (window, cx);
         Chrome::Windows
     }
     #[cfg(not(windows))]
-    match window.window_decorations() {
-        gpui::Decorations::Server => Chrome::LinuxServer,
-        gpui::Decorations::Client { .. } => Chrome::LinuxClient,
+    {
+        if let Some(GrantedChrome(chrome)) = cx.try_global::<GrantedChrome>() {
+            return *chrome;
+        }
+        match window.window_decorations() {
+            gpui::Decorations::Server => Chrome::LinuxServer,
+            gpui::Decorations::Client { .. } => Chrome::LinuxClient,
+        }
     }
+}
+
+/// Under the UI harness on Linux: the compositor left the decorations to the client (`true`, the fixtures'
+/// default custom titlebar) or drew its own (`s-linux-ssd`). Windows always draws its custom titlebar.
+#[cfg(feature = "ui-test")]
+pub fn set_test_client_decorations(cx: &mut App, client: bool) {
+    #[cfg(not(windows))]
+    cx.set_global(GrantedChrome(if client {
+        Chrome::LinuxClient
+    } else {
+        Chrome::LinuxServer
+    }));
+    #[cfg(windows)]
+    let _ = (cx, client);
 }
 
 /// The platform control area of a strip region: Windows maps it to `HTCAPTION`/`HTMINBUTTON`/`HTMAXBUTTON`/
