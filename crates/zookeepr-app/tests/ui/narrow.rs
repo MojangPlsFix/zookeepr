@@ -50,10 +50,12 @@ fn run(d: &mut Driver, action: &str) {
 }
 
 /// The caption buttons end at the window's right edge, side by side and inside it (with server-side decorations,
-/// which draw none, the strip and its `+` end inside it).
-fn assert_caption_inside(d: &mut Driver, width: f32) {
+/// which draw none, the strip and its `+` end inside it). At a fractional scale the window's edge is its width in
+/// whole device px, and GPUI's layout rounding may leave the buttons one device px short of it.
+fn assert_caption_inside(d: &mut Driver, logical_width: f32) {
     let shot = d.capture();
-    let tol = shot.layout_tolerance();
+    let tol = shot.layout_tolerance() + 1e-3;
+    let width = (logical_width * shot.scale).round() / shot.scale;
     if !chrome(d).caption_buttons() {
         assert!(
             (shot.bounds_of("tabs").right() - width).abs() <= tol,
