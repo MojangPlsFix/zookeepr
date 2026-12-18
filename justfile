@@ -879,6 +879,49 @@ perf *args:
             cargo test --release --locked -p zookeepr-testkit --test perf_m1 -- --ignored --nocapture {{ args }}
     fi
 
+# M5.X5: every row of PLAN's budget table on the release build, written to docs/perf/<date>-<linux|windows>.md and
+# committed per release. The code-property rows (timers, frames: debug test builds on fake time) run first; then
+# `just perf` with PLAN's statistics (3 × 60 s idle windows, 60 s memory settle, max of 5 runs, 30 latency samples)
+# adds the rest of the table. Fails on a failed row; `human-pending` rows need other hardware or hands. Windows: run
+# it there (`ci/win.sh run perf-budget`); ZOOKEEPR_PERF_WSL_DISTRO and ZOOKEEPR_PERF_WARP_APP as for `just perf`.
+[group('test')]
+perf-budget *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    os=linux
+    [[ ${OS:-} == Windows_NT ]] && os=windows
+    mkdir -p target/perf docs/perf
+    report=$PWD/docs/perf/$(date -u +%F)-$os.md
+    code=$PWD/target/perf/code-rows.tsv
+    if [[ $os == windows ]]; then report=$(cygpath -w "$report"); code=$(cygpath -w "$code"); fi
+    : > target/perf/code-rows.tsv
+    # prop IDS METRIC BUDGET LOG TEST…: one code-property row, PASS when LOG shows every TEST (a name prefix) `ok`.
+    prop() {
+        local ids=$1 metric=$2 budget=$3 log=$4 verdict=PASS t
+        shift 4
+        for t in "$@"; do
+            grep -Eq "^test ([^ ]*::)?$t[^ ]* \.\.\. ok$" "$log" || verdict=FAIL
+            ! grep -Eq "^test ([^ ]*::)?$t[^ ]* \.\.\. FAILED$" "$log" || verdict=FAIL
+        done
+        printf '%s\t%s\t%s\t%s\t%s (%s)\n' "$ids" "$verdict" "$metric" "$budget" "$*" "$log" >> target/perf/code-rows.tsv
+    }
+    ui=(ac_perf_01_ ac_perf_05_ perf_app_fixture_idle_quiescent perf_tray_only_zero_windows ac_usage_08_
+        ac_perf_02_ ac_perf_03_ ac_perf_04_ ac_stat_05_ ac_stat_06_)
+    just ui-test "${ui[@]}" > target/perf/code-ui.log 2>&1 || true
+    cargo test --locked -p zookeepr --lib shells_first_then_two_agents_gated > target/perf/code-resume.log 2>&1 || true
+    prop AC-BUD-01 "App: no timer or animation frame while idle, unfocused or tray-only" "0" target/perf/code-ui.log \
+        "${ui[@]:0:4}"
+    prop AC-BUD-03 "App: usage countdowns arm no timer while unfocused, catch up on focus" "0 timers unfocused" \
+        target/perf/code-ui.log ac_usage_08_
+    prop "AC-PERF-02, AC-PERF-03, AC-PERF-04" "Working indicator: turns only while shown, no redraw or app timer" \
+        "≤ 60 presents/s, 0 timers, static under reduced motion" target/perf/code-ui.log "${ui[@]:5}"
+    prop AC-BUD-17 "Auto-resume: at most 2 agent spawns in flight (scheduler)" "≤ 2" target/perf/code-resume.log \
+        shells_first_then_two_agents_gated
+    ZOOKEEPR_PERF_REPORT=$report ZOOKEEPR_PERF_CODE_ROWS=$code \
+        ZOOKEEPR_PERF_IDLE_S=${ZOOKEEPR_PERF_IDLE_S:-60} ZOOKEEPR_PERF_SETTLE_S=${ZOOKEEPR_PERF_SETTLE_S:-60} \
+        ZOOKEEPR_PERF_RUNS=${ZOOKEEPR_PERF_RUNS:-5} ZOOKEEPR_PERF_SAMPLES=${ZOOKEEPR_PERF_SAMPLES:-30} \
+        just perf {{ args }}
+
 # The Windows rows of `just perf` through the `just win` sync (run from WSL; the Windows clone's docs/perf.md gets the
 # block: copy it back). ZOOKEEPR_PERF_WSL_DISTRO (a throwaway distro) and ZOOKEEPR_PERF_WARP_APP add those rows.
 [group('windows')]

@@ -1,14 +1,22 @@
 //! M1.X2 (`just perf`, `#[ignore]`): PLAN's M1 budget rows on release binaries in isolated homes, written into
 //! `docs/perf.md` between the markers of the platform (`linux.rs`, `windows.rs`); over-budget rows then fail.
-//! Knobs: `ZOOKEEPR_PERF_OUT`, `_IDLE_S` (10), `_SETTLE_S` (5), `_SAMPLES` (30), `_PROFILE`, `_BUILD`, and on
-//! Windows `_WARP_APP` (all `ZOOKEEPR_PERF_*`).
+//! M5.X5 (`just perf-budget`, `budget.rs`): with `ZOOKEEPR_PERF_REPORT` set, the same run adds the rows of the rest
+//! of PLAN's table and writes a dated report of every row there instead.
+//! Knobs: `ZOOKEEPR_PERF_OUT`, `_IDLE_S` (10), `_SETTLE_S` (5), `_SAMPLES` (30), `_RUNS` (1), `_REPORT`,
+//! `_CODE_ROWS`, `_PROFILE`, `_BUILD`, and on Windows `_WARP_APP` (all `ZOOKEEPR_PERF_*`).
 
 #![cfg(any(target_os = "linux", windows))]
 
+mod budget;
+mod budget_rows;
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "linux")]
+mod linux_budget;
 #[cfg(windows)]
 mod windows;
+#[cfg(windows)]
+mod windows_budget;
 #[cfg(windows)]
 mod wsl;
 
@@ -45,6 +53,8 @@ enum Verdict {
     Fail,
     /// Recorded, no budget of its own.
     Record,
+    /// Not measurable by this run (other hardware, a camera, a reboot): a person records it (`human-pending`).
+    Pending,
 }
 
 struct Row {
@@ -73,6 +83,10 @@ struct Knobs {
     idle: Duration,
     settle: Duration,
     samples: usize,
+    /// Independent runs of a memory row, whose max is reported (PLAN: 5).
+    runs: usize,
+    /// M5.X5: the dated report to write instead of the `docs/perf.md` block.
+    report: Option<PathBuf>,
 }
 
 impl Knobs {
@@ -86,8 +100,21 @@ impl Knobs {
             idle: Duration::from_secs(num("ZOOKEEPR_PERF_IDLE_S", 10)),
             settle: Duration::from_secs(num("ZOOKEEPR_PERF_SETTLE_S", 5)),
             samples: usize::try_from(num("ZOOKEEPR_PERF_SAMPLES", 30)).must("samples"),
+            runs: usize::try_from(num("ZOOKEEPR_PERF_RUNS", 1).max(1)).must("runs"),
+            report: std::env::var_os("ZOOKEEPR_PERF_REPORT")
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from),
         }
     }
+}
+
+/// The run of `runs` whose private memory (the first of the pair) is highest, and how many runs there were.
+fn max_run(runs: &[(f64, f64)]) -> ((f64, f64), usize) {
+    let worst = runs
+        .iter()
+        .copied()
+        .fold((0.0, 0.0), |a, b| if b.0 > a.0 { b } else { a });
+    (worst, runs.len())
 }
 
 // ---- pure helpers ------------------------------------------------------------------------------------------------
@@ -307,11 +334,7 @@ fn render(title: &str, machine: &[(&str, String)], rows: &[Row], k: &Knobs) -> S
     );
     out += "| Row | Budget | Measured | Result | Method / note |\n|---|---|---|---|---|\n";
     for r in rows {
-        let verdict = match r.verdict {
-            Verdict::Pass => "PASS",
-            Verdict::Fail => "**FAIL**",
-            Verdict::Record => "record",
-        };
+        let verdict = verdict_text(r.verdict);
         let cell = |s: &str| s.replace('|', "\\|").replace('\n', " ");
         out += &format!(
             "| {} | {} | {} | {verdict} | {} |\n",
@@ -322,6 +345,15 @@ fn render(title: &str, machine: &[(&str, String)], rows: &[Row], k: &Knobs) -> S
         );
     }
     out
+}
+
+fn verdict_text(v: Verdict) -> &'static str {
+    match v {
+        Verdict::Pass => "PASS",
+        Verdict::Fail => "**FAIL**",
+        Verdict::Record => "record",
+        Verdict::Pending => "human-pending",
+    }
 }
 
 fn panic_text(err: &(dyn Any + Send)) -> String {
@@ -417,4 +449,10 @@ fn percentiles_are_nearest_rank_and_splice_keeps_the_rest() {
         format!("head\n{b}\nnew\n{e}\nmid\n<!-- b2 -->\nkeep\n<!-- e2 -->\n")
     );
     assert!(splice("no markers", b, e, "x").is_err());
+}
+
+#[test]
+fn max_run_takes_the_highest_private_memory() {
+    assert_eq!(max_run(&[(3.0, 9.0), (5.0, 1.0), (4.0, 20.0)]), ((5.0, 1.0), 3));
+    assert_eq!(max_run(&[(2.5, 7.0)]), ((2.5, 7.0), 1));
 }

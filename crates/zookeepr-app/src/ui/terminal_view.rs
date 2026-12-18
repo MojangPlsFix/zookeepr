@@ -43,6 +43,7 @@ use crate::{
         theme,
     },
     vm::{
+        frame_rate::FrameRate,
         input_hold::{HeldInput, InputHold},
         keymap::Keymap,
         metrics::{CellMetrics, TerminalFont, WheelZoom, ZoomStep},
@@ -113,6 +114,8 @@ pub struct TerminalView {
     origin: Point<Pixels>,
     visible: bool,
     paints: u64,
+    /// The paint rate, logged at debug under `zookeepr::perf::frames` (M5.X5's frame trace).
+    frame_rate: FrameRate,
     /// The left-button selection in progress.
     drag: Option<Drag>,
     /// Buttons pressed into a program that tracks the mouse.
@@ -266,6 +269,7 @@ impl TerminalView {
             origin: Point::default(),
             visible: true,
             paints: 0,
+            frame_rate: FrameRate::default(),
             drag: None,
             held: Vec::new(),
             wheel: 0.0,

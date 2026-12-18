@@ -135,6 +135,38 @@ impl Distro {
             .collect()
     }
 
+    /// AC-BUD-01 for in-distro processes: per pid of `pids`, the threads caught in a timed wait over 10 samples
+    /// 100 ms apart (`/proc/<pid>/task/*/syscall`, see `budget::wait_of`) and how many threads it has.
+    fn timed(&self, pids: &[u32]) -> Vec<(Vec<String>, usize)> {
+        let list: Vec<String> = pids.iter().map(u32::to_string).collect();
+        let script = format!(
+            "for i in 1 2 3 4 5 6 7 8 9 10; do for p in {}; do for t in /proc/$p/task/*; do \
+             printf '%s %s\\t%s\\t%s\\n' \"$i\" \"$p\" \"$(cat $t/comm)\" \"$(cat $t/syscall)\"; done; done; \
+             sleep 0.1; done",
+            list.join(" ")
+        );
+        let out = self.sh(&script, None);
+        pids.iter()
+            .map(|pid| {
+                let mut samples: Vec<Vec<(String, String)>> = vec![Vec::new(); 10];
+                for line in out.lines() {
+                    let f: Vec<&str> = line.splitn(3, '\t').collect();
+                    let Some((i, p)) = f.first().and_then(|h| h.split_once(' ')) else {
+                        continue;
+                    };
+                    let (Ok(i), Some(name), Some(call)) = (i.parse::<usize>(), f.get(1), f.get(2)) else {
+                        continue;
+                    };
+                    if p == pid.to_string() && (1..=10).contains(&i) {
+                        samples[i - 1].push(((*name).to_owned(), (*call).to_owned()));
+                    }
+                }
+                let threads = samples.iter().map(Vec::len).max().unwrap_or(0);
+                (super::budget::timed_threads(&samples), threads)
+            })
+            .collect()
+    }
+
     /// The one in-distro process of `role`.
     fn guest(&self, role: &str) -> Guest {
         let all = self.guests();
@@ -191,11 +223,14 @@ pub(super) fn rows(k: &Knobs, distro: &Distro) -> Vec<Row> {
     alt.extend_from_slice(b"\x1b[H\x1b[0mZKALT");
     distro.put(&format!("{ROOT}/alt.ansi"), &alt);
 
-    let mut rows = guarded("WSL: `cat` 100 MB and attach paint (AC-BUD-12, -11)", || {
+    let mut rows = guarded("WSL: `cat` 100 MB and attach paint (AC-BUD-12, AC-BUD-11)", || {
         throughput_and_paint(k, distro)
     });
     distro.stop_all();
-    rows.extend(guarded("WSL: idle and memory (AC-BUD-02, -09)", || idle(k, distro)));
+    rows.extend(guarded(
+        "WSL: idle and memory (AC-BUD-01, AC-BUD-02, AC-BUD-09)",
+        || idle(k, distro),
+    ));
     distro.stop_all();
     rows.extend(guarded("Product total, native + 1 WSL environment (AC-BUD-10)", || {
         product_total(k, distro, &core)
@@ -337,9 +372,22 @@ fn idle(k: &Knobs, distro: &Distro) -> Vec<Row> {
         k,
         "WSL environment; in-distro: `/proc` context switches through `wsl.exe`; Windows side: `SystemProcessInformation`",
     );
+    let labels = [
+        "In-distro daemon",
+        "In-distro `core connect`",
+        "In-distro `core keepalive`",
+    ];
+    for (label, (timed, threads)) in labels.into_iter().zip(distro.timed(&pids)) {
+        rows.push(super::budget::timed_row(
+            label,
+            &timed,
+            threads,
+            "WSL environment, 4 quiet terminals; `/proc/<pid>/task/*/syscall` through `wsl.exe`, 10 samples 100 ms apart after the idle windows",
+        ));
+    }
     for (role, metric, limit) in [
         ("connect", "In-distro `core connect` memory (AC-BUD-09)", Some(5.0)),
-        ("keepalive", "In-distro `core keepalive` memory (AC-WSL)", Some(5.0)),
+        ("keepalive", "In-distro `core keepalive` memory (AC-BUD-09)", Some(5.0)),
         ("serve", "In-distro daemon memory, 4 quiet terminals", None),
     ] {
         let g = distro.guest(role);

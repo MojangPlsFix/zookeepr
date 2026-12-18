@@ -80,7 +80,7 @@ pub(super) fn sample(pids: &[u32]) -> Vec<(u64, u64, u64)> {
         .collect()
 }
 
-fn path_str(p: &Path) -> String {
+pub(super) fn path_str(p: &Path) -> String {
     p.to_str().must("UTF-8 path").to_owned()
 }
 
@@ -102,7 +102,7 @@ fn emitter(home: &TestHome, bytes: usize, seed: u32, pipe: &str) -> Vec<String> 
 
 /// `cmd.exe /d /c` running `steps` in order: a hold first (so a brief owner attach sizes the terminal before any
 /// output), the steps, then `zk-test-block` with no pipe (the terminal stays open, silent).
-fn cmd_steps(home: &TestHome, pipe: &str, steps: &[String]) -> Vec<String> {
+pub(super) fn cmd_steps(home: &TestHome, pipe: &str, steps: &[String]) -> Vec<String> {
     let emit = path_str(&home.helper("zk-emit"));
     let block = path_str(&home.helper("zk-test-block"));
     let mut line = format!("{emit} --text \\e[0m --hold-at 0 --release {pipe}");
@@ -269,7 +269,8 @@ fn attach_paint(k: &Knobs) -> Vec<Row> {
     ]
 }
 
-fn daemon_memory(k: &Knobs) -> Vec<Row> {
+/// One run of the daemon rows: the daemon with 0, 1 and 4 terminals at full scrollback, then the bridge.
+fn daemon_memory_run(k: &Knobs) -> (Vec<(f64, f64)>, (f64, f64)) {
     let inst = Instance::builder().test_name("perf_rss").build();
     let mut app = TestApp::connect(&inst);
     let daemon = inst.daemon().pid;
@@ -288,11 +289,19 @@ fn daemon_memory(k: &Knobs) -> Vec<Row> {
             taken.push(memory(daemon));
         }
     }
-    let bridge = memory(app.pid());
+    (taken, memory(app.pid()))
+}
+
+fn daemon_memory(k: &Knobs) -> Vec<Row> {
+    let runs: Vec<_> = (0..k.runs).map(|_| daemon_memory_run(k)).collect();
+    let show = |(m, n): ((f64, f64), usize)| format!("{}; max of {n} run(s)", show_memory(m));
+    let col = |i: usize| max_run(&runs.iter().map(|r| r.0[i]).collect::<Vec<_>>());
+    let bridge = max_run(&runs.iter().map(|r| r.1).collect::<Vec<_>>());
     let mut rows: Vec<Row> = [(0, 15.0), (1, 25.0), (4, 55.0)]
         .into_iter()
-        .zip(&taken)
-        .map(|((n, limit), &m)| {
+        .enumerate()
+        .map(|(i, (n, limit))| {
+            let m = col(i);
             row(
                 &match n {
                     0 => "Daemon memory, no terminal (AC-BUD-08)".to_owned(),
@@ -300,8 +309,8 @@ fn daemon_memory(k: &Knobs) -> Vec<Row> {
                     _ => format!("Daemon memory, {n} terminals at full scrollback (AC-BUD-08)"),
                 },
                 &format!("≤ {limit:.0} MB"),
-                show_memory(m),
-                gate(m.0 <= limit),
+                show(m),
+                gate(m.0.0 <= limit),
                 "gated on PrivateUsage (private memory, D25a); the per-terminal ConPTY hosts are their own processes",
             )
         })
@@ -309,8 +318,8 @@ fn daemon_memory(k: &Knobs) -> Vec<Row> {
     rows.push(row(
         "Bridge `core connect` memory (AC-BUD-09)",
         "≤ 5 MB",
-        show_memory(bridge),
-        gate(bridge.0 <= 5.0),
+        show(bridge),
+        gate(bridge.0.0 <= 5.0),
         "after carrying the paints of the 4 terminals",
     ));
     rows
@@ -329,6 +338,7 @@ pub(super) fn launch_app(home: &TestHome, args: &[&str]) -> Child {
     let child = home
         .command(exe)
         .args(args)
+        .env("ZOOKEEPR_LOG", super::budget::LOG_FILTER)
         .stdout(Stdio::null())
         .stderr(stderr)
         .spawn()
@@ -680,11 +690,11 @@ fn perf_m1_windows() {
     let facts = machine(&workspace_root());
     let mut rows = guarded("`cat` 100 MB (AC-BUD-12)", throughput);
     rows.extend(guarded("Attach paint (AC-BUD-11)", || attach_paint(&k)));
-    rows.extend(guarded("Daemon and bridge memory (AC-BUD-08, -09)", || {
+    rows.extend(guarded("Daemon and bridge memory (AC-BUD-08, AC-BUD-09)", || {
         daemon_memory(&k)
     }));
     rows.extend(guarded(
-        "First frame, idle and app memory (AC-BUD-04, -02, -05)",
+        "First frame, idle and app memory (AC-BUD-04, AC-BUD-02, AC-BUD-05)",
         || app_rows(&k, None, ""),
     ));
     match std::env::var_os("ZOOKEEPR_PERF_WARP_APP").filter(|v| !v.is_empty()) {
@@ -699,9 +709,10 @@ fn perf_m1_windows() {
             "GPUI 0.3.0 has no WARP switch; see How the Windows rows are measured",
         )),
     }
-    match std::env::var("ZOOKEEPR_PERF_WSL_DISTRO").ok().filter(|v| !v.is_empty()) {
+    let distro = std::env::var("ZOOKEEPR_PERF_WSL_DISTRO").ok().filter(|v| !v.is_empty());
+    match distro.as_deref() {
         Some(name) => rows.extend(guarded("WSL rows", || {
-            super::wsl::rows(&k, &super::wsl::Distro::new(&name))
+            super::wsl::rows(&k, &super::wsl::Distro::new(name))
         })),
         None => rows.push(row(
             "WSL rows",
@@ -711,5 +722,12 @@ fn perf_m1_windows() {
             "the run pipes a core into the distro and ends every `zookeepr` process in it",
         )),
     }
-    publish(BEGIN, END, &render("Windows", &facts, &rows, &k), &rows);
+    match k.report.clone() {
+        Some(report) => {
+            rows.extend(super::windows_budget::rows(&k));
+            let pending = super::windows_budget::pending(distro.is_some());
+            super::budget::write_report(&report, "Windows", &facts, rows, pending, &k);
+        }
+        None => publish(BEGIN, END, &render("Windows", &facts, &rows, &k), &rows),
+    }
 }
