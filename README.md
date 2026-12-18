@@ -6,6 +6,12 @@ A minimal, OLED-black terminal multiplexer for coding agents (Claude Code, Codex
 - **Agents can drive it.** The `zookeepr` command inside a terminal lists projects, starts agents in new worktrees, sends them input and waits for them to finish a turn.
 - **Private by default.** Only your own user can reach your terminals, and what is saved to disk is settings and the list of terminals, never screen contents (see [`docs/security.md`](docs/security.md)).
 
+![zookeepr at 1280 × 800: the environment rail, the panel with Attention, Projects and Agents, the tab strip and an agent's terminal](docs/screenshots/zookeepr-1280.png)
+
+At 900 × 700 with the panel hidden (`Ctrl+Shift+B`):
+
+![zookeepr at 900 × 700 with the panel hidden: the rail, the worktree label in the tab strip and the terminal](docs/screenshots/zookeepr-900.png)
+
 **Status: alpha.** Expect rough edges and breaking changes between releases. Terminal emulation is [libghostty-vt](https://github.com/ghostty-org/ghostty); the interface is [GPUI](https://www.gpui.rs/). Inspired by [Herdr](https://github.com/herdrdev/herdr-app) and [Orca](https://github.com/stablyai/orca).
 
 ## Install
