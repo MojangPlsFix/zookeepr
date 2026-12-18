@@ -854,6 +854,8 @@ These run from the Windows side (`crates/zookeepr-testkit/tests/e2e_wsl.rs`) aga
 | E2E-03, E2E-04, E2E-14, E2E-15 (WSL variants) | `e2e_03_wsl_close_reopen_full`, `e2e_04_wsl_crash_resume_full`, `e2e_14_wsl_flood_full` (10 MB at `pr` scale), `e2e_15_wsl_attention_full` | — |
 | INT-13 real-WSL legs | `int_wsl_deploy` with `ZOOKEEPR_TEST_WSL_DISTRO` | — |
 
+WSL1 is a CI vehicle, not a product platform (D3 supports WSL2): it has no WSL2 VM, every start of a distro gets a new kernel boot id (a terminated distro restarts as `reboot`, E2E-22), and a keeper launched from a bridge's session runs in that session, so it dies with the app and the distro with its last `wsl.exe`. The `wsl` tests that kill or relaunch the app therefore keep the distro running with a `wsl.exe` of their own; the keeper's survival is the `wsl2` tests'.
+
 **Manual criteria.** Some criteria are `wsl (manual)` because real WSL idle timeouts cannot be injected. The journeys run them as **automated prechecks** with named observation windows. A precheck failure fails the nightly. A pass does **not** change the criterion's status: it stays `human-pending` until the M5.X4 checklist records human evidence (ACCEPTANCE §Result classes).
 
 #### E2E-20 · Deploy, bridge, mixed environments
