@@ -21,7 +21,7 @@ use gpui::{
 use zookeepr_app::ui::test_ids::UiIds;
 
 use super::{
-    render::{Driver, Shot},
+    render::{Driver, Lease, Shot},
     spec::{Rgb, Spec},
 };
 
@@ -70,9 +70,9 @@ struct Log {
     glyph_colors: Vec<Rgb>,
 }
 
-/// A recording `PlatformTextSystem` (TEST-PLAN §3.8 `RecordingTextSystem`).
+/// A recording `PlatformTextSystem` (TEST-PLAN §3.8 `RecordingTextSystem`) over its context's leased one.
 pub struct Recorder {
-    inner: Arc<dyn PlatformTextSystem>,
+    inner: Lease,
     log: Mutex<Log>,
 }
 
@@ -82,7 +82,7 @@ pub struct TextLog(pub Arc<Recorder>);
 impl Global for TextLog {}
 
 impl Recorder {
-    pub fn new(inner: Arc<dyn PlatformTextSystem>) -> Recorder {
+    pub fn new(inner: Lease) -> Recorder {
         Recorder {
             inner,
             log: Mutex::default(),
@@ -98,6 +98,7 @@ impl Recorder {
     /// The dump of what was recorded since the last [`Recorder::clear`].
     fn dump(&self) -> TextDump {
         let log = lock(&self.log);
+        let resolved = self.inner.fonts();
         let terminal = Spec::get().type_.terminal_size;
         let mono = Spec::get().type_.mono.clone();
         let mut runs = Vec::new();
@@ -121,10 +122,11 @@ impl Recorder {
                 // Every descriptor gets its own id, but a shaped run names one id per face (cosmic-text the first
                 // loaded, DirectWrite the last): Geist 500 with `tnum` (rail numbers) and without share a face. So a
                 // glyph is the requested face's own when the id it was drawn from resolves the same family, weight
-                // and style; an id no descriptor resolved to is a fallback face.
+                // and style; an id no descriptor resolved to is a fallback face. The text system outlives the context
+                // (a `Kit`), so the face's id may be one an earlier context resolved.
                 let same_face = |drawn: FontId| {
                     drawn == id
-                        || log.fonts.get(&drawn).is_some_and(|drawn| {
+                        || resolved.get(&drawn).is_some_and(|drawn| {
                             drawn.iter().any(|d| {
                                 fonts
                                     .iter()
@@ -207,6 +209,12 @@ impl PlatformTextSystem for Recorder {
         let id = self.inner.font_id(descriptor)?;
         let mut log = lock(&self.log);
         let known = log.fonts.entry(id).or_default();
+        if !known.contains(descriptor) {
+            known.push(descriptor.clone());
+        }
+        drop(log);
+        let mut resolved = self.inner.fonts();
+        let known = resolved.entry(id).or_default();
         if !known.contains(descriptor) {
             known.push(descriptor.clone());
         }

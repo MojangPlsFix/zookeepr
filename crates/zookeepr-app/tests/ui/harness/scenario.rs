@@ -337,6 +337,17 @@ impl Scenario {
         true
     }
 
+    /// The shot of this scenario if a case already rendered it, without rendering one.
+    pub fn cached(&self) -> Option<Arc<Shot>> {
+        let shot = SHOTS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&self.cache_key())
+            .cloned()?;
+        super::report::attach_shot(&shot);
+        Some(shot)
+    }
+
     /// Renders (or reuses) the shot of this scenario.
     pub fn render(self) -> Arc<Shot> {
         let key = self.cache_key();

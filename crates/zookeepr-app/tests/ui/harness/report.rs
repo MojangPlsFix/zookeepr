@@ -67,7 +67,7 @@ fn with_case(f: impl FnOnce(&mut CaseState)) {
 
 /// Runs `f` outside the case's time budget (TEST-PLAN §8): only for one-time setup every case of the process
 /// shares (a data base's FakeCore, seeded and started once) and for waiting while another case holds a shared
-/// resource (the one connected app at a time). The case's own work stays timed.
+/// resource (a FakeCore's one connected app, a real core's turn). The case's own work stays timed.
 pub fn untimed<T>(f: impl FnOnce() -> T) -> T {
     let start = Instant::now();
     let out = f();
