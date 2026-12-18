@@ -108,20 +108,41 @@ impl Driver {
     }
 
     /// A left click at logical point `(x, y)`.
-    pub fn click_at(&mut self, (x, y): (f32, f32)) -> &mut Self {
+    pub fn click_at(&mut self, at: (f32, f32)) -> &mut Self {
+        self.press_at(at, MouseButton::Left)
+    }
+
+    /// A right click at the centre of `id`.
+    pub fn right_click(&mut self, id: &str) -> &mut Self {
+        let at = self.bounds_now(id).center();
+        self.press_at(at, MouseButton::Right)
+    }
+
+    /// The pointer moves to logical point `(x, y)`, then `button` goes down and up there.
+    fn press_at(&mut self, (x, y): (f32, f32), button: MouseButton) -> &mut Self {
         let position = Point { x: px(x), y: px(y) };
         self.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
             position,
             ..Default::default()
         }));
+        self.down_up(position, button)
+    }
+
+    /// A left click at logical point `(x, y)` with no pointer move before it, as the first click into a window
+    /// that was not active, or one under a pointer that stood still while the frame below it changed.
+    pub fn click_still(&mut self, (x, y): (f32, f32)) -> &mut Self {
+        self.down_up(Point { x: px(x), y: px(y) }, MouseButton::Left)
+    }
+
+    fn down_up(&mut self, position: Point<gpui::Pixels>, button: MouseButton) -> &mut Self {
         self.dispatch(PlatformInput::MouseDown(MouseDownEvent {
-            button: MouseButton::Left,
+            button,
             position,
             click_count: 1,
             ..Default::default()
         }));
         self.dispatch(PlatformInput::MouseUp(MouseUpEvent {
-            button: MouseButton::Left,
+            button,
             position,
             click_count: 1,
             ..Default::default()

@@ -8,7 +8,7 @@ is tested. Criteria: `docs/ui/ACCEPTANCE.md` §A11Y, §KEY, §STAT.
 - **Everything is reachable by keyboard** (AC-A11Y-04, AC-A11Y-06). Outside the terminal, `Tab` and `Shift+Tab`
   walk the chrome focus stops in the order of `docs/ui/FIXTURES.md` §7.2.1: rail buttons → hide panel → filter →
   Attention → tree → Agents → tab strip → `+` → caption buttons → back to the rail. Each list (Attention, tree,
-  Agents, tab strip) is one stop; arrows, `Home` and `End` move inside it, `Enter` (and `Space` on buttons)
+  Agents, tab strip) is one stop; the terminal zoom label (shown while the zoom is not 100 %) is a stop between `+` and the caption buttons; arrows, `Home` and `End` move inside it, `Enter` (and `Space` on buttons)
   activates. The terminal keeps `Tab` for the program running in it; chrome focus is entered with a chord
   (`Ctrl+Shift+E` tree, `Ctrl+Shift+A` agents, `Ctrl+Shift+F` filter, `Ctrl+Shift+P` palette).
 - The palette, the Edit modal, confirmation dialogs and the Agent skills page walk their own stops.
@@ -18,7 +18,8 @@ is tested. Criteria: `docs/ui/ACCEPTANCE.md` §A11Y, §KEY, §STAT.
   the palette row `Add project…`. Row actions (`+`, `⋯`) on hover have palette equivalents.
 - **Focus ring**: every focused control shows one 1 px ring (AC-A11Y-04/05): rows, cells and icon buttons an
   inset `muted` outline, inputs their `fg` hairline, text buttons an `fg_strong` border. The ring shows after
-  keyboard input only (a click focuses without a ring, R3).
+  keyboard input only (a click focuses without a ring, R3). A click on a tab, `+` or a caption button leaves focus
+  where it was, so the terminal keeps its keys and an overlay opened by a click returns focus to the terminal.
 
 ## Contrast
 
@@ -60,7 +61,8 @@ assistive technology, an image node named by the state (`Blocked`, `Working`, �
 
 - Terminal zoom `Ctrl+=`/`Ctrl++`, `Ctrl+-`, `Ctrl+0`, `Ctrl+wheel` and the palette rows `Zoom: N %`; UI zoom from
   the palette rows `UI zoom: N %` (rail, panel and tab strip text). Both persist in `ui.json` (AC-A11Y-09,
-  `tests/ui/zoom.rs`).
+  `tests/ui/zoom.rs`). While the terminal zoom is not 100 %, the strip's label shows the level and resets it, and
+  a pill `Zoom N%` shows after each change (AC-TABS-26, AC-TERM-12).
 - Reduced motion: `ui.reduce_motion = true` or the OS setting stops the spinner, the only animation (AC-STAT-07).
   GPUI reads no OS setting itself; the app does (`motion_sys.rs`).
 
@@ -73,6 +75,7 @@ NVDA), AT-SPI on Linux (Orca). zookeepr gives its controls roles and names:
 |---|---|---|
 | Rail buttons, `+`, caption buttons, hide panel, usage refresh | Button | tooltip text; its chord as keyboard shortcut |
 | Tabs | Tab (selected = active) | title |
+| Terminal zoom label | Button | `Zoom N%` (its value); description `Reset zoom`; shortcut `Ctrl+0` |
 | Tree rows | TreeItem (level, expanded, selected) | project, group or worktree name |
 | Attention and Agents rows | Button / ListItem | `Open <worktree> · <harness>`; the agent message as description |
 | Palette rows | ListBoxOption (selected) | row title; detail as description; chord as shortcut |

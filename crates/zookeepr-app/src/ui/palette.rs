@@ -22,6 +22,8 @@ use gpui::{
 };
 
 use crate::icons::Icon;
+use crate::ui::motion::{OverlaySlide, Slides};
+use crate::ui::scrollbar::scrollbar;
 use crate::ui::{
     fonts::{mono_font, ui_font},
     icons,
@@ -87,9 +89,17 @@ pub struct PaletteView {
     scroll: ScrollHandle,
     /// The selection the list last scrolled into view, so a wheel scroll is not undone by the next render.
     scrolled_to: Option<usize>,
+    /// The open slide when the palette opened over nothing, and the close slide.
+    slides: OverlaySlide,
 }
 
 impl EventEmitter<PaletteEvent> for PaletteView {}
+
+impl Slides for PaletteView {
+    fn slides(&mut self) -> &mut OverlaySlide {
+        &mut self.slides
+    }
+}
 
 impl PaletteView {
     /// Builds the overlay; the host focuses [`Focusable::focus_handle`] (the query) after opening, and calls
@@ -108,7 +118,13 @@ impl PaletteView {
             input,
             scroll: ScrollHandle::new(),
             scrolled_to: None,
+            slides: OverlaySlide::default(),
         }
+    }
+
+    /// The palette opened over nothing: it slides in (a step replacing an open palette does not).
+    pub fn slide_in(&mut self, cx: &mut Context<Self>) {
+        self.slides.open(cx);
     }
 
     pub fn palette(&self) -> &Palette {
@@ -348,6 +364,8 @@ fn row(item: &PaletteItem, ranked: &Ranked, selected: bool, cx: &mut Context<Pal
     let clicked = key.to_owned();
     let el = el
         .id(SharedString::from(id.clone()))
+        // R2 on the other rows; the selected row keeps its fill.
+        .when(!selected, |d| d.hover(|s| s.bg(theme::FILL_HOVER)))
         .role(Role::ListBoxOption)
         .aria_label(SharedString::from(item.title.to_string()))
         .when_some(item.detail.as_ref(), |d, detail| {
@@ -472,6 +490,7 @@ impl Render for PaletteView {
         });
 
         let panel = div()
+            .relative()
             .flex()
             .flex_col()
             .max_h_full()
@@ -486,24 +505,28 @@ impl Render for PaletteView {
             .occlude()
             .child(ui_id(query, "palette.query"))
             .children(error)
-            .children(list);
+            .children(list)
+            .child(scrollbar("palette.scrollbar", &self.scroll));
+        let panel = self.slides.place(panel, cx);
 
         div()
             .absolute()
             .inset_0()
-            .child(ui_id(
-                div()
-                    .id("palette.scrim")
-                    .absolute()
-                    .inset_0()
-                    .bg(theme::SCRIM.alpha(theme::SCRIM_OPACITY))
-                    .occlude()
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        let mode = this.palette.mode().clone();
-                        cx.emit(PaletteEvent::Clicked(mode, Outcome::Close));
-                    })),
-                "palette.scrim",
-            ))
+            .children(
+                self.slides.scrim(ui_id(
+                    div()
+                        .id("palette.scrim")
+                        .absolute()
+                        .inset_0()
+                        .bg(theme::SCRIM.alpha(theme::SCRIM_OPACITY))
+                        .occlude()
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            let mode = this.palette.mode().clone();
+                            cx.emit(PaletteEvent::Clicked(mode, Outcome::Close));
+                        })),
+                    "palette.scrim",
+                )),
+            )
             .child(
                 // `TOP` from the top, and as much clear below: the box never runs past the window.
                 div()

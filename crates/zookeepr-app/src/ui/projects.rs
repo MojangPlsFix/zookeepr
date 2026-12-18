@@ -6,8 +6,9 @@
 //! projects and groups read chevron · icon · name, worktrees glyph slot · name · branch (aliased only) · counters
 //! (AC-TREE-02, AC-TREE-04). The current worktree is filled `fill_selected` with its name `fg_strong` (R1), hover
 //! fills `fill_hover` (R2), and the keyboard cursor is a 1 px inset `muted` outline drawn only while the tree has
-//! keyboard focus from the keyboard (R3); no bars, no tinted blocks. The hovered row shows its actions right-aligned
-//! over its end (`+` new worktree in its project, `⋯` its palette actions; R2, AC-TREE-11/12), and the header its
+//! keyboard focus from the keyboard (R3); no bars, no tinted blocks. The hovered row and the keyboard cursor row show
+//! their actions right-aligned over their end (`+` new worktree in its project, `⋯` its palette actions, also opened by
+//! a right-click on the row; R2, AC-TREE-11/12, DECISIONS 2026-12-16 hover states), and the header its
 //! `+` (Add project) while hovered or keyboard-focused (R9, AC-PANEL-16). Text sizes and row heights follow the UI zoom
 //! ([`UiZoom`]); widths, indents and icons do not. It emits [`ProjectsEvent`]s; the root view decides what they
 //! do. What a key or click does to the tree is decided in `vm/tree.rs`. A tree drawn from an environment's cached
@@ -17,11 +18,12 @@ use std::ops::Range;
 
 use gpui::{
     AnyElement, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable as _, FontWeight,
-    HighlightStyle, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, Role,
-    ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _, StyledText, UniformListScrollHandle,
-    Window, div, img, prelude::FluentBuilder as _, px, uniform_list,
+    HighlightStyle, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
+    ParentElement as _, Render, Role, ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _,
+    StyledText, UniformListScrollHandle, Window, div, img, prelude::FluentBuilder as _, px, uniform_list,
 };
 
+use crate::ui::scrollbar::scrollbar;
 use crate::{
     icons::Icon,
     ui::{
@@ -532,11 +534,17 @@ impl ProjectsView {
             }
         };
         let click = row.key.clone();
+        let menu = row.key.clone();
         let hover = row.key.clone();
         let body = body
-            .when(state.hovered, |d| d.child(self.actions(&key, &row.key, state, cx)))
+            .child(self.actions(&key, &row.key, state, cx))
             .when_some(state.outline(), |d, ink| d.child(outline(ink)))
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.clicked(&click, window, cx)))
+            // A right-click opens the `⋯` menu, as on any desktop list.
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, _: &MouseDownEvent, _, cx| this.row_action(&menu, true, cx)),
+            )
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                 if this.tree.hover(&hover, *hovered) {
                     cx.notify();
@@ -546,42 +554,63 @@ impl ProjectsView {
     }
 
     /// R2's row actions, right-aligned over the row's end on its own fill (they cover the counters while shown):
-    /// `+` then `⋯`, `muted` `icon_small` glyphs in `lead` squares `lead_margin` apart.
-    fn actions(&self, ui_key: &str, key: &RowKey, state: RowState, cx: &mut Context<Self>) -> impl IntoElement {
-        let button = |id: String, c: Icon, more: bool, cx: &mut Context<Self>| {
+    /// `+` then `⋯`, `muted` `icon_small` glyphs in `lead` squares `lead_margin` apart. Each glyph's click target
+    /// is the full row height and reaches half way into the margin between them; the `⋯` target runs on through
+    /// `padding_right` to the row's end (30 px), so the targets tile the strip and no click on it folds the row.
+    /// They have no hover state of their own: moving within a row repaints nothing (AC-PERF-08). The targets are laid
+    /// out on every row, drawn or not, so a click there acts by where it lands, not by a hover an earlier pointer move
+    /// left: a first click with no move before it (the window just activated, a menu just closed over the row) opens
+    /// the menu too.
+    fn actions(&self, ui_key: &str, key: &RowKey, state: RowState, cx: &mut Context<Self>) -> AnyElement {
+        let shown = state.hovered || state.cursor;
+        let button = |part: &str, c: Icon, more: bool, (left, right): (f32, f32), cx: &mut Context<Self>| {
             let key = key.clone();
-            ui_id(
-                div()
-                    .id(SharedString::from(id.clone()))
-                    .w(px(LEAD))
-                    .h(px(LEAD))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(icons::icon(c, ICON_SMALL, theme::MUTED))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.row_action(&key, more, cx))),
-                id,
-            )
-        };
-        let add = button(format!("panel.tree.row.actions.add:{ui_key}"), Icon::Add, false, cx);
-        let more = button(format!("panel.tree.row.actions.more:{ui_key}"), Icon::More, true, cx);
-        ui_id(
-            div()
-                .absolute()
-                .top_0()
-                .right_0()
+            let hit = format!("panel.tree.row.actions.{part}.hit:{ui_key}");
+            let target = div()
+                .id(SharedString::from(hit.clone()))
                 .h_full()
-                .pl(px(LEAD_MARGIN))
-                .pr(px(PADDING_RIGHT))
+                .pl(px(left))
+                .pr(px(right))
+                .flex_none()
                 .flex()
                 .items_center()
-                .gap(px(LEAD_MARGIN))
-                .when_some(state.fill(), |d, fill| d.bg(fill))
-                .child(add)
-                .child(more),
-            format!("panel.tree.row.actions:{ui_key}"),
-        )
+                .child({
+                    let square = div().w(px(LEAD)).h(px(LEAD));
+                    if shown {
+                        let glyph = square.flex().items_center().justify_center().child(icons::icon(
+                            c,
+                            ICON_SMALL,
+                            theme::MUTED,
+                        ));
+                        ui_id(glyph, format!("panel.tree.row.actions.{part}:{ui_key}")).into_any_element()
+                    } else {
+                        square.into_any_element()
+                    }
+                })
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.row_action(&key, more, cx)));
+            if shown {
+                ui_id(target, hit).into_any_element()
+            } else {
+                target.into_any_element()
+            }
+        };
+        let half = LEAD_MARGIN / 2.0;
+        let add = button("add", Icon::Add, false, (LEAD_MARGIN, half), cx);
+        let more = button("more", Icon::More, true, (half, PADDING_RIGHT), cx);
+        let strip = div()
+            .absolute()
+            .top_0()
+            .right_0()
+            .h_full()
+            .flex()
+            .when(shown, |d| d.when_some(state.fill(), |d, fill| d.bg(fill)))
+            .child(add)
+            .child(more);
+        if shown {
+            ui_id(strip, format!("panel.tree.row.actions:{ui_key}")).into_any_element()
+        } else {
+            strip.into_any_element()
+        }
     }
 
     /// R16: the reason as one muted line and the one text action, in the order f3-empty draws them.
@@ -689,7 +718,8 @@ impl Render for ProjectsView {
                     .min_h_0()
                     .flex()
                     .flex_col()
-                    .child(list),
+                    .child(list)
+                    .child(scrollbar("panel.tree.scrollbar", &self.scroll.0.borrow().base_handle)),
                 "panel.tree.list",
             ));
         }

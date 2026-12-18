@@ -216,8 +216,8 @@ shot.golden("c3-filter", Tol::from_spec(&spec));
 - `FakeClock` starts at the scenario instant. The harness method `s.advance(d)` moves both clocks together, so app timers fire exactly when their deadline passes and age strings change at the same moment:
   - `FakeClock += d`;
   - `cx.advance_clock(d)` on the `TestDispatcher`.
-- `AppTimers` is the only way app code arms a timer, an animation frame request or a periodic tick. Under `ui-test` it counts: `armed`, `fired`, `active_now`, and per-purpose counts (`spinner`, `age_tick`, `usage_countdown`, `reconnect`, `toast_rate_limit`, …).
-- The spinner frame index comes from the clock, not from counting ticks: `step = (monotonic_ms / (1000 / spec.motion.spinner_fps)) % spec.motion.spinner_steps`. A capture at a given instant is therefore exact.
+- `AppTimers` is the only way app code arms a timer, an animation frame request or a periodic tick. Under `ui-test` it counts: `armed`, `fired`, `active_now`, and per-purpose counts (`age_tick`, `usage_countdown`, `reconnect`, `toast_rate_limit`, …).
+- The spinner has no timer (DECISIONS 2026-12-17): GPUI paints the working arc once as an animated sprite (`Svg::with_timed_transformation`) and turns it on its own animation clock before each present. The harness cannot advance that pose (it is private to GPUI), so a capture shows the arc at `motion.spinner_static_deg`; tests read the frame's animated sprites from the scene the renderer receives (`GlyphSprite::animated`) and compare the app's turn with the spec's.
 
 ### 2.5 Rendering backends
 
@@ -299,7 +299,7 @@ Grammar: `<region>.<part>[.<sub>…][:<key>]`, lower-case ASCII, `.` between par
 - **`probe_glyph(id, codepoint, token)`.** The icon or status glyph in its box.
   - Ink colour by the `probe_text` fit.
   - The ink mask matches a reference raster of that icon's SVG asset (`[icons]`, the outline of that codepoint) at the same size: IoU ≥ 0.9.
-  - The spinner checks rotation step k by IoU against the 8 reference rotations.
+  - The spinner checks that the arc's ink stays on its ring inside the box at each 15° pose of a test view.
 
 ### 3.2 `scan`
 
@@ -370,15 +370,15 @@ Grammar: `<region>.<part>[.<sub>…][:<key>]`, lower-case ASCII, `.` between par
 
 ### 3.7 `perf`
 
-`PerfCounters` come from `AppTimers`, a root-view render counter, a spinner paint counter, and FakeCore/transport wakeup counts. Standard assertions:
+`PerfCounters` come from `AppTimers`, a root-view render counter, the frame's animated sprites, and FakeCore/transport wakeup counts. Standard assertions:
 - **Idle with no app-owned timers.** `idle_quiescent(s)` in `s-unfocused` and `s-tray-only`:
   - after `run_until_parked()`, `AppTimers.active_now == 0` and `advance_clock_to_next_timer()` returns `false`;
   - advancing 60 s of fake time produces 0 renders.
-- **Spinner rate.** `spinner_fps(s, 10 s)`: with a working agent visible in the focused window, spinner repaints over 10 simulated seconds equal `spec.motion.spinner_fps × 10` (±1). With `reduce_motion`, unfocused, minimized or hidden: 0 repaints and 0 spinner timers.
+- **Spinner cost.** With a working agent visible in a shown window, focused or not, the working arcs are the frame's only animated sprites, presented at most `spec.motion.spinner_fps` times a second, and 2 s of fake time bring 0 root redraws and 0 timer fires. With `reduce_motion`, minimized, hidden or no working glyph on screen: no animated sprite.
 - **Focused ticks only.** The age tick runs at 60 s only while focused (M3.U1, M5.U2). The usage countdown runs only while visible and focused (PLAN §Usage).
 - **First frame.** The first frame the app renders is all `bg` (`probe` on the whole image, `s-first-frame`, captured before FakeCore sends the snapshot). The harness renders offscreen (`render_to_image` does not present), so presentation and its timing are `bench` checks (§3.9, AC-BUD-04).
 - **Window close (tray-only).** After the close step, the app's resource counters (seam 9) read 0 windows, 0 renderer handles and 0 atlases, and FakeCore events still reach the handler. GPU device destruction is not observable with the fake platform; it is the `bench` trace of AC-BUD-05.
-- **Animation captures.** AC-STAT-06/15 capture at +0, +62, +125, +250, +333, +500, +750, +1000, +1500 and +2000 ms: off-period offsets catch any animation whose period divides 1 s, and `AppTimers` per-purpose counts must show no armed purpose other than `spinner`.
+- **Animation captures.** AC-STAT-06/15 capture at +0, +62, +125, +250, +333, +500, +750, +1000, +1500 and +2000 ms: off-period offsets catch any animation whose period divides 1 s; the only animated sprites are status glyph arcs, and no timer fires within the 2 s.
 - **Budget.** Every `perf` test advances fake time only; 180 s of fake time costs no wall time. A `perf` test never measures real time, RSS or presentation.
 
 ### 3.8 `text`

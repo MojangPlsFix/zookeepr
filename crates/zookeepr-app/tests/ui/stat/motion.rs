@@ -1,11 +1,13 @@
-//! The spinner is the only animation (AC-STAT-06) and a terminal's glyph changes at most
+//! The spinner is the only animation and keeps turning (AC-STAT-05/06) and a terminal's glyph changes at most
 //! `motion.status_coalesce_hz` times a second (AC-STAT-13).
 
 use std::{cell::Cell, rc::Rc, time::Duration};
 
-use gpui::App;
+use gpui::{App, AppContext as _, IntoElement, ParentElement as _, Render, Styled as _, Transformation, div, radians};
 use zookeepr_app::{
     conn::Item,
+    icons::Icon,
+    ui::{icons::turned, status::Spinner, test_ids::ui_id, theme},
     vm::{status::shown, tabs::TabStatus},
 };
 use zookeepr_proto::{
@@ -14,13 +16,14 @@ use zookeepr_proto::{
     msg::{DaemonMsg, Event, EventBody},
 };
 
-use super::{align, crop, focus, glyphs::glyph_ids, spinner, spinner_steps, token, working_glyph};
+use super::{assert_no_redraws, focus, glyphs::glyph_ids, token, turning_arcs};
 use crate::{
     harness::{
         Scenario, Spec, case,
-        fake_core::real_id,
+        fake_core::{real_id, settle},
         ids::Rect,
-        render::{Driver, Shot},
+        render::{Backend, Driver, Shot, new_context},
+        scenario::Fixture,
         spec::Rgb,
     },
     tree::root_of,
@@ -93,54 +96,35 @@ fn differs_outside(a: &Shot, b: &Shot, masks: &[Rect]) -> Option<(usize, usize)>
     None
 }
 
-fn executor_now(d: &mut Driver) -> std::time::Instant {
-    d.cx.update(|cx| cx.background_executor().now())
-}
-
-/// With no events, every timer that fires within two seconds is the spinner's (AC-STAT-06's `AppTimers` check: the
-/// app arms its timers on the executor, so a timer of any other purpose would fire without a spinner step).
+/// With no events nothing but the working arcs moves, and they need no app timer or redraw (AC-STAT-06's
+/// `AppTimers` check: the app arms its timers on the executor, so any other animation would fire one).
 fn only_the_spinner_ticks(scenario: &str) {
     let mut d = Scenario::new(scenario).open();
     focus(&mut d);
-    let fps = Spec::get().raw["motion"]["spinner_fps"]
-        .as_integer()
-        .expect("motion.spinner_fps") as u32;
-    let steps = spinner_steps(&mut d);
-    let start = executor_now(&mut d);
-    let mut fired = 0;
-    while d.advance_to_next_timer() {
-        // A timer armed for later (the minute tick of the Agents ages) is not an animation: it is past the window.
-        if executor_now(&mut d).duration_since(start) > Duration::from_secs(2) {
-            break;
-        }
-        fired += 1;
-        assert_eq!(
-            steps.get(),
-            fired,
-            "{scenario}: timer {fired} within 2 s was not a spinner step"
-        );
-    }
-    assert_eq!(fired, 2 * fps, "{scenario}: spinner steps in 2 s");
+    assert!(!turning_arcs(&mut d).is_empty(), "{scenario}: no working glyph turns");
+    assert_no_redraws(&mut d, scenario);
 }
 
-/// The frames at [`OFFSETS`] differ only inside the working glyph boxes.
+/// The frames at [`OFFSETS`] differ only inside the working glyph boxes, and the only sprites the window turns are
+/// arcs in status glyph boxes (a glyph under a popover turns unseen).
 fn only_the_spinner_moves(scenario: &str) {
     let mut d = Scenario::new(scenario).open();
     focus(&mut d);
     let first = d.capture();
     let masks = working_boxes(&first);
     assert!(!masks.is_empty(), "{scenario}: no working glyph to move");
-    let inside = |shot: &Shot| masks.iter().map(|m| shot.device_rect(*m)).collect::<Vec<_>>();
-    let ink = |shot: &Shot| {
-        let image = shot.pixels();
-        inside(shot)
-            .into_iter()
-            .flat_map(|(x0, y0, x1, y1)| (y0..y1).flat_map(move |y| (x0..x1).map(move |x| (x, y))))
-            .flat_map(|(x, y)| image.get_pixel(x, y).0)
-            .collect::<Vec<u8>>()
-    };
-    let turning = ink(&first);
-    let mut turned = false;
+    let arcs = turning_arcs(&mut d);
+    assert!(!arcs.is_empty(), "{scenario}: no working glyph turns");
+    let glyphs: Vec<Rect> = glyph_ids(&first)
+        .iter()
+        .map(|id| first.bounds_of(id).inset(-SWEEP))
+        .collect();
+    for arc in &arcs {
+        assert!(
+            glyphs.iter().any(|g| g.contains(arc)),
+            "{scenario}: a turning sprite {arc:?} outside every status glyph box"
+        );
+    }
     let mut at = 0;
     for &t in &OFFSETS[1..] {
         d.advance(Duration::from_millis(t - at));
@@ -149,9 +133,7 @@ fn only_the_spinner_moves(scenario: &str) {
         if let Some((x, y)) = differs_outside(&first, &shot, &masks) {
             panic!("{scenario}: +{t} ms differs outside the working glyph boxes at device ({x}, {y})");
         }
-        turned |= ink(&shot) != turning;
     }
-    assert!(turned, "{scenario}: the working glyph never turned in 2 s");
 }
 
 #[test]
@@ -187,113 +169,52 @@ fn ac_stat_06_f_no_other_timer_fires_behind_a_dialog() {
     );
 }
 
-/// A frame drawn at a step boundary before the spinner timer's task runs (a redraw for output or input due at the
-/// same instant) leaves the step to the timer: one step, not two.
-#[test]
-fn ac_stat_06_g_a_frame_at_a_step_boundary_steps_the_spinner_once() {
-    case(
-        "ac_stat_06_g_a_frame_at_a_step_boundary_steps_the_spinner_once",
-        Some("AC-STAT-06"),
-        "c3-main",
-        "perf",
-        || {
-            let mut d = Scenario::new("c3-main").open();
-            focus(&mut d);
-            let steps = spinner_steps(&mut d);
-            for boundary in 1..=3 {
-                let executor = d.cx.background_executor().clone();
-                let armed = executor
-                    .dispatcher()
-                    .as_test()
-                    .is_some_and(|t| t.advance_clock_to_next_timer());
-                assert!(armed, "the spinner timer is armed");
-                // The frame is drawn before any task runs at the new instant, the timer's included.
-                d.cx.update_window(d.window, |_, window, cx| {
-                    window.refresh();
-                    window.draw(cx).clear(cx);
-                })
-                .expect("window open");
-                d.cx.run_until_parked();
-                assert_eq!(steps.get(), boundary, "one step per boundary");
-            }
-        },
-    );
-}
-
 /// s-env-native shows the Ubuntu agents' working glyphs only in the Agents list (no working tab in the strip, no
-/// working worktree in Windows' tree): every step still redraws the window, so the frame on screen turns with the
-/// timer, a pose per step.
+/// working worktree in Windows' tree): they turn all the same, and only they do.
 #[test]
-fn ac_stat_05_b_each_step_redraws_a_glyph_only_the_agents_list_shows() {
+fn ac_stat_05_b_a_glyph_only_the_agents_list_shows_turns() {
     case(
-        "ac_stat_05_b_each_step_redraws_a_glyph_only_the_agents_list_shows",
+        "ac_stat_05_b_a_glyph_only_the_agents_list_shows_turns",
         Some("AC-STAT-05"),
         "s-env-native",
         "interact",
         || {
             let mut d = Scenario::new("s-env-native").open();
             focus(&mut d);
-            align(&mut d);
-            let shot = d.capture();
-            let boxes = working_boxes(&shot);
-            assert!(!boxes.is_empty(), "a working glyph in the Agents list");
-            let agents = shot.bounds_of("panel.agents");
+            let agents = d.capture().bounds_of("panel.agents");
+            let arcs = turning_arcs(&mut d);
+            assert!(!arcs.is_empty(), "a working glyph in the Agents list turns");
             assert!(
-                boxes.iter().all(|b| agents.contains(&b.inset(SWEEP))),
-                "the only working glyphs are the Agents list's: {boxes:?}"
+                arcs.iter().all(|a| agents.contains_point(a.center())),
+                "the only turning glyphs are the Agents list's {agents:?}: {arcs:?}"
             );
-            let (x0, y0, x1, y1) = shot.device_rect(boxes[0]);
-            let ink = |image: image::RgbaImage| {
-                let image = &image;
-                (y0..y1)
-                    .flat_map(|y| (x0..x1).map(move |x| image.get_pixel(x, y).0))
-                    .collect::<Vec<_>>()
-            };
-            let mut before = ink(d.presented());
-            for step in 1..=4 {
-                assert!(d.advance_to_next_timer(), "the spinner timer is armed");
-                let now = ink(d.presented());
-                assert_ne!(now, before, "step {step}: the frame on screen did not turn");
-                before = now;
-            }
+            assert_no_redraws(&mut d, "s-env-native");
         },
     );
 }
 
-/// An unfocused window has no spinner timer (AC-PERF-04): frames drawn for anything else (output, a reload) leave
-/// the working glyph exactly as it is, instead of jumping it to the clock's step at each redraw.
-#[test]
-fn ac_perf_04_b_an_unfocused_window_holds_the_working_glyph_still() {
-    case(
-        "ac_perf_04_b_an_unfocused_window_holds_the_working_glyph_still",
-        Some("AC-PERF-04"),
-        "s-unfocused",
-        "perf",
-        || {
-            let mut d = Scenario::new("s-unfocused").open();
-            assert!(!d.window_active(), "s-unfocused needs an unfocused window");
-            let first = d.capture();
-            let masks = working_boxes(&first);
-            assert!(!masks.is_empty(), "a working glyph");
-            let pose = spinner(&mut d);
-            let id = working_glyph();
-            let still = crop(&first, &id);
-            let mut at = 0;
-            for t in [62, 125, 250, 333, 500, 1000, 1500] {
-                d.advance(Duration::from_millis(t - at));
-                at = t;
-                let shot = d.capture();
-                assert_eq!(spinner(&mut d), pose, "+{t} ms: a redraw turned the glyph");
-                assert_eq!(crop(&shot, &id), still, "+{t} ms: the glyph moved");
-            }
-        },
-    );
+/// One working arc in the status colour on the background, at a pose the test sets.
+struct ArcPose {
+    deg: f32,
 }
 
-/// The arc turns in place: in each of the 8 poses its ink stays inside the glyph box, which itself never moves or
-/// resizes, and lies on the box's rim, farther than a third of the box from its centre: one ring segment turning
-/// about its own centre. (Turned about its ink box instead, the half ring's top passes 3.8 px from the centre and
-/// the arc swings around the box at every step.)
+impl Render for ArcPose {
+    fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        let size = theme::STATUS_GLYPH_BOX;
+        let turn = Transformation::rotate(radians(self.deg.to_radians()));
+        div().size_full().bg(theme::BG).p(gpui::px(16.0)).child(ui_id(
+            div()
+                .size(gpui::px(size))
+                .child(turned(Icon::Loading, size, theme::WORKING.color, turn)),
+            "arc",
+        ))
+    }
+}
+
+/// The arc turns in place: at every pose (each 15°, the poses between the old steps included) its ink stays inside
+/// the glyph box and lies on the box's rim, farther than a third of the box from its centre: one ring segment
+/// turning about its own centre. (Turned about its ink box instead, the half ring's top passes 3.8 px from the
+/// centre and the arc swings around the box.)
 #[test]
 fn ac_stat_05_c_the_arc_turns_in_place_inside_its_box() {
     case(
@@ -302,40 +223,136 @@ fn ac_stat_05_c_the_arc_turns_in_place_inside_its_box() {
         "s-spinner-steps",
         "interact",
         || {
-            let mut d = Scenario::new("s-spinner-steps").open();
-            focus(&mut d);
-            align(&mut d);
-            let id = working_glyph();
-            let first = d.capture().bounds_of(&id);
+            let backend = Backend::selected();
+            let (mut cx, missing) = new_context(backend);
+            let logical = (46.0, 46.0);
+            let notifies = Rc::new(Cell::new(0));
+            let mut pose = None;
+            let window = Driver::open_view(&mut cx, logical, notifies.clone(), |_, cx| {
+                let view = cx.new(|_| ArcPose { deg: 0.0 });
+                pose = Some(view.clone());
+                view
+            });
+            let pose = pose.expect("view built");
+            let fixture = Fixture {
+                id: "arc-pose".into(),
+                available: "M3".into(),
+                base: None,
+                scene: "arc-pose".into(),
+                size: Some([logical.0, logical.1]),
+                scales: vec![2.0],
+                clock: String::new(),
+                step: Vec::new(),
+            };
+            let mut d = Driver::from_parts(cx, window, backend, &fixture, 2.0, logical, missing, notifies);
             let bg = token("bg");
-            for step in 0..8 {
+            for k in 0..24 {
+                let deg = k as f32 * 15.0;
+                d.cx.update(|cx| {
+                    pose.update(cx, |p, cx| {
+                        p.deg = deg;
+                        cx.notify();
+                    })
+                });
                 let shot = d.capture();
-                let rect = shot.bounds_of(&id);
-                assert_eq!(rect, first, "pose {step}: the glyph box moved");
+                let rect = shot.bounds_of("arc");
                 let (bx0, by0, bx1, by1) = shot.device_rect(rect);
                 let (x0, y0, x1, y1) = shot.device_rect(rect.inset(-4.0));
                 let (cx, cy) = ((bx0 + bx1) as f32 / 2.0, (by0 + by1) as f32 / 2.0);
                 let hole = (bx1 - bx0) as f32 / 3.0;
                 let image = shot.pixels();
+                let mut inked = 0;
                 for y in y0..y1 {
                     for x in x0..x1 {
                         if Rgb::from_pixel(image.get_pixel(x, y)).max_channel_delta(bg) <= 24 {
                             continue;
                         }
+                        inked += 1;
                         assert!(
                             (bx0..bx1).contains(&x) && (by0..by1).contains(&y),
-                            "pose {step}: ink at device ({x}, {y}) outside the glyph box {:?}",
+                            "{deg}°: ink at device ({x}, {y}) outside the glyph box {:?}",
                             (bx0, by0, bx1, by1)
                         );
                         let r = (x as f32 + 0.5 - cx).hypot(y as f32 + 0.5 - cy);
                         assert!(
                             r > hole,
-                            "pose {step}: ink at device ({x}, {y}) is {r:.1} px from the box centre"
+                            "{deg}°: ink at device ({x}, {y}) is {r:.1} px from the box centre"
                         );
                     }
                 }
-                d.advance(Duration::from_millis(125));
+                assert!(inked > 0, "{deg}°: no arc drawn");
             }
+        },
+    );
+}
+
+/// Another app's window: activating it takes OS focus from the scenario window.
+struct OtherApp;
+
+impl Render for OtherApp {
+    fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        gpui::Empty
+    }
+}
+
+/// The working glyph turns now and two seconds later (`what` names the step for the failure).
+fn assert_turning(d: &mut Driver, what: &str) {
+    for when in ["now", "2 s later"] {
+        assert!(
+            d.cx.update(|cx| Spinner::turning(cx)),
+            "{what}, {when}: the spinner stopped"
+        );
+        assert!(
+            !turning_arcs(d).is_empty(),
+            "{what}, {when}: the working glyph stopped turning"
+        );
+        d.advance(Duration::from_secs(2));
+    }
+}
+
+/// "It just stopped while testing": c3-main's working glyph keeps turning through a redraw, the palette opening and
+/// closing, a switch to another environment and back, a dialog, and the window losing and regaining OS focus.
+#[test]
+fn ac_stat_05_d_the_spinner_keeps_turning_through_redraws_overlays_switches_and_focus() {
+    case(
+        "ac_stat_05_d_the_spinner_keeps_turning_through_redraws_overlays_switches_and_focus",
+        Some("AC-STAT-05"),
+        "c3-main",
+        "interact",
+        || {
+            let mut d = Scenario::new("c3-main").open();
+            focus(&mut d);
+            assert_turning(&mut d, "opened");
+            d.cx.update(|cx| cx.refresh_windows());
+            assert_turning(&mut d, "a redraw");
+            d.keys("ctrl-shift-p");
+            assert_turning(&mut d, "palette open");
+            d.keys("escape");
+            assert_turning(&mut d, "palette closed");
+            d.click("rail.env:native");
+            settle(&mut d);
+            assert_turning(&mut d, "native selected");
+            d.click("rail.env:wsl:Ubuntu");
+            settle(&mut d);
+            assert_turning(&mut d, "back on Ubuntu");
+            d.click(&format!("panel.tree.row:{}", real_id("base-c3", "w_login")));
+            d.keys("ctrl-shift-w");
+            // The close decision waits for the core's `terminal.list`.
+            settle(&mut d);
+            assert!(d.capture().has_id("dialog.btn:cancel"), "the close dialog is open");
+            assert_turning(&mut d, "dialog open");
+            d.click("dialog.btn:cancel");
+            assert_turning(&mut d, "dialog closed");
+            let other = Driver::open_view(&mut d.cx, (200.0, 200.0), Rc::new(Cell::new(0)), |_, cx| {
+                cx.new(|_| OtherApp)
+            });
+            d.cx.update_window(other, |_, window, _| window.activate_window())
+                .expect("other window open");
+            d.cx.run_until_parked();
+            assert!(!d.window_active(), "the other window took focus");
+            assert_turning(&mut d, "focus lost");
+            focus(&mut d);
+            assert_turning(&mut d, "focus regained");
         },
     );
 }
@@ -482,6 +499,70 @@ fn ac_stat_13_twenty_status_events_in_a_second_repaint_the_glyph_at_most_four_ti
                 Some(TabStatus::Done),
                 "the 20th event's state"
             );
+        },
+    );
+}
+
+/// AC-STAT-13 across a window close: a status held for its terminal's window when the window closes still shows
+/// once the window ends, and the glyph keeps following the agent once a window shows the root again. (A question
+/// answered within the window kept its blocked glyph for good: the held working waited for a timer of the closed
+/// window, and every later status waited behind it.)
+#[test]
+fn ac_stat_13_a_status_held_when_the_window_closes_still_shows() {
+    case(
+        "ac_stat_13_a_status_held_when_the_window_closes_still_shows",
+        Some("AC-STAT-13"),
+        "c3-main",
+        "interact",
+        || {
+            let mut d = Scenario::new("c3-main").open();
+            focus(&mut d);
+            let root = root_of(&mut d);
+            let terminal: TerminalId = real_id("base-c3", "t_login_codex").parse().expect("terminal id");
+            let glyph = |d: &mut Driver| {
+                d.cx.update(|cx| {
+                    let root = root.read(cx);
+                    let info = root.terminals().iter().find(|t| t.id == terminal);
+                    info.and_then(|t| shown(t.status.as_ref(), false))
+                })
+            };
+            let window = Duration::from_millis(300);
+            d.advance(window);
+            d.deliver(status_event(&terminal, 1, Word::Blocked, Shown::Blocked));
+            d.advance(Duration::from_millis(1));
+            assert_eq!(glyph(&mut d), Some(TabStatus::Blocked));
+            d.deliver(status_event(&terminal, 2, Word::Working, Shown::Working));
+            d.advance(Duration::from_millis(1));
+            assert_eq!(
+                glyph(&mut d),
+                Some(TabStatus::Blocked),
+                "the answer waits for the window"
+            );
+
+            // Closed to the tray before the window ends.
+            d.close_window();
+            d.cx.update(|cx| root.update(cx, |r, cx| r.detach_window(cx)));
+            d.advance(window);
+            assert_eq!(
+                glyph(&mut d),
+                Some(TabStatus::Working),
+                "the held status, with no window"
+            );
+
+            // A window again: later statuses still show.
+            let reopened =
+                d.cx.open_window(gpui::size(gpui::px(1280.0), gpui::px(800.0)), |_, _| root.clone())
+                    .expect("a new window");
+            d.cx.update_window(reopened.into(), |_, window, cx| {
+                root.update(cx, |r, cx| r.attach_window(window, cx))
+            })
+            .expect("attach");
+            d.advance(window);
+            d.deliver(status_event(&terminal, 3, Word::Blocked, Shown::Blocked));
+            d.advance(Duration::from_millis(1));
+            d.deliver(status_event(&terminal, 4, Word::Done, Shown::Done));
+            d.advance(window);
+            assert_eq!(glyph(&mut d), Some(TabStatus::Done), "the agent's latest status");
         },
     );
 }

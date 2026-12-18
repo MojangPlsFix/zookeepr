@@ -36,9 +36,9 @@ impl RootView {
             .collect()
     }
 
-    /// Rebuilds the strip; keeps the visible tab when it is still listed, else shows the worktree's remembered tab
-    /// (AC-RAIL-19), else the first. The strip's first worktree (the tree filled after the tabs) shows its
-    /// remembered tab even over a listed one.
+    /// Rebuilds the strip; keeps the visible tab when it is still listed, else shows its neighbour when it closed,
+    /// else the worktree's remembered tab (AC-RAIL-19), else the first. The strip's first worktree (the tree filled
+    /// after the tabs) shows its remembered tab even over a listed one.
     pub(super) fn refresh_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let terminals = self.visible_terminals(cx);
         let worktree = self.projects.read(cx).tree().selected_id().map(str::to_owned);
@@ -64,12 +64,14 @@ impl RootView {
                 pending.iter().any(|p| p == a) || (!first_worktree && terminals.iter().any(|t| t.id.as_str() == *a))
             })
             .map(str::to_owned);
+        // A closed visible tab gives way to its neighbour; the first worktree's strip was a different list (every
+        // tab), so it keeps the remembered-tab rule above.
         let before: Vec<&str> = s.strip.tabs.iter().map(|t| t.id.as_str()).collect();
         let now: Vec<&str> = terminals.iter().map(|t| t.id.as_str()).collect();
         let neighbour = s
             .active
             .as_deref()
-            .filter(|_| keep.is_none())
+            .filter(|_| keep.is_none() && !first_worktree)
             .and_then(|a| tabs_vm::neighbour_after_close(&before, a, &now))
             .map(str::to_owned);
         let active = keep
@@ -80,6 +82,7 @@ impl RootView {
             self.select_tab(active.clone(), window, cx);
         }
         let label = self.worktree_label(cx);
+        let toggle = !self.squeezed();
         let last_used = self.ui.new_tab_kind();
         let Some(s) = self.session.as_mut() else { return };
         let mut input = StripInput::new(titlebar::chrome(window));
@@ -108,6 +111,7 @@ impl RootView {
             .collect();
         input.active = active;
         input.worktree_label = label;
+        input.panel_toggle = toggle;
         input.add = add;
         s.strip = input.clone();
         s.tabs.update(cx, |tabs, cx| tabs.set_input(input, cx));
@@ -200,8 +204,6 @@ impl RootView {
         for (conn, view) in s.envs.iter_mut().zip(views) {
             conn.push_view(view);
         }
-        // Focus and visibility decide whether the working glyph turns (AC-PERF-04).
-        self.sync_spinner(window, cx);
     }
 
     /// The worktree path a new tab opens in (`Tree::new_tab_target`), made current. Without any worktree (no
@@ -350,7 +352,11 @@ impl RootView {
             .as_ref()
             .map(|s| s.env().spec.id.clone())
             .unwrap_or_default();
-        let view = cx.new(|cx| ConfirmView::new(dialog, cx));
+        let view = cx.new(|cx| {
+            let mut view = ConfirmView::new(dialog, cx);
+            view.slide_in(cx);
+            view
+        });
         cx.subscribe_in(&view, window, move |this, view, event: &ConfirmEvent, window, cx| {
             let ConfirmEvent::Resolved(resolution) = *event;
             // A dialog that already closed (dismissed) runs nothing.
@@ -359,7 +365,7 @@ impl RootView {
             }
             let view = view.read(cx);
             let action = view.dialog().action_for(resolution, view.state().checked());
-            this.dialog = None;
+            this.close_dialog(cx);
             this.restore_invoker(window, cx);
             if let Some(action) = action {
                 this.perform(action, &env, cx);
@@ -369,6 +375,7 @@ impl RootView {
         .detach();
         self.note_invoker(window, cx);
         window.focus(&view.focus_handle(cx), cx);
+        self.replace_leaving();
         self.dialog = Some(view);
         cx.notify();
     }
@@ -386,7 +393,7 @@ impl RootView {
             |id| conn.projects().iter().any(|p| p.project.id.as_str() == id),
         );
         if gone {
-            self.dialog = None;
+            self.close_dialog(cx);
             self.restore_invoker(window, cx);
             cx.notify();
         }
@@ -401,7 +408,7 @@ impl RootView {
         if view.read(cx).dialog().subject() == Subject::App {
             return;
         }
-        self.dialog = None;
+        self.close_dialog(cx);
         self.restore_invoker(window, cx);
         cx.notify();
     }
@@ -443,6 +450,17 @@ impl RootView {
             }
             TabsEvent::Choose(chooser) => self.open_chooser(chooser, window, cx),
             TabsEvent::ShowPanel => self.toggle_panel(cx),
+            TabsEvent::ResetZoom => {
+                // The label goes away with the reset: keyboard focus on it moves to the terminal.
+                let held = self
+                    .session
+                    .as_ref()
+                    .is_some_and(|s| s.tabs.read(cx).zoom_focused(window));
+                self.run_action("zoom.reset", window, cx);
+                if held {
+                    self.focus_terminal(window, cx);
+                }
+            }
             TabsEvent::CloseWindow => window.remove_window(),
             TabsEvent::Moved => self.follow_strip(cx),
         }

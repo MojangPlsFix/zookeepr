@@ -10,10 +10,10 @@
 //! - Counts (AC-RAIL-07, AC-TREE-21): the blocked display state, unseen errors included.
 //! - Messages (AC-PANEL-23): bidi controls and invisible characters removed, one line, at most
 //!   [`MSG_MAX_BYTES`] bytes ending in `…` when cut.
-//! - Spinner (AC-STAT-05/07, AC-PERF-02/03/04): the working glyph turns by [`SPINNER_STEP_DEG`] every
-//!   [`SPINNER_STEP_MS`], its step read from the clock; static at [`SPINNER_STATIC_DEG`] under reduced motion; a
-//!   timer runs only while a working glyph is visible in a shown, focused window and motion is allowed, and only
-//!   that timer turns the glyph ([`spinner_sync`]).
+//! - Spinner (AC-STAT-05/07, AC-PERF-02/03/04, DECISIONS 2026-12-17): the working glyph turns smoothly, one turn
+//!   every [`SPINNER_PERIOD_MS`], presented at most [`SPINNER_FPS`] times a second by the window itself (no app
+//!   timer, no redraw); it turns while the window is shown and motion is allowed ([`spinner_turns`]), focused or
+//!   not, and is static at [`SPINNER_STATIC_DEG`] otherwise.
 
 use std::collections::BTreeMap;
 
@@ -22,13 +22,11 @@ use zookeepr_proto::model::{Shown, StatusView, Worktree};
 use crate::vm::rail::Tooltip;
 use crate::vm::tabs::{Harness, TabStatus};
 
-/// `motion.spinner_steps`.
-pub const SPINNER_STEPS: u64 = 8;
-/// `motion.spinner_step_ms` (1000 / `spinner_fps`).
-pub const SPINNER_STEP_MS: u64 = 125;
-/// `motion.spinner_step_deg`.
-pub const SPINNER_STEP_DEG: f32 = 45.0;
-/// `motion.spinner_static_deg`: the working glyph under reduced motion.
+/// `motion.spinner_period_ms`: one full turn.
+pub const SPINNER_PERIOD_MS: u64 = 1000;
+/// `motion.spinner_fps`: the most frames a second the window presents while only the spinner moves.
+pub const SPINNER_FPS: u32 = 60;
+/// `motion.spinner_static_deg`: the working glyph while it does not turn (reduced motion, hidden window).
 pub const SPINNER_STATIC_DEG: f32 = 0.0;
 /// `limits.status_msg_max_bytes`.
 pub const MSG_MAX_BYTES: usize = 2048;
@@ -233,50 +231,11 @@ pub const fn reduce_motion(os: bool, config: bool) -> bool {
     os || config
 }
 
-/// The spinner step at `elapsed_ms` on the app's monotonic clock.
-pub const fn spinner_step(elapsed_ms: u64) -> u64 {
-    (elapsed_ms / SPINNER_STEP_MS) % SPINNER_STEPS
-}
-
-/// The working glyph's rotation in degrees at `elapsed_ms`.
-pub fn spinner_deg(elapsed_ms: u64) -> f32 {
-    // At most 7 × 45: exact in f32.
-    spinner_step(elapsed_ms) as f32 * SPINNER_STEP_DEG
-}
-
-/// Milliseconds from `elapsed_ms` to the next step boundary (always > 0).
-pub const fn next_step_in(elapsed_ms: u64) -> u64 {
-    SPINNER_STEP_MS - elapsed_ms % SPINNER_STEP_MS
-}
-
-/// What the spinner timer depends on.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Motion {
-    /// A window exists and is not minimized or closed to the tray.
-    pub shown: bool,
-    /// The window has OS focus.
-    pub focused: bool,
-    /// [`reduce_motion`].
-    pub reduced: bool,
-    /// A working glyph is drawn (tab strip, tree rows, panel lists).
-    pub working_visible: bool,
-}
-
-/// Whether the spinner timer runs (AC-PERF-02, AC-PERF-04): never while hidden, minimized, unfocused, reduced or
-/// with no working glyph on screen.
-pub const fn spinner_runs(m: Motion) -> bool {
-    m.shown && m.focused && !m.reduced && m.working_visible
-}
-
-/// The spinner synced to `m` (each frame, focus or visibility change) with its timer `running` at `elapsed_ms`:
-/// whether the timer should run, and the pose to show now. Only a starting timer sets the clock's step and reduced
-/// motion the static pose; otherwise (`None`) the glyph keeps its pose, so the frames drawn for output or input
-/// never step it: the running timer alone does, and with the timer off the glyph holds still.
-pub fn spinner_sync(m: Motion, running: bool, elapsed_ms: u64) -> (bool, Option<f32>) {
-    if !spinner_runs(m) {
-        return (false, m.reduced.then_some(SPINNER_STATIC_DEG));
-    }
-    (true, (!running).then(|| spinner_deg(elapsed_ms)))
+/// Whether working glyphs turn (AC-STAT-05/07, AC-PERF-02/04): while the window is `shown` (not minimized, hidden or
+/// closed to the tray) and motion is not `reduced`, whether or not it has focus. A turning glyph costs frames only
+/// while it is painted, so no working glyph on screen means no frames.
+pub const fn spinner_turns(shown: bool, reduced: bool) -> bool {
+    shown && !reduced
 }
 
 #[cfg(test)]
@@ -462,9 +421,9 @@ mod tests {
         assert_eq!(ours, order);
         let motion = &spec["motion"];
         let int = |k: &str| motion[k].as_integer().expect(k);
-        assert_eq!(SPINNER_STEPS, int("spinner_steps") as u64);
-        assert_eq!(SPINNER_STEP_MS, int("spinner_step_ms") as u64);
-        assert_eq!(SPINNER_STEP_DEG, int("spinner_step_deg") as f32);
+        assert_eq!(SPINNER_PERIOD_MS, int("spinner_period_ms") as u64);
+        assert_eq!(i64::from(SPINNER_FPS), int("spinner_fps"));
+        assert!(i64::from(SPINNER_FPS) <= int("max_animation_fps"));
         assert_eq!(SPINNER_STATIC_DEG, int("spinner_static_deg") as f32);
         assert_eq!(
             MSG_MAX_BYTES,
@@ -536,22 +495,6 @@ mod tests {
         assert_eq!(sanitize_msg(&spaced), format!("{}…", "a".repeat(MSG_MAX_BYTES - 4)));
     }
 
-    #[test]
-    fn ac_stat_05_spinner_steps_from_the_clock() {
-        let degs: Vec<f32> = (0..8).map(|k| spinner_deg(k * SPINNER_STEP_MS)).collect();
-        assert_eq!(degs, [0.0, 45.0, 90.0, 135.0, 180.0, 225.0, 270.0, 315.0]);
-        assert_eq!(spinner_deg(1000), spinner_deg(0), "one period later");
-        assert_eq!(spinner_deg(62), 0.0, "half a step changes nothing");
-        assert_eq!(spinner_deg(124), 0.0);
-        assert_eq!(spinner_deg(125 + 124), 45.0);
-        assert_eq!(spinner_step(7 * 125 + 1), 7);
-        assert_eq!(spinner_step(8 * 125), 0);
-        assert_eq!(next_step_in(0), 125);
-        assert_eq!(next_step_in(1), 124);
-        assert_eq!(next_step_in(124), 1);
-        assert_eq!(next_step_in(250), 125);
-    }
-
     /// AC-STAT-10: a result is seen once its tab is visible in the focused window. The app names that tab and the
     /// window's focus in `app.view`; the daemon then publishes the result as idle, which is what the glyph shows.
     #[test]
@@ -614,66 +557,13 @@ mod tests {
     fn ac_stat_07_reduced_motion_is_static() {
         assert!(reduce_motion(true, false) && reduce_motion(false, true) && reduce_motion(true, true));
         assert!(!reduce_motion(false, false));
-        let reduced = Motion {
-            shown: true,
-            focused: true,
-            reduced: true,
-            working_visible: true,
-        };
-        for ms in [0, 125, 300, 999] {
-            assert_eq!(spinner_sync(reduced, false, ms), (false, Some(SPINNER_STATIC_DEG)));
-            assert_eq!(spinner_sync(reduced, true, ms), (false, Some(SPINNER_STATIC_DEG)));
-        }
-    }
-
-    /// Only a starting timer moves the glyph: frames drawn while the timer runs, or while it is off (an unfocused
-    /// window streaming output), leave the pose alone.
-    #[test]
-    fn ac_stat_06_only_the_timer_turns_the_glyph() {
-        let on = Motion {
-            shown: true,
-            focused: true,
-            reduced: false,
-            working_visible: true,
-        };
-        assert_eq!(spinner_sync(on, false, 3 * SPINNER_STEP_MS + 7), (true, Some(135.0)));
-        for ms in [0, 62, 125, 333, 999] {
-            assert_eq!(spinner_sync(on, true, ms), (true, None), "running, {ms} ms");
-            for off in [
-                Motion { focused: false, ..on },
-                Motion { shown: false, ..on },
-                Motion {
-                    working_visible: false,
-                    ..on
-                },
-            ] {
-                assert_eq!(spinner_sync(off, true, ms), (false, None), "{off:?}, {ms} ms");
-                assert_eq!(spinner_sync(off, false, ms), (false, None), "{off:?}, {ms} ms");
-            }
-        }
+        assert!(!spinner_turns(true, true), "reduced motion: static");
     }
 
     #[test]
-    fn ac_perf_04_spinner_runs_only_when_seen_and_moving() {
-        let on = Motion {
-            shown: true,
-            focused: true,
-            reduced: false,
-            working_visible: true,
-        };
-        assert!(spinner_runs(on));
-        assert!(
-            !spinner_runs(Motion { shown: false, ..on }),
-            "hidden, minimized or tray-only"
-        );
-        assert!(!spinner_runs(Motion { focused: false, ..on }), "unfocused");
-        assert!(!spinner_runs(Motion { reduced: true, ..on }), "reduced motion");
-        assert!(
-            !spinner_runs(Motion {
-                working_visible: false,
-                ..on
-            }),
-            "no working glyph"
-        );
+    fn ac_perf_02_spinner_turns_only_in_a_shown_window() {
+        assert!(spinner_turns(true, false), "shown, focused or not");
+        assert!(!spinner_turns(false, false), "hidden, minimized or tray-only");
+        assert!(!spinner_turns(false, true));
     }
 }

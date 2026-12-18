@@ -57,7 +57,7 @@ Tags: **[user]** means the user decided it explicitly. **[default]** means a rec
 | D25 | UI framework: **GPUI**, the official `gpui`/`gpui_platform` pinned exactly, with no vendored patches until a bug forces one (then record it in `PATCHES.md`; see D25a). This depends on the **M0 gate**: idle with no app-owned wakeups; first frame < 300 ms; RSS targets measured; it renders on WSLg, Linux llvmpipe and Windows without a GPU driver (WARP). If the gate fails, fall back to winit + wgpu + glyphon/cosmic-text/swash with hand-written chrome. |
 | D25a | **GPUI gate outcome (M0.S3, Linux/WSLg half: PASS with fallback, user signed off 2026-12-14).** **[user]** (1) **Pins:** `gpui =0.3.0` and `gpui_platform =0.3.0` with explicit `x11` and `wayland` features (the published crate enables neither Linux backend by default). (2) **Three backend fixes**, two of them vendored crate patches under `vendor/` (`[patch.crates-io]`, logged in `PATCHES.md`): `blocking` 1.7.0 (idle pool threads never exit; upstream smol-rs/blocking#84, merged, unreleased) and `gpui_platform_linux` 0.3.0 (demand-driven X11 refresh loop, 69 code lines, same design as upstream zed#67766); the third is the re-exec in (3). Each patch is dropped once an upstream release contains the fix. (3) **Dozen:** the app re-execs itself once, on WSL only, with `VK_LOADER_DRIVERS_DISABLE='*dzn*'` (≈ 2 ms, no `unsafe`). (4) **Memory metric:** private memory, as in Herdr's FPS HUD: Linux `RssAnon` (`/proc/self/status`), Windows `PrivateUsage`, macOS `ri_phys_footprint`, never total RSS, which counts shared-library code the app cannot release. Budgets: ≤ 120 MB with a window, ≤ 40 MB tray-only after settling. (5) **No `malloc_trim`.** The llvmpipe-GL tray-only case (41.7 MiB `RssAnon`) is an accepted exception for the software-rendering P2 profile; default and hardware paths keep 40 MB. **(2026-12-15, orchestrator; S3 Windows)** (6) **Windows patches:** vendored `gpui_platform_windows` 0.3.0 (`PATCHES.md`): demand-driven vsync thread (idle wakeups 776/s → 0 on the app's threads once settled); the GPU device is created on a thread at a windowed start, and the first window is shown black (class brush) before the device is ready; fallback fonts resolve in the app's registered fonts. Tray-only runs GPUI headless, so it holds no D3D device (10.8 MB from `--background`). The adapter stays upstream's (primary output): the minimum-power iGPU was measured and reverted, because cross-adapter presents made it worse. (7) **Idle-wakeup gate counts the app's own threads.** GPU driver threads, identified by the start-address module (`nvwgf2umx.dll`, `d3d10warp.dll` …), are a separate ungated `docs/perf.md` row; the NVIDIA one wakes 66–77/s while a device exists. The app's own threads measure max 0.10/s (NVIDIA) and 0.00/s (WARP). (8) **Measured hardware exception, for user review:** the first content frame on the dev box's RTX 5080 is p95 356 ms against 300 ms. `D3D11CreateDevice` alone takes 200–250 ms there. The window is visible and black at p95 189 ms, and WARP's content frame passes at 273 ms. The gate is unchanged and that row stays FAIL until the user accepts or rejects the exception. The Windows IME and dead-key rows are still open. |
 | D26 | Layout **C · Rail** (`docs/mockups/layout-c3.html`), chosen by the user from four mockups. **[user]** From left to right: a 44 px **environment rail** (one icon button per environment with an attention badge; stopped environments dimmed; at the bottom, search, settings and the usage icons), then a **resizable panel** (default 220 px, dragged by its edge, width persisted in `ui.json`) **[user]** for the selected environment, then the work column. The panel holds a search field, the Attention block, the PROJECTS tree and a compact AGENTS list. The work column is a **boxed tab strip** (option 02; on Windows it doubles as the titlebar) over **one terminal**. No splits, no right panel. The panel collapses; the rail stays. Mockup v2 reflects the user's second-round feedback. |
-| D27 | Theme: OLED, true `#000` everywhere, 1 px hairlines. Colour only marks state, always paired with a codicon glyph (set 01). **[user]** The status colours use the **"Signal" palette** **[user]**: working `#55c7ff`, blocked `#ffc044`, done `#65de9a`, idle `#a4a4a4`, error `#ff727c`, resuming `#c89aff`. Each is ≥ 7.9:1 on black, and every state is also distinguishable by its glyph. The idle glyph is the **thin circle** (U+EBB5). Worktrees with no agent show **no status glyph**. **[user]** **Working is animated** **[user]**: a **stepped spinning arc** (codicon `loading`, 8 positions per second). It is drawn only while visible, so a hidden or minimized window costs nothing. It respects the OS reduced-motion setting and `ui.reduce_motion`, and it is the only animation. Otherwise: no gradients, shadows or decorative motion. Modals and the palette **dim the background** (a black scrim). **[user]** No left accent bars on selected rows and no tinted block highlights in inputs or search results. **[user]** Selection and match styles follow `docs/mockups/DESIGN-NOTES.md`. |
+| D27 | Theme: OLED, true `#000` everywhere, 1 px hairlines. Colour only marks state, always paired with a codicon glyph (set 01). **[user]** The status colours use the **"Signal" palette** **[user]**: working `#55c7ff`, blocked `#ffc044`, done `#65de9a`, idle `#a4a4a4`, error `#ff727c`, resuming `#c89aff`. Each is ≥ 7.9:1 on black, and every state is also distinguishable by its glyph. The idle glyph is the **thin circle** (U+EBB5). Worktrees with no agent show **no status glyph**. **[user]** **Working is animated** **[user]**: a **smoothly spinning arc** (codicon `loading`, one turn per second; amended 2026-12-17 **[user]**, was 8 positions per second). It turns only while visible, so a hidden or minimized window costs nothing. It respects the OS reduced-motion setting and `ui.reduce_motion`, and it is the only animation (amended 2026-12-17 **[user]**: plus minimal slides, see User decisions 2026-12-17). Otherwise: no gradients, shadows or decorative motion. Modals and the palette **dim the background** (a black scrim). **[user]** No left accent bars on selected rows and no tinted block highlights in inputs or search results. **[user]** Selection and match styles follow `docs/mockups/DESIGN-NOTES.md`. |
 | D28a | **Logo.** **[user]** A very minimal black-and-white mark (zebra or zookeeper theme). It must stay legible as a 16 px monochrome tray icon on dark and light taskbars, and it is also used for the app icon, the toast's app icon and the `.desktop` icon. **Chosen** **[user]**: **"On the terminal"** (giraffe, elephant and zebra standing on a terminal window with `>_`) is **the logo itself**: the app icon, `.desktop`/Start-menu icon, installer and README (`docs/mockups/logo/zookeepr-mark.svg`, plus the hand-drawn 16 px version `zookeepr-mark-16.svg`). **"Huddle"** (the three animals as a group portrait) is the **contextual mark**: the tray icon and the toast app icon (`zookeepr-tray.svg`, `zookeepr-tray-16.svg`). On Windows, the toast header icon comes from the AUMID registration. M3 verifies whether a registry AUMID `IconUri` can set Huddle while the Start-menu shortcut keeps "On the terminal". If it can't, Huddle is sent as the toast's `appLogoOverride` image (`icons\zookeepr-toast.png`). On Linux, Huddle is the notification `app_icon`. Other concepts (zebra Herd/Striped head/Zoo sign, Ark) were not chosen. Object marks (key, lantern, birdcage) were rejected: "they don't feel like a zoo". **[user]** The mark must read as zoo **animals**, with zebra the favoured element. The preferred idea **[user]**: the zoo as a metaphor for the app, many agents and projects kept in one place like animals in a zoo. The curated project and group icon set leads with an **animal** section (Nerd Font `md-*` animals), so each project can be "an animal in your zoo". |
 | D28 | Fonts, embedded and unmodified: **Geist** for UI and tabs as **static** weight files (Regular 400, Medium 500, SemiBold 600; GPUI 0.3.0 ignores variable-font weights), **JetBrains Mono** regular + italic for the terminal, **Symbols Nerd Font Mono** (≥ v3.5.1, which has the claude/openai codicons) as the icon fallback for both (*amended 2026-12-17* **[user]**: chrome icons are SVG assets, and the font is only the fallback for text programs produce; see User decisions 2026-12-17). The user picked this over the patched JetBrainsMono Nerd Font files; it gives the same glyphs at about half the size. Box-drawing, block, braille and powerline glyphs are drawn as sprites (ported from Herdr). The license of the exact Nerd Font file is cleared in M0, before fonts are committed. **[user]** |
 | D29 | Keyboard-first. Global chords are limited to `Ctrl+Shift+<key>` and `Ctrl+Tab`/`Ctrl+Shift+Tab` (**positional**, left to right like a browser; no MRU and no second tab-switch scheme); everything else goes to the terminal. **Exception [user, 2026-12-14]:** the zoom chords `Ctrl+=` (and `Ctrl++`), `Ctrl+-` and `Ctrl+0` are app-global like in any app, zoom the terminal font, and can be rebound or unbound (`"none"`) under `[keys]` for programs that need them; `Ctrl+Shift+-` stays the terminal's. **No `Alt+<digit>` bindings in v1.** **[user]** A command palette (`Ctrl+Shift+P`) is the only menu, prompt and chooser. Its action IDs match CLI verbs. Settings live in `config.toml`, opened with "Open config"; there is no settings UI in v1. Every chord can be rebound under `[keys]`; that is the only fix for harness collisions (e.g. Pi uses `Ctrl+Shift+P`/`O` on Linux). Worktree next/previous on `Ctrl+Shift+]` / `[`. No "jump to most urgent agent" chord. Settings are limited to what the plan needs; there are no theme, harness-icon, font-family, cursor-blink, ligature, kitty-graphics, line-height or fps switches. `config.toml` is opened with "Open config" and reloaded on window focus; "Open logs folder" is a palette action. |
@@ -182,6 +182,73 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
 - **Approved as chosen:** an unseen error counts as blocked but draws the red ✗ (`status.error`); the Agents list keeps the stable environment → project → worktree → tab order; the curated icon set has 48 entries (30 animals, 18 general), not "about 60" (D31).
 - **Launcher-job copy:** the breakaway banner "Can't start a persistent core from inside <launcher>…" is obsolete (S5 P4: an outer launcher job no longer stops the core from starting). The app shows the core's `outer_kill_job` warning as "Closing the program that started zookeepr interrupts your terminals. They resume on the next start."
 
+## User decisions (2026-12-17)
+
+- **Minimal slides** **[user]** (amends D27, from the 2026-12-17 Windows test: "a bit of sliding is ok, so it's still
+  minimal but not clunky"): the side panel slides when it collapses or expands (`motion.panel_slide_ms` = 150,
+  ease-out cubic; expanding, the panel's column takes its width at once and the panel moves in from the left inside
+  it; collapsing, the work column takes the room at once and the panel moves out over it), and the palette (the row
+  `⋯` menu is the palette) and the dialogs (close/remove confirmation, Edit modal, Agent skills page) come in from
+  `motion.open_slide_px` = 6 px above over `motion.open_slide_ms` = 120 when they open over nothing. Closing slides
+  too (refined below); a palette step replacing an open palette does not slide. Hover, focus, tab switches, the usage popover
+  and terminal content never animate (`motion.transition_ms` stays 0). No fades. The OS reduced-motion setting and
+  `ui.reduce_motion` turn every slide off. A slide repaints at `motion.max_fps` only while it lasts and arms no
+  timer once it ends, so the idle budget (AC-PERF-01) is unchanged; AC-STAT-06 counts only animation without input.
+- **Terminal zoom indicator** **[user]** (extends D30a and the 2026-12-14 zoom decision; 2026-12-17: "an indicator of
+  the current terminal zoom level"). The user asked for it; the details are accepted defaults. (1) *Label:* while the
+  terminal zoom is not 100 %, the tab strip's right end, left of the caption buttons, shows the level (`120%`,
+  `copy.zoom_label`) in `muted` at the tab title size (`metrics.strip.zoom_label_padding_x` = 8). Under the pointer it
+  turns `fg_strong`; its tooltip is "Reset zoom  Ctrl+0" (`copy.tooltip_reset_zoom`, the chord after two spaces like
+  every R15 tooltip); a click or `Enter`/`Space` resets the terminal zoom to 100 %, and the label is gone at 100 %. It
+  is a focus stop of the strip (after `+`, before the caption buttons) with the 1 px ring. (2) *Pill:* after every change
+  of the terminal level (chord, `Ctrl+wheel`, a palette row, the label) a pill `Zoom 120%` (`copy.zoom_pill`) shows
+  centred `metrics.zoom_pill.top` = 8 px below the top of the terminal area, on the overlay surface (`bg`, 1 px
+  `line_strong` edge, `radius_max`) with `fg` text, for `motion.zoom_pill_ms` = 1200. One one-shot timer ends it and each
+  change re-arms it; no timer exists while no pill shows, so AC-PERF-01 and AC-PERF-05 are unchanged. A UI zoom change
+  shows no pill. The pill comes in with the open slide (`motion.open_slide_*`; re-arming does not restart it) and
+  reduced motion drops only that slide: the pill still shows. (3) *Screen readers:* the label is a button named
+  `Zoom 120%` (its value) with the description "Reset zoom" and the shortcut `Ctrl+0`. AC-TABS-26, AC-TERM-12.
+- **Closing slides too** **[user]** (refines the slides entry above, from the 2026-12-17 Windows retest: "closing
+  feels a bit clunky … smooth then abruptly stopped"): the palette (and so the row `⋯` menu), the dialogs, the Edit
+  modal and the Agent skills page slide back up `motion.open_slide_px` over `motion.close_slide_ms` = 80 when they
+  close (ease-out cubic like every slide), then go. The app has them closed at once: the scrim goes with the close,
+  so the pointer and the keys reach the app under it; the leaving box is paint-only (no hit area, hover or cursor of
+  its own), so a click on what lies under it acts. The panel collapse ends
+  as smoothly as its expand: only the part of the panel still in covers the work column, so the terminal shows in
+  the room the panel left in every frame (it used to stay covered on `bg` until the last frame). Reduced motion
+  closes at once, and a close slide arms frames only while it lasts (no idle timer).
+- **The Agents section is freely resizable** **[user]** (refines the 2026-12-14 section splitters, from the
+  2026-12-17 Windows retest: "I can't add more space to the Agents splitter area"): the Agents splitter moves the
+  boundary with the pointer in both directions, limited only by the other sections and the panel height. A stored
+  Agents cap is the section's height, also taller than its rows (the room stays empty below them); only the default
+  (no cap) stays content-sized up to `limits.agents_max_height_fraction`. Projects, which gives and takes the space,
+  gives down to its header row once a splitter has stored a cap; `limits.projects_min_visible_rows` stays its floor
+  under the default caps (AC-PANEL-28). Attention keeps its own rules (content-sized, header plus one item minimum)
+  and is not pushed by the Agents drag. A window too short for the stored caps takes the Projects rows first, then
+  shrinks Agents, then Attention (AC-PANEL-43).
+- **Overlay scrollbars on the chrome's lists** (accepted default, awaiting user review; Main, 2026-12-17, from the
+  Windows retest: a small panel section overflowed with no scrollbar): every scrollable list (the Projects tree, the
+  Agents list, the palette's results and the Agent skills page; Attention never scrolls, it draws the rows that fit
+  plus `+N`) shows a thin overlay thumb whenever its content overflows, and keeps it while it does: no fade-out
+  timer, so nothing ticks while idle. The thumb is `metrics.scrollbar.thumb_width` = 4 px wide, `inset` = 2 px from
+  the right edge, at least `min_thumb` = 20 px long, `line_strong` at rest and `muted` while hovered or dragged (no
+  `fg_muted` token exists; `muted` is the R0 secondary grey). No track fill, no arrows. The thumb drags, a press on
+  the track (the 8 px band at the right edge) jumps a page towards it, the wheel is unchanged; the track takes the
+  pointer from the rows under it, and where a panel list's track lies under the panel edge's resize band (its inner
+  `resize_hit` px, AC-PANEL-32) the press goes to the scrollbar. The terminal keeps its own indicator (out of scope).
+  AC-PANEL-44.
+- **Narrow windows keep the caption buttons** (accepted default, awaiting user review; Main, 2026-12-17, from the
+  Windows retest: narrowing the window pushed the caption buttons and the tab strip off its right edge): the caption
+  buttons are always visible and never clipped (Windows' custom title bar and Linux CSD); the work column keeps at
+  least the caption buttons, the drag gap (the window stays movable), `+` and one `tab_min_width` tab, and the
+  collapsed-panel label in the strip gives way first. As the window narrows the panel narrows to
+  `metrics.panel.width_min`, then collapses on its own as if toggled, without changing the saved preference
+  (`ui.json` keeps `panel.visible` and `panel.width`), and comes back when there is room again; while it is
+  collapsed that way the strip's label has no show-panel tool and `sidebar.toggle`, `sidebar.focus`, `panel.search`
+  and `agents.focus` do nothing. The window's minimum size is `metrics.window.min_width` = 349 (rail, hairline and
+  the work column's 304) × `min_height` = 360, so the OS stops a resize there. In a narrow strip the zoom label
+  gives way like the collapsed-panel label (before it). AC-TABS-27.
+
 ## User decisions (2026-12-16)
 
 - **App icon on a tile** (accepted default, awaiting user review; Main, 2026-12-17): the app icon is the white "On the
@@ -235,12 +302,16 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
   the user's Windows test): every list that shows a terminal's title (tabs, Attention, Agents, Go to session) shows the
   sanitized OSC title, which drops the harness spinner glyphs (`✢ ✳ ✶ ✻ ✽`, Braille, a leading `·`). Closing the visible
   tab shows the tab that took its place (the right neighbour), else the left one, not the first.
+- **Clicks on the tab strip leave the keyboard focus where it was** (accepted default under the delegation above):
+  clicking a tab, `+` or a caption button acts but does not move focus; only Tab/Shift+Tab focuses the strip (as
+  `:focus-visible` buttons in browsers). A chooser closed by clicking outside returns focus to the terminal.
 - **Working spinner geometry and stillness** (accepted defaults under the delegation above, from the user's report
   that the spinner "looks unstable and laggy"; D27 and `motion.*` unchanged): the `loading` arc turns about its own
   ring centre, placed on the 14 px box centre as the codicon draws it (VS Code's spinning `codicon-loading`), so
   every pose is the same arc on one circle inside the box; the mockups' `rotate()` of the font glyph turned it about
   its ink box and swung it 3 px around. Only the spinner timer moves the glyph: while the timer is off (unfocused
-  window, AC-PERF-04) the glyph holds its last pose rather than taking the clock's step at each redraw.
+  window, AC-PERF-04) the glyph holds its last pose rather than taking the clock's step at each redraw. (The timer
+  and the unfocused stillness are superseded by the 2026-12-17 smooth spinner.)
 - **Panel drags own the pointer** (accepted default under the delegation above; AC-PANEL-32/42 unchanged): while the
   panel edge or a section splitter is dragged, the whole window shows the resize cursor and nothing under the
   pointer hovers or receives mouse input until the release (Orca's drag overlay). The bands stay undrawn, as
@@ -258,6 +329,15 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
   the 80/90 tones follow the rounded value. Reset texts read `resets in 2h 13m` within 12 hours, `resets Thu 09:00`
   (local time) within a week, else `resets Jan 1`; the last update reads `just now` under a minute, else `3m ago`.
   The palette action is `Reload usage`.
+- **Hover states and the row menu** (accepted defaults under the delegation above, from the 2026-12-17 Windows user
+  test): every clickable row (tree, Attention, Agents, `+N`, `+n idle`, palette, icon picker) fills `fill_hover`
+  under the pointer unless it carries `fill_selected`; icon buttons (strip `+`, panel toggle, show-panel, skills close)
+  and bordered dialog buttons fill `fill_hover` too, as the rail and caption buttons already did. Where a fill is not
+  allowed the ink brightens: an inactive tab reads `fg` (AC-TABS-05 keeps tabs unfilled), text actions (`New tab`,
+  banner actions) and the tab `×` read `fg_strong`. Row actions have no hover state of their own (moving within a row
+  repaints nothing, AC-PERF-08). The row `⋯` click target is the row's full height and 30 px wide, running through
+  `padding_right` to the row's end, and `+` takes the rest of the strip, so no click on the actions folds a project.
+  The actions also show on the keyboard cursor row, and a right-click on a tree row opens the same menu as its `⋯`.
 - **AC-SKILL-16 on Windows** (consistency fix, no decision change; D47): Windows has no move-aside that keeps
   `SKILL.md` present (AC-SKILL-14), so an update holds the verified file open against writers and renames over it
   only while it is still that file. An editor that renames its own file over `SKILL.md` in the microseconds between
@@ -295,6 +375,16 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
   licence enters (`licenses/symbols-nerd-font/`). A project or group glyph the user picks (D31: curated or Custom) is
   drawn the same way from the font's outline. Symbols Nerd Font Mono stays embedded only as the fallback for text
   programs produce (terminal cells, titles). `ui-spec [icons]`, DESIGN-NOTES and AC-TYPE-01 follow.
+- **The working spinner turns smoothly** **[user]** (amends D27's "stepped arc, 8 positions per second"): the
+  `loading` arc turns clockwise at a constant rate, one turn per `motion.spinner_period_ms` (1 s). GPUI paints it
+  once as an animated sprite and the window turns it before each present, at most `motion.spinner_fps` (60) times a
+  second while nothing else changes: no app timer and no view redraw (`motion.spinner_steps`, `spinner_step_ms` and
+  `spinner_step_deg` are gone; `max_animation_fps` = 60). It turns whenever the window is shown and motion is
+  allowed, **focused or not**: the user saw it "just stop while testing" when focus went to another app, from the
+  old rule that stopped the spinner timer in an unfocused window (AC-PERF-04). Hidden, minimized or closed to the
+  tray, or under reduced motion (OS or `ui.reduce_motion`), the glyph is static at `motion.spinner_static_deg`. With
+  no working glyph on screen there is no animated sprite, so the spinner costs no frames
+  (AC-STAT-05/06/15, AC-PERF-01–04).
 
 ## Scope review (user, 2026-12-14)
 

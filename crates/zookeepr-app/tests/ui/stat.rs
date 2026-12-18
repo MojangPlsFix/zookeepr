@@ -1,11 +1,21 @@
 //! Agent status glyphs against the real core (M3.U3, M3.U4, M3.U10): FakeCore's tabs report their fixture status
 //! over OSC 7501, so every glyph, count and the spinner come through the app's real status path. AC-STAT-01,
 //! AC-STAT-05, AC-STAT-07, AC-STAT-16, AC-TABS-12, AC-TREE-21, AC-PERF-02/03/04; and a resumed command's note line
-//! (AC-STATE-21). `glyphs`: AC-STAT-02/03/04 and AC-A11Y-07; `motion`: AC-STAT-06 and AC-STAT-13; `seen`: AC-STAT-10.
+//! (AC-STATE-21). `glyphs`: AC-STAT-02/03/04 and AC-A11Y-07; `motion`: AC-STAT-05/06 and AC-STAT-13; `seen`:
+//! AC-STAT-10.
+//!
+//! The working arc turns on the GPU (DECISIONS 2026-12-17): GPUI paints it once as an animated sprite and moves it
+//! before each present. The harness cannot advance that pose (`Window::advance_scene_animations` is private to
+//! GPUI), so captures show the arc at its starting pose; the tests check that the arc is painted animated, with the
+//! spec's turn, and that turning it costs no timer and no redraw.
 
-use std::{cell::Cell, rc::Rc, time::Duration};
+use std::time::Duration;
 
-use zookeepr_app::ui::{status::Spinner, window::AppConfig};
+use gpui::{TimedTransformation, Transformation, radians};
+use zookeepr_app::ui::{
+    status::{Spinner, spin},
+    window::AppConfig,
+};
 
 mod glyphs;
 mod motion;
@@ -82,28 +92,57 @@ pub(crate) fn focus(d: &mut Driver) {
     assert!(d.window_active(), "{}: the window did not take focus", d.scenario);
 }
 
-/// Counts the working glyph's pose changes (one repaint of every working glyph each).
-fn spinner_steps(d: &mut Driver) -> Rc<Cell<u32>> {
-    let steps = Rc::new(Cell::new(0));
-    let sink = steps.clone();
-    d.cx.update(|cx| cx.observe_global::<Spinner>(move |_| sink.set(sink.get() + 1)).detach());
-    steps
+/// Whether working glyphs turn (the root's [`Spinner`]).
+fn turning(d: &mut Driver) -> bool {
+    d.cx.update(|cx| Spinner::turning(cx))
 }
 
-fn spinner(d: &mut Driver) -> f32 {
-    d.cx.update(|cx| Spinner::get(cx))
+/// The sprites of a frame drawn now that the window turns before each present, in logical px.
+pub(crate) fn turning_arcs(d: &mut Driver) -> Vec<Rect> {
+    let scale = d.scale;
+    d.glyph_sprites()
+        .into_iter()
+        .filter(|s| s.animated)
+        .map(|s| {
+            let (o, z) = (s.bounds.origin, s.bounds.size);
+            Rect {
+                x: o.x.0 / scale,
+                y: o.y.0 / scale,
+                w: z.width.0 / scale,
+                h: z.height.0 / scale,
+            }
+        })
+        .collect()
 }
 
-/// Advances to the next spinner step boundary (the timer fires exactly there).
-fn align(d: &mut Driver) {
-    let before = spinner(d);
-    for _ in 0..16 {
-        assert!(d.advance_to_next_timer(), "{}: no timer armed", d.scenario);
-        if spinner(d) != before {
-            return;
-        }
+fn executor_now(d: &mut Driver) -> std::time::Instant {
+    d.cx.update(|cx| cx.background_executor().now())
+}
+
+/// Turning glyphs cost no app work (AC-STAT-06, AC-PERF-03/04): over two seconds of fake time the root view is never
+/// notified, and no timer fires in the two seconds after.
+pub(crate) fn assert_no_redraws(d: &mut Driver, what: &str) {
+    d.cx.run_until_parked();
+    let before = d.root_notifies.get();
+    d.advance(Duration::from_secs(2));
+    let notifies = d.root_notifies.get() - before;
+    assert_eq!(notifies, 0, "{what}: {notifies} root redraw(s) in 2 s");
+    let start = executor_now(d);
+    if d.advance_to_next_timer() {
+        // A timer armed for later (the minute tick of the Agents ages) is past the window.
+        let at = executor_now(d).duration_since(start);
+        assert!(at > Duration::from_secs(2), "{what}: a timer fired at +{at:?}");
     }
-    panic!("{}: the spinner never stepped", d.scenario);
+}
+
+/// The turn the spec asks for: clockwise from `motion.spinner_static_deg`, one turn per `motion.spinner_period_ms`
+/// at a constant rate, presented at most `motion.spinner_fps` times a second.
+fn spec_spin() -> TimedTransformation {
+    let motion = &Spec::get().raw["motion"];
+    let int = |k: &str| motion[k].as_integer().unwrap_or_else(|| panic!("motion.{k}"));
+    let from = Transformation::rotate(radians((int("spinner_static_deg") as f32).to_radians()));
+    TimedTransformation::rotation(Duration::from_millis(int("spinner_period_ms") as u64), from)
+        .with_max_fps(int("spinner_fps") as f32)
 }
 
 /// c3-main's `login-fix` row: its codex is working.
@@ -219,41 +258,43 @@ fn ac_tree_21_collapsed_project_shows_its_blocked_count() {
     );
 }
 
+/// The working arc turns smoothly in place: it is one animated sprite centred on its glyph box, turned by the spec's
+/// rotation, and every frame drawn meanwhile shows the same box.
 #[test]
-fn ac_stat_05_spinner_turns_a_step_every_125_ms() {
+fn ac_stat_05_the_working_glyph_turns_smoothly_in_place() {
     case(
-        "ac_stat_05_spinner_turns_a_step_every_125_ms",
+        "ac_stat_05_the_working_glyph_turns_smoothly_in_place",
         Some("AC-STAT-05"),
         "s-spinner-steps",
         "interact",
         || {
             let mut d = Scenario::new("s-spinner-steps").open();
             focus(&mut d);
-            align(&mut d);
-            let motion = &Spec::get().raw["motion"];
-            let step_ms = motion["spinner_step_ms"].as_integer().unwrap_or(125) as u64;
-            let step_deg = motion["spinner_step_deg"].as_integer().unwrap_or(45) as f32;
+            assert!(
+                turning(&mut d),
+                "a shown window with motion allowed turns the working glyph"
+            );
+            assert_eq!(spin(), spec_spin(), "the arc's turn");
             let id = working_glyph();
-            let start = spinner(&mut d);
-            let mut frames = Vec::new();
-            for k in 0..=8u64 {
-                let deg = (start + k as f32 * step_deg) % 360.0;
-                assert_eq!(spinner(&mut d), deg, "step {k}");
-                let frame = crop(&d.capture(), &id);
-                d.advance(Duration::from_millis(step_ms / 2));
-                if k % 4 == 0 {
-                    // Half a step later nothing changed.
-                    assert_eq!(crop(&d.capture(), &id), frame, "half a step after step {k}");
-                }
-                d.advance(Duration::from_millis(step_ms - step_ms / 2));
-                frames.push(frame);
+            let first = d.capture();
+            let glyph = first.bounds_of(&id);
+            let arcs = turning_arcs(&mut d);
+            let mine: Vec<_> = arcs.iter().filter(|a| glyph.contains_point(a.center())).collect();
+            assert_eq!(mine.len(), 1, "one turning arc in {id} {glyph:?}: {arcs:?}");
+            let (ax, ay) = mine[0].center();
+            let (gx, gy) = glyph.center();
+            assert!(
+                (ax - gx).abs() <= 0.5 && (ay - gy).abs() <= 0.5,
+                "the arc turns about its box centre: arc {:?} in {glyph:?}",
+                mine[0]
+            );
+            let still = crop(&first, &id);
+            for t in [125, 333, 500, 1000] {
+                d.advance(Duration::from_millis(t));
+                let shot = d.capture();
+                assert_eq!(shot.bounds_of(&id), glyph, "+{t} ms: the glyph box moved");
+                assert_eq!(crop(&shot, &id), still, "+{t} ms: a redraw moved the arc");
             }
-            for a in 0..8 {
-                for b in a + 1..8 {
-                    assert_ne!(frames[a], frames[b], "frames {a} and {b} are the same pose");
-                }
-            }
-            assert_eq!(frames[8], frames[0], "one period later the same frame");
         },
     );
 }
@@ -281,22 +322,14 @@ fn redraw(d: &mut Driver) {
     d.capture();
 }
 
-/// Reduced motion: the working glyph holds `motion.spinner_static_deg`, no step happens and no timer is armed
-/// over two seconds.
+/// Reduced motion: the working glyph holds `motion.spinner_static_deg` (the pose a capture shows), nothing in the
+/// frame turns, and two seconds change nothing and arm no timer.
 fn assert_static(d: &mut Driver, what: &str) {
-    let still = Spec::get().raw["motion"]["spinner_static_deg"]
-        .as_integer()
-        .unwrap_or(0) as f32;
-    let steps = spinner_steps(d);
+    assert!(!turning(d), "{what}: the spinner turns");
+    assert_eq!(turning_arcs(d), Vec::<Rect>::new(), "{what}: a turning sprite");
     let id = working_glyph();
     let first = crop(&d.capture(), &id);
-    assert_eq!(spinner(d), still, "{what}: static pose");
-    assert!(
-        !d.advance_to_next_timer() || spinner(d) == still,
-        "{what}: a timer moved the glyph"
-    );
-    d.advance(Duration::from_secs(2));
-    assert_eq!(steps.get(), 0, "{what}: the glyph stepped");
+    assert_no_redraws(d, what);
     assert_eq!(crop(&d.capture(), &id), first, "{what}: the glyph moved");
 }
 
@@ -337,62 +370,57 @@ fn ac_stat_07_b_the_os_setting_is_followed_live() {
             focus(&mut d);
             redraw(&mut d);
             assert_static(&mut d, "OS reduced motion");
-            // At +2 s the OS setting turns off: the spinner runs again.
+            // At +2 s the OS setting turns off: the spinner turns again.
             d.cx.update(|cx| cx.set_reduce_motion(false));
             redraw(&mut d);
-            let steps = spinner_steps(&mut d);
-            d.advance(Duration::from_millis(250));
-            assert_eq!(steps.get(), 2, "motion is back");
+            assert!(turning(&mut d), "motion is back");
+            assert!(!turning_arcs(&mut d).is_empty(), "the working glyph turns again");
         },
     );
 }
 
+/// A visible working agent costs presents only: at most `motion.spinner_fps` (≤ `motion.max_animation_fps`) a
+/// second while nothing else changes, with no timer and no redraw.
 #[test]
-fn ac_perf_03_a_visible_working_agent_steps_eight_times_a_second() {
+fn ac_perf_03_a_visible_working_agent_is_presented_at_most_spinner_fps() {
     case(
-        "ac_perf_03_a_visible_working_agent_steps_eight_times_a_second",
+        "ac_perf_03_a_visible_working_agent_is_presented_at_most_spinner_fps",
         Some("AC-PERF-03"),
         "c3-main",
         "perf",
         || {
             let mut d = Scenario::new("c3-main").open();
             focus(&mut d);
-            align(&mut d);
             let motion = &Spec::get().raw["motion"];
-            let fps = motion["spinner_fps"].as_integer().unwrap_or(8) as u32;
-            let max = motion["max_animation_fps"].as_integer().unwrap_or(8) as u32;
-            let steps = spinner_steps(&mut d);
-            d.advance(Duration::from_millis(999));
-            assert_eq!(
-                steps.get(),
-                fps - 1,
-                "steps in the first second (the eighth lands on its end)"
-            );
-            d.advance(Duration::from_millis(1));
-            assert_eq!(steps.get(), fps, "steps in one second");
-            assert!(fps <= max);
+            let fps = motion["spinner_fps"].as_integer().expect("motion.spinner_fps");
+            let max = motion["max_animation_fps"]
+                .as_integer()
+                .expect("motion.max_animation_fps");
+            assert!(fps <= max, "spinner_fps {fps} > max_animation_fps {max}");
+            assert_eq!(spin(), spec_spin(), "presented at most spinner_fps times a second");
+            assert!(!turning_arcs(&mut d).is_empty(), "the working glyph turns");
+            assert_no_redraws(&mut d, "c3-main");
         },
     );
 }
 
+/// An unfocused window keeps turning its working glyphs, still without a timer or a redraw (DECISIONS 2026-12-17):
+/// "it just stopped while testing" was the glyph freezing as focus went to another app.
 #[test]
-fn ac_perf_04_no_spinner_timer_while_unfocused() {
+fn ac_perf_04_no_spinner_timer_focused_or_not() {
     case(
-        "ac_perf_04_no_spinner_timer_while_unfocused",
+        "ac_perf_04_no_spinner_timer_focused_or_not",
         Some("AC-PERF-04"),
         "s-unfocused",
         "perf",
         || {
             let mut d = Scenario::new("s-unfocused").open();
             assert!(!d.window_active());
-            d.capture();
-            let steps = spinner_steps(&mut d);
-            d.advance(Duration::from_secs(2));
-            assert_eq!(steps.get(), 0, "no spinner step while unfocused");
-            // Focus starts it.
+            assert!(!turning_arcs(&mut d).is_empty(), "unfocused: the working glyph turns");
+            assert_no_redraws(&mut d, "unfocused");
             focus(&mut d);
-            d.advance(Duration::from_millis(250));
-            assert!(steps.get() > 0, "focused: the working glyph turns");
+            assert!(!turning_arcs(&mut d).is_empty(), "focused: the working glyph turns");
+            assert_no_redraws(&mut d, "focused");
         },
     );
 }
@@ -407,21 +435,14 @@ fn ac_perf_02_tray_only_requests_no_spinner_frames() {
         || {
             let mut d = Scenario::new("s-tray-only").open();
             focus(&mut d);
-            let steps = spinner_steps(&mut d);
-            d.advance(Duration::from_millis(250));
-            assert!(
-                steps.get() > 0,
-                "the spinner runs while the window is shown and focused"
-            );
+            assert!(!turning_arcs(&mut d).is_empty(), "the window turns its working glyph");
             d.close_window();
-            d.cx.run_until_parked();
-            let before = steps.get();
-            d.advance(Duration::from_secs(1));
-            assert!(
-                !d.advance_to_next_timer() || steps.get() == before,
-                "a spinner timer outlived the window"
-            );
-            assert_eq!(steps.get(), before, "no spinner step without a window");
+            assert_eq!(d.window_count(), 0, "closed to the tray");
+            let start = executor_now(&mut d);
+            if d.advance_to_next_timer() {
+                let at = executor_now(&mut d).duration_since(start);
+                assert!(at > Duration::from_secs(2), "a timer fired at +{at:?} without a window");
+            }
         },
     );
 }

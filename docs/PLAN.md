@@ -598,7 +598,7 @@ OLED, true `#000`, 1 px hairlines, no gradients or shadows (D27). The theme, har
 | `input_selection` | `#3a3a3a` | text selection inside inputs |
 | `fg` / `fg_strong` | `#d0d0d0` / `#f0f0f0` | text / current row, active tab, matched characters (weight 600) |
 | `muted` / `faint` | `#8a8a8a` / `#6b6b6b` | meaningful secondary text / icons and stopped states only |
-| `working` | `#55c7ff` | stepped spinning arc |
+| `working` | `#55c7ff` | smoothly spinning arc (one turn/s) |
 | `blocked` | `#ffc044` | blocked glyph and count |
 | `error` | `#ff727c` | error glyph |
 | `done` | `#65de9a` | done glyph |
@@ -1336,7 +1336,7 @@ The app keeps its view-model logic in `vm/` (no `gpui` import, checked) and its 
 **Gate script exit rules** (`ci/mutants-gate.sh`, built on cargo-mutants' exit codes 0 clean, 2 missed, 3 timeouts only, 4 baseline failing, 5/6 bad diff, 1/70 usage or internal): `pr` mode passes on 0 and 3 when `outcomes.json` shows no missed mutant, so a timeout counts as caught; it fails on 2, 4, 5, 6, 1 and 70. A diff with no mutants (docs, tests, excluded code) exits 0. `shard` mode (nightly) passes on 0, 2 and 3 so that results are published, and fails on the rest.
 
 **CI.**
-- **PR** (`mutants-pr-checks`, `-plan`, `-shard` and `mutants-pr` in `ci.yml`, ubuntu-24.04): `cargo mutants --in-diff <diff> --shard k/n --sharding round-robin --no-shuffle --jobs 2` via the gate script, with n = ⌈mutants in the diff / 150⌉ (1 to 8: with the other start jobs the run fits the account's 20 concurrent jobs), so a large PR spreads over runners instead of hitting the 60 min job timeout (a diff of 1 889 mutants runs as 8 shards of up to 237). The diff is `git diff <PR base sha>...HEAD`, computed once by the plan job and shared as an artifact; `mutants-pr` merges the shard results and fails on any missed mutant or any job that did not succeed. Only changed code is tested, so the cost scales with the PR.
+- **PR** (`mutants-pr-checks`, `-plan`, `-shard` and `mutants-pr` in `ci.yml`, ubuntu-24.04): `cargo mutants --in-diff <diff> --shard k/n --sharding round-robin --no-shuffle --jobs 2` via the gate script, with n = ⌈mutants in the diff / 150⌉ (1 to 16; the shards start after the checks job, when most of the other jobs are done, so a few may queue behind the account's 20 concurrent jobs), so a large PR spreads over runners instead of hitting the 60 min job timeout (a diff of 5 000 mutants runs as 16 shards of about 313). The diff is `git diff <PR base sha>...HEAD`, computed once by the plan job and shared as an artifact; `mutants-pr` merges the shard results and fails on any missed mutant or any job that did not succeed. Only changed code is tested, so the cost scales with the PR.
 - **Nightly** (`mutants-nightly.yml`, M2.X2): `cargo mutants --shard k/8 --sharding round-robin --no-shuffle --jobs 2` for k = 0..7 (`fail-fast: false`, identical arguments in every shard), each uploading its `mutants.out` as `mutants-shard-k`. The baseline is not skipped, because `timeout_multiplier` needs it. `n` is chosen so every shard has ≥ 10 mutants and finishes in about 30 min; M2.X2 sets it from the measured mutant count. A `report` job (`if: always()`) downloads the shards, runs `ci/mutants-report.sh`, appends `report.md` to the job summary, uploads `mutants-report` (`report.md`, `report.html`, merged `outcomes`), and fails below 90 %.
 - **Release** (M5): `release.yml` job `mutation-gate` fetches the `mutants-report` of the tagged commit (dispatching the nightly workflow first if none exists) and requires ≥ 90 %.
 
@@ -1366,7 +1366,7 @@ This is the **one canonical budget matrix**; M0 measures the GPUI-dependent rows
 | Metric | Target (P1 unless stated) | How measured |
 |---|---|---|
 | App-owned timers while idle | **0** registered timers/animation frames in app, daemon, bridge, keeper when no output and window unfocused or hidden; no working-animation timer when unfocused, hidden, reduced motion is enabled, or no working agents are visible | trace instrumentation of every timer/`recv_timeout` arm; this is a pass/fail code property |
-| Working indicator | ≤ 8 fps only while a working agent is visible in the focused window; static under reduced motion | frame/timer traces across visibility, focus and reduced-motion transitions |
+| Working indicator | GPU rotation, ≤ 60 presents/s and no redraw or timer, only while a working glyph is visible in a shown window (focused or not); static under reduced motion | frame/timer traces across visibility, focus and reduced-motion transitions |
 | Observed idle wakeups (same scenario) | daemon, bridge, keeper: ≤ 0.1/s each; app: ≤ 1/s incl. GPUI, compositor and driver wakeups, reported separately | `perf stat -e sched:sched_switch` / `pidstat -w`; Windows ETW CSwitch |
 | First frame after launch | p95 < 300 ms warm, < 1 s cold; black from the first frame | process start → first present (trace log) |
 | App private memory, tray-only, zero windows | ≤ 40 MB | `RssAnon` (`/proc/self/status`) on Linux, `PrivateUsage` on Windows; after window and GPU resources are destroyed. Not total RSS, which counts shared-library code the app cannot release (D25a). **Accepted exception:** Linux llvmpipe-GL on the software-rendering P2 profile measured 41.7 MiB; no `malloc_trim`. Default and hardware paths keep 40 MB |

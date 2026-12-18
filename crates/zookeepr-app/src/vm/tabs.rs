@@ -204,6 +204,9 @@ pub struct StripInput {
     pub chrome: Chrome,
     /// The worktree name shown before the tabs while the panel is collapsed (`tabs.worktree`, AC-TABS-17).
     pub worktree_label: Option<String>,
+    /// The label carries the show-panel tool (`tabs.show_panel`); not while the window is too narrow for the panel
+    /// (it collapsed on its own, AC-TABS-27).
+    pub panel_toggle: bool,
     pub chooser: Vec<ChooserEntry>,
     /// The kind the chooser preselects (`last_harness` in `ui.json`).
     pub last_used: Option<Harness>,
@@ -220,6 +223,7 @@ impl StripInput {
             active: None,
             chrome,
             worktree_label: None,
+            panel_toggle: true,
             chooser: M1_CHOOSER.to_vec(),
             last_used: None,
             add: true,
@@ -248,6 +252,8 @@ pub enum TabsEvent {
     Choose(Chooser),
     /// The collapsed-panel show-panel tool (`sidebar.toggle`).
     ShowPanel,
+    /// The zoom label: the terminal zoom goes back to 100 %.
+    ResetZoom,
     /// The caption close button (Linux CSD; on Windows the OS sends the close request).
     CloseWindow,
     /// A drag or `tab.move_left`/`tab.move_right` moved a tab and sent its order; the host's tab list follows the
@@ -270,8 +276,11 @@ pub fn follow_strip<T: Clone>(list: &mut [T], id: impl Fn(&T) -> &str, strip: &[
     }
 }
 
+#[path = "tabs/layout.rs"]
+mod layout;
 #[path = "tabs/pending.rs"]
 mod pending;
+pub use layout::LayoutInput;
 pub use pending::{PENDING_PREFIX, PendingTab, PendingTabs};
 
 /// The new-tab chooser: entries and the preselected one (Enter creates it).
@@ -390,15 +399,15 @@ pub fn tab_width(title_width: f32, status: bool, active: bool) -> f32 {
     content.ceil().clamp(TAB_MIN_WIDTH, TAB_MAX_WIDTH)
 }
 
-/// The collapsed-panel label's width, whole px: padding · tool · gap · name · padding · right hairline.
-pub fn label_width(text_width: f32) -> f32 {
-    (COLLAPSED_LABEL_PADDING_LEFT
-        + COLLAPSED_TOGGLE_WIDTH
-        + COLLAPSED_LABEL_GAP
-        + text_width
-        + COLLAPSED_LABEL_PADDING_RIGHT
-        + HAIRLINE)
-        .ceil()
+/// The collapsed-panel label's width, whole px: padding · tool · gap · name · padding · right hairline (no tool
+/// and gap without `toggle`).
+pub fn label_width(text_width: f32, toggle: bool) -> f32 {
+    let tool = if toggle {
+        COLLAPSED_TOGGLE_WIDTH + COLLAPSED_LABEL_GAP
+    } else {
+        0.0
+    };
+    (COLLAPSED_LABEL_PADDING_LEFT + tool + text_width + COLLAPSED_LABEL_PADDING_RIGHT + HAIRLINE).ceil()
 }
 
 /// A horizontal extent, logical px.
@@ -491,8 +500,10 @@ pub struct StripLayout {
     /// The tabs' scroll offset inside the viewport.
     pub offset: f32,
     pub add: Span,
-    /// The free gap between `+` and the caption buttons.
+    /// The free gap between `+` and the zoom label or the caption buttons.
     pub drag: Span,
+    /// The terminal zoom label, at the gap's right end.
+    pub zoom: Option<Span>,
     /// Minimize, maximize, close.
     pub caption: Option<[Span; 3]>,
 }
@@ -523,69 +534,6 @@ impl StripLayout {
     }
 }
 
-/// Everything [`StripLayout`] needs besides the width, so a view can lay out once its width is known.
-#[derive(Clone, Debug, PartialEq)]
-pub struct LayoutInput {
-    pub chrome: Chrome,
-    /// `tabs.add` takes its square (see [`StripInput::add`]).
-    pub add: bool,
-    pub label_width: Option<f32>,
-    /// Total width of the tabs.
-    pub content: f32,
-    /// The active tab and its span in content coordinates.
-    pub active: Option<(String, Span)>,
-}
-
-impl LayoutInput {
-    /// Lays the strip out in `width` and fits `scroll`: label, viewport (shrinks once tabs overflow, keeping
-    /// [`MIN_DRAG_GAP`] free with custom chrome), `+` right after it, the drag gap, caption buttons at the end.
-    pub fn layout(&self, width: f32, scroll: &mut Scroll) -> StripLayout {
-        let caption_width = if self.chrome.caption_buttons() {
-            3.0 * CAPTION_BUTTON_WIDTH
-        } else {
-            0.0
-        };
-        let min_drag = if self.chrome.caption_buttons() {
-            MIN_DRAG_GAP
-        } else {
-            0.0
-        };
-        let label = self.label_width.map(|w| Span { x: 0.0, w });
-        let start = label.map_or(0.0, Span::right);
-        let add_width = if self.add { ADD_BUTTON } else { 0.0 };
-        let room = (width - start - add_width - min_drag - caption_width).max(0.0);
-        let viewport = Span {
-            x: start,
-            w: self.content.min(room),
-        };
-        let add = Span {
-            x: viewport.right(),
-            w: add_width,
-        };
-        let caption_x = (width - caption_width).max(add.right());
-        let drag = Span {
-            x: add.right(),
-            w: caption_x - add.right(),
-        };
-        let caption = self.chrome.caption_buttons().then(|| {
-            [0.0, 1.0, 2.0].map(|i| Span {
-                x: caption_x + i * CAPTION_BUTTON_WIDTH,
-                w: CAPTION_BUTTON_WIDTH,
-            })
-        });
-        let active = self.active.as_ref().map(|(id, span)| (id.as_str(), *span));
-        let offset = scroll.fit(viewport.w, self.content, active);
-        StripLayout {
-            label,
-            viewport,
-            offset,
-            add,
-            drag,
-            caption,
-        }
-    }
-}
-
 /// One tab as drawn.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tab {
@@ -598,11 +546,6 @@ pub struct Tab {
 }
 
 impl Tab {
-    /// Text and icon ink: `fg_strong` on the active tab, else `muted` (AC-TABS-04).
-    pub fn tone(&self) -> Tone {
-        if self.active { Tone::FgStrong } else { Tone::Muted }
-    }
-
     /// The `tabs.tab:<id>` element id.
     pub fn element_id(&self) -> String {
         format!("tabs.tab:{}", self.id)
@@ -626,6 +569,7 @@ pub struct TabStrip {
     widths: Vec<f32>,
     chrome: Chrome,
     label: Option<String>,
+    panel_toggle: bool,
     chooser: Vec<ChooserEntry>,
     last_used: Option<Harness>,
     add: bool,
@@ -652,6 +596,7 @@ impl TabStrip {
             widths: Vec::new(),
             chrome: input.chrome,
             label: input.worktree_label,
+            panel_toggle: input.panel_toggle,
             chooser: input.chooser,
             last_used: input.last_used,
             add: input.add,
@@ -678,6 +623,11 @@ impl TabStrip {
 
     pub fn label(&self) -> Option<&str> {
         self.label.as_deref()
+    }
+
+    /// Whether the label carries the show-panel tool.
+    pub fn panel_toggle(&self) -> bool {
+        self.panel_toggle
     }
 
     /// Whether `tabs.add` is drawn.
@@ -737,6 +687,7 @@ impl TabStrip {
             chrome: self.chrome,
             add: self.add,
             label_width,
+            zoom_width: None,
             content: spans.last().map_or(0.0, |(_, s)| s.right()),
             active: spans
                 .iter()
@@ -763,6 +714,18 @@ impl TabStrip {
         }
         self.hovered = hovered.then(|| id.to_string());
         true
+    }
+
+    /// Text and icon ink: `fg_strong` on the active tab, else `muted` (AC-TABS-04); a hovered inactive tab reads
+    /// `fg`, its only hover state (no fill, AC-TABS-05; accepted default 2026-12-16).
+    pub fn tone(&self, tab: &Tab) -> Tone {
+        if tab.active {
+            Tone::FgStrong
+        } else if self.hovered.as_deref() == Some(tab.id.as_str()) {
+            Tone::Fg
+        } else {
+            Tone::Muted
+        }
     }
 
     /// `×` shows on the active and the hovered tab (AC-TABS-05).

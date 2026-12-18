@@ -1,19 +1,18 @@
 //! Agent status wiring (M3.U3, M3.U4, M3.U10): the daemon's `status` records reach the tab strip, the tree, the
-//! rail badges and the close decision; the spinner timer runs only while a working glyph is on screen.
+//! rail badges and the close decision; working glyphs turn while the window is shown and motion is allowed.
 
 use std::collections::BTreeMap;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui::{AppContext as _, Context, Window};
 use zookeepr_proto::msg::TerminalInfo;
 
 use super::RootView;
 use crate::ui::status::Spinner;
-use crate::ui::window::AppConfig;
 use crate::vm::conn_state::Phase;
 use crate::vm::projects::tab_worktree;
 use crate::vm::resume;
-use crate::vm::status::{self as status_vm, Motion, TreeStatus};
+use crate::vm::status::{self as status_vm, TreeStatus};
 use crate::vm::tabs::{Harness, TabStatus};
 
 /// What a terminal's glyph shows.
@@ -36,31 +35,34 @@ pub(super) fn tab_msg(t: &TerminalInfo) -> Option<String> {
 #[derive(Default)]
 pub(super) struct Releases(BTreeMap<usize, (u64, gpui::Task<()>)>);
 
-/// The spinner's state: the timer while it runs, and the zero its steps count from.
-#[derive(Default)]
-pub(super) struct SpinnerState {
-    zero: Option<Instant>,
-    timer: Option<gpui::Task<()>>,
-}
-
-impl SpinnerState {
-    /// Cancels the timer (the window went away).
-    pub(super) fn stop(&mut self) {
-        self.timer = None;
-    }
-}
-
 impl RootView {
-    /// `Update::StatusDue(due)` of environment `env`: shows what is held then.
-    pub(super) fn arm_status_release(&mut self, env: usize, due: u64, window: &mut Window, cx: &mut Context<Self>) {
+    /// `Update::StatusDue(due)` of environment `env`: shows what is held then. The timer belongs to the root, not
+    /// to a window: an armed timer is what later holds wait for, so it fires even when the window closed meanwhile
+    /// or cannot be updated at that moment, and the held statuses show headless then.
+    pub(super) fn arm_status_release(&mut self, env: usize, due: u64, cx: &mut Context<Self>) {
         if self.releases.0.get(&env).is_some_and(|(at, _)| *at <= due) {
             return;
         }
         let wait = Duration::from_millis(due.saturating_sub(self.now_ms(cx)));
-        let task = cx.spawn_in(window, async move |this, cx| {
+        let task = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
             // The root may be gone; nothing is left to show then.
-            let _ = this.update_in(cx, |this, window, cx| this.release_statuses(env, window, cx));
+            let Ok(window) = this.read_with(cx, |root, _| root.window) else {
+                return;
+            };
+            if let Some(handle) = window
+                && cx
+                    .update_window(handle, |_, window, cx| {
+                        this.update(cx, |this, cx| this.release_statuses(env, window, cx))
+                    })
+                    .is_ok()
+            {
+                return;
+            }
+            let _ = this.update(cx, |this, cx| {
+                this.releases.0.remove(&env);
+                this.release_held_statuses(env, cx);
+            });
         });
         self.releases.0.insert(env, (due, task));
     }
@@ -77,7 +79,7 @@ impl RootView {
             self.apply(env, update, window, cx);
         }
         if let Some(due) = next {
-            self.arm_status_release(env, due, window, cx);
+            self.arm_status_release(env, due, cx);
         }
         cx.notify();
     }
@@ -139,80 +141,17 @@ impl RootView {
         self.projects.update(cx, |p, cx| p.set_status(status, cx));
     }
 
-    /// Arms or cancels the spinner timer (AC-STAT-05/07, AC-PERF-02/03/04). Only the timer steps the working glyph
-    /// and every step redraws the window, wherever the glyph is drawn (strip, tree, Agents, Attention, palette). A
-    /// frame drawn for anything else never moves it: not one at a step boundary before the timer's task has run (two
-    /// steps for one, AC-STAT-06), and not the output and input frames of a window whose timer is off (unfocused),
-    /// where the glyph holds its pose instead of jumping to the clock's step at each redraw. Starting the timer shows
-    /// the clock's step; reduced motion shows the static pose.
+    /// Whether working glyphs turn (AC-STAT-05/07, AC-PERF-02/04): while the window is shown and motion is allowed,
+    /// focused or not. Called on each frame and visibility change; a change redraws the window, so every glyph (strip,
+    /// tree, Agents, Attention, palette) is painted turning or still. A turning glyph needs no timer and no redraw:
+    /// the window moves its sprite before each present.
     pub(super) fn sync_spinner(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let config = cx
-            .try_global::<AppConfig>()
-            .is_some_and(|c| c.config().ui.reduce_motion);
-        let reduced = status_vm::reduce_motion(cx.reduce_motion(), config);
-        let working_visible = self.session.as_ref().is_some_and(|s| {
-            let strip = s
-                .tabs
-                .read(cx)
-                .model()
-                .tabs()
-                .iter()
-                .any(|t| t.status == Some(TabStatus::Working));
-            // The panel's Agents list shows every agent of every environment.
-            let panel = self.ui.panel.visible
-                && s.envs
-                    .iter()
-                    .flat_map(|e| &e.terminals)
-                    .any(|t| tab_status(t) == Some(TabStatus::Working));
-            strip || panel
-        });
-        let motion = Motion {
-            shown: self.window.is_some() && window.is_visible(),
-            focused: window.is_window_active(),
-            reduced,
-            working_visible,
-        };
-        let now = cx.background_executor().now();
-        let zero = *self.spinner.zero.get_or_insert(now);
-        let running = self.spinner.timer.is_some();
-        let (runs, pose) = status_vm::spinner_sync(motion, running, elapsed_ms(zero, now));
-        if let Some(deg) = pose {
-            set_pose(deg, window, cx);
+        let reduced = crate::ui::motion::reduced(cx);
+        let shown = self.window.is_some() && window.is_visible();
+        let turning = status_vm::spinner_turns(shown, reduced);
+        if Spinner::turning(cx) != turning {
+            cx.set_global(Spinner { turning });
+            window.refresh();
         }
-        if !runs {
-            self.spinner.timer = None;
-        }
-        if !runs || running {
-            return;
-        }
-        let executor = cx.background_executor().clone();
-        let handle = window.window_handle();
-        // Ends with the window (closed to the tray) even before the root hears of it.
-        self.spinner.timer = Some(cx.spawn(async move |_, cx| {
-            loop {
-                let wait = status_vm::next_step_in(elapsed_ms(zero, executor.now()));
-                executor.timer(Duration::from_millis(wait)).await;
-                let deg = status_vm::spinner_deg(elapsed_ms(zero, executor.now()));
-                if cx
-                    .update_window(handle, |_, window, cx| set_pose(deg, window, cx))
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        }));
     }
-}
-
-/// Shows the working glyph at `deg`, redrawing the window when it turned (a no-op inside a frame being drawn, which
-/// reads the new pose as it goes).
-fn set_pose(deg: f32, window: &mut Window, cx: &mut gpui::App) {
-    if Spinner::get(cx) != deg {
-        cx.set_global(Spinner { deg });
-        window.refresh();
-    }
-}
-
-fn elapsed_ms(zero: Instant, now: Instant) -> u64 {
-    u64::try_from(now.saturating_duration_since(zero).as_millis()).unwrap_or(u64::MAX)
 }

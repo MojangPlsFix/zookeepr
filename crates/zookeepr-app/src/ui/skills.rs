@@ -8,12 +8,14 @@
 
 use gpui::{
     ClickEvent, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    ParentElement as _, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use zookeepr_proto::skill::{SkillState, SkillTarget};
 
 use crate::icons::Icon;
+use crate::ui::motion::{OverlaySlide, Slides};
+use crate::ui::scrollbar::scrollbar;
 use crate::ui::{
     fonts::{mono_font, ui_font},
     icons::icon,
@@ -64,6 +66,10 @@ pub enum SkillsEvent {
 pub struct SkillsView {
     page: Page,
     focus: FocusHandle,
+    /// The open and close slides.
+    slides: OverlaySlide,
+    /// The sections' list, which scrolls in a short window.
+    scroll: ScrollHandle,
 }
 
 impl SkillsView {
@@ -72,7 +78,14 @@ impl SkillsView {
         Self {
             page,
             focus: cx.focus_handle(),
+            slides: OverlaySlide::default(),
+            scroll: ScrollHandle::new(),
         }
+    }
+
+    /// The page opened: it slides in.
+    pub fn slide_in(&mut self, cx: &mut Context<Self>) {
+        self.slides.open(cx);
     }
 
     pub fn page(&self) -> &Page {
@@ -188,6 +201,7 @@ impl SkillsView {
                 .rounded(px(theme::RADIUS_MAX))
                 .text_color(if focused { theme::FG_STRONG } else { theme::FG })
                 .when(row.busy, |d| d.text_color(theme::MUTED))
+                .hover(|s| s.bg(theme::FILL_HOVER))
                 .child(action.label())
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.click(&stop, cx))),
             id,
@@ -341,6 +355,12 @@ impl SkillsView {
 
 impl EventEmitter<SkillsEvent> for SkillsView {}
 
+impl Slides for SkillsView {
+    fn slides(&mut self) -> &mut OverlaySlide {
+        &mut self.slides
+    }
+}
+
 impl Focusable for SkillsView {
     fn focus_handle(&self, _: &gpui::App) -> FocusHandle {
         self.focus.clone()
@@ -368,6 +388,7 @@ impl Render for SkillsView {
                 .flex()
                 .items_center()
                 .justify_center()
+                .hover(|s| s.bg(theme::FILL_HOVER))
                 .child(icon(Icon::Close, 12.0, theme::MUTED))
                 .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(SkillsEvent::Close))),
             "skills.close",
@@ -389,6 +410,7 @@ impl Render for SkillsView {
             .mt(px(PADDING))
             .max_h(px(room.max(HEADER_HEIGHT)))
             .overflow_y_scroll()
+            .track_scroll(&self.scroll)
             .flex()
             .flex_col()
             .gap(px(SECTION_GAP))
@@ -410,20 +432,24 @@ impl Render for SkillsView {
             .child(title)
             .child(close)
             .child(about)
-            .child(body);
+            .child(body)
+            .child(scrollbar("skills.scrollbar", &self.scroll));
+        let modal = self.slides.place(modal, cx);
         div()
             .absolute()
             .inset_0()
             .track_focus(&self.focus)
-            .child(ui_id(
-                div()
-                    .id("skills.scrim")
-                    .absolute()
-                    .inset_0()
-                    .bg(theme::SCRIM.alpha(theme::SCRIM_OPACITY))
-                    .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(SkillsEvent::Close))),
-                "skills.scrim",
-            ))
+            .children(
+                self.slides.scrim(ui_id(
+                    div()
+                        .id("skills.scrim")
+                        .absolute()
+                        .inset_0()
+                        .bg(theme::SCRIM.alpha(theme::SCRIM_OPACITY))
+                        .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(SkillsEvent::Close))),
+                    "skills.scrim",
+                )),
+            )
             .child(
                 div()
                     .absolute()

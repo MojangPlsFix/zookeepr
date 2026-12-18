@@ -285,6 +285,9 @@ impl RootView {
 
     /// `agents.focus` (AC-PANEL-27): shows the panel when hidden and focuses the list's first row.
     pub(super) fn focus_agents(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.squeezed() {
+            return;
+        }
         if !self.ui.panel.visible {
             self.toggle_panel(cx);
         }

@@ -121,6 +121,9 @@ pub struct Launch {
     pub clear_env: bool,
     /// WSL: deploy the core first (M1.W2); `program` then runs with the deploy's bridge argv.
     pub deploy: Option<Deploy>,
+    /// Native: the `zookeepr` the bridge runs, whose build its core's `welcome.build` is held against (M5.D1).
+    /// `None` for a bridge that is no `zookeepr` (a test's stand-in): no build is known, so never a restart.
+    pub zookeepr: Option<PathBuf>,
 }
 
 impl Launch {
@@ -128,11 +131,12 @@ impl Launch {
     pub fn native(zookeepr: PathBuf) -> Launch {
         Launch {
             label: "native".to_owned(),
-            program: zookeepr,
+            program: zookeepr.clone(),
             args: vec!["core".into(), "connect".into()],
             env: Vec::new(),
             clear_env: false,
             deploy: None,
+            zookeepr: Some(zookeepr),
         }
     }
 
@@ -146,6 +150,7 @@ impl Launch {
             env: Vec::new(),
             clear_env: false,
             deploy: Some(deploy),
+            zookeepr: None,
         }
     }
 
@@ -378,8 +383,10 @@ impl Link {
         let Some(deploy) = launch.deploy.clone() else {
             let child = launch.start()?;
             pid.store(child.id(), Ordering::Release);
-            let zookeepr = launch.program.clone();
-            pump(child, rx, inbox, env, link, move || native_build(&zookeepr))?;
+            let zookeepr = launch.zookeepr.clone();
+            pump(child, rx, inbox, env, link, move || {
+                zookeepr.as_deref().and_then(native_build)
+            })?;
             return Ok(Link {
                 wire: Wire::new(tx),
                 pid,

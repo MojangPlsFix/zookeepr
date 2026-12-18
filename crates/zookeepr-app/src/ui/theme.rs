@@ -171,7 +171,7 @@ pub struct StateStyle {
     pub animated: bool,
 }
 
-/// Codicon `loading`, a stepped spinning arc.
+/// Codicon `loading`, a smoothly spinning arc.
 pub const WORKING: StateStyle = StateStyle {
     color: Color::hex(0x55c7ff),
     glyph: StatusGlyph::Icon(Icon::Loading),
@@ -542,10 +542,27 @@ mod tests {
         assert_eq!(blocked["font"].as_str(), Some("ui"));
         assert_eq!(float(status, "glyph_box"), STATUS_GLYPH_BOX);
         assert_eq!(float(status, "lead_slot"), STATUS_LEAD_SLOT);
+        // D27 as amended 2026-12-17: the spinner (the only animated status) and the slides (closing too).
+        let motion = table(&spec, "motion");
+        let animations: Vec<&str> = motion["animations"]
+            .as_array()
+            .map(|a| a.iter().filter_map(toml::Value::as_str).collect())
+            .unwrap_or_default();
         assert_eq!(
-            table(&spec, "motion")["animations"].as_array().map(Vec::len),
-            Some(1),
-            "working only"
+            animations,
+            ["working_spinner", "panel_slide", "open_slide", "close_slide"]
+        );
+        use crate::vm::motion::{CLOSE_SLIDE_MS, FRAME_MS, OPEN_SLIDE_MS, OPEN_SLIDE_PX, PANEL_SLIDE_MS};
+        let max_fps = motion["max_fps"].as_integer().map(|fps| 1000 / fps as u64);
+        assert_eq!(max_fps, Some(FRAME_MS), "a slide frame at motion.max_fps");
+        assert_eq!(motion["panel_slide_ms"].as_integer(), Some(PANEL_SLIDE_MS as i64));
+        assert_eq!(motion["open_slide_ms"].as_integer(), Some(OPEN_SLIDE_MS as i64));
+        assert_eq!(motion["close_slide_ms"].as_integer(), Some(CLOSE_SLIDE_MS as i64));
+        assert_eq!(float(motion, "open_slide_px"), OPEN_SLIDE_PX);
+        assert_eq!(
+            motion["transition_ms"].as_integer(),
+            Some(0),
+            "hover and state changes stay instant"
         );
     }
 

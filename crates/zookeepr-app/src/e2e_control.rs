@@ -169,6 +169,7 @@ fn pseudo_launch(t: &TestEnv) -> Launch {
         env: t.env.iter().map(|(k, v)| (k.into(), v.into())).collect(),
         clear_env: true,
         deploy: None,
+        zookeepr: Some(t.argv[0].clone().into()),
     }
 }
 

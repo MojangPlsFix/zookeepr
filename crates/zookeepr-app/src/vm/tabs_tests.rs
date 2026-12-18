@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "tabs_layout_tests.rs"]
+mod layout;
+
 fn spec() -> toml::Table {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/ui/ui-spec.toml");
     let text = std::fs::read_to_string(&path).expect("read ui-spec.toml");
@@ -166,8 +169,9 @@ fn ac_tabs_02_width_is_content_clamped_to_88_200() {
     assert_eq!(tab_width(111.0, true, true), TAB_MAX_WIDTH);
     assert_eq!(tab_width(110.0, true, true), 199.0);
     assert_eq!(tab_width(500.0, true, true), TAB_MAX_WIDTH);
-    assert_eq!(label_width(70.0), 4.0 + 32.0 + 4.0 + 70.0 + 12.0 + 1.0);
-    assert_eq!(label_width(69.5), 123.0);
+    assert_eq!(label_width(70.0, true), 4.0 + 32.0 + 4.0 + 70.0 + 12.0 + 1.0);
+    assert_eq!(label_width(69.5, true), 123.0);
+    assert_eq!(label_width(70.0, false), 4.0 + 70.0 + 12.0 + 1.0, "no tool, no gap");
 }
 
 #[test]
@@ -286,140 +290,6 @@ fn ac_tabs_22_scroll_reveals_active_then_wheel_is_free() {
     assert_eq!(scroll.fit(500.0, 1600.0, Some(("t1", far))), 500.0);
 }
 
-fn layout(chrome: Chrome, label: Option<f32>, content: f32, width: f32) -> StripLayout {
-    let input = LayoutInput {
-        chrome,
-        add: true,
-        label_width: label,
-        content,
-        active: None,
-    };
-    input.layout(width, &mut Scroll::default())
-}
-
-#[test]
-fn ac_tabs_07_add_follows_tabs_caption_at_right_end() {
-    let l = layout(Chrome::Windows, None, 364.0, 970.0);
-    assert_eq!(l.label, None);
-    assert_eq!(l.viewport, Span { x: 0.0, w: 364.0 });
-    assert_eq!(l.add, Span { x: 364.0, w: 32.0 });
-    assert_eq!(
-        l.drag,
-        Span {
-            x: 396.0,
-            w: 970.0 - 138.0 - 396.0
-        }
-    );
-    assert_eq!(
-        l.caption,
-        Some([
-            Span { x: 832.0, w: 46.0 },
-            Span { x: 878.0, w: 46.0 },
-            Span { x: 924.0, w: 46.0 },
-        ])
-    );
-    // The collapsed-panel label comes first.
-    let l = layout(Chrome::LinuxClient, Some(80.0), 364.0, 970.0);
-    assert_eq!(l.label, Some(Span { x: 0.0, w: 80.0 }));
-    assert_eq!(l.viewport, Span { x: 80.0, w: 364.0 });
-    assert_eq!(l.add.x, 444.0);
-}
-
-/// AC-STATE-01: without a project the strip draws no `+`: the drag gap starts right after the tabs, and
-/// overflowing tabs get its square too.
-#[test]
-fn ac_state_01_no_project_strip_has_no_add() {
-    let input = |content| LayoutInput {
-        chrome: Chrome::Windows,
-        add: false,
-        label_width: None,
-        content,
-        active: None,
-    };
-    let l = input(364.0).layout(970.0, &mut Scroll::default());
-    assert_eq!(l.add, Span { x: 364.0, w: 0.0 });
-    assert_eq!(
-        l.drag,
-        Span {
-            x: 364.0,
-            w: 970.0 - 138.0 - 364.0
-        }
-    );
-    let l = input(2000.0).layout(970.0, &mut Scroll::default());
-    assert_eq!(l.viewport.w, 970.0 - 138.0 - MIN_DRAG_GAP);
-    let strip = TabStrip::new(StripInput { add: false, ..c3() });
-    assert!(!strip.add() && !strip.layout_input(None).add);
-    assert!(TabStrip::new(c3()).add());
-}
-
-#[test]
-fn ac_tabs_08_server_decorations_draw_no_caption() {
-    let l = layout(Chrome::LinuxServer, None, 364.0, 970.0);
-    assert_eq!(l.caption, None);
-    assert_eq!(l.drag, Span { x: 396.0, w: 574.0 });
-    // Overflowing tabs then use the whole width but `+`.
-    let l = layout(Chrome::LinuxServer, None, 2000.0, 970.0);
-    assert_eq!(l.viewport.w, 938.0);
-    assert_eq!(l.drag.w, 0.0);
-    assert!(!Chrome::LinuxServer.caption_buttons());
-    assert!(Chrome::LinuxClient.caption_buttons() && Chrome::Windows.caption_buttons());
-    assert!(Chrome::LinuxClient.client_caption());
-    assert!(!Chrome::Windows.client_caption() && !Chrome::LinuxServer.client_caption());
-}
-
-#[test]
-fn ac_tabs_22_overflow_shrinks_viewport_keeps_drag_gap() {
-    let l = layout(Chrome::Windows, None, 2000.0, 970.0);
-    assert_eq!(
-        l.viewport,
-        Span {
-            x: 0.0,
-            w: 970.0 - 32.0 - 46.0 - 138.0
-        }
-    );
-    assert_eq!(l.add.x, l.viewport.right());
-    assert_eq!(
-        l.drag,
-        Span {
-            x: l.add.right(),
-            w: MIN_DRAG_GAP
-        }
-    );
-    // A window too narrow for the chrome: nothing goes negative, the caption stays right of `+`.
-    let l = layout(Chrome::Windows, Some(100.0), 2000.0, 200.0);
-    assert_eq!(l.viewport, Span { x: 100.0, w: 0.0 });
-    assert_eq!(l.drag.w, 0.0);
-    assert_eq!(l.caption.map(|c| c[0].x), Some(l.add.right()));
-}
-
-#[test]
-fn ac_tabs_09_windows_hit_test() {
-    let l = layout(Chrome::Windows, None, 364.0, 970.0);
-    for (x, y, want) in [
-        (10.0, 16.0, Hit::Client),  // a tab
-        (380.0, 16.0, Hit::Client), // `+`
-        (395.9, 16.0, Hit::Client),
-        (396.0, 16.0, Hit::Caption), // the drag gap starts at `+`'s right edge
-        (600.0, 0.0, Hit::Caption),
-        (831.9, 31.9, Hit::Caption),
-        (832.0, 16.0, Hit::Min),
-        (877.9, 16.0, Hit::Min),
-        (878.0, 16.0, Hit::Max),
-        (924.0, 16.0, Hit::Close),
-        (969.9, 16.0, Hit::Close),
-        (970.0, 16.0, Hit::Client), // beyond the strip
-        (600.0, 32.0, Hit::Client), // below it
-        (600.0, -0.1, Hit::Client),
-        (-1.0, 16.0, Hit::Client),
-    ] {
-        assert_eq!(l.hit(x, y), want, "({x}, {y})");
-    }
-    // Without caption buttons the gap is still a drag region and nothing is a button.
-    let l = layout(Chrome::LinuxServer, None, 364.0, 970.0);
-    assert_eq!(l.hit(969.0, 16.0), Hit::Caption);
-    assert_eq!(l.hit(396.0, 16.0), Hit::Caption);
-}
-
 #[test]
 fn layout_scrolls_active_into_view_and_maps_pointer() {
     let mut s = strip(
@@ -471,8 +341,8 @@ fn a_keyboard_focused_tab_scrolls_into_view() {
 fn active_tone_and_close() {
     let mut s = TabStrip::new(c3());
     let (active, zsh) = (s.tabs()[0].clone(), s.tabs()[1].clone());
-    assert_eq!(active.tone(), Tone::FgStrong);
-    assert_eq!(zsh.tone(), Tone::Muted);
+    assert_eq!(s.tone(&active), Tone::FgStrong);
+    assert_eq!(s.tone(&zsh), Tone::Muted);
     assert_eq!(s.active().map(|t| t.id.as_str()), Some("t_update_ui_plan"));
     assert_eq!(active.title, "Update UI plan");
     assert_eq!(zsh.element_id(), "tabs.tab:t_zsh");
@@ -481,6 +351,12 @@ fn active_tone_and_close() {
     assert!(s.hover("t_zsh", true));
     assert!(!s.hover("t_zsh", true));
     assert!(s.shows_close(&zsh));
+    assert_eq!(s.tone(&zsh), Tone::Fg, "a hovered tab brightens");
+    s.hover("t_update_ui_plan", true);
+    assert_eq!(s.tone(&active), Tone::FgStrong, "the active tab stays fg_strong");
+    assert_eq!(s.tone(&zsh), Tone::Muted);
+    s.hover("t_update_ui_plan", false);
+    s.hover("t_zsh", true);
     // Entering nvim before zsh's leave arrives: the late leave keeps nvim hovered.
     assert!(s.hover("t_nvim", true));
     assert!(!s.shows_close(&zsh));

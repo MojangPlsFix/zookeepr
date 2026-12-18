@@ -13,6 +13,7 @@ use gpui::{
 };
 
 use crate::icons::Icon;
+use crate::ui::motion::{OverlaySlide, Slides};
 use crate::ui::{
     fonts::ui_font,
     icons::icon,
@@ -56,6 +57,8 @@ pub struct ConfirmView {
     state: DialogState,
     focus: FocusHandle,
     resolved: bool,
+    /// The open and close slides.
+    slides: OverlaySlide,
 }
 
 impl ConfirmView {
@@ -66,7 +69,13 @@ impl ConfirmView {
             dialog,
             focus: cx.focus_handle(),
             resolved: false,
+            slides: OverlaySlide::default(),
         }
+    }
+
+    /// The dialog opened: it slides in.
+    pub fn slide_in(&mut self, cx: &mut Context<Self>) {
+        self.slides.open(cx);
     }
 
     pub fn dialog(&self) -> &Dialog {
@@ -190,6 +199,7 @@ impl ConfirmView {
                 .rounded(px(theme::RADIUS_MAX))
                 .text_size(px(BUTTON_SIZE))
                 .text_color(ink)
+                .hover(|s| s.bg(theme::FILL_HOVER))
                 .child(label)
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.activate(button, cx))),
             id,
@@ -199,6 +209,12 @@ impl ConfirmView {
 }
 
 impl EventEmitter<ConfirmEvent> for ConfirmView {}
+
+impl Slides for ConfirmView {
+    fn slides(&mut self) -> &mut OverlaySlide {
+        &mut self.slides
+    }
+}
 
 impl Focusable for ConfirmView {
     fn focus_handle(&self, _: &gpui::App) -> FocusHandle {
@@ -243,6 +259,7 @@ impl Render for ConfirmView {
         // Title and body are the dialog's accessible name and description (AC-A11Y-08).
         let dialog = div()
             .id("dialog")
+            .relative()
             .role(Role::AlertDialog)
             .aria_label(SharedString::from(self.dialog.title.clone()))
             .aria_description(SharedString::from(self.dialog.body.clone()))
@@ -259,21 +276,24 @@ impl Render for ConfirmView {
             .child(body)
             .children(option)
             .child(buttons);
+        let dialog = self.slides.place(dialog, cx);
         div()
             .absolute()
             .inset_0()
             .track_focus(&self.focus)
-            .child(ui_id(
-                div()
-                    .id("dialog.scrim")
-                    .absolute()
-                    .inset_0()
-                    .bg(theme::SCRIM.alpha(theme::SCRIM_OPACITY))
-                    // The dialog is modal: nothing under the scrim sees the pointer, so a click there only cancels.
-                    .occlude()
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.activate(Button::Cancel, cx))),
-                "dialog.scrim",
-            ))
+            .children(
+                self.slides.scrim(ui_id(
+                    div()
+                        .id("dialog.scrim")
+                        .absolute()
+                        .inset_0()
+                        .bg(theme::SCRIM.alpha(theme::SCRIM_OPACITY))
+                        // The dialog is modal: nothing under the scrim sees the pointer, so a click there only cancels.
+                        .occlude()
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.activate(Button::Cancel, cx))),
+                    "dialog.scrim",
+                )),
+            )
             .child(
                 div()
                     .absolute()

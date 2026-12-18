@@ -129,6 +129,7 @@ fn stopped_distro_asks_in_the_palette() {
         env: Vec::new(),
         clear_env: false,
         deploy: None,
+        zookeepr: None,
     };
     let envs = vec![
         EnvSpec {

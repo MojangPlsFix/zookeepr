@@ -10,7 +10,7 @@ use crate::harness::case;
 
 impl Opened {
     /// `Tab` / `Shift+Tab` as the root runs them outside the terminal (`window.focus_next/prev`).
-    fn walk(&mut self, forward: bool) -> Option<String> {
+    pub(super) fn walk(&mut self, forward: bool) -> Option<String> {
         self.driver
             .cx
             .update_window(self.driver.window, |_, window, cx| {
@@ -24,7 +24,7 @@ impl Opened {
         self.focused()
     }
 
-    fn focused(&mut self) -> Option<String> {
+    pub(super) fn focused(&mut self) -> Option<String> {
         self.driver.capture().focus().map(str::to_owned)
     }
 }
@@ -103,6 +103,31 @@ fn strip_keys_rove_the_tabs_then_walk_the_buttons() {
                 [TabsEvent::CloseWindow],
                 "Enter presses the focused close"
             );
+        },
+    );
+}
+
+/// Only the keyboard focuses the strip's stops: a click on a tab, its close, `+` or a caption button leaves focus
+/// where it was (the terminal, in the window), so an overlay the click opens returns focus there (AC-TERM-08).
+#[test]
+fn strip_clicks_leave_the_focus_where_it_was() {
+    case(
+        "strip_clicks_leave_the_focus_where_it_was",
+        Some("AC-TERM-08"),
+        "c3-main",
+        "interact, probe",
+        || {
+            let mut opened = open("c3-main", c3_main());
+            for id in [
+                "tabs.tab.title:t_zsh",
+                "tabs.tab.close:t_update_ui_plan",
+                "tabs.add",
+                "tabs.ctl:close",
+            ] {
+                opened.driver.click(id);
+                assert_eq!(opened.focused(), None, "{id} took the focus");
+            }
+            assert_eq!(opened.take_events().len(), 4, "each click still acts");
         },
     );
 }

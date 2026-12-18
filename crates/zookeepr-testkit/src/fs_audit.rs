@@ -9,8 +9,15 @@
 //! wrapper. [`FsAudit::assert_clean`] waits for every traced process to exit and checks the logs. Lines after a
 //! process `exec`s anything but a `zookeepr` image (a terminal's program, e.g. the user's login shell reading its
 //! rc files) are the user's and not audited. `strace` is required: without it the audit panics, never skips.
+//!
+//! A wrapper has the build (`<ver>+<hash8>`, FNV-1a 32 of the file) of the binary it wraps: its last line is a
+//! comment chosen to make the hashes equal ([`fnv_bridge`]). The app holds its cores against the build of the
+//! `zookeepr` it runs, which is the wrapper, while the daemon reports the real binary's; a mismatch would make
+//! the app restart every idle core it meets.
 
+use std::collections::HashMap;
 use std::fs;
+use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
@@ -19,6 +26,65 @@ use crate::{Must, PATIENCE, sh_quote, wait_for};
 
 /// Where `strace` may live.
 const STRACE: [&str; 4] = ["/usr/bin/strace", "/usr/sbin/strace", "/bin/strace", "/sbin/strace"];
+
+/// FNV-1a 32 (a build's `<hash8>`): its offset basis and prime.
+const FNV_BASIS: u32 = 0x811c_9dc5;
+const FNV_PRIME: u32 = 0x0100_0193;
+/// The inverse of [`FNV_PRIME`] mod 2^32 (Newton's iteration; each step doubles the correct low bits).
+const FNV_PRIME_INV: u32 = {
+    let mut inv = FNV_PRIME;
+    let mut i = 0;
+    while i < 5 {
+        inv = inv.wrapping_mul(2u32.wrapping_sub(FNV_PRIME.wrapping_mul(inv)));
+        i += 1;
+    }
+    inv
+};
+
+/// The FNV-1a 32 state `state` after `bytes`.
+fn fnv32(state: u32, bytes: &[u8]) -> u32 {
+    bytes
+        .iter()
+        .fold(state, |h, &b| (h ^ u32::from(b)).wrapping_mul(FNV_PRIME))
+}
+
+/// The FNV-1a 32 hash of the file at `path`.
+fn fnv32_file(path: &Path) -> u32 {
+    let mut file = fs::File::open(path).must(format!("open {}", path.display()));
+    let mut buf = vec![0u8; 256 << 10];
+    let mut h = FNV_BASIS;
+    loop {
+        match file.read(&mut buf).must(format!("read {}", path.display())) {
+            0 => return h,
+            n => h = fnv32(h, &buf[..n]),
+        }
+    }
+}
+
+/// A comment line that takes the FNV-1a 32 state `from` to `to`: `# build <6 base64 chars>\n`, met in the middle
+/// (three chars hashed forward from `from`, three unhashed back from `to`; about 16 solutions expected).
+fn fnv_bridge(from: u32, to: u32) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const HEAD: &str = "# build ";
+    let unstep = |h: u32, b: u8| h.wrapping_mul(FNV_PRIME_INV) ^ u32::from(b);
+    let triples = || {
+        ALPHABET.iter().flat_map(|&a| {
+            ALPHABET
+                .iter()
+                .flat_map(move |&b| ALPHABET.iter().map(move |&c| [a, b, c]))
+        })
+    };
+    let before_newline = unstep(to, b'\n');
+    let back: HashMap<u32, [u8; 3]> = triples()
+        .map(|t| (t.iter().rev().fold(before_newline, |h, &b| unstep(h, b)), t))
+        .collect();
+    let head = fnv32(from, HEAD.as_bytes());
+    let (front, back) = triples()
+        .find_map(|t| back.get(&fnv32(head, &t)).map(|&b| (t, b)))
+        .must(format!("no 6-char FNV bridge from {from:08x} to {to:08x}"));
+    let tail: String = front.iter().chain(&back).map(|&b| char::from(b)).collect();
+    format!("{HEAD}{tail}\n")
+}
 
 /// What a `zookeepr` process may touch under a forbidden root.
 #[derive(Clone, Debug, Default)]
@@ -107,9 +173,10 @@ impl FsAudit {
         home.zookeepr().with_file_name("zookeepr.real")
     }
 
-    /// Writes `wrapper`, which runs `real` under strace into `<fs-audit>/<tag>.<pid>`. The detached tracer
-    /// outlives a CLI call that autostarts a daemon and would hold the caller's stdout/stderr open until the
-    /// daemon exits, so a call's output passes through files; `core connect` (a bridge) streams directly.
+    /// Writes `wrapper`, which runs `real` under strace into `<fs-audit>/<tag>.<pid>`, with the build of `real`.
+    /// The detached tracer outlives a CLI call that autostarts a daemon and would hold the caller's stdout/stderr
+    /// open until the daemon exits, so a call's output passes through files; `core connect` (a bridge) streams
+    /// directly.
     pub fn wrap(&self, wrapper: &Path, real: &Path, tag: &str) {
         let traced: Vec<String> = std::iter::once(strace().display().to_string())
             .chain(["-f", "-ff", "-D", "-q", "-s", "0", "-e", "trace=%file,%desc", "-o"].map(str::to_owned))
@@ -118,7 +185,7 @@ impl FsAudit {
             .collect();
         let traced = traced.join(" ");
         let scratch = sh_quote(&self.scratch.join("cli.XXXXXX").display().to_string());
-        let script = format!(
+        let mut script = format!(
             "#!/bin/sh\n\
              [ \"$1 $2\" = 'core connect' ] && exec {traced} \"$@\"\n\
              d=$(mktemp -d {scratch}) || exit 99\n\
@@ -127,6 +194,7 @@ impl FsAudit {
              cat \"$d/out\"; cat \"$d/err\" >&2; rm -rf \"$d\"\n\
              exit $rc\n"
         );
+        script.push_str(&fnv_bridge(fnv32(FNV_BASIS, script.as_bytes()), fnv32_file(real)));
         fs::write(wrapper, script).must("write the strace wrapper");
         fs::set_permissions(wrapper, fs::Permissions::from_mode(0o755)).must("chmod the strace wrapper");
     }
@@ -177,6 +245,19 @@ impl FsAudit {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bridge_line_gives_the_wrapper_the_wrapped_binary_hash() {
+        assert_eq!(FNV_PRIME.wrapping_mul(FNV_PRIME_INV), 1);
+        for (from, to) in [(FNV_BASIS, 0), (0x1234_5678, 0xdead_beef), (u32::MAX, 0x811c_9dc5)] {
+            let line = fnv_bridge(from, to);
+            assert!(
+                line.starts_with("# build ") && line.ends_with('\n') && line.is_ascii(),
+                "{line:?}"
+            );
+            assert_eq!(fnv32(from, line.as_bytes()), to, "{line:?}");
+        }
+    }
 
     #[test]
     fn only_zookeepr_images_are_audited_and_the_allowlist_holds() {
