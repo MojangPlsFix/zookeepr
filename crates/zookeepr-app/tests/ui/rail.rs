@@ -9,8 +9,8 @@ use image::RgbaImage;
 use zookeepr_app::{
     ui::rail::{Rail, RailAction},
     vm::rail::{
-        BADGE_BOTTOM, BADGE_RIGHT, BUTTON, Distro, EnvState, GAP, GROUP_SPACING, NativeOs, PADDING_BOTTOM, PADDING_TOP,
-        RailInput, RailModel, Stop, Tooltip, UsageInput, UsageReading, WIDTH,
+        BADGE_BOTTOM, BADGE_RIGHT, BUTTON, DONE_DOT, Distro, EnvState, GAP, GROUP_SPACING, NativeOs, PADDING_BOTTOM,
+        PADDING_TOP, RailInput, RailModel, Stop, Tooltip, UsageInput, UsageReading, WIDTH,
     },
 };
 use zookeepr_proto::usage::Provider;
@@ -504,11 +504,64 @@ fn ac_rail_07_badge_follows_the_next_status_event() {
             opened.set_input(&input);
             let shot = opened.driver.capture();
             assert!(shot.ids_matching("rail.env.badge:").is_empty(), "badge absent at 0");
-            input.blocked.insert("wsl:Arch".into(), 3);
+            input.blocked.insert("native".into(), 3);
             opened.set_input(&input);
             let shot = opened.driver.capture();
-            assert!(shot.has_id("rail.env.badge:wsl:Arch"));
-            assert_ink(&shot, "rail.env.badge:wsl:Arch", token("bg"), status("blocked"));
+            assert!(shot.has_id("rail.env.badge:native"));
+            assert_ink(&shot, "rail.env.badge:native", token("bg"), status("blocked"));
+            // A stopped environment shows no badge (DECISIONS 2026-12-16).
+            input.blocked.insert("wsl:Arch".into(), 3);
+            opened.set_input(&input);
+            opened.driver.capture().assert_absent("rail.env.badge:wsl:Arch");
+        },
+    );
+}
+
+/// DECISIONS 2026-12-18: an environment with done agents not seen yet and no blocked one shows a 6 px dot in the done
+/// colour where the badge sits; the blocked badge wins, a stopped environment shows none, and it goes once seen.
+#[test]
+fn ac_rail_07_done_dot_shows_clears_and_yields_to_the_badge() {
+    case(
+        "ac_rail_07_done_dot_shows_clears_and_yields_to_the_badge",
+        Some("AC-RAIL-07"),
+        "s-attention-empty",
+        "interact",
+        || {
+            let mut input = c3_main();
+            input.done = [
+                ("native".to_string(), 1),
+                ("wsl:Ubuntu".to_string(), 1),
+                ("wsl:Arch".to_string(), 2),
+            ]
+            .into();
+            let mut opened = open("s-attention-empty", &input);
+            let shot = opened.driver.capture();
+            let (button, dot) = (
+                shot.bounds_of("rail.env:native"),
+                shot.bounds_of("rail.env.done:native"),
+            );
+            assert_near(&shot, "dot width", dot.w, DONE_DOT);
+            assert_near(&shot, "dot height", dot.h, DONE_DOT);
+            assert_near(&shot, "dot right inset", button.right() - dot.right(), BADGE_RIGHT);
+            assert_near(&shot, "dot bottom inset", button.bottom() - dot.bottom(), BADGE_BOTTOM);
+            assert_ink(&shot, "rail.env.done:native", token("bg"), status("done"));
+            // Ubuntu's blocked badge takes precedence; stopped Arch shows nothing.
+            assert!(shot.has_id("rail.env.badge:wsl:Ubuntu"));
+            shot.assert_absent("rail.env.done:wsl:Ubuntu");
+            shot.assert_absent("rail.env.done:wsl:Arch");
+            shot.assert_absent("rail.env.badge:wsl:Arch");
+            // Ubuntu's blocked agent answered: its dot shows.
+            input.blocked.clear();
+            opened.set_input(&input);
+            assert!(opened.driver.capture().has_id("rail.env.done:wsl:Ubuntu"));
+            // Every done agent seen: the dots go.
+            input.done.clear();
+            opened.set_input(&input);
+            let shot = opened.driver.capture();
+            assert!(
+                shot.ids_matching("rail.env.done:").is_empty(),
+                "dot after every result was seen"
+            );
         },
     );
 }

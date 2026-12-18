@@ -80,23 +80,24 @@ Only `Ctrl+Shift+<key>`, `Ctrl+Tab` / `Ctrl+Shift+Tab` and the zoom keys are tak
 | `Ctrl+Shift+F` | Filter projects |
 | `Ctrl+Shift+E`, `Ctrl+Shift+A` | Focus the projects list, the agents list |
 | `Ctrl+Shift+B` | Show or hide the panel |
-| `Ctrl+Shift+C`, `Ctrl+Shift+V` | Copy, paste (there is no right-click copy or paste) |
+| `Ctrl+Shift+C`, `Ctrl+Shift+V` (or `Ctrl+V`) | Copy, paste (there is no right-click copy or paste) |
 | `Ctrl+=` / `Ctrl++`, `Ctrl+-`, `Ctrl+0` | Zoom the terminal text in, out, back to 100 % (`Ctrl`+wheel too) |
 
 Without a mouse: in a list, arrows move, Enter opens, Esc leaves, `[`/`]` switch environment, Delete removes, `Ctrl+Shift+↑`/`↓` reorder. The palette also holds actions without a key: `Add project…`, `Go to project…`, `Rename tab…`, `Next blocked agent`, `Open config`, `Reload config`, `Manage agent skills`, `Open logs folder`.
 
 ### Changing keys with `[keys]`
 
-Some programs use the same chords. Pi on Linux uses `Ctrl+Shift+P` and `Ctrl+Shift+O`, which are zookeepr's palette and Go to session; programs that use `Ctrl+-`, `Ctrl+0` or `Ctrl+=` collide with zoom. Rebind the zookeepr side in `config.toml` (palette › `Open config`; `Reload config` or refocusing the window applies it):
+Some programs use the same chords. Pi on Linux uses `Ctrl+Shift+P` and `Ctrl+Shift+O`, which are zookeepr's palette and Go to session; programs that use `Ctrl+-`, `Ctrl+0` or `Ctrl+=` collide with zoom, and programs that read `Ctrl+V` (Vim's block selection, a literal-next key) get a paste. Rebind the zookeepr side in `config.toml` (palette › `Open config`; `Reload config` or refocusing the window applies it):
 
 ```toml
 [keys]
 "palette.open" = "Ctrl+Shift+K"
 "session.goto" = "Ctrl+Shift+G"
 "zoom.out"     = "none"          # gives Ctrl+- back to the program
+"edit.paste"   = "Ctrl+Shift+V"  # gives Ctrl+V (^V) back to the program, keeps Ctrl+Shift+V
 ```
 
-The left side is the action id; the right side is a chord such as `Ctrl+Shift+K`, or `"none"` to unbind. The ids of the keys above are `palette.open`, `tab.new`, `tab.new_shell`, `tab.new_claude`, `tab.new_codex`, `tab.new_omp`, `tab.new_pi`, `tab.close`, `tab.next`, `tab.prev`, `worktree.next`, `worktree.prev`, `worktree.create`, `session.goto`, `panel.search`, `sidebar.focus`, `agents.focus`, `sidebar.toggle`, `edit.copy`, `edit.paste`, `zoom.in`, `zoom.out` and `zoom.reset`; the palette actions without a key (`project.add`, `tab.rename`, `config.reload`, …) can be given one the same way. A chord other than `Ctrl+Shift+<key>`, `Ctrl+Tab`, `Ctrl+Shift+Tab` or a zoom key is ignored with a warning in `app.log` and the action keeps its key, because those chords belong to the terminal. `Ctrl+Shift+2` types `Ctrl+@` (NUL) with the old key encoding; it is taken by `New Claude Code tab`, so rebind `tab.new_claude` if you need it.
+The left side is the action id; the right side is a chord such as `Ctrl+Shift+K`, or `"none"` to unbind. The ids of the keys above are `palette.open`, `tab.new`, `tab.new_shell`, `tab.new_claude`, `tab.new_codex`, `tab.new_omp`, `tab.new_pi`, `tab.close`, `tab.next`, `tab.prev`, `worktree.next`, `worktree.prev`, `worktree.create`, `session.goto`, `panel.search`, `sidebar.focus`, `agents.focus`, `sidebar.toggle`, `edit.copy`, `edit.paste`, `zoom.in`, `zoom.out` and `zoom.reset`; the palette actions without a key (`project.add`, `tab.rename`, `config.reload`, …) can be given one the same way. A chord other than `Ctrl+Shift+<key>`, `Ctrl+Tab`, `Ctrl+Shift+Tab`, a zoom key or `Ctrl+V` is ignored with a warning in `app.log` and the action keeps its key, because those chords belong to the terminal. `Ctrl+Shift+2` types `Ctrl+@` (NUL) with the old key encoding; it is taken by `New Claude Code tab`, so rebind `tab.new_claude` if you need it.
 
 ## Quit semantics
 

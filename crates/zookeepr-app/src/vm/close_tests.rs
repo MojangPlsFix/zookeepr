@@ -277,6 +277,7 @@ fn env(id: &str, state: EnvState) -> EnvButton {
         state,
         selected: false,
         blocked: 0,
+        done: 0,
         tooltip: Tooltip {
             title: id.into(),
             note: None,

@@ -89,8 +89,20 @@ pub fn blocked_count(statuses: impl IntoIterator<Item = Option<TabStatus>>) -> u
         .unwrap_or(u32::MAX)
 }
 
-/// An environment's rail badge count (AC-RAIL-07): its `blocked` agents while `connected`; a disconnected or stopped
-/// environment's cached agents are of unknown state, so it shows no badge (DECISIONS 2026-12-16).
+/// Done agents whose result is not seen yet among `statuses` (the rail's done dot, AC-RAIL-07).
+pub fn done_count(statuses: impl IntoIterator<Item = Option<TabStatus>>) -> u32 {
+    statuses
+        .into_iter()
+        .flatten()
+        .filter(|s| *s == TabStatus::Done)
+        .count()
+        .try_into()
+        .unwrap_or(u32::MAX)
+}
+
+/// An environment's rail badge or done dot count (AC-RAIL-07): its `blocked` (or done) agents while `connected`; a
+/// disconnected or stopped environment's cached agents are of unknown state, so it shows neither (DECISIONS
+/// 2026-12-16).
 pub fn badge_count(connected: bool, blocked: u32) -> u32 {
     if connected { blocked } else { 0 }
 }
@@ -316,6 +328,26 @@ mod tests {
         let envs = [(true, 2), (false, 5), (true, 1)];
         let badges: u32 = envs.iter().map(|&(c, n)| badge_count(c, n)).sum();
         assert_eq!(title_count(envs), badges);
+    }
+
+    /// The rail's done dot counts results not seen yet, and only while connected (DECISIONS 2026-12-18).
+    #[test]
+    fn ac_rail_07_done_count_is_unseen_results_while_connected() {
+        use TabStatus::*;
+        let all = [
+            Some(Done),
+            Some(Blocked),
+            Some(Error),
+            Some(Working),
+            Some(Idle),
+            Some(Resuming),
+            None,
+            Some(Done),
+        ];
+        assert_eq!(done_count(all), 2);
+        assert_eq!(done_count([]), 0);
+        assert_eq!(badge_count(true, done_count(all)), 2);
+        assert_eq!(badge_count(false, done_count(all)), 0);
     }
 
     #[test]

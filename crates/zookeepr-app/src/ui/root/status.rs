@@ -15,6 +15,9 @@ use crate::vm::resume;
 use crate::vm::status::{self as status_vm, TreeStatus};
 use crate::vm::tabs::{Harness, TabStatus};
 
+/// A count over an environment's terminal glyphs (`status_vm::blocked_count`, `status_vm::done_count`).
+type Statuses = fn(&mut dyn Iterator<Item = Option<TabStatus>>) -> u32;
+
 /// What a terminal's glyph shows.
 pub(super) fn tab_status(t: &TerminalInfo) -> Option<TabStatus> {
     status_vm::shown(t.status.as_ref(), resume::resuming(t.state.as_ref()))
@@ -87,6 +90,15 @@ impl RootView {
     /// Blocked agents per connected environment id, for the rail badges (AC-RAIL-07); a disconnected or stopped
     /// one shows none, so the title is their sum.
     pub(super) fn blocked_per_env(&self) -> BTreeMap<String, u32> {
+        self.count_per_env(|statuses| status_vm::blocked_count(statuses))
+    }
+
+    /// Done agents not seen yet per connected environment id, for the rail's done dots (AC-RAIL-07).
+    pub(super) fn done_per_env(&self) -> BTreeMap<String, u32> {
+        self.count_per_env(|statuses| status_vm::done_count(statuses))
+    }
+
+    fn count_per_env(&self, count: Statuses) -> BTreeMap<String, u32> {
         let Some(s) = self.session.as_ref() else {
             return BTreeMap::new();
         };
@@ -97,7 +109,7 @@ impl RootView {
                     e.spec.id.clone(),
                     status_vm::badge_count(
                         e.state.phase() == Phase::Connected,
-                        status_vm::blocked_count(e.terminals.iter().map(tab_status)),
+                        count(&mut e.terminals.iter().map(tab_status)),
                     ),
                 )
             })

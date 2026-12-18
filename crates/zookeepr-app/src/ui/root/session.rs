@@ -683,6 +683,7 @@ impl RootView {
                 .filter_map(|e| Some((e.spec.id.clone(), e.state.note(now, &e.spec.name)?)))
                 .collect(),
             blocked: self.blocked_per_env(),
+            done: self.done_per_env(),
             usage: self.usage_inputs(),
             host: super::native_host(cx),
         };
