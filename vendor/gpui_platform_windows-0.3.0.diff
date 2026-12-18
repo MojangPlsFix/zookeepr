@@ -17,8 +17,8 @@ diff -r a/gpui_platform_windows-0.3.0/src/direct_manipulation.rs b/gpui_platform
          unsafe {
              self.update_manager.Update(None).log_err();
 diff -r a/gpui_platform_windows-0.3.0/src/direct_write.rs b/gpui_platform_windows-0.3.0/src/direct_write.rs
---- a/gpui_platform_windows-0.3.0/src/direct_write.rs	2006-07-24 03:21:28.000000000 +0200
-+++ b/gpui_platform_windows-0.3.0/src/direct_write.rs	2026-12-15 10:02:50.336311039 +0100
+--- a/gpui_platform_windows-0.3.0/src/direct_write.rs	2026-12-18 03:19:35.632011348 +0100
++++ b/gpui_platform_windows-0.3.0/src/direct_write.rs	2026-12-18 03:21:17.698009456 +0100
 @@ -2,13 +2,14 @@
      borrow::Cow,
      ffi::{c_uint, c_void},
@@ -56,7 +56,7 @@ diff -r a/gpui_platform_windows-0.3.0/src/direct_write.rs b/gpui_platform_window
  }
  
  impl Drop for DirectWriteComponents {
-@@ -103,8 +109,11 @@
+@@ -103,10 +109,15 @@
  }
  
  struct DirectWriteState {
@@ -68,8 +68,12 @@ diff -r a/gpui_platform_windows-0.3.0/src/direct_write.rs b/gpui_platform_window
 +    missing_glyph_sink: Option<Arc<dyn MissingGlyphSink>>,
      fonts: Vec<FontInfo>,
      font_to_font_id: FxHashMap<Font, FontId>,
++    /// Font ids by the address of their face's `IUnknown`. zookeepr patch: each key's face is held
++    /// in `fonts`, so no other face can be built at that address.
      font_info_cache: FxHashMap<usize, FontId>,
-@@ -117,6 +126,19 @@
+     tab_intervals: FxHashMap<(FontId, Pixels), Pixels>,
+     layout_line_scratch: Vec<u16>,
+@@ -117,6 +128,19 @@
  
  impl DirectWriteTextSystem {
      pub(crate) fn new() -> Result<Self> {
@@ -89,7 +93,7 @@ diff -r a/gpui_platform_windows-0.3.0/src/direct_write.rs b/gpui_platform_window
          let factory: IDWriteFactory5 = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
          // The `IDWriteInMemoryFontFileLoader` here is supported starting from
          // Windows 10 Creators Update, which consequently requires the entire
-@@ -130,7 +152,13 @@
+@@ -130,7 +154,13 @@
          let text_renderer = TextRendererWrapper::new(locale.clone());
  
          let system_subpixel_rendering = get_system_subpixel_rendering();
@@ -104,7 +108,7 @@ diff -r a/gpui_platform_windows-0.3.0/src/direct_write.rs b/gpui_platform_window
          let components = DirectWriteComponents {
              locale,
              factory,
-@@ -139,14 +167,19 @@
+@@ -139,14 +169,19 @@
              text_renderer,
              system_ui_font_name,
              system_subpixel_rendering,
@@ -130,7 +134,7 @@ diff -r a/gpui_platform_windows-0.3.0/src/direct_write.rs b/gpui_platform_window
          };
          let custom_font_set = unsafe { components.builder.CreateFontSet()? };
          let custom_font_collection = unsafe {
-@@ -160,6 +193,7 @@
+@@ -160,6 +195,7 @@
              state: RwLock::new(DirectWriteState {
                  system_font_collection,
                  custom_font_collection,
@@ -138,7 +142,7 @@ diff -r a/gpui_platform_windows-0.3.0/src/direct_write.rs b/gpui_platform_window
                  fonts: Vec::new(),
                  font_to_font_id: FxHashMap::default(),
                  font_info_cache: FxHashMap::default(),
-@@ -227,16 +261,29 @@
+@@ -227,16 +263,29 @@
      }
  
      fn layout_line(&self, text: &str, font_size: Pixels, runs: &[FontRun]) -> LineLayout {
@@ -171,7 +175,7 @@ diff -r a/gpui_platform_windows-0.3.0/src/direct_write.rs b/gpui_platform_window
      fn recommended_rendering_mode(
          &self,
          _font_id: FontId,
-@@ -257,14 +304,15 @@
+@@ -257,14 +306,15 @@
          font: &Font,
      ) -> Option<FontId> {
          let select_font = |this: &mut DirectWriteState, font: &Font| -> Option<FontId> {
@@ -190,7 +194,7 @@ diff -r a/gpui_platform_windows-0.3.0/src/direct_write.rs b/gpui_platform_window
                          &components.system_ui_font_name,
                      )
                  })?;
-@@ -277,7 +325,7 @@
+@@ -277,7 +327,7 @@
          };
  
          let mut font_id = select_font(self, font);
@@ -199,7 +203,7 @@ diff -r a/gpui_platform_windows-0.3.0/src/direct_write.rs b/gpui_platform_window
              // try updating system fonts and reselect
              let mut collection = None;
              let font_collection_updated = unsafe {
-@@ -288,7 +336,7 @@
+@@ -288,7 +338,7 @@
              .log_err()
              .is_some();
              if font_collection_updated && let Some(collection) = collection {
@@ -208,7 +212,7 @@ diff -r a/gpui_platform_windows-0.3.0/src/direct_write.rs b/gpui_platform_window
              }
              font_id = select_font(self, font);
          };
-@@ -335,10 +383,15 @@
+@@ -335,10 +385,15 @@
          Ok(())
      }
  
@@ -225,7 +229,7 @@ diff -r a/gpui_platform_windows-0.3.0/src/direct_write.rs b/gpui_platform_window
      ) -> Result<Option<IDWriteFontFallback>> {
          let fallback_list = fallbacks.fallback_list();
          if fallback_list.is_empty() {
-@@ -346,24 +399,35 @@
+@@ -346,24 +401,35 @@
          }
          unsafe {
              let builder = factory.CreateFontFallbackBuilder()?;
@@ -273,7 +277,7 @@ diff -r a/gpui_platform_windows-0.3.0/src/direct_write.rs b/gpui_platform_window
                  let font = font_face.CreateFontFace()?;
                  let mut count = 0;
                  font.GetUnicodeRanges(None, &mut count).ok();
-@@ -378,17 +442,20 @@
+@@ -378,17 +444,20 @@
                  else {
                      continue;
                  };
@@ -297,7 +301,7 @@ diff -r a/gpui_platform_windows-0.3.0/src/direct_write.rs b/gpui_platform_window
              Ok(Some(builder.CreateFontFallback()?))
          }
      }
-@@ -412,7 +479,8 @@
+@@ -412,7 +481,8 @@
          }: &Font,
          collection: &IDWriteFontCollection1,
          factory: &IDWriteFactory5,
@@ -307,7 +311,7 @@ diff -r a/gpui_platform_windows-0.3.0/src/direct_write.rs b/gpui_platform_window
          system_ui_font_name: &SharedString,
      ) -> Option<FontInfo> {
          const SYSTEM_UI_FONT_NAME: &str = ".SystemUIFont";
-@@ -441,7 +509,12 @@
+@@ -441,7 +511,12 @@
                  let direct_write_features =
                      unsafe { Self::generate_font_features(factory, features).log_err()? };
                  let fallbacks = fallbacks.as_ref().and_then(|fallbacks| {
@@ -321,7 +325,7 @@ diff -r a/gpui_platform_windows-0.3.0/src/direct_write.rs b/gpui_platform_window
                          .log_err()
                          .flatten()
                  });
-@@ -592,7 +665,12 @@
+@@ -592,7 +667,12 @@
                          &components.locale,
                      )?
                      .cast()?;
@@ -335,7 +339,7 @@ diff -r a/gpui_platform_windows-0.3.0/src/direct_write.rs b/gpui_platform_window
                      format.SetFontFallback(fallbacks)?;
                  }
                  if let Some(tab_interval) = tab_interval {
-@@ -1097,14 +1175,67 @@
+@@ -1097,14 +1177,67 @@
      }
  
      fn all_font_names(&self, components: &DirectWriteComponents) -> Vec<String> {
@@ -405,6 +409,109 @@ diff -r a/gpui_platform_windows-0.3.0/src/direct_write.rs b/gpui_platform_window
  }
  
  struct ColorLayer {
+@@ -1418,10 +1551,22 @@
+                             .select_and_cache_font(context.components, &font)
+                             .ok_or_else(|| Error::new(DWRITE_E_NOFONT, "Failed to create font"))?,
+                     };
+-                    context
+-                        .text_system
+-                        .font_info_cache
+-                        .insert(font_face_key, font_id);
++                    // zookeepr patch: the run's font is the served face itself, held in `fonts`. A face only
++                    // the layout held was freed with it, and a later face built at its address took its font
++                    // id; and the descriptor round trip can resolve another file or simulation (a simulated
++                    // oblique Segoe UI became Segoe UI Italic), whose glyph ids differ.
++                    let text_system = &mut *context.text_system;
++                    let template = &text_system.fonts[font_id.0];
++                    let font_info = FontInfo {
++                        font_family_h: template.font_family_h.clone(),
++                        font_face: font_face.clone(),
++                        features: template.features.clone(),
++                        fallbacks: template.fallbacks.clone(),
++                        font_collection: template.font_collection.clone(),
++                    };
++                    let font_id = FontId(text_system.fonts.len());
++                    text_system.fonts.push(font_info);
++                    text_system.font_info_cache.insert(font_face_key, font_id);
+                     windows::core::Result::Ok(font_id)
+                 },
+                 Ok,
+@@ -1969,7 +2114,75 @@
+         Ok(())
+     }
+ 
++    /// Bold and italic fallback faces (simulated ones among them) are built by the layout that
++    /// draws them, and were freed with it while their address still named a font id. Each run
++    /// must name the face that drew it.
+     #[test]
++    fn glyph_runs_name_the_face_that_drew_them() -> Result<()> {
++        use gpui::FontStyle;
++        use windows::core::{IUnknown, Interface};
++        let fonts = DirectWriteTextSystem::new()?;
++        // Characters these families lack, each from another fallback family, one cmap glyph each.
++        let samples = [
++            "中", "한", "ก", "ሀ", "अ", "⠿", "ᚠ", "ꀀ", "Ꭰ", "ⴰ", "ꦄ", "ᐁ", "অ", "ગ", "ಗ", "ම", "ཀ",
++            "𝄞", "→", "★",
++        ];
++        let mut font_counts = Vec::new();
++        for round in 0..8 {
++            for family in ["Consolas", "Bahnschrift", "Segoe UI Symbol"] {
++                for (weight, style) in [
++                    (FontWeight::NORMAL, FontStyle::Normal),
++                    (FontWeight::NORMAL, FontStyle::Italic),
++                    (FontWeight::BOLD, FontStyle::Italic),
++                    (FontWeight::BOLD, FontStyle::Normal),
++                    (FontWeight::NORMAL, FontStyle::Oblique),
++                ] {
++                    let font_id = fonts.font_id(&Font {
++                        family: family.into(),
++                        weight,
++                        style,
++                        ..Default::default()
++                    })?;
++                    for text in samples {
++                        let layout = fonts.layout_line(
++                            text,
++                            px(16.0),
++                            &[FontRun {
++                                font_id,
++                                len: text.len(),
++                            }],
++                        );
++                        for run in &layout.runs {
++                            for glyph in &run.glyphs {
++                                let ch = text[glyph.index..].chars().next().unwrap();
++                                assert_eq!(
++                                    fonts.glyph_for_char(run.font_id, ch),
++                                    Some(glyph.id),
++                                    "round {round}, {family} {weight:?} {style:?}, {text:?}: \
++                                     the run's font does not map the drawn glyph"
++                                );
++                            }
++                        }
++                    }
++                }
++            }
++            let state = fonts.state.read();
++            for (key, font_id) in &state.font_info_cache {
++                let face = &state.fonts[font_id.0].font_face;
++                assert_eq!(
++                    face.cast::<IUnknown>()?.as_raw().addr(),
++                    *key,
++                    "a cached face address outlives the face"
++                );
++            }
++            font_counts.push(state.fonts.len());
++        }
++        // A held face is served again, so the fonts stop growing.
++        assert_eq!(font_counts[1], font_counts[7], "{font_counts:?}");
++        Ok(())
++    }
++
++    #[test]
+     fn tabs_preserve_native_advances_and_cursor() -> Result<()> {
+         let platform_text_system = Arc::new(DirectWriteTextSystem::new()?);
+         let text_system =
 diff -r a/gpui_platform_windows-0.3.0/src/events.rs b/gpui_platform_windows-0.3.0/src/events.rs
 --- a/gpui_platform_windows-0.3.0/src/events.rs	2006-07-24 03:21:28.000000000 +0200
 +++ b/gpui_platform_windows-0.3.0/src/events.rs	2026-12-15 05:00:13.077737481 +0100

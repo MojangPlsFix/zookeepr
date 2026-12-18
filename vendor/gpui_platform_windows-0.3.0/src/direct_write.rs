@@ -116,6 +116,8 @@ struct DirectWriteState {
     missing_glyph_sink: Option<Arc<dyn MissingGlyphSink>>,
     fonts: Vec<FontInfo>,
     font_to_font_id: FxHashMap<Font, FontId>,
+    /// Font ids by the address of their face's `IUnknown`. zookeepr patch: each key's face is held
+    /// in `fonts`, so no other face can be built at that address.
     font_info_cache: FxHashMap<usize, FontId>,
     tab_intervals: FxHashMap<(FontId, Pixels), Pixels>,
     layout_line_scratch: Vec<u16>,
@@ -1549,10 +1551,22 @@ impl IDWriteTextRenderer_Impl for TextRenderer_Impl {
                             .select_and_cache_font(context.components, &font)
                             .ok_or_else(|| Error::new(DWRITE_E_NOFONT, "Failed to create font"))?,
                     };
-                    context
-                        .text_system
-                        .font_info_cache
-                        .insert(font_face_key, font_id);
+                    // zookeepr patch: the run's font is the served face itself, held in `fonts`. A face only
+                    // the layout held was freed with it, and a later face built at its address took its font
+                    // id; and the descriptor round trip can resolve another file or simulation (a simulated
+                    // oblique Segoe UI became Segoe UI Italic), whose glyph ids differ.
+                    let text_system = &mut *context.text_system;
+                    let template = &text_system.fonts[font_id.0];
+                    let font_info = FontInfo {
+                        font_family_h: template.font_family_h.clone(),
+                        font_face: font_face.clone(),
+                        features: template.features.clone(),
+                        fallbacks: template.fallbacks.clone(),
+                        font_collection: template.font_collection.clone(),
+                    };
+                    let font_id = FontId(text_system.fonts.len());
+                    text_system.fonts.push(font_info);
+                    text_system.font_info_cache.insert(font_face_key, font_id);
                     windows::core::Result::Ok(font_id)
                 },
                 Ok,
@@ -2097,6 +2111,74 @@ mod tests {
                 }
             }
         }
+        Ok(())
+    }
+
+    /// Bold and italic fallback faces (simulated ones among them) are built by the layout that
+    /// draws them, and were freed with it while their address still named a font id. Each run
+    /// must name the face that drew it.
+    #[test]
+    fn glyph_runs_name_the_face_that_drew_them() -> Result<()> {
+        use gpui::FontStyle;
+        use windows::core::{IUnknown, Interface};
+        let fonts = DirectWriteTextSystem::new()?;
+        // Characters these families lack, each from another fallback family, one cmap glyph each.
+        let samples = [
+            "中", "한", "ก", "ሀ", "अ", "⠿", "ᚠ", "ꀀ", "Ꭰ", "ⴰ", "ꦄ", "ᐁ", "অ", "ગ", "ಗ", "ම", "ཀ",
+            "𝄞", "→", "★",
+        ];
+        let mut font_counts = Vec::new();
+        for round in 0..8 {
+            for family in ["Consolas", "Bahnschrift", "Segoe UI Symbol"] {
+                for (weight, style) in [
+                    (FontWeight::NORMAL, FontStyle::Normal),
+                    (FontWeight::NORMAL, FontStyle::Italic),
+                    (FontWeight::BOLD, FontStyle::Italic),
+                    (FontWeight::BOLD, FontStyle::Normal),
+                    (FontWeight::NORMAL, FontStyle::Oblique),
+                ] {
+                    let font_id = fonts.font_id(&Font {
+                        family: family.into(),
+                        weight,
+                        style,
+                        ..Default::default()
+                    })?;
+                    for text in samples {
+                        let layout = fonts.layout_line(
+                            text,
+                            px(16.0),
+                            &[FontRun {
+                                font_id,
+                                len: text.len(),
+                            }],
+                        );
+                        for run in &layout.runs {
+                            for glyph in &run.glyphs {
+                                let ch = text[glyph.index..].chars().next().unwrap();
+                                assert_eq!(
+                                    fonts.glyph_for_char(run.font_id, ch),
+                                    Some(glyph.id),
+                                    "round {round}, {family} {weight:?} {style:?}, {text:?}: \
+                                     the run's font does not map the drawn glyph"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+            let state = fonts.state.read();
+            for (key, font_id) in &state.font_info_cache {
+                let face = &state.fonts[font_id.0].font_face;
+                assert_eq!(
+                    face.cast::<IUnknown>()?.as_raw().addr(),
+                    *key,
+                    "a cached face address outlives the face"
+                );
+            }
+            font_counts.push(state.fonts.len());
+        }
+        // A held face is served again, so the fonts stop growing.
+        assert_eq!(font_counts[1], font_counts[7], "{font_counts:?}");
         Ok(())
     }
 
