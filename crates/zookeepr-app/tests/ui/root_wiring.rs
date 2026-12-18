@@ -81,10 +81,16 @@ fn ac_tabs_23_rename_through_the_root() {
     app.connected(&mut home);
     app.new_tab_and_run("echo ready", "ready");
     let id = active(&mut app);
-    let title = info(&mut app, &id).expect("listed").title;
+    // The tab's current title is the one the strip draws: the daemon's title sanitized and cut to
+    // `tab_title_max_chars` (AC-TABS-10), e.g. an elevated Windows console's `Administrator: C:\…\powershell.exe`.
+    let title = app.read(|r, cx| r.strip_tabs(cx).into_iter().find(|t| t.id == id).map(|t| t.title));
+    assert!(
+        title.as_ref().is_some_and(|t| !t.is_empty()),
+        "the strip draws a title: {title:?}"
+    );
     let root = app.root.clone();
     assert!(run(&mut app.driver, &root, "tab.rename"));
-    assert_eq!(prompt_text(&mut app), Some(title), "the current title is the query");
+    assert_eq!(prompt_text(&mut app), title, "the current title is the query");
     assert!(app.driver.capture().has_id("palette.query.path"));
     app.driver.type_text("build");
     assert_eq!(

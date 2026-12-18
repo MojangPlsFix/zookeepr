@@ -31,6 +31,13 @@ fn resize(d: &mut Driver, width: f32) {
     d.cx.run_until_parked();
 }
 
+/// The window moves to a display at `scale`, as the harness opens every scene at its scale.
+fn rescale(d: &mut Driver, scale: f32) {
+    d.cx.simulate_window_scale_factor_change(d.window, scale);
+    d.scale = scale;
+    crate::harness::fake_core::settle(d);
+}
+
 /// `ui.json`'s panel: shown, and its width.
 fn saved_panel(d: &mut Driver) -> (bool, u32) {
     let root = root_of(d);
@@ -197,12 +204,12 @@ fn ac_tabs_27_d_the_minimum_window_at_every_scale() {
         || {
             let min = zookeepr_app::ui::titlebar::min_size();
             let (width, height) = (f32::from(min.width), f32::from(min.height));
+            let mut d = Scenario::new("c3-main")
+                .size(width, height)
+                .backend(Backend::NoGpu)
+                .open();
             for &scale in &crate::harness::Spec::get().a11y.scales {
-                let mut d = Scenario::new("c3-main")
-                    .size(width, height)
-                    .scale(scale)
-                    .backend(Backend::NoGpu)
-                    .open();
+                rescale(&mut d, scale);
                 assert_caption_inside(&mut d, width);
                 let work = work_min(&mut d);
                 let shot = d.capture();

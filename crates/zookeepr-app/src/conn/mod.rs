@@ -274,6 +274,12 @@ impl Inbox {
         }
     }
 
+    /// Whether nothing waits for the UI.
+    #[cfg(feature = "ui-test")]
+    pub fn is_empty(&self) -> bool {
+        self.lock().items.is_empty()
+    }
+
     /// Everything queued, without waiting.
     pub fn drain(&self) -> Vec<Incoming> {
         self.lock().items.drain(..).collect()

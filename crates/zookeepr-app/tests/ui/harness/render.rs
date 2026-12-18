@@ -382,6 +382,13 @@ pub fn new_context(backend: Backend) -> (HeadlessAppContext, Rc<RefCell<Vec<Stri
             log: glyphs.clone(),
         })))
     });
+    // Real threads wake the app's tasks (the cores' readers, the connect watchdogs, the test-block bridges). On a
+    // scheduler that never allowed parking, each such wake symbolizes a backtrace while holding the scheduler's lock
+    // (for a "not deterministic" note only `#[gpui::test]` reads), and the test thread waits for that lock: on
+    // Windows this cost the suite a sixth of its time. Parking itself stays forbidden: idle time still jumps to the
+    // next timer.
+    cx.allow_parking();
+    cx.forbid_parking();
     let missing: Rc<RefCell<Vec<String>>> = Rc::default();
     let sink = missing.clone();
     cx.update(move |cx: &mut App| {

@@ -434,11 +434,13 @@ impl EnvConn {
         !self.pending.is_empty()
     }
 
-    /// Sends `status`, a read: the core answers it after everything it queued for this link before, so once no
-    /// request is pending the app has read all of that (the UI harness's barrier).
+    /// Sends `worktree.list {refresh: true}`, a read the core answers once every git project is refreshed (the
+    /// refresh in flight, then one rerun, each applied) and after everything it queued for this link before, so
+    /// once no request is pending the app has read all of that, the refreshes' worktrees included (the UI
+    /// harness's barrier).
     #[cfg(feature = "ui-test")]
     pub fn sync(&mut self) -> bool {
-        self.request(zookeepr_proto::msg::STATUS, json!({}), Pending::Fire)
+        self.request(WORKTREE_LIST, json!({ "refresh": true }), Pending::Fire)
     }
 
     /// Whether a tab close waits for its `terminal.list` read ([`Self::check_close`]).
