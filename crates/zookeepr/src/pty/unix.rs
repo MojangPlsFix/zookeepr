@@ -26,7 +26,7 @@ use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::Instant;
 
@@ -176,6 +176,24 @@ impl Pty {
     /// The caller drives [`Kill::poll`] with its clock for the `SIGKILL` after [`KILL_GRACE`].
     pub fn kill(&self, now: Instant) -> Kill {
         Kill::start(Arc::clone(&self.shared), now)
+    }
+
+    /// A handle on the program in front that never keeps the terminal open.
+    pub fn front(&self) -> Front {
+        Front(Arc::downgrade(&self.shared))
+    }
+}
+
+/// The program in front of a terminal's own program, read on demand.
+pub struct Front(Weak<Shared>);
+
+impl Front {
+    /// The foreground group's leader while it is not the terminal's own program (a command its shell runs);
+    /// `None` while the program itself is in front, and once the terminal is gone.
+    pub fn pid(&self) -> Option<u32> {
+        let shared = self.0.upgrade()?;
+        let group = rustix::termios::tcgetpgrp(&shared.master).ok()?;
+        (group != shared.leader).then(|| group.as_raw_nonzero().get().unsigned_abs())
     }
 }
 

@@ -463,6 +463,15 @@ pub enum Creator {
     },
 }
 
+/// The harness agent the user typed into a shell tab, while it runs (D41): a lost shell whose record carries one
+/// comes back as a login shell that runs this session's resume argv. Both strings are stored as read and validated
+/// again (harness table key, canonical UUID) before anything is launched.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TypedAgent {
+    pub harness: String,
+    pub session_id: String,
+}
+
 /// Resume retry bookkeeping (D41).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Retry {
@@ -497,6 +506,10 @@ pub struct TerminalRec {
     /// guess the UI and `agent list` label.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub session_ambiguous: bool,
+    /// A shell tab's hand-typed agent with a known session, set when its reports name it and cleared when it ends
+    /// (D41); `None` for every other terminal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub typed_agent: Option<TypedAgent>,
 }
 
 /// Model change events (`upsert` / `remove` of kind `project` or `worktree`).

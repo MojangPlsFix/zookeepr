@@ -53,6 +53,7 @@ fn rec(n: u32, kind: TermKind) -> TerminalRec {
         pid_start: None,
         retry: None,
         session_ambiguous: false,
+        typed_agent: None,
     }
 }
 
@@ -391,4 +392,79 @@ fn a_commit_takes_only_the_records_still_as_planned() {
         assert_eq!(commit(&now), None, "{at}");
     }
     assert_eq!(plan.commit(&records[1..], &records[0], deferred), None, "unread");
+}
+
+/// A shell whose hand-typed agent ran with session `session` of `harness`.
+fn typed_shell(n: u32, harness: &str, session: &str, since_ms: u64) -> TerminalRec {
+    let mut shell = rec(n, TermKind::Shell);
+    shell.last_cwd = Some(EnvPath("/w/sub".into()));
+    shell.status.since_ms = since_ms;
+    shell.typed_agent = Some(zookeepr_proto::model::TypedAgent {
+        harness: harness.into(),
+        session_id: session.into(),
+    });
+    shell
+}
+
+#[test]
+fn hand_typed_agent_resumes_inside_its_shell_in_the_last_cwd() {
+    assert_eq!(
+        decide(&typed_shell(1, "claude", U, 0), &Fake::new(&["/w", "/w/sub"])),
+        Decision::Respawn(Respawn::Typed {
+            harness: Harness::Claude,
+            session: U.into(),
+            cwd: "/w/sub".into()
+        })
+    );
+    // It waits for an agent slot, ordered with the agents by its last activity.
+    let records = [
+        typed_shell(1, "claude", U, 5),
+        agent(2, "pi", U, 9),
+        rec(3, TermKind::Shell),
+        typed_shell(4, "claude", U, 1),
+    ];
+    let plan = plan(&records, Gate::Resume, false, &Fake::new(&["/w", "/w/sub"]));
+    assert_eq!((plan.shells, plan.agents), (vec![id(3)], vec![id(2), id(1), id(4)]));
+    // Safe mode holds it back like any terminal.
+    let held = super::plan(&records[..1], Gate::SafeMode, false, &Fake::new(&["/w", "/w/sub"]));
+    assert_eq!(held.stops, vec![(id(1), SAFE_MODE)]);
+}
+
+#[test]
+fn hand_typed_agent_with_an_unknown_session_leaves_a_plain_shell() {
+    let world = Fake::new(&["/w", "/w/sub"]);
+    let plain = Decision::Respawn(Respawn::Shell { cwd: "/w/sub".into() });
+    for (harness, session) in [
+        ("claude", "x; touch pwned"),
+        ("claude", ""),
+        ("claude", &U.to_uppercase()),
+        // A harness without a session source, or none of the table.
+        ("pi", U),
+        ("codex", U),
+        ("vim", U),
+    ] {
+        assert_eq!(
+            decide(&typed_shell(1, harness, session, 0), &world),
+            plain,
+            "{harness} {session}"
+        );
+    }
+    let plan = plan(&[typed_shell(1, "vim", U, 0)], Gate::Resume, false, &world);
+    assert_eq!((plan.shells, plan.agents), (vec![id(1)], vec![]));
+}
+
+#[test]
+fn hand_typed_agent_that_exited_is_not_resumed() {
+    let world = Fake::new(&["/w", "/w/sub"]);
+    // Its end cleared the record's agent before the loss: the shell comes back alone.
+    let mut ended = typed_shell(1, "claude", U, 0);
+    ended.typed_agent = None;
+    assert_eq!(
+        decide(&ended, &world),
+        Decision::Respawn(Respawn::Shell { cwd: "/w/sub".into() })
+    );
+    // A shell that exited itself never comes back, whatever its record says.
+    let mut exited = typed_shell(2, "claude", U, 0);
+    exited.state = TermState::Exited { code: Some(0) };
+    assert_eq!(plan(&[exited], Gate::Resume, false, &world), Plan::default());
 }

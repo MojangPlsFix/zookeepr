@@ -304,6 +304,20 @@ impl From<LaunchError> for ErrorBody {
     }
 }
 
+/// The resume argv of `harness`'s session `session` for a shell to run (D41: a hand-typed agent comes back inside
+/// its shell): the table's resume argv with the program the lookup found (Windows: what runs it), without the
+/// login-shell wrapper, which the shell itself stands in for, and without the statusline `--settings` the user's
+/// own run never had.
+pub fn typed_resume(harness: Harness, session: &str, target: &Target) -> Vec<String> {
+    let argv = harness::argv(harness, Start::Resume(session), &Options::default());
+    match target {
+        Target::Unix { program, .. } => std::iter::once(program.clone())
+            .chain(argv.into_iter().skip(1))
+            .collect(),
+        Target::Windows(resolved) => resolved.argv(argv),
+    }
+}
+
 /// The launch of `harness` at `target`. `session` is the fresh id of a new session (ignored for Codex).
 pub fn plan(
     harness: Harness,

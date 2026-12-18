@@ -17,12 +17,12 @@ use std::time::{Duration, Instant};
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]
-pub use unix::{Kill, Pty};
+pub use unix::{Front, Kill, Pty};
 pub mod win_plan;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub use windows::{Kill, Pty, profile_dir};
+pub use windows::{Front, Kill, Pty, profile_dir};
 
 /// The base a new terminal's environment is built from: the daemon's own; on Windows refreshed from the registry
 /// first (user and system variables as a new logon would see them), so a `PATH` the user changed after the

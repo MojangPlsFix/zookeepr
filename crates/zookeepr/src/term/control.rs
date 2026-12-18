@@ -160,6 +160,7 @@ mod tests {
             pid_start: None,
             retry: None,
             session_ambiguous: false,
+            typed_agent: None,
         };
         let path = EnvPath("/r/a".to_owned());
         let idle = rec(1, "/r/a", TermState::Running, Some(Word::Idle));

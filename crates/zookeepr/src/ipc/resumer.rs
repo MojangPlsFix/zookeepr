@@ -288,10 +288,7 @@ impl Resumer {
                 return;
             }
         };
-        let lane = match respawn {
-            Respawn::Agent { .. } => Lane::Agent,
-            Respawn::Shell { .. } | Respawn::Command { .. } => Lane::Shell,
-        };
+        let lane = if respawn.is_agent() { Lane::Agent } else { Lane::Shell };
         match self.spawn(shared, rec.clone(), respawn) {
             Ok(_) => {}
             Err(err) if superseded(&err) => self.change(|sched| sched.cancel(id)),
@@ -396,13 +393,25 @@ impl Resumer {
     /// Starts `rec`'s program as `respawn` says, at its stored size. From just before its program starts until
     /// the live count holds it (or its failure is in the schedule), the launch is resuming: pending work is never
     /// zero in between, so `restart_if_idle` cannot slip into the hand-over. An agent's launch counts from then too
-    /// (its early window and slot); once the drain closed the terminals' starts nothing starts (`busy`).
+    /// (its early window and slot); once the drain closed the terminals' starts nothing starts (`busy`). A shell's
+    /// hand-typed agent whose harness is no longer installed leaves the shell alone.
     fn spawn(&self, shared: &Shared, mut rec: TerminalRec, respawn: Respawn) -> Result<TerminalInfo, ErrorBody> {
         let (settings, display) = shared.prefs_now();
-        let agent = matches!(respawn, Respawn::Agent { .. });
+        let agent = respawn.is_agent();
+        let mut run = None;
         let (cwd, argv, note) = match respawn {
             Respawn::Shell { cwd } => (cwd, Vec::new(), None),
             Respawn::Command { cwd, command } => (cwd, Vec::new(), Some(command_note(&command))),
+            Respawn::Typed { harness, session, cwd } => {
+                run = shared
+                    .agents
+                    .typed_resume(harness, &session)
+                    .map(|argv| (harness, argv));
+                if run.is_none() {
+                    tracing::warn!(terminal = %rec.id, harness = harness.key(), "harness not found; the shell resumes without its agent");
+                }
+                (cwd, Vec::new(), None)
+            }
             Respawn::Agent { harness, session, cwd } => {
                 let kind = session.as_deref().map_or(Kind::Continue, Kind::Resume);
                 let injected = (harness == crate::agent::harness::Harness::Claude)
@@ -432,7 +441,9 @@ impl Resumer {
         let lane = if agent { Lane::Agent } else { Lane::Shell };
         self.change(|sched| sched.start(&id, lane, self.clock.mono_ms()));
         shared.holds.before_resume_launch();
-        let started = shared.terminals.respawn(rec, params, note, &settings, display.as_ref());
+        let started = shared
+            .terminals
+            .respawn(rec, params, note, run, &settings, display.as_ref());
         self.change(|sched| match &started {
             Ok(_) => sched.started(&id),
             Err(_) => sched.spawn_failed(&id),
