@@ -138,3 +138,15 @@ pub fn screen(state: &Value) -> String {
         .map(|l| l.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("\n"))
         .unwrap_or_default()
 }
+
+/// Quit and stop all terminals from the tray, confirmed in the window; returns once the app exited.
+#[track_caller]
+pub fn quit_and_stop(app: &mut AppDriver) {
+    app.tray("quit_and_stop");
+    app.wait(json!({"path": "$.dialog.action", "exists": true}));
+    app.click("dialog.btn:action");
+    assert!(
+        app.wait_exit(PATIENCE * 3).is_some(),
+        "the app exits once every core stopped"
+    );
+}

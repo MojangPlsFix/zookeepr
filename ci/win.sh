@@ -216,7 +216,7 @@ wsl_setup() {
     esac
     while read -r name variant; do
         ps "\$ErrorActionPreference = 'Stop'
-& '$WIN_CLONE\\ci\\wsl\\setup.ps1' -Name '$name' -Version $version -Variant '$variant' -Root '$WIN_CLONE-wsl'$remove"
+& '$WIN_CLONE\\ci\\wsl\\setup.ps1' -Name '$name' -Version $version -Variant '$variant' -Root '$WIN_CLONE-wsl'$remove" </dev/null
     done < <(wsl_distros)
 }
 

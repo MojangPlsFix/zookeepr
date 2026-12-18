@@ -75,7 +75,9 @@ zk_journey! {
         });
 
         j.step("either side's end ends the bridge: a killed core takes its bridge, the app reconnects", &["AC-WSL-33"], || {
-            let old_bridge = app.bridges().into_iter().find(|(e, _)| *e == distro.env_id()).must("bridge").1;
+            let old_bridge = wait_for("the distro's bridge pid", PATIENCE, || {
+                app.bridges().into_iter().find(|(e, _)| *e == distro.env_id()).map(|b| b.1)
+            });
             let serve = side.pids("core serve");
             assert_eq!(serve.len(), 1, "one core: {:?}", side.processes());
             side.kill9(serve[0]);

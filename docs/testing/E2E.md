@@ -913,7 +913,7 @@ These run from the Windows side (`crates/zookeepr-testkit/tests/e2e_wsl.rs`) aga
   1. **Stop everything.** Kill the app and `wsl --terminate` both distros (each stops as under `wsl --shutdown`; the `reboot` class is E2E-22 step 3's).
   2. **Login start.** Launch the app with the login command line.
      - Within 2 min, `wsl -l --running` lists `zk-e2e-ubuntu` only.
-     - The spawn recorder (`ZOOKEEPR_TEST_SPAWN_LOG`) shows no `wsl.exe -d zk-e2e-second` (AC-WSL-53, AC-CORE-54).
+     - The app has a bridge to `zk-e2e-ubuntu` and none to `zk-e2e-second` (`AppDriver::bridges`), and `wsl -l --running` never lists `zk-e2e-second` (AC-WSL-53, AC-CORE-54); the app has no spawn recorder (`ZOOKEEPR_TEST_SPAWN_LOG` is the daemon's).
      - No window exists.
      - `tray open` shows the Ubuntu agent resumed with `claude --resume <uuid>` (precheck of AC-WSL-56; a real reboot stays manual).
 - **ACs:** AC-CORE-54, AC-WSL-53, AC-WSL-54, AC-WSL-56.

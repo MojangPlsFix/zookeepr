@@ -27,3 +27,9 @@ mod e2e_20;
 
 #[path = "wsl/e2e_22.rs"]
 mod e2e_22;
+
+#[path = "wsl/e2e_21.rs"]
+mod e2e_21;
+
+#[path = "wsl/e2e_23.rs"]
+mod e2e_23;

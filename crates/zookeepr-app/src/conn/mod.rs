@@ -413,6 +413,7 @@ impl Link {
                         .start()
                         .map_err(|e| format!("cannot start {}: {e}", bridge.program.display()))?;
                     started_pid.store(child.id(), Ordering::Release);
+                    tracing::info!(target: "deploy", "bridge[{}] link {link} started, pid {}", bridge.label, child.id());
                     pump(child, rx, &inbox, env, link, move || Some(outcome.build)).map_err(|e| e.to_string())
                 });
                 if let Err(why) = started {
