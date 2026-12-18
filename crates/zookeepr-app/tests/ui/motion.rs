@@ -50,6 +50,13 @@ fn x_of(driver: &mut Driver, id: &str) -> f32 {
     driver.capture().id(id).unwrap_or_else(|| panic!("no {id}")).bounds.x
 }
 
+/// A sliding-out box's bounds: drawn, but paint-only, so it reads as not visible to the pointer and the harness.
+fn leaving(shot: &crate::harness::render::Shot, id: &str) -> crate::harness::ids::Rect {
+    let b = shot.id(id).unwrap_or_else(|| panic!("{id} is not drawn"));
+    assert!(!b.visible, "{id} sliding out takes no pointer input");
+    b.bounds
+}
+
 /// Every recorded element and its bounds: the frame's layout.
 fn layout(driver: &mut Driver) -> Vec<String> {
     let shot = driver.capture();
@@ -203,17 +210,14 @@ fn palette_slides_out_and_ends_on_the_instant_layout() {
                 "closed for the app at once"
             );
             let start = slid.capture();
-            assert!((start.bounds_of("palette").y - place.y).abs() < 0.01, "starts in place");
+            assert!((leaving(&start, "palette").y - place.y).abs() < 0.01, "starts in place");
             start.assert_absent("palette.scrim");
             slid.advance(Duration::from_millis(ms / 2));
-            let mid = slid.capture().bounds_of("palette").y;
+            let mid = leaving(&slid.capture(), "palette").y;
             assert!(
                 mid < place.y - px / 2.0 && mid > place.y - px,
                 "eased: past half way back up at half time, {mid}"
             );
-            // A click on the leaving box does nothing: nothing opens, nothing under it runs.
-            slid.click_still(place.center());
-            assert!(slid.cx.update(|cx| root.read(cx).palette().is_none()));
             slid.advance(Duration::from_millis(ms));
             assert_eq!(layout(&mut slid), closed, "same end state");
             settle_then_idle(&mut slid);
@@ -238,10 +242,10 @@ fn skills_page_slides_out_and_ends_on_the_instant_layout() {
             let place = slid.capture().bounds_of("skills.page").y;
             slid.keys("escape");
             let start = slid.capture();
-            assert!((start.bounds_of("skills.page").y - place).abs() < 0.01);
+            assert!((leaving(&start, "skills.page").y - place).abs() < 0.01);
             start.assert_absent("skills.scrim");
             assert!(slid.advance_to_next_timer(), "a frame is armed while it slides out");
-            assert!(slid.capture().bounds_of("skills.page").y < place, "on its way up");
+            assert!(leaving(&slid.capture(), "skills.page").y < place, "on its way up");
             slid.advance(Duration::from_millis(ms));
             assert_eq!(layout(&mut slid), closed, "same end state");
             settle_then_idle(&mut slid);
@@ -266,7 +270,7 @@ fn an_overlay_opening_replaces_the_one_sliding_out() {
             let dialog = |d: &mut Driver| d.cx.update(|cx| root.read(cx).dialog(cx).is_some());
             assert!(dialog(&mut slid), "removing a worktree asks");
             slid.keys("escape");
-            assert!(slid.capture().has_id("dialog"), "the closed dialog slides out");
+            leaving(&slid.capture(), "dialog");
             run(&mut slid, "worktree.remove");
             let shot = slid.capture();
             assert_eq!(shot.ids_matching("dialog.btn:action").len(), 1, "one dialog's buttons");
@@ -291,6 +295,69 @@ fn an_overlay_opening_replaces_the_one_sliding_out() {
             assert_eq!(palettes, 1, "one palette");
             shot.assert_absent("dialog");
             settle_then_idle(&mut slid);
+        },
+    );
+}
+
+/// A sliding-out box takes no pointer input (DECISIONS 2026-12-17): a click on a tree row under a dialog during its
+/// close slide reaches the row from the moment the close starts, and the row under it shows its hover.
+#[test]
+fn a_row_under_a_closing_dialog_takes_the_click() {
+    case(
+        "a_row_under_a_closing_dialog_takes_the_click",
+        None,
+        SCENARIO,
+        "interact",
+        || {
+            // A window narrow enough for the dialog to lie over the panel's tree.
+            let mut slid = Scenario::new(SCENARIO)
+                .size(640.0, 800.0)
+                .backend(Backend::NoGpu)
+                .open();
+            slid.cx.update(|cx| zookeepr_app::ui::motion::set_test_slides(cx, true));
+            let root = root_of(&mut slid);
+            let selected = |d: &mut Driver| {
+                d.cx.update(|cx| {
+                    root.read(cx)
+                        .projects()
+                        .read(cx)
+                        .tree()
+                        .selected_id()
+                        .map(str::to_owned)
+                })
+            };
+            let before = selected(&mut slid);
+            run(&mut slid, "worktree.remove");
+            let shot = slid.capture();
+            let dialog = shot.bounds_of("dialog");
+            let worktrees: Vec<String> = slid.cx.update(|cx| {
+                let tree = root.read(cx).projects().read(cx).tree();
+                tree.worktrees()
+                    .iter()
+                    .map(|w| format!("panel.tree.row:{}", w.id.as_str()))
+                    .collect()
+            });
+            let worktree = |id: &str| worktrees.iter().any(|w| w == id);
+            let target = shot
+                .ids_matching("panel.tree.row:")
+                .into_iter()
+                .filter(|b| b.visible && dialog.contains_point(b.bounds.center()))
+                .map(|b| (b.id.to_string(), b.bounds.center()))
+                .find(|(id, _)| worktree(id) && Some(id.trim_start_matches("panel.tree.row:")) != before.as_deref())
+                .expect("an unselected worktree row under the dialog");
+            slid.keys("escape");
+            let start = slid.capture();
+            leaving(&start, "dialog");
+            slid.click_at(target.1);
+            assert!(
+                slid.cx.update(|cx| root.read(cx).dialog(cx).is_none()),
+                "nothing reopened"
+            );
+            assert_eq!(
+                selected(&mut slid).as_deref(),
+                Some(target.0.trim_start_matches("panel.tree.row:")),
+                "the row under the closing dialog opened"
+            );
         },
     );
 }

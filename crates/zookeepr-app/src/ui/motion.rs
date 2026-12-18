@@ -3,10 +3,12 @@
 //! state at once. Overlays (the palette, the dialogs, the Edit modal, the Agent skills page) slide in when they open
 //! and back out when they close ([`OverlaySlide`], [`Leaving`]).
 
+use std::panic::Location;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyView, App, Context, Entity, Global, InteractiveElement as _, ParentElement, Render, Styled, Task, div, px,
+    AnyElement, AnyView, App, Bounds, ContentMask, Context, Element, ElementId, Entity, Global, GlobalElementId,
+    InspectorElementId, IntoElement, LayoutId, Pixels, Render, Styled, Task, Window, px,
 };
 
 use crate::{
@@ -99,8 +101,8 @@ pub fn open_offset(slide: Option<&Slide>, cx: &App) -> f32 {
 
 /// An overlay's slides: in from `motion.open_slide_px` above over `motion.open_slide_ms` when it opens, and back up
 /// that far over `motion.close_slide_ms` once it closed (user 2026-12-17), drawn by its host meanwhile
-/// ([`Leaving`]). While it slides out it is gone for input: no scrim (the app under it takes the pointer at once),
-/// and a cover over its box keeps the pointer from its controls.
+/// ([`Leaving`]). While it slides out it is gone for input: no scrim, and its box is drawn [`Inert`], so the pointer
+/// reaches the app under it at once.
 #[derive(Default)]
 pub struct OverlaySlide {
     slide: Option<Slide>,
@@ -130,14 +132,9 @@ impl OverlaySlide {
         }
     }
 
-    /// The overlay's box (`relative`, its children added) at its slide's offset, covered while it slides out.
-    pub fn place<E: Styled + ParentElement>(&self, boxed: E, cx: &App) -> E {
-        let boxed = boxed.top(px(-self.offset(cx)));
-        if self.leaving {
-            boxed.child(div().absolute().inset_0().occlude())
-        } else {
-            boxed
-        }
+    /// The overlay's box (`relative`) at its slide's offset.
+    pub fn place<E: Styled>(&self, boxed: E, cx: &App) -> E {
+        boxed.top(px(-self.offset(cx)))
     }
 
     /// The overlay's scrim, except while it slides out.
@@ -167,11 +164,71 @@ impl Leaving {
         })
     }
 
-    /// The views of `leaving` still sliding out; those whose slide ended are dropped.
-    pub fn drawn(leaving: &mut Vec<Leaving>, cx: &App) -> Vec<AnyView> {
+    /// The views of `leaving` still sliding out, paint-only ([`Inert`]); those whose slide ended are dropped.
+    pub fn drawn(leaving: &mut Vec<Leaving>, cx: &App) -> Vec<Inert> {
         let now = cx.background_executor().now();
         leaving.retain(|l| now < l.ends);
-        leaving.iter().map(|l| l.view.clone()).collect()
+        leaving
+            .iter()
+            .map(|l| Inert(l.view.clone().into_any_element()))
+            .collect()
+    }
+}
+
+/// A subtree that paints and takes no pointer input: a closed overlay sliding out. Its hitboxes are inserted under
+/// an empty content mask, so none is ever hit: the pointer, hover, cursor, tooltips and the wheel reach whatever
+/// lies under it from the moment the close starts (DECISIONS 2026-12-17, "the leaving box takes no clicks"). Its
+/// paint keeps the window's mask; its recorded ids read as not visible.
+pub struct Inert(AnyElement);
+
+impl Element for Inert {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.0.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let none = ContentMask {
+            bounds: Bounds::default(),
+        };
+        window.with_content_mask(Some(none), |window| self.0.prepaint(window, cx));
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.0.paint(window, cx);
     }
 }
 

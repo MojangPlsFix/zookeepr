@@ -212,7 +212,8 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
   feels a bit clunky … smooth then abruptly stopped"): the palette (and so the row `⋯` menu), the dialogs, the Edit
   modal and the Agent skills page slide back up `motion.open_slide_px` over `motion.close_slide_ms` = 80 when they
   close (ease-out cubic like every slide), then go. The app has them closed at once: the scrim goes with the close,
-  so the pointer and the keys reach the app under it, and the leaving box takes no clicks. The panel collapse ends
+  so the pointer and the keys reach the app under it; the leaving box is paint-only (no hit area, hover or cursor of
+  its own), so a click on what lies under it acts. The panel collapse ends
   as smoothly as its expand: only the part of the panel still in covers the work column, so the terminal shows in
   the room the panel left in every frame (it used to stay covered on `bg` until the last frame). Reduced motion
   closes at once, and a close slide arms frames only while it lasts (no idle timer).
