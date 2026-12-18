@@ -11,12 +11,17 @@ must_include = [
   "crates/zookeepr/src/ipc/bridge_plan.rs",
   "crates/zookeepr/src/pty/win_plan.rs",  # bridge EOF/exit/JSON-line decisions
   "crates/zookeepr/src/agent/**/*.rs",
+  "crates/zookeepr/src/status/**/*.rs",
+  "crates/zookeepr/src/resume/**/*.rs",
+  "crates/zookeepr/src/skill/**/*.rs",
   "crates/zookeepr/src/usage/**/*.rs",
   "crates/zookeepr/src/git/**/*.rs",
   "crates/zookeepr/src/worktree/**/*.rs",
   "crates/zookeepr/src/cli/**/*.rs",
   "crates/zookeepr-app/src/vm/**/*.rs",
   "crates/zookeepr-app/src/applog.rs",    # app.log rotation, ZOOKEEPR_LOG filter, bridge line prefixing
+  "crates/zookeepr-app/src/reveal_plan.rs", # what opens a folder in the file manager (explorer.exe, wslpath -w mapping, xdg-open)
+  "crates/zookeepr-app/src/icons.rs",      # chrome icon assets and font-outline SVG export
   "crates/zookeepr/src/store/**/*.rs",
   "crates/zookeepr/src/env/**/*.rs",
   "crates/zookeepr/src/exec/**/*.rs",
@@ -28,7 +33,25 @@ must_include = [
   "crates/zookeepr/src/term/spawn.rs",
   "crates/zookeepr/src/term/flow.rs",
   "crates/zookeepr/src/term/owner.rs",
+  "crates/zookeepr/src/term/control.rs",
   "crates/zookeepr-app/src/wsl.rs",
+]
+
+# The D18a out-of-scope categories that must stay literal `exclude_globs` entries of .cargo/mutants.toml (a removed
+# exclusion is caught here even while no examine glob reaches the path yet). Platform-syscall files inside an in-scope
+# directory (pty/, store/sys.rs, ...) are excluded by file name, not by narrowing the directory.
+config_must_exclude = [
+  "crates/ghostty-vt-sys/**",              # FFI
+  "crates/zookeepr-vt/**",                 # glue over the C API
+  "crates/zookeepr/src/pty/mod.rs",        # platform syscalls (win_plan.rs beside them is logic)
+  "crates/zookeepr/src/pty/unix.rs",
+  "crates/zookeepr/src/pty/windows.rs",
+  "crates/zookeepr/src/pty/windows/**",
+  "crates/zookeepr/src/ipc/platform/**",   # platform syscalls
+  "crates/zookeepr-app/src/ui/**",         # GPUI rendering
+  "**/bindings_*.rs",                      # generated bindings
+  "**/build.rs",                           # build scripts
+  "crates/*/src/main.rs",                  # entry points
 ]
 
 must_exclude = [
@@ -38,29 +61,53 @@ must_exclude = [
   "crates/zookeepr/src/pty/mod.rs",         # platform syscalls
   "crates/zookeepr/src/pty/unix.rs",
   "crates/zookeepr/src/pty/windows.rs",
+  "crates/zookeepr/src/pty/windows/**",
   "crates/zookeepr/src/ipc/platform/**",   # platform syscalls
   "crates/zookeepr/src/ipc/bridge.rs",            # IO shell; decisions live in core/
   "crates/zookeepr/src/ipc/client.rs",
+  "crates/zookeepr/src/ipc/term_ops.rs",  # IO shell: selector lookups and the timed Enter; decisions in term/control.rs
+  "crates/zookeepr/src/ipc/agent_ops.rs", # IO shell: `agent.spawn` placement and prompt file read; decisions in agent/
   "crates/zookeepr/src/ipc/clock.rs",
   "crates/zookeepr/src/ipc/conn.rs",
   "crates/zookeepr/src/ipc/core_file.rs",
   "crates/zookeepr/src/ipc/daemon.rs",
   "crates/zookeepr/src/ipc/hub.rs",
+  "crates/zookeepr/src/ipc/fs_list.rs",    # IO: `fs.complete` directory read; rules live in core/fs_complete.rs
+  "crates/zookeepr/src/ipc/keepalive.rs",   # IO: `core keepalive`
+  "crates/zookeepr/src/ipc/keeper.rs",      # IO shell; decisions live in core/keeper.rs
   "crates/zookeepr/src/ipc/launch.rs",
   "crates/zookeepr/src/ipc/mod.rs",
   "crates/zookeepr/src/ipc/server.rs",
+  "crates/zookeepr/src/ipc/server/**",     # IO shell: the workspace model's lock, debounced writes, event fan-out
   "crates/zookeepr/src/ipc/launch/copy.rs",  # IO: versioned copy
   "**/*_tests.rs",
   "crates/zookeepr/src/term/mod.rs",       # module declarations only
   "crates/zookeepr/src/term/session.rs",   # IO shell: PTY/VT threads; admission logic lives in term/queue.rs
   "crates/zookeepr/src/term/attach.rs",    # IO shell: attach frames; stream decisions live in term/flow.rs and term/owner.rs
   "crates/zookeepr/src/term/registry.rs",  # IO shell: the daemon's sessions and `terminal.*`; decisions in core/ and term/
+  "crates/zookeepr/src/term/registry_send.rs", # IO shell: terminal.send/close on the sessions; decisions in term/control.rs
+  "crates/zookeepr/src/term/registry_report.rs", # IO shell: the session sink publishing records/status; decisions in status/
+  "crates/zookeepr/src/term/registry_records.rs", # part of the registry shell: wire records of its sessions
+  "crates/zookeepr/src/term/registry_codex.rs", # IO shell: Codex pane token, OSC 7577 hook, /proc parent reads; decisions in agent/codex_id.rs
   "crates/zookeepr/src/store/sys.rs",      # platform syscalls
   "crates/zookeepr/src/store/memfs.rs",    # test-only in-memory fs
   "crates/zookeepr/src/layout/sys.rs",     # platform syscalls
+  "crates/zookeepr/src/usage/http_sys.rs",   # IO shell: ureq + rustls transport; rules live in usage/http.rs
+  "crates/zookeepr/src/usage/creds_sys.rs",  # IO shell: credential stat, OS randomness; rules live in usage/creds.rs
+  "crates/zookeepr/src/usage/copilot_sys.rs",  # IO shell: file reads, `gh` spawn, env paths; rules live in usage/copilot.rs
+  "crates/zookeepr/src/usage/cred_fs_sys.rs", # IO shell: credential file read; rules live in usage/claude.rs and usage/codex.rs
   "crates/zookeepr/src/env/sys.rs",        # platform syscalls
+  "crates/zookeepr/src/agent/sys.rs",      # IO shell: PATH/file lookup, `codex --help`, OS randomness
   "crates/zookeepr/src/exec/sys.rs",       # platform syscalls and thread IO
+  "crates/zookeepr/src/git/sys.rs",        # IO shell: refresh threads and runner calls
+  "crates/zookeepr/src/skill/sys.rs",      # IO shell: SKILL.md read, write, delete
+  "crates/zookeepr/src/usage/shell.rs",    # IO shell: sequences usage/ decisions, publishes, writes usage.json; decisions live in usage/{merge,manual,state,persist}.rs
+  "crates/zookeepr/src/usage/scheduler_sys.rs", # IO shell: the scheduler thread (recv_timeout) and fetch workers; decisions live in usage/scheduler.rs
+  "crates/zookeepr/src/usage/inject_sys.rs", # IO shell: settings file reads, current exe; rules live in usage/inject.rs
+  "crates/zookeepr/src/usage/reporter_sys.rs", # IO shell: stdin, chained command, stamp, post to the daemon; rules live in usage/reporter.rs
+  "crates/zookeepr/src/usage/fixture_sys.rs", # compiled only with `test-hooks` (the fixture transport of the e2e tests); the mutation suite builds without it
   "crates/zookeepr-app/src/wsl_sys.rs",    # registry and wsl.exe IO
+  "crates/zookeepr-app/src/motion_sys.rs", # OS reduced-motion read (SystemParametersInfoW, gsettings); decision in vm/status.rs
   "crates/zookeepr-app/src/conn/**",       # IO shell: core connect children, wire threads; decisions live in vm/conn_state.rs and vm/attach_plan.rs
   "crates/zookeepr-app/src/ui/**",         # GPUI rendering
   "crates/zookeepr/src/lib.rs",            # module declarations only
@@ -68,9 +115,15 @@ must_exclude = [
   "**/bindings_*.rs",                      # generated bindings
   "**/tests.rs",                           # unit-test modules
   "**/*_tests.rs",                         # unit-test modules
+  "**/tests/**",                           # unit-test module trees (e.g. vm/tree/tests/)
   "crates/zookeepr-app/src/font_files.rs", # embedded font bytes, hashes and licence table (data, tested by hash checks)
   "crates/zookeepr-app/src/win_job.rs",    # Windows job objects and CREATE_NO_WINDOW spawn (syscalls)
+  "crates/zookeepr-app/src/open_path.rs",  # file manager spawn IO shell; decision in reveal_plan.rs
+  "crates/zookeepr-app/src/e2e_control.rs",    # test-hooks control channel IO shell (stdin/stdout JSON lines); logic in vm/e2e_control.rs
+  "crates/zookeepr-app/src/e2e_control/**",    # its query snapshot (IO shell over the app state)
+  "crates/zookeepr-app/src/wsl_deploy.rs",    # WSL deploy IO shell (wsl.exe pipe, stdin bytes); plan in vm/deploy.rs
   "crates/zookeepr-app/src/tray_sys/**",   # tray icon and Run value IO; decisions live in vm/tray.rs and vm/autostart.rs
+  "crates/zookeepr-app/src/notify_sys/**", # OS notification IO; decisions live in vm/attention.rs and vm/toast.rs
   "crates/zookeepr-app/src/dozen.rs",      # process bootstrap: WSL-only self re-exec before any thread (D25a)
   "**/build.rs",                           # build scripts
   "crates/*/src/main.rs",                  # entry points hand off to modules

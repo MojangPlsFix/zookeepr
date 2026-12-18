@@ -61,10 +61,10 @@ fn app_probe() {
     let job = win_job::bridge().expect("the bridge job");
     assert_eq!(win_job::limits(job).expect("limits"), BRIDGE_LIMITS);
     assert!(
-        win_job::contains(job, link.pid).expect("IsProcessInJob"),
+        win_job::contains(job, link.pid().expect("a native bridge has a pid")).expect("IsProcessInJob"),
         "the bridge is in the job"
     );
-    println!("{PID_PREFIX}{}", link.pid);
+    println!("{PID_PREFIX}{}", link.pid().expect("a native bridge has a pid"));
     // Stay up until the parent terminates this process (it never writes to our stdin).
     let _ = std::io::stdin().read_line(&mut String::new());
     drop(link);

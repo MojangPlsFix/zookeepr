@@ -6,9 +6,11 @@
 
 use gpui::{AppContext as _, Context, Task, Window};
 
+use super::session::Focus;
+
 use super::{
-    CORE_STOP, Chrome, Inbox, Incoming, Mirrors, PathPrompt, ProjectsEvent, QuitProgress, QuitStop, RailAction,
-    RootEvent, RootView, TabsEvent, Update, ViewInput, close_exited, record_stop, view_for,
+    CORE_STOP, Chrome, Inbox, Incoming, Mirrors, ProjectsEvent, QuitProgress, QuitStop, RailAction, RootEvent,
+    RootView, TabsEvent, Update, ViewInput, close_exited, record_stop, view_for,
 };
 
 /// The strip's chrome before any window exists; the first bound window replaces it.
@@ -63,21 +65,9 @@ impl RootView {
         window.focus(&self.focus, cx);
         let mut subs = vec![
             cx.observe_window_bounds(window, |this, window, cx| this.record_bounds(window, cx)),
-            cx.subscribe_in(
-                &self.projects,
-                window,
-                |this, _, event: &ProjectsEvent, window, cx| match event {
-                    ProjectsEvent::Selected(id) => {
-                        cx.emit(RootEvent::SelectProject(id.clone()));
-                        // Connected: the strip shows the selected project's tabs.
-                        if this.session.is_some() {
-                            this.refresh_tabs(window, cx);
-                            this.push_views(window, cx);
-                        }
-                    }
-                    ProjectsEvent::AddRequested => this.open_add_project(PathPrompt::new(), window, cx),
-                },
-            ),
+            cx.subscribe_in(&self.projects, window, |this, _, event: &ProjectsEvent, window, cx| {
+                this.tree_event(event, window, cx)
+            }),
         ];
         if let Some(s) = &self.session {
             subs.push(
@@ -91,7 +81,10 @@ impl RootView {
                 }),
             );
             subs.push(cx.observe_window_activation(window, |this, window, cx| this.push_views(window, cx)));
+            // Minimized or hidden: the working glyph stops turning (AC-PERF-02).
+            subs.push(cx.observe_window_visibility(window, |this, _, window, cx| this.sync_spinner(window, cx)));
         }
+        subs.extend(self.lists_subscriptions(window, cx));
         self.window_subs = subs;
         if self.session.is_some() {
             self.refresh_phase(window, cx);
@@ -107,7 +100,11 @@ impl RootView {
         let active = s.active.clone();
         self.select_tab(active, window, cx);
         self.refresh_tabs(window, cx);
+        if let Some(focus) = self.lists.focus_jump.take() {
+            self.show_focus(focus, window, cx);
+        }
         self.push_views(window, cx);
+        self.finish_toast_jump(window, cx);
     }
 
     /// The window is gone (AC-TRAY-01): its views, terminal mirrors and attach streams are released, `ui.json` is
@@ -119,18 +116,20 @@ impl RootView {
         self.palette = None;
         self.chooser = None;
         self.start_prompt = None;
-        self.prompt = None;
+        self.go_to = None;
+        self.lists.jump.cancel();
         self.dialog = None;
+        self.drop_edit_modal();
         if let Some(s) = self.session.as_mut() {
             s.mirrors = Mirrors::default();
+            // Their views went with the window: keys held there are dropped, and the terminals they wait for
+            // show as plain new tabs.
+            if s.active.as_deref().is_some_and(|a| s.pending.contains(a)) {
+                s.active = None;
+            }
+            s.pending.clear();
             for conn in &mut s.envs {
-                let attached: Vec<String> = conn.plan.attached().map(str::to_owned).collect();
-                for id in attached {
-                    if let (Some(stream), Some(wire)) = (conn.stream_of(&id), conn.wire()) {
-                        wire.close(stream);
-                    }
-                    conn.plan.forget(&id);
-                }
+                conn.detach_all();
             }
         }
         self.push_hidden_views();
@@ -166,6 +165,7 @@ impl RootView {
                 self.apply_headless(incoming.env, update, cx);
             }
         }
+        self.flush_deferred_toasts(false, cx);
     }
 
     /// One update while tray-only. What only a window shows (phase, tabs, streams) is rebuilt when one is bound.
@@ -177,14 +177,31 @@ impl RootView {
                 if selected {
                     *s.tab_wire.borrow_mut() = s.envs[env].wire().cloned();
                 }
-                let grid = s.grid.get();
+                let grid = s.attach_grid(self.font, self.ui.zoom_state().terminal);
                 s.envs[env].resync(grid);
                 self.push_hidden_views();
+                self.refresh_rail(cx);
             }
-            Update::Terminals => close_exited(s, env),
-            Update::Projects if selected => {
-                let rows = s.envs[env].projects();
-                self.set_projects(&rows, cx);
+            // The rail's environments are what the sessions (toasts, Attention, the title count) list, with or
+            // without a window: a login start has none yet (AC-NOTIF-08).
+            Update::Terminals => {
+                close_exited(s, env);
+                self.lists_changed(env, false, cx);
+                self.refresh_rail(cx);
+            }
+            Update::Projects => {
+                self.lists_changed(env, true, cx);
+                if selected {
+                    self.feed_tree(env, cx);
+                }
+            }
+            // Nothing paints a glyph: the held status shows at once.
+            Update::StatusDue(_) => {
+                let now = self.now_ms(cx);
+                let released = self.session.as_mut().map(|s| s.envs[env].release_all_statuses(now));
+                for update in released.into_iter().flatten() {
+                    self.apply_headless(env, update, cx);
+                }
             }
             Update::Lost { .. } => {
                 if selected {
@@ -193,24 +210,21 @@ impl RootView {
                 if s.quit.is_none() {
                     self.schedule_retry(env, cx);
                 }
+                self.refresh_rail(cx);
             }
             Update::Stopped(result) => record_stop(s, env, result, cx),
+            // What it names is shown once the window it asks for is bound.
             Update::Activate(target) => {
-                if let Some(terminal) = target.terminal {
-                    s.active = Some(terminal.as_str().to_owned());
-                }
+                self.lists.focus_jump = Some(Focus::activate(env, target));
                 cx.emit(RootEvent::ShowWindow);
             }
             Update::FocusRequested(target) => {
-                if let Some(terminal) = target.terminal {
-                    s.active = Some(terminal.as_str().to_owned());
-                }
-                if let Some(project) = target.project {
-                    self.projects.update(cx, |p, cx| p.select(project.as_str(), cx));
-                }
+                self.lists.focus_jump = Some(Focus::requested(env, target));
                 cx.emit(RootEvent::ShowWindow);
             }
             Update::Failed(message) => eprintln!("zookeepr-app: {message}"),
+            // Tray-only nothing is watched: every toast the vm allows is raised (AC-NOTIF-08).
+            update @ (Update::Notify(_) | Update::Attention(_)) => self.raise_toast(env, &update, false, cx),
             _ => {}
         }
     }

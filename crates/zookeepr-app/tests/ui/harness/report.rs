@@ -11,7 +11,7 @@ use std::{
     panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
     path::{Path, PathBuf},
     sync::Once,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use serde_json::{Value, json};
@@ -49,6 +49,8 @@ pub fn shots_dir() -> PathBuf {
 struct CaseState {
     advisories: Vec<String>,
     images: Vec<(String, String)>,
+    /// Time in [`untimed`] sections, not counted against the budget.
+    untimed: Duration,
 }
 
 thread_local! {
@@ -61,6 +63,16 @@ fn with_case(f: impl FnOnce(&mut CaseState)) {
             f(state);
         }
     });
+}
+
+/// Runs `f` outside the case's time budget (TEST-PLAN §8): only for one-time setup every case of the process
+/// shares (a data base's FakeCore, seeded and started once) and for waiting while another case holds a shared
+/// resource (a FakeCore's one connected app, a real core's turn). The case's own work stays timed.
+pub fn untimed<T>(f: impl FnOnce() -> T) -> T {
+    let start = Instant::now();
+    let out = f();
+    with_case(|state| state.untimed += start.elapsed());
+    out
 }
 
 fn ensure_parent(path: &Path) {
@@ -87,8 +99,8 @@ pub fn case(name: &str, ac: Option<&str>, scenario: &str, method: &str, body: im
     CURRENT.with(|current| *current.borrow_mut() = Some(CaseState::default()));
     let started = Instant::now();
     let outcome = catch_unwind(AssertUnwindSafe(body));
-    let ms = started.elapsed().as_millis() as u64;
     let state = CURRENT.with(|current| current.borrow_mut().take()).unwrap_or_default();
+    let ms = started.elapsed().saturating_sub(state.untimed).as_millis() as u64;
     let budget = Spec::get().limits.max_test_ms;
     let (panic, payload) = match outcome {
         Ok(()) => (None, None),

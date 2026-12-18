@@ -11,6 +11,7 @@
 
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::icons::Icon;
 use crate::vm::rail::{Tone, Tooltip};
 
 // Metrics (`ui-spec [metrics.strip]`, `[metrics]`, `[limits]`; logical px at scale 1).
@@ -44,20 +45,13 @@ pub const TITLE_MAX_CHARS: usize = 40;
 /// The drag gap kept free when tabs overflow, so a custom-chrome window can always be moved: one caption button.
 pub const MIN_DRAG_GAP: f32 = CAPTION_BUTTON_WIDTH;
 
-// Glyphs (`ui-spec [icons]`, Symbols Nerd Font Mono).
-
-pub const CLOSE_GLYPH: char = '\u{ea76}';
-pub const ADD_GLYPH: char = '\u{ea60}';
-pub const MINIMIZE_GLYPH: char = '\u{eaba}';
-pub const MAXIMIZE_GLYPH: char = '\u{eab9}';
-pub const WINDOW_CLOSE_GLYPH: char = '\u{eab8}';
-pub const PANEL_TOGGLE_GLYPH: char = '\u{ebf3}';
-
 // Copy (`ui-spec [copy]`).
 
 pub const TOOLTIP_CLOSE_TAB: &str = "Close tab  Ctrl+Shift+W";
 pub const TOOLTIP_NEW_TAB: &str = "New tab  Ctrl+Shift+T";
 pub const TOOLTIP_SHOW_PANEL: &str = "Show panel  Ctrl+Shift+B";
+/// `panel.head.hide` (AC-PANEL-02); the panel head shares the strip's toggle glyph.
+pub const TOOLTIP_HIDE_PANEL: &str = "Hide panel  Ctrl+Shift+B";
 pub const TOOLTIP_MINIMIZE: &str = "Minimize";
 pub const TOOLTIP_MAXIMIZE: &str = "Maximize";
 pub const TOOLTIP_CLOSE: &str = "Close";
@@ -99,14 +93,14 @@ impl Harness {
         Harness::ALL.into_iter().find(|h| h.id() == id)
     }
 
-    /// `ui-spec [icons]`.
-    pub const fn glyph(self) -> char {
+    /// `ui-spec [icons]`: the asset keyed by the harness id.
+    pub const fn icon(self) -> Icon {
         match self {
-            Harness::Shell => '\u{ea85}',
-            Harness::Claude => '\u{ec82}',
-            Harness::Codex => '\u{ec81}',
-            Harness::Omp => '\u{f0400}',
-            Harness::Pi => '\u{f03ff}',
+            Harness::Shell => Icon::Shell,
+            Harness::Claude => Icon::Claude,
+            Harness::Codex => Icon::Codex,
+            Harness::Omp => Icon::Omp,
+            Harness::Pi => Icon::Pi,
         }
     }
 
@@ -169,6 +163,8 @@ pub struct TabInput {
     /// `title_user` from `terminal.update {id, title}`.
     pub user_title: Option<String>,
     pub status: Option<TabStatus>,
+    /// The agent's status message (`msg`), unsanitized; the glyph tooltip's second line (AC-STAT-16).
+    pub msg: Option<String>,
 }
 
 /// One new-tab chooser entry; `on_path = false` draws it `faint` (AC-TABS-21).
@@ -184,6 +180,21 @@ pub const M1_CHOOSER: [ChooserEntry; 1] = [ChooserEntry {
     on_path: true,
 }];
 
+/// The new-tab chooser's entries (AC-TABS-21): the shell and each harness the core reports on PATH
+/// (`welcome.harnesses`, `core.status`), in chooser order. A program that is not on PATH has no entry.
+pub fn chooser_entries(harnesses: &[String]) -> Vec<ChooserEntry> {
+    Harness::ALL
+        .into_iter()
+        .filter(|h| available(*h, harnesses))
+        .map(|harness| ChooserEntry { harness, on_path: true })
+        .collect()
+}
+
+/// Whether `harness` can start a tab: the shell always, an agent when the core reports it.
+pub fn available(harness: Harness, harnesses: &[String]) -> bool {
+    harness == Harness::Shell || harnesses.iter().any(|h| h == harness.id())
+}
+
 /// What the strip shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StripInput {
@@ -196,6 +207,9 @@ pub struct StripInput {
     pub chooser: Vec<ChooserEntry>,
     /// The kind the chooser preselects (`last_harness` in `ui.json`).
     pub last_used: Option<Harness>,
+    /// `tabs.add` is drawn: there is a current worktree for a new tab. Without a project there is none, and the
+    /// strip holds only the caption buttons (AC-STATE-01; no terminals outside projects).
+    pub add: bool,
 }
 
 impl StripInput {
@@ -208,6 +222,7 @@ impl StripInput {
             worktree_label: None,
             chooser: M1_CHOOSER.to_vec(),
             last_used: None,
+            add: true,
         }
     }
 }
@@ -254,6 +269,10 @@ pub fn follow_strip<T: Clone>(list: &mut [T], id: impl Fn(&T) -> &str, strip: &[
         list[slot] = item;
     }
 }
+
+#[path = "tabs/pending.rs"]
+mod pending;
+pub use pending::{PENDING_PREFIX, PendingTab, PendingTabs};
 
 /// The new-tab chooser: entries and the preselected one (Enter creates it).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -307,7 +326,7 @@ pub enum Move {
 fn is_spinner(c: char) -> bool {
     matches!(c,
         '\u{2800}'..='\u{28ff}'
-        | '\u{2722}' | '\u{2733}' | '\u{2736}' | '\u{273b}' | '\u{273d}'
+        | '\u{2722}'..='\u{2723}' | '\u{2731}' | '\u{2733}'..='\u{273e}'
         | '\u{25d0}'..='\u{25d3}' | '\u{25f4}'..='\u{25f7}')
 }
 
@@ -325,7 +344,7 @@ pub fn sanitize_title(raw: &str) -> String {
     for c in raw.chars() {
         if c.is_whitespace() || c.is_control() {
             space = !clean.is_empty();
-        } else if !is_spinner(c) && !is_invisible(c) {
+        } else if !is_spinner(c) && !is_invisible(c) && !(c == '\u{b7}' && clean.is_empty()) {
             if space {
                 clean.push(' ');
                 space = false;
@@ -338,6 +357,17 @@ pub fn sanitize_title(raw: &str) -> String {
         clean.truncate(clean.trim_end().len());
     }
     clean
+}
+
+/// The tab that takes the place of the closed active tab: the next one to its right that is still listed, else the
+/// nearest to its left. `None` when `active` was not in `before` or nothing it neighboured remains.
+pub fn neighbour_after_close<'a>(before: &[&str], active: &str, now: &'a [&str]) -> Option<&'a str> {
+    let at = before.iter().position(|t| *t == active)?;
+    let listed = |id: &&str| now.iter().copied().find(|n| n == id);
+    before[at + 1..]
+        .iter()
+        .find_map(listed)
+        .or_else(|| before[..at].iter().rev().find_map(listed))
 }
 
 /// Title precedence: the user's name, else the sanitized OSC title, else the harness or shell name.
@@ -497,6 +527,8 @@ impl StripLayout {
 #[derive(Clone, Debug, PartialEq)]
 pub struct LayoutInput {
     pub chrome: Chrome,
+    /// `tabs.add` takes its square (see [`StripInput::add`]).
+    pub add: bool,
     pub label_width: Option<f32>,
     /// Total width of the tabs.
     pub content: f32,
@@ -520,14 +552,15 @@ impl LayoutInput {
         };
         let label = self.label_width.map(|w| Span { x: 0.0, w });
         let start = label.map_or(0.0, Span::right);
-        let room = (width - start - ADD_BUTTON - min_drag - caption_width).max(0.0);
+        let add_width = if self.add { ADD_BUTTON } else { 0.0 };
+        let room = (width - start - add_width - min_drag - caption_width).max(0.0);
         let viewport = Span {
             x: start,
             w: self.content.min(room),
         };
         let add = Span {
             x: viewport.right(),
-            w: ADD_BUTTON,
+            w: add_width,
         };
         let caption_x = (width - caption_width).max(add.right());
         let drag = Span {
@@ -560,15 +593,11 @@ pub struct Tab {
     pub harness: Harness,
     pub title: String,
     pub status: Option<TabStatus>,
+    pub msg: Option<String>,
     pub active: bool,
 }
 
 impl Tab {
-    /// Text and icon ink: `fg_strong` on the active tab, else `muted` (AC-TABS-04).
-    pub fn tone(&self) -> Tone {
-        if self.active { Tone::FgStrong } else { Tone::Muted }
-    }
-
     /// The `tabs.tab:<id>` element id.
     pub fn element_id(&self) -> String {
         format!("tabs.tab:{}", self.id)
@@ -594,6 +623,7 @@ pub struct TabStrip {
     label: Option<String>,
     chooser: Vec<ChooserEntry>,
     last_used: Option<Harness>,
+    add: bool,
     hovered: Option<String>,
     drag: Option<Drag>,
 }
@@ -609,6 +639,7 @@ impl TabStrip {
                 id: t.id,
                 harness: t.harness,
                 status: t.status,
+                msg: t.msg,
             })
             .collect();
         TabStrip {
@@ -618,6 +649,7 @@ impl TabStrip {
             label: input.worktree_label,
             chooser: input.chooser,
             last_used: input.last_used,
+            add: input.add,
             hovered: None,
             drag: None,
         }
@@ -641,6 +673,11 @@ impl TabStrip {
 
     pub fn label(&self) -> Option<&str> {
         self.label.as_deref()
+    }
+
+    /// Whether `tabs.add` is drawn.
+    pub fn add(&self) -> bool {
+        self.add
     }
 
     pub fn active(&self) -> Option<&Tab> {
@@ -693,6 +730,7 @@ impl TabStrip {
         let spans = self.spans();
         LayoutInput {
             chrome: self.chrome,
+            add: self.add,
             label_width,
             content: spans.last().map_or(0.0, |(_, s)| s.right()),
             active: spans
@@ -700,6 +738,15 @@ impl TabStrip {
                 .find(|(i, _)| self.tabs[*i].active)
                 .map(|(i, span)| (self.tabs[*i].id.clone(), *span)),
         }
+    }
+
+    /// [`TabStrip::layout_input`] bringing the keyboard-focused tab `focused` into view instead of the active one.
+    pub fn layout_input_revealing(&self, label_width: Option<f32>, focused: &str) -> LayoutInput {
+        let mut input = self.layout_input(label_width);
+        if let Some((i, span)) = self.spans().into_iter().find(|(i, _)| self.tabs[*i].id == focused) {
+            input.active = Some((self.tabs[i].id.clone(), span));
+        }
+        input
     }
 
     /// The pointer entered (`hovered`) or left tab `id`. Leaving a tab clears only that tab, so a late leave
@@ -711,6 +758,18 @@ impl TabStrip {
         }
         self.hovered = hovered.then(|| id.to_string());
         true
+    }
+
+    /// Text and icon ink: `fg_strong` on the active tab, else `muted` (AC-TABS-04); a hovered inactive tab reads
+    /// `fg`, its only hover state (no fill, AC-TABS-05; accepted default 2026-12-16).
+    pub fn tone(&self, tab: &Tab) -> Tone {
+        if tab.active {
+            Tone::FgStrong
+        } else if self.hovered.as_deref() == Some(tab.id.as_str()) {
+            Tone::Fg
+        } else {
+            Tone::Muted
+        }
     }
 
     /// `×` shows on the active and the hovered tab (AC-TABS-05).
@@ -831,653 +890,5 @@ impl TabStrip {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn spec() -> toml::Table {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/ui/ui-spec.toml");
-        let text = std::fs::read_to_string(&path).expect("read ui-spec.toml");
-        toml::from_str(&text).expect("parse ui-spec.toml")
-    }
-
-    fn table<'a>(t: &'a toml::Table, path: &str) -> &'a toml::Table {
-        path.split('.')
-            .try_fold(t, |t, key| t.get(key)?.as_table())
-            .unwrap_or_else(|| panic!("ui-spec has no [{path}]"))
-    }
-
-    fn num(t: &toml::Table, key: &str) -> f32 {
-        match &t[key] {
-            toml::Value::Float(f) => *f as f32,
-            toml::Value::Integer(i) => *i as f32,
-            other => panic!("{key}: {other:?}"),
-        }
-    }
-
-    fn glyph(icons: &toml::Table, key: &str) -> char {
-        let cp = u32::from_str_radix(icons[key].as_str().expect("codepoint"), 16).expect("hex codepoint");
-        char::from_u32(cp).expect("scalar value")
-    }
-
-    #[derive(Debug, Default, PartialEq)]
-    struct Sent(Vec<(String, String)>);
-
-    impl TabRequests for Sent {
-        fn update_order(&mut self, id: &str, order: usize) {
-            self.0.push((id.into(), format!("order={order}")));
-        }
-        fn update_title(&mut self, id: &str, title: &str) {
-            self.0.push((id.into(), format!("title={title}")));
-        }
-    }
-
-    fn tab(id: &str, harness: Harness, name: &str) -> TabInput {
-        TabInput {
-            id: id.into(),
-            harness,
-            name: name.into(),
-            osc_title: None,
-            user_title: None,
-            status: None,
-        }
-    }
-
-    /// c3-main: Update UI plan (claude, blocked, active), zsh, nvim.
-    fn c3() -> StripInput {
-        let mut update = tab("t_update_ui_plan", Harness::Claude, "Claude Code");
-        update.osc_title = Some("Update UI plan".into());
-        update.status = Some(TabStatus::Blocked);
-        StripInput {
-            tabs: vec![
-                update,
-                tab("t_zsh", Harness::Shell, "zsh"),
-                tab("t_nvim", Harness::Shell, "nvim"),
-            ],
-            active: Some("t_update_ui_plan".into()),
-            ..StripInput::new(Chrome::Windows)
-        }
-    }
-
-    /// c3-main with every title measured `w` px wide.
-    fn strip(input: StripInput, w: f32) -> TabStrip {
-        let mut strip = TabStrip::new(input);
-        strip.set_title_widths(vec![w; strip.tabs().len()]);
-        strip
-    }
-
-    fn ids(strip: &TabStrip) -> Vec<&str> {
-        strip.tabs().iter().map(|t| t.id.as_str()).collect()
-    }
-
-    fn drawn(strip: &TabStrip) -> Vec<&str> {
-        strip
-            .display_order()
-            .into_iter()
-            .map(|i| strip.tabs()[i].id.as_str())
-            .collect()
-    }
-
-    #[test]
-    fn metrics_icons_and_copy_equal_ui_spec() {
-        let spec = spec();
-        let s = table(&spec, "metrics.strip");
-        for (key, ours) in [
-            ("height", HEIGHT),
-            ("tab_padding_x", TAB_PADDING_X),
-            ("tab_gap", TAB_GAP),
-            ("tab_min_width", TAB_MIN_WIDTH),
-            ("tab_max_width", TAB_MAX_WIDTH),
-            ("add_button", ADD_BUTTON),
-            ("caption_button_width", CAPTION_BUTTON_WIDTH),
-            ("caption_button_height", CAPTION_BUTTON_HEIGHT),
-            ("collapsed_toggle_width", COLLAPSED_TOGGLE_WIDTH),
-            ("collapsed_label_padding_left", COLLAPSED_LABEL_PADDING_LEFT),
-            ("collapsed_label_padding_right", COLLAPSED_LABEL_PADDING_RIGHT),
-            ("collapsed_label_gap", COLLAPSED_LABEL_GAP),
-        ] {
-            assert_eq!(num(s, key), ours, "metrics.strip.{key}");
-        }
-        let m = table(&spec, "metrics");
-        assert_eq!(num(m, "icon_box"), HARNESS_ICON);
-        assert_eq!(num(m, "icon_small"), ICON_SMALL);
-        assert_eq!(num(m, "hairline"), HAIRLINE);
-        let limits = table(&spec, "limits");
-        assert_eq!(num(limits, "tab_min_width"), TAB_MIN_WIDTH);
-        assert_eq!(num(limits, "tab_max_width"), TAB_MAX_WIDTH);
-        assert_eq!(num(limits, "tab_title_max_chars") as usize, TITLE_MAX_CHARS);
-        let roles = table(&spec, "type.roles");
-        for role in ["tab_active", "tab_inactive"] {
-            assert_eq!(num(table(roles, role), "size"), TITLE_SIZE, "{role}");
-        }
-        let icons = table(&spec, "icons");
-        for (key, ours) in [
-            ("close", CLOSE_GLYPH),
-            ("add", ADD_GLYPH),
-            ("minimize", MINIMIZE_GLYPH),
-            ("maximize", MAXIMIZE_GLYPH),
-            ("window_close", WINDOW_CLOSE_GLYPH),
-            ("panel_toggle", PANEL_TOGGLE_GLYPH),
-        ] {
-            assert_eq!(glyph(icons, key), ours, "icons.{key}");
-        }
-        for harness in Harness::ALL {
-            assert_eq!(glyph(icons, harness.id()), harness.glyph(), "{harness:?}");
-        }
-        let copy = table(&spec, "copy");
-        for (key, ours) in [
-            ("tooltip_close_tab", TOOLTIP_CLOSE_TAB),
-            ("tooltip_new_tab", TOOLTIP_NEW_TAB),
-            ("tooltip_show_panel", TOOLTIP_SHOW_PANEL),
-            ("tooltip_minimize", TOOLTIP_MINIMIZE),
-            ("tooltip_maximize", TOOLTIP_MAXIMIZE),
-            ("tooltip_close", TOOLTIP_CLOSE),
-            ("palette_rename_tab_path", RENAME_TAB_PATH),
-        ] {
-            assert_eq!(copy[key].as_str(), Some(ours), "copy.{key}");
-        }
-        let names: Vec<&str> = copy["harness_names"]
-            .as_array()
-            .expect("harness_names")
-            .iter()
-            .filter_map(toml::Value::as_str)
-            .collect();
-        for harness in Harness::ALL {
-            assert!(names.contains(&harness.name()), "{harness:?}");
-        }
-    }
-
-    #[test]
-    fn harness_ids_round_trip() {
-        for harness in Harness::ALL {
-            assert_eq!(Harness::from_id(harness.id()), Some(harness));
-        }
-        assert_eq!(Harness::from_id("copilot"), None);
-    }
-
-    #[test]
-    fn ac_tabs_02_width_is_content_clamped_to_88_200() {
-        // 12 + 14 + 8 + title + 12 + 1 = title + 47; a status glyph adds 8 + 14, the active close 8 + 12.
-        assert_eq!(tab_width(0.0, false, false), TAB_MIN_WIDTH);
-        assert_eq!(
-            tab_width(41.0, false, false),
-            TAB_MIN_WIDTH,
-            "88 exactly at a 41 px title"
-        );
-        assert_eq!(tab_width(42.0, false, false), 89.0);
-        assert_eq!(tab_width(41.2, false, false), 89.0, "rounded up to whole px");
-        assert_eq!(tab_width(42.0, true, false), 111.0);
-        assert_eq!(tab_width(42.0, false, true), 109.0);
-        assert_eq!(tab_width(42.0, true, true), 131.0);
-        assert_eq!(tab_width(153.0, false, false), TAB_MAX_WIDTH);
-        assert_eq!(tab_width(152.0, false, false), 199.0);
-        assert_eq!(tab_width(111.0, true, true), TAB_MAX_WIDTH);
-        assert_eq!(tab_width(110.0, true, true), 199.0);
-        assert_eq!(tab_width(500.0, true, true), TAB_MAX_WIDTH);
-        assert_eq!(label_width(70.0), 4.0 + 32.0 + 4.0 + 70.0 + 12.0 + 1.0);
-        assert_eq!(label_width(69.5), 123.0);
-    }
-
-    #[test]
-    fn ac_tabs_02_spans_are_contiguous_in_order() {
-        let mut s = TabStrip::new(c3());
-        s.set_title_widths(vec![90.0, 20.0, 30.0]);
-        let spans: Vec<Span> = s.spans().into_iter().map(|(_, s)| s).collect();
-        assert_eq!(
-            spans,
-            [
-                Span { x: 0.0, w: 179.0 },
-                Span { x: 179.0, w: 88.0 },
-                Span { x: 267.0, w: 88.0 },
-            ]
-        );
-        let input = s.layout_input(None);
-        assert_eq!(input.content, 355.0);
-        assert_eq!(input.active, Some(("t_update_ui_plan".into(), spans[0])));
-        // Unmeasured titles count as empty: every tab at its minimum.
-        let unmeasured = TabStrip::new(c3());
-        assert_eq!(unmeasured.layout_input(None).content, 89.0 + 88.0 + 88.0);
-    }
-
-    #[test]
-    fn ac_tabs_10_title_precedence_and_sanitization() {
-        let long = "⠋ Update the UI section of docs/PLAN.md to match the round 3 design notes";
-        assert_eq!(sanitize_title(long), "Update the UI section of docs/PLAN.md to");
-        assert_eq!(sanitize_title(long).chars().count(), TITLE_MAX_CHARS);
-        // The user's name wins over the OSC title, which wins over the harness or shell name.
-        assert_eq!(display_title(Some("build"), Some(long), "zsh"), "build");
-        assert_eq!(
-            display_title(None, Some(long), "zsh"),
-            "Update the UI section of docs/PLAN.md to"
-        );
-        assert_eq!(display_title(None, None, "zsh"), "zsh");
-        // A title that sanitizes to nothing falls through.
-        assert_eq!(
-            display_title(Some("  "), Some("⠙⠹ \u{1b}"), "Claude Code"),
-            "Claude Code"
-        );
-        assert_eq!(display_title(Some(""), Some("✳ Fix login"), "x"), "Fix login");
-    }
-
-    #[test]
-    fn sanitize_strips_spinners_controls_and_invisible_marks() {
-        assert_eq!(sanitize_title("✶ Thinking ✻"), "Thinking");
-        assert_eq!(sanitize_title("◐ build ◓"), "build");
-        assert_eq!(sanitize_title("\u{2722}\u{2733}\u{273d}◴◷ a"), "a");
-        assert_eq!(sanitize_title("a\u{7}b\tc\n\u{9b}d"), "a b c d");
-        assert_eq!(
-            sanitize_title("evil\u{202e}gpj.exe\u{200b}\u{feff}\u{2066}"),
-            "evilgpj.exe"
-        );
-        assert_eq!(sanitize_title("\u{200e}\u{200f}\u{202a}\u{2069}ok"), "ok");
-        assert_eq!(sanitize_title("   a    b   "), "a b");
-        assert_eq!(sanitize_title(""), "");
-        // Characters next to the spinner set survive.
-        assert_eq!(
-            sanitize_title("\u{27ff}\u{2900}\u{25cf}\u{25d4}·"),
-            "\u{27ff}\u{2900}\u{25cf}\u{25d4}·"
-        );
-        // The cap counts grapheme clusters, so an accent stays on its letter; the cut drops a trailing space.
-        let accents = "e\u{301}".repeat(45);
-        assert_eq!(sanitize_title(&accents), "e\u{301}".repeat(40));
-        let spaced = format!("{} b", "a".repeat(40));
-        assert_eq!(sanitize_title(&spaced), "a".repeat(40));
-        let edge = format!("{} b", "a".repeat(39));
-        assert_eq!(sanitize_title(&edge), "a".repeat(39));
-        assert_eq!(sanitize_title(&"x".repeat(40)), "x".repeat(40));
-    }
-
-    #[test]
-    fn scroll_into_view_scrolls_least() {
-        let span = Span { x: 300.0, w: 100.0 };
-        assert_eq!(scroll_into_view(0.0, 500.0, span), 0.0, "already visible");
-        assert_eq!(scroll_into_view(0.0, 400.0, span), 0.0, "right edge exactly in view");
-        assert_eq!(scroll_into_view(0.0, 350.0, span), 50.0, "right edge aligns");
-        assert_eq!(scroll_into_view(350.0, 200.0, span), 300.0, "left edge aligns");
-        assert_eq!(scroll_into_view(300.0, 200.0, span), 300.0);
-        assert_eq!(scroll_into_view(250.0, 100.0, span), 300.0, "as wide as the viewport");
-        assert_eq!(scroll_into_view(0.0, 80.0, span), 300.0, "wider than the viewport");
-        assert_eq!(clamp_offset(-5.0, 100.0, 300.0), 0.0);
-        assert_eq!(clamp_offset(250.0, 100.0, 300.0), 200.0);
-        assert_eq!(clamp_offset(120.0, 100.0, 300.0), 120.0);
-        assert_eq!(clamp_offset(50.0, 300.0, 100.0), 0.0);
-    }
-
-    #[test]
-    fn ac_tabs_22_scroll_reveals_active_then_wheel_is_free() {
-        let mut scroll = Scroll::default();
-        let last = Span { x: 1500.0, w: 100.0 };
-        assert_eq!(scroll.fit(600.0, 1600.0, Some(("t18", last))), 1000.0);
-        // The wheel moves freely while the active tab, its span and the viewport stay put.
-        scroll.scroll_by(-400.0);
-        assert_eq!(scroll.offset(), 600.0);
-        assert_eq!(scroll.fit(600.0, 1600.0, Some(("t18", last))), 600.0);
-        scroll.scroll_by(-1000.0);
-        assert_eq!(scroll.offset(), 0.0);
-        scroll.scroll_by(5000.0);
-        assert_eq!(scroll.offset(), 1000.0);
-        // A new active tab is brought into view.
-        let first = Span { x: 0.0, w: 120.0 };
-        assert_eq!(scroll.fit(600.0, 1600.0, Some(("t1", first))), 0.0);
-        // So is the same tab once its span or the viewport changes.
-        scroll.scroll_by(300.0);
-        let moved = Span { x: 100.0, w: 120.0 };
-        assert_eq!(scroll.fit(600.0, 1600.0, Some(("t1", moved))), 100.0);
-        scroll.scroll_by(300.0);
-        assert_eq!(scroll.fit(500.0, 1600.0, Some(("t1", moved))), 100.0);
-        // Without an active tab the offset is only clamped, and a returning tab is revealed again even with
-        // the same span and viewport as before.
-        let far = Span { x: 900.0, w: 100.0 };
-        assert_eq!(scroll.fit(500.0, 1600.0, Some(("t1", far))), 500.0);
-        scroll.scroll_by(-500.0);
-        assert_eq!(scroll.fit(500.0, 400.0, None), 0.0);
-        assert_eq!(scroll.fit(500.0, 1600.0, Some(("t1", far))), 500.0);
-    }
-
-    fn layout(chrome: Chrome, label: Option<f32>, content: f32, width: f32) -> StripLayout {
-        let input = LayoutInput {
-            chrome,
-            label_width: label,
-            content,
-            active: None,
-        };
-        input.layout(width, &mut Scroll::default())
-    }
-
-    #[test]
-    fn ac_tabs_07_add_follows_tabs_caption_at_right_end() {
-        let l = layout(Chrome::Windows, None, 364.0, 970.0);
-        assert_eq!(l.label, None);
-        assert_eq!(l.viewport, Span { x: 0.0, w: 364.0 });
-        assert_eq!(l.add, Span { x: 364.0, w: 32.0 });
-        assert_eq!(
-            l.drag,
-            Span {
-                x: 396.0,
-                w: 970.0 - 138.0 - 396.0
-            }
-        );
-        assert_eq!(
-            l.caption,
-            Some([
-                Span { x: 832.0, w: 46.0 },
-                Span { x: 878.0, w: 46.0 },
-                Span { x: 924.0, w: 46.0 },
-            ])
-        );
-        // The collapsed-panel label comes first.
-        let l = layout(Chrome::LinuxClient, Some(80.0), 364.0, 970.0);
-        assert_eq!(l.label, Some(Span { x: 0.0, w: 80.0 }));
-        assert_eq!(l.viewport, Span { x: 80.0, w: 364.0 });
-        assert_eq!(l.add.x, 444.0);
-    }
-
-    #[test]
-    fn ac_tabs_08_server_decorations_draw_no_caption() {
-        let l = layout(Chrome::LinuxServer, None, 364.0, 970.0);
-        assert_eq!(l.caption, None);
-        assert_eq!(l.drag, Span { x: 396.0, w: 574.0 });
-        // Overflowing tabs then use the whole width but `+`.
-        let l = layout(Chrome::LinuxServer, None, 2000.0, 970.0);
-        assert_eq!(l.viewport.w, 938.0);
-        assert_eq!(l.drag.w, 0.0);
-        assert!(!Chrome::LinuxServer.caption_buttons());
-        assert!(Chrome::LinuxClient.caption_buttons() && Chrome::Windows.caption_buttons());
-        assert!(Chrome::LinuxClient.client_caption());
-        assert!(!Chrome::Windows.client_caption() && !Chrome::LinuxServer.client_caption());
-    }
-
-    #[test]
-    fn ac_tabs_22_overflow_shrinks_viewport_keeps_drag_gap() {
-        let l = layout(Chrome::Windows, None, 2000.0, 970.0);
-        assert_eq!(
-            l.viewport,
-            Span {
-                x: 0.0,
-                w: 970.0 - 32.0 - 46.0 - 138.0
-            }
-        );
-        assert_eq!(l.add.x, l.viewport.right());
-        assert_eq!(
-            l.drag,
-            Span {
-                x: l.add.right(),
-                w: MIN_DRAG_GAP
-            }
-        );
-        // A window too narrow for the chrome: nothing goes negative, the caption stays right of `+`.
-        let l = layout(Chrome::Windows, Some(100.0), 2000.0, 200.0);
-        assert_eq!(l.viewport, Span { x: 100.0, w: 0.0 });
-        assert_eq!(l.drag.w, 0.0);
-        assert_eq!(l.caption.map(|c| c[0].x), Some(l.add.right()));
-    }
-
-    #[test]
-    fn ac_tabs_09_windows_hit_test() {
-        let l = layout(Chrome::Windows, None, 364.0, 970.0);
-        for (x, y, want) in [
-            (10.0, 16.0, Hit::Client),  // a tab
-            (380.0, 16.0, Hit::Client), // `+`
-            (395.9, 16.0, Hit::Client),
-            (396.0, 16.0, Hit::Caption), // the drag gap starts at `+`'s right edge
-            (600.0, 0.0, Hit::Caption),
-            (831.9, 31.9, Hit::Caption),
-            (832.0, 16.0, Hit::Min),
-            (877.9, 16.0, Hit::Min),
-            (878.0, 16.0, Hit::Max),
-            (924.0, 16.0, Hit::Close),
-            (969.9, 16.0, Hit::Close),
-            (970.0, 16.0, Hit::Client), // beyond the strip
-            (600.0, 32.0, Hit::Client), // below it
-            (600.0, -0.1, Hit::Client),
-            (-1.0, 16.0, Hit::Client),
-        ] {
-            assert_eq!(l.hit(x, y), want, "({x}, {y})");
-        }
-        // Without caption buttons the gap is still a drag region and nothing is a button.
-        let l = layout(Chrome::LinuxServer, None, 364.0, 970.0);
-        assert_eq!(l.hit(969.0, 16.0), Hit::Caption);
-        assert_eq!(l.hit(396.0, 16.0), Hit::Caption);
-    }
-
-    #[test]
-    fn layout_scrolls_active_into_view_and_maps_pointer() {
-        let mut s = strip(
-            StripInput {
-                tabs: (0..18).map(|i| tab(&format!("t{i}"), Harness::Shell, "zsh")).collect(),
-                active: Some("t17".into()),
-                ..StripInput::new(Chrome::Windows)
-            },
-            21.0,
-        );
-        let input = s.layout_input(None);
-        assert_eq!(input.content, 18.0 * 88.0);
-        let mut scroll = Scroll::default();
-        let l = input.layout(970.0, &mut scroll);
-        assert_eq!(l.viewport.w, 754.0);
-        assert_eq!(l.offset, 18.0 * 88.0 - 754.0);
-        assert_eq!(l.content_x(l.viewport.x), l.offset);
-        assert_eq!(l.content_x(100.0), 100.0 + l.offset);
-        // The label shifts the viewport and the mapping.
-        s.set_title_widths(vec![21.0; 18]);
-        let l = s.layout_input(Some(50.0)).layout(970.0, &mut Scroll::default());
-        assert_eq!(l.content_x(50.0), l.offset);
-    }
-
-    #[test]
-    fn active_tone_and_close() {
-        let mut s = TabStrip::new(c3());
-        let (active, zsh) = (s.tabs()[0].clone(), s.tabs()[1].clone());
-        assert_eq!(active.tone(), Tone::FgStrong);
-        assert_eq!(zsh.tone(), Tone::Muted);
-        assert_eq!(s.active().map(|t| t.id.as_str()), Some("t_update_ui_plan"));
-        assert_eq!(active.title, "Update UI plan");
-        assert_eq!(zsh.element_id(), "tabs.tab:t_zsh");
-        assert!(s.shows_close(&active));
-        assert!(!s.shows_close(&zsh));
-        assert!(s.hover("t_zsh", true));
-        assert!(!s.hover("t_zsh", true));
-        assert!(s.shows_close(&zsh));
-        // Entering nvim before zsh's leave arrives: the late leave keeps nvim hovered.
-        assert!(s.hover("t_nvim", true));
-        assert!(!s.shows_close(&zsh));
-        assert!(!s.hover("t_zsh", false));
-        assert!(s.shows_close(&s.tabs()[2].clone()));
-        assert!(s.hover("t_nvim", false));
-        assert!(!s.shows_close(&s.tabs()[2].clone()));
-        assert!(!s.hover("t_nvim", false));
-        // A new snapshot keeps the hover and drops a drag.
-        s.hover("t_nvim", true);
-        s.begin_drag("t_zsh", 0.0);
-        s.set_input(StripInput {
-            active: Some("t_zsh".into()),
-            ..c3()
-        });
-        assert!(!s.dragging());
-        assert!(s.shows_close(&s.tabs()[2].clone()));
-        assert_eq!(s.active().map(|t| t.id.as_str()), Some("t_zsh"));
-        assert_eq!(s.chrome(), Chrome::Windows);
-        assert_eq!(s.label(), None);
-        let collapsed = TabStrip::new(StripInput {
-            worktree_label: Some("ui-mockups".into()),
-            ..c3()
-        });
-        assert_eq!(collapsed.label(), Some("ui-mockups"));
-        let no_active = TabStrip::new(StripInput { active: None, ..c3() });
-        assert!(no_active.active().is_none());
-        assert_eq!(no_active.layout_input(None).active, None);
-    }
-
-    #[test]
-    fn ac_tabs_14_drag_reorders_and_sends_order() {
-        // Widths 179 (claude, blocked, active), 88, 88.
-        let mut s = TabStrip::new(c3());
-        s.set_title_widths(vec![90.0, 20.0, 30.0]);
-        let mut sent = Sent::default();
-        assert!(!s.drag_to(100.0), "no drag in progress");
-        assert!(!s.end_drag(&mut sent));
-        s.begin_drag("t_update_ui_plan", 50.0);
-        assert!(s.dragging());
-        // Its left edge at 40: the slot edges among zsh, nvim are 0, 88, 176; 0 is closest.
-        assert!(!s.drag_to(90.0));
-        assert_eq!(drawn(&s), ["t_update_ui_plan", "t_zsh", "t_nvim"]);
-        // Left edge 45 is nearer 88 than 0.
-        assert!(s.drag_to(95.0));
-        assert_eq!(drawn(&s), ["t_zsh", "t_update_ui_plan", "t_nvim"]);
-        assert_eq!(s.spans()[1], (0, Span { x: 88.0, w: 179.0 }));
-        assert!(s.drag_to(250.0));
-        assert_eq!(drawn(&s), ["t_zsh", "t_nvim", "t_update_ui_plan"]);
-        assert!(!s.drag_to(5000.0));
-        assert!(s.end_drag(&mut sent));
-        assert!(!s.dragging());
-        assert_eq!(ids(&s), ["t_zsh", "t_nvim", "t_update_ui_plan"]);
-        assert_eq!(sent.0, [("t_update_ui_plan".to_string(), "order=2".to_string())]);
-        // Widths travel with their tabs.
-        assert_eq!(s.spans()[2].1, Span { x: 176.0, w: 179.0 });
-        // Dropped where it started: nothing is sent.
-        s.begin_drag("t_zsh", 10.0);
-        assert!(!s.drag_to(-500.0));
-        assert!(!s.end_drag(&mut sent));
-        assert_eq!(sent.0.len(), 1);
-        // Leftwards, with a tie at equal distance keeping the lower slot.
-        s.begin_drag("t_update_ui_plan", 0.0);
-        assert!(s.drag_to(44.0));
-        assert_eq!(drawn(&s), ["t_update_ui_plan", "t_zsh", "t_nvim"]);
-        assert!(s.end_drag(&mut sent));
-        assert_eq!(sent.0[1], ("t_update_ui_plan".to_string(), "order=0".to_string()));
-        // An unknown id starts nothing.
-        s.begin_drag("t_gone", 0.0);
-        assert!(!s.dragging());
-    }
-
-    #[test]
-    fn ac_tabs_24_move_active_left_right() {
-        let mut s = TabStrip::new(c3());
-        let mut sent = Sent::default();
-        assert!(
-            !s.move_active(Move::Left, &mut sent),
-            "first tab: Move left sends nothing"
-        );
-        assert!(sent.0.is_empty());
-        assert!(s.move_active(Move::Right, &mut sent));
-        assert!(s.move_active(Move::Right, &mut sent));
-        assert_eq!(ids(&s), ["t_zsh", "t_nvim", "t_update_ui_plan"]);
-        assert!(
-            !s.move_active(Move::Right, &mut sent),
-            "last tab: Move right sends nothing"
-        );
-        assert!(s.move_active(Move::Left, &mut sent));
-        assert_eq!(ids(&s), ["t_zsh", "t_update_ui_plan", "t_nvim"]);
-        let orders: Vec<&str> = sent.0.iter().map(|(_, o)| o.as_str()).collect();
-        assert_eq!(orders, ["order=1", "order=2", "order=1"]);
-        assert!(sent.0.iter().all(|(id, _)| id == "t_update_ui_plan"));
-        let mut none = TabStrip::new(StripInput { active: None, ..c3() });
-        assert!(!none.move_active(Move::Right, &mut sent));
-        // Measured widths move with the tab.
-        let mut m = TabStrip::new(c3());
-        m.set_title_widths(vec![90.0, 20.0, 30.0]);
-        assert!(m.move_active(Move::Right, &mut sent));
-        let widths: Vec<f32> = m.spans().into_iter().map(|(_, s)| s.w).collect();
-        assert_eq!(widths, [88.0, 179.0, 88.0]);
-    }
-
-    /// AC-TABS-24: the host's list follows a move made in the strip; tabs the strip does not show keep their place.
-    #[test]
-    fn the_tab_list_follows_the_strip_order() {
-        let strip = |ids: &[&str]| ids.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
-        let mut list = ["a", "x", "b", "y", "c"];
-        follow_strip(&mut list, |t: &&str| *t, &strip(&["c", "a", "b"]));
-        assert_eq!(list, ["c", "x", "a", "y", "b"]);
-        follow_strip(&mut list, |t: &&str| *t, &strip(&["c", "a", "b"]));
-        assert_eq!(list, ["c", "x", "a", "y", "b"], "unchanged order: unchanged list");
-        follow_strip(&mut list, |t: &&str| *t, &strip(&["y", "gone", "x"]));
-        assert_eq!(list, ["c", "y", "a", "x", "b"], "an id the list lacks is skipped");
-    }
-
-    #[test]
-    fn ac_tabs_23_rename_sends_one_title_update() {
-        let mut s = TabStrip::new(c3());
-        let mut sent = Sent::default();
-        let prompt = s.rename_prompt("t_zsh").expect("tab");
-        assert_eq!(
-            prompt,
-            RenamePrompt {
-                id: "t_zsh".into(),
-                path: "Rename tab ›",
-                query: "zsh".into(),
-            }
-        );
-        assert_eq!(s.rename_prompt("t_gone"), None);
-        assert!(!s.rename("t_zsh", "   ", &mut sent), "an empty name sends nothing");
-        assert!(!s.rename("t_zsh", "⠋", &mut sent));
-        assert!(!s.rename("t_gone", "x", &mut sent));
-        assert!(sent.0.is_empty());
-        assert!(s.rename("t_zsh", "  build\n", &mut sent));
-        assert_eq!(sent.0, [("t_zsh".to_string(), "title=build".to_string())]);
-        assert_eq!(s.tabs()[1].title, "build");
-        assert_eq!(s.rename_prompt("t_zsh").map(|p| p.query), Some("build".into()));
-        // A restart reads `title_user` back, which beats any OSC title.
-        let mut zsh = tab("t_zsh", Harness::Shell, "zsh");
-        zsh.user_title = Some("build".into());
-        zsh.osc_title = Some("vim README.md".into());
-        let restarted = TabStrip::new(StripInput {
-            tabs: vec![zsh],
-            ..StripInput::new(Chrome::Windows)
-        });
-        assert_eq!(restarted.tabs()[0].title, "build");
-    }
-
-    #[test]
-    fn ac_tabs_15_new_tab_in_m1_is_a_shell_at_once() {
-        let s = TabStrip::new(c3());
-        assert_eq!(s.new_tab(), Some(TabsEvent::NewTab(Harness::Shell)));
-        let empty = TabStrip::new(StripInput {
-            chooser: Vec::new(),
-            ..c3()
-        });
-        assert_eq!(empty.new_tab(), None);
-    }
-
-    #[test]
-    fn chooser_preselects_last_used_kind() {
-        let all: Vec<ChooserEntry> = Harness::ALL
-            .into_iter()
-            .map(|harness| ChooserEntry {
-                harness,
-                on_path: harness != Harness::Pi,
-            })
-            .collect();
-        let chooser = Chooser::new(all.clone(), Some(Harness::Codex)).expect("entries");
-        assert_eq!((chooser.selected, chooser.preselected()), (2, Harness::Codex));
-        assert_eq!(chooser.clone().open(), TabsEvent::Choose(chooser));
-        let first = Chooser::new(all.clone(), None).expect("entries");
-        assert_eq!(first.preselected(), Harness::Shell);
-        // A last-used kind that is not offered falls back to the first entry.
-        let shell_only = Chooser::new(M1_CHOOSER.to_vec(), Some(Harness::Codex)).expect("entries");
-        assert_eq!(shell_only.preselected(), Harness::Shell);
-        assert_eq!(shell_only.open(), TabsEvent::NewTab(Harness::Shell));
-        assert_eq!(Chooser::new(Vec::new(), Some(Harness::Shell)), None);
-        let s = TabStrip::new(StripInput {
-            chooser: all,
-            last_used: Some(Harness::Omp),
-            ..c3()
-        });
-        match s.new_tab() {
-            Some(TabsEvent::Choose(c)) => assert_eq!(c.preselected(), Harness::Omp),
-            other => panic!("{other:?}"),
-        }
-    }
-
-    #[test]
-    fn caption_tooltips_in_button_order() {
-        let titles = TabStrip::caption_tooltips().map(|t| t.title);
-        assert_eq!(titles, ["Minimize", "Maximize", "Close"]);
-    }
-
-    #[test]
-    fn span_edges() {
-        let s = Span { x: 10.0, w: 5.0 };
-        assert_eq!(s.right(), 15.0);
-        assert!(s.contains(10.0) && s.contains(14.99));
-        assert!(!s.contains(15.0) && !s.contains(9.99));
-    }
-}
+#[path = "tabs_tests.rs"]
+mod tests;

@@ -16,6 +16,11 @@ use zookeepr_proto::msg::{
 use super::*;
 use crate::core::info::{DaemonInfo, Live, env_info};
 
+#[path = "dispatch_admission_tests.rs"]
+mod admission;
+#[path = "dispatch_params_tests.rs"]
+mod params;
+
 const PROTO: u32 = 9;
 
 fn info() -> DaemonInfo {
@@ -42,6 +47,8 @@ struct Harness {
     test_clock: bool,
     /// The current app connection's view: `None` = no app attached, `Some(None)` = attached without a view.
     app: Option<Option<AppView>>,
+    /// What the harness lookup reports.
+    harnesses: Vec<String>,
 }
 
 impl Harness {
@@ -53,14 +60,18 @@ impl Harness {
             draining: false,
             test_clock: false,
             app: None,
+            harnesses: Vec::new(),
         }
     }
 
     fn feed(&mut self, msg: Value) -> Action {
         let bytes = serde_json::to_vec(&msg).expect("json");
+        let harnesses = self.harnesses.clone();
+        let lookup = move || harnesses.clone();
         let ctx = Ctx {
             info: &self.info,
             live: self.live,
+            harnesses: &lookup,
             draining: self.draining,
             test_clock: self.test_clock,
             app: self.app.as_ref().map(|view| AppConn {
@@ -100,6 +111,18 @@ fn err(action: &Action, want_id: u64) -> ErrorBody {
             reply: Reply::Err(e),
         })) if *id == want_id => e.clone(),
         other => panic!("expected err on {want_id}, got {other:?}"),
+    }
+}
+
+/// The wire `status` handed to the IO shell, as JSON, and the caller it resolves against.
+fn status_of(action: &Action, want_id: u64) -> Value {
+    match action {
+        Action::Status { id, status, caller } if *id == want_id => {
+            assert_eq!(status.caller.terminal, caller.terminal);
+            assert_eq!((&status.caller.worktree, &status.caller.project), (&None, &None));
+            serde_json::to_value(status).expect("json")
+        }
+        other => panic!("expected status on {want_id}, got {other:?}"),
     }
 }
 
@@ -180,83 +203,142 @@ fn table_routes_exactly_the_skeleton_methods() {
     assert_eq!(Method::route("terminal.kill"), Some(Method::TerminalKill));
     assert_eq!(Method::route("terminal.close"), Some(Method::TerminalClose));
     assert_eq!(Method::route("terminal.attach"), Some(Method::TerminalAttach));
+    assert_eq!(Method::route("terminal.send"), Some(Method::TerminalSend));
     assert_eq!(Method::route("project.add"), Some(Method::ProjectAdd));
     assert_eq!(Method::route("project.list"), Some(Method::ProjectList));
     assert_eq!(Method::route("project.remove"), Some(Method::ProjectRemove));
     assert_eq!(Method::route("project.update"), Some(Method::ProjectUpdate));
     assert_eq!(Method::route("terminal.update"), Some(Method::TerminalUpdate));
-    assert_eq!(METHODS.len(), 20);
+    assert_eq!(Method::route("worktree.list"), Some(Method::WorktreeList));
+    assert_eq!(Method::route("worktree.update"), Some(Method::WorktreeUpdate));
+    assert_eq!(Method::route("fs.complete"), Some(Method::FsComplete));
+    assert_eq!(Method::route("project.rename"), Some(Method::ProjectRename));
+    assert_eq!(Method::route("worktree.rename"), Some(Method::WorktreeRename));
+    assert_eq!(Method::route("worktree.move"), Some(Method::WorktreeMove));
+    assert_eq!(Method::route("worktree.hide"), Some(Method::WorktreeHide));
+    assert_eq!(Method::route("group.create"), Some(Method::GroupCreate));
+    assert_eq!(Method::route("group.rename"), Some(Method::GroupRename));
+    assert_eq!(Method::route("group.remove"), Some(Method::GroupRemove));
+    assert_eq!(Method::route("worktree.create"), Some(Method::WorktreeCreate));
+    assert_eq!(Method::route("worktree.remove"), Some(Method::WorktreeRemove));
+    assert_eq!(Method::route("worktree.branches"), Some(Method::WorktreeBranches));
+    assert_eq!(Method::route("op.result"), Some(Method::OpResult));
+    assert_eq!(Method::route("worktree.current"), Some(Method::WorktreeCurrent));
+    assert_eq!(Method::route("skill.status"), Some(Method::SkillStatus));
+    assert_eq!(Method::route("skill.install"), Some(Method::SkillInstall));
+    assert_eq!(Method::route("skill.remove"), Some(Method::SkillRemove));
+    assert_eq!(Method::route("agent.spawn"), Some(Method::AgentSpawn));
+    assert_eq!(Method::route("agent.list"), Some(Method::AgentList));
+    assert_eq!(Method::route("agent.send"), Some(Method::AgentSend));
+    assert_eq!(Method::route("agent.output"), Some(Method::AgentOutput));
+    assert_eq!(Method::route("agent.wait"), Some(Method::AgentWait));
+    assert_eq!(Method::route("notify"), Some(Method::Notify));
+    assert_eq!(Method::route("usage.show"), Some(Method::UsageShow));
+    assert_eq!(Method::route("usage.refresh"), Some(Method::UsageRefresh));
+    assert_eq!(
+        Method::route("usage.claude_statusline"),
+        Some(Method::UsageClaudeStatusline)
+    );
+    assert_eq!(METHODS.len(), 50);
 }
 
 #[test]
-fn project_methods_decode_their_params_for_the_model() {
+fn agent_spawn_decodes_for_the_registry_with_the_caller() {
+    use zookeepr_proto::agent::AgentSpawn;
+    use zookeepr_proto::handshake::Caller;
+
     let mut h = Harness::new();
     h.hello(PROTO, "cli");
+    let action = h.request(3, "agent.spawn", json!({"harness":"pi","prompt":"go","extra":["-v"]}));
+    let want = TermOp::Spawn {
+        params: AgentSpawn {
+            harness: "pi".to_owned(),
+            prompt: Some("go".to_owned()),
+            extra: vec!["-v".to_owned()],
+            ..AgentSpawn::default()
+        },
+        by: h.conn.creator(),
+        caller: Caller {
+            terminal: Some("t_9f2c1a00".parse().unwrap()),
+            cwd: Some("/w".into()),
+        },
+    };
+    assert_eq!(action, Action::Terminal { id: 3, op: want });
     assert_eq!(
-        h.request(
-            1,
-            "project.add",
-            json!({"path":"/srv/app","folder":true,"name":"App","focus":true})
-        ),
-        Action::Project {
-            id: 1,
-            op: ProjectOp::Add(ProjectAdd {
-                path: "/srv/app".to_owned(),
-                name: Some("App".to_owned()),
-                folder: true,
-                focus: true,
-            }),
-        }
+        err(&h.request(4, "agent.spawn", json!({})), 4).code,
+        ErrorCode::BadRequest
     );
-    assert_eq!(
-        h.request(2, "project.add", json!({"path":"/srv/repo"})),
-        Action::Project {
-            id: 2,
-            op: ProjectOp::Add(ProjectAdd {
-                path: "/srv/repo".to_owned(),
-                name: None,
-                folder: false,
-                focus: false,
-            }),
-        }
-    );
-    assert_eq!(
-        h.request(3, "project.list", json!({})),
-        Action::Project {
-            id: 3,
-            op: ProjectOp::List
-        }
-    );
-    assert_eq!(
-        h.request(4, "project.remove", json!({"id":"p_1"})),
-        Action::Project {
-            id: 4,
-            op: ProjectOp::Remove(ProjectRemove {
-                id: "p_1".to_owned(),
-                force: false,
-            }),
-        }
-    );
-    assert_eq!(
-        h.request(5, "project.update", json!({"id":"app","order":2})),
-        Action::Project {
-            id: 5,
-            op: ProjectOp::Update(ProjectUpdate {
-                id: "app".to_owned(),
-                order: 2,
-            }),
-        }
-    );
-    for (n, m) in ["project.add", "project.remove", "project.update"]
-        .into_iter()
-        .enumerate()
-    {
-        let id = 10 + n as u64;
-        let e = err(&h.request(id, m, json!({"path":1,"id":2})), id);
-        assert_eq!(e.code, ErrorCode::BadRequest, "{m}");
+}
+
+#[test]
+fn worktree_mutations_are_long_operations_with_the_caller() {
+    use zookeepr_proto::handshake::Caller;
+    use zookeepr_proto::worktree::{WorktreeBranches, WorktreeCreate, WorktreeRemove};
+
+    let mut h = Harness::new();
+    h.hello(PROTO, "cli");
+    let caller = Caller {
+        terminal: Some("t_9f2c1a00".parse().unwrap()),
+        cwd: Some("/w".into()),
+    };
+    let create = h.request(4, "worktree.create", json!({"name":"feat/x","from":"v1"}));
+    let params = WorktreeCreate {
+        name: "feat/x".into(),
+        from: Some("v1".into()),
+        ..WorktreeCreate::default()
+    };
+    let want = LongOp::WorktreeCreate {
+        params,
+        caller: caller.clone(),
+        by: h.conn.creator(),
+    };
+    assert_eq!(want.method(), "worktree.create");
+    assert_eq!(create, Action::Long { id: 4, op: want });
+    let remove = h.request(5, "worktree.remove", json!({"id":"w_1","force":true}));
+    let params = WorktreeRemove {
+        id: "w_1".into(),
+        force: true,
+        stop_busy: false,
+        delete_branch: false,
+    };
+    let want = LongOp::WorktreeRemove { params, caller };
+    assert_eq!(want.method(), "worktree.remove");
+    assert_eq!(remove, Action::Long { id: 5, op: want });
+    for m in ["worktree.create", "worktree.remove", "op.result", "worktree.branches"] {
+        assert_eq!(
+            err(&h.request(6, m, json!({"x":1})), 6).code,
+            ErrorCode::BadRequest,
+            "{m}"
+        );
     }
-    h.draining = true;
-    assert_eq!(err(&h.request(20, "project.list", json!({})), 20).code, ErrorCode::Busy);
+    assert_eq!(
+        h.request(7, "op.result", json!({"op":"op_3f1a"})),
+        Action::OpResult {
+            id: 7,
+            op: "op_3f1a".parse().unwrap()
+        }
+    );
+    assert_eq!(
+        h.request(8, "worktree.branches", json!({"project":"app"})),
+        Action::Project {
+            id: 8,
+            op: ProjectOp::WorktreeBranches(WorktreeBranches { project: "app".into() })
+        }
+    );
+
+    // An app has no caller: the default one.
+    let mut app = Harness::new();
+    app.hello(PROTO, "app");
+    let mut conn = app.conn.clone();
+    conn.caller = None;
+    app.conn = conn;
+    match app.request(9, "worktree.remove", json!({"id":"w_1"})) {
+        Action::Long {
+            op: LongOp::WorktreeRemove { caller, .. },
+            ..
+        } => assert_eq!(caller, Caller::default()),
+        other => panic!("{other:?}"),
+    }
 }
 
 #[test]
@@ -270,6 +352,26 @@ fn matching_hello_is_welcomed_with_the_role() {
     assert_eq!((w.proto, w.pid, w.live_terminals), (PROTO, 77, 3));
     assert_eq!(h.conn.role(), Some(Role::App));
     assert_eq!(h.conn.state(), ConnState::Accepted(Role::App));
+}
+
+#[test]
+fn welcome_core_status_and_status_list_the_installed_harnesses() {
+    let mut h = Harness::new();
+    h.harnesses = vec!["claude".to_owned(), "omp".to_owned()];
+    let action = h.hello(PROTO, "app");
+    let Action::Send(Outbound::Handshake(Handshake::Welcome(w))) = action else {
+        panic!("expected welcome, got {action:?}");
+    };
+    assert_eq!(w.harnesses, ["claude", "omp"]);
+    h.harnesses = vec!["codex".to_owned()];
+    assert_eq!(
+        ok(&h.request(1, "core.status", json!({})), 1)["harnesses"],
+        json!(["codex"])
+    );
+    assert_eq!(
+        status_of(&h.request(2, "status", json!({})), 2)["core"]["harnesses"],
+        json!(["codex"])
+    );
 }
 
 #[test]
@@ -377,6 +479,7 @@ fn core_status_reports_live_state() {
         pending: 0,
         app_attached: true,
         keeper_connected: false,
+        safe_mode: false,
     };
     let v = ok(&h.request(1, "core.status", json!({"extra":1})), 1);
     assert_eq!(
@@ -394,15 +497,57 @@ fn core_status_reports_live_state() {
 fn status_wraps_core_status_and_the_handshake_caller() {
     let mut h = Harness::new();
     h.hello(PROTO, "cli");
-    let v = ok(&h.request(1, "status", json!({"unknown":true})), 1);
+    let action = h.request(1, "status", json!({"unknown":true}));
+    let v = status_of(&action, 1);
     assert_eq!(v["core"]["pid"], 77);
     assert_eq!(v["caller"], json!({"terminal":"t_9f2c1a00"}));
     assert_eq!(v["ops"], json!([]));
     assert!(v.get("app").is_none());
+    let Action::Status { caller, .. } = action else {
+        unreachable!()
+    };
+    assert_eq!(
+        caller.cwd.as_deref(),
+        Some("/w"),
+        "selectors resolve against the hello caller"
+    );
 
     let mut anonymous = Harness::new();
     anonymous.feed(json!({"hello":{"proto":PROTO,"client":"cli","build":"t"}}));
-    assert_eq!(ok(&anonymous.request(1, "status", json!({})), 1)["caller"], json!({}));
+    assert_eq!(
+        status_of(&anonymous.request(1, "status", json!({})), 1)["caller"],
+        json!({})
+    );
+}
+
+#[test]
+fn notify_is_tagged_with_the_caller() {
+    // AC-CLI-32, the decision: the caller's terminal, never one named in the params.
+    let mut h = Harness::new();
+    h.hello(PROTO, "cli");
+    let p = json!({"title":"CI","body":"build done","terminal":"t_00000001"});
+    match h.request(3, "notify", p) {
+        Action::Notify { id: 3, notify } => {
+            assert_eq!(
+                serde_json::to_value(&notify).expect("json"),
+                json!({"terminal":"t_9f2c1a00","title":"CI","body":"build done"})
+            );
+        }
+        other => panic!("expected a notify, got {other:?}"),
+    }
+    assert_eq!(
+        err(&h.request(4, "notify", json!({"title":"x"})), 4).code,
+        ErrorCode::BadRequest
+    );
+
+    let mut anonymous = Harness::new();
+    anonymous.feed(json!({"hello":{"proto":PROTO,"client":"cli","build":"t"}}));
+    match anonymous.request(5, "notify", json!({"body":"hi"})) {
+        Action::Notify { id: 5, notify } => assert_eq!(notify.terminal, None),
+        other => panic!("expected a notify, got {other:?}"),
+    }
+    assert_eq!(reply_value(&notify_reply(6, true), 6), Ok(json!({"shown":true})));
+    assert_eq!(reply_value(&notify_reply(7, false), 7), Ok(json!({"shown":false})));
 }
 
 #[test]
@@ -416,17 +561,17 @@ fn status_reports_the_attached_apps_view() {
         selected_project: None,
         visible_terminal: Some(t.clone()),
     }));
-    let v = ok(&h.request(1, "status", json!({})), 1);
+    let v = status_of(&h.request(1, "status", json!({})), 1);
     assert_eq!(v["app"], json!({"focused":true,"visible_terminal":t.as_str()}));
 
     h.app = Some(None);
     assert_eq!(
-        ok(&h.request(2, "status", json!({})), 2)["app"],
+        status_of(&h.request(2, "status", json!({})), 2)["app"],
         json!({"focused":false})
     );
 
     h.app = None;
-    assert!(ok(&h.request(3, "status", json!({})), 3).get("app").is_none());
+    assert!(status_of(&h.request(3, "status", json!({})), 3).get("app").is_none());
 }
 
 #[test]
@@ -546,7 +691,7 @@ fn subscribe_is_handed_to_the_registry() {
 
 #[test]
 fn snapshot_carries_seq_and_empty_collections() {
-    let r = snapshot(11, 41, &info());
+    let r = snapshot(11, 41, &info(), Live::default(), &[TerminalId::from_u32(3)], Vec::new());
     assert_eq!(r.id, 11);
     let Reply::Ok(v) = r.reply else {
         panic!("expected ok");
@@ -556,6 +701,7 @@ fn snapshot_carries_seq_and_empty_collections() {
         assert_eq!(v[key], json!([]), "{key}");
     }
     assert_eq!(v["core"]["safe_mode"], false);
+    assert_eq!(v["core"]["resuming"], json!([TerminalId::from_u32(3)]));
     assert_eq!(v["core"]["persistence"], "durable");
 }
 
@@ -640,115 +786,6 @@ fn outbound_serializes_as_the_wire_shapes() {
 }
 
 #[test]
-fn terminal_methods_decode_their_params_for_the_registry() {
-    let mut h = Harness::new();
-    h.hello(PROTO, "app");
-    let id = TerminalId::from_u32(0x9f2c_1a00);
-    assert_eq!(
-        h.request(1, "terminal.new", json!({"argv":["sh","-c","exit 3"],"title":"t"})),
-        Action::Terminal {
-            id: 1,
-            op: TermOp::New {
-                params: TerminalNew {
-                    cwd: None,
-                    title: Some("t".to_owned()),
-                    argv: vec!["sh".to_owned(), "-c".to_owned(), "exit 3".to_owned()],
-                    focus: false,
-                },
-                by: Creator::App,
-            },
-        }
-    );
-    assert_eq!(
-        h.request(2, "terminal.list", json!({"project":"p_1"})),
-        Action::Terminal {
-            id: 2,
-            op: TermOp::List
-        }
-    );
-    assert_eq!(
-        h.request(3, "terminal.read", json!({"id":"t_9f2c1a00","lines":5})),
-        Action::Terminal {
-            id: 3,
-            op: TermOp::Read(TerminalRead {
-                id: id.clone(),
-                lines: Some(5),
-            }),
-        }
-    );
-    let target = TerminalTarget { id: id.clone() };
-    assert_eq!(
-        h.request(4, "terminal.kill", json!({"id":"t_9f2c1a00","signal":"HUP"})),
-        Action::Terminal {
-            id: 4,
-            op: TermOp::Kill(target.clone()),
-        }
-    );
-    assert_eq!(
-        h.request(5, "terminal.close", json!({"id":"t_9f2c1a00"})),
-        Action::Terminal {
-            id: 5,
-            op: TermOp::Close(target),
-        }
-    );
-    assert_eq!(
-        h.request(
-            6,
-            "terminal.attach",
-            json!({"id":"t_9f2c1a00","cols":130,"rows":48,"owner":true})
-        ),
-        Action::Terminal {
-            id: 6,
-            op: TermOp::Attach(TerminalAttach {
-                id,
-                cols: 130,
-                rows: 48,
-                owner: true,
-            }),
-        }
-    );
-    assert_eq!(
-        h.request(7, "terminal.update", json!({"id":"t_9f2c1a00","order":2})),
-        Action::Terminal {
-            id: 7,
-            op: TermOp::Update(TerminalUpdate {
-                id: TerminalId::from_u32(0x9f2c_1a00),
-                order: Some(2),
-                title: None,
-            }),
-        }
-    );
-    assert_eq!(
-        h.request(8, "terminal.update", json!({"id":"t_9f2c1a00","title":"logs"})),
-        Action::Terminal {
-            id: 8,
-            op: TermOp::Update(TerminalUpdate {
-                id: TerminalId::from_u32(0x9f2c_1a00),
-                order: None,
-                title: Some("logs".to_owned()),
-            }),
-        }
-    );
-    for (n, m) in [
-        "terminal.new",
-        "terminal.read",
-        "terminal.kill",
-        "terminal.close",
-        "terminal.attach",
-        "terminal.update",
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let id = 10 + n as u64;
-        let e = err(&h.request(id, m, json!({"id":"x_1","argv":"sh"})), id);
-        assert_eq!(e.code, ErrorCode::BadRequest, "{m}");
-    }
-    h.draining = true;
-    assert_eq!(err(&h.request(20, "terminal.new", json!({})), 20).code, ErrorCode::Busy);
-}
-
-#[test]
 fn cli_terminals_are_recorded_with_their_caller() {
     let mut h = Harness::new();
     h.hello(PROTO, "cli");
@@ -775,4 +812,40 @@ fn performed_results_become_responses() {
     );
     let e = ErrorBody::new(ErrorCode::TerminalNotFound, "no terminal t_1");
     assert_eq!(reply_value(&result::<Value>(4, Err(e.clone())), 4), Err(e));
+}
+
+#[test]
+fn only_git_and_waiting_project_ops_leave_the_reader_thread() {
+    let add = |folder| {
+        ProjectOp::Add(ProjectAdd {
+            path: "/srv/x".to_owned(),
+            name: None,
+            folder,
+            focus: false,
+        })
+    };
+    assert!(add(false).blocks(), "git resolution");
+    assert!(!add(true).blocks(), "a folder never runs git");
+    assert!(
+        ProjectOp::Remove(ProjectRemove {
+            id: "p".to_owned(),
+            force: false
+        })
+        .blocks()
+    );
+    assert!(ProjectOp::WorktreeList(WorktreeList::default()).blocks());
+    assert!(
+        ProjectOp::WorktreeBranches(zookeepr_proto::worktree::WorktreeBranches {
+            project: "p".to_owned()
+        })
+        .blocks()
+    );
+    assert!(!ProjectOp::List.blocks());
+    assert!(
+        !ProjectOp::Update(ProjectUpdate {
+            id: "p".to_owned(),
+            order: 0
+        })
+        .blocks()
+    );
 }

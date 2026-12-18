@@ -1,9 +1,11 @@
 //! Scripted input (TEST-PLAN §3.4): keystrokes in GPUI syntax and mouse events at element centres, dispatched
-//! through the window so the root dispatcher sees them as in production. Each call runs until parked.
+//! through the window so the root dispatcher sees them as in production. Each call runs until parked. Every key is
+//! pressed and released, as a keyboard does: win32-input mode (ConPTY) reads an unreleased press followed by a
+//! press of the same key as more than one keystroke.
 
 use gpui::{
-    Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, OperatingSystem, PlatformInput,
-    Point, ScrollDelta, ScrollEvent, px,
+    KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, OperatingSystem,
+    PlatformInput, Point, ScrollDelta, ScrollEvent, px,
 };
 
 use super::{ids::Rect, render::Driver};
@@ -24,14 +26,25 @@ impl Driver {
         for chord in chords.split_whitespace() {
             let keystroke =
                 Keystroke::parse_with_os(chord, host_os()).unwrap_or_else(|e| panic!("keystroke {chord:?}: {e}"));
-            self.cx
-                .update_window(self.window, |_, window, cx| {
-                    window.dispatch_keystroke(keystroke, cx);
-                })
-                .unwrap_or_else(|e| panic!("dispatch {chord:?}: {e:#}"));
+            self.press(keystroke, chord);
             self.cx.run_until_parked();
         }
         self
+    }
+
+    /// Presses and releases `keystroke`; the release comes once the press is handled, as a keyboard's does.
+    fn press(&mut self, keystroke: Keystroke, what: &str) {
+        self.cx
+            .update_window(self.window, |_, window, cx| {
+                window.dispatch_keystroke(keystroke.clone(), cx)
+            })
+            .unwrap_or_else(|e| panic!("dispatch {what:?}: {e:#}"));
+        self.cx.run_until_parked();
+        self.cx
+            .update_window(self.window, |_, window, cx| {
+                window.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke }), cx);
+            })
+            .unwrap_or_else(|e| panic!("release {what:?}: {e:#}"));
     }
 
     /// Types `text` one character at a time as key events carrying the character.
@@ -55,11 +68,7 @@ impl Driver {
             } else {
                 keystroke
             };
-            self.cx
-                .update_window(self.window, |_, window, cx| {
-                    window.dispatch_keystroke(keystroke, cx);
-                })
-                .unwrap_or_else(|e| panic!("type {ch:?}: {e:#}"));
+            self.press(keystroke, &source);
         }
         self.cx.run_until_parked();
         self
@@ -94,19 +103,36 @@ impl Driver {
     }
 
     pub fn click(&mut self, id: &str) -> &mut Self {
-        let position = self.point(id);
+        let (x, y) = self.bounds_now(id).center();
+        self.click_at((x, y))
+    }
+
+    /// A left click at logical point `(x, y)`.
+    pub fn click_at(&mut self, at: (f32, f32)) -> &mut Self {
+        self.press_at(at, MouseButton::Left)
+    }
+
+    /// A right click at the centre of `id`.
+    pub fn right_click(&mut self, id: &str) -> &mut Self {
+        let at = self.bounds_now(id).center();
+        self.press_at(at, MouseButton::Right)
+    }
+
+    /// The pointer moves to logical point `(x, y)`, then `button` goes down and up there.
+    fn press_at(&mut self, (x, y): (f32, f32), button: MouseButton) -> &mut Self {
+        let position = Point { x: px(x), y: px(y) };
         self.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
             position,
             ..Default::default()
         }));
         self.dispatch(PlatformInput::MouseDown(MouseDownEvent {
-            button: MouseButton::Left,
+            button,
             position,
             click_count: 1,
             ..Default::default()
         }));
         self.dispatch(PlatformInput::MouseUp(MouseUpEvent {
-            button: MouseButton::Left,
+            button,
             position,
             click_count: 1,
             ..Default::default()

@@ -7,26 +7,26 @@ use std::rc::Rc;
 
 use super::*;
 
-const PID: u32 = 4242;
-const NOW: u64 = 1_765_612_345;
+pub(crate) const PID: u32 = 4242;
+pub(crate) const NOW: u64 = 1_765_612_345;
 
 #[derive(Default)]
-struct Mem {
+pub(crate) struct Mem {
     files: RefCell<BTreeMap<PathBuf, Vec<u8>>>,
     dirs: RefCell<BTreeSet<PathBuf>>,
     ops: RefCell<Vec<String>>,
     /// A fault at this point is a crash: it and every later operation fail, so no cleanup happens.
-    crash_at: Cell<Option<FaultPoint>>,
+    pub(crate) crash_at: Cell<Option<FaultPoint>>,
     /// A fault at this point fails only that step; the store's cleanup still runs.
-    fail_at: Cell<Option<FaultPoint>>,
+    pub(crate) fail_at: Cell<Option<FaultPoint>>,
     dead: Cell<bool>,
-    unreadable: RefCell<Option<PathBuf>>,
+    pub(crate) unreadable: RefCell<Option<PathBuf>>,
     /// The next `create_new_synced` of this path fails with this kind (once).
     create_fails: RefCell<Option<(PathBuf, io::ErrorKind)>>,
 }
 
 #[derive(Clone, Default)]
-struct Fs(Rc<Mem>);
+pub(crate) struct Fs(pub(crate) Rc<Mem>);
 
 fn name(path: &Path) -> String {
     path.file_name()
@@ -47,24 +47,24 @@ impl Fs {
         path.parent().is_some_and(|dir| self.0.dirs.borrow().contains(dir))
     }
 
-    fn get(&self, file: &str) -> Option<Vec<u8>> {
+    pub(crate) fn get(&self, file: &str) -> Option<Vec<u8>> {
         self.0.files.borrow().get(&dir().join(file)).cloned()
     }
 
-    fn put(&self, file: &str, bytes: &[u8]) {
+    pub(crate) fn put(&self, file: &str, bytes: &[u8]) {
         self.0.dirs.borrow_mut().insert(dir());
         self.0.files.borrow_mut().insert(dir().join(file), bytes.to_vec());
     }
 
-    fn names(&self) -> Vec<String> {
+    pub(crate) fn names(&self) -> Vec<String> {
         self.0.files.borrow().keys().map(|p| name(p)).collect()
     }
 
-    fn take_ops(&self) -> Vec<String> {
+    pub(crate) fn take_ops(&self) -> Vec<String> {
         std::mem::take(&mut *self.0.ops.borrow_mut())
     }
 
-    fn revive(&self) {
+    pub(crate) fn revive(&self) {
         self.0.dead.set(false);
         self.0.crash_at.set(None);
         self.0.fail_at.set(None);
@@ -148,7 +148,7 @@ impl UiFs for Fs {
     }
 }
 
-fn dir() -> PathBuf {
+pub(crate) fn dir() -> PathBuf {
     PathBuf::from("/h/state")
 }
 
@@ -187,10 +187,23 @@ fn new_state() -> UiState {
             width: 220,
             visible: false,
             agents_collapsed: true,
+            attention_height: Some(180),
+            agents_height: None,
         },
         collapsed_projects: vec!["p_1c2d3e4f".into()],
         zoom: -2,
         terminal_zoom: 3,
+        env_order: vec!["wsl:Ubuntu".into(), "native".into()],
+        selected_env: Some("wsl:Ubuntu".into()),
+        selection: BTreeMap::from([(
+            "wsl:Ubuntu".into(),
+            EnvSelection {
+                project: Some("p_9f0c11aa".into()),
+                worktree: Some("w_5d1c9a07".into()),
+                tab_per_worktree: BTreeMap::from([("w_5d1c9a07".into(), "t_7a01c3e2".into())]),
+            },
+        )]),
+        last_new_tab_kind: Some("codex".into()),
     }
 }
 
@@ -431,8 +444,8 @@ fn quarantine_gives_up_after_1000_names() {
 #[test]
 fn parse_verdicts_and_defaults() {
     assert_eq!(parse(b"{\"version\":1}"), Kind::Ok(UiState::default()));
-    assert_eq!(parse(b"{\"version\":2}"), Kind::TooNew(2));
-    assert_eq!(parse(b"{\"version\":99999999999}"), Kind::TooNew(u32::MAX));
+    assert_eq!(parse::<UiState>(b"{\"version\":2}"), Kind::TooNew(2));
+    assert_eq!(parse::<UiState>(b"{\"version\":99999999999}"), Kind::TooNew(u32::MAX));
     for bad in [
         &b"{}"[..],
         b"{\"version\":0}",
@@ -441,13 +454,18 @@ fn parse_verdicts_and_defaults() {
         b"",
         b"{\"version\":1,\"zoom\":\"x\"}",
     ] {
-        assert_eq!(parse(bad), Kind::Unusable, "{}", String::from_utf8_lossy(bad));
+        assert_eq!(
+            parse::<UiState>(bad),
+            Kind::Unusable,
+            "{}",
+            String::from_utf8_lossy(bad)
+        );
     }
     // Missing keys take their defaults; PLAN's full shape (later tasks' keys included) parses.
     let plan = br#"{ "version": 1, "window": { "x": 120, "y": 80, "w": 1280, "h": 800, "maximized": false },
         "panel": { "width": 220, "visible": true, "agents_collapsed": false },
         "env_order": ["native"], "selected_env": "native", "collapsed_projects": ["p_1c2d3e4f"], "zoom": 0 }"#;
-    let Kind::Ok(state) = parse(plan) else {
+    let Kind::Ok(state) = parse::<UiState>(plan) else {
         panic!("PLAN shape must parse")
     };
     assert_eq!(state.window, old_state().window);
@@ -474,31 +492,31 @@ fn parse_verdicts_and_defaults() {
 
 #[test]
 fn recovery_table() {
-    let ok = Kind::Ok(UiState::default());
-    use Kind::{Missing, TooNew, Unusable};
-    assert_eq!(decide(&ok, &Unusable), Plan::UsePrimary);
-    assert_eq!(decide(&TooNew(3), &ok), Plan::Refuse { version: 3 });
+    type K = Kind<UiState>;
+    let ok = K::Ok(UiState::default());
+    assert_eq!(decide(&ok, &K::Unusable), Plan::UsePrimary);
+    assert_eq!(decide(&K::TooNew(3), &ok), Plan::Refuse { version: 3 });
     assert_eq!(
-        decide(&Missing, &ok),
+        decide(&K::Missing, &ok),
         Plan::UseBackup {
             quarantine_primary: false
         }
     );
     assert_eq!(
-        decide(&Unusable, &ok),
+        decide(&K::Unusable, &ok),
         Plan::UseBackup {
             quarantine_primary: true
         }
     );
-    assert_eq!(decide(&Missing, &TooNew(4)), Plan::Refuse { version: 4 });
+    assert_eq!(decide(&K::Missing, &K::TooNew(4)), Plan::Refuse { version: 4 });
     let empty = |quarantine_primary, quarantine_bak| Plan::Empty {
         quarantine_primary,
         quarantine_bak,
     };
-    assert_eq!(decide(&Missing, &Missing), empty(false, false));
-    assert_eq!(decide(&Unusable, &Missing), empty(true, false));
-    assert_eq!(decide(&Missing, &Unusable), empty(false, true));
-    assert_eq!(decide(&Unusable, &Unusable), empty(true, true));
+    assert_eq!(decide(&K::Missing, &K::Missing), empty(false, false));
+    assert_eq!(decide(&K::Unusable, &K::Missing), empty(true, false));
+    assert_eq!(decide(&K::Missing, &K::Unusable), empty(false, true));
+    assert_eq!(decide(&K::Unusable, &K::Unusable), empty(true, true));
 }
 
 #[test]
@@ -612,6 +630,7 @@ fn panel_column() {
         width: 300,
         visible: true,
         agents_collapsed: false,
+        ..PanelState::default()
     };
     assert_eq!(panel.shown_width(), 300);
 }
@@ -638,7 +657,7 @@ fn ui_and_terminal_zoom_persist_independently() {
     );
 
     // A file without `terminal_zoom` (PLAN's shape) keeps the terminal at 100 %; out-of-table steps clamp.
-    let Kind::Ok(old) = parse(b"{\"version\":1,\"zoom\":1}") else {
+    let Kind::Ok(old) = parse::<UiState>(b"{\"version\":1,\"zoom\":1}") else {
         panic!("must parse")
     };
     assert_eq!(
@@ -648,7 +667,7 @@ fn ui_and_terminal_zoom_persist_independently() {
             terminal: ZoomStep::DEFAULT
         }
     );
-    let Kind::Ok(wild) = parse(b"{\"version\":1,\"zoom\":99,\"terminal_zoom\":-99}") else {
+    let Kind::Ok(wild) = parse::<UiState>(b"{\"version\":1,\"zoom\":99,\"terminal_zoom\":-99}") else {
         panic!("must parse")
     };
     assert_eq!(
@@ -657,5 +676,167 @@ fn ui_and_terminal_zoom_persist_independently() {
             ui: ZoomStep::MAX,
             terminal: ZoomStep::MIN
         }
+    );
+}
+
+#[test]
+fn ui_json_env_selection_round_trip() {
+    // AC-PERSIST-27: `env_order`, `selected_env` and the per-environment selection survive save and load, and
+    // a crash at every publication step leaves exactly the old or exactly the new selection.
+    let fs = Fs::default();
+    store(&fs).save(&new_state(), NOW).expect("save");
+    let back = loaded(&fs).state;
+    assert_eq!(
+        (&back.env_order, &back.selected_env, &back.selection),
+        (
+            &new_state().env_order,
+            &new_state().selected_env,
+            &new_state().selection
+        )
+    );
+    let json: serde_json::Value = serde_json::from_slice(&to_bytes(&new_state())).expect("json");
+    assert_eq!(
+        json["selection"]["wsl:Ubuntu"],
+        serde_json::json!({"project": "p_9f0c11aa", "worktree": "w_5d1c9a07",
+                           "tab_per_worktree": {"w_5d1c9a07": "t_7a01c3e2"}})
+    );
+    for point in FaultPoint::ALL {
+        let fs = published_old();
+        fs.0.crash_at.set(Some(point));
+        assert!(store(&fs).save(&new_state(), NOW).is_err());
+        fs.revive();
+        let got = loaded(&fs).state;
+        let want = if point == FaultPoint::BeforeDirSync {
+            new_state()
+        } else {
+            old_state()
+        };
+        assert_eq!(
+            (got.selected_env, got.selection),
+            (want.selected_env, want.selection),
+            "{point:?}"
+        );
+    }
+    // An unparsable primary falls back to the `.bak`'s selection and is kept aside.
+    let fs = published_old();
+    store(&fs).save(&new_state(), NOW).expect("save");
+    fs.put(FILE_NAME, b"{\"version\":1,\"selection\":7}");
+    let got = loaded(&fs);
+    assert_eq!(
+        (got.source, got.state.selection),
+        (Source::Backup, old_state().selection)
+    );
+    assert_eq!(got.quarantined.len(), 1);
+}
+
+#[test]
+fn pre_d2_ui_json_migrates_with_its_keys() {
+    // A `ui.json` written before M2.D2: the same version, no per-environment keys. Everything it had is kept,
+    // the new keys load empty, and the next save writes them.
+    let fs = Fs::default();
+    let old = br#"{"version":1,"window":{"x":120,"y":80,"w":1280,"h":800,"maximized":false},
+        "panel":{"width":300,"visible":false,"agents_collapsed":true},"collapsed_projects":["p_1c2d3e4f"],
+        "zoom":2,"terminal_zoom":-1}"#;
+    fs.put(FILE_NAME, old);
+    let got = loaded(&fs);
+    assert_eq!(got.source, Source::Primary);
+    let mut state = got.state;
+    assert_eq!(
+        (state.panel.width, state.panel.visible, state.zoom, state.terminal_zoom),
+        (300, false, 2, -1)
+    );
+    assert_eq!(
+        (state.window, state.collapsed_projects.clone()),
+        (old_state().window, vec!["p_1c2d3e4f".into()])
+    );
+    assert!(state.env_order.is_empty() && state.selected_env.is_none() && state.selection.is_empty());
+    state.selected_env = Some("native".into());
+    state.record_worktree("native", "p_1", "w_1");
+    store(&fs).save(&state, NOW).expect("save");
+    assert_eq!(
+        fs.get("ui.json.bak").as_deref(),
+        Some(&old[..]),
+        "the old file is the `.bak`"
+    );
+    let json: serde_json::Value = serde_json::from_slice(&fs.get(FILE_NAME).expect("ui.json")).expect("json");
+    assert_eq!(
+        (json["version"].as_u64(), json["panel"]["width"].as_u64()),
+        (Some(1), Some(300))
+    );
+    assert_eq!(json["selected_env"].as_str(), Some("native"));
+    assert_eq!(json["selection"]["native"]["worktree"].as_str(), Some("w_1"));
+    // Absent until the app knows them.
+    let fresh = String::from_utf8(to_bytes(&UiState::default())).expect("utf-8");
+    assert!(
+        !fresh.contains("selected_env") && !fresh.contains("\"project\""),
+        "{fresh}"
+    );
+}
+
+#[test]
+fn selection_records_per_environment() {
+    let mut s = UiState::default();
+    assert_eq!(s.env_selection("native"), None);
+    assert_eq!(s.remembered_tab("native", "w_1"), None);
+    s.record_worktree("native", "p_1", "w_1");
+    s.record_tab("native", "w_1", "t_1");
+    s.record_tab("native", "w_2", "t_2");
+    s.record_worktree("wsl:Ubuntu", "p_9", "w_9");
+    s.record_worktree("native", "p_1", "w_2");
+    s.record_tab("native", "w_1", "t_3");
+    let native = s.env_selection("native").expect("native");
+    assert_eq!(
+        (native.project.as_deref(), native.worktree.as_deref()),
+        (Some("p_1"), Some("w_2"))
+    );
+    assert_eq!(s.remembered_tab("native", "w_1"), Some("t_3"));
+    assert_eq!(s.remembered_tab("native", "w_2"), Some("t_2"));
+    assert_eq!(s.remembered_tab("wsl:Ubuntu", "w_1"), None);
+    let ubuntu = s.env_selection("wsl:Ubuntu").expect("ubuntu");
+    assert_eq!(
+        (ubuntu.project.as_deref(), ubuntu.worktree.as_deref()),
+        (Some("p_9"), Some("w_9"))
+    );
+    assert!(ubuntu.tab_per_worktree.is_empty());
+
+    let envs = ["native", "wsl:Ubuntu", "wsl:Arch"];
+    assert_eq!(s.start_env(envs), 0, "nothing saved");
+    s.selected_env = Some("wsl:Arch".into());
+    assert_eq!(s.start_env(envs), 2);
+    s.selected_env = Some("wsl:Gone".into());
+    assert_eq!(s.start_env(envs), 0, "an environment no longer listed");
+}
+
+#[test]
+fn siblings_share_the_filesystem_in_the_state_dir() {
+    let fs = Fs::default();
+    let ui = store(&fs);
+    assert_eq!(ui.dir(), dir());
+    assert_eq!(ui.file(), dir().join(FILE_NAME));
+    let other: Store<UiState> = ui.sibling(Path::new("envs/x.json"));
+    assert_eq!(other.file(), dir().join("envs/x.json"));
+    other.save(&new_state(), NOW).expect("save");
+    assert_eq!(fs.get("envs/x.json"), Some(to_bytes(&new_state())));
+    assert!(tmp_files(&fs).is_empty());
+}
+
+/// AC-TABS-21: the last program made from the chooser is remembered and survives `ui.json`; an unknown key is unset.
+#[test]
+fn the_last_new_tab_kind_is_remembered() {
+    let mut s = UiState::default();
+    assert_eq!(s.new_tab_kind(), None);
+    assert!(s.record_new_tab_kind(Harness::Codex));
+    assert!(!s.record_new_tab_kind(Harness::Codex), "the same kind changes nothing");
+    assert_eq!(s.new_tab_kind(), Some(Harness::Codex));
+    let json = serde_json::to_string(&s).expect("serialise");
+    assert!(json.contains(r#""last_new_tab_kind":"codex""#), "{json}");
+    let back: UiState = serde_json::from_str(&json).expect("parse");
+    assert_eq!(back.new_tab_kind(), Some(Harness::Codex));
+    let unknown: UiState = serde_json::from_str(r#"{"last_new_tab_kind":"emacs"}"#).expect("parse");
+    assert_eq!(unknown.new_tab_kind(), None);
+    assert!(
+        !serde_json::to_string(&UiState::default())
+            .expect("serialise")
+            .contains("last_new_tab_kind")
     );
 }

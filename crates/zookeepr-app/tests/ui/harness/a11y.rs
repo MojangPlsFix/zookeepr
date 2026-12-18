@@ -11,6 +11,7 @@ pub struct A11yNode {
     pub key: String,
     pub role: String,
     pub label: Option<String>,
+    pub description: Option<String>,
     pub shortcut: Option<String>,
     pub children: Vec<String>,
 }
@@ -50,6 +51,7 @@ impl A11yTree {
                     key: key.clone(),
                     role: field("role").unwrap_or_default(),
                     label: field("label"),
+                    description: field("description"),
                     shortcut: field("keyboard_shortcut"),
                     children,
                 };

@@ -112,6 +112,20 @@ impl Home {
         cmd
     }
 
+    /// Adds `<root>/project` as a folder project and returns it: a terminal needs one (2026-12-14), and a CLI run
+    /// [`Home::run_in`] it lands there.
+    pub fn add_project(&self) -> PathBuf {
+        let dir = self.root.join("project");
+        fs::create_dir_all(&dir).unwrap();
+        self.run(&["project", "add", "--folder", dir.to_str().unwrap()]).ok();
+        dir
+    }
+
+    /// [`Home::run`] with `dir` as the caller's cwd.
+    pub fn run_in(&self, dir: &Path, args: &[&str]) -> Run {
+        self.command(args).current_dir(dir).output().unwrap().into()
+    }
+
     pub fn run(&self, args: &[&str]) -> Run {
         self.command(args).output().unwrap().into()
     }

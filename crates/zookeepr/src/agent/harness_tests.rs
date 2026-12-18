@@ -1,0 +1,297 @@
+//! Unit tests of the harness table (AC-AGENT-20, AC-AGENT-28, AC-RESUME-02).
+
+use super::*;
+
+const U: &str = "550e8400-e29b-41d4-a716-446655440000";
+
+fn s(items: &[&str]) -> Vec<String> {
+    items.iter().map(|s| (*s).to_owned()).collect()
+}
+
+fn new(session: Option<&'static str>, prompt: Option<&'static str>) -> Start<'static> {
+    Start::New { session, prompt }
+}
+
+#[test]
+fn app_to_harness_mapping() {
+    let cases = [
+        ("claude-code", Some(Harness::Claude)),
+        ("codex", Some(Harness::Codex)),
+        ("pi", Some(Harness::Pi)),
+        ("omp", Some(Harness::Omp)),
+        ("oh-my-pi", Some(Harness::Omp)),
+        ("vim", None),
+        ("", None),
+        ("claude", None),
+        ("Codex", None),
+    ];
+    for (app, want) in cases {
+        assert_eq!(Harness::from_app(app), want, "{app:?}");
+    }
+}
+
+#[test]
+fn keys_name_the_programs_in_chooser_order() {
+    assert_eq!(ALL.map(Harness::key), ["claude", "codex", "omp", "pi"]);
+    for h in ALL {
+        assert_eq!(Harness::from_key(h.key()), Some(h));
+        assert_eq!(h.program(), h.key());
+    }
+    assert_eq!(Harness::from_key("claude-code"), None);
+}
+
+#[test]
+fn minimum_versions_and_session_id_ownership() {
+    assert_eq!(Harness::Claude.min_version(), Version(2, 1, 295));
+    assert_eq!(Harness::Codex.min_version(), Version(0, 163, 0));
+    assert_eq!(Harness::Omp.min_version(), Version(18, 10, 3));
+    assert_eq!(Harness::Pi.min_version(), Version(1, 1, 0));
+    assert_eq!(ALL.map(Harness::owns_session_id), [true, false, true, true]);
+}
+
+#[test]
+fn new_session_argv_per_harness() {
+    let opts = Options::default();
+    let p = Some("fix it");
+    assert_eq!(
+        argv(Harness::Claude, new(Some(U), p), &opts),
+        s(&["claude", "--session-id", U, "--", "fix it"])
+    );
+    assert_eq!(
+        argv(Harness::Pi, new(Some(U), p), &opts),
+        s(&["pi", "--session-id", U, "--", "fix it"])
+    );
+    assert_eq!(
+        argv(Harness::Omp, new(Some(U), None), &opts),
+        s(&["omp", "--session-id", U])
+    );
+    assert_eq!(argv(Harness::Claude, new(None, None), &opts), s(&["claude"]));
+    assert_eq!(argv(Harness::Pi, new(None, p), &opts), s(&["pi", "--", "fix it"]));
+    assert_eq!(
+        argv(Harness::Codex, new(Some(U), p), &opts),
+        s(&["codex", "--", "fix it"])
+    );
+    let no_daemon = Options {
+        codex_no_daemon: true,
+        ..Options::default()
+    };
+    assert_eq!(
+        argv(Harness::Codex, new(None, p), &no_daemon),
+        s(&["codex", "--no-daemon", "--", "fix it"])
+    );
+    assert_eq!(
+        argv(Harness::Claude, new(Some(U), None), &no_daemon),
+        s(&["claude", "--session-id", U])
+    );
+}
+
+#[test]
+fn settings_and_extra_arguments() {
+    let extra = s(&["--model", "opus"]);
+    let opts = Options {
+        codex_no_daemon: true,
+        settings: Some("{}"),
+        extra: &extra,
+    };
+    assert_eq!(
+        argv(Harness::Claude, new(Some(U), Some("go")), &opts),
+        s(&[
+            "claude",
+            "--session-id",
+            U,
+            "--settings",
+            "{}",
+            "--model",
+            "opus",
+            "--",
+            "go"
+        ])
+    );
+    assert_eq!(
+        argv(Harness::Claude, Start::Resume(U), &opts),
+        s(&["claude", "--resume", U, "--settings", "{}", "--model", "opus"])
+    );
+    assert_eq!(
+        argv(Harness::Pi, new(Some(U), Some("go")), &opts),
+        s(&["pi", "--session-id", U, "--model", "opus", "--", "go"])
+    );
+    assert_eq!(
+        argv(Harness::Codex, Start::Resume(U), &opts),
+        s(&["codex", "--no-daemon", "resume", U, "--model", "opus"])
+    );
+}
+
+#[test]
+fn resume_argv_table() {
+    let opts = Options::default();
+    let no_daemon = Options {
+        codex_no_daemon: true,
+        ..Options::default()
+    };
+    assert_eq!(
+        argv(Harness::Pi, Start::Resume(U), &opts),
+        s(&["pi", "--session-id", U])
+    );
+    assert_eq!(
+        argv(Harness::Omp, Start::Resume(U), &opts),
+        s(&["omp", "--session-id", U])
+    );
+    assert_eq!(
+        argv(Harness::Claude, Start::Resume(U), &opts),
+        s(&["claude", "--resume", U])
+    );
+    assert_eq!(
+        argv(Harness::Codex, Start::Resume(U), &opts),
+        s(&["codex", "resume", U])
+    );
+    assert_eq!(
+        argv(Harness::Codex, Start::Resume(U), &no_daemon),
+        s(&["codex", "--no-daemon", "resume", U])
+    );
+    assert_eq!(
+        argv(Harness::Codex, Start::Continue, &opts),
+        s(&["codex", "resume", "--last"])
+    );
+    assert_eq!(
+        argv(Harness::Codex, Start::Continue, &no_daemon),
+        s(&["codex", "--no-daemon", "resume", "--last"])
+    );
+    assert_eq!(
+        argv(Harness::Claude, Start::Continue, &opts),
+        s(&["claude", "--continue"])
+    );
+    assert_eq!(argv(Harness::Pi, Start::Continue, &opts), s(&["pi", "--continue"]));
+    assert_eq!(argv(Harness::Omp, Start::Continue, &opts), s(&["omp", "--continue"]));
+}
+
+#[test]
+fn only_claude_has_subcommands_after_the_end_of_options() {
+    assert!(Harness::Claude.operand_commands().contains(&"mcp"));
+    for h in [Harness::Codex, Harness::Omp, Harness::Pi] {
+        assert!(h.operand_commands().is_empty(), "{h:?}");
+    }
+}
+
+#[test]
+fn option_and_subcommand_like_prompts_come_after_the_end_of_options() {
+    let opts = Options::default();
+    for prompt in ["--help", "--dangerously-skip-permissions", "resume", "-c", "--"] {
+        for h in ALL {
+            let argv = argv(h, new(Some(U), Some(prompt)), &opts);
+            assert_eq!(argv[argv.len() - 2..], s(&["--", prompt]), "{h:?}: {argv:?}");
+        }
+    }
+}
+
+#[test]
+fn no_permission_bypass_flags() {
+    const BANNED: [&str; 5] = [
+        "--dangerously-skip-permissions",
+        "--dangerously-bypass-approvals-and-sandbox",
+        "--yolo",
+        "--full-auto",
+        "--permission-mode",
+    ];
+    for h in ALL {
+        for no_daemon in [false, true] {
+            let opts = Options {
+                codex_no_daemon: no_daemon,
+                ..Options::default()
+            };
+            let starts = [
+                new(Some(U), Some("fix it")),
+                new(Some(U), None),
+                Start::Resume(U),
+                Start::Continue,
+            ];
+            for start in starts {
+                let argv = argv(h, start, &opts);
+                assert!(!argv.iter().any(|a| BANNED.contains(&a.as_str())), "{argv:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn uuid_v4_sets_version_and_variant_bits() {
+    assert_eq!(uuid_v4([0; 16]), "00000000-0000-4000-8000-000000000000");
+    assert_eq!(uuid_v4([0xff; 16]), "ffffffff-ffff-4fff-bfff-ffffffffffff");
+    let bytes = [
+        0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0, 0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0,
+    ];
+    assert_eq!(uuid_v4(bytes), "12345678-9abc-4ef0-9234-56789abcdef0");
+}
+
+#[test]
+fn available_lists_found_harnesses_in_chooser_order() {
+    assert_eq!(available(|h| h != Harness::Codex), ["claude", "omp", "pi"]);
+    assert!(available(|_| false).is_empty());
+}
+
+fn injection<'a>(user: Option<&'a str>, project: Option<&'a str>, enabled: bool) -> Option<String> {
+    crate::usage::inject::settings(&crate::usage::inject::Inputs {
+        enabled,
+        exe: "/z/zookeepr",
+        windows: false,
+        user,
+        project,
+        local: None,
+    })
+}
+
+#[test]
+fn claude_statusline_injected_when_unset() {
+    let json = injection(None, None, true).unwrap();
+    assert_eq!(
+        json,
+        r#"{"statusLine":{"type":"command","command":"/z/zookeepr usage report-claude"}}"#
+    );
+    let opts = Options {
+        settings: Some(&json),
+        ..Options::default()
+    };
+    assert_eq!(
+        argv(Harness::Claude, new(Some(U), Some("p")), &opts),
+        s(&["claude", "--session-id", U, "--settings", &json, "--", "p"])
+    );
+}
+
+#[test]
+fn claude_statusline_chains_user_scoped_setting() {
+    let user = r#"{"statusLine":{"type":"command","command":"echo hi"}}"#;
+    let json = injection(Some(user), None, true).unwrap();
+    assert!(json.contains("usage report-claude --chain ZWNobyBoaQ=="), "{json}");
+    assert_eq!(injection(Some(user), Some(user), true), None);
+}
+
+#[test]
+fn claude_resume_argv_keeps_statusline() {
+    let json = injection(None, None, true).unwrap();
+    let opts = Options {
+        settings: Some(&json),
+        ..Options::default()
+    };
+    assert_eq!(
+        argv(Harness::Claude, Start::Resume(U), &opts),
+        s(&["claude", "--resume", U, "--settings", &json])
+    );
+    assert_eq!(
+        argv(Harness::Claude, Start::Continue, &opts),
+        s(&["claude", "--continue", "--settings", &json])
+    );
+    for h in [Harness::Codex, Harness::Omp, Harness::Pi] {
+        assert!(
+            !argv(h, Start::Resume(U), &opts).contains(&"--settings".to_owned()),
+            "{h:?}"
+        );
+    }
+}
+
+#[test]
+fn claude_statusline_respects_switches() {
+    assert_eq!(injection(None, None, false), None);
+    assert_eq!(
+        argv(Harness::Claude, Start::Resume(U), &Options::default()),
+        s(&["claude", "--resume", U])
+    );
+}

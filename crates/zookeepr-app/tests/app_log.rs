@@ -15,9 +15,10 @@ fn fake_bridge() -> Launch {
     } else {
         ("/bin/sh", &["-c", "printf 'boom: no core\\r\\n\\n' >&2"])
     };
-    let mut launch = Launch::wsl("Ubuntu-24.04", "/unused");
-    launch.program = PathBuf::from(program);
+    let mut launch = Launch::native(PathBuf::from(program));
+    launch.label = "Ubuntu-24.04".to_owned();
     launch.args = args.iter().map(OsString::from).collect();
+    launch.zookeepr = None;
     launch
 }
 

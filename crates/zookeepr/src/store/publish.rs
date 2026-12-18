@@ -16,8 +16,7 @@ pub enum Stage {
     Temp,
     /// Producing `.bak`.
     Backup,
-    /// The publishing rename / `ReplaceFileW`. On Windows a partial replacement can leave only `.bak` holding the
-    /// old content; loading then recovers it.
+    /// The publishing rename.
     Replace,
     /// After the new content was published, fsyncing the parent directory failed.
     DirSync,
@@ -76,8 +75,8 @@ fn backup(env: &Env, file: &Path, bak: &Path, bak_tmp: &Path) -> io::Result<()> 
     fs.rename(bak_tmp, bak)
 }
 
-/// Everything up to and including the publishing step. A failure here is a failure before (or, on Windows, during)
-/// the commit point, so the caller removes the temp files.
+/// Everything up to and including the publishing step. A failure here is a failure before the commit point, so
+/// the caller removes the temp files.
 fn publish_before_commit(env: &Env, file: &Path, tmp: &Path, bak_tmp: &Path, bytes: &[u8]) -> Result<(), PublishError> {
     let fs = &*env.fs;
     let bak = bak_path(file);
@@ -93,7 +92,8 @@ fn publish_before_commit(env: &Env, file: &Path, tmp: &Path, bak_tmp: &Path, byt
 ///
 /// 1. `create_new(file.tmp.<pid>)`, write, fsync.
 /// 2. Copy the current `file` to `file.bak` (own temp, fsync, rename). `file` itself is never removed or renamed away.
-/// 3. Replace `file` with the temp (Unix `rename`, Windows `ReplaceFileW`), then fsync the parent directory.
+/// 3. Rename the temp over `file` (on Windows retried while another process's handle blocks it), then fsync the
+///    parent directory.
 ///
 /// On any failure before the commit the temp files are removed and `file` is untouched.
 pub fn publish(env: &Env, file: &Path, bytes: &[u8]) -> Result<(), PublishError> {

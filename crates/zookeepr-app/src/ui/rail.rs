@@ -9,26 +9,30 @@
 //! The badge and usage numbers and the tooltip text follow the UI zoom ([`UiZoom`]); the usage button grows by
 //! what its number line grew. The rail width and the icons stay.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::collections::BTreeMap;
 
 use gpui::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Font, FontFeatures,
-    HighlightStyle, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, SharedString,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle, HighlightStyle,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, StyledText, Window, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::{
+    icons::Icon,
     ui::{
-        fonts::ui_font,
+        fonts::{tabular_font, ui_font},
+        icons,
         root::UiZoom,
-        test_ids::ui_id,
+        test_ids::{ui_focus_id, ui_id},
         theme::{self, Color, RowState},
     },
+    vm::a11y::Name,
     vm::rail::{
         BADGE_BOTTOM, BADGE_RIGHT, BUTTON, BUTTON_RADIUS, ENV_ICON, GAP, GROUP_SPACING, Nav, NavKey, PADDING_BOTTOM,
         PADDING_TOP, RailModel, Stop, Tone, Tooltip, USAGE_BUTTON_HEIGHT, USAGE_BUTTON_WIDTH, USAGE_GAP, USAGE_ICON,
         WIDTH,
     },
+    vm::usage::{provider_icon, provider_id},
 };
 
 pub use crate::vm::rail::RailAction;
@@ -39,22 +43,20 @@ const NUMBER_SIZE: f32 = 11.0;
 /// Tooltip text (`type.roles.secondary` size) and padding (spacing scale 4/8).
 const TOOLTIP_SIZE: f32 = 12.0;
 
+/// A usage button's height at the current UI zoom: its number line grows with the text.
+pub fn usage_button_height(cx: &App) -> f32 {
+    USAGE_BUTTON_HEIGHT + (UiZoom::get(cx).scaled(NUMBER_LINE) - NUMBER_LINE)
+}
+
 /// `tone` as a theme colour.
 fn tone_color(tone: Tone) -> Color {
     match tone {
         Tone::FgStrong => theme::FG_STRONG,
+        Tone::Fg => theme::FG,
         Tone::Muted => theme::MUTED,
         Tone::Faint => theme::FAINT,
         Tone::Blocked => theme::BLOCKED.color,
         Tone::Error => theme::ERROR.color,
-    }
-}
-
-/// Geist with tabular numbers (`type.tabular_numbers = "tnum"`).
-fn number_font(weight: u16) -> Font {
-    Font {
-        features: FontFeatures(Arc::new(vec![("tnum".to_string(), 1)])),
-        ..ui_font(weight)
     }
 }
 
@@ -142,10 +144,16 @@ impl Rail {
         };
         let id = stop.element_id();
         let tooltip = self.model.tooltip(&stop);
+        let name = Name::of(&tooltip.title);
+        let focused = handle.is_focused(window);
         let click_stop = stop.clone();
         let key_stop = stop;
         let button = div()
             .id(SharedString::from(id.clone()))
+            .role(Role::Button)
+            .aria_label(name.label.to_string())
+            .when_some(name.chord, |d, chord| d.aria_keyshortcuts(chord.to_string()))
+            .when(selected, |d| d.aria_selected(true))
             .track_focus(&handle)
             .relative()
             .flex()
@@ -193,26 +201,11 @@ impl Rail {
                 }
             }))
             .tooltip(move |_, cx| cx.new(|_| RailTooltip(tooltip.clone())).into());
-        ui_id(button, id).into_any_element()
+        ui_focus_id(button, id, focused).into_any_element()
     }
 
-    fn icon(glyph: char, size: f32, tone: Tone, id: String) -> AnyElement {
-        ui_id(
-            div()
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .w(px(size))
-                .h(px(size))
-                .font(ui_font(400))
-                .text_size(px(size))
-                .line_height(px(size))
-                .text_color(tone_color(tone))
-                .child(glyph.to_string()),
-            id,
-        )
-        .into_any_element()
+    fn icon(icon: Icon, size: f32, tone: Tone, id: String) -> AnyElement {
+        ui_id(icons::icon(icon, size, tone_color(tone)), id).into_any_element()
     }
 
     fn env_buttons(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -221,7 +214,7 @@ impl Rail {
         envs.into_iter()
             .map(|env| {
                 let mut content = vec![Self::icon(
-                    env.icon.glyph(),
+                    env.icon.icon(),
                     ENV_ICON,
                     env.tone(),
                     format!("rail.env.icon:{}", env.id),
@@ -235,7 +228,7 @@ impl Rail {
                                 .bottom(px(BADGE_BOTTOM))
                                 .h(px(zoom.scaled(NUMBER_LINE)))
                                 .line_height(px(zoom.scaled(NUMBER_LINE)))
-                                .font(number_font(500))
+                                .font(tabular_font(500))
                                 .text_size(px(zoom.scaled(NUMBER_SIZE)))
                                 .text_color(tone_color(Tone::Blocked))
                                 .child(badge),
@@ -259,15 +252,16 @@ impl Rail {
     fn usage_buttons(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let zoom = UiZoom::get(cx);
         let number_line = zoom.scaled(NUMBER_LINE);
+        let height = usage_button_height(cx);
         let usage = self.model.usage.clone();
         usage
             .into_iter()
             .map(|u| {
                 let mut content = vec![Self::icon(
-                    u.provider.glyph(),
+                    provider_icon(u.provider),
                     USAGE_ICON,
                     u.icon_tone,
-                    format!("rail.usage.icon:{}", u.provider.id()),
+                    format!("rail.usage.icon:{}", provider_id(u.provider)),
                 )];
                 if let Some(value) = u.value {
                     content.push(
@@ -277,18 +271,18 @@ impl Rail {
                                 .mt(px(USAGE_GAP))
                                 .h(px(number_line))
                                 .line_height(px(number_line))
-                                .font(number_font(400))
+                                .font(tabular_font(400))
                                 .text_size(px(zoom.scaled(NUMBER_SIZE)))
                                 .text_color(tone_color(u.value_tone))
                                 .child(value),
-                            format!("rail.usage.value:{}", u.provider.id()),
+                            format!("rail.usage.value:{}", provider_id(u.provider)),
                         )
                         .into_any_element(),
                     );
                 }
                 self.button(
                     Stop::Usage(u.provider),
-                    (USAGE_BUTTON_WIDTH, USAGE_BUTTON_HEIGHT + (number_line - NUMBER_LINE)),
+                    (USAGE_BUTTON_WIDTH, height),
                     u.open,
                     content,
                     window,
@@ -298,22 +292,18 @@ impl Rail {
             .collect()
     }
 
-    fn simple_button(&self, stop: Stop, glyph: char, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn simple_button(&self, stop: Stop, glyph: Icon, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let icon = Self::icon(glyph, ENV_ICON, Tone::Muted, format!("{}.icon", stop.element_id()));
         self.button(stop, (BUTTON, BUTTON), false, vec![icon], window, cx)
     }
 }
 
-/// `ui-spec [icons] search` and `config`.
-const SEARCH_GLYPH: char = '\u{ea6d}';
-const CONFIG_GLYPH: char = '\u{eb51}';
-
 impl Render for Rail {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let envs = self.env_buttons(window, cx);
         let usage = self.usage_buttons(window, cx);
-        let search = self.simple_button(Stop::Search, SEARCH_GLYPH, window, cx);
-        let config = self.simple_button(Stop::Config, CONFIG_GLYPH, window, cx);
+        let search = self.simple_button(Stop::Search, Icon::Search, window, cx);
+        let config = self.simple_button(Stop::Config, Icon::Config, window, cx);
 
         // Bottom groups: search, the usage group (absent until a reading exists), settings.
         let mut groups: Vec<AnyElement> = vec![search];
@@ -366,7 +356,7 @@ impl Render for Rail {
 
 /// The hover surface (R12 edge, R15 chord): `#000` with a 1 px `line_strong` edge, 12 px text, the chord and
 /// the optional note in `muted`.
-struct RailTooltip(Tooltip);
+pub(crate) struct RailTooltip(pub(crate) Tooltip);
 
 impl Render for RailTooltip {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

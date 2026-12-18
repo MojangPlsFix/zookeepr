@@ -1,14 +1,156 @@
 # zookeepr
 
-A minimal, OLED-black terminal multiplexer for coding agents (Claude Code, Codex, OhMyPi, Pi). It runs on Windows (with WSL) and Linux and is written in Rust, using libghostty-vt for terminal emulation. Projects and git worktrees are grouped per environment. Terminals keep running after the window closes, and agents can drive the app through the `zookeepr` CLI.
+A minimal, OLED-black terminal multiplexer for coding agents (Claude Code, Codex, omp, Pi). It runs on Windows (with WSL) and Linux. Projects and git worktrees are grouped per environment, every worktree has tabs, and the panel shows which agents are working, blocked or done.
 
-Status: **planning**. There is no code yet.
+- **Terminals outlive the window.** Closing the window leaves zookeepr in the tray with your terminals running. After a crash, a restart or a reboot, shells and agents come back (see [Auto-resume](#auto-resume)).
+- **Agents can drive it.** The `zookeepr` command inside a terminal lists projects, starts agents in new worktrees, sends them input and waits for them to finish a turn.
+- **Private by default.** Only your own user can reach your terminals, and what is saved to disk is settings and the list of terminals, never screen contents (see [`docs/security.md`](docs/security.md)).
 
-- [`docs/DECISIONS.md`](docs/DECISIONS.md): the decision record (authoritative)
-- [`docs/PLAN.md`](docs/PLAN.md): the technical design
-- [`docs/ROADMAP.md`](docs/ROADMAP.md): milestones and tasks
-- [`docs/research/`](docs/research/): research inputs (Herdr, Orca, other ADEs, libghostty, GPUI, usage endpoints)
+**Status: alpha.** Expect rough edges and breaking changes between releases. Terminal emulation is [libghostty-vt](https://github.com/ghostty-org/ghostty); the interface is [GPUI](https://www.gpui.rs/). Inspired by [Herdr](https://github.com/herdrdev/herdr-app) and [Orca](https://github.com/stablyai/orca).
 
-Inspired by [Herdr](https://github.com/herdrdev/herdr-app) and [Orca](https://github.com/stablyai/orca).
+## Install
 
-License: Apache-2.0 (planned; the LICENSE file is added in M0).
+Download the archive for your system, and `SHA256SUMS`, from the [Releases](../../releases) page.
+
+### Windows 10 22H2 / 11 (x64)
+
+1. Unzip `zookeepr-<version>-windows-x86_64.zip`.
+2. Run `install.ps1` from the unzipped folder (right-click › Run with PowerShell, or `powershell -ExecutionPolicy Bypass -File .\install.ps1`). It verifies the zip against `SHA256SUMS` when the zip and `SHA256SUMS` are beside the script or beside the unzipped folder (the folder named like the zip), or when you pass `-Version <version>` to download both. Run from a bare unzipped folder it installs without any check and warns that nothing was verified. It then copies the files to `%LOCALAPPDATA%\Programs\zookeepr` and adds a Start-menu shortcut. It stops if zookeepr is running. It does not touch `PATH` unless you pass `-AddToPath`.
+3. Start **zookeepr** from the Start menu.
+
+Without the script, the unzipped folder also runs as it is: start `zookeepr-app.exe`. Keep the files of the zip together (`ghostty-vt.dll`, `conpty\`, `linux\`, `icons\` belong beside the executables).
+
+To remove it, run `install.ps1` again with `-Uninstall`; add `-Purge` to delete your settings and saved state too.
+
+**SmartScreen.** Releases are not code-signed yet, so Windows may say "Windows protected your PC" when you start `zookeepr-app.exe` or `install.ps1`. Check the zip's hash against `SHA256SUMS` first, then choose **More info › Run anyway**. If a downloaded zip keeps showing the warning for every file, unblock it before unzipping (file Properties › Unblock, or `Unblock-File .\zookeepr-<version>-windows-x86_64.zip`). Antivirus tools may also look closely at the unsigned executables; that is the same cause.
+
+### Linux (x86_64, glibc 2.35 or newer, X11 or Wayland)
+
+1. Unpack `zookeepr-<version>-linux-x86_64.tar.gz`.
+2. Run `./install.sh`. It verifies the tarball against `SHA256SUMS` when both are beside the script (or beside the unpacked folder, named like the tarball), or when you pass `--version <version>` to download them; from a bare unpacked folder it installs without any check and says so. It then copies the files to `~/.local/share/zookeepr`, and adds a `.desktop` entry and icons so the app shows in your launcher. It puts `zookeepr` and `zookeepr-app` into `~/.local/bin` only with `--global`.
+3. Start **zookeepr** from the launcher, or run `bin/zookeepr-app`.
+
+The app needs a few system libraries. On Ubuntu and Debian:
+
+```sh
+sudo apt install libxcb1 libxkbcommon0 libxkbcommon-x11-0 libvulkan1 libegl1 libwayland-client0 libwayland-egl1 mesa-vulkan-drivers
+```
+
+`mesa-vulkan-drivers` is only an example: you need a Vulkan driver for your GPU (or Mesa's software one). Use your distribution's package names on other distributions.
+
+**Wayland-only systems still need `libxkbcommon-x11`.** The app is linked against it (together with `libxcb`) whether or not an X server is present; without it the app does not start at all, and it says so at the dynamic-loader level (`libxkbcommon-x11.so.0: cannot open shared object file`). It is a small library and does not need X11 to be running. The `zookeepr` command and its core are fully static and need no packages.
+
+A system tray needs a StatusNotifierItem host (KDE, most panels, or the GNOME AppIndicator extension). Without one, closing the window quits the app; your terminals keep running and the next start picks them up.
+
+### What the first start does
+
+The first start writes a commented `config.toml` and opens a window with nothing in it. Use **Add project…** (palette, `Ctrl+Shift+P`) to pick a folder, then `Ctrl+Shift+T` for a tab. `zookeepr-app` starts at login in the background by default (tray only, no window); turn it off with `start_at_login = false` under `[app]`.
+
+## Environments
+
+An environment is a place where terminals run, each with its own core process:
+
+- **Native**: Windows itself on Windows, the machine you are on in Linux. Windows tabs run `pwsh` (PowerShell 7) if it is installed, otherwise Windows PowerShell.
+- **WSL distros** (Windows only): every distro you have, as `wsl:<name>`, in the rail on the left. `docker-desktop*` is never listed; hide others with `hidden = ["wsl:Name"]` under `[environments]`.
+
+Selecting a WSL distro that is not running asks before starting it; zookeepr never boots a distro by itself except at login, when it starts the distros that had live agents. The first connection copies zookeepr's Linux core into the distro (`~/.local/share/zookeepr`), and checks it on every start. Nothing needs installing inside WSL. Keep projects on the distro's own file system (`~/…`); git is much slower under `/mnt/c`.
+
+A core stays running while it has terminals. A core with no terminals and no app connected exits after 60 seconds.
+
+## Keyboard
+
+Only `Ctrl+Shift+<key>`, `Ctrl+Tab` / `Ctrl+Shift+Tab` and the zoom keys are taken by zookeepr. Everything else, including bare `Ctrl+<key>`, `Alt+<key>`, `Esc` and the function keys, goes to the program in the terminal. Letters match the character on the key, so shortcuts work on any layout; `Ctrl+Shift+` with a digit or punctuation key means the key at that place on a US keyboard.
+
+| Keys | Action |
+|---|---|
+| `Ctrl+Shift+P` | Command palette: every action, with its key |
+| `Ctrl+Shift+T` | New tab (a chooser; Enter repeats the last kind) |
+| `Ctrl+Shift+1` … `5` | New shell / Claude Code / Codex / omp / Pi tab in the current worktree (only programs found on `PATH`) |
+| `Ctrl+Shift+W` | Close tab (asks first if its agent is working or blocked) |
+| `Ctrl+Tab`, `Ctrl+Shift+Tab` | Next, previous tab (left to right, like a browser) |
+| `Ctrl+Shift+]`, `Ctrl+Shift+[` | Next, previous worktree |
+| `Ctrl+Shift+N` | New worktree |
+| `Ctrl+Shift+O` | Go to session, across all environments |
+| `Ctrl+Shift+F` | Filter projects |
+| `Ctrl+Shift+E`, `Ctrl+Shift+A` | Focus the projects list, the agents list |
+| `Ctrl+Shift+B` | Show or hide the panel |
+| `Ctrl+Shift+C`, `Ctrl+Shift+V` | Copy, paste (there is no right-click copy or paste) |
+| `Ctrl+=` / `Ctrl++`, `Ctrl+-`, `Ctrl+0` | Zoom the terminal text in, out, back to 100 % (`Ctrl`+wheel too) |
+
+Without a mouse: in a list, arrows move, Enter opens, Esc leaves, `[`/`]` switch environment, Delete removes, `Ctrl+Shift+↑`/`↓` reorder. The palette also holds actions without a key: `Add project…`, `Go to project…`, `Rename tab…`, `Next blocked agent`, `Open config`, `Reload config`, `Manage agent skills`, `Open logs folder`.
+
+### Changing keys with `[keys]`
+
+Some programs use the same chords. Pi on Linux uses `Ctrl+Shift+P` and `Ctrl+Shift+O`, which are zookeepr's palette and Go to session; programs that use `Ctrl+-`, `Ctrl+0` or `Ctrl+=` collide with zoom. Rebind the zookeepr side in `config.toml` (palette › `Open config`; `Reload config` or refocusing the window applies it):
+
+```toml
+[keys]
+"palette.open" = "Ctrl+Shift+K"
+"session.goto" = "Ctrl+Shift+G"
+"zoom.out"     = "none"          # gives Ctrl+- back to the program
+```
+
+The left side is the action id; the right side is a chord such as `Ctrl+Shift+K`, or `"none"` to unbind. The ids of the keys above are `palette.open`, `tab.new`, `tab.new_shell`, `tab.new_claude`, `tab.new_codex`, `tab.new_omp`, `tab.new_pi`, `tab.close`, `tab.next`, `tab.prev`, `worktree.next`, `worktree.prev`, `worktree.create`, `session.goto`, `panel.search`, `sidebar.focus`, `agents.focus`, `sidebar.toggle`, `edit.copy`, `edit.paste`, `zoom.in`, `zoom.out` and `zoom.reset`; the palette actions without a key (`project.add`, `tab.rename`, `config.reload`, …) can be given one the same way. A chord other than `Ctrl+Shift+<key>`, `Ctrl+Tab`, `Ctrl+Shift+Tab` or a zoom key is ignored with a warning in `app.log` and the action keeps its key, because those chords belong to the terminal. `Ctrl+Shift+2` types `Ctrl+@` (NUL) with the old key encoding; it is taken by `New Claude Code tab`, so rebind `tab.new_claude` if you need it.
+
+## Quit semantics
+
+| You do | The window | The app | Terminals |
+|---|---|---|---|
+| Close the window (✕, `Alt+F4`) | closes | stays in the tray | keep running |
+| Tray › **Open zookeepr**, or start the app again | opens | — | as they were |
+| Tray › **Quit** | closes | exits | keep running; they are there next time |
+| Tray › **Quit and stop all terminals** (also in the palette) | closes | exits | all stopped; **not** resumed next time |
+| No tray on this system, and you close the window | closes | exits | keep running |
+
+Programs that end by themselves are never restarted. Closing a *tab* ends its terminal.
+
+## Auto-resume
+
+After a crash, a core restart, an upgrade, or a reboot, zookeepr brings back what was running:
+
+- **Shells** start again in the directory they were last in.
+- **Agents** start again with the agent's own resume command and the session it had (`claude --resume`, `codex resume`, `omp`/`pi --session-id`, in the worktree). Shells start first, then agents two at a time, most recently active first. Only agents started by zookeepr resume; the resume command is never taken from a terminal or a repository.
+- **Other commands** come back as a fresh shell that says the command ended; they are not run again.
+- Programs that exited, tabs you closed, and everything after **Quit and stop all terminals** do not resume.
+
+The screen contents and scrollback are not saved: a resumed terminal is new, and an agent redraws its own history.
+
+A resume that fails (the program exits with an error within 10 seconds) is retried five times with growing delays, then the tab shows **Could not resume**. If the core itself crashed three times within five minutes, nothing resumes and a banner says **Core crashed repeatedly** with **Resume all**.
+
+After a reboot, zookeepr starts at login (tray only) and resumes your agents without opening a window; on Windows it also starts the WSL distros that had live agents. Turn all resuming off with `enabled = false` under `[resume]`.
+
+### When terminals will not survive: `persistence: "degraded"`
+
+`zookeepr status` and the banner on an environment tell you when terminals there could be lost, with a reason. They resume on the next start either way, but until then:
+
+- **A WSL distro without a keeper.** WSL stops a distro when its last window closes. The core keeps it running with a hidden helper process started through Windows interop. If interop is turned off (`[interop] enabled=false` in `/etc/wsl.conf`) or the helper is not connected, the banner says terminals in that distro will not survive closing WSL windows. Turn interop on, or keep a WSL window open.
+- **A core started inside a job that kills its children.** When whatever started zookeepr (an editor, a terminal, a CI runner) ends the processes it started, it ends the core too. The banner says "Closing the program that started zookeepr interrupts your terminals. They resume on the next start." Start the app from the Start menu or launcher instead.
+- **Windows ConPTY fallback.** If `conpty\conpty.dll` or `conpty\x64\OpenConsole.exe` is missing next to the app, Windows terminals run on the system's older console. They work, but agent status is unreliable and the tooltip says `Status degraded (inbox ConPTY)`. Reinstall to restore them.
+
+## Agents
+
+`zookeepr` is on `PATH` inside every terminal that zookeepr opens (and only there, unless you pick a global install). Try `zookeepr status`, `zookeepr terminal list`, `zookeepr agent spawn --help`, and `zookeepr skill`, which prints a guide an agent can read. Nothing is written into your agent's skills folders until you ask: **Manage agent skills** in the palette, or `zookeepr skill install`.
+
+Notifications (Windows toasts, `org.freedesktop.Notifications` on Linux) appear when an agent that you are not looking at is blocked, fails or finishes; clicking one opens its tab. Turn them off with `os_toasts = false` under `[notify]`.
+
+## Files and settings
+
+| | Windows | Linux |
+|---|---|---|
+| `config.toml` | `%APPDATA%\zookeepr\` | `~/.config/zookeepr/` |
+| State, logs (`app.log`, `core.log`) | `%LOCALAPPDATA%\zookeepr\` | `~/.local/state/zookeepr/` |
+
+Inside a WSL distro the Linux locations apply. **Open logs folder** in the palette opens the logs. Settings and state locations are listed in full, with what is stored, in [`docs/security.md`](docs/security.md). Setting `ZOOKEEPR_HOME=<folder>` gives an app, its cores and the `zookeepr` command a separate instance with everything under that folder.
+
+## Using Claude, Codex or Copilot usage
+
+The rail can show each provider's usage. The core reads the credentials those tools already have in the environment's own home (`~/.claude`, `~/.codex`, GitHub Copilot's), never stores or refreshes them, and sends them only to the provider's own server. Switch each provider off with `enabled = false` under `[usage.claude]`, `[usage.codex]` or `[usage.copilot]`.
+
+## More
+
+- [`docs/security.md`](docs/security.md): who can reach your terminals, and what is on disk
+- [`CHANGELOG.md`](CHANGELOG.md): what changed
+- [`THIRD-PARTY-NOTICES`](THIRD-PARTY-NOTICES) and [`licenses/`](licenses/): bundled software and fonts
+- [`docs/DECISIONS.md`](docs/DECISIONS.md), [`docs/PLAN.md`](docs/PLAN.md), [`docs/ROADMAP.md`](docs/ROADMAP.md): how it is designed and built; [`AGENTS.md`](AGENTS.md) for contributors
+
+License: Apache-2.0 (see [`LICENSE`](LICENSE)). Some code is derived from Herdr (also Apache-2.0); see `THIRD-PARTY-NOTICES`.

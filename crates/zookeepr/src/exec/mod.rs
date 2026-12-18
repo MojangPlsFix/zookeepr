@@ -31,6 +31,10 @@ pub struct ExecRequest {
     pub timeout: Duration,
     /// Bytes kept per output stream; the rest is dropped and a marker appended.
     pub max_output: usize,
+    /// Variables set in the child on top of the inherited environment.
+    pub env: Vec<(String, String)>,
+    /// Variables removed from the child's environment (applied before `env`).
+    pub env_remove: Vec<String>,
 }
 
 impl ExecRequest {
@@ -46,7 +50,23 @@ impl ExecRequest {
             stdin: None,
             timeout: DEFAULT_TIMEOUT,
             max_output: DEFAULT_MAX_OUTPUT,
+            env: Vec::new(),
+            env_remove: Vec::new(),
         }
+    }
+
+    /// Remove `key` from the child's inherited environment.
+    #[must_use]
+    pub fn env_remove(mut self, key: impl Into<String>) -> Self {
+        self.env_remove.push(key.into());
+        self
+    }
+
+    /// Set `key=value` in the child's environment.
+    #[must_use]
+    pub fn env(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
+        self.env.push((key.into(), value.into()));
+        self
     }
 
     #[must_use]
@@ -82,6 +102,8 @@ pub struct ExecOutput {
     pub stderr: String,
     pub stdout_truncated: bool,
     pub stderr_truncated: bool,
+    /// Wall time from spawn to exit; time queued for a worker or a permit is not included.
+    pub elapsed: Duration,
 }
 
 /// Why a command produced no result.

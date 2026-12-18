@@ -206,7 +206,7 @@ shot.golden("c3-filter", Tol::from_spec(&spec));
 - **On attach** of a terminal it sends `PAINT_BEGIN` and the repaint bytes of the fixture screen (`fixtures/screens/<name>.vt`, generated from FIXTURES.md §Screens), then `PAINT_END`. These go through the real `zookeepr-vt` mirror.
 - **Scripting.**
   - `core.emit(event)` sends at once; `core.at(t, event)` sends when the FakeClock reaches `t`.
-  - `core.fail(kind)` injects a fault: `disconnect`, `refused { proto }`, `persistence_degraded`, `crash_loop`, `update_pending { terminals }`, `breakaway_denied { launcher }`.
+  - `core.fail(kind)` injects a fault: `disconnect`, `refused { proto }`, `persistence_degraded`, `crash_loop`, `update_pending { terminals }`, `outer_kill_job { launcher }` (degraded persistence with the warning `outer_kill_job`).
   - `core.requests()` returns everything the app sent (`terminal.close`, `worktree.create`, `usage.refresh`, `app.view`, `terminal.send`, …) for `interact` asserts.
 - **Usage.** Readings are fixture data, already token-free. FakeCore never fetches.
 
@@ -216,14 +216,14 @@ shot.golden("c3-filter", Tol::from_spec(&spec));
 - `FakeClock` starts at the scenario instant. The harness method `s.advance(d)` moves both clocks together, so app timers fire exactly when their deadline passes and age strings change at the same moment:
   - `FakeClock += d`;
   - `cx.advance_clock(d)` on the `TestDispatcher`.
-- `AppTimers` is the only way app code arms a timer, an animation frame request or a periodic tick. Under `ui-test` it counts: `armed`, `fired`, `active_now`, and per-purpose counts (`spinner`, `age_tick`, `usage_countdown`, `reconnect`, `toast_rate_limit`, …).
-- The spinner frame index comes from the clock, not from counting ticks: `step = (monotonic_ms / (1000 / spec.motion.spinner_fps)) % spec.motion.spinner_steps`. A capture at a given instant is therefore exact.
+- `AppTimers` is the only way app code arms a timer, an animation frame request or a periodic tick. Under `ui-test` it counts: `armed`, `fired`, `active_now`, and per-purpose counts (`age_tick`, `usage_countdown`, `reconnect`, `toast_rate_limit`, …).
+- The spinner has no timer (DECISIONS 2026-12-17): GPUI paints the working arc once as an animated sprite (`Svg::with_timed_transformation`) and turns it on its own animation clock before each present. The harness cannot advance that pose (it is private to GPUI), so a capture shows the arc at `motion.spinner_static_deg`; tests read the frame's animated sprites from the scene the renderer receives (`GlyphSprite::animated`) and compare the app's turn with the spec's.
 
 ### 2.5 Rendering backends
 
 | Backend | When | Context | Pixels |
 |---|---|---|---|
-| `gpu-headless` | Linux (lavapipe or llvmpipe GL, or a real GPU locally) | `HeadlessAppContext::with_platform(text, assets, gpui_platform::current_headless_renderer)` | `render_to_image()` |
+| `gpu-headless` | Linux (lavapipe or llvmpipe GL, or a real GPU locally); Windows only when set explicitly (the same wgpu headless renderer on D3D12 or Vulkan, local runs; `auto` is `no-gpu` there) | `HeadlessAppContext::with_platform(text, assets, gpui_platform::current_headless_renderer)` | `render_to_image()` |
 | `gpu-native-hidden` | Windows (fallback 1 of §1.1), macOS dev boxes | real platform `Application`, window `show: false, focus: false`, driven by FakeClock | `render_to_image()` (D3D11/WARP, Metal) |
 | `no-gpu` | any OS where no renderer is available; `unit`/`layout`/`interact`/`a11y`/`perf` | `HeadlessAppContext::with_platform(text, assets, \|\| Ok(None))` | none: pixel methods report **skipped(backend)**, never pass |
 
@@ -245,16 +245,16 @@ Grammar: `<region>.<part>[.<sub>…][:<key>]`, lower-case ASCII, `.` between par
 |---|---|
 | Window | `window.root`, `tooltip` |
 | Rail | `rail`, `rail.env:<env-id>` (`native`, `wsl:Ubuntu`, `wsl:Arch`), `rail.env.badge:<env-id>`, `rail.search`, `rail.usage:<claude\|codex\|copilot>`, `rail.usage.value:<provider>`, `rail.config` |
-| Panel | `panel`, `panel.head`, `panel.head.hide`, `panel.filter`, `panel.filter.input`, `panel.attention`, `panel.attention.row:<t-id>`, `panel.attention.more`, `panel.tree`, `panel.tree.row:<p-\|g-\|w-id>`, `panel.tree.row.chevron:<id>`, `panel.tree.row.icon:<p-\|g-id>`, `panel.tree.row.glyph:<w-id>`, `panel.tree.row.name:<id>`, `panel.tree.row.branch:<w-id>`, `panel.tree.row.git:<w-id>`, `panel.tree.row.actions:<id>`, `panel.tree.empty`, `panel.tree.add_project`, `panel.agents`, `panel.agents.row:<t-id>`, `panel.agents.row.time:<t-id>`, `panel.agents.more`, `panel.notice:<kind>` |
+| Panel | `panel`, `panel.head`, `panel.head.hide`, `panel.filter`, `panel.filter.input`, `panel.attention`, `panel.attention.row:<t-id>`, `panel.attention.row.lead:<t-id>`, `panel.attention.row.glyph:<t-id>`, `panel.attention.row.time:<t-id>`, `panel.attention.more`, `panel.tree`, `panel.tree.row:<p-\|g-\|w-id>`, `panel.tree.row.chevron:<id>`, `panel.tree.row.icon:<p-\|g-id>`, `panel.tree.row.glyph:<w-id>`, `panel.tree.row.name:<id>`, `panel.tree.row.branch:<w-id>`, `panel.tree.row.git:<w-id>`, `panel.tree.row.actions:<id>`, `panel.tree.empty`, `panel.tree.add_project`, `panel.agents`, `panel.agents.row:<t-id>`, `panel.agents.row.lead:<t-id>`, `panel.agents.row.glyph:<t-id>`, `panel.agents.row.time:<t-id>`, `panel.agents.more`, `panel.notice:<kind>` |
 | Section headers | `panel.attention.header`, `panel.tree.header`, `panel.agents.header` |
 | Tab strip | `tabs`, `tabs.worktree` (collapsed panel), `tabs.show_panel`, `tabs.tab:<t-id>`, `tabs.tab.icon:<t-id>`, `tabs.tab.title:<t-id>`, `tabs.tab.glyph:<t-id>`, `tabs.tab.close:<t-id>`, `tabs.add`, `tabs.drag`, `tabs.ctl:<min\|max\|close>` |
-| Terminal | `term`, `term.grid`, `term.banner:<disconnected\|reconnect_failed\|degraded\|update\|safe_mode\|breakaway\|resume_failed>`, `term.notice` (e.g. no tabs), `term.exited` |
+| Terminal | `term`, `term.grid`, `term.banner:<disconnected\|reconnect_failed\|degraded\|update\|safe_mode\|resume_failed>`, `term.notice` (e.g. no tabs), `term.exited` |
 | Palette | `palette`, `palette.scrim`, `palette.query`, `palette.query.path`, `palette.query.input`, `palette.group:<slug>`, `palette.row:<item-key>`, `palette.row.chord:<item-key>`, `palette.row.end:<item-key>`, `palette.empty` |
 | Palette item keys | an action id (`worktree.create`), `wt:<w-id>`, `project:<p-id>`, `session:<t-id>`, `create:<branch>`, `create_from:<branch>`, `branch:<name>`, `harness:<claude\|codex\|omp\|pi\|shell>`, `ref:<name>` |
 | Edit modal | `modal`, `modal.scrim`, `modal.title`, `modal.name`, `modal.name.icon`, `modal.error`, `modal.info`, `modal.icons`, `modal.icon:<name>`, `modal.icon.custom`, `modal.colors`, `modal.color:<none\|clay\|sand\|olive\|sage\|teal\|slate\|iris\|rose\|custom>`, `modal.glyph_search`, `modal.glyph:<codepoint-hex>`, `modal.glyph.image`, `modal.picker.sv`, `modal.picker.hue`, `modal.picker.hex`, `modal.btn:<cancel\|primary>` |
 | Dialog | `dialog`, `dialog.scrim`, `dialog.title`, `dialog.body`, `dialog.btn:<cancel\|action>` |
 | Usage | `usage.popover`, `usage.popover.ago`, `usage.popover.refresh`, `usage.provider:<p>`, `usage.line:<p>.<window>` (`five_hour`, `weekly`, `weekly_sonnet`, `premium`) |
-| Panel resize | `panel.resize` (the drag handle over the panel's right hairline; not a focus stop) |
+| Panel resize | `panel.resize` (the drag handle over the panel's right hairline; not a focus stop), `panel.split:<attention\|agents>` (the section splitters: the band in the gap above the Projects header and the Agents top hairline; not focus stops) |
 | Agent skills page | `skills.page`, `skills.env:<env-id>`, `skills.row:<env-id>:<claude\|agents>`, `skills.row.status:<env-id>:<target>`, `skills.row.action:<env-id>:<target>`, `skills.notice:<env-id>` (stopped environment). Provisional until `docs/mockups/skills-page.html` is final |
 
 - Implementation: `fn ui_id<E: IntoElement>(el: E, id: impl Into<SharedString>) -> impl IntoElement` returns `Tracked<E>`, a thin `Element` that delegates `request_layout`/`prepaint`/`paint` to the child.
@@ -298,8 +298,8 @@ Grammar: `<region>.<part>[.<sub>…][:<key>]`, lower-case ASCII, `.` between par
 - **`probe_weight(id, expected)`.** Weight-600 matched characters vs weight-400 neighbours, compared on equal text (same string and size, from a reference render of the same glyphs at both weights in a hidden calibration window). The run's ink mass must be closer to the expected weight's reference.
 - **`probe_glyph(id, codepoint, token)`.** The icon or status glyph in its box.
   - Ink colour by the `probe_text` fit.
-  - The ink mask matches a reference raster of that codepoint from the embedded Symbols NF at the same size: IoU ≥ 0.9.
-  - The spinner checks rotation step k by IoU against the 8 reference rotations.
+  - The ink mask matches a reference raster of that icon's SVG asset (`[icons]`, the outline of that codepoint) at the same size: IoU ≥ 0.9.
+  - The spinner checks that the arc's ink stays on its ring inside the box at each 15° pose of a test view.
 
 ### 3.2 `scan`
 
@@ -370,15 +370,15 @@ Grammar: `<region>.<part>[.<sub>…][:<key>]`, lower-case ASCII, `.` between par
 
 ### 3.7 `perf`
 
-`PerfCounters` come from `AppTimers`, a root-view render counter, a spinner paint counter, and FakeCore/transport wakeup counts. Standard assertions:
+`PerfCounters` come from `AppTimers`, a root-view render counter, the frame's animated sprites, and FakeCore/transport wakeup counts. Standard assertions:
 - **Idle with no app-owned timers.** `idle_quiescent(s)` in `s-unfocused` and `s-tray-only`:
   - after `run_until_parked()`, `AppTimers.active_now == 0` and `advance_clock_to_next_timer()` returns `false`;
   - advancing 60 s of fake time produces 0 renders.
-- **Spinner rate.** `spinner_fps(s, 10 s)`: with a working agent visible in the focused window, spinner repaints over 10 simulated seconds equal `spec.motion.spinner_fps × 10` (±1). With `reduce_motion`, unfocused, minimized or hidden: 0 repaints and 0 spinner timers.
+- **Spinner cost.** With a working agent visible in a shown window, focused or not, the working arcs are the frame's only animated sprites, presented at most `spec.motion.spinner_fps` times a second, and 2 s of fake time bring 0 root redraws and 0 timer fires. With `reduce_motion`, minimized, hidden or no working glyph on screen: no animated sprite.
 - **Focused ticks only.** The age tick runs at 60 s only while focused (M3.U1, M5.U2). The usage countdown runs only while visible and focused (PLAN §Usage).
 - **First frame.** The first frame the app renders is all `bg` (`probe` on the whole image, `s-first-frame`, captured before FakeCore sends the snapshot). The harness renders offscreen (`render_to_image` does not present), so presentation and its timing are `bench` checks (§3.9, AC-BUD-04).
 - **Window close (tray-only).** After the close step, the app's resource counters (seam 9) read 0 windows, 0 renderer handles and 0 atlases, and FakeCore events still reach the handler. GPU device destruction is not observable with the fake platform; it is the `bench` trace of AC-BUD-05.
-- **Animation captures.** AC-STAT-06/15 capture at +0, +62, +125, +250, +333, +500, +750, +1000, +1500 and +2000 ms: off-period offsets catch any animation whose period divides 1 s, and `AppTimers` per-purpose counts must show no armed purpose other than `spinner`.
+- **Animation captures.** AC-STAT-06/15 capture at +0, +62, +125, +250, +333, +500, +750, +1000, +1500 and +2000 ms: off-period offsets catch any animation whose period divides 1 s; the only animated sprites are status glyph arcs, and no timer fires within the 2 s.
 - **Budget.** Every `perf` test advances fake time only; 180 s of fake time costs no wall time. A `perf` test never measures real time, RSS or presentation.
 
 ### 3.8 `text`
@@ -437,7 +437,7 @@ Changing any of these is a spec change (§9): it needs the user's approval and a
 | Command | Does |
 |---|---|
 | `just ui-test [area…]` | `cargo test -p zookeepr-app --features ui-test --test ui -- <area filter>` (area = `tok`, `type`, `rail`, … or an AC id like `ac_rail_03`), plus the `unit` ACs in `src/` (`cargo test -p zookeepr-app --lib ac_`), then, from M2, `just ui-coverage`. Exit ≠ 0 on any failure. Prints the backend/adapter line and the 10 slowest tests. |
-| `just ui-coverage` (M2) | Lint: every AC id in `ACCEPTANCE.md` whose primary method isn't `manual` or `bench` has at least one `fn ac_<area>_<nn>…` test, and no test names an unknown AC. Availability lint: every scenario id used by a criterion exists in both ACCEPTANCE §Scenarios and `tests/ui/fixtures/scenarios/`, the fixture's `available` equals ACCEPTANCE's `Avail.`, and every criterion lists at least one scenario available at its own milestone. Prints missing ids and mismatches. |
+| `just ui-coverage` (M2) | Lint: every AC id in `ACCEPTANCE.md` whose primary method isn't `manual` or `bench` has at least one `fn ac_<area>_<nn>…` test, and no test names an unknown AC. Availability lint: every scenario id used by a criterion exists in both ACCEPTANCE §Scenarios and `tests/ui/fixtures/scenarios/`, the fixture's `available` equals ACCEPTANCE's `Avail.`, and every criterion lists at least one scenario available at its own milestone. Enforced per task: criteria of earlier milestones are always due; in the milestone in progress (the highest with a ticked ROADMAP task) a criterion is due once every task of that milestone it names in its Source column (e.g. `M3.A8, M3.U5`) is ticked, and one naming no task of that milestone once all of its tasks are ticked; a scenario fixture is needed when a due criterion names it and its `Avail.` milestone is due by the same rule (`--milestone Mn` lints as if Mn were in progress). Prints missing ids and mismatches. The gaps present when the lint was introduced (M2.X5) are listed in `ci/ui-coverage-allow.txt`, which only shrinks (`ci/ui-coverage.py`). |
 | `just ui-acs <task\|area\|milestone>` | Lists the ACs in scope (from ACCEPTANCE.md's Milestone/Area fields and §11's task map) with their scenario and method. For a milestone M it also lists, for every generic criterion ("all mockup scenarios"), the scenarios with `Avail.` ≤ M that it runs on; scenarios available later are skipped for that milestone, not failed. |
 | `just ui-shots [scenario…]` | Renders scenarios to `target/ui-shots/<platform>/<scenario>@<scale>.png` (no asserts). |
 | `just ui-report [area…]` | Runs `ui-test` with `ZOOKEEPR_TEST_UI_REPORT=1` and writes `target/ui-report/index.html` + `results.json`. Prints the path. |
@@ -458,9 +458,9 @@ Changing any of these is a spec change (§9): it needs the user's approval and a
 
 | Job | Runner / container | Renderer | Runs | Gating |
 |---|---|---|---|---|
-| `ui-linux-vk` | `ubuntu-24.04`, same pinned `ubuntu:22.04` container as `linux` (D18), apt `mesa-vulkan-drivers libvulkan1 libegl1 libgl1-mesa-dri` | lavapipe (Vulkan), asserted from the adapter log | all methods; goldens vs `golden/linux` | yes, all (goldens only once approved) |
+| `ui-linux` | `ubuntu-24.04`, same pinned `ubuntu:22.04` container as `linux` (D18), apt `mesa-vulkan-drivers libvulkan1 libegl1 libgl1-mesa-dri` | lavapipe (Vulkan), asserted from the adapter log | all methods; goldens vs `golden/linux` | yes, all (goldens only once approved) |
 | `ui-linux-gl` | same container, `VK_LOADER_DRIVERS_DISABLE='*' LIBGL_ALWAYS_SOFTWARE=1` (headless EGL; Xvfb if M0.S3 finds surfaceless unsupported) | llvmpipe (GL) | all methods; goldens advisory | yes, except golden |
-| `ui-windows-warp` | `windows-2025` | WARP via `gpu-native-hidden` if M0.S3 confirms a window can be created on the runner; else `no-gpu` | unit, layout, interact, a11y, perf always; probe/scan when pixels are available; goldens vs `golden/windows` advisory | yes, for what runs; pixel methods `skipped(backend)` are listed in the job summary |
+| `ui-windows` | `windows-2025` | WARP via `gpu-native-hidden` if M0.S3 confirms a window can be created on the runner; else `no-gpu` (today: `no-gpu`, asserted; FakeCore's cores run over ConPTY) | unit, layout, interact, a11y, perf always; probe/scan when pixels are available; goldens vs `golden/windows` advisory | yes, for what runs; pixel methods `skipped(backend)` are listed in the job summary |
 | `golden-guard` | `ubuntu-24.04` | none | §5 checks | yes |
 | `smoke-2204` (existing) | clean `ubuntu:22.04` | Xvfb | `zookeepr-app --smoke` (M5.B4) | yes |
 
@@ -471,7 +471,7 @@ Each job uploads `target/ui-report/` as an artifact on failure and on `workflow_
 ## 8. Runtime budget and flake policy
 
 **Runtime.**
-- The full UI suite takes < `suite_budget_s` (60 s) on `ui-linux-vk`, not counting compilation. `bench` checks (§3.9) are not part of the suite. One area takes < `area_budget_s` (15 s). One test takes < `max_test_ms` (2 s). CI fails a test that exceeds its budget with "slow", which is not a retry.
+- The full UI suite takes < `suite_budget_s` (60 s) on `ui-linux`, not counting compilation. `bench` checks (§3.9) are not part of the suite. One area takes < `area_budget_s` (15 s). One test takes < `max_test_ms` (2 s). CI fails a test that exceeds its budget with "slow", which is not a retry.
 - How the budget is met:
   - one test binary shares one wgpu device (`WgpuContext::new_headless` caches it, `src/wgpu_context.rs:188-204`);
   - shots are memoized (§2.2);
@@ -605,14 +605,14 @@ Setup for all of them:
 | M1.U17 env chooser/stopped | `state.rs`, `pal.rs` | `s-wsl-stopped`, `s-env-starting` | Asserts no `wsl.exe` request in `platform_log`. |
 | M1.U18 text input | `panel.rs`, `modal.rs`, `key.rs` | `s-filter-focus-empty`, `c3-edit-worktree` | Caret, selection colour, no box. |
 | M1.U19 palette core | `pal.rs`, `key.rs` | `s-palette-empty`, `s-palette-nomatch`, `f3-palette`, `s-rail-settings` | The rail settings button opens the palette filtered to Open config, Manage agent skills, Open logs folder (AC-RAIL-15). |
-| M1.U20 config | `key.rs` (`[keys]`), `stat.rs` (`ui.reduce_motion`) | `s-reduced-motion`, `s-config-reload` | Reload on focus and Reload config (AC-STATE-26). |
+| M1.U20 config | `key.rs` (`[keys]`), `stat.rs` (`ui.reduce_motion`), `type_.rs` (`[terminal] line_height`) | `s-reduced-motion`, `s-config-reload`, `s-line-height` | Reload on focus and Reload config (AC-STATE-26); cell metrics follow `[terminal] font_size` and `line_height` (AC-TYPE-10, M1.U8). |
 | M1.U21 single instance | `key.rs` | `s-second-launch` | `focus_requested` handling is asserted from M3 (`s-focus-requested`, AC-KEY-12). |
 | M1.U22 minimal list | `tree.rs` | `f3-empty` | |
 | M1.U23 tray | `tray.rs` (unit: menu model, close → window, renderer and atlas handles dropped) | `s-tray-only`, `s-tray-dark`, `s-tray-light` | MAN-TRAY-*. Device destruction is the `bench` trace of AC-BUD-05. |
 | M1.U24 start at login | `tray.rs` (unit: registration calls) | — | MAN-LOGIN. |
 | M2.U1 tree | `tree.rs`, `key.rs` | `c3-main`, `c3-keyboard`, `s-hover-row`, `s-hover-project`, `s-mouse-click-row`, `s-long-names`, `s-walk-tree`, `s-invoker-tree`, `s-branch-families` | Reorder sends `project.update`/`worktree.update {id, order}`, by chord and by palette (AC-TREE-24). |
 | M2.U2 palette modes | `pal.rs` | `f3-palette`, `s-go-to-project`, `s-new-worktree-from` | Add-project path completion (AC-STATE-24). |
-| M2.U3 flows | `wt.rs`, `modal.rs` | `f3-new-worktree`, `f3-new-worktree-agent`, `f3-reuse`, `s-new-worktree-from`, `s-confirm-remove-worktree` | |
+| M2.U3 flows | `wt.rs`, `modal.rs` | `f3-new-worktree`, `s-new-worktree-shell`, `f3-reuse`, `s-new-worktree-from`, `s-confirm-remove-worktree` | A create opens one shell tab; no program or prompt step (AC-WT-05, AC-WT-06). |
 | M2.U4 search | `panel.rs`, `pal.rs` | `c3-filter`, `s-filter-nomatch`, `s-filter-project`, `s-go-to-project` | |
 | M2.U5 edit modal | `modal.rs` | `c3-edit-project`, `c3-edit-custom-icon`, `c3-edit-custom-color`, `c3-edit-worktree`, `c3-rename`, `s-edit-group`, `s-edit-empty-name`, `s-glyph-codepoint`, `s-image-icon`, `s-choose-image`, `s-walk-modal` | |
 | M3.U1 agents list | `panel.rs` | `c3-main`, `s-agents-overflow` | |
@@ -621,7 +621,8 @@ Setup for all of them:
 | M3.U4 tab status | `tabs.rs`, `stat.rs` | `c3-main`, `s-all-statuses`, `s-hover-status` | Agent message in the glyph tooltip (AC-STAT-16). |
 | M3.U5 resume UI | `state.rs`, `stat.rs` | `s-resuming`, `s-resume-failed`, `s-safe-mode` | |
 | M3.U6 window attention | `tray.rs` (window title count) | `s-notify`, `s-unfocused` | Title count only: no flash or urgency hint (AC-TRAY-23). |
-| M3.U7 agent actions | `key.rs`, `tabs.rs` | `c3-main`, `s-new-tab-chooser` | Harness entries in the new-tab chooser (AC-TABS-21). |
+| M3.U7 agent actions | `key.rs`, `tabs.rs` | `c3-main`, `s-new-tab-chooser`, `s-quick-launch` | Chooser lists only programs on PATH, with chords (AC-TABS-21); quick-launch chords (AC-TABS-25). |
+| M3.U13 section splitters | `panel.rs` | `s-panel-sections` | Drag, clamps, caps in `ui.json`, reset (AC-PANEL-42, AC-PANEL-43). |
 | M3.U9 notifications | `tray.rs` (unit: triggers, 5 s rate limit, payload templates, platform icon route, click → focus) | `s-notify` and `s-notify-no-toasts` (FIXTURES §7.11), `f3-tray-toast` | MAN-TOAST-*. |
 | M3.A14 skill install (UI: Agent skills page, D47) | `panel.rs` (PANEL-34–41) | `s4-skills`, `s4-skills-installed` | Element ids and goldens are provisional until `docs/mockups/skills-page.html` is final. |
 | M3.U10 animated status | `stat.rs`, `perf.rs` | `s-spinner-steps`, `s-reduced-motion`, `s-os-reduced-motion`, `s-unfocused`, `s-minimized`, `s-tray-only` | MAN-RM. |

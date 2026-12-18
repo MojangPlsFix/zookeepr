@@ -20,7 +20,8 @@ use gpui::{
 };
 
 use crate::{
-    ui::{fonts::ui_font, test_ids::ui_id, theme},
+    icons::Icon,
+    ui::{icons::icon, test_ids::ui_id, theme},
     vm::tabs::{CAPTION_BUTTON_WIDTH, Chrome, Hit, ICON_SMALL},
 };
 
@@ -122,12 +123,12 @@ impl CaptionDrag {
 }
 
 /// One caption button (`tabs.ctl:min|max|close`): `CAPTION_BUTTON_WIDTH` wide and `height` tall (the strip's:
-/// `CAPTION_BUTTON_HEIGHT` at 100 % UI zoom), a `metrics.icon_small` glyph in `muted`, `fill_hover` under the
+/// `CAPTION_BUTTON_HEIGHT` at 100 % UI zoom), a `metrics.icon_small` icon in `muted`, `fill_hover` under the
 /// pointer. On Windows the OS presses it (control area); on Linux CSD a click minimizes, toggles maximize, or
 /// calls `on_close`.
 pub fn caption_button(
     hit: Hit,
-    glyph: char,
+    glyph: Icon,
     chrome: Chrome,
     height: f32,
     on_close: impl Fn(&mut Window, &mut App) + 'static,
@@ -149,11 +150,7 @@ pub fn caption_button(
                     .items_center()
                     .justify_center()
                     .size(px(ICON_SMALL))
-                    .font(ui_font(400))
-                    .text_size(px(ICON_SMALL))
-                    .line_height(px(ICON_SMALL))
-                    .text_color(theme::MUTED)
-                    .child(glyph.to_string()),
+                    .child(icon(glyph, ICON_SMALL, theme::MUTED)),
                 format!("tabs.ctl.icon:{key}"),
             )),
         hit,
@@ -161,7 +158,9 @@ pub fn caption_button(
     if !chrome.client_caption() {
         return button;
     }
-    button.on_click(move |_, window, cx| match hit {
+    // Enter and Space press a focused caption button on key down (`ui::tabs`); GPUI's key-up click is ignored.
+    button.on_click(move |event, window, cx| match hit {
+        _ if event.is_keyboard() => {}
         Hit::Min => window.minimize_window(),
         Hit::Max => window.zoom_window(),
         _ => on_close(window, cx),

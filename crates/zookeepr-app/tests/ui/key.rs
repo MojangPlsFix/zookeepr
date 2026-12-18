@@ -3,7 +3,11 @@
 
 use std::collections::BTreeMap;
 
-use zookeepr_app::vm::keymap::{DEFAULT_KEYS, Keymap};
+use gpui::{EntityInputHandler as _, KeyDownEvent, Keystroke, OperatingSystem, PlatformInput};
+use zookeepr_app::{
+    ui::actions,
+    vm::keymap::{DEFAULT_KEYS, KeyLayout, Keymap},
+};
 
 use crate::{
     harness::case,
@@ -146,6 +150,152 @@ fn ac_key_05_list_keys_go_to_the_focused_terminal() {
             t.feed("\x1b[?1h");
             t.driver.keys("up");
             assert_eq!(t.take_sent(), [b"\x1bOA".to_vec()]);
+        },
+    );
+}
+
+/// The German layout as the vendored platform keyboard mappers report it (their tests pin these): Windows names
+/// `Shift+3` by its character `§`; Linux names it `section`, keeps Shift and types `§`.
+fn german(linux: bool) -> KeyLayout {
+    actions::key_layout(|written| {
+        let arrives = match written.unparse(OperatingSystem::Linux).as_str() {
+            "ctrl-shift-1" => "ctrl-!",
+            "ctrl-shift-2" => "ctrl-\"",
+            "ctrl-shift-3" if linux => "ctrl-shift-section->§",
+            "ctrl-shift-3" => "ctrl-§",
+            "ctrl-shift-4" => "ctrl-$",
+            "ctrl-shift-5" => "ctrl-%",
+            "ctrl-shift-0" => "ctrl-=",
+            "ctrl-shift-]" => "ctrl-*",
+            "ctrl-shift-[" if linux => "ctrl-{->Ü",
+            "ctrl-shift-[" => "ctrl-Ü",
+            _ => return written,
+        };
+        Keystroke::parse(arrives).expect("keystroke")
+    })
+}
+
+/// A key press as the platform reports it, `prefer_character_input` set as Windows does for AltGr and dead keys;
+/// true when the terminal let it through.
+fn key_down(t: &mut Term, keystroke: &'static str, prefer_character_input: bool) -> bool {
+    let keystroke = Keystroke::parse(keystroke).expect("keystroke");
+    let window = t.driver.window;
+    let result = t
+        .driver
+        .cx
+        .update_window(window, |_, window, cx| {
+            window.dispatch_event(
+                PlatformInput::KeyDown(KeyDownEvent {
+                    keystroke,
+                    is_held: false,
+                    prefer_character_input,
+                }),
+                cx,
+            )
+        })
+        .expect("key down");
+    t.driver.cx.run_until_parked();
+    result.propagate
+}
+
+/// The text the platform commits through the input handler (Windows `WM_CHAR`, an IME commit).
+fn commit(t: &mut Term, text: &str) {
+    t.ime(|view, window, cx| view.replace_text_in_range(None, text, window, cx));
+}
+
+/// German layout (PLAN §Keybindings, layout rule): quick launch and worktree chords follow the key's place, zoom and
+/// letters its character; with the keystrokes GPUI reports on Windows and on Linux, they reach the app and never the
+/// program.
+#[test]
+fn german_layout_chords_reach_the_app() {
+    case(
+        "german_layout_chords_reach_the_app",
+        Some("AC-KEY-02"),
+        "c3-main",
+        "interact",
+        || {
+            for linux in [false, true] {
+                let (keymap, warnings) = Keymap::defaults().with_layout(german(linux));
+                assert!(warnings.is_empty(), "{warnings:?}");
+                let mut t = Term::open(1.0, SMALL, keymap, false);
+                let codex = if linux { "ctrl-shift-section->§" } else { "ctrl-§" };
+                let prev = if linux { "ctrl-{->Ü" } else { "ctrl-Ü" };
+                // Ctrl+Shift+1…5, Ctrl+Shift+] (the `+` key), the zoom chords (the `+` key, Shift+0, `-`, `0`) and
+                // Ctrl+Shift+W.
+                for keys in [
+                    "ctrl-!",
+                    "ctrl-\"",
+                    codex,
+                    "ctrl-$",
+                    "ctrl-%",
+                    "ctrl-*",
+                    prev,
+                    "ctrl-+",
+                    "ctrl-=",
+                    "ctrl--",
+                    "ctrl-0",
+                    "ctrl-shift-w",
+                ] {
+                    assert!(key_down(&mut t, keys, false), "{keys} was taken by the terminal");
+                    assert!(t.take_sent().is_empty(), "{keys} reached the PTY");
+                    assert_eq!(t.take_propagated().len(), 1, "{keys}");
+                }
+                // The US keystroke no German key sends belongs to the program.
+                assert!(!key_down(&mut t, "ctrl-shift-1", false), "linux {linux}");
+            }
+        },
+    );
+}
+
+/// German AltGr characters and dead keys reach the program as text and trigger no app action (M1.U11, the automated
+/// half of the matrix; `docs/checklists/u11-dead-keys.md` is the manual one).
+#[test]
+fn german_altgr_and_dead_keys_reach_the_program_as_text() {
+    case(
+        "german_altgr_and_dead_keys_reach_the_program_as_text",
+        Some("AC-KEY-03"),
+        "c3-main",
+        "interact",
+        || {
+            let (keymap, _) = Keymap::defaults().with_layout(german(false));
+            let mut t = Term::open(1.0, SMALL, keymap, false);
+            // Windows: AltGr is Ctrl+Alt with `prefer_character_input`; the key handler leaves it to the platform,
+            // which commits the character.
+            for (keys, text) in [
+                ("ctrl-alt-q->@", "@"),
+                ("ctrl-alt-e->€", "€"),
+                ("ctrl-alt-7->{", "{"),
+                ("ctrl-alt-0->}", "}"),
+                ("ctrl-alt-ß->\\", "\\"),
+                ("ctrl-alt-+->~", "~"),
+                ("ctrl-alt-<->|", "|"),
+            ] {
+                assert!(key_down(&mut t, keys, true), "{keys}");
+                assert!(t.take_sent().is_empty(), "{keys} was encoded as a chord");
+                commit(&mut t, text);
+                assert_eq!(t.take_sent(), [text.as_bytes().to_vec()], "{keys}");
+            }
+            // Windows dead keys: `^` waits; the next key's composed text goes through the input handler (the key
+            // handler leaves it, so the platform consumes the dead key); the key after that is a key again.
+            assert!(key_down(&mut t, "^->^", true));
+            assert!(t.take_sent().is_empty(), "the dead key typed");
+            t.driver.keys("e->ê");
+            assert_eq!(t.take_sent(), ["ê".as_bytes().to_vec()]);
+            t.driver.keys("e");
+            assert_eq!(t.take_sent(), [b"e".to_vec()]);
+            assert!(key_down(&mut t, "´->´", true));
+            t.driver.keys("space->´");
+            assert_eq!(t.take_sent(), ["´".as_bytes().to_vec()]);
+            t.take_propagated();
+            // Linux: AltGr is no modifier GPUI reports, the key is the character; composed keys carry their text.
+            t.driver.keys("@ ~ | \\ { } e->€ ecircumflex->ê");
+            assert!(key_down(&mut t, "dead_circumflex", false), "the dead key names no key");
+            t.driver.keys("asciicircum->^");
+            let typed: Vec<Vec<u8>> = ["@", "~", "|", "\\", "{", "}", "€", "ê", "^"]
+                .into_iter()
+                .map(|s| s.as_bytes().to_vec())
+                .collect();
+            assert_eq!(t.take_sent(), typed);
         },
     );
 }

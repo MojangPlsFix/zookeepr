@@ -1,0 +1,25 @@
+# docs/ui/FIXTURES.md `s-glyph-codepoint`: c3-edit-custom-icon + `keys "ctrl-a"`, `type "U+F1617"` (capture
+# "uplus"), then `keys "ctrl-a"`, `type "f1617"` (capture "hex"). The fixture ends at the first capture; the test
+# types the second query. Both: single hit `md-language_rust`, then "Choose image…".
+id = "s-glyph-codepoint"
+available = "M2"
+base = "base-c3"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]
+
+[[step]]
+dispatch = "project.rename"
+target = "p_zookeepr"
+
+[[step]]
+click = "modal.icon.custom"
+
+[[step]]
+type = "rust"
+
+[[step]]
+keys = "ctrl-a"
+
+[[step]]
+type = "U+F1617"

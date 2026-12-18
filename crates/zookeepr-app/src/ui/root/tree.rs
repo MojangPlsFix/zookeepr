@@ -1,0 +1,140 @@
+//! The project tree's wiring (M1.U22, M1.U25): feeding it from the environments' snapshots, its events (open,
+//! reorder, row actions) and its focus and search.
+
+use gpui::{Context, Window};
+use zookeepr_proto::model::{ProjectView, Worktree};
+
+use super::{PROJECT_REMOVE, RootEvent, RootView, WORKTREE_REMOVE};
+use crate::ui::{actions, projects::ProjectsEvent};
+use crate::vm::palette::{Mode, Palette};
+use crate::vm::tree::{Reorder, RowKey, row_actions};
+
+impl RootView {
+    /// Replaces the tree's projects and worktrees (tests; the app feeds it from the selected environment).
+    pub fn set_tree(&mut self, projects: &[ProjectView], worktrees: &[Worktree], cx: &mut Context<Self>) {
+        self.projects
+            .update(cx, |view, cx| view.refresh(projects, worktrees, cx));
+    }
+
+    /// Feeds the tree from environment `env`'s projects and worktrees (muted while they are its cached snapshot's),
+    /// then makes its remembered worktree current again while it is listed (AC-RAIL-19).
+    pub(super) fn feed_tree(&mut self, env: usize, cx: &mut Context<Self>) {
+        let Some(s) = self.session.as_ref() else { return };
+        let conn = &s.envs[env];
+        let stale = s.stale[env];
+        let remembered = self.ui.env_selection(&conn.spec.id).and_then(|e| e.worktree.as_deref());
+        self.projects.update(cx, |view, cx| {
+            view.refresh(conn.projects(), &conn.listed_worktrees(), cx);
+            view.set_stale(stale, cx);
+            if let Some(worktree) = remembered {
+                view.select(worktree, cx);
+            }
+        });
+    }
+
+    /// The selected environment's current worktree is `worktree` now: `ui.json` remembers it and its project.
+    fn remember_worktree(&mut self, worktree: &str, cx: &mut Context<Self>) {
+        let Some(s) = self.session.as_ref() else { return };
+        let tree = self.projects.read(cx).tree();
+        let Some(project) = tree
+            .worktrees()
+            .iter()
+            .find(|w| w.id.as_str() == worktree)
+            .map(|w| w.project.clone())
+        else {
+            return;
+        };
+        self.ui.record_worktree(&s.env().spec.id, project.as_str(), worktree);
+        self.changed(cx);
+    }
+
+    /// Makes `worktree` current in the selected environment, as a click in the tree does: the strip shows its
+    /// tabs and its terminal takes focus (also the palette's jump, M2.U2).
+    pub fn open_worktree(&mut self, worktree: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.projects.update(cx, |p, cx| p.select(worktree, cx));
+        // Remembered now, not only once the tree's `Selected` event is delivered: a `feed_tree` from a later update
+        // of the same batch would otherwise make the previous worktree current again.
+        self.remember_worktree(worktree, cx);
+        self.focus_terminal(window, cx);
+    }
+
+    /// One [`ProjectsEvent`] of the tree.
+    pub(super) fn tree_event(&mut self, event: &ProjectsEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match event {
+            ProjectsEvent::Selected(id) => {
+                cx.emit(RootEvent::SelectWorktree(id.clone()));
+                self.remember_worktree(id, cx);
+                // Connected: the strip shows the current worktree's tabs.
+                if self.session.is_some() {
+                    self.refresh_tabs(window, cx);
+                    self.push_views(window, cx);
+                }
+            }
+            ProjectsEvent::Opened(_) | ProjectsEvent::Leave => self.focus_terminal(window, cx),
+            ProjectsEvent::Remove(key) => {
+                let action = if matches!(key, RowKey::Project(_)) {
+                    PROJECT_REMOVE
+                } else {
+                    WORKTREE_REMOVE
+                };
+                cx.emit(RootEvent::RowAction {
+                    action,
+                    target: key.ui_key(),
+                });
+                if self.session.is_some() {
+                    self.ask_remove(action, key, window, cx);
+                }
+            }
+            ProjectsEvent::Reorder(reorder) => self.reorder(reorder),
+            ProjectsEvent::Folded(keys) => {
+                self.ui.collapsed_projects.clone_from(keys);
+                self.changed(cx);
+            }
+            ProjectsEvent::AddRequested => self.open_add_project(window, cx),
+            ProjectsEvent::NewWorktree(project) => self.open_new_worktree_in(project, window, cx),
+            ProjectsEvent::Actions(key) => self.open_row_actions(key, window, cx),
+        }
+    }
+
+    /// A row's `⋯` (AC-TREE-12): the palette of the actions that run on that row now (the tree's cursor is on it).
+    fn open_row_actions(&mut self, key: &RowKey, window: &mut Window, cx: &mut Context<Self>) {
+        let items = actions::listed_items(row_actions(key), &self.keymap, &|id| self.handles(id, cx));
+        if !items.is_empty() {
+            self.open_palette(Palette::open(Mode::Commands, items), window, cx);
+        }
+    }
+
+    /// `project.update` / `worktree.update {id, order}` to the selected environment; the rows move when its
+    /// events arrive (AC-TREE-17).
+    fn reorder(&mut self, reorder: &Reorder) {
+        let Some(s) = self.session.as_mut() else { return };
+        let conn = &mut s.envs[s.selected];
+        match reorder {
+            Reorder::Project { id, order } => conn.update_project_order(id, *order),
+            Reorder::Worktree { id, order } => conn.update_worktree_order(id, *order),
+        };
+    }
+
+    /// `sidebar.focus` (AC-TREE-15): shows the panel when hidden and puts keyboard focus on the current row.
+    pub(super) fn focus_tree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.ui.panel.visible {
+            self.toggle_panel(cx);
+        }
+        self.projects.update(cx, |p, cx| p.focus_tree(window, cx));
+    }
+
+    /// `panel.search` (AC-PANEL-06): shows the panel when hidden and focuses its filter.
+    pub(super) fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.ui.panel.visible {
+            self.toggle_panel(cx);
+        }
+        self.projects.update(cx, |p, cx| p.focus_search(window, cx));
+    }
+
+    /// The palette's move actions: the cursor row of that kind, else the current worktree or its project.
+    pub(super) fn move_row(&mut self, project: bool, down: bool, cx: &mut Context<Self>) {
+        if let Some(reorder) = self.projects.read(cx).move_request(project, down) {
+            self.reorder(&reorder);
+        }
+    }
+}

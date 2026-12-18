@@ -1,0 +1,226 @@
+//! A terminal's sink (the registry's `Report`): what the session reports becomes record updates and events.
+
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use zookeepr_proto::ids::TerminalId;
+use zookeepr_proto::model::{AgentStatus, TermState};
+use zookeepr_proto::msg::{EventBody, InputRejected, TerminalInfo, TerminalKind};
+use zookeepr_proto::notify::Attention;
+
+use super::super::session::{Mark, Sink, VtEvent};
+use super::super::{Facts, Host, Records, Watch};
+use super::{Info, lock, record, upsert};
+use crate::agent::harness::Harness;
+use crate::pty::Exit;
+use crate::resume;
+use crate::status::{self, Event, attention};
+
+/// A terminal's sink: input refusals, notifications and activity become events; the end, title and cwd update
+/// its record (published as an `upsert`).
+pub(super) struct Report {
+    pub(super) key: u64,
+    pub(super) info: Arc<Mutex<Info>>,
+    pub(super) host: Arc<dyn Host>,
+    pub(super) records: Arc<dyn Records>,
+    pub(super) running: Arc<AtomicU32>,
+    pub(super) facts: Facts,
+    /// The auto-resume engine, if connected.
+    pub(super) watch: Option<Arc<dyn Watch>>,
+}
+
+impl Report {
+    /// Updates the record with `change` and publishes it, unless the tab was removed.
+    fn update(&self, terminal: &TerminalId, change: impl FnOnce(&mut Info)) {
+        let mut info = lock(&self.info);
+        change(&mut info);
+        if !info.removed {
+            publish(&*self.host, terminal, &info, &self.facts);
+        }
+    }
+
+    /// Applies a status `event`; a change is persisted and published, a result the user watches is seen at once,
+    /// and an attention it raises (M3.A11) goes to the attached app after the `status` event. Every known harness
+    /// reports `done` (`research/agents.md` §Orca matrix). A shell tab's harness is the one its latest root
+    /// report's `app` names (a hand-typed agent, AC-AGENT-21); its record's kind, and so its resume, stay a
+    /// shell's.
+    fn status(&self, terminal: &TerminalId, event: Event<'_>) {
+        let now = self.host.wall_ms();
+        let mut info = lock(&self.info);
+        if info.removed {
+            return;
+        }
+        let Info {
+            status, attention_ms, ..
+        } = &mut *info;
+        let applied = attention::apply(status, event, true, || self.host.watched(terminal), attention_ms, now);
+        if applied.changed {
+            status_changed(terminal, status, &*self.host, &*self.records);
+            if let Some(reason) = applied.attention {
+                self.host.to_app(&EventBody::Attention(Attention {
+                    terminal: terminal.clone(),
+                    reason,
+                }));
+            }
+        }
+        if info.kind == TerminalKind::Shell {
+            let harness = shell_harness(event, info.status.app.as_deref(), info.harness.as_deref());
+            if harness != info.harness {
+                info.harness = harness;
+                self.host.publish(&upsert(&record(terminal, &info, &self.facts)));
+            }
+        }
+    }
+
+    /// The pane reported its harness session id (Codex, M3.A7): stored durably unless the tab was removed.
+    pub(super) fn session(&self, terminal: &TerminalId, session: &str) {
+        if !lock(&self.info).removed {
+            self.records.set_session(terminal, session);
+        }
+    }
+}
+
+/// The harness a shell tab shows after `event`: a report names it by its latest root `app`; the prompt's return
+/// (OSC 133 A) ends the hand-typed agent, whatever result the status record still retains for the user; any other
+/// event leaves it as it was.
+fn shell_harness(event: Event<'_>, app: Option<&str>, current: Option<&str>) -> Option<String> {
+    match event {
+        Event::Report(_) => app.and_then(Harness::from_app).map(|h| h.key().to_owned()),
+        Event::PromptStart => None,
+        Event::Exited | Event::Seen => current.map(str::to_owned),
+    }
+}
+
+/// Publishes terminal `id`'s record read from `info`, whose lock the caller holds, and returns it: concurrent
+/// updates (the timer's flush, the listing's first record) reach subscribers in the order the info changed.
+pub(super) fn publish(host: &dyn Host, id: &TerminalId, info: &Info, facts: &Facts) -> TerminalInfo {
+    let record = record(id, info, facts);
+    host.publish(&upsert(&record));
+    record
+}
+
+/// Persists terminal `id`'s changed status, then publishes its `status` event.
+pub(super) fn status_changed(id: &TerminalId, status: &AgentStatus, host: &dyn Host, records: &dyn Records) {
+    records.set_status(id, status);
+    host.publish(&EventBody::Status {
+        terminal: id.clone(),
+        status: serde_json::to_value(status::view(status)).unwrap_or_default(),
+    });
+}
+
+impl Sink for Report {
+    fn input_rejected(&self, rejected: InputRejected) {
+        self.host.publish(&EventBody::InputRejected(rejected));
+    }
+
+    /// The exit is on disk before it is announced (AC-PERSIST-15), and the announcement carries the record's
+    /// stored state. A failed early resume attempt is `backoff` (or `stopped{resume_failed}`) with its retry count
+    /// instead; any other end clears the retry count. The
+    /// record's status ends before the exit is announced, so once the info holds the exit this sink touches the
+    /// record no more (a resume may then replace the terminal); the retry is scheduled after that, only once the
+    /// record holds it, and only for this launch (never for its replacement).
+    fn exited(&self, terminal: &TerminalId, exit: Exit) {
+        // Classified before the live count drops: a failed attempt is pending work from the same moment on.
+        let (prev, failed) = match &self.watch {
+            Some(watch) => {
+                let prev = self
+                    .records
+                    .terminals()
+                    .into_iter()
+                    .find(|rec| rec.id == *terminal)
+                    .and_then(|rec| rec.retry);
+                let failed = watch.exited(terminal, (exit.code, exit.signal), prev.as_ref());
+                (prev, failed)
+            }
+            None => (None, None),
+        };
+        let retry = failed.as_ref().map(|(retry, _)| retry);
+        let live = self.running.fetch_sub(1, Ordering::AcqRel).saturating_sub(1);
+        self.host.set_live(live);
+        // Whether the record took this end (a user stop or a newer start keeps its own).
+        let mut took = false;
+        let ended = if retry.is_none() && prev.is_none() {
+            self.records.end(terminal, TermState::Exited { code: exit.code })
+        } else {
+            self.records.update(terminal, &mut |rec| {
+                took = rec.state == TermState::Running;
+                if took {
+                    rec.state = retry.map_or(TermState::Exited { code: exit.code }, resume::retry::state);
+                    rec.retry = retry.cloned();
+                }
+            })
+        };
+        if let Err(err) = &ended {
+            tracing::error!(%terminal, error = %err.message, "cannot record the exit");
+        }
+        self.status(terminal, Event::Exited);
+        // What the record holds now: this end, or the user stop that kept its own.
+        let stored = self.records.terminals().into_iter().find(|rec| rec.id == *terminal);
+        {
+            let mut info = lock(&self.info);
+            info.exit = Some(exit);
+            info.state = stored.map(|rec| rec.state);
+            if !info.removed {
+                self.host.publish(&upsert(&record(terminal, &info, &self.facts)));
+            }
+        }
+        if let (Some(watch), Some((retry, launch))) = (&self.watch, &failed) {
+            // Not recorded as a failed attempt (a user stop came first): nothing is retried in this run.
+            watch.settle(terminal, *launch, (took && ended.is_ok()).then_some(retry));
+        }
+    }
+
+    fn event(&self, terminal: &TerminalId, event: VtEvent) {
+        match event {
+            VtEvent::Title(title) => self.update(terminal, |info| info.vt_title = title),
+            VtEvent::Cwd(cwd) => {
+                self.records.set_cwd(terminal, &cwd);
+                self.update(terminal, |info| info.cwd = cwd);
+            }
+            VtEvent::Notify(notify) => self.host.publish(&EventBody::Notify(notify)),
+            VtEvent::Activity => {
+                lock(&self.info).last_active_ms = self.host.wall_ms();
+                if let Some(watch) = &self.watch {
+                    watch.output(terminal);
+                }
+                self.host.publish(&EventBody::Activity {
+                    terminal: terminal.clone(),
+                });
+            }
+            // A finished command may have changed the worktree's git status (M2.G5).
+            VtEvent::Mark(Mark::CommandEnd { .. }) => self.records.command_finished(terminal),
+            VtEvent::Mark(Mark::PromptStart) => self.status(terminal, Event::PromptStart),
+            VtEvent::Status(report) => self.status(terminal, Event::Report(status::Report::from_vt(&report))),
+            VtEvent::Mark(_) => {}
+        }
+    }
+
+    fn flush_at(&self, _terminal: &TerminalId, at: Instant) {
+        lock(&self.info).flush = Some(at);
+        self.host.flush_at(self.key, at);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_returned_prompt_ends_the_hand_typed_agent_even_with_a_retained_result() {
+        // AC-AGENT-21: the retained `app` of a finished result must not keep `agent send` pointed at the shell.
+        assert_eq!(
+            shell_harness(Event::PromptStart, Some("claude-code"), Some("claude")),
+            None
+        );
+        assert_eq!(
+            shell_harness(Event::Seen, Some("claude-code"), None),
+            None,
+            "a stale app never revives the harness"
+        );
+        assert_eq!(
+            shell_harness(Event::Seen, Some("claude-code"), Some("claude")).as_deref(),
+            Some("claude")
+        );
+    }
+}

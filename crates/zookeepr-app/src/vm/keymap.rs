@@ -6,6 +6,10 @@
 //! `Ctrl+Tab`/`Ctrl+Shift+Tab` may be global, plus the zoom chords [`ZOOM_CHORDS`] (the D29 exception); every
 //! other chord belongs to the terminal (D29).
 //!
+//! Layout rule (PLAN §Keybindings): letters are matched by character and so are the zoom chords, while
+//! `Ctrl+Shift+` a digit or punctuation key names the key at that place on a US keyboard, whatever the active layout
+//! prints on it ([`POSITIONAL`], [`KeyLayout`]).
+//!
 //! [`dispatch`] is the one root matcher: palette → global → focused list → terminal.
 
 use std::{collections::BTreeMap, fmt};
@@ -52,6 +56,9 @@ const NAMED: [(&str, Key); 15] = [
     ("insert", Key::Insert),
 ];
 
+/// Keypad operators as GPUI names them on Linux, and the character each types.
+const KEYPAD: [(&str, char); 4] = [("add", '+'), ("subtract", '-'), ("multiply", '*'), ("divide", '/')];
+
 /// Display names of [`NAMED`], in the same order.
 const LABELS: [&str; 15] = [
     "Tab",
@@ -87,6 +94,22 @@ impl Key {
         let digits = name.strip_prefix(['f', 'F'])?;
         let n: u8 = digits.parse().ok()?;
         (digits.len() <= 2 && (1..=24).contains(&n)).then_some(Key::F(n))
+    }
+
+    /// The key a platform key name stands for, `text` being what it typed: [`Key::parse`], a keypad operator
+    /// (`add`) as its character, or a key named by its keysym (Linux: `section` for German `Shift+3`) as the one
+    /// character it typed.
+    pub fn from_platform(name: &str, text: Option<&str>) -> Option<Key> {
+        if let Some((_, c)) = KEYPAD.iter().find(|(n, _)| *n == name) {
+            return Some(Key::Char(*c));
+        }
+        Key::parse(name).or_else(|| {
+            let mut chars = text?.chars();
+            match (chars.next(), chars.next()) {
+                (Some(c), None) => Key::parse(c.encode_utf8(&mut [0; 4])),
+                _ => None,
+            }
+        })
     }
 }
 
@@ -198,8 +221,9 @@ impl fmt::Display for Chord {
 }
 
 /// The zoom chords, app-global like in any app (D29 exception, user decision 2026-12-14): `Ctrl+=` and `Ctrl++`
-/// zoom in (`Ctrl++` is how `Ctrl+Shift+=` arrives: GPUI drops Shift from shifted symbols), `Ctrl+-` out and
-/// `Ctrl+0` reset. `[keys]` rebinds or unbinds them like any other chord.
+/// zoom in, `Ctrl+-` out and `Ctrl+0` reset. They are matched by character: GPUI reports the character a key types
+/// and drops Shift from a symbol, so `Ctrl++` is US `Ctrl+Shift+=`, the German `+` key and the keypad `+`, and German
+/// `Ctrl+=` is `Ctrl+Shift+0`. `[keys]` rebinds or unbinds them like any other chord.
 pub const ZOOM_CHORDS: [Chord; 4] = [
     Chord::ctrl(Key::Char('=')),
     Chord::ctrl(Key::Char('+')),
@@ -209,9 +233,15 @@ pub const ZOOM_CHORDS: [Chord; 4] = [
 
 /// The canonical default keymap (PLAN §Keybindings; ui-spec.toml `[keys]`): each action's chords, the first one
 /// shown on its palette row. Empty = palette only.
-pub const DEFAULT_KEYS: [(&str, &[&str]); 24] = [
+pub const DEFAULT_KEYS: [(&str, &[&str]); 30] = [
     ("palette.open", &["Ctrl+Shift+P"]),
     ("tab.new", &["Ctrl+Shift+T"]),
+    // Quick launch (user decision 2026-12-14): one chord per program, fixed whatever the chooser shows.
+    ("tab.new_shell", &["Ctrl+Shift+1"]),
+    ("tab.new_claude", &["Ctrl+Shift+2"]),
+    ("tab.new_codex", &["Ctrl+Shift+3"]),
+    ("tab.new_omp", &["Ctrl+Shift+4"]),
+    ("tab.new_pi", &["Ctrl+Shift+5"]),
     ("tab.close", &["Ctrl+Shift+W"]),
     ("tab.next", &["Ctrl+Tab"]),
     ("tab.prev", &["Ctrl+Shift+Tab"]),
@@ -228,6 +258,7 @@ pub const DEFAULT_KEYS: [(&str, &[&str]); 24] = [
     ("project.add", &[]),
     ("project.goto", &[]),
     ("tab.rename", &[]),
+    ("agent.next_blocked", &[]),
     ("tab.move_left", &[]),
     ("tab.move_right", &[]),
     ("config.reload", &[]),
@@ -238,6 +269,38 @@ pub const DEFAULT_KEYS: [(&str, &[&str]); 24] = [
 
 /// The config value that unbinds an action.
 pub const NONE: &str = "none";
+
+/// The US keyboard's digit and punctuation keys: `Ctrl+Shift+` one of them names the key at that place on the
+/// active layout, whatever it types there (PLAN §Keybindings, layout rule).
+pub const POSITIONAL: [char; 21] = [
+    '`', '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-', '=', '[', ']', '\\', ';', '\'', ',', '.', '/',
+];
+
+/// How `Ctrl+Shift+` each [`POSITIONAL`] key arrives on the active keyboard layout. GPUI reports the character a key
+/// types and drops Shift from a symbol, so `Ctrl+Shift+1` arrives as `Ctrl+!` on US and German, as `Ctrl+1` on
+/// French and `Ctrl+Shift+3` as `Ctrl+§` on German. `ui::actions::key_layout` fills it from the platform's keyboard
+/// mapper; the default (no keys) leaves every chord as written.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct KeyLayout {
+    arrivals: BTreeMap<char, Chord>,
+}
+
+impl KeyLayout {
+    /// `arrivals`: a [`POSITIONAL`] key and the chord `Ctrl+Shift+<key>` arrives as.
+    pub fn new(arrivals: impl IntoIterator<Item = (char, Chord)>) -> KeyLayout {
+        KeyLayout {
+            arrivals: arrivals.into_iter().collect(),
+        }
+    }
+
+    /// The chord `chord` arrives as: `Ctrl+Shift+<key>` as the layout delivers the key, anything else as written.
+    pub fn arrival(&self, chord: Chord) -> Chord {
+        match chord.key {
+            Key::Char(c) if chord == Chord::ctrl_shift(chord.key) => self.arrivals.get(&c).copied().unwrap_or(chord),
+            _ => chord,
+        }
+    }
+}
 
 /// A `[keys]` entry that was ignored or changed another binding.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -256,11 +319,14 @@ pub enum KeymapWarning {
     },
 }
 
-/// Chord ⇄ action bindings after applying `[keys]`.
+/// Chord ⇄ action bindings after applying `[keys]`, matched as the keys arrive on a [`KeyLayout`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Keymap {
     by_chord: BTreeMap<Chord, &'static str>,
     by_action: BTreeMap<&'static str, Chord>,
+    layout: KeyLayout,
+    /// `by_chord` by the chord each arrives as on `layout`.
+    arrived: BTreeMap<Chord, &'static str>,
 }
 
 impl Default for Keymap {
@@ -316,6 +382,8 @@ impl Keymap {
         let mut keymap = Keymap {
             by_chord: BTreeMap::new(),
             by_action: BTreeMap::new(),
+            layout: KeyLayout::default(),
+            arrived: BTreeMap::new(),
         };
         let defaults = wanted
             .keys()
@@ -337,12 +405,50 @@ impl Keymap {
                 }
             }
         }
+        keymap.arrived = keymap.by_chord.clone();
         (keymap, warnings)
     }
 
-    /// The action bound to `chord`.
+    /// The keymap matched as the keys arrive on `layout`. Where a positional chord arrives as another bound chord
+    /// (German `Ctrl+Shift+0` arrives as zoom in's `Ctrl+=`), the positional one wins and the other is reported.
+    pub fn with_layout(self, layout: KeyLayout) -> (Keymap, Vec<KeymapWarning>) {
+        let (moved, kept): (Vec<_>, Vec<_>) = self
+            .by_chord
+            .iter()
+            .map(|(&chord, &id)| (chord, layout.arrival(chord), id))
+            .partition(|(chord, arrival, _)| chord != arrival);
+        let mut arrived = BTreeMap::new();
+        let mut warnings = Vec::new();
+        for (chord, arrival, id) in moved.into_iter().chain(kept) {
+            match arrived.get(&arrival) {
+                Some(&kept) => warnings.push(KeymapWarning::Conflict {
+                    chord,
+                    kept,
+                    dropped: id,
+                }),
+                None => {
+                    arrived.insert(arrival, id);
+                }
+            }
+        }
+        (
+            Keymap {
+                layout,
+                arrived,
+                ..self
+            },
+            warnings,
+        )
+    }
+
+    /// The layout the keys are matched on.
+    pub fn layout(&self) -> &KeyLayout {
+        &self.layout
+    }
+
+    /// The action bound to the key that arrived as `chord`.
     pub fn action_for(&self, chord: Chord) -> Option<&'static str> {
-        self.by_chord.get(&chord).copied()
+        self.arrived.get(&chord).copied()
     }
 
     /// The (first) chord bound to `action`, shown on its palette row (AC-PAL-07).
@@ -463,314 +569,4 @@ pub fn dispatch(keymap: &Keymap, palette_open: bool, focus: Focus, chord: Chord)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn keys(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
-        pairs.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect()
-    }
-
-    fn c(text: &str) -> Chord {
-        Chord::parse(text).unwrap_or_else(|| panic!("chord {text}"))
-    }
-
-    #[test]
-    fn chord_parse_and_label_round_trip() {
-        for text in [
-            "Ctrl+Shift+P",
-            "Ctrl+Tab",
-            "Ctrl+Shift+Tab",
-            "Ctrl+Shift+]",
-            "Ctrl+Shift+[",
-            "Alt+1",
-            "Ctrl+Shift+-",
-            "Ctrl+Shift+Up",
-            "F5",
-            "F24",
-            "Escape",
-            "Shift+Tab",
-            "Ctrl+Shift+Alt+PageDown",
-        ] {
-            assert_eq!(c(text).to_string(), text);
-        }
-        assert_eq!(c("ctrl+shift+p"), c("Shift+Ctrl+P"));
-        assert_eq!(c("Esc"), Chord::bare(Key::Escape));
-        assert_eq!(c(" Ctrl+Shift+Y "), Chord::ctrl_shift(Key::Char('y')));
-        assert_eq!(
-            c("Ctrl++"),
-            Chord {
-                ctrl: true,
-                ..Chord::bare(Key::Char('+'))
-            }
-        );
-        // A key is neither whitespace (`Ctrl+ `, U+3000) nor a control char (U+0001), and `\t` is both.
-        for bad in [
-            "",
-            "Ctrl+",
-            "Hyper+P",
-            "Ctrl+Ctrl+P",
-            "F0",
-            "F25",
-            "F100",
-            "Fx",
-            "Ctrl+Shift+Bogus",
-            "\t",
-            "Ctrl+ ",
-            "Ctrl+\u{3000}",
-            "\u{1}",
-        ] {
-            assert_eq!(Chord::parse(bad), None, "{bad:?}");
-        }
-    }
-
-    #[test]
-    fn global_rule_is_d29() {
-        for g in [
-            "Ctrl+Shift+P",
-            "Ctrl+Tab",
-            "Ctrl+Shift+Tab",
-            "Ctrl+Shift+]",
-            "Ctrl+Shift+Up",
-            "Ctrl+Shift+1",
-        ] {
-            assert!(c(g).is_global(), "{g}");
-        }
-        for t in [
-            "Ctrl+P",
-            "Ctrl+C",
-            "Ctrl+1",
-            "Alt+F",
-            "Alt+1",
-            "Escape",
-            "Shift+Tab",
-            "F5",
-            "Ctrl+Shift+-",
-            "Ctrl+Alt+Tab",
-            "Ctrl+Shift+Alt+P",
-            "Shift+P",
-            "Tab",
-        ] {
-            assert!(!c(t).is_global(), "{t}");
-        }
-    }
-
-    #[test]
-    fn defaults_are_the_plan_table() {
-        let map = Keymap::defaults();
-        assert_eq!(map.action_for(c("Ctrl+Shift+P")), Some("palette.open"));
-        assert_eq!(map.action_for(c("Ctrl+Tab")), Some("tab.next"));
-        assert_eq!(map.action_for(c("Ctrl+Shift+Tab")), Some("tab.prev"));
-        assert_eq!(map.chord_for("worktree.next"), Some(c("Ctrl+Shift+]")));
-        assert_eq!(map.chord_for("project.add"), None);
-        assert_eq!(map.bindings().count(), 19);
-        assert_eq!(Keymap::default(), map);
-        for (chord, _) in map.bindings() {
-            assert!(chord.is_global(), "{chord}");
-        }
-    }
-
-    #[test]
-    fn zoom_chords_are_global_by_default() {
-        let map = Keymap::defaults();
-        for (chord, id) in [
-            ("Ctrl+=", "zoom.in"),
-            ("Ctrl++", "zoom.in"),
-            ("Ctrl+-", "zoom.out"),
-            ("Ctrl+0", "zoom.reset"),
-        ] {
-            assert!(c(chord).is_global(), "{chord}");
-            for focus in [Focus::Terminal, Focus::List, Focus::Field] {
-                assert_eq!(dispatch(&map, false, focus, c(chord)), Route::Global(id), "{chord}");
-            }
-        }
-        // The palette row shows the first of zoom.in's two chords.
-        assert_eq!(map.chord_for("zoom.in"), Some(c("Ctrl+=")));
-        assert_eq!(map.chord_for("zoom.out"), Some(c("Ctrl+-")));
-        assert_eq!(map.chord_for("zoom.reset"), Some(c("Ctrl+0")));
-        // Only those exact chords: with Shift or Alt, or another digit, D29 still gives them to the terminal.
-        for t in [
-            "Ctrl+Shift+-",
-            "Ctrl+_",
-            "Ctrl+Alt+=",
-            "Ctrl+Alt+0",
-            "Ctrl+1",
-            "Ctrl+9",
-            "Alt+-",
-            "Shift+=",
-            "-",
-            "=",
-            "0",
-        ] {
-            assert!(!c(t).is_global(), "{t}");
-            assert_eq!(dispatch(&map, false, Focus::Terminal, c(t)), Route::Terminal, "{t}");
-        }
-    }
-
-    #[test]
-    fn zoom_chords_rebind_and_unbind() {
-        // "none" gives Ctrl+- back to the terminal; a rebind moves both of zoom.in's chords.
-        let (map, warnings) = Keymap::from_config(&keys(&[("zoom.out", "none"), ("zoom.in", "Ctrl+Shift+=")]), []);
-        assert!(warnings.is_empty(), "{warnings:?}");
-        for freed in ["Ctrl+-", "Ctrl+=", "Ctrl++"] {
-            assert_eq!(
-                dispatch(&map, false, Focus::Terminal, c(freed)),
-                Route::Terminal,
-                "{freed}"
-            );
-        }
-        assert_eq!(
-            dispatch(&map, false, Focus::Terminal, c("Ctrl+Shift+=")),
-            Route::Global("zoom.in")
-        );
-        assert_eq!(map.chord_for("zoom.out"), None);
-        assert_eq!(map.action_for(c("Ctrl+0")), Some("zoom.reset"));
-
-        // A zoom chord is global for any action; the user binding wins.
-        let (map, warnings) = Keymap::from_config(&keys(&[("tab.new", "Ctrl+0")]), []);
-        assert_eq!(map.action_for(c("Ctrl+0")), Some("tab.new"));
-        assert_eq!(map.chord_for("zoom.reset"), None);
-        assert_eq!(
-            warnings,
-            vec![KeymapWarning::Conflict {
-                chord: c("Ctrl+0"),
-                kept: "tab.new",
-                dropped: "zoom.reset"
-            }]
-        );
-        // Losing one of two chords keeps the other.
-        let (map, warnings) = Keymap::from_config(&keys(&[("tab.new", "Ctrl++")]), []);
-        assert_eq!(warnings.len(), 1, "{warnings:?}");
-        assert_eq!(map.chord_for("zoom.in"), Some(c("Ctrl+=")));
-        assert_eq!(map.action_for(c("Ctrl+=")), Some("zoom.in"));
-        assert_eq!(map.action_for(c("Ctrl++")), Some("tab.new"));
-        let (map, _) = Keymap::from_config(&keys(&[("tab.new", "Ctrl+=")]), []);
-        assert_eq!(map.chord_for("zoom.in"), Some(c("Ctrl++")));
-    }
-
-    #[test]
-    fn rebind_none_and_collisions() {
-        let known = ["palette.open", "worktree.rename"];
-        // Harness collision (Pi on Linux): move the palette off Ctrl+Shift+P, unbind Go to session.
-        let (map, warnings) = Keymap::from_config(
-            &keys(&[("palette.open", "Ctrl+Shift+K"), ("session.goto", "none")]),
-            known,
-        );
-        assert!(warnings.is_empty(), "{warnings:?}");
-        assert_eq!(map.action_for(c("Ctrl+Shift+K")), Some("palette.open"));
-        assert_eq!(map.action_for(c("Ctrl+Shift+P")), None);
-        assert_eq!(map.action_for(c("Ctrl+Shift+O")), None);
-        assert_eq!(map.chord_for("session.goto"), None);
-        assert_eq!(
-            dispatch(&map, false, Focus::Terminal, c("Ctrl+Shift+P")),
-            Route::Terminal
-        );
-
-        // A palette-only action gains a chord; "NONE" is case-insensitive.
-        let (map, warnings) = Keymap::from_config(
-            &keys(&[("worktree.rename", "Ctrl+Shift+Y"), ("tab.new", " NONE ")]),
-            known,
-        );
-        assert!(warnings.is_empty());
-        assert_eq!(map.chord_for("worktree.rename"), Some(c("Ctrl+Shift+Y")));
-        assert_eq!(map.chord_for("tab.new"), None);
-
-        // A user binding takes a default chord; the displaced action is unbound and reported.
-        let (map, warnings) = Keymap::from_config(&keys(&[("worktree.rename", "Ctrl+Shift+N")]), known);
-        assert_eq!(map.action_for(c("Ctrl+Shift+N")), Some("worktree.rename"));
-        assert_eq!(map.chord_for("worktree.create"), None);
-        assert_eq!(
-            warnings,
-            vec![KeymapWarning::Conflict {
-                chord: c("Ctrl+Shift+N"),
-                kept: "worktree.rename",
-                dropped: "worktree.create"
-            }]
-        );
-
-        // Bad entries are reported and leave the default in force.
-        let (map, warnings) = Keymap::from_config(
-            &keys(&[
-                ("bogus.action", "Ctrl+Shift+Q"),
-                ("tab.close", "Ctrl+W"),
-                ("tab.new", "Ctrl+Shift+Nope"),
-            ]),
-            known,
-        );
-        assert_eq!(map, Keymap::defaults());
-        assert_eq!(
-            warnings,
-            vec![
-                KeymapWarning::UnknownAction("bogus.action".into()),
-                KeymapWarning::NotGlobal {
-                    action: "tab.close".into(),
-                    chord: c("Ctrl+W")
-                },
-                KeymapWarning::BadChord {
-                    action: "tab.new".into(),
-                    value: "Ctrl+Shift+Nope".into()
-                },
-            ]
-        );
-    }
-
-    #[test]
-    fn dispatch_order() {
-        let map = Keymap::defaults();
-        let up = Chord::bare(Key::Up);
-        // Palette first for its four keys, in any focus.
-        for focus in [Focus::Terminal, Focus::List, Focus::Field] {
-            assert_eq!(dispatch(&map, true, focus, up), Route::Palette(PaletteKey::Up));
-            assert_eq!(dispatch(&map, true, focus, c("Down")), Route::Palette(PaletteKey::Down));
-            assert_eq!(
-                dispatch(&map, true, focus, c("Enter")),
-                Route::Palette(PaletteKey::Enter)
-            );
-            assert_eq!(
-                dispatch(&map, true, focus, c("Escape")),
-                Route::Palette(PaletteKey::Escape)
-            );
-            assert_eq!(
-                dispatch(&map, true, focus, c("Ctrl+Shift+N")),
-                Route::Global("worktree.create")
-            );
-            assert_eq!(dispatch(&map, true, focus, c("W")), Route::PaletteQuery);
-            assert_eq!(dispatch(&map, true, focus, c("Shift+Up")), Route::PaletteQuery);
-            assert_eq!(
-                dispatch(&map, false, focus, c("Ctrl+Shift+P")),
-                Route::Global("palette.open")
-            );
-        }
-        // Then the focused list.
-        let list = |k: &str| dispatch(&map, false, Focus::List, c(k));
-        assert_eq!(list("Up"), Route::List(ListKey::Up));
-        assert_eq!(list("Down"), Route::List(ListKey::Down));
-        assert_eq!(list("Left"), Route::List(ListKey::Left));
-        assert_eq!(list("Right"), Route::List(ListKey::Right));
-        assert_eq!(list("Enter"), Route::List(ListKey::Activate));
-        assert_eq!(list("Escape"), Route::List(ListKey::Leave));
-        assert_eq!(list("["), Route::List(ListKey::EnvPrev));
-        assert_eq!(list("]"), Route::List(ListKey::EnvNext));
-        assert_eq!(list("Delete"), Route::List(ListKey::Remove));
-        assert_eq!(list("Ctrl+Shift+Up"), Route::List(ListKey::ReorderUp));
-        assert_eq!(list("Ctrl+Shift+Down"), Route::List(ListKey::ReorderDown));
-        assert_eq!(list("Shift+Up"), Route::Ignore);
-        assert_eq!(list("Ctrl+Up"), Route::Ignore);
-        assert_eq!(list("Ctrl+Shift+Left"), Route::Ignore);
-        assert_eq!(list("X"), Route::Ignore);
-        assert_eq!(dispatch(&map, false, Focus::Field, c("X")), Route::Field);
-        // Then the terminal: AC-KEY-03 chords trigger no app action.
-        for k in [
-            "Ctrl+C",
-            "Ctrl+P",
-            "Alt+1",
-            "Alt+F",
-            "Escape",
-            "Shift+Tab",
-            "F5",
-            "Ctrl+Shift+-",
-            "Up",
-        ] {
-            assert_eq!(dispatch(&map, false, Focus::Terminal, c(k)), Route::Terminal, "{k}");
-        }
-    }
-}
+mod tests;

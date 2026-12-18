@@ -19,7 +19,7 @@ use zookeepr_app::ui::root::RootView;
 use zookeepr_app::ui::window::AppConfig;
 use zookeepr_app::vm::config::{ConfigFs, ConfigPaths, Stamp};
 use zookeepr_app::vm::conn_state::Phase;
-use zookeepr_app::vm::keymap::{Chord, Key};
+use zookeepr_app::vm::keymap::{Chord, Key, KeyLayout};
 use zookeepr_app::vm::palette::Mode;
 use zookeepr_app::vm::rail::{Distro, EnvState, NativeOs};
 use zookeepr_app::vm::ui_state::UiState;
@@ -64,7 +64,12 @@ fn tabs(app: &mut App) -> Vec<String> {
 
 /// The open text step's field text.
 fn prompt_text(app: &mut App) -> Option<String> {
-    app.read(|r, cx| r.prompt().map(|p| p.read(cx).prompt().text().to_owned()))
+    app.read(|r, cx| {
+        r.palette()
+            .map(|p| p.read(cx).palette())
+            .filter(|p| p.mode().path().is_some())
+            .map(|p| p.query().to_owned())
+    })
 }
 
 /// AC-TABS-23 through the root: `tab.rename` opens the text step over the visible tab's title, selected; typing
@@ -117,6 +122,25 @@ fn ac_tabs_23_rename_through_the_root() {
     assert_eq!(info(&mut app, &id).map(|t| t.title).as_deref(), Some("build"));
 }
 
+/// Quick launch (AC-TABS-25, user decision 2026-12-14) against a real core: `Ctrl+Shift+1` opens a shell tab with
+/// no palette step, as written and as it arrives on US (`Ctrl+!`) and French (`Ctrl+1`) layouts.
+#[test]
+fn ac_tabs_25_ctrl_shift_1_opens_a_shell() {
+    let mut home = Home::new();
+    let mut app = App::open(&home);
+    app.connected(&mut home);
+    app.new_tab_by_and_run("ctrl-shift-1", "echo one", "one");
+    assert!(app.read(|r, _| r.palette().is_none()), "no palette step");
+    let root = app.root.clone();
+    for (key, run, marker) in [('!', "echo two", "two"), ('1', "echo three", "three")] {
+        let layout = KeyLayout::new([('1', Chord::ctrl(Key::Char(key)))]);
+        let set = |cx: &mut gpui::App| root.update(cx, |r, cx| r.set_key_layout(layout, cx));
+        app.driver.cx.update(set);
+        app.new_tab_by_and_run(&format!("ctrl-{key}"), run, marker);
+    }
+    assert_eq!(tabs(&mut app).len(), 3);
+}
+
 /// AC-TABS-24 through the root: Move tab right at the last tab does nothing; Move tab left moves the visible tab,
 /// the order stays through later upserts and the daemon keeps it for the next app.
 #[test]
@@ -155,6 +179,225 @@ fn ac_tabs_24_move_through_the_root() {
     next.connected(&mut home);
     next.wait("both tabs", |a| tabs(a).len() == 2);
     assert_eq!(tabs(&mut next), moved);
+}
+
+/// What [`type_on_new_tab`] saw when it typed: the visible tab and whether it held input.
+type Typed = Rc<RefCell<Option<(String, bool)>>>;
+
+/// Types `command` and Enter from the root's notify that first shows a visible tab `shows` accepts (not one of
+/// `before`) with its view: within the effect cycle that opened it, so the keys always precede whatever the core
+/// answers next (the terminal, its attach, its paint).
+fn type_on_new_tab(app: &mut App, command: &'static str, shows: fn(&str) -> bool) -> (Typed, gpui::Subscription) {
+    let root = app.root.clone();
+    let window = app.driver.window;
+    let before = tabs(app);
+    let typed: Typed = Rc::default();
+    let seen = typed.clone();
+    let subscription = app.driver.cx.update(|cx| {
+        cx.observe(&root, move |root, cx| {
+            if seen.borrow().is_some() {
+                return;
+            }
+            let r = root.read(cx);
+            let Some((id, view)) = r
+                .active_tab()
+                .filter(|id| shows(id) && !before.iter().any(|b| b == id))
+                .and_then(|id| Some((id.to_owned(), r.terminal_view(id)?)))
+            else {
+                return;
+            };
+            *seen.borrow_mut() = Some((id, view.read(cx).input_held()));
+            cx.defer(move |cx| {
+                let keys = command.chars().map(|c| match c {
+                    ' ' => "space".to_owned(),
+                    c => format!("{c}->{c}"),
+                });
+                let _ = window.update(cx, |_, window, cx| {
+                    for key in keys.chain(["enter".to_owned()]) {
+                        let stroke = gpui::Keystroke::parse_with_os(&key, gpui::OperatingSystem::Linux)
+                            .map_err(|e| e.to_string());
+                        match stroke {
+                            Ok(stroke) => {
+                                window.dispatch_keystroke(stroke, cx);
+                            }
+                            Err(e) => panic!("{key}: {e}"),
+                        }
+                    }
+                });
+            });
+        })
+    });
+    (typed, subscription)
+}
+
+/// The mirror text of tab `id`.
+fn text_of(app: &mut App, id: &str) -> String {
+    app.read(|r, cx| r.terminal_view(id).and_then(|v| v.read(cx).text(200).ok()))
+        .unwrap_or_default()
+}
+
+/// AC-PROTO-23 for a new tab: keys typed the moment `tab.new`'s tab shows, while its attach is still on its way,
+/// wait for the attach's paint and then all arrive, in order.
+#[test]
+fn keys_typed_before_a_new_tabs_attach_all_arrive() {
+    let mut home = Home::new();
+    let mut app = App::open(&home);
+    app.connected(&mut home);
+    app.in_project();
+    let root = app.root.clone();
+    let (typed, _typist) = type_on_new_tab(&mut app, "echo early-bird", |_| true);
+    assert!(run(&mut app.driver, &root, "tab.new"));
+    app.wait("the new tab's output", |a| {
+        a.screen().is_some_and(|s| s.lines().any(|l| l.trim() == "early-bird"))
+    });
+    let typed = typed.borrow().clone();
+    assert!(
+        typed.is_some_and(|(_, held)| held),
+        "the keys were typed before the paint"
+    );
+}
+
+/// `Ctrl+Shift+T`, then `command` and Enter: each key one platform event (its effects applied, as between two key
+/// presses), with no frame drawn and nothing from the core handled in between, so every key precedes
+/// `terminal.new`'s answer.
+fn chord_then_command(app: &mut App, command: &str) {
+    let keys = std::iter::once("ctrl-shift-t".to_owned())
+        .chain(command.chars().map(|c| match c {
+            ' ' => "space".to_owned(),
+            c => format!("{c}->{c}"),
+        }))
+        .chain(["enter".to_owned()]);
+    let window = app.driver.window;
+    for key in keys {
+        let stroke =
+            gpui::Keystroke::parse_with_os(&key, gpui::OperatingSystem::Linux).unwrap_or_else(|e| panic!("{key}: {e}"));
+        app.driver
+            .cx
+            .update_window(window, |_, window, cx| {
+                window.dispatch_keystroke(stroke, cx);
+            })
+            .unwrap_or_else(|e| panic!("dispatch {key}: {e:#}"));
+    }
+}
+
+/// Runs `echo marker` in tab `id` (shown first) and returns its mirror text once `marker` shows: a shell takes its
+/// input in order, so anything typed into it before shows above.
+fn marker_text(app: &mut App, id: &str) -> String {
+    let id = id.to_owned();
+    app.wait("the tab", |a| a.read(|r, _| r.active_tab() == Some(id.as_str())));
+    app.driver.type_text("echo marker").keys("enter");
+    app.wait("the marker", |a| text_of(a, &id).lines().any(|l| l.trim() == "marker"));
+    text_of(app, &id)
+}
+
+/// Text the platform's input handler delivers right after a tab switch, before a frame draws the newly shown tab
+/// (AltGr, compose and IME commits, pastes): the handler is still the previous tab's view, which passes the text to
+/// the focused tab instead of typing it into the program left behind.
+#[test]
+fn text_from_the_previous_tabs_input_handler_reaches_the_switched_to_tab() {
+    let mut home = Home::new();
+    let mut app = App::open(&home);
+    app.connected(&mut home);
+    app.new_tab_and_run("echo first", "first");
+    let first = active(&mut app);
+    app.new_tab_and_run("echo second", "second");
+    let second = active(&mut app);
+    let stale = app
+        .read(|r, _| r.terminal_view(&second))
+        .expect("the second tab's view");
+    let (root, window) = (app.root.clone(), app.driver.window);
+    // The switch and the text in consecutive events, no frame in between: the last frame's input handler is the
+    // second tab's.
+    app.driver
+        .cx
+        .update_window(window, |_, window, cx| {
+            root.update(cx, |r, cx| r.run_action("tab.prev", window, cx))
+        })
+        .unwrap_or_else(|e| panic!("tab.prev: {e:#}"));
+    app.driver
+        .cx
+        .update_window(window, |_, window, cx| {
+            stale.update(cx, |v, cx| {
+                gpui::EntityInputHandler::replace_text_in_range(v, None, "echo via-ime", window, cx)
+            })
+        })
+        .unwrap_or_else(|e| panic!("text input: {e:#}"));
+    assert_eq!(active(&mut app), first);
+    app.driver.keys("enter");
+    app.wait("the text in the switched-to tab", |a| {
+        text_of(a, &first).lines().any(|l| l.trim() == "via-ime")
+    });
+    let root = app.root.clone();
+    assert!(run(&mut app.driver, &root, "tab.next"));
+    let text = marker_text(&mut app, &second);
+    assert!(!text.contains("via-ime"), "text reached the tab left behind: {text:?}");
+}
+
+/// A `terminal.new` the core refuses (the configured shell does not exist): the keys typed into the pending tab
+/// are dropped with it, never sent to the tab shown before, which shows again.
+#[test]
+fn keys_held_for_a_tab_that_never_starts_are_dropped() {
+    let mut home = Home::new();
+    let fs = MemFs::default();
+    fs.put("");
+    let mut app = App::open_with_config(&home, Some(config(&fs, Vec::new())));
+    app.connected(&mut home);
+    app.new_tab_and_run("echo in", "in");
+    let previous = active(&mut app);
+    // From now on the core starts a shell that is not there: `core.settings` goes out before the `terminal.new`
+    // on the same link, so the core refuses it.
+    let missing = home.root.join("no-such-shell");
+    let missing = missing.to_string_lossy().replace('\\', "\\\\");
+    fs.put(&format!("[shell]\nunix = \"{missing}\"\nwindows = \"{missing}.exe\"\n"));
+    let root = app.root.clone();
+    assert!(run(&mut app.driver, &root, "config.reload"));
+    chord_then_command(&mut app, "echo lost-keys");
+    let typed_into = app.read(|r, _| r.active_tab().map(str::to_owned));
+    assert!(
+        typed_into.as_deref().is_some_and(|id| id.starts_with("pending:")),
+        "the keys went to the pending tab: {typed_into:?}"
+    );
+    app.wait("the refused tab gone", |a| tabs(a) == [previous.clone()]);
+    let text = marker_text(&mut app, &previous);
+    assert!(
+        !text.contains("lost-keys"),
+        "held keys reached the previous tab: {text:?}"
+    );
+}
+
+/// Keys typed right after `Ctrl+Shift+T`, before `terminal.new` answered, go to the new tab (shown and focused at
+/// once as a pending tab) and never to the previous tab's program.
+#[test]
+fn keys_typed_right_after_the_new_tab_chord_reach_only_the_new_tab() {
+    let mut home = Home::new();
+    let mut app = App::open(&home);
+    app.connected(&mut home);
+    app.new_tab_and_run("echo first", "first");
+    let previous = active(&mut app);
+    chord_then_command(&mut app, "echo second-tab");
+    let typed_into = app.read(|r, _| r.active_tab().map(str::to_owned));
+    assert!(
+        typed_into.as_deref().is_some_and(|id| id.starts_with("pending:")),
+        "the keys went to the pending tab: {typed_into:?}"
+    );
+    app.wait("the new tab's output", |a| {
+        a.read(|r, _| {
+            r.active_tab()
+                .is_some_and(|id| id != previous && !id.starts_with("pending:"))
+        }) && a.screen().is_some_and(|s| s.lines().any(|l| l.trim() == "second-tab"))
+    });
+    assert_eq!(tabs(&mut app).len(), 2);
+    // The previous tab's shell takes input in order: once a later command's output shows, anything typed into it
+    // before would show above it.
+    let root = app.root.clone();
+    assert!(run(&mut app.driver, &root, "tab.prev"));
+    assert_eq!(active(&mut app), previous);
+    app.driver.type_text("echo marker").keys("enter");
+    app.wait("the previous tab's marker", |a| {
+        text_of(a, &previous).lines().any(|l| l.trim() == "marker")
+    });
+    let text = text_of(&mut app, &previous);
+    assert!(!text.contains("second-tab"), "keys reached the previous tab: {text:?}");
 }
 
 /// AC-STATE-16 through the root: exit 1 keeps the tab with `Exited with code N`, Restart and Close tab; Restart
@@ -220,14 +463,25 @@ fn m1_u22_tab_keeps_its_project_after_cd() {
     assert!(run(&mut app.driver, &root, "project.add"));
     app.driver.type_text(&project.to_string_lossy()).keys("enter");
     app.wait("the project", |a| {
-        a.read(|r, cx| r.projects().read(cx).list().selected().is_some())
+        a.read(|r, cx| r.projects().read(cx).tree().selected().is_some())
     });
     app.new_tab_and_run("echo in", "in");
     let id = active(&mut app);
-    app.driver
-        .type_text(r"cd /tmp && printf '\033]7;file://localhost/tmp\007'")
-        .keys("enter");
-    app.wait("the cwd report", |a| info(a, &id).is_some_and(|t| t.cwd == "/tmp"));
+    // Unix: `/bin/sh` has no integration, so the report is printed by hand. Windows: PowerShell's integration
+    // reports the new location itself (OSC 9;9).
+    #[cfg(unix)]
+    let (command, elsewhere) = (
+        r"cd /tmp && printf '\033]7;file://localhost/tmp\007'".to_owned(),
+        "/tmp".to_owned(),
+    );
+    #[cfg(windows)]
+    let (command, elsewhere) = {
+        let dir = home.root.join("elsewhere");
+        std::fs::create_dir_all(&dir).expect("elsewhere");
+        (format!("cd '{}'", dir.display()), dir.display().to_string())
+    };
+    app.driver.type_text(&command).keys("enter");
+    app.wait("the cwd report", |a| info(a, &id).is_some_and(|t| t.cwd == elsewhere));
     app.driver.capture();
     assert_eq!(tabs(&mut app), [id], "the tab stays in its project");
 }
@@ -301,14 +555,31 @@ fn config(fs: &MemFs, distros: Vec<Distro>) -> AppConfig {
 /// A `core connect` stand-in that never answers (the attempt stays `Starting`); with `marker`, it creates that
 /// file first, so a test sees whether the app ever started it.
 fn silent(label: &str, marker: Option<&Path>) -> Launch {
-    let mut args = vec!["-c".into(), r#"[ -n "$0" ] && touch "$0"; exec cat >/dev/null"#.into()];
-    args.push(marker.map_or_else(Default::default, |m| m.as_os_str().to_owned()));
+    #[cfg(unix)]
+    let (program, args) = {
+        let mut args = vec!["-c".into(), r#"[ -n "$0" ] && touch "$0"; exec cat >/dev/null"#.into()];
+        args.push(marker.map_or_else(Default::default, |m| m.as_os_str().to_owned()));
+        ("/bin/sh", args)
+    };
+    // `cmd /c` takes the rest of its line as one command; `more > nul` swallows stdin until EOF.
+    #[cfg(windows)]
+    let (program, args) = {
+        let touch = marker
+            .map(|m| format!("type nul > {} & ", m.display()))
+            .unwrap_or_default();
+        (
+            "cmd",
+            vec!["/d".into(), "/c".into(), format!("{touch}more > nul").into()],
+        )
+    };
     Launch {
         label: label.into(),
-        program: "/bin/sh".into(),
+        program: program.into(),
         args,
         env: Vec::new(),
         clear_env: false,
+        deploy: None,
+        zookeepr: None,
     }
 }
 
@@ -348,20 +619,20 @@ fn ac_state_06_07_stopped_distro_notice_through_the_root() {
         "s-wsl-stopped",
         "interact",
         || {
-            let dir = std::env::temp_dir().join(format!("zkroot-{}", std::process::id()));
-            std::fs::create_dir_all(&dir).expect("temp dir");
+            let dir = crate::harness::test_home(true);
             let marker: PathBuf = dir.join("arch-started");
-            let _ = std::fs::remove_file(&marker);
             let fs = MemFs::default();
             fs.put("");
             let distros = vec![
                 Distro {
                     name: "Ubuntu".into(),
                     state: EnvState::Connected,
+                    guid: None,
                 },
                 Distro {
                     name: "Arch".into(),
                     state: EnvState::Stopped,
+                    guid: None,
                 },
             ];
             let (mut driver, root) = open_root("s-wsl-stopped", config(&fs, distros));
@@ -458,8 +729,44 @@ fn panel_visible(driver: &mut Driver, root: &Entity<RootView>) -> bool {
     driver.cx.update(|cx| root.read(cx).ui_state().panel.visible)
 }
 
+/// AC-TYPE-10, AC-STATE-26 through the root: `[terminal] font_size` and `line_height` set the terminal cell at
+/// start (8 × 17 at the defaults) and a reload applies new values without a restart (`s-line-height`: 1.2 → 20 px).
+#[test]
+fn ac_type_10_terminal_font_follows_config_and_reload() {
+    case(
+        "ac_type_10_terminal_font_follows_config_and_reload",
+        Some("AC-TYPE-10"),
+        "s-line-height",
+        "interact",
+        || {
+            let fs = MemFs::default();
+            fs.put("");
+            let (mut driver, root) = open_root("s-line-height", config(&fs, Vec::new()));
+            let cell = |driver: &mut Driver| driver.cx.update(|cx| root.read(cx).terminal_cell());
+            assert_eq!(cell(&mut driver), Some((8, 17)));
+            fs.put("[terminal]\nline_height = 1.2\n");
+            assert!(run(&mut driver, &root, "config.reload"));
+            assert_eq!(cell(&mut driver), Some((8, 20)));
+            fs.put("[terminal]\nfont_size = 16\nline_height = 9.0\n");
+            assert!(run(&mut driver, &root, "config.reload"));
+            assert_eq!(
+                cell(&mut driver),
+                Some((10, 42)),
+                "16 px: 21 px natural, × 2.0 (clamped)"
+            );
+            fs.put("[terminal]\nline_height = nan\n");
+            assert!(run(&mut driver, &root, "config.reload"));
+            assert_eq!(
+                cell(&mut driver),
+                Some((10, 42)),
+                "an invalid file keeps the previous font"
+            );
+        },
+    );
+}
+
 /// AC-PAL-07, AC-STATE-26 through the root: `[keys]` binds `sidebar.toggle` to `Ctrl+Shift+Y` and unbinds
-/// `tab.new`; the palette shows that, the chord runs the action, and `config.reload` applies a new binding.
+/// `worktree.next`; the palette shows that, the chord runs the action, and `config.reload` applies a new binding.
 #[test]
 fn ac_pal_07_keys_bind_and_reload_through_the_root() {
     case(
@@ -469,11 +776,11 @@ fn ac_pal_07_keys_bind_and_reload_through_the_root() {
         "interact",
         || {
             let fs = MemFs::default();
-            fs.put("[keys]\n\"sidebar.toggle\" = \"Ctrl+Shift+Y\"\n\"tab.new\" = \"none\"\n");
+            fs.put("[keys]\n\"sidebar.toggle\" = \"Ctrl+Shift+Y\"\n\"worktree.next\" = \"none\"\n");
             let (mut driver, root) = open_root("s-palette-empty", config(&fs, Vec::new()));
             driver.keys("ctrl-shift-p");
             assert_eq!(chord_of(&mut driver, &root, "Toggle panel"), Some(Some(chord("y"))));
-            assert_eq!(chord_of(&mut driver, &root, "New tab…"), Some(None));
+            assert_eq!(chord_of(&mut driver, &root, "Next worktree"), Some(None));
             driver.keys("escape");
             let shown = panel_visible(&mut driver, &root);
             driver.keys("ctrl-shift-y");
@@ -492,7 +799,7 @@ fn ac_pal_07_keys_bind_and_reload_through_the_root() {
             driver.keys("ctrl-shift-p");
             assert_eq!(chord_of(&mut driver, &root, "Toggle panel"), Some(Some(chord("u"))));
             assert!(
-                chord_of(&mut driver, &root, "New tab…").is_some_and(|c| c.is_some()),
+                chord_of(&mut driver, &root, "Next worktree").is_some_and(|c| c.is_some()),
                 "default again"
             );
         },

@@ -24,6 +24,16 @@ pub const EXIT_TRANSPORT: i32 = 3;
 /// The id of the CLI's one request on its connection.
 pub const REQUEST_ID: u64 = 1;
 
+/// `test-hooks` builds: a method deadline in milliseconds replacing the per-method one (AC-CLI-07 runs a long
+/// operation past it without waiting 900 s).
+pub const DEADLINE_HOOK: &str = "ZOOKEEPR_TEST_CLI_DEADLINE_MS";
+
+/// The deadline a [`DEADLINE_HOOK`] value sets: a valid millisecond count, else `deadline`.
+pub fn deadline_override(hook: Option<&str>, deadline: Duration) -> Duration {
+    hook.and_then(|ms| ms.trim().parse().ok())
+        .map_or(deadline, Duration::from_millis)
+}
+
 /// Whether an error is about reaching the daemon rather than the command itself.
 pub fn is_transport(code: ErrorCode) -> bool {
     matches!(
@@ -93,6 +103,30 @@ fn closed(message: impl Into<String>) -> ErrorBody {
 
 /// What the connection's reader thread passes on: a stream-0 message, or why the connection ended.
 pub type Inbound = Result<DaemonMsg, String>;
+
+/// What the CLI does with the first thing its connection's reader passed on, `got` (or the deadline passing
+/// first), the request not yet sent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Opening {
+    /// The core answered the `hello` (`welcome` or `refused`, which still answers the request): send it now, on
+    /// this connection only, so a core that dies afterwards cannot have it run twice.
+    Send,
+    /// The core closed before sending a byte: connect again and send only `hello` again.
+    Relaunch,
+    Unavailable(String),
+    TimedOut,
+}
+
+/// The [`Opening`] step for `got`, `answered` when the core had sent a byte, `elapsed` since the first connect.
+pub fn opening(got: Result<Inbound, RecvTimeoutError>, answered: bool, elapsed: Duration) -> Opening {
+    match got {
+        Ok(Ok(_)) => Opening::Send,
+        Ok(Err(_)) if !answered && crate::ipc::launch::policy::relaunches(elapsed) => Opening::Relaunch,
+        Ok(Err(why)) => Opening::Unavailable(why),
+        Err(RecvTimeoutError::Timeout) => Opening::TimedOut,
+        Err(RecvTimeoutError::Disconnected) => Opening::Unavailable("the core closed the connection".to_owned()),
+    }
+}
 
 /// Waits for the final reply to request [`REQUEST_ID`]: skips the handshake answer and events, remembers a long
 /// operation's op id, and gives up with `timeout` once `deadline` has passed since `start`.

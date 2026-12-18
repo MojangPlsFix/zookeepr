@@ -2,7 +2,7 @@
 
 D25 ledger. Each patched crate is a full copy of the crates.io release under `vendor/<crate>-<version>/`. It is wired in with `[patch.crates-io]`, and its diff against the published source is in `vendor/<crate>-<version>.diff`.
 
-The workspace root `Cargo.toml` and the M0.S3 spike (`spikes/s3-gpui/Cargo.toml`) both apply these patches through `[patch.crates-io]`. S3's Linux half passed with these fixes (user signed off 2026-12-14, D25a). The copies live in `vendor/`, the location PLAN's tree reserves.
+The workspace root `Cargo.toml` applies these patches through `[patch.crates-io]`; the M0.S3 spike (`spikes/s3-gpui/Cargo.toml`) applies the first two. S3's Linux half passed with these fixes (user signed off 2026-12-14, D25a). The copies live in `vendor/`, the location PLAN's tree reserves.
 
 Measurements are in `docs/spikes/b-gpui.md` ("Fallback rerun").
 
@@ -60,3 +60,114 @@ Compared with Zed PR #67766, this patch parks after 1 tick without demand instea
 **Effect.** WSLg X11 idle unfocused (3 × 60 s) went from 163.3/s (64.1/s without Dozen) to 0.10–0.15/s with the sampler included. Full redraw still runs at vsync: 60.0 fps mean, 58.3 p5. Tray mode and window reopen behave as before.
 
 **Drop when.** A `gpui_platform_linux` release has a demand-driven X11 refresh loop (Zed #67766 or equivalent), and D25's exact pin moves to that release.
+
+## gpui_platform_windows 0.3.0: idle redraws, GPU device latency, bundled fallback fonts, embedded-fonts text system
+
+| | |
+|---|---|
+| Upstream | `gpui_platform_windows` 0.3.0 (crates.io, checksum `95287a8a84146797f782a341fabb59650cb433cb24c5b02711406c3a5b30b700`), a dependency of the pinned `gpui_platform =0.3.0` |
+| Copy / diff | `vendor/gpui_platform_windows-0.3.0/` / `vendor/gpui_platform_windows-0.3.0.diff` (+422 / −75 in `src/{platform,vsync,window,events,direct_manipulation,direct_write,gpui_platform_windows}.rs` and `Cargo.toml`; four independent fixes, below) |
+| Upstream | No released fix for any of the four. (1) Same design as https://github.com/zed-industries/zed/pull/66796 (closed unmerged as a stale draft) and https://github.com/zed-industries/zed/pull/63182 (closed; "internal plans to refactor this"). (3) Same fix as https://github.com/zed-industries/zed/pull/66177 (open) and https://github.com/zed-industries/zed/pull/67787 (closed unmerged). (2) and (4) No upstream equivalent found |
+
+Measurements are in `docs/perf.md` §Windows, "Windows S3 fixes".
+
+### 1. Demand-driven vsync thread (`platform.rs`, `vsync.rs`, `window.rs`, `events.rs`, `direct_manipulation.rs`)
+
+**Why.** The `VSyncProvider` thread (`platform.rs` `begin_vsync_thread`) calls `DwmFlush` and `RedrawWindow(RDW_INVALIDATE)` on every window on every vblank. Each idle window therefore takes a `WM_PAINT` and a GPUI frame request per refresh. On the dev box's 74 Hz and 239 Hz monitors that measured 776 app wakeups/s, and 723/s on WARP, against ≤ 1/s. GPUI already has the hooks for demand-driven platforms (`PlatformWindow::schedule_frame`, `frame_waker`); Windows implemented neither.
+
+**Diff.**
+- `vsync.rs`:
+  - `FrameWake` holds the current vsync thread's handle.
+  - `FrameRequest` is one window's `wanted` flag plus the wake. `request()` sets the flag and unparks the thread on a false→true transition; `take()` consumes it.
+- `platform.rs`:
+  - The vsync loop parks while no tracked window wants a frame. It then waits for the vblank as before and invalidates only the windows whose request it takes.
+  - Presentability polling and the device-lost check run only while frames are requested.
+  - `detach_gpu` wakes the thread so it sees `stop`.
+  - The thread handle is published after spawn, followed by one wake.
+  - A new window wakes the thread once it is tracked, because GPUI asks for the first frame while the window is still being created.
+- `window.rs`:
+  - `schedule_frame` and `frame_waker` call `FrameRequest::request`.
+  - A failed `draw` (for example a lost device) requests a frame, so the device check runs.
+- `events.rs` and `direct_manipulation.rs` request frames on the paths that relied on the per-vblank invalidation:
+  - a draw deferred by `DrawCoordinator`;
+  - restoring a minimized window, and every `WM_SIZE` (this also covers a failed swap-chain resize);
+  - a Direct Manipulation contact, and every frame while its viewport is `RUNNING` or `INERTIA`.
+- OS-initiated `WM_PAINT`, the size/move-loop timer and `WM_GPUI_FORCE_UPDATE_WINDOW` call `draw_window` directly, as before.
+
+**Known difference.** A window that becomes cloaked or uncloaked while no frame is requested, for example on a virtual-desktop switch, reports its visibility change at the next requested frame, not at the next vblank.
+
+### 2. GPU device created on a thread for an explicit windowed start (`platform.rs`)
+
+**Why.** `connect_initially` → `attach_gpu` creates the D3D11 device synchronously in `Application::run`. On the RTX 5080, `D3D11CreateDevice` alone takes 240–250 ms (about 200 ms for each further device). The first frame therefore paid it after all of the app's own startup work: 518 ms p95 against < 300 ms.
+
+**Diff.**
+- `set_initial_windowing(Windowed(env))` on a platform that can show windows starts `GraphicsSession::new` on a `GpuDeviceInit` thread.
+- `Headless`, or no call at all, keeps upstream behaviour.
+- `connect_initially` leaves that device pending. `is_windowed` counts a pending device, and `detach_gpu` drops it.
+- The first `open_window` creates and shows the window without a renderer. Such a window keeps its redirection bitmap (no `WS_EX_NOREDIRECTIONBITMAP`), so `UpdateWindow` paints it black with the class brush right away. Only then does `open_window` wait for the device (`ensure_gpu` → `attach_session`, which starts the vsync thread) and call `WindowsWindowInner::attach_renderer`, which sizes the renderer to the client area.
+- `WindowsWindowState::renderer` is an `Option`; the window's renderer uses guard the `None` that can exist only during `open_window`. DirectComposition content presents over the black redirection surface: checked by screen capture, black until the first frame and then the UI.
+- A thread panic or a creation error fails `open_window`, as a failed device used to fail startup.
+- The app (`ui/window.rs`) creates GPUI with `with_windowing(Windowed(GraphicalEnvironment::detect()))` right after taking `app.lock`, before its own startup work. A tray-only start uses `Headless` and never creates a device.
+
+### 3. Fallback fonts from the app's font collection (`direct_write.rs`)
+
+**Why.** `generate_font_fallbacks` looked up `Font::fallbacks` families only in the system font collection and passed no collection to `IDWriteFontFallbackBuilder::AddMapping`. A family registered with `add_fonts` (the bundled Symbols Nerd Font Mono, the icons' only fallback) was skipped silently, so every icon drew as a missing glyph.
+
+**Diff.**
+- Each fallback family is looked up in the custom (`add_fonts`) collection first, then in the system one.
+- The mapping names the collection the family was found in.
+- `make_font_from_font_collection` passes both collections through.
+
+**Effect.** Fixes 1–3 are measured with `just perf` on Windows (`docs/perf.md`):
+- Idle wakeups went from 776/s to 69.5/s on NVIDIA; the remainder is an `nvwgf2umx.dll` driver thread, and the app's own threads are ≈ 0. On WARP they went from 723/s to 0.00/s in the settled window.
+- First frame p95 went from 518 to 389 ms on NVIDIA and from 294 to 263 ms on WARP.
+- The rail and chrome icons render.
+
+### 4. Missing-glyph reports and an embedded-fonts-only DirectWrite text system (`direct_write.rs`, `gpui_platform_windows.rs`, `Cargo.toml`)
+
+**Why.** The UI suite's Windows run failed `type_geist_weights_select_three_static_files` and `type_missing_glyph_hook_reports_a_glyph_no_embedded_font_has`. GPUI's headless Windows platform has only `NoopTextSystem`: every glyph advances 600 units and nothing is shaped. So Geist 400 measured 600 against the file's 650, and no missing glyph could be reported. DirectWrite itself resolved the three static Geist files correctly (checked natively: `P` advances 650/657/664). Two more gaps:
+- `DirectWriteTextSystem` did not implement `set_missing_glyph_sink`, so `on_missing_glyphs` never fired on Windows.
+- A harness needs a text system without installed fonts (TEST-PLAN §1.2 rule 1). Otherwise the system fallback draws, for example, braille from Segoe UI Symbol.
+
+**Diff.**
+- `set_missing_glyph_sink` is implemented. After `layout_line`, each grapheme cluster holding a `.notdef` glyph (id 0) is reported, with the spacing class (`IsMonospacedFont`) of its font run. This follows `CosmicTextSystem`.
+- `DirectWriteTextSystem` is exported, with `pub fn new_without_system_fonts(system_ui_font)`.
+  - Without system fonts there is no system collection, so families resolve only among `add_fonts` fonts and no font-collection refresh happens.
+  - Fallback mappings name only added families, and the system fallback is not appended.
+  - A layout whose font has no fallbacks gets an empty fallback.
+  - `.SystemUIFont` maps to `system_ui_font`, as in `CosmicTextSystem::new_without_system_fonts`.
+  - `new()` is unchanged in behaviour.
+- `unicode-segmentation` (already in GPUI's tree) is a new dependency.
+- The UI harness (`tests/ui/harness/render.rs`) builds `new_without_system_fonts("Geist")` on Windows, through an optional `gpui_platform_windows` dependency of `zookeepr-app`'s `ui-test` feature.
+
+**Effect.** All six `type_` tests pass natively on Windows. The full UI suite on Windows: 248 passed, 2 failed (`conn::real_daemon_*`: a "Windows" degraded banner, not text).
+
+**Drop when.** For each fix separately: a `gpui_platform_windows` release has a demand-driven Windows frame loop (1), bundled fallback families (3), an early or async device creation (2), or a missing-glyph sink and a system-font-free text system (4), and D25's exact pin moves to it.
+
+## gpui_platform_linux 0.3.0 and gpui_platform_windows 0.3.0: key equivalents for non-US layouts (M1.U11)
+
+| | |
+|---|---|
+| Upstream | The same two crates and checksums as above |
+| Copy / diff | The same copies and diff files. Linux: `src/linux/{keyboard,platform,display_connection}.rs`, `src/linux/{x11,wayland}/client.rs`, +176 / −1 (60 of the added lines are tests). Windows: `src/keyboard.rs`, +118 / −1 (85 are tests) |
+| Upstream | No released fix. GPUI 0.3.0 has a Linux `keyboard_mapper()` that is `DummyKeyboardMapper`, and a Windows `use_key_equivalents` that maps the US key's virtual-key code rather than its place |
+
+**Why.** GPUI reports the character a key types and drops Shift from a symbol, and an event carries no physical key. On German, `Ctrl+Shift+1` arrives as `Ctrl+!`, `Ctrl+Shift+3` as `Ctrl+§` (Windows) or `Ctrl+Shift+section` (Linux), and `Ctrl+Shift+]` (the `+` key) as `Ctrl+*`. On French AZERTY, `Ctrl+Shift+1` arrives as `Ctrl+1`. Without the layout, the app cannot match its positional `Ctrl+Shift+<digit or punctuation>` chords (PLAN §Keybindings, layout rule). The quick-launch chords failed on German Linux and Windows, and `Ctrl+Shift+[`/`]` failed even on US.
+
+**Diff.**
+- Linux:
+  - `keyboard.rs` adds `LinuxKeyboardMapper`. It keeps the xkb keymap and the effective layout.
+  - With `use_key_equivalents`, a keystroke on one of the US layout's 21 digit and punctuation keys becomes the keystroke the key at that place delivers on the active layout. The mapper builds an xkb state with the keystroke's modifiers and runs it through `keystroke_from_xkb`, the conversion key events use, so mapped and real keystrokes match.
+  - Other keystrokes, and every keystroke without `use_key_equivalents`, are unchanged.
+  - `LinuxPlatform::keyboard_mapper` asks the connection. X11 and Wayland build the mapper from their xkb state. Wayland returns the dummy mapper until the compositor sends a keymap, and headless returns it always.
+  - GPUI refreshes its cached mapper on every keyboard layout change callback, including the first Wayland keymap and a display-mode switch.
+- Windows:
+  - `WindowsKeyboardMapper::get_vkey_from_key` with `use_key_equivalents` turns the US key's virtual key into the US scan code. It then asks the active layout for the virtual key at that scan code (`MapVirtualKeyW(MAPVK_VSC_TO_VK)`). German has `VK_OEM_PLUS` where US has `VK_OEM_6`.
+  - A letter at that place is not mapped, because the mapper's tables hold only digit and OEM keys (French `M` sits at the US `;`).
+- Tests:
+  - Linux: real `us`, `de` and `fr` keymaps compiled from xkeyboard-config.
+  - Windows: the US, German and French layouts loaded on the test thread. The Windows test also pins what German keys deliver: `Ctrl+Shift+3` is `Ctrl+§`, and the keypad's `+` and `-` are `Ctrl++` and `Ctrl+-`.
+
+**Effect.** `zookeepr-app` asks the mapper how each `Ctrl+Shift+<US digit or punctuation>` arrives (`ui::actions::platform_key_layout`) and matches its keymap on those arrivals. It follows layout switches. Quick launch works from the digit row on US, German and French on both OSes.
+
+**Drop when.** A `gpui_platform_linux` release has a layout-aware keyboard mapper and a `gpui_platform_windows` release maps key equivalents by key position, and D25's exact pin moves to them.

@@ -19,10 +19,12 @@ use zookeepr_proto::mgmt::{
     CoreStopParams, CoreStopResult, MANAGEMENT_METHODS, StartClass, is_management,
 };
 use zookeepr_proto::msg::{
-    Activate, AppStatus, BadMessage, ClientMsg, CoreEvent, DaemonMsg, Event, EventBody, FocusRequested, InputRejected,
-    Notify, OP_RESULT, OpDone, OpOutcome, OpPoll, OpResult, OpResultParams, OpSummary, RecordKind, RejectReason, Reply,
-    Request, Response, STATUS, StatusCaller, StatusResult, decode_client_msg, decode_daemon_msg,
+    BadMessage, ClientMsg, DaemonMsg, Event, EventBody, InputRejected, OP_RESULT, OpPoll, OpResultParams, Reply,
+    Request, Response, STATUS, StatusResult, decode_client_msg, decode_daemon_msg,
 };
+
+#[path = "envelope/shapes.rs"]
+mod shapes;
 
 fn to_json<T: Serialize>(value: &T) -> Value {
     serde_json::to_value(value).expect("serialize")
@@ -123,6 +125,7 @@ fn request_response_shapes() {
         "group_not_found",
         "terminal_not_found",
         "not_in_worktree",
+        "not_in_project",
         "ambiguous",
         "conflict",
         "busy",
@@ -731,176 +734,6 @@ fn unknown_fields_ignored() {
         json!({"reason":"exited","code":3}),
         &[],
     );
-}
-
-#[test]
-fn events_shapes() {
-    let rejected = Event {
-        seq: 12,
-        body: EventBody::InputRejected(InputRejected {
-            terminal: tid("t_7a01c3e2"),
-            stream: 7,
-            bytes: 1_048_577,
-            reason: RejectReason::TooLarge,
-        }),
-    };
-    let bytes = serde_json::to_vec(&rejected).expect("json");
-    assert_eq!(
-        serde_json::from_slice::<Value>(&bytes).expect("json"),
-        json!({"ev":"input_rejected","seq":12,"terminal":"t_7a01c3e2","stream":7,"bytes":1_048_577,"reason":"too_large"})
-    );
-    assert_eq!(decode_daemon_msg(&bytes), Ok(DaemonMsg::Event(rejected)));
-    let reasons = [
-        (RejectReason::Overflow, "overflow"),
-        (RejectReason::TooLarge, "too_large"),
-        (RejectReason::NotRunning, "not_running"),
-    ];
-    for (reason, name) in reasons {
-        assert_eq!(to_json(&reason), json!(name));
-    }
-
-    let done = Event {
-        seq: 13,
-        body: EventBody::OpDone(OpDone {
-            op: "op_3f1a".parse().expect("op"),
-            outcome: OpOutcome::Err(ErrorBody::new(ErrorCode::GitFailed, "fatal")),
-        }),
-    };
-    assert_eq!(
-        to_json(&done),
-        json!({"ev":"op.done","seq":13,"op":"op_3f1a","err":{"code":"git_failed","message":"fatal"}})
-    );
-    let core = Event {
-        seq: 14,
-        body: EventBody::Core(CoreEvent {
-            safe_mode: false,
-            resuming: vec![],
-            persistence: Persistence::Durable,
-            warnings: vec![],
-        }),
-    };
-    assert_eq!(
-        to_json(&core),
-        json!({"ev":"core","seq":14,"safe_mode":false,"resuming":[],"persistence":"durable","warnings":[]})
-    );
-    let focus = EventBody::FocusRequested(FocusRequested {
-        env: "wsl:Ubuntu".into(),
-        project: None,
-        worktree: None,
-        terminal: Some(tid("t_1")),
-    });
-    assert_eq!(
-        to_json(&Event { seq: 1, body: focus }),
-        json!({"ev":"focus_requested","seq":1,"env":"wsl:Ubuntu","terminal":"t_1"})
-    );
-    let activate = EventBody::AppActivate(Activate {
-        terminal: Some(tid("t_2")),
-        ..Activate::default()
-    });
-    assert_eq!(
-        to_json(&Event { seq: 2, body: activate }),
-        json!({"ev":"app.activate","seq":2,"terminal":"t_2"})
-    );
-    let notify = EventBody::Notify(Notify {
-        terminal: None,
-        title: None,
-        body: "hi".into(),
-    });
-    assert_eq!(
-        to_json(&Event { seq: 3, body: notify }),
-        json!({"ev":"notify","seq":3,"body":"hi"})
-    );
-    let upsert = EventBody::Upsert {
-        kind: RecordKind::Worktree,
-        value: json!({"id":"w_1"}),
-    };
-    assert_eq!(
-        to_json(&Event { seq: 4, body: upsert }),
-        json!({"ev":"upsert","seq":4,"kind":"worktree","value":{"id":"w_1"}})
-    );
-
-    // Events this build doesn't know are ignored, never an error, and never sent.
-    let future = decode_daemon_msg(br#"{"ev":"sparkle","seq":15,"level":3}"#);
-    assert_eq!(
-        future,
-        Ok(DaemonMsg::Event(Event {
-            seq: 15,
-            body: EventBody::Unknown
-        }))
-    );
-    assert!(
-        serde_json::to_value(Event {
-            seq: 16,
-            body: EventBody::Unknown
-        })
-        .is_err()
-    );
-}
-
-#[test]
-fn status_shape() {
-    assert!(!is_management(STATUS));
-    let core: CoreStatus = serde_json::from_value(fixture("core_status.response.json")["ok"].clone()).expect("core");
-    let mut status = StatusResult {
-        core: core.clone(),
-        caller: StatusCaller::default(),
-        app: None,
-        ops: vec![],
-    };
-    let value = to_json(&status);
-    // Key order depends on serde_json's `preserve_order`, which workspace feature unification (gpui) can enable.
-    let mut keys = value
-        .as_object()
-        .map(|o| o.keys().cloned().collect::<Vec<_>>())
-        .unwrap_or_default();
-    keys.sort();
-    assert_eq!(keys, vec!["caller".to_string(), "core".into(), "ops".into()]);
-    assert_eq!(value["core"], to_json(&core));
-    assert_eq!(value["caller"], json!({}));
-
-    status.app = Some(AppStatus {
-        visible_terminal: Some(tid("t_9")),
-        focused: true,
-    });
-    status.caller = StatusCaller {
-        terminal: Some(tid("t_1")),
-        worktree: Some("w_5d1c9a07".parse::<WorktreeId>().expect("w")),
-        project: Some("p_9f0c11aa".parse::<ProjectId>().expect("p")),
-    };
-    status.ops = vec![
-        OpSummary {
-            op: "op_1".parse().expect("op"),
-            method: "worktree.create".into(),
-            poll: OpPoll::Pending,
-        },
-        OpSummary {
-            op: "op_2".parse().expect("op"),
-            method: "core.restart".into(),
-            poll: OpPoll::Done {
-                result: OpResult {
-                    outcome: OpOutcome::Ok(json!({"restarted":true,"terminals":0})),
-                },
-            },
-        },
-    ];
-    let value = to_json(&status);
-    assert_eq!(value["app"], json!({"visible_terminal":"t_9","focused":true}));
-    assert_eq!(
-        value["caller"],
-        json!({"terminal":"t_1","worktree":"w_5d1c9a07","project":"p_9f0c11aa"})
-    );
-    assert_eq!(
-        value["ops"],
-        json!([
-            {"op":"op_1","method":"worktree.create","state":"pending"},
-            {"op":"op_2","method":"core.restart","state":"done","result":{"ok":{"restarted":true,"terminals":0}}}
-        ])
-    );
-    assert_eq!(
-        serde_json::from_value::<StatusResult>(value).expect("round trip"),
-        status
-    );
-    assert_eq!(to_json(&OpPoll::Pending), json!({"state":"pending"}));
 }
 
 #[test]

@@ -12,10 +12,7 @@ use std::{
 use gpui::{AppContext as _, TestAppContext, size};
 use zookeepr_app::{
     ui::{fonts::ui_font, root::RootView, window::StdUiFs},
-    vm::{
-        rail::NativeOs,
-        ui_state::{SAVE_DEBOUNCE_MS, Source, UiState, UiStore, WindowGeometry},
-    },
+    vm::ui_state::{SAVE_DEBOUNCE_MS, Source, UiState, UiStore, WindowGeometry},
 };
 
 use crate::harness::{
@@ -119,11 +116,11 @@ fn ac_panel_02_head_names_the_environment() {
             );
             assert!(name.right() <= shot.bounds_of("panel.head.hide").x);
             if shot.backend.has_pixels() {
-                // The FakeCore environment is the native one: its host's name at `type.roles.panel_head`.
+                // c3-main shows `wsl:Ubuntu`: its label at `type.roles.panel_head`.
                 let spec = Spec::get();
                 let (bg, strong) = (spec.color("bg"), spec.color("fg_strong"));
                 let run = TextRun {
-                    text: NativeOs::CURRENT.name().into(),
+                    text: "WSL · Ubuntu".into(),
                     font: ui_font(500),
                     size: 13.0,
                     origin: (name.x, name.y),
@@ -225,6 +222,52 @@ fn ac_rail_16_collapsed_panel_keeps_the_rail() {
             assert_eq!(tool.x, left + metric("strip", "collapsed_label_padding_left"));
             assert_eq!(tool.w, metric("strip", "collapsed_toggle_width"));
             collapsed.assert_inside("tabs.show_panel", "tabs.worktree");
+        },
+    );
+}
+
+/// AC-RAIL-21: the usage buttons the rail shows with the panel open are the same ones, at the same bounds and
+/// with the same ink, with it collapsed (D26: the rail never collapses). The readings are c3-main's, which reach the
+/// root as its core's `usage.changed` (`harness::usage_fixture`).
+#[test]
+fn ac_rail_21_collapsed_panel_keeps_the_usage_buttons() {
+    case(
+        "ac_rail_21_collapsed_panel_keeps_the_usage_buttons",
+        Some("AC-RAIL-21"),
+        "c3-collapsed",
+        "layout",
+        || {
+            let mut driver = Scenario::new("c3-main").size(900.0, 700.0).open();
+            let open = driver.capture();
+
+            driver.keys("ctrl-shift-b");
+            let collapsed = driver.capture();
+            collapsed.assert_absent("panel");
+
+            let ids: Vec<&str> = open
+                .ids
+                .iter()
+                .map(|b| b.id.as_str())
+                .filter(|id| id.starts_with("rail.usage"))
+                .collect();
+            assert_eq!(ids.len(), 9, "three buttons with an icon and a value each: {ids:?}");
+            for id in ids {
+                assert_eq!(
+                    collapsed.bounds_of(id),
+                    open.bounds_of(id),
+                    "{id} moved with the panel collapsed"
+                );
+            }
+            // The values and tones are the same pixels: the whole rail column is unchanged.
+            if let (Some(a), Some(b)) = (&open.image, &collapsed.image) {
+                let width = ((metric("rail", "width") + 1.0) * open.scale) as u32;
+                let column =
+                    |image: &image::RgbaImage| image::imageops::crop_imm(image, 0, 0, width, image.height()).to_image();
+                assert!(
+                    column(a) == column(b),
+                    "the rail's pixels changed with the panel collapsed"
+                );
+            }
         },
     );
 }

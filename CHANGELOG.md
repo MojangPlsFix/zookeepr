@@ -9,8 +9,289 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Release builds are gated on the tagged commit's nightly results: the caught-mutant ratio must be at least 90 % and
+  the full Linux and Windows end-to-end tiers must be green (and WSL's, except that a pre-release may publish without
+  a WSL verdict). The release notes end with the end-to-end test report and say when WSL was not verified.
+- Keyboard access to the whole window: outside the terminal, `Tab` and `Shift+Tab` walk the rail, the panel's hide
+  button, the filter, Attention, the tree, Agents, the tab strip, `+` and the caption buttons. Lists are one stop
+  each, with arrows, `Home` and `End` inside; the tab strip moves focus with ←/→ and activates with `Enter`.
+  Every focused control shows a 1 px ring. A click on a tab, `+` or a caption button leaves the keys in the
+  terminal.
+- Screen readers (Narrator, NVDA, Orca) get names and roles for rail buttons, tabs, tree rows, Attention and Agents
+  rows, palette rows, text fields, icon and colour cells, buttons and dialogs (title and body), with chords as
+  keyboard shortcuts. `docs/accessibility.md` lists what is exposed and GPUI's limits (no spoken notifications,
+  the terminal text is not exposed).
+- The panel's hide button has its tooltip `Hide panel  Ctrl+Shift+B`.
+- The Windows daemon refuses to run elevated (token elevation) unless `ZOOKEEPR_ALLOW_ELEVATED=1`: it exits 1 and
+  logs why. `SO_PEERCRED` refusal of another uid is now tested on Linux, and `core.log` records `peer_uid_mismatch`.
+- Upgrading the app no longer restarts a busy core behind your back. When the core runs another build, the app asks it
+  to restart only if nothing would be lost; the core decides atomically (no new work is admitted while it checks). An
+  idle core restarts silently into the new build. Otherwise the "Core update pending" banner offers
+  "Restart core (N terminals; agents resume)", and only that action restarts it. A core of another protocol is only
+  ever sent status, stop and restart requests.
+- `README.md` for users: install (Windows zip and Linux tarball, the SmartScreen warning, the libraries Linux needs
+  including `libxkbcommon-x11` on Wayland-only systems), environments, keys and `[keys]` rebinding, quit behaviour,
+  auto-resume and what a degraded-persistence banner means. `docs/security.md` states who can reach your terminals
+  and what is saved to disk.
+- `THIRD-PARTY-NOTICES` now names libghostty-vt's bundled Zig packages and vendored simdutf, the ConPTY notices, the
+  fonts, GPUI and the files derived from Herdr, with their licence texts in `licenses/libghostty-vt-deps/`;
+  `just licenses-check` verifies the Herdr list against the file headers.
+- Icon assets under `assets/icons/` (`zookeepr.ico` 16–256, the Linux hicolor PNGs and SVG, the tray, toast and README images), generated from the logo SVGs by `just icons` (the app icon is the white mark on a black rounded tile) with every 16 px size taken from the hand-drawn pixel SVGs; `just icons-check` verifies them. `zookeepr-app.exe` embeds the icon, and the toast image is now the shipped 256 px asset.
+- `install.ps1` (Windows) installs a release zip for the current user: it checks the zip against `SHA256SUMS`,
+  expands it to `%LOCALAPPDATA%\Programs\zookeepr`, adds a Start-menu shortcut (the toast identity `zookeepr.app`)
+  and starts the app. It refuses while `zookeepr-app.exe` runs, changes `PATH` only with `-AddToPath`, and
+  `-Uninstall` removes the install, shortcut, login entry and `PATH` entry (`-Purge` also deletes the settings and
+  state and stops the core first).
+- `install.sh` (Linux) installs a release tarball after checking `SHA256SUMS`: `~/.local/share/zookeepr`, a
+  `.desktop` entry and the hicolor icons; `--global` adds `~/.local/bin` links, `--uninstall [--purge]` removes them.
+  Nothing outside `~/.local/share` is written without `--global`, and `sudo` is never used.
+- The rail shows the selected environment's usage: each provider's icon over its most constrained percentage, in
+  the warning colour from 80 % and the error colour from 90 %, with a tooltip naming its windows; a provider in
+  error shows its icon alone and the tooltip says why. Clicking a usage button (or Enter on it) opens the usage
+  popover with every window, its reset time, the account and the last update; ↻ there and the palette's `Reload
+  usage` ask the core for fresh readings. Escape or a click outside closes it.
+- Usage: the daemon reads Claude, Codex and Copilot usage from its environment's own credentials while the app
+  shows and focuses that environment, following the per-provider `[usage]` switches; an isolated instance makes no
+  outbound call unless `ZOOKEEPR_ALLOW_NETWORK=1`.
+- Release downloads: each release publishes `zookeepr-<version>-windows-x86_64.zip` (both programs with
+  `ghostty-vt.dll`, the bundled ConPTY, the Linux core for WSL, icons and licences),
+  `zookeepr-<version>-linux-x86_64.tar.gz` (the app, the static core, the desktop entry and icons) and `SHA256SUMS`;
+  alpha and other pre-release versions are marked as GitHub prereleases. The release notes list the Linux runtime
+  packages.
+- `zookeepr-app --smoke` opens the main window, draws one frame and exits 0 (1 when no window can be shown), without
+  reading or writing any state or starting a core: a quick check that the app can render on this machine.
+
+### Changed
+
+- Chrome icons (rail environments, search and settings, harness icons, tree folders and chevrons, `+`, `⋯`, `×`,
+  Hide/Show panel, caption buttons, usage providers, status glyphs) are drawn from SVG instead of the icon font, so
+  they stay sharp and anti-aliased at 125 % and 150 % display scaling. Shapes and sizes are unchanged.
+- Closing the palette, the Edit modal or a dialog returns focus to the control that opened it (a rail button, a
+  tab, the tree), not always to the terminal.
+- Hidden tabs use less memory: a tab you switch away from drops its drawn rows at once and, after 10 s hidden,
+  its render state too (about 3.9 MB per hidden tab before, under 0.1 MB after). It keeps receiving output, and
+  shows its screen and scrollback unchanged when you return to it.
+- With the panel collapsed (`Ctrl+Shift+B`), the rail keeps its usage buttons at the same positions and with the same
+  values as with the panel open.
+- An agent's status glyph changes at most four times a second: a change after a quiet moment shows at once, those
+  that follow within the quarter second show as the latest of them when it ends. The Agents and Attention times use
+  tabular numerals, and every status glyph is an image named by its state (`Blocked`, `Working`, …) for screen
+  readers.
+
+### Fixed
+
+- The working spinner no longer skips a step when the window redraws at the moment it was due to turn.
+- The working spinner turns in place: the arc stays on one circle inside its 14 px box instead of swinging around
+  it. It steps eight times a second wherever it is drawn (a glyph shown only in the Agents list used to wait for
+  some other redraw), and in an unfocused window it holds still instead of jumping a few steps each time the
+  terminal output redrew the window.
+- Dragging the panel edge or a section splitter keeps the resize cursor for the whole drag, also past the size
+  limits or over the terminal, and nothing under the pointer reacts while the button is held (no row hover, no
+  mouse report to a terminal program).
+- A tab no longer freezes after a burst of output the app could not keep up with. When the app fell far enough
+  behind that the core repainted the tab, the output it had received but not yet shown was never acknowledged, so
+  each such repaint left less room for new output until the tab stopped updating (its program still ran).
+
+- After the core crashed, the app reconnects to its replacement at once. Before, its reconnect could reach the
+  crashed core while the system was still closing it, and then waited for the next retry; a `zookeepr` command run
+  at that moment failed with `the core closed the connection`.
+
+- Started at login (tray only, before any window was opened), the app now shows notifications for blocked, failed
+  and finished agents, and clicking one opens the window on that tab; before, it showed none until a window had been
+  opened once.
+
+- `Add project ›` takes the folder the way a shell does: `test` or `src/app` is a folder under the environment's home,
+  `~` and `~/…` are the home, an empty field lists the home's folders, and a folder that is not there says so with its
+  full path instead of `is not an absolute path`.
+
+- Palette rows, including the `⋯` row menus and the new-tab chooser, can be clicked: a click chooses the row as
+  Enter does. A click on the dimmed area around the palette, a dialog or the Edit modal now only closes it; before,
+  the click also reached the rail, tabs or tree underneath (switching environment or opening Go to session).
+- A dialog, the Edit modal or the palette closes, as Cancel, when the visible tab or environment changes under it
+  (Go to session, `terminal new --focus`, a notification click) or when the tab, worktree or project it asks about
+  goes away. A confirmed action always goes to the environment the dialog was opened in, and a notice never
+  outlives an environment switch.
+- `terminal new --focus` in a worktree other than the current one shows that worktree with the new tab, also when
+  the window was closed; before, the app switched environment but stayed on the worktree it had current and showed
+  its old tab.
+- `agent wait` no longer misses a turn end that is over before it looks (a short blocked spell, an exit followed by
+  a resume), no longer returns `interrupted` or `cleared` for an earlier turn, keeps waiting on an agent whose
+  resume is retrying instead of answering `exited`, accepts `current` among its terminals, and stops when its caller
+  goes away. `--timeout` is capped at 600 s. A turn end landing just as the wait starts is now either part of what
+  the wait starts from or reported by it; before, it could be dropped as already seen. With several agents, the
+  turn end reported is the first one, also when two end at the same moment.
+- `terminal send` and `agent send` never type into an agent that became blocked while the send was being checked,
+  and `terminal close` without `--force` never closes an agent that started working while the close was being
+  checked.
+- A notification for a blocked, failed or finished agent shows the agent's current message; before, it could show
+  the message before it while the status glyph was still catching up.
+- A tab whose resume retries ran out shows `Could not resume` as soon as its last attempt exits; before, it showed
+  an ordinary exit.
+- After the app restarts (or is relaunched after a crash), a tab's output above the prompt stays; before, the first
+  tab shown was resized to 80×24 and back, and the shell's redraw of a long prompt could erase the line above it.
+  The tab strip also no longer empties for a moment while the projects load, so the visible tab stays shown.
+- Switching to another environment and back, or clicking a notification after switching, shows the tab live again
+  with its history; before, it came back as an empty screen with only a cursor that took no input. A hidden
+  environment no longer keeps tabs attached.
+- `terminal new --focus` (or `agent spawn --focus`) from an environment that is not shown now switches to that
+  environment and shows the tab, also when the window opens from the tray.
+- No tab opens outside a project: without one, `+` is gone from the tab strip, and `Ctrl+Shift+T`, the quick-launch
+  shortcuts and the new-tab chooser open Add project instead of a shell in the home folder.
+- A tab whose program starts again under the same id (an agent's early-exit retry, `agent resume` of an exited tab)
+  shows the new program's output and takes keystrokes again; before, the visible tab stayed a dead screen. Keys
+  typed while it attaches again wait for its first paint instead of being dropped.
+- Go to session on a tab of a stopped WSL distro keeps the chosen tab through the start confirmation and shows it
+  once the distro's lists arrive; before, you landed on whatever tab the distro showed first.
+- The Agents list's keyboard cursor follows the rows drawn: with the idle agents folded, `Ctrl+Shift+A` starts on the
+  first row shown, Down reaches `+n idle`, and Enter on it opens the fold.
+- A worktree created from the app (or with `--from origin/<default>`) is based on a freshly fetched
+  `origin/<default>`, like the default create.
+- Typing the exact name of a checked-out branch in New worktree puts that branch first, so Enter opens its
+  worktree instead of one whose name merely starts the same.
+- Shortcuts work on non-US keyboard layouts such as German, on Windows and Linux. `Ctrl+Shift+1`…`5` (quick launch)
+  are the digit-row keys on every layout, including French AZERTY, where the digits need Shift.
+  `Ctrl+Shift+[`/`]` are the two keys right of P (German `Ü` and `+`), and now also work on US keyboards. Zoom
+  follows the character typed: `Ctrl++` on the German `+` key or the keypad, `Ctrl+-` and `Ctrl+0`. Letter shortcuts
+  are the key labelled with the letter (German `Z`). The app follows a layout switch while it runs.
+- AltGr characters (German `@ € { } [ ] \ ~ |`) reach the terminal as text, and dead keys compose on Windows (`^`
+  then `e` types `ê`; before, the next keys kept composing).
+- A global shortcut whose action is unavailable (quick launch for a program not on PATH) no longer types its
+  character into the terminal.
+- On Windows, `workspace.json`, `core.json`, `ui.json` and `envs/*.json` no longer go briefly missing while they are
+  saved, and a save no longer fails while an antivirus scan holds the file for a moment.
+
+### Added
+
+- Claude Code agents report their live 5-hour and weekly usage: every spawn and auto-resume passes a launch-scoped
+  statusline (`claude --settings`), which chains your own `statusLine` from `~/.claude/settings.json` and is left out
+  when the project's or local settings define one. Your settings files are never edited. Turn it off with
+  `usage.claude.statusline = false`.
+- Resuming agents show `↻` and `(resuming)` after their tab title. A resume that gave up reads `Could not resume`
+  with `Start fresh` (also Enter) and `Close tab`; an agent that exited or was left unresumed offers `Resume`,
+  `Shell` and `Close tab`. After repeated core crashes a banner reads `Core crashed repeatedly` with `Resume all`.
+- The window title is `(N) zookeepr` while N agents are blocked in the connected environments.
+- The new-tab chooser (`Ctrl+Shift+T`, `+`) lists Shell, Claude Code, Codex, omp and Pi, only those installed, and
+  remembers the last one; `Ctrl+Shift+1`…`5` start a program's tab at once, or open the chooser when it is not
+  installed. `Next blocked agent` (palette) shows the oldest blocked agent in any environment.
+- OS notifications, on by default and also while the app sits in the tray: an agent that needs input, hits an
+  error, or finishes while its tab is not in view raises a notification (`<worktree> needs input`, the agent's
+  message, `harness · project · environment`), at most one per terminal every 5 s. `zookeepr notify <text>
+  [--title T]` and terminal OSC 9/777 notifications show the same way. Clicking a notification opens the window on
+  that exact tab. `[notify] os_toasts = false` turns them off. Windows shows toasts under the app's own
+  AppUserModelID, which the app registers for the current user; Linux uses the desktop's notification service.
+- Agent skills page (rail settings button, palette action "Manage agent skills"): per environment, the Claude Code
+  and Codex / Pi / omp skill files with their status (Not installed, Installed, Update available, Modified by you)
+  and Install, Update or Remove; files you modified are never written. A stopped WSL distro only offers to start it.
+- `zookeepr agent list|send|output|wait|resume`: list agents with state, session id and a `session_ambiguous`
+  label for a Codex resume without a captured id; send to and read an agent (`not_an_agent` for anything else); wait
+  for an agent's turn to end (`--until turn-end`, 110 s check-ins) and learn whether it finished, failed, was
+  interrupted, needs a person (`blocked`) or exited.
+- `zookeepr skill` prints the agent guide from the binary, with no daemon involved.
+- Agent status in the app: each agent tab shows its harness icon and a status glyph (working, blocked, done,
+  idle, an unseen error, resuming) in the Signal colours; hovering the glyph shows the state and the agent's
+  message. Worktree rows show the most urgent status of their tabs, a collapsed project shows how many of its
+  agents are blocked, and each environment button in the rail shows its blocked agents (`1` … `9`, then `9+`).
+- The working glyph turns in eight steps per second only while it is on screen in the focused window; it stays
+  still with the OS reduced-motion setting or `[ui] reduce_motion = true`.
+- Closing a working or blocked agent's tab asks first.
+- `zookeepr worktree create <name> --agent claude|codex|omp|pi [--prompt TEXT]` starts the agent in its own tab of
+  the new or reused worktree right away, with the prompt as its argument. A harness that is not installed fails with
+  `harness_not_found` before any branch or directory is made.
+- Codex agents on Linux and WSL remember their chat: the id Codex registers for its saved chat (OSC 7577,
+  authenticated per tab) is stored with the tab, and a chat switch inside Codex updates it. Two tabs never keep the
+  same chat.
+- Terminals lost to a crash, reboot, `core restart` or SIGTERM come back on the next start: shells as a login shell
+  in their last directory, agents through their harness's resume of the stored session, and commands as a fresh
+  shell that says the command was not run again. Shells start first, then agents two at a time (retries too); a
+  resume that fails or exits with an error right after starting is retried a few times, then stopped, and the wait
+  before the next retry survives a daemon restart. Stopping a terminal while it waits to be retried ends its
+  retries. A Codex agent without a remembered chat resumes its worktree's latest chat, and only one tab per
+  worktree does so. Until they are back, `core restart --if-idle` refuses and the app's banner lists them.
+  `[resume] enabled = false` turns this off.
+- Safe mode: after three crashes within five minutes nothing resumes until `zookeepr agent resume --all`, which
+  also resumes what was held back; `zookeepr agent resume <terminal>` restarts one terminal now (also one that
+  ended earlier in this run, or one whose retries ran out), but refuses a second Codex tab that would resume the
+  same latest chat.
+- `zookeepr agent spawn claude|codex|omp|pi [--prompt TEXT | --prompt-file FILE]` starts a coding agent in a new
+  tab. Claude Code, omp and Pi get a fresh session id (returned as `session_id`) so they can be resumed later; Codex
+  gets `--no-daemon` when the installed version supports it (`[agents] codex_no_daemon`). The prompt is passed on
+  the command line, never typed into the terminal. On Linux and WSL the agent starts through your login shell, so
+  it sees the same `PATH` and environment as a command you type; on Windows the real program is run, not its
+  `.cmd` wrapper. A prompt Windows cannot pass to a `.cmd`-only install fails with `prompt_too_long` or
+  `prompt_unencodable`, and a program that is not installed fails with `harness_not_found`, without opening a tab.
+- The daemon reports which agent programs are installed in its environment (`harnesses` in `zookeepr status`).
+- An agent started with `zookeepr agent spawn` while the app is closed starts at the terminal size the app last
+  used in that environment, else 120×32. Terminal records name an agent's program (`harness`).
+- When the app starts, including the background start at login, it starts only the WSL distros that had running
+  agents when it last saw them, plus the selected environment; other stopped distros stay stopped until you start
+  them.
+- `zookeepr status` reports the calling terminal's worktree and project, and the long operations (worktree create
+  and remove) of the last 10 minutes with their results, including ones whose CLI was interrupted.
+- `zookeepr notify <text> [--title T]` sends a notification to the app, tagged with the calling terminal; it
+  returns `{"shown":false}` when no app is running.
+- `zookeepr skill install` and `zookeepr skill remove [--target claude|agents]` install or remove a small
+  `zookeepr` skill for Claude Code (`~/.claude/skills/zookeepr/`) and for Codex, Pi and omp
+  (`~/.agents/skills/zookeepr/`) in the caller's environment. Nothing is written until you ask; an install updates a
+  skill an earlier version wrote, and a `SKILL.md` you edited or wrote yourself is never overwritten or removed.
+- The daemon tracks each terminal's agent status from the agent's own OSC 7501 reports (Claude Code, Codex, Pi,
+  omp, also when started by hand in a shell tab): working, blocked (or an error you have not seen), done (a finished
+  turn you have not seen) and idle. Clients get a `status` event on every change; a result stays until you look at
+  that tab in a focused window (or `terminal.update {seen:true}`), and the status survives daemon restarts.
+- Hovering a row of the Projects tree shows its actions on the right: `+` opens New worktree for that row's
+  project, `⋯` opens the palette with that row's actions (rename, move, reorder, remove…). Hovering the Projects
+  header, or giving its `+` keyboard focus, shows `+` (Add project).
+- The app remembers, per environment, the selected project, worktree and each worktree's visible tab, and which
+  environment was selected; they come back after a restart. It also keeps the last known projects, worktrees and
+  tabs of every environment (`envs/native.json`, `envs/wsl-<id>.json` in the app state folder) and shows them at
+  once on start, in muted text until the core answers. A stopped WSL distro shows its last known tree under its
+  `<distro> is stopped` notice without being started; a renamed distro keeps its tree, a re-registered one starts
+  empty. A `ui.json` from an earlier version keeps all its settings.
+- `zookeepr terminal new|list|send|read|close` control terminal tabs from the command line. `terminal new` opens a
+  shell (or the command after `--`) in a worktree (`--worktree`), a directory (`--cwd`) or, from inside a zookeepr
+  terminal, that terminal's worktree, and never takes focus unless `--focus`. `terminal send` types text as one
+  paste (bracketed when the program asked for it) and presses Enter 100 ms after the program got it, with no other
+  input (another send, your typing) between the two (`--no-enter` to skip); it is
+  refused whole when over 1 MiB (`input_overflow`), and refused for an agent waiting for your answer unless
+  `--force`. `terminal read` returns the last 60 lines (up to 2000 with `--lines`) without resizing the terminal.
+  `terminal close` ends the program and its child processes and removes the tab; an agent that is working or
+  waiting for an answer needs `--force`. `current` names the calling terminal.
 - The `zookeepr` CLI has `<noun> <verb>` commands with JSON output and exit codes 0/1/2/3; `project add --folder`,
   `project list` and `project remove` work for plain folders.
+- `project add <path>` adds git repositories: a path inside the repository or inside one of its linked worktrees
+  adds the main checkout, adding it again returns the same project, and a directory outside any repository is
+  refused with `not_a_repo` (use `--folder`). `worktree list` shows each worktree's branch, lock, prunable state and
+  status (dirty counts, ahead/behind against its upstream), always as git lists them; `--refresh` reads them again.
+  `project remove` closes the project's terminals and never touches the disk.
+- `worktree create <name>` makes a worktree next to the repository, in `<repo>.worktrees/<name>`, on a new branch
+  from a freshly fetched `origin/<default>` (offline it uses what it has), `--from <ref>`, an existing local branch
+  or an `origin/<branch>` checked out as a tracking branch (`--existing`). A branch already checked out anywhere,
+  even outside `<repo>.worktrees`, opens that worktree instead. Nothing is written to git config.
+- `worktree remove <worktree>` refuses the main checkout, a locked worktree, the worktree it runs in, and one with
+  uncommitted changes unless `--force`; it closes the worktree's terminals first, keeps the branch (warning about
+  commits on no remote) unless `--delete-branch`, which never deletes an unmerged or the default branch, and
+  reports a directory it could not delete instead of retrying.
+- The app's New worktree (`Ctrl+Shift+N`) shows `Creating <branch>…` while git works, then makes the new worktree
+  current with one focused shell tab in it. `Remove worktree…` and `Remove project…` (palette, tree `Delete`) ask
+  first. A worktree can be removed from the list, which hides it in zookeepr and closes its tabs while its folder,
+  git worktree and branch stay (picking its branch in New worktree brings it back; `worktree list` shows it as
+  `hidden`), or deleted, keeping its branch unless "Also delete branch" is checked. Uncommitted changes are
+  discarded only after a second confirmation, and refusals, unpushed commits, a kept branch or a folder left
+  behind show in a bar above the terminal. `Open in Explorer` (`Open folder` on Linux) opens a worktree's folder; WSL paths open
+  through their Windows path.
+- Git status refreshes when a command finishes in a terminal (OSC 133), when a shell changes directory (OSC 7),
+  when the window gains focus, and every 60 s for the selected project while the window is focused. While the
+  window is unfocused or closed, no git runs.
+- The panel's `Filter projects` field (`Ctrl+Shift+F`) filters the PROJECTS tree by project, group and worktree
+  name, alias or branch: matches show with their parents, matched characters brighten, `Escape` clears.
+- `Edit project…`, `Edit group…`, `Rename worktree…` and `New group…` open a small Edit modal: the name, then for
+  projects and groups an icon (48 curated glyphs, any Symbols Nerd Font glyph by name or codepoint, or a PNG/SVG
+  file) and a colour (eight swatches, none, or a custom colour from a picker or hex). Enter saves, `Escape` cancels.
+- The palette lists exactly the actions the app can run now, then the current environment's worktrees (Enter
+  makes one current). "Add project…" completes folder paths as you type; "Go to project…" lists every
+  environment's projects; `Ctrl+Shift+N` opens "New worktree ›" with Create rows and the project's branches,
+  `from…` picks the base. `Ctrl+Shift+T` opens a chooser of the programs on PATH when there is more than a shell.
+- The app's "Add project…" adds a repository as a git project and any other directory as a plain folder; a
+  `\\wsl.localhost\<distro>\…` or `\\wsl$\<distro>\…` path is added in that distro's environment.
 - Closing the `zookeepr-app` window keeps the app running in the system tray (Windows notification area, Linux
   StatusNotifierItem) with its terminals connected. The tray menu has Open zookeepr, Quit (terminals keep running)
   and Quit and stop all terminals. Without a tray host, closing the window quits and the terminals keep running.
@@ -25,6 +306,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   "Exited with code N" and Restart / Close tab.
 - On Windows, the rail lists your WSL distros (except `docker-desktop*` and `[environments] hidden`); a stopped
   distro asks before starting.
+- On Windows, `zookeepr-app` connects to running WSL distros: it deploys its bundled Linux core into
+  `~/.local/share/zookeepr/core/<ver>-<hash>/` (under `~/.zookeepr-home/<hash>/` with `ZOOKEEPR_HOME`), checks its
+  length and SHA-256 on every start, redeploys a missing or corrupt copy, and keeps `bin/zookeepr` linked to it. A
+  failed deploy is logged in `app.log` as `deploy[<distro>]`.
+- A WSL core keeps its distro running by itself, however it was started: it launches one hidden Windows-side
+  `wsl.exe … core keepalive` and relaunches it if it goes away. Terminals in WSL are reported `durable` only while
+  that keeper is connected; with WSL interop off, results and `core status` say `degraded` with the reason.
 - A tab stays in its project after `cd` to another directory.
 - Cargo workspace skeleton: `ghostty-vt-sys`, `zookeepr-vt`, `zookeepr-proto`, `zookeepr`, `zookeepr-app` and the
   test-only `zookeepr-testkit`.

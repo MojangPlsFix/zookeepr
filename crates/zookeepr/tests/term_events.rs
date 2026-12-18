@@ -22,7 +22,8 @@ use zookeepr::term::spawn::{self, EnvFacts, Lookup, Os, Program, ShellFacts};
 use zookeepr::term::{Clock, Mark, Session, Sink, VtEvent};
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::EnvId;
-use zookeepr_proto::msg::{InputRejected, Notify, Scrollback};
+use zookeepr_proto::msg::{InputRejected, Scrollback};
+use zookeepr_proto::notify::Notify;
 use zookeepr_vt::Hooks;
 
 const SIZE: Size = Size { cols: 80, rows: 24 };

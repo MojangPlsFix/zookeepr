@@ -9,7 +9,8 @@
 # .cargo/mutants.toml: every entry of `exclude_globs`, `exclude_re` and `skip_calls` carries a trailing `# reason`,
 # one entry per line.
 set -euo pipefail
-cd "$(dirname "$0")/.."
+# MUTANTS_SKIPS_ROOT: check another tree (ci/tests/mutants_skips.sh runs the fixtures this way).
+cd "${MUTANTS_SKIPS_ROOT:-$(dirname "$0")/..}"
 
 mode=check
 [[ ${1:-} == --list ]] && mode=list

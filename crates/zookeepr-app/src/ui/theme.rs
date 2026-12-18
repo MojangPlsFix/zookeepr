@@ -4,7 +4,9 @@
 //! The values equal `docs/ui/ui-spec.toml` (`[colors]`, `[colors.ansi]`, `[status]`, `[metrics]`) and
 //! `docs/mockups/shared/tokens.css`; the unit tests parse the spec and compare.
 
-use gpui::{Background, Fill, Hsla, Rgba};
+use gpui::{Background, Div, Fill, Hsla, Rgba, Styled as _, div, px};
+
+use crate::icons::Icon;
 
 /// An opaque sRGB colour, `0xRRGGBB`. Converts into the GPUI colour types the styling methods take.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -137,13 +139,25 @@ impl RowState {
     }
 }
 
+/// The R3 keyboard ring of a focused icon button, tab or row: a [`FOCUS_OUTLINE`] px inset `muted` outline over
+/// its (`relative`) parent, the one focus treatment (AC-A11Y-04, AC-A11Y-05).
+pub fn focus_ring() -> Div {
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .border(px(FOCUS_OUTLINE))
+        .border_color(MUTED)
+}
+
 // State colours and glyphs (D27 "Signal" palette, R10).
 
 /// What a status draws in its 14 px box.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StatusGlyph {
-    /// A Symbols Nerd Font Mono codicon.
-    Icon(char),
+    /// An icon asset (`status.<state>.glyph` is its source codepoint).
+    Icon(Icon),
     /// Text in the UI font at [`BLOCKED_TEXT_SIZE`] / [`BLOCKED_TEXT_WEIGHT`] (blocked's "!").
     Text(&'static str),
 }
@@ -157,10 +171,10 @@ pub struct StateStyle {
     pub animated: bool,
 }
 
-/// Codicon `loading`, a stepped spinning arc.
+/// Codicon `loading`, a smoothly spinning arc.
 pub const WORKING: StateStyle = StateStyle {
     color: Color::hex(0x55c7ff),
-    glyph: StatusGlyph::Icon('\u{EB19}'),
+    glyph: StatusGlyph::Icon(Icon::Loading),
     animated: true,
 };
 /// Geist "!" at regular weight (R10).
@@ -172,25 +186,25 @@ pub const BLOCKED: StateStyle = StateStyle {
 /// Codicon `check`.
 pub const DONE: StateStyle = StateStyle {
     color: Color::hex(0x65de9a),
-    glyph: StatusGlyph::Icon('\u{EAB2}'),
+    glyph: StatusGlyph::Icon(Icon::Check),
     animated: false,
 };
 /// The thin circle U+EBB5 (D27).
 pub const IDLE: StateStyle = StateStyle {
     color: Color::hex(0xa4a4a4),
-    glyph: StatusGlyph::Icon('\u{EBB5}'),
+    glyph: StatusGlyph::Icon(Icon::Circle),
     animated: false,
 };
 /// Codicon `error`.
 pub const ERROR: StateStyle = StateStyle {
     color: Color::hex(0xff727c),
-    glyph: StatusGlyph::Icon('\u{EA87}'),
+    glyph: StatusGlyph::Icon(Icon::Error),
     animated: false,
 };
 /// Codicon `refresh`, static (PLAN §Theme tokens).
 pub const RESUMING: StateStyle = StateStyle {
     color: Color::hex(0xc89aff),
-    glyph: StatusGlyph::Icon('\u{EB37}'),
+    glyph: StatusGlyph::Icon(Icon::Refresh),
     animated: false,
 };
 
@@ -201,6 +215,74 @@ pub const STATUS_LEAD_SLOT: f32 = 16.0;
 pub const BLOCKED_TEXT_SIZE: f32 = 14.0;
 /// R10: the same weight as the codicons.
 pub const BLOCKED_TEXT_WEIGHT: u16 = 400;
+
+// Project and group icons (D31, R8).
+
+/// The eight muted swatches a project or group colour names (`[swatches]`, picker order), `0xRRGGBB`. A colour
+/// tints only a glyph icon.
+pub const SWATCHES: [(&str, u32); 8] = [
+    ("clay", 0xbe8874),
+    ("sand", 0xb69d7c),
+    ("olive", 0x9fa578),
+    ("sage", 0x84a484),
+    ("teal", 0x76a7a7),
+    ("slate", 0x8696bb),
+    ("iris", 0x9992bf),
+    ("rose", 0xb889a1),
+];
+
+/// The curated icon set (`[icons] curated`, grid order: 30 animals, then general glyphs), Symbols Nerd Font
+/// Material Design glyphs by their name without the `md-` prefix.
+pub const CURATED_ICONS: [(&str, char); 48] = [
+    ("owl", '\u{f03d2}'),
+    ("horse", '\u{f15bf}'),
+    ("cat", '\u{f011b}'),
+    ("dog", '\u{f0a43}'),
+    ("penguin", '\u{f0ec0}'),
+    ("turtle", '\u{f0cd7}'),
+    ("rabbit", '\u{f0907}'),
+    ("elephant", '\u{f07c6}'),
+    ("snake", '\u{f150e}'),
+    ("bee", '\u{f0fa1}'),
+    ("butterfly", '\u{f1589}'),
+    ("duck", '\u{f01e5}'),
+    ("fish", '\u{f023a}'),
+    ("jellyfish", '\u{f0f01}'),
+    ("kangaroo", '\u{f1558}'),
+    ("spider", '\u{f11ea}'),
+    ("bird", '\u{f15c6}'),
+    ("unicorn", '\u{f15c2}'),
+    ("koala", '\u{f173f}'),
+    ("panda", '\u{f03da}'),
+    ("pig", '\u{f0401}'),
+    ("cow", '\u{f019a}'),
+    ("sheep", '\u{f0cc6}'),
+    ("dolphin", '\u{f18b4}'),
+    ("shark", '\u{f18ba}'),
+    ("bat", '\u{f0b5f}'),
+    ("ladybug", '\u{f082d}'),
+    ("snail", '\u{f1677}'),
+    ("rodent", '\u{f1327}'),
+    ("seal", '\u{f047a}'),
+    ("folder", '\u{f0256}'),
+    ("code", '\u{f0169}'),
+    ("flask", '\u{f0096}'),
+    ("globe", '\u{f01e7}'),
+    ("terminal", '\u{f018d}'),
+    ("rocket", '\u{f14df}'),
+    ("package", '\u{f03d7}'),
+    ("book", '\u{f14f7}'),
+    ("database", '\u{f1632}'),
+    ("server", '\u{f048b}'),
+    ("cloud", '\u{f0163}'),
+    ("home", '\u{f06a1}'),
+    ("heart", '\u{f02d5}'),
+    ("star", '\u{f04d2}'),
+    ("lightbulb", '\u{f0336}'),
+    ("key", '\u{f030b}'),
+    ("palette", '\u{f0e0c}'),
+    ("briefcase", '\u{f0814}'),
+];
 
 /// A terminal colour scheme: ANSI 0-15, default foreground/background and the block cursor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -320,6 +402,35 @@ mod tests {
     }
 
     #[test]
+    fn icon_tokens_equal_ui_spec() {
+        let spec = spec();
+        let swatches = table(&spec, "swatches");
+        let order: Vec<&str> = swatches["order"]
+            .as_array()
+            .expect("swatches.order")
+            .iter()
+            .filter_map(toml::Value::as_str)
+            .collect();
+        let ours: Vec<&str> = SWATCHES.iter().map(|(n, _)| *n).collect();
+        assert_eq!(ours, order);
+        for (name, rgb) in SWATCHES {
+            assert_eq!(hex(&swatches[name]), Some(Color::hex(rgb)), "{name}");
+        }
+        let icons = table(&spec, "icons");
+        let cp = |v: &toml::Value| {
+            let hex = v.as_str().expect("codepoint");
+            char::from_u32(u32::from_str_radix(hex, 16).expect("hex")).expect("char")
+        };
+        let curated: Vec<(&str, char)> = icons["curated"]
+            .as_array()
+            .expect("icons.curated")
+            .iter()
+            .map(|e| (e["name"].as_str().expect("name"), cp(&e["cp"])))
+            .collect();
+        assert_eq!(CURATED_ICONS.to_vec(), curated);
+    }
+
+    #[test]
     fn chrome_tokens_avoid_the_forbidden_colours() {
         let spec = spec();
         let forbidden: Vec<Color> = table(&spec, "colors")["forbidden"]
@@ -411,9 +522,9 @@ mod tests {
             let s = table(status, name);
             assert_eq!(hex(&s["color"]), Some(style.color), "{name} color");
             match (style.glyph, s.get("glyph"), s.get("text")) {
-                (StatusGlyph::Icon(c), Some(cp), None) => {
+                (StatusGlyph::Icon(icon), Some(cp), None) => {
                     let cp = u32::from_str_radix(cp.as_str().expect("glyph"), 16).expect("hex");
-                    assert_eq!(c as u32, cp, "{name} glyph");
+                    assert_eq!(u32::from(icon.source()), cp, "{name} glyph");
                 }
                 (StatusGlyph::Text(ours), None, Some(text)) => assert_eq!(Some(ours), text.as_str(), "{name} text"),
                 other => panic!("{name}: glyph/text {other:?}"),
@@ -423,17 +534,31 @@ mod tests {
             let contrast = (luminance(style.color) + 0.05) / (luminance(BG) + 0.05);
             assert!(contrast >= min_contrast, "{name}: {contrast:.2}:1 < {min_contrast}");
         }
-        assert_eq!(IDLE.glyph, StatusGlyph::Icon('\u{EBB5}'), "D27 thin circle");
+        assert_eq!(IDLE.glyph, StatusGlyph::Icon(Icon::Circle), "D27 thin circle");
+        assert_eq!(Icon::Circle.source(), '\u{EBB5}', "D27 thin circle");
         let blocked = table(status, "blocked");
         assert_eq!(float(blocked, "size"), BLOCKED_TEXT_SIZE);
         assert_eq!(float(blocked, "weight"), f32::from(BLOCKED_TEXT_WEIGHT));
         assert_eq!(blocked["font"].as_str(), Some("ui"));
         assert_eq!(float(status, "glyph_box"), STATUS_GLYPH_BOX);
         assert_eq!(float(status, "lead_slot"), STATUS_LEAD_SLOT);
+        // D27 as amended 2026-12-17: the spinner (the only animated status) and the two slides.
+        let motion = table(&spec, "motion");
+        let animations: Vec<&str> = motion["animations"]
+            .as_array()
+            .map(|a| a.iter().filter_map(toml::Value::as_str).collect())
+            .unwrap_or_default();
+        assert_eq!(animations, ["working_spinner", "panel_slide", "open_slide"]);
+        use crate::vm::motion::{FRAME_MS, OPEN_SLIDE_MS, OPEN_SLIDE_PX, PANEL_SLIDE_MS};
+        let max_fps = motion["max_fps"].as_integer().map(|fps| 1000 / fps as u64);
+        assert_eq!(max_fps, Some(FRAME_MS), "a slide frame at motion.max_fps");
+        assert_eq!(motion["panel_slide_ms"].as_integer(), Some(PANEL_SLIDE_MS as i64));
+        assert_eq!(motion["open_slide_ms"].as_integer(), Some(OPEN_SLIDE_MS as i64));
+        assert_eq!(float(motion, "open_slide_px"), OPEN_SLIDE_PX);
         assert_eq!(
-            table(&spec, "motion")["animations"].as_array().map(Vec::len),
-            Some(1),
-            "working only"
+            motion["transition_ms"].as_integer(),
+            Some(0),
+            "hover and state changes stay instant"
         );
     }
 

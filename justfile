@@ -4,6 +4,8 @@
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 set windows-shell := ["powershell.exe", "-NoLogo", "-NoProfile", "-Command"]
+# Python 3 is `python3` on Linux and `python` on Windows (the Store alias `python3.exe` may be a stub there).
+python := if os_family() == "windows" { "python" } else { "python3" }
 
 # ---- pins ---------------------------------------------------------------------------------------------------
 # libghostty-vt 1.1.0: release.files.ghostty.org/libghostty-vt/<v>/ (hashes are the SHA256SUMS lines, re-computed).
@@ -31,8 +33,8 @@ export CARGO_MUTANTS_MINIMUM_TEST_TIMEOUT := "10"
 # ---- Windows dev loop (D17): absolute paths, `appendWindowsPath` may be off ------------------------------------
 export WIN_CMD := "/mnt/c/Windows/System32/cmd.exe"
 export WIN_POWERSHELL := "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
-export WIN_CLONE := 'C:\dev\zookeepr'
-export WIN_BARE := 'C:\dev\zookeepr.git'
+export WIN_CLONE := env('WIN_CLONE', 'C:\dev\zookeepr')
+export WIN_BARE := env('WIN_BARE', 'C:\dev\zookeepr.git')
 
 [private]
 default:
@@ -52,11 +54,28 @@ fetch:
 fetch:
     powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File ci/fetch.ps1
 
+# Prove `fetch` against a local mirror, offline: pinned hashes, cached = no download, tampered artifact or pin = refused.
+[group('setup')]
+[unix]
+fetch-selftest:
+    ci/fetch-selftest.sh
+
+# Windows side: the same proof for ci/fetch.ps1 (the Windows zip and the ConPTY nupkg).
+[group('setup')]
+[windows]
+fetch-selftest:
+    powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File ci/fetch-selftest.ps1
+
 # Install the pinned cargo tools (nextest, mutants) and the unpinned helpers (deny, about, xwin, bindgen-cli).
 [group('setup')]
 install-tools:
     cargo install --locked cargo-nextest@={{ NEXTEST_VERSION }} cargo-mutants@={{ CARGO_MUTANTS_VERSION }}
     cargo install --locked cargo-deny cargo-about cargo-xwin bindgen-cli@={{ BINDGEN_CLI_VERSION }}
+
+# Install bindgen-cli at its pin only (`just bindgen`, `just bindings-check`; CI's lint-linux job). libclang comes from the OS.
+[group('setup')]
+install-bindgen:
+    cargo install --locked bindgen-cli@={{ BINDGEN_CLI_VERSION }}
 
 # Build libghostty-vt.a from third_party/ with the offline `--system` deps (no network) into target/ghostty-vt/<target>/.
 [group('setup')]
@@ -88,7 +107,7 @@ build *args:
 # Fully static musl `zookeepr` (release); C code compiles with `zig cc` (PLAN §Linux build).
 [group('build')]
 build-musl *args:
-    CC_x86_64_unknown_linux_musl="zig cc -target x86_64-linux-musl" cargo build --release --locked --target x86_64-unknown-linux-musl -p zookeepr {{ args }}
+    CC_x86_64_unknown_linux_musl="$PWD/ci/zig-cc-musl.sh" cargo build --release --locked --target x86_64-unknown-linux-musl -p zookeepr {{ args }}
 
 # Run zookeepr-app under WSLg with an isolated dev home (never your real one).
 [group('run')]
@@ -126,6 +145,30 @@ test-unit crate="":
         cargo nextest run --locked --profile default --no-tests=pass -E "$expr" "${scope[@]}"
     fi
 
+# Re-records the INT-06 git porcelain fixtures with the git on PATH (testing/E2E.md §4.1); `dir` defaults to the
+# committed fixtures (crates/zookeepr/tests/fixtures/git/).
+[group('test')]
+git-fixtures-record dir="":
+    sh crates/zookeepr/tests/fixtures/git/gen.sh {{ dir }}
+
+# INT-06 for the git on PATH (one image of the git matrix): records its fixtures into a temp dir and runs the
+# porcelain parsers over them, so upstream format drift fails here.
+[group('test')]
+git-fixtures-check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    dir=$(mktemp -d); trap 'rm -rf "$dir"' EXIT
+    sh crates/zookeepr/tests/fixtures/git/gen.sh "$dir"
+    echo "git-fixtures-check: $(cat "$dir/git-version.txt")"
+    export ZOOKEEPR_TEST_GIT_FIXTURES="$dir"
+    if [[ -n ${ZOOKEEPR_NEXTEST_ARCHIVE:-} ]]; then
+        # CI (ci/run-archived.sh, the nightly `git-matrix`): the parser tests out of the build job's archive.
+        cargo nextest run --archive-file "$ZOOKEEPR_NEXTEST_ARCHIVE" --extract-to . --extract-overwrite --workspace-remap . \
+            --no-tests=fail -E 'package(zookeepr) & binary(=fast_git_porcelain)'
+    else
+        cargo nextest run --locked -p zookeepr --test fast_git_porcelain
+    fi
+
 # Integration suites against real PTYs, sockets and git (INT-nn / area / nextest filter; --seed S, --partition P).
 # Areas: core, pty, cli, git, agent, usage, wsl, app (testing/E2E.md §4, §6). No argument: every int suite.
 [group('test')]
@@ -136,27 +179,27 @@ test-int *args:
         [INT-01]='proto_fuzz_live|fast_codec_props'
         [INT-02]='reconnect_storm|int_storms'
         [INT-03]='attach_repaint|input_admission|input_queue|bridge_eof|resize_owner|backpressure'
-        [INT-04]='concurrent_cli'
+        [INT-04]='concurrent_cli|upgrade'
         [INT-05]='persist_faults|persistence|fast_store'
-        [INT-06]='git_status|worktree_create|worktree_remove'
+        [INT-06]='fast_git_porcelain|git_status|worktree_create|worktree_remove'
         [INT-07]='shell_integration|terminal_env'
-        [INT-08]='daemon_lifecycle|lifecycle_daemon|autostart|launch|launch_systemd|serve_lock|detach_linux|bootstrap|upgrade|isolation|protocol|app_routing|layout_fs|security_socket|idle_timers'
+        [INT-08]='daemon_lifecycle|lifecycle_daemon|autostart|launch|launch_systemd|serve_lock|detach_linux|bootstrap|upgrade|isolation|int_isolation|protocol|app_routing|layout_fs|security_socket|idle_timers'
         [INT-09]='pty_unix|probe_replies|vt_events|attach_e2e|pty_probe|term_session|term_events'
-        [INT-10]='agent_launch|agent_status_replay|agent_status_e2e|codex_session|resume_e2e'
-        [INT-11]='cli_contract|cli_terminal|cli_agent|cli_skill|security_socket'
-        [INT-12]='projects_folder|projects_git|project_metadata|project_order|git_status|git_refresh_e2e|no_fs_watchers|worktree_create|worktree_remove|worktree_cli_e2e|repo_inertness'
-        [INT-13]='wsl_deploy|bridge|wsl_keepalive|env_probe|wsl_paths_state'
+        [INT-10]='agent_launch|fast_status_replay|agent_status_e2e|codex_session|resume_e2e|notify_timeline'
+        [INT-11]='cli_contract|cli_terminal|cli_agent|cli_skill|cli_status|security_socket'
+        [INT-12]='projects_folder|projects_git|project_metadata|project_order|git_status|git_refresh_e2e|no_fs_watchers|worktree_create|worktree_remove|worktree_cli_e2e|worktree_agent|repo_inertness'
+        [INT-13]='wsl_deploy|int_wsl_deploy|bridge|wsl_keepalive|env_probe|wsl_paths_state'
         [INT-14]='usage_reporter|usage_http|security_network|usage_e2e'
-        [INT-15]='tray_lifecycle|single_instance|autostart|smoke_identity|env_snapshot|unc_routing'
+        [INT-15]='tray_lifecycle|notify_dbus|single_instance|autostart|autostart_windows|smoke_identity|env_snapshot|unc_routing'
         [INT-16]='pty_conpty|windows_security|uds_windows|git_windows|layout_fs|smoke'
-        [core]='lifecycle_daemon|daemon_lifecycle|autostart|launch|launch_systemd|serve_lock|bridge|bridge_eof|detach_linux|bootstrap|upgrade|isolation|protocol|app_routing|idle_timers|persistence|persist_faults'
+        [core]='lifecycle_daemon|daemon_lifecycle|autostart|launch|launch_systemd|serve_lock|bridge|bridge_eof|detach_linux|bootstrap|upgrade|isolation|int_isolation|protocol|app_routing|idle_timers|persistence|persist_faults'
         [pty]='pty_unix|term_session|term_events|attach_e2e|attach_repaint|resize_owner|shell_integration|probe_replies|vt_events|pty_probe|input_admission|input_queue|backpressure'
-        [cli]='cli_contract|cli_terminal|cli_agent|cli_skill|concurrent_cli|security_socket'
-        [git]='projects_folder|projects_git|project_metadata|project_order|git_status|git_refresh_e2e|no_fs_watchers|worktree_create|worktree_remove|worktree_cli_e2e|repo_inertness'
-        [agent]='agent_launch|agent_status_replay|agent_status_e2e|codex_session|resume_e2e'
+        [cli]='cli_contract|cli_terminal|cli_agent|cli_skill|cli_status|concurrent_cli|security_socket'
+        [git]='projects_folder|projects_git|project_metadata|project_order|git_status|git_refresh_e2e|no_fs_watchers|worktree_create|worktree_remove|worktree_cli_e2e|worktree_agent|repo_inertness'
+        [agent]='agent_launch|fast_status_replay|agent_status_e2e|codex_session|resume_e2e|notify_timeline'
         [usage]='usage_reporter|usage_http|security_network|usage_e2e'
-        [wsl]='wsl_deploy|bridge|wsl_keepalive|env_probe|wsl_paths_state'
-        [app]='tray_lifecycle|single_instance|autostart|smoke_identity|env_snapshot|unc_routing'
+        [wsl]='wsl_deploy|int_wsl_deploy|bridge|wsl_keepalive|env_probe|wsl_paths_state'
+        [app]='tray_lifecycle|notify_dbus|single_instance|autostart|autostart_windows|smoke_identity|env_snapshot|unc_routing'
     )
     filters=() extra=()
     set -- {{ args }}
@@ -167,6 +210,9 @@ test-int *args:
             *)
                 if [[ -n ${suites[$1]:-} ]]; then filters+=("binary(/^(${suites[$1]})\$/)")
                 elif [[ $1 == INT-* ]]; then echo "unknown suite $1" >&2; exit 2
+                # A bare test target name (ci/affected.sh): that binary. Filtersets with parentheses can't pass
+                # through `{{ args }}` unquoted.
+                elif [[ $1 =~ ^[a-z0-9_]+$ ]]; then filters+=("binary(/^$1\$/)")
                 else filters+=("$1"); fi
                 shift ;;
         esac
@@ -178,13 +224,16 @@ test-int *args:
         joined=$(printf ' | %s' "${filters[@]}")
         expr="kind(test) & !binary(/^ui$/) & (${joined:3})"
     fi
+    # ZOOKEEPR_TEST_FILTER narrows the selection (ci/nightly-run.sh: the quarantine split, a job's own subset).
+    [[ -z ${ZOOKEEPR_TEST_FILTER:-} ]] || expr="($expr) & ($ZOOKEEPR_TEST_FILTER)"
     export ZOOKEEPR_TEST_SCALE=${ZOOKEEPR_TEST_SCALE:-pr}
     if [[ -n ${ZOOKEEPR_NEXTEST_ARCHIVE:-} ]]; then
         # CI (ci/run-archived.sh): the test binaries and target/e2e/bin/ come from the build job's archive, nothing is built.
         cargo nextest run --archive-file "$ZOOKEEPR_NEXTEST_ARCHIVE" --extract-to . --extract-overwrite --workspace-remap . --no-tests=pass -E "$expr" "${extra[@]}"
     else
         just e2e-build
-        cargo nextest run --locked --workspace --features zookeepr/test-hooks,zookeepr-testkit/test-hooks \
+        [[ -z ${CARGO_TARGET_DIR:-} ]] || export ZOOKEEPR_TEST_BIN_DIR=${ZOOKEEPR_TEST_BIN_DIR:-$(realpath "$CARGO_TARGET_DIR")/e2e/bin}
+        cargo nextest run --locked --workspace --features zookeepr/test-hooks,zookeepr-testkit/test-hooks,zookeepr-app/int-tests \
             --no-tests=pass -E "$expr" "${extra[@]}"
     fi
 
@@ -213,25 +262,56 @@ e2e *args:
     fi
     # A full-tier journey's name ends in `_full` (journey::Meta::validate).
     [[ $tier == full ]] || expr="$expr & !test(/_full\$/)"
+    # ZOOKEEPR_TEST_FILTER narrows the selection (ci/nightly-run.sh: the quarantine split).
+    [[ -z ${ZOOKEEPR_TEST_FILTER:-} ]] || expr="($expr) & ($ZOOKEEPR_TEST_FILTER)"
     export ZOOKEEPR_TEST_SCALE=${ZOOKEEPR_TEST_SCALE:-pr}
-    # Windows has no journey yet (the testkit journeys are Linux-only until the Windows port): zero tests is a warning there.
-    no_tests=fail
-    [[ ${OS:-} == Windows_NT ]] && no_tests=warn
     if [[ -n ${ZOOKEEPR_NEXTEST_ARCHIVE:-} ]]; then
         # CI (ci/run-archived.sh): the test binaries and target/e2e/bin/ come from the build job's archive, nothing is built.
         nextest=(cargo nextest run --archive-file "$ZOOKEEPR_NEXTEST_ARCHIVE" --extract-to . --extract-overwrite --workspace-remap .)
     else
         just e2e-build
+        [[ -z ${CARGO_TARGET_DIR:-} ]] || export ZOOKEEPR_TEST_BIN_DIR=${ZOOKEEPR_TEST_BIN_DIR:-$(realpath "$CARGO_TARGET_DIR")/e2e/bin}
         nextest=(cargo nextest run --locked -p zookeepr-testkit --features test-hooks)
         "${nextest[@]}" --no-run
     fi
+    # Journeys that measure latency (E2E-14's keystroke bound) run alone after the rest: on a shared runner the
+    # parallel journeys' load would be what they measure.
+    solo='test(/^e2e_14::/)'
+    list=("${nextest[@]}"); list[2]=list
+    count() { "${list[@]}" -E "$1" --message-format oneline 2>/dev/null | grep -c . || true; }
+    batches=()
+    (($(count "($expr) & !($solo)") == 0)) || batches+=("($expr) & !($solo)")
+    (($(count "($expr) & ($solo)") == 0)) || batches+=("($expr) & ($solo)")
+    ((${#batches[@]})) || { echo "e2e: no journey matches $expr" >&2; exit 1; }
     for ((run = 1; run <= repeat; run++)); do
-        "${nextest[@]}" --no-tests="$no_tests" -E "$expr" "${extra[@]}" \
-            || { echo "artefacts: target/e2e-artifacts/<binary>/<test>/<seed>/summary.md" >&2; exit 1; }
+        for batch in "${batches[@]}"; do
+            "${nextest[@]}" --no-tests=fail -E "$batch" "${extra[@]}" \
+                || { echo "artefacts: target/e2e-artifacts/<binary>/<test>/<seed>/summary.md" >&2; exit 1; }
+        done
     done
 
+# Local pre-push runs for this change only (ci/affected.sh): unit tests, the integration suites and test targets the
+# changed files map to, the fast journeys and the UI suite when needed. CI still runs everything.
+[group('test')]
+test-affected base="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    eval "$(ci/affected.sh {{ base }} | sed 's/^\([a-z]*\)=\(.*\)$/\1="\2"/')"
+    echo "affected: int=[$int] tests=[$tests] e2e=$e2e ui=$ui windows=$windows"
+    just test-unit
+    args=()
+    if [[ " $int " == *" all "* ]]; then just test-int
+    else
+        for s in $int; do args+=("$s"); done
+        for t in $tests; do args+=("$t"); done
+        if ((${#args[@]})); then just test-int "${args[@]}"; fi
+    fi
+    if ((e2e)); then just e2e --tier fast; fi
+    if ((ui)); then just ui-test; fi
+    if ((windows)); then echo "affected: Windows-specific files changed: run the same natively (ci/win.sh)"; fi
+
 # Build the binaries under test into target/e2e/bin/: `zookeepr` with `test-hooks`, the app with its test features,
-# and the testkit helpers (zk-test-block, zk-emit, zk-fake-harness).
+# and the testkit helpers (zk-test-block, zk-emit, zk-fake-harness, git-shim).
 [group('test')]
 e2e-build:
     #!/usr/bin/env bash
@@ -241,18 +321,20 @@ e2e-build:
     cargo build --locked -p zookeepr --features test-hooks
     cargo build --locked -p zookeepr-testkit --bins
     cargo build --locked -p zookeepr-app --features "$app_features"
-    out=target/e2e/bin
+    # A per-agent CARGO_TARGET_DIR (AGENTS.md §Disk) gets its own e2e/bin; test-int and e2e point the tests at it.
+    tgt=${CARGO_TARGET_DIR:-target}
+    out=$tgt/e2e/bin
     exe=""
     [[ ${OS:-} == Windows_NT ]] && exe=.exe
     mkdir -p "$out"
-    for bin in zookeepr zk-test-block zk-emit zk-fake-harness zookeepr-app; do
-        cp -f "target/debug/$bin$exe" "$out/$bin$exe.tmp" && mv -f "$out/$bin$exe.tmp" "$out/$bin$exe"
+    for bin in zookeepr zk-test-block zk-emit zk-fake-harness git-shim zookeepr-app; do
+        cp -f "$tgt/debug/$bin$exe" "$out/$bin$exe.tmp" && mv -f "$out/$bin$exe.tmp" "$out/$bin$exe"
     done
     # Windows: the daemon copies the sidecars the build put beside the binaries (ghostty-vt.dll, conpty\) into its
     # versioned directory (ipc/launch/copy.rs SIDECARS).
     shopt -s nullglob
-    for dll in target/debug/*.dll; do cp -f "$dll" "$out/"; done
-    [[ ! -d target/debug/conpty ]] || cp -rf target/debug/conpty "$out/"
+    for dll in "$tgt"/debug/*.dll; do cp -f "$dll" "$out/"; done
+    [[ ! -d $tgt/debug/conpty ]] || cp -rf "$tgt/debug/conpty" "$out/"
     # The copied `zookeepr` must be the test-hooks build (the next plain build overwrites target/debug/zookeepr).
     grep -qaF ZOOKEEPR_TEST_CLOCK "$out/zookeepr$exe" || { echo "e2e-build: $out/zookeepr$exe has no test hooks" >&2; exit 1; }
     echo "e2e-build: $out"
@@ -292,6 +374,14 @@ no-test-hooks *bins:
     ((status == 0)) && echo "no-test-hooks: ok (${#names[@]} names, ${bins[*]})"
     exit "$status"
 
+# Traceability lint (testing/E2E.md §6, §7): §7 ids exist, every e2e/integration/windows/wsl criterion is assigned,
+# every due journey has `e2e_<nn>_*` tests whose AC tags match its §7.2 row. In the milestone in progress a journey
+# is due once the ROADMAP tasks naming it are ticked (all tasks if none does). `--milestone M3` lints as if M3 were in progress.
+[group('test')]
+e2e-coverage *args:
+    {{ python }} ci/e2e-coverage.py --selftest
+    {{ python }} ci/e2e-coverage.py {{ args }}
+
 # E2E journeys on the real Windows + WSL topology (syncs the Windows clone like `just win`).
 [group('test')]
 e2e-wsl *args:
@@ -306,6 +396,10 @@ if [[ -n ${WSL_DISTRO_NAME:-} || -e /proc/sys/fs/binfmt_misc/WSLInterop ]] \
     export VK_LOADER_DRIVERS_DISABLE='*dzn*'
 fi
 ui_cargo=(cargo test --locked -p zookeepr-app --features ui-test --test ui)
+# The real core (with `test-hooks`: FakeCore seeds its statuses on the virtual clock), the FakeCore tabs' `zk-emit`,
+# the fake bridges' `zk-test-block` and the real cores' fake agent `zk-fake-harness` (unless prebuilt binaries are
+# given, as in CI).
+[[ -n ${ZOOKEEPR_TEST_BIN_DIR:-} ]] || cargo build --locked -p zookeepr --bin zookeepr --features zookeepr/test-hooks -p zookeepr-testkit --bin zk-emit --bin zk-test-block --bin zk-fake-harness
 '''
 
 # Prints the backend/adapter line and the 10 slowest tests; the whole suite must finish within `limits.suite_budget_s`.
@@ -326,24 +420,44 @@ ui-test *args:
         esac
     done
     "${ui_cargo[@]}" --no-run
+    run_ui=("${ui_cargo[@]}" --)
+    if [[ $OSTYPE == msys* || $OSTYPE == cygwin* ]]; then
+        # Windows: cargo runs a test inside its kill-on-close job, which would hold every core the suite starts
+        # (persistence `degraded`, as under any such host). The binary runs as cargo runs it, minus that job:
+        # from the package directory, with the build scripts' native library directories (ghostty-vt.dll) on PATH.
+        json=$("${ui_cargo[@]}" --no-run --message-format=json)
+        exe=$(grep -F '"kind":["test"]' <<<"$json" | sed -n 's/.*"executable":"\([^"]*\)".*/\1/p' | tail -n1 \
+            | sed 's/\\\\/\\/g')
+        [[ -n $exe ]] || { echo "ui-test: cargo reported no ui test executable" >&2; exit 1; }
+        libs=$(grep -o '"native=[^"]*"' <<<"$json" | sed 's/^"native=//; s/"$//; s/\\\\/\\/g' | sort -u \
+            | while IFS= read -r dir; do printf '%s:' "$(cygpath -u "$dir")"; done)
+        run_ui=(env -C crates/zookeepr-app "PATH=$libs$PATH" "$(cygpath -u "$exe")")
+    fi
     rm -rf target/ui-timings
     budget=$(sed -n 's/^suite_budget_s *= *\([0-9]*\).*/\1/p' docs/ui/ui-spec.toml)
     status=0
     for ((run = 1; run <= repeat; run++)); do
         start=$(date +%s)
-        "${ui_cargo[@]}" -- --test-threads 4 "${filters[@]}" || status=$?
+        "${run_ui[@]}" --test-threads 4 "${filters[@]}" || status=$?
         elapsed=$(( $(date +%s) - start ))
         ((status == 0)) || break
     done
+    if ((status != 0)); then
+        echo "ui-test: the ui test binary exited with status $status" >&2
+        # A Windows binary that cannot load a DLL exits without a word: name the missing ones.
+        if [[ -n ${exe:-} ]]; then ldd "$(cygpath -u "$exe")" 2>&1 | grep -i 'not found' >&2 || true; fi
+    fi
     # The `unit` ACs live in src/ (TEST-PLAN §2.1); none exist before the first area lands.
     cargo test --locked -p zookeepr-app --features ui-test --lib -- ac_ || status=$?
     if just --summary | tr ' ' '\n' | grep -qx ui-coverage; then just ui-coverage || status=$?; fi
     echo "--- $(cat target/ui-timings/adapter.txt 2>/dev/null || echo 'backend=unknown (no shot rendered)')"
     echo "--- 10 slowest (ms):"
-    find target/ui-timings -type f ! -name adapter.txt -exec cat {} + 2>/dev/null | sort -rn | head -10
-    if ((status == 0 && ${#filters[@]} == 0 && elapsed > budget)); then
+    find target/ui-timings -type f ! -name adapter.txt -exec cat {} + 2>/dev/null | sort -rn | head -10 || true
+    # The budget is ui-linux's (TEST-PLAN §8); elsewhere the time is reported only.
+    if ((status == 0 && ${#filters[@]} == 0 && elapsed > budget)) && [[ $OSTYPE == linux* ]]; then
         echo "UI suite took ${elapsed} s > suite_budget_s ${budget} (TEST-PLAN §8)" >&2; status=1
     fi
+    echo "--- suite: ${elapsed} s (budget ${budget} s on Linux)"
     exit "$status"
 
 # Render UI scenarios (default: all) at every fixture scale to target/ui-shots/<platform>/ without asserting.
@@ -404,6 +518,14 @@ ui-golden-approve +scenarios:
             echo "approved $platform/$name ($sha)"
         done
     done
+
+# UI traceability lint (TEST-PLAN §6): every due UI criterion (earlier milestones; in the current one once every
+# task of it in its Source is ticked, or all the milestone's tasks if it names none) has an `fn ac_<area>_<nn>…` test, scenarios and
+# fixtures agree with ACCEPTANCE; the gaps present at its introduction are in ci/ui-coverage-allow.txt (shrink-only).
+[group('ui')]
+ui-coverage *args:
+    {{ python }} ci/ui-coverage.py --selftest
+    {{ python }} ci/ui-coverage.py {{ args }}
 
 # ACs in scope for a task (M1.U4), an area (rail) or a milestone (M1), with scenario and method (TEST-PLAN §6).
 [group('ui')]
@@ -478,6 +600,7 @@ ui-soft-gl *args:
 [group('check')]
 lint:
     cargo fmt --all -- --check
+    {{ python }} ci/file-size-check.py
     cargo clippy --locked --workspace --all-targets -- -D warnings
     cargo deny check
 
@@ -501,6 +624,11 @@ win-check:
 bindgen out="crates/ghostty-vt-sys/src":
     ci/bindgen.sh {{ out }}
 
+# Fail when the committed bindings_linux.rs / bindings_windows.rs differ from a fresh `just bindgen` (libclang + bindgen-cli).
+[group('release')]
+bindings-check:
+    BINDGEN_CLI_VERSION={{ BINDGEN_CLI_VERSION }} ci/bindings-check.sh
+
 # Regenerate THIRD-PARTY-NOTICES from Cargo.lock (cargo-about, about.toml + about.hbs).
 [group('release')]
 notices:
@@ -521,10 +649,23 @@ notices-check:
         exit 1
     fi
 
-# Release artifacts: Linux tarball, Windows zip, SHA256SUMS (D55).
+# Licence texts and hashes: LICENSE + crate licences, licenses/SHA256SUMS, licenses/fonts.toml vs assets/fonts/, allowlists.
 [group('release')]
-dist *args:
-    @echo 'available from M5.B1 (release.yml and the packaging it drives)'; exit 1
+licenses-check:
+    {{ python }} ci/licenses-check.py
+
+# Release artifacts (D55, M5.B1): the Linux tarball plus target/dist/linux/zookeepr, and SHA256SUMS, in target/dist/.
+[group('release')]
+[unix]
+dist:
+    ci/dist.sh
+
+# Windows side: the zip (the musl core staged at target\stage\linux\zookeepr by `just win`) and SHA256SUMS.
+[group('release')]
+[windows]
+dist:
+    just fetch
+    powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File ci/dist-win.ps1
 
 # ---- Windows dev loop (WSL -> native MSVC build, D17) ---------------------------------------------------------
 
@@ -532,6 +673,22 @@ dist *args:
 [group('windows')]
 win-preflight:
     ci/win.sh preflight
+
+# Free disk: keep only the target/ entries the recipes own (cargo's own dirs, ghostty-vt, e2e, ui-*, stage, perf, dist) and
+# delete the rest (mutation trees, ad-hoc target dirs, logs), then every agent clone C:\dev\zk-* (C:\dev\zookeepr stays).
+# Run after each mutation run or Windows verification.
+[group('windows')]
+gc:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    keep=' CACHEDIR.TAG debug release x86_64-unknown-linux-musl x86_64-pc-windows-msvc ghostty-vt e2e e2e-artifacts zk ui-report ui-shots ui-timings stage perf nextest dist '
+    for entry in target/* target/.[!.]*; do
+        [[ -e $entry ]] || continue
+        [[ $keep == *" ${entry#target/} "* ]] || rm -rf -- "$entry"
+    done
+    if [[ -x /mnt/c/Windows/System32/cmd.exe ]]; then ci/win.sh gc; fi
+    du -sh target 2>/dev/null || true
+    if [[ -d /mnt/c/dev ]]; then du -sh /mnt/c/dev/* 2>/dev/null || true; fi
 
 # Sync the Windows clone to this revision, build musl `zookeepr` here, build the MSVC app there, launch it with a dev home.
 [group('windows')]
@@ -599,12 +756,13 @@ mutants-diff base="origin/main": _mutants-tools
     GIT_INDEX_FILE=$idx git diff "$(git merge-base "$ref" HEAD)" >"$diff"
     ci/mutants-gate.sh pr "$diff"
 
-# Full local mutation run, --jobs 2; narrow with --shard k/n, --file, --package.
+# Full local mutation run, --jobs 2; narrow with --shard k/n, --file, --package. Same build settings as
+# ci/mutants-gate.sh: incremental rebuilds without debuginfo (the target filter is in .cargo/mutants.toml).
 [group('mutants')]
 mutants *args: _mutants-tools
     [ -f target/ghostty-vt/x86_64-linux-gnu/lib/libghostty-vt.a ] || just vt-lib x86_64-linux-gnu
     mkdir -p target/mutants-tmp
-    TMPDIR="$PWD/target/mutants-tmp" GHOSTTY_VT_LIB_DIR="$PWD/target/ghostty-vt" cargo mutants {{ args }}
+    TMPDIR="$PWD/target/mutants-tmp" GHOSTTY_VT_LIB_DIR="$PWD/target/ghostty-vt" CARGO_INCREMENTAL=1 CARGO_PROFILE_DEV_DEBUG=0 cargo mutants {{ args }}
 
 # Merge mutants.out* directories, print the caught ratio, write target/mutants-report/report.{md,html}; fails below 90 %.
 [group('mutants')]
@@ -619,12 +777,22 @@ mutants-skips-check:
 # ci/mutants-scope.toml against `cargo mutants --list-files`: a logic module cannot silently leave the scope.
 [group('mutants')]
 mutants-scope-check: _mutants-tools
-    python3 ci/mutants-scope-check.py
+    {{ python }} ci/mutants-scope-check.py
 
 # The `mutants` nextest profile runs only unit + fast_* targets, no testkit in fast_*, suite <= 60 s.
 [group('mutants')]
 mutants-filter-check: _mutants-tools
     ci/mutants-filter-check.sh
+
+# Selftests of the mutation scripts on canned outcomes and fixtures (ci/tests/mutants_*.sh); no cargo-mutants run.
+[group('mutants')]
+mutants-selftest:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    for t in ci/tests/mutants_*.sh; do
+        echo "== $t"
+        bash "$t"
+    done
 
 # Seeded fixture: an untested function turns the gate red, its tested version green, a hang counts as caught.
 [group('mutants')]
@@ -639,26 +807,83 @@ boundary-check:
     ci/boundary-check.sh
     ci/boundary-check.sh --selftest
 
+# Regenerate assets/icons/ from docs/mockups/logo/*.svg (M5.B5; stdlib Python, no rasterizer needed).
+[group('release')]
+icons:
+    {{ python }} ci/icons.py build
+
+# The icon assets exist, are current against the logo SVGs, and have the sizes the packaging expects.
+[group('check')]
+icons-check:
+    {{ python }} ci/icons.py check
+
+# Re-export crates/zookeepr-app/assets/icons/*.svg (the chrome icons, D28 as amended 2026-12-17) from the bundled
+# Symbols Nerd Font outlines of the `ui-spec [icons]` codepoints; the unit test that runs here checks them otherwise.
+[group('release')]
+[unix]
+chrome-icons:
+    ZOOKEEPR_WRITE_ICONS=1 cargo test --locked -q -p zookeepr-app --no-default-features --lib icons::tests::assets_are_the_spec_glyph_outlines
+
 # Workflow shape: actions pinned by SHA, no continue-on-error, the ci.yml job set, pins and caches.
 [group('check')]
 ci-lint:
-    python3 ci/ci-lint.py
+    {{ python }} ci/ci-lint.py
+
+# Checksum refusal, layout, shortcut AUMID, PATH opt-in, upgrade, uninstall and -Purge of dist/install.ps1 (Pester, in
+# Windows PowerShell 5.1 and pwsh 7, scratch profile and HKCU key; takes minutes) or dist/install.sh (a fake release,
+# throwaway HOME) against fake releases: dist/tests/install_ps1.Tests.ps1 and install_sh.sh, AC-PKG-07 … 15, 25.
+[group('check')]
+[unix]
+installers-check:
+    dist/tests/install_sh.sh
+
+[group('check')]
+[windows]
+installers-check:
+    $r = Invoke-Pester -Path dist/tests/install_ps1.Tests.ps1 -PassThru; if ($r.FailedCount -gt 0 -or $r.PassedCount -eq 0) { exit 1 }
 
 # ---- performance (M1.X2) ----------------------------------------------------------------------------------------
 
-# Release run of the `#[ignore]` M1 budget rows (perf_m1.rs): writes the Linux block of docs/perf.md, fails over budget.
+# Release run of the `#[ignore]` M1 budget rows (tests/perf_m1/): writes the Linux or (on Windows) the Windows block of
+# docs/perf.md, fails over budget. Windows: set ZOOKEEPR_PERF_WARP_APP to a WARP build of the app for the WARP rows.
 [group('test')]
 perf *args:
     #!/usr/bin/env bash
     set -euo pipefail
-    just build-musl
-    cargo build --release --locked -p zookeepr-app
-    cargo build --release --locked -p zookeepr-testkit --bins
     out=target/perf/bin
     mkdir -p "$out"
-    cp -f target/x86_64-unknown-linux-musl/release/zookeepr "$out/zookeepr.tmp" && mv -f "$out/zookeepr.tmp" "$out/zookeepr"
-    for bin in zookeepr-app zk-test-block zk-emit zk-fake-harness; do
-        cp -f "target/release/$bin" "$out/$bin.tmp" && mv -f "$out/$bin.tmp" "$out/$bin"
-    done
-    ZOOKEEPR_TEST_BIN_DIR="$PWD/$out" ZOOKEEPR_PERF_BUILD="release; zookeepr static musl (zig cc)" \
-        cargo test --release --locked -p zookeepr-testkit --test perf_m1 -- --ignored --nocapture {{ args }}
+    put() { cp -f "$1" "$out/$2.tmp" && mv -f "$out/$2.tmp" "$out/$2"; }
+    if [[ ${OS:-} == Windows_NT ]]; then
+        cargo build --release --locked -p zookeepr -p zookeepr-app -p zookeepr-testkit --bins
+        for bin in zookeepr zookeepr-app zk-test-block zk-emit; do put "target/release/$bin.exe" "$bin.exe"; done
+        # The sidecars the build put beside the binaries: ghostty-vt.dll and the bundled ConPTY (conpty\).
+        for dll in target/release/*.dll; do cp -f "$dll" "$out/"; done
+        rm -rf "$out/conpty" && cp -rf target/release/conpty "$out/"
+        # The WSL rows (ZOOKEEPR_PERF_WSL_DISTRO) pipe the musl core `just perf-win` staged into the distro.
+        if [[ -f target/stage/linux/zookeepr ]]; then mkdir -p "$out/linux" && put target/stage/linux/zookeepr linux/zookeepr; fi
+        # cargo runs its children in a kill-on-close job that forbids breakaway, where a persistent core refuses to
+        # start (D10, `breakaway_denied`): the test binary runs outside cargo, with the build's DLLs on PATH.
+        exe=$(cargo test --release --locked -p zookeepr-testkit --test perf_m1 --no-run --message-format=json \
+            | sed -n 's/.*"executable":"\([^"]*\)".*/\1/p' | tail -n1)
+        [[ -n $exe ]] || { echo "perf: cargo reported no perf_m1 test binary" >&2; exit 1; }
+        ZOOKEEPR_TEST_BIN_DIR=$(cygpath -w "$PWD/$out") PATH="$PWD/target/release:$PATH" \
+            ZOOKEEPR_PERF_BUILD="release; x86_64-pc-windows-msvc, +crt-static; bundled ConPTY $CONPTY_VERSION" \
+            "$(cygpath -u "${exe//\\\\/\\}")" --ignored --nocapture {{ args }}
+    else
+        just build-musl
+        cargo build --release --locked -p zookeepr-app
+        cargo build --release --locked -p zookeepr-testkit --bins
+        put target/x86_64-unknown-linux-musl/release/zookeepr zookeepr
+        for bin in zookeepr-app zk-test-block zk-emit zk-fake-harness; do put "target/release/$bin" "$bin"; done
+        ZOOKEEPR_TEST_BIN_DIR="$PWD/$out" ZOOKEEPR_PERF_BUILD="release; zookeepr static musl (zig cc)" \
+            cargo test --release --locked -p zookeepr-testkit --test perf_m1 -- --ignored --nocapture {{ args }}
+    fi
+
+# The Windows rows of `just perf` through the `just win` sync (run from WSL; the Windows clone's docs/perf.md gets the
+# block: copy it back). ZOOKEEPR_PERF_WSL_DISTRO (a throwaway distro) and ZOOKEEPR_PERF_WARP_APP add those rows.
+[group('windows')]
+perf-win *args: win-preflight
+    ci/win.sh sync
+    just build-musl
+    ci/win.sh stage-linux
+    ci/win.sh run perf {{ args }}

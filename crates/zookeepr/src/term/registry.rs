@@ -13,30 +13,29 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
-use std::thread;
 use std::time::Instant;
 
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
-use zookeepr_proto::frame::{CloseReason, Frame, Kind, Payload};
+use zookeepr_proto::frame::{Frame, Kind, Payload};
 use zookeepr_proto::handshake::Role;
 use zookeepr_proto::ids::TerminalId;
-use zookeepr_proto::model::{Creator, EnvPath, TermKind, TermState, TerminalRec};
+use zookeepr_proto::model::{AgentStatus, Creator, EnvPath, StatusView, TermKind, TermState, TerminalRec};
 use zookeepr_proto::msg::{
-    AttachResult, Display, EventBody, InputRejected, RecordKind, Settings, TerminalAttach, TerminalClosed,
-    TerminalInfo, TerminalKind, TerminalNew, TerminalRead, TerminalTarget, TerminalText,
+    AttachResult, Display, EventBody, RecordKind, Settings, TerminalAttach, TerminalInfo, TerminalKind, TerminalNew,
+    TerminalRead, TerminalText,
 };
 use zookeepr_vt::{Colors, Hooks, ProgramStatus, Rgb};
 
 use super::attach::{Key, Outlet};
 use super::session::{Session, Sink, VtEvent};
 use super::spawn::{self, EnvFacts, Lookup, Os, Program, ShellFacts};
-use super::{Facts, Host, Records, owner};
+use super::{Facts, Host, Records, Watch, owner};
 use crate::core::dispatch::TerminalUpdate;
-use crate::core::lifecycle::STOPPED_BY_USER;
 use crate::core::settings;
 use crate::env::shell_integration;
 use crate::model::random_ids;
 use crate::pty::{Exit, Size, Spawn};
+use crate::status::{self, Event};
 
 /// Where the foreground process is read (unused on Windows).
 const PROC: &str = "/proc";
@@ -51,6 +50,24 @@ pub struct Terminals {
     running: Arc<AtomicU32>,
     /// The shell-integration dir once its scripts were written (first shell of the run).
     scripts: OnceLock<Option<PathBuf>>,
+    /// The auto-resume engine, told about output, exits and user ends (set once, before any terminal starts).
+    watch: OnceLock<Arc<dyn Watch>>,
+    /// Held from a start's record write until its entry is in place, and by every end (kill, close, discard,
+    /// hang-up): an end sees either the record before the start (and the start then refuses) or the started entry.
+    /// `true` once the drain closed starts ([`Terminals::close_starts`]).
+    lifecycle: Mutex<bool>,
+}
+
+/// Where a terminal's program comes from.
+enum Origin {
+    /// A new terminal created by `by`, recorded as `agent` when it is one.
+    New { by: Creator, agent: Option<TermKind> },
+    /// The record of an earlier run comes back (auto-resume, `terminal.resume`), first showing `note`; `rec` is the
+    /// record the resume was decided on, and carries the retry state and ambiguity label the record takes.
+    Resume {
+        rec: Box<TerminalRec>,
+        note: Option<String>,
+    },
 }
 
 #[derive(Default)]
@@ -83,11 +100,22 @@ struct Info {
     /// The worktree its record joined at the start (the project worktree, else the start cwd).
     worktree: String,
     kind: TerminalKind,
+    /// The harness of an agent terminal.
+    harness: Option<String>,
     exit: Option<Exit>,
+    /// Its record's state once the program ended (`exited`, `backoff` after a failed resume attempt,
+    /// `stopped{…}`): what its `upsert`s say from then on.
+    state: Option<TermState>,
     /// `terminal.close` removed it: its end publishes nothing.
     removed: bool,
     /// When the session asked for its coalesced reports to be flushed.
     flush: Option<Instant>,
+    /// The agent status (M3.A1), mirrored in the record.
+    status: AgentStatus,
+    /// When this terminal last raised attention (M3.A11 rate limit), on the daemon's wall clock.
+    attention_ms: Option<u64>,
+    /// The daemon's wall clock at the last PTY output, else at the start (`TerminalInfo::last_active_ms`).
+    last_active_ms: u64,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -111,7 +139,57 @@ impl Terminals {
             inner: Mutex::default(),
             running: Arc::new(AtomicU32::new(0)),
             scripts: OnceLock::new(),
+            watch: OnceLock::new(),
+            lifecycle: Mutex::default(),
         }
+    }
+
+    /// The drain: no program starts from now on (`busy`). Returns once a start under way has its entry in place,
+    /// so the hang-up ends it.
+    pub fn close_starts(&self) {
+        *lock(&self.lifecycle) = true;
+    }
+
+    /// Connects the auto-resume engine; only the first call counts.
+    pub fn set_watch(&self, watch: Arc<dyn Watch>) {
+        let _ = self.watch.set(watch);
+    }
+
+    fn cancel_retry(&self, id: &TerminalId) {
+        if let Some(watch) = self.watch.get() {
+            watch.cancel(id);
+        }
+    }
+
+    /// Whether terminal `id`'s program runs in this daemon now, or its end is still being recorded.
+    pub fn is_live(&self, id: &TerminalId) -> bool {
+        self.find(id).is_ok_and(|entry| lock(&entry.info).exit.is_none())
+    }
+
+    /// The persisted record of `id`, if any.
+    pub fn rec(&self, id: &TerminalId) -> Option<TerminalRec> {
+        self.persisted(id)
+    }
+
+    /// Starts the program `params.argv` (a shell when empty) under the record `rec` of an earlier run (or of an
+    /// earlier program of this run, whose ended tab it replaces): the record keeps its id, tab and history and is
+    /// `running` again (durably, with `rec`'s retry state and ambiguity label) before the program starts; `note`
+    /// is shown first. Refused with `conflict` while the terminal is live, and when its record is no longer in the
+    /// state `rec` was read in (a stop or close came first); `terminal_not_found` once it is forgotten. On a failed
+    /// start the record keeps the state it had.
+    pub fn respawn(
+        &self,
+        rec: TerminalRec,
+        params: TerminalNew,
+        note: Option<String>,
+        settings: &Settings,
+        display: Option<&Display>,
+    ) -> Result<TerminalInfo, ErrorBody> {
+        let origin = Origin::Resume {
+            rec: Box::new(rec),
+            note,
+        };
+        self.start(params, origin, settings, display)
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -145,8 +223,43 @@ impl Terminals {
         settings: &Settings,
         display: Option<&Display>,
     ) -> Result<TerminalInfo, ErrorBody> {
+        self.start(params, Origin::New { by, agent: None }, settings, display)
+    }
+
+    /// `agent.spawn`: [`Terminals::create`] of the launch argv in `params` (the agent is the PTY's direct program
+    /// behind its wrapper, M3.A4), recorded as `agent` (`TermKind::Agent`) so the session id is durable before the
+    /// program starts.
+    pub fn create_agent(
+        &self,
+        params: TerminalNew,
+        agent: TermKind,
+        by: Creator,
+        settings: &Settings,
+        display: Option<&Display>,
+    ) -> Result<TerminalInfo, ErrorBody> {
+        let origin = Origin::New { by, agent: Some(agent) };
+        self.start(params, origin, settings, display)
+    }
+
+    fn start(
+        &self,
+        mut params: TerminalNew,
+        origin: Origin,
+        settings: &Settings,
+        display: Option<&Display>,
+    ) -> Result<TerminalInfo, ErrorBody> {
         let spawn_failed = |message: String| ErrorBody::new(ErrorCode::SpawnFailed, message);
-        let id = self.fresh_id();
+        let id = match &origin {
+            Origin::New { .. } => self.fresh_id(),
+            Origin::Resume { rec, .. } => {
+                params.title = rec.title_user.clone();
+                rec.id.clone()
+            }
+        };
+        let agent = match &origin {
+            Origin::New { agent, .. } => agent.clone(),
+            Origin::Resume { rec, .. } => matches!(rec.kind, TermKind::Agent { .. }).then(|| rec.kind.clone()),
+        };
         let cwd = params.cwd.map_or_else(|| self.facts.home.clone(), PathBuf::from);
         let argv: Vec<OsString> = params.argv.iter().map(OsString::from).collect();
         let (program, kind) = if argv.is_empty() {
@@ -185,39 +298,87 @@ impl Terminals {
         };
         let mut launch = spawn::launch_integrated(program, &shell, &Files, shell_dir, &mut env)
             .map_err(|err| spawn_failed(err.to_string()))?;
+        let codex = codex::arm(agent.as_ref(), &mut env);
         let command = launch.argv.first().cloned().unwrap_or_default();
-        let resolved = spawn::resolve(Os::HOST, &command, &env, &executable)
+        let resolved = spawn::resolve(Os::HOST, &command, &env, &crate::pty::executable)
             .ok_or_else(|| spawn_failed(format!("{}: command not found", command.to_string_lossy())))?;
         if let Some(first) = launch.argv.first_mut() {
             *first = resolved.into_os_string();
         }
-        let program = program_name(&launch.argv);
-        let (cols, rows) = settings::new_grid(display);
+        let harness = match &agent {
+            Some(TermKind::Agent { harness, .. }) => Some(harness.clone()),
+            _ => None,
+        };
+        // An agent is named by its harness, never by the login shell that wraps it.
+        let program = harness.clone().unwrap_or_else(|| program_name(&launch.argv));
+        let fallback = match harness {
+            Some(_) => settings::AGENT_GRID,
+            None => settings::DEFAULT_GRID,
+        };
+        let (cols, rows) = settings::new_grid((params.cols, params.rows), display, fallback);
         let start_cwd = EnvPath(cwd.to_string_lossy().into_owned());
-        let worktree = self.records.add(TerminalRec {
-            id: id.clone(),
-            worktree: start_cwd.clone(),
-            kind: match kind {
-                TerminalKind::Shell => TermKind::Shell,
-                TerminalKind::Command => TermKind::Command {
-                    argv: params.argv.clone(),
-                },
-            },
-            argv: launch
-                .argv
-                .iter()
-                .map(|arg| arg.to_string_lossy().into_owned())
-                .collect(),
-            start_cwd,
-            last_cwd: None,
-            title_user: params.title.clone(),
-            size: (cols, rows),
-            state: TermState::Running,
-            status: Default::default(),
-            created_by: by,
-            pid_start: None,
-            retry: None,
-        })?;
+        let launched: Vec<String> = launch
+            .argv
+            .iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        let closed = lock(&self.lifecycle);
+        if *closed {
+            return Err(ErrorBody::new(ErrorCode::Busy, "the daemon is shutting down"));
+        }
+        // What the record held before a resume took it, restored when the program does not start.
+        let mut before = None;
+        let (worktree, resumed, note) = match origin {
+            Origin::New { by, .. } => {
+                let worktree = self.records.add(TerminalRec {
+                    id: id.clone(),
+                    worktree: start_cwd.clone(),
+                    kind: match (agent, kind) {
+                        (Some(agent), _) => agent,
+                        (None, TerminalKind::Shell) => TermKind::Shell,
+                        (None, TerminalKind::Command) => TermKind::Command {
+                            argv: params.argv.clone(),
+                        },
+                    },
+                    argv: launched,
+                    start_cwd,
+                    last_cwd: None,
+                    title_user: params.title.clone(),
+                    size: (cols, rows),
+                    state: TermState::Running,
+                    status: Default::default(),
+                    created_by: by,
+                    pid_start: None,
+                    retry: None,
+                    session_ambiguous: false,
+                })?;
+                (worktree, None, None)
+            }
+            Origin::Resume { rec, note } => {
+                if self.is_live(&id) {
+                    return Err(ErrorBody::new(ErrorCode::Conflict, format!("terminal {id} is running")));
+                }
+                self.records.update(&id, &mut |stored| {
+                    if stored.state != rec.state {
+                        return;
+                    }
+                    before = Some((stored.state.clone(), stored.retry.clone(), stored.session_ambiguous));
+                    stored.argv.clone_from(&launched);
+                    stored.size = (cols, rows);
+                    stored.state = TermState::Running;
+                    stored.pid_start = None;
+                    stored.retry.clone_from(&rec.retry);
+                    stored.session_ambiguous = rec.session_ambiguous;
+                })?;
+                if before.is_none() {
+                    return Err(ErrorBody::new(
+                        ErrorCode::Conflict,
+                        format!("terminal {id} was stopped while it was being resumed"),
+                    ));
+                }
+                (rec.worktree.clone(), Some(rec), note)
+            }
+        };
         let spec = Spawn {
             argv: launch.argv,
             cwd: cwd.clone(),
@@ -231,9 +392,14 @@ impl Terminals {
             cwd: cwd.to_string_lossy().into_owned(),
             worktree: worktree.0,
             kind,
+            harness,
             exit: None,
+            state: None,
             removed: false,
             flush: None,
+            status: resumed.as_ref().map(|rec| rec.status.clone()).unwrap_or_default(),
+            attention_ms: None,
+            last_active_ms: self.host.wall_ms(),
         }));
         let key = {
             let mut inner = self.lock();
@@ -247,6 +413,7 @@ impl Terminals {
             records: Arc::clone(&self.records),
             running: Arc::clone(&self.running),
             facts: self.facts.clone(),
+            watch: self.watch.get().cloned(),
         });
         // Counted before the spawn: a program that exits at once is uncounted by its sink.
         self.running.fetch_add(1, Ordering::AcqRel);
@@ -254,24 +421,67 @@ impl Terminals {
             let (sink, id) = (Arc::clone(&sink), id.clone());
             move |status| sink.event(&id, VtEvent::Status(owned(status)))
         });
+        let hooks = match &codex {
+            Some(watch) => watch.hooks(hooks, Arc::clone(&sink), id.clone()),
+            None => hooks,
+        };
         let session = Session::spawn(id.clone(), &spec, settings.scrollback, hooks, sink).map_err(|err| {
             self.running.fetch_sub(1, Ordering::AcqRel);
-            if let Err(forget) = self.records.remove(&id) {
-                tracing::error!(terminal = %id, error = %forget.message, "cannot forget a terminal that never started");
+            let undone = match &before {
+                None => self.records.remove(&id),
+                Some((state, retry, ambiguous)) => self.records.update(&id, &mut |stored| {
+                    stored.state = state.clone();
+                    stored.retry.clone_from(retry);
+                    stored.session_ambiguous = *ambiguous;
+                }),
+            };
+            if let Err(undo) = undone {
+                tracing::error!(terminal = %id, error = %undo.message, "cannot undo the record of a terminal that never started");
             }
             spawn_failed(format!("{}: {err}", command.to_string_lossy()))
         })?;
+        if let Some(watch) = &codex {
+            watch.started(session.pid());
+        }
         self.host.set_live(self.running.load(Ordering::Acquire));
+        if let Some(note) = note {
+            session.vt().write(note.as_bytes());
+        }
+        // The duplicate guard's identity of the direct child (Unix), durable before anyone can crash on it.
+        if let Some(pid_start) = crate::pty::sys_pid_start(session.pid())
+            && let Err(err) = self
+                .records
+                .update(&id, &mut |stored| stored.pid_start = Some(pid_start))
+        {
+            tracing::warn!(terminal = %id, error = %err.message, "cannot record the process identity");
+        }
         if let Some(display) = display
             && let Err(err) = session.vt().set_colors(&colors(display))
         {
             tracing::warn!(terminal = %id, %err, "cannot apply the display colours");
         }
         let entry = Arc::new(Entry { key, id, session, info });
-        let record = self.record(&entry);
-        self.lock().entries.push(entry);
-        self.host.publish(&upsert(&record));
+        let replaced = self.insert(Arc::clone(&entry));
+        let record = report::publish(&*self.host, &entry.id, &lock(&entry.info), &self.facts);
+        // A title whose window ended before the listing was left pending by the timer: it follows the record.
+        flush_due(&entry, Some(Instant::now()));
+        if let Some(old) = replaced {
+            lock(&old.info).removed = true;
+        }
         Ok(record)
+    }
+
+    /// Adds `entry` to the tabs, in the place of an ended entry with its id (a resume of this run's terminal),
+    /// whose streams are dropped; returns that one.
+    fn insert(&self, entry: Arc<Entry>) -> Option<Arc<Entry>> {
+        let mut inner = self.lock();
+        let Some(at) = inner.entries.iter().position(|other| other.id == entry.id) else {
+            inner.entries.push(entry);
+            return None;
+        };
+        let old = std::mem::replace(&mut inner.entries[at], entry);
+        inner.streams.retain(|_, other| !Arc::ptr_eq(other, &old));
+        Some(old)
     }
 
     /// An id no live terminal and no record has.
@@ -306,14 +516,20 @@ impl Terminals {
     }
 
     /// `terminal.list`: every terminal in the records' order (live ones without a record follow in creation
-    /// order), each running one with the program in front read now.
+    /// order), each running one with the program in front read now, each ended one with its stored state.
     pub fn list(&self) -> Vec<TerminalInfo> {
         let mut entries = self.lock().entries.clone();
         let records = self.records.terminals();
         let mut list = Vec::with_capacity(records.len() + entries.len());
         for rec in &records {
             match entries.iter().position(|entry| entry.id == rec.id) {
-                Some(at) => list.push(self.listed(&entries.remove(at))),
+                Some(at) => {
+                    let mut info = self.listed(&entries.remove(at));
+                    if !info.running {
+                        info.state = Some(rec.state.clone());
+                    }
+                    list.push(info);
+                }
                 None => list.push(dormant(rec, &self.facts)),
             }
         }
@@ -346,63 +562,6 @@ impl Terminals {
         })
     }
 
-    /// `terminal.kill`: the record is `stopped{user}` (durably, so it is never resumed), then hangup now and
-    /// `SIGKILL` after the grace; the tab stays and its streams close `killed`.
-    pub fn kill(&self, params: &TerminalTarget) -> Result<(), ErrorBody> {
-        let entry = match self.find(&params.id) {
-            Ok(entry) => entry,
-            Err(err) => return Err(self.persisted(&params.id).map_or(err, |_| not_running(&params.id))),
-        };
-        if entry.session.exit().is_some() {
-            return Err(not_running(&entry.id));
-        }
-        self.records.end(
-            &entry.id,
-            TermState::Stopped {
-                reason: STOPPED_BY_USER.to_owned(),
-            },
-        )?;
-        kill(&entry.session);
-        Ok(())
-    }
-
-    /// `terminal.close`: forgets the record (durably), kills the program and removes the tab; its streams close
-    /// `killed` now. A record of an earlier run is only forgotten.
-    pub fn close(&self, params: &TerminalTarget) -> Result<TerminalClosed, ErrorBody> {
-        if self.find(&params.id).is_err() && self.persisted(&params.id).is_some() {
-            self.records.remove(&params.id)?;
-            self.publish_removed(&params.id);
-            return Ok(TerminalClosed { closed: true });
-        }
-        self.find(&params.id)?;
-        self.records.remove(&params.id)?;
-        let entry = {
-            let mut inner = self.lock();
-            let at = inner
-                .entries
-                .iter()
-                .position(|entry| entry.id == params.id)
-                .ok_or_else(|| not_found(&params.id))?;
-            let entry = inner.entries.remove(at);
-            inner.streams.retain(|_, other| !Arc::ptr_eq(other, &entry));
-            entry
-        };
-        lock(&entry.info).removed = true;
-        entry.session.close_streams(&CloseReason::Killed);
-        if entry.session.exit().is_none() {
-            kill(&entry.session);
-        }
-        self.publish_removed(&entry.id);
-        Ok(TerminalClosed { closed: true })
-    }
-
-    fn publish_removed(&self, id: &TerminalId) {
-        self.host.publish(&EventBody::Remove {
-            kind: RecordKind::Terminal,
-            id: id.to_string(),
-        });
-    }
-
     /// `terminal.update`: the user's title (an empty one clears it) shows at once and is upserted; the title and
     /// the new order persist (debounced).
     pub fn update(&self, params: &TerminalUpdate) -> Result<(), ErrorBody> {
@@ -412,6 +571,9 @@ impl Terminals {
         }
         if let Some(order) = params.order {
             self.records.move_to(&params.id, order as usize)?;
+        }
+        if params.seen == Some(true) {
+            self.seen(&params.id);
         }
         let Some(title) = &params.title else {
             return Ok(());
@@ -430,6 +592,20 @@ impl Terminals {
             self.host.publish(&upsert(&record));
         }
         Ok(())
+    }
+
+    /// Terminal `id` was looked at: its latest result is seen (D39), live or a record of an earlier run.
+    pub fn seen(&self, id: &TerminalId) {
+        if let Ok(entry) = self.find(id) {
+            let mut info = lock(&entry.info);
+            if !info.removed && status::apply(&mut info.status, Event::Seen, true, 0) {
+                status_changed(id, &info.status, &*self.host, &*self.records);
+            }
+        } else if let Some(mut rec) = self.persisted(id)
+            && status::apply(&mut rec.status, Event::Seen, true, 0)
+        {
+            status_changed(id, &rec.status, &*self.host, &*self.records);
+        }
     }
 
     /// `terminal.attach` from connection `conn`: `reply` gets the new stream id first, then the stream's frames
@@ -520,100 +696,30 @@ impl Terminals {
     pub fn flush(&self, key: u64) {
         let entry = self.lock().entries.iter().find(|entry| entry.key == key).cloned();
         if let Some(entry) = entry {
-            let due = lock(&entry.info).flush.take();
-            if let Some(at) = due {
-                entry.session.flush(at);
-            }
+            flush_due(&entry, None);
         }
     }
-
-    /// The daemon stops: every stream closes with `reason` and every terminal is hung up.
-    pub fn hang_up(&self, reason: &CloseReason) {
-        let entries = {
-            let mut inner = self.lock();
-            inner.streams.clear();
-            std::mem::take(&mut inner.entries)
-        };
-        for entry in &entries {
-            lock(&entry.info).removed = true;
-            entry.session.close_streams(reason);
-        }
-        // Dropping the sessions hangs their programs up.
-        drop(entries);
-    }
 }
 
-/// Starts killing `session`'s program; a helper thread sends `SIGKILL` once the grace has passed.
-fn kill(session: &Session) {
-    let mut kill = session.kill(Instant::now());
-    let spawned = thread::Builder::new()
-        .name(format!("zk-kill-{}", session.pid()))
-        .stack_size(64 << 10)
-        .spawn(move || {
-            if let Some(wait) = kill.deadline().checked_duration_since(Instant::now()) {
-                thread::sleep(wait);
-            }
-            kill.poll(Instant::now());
-        });
-    if let Err(err) = spawned {
-        tracing::warn!(%err, "cannot start the kill timer; the program got only the hangup");
-    }
-}
-
-fn record(id: &TerminalId, info: &Info, facts: &Facts) -> TerminalInfo {
-    let title = info
-        .user_title
-        .as_deref()
-        .or(Some(info.vt_title.as_str()).filter(|title| !title.is_empty()))
-        .unwrap_or(&info.program);
-    TerminalInfo {
-        id: id.clone(),
-        title: title.to_owned(),
-        env: facts.env.to_string(),
-        cwd: info.cwd.clone(),
-        worktree: info.worktree.clone(),
-        kind: info.kind,
-        running: info.exit.is_none(),
-        exit_code: info.exit.and_then(|exit| exit.code),
-        persistence: facts.persistence,
-        foreground: None,
-    }
-}
-
-/// A record of an earlier run (not running in this one): titled like a live terminal, at its last cwd.
-fn dormant(rec: &TerminalRec, facts: &Facts) -> TerminalInfo {
-    let (kind, program) = match &rec.kind {
-        TermKind::Shell => (TerminalKind::Shell, None),
-        TermKind::Agent { harness, .. } => (TerminalKind::Command, Some(harness.clone())),
-        TermKind::Command { .. } => (TerminalKind::Command, None),
-    };
-    let program = program.unwrap_or_else(|| {
-        let argv: Vec<OsString> = rec.argv.iter().take(1).map(OsString::from).collect();
-        program_name(&argv)
-    });
-    TerminalInfo {
-        id: rec.id.clone(),
-        title: rec.title_user.clone().unwrap_or(program),
-        env: facts.env.to_string(),
-        cwd: rec.last_cwd.as_ref().unwrap_or(&rec.start_cwd).as_str().to_owned(),
-        worktree: rec.worktree.as_str().to_owned(),
-        kind,
-        running: false,
-        exit_code: match rec.state {
-            TermState::Exited { code } => code,
+/// Emits the coalesced changes `entry`'s session asked to flush for: always, or (`now`) only once their window has
+/// ended.
+fn flush_due(entry: &Entry, now: Option<Instant>) {
+    let due = {
+        let mut info = lock(&entry.info);
+        match info.flush {
+            Some(at) if now.is_none_or(|now| at <= now) => info.flush.take(),
             _ => None,
-        },
-        persistence: facts.persistence,
-        foreground: None,
+        }
+    };
+    if let Some(at) = due {
+        entry.session.flush(at);
     }
 }
 
-fn upsert(record: &TerminalInfo) -> EventBody {
-    EventBody::Upsert {
-        kind: RecordKind::Terminal,
-        value: serde_json::to_value(record).unwrap_or_default(),
-    }
-}
+/// The wire records: live, dormant, and their `upsert` event.
+#[path = "registry_records.rs"]
+mod records;
+use records::{dormant, record, upsert};
 
 /// A program-status report that outlives the VT's parse buffer.
 fn owned(status: ProgramStatus<'_>) -> ProgramStatus<'static> {
@@ -657,19 +763,6 @@ fn colors(display: &Display) -> Colors {
     colors
 }
 
-/// Whether `path` is a file someone may execute.
-#[cfg(unix)]
-fn executable(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
-}
-
-/// Whether `path` is a file (Windows runs any file; [`spawn::resolve`] picks the `PATHEXT` ones).
-#[cfg(windows)]
-fn executable(path: &Path) -> bool {
-    path.is_file()
-}
-
 /// The login shell in the user's passwd entry.
 #[cfg(unix)]
 fn passwd_shell() -> Option<PathBuf> {
@@ -699,68 +792,26 @@ impl Lookup for Files {
     }
 }
 
-/// A terminal's sink: input refusals, notifications and activity become events; the end, title and cwd update
-/// its record (published as an `upsert`).
-struct Report {
-    key: u64,
-    info: Arc<Mutex<Info>>,
-    host: Arc<dyn Host>,
-    records: Arc<dyn Records>,
-    running: Arc<AtomicU32>,
-    facts: Facts,
-}
+/// The session's sink: record updates, status and events.
+#[path = "registry_report.rs"]
+mod report;
+use report::{Report, status_changed};
 
-impl Report {
-    /// Updates the record with `change` and publishes it, unless the tab was removed.
-    fn update(&self, terminal: &TerminalId, change: impl FnOnce(&mut Info)) {
-        let record = {
-            let mut info = lock(&self.info);
-            change(&mut info);
-            (!info.removed).then(|| record(terminal, &info, &self.facts))
-        };
-        if let Some(record) = record {
-            self.host.publish(&upsert(&record));
-        }
-    }
-}
+/// Codex panes' session ids (M3.A7).
+#[path = "registry_codex.rs"]
+mod codex;
 
-impl Sink for Report {
-    fn input_rejected(&self, rejected: InputRejected) {
-        self.host.publish(&EventBody::InputRejected(rejected));
-    }
+/// `terminal.send` and the guarded `terminal.close` (M3.C2).
+#[path = "registry_send.rs"]
+mod send;
 
-    /// The exit is on disk before it is announced (AC-PERSIST-15).
-    fn exited(&self, terminal: &TerminalId, exit: Exit) {
-        let live = self.running.fetch_sub(1, Ordering::AcqRel).saturating_sub(1);
-        self.host.set_live(live);
-        if let Err(err) = self.records.end(terminal, TermState::Exited { code: exit.code }) {
-            tracing::error!(%terminal, error = %err.message, "cannot record the exit");
-        }
-        self.update(terminal, |info| info.exit = Some(exit));
-    }
+#[path = "registry_agent.rs"]
+mod agent;
+pub use agent::AgentState;
 
-    fn event(&self, terminal: &TerminalId, event: VtEvent) {
-        match event {
-            VtEvent::Title(title) => self.update(terminal, |info| info.vt_title = title),
-            VtEvent::Cwd(cwd) => {
-                self.records.set_cwd(terminal, &cwd);
-                self.update(terminal, |info| info.cwd = cwd);
-            }
-            VtEvent::Notify(notify) => self.host.publish(&EventBody::Notify(notify)),
-            VtEvent::Activity => self.host.publish(&EventBody::Activity {
-                terminal: terminal.clone(),
-            }),
-            // Shell-integration marks and program-status reports feed the agent status machine (M3.A1), not
-            // the wire.
-            VtEvent::Mark(_) | VtEvent::Status(_) => {}
-        }
-    }
-
-    fn flush_at(&self, _terminal: &TerminalId, at: Instant) {
-        lock(&self.info).flush = Some(at);
-        self.host.flush_at(self.key, at);
-    }
-}
+/// `terminal.kill`, `terminal.close`, discards and the hang-up.
+#[path = "registry_end.rs"]
+mod end;
 
 #[cfg(test)]
 #[path = "registry_tests.rs"]

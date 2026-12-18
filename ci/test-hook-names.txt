@@ -18,7 +18,6 @@ ZOOKEEPR_TEST_HOLD
 ZOOKEEPR_TEST_FAULT
 ZOOKEEPR_TEST_CLIENT_QUEUE_CAP
 ZOOKEEPR_TEST_PROTO
-ZOOKEEPR_TEST_FS_AUDIT
 ZOOKEEPR_TEST_HTTP_TIMEOUT_MS
 ZOOKEEPR_TEST_INTEROP_LAUNCHER
 ZOOKEEPR_TEST_REGISTRY_FILE
@@ -27,9 +26,11 @@ ZOOKEEPR_TEST_PROC_ROOT
 ZOOKEEPR_TEST_CONPTY
 ZOOKEEPR_TEST_JOB
 ZOOKEEPR_TEST_REAL_GIT
+ZOOKEEPR_TEST_CLI_DEADLINE_MS
 
 # App-side hooks.
 ZOOKEEPR_TEST_ENVS
+ZOOKEEPR_TEST_KEYBOARD_LAYOUT
 ZOOKEEPR_TEST_UI_BACKEND
 ZOOKEEPR_TEST_UI_REPORT
 ZOOKEEPR_TEST_UI_ADAPTER
@@ -45,6 +46,9 @@ ZOOKEEPR_TEST_KEEP_ARTIFACTS
 ZOOKEEPR_TEST_BIN_DIR
 ZOOKEEPR_TEST_WSL_DISTRO
 ZOOKEEPR_TEST_ALLOW_WSL_SHUTDOWN
+ZOOKEEPR_TEST_GIT_FIXTURES
+ZOOKEEPR_TEST_ELEVATED
+ZOOKEEPR_TEST_PEER_UID
 
 # Wire methods and command-line switches.
 test.clock
@@ -52,9 +56,16 @@ test.release
 test.screen_dump
 --e2e-control
 --fixture
+# The app's E2E control channel (M2.X3): `src/e2e_control.rs` and `src/vm/e2e_control.rs`, whose paths reach panic
+# locations.
+e2e_control
 
 # The bootstrap channel.
 test/bootstrap.toml
+
+# The usage fixture transport (its script and request log under `<h>/test/`).
+test/http.json
+http-requests.jsonl
 
 # Cargo features.
 test-hooks
@@ -69,8 +80,10 @@ reader.panic
 spawn.after_first
 connect.eperm
 proto.reject
+send.overflow
 
 # HOLD points (`ZOOKEEPR_TEST_HOLD=<point>` + `test.release`) that are not product names.
 worktree.remove.wait_exit
 usage.after_provider
 resume.spawn
+serve.signals

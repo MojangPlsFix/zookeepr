@@ -1,0 +1,8 @@
+# docs/ui/FIXTURES.md `s-walk-tree` (§7.2.2): c3-main; the tree walk (tree focus, ↑/↓, fold, reorder with
+# Ctrl+Shift+↑/↓, Enter, Escape) is driven by the test.
+id = "s-walk-tree"
+available = "M2"
+base = "base-c3"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]

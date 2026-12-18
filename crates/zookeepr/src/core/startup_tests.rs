@@ -183,6 +183,7 @@ fn rec(n: u32, state: TermState, retry: Option<Retry>) -> TerminalRec {
         created_by: Creator::App,
         pid_start: None,
         retry,
+        session_ambiguous: false,
     }
 }
 
@@ -264,6 +265,14 @@ impl StartIo for Recorder {
         self.log.push(format!("bound as {class:?} pid {}", core.pid));
         Ok("listener")
     }
+    fn plan_resume(&mut self, bound: &&'static str, safe_mode: bool) {
+        self.log.push(format!("plan resume on {bound} safe_mode={safe_mode}"));
+    }
+    fn serve(&mut self, bound: &mut &'static str) -> Result<(), String> {
+        self.step(Step::Serve, "serve")?;
+        *bound = "serving";
+        Ok(())
+    }
 }
 
 #[test]
@@ -287,12 +296,15 @@ fn marker_committed_before_any_spawn() {
             "reconcile".to_owned(),
             "bind".to_owned(),
             "bound as Crash pid 4242".to_owned(),
+            // The resume plan is committed before any request is served: none can interleave with it.
+            "plan resume on listener safe_mode=false".to_owned(),
+            "serve".to_owned(),
             "spawn".to_owned(),
         ]
     );
     assert_eq!(
         (started.class, started.safe_mode, started.bound),
-        (StartClass::Crash, false, "listener")
+        (StartClass::Crash, false, "serving")
     );
     assert_eq!(started.core.pid, 4242);
     assert!(!started.core.clean_exit);
@@ -304,6 +316,7 @@ fn marker_committed_before_any_spawn() {
         (Step::CommitCore, 3),
         (Step::Reconcile, 5),
         (Step::Bind, 6),
+        (Step::Serve, 9),
     ] {
         let mut io = Recorder {
             fail: Some(step),
@@ -325,6 +338,11 @@ fn crash_loop_start_is_safe_mode() {
     };
     let started = start(&mut io, &facts(T0, boot("A", 0))).unwrap();
     assert_eq!((started.class, started.safe_mode), (StartClass::CrashLoop, true));
+    assert!(
+        io.log.contains(&"plan resume on listener safe_mode=true".to_owned()),
+        "{:?}",
+        io.log
+    );
     let mut io = Recorder::default();
     let started = start(&mut io, &facts(T0, boot("A", 0))).unwrap();
     assert_eq!((started.class, started.safe_mode), (StartClass::Clean, false));

@@ -3,8 +3,10 @@
 //! bound), serve until a stop reason arrives (`core.stop`, `core.restart`, SIGTERM, 60 s idle), then drain in the
 //! `core::lifecycle` order and exit.
 
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use zookeepr_proto::handshake::Persistence;
 use zookeepr_proto::layout::{Inputs, Layout, Platform, SocketSource, resolve};
@@ -13,15 +15,17 @@ use zookeepr_proto::model::EnvId;
 
 use super::clock::{CLOCK_HOOK, DaemonClock, parse_clock_file, real_wall_ms};
 use super::core_file::CoreFile;
+use super::keeper::{INTEROP_LAUNCHER_HOOK, Shell};
 use super::platform;
-use super::server::{Config, CoreLock, Lifecycle, Server};
+use super::server::{Config, CoreLock, Lifecycle, Server, StopHandle};
 use crate::core::boot::{BOOT_ID_HOOK, BootFacts, parse_hook};
 use crate::core::dispatch::StopKind;
 use crate::core::info::{
-    BUILD, DaemonInfo, OUTER_KILL_JOB, OUTER_KILL_JOB_NOTE, PROTO_HOOK, env_info, kills_on_close, layout_paths,
-    proto_override,
+    BUILD_HOOK, DaemonInfo, NO_INTEROP, OUTER_KILL_JOB, OUTER_KILL_JOB_NOTE, PROTO_HOOK, build_override, env_info,
+    kills_on_close, layout_paths, proto_override, wsl_distro,
 };
-use crate::core::lifecycle::{self, Drain, final_state, load_of};
+use crate::core::keeper::{self, Keeper};
+use crate::core::lifecycle::{self, Deferred, Drain, final_state, load_of};
 use crate::core::queue::{QUEUE_CAP_HOOK, queue_cap};
 use crate::core::startup::{self, CORE_VERSION, CoreRecord, Facts, StartIo, reconcile_state};
 use crate::env::{Probe, shell_integration};
@@ -33,12 +37,49 @@ use super::server::Projects;
 
 type Ids = Box<dyn FnMut() -> u32 + Send>;
 
+/// How long an orderly stop waits for the daemon's children to end after the hang-up (Windows: the job ends what
+/// still runs when the daemon exits). Half of AC-CORE-17's 2 s for the terminals' processes to be gone: a program
+/// slow to take its `CTRL_CLOSE_EVENT` (a loaded machine) is ended by the job well within it, not at its edge.
+const CHILD_GRACE: Duration = Duration::from_secs(1);
+
+/// Windows test hook (E2E.md §2.13): the named Job Object `core serve` joins first, so the testkit's cleanup can
+/// kill the daemon's whole tree.
+pub const JOB_HOOK: &str = "ZOOKEEPR_TEST_JOB";
+
 /// A `test-hooks` override, read only in builds with that feature.
 pub(crate) fn hook(name: &str) -> Option<String> {
     if cfg!(feature = "test-hooks") {
         std::env::var(name).ok()
     } else {
         None
+    }
+}
+
+/// Test hook: `1` / `0` stands in for the token elevation, so the refusal runs without an elevated shell.
+pub const ELEVATED_HOOK: &str = "ZOOKEEPR_TEST_ELEVATED";
+
+/// The elevation rule (D45, risk 15c): an elevated daemon would hand an elevated shell to every process of the
+/// normal account that reaches the socket, so it is refused unless `ZOOKEEPR_ALLOW_ELEVATED=1`. A token that
+/// cannot be read is treated as elevated: refusing is the safe side. `Err` is the message for stderr and `core.log`.
+pub(crate) fn elevation_check(elevated: io::Result<bool>, allow: Option<&str>) -> Result<(), String> {
+    let why = match elevated {
+        Ok(false) => return Ok(()),
+        Ok(true) => "the daemon is elevated".to_owned(),
+        Err(err) => format!("cannot tell whether the daemon is elevated ({err})"),
+    };
+    if allow == Some("1") {
+        return Ok(());
+    }
+    Err(format!(
+        "refusing to run elevated: {why}; an elevated daemon gives an elevated shell to every process of your \
+         normal account that can reach its socket. Set ZOOKEEPR_ALLOW_ELEVATED=1 to allow it"
+    ))
+}
+
+fn elevation() -> io::Result<bool> {
+    match hook(ELEVATED_HOOK) {
+        Some(v) => Ok(v == "1"),
+        None => platform::sys_is_elevated(),
     }
 }
 
@@ -80,6 +121,62 @@ pub fn core_json(layout: &Layout) -> PathBuf {
     layout.state.join("core.json")
 }
 
+/// `usage.json` in the state dir.
+pub fn usage_json(layout: &Layout) -> PathBuf {
+    layout.state.join("usage.json")
+}
+
+/// Takes the readings a previous run saved (no network involved) and starts saving them.
+fn attach_usage(server: &Server, env: &store::Env, path: PathBuf, claude_root: PathBuf) {
+    let file = match store::load::<crate::usage::store::UsageFile>(env, &path, &crate::usage::store::SCHEMA) {
+        Ok(loaded) => {
+            report(&path, &loaded.report);
+            loaded.value
+        }
+        Err(err) => {
+            tracing::warn!(file = %path.display(), %err, "usage.json is unreadable; starting without readings");
+            None
+        }
+    };
+    server.attach_usage(Writer::new(env.clone(), path), file, Some(claude_root));
+}
+
+/// Hands the daemon's providers (this instance's credential roots, the real transport) to the usage scheduler. In a
+/// `test-hooks` build an isolated instance with a `<h>/test/http.json` script uses the fixture transport instead,
+/// which reaches no network, so its providers are registered whatever `ZOOKEEPR_ALLOW_NETWORK` says.
+fn register_usage(server: &Server, layout: &Layout) {
+    let mut plan = crate::usage::wire::Plan::of(
+        layout,
+        std::env::var_os("CLAUDE_CONFIG_DIR").is_some(),
+        std::env::var("ZOOKEEPR_ALLOW_NETWORK").ok().as_deref(),
+    );
+    let transport: Arc<dyn crate::usage::http::Transport> = match fixture_transport(server, layout) {
+        Some(fixture) => {
+            plan.network = true;
+            fixture
+        }
+        None => Arc::new(crate::usage::UreqTransport::new()),
+    };
+    server.register_usage(crate::usage::wire::providers(&plan, &transport));
+}
+
+/// The usage fixture transport of an isolated instance whose home holds the script.
+#[cfg(feature = "test-hooks")]
+fn fixture_transport(server: &Server, layout: &Layout) -> Option<Arc<dyn crate::usage::http::Transport>> {
+    let home = layout.home.as_deref()?;
+    let fixture = crate::usage::fixture_sys::FixtureFile::of(home, server.holds())?;
+    tracing::info!(
+        "test fixture: usage requests go to {}",
+        crate::usage::fixture_sys::SCRIPT
+    );
+    Some(Arc::new(fixture))
+}
+
+#[cfg(not(feature = "test-hooks"))]
+fn fixture_transport(_: &Server, _: &Layout) -> Option<Arc<dyn crate::usage::http::Transport>> {
+    None
+}
+
 /// `workspace.json` in the state dir.
 pub fn workspace_json(layout: &Layout) -> PathBuf {
     layout.state.join("workspace.json")
@@ -108,12 +205,12 @@ fn boot_facts() -> BootFacts {
 }
 
 /// The daemon's self-description for `layout`, from the process env; the start facts are filled in at bind.
-fn daemon_info(layout: &Layout) -> DaemonInfo {
+fn daemon_info(layout: &Layout, outer_job: Option<u32>) -> DaemonInfo {
     let var = |key: &str| std::env::var(key).ok();
     let home = var("HOME").or_else(|| var("USERPROFILE")).unwrap_or_default();
     let mut info = DaemonInfo {
         proto: proto_override(hook(PROTO_HOOK).as_deref()),
-        build: BUILD.to_owned(),
+        build: build_override(hook(BUILD_HOOK).as_deref()).unwrap_or_else(|| super::launch::own_build().to_owned()),
         pid: std::process::id(),
         started_ms: 0,
         env: env_info(
@@ -131,9 +228,17 @@ fn daemon_info(layout: &Layout) -> DaemonInfo {
         warnings: crate::pty::warnings(),
         paths: layout_paths(layout),
     };
+    // WSL without interop (`[interop] enabled=false`): no keeper can be launched (P2).
+    if wsl_distro(&info.env).is_some() && var("WSL_INTEROP").is_none_or(|v| v.is_empty()) {
+        info.no_interop();
+        tracing::warn!(
+            code = NO_INTEROP,
+            "WSL_INTEROP is unset: no keeper can be launched; terminals won't survive closing WSL windows"
+        );
+    }
     // Windows: the launcher left the app's job, but a host's kill-on-close job it could not leave still holds the
     // daemon (RA-F8). Logged once, here; reported in `welcome`, `core.status` and the `core` banner.
-    if kills_on_close(platform::sys_job_limits()) {
+    if kills_on_close(outer_job) {
         info.in_outer_kill_job();
         tracing::warn!(
             code = OUTER_KILL_JOB,
@@ -141,6 +246,26 @@ fn daemon_info(layout: &Layout) -> DaemonInfo {
         );
     }
     info
+}
+
+/// The keeper of a WSL daemon (D7, P1, P7): `<automount root>c/Windows/System32/wsl.exe -d <distro> --exec
+/// [env ZOOKEEPR_HOME=…] <this executable> core keepalive`, first launched at `now`. The daemon is a WSL one, and
+/// reports `degraded` without a keeper, exactly when `info.env` names a distro; interop counts as available exactly
+/// when `info` has no `no_interop` warning.
+fn keeper_shell(layout: &Layout, info: &DaemonInfo, probe: &Probe, now: u64) -> Shell {
+    let distro = wsl_distro(&info.env);
+    let interop = !info.warnings.iter().any(|w| w == NO_INTEROP);
+    let command = std::env::current_exe().ok().and_then(|bin| {
+        let home = layout.home.as_ref().map(|h| h.to_string_lossy().into_owned());
+        let argv = keeper::keeper_argv(
+            &keeper::wsl_exe(&probe.automount_root),
+            distro.unwrap_or_default(),
+            home.as_deref(),
+            &bin.to_string_lossy(),
+        );
+        keeper::launch_command(&argv, hook(INTEROP_LAUNCHER_HOOK).as_deref())
+    });
+    Shell::new(Keeper::new(distro.is_some(), interop, now), command)
 }
 
 /// The start IO over the real store.
@@ -161,6 +286,8 @@ struct RealStart {
     /// The environment probe of this start (M1.W6).
     probe: Arc<Probe>,
     info: DaemonInfo,
+    /// The WSL keeper, handed to the server at bind.
+    keeper: Option<Shell>,
     clock: Arc<DaemonClock>,
 }
 
@@ -186,7 +313,7 @@ impl StartIo for RealStart {
 
     fn read_records(&mut self) -> Result<(), String> {
         let ids: Ids = Box::new(random_ids());
-        let (service, loaded) = Service::open(
+        let (mut service, loaded) = Service::open(
             self.env.clone(),
             self.workspace.clone(),
             self.env_id.clone(),
@@ -195,6 +322,8 @@ impl StartIo for RealStart {
         )
         .map_err(|err| err.to_string())?;
         report(&self.workspace, &loaded);
+        let home = std::env::var(if self.windows_host { "USERPROFILE" } else { "HOME" });
+        service.set_home(home.as_deref().unwrap_or_default());
         self.service = Some(service);
         Ok(())
     }
@@ -237,16 +366,25 @@ impl StartIo for RealStart {
         let core_file = Arc::new(CoreFile::new(core.clone(), Arc::clone(&self.core_writer)));
         self.core_file = Some(Arc::clone(&core_file));
         let shell_dir = self.shell_dir.clone();
+        let keeper = self.keeper.take().unwrap_or_else(Shell::off);
         Server::start_core(
             lock,
             config,
             life,
             core_file,
-            shell_dir,
-            Arc::clone(&self.probe),
+            (shell_dir, Arc::clone(&self.probe)),
             service,
+            keeper,
         )
         .map_err(|err| format!("{}: {err}", self.socket.display()))
+    }
+
+    fn plan_resume(&mut self, server: &Server, safe_mode: bool) {
+        server.resume_start(safe_mode);
+    }
+
+    fn serve(&mut self, server: &mut Server) -> Result<(), String> {
+        server.open().map_err(|err| format!("{}: {err}", self.socket.display()))
     }
 }
 
@@ -298,6 +436,16 @@ impl Drain for RealDrain<'_> {
 
 /// `zookeepr core serve`: the process exit code. A busy `core.lock` means another daemon serves: exit 0.
 pub fn run() -> i32 {
+    if let Some(name) = hook(JOB_HOOK)
+        && let Err(err) = platform::sys_join_job(&name)
+    {
+        eprintln!("zookeepr core serve: cannot join the test job {name}: {err}");
+        return 1;
+    }
+    // Read before the daemon joins its own job: the job it was started in decides durability (RA-F8).
+    let outer_job = platform::sys_job_limits();
+    // Every child from here on is in the daemon's kill-on-close job (D10); without one, they may outlive a crash.
+    let own_job = platform::sys_own_job();
     let layout = match crate::layout::resolve_current() {
         Ok(layout) => layout,
         Err(err) => {
@@ -326,10 +474,29 @@ pub fn run() -> i32 {
     if let Err(err) = crate::log::init_daemon(&layout.state) {
         eprintln!("zookeepr core serve: logging disabled: {err}");
     }
+    if let Err(msg) = elevation_check(elevation(), std::env::var("ZOOKEEPR_ALLOW_ELEVATED").ok().as_deref()) {
+        tracing::error!("{msg}");
+        eprintln!("zookeepr core serve: {msg}");
+        // Closing the daemon's kill-on-close job ends this process with exit code 0 (Windows), hiding the refusal:
+        // the handle stays open until the process is gone.
+        std::mem::forget(own_job);
+        return 1;
+    }
+    let own_job = own_job
+        .inspect_err(|err| tracing::warn!(%err, "no daemon job: children may outlive a crash"))
+        .ok();
     if let Err(err) = crate::layout::prepare_run_dir(&layout) {
         tracing::error!(%err, "cannot use the run dir");
         eprintln!("zookeepr core serve: {err}");
         return 1;
+    }
+    // SIGTERM is watched before anything is bound: one that comes while the daemon starts, or after its socket
+    // answers but before the server's stop exists, is kept and drains the daemon as soon as it can (AC-CORE-19);
+    // without the watch its default action would end the daemon uncleanly.
+    let term = Arc::new(Deferred::<StopHandle>::default());
+    let on_term = Arc::clone(&term);
+    if let Err(err) = platform::sys_on_terminate(move || on_term.fire(|stop| stop.request(StopKind::Signal))) {
+        tracing::warn!(%err, "cannot watch SIGTERM; it will end the core uncleanly");
     }
     // Once per start, before the store work so the login shell overlaps it; terminals wait for it on first use.
     let probe = Arc::new(Probe::detect());
@@ -339,7 +506,7 @@ pub fn run() -> i32 {
         clock: Arc::clone(&clock) as Arc<dyn store::Clock>,
         pid: std::process::id(),
     };
-    let info = daemon_info(&layout);
+    let info = daemon_info(&layout, outer_job);
     let core_path = core_json(&layout);
     let core_writer = Writer::new(env.clone(), core_path.clone());
     let facts = Facts {
@@ -360,7 +527,8 @@ pub fn run() -> i32 {
         service: None,
         lock: Some(lock),
         socket: layout.socket.clone(),
-        shell_dir: shell_integration::shell_dir(&layout.core_version_dir(BUILD)),
+        shell_dir: shell_integration::shell_dir(&layout.core_version_dir(&info.build)),
+        keeper: Some(keeper_shell(&layout, &info, &probe, clock.mono_ms())),
         probe,
         info,
         clock,
@@ -374,6 +542,8 @@ pub fn run() -> i32 {
         }
     };
     let server = started.bound;
+    attach_usage(&server, &io.env, usage_json(&layout), layout.providers.claude.clone());
+    register_usage(&server, &layout);
     tracing::info!(
         pid = started.core.pid,
         class = ?started.class,
@@ -381,10 +551,9 @@ pub fn run() -> i32 {
         socket = %layout.socket.display(),
         "core serve started"
     );
-    let stop = server.stop_handle();
-    if let Err(err) = platform::sys_on_terminate(move || stop.request(StopKind::Signal)) {
-        tracing::warn!(%err, "cannot watch SIGTERM; it will end the core uncleanly");
-    }
+    #[cfg(feature = "test-hooks")]
+    server.holds().before_signals();
+    term.arm(server.stop_handle(), |stop| stop.request(StopKind::Signal));
     let kind = server.wait_stop();
     tracing::info!(?kind, "core serve draining");
     // `bind` set it; the committed record is the same either way.
@@ -401,6 +570,14 @@ pub fn run() -> i32 {
     };
     let errors = lifecycle::drain(&mut drain, kind);
     server.shutdown();
+    // The hung-up terminals' programs and console hosts, and any exec child, end before the daemon does; what is
+    // still running at the budget is killed with the job when the daemon exits.
+    if let Some(job) = &own_job {
+        let left = job.wait_children(Instant::now() + CHILD_GRACE);
+        if left > 0 {
+            tracing::warn!(left, "children still ran at exit; the daemon's job ends them");
+        }
+    }
     for error in &errors {
         tracing::error!(%error, "unclean drain; the next start is classified unclean");
     }
@@ -426,6 +603,29 @@ mod tests {
             unresolved.contains("/h/other/core.sock") && unresolved.contains("$HOME must be set"),
             "{unresolved}"
         );
+    }
+
+    #[test]
+    fn elevated_daemon_refused_unless_allowed() {
+        let ok = |e: bool, a: Option<&str>| elevation_check(Ok(e), a);
+        assert_eq!(ok(false, None), Ok(()));
+        assert_eq!(ok(false, Some("0")), Ok(()));
+        let refused = ok(true, None).unwrap_err();
+        assert!(
+            refused.contains("elevated") && refused.contains("ZOOKEEPR_ALLOW_ELEVATED"),
+            "{refused}"
+        );
+        assert!(ok(true, Some("0")).is_err());
+        assert!(ok(true, Some("")).is_err());
+        assert!(ok(true, Some("true")).is_err());
+        assert_eq!(ok(true, Some("1")), Ok(()));
+        // An unreadable token is refused like an elevated one.
+        assert!(
+            elevation_check(Err(io::Error::other("denied")), None)
+                .unwrap_err()
+                .contains("denied")
+        );
+        assert_eq!(elevation_check(Err(io::Error::other("denied")), Some("1")), Ok(()));
     }
 
     #[test]

@@ -9,7 +9,7 @@ cd "$(dirname "$0")/.."
 out=${1:?usage: ci/nextest-archive.sh <out-dir>}
 [[ -d target/e2e/bin ]] || { echo "nextest-archive: target/e2e/bin is missing: run \`just e2e-build\`" >&2; exit 1; }
 mkdir -p "$out"
-cargo nextest archive --locked --workspace --features zookeepr/test-hooks,zookeepr-testkit/test-hooks \
+cargo nextest archive --locked --workspace --features zookeepr/test-hooks,zookeepr-testkit/test-hooks,zookeepr-app/int-tests \
     --archive-file "$out/test-bins.tar.zst"
 tar -C target/e2e -cf "$out/e2e-bin.tar" bin
 # Windows: the sidecars the build left beside the binaries, target/debug/ghostty-vt.dll and target/debug/conpty/ (the app

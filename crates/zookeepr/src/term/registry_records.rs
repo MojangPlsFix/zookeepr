@@ -1,0 +1,71 @@
+//! The wire records of the registry's terminals: live (`record`), from an earlier run (`dormant`), and their `upsert` event.
+
+use super::*;
+
+pub(super) fn record(id: &TerminalId, info: &Info, facts: &Facts) -> TerminalInfo {
+    let title = info
+        .user_title
+        .as_deref()
+        .or(Some(info.vt_title.as_str()).filter(|title| !title.is_empty()))
+        .unwrap_or(&info.program);
+    TerminalInfo {
+        id: id.clone(),
+        title: title.to_owned(),
+        env: facts.env.to_string(),
+        cwd: info.cwd.clone(),
+        worktree: info.worktree.clone(),
+        kind: info.kind,
+        harness: info.harness.clone(),
+        running: info.exit.is_none(),
+        exit_code: info.exit.and_then(|exit| exit.code),
+        persistence: facts.persistence.get(),
+        foreground: None,
+        status: status_view(&info.status),
+        state: info.state.clone(),
+        last_active_ms: Some(info.last_active_ms),
+    }
+}
+
+/// A record of an earlier run (not running in this one): titled like a live terminal, at its last cwd.
+pub(super) fn dormant(rec: &TerminalRec, facts: &Facts) -> TerminalInfo {
+    let (kind, harness) = match &rec.kind {
+        TermKind::Shell => (TerminalKind::Shell, None),
+        TermKind::Agent { harness, .. } => (TerminalKind::Command, Some(harness.clone())),
+        TermKind::Command { .. } => (TerminalKind::Command, None),
+    };
+    let program = harness.clone().unwrap_or_else(|| {
+        let argv: Vec<OsString> = rec.argv.iter().take(1).map(OsString::from).collect();
+        program_name(&argv)
+    });
+    TerminalInfo {
+        id: rec.id.clone(),
+        title: rec.title_user.clone().unwrap_or(program),
+        env: facts.env.to_string(),
+        cwd: rec.last_cwd.as_ref().unwrap_or(&rec.start_cwd).as_str().to_owned(),
+        worktree: rec.worktree.as_str().to_owned(),
+        kind,
+        harness,
+        running: false,
+        exit_code: match rec.state {
+            TermState::Exited { code } => code,
+            _ => None,
+        },
+        persistence: facts.persistence.get(),
+        foreground: None,
+        status: status_view(&rec.status),
+        state: Some(rec.state.clone()),
+        last_active_ms: None,
+    }
+}
+
+/// The record's status: none until the program first reported one.
+fn status_view(status: &AgentStatus) -> Option<StatusView> {
+    (status.seq > 0).then(|| status::view(status))
+}
+
+pub(super) fn upsert(record: &TerminalInfo) -> EventBody {
+    EventBody::Upsert {
+        kind: RecordKind::Terminal,
+        value: serde_json::to_value(record).unwrap_or_default(),
+    }
+}

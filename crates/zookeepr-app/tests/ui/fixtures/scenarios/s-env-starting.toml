@@ -1,0 +1,9 @@
+# docs/ui/FIXTURES.md `s-env-starting`: s-wsl-stopped + `keys "enter"`, palette confirmation `keys "enter"`;
+# FakeCore wsl:Arch connects at +2 s; captures at +0.5 s and +2.5 s. The stopped distro, the confirmation and the
+# delayed connect are the test's steps (FakeCore has one native core).
+id = "s-env-starting"
+available = "M1"
+base = "base-c3"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]

@@ -1,0 +1,40 @@
+# docs/ui/FIXTURES.md `s-invoker-tree`: c3-keyboard (focus on `panel.tree.row:w_fix_pty`) + overlays opened from the
+# focused row, each cancelled with Escape: the palette; Edit project through the palette; the remove dialog through
+# Delete. Steps of a base scenario are not inherited, so c3-keyboard's are repeated first. The per-step focus
+# asserts live in the AC-KEY-07 / AC-PAL-11 tests.
+id = "s-invoker-tree"
+available = "M2"
+base = "c3-keyboard"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]
+
+[[step]]
+action = "sidebar.focus"
+
+[[step]]
+keys = "down"
+
+[[step]]
+action = "palette.open"
+
+[[step]]
+keys = "escape"
+
+[[step]]
+action = "palette.open"
+
+[[step]]
+type = "edit project"
+
+[[step]]
+keys = "enter"
+
+[[step]]
+keys = "escape"
+
+[[step]]
+keys = "delete"
+
+[[step]]
+keys = "escape"

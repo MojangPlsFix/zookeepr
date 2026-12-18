@@ -590,7 +590,8 @@ impl Platform for LinuxPlatform {
     }
 
     fn keyboard_mapper(&self) -> Rc<dyn PlatformKeyboardMapper> {
-        Rc::new(gpui::DummyKeyboardMapper)
+        // zookeepr patch: the active layout's mapper (`LinuxKeyboardMapper`).
+        self.connection.borrow().keyboard_mapper()
     }
 
     fn on_keyboard_layout_change(&self, callback: Box<dyn FnMut()>) {

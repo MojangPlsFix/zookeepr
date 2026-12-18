@@ -1,12 +1,22 @@
 //! Process identity and cleanup (testing/E2E.md §2.2, §2.13): pid + start time from `/proc`, the child subreaper,
 //! reaping reparented orphans, and the scan that finds what a test left behind. Matching is only ever on the
 //! instance's `<h>` or the test's own process tree, never on a program name.
+//!
+//! Windows: the start time is the process creation time (100 ns units), the table a Toolhelp snapshot, and a
+//! process refers to `<h>` through its image path or command line (another process's environment and cwd are not
+//! read). A kill is `TerminateProcess`; there is no subreaper, and nothing is left to reap.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use std::sync::{LazyLock, Mutex, Once};
+use std::sync::{LazyLock, Mutex};
 
+#[cfg(target_os = "linux")]
 use rustix::process::{Pid, Signal, WaitOptions};
+#[cfg(target_os = "linux")]
+use std::sync::Once;
+
+#[cfg(windows)]
+use crate::sys_windows as sys;
 
 /// The fields of `/proc/<pid>/stat` the kit uses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,18 +44,110 @@ pub fn parse_stat(text: &str) -> Option<Stat> {
     })
 }
 
+#[cfg(target_os = "linux")]
 pub fn stat(pid: u32) -> Option<Stat> {
     parse_stat(&std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
 }
 
 /// The process start time of `pid`, while it exists.
+#[cfg(target_os = "linux")]
 pub fn start_time(pid: u32) -> Option<u64> {
     stat(pid).map(|s| s.start)
+}
+
+/// The process creation time of `pid`, while it exists.
+#[cfg(windows)]
+pub fn start_time(pid: u32) -> Option<u64> {
+    sys::start_time(pid)
+}
+
+/// Whether `pid` still is the process created at `start` and has not exited.
+#[cfg(windows)]
+pub fn alive(pid: u32, start: u64) -> bool {
+    sys::alive(pid, start)
+}
+
+/// `TerminateProcess`es `pid` if it still is the process created at `start`; returns whether it was sent.
+#[cfg(windows)]
+pub fn kill9(pid: u32, start: u64) -> bool {
+    sys::terminate(pid, start)
+}
+
+/// Windows has no subreaper: a detached daemon has no parent to reparent to.
+#[cfg(windows)]
+pub fn init_subreaper() {}
+
+/// Nothing to reap on Windows (an exited process is gone once its handles close).
+#[cfg(windows)]
+pub fn reap_orphans() -> Vec<u32> {
+    Vec::new()
+}
+
+/// Pid → ppid of every live process, a parent link dropped when that parent is younger than its child (Windows
+/// reuses pids, and a ppid is never updated when the parent exits).
+#[cfg(windows)]
+fn ppids() -> BTreeMap<u32, u32> {
+    let table = sys::processes();
+    let starts: BTreeMap<u32, u64> = table
+        .iter()
+        .filter_map(|&(pid, _)| Some((pid, sys::start_time(pid)?)))
+        .collect();
+    table
+        .into_iter()
+        .map(|(pid, ppid)| {
+            let parent_older = matches!((starts.get(&ppid), starts.get(&pid)), (Some(p), Some(c)) if p <= c);
+            (pid, if parent_older { ppid } else { 0 })
+        })
+        .collect()
+}
+
+/// Which of `pid`'s image path or command line refers to `home`, if any (case-insensitive, as Windows paths are).
+#[cfg(windows)]
+pub fn refers(pid: u32, home: &Path) -> Option<&'static str> {
+    let home = home.to_string_lossy().to_lowercase();
+    let exe = sys::image_path(pid).map(|p| p.to_string_lossy().to_lowercase());
+    if exe.is_some_and(|exe| refers_to(exe.as_bytes(), home.as_bytes())) {
+        return Some("exe");
+    }
+    let line = sys::command_line(pid).map(|l| l.to_lowercase());
+    line.is_some_and(|line| refers_to(line.as_bytes(), home.as_bytes()))
+        .then_some("cmdline")
+}
+
+/// Every process except this one whose image path or command line refers to `home` and, when `tree` is set (one
+/// test per process, as under nextest), every descendant of this process.
+#[cfg(windows)]
+pub fn scan(home: &Path, tree: bool) -> Vec<ProcInfo> {
+    let me = std::process::id();
+    let ppids = ppids();
+    let mut out = Vec::new();
+    for (&p, &ppid) in ppids.iter().filter(|(p, _)| **p != me && **p != 0) {
+        let why = match refers(p, home) {
+            Some(why) => why,
+            None if tree && descends(&ppids, p, me) => "descendant",
+            None => continue,
+        };
+        let Some(start) = sys::start_time(p) else { continue };
+        out.push(ProcInfo {
+            pid: p,
+            stat: Stat {
+                state: 'R',
+                ppid,
+                pgrp: 0,
+                session: 0,
+                start,
+            },
+            cmdline: sys::command_line(p).unwrap_or_default(),
+            why,
+        });
+    }
+    out
 }
 
 /// Whether `pid` still is the process that started at `start` and has not exited. A zombie has exited, but only
 /// once all its threads have: after SIGKILL the group leader turns `Z` first while the other threads still exit,
 /// and until the last one does the process keeps its files (its listening socket keeps accepting connections).
+#[cfg(target_os = "linux")]
 pub fn alive(pid: u32, start: u64) -> bool {
     match stat(pid) {
         Some(s) if s.start == start => !matches!(s.state, 'Z' | 'X') || threads_alive(pid),
@@ -54,6 +156,7 @@ pub fn alive(pid: u32, start: u64) -> bool {
 }
 
 /// Whether some thread of `pid` (in `/proc/<pid>/task/`) has not exited yet.
+#[cfg(target_os = "linux")]
 fn threads_alive(pid: u32) -> bool {
     std::fs::read_dir(format!("/proc/{pid}/task"))
         .into_iter()
@@ -67,20 +170,24 @@ fn threads_alive(pid: u32) -> bool {
         })
 }
 
+#[cfg(target_os = "linux")]
 fn pid(pid: u32) -> Option<Pid> {
     Pid::from_raw(i32::try_from(pid).ok()?)
 }
 
 /// SIGKILLs `pid` if it still is the process started at `start`; returns whether a signal was sent.
+#[cfg(target_os = "linux")]
 pub fn kill9(pid_: u32, start: u64) -> bool {
     signal(pid_, start, Signal::KILL)
 }
 
 /// SIGTERMs `pid` if it still is the process started at `start`.
+#[cfg(target_os = "linux")]
 pub fn sigterm(pid_: u32, start: u64) -> bool {
     signal(pid_, start, Signal::TERM)
 }
 
+#[cfg(target_os = "linux")]
 fn signal(pid_: u32, start: u64, sig: Signal) -> bool {
     alive(pid_, start) && pid(pid_).is_some_and(|p| rustix::process::kill_process(p, sig).is_ok())
 }
@@ -96,8 +203,19 @@ pub fn disown(pid: u32) {
     OWNED.lock().unwrap_or_else(|e| e.into_inner()).remove(&pid);
 }
 
+/// Spawns `cmd` as one of the kit's own children: the owned set stays locked from the spawn until the pid is in
+/// it, and [`reap_orphans`] scans under the same lock, so a child that exits at once is never reaped behind the
+/// waiter's back. [`disown`] it after the wait.
+pub fn spawn_owned(cmd: &mut std::process::Command) -> std::io::Result<std::process::Child> {
+    let mut owned = OWNED.lock().unwrap_or_else(|e| e.into_inner());
+    let child = cmd.spawn()?;
+    owned.insert(child.id());
+    Ok(child)
+}
+
 /// Makes this test process the subreaper of its descendants (once per process), so a double-forked daemon and
 /// orphaned terminal children reparent here instead of to init.
+#[cfg(target_os = "linux")]
 pub fn init_subreaper() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
@@ -108,6 +226,7 @@ pub fn init_subreaper() {
 }
 
 /// The pids in `/proc/self/task/*/children`.
+#[cfg(target_os = "linux")]
 fn own_children() -> Vec<u32> {
     let mut out = Vec::new();
     for task in std::fs::read_dir("/proc/self/task").into_iter().flatten().flatten() {
@@ -119,8 +238,10 @@ fn own_children() -> Vec<u32> {
 }
 
 /// Reaps exited children the kit does not wait for itself (reparented orphans); returns their pids.
+#[cfg(target_os = "linux")]
 pub fn reap_orphans() -> Vec<u32> {
-    let owned = OWNED.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    // Held for the whole scan: see `spawn_owned`.
+    let owned = OWNED.lock().unwrap_or_else(|e| e.into_inner());
     let mut reaped = Vec::new();
     for child in own_children() {
         if owned.contains(&child) || !stat(child).is_some_and(|s| s.state == 'Z') {
@@ -141,19 +262,24 @@ pub struct ProcInfo {
     pub pid: u32,
     pub stat: Stat,
     pub cmdline: String,
-    /// Why it matched: `exe`, `cwd`, `environ` or `descendant`.
+    /// Why it matched: `exe`, `cwd`, `environ` or `descendant` (Windows: `exe`, `cmdline` or `descendant`).
     pub why: &'static str,
 }
 
-/// Whether `haystack` names `home` as a path: `home` followed by `/`, NUL, `=`-free end or nothing.
+/// Whether `haystack` names `home` as a path: `home` followed by a separator (`/`, `\`), a list or record end
+/// (NUL, `:`, `;`, newline), the end of a quoted or spaced command-line word, or nothing.
 pub fn refers_to(haystack: &[u8], home: &[u8]) -> bool {
-    haystack
-        .windows(home.len())
-        .enumerate()
-        .any(|(at, w)| w == home && matches!(haystack.get(at + home.len()), None | Some(b'/' | b'\0' | b':' | b'\n')))
+    haystack.windows(home.len()).enumerate().any(|(at, w)| {
+        w == home
+            && matches!(
+                haystack.get(at + home.len()),
+                None | Some(b'/' | b'\\' | b'\0' | b':' | b';' | b'\n' | b'"' | b'\'' | b' ')
+            )
+    })
 }
 
 /// Pid → ppid of every live process.
+#[cfg(target_os = "linux")]
 fn ppids() -> BTreeMap<u32, u32> {
     std::fs::read_dir("/proc")
         .into_iter()
@@ -177,6 +303,7 @@ pub fn descends(ppids: &BTreeMap<u32, u32>, mut pid: u32, root: u32) -> bool {
 }
 
 /// Which of `pid`'s `exe`, `cwd` or environment refers to `home`, if any.
+#[cfg(target_os = "linux")]
 pub fn refers(pid: u32, home: &Path) -> Option<&'static str> {
     let home = home.as_os_str().as_encoded_bytes();
     let link = |name: &str| {
@@ -197,6 +324,7 @@ pub fn refers(pid: u32, home: &Path) -> Option<&'static str> {
 
 /// Every process except this one whose `exe`, `cwd` or environment refers to `home` and, when `tree` is set (one
 /// test per process, as under nextest), every descendant of this process.
+#[cfg(target_os = "linux")]
 pub fn scan(home: &Path, tree: bool) -> Vec<ProcInfo> {
     let me = std::process::id();
     let ppids = ppids();
@@ -269,6 +397,7 @@ mod tests {
         assert!(!alive(me, start + 1));
         assert!(!alive(u32::MAX, start));
         assert!(!kill9(me, start + 1), "a different start time is never signalled");
+        #[cfg(target_os = "linux")]
         assert!(!matches!(stat(me).unwrap().state, 'Z' | 'X'));
     }
 
@@ -283,6 +412,13 @@ mod tests {
         assert!(!refers_to(b"/tmp/zk/ab123", home));
         assert!(!refers_to(b"/tmp/zk/ab1", home));
         assert!(!refers_to(b"", home));
+        // Windows image paths and command lines (lower-cased by `refers`).
+        let home = br"c:\zkt\ab12";
+        assert!(refers_to(br"c:\zkt\ab12\core\0.1.0-x\zookeepr.exe", home));
+        assert!(refers_to(br#""c:\zkt\ab12" core serve"#, home));
+        assert!(refers_to(br"pwsh -command c:\zkt\ab12 x", home));
+        assert!(refers_to(br"path=c:\zkt\ab12;c:\windows", home));
+        assert!(!refers_to(br"c:\zkt\ab123\x", home));
     }
 
     #[test]
@@ -297,6 +433,7 @@ mod tests {
         assert!(descends(&ppids, 10, 1));
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn scan_finds_a_child_by_cwd_and_by_tree() {
         let dir = std::env::temp_dir().join(format!("zk-scan-{}", std::process::id()));
@@ -329,8 +466,10 @@ mod tests {
     }
 
     /// Waits on observable process state only; the deadline is a limit for a loaded machine, never a pacing.
+    #[cfg(target_os = "linux")]
     const LOADED: std::time::Duration = std::time::Duration::from_secs(120);
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn orphans_are_reaped_owned_children_are_not() {
         init_subreaper();

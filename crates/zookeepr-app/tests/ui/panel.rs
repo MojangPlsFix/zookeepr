@@ -426,14 +426,14 @@ fn ac_panel_33_palette_reset_restores_the_default_from_any_width_and_persists() 
                 drag(&mut app.driver, dx);
                 assert_ne!(width_of(&app), 220);
                 // The palette: typing the title ranks the action first and Enter runs it.
-                let mut palette = Palette::open(Mode::Commands, command_items(&keymap));
+                let mut palette = Palette::open(Mode::Commands, command_items(&keymap, &|_| true));
                 palette.set_query("reset panel width");
                 assert_eq!(palette.selected().map(|i| i.title.as_ref()), Some("Reset panel width"));
                 let Outcome::Run(id) = palette.handle(PaletteKey::Enter) else {
                     panic!("Enter on Reset panel width must run it");
                 };
                 assert_eq!(id, "panel.reset_width");
-                assert!(run_action(&mut app, id), "the root owns {id}");
+                assert!(run_action(&mut app, &id), "the root owns {id}");
                 assert_layout(&mut app.driver, 220.0);
                 app.driver.advance(Duration::from_millis(SAVE_DEBOUNCE_MS));
                 assert_eq!(saved(&dir)["panel"]["width"], 220);
@@ -596,6 +596,38 @@ fn ac_panel_32_restore_clamps_a_hand_edited_width() {
                 assert_eq!(app.source, Source::Primary);
                 assert_layout(&mut app.driver, shown);
             }
+        },
+    );
+}
+
+/// AC-PANEL-30: the `c3-main` frame against its approved baseline; advisory until the baseline is approved.
+#[test]
+fn ac_panel_30_c3_main_golden() {
+    case(
+        "ac_panel_30_c3_main_golden",
+        Some("AC-PANEL-30"),
+        "c3-main",
+        "golden",
+        || {
+            let shot = crate::harness::Scenario::new("c3-main").render();
+            assert!(shot.has_id("panel"), "the panel is what the golden shows");
+            shot.golden();
+        },
+    );
+}
+
+/// AC-PANEL-31: the `c3-filter` frame against its approved baseline; advisory until the baseline is approved.
+#[test]
+fn ac_panel_31_c3_filter_golden() {
+    case(
+        "ac_panel_31_c3_filter_golden",
+        Some("AC-PANEL-31"),
+        "c3-filter",
+        "golden",
+        || {
+            let shot = crate::harness::Scenario::new("c3-filter").render();
+            assert!(shot.has_id("panel"), "the panel is what the golden shows");
+            shot.golden();
         },
     );
 }

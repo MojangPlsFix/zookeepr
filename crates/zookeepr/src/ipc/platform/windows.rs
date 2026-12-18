@@ -2,10 +2,14 @@
 //! DACLs on the run dir and the socket (AC-SEC-04/05); the boot facts and the detached spawn of the lifecycle.
 #![allow(unsafe_code)]
 
-use std::io;
+use std::io::{self, Read, Write};
+use std::os::windows::io::AsRawSocket;
 use std::path::Path;
+use std::sync::Arc;
 
-use std::ffi::{OsStr, OsString};
+use windows_sys::Win32::System::IO::CancelIoEx;
+
+use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::AsRawHandle;
 
@@ -14,11 +18,11 @@ use windows_sys::Win32::Foundation::{
     SetHandleInformation,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    FILE_ATTRIBUTE_REPARSE_POINT, FindClose, FindFirstFileW, WIN32_FIND_DATAW,
+    FILE_ATTRIBUTE_REPARSE_POINT, FindClose, FindFirstFileW, MOVEFILE_WRITE_THROUGH, MoveFileExW, WIN32_FIND_DATAW,
 };
 use windows_sys::Win32::System::JobObjects::{
-    IsProcessInJob, JOBOBJECT_BASIC_PROCESS_ID_LIST, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectBasicProcessIdList,
-    JobObjectExtendedLimitInformation, QueryInformationJobObject,
+    AssignProcessToJobObject, IsProcessInJob, JOBOBJECT_BASIC_PROCESS_ID_LIST, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+    JobObjectBasicProcessIdList, JobObjectExtendedLimitInformation, OpenJobObjectW, QueryInformationJobObject,
 };
 use windows_sys::Win32::System::Threading::{
     CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT,
@@ -33,7 +37,28 @@ use crate::core::boot::{BootFacts, filetime_to_unix_ms, windows_boot_id};
 use crate::ipc::launch::detach::win;
 use crate::ipc::launch::{DaemonCommand, SpawnError};
 
-pub use uds_windows::{UnixListener as Listener, UnixStream as Stream};
+pub use uds_windows::UnixListener as Listener;
+
+/// One connected socket. Its clones share the one Winsock handle (no `WSADuplicateSocket`), so
+/// [`sys_shutdown`] can cancel the `recv`/`send` a reader or writer thread is blocked in on it.
+#[derive(Debug, Clone)]
+pub struct Stream(Arc<uds_windows::UnixStream>);
+
+impl Read for Stream {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        (&*self.0).read(buf)
+    }
+}
+
+impl Write for Stream {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        (&*self.0).write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        (&*self.0).flush()
+    }
+}
 
 /// Windows has no uid: every caller is "the same user" here, and the user check is the ACL (see
 /// [`sys_bind_owner_only`] and [`sys_peer_uid`]).
@@ -56,21 +81,33 @@ pub fn sys_bind_owner_only(path: &Path) -> io::Result<Listener> {
 }
 
 pub fn sys_accept(listener: &Listener) -> io::Result<Stream> {
-    listener.accept().map(|(stream, _)| stream).map_err(wsa)
+    listener
+        .accept()
+        .map(|(stream, _)| Stream(Arc::new(stream)))
+        .map_err(wsa)
 }
 
 /// Connects to `path`. A missing or stale socket file is `ConnectionRefused` (10061), never `NotFound` (S6).
 pub fn sys_connect(path: &Path) -> io::Result<Stream> {
-    Stream::connect(path).map_err(wsa)
+    uds_windows::UnixStream::connect(path)
+        .map(|stream| Stream(Arc::new(stream)))
+        .map_err(wsa)
 }
 
+/// Another handle on the same socket (shared, so a shutdown reaches every thread using it).
 pub fn sys_try_clone(stream: &Stream) -> io::Result<Stream> {
-    stream.try_clone()
+    Ok(stream.clone())
 }
 
-/// Shuts both directions down: a writer blocked on a full socket buffer and a reader blocked in `read` wake up.
+/// Shuts both directions down, then cancels whatever `recv`/`send` is pending on the socket: unlike Linux,
+/// Winsock's `shutdown` does not wake a thread blocked in `recv` on it, which then waited for the peer to hang up
+/// (a 2 s drain with idle clients). The cancelled call fails, which the reader and writer treat as the end.
 pub fn sys_shutdown(stream: &Stream) -> io::Result<()> {
-    stream.shutdown(std::net::Shutdown::Both)
+    let shut = stream.0.shutdown(std::net::Shutdown::Both);
+    // SAFETY: the socket handle is open while `stream` lives; a NULL OVERLAPPED cancels all its pending I/O, from
+    // any thread. Nothing pending (ERROR_NOT_FOUND) is fine.
+    unsafe { CancelIoEx(stream.0.as_raw_socket() as HANDLE, std::ptr::null()) };
+    shut
 }
 
 /// The Winsock codes S6 measured, as the `ErrorKind`s the launcher and server match on: 10061 → `ConnectionRefused`
@@ -108,6 +145,33 @@ pub fn sys_path_kind(path: &Path) -> io::Result<PathKind> {
     } else {
         PathKind::Other
     })
+}
+
+/// Whether this process's token is elevated (`TokenElevation`): an Administrator running with full rights.
+pub fn sys_is_elevated() -> io::Result<bool> {
+    use windows_sys::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
+    use windows_sys::Win32::System::Threading::OpenProcessToken;
+    let mut token: HANDLE = std::ptr::null_mut();
+    // SAFETY: `token` is a valid out pointer; the pseudo handle needs no close.
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let mut info = TOKEN_ELEVATION { TokenIsElevated: 0 };
+    let mut len = 0u32;
+    // SAFETY: `info` is a `TOKEN_ELEVATION` of the size passed; `token` is a valid open token, closed once.
+    let ok = unsafe {
+        let ok = GetTokenInformation(
+            token,
+            TokenElevation,
+            (&raw mut info).cast(),
+            size_of::<TOKEN_ELEVATION>() as u32,
+            &mut len,
+        );
+        let err = io::Error::last_os_error();
+        CloseHandle(token);
+        if ok == 0 { Err(err) } else { Ok(()) }
+    };
+    ok.map(|()| info.TokenIsElevated != 0)
 }
 
 /// The "peer uid" Windows can give: ours. `AF_UNIX` on Windows has no `SO_PEERCRED`; the owner check is the
@@ -303,6 +367,17 @@ const _: () = {
     assert!(win::CREATE_NO_WINDOW == t::CREATE_NO_WINDOW);
 };
 
+/// Renames `from` to `to` unless `to` exists (`AlreadyExists` then): `MoveFileExW` without
+/// `MOVEFILE_REPLACE_EXISTING`, so no second name of the file ever exists.
+pub fn sys_rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
+    let (from, to) = (wide(from.as_os_str()), wide(to.as_os_str()));
+    // SAFETY: both are NUL-terminated UTF-16 strings that outlive the call.
+    if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), MOVEFILE_WRITE_THROUGH) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 fn wide(s: &OsStr) -> Vec<u16> {
     s.encode_wide().chain(Some(0)).collect()
 }
@@ -320,14 +395,8 @@ impl Drop for Owned {
 /// The inherited environment with `overrides` applied, as a double-NUL-terminated UTF-16 block sorted by
 /// case-insensitive name (names compare case-insensitively on Windows; each keeps its spelling).
 fn env_block(overrides: &[(String, String)]) -> Vec<u16> {
-    let mut vars: std::collections::BTreeMap<String, (OsString, OsString)> = std::env::vars_os()
-        .filter_map(|(k, v)| Some((k.to_str()?.to_uppercase(), (k, v))))
-        .collect();
-    for (k, v) in overrides {
-        vars.insert(k.to_uppercase(), (OsString::from(k), OsString::from(v)));
-    }
     let mut block = Vec::new();
-    for (k, v) in vars.values() {
+    for (k, v) in win::merge_env(std::env::vars_os(), overrides) {
         block.extend(k.encode_wide());
         block.push(u16::from(b'='));
         block.extend(v.encode_wide());
@@ -547,7 +616,125 @@ pub fn sys_unlink_stale_socket(path: &Path) -> io::Result<()> {
     }
 }
 
+/// The daemon's own Job Object (D10): `core serve` joins it at start, so every process it starts from then on is a
+/// member: ConPTY's `OpenConsole.exe` hosts and the programs on them (each terminal's job nests inside it), and
+/// the exec runner's children such as git. `KILL_ON_JOB_CLOSE`: the daemon's exit or crash closes the only handle
+/// and ends all of them. `BREAKAWAY_OK`: what must outlive the daemon (the WSL keeper, a successor core) is started
+/// with `CREATE_BREAKAWAY_FROM_JOB` by [`sys_spawn_daemon`] and leaves it.
+pub struct OwnJob(Owned);
+
+/// Creates the daemon's job and puts this process into it (nested under any job it is already in).
+pub fn sys_own_job() -> io::Result<OwnJob> {
+    use windows_sys::Win32::System::JobObjects::{
+        CreateJobObjectW, JOB_OBJECT_LIMIT_BREAKAWAY_OK, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, SetInformationJobObject,
+    };
+    // SAFETY: no name and default security; a non-null result is a new handle closed by `Owned`.
+    let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+    if job.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    let job = Owned(job);
+    // SAFETY: an all-zero JOBOBJECT_EXTENDED_LIMIT_INFORMATION is valid (no limits).
+    let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK;
+    // SAFETY: `limits` is a valid JOBOBJECT_EXTENDED_LIMIT_INFORMATION of the given size.
+    let set = unsafe {
+        SetInformationJobObject(
+            job.0,
+            JobObjectExtendedLimitInformation,
+            (&raw const limits).cast(),
+            std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        )
+    };
+    if set == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: both handles are valid.
+    if unsafe { AssignProcessToJobObject(job.0, current_process()) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(OwnJob(job))
+}
+
+impl OwnJob {
+    /// Waits until no process but this one is left in the job, or `deadline` passes; returns how many others
+    /// still run (0 when all ended). Polled in 10 ms steps: it runs once, at the end of an orderly stop.
+    pub fn wait_children(&self, deadline: std::time::Instant) -> u32 {
+        use windows_sys::Win32::System::JobObjects::{
+            JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JobObjectBasicAccountingInformation,
+        };
+        loop {
+            // SAFETY: an all-zero accounting record is a valid out-parameter.
+            let mut info: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION = unsafe { std::mem::zeroed() };
+            // SAFETY: `info` is writable for the size passed and the job handle is open.
+            let ok = unsafe {
+                QueryInformationJobObject(
+                    (self.0).0,
+                    JobObjectBasicAccountingInformation,
+                    (&raw mut info).cast(),
+                    std::mem::size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>() as u32,
+                    std::ptr::null_mut(),
+                )
+            };
+            let others = if ok == 0 {
+                0
+            } else {
+                info.ActiveProcesses.saturating_sub(1)
+            };
+            if others == 0 || std::time::Instant::now() >= deadline {
+                return others;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+}
+
+/// `JOB_OBJECT_ASSIGN_PROCESS` (winnt.h): the only right joining needs.
+const JOB_OBJECT_ASSIGN_PROCESS: u32 = 0x0001;
+
+/// Puts this process into the existing named Job Object `name` (the `ZOOKEEPR_TEST_JOB` hook, E2E.md §2.13): the
+/// testkit's kill-on-close job, so closing it ends the daemon and every terminal job nested under it. Called at
+/// the start of `core serve`, after the launcher's breakaway and membership check.
+pub fn sys_join_job(name: &str) -> io::Result<()> {
+    // SAFETY: the name is NUL-terminated; a non-null result is a new handle closed by `Owned`.
+    let job = unsafe { OpenJobObjectW(JOB_OBJECT_ASSIGN_PROCESS, 0, wide(OsStr::new(name)).as_ptr()) };
+    if job.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    let job = Owned(job);
+    // SAFETY: both handles are valid; membership outlives the handle (the job lives while its creator holds it).
+    if unsafe { AssignProcessToJobObject(job.0, current_process()) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 /// Windows needs no list: a directory whose executable runs cannot be renamed, so the collector skips it.
 pub fn sys_running_exes() -> Vec<std::path::PathBuf> {
     Vec::new()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn daemon_env_block_carries_the_session_essentials() {
+        // The block an autostarted daemon gets: this process's environment plus the instance overrides.
+        let block = env_block(&[("ZOOKEEPR_HOME".to_owned(), r"C:\h".to_owned())]);
+        assert!(block.ends_with(&[0, 0]), "double-NUL terminated");
+        let text = String::from_utf16_lossy(&block);
+        let get = |key: &str| {
+            text.split('\0')
+                .filter_map(|kv| kv.split_once('='))
+                .find(|(name, _)| name.eq_ignore_ascii_case(key))
+                .map(|(_, value)| value.to_owned())
+        };
+        for key in ["SystemRoot", "PATH", "USERPROFILE", "TEMP"] {
+            let value = get(key).unwrap_or_default();
+            assert!(!value.is_empty(), "{key} is missing from the daemon's environment");
+            assert_eq!(Some(value), std::env::var(key).ok(), "{key}");
+        }
+        assert_eq!(get("ZOOKEEPR_HOME").as_deref(), Some(r"C:\h"));
+    }
 }

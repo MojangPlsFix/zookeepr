@@ -1,0 +1,8 @@
+# docs/ui/FIXTURES.md `s-second-launch`: c3-main + `minimized = true`; a second launch sends `app.activate`
+# (the test's steps). The window is restored and focused.
+id = "s-second-launch"
+available = "M1"
+base = "base-c3"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]

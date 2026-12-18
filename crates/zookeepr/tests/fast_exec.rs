@@ -53,6 +53,40 @@ fn absent_stdin_is_empty_not_inherited() {
 }
 
 #[test]
+fn env_is_set_on_top_of_the_inherited_environment() {
+    let out = run(sh(r#"printf '%s|%s|%s' "$ZK_A" "$ZK_B" "${PATH:+inherited}""#)
+        .env("ZK_A", "1")
+        .env("ZK_B", "x y"))
+    .unwrap();
+    assert_eq!(out.stdout, "1|x y|inherited");
+}
+
+#[test]
+fn env_remove_drops_an_inherited_variable_before_env_is_applied() {
+    let out = run(sh(r#"printf '%s|%s' "${HOME-unset}" "$ZK_A""#)
+        .env_remove("HOME")
+        .env("ZK_A", "1"))
+    .unwrap();
+    assert_eq!(out.stdout, "unset|1");
+}
+
+#[test]
+fn elapsed_counts_the_run_not_the_queue_wait() {
+    let pool = Pool::new(1).unwrap();
+    let slow = pool.submit(sh("sleep 0.1"));
+    let quick = pool.submit(sh("exit 0"));
+    let slow = slow.wait().unwrap();
+    let quick = quick.wait().unwrap();
+    assert!(slow.elapsed >= Duration::from_millis(100), "{:?}", slow.elapsed);
+    assert!(
+        quick.elapsed < slow.elapsed,
+        "queued {:?} vs {:?}",
+        quick.elapsed,
+        slow.elapsed
+    );
+}
+
+#[test]
 fn cwd_is_applied() {
     let dir = std::env::temp_dir().canonicalize().unwrap();
     let out = run(ExecRequest::new(["pwd"]).cwd(&dir)).unwrap();

@@ -2,10 +2,14 @@
 //!
 //! ```text
 //! zk-emit --lines N | --split-corpus | --ansi-mix SIZE [--seed S] | --text ESCAPED   [--hold-at OFFSET --release PIPE]
+//! zk-emit --screen FILE
 //! ```
 //!
 //! Each chunk is one write + flush. With `--hold-at`, output stops after exactly `OFFSET` bytes; the program then
 //! opens `PIPE` for reading (that open is how the test sees the hold point) and goes on once a byte or EOF arrives.
+//!
+//! `--screen` plays a full-screen program: it writes `FILE` (a screen that starts with its own clear) in one write,
+//! writes it again after every resize of its terminal, and runs until it is killed (the UI harness's FakeCore tabs).
 
 use std::io::{Read, Write};
 
@@ -17,7 +21,26 @@ fn fail(msg: &str) -> ! {
     eprintln!(
         "usage: zk-emit --lines N | --split-corpus | --ansi-mix SIZE [--seed S] | --text ESCAPED [--hold-at OFFSET --release PIPE]"
     );
+    eprintln!("       zk-emit --screen FILE");
     std::process::exit(2);
+}
+
+/// `--screen FILE`: the screen now and after every resize, forever.
+fn screen(path: Option<String>) -> ! {
+    let path = path.unwrap_or_else(|| fail("--screen needs a file"));
+    let bytes = std::fs::read(&path).unwrap_or_else(|err| fail(&format!("{path}: {err}")));
+    // Listening before the first write: a resize while it is written still redraws.
+    let mut resizes =
+        zookeepr_testkit::resize::Resizes::new().unwrap_or_else(|err| fail(&format!("terminal resizes: {err}")));
+    let mut out = std::io::stdout().lock();
+    loop {
+        if out.write_all(&bytes).and_then(|()| out.flush()).is_err() {
+            std::process::exit(1);
+        }
+        if let Err(err) = resizes.wait() {
+            fail(&format!("terminal resizes: {err}"));
+        }
+    }
 }
 
 fn number<T: std::str::FromStr>(value: Option<String>, flag: &str) -> T {
@@ -37,6 +60,13 @@ fn main() {
             }
         };
         match arg.as_str() {
+            "--screen" => {
+                let path = args.next();
+                if chunks.is_some() || hold_at.is_some() || release.is_some() || args.next().is_some() {
+                    fail("--screen takes no other option");
+                }
+                screen(path)
+            }
             "--lines" => set(&mut chunks, vec![lines(number(args.next(), "--lines"))]),
             "--split-corpus" => set(&mut chunks, split_stream()),
             "--ansi-mix" => {

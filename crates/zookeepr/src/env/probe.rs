@@ -55,6 +55,22 @@ pub fn parse_wsl_conf_root(text: &str) -> String {
     }
 }
 
+/// The user's home: on Windows `%USERPROFILE%`, else the profile folder `profile` reports (a Windows `HOME`, as Git
+/// Bash and MSYS set it, is not the home); elsewhere `$HOME`. `var` reads an environment variable; an empty one
+/// counts as unset. `None`: no home could be established.
+pub fn pick_home(
+    windows: bool,
+    var: impl Fn(&str) -> Option<std::ffi::OsString>,
+    profile: impl FnOnce() -> Option<std::path::PathBuf>,
+) -> Option<std::path::PathBuf> {
+    let set = |key: &str| var(key).filter(|value| !value.is_empty()).map(std::path::PathBuf::from);
+    if windows {
+        set("USERPROFILE").or_else(|| profile().filter(|dir| !dir.as_os_str().is_empty()))
+    } else {
+        set("HOME")
+    }
+}
+
 /// Login shell of `uid` from `/etc/passwd` text.
 #[must_use]
 pub fn parse_passwd_shell(text: &str, uid: u32) -> Option<String> {

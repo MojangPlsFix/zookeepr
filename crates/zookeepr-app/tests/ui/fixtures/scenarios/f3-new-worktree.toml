@@ -1,0 +1,13 @@
+# docs/ui/FIXTURES.md `f3-new-worktree`: base-f3, default window, steps `action worktree.create`, `type "login-fix"`.
+id = "f3-new-worktree"
+available = "M2"
+base = "base-f3"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]
+
+[[step]]
+action = "worktree.create"
+
+[[step]]
+type = "login-fix"

@@ -1,0 +1,16 @@
+# The git fixtures' isolated global config (crates/zookeepr-testkit/src/repo.rs CONFIG, tests/git_fixture/mod.rs),
+# installed as ~/.gitconfig of the suites' user by the `git-matrix` job for a git older than 2.32: the fixtures point
+# GIT_CONFIG_GLOBAL at their own copy, which git reads only from 2.32 on, so an older git needs the same settings at the
+# one global path it knows.
+[user]
+	name = N. Okafor
+	email = n.okafor@fastmail.com
+[init]
+	defaultBranch = main
+[core]
+	autocrlf = false
+	longpaths = true
+[commit]
+	gpgsign = false
+[advice]
+	detachedHead = false

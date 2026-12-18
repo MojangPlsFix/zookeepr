@@ -126,3 +126,69 @@ fn probe_debug_shows_facts() {
     let d = format!("{p:?}");
     assert!(d.contains("/h") && d.contains("/lp") && d.contains("/mnt/"));
 }
+
+/// The home is the platform's own (D52): `%USERPROFILE%` on Windows, never a Unix-style `HOME` (Git Bash, MSYS),
+/// then the profile folder; `$HOME` elsewhere. Empty counts as unset; none at all is `None`.
+#[test]
+fn pick_home_takes_the_platforms_own_variable() {
+    use std::ffi::OsString;
+    use std::path::PathBuf;
+
+    let env = |pairs: &'static [(&'static str, &'static str)]| {
+        move |key: &str| {
+            pairs
+                .iter()
+                .find(|(name, _)| *name == key)
+                .map(|(_, value)| OsString::from(value))
+        }
+    };
+    let profile = || Some(PathBuf::from(r"C:\Users\me"));
+    let no_profile = || None;
+    let both = env(&[("HOME", "/c/fake"), ("USERPROFILE", r"C:\Users\u")]);
+    assert_eq!(
+        probe::pick_home(true, both, no_profile),
+        Some(PathBuf::from(r"C:\Users\u"))
+    );
+    assert_eq!(
+        probe::pick_home(false, both, no_profile),
+        Some(PathBuf::from("/c/fake"))
+    );
+    let home_only = env(&[("HOME", "/c/fake"), ("USERPROFILE", "")]);
+    assert_eq!(
+        probe::pick_home(true, home_only, profile),
+        Some(PathBuf::from(r"C:\Users\me"))
+    );
+    assert_eq!(probe::pick_home(true, home_only, no_profile), None);
+    assert_eq!(probe::pick_home(true, home_only, || Some(PathBuf::new())), None);
+    let profile_only = env(&[("USERPROFILE", r"C:\Users\u")]);
+    assert_eq!(
+        probe::pick_home(false, profile_only, || panic!("no profile folder on Unix")),
+        None
+    );
+    assert_eq!(probe::pick_home(false, env(&[("HOME", "")]), no_profile), None);
+}
+
+/// The Windows profile folder comes from the OS, and this process's home is `%USERPROFILE%` whatever `HOME` says:
+/// the test runs itself again with a Git Bash style `HOME` pointing elsewhere.
+#[cfg(windows)]
+#[test]
+fn windows_home_is_the_user_profile() {
+    const CHILD: &str = "ZK_TEST_HOME_CHILD";
+    let profile = zookeepr::pty::profile_dir().expect("the profile folder");
+    assert!(std::path::Path::new(&profile).is_dir(), "{profile:?}");
+    if std::env::var_os(CHILD).is_none() {
+        let out = std::process::Command::new(std::env::current_exe().expect("test binary"))
+            .args(["--exact", "windows_home_is_the_user_profile", "--nocapture"])
+            .env(CHILD, "1")
+            .env("HOME", r"C:\not-the-home")
+            .output()
+            .expect("rerun");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && stdout.contains("1 passed"), "{out:?}");
+        return;
+    }
+    let expected = std::env::var_os("USERPROFILE")
+        .filter(|value| !value.is_empty())
+        .unwrap_or(profile);
+    assert_eq!(zookeepr::env::sys::home(), Some(expected.into()));
+}

@@ -1,0 +1,10 @@
+# docs/ui/FIXTURES.md `s-update-pending`: c3-main + wsl:Ubuntu welcomes with a build different from the app's (same
+# protocol) and 7 live terminals, and answers the guarded `core.restart {if_idle:true}` with `busy {live_terminals =
+# 7, pending = 0}`; step: activate the banner action. The AC tests connect a scripted bridge sending those frames
+# (tests/ui/state_update.rs).
+id = "s-update-pending"
+available = "M5"
+base = "c3-main"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]

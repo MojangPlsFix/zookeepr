@@ -14,7 +14,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -34,7 +34,7 @@ use zookeepr_app::vm::conn_state::Phase;
 use zookeepr_app::vm::ui_state::UiState;
 use zookeepr_proto::layout::{self, Platform};
 
-use crate::harness::{Backend, render::new_context, zookeepr_bin};
+use crate::harness::{Backend, core_env, kill_pid, remove_home, render::new_context, test_home, zookeepr_bin};
 
 const PATIENCE: Duration = Duration::from_secs(20);
 const POLL: Duration = Duration::from_millis(10);
@@ -52,13 +52,7 @@ struct Home {
 impl Home {
     fn new() -> Home {
         let guard = ONE_CORE.lock().unwrap_or_else(PoisonError::into_inner);
-        static N: AtomicU32 = AtomicU32::new(0);
-        let root = std::env::temp_dir().join(format!(
-            "zktray-{}-{}",
-            std::process::id(),
-            N.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = std::fs::remove_dir_all(&root);
+        let root = test_home(false);
         std::fs::create_dir_all(root.join("fakehome")).expect("home");
         Home {
             root,
@@ -68,13 +62,7 @@ impl Home {
     }
 
     fn env(&self) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
-        vec![
-            ("ZOOKEEPR_HOME".into(), self.root.clone().into()),
-            ("HOME".into(), self.root.join("fakehome").into()),
-            ("PATH".into(), "/usr/bin:/bin".into()),
-            ("SHELL".into(), "/bin/sh".into()),
-            ("TERM".into(), "xterm-256color".into()),
-        ]
+        core_env(&self.root, &self.root.join("fakehome"))
     }
 
     fn launch(&self) -> Launch {
@@ -87,7 +75,7 @@ impl Home {
     fn spec(&self) -> EnvSpec {
         EnvSpec {
             id: "native".into(),
-            name: "Linux".into(),
+            name: zookeepr_app::vm::rail::NativeOs::CURRENT.name().into(),
             launch: Some(self.launch()),
         }
     }
@@ -122,7 +110,12 @@ impl Home {
         let mut env = layout::Env::new();
         let home = self.root.to_str().expect("utf-8 home");
         env.insert("ZOOKEEPR_HOME", home);
-        let state = layout::state_dir(Platform::Linux, &env, home).expect("state dir");
+        let platform = if cfg!(windows) {
+            Platform::Windows
+        } else {
+            Platform::Linux
+        };
+        let state = layout::state_dir(platform, &env, home).expect("state dir");
         std::fs::read(state.join("core.json"))
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
@@ -152,12 +145,9 @@ impl ConfigFs for CountingFs {
 impl Drop for Home {
     fn drop(&mut self) {
         for pid in &self.pids {
-            let _ = Command::new("kill")
-                .args(["-9", &pid.to_string()])
-                .stderr(Stdio::null())
-                .status();
+            kill_pid(*pid);
         }
-        let _ = std::fs::remove_dir_all(&self.root);
+        remove_home(&self.root);
     }
 }
 
@@ -316,8 +306,9 @@ impl Tray {
             .expect("action");
     }
 
-    /// A shell tab in the window, painted.
+    /// A shell tab in the window, painted, once the tree has a current worktree (a project the test added).
     fn new_tab(&mut self) -> String {
+        self.wait("the project's worktree", |t| t.read(crate::conn::has_worktree));
         self.run_action("tab.new");
         self.wait("the new tab's paint", |t| {
             t.read(|r, cx| {
@@ -341,6 +332,7 @@ fn ac_tray_01_close_to_tray_keeps_the_connection_and_reopens() {
     let pid = t.connected(&mut home);
     assert_eq!(t.windows(), 0, "the login launch is tray-only");
     assert_eq!(home.core_status()["app_attached"], true);
+    let work = crate::conn::add_work_project(&home.env());
     t.tray(TrayCommand::Open);
     t.wait("the window", |t| t.window().is_some());
     let tab = t.new_tab();
@@ -361,8 +353,9 @@ fn ac_tray_01_close_to_tray_keeps_the_connection_and_reopens() {
         (true.into(), pid.into())
     );
 
-    // Events while tray-only: a CLI-made terminal, then a second launch's `app.activate` reopens the window.
-    let made = home.cli(&["terminal", "new"]);
+    // Events while tray-only: a CLI-made terminal in the project, then a second launch's `app.activate` reopens
+    // the window.
+    let made = home.cli(&["terminal", "new", "--cwd", &work]);
     let made = made["id"].as_str().expect("terminal id").to_owned();
     let activated = instance::activate(&home.launch(), instance::ACTIVATE_TIMEOUT).expect("app.activate");
     assert!(activated, "the core had an app to activate");
@@ -401,7 +394,8 @@ fn ac_tray_03_quit_leaves_the_core_running() {
     let mut home = Home::new();
     let mut t = Tray::start(&home, true, TrayHost::Present);
     let pid = t.connected(&mut home);
-    home.cli(&["terminal", "new"]);
+    let work = crate::conn::add_work_project(&home.env());
+    home.cli(&["terminal", "new", "--cwd", &work]);
     t.tray(TrayCommand::Quit);
     assert!(t.exited.load(Ordering::SeqCst), "Quit exits");
     assert_eq!(t.read(|r, _| r.quit_progress()), None, "no core.stop");
@@ -418,7 +412,8 @@ fn ac_tray_03_quit_and_stop_all_from_the_tray() {
     let mut home = Home::new();
     let mut t = Tray::start(&home, true, TrayHost::Present);
     t.connected(&mut home);
-    home.cli(&["terminal", "new"]);
+    let work = crate::conn::add_work_project(&home.env());
+    home.cli(&["terminal", "new", "--cwd", &work]);
     t.tray(TrayCommand::QuitAndStop);
     t.wait("the window with the confirmation", |t| t.window().is_some());
     assert_eq!(
@@ -442,7 +437,7 @@ fn ac_tray_03_quit_and_stop_all_from_the_tray() {
 /// with the file unchanged reads nothing; after the file changed (new mtime) one focus gain reads it once and the
 /// core gets the new settings; the next focus gain reads nothing again.
 #[test]
-fn ac_proto_46_focus_reload_pushes_core_settings_once() {
+fn focus_reload_pushes_core_settings_once() {
     let mut home = Home::new();
     let paths = home.config_paths();
     std::fs::create_dir_all(paths.file().parent().expect("config dir")).expect("config dir");

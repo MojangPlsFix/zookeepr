@@ -26,6 +26,7 @@ use zookeepr_app::{
         keymap::{Focus, Keymap, Route, dispatch},
         palette::{Mode, Outcome, Palette},
         rail::{self, Distro, EnvButton, EnvState, RailInput, RailModel},
+        remove::{self, HideWorktree, RemoveWorktree, WorktreeFacts},
         tabs::{Chrome, Harness, StripInput, TabInput, TabRequests, TabStatus},
     },
 };
@@ -37,6 +38,18 @@ use crate::harness::{
     scenario::Fixture,
 };
 
+#[path = "close/confirm.rs"]
+mod confirm;
+
+#[path = "close/layout.rs"]
+mod layout;
+
+#[path = "close/worktree_ask.rs"]
+mod worktree_ask;
+
+#[path = "close/tabs.rs"]
+mod tabs;
+
 const WINDOW: (f32, f32) = (1280.0, 800.0);
 
 /// What the fake daemon received.
@@ -44,6 +57,8 @@ const WINDOW: (f32, f32) = (1280.0, 800.0);
 enum Request {
     TerminalClose(String),
     CoreStop(String),
+    WorktreeRemove(RemoveWorktree),
+    WorktreeHide(HideWorktree),
 }
 
 struct NoUpdates;
@@ -105,6 +120,7 @@ fn strip(active: &str) -> StripInput {
                 osc_title: None,
                 user_title: None,
                 status: t.status,
+                msg: None,
             })
             .collect(),
         active: Some(active.into()),
@@ -121,10 +137,12 @@ fn envs() -> Vec<EnvButton> {
             Distro {
                 name: "Ubuntu".into(),
                 state: EnvState::Connected,
+                guid: None,
             },
             Distro {
                 name: "Arch".into(),
                 state: EnvState::Stopped,
+                guid: None,
             },
         ],
         hidden: Vec::new(),
@@ -177,11 +195,14 @@ impl Host {
 
     fn resolve_dialog(&mut self, resolution: Resolution, window: &mut Window, cx: &mut Context<Self>) {
         let Some(view) = self.dialog.take() else { return };
-        let action = view.read(cx).dialog().action.clone();
+        let action = view
+            .read(cx)
+            .dialog()
+            .action_for(resolution, view.read(cx).state().checked());
         // Cancelling restores the invoker (AC-KEY-07); the dialogs here are invoked from the terminal.
         window.focus(&self.terminal, cx);
         cx.notify();
-        if resolution == Resolution::Confirmed {
+        if let Some(action) = action {
             self.perform(action);
         }
     }
@@ -196,6 +217,9 @@ impl Host {
                 }
                 self.quit = Some(stop);
             }
+            Action::RemoveWorktree(request) => self.daemon.borrow_mut().push(Request::WorktreeRemove(request)),
+            Action::HideWorktree(request) => self.daemon.borrow_mut().push(Request::WorktreeHide(request)),
+            Action::RemoveProject { .. } => {}
         }
     }
 
@@ -213,11 +237,14 @@ impl Host {
         cx.notify();
     }
 
-    fn run(&mut self, id: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+    fn run(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         match id {
             actions::PALETTE_OPEN => {
                 let view = cx.new(|cx| {
-                    PaletteView::new(Palette::open(Mode::Commands, actions::command_items(&self.keymap)), cx)
+                    PaletteView::new(
+                        Palette::open(Mode::Commands, actions::command_items(&self.keymap, &|_| true)),
+                        cx,
+                    )
                 });
                 window.focus(&view.focus_handle(cx), cx);
                 self.palette = Some(view);
@@ -228,6 +255,17 @@ impl Host {
                 self.close_tab(&active, window, cx);
             }
             "core.stop" => self.open_dialog(close::quit_stop_dialog(), window, cx),
+            // c3-main's `fix-pty` (no tabs), as the root builds it from the tree (`ui/root/flows.rs`).
+            "worktree.remove" => {
+                let facts = WorktreeFacts {
+                    id: "w_fix_pty",
+                    name: "fix-pty",
+                    branch: Some("fix-pty"),
+                    default_branch: Some("main"),
+                    tabs: 0,
+                };
+                self.open_dialog(remove::worktree_dialog(&facts), window, cx);
+            }
             _ => {}
         }
     }
@@ -247,13 +285,13 @@ impl Host {
         match dispatch(&self.keymap, self.palette.is_some(), Focus::Terminal, chord) {
             Route::Palette(key) => {
                 let Some(view) = self.palette.clone() else { return };
-                match view.update(cx, |view, cx| view.handle_key(key, cx)) {
-                    Outcome::Stay => {}
+                match view.update(cx, |view, cx| view.handle_key(key, window, cx)) {
                     Outcome::Close => self.close_palette(window, cx),
                     Outcome::Run(id) => {
                         self.close_palette(window, cx);
-                        self.run(id, window, cx);
+                        self.run(&id, window, cx);
                     }
+                    _ => {}
                 }
             }
             Route::Global(id) => self.run(id, window, cx),
@@ -296,7 +334,7 @@ fn open(scenario: &str, active: &str) -> Opened {
     let window = Driver::open_view(&mut cx, WINDOW, notifies.clone(), |window, cx| {
         let terminal = cx.focus_handle();
         window.focus(&terminal, cx);
-        let tabs = cx.new(|_| Tabs::new(strip(active), Box::new(NoUpdates)));
+        let tabs = cx.new(|cx| Tabs::new(strip(active), Box::new(NoUpdates), cx));
         let entity = cx.new(|cx: &mut Context<Host>| {
             // `×` and middle-click reach the host as events (D12, M1.U14); a click activates.
             cx.subscribe_in(&tabs, window, |this, tabs, event: &TabsEvent, window, cx| match event {
@@ -402,247 +440,4 @@ fn metric(name: &str) -> f32 {
         .as_float()
         .or_else(|| dialog[name].as_integer().map(|i| i as f64))
         .expect(name) as f32
-}
-
-#[test]
-fn ac_tabs_13_close_through_the_fake_daemon() {
-    case(
-        "ac_tabs_13_close_through_the_fake_daemon",
-        Some("AC-TABS-13"),
-        "s-confirm-shell-child",
-        "interact",
-        || {
-            let mut t = open("s-confirm-shell-child", "t_zsh");
-            assert!(t.terminal_focused(), "AC-TERM-08: the terminal has focus at launch");
-            // An idle shell closes at once with `×` (the active tab shows it) ...
-            t.driver.click("tabs.tab.close:t_zsh");
-            assert_eq!(t.requests(), [Request::TerminalClose("t_zsh".into())]);
-            assert!(!t.dialog_open());
-            // ... and with Ctrl+Shift+W.
-            t.driver.keys("ctrl-shift-w");
-            assert_eq!(t.requests().len(), 2);
-            assert!(!t.dialog_open());
-
-            // A shell with a foreground child asks first: nothing reaches the daemon until `Close tab`.
-            t.driver.click("tabs.tab:t_nvim");
-            t.driver.keys("ctrl-shift-w");
-            assert!(t.dialog_open());
-            assert_eq!(t.requests().len(), 2);
-            t.driver.keys("escape");
-            assert!(!t.dialog_open());
-            assert!(t.terminal_focused(), "AC-KEY-07: cancelling restores the invoker");
-            assert_eq!(t.requests().len(), 2);
-
-            // The same for `×` and for middle-click.
-            t.driver.click("tabs.tab.close:t_nvim");
-            assert!(t.dialog_open());
-            t.driver.keys("escape");
-            t.middle_click("tabs.tab:t_nvim");
-            assert!(t.dialog_open());
-            assert_eq!(t.requests().len(), 2);
-            t.driver.keys("tab enter");
-            assert!(!t.dialog_open());
-            assert_eq!(
-                t.requests().last(),
-                Some(&Request::TerminalClose("t_nvim".into())),
-                "AC-MODAL-28: Tab then Enter closes"
-            );
-            assert!(t.terminal_focused());
-            assert_eq!(t.read(|h, _| h.pty), 0, "no key leaked to the PTY");
-        },
-    );
-}
-
-#[test]
-fn ac_tabs_20_working_and_blocked_agents_ask_first() {
-    case(
-        "ac_tabs_20_working_and_blocked_agents_ask_first",
-        Some("AC-TABS-20"),
-        "f3-confirm",
-        "interact",
-        || {
-            let mut t = open("f3-confirm", "t_login_codex");
-            t.driver.keys("ctrl-shift-w");
-            assert!(t.dialog_open());
-            let (title, body, confirm) = t.read(|h, cx| {
-                let d = h.dialog.as_ref().map(|v| v.read(cx).dialog().clone());
-                d.map(|d| (d.title, d.body, d.confirm)).unwrap_or_default()
-            });
-            // AC-MODAL-31: the f3-confirm copy with this host's worktree.
-            let copy = &Spec::get().raw["copy"];
-            assert_eq!(title, copy["confirm_title_working"].as_str().unwrap_or_default());
-            assert_eq!(confirm, copy["confirm_action_close_tab"].as_str().unwrap_or_default());
-            assert_eq!(
-                body,
-                copy["confirm_body_working"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .replace("{harness}", "Codex")
-                    .replace("{worktree}", "ui-mockups")
-            );
-            assert!(t.requests().is_empty());
-            t.driver.keys("escape");
-            // A blocked agent asks too; Enter on the default keeps the tab (AC-KEY-08).
-            t.driver.click("tabs.tab:t_update_ui_plan");
-            t.driver.keys("ctrl-shift-w");
-            assert!(t.dialog_open());
-            t.driver.keys("enter");
-            assert!(!t.dialog_open());
-            assert!(t.requests().is_empty());
-        },
-    );
-}
-
-#[test]
-fn ac_modal_26_27_28_dialog_layout_paint_and_focus() {
-    case(
-        "ac_modal_26_27_28_dialog_layout_paint_and_focus",
-        Some("AC-MODAL-26"),
-        "s-confirm-shell-child",
-        "layout, probe",
-        || {
-            let spec = Spec::get();
-            let mut t = open("s-confirm-shell-child", "t_nvim");
-            t.driver.keys("ctrl-shift-w");
-            let shot = t.driver.capture();
-            // AC-MODAL-26: width, top, centred.
-            let dialog = shot.bounds_of("dialog");
-            assert_eq!(dialog.w, metric("width"));
-            assert_eq!(dialog.y, metric("top"));
-            assert_eq!(dialog.x, (WINDOW.0 - dialog.w) / 2.0);
-            // AC-MODAL-27: exactly a title, a sentence and two buttons; nothing else is tracked inside it.
-            let inside: Vec<_> = shot
-                .ids_matching("dialog")
-                .into_iter()
-                .map(|b| b.id.clone())
-                .filter(|id| id != "dialog" && id != "dialog.scrim")
-                .collect();
-            assert_eq!(
-                inside,
-                ["dialog.title", "dialog.body", "dialog.btn:cancel", "dialog.btn:action"]
-            );
-            shot.assert_inside("dialog.title", "dialog");
-            shot.assert_vertical_order(&["dialog.title", "dialog.body", "dialog.btn:cancel"]);
-            let pad = metric("padding") + 1.0;
-            assert_eq!(shot.bounds_of("dialog.title").x, dialog.x + pad);
-            assert_eq!(shot.bounds_of("dialog.title").y, dialog.y + pad);
-            shot.assert_height("dialog.btn:cancel", metric("button_height"));
-            shot.assert_height("dialog.btn:action", metric("button_height"));
-            // Right-aligned `Cancel` then the action, `buttons_gap` apart.
-            let cancel = shot.bounds_of("dialog.btn:cancel");
-            let action = shot.bounds_of("dialog.btn:action");
-            assert!(
-                (action.right() + pad - dialog.right()).abs() < 1.0,
-                "{action:?} {dialog:?}"
-            );
-            assert!((action.x - cancel.right() - metric("buttons_gap")).abs() < 1.0);
-            assert!(cancel.x < action.x);
-            // The body sits `body_margin_top` under the title (both 20 px lines); buttons `buttons_margin_top` under the body.
-            let title = shot.bounds_of("dialog.title");
-            let body = shot.bounds_of("dialog.body");
-            assert!((body.y - title.bottom() - metric("body_margin_top")).abs() < 1.0);
-            assert!((cancel.y - body.bottom() - metric("buttons_margin_top")).abs() < 1.0);
-            if shot.backend.has_pixels() {
-                // AC-TOK-03 / AC-TOK-08 / AC-MODAL-28: bg interior, line_strong edge, fg_strong border on Cancel.
-                shot.probe_px((dialog.x + 8.0, dialog.y + 8.0), spec.color("bg"));
-                shot.probe_hairline("dialog", Edge::Left, spec.color("line_strong"));
-                shot.probe_hairline("dialog", Edge::Top, spec.color("line_strong"));
-                shot.probe_hairline("dialog.btn:cancel", Edge::Left, spec.color("fg_strong"));
-                shot.probe_hairline("dialog.btn:action", Edge::Left, spec.color("line_strong"));
-            }
-            // Tab moves the focus ring to the action.
-            t.driver.keys("tab");
-            let shot = t.driver.capture();
-            if shot.backend.has_pixels() {
-                shot.probe_hairline("dialog.btn:action", Edge::Left, spec.color("fg_strong"));
-                shot.probe_hairline("dialog.btn:cancel", Edge::Left, spec.color("line_strong"));
-            }
-        },
-    );
-}
-
-#[test]
-fn ac_modal_29_escape_and_scrim_click_cancel() {
-    case(
-        "ac_modal_29_escape_and_scrim_click_cancel",
-        Some("AC-MODAL-29"),
-        "s-confirm-shell-child",
-        "interact",
-        || {
-            let mut t = open("s-confirm-shell-child", "t_nvim");
-            t.driver.keys("ctrl-shift-w");
-            assert!(t.dialog_open());
-            t.driver.keys("escape");
-            assert!(!t.dialog_open());
-            // The scrim covers the window: its centre lies outside the box.
-            t.driver.keys("ctrl-shift-w");
-            let shot = t.driver.capture();
-            let dialog = shot.bounds_of("dialog");
-            let scrim = shot.bounds_of("dialog.scrim");
-            assert_eq!((scrim.x, scrim.y, scrim.w, scrim.h), (0.0, 0.0, WINDOW.0, WINDOW.1));
-            assert!(!dialog.contains_point(scrim.center()), "{dialog:?}");
-            // A click inside the box does not cancel; one on the scrim does, and nothing is sent.
-            t.driver.click("dialog.title");
-            assert!(t.dialog_open());
-            t.driver.click("dialog.scrim");
-            assert!(!t.dialog_open());
-            assert!(t.requests().is_empty());
-            assert!(t.terminal_focused(), "AC-KEY-07");
-            // Clicking Cancel cancels; clicking the action confirms.
-            t.driver.keys("ctrl-shift-w");
-            t.driver.click("dialog.btn:cancel");
-            assert!(!t.dialog_open() && t.requests().is_empty());
-            t.driver.keys("ctrl-shift-w");
-            t.driver.click("dialog.btn:action");
-            assert!(!t.dialog_open());
-            assert_eq!(t.requests(), [Request::TerminalClose("t_nvim".into())]);
-        },
-    );
-}
-
-#[test]
-fn ac_modal_30_quit_and_stop_all_terminals() {
-    case(
-        "ac_modal_30_quit_and_stop_all_terminals",
-        Some("AC-MODAL-30"),
-        "s-confirm-quit-stop-all",
-        "interact",
-        || {
-            let mut t = open("s-confirm-quit-stop-all", "t_zsh");
-            // The palette action opens the dialog; the palette is gone and Cancel has focus.
-            t.driver.keys("ctrl-shift-p");
-            t.driver.type_text("Quit and stop");
-            t.driver.keys("enter");
-            assert!(t.read(|h, _| h.palette.is_none()));
-            assert!(t.dialog_open());
-            let shot = t.driver.capture();
-            assert!(shot.has_id("dialog.btn:cancel") && shot.has_id("dialog.btn:action"));
-            // Cancel keeps everything running.
-            t.driver.keys("enter");
-            assert!(!t.dialog_open());
-            assert!(t.requests().is_empty());
-            // Confirm: `core.stop` goes to every connected core (not the stopped distro), then the app exits once
-            // each answered.
-            t.driver.keys("ctrl-shift-p");
-            t.driver.type_text("Quit and stop");
-            t.driver.keys("enter tab enter");
-            assert_eq!(
-                t.requests(),
-                [
-                    Request::CoreStop("native".into()),
-                    Request::CoreStop("wsl:Ubuntu".into())
-                ]
-            );
-            let progress = t.read(|h, _| h.quit.clone());
-            let mut quit = progress.expect("quit-and-stop started");
-            assert_eq!(
-                quit.record("native", close::StopResult::Stopped),
-                close::QuitProgress::Waiting
-            );
-            assert_eq!(
-                quit.record("wsl:Ubuntu", close::StopResult::Stopped),
-                close::QuitProgress::Exit
-            );
-        },
-    );
 }

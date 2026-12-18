@@ -1,0 +1,294 @@
+//! The `query` snapshot the test driver reads: window, tabs, panel, palette and ui ids (JSON).
+
+use super::*;
+
+/// A status glyph as the journeys name it (`blocked`, `done`, …); `null` without one.
+fn status_name(status: Option<crate::vm::tabs::TabStatus>) -> Value {
+    status.map_or(Value::Null, |s| Value::String(format!("{s:?}").to_lowercase()))
+}
+
+impl Driver {
+    /// Notes the environment selected when the notice, a dialog or the palette appears (or changes); run after each
+    /// turn of work, so an overlay is seen before a later request switches the environment.
+    pub(super) fn observe(&mut self) {
+        let root = self.root();
+        let (now, env) = self.cx.update(|cx| {
+            let r = root.read(cx);
+            let now = [
+                r.notice().map(|n| n.text.clone()),
+                r.dialog(cx).map(|d| format!("{}\n{}", d.title, d.body)),
+                r.palette().map(|p| format!("{:?}", p.read(cx).palette().mode())),
+            ];
+            (now, r.selected_env().map(str::to_owned))
+        });
+        for (seen, now) in self.overlays.iter_mut().zip(now) {
+            if seen.0 != now {
+                *seen = (now.clone(), now.and(env.clone()));
+            }
+        }
+    }
+
+    /// `$.facts.opened_in`.
+    fn opened_in(&self) -> Value {
+        let [notice, dialog, palette] = &self.overlays;
+        json!({"notice": notice.1, "dialog": dialog.1, "palette": palette.1})
+    }
+
+    pub(super) fn query(&mut self) -> Value {
+        let window = self.window();
+        let root = self.root();
+        let app = self.app.clone();
+        let exiting = self.exiting();
+        let ids: Vec<Value> = self
+            .ids
+            .iter()
+            .map(|r| {
+                let (x, y, w, h) = rect(r);
+                json!({"id": r.id.as_ref(), "x": x, "y": y, "w": w, "h": h, "visible": r.visible})
+            })
+            .collect();
+        let focus = window.and_then(|w| self.cx.update_window(w, |_, window, _| window.is_window_active()).ok());
+        let window_size = window.and_then(|w| {
+            self.cx
+                .update_window(w, |_, window, _| {
+                    let s = window.viewport_size();
+                    [f32::from(s.width), f32::from(s.height)]
+                })
+                .ok()
+        });
+        let banner = window
+            .and_then(|w| {
+                self.cx
+                    .update_window(w, |_, _, cx| root.update(cx, |r, cx| r.banner(cx)))
+                    .ok()
+            })
+            .flatten();
+        let mut state = self.cx.update(|cx| {
+            let r = root.read(cx);
+            let active = r.active_tab().map(str::to_owned);
+            let tabs: Vec<Value> = r
+                .tab_ids(cx)
+                .into_iter()
+                .map(|id| {
+                    let title = r
+                        .terminals()
+                        .iter()
+                        .find(|t| t.id.as_str() == id)
+                        .map(|t| t.title.as_str());
+                    let mirror = r.terminal_view(&id).map(|v| {
+                        let v = v.read(cx);
+                        (v.paints(), v.holds_render(), v.text(SCREEN_LINES).unwrap_or_default())
+                    });
+                    tab_entry(
+                        &id,
+                        title,
+                        active.as_deref() == Some(id.as_str()),
+                        mirror.as_ref().map(|(paints, render, text)| MirrorFacts {
+                            paints: *paints,
+                            render: *render,
+                            text,
+                        }),
+                    )
+                })
+                .collect();
+            let view = active.as_deref().and_then(|id| r.terminal_view(id));
+            let screen: Option<Vec<String>> = view
+                .as_ref()
+                .and_then(|v| v.read(cx).text(SCREEN_LINES).ok())
+                .map(|text| screen_lines(&text));
+            let input_held = view.as_ref().map(|v| v.read(cx).input_held());
+            let selection = view.as_ref().and_then(|v| v.read(cx).selection_text().ok().flatten());
+            let palette = r.palette().map(|p| {
+                let p = p.read(cx).palette();
+                json!({
+                    "query": p.query(),
+                    "results": p
+                        .results()
+                        .iter()
+                        .filter_map(|x| p.items().get(x.index).map(|item| item.id.as_ref()))
+                        .collect::<Vec<_>>(),
+                    "ends": p
+                        .results()
+                        .iter()
+                        .filter_map(|x| p.items().get(x.index).map(|item| item.end.as_deref()))
+                        .collect::<Vec<_>>(),
+                    "selected": p.selected().map(|item| item.id.as_ref()),
+                    "path": p.mode().path(),
+                    "error": p.error(),
+                })
+            });
+            let rail: Vec<Value> = r
+                .rail_envs(cx)
+                .into_iter()
+                .map(|e| {
+                    json!({"id": e.id, "name": e.name, "state": format!("{:?}", e.state), "selected": e.selected,
+                           "badge": e.badge(), "tooltip": e.tooltip.title, "tooltip_note": e.tooltip.note})
+                })
+                .collect();
+            let projects_view = r.projects().read(cx);
+            let tree = projects_view.tree();
+            let marks = projects_view.status();
+            let worktrees: Vec<Value> = tree
+                .worktrees()
+                .iter()
+                .map(|w| {
+                    json!({"id": w.id.as_str(), "branch": w.branch, "path": w.path.as_str(), "main": w.main,
+                           "status": status_name(marks.glyph(w.id.as_str()))})
+                })
+                .collect();
+            let strip: Vec<Value> = r
+                .strip_tabs(cx)
+                .into_iter()
+                .map(|t| json!({"id": t.id, "title": t.title, "status": status_name(t.status)}))
+                .collect();
+            let sessions = r.sessions_now(cx);
+            let session_row = |s: &crate::vm::agents::Session| {
+                json!({"env": s.env, "tab": s.tab, "worktree": s.worktree, "harness": s.harness.name(),
+                       "status": status_name(s.status), "since_ms": s.since_ms})
+            };
+            let attention: Vec<Value> = crate::vm::agents::attention(&sessions)
+                .into_iter()
+                .map(session_row)
+                .collect();
+            let agents: Vec<Value> = crate::vm::agents::agents(&sessions)
+                .into_iter()
+                .map(session_row)
+                .collect();
+            let skills = r.skills_page(cx).map(|page| {
+                use crate::vm::skills::{Body, status_label, target_key};
+                let sections: Vec<Value> = page
+                    .sections()
+                    .iter()
+                    .map(|sec| {
+                        let rows: Vec<Value> = match &sec.body {
+                            Body::Rows(rows) => rows
+                                .iter()
+                                .map(|row| {
+                                    json!({"target": target_key(row.target), "path": row.path,
+                                           "status": status_label(row.state),
+                                           "action": row.action().map(|a| a.label()), "error": row.error})
+                                })
+                                .collect(),
+                            _ => Vec::new(),
+                        };
+                        json!({"env": sec.env, "rows": rows})
+                    })
+                    .collect();
+                sections
+            });
+            let dialog = r.dialog(cx).map(|d| {
+                json!({"title": d.title, "body": d.body, "action": d.confirm, "option": d.option,
+                       "alternate": d.alternate.as_ref().map(|a| a.label.clone())})
+            });
+            let notice = r
+                .notice()
+                .map(|n| json!({"kind": format!("{:?}", n.kind), "text": n.text}));
+            let usage = r.usage_store().map(|store| {
+                use crate::vm::rail::UsageReading;
+                use crate::vm::usage::{Body, rail_inputs};
+                let rail: Vec<Value> = rail_inputs(store.readings(), None)
+                    .into_iter()
+                    .map(|u| {
+                        let value = match u.reading {
+                            UsageReading::Percent(p) => json!(format!("{p}%")),
+                            UsageReading::Error => Value::Null,
+                        };
+                        json!({"provider": u.provider, "value": value, "short": u.short,
+                               "tooltip": u.tooltip.title, "note": u.tooltip.note})
+                    })
+                    .collect();
+                let popover = r.usage_popover().map(|p| {
+                    let model = p.read(cx).model();
+                    let blocks: Vec<Value> = model
+                        .blocks
+                        .iter()
+                        .map(|b| match &b.body {
+                            Body::Lines(lines) => {
+                                let lines: Vec<Value> = lines
+                                    .iter()
+                                    .map(|l| json!({"label": l.label, "value": l.value, "reset": l.reset}))
+                                    .collect();
+                                json!({"provider": b.provider, "account": b.account, "lines": lines})
+                            }
+                            Body::Reason(reason) => {
+                                json!({"provider": b.provider, "account": b.account, "reason": reason})
+                            }
+                        })
+                        .collect();
+                    json!({"ago": model.ago, "blocks": blocks})
+                });
+                json!({"rail": rail, "popover": popover, "throttled": store.throttled(),
+                       "answers": store.answers(), "readings": store.readings()})
+            });
+            json!({
+                "title": r.title(),
+                "phase": r.phase().map(phase_name),
+                "core_pid": r.core_pid(),
+                "tabs": tabs,
+                "strip": strip,
+                "attention": attention,
+                "agents": agents,
+                "active_tab": active,
+                "screen": screen,
+                "input_held": input_held,
+                "selection": selection,
+                "palette": palette,
+                "prompt_open": r.palette().is_some_and(|p| p.read(cx).palette().mode().path().is_some()),
+                "rail": rail,
+                "activations": r.activations(),
+                "window_open": app.read(cx).lifecycle().window_open(),
+                "quit": r.quit_progress().map(|q| format!("{q:?}")),
+                "projects": tree.projects().iter().map(|p| p.project.id.as_str()).collect::<Vec<_>>(),
+                "worktrees": worktrees,
+                "selected_worktree": tree.selected().map(|w| w.id.as_str()),
+                "zoom": {"terminal": r.zoom().terminal.step(), "ui": r.zoom().ui.step()},
+                "dialog": dialog,
+                "skills": skills,
+                "notice": notice,
+                "usage": usage,
+                "facts": r.e2e_facts(cx),
+            })
+        });
+        let menu: Vec<&str> = MENU
+            .iter()
+            .map(|item| match item {
+                MenuItem::Command { label, .. } => *label,
+                MenuItem::Separator => "-",
+            })
+            .collect();
+        state["window"] = json!(window.map(|_| json!({"size": window_size})));
+        state["focus"] = json!(focus);
+        state["ids"] = Value::Array(ids);
+        state["banners"] = json!(banner.iter().map(|b| b.key()).collect::<Vec<_>>());
+        state["tray_menu"] = json!(menu);
+        let host = self.cx.update(|cx| app.read(cx).lifecycle().host());
+        state["tray"] = json!({
+            "kind": self.tray,
+            "host": host == TrayHost::Present,
+            "icon": !self.exited.get(),
+        });
+        // E2E.md §2.6's lists, from the facts; `opened_in`: the environment selected when the open notice, dialog
+        // and palette first showed (`Driver::observe`).
+        let facts = &state["facts"];
+        let attention = facts["attention"].clone();
+        let agents = facts["agents"].clone();
+        let views: Vec<Value> = facts["envs"]
+            .as_array()
+            .map(|envs| {
+                envs.iter()
+                    .map(|e| json!({"env": e["id"], "view": e["app_view"]}))
+                    .collect()
+            })
+            .unwrap_or_default();
+        state["attention"] = attention;
+        state["agents"] = agents;
+        state["app_view_sent"] = Value::Array(views);
+        if state["facts"].is_object() {
+            state["facts"]["opened_in"] = self.opened_in();
+        }
+        state["toasts"] = Value::Array(self.toasts.borrow().clone());
+        state["platform_log"] = Value::Array(self.platform_log.borrow().clone());
+        state["exiting"] = json!(exiting);
+        state
+    }
+}

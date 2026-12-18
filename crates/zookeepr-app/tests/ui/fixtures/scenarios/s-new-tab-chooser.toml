@@ -1,0 +1,9 @@
+# docs/ui/FIXTURES.md `s-new-tab-chooser`: c3-main + `action tab.new`; wsl:Ubuntu reports the harnesses on PATH
+# `["claude", "codex", "omp"]` (pi missing). The AC tests connect a scripted core whose welcome says so and read what
+# the app sends (tests/ui/launch.rs); the harness's FakeCore is a real daemon with no harness on its PATH.
+id = "s-new-tab-chooser"
+available = "M3"
+base = "c3-main"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]

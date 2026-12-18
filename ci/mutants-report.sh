@@ -68,6 +68,13 @@ else
 fi
 verdict=$([[ $pass -eq 1 ]] && echo PASS || echo FAIL)
 
+# One JSON object per file (sorted by name), counting each outcome.
+per_file='group_by(.file)[] | {file: .[0].file,
+    caught: ([.[] | select(.summary == "CaughtMutant")] | length),
+    timeout: ([.[] | select(.summary == "Timeout")] | length),
+    missed: ([.[] | select(.summary == "MissedMutant")] | length),
+    unviable: ([.[] | select(.summary == "Unviable")] | length)}'
+
 # Skips with their reasons (file:line<TAB>reason), from the skip-reason checker.
 skips=$("$here/check-mutants-skips.sh" --list 2>/dev/null || true)
 
@@ -82,6 +89,12 @@ skips=$("$here/check-mutants-skips.sh" --list 2>/dev/null || true)
     echo "| timeout (counted as caught) | $timeout |"
     echo "| missed | $missed |"
     echo "| unviable (excluded) | $unviable |"
+    echo
+    echo "## Per file"
+    echo
+    echo "| File | caught | timeout | missed | unviable |"
+    echo "|---|---:|---:|---:|---:|"
+    jq -c "$per_file" "$merged" | jq -r '"| `\(.file)` | \(.caught) | \(.timeout) | \(.missed) | \(.unviable) |"'
     echo
     echo "## Missed mutants"
     echo
@@ -109,6 +122,10 @@ skips=$("$here/check-mutants-skips.sh" --list 2>/dev/null || true)
     echo "<tr><td style=\"text-align:left\">timeout (counted as caught)</td><td>$timeout</td></tr>"
     echo "<tr><td style=\"text-align:left\">missed</td><td>$missed</td></tr>"
     echo "<tr><td style=\"text-align:left\">unviable (excluded)</td><td>$unviable</td></tr></table>"
+    echo "<h2>Per file</h2>"
+    echo "<table><tr><th style=\"text-align:left\">File</th><th>caught</th><th>timeout</th><th>missed</th><th>unviable</th></tr>"
+    jq -c "$per_file" "$merged" | jq -r '"<tr><td style=\"text-align:left\"><code>\(.file | @html)</code></td><td>\(.caught)</td><td>\(.timeout)</td><td>\(.missed)</td><td>\(.unviable)</td></tr>"'
+    echo "</table>"
     echo "<h2>Missed mutants</h2>"
     if [[ $missed -eq 0 ]]; then
         echo "<p>None.</p>"

@@ -240,15 +240,21 @@ fn reconcile_then_core_stop_marks_stopped_user() {
         json!({"type":"stopped","reason":"user"}),
     ]);
     let mut daemon = home.serve();
+    let states = home.states();
+    // Reconciled and published before the socket answered; auto-resume (M3.A8) may already have moved the lost
+    // shells on.
+    for state in &states[..2] {
+        assert!(
+            ["lost", "pending", "running"].contains(&state["type"].as_str().unwrap_or_default()),
+            "{states:?}"
+        );
+    }
     assert_eq!(
-        home.states(),
-        vec![
-            json!({"type":"lost"}),
-            json!({"type":"lost"}),
+        states[2..],
+        [
             json!({"type":"exited","code":0}),
-            json!({"type":"stopped","reason":"user"}),
-        ],
-        "reconciled and published before the socket answered"
+            json!({"type":"stopped","reason":"user"})
+        ]
     );
     let (v, code) = home.cli(&["core", "stop"]);
     assert_eq!((code, v["result"]["stopped"].clone()), (0, json!(true)));
@@ -290,16 +296,59 @@ fn sigterm_is_resumable_shutdown() {
     wait_exit(&mut daemon);
 }
 
+/// AC-CORE-19 in the window between the socket answering and the server's stop taking SIGTERM (the hold point
+/// `serve.signals` keeps it open): the TERM is kept and drains the daemon once it can, the same planned, resumable
+/// shutdown, never the default action that kills it.
+#[cfg(feature = "test-hooks")]
+#[test]
+fn sigterm_while_the_daemon_comes_up_is_resumable_shutdown() {
+    let mut home = Home::new();
+    home.extra_env.push(("ZOOKEEPR_TEST_HOLD", "serve.signals".to_owned()));
+    home.seed_workspace(&[json!({"type":"running"}), json!({"type":"exited","code":3})]);
+    let mut daemon = home.serve();
+    let start = Instant::now();
+    while !std::fs::read_to_string(home.layout.core_log())
+        .unwrap_or_default()
+        .contains("test hold: serve.signals waits")
+    {
+        assert!(start.elapsed() < DEADLINE, "core serve never reached serve.signals");
+        thread::sleep(POLL);
+    }
+    // Without a watch yet, the default action ends the daemon here: no release, exit by signal.
+    sigterm(&daemon);
+    let mut client = Client::connect(&home, "cli");
+    assert_eq!(
+        client
+            .call("test.release", json!({"point": "serve.signals"}))
+            .expect("released")["released"],
+        true
+    );
+    assert_eq!(wait_exit(&mut daemon).code(), Some(0));
+    assert_eq!(home.core()["clean_exit"], true);
+    assert_eq!(
+        home.states(),
+        vec![json!({"type":"lost"}), json!({"type":"exited","code":3})]
+    );
+    let log = std::fs::read_to_string(home.layout.core_log()).expect("core.log");
+    assert!(log.contains("Signal"), "{log}");
+}
+
 #[test]
 fn core_restart_marks_lost_and_respawns() {
-    // AC-CORE-18 record form; the CLI starts its own build once the old daemon is gone.
+    // AC-CORE-18 record form: the seeded shell is resumed (M3.A8), then restarted with the daemon; the CLI starts
+    // its own build once the old daemon is gone, which resumes the shell again.
     let home = Home::new();
     home.seed_workspace(&[json!({"type":"running"})]);
     let mut old = home.serve();
-    let (v, code) = home.cli(&["core", "restart", "--if-idle"]);
+    let start = Instant::now();
+    while home.status()["live_terminals"] != 1 {
+        assert!(start.elapsed() < DEADLINE, "not resumed: {:?}", home.states());
+        thread::sleep(POLL);
+    }
+    let (v, code) = home.cli(&["core", "restart"]);
     assert_eq!(
         (code, v),
-        (0, json!({"ok":true,"result":{"restarted":true,"terminals":0}}))
+        (0, json!({"ok":true,"result":{"restarted":true,"terminals":1}}))
     );
     assert!(wait_exit(&mut old).success());
     let status = home.status();
@@ -311,7 +360,20 @@ fn core_restart_marks_lost_and_respawns() {
         version.trim()
     );
     assert_eq!(status["start_class"], "clean");
-    assert_eq!(home.states(), vec![json!({"type":"lost"})]);
+    // The record was committed `lost` before the old daemon exited: its drain changed it, and the new daemon (which
+    // rewrites workspace.json at once) found nothing left running to reconcile.
+    let log = std::fs::read_to_string(home.layout.core_log()).expect("core.log");
+    let after = log
+        .split_once("committed final terminal states kind=Restart terminals=1")
+        .unwrap_or_else(|| panic!("the old daemon's final commit: {log}"))
+        .1;
+    assert!(!after.contains("reconciled the previous run's terminals"), "{log}");
+    // The lost shell comes back in the new daemon (M3.A8), in home: its worktree `/w` does not exist.
+    let start = Instant::now();
+    while home.states() != vec![json!({"type":"running"})] {
+        assert!(start.elapsed() < DEADLINE, "not resumed: {:?}", home.states());
+        thread::sleep(POLL);
+    }
     let new_pid = status["pid"].as_u64().unwrap();
     let (v, code) = home.cli(&["core", "stop"]);
     assert_eq!((code, v["result"]["stopped"].clone()), (0, json!(true)));

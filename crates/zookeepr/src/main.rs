@@ -19,9 +19,17 @@ fn main() -> ExitCode {
         Some([core, serve]) if core == "core" && serve == "serve" && args.len() == 3 => {
             exit(zookeepr::ipc::daemon::run())
         }
+        Some([core, keepalive]) if core == "core" && keepalive == "keepalive" && args.len() == 3 => {
+            exit(zookeepr::ipc::keepalive::run())
+        }
         Some([core, connect]) if core == "core" && connect == "connect" => {
             let rest: Vec<String> = args[3..].iter().map(|a| a.to_string_lossy().into_owned()).collect();
             zookeepr::ipc::bridge::run(&rest)
+        }
+        // The hidden statusline reporter (D44): not part of the public grammar, never autostarts a daemon.
+        Some([usage, report]) if usage == "usage" && report == "report-claude" => {
+            let rest: Vec<String> = args[3..].iter().map(|a| a.to_string_lossy().into_owned()).collect();
+            exit(zookeepr::usage::reporter_sys::run(&rest))
         }
         _ => exit(zookeepr::cli::run(args)),
     }

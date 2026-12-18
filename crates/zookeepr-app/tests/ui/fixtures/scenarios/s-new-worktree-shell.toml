@@ -1,0 +1,16 @@
+# docs/ui/FIXTURES.md `s-new-worktree-shell`: f3-new-worktree + `keys "enter"`; FakeCore answers
+# `worktree.create` with `w_login_fix` and the following `terminal.new` with a shell. The palette closes after one
+# Enter; exactly one create (no agent, no prompt), then one shell tab in the new worktree. The Enter is the
+# test's step: it changes the shared base-f3 core, so the fixture stops before it.
+id = "s-new-worktree-shell"
+available = "M2"
+base = "base-f3"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]
+
+[[step]]
+action = "worktree.create"
+
+[[step]]
+type = "login-fix"

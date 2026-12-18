@@ -433,3 +433,7 @@ mod tests {
         assert_eq!(parse_grid(&svg("")).expect("empty"), [[false; 16]; 16]);
     }
 }
+
+#[cfg(test)]
+#[path = "tray_assets_tests.rs"]
+mod assets_tests;

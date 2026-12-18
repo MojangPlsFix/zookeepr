@@ -1,13 +1,16 @@
 //! Wire-level clients (testing/E2E.md §2.6): `TestApp`, the app as the daemon sees it — `zookeepr core connect`
 //! spoken to over its stdio with `hello.client = "app"`, recording every frame and keeping a [`Mirror`] per attach
 //! stream — and `RawConn`, a direct socket connection for harness calls (`test.clock`) that count as no client.
+//!
+//! The eval shell of [`TestApp::shell`] is `sh` on Linux and PowerShell 7 on Windows (the journeys' "pwsh tabs").
 
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Write};
-use std::os::unix::net::UnixStream;
+#[cfg(unix)]
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
-use std::process::{Child, ChildStdin, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
@@ -19,7 +22,36 @@ use zookeepr_proto::msg::{DaemonMsg, Event, Reply, decode_daemon_msg};
 use crate::cli::TerminalEnv;
 use crate::instance::TestHome;
 use crate::mirror::Mirror;
-use crate::{Must, PATIENCE, fnv64, journey, procs, sh_quote, wait_for};
+#[cfg(windows)]
+use uds_windows::{UnixListener, UnixStream};
+
+#[cfg(windows)]
+use crate::ps_quote;
+#[cfg(unix)]
+use crate::sh_quote;
+use crate::{Must, PATIENCE, fnv64, journey, procs, wait_for};
+
+/// Connects to the `AF_UNIX` socket at `path` (`uds_windows` on Windows, as the product does). A missing or
+/// stale socket is `ConnectionRefused` on Windows, `NotFound` or `ConnectionRefused` on Linux.
+pub fn connect(path: &Path) -> std::io::Result<UnixStream> {
+    UnixStream::connect(path)
+}
+
+/// Leaves a stale socket file at `path`: bound, then closed with nobody listening.
+pub fn stale_socket(path: &Path) -> std::io::Result<()> {
+    UnixListener::bind(path).map(drop)
+}
+
+/// Whether `path` is a socket file (`None` when nothing is there): what a dead daemon leaves behind.
+pub fn socket_kind(path: &Path) -> Option<bool> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::FileTypeExt;
+        std::fs::symlink_metadata(path).ok().map(|m| m.file_type().is_socket())
+    }
+    #[cfg(windows)]
+    crate::sys_windows::is_socket(path)
+}
 
 /// The `build` the kit's clients announce.
 pub const BUILD: &str = "zookeepr-testkit";
@@ -45,7 +77,7 @@ impl RawConn {
 
     /// A direct connection handshaken as `role` (`cli` counts as a client, `reporter` does not).
     pub fn connect_as(socket: &Path, role: &str) -> std::io::Result<RawConn> {
-        let mut sock = UnixStream::connect(socket)?;
+        let mut sock = connect(socket)?;
         sock.set_read_timeout(Some(PATIENCE))?;
         sock.write_all(&msg_frame(&hello(role)).to_bytes())?;
         match read_frame(&mut sock, Origin::Daemon) {
@@ -61,12 +93,18 @@ impl RawConn {
         RawConn::connect(socket).is_ok()
     }
 
-    /// Request `m` → its reply.
-    pub fn call(&mut self, m: &str, p: Value) -> std::io::Result<Reply> {
+    /// Sends request `m` without reading its reply (a client that may leave before it comes); returns its id.
+    pub fn send(&mut self, m: &str, p: Value) -> std::io::Result<u64> {
         self.next_id += 1;
         let id = self.next_id;
         self.sock
             .write_all(&msg_frame(&json!({"id": id, "m": m, "p": p})).to_bytes())?;
+        Ok(id)
+    }
+
+    /// Request `m` → its reply.
+    pub fn call(&mut self, m: &str, p: Value) -> std::io::Result<Reply> {
+        let id = self.send(m, p)?;
         loop {
             let frame = read_frame(&mut self.sock, Origin::Daemon)
                 .map_err(|err| std::io::Error::other(format!("{err:?}")))?
@@ -88,6 +126,7 @@ enum Inbound {
 
 /// The eval shell (`TestApp::shell`): dumps its environment to `<h>/test/env/<id>.env`, turns echo off, marks
 /// itself ready with `<id>.ready`, then runs each line it reads. No prompt, no echo.
+#[cfg(unix)]
 pub fn eval_shell_script(home: &TestHome) -> String {
     let dir = sh_quote(home.path("test/env").to_str().must("UTF-8"));
     format!(
@@ -95,6 +134,67 @@ pub fn eval_shell_script(home: &TestHome) -> String {
          {dir}/\"$ZOOKEEPR_TERMINAL_ID.env\"; stty -echo; : > {dir}/\"$ZOOKEEPR_TERMINAL_ID.ready\"; \
          while IFS= read -r zk_cmd; do eval \"$zk_cmd\"; done"
     )
+}
+
+/// The eval shell on Windows, PowerShell source: dumps its environment (`NAME=value` records ending in NUL) to
+/// `<h>\test\env\<id>.env`, marks itself ready with `<id>.ready`, then runs each line it reads. No prompt; the
+/// console's line echo only reaches the screen.
+#[cfg(windows)]
+pub fn eval_shell_script(home: &TestHome) -> String {
+    let dir = ps_quote(home.path("test/env").to_str().must("UTF-8"));
+    format!(
+        "$zk_d = {dir}; $null = New-Item -ItemType Directory -Force $zk_d; \
+         $zk_f = Join-Path $zk_d $env:ZOOKEEPR_TERMINAL_ID; \
+         $zk_t = (Get-ChildItem env: | ForEach-Object {{ $_.Name + '=' + $_.Value + [char]0 }}) -join ''; \
+         [IO.File]::WriteAllText($zk_f + '.env.tmp', $zk_t); Move-Item -Force ($zk_f + '.env.tmp') ($zk_f + '.env'); \
+         [IO.File]::WriteAllText($zk_f + '.ready', ''); \
+         while ($null -ne ($zk_cmd = [Console]::In.ReadLine())) {{ Invoke-Expression $zk_cmd }}"
+    )
+}
+
+/// The argv of a terminal running the eval shell after `prefix` (shell code in the eval shell's language).
+pub fn eval_shell_argv(home: &TestHome, prefix: &str) -> Vec<String> {
+    let script = format!("{prefix}{}", eval_shell_script(home));
+    #[cfg(unix)]
+    return vec!["sh".to_owned(), "-c".to_owned(), script];
+    #[cfg(windows)]
+    return vec![
+        crate::instance::pwsh().to_str().must("UTF-8").to_owned(),
+        "-NoLogo".to_owned(),
+        "-NoProfile".to_owned(),
+        "-Command".to_owned(),
+        script,
+    ];
+}
+
+/// The line typed into an eval shell to run `cmd` with stdout, stderr and the exit code going to the files
+/// `<base>.out`, `<base>.err` and `<base>.code` (the last written whole, by a rename).
+pub fn shell_run_line(base: &Path, cmd: &str) -> String {
+    let file = |ext: &str| format!("{}.{ext}", base.display());
+    #[cfg(unix)]
+    {
+        let q = |ext: &str| sh_quote(&file(ext));
+        format!(
+            "{{ {cmd}; }} > {} 2> {}; echo $? > {}; mv {} {}\n",
+            q("out"),
+            q("err"),
+            q("tmp"),
+            q("tmp"),
+            q("code")
+        )
+    }
+    #[cfg(windows)]
+    {
+        let q = |ext: &str| ps_quote(&file(ext));
+        format!(
+            "& {{ {cmd} }} > {} 2> {}; [IO.File]::WriteAllText({}, [string]$LASTEXITCODE); Move-Item -Force {} {}\r",
+            q("out"),
+            q("err"),
+            q("tmp"),
+            q("tmp"),
+            q("code")
+        )
+    }
 }
 
 /// What a command run inside a terminal's shell produced.
@@ -141,19 +241,26 @@ impl TestApp {
 
     /// [`TestApp::connect`] with another client role.
     pub fn connect_as(home: &TestHome, role: &str) -> TestApp {
-        let mut child = home
-            .command(home.zookeepr())
-            .args(["core", "connect"])
+        let mut cmd = home.command(home.zookeepr());
+        cmd.args(["core", "connect"]);
+        TestApp::connect_with(home, cmd, role)
+    }
+
+    /// [`TestApp::connect_as`] over the bridge `cmd` starts: another environment's `core connect` (the perf rows'
+    /// `wsl.exe -d <distro> --exec … core connect`). Its stdio is piped here.
+    pub fn connect_with(home: &TestHome, mut cmd: Command, role: &str) -> TestApp {
+        let argv: Vec<String> = std::iter::once(cmd.get_program())
+            .chain(cmd.get_args())
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        let mut child = cmd
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .must("spawn core connect");
+            .must(format!("spawn {argv:?}"));
         procs::own(child.id());
-        journey::record(
-            "spawn",
-            json!({"pid": child.id(), "argv": ["zookeepr", "core", "connect"]}),
-        );
+        journey::record("spawn", json!({"pid": child.id(), "argv": argv}));
         let stdout = child.stdout.take().must("bridge stdout");
         let stderr = child.stderr.take().must("bridge stderr");
         let n = home.next_id();
@@ -280,8 +387,14 @@ impl TestApp {
 
     /// Applies frames until `done` holds; panics after [`PATIENCE`] or when the connection ends.
     #[track_caller]
-    pub fn until(&mut self, what: &str, mut done: impl FnMut(&TestApp) -> bool) {
-        let deadline = Instant::now() + PATIENCE;
+    pub fn until(&mut self, what: &str, done: impl FnMut(&TestApp) -> bool) {
+        self.until_within(what, PATIENCE, done);
+    }
+
+    /// [`TestApp::until`] with its own limit, for waits whose length is the measurement (the perf rows).
+    #[track_caller]
+    pub fn until_within(&mut self, what: &str, within: Duration, mut done: impl FnMut(&TestApp) -> bool) {
+        let deadline = Instant::now() + within;
         while !done(self) {
             let left = deadline.saturating_duration_since(Instant::now());
             let item = self
@@ -334,26 +447,50 @@ impl TestApp {
         }
     }
 
+    /// Request `m` of a long operation → `(its op id, its final reply)`; a reply without the `op` progress frame
+    /// first has no op id.
+    #[track_caller]
+    pub fn call_op(&mut self, m: &str, p: Value) -> (Option<String>, Reply) {
+        match self.call(m, p) {
+            Reply::Op(op) => {
+                let id = self.next_id;
+                let deadline = Instant::now() + PATIENCE;
+                loop {
+                    let left = deadline.saturating_duration_since(Instant::now());
+                    let item = self
+                        .next(left)
+                        .unwrap_or_else(|| panic!("{m}: no final reply within {PATIENCE:?}"));
+                    match self.handle(item) {
+                        Ok(Some(DaemonMsg::Response(r))) if r.id == id => return (Some(op.to_string()), r.reply),
+                        Ok(_) => {}
+                        Err(err) => panic!("{m}: {err}"),
+                    }
+                }
+            }
+            reply => (None, reply),
+        }
+    }
+
     /// `events.subscribe` → the snapshot; events follow into [`TestApp::events`].
     pub fn subscribe(&mut self) -> Value {
         self.ok("events.subscribe", json!({}))
     }
 
-    /// `terminal.new` running `argv` in `cwd` (the daemon's home when `None`); returns the terminal id.
+    /// `terminal.new` running `argv` in `cwd` (the home's [`TestHome::project`] when `None`); returns the
+    /// terminal id. `cwd` lies in a project: terminals belong to one (2026-12-14).
     pub fn terminal(&mut self, argv: &[&str], cwd: Option<&Path>) -> String {
+        let cwd = cwd.map_or_else(|| self.home.project(), Path::to_path_buf);
         let mut p = json!({"argv": argv});
-        if let Some(cwd) = cwd {
-            p["cwd"] = json!(cwd);
-        }
+        p["cwd"] = json!(cwd);
         let made = self.ok("terminal.new", p);
         made["id"].as_str().must(format!("terminal.new id: {made}")).to_owned()
     }
 
     /// A terminal running the eval shell after `prefix` (shell code, may be empty); returns once it reads input.
     pub fn shell(&mut self, prefix: &str) -> String {
-        let script = format!("{prefix}{}", eval_shell_script(&self.home));
-        let root = self.home.root().to_path_buf();
-        let id = self.terminal(&["sh", "-c", &script], Some(&root));
+        let argv = eval_shell_argv(&self.home, prefix);
+        let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+        let id = self.terminal(&argv, None);
         let ready = self.home.path("test/env").join(format!("{id}.ready"));
         wait_for(&format!("the eval shell {id}"), PATIENCE, || {
             ready.exists().then_some(())
@@ -425,18 +562,10 @@ impl TestApp {
     /// through files, so nothing depends on the screen.
     #[track_caller]
     pub fn run_in_shell(&mut self, stream: u32, cmd: &str) -> ShellRun {
-        assert!(!cmd.contains('\n'), "the eval shell runs one line: {cmd:?}");
+        assert!(!cmd.contains(['\n', '\r']), "the eval shell runs one line: {cmd:?}");
         let n = self.home.next_id();
         let base = self.home.path(&format!("test/sh-{n}"));
-        let q = |ext: &str| sh_quote(&format!("{}.{ext}", base.display()));
-        let line = format!(
-            "{{ {cmd}; }} > {} 2> {}; echo $? > {}; mv {} {}\n",
-            q("out"),
-            q("err"),
-            q("tmp"),
-            q("tmp"),
-            q("code")
-        );
+        let line = shell_run_line(&base, cmd);
         self.input(stream, line.as_bytes());
         let code_file = base.with_extension("code");
         let start = Instant::now();

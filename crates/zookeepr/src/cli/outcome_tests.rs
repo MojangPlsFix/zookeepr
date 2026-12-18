@@ -6,13 +6,14 @@ use zookeepr_proto::msg::{Event, EventBody, Response};
 use super::*;
 
 /// PLAN §Error codes, the daemon-side list plus the two client-side codes.
-const CANONICAL: [&str; 36] = [
+const CANONICAL: [&str; 37] = [
     "bad_request",
     "project_not_found",
     "worktree_not_found",
     "group_not_found",
     "terminal_not_found",
     "not_in_worktree",
+    "not_in_project",
     "ambiguous",
     "conflict",
     "busy",
@@ -179,4 +180,45 @@ fn await_reply_reports_a_closed_connection_as_unavailable() {
     let err = await_reply(&rx, "status", Instant::now(), Duration::from_secs(5)).unwrap_err();
     assert_eq!(err.code, ErrorCode::Unavailable);
     assert_eq!(exit_code(&Err(err)), EXIT_TRANSPORT);
+}
+
+#[test]
+fn deadline_hook_replaces_the_method_deadline() {
+    let base = Duration::from_secs(900);
+    assert_eq!(deadline_override(Some(" 250\n"), base), Duration::from_millis(250));
+    assert_eq!(deadline_override(Some("0"), base), Duration::ZERO);
+    for bad in [None, Some(""), Some("-1"), Some("1.5"), Some("soon")] {
+        assert_eq!(deadline_override(bad, base), base, "{bad:?}");
+    }
+}
+
+/// The request goes out only once a core answered `hello`, so a core that dies before answering never had it:
+/// only `hello` is sent again to its successor, and a core that answered is never replaced.
+#[test]
+fn the_request_waits_for_the_handshake_answer() {
+    let event = || {
+        Ok(Ok(DaemonMsg::Event(Event {
+            seq: 1,
+            body: EventBody::Unknown,
+        })))
+    };
+    let early = Duration::from_millis(5);
+    assert_eq!(opening(event(), true, early), Opening::Send);
+    let closed = || Ok(Err("the core closed the connection".to_owned()));
+    assert_eq!(opening(closed(), false, early), Opening::Relaunch);
+    assert_eq!(
+        opening(closed(), true, early),
+        Opening::Unavailable("the core closed the connection".to_owned()),
+        "a core that sent a byte served the connection"
+    );
+    assert_eq!(
+        opening(closed(), false, crate::ipc::launch::policy::START_WAIT),
+        Opening::Unavailable("the core closed the connection".to_owned()),
+        "only within the start wait"
+    );
+    assert_eq!(opening(Err(RecvTimeoutError::Timeout), false, early), Opening::TimedOut);
+    assert!(matches!(
+        opening(Err(RecvTimeoutError::Disconnected), false, early),
+        Opening::Unavailable(_)
+    ));
 }

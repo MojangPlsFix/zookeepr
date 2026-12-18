@@ -22,7 +22,7 @@ pub mod win_plan;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub use windows::{Kill, Pty};
+pub use windows::{Kill, Pty, profile_dir};
 
 /// The base a new terminal's environment is built from: the daemon's own; on Windows refreshed from the registry
 /// first (user and system variables as a new logon would see them), so a `PATH` the user changed after the
@@ -32,6 +32,18 @@ pub fn base_env() -> Vec<(OsString, OsString)> {
     return windows::refreshed_env();
     #[cfg(not(windows))]
     std::env::vars_os().collect()
+}
+
+/// Whether `path` is a file someone may execute: Unix, a file with an execute bit (links followed); Windows runs
+/// any file (the `PATHEXT` search picks which).
+pub fn executable(path: &std::path::Path) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    #[cfg(unix)]
+    return meta.is_file() && std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o111 != 0;
+    #[cfg(not(unix))]
+    meta.is_file()
 }
 
 /// This machine's name as shells put it in OSC 7 (`/proc/sys/kernel/hostname`; Windows `COMPUTERNAME`); empty
@@ -52,6 +64,20 @@ pub fn warnings() -> Vec<String> {
     return windows::warnings();
     #[cfg(not(windows))]
     Vec::new()
+}
+
+/// The pid and start time of live process `pid` (the resume duplicate guard's identity, PLAN Risk 6c), read from
+/// `/proc`.
+#[cfg(target_os = "linux")]
+pub fn sys_pid_start(pid: u32) -> Option<(u32, u64)> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    crate::resume::pid::stat_start(&stat).map(|start| (pid, start))
+}
+
+/// No process identity outside Linux: the duplicate guard never holds a resume back there.
+#[cfg(not(target_os = "linux"))]
+pub fn sys_pid_start(_pid: u32) -> Option<(u32, u64)> {
+    None
 }
 
 /// Bound on the final-output drain after the direct child exits. A descendant that still holds the terminal
@@ -142,5 +168,21 @@ mod tests {
         );
         assert_eq!(escalation(true, start, deadline), Escalation::Done);
         assert_eq!(escalation(true, deadline, deadline), Escalation::Done);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn own_process_has_a_start_time() {
+        let me = std::process::id();
+        let stat = std::fs::read_to_string("/proc/self/stat").unwrap();
+        let start = crate::resume::pid::stat_start(&stat).unwrap();
+        assert_eq!(sys_pid_start(me), Some((me, start)));
+        assert_eq!(sys_pid_start(u32::MAX), None);
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn no_process_identity_elsewhere() {
+        assert_eq!(sys_pid_start(std::process::id()), None);
     }
 }

@@ -97,8 +97,37 @@ impl Probe {
             .as_deref()
     }
 
+    /// The login shell's PATH if it is known already; never waits for the queued run.
+    pub fn login_path_ready(&self) -> Option<&str> {
+        self.login_path.get().and_then(Option::as_deref)
+    }
+
     /// Git path and version; computed on first call, cached after.
     pub fn git(&self) -> Option<&GitFacts> {
         self.git.get_or_init(|| (self.git_loader)(self.login_path())).as_ref()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Probe;
+
+    fn probe(login_path: Option<&str>) -> Probe {
+        Probe::from_parts(
+            None,
+            None,
+            login_path.map(str::to_owned),
+            "/mnt/".to_owned(),
+            Box::new(|_| None),
+        )
+    }
+
+    #[test]
+    fn login_path_ready_is_the_known_path_or_none() {
+        assert_eq!(
+            probe(Some("/usr/local/bin:/usr/bin")).login_path_ready(),
+            Some("/usr/local/bin:/usr/bin")
+        );
+        assert_eq!(probe(None).login_path_ready(), None);
     }
 }

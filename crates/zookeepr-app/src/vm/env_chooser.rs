@@ -9,11 +9,9 @@
 //!   nothing but a confirmed start and the cached tree, never by a `wsl.exe` run or a UNC path (D37). The
 //!   `fast_env_audit` test checks that no source under `ui/` or `vm/` can do either.
 //!
-//! Palette item ids are `&'static str`, so a [`Chooser`] names its rows `env.select.<n>` (the position in the
-//! snapshot taken when the palette opened) and resolves a chosen id against that snapshot; a [`StartPrompt`]
+//! A [`Chooser`] names its rows `env.select.<n>` (the position in the snapshot taken when the palette opened)
+//! and resolves a chosen id against that snapshot; a [`StartPrompt`]
 //! does the same for the single `env.start` accept row. Nothing parses an environment id out of an item id.
-
-use std::borrow::Cow;
 
 use crate::vm::{
     conn_state::Phase,
@@ -21,7 +19,7 @@ use crate::vm::{
     rail::{EnvButton, EnvState},
 };
 
-/// Prefix of a palette title (`Environment: Arch`).
+/// Prefix of a palette title (`Environment: Arch`): `copy.palette_environment_row` up to its `{name}`.
 pub const TITLE_PREFIX: &str = "Environment: ";
 /// The id of the accept row of a start confirmation.
 pub const START: &str = "env.start";
@@ -109,11 +107,7 @@ impl Chooser {
         self.envs
             .iter()
             .zip(SELECT_IDS)
-            .map(|((_, name), id)| PaletteItem {
-                id,
-                title: Cow::Owned(format!("{TITLE_PREFIX}{name}")),
-                chord: None,
-            })
+            .map(|((_, name), id)| PaletteItem::new(id, format!("{TITLE_PREFIX}{name}")))
             .collect()
     }
 
@@ -255,6 +249,17 @@ mod tests {
     };
     use std::collections::BTreeSet;
 
+    #[test]
+    fn title_prefix_is_the_copy_row_template() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/ui/ui-spec.toml");
+        let spec: toml::Table =
+            toml::from_str(&std::fs::read_to_string(&path).expect("read ui-spec.toml")).expect("parse ui-spec.toml");
+        let row = spec["copy"]["palette_environment_row"]
+            .as_str()
+            .expect("copy.palette_environment_row");
+        assert_eq!(row, format!("{TITLE_PREFIX}{{name}}"));
+    }
+
     fn rail(distros: &[(&str, EnvState)], hidden: &[&str]) -> Vec<EnvButton> {
         RailModel::build(&RailInput {
             native: Some(EnvState::Connected),
@@ -264,6 +269,7 @@ mod tests {
                 .map(|(name, state)| Distro {
                     name: (*name).into(),
                     state: *state,
+                    guid: None,
                 })
                 .collect(),
             hidden: hidden.iter().map(|s| (*s).into()).collect(),
@@ -297,7 +303,7 @@ mod tests {
             titles,
             ["Environment: Windows", "Environment: Ubuntu", "Environment: Arch"]
         );
-        let ids: Vec<_> = items.iter().map(|i| i.id).collect();
+        let ids: Vec<_> = items.iter().map(|i| i.id.as_ref()).collect();
         assert_eq!(ids, ["env.select.0", "env.select.1", "env.select.2"]);
         assert!(items.iter().all(|i| i.chord.is_none()));
         // Hidden distros have no row (AC-RAIL-22).
@@ -403,14 +409,14 @@ mod tests {
         // Cancel, Escape and a down + Enter never produce the start.
         assert_eq!(p.handle(PaletteKey::Escape), Outcome::Close);
         p.handle(PaletteKey::Down);
-        assert_eq!(p.selected().map(|i| i.id), Some(CANCEL));
+        assert_eq!(p.selected().map(|i| i.id.as_ref()), Some(CANCEL));
         assert_eq!(p.handle(PaletteKey::Enter), Outcome::Close);
         // Enter on the accept row yields the start command.
         p.handle(PaletteKey::Up);
         let Outcome::Run(id) = p.handle(PaletteKey::Enter) else {
             panic!("accept row runs");
         };
-        assert_eq!(prompt.resolve(id), Some(Command::Start("wsl:Arch".into())));
+        assert_eq!(prompt.resolve(&id), Some(Command::Start("wsl:Arch".into())));
         assert_eq!(prompt.resolve(CANCEL), None);
         assert_eq!(prompt.resolve("env.select.2"), None);
     }
@@ -489,7 +495,7 @@ mod tests {
             .into_iter()
             .find(|i| i.title == "Environment: Arch")
             .expect("Arch row");
-        assert_eq!(chooser.resolve(arch.id), Some(Command::Select("wsl:Arch".into())));
+        assert_eq!(chooser.resolve(&arch.id), Some(Command::Select("wsl:Arch".into())));
         assert_eq!(content(EnvState::Stopped), Content::Cached);
         assert!(!allows(EnvState::Stopped, EnvOp::Start, false));
     }

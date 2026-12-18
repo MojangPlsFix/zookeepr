@@ -1,0 +1,9 @@
+# docs/ui/FIXTURES.md `s-no-tabs`: a current worktree without tabs (mc-modpack / `w_mc_main` after `t_mc_pwsh` is
+# removed). FakeCore seeds every listed tab and waits for them, so the AC-STATE-05 test (tests/ui/state.rs) builds
+# the state on its own core: a folder project `mc-modpack` added with `zookeepr project add`, then opened.
+id = "s-no-tabs"
+available = "M1"
+base = "c3-main"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]

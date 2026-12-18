@@ -1,0 +1,364 @@
+# Release (ROADMAP M5.B1, M5.B4, M5.B6, M5.X6; PLAN §Release artifacts; D16, D18, D18a, D18b, D55; AC-PKG-01 … 06,
+# AC-BUILD-10, AC-BUILD-16, AC-BUILD-19, AC-BUILD-25).
+# A `v*` tag builds, smoke-tests and publishes `zookeepr-<ver>-linux-x86_64.tar.gz`, `zookeepr-<ver>-windows-x86_64.zip`
+# and `SHA256SUMS` as a GitHub Release whose body is the tag's CHANGELOG.md section; a SemVer pre-release tag
+# (`v0.1.0-alpha.1`) makes a prerelease. `workflow_dispatch` on a branch is a dry run: everything but `publish`
+# (dispatched on a tag, it publishes that tag). Any failed check (versions, manifests, smoke, imports, hashes, test hooks,
+# the two test gates) fails its job, and `publish` needs every job, so no release is created.
+# The gates judge the nightly runs of the tagged commit (ci/release-gate.py; a run is dispatched when there is none and
+# waited for, so a gate can take hours; a dry run on a branch does the same for the branch's commit). `mutation-gate`:
+# every skip has its reason, and ci/mutants-report.sh (caught + timeout over caught + timeout + missed, >= 90 %) judges
+# the 8 shards of mutants-nightly.yml. `e2e-gate`: e2e-linux-full, e2e-windows-full and e2e-wsl are green; a
+# pre-release may publish without an e2e-wsl verdict (no runner, skipped, cancelled; a failure still fails) and its
+# release notes say so. The e2e-report.md goes into the release body, not into the assets (AC-PKG-06: three assets). Builds are clean (no Rust cache) with the
+# real release profile. The archives are built by `just dist` (ci/dist.sh, ci/dist-win.ps1); `just ci-lint` guards
+# this file's shape (rules `release-shape`, `ui-smoke`, ci/ci_lint_release.py).
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # GitHub's Windows runners run elevated; the daemon refuses that (M5.D2, D45) unless allowed.
+  ZOOKEEPR_ALLOW_ELEVATED: "1"
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  # The same pins as ci.yml (`just ci-lint` checks GHOSTTY_VT_VERSION against the justfile).
+  ZIG_VERSION: "0.17.1"
+  ZIG_SHA256: 3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
+  GHOSTTY_VT_VERSION: "1.1.0"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # The version every job checks against: Cargo.toml's, which a tag must name exactly (`v<version>`); a tag also needs
+  # its CHANGELOG.md section (the release body).
+  version:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: version
+        id: version
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          ver=$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml)
+          if [[ $REF_TYPE == tag && $REF_NAME != "v$ver" ]]; then
+            echo "tag $REF_NAME does not name the workspace version $ver (expected v$ver)" >&2
+            exit 1
+          fi
+          prerelease=false
+          if [[ $ver == *-* ]]; then prerelease=true; fi
+          echo "version $ver, prerelease $prerelease"
+          echo "version=$ver" >>"$GITHUB_OUTPUT"
+          echo "prerelease=$prerelease" >>"$GITHUB_OUTPUT"
+      - name: release-notes
+        if: github.ref_type == 'tag'
+        run: ci/release-notes.sh "${{ steps.version.outputs.version }}"
+
+  # The glibc app and the static musl core, built in the pinned Ubuntu 22.04 image (glibc 2.35 baseline, D18).
+  linux:
+    needs: version
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/mojangplsfix/zookeepr/ci-linux@sha256:f4b0d9ad77c5aed801d6e103be87789fb8d01de5163a75f7d0e1df8c1f79bf0f
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+      options: --user root
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: read
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: image inputs
+        run: ci/image-inputs.sh --check
+      - uses: ./.github/actions/setup-zig
+        with:
+          version: ${{ env.ZIG_VERSION }}
+          sha256: ${{ env.ZIG_SHA256 }}
+      - uses: ./.github/actions/setup-rust
+        with:
+          targets: x86_64-unknown-linux-musl
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: just@1.59.0
+      - name: fetch
+        run: just fetch
+      - name: dist
+        run: just dist
+      - name: no-test-hooks
+        run: just no-test-hooks target/release/zookeepr-app target/x86_64-unknown-linux-musl/release/zookeepr
+      - name: tarball-manifest
+        run: python3 ci/dist-manifest.py "target/dist/zookeepr-$VERSION-linux-x86_64.tar.gz"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-linux
+          path: target/dist/zookeepr-${{ needs.version.outputs.version }}-linux-x86_64.tar.gz
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      # The Windows zip's `linux\zookeepr` (AC-PKG-02).
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-linux-core
+          path: target/dist/linux/zookeepr
+          retention-days: 7
+          if-no-files-found: error
+
+  # The tarball on a clean Ubuntu 22.04 with only the runtime packages (ci/smoke-2204.sh, as ci.yml's smoke-2204).
+  smoke-linux:
+    needs: [version, linux]
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/mojangplsfix/zookeepr/ci-linux-smoke@sha256:55df7997f678586f1da390206429796c6210776a929c81aa4eb0d3bdc037bb59
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: image inputs
+        run: ci/image-inputs.sh --check
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-linux
+      - name: cli-needs-no-packages
+        run: |
+          set -euo pipefail
+          tar -xzf "zookeepr-$VERSION-linux-x86_64.tar.gz"
+          ci/smoke-2204.sh cli "zookeepr-$VERSION-linux-x86_64" "$VERSION"
+      - name: install ci/runtime-packages.txt
+        run: ci/smoke-2204.sh packages ci/runtime-packages.txt
+      - name: version-glibc-smoke
+        run: |
+          set -euo pipefail
+          ci/smoke-2204.sh app "zookeepr-$VERSION-linux-x86_64" "$VERSION"
+          ci/smoke-2204.sh packages ci/smoke-display-packages.txt
+          ci/smoke-display.sh "zookeepr-$VERSION-linux-x86_64/bin/zookeepr-app"
+
+  # The MSVC exes and the zip, with the Linux job's musl core; every check runs on the unpacked zip.
+  windows:
+    needs: [version, linux]
+    runs-on: windows-2025
+    timeout-minutes: 90
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-rust
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: just@1.59.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-linux-core
+          path: target/stage/linux
+      - name: dist
+        run: just dist
+      - name: zip-manifest
+        run: python ci/dist-manifest.py "target/dist/zookeepr-$VERSION-windows-x86_64.zip"
+      - name: unpack
+        shell: pwsh
+        run: Expand-Archive -Path "target/dist/zookeepr-$env:VERSION-windows-x86_64.zip" -DestinationPath unpacked
+      - name: linux-binary-identical
+        run: |
+          set -euo pipefail
+          zip=$(sha256sum "unpacked/zookeepr-$VERSION-windows-x86_64/linux/zookeepr" | cut -d' ' -f1)
+          job=$(sha256sum target/stage/linux/zookeepr | cut -d' ' -f1)
+          echo "zip linux/zookeepr $zip, linux job $job"
+          [[ $zip == "$job" ]]
+      - name: conpty-hashes
+        run: |
+          set -euo pipefail
+          dir="unpacked/zookeepr-$VERSION-windows-x86_64/conpty"
+          files=(conpty.dll x64/OpenConsole.exe)
+          pins=(CONPTY_DLL_SHA256 CONPTY_OPENCONSOLE_SHA256)
+          for i in 0 1; do
+            got=$(sha256sum "$dir/${files[i]}" | cut -d' ' -f1)
+            want=$(just --evaluate "${pins[i]}")
+            echo "conpty/${files[i]} $got (pin $want)"
+            [[ $got == "$want" ]]
+          done
+      - name: vcruntime-import-check
+        shell: pwsh
+        run: ci/dist-imports.ps1 "unpacked/zookeepr-$env:VERSION-windows-x86_64"
+      - name: version-smoke
+        run: |
+          set -euo pipefail
+          dir="unpacked/zookeepr-$VERSION-windows-x86_64"
+          for exe in zookeepr zookeepr-app; do
+            got=$("$dir/$exe.exe" --version | tr -d '\r')
+            echo "$got"
+            [[ $got == "$exe $VERSION" ]]
+          done
+      - name: ui-smoke
+        run: unpacked/"zookeepr-$VERSION-windows-x86_64"/zookeepr-app.exe --smoke
+      - name: no-test-hooks
+        run: just no-test-hooks "unpacked/zookeepr-$VERSION-windows-x86_64/zookeepr.exe" "unpacked/zookeepr-$VERSION-windows-x86_64/zookeepr-app.exe"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-windows
+          path: target/dist/zookeepr-${{ needs.version.outputs.version }}-windows-x86_64.zip
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+
+  # The nightly e2e of the tagged commit (ROADMAP M5.B6, testing/E2E.md §5.1). `actions: write` dispatches
+  # e2e-nightly.yml when the commit has no run; ci/release-gate.py documents the rules, including the pre-release waiver.
+  e2e-gate:
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    permissions:
+      contents: read
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PRERELEASE: ${{ needs.version.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: gate-selftest
+        run: python3 ci/release-gate.py --selftest
+      - name: nightly-e2e
+        run: |
+          set -euo pipefail
+          python3 ci/release-gate.py e2e --sha "$GITHUB_SHA" --ref "$GITHUB_REF_NAME" --prerelease "$PRERELEASE" \
+            --out gate --evidence-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+      - name: job summary
+        if: always()
+        run: |
+          if [[ -f gate/e2e-report.md ]]; then cat gate/e2e-report.md >>"$GITHUB_STEP_SUMMARY"; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-gate
+          path: |
+            gate/e2e-report.md
+            gate/notes-e2e.md
+          retention-days: 90
+          if-no-files-found: error
+
+  # The nightly mutation run of the tagged commit (ROADMAP M5.X6, D18a): its shards are judged by ci/mutants-report.sh,
+  # the one place the 90 % threshold lives.
+  mutation-gate:
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    permissions:
+      contents: read
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: skips-check
+        run: ci/check-mutants-skips.sh
+      - name: gate-selftest
+        run: python3 ci/release-gate.py --selftest
+      - name: nightly-mutants
+        run: python3 ci/release-gate.py mutants --sha "$GITHUB_SHA" --ref "$GITHUB_REF_NAME" --out gate
+      - name: caught-ratio
+        env:
+          REPORT_DIR: gate/report
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          dirs=(gate/shards/mutants-shard-*)
+          ci/mutants-report.sh "${dirs[@]}"
+      - name: job summary
+        if: always()
+        run: |
+          if [[ -f gate/report/report.md ]]; then cat gate/report/report.md >>"$GITHUB_STEP_SUMMARY"; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: mutation-gate
+          path: gate/report
+          retention-days: 90
+          if-no-files-found: ignore
+
+  # Tags only. The single job with write access; GITHUB_TOKEN is the only secret (unsigned, D55).
+  publish:
+    needs: [version, linux, smoke-linux, windows, e2e-gate, mutation-gate]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      PRERELEASE: ${{ needs.version.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-linux
+          path: assets
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-windows
+          path: assets
+      # Outside assets/: the release has exactly three assets; the report goes into the body (AC-PKG-06).
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: e2e-gate
+          path: gate
+      - name: sha256sums
+        run: |
+          set -euo pipefail
+          cd assets
+          sha256sum -- "zookeepr-$VERSION-linux-x86_64.tar.gz" "zookeepr-$VERSION-windows-x86_64.zip" >SHA256SUMS
+          cat SHA256SUMS
+      - name: sha256sums-verify
+        run: |
+          set -euo pipefail
+          cd assets
+          # Exactly the three release assets, one SHA256SUMS line per archive (AC-PKG-05).
+          want=$(printf '%s\n' SHA256SUMS "zookeepr-$VERSION-linux-x86_64.tar.gz" "zookeepr-$VERSION-windows-x86_64.zip" | LC_ALL=C sort)
+          [[ $(find . -mindepth 1 -maxdepth 1 -printf '%P\n' | LC_ALL=C sort) == "$want" ]]
+          [[ $(wc -l <SHA256SUMS) -eq 2 ]]
+          sha256sum -c SHA256SUMS
+      - name: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          ci/release-notes.sh "$VERSION" >notes.md
+          # The e2e-gate's test report (and its pre-release warning) under "Test report"; GitHub caps a body at 125 000 characters.
+          printf '\n' >>notes.md
+          cat gate/notes-e2e.md >>notes.md
+          chars=$(wc -m <notes.md)
+          echo "release notes: $chars characters"
+          [[ $chars -le 124000 ]]
+          args=(--verify-tag --title "zookeepr $VERSION" --notes-file notes.md)
+          if [[ $PRERELEASE == true ]]; then args+=(--prerelease); fi
+          gh release create "$TAG" "${args[@]}" assets/SHA256SUMS \
+            "assets/zookeepr-$VERSION-linux-x86_64.tar.gz" "assets/zookeepr-$VERSION-windows-x86_64.zip"

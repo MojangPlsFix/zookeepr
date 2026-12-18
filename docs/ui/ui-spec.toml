@@ -99,7 +99,7 @@ glyph = "ebb5"              # D27 [user] "thin circle" U+EBB5 (c3:210); f3:153's
 
 [status.error]
 color = "#ff727c"           # D27
-glyph = "ea87"              # codicon error; c3:210; PLAN §Agents "blocked (glyph ✗)" for unseen error
+glyph = "ea87"              # codicon error; c3:210. An unseen error counts as blocked but draws this glyph in this colour (user 2026-12-14; PLAN §Agents)
 
 [status.resuming]
 color = "#c89aff"           # D27
@@ -172,7 +172,7 @@ popover_gap = 4             # c3:114 left 49 = rail 45 (incl. hairline) + 4
 width = 220                 # D26 [user] default width (resizable); PLAN §Layout; M1.U4; f3:34 (c3:55 draws 264, inside the range). Includes the right hairline.
 width_min = 180             # D26 [user] drag-resize lower clamp (AC-PANEL-32)
 width_max = 400             # D26 [user] drag-resize upper clamp (AC-PANEL-32)
-resize_hit = 4              # PROPOSED: drag hit area in px on each side of the right hairline (AC-PANEL-32)
+resize_hit = 4              # PROPOSED: drag hit area in px on each side of the right hairline (AC-PANEL-32); the section splitters use the same band (user 2026-12-14, AC-PANEL-42)
 head_height = 32            # R0 "tab strip and panel head are both 32 px"; c3:56 (border-box, hairline at y = 31)
 head_padding_left = 12      # c3:56
 head_padding_right = 4      # c3:56
@@ -182,7 +182,7 @@ filter_margin_top = 4       # c3:60
 filter_margin_x = 12        # c3:60
 filter_margin_bottom = 8    # c3:60 (f3:36 uses 0 + section margin-top 8)
 filter_gap = 8              # c3:60
-section_header_height = 24  # R9; c3:65
+section_header_height = 24  # R9; c3:65; confirmed by the user 2026-12-14 (equals metrics.row_height, as Linear's headers equal its rows)
 section_header_gap = 4      # c3:65 (title to count)
 section_gap = 12            # R12 "separated by 12 px of space"; c3:66
 agents_padding_top = 4      # c3:89
@@ -224,6 +224,23 @@ collapsed_label_gap = 4     # c3:104
 padding_y = 12              # c3:107; f3:63
 padding_x = 16              # c3:107; f3:63
 scroll_thumb_width = 3      # PLAN §Rendering pipeline "3 px scroll thumb only when scrolled"
+# Cell metrics (user 2026-12-14; PLAN §Rendering pipeline 4): Ghostty's rule, cell height = round(ascent − descent + line gap),
+# width = round(advance), then × line_height and rounded again. Values below are the bundled JetBrains Mono at
+# type.terminal_size (13 px), scale 1, zoom 100 %, line_height 1.0. The mockups draw 18 px lines (c3:108, f3:226): reference only.
+line_height = 1.0           # config.toml [terminal] line_height default: multiplier on the natural cell height (Herdr terminal_line_height)
+line_height_min = 0.8       # clamp, as Herdr
+line_height_max = 2.0       # clamp, as Herdr
+font_units_per_em = 1000    # JetBrains Mono head.unitsPerEm (assets/fonts/JetBrainsMono-Variable.ttf, italic identical)
+font_ascender = 1020        # hhea and OS/2 typo ascender (USE_TYPO_METRICS set)
+font_descender = -300       # hhea and OS/2 typo descender
+font_line_gap = 0           # hhea and OS/2 typo line gap
+font_advance = 600          # every spacing glyph
+face_height = 17.16         # (1020 + 300 + 0) × 13 / 1000
+cell_width = 8              # round(600 × 13 / 1000 = 7.8)
+cell_height = 17            # round(17.16)
+baseline = 13               # px from the cell top: 17 − round(0 + 3.9 − (17 − 17.16) / 2) = 17 − 4
+cell_height_fixture_line_height = 1.2   # s-line-height: [terminal] line_height = 1.2
+cell_height_fixture = 20    # round(17 × 1.2 = 20.4); 3 extra px, 2 above and 1 below the face (odd px on the side that centres it)
 
 [metrics.popover]
 # R12 popovers and menus; the usage popover (D51).
@@ -292,6 +309,9 @@ body_line_height = 20       # f3:89
 buttons_margin_top = 24     # f3:90
 buttons_gap = 8             # f3:90
 button_height = 28          # f3:91
+option_margin_top = 12      # PROPOSED (user 2026-12-15 checkbox): the "Also delete branch" row under the sentence
+option_box = 14             # PROPOSED: checkbox square (metrics.icon_box), 1 px line_strong border, codicon check in fg_strong when checked
+option_gap = 8              # PROPOSED: box to label
 
 [metrics.palette]
 width = 560                 # R14; PLAN §Palette; f3:69
@@ -343,8 +363,7 @@ weight_emphasis = 600              # R0 "600 is only for matched characters and 
 mono_size = 12                     # R0 "JetBrains Mono 12 px only for branch names, paths and git counters"
 size_exempt_roles = ["icon", "status_glyph"]  # AC-TYPE-02: glyph runs, not text; sized by metrics.icon_* and status.blocked.size
 tabular_numbers = "tnum"           # R0 "Times and percentages use Geist with tabular numbers"; c3:25
-terminal_size = 13                 # PLAN §config [terminal] font_size; PLAN §Theme metrics
-terminal_line_height = 1.15        # fixed, no override (scope review); PLAN §Rendering "line height ×1.15 rounded" (mockups draw 18 px: c3:108, f3:226)
+terminal_size = 13                 # PLAN §config [terminal] font_size default (configurable; user 2026-12-14); line height: metrics.terminal
 terminal_italic = true             # D28 "JetBrains Mono regular + italic"
 ligatures = false                  # D23; fixed, no switch (scope review)
 antialiasing = "grayscale"         # PLAN §Rendering pipeline 4
@@ -363,7 +382,7 @@ default = 100
 rail_number = { size = 11, weight = 500, family = "ui", color = "blocked", tabular = true }       # R0; c3:45 badge
 rail_usage_value = { size = 11, weight = 400, family = "ui", color = "muted", tabular = true }    # c3:49; muted below 80 % confirmed by the user (f3:31's fg superseded)
 secondary = { size = 12, weight = 400, family = "ui", color = "muted" }                          # R0 secondary text, hints; c3:71-72
-section_header = { size = 12, weight = 500, family = "ui", color = "muted", letter_spacing = 0 } # R9; c3:65
+section_header = { size = 12, weight = 500, family = "ui", color = "muted", letter_spacing = 0 } # R9; c3:65; sentence case confirmed by the user 2026-12-14 (DECISIONS: Zed, Linear, Orca, Herdr)
 section_count = { size = 12, weight = 500, family = "ui", color = "muted", tabular = true }     # R9; c3:324 inherits 500 (f3:38 uses 400)
 palette_group_heading = { size = 12, weight = 500, family = "ui", color = "muted" }              # R14; f3:75
 row = { size = 13, weight = 400, family = "ui", color = "fg" }                                   # R0; c3:75
@@ -399,15 +418,15 @@ status_glyph = { size = 14, weight = 400, family = "ui", color = "blocked" }    
 
 # ---------------------------------------------------------------------------------------------------------------
 [motion]
-spinner_steps = 8              # D27 "8 positions per second"; R10
-spinner_fps = 8                # D27; PLAN §Performance budgets "≤ 8 fps"
-spinner_step_ms = 125          # 1000 / spinner_fps; c3:35 "1s steps(8)"
-spinner_step_deg = 45          # 360 / spinner_steps; DESIGN-NOTES layout-c2 fix 15
-spinner_period_ms = 1000       # c3:35; f3:14
-spinner_static_deg = 0         # reduced motion: static glyph. CONFLICT: c3:37 leaves 0°, f3:14 leaves 45°
-max_animation_fps = 8          # PLAN §Performance budgets "Working indicator ≤ 8 fps"
-animations = ["working_spinner"]  # D27 "it is the only animation"
-transition_ms = 0              # D27 no decorative motion; DESIGN-NOTES §2 "200–300 ms transitions" rejected
+spinner_period_ms = 1000       # one smooth turn (user 2026-12-17, amends D27's 8 steps); c3:35; f3:14
+spinner_fps = 60               # most presents/s while only the spinner moves; GPU rotation, no redraw (2026-12-17)
+spinner_static_deg = 0         # reduced motion or hidden: static glyph. CONFLICT: c3:37 leaves 0°, f3:14 leaves 45°
+max_animation_fps = 60         # PLAN §Performance budgets "Working indicator ≤ 60 fps" (= max_fps)
+animations = ["working_spinner", "panel_slide", "open_slide"]  # D27 as amended by the user 2026-12-17: the spinner and two minimal slides
+transition_ms = 0              # D27: hover, focus, tab switches and terminal content change at once; DESIGN-NOTES §2 "200–300 ms transitions" rejected
+panel_slide_ms = 150           # user 2026-12-17: the side panel slides (ease-out cubic) when it collapses or expands
+open_slide_ms = 120            # user 2026-12-17: palette, row menu and dialogs slide in when they open; closing is instant
+open_slide_px = 6              # the open slide starts this far above the box's place
 caret_blink = false            # R5 "does not blink"
 cursor_blink = false           # D23; fixed, no switch (scope review)
 max_fps = 60                   # PLAN §Performance defaults: 60 fps cap (fixed)
@@ -423,6 +442,11 @@ reduce_motion_sources = ["os", "ui.reduce_motion"]  # D27; PLAN §config [ui] re
 # Default keymap, canonical in PLAN §Keybindings (D29, D30b). Every chord is rebindable or "none" under [keys].
 "palette.open" = "Ctrl+Shift+P"
 "tab.new" = "Ctrl+Shift+T"
+"tab.new_shell" = "Ctrl+Shift+1"     # quick launch (user 2026-12-14); fixed per program, never by chooser position
+"tab.new_claude" = "Ctrl+Shift+2"    # known collision: legacy Ctrl+@ (NUL) on US layouts; rebind or "none"
+"tab.new_codex" = "Ctrl+Shift+3"
+"tab.new_omp" = "Ctrl+Shift+4"
+"tab.new_pi" = "Ctrl+Shift+5"
 "tab.close" = "Ctrl+Shift+W"
 "tab.next" = "Ctrl+Tab"              # D29 positional, left to right within the worktree (scope review: no MRU, no PageUp/PageDown)
 "tab.prev" = "Ctrl+Shift+Tab"
@@ -439,6 +463,7 @@ reduce_motion_sources = ["os", "ui.reduce_motion"]  # D27; PLAN §config [ui] re
 "project.add" = "none"               # palette only
 "project.goto" = "none"              # palette only
 "tab.rename" = "none"                # palette only (AC-TABS-23)
+"agent.next_blocked" = "none"        # palette only (M3.U7): the next blocked agent, oldest first
 "tab.move_left" = "none"             # palette only; also drag in the strip (AC-TABS-24)
 "tab.move_right" = "none"
 "config.reload" = "none"             # palette only (AC-STATE-26)
@@ -467,7 +492,7 @@ confirm_default = "Cancel"           # R13 "Cancel (focused by default)"
 global_patterns = ["Ctrl+Shift+*", "Ctrl+Tab", "Ctrl+Shift+Tab"]   # D29
 global_exceptions = ["Ctrl+=", "Ctrl++", "Ctrl+-", "Ctrl+0"]       # D29 zoom exception (user decision 2026-12-14): global although forbidden_global matches some
 forbidden_global = ["Ctrl+<letter>", "Ctrl+<digit>", "Alt+<letter>", "Alt+<digit>", "Escape", "Shift+Tab", "F1-F24", "Ctrl+Shift+-"]  # D29; PLAN §Keybindings
-known_collisions = { pi_linux = ["Ctrl+Shift+P", "Ctrl+Shift+O"] }  # D29, D30b
+known_collisions = { pi_linux = ["Ctrl+Shift+P", "Ctrl+Shift+O"], legacy_nul = ["Ctrl+Shift+2"] }  # D29, D30b; PLAN §Keybindings
 dispatch_order = ["palette", "global", "focused_list", "terminal"]  # PLAN §Palette and action registry
 chord_label_format = "Ctrl+Shift+F"  # R15 plain text, '+' separated, no keycaps
 
@@ -483,10 +508,11 @@ tab_max_width = 200              # R7; PLAN §Tab strip
 tab_title_max_chars = 40         # PLAN §Tab strip "sanitized OSC title … ≤ 40 chars"
 attention_max_rows = 2           # M3.U2 "at most 2 visible rows plus a +N entry"
 agents_max_height_fraction = 0.40  # M3.U1 "40 % height cap + scroll"
-projects_min_visible_rows = 3    # PROPOSED: M3.U2 "a minimum PROJECTS area is reserved" gives no number
+projects_min_visible_rows = 3    # approved by the user 2026-12-14: M3.U2 minimum PROJECTS area; also the Projects floor for the section splitters
+section_min_rows = 1             # user 2026-12-14: Attention and Agents are never dragged below their header plus this many rows (AC-PANEL-42)
 tree_max_levels = 3              # R8 "the tree is at most 3 levels"
 group_depth = 1                  # D31 "one level deep"
-curated_icon_count = 48          # c3:245-256 (D31 says "about 60": CONFLICT, list in [icons].curated)
+curated_icon_count = 48          # D31 as approved by the user 2026-12-14; c3:245-256; list in [icons].curated
 custom_icon_px = 16              # D31 image icon "shown at 16 px and not tinted"
 glyph_table_max_kib = 300        # PLAN §Edit modal "approximately 100–300 KiB compressed"
 status_msg_max_bytes = 2048      # PLAN §Agents "msg ≤ 2 KiB"
@@ -562,7 +588,12 @@ rose = { bg = 7.13, fill_selected = 5.91 }
 
 # ---------------------------------------------------------------------------------------------------------------
 [icons]
-# Codepoints (hex, Symbols Nerd Font Mono >= 3.5.1). Harness: c3:206, f3:156. Chrome: c3, f3 as noted.
+# Chrome icons are SVG assets drawn with GPUI svg() at the device scale and tinted by a colour token, never text
+# glyphs (D28 as amended 2026-12-17 [user]). Each key is an asset, crates/zookeepr-app/assets/icons/<key>.svg; its
+# value is the Symbols Nerd Font Mono >= 3.5.1 codepoint (hex) whose outline the asset is (`just chrome-icons`
+# exports them; a unit test keeps them equal), so the shapes and their placement in the icon box are the glyphs'.
+# Project/group glyphs the user picks (curated, Custom) are drawn from the font's outlines the same way.
+# Harness: c3:206, f3:156. Chrome: c3, f3 as noted.
 claude = "ec82"          # cod-claude; PLAN §Fonts
 codex = "ec81"           # cod-openai; PLAN §Fonts
 pi = "f03ff"             # c3:206
@@ -582,6 +613,7 @@ chevron_right = "eab6"   # R8; c3:283
 chevron_left = "eab5"    # back to icons; c3:439
 close = "ea76"           # tab ×, toast ×; c3:393; f3:211
 add = "ea60"             # tab +, Create branch rows; c3:397; f3:281
+more = "ea7c"            # codicon ellipsis: R2's row action `⋯` on worktree rows (user, 2026-12-16)
 minimize = "eaba"        # PLAN chrome-minimize; c3:399
 maximize = "eab9"        # chrome-maximize; c3:399
 window_close = "eab8"    # chrome-close; c3:399
@@ -591,6 +623,13 @@ branch_info = "ec6f"     # Rename worktree info line; c3:486
 image = "eaea"           # Choose image…; c3:443
 none = "eabd"            # colour None; c3:451
 disconnected = "ead0"    # PLAN §States banner glyph (U+EAD0)
+folder = "f0256"         # md-folder: the default project/group icon (default_project_icon) as an asset
+loading = "eb19"         # status.working.glyph (spinning); its asset puts the ring centre on the box centre (Icon::flip)
+check = "eab2"           # status.done.glyph; checked option (close confirm); installed skill
+circle = "ebb5"          # status.idle.glyph
+error = "ea87"           # status.error.glyph
+update = "ebff"          # skill with an update available
+modified = "ea73"        # modified skill
 
 curated = [              # D31 curated set, animals first; c3:245-256 (order is the grid order)
   { name = "owl", cp = "f03d2" }, { name = "horse", cp = "f15bf" }, { name = "cat", cp = "f011b" }, { name = "dog", cp = "f0a43" },
@@ -617,15 +656,15 @@ glyph_search_fixture = [   # c3:265, query "rust", best match first
 # ---------------------------------------------------------------------------------------------------------------
 [copy]
 # Exact strings from the current mockups (sentence case, R17). Tests compare painted text to these.
+outer_kill_job = "Closing the program that started zookeepr interrupts your terminals. They resume on the next start."  # user 2026-12-14; core warning `outer_kill_job` (D10, S5 P4)
 panel_filter_placeholder = "Filter projects"   # R5; c3:317
 palette_session_placeholder = "Go to session"  # R5; DESIGN-NOTES flows-v2 fix 3
 branch_placeholder = "Branch name"             # R5; DESIGN-NOTES flows-v2 fix 1a
-prompt_placeholder = "Prompt (optional)"       # DESIGN-NOTES flows-v2 fix 1d
 section_attention = "Attention"                # R9; c3:324
 section_projects = "Projects"                  # R9; c3:332
 section_agents = "Agents"                      # R9; c3:336
 no_matches = "No matches"                      # R4
-empty_projects = "No projects added."          # R16; f3:206
+empty_projects = "No projects added."          # R16; f3:206; chosen over PLAN's "No projects" (user 2026-12-14)
 empty_projects_action = "Add project…"         # R16; f3:207
 tooltip_filter = "Filter projects  Ctrl+Shift+F"   # R15; c3:317
 tooltip_hide_panel = "Hide panel  Ctrl+Shift+B"    # c3:321
@@ -665,6 +704,30 @@ confirm_title_blocked = "Close a blocked agent?"     # accepted default (user, 2
 confirm_title_quit_stop = "Quit and stop all terminals?"   # accepted default (user, 2026-12-14): quit-and-stop dialog (AC-MODAL-30, AC-TRAY-03)
 confirm_body_quit_stop = "Every terminal in every environment stops and its program ends."   # accepted default (user, 2026-12-14)
 confirm_action_quit_stop = "Stop all terminals"      # accepted default (user, 2026-12-14)
+confirm_title_remove_worktree = "Remove a worktree?"   # accepted default (user, 2026-12-16): R13 structure of the close dialogs (AC-MODAL-38)
+confirm_body_remove_worktree = "Remove from list hides {worktree}{tabs}; its folder and branch stay. Delete worktree also deletes its folder."   # accepted default (user, 2026-12-16; two meanings, one sentence each, 2026-12-15); {tabs} = "" | " and closes its tab" | " and closes its {n} tabs"
+confirm_action_hide_worktree = "Remove from list"     # user 2026-12-15: worktree.hide; folder, git worktree and branch stay
+confirm_action_delete_worktree = "Delete worktree"    # user 2026-12-15: git worktree remove (the red action)
+confirm_option_delete_branch = "Also delete branch {branch}"   # user 2026-12-15: checkbox, off by default, applies to Delete only (--delete-branch); not offered for the default branch
+confirm_body_hide_running = "{program} is still running in {worktree}. Removing it from the list stops it."   # accepted default (user, 2026-12-16): Remove from list while a program runs (title copy.confirm_title_running)
+confirm_title_discard = "Discard uncommitted changes?"   # accepted default (user, 2026-12-16): after the core's dirty_worktree refusal
+confirm_body_discard = "{worktree} has uncommitted changes. Deleting it anyway discards them."   # accepted default (user, 2026-12-16)
+confirm_action_discard = "Discard and delete"          # accepted default (user, 2026-12-16): worktree.remove --force
+confirm_title_remove_project = "Remove a project?"     # accepted default (user, 2026-12-16)
+confirm_body_remove_project = "{project} leaves the list{tabs}; nothing on disk changes."   # accepted default (user, 2026-12-16); {tabs} = "" | " and its tab closes" | " and its {n} tabs close"
+confirm_action_remove_project = "Remove project"       # accepted default (user, 2026-12-16)
+notice_creating = "Creating {branch}…"                 # PROPOSED: term.notice while worktree.create runs
+notice_deleting = "Deleting {worktree}…"               # PROPOSED: term.notice while worktree.remove runs
+notice_create_failed = "Could not create {branch}: {message}"   # PROPOSED
+notice_remove_failed = "Could not remove {name}: {message}"     # PROPOSED: worktree or project refusal (timeout, caller_inside, …)
+notice_main_refused = "{worktree} is the main checkout and stays."   # PROPOSED: is_main_worktree
+notice_locked_refused = "{worktree} is locked and stays."            # PROPOSED: locked_worktree
+notice_leftover = "{path} was left behind."            # PROPOSED: leftover_path, with the reveal action
+notice_branch_not_merged = "{branch} is not merged and is kept."     # PROPOSED: branch_kept_reason not_merged
+notice_branch_default = "{branch} is the default branch and is kept."   # PROPOSED: branch_kept_reason default_branch
+notice_dismiss = "Dismiss"                             # PROPOSED: term.notice action
+reveal_windows = "Open in Explorer"                    # PROPOSED: worktree.reveal and the leftover notice on Windows (explorer.exe; WSL paths via the wslpath -w mapping)
+reveal_linux = "Open folder"                           # PROPOSED: the same on Linux (xdg-open)
 palette_new_worktree_path = "New worktree ›"   # R14; f3:280
 create_branch_row = "Create branch {name} from {base}"   # f3:281
 create_branch_from_row = "Create branch {name} from…"    # f3:282
@@ -673,7 +736,8 @@ group_remote = "Remote branches"               # R14; f3:285
 group_actions = "Actions"                      # f3:267
 group_worktrees = "Worktrees"                  # f3:275
 open_worktree_end = "Open worktree"            # f3:284, f3:301
-harness_names = ["Claude Code", "Codex", "omp", "Pi", "Shell"]   # f3:291-295; PLAN §Tab strip order differs (Shell first): CONFLICT
+harness_names = ["Shell", "Claude Code", "Codex", "omp", "Pi"]   # new-tab chooser order, approved by the user 2026-12-14 (PLAN §Tab strip); only programs on PATH are listed. f3:291-295's order belonged to the superseded f3-new-worktree-agent step
+quick_launch_actions = ["New shell tab", "New Claude Code tab", "New Codex tab", "New omp tab", "New Pi tab"]  # PROPOSED (Orca's "New <agent> tab"): palette titles of tab.new_shell … tab.new_pi (AC-TABS-25)
 tray_open = "Open zookeepr"                    # D12; f3:338
 tray_quit = "Quit"                             # D12; f3:340
 tray_quit_stop = "Quit and stop all terminals" # D12; f3:341
@@ -690,16 +754,20 @@ toast_body = "{msg}"                           # sanitized status message; the t
 toast_title_error = "{worktree} hit an error"  # accepted default (scope review; no mockup, only the blocked toast is drawn)
 toast_title_done = "{worktree} is done"        # accepted default (scope review)
 action_reset_panel_width = "Reset panel width" # PROPOSED: palette action panel.reset_width (AC-PANEL-33)
+action_reset_panel_sections = "Reset panel sections"  # PROPOSED: palette action panel.reset_sections (AC-PANEL-43)
 action_agent_skills = "Manage agent skills"    # D47 palette action (AC-PANEL-34, AC-RAIL-15); verb-first, no AC-COPY-03 exemption
 settings_actions = ["Open config", "Manage agent skills", "Open logs folder"]  # D47: rows of the palette the rail settings button opens, in order (AC-RAIL-15)
 palette_rename_tab_path = "Rename tab ›"       # PROPOSED: palette step path, by symmetry with "New worktree ›" (AC-TABS-23)
 palette_zoom_row = "Zoom: {percent} %"         # user decision 2026-12-14: one row per type.zoom step, sets the terminal zoom (AC-A11Y-09)
 palette_ui_zoom_row = "UI zoom: {percent} %"   # user decision 2026-12-14: one row per type.zoom step, sets the rail, panel and tab strip text zoom
+palette_environment_row = "Environment: {name}"  # palette chooser row per rail environment (M1.U17, D37); a `Label: value` choice row (AC-COPY-03)
 skills_statuses = ["Not installed", "Installed", "Update available", "Modified by you"]  # D47
 skills_actions = ["Install", "Update", "Remove"]  # D47; at most one per row (AC-PANEL-35)
 skills_start_env = "Start {distro} to manage skills"  # stopped environment on the Agent skills page (AC-PANEL-38)
 skills_target_claude = "Claude Code"           # D47 target ~/.claude/skills
 skills_target_agents = "Codex, Pi, omp"        # D47 target ~/.agents/skills
+skills_title = "Agent skills"              # D47 page heading (M3.U12)
+skills_about = "Lets agents run zookeepr commands: worktrees, terminals, agents."  # D47 page intro line (skills-page.html)
 fixture_accounts = ["n.okafor@fastmail.com", "mojangplsfix"]  # AC-COPY-07: the only accounts fixtures may use
 realism_forbidden = ["example.com", "alex", "lorem", "foo@", "user@"]  # PROPOSED: AC-COPY-07 placeholder-data markers
 forbidden_phrases = [                          # DESIGN-NOTES §2 tropes 8, 9, 15, 18; R15; R16; R17
@@ -710,4 +778,5 @@ forbidden_phrases = [                          # DESIGN-NOTES §2 tropes 8, 9, 1
 ]
 forbidden_characters = ["!"]                   # R17 "No exclamation marks" (status glyph "!" is a glyph, not copy)
 proper_nouns = ["zookeepr", "WSL", "Windows", "Linux", "Ubuntu", "Arch", "Claude", "Claude Code", "Codex", "Copilot", "Pi", "omp",
-                "Sonnet", "Symbols Nerd Font", "Nerd Font", "PNG", "SVG", "ConPTY", "Start", "Explorer", "Enter"]  # sentence-case check allow-list
+                "Sonnet", "Symbols Nerd Font", "Nerd Font", "PNG", "SVG", "ConPTY", "Start", "Explorer", "Enter",
+                "UI"]  # sentence-case check allow-list; "UI" (acronym) for copy.palette_ui_zoom_row, user zoom decision 2026-12-14

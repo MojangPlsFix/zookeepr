@@ -17,6 +17,8 @@ pub enum ErrorCode {
     GroupNotFound,
     TerminalNotFound,
     NotInWorktree,
+    /// `terminal.new`/`agent.spawn` with no project to place the terminal in (2026-12-14).
+    NotInProject,
     /// `hint` lists the candidates.
     Ambiguous,
     Conflict,
@@ -56,13 +58,14 @@ pub enum ErrorCode {
 
 impl ErrorCode {
     /// Every code, in PLAN order.
-    pub const ALL: [ErrorCode; 36] = [
+    pub const ALL: [ErrorCode; 37] = [
         ErrorCode::BadRequest,
         ErrorCode::ProjectNotFound,
         ErrorCode::WorktreeNotFound,
         ErrorCode::GroupNotFound,
         ErrorCode::TerminalNotFound,
         ErrorCode::NotInWorktree,
+        ErrorCode::NotInProject,
         ErrorCode::Ambiguous,
         ErrorCode::Conflict,
         ErrorCode::Busy,
@@ -96,6 +99,10 @@ impl ErrorCode {
     ];
 }
 
+/// `detail` of a `not_a_repo` for a path with no work tree (a bare repository or a `.git` directory): unlike a
+/// plain directory, it is never added as a folder project in its place.
+pub const NO_WORK_TREE: &str = "no_work_tree";
+
 /// The hint every `proto_mismatch` carries (D11, AC-PROTO-14).
 pub const PROTO_MISMATCH_HINT: &str = "run `zookeepr core restart`";
 
@@ -109,6 +116,9 @@ pub struct ErrorBody {
     /// Set with `busy` from `core.restart {if_idle:true}`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub busy: Option<Busy>,
+    /// A finer reason within `code` that clients act on (such as [`NO_WORK_TREE`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
 }
 
 impl ErrorBody {
@@ -118,7 +128,13 @@ impl ErrorBody {
             message: message.into(),
             hint: None,
             busy: None,
+            detail: None,
         }
+    }
+
+    pub fn with_detail(mut self, detail: impl Into<String>) -> ErrorBody {
+        self.detail = Some(detail.into());
+        self
     }
 
     pub fn with_hint(mut self, hint: impl Into<String>) -> ErrorBody {

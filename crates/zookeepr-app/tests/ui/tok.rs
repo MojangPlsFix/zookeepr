@@ -1,7 +1,11 @@
 //! Token rows of the root layout (M1.U3, M1.U4): the all-`bg` first frame, flat `bg` slot interiors, the shared
 //! 32 px hairline row and full-height column hairlines, single-pixel hairlines, and the chrome palette scan.
 
-use crate::harness::{Scenario, Spec, case, render::Shot};
+use crate::harness::{Scenario, Spec, case, render::Shot, spec::Rgb, ui_dir};
+
+mod overlays;
+mod scan;
+mod spacing;
 
 /// Every device pixel of the row `y` from `x0` to `x1` (exclusive) is `token`.
 fn row_is(shot: &Shot, y: u32, (x0, x1): (u32, u32), token: &str) {
@@ -126,12 +130,25 @@ fn ac_tok_01_root_chrome_uses_only_neutral_tokens() {
         "scan",
         || {
             let spec = Spec::get();
-            let neutrals: Vec<_> = spec.raw["colors"]["chrome_neutrals"]
+            let mut neutrals: Vec<_> = spec.raw["colors"]["chrome_neutrals"]
                 .as_array()
                 .expect("colors.chrome_neutrals")
                 .iter()
                 .filter_map(|name| name.as_str().map(|name| spec.color(name)))
                 .collect();
+            // The colour in effect for each visible project and group icon (base-c3: clay, slate, teal).
+            let base = std::fs::read_to_string(ui_dir().join("fixtures/base-c3.toml")).expect("base-c3");
+            let base: toml::Table = toml::from_str(&base).expect("base-c3 toml");
+            let selected = base["app"]["selected_env"].as_str().expect("selected_env");
+            let tints = ["project", "group"]
+                .iter()
+                .flat_map(|kind| base[*kind].as_array().into_iter().flatten())
+                .filter(|node| node.get("env").is_none_or(|env| env.as_str() == Some(selected)))
+                .filter_map(|node| node.get("color")?.as_str())
+                .map(|swatch| Rgb::parse(spec.raw["swatches"][swatch].as_str().expect("swatch")).expect("hex"));
+            neutrals.extend(tints);
+            // The six status colours (agent glyphs, the rail badge, a collapsed project's count).
+            neutrals.extend(spec.status.values().copied());
             // The terminal's grid shows the program's colours; the chrome is everything around it.
             for id in ["c3-main", "c3-collapsed"] {
                 Scenario::new(id).render().scan_region(None, &neutrals, &["term"]);

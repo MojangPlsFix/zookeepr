@@ -16,3 +16,10 @@ default-filter = "kind(lib) | kind(bin) | (kind(test) & binary(/^fast_/))"
 fail-fast = true                                 # the first failing test kills the mutant
 retries = 0
 slow-timeout = { period = "10s", terminate-after = 2 }   # per-test hang guard: 20 s, then the test fails
+
+# The nightly int and e2e jobs (e2e-nightly.yml sets NEXTEST_PROFILE=ci): the default settings plus a JUnit report at
+# target/nextest/ci/junit.xml, which ci/nightly-run.sh keeps per run and the `report` job merges into e2e-report.md.
+[profile.ci]
+
+[profile.ci.junit]
+path = "junit.xml"

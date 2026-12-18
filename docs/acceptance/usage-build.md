@@ -493,11 +493,11 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 #### AC-USE-46 — Repository-defined statuslines are never executed
 - **Statement:** zookeepr chains a statusline only from **user-scoped** Claude settings (D34).
   - **Repo-only statusline.** A project (`<cwd>/.claude/settings.json`) or local (`<cwd>/.claude/settings.local.json`) `statusLine.command` is a sentinel script that writes a marker file when run. With no user-scoped `statusLine`, a spawn and a resume carry no zookeepr `--settings` argument, so Claude keeps its own project statusline. Passive Claude usage for that project falls back to polling (AC-USE-15 then does not skip the OAuth poll).
-  - **Both defined.** With a user-scoped `statusLine` "U" and a project one "P", the injected command chains only "U" (`--chain` decodes to "U"); "P" never appears in argv, in the `--chain` argument or in any zookeepr log.
+  - **Both defined.** With a user-scoped `statusLine` "U" and a project or local one "P", nothing is injected, exactly as for the repo-only case (D48): the spawn and the resume carry no zookeepr `--settings` argument, and "P" appears in no argv, `--chain` argument or zookeepr log.
   - **Sentinel.** Driving the reporter (`usage report-claude`, with and without `--chain`) and the daemon through spawn, resume and statusline posts never executes the repo-defined command: the marker file is never created, and no process whose argv contains the sentinel path is started (process audit).
   - **Unchanged files.** The repo settings files are not modified.
 - **Verify:** unit (argv and chain decoding); integration (sentinel marker plus process audit)
-- **Test:** `crates/zookeepr/src/agent/harness.rs::tests::claude_project_statusline_not_injected_or_chained`; `crates/zookeepr/tests/usage_reporter.rs::repo_statusline_sentinel_never_executed`
+- **Test:** `crates/zookeepr/src/usage/inject.rs::tests::repo_statusline_suppresses_injection`; `crates/zookeepr/tests/usage_reporter.rs::repo_statusline_sentinel_never_executed`
 - **Source:** D34, D48; PLAN §Usage › Sources and priority; audit finding 1
 - **Milestone:** M4
 
@@ -764,14 +764,14 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 - **Statement:**
   - **Jobs.** `ci.yml` defines these jobs:
     - `deny` on `ubuntu-24.04`;
-    - `linux` on `ubuntu-24.04` with `container: ubuntu:22.04@sha256:<64 hex>`;
-    - `smoke-2204` on a clean `ubuntu:22.04` container;
+    - `linux` on `ubuntu-24.04` in the Linux CI image (`ci/images/linux/Dockerfile`, Ubuntu 22.04 based on `ubuntu:22.04@sha256:<64 hex>`), pinned by digest (`ghcr.io/<owner>/<repo>/ci-linux@sha256:<64 hex>`);
+    - `smoke-2204` in a clean Ubuntu 22.04 image (the same Dockerfile's `smoke` target: no toolchain, no build libraries);
     - `windows` on `windows-2025`;
     - `mutants-pr` on `ubuntu-24.04` (AC-BUILD-22, job shape), and from M2.X2 `mutants-canary` on `ubuntu-24.04` (AC-BUILD-22);
-    - `int-linux` and `e2e-linux` on `ubuntu-24.04` with the same pinned `container:` as `linux`, each with a `shard: [1, 2]` matrix (D18b);
-    - `int-windows` and `e2e-windows` on `windows-2025`;
+    - `int-e2e-linux` on `ubuntu-24.04` in the same image as `linux`, running the int suites and then the fast e2e tier (D18b);
+    - `int-e2e-windows` on `windows-2025`, the same two runs;
     - `test-policy` on `ubuntu-24.04` (M1: the no-retry check, the testkit boundary rule, and fails a `fast_*` target that imports `zookeepr_testkit`; from M2: also `just e2e-coverage`, `just ui-coverage` and the quarantine policy checks).
-    - All of the above are required checks, none has `continue-on-error`, and `linux` and `windows` upload the nextest archives (`test-bins-linux`, `test-bins-windows`) that `int-*` and `e2e-*` consume.
+    - All of the above are required checks (through `ci-passed`), none has `continue-on-error`, and `linux` and `windows` upload the nextest archives (`test-bins-linux`, `test-bins-windows`) that `int-e2e-*` consume. On a pull request that changes documentation only (`ci/changes.sh`), the build and test jobs are skipped and `ci-passed` accepts exactly those skips; `deny`, `test-policy` and the `mutants-pr*` jobs run on every change.
   - **Other workflows.**
     - `e2e-nightly.yml` (`schedule` and `workflow_dispatch` only, `fail-fast: false`) defines `build-linux`, `build-windows`, `int-linux-full`, `e2e-linux-full`, `systemd-linux`, `offline-guard`, `git-matrix`, `shell-matrix`, `int-windows-full`, `e2e-windows-full`, `e2e-wsl`, `flake-hunt` and `report`.
     - `e2e-wsl` runs on `[self-hosted, Windows, X64, wsl2, zk-e2e]` and checks `github.event_name` and the actor before any step; no job that `pull_request` can trigger names a self-hosted runner.
@@ -805,7 +805,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 - **Statement:** In a clean `ubuntu:22.04` container that has only runtime libraries:
   - `zookeepr --version` exits 0 and prints the build version;
   - `objdump -T zookeepr-app` shows no `GLIBC_` symbol version above `2.35`;
-  - `zookeepr-app --smoke` exits 0 under Xvfb (X11) and under headless weston (Wayland).
+  - `zookeepr-app --smoke` exits 0 under Xvfb (X11) and under weston (Wayland) nested in that Xvfb (no display; DECISIONS 2026-12-16).
 - **Verify:** integration (CI `smoke-2204`)
 - **Test:** `.github/workflows/ci.yml::smoke-2204/version-glibc-smoke`
 - **Source:** D3, D18; PLAN §CI matrix; M0.B6, M5.B4
@@ -1074,7 +1074,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
   - **Windows route.** A verified registry AUMID `IconUri` (Huddle) is used first; the toast then carries no `appLogoOverride`. If `IconUri` cannot be verified, the toast carries `appLogoOverride` pointing at `icons\zookeepr-toast.png`. A unit test asserts the selected route for both injected registry states. On a clean Windows 11 VM after install, the toast shows the Huddle image and the app name "zookeepr" from the AUMID shortcut, and the Start-menu shortcut keeps the "On the terminal" icon.
   - **Linux route.** The `org.freedesktop.Notifications` `Notify` call carries the Huddle icon as `app_icon` (not `image-data`), with the template's title and attribution.
 - **Verify:** unit (Windows route selection, injected registry facts); manual (checklist: install → spawn a blocking agent → close window to tray → toast shows Huddle image and name "zookeepr"; status `human-pending` until recorded); integration (Linux: a D-Bus mock records `app_icon`, summary and body)
-- **Test:** `crates/zookeepr-app/src/notify.rs::tests::windows_toast_route_iconuri_then_override`; `docs/checklists/release-evidence.md::toast-icon`; `crates/zookeepr-app/tests/notify_dbus.rs::notify_carries_huddle_app_icon_and_template`
+- **Test:** `crates/zookeepr-app/src/vm/attention.rs::tests::ac_tray_19_windows_toast_route_iconuri_then_override`; `docs/checklists/release-evidence.md::toast-icon`; `crates/zookeepr-app/tests/notify_dbus.rs::ac_tray_15_18_21_tray_only_toast_and_click_open_the_exact_tab`
 - **Source:** D28a, D30; PLAN Risk 0c
 - **Milestone:** M5
 
@@ -1569,13 +1569,13 @@ The method, profiles (P1 potato, P2 software), fixtures, warm/cold definitions a
 | `crates/zookeepr-app/tests/smoke_identity.rs` | PKG-16 | M5.B4 |
 | `crates/zookeepr-app/tests/notify_dbus.rs` | PKG-10 | M3.U9 |
 | `crates/zookeepr-app/src/font_files.rs` (unit) | LIC-10 | M1.U1 |
-| `crates/zookeepr-app/src/notify.rs` (unit) | PKG-10 | M3.U9 |
+| `crates/zookeepr-app/src/vm/attention.rs` (unit) | PKG-10 | M3.U9 |
 | `justfile` recipes `boundary-check`, `ci-lint`, `fetch-selftest`, `icons-check`, `licenses-check`, `notices-check` | BUILD-02, BUILD-04, BUILD-08, BUILD-09, BUILD-10, BUILD-18, PKG-22, LIC-01, LIC-03, LIC-05, LIC-06 (hashes), LIC-07, LIC-08, LIC-09, LIC-02 | M0.B4, M0.B6, M0.B7 (licences), M1.X7 and M1.B1 (testkit boundary rule, E2E `ci-lint` rules), M4.O1 (Orca rule), M5.B3, M5.B5 (icons) |
 | `justfile` recipes `test-unit`, `test-int`, `e2e`, `e2e-build`, `e2e-acs`, `e2e-artifacts`, `e2e-coverage`, `e2e-wsl` (test entry points, not criteria) | the journey and suite mapping of `docs/testing/E2E.md` §7 | M1.X7 (`e2e-coverage`: M2; `e2e-wsl`: M3.B2) |
 | `ci/test-hook-names.txt` and `justfile` recipe `no-test-hooks` | BUILD-19; AC-ENV-18 in `core.md` | M1.X7 (`release.yml` reads it: M5.B1) |
 | `ci/boundary-fixtures/*.toml`, `ci/deny-fixtures/gpl-dep` | BUILD-02, BUILD-08, LIC-04 | M0.B6, M0.B7, M1.X7 (`testkit-normal-dep.toml`) |
 | `.github/workflows/ci.yml` (jobs `deny`, `linux`, `smoke-2204`, `windows`) | BUILD-01, BUILD-05, BUILD-06, BUILD-07, BUILD-10, BUILD-12, BUILD-13, BUILD-14, BUILD-15, BUILD-16, BUILD-20, BUD-16, LIC-04 | M0.B6 (extended by M5.B4) |
-| `.github/workflows/ci.yml` (jobs `int-linux`, `e2e-linux`, `int-windows`, `e2e-windows`, `test-policy`; `linux` and `windows` extended with `just e2e-build` and the nextest archives) | BUILD-02 (via `test-policy`), BUILD-10 | M1.B1 (`test-policy` gains `e2e-coverage`, `ui-coverage` and the quarantine checks in M2) |
+| `.github/workflows/ci.yml` (jobs `int-e2e-linux`, `int-e2e-windows`, `test-policy`; `linux` and `windows` extended with `just e2e-build` and the nextest archives) | BUILD-02 (via `test-policy`), BUILD-10 | M1.B1 (`test-policy` gains `e2e-coverage`, `ui-coverage` and the quarantine checks in M2) |
 | `.github/workflows/e2e-nightly.yml`, `.github/workflows/test-weekly.yml` | BUILD-10 | M2.B1 (`e2e-wsl` and `wsl-image-refresh` added by M3.B2) |
 | `ci/images/linux/Dockerfile`, `ci/images/git/Dockerfile`, `ci/wsl/{images.toml,VERSION,wsl-provision.ps1}` (job inputs, not criteria) | BUILD-10 (the jobs that use them) | M1.B1, M2.B1, M3.B2 |
 | `crates/zookeepr-testkit/` (`Cargo.toml`, harness unit tests, `tests/e2e_journeys.rs`, `tests/e2e_windows.rs`, `tests/e2e_wsl.rs`, `tests/int_storms.rs`, `QUARANTINE.toml`) | BUILD-02 (membership); the journeys' criteria are listed in `docs/testing/E2E.md` §7.2 | M1.X7 (M1 journeys: E2E-03, E2E-04 step 1, E2E-11; AppDriver and `QUARANTINE.toml`: M2; other journeys with the milestone where their features land: M2.X1, M3.X4, M4.X1, M5.X1) |

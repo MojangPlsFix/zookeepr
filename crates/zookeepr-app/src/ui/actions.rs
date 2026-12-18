@@ -5,17 +5,15 @@
 //! jump to most urgent, clear status, send next chord, worktree prune, MRU tab switching) have no entry.
 //! Chords come from the [`Keymap`], never from this table, so `[keys]` rebinding moves palette hints too.
 //!
-//! Every entry names the milestone that delivers it (ROADMAP, ACCEPTANCE `Milestone`). The palettes list only the
-//! actions of [`BUILT`] and earlier, so a later milestone's action (worktrees are M2) is never offered before it
-//! works; the keymap keeps every id, so `[keys]` stays valid across milestones.
+//! A palette lists an action exactly when its host can run it (`RootView::handles`): the list functions take that
+//! predicate, so an action appears once its handler lands and a dead row never ships. The keymap keeps every id,
+//! so `[keys]` stays valid before an action is handled.
 
-use std::borrow::Cow;
-
-use gpui::Keystroke;
+use gpui::{App, Keystroke, Modifiers};
 
 use crate::vm::{
     env_chooser::Chooser,
-    keymap::{Chord, Key, Keymap},
+    keymap::{Chord, Key, KeyLayout, Keymap, POSITIONAL},
     metrics::ZoomPick,
     palette::PaletteItem,
 };
@@ -33,18 +31,6 @@ pub enum Ctx {
     Palette,
 }
 
-/// A ROADMAP milestone.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Milestone {
-    M1,
-    M2,
-    M3,
-    M4,
-}
-
-/// The last milestone this build delivers: the palettes list its actions and earlier ones.
-pub const BUILT: Milestone = Milestone::M1;
-
 /// One registry entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ActionDef {
@@ -52,72 +38,83 @@ pub struct ActionDef {
     /// Palette row title (sentence case, R17).
     pub title: &'static str,
     pub ctx: Ctx,
-    /// The milestone that delivers the action.
-    pub since: Milestone,
 }
 
-impl ActionDef {
-    /// Whether this build delivers the action, so a palette may list it.
-    pub fn available(&self) -> bool {
-        self.since <= BUILT
-    }
+const fn def(id: &'static str, title: &'static str, ctx: Ctx) -> ActionDef {
+    ActionDef { id, title, ctx }
 }
-
-const fn def(id: &'static str, title: &'static str, ctx: Ctx, since: Milestone) -> ActionDef {
-    ActionDef { id, title, ctx, since }
-}
-
-use Milestone::{M1, M2, M3, M4};
 
 /// Opens the palette; the only action the palette does not list.
 pub const PALETTE_OPEN: &str = "palette.open";
 
+/// Quick launch of a shell tab (`Ctrl+Shift+1`).
+pub const TAB_NEW_SHELL: &str = "tab.new_shell";
+
 /// Every action, in palette order (ties of the scorer keep this order).
 ///
-/// Milestones: tabs, panel, zoom, config and quit (M1.U13, U14, U19, U20, U25), Add project (M1.U22); worktrees,
-/// groups, project editing, reordering, filter and Go to project (M2.U1–U5); Go to session, the Agents list and
-/// the skills page (M3); usage (M4).
+/// The palettes list an entry once its host handles it: tabs, panel, zoom, config and quit (M1), worktrees, groups,
+/// project editing, reordering, filter and Go to project (M2.U1–U5), Go to session, the Agents list, agent tabs and
+/// the skills page (M3), usage (M4).
 pub const ACTIONS: &[ActionDef] = &[
-    def(PALETTE_OPEN, "Command palette", Ctx::Global, M1),
-    def("tab.new", "New tab…", Ctx::Palette, M1),
-    def("tab.close", "Close tab", Ctx::Terminal, M1),
-    def("tab.next", "Next tab", Ctx::Global, M1),
-    def("tab.prev", "Previous tab", Ctx::Global, M1),
-    def("tab.rename", "Rename tab…", Ctx::Palette, M1),
-    def("tab.move_left", "Move tab left", Ctx::Terminal, M1),
-    def("tab.move_right", "Move tab right", Ctx::Terminal, M1),
-    def("worktree.create", "New worktree…", Ctx::Palette, M2),
-    def("worktree.next", "Next worktree", Ctx::Global, M2),
-    def("worktree.prev", "Previous worktree", Ctx::Global, M2),
-    def("worktree.rename", "Rename worktree…", Ctx::List, M2),
-    def("worktree.move", "Move worktree to group…", Ctx::Palette, M2),
-    def("worktree.remove", "Remove worktree…", Ctx::List, M2),
-    def("project.add", "Add project…", Ctx::Palette, M1),
-    def("project.goto", "Go to project…", Ctx::Palette, M2),
-    def("project.rename", "Edit project…", Ctx::List, M2),
-    def("project.remove", "Remove project…", Ctx::List, M2),
-    def("group.create", "New group…", Ctx::List, M2),
-    def("session.goto", "Go to session…", Ctx::Palette, M3),
-    def("panel.search", "Filter projects", Ctx::Global, M2),
-    def("sidebar.focus", "Focus projects", Ctx::Global, M2),
-    def("agents.focus", "Focus agents", Ctx::Global, M3),
-    def("sidebar.toggle", "Toggle panel", Ctx::Global, M1),
-    def("panel.reset_width", "Reset panel width", Ctx::Global, M1),
-    def("project.move_up", "Move project up", Ctx::List, M2),
-    def("project.move_down", "Move project down", Ctx::List, M2),
-    def("worktree.move_up", "Move worktree up", Ctx::List, M2),
-    def("worktree.move_down", "Move worktree down", Ctx::List, M2),
-    def("edit.copy", "Copy", Ctx::Terminal, M1),
-    def("edit.paste", "Paste", Ctx::Terminal, M1),
-    def("zoom.in", "Zoom in", Ctx::Global, M1),
-    def("zoom.out", "Zoom out", Ctx::Global, M1),
-    def("zoom.reset", "Reset zoom", Ctx::Global, M1),
-    def("usage.refresh", "Refresh usage", Ctx::Global, M4),
-    def("config.open", "Open config", Ctx::Global, M1),
-    def("config.reload", "Reload config", Ctx::Global, M1),
-    def("skills.open", "Manage agent skills", Ctx::Global, M3),
-    def("logs.open", "Open logs folder", Ctx::Global, M1),
-    def("core.stop", "Quit and stop all terminals", Ctx::Global, M1),
+    def(PALETTE_OPEN, "Command palette", Ctx::Global),
+    def("tab.new", "New tab…", Ctx::Palette),
+    // Quick launch (user decision 2026-12-14): the shell needs nothing more; the agents start with M3.
+    def(TAB_NEW_SHELL, "New shell tab", Ctx::Global),
+    def("tab.new_claude", "New Claude Code tab", Ctx::Global),
+    def("tab.new_codex", "New Codex tab", Ctx::Global),
+    def("tab.new_omp", "New omp tab", Ctx::Global),
+    def("tab.new_pi", "New Pi tab", Ctx::Global),
+    def("tab.close", "Close tab", Ctx::Terminal),
+    def("tab.next", "Next tab", Ctx::Global),
+    def("tab.prev", "Previous tab", Ctx::Global),
+    def("tab.rename", "Rename tab…", Ctx::Palette),
+    def("tab.move_left", "Move tab left", Ctx::Terminal),
+    def("tab.move_right", "Move tab right", Ctx::Terminal),
+    def("worktree.create", "New worktree…", Ctx::Palette),
+    def("worktree.next", "Next worktree", Ctx::Global),
+    def("worktree.prev", "Previous worktree", Ctx::Global),
+    def("worktree.rename", "Rename worktree…", Ctx::List),
+    def("worktree.move", "Move worktree to group…", Ctx::Palette),
+    def("worktree.remove", "Remove worktree…", Ctx::List),
+    def(
+        "worktree.reveal",
+        if cfg!(windows) {
+            crate::vm::remove::REVEAL_WINDOWS
+        } else {
+            crate::vm::remove::REVEAL_LINUX
+        },
+        Ctx::List,
+    ),
+    def("project.add", "Add project…", Ctx::Palette),
+    def("project.goto", "Go to project…", Ctx::Palette),
+    def("project.rename", "Edit project…", Ctx::List),
+    def("project.remove", "Remove project…", Ctx::List),
+    def("group.create", "New group…", Ctx::List),
+    def("group.rename", "Edit group…", Ctx::List),
+    def("group.remove", "Remove group", Ctx::List),
+    def("session.goto", "Go to session…", Ctx::Palette),
+    def("agent.next_blocked", "Next blocked agent", Ctx::Global),
+    def("panel.search", "Filter projects", Ctx::Global),
+    def("sidebar.focus", "Focus projects", Ctx::Global),
+    def("agents.focus", "Focus agents", Ctx::Global),
+    def("sidebar.toggle", "Toggle panel", Ctx::Global),
+    def("panel.reset_width", "Reset panel width", Ctx::Global),
+    def("panel.reset_sections", "Reset panel sections", Ctx::Global),
+    def("project.move_up", "Move project up", Ctx::List),
+    def("project.move_down", "Move project down", Ctx::List),
+    def("worktree.move_up", "Move worktree up", Ctx::List),
+    def("worktree.move_down", "Move worktree down", Ctx::List),
+    def("edit.copy", "Copy", Ctx::Terminal),
+    def("edit.paste", "Paste", Ctx::Terminal),
+    def("zoom.in", "Zoom in", Ctx::Global),
+    def("zoom.out", "Zoom out", Ctx::Global),
+    def("zoom.reset", "Reset zoom", Ctx::Global),
+    def("usage.refresh", "Reload usage", Ctx::Global),
+    def("config.open", "Open config", Ctx::Global),
+    def("config.reload", "Reload config", Ctx::Global),
+    def("skills.open", "Manage agent skills", Ctx::Global),
+    def("logs.open", "Open logs folder", Ctx::Global),
+    def("core.stop", "Quit and stop all terminals", Ctx::Global),
 ];
 
 /// The rows of the settings palette the rail settings button opens, in order (AC-RAIL-15, D47).
@@ -134,48 +131,53 @@ pub fn ids() -> impl Iterator<Item = &'static str> {
 }
 
 fn item(action: &'static ActionDef, keymap: &Keymap) -> PaletteItem {
-    PaletteItem {
-        id: action.id,
-        title: Cow::Borrowed(action.title),
-        chord: keymap.chord_for(action.id),
-    }
+    PaletteItem::new(action.id, action.title).chord(keymap.chord_for(action.id))
 }
 
-/// The `Ctrl+Shift+P` rows: every [available](ActionDef::available) action except `palette.open`, with chords
-/// from `keymap`, then the zoom lists (`Zoom: N %` for the terminal, `UI zoom: N %` for the chrome; the user's
-/// 2026-12-14 decision).
-pub fn command_items(keymap: &Keymap) -> Vec<PaletteItem> {
+/// The `Ctrl+Shift+P` rows: every action `handles` accepts except `palette.open`, with chords from `keymap`, then
+/// the zoom lists it accepts (`Zoom: N %` for the terminal, `UI zoom: N %` for the chrome; the user's 2026-12-14
+/// decision).
+pub fn command_items(keymap: &Keymap, handles: &dyn Fn(&str) -> bool) -> Vec<PaletteItem> {
     ACTIONS
         .iter()
-        .filter(|a| a.id != PALETTE_OPEN && a.available())
+        .filter(|a| a.id != PALETTE_OPEN && handles(a.id))
         .map(|a| item(a, keymap))
-        .chain(ZoomPick::all().map(|pick| PaletteItem {
-            id: pick.id(),
-            title: Cow::Owned(pick.title()),
-            chord: None,
-        }))
+        .chain(
+            ZoomPick::all()
+                .filter(|pick| handles(pick.id()))
+                .map(|pick| PaletteItem::new(pick.id(), pick.title())),
+        )
         .collect()
 }
 
 /// The `Ctrl+Shift+P` rows with one `Environment: <name>` row per environment after the actions (M1.U17).
 /// `chooser` resolves the chosen row's id.
-pub fn command_items_with_envs(keymap: &Keymap, chooser: &Chooser) -> Vec<PaletteItem> {
-    let mut items = command_items(keymap);
+pub fn command_items_with_envs(keymap: &Keymap, chooser: &Chooser, handles: &dyn Fn(&str) -> bool) -> Vec<PaletteItem> {
+    let mut items = command_items(keymap, handles);
     items.extend(chooser.items());
     items
 }
 
-/// The settings palette rows that this build delivers (AC-RAIL-15: `Manage agent skills` joins in M3).
-pub fn settings_items(keymap: &Keymap) -> Vec<PaletteItem> {
-    SETTINGS
+/// The rows of `ids` that `handles` accepts, in registry order, with chords from `keymap` (a tree row's `⋯`).
+pub fn listed_items(ids: &[&str], keymap: &Keymap, handles: &dyn Fn(&str) -> bool) -> Vec<PaletteItem> {
+    ACTIONS
         .iter()
-        .filter_map(|id| find(id))
-        .filter(|a| a.available())
+        .filter(|a| ids.contains(&a.id) && handles(a.id))
         .map(|a| item(a, keymap))
         .collect()
 }
 
-/// A GPUI keystroke as a keymap chord; `None` when it carries the platform or function modifier.
+/// The settings palette rows `handles` accepts, in order (AC-RAIL-15: `Manage agent skills` joins with its page).
+pub fn settings_items(keymap: &Keymap, handles: &dyn Fn(&str) -> bool) -> Vec<PaletteItem> {
+    SETTINGS
+        .iter()
+        .filter(|id| handles(id))
+        .filter_map(|id| find(id))
+        .map(|a| item(a, keymap))
+        .collect()
+}
+
+/// A GPUI keystroke as a keymap chord, as it arrived; `None` when it carries the platform or function modifier.
 pub fn chord_from_keystroke(keystroke: &Keystroke) -> Option<Chord> {
     let m = keystroke.modifiers;
     if m.platform || m.function {
@@ -185,8 +187,28 @@ pub fn chord_from_keystroke(keystroke: &Keystroke) -> Option<Chord> {
         ctrl: m.control,
         shift: m.shift,
         alt: m.alt,
-        key: Key::parse(&keystroke.key)?,
+        key: Key::from_platform(&keystroke.key, keystroke.key_char.as_deref())?,
     })
+}
+
+/// How `Ctrl+Shift+` each US digit and punctuation key arrives, `arrival` giving the keystroke a US one arrives as
+/// (PLAN §Keybindings, layout rule).
+pub fn key_layout(arrival: impl Fn(Keystroke) -> Keystroke) -> KeyLayout {
+    KeyLayout::new(POSITIONAL.iter().filter_map(|&key| {
+        let written = Keystroke {
+            modifiers: Modifiers::control_shift(),
+            key: key.to_string(),
+            key_char: None,
+        };
+        Some((key, chord_from_keystroke(&arrival(written))?))
+    }))
+}
+
+/// The active keyboard layout's [`key_layout`], from the platform's keyboard mapper (the vendored mappers map a US
+/// keystroke to the key at its place, `use_key_equivalents`).
+pub fn platform_key_layout(cx: &App) -> KeyLayout {
+    let mapper = cx.keyboard_mapper();
+    key_layout(|written| mapper.map_key_equivalent(written, true).inner().clone())
 }
 
 #[cfg(test)]
@@ -207,7 +229,9 @@ mod tests {
             ("Edit project…", "project.rename"),
             ("Remove project…", "project.remove"),
             ("New group…", "group.create"),
-            ("Refresh usage", "usage.refresh"),
+            ("Edit group…", "group.rename"),
+            ("Remove group", "group.remove"),
+            ("Reload usage", "usage.refresh"),
             ("Quit and stop all terminals", "core.stop"),
         ] {
             assert_eq!(ACTIONS.iter().find(|a| a.title == title).map(|a| a.id), Some(method));
@@ -233,7 +257,7 @@ mod tests {
             keymap.chord_for("core.stop").is_none(),
             "quit-and-stop has no default chord"
         );
-        assert!(command_items(&keymap).iter().any(|i| i.id == "core.stop"));
+        assert!(command_items(&keymap, &|_| true).iter().any(|i| i.id == "core.stop"));
     }
 
     #[test]
@@ -245,6 +269,7 @@ mod tests {
             distros: vec![Distro {
                 name: "Arch".into(),
                 state: EnvState::Stopped,
+                guid: None,
             }],
             hidden: Vec::new(),
             order: Vec::new(),
@@ -255,57 +280,65 @@ mod tests {
         })
         .envs;
         let keymap = Keymap::defaults();
-        let items = command_items_with_envs(&keymap, &Chooser::new(&envs));
-        let plain = command_items(&keymap).len();
+        let items = command_items_with_envs(&keymap, &Chooser::new(&envs), &|_| true);
+        let plain = command_items(&keymap, &|_| true).len();
         let titles: Vec<_> = items[plain..].iter().map(|i| i.title.to_string()).collect();
         assert_eq!(titles, ["Environment: Windows", "Environment: Arch"]);
-        assert_eq!(items[..plain], command_items(&keymap)[..]);
+        assert_eq!(items[..plain], command_items(&keymap, &|_| true)[..]);
     }
 
     #[test]
-    fn palettes_list_only_the_built_milestones_actions() {
+    fn palettes_list_exactly_the_handled_actions() {
         let keymap = Keymap::defaults();
-        let ids: Vec<&str> = command_items(&keymap).iter().map(|i| i.id).collect();
-        for a in ACTIONS.iter().filter(|a| a.id != PALETTE_OPEN) {
-            assert_eq!(ids.contains(&a.id), a.since <= BUILT, "{} ({:?})", a.id, a.since);
-        }
-        // Worktrees are M2: M1 offers no worktree action, reorder included.
-        assert_eq!(BUILT, Milestone::M1);
-        assert!(ids.iter().all(|id| !id.starts_with("worktree.")), "{ids:?}");
-        for id in [
+        let handled = [
             "project.add",
-            "tab.new",
-            "sidebar.toggle",
-            "panel.reset_width",
-            "config.open",
+            "worktree.create",
             "core.stop",
-        ] {
-            assert!(ids.contains(&id), "{id}");
-        }
-        for id in [
-            "project.move_up",
-            "session.goto",
-            "skills.open",
-            "usage.refresh",
-            "group.create",
-        ] {
-            assert!(!ids.contains(&id), "{id}");
-        }
-        assert!(Milestone::M1 < Milestone::M2 && Milestone::M3 < Milestone::M4);
-        // The settings palette keeps its order and drops the M3 skills page.
-        let settings: Vec<&str> = settings_items(&keymap).iter().map(|i| i.id).collect();
-        assert_eq!(settings, ["config.open", "logs.open"]);
+            "palette.open",
+            "logs.open",
+            "zoom.ui.125",
+        ];
+        let handles = |id: &str| handled.contains(&id);
+        let ids: Vec<String> = command_items(&keymap, &handles)
+            .iter()
+            .map(|i| i.id.to_string())
+            .collect();
+        // Registry order, `palette.open` never listed, zoom rows after the actions.
+        assert_eq!(
+            ids,
+            [
+                "worktree.create",
+                "project.add",
+                "logs.open",
+                "core.stop",
+                "zoom.ui.125"
+            ]
+        );
+        let all = command_items(&keymap, &|_| true);
+        assert_eq!(all.len(), ACTIONS.len() - 1 + 26);
+        assert!(command_items(&keymap, &|_| false).is_empty());
+        // The settings palette keeps its order and lists only what is handled.
+        let settings: Vec<String> = settings_items(&keymap, &handles)
+            .iter()
+            .map(|i| i.id.to_string())
+            .collect();
+        assert_eq!(settings, ["logs.open"]);
+        let settings: Vec<String> = settings_items(&keymap, &|_| true)
+            .iter()
+            .map(|i| i.id.to_string())
+            .collect();
+        assert_eq!(settings, ["config.open", "skills.open", "logs.open"]);
     }
 
     #[test]
     fn zoom_rows_follow_the_actions() {
         let keymap = Keymap::defaults();
-        let items = command_items(&keymap);
-        let actions = ACTIONS.iter().filter(|a| a.id != PALETTE_OPEN && a.available()).count();
+        let items = command_items(&keymap, &|_| true);
+        let actions = ACTIONS.len() - 1;
         let zoom = &items[actions..];
         assert_eq!(zoom.len(), 26);
         let row = zoom.iter().find(|i| i.title == "Zoom: 90 %").expect("Zoom: 90 %");
-        assert_eq!((row.id, row.chord), ("zoom.terminal.90", None));
+        assert_eq!((row.id.as_ref(), row.chord), ("zoom.terminal.90", None));
         let row = zoom
             .iter()
             .find(|i| i.title == "UI zoom: 125 %")

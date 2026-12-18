@@ -122,6 +122,15 @@ impl DisplayConnection {
         )
     }
 
+    /// zookeepr patch: the keyboard mapper of the connection's active layout.
+    pub(crate) fn keyboard_mapper(&self) -> Rc<dyn gpui::PlatformKeyboardMapper> {
+        dispatch!(
+            self,
+            connection => connection.keyboard_mapper(),
+            headless => Rc::new(gpui::DummyKeyboardMapper)
+        )
+    }
+
     pub(crate) fn displays(&self) -> Vec<Rc<dyn PlatformDisplay>> {
         dispatch!(self, connection => connection.displays(), headless(connection) => connection.displays())
     }

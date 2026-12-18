@@ -21,7 +21,7 @@ Rules for contributors and coding agents working on zookeepr.
   `zookeepr core connect`. `src/vm/` imports no `gpui`; `src/ui/` is rendering only.
 - `zookeepr-testkit`: test-only (`publish = false`). Only ever a `[dev-dependencies]` entry; drives the binaries,
   never their crates.
-- `unsafe` is denied workspace-wide except in `ghostty-vt-sys`, `zookeepr-vt` and the platform-syscall modules of `zookeepr` (`src/pty/unix.rs`, `src/pty/windows.rs`, `src/store/sys.rs`, `src/ipc/platform/**`) of `zookeepr-app` (`src/wsl_sys.rs`, `src/win_job.rs`, `src/tray_sys/**`) and the test-only Windows console probe in `zookeepr-testkit` (`src/probe/windows.rs`), which opt in with a module-level `#![allow(unsafe_code)]`. Every `unsafe` block carries a `// SAFETY:` comment; deciding code never contains `unsafe`.
+- `unsafe` is denied workspace-wide except in `ghostty-vt-sys`, `zookeepr-vt` and the platform-syscall modules of `zookeepr` (`src/pty/unix.rs`, `src/pty/windows.rs`, `src/pty/windows/**`, `src/ipc/platform/**`) of `zookeepr-app` (`src/wsl_sys.rs`, `src/win_job.rs`, `src/tray_sys/**`, `src/motion_sys.rs`) and the test-only Windows console probe and process/pipe module in `zookeepr-testkit` (`src/probe/windows.rs`, `src/sys_windows.rs`, `src/sys_windows/**`), which opt in with a module-level `#![allow(unsafe_code)]`. Every `unsafe` block carries a `// SAFETY:` comment; deciding code never contains `unsafe`.
 
 ## Code rules
 
@@ -29,7 +29,7 @@ Rules for contributors and coding agents working on zookeepr.
 - Deciding code is separate from IO: pure functions/state machines decide, thin shells perform the IO.
 - Platform code is isolated: `#[cfg]` platform code lives only in `zookeepr/src/pty/` and
   `zookeepr/src/ipc/platform/` (and other `platform/` modules). Thin syscall wrappers are named `sys_*`.
-- No abstraction before a second caller. Keep files under 32 KB.
+- No abstraction before a second caller. Keep files under 32 KB (`just lint` runs `ci/file-size-check.py`; files in `ci/file-size-allow.txt` may only shrink).
 - No new dependency without a stated reason (`docs/research/architecture.md` §12); `cargo-deny` must stay green.
 - Copied Herdr files carry a "Derived from herdr-… <path>, Apache-2.0; modified" header (D19).
 - Record user-visible changes in `CHANGELOG.md` (Keep a Changelog).
@@ -39,6 +39,8 @@ Rules for contributors and coding agents working on zookeepr.
 - Every test runs under an isolated `ZOOKEEPR_HOME`, with no real harness homes, credentials or network, and no sleep
   over 100 ms (use an injected clock).
 - Never run a bare dev `zookeepr` against your real home; use `just dev` (`ZOOKEEPR_HOME=$PWD/.dev-home`).
+- Before a push, run what the change touches: `just test-affected` (ci/affected.sh maps changed files to suites,
+  journeys and the UI suite, and says when Windows-specific code needs a native run). CI runs everything.
 - Test tiers (`docs/testing/E2E.md` §6): unit tests and `fast_*` targets (`just test-unit`), integration suites
   (`just test-int <area>`), e2e journeys (`just e2e <id>`, `just e2e --tier fast`, `just e2e-coverage`), and the UI
   pixel suite (`just ui-test`, `just ui-report`).
@@ -46,6 +48,38 @@ Rules for contributors and coding agents working on zookeepr.
   A value only changes when its decision changes in `DECISIONS.md`, in the same commit.
 - Fix a failing journey at its cause, never with a longer deadline, a retry, a sleep over 100 ms, `#[ignore]` or a
   quarantine entry.
+
+## Disk
+
+- Build output is the disk cost; a Windows debug target of this workspace is tens of GB. Keep at most one Windows
+  clone per agent, named `C:\dev\zk-<agent>` (`WIN_CLONE`/`WIN_BARE`), and delete it when the task ends.
+- Parallel agents each get a worktree slot (`ci/agent.sh new|env|done s1…s12`): their own checkout and `target/`, so
+  no agent builds a peer's half-written edit or waits on another build's cargo lock. Dependencies come from the shared
+  sccache, `CARGO_BUILD_JOBS`/`NEXTEST_TEST_THREADS` keep the machine responsive, and the agent commits to
+  `agent/<slot>` (never pushes); the orchestrator merges and runs `ci/agent.sh done <slot>`. File tools (read/edit/
+  write) resolve relative paths against the main checkout, not the slot: always pass absolute paths under
+  `../zk-wt/<slot>/`.
+- Mutation scratch goes in `TMPDIR=$PWD/target/mutants-tmp-<name>` and outputs in `target/mutants-<name>`; delete both
+  once the result is reported.
+- Never kill processes by name or pattern (`pkill`, `killall`, `pkill -f`): other agents run the same programs.
+  Stop only the process ids you started.
+- Never use `git stash` in a slot: the stash is shared by every worktree of the repository, so another agent's
+  `stash pop` takes yours. Commit work in progress on your branch instead.
+- `just gc` removes every mutation tree and agent target under `target/` and every `C:\dev\zk-*`; run it after each
+  wave.
+
+## Review council
+
+- Every wave (a collection of merged tasks) gets an independent review before its PR merges, by Claude Opus
+  (`anthropic/claude-opus-5-5`) plus a second, cheaper GPT reviewer, Sol (`openai-codex/gpt-6.2-sol`, role `sol-review`), in
+  parallel on the same diff with the same brief (correctness, decisions/acceptance drift, Windows/WSL behaviour, test
+  gaps, security). GPT Astra (`openai-codex/gpt-6.3-astra:auto`) is expensive (one wave review used about a third of
+  the user's 5-hour quota): it reviews only at the end of a milestone, before the milestone's last PR merges.
+- Findings that make sense are fixed in the wave before merge; rejected ones are noted with the reason in the PR. If
+  Astra hits a token or usage limit, stop it and proceed on the Opus review (which is always awaited); say so in the
+  PR.
+- Subagent models by task: Opus for open debugging/design and conflict-heavy merges, Sonnet for well-specified
+  features with finished ACs, Haiku (`scout`/`sonic`) for search, data collection and mechanical edits.
 
 ## Mutation gate (D18a)
 

@@ -11,7 +11,7 @@ pub enum FaultPoint {
     AfterTmp,
     /// The `.bak` copy is in place (or there was nothing to copy).
     AfterBak,
-    /// Immediately before the publishing rename / `ReplaceFileW`.
+    /// Immediately before the publishing rename.
     MidReplace,
     /// The new content is published; the parent directory is not yet fsynced.
     BeforeDirSync,
@@ -42,11 +42,12 @@ pub trait Fs: Send + Sync {
     fn read(&self, path: &Path) -> io::Result<Option<Vec<u8>>>;
     /// `create_new` + write all + `fsync`. Fails with `AlreadyExists` if `path` exists.
     fn create_new_synced(&self, path: &Path, bytes: &[u8]) -> io::Result<()>;
-    /// Atomic rename that replaces an existing destination (used for the `.bak` itself).
+    /// Atomic rename that replaces an existing destination (used for the `.bak` itself); on Windows retried while
+    /// another process's handle blocks it.
     fn rename(&self, from: &Path, to: &Path) -> io::Result<()>;
     /// Rename that fails with `AlreadyExists` instead of replacing an existing destination.
     fn rename_noreplace(&self, from: &Path, to: &Path) -> io::Result<()>;
-    /// The publishing step: Unix `rename(tmp, file)`; Windows `ReplaceFileW`/`MoveFileExW` (see `replace.rs`).
+    /// The publishing step: the same rename as [`Fs::rename`], separate so tests can model it non-atomic.
     fn replace(&self, tmp: &Path, file: &Path) -> io::Result<()>;
     /// `fsync` of a directory (a no-op where the platform has no such call).
     fn sync_dir(&self, dir: &Path) -> io::Result<()>;

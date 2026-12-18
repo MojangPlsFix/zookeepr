@@ -1,0 +1,3 @@
+# Overlay for ci/tests/mutants_scope.sh: .cargo/mutants.toml without its FFI exclusion. The scope check must fail and
+# name crates/ghostty-vt-sys/**.
+remove_exclude_globs = ["crates/ghostty-vt-sys/**"]

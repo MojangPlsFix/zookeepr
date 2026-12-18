@@ -8,33 +8,43 @@
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use serde_json::Value;
-use zookeepr_proto::error::ErrorBody;
 use zookeepr_proto::ids::{ProjectId, TerminalId, WorktreeId};
-use zookeepr_proto::model::{EnvId, EnvPath, ProjectEvent, TermId, TermState, TerminalRec};
-use zookeepr_proto::msg::{Display, EventBody, RecordKind, Settings};
+use zookeepr_proto::model::EnvId;
+use zookeepr_proto::msg::{Display, EventBody, Settings};
 
 use super::clock::DaemonClock;
 use super::conn::{self, CLIENT_STACK};
 use super::core_file::CoreFile;
 use super::hub::{Deadline, Hub, IdleHook};
+use super::keeper::Shell;
 use super::platform::{self, Listener, PathKind};
+use super::resumer::Resumer;
+use crate::agent::sys::Agents;
 use crate::core::app;
 use crate::core::dispatch::StopKind;
 use crate::core::info::DaemonInfo;
 use crate::core::lifecycle::hang_up_reason;
+use crate::core::ops::Ops;
 use crate::core::settings::{self, Prefs, Push};
 use crate::core::timer::{self, Cmd, Inbox, Recv};
 use crate::env::Probe;
-use crate::model::{Outcome, Service};
 use crate::term::registry::Terminals;
-use crate::term::{Facts, Host, Records};
+use crate::term::{Facts, Host, Records, Watch};
+
+mod git;
+mod model;
+mod usage;
+
+use crate::usage::Usage;
+pub(crate) use git::CLOSE_WAIT;
+use git::Git;
+pub use model::Projects;
+use model::{Model, WORKSPACE_FLUSH};
 
 /// How long a drain waits for clients to take their last frames before their sockets are shut down.
 const DRAIN_GRACE: Duration = Duration::from_secs(1);
@@ -98,6 +108,9 @@ fn bind(_lock: &CoreLock, socket: &Path) -> io::Result<Listener> {
     platform::sys_bind_owner_only(socket)
 }
 
+/// `test-hooks` seam: every peer is seen as this uid, so the refusal runs on the real socket without a second user.
+pub const PEER_UID_HOOK: &str = "ZOOKEEPR_TEST_PEER_UID";
+
 /// Why a connecting peer was refused before any frame was read.
 #[derive(Debug, PartialEq, Eq)]
 pub enum PeerRefused {
@@ -125,159 +138,6 @@ pub struct Config {
     pub info: DaemonInfo,
 }
 
-/// The daemon's workspace model (M1.D11), with random project ids.
-pub type Projects = Service<Box<dyn FnMut() -> u32 + Send>>;
-
-/// The timer key of the workspace's debounced writes (terminal keys start at 1).
-const WORKSPACE_FLUSH: u64 = 0;
-
-/// The workspace model `project.*` and the terminals' records run on: `None` without one (or once the drain took
-/// it back), when nothing persists. Its events are published after its lock is released.
-pub(crate) struct Model {
-    slot: Mutex<Option<Projects>>,
-    hub: Arc<Hub>,
-}
-
-impl Model {
-    fn new(hub: Arc<Hub>) -> Model {
-        Model {
-            slot: Mutex::new(None),
-            hub,
-        }
-    }
-
-    pub(crate) fn lock(&self) -> MutexGuard<'_, Option<Projects>> {
-        self.slot.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Broadcasts model changes as `upsert` / `remove` events.
-    pub(crate) fn publish(&self, events: &[ProjectEvent]) {
-        for event in events {
-            self.hub.publish(&upsert_or_remove(event));
-        }
-    }
-
-    /// Runs `change` on the model and publishes its events; `None` without a model. A `debounced` change arms the
-    /// timer for its write.
-    fn change<T>(
-        &self,
-        debounced: bool,
-        change: impl FnOnce(&mut Projects) -> Result<Outcome<T>, ErrorBody>,
-    ) -> Option<Result<T, ErrorBody>> {
-        let mut guard = self.lock();
-        let model = guard.as_mut()?;
-        let done = change(model);
-        let writer = Arc::clone(model.writer());
-        drop(guard);
-        Some(done.map(|done| {
-            if debounced {
-                self.arm_flush(writer.wait_ms());
-            }
-            self.publish(&done.events);
-            done.value
-        }))
-    }
-
-    /// Arms the timer for a debounced write due in `wait_ms`, if one is pending.
-    fn arm_flush(&self, wait_ms: Option<u64>) {
-        if let Some(ms) = wait_ms {
-            self.hub
-                .flush_at(WORKSPACE_FLUSH, Instant::now() + Duration::from_millis(ms));
-        }
-    }
-
-    /// The timer reached a debounce deadline: the due write is published (a failure is retried after another
-    /// window).
-    fn flush_due(&self) {
-        let Some(writer) = self.lock().as_ref().map(|model| Arc::clone(model.writer())) else {
-            return;
-        };
-        writer.poll();
-        if let Some(err) = writer.take_background_error() {
-            tracing::warn!(%err, "cannot publish workspace.json; retrying");
-        }
-        self.arm_flush(writer.wait_ms());
-    }
-}
-
-/// A cosmetic change's outcome: logged, never an answer.
-fn cosmetic<T>(what: &str, id: &TermId, done: Option<Result<T, ErrorBody>>) {
-    if let Some(Err(err)) = done {
-        tracing::warn!(terminal = %id, error = %err.message, "cannot record the terminal {what}");
-    }
-}
-
-fn unchanged<T>(value: T) -> Outcome<T> {
-    Outcome {
-        value,
-        events: Vec::new(),
-    }
-}
-
-impl Records for Model {
-    fn terminals(&self) -> Vec<TerminalRec> {
-        self.lock()
-            .as_ref()
-            .map(|model| model.workspace().terminals.clone())
-            .unwrap_or_default()
-    }
-
-    fn add(&self, rec: TerminalRec) -> Result<EnvPath, ErrorBody> {
-        let (id, start) = (rec.id.clone(), rec.worktree.clone());
-        self.change(false, |model| {
-            let added = model.record_terminal(rec)?;
-            let joined = model.workspace().terminals.iter().find(|t| t.id == id);
-            Ok(Outcome {
-                value: joined.map_or_else(|| start.clone(), |t| t.worktree.clone()),
-                events: added.events,
-            })
-        })
-        .unwrap_or(Ok(start))
-    }
-
-    fn remove(&self, id: &TermId) -> Result<(), ErrorBody> {
-        self.change(false, |model| model.forget_terminal(id)).unwrap_or(Ok(()))
-    }
-
-    fn end(&self, id: &TermId, state: TermState) -> Result<(), ErrorBody> {
-        self.change(false, |model| {
-            model
-                .set_terminal_states(|rec| (rec.id == *id && rec.state == TermState::Running).then(|| state.clone()))
-                .map(|_| unchanged(()))
-        })
-        .unwrap_or(Ok(()))
-    }
-
-    fn set_cwd(&self, id: &TermId, cwd: &str) {
-        let done = self.change(true, |model| model.set_terminal_cwd(id, cwd).map(unchanged));
-        cosmetic("cwd", id, done);
-    }
-
-    fn set_title(&self, id: &TermId, title: Option<&str>) -> Result<(), ErrorBody> {
-        self.change(true, |model| model.rename_terminal(id, title).map(unchanged))
-            .map_or(Ok(()), |done| done.map(drop))
-    }
-
-    fn move_to(&self, id: &TermId, order: usize) -> Result<(), ErrorBody> {
-        self.change(true, |model| model.move_terminal(id, order))
-            .map_or(Ok(()), |done| done.map(drop))
-    }
-}
-
-/// The wire event of a model change.
-fn upsert_or_remove(event: &ProjectEvent) -> EventBody {
-    match event {
-        ProjectEvent::Upsert { project } => EventBody::Upsert {
-            kind: RecordKind::Project,
-            value: serde_json::to_value(project).unwrap_or(Value::Null),
-        },
-        ProjectEvent::Remove { id } => EventBody::Remove {
-            kind: RecordKind::Project,
-            id: id.as_str().to_owned(),
-        },
-    }
-}
-
 /// State shared by the accept thread, the client threads and the timer thread.
 pub(crate) struct Shared {
     pub(crate) hub: Arc<Hub>,
@@ -285,7 +145,6 @@ pub(crate) struct Shared {
     pub(crate) terminals: Terminals,
     pub(crate) info: DaemonInfo,
     pub(crate) cap: usize,
-    pub(crate) draining: AtomicBool,
     pub(crate) clock: Arc<DaemonClock>,
     /// The timer thread's inbox, when idle exit runs.
     timer: Option<Sender<Cmd<Deadline>>>,
@@ -298,11 +157,24 @@ pub(crate) struct Shared {
     core_file: Option<Arc<CoreFile>>,
     /// The workspace model `project.*` and the terminals' records run on.
     pub(crate) projects: Arc<Model>,
+    /// Project resolution, worktree listings and the refresh triggers (M2.G2–G5).
+    pub(crate) git: Arc<Git>,
+    keeper: Shell,
+    /// Long operations of the last 10 min (`worktree.create`, `worktree.remove`).
+    pub(crate) ops: Mutex<Ops<Box<dyn FnMut() -> u32 + Send>>>,
+    /// The `test-hooks` hold points (none in other builds).
+    pub(crate) holds: Arc<super::hold::Holds>,
+    /// Harness lookup, the cached Codex probe and launch plans (M3.A4–A6).
+    pub(crate) agents: Agents,
+    /// Auto-resume and safe mode (M3.A8, M3.A9).
+    pub(crate) resumer: Arc<Resumer>,
+    /// The usage readings and their `usage.json` (M4.Q3, Q13).
+    pub(crate) usage: Arc<Usage>,
 }
 
 /// The facts the terminals of a daemon described by `info` and serving `socket` need; `core` is `core serve`'s
 /// shell-integration dir and start-time probe.
-fn term_facts(info: &DaemonInfo, socket: &Path, core: Option<(PathBuf, Arc<Probe>)>) -> Facts {
+fn term_facts(info: &DaemonInfo, socket: &Path, core: Option<(PathBuf, Arc<Probe>)>, hub: &Hub) -> Facts {
     let (shell_dir, probe) = core.unzip();
     let bin_dir = std::env::current_exe()
         .ok()
@@ -315,7 +187,7 @@ fn term_facts(info: &DaemonInfo, socket: &Path, core: Option<(PathBuf, Arc<Probe
         bin_dir,
         shell_dir,
         probe,
-        persistence: info.persistence,
+        persistence: info.durability(hub.keeper_flag()),
     }
 }
 
@@ -328,18 +200,25 @@ impl Shared {
         terminals: Option<(PathBuf, Arc<Probe>)>,
     ) -> Self {
         let hub = Arc::new(hub);
-        let facts = term_facts(&config.info, &config.socket, terminals);
-        let projects = Arc::new(Model::new(Arc::clone(&hub)));
+        let probe = terminals.as_ref().map(|(_, probe)| Arc::clone(probe));
+        let agents = Agents::new(probe, config.info.env.kind == zookeepr_proto::handshake::EnvKind::Wsl);
+        let facts = term_facts(&config.info, &config.socket, terminals, &hub);
+        let usage = Arc::new(usage::service(&facts.env, &hub, &clock));
+        let git = Arc::new(Git::new());
+        let projects = Arc::new(Model::new(Arc::clone(&hub), Arc::clone(&git)));
+        hub.set_safe_mode(config.info.safe_mode);
+        let resumer = Arc::new(Resumer::new(Arc::clone(&hub), Arc::clone(&clock), config.info.clone()));
+        let terminals = Terminals::new(
+            Arc::clone(&hub) as Arc<dyn Host>,
+            facts,
+            Arc::clone(&projects) as Arc<dyn Records>,
+        );
+        terminals.set_watch(Arc::clone(&resumer) as Arc<dyn Watch>);
         Shared {
-            terminals: Terminals::new(
-                Arc::clone(&hub) as Arc<dyn Host>,
-                facts,
-                Arc::clone(&projects) as Arc<dyn Records>,
-            ),
+            terminals,
             hub,
             info: config.info,
             cap: config.queue_cap,
-            draining: AtomicBool::new(false),
             clock,
             timer,
             our_uid: platform::sys_euid(),
@@ -348,6 +227,13 @@ impl Shared {
             prefs: Mutex::new(Prefs::default()),
             core_file: None,
             projects,
+            git,
+            keeper: Shell::off(),
+            ops: Mutex::new(Ops::new(Box::new(crate::model::random_ids()))),
+            holds: Arc::new(super::hold::Holds::from_env()),
+            agents,
+            resumer,
+            usage,
         }
     }
 
@@ -357,6 +243,7 @@ impl Shared {
         if !prefs.apply(push) {
             return Ok(());
         }
+        self.usage.switches(prefs.effective_settings().usage);
         match &self.core_file {
             Some(file) => file.update(|record| prefs.store(&mut record.rest)),
             None => Ok(()),
@@ -395,6 +282,7 @@ impl Shared {
     pub(crate) fn advance_clock(&self, ms: u64) -> u64 {
         let now = self.clock.advance(ms);
         self.sync_timers();
+        self.usage.sync();
         now
     }
 
@@ -461,6 +349,8 @@ pub struct Lifecycle {
 pub struct Server {
     shared: Arc<Shared>,
     socket: PathBuf,
+    /// The bound socket until [`Server::open`] hands it to the accept thread.
+    listener: Option<Listener>,
     accept: Option<JoinHandle<()>>,
     timer: Option<JoinHandle<()>>,
     _lock: CoreLock,
@@ -479,35 +369,36 @@ impl Server {
             None,
             None,
         ));
-        Self::serve(lock, listener, shared, socket, None)
+        Self::opened(Self::serve(lock, listener, shared, socket, None)?)
     }
 
     /// [`Server::start`] for the daemon: the idle deadline (60 s after the load last became idle) is measured on
     /// `life.clock` by a timer thread that sleeps until it, and ends the daemon with [`StopKind::Idle`]. Pushed
     /// settings and display facts are kept in memory only.
     pub fn start_daemon(lock: CoreLock, config: Config, life: Lifecycle) -> io::Result<Server> {
-        Self::daemon(lock, config, life, None, None, None)
+        Self::opened(Self::daemon(lock, config, life, None, None, None, Shell::off())?)
     }
 
     /// [`Server::start_daemon`] with `core.json`: the settings and display facts it carries from previous runs
     /// apply from the start, and every changed push is committed to it.
     pub fn start_persisted(lock: CoreLock, config: Config, life: Lifecycle, core: Arc<CoreFile>) -> io::Result<Server> {
-        Self::daemon(lock, config, life, Some(core), None, None)
+        Self::opened(Self::daemon(lock, config, life, Some(core), None, None, Shell::off())?)
     }
 
-    /// [`Server::start_persisted`] for `core serve`: new shells get the shell integration in `shell_dir` (the
-    /// versioned core dir's, M1.T12) while the setting is on, terminals get the login-shell `PATH` of `probe` (run
-    /// once at the daemon's start), and `project.*` runs on `projects` until [`Server::take_projects`].
+    /// [`Server::start_persisted`] for `core serve`: new shells get the shell integration in `terms.0` (M1.T12)
+    /// while the setting is on, terminals the login-shell `PATH` of the probe `terms.1`, `project.*` runs on
+    /// `projects` until [`Server::take_projects`], and `keeper` keeps a WSL distro running. Bound, it serves
+    /// nothing until [`Server::open`]: the start plans its resume first ([`Server::resume_start`]).
     pub fn start_core(
         lock: CoreLock,
         config: Config,
         life: Lifecycle,
         core: Arc<CoreFile>,
-        shell_dir: PathBuf,
-        probe: Arc<Probe>,
+        terms: (PathBuf, Arc<Probe>),
         projects: Projects,
+        keeper: Shell,
     ) -> io::Result<Server> {
-        Self::daemon(lock, config, life, Some(core), Some((shell_dir, probe)), Some(projects))
+        Self::daemon(lock, config, life, Some(core), Some(terms), Some(projects), keeper)
     }
 
     fn daemon(
@@ -517,6 +408,7 @@ impl Server {
         core: Option<Arc<CoreFile>>,
         terminals: Option<(PathBuf, Arc<Probe>)>,
         projects: Option<Projects>,
+        keeper: Shell,
     ) -> io::Result<Server> {
         let listener = bind(&lock, &config.socket)?;
         let socket = config.socket.clone();
@@ -541,7 +433,10 @@ impl Server {
             shared.core_file = Some(core);
         }
         *shared.projects.lock() = projects;
+        shared.hub.arm_keeper(keeper.deadline());
+        shared.keeper = keeper;
         let shared = Arc::new(shared);
+        shared.usage.start(shared.prefs_now().0.usage);
         let timer = {
             let shared = Arc::clone(&shared);
             let mut inbox = TimerInbox { rx, clock: life.clock };
@@ -551,13 +446,18 @@ impl Server {
                 .spawn(move || {
                     timer::run(&mut inbox, |deadline| match deadline {
                         Deadline::Idle => {
-                            if shared.hub.idle_expired() {
+                            if shared.hub.close_if_idle() {
                                 tracing::info!("idle for 60 s with no live terminals and no clients; exiting");
                                 shared.request_stop(StopKind::Idle);
                             }
                         }
                         Deadline::Flush(WORKSPACE_FLUSH) => shared.projects.flush_due(),
                         Deadline::Flush(key) => shared.terminals.flush(key),
+                        Deadline::Keeper => shared.keeper.tick(&shared),
+                        Deadline::Git => shared.git.tick(&shared),
+                        Deadline::Resume => Resumer::wake(&shared),
+                        Deadline::Wait => shared.hub.wait_due(shared.clock.mono_ms()),
+                        Deadline::Usage => shared.usage.tick(),
                     });
                 })?
         };
@@ -571,23 +471,43 @@ impl Server {
         socket: PathBuf,
         timer: Option<JoinHandle<()>>,
     ) -> io::Result<Server> {
-        let accept = {
-            let shared = Arc::clone(&shared);
-            thread::Builder::new()
-                .name("zk-accept".to_owned())
-                .stack_size(CLIENT_STACK)
-                .spawn(move || accept_loop(&listener, &shared))
-        };
-        let mut server = Server {
+        shared.git.bind(&shared);
+        Ok(Server {
             shared,
             socket,
+            listener: Some(listener),
             accept: None,
             timer,
             _lock: lock,
-        };
+        })
+    }
+
+    /// `server`, serving at once: every server but `core serve`'s, which opens once its resume is planned.
+    fn opened(mut server: Server) -> io::Result<Server> {
         // On error, dropping `server` stops the timer thread.
-        server.accept = Some(accept?);
+        server.open()?;
         Ok(server)
+    }
+
+    /// Starts accepting connections: from now on requests are served. A no-op once open.
+    pub fn open(&mut self) -> io::Result<()> {
+        let Some(listener) = self.listener.take() else {
+            return Ok(());
+        };
+        let shared = Arc::clone(&self.shared);
+        let accept = thread::Builder::new()
+            .name("zk-accept".to_owned())
+            .stack_size(CLIENT_STACK)
+            .spawn(move || accept_loop(&listener, &shared))?;
+        self.accept = Some(accept);
+        Ok(())
+    }
+
+    /// Auto-resume at the daemon start, once bound and before [`Server::open`] serves (PLAN §Autostart 3.v), so no
+    /// request interleaves with the plan: nothing in `safe_mode`. Until it has planned, the lost terminals count as
+    /// pending work (`Lifecycle::pending`).
+    pub fn resume_start(&self, safe_mode: bool) {
+        self.shared.resumer.start(&self.shared, safe_mode);
     }
 
     /// A handle that requests a stop from another thread.
@@ -601,9 +521,13 @@ impl Server {
         self.shared.projects.lock().take()
     }
 
-    /// Closes admission: from now on every request is answered `busy`.
+    /// Closes admission: from now on every request is answered `busy` and no program starts (one under way has
+    /// started when this returns, so the hang-up ends it).
     pub fn close_admission(&self) {
-        self.shared.draining.store(true, Ordering::Release);
+        self.shared.hub.close_admission();
+        self.shared.git.stop();
+        self.shared.terminals.close_starts();
+        self.shared.resumer.close();
     }
 
     /// Updates the live-terminal and pending counts that `core.status`, `restart_if_idle` and idle exit see.
@@ -669,8 +593,34 @@ impl Server {
     /// Drains and stops serving (the same as dropping the server).
     pub fn shutdown(self) {}
 
+    /// Starts saving the usage readings through `store` (`usage.json`), first taking what `file` holds.
+    pub fn attach_usage(
+        &self,
+        store: Arc<dyn crate::usage::Committer>,
+        file: Option<crate::usage::store::UsageFile>,
+        claude_root: Option<std::path::PathBuf>,
+    ) {
+        self.shared.usage.attach(store, file, claude_root);
+    }
+
+    /// The daemon's hold points (the usage fixture transport waits on one).
+    #[cfg(feature = "test-hooks")]
+    pub fn holds(&self) -> Arc<super::hold::Holds> {
+        Arc::clone(&self.shared.holds)
+    }
+
+    /// Registers the usage providers this daemon runs (the credential roots of its layout).
+    pub fn register_usage(&self, providers: crate::usage::provider::Providers) {
+        self.shared.usage.register(providers);
+    }
+
     fn drain(&mut self) {
-        self.shared.draining.store(true, Ordering::Release);
+        self.shared.hub.close_admission();
+        self.shared.git.stop();
+        self.shared.usage.stop();
+        self.shared.usage.flush();
+        self.shared.terminals.close_starts();
+        self.shared.resumer.close();
         // A server dropped without a daemon drain (tests) still leaves no program running.
         self.shared.terminals.hang_up(&hang_up_reason(StopKind::Restart));
         if let Some(timer) = self.timer.take() {
@@ -682,7 +632,7 @@ impl Server {
             }
         }
         if let Some(accept) = self.accept.take() {
-            // The accept thread checks `draining` after each accept; a connection of our own wakes it.
+            // The accept thread checks the hub's admission after each accept; a connection of our own wakes it.
             match platform::sys_connect(&self.socket) {
                 Ok(_) => {
                     if accept.join().is_err() {
@@ -716,7 +666,7 @@ fn accept_loop(listener: &Listener, shared: &Arc<Shared>) {
             Ok(stream) => stream,
             Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
             Err(err) => {
-                if shared.draining.load(Ordering::Acquire) {
+                if shared.hub.draining() {
                     return;
                 }
                 tracing::warn!(%err, "accept failed");
@@ -725,12 +675,16 @@ fn accept_loop(listener: &Listener, shared: &Arc<Shared>) {
                 continue;
             }
         };
-        if shared.draining.load(Ordering::Acquire) {
+        if shared.hub.draining() {
             let _ = platform::sys_shutdown(&stream);
             return;
         }
-        if let Err(refused) = check_peer(platform::sys_peer_uid(&stream), shared.our_uid) {
-            tracing::warn!(?refused, "refusing a connection from another user");
+        let peer = match crate::ipc::daemon::hook(PEER_UID_HOOK).and_then(|v| v.parse::<u32>().ok()) {
+            Some(uid) => Ok(uid),
+            None => platform::sys_peer_uid(&stream),
+        };
+        if let Err(refused) = check_peer(peer, shared.our_uid) {
+            tracing::warn!(?refused, "peer_uid_mismatch: refusing a connection from another user");
             let _ = platform::sys_shutdown(&stream);
             continue;
         }
@@ -744,13 +698,13 @@ fn accept_loop(listener: &Listener, shared: &Arc<Shared>) {
 mod tests {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     use std::os::unix::net::{UnixListener, UnixStream};
-    use std::sync::atomic::AtomicU32;
+    use std::sync::atomic::{AtomicU32, Ordering};
 
     use zookeepr_proto::handshake::Persistence;
     use zookeepr_proto::mgmt::StartClass;
 
     use super::*;
-    use crate::core::info::{BUILD, env_info};
+    use crate::core::info::{VERSION, env_info};
 
     struct Temp(PathBuf);
 
@@ -860,7 +814,7 @@ mod tests {
             .expect("free");
         let info = DaemonInfo {
             proto: 1,
-            build: BUILD.to_owned(),
+            build: VERSION.to_owned(),
             pid: 1,
             started_ms: 0,
             env: env_info(zookeepr_proto::layout::Platform::Linux, None, "/", None, 0),

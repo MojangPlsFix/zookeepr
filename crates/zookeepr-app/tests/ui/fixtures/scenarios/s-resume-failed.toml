@@ -1,0 +1,12 @@
+# docs/ui/FIXTURES.md `s-resume-failed`: c3-main + `t_login_codex`'s resume failed (`stopped{resume_failed}`);
+# select w_login. The failure line is decided in `vm::resume` (AC-STATE-15, unit); the real daemon of the harness
+# has no failed resume to seed.
+id = "s-resume-failed"
+available = "M3"
+base = "c3-main"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]
+
+[[step]]
+click = "panel.tree.row:w_login"

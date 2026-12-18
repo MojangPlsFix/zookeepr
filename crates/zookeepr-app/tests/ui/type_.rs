@@ -21,6 +21,10 @@ use crate::harness::{
     spec::Rgb,
 };
 
+mod fixture;
+mod runs;
+mod tabular;
+
 const SIZE: (f32, f32) = (560.0, 200.0);
 const GEIST_WEIGHTS: [u16; 3] = [400, 500, 600];
 const WEIGHT_TEXT: &str = "Projects 3 · 42%";
@@ -45,7 +49,7 @@ impl Render for GlyphScene {
                     .iter()
                     .enumerate()
                     .filter_map(|(i, s)| match s.glyph {
-                        StatusGlyph::Icon(c) => Some((format!("status{i}"), c)),
+                        StatusGlyph::Icon(icon) => Some((format!("status{i}"), icon.source())),
                         StatusGlyph::Text(_) => None,
                     }),
             )

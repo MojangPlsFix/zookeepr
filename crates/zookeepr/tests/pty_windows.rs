@@ -1,8 +1,9 @@
 //! Real ConPTY tests (M1.T6, M1.X1 Windows half): the bundled ConPTY runs `cmd /c echo`, a `.cmd` found through
 //! `PATHEXT` gets hostile arguments literally (BatBadBut), Ctrl+C is the byte `0x03`, a kill closes the console and
 //! terminates the job, the kill-on-close job ends what a terminal left behind, the exit waits for the final output
-//! but not for a descendant holding the console, the job-based foreground, and `terminal.new` + `terminal.attach`
-//! through `term::registry`. Each test uses its own temp dir; waits poll in 5 ms steps up to a deadline.
+//! but not for a descendant holding the console, the foreground (also a child that left the job), and
+//! `terminal.new` + `terminal.attach` through `term::registry`, and the console buffer is exactly the visible grid
+//! (M5.T1). Each test uses its own temp dir; waits poll in 5 ms steps up to a deadline.
 #![cfg(windows)]
 
 use std::ffi::OsString;
@@ -18,9 +19,9 @@ use zookeepr::pty::{Exit, Pty, Size, Spawn};
 use zookeepr::term::registry::Terminals;
 use zookeepr::term::{Facts, Host, Records};
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
-use zookeepr_proto::frame::{Frame, Kind, Origin, read_frame};
+use zookeepr_proto::frame::{Frame, Kind, Origin, SizeMsg, read_frame};
 use zookeepr_proto::handshake::{Persistence, Role};
-use zookeepr_proto::model::{Creator, EnvId, EnvPath, TermId, TermState, TerminalRec};
+use zookeepr_proto::model::{AgentStatus, Creator, EnvId, EnvPath, TermId, TermState, TerminalRec};
 use zookeepr_proto::msg::{EventBody, Settings, TerminalAttach, TerminalNew, TerminalRead, TerminalTarget};
 
 const SIZE: Size = Size { cols: 120, rows: 30 };
@@ -279,14 +280,15 @@ fn the_kill_on_close_job_ends_what_the_terminal_left_behind() {
 #[test]
 fn the_exit_waits_for_the_last_output_but_not_for_a_console_holder() {
     let temp = Temp::new();
-    let term = Term::start(&spec(
-        temp.path(),
-        &["cmd", "/c", "for /L %i in (1,1,2000) do @echo zk-line %i"],
-        None,
-    ));
+    // The console host still flushes when cmd exits. Every console write is a round trip between cmd and the console
+    // host, which under CPU load waits for the scheduler (tens of ms; 2000 `echo`s took minutes in a plain console
+    // window), so the output is a few dozen writes, not thousands.
+    let lines: String = (1..=300).map(|i| format!("zk-line {i}\r\n")).collect();
+    std::fs::write(temp.path().join("lines.txt"), lines).unwrap();
+    let term = Term::start(&spec(temp.path(), &["cmd", "/c", "type lines.txt"], None));
     let (exit, _) = term.wait_exit();
     assert_eq!(exit.code, Some(0));
-    assert!(term.text().contains("zk-line 2000"), "the final output was lost");
+    assert!(term.text().contains("zk-line 300\r\n"), "the final output was lost");
 
     // `start /b` leaves ping attached to the console after cmd exits: the console closes at the exit.
     let holder = Term::start(&spec(
@@ -329,6 +331,105 @@ fn the_foreground_is_the_newest_program_the_shell_started() {
     term.wait_exit();
 }
 
+/// A ping that `parent` started and that left its job, as a packaged app's children do (pwsh from the Store);
+/// terminated on drop, since the job's kill-on-close does not reach it.
+struct Escaped {
+    process: std::os::windows::io::OwnedHandle,
+    pid: u32,
+}
+
+impl Escaped {
+    #[allow(unsafe_code)]
+    fn start(parent: u32) -> Escaped {
+        use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+        use windows_sys::Win32::System::Threading::{
+            CREATE_BREAKAWAY_FROM_JOB, CREATE_NO_WINDOW, CreateProcessW, DeleteProcThreadAttributeList,
+            EXTENDED_STARTUPINFO_PRESENT, InitializeProcThreadAttributeList, OpenProcess,
+            PROC_THREAD_ATTRIBUTE_PARENT_PROCESS, PROCESS_CREATE_PROCESS, PROCESS_INFORMATION, STARTUPINFOEXW,
+            UpdateProcThreadAttribute,
+        };
+        // SAFETY: plain calls on valid arguments; every handle returned is owned right away; the attribute list
+        // lives in `storage` until it is deleted, after CreateProcessW.
+        unsafe {
+            let parent = OpenProcess(PROCESS_CREATE_PROCESS, 0, parent);
+            assert!(!parent.is_null(), "{}", std::io::Error::last_os_error());
+            let parent = OwnedHandle::from_raw_handle(parent);
+            let mut size = 0usize;
+            InitializeProcThreadAttributeList(std::ptr::null_mut(), 1, 0, &raw mut size);
+            let mut storage = vec![0u64; size.div_ceil(8)];
+            let list = storage.as_mut_ptr().cast();
+            assert_ne!(InitializeProcThreadAttributeList(list, 1, 0, &raw mut size), 0);
+            let handle = parent.as_raw_handle();
+            assert_ne!(
+                UpdateProcThreadAttribute(
+                    list,
+                    0,
+                    PROC_THREAD_ATTRIBUTE_PARENT_PROCESS as usize,
+                    (&raw const handle).cast(),
+                    size_of_val(&handle),
+                    std::ptr::null_mut(),
+                    std::ptr::null(),
+                ),
+                0
+            );
+            let mut startup: STARTUPINFOEXW = std::mem::zeroed();
+            startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
+            startup.lpAttributeList = list;
+            let mut line: Vec<u16> = "ping -n 60 127.0.0.1\0".encode_utf16().collect();
+            let mut info: PROCESS_INFORMATION = std::mem::zeroed();
+            let ok = CreateProcessW(
+                std::ptr::null(),
+                line.as_mut_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                0,
+                EXTENDED_STARTUPINFO_PRESENT | CREATE_BREAKAWAY_FROM_JOB | CREATE_NO_WINDOW,
+                std::ptr::null(),
+                std::ptr::null(),
+                &raw const startup.StartupInfo,
+                &raw mut info,
+            );
+            let error = std::io::Error::last_os_error();
+            DeleteProcThreadAttributeList(list);
+            assert_ne!(ok, 0, "{error}");
+            drop(OwnedHandle::from_raw_handle(info.hThread));
+            Escaped {
+                process: OwnedHandle::from_raw_handle(info.hProcess),
+                pid: info.dwProcessId,
+            }
+        }
+    }
+}
+
+impl Drop for Escaped {
+    #[allow(unsafe_code)]
+    fn drop(&mut self) {
+        use std::os::windows::io::AsRawHandle;
+        // SAFETY: the process handle is open.
+        unsafe { windows_sys::Win32::System::Threading::TerminateProcess(self.process.as_raw_handle(), 1) };
+    }
+}
+
+#[test]
+fn a_program_the_shell_started_outside_the_job_is_in_front() {
+    let temp = Temp::new();
+    let term = Term::start(&spec(temp.path(), &["cmd", "/q"], None));
+    term.wait_text(">");
+    let ping = Escaped::start(term.pty().pid());
+    let fg = term.pty().foreground(Path::new("")).unwrap();
+    assert_eq!(fg.pid, ping.pid, "{fg:?}");
+    assert!(fg.comm.eq_ignore_ascii_case("ping"), "{fg:?}");
+    drop(ping);
+    eventually("the shell in front again", || {
+        term.pty()
+            .foreground(Path::new(""))
+            .is_ok_and(|fg| fg.pid == term.pty().pid())
+    });
+    let mut kill = term.pty().kill(Instant::now());
+    eventually("the kill", || kill.poll(Instant::now()));
+    term.wait_exit();
+}
+
 #[test]
 fn resize_reaches_the_program() {
     let temp = Temp::new();
@@ -351,9 +452,21 @@ impl Host for Events {
         self.0.lock().unwrap().push(body.clone());
     }
 
+    fn to_app(&self, _: &EventBody) -> bool {
+        false
+    }
+
     fn set_live(&self, _: u32) {}
 
     fn flush_at(&self, _: u64, _: Instant) {}
+
+    fn wall_ms(&self) -> u64 {
+        0
+    }
+
+    fn watched(&self, _: &TermId) -> bool {
+        false
+    }
 }
 
 /// The terminals' records, in memory.
@@ -397,7 +510,13 @@ impl Records for Book {
         })
     }
 
+    fn update(&self, id: &TermId, change: &mut dyn FnMut(&mut TerminalRec)) -> Result<(), ErrorBody> {
+        self.edit(id, change)
+    }
+
     fn set_cwd(&self, _: &TermId, _: &str) {}
+
+    fn command_finished(&self, _: &TermId) {}
 
     fn set_title(&self, id: &TermId, title: Option<&str>) -> Result<(), ErrorBody> {
         self.edit(id, |rec| rec.title_user = title.map(str::to_owned))
@@ -406,6 +525,13 @@ impl Records for Book {
     fn move_to(&self, id: &TermId, _: usize) -> Result<(), ErrorBody> {
         self.edit(id, |_| {})
     }
+
+    fn set_status(&self, id: &TermId, status: &AgentStatus) {
+        let _ = self.edit(id, |rec| rec.status = status.clone());
+    }
+
+    // Only Unix Codex panes report a session id.
+    fn set_session(&self, _: &TermId, _: &str) {}
 }
 
 /// An attach stream's frames, decoded.
@@ -459,7 +585,7 @@ fn terminals(temp: &Temp) -> Terminals {
             bin_dir: bin,
             shell_dir: None,
             probe: None,
-            persistence: Persistence::Durable,
+            persistence: Persistence::Durable.into(),
         },
         Arc::new(Book::default()),
     )
@@ -565,4 +691,203 @@ fn terminal_new_finds_a_cmd_shim_by_bare_name() {
             .text
             .contains("zk-shim \"a&b\"")
     });
+}
+
+/// AC-PTY-29 (ordering half): everything a program prints before it exits is delivered before the exit, as on
+/// Linux where the reader reaches EOF first. The very last output here is an OSC 133 D mark, which conhost passes
+/// through only when it renders. 50 runs, ten terminals at a time (load stretches the console host's final
+/// flush), each checking what had arrived at the moment the exit was reported.
+#[test]
+fn the_last_output_arrives_before_the_exit_every_time() {
+    const MARK: &[u8] = b"\x1b]133;D;0\x07";
+    let temp = Temp::new();
+    // Both a cmd builtin and a plain console program (the testkit's `zk-emit`, whose one write ends in the mark).
+    let emit = Path::new(env!("CARGO_BIN_EXE_zookeepr")).with_file_name("zk-emit.exe");
+    assert!(
+        emit.is_file(),
+        "{} is missing: build the testkit binaries",
+        emit.display()
+    );
+    let emit = emit.to_string_lossy().into_owned();
+    let cmd: [&str; 3] = ["cmd", "/c", "echo zk-first& echo \u{1b}]133;D;0\u{7}"];
+    let direct: [&str; 3] = [&emit, "--text", "zk-first\\e]133;D;0\\x07"];
+    let start = |run: usize| {
+        let argv = if run.is_multiple_of(2) { &cmd } else { &direct };
+        let output = Arc::new(Mutex::new(Vec::new()));
+        let (input, input_rx) = mpsc::channel::<Vec<u8>>();
+        let (seen_tx, seen) = mpsc::channel();
+        let pty = Pty::spawn(
+            &spec(temp.path(), argv, None),
+            {
+                let output = Arc::clone(&output);
+                move |chunk: &[u8]| {
+                    if chunk.windows(DA1.len()).any(|w| w == DA1) {
+                        let _ = input.send(DA1_REPLY.to_vec());
+                    }
+                    output.lock().unwrap().extend_from_slice(chunk);
+                }
+            },
+            {
+                let output = Arc::clone(&output);
+                move |exit: Exit| {
+                    let got = output.lock().unwrap().windows(MARK.len()).any(|w| w == MARK);
+                    let _ = seen_tx.send((exit, got));
+                }
+            },
+            input_rx,
+        )
+        .unwrap();
+        (run, pty, output, seen)
+    };
+    for wave in 0..5 {
+        let terms: Vec<_> = (0..10).map(|n| start(wave * 10 + n)).collect();
+        for (run, pty, output, seen) in terms {
+            let (exit, got) = seen.recv_timeout(PATIENCE).expect("an exit");
+            let text = String::from_utf8_lossy(&output.lock().unwrap()).into_owned();
+            assert_eq!(exit.code, Some(0), "run {run}: {text:?}");
+            assert!(got, "run {run}: the exit came before the final mark; output {text:?}");
+            drop(pty);
+        }
+    }
+}
+
+/// What a session reported, in order.
+#[derive(Default)]
+struct Order(Mutex<Vec<&'static str>>, std::sync::Condvar);
+
+impl zookeepr::term::Sink for Order {
+    fn input_rejected(&self, _: zookeepr_proto::msg::InputRejected) {}
+
+    fn exited(&self, _: &zookeepr_proto::ids::TerminalId, _: Exit) {
+        self.0.lock().unwrap().push("exit");
+        self.1.notify_all();
+    }
+
+    fn event(&self, _: &zookeepr_proto::ids::TerminalId, event: zookeepr::term::VtEvent) {
+        if let zookeepr::term::VtEvent::Mark(zookeepr::term::Mark::CommandEnd { .. }) = event {
+            self.0.lock().unwrap().push("mark");
+        }
+    }
+
+    fn flush_at(&self, _: &zookeepr_proto::ids::TerminalId, _: Instant) {}
+}
+
+/// The same at the session level (the daemon's sink): the OSC 133 D mark event comes before the exit event,
+/// 50 runs of a console program whose last write ends in the mark, ten sessions at a time.
+#[test]
+fn a_sessions_last_mark_comes_before_its_exit_every_time() {
+    let temp = Temp::new();
+    let emit = Path::new(env!("CARGO_BIN_EXE_zookeepr")).with_file_name("zk-emit.exe");
+    assert!(
+        emit.is_file(),
+        "{} is missing: build the testkit binaries",
+        emit.display()
+    );
+    let emit = emit.to_string_lossy().into_owned();
+    let spec = spec(temp.path(), &[&emit, "--text", "zk-first\\e]133;D;0\\x07"], None);
+    for wave in 0..5u32 {
+        let sessions: Vec<_> = (0..10u32)
+            .map(|n| {
+                let order = Arc::new(Order::default());
+                let id = zookeepr_proto::ids::TerminalId::from_u32(wave * 10 + n + 1);
+                let session = zookeepr::term::Session::spawn(
+                    id,
+                    &spec,
+                    zookeepr_proto::msg::Scrollback::default(),
+                    zookeepr_vt::Hooks::new(),
+                    order.clone(),
+                )
+                .unwrap();
+                (wave * 10 + n, session, order)
+            })
+            .collect();
+        for (run, session, order) in sessions {
+            let log = order.0.lock().unwrap();
+            let (log, timeout) = order
+                .1
+                .wait_timeout_while(log, PATIENCE, |log| !log.contains(&"exit"))
+                .unwrap();
+            assert!(!timeout.timed_out(), "run {run}: no exit");
+            assert_eq!(*log, ["mark", "exit"], "run {run}");
+            drop(log);
+            drop(session);
+        }
+    }
+}
+
+/// ConPTY rows = visible rows (M5.T1): the pseudo console's screen buffer is exactly the grid the app shows, never
+/// taller (conhost repaints every row it holds), and the daemon's VT has the same size: at spawn, where pwsh's very
+/// first look at its window (read before anything could resize it) already gives `terminal.new`'s grid, at the
+/// owner's attach and after each `RESIZE`. pwsh reports its window and buffer size on every line it reads.
+#[test]
+fn conpty_rows_are_the_visible_rows() {
+    let temp = Temp::new();
+    let terms = terminals(&temp);
+    let script = "$p = { $w = $Host.UI.RawUI.WindowSize; $b = $Host.UI.RawUI.BufferSize; \
+                  Write-Output ('zk-rows=' + $w.Width + 'x' + $w.Height + '/' + $b.Width + 'x' + $b.Height) }; \
+                  & $p; while ($null -ne [Console]::ReadLine()) { & $p }";
+    let argv = ["pwsh", "-NoLogo", "-NoProfile", "-Command", script];
+    let new = TerminalNew {
+        cwd: Some(temp.path().to_string_lossy().into_owned()),
+        argv: argv.iter().map(|arg| (*arg).to_owned()).collect(),
+        cols: Some(101),
+        rows: Some(33),
+        ..TerminalNew::default()
+    };
+    let id = terms.create(new, Creator::App, &Settings::default(), None).unwrap().id;
+    let read = || {
+        terms
+            .read(&TerminalRead {
+                id: id.clone(),
+                lines: None,
+            })
+            .unwrap()
+    };
+    let sized = |cols: u16, rows: u16| {
+        let window = format!("zk-rows={cols}x{rows}/");
+        eventually(&format!("pwsh at {cols}x{rows}"), || read().text.contains(&window));
+        let text = read();
+        let buffer = format!("{window}{cols}x{rows}");
+        assert!(
+            text.text.contains(&buffer),
+            "the console buffer is the visible grid:\n{}",
+            text.text
+        );
+        assert_eq!((text.cols, text.rows), (cols, rows), "the daemon VT has the same size");
+    };
+    sized(101, 33);
+
+    let outlet = Arc::new(Collect::default());
+    let mut stream = 0;
+    let attach = TerminalAttach {
+        id: id.clone(),
+        cols: 120,
+        rows: 40,
+        owner: true,
+    };
+    terms
+        .attach(1, Some(Role::App), outlet.clone(), &attach, (8, 16), |result| {
+            stream = result.stream;
+            true
+        })
+        .unwrap();
+    eventually("the paint", || {
+        outlet.frames().iter().any(|f| f.kind() == Kind::PaintEnd)
+    });
+    let enter = || terms.frame(1, Frame::new(stream, Kind::Data, b"\r".to_vec()).unwrap(), (8, 16));
+    enter();
+    sized(120, 40);
+
+    let size = SizeMsg {
+        seq: 1,
+        cols: 90,
+        rows: 20,
+    };
+    terms.frame(1, Frame::resize(stream, size), (8, 16));
+    eventually("SIZE_APPLIED", || {
+        outlet.frames().iter().any(|f| f.kind() == Kind::SizeApplied)
+    });
+    enter();
+    sized(90, 20);
+    terms.close(&TerminalTarget { id }).unwrap();
 }

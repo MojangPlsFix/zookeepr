@@ -1,0 +1,8 @@
+# docs/ui/FIXTURES.md `s-linux-ssd`: c3-main + `titlebar = "ssd"` (the compositor granted server-side
+# decorations; the test's window chrome). No caption buttons in the strip.
+id = "s-linux-ssd"
+available = "M1"
+base = "base-c3"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]

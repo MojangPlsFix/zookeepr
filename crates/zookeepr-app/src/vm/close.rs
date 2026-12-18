@@ -47,6 +47,19 @@ pub enum Action {
     CloseTab { id: String },
     /// `core.stop` to every connected core, then exit ([`QuitStop`]).
     QuitAndStop,
+    /// `worktree.remove` (M2.U3, `vm/remove.rs`).
+    RemoveWorktree(crate::vm::remove::RemoveWorktree),
+    /// `project.remove {id}`: the project leaves the list; nothing on disk changes.
+    RemoveProject { id: String, name: String },
+    /// `worktree.hide`: "Remove from list" (user 2026-12-15).
+    HideWorktree(crate::vm::remove::HideWorktree),
+}
+
+/// A second destructive action between `Cancel` and the red button (`Remove from list` beside `Delete worktree`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Alternate {
+    pub label: String,
+    pub action: Action,
 }
 
 /// A destructive confirmation: question, one sentence, `Cancel` and the verb + object action (R13, DD9).
@@ -58,6 +71,66 @@ pub struct Dialog {
     pub confirm: String,
     /// What the red button does.
     pub action: Action,
+    /// The other action, when the dialog offers one.
+    pub alternate: Option<Box<Alternate>>,
+    /// A checkbox under the sentence, off on open, that applies to the red button only (`Also delete branch x`).
+    pub option: Option<String>,
+}
+
+impl Dialog {
+    /// What `resolution` runs, with the checkbox `checked` (it adds `--delete-branch` to a worktree delete).
+    pub fn action_for(&self, resolution: Resolution, checked: bool) -> Option<Action> {
+        match resolution {
+            Resolution::Cancelled => None,
+            Resolution::Alternate => self.alternate.as_ref().map(|a| a.action.clone()),
+            Resolution::Confirmed => Some(match &self.action {
+                Action::RemoveWorktree(r) => Action::RemoveWorktree(crate::vm::remove::RemoveWorktree {
+                    delete_branch: r.delete_branch || checked,
+                    ..r.clone()
+                }),
+                other => other.clone(),
+            }),
+        }
+    }
+
+    /// What the dialog asks about: once it is gone from its environment's lists, the dialog is moot and closes as
+    /// Cancel.
+    pub fn subject(&self) -> Subject<'_> {
+        match &self.action {
+            Action::CloseTab { id } => Subject::Tab(id),
+            Action::RemoveWorktree(r) => Subject::Worktree(&r.id),
+            Action::HideWorktree(h) => Subject::Worktree(&h.id),
+            Action::RemoveProject { id, .. } => Subject::Project(id),
+            Action::QuitAndStop => Subject::App,
+        }
+    }
+}
+
+/// The thing a [`Dialog`] acts on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Subject<'a> {
+    Tab(&'a str),
+    Worktree(&'a str),
+    Project(&'a str),
+    /// Every environment (`Quit and stop all terminals`): never gone.
+    App,
+}
+
+impl Subject<'_> {
+    /// Whether the subject is gone, given which tabs, worktrees and projects its environment still lists.
+    pub fn gone(
+        self,
+        tab: impl Fn(&str) -> bool,
+        worktree: impl Fn(&str) -> bool,
+        project: impl Fn(&str) -> bool,
+    ) -> bool {
+        match self {
+            Subject::Tab(id) => !tab(id),
+            Subject::Worktree(id) => !worktree(id),
+            Subject::Project(id) => !project(id),
+            Subject::App => false,
+        }
+    }
 }
 
 /// What the strip knows about the tab being closed.
@@ -96,6 +169,8 @@ pub fn tab_close(tab: &TabFacts<'_>) -> TabClose {
             body,
             confirm: ACTION_CLOSE_TAB.to_string(),
             action: close_action(tab.id),
+            alternate: None,
+            option: None,
         })
     };
     if !tab.running {
@@ -135,16 +210,22 @@ pub fn quit_stop_dialog() -> Dialog {
         body: BODY_QUIT_STOP.to_string(),
         confirm: ACTION_QUIT_STOP.to_string(),
         action: Action::QuitAndStop,
+        alternate: None,
+        option: None,
     }
 }
 
 // Dialog keys and focus (AC-MODAL-28, AC-MODAL-29, AC-KEY-08).
 
-/// The two buttons; `Cancel` has focus on open.
+/// The buttons, left to right; `Cancel` has focus on open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Button {
     Cancel,
+    /// [`Dialog::alternate`], when there is one.
+    Alternate,
     Confirm,
+    /// The [`Dialog::option`] checkbox, after the buttons in the Tab order.
+    Option,
 }
 
 /// Keys a dialog consumes.
@@ -158,6 +239,8 @@ pub enum DialogKey {
     Prev,
     Left,
     Right,
+    /// `Space`: toggles the checkbox, else as Enter.
+    Space,
 }
 
 impl DialogKey {
@@ -169,6 +252,7 @@ impl DialogKey {
             Key::Escape if plain => Some(DialogKey::Escape),
             Key::Left if plain => Some(DialogKey::Left),
             Key::Right if plain => Some(DialogKey::Right),
+            Key::Space if plain => Some(DialogKey::Space),
             Key::Tab if plain => Some(DialogKey::Next),
             Key::Tab if chord.shift && !chord.ctrl && !chord.alt => Some(DialogKey::Prev),
             _ => None,
@@ -183,40 +267,96 @@ pub enum Resolution {
     Cancelled,
     /// The red button ran its action.
     Confirmed,
+    /// The alternate button ran [`Dialog::alternate`]'s action.
+    Alternate,
 }
+
+const TWO: [Button; 2] = [Button::Cancel, Button::Confirm];
+const THREE: [Button; 3] = [Button::Cancel, Button::Alternate, Button::Confirm];
+const TWO_OPTION: [Button; 3] = [Button::Cancel, Button::Confirm, Button::Option];
+const THREE_OPTION: [Button; 4] = [Button::Cancel, Button::Alternate, Button::Confirm, Button::Option];
 
 /// The focus of an open dialog.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DialogState {
     focus: Button,
+    alternate: bool,
+    option: bool,
+    checked: bool,
 }
 
 impl Default for DialogState {
     fn default() -> Self {
-        DialogState { focus: Button::Cancel }
+        DialogState {
+            focus: Button::Cancel,
+            alternate: false,
+            option: false,
+            checked: false,
+        }
     }
 }
 
 impl DialogState {
+    /// The state of `dialog`: three buttons when it has an alternate action.
+    pub fn of(dialog: &Dialog) -> Self {
+        DialogState {
+            focus: Button::Cancel,
+            alternate: dialog.alternate.is_some(),
+            option: dialog.option.is_some(),
+            checked: false,
+        }
+    }
+
+    /// Whether the checkbox is checked.
+    pub fn checked(&self) -> bool {
+        self.checked
+    }
+
+    /// A click on the checkbox: it takes focus and toggles.
+    pub fn toggle(&mut self) {
+        self.focus = Button::Option;
+        self.checked = !self.checked;
+    }
+
     pub fn focus(&self) -> Button {
         self.focus
     }
 
-    /// Tab and the arrows move between the two buttons (Tab and Shift+Tab wrap; the arrows stop at the ends);
-    /// Enter activates the focused one; Escape cancels.
-    pub fn handle(&mut self, key: DialogKey) -> Option<Resolution> {
-        match key {
-            DialogKey::Escape => return Some(Resolution::Cancelled),
-            DialogKey::Enter => return Some(self.activate(self.focus)),
-            DialogKey::Next | DialogKey::Prev => {
-                self.focus = match self.focus {
-                    Button::Cancel => Button::Confirm,
-                    Button::Confirm => Button::Cancel,
-                };
-            }
-            DialogKey::Left => self.focus = Button::Cancel,
-            DialogKey::Right => self.focus = Button::Confirm,
+    /// The button row, left to right.
+    fn buttons(&self) -> &'static [Button] {
+        if self.alternate { &THREE } else { &TWO }
+    }
+
+    /// The Tab order: the buttons, then the checkbox.
+    fn ring(&self) -> &'static [Button] {
+        match (self.alternate, self.option) {
+            (false, false) => &TWO,
+            (true, false) => &THREE,
+            (false, true) => &TWO_OPTION,
+            (true, true) => &THREE_OPTION,
         }
+    }
+
+    /// Tab and Shift+Tab walk the buttons and the checkbox, wrapping; the arrows move along the buttons and stop
+    /// at the ends; Enter or Space activates the focused button or toggles the checkbox; Escape cancels.
+    pub fn handle(&mut self, key: DialogKey) -> Option<Resolution> {
+        let (ring, row) = (self.ring(), self.buttons());
+        let n = ring.len();
+        let at = ring.iter().position(|b| *b == self.focus).unwrap_or_default();
+        let in_row = row.iter().position(|b| *b == self.focus);
+        self.focus = match (key, in_row) {
+            (DialogKey::Escape, _) => return Some(Resolution::Cancelled),
+            (DialogKey::Enter | DialogKey::Space, None) => {
+                self.checked = !self.checked;
+                return None;
+            }
+            (DialogKey::Enter | DialogKey::Space, Some(_)) => return Some(self.activate(self.focus)),
+            (DialogKey::Next, _) => ring[(at + 1) % n],
+            (DialogKey::Prev, _) => ring[(at + n - 1) % n],
+            (DialogKey::Left, Some(i)) => row[i.saturating_sub(1)],
+            (DialogKey::Right, Some(i)) => row[(i + 1).min(row.len() - 1)],
+            (DialogKey::Left | DialogKey::Right, None) => self.focus,
+        };
         None
     }
 
@@ -225,7 +365,10 @@ impl DialogState {
         self.focus = button;
         match button {
             Button::Cancel => Resolution::Cancelled,
+            Button::Alternate => Resolution::Alternate,
             Button::Confirm => Resolution::Confirmed,
+            // Not a button; the view calls [`DialogState::toggle`] for it.
+            Button::Option => Resolution::Cancelled,
         }
     }
 }
@@ -401,274 +544,5 @@ impl QuitStop {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::vm::rail::{EnvIcon, Tooltip};
-
-    fn facts<'a>(harness: Harness, status: Option<TabStatus>, child: Option<&'a str>) -> TabFacts<'a> {
-        TabFacts {
-            id: "t_1",
-            harness,
-            status,
-            running: true,
-            foreground_child: child,
-            worktree: "Login rework",
-        }
-    }
-
-    fn confirm(decision: TabClose) -> Dialog {
-        match decision {
-            TabClose::Confirm(d) => d,
-            other => panic!("expected a confirmation, got {other:?}"),
-        }
-    }
-
-    fn close_now() -> TabClose {
-        TabClose::Now(Action::CloseTab { id: "t_1".into() })
-    }
-
-    #[test]
-    fn idle_shell_closes_at_once_and_shell_child_asks() {
-        assert_eq!(tab_close(&facts(Harness::Shell, None, None)), close_now());
-        assert_eq!(tab_close(&facts(Harness::Shell, None, Some(""))), close_now());
-        let d = confirm(tab_close(&facts(Harness::Shell, None, Some("nvim"))));
-        assert_eq!(d.title, "Close a running program?");
-        assert_eq!(
-            d.body,
-            "nvim is still running in Login rework. Closing the tab stops it."
-        );
-        assert_eq!(d.confirm, "Close tab");
-        assert_eq!(d.action, Action::CloseTab { id: "t_1".into() });
-    }
-
-    #[test]
-    fn working_and_blocked_agents_ask_with_the_mockup_copy() {
-        let d = confirm(tab_close(&facts(Harness::Codex, Some(TabStatus::Working), None)));
-        assert_eq!(d.title, "Close a working agent?");
-        assert_eq!(
-            d.body,
-            "Codex is still working in Login rework. Closing the tab stops it."
-        );
-        assert_eq!(d.confirm, "Close tab");
-        let d = confirm(tab_close(&facts(Harness::Claude, Some(TabStatus::Blocked), None)));
-        assert_eq!(d.title, "Close a blocked agent?");
-        assert_eq!(
-            d.body,
-            "Claude Code is waiting for input in Login rework. Closing the tab stops it."
-        );
-        for status in [
-            None,
-            Some(TabStatus::Idle),
-            Some(TabStatus::Done),
-            Some(TabStatus::Error),
-            Some(TabStatus::Resuming),
-        ] {
-            assert_eq!(tab_close(&facts(Harness::Omp, status, None)), close_now(), "{status:?}");
-        }
-        // A foreground child of an agent tab is the agent's own business.
-        assert_eq!(tab_close(&facts(Harness::Pi, None, Some("node"))), close_now());
-    }
-
-    #[test]
-    fn an_exited_tab_never_asks() {
-        let mut shell = facts(Harness::Shell, None, Some("nvim"));
-        shell.running = false;
-        assert_eq!(tab_close(&shell), close_now());
-        let mut agent = facts(Harness::Codex, Some(TabStatus::Working), None);
-        agent.running = false;
-        assert_eq!(tab_close(&agent), close_now());
-    }
-
-    #[test]
-    fn quit_stop_dialog_has_the_destructive_structure() {
-        let d = quit_stop_dialog();
-        assert_eq!(d.title, "Quit and stop all terminals?");
-        assert_eq!(
-            d.body,
-            "Every terminal in every environment stops and its program ends."
-        );
-        assert_eq!(d.confirm, "Stop all terminals");
-        assert_eq!(d.action, Action::QuitAndStop);
-    }
-
-    #[test]
-    fn dialog_focus_and_keys() {
-        let mut s = DialogState::default();
-        assert_eq!(s.focus(), Button::Cancel);
-        // Enter on the default keeps the tab (AC-MODAL-28).
-        assert_eq!(s.clone().handle(DialogKey::Enter), Some(Resolution::Cancelled));
-        assert_eq!(s.handle(DialogKey::Escape), Some(Resolution::Cancelled));
-        // Tab moves to the action, Enter confirms.
-        assert_eq!(s.handle(DialogKey::Next), None);
-        assert_eq!(s.focus(), Button::Confirm);
-        assert_eq!(s.clone().handle(DialogKey::Enter), Some(Resolution::Confirmed));
-        assert_eq!(s.handle(DialogKey::Escape), Some(Resolution::Cancelled));
-        // Tab and Shift+Tab wrap; the arrows stop at the ends.
-        s.handle(DialogKey::Next);
-        assert_eq!(s.focus(), Button::Cancel);
-        s.handle(DialogKey::Prev);
-        assert_eq!(s.focus(), Button::Confirm);
-        s.handle(DialogKey::Prev);
-        assert_eq!(s.focus(), Button::Cancel);
-        s.handle(DialogKey::Left);
-        assert_eq!(s.focus(), Button::Cancel);
-        s.handle(DialogKey::Right);
-        assert_eq!(s.focus(), Button::Confirm);
-        s.handle(DialogKey::Right);
-        assert_eq!(s.focus(), Button::Confirm);
-        s.handle(DialogKey::Left);
-        assert_eq!(s.focus(), Button::Cancel);
-        // Clicks.
-        assert_eq!(s.activate(Button::Confirm), Resolution::Confirmed);
-        assert_eq!(s.focus(), Button::Confirm);
-        assert_eq!(s.activate(Button::Cancel), Resolution::Cancelled);
-        assert_eq!(s.focus(), Button::Cancel);
-    }
-
-    #[test]
-    fn dialog_key_from_chord_is_exact() {
-        let c = |t: &str| Chord::parse(t).unwrap_or_else(|| panic!("chord {t}"));
-        assert_eq!(DialogKey::from_chord(c("Enter")), Some(DialogKey::Enter));
-        assert_eq!(DialogKey::from_chord(c("Escape")), Some(DialogKey::Escape));
-        assert_eq!(DialogKey::from_chord(c("Tab")), Some(DialogKey::Next));
-        assert_eq!(DialogKey::from_chord(c("Shift+Tab")), Some(DialogKey::Prev));
-        assert_eq!(DialogKey::from_chord(c("Left")), Some(DialogKey::Left));
-        assert_eq!(DialogKey::from_chord(c("Right")), Some(DialogKey::Right));
-        for other in [
-            "Ctrl+Enter",
-            "Shift+Enter",
-            "Alt+Escape",
-            "Ctrl+Tab",
-            "Ctrl+Shift+Tab",
-            "Alt+Shift+Tab",
-            "Ctrl+Shift+W",
-            "Ctrl+Left",
-            "Shift+Right",
-            "Up",
-            "Down",
-            "A",
-        ] {
-            assert_eq!(DialogKey::from_chord(c(other)), None, "{other}");
-        }
-    }
-
-    #[test]
-    fn exit_zero_closes_other_exits_stay() {
-        assert_eq!(on_exit(Some(0)), ExitOutcome::CloseTab);
-        for (code, text) in [
-            (Some(1), "Exited with code 1"),
-            (Some(-1), "Exited with code -1"),
-            (None, "Exited"),
-        ] {
-            assert_eq!(
-                on_exit(code),
-                ExitOutcome::Keep(ExitedBanner {
-                    text: text.into(),
-                    actions: ["Restart", "Close tab"],
-                })
-            );
-        }
-    }
-
-    #[test]
-    fn window_close_destroys_and_keeps_the_tray_client() {
-        let with_tray = on_window_close(TrayHost::Present);
-        assert!(with_tray.destroy_window && with_tray.release_gpu);
-        assert!(with_tray.keep_events && !with_tray.exit_app && !with_tray.stop_cores);
-        let without = on_window_close(TrayHost::Absent);
-        assert!(without.destroy_window && without.release_gpu);
-        assert!(!without.keep_events && without.exit_app && !without.stop_cores);
-    }
-
-    #[test]
-    fn tray_items() {
-        assert_eq!(on_tray(TrayCommand::Open, false), TrayStep::ShowWindow);
-        assert_eq!(on_tray(TrayCommand::Open, true), TrayStep::ShowWindow);
-        assert_eq!(on_tray(TrayCommand::Quit, true), TrayStep::Exit);
-        assert_eq!(on_tray(TrayCommand::Quit, false), TrayStep::Exit);
-        for (window_open, show_window) in [(true, false), (false, true)] {
-            assert_eq!(
-                on_tray(TrayCommand::QuitAndStop, window_open),
-                TrayStep::Confirm {
-                    show_window,
-                    dialog: quit_stop_dialog()
-                }
-            );
-        }
-    }
-
-    fn env(id: &str, state: EnvState) -> EnvButton {
-        EnvButton {
-            id: id.into(),
-            name: id.into(),
-            icon: EnvIcon::Linux,
-            state,
-            selected: false,
-            blocked: 0,
-            tooltip: Tooltip {
-                title: id.into(),
-                note: None,
-            },
-        }
-    }
-
-    #[test]
-    fn quit_stop_targets_connected_cores_and_waits_for_every_answer() {
-        let envs = [
-            env("wsl:Ubuntu", EnvState::Connected),
-            env("wsl:Arch", EnvState::Stopped),
-            env("native", EnvState::Connected),
-            env("wsl:Debian", EnvState::Starting),
-        ];
-        let mut q = QuitStop::new(&envs);
-        assert_eq!(q.targets(), ["native", "wsl:Ubuntu"]);
-        assert_eq!(q.progress(), QuitProgress::Waiting);
-        // Answers for other environments change nothing.
-        assert_eq!(q.record("wsl:Arch", StopResult::Stopped), QuitProgress::Waiting);
-        assert_eq!(q.record("native", StopResult::Stopped), QuitProgress::Waiting);
-        assert_eq!(q.record("wsl:Ubuntu", StopResult::Unreachable), QuitProgress::Exit);
-    }
-
-    #[test]
-    fn quit_stop_reports_failures_only_after_everyone_answered() {
-        let envs = [
-            env("native", EnvState::Connected),
-            env("wsl:Ubuntu", EnvState::Connected),
-        ];
-        let mut q = QuitStop::new(&envs);
-        assert_eq!(
-            q.record("native", StopResult::Failed("busy".into())),
-            QuitProgress::Waiting
-        );
-        assert_eq!(
-            q.record("wsl:Ubuntu", StopResult::Stopped),
-            QuitProgress::Failed(vec![("native".into(), "busy".into())])
-        );
-        // No connected core: nothing to wait for.
-        assert_eq!(
-            QuitStop::new(&[env("wsl:Arch", EnvState::Stopped)]).progress(),
-            QuitProgress::Exit
-        );
-        assert_eq!(QuitStop::new(&[]).progress(), QuitProgress::Exit);
-    }
-
-    /// The dialog copy is the spec's `[copy]` (accepted by the user on 2026-12-14).
-    #[test]
-    fn copy_matches_the_spec() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/ui/ui-spec.toml");
-        let spec: toml::Table =
-            toml::from_str(&std::fs::read_to_string(path).expect("read ui-spec.toml")).expect("parse ui-spec.toml");
-        let copy = spec["copy"].as_table().expect("[copy]");
-        for (key, ours) in [
-            ("confirm_title_working", TITLE_WORKING),
-            ("confirm_action_close_tab", ACTION_CLOSE_TAB),
-            ("confirm_title_running", TITLE_RUNNING),
-            ("confirm_title_blocked", TITLE_BLOCKED),
-            ("confirm_title_quit_stop", TITLE_QUIT_STOP),
-            ("confirm_body_quit_stop", BODY_QUIT_STOP),
-            ("confirm_action_quit_stop", ACTION_QUIT_STOP),
-        ] {
-            assert_eq!(copy[key].as_str(), Some(ours), "copy.{key}");
-        }
-    }
-}
+#[path = "close_tests.rs"]
+mod tests;

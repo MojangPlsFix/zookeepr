@@ -1,0 +1,2 @@
+# AGENTS.md "keep files under 32 KB": files already over the limit, capped at their size when the check was introduced.
+# They may shrink, never grow; remove an entry once its file is split below 32 KB (ci/file-size-check.py).

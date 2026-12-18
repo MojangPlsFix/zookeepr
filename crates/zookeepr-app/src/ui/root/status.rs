@@ -1,0 +1,140 @@
+//! Agent status wiring (M3.U3, M3.U4, M3.U10): the daemon's `status` records reach the tab strip, the tree, the
+//! rail badges and the close decision; working glyphs turn while the window is shown and motion is allowed.
+
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use gpui::{Context, Window};
+use zookeepr_proto::msg::TerminalInfo;
+
+use super::RootView;
+use crate::ui::status::Spinner;
+use crate::vm::conn_state::Phase;
+use crate::vm::projects::tab_worktree;
+use crate::vm::resume;
+use crate::vm::status::{self as status_vm, TreeStatus};
+use crate::vm::tabs::{Harness, TabStatus};
+
+/// What a terminal's glyph shows.
+pub(super) fn tab_status(t: &TerminalInfo) -> Option<TabStatus> {
+    status_vm::shown(t.status.as_ref(), resume::resuming(t.state.as_ref()))
+}
+
+/// The harness a terminal runs (its icon and name); a shell without one.
+pub(super) fn tab_harness(t: &TerminalInfo) -> Harness {
+    let app = t.status.as_ref().and_then(|s| s.status.app.as_deref());
+    status_vm::harness_of(t.harness.as_deref(), app).unwrap_or(Harness::Shell)
+}
+
+/// The agent's status message.
+pub(super) fn tab_msg(t: &TerminalInfo) -> Option<String> {
+    t.status.as_ref().and_then(|s| s.status.msg.clone())
+}
+
+/// The timers that show held statuses (AC-STAT-13): one per environment, armed at its earliest due time.
+#[derive(Default)]
+pub(super) struct Releases(BTreeMap<usize, (u64, gpui::Task<()>)>);
+
+impl RootView {
+    /// `Update::StatusDue(due)` of environment `env`: shows what is held then.
+    pub(super) fn arm_status_release(&mut self, env: usize, due: u64, window: &mut Window, cx: &mut Context<Self>) {
+        if self.releases.0.get(&env).is_some_and(|(at, _)| *at <= due) {
+            return;
+        }
+        let wait = Duration::from_millis(due.saturating_sub(self.now_ms(cx)));
+        let task = cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            // The root may be gone; nothing is left to show then.
+            let _ = this.update_in(cx, |this, window, cx| this.release_statuses(env, window, cx));
+        });
+        self.releases.0.insert(env, (due, task));
+    }
+
+    fn release_statuses(&mut self, env: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.releases.0.remove(&env);
+        let now = self.now_ms(cx);
+        let Some(conn) = self.session.as_mut().and_then(|s| s.envs.get_mut(env)) else {
+            return;
+        };
+        let updates = conn.release_statuses(now);
+        let next = conn.next_status_due();
+        for update in updates {
+            self.apply(env, update, window, cx);
+        }
+        if let Some(due) = next {
+            self.arm_status_release(env, due, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Blocked agents per connected environment id, for the rail badges (AC-RAIL-07); a disconnected or stopped
+    /// one shows none, so the title is their sum.
+    pub(super) fn blocked_per_env(&self) -> BTreeMap<String, u32> {
+        let Some(s) = self.session.as_ref() else {
+            return BTreeMap::new();
+        };
+        s.envs
+            .iter()
+            .map(|e| {
+                (
+                    e.spec.id.clone(),
+                    status_vm::badge_count(
+                        e.state.phase() == Phase::Connected,
+                        status_vm::blocked_count(e.terminals.iter().map(tab_status)),
+                    ),
+                )
+            })
+            .filter(|(_, n)| *n > 0)
+            .collect()
+    }
+
+    /// Blocked agents across the connected environments: the window title's count (AC-TRAY-23).
+    pub(super) fn title_count(&self) -> u32 {
+        self.session.as_ref().map_or(0, |s| {
+            status_vm::title_count(s.envs.iter().map(|e| {
+                (
+                    e.state.phase() == Phase::Connected,
+                    status_vm::blocked_count(e.terminals.iter().map(tab_status)),
+                )
+            }))
+        })
+    }
+
+    /// The OS window's title follows the selected environment's connection and the blocked count.
+    pub(super) fn refresh_title(&self, window: &mut Window) {
+        if let Some(s) = self.session.as_ref() {
+            window.set_window_title(&s.env().state.title(self.title_count()));
+        }
+    }
+
+    /// The tree's worktree glyphs and collapsed-project counts from the selected environment's tabs.
+    pub(super) fn feed_tree_status(&mut self, cx: &mut Context<Self>) {
+        let Some(s) = self.session.as_ref() else { return };
+        let terminals = &s.env().terminals;
+        let status = {
+            let tree = self.projects.read(cx).tree();
+            TreeStatus::new(
+                tree.worktrees(),
+                terminals.iter().map(|t| {
+                    let msg = t.status.as_ref().and_then(|v| v.status.msg.as_deref());
+                    (tab_worktree(&t.worktree, &t.cwd), tab_status(t), msg)
+                }),
+            )
+        };
+        self.projects.update(cx, |p, cx| p.set_status(status, cx));
+    }
+
+    /// Whether working glyphs turn (AC-STAT-05/07, AC-PERF-02/04): while the window is shown and motion is allowed,
+    /// focused or not. Called on each frame and visibility change; a change redraws the window, so every glyph (strip,
+    /// tree, Agents, Attention, palette) is painted turning or still. A turning glyph needs no timer and no redraw:
+    /// the window moves its sprite before each present.
+    pub(super) fn sync_spinner(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let reduced = crate::ui::motion::reduced(cx);
+        let shown = self.window.is_some() && window.is_visible();
+        let turning = status_vm::spinner_turns(shown, reduced);
+        if Spinner::turning(cx) != turning {
+            cx.set_global(Spinner { turning });
+            window.refresh();
+        }
+    }
+}

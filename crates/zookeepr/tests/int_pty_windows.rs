@@ -27,6 +27,8 @@ const DA1_REPLY: &[u8] = b"\x1b[?62;22c";
 
 struct Home {
     root: PathBuf,
+    /// `<root>/work`, a folder project: the cwd of every terminal (a terminal belongs to a project).
+    work: PathBuf,
     layout: Layout,
     daemon: Option<Child>,
 }
@@ -50,14 +52,19 @@ impl Home {
             facts: &RealFacts::new(),
         })
         .unwrap();
+        let work = root.join("work");
+        std::fs::create_dir_all(&work).unwrap();
         let mut home = Home {
             root,
+            work,
             layout,
             daemon: None,
         };
         let mut child = Command::new(env!("CARGO_BIN_EXE_zookeepr"))
             .args(["core", "serve"])
             .env("ZOOKEEPR_HOME", &home.root)
+            // Test daemons may run elevated (CI runners are; E2E.md §2.12 rule 10).
+            .env("ZOOKEEPR_ALLOW_ELEVATED", "1")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .spawn()
@@ -71,6 +78,17 @@ impl Home {
             thread::sleep(Duration::from_millis(10));
         }
         home.daemon = Some(child);
+        let added = Command::new(env!("CARGO_BIN_EXE_zookeepr"))
+            .args(["project", "add", "--folder", home.work.to_str().unwrap()])
+            .env("ZOOKEEPR_HOME", &home.root)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(
+            added.status.success(),
+            "project add: {}",
+            String::from_utf8_lossy(&added.stdout)
+        );
         home
     }
 
@@ -322,13 +340,13 @@ fn spawn_resize_kill_and_exit_codes() {
     let home = Home::new();
     let mut client = Client::connect(&home);
 
-    let quick = client.terminal(&["cmd", "/c", "echo spawned& exit 3"], &home.root);
+    let quick = client.terminal(&["cmd", "/c", "echo spawned& exit 3"], &home.work);
     assert_eq!(client.exit_code(&quick), Some(3));
     let read = client.call("terminal.read", json!({"id": quick, "lines": 10}));
     assert!(read["text"].as_str().unwrap().contains("spawned"), "{read}");
 
     // Resize from the owner reaches the program after SIZE_APPLIED; the exit code ends the stream.
-    let shell = client.terminal(&["cmd", "/q"], &home.root);
+    let shell = client.terminal(&["cmd", "/q"], &home.work);
     let s = client.attach(&shell, true);
     client.frame(&Frame::resize(
         s,
@@ -351,7 +369,7 @@ fn spawn_resize_kill_and_exit_codes() {
     assert_eq!(client.exit_code(&shell), Some(7));
 
     // Kill: the console closes, the stream gets `CLOSE killed`.
-    let victim = client.terminal(&["cmd", "/q"], &home.root);
+    let victim = client.terminal(&["cmd", "/q"], &home.work);
     let s = client.attach(&victim, true);
     client.call("terminal.kill", json!({"id": victim}));
     client.until("CLOSE killed", |c| c.streams[&s].closed.is_some());
@@ -367,7 +385,7 @@ fn probe_detached_exactly_one_reply_each() {
     let out = home.file("probe.txt");
     let argv = probe_argv(&out, ALL, false);
     let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
-    let id = client.terminal(&argv, &home.root);
+    let id = client.terminal(&argv, &home.work);
     let lines = report(&mut client, &id, &out);
     assert_exactly_one_reply_each(&lines);
 }
@@ -381,7 +399,7 @@ fn probe_attached_still_exactly_one_reply_each() {
     let out = home.file("probe.txt");
     let argv = probe_argv(&out, ALL, true);
     let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
-    let id = client.terminal(&argv, &home.root);
+    let id = client.terminal(&argv, &home.work);
     let s = client.attach(&id, true);
     other.attach(&id, false);
     client.release_probe(s);
@@ -398,7 +416,7 @@ fn osc52_write_and_read_ignored() {
         let out = home.file(&format!("osc52-{attached}.txt"));
         let argv = probe_argv(&out, "osc52,da1", attached);
         let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
-        let id = client.terminal(&argv, &home.root);
+        let id = client.terminal(&argv, &home.work);
         if attached {
             let s = client.attach(&id, true);
             client.release_probe(s);

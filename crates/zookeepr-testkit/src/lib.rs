@@ -8,33 +8,50 @@
 //! Failures panic: this is test code, and a panic with context is how a step fails. [`Must`] is the one way a
 //! fallible call turns into such a panic.
 //!
-//! The process-driving parts (instances, daemons, wire clients, the CLI, the clock, cleanup) are Linux-only until
-//! the Windows journeys land (M1.X9); the pure parts (output generators, the fake-harness script language, the
-//! `Mirror`, journeys) build everywhere.
+//! The process-driving parts (instances, daemons, wire clients, the CLI, the clock, cleanup) run on Linux and
+//! native Windows (M1.X9), the fake harness's too (M3.X3); the pure parts (output
+//! generators, the fake-harness script language, the `Mirror`, journeys) build everywhere.
 
+pub mod app_invariants;
 pub mod emit;
 pub mod journey;
 pub mod mirror;
 pub mod probe;
+pub mod replace_race;
 pub mod script;
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
+pub mod app_driver;
+#[cfg(any(target_os = "linux", windows))]
 pub mod artifacts;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub mod block;
 #[cfg(target_os = "linux")]
+pub mod bus;
+#[cfg(any(target_os = "linux", windows))]
 pub mod cli;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub mod clock;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub mod daemon;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub mod fake;
+pub mod fake_harness;
 #[cfg(target_os = "linux")]
+pub mod fs_audit;
+#[cfg(any(target_os = "linux", windows))]
 pub mod instance;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub mod procs;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
+pub mod repo;
+#[cfg(any(unix, windows))]
+pub mod resize;
+#[cfg(windows)]
+pub mod sys_windows;
+#[cfg(any(target_os = "linux", windows))]
+pub mod usage;
+#[cfg(any(target_os = "linux", windows))]
 pub mod wire;
 
 use std::fmt::{Debug, Display};
@@ -44,19 +61,23 @@ use std::time::{Duration, Instant};
 pub use journey::{Journey, Meta};
 pub use mirror::{Mirror, Screen};
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub use block::{BlockHandle, Hold};
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub use cli::{Cli, CliOutput, TerminalEnv};
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub use clock::Clock;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub use daemon::DaemonHandle;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub use fake::FakeHarness;
 #[cfg(target_os = "linux")]
+pub use fs_audit::FsAudit;
+#[cfg(any(target_os = "linux", windows))]
 pub use instance::{Instance, InstanceBuilder, TestHome};
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
+pub use repo::{Dirty, GitFixture, Repo, TreeDigest, tree_digest};
+#[cfg(any(target_os = "linux", windows))]
 pub use wire::{ShellRun, TestApp};
 
 /// Deadline of any wait whose timing is not under test. A limit, never a sleep (E2E.md §2.12 rule 2).
@@ -251,6 +272,21 @@ pub fn sh_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
 }
 
+/// `s` as one PowerShell word: a verbatim single-quoted string (no `$` or backtick expansion).
+pub fn ps_quote(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('\'');
+    for c in s.chars() {
+        // PowerShell also takes the typographic single quotes as quote characters.
+        if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201a}' | '\u{201b}') {
+            out.push(c);
+        }
+        out.push(c);
+    }
+    out.push('\'');
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -383,6 +419,14 @@ mod tests {
         let err = std::panic::catch_unwind(|| bin("zk-no-such-binary")).unwrap_err();
         let msg = *err.downcast::<String>().unwrap();
         assert!(msg.ends_with("is missing: run `just e2e-build`"), "{msg}");
+    }
+
+    #[test]
+    fn ps_quote_words() {
+        assert_eq!(ps_quote(r"C:\zkt\ab12"), r"'C:\zkt\ab12'");
+        assert_eq!(ps_quote(""), "''");
+        assert_eq!(ps_quote("it's $x `n"), "'it''s $x `n'");
+        assert_eq!(ps_quote("a\u{2019}b"), "'a\u{2019}\u{2019}b'");
     }
 
     #[test]

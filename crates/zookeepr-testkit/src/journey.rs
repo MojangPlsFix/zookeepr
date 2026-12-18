@@ -2,7 +2,8 @@
 //! through [`Journey::step`], each tagged with the AC ids it exercises. Steps, CLI runs and process starts/exits
 //! land on one monotonic axis in `timeline.jsonl`; on failure (or with `ZOOKEEPR_TEST_KEEP_ARTIFACTS=1`) the
 //! journey writes `timeline.jsonl` and `summary.md` into `target/e2e-artifacts/<binary>/<test>/<seed>/`, next to
-//! what each instance collected there.
+//! what each instance collected there. The seed (so the directory) is the same for every run of a test, so a failed
+//! run's directory is moved aside to `<seed>-failed-<n>` when the test runs again (`just e2e --repeat`), not erased.
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -164,6 +165,25 @@ pub fn artifacts_dir(test: &str, seed: u64) -> PathBuf {
         .join(seed.to_string())
 }
 
+/// Clears the previous run's artefacts in `dir`; a failed run's are kept beside it, in the first free
+/// `<dir>-failed-<n>`, so a later passing run of the same test and seed does not erase the evidence.
+fn clear_previous(dir: &Path) {
+    let failed = std::fs::read_to_string(dir.join("summary.md")).is_ok_and(|s| s.contains("- result: FAILED"));
+    if !failed {
+        let _ = std::fs::remove_dir_all(dir);
+        return;
+    }
+    let name = dir.file_name().and_then(|n| n.to_str()).unwrap_or("run");
+    let aside = (1..)
+        .map(|n| dir.with_file_name(format!("{name}-failed-{n}")))
+        .find(|p| !p.exists())
+        .must("a free name");
+    if let Err(err) = std::fs::rename(dir, &aside) {
+        eprintln!("zookeepr-testkit: cannot keep the failed run {}: {err}", dir.display());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
 /// The text of a panic payload.
 pub fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
     payload
@@ -182,7 +202,7 @@ pub struct Journey {
     step: Option<(String, Vec<String>)>,
     acs: BTreeSet<String>,
     /// Instances made so far (their artefact directories are numbered).
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    #[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
     instances: usize,
 }
 
@@ -252,7 +272,7 @@ impl Journey {
         );
         let seed = seed(meta.test);
         let dir = artifacts_dir(meta.test, seed);
-        let _ = std::fs::remove_dir_all(&dir);
+        clear_previous(&dir);
         let mut journey = Journey {
             meta,
             seed,
@@ -334,14 +354,14 @@ impl Journey {
     }
 
     /// The artefact directory of the next instance (`instance-1`, `instance-2`, …).
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    #[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
     fn next_instance_dir(&mut self) -> PathBuf {
         self.instances += 1;
         self.dir.join(format!("instance-{}", self.instances))
     }
 
     /// A fresh instance whose artefacts land in this journey's directory.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     pub fn instance(
         &mut self,
         configure: impl FnOnce(crate::InstanceBuilder) -> crate::InstanceBuilder,
@@ -527,6 +547,7 @@ mod tests {
             test: "e2e_99_kit_selftest_fail",
             ..ok
         };
+        let _ = std::fs::remove_dir_all(artifacts_dir(bad.test, 0).parent().unwrap());
         let err = catch_unwind(|| Journey::run(bad, |j| j.step("breaks", &["AC-Y"], || panic!("boom")))).unwrap_err();
         assert_eq!(panic_text(err.as_ref()), "boom");
         let dir = artifacts_dir(bad.test, seed(bad.test));
@@ -534,6 +555,12 @@ mod tests {
         assert!(summary.contains("- failing step: breaks (AC-Y)"), "{summary}");
         let timeline = std::fs::read_to_string(dir.join("timeline.jsonl")).unwrap();
         assert!(timeline.lines().count() >= 2 && timeline.contains("\"step\":\"breaks\""));
+        // The next run of the same test (same seed, same directory) passes: the failed run's artefacts stay.
+        Journey::run(bad, |j| j.step("passes", &["AC-Y"], || ()));
+        let kept = dir.with_file_name(format!("{}-failed-1", seed(bad.test)));
+        let summary = std::fs::read_to_string(kept.join("summary.md")).unwrap();
+        assert!(summary.contains("- failing step: breaks (AC-Y)"), "{summary}");
+        assert_eq!(dir.exists(), keep_artifacts(), "the passing run's own directory");
         let _ = std::fs::remove_dir_all(dir.parent().unwrap());
         let _ = std::fs::remove_dir_all(artifacts_dir(ok.test, 0).parent().unwrap());
     }

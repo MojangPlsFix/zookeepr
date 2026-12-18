@@ -31,23 +31,15 @@ impl Fs for RealFs {
     }
 
     fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
-        fs::rename(from, to)
+        rename_over(from, to)
     }
 
     fn rename_noreplace(&self, from: &Path, to: &Path) -> io::Result<()> {
-        // `hard_link` fails with `AlreadyExists` instead of replacing, on every platform.
-        fs::hard_link(from, to)?;
-        fs::remove_file(from)
+        crate::ipc::platform::sys_rename_noreplace(from, to)
     }
 
-    #[cfg(not(windows))]
     fn replace(&self, tmp: &Path, file: &Path) -> io::Result<()> {
-        fs::rename(tmp, file)
-    }
-
-    #[cfg(windows)]
-    fn replace(&self, tmp: &Path, file: &Path) -> io::Result<()> {
-        super::replace::replace(&win::RealWin32, tmp, file).map_err(|code| io::Error::from_raw_os_error(code as i32))
+        rename_over(tmp, file)
     }
 
     #[cfg(not(windows))]
@@ -57,7 +49,7 @@ impl Fs for RealFs {
 
     #[cfg(windows)]
     fn sync_dir(&self, _dir: &Path) -> io::Result<()> {
-        // Windows has no directory fsync; `ReplaceFileW` / `MOVEFILE_WRITE_THROUGH` flush the rename.
+        // Windows has no directory fsync; NTFS journals the rename.
         Ok(())
     }
 
@@ -72,6 +64,18 @@ impl Fs for RealFs {
             _ => Ok(()),
         }
     }
+}
+
+/// `rename(2)`.
+#[cfg(not(windows))]
+fn rename_over(from: &Path, to: &Path) -> io::Result<()> {
+    fs::rename(from, to)
+}
+
+/// A superseding rename, retried while another process's handle blocks it (`zookeepr_proto::atomic`).
+#[cfg(windows)]
+fn rename_over(from: &Path, to: &Path) -> io::Result<()> {
+    zookeepr_proto::atomic::rename_retrying(|| fs::rename(from, to), std::thread::sleep)
 }
 
 /// Wall and monotonic time from the OS.
@@ -109,51 +113,6 @@ impl Env {
             fs: Arc::new(RealFs),
             clock: Arc::new(SystemClock::new()),
             pid: std::process::id(),
-        }
-    }
-}
-
-#[cfg(windows)]
-mod win {
-    use std::os::windows::ffi::OsStrExt;
-    use std::path::Path;
-    use std::ptr::null;
-
-    use windows_sys::Win32::Storage::FileSystem::{MoveFileExW, ReplaceFileW};
-
-    use crate::store::replace::Win32;
-
-    /// NUL-terminated UTF-16 for the `*W` calls.
-    fn wide(path: &Path) -> Vec<u16> {
-        path.as_os_str().encode_wide().chain(std::iter::once(0)).collect()
-    }
-
-    fn last_error() -> u32 {
-        std::io::Error::last_os_error().raw_os_error().map_or(0, |c| c as u32)
-    }
-
-    pub struct RealWin32;
-
-    impl Win32 for RealWin32 {
-        fn exists(&self, path: &Path) -> bool {
-            path.exists()
-        }
-
-        #[allow(unsafe_code)]
-        fn replace_file(&self, file: &Path, tmp: &Path, flags: u32) -> Result<(), u32> {
-            let (file, tmp) = (wide(file), wide(tmp));
-            // SAFETY: both pointers are NUL-terminated UTF-16 buffers that live until the call returns; the
-            // backup name, the reserved `lpExclude` and `lpReserved` arguments are documented as nullable.
-            let ok = unsafe { ReplaceFileW(file.as_ptr(), tmp.as_ptr(), null(), flags, null(), null()) };
-            if ok != 0 { Ok(()) } else { Err(last_error()) }
-        }
-
-        #[allow(unsafe_code)]
-        fn move_file_ex(&self, tmp: &Path, file: &Path, flags: u32) -> Result<(), u32> {
-            let (tmp, file) = (wide(tmp), wide(file));
-            // SAFETY: both pointers are NUL-terminated UTF-16 buffers that live until the call returns.
-            let ok = unsafe { MoveFileExW(tmp.as_ptr(), file.as_ptr(), flags) };
-            if ok != 0 { Ok(()) } else { Err(last_error()) }
         }
     }
 }

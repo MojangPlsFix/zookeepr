@@ -1,0 +1,33 @@
+# docs/ui/FIXTURES.md `s-branch-families`: c3-main + `p_herdr_app` gains four ungrouped worktrees on `feat/*` and
+# `fix/*` branches, appended to its `order`, clean and without tabs; no group rows (AC-TREE-19).
+id = "s-branch-families"
+available = "M2"
+base = "base-c3"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]
+
+[[delta]]
+op = "set"
+id = "p_herdr_app"
+fields = { order = ["w_herdr_main", "w_scrollback_log", "w_feat_search", "w_feat_tabs", "w_fix_resize", "w_fix_utf8"] }
+
+[[delta]]
+op = "insert"
+table = "worktree"
+fields = { id = "w_feat_search", project = "p_herdr_app", name = "scrollback-search", branch = "feat/scrollback-search", path = "~/src/herdr-app.worktrees/scrollback-search", base = "main", git = { dirty = false, ahead = 0, behind = 0 } }
+
+[[delta]]
+op = "insert"
+table = "worktree"
+fields = { id = "w_feat_tabs", project = "p_herdr_app", name = "tab-groups", branch = "feat/tab-groups", path = "~/src/herdr-app.worktrees/tab-groups", base = "main", git = { dirty = false, ahead = 0, behind = 0 } }
+
+[[delta]]
+op = "insert"
+table = "worktree"
+fields = { id = "w_fix_resize", project = "p_herdr_app", name = "resize-flicker", branch = "fix/resize-flicker", path = "~/src/herdr-app.worktrees/resize-flicker", base = "main", git = { dirty = false, ahead = 0, behind = 0 } }
+
+[[delta]]
+op = "insert"
+table = "worktree"
+fields = { id = "w_fix_utf8", project = "p_herdr_app", name = "utf8-paste", branch = "fix/utf8-paste", path = "~/src/herdr-app.worktrees/utf8-paste", base = "main", git = { dirty = false, ahead = 0, behind = 0 } }

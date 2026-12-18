@@ -1,17 +1,15 @@
-//! The kit's helper programs against real pipes and FIFOs (no daemon): `zk-emit`, `zk-test-block` and
-//! `zk-fake-harness`.
+//! The kit's helper programs against real pipes and FIFOs (no daemon): `zk-emit` and `zk-test-block`
+//! (`zk-fake-harness` has its own suite, `tests/fake_harness.rs`).
 #![cfg(target_os = "linux")]
 
 use std::fs;
 use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use serde_json::Value;
 use zookeepr_testkit::block::{mkfifo, open_writer_nonblocking};
 use zookeepr_testkit::emit::{BEFORE_HOLD, lines, split_hold_mid_csi, split_stream};
-use zookeepr_testkit::script::{base64, osc};
 use zookeepr_testkit::{procs, wait_for};
 
 /// Deadline of every wait here: a limit for a loaded machine (the whole workspace in parallel), never a pacing.
@@ -19,7 +17,6 @@ const PATIENCE: Duration = Duration::from_secs(120);
 
 const EMIT: &str = env!("CARGO_BIN_EXE_zk-emit");
 const BLOCK: &str = env!("CARGO_BIN_EXE_zk-test-block");
-const FAKE: &str = env!("CARGO_BIN_EXE_zk-fake-harness");
 
 struct Dir(PathBuf);
 
@@ -173,152 +170,4 @@ fn test_block_releases_on_eof_and_signals() {
     assert_eq!(out.status.code(), Some(2));
     let out = Command::new(BLOCK).arg(dir.0.join("missing")).output().unwrap();
     assert_eq!(out.status.code(), Some(2));
-}
-
-/// A fake `<h>` with `zk-fake-harness` installed as `name`.
-fn fake_home(tag: &str, name: &str) -> (Dir, PathBuf) {
-    let dir = Dir::new(tag);
-    fs::create_dir_all(dir.0.join("fakebin")).unwrap();
-    fs::create_dir_all(dir.0.join("fake")).unwrap();
-    let program = dir.0.join("fakebin").join(name);
-    fs::hard_link(FAKE, &program)
-        .or_else(|_| fs::copy(FAKE, &program).map(|_| ()))
-        .unwrap();
-    (dir, program)
-}
-
-fn launches(home: &Path) -> Vec<Value> {
-    fs::read_to_string(home.join("fake.log"))
-        .unwrap_or_default()
-        .lines()
-        .map(|l| serde_json::from_str(l).unwrap())
-        .collect()
-}
-
-#[test]
-fn fake_harness_runs_its_planned_script() {
-    let (dir, claude) = fake_home("fake", "claude");
-    let h = &dir.0;
-    fs::write(
-        h.join("fake/plan.toml"),
-        "[[launch]]\nharness = \"claude\"\nargv = [\"--session-id\", \"*\", \"**\"]\nscript = \"turn.zkfake\"\ntimes = 1\n\
-         [default]\nscript = \"idle.zkfake\"\n",
-    )
-    .unwrap();
-    fs::write(
-        h.join("fake/turn.zkfake"),
-        "# a turn\nsession create\nemit 7501 state=working app=claude\nprint hi there\nlines 2\nemit 133 D;0\n\
-         emit 7501 state=blocked msg=\"Allow edit?\"\nexit 0\n",
-    )
-    .unwrap();
-    fs::write(h.join("fake/idle.zkfake"), "session require\nprint resumed\nexit 4\n").unwrap();
-
-    let out = Command::new(&claude)
-        .args(["--session-id", "U1", "fix the login bug"])
-        .env("ZOOKEEPR_TERMINAL_ID", "t_1")
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    let mut expected = osc("7501", "state=working:app=claude");
-    expected.extend_from_slice(b"hi there\n1\n2\n");
-    expected.extend(osc("133", "D;0"));
-    expected.extend(osc("7501", &format!("state=blocked:msg={}", base64(b"Allow edit?"))));
-    assert_eq!(out.stdout, expected);
-    assert!(h.join("fake/sessions/U1").is_dir());
-
-    // The `[[launch]]` entry is used up: a second launch takes the default, which requires the session.
-    let resumed = Command::new(&claude)
-        .args(["--resume", "U1"])
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
-    assert_eq!(
-        (resumed.status.code(), resumed.stdout.as_slice()),
-        (Some(4), &b"resumed\n"[..])
-    );
-    let missing = Command::new(&claude)
-        .args(["--resume", "U2"])
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
-    assert_eq!(missing.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&missing.stderr).contains("no such session: U2"));
-
-    let log = launches(h);
-    assert_eq!(log.len(), 3);
-    assert_eq!(log[0]["name"], "claude");
-    assert_eq!(
-        log[0]["argv"],
-        serde_json::json!(["--session-id", "U1", "fix the login bug"])
-    );
-    assert_eq!(log[0]["script"], "turn.zkfake");
-    assert_eq!(log[0]["env"]["ZOOKEEPR_TERMINAL_ID"], "t_1");
-    assert_eq!(log[0]["stdin_bytes_first_50ms"], 0);
-    assert!(log[0]["start_time"].as_u64().is_some());
-    assert_eq!(log[1]["script"], "idle.zkfake");
-}
-
-#[test]
-fn fake_harness_waits_on_its_control_channel() {
-    let (dir, pi) = fake_home("ctl", "pi");
-    let h = &dir.0;
-    fs::write(h.join("fake/plan.toml"), "[default]\nscript = \"ctl.zkfake\"\n").unwrap();
-    fs::write(
-        h.join("fake/ctl.zkfake"),
-        "print one\nwait ctl turn\nprint two\nexit 3\n",
-    )
-    .unwrap();
-    let mut child = Command::new(&pi)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let pid = child.id();
-    let ctl = h.join(format!("fake/{pid}.ctl"));
-    let mut writer = wait_for("the fake's ctl reader", PATIENCE, || open_writer_nonblocking(&ctl).ok());
-    writer.write_all(b"emit 2 ad hoc\nnext\n").unwrap();
-    drop(writer);
-    let mut out = Vec::new();
-    child.stdout.take().unwrap().read_to_end(&mut out).unwrap();
-    assert_eq!(wait_status(&mut child).code(), Some(3));
-    let mut expected = b"one\n".to_vec();
-    expected.extend(osc("2", "ad hoc"));
-    expected.extend_from_slice(b"two\n");
-    assert_eq!(out, expected);
-}
-
-#[test]
-fn fake_harness_help_and_errors() {
-    let (dir, codex) = fake_home("help", "codex");
-    let h = &dir.0;
-    let help = |h: &Path| Command::new(h.join("fakebin/codex")).arg("--help").output().unwrap();
-    assert!(!String::from_utf8_lossy(&help(h).stdout).contains("--no-daemon"));
-    fs::write(h.join("fake/plan.toml"), "[codex]\nhelp_lists_no_daemon = true\n").unwrap();
-    let out = help(h);
-    assert!(out.status.success());
-    assert!(String::from_utf8_lossy(&out.stdout).contains("--no-daemon"));
-    // No script for a launch, and a missing 7577 fixture, are errors with a message.
-    let out = Command::new(&codex).arg("x").stdin(Stdio::null()).output().unwrap();
-    assert_eq!(out.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&out.stderr).contains("no script"));
-    fs::write(h.join("fake/plan.toml"), "[default]\nscript = \"s.zkfake\"\n").unwrap();
-    fs::write(
-        h.join("fake/s.zkfake"),
-        "emit 7577 0b4c5c1e-1111-4222-8333-444455556666\n",
-    )
-    .unwrap();
-    let out = Command::new(&codex).stdin(Stdio::null()).output().unwrap();
-    assert_eq!(out.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&out.stderr).contains("no recorded 7577 fixture"));
-    fs::write(h.join("fake/7577.fixture"), "saved-chat;id={uuid}\n").unwrap();
-    let out = Command::new(&codex).stdin(Stdio::null()).output().unwrap();
-    assert!(out.status.success());
-    assert_eq!(
-        out.stdout,
-        osc("7577", "saved-chat;id=0b4c5c1e-1111-4222-8333-444455556666")
-    );
-    // Outside `<h>/fakebin/` the fake refuses to run.
-    let stray = Command::new(FAKE).stdin(Stdio::null()).output().unwrap();
-    assert_eq!(stray.status.code(), Some(2));
 }

@@ -108,13 +108,28 @@ fn configured_shell_is_none_for_auto_and_empty() {
 
 #[test]
 fn new_terminals_take_the_apps_valid_grid_and_cell() {
-    assert_eq!(new_grid(None), (80, 24));
-    assert_eq!(new_grid(Some(&display([0; 3]))), (130, 48));
+    const NONE: (Option<u16>, Option<u16>) = (None, None);
+    const D: (u16, u16) = DEFAULT_GRID;
+    assert_eq!(DEFAULT_GRID, (80, 24));
+    assert_eq!(new_grid(NONE, None, D), (80, 24));
+    assert_eq!(new_grid(NONE, Some(&display([0; 3])), D), (130, 48));
     let mut bad = display([0; 3]);
     bad.grid = [0, 48];
-    assert_eq!(new_grid(Some(&bad)), DEFAULT_GRID);
+    assert_eq!(new_grid(NONE, Some(&bad), D), DEFAULT_GRID);
     bad.grid = [130, 0];
-    assert_eq!(new_grid(Some(&bad)), DEFAULT_GRID);
+    assert_eq!(new_grid(NONE, Some(&bad), D), DEFAULT_GRID);
+    // The size `terminal.new` asks for wins when valid; half of one, or an invalid one, falls back.
+    assert_eq!(new_grid((Some(122), Some(41)), Some(&display([0; 3])), D), (122, 41));
+    assert_eq!(new_grid((Some(122), Some(41)), None, D), (122, 41));
+    assert_eq!(new_grid((Some(122), None), Some(&display([0; 3])), D), (130, 48));
+    assert_eq!(new_grid((None, Some(41)), None, D), DEFAULT_GRID);
+    assert_eq!(new_grid((Some(0), Some(41)), Some(&display([0; 3])), D), (130, 48));
+    assert_eq!(new_grid((Some(122), Some(0)), None, D), DEFAULT_GRID);
+    // M3.A10: an agent spawned headless takes the app's last grid, else 120×32.
+    assert_eq!(AGENT_GRID, (120, 32));
+    assert_eq!(new_grid(NONE, None, AGENT_GRID), (120, 32));
+    assert_eq!(new_grid(NONE, Some(&display([0; 3])), AGENT_GRID), (130, 48));
+    assert_eq!(new_grid(NONE, Some(&bad), AGENT_GRID), AGENT_GRID);
     assert_eq!(cell_px(None), (0, 0));
     assert_eq!(cell_px(Some(&display([0; 3]))), (8, 15));
 }

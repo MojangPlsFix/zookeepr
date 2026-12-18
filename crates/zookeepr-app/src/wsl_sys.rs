@@ -9,7 +9,6 @@
 use std::ffi::OsString;
 use std::io::Read;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
-use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -155,19 +154,12 @@ impl Drop for RegKey {
     }
 }
 
-fn wsl_exe() -> PathBuf {
-    // Absolute System32 path so a PATH entry cannot substitute another `wsl.exe`.
-    std::env::var_os("SystemRoot")
-        .map(|root| PathBuf::from(root).join("System32").join("wsl.exe"))
-        .unwrap_or_else(|| PathBuf::from("wsl.exe"))
-}
-
 /// Runs `wsl.exe <args>` with `WSL_UTF8=1`, no window and a 5 s timeout. Returns (success, stdout).
 fn run_wsl(args: &[&str]) -> Result<(bool, Vec<u8>), String> {
     let label = format!("wsl.exe {}", args.join(" "));
     // A disposable helper: no window, in the app's bridge job (M1.T13).
     let mut child = crate::win_job::spawn(
-        Command::new(wsl_exe())
+        Command::new(crate::wsl_deploy::wsl_exe())
             .args(args)
             .env("WSL_UTF8", "1")
             .stdin(Stdio::null())

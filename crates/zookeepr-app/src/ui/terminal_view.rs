@@ -11,50 +11,55 @@
 //! chords are global and never reach the program, D29 exception). `Ctrl+wheel` never scrolls: it asks the host to
 //! zoom the terminal ([`TerminalEvent::Zoom`]). Only a visible view paints; a hidden one keeps parsing (AC-TERM-09).
 //!
+//! Hidden views hold no paint resources (M5.T1, AC-PERF-12): a hide drops the grid's shaped rows at once, and a view
+//! hidden longer than `vm::attach_plan::HIDDEN_RENDER_FREE` (10 s, on the scheduler's clock) frees its render state
+//! too. Shown again, its first frame builds a fresh render state from the mirror, which never stopped parsing, so
+//! the screen and scrollback come back as they are; the attach stream is untouched (D8). The glyph atlas is the
+//! window's, shared by every tab, and goes with the window (AC-TRAY-01). Painting lives in `terminal_view/paint.rs`.
+//!
 //! Attach streams (M1.U12): [`TerminalView::begin_paint`] replaces the mirror with a fresh one at the paint's size
 //! and holds typed input; [`TerminalView::end_paint`] parses the whole paint, then sends the held input encoded
 //! against the new mirror's modes (D46, AC-PROTO-23). The mirror has no `write_pty` hook, so it never answers a
 //! query (D8, AC-PROTO-24).
 
-use std::{
-    future::poll_fn,
-    task::Poll,
-    time::{Duration, Instant},
-};
+use std::{cell::RefCell, future::poll_fn, rc::Rc, task::Poll, time::Instant};
 
 use gpui::{
-    App, Bounds, ClipboardItem, Context, ElementInputHandler, EntityInputHandler, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, KeyDownEvent, Keystroke, Modifiers, MouseButton as GpuiButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, ScrollDelta, ScrollEvent,
-    Styled as _, Subscription, Task, TextAlign, TextRun, TouchPhase, UTF16Selection, UnderlineStyle, Window, canvas,
-    div, fill, point, px, size,
+    App, ClipboardItem, Context, ElementInputHandler, Entity, EventEmitter, FocusHandle, Focusable,
+    InteractiveElement as _, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton as GpuiButton,
+    ParentElement as _, Pixels, Point, Render, Styled as _, Subscription, Task, WeakEntity, Window, canvas, div,
 };
 use zookeepr_vt::{
     Error, Hooks, Terminal,
-    input::{
-        self, BRACKETED_PASTE, FOCUS_REPORTING, FocusEvent, Key as VtKey, KeyEncoder, KeyEvent, Mods, MouseAction,
-        MouseButton, MouseEncoder, MouseEvent, MouseGeometry, PasteError,
-    },
+    input::{self, BRACKETED_PASTE, FOCUS_REPORTING, FocusEvent, KeyEncoder, KeyEvent, Mods, MouseEncoder, PasteError},
     render::RenderState,
-    text::{Pos, Scroll},
+    text::Scroll,
 };
 
 use crate::{
     ui::{
-        actions, fonts,
-        grid_paint::{self, GridMetrics, GridPainter, GridView},
+        actions,
+        grid_paint::{GridMetrics, GridPainter},
         theme,
     },
     vm::{
-        grid_ops::Scrollback,
+        input_hold::{HeldInput, InputHold},
         keymap::Keymap,
-        metrics::{CellMetrics, TERMINAL_FONT_PX, WHEEL_LINES_PER_NOTCH, WheelZoom, ZoomStep},
-        terminal_input::{
-            self, ALT_SCREEN, ALTERNATE_SCROLL, Button, Drag, DrainTurn, HeldInput, InputHold, KeyRoute,
-            MOUSE_TRACKING, Phase, PressRoute, SelectStep, Stroke, WheelRoute,
-        },
+        metrics::{CellMetrics, TerminalFont, WheelZoom, ZoomStep},
+        terminal_input::{self, Button, Drag, DrainTurn, KeyRoute, Press, Stroke},
     },
 };
+
+/// A key typed during a paint, replayed in order once the paint ends.
+#[derive(Clone, Debug)]
+enum HeldKey {
+    Press(Keystroke),
+    Release(Keystroke),
+}
+
+mod ime;
+mod mouse;
+mod paint;
 
 /// Where the mirror's output comes from: the attach stream's DATA (M1.U12), or bytes a test feeds.
 pub trait ByteSource: 'static {
@@ -83,8 +88,8 @@ pub enum TerminalEvent {
 /// Cell geometry at one scale and font size.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Cells {
-    /// The scale, base font size and zoom these were computed for.
-    key: (f32, f32, ZoomStep),
+    /// The scale, font and zoom these were computed for.
+    key: (f32, TerminalFont, ZoomStep),
     metrics: CellMetrics,
     grid: GridMetrics,
 }
@@ -92,14 +97,15 @@ struct Cells {
 pub struct TerminalView {
     focus: FocusHandle,
     term: Terminal,
-    render: RenderState,
+    /// `None` once freed while hidden ([`TerminalView::free_render`]); the next paint builds a fresh one.
+    render: Option<RenderState>,
     keys: KeyEncoder,
     mouse: MouseEncoder,
     source: Box<dyn ByteSource>,
     sink: Box<dyn InputSink>,
     keymap: Keymap,
     painter: GridPainter,
-    font: (f32, ZoomStep),
+    font: (TerminalFont, ZoomStep),
     cells: Option<Cells>,
     /// The grid the mirror was last fitted to.
     grid: (u16, u16),
@@ -117,14 +123,25 @@ pub struct TerminalView {
     zoom_wheel: WheelZoom,
     /// IME preedit text.
     marked: Option<String>,
+    /// The last press was a dead key ([`terminal_input::press_kind`]).
+    dead: bool,
     /// A turn of output is queued behind input and painting.
     pump_queued: bool,
     /// The render hold deadline a frame is scheduled for.
     hold: Option<(Instant, Task<()>)>,
+    /// While hidden: the timer that frees the render state once `HIDDEN_RENDER_FREE` has passed.
+    free_render: Option<Task<()>>,
     /// Typed input held while a paint is in progress.
-    input_hold: InputHold<Keystroke>,
+    input_hold: InputHold<HeldKey>,
+    /// The terminal the host's text input belongs to, shared by the host's views ([`TerminalView::set_input_owner`]).
+    owner: Option<InputOwner>,
     _focus_subscriptions: [Subscription; 2],
 }
+
+/// The view that owns text input among a host's terminals: set synchronously when the focus moves to a tab. The
+/// platform keeps the input handler of the last drawn frame until the next one, so text it delivers to a view that
+/// lost the focus meanwhile (a tab switch) is passed to the owner, never typed into the program left behind.
+pub type InputOwner = Rc<RefCell<Option<WeakEntity<TerminalView>>>>;
 
 impl EventEmitter<TerminalEvent> for TerminalView {}
 
@@ -145,6 +162,18 @@ fn mods(m: Modifiers) -> Mods {
         }
     }
     out
+}
+
+/// A GPUI keystroke as the terminal's [`Stroke`].
+fn stroke(k: &Keystroke) -> Stroke<'_> {
+    Stroke {
+        key: &k.key,
+        key_char: k.key_char.as_deref(),
+        ctrl: k.modifiers.control,
+        shift: k.modifiers.shift,
+        alt: k.modifiers.alt,
+        super_key: k.modifiers.platform,
+    }
 }
 
 fn hsla(c: zookeepr_vt::Rgb) -> gpui::Hsla {
@@ -224,14 +253,14 @@ impl TerminalView {
         Self {
             focus,
             term,
-            render,
+            render: Some(render),
             keys,
             mouse,
             source,
             sink,
             keymap,
             painter: GridPainter::default(),
-            font: (TERMINAL_FONT_PX, ZoomStep::DEFAULT),
+            font: (TerminalFont::DEFAULT, ZoomStep::DEFAULT),
             cells: None,
             grid: (80, 24),
             origin: Point::default(),
@@ -242,9 +271,12 @@ impl TerminalView {
             wheel: 0.0,
             zoom_wheel: WheelZoom::default(),
             marked: None,
+            dead: false,
             pump_queued: false,
             hold: None,
+            free_render: None,
             input_hold: InputHold::default(),
+            owner: None,
             _focus_subscriptions: [gained, lost],
         }
     }
@@ -262,7 +294,7 @@ impl TerminalView {
         self.drag = None;
         self.held.clear();
         self.wheel = 0.0;
-        self.render.invalidate();
+        self.invalidate_render();
         self.input_hold.hold();
         cx.notify();
         Ok(())
@@ -276,8 +308,11 @@ impl TerminalView {
         }
         for input in self.input_hold.release() {
             match input {
-                HeldInput::Key(keystroke) => {
+                HeldInput::Key(HeldKey::Press(keystroke)) => {
                     self.type_key(&keystroke, cx);
+                }
+                HeldInput::Key(HeldKey::Release(keystroke)) => {
+                    self.release_key(&keystroke);
                 }
                 HeldInput::Paste { text, confirmed } => self.paste_text(text, confirmed, cx),
                 HeldInput::Text(text) => report(self.send_typed(text.as_bytes())),
@@ -286,31 +321,50 @@ impl TerminalView {
         cx.notify();
     }
 
-    /// Whether typed input is held for a paint in progress.
+    /// Whether typed input is held for an attach or a paint in progress.
     pub fn input_held(&self) -> bool {
         self.input_hold.is_held()
+    }
+
+    /// The host's [`InputOwner`]: text the platform delivers here while another view has the focus goes there.
+    pub fn set_input_owner(&mut self, owner: InputOwner) {
+        self.owner = Some(owner);
+    }
+
+    /// Where text delivered to this view belongs: `None` for this view (it has the focus), else the owner when it
+    /// has the focus, else nowhere (`Some(None)`): the focus is outside the terminals (a palette, a dialog).
+    fn text_target(&self, window: &Window, cx: &App) -> Option<Option<Entity<TerminalView>>> {
+        if self.focus.is_focused(window) {
+            return None;
+        }
+        let owner = self
+            .owner
+            .as_ref()
+            .and_then(|o| o.borrow().as_ref().and_then(WeakEntity::upgrade));
+        Some(owner.filter(|o| o.read(cx).focus.is_focused(window)))
+    }
+
+    /// An attach is on its way: typed input waits for its paint, then goes out encoded against it.
+    pub fn hold_input(&mut self) {
+        self.input_hold.hold();
+    }
+
+    /// The environment disconnected (`gated`) or connected again: while gated, typed input is dropped, and what
+    /// waited for a paint goes with it (AC-STATE-08).
+    pub fn set_input_gated(&mut self, gated: bool) {
+        self.input_hold.set_gated(gated);
     }
 
     pub fn set_keymap(&mut self, keymap: Keymap) {
         self.keymap = keymap;
     }
 
-    /// The visible tab paints; LRU-attached tabs keep parsing without painting (D8, PLAN §Rendering pipeline 4).
-    pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
-        if self.visible == visible {
-            return;
-        }
-        self.visible = visible;
-        if visible {
-            self.render.invalidate();
+    /// The terminal font: `font` (`config [terminal] font_size` and `line_height`) at terminal zoom `zoom` (M1.U8).
+    pub fn set_font(&mut self, font: TerminalFont, zoom: ZoomStep, cx: &mut Context<Self>) {
+        if self.font != (font, zoom) {
+            self.font = (font, zoom);
             cx.notify();
         }
-    }
-
-    /// The terminal font: `base_px` (`config [terminal] font_size`) at terminal zoom `zoom` (M1.U8).
-    pub fn set_font(&mut self, base_px: f32, zoom: ZoomStep, cx: &mut Context<Self>) {
-        self.font = (base_px, zoom);
-        cx.notify();
     }
 
     /// Grid paints so far.
@@ -345,7 +399,7 @@ impl TerminalView {
     }
 
     /// Feeds waiting output into the mirror for one turn of [`terminal_input::DRAIN_PACING`]; more output waits for
-    /// the next turn, after input and painting. The source's owner calls this when output arrives.
+    /// the next turn, after input and painting.
     pub fn pump(&mut self, cx: &mut Context<Self>) {
         self.pump_queued = false;
         let turn = DrainTurn::start(Instant::now());
@@ -363,7 +417,10 @@ impl TerminalView {
         }
     }
 
-    fn queue_pump(&mut self, cx: &mut Context<Self>) {
+    /// Output arrived in the source: one [`TerminalView::pump`] turn runs as its own task, so a whole batch of
+    /// stream frames delivered at once still parses in paced turns with input and painting between them. The
+    /// source's owner calls this; one turn is queued at a time.
+    pub fn queue_pump(&mut self, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.pump_queued, true) {
             return;
         }
@@ -426,32 +483,93 @@ impl TerminalView {
         Ok(out)
     }
 
+    /// What `event` is, after the press before it ([`terminal_input::press_kind`]).
+    fn press(&self, event: &KeyDownEvent) -> Press {
+        terminal_input::press_kind(stroke(&event.keystroke), event.prefer_character_input, self.dead)
+    }
+
     fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        // AltGr and composition keys are text: the input handler receives them.
-        if event.prefer_character_input {
-            return;
-        }
-        if self.type_key(&event.keystroke, cx) {
+        let press = self.press(event);
+        self.dead = press == Press::Dead;
+        // AltGr, dead keys and the text they compose: the platform passes it to the input handler.
+        if press == Press::Key && self.type_key(&event.keystroke, cx) {
             cx.stop_propagation();
         }
     }
 
+    /// A key the host routes here while this view has the focus, whether or not a frame drew it yet (a new tab
+    /// gets keys before its first frame, and they must never reach the input handler of the tab drawn before). A
+    /// text key (AltGr, composition) is taken as its text only when `text` is set, else left to the input handler;
+    /// a dead key is always left to the platform. False when the key is not the terminal's: then it goes on to
+    /// [`TerminalView::key_down`], which records the press.
+    pub fn host_key(&mut self, event: &KeyDownEvent, text: bool, cx: &mut Context<Self>) -> bool {
+        let taken = match self.press(event) {
+            Press::Key => self.type_key(&event.keystroke, cx),
+            Press::Dead => false,
+            Press::Text => {
+                let Some(typed) = event.keystroke.key_char.clone().filter(|_| text) else {
+                    return false;
+                };
+                if self.input_hold.admit(HeldInput::Text(typed.clone())).is_some() {
+                    report(self.send_typed(typed.as_bytes()));
+                }
+                cx.notify();
+                true
+            }
+        };
+        if taken {
+            self.dead = false;
+        }
+        taken
+    }
+
+    fn key_up(&mut self, event: &KeyUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.release_key(&event.keystroke) {
+            cx.stop_propagation();
+        }
+    }
+
+    /// A key release the host routes here while this view has the focus, as [`TerminalView::host_key`] does its
+    /// press; false when the key is not the terminal's.
+    pub fn host_key_up(&mut self, event: &KeyUpEvent) -> bool {
+        self.release_key(&event.keystroke)
+    }
+
+    /// Sends the release of a key typed into this terminal ([`terminal_input::KeyPress::release`]); false when the
+    /// key is not the terminal's. Held during a paint like its press, so the two stay in order.
+    fn release_key(&mut self, k: &Keystroke) -> bool {
+        let stroke = stroke(k);
+        let KeyRoute::Pty(press) = terminal_input::route_key(&self.keymap, actions::chord_from_keystroke(k), stroke)
+        else {
+            return false;
+        };
+        if self
+            .input_hold
+            .admit(HeldInput::Key(HeldKey::Release(k.clone())))
+            .is_some()
+        {
+            let mut out = Vec::new();
+            let sent = self
+                .encode_key(&press.release(), &mut out)
+                .and_then(|()| self.send_typed(&out));
+            report(sent);
+        }
+        true
+    }
+
     /// Handles one key typed into this terminal; false when it is not the terminal's (a global chord, ignored).
     fn type_key(&mut self, k: &Keystroke, cx: &mut Context<Self>) -> bool {
-        let stroke = Stroke {
-            key: &k.key,
-            key_char: k.key_char.as_deref(),
-            ctrl: k.modifiers.control,
-            shift: k.modifiers.shift,
-            alt: k.modifiers.alt,
-            super_key: k.modifiers.platform,
-        };
+        let stroke = stroke(k);
         match terminal_input::route_key(&self.keymap, actions::chord_from_keystroke(k), stroke) {
             KeyRoute::App(_) | KeyRoute::Ignore => return false,
             KeyRoute::Copy => self.copy(cx),
             KeyRoute::Paste => self.paste(cx),
             KeyRoute::Pty(press) => {
-                if self.input_hold.admit(HeldInput::Key(k.clone())).is_some() {
+                if self
+                    .input_hold
+                    .admit(HeldInput::Key(HeldKey::Press(k.clone())))
+                    .is_some()
+                {
                     let sent = self.key_bytes(stroke, &press).and_then(|b| self.send_typed(&b));
                     report(sent);
                 }
@@ -508,427 +626,6 @@ impl TerminalView {
         }
         cx.notify();
     }
-
-    /// The pointer as device px from the grid's top-left (mouse reports and SGR-pixels use device px).
-    fn local(&self, at: Point<Pixels>, scale: f32) -> (f32, f32) {
-        let p = at - self.origin;
-        (f32::from(p.x) * scale, f32::from(p.y) * scale)
-    }
-
-    fn send_mouse(
-        &mut self,
-        action: MouseAction,
-        button: Option<MouseButton>,
-        at: Point<Pixels>,
-        modifiers: Modifiers,
-    ) -> Result<(), Error> {
-        let Some(c) = self.cells else { return Ok(()) };
-        let m = c.metrics;
-        let (x, y) = self.local(at, m.scale);
-        self.mouse.set_from_terminal(&self.term)?;
-        self.mouse.set_geometry(&MouseGeometry {
-            screen_width: u32::from(self.grid.0) * m.advance,
-            screen_height: u32::from(self.grid.1) * m.height,
-            cell_width: m.advance,
-            cell_height: m.height,
-            padding_top: 0,
-            padding_bottom: 0,
-            padding_left: 0,
-            padding_right: 0,
-        })?;
-        self.mouse.set_any_button_pressed(!self.held.is_empty())?;
-        let mut out = Vec::new();
-        self.mouse.encode(
-            &MouseEvent {
-                action,
-                button,
-                mods: mods(modifiers),
-                x: x.max(0.0),
-                y: y.max(0.0),
-            },
-            &mut out,
-        )?;
-        // Mouse reports during a paint are dropped: the pointer they describe is stale once the paint ends.
-        if !out.is_empty() && !self.input_hold.is_held() {
-            self.sink.send(&out);
-        }
-        Ok(())
-    }
-
-    /// The screen cell under `at`.
-    fn screen_cell(&self, at: Point<Pixels>) -> Result<Option<(u16, u32)>, Error> {
-        let Some(c) = self.cells else { return Ok(None) };
-        let (x, y) = self.local(at, 1.0);
-        let cell = (f32::from(c.grid.cell.width), f32::from(c.grid.cell.height));
-        let (col, row) = terminal_input::cell_at(x, y, cell, self.grid);
-        let offset = self.term.scrollbar()?.offset;
-        Ok(Some((col, terminal_input::screen_row(offset, row))))
-    }
-
-    fn apply(&mut self, step: SelectStep) -> Result<(), Error> {
-        match step {
-            SelectStep::Clear => self.term.clear_selection(),
-            SelectStep::Select { gesture, anchor, to } => self
-                .term
-                .select(gesture, Pos::screen(anchor.0, anchor.1), Pos::screen(to.0, to.1), false)
-                .map(drop),
-        }
-    }
-
-    fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        window.focus(&self.focus, cx);
-        let Some(b) = button(event.button) else { return };
-        let result = self.any_mode(&MOUSE_TRACKING).and_then(|tracking| {
-            match terminal_input::press_route(tracking, event.modifiers.shift, b) {
-                PressRoute::Program => {
-                    if !self.held.contains(&b) {
-                        self.held.push(b);
-                    }
-                    self.term.clear_selection()?;
-                    self.send_mouse(MouseAction::Press, Some(b.vt()), event.position, event.modifiers)
-                }
-                PressRoute::Select => {
-                    let Some(at) = self.screen_cell(event.position)? else {
-                        return Ok(());
-                    };
-                    let (drag, step) = Drag::press(at, event.click_count);
-                    self.drag = Some(drag);
-                    self.apply(step)
-                }
-                PressRoute::Ignore => Ok(()),
-            }
-        });
-        report(result);
-        cx.stop_propagation();
-        cx.notify();
-    }
-
-    fn mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let result = if let Some(drag) = self.drag {
-            self.drag_to(drag, event.position)
-        } else {
-            self.any_mode(&MOUSE_TRACKING).and_then(|tracking| {
-                if tracking && !event.modifiers.shift {
-                    let held = self.held.first().map(|b| b.vt());
-                    self.send_mouse(MouseAction::Motion, held, event.position, event.modifiers)
-                } else {
-                    Ok(())
-                }
-            })
-        };
-        report(result);
-        if self.drag.is_some() {
-            cx.notify();
-        }
-    }
-
-    fn drag_to(&mut self, drag: Drag, at: Point<Pixels>) -> Result<(), Error> {
-        if let Some(c) = self.cells {
-            let (_, y) = self.local(at, 1.0);
-            let lines = terminal_input::drag_scroll_lines(y, f32::from(c.grid.cell.height), self.grid.1);
-            if lines != 0 {
-                self.term.scroll_viewport(Scroll::Delta(lines))?;
-            }
-        }
-        match self.screen_cell(at)? {
-            Some(to) => self.apply(drag.to(to)),
-            None => Ok(()),
-        }
-    }
-
-    fn mouse_up(&mut self, event: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let Some(b) = button(event.button) else { return };
-        if b == Button::Left && self.drag.take().is_some() {
-            cx.notify();
-            return;
-        }
-        if let Some(i) = self.held.iter().position(|h| *h == b) {
-            self.held.remove(i);
-            report(self.send_mouse(MouseAction::Release, Some(b.vt()), event.position, event.modifiers));
-        }
-    }
-
-    fn scroll(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
-        cx.stop_propagation();
-        let Some(c) = self.cells else { return };
-        let lines = match event.delta {
-            ScrollDelta::Lines(p) => p.y,
-            ScrollDelta::Pixels(p) => f32::from(p.y) / f32::from(c.grid.cell.height),
-        };
-        if event.modifiers.control {
-            let steps = self.zoom_wheel.push(lines / WHEEL_LINES_PER_NOTCH);
-            if steps != 0 {
-                cx.emit(TerminalEvent::Zoom(steps));
-            }
-            return;
-        }
-        let phase = match event.touch_phase {
-            TouchPhase::Started => Phase::Started,
-            TouchPhase::Moved => Phase::Moved,
-            TouchPhase::Ended | TouchPhase::Cancelled => Phase::Ended,
-        };
-        let n = terminal_input::wheel_lines(&mut self.wheel, phase, lines, self.grid.1);
-        if n == 0 {
-            return;
-        }
-        report(self.wheel_by(n, event.position, event.modifiers));
-        cx.notify();
-    }
-
-    fn wheel_by(&mut self, n: i32, at: Point<Pixels>, modifiers: Modifiers) -> Result<(), Error> {
-        let route = terminal_input::wheel_route(
-            self.any_mode(&MOUSE_TRACKING)?,
-            self.any_mode(&ALT_SCREEN)?,
-            self.term.mode(ALTERNATE_SCROLL)?,
-        );
-        let up = n > 0;
-        match route {
-            WheelRoute::Program => {
-                for _ in 0..n.unsigned_abs() {
-                    self.send_mouse(
-                        MouseAction::Press,
-                        Some(terminal_input::wheel_button(up)),
-                        at,
-                        modifiers,
-                    )?;
-                }
-                Ok(())
-            }
-            WheelRoute::Arrows => {
-                let key = KeyEvent::press(if up { VtKey::ArrowUp } else { VtKey::ArrowDown });
-                let mut out = Vec::new();
-                for _ in 0..n.unsigned_abs() {
-                    self.encode_key(&key, &mut out)?;
-                }
-                if !self.input_hold.is_held() {
-                    self.sink.send(&out);
-                }
-                Ok(())
-            }
-            WheelRoute::Viewport => self.term.scroll_viewport(terminal_input::viewport_scroll(n)),
-        }
-    }
-
-    /// The cell geometry at `scale`, recomputed when the scale or font changed.
-    fn cells_at(&mut self, scale: f32) -> Option<Cells> {
-        let key = (scale, self.font.0, self.font.1);
-        if let Some(c) = self.cells
-            && c.key == key
-        {
-            return Some(c);
-        }
-        let metrics = CellMetrics::terminal(self.font.0, self.font.1, scale)?;
-        let (strike, strike_thickness) = terminal_input::strike_line(&metrics)?;
-        let l = |d: u32| px(d as f32 / scale);
-        let cells = Cells {
-            key,
-            metrics,
-            grid: GridMetrics {
-                cell: size(l(metrics.advance), l(metrics.height)),
-                font_size: px(metrics.size_px),
-                glyph_x: px(0.0),
-                baseline: l(metrics.baseline),
-                underline: l(metrics.underline_top),
-                underline_thickness: l(metrics.underline_thickness),
-                strike: l(strike),
-                strike_thickness: l(strike_thickness),
-            },
-        };
-        self.cells = Some(cells);
-        self.render.invalidate();
-        Some(cells)
-    }
-
-    /// Fits the mirror to `bounds` and, when visible, paints it.
-    fn paint(&mut self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        let scale = window.scale_factor();
-        let Some(c) = self.cells_at(scale) else { return };
-        let grid = terminal_input::grid_size(
-            (f32::from(bounds.size.width), f32::from(bounds.size.height)),
-            (grid_paint::PADDING_X, grid_paint::PADDING_Y),
-            (f32::from(c.grid.cell.width), f32::from(c.grid.cell.height)),
-        );
-        if grid != self.grid {
-            report(self.term.resize(grid.0, grid.1, c.metrics.advance, c.metrics.height));
-            self.grid = grid;
-            self.sink.resize(grid.0, grid.1);
-        }
-        self.origin = grid_paint::grid_origin(bounds, scale);
-        if !self.visible {
-            return;
-        }
-        let now = Instant::now();
-        let frame = match self.render.render(&mut self.term, now) {
-            Ok(frame) => frame,
-            Err(e) => return report(Err(e)),
-        };
-        self.schedule_hold(cx);
-        let (selection, scrollbar) = match (self.term.selection(), self.term.scrollbar()) {
-            (Ok(sel), Ok(sb)) => (sel, sb),
-            (Err(e), _) | (_, Err(e)) => return report(Err(e)),
-        };
-        self.painter.set_selection(
-            selection
-                .map(|sel| terminal_input::selection_spans(&sel, scrollbar.offset, self.grid))
-                .unwrap_or_default(),
-        );
-        let view = GridView {
-            focused: self.focus.is_focused(window),
-            scroll: Some(Scrollback {
-                total: scrollbar.total,
-                offset: scrollbar.offset,
-                len: scrollbar.len,
-            }),
-        };
-        self.painter.paint_grid(bounds, &frame, &c.grid, view, window, cx);
-        if let (Some(text), Some((x, y))) = (self.marked.as_deref(), frame.cursor.position) {
-            let at = self.origin + point(c.grid.cell.width * f32::from(x), c.grid.cell.height * f32::from(y));
-            let (fg, bg) = (hsla(frame.colors.foreground), hsla(frame.colors.background));
-            paint_preedit(text, at, &c.grid, fg, bg, window, cx);
-        }
-        self.paints += 1;
-    }
-
-    /// A frame at the end of a render hold, so held output shows without more bytes (PLAN §Rendering pipeline 2).
-    fn schedule_hold(&mut self, cx: &mut Context<Self>) {
-        let deadline = self.render.hold_deadline();
-        if self.hold.as_ref().map(|(d, _)| *d) == deadline {
-            return;
-        }
-        self.hold = deadline.map(|deadline| {
-            let wait = deadline.saturating_duration_since(Instant::now()) + Duration::from_millis(1);
-            let task = cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(wait).await;
-                let _ = this.update(cx, |this, cx| {
-                    this.hold = None;
-                    cx.notify();
-                });
-            });
-            (deadline, task)
-        });
-    }
-}
-
-/// IME preedit over the cursor: the composition on the terminal background, underlined.
-fn paint_preedit(
-    text: &str,
-    at: Point<Pixels>,
-    m: &GridMetrics,
-    fg: gpui::Hsla,
-    bg: gpui::Hsla,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let run = TextRun {
-        len: text.len(),
-        font: fonts::mono_font(false),
-        color: fg,
-        background_color: None,
-        underline: Some(UnderlineStyle {
-            thickness: m.underline_thickness,
-            color: Some(fg),
-            wavy: false,
-        }),
-        strikethrough: None,
-    };
-    let line = window
-        .text_system()
-        .shape_line(text.to_owned().into(), m.font_size, &[run], None);
-    let cells = (f32::from(line.width) / f32::from(m.cell.width)).ceil().max(1.0);
-    window.paint_quad(fill(Bounds::new(at, size(m.cell.width * cells, m.cell.height)), bg));
-    let gpui_baseline = (m.cell.height - line.ascent - line.descent) / 2.0 + line.ascent;
-    let origin = at + point(m.glyph_x, m.baseline - gpui_baseline);
-    // A paint error only means the glyphs could not be rasterised this frame; the next frame tries again.
-    let _ = line.paint(origin, m.cell.height, TextAlign::Left, None, window, cx);
-}
-
-impl EntityInputHandler for TerminalView {
-    fn text_for_range(
-        &mut self,
-        range: std::ops::Range<usize>,
-        adjusted: &mut Option<std::ops::Range<usize>>,
-        _: &mut Window,
-        _: &mut Context<Self>,
-    ) -> Option<String> {
-        let units: Vec<u16> = self.marked.as_deref().unwrap_or_default().encode_utf16().collect();
-        let range = range.start.min(units.len())..range.end.min(units.len());
-        let text = String::from_utf16_lossy(units.get(range.clone())?);
-        *adjusted = Some(range);
-        Some(text)
-    }
-
-    fn selected_text_range(&mut self, _: bool, _: &mut Window, _: &mut Context<Self>) -> Option<UTF16Selection> {
-        let len = self.marked.as_deref().map_or(0, |m| m.encode_utf16().count());
-        Some(UTF16Selection {
-            range: len..len,
-            reversed: false,
-        })
-    }
-
-    fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<std::ops::Range<usize>> {
-        self.marked.as_deref().map(|m| 0..m.encode_utf16().count())
-    }
-
-    fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        self.marked = None;
-        cx.notify();
-    }
-
-    fn paste(&mut self, item: ClipboardItem, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(text) = item.text() {
-            self.paste_text(text, false, cx);
-        }
-    }
-
-    /// An IME commit (or a key's text the key handler left to the platform): typed into the program.
-    fn replace_text_in_range(
-        &mut self,
-        _: Option<std::ops::Range<usize>>,
-        text: &str,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.marked = None;
-        if self.input_hold.admit(HeldInput::Text(text.to_owned())).is_some() {
-            report(self.send_typed(text.as_bytes()));
-        }
-        cx.notify();
-    }
-
-    fn replace_and_mark_text_in_range(
-        &mut self,
-        _: Option<std::ops::Range<usize>>,
-        text: &str,
-        _: Option<std::ops::Range<usize>>,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.marked = (!text.is_empty()).then(|| text.to_owned());
-        cx.notify();
-    }
-
-    /// The cursor cell, so the platform puts its candidate window there.
-    fn bounds_for_range(
-        &mut self,
-        range: std::ops::Range<usize>,
-        _: Bounds<Pixels>,
-        _: &mut Window,
-        _: &mut Context<Self>,
-    ) -> Option<Bounds<Pixels>> {
-        let c = self.cells?;
-        let (x, y) = self.term.cursor().ok()?;
-        let cell = c.grid.cell;
-        let at = self.origin
-            + point(
-                cell.width * (f32::from(x) + range.start as f32),
-                cell.height * f32::from(y),
-            );
-        Some(Bounds::new(at, cell))
-    }
-
-    fn character_index_for_point(&mut self, _: Point<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
-        None
-    }
 }
 
 impl Focusable for TerminalView {
@@ -947,6 +644,7 @@ impl Render for TerminalView {
             .track_focus(&self.focus)
             .size_full()
             .on_key_down(cx.listener(Self::key_down))
+            .on_key_up(cx.listener(Self::key_up))
             .on_mouse_down(GpuiButton::Left, cx.listener(Self::mouse_down))
             .on_mouse_down(GpuiButton::Right, cx.listener(Self::mouse_down))
             .on_mouse_down(GpuiButton::Middle, cx.listener(Self::mouse_down))

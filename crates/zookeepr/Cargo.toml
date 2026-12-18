@@ -23,6 +23,20 @@ tracing-subscriber = { version = "0.3.23", default-features = false, features = 
 zookeepr-proto.workspace = true
 # Authoritative per-terminal VT in the daemon (M1.T7 term::session).
 zookeepr-vt.workspace = true
+# Worktree slugs (M2.P1, PLAN §Create flow): NFC normalisation and the Unicode Mark category, which std lacks.
+unicode-normalization = "0.1.26"
+# Agent session ids (M3.A3, D40): UUIDv4 from the OS random source, which std does not expose. Already in the tree.
+getrandom = "0.4"
+# Codex session ids (M3.A7, D40): the SHA-256 `mac` of its OSC 7577 registrations, which std lacks. Already in the
+# tree (app).
+sha2 = "0.11"
+# Usage transport (M4.Q7, D50, D51): blocking HTTP, rustls with the ring provider (supplied below, not ureq's `rustls`
+# feature, which would also pull webpki-roots) and the platform certificate verifier; no gzip, no cookies, no json.
+ureq = { version = "3.5", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+# Usage credentials (M4.Q6, D51): per-process HMAC-SHA256 token fingerprint; tokens are held in `Zeroizing`.
+hmac = "0.13"
+zeroize = "1"
 
 # PTY layer (D20): openpt/grantpt/unlockpt, termios, setsid + TIOCSCTTY, poll, waitid, killpg.
 # `net` (M1.D6): `SO_PEERCRED` peer uid check on the core socket (D45).
@@ -40,8 +54,9 @@ libc = "0.2"
 # ConPTY (M1.T6, `pty/windows.rs`): `Console` + `Pipes` + `LibraryLoader` (pseudo console, its pipes, the bundled
 # conpty.dll), `IO` (`CancelSynchronousIo`), `Environment` (registry env refresh), `SystemInformation` (System32
 # `cmd.exe`), `Wdk_System_Threading` + `Kernel` + `Diagnostics_Debug` (the foreground's parent, command line, cwd).
+# `Win32_UI_Shell` (D52): the user's profile folder (`GetUserProfileDirectoryW`) when `USERPROFILE` is unset.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Registry", "Wdk_System_SystemInformation", "Win32_System_Threading", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Console", "Win32_System_Pipes", "Win32_System_LibraryLoader", "Win32_System_IO", "Win32_System_Environment", "Win32_System_SystemInformation", "Wdk_System_Threading", "Win32_System_Kernel", "Win32_System_Diagnostics_Debug", "Win32_Security_Authorization"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Registry", "Wdk_System_SystemInformation", "Win32_System_Threading", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Console", "Win32_System_Pipes", "Win32_System_LibraryLoader", "Win32_System_IO", "Win32_System_Environment", "Win32_System_SystemInformation", "Wdk_System_Threading", "Win32_System_Kernel", "Win32_System_Diagnostics_Debug", "Win32_System_Diagnostics_ToolHelp", "Win32_Storage_Packaging_Appx", "Win32_Security_Authorization", "Win32_UI_Shell"] }
 # The core socket (D45, S6): AF_UNIX on Windows; user-only DACLs via `Win32_Security_Authorization` above.
 uds_windows = "=1.2.1"
 
@@ -50,3 +65,4 @@ test-hooks = []
 
 [dev-dependencies]
 zookeepr-testkit.workspace = true
+proptest = { version = "1", default-features = false, features = ["std", "bit-set"] }

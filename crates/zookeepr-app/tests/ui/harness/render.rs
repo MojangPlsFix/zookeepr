@@ -2,19 +2,23 @@
 
 use std::{
     cell::{Cell, RefCell},
+    collections::HashMap,
     path::{Path, PathBuf},
     rc::Rc,
-    sync::{Arc, LazyLock},
+    sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
 
-use gpui::{AnyWindowHandle, App, Entity, HeadlessAppContext, Render, Window, px, size};
+use gpui::{
+    AnyWindowHandle, App, Bounds, DevicePixels, Entity, Font, FontId, Global, HeadlessAppContext, HeadlessAtlas,
+    PlatformAtlas, PlatformHeadlessRenderer, Render, ScaledPixels, Scene, Size, SpriteAnimationId, Window, px, size,
+};
 use image::RgbaImage;
-use zookeepr_app::ui::test_ids::{UiIdRecord, UiIds};
+use zookeepr_app::ui::test_ids::{UiIconRecord, UiIdRecord, UiIds};
 
 use super::{
     env_var,
-    ids::{IdBox, Rect},
+    ids::{IconBox, IdBox, Rect},
     logger,
     scenario::Fixture,
     scenes,
@@ -23,7 +27,8 @@ use super::{
 /// `ZOOKEEPR_TEST_UI_BACKEND=auto|gpu-headless|gpu-native-hidden|no-gpu`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Backend {
-    /// `HeadlessAppContext` + `gpui_platform::current_headless_renderer` (Linux: wgpu; lavapipe/llvmpipe in CI).
+    /// `HeadlessAppContext` + [`headless_renderer`] (wgpu: Linux, lavapipe/llvmpipe in CI; Windows, D3D12 or
+    /// Vulkan, only when chosen explicitly).
     GpuHeadless,
     /// Real platform window, `show: false` (Windows WARP / macOS). Not available on Linux.
     GpuNativeHidden,
@@ -73,6 +78,23 @@ impl Backend {
     }
 }
 
+/// A `gpu-headless` renderer, kept across contexts by its [`Kit`].
+type Renderer = Box<dyn PlatformHeadlessRenderer + Send>;
+
+/// The `gpu-headless` renderer: wgpu's headless renderer, which is GPUI's for Linux. GPUI has none for Windows,
+/// where the harness builds the same one, so `ZOOKEEPR_TEST_UI_BACKEND=gpu-headless` runs the pixel probes natively
+/// there (DirectWrite text); `auto` stays `no-gpu` on Windows, as CI runs it.
+fn headless_renderer() -> gpui::Result<Renderer> {
+    #[cfg(any(target_os = "linux", windows))]
+    {
+        Ok(Box::new(gpui_renderer_wgpu::WgpuHeadlessRenderer::new()?))
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        Err(std::io::Error::other("gpu-headless: the harness renders with wgpu on Linux and Windows only").into())
+    }
+}
+
 /// Environment that changes glyph rasterization or adapter choice; it must be unset (TEST-PLAN §1.2 rule 3).
 /// The `just ui-*` recipes unset it; a direct `cargo test` with any of them set fails here.
 pub const PINNED_ENV: [&str; 4] = [
@@ -82,14 +104,123 @@ pub const PINNED_ENV: [&str; 4] = [
     "GPUI_DEVICE_ID",
 ];
 
+/// The embedded fonts alone; under [`super::text::with_system_fonts`] the production text system instead, with
+/// system font discovery on (as `gpui_platform_linux` builds it), for AC-TYPE-07.
 #[cfg(target_os = "linux")]
-fn text_system() -> Arc<dyn gpui::PlatformTextSystem> {
+fn platform_text_system() -> Arc<dyn gpui::PlatformTextSystem> {
+    if super::text::system_fonts() {
+        return Arc::new(gpui_renderer_wgpu::CosmicTextSystem::new("IBM Plex Sans"));
+    }
     Arc::new(gpui_renderer_wgpu::CosmicTextSystem::new_without_system_fonts("Geist"))
 }
 
-#[cfg(not(target_os = "linux"))]
-fn text_system() -> Arc<dyn gpui::PlatformTextSystem> {
+/// The headless Windows platform has a no-op text system (fixed advances, no missing glyphs): DirectWrite over the
+/// embedded fonts alone instead (a `PATCHES.md` patch). Under [`super::text::with_system_fonts`], the production
+/// platform's DirectWrite with the system collection.
+#[cfg(windows)]
+fn platform_text_system() -> Arc<dyn gpui::PlatformTextSystem> {
+    if super::text::system_fonts() {
+        return gpui_platform::current_platform(false).text_system();
+    }
+    Arc::new(
+        gpui_platform_windows::DirectWriteTextSystem::new_without_system_fonts("Geist")
+            .unwrap_or_else(|e| panic!("DirectWrite text system: {e:#}")),
+    )
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+fn platform_text_system() -> Arc<dyn gpui::PlatformTextSystem> {
     gpui_platform::current_platform(true).text_system()
+}
+
+/// A text system, its fonts loaded, with the renderers and the `no-gpu` atlas built on it, which one context after
+/// another reuses (TEST-PLAN §8 budgets): a fresh context would parse every font again and build a renderer's
+/// pipelines per window (tens of ms on lavapipe). An atlas keys its glyphs by the text system's font ids, so a
+/// kit's renderers and atlas serve only contexts on the kit's own text system; one context holds a kit at a time,
+/// so missing-glyph reports never reach another context. See [`Kit::reused`] for Windows.
+struct Kit {
+    text: Arc<dyn gpui::PlatformTextSystem>,
+    /// Built under [`super::text::with_system_fonts`].
+    system_fonts: bool,
+    /// Renderers of dropped windows, their pipelines built.
+    renderers: Arc<Mutex<Vec<Renderer>>>,
+    /// The atlas of every window without a renderer (`no-gpu` rasterises the glyphs all the same): it keeps them,
+    /// since nothing is drawn from it.
+    atlas: Arc<HeadlessAtlas>,
+    /// Every descriptor the text system resolved to each font id, in any context.
+    fonts: Mutex<HashMap<FontId, Vec<Font>>>,
+}
+
+impl Kit {
+    /// Whether the kit goes back to [`KITS`] after its context. DirectWrite names the font of a glyph run by the
+    /// address of the run's face object, so a text system that has served many contexts draws a face's glyphs from
+    /// ids no context of its own resolved (the `text` method takes them for icon glyphs): on Windows only the
+    /// system-font kit is reused, which few contexts take and whose platform takes long to build.
+    fn reused(&self) -> bool {
+        self.system_fonts || !cfg!(windows)
+    }
+}
+
+/// Kits no context holds.
+static KITS: Mutex<Vec<Kit>> = Mutex::new(Vec::new());
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A context's [`Kit`], idle again once the context's text system is dropped.
+pub struct Lease(Option<Kit>);
+
+impl Lease {
+    /// An idle kit of this thread's font set (embedded only, or the system's too), or a new one.
+    pub fn take() -> Lease {
+        let system_fonts = super::text::system_fonts();
+        let idle = {
+            let mut kits = lock(&KITS);
+            let at = kits.iter().position(|kit| kit.system_fonts == system_fonts);
+            at.map(|at| kits.swap_remove(at))
+        };
+        let kit = idle.unwrap_or_else(|| {
+            let text = platform_text_system();
+            text.add_fonts(super::fonts::embedded())
+                .unwrap_or_else(|e| panic!("embedded fonts: {e}"));
+            Kit {
+                text,
+                system_fonts,
+                renderers: Arc::default(),
+                atlas: Arc::default(),
+                fonts: Mutex::default(),
+            }
+        });
+        // The context taking it installs its own sink.
+        kit.text.set_missing_glyph_sink(None);
+        Lease(Some(kit))
+    }
+
+    fn kit(&self) -> &Kit {
+        self.0.as_ref().expect("a lease holds its kit until dropped")
+    }
+
+    /// Every descriptor the kit's text system resolved to each font id (the `text` method's recorder logs them).
+    pub fn fonts(&self) -> MutexGuard<'_, HashMap<FontId, Vec<Font>>> {
+        lock(&self.kit().fonts)
+    }
+}
+
+impl std::ops::Deref for Lease {
+    type Target = dyn gpui::PlatformTextSystem;
+
+    fn deref(&self) -> &Self::Target {
+        &*self.kit().text
+    }
+}
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        if let Some(kit) = self.0.take().filter(Kit::reused) {
+            lock(&KITS).push(kit);
+        }
+    }
 }
 
 /// A deterministic app context with one open window.
@@ -104,30 +235,90 @@ pub struct Driver {
     pub missing: Rc<RefCell<Vec<String>>>,
     /// `cx.notify()` calls on the root view (TEST-PLAN §3.7 render counter).
     pub root_notifies: Rc<Cell<u64>>,
-    /// Isolated `ZOOKEEPR_HOME` of this scenario (TEST-PLAN §1.2 rule 6); FakeCore writes the fixture's
-    /// `ui.json`/`config.toml` here once the app reads them (M1.U3).
-    #[allow(dead_code)]
-    pub home: PathBuf,
     /// The FakeCore the root is connected to (scenarios on `app-root` with a data base).
     pub core: Option<super::fake_core::Connected>,
 }
 
-/// A fresh per-scenario home under the cargo tmp dir.
-fn scenario_home(id: &str) -> PathBuf {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("ui-homes")
-        .join(format!(
-            "{id}-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-    std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("create {}: {e}", dir.display()));
-    dir
+/// The fixtures' `[clock] now`: 2026-12-13T14:32:00Z.
+pub fn fixture_now() -> std::time::SystemTime {
+    std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_797_172_320)
 }
 
-/// Creates the deterministic context: embedded fonts only, a missing-glyph sink, and the backend's renderer.
+/// A glyph a frame drew: its device-px bounds (the platform's raster bounds where the window placed them) and
+/// whether it is a colour glyph (an emoji, drawn in its own colours).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GlyphSprite {
+    pub bounds: Bounds<ScaledPixels>,
+    pub colour: bool,
+    /// The window moves the sprite before each present (`Svg::with_timed_transformation`) without a redraw.
+    pub animated: bool,
+}
+
+/// The glyph sprites of the last frame read back, on every backend (`no-gpu` too: the glyphs are rasterised for
+/// the scene whether or not a GPU draws it).
+#[derive(Clone, Default)]
+struct GlyphLog(Rc<RefCell<Vec<GlyphSprite>>>);
+
+impl Global for GlyphLog {}
+
+/// The backend's renderer (`None` on `no-gpu`) behind a recorder of each read-back scene's glyph sprites.
+struct GlyphRecorder {
+    inner: Option<Renderer>,
+    /// Where `inner` goes back when the window is dropped: its kit's idle renderers.
+    idle: Arc<Mutex<Vec<Renderer>>>,
+    /// The atlas a window without a renderer gets.
+    atlas: Arc<dyn PlatformAtlas>,
+    log: GlyphLog,
+}
+
+impl Drop for GlyphRecorder {
+    fn drop(&mut self) {
+        if let Some(inner) = self.inner.take() {
+            lock(&self.idle).push(inner);
+        }
+    }
+}
+
+impl PlatformHeadlessRenderer for GlyphRecorder {
+    fn render_scene_to_image(&mut self, scene: &Scene, size: Size<DevicePixels>) -> gpui::Result<RgbaImage> {
+        let mono = scene
+            .monochrome_sprites
+            .iter()
+            .map(|s| (s.bounds, false, s.animation != SpriteAnimationId::NONE));
+        let subpixel = scene.subpixel_sprites.iter().map(|s| (s.bounds, false, false));
+        let colour = scene.polychrome_sprites.iter().map(|s| (s.bounds, true, false));
+        *self.log.0.borrow_mut() = mono
+            .chain(subpixel)
+            .chain(colour)
+            .map(|(bounds, colour, animated)| GlyphSprite {
+                bounds,
+                colour,
+                animated,
+            })
+            .collect();
+        match &mut self.inner {
+            Some(inner) => inner.render_scene_to_image(scene, size),
+            None => Err(std::io::Error::other("no-gpu: no renderer").into()),
+        }
+    }
+
+    fn render_scene(&mut self, scene: &Scene, size: Size<DevicePixels>) -> gpui::Result<()> {
+        match &mut self.inner {
+            Some(inner) => inner.render_scene(scene, size),
+            None => Ok(()),
+        }
+    }
+
+    fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
+        match &self.inner {
+            Some(inner) => inner.sprite_atlas(),
+            None => self.atlas.clone(),
+        }
+    }
+}
+
+/// Creates the deterministic context: embedded fonts only, a missing-glyph sink, the backend's renderer (behind
+/// the glyph recorder), all on a [`Kit`] it holds until dropped, and the app clock at [`fixture_now`].
 pub fn new_context(backend: Backend) -> (HeadlessAppContext, Rc<RefCell<Vec<String>>>) {
     logger::init();
     let set: Vec<&str> = PINNED_ENV
@@ -139,23 +330,58 @@ pub fn new_context(backend: Backend) -> (HeadlessAppContext, Rc<RefCell<Vec<Stri
         set.is_empty(),
         "unset {set:?} before running the UI suite (TEST-PLAN §1.2 rule 3; `just ui-test` does)"
     );
-    let mut cx = match backend {
-        Backend::GpuHeadless => {
-            HeadlessAppContext::with_platform(text_system(), Arc::new(()), gpui_platform::current_headless_renderer)
-        }
-        Backend::NoGpu => HeadlessAppContext::with_platform(text_system(), Arc::new(()), || Ok(None)),
+    let gpu = match backend {
+        Backend::GpuHeadless => true,
+        Backend::NoGpu => false,
         Backend::GpuNativeHidden => panic!(
             "gpu-native-hidden is the Windows/macOS pixel backend (TEST-PLAN §1.1 fallback 1, MAN-WARP); \
              use gpu-headless or no-gpu on {}",
             std::env::consts::OS
         ),
     };
+    let lease = Lease::take();
+    let (idle, atlas) = (lease.kit().renderers.clone(), lease.kit().atlas.clone());
+    // Every shaped line goes through the recorder of the `text` method (TEST-PLAN §3.8).
+    let recorder = Arc::new(super::text::Recorder::new(lease));
+    let text_system: Arc<dyn gpui::PlatformTextSystem> = recorder.clone();
+    let log = GlyphLog::default();
+    let glyphs = log.clone();
+    let mut cx = HeadlessAppContext::with_platform(text_system, Arc::new(zookeepr_app::ui::icons::Assets), move || {
+        let inner = if gpu {
+            let reused = lock(&idle).pop();
+            Some(match reused {
+                // A window's frame starts from an empty atlas, as a new renderer's does: a rotated sprite samples
+                // past its tile, so the tiles of earlier windows would bleed into it.
+                Some(renderer) => {
+                    renderer.sprite_atlas().remove_where(&mut |_| true);
+                    renderer
+                }
+                None => headless_renderer()?,
+            })
+        } else {
+            None
+        };
+        Ok(Some(Box::new(GlyphRecorder {
+            inner,
+            idle: idle.clone(),
+            atlas: atlas.clone(),
+            log: glyphs.clone(),
+        })))
+    });
     let missing: Rc<RefCell<Vec<String>>> = Rc::default();
     let sink = missing.clone();
     cx.update(move |cx: &mut App| {
-        cx.text_system()
-            .add_fonts(super::fonts::embedded())
-            .unwrap_or_else(|e| panic!("embedded fonts: {e}"));
+        cx.set_global(super::text::TextLog(recorder));
+        cx.set_global(log);
+        // The app's injected clock starts at the fixtures' `[clock] now`, so every age reads as in FIXTURES.
+        assert!(
+            zookeepr_app::ui::clock::WallClock::set_test_now(cx, fixture_now()),
+            "the harness runs on the test dispatcher"
+        );
+        // The fixtures' reset times read in UTC ("resets Thu 09:00"), whatever the machine's zone.
+        zookeepr_app::ui::clock::set_test_zone(cx, 0);
+        // A capture right after an open or a toggle reads the end state; the motion tests turn slides on.
+        zookeepr_app::ui::motion::set_test_slides(cx, false);
         cx.on_missing_glyphs(move |glyphs, _| {
             sink.borrow_mut()
                 .extend(glyphs.iter().map(|g| g.grapheme().to_string()));
@@ -199,7 +425,6 @@ impl Driver {
             logical,
             missing,
             root_notifies,
-            home: scenario_home(&fixture.id),
             core: None,
         }
     }
@@ -267,13 +492,27 @@ impl Driver {
         )
     }
 
+    /// The glyphs of a frame drawn now ([`GlyphSprite`]), on every backend.
+    pub fn glyph_sprites(&mut self) -> Vec<GlyphSprite> {
+        self.cx.run_until_parked();
+        self.cx
+            .update_window(self.window, |_, window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+                // `no-gpu` has nothing to read back; the recorder saw the scene before saying so.
+                let _ = window.render_to_image();
+            })
+            .unwrap_or_else(|e| panic!("draw {}: {e:#}", self.scenario));
+        self.cx.update(|cx| cx.global::<GlyphLog>().0.borrow().clone())
+    }
+
     /// Runs until parked and lays out and paints one frame without reading it back (lets views fit their bounds).
     pub fn frame(&mut self) {
         self.cx.run_until_parked();
         self.draw(false);
     }
 
-    fn draw(&mut self, readback: bool) -> (Vec<UiIdRecord>, Option<RgbaImage>) {
+    fn draw(&mut self, readback: bool) -> (Vec<UiIdRecord>, Vec<UiIconRecord>, Option<RgbaImage>) {
         let pixels = readback && self.backend.has_pixels();
         self.cx
             .update_window(self.window, |_, window, cx| {
@@ -281,24 +520,41 @@ impl Driver {
                 window.refresh();
                 window.draw(cx).clear(cx);
                 let ids = UiIds::take(cx);
+                let icons = UiIds::take_icons(cx);
                 let image = pixels.then(|| {
                     window
                         .render_to_image()
                         .unwrap_or_else(|e| panic!("render_to_image: {e:#}"))
                 });
-                (ids, image)
+                (ids, icons, image)
             })
             .unwrap_or_else(|e| panic!("draw {}: {e:#}", self.scenario))
+    }
+
+    /// The frame the app drew last, read back without drawing one: what the window shows until the app itself asks
+    /// for a redraw (the test platform draws a dirty window as soon as its effects settle).
+    pub fn presented(&mut self) -> RgbaImage {
+        self.cx.run_until_parked();
+        assert!(
+            self.backend.has_pixels(),
+            "skipped(backend): {} has no pixels on {}",
+            self.scenario,
+            self.backend.name()
+        );
+        self.cx
+            .update_window(self.window, |_, window, _| window.render_to_image())
+            .unwrap_or_else(|e| panic!("presented {}: {e:#}", self.scenario))
+            .unwrap_or_else(|e| panic!("render_to_image: {e:#}"))
     }
 
     /// Runs until parked, draws one frame and reads it back (TEST-PLAN §2.5 steps 3-6).
     pub fn capture(&mut self) -> Shot {
         self.cx.run_until_parked();
         let want = self.device_size();
-        let (mut records, mut image) = self.draw(true);
+        let (mut records, mut icons, mut image) = self.draw(true);
         // 0.3.0 has no rendered-frame-size guard: redraw once if the readback has a stale size.
         if image.as_ref().is_some_and(|image| image.dimensions() != want) {
-            (records, image) = self.draw(true);
+            (records, icons, image) = self.draw(true);
         }
         if let Some(image) = &image {
             assert_eq!(
@@ -329,9 +585,11 @@ impl Driver {
             logical: self.logical,
             image,
             ids,
+            icons: icons.into_iter().map(IconBox::from_record).collect(),
             missing_glyphs: self.missing.borrow().clone(),
             adapter,
             backend: self.backend,
+            text: None,
         }
     }
 }
@@ -345,9 +603,13 @@ pub struct Shot {
     /// Device pixels; `None` on `no-gpu`.
     pub image: Option<RgbaImage>,
     pub ids: Vec<IdBox>,
+    /// The chrome icons painted in the frame (`ui_icon`), in paint order.
+    pub icons: Vec<IconBox>,
     pub missing_glyphs: Vec<String>,
     pub adapter: String,
     pub backend: Backend,
+    /// The frame's painted text (`text` method, TEST-PLAN §3.8); `Scenario::render` records it.
+    pub text: Option<Arc<super::text::TextDump>>,
 }
 
 impl Shot {

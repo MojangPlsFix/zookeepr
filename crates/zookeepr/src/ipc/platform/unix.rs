@@ -17,6 +17,11 @@ pub fn sys_euid() -> u32 {
     rustix::process::geteuid().as_raw()
 }
 
+/// The elevation refusal is a Windows rule (a root daemon on Unix is the user's own choice): never elevated.
+pub fn sys_is_elevated() -> io::Result<bool> {
+    Ok(false)
+}
+
 /// Binds and listens at `path`, then restricts the socket file to its owner (0600). The run dir is already an
 /// owner-checked 0700 directory, so no other user can reach the socket in between.
 pub fn sys_bind_owner_only(path: &Path) -> io::Result<Listener> {
@@ -143,9 +148,47 @@ pub fn sys_job_limits() -> Option<u32> {
     None
 }
 
+/// Unix has no Job Objects: the daemon's children end with its process group, or its systemd unit.
+pub struct OwnJob;
+
+pub fn sys_own_job() -> io::Result<OwnJob> {
+    Ok(OwnJob)
+}
+
+impl OwnJob {
+    /// Nothing to wait for here.
+    pub fn wait_children(&self, _deadline: std::time::Instant) -> u32 {
+        0
+    }
+}
+
+/// Job Objects are Windows-only: the `ZOOKEEPR_TEST_JOB` hook is refused here.
+pub fn sys_join_job(_name: &str) -> io::Result<()> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "Job Objects exist only on Windows",
+    ))
+}
+
 /// Unix daemons unlink a stale socket themselves, as the `core.lock` holder.
 pub fn sys_unlink_stale_socket(_path: &Path) -> io::Result<()> {
     Ok(())
+}
+
+/// Renames `from` to `to` unless `to` exists (`AlreadyExists` then): `renameat2(RENAME_NOREPLACE)`, else, where the
+/// file system has no such flag, a hard link and the unlink of `from`.
+pub fn sys_rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        use rustix::fs::{CWD, RenameFlags, renameat_with};
+        use rustix::io::Errno;
+        match renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {
+            Err(Errno::INVAL | Errno::NOSYS) => {}
+            done => return done.map_err(io::Error::from),
+        }
+    }
+    std::fs::hard_link(from, to)?;
+    std::fs::remove_file(from)
 }
 
 /// The executables of the processes this user can inspect (`/proc/<pid>/exe`), to keep version dirs in use.

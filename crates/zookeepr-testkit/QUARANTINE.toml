@@ -1,0 +1,23 @@
+# Quarantined int and e2e tests (testing/E2E.md §5.6; the UI suite has its own, crates/zookeepr-app/tests/ui/). Empty
+# by default. Only the user approves an entry; agents never add, extend or edit one. A quarantined test still runs in a
+# separate, non-gating step of the same nightly job and its result appears in e2e-report.md; a criterion whose only
+# gating test is quarantined reports `fail` at milestone and release gates. `python3 ci/quarantine.py check` (the
+# `test-policy` job) enforces:
+#   - `test` is a nextest id `<binary>::<test name>` of an int or e2e test that exists;
+#   - `issue` is an issue URL of this repository; `reason`, `owner` and `suite` are set;
+#   - `expires` is at most 14 days after `added` and not in the past;
+#   - `approved_by = "user"`;
+#   - no entry covers a never-quarantinable criterion (AC-SEC-*, AC-ENV-11, AC-ENV-19, AC-CLI-05, AC-PERSIST-14,
+#     AC-PERSIST-26, AC-RESUME-13, AC-RESUME-24, AC-CORE-31, AC-UPG-09), counting both `acs` and the ACs the test cites;
+#   - at most 2 % of the int + e2e tests are quarantined.
+#
+# [[quarantine]]
+# test = "e2e_journeys::e2e_04::e2e_04_crash_restart"
+# suite = "E2E-04"
+# acs = ["AC-PROTO-35"]
+# reason = "third start races the socket bind on Windows"
+# issue = "https://github.com/<owner>/zookeepr/issues/123"
+# owner = "…"
+# added = 2027-01-10
+# expires = 2027-01-24
+# approved_by = "user"

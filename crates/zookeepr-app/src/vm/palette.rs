@@ -1,9 +1,11 @@
-//! Palette state: modes, fuzzy ranking, selection and Enter/Escape outcomes (M1.U19, D29; R4, R14).
+//! Palette state: modes, fuzzy ranking, selection and Enter/Escape outcomes (M1.U19, M2.U2, D29; R4, R14).
 //!
-//! The scorer ranks in tiers: a title that starts with the query, then the query as a run at a word start,
-//! then anywhere in the title, then as a scattered subsequence. Inside the first three tiers every match ties
-//! and the registry order decides (so `work` lists `New worktree…`, `Next worktree`, `Previous worktree` in
-//! that order); subsequence matches prefer word starts and short gaps.
+//! Modes: the command list (actions, then the current environment's worktree jump rows), settings, confirmations,
+//! Go to project, the new-tab chooser, and one-line text steps (`Add project ›` with `fs.complete` rows,
+//! `Rename tab ›`, `New worktree ›` and its `from ›` ref step). Rows sort by kind first ([`Group`]); a kind's
+//! heading is drawn only when the visible rows mix kinds (AC-PAL-08).
+//!
+//! Scoring lives in `score`, row types in `row`, the add-project paths in `text`.
 
 #![allow(
     clippy::single_range_in_vec_init,
@@ -12,155 +14,55 @@
 
 use std::borrow::Cow;
 
-use crate::vm::keymap::{Chord, PaletteKey};
+use crate::vm::keymap::PaletteKey;
+use crate::vm::new_worktree::{self, Choice, Command, Source};
 
-const TIER_PREFIX: u32 = 3000;
-const TIER_WORD: u32 = 2000;
-const TIER_SUBSTRING: u32 = 1000;
-const SCATTER_BASE: u32 = 500;
-const SCATTER_WORD_BONUS: u32 = 20;
+mod row;
+mod score;
+mod text;
 
-/// A match of a query in one text.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Match {
-    /// Higher is better.
-    pub score: u32,
-    /// Byte ranges of the matched characters, ascending and merged, for the R4 highlight.
-    pub ranges: Vec<std::ops::Range<usize>>,
-}
-
-/// True when the char at `i` (byte index, with `prev` the char before it) starts a word.
-fn word_start(prev: Option<char>, c: char) -> bool {
-    match prev {
-        None => true,
-        Some(p) => !p.is_alphanumeric() && c.is_alphanumeric() || p.is_lowercase() && c.is_uppercase(),
-    }
-}
-
-fn eq_fold(a: char, b: char) -> bool {
-    a == b || a.to_lowercase().eq(b.to_lowercase())
-}
-
-fn push_range(ranges: &mut Vec<std::ops::Range<usize>>, range: std::ops::Range<usize>) {
-    match ranges.last_mut() {
-        Some(last) if last.end == range.start => last.end = range.end,
-        _ => ranges.push(range),
-    }
-}
-
-/// Matches `query` in `text` case-insensitively. An empty query matches everything with score 0.
-pub fn fuzzy_match(query: &str, text: &str) -> Option<Match> {
-    if query.is_empty() {
-        return Some(Match {
-            score: 0,
-            ranges: Vec::new(),
-        });
-    }
-    // Contiguous runs: the best start wins (prefix, then word start, then anywhere).
-    let mut best: Option<(u32, usize, usize)> = None;
-    let mut prev = None;
-    for (start, c) in text.char_indices() {
-        if let Some(end) = run_at(query, text, start) {
-            let tier = if start == 0 {
-                TIER_PREFIX
-            } else if word_start(prev, c) {
-                TIER_WORD
-            } else {
-                TIER_SUBSTRING
-            };
-            if best.is_none_or(|(score, _, _)| tier > score) {
-                best = Some((tier, start, end));
-            }
-        }
-        prev = Some(c);
-    }
-    if let Some((score, start, end)) = best {
-        return Some(Match {
-            score,
-            ranges: vec![start..end],
-        });
-    }
-    scatter(query, text)
-}
-
-/// The end of `query` matched contiguously at byte `start` of `text`.
-fn run_at(query: &str, text: &str, start: usize) -> Option<usize> {
-    let mut rest = text.get(start..)?.char_indices();
-    let mut end = start;
-    for q in query.chars() {
-        let (i, c) = rest.next()?;
-        if !eq_fold(q, c) {
-            return None;
-        }
-        end = start + i + c.len_utf8();
-    }
-    Some(end)
-}
-
-/// Greedy subsequence match that takes a word-start occurrence of each query char when one lies ahead.
-fn scatter(query: &str, text: &str) -> Option<Match> {
-    let chars: Vec<(usize, char, bool)> = {
-        let mut prev = None;
-        text.char_indices()
-            .map(|(i, c)| {
-                let start = word_start(prev, c);
-                prev = Some(c);
-                (i, c, start)
-            })
-            .collect()
-    };
-    let mut ranges = Vec::new();
-    let mut at = 0;
-    let mut words = 0u32;
-    let mut gaps = 0u32;
-    let mut last: Option<usize> = None;
-    for (qi, q) in query.char_indices() {
-        let rest = query.get(qi + q.len_utf8()..).unwrap_or_default();
-        let candidates = chars.get(at..)?;
-        let next = candidates.iter().position(|&(_, c, _)| eq_fold(q, c))?;
-        let pick = candidates
-            .iter()
-            .position(|&(_, c, start)| start && eq_fold(q, c))
-            // Only jump to a later word start when the rest of the query still fits after it.
-            .filter(|&w| fits(rest, &chars, at + w))
-            .unwrap_or(next);
-        let index = at + pick;
-        let &(byte, c, start) = chars.get(index)?;
-        words += u32::from(start);
-        gaps += last.map_or(0, |l| (index - l - 1) as u32);
-        last = Some(index);
-        push_range(&mut ranges, byte..byte + c.len_utf8());
-        at = index + 1;
-    }
-    let score = (SCATTER_BASE + SCATTER_WORD_BONUS * words)
-        .saturating_sub(gaps)
-        .min(TIER_SUBSTRING - 1);
-    Some(Match { score, ranges })
-}
-
-/// True when `rest` is a subsequence of the text after the char at `index`.
-fn fits(rest: &str, chars: &[(usize, char, bool)], index: usize) -> bool {
-    let mut after = chars.iter().skip(index + 1);
-    rest.chars().all(|q| after.any(|&(_, c, _)| eq_fold(q, c)))
-}
-
-/// One palette row.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PaletteItem {
-    /// The action id (`worktree.create`) or [`CANCEL`]; the harness item key.
-    pub id: &'static str,
-    pub title: Cow<'static, str>,
-    /// Right-aligned chord (AC-PAL-06); `None` when unbound (AC-PAL-07).
-    pub chord: Option<Chord>,
-}
+pub use row::{Face, Group, Lead, Line, PaletteItem, Span, clip, segments};
+pub use score::{Match, Ranked, fuzzy_match, rank, run_match};
+pub use text::{completion_answer, descend, routed_prefix};
 
 /// The id of the Cancel row of a confirmation.
 pub const CANCEL: &str = "palette.cancel";
+/// `copy.palette_command_placeholder`.
+pub const COMMAND_PLACEHOLDER: &str = "Type a command";
+/// The add-project step's path.
+pub const ADD_PROJECT_PATH: &str = "Add project ›";
+/// `copy.palette_new_worktree_path`.
+pub const NEW_WORKTREE_PATH: &str = "New worktree ›";
+/// `copy.branch_placeholder`.
+pub const BRANCH_PLACEHOLDER: &str = "Branch name";
+/// The end text of a Create row held until `worktree.branches` names the base.
+pub const PENDING_END: &str = "Reading branches…";
+/// The Go to project placeholder: the action's title without its ellipsis.
+pub const PROJECT_PLACEHOLDER: &str = "Go to project";
+/// `copy.palette_session_placeholder` (AC-COPY-14).
+pub const SESSION_PLACEHOLDER: &str = "Go to session";
+/// The new-tab chooser placeholder (`copy.tooltip_new_tab` without its chord).
+pub const NEW_TAB_PLACEHOLDER: &str = "New tab";
+/// Accepted default (DECISIONS 2026-12-16): the `Move worktree to group…` step's placeholder (M2.U5).
+pub const MOVE_GROUP_PLACEHOLDER: &str = "Move to group";
+
+/// A one-line text step: the query is its value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// `Add project ›`: a path, completed through `fs.complete` (rows from [`Palette::set_items`]).
+    AddProject,
+    /// `Rename tab ›` over this tab (AC-TABS-23).
+    RenameTab(String),
+    /// `New worktree ›`: the branch name, with Create rows and the project's branches.
+    NewWorktree(Source),
+    /// `New worktree › <branch> › from ›`: the ref the new branch starts from.
+    From(Source, String),
+}
 
 /// What the palette is showing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Mode {
-    /// `Ctrl+Shift+P`: every action.
+    /// `Ctrl+Shift+P`: every action, then the current environment's worktrees.
     Commands,
     /// The rail settings button: Open config, Manage agent skills, Open logs folder (AC-RAIL-15).
     Settings,
@@ -169,44 +71,73 @@ pub enum Mode {
         prompt: Cow<'static, str>,
         action: &'static str,
     },
+    /// Go to project: the projects of every environment (AC-PAL-19).
+    GoToProject,
+    /// Go to session: every terminal of every environment, by recency (`vm/session.rs`, AC-PAL-15).
+    GoToSession,
+    /// The new-tab chooser (AC-TABS-21).
+    NewTab,
+    /// `Move worktree to group…`: the project's groups and `No group` (`vm/groups.rs`).
+    MoveToGroup,
+    Text(Step),
+}
+
+impl Mode {
+    /// The muted path left of the query (AC-PAL-03); `None` outside text steps.
+    pub fn path(&self) -> Option<Cow<'static, str>> {
+        let Mode::Text(step) = self else { return None };
+        Some(match step {
+            Step::AddProject => Cow::Borrowed(ADD_PROJECT_PATH),
+            Step::RenameTab(_) => Cow::Borrowed(crate::vm::tabs::RENAME_TAB_PATH),
+            Step::NewWorktree(_) => Cow::Borrowed(NEW_WORKTREE_PATH),
+            Step::From(_, branch) => Cow::Owned(format!("{NEW_WORKTREE_PATH} {branch} › from ›")),
+        })
+    }
+
+    /// The query field's placeholder.
+    pub fn placeholder(&self) -> Cow<'static, str> {
+        match self {
+            Mode::Commands | Mode::Settings => Cow::Borrowed(COMMAND_PLACEHOLDER),
+            Mode::Confirm { prompt, .. } => prompt.clone(),
+            Mode::GoToProject => Cow::Borrowed(PROJECT_PLACEHOLDER),
+            Mode::GoToSession => Cow::Borrowed(SESSION_PLACEHOLDER),
+            Mode::NewTab => Cow::Borrowed(NEW_TAB_PLACEHOLDER),
+            Mode::MoveToGroup => Cow::Borrowed(MOVE_GROUP_PLACEHOLDER),
+            Mode::Text(Step::NewWorktree(_)) => Cow::Borrowed(BRANCH_PLACEHOLDER),
+            Mode::Text(_) => Cow::Borrowed(""),
+        }
+    }
+
+    /// Text steps whose Enter takes the typed text unless a row was moved to: no row starts selected.
+    fn field_first(&self) -> bool {
+        matches!(self, Mode::Text(Step::AddProject | Step::RenameTab(_)))
+    }
+
+    /// The rows of a step that derives them from the query; `None` keeps the current rows.
+    fn rows_for(&self, query: &str) -> Option<Vec<PaletteItem>> {
+        match self {
+            Mode::Text(Step::NewWorktree(source)) => Some(new_worktree::name_items(source, query)),
+            Mode::Text(Step::From(source, _)) => Some(new_worktree::from_items(source)),
+            _ => None,
+        }
+    }
 }
 
 /// The result of a palette key.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
     /// The palette stays open.
     Stay,
     /// Closed without running anything; focus returns to the invoker (AC-PAL-11).
     Close,
-    /// Closed; run this action.
-    Run(&'static str),
-}
-
-/// A ranked row: index into the items plus its highlight.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Ranked {
-    pub index: usize,
-    pub ranges: Vec<std::ops::Range<usize>>,
-}
-
-/// Ranks `items` by `query`: score descending, then item order.
-pub fn rank(query: &str, items: &[PaletteItem]) -> Vec<Ranked> {
-    let mut scored: Vec<(u32, Ranked)> = items
-        .iter()
-        .enumerate()
-        .filter_map(|(index, item)| {
-            let m = fuzzy_match(query, &item.title)?;
-            Some((
-                m.score,
-                Ranked {
-                    index,
-                    ranges: m.ranges,
-                },
-            ))
-        })
-        .collect();
-    scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.index.cmp(&b.1.index)));
-    scored.into_iter().map(|(_, r)| r).collect()
+    /// Closed; the chosen row's key (an action id, `wt:<id>`, `project:<id>`, `harness:<kind>`).
+    Run(Cow<'static, str>),
+    /// Closed; a text step's trimmed, non-empty text (the path to add, the tab's new name).
+    Submit(String),
+    /// Stays open; the field now reads this text (an accepted path completion, the next step's empty query).
+    Fill(String),
+    /// Closed; the new-worktree flow's choice.
+    Worktree(Command),
 }
 
 /// The open palette.
@@ -216,21 +147,47 @@ pub struct Palette {
     items: Vec<PaletteItem>,
     query: String,
     results: Vec<Ranked>,
-    selected: usize,
+    selected: Option<usize>,
+    /// A refusal shown under the field until the text changes (`project.add` failed).
+    error: Option<String>,
+    /// The Create row Enter chose before `worktree.branches` named the base: it runs when the answer arrives.
+    pending: Option<String>,
+    /// Why `worktree.branches` gave no base (a folder project, a git failure): a Create shows it.
+    no_base: Option<String>,
 }
 
 impl Palette {
-    /// Opens with an empty query and the first row selected. A confirmation gets its accept row (`accept`
-    /// title, the first item) and a Cancel row.
+    /// Opens with an empty query and the first row selected.
     pub fn open(mode: Mode, items: Vec<PaletteItem>) -> Palette {
-        let results = rank("", &items);
-        Palette {
+        let mut palette = Palette {
             mode,
             items,
             query: String::new(),
-            results,
-            selected: 0,
-        }
+            results: Vec::new(),
+            selected: None,
+            error: None,
+            pending: None,
+            no_base: None,
+        };
+        palette.refresh();
+        palette
+    }
+
+    /// A text step holding `text` (a rename starts from the current name).
+    pub fn text(step: Step, text: &str) -> Palette {
+        let mode = Mode::Text(step);
+        let items = mode.rows_for(text).unwrap_or_default();
+        let mut palette = Palette::open(mode, items);
+        palette.query = text.to_owned();
+        palette.refresh();
+        palette
+    }
+
+    /// The add-project step reopened after `project.add` refused `path` with `message`.
+    pub fn failed(path: &str, message: &str) -> Palette {
+        let mut palette = Palette::text(Step::AddProject, path);
+        palette.error = Some(message.to_owned());
+        palette
     }
 
     /// A confirmation step: `accept` runs `action`, Cancel closes.
@@ -244,18 +201,7 @@ impl Palette {
                 prompt: prompt.into(),
                 action,
             },
-            vec![
-                PaletteItem {
-                    id: action,
-                    title: accept.into(),
-                    chord: None,
-                },
-                PaletteItem {
-                    id: CANCEL,
-                    title: Cow::Borrowed("Cancel"),
-                    chord: None,
-                },
-            ],
+            vec![PaletteItem::new(action, accept), PaletteItem::new(CANCEL, "Cancel")],
         )
     }
 
@@ -271,43 +217,199 @@ impl Palette {
         &self.items
     }
 
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    /// Whether the open step still waits for `worktree.branches` (neither its base nor its failure arrived).
+    pub fn branches_pending(&self) -> bool {
+        matches!(&self.mode, Mode::Text(Step::NewWorktree(s) | Step::From(s, _)) if s.base.is_none())
+            && self.no_base.is_none()
+    }
+
+    /// The key of the Create row waiting for the base, if Enter chose one before it was known.
+    pub fn pending(&self) -> Option<&str> {
+        self.pending.as_deref()
+    }
+
     /// The visible rows in order.
     pub fn results(&self) -> &[Ranked] {
         &self.results
     }
 
-    /// Index into [`Palette::results`] of the selected row.
-    pub fn selected_index(&self) -> usize {
+    /// Index into [`Palette::results`] of the selected row; `None` while the field is the target.
+    pub fn selected_index(&self) -> Option<usize> {
         self.selected
     }
 
-    /// The selected item, if any row is visible.
+    /// The selected item, if a row is selected.
     pub fn selected(&self) -> Option<&PaletteItem> {
-        let ranked = self.results.get(self.selected)?;
+        let ranked = self.results.get(self.selected?)?;
         self.items.get(ranked.index)
     }
 
-    /// Re-ranks for a new query; the first row becomes selected.
+    /// Whether the group headings are drawn: the visible rows mix kinds (AC-PAL-08).
+    pub fn headings(&self) -> bool {
+        let mut groups = self
+            .results
+            .iter()
+            .filter_map(|r| self.items.get(r.index))
+            .map(|i| i.group);
+        groups.next().is_some_and(|first| groups.any(|g| g != first))
+    }
+
+    /// Re-ranks and resets the selection: the first row, or none for a field-first step.
+    fn refresh(&mut self) {
+        self.results = match self.mode {
+            Mode::GoToSession => crate::vm::session::rank(&self.query, &self.items),
+            _ => rank(&self.query, &self.items),
+        };
+        self.selected = (!self.mode.field_first() && !self.results.is_empty()).then_some(0);
+    }
+
+    /// A new query: the step's rows follow it, a stale refusal goes away, the selection resets.
     pub fn set_query(&mut self, query: &str) {
         if self.query == query {
             return;
         }
         query.clone_into(&mut self.query);
-        self.results = rank(query, &self.items);
-        self.selected = 0;
+        self.error = None;
+        // A new name is a new choice: a held Create is dropped.
+        self.pending = None;
+        if let Some(items) = self.mode.rows_for(query) {
+            self.items = items;
+        }
+        self.refresh();
     }
 
-    /// Moves the selection, stopping at the first and last row.
+    /// The open step's source, when it is the new-worktree (or ref) step of `project`.
+    fn source_of(&mut self, project: &str) -> Option<&mut Source> {
+        match &mut self.mode {
+            Mode::Text(Step::NewWorktree(s) | Step::From(s, _)) if s.project == project => Some(s),
+            _ => None,
+        }
+    }
+
+    /// Rebuilds the step's rows for the query, marking a held Create row with [`PENDING_END`].
+    fn rebuild(&mut self) {
+        if let Some(items) = self.mode.rows_for(&self.query) {
+            self.items = items;
+        }
+        let pending = self.pending.clone();
+        if let Some(row) = self
+            .items
+            .iter_mut()
+            .find(|i| Some(i.id.as_ref()) == pending.as_deref())
+        {
+            row.end = Some(Cow::Borrowed(PENDING_END));
+        }
+        let selected = self.selected;
+        self.refresh();
+        // The held row stays selected while it waits.
+        if pending.is_some() {
+            self.selected = selected;
+        }
+    }
+
+    /// New rows for the current query (path completions as they arrive).
+    pub fn set_items(&mut self, items: Vec<PaletteItem>) {
+        self.items = items;
+        self.refresh();
+    }
+
+    /// `worktree.branches` answered for the open new-worktree step: its rows are rebuilt from `source` for the
+    /// current query, and a Create held by an earlier Enter runs now (the returned outcome, for the host to apply
+    /// as if Enter was pressed). Any other palette, or another project's step, is left alone.
+    pub fn set_source(&mut self, source: Source) -> Option<Outcome> {
+        let current = self.source_of(&source.project)?;
+        *current = source;
+        self.no_base = None;
+        let held = self.pending.take();
+        self.rebuild();
+        let command = match (&self.mode, held) {
+            (Mode::Text(Step::NewWorktree(source)), Some(key)) => new_worktree::choose(source, None, &key),
+            _ => None,
+        };
+        match command {
+            Some(Choice::Command(command)) => Some(Outcome::Worktree(command)),
+            _ => None,
+        }
+    }
+
+    /// `worktree.branches` for `project` failed with `message` (a folder project has no branches): a held Create
+    /// shows it as the step's refusal, and so does any later Create.
+    pub fn branches_failed(&mut self, project: &str, message: &str) {
+        if self.source_of(project).is_none() {
+            return;
+        }
+        self.no_base = Some(message.to_owned());
+        if self.pending.take().is_some() {
+            self.error = Some(message.to_owned());
+            self.rebuild();
+        }
+    }
+
+    /// The prefix to complete through `fs.complete`: the add-project step's text, empty included (the
+    /// environment lists its home folder's folders for it).
+    pub fn completion_prefix(&self) -> Option<&str> {
+        matches!(self.mode, Mode::Text(Step::AddProject)).then_some(self.query.as_str())
+    }
+
+    /// `fs.complete`'s answer for `prefix` becomes the rows, unless the text moved on since it was asked.
+    pub fn complete(&mut self, prefix: &str, paths: &[String]) {
+        if self.completion_prefix() != Some(prefix) {
+            return;
+        }
+        let items = paths
+            .iter()
+            .map(|p| PaletteItem::new(format!("path:{p}"), p.clone()).group(Group::Choices))
+            .collect::<Vec<PaletteItem>>();
+        // The same answer again (a repeated request for the same text) keeps the user's selection.
+        if items == self.items {
+            return;
+        }
+        self.set_items(items);
+    }
+
+    /// Selects the row with key `id` when it is visible (the new-tab chooser's last-used kind).
+    pub fn select(&mut self, id: &str) {
+        if let Some(at) = self
+            .results
+            .iter()
+            .position(|r| self.items.get(r.index).is_some_and(|i| i.id == id))
+        {
+            self.selected = Some(at);
+        }
+    }
+
+    /// The open new-tab chooser lists `items` now (the core's programs changed): the row that was selected stays
+    /// selected while it is still there, else the first is. Any other step is left alone.
+    pub fn replace_chooser(&mut self, items: Vec<PaletteItem>) {
+        if self.mode != Mode::NewTab {
+            return;
+        }
+        let held = self.selected().map(|i| i.id.to_string());
+        self.set_items(items);
+        if let Some(held) = held {
+            self.select(&held);
+        }
+    }
+
+    /// Moves the selection, stopping at the last row; ↑ from the first row of a field-first step returns to the
+    /// field.
     pub fn move_selection(&mut self, down: bool) {
-        let last = self.results.len().saturating_sub(1);
-        self.selected = if down {
-            (self.selected + 1).min(last)
-        } else {
-            self.selected.saturating_sub(1)
+        let last = self.results.len().checked_sub(1);
+        self.selected = match (self.selected, down) {
+            (None, true) => last.map(|_| 0),
+            (None, false) => None,
+            (Some(i), true) => last.map(|last| (i + 1).min(last)),
+            (Some(0), false) if self.mode.field_first() => None,
+            (Some(i), false) => Some(i.saturating_sub(1)),
         };
     }
 
-    /// ↑/↓ move, Enter runs the selected row (Cancel closes), Escape closes (AC-PAL-11).
+    /// ↑/↓ move, Enter runs the selected row (Cancel closes; a path completion fills the field; `from…` opens
+    /// the ref step) or submits a text step's text, Escape closes (AC-PAL-11).
     pub fn handle(&mut self, key: PaletteKey) -> Outcome {
         match key {
             PaletteKey::Up | PaletteKey::Down => {
@@ -315,11 +417,55 @@ impl Palette {
                 Outcome::Stay
             }
             PaletteKey::Escape => Outcome::Close,
-            PaletteKey::Enter => match self.selected() {
-                None => Outcome::Stay,
-                Some(item) if item.id == CANCEL => Outcome::Close,
-                Some(item) => Outcome::Run(item.id),
-            },
+            PaletteKey::Enter => self.enter(),
+        }
+    }
+
+    fn enter(&mut self) -> Outcome {
+        let Some(item) = self.selected().cloned() else {
+            return match (&self.mode, self.query.trim()) {
+                (Mode::Text(Step::AddProject | Step::RenameTab(_)), text) if !text.is_empty() => {
+                    Outcome::Submit(text.to_owned())
+                }
+                _ => Outcome::Stay,
+            };
+        };
+        if item.id == CANCEL {
+            return Outcome::Close;
+        }
+        match &self.mode {
+            Mode::Text(Step::AddProject) => Outcome::Fill(descend(item.title.as_ref())),
+            // A Create before the base is known waits for it (or shows why there is none).
+            Mode::Text(Step::NewWorktree(source)) if source.base.is_none() && item.id.starts_with("create:") => {
+                match &self.no_base {
+                    Some(message) => self.error = Some(message.clone()),
+                    None => {
+                        self.pending = Some(item.id.into_owned());
+                        self.rebuild();
+                    }
+                }
+                Outcome::Stay
+            }
+            Mode::Text(Step::NewWorktree(source) | Step::From(source, _)) => {
+                let branch = match &self.mode {
+                    Mode::Text(Step::From(_, branch)) => Some(branch.as_str()),
+                    _ => None,
+                };
+                match new_worktree::choose(source, branch, &item.id) {
+                    Some(Choice::Command(command)) => Outcome::Worktree(command),
+                    Some(Choice::From(branch)) => {
+                        let step = Step::From(source.clone(), branch);
+                        self.mode = Mode::Text(step);
+                        self.query.clear();
+                        self.error = None;
+                        self.items = self.mode.rows_for("").unwrap_or_default();
+                        self.refresh();
+                        Outcome::Fill(String::new())
+                    }
+                    None => Outcome::Stay,
+                }
+            }
+            _ => Outcome::Run(item.id),
         }
     }
 }
@@ -328,111 +474,16 @@ impl Palette {
 mod tests {
     use super::*;
 
-    fn titles(query: &str, list: &[&'static str]) -> Vec<&'static str> {
-        let items = items(list);
-        rank(query, &items).into_iter().map(|r| list[r.index]).collect()
-    }
-
     fn items(list: &[&'static str]) -> Vec<PaletteItem> {
-        list.iter()
-            .map(|t| PaletteItem {
-                id: t,
-                title: Cow::Borrowed(t),
-                chord: None,
-            })
-            .collect()
+        list.iter().map(|t| PaletteItem::new(*t, *t)).collect()
     }
 
-    fn ranges(query: &str, text: &str) -> Vec<std::ops::Range<usize>> {
-        fuzzy_match(query, text).map(|m| m.ranges).unwrap_or_default()
+    fn keys(p: &Palette) -> Vec<String> {
+        p.results().iter().map(|r| p.items()[r.index].id.to_string()).collect()
     }
 
-    #[test]
-    fn tiers_rank_prefix_word_substring_scatter() {
-        let list = [
-            "Rename worktree…",
-            "Network",
-            "Worktree next",
-            "New worktree…",
-            "Open logs folder",
-            "Wrk",
-        ];
-        // Prefix beats word start beats inside-word; ties keep list order; non-matches drop out.
-        assert_eq!(
-            titles("work", &list),
-            ["Worktree next", "Rename worktree…", "New worktree…", "Network"]
-        );
-        assert_eq!(titles("WORK", &list), titles("work", &list));
-        assert_eq!(titles("", &list), list);
-        assert_eq!(titles("zzz", &list), Vec::<&str>::new());
-        // Scattered: word starts beat inner letters.
-        assert_eq!(
-            titles("olf", &["Toolsfix", "Open logs folder"]),
-            ["Open logs folder", "Toolsfix"]
-        );
-        // Shorter gaps win among word-start hits.
-        assert_eq!(
-            titles("nw", &["Next worktree", "New worktree…", "Unaware"]),
-            ["New worktree…", "Next worktree", "Unaware"]
-        );
-    }
-
-    #[test]
-    fn scores_and_ranges() {
-        assert_eq!(
-            fuzzy_match("", "x"),
-            Some(Match {
-                score: 0,
-                ranges: vec![]
-            })
-        );
-        assert_eq!(fuzzy_match("ab", "abc").map(|m| m.score), Some(TIER_PREFIX));
-        assert_eq!(fuzzy_match("bc", "a bc").map(|m| m.score), Some(TIER_WORD));
-        assert_eq!(fuzzy_match("bc", "a-bc").map(|m| m.score), Some(TIER_WORD));
-        assert_eq!(fuzzy_match("Bc", "aBc").map(|m| m.score), Some(TIER_WORD));
-        assert_eq!(fuzzy_match("bc", "abc").map(|m| m.score), Some(TIER_SUBSTRING));
-        assert_eq!(fuzzy_match("abc", "ab"), None);
-        assert_eq!(fuzzy_match("ba", "ab"), None);
-        assert_eq!(ranges("work", "New worktree…"), [4..8]);
-        // The best start is kept even when an earlier inner occurrence exists.
-        assert_eq!(ranges("ork", "fork orkney"), [5..8]);
-        // Scatter: adjacent hits merge; word starts are preferred when the rest still fits.
-        assert_eq!(ranges("olf", "Open logs folder"), [0..1, 5..6, 10..11]);
-        assert_eq!(
-            fuzzy_match("olf", "Open logs folder").map(|m| m.score),
-            Some(SCATTER_BASE + 60 - 8)
-        );
-        assert_eq!(ranges("tf", "Toolfix"), [0..1, 4..5]);
-        assert_eq!(
-            fuzzy_match("tf", "Toolfix").map(|m| m.score),
-            Some(SCATTER_BASE + 20 - 3)
-        );
-        assert_eq!(ranges("lx", "llx"), [1..3]);
-        assert_eq!(ranges("ab", "x ab ab"), [2..4]);
-        assert_eq!(ranges("ab", "a xab"), [3..5]);
-        // A later word start that leaves no room for the rest is not taken; one that does is.
-        assert_eq!(ranges("ab", "xa b Ac"), [1..2, 3..4]);
-        assert_eq!(ranges("lo", "l Lo"), [2..4]);
-        assert_eq!(ranges("ac", "abc ad c"), [0..1, 7..8]);
-        assert_eq!(ranges("abd", "xab c Ab d"), [6..8, 9..10]);
-        // Each query char takes its own text char: a word start is not reused for the next one.
-        assert_eq!(fuzzy_match("aa", "ab"), None);
-        assert_eq!(ranges("aa", "xa a"), [1..2, 3..4]);
-        // Unicode case folding and multi-byte ranges.
-        assert_eq!(ranges("é", "CAFÉ"), [3..5]);
-        assert_eq!(ranges("ÉX", "éaX"), [0..2, 3..4]);
-        // Scores stay below the substring tier.
-        let long = format!("a{}b", "-".repeat(10));
-        assert_eq!(fuzzy_match("ab", &long).map(|m| m.score), Some(SCATTER_BASE + 40 - 10));
-        assert!(
-            fuzzy_match(
-                "abcdefghijklmnopqrstuvwxyz1234",
-                "a b c d e f g h i j k l m n o p q r s t u v w x y z 1 2 3 4"
-            )
-            .is_some_and(|m| m.score == TIER_SUBSTRING - 1)
-        );
-        let far = format!("a{}b", "x".repeat(600));
-        assert_eq!(fuzzy_match("ab", &far).map(|m| m.score), Some(0));
+    fn run(id: &'static str) -> Outcome {
+        Outcome::Run(Cow::Borrowed(id))
     }
 
     #[test]
@@ -442,33 +493,35 @@ mod tests {
             items(&["New worktree…", "Next worktree", "Open config"]),
         );
         assert_eq!(p.mode(), &Mode::Commands);
-        assert_eq!(p.selected().map(|i| i.id), Some("New worktree…"));
+        assert_eq!(p.selected().map(|i| i.id.as_ref()), Some("New worktree…"));
         assert_eq!(p.handle(PaletteKey::Up), Outcome::Stay);
-        assert_eq!(p.selected_index(), 0);
+        assert_eq!(p.selected_index(), Some(0));
         assert_eq!(p.handle(PaletteKey::Down), Outcome::Stay);
         p.handle(PaletteKey::Down);
         p.handle(PaletteKey::Down);
-        assert_eq!(p.selected_index(), 2);
+        assert_eq!(p.selected_index(), Some(2));
         assert_eq!(p.handle(PaletteKey::Up), Outcome::Stay);
-        assert_eq!(p.handle(PaletteKey::Enter), Outcome::Run("Next worktree"));
+        assert_eq!(p.handle(PaletteKey::Enter), run("Next worktree"));
         p.set_query("conf");
         assert_eq!(p.query(), "conf");
-        assert_eq!(p.selected_index(), 0);
+        assert_eq!(p.selected_index(), Some(0));
         assert_eq!(p.results().len(), 1);
-        assert_eq!(p.handle(PaletteKey::Enter), Outcome::Run("Open config"));
+        assert_eq!(p.handle(PaletteKey::Enter), run("Open config"));
         // Same query keeps the selection.
         p.set_query("");
         p.handle(PaletteKey::Down);
         p.set_query("");
-        assert_eq!(p.selected_index(), 1);
+        assert_eq!(p.selected_index(), Some(1));
         p.set_query("qqq");
         assert!(p.results().is_empty());
         assert_eq!(p.selected(), None);
         p.handle(PaletteKey::Down);
-        assert_eq!(p.selected_index(), 0);
+        p.handle(PaletteKey::Up);
+        assert_eq!(p.selected_index(), None);
         assert_eq!(p.handle(PaletteKey::Enter), Outcome::Stay);
         assert_eq!(p.handle(PaletteKey::Escape), Outcome::Close);
         assert_eq!(p.items().len(), 3);
+        assert_eq!(p.error(), None);
     }
 
     #[test]
@@ -481,10 +534,264 @@ mod tests {
                 action: "env.start"
             }
         );
-        assert_eq!(p.handle(PaletteKey::Enter), Outcome::Run("env.start"));
+        assert_eq!(p.mode().placeholder(), "Start Ubuntu?");
+        assert_eq!(p.handle(PaletteKey::Enter), run("env.start"));
         p.handle(PaletteKey::Down);
         assert_eq!(p.selected().map(|i| i.title.as_ref()), Some("Cancel"));
         assert_eq!(p.handle(PaletteKey::Enter), Outcome::Close);
         assert_eq!(p.handle(PaletteKey::Escape), Outcome::Close);
+    }
+
+    #[test]
+    fn groups_sort_first_and_headings_need_a_mix() {
+        let list = vec![
+            PaletteItem::new("wt:w_login", "Login rework").group(Group::Worktrees),
+            PaletteItem::new("worktree.create", "New worktree…"),
+            PaletteItem::new("worktree.next", "Next worktree"),
+        ];
+        let mut p = Palette::open(Mode::Commands, list);
+        // f3-palette: the actions come first although the worktree is listed first.
+        p.set_query("work");
+        assert_eq!(keys(&p), ["worktree.create", "worktree.next", "wt:w_login"]);
+        assert!(p.headings());
+        p.set_query("next");
+        assert_eq!(keys(&p), ["worktree.next"]);
+        assert!(!p.headings(), "one kind: no heading");
+        p.set_query("login");
+        assert!(!p.headings());
+        p.set_query("qqq");
+        assert!(!p.headings());
+        assert_eq!(
+            [
+                Group::Choices,
+                Group::Actions,
+                Group::Worktrees,
+                Group::Local,
+                Group::Remote
+            ]
+            .map(Group::heading),
+            [
+                None,
+                Some("Actions"),
+                Some("Worktrees"),
+                Some("Local branches"),
+                Some("Remote branches")
+            ]
+        );
+        assert_eq!(
+            [
+                Group::Choices,
+                Group::Actions,
+                Group::Worktrees,
+                Group::Local,
+                Group::Remote
+            ]
+            .map(Group::slug),
+            ["choices", "actions", "worktrees", "local", "remote"]
+        );
+    }
+
+    #[test]
+    fn a_chooser_refresh_keeps_a_still_listed_selection() {
+        let mut p = Palette::open(Mode::NewTab, items(&["harness:shell", "harness:codex", "harness:pi"]));
+        p.select("harness:codex");
+        p.replace_chooser(items(&["harness:shell", "harness:claude", "harness:codex"]));
+        assert_eq!(p.items().len(), 3);
+        assert_eq!(p.selected().map(|i| i.id.to_string()).as_deref(), Some("harness:codex"));
+        p.replace_chooser(items(&["harness:shell", "harness:claude"]));
+        assert_eq!(p.selected().map(|i| i.id.to_string()).as_deref(), Some("harness:shell"));
+        let mut other = Palette::open(Mode::Commands, items(&["a"]));
+        other.replace_chooser(items(&["b", "c"]));
+        assert_eq!(other.items().len(), 1, "another step is left alone");
+    }
+
+    #[test]
+    fn select_by_key() {
+        let mut p = Palette::open(Mode::NewTab, items(&["harness:shell", "harness:codex"]));
+        p.select("harness:codex");
+        assert_eq!(p.selected_index(), Some(1));
+        p.select("harness:pi");
+        assert_eq!(p.selected_index(), Some(1), "an absent key keeps the selection");
+        assert_eq!(p.handle(PaletteKey::Enter), run("harness:codex"));
+        assert_eq!(p.mode().placeholder(), NEW_TAB_PLACEHOLDER);
+        assert_eq!(p.mode().path(), None);
+    }
+
+    fn completions(paths: &[&'static str]) -> Vec<PaletteItem> {
+        paths
+            .iter()
+            .map(|p| PaletteItem::new(format!("path:{p}"), *p).group(Group::Choices))
+            .collect()
+    }
+
+    #[test]
+    fn add_project_step_submits_the_field_or_fills_a_completion() {
+        let mut p = Palette::text(Step::AddProject, "");
+        assert_eq!(p.mode().path().as_deref(), Some(ADD_PROJECT_PATH));
+        assert_eq!(p.mode().placeholder(), "");
+        assert_eq!(p.handle(PaletteKey::Enter), Outcome::Stay, "empty");
+        p.set_query("  ");
+        assert_eq!(p.handle(PaletteKey::Enter), Outcome::Stay, "blank");
+        p.set_query("/home/u/s");
+        p.set_items(completions(&["/home/u/src", "/home/u/snap", "/elsewhere"]));
+        // No row starts selected: Enter takes the typed path.
+        assert_eq!(p.selected_index(), None);
+        assert_eq!(
+            keys(&p),
+            ["path:/home/u/src", "path:/home/u/snap"],
+            "a stale completion is dropped"
+        );
+        assert_eq!(p.results()[0].ranges, [0..9]);
+        assert_eq!(p.handle(PaletteKey::Enter), Outcome::Submit("/home/u/s".into()));
+        // ↓ moves to a completion; Enter fills the field with it, ready for its children.
+        p.handle(PaletteKey::Down);
+        p.handle(PaletteKey::Down);
+        p.handle(PaletteKey::Down);
+        assert_eq!(p.selected_index(), Some(1));
+        p.handle(PaletteKey::Up);
+        assert_eq!(p.handle(PaletteKey::Enter), Outcome::Fill("/home/u/src/".into()));
+        p.handle(PaletteKey::Up);
+        assert_eq!(p.selected_index(), None, "↑ from the first row returns to the field");
+        p.handle(PaletteKey::Up);
+        assert_eq!(p.selected_index(), None);
+        p.set_query(" /home/u/src ");
+        assert_eq!(p.handle(PaletteKey::Enter), Outcome::Submit("/home/u/src".into()));
+    }
+
+    #[test]
+    fn completions_follow_the_text() {
+        let mut empty = Palette::text(Step::AddProject, "");
+        assert_eq!(empty.completion_prefix(), Some(""), "the home folder's folders");
+        empty.complete("", &["src".into(), "snap".into()]);
+        assert_eq!(keys(&empty), ["path:src", "path:snap"]);
+        let mut p = Palette::text(Step::AddProject, "");
+        p.set_query("/home/u/s");
+        assert_eq!(p.completion_prefix(), Some("/home/u/s"));
+        p.complete("/home/u/", &["/home/u/x".into()]);
+        assert!(p.items().is_empty(), "a stale answer is dropped");
+        p.complete("/home/u/s", &["/home/u/src".into(), "/home/u/snap".into()]);
+        assert_eq!(keys(&p), ["path:/home/u/src", "path:/home/u/snap"]);
+        assert!(
+            p.items()
+                .iter()
+                .all(|i| i.group == Group::Choices && i.title.starts_with("/home/u/s"))
+        );
+        assert_eq!(p.selected_index(), None);
+        // The same answer again (a repeated request for the same text) keeps the selected row.
+        p.handle(PaletteKey::Down);
+        p.handle(PaletteKey::Down);
+        assert_eq!(p.selected_index(), Some(1));
+        p.complete("/home/u/s", &["/home/u/src".into(), "/home/u/snap".into()]);
+        assert_eq!(p.selected_index(), Some(1));
+        // A different answer replaces the rows and clears the selection.
+        p.complete("/home/u/s", &["/home/u/src".into()]);
+        assert_eq!(keys(&p), ["path:/home/u/src"]);
+        assert_eq!(p.selected_index(), None);
+        let rename = Palette::text(Step::RenameTab("t".into()), "x");
+        assert_eq!(rename.completion_prefix(), None);
+        let mut commands = Palette::open(Mode::Commands, items(&["a"]));
+        commands.set_query("a");
+        assert_eq!(commands.completion_prefix(), None);
+        commands.complete("a", &["/x".into()]);
+        assert_eq!(keys(&commands), ["a"]);
+    }
+
+    #[test]
+    fn a_refusal_shows_until_the_text_changes() {
+        let mut p = Palette::failed("/nope", "No such folder");
+        assert_eq!((p.query(), p.error()), ("/nope", Some("No such folder")));
+        assert_eq!(p.mode(), &Mode::Text(Step::AddProject));
+        p.set_query("/nope");
+        assert_eq!(p.error(), Some("No such folder"), "same text keeps it");
+        p.set_query("/nop");
+        assert_eq!(p.error(), None);
+    }
+
+    #[test]
+    fn rename_step() {
+        let mut p = Palette::text(Step::RenameTab("t_zsh".into()), "zsh");
+        assert_eq!(p.query(), "zsh");
+        assert_eq!(p.mode().path().as_deref(), Some("Rename tab ›"));
+        assert!(p.results().is_empty());
+        assert_eq!(p.handle(PaletteKey::Down), Outcome::Stay);
+        assert_eq!(p.handle(PaletteKey::Enter), Outcome::Submit("zsh".into()));
+        p.set_query("");
+        assert_eq!(p.handle(PaletteKey::Enter), Outcome::Stay);
+        assert_eq!(p.handle(PaletteKey::Escape), Outcome::Close);
+    }
+
+    fn source(project: &str, base: &str, branches: &[&str]) -> Source {
+        Source {
+            project: project.into(),
+            root: "/src/app".into(),
+            home: String::new(),
+            base: Some(base.into()),
+            branches: branches
+                .iter()
+                .map(|name| new_worktree::Branch {
+                    name: (*name).into(),
+                    remote: name.starts_with("origin/"),
+                    checkout: None,
+                    end: None,
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn branches_arriving_rebuild_the_open_step() {
+        let mut waiting = Palette::text(
+            Step::NewWorktree(Source {
+                base: None,
+                ..source("p_1", "x", &[])
+            }),
+            "",
+        );
+        assert!(waiting.branches_pending());
+        waiting.branches_failed("p_1", "no git");
+        assert!(!waiting.branches_pending(), "a failure is an answer");
+        assert!(!Palette::open(Mode::Commands, Vec::new()).branches_pending());
+        let mut p = Palette::text(Step::NewWorktree(source("p_1", "HEAD", &[])), "");
+        assert!(!p.branches_pending(), "base known");
+        p.set_query("fix");
+        assert_eq!(keys(&p), ["create:fix", "create_from:fix"]);
+        p.set_source(source("p_1", "origin/main", &["fix-ui", "origin/hotfix"]));
+        assert_eq!(
+            keys(&p),
+            ["create:fix", "create_from:fix", "branch:fix-ui", "branch:origin/hotfix"]
+        );
+        assert_eq!(p.query(), "fix", "the typed name stays");
+        assert_eq!(p.items()[0].title, "Create branch fix from origin/main");
+        // Another project's answer is not this step's.
+        p.set_source(source("p_2", "x", &["fix-other"]));
+        assert!(!keys(&p).contains(&"branch:fix-other".to_owned()));
+        assert_eq!(p.items()[0].title, "Create branch fix from origin/main");
+        // The ref step takes it too, keeping its branch.
+        p.handle(PaletteKey::Down);
+        p.handle(PaletteKey::Enter);
+        p.set_source(source("p_1", "origin/dev", &["origin/hotfix"]));
+        assert_eq!(
+            p.mode(),
+            &Mode::Text(Step::From(
+                source("p_1", "origin/dev", &["origin/hotfix"]),
+                "fix".into()
+            ))
+        );
+        assert_eq!(keys(&p), ["ref:origin/dev", "ref:origin/hotfix"]);
+        // Any other palette is left alone.
+        let mut commands = Palette::open(Mode::Commands, items(&["a"]));
+        commands.set_source(source("p_1", "x", &["b"]));
+        assert_eq!(keys(&commands), ["a"]);
+    }
+
+    #[test]
+    fn placeholders_and_paths() {
+        assert_eq!(Mode::Commands.placeholder(), COMMAND_PLACEHOLDER);
+        assert_eq!(Mode::Settings.placeholder(), COMMAND_PLACEHOLDER);
+        assert_eq!(Mode::GoToProject.placeholder(), PROJECT_PLACEHOLDER);
+        assert_eq!(Mode::GoToSession.placeholder(), "Go to session");
+        assert_eq!(Mode::MoveToGroup.placeholder(), MOVE_GROUP_PLACEHOLDER);
+        assert_eq!(Mode::Text(Step::RenameTab("t".into())).placeholder(), "");
+        assert_eq!(Mode::Commands.path(), None);
     }
 }

@@ -1,0 +1,252 @@
+//! Which lost terminals come back, and as what (D41, PLAN §Persistence and auto-resume). A shell is a login shell
+//! in its last cwd (else its start cwd, else home); a command never runs again: a fresh login shell in its last cwd
+//! says so; an agent runs its harness's resume argv, built only from the harness table and the stored session id
+//! (never from a stored argv), in its start cwd; a Codex agent without a captured id runs `resume --last` in its
+//! worktree (D40), and at most one such guess per worktree runs at a time. Safe mode and `[resume] enabled =
+//! false` stop everything.
+
+use zookeepr_proto::ids::TerminalId;
+use zookeepr_proto::model::{TermKind, TermState, TerminalRec};
+
+use crate::agent::harness::Harness;
+
+/// `stopped` reasons of terminals that do not come back.
+pub const SAFE_MODE: &str = "safe_mode";
+pub const DISABLED: &str = "resume_disabled";
+pub const WORKTREE_MISSING: &str = "worktree_missing";
+pub const STILL_RUNNING: &str = "still_running";
+/// The stored session id is not a canonical UUID (or the harness is unknown): it is never put in an argv.
+pub const SESSION_INVALID: &str = "session_invalid";
+/// A second Codex terminal without a captured id in the same worktree: `resume --last` would guess the same one.
+pub const SESSION_AMBIGUOUS: &str = "session_ambiguous";
+
+/// How a terminal comes back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Respawn {
+    /// A login shell in `cwd`.
+    Shell { cwd: String },
+    /// A login shell in `cwd` in place of `command`, which is not run again.
+    Command { cwd: String, command: String },
+    /// `harness`'s resume of `session` (the latest session in `cwd`, its worktree, when `None`: Codex only), in
+    /// `cwd`.
+    Agent {
+        harness: Harness,
+        session: Option<String>,
+        cwd: String,
+    },
+}
+
+/// What a lost terminal does at start.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Decision {
+    Stop(&'static str),
+    Respawn(Respawn),
+}
+
+/// Whether nothing, or everything, may resume.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Gate {
+    Resume,
+    /// A crash-loop start (M3.A9).
+    SafeMode,
+    /// `[resume] enabled = false`.
+    Disabled,
+}
+
+/// The facts a decision reads from the system.
+pub trait World {
+    fn is_dir(&self, path: &str) -> bool;
+    /// `path` is a project worktree (a terminal whose worktree is gone belongs to nothing).
+    fn is_worktree(&self, path: &str) -> bool;
+    /// The process `pid` started at `start` still runs (Unix duplicate guard; always `false` elsewhere).
+    fn alive(&self, pid_start: (u32, u64)) -> bool;
+    fn home(&self) -> &str;
+}
+
+/// Whether `id` is a canonical lowercase UUID (`8-4-4-4-12` hex digits).
+pub fn is_uuid(id: &str) -> bool {
+    let bytes = id.as_bytes();
+    bytes.len() == 36
+        && bytes.iter().enumerate().all(|(at, b)| match at {
+            8 | 13 | 18 | 23 => *b == b'-',
+            _ => matches!(b, b'0'..=b'9' | b'a'..=b'f'),
+        })
+}
+
+/// The first of `paths` that is a directory, else home.
+fn first_dir<'a>(world: &'a dyn World, paths: &[Option<&'a str>]) -> String {
+    paths
+        .iter()
+        .flatten()
+        .find(|path| world.is_dir(path))
+        .copied()
+        .unwrap_or_else(|| world.home())
+        .to_owned()
+}
+
+/// How lost terminal `rec` comes back now, or why it does not.
+pub fn decide(rec: &TerminalRec, world: &dyn World) -> Decision {
+    let worktree = rec.worktree.as_str();
+    if world.is_worktree(worktree) && !world.is_dir(worktree) {
+        return Decision::Stop(WORKTREE_MISSING);
+    }
+    if rec.pid_start.is_some_and(|pid_start| world.alive(pid_start)) {
+        return Decision::Stop(STILL_RUNNING);
+    }
+    let last = rec.last_cwd.as_ref().map(|cwd| cwd.as_str());
+    let start = Some(rec.start_cwd.as_str());
+    Decision::Respawn(match &rec.kind {
+        TermKind::Shell => Respawn::Shell {
+            cwd: first_dir(world, &[last, start]),
+        },
+        TermKind::Command { argv } => Respawn::Command {
+            cwd: first_dir(world, &[last, start]),
+            command: argv.join(" "),
+        },
+        TermKind::Agent { harness, session_id } => {
+            let Some(harness) = Harness::from_key(harness) else {
+                return Decision::Stop(SESSION_INVALID);
+            };
+            let session = match session_id.as_str() {
+                "" if harness == Harness::Codex => None,
+                id if is_uuid(id) => Some(id.to_owned()),
+                _ => return Decision::Stop(SESSION_INVALID),
+            };
+            // A guess is made in the worktree, the scope that keeps two panes off one guessed session.
+            let cwds = match session {
+                Some(_) => [start, Some(worktree)],
+                None => [Some(worktree), None],
+            };
+            let Some(cwd) = cwds.into_iter().flatten().find(|p| world.is_dir(p)) else {
+                return Decision::Stop(WORKTREE_MISSING);
+            };
+            Respawn::Agent {
+                harness,
+                session,
+                cwd: cwd.to_owned(),
+            }
+        }
+    })
+}
+
+/// The start's resume plan.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Plan {
+    /// Lost terminals that end `stopped{reason}`.
+    pub stops: Vec<(TerminalId, &'static str)>,
+    /// Shells and commands, in record order.
+    pub shells: Vec<TerminalId>,
+    /// Agents, most recently active first.
+    pub agents: Vec<TerminalId>,
+}
+
+impl Plan {
+    /// The state record `rec`, as stored when the plan is committed, takes: `stopped{reason}` for a stop, `backoff`
+    /// for a queued terminal whose retry is `deferred`, else `pending`. `None` when the plan leaves it, and when it
+    /// is no longer in the state it had in `planned`, the records the plan was made from (a resume, a stop or a
+    /// close came first): it keeps that newer state.
+    pub fn commit(
+        &self,
+        planned: &[TerminalRec],
+        rec: &TerminalRec,
+        deferred: impl Fn(&TerminalId) -> bool,
+    ) -> Option<TermState> {
+        planned
+            .iter()
+            .find(|read| read.id == rec.id)
+            .filter(|read| read.state == rec.state)?;
+        if let Some((_, reason)) = self.stops.iter().find(|(id, _)| *id == rec.id) {
+            return Some(TermState::Stopped {
+                reason: (*reason).to_owned(),
+            });
+        }
+        let queued = self.shells.iter().chain(&self.agents).any(|id| *id == rec.id);
+        queued.then(|| {
+            if deferred(&rec.id) {
+                TermState::Backoff
+            } else {
+                TermState::Pending
+            }
+        })
+    }
+}
+
+/// Whether `rec` takes part in a resume: `lost`, or (for `core.resume_all`) `stopped{safe_mode}`.
+pub fn resumable(rec: &TerminalRec, with_safe_mode: bool) -> bool {
+    match &rec.state {
+        TermState::Lost => true,
+        TermState::Stopped { reason } => with_safe_mode && reason == SAFE_MODE,
+        _ => false,
+    }
+}
+
+/// The worktree a Codex agent without a captured id would guess its session in (`resume --last`); `None` for
+/// every other terminal.
+fn guess_scope(rec: &TerminalRec) -> Option<&str> {
+    match &rec.kind {
+        TermKind::Agent { harness, session_id }
+            if session_id.is_empty() && Harness::from_key(harness) == Some(Harness::Codex) =>
+        {
+            Some(rec.worktree.as_str())
+        }
+        _ => None,
+    }
+}
+
+/// Whether `rec`'s program runs or is about to (a resume is queued or backing off).
+fn active(rec: &TerminalRec) -> bool {
+    matches!(rec.state, TermState::Running | TermState::Pending | TermState::Backoff)
+}
+
+/// Whether another of `records` already holds the guess `rec` would make: a Codex agent without a captured id in
+/// the same worktree that runs or is about to. Resuming `rec` with `resume --last` then could bind both panes to
+/// one session (D40).
+pub fn guess_taken(records: &[TerminalRec], rec: &TerminalRec) -> bool {
+    guess_scope(rec).is_some_and(|scope| {
+        records
+            .iter()
+            .any(|other| other.id != rec.id && active(other) && guess_scope(other) == Some(scope))
+    })
+}
+
+/// The plan for `records` (those [`resumable`] with `with_safe_mode`) under `gate`. Agents are ordered by their
+/// last status change, newest first; of several Codex agents without a session id in one worktree only the most
+/// recent resumes (`resume --last`), the others stop `session_ambiguous`, as does one whose worktree already has
+/// a running or queued guess.
+pub fn plan(records: &[TerminalRec], gate: Gate, with_safe_mode: bool, world: &dyn World) -> Plan {
+    let mut plan = Plan::default();
+    let mut agents: Vec<&TerminalRec> = Vec::new();
+    for rec in records.iter().filter(|rec| resumable(rec, with_safe_mode)) {
+        let decision = match gate {
+            Gate::SafeMode => Decision::Stop(SAFE_MODE),
+            Gate::Disabled => Decision::Stop(DISABLED),
+            Gate::Resume => decide(rec, world),
+        };
+        match decision {
+            Decision::Stop(reason) => plan.stops.push((rec.id.clone(), reason)),
+            Decision::Respawn(Respawn::Agent { .. }) => agents.push(rec),
+            Decision::Respawn(_) => plan.shells.push(rec.id.clone()),
+        }
+    }
+    agents.sort_by_key(|rec| std::cmp::Reverse(rec.status.since_ms));
+    let mut guessed: Vec<&str> = records
+        .iter()
+        .filter(|rec| active(rec))
+        .filter_map(guess_scope)
+        .collect();
+    for rec in agents {
+        if let Some(scope) = guess_scope(rec) {
+            if guessed.contains(&scope) {
+                plan.stops.push((rec.id.clone(), SESSION_AMBIGUOUS));
+                continue;
+            }
+            guessed.push(scope);
+        }
+        plan.agents.push(rec.id.clone());
+    }
+    plan
+}
+
+#[cfg(test)]
+#[path = "plan_tests.rs"]
+mod tests;

@@ -8,11 +8,20 @@
 
 use gpui::{
     ClickEvent, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Toggled, Window, div,
+    px,
 };
 
-use crate::ui::{fonts::ui_font, test_ids::ui_id, theme};
+use crate::icons::Icon;
+use crate::ui::motion::{Slide, open_offset};
+use crate::ui::{
+    fonts::ui_font,
+    icons::icon,
+    test_ids::{ui_focus_id, ui_id},
+    theme,
+};
 use crate::vm::close::{Button, Dialog, DialogKey, DialogState, Resolution};
+use crate::vm::motion::OPEN_SLIDE_MS;
 
 // `metrics.dialog.*`.
 const WIDTH: f32 = 420.0;
@@ -23,6 +32,12 @@ const BUTTONS_MARGIN_TOP: f32 = 24.0;
 const BUTTONS_GAP: f32 = 8.0;
 const BUTTON_HEIGHT: f32 = 28.0;
 const BUTTON_PADDING_X: f32 = 12.0;
+/// `metrics.dialog.option_*`: the checkbox row.
+const OPTION_MARGIN_TOP: f32 = 12.0;
+const OPTION_BOX: f32 = 14.0;
+const OPTION_GAP: f32 = 8.0;
+/// The checked mark (`icons.check`, `status.done.glyph`) size.
+const CHECK_SIZE: f32 = 12.0;
 /// `type.roles.dialog_title` / `dialog_body` / `button`.
 const TITLE_SIZE: f32 = 15.0;
 const BODY_SIZE: f32 = 13.0;
@@ -43,17 +58,25 @@ pub struct ConfirmView {
     state: DialogState,
     focus: FocusHandle,
     resolved: bool,
+    /// The open slide (`motion.open_slide_ms`).
+    slide: Option<Slide>,
 }
 
 impl ConfirmView {
     /// Builds the overlay with `Cancel` focused; the host focuses [`Focusable::focus_handle`] after opening.
     pub fn new(dialog: Dialog, cx: &mut Context<Self>) -> Self {
         Self {
+            state: DialogState::of(&dialog),
             dialog,
-            state: DialogState::default(),
             focus: cx.focus_handle(),
             resolved: false,
+            slide: None,
         }
+    }
+
+    /// The dialog opened: it slides in.
+    pub fn slide_in(&mut self, cx: &mut Context<Self>) {
+        self.slide = Slide::start(OPEN_SLIDE_MS, cx);
     }
 
     pub fn dialog(&self) -> &Dialog {
@@ -78,17 +101,77 @@ impl ConfirmView {
         cx.notify();
     }
 
+    fn toggle(&mut self, cx: &mut Context<Self>) {
+        self.state.toggle();
+        cx.notify();
+    }
+
+    /// The checkbox row (`dialog.option`): a `line_strong` square (`fg_strong` while focused) with the check when
+    /// checked, then its label.
+    fn option(&self, label: String, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let focused = self.state.focus() == Button::Option;
+        let mark = div()
+            .size(px(OPTION_BOX))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .border(px(theme::HAIRLINE))
+            .border_color(if focused { theme::FG_STRONG } else { theme::LINE_STRONG })
+            .rounded(px(theme::RADIUS_MAX))
+            .children(
+                self.state
+                    .checked()
+                    .then(|| icon(Icon::Check, CHECK_SIZE, theme::FG_STRONG)),
+            );
+        ui_focus_id(
+            div()
+                .id("dialog.option")
+                .role(Role::CheckBox)
+                .aria_label(SharedString::from(label.clone()))
+                .aria_toggled(if self.state.checked() {
+                    Toggled::True
+                } else {
+                    Toggled::False
+                })
+                .mt(px(OPTION_MARGIN_TOP))
+                .flex()
+                .items_center()
+                .gap(px(OPTION_GAP))
+                .text_size(px(BODY_SIZE))
+                .line_height(px(LINE_HEIGHT))
+                .text_color(theme::FG)
+                .child(ui_id(mark, "dialog.option.box"))
+                .child(SharedString::from(label))
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle(cx))),
+            "dialog.option",
+            focused && self.focus.is_focused(window),
+        )
+    }
+
     fn resolve(&mut self, resolution: Resolution, cx: &mut Context<Self>) {
         if !std::mem::replace(&mut self.resolved, true) {
             cx.emit(ConfirmEvent::Resolved(resolution));
         }
     }
 
-    fn button(&self, button: Button, cx: &mut Context<Self>) -> impl IntoElement {
+    fn button(&self, button: Button, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (id, label, ink) = match button {
-            Button::Cancel => (
+            Button::Cancel | Button::Option => (
                 "dialog.btn:cancel",
                 SharedString::from(crate::vm::close::CANCEL),
+                theme::FG,
+            ),
+            Button::Alternate => (
+                "dialog.btn:alternate",
+                SharedString::from(
+                    self.dialog
+                        .alternate
+                        .as_ref()
+                        .map(|a| a.label.clone())
+                        .unwrap_or_default(),
+                ),
+                // Neutral: `Remove from list` deletes nothing; only the red button is destructive.
                 theme::FG,
             ),
             Button::Confirm => (
@@ -98,14 +181,16 @@ impl ConfirmView {
             ),
         };
         let focused = self.state.focus() == button;
-        let ink = if focused && button == Button::Cancel {
+        let ink = if focused && button != Button::Confirm {
             theme::FG_STRONG
         } else {
             ink
         };
-        ui_id(
+        ui_focus_id(
             div()
                 .id(id)
+                .role(Role::Button)
+                .aria_label(label.clone())
                 .h(px(BUTTON_HEIGHT))
                 .px(px(BUTTON_PADDING_X))
                 .flex()
@@ -115,9 +200,11 @@ impl ConfirmView {
                 .rounded(px(theme::RADIUS_MAX))
                 .text_size(px(BUTTON_SIZE))
                 .text_color(ink)
+                .hover(|s| s.bg(theme::FILL_HOVER))
                 .child(label)
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.activate(button, cx))),
             id,
+            focused && self.focus.is_focused(window),
         )
     }
 }
@@ -131,7 +218,7 @@ impl Focusable for ConfirmView {
 }
 
 impl Render for ConfirmView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let title = ui_id(
             div()
                 .font(ui_font(TITLE_WEIGHT))
@@ -155,10 +242,24 @@ impl Render for ConfirmView {
             .flex()
             .justify_end()
             .gap(px(BUTTONS_GAP))
-            .child(self.button(Button::Cancel, cx))
-            .child(self.button(Button::Confirm, cx));
+            .child(self.button(Button::Cancel, window, cx))
+            .children(
+                self.dialog
+                    .alternate
+                    .is_some()
+                    .then(|| self.button(Button::Alternate, window, cx)),
+            )
+            .child(self.button(Button::Confirm, window, cx));
+        let offset = open_offset(self.slide.as_ref(), cx);
+        let option = self.dialog.option.clone().map(|label| self.option(label, window, cx));
+        // Title and body are the dialog's accessible name and description (AC-A11Y-08).
         let dialog = div()
             .id("dialog")
+            .relative()
+            .top(px(-offset))
+            .role(Role::AlertDialog)
+            .aria_label(SharedString::from(self.dialog.title.clone()))
+            .aria_description(SharedString::from(self.dialog.body.clone()))
             .w(px(WIDTH))
             .p(px(PADDING))
             .bg(theme::BG)
@@ -170,6 +271,7 @@ impl Render for ConfirmView {
             .occlude()
             .child(title)
             .child(body)
+            .children(option)
             .child(buttons);
         div()
             .absolute()
@@ -181,17 +283,20 @@ impl Render for ConfirmView {
                     .absolute()
                     .inset_0()
                     .bg(theme::SCRIM.alpha(theme::SCRIM_OPACITY))
+                    // The dialog is modal: nothing under the scrim sees the pointer, so a click there only cancels.
+                    .occlude()
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.activate(Button::Cancel, cx))),
                 "dialog.scrim",
             ))
             .child(
                 div()
                     .absolute()
-                    .inset_0()
+                    .top(px(TOP))
+                    .left_0()
+                    .right_0()
                     .flex()
                     .justify_center()
                     .items_start()
-                    .pt(px(TOP))
                     .child(ui_id(dialog, "dialog")),
             )
     }

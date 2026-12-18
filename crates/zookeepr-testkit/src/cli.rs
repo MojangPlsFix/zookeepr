@@ -63,13 +63,16 @@ impl TerminalEnv {
 }
 
 /// The environment of a managed call: `base` without `ZOOKEEPR_HOME`, plus the terminal's `ZOOKEEPR_*` variables
-/// and `PATH`.
+/// and `PATH` (on Windows matched without case, as Windows names it `Path`).
 pub fn managed_env(base: &[(String, String)], t: &TerminalEnv) -> BTreeMap<String, String> {
     let mut env: BTreeMap<String, String> = base.iter().cloned().collect();
     env.remove("ZOOKEEPR_HOME");
+    let is_path = |k: &str| k == "PATH" || (cfg!(windows) && k.eq_ignore_ascii_case("PATH"));
     for (k, v) in &t.vars {
-        if k.starts_with("ZOOKEEPR_") || k == "PATH" {
+        if k.starts_with("ZOOKEEPR_") {
             env.insert(k.clone(), v.clone());
+        } else if is_path(k) {
+            env.insert("PATH".to_owned(), v.clone());
         }
     }
     env
@@ -145,6 +148,7 @@ pub struct Cli {
     env: BTreeMap<String, String>,
     stdin: Option<Vec<u8>>,
     deadline: Duration,
+    cwd: Option<std::path::PathBuf>,
 }
 
 impl Cli {
@@ -156,6 +160,7 @@ impl Cli {
             env: home.env().iter().cloned().collect(),
             stdin: None,
             deadline: PATIENCE,
+            cwd: None,
         }
     }
 
@@ -194,6 +199,12 @@ impl Cli {
         self.env("ZOOKEEPR_SOCKET", path)
     }
 
+    /// Runs in `dir` instead of the home's project (or `<h>`): the caller's cwd the daemon places a terminal by.
+    pub fn cwd(mut self, dir: impl AsRef<Path>) -> Cli {
+        self.cwd = Some(dir.as_ref().to_owned());
+        self
+    }
+
     pub fn stdin(mut self, bytes: impl Into<Vec<u8>>) -> Cli {
         self.stdin = Some(bytes.into());
         self
@@ -219,6 +230,7 @@ impl Cli {
             .command(self.home.zookeepr())
             .env_clear()
             .envs(&self.env)
+            .current_dir(self.cwd.clone().unwrap_or_else(|| self.home.cli_dir()))
             .args(&self.args)
             .stdin(if self.stdin.is_some() {
                 Stdio::piped()

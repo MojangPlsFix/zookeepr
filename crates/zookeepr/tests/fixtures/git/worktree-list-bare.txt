@@ -1,0 +1,7 @@
+worktree /tmp/tmp.vOptWtiR3G/bare.git
+bare
+
+worktree /tmp/tmp.vOptWtiR3G/wt-of-bare
+HEAD 92defdde60a108421318f0030b1a9b77e76d0aeb
+branch refs/heads/main
+

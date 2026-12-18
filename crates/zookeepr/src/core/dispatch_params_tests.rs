@@ -1,0 +1,421 @@
+//! Params decoding of the metadata, `fs.complete`, worktree, project and terminal methods: what the model and
+//! the registry are handed, and the bad requests.
+
+use super::*;
+
+#[test]
+fn metadata_methods_decode_their_params_for_the_model() {
+    let mut h = Harness::new();
+    h.hello(PROTO, "cli");
+    let op = |h: &mut Harness, m: &str, p: Value| match h.request(1, m, p) {
+        Action::Project { id: 1, op } => op,
+        other => panic!("{m}: {other:?}"),
+    };
+    let s = |v: &str| Some(v.to_owned());
+    let p = json!({"id":"app","name":"","icon":"md-owl","color":"none"});
+    let want = ProjectRename {
+        id: "app".into(),
+        name: s(""),
+        icon: s("md-owl"),
+        color: s("none"),
+    };
+    assert_eq!(op(&mut h, "project.rename", p), ProjectOp::Rename(want));
+    let want = ProjectRename {
+        id: "app".into(),
+        ..Default::default()
+    };
+    assert_eq!(
+        op(&mut h, "project.rename", json!({"id":"app"})),
+        ProjectOp::Rename(want)
+    );
+    let c = zookeepr_proto::handshake::Caller {
+        terminal: Some("t_9f2c1a00".parse().unwrap()),
+        cwd: Some("/w".into()),
+    };
+    let want = WorktreeRename {
+        id: "w_1".into(),
+        name: "X".into(),
+    };
+    let got = op(&mut h, "worktree.rename", json!({"id":"w_1","name":"X"}));
+    assert_eq!(got, ProjectOp::WorktreeRename(want, c.clone()));
+    let want = WorktreeMove {
+        id: "w_1".into(),
+        group: "none".into(),
+    };
+    let got = op(&mut h, "worktree.move", json!({"id":"w_1","group":"none"}));
+    assert_eq!(got, ProjectOp::WorktreeMove(want, c.clone()));
+    let hide = |id: &str, hidden| WorktreeHide {
+        id: id.into(),
+        hidden,
+        force: false,
+    };
+    let got = op(&mut h, "worktree.hide", json!({"id":"w_1"}));
+    assert_eq!(
+        got,
+        ProjectOp::WorktreeHide(hide("w_1", true), c.clone()),
+        "hidden defaults to true"
+    );
+    let got = op(&mut h, "worktree.hide", json!({"id":"w_1","hidden":false}));
+    assert_eq!(got, ProjectOp::WorktreeHide(hide("w_1", false), c.clone()));
+    assert_eq!(
+        op(&mut h, "worktree.current", json!({"x":1})),
+        ProjectOp::WorktreeCurrent(c.clone())
+    );
+    let p = json!({"project":"app","name":"Sub","parent":"Features","color":"sage"});
+    let want = GroupCreate {
+        project: "app".into(),
+        name: "Sub".into(),
+        icon: None,
+        color: s("sage"),
+    };
+    assert_eq!(op(&mut h, "group.create", p), ProjectOp::GroupCreate(want, c.clone()));
+    let p = json!({"project":"app","group":"F","icon":"none"});
+    let want = GroupRename {
+        project: "app".into(),
+        group: "F".into(),
+        icon: s("none"),
+        ..Default::default()
+    };
+    assert_eq!(op(&mut h, "group.rename", p), ProjectOp::GroupRename(want, c.clone()));
+    let want = GroupRemove {
+        project: "app".into(),
+        group: "F".into(),
+    };
+    let got = op(&mut h, "group.remove", json!({"project":"app","group":"F"}));
+    assert_eq!(got, ProjectOp::GroupRemove(want, c.clone()));
+    // An omitted group project is empty: the caller's.
+    let want = GroupRemove {
+        project: String::new(),
+        group: "F".into(),
+    };
+    assert_eq!(
+        op(&mut h, "group.remove", json!({"group":"F"})),
+        ProjectOp::GroupRemove(want, c)
+    );
+    for m in [
+        "project.rename",
+        "worktree.rename",
+        "worktree.move",
+        "group.create",
+        "group.rename",
+        "group.remove",
+    ] {
+        assert_eq!(
+            err(&h.request(2, m, json!({"id":1})), 2).code,
+            ErrorCode::BadRequest,
+            "{m}"
+        );
+    }
+}
+
+#[test]
+fn fs_complete_carries_the_prefix_as_typed() {
+    let mut h = Harness::new();
+    h.hello(PROTO, "app");
+    for prefix in ["/src/zo", "src", "~/", ""] {
+        assert_eq!(
+            h.request(3, "fs.complete", json!({ "prefix": prefix })),
+            Action::Complete {
+                id: 3,
+                prefix: prefix.into(),
+            }
+        );
+    }
+    assert_eq!(
+        err(&h.request(5, "fs.complete", json!({})), 5).code,
+        ErrorCode::BadRequest
+    );
+}
+
+#[test]
+fn worktree_methods_decode_their_params_for_the_model() {
+    let mut h = Harness::new();
+    h.hello(PROTO, "app");
+    assert_eq!(
+        h.request(1, "worktree.list", json!({})),
+        Action::Project {
+            id: 1,
+            op: ProjectOp::WorktreeList(WorktreeList::default()),
+        }
+    );
+    assert_eq!(
+        h.request(2, "worktree.list", json!({"project":"app","refresh":true})),
+        Action::Project {
+            id: 2,
+            op: ProjectOp::WorktreeList(WorktreeList {
+                project: Some("app".to_owned()),
+                refresh: true,
+            }),
+        }
+    );
+    assert_eq!(
+        h.request(3, "worktree.update", json!({"id":"w_0000000a","order":1})),
+        Action::Project {
+            id: 3,
+            op: ProjectOp::WorktreeUpdate(WorktreeUpdate {
+                id: "w_0000000a".to_owned(),
+                order: 1,
+            }),
+        }
+    );
+    for (id, m, p) in [
+        (10, "worktree.list", json!({"project":1})),
+        (11, "worktree.update", json!({"id":"w_1"})),
+    ] {
+        assert_eq!(err(&h.request(id, m, p), id).code, ErrorCode::BadRequest, "{m}");
+    }
+}
+
+#[test]
+fn project_methods_decode_their_params_for_the_model() {
+    let mut h = Harness::new();
+    h.hello(PROTO, "cli");
+    assert_eq!(
+        h.request(
+            1,
+            "project.add",
+            json!({"path":"/srv/app","folder":true,"name":"App","focus":true})
+        ),
+        Action::Project {
+            id: 1,
+            op: ProjectOp::Add(ProjectAdd {
+                path: "/srv/app".to_owned(),
+                name: Some("App".to_owned()),
+                folder: true,
+                focus: true,
+            }),
+        }
+    );
+    assert_eq!(
+        h.request(2, "project.add", json!({"path":"/srv/repo"})),
+        Action::Project {
+            id: 2,
+            op: ProjectOp::Add(ProjectAdd {
+                path: "/srv/repo".to_owned(),
+                name: None,
+                folder: false,
+                focus: false,
+            }),
+        }
+    );
+    assert_eq!(
+        h.request(3, "project.list", json!({})),
+        Action::Project {
+            id: 3,
+            op: ProjectOp::List
+        }
+    );
+    assert_eq!(
+        h.request(4, "project.remove", json!({"id":"p_1"})),
+        Action::Project {
+            id: 4,
+            op: ProjectOp::Remove(ProjectRemove {
+                id: "p_1".to_owned(),
+                force: false,
+            }),
+        }
+    );
+    assert_eq!(
+        h.request(5, "project.update", json!({"id":"app","order":2})),
+        Action::Project {
+            id: 5,
+            op: ProjectOp::Update(ProjectUpdate {
+                id: "app".to_owned(),
+                order: 2,
+            }),
+        }
+    );
+    for (n, m) in ["project.add", "project.remove", "project.update"]
+        .into_iter()
+        .enumerate()
+    {
+        let id = 10 + n as u64;
+        let e = err(&h.request(id, m, json!({"path":1,"id":2})), id);
+        assert_eq!(e.code, ErrorCode::BadRequest, "{m}");
+    }
+    h.draining = true;
+    assert_eq!(err(&h.request(20, "project.list", json!({})), 20).code, ErrorCode::Busy);
+}
+
+#[test]
+fn terminal_methods_decode_their_params_for_the_registry() {
+    let mut h = Harness::new();
+    h.hello(PROTO, "app");
+    let id = TerminalId::from_u32(0x9f2c_1a00);
+    // The harness's `hello` carries this caller.
+    let caller = Caller {
+        terminal: Some(id.clone()),
+        cwd: Some("/w".to_owned()),
+    };
+    assert_eq!(
+        h.request(1, "terminal.new", json!({"argv":["sh","-c","exit 3"],"title":"t"})),
+        Action::Terminal {
+            id: 1,
+            op: TermOp::New {
+                params: TerminalNew {
+                    cwd: None,
+                    title: Some("t".to_owned()),
+                    argv: vec!["sh".to_owned(), "-c".to_owned(), "exit 3".to_owned()],
+                    focus: false,
+                    cols: None,
+                    rows: None,
+                },
+                by: Creator::App,
+                worktree: None,
+                caller: caller.clone(),
+            },
+        }
+    );
+    assert_eq!(
+        h.request(2, "terminal.list", json!({"project":"p_1"})),
+        Action::Terminal {
+            id: 2,
+            op: TermOp::List(
+                TerminalScope {
+                    project: Some("p_1".to_owned()),
+                    worktree: None,
+                },
+                caller
+            )
+        }
+    );
+    assert_eq!(
+        h.request(9, "terminal.send", json!({"id":"t_9f2c1a00","text":"hi","force":true})),
+        Action::Terminal {
+            id: 9,
+            op: TermOp::Send(TerminalSend {
+                id: id.clone(),
+                text: "hi".to_owned(),
+                enter: true,
+                force: true,
+            }),
+        }
+    );
+    assert_eq!(
+        h.request(3, "terminal.read", json!({"id":"t_9f2c1a00","lines":5})),
+        Action::Terminal {
+            id: 3,
+            op: TermOp::Read(TerminalRead {
+                id: id.clone(),
+                lines: Some(5),
+            }),
+        }
+    );
+    let target = TerminalTarget { id: id.clone() };
+    assert_eq!(
+        h.request(4, "terminal.kill", json!({"id":"t_9f2c1a00","signal":"HUP"})),
+        Action::Terminal {
+            id: 4,
+            op: TermOp::Kill(target.clone()),
+        }
+    );
+    assert_eq!(
+        h.request(4, "terminal.resume", json!({"id":"t_9f2c1a00"})),
+        Action::Terminal {
+            id: 4,
+            op: TermOp::Resume(target),
+        }
+    );
+    assert_eq!(
+        h.request(4, "core.resume_all", json!({"x":1})),
+        Action::Terminal {
+            id: 4,
+            op: TermOp::ResumeAll,
+        }
+    );
+    assert_eq!(
+        h.request(5, "terminal.close", json!({"id":"t_9f2c1a00","force":true})),
+        Action::Terminal {
+            id: 5,
+            op: TermOp::Close(TerminalClose {
+                id: id.clone(),
+                force: true,
+            }),
+        }
+    );
+    assert_eq!(
+        h.request(
+            6,
+            "terminal.attach",
+            json!({"id":"t_9f2c1a00","cols":130,"rows":48,"owner":true})
+        ),
+        Action::Terminal {
+            id: 6,
+            op: TermOp::Attach(TerminalAttach {
+                id,
+                cols: 130,
+                rows: 48,
+                owner: true,
+            }),
+        }
+    );
+    assert_eq!(
+        h.request(7, "terminal.update", json!({"id":"t_9f2c1a00","order":2})),
+        Action::Terminal {
+            id: 7,
+            op: TermOp::Update(TerminalUpdate {
+                id: TerminalId::from_u32(0x9f2c_1a00),
+                order: Some(2),
+                title: None,
+                seen: None,
+            }),
+        }
+    );
+    assert_eq!(
+        h.request(8, "terminal.update", json!({"id":"t_9f2c1a00","title":"logs"})),
+        Action::Terminal {
+            id: 8,
+            op: TermOp::Update(TerminalUpdate {
+                id: TerminalId::from_u32(0x9f2c_1a00),
+                order: None,
+                title: Some("logs".to_owned()),
+                seen: None,
+            }),
+        }
+    );
+    for (n, m) in [
+        "terminal.new",
+        "terminal.read",
+        "terminal.kill",
+        "terminal.close",
+        "terminal.attach",
+        "terminal.update",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = 10 + n as u64;
+        let e = err(&h.request(id, m, json!({"id":"x_1","argv":"sh"})), id);
+        assert_eq!(e.code, ErrorCode::BadRequest, "{m}");
+    }
+    h.draining = true;
+    assert_eq!(err(&h.request(20, "terminal.new", json!({})), 20).code, ErrorCode::Busy);
+}
+
+#[test]
+fn skill_methods_decode_their_target() {
+    use zookeepr_proto::skill::SkillTarget::{Agents, Claude};
+
+    use crate::skill::Op;
+
+    let mut h = Harness::new();
+    h.hello(PROTO, "cli");
+    let skill = |id, op| Action::Skill { id, op };
+    assert_eq!(h.request(2, "skill.status", json!({})), skill(2, Op::Status));
+    assert_eq!(h.request(3, "skill.install", json!({})), skill(3, Op::Install(None)));
+    assert_eq!(
+        h.request(4, "skill.install", json!({"target":"claude"})),
+        skill(4, Op::Install(Some(Claude)))
+    );
+    assert_eq!(h.request(5, "skill.remove", json!({})), skill(5, Op::Remove(None)));
+    assert_eq!(
+        h.request(6, "skill.remove", json!({"target":"agents"})),
+        skill(6, Op::Remove(Some(Agents)))
+    );
+    for m in ["skill.install", "skill.remove"] {
+        for target in [json!("codex"), json!(""), json!(1)] {
+            let e = err(&h.request(7, m, json!({ "target": target })), 7);
+            assert_eq!(e.code, ErrorCode::BadRequest, "{m} {target}");
+        }
+    }
+}

@@ -1,0 +1,8 @@
+[profile.default]
+retries = 0
+
+# Same filter as the real tree's profile `mutants` (.config/nextest.toml).
+[profile.mutants]
+default-filter = "kind(lib) | kind(bin) | (kind(test) & binary(/^fast_/))"
+fail-fast = true
+retries = 0

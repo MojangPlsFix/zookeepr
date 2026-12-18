@@ -1,0 +1,1203 @@
+diff -r a/gpui_platform_windows-0.3.0/src/direct_manipulation.rs b/gpui_platform_windows-0.3.0/src/direct_manipulation.rs
+--- a/gpui_platform_windows-0.3.0/src/direct_manipulation.rs	2006-07-24 03:21:28.000000000 +0200
++++ b/gpui_platform_windows-0.3.0/src/direct_manipulation.rs	2026-12-15 03:34:58.452983636 +0100
+@@ -105,6 +105,14 @@
+         }
+     }
+ 
++    /// zookeepr patch: a gesture is running or in inertia, so updates must continue.
++    pub fn is_active(&self) -> bool {
++        let status = unsafe { self.viewport.GetStatus() };
++        status.is_ok_and(|status| {
++            status == DIRECTMANIPULATION_RUNNING || status == DIRECTMANIPULATION_INERTIA
++        })
++    }
++
+     pub fn update(&self) {
+         unsafe {
+             self.update_manager.Update(None).log_err();
+diff -r a/gpui_platform_windows-0.3.0/src/direct_write.rs b/gpui_platform_windows-0.3.0/src/direct_write.rs
+--- a/gpui_platform_windows-0.3.0/src/direct_write.rs	2006-07-24 03:21:28.000000000 +0200
++++ b/gpui_platform_windows-0.3.0/src/direct_write.rs	2026-12-15 10:02:50.336311039 +0100
+@@ -2,13 +2,14 @@
+     borrow::Cow,
+     ffi::{c_uint, c_void},
+     mem::ManuallyDrop,
+-    sync::OnceLock,
++    sync::{Arc, OnceLock},
+ };
+ 
+ use anyhow::{Context, Result};
+ use gpui_util::{ResultExt, collections::FxHashMap, maybe};
+ use parking_lot::{RwLock, RwLockUpgradableReadGuard};
+ use smallvec::SmallVec;
++use unicode_segmentation::UnicodeSegmentation as _;
+ use windows::{
+     Win32::{
+         Foundation::*,
+@@ -77,7 +78,9 @@
+     font_collection: IDWriteFontCollection1,
+ }
+ 
+-pub(crate) struct DirectWriteTextSystem {
++/// zookeepr patch: public so a test harness can build the embedded-fonts-only text system
++/// ([`DirectWriteTextSystem::new_without_system_fonts`]).
++pub struct DirectWriteTextSystem {
+     components: DirectWriteComponents,
+     state: RwLock<DirectWriteState>,
+ }
+@@ -90,6 +93,9 @@
+     text_renderer: TextRendererWrapper,
+     system_ui_font_name: SharedString,
+     system_subpixel_rendering: bool,
++    /// zookeepr patch: without system fonts, a fallback with no mappings, so a layout whose font names
++    /// no fallbacks does not reach DirectWrite's system fallback.
++    no_system_fallback: Option<IDWriteFontFallback>,
+ }
+ 
+ impl Drop for DirectWriteComponents {
+@@ -103,8 +109,11 @@
+ }
+ 
+ struct DirectWriteState {
+-    system_font_collection: IDWriteFontCollection1,
++    /// zookeepr patch: `None` without system fonts.
++    system_font_collection: Option<IDWriteFontCollection1>,
+     custom_font_collection: IDWriteFontCollection1,
++    /// zookeepr patch: where grapheme clusters no font could draw are reported.
++    missing_glyph_sink: Option<Arc<dyn MissingGlyphSink>>,
+     fonts: Vec<FontInfo>,
+     font_to_font_id: FxHashMap<Font, FontId>,
+     font_info_cache: FxHashMap<usize, FontId>,
+@@ -117,6 +126,19 @@
+ 
+ impl DirectWriteTextSystem {
+     pub(crate) fn new() -> Result<Self> {
++        Self::with_system_fonts(None)
++    }
++
++    /// zookeepr patch: a text system that knows only the fonts given to `add_fonts`: no installed
++    /// font is matched or used as a fallback, and `system_ui_font` stands in for the system UI
++    /// font, like `CosmicTextSystem::new_without_system_fonts`.
++    pub fn new_without_system_fonts(system_ui_font: &str) -> Result<Self> {
++        Self::with_system_fonts(Some(system_ui_font))
++    }
++
++    /// `without_system_fonts`: the family standing in for the system UI font, if no system font is used.
++    fn with_system_fonts(without_system_fonts: Option<&str>) -> Result<Self> {
++        let system_fonts = without_system_fonts.is_none();
+         let factory: IDWriteFactory5 = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
+         // The `IDWriteInMemoryFontFileLoader` here is supported starting from
+         // Windows 10 Creators Update, which consequently requires the entire
+@@ -130,7 +152,13 @@
+         let text_renderer = TextRendererWrapper::new(locale.clone());
+ 
+         let system_subpixel_rendering = get_system_subpixel_rendering();
+-        let system_ui_font_name = get_system_ui_font_name();
++        let system_ui_font_name = without_system_fonts
++            .map_or_else(get_system_ui_font_name, |family| family.to_owned().into());
++        let no_system_fallback = if system_fonts {
++            None
++        } else {
++            Some(unsafe { factory.CreateFontFallbackBuilder()?.CreateFontFallback()? })
++        };
+         let components = DirectWriteComponents {
+             locale,
+             factory,
+@@ -139,14 +167,19 @@
+             text_renderer,
+             system_ui_font_name,
+             system_subpixel_rendering,
++            no_system_fallback,
+         };
+ 
+-        let system_font_collection = unsafe {
+-            let mut result = None;
+-            components
+-                .factory
+-                .GetSystemFontCollection(false, &mut result, false)?;
+-            result.context("Failed to get system font collection")?
++        let system_font_collection = if system_fonts {
++            Some(unsafe {
++                let mut result = None;
++                components
++                    .factory
++                    .GetSystemFontCollection(false, &mut result, false)?;
++                result.context("Failed to get system font collection")?
++            })
++        } else {
++            None
+         };
+         let custom_font_set = unsafe { components.builder.CreateFontSet()? };
+         let custom_font_collection = unsafe {
+@@ -160,6 +193,7 @@
+             state: RwLock::new(DirectWriteState {
+                 system_font_collection,
+                 custom_font_collection,
++                missing_glyph_sink: None,
+                 fonts: Vec::new(),
+                 font_to_font_id: FxHashMap::default(),
+                 font_info_cache: FxHashMap::default(),
+@@ -227,16 +261,29 @@
+     }
+ 
+     fn layout_line(&self, text: &str, font_size: Pixels, runs: &[FontRun]) -> LineLayout {
+-        self.state
+-            .write()
++        let mut state = self.state.write();
++        let layout = state
+             .layout_line(&self.components, text, font_size, runs)
+             .log_err()
+             .unwrap_or(LineLayout {
+                 font_size,
+                 ..Default::default()
+-            })
++            });
++        // zookeepr patch: report what fell through every fallback (`.notdef`, glyph 0).
++        if let Some(sink) = state.missing_glyph_sink.clone() {
++            let missing = state.missing_glyphs(text, runs, &layout);
++            drop(state);
++            if !missing.is_empty() {
++                sink.report(missing);
++            }
++        }
++        layout
+     }
+ 
++    fn set_missing_glyph_sink(&self, sink: Option<Arc<dyn MissingGlyphSink>>) {
++        self.state.write().missing_glyph_sink = sink;
++    }
++
+     fn recommended_rendering_mode(
+         &self,
+         _font_id: FontId,
+@@ -257,14 +304,15 @@
+         font: &Font,
+     ) -> Option<FontId> {
+         let select_font = |this: &mut DirectWriteState, font: &Font| -> Option<FontId> {
+-            let info = [&this.custom_font_collection, &this.system_font_collection]
+-                .into_iter()
++            let info = std::iter::once(&this.custom_font_collection)
++                .chain(&this.system_font_collection)
+                 .find_map(|font_collection| unsafe {
+                     DirectWriteState::make_font_from_font_collection(
+                         font,
+                         font_collection,
+                         &components.factory,
+-                        &this.system_font_collection,
++                        &this.custom_font_collection,
++                        this.system_font_collection.as_ref(),
+                         &components.system_ui_font_name,
+                     )
+                 })?;
+@@ -277,7 +325,7 @@
+         };
+ 
+         let mut font_id = select_font(self, font);
+-        if font_id.is_none() {
++        if font_id.is_none() && self.system_font_collection.is_some() {
+             // try updating system fonts and reselect
+             let mut collection = None;
+             let font_collection_updated = unsafe {
+@@ -288,7 +336,7 @@
+             .log_err()
+             .is_some();
+             if font_collection_updated && let Some(collection) = collection {
+-                self.system_font_collection = collection;
++                self.system_font_collection = Some(collection);
+             }
+             font_id = select_font(self, font);
+         };
+@@ -335,10 +383,15 @@
+         Ok(())
+     }
+ 
++    /// zookeepr patch: fallback families resolve in the app's custom (`add_fonts`) collection
++    /// first, then in the system one, and each mapping names the collection it was found in.
++    /// Upstream looked only at installed fonts, so bundled fallbacks drew as missing glyphs.
++    /// Without system fonts, neither installed families nor the system fallback are added.
+     fn generate_font_fallbacks(
+         fallbacks: &FontFallbacks,
+         factory: &IDWriteFactory5,
+-        system_font_collection: &IDWriteFontCollection1,
++        custom_font_collection: &IDWriteFontCollection1,
++        system_font_collection: Option<&IDWriteFontCollection1>,
+     ) -> Result<Option<IDWriteFontFallback>> {
+         let fallback_list = fallbacks.fallback_list();
+         if fallback_list.is_empty() {
+@@ -346,24 +399,35 @@
+         }
+         unsafe {
+             let builder = factory.CreateFontFallbackBuilder()?;
+-            let font_set = &system_font_collection.GetFontSet()?;
++            let collections: SmallVec<[&IDWriteFontCollection1; 2]> =
++                std::iter::once(custom_font_collection)
++                    .chain(system_font_collection)
++                    .collect();
++            let font_sets = collections
++                .iter()
++                .map(|collection| collection.GetFontSet())
++                .collect::<windows::core::Result<SmallVec<[IDWriteFontSet; 2]>>>()?;
+             let mut unicode_ranges = Vec::new();
+             for family_name in fallback_list {
+                 let family_name = HSTRING::from(family_name);
+-                let Some(fonts) = font_set
+-                    .GetMatchingFonts(
+-                        &family_name,
+-                        DWRITE_FONT_WEIGHT_NORMAL,
+-                        DWRITE_FONT_STRETCH_NORMAL,
+-                        DWRITE_FONT_STYLE_NORMAL,
+-                    )
+-                    .log_err()
++                let Some((collection, font_face)) =
++                    collections.iter().zip(&font_sets).find_map(|(collection, font_set)| {
++                        let fonts = font_set
++                            .GetMatchingFonts(
++                                &family_name,
++                                DWRITE_FONT_WEIGHT_NORMAL,
++                                DWRITE_FONT_STRETCH_NORMAL,
++                                DWRITE_FONT_STYLE_NORMAL,
++                            )
++                            .ok()?;
++                        if fonts.GetFontCount() == 0 {
++                            return None;
++                        }
++                        Some((*collection, fonts.GetFontFaceReference(0).ok()?))
++                    })
+                 else {
+                     continue;
+                 };
+-                let Ok(font_face) = fonts.GetFontFaceReference(0) else {
+-                    continue;
+-                };
+                 let font = font_face.CreateFontFace()?;
+                 let mut count = 0;
+                 font.GetUnicodeRanges(None, &mut count).ok();
+@@ -378,17 +442,20 @@
+                 else {
+                     continue;
+                 };
++                let collection: IDWriteFontCollection = collection.cast()?;
+                 builder.AddMapping(
+                     &unicode_ranges,
+                     &[family_name.as_ptr()],
++                    &collection,
+                     None,
+                     None,
+-                    None,
+                     1.0,
+                 )?;
+             }
+-            let system_fallbacks = factory.GetSystemFontFallback()?;
+-            builder.AddMappings(&system_fallbacks)?;
++            if system_font_collection.is_some() {
++                let system_fallbacks = factory.GetSystemFontFallback()?;
++                builder.AddMappings(&system_fallbacks)?;
++            }
+             Ok(Some(builder.CreateFontFallback()?))
+         }
+     }
+@@ -412,7 +479,8 @@
+         }: &Font,
+         collection: &IDWriteFontCollection1,
+         factory: &IDWriteFactory5,
+-        system_font_collection: &IDWriteFontCollection1,
++        custom_font_collection: &IDWriteFontCollection1,
++        system_font_collection: Option<&IDWriteFontCollection1>,
+         system_ui_font_name: &SharedString,
+     ) -> Option<FontInfo> {
+         const SYSTEM_UI_FONT_NAME: &str = ".SystemUIFont";
+@@ -441,7 +509,12 @@
+                 let direct_write_features =
+                     unsafe { Self::generate_font_features(factory, features).log_err()? };
+                 let fallbacks = fallbacks.as_ref().and_then(|fallbacks| {
+-                    Self::generate_font_fallbacks(fallbacks, factory, system_font_collection)
++                    Self::generate_font_fallbacks(
++                        fallbacks,
++                        factory,
++                        custom_font_collection,
++                        system_font_collection,
++                    )
+                         .log_err()
+                         .flatten()
+                 });
+@@ -592,7 +665,12 @@
+                         &components.locale,
+                     )?
+                     .cast()?;
+-                if let Some(ref fallbacks) = font_info.fallbacks {
++                // zookeepr patch: without system fonts, no system fallback either.
++                if let Some(fallbacks) = font_info
++                    .fallbacks
++                    .as_ref()
++                    .or(components.no_system_fallback.as_ref())
++                {
+                     format.SetFontFallback(fallbacks)?;
+                 }
+                 if let Some(tab_interval) = tab_interval {
+@@ -1097,14 +1175,67 @@
+     }
+ 
+     fn all_font_names(&self, components: &DirectWriteComponents) -> Vec<String> {
+-        let mut result =
+-            get_font_names_from_collection(&self.system_font_collection, &components.locale);
++        let mut result = self
++            .system_font_collection
++            .as_ref()
++            .map(|collection| get_font_names_from_collection(collection, &components.locale))
++            .unwrap_or_default();
+         result.extend(get_font_names_from_collection(
+             &self.custom_font_collection,
+             &components.locale,
+         ));
+         result
+     }
++
++    /// zookeepr patch: the grapheme clusters of `text` holding a `.notdef` glyph (id 0) in
++    /// `layout`, each with the spacing class of the font run it is in.
++    fn missing_glyphs(
++        &self,
++        text: &str,
++        font_runs: &[FontRun],
++        layout: &LineLayout,
++    ) -> Vec<MissingGlyph> {
++        let mut missing: SmallVec<[usize; 8]> = layout
++            .runs
++            .iter()
++            .flat_map(|run| run.glyphs.iter())
++            .filter(|glyph| glyph.id == GlyphId(0))
++            .map(|glyph| glyph.index)
++            .collect();
++        if missing.is_empty() {
++            return Vec::new();
++        }
++        missing.sort_unstable();
++        missing.dedup();
++        let font_at = |index: usize| {
++            let mut end = 0;
++            font_runs
++                .iter()
++                .find(|run| {
++                    end += run.len;
++                    index < end
++                })
++                .or(font_runs.last())
++                .map(|run| run.font_id)
++        };
++        text.grapheme_indices(true)
++            .filter(|(start, grapheme)| {
++                let end = start + grapheme.len();
++                missing.iter().any(|index| (*start..end).contains(index))
++            })
++            .map(|(start, grapheme)| {
++                let monospace = font_at(start).is_some_and(|font_id| unsafe {
++                    self.fonts[font_id.0].font_face.IsMonospacedFont().as_bool()
++                });
++                let class = if monospace {
++                    FallbackFontClass::Monospace
++                } else {
++                    FallbackFontClass::Proportional
++                };
++                MissingGlyph::new(grapheme.to_owned().into(), class)
++            })
++            .collect()
++    }
+ }
+ 
+ struct ColorLayer {
+diff -r a/gpui_platform_windows-0.3.0/src/events.rs b/gpui_platform_windows-0.3.0/src/events.rs
+--- a/gpui_platform_windows-0.3.0/src/events.rs	2006-07-24 03:21:28.000000000 +0200
++++ b/gpui_platform_windows-0.3.0/src/events.rs	2026-12-15 05:00:13.077737481 +0100
+@@ -251,6 +251,9 @@
+         } else {
+             should_resize_renderer = true;
+         }
++        // zookeepr patch: frames requested while minimized found no frame callback, and a failed
++        // swap-chain resize needs the vsync thread's device check; either way, ask for a frame.
++        self.state.frame_request.request();
+ 
+         self.handle_size_change(new_size, scale_factor, should_resize_renderer);
+         Some(0)
+@@ -266,7 +269,9 @@
+ 
+         self.state.logical_size.set(new_logical_size);
+         if should_resize_renderer {
+-            self.state.renderer.borrow_mut().resize(device_size);
++            if let Some(renderer) = self.state.renderer.borrow_mut().as_mut() {
++                renderer.resize(device_size);
++            }
+         }
+         if let Some(mut callback) = self.state.callbacks.resize.take() {
+             callback(new_logical_size, scale_factor);
+@@ -1354,7 +1359,9 @@
+         let graphics = lparam.0 as *const GraphicsSession;
+         // The sender keeps the graphics handle alive for the synchronous message.
+         let graphics = unsafe { &*graphics };
+-        if let Err(err) = graphics.recover_renderer(&mut self.state.renderer.borrow_mut()) {
++        if let Some(renderer) = self.state.renderer.borrow_mut().as_mut()
++            && let Err(err) = graphics.recover_renderer(renderer)
++        {
+             panic!("Device lost: {err}");
+         }
+         // Make sure the first `draw_window` after recovery (whether it comes
+@@ -1367,6 +1374,8 @@
+ 
+     fn handle_dm_pointer_hit_test(&self, wparam: WPARAM) -> Option<isize> {
+         self.state.direct_manipulation.on_pointer_hit_test(wparam);
++        // zookeepr patch: start pumping Direct Manipulation for the new contact.
++        self.state.frame_request.request();
+         None
+     }
+ 
+@@ -1379,16 +1388,21 @@
+             }
+             // Validate the region so a nested message pump doesn't keep
+             // re-dispatching WM_PAINT for the still-invalid region in a busy
+-            // loop until the in-progress draw unwinds. The vsync thread
+-            // re-invalidates every window on each vsync (see
+-            // `begin_vsync_thread`), so the deferred frame still gets drawn,
+-            // at most one vsync late.
++            // loop until the in-progress draw unwinds. zookeepr patch: the
++            // vsync thread invalidates only on request, so ask for the
++            // deferred frame; it is drawn at most one vsync late.
+             unsafe { ValidateRect(Some(handle), None).ok().log_err() };
++            self.state.frame_request.request();
+             return Some(0);
+         };
+         let mut request_frame = self.state.callbacks.request_frame.take()?;
+ 
+         self.state.direct_manipulation.update();
++        // zookeepr patch: Direct Manipulation (`MANUALUPDATE`) advances once per frame, so a
++        // running or inertial touchpad gesture keeps requesting frames until it is done.
++        if self.state.direct_manipulation.is_active() {
++            self.state.frame_request.request();
++        }
+ 
+         let events = self.state.direct_manipulation.drain_events();
+         if !events.is_empty() {
+@@ -1404,7 +1418,9 @@
+         if force_render {
+             // Re-enable drawing after a device loss recovery. The forced render
+             // will rebuild the scene with fresh atlas textures.
+-            self.state.renderer.borrow_mut().mark_drawable();
++            if let Some(renderer) = self.state.renderer.borrow_mut().as_mut() {
++                renderer.mark_drawable();
++            }
+         }
+         let (signal_at, signal_source) = self.state.frame_signal.take().map_or(
+             (None, FrameRequestSource::NativeCallback),
+diff -r a/gpui_platform_windows-0.3.0/src/gpui_platform_windows.rs b/gpui_platform_windows-0.3.0/src/gpui_platform_windows.rs
+--- a/gpui_platform_windows-0.3.0/src/gpui_platform_windows.rs	2006-07-24 03:21:28.000000000 +0200
++++ b/gpui_platform_windows-0.3.0/src/gpui_platform_windows.rs	2026-12-15 09:59:51.955168476 +0100
+@@ -34,5 +34,7 @@
+ pub(crate) use wrapper::*;
+ 
+ pub use platform::WindowsPlatform;
++// zookeepr patch: the embedded-fonts-only text system for test harnesses.
++pub use direct_write::DirectWriteTextSystem;
+ 
+ pub(crate) use windows::Win32::Foundation::HWND;
+diff -r a/gpui_platform_windows-0.3.0/src/keyboard.rs b/gpui_platform_windows-0.3.0/src/keyboard.rs
+--- a/gpui_platform_windows-0.3.0/src/keyboard.rs	2006-07-24 03:21:28.000000000 +0200
++++ b/gpui_platform_windows-0.3.0/src/keyboard.rs	2026-12-15 13:45:48.758962365 +0100
+@@ -2,7 +2,8 @@
+ use gpui_util::collections::FxHashMap;
+ use windows::Win32::UI::{
+     Input::KeyboardAndMouse::{
+-        GetKeyboardLayoutNameW, MAPVK_VK_TO_CHAR, MAPVK_VK_TO_VSC, MapVirtualKeyW, ToUnicode,
++        GetKeyboardLayoutNameW, MAPVK_VK_TO_CHAR, MAPVK_VK_TO_VSC, MAPVK_VSC_TO_VK, MapVirtualKeyW,
++        ToUnicode,
+         VIRTUAL_KEY, VK_0, VK_1, VK_2, VK_3, VK_4, VK_5, VK_6, VK_7, VK_8, VK_9, VK_ABNT_C1,
+         VK_CONTROL, VK_MENU, VK_OEM_1, VK_OEM_2, VK_OEM_3, VK_OEM_4, VK_OEM_5, VK_OEM_6, VK_OEM_7,
+         VK_OEM_8, VK_OEM_102, VK_OEM_COMMA, VK_OEM_MINUS, VK_OEM_PERIOD, VK_OEM_PLUS, VK_SHIFT,
+@@ -138,7 +139,12 @@
+ 
+     fn get_vkey_from_key(&self, key: &str, use_key_equivalents: bool) -> Option<(u16, bool)> {
+         if use_key_equivalents {
++            // zookeepr patch: the key at the US key's place on the active layout, which may have
++            // another virtual-key code (German has `VK_OEM_PLUS` where US has `VK_OEM_6`); a
++            // letter there (French `M` at the US `;`) is not mapped.
+             get_vkey_from_key_with_us_layout(key)
++                .and_then(|(vkey, shifted)| Some((vkey_at_us_position(vkey)?, shifted)))
++                .filter(|(vkey, _)| self.vkey_to_key.contains_key(vkey))
+         } else {
+             self.key_to_vkey.get(key).cloned()
+         }
+@@ -287,6 +293,39 @@
+     }
+ }
+ 
++/// zookeepr patch: the US keyboard's scan code of each virtual key `get_vkey_from_key_with_us_layout`
++/// returns.
++const US_SCAN_CODES: [(VIRTUAL_KEY, u32); 21] = [
++    (VK_OEM_3, 0x29),
++    (VK_1, 0x02),
++    (VK_2, 0x03),
++    (VK_3, 0x04),
++    (VK_4, 0x05),
++    (VK_5, 0x06),
++    (VK_6, 0x07),
++    (VK_7, 0x08),
++    (VK_8, 0x09),
++    (VK_9, 0x0A),
++    (VK_0, 0x0B),
++    (VK_OEM_MINUS, 0x0C),
++    (VK_OEM_PLUS, 0x0D),
++    (VK_OEM_4, 0x1A),
++    (VK_OEM_6, 0x1B),
++    (VK_OEM_5, 0x2B),
++    (VK_OEM_1, 0x27),
++    (VK_OEM_7, 0x28),
++    (VK_OEM_COMMA, 0x33),
++    (VK_OEM_PERIOD, 0x34),
++    (VK_OEM_2, 0x35),
++];
++
++/// zookeepr patch: the active layout's virtual key at the place `us_vkey` has on a US keyboard.
++fn vkey_at_us_position(us_vkey: u16) -> Option<u16> {
++    let (_, scan_code) = US_SCAN_CODES.iter().find(|(vkey, _)| vkey.0 == us_vkey)?;
++    let vkey = unsafe { MapVirtualKeyW(*scan_code, MAPVK_VSC_TO_VK) };
++    u16::try_from(vkey).ok().filter(|vkey| *vkey != 0)
++}
++
+ const CANDIDATE_VKEYS: &[VIRTUAL_KEY] = &[
+     VK_OEM_3,
+     VK_OEM_MINUS,
+@@ -368,4 +407,90 @@
+         assert_eq!(mapped.key(), "4");
+         assert_eq!(*mapped.modifiers(), Modifiers::control_shift());
+     }
++
++    /// zookeepr patch: `klid` active on this thread while the guard lives.
++    struct ActiveLayout(windows::Win32::UI::Input::KeyboardAndMouse::HKL);
++
++    impl ActiveLayout {
++        fn load(klid: &str) -> ActiveLayout {
++            use windows::Win32::UI::Input::KeyboardAndMouse::{
++                GetKeyboardLayout, KLF_ACTIVATE, LoadKeyboardLayoutW,
++            };
++            let previous = unsafe { GetKeyboardLayout(0) };
++            let klid: Vec<u16> = klid.encode_utf16().chain([0]).collect();
++            unsafe { LoadKeyboardLayoutW(windows::core::PCWSTR(klid.as_ptr()), KLF_ACTIVATE) }
++                .expect("load the layout");
++            ActiveLayout(previous)
++        }
++    }
++
++    impl Drop for ActiveLayout {
++        fn drop(&mut self) {
++            use windows::Win32::UI::Input::KeyboardAndMouse::{
++                ActivateKeyboardLayout, ACTIVATE_KEYBOARD_LAYOUT_FLAGS,
++            };
++            let _ = unsafe { ActivateKeyboardLayout(self.0, ACTIVATE_KEYBOARD_LAYOUT_FLAGS(0)) };
++        }
++    }
++
++    /// zookeepr patch: the keystroke `binding` (US layout) arrives as on the active layout.
++    fn arrives(mapper: &WindowsKeyboardMapper, binding: &'static str) -> (String, Modifiers) {
++        let mapped = mapper.map_key_equivalent(Keystroke::parse(binding).expect("binding"), true);
++        (mapped.inner().key.clone(), mapped.inner().modifiers)
++    }
++
++    /// zookeepr patch: a US keystroke maps to the key at its place (German, French).
++    #[test]
++    fn key_equivalents_follow_the_key_position() {
++        let ctrl = Modifiers::control();
++        for (klid, binding, key, modifiers) in [
++            ("00000409", "ctrl-shift-1", "!", ctrl),
++            ("00000409", "ctrl-shift-]", "}", ctrl),
++            ("00000407", "ctrl-shift-1", "!", ctrl),
++            ("00000407", "ctrl-shift-2", "\"", ctrl),
++            ("00000407", "ctrl-shift-3", "§", ctrl),
++            ("00000407", "ctrl-shift-5", "%", ctrl),
++            ("00000407", "ctrl-shift-0", "=", ctrl),
++            ("00000407", "ctrl-shift-]", "*", ctrl),
++            ("00000407", "ctrl-shift-[", "Ü", ctrl),
++            ("00000407", "ctrl-0", "0", ctrl),
++            ("00000407", "ctrl-shift-z", "z", Modifiers::control_shift()),
++            ("0000040C", "ctrl-shift-1", "1", ctrl),
++            ("0000040C", "ctrl-shift-0", "0", ctrl),
++            ("0000040C", "ctrl-shift-;", ";", Modifiers::control_shift()),
++        ] {
++            let _layout = ActiveLayout::load(klid);
++            let mapper = WindowsKeyboardMapper::new();
++            assert_eq!(
++                arrives(&mapper, binding),
++                (key.to_string(), modifiers),
++                "{klid} {binding}"
++            );
++        }
++    }
++
++    /// zookeepr patch: the keystrokes German keys deliver: Shift on a digit is dropped for the
++    /// symbol, and the numpad's `+` and `-` are the characters.
++    #[test]
++    fn german_keys_arrive_as_their_characters() {
++        use super::get_keystroke_key;
++        use windows::Win32::UI::Input::KeyboardAndMouse::{
++            MAPVK_VK_TO_VSC, MapVirtualKeyW, VIRTUAL_KEY, VK_0, VK_3, VK_ADD, VK_OEM_MINUS,
++            VK_OEM_PLUS, VK_SUBTRACT,
++        };
++        let _layout = ActiveLayout::load("00000407");
++        let key = |vkey: VIRTUAL_KEY, mut modifiers: Modifiers| {
++            let scan_code = unsafe { MapVirtualKeyW(vkey.0 as u32, MAPVK_VK_TO_VSC) };
++            (get_keystroke_key(vkey, scan_code, &mut modifiers), modifiers)
++        };
++        let ctrl = Modifiers::control();
++        let some = |s: &str| Some(s.to_string());
++        assert_eq!(key(VK_3, Modifiers::control_shift()), (some("§"), ctrl));
++        assert_eq!(key(VK_0, Modifiers::control_shift()), (some("="), ctrl));
++        assert_eq!(key(VK_0, ctrl), (some("0"), ctrl));
++        assert_eq!(key(VK_OEM_PLUS, ctrl), (some("+"), ctrl));
++        assert_eq!(key(VK_OEM_MINUS, ctrl), (some("-"), ctrl));
++        assert_eq!(key(VK_ADD, ctrl), (some("+"), ctrl));
++        assert_eq!(key(VK_SUBTRACT, ctrl), (some("-"), ctrl));
++    }
+ }
+diff -r a/gpui_platform_windows-0.3.0/src/platform.rs b/gpui_platform_windows-0.3.0/src/platform.rs
+--- a/gpui_platform_windows-0.3.0/src/platform.rs	2006-07-24 03:21:28.000000000 +0200
++++ b/gpui_platform_windows-0.3.0/src/platform.rs	2026-12-15 05:00:46.141407027 +0100
+@@ -37,11 +37,13 @@
+ use crate::graphics::{GraphicsSession, WINDOWING_REQUIRES_D3D11};
+ use crate::*;
+ use gpui::*;
+-use windows::Win32::Graphics::Gdi::{RDW_INVALIDATE, RedrawWindow};
++use windows::Win32::Graphics::Gdi::{RDW_INVALIDATE, RedrawWindow, UpdateWindow};
+ 
+ struct TrackedWindow {
+     handle: SafeHwnd,
+     frame_signal: Arc<PlatformFrameSignal>,
++    /// zookeepr patch: the window's frame demand; the vsync thread invalidates only on request.
++    frame: Arc<FrameRequest>,
+     /// Whether the window was presentable at the last vsync. Only the vsync
+     /// thread uses it.
+     presentable: AtomicBool,
+@@ -60,6 +62,11 @@
+     initial_windowing: RefCell<Option<WindowingRequest>>,
+     /// Set to stop the current `VSyncProvider` thread, which runs while windowed.
+     vsync_stop: RefCell<Option<Arc<AtomicBool>>>,
++    /// zookeepr patch: wakes the parked `VSyncProvider` thread; shared with every window.
++    frame_wake: Arc<FrameWake>,
++    /// zookeepr patch: the GPU device being created on a thread since an explicit windowed
++    /// `set_initial_windowing`; `attach_gpu` takes it instead of creating one.
++    prewarmed_graphics: RefCell<Option<std::thread::JoinHandle<Result<GraphicsSession>>>>,
+     // The below members will never change throughout the entire lifecycle of the app.
+     /// Created with `headless()`: never windowed, and without a real text system.
+     headless: bool,
+@@ -278,6 +285,8 @@
+             raw_window_handles,
+             initial_windowing: RefCell::new(None),
+             vsync_stop: RefCell::new(None),
++            frame_wake: Arc::default(),
++            prewarmed_graphics: RefCell::new(None),
+             headless,
+             icon,
+             background_executor,
+@@ -309,13 +318,8 @@
+     }
+ 
+     fn generate_creation_info(&self) -> Result<WindowCreationInfo> {
+-        let graphics = self
+-            .inner
+-            .state
+-            .graphics
+-            .borrow()
+-            .clone()
+-            .context("cannot open windows while headless")?;
++        anyhow::ensure!(self.is_windowed(), "cannot open windows while headless");
++        let graphics = self.inner.state.graphics.borrow().clone();
+         Ok(WindowCreationInfo {
+             icon: self.icon,
+             executor: self.foreground_executor.clone(),
+@@ -332,6 +336,7 @@
+             windows_build_number: self.windows_build_number,
+             graphics,
+             draw_coordinator: self.inner.state.draw_coordinator.clone(),
++            frame_wake: self.frame_wake.clone(),
+         })
+     }
+ 
+@@ -397,7 +402,7 @@
+     }
+ 
+     fn is_windowed(&self) -> bool {
+-        self.inner.state.graphics.borrow().is_some()
++        self.inner.state.graphics.borrow().is_some() || self.prewarmed_graphics.borrow().is_some()
+     }
+ 
+     /// Connects in the initial windowing mode, before the app finishes launching.
+@@ -419,12 +424,38 @@
+             log::info!("starting headless: {error:#}");
+             return;
+         }
++        // zookeepr patch: a device still being created stays pending; the first window takes it once it
++        // is shown (`open_window`).
++        if self.prewarmed_graphics.borrow().is_some() {
++            return;
++        }
+         self.attach_gpu()
+             .unwrap_or_else(|error| panic!("failed to initialize graphics: {error:#}"));
+     }
+ 
++    /// zookeepr patch: the session, after waiting for the device thread if it is still pending.
++    fn ensure_gpu(&self) -> Result<GraphicsSession> {
++        if let Some(thread) = self.prewarmed_graphics.borrow_mut().take() {
++            let graphics = thread
++                .join()
++                .map_err(|_| anyhow!("the GPU device thread panicked"))??;
++            self.attach_session(graphics);
++        }
++        self.inner
++            .state
++            .graphics
++            .borrow()
++            .clone()
++            .context("cannot open windows while headless")
++    }
++
+     fn attach_gpu(&self) -> Result<()> {
+-        let graphics = GraphicsSession::new(self.disable_direct_composition)?;
++        self.attach_session(GraphicsSession::new(self.disable_direct_composition)?);
++        Ok(())
++    }
++
++    /// Installs `graphics` and starts the vsync thread with its device monitor.
++    fn attach_session(&self, graphics: GraphicsSession) {
+         let platform_window: SafeHwnd = self.handle.into();
+         let validation_number = WPARAM(self.inner.validation_number);
+         let device_monitor = graphics.device_monitor(move |recovered| {
+@@ -450,7 +481,6 @@
+         });
+         *self.inner.state.graphics.borrow_mut() = Some(graphics);
+         self.begin_vsync_thread(device_monitor);
+-        Ok(())
+     }
+ 
+     /// Stops vsync and releases the graphics session. No window may be open.
+@@ -459,8 +489,13 @@
+             // Not joined: the thread can be sending this thread a message. It exits after its
+             // next vsync, and drops its reference to the devices then.
+             stop.store(true, Ordering::Release);
++            // zookeepr patch: a parked thread must wake to see `stop`.
++            self.frame_wake.wake();
++            self.frame_wake.set_thread(None);
+         }
+         self.inner.state.graphics.borrow_mut().take();
++        // zookeepr patch: a device still being created is dropped by its thread when it finishes.
++        self.prewarmed_graphics.borrow_mut().take();
+     }
+ 
+     fn begin_vsync_thread(&self, mut device_monitor: impl FnMut() -> Result<()> + Send + 'static) {
+@@ -469,11 +504,26 @@
+         let validation_number = self.inner.validation_number;
+         let all_windows = Arc::downgrade(&self.raw_window_handles);
+ 
+-        std::thread::Builder::new()
++        let vsync_thread = std::thread::Builder::new()
+             .name("VSyncProvider".to_owned())
+             .spawn(move || {
+                 let vsync_provider = VSyncProvider::new();
+                 loop {
++                    // zookeepr patch: park until a window requests a frame. Device checks and
++                    // presentability polling run only while frames are requested.
++                    loop {
++                        if stop.load(Ordering::Acquire) {
++                            return;
++                        }
++                        let Some(windows) = all_windows.upgrade() else {
++                            return;
++                        };
++                        if windows.read().iter().any(|window| window.frame.is_wanted()) {
++                            break;
++                        }
++                        drop(windows);
++                        std::thread::park();
++                    }
+                     let signal_source = vsync_provider.wait_for_vsync();
+                     let signal_at = PlatformFrameSignal::capture(gpui_scheduler::Instant::now);
+                     if stop.load(Ordering::Acquire) {
+@@ -498,6 +548,10 @@
+                             }
+                             .log_err();
+                         }
++                        // zookeepr patch: only windows that requested a frame are invalidated.
++                        if !hwnd.frame.take() {
++                            continue;
++                        }
+                         if let Some(signal_at) = signal_at {
+                             if presentable {
+                                 hwnd.frame_signal.record(signal_at, signal_source);
+@@ -516,6 +570,9 @@
+                 }
+             })
+             .unwrap();
++        self.frame_wake.set_thread(Some(vsync_thread.thread().clone()));
++        // A request made before the handle was set woke nothing; re-check once.
++        self.frame_wake.wake();
+     }
+ }
+ 
+@@ -636,6 +693,23 @@
+     }
+ 
+     fn set_initial_windowing(&self, request: WindowingRequest) {
++        // zookeepr patch: an explicit windowed start creates the GPU device on a thread right away
++        // (D3D11CreateDevice takes ~250 ms on NVIDIA), so it overlaps the app's work until `run`.
++        let prewarm = match &request {
++            WindowingRequest::Windowed(environment) => {
++                !self.headless && check_can_show_windows(environment).is_ok()
++            }
++            WindowingRequest::Headless => false,
++        };
++        let disable_direct_composition = self.disable_direct_composition;
++        *self.prewarmed_graphics.borrow_mut() = prewarm
++            .then(|| {
++                std::thread::Builder::new()
++                    .name("GpuDeviceInit".to_owned())
++                    .spawn(move || GraphicsSession::new(disable_direct_composition))
++                    .log_err()
++            })
++            .flatten();
+         *self.initial_windowing.borrow_mut() = Some(request);
+     }
+ 
+@@ -777,13 +851,27 @@
+         handle: AnyWindowHandle,
+         options: WindowParams,
+     ) -> Result<Box<dyn PlatformWindow>> {
+-        let window = WindowsWindow::new(handle, options, self.generate_creation_info()?)?;
++        let creation_info = self.generate_creation_info()?;
++        let pending = creation_info.graphics.is_none();
++        let window = WindowsWindow::new(handle, options, creation_info)?;
+         let handle = window.get_raw_handle();
++        if pending {
++            // zookeepr patch: the window is shown; paint it black with the class brush (no frame
++            // callback exists yet, so `WM_PAINT` falls through to `DefWindowProc`), then wait for the
++            // GPU device and give the window its renderer.
++            unsafe { UpdateWindow(handle).ok().log_err() };
++            let graphics = self.ensure_gpu()?;
++            window.attach_renderer(&graphics)?;
++        }
+         self.raw_window_handles.write().push(TrackedWindow {
+             handle: handle.into(),
+             frame_signal: window.state.frame_signal.clone(),
++            frame: window.state.frame_request.clone(),
+             presentable: AtomicBool::new(false),
+         });
++        // zookeepr patch: GPUI requests the first frame while the window is being created, before
++        // the vsync thread can see it; let the thread look again now that it is tracked.
++        self.frame_wake.wake();
+ 
+         Ok(Box::new(window))
+     }
+@@ -1541,9 +1629,12 @@
+     pub(crate) platform_window_handle: HWND,
+     pub(crate) platform: Weak<WindowsPlatformInner>,
+     pub(crate) windows_build_number: u32,
+-    pub(crate) graphics: GraphicsSession,
++    /// `None` while the GPU device is still being created (see `WindowsPlatform::open_window`).
++    pub(crate) graphics: Option<GraphicsSession>,
+     /// Shared with [`WindowsPlatformState::draw_coordinator`] and every other window.
+     pub(crate) draw_coordinator: Rc<DrawCoordinator>,
++    /// zookeepr patch: the platform's vsync wake, for the window's [`FrameRequest`].
++    pub(crate) frame_wake: Arc<FrameWake>,
+ }
+ 
+ struct PlatformWindowCreateContext {
+diff -r a/gpui_platform_windows-0.3.0/src/vsync.rs b/gpui_platform_windows-0.3.0/src/vsync.rs
+--- a/gpui_platform_windows-0.3.0/src/vsync.rs	2006-07-24 03:21:28.000000000 +0200
++++ b/gpui_platform_windows-0.3.0/src/vsync.rs	2026-12-15 04:06:34.613857593 +0100
+@@ -1,5 +1,9 @@
+ use std::{
+-    sync::LazyLock,
++    sync::{
++        Arc, LazyLock, Mutex, PoisonError,
++        atomic::{AtomicBool, Ordering},
++    },
++    thread::Thread,
+     time::{Duration, Instant},
+ };
+ 
+@@ -20,6 +24,57 @@
+     frequency as u64
+ });
+ 
++/// zookeepr patch: demand-driven frames. The vsync thread parks while no window wants a frame,
++/// instead of invalidating every window on every vblank; [`FrameRequest::request`] wakes it.
++#[derive(Default)]
++pub(crate) struct FrameWake(Mutex<Option<Thread>>);
++
++impl FrameWake {
++    /// The current vsync thread (`None` while headless).
++    pub(crate) fn set_thread(&self, thread: Option<Thread>) {
++        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = thread;
++    }
++
++    pub(crate) fn wake(&self) {
++        if let Some(thread) = &*self.0.lock().unwrap_or_else(PoisonError::into_inner) {
++            thread.unpark();
++        }
++    }
++}
++
++/// zookeepr patch: one window's frame demand, shared with the vsync thread, which invalidates the
++/// window at the next vblank once [`request`](Self::request)ed. GPUI asks through
++/// `PlatformWindow::schedule_frame` and `frame_waker`; the platform asks wherever it relied on
++/// the per-vblank invalidation (deferred draws, restore, resize, device recovery, touchpad).
++pub(crate) struct FrameRequest {
++    wanted: AtomicBool,
++    wake: Arc<FrameWake>,
++}
++
++impl FrameRequest {
++    pub(crate) fn new(wake: Arc<FrameWake>) -> Arc<Self> {
++        Arc::new(Self {
++            wanted: AtomicBool::new(false),
++            wake,
++        })
++    }
++
++    pub(crate) fn request(&self) {
++        if !self.wanted.swap(true, Ordering::AcqRel) {
++            self.wake.wake();
++        }
++    }
++
++    pub(crate) fn is_wanted(&self) -> bool {
++        self.wanted.load(Ordering::Acquire)
++    }
++
++    /// Consumes the request: true if the window asked for a frame since the last take.
++    pub(crate) fn take(&self) -> bool {
++        self.wanted.swap(false, Ordering::AcqRel)
++    }
++}
++
+ const VSYNC_INTERVAL_THRESHOLD: Duration = Duration::from_millis(1);
+ const DEFAULT_VSYNC_INTERVAL: Duration = Duration::from_micros(16_666); // ~60Hz
+ 
+diff -r a/gpui_platform_windows-0.3.0/src/window.rs b/gpui_platform_windows-0.3.0/src/window.rs
+--- a/gpui_platform_windows-0.3.0/src/window.rs	2006-07-24 03:21:28.000000000 +0200
++++ b/gpui_platform_windows-0.3.0/src/window.rs	2026-12-15 05:00:22.485737019 +0100
+@@ -58,6 +58,8 @@
+ 
+     pub callbacks: Callbacks,
+     pub frame_signal: Arc<PlatformFrameSignal>,
++    /// zookeepr patch: this window's frame demand, read by the vsync thread.
++    pub(crate) frame_request: Arc<FrameRequest>,
+     pub input_handler: Cell<Option<PlatformInputHandler>>,
+     pub ime_enabled: Cell<bool>,
+     pub pending_surrogate: Cell<Option<u16>>,
+@@ -67,7 +69,9 @@
+     pub last_visibility: Cell<Option<WindowVisibility>>,
+     pub direct_manipulation: DirectManipulationHandler,
+ 
+-    pub(crate) renderer: RefCell<GraphicsRenderer>,
++    /// zookeepr patch: `None` from creation until `attach_renderer`, when the window opened while the GPU
++    /// device was still being created; it is shown black (class brush) meanwhile.
++    pub(crate) renderer: RefCell<Option<GraphicsRenderer>>,
+     /// Set when the next `draw_window` call must be treated as a forced
+     /// render. Used after a GPU device-lost recovery, where the next frame
+     /// must both re-enable drawing (via `mark_drawable`) and bypass the GPUI
+@@ -117,7 +121,7 @@
+ impl WindowsWindowState {
+     fn new(
+         hwnd: HWND,
+-        graphics: &GraphicsSession,
++        graphics: Option<&GraphicsSession>,
+         window_params: &CREATESTRUCTW,
+         current_cursor: Option<HCURSOR>,
+         cursor_visible: Arc<AtomicBool>,
+@@ -125,6 +129,7 @@
+         min_size: Option<Size<Pixels>>,
+         appearance: WindowAppearance,
+         draw_coordinator: Rc<DrawCoordinator>,
++        frame_wake: Arc<FrameWake>,
+     ) -> Result<Self> {
+         let scale_factor = {
+             let monitor_dpi = unsafe { GetDpiForWindow(hwnd) } as f32;
+@@ -144,10 +149,7 @@
+         };
+         let border_offset = WindowBorderOffset::default();
+         let restore_from_minimized = None;
+-        let font_params = system_font_rendering_params();
+-        #[cfg(feature = "d3d11")]
+-        let font_params = font_params.into();
+-        let renderer = graphics.create_renderer(hwnd, font_params)?;
++        let renderer = graphics.map(|graphics| create_renderer(hwnd, graphics)).transpose()?;
+         let callbacks = Callbacks::default();
+         let input_handler = None;
+         let pending_surrogate = None;
+@@ -174,6 +176,7 @@
+             min_size,
+             callbacks,
+             frame_signal: Arc::new(PlatformFrameSignal::new()),
++            frame_request: FrameRequest::new(frame_wake),
+             input_handler: Cell::new(input_handler),
+             ime_enabled: Cell::new(true),
+             pending_surrogate: Cell::new(pending_surrogate),
+@@ -257,7 +260,29 @@
+     }
+ }
+ 
++/// The renderer of window `hwnd` in `graphics`, with the platform's font rendering parameters.
++fn create_renderer(hwnd: HWND, graphics: &GraphicsSession) -> Result<GraphicsRenderer> {
++    let font_params = system_font_rendering_params();
++    #[cfg(feature = "d3d11")]
++    let font_params = font_params.into();
++    graphics.create_renderer(hwnd, font_params)
++}
++
+ impl WindowsWindowInner {
++    /// zookeepr patch: gives a window that opened before the GPU device existed its renderer, sized to the
++    /// client area (the `WM_SIZE`s so far had no renderer to resize).
++    pub(crate) fn attach_renderer(&self, graphics: &GraphicsSession) -> Result<()> {
++        let mut renderer = create_renderer(self.hwnd, graphics)?;
++        let mut rect = RECT::default();
++        unsafe { GetClientRect(self.hwnd, &mut rect)? };
++        renderer.resize(size(
++            DevicePixels(rect.right - rect.left),
++            DevicePixels(rect.bottom - rect.top),
++        ));
++        *self.state.renderer.borrow_mut() = Some(renderer);
++        Ok(())
++    }
++
+     pub(crate) fn unregister(&self) {
+         if let Some(platform) = self.platform.upgrade() {
+             platform.unregister_window(self.hwnd);
+@@ -278,7 +303,7 @@
+     fn new(context: &mut WindowCreateContext, hwnd: HWND, cs: &CREATESTRUCTW) -> Result<Rc<Self>> {
+         let state = WindowsWindowState::new(
+             hwnd,
+-            &context.graphics,
++            context.graphics.as_ref(),
+             cs,
+             context.current_cursor,
+             context.cursor_visible.clone(),
+@@ -286,6 +311,7 @@
+             context.min_size,
+             context.appearance,
+             context.draw_coordinator.clone(),
++            context.frame_wake.clone(),
+         )?;
+ 
+         Ok(Rc::new(Self {
+@@ -438,9 +464,10 @@
+     platform: Weak<WindowsPlatformInner>,
+     appearance: WindowAppearance,
+     windows_build_number: u32,
+-    graphics: GraphicsSession,
++    graphics: Option<GraphicsSession>,
+     draw_coordinator: Rc<DrawCoordinator>,
+     parent_hwnd: Option<HWND>,
++    frame_wake: Arc<FrameWake>,
+ }
+ 
+ impl WindowsWindow {
+@@ -468,6 +495,7 @@
+             windows_build_number,
+             graphics,
+             draw_coordinator,
++            frame_wake,
+         } = creation_info;
+         register_window_class(icon);
+         let parent_hwnd = if params.kind == WindowKind::Dialog {
+@@ -519,7 +547,12 @@
+ 
+             (dwexstyle, dwstyle)
+         };
+-        if graphics.uses_direct_composition() {
++        // zookeepr patch: a window opened before its GPU device exists keeps its redirection bitmap, so the
++        // black class brush shows until the first frame is presented over it.
++        if graphics
++            .as_ref()
++            .is_some_and(GraphicsSession::uses_direct_composition)
++        {
+             dwexstyle |= WS_EX_NOREDIRECTIONBITMAP;
+         }
+ 
+@@ -554,6 +587,7 @@
+             graphics,
+             draw_coordinator,
+             parent_hwnd,
++            frame_wake,
+         };
+         let creation_result = unsafe {
+             CreateWindowExW(
+@@ -1062,23 +1096,49 @@
+     }
+ 
+     fn draw(&self, scene: &Scene) {
+-        self.state
++        let drawn = self
++            .state
+             .renderer
+             .borrow_mut()
+-            .draw(scene, self.state.background_appearance.get())
+-            .log_err();
++            .as_mut()
++            .and_then(|renderer| {
++                renderer
++                    .draw(scene, self.state.background_appearance.get())
++                    .log_err()
++            });
++        // zookeepr patch: a failed draw (e.g. device lost) needs the vsync thread's device check.
++        if drawn.is_none() {
++            self.state.frame_request.request();
++        }
+     }
+ 
++    // zookeepr patch: demand-driven frames (see `FrameRequest`).
++    fn schedule_frame(&self) {
++        self.state.frame_request.request();
++    }
++
++    fn frame_waker(&self) -> Option<Rc<dyn Fn()>> {
++        let request = self.state.frame_request.clone();
++        Some(Rc::new(move || request.request()))
++    }
++
+     #[cfg(feature = "test-support")]
+     fn render_to_image(&self, scene: &Scene) -> anyhow::Result<image::RgbaImage> {
+         self.state
+             .renderer
+             .borrow_mut()
++            .as_mut()
++            .context("the window has no renderer yet")?
+             .render_to_image(scene, self.state.background_appearance.get())
+     }
+ 
+     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
+-        self.state.renderer.borrow().sprite_atlas()
++        self.state
++            .renderer
++            .borrow()
++            .as_ref()
++            .expect("`open_window` attaches the renderer before returning the window")
++            .sprite_atlas()
+     }
+ 
+     fn get_raw_handle(&self) -> HWND {
+@@ -1086,7 +1146,7 @@
+     }
+ 
+     fn gpu_specs(&self) -> Option<GpuSpecs> {
+-        self.state.renderer.borrow().gpu_specs().log_err()
++        self.state.renderer.borrow().as_ref()?.gpu_specs().log_err()
+     }
+ 
+     fn update_ime_position(&self, bounds: Bounds<Pixels>) {
+--- a/gpui_platform_windows-0.3.0/Cargo.toml	2006-07-24 03:21:28.000000000 +0200
++++ b/gpui_platform_windows-0.3.0/Cargo.toml	2026-12-15 09:59:51.954481846 +0100
+@@ -140,6 +140,10 @@
+     "const_new",
+ ]
+ 
++# zookeepr patch: grapheme clusters for missing-glyph reports (`direct_write.rs`); already in GPUI's tree.
++[target.'cfg(target_os = "windows")'.dependencies.unicode-segmentation]
++version = "1"
++
+ [target.'cfg(target_os = "windows")'.dependencies.uuid]
+ version = "1.1"
+ features = [

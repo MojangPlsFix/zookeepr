@@ -1,11 +1,14 @@
 //! `perf` scenes available at M1.U0 (TEST-PLAN §3.7, §11): idle quiescence on fake time and the zero-window
-//! tray-only state. The app's `AppTimers` and resource counters (AC-TRAY-01, M1.U23) extend these.
+//! tray-only state. The app's `AppTimers` and resource counters (AC-TRAY-01, M1.U23) extend these. A hidden
+//! terminal's resources (AC-PERF-12, M5.T1) use the terminal view harness.
 
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, rc::Rc, time::Duration};
 
 use futures::{StreamExt as _, channel::mpsc};
+use zookeepr_app::vm::keymap::Keymap;
 
-use crate::harness::{Scenario, case, perf::IDLE_WINDOW_S};
+use crate::harness::{Scenario, case, perf::IDLE_WINDOW_S, render::Shot};
+use crate::term_view::Term;
 
 #[test]
 fn ac_perf_01_idle_unfocused_arms_no_timers_or_frames() {
@@ -86,6 +89,152 @@ fn perf_tray_only_zero_windows_and_events_still_flow() {
             assert_eq!(received.get(), 7, "events sent after the window closed must arrive");
             assert_eq!(driver.window_count(), 0);
             driver.assert_idle_quiescent(60);
+        },
+    );
+}
+
+/// AC-PERF-08 (`s-hover-row`): pointer moves inside one tree row repaint nothing; crossing into the next row
+/// repaints once. A repaint is a notification of the tree view (or the root), which is what makes GPUI redraw.
+#[test]
+fn ac_perf_08_hover_repaints_only_when_the_row_changes() {
+    use gpui::{MouseMoveEvent, PlatformInput, Point, px};
+
+    use crate::harness::{Backend, render::Driver};
+    use crate::tree::{W_FIX, W_LOGIN, c3_app, row};
+
+    fn move_to(driver: &mut Driver, (x, y): (f32, f32)) {
+        let event = PlatformInput::MouseMove(MouseMoveEvent {
+            position: Point { x: px(x), y: px(y) },
+            ..Default::default()
+        });
+        driver
+            .cx
+            .update_window(driver.window, |_, window, cx| window.dispatch_event(event, cx))
+            .expect("window open");
+        driver.frame();
+    }
+
+    case(
+        "ac_perf_08_hover_repaints_only_when_the_row_changes",
+        Some("AC-PERF-08"),
+        "s-hover-row",
+        "perf",
+        || {
+            let mut app = c3_app(Backend::NoGpu, "ac-perf-08");
+            let shot = app.driver.capture();
+            let (fix, next) = (shot.bounds_of(&row(W_FIX)), shot.bounds_of(&row(W_LOGIN)));
+            assert_eq!(next.y, fix.bottom(), "login-fix sits right below fix-pty");
+            let projects = app.root.read_with(&app.driver.cx, |root, _| root.projects().clone());
+            let repaints = Rc::new(Cell::new(0u32));
+            let sink = repaints.clone();
+            app.driver.cx.update(|cx| {
+                cx.observe(&projects, move |_, _| sink.set(sink.get() + 1)).detach();
+            });
+            let hovered = |app: &crate::panel::App| {
+                app.root.read_with(&app.driver.cx, |root, cx| {
+                    root.projects().read(cx).tree().hovered().map(|k| k.ui_key())
+                })
+            };
+            let cy = fix.center().1;
+            move_to(&mut app.driver, (fix.x + 30.0, cy));
+            assert_eq!(hovered(&app).as_deref(), Some(W_FIX));
+            let (tree0, root0) = (repaints.get(), app.driver.perf().root_notifies);
+            // Within the row: across the name, the counters and the row actions, up and down inside its height.
+            for p in [
+                (fix.x + 60.0, cy),
+                (fix.x + 120.0, fix.y + 2.0),
+                (fix.right() - 30.0, fix.bottom() - 2.0),
+                (fix.right() - 8.0, cy),
+                (fix.x + 4.0, cy),
+            ] {
+                move_to(&mut app.driver, p);
+                assert_eq!(repaints.get(), tree0, "a move to {p:?} inside the row repainted");
+            }
+            assert_eq!(app.driver.perf().root_notifies, root0);
+            assert_eq!(hovered(&app).as_deref(), Some(W_FIX));
+            // Into the next row: exactly one.
+            move_to(&mut app.driver, (next.x + 60.0, next.center().1));
+            assert_eq!(hovered(&app).as_deref(), Some(W_LOGIN));
+            assert_eq!(repaints.get(), tree0 + 1, "crossing into the next row repaints once");
+            assert_eq!(app.driver.perf().root_notifies, root0, "the root is not repainted");
+            move_to(&mut app.driver, (next.x + 90.0, next.center().1 + 3.0));
+            assert_eq!(repaints.get(), tree0 + 1);
+        },
+    );
+}
+
+/// AC-PERF-12: a tab hidden for more than 10 s (fake clock) frees its render state while it keeps parsing; shown
+/// again, it paints the same screen as before it was hidden, its scrollback intact. A show within the 10 s keeps it,
+/// and the next hide starts the 10 s over.
+#[test]
+fn ac_perf_12_a_tab_hidden_over_10_s_frees_its_render_state_and_comes_back_intact() {
+    case(
+        "ac_perf_12_a_tab_hidden_over_10_s_frees_its_render_state_and_comes_back_intact",
+        Some("AC-PERF-12"),
+        "term-view",
+        "perf",
+        || {
+            let mut t = Term::open(1.0, (800.0, 200.0), Keymap::defaults(), true);
+            let hidden = t.hidden.clone().expect("hidden");
+            let set_visible = |t: &mut Term, visible: bool| {
+                let hidden = hidden.clone();
+                t.driver
+                    .cx
+                    .update(|cx| hidden.update(cx, |v, cx| v.set_visible(visible, cx)));
+                t.driver.capture()
+            };
+            let state = |t: &mut Term| {
+                let hidden = hidden.clone();
+                t.driver.cx.update(|cx| {
+                    let v = hidden.read(cx);
+                    (v.holds_render(), v.paints(), v.text(1000).expect("text"))
+                })
+            };
+            let history: String = (1..=300)
+                .map(|n| format!("\x1b[3{}mline {n}\x1b[0m\r\n", n % 8))
+                .collect();
+            t.feed_to(1, history.as_bytes());
+            t.feed_to(1, b"\x1b[1;35mshown before the hide\x1b[0m");
+            let right = |shot: &Shot| {
+                shot.image.as_ref().map(|image| {
+                    let (w, h) = image.dimensions();
+                    image::imageops::crop_imm(image, w / 2, 0, w / 2, h).to_image()
+                })
+            };
+            let before_hide = right(&set_visible(&mut t, true));
+            let (held, painted, text) = state(&mut t);
+            assert!(held && painted > 0, "the shown tab paints");
+            assert!(text.contains("line 1\n") && text.contains("line 300"), "{text}");
+
+            // A show within the 10 s keeps the render state; the next hide starts them over.
+            set_visible(&mut t, false);
+            t.driver.advance(Duration::from_secs(9));
+            set_visible(&mut t, true);
+            set_visible(&mut t, false);
+            t.driver.advance(Duration::from_secs(9));
+            assert!(
+                state(&mut t).0,
+                "hidden 9 s since the last hide: the render state stays"
+            );
+
+            // Past 10 s it is freed, while the mirror keeps parsing.
+            t.driver.advance(Duration::from_secs(2));
+            let (held, paints, freed_text) = state(&mut t);
+            assert!(!held, "hidden 11 s: the render state is freed");
+            assert_eq!(freed_text, text, "the mirror keeps its screen and scrollback");
+
+            // Shown again: a fresh render state paints the same screen, the scrollback is unchanged.
+            let returned = right(&set_visible(&mut t, true));
+            let (held, painted, returned_text) = state(&mut t);
+            assert!(held, "shown, the tab builds a render state");
+            assert!(painted > paints, "shown, the tab paints ({paints} → {painted})");
+            assert_eq!(returned_text, text, "screen and scrollback intact");
+            if let (Some(before), Some(after)) = (before_hide, returned) {
+                assert!(
+                    before == after,
+                    "the returned tab paints the screen it showed before the hide"
+                );
+            }
         },
     );
 }

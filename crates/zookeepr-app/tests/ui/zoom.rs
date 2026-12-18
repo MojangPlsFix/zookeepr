@@ -2,13 +2,11 @@
 //! terminal cell and the level survives a restart in `ui.json`; `UI zoom: 150 %` scales the panel and tab strip
 //! text and rows while widths stay. AC-A11Y-09.
 
-use std::{cell::RefCell, time::Duration};
+use std::time::Duration;
 
-use zookeepr_app::vm::{
-    metrics::ZoomStep,
-    projects::{ProjectRow, ProjectsSource},
-    ui_state::SAVE_DEBOUNCE_MS,
-};
+use serde_json::json;
+use zookeepr_app::vm::{metrics::ZoomStep, ui_state::SAVE_DEBOUNCE_MS};
+use zookeepr_proto::model::{ProjectView, Worktree};
 
 use crate::{
     harness::{Backend, case},
@@ -82,14 +80,6 @@ fn terminal_zoom_chords_change_the_cell_and_survive_a_restart() {
     );
 }
 
-struct Rows(RefCell<Vec<ProjectRow>>);
-
-impl ProjectsSource for Rows {
-    fn projects(&self) -> Vec<ProjectRow> {
-        self.0.borrow().clone()
-    }
-}
-
 #[test]
 fn ui_zoom_150_scales_text_and_rows_not_widths() {
     case(
@@ -100,22 +90,30 @@ fn ui_zoom_150_scales_text_and_rows_not_widths() {
         || {
             let dir = state_dir("zoom-ui");
             let mut app = open_root(Backend::NoGpu, &dir);
-            let rows = Rows(RefCell::new(vec![ProjectRow {
-                id: "p_zookeepr".into(),
-                name: "zookeepr".into(),
-                root: "/home/nokafor/src/zookeepr".into(),
-            }]));
+            let project: ProjectView = serde_json::from_value(json!({
+                "env": "native", "id": "p_0000000a", "name": "zookeepr", "root": "/home/nokafor/src/zookeepr",
+                "kind": "git", "order": 0,
+            }))
+            .expect("project");
+            let worktree: Worktree = serde_json::from_value(json!({
+                "id": "w_000000a1", "project": "p_0000000a", "env": "native", "name": "main",
+                "path": "/home/nokafor/src/zookeepr", "main": true, "order": 0, "branch": "main",
+                "status": {"ahead": 1},
+            }))
+            .expect("worktree");
             let root = app.root.clone();
             app.driver
                 .cx
-                .update(|cx| root.update(cx, |root, cx| root.set_projects(&rows, cx)));
+                .update(|cx| root.update(cx, |root, cx| root.set_tree(&[project], &[worktree], cx)));
             let ids = [
                 "panel.head",
                 "tabs",
                 "panel.tree.header",
                 "panel.tree.header.count",
-                "panel.tree.row:p_zookeepr",
-                "panel.tree.row.name:p_zookeepr",
+                "panel.tree.row:p_0000000a",
+                "panel.tree.row.name:p_0000000a",
+                "panel.tree.row:w_000000a1",
+                "panel.tree.row.git:w_000000a1",
             ];
             let shot = app.driver.capture();
             let before: Vec<_> = ids.iter().map(|id| shot.bounds_of(id)).collect();

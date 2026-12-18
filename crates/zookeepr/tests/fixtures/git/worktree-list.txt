@@ -1,0 +1,32 @@
+worktree /tmp/tmp.vOptWtiR3G/repo
+HEAD 3d28072c8309d422c8a2a740a14d6d4af5526407
+branch refs/heads/main
+
+worktree /tmp/tmp.vOptWtiR3G/wt
+nl
+HEAD 771162ac2d9d44e54bb839ce1297e42760364292
+branch refs/heads/nl-br
+
+worktree /tmp/tmp.vOptWtiR3G/wt detached
+HEAD 771162ac2d9d44e54bb839ce1297e42760364292
+detached
+
+worktree /tmp/tmp.vOptWtiR3G/wt-locked
+HEAD 771162ac2d9d44e54bb839ce1297e42760364292
+branch refs/heads/locked-br
+locked on usb
+
+worktree /tmp/tmp.vOptWtiR3G/wt-prune
+HEAD 771162ac2d9d44e54bb839ce1297e42760364292
+branch refs/heads/prune-br
+prunable gitdir file points to non-existent location
+
+worktree /tmp/tmp.vOptWtiR3G/wt-q"uote
+HEAD 771162ac2d9d44e54bb839ce1297e42760364292
+branch refs/heads/q-br
+locked "multi\nline \"r\" \303\251"
+
+worktree /tmp/tmp.vOptWtiR3G/wt-ünï 空 白
+HEAD 771162ac2d9d44e54bb839ce1297e42760364292
+branch refs/heads/uni-br
+

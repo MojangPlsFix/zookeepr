@@ -1,7 +1,9 @@
 //! `DaemonHandle` (testing/E2E.md §2.2): one `zookeepr core serve`, identified by pid **and** process start time so
 //! pid reuse is never mistaken for survival.
 
-use std::fs::{self, OpenOptions};
+#[cfg(target_os = "linux")]
+use std::fs;
+use std::fs::OpenOptions;
 use std::process::Child;
 use std::time::{Duration, Instant};
 
@@ -15,7 +17,7 @@ use crate::{Must, PATIENCE, POLL, journey, procs};
 /// One daemon process of an instance.
 pub struct DaemonHandle {
     pub pid: u32,
-    /// Start time in clock ticks since boot (`/proc/<pid>/stat` field 22).
+    /// Start time in clock ticks since boot (`/proc/<pid>/stat` field 22); Windows: the creation time.
     pub start_time: u64,
     pub build: String,
     pub proto: u64,
@@ -34,7 +36,7 @@ impl DaemonHandle {
             return None;
         }
         let pid = u32::try_from(status["pid"].as_u64().must("core status pid")).must("pid");
-        let start_time = procs::start_time(pid).must(format!("daemon {pid} has no /proc entry"));
+        let start_time = procs::start_time(pid).must(format!("daemon {pid} is not a live process"));
         Some(DaemonHandle {
             pid,
             start_time,
@@ -91,7 +93,7 @@ impl DaemonHandle {
         self.pid == other.pid && self.start_time == other.start_time
     }
 
-    /// SIGKILL.
+    /// SIGKILL (Windows: `TerminateProcess`).
     #[track_caller]
     pub fn kill9(&self) {
         assert!(
@@ -103,6 +105,7 @@ impl DaemonHandle {
     }
 
     /// SIGTERM (the resumable planned shutdown).
+    #[cfg(target_os = "linux")]
     #[track_caller]
     pub fn sigterm(&self) {
         assert!(
@@ -161,7 +164,10 @@ impl DaemonHandle {
 
     /// The executable the daemon runs.
     pub fn exe(&self) -> Option<std::path::PathBuf> {
-        fs::read_link(format!("/proc/{}/exe", self.pid)).ok()
+        #[cfg(target_os = "linux")]
+        return fs::read_link(format!("/proc/{}/exe", self.pid)).ok();
+        #[cfg(windows)]
+        return crate::sys_windows::image_path(self.pid);
     }
 }
 

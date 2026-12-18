@@ -7,15 +7,21 @@
 //! for them) when the next instance is built. It holds:
 //! - `home/`: the fake `HOME`, with fingerprinted read-only sentinels `.claude`, `.agents`, `.codex`, `.config`,
 //!   `.local` (AC-ENV-11) and fixture bash rc files;
-//! - `install/`: a mini install dir shaped like the release archive (hard links of the binaries under test), whose
-//!   `zookeepr` every CLI call and bridge runs, so autostart takes the production versioned-copy path;
+//! - `install/`: a mini install dir shaped like the release archive (hard links of the binaries under test; on
+//!   Windows also the `ghostty-vt.dll` and `conpty\` sidecars), whose `zookeepr` every CLI call and bridge runs,
+//!   so autostart takes the production versioned-copy path;
 //! - `fakebin/`: the helper programs, first on the daemon's `PATH`;
 //! - `fake/`, `src/`, `providers/`, `autostart/`, `artifacts/`, and `test/` with `bootstrap.toml` (the only way a
 //!   daemon-side hook reaches an autostarted daemon) and `clock.json`.
 //!
 //! The product creates `state/`, `run/` and `core/` itself.
+//!
+//! Windows: `<h>` is `target\zk\<8 hex>` or `C:\zkt\<8 hex>`; the base environment carries the system variables
+//! a Windows process needs (`SystemRoot`, `PATHEXT`, …) with `USERPROFILE`, `HOME`, `APPDATA`, `LOCALAPPDATA`,
+//! `TEMP` under `<h>`, and `ZOOKEEPR_ALLOW_ELEVATED=1` (E2E.md §2.12 rule 10).
 
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -24,13 +30,16 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
-use zookeepr_proto::layout::{DirFacts, Env, Facts, Inputs, Layout, Platform, resolve};
+use zookeepr_proto::layout::Layout;
 
 use crate::cli::Cli;
-use crate::clock::{Clock, VIRTUAL_EPOCH_MS};
+use crate::clock::Clock;
 use crate::daemon::DaemonHandle;
 use crate::procs::{self, ProcInfo};
-use crate::{Must, POLL, artifacts, bin_dir, fnv64, journey};
+use crate::{Must, POLL, artifacts, fnv64, journey};
+
+pub mod boot;
+mod create;
 
 /// The sentinel directories of the fake HOME (AC-ENV-11).
 pub const SENTINELS: [&str; 5] = [".claude", ".agents", ".codex", ".config", ".local"];
@@ -38,8 +47,21 @@ pub const SENTINELS: [&str; 5] = [".claude", ".agents", ".codex", ".config", ".l
 /// The helper programs linked into `fakebin/` when `just e2e-build` built them.
 pub const HELPERS: [&str; 3] = ["zk-test-block", "zk-emit", "zk-fake-harness"];
 
-/// The launcher's daemon `PATH` comes only from the bootstrap; the helpers come first.
-const SYSTEM_PATH: &str = "/usr/bin:/bin";
+/// PowerShell 7: on the test process's `PATH`, else in its standard install directory.
+#[cfg(windows)]
+pub fn pwsh() -> PathBuf {
+    let on_path = std::env::var_os("PATH")
+        .into_iter()
+        .flat_map(|p| std::env::split_paths(&p).collect::<Vec<_>>())
+        .map(|dir| dir.join("pwsh.exe"))
+        .find(|exe| exe.is_file());
+    let installed = std::env::var_os("ProgramFiles")
+        .map(|pf| Path::new(&pf).join("PowerShell").join("7").join("pwsh.exe"))
+        .filter(|exe| exe.is_file());
+    on_path
+        .or(installed)
+        .must("PowerShell 7 (pwsh.exe) is needed by the Windows journeys: winget install Microsoft.PowerShell")
+}
 
 /// Graceful-stop and self-exit deadlines of cleanup (E2E.md §2.13 step 1).
 const STOP_DEADLINE: Duration = Duration::from_secs(2);
@@ -52,31 +74,28 @@ fn live() -> std::sync::MutexGuard<'static, Vec<PathBuf>> {
     LIVE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Filesystem facts for layout resolution, read from the real filesystem.
-struct FsFacts;
+/// The permission bits a fingerprint covers (Windows: the read-only attribute).
+#[cfg(unix)]
+fn mode_of(meta: &fs::Metadata) -> u32 {
+    meta.mode()
+}
 
-impl Facts for FsFacts {
-    fn uid(&self) -> u32 {
-        rustix::process::geteuid().as_raw()
-    }
+#[cfg(windows)]
+fn mode_of(meta: &fs::Metadata) -> u32 {
+    u32::from(meta.permissions().readonly())
+}
 
-    fn stat(&self, path: &str) -> Option<DirFacts> {
-        let meta = fs::metadata(path).ok()?;
-        Some(DirFacts {
-            is_dir: meta.is_dir(),
-            uid: meta.uid(),
-            mode: meta.mode(),
-        })
-    }
-
-    fn canonicalize(&self, path: &str) -> Option<String> {
-        fs::canonicalize(path).ok()?.to_str().map(str::to_owned)
-    }
-
-    /// `<h>` is under `/tmp`, never drvfs.
-    fn on_drvfs(&self, _path: &str) -> bool {
-        false
-    }
+/// Sets `path`'s permissions to `mode` (Windows: read-only unless `mode` has an owner write bit).
+fn chmod(path: &Path, mode: u32) -> std::io::Result<()> {
+    #[cfg(unix)]
+    let perms = fs::Permissions::from_mode(mode);
+    #[cfg(windows)]
+    let perms = {
+        let mut perms = fs::metadata(path)?.permissions();
+        perms.set_readonly(mode & 0o200 == 0);
+        perms
+    };
+    fs::set_permissions(path, perms)
 }
 
 /// `[env]` of `<h>/test/bootstrap.toml`: `KEY = "value"` lines with basic-string escapes.
@@ -106,7 +125,7 @@ pub fn fingerprint(dir: &Path) -> u64 {
             };
             let rel = path.strip_prefix(root).unwrap_or(&path);
             acc.extend_from_slice(rel.as_os_str().as_encoded_bytes());
-            acc.extend_from_slice(&meta.mode().to_le_bytes());
+            acc.extend_from_slice(&mode_of(&meta).to_le_bytes());
             acc.extend_from_slice(&meta.len().to_le_bytes());
             if meta.is_file() {
                 acc.extend_from_slice(&fs::read(&path).unwrap_or_default());
@@ -130,26 +149,22 @@ struct Home {
     bootstrap: Vec<(String, String)>,
     sentinels: u64,
     counter: AtomicU32,
+    /// The folder project [`TestHome::project`] added.
+    project: std::sync::OnceLock<PathBuf>,
 }
 
 /// One isolated `<h>`; cheap to clone (shared).
 #[derive(Clone)]
 pub struct TestHome(Arc<Home>);
 
-/// Installs `from` at `to` without copying: a hard link (the install dir shaped like the release archive), else a
-/// symlink when the roots are on another filesystem than the binaries. Never a copy: the debug app alone is
-/// ~850 MB per instance.
-fn link(from: &Path, to: &Path) {
-    if fs::hard_link(from, to).is_err() {
-        std::os::unix::fs::symlink(from, to).must(format!("link {} to {}", to.display(), from.display()));
-    }
-}
-
 /// Where instance roots live, preferably on the binaries' filesystem (`target/zk/`, so installs are hard links).
 pub const TARGET_ROOTS: &str = "zk";
 
 /// The fallback parent when `target/zk/<8 hex>/<name>/run/core.sock` would exceed the socket limit (AC-ENV-08).
+#[cfg(unix)]
 pub const TMP_ROOTS: &str = "/tmp/zk";
+#[cfg(windows)]
+pub const TMP_ROOTS: &str = r"C:\zkt";
 
 /// `<parent>/<8 hex>[/<name>]/run/core.sock`, as long as it gets.
 pub fn socket_len(parent: &Path, name: Option<&str>) -> usize {
@@ -209,15 +224,25 @@ pub fn prune_abandoned(parent: &Path) {
     }
 }
 
-fn unique_base(name: Option<&str>) -> PathBuf {
+/// A new, empty test root owned by this process (`<parent>/<8 hex>`, parent from [`roots_parent`], with its
+/// `.owner` record); the first call prunes the roots of test processes that are gone. Instances use it, and so do
+/// the other suites' homes (the UI harness), so every abandoned root is found by the same prune.
+pub fn unique_base(name: Option<&str>) -> PathBuf {
+    unique_base_in(&roots_parent(&crate::workspace_target(), name))
+}
+
+/// [`unique_base`] under `parent`, one of `target/zk/` and [`TMP_ROOTS`]: the latter for a root that must not lie
+/// inside this checkout (a plain folder there would resolve to the workspace's own repository).
+pub fn unique_base_in(parent: &Path) -> PathBuf {
     static N: AtomicU32 = AtomicU32::new(0);
     static PRUNE: std::sync::Once = std::sync::Once::new();
     PRUNE.call_once(|| {
         prune_abandoned(&crate::workspace_target().join(TARGET_ROOTS));
         prune_abandoned(Path::new(TMP_ROOTS));
     });
-    let parent = roots_parent(&crate::workspace_target(), name);
+    let parent = parent.to_owned();
     fs::create_dir_all(&parent).must(format!("create {}", parent.display()));
+    #[cfg(unix)]
     if parent == Path::new(TMP_ROOTS) {
         let _ = fs::set_permissions(&parent, fs::Permissions::from_mode(0o1777));
     }
@@ -242,89 +267,6 @@ fn unique_base(name: Option<&str>) -> PathBuf {
 }
 
 impl TestHome {
-    fn create(name: Option<&str>, bootstrap: Vec<(String, String)>, virtual_clock: bool) -> TestHome {
-        let base = unique_base(name);
-        let root = name.map_or_else(|| base.clone(), |n| base.join(n));
-        let root_str = root.to_str().must("<h> is UTF-8").to_owned();
-        let layout = resolve(&Inputs {
-            platform: Platform::Linux,
-            env: &Env::new().with("ZOOKEEPR_HOME", &root_str),
-            cwd: "/",
-            facts: &FsFacts,
-        })
-        .must(format!("layout of {root_str}"));
-        for dir in [
-            "home",
-            "install",
-            "fakebin",
-            "fake",
-            "src",
-            "providers",
-            "autostart",
-            "artifacts",
-            "test",
-        ] {
-            fs::create_dir_all(root.join(dir)).must(format!("create <h>/{dir}"));
-        }
-        let fake_home = root.join("home");
-        fs::write(fake_home.join(".bashrc"), "PS1='$ '\n").must("write .bashrc");
-        fs::write(fake_home.join(".bash_profile"), "[ -f ~/.bashrc ] && . ~/.bashrc\n").must("write .bash_profile");
-        for sentinel in SENTINELS {
-            let dir = fake_home.join(sentinel);
-            fs::create_dir(&dir).must(format!("create {sentinel}"));
-            let file = dir.join("SENTINEL");
-            fs::write(&file, format!("zookeepr-testkit sentinel {sentinel}\n")).must("write sentinel");
-            fs::set_permissions(&file, fs::Permissions::from_mode(0o444)).must("chmod sentinel");
-            fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).must("chmod sentinel dir");
-        }
-        let bins = bin_dir();
-        let zookeepr = crate::bin("zookeepr");
-        link(&zookeepr, &root.join("install").join("zookeepr"));
-        let app = bins.join("zookeepr-app");
-        if app.is_file() {
-            link(&app, &root.join("install").join("zookeepr-app"));
-        }
-        for helper in HELPERS {
-            let path = bins.join(helper);
-            if path.is_file() {
-                link(&path, &root.join("fakebin").join(helper));
-            }
-        }
-
-        let path = format!("{}:{SYSTEM_PATH}", root.join("fakebin").display());
-        let mut entries = vec![("PATH".to_owned(), path), ("TZ".to_owned(), "UTC".to_owned())];
-        if virtual_clock {
-            entries.push(("ZOOKEEPR_TEST_CLOCK".to_owned(), "virtual".to_owned()));
-            let clock = format!("{{\"now_ms\":{VIRTUAL_EPOCH_MS}}}\n");
-            fs::write(root.join("test").join("clock.json"), clock).must("write clock.json");
-        }
-        entries.extend(bootstrap);
-        fs::write(root.join("test").join("bootstrap.toml"), render_bootstrap(&entries)).must("write bootstrap.toml");
-
-        let mut env = vec![
-            ("ZOOKEEPR_HOME".to_owned(), root_str),
-            ("HOME".to_owned(), fake_home.to_str().must("UTF-8").to_owned()),
-            ("PATH".to_owned(), SYSTEM_PATH.to_owned()),
-            ("LANG".to_owned(), "C.UTF-8".to_owned()),
-            ("TZ".to_owned(), "UTC".to_owned()),
-            ("SHELL".to_owned(), "/bin/bash".to_owned()),
-        ];
-        if let Ok(user) = std::env::var("USER") {
-            env.push(("USER".to_owned(), user));
-        }
-        let sentinels = fingerprint(&fake_home);
-        live().push(base.clone());
-        TestHome(Arc::new(Home {
-            base,
-            root,
-            layout,
-            env,
-            bootstrap: entries,
-            sentinels,
-            counter: AtomicU32::new(0),
-        }))
-    }
-
     /// `<h>`.
     pub fn root(&self) -> &Path {
         &self.0.root
@@ -355,13 +297,16 @@ impl TestHome {
 
     /// The installed `zookeepr` every CLI call and bridge runs.
     pub fn zookeepr(&self) -> PathBuf {
-        self.path("install/zookeepr")
+        self.path("install")
+            .join(format!("zookeepr{}", std::env::consts::EXE_SUFFIX))
     }
 
-    /// A helper program in `fakebin/`.
+    /// A helper program in `fakebin/` (`name` without the `.exe`).
     #[track_caller]
     pub fn helper(&self, name: &str) -> PathBuf {
-        let path = self.path("fakebin").join(name);
+        let path = self
+            .path("fakebin")
+            .join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
         assert!(path.is_file(), "{} is missing: run `just e2e-build`", path.display());
         path
     }
@@ -384,6 +329,37 @@ impl TestHome {
             .current_dir(&self.0.root)
             .stdin(Stdio::null());
         cmd
+    }
+
+    /// Adds `dir` (created if absent) as a folder project of the daemon, which autostarts: terminals and agents
+    /// belong to a project (2026-12-14), so a test adds one before its first `terminal new` or `agent spawn`.
+    #[track_caller]
+    pub fn add_folder(&self, dir: &Path) {
+        fs::create_dir_all(dir).must(format!("create {}", dir.display()));
+        let dir = dir.to_str().must("project path is UTF-8");
+        Cli::new(self)
+            .args(["project", "add", "--folder", dir])
+            .run()
+            .assert_ok();
+    }
+
+    /// The folder `<base>/project`, added as a project on the first call. [`Cli`] runs from it afterwards, so a
+    /// bare `terminal new` lands in it.
+    #[track_caller]
+    pub fn project(&self) -> PathBuf {
+        self.0
+            .project
+            .get_or_init(|| {
+                let dir = self.0.base.join("project");
+                self.add_folder(&dir);
+                dir
+            })
+            .clone()
+    }
+
+    /// The directory a [`Cli`] run starts in: [`TestHome::project`] once added, else `<h>`.
+    pub fn cli_dir(&self) -> PathBuf {
+        self.0.project.get().cloned().unwrap_or_else(|| self.0.root.clone())
     }
 
     /// A number unique within this home (artefact and scratch file names).
@@ -416,6 +392,17 @@ impl TestHome {
         self.json("workspace.json")
     }
 
+    /// The `git-shim.log` lines, one JSON object per git invocation of a [`InstanceBuilder::git_shim`] daemon. A
+    /// last line still being written (a background refresh's git) is not a line yet.
+    pub fn git_shim_log(&self) -> Vec<Value> {
+        fs::read_to_string(self.path("git-shim.log"))
+            .unwrap_or_default()
+            .split_inclusive('\n')
+            .filter_map(|line| line.strip_suffix('\n'))
+            .map(|line| serde_json::from_str(line.trim_end_matches('\r')).must(format!("git-shim.log line {line:?}")))
+            .collect()
+    }
+
     /// `<state>/core.log`.
     pub fn core_log(&self) -> String {
         fs::read_to_string(self.0.layout.core_log()).unwrap_or_default()
@@ -446,16 +433,42 @@ impl TestHome {
 #[derive(Default)]
 pub struct InstanceBuilder {
     virtual_clock: bool,
+    git_shim: bool,
     bootstrap: Vec<(String, String)>,
     home_name: Option<String>,
     test: Option<String>,
     artifacts: Option<PathBuf>,
+    fake_harnesses: Vec<String>,
+    boot_id: Option<String>,
 }
 
 impl InstanceBuilder {
+    /// Installs `zk-fake-harness` as each of `names` (`claude`, `codex`, `pi`, `omp`) into `<h>/fakebin/`, first on
+    /// the daemon's `PATH` (E2E.md §2.4); [`Instance::fake`] drives them.
+    pub fn fake_harnesses(mut self, names: &[&str]) -> Self {
+        self.fake_harnesses.extend(names.iter().map(|n| (*n).to_owned()));
+        self
+    }
+
     /// The daemon runs on the virtual clock (E2E.md §2.8), starting at [`VIRTUAL_EPOCH_MS`].
     pub fn virtual_clock(mut self) -> Self {
         self.virtual_clock = true;
+        self
+    }
+
+    /// The daemon's `git` is `git-shim` (logging to `<h>/git-shim.log`, then running the real git of the test's
+    /// `PATH`), first on its `PATH` in `<h>/gitbin`. Its repository discovery stops at the instance roots, so a
+    /// directory of the instance is outside every repository unless the test makes one.
+    pub fn git_shim(mut self) -> Self {
+        self.git_shim = true;
+        self
+    }
+
+    /// The daemon's boot is `id` (E2E.md §2.8): its boot facts come from `<h>/test/boot_id`
+    /// ([`boot::BOOT_ID_HOOK`]), booted [`boot::FIRST_BOOT_AGO`] before the instance's start;
+    /// [`Instance::simulate_reboot`] moves on to the next boot.
+    pub fn boot_id(mut self, id: &str) -> Self {
+        self.boot_id = Some(id.to_owned());
         self
     }
 
@@ -486,7 +499,13 @@ impl InstanceBuilder {
     /// Creates `<h>`; starts nothing.
     pub fn build(self) -> Instance {
         procs::init_subreaper();
-        let home = TestHome::create(self.home_name.as_deref(), self.bootstrap, self.virtual_clock);
+        let home = TestHome::create(
+            self.home_name.as_deref(),
+            self.bootstrap,
+            self.virtual_clock,
+            self.git_shim,
+            self.boot_id.as_deref(),
+        );
         let test = self
             .test
             .or_else(|| std::thread::current().name().map(str::to_owned))
@@ -496,6 +515,10 @@ impl InstanceBuilder {
             dir.join(home.base().file_name().unwrap_or_default())
         });
         journey::record("instance", serde_json::json!({"home": home.root(), "test": test}));
+        if !self.fake_harnesses.is_empty() {
+            let names: Vec<&str> = self.fake_harnesses.iter().map(String::as_str).collect();
+            crate::fake::FakeHarness::install(&home, &names);
+        }
         Instance {
             home,
             artifacts,
@@ -551,6 +574,12 @@ impl Instance {
     pub fn clock(&self) -> Clock {
         assert!(self.virtual_clock, "Instance::clock needs .virtual_clock()");
         Clock::new(&self.home)
+    }
+
+    /// The fake harnesses of this home (installed with [`InstanceBuilder::fake_harnesses`] or
+    /// [`crate::FakeHarness::install`]).
+    pub fn fake(&self) -> crate::FakeHarness {
+        crate::FakeHarness::of(&self.home)
     }
 
     /// An unmanaged CLI call.
@@ -620,13 +649,16 @@ impl Drop for Instance {
     }
 }
 
-/// Removes `dir`, first making every directory under it writable (sentinels, mode-000 test dirs).
+/// Removes `dir`, first making every directory under it writable (sentinels, mode-000 test dirs; Windows: every
+/// read-only file).
 pub fn remove_tree(dir: &Path) {
     fn open_up(dir: &Path) {
-        let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+        let _ = chmod(dir, 0o700);
         for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
             if entry.file_type().is_ok_and(|t| t.is_dir()) {
                 open_up(&entry.path());
+            } else if cfg!(windows) {
+                let _ = chmod(&entry.path(), 0o600);
             }
         }
     }
@@ -672,7 +704,7 @@ mod tests {
         fs::write(dir.join("a/f"), "two").unwrap();
         let content = fingerprint(&dir);
         assert_ne!(content, first);
-        fs::set_permissions(dir.join("a/f"), fs::Permissions::from_mode(0o400)).unwrap();
+        chmod(&dir.join("a/f"), 0o400).unwrap();
         let mode = fingerprint(&dir);
         assert_ne!(mode, content);
         fs::write(dir.join("g"), "").unwrap();
@@ -711,7 +743,7 @@ mod tests {
         let root = |name: &str, owner: Option<String>| {
             let dir = parent.join(name);
             fs::create_dir_all(dir.join("home/.claude")).unwrap();
-            fs::set_permissions(dir.join("home/.claude"), fs::Permissions::from_mode(0o555)).unwrap();
+            chmod(&dir.join("home/.claude"), 0o555).unwrap();
             if let Some(owner) = owner {
                 fs::write(dir.join(OWNER), owner).unwrap();
             }
@@ -737,8 +769,10 @@ mod tests {
     fn remove_tree_opens_locked_dirs() {
         let dir = std::env::temp_dir().join(format!("zk-rm-{}", std::process::id()));
         fs::create_dir_all(dir.join("locked/inner")).unwrap();
-        fs::set_permissions(dir.join("locked/inner"), fs::Permissions::from_mode(0o000)).unwrap();
-        fs::set_permissions(dir.join("locked"), fs::Permissions::from_mode(0o555)).unwrap();
+        fs::write(dir.join("locked/ro"), "x").unwrap();
+        chmod(&dir.join("locked/ro"), 0o444).unwrap();
+        chmod(&dir.join("locked/inner"), 0o000).unwrap();
+        chmod(&dir.join("locked"), 0o555).unwrap();
         remove_tree(&dir);
         assert!(!dir.exists());
     }

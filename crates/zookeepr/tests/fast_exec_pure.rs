@@ -104,8 +104,18 @@ fn request_builder_sets_every_field() {
     assert_eq!(r.argv, ["git", "status"]);
     assert_eq!((r.timeout, r.max_output), (DEFAULT_TIMEOUT, DEFAULT_MAX_OUTPUT));
     assert_eq!(DEFAULT_MAX_OUTPUT, 1_048_576);
-    assert!(r.cwd.is_none() && r.stdin.is_none());
-    let r = r.cwd("/tmp").stdin("in").timeout(Duration::from_secs(1)).max_output(7);
+    assert!(r.cwd.is_none() && r.stdin.is_none() && r.env.is_empty());
+    let r = r
+        .cwd("/tmp")
+        .stdin("in")
+        .timeout(Duration::from_secs(1))
+        .max_output(7)
+        .env("A", "1")
+        .env("B", "2");
+    assert_eq!(
+        r.env,
+        [("A".to_owned(), "1".to_owned()), ("B".to_owned(), "2".to_owned())]
+    );
     assert_eq!(r.cwd.as_deref(), Some(std::path::Path::new("/tmp")));
     assert_eq!(r.stdin.as_deref(), Some(&b"in"[..]));
     assert_eq!((r.timeout, r.max_output), (Duration::from_secs(1), 7));

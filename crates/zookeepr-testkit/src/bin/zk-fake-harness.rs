@@ -1,39 +1,47 @@
 //! `zk-fake-harness`: the scripted stand-in for `claude`, `codex`, `pi` and `omp` (testing/E2E.md §2.4), installed
-//! into `<h>/fakebin/` under those names; `argv[0]` picks the personality and `<h>` is found from the executable's
-//! own path (the terminal environment carries no `ZOOKEEPR_HOME`).
+//! into `<h>/fakebin/` under those names (on Windows as `<name>.exe`, or as `node.exe` behind an npm-style
+//! `<name>.cmd` shim); `argv[0]` (or the npm entry point `node` runs) picks the personality and `<h>` is found from
+//! the executable's own path (the terminal environment carries no `ZOOKEEPR_HOME`).
 //!
-//! On start it appends one JSON line to `<h>/fake.log`, picks its script from `<h>/fake/plan.toml` (the first
-//! unconsumed matching `[[launch]]`, else `[default]`), creates its control FIFO `<h>/fake/<pid>.ctl` and runs the
-//! `.zkfake` commands from `<h>/fake/<script>`. Errors exit 2 with a message on stderr.
+//! On start it appends one JSON line to `<h>/fake.log` (argv, the session it was given or continues, the prompt),
+//! answers `--help` and `--version`, checks its session the way the real harness does (a `--resume`d session must
+//! exist, `--continue` needs one in this directory), picks its script from `<h>/fake/plan.toml` (the first
+//! unconsumed matching `[[launch]]`, else `[default]`), opens its control channel (the FIFO `<h>/fake/<pid>.ctl`;
+//! on Windows a named pipe whose name `<h>/fake/<pid>.ctl` holds) and runs the `.zkfake` commands of
+//! `<h>/fake/<script>`. Errors exit 2 with a message on stderr.
 
-#[cfg(unix)]
+#[cfg(any(target_os = "linux", windows))]
 fn main() {
     std::process::exit(imp::main());
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(target_os = "linux", windows)))]
 fn main() {
-    eprintln!("zk-fake-harness: the Windows personalities (.exe and .cmd shims, named-pipe control) land with M3.X3");
+    eprintln!("zk-fake-harness: Linux and Windows only");
     std::process::exit(2);
 }
 
-#[cfg(unix)]
+#[cfg(any(target_os = "linux", windows))]
 mod imp {
     use std::collections::BTreeMap;
     use std::fs::{self, File, OpenOptions};
-    use std::io::{BufRead, BufReader, Read, Write};
-    use std::os::fd::AsFd;
+    use std::io::{Read, Write};
     use std::path::{Path, PathBuf};
     use std::process::{Command, Stdio};
     use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
-    use std::time::{Duration, Instant};
+    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
     use serde_json::{Value, json};
     use zookeepr_testkit::emit::ansi_mix;
-    use zookeepr_testkit::script::{Cmd, osc, parse_plan, parse_script};
+    use zookeepr_testkit::fake_harness::{Mode, invocation, last_session, personality, session_line, version_line};
+    use zookeepr_testkit::procs;
+    use zookeepr_testkit::script::{Cmd, osc, parse_plan, parse_script, registration};
+
+    use super::sys;
 
     /// Variables recorded in `fake.log`.
-    const LOGGED_ENV: [&str; 7] = [
+    const LOGGED_ENV: [&str; 9] = [
+        "OSC7577_TOKEN",
         "PATH",
         "FOO",
         "ZOOKEEPR_TERMINAL_ID",
@@ -41,6 +49,7 @@ mod imp {
         "ZOOKEEPR_ENV",
         "ZOOKEEPR_BIN_DIR",
         "HOME",
+        "USERPROFILE",
     ];
 
     /// How long a `probe` waits for its one reply.
@@ -49,15 +58,16 @@ mod imp {
     struct Fake {
         name: String,
         home: PathBuf,
-        argv: Vec<String>,
+        /// The session of this launch: given, continued, or none.
+        session: Option<String>,
         pid: u32,
         stdin: Receiver<Vec<u8>>,
         /// Stdin bytes read but not consumed yet.
         pending: Vec<u8>,
-        ctl: Option<BufReader<File>>,
+        ctl: sys::Ctl,
     }
 
-    fn err(msg: impl std::fmt::Display) -> String {
+    pub fn err(msg: impl std::fmt::Display) -> String {
         msg.to_string()
     }
 
@@ -72,7 +82,7 @@ mod imp {
         Ok(file)
     }
 
-    fn append(path: &Path, line: &Value) -> Result<(), String> {
+    fn append_line(path: &Path, line: &str) -> Result<(), String> {
         let _guard = lock(&path.with_extension("lock"))?;
         let mut file = OpenOptions::new()
             .create(true)
@@ -80,6 +90,10 @@ mod imp {
             .open(path)
             .map_err(|e| format!("{}: {e}", path.display()))?;
         writeln!(file, "{line}").map_err(err)
+    }
+
+    fn append(path: &Path, line: &Value) -> Result<(), String> {
+        append_line(path, &line.to_string())
     }
 
     /// The script for this launch, counting the use of a `[[launch]]` entry in `<h>/fake/plan.state`.
@@ -106,48 +120,25 @@ mod imp {
         Ok(Some(script))
     }
 
-    fn session_id(argv: &[String]) -> Option<&str> {
-        argv.windows(2)
-            .find(|w| matches!(w[0].as_str(), "--session-id" | "--resume"))
-            .map(|w| w[1].as_str())
+    fn cwd() -> PathBuf {
+        std::env::current_dir().unwrap_or_default()
     }
 
-    fn signal_number(name: &str) -> Result<i32, String> {
-        use signal_hook::consts::*;
-        Ok(match name.trim_start_matches("SIG") {
-            "TERM" => SIGTERM,
-            "HUP" => SIGHUP,
-            "INT" => SIGINT,
-            "USR1" => SIGUSR1,
-            "USR2" => SIGUSR2,
-            "KILL" => SIGKILL,
-            other => return Err(format!("unknown signal {other:?}")),
-        })
-    }
-
-    /// Raw mode on stdin while a terminal, restored on drop.
-    struct Raw(Option<rustix::termios::Termios>);
-
-    impl Raw {
-        fn on() -> Raw {
-            let stdin = std::io::stdin();
-            let Ok(saved) = rustix::termios::tcgetattr(stdin.as_fd()) else {
-                return Raw(None);
-            };
-            let mut raw = saved.clone();
-            raw.make_raw();
-            let _ = rustix::termios::tcsetattr(stdin.as_fd(), rustix::termios::OptionalActions::Now, &raw);
-            Raw(Some(saved))
+    /// Creates the session `id` (once), recording its harness and directory for `--continue`.
+    fn create_session(home: &Path, name: &str, id: &str) -> Result<(), String> {
+        let path = home.join("fake").join("sessions").join(id);
+        if path.is_dir() {
+            return Ok(());
         }
+        fs::create_dir_all(&path).map_err(err)?;
+        append_line(
+            &home.join("fake").join("sessions.jsonl"),
+            &session_line(id, name, &cwd()),
+        )
     }
 
-    impl Drop for Raw {
-        fn drop(&mut self) {
-            if let Some(saved) = &self.0 {
-                let stdin = std::io::stdin();
-                let _ = rustix::termios::tcsetattr(stdin.as_fd(), rustix::termios::OptionalActions::Now, saved);
-            }
-        }
+    fn session_exists(home: &Path, id: &str) -> bool {
+        home.join("fake").join("sessions").join(id).is_dir()
     }
 
     impl Fake {
@@ -175,27 +166,6 @@ mod imp {
             true
         }
 
-        fn ctl_line(&mut self) -> Result<String, String> {
-            loop {
-                if self.ctl.is_none() {
-                    let path = self.home.join("fake").join(format!("{}.ctl", self.pid));
-                    self.ctl = Some(BufReader::new(File::open(&path).map_err(err)?));
-                }
-                let mut line = String::new();
-                let n = self
-                    .ctl
-                    .as_mut()
-                    .map_or(Ok(0), |c| c.read_line(&mut line))
-                    .map_err(err)?;
-                if n == 0 {
-                    // Every writer closed: wait for the next one.
-                    self.ctl = None;
-                    continue;
-                }
-                return Ok(line.trim().to_owned());
-            }
-        }
-
         fn run(&mut self, cmd: Cmd) -> Result<Option<i32>, String> {
             match cmd {
                 Cmd::Emit(bytes) => self.out(&bytes)?,
@@ -203,7 +173,13 @@ mod imp {
                     let path = self.home.join("fake").join("7577.fixture");
                     let fixture = fs::read_to_string(&path)
                         .map_err(|e| format!("no recorded 7577 fixture at {}: {e}", path.display()))?;
-                    self.out(&osc("7577", fixture.trim_end().replace("{uuid}", &uuid).as_str()))?;
+                    // The registered thread is a saved chat `codex resume <uuid>` reopens.
+                    create_session(&self.home, &self.name, &uuid)?;
+                    let time = SystemTime::now().duration_since(UNIX_EPOCH).map_err(err)?.as_secs();
+                    let token = std::env::var("OSC7577_TOKEN").ok();
+                    if let Some(body) = registration(&fixture, &uuid, self.pid, time, token.as_deref()) {
+                        self.out(&osc("7577", &body))?;
+                    }
                 }
                 Cmd::Print(text) => self.out(format!("{text}\n").as_bytes())?,
                 Cmd::Lines(n) => self.out(&zookeepr_testkit::emit::lines(n))?,
@@ -213,7 +189,7 @@ mod imp {
                     }
                 }
                 Cmd::Probe => {
-                    let _raw = Raw::on();
+                    let _raw = sys::Raw::on();
                     self.pending.clear();
                     self.out(b"\x1b]7501;?\x1b\\")?;
                     let ok = self.read_until(Some(PROBE_DEADLINE), |b| {
@@ -224,17 +200,15 @@ mod imp {
                     append(&log, &json!({"replied": ok, "reply": reply}))?;
                 }
                 Cmd::SessionCreate | Cmd::SessionRequire => {
-                    let id = session_id(&self.argv).ok_or("no --session-id/--resume in argv")?;
-                    let dir = self.home.join("fake").join("sessions");
-                    let path = dir.join(id);
-                    if matches!(cmd, Cmd::SessionRequire) && !path.exists() {
+                    let id = self.session.clone().ok_or("this launch has no session")?;
+                    if matches!(cmd, Cmd::SessionRequire) && !session_exists(&self.home, &id) {
                         eprintln!("no such session: {id}");
                         return Ok(Some(1));
                     }
-                    fs::create_dir_all(&path).map_err(err)?;
+                    create_session(&self.home, &self.name, &id)?;
                 }
                 Cmd::WaitCtl(label) => loop {
-                    let line = self.ctl_line()?;
+                    let line = self.ctl.line()?;
                     if line == "next" {
                         break;
                     }
@@ -249,7 +223,7 @@ mod imp {
                     }
                 },
                 Cmd::WaitInput(bytes) => {
-                    let _raw = Raw::on();
+                    let _raw = sys::Raw::on();
                     let found = self.read_until(None, |b| b.windows(bytes.len().max(1)).any(|w| w == bytes));
                     if !found {
                         return Err(format!("stdin ended before {bytes:?}"));
@@ -261,11 +235,7 @@ mod imp {
                         .unwrap_or(0);
                     self.pending.drain(..at + bytes.len());
                 }
-                Cmd::WaitSignal(name) => {
-                    let number = signal_number(&name)?;
-                    let mut signals = signal_hook::iterator::Signals::new([number]).map_err(err)?;
-                    let _ = signals.forever().next();
-                }
+                Cmd::WaitSignal(name) => sys::wait_signal(&name)?,
                 Cmd::Cli(args) => {
                     let start = Instant::now();
                     let out = Command::new("zookeepr").args(&args).stdin(Stdio::null()).output();
@@ -290,13 +260,7 @@ mod imp {
                     args,
                 } => {
                     let (program, rest) = args.split_first().ok_or("spawn-child needs a program")?;
-                    let mut cmd = if setsid {
-                        let mut c = Command::new("setsid");
-                        c.arg(program);
-                        c
-                    } else {
-                        Command::new(program)
-                    };
+                    let mut cmd = sys::child(program, setsid);
                     if ignore_hup {
                         cmd.arg("--ignore-hup");
                     }
@@ -306,14 +270,7 @@ mod imp {
                         .map_err(|e| format!("{program}: {e}"))?;
                 }
                 Cmd::Exit(code) => return Ok(Some(code)),
-                Cmd::KillSelf(name) => {
-                    let sig = rustix::process::Signal::from_named_raw(signal_number(&name)?)
-                        .ok_or_else(|| format!("signal {name}"))?;
-                    rustix::process::kill_process(rustix::process::getpid(), sig).map_err(err)?;
-                    loop {
-                        std::thread::park();
-                    }
-                }
+                Cmd::KillSelf(name) => match sys::kill_self(&name)? {},
             }
             Ok(None)
         }
@@ -324,13 +281,16 @@ mod imp {
         (dir.file_name()? == "fakebin").then(|| dir.parent().map(Path::to_path_buf))?
     }
 
-    fn start(name: &str, argv: Vec<String>) -> Result<i32, String> {
+    fn start(args: &[String]) -> Result<i32, String> {
+        let (name, at) = personality(args).ok_or("node runs no known harness entry point")?;
+        let argv = args.get(at..).unwrap_or_default().to_vec();
         let exe = std::env::current_exe().map_err(err)?;
         let home = home_of(&exe).ok_or_else(|| format!("{} is not in <h>/fakebin/", exe.display()))?;
         let pid = std::process::id();
         let fake = home.join("fake");
         fs::create_dir_all(&fake).map_err(err)?;
 
+        sys::console();
         let (tx, stdin) = mpsc::channel();
         std::thread::spawn(move || {
             let mut input = std::io::stdin();
@@ -347,53 +307,86 @@ mod imp {
             first.extend(chunk);
         }
 
-        let script = if argv == ["--help"] {
+        let inv = invocation(&name, &argv);
+        let info = matches!(inv.mode, Mode::Help | Mode::Version);
+        let session = match inv.mode {
+            Mode::Continue => last_session(
+                &fs::read_to_string(fake.join("sessions.jsonl")).unwrap_or_default(),
+                &name,
+                &cwd(),
+            ),
+            _ => inv.session.clone(),
+        };
+        let script = if info {
             None
         } else {
-            choose_script(&home, name, &argv)?
+            choose_script(&home, &name, &argv)?
         };
         let env: BTreeMap<&str, String> = LOGGED_ENV
             .iter()
             .filter_map(|k| std::env::var(k).ok().map(|v| (*k, v)))
             .collect();
-        let stat = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
-        let start_time = stat
-            .rsplit_once(')')
-            .and_then(|(_, rest)| rest.split_whitespace().nth(19)?.parse::<u64>().ok());
+        let entry = (at == 2).then(|| args.get(1).cloned()).flatten();
         let record = json!({
-            "name": name, "argv": argv, "cwd": std::env::current_dir().unwrap_or_default(), "pid": pid,
-            "ppid": rustix::process::getppid().map_or(0, |p| p.as_raw_nonzero().get()), "start_time": start_time,
-            "env": env, "stdin_bytes_first_50ms": first.len(), "script": script,
+            "name": name, "argv": argv, "cwd": cwd(), "pid": pid, "ppid": sys::ppid(),
+            "start_time": procs::start_time(pid), "env": env, "stdin_bytes_first_50ms": first.len(),
+            "script": script, "mode": inv.mode.as_str(), "session": session, "prompt": inv.prompt,
+            "node_entry": entry,
         });
         append(&home.join("fake.log"), &record)?;
 
-        if argv == ["--help"] {
-            let no_daemon = fs::read_to_string(fake.join("plan.toml"))
+        let plan = || {
+            fs::read_to_string(fake.join("plan.toml"))
                 .ok()
                 .and_then(|t| parse_plan(&t).ok())
-                .is_some_and(|p| p.no_daemon_help.iter().any(|h| h == name));
-            println!("usage: {name} [options] [prompt]");
-            if no_daemon {
-                println!("  --no-daemon   run without the background daemon");
+                .unwrap_or_default()
+        };
+        match inv.mode {
+            Mode::Help => {
+                println!("usage: {name} [options] [prompt]");
+                if plan().no_daemon_help.contains(&name) {
+                    println!("  --no-daemon   run without the background daemon");
+                }
+                return Ok(0);
             }
-            return Ok(0);
+            Mode::Version => {
+                println!("{}", version_line(&name, plan().version(&name)));
+                return Ok(0);
+            }
+            Mode::Resume => {
+                let id = session.as_deref().ok_or("--resume needs a session id")?;
+                if !session_exists(&home, id) {
+                    eprintln!("no such session: {id}");
+                    return Ok(1);
+                }
+            }
+            Mode::Continue => {
+                if session.is_none() {
+                    eprintln!("no conversation found to continue");
+                    return Ok(1);
+                }
+            }
+            Mode::New | Mode::Open => {
+                if let Some(id) = &session {
+                    create_session(&home, &name, id)?;
+                }
+            }
         }
+
         let Some(script) = script else {
             return Err("no script: write <h>/fake/plan.toml with a matching [[launch]] or a [default]".to_owned());
         };
         let text = fs::read_to_string(fake.join(&script)).map_err(|e| format!("script {script}: {e}"))?;
         let cmds = parse_script(&text).map_err(|e| format!("{script}: {e}"))?;
-        let ctl = fake.join(format!("{pid}.ctl"));
-        rustix::fs::mkfifoat(rustix::fs::CWD, &ctl, rustix::fs::Mode::from_raw_mode(0o600))
-            .map_err(|e| format!("mkfifo {}: {e}", ctl.display()))?;
+        let ctl = sys::Ctl::create(&home, pid)?;
         let mut me = Fake {
-            name: name.to_owned(),
+            name,
             home,
-            argv,
+            session,
             pid,
             stdin,
             pending: first,
-            ctl: None,
+            ctl,
         };
         for cmd in cmds {
             if let Some(code) = me.run(cmd).map_err(|e| format!("{} ({script}): {e}", me.name))? {
@@ -404,17 +397,237 @@ mod imp {
     }
 
     pub fn main() -> i32 {
-        let mut args = std::env::args();
-        let argv0 = args.next().unwrap_or_default();
-        let name = Path::new(&argv0)
-            .file_name()
-            .map(|n| n.to_string_lossy().trim_end_matches(".exe").to_owned())
-            .unwrap_or_default();
-        match start(&name, args.collect()) {
+        let args: Vec<String> = std::env::args().collect();
+        match start(&args) {
             Ok(code) => code,
             Err(msg) => {
                 eprintln!("zk-fake-harness: {msg}");
                 2
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod sys {
+    use std::convert::Infallible;
+    use std::fs::File;
+    use std::io::{BufRead, BufReader};
+    use std::os::fd::AsFd;
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+
+    use super::imp::err;
+
+    /// Nothing to set up: a PTY passes bytes as they are.
+    pub fn console() {}
+
+    pub fn ppid() -> u32 {
+        rustix::process::getppid().map_or(0, |p| p.as_raw_nonzero().get() as u32)
+    }
+
+    fn signal_number(name: &str) -> Result<i32, String> {
+        use signal_hook::consts::*;
+        Ok(match name.trim_start_matches("SIG") {
+            "TERM" => SIGTERM,
+            "HUP" => SIGHUP,
+            "INT" => SIGINT,
+            "USR1" => SIGUSR1,
+            "USR2" => SIGUSR2,
+            "KILL" => SIGKILL,
+            other => return Err(format!("unknown signal {other:?}")),
+        })
+    }
+
+    pub fn wait_signal(name: &str) -> Result<(), String> {
+        let mut signals = signal_hook::iterator::Signals::new([signal_number(name)?]).map_err(err)?;
+        let _ = signals.forever().next();
+        Ok(())
+    }
+
+    pub fn kill_self(name: &str) -> Result<Infallible, String> {
+        let sig =
+            rustix::process::Signal::from_named_raw(signal_number(name)?).ok_or_else(|| format!("signal {name}"))?;
+        rustix::process::kill_process(rustix::process::getpid(), sig).map_err(err)?;
+        loop {
+            std::thread::park();
+        }
+    }
+
+    /// `program`, in a new session with `setsid`.
+    pub fn child(program: &str, setsid: bool) -> Command {
+        if setsid {
+            let mut c = Command::new("setsid");
+            c.arg(program);
+            c
+        } else {
+            Command::new(program)
+        }
+    }
+
+    /// Raw mode on stdin while a terminal, restored on drop.
+    pub struct Raw(Option<rustix::termios::Termios>);
+
+    impl Raw {
+        pub fn on() -> Raw {
+            let stdin = std::io::stdin();
+            let Ok(saved) = rustix::termios::tcgetattr(stdin.as_fd()) else {
+                return Raw(None);
+            };
+            let mut raw = saved.clone();
+            raw.make_raw();
+            let _ = rustix::termios::tcsetattr(stdin.as_fd(), rustix::termios::OptionalActions::Now, &raw);
+            Raw(Some(saved))
+        }
+    }
+
+    impl Drop for Raw {
+        fn drop(&mut self) {
+            if let Some(saved) = &self.0 {
+                let stdin = std::io::stdin();
+                let _ = rustix::termios::tcsetattr(stdin.as_fd(), rustix::termios::OptionalActions::Now, saved);
+            }
+        }
+    }
+
+    /// The control FIFO `<h>/fake/<pid>.ctl`; every writer's lines in turn.
+    pub struct Ctl {
+        path: PathBuf,
+        /// The read end, opened (blocking until the first writer) by the first [`Ctl::line`], and a write end of
+        /// our own beside it: with it the FIFO never reads EOF and never loses its last reader, so a line a writer
+        /// puts in while the previous writer closes is never dropped with the pipe.
+        reader: Option<(BufReader<File>, File)>,
+    }
+
+    impl Ctl {
+        pub fn create(home: &Path, pid: u32) -> Result<Ctl, String> {
+            let path = home.join("fake").join(format!("{pid}.ctl"));
+            rustix::fs::mkfifoat(rustix::fs::CWD, &path, rustix::fs::Mode::from_raw_mode(0o600))
+                .map_err(|e| format!("mkfifo {}: {e}", path.display()))?;
+            Ok(Ctl { path, reader: None })
+        }
+
+        pub fn line(&mut self) -> Result<String, String> {
+            let (reader, _keep) = match &mut self.reader {
+                Some(open) => open,
+                None => {
+                    let read = File::open(&self.path).map_err(err)?;
+                    let keep = std::fs::OpenOptions::new().write(true).open(&self.path).map_err(err)?;
+                    self.reader.insert((BufReader::new(read), keep))
+                }
+            };
+            let mut line = String::new();
+            reader.read_line(&mut line).map_err(err)?;
+            Ok(line.trim().to_owned())
+        }
+    }
+}
+
+#[cfg(windows)]
+mod sys {
+    use std::convert::Infallible;
+    use std::fs::File;
+    use std::io::{BufRead, BufReader};
+    use std::os::windows::process::CommandExt;
+    use std::path::Path;
+    use std::process::Command;
+
+    use windows_sys::Win32::Foundation::ERROR_NO_DATA;
+    use windows_sys::Win32::System::Console::CTRL_C_EVENT;
+    use zookeepr_testkit::fake_harness::ctl_pipe_name;
+    use zookeepr_testkit::sys_windows::{parent_pid, pipe_accept, pipe_inbound};
+
+    use super::imp::err;
+
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+    /// `STATUS_CONTROL_C_EXIT`: how a process ended by Ctrl+C exits.
+    const CONTROL_C_EXIT: u32 = 0xC000_013A;
+
+    pub use zookeepr_testkit::sys_windows::{console, ctrl_event, wait_signal};
+
+    pub fn ppid() -> u32 {
+        parent_pid().unwrap_or(0)
+    }
+
+    /// Ends the run as the event would by default: Ctrl+C exits with `STATUS_CONTROL_C_EXIT`, anything else 1.
+    pub fn kill_self(name: &str) -> Result<Infallible, String> {
+        let code = match name.trim_start_matches("SIG") {
+            "KILL" => 1,
+            other => match ctrl_event(other)? {
+                CTRL_C_EVENT => CONTROL_C_EXIT,
+                _ => 1,
+            },
+        };
+        std::process::exit(code as i32)
+    }
+
+    /// `program`, in a new process group with `setsid` (the nearest Windows has to a new session).
+    pub fn child(program: &str, setsid: bool) -> Command {
+        let mut c = Command::new(program);
+        if setsid {
+            c.creation_flags(CREATE_NEW_PROCESS_GROUP);
+        }
+        c
+    }
+
+    /// The console is raw for the whole run (see [`console`]).
+    pub struct Raw;
+
+    impl Raw {
+        pub fn on() -> Raw {
+            Raw
+        }
+    }
+
+    /// The control pipe `\\.\pipe\zk-fake-<instance8>-<pid>`, its name in `<h>/fake/<pid>.ctl`; one client at a
+    /// time, each one's lines in turn.
+    pub struct Ctl {
+        name: String,
+        listening: Option<File>,
+        reader: Option<BufReader<File>>,
+    }
+
+    impl Ctl {
+        pub fn create(home: &Path, pid: u32) -> Result<Ctl, String> {
+            let name = ctl_pipe_name(home, pid);
+            // Listening before the name is published, so a client that reads the name finds the pipe.
+            let listening = pipe_inbound(&name).map_err(|e| format!("create {name}: {e}"))?;
+            let file = home.join("fake").join(format!("{pid}.ctl"));
+            let tmp = file.with_extension("ctl.tmp");
+            std::fs::write(&tmp, &name).map_err(err)?;
+            std::fs::rename(&tmp, &file).map_err(err)?;
+            Ok(Ctl {
+                name,
+                listening: Some(listening),
+                reader: None,
+            })
+        }
+
+        pub fn line(&mut self) -> Result<String, String> {
+            loop {
+                let reader = match &mut self.reader {
+                    Some(reader) => reader,
+                    None => {
+                        let pipe = match self.listening.take() {
+                            Some(pipe) => pipe,
+                            None => pipe_inbound(&self.name).map_err(|e| format!("create {}: {e}", self.name))?,
+                        };
+                        // A client that already wrote and closed (`ERROR_NO_DATA`) still has its lines to read.
+                        if let Err(e) = pipe_accept(&pipe)
+                            && e.raw_os_error() != Some(ERROR_NO_DATA as i32)
+                        {
+                            return Err(format!("accept {}: {e}", self.name));
+                        }
+                        self.reader.insert(BufReader::new(pipe))
+                    }
+                };
+                let mut line = String::new();
+                if reader.read_line(&mut line).map_err(err)? == 0 {
+                    // The client closed: listen for the next one.
+                    self.reader = None;
+                    continue;
+                }
+                return Ok(line.trim().to_owned());
             }
         }
     }

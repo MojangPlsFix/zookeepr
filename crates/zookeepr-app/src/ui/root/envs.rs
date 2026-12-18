@@ -1,0 +1,164 @@
+//! Environment starts and the rail (M1.U16, M1.U17, D37): the start prompt and its commands, rail clicks, focus
+//! back to the terminal, the reconnect banner's actions and `Open logs`.
+
+use gpui::{Context, Window};
+
+use super::RootView;
+use crate::ui::actions;
+use crate::vm::conn_state::{OPEN_LOGS, Phase, RESUME_ALL};
+use crate::vm::env_chooser::{self, Command, EnvOp};
+use crate::vm::palette::{Mode, Palette};
+use crate::vm::rail::RailAction;
+
+impl RootView {
+    /// The panel notice's `Start <distro>`: the palette confirmation, never the start itself (AC-STATE-06).
+    pub(super) fn ask_to_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.session.as_ref().map(|s| s.env().spec.id.clone()) else {
+            return;
+        };
+        self.ask_to_start_env(&id, window, cx);
+    }
+
+    /// The same confirmation for distro `id` (the Agent skills page's stopped line, M3.U12).
+    pub(super) fn ask_to_start_env(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = &self.session else { return };
+        let envs = &s.rail.read(cx).model().envs;
+        let Some((palette, prompt)) = env_chooser::start_confirmation(envs, id) else {
+            return;
+        };
+        self.open_palette(palette, window, cx);
+        self.start_prompt = Some(prompt);
+    }
+
+    /// What a chosen palette row of the chooser or the start confirmation stands for.
+    pub(super) fn palette_command(&self, id: &str) -> Option<Command> {
+        let chooser = self.chooser.as_ref().and_then(|c| c.resolve(id));
+        chooser.or_else(|| self.start_prompt.as_ref().and_then(|p| p.resolve(id)))
+    }
+
+    pub(super) fn env_command(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
+        match command {
+            Command::Select(id) => self.rail_action(RailAction::SelectEnv(id), window, cx),
+            Command::Start(id) => self.start_env(&id, window, cx),
+        }
+    }
+
+    /// The confirmed start of a stopped distro: its core connects from now on, which boots it (D37).
+    fn start_env(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = self.session.as_mut() else { return };
+        let Some(env) = s.envs.iter().position(|e| e.spec.id == id) else {
+            return;
+        };
+        if !s
+            .rail_state(id, cx)
+            .is_some_and(|state| env_chooser::allows(state, EnvOp::Start, true))
+        {
+            return;
+        }
+        if s.envs[env].spec.launch.is_none() {
+            tracing::warn!("cannot start {id}: its core is not deployed");
+        }
+        s.linked[env] = true;
+        self.spawn_link(env, cx);
+        self.refresh_phase(window, cx);
+    }
+
+    pub(super) fn rail_action(&mut self, action: RailAction, window: &mut Window, cx: &mut Context<Self>) {
+        match action {
+            RailAction::SelectEnv(id) => {
+                self.lists.jump.moved_to(&id);
+                let Some(s) = self.session.as_mut() else { return };
+                if let Some(i) = s.envs.iter().position(|e| e.spec.id == id)
+                    && i != s.selected
+                {
+                    // What the old environment had open goes with it: dialogs, the Edit modal and the palette
+                    // close as Cancel, and its notice is cleared, so nothing confirms against the new one.
+                    let dismissed = self.dismiss_overlays(cx);
+                    self.notice = None;
+                    let Some(s) = self.session.as_mut() else { return };
+                    // The old environment's tabs are no longer shown: detached, their mirrors gone (D8). Back on
+                    // it, the visible tab attaches again and its paint brings its screen and scrollback.
+                    let freed = s.envs[s.selected].detach_all();
+                    s.mirrors.drop_ids(&freed);
+                    s.selected = i;
+                    s.active = None;
+                    *s.tab_wire.borrow_mut() = s.envs[i].wire().cloned();
+                    self.ui.selected_env = Some(id);
+                    self.changed(cx);
+                    self.feed_tree(i, cx);
+                    self.refresh_phase(window, cx);
+                    self.refresh_tabs(window, cx);
+                    self.push_views(window, cx);
+                    if dismissed {
+                        self.focus_terminal(window, cx);
+                    }
+                }
+            }
+            RailAction::OpenSettings => {
+                let items = actions::settings_items(&self.keymap, &|id| self.handles(id, cx));
+                self.open_palette(Palette::open(Mode::Settings, items), window, cx);
+            }
+            RailAction::Leave => self.focus_terminal(window, cx),
+            RailAction::OpenSearch => self.open_go_to_session(window, cx),
+            RailAction::OpenUsage(provider) => self.open_usage(provider, window, cx),
+        }
+    }
+
+    /// Focus back to the visible terminal, else the root.
+    pub(super) fn focus_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.session.as_ref().and_then(|s| s.active.clone()) {
+            Some(id) => {
+                if let Some(s) = self.session.as_ref() {
+                    s.mirrors.focus(&id, window, cx);
+                }
+            }
+            None => window.focus(&self.focus, cx),
+        }
+    }
+
+    /// The banner's action `label`: "Restart core" retries at once (spawn-if-absent), "Open logs folder" opens
+    /// the state dir, the update banner's action restarts the core: a refusing one, or (the user's confirmation,
+    /// D11) a connected one of another build.
+    pub(super) fn banner_action(&mut self, label: &str, cx: &mut Context<Self>) {
+        if label == OPEN_LOGS {
+            self.open_logs(cx);
+            return;
+        }
+        if label == RESUME_ALL {
+            if let Some(s) = self.session.as_mut() {
+                s.envs[s.selected].resume_all();
+            }
+            return;
+        }
+        let now = self.now_ms(cx);
+        let Some(s) = self.session.as_mut() else { return };
+        let env = s.selected;
+        match s.envs[env].state.phase() {
+            Phase::Refused { .. } => {
+                // The refusing core drains and exits; its link's end reconnects (AC-UPG-11). Already gone: now.
+                s.envs[env].state.restart();
+                if !s.envs[env].restart_core() {
+                    s.envs[env].state.lost(now);
+                    self.schedule_retry(env, cx);
+                }
+            }
+            Phase::Connected => {
+                // The update banner (AC-STATE-12): the core drains and exits, and the link's end reconnects to the
+                // app's own build.
+                s.envs[env].restart_core();
+                cx.notify();
+            }
+            _ => {
+                s.envs[env].state.restart();
+                self.schedule_retry(env, cx);
+            }
+        }
+    }
+
+    pub(super) fn open_logs(&self, cx: &mut Context<Self>) {
+        match crate::ui::window::state_dir() {
+            Ok(dir) => cx.open_with_system(&dir),
+            Err(e) => eprintln!("zookeepr-app: ERROR no logs folder: {e}"),
+        }
+    }
+}

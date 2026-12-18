@@ -8,6 +8,10 @@ use gpui::{
 
 use crate::harness::a11y::A11yTree;
 
+mod names;
+mod tokens;
+mod walk;
+
 struct Controls {
     first: FocusHandle,
     second: FocusHandle,

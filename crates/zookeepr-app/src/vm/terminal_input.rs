@@ -1,6 +1,7 @@
 //! Terminal view decisions (M1.U10, M1.U9): which keys the terminal encodes and which the app keeps, the key event a
 //! GPUI keystroke becomes, who owns a mouse press, selection gestures, wheel scrolling, the grid size, the 6 ms drain
-//! budget, and Nerd Font icon fitting. `ui/terminal_view.rs` and `ui/grid_paint.rs` only adapt GPUI events and paint.
+//! budget, and the fitting of Nerd Font icons and fallback-font glyphs. `ui/terminal_view.rs` and `ui/grid_paint.rs`
+//! only adapt GPUI events and paint.
 //!
 //! Derived from herdr-app src/terminal.rs (`key_bytes_with_alt_override`, `map_key`, `scroll_steps`,
 //! `selection_scroll_lines`, `grid_size`, `output_turn`, the icon fit in `row_ops`), Apache-2.0; modified: no macOS
@@ -11,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use zookeepr_vt::{
     CellWidth, Mode,
-    input::{Key as VtKey, KeyEvent, Mods, MouseButton},
+    input::{Key as VtKey, KeyAction, KeyEvent, Mods, MouseButton},
     render::Cell,
     text::{Gesture, Scroll, Selection},
 };
@@ -59,17 +60,68 @@ pub enum KeyRoute<'a> {
 /// Routes a key pressed in the focused terminal: the root dispatcher's global chords stay the app's (copy and paste
 /// are the terminal's own), every other key is encoded for the PTY (D29). `chord` is the keymap chord of `stroke`,
 /// `None` when it has none (Super, an unknown key name).
+///
+/// `Shift+Insert` and `Ctrl+Insert` are the classic paste and copy chords of Windows terminals and xterm. They are
+/// not in the keymap (the defaults equal the spec's `[keys]`): while `edit.paste` / `edit.copy` has a chord and
+/// nothing else is bound to the Insert chord, they do the same, so a paste never reaches the shell as `ESC[2;2~`
+/// (zsh types `2~`).
 pub fn route_key<'a>(keymap: &Keymap, chord: Option<Chord>, stroke: Stroke<'a>) -> KeyRoute<'a> {
-    if let Some(chord) = chord
-        && let Route::Global(action) = keymap::dispatch(keymap, false, Focus::Terminal, chord)
-    {
-        return match action {
-            COPY => KeyRoute::Copy,
-            PASTE => KeyRoute::Paste,
-            _ => KeyRoute::App(action),
-        };
+    if let Some(chord) = chord {
+        match keymap::dispatch(keymap, false, Focus::Terminal, chord) {
+            Route::Global(action) => {
+                return match action {
+                    COPY => KeyRoute::Copy,
+                    PASTE => KeyRoute::Paste,
+                    _ => KeyRoute::App(action),
+                };
+            }
+            Route::Terminal => {
+                if let Some(route) = insert_alias(keymap, chord) {
+                    return route;
+                }
+            }
+            _ => {}
+        }
     }
     key_press(stroke).map_or(KeyRoute::Ignore, KeyRoute::Pty)
+}
+
+/// `Shift+Insert` is paste and `Ctrl+Insert` is copy, while the keymap still has a chord for the action.
+fn insert_alias<'a>(keymap: &Keymap, chord: Chord) -> Option<KeyRoute<'a>> {
+    if chord.key != keymap::Key::Insert || chord.alt || chord.ctrl == chord.shift {
+        return None;
+    }
+    let (action, route) = if chord.shift {
+        (PASTE, KeyRoute::Paste)
+    } else {
+        (COPY, KeyRoute::Copy)
+    };
+    keymap.chord_for(action).is_some().then_some(route)
+}
+
+/// What a key press in the focused terminal is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Press {
+    /// A global chord or a key for the PTY ([`route_key`]).
+    Key,
+    /// Text for the input handler: AltGr (Windows: Ctrl+Alt) or the key after a dead key.
+    Text,
+    /// A dead key (Windows); the platform composes it with the next key (`^` `e` is `ê`).
+    Dead,
+}
+
+/// `prefer_text`: GPUI's `prefer_character_input`; `after_dead`: the last press was [`Press::Dead`]. Windows only
+/// commits the composition when the next press reaches its input handler.
+pub fn press_kind(stroke: Stroke<'_>, prefer_text: bool, after_dead: bool) -> Press {
+    let modified = stroke.ctrl || stroke.alt || stroke.super_key;
+    if prefer_text {
+        return if modified { Press::Text } else { Press::Dead };
+    }
+    if after_dead && !modified && stroke.key_char.is_some() {
+        Press::Text
+    } else {
+        Press::Key
+    }
 }
 
 /// A key press described to libghostty's encoder, which encodes it once in the mode the program asked for.
@@ -91,6 +143,16 @@ impl<'a> KeyPress<'a> {
             text: self.text,
             unshifted: self.unshifted,
             ..KeyEvent::press(self.key)
+        }
+    }
+
+    /// The same key's release. Legacy modes encode it to nothing; win32-input mode (ConPTY's mode 9001) needs it,
+    /// because the console host never makes up a key-up and reads a press after an unreleased press of the same
+    /// key as more than one keystroke; the kitty protocol reports it when the program asks for key events.
+    pub fn release(&self) -> KeyEvent<'a> {
+        KeyEvent {
+            action: KeyAction::Release,
+            ..self.event()
         }
     }
 }
@@ -577,20 +639,63 @@ pub fn icon_cells(row: &[Cell], x: usize, is_sprite: impl Fn(&str) -> bool) -> O
     })
 }
 
-/// A piece of a text run: plain text, or an icon to fit.
+/// Cells the grapheme in cell `x` of `row` is fitted into when the terminal font (JetBrains Mono, `italic` or not)
+/// has no glyph for it, so the platform draws it from a fallback font (emoji, dingbats, CJK): the width the VT
+/// gave the cell, 2 for a wide cell, else 1, whatever the fallback glyph's advance. A grapheme asking for emoji
+/// presentation (VS16) counts as lacking too. `None` for an empty cell, a sprite or a Nerd Font icon.
+pub fn fallback_cells(row: &[Cell], x: usize, italic: bool, is_sprite: impl Fn(&str) -> bool) -> Option<usize> {
+    let cell = row.get(x)?;
+    let first = cell.text.chars().next()?;
+    if is_sprite(&cell.text) || font_files::pua_glyph(first).is_some() {
+        return None;
+    }
+    let face = if italic {
+        FontFile::MonoItalic
+    } else {
+        FontFile::MonoRegular
+    };
+    let lacks = face.glyph(first).is_none() || cell.text.contains('\u{FE0F}');
+    lacks.then_some(if cell.width == CellWidth::Wide { 2 } else { 1 })
+}
+
+/// How much a glyph from a fallback font shrinks to fit `cells` cells of `cell` device px whose baseline is
+/// `baseline` device px down (Ghostty's `fit` constraint, the VT's cell width): its `advance` (side bearings
+/// included) within the cells, its font's `ascent` above the baseline and `descent` below it; never grown. Lengths
+/// in device px at the terminal font size.
+pub fn fallback_shrink(advance: f32, ascent: f32, descent: f32, cells: usize, cell: (u32, u32), baseline: u32) -> f32 {
+    // A glyph that needs no room (or reports a negative extent) never shrinks on that axis.
+    let room = |space: f32, need: f32| match need.partial_cmp(&0.0) {
+        Some(std::cmp::Ordering::Greater) => space / need,
+        _ => f32::INFINITY,
+    };
+    let width = cell.0 as f32 * cells as f32;
+    let below = cell.1.saturating_sub(baseline) as f32;
+    1f32.min(room(width, advance))
+        .min(room(baseline as f32, ascent))
+        .min(room(below, descent))
+}
+
+/// A piece of a text run: plain text, an icon to fit, or a grapheme from a fallback font to fit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RunPiece {
     /// Bytes `range` of the run's text, from cell `x`.
     Text { x: usize, range: std::ops::Range<usize> },
     /// Icon `c` in cell `x`, fitted into `cells` cells.
     Icon { x: usize, c: char, cells: usize },
+    /// Bytes `range` of the run's text, the grapheme in cell `x`, fitted into `cells` cells ([`fallback_cells`]).
+    Fallback {
+        x: usize,
+        range: std::ops::Range<usize>,
+        cells: usize,
+    },
 }
 
-/// Splits the text run `text` starting at cell `x` of `row` (one grapheme per cell, or one wide character) around
-/// its icons ([`icon_cells`]). A run without Private Use characters stays one piece.
-pub fn split_icons(row: &[Cell], x: usize, text: &str, is_sprite: impl Fn(&str) -> bool) -> Vec<RunPiece> {
+/// Splits the text run `text` (`italic` or not) starting at cell `x` of `row` (one grapheme per cell, or one wide
+/// character) around its icons ([`icon_cells`]) and the graphemes the terminal font lacks ([`fallback_cells`]).
+/// An ASCII run stays one piece.
+pub fn split_run(row: &[Cell], x: usize, text: &str, italic: bool, is_sprite: impl Fn(&str) -> bool) -> Vec<RunPiece> {
     let mut pieces = Vec::new();
-    if !text.chars().any(font_files::is_pua) {
+    if text.is_ascii() {
         pieces.push(RunPiece::Text {
             x,
             range: 0..text.len(),
@@ -604,14 +709,22 @@ pub fn split_icons(row: &[Cell], x: usize, text: &str, is_sprite: impl Fn(&str) 
         .get(cell)
         .filter(|c| !c.text.is_empty() && text[at..].starts_with(c.text.as_str()))
     {
-        match (icon_cells(row, cell, &is_sprite), c.text.chars().next()) {
-            (Some(cells), Some(ch)) => {
+        let piece = match (icon_cells(row, cell, &is_sprite), c.text.chars().next()) {
+            (Some(cells), Some(ch)) => Some(RunPiece::Icon { x: cell, c: ch, cells }),
+            _ => fallback_cells(row, cell, italic, &is_sprite).map(|cells| RunPiece::Fallback {
+                x: cell,
+                range: at..at + c.text.len(),
+                cells,
+            }),
+        };
+        match piece {
+            Some(piece) => {
                 if let Some((tx, from)) = open.take() {
                     pieces.push(RunPiece::Text { x: tx, range: from..at });
                 }
-                pieces.push(RunPiece::Icon { x: cell, c: ch, cells });
+                pieces.push(piece);
             }
-            _ => {
+            None => {
                 open.get_or_insert((cell, at));
             }
         }
@@ -716,111 +829,4 @@ pub fn fit_icon(c: char, cells: usize, cell: (u32, u32), scale: f32) -> Option<I
         x: x / scale,
         baseline: baseline / scale,
     })
-}
-
-// Input gating during a paint (M1.U12; D46, PLAN §Attach "Input gating", AC-PROTO-23).
-
-/// Most inputs held while a paint is in progress; later ones are dropped, so a stuck paint cannot grow the queue
-/// without bound.
-pub const MAX_HELD_INPUTS: usize = 1024;
-
-/// One logical input typed while held. Keys and pastes are encoded only on release, against the mirror the paint
-/// built, because the encoder modes (DECCKM, bracketed paste, kitty keys) come from that mirror. `K` is the
-/// host's keystroke type.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum HeldInput<K> {
-    Key(K),
-    /// A paste; `confirmed` when the user already accepted an unsafe one.
-    Paste {
-        text: String,
-        confirmed: bool,
-    },
-    /// An IME commit: plain text, encoded the same in every mode.
-    Text(String),
-}
-
-/// Holds a terminal's typed input from `PAINT_BEGIN` until `PAINT_END`. Mouse and focus reports are not held:
-/// they describe a pointer and a window state that are stale by the time the paint ends.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct InputHold<K> {
-    held: bool,
-    queue: Vec<HeldInput<K>>,
-}
-
-impl<K> Default for InputHold<K> {
-    fn default() -> Self {
-        Self {
-            held: false,
-            queue: Vec::new(),
-        }
-    }
-}
-
-impl<K> InputHold<K> {
-    /// A paint began: input is queued from now on.
-    pub fn hold(&mut self) {
-        self.held = true;
-    }
-
-    pub fn is_held(&self) -> bool {
-        self.held
-    }
-
-    /// Queues `input` while held (dropping it once [`MAX_HELD_INPUTS`] are waiting); gives it back to be sent now
-    /// otherwise.
-    pub fn admit(&mut self, input: HeldInput<K>) -> Option<HeldInput<K>> {
-        if !self.held {
-            return Some(input);
-        }
-        if self.queue.len() < MAX_HELD_INPUTS {
-            self.queue.push(input);
-        }
-        None
-    }
-
-    /// The paint ended: input flows again; returns what was typed meanwhile, oldest first.
-    pub fn release(&mut self) -> Vec<HeldInput<K>> {
-        self.held = false;
-        std::mem::take(&mut self.queue)
-    }
-}
-
-#[cfg(test)]
-mod hold_tests {
-    use super::*;
-
-    #[test]
-    fn input_flows_until_held_and_is_replayed_in_order() {
-        let mut hold = InputHold::<u8>::default();
-        assert!(!hold.is_held());
-        assert_eq!(hold.admit(HeldInput::Key(1)), Some(HeldInput::Key(1)));
-        hold.hold();
-        assert!(hold.is_held());
-        assert_eq!(hold.admit(HeldInput::Key(2)), None);
-        assert_eq!(hold.admit(HeldInput::Text("é".into())), None);
-        let paste = HeldInput::Paste {
-            text: "a\nb".into(),
-            confirmed: true,
-        };
-        assert_eq!(hold.admit(paste.clone()), None);
-        assert_eq!(
-            hold.release(),
-            vec![HeldInput::Key(2), HeldInput::Text("é".into()), paste]
-        );
-        assert!(!hold.is_held());
-        assert!(hold.release().is_empty());
-        assert_eq!(hold.admit(HeldInput::Key(3)), Some(HeldInput::Key(3)));
-    }
-
-    #[test]
-    fn a_stuck_paint_holds_at_most_the_cap() {
-        let mut hold = InputHold::<usize>::default();
-        hold.hold();
-        for i in 0..MAX_HELD_INPUTS + 5 {
-            assert_eq!(hold.admit(HeldInput::Key(i)), None);
-        }
-        let held = hold.release();
-        assert_eq!(held.len(), MAX_HELD_INPUTS);
-        assert_eq!(held.last(), Some(&HeldInput::Key(MAX_HELD_INPUTS - 1)));
-    }
 }

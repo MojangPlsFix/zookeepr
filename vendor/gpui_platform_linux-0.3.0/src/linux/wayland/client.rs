@@ -1266,6 +1266,14 @@ impl WaylandConnection {
         Box::new(self.0.borrow().keyboard_layout.clone())
     }
 
+    /// zookeepr patch: the mapper of the effective xkb layout, once the compositor sent a keymap.
+    pub(crate) fn keyboard_mapper(&self) -> Rc<dyn gpui::PlatformKeyboardMapper> {
+        match &self.0.borrow().keymap_state {
+            Some(state) => Rc::new(crate::linux::LinuxKeyboardMapper::new(state)),
+            None => Rc::new(gpui::DummyKeyboardMapper),
+        }
+    }
+
     pub(crate) fn displays(&self) -> Vec<Rc<dyn PlatformDisplay>> {
         self.0
             .borrow()

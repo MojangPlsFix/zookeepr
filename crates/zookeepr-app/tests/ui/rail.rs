@@ -10,9 +10,10 @@ use zookeepr_app::{
     ui::rail::{Rail, RailAction},
     vm::rail::{
         BADGE_BOTTOM, BADGE_RIGHT, BUTTON, Distro, EnvState, GAP, GROUP_SPACING, NativeOs, PADDING_BOTTOM, PADDING_TOP,
-        Provider, RailInput, RailModel, Stop, UsageInput, UsageReading, WIDTH,
+        RailInput, RailModel, Stop, Tooltip, UsageInput, UsageReading, WIDTH,
     },
 };
+use zookeepr_proto::usage::Provider;
 
 use crate::harness::{
     Backend, case,
@@ -21,6 +22,8 @@ use crate::harness::{
     scenario::Fixture,
     spec::{Rgb, Spec},
 };
+
+mod input;
 
 const C3: (f32, f32) = (1280.0, 800.0);
 const COLLAPSED: (f32, f32) = (900.0, 700.0);
@@ -53,7 +56,11 @@ fn usage(provider: Provider, reading: UsageReading, tooltip: &str) -> UsageInput
     UsageInput {
         provider,
         reading,
-        tooltip: tooltip.into(),
+        short: None,
+        tooltip: Tooltip {
+            title: tooltip.into(),
+            note: None,
+        },
         open: false,
     }
 }
@@ -67,10 +74,12 @@ fn c3_main() -> RailInput {
             Distro {
                 name: "Ubuntu".into(),
                 state: EnvState::Connected,
+                guid: None,
             },
             Distro {
                 name: "Arch".into(),
                 state: EnvState::Stopped,
+                guid: None,
             },
         ],
         order: vec!["native".into(), "wsl:Ubuntu".into(), "wsl:Arch".into()],
@@ -547,7 +556,7 @@ fn ac_rail_11_errored_provider_shows_the_icon_alone() {
             input.usage[1] = usage(
                 Provider::Codex,
                 UsageReading::Error,
-                "Codex updates the next time Codex runs",
+                "Codex: updates the next time Codex runs",
             );
             let shot = open("s-usage-error", &input).driver.capture();
             assert!(shot.has_id("rail.usage.icon:codex"));
@@ -592,85 +601,6 @@ fn ac_rail_12_open_usage_trigger_is_a_plain_fill() {
 }
 
 #[test]
-fn ac_rail_13_tooltips_appear_on_hover() {
-    case(
-        "ac_rail_13_tooltips_appear_on_hover",
-        Some("AC-RAIL-13"),
-        "c3-main",
-        "interact",
-        || {
-            let mut opened = open("c3-main", &c3_main());
-            let mut widths = Vec::new();
-            for id in ["rail.env:native", "rail.env:wsl:Arch", "rail.config", "rail.search"] {
-                opened.driver.hover(id);
-                opened.driver.advance(Duration::from_millis(600));
-                let shot = opened.driver.capture();
-                assert!(shot.has_id("tooltip"), "no tooltip after hovering {id}");
-                let tip = shot.bounds_of("tooltip");
-                assert!(tip.w > 20.0 && tip.h > 10.0, "{id}: tooltip {tip:?}");
-                // #000 with a 1 px line_strong edge, text in fg.
-                let (dx, dy) = shot.device_point((tip.x + 0.5, tip.center().1));
-                assert_eq!(shot.pixel(dx, dy), token("line_strong"), "{id}: tooltip edge");
-                assert_ink(&shot, "tooltip", token("bg"), token("fg"));
-                widths.push(tip.w);
-            }
-            // `Windows` < `WSL · Arch (stopped)`; `Settings` < `Go to session  Ctrl+Shift+O`.
-            assert!(widths[0] < widths[1], "{widths:?}");
-            assert!(widths[2] < widths[3], "{widths:?}");
-        },
-    );
-}
-
-#[test]
-fn ac_rail_14_click_selects_the_environment() {
-    case(
-        "ac_rail_14_click_selects_the_environment",
-        Some("AC-RAIL-14"),
-        "c3-main",
-        "interact",
-        || {
-            let mut opened = open("c3-main", &c3_main());
-            opened.driver.click("rail.env:wsl:Arch");
-            assert_eq!(opened.take_events(), [RailAction::SelectEnv("wsl:Arch".into())]);
-            opened.driver.click("rail.env:native");
-            assert_eq!(opened.take_events(), [RailAction::SelectEnv("native".into())]);
-            // The root applies the selection; the fill and the ink follow.
-            let mut input = c3_main();
-            input.selected = Some("wsl:Arch".into());
-            opened.set_input(&input);
-            let shot = opened.driver.capture();
-            let fill = token("fill_selected");
-            shot.probe_px(fill_point(&shot, "rail.env:wsl:Arch"), fill);
-            assert_ink(&shot, "rail.env.icon:wsl:Arch", fill, token("faint"));
-            shot.probe_px(fill_point(&shot, "rail.env:wsl:Ubuntu"), token("bg"));
-            assert_ink(&shot, "rail.env.icon:wsl:Ubuntu", token("bg"), token("muted"));
-        },
-    );
-}
-
-#[test]
-fn ac_rail_15_search_and_settings_ask_for_their_palettes() {
-    case(
-        "ac_rail_15_search_and_settings_ask_for_their_palettes",
-        Some("AC-RAIL-15"),
-        "c3-main",
-        "interact",
-        || {
-            let mut opened = open("c3-main", &c3_main());
-            opened.driver.click("rail.config");
-            assert_eq!(opened.take_events(), [RailAction::OpenSettings]);
-            opened.driver.click("rail.search");
-            assert_eq!(opened.take_events(), [RailAction::OpenSearch]);
-            opened.driver.click("rail.usage:codex");
-            assert_eq!(opened.take_events(), [RailAction::OpenUsage(Provider::Codex)]);
-            // Escape in the palette returns focus here.
-            opened.focus(&Stop::Config);
-            assert_eq!(opened.focused(), Some(Stop::Config));
-        },
-    );
-}
-
-#[test]
 fn ac_rail_16_collapsed_panel_window_keeps_the_rail_bounds() {
     case(
         "ac_rail_16_collapsed_panel_window_keeps_the_rail_bounds",
@@ -707,9 +637,9 @@ fn ac_rail_16_collapsed_panel_window_keeps_the_rail_bounds() {
 }
 
 #[test]
-fn ac_rail_17_every_icon_draws_ink_from_the_icon_font() {
+fn ac_rail_17_every_env_icon_draws_its_own_ink() {
     case(
-        "ac_rail_17_every_icon_draws_ink_from_the_icon_font",
+        "ac_rail_17_every_env_icon_draws_its_own_ink",
         Some("AC-RAIL-17"),
         "c3-main",
         "probe",
@@ -718,6 +648,7 @@ fn ac_rail_17_every_icon_draws_ink_from_the_icon_font() {
             input.distros.push(Distro {
                 name: "Debian".into(),
                 state: EnvState::Connected,
+                guid: None,
             });
             input.order.clear();
             let shot = open("c3-main", &input).driver.capture();
@@ -757,6 +688,58 @@ fn ac_rail_17_every_icon_draws_ink_from_the_icon_font() {
     );
 }
 
+/// The env icons are SVG assets rasterized at the device scale (D28 as amended 2026-12-17): at `scale` each icon's
+/// outline blends into `bg` part-way (anti-aliased) where icon-font glyphs went pixelated on Windows; an aliased
+/// raster has no partial outline pixel at all. Every kind is drawn: native Windows, Ubuntu, Arch and another
+/// distro's Tux, all `muted` on `bg` (none selected).
+fn assert_env_icons_antialiased(scale: f32) {
+    let mut input = c3_main();
+    input.distros[1].state = EnvState::Connected;
+    input.distros.push(Distro {
+        name: "Debian".into(),
+        state: EnvState::Connected,
+        guid: None,
+    });
+    input.order.clear();
+    input.selected = None;
+    input.blocked.clear();
+    let (bg, ink) = (token("bg"), token("muted"));
+    let shot = open_sized("c3-main", &input, (640.0, 400.0), scale).driver.capture();
+    for env in ["native", "wsl:Ubuntu", "wsl:Arch", "wsl:Debian"] {
+        let id = format!("rail.env.icon:{env}");
+        let rect = shot.device_rect(shot.bounds_of(&id));
+        let (outline, partial) = crate::harness::probe::outline_coverage(shot.pixels(), rect, bg, ink);
+        assert!(outline >= 16, "@{scale}: {id}: {outline} outline pixels");
+        // The Windows logo's straight edges land on whole pixels in places; a third partial is far from none.
+        assert!(
+            partial * 3 >= outline,
+            "@{scale}: {id}: only {partial} of {outline} outline pixels are anti-aliased"
+        );
+    }
+}
+
+#[test]
+fn ac_rail_17_env_icons_are_antialiased_at_125_percent() {
+    case(
+        "ac_rail_17_env_icons_are_antialiased_at_125_percent",
+        Some("AC-RAIL-17"),
+        "c3-main",
+        "probe",
+        || assert_env_icons_antialiased(1.25),
+    );
+}
+
+#[test]
+fn ac_rail_17_env_icons_are_antialiased_at_150_percent() {
+    case(
+        "ac_rail_17_env_icons_are_antialiased_at_150_percent",
+        Some("AC-RAIL-17"),
+        "c3-main",
+        "probe",
+        || assert_env_icons_antialiased(1.5),
+    );
+}
+
 #[test]
 fn ac_rail_22_hidden_distro_has_no_button() {
     case(
@@ -771,6 +754,7 @@ fn ac_rail_22_hidden_distro_has_no_button() {
                 input.distros.push(Distro {
                     name: name.into(),
                     state: EnvState::Stopped,
+                    guid: None,
                 });
             }
             let shot = open("s-hidden-distro", &input).driver.capture();
@@ -828,148 +812,6 @@ fn rail_chrome_has_no_hue_beyond_badge_and_usage_values() {
                 ],
             );
             shot.no_accent_bar("rail.env:wsl:Ubuntu", token("fill_selected"));
-        },
-    );
-}
-
-#[test]
-fn rail_tab_visits_buttons_in_visual_order() {
-    case(
-        "rail_tab_visits_buttons_in_visual_order",
-        Some("AC-A11Y-04"),
-        "s-keyboard-walk",
-        "interact",
-        || {
-            let mut opened = open("s-keyboard-walk", &c3_main());
-            opened.driver.capture();
-            let mut visited = Vec::new();
-            for _ in 0..8 {
-                opened.tab(true);
-                visited.push(opened.focused().map(|s| s.element_id()).unwrap_or_default());
-            }
-            assert_eq!(
-                visited,
-                [
-                    "rail.env:native",
-                    "rail.env:wsl:Ubuntu",
-                    "rail.env:wsl:Arch",
-                    "rail.search",
-                    "rail.usage:claude",
-                    "rail.usage:codex",
-                    "rail.usage:copilot",
-                    "rail.config",
-                ]
-            );
-            opened.tab(false);
-            assert_eq!(opened.focused(), Some(Stop::Usage(Provider::Copilot)));
-        },
-    );
-}
-
-#[test]
-fn rail_arrow_keys_move_focus_and_show_a_one_pixel_ring() {
-    case(
-        "rail_arrow_keys_move_focus_and_show_a_one_pixel_ring",
-        Some("AC-A11Y-04"),
-        "s-keyboard-walk",
-        "interact, probe",
-        || {
-            let mut opened = open("s-keyboard-walk", &c3_main());
-            opened.driver.capture();
-            opened.focus(&Stop::Env("native".into()));
-            opened.driver.keys("down");
-            assert_eq!(opened.focused(), Some(Stop::Env("wsl:Ubuntu".into())));
-            opened.driver.keys("down down");
-            assert_eq!(opened.focused(), Some(Stop::Search));
-            opened.driver.keys("up");
-            assert_eq!(opened.focused(), Some(Stop::Env("wsl:Arch".into())));
-            opened.driver.keys("end");
-            assert_eq!(opened.focused(), Some(Stop::Config));
-            opened.driver.keys("down");
-            assert_eq!(opened.focused(), Some(Stop::Config), "no wrap at the bottom");
-            opened.driver.keys("home");
-            assert_eq!(opened.focused(), Some(Stop::Env("native".into())));
-            opened.driver.keys("up");
-            assert_eq!(opened.focused(), Some(Stop::Env("native".into())), "no wrap at the top");
-
-            // The ring is a 1 px inset `muted` outline on the focused button only.
-            let shot = opened.driver.capture();
-            let muted = token("muted");
-            let b = shot.bounds_of("rail.env:native");
-            for (x, y) in [
-                (b.x + 0.5, b.center().1),
-                (b.right() - 0.5, b.center().1),
-                (b.center().0, b.y + 0.5),
-            ] {
-                let (dx, dy) = shot.device_point((x, y));
-                assert_eq!(shot.pixel(dx, dy), muted, "ring pixel at ({x}, {y})");
-            }
-            // One ring: the pixel just inside it is the button's own bg, and no other button has an edge.
-            let (dx, dy) = shot.device_point((b.x + 1.5, b.center().1));
-            assert_eq!(shot.pixel(dx, dy), token("bg"));
-            let other = shot.bounds_of("rail.env:wsl:Arch");
-            let (dx, dy) = shot.device_point((other.x + 0.5, other.center().1));
-            assert_eq!(shot.pixel(dx, dy), token("bg"));
-
-            // A mouse click focuses but draws no ring (R3).
-            opened.driver.click("rail.env:wsl:Arch");
-            let shot = opened.driver.capture();
-            let other = shot.bounds_of("rail.env:wsl:Arch");
-            let (dx, dy) = shot.device_point((other.x + 0.5, other.center().1));
-            assert_ne!(shot.pixel(dx, dy), token("muted"), "no ring after a click");
-        },
-    );
-}
-
-#[test]
-fn rail_enter_space_and_brackets_act_once() {
-    case(
-        "rail_enter_space_and_brackets_act_once",
-        Some("AC-RAIL-14"),
-        "c3-main",
-        "interact",
-        || {
-            let mut opened = open("c3-main", &c3_main());
-            opened.driver.capture();
-            opened.focus(&Stop::Env("wsl:Arch".into()));
-            opened.driver.keys("enter");
-            assert_eq!(opened.take_events(), [RailAction::SelectEnv("wsl:Arch".into())]);
-            opened.focus(&Stop::Config);
-            opened.driver.keys("space");
-            assert_eq!(opened.take_events(), [RailAction::OpenSettings]);
-            opened.focus(&Stop::Search);
-            opened.driver.keys("enter");
-            assert_eq!(opened.take_events(), [RailAction::OpenSearch]);
-            // `[` and `]` select the neighbour of the selected environment (Ubuntu), wherever focus is.
-            opened.driver.keys("]");
-            assert_eq!(opened.take_events(), [RailAction::SelectEnv("wsl:Arch".into())]);
-            opened.driver.keys("[");
-            assert_eq!(opened.take_events(), [RailAction::SelectEnv("native".into())]);
-            opened.driver.keys("escape");
-            assert_eq!(opened.take_events(), [RailAction::Leave]);
-            // Modified chords are the global keymap's, not the rail's.
-            opened.driver.keys("ctrl-shift-]");
-            assert_eq!(opened.take_events(), []);
-        },
-    );
-}
-
-#[test]
-fn rail_hover_fills_an_unselected_button_only() {
-    case(
-        "rail_hover_fills_an_unselected_button_only",
-        Some("AC-RAIL-04"),
-        "c3-main",
-        "interact, probe",
-        || {
-            let mut opened = open("c3-main", &c3_main());
-            opened.driver.hover("rail.env:native");
-            let shot = opened.driver.capture();
-            shot.probe_px(fill_point(&shot, "rail.env:native"), token("fill_hover"));
-            opened.driver.hover("rail.env:wsl:Ubuntu");
-            let shot = opened.driver.capture();
-            shot.probe_px(fill_point(&shot, "rail.env:wsl:Ubuntu"), token("fill_selected"));
-            shot.probe_px(fill_point(&shot, "rail.env:native"), token("bg"));
         },
     );
 }

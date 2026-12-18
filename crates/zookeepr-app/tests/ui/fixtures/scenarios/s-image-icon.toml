@@ -1,0 +1,9 @@
+# docs/ui/FIXTURES.md `s-image-icon`: c3-main + `p_dotfiles` icon = image `fixtures/icons/split-16.png` (16×16; top
+# 8 rows `#e06c75`, bottom 8 rows `#61afef`), colour `sage`. FakeCore seeds glyph icons only; the image icon is the
+# test's step.
+id = "s-image-icon"
+available = "M2"
+base = "base-c3"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]

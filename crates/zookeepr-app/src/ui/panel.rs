@@ -7,8 +7,8 @@
 //! environment name in it follow the UI zoom, so the head stays level with the tab strip.
 
 use gpui::{
-    App, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement as _, SharedString,
-    Styled as _, Window, div, px,
+    App, CursorStyle, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    ParentElement as _, SharedString, Styled as _, Window, div, px,
 };
 
 use crate::{
@@ -100,4 +100,22 @@ pub fn resize_handle(
             .on_mouse_down(MouseButton::Left, on_press),
         "panel.resize",
     )
+}
+
+/// While a panel drag runs (the width or a section splitter), a layer over the whole window, above everything the
+/// root draws: the pointer keeps the drag's `cursor` wherever it goes, even past a clamp or in the first frame
+/// after a fast move, and what lies under it gets no hover, no cursor of its own and no mouse report (a terminal's
+/// mouse tracking). `on_move` and `on_up` receive the pointer's moves and the left release, as the drag needs.
+pub fn drag_layer(
+    cursor: CursorStyle,
+    on_move: impl Fn(&MouseMoveEvent, &mut Window, &mut App) + 'static,
+    on_up: impl Fn(&MouseUpEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    div()
+        .absolute()
+        .inset_0()
+        .occlude()
+        .cursor(cursor)
+        .on_mouse_move(on_move)
+        .on_mouse_up(MouseButton::Left, on_up)
 }

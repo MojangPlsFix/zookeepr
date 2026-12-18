@@ -28,7 +28,8 @@ struct Inner {
     err_at_op: Option<usize>,
     dead: bool,
     fault: Option<(FaultPoint, FaultKind)>,
-    /// Model a replace that is not atomic (Windows): the destination is removed, then the temp is moved in.
+    /// Model a replace that is not atomic: the destination is removed, then the temp is moved in (what a Windows
+    /// reader sees while a filesystem filter stalls the rename).
     non_atomic_replace: bool,
 }
 

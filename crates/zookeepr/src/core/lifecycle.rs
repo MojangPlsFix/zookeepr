@@ -7,6 +7,8 @@
 //! `clean_exit:true`. The final states are committed before the hang-up, so the exits the hang-up causes never
 //! overwrite them (the terminal layer ignores exits once admission is closed).
 
+use std::sync::{Mutex, PoisonError};
+
 use zookeepr_proto::frame::CloseReason;
 use zookeepr_proto::model::{TermState, TerminalRec};
 
@@ -37,14 +39,15 @@ pub fn hang_up_reason(kind: StopKind) -> CloseReason {
 }
 
 /// `(live terminals, pending)` of a record set: `running` records are live; `pending` and `backoff` are pending
-/// work. Both hold the daemon up and are what `core.stop`/`core.restart` report.
+/// work, and so are `lost` ones at the daemon start until the resume plan decided them. Both hold the daemon up and
+/// are what `core.stop`/`core.restart` report.
 pub fn load_of(records: &[TerminalRec]) -> (u32, u32) {
     let count = |want: fn(&TermState) -> bool| {
         u32::try_from(records.iter().filter(|rec| want(&rec.state)).count()).unwrap_or(u32::MAX)
     };
     (
         count(|state| *state == TermState::Running),
-        count(|state| matches!(state, TermState::Pending | TermState::Backoff)),
+        count(|state| matches!(state, TermState::Pending | TermState::Backoff | TermState::Lost)),
     )
 }
 
@@ -77,11 +80,74 @@ pub fn drain(io: &mut impl Drain, kind: StopKind) -> Vec<String> {
     errors
 }
 
+/// A signal whose target may not exist yet (AC-CORE-19): SIGTERM is watched from before start-up, but the server
+/// that drains exists only once start-up bound it. A signal that came first is kept and handed over by
+/// [`Deferred::arm`]; later ones go straight to the target. So a TERM at any point of a daemon's life is the same
+/// planned, resumable shutdown, never the default action that kills it.
+#[derive(Debug)]
+pub struct Deferred<T> {
+    state: Mutex<(Option<T>, bool)>,
+}
+
+impl<T> Default for Deferred<T> {
+    fn default() -> Self {
+        Deferred {
+            state: Mutex::new((None, false)),
+        }
+    }
+}
+
+impl<T> Deferred<T> {
+    /// The signal came: `deliver` hands it to the target, or it is kept for [`Deferred::arm`].
+    pub fn fire(&self, deliver: impl FnOnce(&T)) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        match &state.0 {
+            Some(target) => deliver(target),
+            None => state.1 = true,
+        }
+    }
+
+    /// The target exists: it takes a signal that came before (through `deliver`) and every later one.
+    pub fn arm(&self, target: T, deliver: impl FnOnce(&T)) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if std::mem::take(&mut state.1) {
+            deliver(&target);
+        }
+        state.0 = Some(target);
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
     use super::*;
 
     const KINDS: [StopKind; 4] = [StopKind::Stop, StopKind::Restart, StopKind::Signal, StopKind::Idle];
+
+    #[test]
+    fn a_signal_before_its_target_is_kept_and_delivered_once() {
+        // A TERM during start-up: kept, then delivered when the server exists.
+        let early = Deferred::default();
+        let got = Cell::new(Vec::new());
+        let push = |v: &u8| {
+            let mut all = got.take();
+            all.push(*v);
+            got.set(all);
+        };
+        early.fire(push);
+        assert_eq!(got.take(), Vec::<u8>::new(), "nothing to deliver to yet");
+        early.arm(7, push);
+        assert_eq!(got.take(), [7], "delivered at arm");
+        early.fire(push);
+        assert_eq!(got.take(), [7], "later ones go straight to the target");
+        // No signal before the target: arming delivers nothing.
+        let quiet = Deferred::default();
+        quiet.arm(3, push);
+        assert_eq!(got.take(), Vec::<u8>::new());
+        quiet.fire(push);
+        assert_eq!(got.take(), [3]);
+    }
 
     fn stopped(reason: &str) -> TermState {
         TermState::Stopped {
@@ -157,6 +223,7 @@ mod tests {
             created_by: Creator::App,
             pid_start: None,
             retry: None,
+            session_ambiguous: false,
         };
         let records = [
             rec(TermState::Running),
@@ -167,7 +234,7 @@ mod tests {
             rec(TermState::Exited { code: Some(0) }),
             rec(stopped("user")),
         ];
-        assert_eq!(load_of(&records), (2, 2));
+        assert_eq!(load_of(&records), (2, 3));
         assert_eq!(load_of(&[]), (0, 0));
     }
 

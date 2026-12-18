@@ -1,0 +1,777 @@
+# Nightly int and e2e tier (ROADMAP M2.B1; testing/E2E.md §5.1, §5.4, §5.6; PLAN §CI matrix "Nightly E2E workflow"; D18b).
+# `build-linux` and `build-windows` build the test bundles once (ci/nextest-archive.sh, as ci.yml's `linux`/`windows`);
+# every test job unpacks one and runs a recipe through ci/nightly-run.sh, which leaves the quarantined tests out
+# (crates/zookeepr-testkit/QUARANTINE.toml, filterset from `plan`), runs them in a separate non-gating step, and keeps
+# each run's JUnit report (nextest profile `ci`) for `report`, which merges them into e2e-report.md (job summary and
+# artifact). `git-matrix` runs INT-06 and the daemon's real-git suites and journeys under every git of
+# ci/images/git/Dockerfile plus the distro's; `shell-matrix` runs INT-07 under the distro shells, the pinned latest ones
+# (ci/images/linux/Dockerfile.latest) and the Windows runner's. `just ci-lint` guards this file's shape (rule
+# `e2e-nightly-shape`, ci/ci_lint_nightly.py); the toolchain pins mirror ci.yml's and the justfile's.
+# Later milestones add their journeys to the same jobs; `e2e-wsl` (self-hosted runner) arrives with M3.B2.
+name: e2e-nightly
+
+on:
+  schedule:
+    - cron: "30 2 * * *"
+  workflow_dispatch:
+    inputs:
+      keep:
+        description: Upload the e2e artefacts of passing runs too (ZOOKEEPR_TEST_KEEP_ARTIFACTS=1)
+        type: boolean
+        default: false
+
+concurrency:
+  group: e2e-nightly-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # GitHub's Windows runners run elevated; the daemon refuses that (M5.D2, D45) unless allowed.
+  ZOOKEEPR_ALLOW_ELEVATED: "1"
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  ZIG_VERSION: "0.17.1"
+  ZIG_SHA256: 3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
+  GHOSTTY_VT_VERSION: "1.1.0"
+  # The JUnit report of every run (.config/nextest.toml profile `ci`).
+  NEXTEST_PROFILE: ci
+  ZOOKEEPR_TEST_KEEP_ARTIFACTS: ${{ inputs.keep && '1' || '' }}
+
+# Container jobs default to `sh`; every step script here is bash.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # The quarantine filterset every test job splits its runs with.
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      quarantine: ${{ steps.q.outputs.quarantine }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: quarantine filterset
+        id: q
+        run: |
+          set -euo pipefail
+          q=$(python3 ci/quarantine.py expr)
+          echo "quarantined: ${q:-none}"
+          echo "quarantine=$q" >> "$GITHUB_OUTPUT"
+
+  build-linux:
+    runs-on: ubuntu-24.04
+    container: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
+    timeout-minutes: 60
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_DEV_STRIP: debuginfo
+    steps:
+      - name: bootstrap
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git xz-utils unzip
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-linux-deps
+      - uses: ./.github/actions/setup-zig
+        with:
+          version: ${{ env.ZIG_VERSION }}
+          sha256: ${{ env.ZIG_SHA256 }}
+      - uses: ./.github/actions/setup-rust
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: just@1.59.0,cargo-nextest@0.9.152
+      # ci.yml's `linux` key: the nightly reuses its warm cache.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: linux-glibc2.35-zig-${{ env.ZIG_VERSION }}-ghostty-${{ env.GHOSTTY_VT_VERSION }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: fetch
+        run: just fetch
+      - name: e2e-build
+        run: just e2e-build
+      - name: nextest archive
+        run: ci/nextest-archive.sh test-bins
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-bins-linux
+          path: test-bins
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+  build-windows:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_DEV_STRIP: debuginfo
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-rust
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: just@1.59.0,cargo-nextest@0.9.152
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: windows-msvc-ghostty-${{ env.GHOSTTY_VT_VERSION }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: fetch
+        run: just fetch
+      - name: e2e-build
+        run: just e2e-build
+      - name: nextest archive
+        run: ci/nextest-archive.sh test-bins
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-bins-windows
+          path: test-bins
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+  int-linux-full:
+    needs: [plan, build-linux]
+    runs-on: ubuntu-24.04
+    container: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    env:
+      ZOOKEEPR_TEST_SCALE: nightly
+      ZOOKEEPR_QUARANTINE: ${{ needs.plan.outputs.quarantine }}
+    steps:
+      - name: bootstrap
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git sudo xz-utils unzip
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: image packages
+        timeout-minutes: 10
+        run: ci/provision-linux.sh --runtime
+      - uses: ./.github/actions/setup-rust
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: just@1.59.0,cargo-nextest@0.9.152
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: test-bins-linux
+          path: test-bins
+      - name: int shard ${{ matrix.shard }}/4 (nightly scale)
+        run: ci/as-user.sh zk ci/nightly-run.sh int-linux-full-${{ matrix.shard }} test-int --partition "hash:${{ matrix.shard }}/4"
+      - name: quarantined (non-gating)
+        if: always()
+        run: ci/as-user.sh zk ci/nightly-run.sh --quarantined int-linux-full-${{ matrix.shard }} test-int --partition "hash:${{ matrix.shard }}/4"
+      - name: upload junit
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-int-linux-full-${{ matrix.shard }}
+          path: junit
+          retention-days: 30
+          if-no-files-found: ignore
+      - name: upload artefacts
+        if: failure() || inputs.keep
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-artifacts-int-linux-full-${{ matrix.shard }}
+          path: target/e2e-artifacts
+          retention-days: 14
+          if-no-files-found: ignore
+
+  e2e-linux-full:
+    needs: [plan, build-linux]
+    runs-on: ubuntu-24.04
+    container: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    env:
+      ZOOKEEPR_TEST_SCALE: nightly
+      ZOOKEEPR_QUARANTINE: ${{ needs.plan.outputs.quarantine }}
+    steps:
+      - name: bootstrap
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git sudo xz-utils unzip
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: image packages
+        timeout-minutes: 10
+        run: ci/provision-linux.sh --runtime
+      - uses: ./.github/actions/setup-rust
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: just@1.59.0,cargo-nextest@0.9.152
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: test-bins-linux
+          path: test-bins
+      - name: e2e full tier shard ${{ matrix.shard }}/4 (nightly scale)
+        run: ci/as-user.sh zk ci/nightly-run.sh e2e-linux-full-${{ matrix.shard }} e2e --tier full --partition "hash:${{ matrix.shard }}/4"
+      - name: quarantined (non-gating)
+        if: always()
+        run: ci/as-user.sh zk ci/nightly-run.sh --quarantined e2e-linux-full-${{ matrix.shard }} e2e --tier full --partition "hash:${{ matrix.shard }}/4"
+      - name: upload junit
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-e2e-linux-full-${{ matrix.shard }}
+          path: junit
+          retention-days: 30
+          if-no-files-found: ignore
+      - name: upload artefacts
+        if: failure() || inputs.keep
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-artifacts-e2e-linux-full-${{ matrix.shard }}
+          path: target/e2e-artifacts
+          retention-days: 14
+          if-no-files-found: ignore
+
+  # The fast tier under 5 seeds (E2E.md §5.6): `report` names every test that fails on some seeds and passes on
+  # others, and on `main` opens or updates its `flaky` issue.
+  flake-hunt:
+    needs: [plan, build-linux]
+    runs-on: ubuntu-24.04
+    container: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [1, 2, 3, 4, 5]
+    env:
+      ZOOKEEPR_QUARANTINE: ${{ needs.plan.outputs.quarantine }}
+    steps:
+      - name: bootstrap
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git sudo xz-utils unzip
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: image packages
+        timeout-minutes: 10
+        run: ci/provision-linux.sh --runtime
+      - uses: ./.github/actions/setup-rust
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: just@1.59.0,cargo-nextest@0.9.152
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: test-bins-linux
+          path: test-bins
+      - name: e2e fast tier, seed ${{ matrix.seed }}
+        run: ci/as-user.sh zk ci/nightly-run.sh flake-hunt-${{ matrix.seed }} e2e --tier fast --seed ${{ matrix.seed }}
+      - name: quarantined (non-gating)
+        if: always()
+        run: ci/as-user.sh zk ci/nightly-run.sh --quarantined flake-hunt-${{ matrix.seed }} e2e --tier fast --seed ${{ matrix.seed }}
+      - name: upload junit
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-flake-hunt-${{ matrix.seed }}
+          path: junit
+          retention-days: 30
+          if-no-files-found: ignore
+      - name: upload artefacts
+        if: failure() || inputs.keep
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-artifacts-flake-hunt-${{ matrix.seed }}
+          path: target/e2e-artifacts
+          retention-days: 14
+          if-no-files-found: ignore
+
+  # A real user systemd manager (linger for the runner user), no container: AC-CORE-25 (`launch_systemd`) must run, not
+  # skip (ZOOKEEPR_REQUIRE_SYSTEMD=1). The bundle was built in the container at /__w/<repo>/<repo>; the test binaries'
+  # baked CARGO_BIN_EXE paths point there, so that path is linked to this checkout.
+  systemd-linux:
+    needs: [plan, build-linux]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      ZOOKEEPR_REQUIRE_SYSTEMD: "1"
+      ZOOKEEPR_QUARANTINE: ${{ needs.plan.outputs.quarantine }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-rust
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: just@1.59.0,cargo-nextest@0.9.152
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: test-bins-linux
+          path: test-bins
+      - name: runtime packages and the container's workspace path
+        env:
+          DEBIAN_FRONTEND: noninteractive
+          REPO: ${{ github.event.repository.name }}
+        run: |
+          set -euo pipefail
+          packages=$(sed 's/#.*//' ci/runtime-packages.txt | tr -s ' \t\n' ' ')
+          # shellcheck disable=SC2086
+          sudo apt-get install -y --no-install-recommends $packages dbus-user-session
+          sudo mkdir -p "/__w/$REPO"
+          sudo ln -sfn "$GITHUB_WORKSPACE" "/__w/$REPO/$REPO"
+      - name: user systemd manager (linger)
+        run: |
+          set -euo pipefail
+          sudo loginctl enable-linger "$USER"
+          runtime=/run/user/$(id -u)
+          for _ in $(seq 1 100); do [[ -S $runtime/systemd/private ]] && break; sleep 0.1; done
+          [[ -S $runtime/systemd/private ]] || { echo "systemd-linux: no user manager at $runtime" >&2; exit 1; }
+          echo "XDG_RUNTIME_DIR=$runtime" >> "$GITHUB_ENV"
+          XDG_RUNTIME_DIR=$runtime systemctl --user is-system-running || true
+      - name: systemd group
+        run: ci/nightly-run.sh --filter 'binary(=launch_systemd)' systemd-linux test-int
+      - name: quarantined (non-gating)
+        if: always()
+        run: ci/nightly-run.sh --quarantined --filter 'binary(=launch_systemd)' systemd-linux test-int
+      - name: upload junit
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-systemd-linux
+          path: junit
+          retention-days: 30
+          if-no-files-found: ignore
+      - name: upload artefacts
+        if: failure() || inputs.keep
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-artifacts-systemd-linux
+          path: target/e2e-artifacts
+          retention-days: 14
+          if-no-files-found: ignore
+
+  # The PR int and e2e sets with no network at all (ci/offline-run.sh: a fresh network namespace, loopback only).
+  offline-guard:
+    needs: [plan, build-linux]
+    runs-on: ubuntu-24.04
+    container:
+      image: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
+      options: --cap-add SYS_ADMIN --cap-add NET_ADMIN --security-opt seccomp=unconfined --security-opt apparmor=unconfined
+    timeout-minutes: 60
+    env:
+      ZOOKEEPR_QUARANTINE: ${{ needs.plan.outputs.quarantine }}
+    steps:
+      - name: bootstrap
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git sudo xz-utils unzip
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: image packages
+        timeout-minutes: 10
+        run: ci/provision-linux.sh --runtime
+      - uses: ./.github/actions/setup-rust
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: just@1.59.0,cargo-nextest@0.9.152
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: test-bins-linux
+          path: test-bins
+      - name: int, offline
+        run: ci/offline-run.sh offline-int test-int
+      - name: e2e fast tier, offline
+        if: success() || failure()
+        run: ci/offline-run.sh offline-e2e e2e --tier fast
+      - name: quarantined (non-gating)
+        if: always()
+        run: |
+          ci/offline-run.sh --quarantined offline-int test-int
+          ci/offline-run.sh --quarantined offline-e2e e2e --tier fast
+      - name: upload junit
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-offline-guard
+          path: junit
+          retention-days: 30
+          if-no-files-found: ignore
+      - name: upload artefacts
+        if: failure() || inputs.keep
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-artifacts-offline-guard
+          path: target/e2e-artifacts
+          retention-days: 14
+          if-no-files-found: ignore
+
+  # Git from the kernel.org tarball (ci/images/git/Dockerfile, SHA-256 pinned), one per pinned version.
+  git-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        git: [2.31.8, 2.36.6, latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: build git ${{ matrix.git }}
+        run: |
+          set -euo pipefail
+          docker build -f ci/images/git/Dockerfile --build-arg GIT_VERSION=${{ matrix.git }} --target dist \
+            --output type=local,dest=git-dist ci/images/git
+          tar -C git-dist -cf git-${{ matrix.git }}.tar opt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: git-${{ matrix.git }}
+          path: git-${{ matrix.git }}.tar
+          retention-days: 1
+          if-no-files-found: error
+
+  # INT-06 under every git (E2E.md §4.1): the porcelain fixtures recorded with that git and parsed
+  # (`just git-fixtures-check`, which catches upstream format drift), the daemon's real-git suites, and the journeys that
+  # drive real repositories; at 2.31.8 this proves the product uses no newer git feature.
+  git-matrix:
+    needs: [plan, build-linux, git-build]
+    # A version whose git-build leg failed fails at its download; the other versions still run.
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.build-linux.result == 'success' }}
+    runs-on: ubuntu-24.04
+    container: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        git: [2.31.8, 2.36.6, distro, latest]
+    env:
+      ZOOKEEPR_QUARANTINE: ${{ needs.plan.outputs.quarantine }}
+      GIT_SUITES: binary(/^(git_status|git_refresh|git_refresh_e2e|worktree_create|worktree_remove|cli_worktree|projects_git|projects_folder|project_metadata|project_order|no_fs_watchers|repo_inertness)$/)
+    steps:
+      - name: bootstrap
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git sudo xz-utils unzip
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: image packages
+        timeout-minutes: 10
+        run: ci/provision-linux.sh --runtime
+      - uses: ./.github/actions/setup-rust
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: just@1.59.0,cargo-nextest@0.9.152
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: test-bins-linux
+          path: test-bins
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: matrix.git != 'distro'
+        with:
+          name: git-${{ matrix.git }}
+      # The only git: the testkit gives the daemons PATH=/usr/bin:/bin, so the distro's goes and /usr/bin/git is this one.
+      - name: git ${{ matrix.git }} replaces the distro's
+        if: matrix.git != 'distro'
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          set -euo pipefail
+          tar -C / -xf git-${{ matrix.git }}.tar
+          apt-get purge -y git
+          ln -s /opt/git/bin/git /usr/bin/git
+          echo /opt/git/bin >> "$GITHUB_PATH"
+      - name: git version
+        run: |
+          set -euo pipefail
+          command -v git
+          git --version
+          [[ $(/usr/bin/git --version) == "$(git --version)" ]]
+          if [[ ${{ matrix.git }} =~ ^[0-9] ]]; then git --version | grep -qx "git version ${{ matrix.git }}"; fi
+          # Before 2.32 git ignores the fixtures' GIT_CONFIG_GLOBAL: their config goes to zk's ~/.gitconfig instead.
+          v=$(git --version | awk '{print $3}')
+          if [[ $(printf '%s\n2.32\n' "$v" | sort -V | head -n 1) != 2.32 ]]; then
+            install -o zk -g zk -m 644 ci/images/git/gitconfig /home/zk/.gitconfig
+          fi
+      - name: git-fixtures-check
+        run: ci/as-user.sh zk ci/nightly-run.sh git-fixtures-${{ matrix.git }} git-fixtures-check
+      - name: real-git suites
+        if: success() || failure()
+        run: ci/as-user.sh zk ci/nightly-run.sh --filter "$GIT_SUITES" git-int-${{ matrix.git }} test-int
+      - name: real-git journeys
+        if: success() || failure()
+        run: ci/as-user.sh zk ci/nightly-run.sh git-e2e-${{ matrix.git }} e2e E2E-01 E2E-07 E2E-08 E2E-09
+      - name: quarantined (non-gating)
+        if: always()
+        run: |
+          ci/as-user.sh zk ci/nightly-run.sh --quarantined --filter "$GIT_SUITES" git-int-${{ matrix.git }} test-int
+          ci/as-user.sh zk ci/nightly-run.sh --quarantined git-e2e-${{ matrix.git }} e2e E2E-01 E2E-07 E2E-08 E2E-09
+      - name: upload junit
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-git-matrix-${{ matrix.git }}
+          path: junit
+          retention-days: 30
+          if-no-files-found: ignore
+      - name: upload artefacts
+        if: failure() || inputs.keep
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-artifacts-git-matrix-${{ matrix.git }}
+          path: target/e2e-artifacts
+          retention-days: 14
+          if-no-files-found: ignore
+
+  # The pinned latest bash, zsh, fish and pwsh (ci/images/linux/Dockerfile.latest, SHA-256 pinned).
+  shell-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: build the latest shells
+        run: |
+          set -euo pipefail
+          docker build -f ci/images/linux/Dockerfile.latest --target dist --output type=local,dest=shells-dist ci/images/linux
+          tar -C shells-dist -cf shells-latest.tar opt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: shells-latest
+          path: shells-latest.tar
+          retention-days: 1
+          if-no-files-found: error
+
+  # INT-07 (E2E.md §4.1): the distro shells (bash 5.1, zsh 5.8, fish 3.3), the pinned latest ones, and the Windows
+  # runner's pwsh 7, Windows PowerShell 5.1 and cmd.
+  shell-matrix:
+    needs: [plan, build-linux, build-windows, shell-build]
+    # A set whose bundle or shells failed to build fails at its download; the other sets still run.
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        set: [linux-distro, linux-latest, windows]
+        include:
+          - set: linux-distro
+            os: ubuntu-24.04
+            container: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
+            bins: test-bins-linux
+          - set: linux-latest
+            os: ubuntu-24.04
+            container: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
+            bins: test-bins-linux
+          - set: windows
+            os: windows-2025
+            container: ""
+            bins: test-bins-windows
+    env:
+      ZOOKEEPR_QUARANTINE: ${{ needs.plan.outputs.quarantine }}
+    steps:
+      - name: bootstrap
+        if: runner.os == 'Linux'
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git sudo xz-utils unzip
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: image packages
+        if: runner.os == 'Linux'
+        timeout-minutes: 10
+        run: ci/provision-linux.sh --runtime
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: matrix.set == 'linux-latest'
+        with:
+          name: shells-latest
+      - name: latest shells first on PATH
+        if: matrix.set == 'linux-latest'
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          set -euo pipefail
+          apt-get install -y --no-install-recommends libicu70
+          tar -C / -xf shells-latest.tar
+          echo /opt/shells/bin >> "$GITHUB_PATH"
+      - uses: ./.github/actions/setup-rust
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: just@1.59.0,cargo-nextest@0.9.152
+      # The Windows test binaries load ghostty-vt.dll from third_party/.
+      - name: fetch
+        if: runner.os == 'Windows'
+        run: just fetch
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ matrix.bins }}
+          path: test-bins
+      - name: shells
+        run: |
+          for s in bash zsh fish pwsh powershell cmd; do
+            if p=$(command -v "$s"); then echo "$s: $p"; else echo "$s: not installed"; fi
+          done
+      - name: INT-07 (${{ matrix.set }})
+        run: ci/as-user.sh zk ci/nightly-run.sh shell-${{ matrix.set }} test-int INT-07
+      - name: quarantined (non-gating)
+        if: always()
+        run: ci/as-user.sh zk ci/nightly-run.sh --quarantined shell-${{ matrix.set }} test-int INT-07
+      - name: upload junit
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-shell-matrix-${{ matrix.set }}
+          path: junit
+          retention-days: 30
+          if-no-files-found: ignore
+      - name: upload artefacts
+        if: failure() || inputs.keep
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-artifacts-shell-matrix-${{ matrix.set }}
+          path: target/e2e-artifacts
+          retention-days: 14
+          if-no-files-found: ignore
+
+  int-windows-full:
+    needs: [plan, build-windows]
+    runs-on: windows-2025
+    timeout-minutes: 60
+    env:
+      ZOOKEEPR_TEST_SCALE: nightly
+      ZOOKEEPR_QUARANTINE: ${{ needs.plan.outputs.quarantine }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-rust
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: just@1.59.0,cargo-nextest@0.9.152
+      # The test binaries load ghostty-vt.dll from third_party/.
+      - name: fetch
+        run: just fetch
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: test-bins-windows
+          path: test-bins
+      - name: int (nightly scale)
+        run: ci/nightly-run.sh int-windows-full test-int
+      - name: quarantined (non-gating)
+        if: always()
+        run: ci/nightly-run.sh --quarantined int-windows-full test-int
+      - name: upload junit
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-int-windows-full
+          path: junit
+          retention-days: 30
+          if-no-files-found: ignore
+      - name: upload artefacts
+        if: failure() || inputs.keep
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-artifacts-int-windows-full
+          path: target/e2e-artifacts
+          retention-days: 14
+          if-no-files-found: ignore
+
+  # Every journey with a Windows column, E2E-13 complete (its `_full` parts).
+  e2e-windows-full:
+    needs: [plan, build-windows]
+    runs-on: windows-2025
+    timeout-minutes: 60
+    env:
+      ZOOKEEPR_TEST_SCALE: nightly
+      ZOOKEEPR_QUARANTINE: ${{ needs.plan.outputs.quarantine }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-rust
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: just@1.59.0,cargo-nextest@0.9.152
+      # The test binaries load ghostty-vt.dll from third_party/.
+      - name: fetch
+        run: just fetch
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: test-bins-windows
+          path: test-bins
+      - name: e2e full tier (nightly scale)
+        run: ci/nightly-run.sh e2e-windows-full e2e --tier full
+      - name: quarantined (non-gating)
+        if: always()
+        run: ci/nightly-run.sh --quarantined e2e-windows-full e2e --tier full
+      - name: upload junit
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-e2e-windows-full
+          path: junit
+          retention-days: 30
+          if-no-files-found: ignore
+      - name: upload artefacts
+        if: failure() || inputs.keep
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-artifacts-e2e-windows-full
+          path: target/e2e-artifacts
+          retention-days: 14
+          if-no-files-found: ignore
+
+  report:
+    needs: [plan, build-linux, build-windows, int-linux-full, e2e-linux-full, flake-hunt, systemd-linux, offline-guard, git-build, git-matrix, shell-build, shell-matrix, int-windows-full, e2e-windows-full]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: junit-*
+          path: junit-all
+      - name: e2e-report.md
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          mkdir -p junit-all
+          python3 ci/e2e-report.py --selftest
+          python3 ci/e2e-report.py report junit-all report
+      - name: job summary
+        if: always()
+        run: |
+          if [[ -f report/e2e-report.md ]]; then cat report/e2e-report.md >>"$GITHUB_STEP_SUMMARY"; fi
+      - name: upload e2e-report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-report
+          path: report
+          retention-days: 90
+          if-no-files-found: ignore
+      - name: flaky issues
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 ci/e2e-report.py issues report
+      - name: every job succeeded
+        if: always()
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          jq -r 'to_entries[] | "\(.key)\t\(.value.result)"' <<<"$NEEDS" | column -t
+          bad=$(jq -r 'to_entries[] | select(.value.result != "success") | .key' <<<"$NEEDS")
+          if [[ -n $bad ]]; then
+            echo "e2e-nightly: not green: $(tr '\n' ' ' <<<"$bad")" >&2
+            exit 1
+          fi

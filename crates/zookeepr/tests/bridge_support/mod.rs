@@ -260,6 +260,13 @@ impl App {
 
     /// A terminal running `sh -c script` in the home's work dir.
     pub fn terminal(&mut self, home: &Home, script: &str) -> Value {
+        // A terminal belongs to a project (2026-12-14); adding the work dir again changes nothing.
+        let work = home.work();
+        let added = home
+            .command(&["project", "add", "--folder", work.to_str().expect("UTF-8")])
+            .output()
+            .expect("project add");
+        assert!(added.status.success(), "{}", String::from_utf8_lossy(&added.stdout));
         self.ok("terminal.new", json!({"argv":["sh","-c",script],"cwd":home.work()}))["id"].clone()
     }
 

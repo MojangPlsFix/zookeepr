@@ -2,9 +2,10 @@
 //! connect sequence, requests and their replies, the event stream, and the attach streams of its tabs.
 //!
 //! Connect sequence (AC-PROTO-41): `hello` (role `app`); after `welcome`: `core.settings`, `display.set`, then
-//! `events.subscribe`; after the snapshot: `terminal.list`, `project.list`, and the visible tab is attached again
-//! (full resync). The attach plan (`vm/attach_plan.rs`) decides what is attached; this file sends it. GPUI-free:
-//! the root view turns [`Update`]s into views.
+//! `events.subscribe`; after the snapshot: `terminal.list`, `project.list` then `worktree.list`, and the visible
+//! tab is attached again (full resync). Projects and worktrees then follow the `upsert`/`remove` events. The attach
+//! plan (`vm/attach_plan.rs`) decides what is attached; this file sends it. GPUI-free: the root view turns
+//! [`Update`]s into views.
 
 use std::collections::HashMap;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
@@ -12,19 +13,30 @@ use std::thread;
 use std::time::Duration;
 
 use serde_json::{Value, json};
+use zookeepr_proto::agent::{AGENT_SPAWN, AgentSpawn};
+use zookeepr_proto::error::ErrorCode;
 use zookeepr_proto::frame::CloseReason;
-use zookeepr_proto::handshake::{Persistence, Role, Welcome};
-use zookeepr_proto::mgmt::{CORE_RESTART, CORE_STOP};
+use zookeepr_proto::handshake::{Role, Welcome};
+use zookeepr_proto::ids::TerminalId;
+use zookeepr_proto::mgmt::{CORE_RESTART, CORE_STATUS, CORE_STOP};
+use zookeepr_proto::model::{ProjectView, StatusView, Worktree};
 use zookeepr_proto::msg::{
-    APP_VIEW, Activate, CORE_SETTINGS, DISPLAY_SET, DaemonMsg, Display, EventBody, FocusRequested, RecordKind, Reply,
-    Rgb, Settings, TERMINAL_ATTACH, TERMINAL_CLOSE, TERMINAL_LIST, TERMINAL_NEW, TerminalInfo,
+    APP_VIEW, Activate, CORE_RESUME_ALL, CORE_SETTINGS, DISPLAY_SET, Display, FocusRequested, Rgb, Settings,
+    TERMINAL_ATTACH, TERMINAL_CLOSE, TERMINAL_LIST, TERMINAL_NEW, TERMINAL_RESUME, TerminalInfo,
 };
+use zookeepr_proto::notify::{Attention, Notify};
+use zookeepr_proto::skill::{SKILL_INSTALL, SKILL_REMOVE, SKILL_STATUS, SkillParams, SkillStatus, SkillTarget};
+use zookeepr_proto::usage::USAGE_REFRESH;
+use zookeepr_proto::worktree::{Branches, WorktreeRemoved};
 
 use super::{Inbox, Incoming, Item, Launch, Link, StreamFrame, THREAD_STACK, Wire};
 use crate::vm::attach_plan::AttachPlan;
-use crate::vm::close::StopResult;
+use crate::vm::close::{Action, StopResult};
 use crate::vm::conn_state::{ConnState, EnvView};
-use crate::vm::projects::ProjectRow;
+use crate::vm::remove::RemoveWorktree;
+use crate::vm::status_pace::StatusPacer;
+use crate::vm::upgrade::Upgrade;
+use crate::vm::usage::UsageStore;
 
 /// `events.subscribe`.
 pub const EVENTS_SUBSCRIBE: &str = "events.subscribe";
@@ -32,6 +44,22 @@ pub const EVENTS_SUBSCRIBE: &str = "events.subscribe";
 pub const PROJECT_LIST: &str = "project.list";
 /// `project.add`.
 pub const PROJECT_ADD: &str = "project.add";
+/// `worktree.list`.
+pub const WORKTREE_LIST: &str = "worktree.list";
+/// `project.update`, `worktree.update`.
+pub const PROJECT_UPDATE: &str = "project.update";
+pub const WORKTREE_UPDATE: &str = "worktree.update";
+/// `fs.complete`.
+pub const FS_COMPLETE: &str = "fs.complete";
+/// `worktree.create`.
+pub const WORKTREE_CREATE: &str = "worktree.create";
+/// `project.remove`.
+pub const PROJECT_REMOVE: &str = "project.remove";
+/// `worktree.hide`.
+pub const WORKTREE_HIDE: &str = "worktree.hide";
+
+mod incoming;
+mod projects;
 
 /// What an environment is and how to reach it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,18 +72,53 @@ pub struct EnvSpec {
     pub launch: Option<Launch>,
 }
 
+/// Where `agent.spawn` starts an agent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place<'a> {
+    /// A worktree the core lists, by id.
+    Worktree(&'a str),
+    /// A directory outside every worktree.
+    Cwd(&'a str),
+}
+
 /// What a sent request is waiting for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Pending {
+    /// The guarded `core.restart {if_idle:true}` of a core of another build (D11).
+    RestartIfIdle,
     Subscribe,
     TerminalList,
     ProjectList,
-    TerminalNew,
+    /// Every project's worktrees (`project` none), or one project's.
+    WorktreeList {
+        project: Option<String>,
+    },
+    /// `terminal.new`, answered as [`Update::TerminalCreated`] or [`Update::TerminalNewFailed`] for `request`.
+    TerminalNew {
+        request: u64,
+    },
+    /// `agent.spawn`, answered like `terminal.new` for `request`.
+    AgentSpawn {
+        request: u64,
+    },
+    /// `terminal.attach` of `terminal`, sent as request `request`.
     Attach {
         terminal: String,
+        request: u64,
     },
     ProjectAdd {
         path: String,
+        /// Sent with `folder:true` (after the core found no repository).
+        folder: bool,
+    },
+    /// `worktree.branches {project}` of the new-worktree step.
+    Branches {
+        project: String,
+    },
+    /// `fs.complete {prefix: routed}` of the add-project step's `typed` text.
+    FsComplete {
+        typed: String,
+        routed: String,
     },
     /// `terminal.list` read before closing `terminal`, for its foreground program.
     CloseCheck {
@@ -63,8 +126,55 @@ enum Pending {
     },
     /// `core.stop` of "Quit and stop all terminals".
     Stop,
+    /// `worktree.create` of the new-worktree step (a long operation).
+    WorktreeCreate {
+        branch: String,
+    },
+    /// `worktree.remove` (a long operation).
+    WorktreeRemove(RemoveWorktree),
+    /// `project.remove` of project `name`.
+    ProjectRemove {
+        name: String,
+    },
+    /// `terminal.list` read before hiding or deleting a worktree (an unconfirmed `HideWorktree` or
+    /// `RemoveWorktree`), for the programs and agents in its tabs.
+    RemovalCheck(Action),
+    /// `worktree.hide {id, hidden}` of worktree `name`.
+    Hide {
+        name: String,
+        hidden: bool,
+    },
+    /// `core.status`, read for the harnesses on PATH (the new-tab chooser).
+    CoreStatus,
+    /// `core.resume_all`: its terminals come back as they are listed again.
+    ResumeAll,
+    /// `skill.*` of the Agent skills page, answered as [`Update::Skill`].
+    Skill(SkillCall),
+    /// `usage.refresh {}` (a long operation), answered as [`Update::Usage`].
+    UsageRefresh,
     /// The result is not used; an error is reported.
     Fire,
+}
+
+/// A `skill.*` request of the Agent skills page (D47).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SkillCall {
+    /// `skill.status {}`.
+    Status,
+    /// `skill.install {target}`: Install and Update.
+    Install(SkillTarget),
+    /// `skill.remove {target}`.
+    Remove(SkillTarget),
+}
+
+impl SkillCall {
+    /// The target a write names; none for a status read.
+    pub const fn target(self) -> Option<SkillTarget> {
+        match self {
+            SkillCall::Status => None,
+            SkillCall::Install(target) | SkillCall::Remove(target) => Some(target),
+        }
+    }
 }
 
 /// What changed, for the root view.
@@ -72,14 +182,48 @@ enum Pending {
 pub enum Update {
     /// The phase, banner or persistence marker may have changed.
     Phase,
+    /// The harnesses on PATH were read again (`core.status`).
+    Harnesses,
+    /// The usage readings changed, or a `usage.refresh` was answered ([`EnvConn::usage`]).
+    Usage,
     /// Subscribed on a new connection: push `app.view` and attach the visible tab again.
     Subscribed,
     Terminals,
+    /// A terminal's status was held to pace its glyph (AC-STAT-13): call [`EnvConn::release_statuses`] at this
+    /// time (ms on the clock `on_item` runs on).
+    StatusDue(u64),
+    /// A listed terminal that was not running runs again under its id: its old streams are gone, so the visible
+    /// tab has to attach it afresh.
+    Relaunched(String),
     Projects,
-    TerminalCreated(String),
+    /// `terminal.new` `request` created `terminal`.
+    TerminalCreated {
+        request: u64,
+        terminal: String,
+    },
+    /// `terminal.new` `request` created nothing.
+    TerminalNewFailed {
+        request: u64,
+        message: String,
+    },
     ProjectAdded(String),
     ProjectAddFailed {
         path: String,
+        message: String,
+    },
+    /// `fs.complete`'s answer for `prefix`.
+    Completed {
+        prefix: String,
+        paths: Vec<String>,
+    },
+    /// `worktree.branches`' answer for `project` (M2.P9).
+    Branches {
+        project: String,
+        branches: Branches,
+    },
+    /// `worktree.branches` for `project` was refused (a folder project, a git failure).
+    BranchesFailed {
+        project: String,
         message: String,
     },
     /// `terminal` is attached on `stream` of the current link; its frames follow.
@@ -102,10 +246,52 @@ pub enum Update {
     },
     Activate(Activate),
     FocusRequested(FocusRequested),
+    /// The `notify` event (OSC 9/777, `zookeepr notify`): a desktop notification to show.
+    Notify(Notify),
+    /// The `attention` event: an agent in an unwatched tab asks for the user.
+    Attention(Attention),
     /// The core answered `core.stop` (or was gone).
     Stopped(StopResult),
     /// The terminals were read again for closing this tab: its `foreground` is current.
     CloseChecked(String),
+    /// `worktree.create` ended: `worktree` was created (or, `created:false`, an existing checkout was reused).
+    WorktreeCreated {
+        worktree: Worktree,
+        created: bool,
+    },
+    WorktreeCreateFailed {
+        branch: String,
+        message: String,
+    },
+    /// `worktree.remove` `request` ended.
+    WorktreeRemoved {
+        request: RemoveWorktree,
+        result: WorktreeRemoved,
+    },
+    WorktreeRemoveFailed {
+        request: RemoveWorktree,
+        code: ErrorCode,
+        message: String,
+    },
+    ProjectRemoveFailed {
+        name: String,
+        message: String,
+    },
+    /// The terminals were read again before hiding or deleting a worktree (the removal `Action`): their
+    /// `foreground` and status are current.
+    RemovalChecked(Action),
+    /// `worktree.hide {hidden:false}` listed `id` again (a hidden checkout picked in the new-worktree step).
+    WorktreeShown(String),
+    WorktreeHideFailed {
+        name: String,
+        code: ErrorCode,
+        message: String,
+    },
+    /// `skill.*` `call` ended: the targets' states, or why not.
+    Skill {
+        call: SkillCall,
+        result: Result<SkillStatus, String>,
+    },
     /// A request failed; shown in the log only.
     Failed(String),
 }
@@ -124,15 +310,12 @@ pub fn display(cell: (u16, u16), grid: (u16, u16)) -> Display {
     }
 }
 
-fn project_row(value: &Value) -> Option<(u64, ProjectRow)> {
-    Some((
-        value.get("order").and_then(Value::as_u64).unwrap_or(u64::MAX),
-        ProjectRow {
-            id: value.get("id")?.as_str()?.to_owned(),
-            name: value.get("name")?.as_str()?.to_owned(),
-            root: value.get("root")?.as_str()?.to_owned(),
-        },
-    ))
+fn skill_params(target: SkillTarget) -> Value {
+    serde_json::to_value(SkillParams { target: Some(target) }).unwrap_or(Value::Null)
+}
+
+fn project_view(value: Value) -> Option<ProjectView> {
+    serde_json::from_value(value).ok()
 }
 
 /// One environment's connection.
@@ -143,19 +326,40 @@ pub struct EnvConn {
     pub plan: AttachPlan,
     link: Option<Link>,
     link_no: u64,
+    /// The core answered the current link's `hello` (`welcome` or `refused`). Until then nothing but `hello` goes
+    /// out: the bridge sends what it got before the core's first byte again to the core that replaces one that
+    /// closed unanswered, so a request sent early could run twice.
+    answered: bool,
     /// Dropping it stops the running attempt's deadline thread: the attempt was answered or is over.
     watchdog: Option<Sender<()>>,
     next_id: u64,
     pending: HashMap<u64, Pending>,
+    /// Long operations still running: op id → the request id whose final reply (or `op.done`) ends them.
+    ops: HashMap<String, u64>,
     /// Stream → terminal, on the current link.
     streams: HashMap<u32, String>,
+    /// Terminal → the request id of its latest `terminal.attach` still unanswered: the reply of an earlier one
+    /// (detached and attached again before it came) is superseded, and its stream is closed.
+    attaching: HashMap<String, u64>,
     /// Tabs in order.
     pub terminals: Vec<TerminalInfo>,
-    /// Projects in the user order, with their order keys.
-    projects: Vec<(u64, ProjectRow)>,
+    /// Projects in the user order.
+    projects: Vec<ProjectView>,
+    /// Every project's worktrees, by project order, then worktree order.
+    worktrees: Vec<Worktree>,
     pub welcome: Option<Welcome>,
+    /// The current link's core against the build its bridge starts: what may be sent, and the update banner (M5.D1).
+    upgrade: Upgrade,
+    /// The build the current link's bridge starts ([`Item::Build`]); `None` until known.
+    link_build: Option<String>,
+    /// Status events paced per terminal (AC-STAT-13): what is held waits for [`EnvConn::release_statuses`].
+    pace: StatusPacer<StatusView>,
+    /// The terminals the core's last `core` event said were waiting to resume.
+    resuming: Vec<TerminalId>,
     pub settings: Settings,
     pub display: Display,
+    /// The core's usage readings (M4.U2).
+    pub usage: UsageStore,
 }
 
 impl EnvConn {
@@ -168,16 +372,36 @@ impl EnvConn {
             plan: AttachPlan::default(),
             link: None,
             link_no: 0,
+            answered: false,
             watchdog: None,
             next_id: 1,
             pending: HashMap::new(),
+            ops: HashMap::new(),
             streams: HashMap::new(),
+            attaching: HashMap::new(),
             terminals: Vec::new(),
             projects: Vec::new(),
+            worktrees: Vec::new(),
             welcome: None,
+            upgrade: Upgrade::Current,
+            link_build: None,
+            pace: StatusPacer::default(),
+            resuming: Vec::new(),
             settings,
             display,
+            usage: UsageStore::default(),
         }
+    }
+
+    /// The number of the current link: what its items carry, so older links' are dropped.
+    #[cfg(feature = "ui-test")]
+    pub fn link_no(&self) -> u64 {
+        self.link_no
+    }
+
+    /// Where the current link's core stands against this app's build.
+    pub fn upgrade(&self) -> Upgrade {
+        self.upgrade
     }
 
     /// The core's pid, while connected.
@@ -185,12 +409,35 @@ impl EnvConn {
         self.welcome.as_ref().map(|w| w.pid)
     }
 
-    pub fn projects(&self) -> Vec<ProjectRow> {
-        self.projects.iter().map(|(_, row)| row.clone()).collect()
+    /// The projects in the user order.
+    pub fn projects(&self) -> &[ProjectView] {
+        &self.projects
+    }
+
+    /// Every project's worktrees, by project order, then worktree order (the main checkout first).
+    pub fn worktrees(&self) -> &[Worktree] {
+        &self.worktrees
+    }
+
+    /// The lists of the environment's cached snapshot (M2.D2), shown until the core's own replace them.
+    pub fn seed(&mut self, projects: Vec<ProjectView>, worktrees: Vec<Worktree>, terminals: Vec<TerminalInfo>) {
+        self.projects = projects;
+        self.worktrees = worktrees;
+        self.terminals = terminals;
+    }
+
+    /// Whether a tab close waits for its `terminal.list` read ([`Self::check_close`]).
+    pub fn close_checking(&self) -> bool {
+        self.pending.values().any(|p| matches!(p, Pending::CloseCheck { .. }))
     }
 
     pub fn stream_of(&self, terminal: &str) -> Option<u32> {
         self.streams.iter().find(|(_, t)| *t == terminal).map(|(s, _)| *s)
+    }
+
+    /// The pid of the current link's bridge (`core connect` or `wsl.exe`).
+    pub fn bridge_pid(&self) -> Option<u32> {
+        self.link.as_ref().and_then(Link::pid)
     }
 
     /// The wire of the current link.
@@ -205,6 +452,8 @@ impl EnvConn {
             return Err(format!("{} is not deployed", self.spec.id));
         };
         self.link_no += 1;
+        self.answered = false;
+        self.link_build = None;
         self.state.attempt(now);
         match Link::spawn(&launch, inbox, self.index, self.link_no) {
             Ok(link) => {
@@ -252,14 +501,25 @@ impl EnvConn {
     /// Uses an already running link (tests drive the wire directly).
     pub fn adopt(&mut self, wire: Wire, now: u64) -> u64 {
         self.link_no += 1;
+        self.answered = false;
+        self.link_build = None;
         self.state.attempt(now);
         wire.hello(Role::App);
-        self.link = Some(Link { wire, pid: 0 });
+        self.link = Some(Link::adopted(wire));
         self.link_no
     }
 
+    /// Sends a request on the current link once its `hello` was answered and its core takes it (only the
+    /// management envelope while the core refused the handshake or is being restarted); false (nothing sent)
+    /// otherwise.
     fn request(&mut self, method: &str, params: Value, pending: Pending) -> bool {
-        let Some(link) = &self.link else { return false };
+        let Some(link) = self
+            .link
+            .as_ref()
+            .filter(|_| self.answered && self.upgrade.sends(method))
+        else {
+            return false;
+        };
         let id = self.next_id;
         self.next_id += 1;
         link.wire.request(id, method, params);
@@ -272,13 +532,21 @@ impl EnvConn {
         self.state.accepts_input() && self.request(method, params, pending)
     }
 
-    /// `terminal.new` (the default shell) in `cwd`.
-    pub fn new_terminal(&mut self, cwd: Option<&str>) -> bool {
-        let params = match cwd {
-            Some(cwd) => json!({ "cwd": cwd }),
-            None => json!({}),
-        };
-        self.live_request(TERMINAL_NEW, params, Pending::TerminalNew)
+    /// `terminal.new` (the default shell) in `cwd`, started at `grid` (cols, rows: the terminal area it will show
+    /// in, so the shell never starts at a default size and is resized at once); the request id its answer names,
+    /// `None` when nothing was sent.
+    pub fn new_terminal(&mut self, cwd: Option<&str>, grid: Option<(u16, u16)>) -> Option<u64> {
+        let mut params = json!({});
+        if let Some(cwd) = cwd {
+            params["cwd"] = json!(cwd);
+        }
+        if let Some((cols, rows)) = grid {
+            params["cols"] = json!(cols);
+            params["rows"] = json!(rows);
+        }
+        let request = self.next_id;
+        self.live_request(TERMINAL_NEW, params, Pending::TerminalNew { request })
+            .then_some(request)
     }
 
     /// `terminal.list` before closing tab `id`: the answer refreshes every tab's foreground program and ends in
@@ -290,18 +558,66 @@ impl EnvConn {
         self.live_request(TERMINAL_LIST, json!({}), pending)
     }
 
-    /// `terminal.close`: kills the program and removes the tab.
+    /// `terminal.close`: kills the program and removes the tab. The user already confirmed (or nothing needed
+    /// confirming), so it is forced past the daemon's busy-agent guard (D44, AC-CLI-25).
     pub fn close_terminal(&mut self, id: &str) -> bool {
-        self.live_request(TERMINAL_CLOSE, json!({ "id": id }), Pending::Fire)
+        self.live_request(TERMINAL_CLOSE, json!({ "id": id, "force": true }), Pending::Fire)
     }
 
-    /// `project.add` of a folder project.
-    pub fn add_project(&mut self, path: &str) -> bool {
-        self.live_request(
-            PROJECT_ADD,
-            json!({ "path": path, "folder": true }),
-            Pending::ProjectAdd { path: path.to_owned() },
-        )
+    /// `core.status {}`: the harnesses on PATH are read again; the answer comes as [`Update::Harnesses`].
+    pub fn core_status(&mut self) -> bool {
+        self.live_request(CORE_STATUS, json!({}), Pending::CoreStatus)
+    }
+
+    /// The harness keys (`claude`, `codex`, `omp`, `pi`) the core last reported on PATH (`welcome`, `core.status`).
+    pub fn harnesses(&self) -> &[String] {
+        self.welcome.as_ref().map_or(&[], |w| w.harnesses.as_slice())
+    }
+
+    /// `core.resume_all {}` (the safe-mode banner's action): the core leaves safe mode and resumes every lost
+    /// terminal; the list is read again after its answer.
+    pub fn resume_all(&mut self) -> bool {
+        self.live_request(CORE_RESUME_ALL, json!({}), Pending::ResumeAll)
+    }
+
+    /// `terminal.resume {id}`: the terminal's program starts again; its record follows as an upsert.
+    pub fn resume_terminal(&mut self, id: &str) -> bool {
+        self.live_request(TERMINAL_RESUME, json!({ "id": id }), Pending::Fire)
+    }
+
+    /// `agent.spawn` of `harness` in `place` (the core's default without one): a new agent tab the app shows
+    /// itself, behind a pending tab; the request id its answer ([`Update::TerminalCreated`] or
+    /// [`Update::TerminalNewFailed`]) names, `None` when nothing was sent.
+    pub fn spawn_agent(&mut self, harness: &str, place: Option<Place<'_>>) -> Option<u64> {
+        let mut params = AgentSpawn {
+            harness: harness.to_owned(),
+            ..AgentSpawn::default()
+        };
+        match place {
+            Some(Place::Worktree(id)) => params.worktree = Some(id.to_owned()),
+            Some(Place::Cwd(cwd)) => params.cwd = Some(cwd.to_owned()),
+            None => {}
+        }
+        let params = serde_json::to_value(params).unwrap_or(Value::Null);
+        let request = self.next_id;
+        self.live_request(AGENT_SPAWN, params, Pending::AgentSpawn { request })
+            .then_some(request)
+    }
+
+    /// `skill.status {}`, `skill.install {target}` or `skill.remove {target}`; the answer comes as
+    /// [`Update::Skill`]. False (nothing sent) without a live connection.
+    pub fn skill(&mut self, call: SkillCall) -> bool {
+        let (method, params) = match call {
+            SkillCall::Status => (SKILL_STATUS, json!({})),
+            SkillCall::Install(target) => (SKILL_INSTALL, skill_params(target)),
+            SkillCall::Remove(target) => (SKILL_REMOVE, skill_params(target)),
+        };
+        self.live_request(method, params, Pending::Skill(call))
+    }
+
+    /// `usage.refresh {}` (↻, palette `Reload usage`): every provider; false without a live connection.
+    pub fn usage_refresh(&mut self) -> bool {
+        self.live_request(USAGE_REFRESH, json!({}), Pending::UsageRefresh)
     }
 
     /// `core.stop {}`: the core stops every terminal and exits; the answer comes as [`Update::Stopped`].
@@ -309,8 +625,14 @@ impl EnvConn {
         self.request(CORE_STOP, json!({}), Pending::Stop)
     }
 
-    /// `core.restart {if_idle:false}` (the update banner's action).
+    /// `core.restart {if_idle:false}`, the update banner's action: to a core that refused the handshake, or, once
+    /// the user confirms, to a core of another build that refused the silent restart (sent once). False (nothing
+    /// sent) otherwise.
     pub fn restart_core(&mut self) -> bool {
+        if self.upgrade != Upgrade::Mismatch && !self.upgrade.confirm() {
+            return false;
+        }
+        self.state.set_update(None);
         self.request(CORE_RESTART, json!({ "if_idle": false }), Pending::Fire)
     }
 
@@ -325,6 +647,9 @@ impl EnvConn {
 
     /// `app.view`, when it differs from the last one on this connection.
     pub fn push_view(&mut self, view: EnvView) {
+        if !self.upgrade.connects() {
+            return;
+        }
         if let Some(view) = self.state.view_push(view) {
             let mut params = json!({ "visible": view.visible, "focused": view.focused });
             for (key, value) in [
@@ -360,15 +685,48 @@ impl EnvConn {
         step.detach
     }
 
+    /// The window no longer shows this environment (another one is selected, or the window closed): every attached
+    /// tab is detached (`CLOSE`) and forgotten, so the next [`EnvConn::show`] attaches it again and its paint fills
+    /// a fresh mirror (D8: the app attaches only to the terminals it shows). Returns the tabs whose mirrors are to
+    /// be dropped.
+    pub fn detach_all(&mut self) -> Vec<String> {
+        let attached: Vec<String> = self.plan.attached().map(str::to_owned).collect();
+        for id in &attached {
+            if let Some(stream) = self.stream_of(id) {
+                self.streams.remove(&stream);
+                if let Some(wire) = self.wire() {
+                    wire.close(stream);
+                }
+            }
+            self.plan.forget(id);
+        }
+        attached
+    }
+
     fn attach(&mut self, id: &str, grid: (u16, u16)) {
+        self.sync_grid(grid);
         let params = json!({ "id": id, "cols": grid.0, "rows": grid.1, "owner": true });
-        self.live_request(
-            TERMINAL_ATTACH,
-            params,
-            Pending::Attach {
-                terminal: id.to_owned(),
-            },
-        );
+        let request = self.next_id;
+        let pending = Pending::Attach {
+            terminal: id.to_owned(),
+            request,
+        };
+        if self.live_request(TERMINAL_ATTACH, params, pending) {
+            self.attaching.insert(id.to_owned(), request);
+        }
+    }
+
+    /// The grid the app shows terminals at is the one `display.set` reports, so a spawn with no app attached
+    /// starts at it (AC-AGENT-34): a changed grid is sent before the attach that uses it. Without a live
+    /// connection it goes out with the next `welcome`.
+    fn sync_grid(&mut self, grid: (u16, u16)) {
+        let grid = [grid.0, grid.1];
+        if self.display.grid == grid {
+            return;
+        }
+        self.display.grid = grid;
+        let display = serde_json::to_value(&self.display).unwrap_or(Value::Null);
+        self.live_request(DISPLAY_SET, display, Pending::Fire);
     }
 
     /// A new connection is subscribed: the visible tab is attached again (its paint replaces the frozen mirror).
@@ -379,654 +737,13 @@ impl EnvConn {
         }
         step.detach
     }
-
-    /// One item from the reader thread at `now`.
-    pub fn on_item(&mut self, link_no: u64, item: Item, now: u64) -> Vec<Update> {
-        if link_no != self.link_no || self.link.is_none() {
-            return Vec::new();
-        }
-        match item {
-            Item::Msg(msg) => self.on_msg(msg),
-            Item::Stream { stream, frame } => {
-                let Some(terminal) = self.streams.get(&stream).cloned() else {
-                    return Vec::new();
-                };
-                if let StreamFrame::Close(reason) = frame {
-                    self.streams.remove(&stream);
-                    self.plan.forget(&terminal);
-                    return vec![Update::Closed { terminal, reason }];
-                }
-                vec![Update::Stream { terminal, frame }]
-            }
-            Item::Ended(_) => self.end_link(now),
-            // Dropping the link closes the bridge's stdin, which ends it; its reader's late `Ended` is stale. A
-            // `welcome` queued before the deadline item cleared the deadline: then nothing ends.
-            Item::NoWelcome if self.state.timed_out(now) => self.end_link(now),
-            Item::NoWelcome => Vec::new(),
-        }
-    }
-
-    /// The current link is over: every stream and request with it.
-    fn end_link(&mut self, now: u64) -> Vec<Update> {
-        let stopping = self.pending.values().any(|p| *p == Pending::Stop);
-        self.watchdog = None;
-        self.link = None;
-        self.welcome = None;
-        self.pending.clear();
-        self.streams.clear();
-        self.state.lost(now);
-        let mut updates = vec![
-            Update::Lost {
-                freed: self.plan.lost(),
-            },
-            Update::Phase,
-        ];
-        if stopping {
-            updates.push(Update::Stopped(StopResult::Unreachable));
-        }
-        updates
-    }
-
-    fn on_msg(&mut self, msg: DaemonMsg) -> Vec<Update> {
-        match msg {
-            DaemonMsg::Welcome(welcome) => {
-                self.watchdog = None;
-                self.state.welcomed(welcome.persistence == Persistence::Degraded);
-                self.welcome = Some(*welcome);
-                let settings = serde_json::to_value(&self.settings).unwrap_or(Value::Null);
-                let display = serde_json::to_value(&self.display).unwrap_or(Value::Null);
-                self.request(CORE_SETTINGS, settings, Pending::Fire);
-                self.request(DISPLAY_SET, display, Pending::Fire);
-                self.request(EVENTS_SUBSCRIBE, json!({}), Pending::Subscribe);
-                vec![Update::Phase]
-            }
-            DaemonMsg::Refused(refused) => {
-                self.watchdog = None;
-                self.state.refused(refused.live_terminals);
-                vec![Update::Phase]
-            }
-            DaemonMsg::Response(response) => match self.pending.remove(&response.id) {
-                Some(pending) => self.on_reply(pending, response.reply),
-                None => Vec::new(),
-            },
-            DaemonMsg::Event(event) => self.on_event(event.body),
-        }
-    }
-
-    fn on_reply(&mut self, pending: Pending, reply: Reply) -> Vec<Update> {
-        let value = match reply {
-            Reply::Ok(value) => value,
-            Reply::Op(_) => return Vec::new(),
-            Reply::Err(err) => {
-                return match pending {
-                    Pending::ProjectAdd { path } => vec![Update::ProjectAddFailed {
-                        path,
-                        message: err.message,
-                    }],
-                    Pending::Attach { terminal } => {
-                        self.plan.forget(&terminal);
-                        vec![Update::Failed(format!("attach {terminal}: {}", err.message))]
-                    }
-                    Pending::Stop => vec![Update::Stopped(StopResult::Failed(err.message))],
-                    _ => vec![Update::Failed(err.message)],
-                };
-            }
-        };
-        match pending {
-            Pending::Subscribe => {
-                if let Some(degraded) = value.pointer("/core/persistence").and_then(Value::as_str) {
-                    self.state.set_degraded(degraded == "degraded");
-                }
-                self.request(TERMINAL_LIST, json!({}), Pending::TerminalList);
-                self.request(PROJECT_LIST, json!({}), Pending::ProjectList);
-                vec![Update::Subscribed, Update::Phase]
-            }
-            Pending::TerminalList => {
-                self.terminals = serde_json::from_value(value).unwrap_or_default();
-                vec![Update::Terminals]
-            }
-            Pending::CloseCheck { terminal } => {
-                self.terminals = serde_json::from_value(value).unwrap_or_default();
-                vec![Update::Terminals, Update::CloseChecked(terminal)]
-            }
-            Pending::ProjectList => {
-                let rows = value.as_array().map(|a| a.iter().filter_map(project_row).collect());
-                self.projects = rows.unwrap_or_default();
-                self.projects.sort_by_key(|(order, _)| *order);
-                vec![Update::Projects]
-            }
-            Pending::TerminalNew => match serde_json::from_value::<TerminalInfo>(value) {
-                Ok(info) => {
-                    let id = info.id.as_str().to_owned();
-                    self.upsert_terminal(info);
-                    vec![Update::Terminals, Update::TerminalCreated(id)]
-                }
-                Err(err) => vec![Update::Failed(err.to_string())],
-            },
-            Pending::Attach { terminal } => {
-                let Some(stream) = value.get("stream").and_then(Value::as_u64) else {
-                    return vec![Update::Failed(format!("attach {terminal}: no stream"))];
-                };
-                let stream = u32::try_from(stream).unwrap_or(0);
-                if !self.plan.is_attached(&terminal) {
-                    // Detached before the attach completed.
-                    if let Some(wire) = self.wire() {
-                        wire.close(stream);
-                    }
-                    return Vec::new();
-                }
-                self.streams.insert(stream, terminal.clone());
-                vec![Update::Attached { terminal, stream }]
-            }
-            Pending::ProjectAdd { .. } => {
-                let mut updates = Vec::new();
-                if let Some(row) = project_row(&value) {
-                    updates.push(Update::ProjectAdded(row.1.id.clone()));
-                    self.upsert_project(row);
-                }
-                updates.insert(0, Update::Projects);
-                updates
-            }
-            Pending::Stop => vec![Update::Stopped(StopResult::Stopped)],
-            Pending::Fire => Vec::new(),
-        }
-    }
-
-    fn upsert_terminal(&mut self, info: TerminalInfo) {
-        match self.terminals.iter_mut().find(|t| t.id == info.id) {
-            Some(slot) => *slot = info,
-            None => self.terminals.push(info),
-        }
-    }
-
-    fn upsert_project(&mut self, row: (u64, ProjectRow)) {
-        self.projects.retain(|(_, p)| p.id != row.1.id);
-        self.projects.push(row);
-        self.projects.sort_by_key(|(order, _)| *order);
-    }
-
-    fn on_event(&mut self, body: EventBody) -> Vec<Update> {
-        match body {
-            EventBody::Upsert {
-                kind: RecordKind::Terminal,
-                value,
-            } => match serde_json::from_value::<TerminalInfo>(value) {
-                Ok(info) => {
-                    self.upsert_terminal(info);
-                    vec![Update::Terminals]
-                }
-                Err(_) => Vec::new(),
-            },
-            EventBody::Remove {
-                kind: RecordKind::Terminal,
-                id,
-            } => {
-                self.terminals.retain(|t| t.id.as_str() != id);
-                if let Some(stream) = self.stream_of(&id) {
-                    self.streams.remove(&stream);
-                }
-                self.plan.forget(&id);
-                vec![Update::Terminals]
-            }
-            EventBody::Upsert {
-                kind: RecordKind::Project,
-                value,
-            } => match project_row(&value) {
-                Some(row) => {
-                    self.upsert_project(row);
-                    vec![Update::Projects]
-                }
-                None => Vec::new(),
-            },
-            EventBody::Remove {
-                kind: RecordKind::Project,
-                id,
-            } => {
-                self.projects.retain(|(_, p)| p.id != id);
-                vec![Update::Projects]
-            }
-            EventBody::Core(core) => {
-                self.state.set_degraded(core.persistence == Persistence::Degraded);
-                vec![Update::Phase]
-            }
-            EventBody::AppActivate(target) => vec![Update::Activate(target)],
-            EventBody::FocusRequested(target) => vec![Update::FocusRequested(target)],
-            _ => Vec::new(),
-        }
-    }
 }
 
 #[cfg(test)]
-mod tests {
-    use std::sync::mpsc::{self, Receiver};
-
-    use zookeepr_proto::frame::{Decoder, Frame, Kind, Origin, Payload};
-    use zookeepr_proto::handshake::{EnvInfo, EnvKind, PROTO};
-    use zookeepr_proto::msg::{ClientMsg, Event, Response, decode_client_msg};
-
-    use super::*;
-    use crate::vm::conn_state::{CONNECT_TIMEOUT_MS, Phase};
-
-    fn conn() -> (EnvConn, Receiver<Vec<u8>>, u64) {
-        let spec = EnvSpec {
-            id: "native".into(),
-            name: "Linux".into(),
-            launch: Some(Launch::native("/nowhere/zookeepr".into())),
-        };
-        let mut conn = EnvConn::new(0, spec, Settings::default(), display((8, 17), (80, 24)));
-        let (tx, rx) = mpsc::channel();
-        let link = conn.adopt(Wire::new(tx), 0);
-        (conn, rx, link)
-    }
-
-    /// Every client frame sent so far.
-    fn sent(rx: &Receiver<Vec<u8>>) -> Vec<Frame> {
-        let mut dec = Decoder::new(Origin::Client);
-        for bytes in rx.try_iter() {
-            dec.feed(&bytes);
-        }
-        let mut frames = Vec::new();
-        while let Ok(Some(frame)) = dec.next_frame() {
-            frames.push(frame);
-        }
-        frames
-    }
-
-    /// The methods of the requests among `frames` (`hello` for the handshake), with their ids.
-    fn methods(frames: &[Frame]) -> Vec<(u64, String)> {
-        frames
-            .iter()
-            .filter(|f| f.kind() == Kind::Msg)
-            .map(|f| match decode_client_msg(f.payload()).expect("client msg") {
-                ClientMsg::Hello(h) => {
-                    assert_eq!((h.proto, h.client), (PROTO, Role::App));
-                    (0, "hello".to_owned())
-                }
-                ClientMsg::Request(r) => (r.id, r.m),
-            })
-            .collect()
-    }
-
-    fn welcome(persistence: Persistence) -> Item {
-        Item::Msg(DaemonMsg::Welcome(Box::new(Welcome {
-            proto: PROTO,
-            build: "t".into(),
-            pid: 42,
-            started_ms: 1,
-            env: EnvInfo {
-                id: "native".into(),
-                kind: EnvKind::Native,
-                home: "/home/u".into(),
-                shell: "/bin/sh".into(),
-                uid: Some(1000),
-            },
-            ghostty: "1.1.0".into(),
-            features: Vec::new(),
-            safe_mode: false,
-            live_terminals: 0,
-            persistence,
-            warnings: Vec::new(),
-        })))
-    }
-
-    fn ok(id: u64, value: Value) -> Item {
-        Item::Msg(DaemonMsg::Response(Response {
-            id,
-            reply: Reply::Ok(value),
-        }))
-    }
-
-    fn event(body: EventBody) -> Item {
-        Item::Msg(DaemonMsg::Event(Event { seq: 1, body }))
-    }
-
-    fn info(id: &str) -> Value {
-        json!({"id": id, "title": "sh", "env": "native", "cwd": "/", "kind": "shell", "running": true,
-               "persistence": "durable"})
-    }
-
-    /// AC-PROTO-41 (app part): `core.settings` and `display.set` precede `events.subscribe` on every connect.
-    #[test]
-    fn connect_sequence() {
-        let (mut c, rx, link) = conn();
-        assert_eq!(methods(&sent(&rx)), [(0, "hello".to_owned())]);
-        assert_eq!(c.on_item(link, welcome(Persistence::Durable), 1), [Update::Phase]);
-        assert_eq!(c.state.phase(), Phase::Connected);
-        assert_eq!(c.core_pid(), Some(42));
-        let frames = sent(&rx);
-        assert_eq!(
-            methods(&frames),
-            [
-                (1, CORE_SETTINGS.to_owned()),
-                (2, DISPLAY_SET.to_owned()),
-                (3, EVENTS_SUBSCRIBE.to_owned())
-            ]
-        );
-        let Ok(ClientMsg::Request(display)) = decode_client_msg(frames[1].payload()) else {
-            panic!()
-        };
-        assert_eq!(display.p["grid"], json!([80, 24]));
-        assert_eq!(display.p["bg"], json!("#000000"));
-
-        let updates = c.on_item(
-            link,
-            ok(
-                3,
-                json!({"seq": 0, "core": {"safe_mode": false, "persistence": "degraded"}}),
-            ),
-            2,
-        );
-        assert_eq!(updates, [Update::Subscribed, Update::Phase]);
-        assert!(
-            c.state.banner(2, "Linux").is_some(),
-            "degraded marker from the snapshot"
-        );
-        assert_eq!(
-            methods(&sent(&rx)),
-            [(4, TERMINAL_LIST.to_owned()), (5, PROJECT_LIST.to_owned())]
-        );
-
-        // A new connection repeats the sequence.
-        assert_eq!(
-            c.on_item(link, Item::Ended("eof".into()), 3),
-            [Update::Lost { freed: vec![] }, Update::Phase]
-        );
-        assert!(c.state.frozen());
-        let (tx, rx) = mpsc::channel();
-        let link = c.adopt(Wire::new(tx), 4);
-        c.on_item(link, welcome(Persistence::Durable), 5);
-        let names: Vec<String> = methods(&sent(&rx)).into_iter().map(|(_, m)| m).collect();
-        assert_eq!(names, ["hello", CORE_SETTINGS, DISPLAY_SET, EVENTS_SUBSCRIBE]);
-    }
-
-    #[test]
-    fn stale_links_are_ignored() {
-        let (mut c, _rx, link) = conn();
-        assert!(c.on_item(link + 1, welcome(Persistence::Durable), 1).is_empty());
-        assert_eq!(c.state.phase(), Phase::Starting);
-    }
-
-    /// M1.W3: the deadline item ends a link that got no `welcome` within 45 s; the next attempt backs off.
-    #[test]
-    fn no_welcome_within_45s_ends_attempt() {
-        let (mut c, rx, link) = conn();
-        let at = c.state.welcome_deadline().expect("the attempt waits for its welcome");
-        assert_eq!(at, CONNECT_TIMEOUT_MS);
-        assert!(
-            c.on_item(link, Item::NoWelcome, at - 1).is_empty(),
-            "early timers do nothing"
-        );
-        assert_eq!(c.state.phase(), Phase::Starting);
-        assert_eq!(
-            c.on_item(link, Item::NoWelcome, at),
-            [Update::Lost { freed: vec![] }, Update::Phase]
-        );
-        assert!(c.wire().is_none(), "the link is dropped, closing the bridge's stdin");
-        assert_eq!(c.state.phase(), Phase::Disconnected { since: at });
-        assert_eq!(c.state.retry_at(at), Some(at + 1_000));
-        assert!(
-            c.on_item(link, Item::Ended("eof".into()), at + 1).is_empty(),
-            "the bridge's own end is stale"
-        );
-        drop(rx);
-
-        // A welcomed attempt ignores its deadline.
-        let (tx, _rx) = mpsc::channel();
-        let link = c.adopt(Wire::new(tx), 2 * CONNECT_TIMEOUT_MS);
-        c.on_item(link, welcome(Persistence::Durable), 2 * CONNECT_TIMEOUT_MS + 1);
-        assert!(c.on_item(link, Item::NoWelcome, 4 * CONNECT_TIMEOUT_MS).is_empty());
-        assert_eq!(c.state.phase(), Phase::Connected);
-    }
-
-    /// The deadline thread of a spawned attempt queues `NoWelcome` for its link once the deadline passes; a
-    /// `welcome` stops it, so a connected app keeps no deadline running.
-    #[test]
-    fn the_deadline_thread_queues_no_welcome_or_stops() {
-        let spec = EnvSpec {
-            id: "native".into(),
-            name: "Linux".into(),
-            launch: None,
-        };
-        let mut c = EnvConn::new(3, spec, Settings::default(), display((8, 17), (80, 24)));
-        let inbox = Inbox::default();
-        c.state.attempt(0);
-        c.link_no = 7;
-        c.watch(&inbox, CONNECT_TIMEOUT_MS);
-        let got = loop {
-            let mut batch = inbox.drain();
-            if let Some(got) = batch.pop() {
-                break got;
-            }
-            thread::sleep(Duration::from_millis(1));
-        };
-        assert_eq!((got.env, got.link, got.item), (3, 7, Item::NoWelcome));
-
-        let (mut c, _rx, link) = conn();
-        c.watch(&inbox, 0);
-        assert!(c.watchdog.is_some());
-        c.on_item(link, welcome(Persistence::Durable), 1);
-        assert!(c.watchdog.is_none(), "the welcome stops the deadline thread");
-    }
-
-    /// Attach with LRU: the plan's steps go out as `terminal.attach` and `CLOSE`; frames are routed by stream.
-    #[test]
-    fn attach_routes_frames_and_detaches_overflow() {
-        let (mut c, rx, link) = conn();
-        c.on_item(link, welcome(Persistence::Durable), 1);
-        sent(&rx);
-        assert!(c.show(Some("t_a"), (100, 30)).is_empty());
-        let frames = sent(&rx);
-        let Ok(ClientMsg::Request(req)) = decode_client_msg(frames[0].payload()) else {
-            panic!()
-        };
-        assert_eq!(req.m, TERMINAL_ATTACH);
-        assert_eq!(req.p, json!({"id": "t_a", "cols": 100, "rows": 30, "owner": true}));
-        let updates = c.on_item(link, ok(req.id, json!({"stream": 7})), 2);
-        assert!(matches!(&updates[..], [Update::Attached { terminal, stream: 7, .. }] if terminal == "t_a"));
-        let data = Item::Stream {
-            stream: 7,
-            frame: StreamFrame::Data(b"x".to_vec()),
-        };
-        assert_eq!(
-            c.on_item(link, data, 3),
-            [Update::Stream {
-                terminal: "t_a".into(),
-                frame: StreamFrame::Data(b"x".to_vec())
-            }]
-        );
-        let unknown = Item::Stream {
-            stream: 9,
-            frame: StreamFrame::PaintEnd,
-        };
-        assert!(c.on_item(link, unknown, 3).is_empty());
-
-        for id in ["t_b", "t_c"] {
-            c.show(Some(id), (100, 30));
-        }
-        sent(&rx);
-        assert_eq!(c.show(Some("t_d"), (100, 30)), ["t_a"]);
-        let frames = sent(&rx);
-        let close = frames.iter().find(|f| f.kind() == Kind::Close).expect("CLOSE for t_a");
-        assert_eq!(
-            (close.stream(), close.parse_payload().unwrap()),
-            (7, Payload::Close(None))
-        );
-        assert_eq!(c.stream_of("t_a"), None);
-
-        let closed = Item::Stream {
-            stream: 7,
-            frame: StreamFrame::Close(Some(CloseReason::Killed)),
-        };
-        assert!(c.on_item(link, closed, 4).is_empty(), "already detached");
-    }
-
-    #[test]
-    fn attach_result_after_detach_closes_the_stream() {
-        let (mut c, rx, link) = conn();
-        c.on_item(link, welcome(Persistence::Durable), 1);
-        c.show(Some("t_a"), (80, 24));
-        let id = methods(&sent(&rx)).last().map(|(id, _)| *id).unwrap();
-        c.plan.forget("t_a");
-        assert!(c.on_item(link, ok(id, json!({"stream": 3})), 2).is_empty());
-        let frames = sent(&rx);
-        assert_eq!(frames.iter().map(Frame::kind).collect::<Vec<_>>(), [Kind::Close]);
-    }
-
-    #[test]
-    fn requests_need_a_live_connection() {
-        let (mut c, rx, link) = conn();
-        sent(&rx);
-        assert!(!c.new_terminal(None), "not welcomed yet");
-        c.show(Some("t_a"), (80, 24));
-        assert!(sent(&rx).is_empty(), "attach waits for the connection");
-        c.on_item(link, welcome(Persistence::Durable), 1);
-        c.on_item(link, ok(3, json!({"seq": 0})), 1);
-        sent(&rx);
-        assert_eq!(c.resync((80, 24)), Vec::<String>::new());
-        assert_eq!(
-            methods(&sent(&rx)).last().map(|(_, m)| m.clone()),
-            Some(TERMINAL_ATTACH.to_owned())
-        );
-        assert!(c.new_terminal(Some("/srv")));
-        let frames = sent(&rx);
-        let Ok(ClientMsg::Request(req)) = decode_client_msg(frames[0].payload()) else {
-            panic!()
-        };
-        assert_eq!((req.m.as_str(), req.p.clone()), (TERMINAL_NEW, json!({"cwd": "/srv"})));
-        let updates = c.on_item(link, ok(req.id, info("t_new")), 2);
-        assert_eq!(updates, [Update::Terminals, Update::TerminalCreated("t_new".into())]);
-        assert_eq!(c.terminals.len(), 1);
-    }
-
-    #[test]
-    fn events_update_tabs_projects_and_banners() {
-        let (mut c, rx, link) = conn();
-        c.on_item(link, welcome(Persistence::Durable), 1);
-        c.on_item(link, ok(3, json!({"seq": 0})), 2);
-        c.on_item(link, ok(4, json!([info("t_1"), info("t_2")])), 2);
-        assert_eq!(c.terminals.len(), 2);
-        c.on_item(
-            link,
-            event(EventBody::Upsert {
-                kind: RecordKind::Terminal,
-                value: info("t_3"),
-            }),
-            3,
-        );
-        c.on_item(
-            link,
-            event(EventBody::Remove {
-                kind: RecordKind::Terminal,
-                id: "t_1".into(),
-            }),
-            3,
-        );
-        let ids: Vec<&str> = c.terminals.iter().map(|t| t.id.as_str()).collect();
-        assert_eq!(ids, ["t_2", "t_3"]);
-
-        let project = |id: &str, order: u64| json!({"id": id, "name": id, "root": format!("/{id}"), "order": order});
-        c.on_item(link, ok(5, json!([project("p_b", 1), project("p_a", 0)])), 4);
-        assert_eq!(
-            c.projects().iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
-            ["p_a", "p_b"]
-        );
-        c.on_item(
-            link,
-            event(EventBody::Remove {
-                kind: RecordKind::Project,
-                id: "p_a".into(),
-            }),
-            4,
-        );
-        assert_eq!(c.projects().len(), 1);
-
-        assert!(c.add_project("/srv/x"));
-        let id = methods(&sent(&rx)).last().map(|(id, _)| *id).unwrap();
-        let err = Item::Msg(DaemonMsg::Response(Response {
-            id,
-            reply: Reply::Err(zookeepr_proto::error::ErrorBody::bad_request("nope")),
-        }));
-        assert_eq!(
-            c.on_item(link, err, 5),
-            [Update::ProjectAddFailed {
-                path: "/srv/x".into(),
-                message: "nope".into()
-            }]
-        );
-
-        let core = zookeepr_proto::msg::CoreEvent {
-            safe_mode: false,
-            resuming: Vec::new(),
-            persistence: Persistence::Degraded,
-            warnings: Vec::new(),
-        };
-        c.on_item(link, event(EventBody::Core(core)), 6);
-        assert_eq!(c.state.banner(6, "Linux").map(|b| b.key()), Some("degraded"));
-        let activate = event(EventBody::AppActivate(Activate::default()));
-        assert_eq!(c.on_item(link, activate, 7), [Update::Activate(Activate::default())]);
-    }
-
-    /// M1.U14: closing a running tab reads the terminals again; the answer carries the program in front.
-    #[test]
-    fn close_check_refreshes_the_foreground_program() {
-        let (mut c, rx, link) = conn();
-        c.on_item(link, welcome(Persistence::Durable), 1);
-        c.on_item(link, ok(3, json!({"seq": 0})), 2);
-        c.on_item(link, ok(4, json!([info("t_1")])), 2);
-        assert_eq!(c.terminals[0].foreground, None);
-        sent(&rx);
-        assert!(c.check_close("t_1"));
-        let requests = methods(&sent(&rx));
-        assert_eq!(
-            requests.iter().map(|(_, m)| m.as_str()).collect::<Vec<_>>(),
-            [TERMINAL_LIST]
-        );
-        let mut busy = info("t_1");
-        busy["foreground"] = json!("sleep");
-        let updates = c.on_item(link, ok(requests[0].0, json!([busy])), 3);
-        assert_eq!(updates, [Update::Terminals, Update::CloseChecked("t_1".into())]);
-        assert_eq!(c.terminals[0].foreground.as_deref(), Some("sleep"));
-    }
-
-    #[test]
-    fn app_view_is_pushed_once_per_change() {
-        let (mut c, rx, link) = conn();
-        c.on_item(link, welcome(Persistence::Durable), 1);
-        sent(&rx);
-        let view = EnvView {
-            visible: true,
-            focused: true,
-            selected_project: None,
-            visible_terminal: Some("t_1".into()),
-        };
-        c.push_view(view.clone());
-        c.push_view(view);
-        let frames = sent(&rx);
-        assert_eq!(
-            methods(&frames).iter().map(|(_, m)| m.as_str()).collect::<Vec<_>>(),
-            [APP_VIEW]
-        );
-        let Ok(ClientMsg::Request(req)) = decode_client_msg(frames[0].payload()) else {
-            panic!()
-        };
-        assert_eq!(
-            req.p,
-            json!({"visible": true, "focused": true, "visible_terminal": "t_1"})
-        );
-    }
-
-    #[test]
-    fn data_frames_carry_one_logical_input() {
-        let (tx, rx) = mpsc::channel();
-        let wire = Wire::new(tx);
-        wire.data(5, b"\x1b[200~a\nb\x1b[201~");
-        wire.credit(5, 10);
-        let frames = sent(&rx);
-        assert_eq!(frames.len(), 2);
-        assert_eq!(
-            frames[0].parse_payload().unwrap(),
-            Payload::Data(b"\x1b[200~a\nb\x1b[201~")
-        );
-        assert_eq!(frames[1].parse_payload().unwrap(), Payload::Credit(10));
-    }
-}
+mod resume_tests;
+#[cfg(test)]
+mod skill_tests;
+#[cfg(test)]
+mod state_tests;
+#[cfg(test)]
+mod tests;

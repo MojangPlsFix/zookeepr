@@ -2,23 +2,25 @@
 //! coalesced events (M1.T8), the spawn plan: default shell and terminal env (M1.T11), attach streams with ordered
 //! repaint (M1.T9) and size ownership (M1.T10).
 //!
-//! Deciding code: `queue`, `coalesce`, `spawn`, `flow` (one stream's paint phases, credit window and backlog) and
-//! `owner` (who sets the size). IO: `session` (one terminal), `attach` (its streams' frames) and `registry` (the
-//! daemon's terminals, `terminal.*` and the attach frames of every connection).
+//! Deciding code: `queue`, `coalesce`, `spawn`, `flow` (one stream's paint phases, credit window and backlog),
+//! `owner` (who sets the size) and `control` (`terminal.send|close` refusals and bytes). IO: `session` (one
+//! terminal), `attach` (its streams' frames) and `registry` (the daemon's terminals, `terminal.*` and the attach
+//! frames of every connection).
 
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
 use zookeepr_proto::error::ErrorBody;
-use zookeepr_proto::handshake::Persistence;
-use zookeepr_proto::model::{EnvId, EnvPath, TermId, TermState, TerminalRec};
+use zookeepr_proto::model::{AgentStatus, EnvId, EnvPath, Retry, TermId, TermState, TerminalRec};
 use zookeepr_proto::msg::EventBody;
 
+use crate::core::keeper::Durability;
 use crate::env::Probe;
 
 pub mod attach;
 pub mod coalesce;
+pub mod control;
 pub mod flow;
 pub mod owner;
 pub mod queue;
@@ -36,10 +38,17 @@ pub use session::{Clock, Mark, Session, Sink, SystemClock, VtEvent};
 pub trait Host: Send + Sync {
     /// Publishes `body` to every subscriber.
     fn publish(&self, body: &EventBody);
+    /// Sends the app-only event `body` to the attached app; dropped when none is attached. Returns whether it was
+    /// sent.
+    fn to_app(&self, body: &EventBody) -> bool;
     /// `live` terminals are running now.
     fn set_live(&self, live: u32);
     /// Calls [`registry::Terminals::flush`] for `key` at or after `at`.
     fn flush_at(&self, key: u64, at: Instant);
+    /// Wall-clock Unix ms on the daemon clock (virtual in tests).
+    fn wall_ms(&self) -> u64;
+    /// Whether the app shows `terminal` in a focused window now (its results are seen as they come, D39).
+    fn watched(&self, terminal: &TermId) -> bool;
 }
 
 /// The terminals' records in `workspace.json` (the workspace model; nothing persists without one). Changes that
@@ -55,12 +64,37 @@ pub trait Records: Send + Sync {
     /// A running terminal ended (exit, kill) and its record takes `state`; durable. A record that is no longer
     /// running keeps its state.
     fn end(&self, id: &TermId, state: TermState) -> Result<(), ErrorBody>;
-    /// The shell reported a new working directory; debounced.
+    /// A resume-relevant change to one record (state, retry, argv, process); durable.
+    fn update(&self, id: &TermId, change: &mut dyn FnMut(&mut TerminalRec)) -> Result<(), ErrorBody>;
+    /// The shell reported a new working directory (OSC 7); debounced.
     fn set_cwd(&self, id: &TermId, cwd: &str);
+    /// The shell reported a finished command (OSC 133 D).
+    fn command_finished(&self, id: &TermId);
     /// The user's title (`None` clears it); debounced.
     fn set_title(&self, id: &TermId, title: Option<&str>) -> Result<(), ErrorBody>;
     /// Moves the tab to `order` among its worktree's tabs (clamped); debounced.
     fn move_to(&self, id: &TermId, order: usize) -> Result<(), ErrorBody>;
+    /// The agent status changed (M3.A1); debounced.
+    fn set_status(&self, id: &TermId, status: &AgentStatus);
+    /// An agent pane reported its session id (Codex, M3.A7); durable. An id another record holds is not bound twice.
+    fn set_session(&self, id: &TermId, session: &str);
+}
+
+/// The auto-resume engine's view of the terminals (M3.A8): output releases an agent's start slot, an early failed
+/// exit of a resume launch is retried once its record says so, and a closed or user-stopped terminal is never
+/// retried again.
+pub trait Watch: Send + Sync {
+    /// `id` printed output.
+    fn output(&self, id: &TermId);
+    /// `id`'s program ended with `exit` while its record carried `retry`: when this was a failed resume attempt,
+    /// the new retry state (the record takes [`crate::resume::retry::state`] of it) and the launch that failed,
+    /// else `None` (`exited`). Nothing is scheduled until [`Watch::settle`].
+    fn exited(&self, id: &TermId, exit: (Option<i32>, Option<i32>), retry: Option<&Retry>) -> Option<(Retry, u64)>;
+    /// The failure of `id`'s `launch` from [`Watch::exited`] was durably recorded with `retry` (its next attempt,
+    /// if any, is scheduled) or was not (`None`, nothing is retried). It never affects a later launch of `id`.
+    fn settle(&self, id: &TermId, launch: u64, retry: Option<&Retry>);
+    /// `id` was closed, removed or stopped by the user.
+    fn cancel(&self, id: &TermId);
 }
 
 /// The daemon facts every new terminal needs.
@@ -78,7 +112,30 @@ pub struct Facts {
     /// The environment probe `core serve` ran once at its start: terminals get the user's login-shell `PATH`
     /// from it instead of the daemon's own. `None` for servers that are not `core serve`.
     pub probe: Option<Arc<Probe>>,
-    pub persistence: Persistence,
+    /// What the records report now (a WSL daemon is `durable` only while its keeper is connected).
+    pub persistence: Durability,
+}
+
+/// How long [`registry::Terminals::discard`] waits for the killed programs.
+#[derive(Clone, Copy)]
+pub struct ExitWait<'a> {
+    pub within: std::time::Duration,
+    /// The clock `within` is measured on (monotonic ms): the daemon clock, virtual under the test clock. `None`
+    /// measures real time.
+    pub clock: Option<&'a dyn Fn() -> u64>,
+    /// A test hold (`worktree.remove.wait_exit`): while it answers true, the programs count as running.
+    pub held: Option<&'a dyn Fn() -> bool>,
+}
+
+impl ExitWait<'_> {
+    /// Up to `within` of real time.
+    pub fn real(within: std::time::Duration) -> Self {
+        ExitWait {
+            within,
+            clock: None,
+            held: None,
+        }
+    }
 }
 
 /// A daemon on an OS without a PTY layer (neither Linux nor Windows) runs no terminals: `terminal.new` and
@@ -95,6 +152,7 @@ pub mod registry {
         AttachResult, Display, Settings, TerminalAttach, TerminalClosed, TerminalInfo, TerminalNew, TerminalRead,
         TerminalTarget, TerminalText,
     };
+    use zookeepr_proto::terminal::{TerminalClose, TerminalSend};
 
     use zookeepr_proto::model::Creator;
 
@@ -140,6 +198,13 @@ pub mod registry {
         pub fn update(&self, params: &TerminalUpdate) -> Result<(), ErrorBody> {
             Err(not_found(&params.id))
         }
+        pub fn seen(&self, _id: &TerminalId) {}
+        pub fn send(&self, params: &TerminalSend) -> Result<usize, ErrorBody> {
+            Err(not_found(&params.id))
+        }
+        pub fn close_guarded(&self, params: &TerminalClose) -> Result<TerminalClosed, ErrorBody> {
+            Err(not_found(&params.id))
+        }
         pub fn attach(
             &self,
             _conn: u64,
@@ -153,7 +218,11 @@ pub mod registry {
         }
         pub fn frame(&self, _conn: u64, _frame: Frame, _cell: (u32, u32)) {}
         pub fn disconnect(&self, _conn: u64) {}
+        pub fn discard(&self, _ids: &[TerminalId], _wait: super::ExitWait<'_>) -> bool {
+            true
+        }
         pub fn flush(&self, _key: u64) {}
         pub fn hang_up(&self, _reason: &CloseReason) {}
+        pub fn close_starts(&self) {}
     }
 }

@@ -1,0 +1,14 @@
+# ui-coverage (ci/ui-coverage.py, TEST-PLAN §6): reached criteria with no `fn ac_<area>_<nn>…` test and needed scenarios with
+# no tests/ui/fixtures/scenarios/<id>.toml, as of the lint's introduction (M2.X5). Shrink-only: remove an entry once it is
+# covered (the lint fails until you do); never add one.
+
+# Criteria without a test
+AC-TREE-09
+AC-TREE-18
+AC-TREE-19
+AC-TREE-24
+AC-TYPE-06
+AC-TYPE-09
+AC-TYPE-14
+
+# Scenarios without a fixture file

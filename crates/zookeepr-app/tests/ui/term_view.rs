@@ -6,9 +6,7 @@
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
-    path::PathBuf,
     rc::Rc,
-    time::Duration,
 };
 
 use gpui::{
@@ -22,7 +20,7 @@ use zookeepr_app::{
         terminal_view::{ByteSource, InputSink, TerminalEvent, TerminalView},
         theme,
     },
-    vm::{keymap::Keymap, metrics::ZoomStep},
+    vm::keymap::Keymap,
 };
 
 use crate::harness::{
@@ -31,6 +29,10 @@ use crate::harness::{
     scenario::Fixture,
     spec::Rgb,
 };
+
+mod glyphs;
+mod memory;
+mod output;
 
 /// Output waiting for the mirror, shared with the test.
 #[derive(Clone, Default)]
@@ -563,6 +565,30 @@ fn ac_term_10_copy_and_paste_by_chord_never_by_right_click() {
 }
 
 #[test]
+fn ac_term_10_shift_insert_pastes_and_ctrl_insert_copies() {
+    case(
+        "ac_term_10_shift_insert_pastes_and_ctrl_insert_copies",
+        Some("AC-TERM-10"),
+        "term-view",
+        "interact",
+        || {
+            let mut t = open();
+            t.feed("\x1b[?25l\x1b[?2004hhello world");
+            t.set_clipboard("pasted");
+            t.driver.keys("shift-insert");
+            assert_eq!(t.take_sent(), [b"\x1b[200~pasted\x1b[201~".to_vec()]);
+            select(&mut t, (0, 0), (4, 0));
+            t.driver.keys("ctrl-insert");
+            assert_eq!(t.clipboard().as_deref(), Some("hello"));
+            assert!(t.take_sent().is_empty(), "copy sends nothing");
+            // Insert itself still reaches the program.
+            t.driver.keys("insert");
+            assert_eq!(t.take_sent(), [b"\x1b[2~".to_vec()]);
+        },
+    );
+}
+
+#[test]
 fn term_view_selection_fill_sits_under_the_glyphs() {
     case(
         "term_view_selection_fill_sits_under_the_glyphs",
@@ -680,293 +706,6 @@ fn term_view_ime_preedit_shows_and_commit_types() {
             t.ime(|v, w, cx| v.unmark_text(w, cx));
             assert_eq!(t.ime(|v, w, cx| v.marked_text_range(w, cx)), None);
             assert!(t.take_sent().is_empty());
-        },
-    );
-}
-
-#[test]
-fn ac_term_09_hidden_terminals_parse_but_never_paint() {
-    case(
-        "ac_term_09_hidden_terminals_parse_but_never_paint",
-        Some("AC-TERM-09"),
-        "term-view",
-        "perf",
-        || {
-            let mut t = Term::open(1.0, (800.0, 200.0), Keymap::defaults(), true);
-            let hidden = t.hidden.clone().expect("hidden");
-            // Both painted while the window opened; from the hide on, only the visible one does.
-            let paints = |t: &mut Term| {
-                let (view, hidden) = (t.view.clone(), hidden.clone());
-                t.driver
-                    .cx
-                    .update(|cx| (view.read(cx).paints(), hidden.read(cx).paints()))
-            };
-            let (visible_before, hidden_before) = paints(&mut t);
-            let notified = t.notifies[1].get();
-            t.feed_to(1, b"parsed while hidden");
-            t.feed_to(0, b"shown");
-            t.driver.capture();
-            t.driver.capture();
-            let (visible_paints, hidden_paints) = paints(&mut t);
-            let hidden_text = t.driver.cx.update(|cx| hidden.read(cx).text(1).expect("text"));
-            assert!(
-                visible_paints >= visible_before + 2,
-                "visible view painted {visible_paints}×"
-            );
-            assert_eq!(hidden_paints, hidden_before, "a hidden terminal painted");
-            assert_eq!(hidden_text, "parsed while hidden");
-            assert_eq!(t.notifies[1].get(), notified, "hidden output asked for a frame");
-            // Shown again, it paints what it parsed.
-            t.driver
-                .cx
-                .update(|cx| hidden.update(cx, |v, cx| v.set_visible(true, cx)));
-            t.driver.capture();
-            assert!(t.driver.cx.update(|cx| hidden.read(cx).paints()) > hidden_before);
-        },
-    );
-}
-
-/// A source that takes `ms` per chunk, so a turn runs out after a few.
-struct Slow {
-    left: Rc<Cell<usize>>,
-    ms: u64,
-}
-
-impl ByteSource for Slow {
-    fn next_chunk(&mut self) -> Option<Vec<u8>> {
-        let left = self.left.get().checked_sub(1)?;
-        self.left.set(left);
-        std::thread::sleep(Duration::from_millis(self.ms));
-        Some(b"x".to_vec())
-    }
-}
-
-#[test]
-fn term_view_output_drains_in_6_ms_turns() {
-    case(
-        "term_view_output_drains_in_6_ms_turns",
-        None,
-        "term-view",
-        "perf",
-        || {
-            let mut t = open();
-            let left = Rc::new(Cell::new(10));
-            let source = Slow {
-                left: left.clone(),
-                ms: 2,
-            };
-            let window = t.driver.window;
-            // A fresh view over the slow source, pumped once without running other tasks.
-            let slow = t
-                .driver
-                .cx
-                .update_window(window, |_, window, cx| {
-                    cx.new(|cx| {
-                        TerminalView::new(
-                            Box::new(source),
-                            Box::new(Capture::default()),
-                            Keymap::defaults(),
-                            window,
-                            cx,
-                        )
-                        .expect("view")
-                    })
-                })
-                .expect("window");
-            t.driver.cx.update(|cx| slow.update(cx, |v, cx| v.pump(cx)));
-            let taken = 10 - left.get();
-            assert!((1..=3).contains(&taken), "one turn took {taken} chunks of 2 ms");
-            t.driver.cx.run_until_parked();
-            assert_eq!(left.get(), 0, "the rest drains on later turns");
-            let text = t.driver.cx.update(|cx| slow.read(cx).text(1).expect("text"));
-            assert_eq!(text, "x".repeat(10));
-        },
-    );
-}
-
-#[test]
-fn ac_term_03_an_idle_terminal_arms_no_timer() {
-    case(
-        "ac_term_03_an_idle_terminal_arms_no_timer",
-        Some("AC-TERM-03"),
-        "term-view",
-        "perf",
-        || {
-            let mut t = open();
-            t.feed("$ ");
-            t.driver.capture();
-            assert!(!t.driver.advance_to_next_timer(), "an idle terminal armed a timer");
-        },
-    );
-}
-
-#[test]
-fn ac_a11y_09_terminal_zoom_changes_the_cell_size() {
-    case(
-        "ac_a11y_09_terminal_zoom_changes_the_cell_size",
-        Some("AC-A11Y-09"),
-        "term-view",
-        "interact",
-        || {
-            let mut t = open();
-            let (_, before) = t.geometry();
-            let grid = t.driver.cx.update(|cx| t.view.read(cx).grid());
-            t.update(|v, cx| v.set_font(13.0, ZoomStep::DEFAULT.zoom_in(), cx));
-            t.driver.capture();
-            let (_, after) = t.geometry();
-            assert!(after.0 > before.0 && after.1 > before.1, "{before:?} -> {after:?}");
-            let zoomed = t.driver.cx.update(|cx| t.view.read(cx).grid());
-            assert!(zoomed.0 < grid.0, "{grid:?} -> {zoomed:?}");
-            assert_eq!(t.capture.resizes.borrow().last(), Some(&zoomed));
-        },
-    );
-}
-
-/// `Ctrl+wheel` asks the host to zoom (a notch is three lines) and never scrolls or reaches the program, even
-/// one that tracks the mouse.
-#[test]
-fn ctrl_wheel_asks_to_zoom_and_never_scrolls() {
-    case(
-        "ctrl_wheel_asks_to_zoom_and_never_scrolls",
-        Some("AC-A11Y-09"),
-        "term-view",
-        "interact",
-        || {
-            let mut t = open();
-            t.feed("\x1b[?1000h");
-            t.driver.capture();
-            let ctrl = Modifiers {
-                control: true,
-                ..Modifiers::default()
-            };
-            t.wheel_with(3.0, ctrl);
-            t.wheel_with(-6.0, ctrl);
-            t.wheel_with(1.5, ctrl);
-            assert_eq!(
-                *t.events.borrow(),
-                [TerminalEvent::Zoom(1), TerminalEvent::Zoom(-2)],
-                "half a notch waits for the other half"
-            );
-            assert!(t.take_sent().is_empty(), "Ctrl+wheel reached the program");
-            // Without Ctrl the program gets its wheel report.
-            t.wheel(1.0);
-            assert!(!t.take_sent().is_empty());
-        },
-    );
-}
-
-#[derive(serde::Deserialize)]
-struct Manifest {
-    glyph: Vec<Glyph>,
-}
-
-#[derive(serde::Deserialize)]
-struct Glyph {
-    id: String,
-    cp: u32,
-    render: String,
-    row: usize,
-    col: usize,
-    cells: usize,
-}
-
-fn fixture_glyphs() -> Vec<Glyph> {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../zookeepr-testkit/fixtures/fonts/manifest.toml");
-    let text = std::fs::read_to_string(&path).expect("font fixture manifest");
-    let m: Manifest = toml::from_str(&text).expect("parse manifest");
-    m.glyph.into_iter().filter(|g| g.render == "icon-fit").collect()
-}
-
-/// The fixture's icons at their manifest cells; whatever follows a box (the fixture's `|`) is drawn in `#000`, so
-/// every lit pixel on a row belongs to an icon.
-fn icon_stream(glyphs: &[Glyph]) -> String {
-    let mut s = String::from("\x1b[?25l");
-    for g in glyphs {
-        let c = char::from_u32(g.cp).expect("codepoint");
-        s += &format!("\x1b[{};{}H{c}", g.row, g.col);
-        if g.cells == 1 {
-            s += "\x1b[38;2;0;0;0m|\x1b[0m";
-        }
-    }
-    s
-}
-
-#[test]
-fn ac_term_06_nerd_font_icons_fit_one_or_two_cells_at_every_scale() {
-    case(
-        "ac_term_06_nerd_font_icons_fit_one_or_two_cells_at_every_scale",
-        Some("AC-TERM-06"),
-        "s-font-fixture",
-        "probe",
-        || {
-            let glyphs = fixture_glyphs();
-            assert!(glyphs.iter().any(|g| g.cells == 1) && glyphs.iter().any(|g| g.cells == 2));
-            for &scale in &Spec::get().a11y.scales {
-                let mut t = Term::open(scale, SMALL, Keymap::defaults(), false);
-                t.feed(&icon_stream(&glyphs));
-                let shot = t.driver.capture();
-                if !shot.backend.has_pixels() {
-                    return;
-                }
-                assert!(shot.missing_glyphs.is_empty(), "@{scale}: {:?}", shot.missing_glyphs);
-                let bg = rgb(theme::BG);
-                let width = shot.pixels().width();
-                let mut mass = std::collections::HashMap::new();
-                for g in &glyphs {
-                    let (x0, y0, x1, y1) = cells(&mut t, &shot, (g.col - 1, g.col - 1 + g.cells), g.row - 1);
-                    let ink = (y0..y1)
-                        .flat_map(|y| (x0..x1).map(move |x| (x, y)))
-                        .filter(|&(x, y)| !is(&shot, x, y, bg))
-                        .count();
-                    assert!(ink > 0, "@{scale} {}: no ink in its box", g.id);
-                    mass.insert(g.id.clone(), ink);
-                    // Nothing lit on the row outside the boxes of its icons.
-                    let boxes: Vec<(u32, u32)> = glyphs
-                        .iter()
-                        .filter(|o| o.row == g.row)
-                        .map(|o| {
-                            let (a, _, b, _) = cells(&mut t, &shot, (o.col - 1, o.col - 1 + o.cells), o.row - 1);
-                            (a, b)
-                        })
-                        .collect();
-                    for y in y0..y1 {
-                        for x in 0..width {
-                            if boxes.iter().any(|(a, b)| (*a..*b).contains(&x)) {
-                                continue;
-                            }
-                            assert!(
-                                is(&shot, x, y, bg),
-                                "@{scale} {}: ink outside the icon boxes at ({x}, {y}) = {}",
-                                g.id,
-                                shot.pixel(x, y)
-                            );
-                        }
-                    }
-                    // And none above or below the row: the icon stays inside its line.
-                    for x in x0..x1 {
-                        for y in [y0.saturating_sub(1), y1] {
-                            assert!(
-                                is(&shot, x, y, bg),
-                                "@{scale} {}: ink at ({x}, {y}) beyond the row",
-                                g.id
-                            );
-                        }
-                    }
-                }
-                // Two cells hold a larger icon than one.
-                for g in glyphs.iter().filter(|g| g.cells == 2) {
-                    let tight = glyphs.iter().find(|o| o.cp == g.cp && o.cells == 1);
-                    if let Some(tight) = tight {
-                        assert!(
-                            mass[&g.id] > mass[&tight.id],
-                            "@{scale} {}: {} <= {}",
-                            g.id,
-                            mass[&g.id],
-                            mass[&tight.id]
-                        );
-                    }
-                }
-            }
         },
     );
 }

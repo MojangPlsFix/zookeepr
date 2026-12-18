@@ -1,7 +1,5 @@
 //! Unit tests for M1.D3: AC-PERSIST-02 to 09, 16, 17 and 25, over a recording in-memory filesystem.
 
-use std::cell::RefCell;
-use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -10,9 +8,13 @@ use serde_json::Value;
 
 use super::memfs::{FaultKind, ManualClock, MemFs, env};
 use super::recover::{Plan, bak_path, decide};
-use super::replace::{self, Win32};
 use super::schema::{Kind, Migration, Schema, has_envelope, to_bytes, version_of};
 use super::*;
+
+#[path = "debounce_tests.rs"]
+mod debounce;
+#[path = "errors_tests.rs"]
+mod errors;
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 struct Doc {
@@ -271,124 +273,6 @@ fn a_corrupt_current_file_never_replaces_a_good_bak() {
     assert_eq!(
         fs.get(Path::new("/s/workspace.json.corrupt-1000")),
         Some(b"{ torn".to_vec())
-    );
-}
-
-// ---- AC-PERSIST-05 (fake Win32) ----
-
-struct FakeWin32 {
-    exists: RefCell<bool>,
-    /// Results for successive `replace_file` calls; `Ok` once exhausted.
-    replace_results: RefCell<VecDeque<Result<(), u32>>>,
-    move_results: RefCell<VecDeque<Result<(), u32>>>,
-    /// A failed `replace_file` leaves the original's name vacated (the documented partial states).
-    failure_vacates_original: bool,
-    calls: RefCell<Vec<String>>,
-}
-
-impl FakeWin32 {
-    fn new(exists: bool, replace: &[Result<(), u32>], mv: &[Result<(), u32>], vacates: bool) -> Self {
-        Self {
-            exists: RefCell::new(exists),
-            replace_results: RefCell::new(replace.iter().copied().collect()),
-            move_results: RefCell::new(mv.iter().copied().collect()),
-            failure_vacates_original: vacates,
-            calls: RefCell::default(),
-        }
-    }
-}
-
-impl Win32 for FakeWin32 {
-    fn exists(&self, _path: &Path) -> bool {
-        *self.exists.borrow()
-    }
-
-    fn replace_file(&self, _file: &Path, _tmp: &Path, flags: u32) -> Result<(), u32> {
-        self.calls.borrow_mut().push(format!("ReplaceFileW flags={flags:#x}"));
-        let r = self.replace_results.borrow_mut().pop_front().unwrap_or(Ok(()));
-        if r.is_err() && self.failure_vacates_original {
-            *self.exists.borrow_mut() = false;
-        }
-        r
-    }
-
-    fn move_file_ex(&self, _tmp: &Path, _file: &Path, flags: u32) -> Result<(), u32> {
-        self.calls.borrow_mut().push(format!("MoveFileExW flags={flags:#x}"));
-        let r = self.move_results.borrow_mut().pop_front().unwrap_or(Ok(()));
-        if r.is_ok() {
-            *self.exists.borrow_mut() = true;
-        }
-        r
-    }
-}
-
-fn run_replace(w: &FakeWin32) -> Result<(), u32> {
-    replace::replace(w, Path::new("f.tmp.1"), Path::new("f"))
-}
-
-#[test]
-fn replacefilew_partial_failures() {
-    use replace::{ERROR_UNABLE_TO_MOVE_REPLACEMENT as P1, ERROR_UNABLE_TO_MOVE_REPLACEMENT_2 as P2};
-    let replace_call = "ReplaceFileW flags=0x2";
-    let move_call = "MoveFileExW flags=0x9";
-
-    // Existing file: ReplaceFileW with IGNORE_MERGE_ERRORS.
-    let w = FakeWin32::new(true, &[], &[], false);
-    assert_eq!(run_replace(&w), Ok(()));
-    assert_eq!(*w.calls.borrow(), [replace_call]);
-
-    // Missing file: MoveFileExW(REPLACE_EXISTING | WRITE_THROUGH).
-    let w = FakeWin32::new(false, &[], &[], false);
-    assert_eq!(run_replace(&w), Ok(()));
-    assert_eq!(*w.calls.borrow(), [move_call]);
-
-    // Each documented partial failure is retried exactly once; the original is still in place so ReplaceFileW again.
-    for code in [P1, P2] {
-        let w = FakeWin32::new(true, &[Err(code)], &[], false);
-        assert_eq!(run_replace(&w), Ok(()), "code {code}");
-        assert_eq!(*w.calls.borrow(), [replace_call, replace_call], "code {code}");
-    }
-
-    // The failure vacated the original's name: the retry republishes with MoveFileExW.
-    let w = FakeWin32::new(true, &[Err(P1)], &[], true);
-    assert_eq!(run_replace(&w), Ok(()));
-    assert_eq!(*w.calls.borrow(), [replace_call, move_call]);
-
-    // A second failure is returned, with no third attempt.
-    for code in [P1, P2] {
-        let w = FakeWin32::new(true, &[Err(code), Err(code)], &[], false);
-        assert_eq!(run_replace(&w), Err(code));
-        assert_eq!(w.calls.borrow().len(), 2);
-    }
-    let w = FakeWin32::new(true, &[Err(P2)], &[Err(32)], true);
-    assert_eq!(run_replace(&w), Err(32));
-    assert_eq!(*w.calls.borrow(), [replace_call, move_call]);
-
-    // Any other error (access denied) is not retried.
-    let w = FakeWin32::new(true, &[Err(5)], &[], false);
-    assert_eq!(run_replace(&w), Err(5));
-    assert_eq!(w.calls.borrow().len(), 1);
-    let w = FakeWin32::new(false, &[], &[Err(5)], false);
-    assert_eq!(run_replace(&w), Err(5));
-    assert_eq!(w.calls.borrow().len(), 1);
-}
-
-#[test]
-fn partial_windows_replacement_loads_old_or_new_complete() {
-    // `ReplaceFileW` gave up after the retry with the original's name vacated: `.bak` still has the old content.
-    let (fs, _clock, e) = setup();
-    fs.non_atomic_replace();
-    fs.put(&file(), &bytes(&["old"]));
-    // ops: tmp(0) bak_tmp(1) bak rename(2) unlink(3) rename(4) fsync_dir(5); fail the move after the unlink.
-    fs.err_at_op(4);
-    let err = publish(&e, &file(), &bytes(&["new"])).expect_err("replace fails");
-    assert_eq!(err.stage, Stage::Replace);
-    assert!(!tmp_leftovers(&fs));
-    assert!(!fs.exists(&file()));
-    let loaded = load_doc(&e);
-    assert_eq!(
-        (loaded.report.source, loaded.value),
-        (Source::Backup, Some(doc(&["old"])))
     );
 }
 
@@ -779,80 +663,6 @@ fn cosmetic_debounce_300_500ms() {
 }
 
 #[test]
-fn later_changes_do_not_extend_the_deadline() {
-    let (fs, clock, e) = setup();
-    let w = Writer::new(e, file());
-    w.schedule(bytes(&["a"]));
-    clock.advance_ms(DEBOUNCE_MS - 1);
-    w.schedule(bytes(&["b"]));
-    assert_eq!(w.wait_ms(), Some(1));
-    assert!(!w.poll());
-    clock.advance_ms(1);
-    assert!(w.poll());
-    assert_eq!(fs.get(&file()), Some(bytes(&["b"])));
-}
-
-#[test]
-fn a_synchronous_commit_supersedes_pending_cosmetic_bytes() {
-    let (fs, clock, e) = setup();
-    let w = Writer::new(e, file());
-    w.schedule(bytes(&["cosmetic"]));
-    w.commit(&bytes(&["committed"])).expect("commit");
-    assert_eq!(fs.get(&file()), Some(bytes(&["committed"])));
-    assert_eq!(w.wait_ms(), None);
-    clock.advance_ms(1000);
-    assert!(!w.poll());
-    assert_eq!(publications(&fs), 1);
-    assert_eq!(fs.get(&file()), Some(bytes(&["committed"])));
-}
-
-#[test]
-fn flush_publishes_pending_bytes_once() {
-    let (fs, _clock, e) = setup();
-    let w = Writer::new(e, file());
-    w.flush().expect("nothing pending");
-    assert!(fs.log().is_empty());
-    w.schedule(bytes(&["x"]));
-    w.shutdown().expect("flush");
-    assert_eq!(fs.get(&file()), Some(bytes(&["x"])));
-    w.flush().expect("nothing pending");
-    assert_eq!(publications(&fs), 1);
-}
-
-#[test]
-fn failed_background_publication_is_retried_after_another_window() {
-    let (fs, clock, e) = setup();
-    fs.put(&file(), &bytes(&["old"]));
-    let w = Writer::new(e, file());
-    w.schedule(bytes(&["new"]));
-    fs.fault_at(FaultPoint::AfterTmp, FaultKind::Error);
-    clock.advance_ms(DEBOUNCE_MS);
-    assert!(!w.poll());
-    assert_eq!(w.take_background_error().map(|e| e.stage), Some(Stage::Temp));
-    assert!(w.take_background_error().is_none());
-    assert_eq!(fs.get(&file()), Some(bytes(&["old"])));
-    assert_eq!(w.wait_ms(), Some(DEBOUNCE_MS));
-    fs.reboot();
-    clock.advance_ms(DEBOUNCE_MS);
-    assert!(w.poll());
-    assert_eq!(fs.get(&file()), Some(bytes(&["new"])));
-}
-
-#[test]
-fn failed_flush_keeps_the_bytes_for_a_retry() {
-    let (fs, _clock, e) = setup();
-    let w = Writer::new(e, file());
-    w.schedule(bytes(&["x"]));
-    fs.fault_at(FaultPoint::AfterTmp, FaultKind::Error);
-    assert!(w.flush().is_err());
-    fs.reboot();
-    w.flush().expect("retry");
-    assert_eq!(fs.get(&file()), Some(bytes(&["x"])));
-}
-
-// ---- AC-PERSIST-17 ----
-
-#[test]
 fn crash_staleness_le_500ms() {
     for second_change_at in [None, Some(450u64)] {
         let (fs, clock, e) = setup();
@@ -911,8 +721,7 @@ fn post_commit_failure_old_or_new_complete() {
         assert_eq!(loaded.report.source, Source::Primary);
     }
 
-    // Windows-style partial replacement is covered by `partial_windows_replacement_loads_old_or_new_complete`;
-    // here the same for a crash before the directory fsync: the rename already happened.
+    // A crash before the directory fsync: the rename already happened.
     let (fs, _clock, e) = setup();
     fs.put(&file(), &bytes(&["old"]));
     fs.fault_at(FaultPoint::BeforeDirSync, FaultKind::Crash);
@@ -922,137 +731,3 @@ fn post_commit_failure_old_or_new_complete() {
 }
 
 // ---- mutation-driven additions ----
-
-#[test]
-fn debouncer_reports_whether_a_change_is_pending() {
-    let mut d = Debouncer::new();
-    assert!(!d.is_pending());
-    d.mark(5);
-    assert!(d.is_pending());
-    d.clear();
-    assert!(!d.is_pending());
-}
-
-#[test]
-fn fault_points_have_their_documented_spelling() {
-    let names: Vec<&str> = FaultPoint::ALL.iter().map(|p| p.name()).collect();
-    assert_eq!(
-        names,
-        [
-            "store.after_tmp",
-            "store.after_bak",
-            "store.mid_replace",
-            "store.before_dirsync"
-        ]
-    );
-}
-
-#[test]
-fn quarantine_never_overwrites_an_existing_corrupt_file() {
-    let (fs, _clock, e) = setup();
-    let taken = Path::new("/s/workspace.json.corrupt-1000");
-    fs.put(taken, b"older evidence");
-    fs.put(&file(), b"garbage");
-    let to = quarantine(&e, &file()).expect("quarantine");
-    assert_eq!(to, Path::new("/s/workspace.json.corrupt-1000-1"));
-    assert_eq!(fs.get(taken), Some(b"older evidence".to_vec()));
-    assert_eq!(fs.get(&to), Some(b"garbage".to_vec()));
-    assert!(!fs.exists(&file()));
-}
-
-#[test]
-fn quarantine_reports_a_real_io_error_instead_of_searching_on() {
-    let (_fs, _clock, e) = setup();
-    let err = quarantine(&e, &file()).expect_err("nothing to move");
-    assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
-}
-
-#[test]
-fn an_unrelated_create_error_is_reported_not_retried_as_a_stale_leftover() {
-    let (fs, _clock, e) = setup();
-    fs.err_at_op(0);
-    let err = publish(&e, &file(), &bytes(&["new"])).expect_err("io error");
-    assert_eq!(err.stage, Stage::Temp);
-    assert_eq!(err.source.to_string(), "injected io error");
-}
-
-#[test]
-fn publish_error_displays_stage_and_cause_and_exposes_the_source() {
-    let (fs, _clock, e) = setup();
-    fs.fault_at(FaultPoint::AfterTmp, FaultKind::Error);
-    let err = publish(&e, &file(), &bytes(&["new"])).expect_err("fault");
-    assert_eq!(err.to_string(), "state write failed at Temp: injected store.after_tmp");
-    let source = std::error::Error::source(&err).expect("source");
-    assert_eq!(source.to_string(), "injected store.after_tmp");
-}
-
-#[test]
-fn load_errors_display_the_file_and_the_cause() {
-    // Io: the filesystem cannot be read.
-    let (fs, _clock, e) = setup();
-    fs.fault_at(FaultPoint::AfterTmp, FaultKind::Crash);
-    assert!(publish(&e, &file(), &bytes(&["x"])).is_err());
-    let err = load::<Doc>(&e, &file(), &V1).expect_err("dead fs");
-    assert_eq!(err.to_string(), "cannot read /s/workspace.json: process is dead");
-
-    // TooNew.
-    let (fs, _clock, e) = setup();
-    fs.put(&file(), br#"{"version":2,"projects":[]}"#);
-    let err = load::<Doc>(&e, &file(), &V1).expect_err("too new");
-    assert_eq!(
-        err.to_string(),
-        "/s/workspace.json has version 2, this build supports up to 1"
-    );
-
-    // MigrationWrite.
-    let (fs, _clock, e) = setup();
-    fs.put(&file(), br#"{"version":1,"title":"zoo"}"#);
-    fs.fault_at(FaultPoint::AfterTmp, FaultKind::Error);
-    let err = load::<Doc3>(&e, &file(), &V3).expect_err("cannot publish");
-    assert_eq!(
-        err.to_string(),
-        "cannot publish the migrated state: state write failed at Temp: injected store.after_tmp"
-    );
-}
-
-#[test]
-fn a_missing_primary_is_named_in_the_recovery_problems() {
-    let (fs, _clock, e) = setup();
-    fs.put(&bak_path(&file()), &bytes(&["a"]));
-    let loaded = load_doc(&e);
-    assert_eq!(
-        loaded.report.problems,
-        ["/s/workspace.json is missing", "recovered from /s/workspace.json.bak"]
-    );
-
-    let (fs, _clock, e) = setup();
-    fs.put(&file(), &bytes(&["a"]));
-    assert!(load_doc(&e).report.problems.is_empty());
-    drop(fs);
-
-    let (fs, _clock, e) = setup();
-    fs.put(&bak_path(&file()), b"garbage");
-    let loaded = load_doc(&e);
-    assert_eq!(loaded.report.problems.len(), 2, "{:?}", loaded.report.problems);
-    assert_eq!(loaded.report.problems[0], "/s/workspace.json is missing");
-}
-
-#[test]
-fn the_flusher_thread_publishes_debounced_writes_without_a_flush() {
-    use std::time::{Duration, Instant};
-    let (fs, clock, e) = setup();
-    let w = Writer::new(e, file());
-    let flusher = w.run_flusher().expect("spawn");
-    w.schedule(bytes(&["cosmetic"]));
-    assert!(!fs.exists(&file()), "published before the debounce window");
-    clock.advance_ms(DEBOUNCE_MS);
-    let start = Instant::now();
-    // Each iteration re-notifies the flusher (a no-op for the data) and waits a bounded step.
-    while !fs.exists(&file()) && start.elapsed() < Duration::from_secs(5) {
-        w.schedule(bytes(&["cosmetic"]));
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    assert_eq!(fs.get(&file()), Some(bytes(&["cosmetic"])));
-    w.shutdown().expect("shutdown");
-    flusher.join().expect("flusher exits");
-}

@@ -64,14 +64,17 @@ fn rail(selected: &str, arch: EnvState) -> Vec<EnvButton> {
             Distro {
                 name: "Ubuntu".into(),
                 state: EnvState::Connected,
+                guid: None,
             },
             Distro {
                 name: "Arch".into(),
                 state: arch,
+                guid: None,
             },
             Distro {
                 name: "docker-desktop".into(),
                 state: EnvState::Stopped,
+                guid: None,
             },
         ],
         hidden: Vec::new(),
@@ -142,7 +145,7 @@ impl Host {
         }
     }
 
-    fn run(&mut self, id: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+    fn run(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let command = self
             .chooser
             .as_ref()
@@ -153,7 +156,7 @@ impl Host {
             Some(Command::Start(env)) => self.start(&env),
             None if id == actions::PALETTE_OPEN => {
                 let chooser = Chooser::new(&self.envs);
-                let items = actions::command_items_with_envs(&self.keymap, &chooser);
+                let items = actions::command_items_with_envs(&self.keymap, &chooser, &|_| true);
                 self.chooser = Some(chooser);
                 self.open_palette(Palette::open(Mode::Commands, items), window, cx);
             }
@@ -169,16 +172,16 @@ impl Host {
         match dispatch(&self.keymap, self.palette.is_some(), Focus::Terminal, chord) {
             Route::Palette(key) => {
                 let Some(view) = self.palette.clone() else { return };
-                match view.update(cx, |view, cx| view.handle_key(key, cx)) {
-                    Outcome::Stay => {}
+                match view.update(cx, |view, cx| view.handle_key(key, window, cx)) {
                     Outcome::Close => self.close_palette(window, cx),
                     Outcome::Run(id) => {
                         self.palette = None;
                         window.focus(&self.terminal, cx);
-                        self.run(id, window, cx);
+                        self.run(&id, window, cx);
                         self.chooser = None;
                         self.prompt = None;
                     }
+                    _ => {}
                 }
             }
             Route::Global(id) => self.run(id, window, cx),

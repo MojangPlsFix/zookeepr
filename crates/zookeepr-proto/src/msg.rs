@@ -14,6 +14,8 @@ use crate::error::ErrorBody;
 use crate::handshake::{Hello, Persistence, Refused, Welcome};
 use crate::ids::{OpId, ProjectId, TerminalId, WorktreeId};
 use crate::mgmt::CoreStatus;
+use crate::model::{StatusView, TermState};
+use crate::notify::{Attention, Notify};
 
 /// The wire `status` request: `{}` → [`StatusResult`]. Distinct from `core.status` and outside the management
 /// envelope, so a client of a mismatched `proto` cannot use it.
@@ -42,6 +44,11 @@ pub const TERMINAL_KILL: &str = "terminal.kill";
 pub const TERMINAL_CLOSE: &str = "terminal.close";
 /// `terminal.attach` [`TerminalAttach`] → [`AttachResult`]; the stream's frames follow the result (PLAN §Attach).
 pub const TERMINAL_ATTACH: &str = "terminal.attach";
+/// `terminal.resume` [`TerminalTarget`] → [`TerminalInfo`]: an agent that is not running starts again through its
+/// harness's resume argv (D41; `conflict` while it runs, `not_an_agent` for a shell or a command).
+pub const TERMINAL_RESUME: &str = "terminal.resume";
+/// `core.resume_all {}` → [`ResumedAll`]: leaves safe mode and resumes every `lost` / `stopped{safe_mode}` terminal.
+pub const CORE_RESUME_ALL: &str = "core.resume_all";
 
 fn empty_params() -> Value {
     Value::Object(Map::new())
@@ -109,6 +116,9 @@ pub enum EventBody {
     Activity { terminal: TerminalId },
     #[serde(rename = "notify")]
     Notify(Notify),
+    /// An agent asks for the user (M3.A11); app-only, like `focus_requested`.
+    #[serde(rename = "attention")]
+    Attention(Attention),
     /// Sent only to the current app connection; dropped when none is attached, never queued.
     #[serde(rename = "focus_requested")]
     FocusRequested(FocusRequested),
@@ -136,16 +146,6 @@ pub enum RecordKind {
     Project,
     Worktree,
     Terminal,
-}
-
-/// `notify` (OSC 9/777, `zookeepr notify`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Notify {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub terminal: Option<TerminalId>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
-    pub body: String,
 }
 
 /// `focus_requested`.
@@ -538,6 +538,12 @@ pub struct TerminalNew {
     pub argv: Vec<String>,
     #[serde(default)]
     pub focus: bool,
+    /// The grid the program starts at, in cells: the app's terminal area now, so a shell or TUI never starts at a
+    /// default size and is resized at once. Absent (the CLI): the app's last grid, else 80×24.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cols: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rows: Option<u16>,
 }
 
 /// What a terminal runs.
@@ -562,6 +568,9 @@ pub struct TerminalInfo {
     #[serde(default)]
     pub worktree: String,
     pub kind: TerminalKind,
+    /// The harness key (`claude`, `codex`, `omp`, `pi`) of an agent terminal; absent for shells and commands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness: Option<String>,
     pub running: bool,
     /// Set once the program exited with a code.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -571,12 +580,31 @@ pub struct TerminalInfo {
     /// `terminal.list` asks; absent while the shell itself is in front and in events.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub foreground: Option<String>,
+    /// The agent status as the `status` event carries it; absent until the program first reports one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<StatusView>,
+    /// The record's state while no program of this run backs it (`pending`, `backoff`, `lost`, `stopped`, `exited`),
+    /// also once the program of an ended tab exited (`backoff` after a failed resume attempt, `stopped{resume_failed}`
+    /// after the last); absent while the terminal runs. The app tells a resuming terminal and a failed resume from it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<TermState>,
+    /// The daemon's wall clock (Unix ms) at the terminal's last PTY output (a typed key echoes or runs, so input
+    /// counts), else at its start: Go to session shows it as a shell row's time. Absent for a record of an earlier
+    /// run and from a daemon that predates the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_active_ms: Option<u64>,
 }
 
 /// `terminal.kill` / `terminal.close` params.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TerminalTarget {
     pub id: TerminalId,
+}
+
+/// `core.resume_all` result: the terminals queued to come back.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResumedAll {
+    pub resumed: Vec<TerminalId>,
 }
 
 /// `terminal.close` result.
@@ -702,200 +730,5 @@ pub fn decode_daemon_msg(bytes: &[u8]) -> Result<DaemonMsg, BadMessage> {
 }
 
 #[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    use super::*;
-
-    #[test]
-    fn rgb_parses_only_hash_and_six_hex_digits() {
-        assert_eq!(Rgb::parse("#d0D0d0"), Some(Rgb([0xd0, 0xd0, 0xd0])));
-        assert_eq!(Rgb::parse("#010203"), Some(Rgb([1, 2, 3])));
-        for bad in [
-            "d0d0d0", "#d0d0d", "#d0d0d0d", "#1234567", "#+f+f+f", "#12345g", "#ééé", "",
-        ] {
-            assert_eq!(Rgb::parse(bad), None, "{bad}");
-        }
-        assert_eq!(Rgb([0xab, 0x0c, 0xff]).to_string(), "#ab0cff");
-        assert_eq!(serde_json::to_value(Rgb([0xab, 0x0c, 0xff])).unwrap(), json!("#ab0cff"));
-        assert!(serde_json::from_value::<Rgb>(json!("red")).is_err());
-    }
-
-    #[test]
-    fn rgb_x11_scales_each_channel_to_16_bits() {
-        assert_eq!(Rgb([0, 0, 0]).x11(), "rgb:0000/0000/0000");
-        assert_eq!(Rgb([0xd0, 0x01, 0xff]).x11(), "rgb:d0d0/0101/ffff");
-    }
-
-    #[test]
-    fn settings_default_to_the_config_defaults() {
-        let s: Settings = serde_json::from_value(json!({})).unwrap();
-        assert_eq!(s, Settings::default());
-        assert_eq!(
-            serde_json::to_value(&s).unwrap(),
-            json!({"shell":"auto","shell_integration":true,
-                   "scrollback":{"lines":10000,"max_bytes":8388608},
-                   "resume":{"enabled":true,"max_parallel_agents":2},
-                   "agents":{"codex_no_daemon":"auto"},
-                   "usage":{"claude":{"enabled":true,"poll":true,"statusline":true},
-                            "codex":{"enabled":true},"copilot":{"enabled":true}}})
-        );
-    }
-
-    #[test]
-    fn settings_keep_what_is_pushed() {
-        let s: Settings = serde_json::from_value(json!({
-            "shell":"/bin/fish","shell_integration":false,"scrollback":{"lines":1000},
-            "resume":{"max_parallel_agents":4},"agents":{"codex_no_daemon":true},
-            "usage":{"claude":{"poll":false},"copilot":{"enabled":false}},"unknown":1}))
-        .unwrap();
-        assert_eq!((s.shell.as_str(), s.shell_integration), ("/bin/fish", false));
-        assert_eq!(
-            s.scrollback,
-            Scrollback {
-                lines: 1000,
-                max_bytes: DEFAULT_SCROLLBACK_MAX_BYTES
-            }
-        );
-        assert_eq!(
-            s.resume,
-            ResumeSettings {
-                enabled: true,
-                max_parallel_agents: 4
-            }
-        );
-        assert_eq!(s.agents.codex_no_daemon, AutoBool::Fixed(true));
-        assert_eq!(
-            s.usage.claude,
-            ClaudeUsage {
-                enabled: true,
-                poll: false,
-                statusline: true
-            }
-        );
-        assert_eq!((s.usage.codex.enabled, s.usage.copilot.enabled), (true, false));
-    }
-
-    #[test]
-    fn auto_bool_round_trips() {
-        for (wire, value) in [
-            (json!("auto"), AutoBool::Auto),
-            (json!(true), AutoBool::Fixed(true)),
-            (json!(false), AutoBool::Fixed(false)),
-        ] {
-            assert_eq!(serde_json::from_value::<AutoBool>(wire.clone()).unwrap(), value);
-            assert_eq!(serde_json::to_value(value).unwrap(), wire);
-        }
-        let err = serde_json::from_value::<AutoBool>(json!("maybe")).unwrap_err();
-        assert!(err.to_string().contains("\"maybe\""), "{err}");
-        assert!(serde_json::from_value::<AutoBool>(json!(1)).is_err());
-    }
-
-    #[test]
-    fn display_caps_the_palette() {
-        let mut d = json!({"fg":"#d0d0d0","bg":"#000000","cursor":"#d0d0d0","cell":[8,15],"grid":[130,48]});
-        let parsed: Display = serde_json::from_value(d.clone()).unwrap();
-        assert!(parsed.palette.is_empty());
-        d["palette"] = json!(vec!["#000000"; PALETTE_LEN]);
-        assert_eq!(
-            serde_json::from_value::<Display>(d.clone()).unwrap().palette.len(),
-            PALETTE_LEN
-        );
-        d["palette"] = json!(vec!["#000000"; PALETTE_LEN + 1]);
-        let err = serde_json::from_value::<Display>(d.clone()).unwrap_err();
-        assert!(err.to_string().contains("at most 256"), "{err}");
-        d["palette"] = json!(["#00000"]);
-        assert!(serde_json::from_value::<Display>(d).is_err());
-    }
-
-    #[test]
-    fn app_view_and_activate_shapes() {
-        let view: AppView = serde_json::from_value(json!({"visible":true,"focused":false})).unwrap();
-        assert_eq!(
-            serde_json::to_value(&view).unwrap(),
-            json!({"visible":true,"focused":false})
-        );
-        assert!(serde_json::from_value::<AppView>(json!({"visible":true})).is_err());
-        assert_eq!(
-            serde_json::to_value(ActivateResult { shown: false }).unwrap(),
-            json!({"shown":false})
-        );
-    }
-
-    #[test]
-    fn terminal_read_lines_default_to_60_and_cap_at_2000() {
-        let read = |lines: Option<u32>| TerminalRead {
-            id: TerminalId::from_u32(1),
-            lines,
-        };
-        assert_eq!(read(None).line_count(), 60);
-        assert_eq!(read(Some(5)).line_count(), 5);
-        assert_eq!(read(Some(2000)).line_count(), 2000);
-        assert_eq!(read(Some(2001)).line_count(), 2000);
-        assert_eq!(read(Some(0)).line_count(), 0);
-    }
-
-    #[test]
-    fn terminal_shapes() {
-        let attach: TerminalAttach = serde_json::from_value(json!({"id":"t_1","cols":130,"rows":48})).unwrap();
-        assert!(!attach.owner);
-        let new: TerminalNew = serde_json::from_value(json!({"argv":["sh"],"worktree":"w_1"})).unwrap();
-        assert_eq!((new.argv, new.cwd, new.focus), (vec!["sh".to_owned()], None, false));
-        let info = TerminalInfo {
-            id: TerminalId::from_u32(1),
-            title: "sh".into(),
-            env: "native".into(),
-            cwd: "/tmp".into(),
-            worktree: "/w/app".into(),
-            kind: TerminalKind::Command,
-            running: false,
-            exit_code: Some(3),
-            persistence: Persistence::Durable,
-            foreground: None,
-        };
-        let value = json!({"id":"t_00000001","title":"sh","env":"native","cwd":"/tmp","worktree":"/w/app",
-                           "kind":"command","running":false,"exit_code":3,"persistence":"durable"});
-        assert_eq!(serde_json::to_value(&info).unwrap(), value);
-        assert_eq!(serde_json::from_value::<TerminalInfo>(value).unwrap(), info);
-        let busy = TerminalInfo {
-            running: true,
-            exit_code: None,
-            foreground: Some("sleep".into()),
-            ..info
-        };
-        let value = serde_json::to_value(&busy).unwrap();
-        assert_eq!(value["foreground"], "sleep");
-        assert_eq!(serde_json::from_value::<TerminalInfo>(value).unwrap(), busy);
-    }
-
-    #[test]
-    fn terminal_info_worktree_round_trips_and_defaults_when_absent() {
-        // The envelope an app sees: a `terminal` upsert event carrying the record, then the same record from an
-        // older daemon without the field.
-        let info = TerminalInfo {
-            id: TerminalId::from_u32(2),
-            title: "bash".into(),
-            env: "native".into(),
-            cwd: "/tmp".into(),
-            worktree: "/home/u/app".into(),
-            kind: TerminalKind::Shell,
-            running: true,
-            exit_code: None,
-            persistence: Persistence::Durable,
-            foreground: None,
-        };
-        let event = EventBody::Upsert {
-            kind: RecordKind::Terminal,
-            value: serde_json::to_value(&info).unwrap(),
-        };
-        let wire = serde_json::to_value(&event).unwrap();
-        let EventBody::Upsert { value, .. } = serde_json::from_value::<EventBody>(wire).unwrap() else {
-            panic!("not an upsert");
-        };
-        assert_eq!(value["worktree"], "/home/u/app");
-        assert_eq!(serde_json::from_value::<TerminalInfo>(value.clone()).unwrap(), info);
-        let mut old = value;
-        old.as_object_mut().unwrap().remove("worktree");
-        assert_eq!(serde_json::from_value::<TerminalInfo>(old).unwrap().worktree, "");
-    }
-}
+#[path = "msg_tests.rs"]
+mod tests;

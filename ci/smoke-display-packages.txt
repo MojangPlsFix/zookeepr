@@ -1,0 +1,6 @@
+# The headless desktop of `zookeepr-app --smoke` (M5.B4, ci/smoke-display.sh) on Ubuntu 22.04, one per line. The
+# smoke-2204 jobs (ci.yml, release.yml) install it after ci/runtime-packages.txt: it stands in for the desktop session a
+# user has, so it is not a runtime requirement of the app and not an input of the CI images (ci/image-inputs.sh).
+xvfb                    # X11 display server
+weston                  # Wayland compositor (x11 backend nested in the Xvfb, pixman renderer)
+mesa-vulkan-drivers     # lavapipe: the Vulkan driver GPUI renders with when there is no GPU

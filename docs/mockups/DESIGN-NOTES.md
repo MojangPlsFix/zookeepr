@@ -1,7 +1,7 @@
 # zookeepr UI design notes (round 3)
 
 Status: binding for the next mockup round, 2026-12-13. `DECISIONS.md` wins on conflict. D27 points here for selection and match styles.
-Fixed by DECISIONS: true `#000`, 1 px hairlines, Geist / JetBrains Mono / Symbols Nerd Font Mono, the Signal palette (D27), colour only for state and always with a glyph, no left accent bars, no tinted block highlights, one animation (the spinning `loading` codicon), the palette as the only chooser and prompt (D29), manual groups only (D31), no setup scripts (D34).
+Fixed by DECISIONS: true `#000`, 1 px hairlines, Geist / JetBrains Mono (Symbols Nerd Font Mono only as the fallback for text programs produce), chrome icons as SVG assets tinted by the colour tokens (D28 as amended 2026-12-17: the `ui-spec [icons]` glyph outlines, drawn with `svg()` so they stay anti-aliased at 125–150 % scaling; never icon-font text), the Signal palette (D27), colour only for state and always with a glyph, no left accent bars, no tinted block highlights, one animation (the spinning `loading` codicon), the palette as the only chooser and prompt (D29), manual groups only (D31), no setup scripts (D34).
 
 Source code was read on 2026-12-13. Line numbers on `main` branches will drift.
 Local refs: Herdr = `/home/mojangplsfix/projects/_refs/herdr-app`, Orca = `/home/mojangplsfix/projects/_refs/orca/src/renderer/src`.
@@ -42,7 +42,7 @@ Sources: "LLM UI Smells & How to Avoid Them" (https://gist.github.com/birep/bb86
 | 1 | Left accent bar on the selection | U | layout-c2 › `.tree.selected{border-left:2px}` (ui-mockups row), `.env.selected:before` (2 px rail pill); flows-v2 › `.env.selected`, `.tree.selected`, `.list-row.selected{border-left:2px solid #a9c8ff}` |
 | 2 | Tinted selection and callout fills | U, S4 | flows-v2 › `.list-row.selected{background:#1b222a}` (blue), `.agent-options .on` (blue fill + blue border), `.notice{background:#101a17;border:#485b55}` (green callout) |
 | 3 | Search matches as highlighted blocks | U | layout-c2 › `.highlight{background:#6e5725}` ("Log", "log"); flows-v2 › `.highlight{background:#4b4429}` ("plan", "PLAN") |
-| 4 | Uppercase, letter-spaced micro-labels everywhere | S1, K ("All-caps subheaders everywhere") | layout-c2 › `.section-title` ATTENTION / PROJECTS / AGENTS (10 px, `.07em`); flows-v2 › `.sect` (`.08em`), "SESSIONS · ALL ENVIRONMENTS". `PLAN.md` §UI metrics ("11 px Geist 500 uppercase") prescribes this. |
+| 4 | Uppercase, letter-spaced micro-labels everywhere | S1, K ("All-caps subheaders everywhere") | layout-c2 › `.section-title` ATTENTION / PROJECTS / AGENTS (10 px, `.07em`); flows-v2 › `.sect` (`.08em`), "SESSIONS · ALL ENVIRONMENTS". `PLAN.md` §UI metrics once prescribed this ("11 px Geist 500 uppercase"); PLAN now follows R9 (user, 2026-12-14). |
 | 5 | Step numbering eyebrows | S1 (`01 — FUNCTION…`) | flows-v2 › `.step` "01 / NEW BRANCH" … "04 / AGENT & CREATE" (mono, uppercase) |
 | 6 | Grid of identical mini frames | S5, K ("three equal card columns") | flows-v2 › `#flow2-new-worktree.grid` (2×2 shrunken windows) |
 | 7 | Keycap chips on every hint, plus footer hint bars | Zed/Raycast counter-pattern | flows-v2 › `.key` in every `.foot` (Tab, ↑ ↓, Enter, Esc); layout-c2 › `.search .key` "Ctrl+Shift+F" inside the field |
@@ -122,7 +122,7 @@ Skill items that do **not** apply here (DECISIONS overrides them): replacing `#0
 - Indent 16 px per level. Chevrons (codicon `chevron-down`/`chevron-right`, `--muted`) appear only on rows that fold. There are no indent guides (the tree is at most 3 levels).
 - Projects and groups show chevron · icon · name. The icon is user-chosen (default: folder, `--muted`), and the user's colour tints only the icon (D31, round 4). Worktrees have no icon, only their status glyph.
 - A worktree row is **one line, 24 px**: status glyph · name · branch (mono 12 `--muted`, only when the row is aliased; truncates first) · right-aligned counters `* ↑2 ↓1` (mono 12 `--muted`, only when non-zero).
-- A clean worktree shows no "clean" text. A full tooltip shows branch, path and base.
+- A clean worktree shows no "clean" text. A full tooltip shows branch and path (no base: the scope review dropped `branch.<b>.base`).
 - Groups show chevron · icon · name: no trailing `/`, no tag.
 
 *Follows VS Code `listService.ts:1418-1430`, Herdr `spaces/main.js:461-462`, tmux flags.*
@@ -133,7 +133,7 @@ Skill items that do **not** apply here (DECISIONS overrides them): replacing `#0
 - Header actions (`+`) appear on hover or focus.
 - Attention is not drawn when it is empty.
 
-*Follows Orca `SidebarSectionHeader.tsx:106`; S1; K.*
+*Follows Orca `SidebarSectionHeader.tsx:106`; S1; K. Confirmed by the user on 2026-12-14 after comparing Zed, VS Code, Linear, Orca and Herdr (DECISIONS §User decisions).*
 
 **R10 Status.**
 - One glyph per state in a 14 px box, using the D27 set and Signal colours. Blocked `!` uses the same weight as the codicons.

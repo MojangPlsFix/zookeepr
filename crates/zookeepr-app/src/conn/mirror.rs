@@ -2,13 +2,16 @@
 //! mirror from its attach stream, and the [`InputSink`] that sends its input back.
 //!
 //! [`MirrorFeed`] yields paint and live `DATA` in order and credits live bytes as the mirror consumes them (paint
-//! bytes are never credited). [`StreamSink`] sends each logical input as one `DATA` frame, only while the stream
-//! is live on a connected link (input is gated while disconnected, AC-STATE-08), and sends `RESIZE` only for the
-//! visible attachment. The mirror itself answers nothing: the view's VT has no `write_pty` hook (AC-PROTO-24).
+//! bytes are never credited). Live bytes a `PAINT_BEGIN` discards unparsed are credited then: the core counts every
+//! live byte it sent against the window until it is credited, across paints, so each recovery paint would otherwise
+//! shrink the window for good until the stream stalls. [`StreamSink`] sends each logical input as one `DATA` frame,
+//! only while the stream is live on a connected link (input is gated while disconnected, AC-STATE-08), and sends
+//! `RESIZE` only for the visible attachment. The mirror itself answers nothing: the view's VT has no `write_pty` hook
+//! (AC-PROTO-24).
 //!
 //! [`TerminalView`]: crate::ui::terminal_view::TerminalView
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 
@@ -68,9 +71,20 @@ impl StreamPort {
         self.open = open;
     }
 
-    /// `PAINT_BEGIN`: output still waiting belongs to the replaced mirror.
+    /// `PAINT_BEGIN`: output still waiting belongs to the replaced mirror. Its live bytes are dropped as consumed:
+    /// credited, or the core's window stays short of them.
     pub fn paint_begin(&mut self) {
-        self.chunks.clear();
+        let live: usize = self
+            .chunks
+            .drain(..)
+            .filter(|(_, live)| *live)
+            .map(|(c, _)| c.len())
+            .sum();
+        if live > 0
+            && let Some((wire, stream)) = &self.wire
+        {
+            wire.credit(*stream, u32::try_from(live).unwrap_or(u32::MAX));
+        }
         self.painting = true;
     }
 
@@ -104,16 +118,12 @@ impl ByteSource for MirrorFeed {
     }
 }
 
-/// The view's input sink. `grid` is shared by every tab: the last size any view fitted, the size the next attach
-/// asks for.
-pub struct StreamSink {
-    pub port: Port,
-    pub grid: Rc<Cell<(u16, u16)>>,
-}
+/// The view's input sink.
+pub struct StreamSink(pub Port);
 
 impl InputSink for StreamSink {
     fn send(&mut self, bytes: &[u8]) {
-        let port = self.port.borrow();
+        let port = self.0.borrow();
         if port.open
             && let Some((wire, stream)) = &port.wire
         {
@@ -122,8 +132,7 @@ impl InputSink for StreamSink {
     }
 
     fn resize(&mut self, cols: u16, rows: u16) {
-        self.grid.set((cols, rows));
-        let mut port = self.port.borrow_mut();
+        let mut port = self.0.borrow_mut();
         if !port.owner || !port.open {
             return;
         }
@@ -161,7 +170,6 @@ mod tests {
     #[test]
     fn live_bytes_are_credited_paint_bytes_are_not() {
         let (port, rx) = port();
-        port.borrow_mut().data(b"stale".to_vec());
         port.borrow_mut().paint_begin();
         port.borrow_mut().data(b"paint".to_vec());
         port.borrow_mut().paint_end();
@@ -180,13 +188,34 @@ mod tests {
         );
     }
 
+    /// A recovery paint discards the live bytes the mirror had not parsed yet; they are credited with it, or each
+    /// recovery would leave the core's 1 MiB window short of them until the stream stalls (E2E-14 on a slow host).
+    #[test]
+    fn live_bytes_a_paint_discards_are_credited() {
+        let (port, rx) = port();
+        port.borrow_mut().data(b"stale".to_vec());
+        port.borrow_mut().data(b"xy".to_vec());
+        let mut feed = MirrorFeed(port.clone());
+        assert_eq!(feed.next_chunk(), Some(b"stale".to_vec()));
+        port.borrow_mut().data(b"more".to_vec());
+        port.borrow_mut().paint_begin();
+        port.borrow_mut().data(b"paint".to_vec());
+        port.borrow_mut().paint_end();
+        // The next paint before this one was parsed: paint bytes are dropped uncredited.
+        port.borrow_mut().paint_begin();
+        port.borrow_mut().data(b"again".to_vec());
+        port.borrow_mut().paint_end();
+        assert_eq!(feed.next_chunk(), Some(b"again".to_vec()));
+        assert_eq!(feed.next_chunk(), None);
+        let sent = frames(&rx);
+        let credits: Vec<_> = sent.iter().map(|f| (f.stream(), f.parse_payload().unwrap())).collect();
+        assert_eq!(credits, [(4, Payload::Credit(5)), (4, Payload::Credit(6))]);
+    }
+
     #[test]
     fn input_flows_only_while_open_and_attached() {
         let (port, rx) = port();
-        let mut sink = StreamSink {
-            port: port.clone(),
-            grid: Rc::new(Cell::new((80, 24))),
-        };
+        let mut sink = StreamSink(port.clone());
         sink.send(b"a");
         port.borrow_mut().set_open(false);
         sink.send(b"b");
@@ -198,17 +227,12 @@ mod tests {
         assert_eq!(sent[0].parse_payload().unwrap(), Payload::Data(b"a"));
     }
 
-    /// Only the visible attachment resizes; every fit still updates the shared grid.
+    /// Only the visible attachment resizes.
     #[test]
     fn only_the_owner_resizes() {
         let (port, rx) = port();
-        let grid = Rc::new(Cell::new((80, 24)));
-        let mut sink = StreamSink {
-            port: port.clone(),
-            grid: grid.clone(),
-        };
+        let mut sink = StreamSink(port.clone());
         sink.resize(100, 30);
-        assert_eq!(grid.get(), (100, 30));
         assert!(frames(&rx).is_empty());
         port.borrow_mut().set_owner(true);
         sink.resize(120, 40);

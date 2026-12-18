@@ -1,0 +1,29 @@
+# docs/ui/FIXTURES.md §7.7 `s-usage-none`: c3-main with no usage readings: every provider is unavailable in
+# wsl:Ubuntu, so the rail has no usage buttons.
+id = "s-usage-none"
+available = "M4"
+base = "c3-main"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [1.0]
+
+[[usage]]
+env = "wsl:Ubuntu"
+provider = "claude"
+fetched_at = "2026-12-13T14:29:00+00:00"
+status = "unavailable"
+failure = "unavailable"
+
+[[usage]]
+env = "wsl:Ubuntu"
+provider = "codex"
+fetched_at = "2026-12-13T14:29:00+00:00"
+status = "unavailable"
+failure = "unavailable"
+
+[[usage]]
+env = "wsl:Ubuntu"
+provider = "copilot"
+fetched_at = "2026-12-13T14:29:00+00:00"
+status = "unavailable"
+failure = "unavailable"

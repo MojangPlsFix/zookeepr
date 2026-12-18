@@ -155,13 +155,24 @@ fn resize_with_queued_output() {
     let id = app.shell("");
     let s = app.attach(&id, 80, 24, true);
     app.until_painted(s);
-    let (mut seq, mut emitted) = (0u32, 0usize);
+    // The whole history is compared at the end, so no recovery paint may reset it: output not yet known to be
+    // delivered stays under the 4 MiB backlog. Past this budget the test credits and waits for a marker first.
+    const UNSYNCED_MAX: usize = 3 << 20;
+    let (mut seq, mut unsynced, mut syncs) = (0u32, 0usize, 0u32);
     let mut last = (80u16, 24u16);
     for n in 0..steps {
         match rng.below(3) {
             0 => {
                 let size = 10_000 + rng.below(90_000) as usize;
-                emitted += size;
+                if unsynced + size > UNSYNCED_MAX {
+                    syncs += 1;
+                    credit_all(&mut app, s);
+                    let marker = format!("zk-resize-sync-{syncs}");
+                    app.input(s, format!("printf '\\033[0m\\n{marker}\\n'\n").as_bytes());
+                    app.until(&marker, |a| a.mirror(s).text().lines().any(|l| l == marker));
+                    unsynced = 0;
+                }
+                unsynced += size;
                 app.input(s, format!("zk-emit --ansi-mix {size} --seed {n}\n").as_bytes());
             }
             1 => {
@@ -179,8 +190,6 @@ fn resize_with_queued_output() {
         }
         app.drain_for(Duration::from_millis(1));
     }
-    // Below the 4 MiB backlog: no recovery paint resets the history, so the whole history is compared.
-    assert!(emitted < (3 << 20), "{emitted}");
     credit_all(&mut app, s);
     // `zk-emit` ends mid-line: the marker gets a line of its own.
     app.input(s, b"printf '\\033[0m\\nzk-resize-end\\n'\n");
@@ -516,7 +525,10 @@ fn slow_bridge_reader_recovers_and_eof_still_ends_the_bridge() {
         sh_quote(&gate.arg()),
         sh_quote(&flood.arg()),
     );
-    let made = bridge.call("terminal.new", json!({"argv": ["sh", "-c", script]}));
+    let made = bridge.call(
+        "terminal.new",
+        json!({"argv": ["sh", "-c", script], "cwd": inst.project()}),
+    );
     let id = made["id"].as_str().must("terminal id").to_owned();
     let attached = bridge.call(
         "terminal.attach",
@@ -624,7 +636,7 @@ fn abrupt_gui_death_ends_the_bridge_and_idle_exit_follows() {
         &mut stdin_w,
         &mut stdout_r,
         "terminal.new",
-        json!({"argv": ["sh", "-c", script]}),
+        json!({"argv": ["sh", "-c", script], "cwd": inst.project()}),
     );
     let id = made["id"].as_str().must("terminal id").to_owned();
     call(

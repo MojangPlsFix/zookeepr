@@ -11,7 +11,10 @@ use std::future::poll_fn;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Poll, Waker};
 
-use gpui::{AnyWindowHandle, App, AppContext as _, Context, Entity, Subscription, Window, WindowHandle, WindowOptions};
+use gpui::{
+    AnyWindowHandle, App, AppContext as _, Context, Entity, GraphicalEnvironment, QuitMode, Subscription, Window,
+    WindowHandle, WindowOptions, WindowingRequest,
+};
 
 use crate::conn::env::EnvSpec;
 use crate::tray_sys::TrayEvent;
@@ -90,8 +93,29 @@ pub struct TrayApp {
     /// Connections not yet started: a normal start connects after the first (all-bg) frame (AC-TOK-16).
     pending: Option<Vec<EnvSpec>>,
     icon: Option<Box<dyn std::any::Any>>,
+    /// GPUI is headless: no display connection and no GPU device (tray-only, AC-BUD-05). A tray-only start
+    /// begins headless (`window::run`); closing the window returns to it; opening one leaves it.
+    headless: bool,
     window_subs: Vec<Subscription>,
     _subs: Vec<Subscription>,
+}
+
+/// Reads the OS reduced-motion setting off the UI thread and hands it to GPUI (`App::set_reduce_motion`, which
+/// redraws), at start and on every window focus (D27, D30a). The UI suite drives the setting itself.
+fn follow_os_motion(cx: &mut App) {
+    if cfg!(feature = "ui-test") {
+        return;
+    }
+    let read = cx.background_spawn(async { crate::motion_sys::os_reduced_motion() });
+    cx.spawn(async move |cx| {
+        let reduced = read.await;
+        cx.update(|cx| {
+            if cx.reduce_motion() != reduced {
+                cx.set_reduce_motion(reduced);
+            }
+        });
+    })
+    .detach();
 }
 
 impl TrayApp {
@@ -109,6 +133,10 @@ impl TrayApp {
             ..
         } = launch;
         cx.set_global(config);
+        follow_os_motion(cx);
+        // GPUI quits when the last window closes on Windows and Linux (`QuitMode::Default`); here the lifecycle
+        // decides: tray-only with a host, quit without one (D12).
+        cx.set_quit_mode(QuitMode::Explicit);
         let tray_only = !lifecycle.window_open();
         let root = cx.new(|cx| {
             let mut root = RootView::detached(ui, store, cx);
@@ -141,9 +169,11 @@ impl TrayApp {
                         }
                     });
                 }),
-                // The icon goes with every way out (tray Quit, quit-and-stop, the last answer of a `core.stop`).
-                cx.on_app_quit(|this, _| {
+                // The icon goes with every way out (tray Quit, quit-and-stop, the last answer of a `core.stop`), and
+                // `ui.json` and the environment snapshots are written (PLAN §Atomic writes: flush on clean exit).
+                cx.on_app_quit(|this, cx| {
                     this.icon = None;
+                    this.root.update(cx, |root, _| root.flush());
                     async {}
                 }),
             ];
@@ -154,6 +184,7 @@ impl TrayApp {
                 options,
                 pending,
                 icon,
+                headless: tray_only,
                 window_subs: Vec::new(),
                 _subs: subs,
             };
@@ -185,6 +216,15 @@ impl TrayApp {
         let event = match event {
             TrayEvent::Command(command) => Event::Tray(command),
             TrayEvent::Host(host) => Event::Host(host),
+            // A notification click (M3.U9): its tab in the shown window, or in the window it opens (AC-TRAY-18).
+            TrayEvent::Toast(id) => {
+                if self.window.is_some() {
+                    self.in_window(cx, |root, window, cx| root.open_toast(id, window, cx));
+                } else {
+                    self.root.update(cx, |root, cx| root.queue_toast(id, cx));
+                }
+                Event::Activate
+            }
         };
         self.handle(event, cx);
     }
@@ -210,6 +250,7 @@ impl TrayApp {
     /// A window gained focus: reload `config.toml` when its mtime changed since the last load, and then push
     /// `core.settings` once to every core (AC-PROTO-46, AC-STATE-26).
     pub fn on_window_focus(&mut self, cx: &mut Context<Self>) {
+        follow_os_motion(cx);
         if AppConfig::reload(cx, Trigger::Focus) {
             self.root.update(cx, |root, cx| root.push_settings(AppConfig::get(cx)));
         }
@@ -226,7 +267,10 @@ impl TrayApp {
                         root.confirm_quit_and_stop(window, cx);
                     }
                 }),
-                Effect::ReleaseWindow => self.root.update(cx, |root, cx| root.detach_window(cx)),
+                Effect::ReleaseWindow => {
+                    self.root.update(cx, |root, cx| root.detach_window(cx));
+                    self.release_gpu(cx);
+                }
                 // Done with the window it needs: by `OpenWindow` once it exists, else in the open one.
                 Effect::ConfirmQuitStop => {
                     if !effects.contains(&Effect::OpenWindow) && !effects.contains(&Effect::RaiseWindow) {
@@ -251,8 +295,47 @@ impl TrayApp {
         }
     }
 
-    /// Creates the main window bound to the root; `confirm` opens the quit-and-stop confirmation in it.
+    /// Tray-only holds no GPU device (AC-BUD-05): once the closed window is gone, GPUI goes headless, which drops
+    /// the display connection, the GPU device and its frame thread. Platforms that cannot switch (the test one)
+    /// stay as they are.
+    fn release_gpu(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let request = this
+                .update(cx, |this, cx| {
+                    (!this.headless && !this.lifecycle.window_open() && cx.windows().is_empty())
+                        .then(|| cx.request_windowing(WindowingRequest::Headless))
+                })
+                .ok()
+                .flatten();
+            if let Some(request) = request {
+                match request.await {
+                    Ok(()) => {
+                        let _ = this.update(cx, |this, _| this.headless = true);
+                    }
+                    Err(e) => tracing::debug!("staying windowed in tray-only mode: {e:#}"),
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Creates the main window bound to the root; `confirm` opens the quit-and-stop confirmation in it. From
+    /// headless, GPUI first reconnects to the display (and creates the GPU device).
     fn open_window(&mut self, confirm: bool, cx: &mut Context<Self>) {
+        if self.headless {
+            self.headless = false;
+            let windowed = cx.request_windowing(WindowingRequest::Windowed(GraphicalEnvironment::detect()));
+            cx.spawn(async move |this, cx| {
+                if let Err(e) = windowed.await {
+                    // The test platform cannot switch and opens windows anyway; a real one reports the failure
+                    // when the window cannot open.
+                    tracing::debug!("cannot switch to windowed: {e:#}");
+                }
+                let _ = this.update(cx, |this, cx| this.open_window(confirm, cx));
+            })
+            .detach();
+            return;
+        }
         let ui = self.root.read(cx).ui_state().clone();
         let options = (self.options)(&ui, cx);
         let root = self.root.clone();

@@ -1,7 +1,70 @@
 THIRD-PARTY NOTICES
 
-zookeepr is licensed under Apache-2.0. It includes the third-party Rust crates listed below.
-Fonts, libghostty-vt and ConPTY notices are in the licenses/ directory.
+zookeepr is licensed under Apache-2.0. It includes the third-party components listed below: Rust crates (listed
+after the overview, among them GPUI and its platform crates, which are Apache-2.0), libghostty-vt and the Zig packages
+it bundles, the Windows ConPTY, fonts, and code derived from Herdr.
+
+Texts for everything except the Rust crates are in the licenses/ directory.
+
+libghostty-vt 1.1.0 (MIT): licenses/libghostty-vt-MIT.txt
+  Terminal emulation. Linked statically into zookeepr (Linux) and shipped as ghostty-vt.dll (Windows). It is built from
+  source with the Zig packages named in deps/libghostty-vt.txt of the libghostty-vt 1.1.0 source release; its other
+  vendored C++ source is simdutf. Each is under the terms of the licence named here:
+  - aro 0.0.0 (MIT AND Unicode-3.0, build tool only): licenses/libghostty-vt-deps/aro-MIT.txt,
+    licenses/libghostty-vt-deps/aro-Unicode-3.0.txt
+  - highway 1.2.0 (Apache-2.0 OR BSD-3-Clause): licenses/libghostty-vt-deps/highway-Apache-2.0.txt,
+    licenses/libghostty-vt-deps/highway-BSD-3-Clause.txt
+  - simdutf 9.0.0, vendored (Apache-2.0 OR MIT): licenses/libghostty-vt-deps/simdutf-Apache-2.0.txt,
+    licenses/libghostty-vt-deps/simdutf-MIT.txt
+  - translate_c 2.0.0 (MIT): licenses/libghostty-vt-deps/translate_c-MIT.txt
+  - uucode 0.2.0 (MIT AND Unicode-3.0): licenses/libghostty-vt-deps/uucode-MIT-and-Unicode-3.0.md; its Unicode data is
+    under the Unicode License v3 text in licenses/libghostty-vt-deps/aro-Unicode-3.0.txt
+  - wuffs 0.4.0-alpha.10 (Apache-2.0 OR MIT): licenses/libghostty-vt-deps/wuffs-Apache-2.0.txt,
+    licenses/libghostty-vt-deps/wuffs-MIT.txt
+
+Microsoft.Windows.Console.ConPTY 1.24.260710001 (MIT), Windows only (conpty.dll and OpenConsole.exe):
+  licenses/ConPTY-MIT.txt, licenses/ConPTY-NOTICE.md (the third-party notices of the Windows Terminal repository that
+  OpenConsole is built from)
+
+Fonts, embedded unmodified:
+- Geist 1.900 (OFL-1.1): licenses/Geist-OFL-1.1.txt, licenses/Geist-LICENSE-2023-Vercel.txt
+- JetBrains Mono 2.304 (OFL-1.1): licenses/JetBrainsMono-OFL-1.1.txt
+- Symbols Nerd Font Mono 3.5.1 (an aggregate of icon sets; attribution in licenses/symbols-nerd-font/NOTICE.md):
+  licenses/symbols-nerd-font/NerdFonts-MIT.txt, licenses/symbols-nerd-font/Codicons-CC-BY-4.0.txt,
+  licenses/symbols-nerd-font/FontAwesome-Free-CC-BY-4.0-and-OFL-1.1.txt,
+  licenses/symbols-nerd-font/MaterialDesign-Pictogrammers.txt, licenses/symbols-nerd-font/Apache-2.0.txt,
+  licenses/symbols-nerd-font/Devicons-MIT.txt, licenses/symbols-nerd-font/Octicons-MIT.txt,
+  licenses/symbols-nerd-font/SetiUI-MIT.txt, licenses/symbols-nerd-font/FontAwesomeExtension-MIT.txt,
+  licenses/symbols-nerd-font/FontLogos-Unlicense.txt, licenses/symbols-nerd-font/WeatherIcons-OFL-1.1.txt,
+  licenses/symbols-nerd-font/Pomicons-OFL-1.1.txt, licenses/symbols-nerd-font/PowerlineSymbols-MIT.txt,
+  licenses/symbols-nerd-font/PowerlineExtra-MIT.txt, licenses/symbols-nerd-font/PowerSymbolsIEC-MIT.txt,
+  licenses/symbols-nerd-font/Hack-MIT-and-Bitstream-Vera.md
+
+Chrome icon SVGs (crates/zookeepr-app/assets/icons/*.svg): glyph outlines exported unmodified from the Symbols Nerd
+Font Mono 3.5.1 file above (codicons CC-BY-4.0, Devicons MIT, Font Logos Unlicense, Font Awesome Free CC-BY-4.0,
+Material Design Icons Apache-2.0), under the same licence texts; no other icon source is used.
+
+Herdr (https://github.com/herdrdev/herdr-app, Apache-2.0; the full text is in LICENSE and in the Apache-2.0 section
+below; Herdr ships no NOTICE file). The files below contain code copied from herdr-app or herdr-core and start with a
+"Derived from herdr-<app|core> <path>, Apache-2.0; modified" header:
+Herdr-derived files:
+- crates/zookeepr-app/src/ui/grid_paint.rs
+- crates/zookeepr-app/src/ui/sprites.rs
+- crates/zookeepr-app/src/ui/terminal_view.rs
+- crates/zookeepr-app/src/ui/terminal_view/ime.rs
+- crates/zookeepr-app/src/ui/terminal_view/mouse.rs
+- crates/zookeepr-app/src/ui/terminal_view/paint.rs
+- crates/zookeepr-app/src/ui/titlebar.rs
+- crates/zookeepr-app/src/vm/grid_ops.rs
+- crates/zookeepr-app/src/vm/terminal_input.rs
+- crates/zookeepr-app/src/wsl.rs
+- crates/zookeepr-vt/src/callbacks.rs
+- crates/zookeepr-vt/src/paint.rs
+- crates/zookeepr/src/pty/win_plan.rs
+- crates/zookeepr/src/pty/windows.rs
+- crates/zookeepr/src/pty/windows/conpty.rs
+- crates/zookeepr/src/pty/windows/env.rs
+- crates/zookeepr/src/pty/windows/foreground.rs
 
 Overview:
 {{#each overview}}

@@ -10,9 +10,10 @@ use std::path::Path;
 
 use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 use serde_json::{Map, Value, json};
+use zookeepr_proto::model::{Choice, Icon, parse_icon};
 
 use crate::core::dispatch::{PROJECT_ADD, PROJECT_LIST, PROJECT_REMOVE, ProjectAdd, ProjectRemove};
-use crate::core::info::BUILD;
+use crate::core::info::VERSION;
 use crate::ipc::client::CoreCmd;
 
 /// The default `agent wait --timeout`, in seconds: under Claude's 2-min Bash default (PLAN §Command table).
@@ -24,7 +25,7 @@ pub const MAX_LINES: u32 = 2000;
 #[derive(Debug, Parser)]
 #[command(
     name = "zookeepr",
-    version = BUILD,
+    version = VERSION,
     about = "Control zookeepr's projects, worktrees, terminals and agents from the command line.",
     long_about = "Control zookeepr's projects, worktrees, terminals and agents from the command line.\n\n\
         Every command prints one JSON envelope on stdout: {\"ok\":true,\"result\":…} or \
@@ -62,9 +63,11 @@ pub enum Noun {
         #[arg(long)]
         title: Option<String>,
     },
-    /// The agent skill guide.
-    #[command(subcommand)]
-    Skill(SkillCmd),
+    /// Print the agent guide; `install` and `remove` manage the skill stub.
+    Skill {
+        #[command(subcommand)]
+        cmd: Option<SkillCmd>,
+    },
     /// The core daemon: status, stop, restart.
     #[command(subcommand)]
     Core(CoreVerb),
@@ -72,7 +75,8 @@ pub enum Noun {
 
 #[derive(Debug, Subcommand)]
 pub enum ProjectCmd {
-    /// Add a folder (with --folder) or, from M2, a git repository.
+    /// Add a git repository (a path inside it, or inside a linked worktree, adds its main checkout) or, with
+    /// --folder, a plain folder.
     Add {
         path: String,
         #[arg(long)]
@@ -131,7 +135,7 @@ pub enum WorktreeCmd {
         branch: Option<String>,
         #[arg(long)]
         existing: Option<String>,
-        #[arg(long)]
+        #[arg(long, conflicts_with = "existing")]
         from: Option<String>,
         #[arg(long, value_enum)]
         agent: Option<Harness>,
@@ -148,7 +152,7 @@ pub enum WorktreeCmd {
         #[arg(long)]
         group: String,
     },
-    /// Remove a worktree; refuses a dirty one without --force.
+    /// Remove a worktree; refuses a dirty one, or one with a working or blocked agent, without --force.
     Remove {
         worktree: String,
         #[arg(long)]
@@ -316,7 +320,7 @@ pub enum AgentCmd {
         terminals: Vec<String>,
         #[arg(long, value_enum)]
         until: Until,
-        /// Seconds before returning `timed_out:true`.
+        /// Seconds before returning `timed_out:true` (at most 600).
         #[arg(long, default_value_t = WAIT_TIMEOUT_S)]
         timeout: u64,
     },
@@ -378,14 +382,20 @@ pub enum Plan {
     Wire(Call),
     /// A management-envelope command; never autostarts.
     Core(CoreCmd),
+    /// `skill`: the guide as plain text, from this binary; no daemon, socket or layout is touched.
+    Guide,
 }
 
-/// `path` as an absolute path in the caller's environment.
+/// `path` as an absolute path in the caller's environment; a relative one joins `cwd` without its `.` segments.
 pub fn absolute(cwd: &Path, path: &str) -> String {
     if Path::new(path).is_absolute() {
         path.to_owned()
     } else {
-        cwd.join(path).to_string_lossy().into_owned()
+        cwd.join(path)
+            .components()
+            .collect::<std::path::PathBuf>()
+            .to_string_lossy()
+            .into_owned()
     }
 }
 
@@ -400,6 +410,15 @@ fn fields<const N: usize>(pairs: [(&str, Option<Value>); N]) -> Value {
 
 fn text(value: Option<String>) -> Option<Value> {
     value.map(Value::String)
+}
+
+/// An `--icon`: an image path resolves against `cwd`; a glyph, a codepoint, `none` and anything invalid go as
+/// written (the daemon validates).
+fn icon(value: Option<String>, cwd: &Path) -> Option<Value> {
+    value.map(|raw| match parse_icon(&raw) {
+        Ok(Choice::Set(Icon::Image(_))) => Value::String(absolute(cwd, &raw)),
+        _ => Value::String(raw),
+    })
 }
 
 fn wire(method: &'static str, params: Value) -> Plan {
@@ -423,17 +442,20 @@ pub fn plan(noun: Noun, cwd: &Path) -> Plan {
         Noun::Status => wire("status", json!({})),
         Noun::Project(cmd) => project(cmd, cwd),
         Noun::Worktree(cmd) => worktree(cmd),
-        Noun::Group(cmd) => group(cmd),
+        Noun::Group(cmd) => group(cmd, cwd),
         Noun::Terminal(cmd) => terminal(cmd, cwd),
         Noun::Agent(cmd) => agent(cmd, cwd),
         Noun::Notify { text: body, title } => wire(
             "notify",
             fields([("title", text(title)), ("body", Some(Value::String(body)))]),
         ),
-        Noun::Skill(SkillCmd::Install { target }) => {
-            wire("skill.install", fields([("target", target.and_then(choice))]))
-        }
-        Noun::Skill(SkillCmd::Remove { target }) => wire("skill.remove", fields([("target", target.and_then(choice))])),
+        Noun::Skill { cmd: None } => Plan::Guide,
+        Noun::Skill {
+            cmd: Some(SkillCmd::Install { target }),
+        } => wire("skill.install", fields([("target", target.and_then(choice))])),
+        Noun::Skill {
+            cmd: Some(SkillCmd::Remove { target }),
+        } => wire("skill.remove", fields([("target", target.and_then(choice))])),
         Noun::Core(CoreVerb::Status) => Plan::Core(CoreCmd::Status),
         Noun::Core(CoreVerb::Stop) => Plan::Core(CoreCmd::Stop),
         Noun::Core(CoreVerb::Restart { if_idle }) => Plan::Core(CoreCmd::Restart { if_idle }),
@@ -463,7 +485,7 @@ fn project(cmd: ProjectCmd, cwd: &Path) -> Plan {
             fields([
                 ("id", Some(Value::String(project))),
                 ("name", text(name)),
-                ("icon", text(style.icon)),
+                ("icon", icon(style.icon, cwd)),
                 ("color", text(style.color)),
             ]),
         ),
@@ -507,19 +529,19 @@ fn worktree(cmd: WorktreeCmd) -> Plan {
             delete_branch,
         } => wire(
             "worktree.remove",
-            json!({"id": worktree, "force": force, "delete_branch": delete_branch}),
+            json!({"id": worktree, "force": force, "stop_busy": force, "delete_branch": delete_branch}),
         ),
     }
 }
 
-fn group(cmd: GroupCmd) -> Plan {
+fn group(cmd: GroupCmd, cwd: &Path) -> Plan {
     match cmd {
         GroupCmd::Create { name, project, style } => wire(
             "group.create",
             fields([
                 ("name", Some(Value::String(name))),
                 ("project", text(project)),
-                ("icon", text(style.icon)),
+                ("icon", icon(style.icon, cwd)),
                 ("color", text(style.color)),
             ]),
         ),
@@ -531,16 +553,16 @@ fn group(cmd: GroupCmd) -> Plan {
         } => wire(
             "group.rename",
             fields([
-                ("id", Some(Value::String(group))),
+                ("group", Some(Value::String(group))),
                 ("name", text(name)),
                 ("project", text(project)),
-                ("icon", text(style.icon)),
+                ("icon", icon(style.icon, cwd)),
                 ("color", text(style.color)),
             ]),
         ),
         GroupCmd::Remove { group, project } => wire(
             "group.remove",
-            fields([("id", Some(Value::String(group))), ("project", text(project))]),
+            fields([("group", Some(Value::String(group))), ("project", text(project))]),
         ),
     }
 }

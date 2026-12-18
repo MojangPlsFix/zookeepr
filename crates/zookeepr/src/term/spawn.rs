@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::EnvId;
 
-use crate::core::info::BUILD;
+use crate::core::info::VERSION;
 use crate::env::shell_integration;
 use crate::pty::win_plan;
 
@@ -205,12 +205,13 @@ pub struct EnvFacts<'a> {
 }
 
 /// Whether `name` is a stale terminal variable that never reaches a terminal: `TERM_PROGRAM*`, `TMUX*`,
-/// `WT_SESSION`, `WT_PROFILE_ID`, `VTE_VERSION`, `KITTY_*`, `GHOSTTY_*` (PLAN §Terminal environment).
+/// `WT_SESSION`, `WT_PROFILE_ID`, `VTE_VERSION`, `KITTY_*`, `GHOSTTY_*`, and an outer terminal's `OSC7577_TOKEN`
+/// (Codex panes get their own, M3.A7) (PLAN §Terminal environment).
 pub fn is_stripped(os: Os, name: &str) -> bool {
     ["TERM_PROGRAM", "TMUX", "KITTY_", "GHOSTTY_"]
         .iter()
         .any(|prefix| os.starts_with(name, prefix))
-        || ["WT_SESSION", "WT_PROFILE_ID", "VTE_VERSION"]
+        || ["WT_SESSION", "WT_PROFILE_ID", "VTE_VERSION", "OSC7577_TOKEN"]
             .iter()
             .any(|wanted| os.is(name, wanted))
 }
@@ -330,7 +331,7 @@ pub fn env(base: impl IntoIterator<Item = (OsString, OsString)>, facts: &EnvFact
         ("TERM", TERM.as_ref()),
         ("COLORTERM", COLORTERM.as_ref()),
         ("TERM_PROGRAM", TERM_PROGRAM.as_ref()),
-        ("TERM_PROGRAM_VERSION", BUILD.as_ref()),
+        ("TERM_PROGRAM_VERSION", VERSION.as_ref()),
         ("ZOOKEEPR_TERMINAL_ID", facts.terminal.as_str().as_ref()),
         ("ZOOKEEPR_ENV", env_id.as_ref()),
         ("ZOOKEEPR_SOCKET", facts.socket.as_os_str()),

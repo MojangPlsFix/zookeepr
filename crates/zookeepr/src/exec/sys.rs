@@ -154,6 +154,10 @@ fn command(req: &ExecRequest) -> Command {
     if let Some(cwd) = &req.cwd {
         cmd.current_dir(cwd);
     }
+    for key in &req.env_remove {
+        cmd.env_remove(key);
+    }
+    cmd.envs(req.env.iter().map(|(k, v)| (k, v)));
     cmd.stdin(if req.stdin.is_some() {
         Stdio::piped()
     } else {
@@ -239,6 +243,7 @@ fn execute(req: &ExecRequest) -> Result<ExecOutput, ExecError> {
     if !plan::has_program(&req.argv) {
         return Err(ExecError::NoProgram);
     }
+    let started = Instant::now();
     let mut child = command(req).spawn().map_err(|e| ExecError::Spawn(e.to_string()))?;
     let pid = child.id();
 
@@ -252,6 +257,7 @@ fn execute(req: &ExecRequest) -> Result<ExecOutput, ExecError> {
     let err = child.stderr.take().map(|s| spawn_reader(s, req.max_output));
 
     let outcome = wait_child(&mut child, req.timeout);
+    let elapsed = started.elapsed();
     let status = match outcome {
         Ok(Wait::Exited(status)) => status,
         Ok(Wait::TimedOut) => {
@@ -292,6 +298,7 @@ fn execute(req: &ExecRequest) -> Result<ExecOutput, ExecError> {
         stderr,
         stdout_truncated,
         stderr_truncated,
+        elapsed,
     })
 }
 

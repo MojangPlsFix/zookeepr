@@ -5,32 +5,47 @@
 //! The handlers: the management envelope (`core.status`, `core.stop`, `core.restart`), the wire `status`
 //! request, `events.subscribe`, the app's `core.settings`, `display.set`, `app.view` and `app.activate` (D9) and,
 //! with the virtual test clock only, `test.clock`; the terminal methods
-//! (`terminal.new|list|read|kill|close|attach|update`, M1.T9, M1.D7) are decoded here and performed by the terminal
-//! registry; the project methods
-//! (`project.add|list|remove|update`, M1.D11) are decoded here and performed by the workspace model. Feature
-//! methods join the table as their modules land.
+//! (`terminal.new|list|read|kill|close|attach|update|send`, M1.T9, M1.D7, M3.C2) are decoded here and performed by
+//! the terminal registry; the project methods
+//! (`project.add|list|remove|update`, M1.D11), worktree methods (`worktree.list|update|current`, M2.D1, M2.C1) and
+//! the metadata methods (`project.rename`, `worktree.rename|move`, `group.create|rename|remove`, M2.P8) are decoded
+//! here and performed by the workspace model; `worktree.branches` (M2.P9) is answered by the git service. The long
+//! operations `worktree.create` and `worktree.remove` (M2.P1, P6) are decoded into a [`LongOp`] the IO shell runs
+//! off the connection, and `op.result` reads their state. The wire `status` and `notify` (M3.C1) are completed and
+//! routed by the IO shell. Feature methods join the table as their modules land.
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use zookeepr_proto::error::{Busy, ErrorBody, ErrorCode};
+use zookeepr_proto::agent::{
+    AGENT_LIST, AGENT_OUTPUT, AGENT_SEND, AGENT_SPAWN, AGENT_WAIT, AgentList, AgentSpawn, AgentWait,
+};
+use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::handshake::{Caller, ConnState, Handshake, HelloDecision, Role};
-use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::mgmt::{
-    CORE_RESTART, CORE_STATUS, CORE_STOP, CoreRestartParams, CoreRestartResult, CoreStatusParams, CoreStopParams,
-    CoreStopResult,
+    CORE_RESTART, CORE_STATUS, CORE_STOP, CoreRestartParams, CoreStatusParams, CoreStopParams, CoreStopResult,
 };
 use zookeepr_proto::model::Creator;
 use zookeepr_proto::msg::{
-    APP_ACTIVATE, APP_VIEW, Activate, ActivateResult, AppView, BadMessage, CORE_SETTINGS, ClientMsg, DISPLAY_SET,
-    Display, Reply, Request, Response, STATUS, Settings, StatusCaller, StatusResult, TERMINAL_ATTACH, TERMINAL_CLOSE,
-    TERMINAL_KILL, TERMINAL_LIST, TERMINAL_NEW, TERMINAL_READ, TerminalAttach, TerminalNew, TerminalRead,
-    TerminalTarget, decode_client_msg,
+    APP_ACTIVATE, APP_VIEW, Activate, AppView, BadMessage, CORE_RESUME_ALL, CORE_SETTINGS, ClientMsg, DISPLAY_SET,
+    Display, OP_RESULT, OpResultParams, Reply, Request, Response, STATUS, Settings, StatusCaller, StatusResult,
+    TERMINAL_ATTACH, TERMINAL_CLOSE, TERMINAL_KILL, TERMINAL_LIST, TERMINAL_NEW, TERMINAL_READ, TERMINAL_RESUME,
+    TerminalAttach, TerminalNew, TerminalRead, TerminalTarget, decode_client_msg,
+};
+use zookeepr_proto::notify::{NOTIFY, Notify};
+use zookeepr_proto::skill::{SKILL_INSTALL, SKILL_REMOVE, SKILL_STATUS, SkillParams, SkillTarget};
+use zookeepr_proto::terminal::{TERMINAL_SEND, TerminalClose, TerminalNewAt, TerminalScope, TerminalSend};
+use zookeepr_proto::usage::{USAGE_CLAUDE_STATUSLINE, USAGE_REFRESH, USAGE_SHOW};
+use zookeepr_proto::worktree::{
+    WORKTREE_BRANCHES, WORKTREE_CREATE, WORKTREE_REMOVE, WorktreeBranches, WorktreeCreate, WorktreeRemove,
 };
 
 use crate::core::app::{self, AppConn};
+use crate::core::fs_complete::{FS_COMPLETE, FsComplete};
 use crate::core::info::{DaemonInfo, Live};
+use crate::core::restart;
 use crate::core::settings::Push;
+use crate::skill::Op as SkillOp;
 
 /// `events.subscribe` → [`Snapshot`]; events follow on the connection.
 pub const EVENTS_SUBSCRIBE: &str = "events.subscribe";
@@ -41,63 +56,16 @@ pub const EVENTS_SUBSCRIBE: &str = "events.subscribe";
 #[cfg(feature = "test-hooks")]
 pub const TEST_CLOCK: &str = "test.clock";
 
-/// `project.add` [`ProjectAdd`] → the project view plus `focused`.
-pub const PROJECT_ADD: &str = "project.add";
-/// `project.list {}` → `[ProjectView]` in user order.
-pub const PROJECT_LIST: &str = "project.list";
-/// `project.remove` [`ProjectRemove`] → [`ProjectRemoved`]; forgets only, nothing on disk changes.
-pub const PROJECT_REMOVE: &str = "project.remove";
-/// `project.update` [`ProjectUpdate`] → `{}`: moves the project in the user order.
-pub const PROJECT_UPDATE: &str = "project.update";
-
-/// `terminal.update` [`TerminalUpdate`] → `{}`: moves and/or renames a tab; both persist (debounced).
-pub const TERMINAL_UPDATE: &str = "terminal.update";
-
-/// `terminal.update` params: `order` is the tab's new index among its worktree's tabs (clamped); `title` is the
-/// user's name for the tab, and an empty one clears it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
-pub struct TerminalUpdate {
-    pub id: TerminalId,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub order: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
-}
-
-/// `project.add` params. Without `folder` the path must be a git repository (M2); M1 refuses it `not_a_repo`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
-pub struct ProjectAdd {
-    pub path: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-    #[serde(default)]
-    pub folder: bool,
-    #[serde(default)]
-    pub focus: bool,
-}
-
-/// `project.remove` params: `id` is a project id or name.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
-pub struct ProjectRemove {
-    pub id: String,
-    /// Remove even with working agents (the `busy` guard arrives with agent states, M3).
-    #[serde(default)]
-    pub force: bool,
-}
-
-/// `project.remove` result.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
-pub struct ProjectRemoved {
-    pub removed: bool,
-    pub terminals_closed: Vec<zookeepr_proto::ids::TerminalId>,
-}
-
-/// `project.update` params: `id` is a project id or name; `order` is the new (clamped) position.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
-pub struct ProjectUpdate {
-    pub id: String,
-    pub order: u32,
-}
+mod admission;
+mod replies;
+mod term_update;
+mod usage;
+mod workspace;
+pub use admission::Admission;
+pub use replies::*;
+pub use term_update::*;
+pub use usage::UsageOp;
+pub use workspace::*;
 
 /// `test.clock` params.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
@@ -168,6 +136,7 @@ pub enum Method {
     AppView,
     AppActivate,
     TestClock,
+    TestRelease,
     TerminalNew,
     TerminalList,
     TerminalRead,
@@ -175,14 +144,44 @@ pub enum Method {
     TerminalClose,
     TerminalAttach,
     TerminalUpdate,
+    TerminalSend,
     ProjectAdd,
     ProjectList,
     ProjectRemove,
     ProjectUpdate,
+    WorktreeList,
+    WorktreeUpdate,
+    FsComplete,
+    ProjectRename,
+    WorktreeRename,
+    WorktreeMove,
+    WorktreeHide,
+    WorktreeCurrent,
+    GroupCreate,
+    GroupRename,
+    GroupRemove,
+    WorktreeCreate,
+    WorktreeRemove,
+    WorktreeBranches,
+    OpResult,
+    SkillStatus,
+    SkillInstall,
+    SkillRemove,
+    AgentSpawn,
+    AgentList,
+    AgentSend,
+    AgentOutput,
+    AgentWait,
+    Notify,
+    TerminalResume,
+    CoreResumeAll,
+    UsageShow,
+    UsageRefresh,
+    UsageClaudeStatusline,
 }
 
 /// The handler table: wire name → method. `test.clock` joins it in `test-hooks` builds only ([`Method::route`]).
-pub const METHODS: [(&str, Method); 20] = [
+pub const METHODS: [(&str, Method); 50] = [
     (CORE_STATUS, Method::CoreStatus),
     (CORE_STOP, Method::CoreStop),
     (CORE_RESTART, Method::CoreRestart),
@@ -199,16 +198,50 @@ pub const METHODS: [(&str, Method); 20] = [
     (TERMINAL_CLOSE, Method::TerminalClose),
     (TERMINAL_ATTACH, Method::TerminalAttach),
     (TERMINAL_UPDATE, Method::TerminalUpdate),
+    (TERMINAL_SEND, Method::TerminalSend),
     (PROJECT_ADD, Method::ProjectAdd),
     (PROJECT_LIST, Method::ProjectList),
     (PROJECT_REMOVE, Method::ProjectRemove),
     (PROJECT_UPDATE, Method::ProjectUpdate),
+    (WORKTREE_LIST, Method::WorktreeList),
+    (WORKTREE_UPDATE, Method::WorktreeUpdate),
+    (FS_COMPLETE, Method::FsComplete),
+    (PROJECT_RENAME, Method::ProjectRename),
+    (WORKTREE_RENAME, Method::WorktreeRename),
+    (WORKTREE_MOVE, Method::WorktreeMove),
+    (WORKTREE_HIDE, Method::WorktreeHide),
+    (WORKTREE_CURRENT, Method::WorktreeCurrent),
+    (GROUP_CREATE, Method::GroupCreate),
+    (GROUP_RENAME, Method::GroupRename),
+    (GROUP_REMOVE, Method::GroupRemove),
+    (WORKTREE_CREATE, Method::WorktreeCreate),
+    (WORKTREE_REMOVE, Method::WorktreeRemove),
+    (WORKTREE_BRANCHES, Method::WorktreeBranches),
+    (OP_RESULT, Method::OpResult),
+    (SKILL_STATUS, Method::SkillStatus),
+    (SKILL_INSTALL, Method::SkillInstall),
+    (SKILL_REMOVE, Method::SkillRemove),
+    (AGENT_SPAWN, Method::AgentSpawn),
+    (AGENT_LIST, Method::AgentList),
+    (AGENT_SEND, Method::AgentSend),
+    (AGENT_OUTPUT, Method::AgentOutput),
+    (AGENT_WAIT, Method::AgentWait),
+    (NOTIFY, Method::Notify),
+    (TERMINAL_RESUME, Method::TerminalResume),
+    (CORE_RESUME_ALL, Method::CoreResumeAll),
+    (USAGE_SHOW, Method::UsageShow),
+    (USAGE_REFRESH, Method::UsageRefresh),
+    (USAGE_CLAUDE_STATUSLINE, Method::UsageClaudeStatusline),
 ];
 
 /// Wire methods that exist only in `test-hooks` builds (never in a release binary, `just no-test-hooks`).
 #[cfg(feature = "test-hooks")]
 fn test_hook_route(name: &str) -> Option<Method> {
-    (name == TEST_CLOCK).then_some(Method::TestClock)
+    match name {
+        TEST_CLOCK => Some(Method::TestClock),
+        crate::ipc::hold::TEST_RELEASE => Some(Method::TestRelease),
+        _ => None,
+    }
 }
 
 impl Method {
@@ -267,10 +300,12 @@ impl Conn {
 }
 
 /// What a message is decided against.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub struct Ctx<'a> {
     pub info: &'a DaemonInfo,
     pub live: Live,
+    /// The harness lookup of `welcome` / `core.status` `harnesses` (`agent::sys::Agents::harnesses`), run per use.
+    pub harnesses: &'a dyn Fn() -> Vec<String>,
     /// Admission is closed: the daemon is stopping.
     pub draining: bool,
     /// The virtual test clock is active, so `test.clock` is served.
@@ -287,16 +322,42 @@ pub enum Outbound {
     Response(Response),
 }
 
-/// A decoded `terminal.*` request for the terminal registry.
+/// A decoded `terminal.*` request for the terminal registry. Selectors (`terminal.new --worktree`,
+/// `terminal.list`'s scope) resolve against the connection's `hello` caller.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TermOp {
-    New { params: TerminalNew, by: Creator },
-    List,
+    New {
+        params: TerminalNew,
+        by: Creator,
+        /// A worktree selector to start in, resolved against `caller`.
+        worktree: Option<String>,
+        caller: Caller,
+    },
+    List(TerminalScope, Caller),
     Read(TerminalRead),
     Kill(TerminalTarget),
-    Close(TerminalTarget),
+    Close(TerminalClose),
+    Send(TerminalSend),
+    /// `agent.spawn` by `by`; selectors resolve against `caller`.
+    Spawn {
+        params: AgentSpawn,
+        by: Creator,
+        caller: Caller,
+    },
+    /// `agent.list`; the scope's selectors resolve against `caller`.
+    AgentList(AgentList, Caller),
+    /// `agent.send`: `terminal.send` for agents.
+    AgentSend(TerminalSend),
+    /// `agent.output`: `terminal.read` for agents.
+    AgentOutput(TerminalRead),
+    /// `agent.wait --until turn-end`.
+    AgentWait(AgentWait),
     Attach(TerminalAttach),
     Update(TerminalUpdate),
+    /// `terminal.resume`.
+    Resume(TerminalTarget),
+    /// `core.resume_all`.
+    ResumeAll,
 }
 
 /// A decoded `project.*` request for the workspace model.
@@ -306,10 +367,62 @@ pub enum ProjectOp {
     List,
     Remove(ProjectRemove),
     Update(ProjectUpdate),
+    WorktreeList(WorktreeList),
+    WorktreeUpdate(WorktreeUpdate),
+    Rename(ProjectRename),
+    /// The worktree selector resolves against the connection's `hello` caller.
+    WorktreeRename(WorktreeRename, Caller),
+    WorktreeMove(WorktreeMove, Caller),
+    WorktreeHide(WorktreeHide, Caller),
+    WorktreeCurrent(Caller),
+    /// An omitted project is the one holding the caller.
+    GroupCreate(GroupCreate, Caller),
+    GroupRename(GroupRename, Caller),
+    GroupRemove(GroupRemove, Caller),
+    WorktreeBranches(WorktreeBranches),
+}
+
+impl ProjectOp {
+    /// Whether performing it may wait on git or on programs exiting: it then runs off the connection's reader
+    /// thread, so the link's attach streams keep flowing (git `project.add`, `worktree.list`, `worktree.branches`,
+    /// `project.remove`).
+    pub fn blocks(&self) -> bool {
+        match self {
+            ProjectOp::Add(params) => !params.folder,
+            ProjectOp::Remove(_) | ProjectOp::WorktreeList(_) | ProjectOp::WorktreeBranches(_) => true,
+            _ => false,
+        }
+    }
+}
+
+/// A long operation (PLAN §Requests): answered with an op id at once, its result later on the same request id.
+/// `caller` is the connection's `hello` caller (the default project, `caller_inside`); `by` records the agent
+/// terminal a create starts (M3.A12).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LongOp {
+    WorktreeCreate {
+        params: WorktreeCreate,
+        caller: Caller,
+        by: Creator,
+    },
+    WorktreeRemove {
+        params: WorktreeRemove,
+        caller: Caller,
+    },
+}
+
+impl LongOp {
+    /// The wire method.
+    pub fn method(&self) -> &'static str {
+        match self {
+            LongOp::WorktreeCreate { .. } => WORKTREE_CREATE,
+            LongOp::WorktreeRemove { .. } => WORKTREE_REMOVE,
+        }
+    }
 }
 
 /// What the IO shell does with a decided message.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     Send(Outbound),
     /// Register the connection for events and answer request `id` with [`snapshot`] at the registry's current
@@ -328,6 +441,8 @@ pub enum Action {
         id: u64,
         ms: u64,
     },
+    /// `test.release`: id, point.
+    Release(u64, String),
     /// Apply the push (persisting a change to `core.json`), then answer request `id` with [`prefs_reply`].
     Prefs {
         id: u64,
@@ -355,6 +470,46 @@ pub enum Action {
         id: u64,
         op: ProjectOp,
     },
+    /// Plan `prefix` against the environment's home ([`crate::core::fs_complete::plan`]), list its directory and answer request
+    /// `id` with [`crate::core::fs_complete::select`]'s paths.
+    Complete {
+        id: u64,
+        prefix: String,
+    },
+    /// Start `op` as a long operation: answer request `id` with its op id now and with its result when it ends.
+    Long {
+        id: u64,
+        op: LongOp,
+    },
+    /// Answer request `id` with the state of long operation `op` (`op.result`).
+    OpResult {
+        id: u64,
+        op: zookeepr_proto::ids::OpId,
+    },
+    /// Perform `op` on the skill stub off the connection and answer request `id` with its result (M3.A14).
+    Skill {
+        id: u64,
+        op: SkillOp,
+    },
+    /// Answer request `id` with the wire `status`: `status` with `caller.worktree`/`caller.project` resolved from
+    /// `caller` (its terminal's worktree, else its cwd) and `ops` listed.
+    Status {
+        id: u64,
+        status: Box<StatusResult>,
+        caller: Caller,
+    },
+    /// Route `notify` (tagged with the caller's terminal) to the attached app and answer request `id` with
+    /// [`notify_reply`].
+    Notify {
+        id: u64,
+        notify: Notify,
+    },
+    /// Perform `op` on the usage service and answer request `id` (`usage.refresh`: an op id now, the result when
+    /// the reload ends).
+    Usage {
+        id: u64,
+        op: UsageOp,
+    },
     /// A protocol error: close this connection only.
     Close(String),
 }
@@ -371,13 +526,21 @@ pub struct Snapshot {
     pub core: zookeepr_proto::msg::CoreEvent,
 }
 
+/// `core.status` with the harnesses installed now.
+fn core_status(ctx: &Ctx<'_>) -> zookeepr_proto::mgmt::CoreStatus {
+    let mut status = ctx.info.core_status(ctx.live);
+    status.harnesses = (ctx.harnesses)();
+    status
+}
+
 /// Decides one decoded client message.
 pub fn on_msg(conn: &mut Conn, msg: Result<ClientMsg, BadMessage>, ctx: &Ctx<'_>) -> Action {
     match msg {
         Ok(ClientMsg::Hello(hello)) => match conn.state.on_hello(ctx.info.proto, &hello, ctx.live.keeper_connected) {
             Ok(HelloDecision::Welcome(_)) => {
                 conn.caller = hello.caller;
-                let welcome = ctx.info.welcome(ctx.live);
+                let mut welcome = ctx.info.welcome(ctx.live);
+                welcome.harnesses = (ctx.harnesses)();
                 Action::Send(Outbound::Handshake(Handshake::Welcome(Box::new(welcome))))
             }
             Ok(HelloDecision::Refuse(code)) => Action::Send(Outbound::Handshake(Handshake::Refused(
@@ -409,13 +572,13 @@ fn on_request(conn: &Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
         Method::CoreStatus => send(
             req.id,
             req.params::<CoreStatusParams>()
-                .and_then(|_| to_value(&ctx.info.core_status(live))),
+                .and_then(|_| to_value(&core_status(ctx))),
         ),
         // `status` and `events.subscribe` take no params; unknown ones are ignored (additive protocol).
-        Method::Status => send(
-            req.id,
-            to_value(&StatusResult {
-                core: ctx.info.core_status(live),
+        Method::Status => Action::Status {
+            id: req.id,
+            status: Box::new(StatusResult {
+                core: core_status(ctx),
                 caller: StatusCaller {
                     terminal: conn.caller.as_ref().and_then(|c| c.terminal.clone()),
                     worktree: None,
@@ -424,7 +587,18 @@ fn on_request(conn: &Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
                 app: app::status(ctx.app.as_ref()),
                 ops: Vec::new(),
             }),
-        ),
+            caller: caller(conn),
+        },
+        Method::Notify => match req.params::<Notify>() {
+            Ok(notify) => Action::Notify {
+                id: req.id,
+                notify: Notify {
+                    terminal: conn.caller.as_ref().and_then(|c| c.terminal.clone()),
+                    ..notify
+                },
+            },
+            Err(err) => send(req.id, Err(err)),
+        },
         Method::EventsSubscribe => Action::Subscribe { id: req.id },
         Method::CoreSettings => match req.params::<Settings>() {
             Ok(settings) => Action::Prefs {
@@ -459,6 +633,10 @@ fn on_request(conn: &Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
             },
             Err(err) => send(req.id, Err(err)),
         },
+        Method::TestRelease => match req.params::<crate::ipc::hold::ReleaseParams>() {
+            Ok(p) => Action::Release(req.id, p.point),
+            Err(err) => send(req.id, Err(err)),
+        },
         Method::CoreStop => match req.params::<CoreStopParams>().and_then(|_| {
             to_value(&CoreStopResult {
                 stopped: true,
@@ -468,29 +646,69 @@ fn on_request(conn: &Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
             Ok(ok) => stop(req.id, ok, StopKind::Stop),
             Err(err) => send(req.id, Err(err)),
         },
-        Method::CoreRestart => match restart(req, live) {
+        Method::CoreRestart => match req
+            .params::<CoreRestartParams>()
+            .and_then(|params| restart::decide(params.if_idle, live))
+            .and_then(|ok| to_value(&ok))
+        {
             Ok(ok) => stop(req.id, ok, StopKind::Restart),
             Err(err) => send(req.id, Err(err)),
         },
         Method::TerminalNew => {
             let by = conn.creator();
-            match req.params::<TerminalNew>() {
-                Ok(params) => Action::Terminal {
+            match req.params::<TerminalNewAt>() {
+                Ok(TerminalNewAt { params, worktree }) => Action::Terminal {
                     id: req.id,
-                    op: TermOp::New { params, by },
+                    op: TermOp::New {
+                        params,
+                        by,
+                        worktree,
+                        caller: caller(conn),
+                    },
                 },
                 Err(err) => send(req.id, Err(err)),
             }
         }
-        Method::TerminalList => Action::Terminal {
-            id: req.id,
-            op: TermOp::List,
+        Method::TerminalList => match req.params::<TerminalScope>() {
+            Ok(scope) => Action::Terminal {
+                id: req.id,
+                op: TermOp::List(scope, caller(conn)),
+            },
+            Err(err) => send(req.id, Err(err)),
         },
+        Method::TerminalSend => terminal(req, TermOp::Send),
+        Method::AgentSpawn => match req.params::<AgentSpawn>() {
+            Ok(params) => Action::Terminal {
+                id: req.id,
+                op: TermOp::Spawn {
+                    params,
+                    by: conn.creator(),
+                    caller: caller(conn),
+                },
+            },
+            Err(err) => send(req.id, Err(err)),
+        },
+        Method::AgentList => match req.params::<AgentList>() {
+            Ok(params) => Action::Terminal {
+                id: req.id,
+                op: TermOp::AgentList(params, caller(conn)),
+            },
+            Err(err) => send(req.id, Err(err)),
+        },
+        Method::AgentSend => terminal(req, TermOp::AgentSend),
+        Method::AgentOutput => terminal(req, TermOp::AgentOutput),
+        Method::AgentWait => terminal(req, TermOp::AgentWait),
         Method::TerminalRead => terminal(req, TermOp::Read),
         Method::TerminalKill => terminal(req, TermOp::Kill),
         Method::TerminalClose => terminal(req, TermOp::Close),
         Method::TerminalAttach => terminal(req, TermOp::Attach),
         Method::TerminalUpdate => terminal(req, TermOp::Update),
+        Method::TerminalResume => terminal(req, TermOp::Resume),
+        // No params; unknown ones are ignored (additive protocol).
+        Method::CoreResumeAll => Action::Terminal {
+            id: req.id,
+            op: TermOp::ResumeAll,
+        },
         Method::ProjectAdd => project(req, ProjectOp::Add),
         Method::ProjectList => Action::Project {
             id: req.id,
@@ -498,6 +716,69 @@ fn on_request(conn: &Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
         },
         Method::ProjectRemove => project(req, ProjectOp::Remove),
         Method::ProjectUpdate => project(req, ProjectOp::Update),
+        Method::WorktreeList => project(req, ProjectOp::WorktreeList),
+        Method::WorktreeUpdate => project(req, ProjectOp::WorktreeUpdate),
+        Method::ProjectRename => project(req, ProjectOp::Rename),
+        Method::WorktreeRename => project(req, |p| ProjectOp::WorktreeRename(p, caller(conn))),
+        Method::WorktreeMove => project(req, |p| ProjectOp::WorktreeMove(p, caller(conn))),
+        Method::WorktreeHide => project(req, |p| ProjectOp::WorktreeHide(p, caller(conn))),
+        // No params; unknown ones are ignored (additive protocol).
+        Method::WorktreeCurrent => Action::Project {
+            id: req.id,
+            op: ProjectOp::WorktreeCurrent(caller(conn)),
+        },
+        Method::GroupCreate => project(req, |p| ProjectOp::GroupCreate(p, caller(conn))),
+        Method::GroupRename => project(req, |p| ProjectOp::GroupRename(p, caller(conn))),
+        Method::GroupRemove => project(req, |p| ProjectOp::GroupRemove(p, caller(conn))),
+        Method::WorktreeBranches => project(req, ProjectOp::WorktreeBranches),
+        Method::WorktreeCreate | Method::WorktreeRemove => {
+            let caller = caller(conn);
+            let op = if method == Method::WorktreeCreate {
+                req.params::<WorktreeCreate>().map(|params| LongOp::WorktreeCreate {
+                    params,
+                    caller,
+                    by: conn.creator(),
+                })
+            } else {
+                req.params::<WorktreeRemove>()
+                    .map(|params| LongOp::WorktreeRemove { params, caller })
+            };
+            match op {
+                Ok(op) => Action::Long { id: req.id, op },
+                Err(err) => send(req.id, Err(err)),
+            }
+        }
+        Method::OpResult => match req.params::<OpResultParams>() {
+            Ok(params) => Action::OpResult {
+                id: req.id,
+                op: params.op,
+            },
+            Err(err) => send(req.id, Err(err)),
+        },
+        Method::FsComplete => match req.params::<FsComplete>() {
+            Ok(FsComplete { prefix }) => Action::Complete { id: req.id, prefix },
+            Err(err) => send(req.id, Err(err)),
+        },
+        Method::UsageShow | Method::UsageRefresh | Method::UsageClaudeStatusline => {
+            usage::on_request(method, conn.role(), req)
+        }
+        Method::SkillStatus => Action::Skill {
+            id: req.id,
+            op: SkillOp::Status,
+        },
+        Method::SkillInstall => skill(req, SkillOp::Install),
+        Method::SkillRemove => skill(req, SkillOp::Remove),
+    }
+}
+
+/// A `skill.install|remove` request: its target, or both when omitted; any other target is a `bad_request`.
+fn skill(req: &Request, op: fn(Option<SkillTarget>) -> SkillOp) -> Action {
+    match req.params::<SkillParams>() {
+        Ok(params) => Action::Skill {
+            id: req.id,
+            op: op(params.target),
+        },
+        Err(err) => send(req.id, Err(err)),
     }
 }
 
@@ -512,7 +793,12 @@ fn terminal<P: DeserializeOwned>(req: &Request, op: fn(P) -> TermOp) -> Action {
     }
 }
 
-fn project<P: DeserializeOwned>(req: &Request, op: fn(P) -> ProjectOp) -> Action {
+/// The connection's `hello` caller; an app has none: the default one.
+fn caller(conn: &Conn) -> Caller {
+    conn.caller.clone().unwrap_or_default()
+}
+
+fn project<P: DeserializeOwned>(req: &Request, op: impl FnOnce(P) -> ProjectOp) -> Action {
     match req.params::<P>() {
         Ok(params) => Action::Project {
             id: req.id,
@@ -522,63 +808,9 @@ fn project<P: DeserializeOwned>(req: &Request, op: fn(P) -> ProjectOp) -> Action
     }
 }
 
-fn restart(req: &Request, live: Live) -> Result<Value, ErrorBody> {
-    let params = req.params::<CoreRestartParams>()?;
-    if params.if_idle && (live.live_terminals > 0 || live.pending > 0) {
-        let mut err = ErrorBody::new(ErrorCode::Busy, "the core has live terminals or pending work");
-        err.busy = Some(Busy {
-            live_terminals: live.live_terminals,
-            pending: live.pending,
-        });
-        return Err(err);
-    }
-    to_value(&CoreRestartResult {
-        restarted: true,
-        terminals: live.live_terminals,
-    })
-}
-
-/// The `test.clock` answer for request `id` once the clock reads `now_ms`.
-pub fn clock_reply(id: u64, now_ms: u64) -> Response {
-    response(id, to_value(&TestClockResult { now_ms }))
-}
-
-/// The empty `ok` (`{}`) of a request that returns nothing.
-pub fn done(id: u64) -> Response {
-    response(id, Ok(Value::Object(serde_json::Map::new())))
-}
-
-/// The answer to a `core.settings` / `display.set` once applied: `{}`, or `internal` when `core.json` could not
-/// be written (the values still apply to this run).
-pub fn prefs_reply(id: u64, persisted: Result<(), String>) -> Response {
-    match persisted {
-        Ok(()) => done(id),
-        Err(message) => response(id, Err(ErrorBody::new(ErrorCode::Internal, message))),
-    }
-}
-
-/// The `app.activate` answer: whether the attached app was sent the event.
-pub fn activate_reply(id: u64, shown: bool) -> Response {
-    response(id, to_value(&ActivateResult { shown }))
-}
-
 /// The answer to request `id` from a performed operation's result.
 pub fn result<T: Serialize>(id: u64, result: Result<T, ErrorBody>) -> Response {
     response(id, result.and_then(|ok| to_value(&ok)))
-}
-
-/// The `events.subscribe` answer for request `id` at registry `seq`.
-pub fn snapshot(id: u64, seq: u64, info: &DaemonInfo) -> Response {
-    let snapshot = Snapshot {
-        seq,
-        projects: Vec::new(),
-        worktrees: Vec::new(),
-        terminals: Vec::new(),
-        agents: Vec::new(),
-        usage: Vec::new(),
-        core: info.core_event(),
-    };
-    response(id, to_value(&snapshot))
 }
 
 fn to_value<T: Serialize>(value: &T) -> Result<Value, ErrorBody> {
