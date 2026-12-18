@@ -249,7 +249,7 @@ pub struct Notice {
 }
 
 impl Notice {
-    fn new(kind: NoticeKind, text: String) -> Self {
+    pub(crate) fn new(kind: NoticeKind, text: String) -> Self {
         Notice {
             kind,
             text,

@@ -752,6 +752,7 @@ notice_locked_refused = "{worktree} is locked and stays."            # PROPOSED:
 notice_leftover = "{path} was left behind."            # PROPOSED: leftover_path, with the reveal action
 notice_branch_not_merged = "{branch} is not merged and is kept."     # PROPOSED: branch_kept_reason not_merged
 notice_branch_default = "{branch} is the default branch and is kept."   # PROPOSED: branch_kept_reason default_branch
+notice_drvfs = "{name} is on a Windows drive, which is slow in WSL. Prefer the Windows environment."   # DECISIONS 2026-12-18 (M5.X3): a git project added in a WSL environment under /mnt/<drive>
 notice_dismiss = "Dismiss"                             # PROPOSED: term.notice action
 reveal_windows = "Open in Explorer"                    # PROPOSED: worktree.reveal and the leftover notice on Windows (explorer.exe; WSL paths via the wslpath -w mapping)
 reveal_linux = "Open folder"                           # PROPOSED: the same on Linux (xdg-open)

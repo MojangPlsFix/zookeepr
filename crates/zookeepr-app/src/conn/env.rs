@@ -33,7 +33,7 @@ use super::{Inbox, Incoming, Item, Launch, Link, StreamFrame, THREAD_STACK, Wire
 use crate::vm::attach_plan::AttachPlan;
 use crate::vm::close::{Action, StopResult};
 use crate::vm::conn_state::{ConnState, EnvView};
-use crate::vm::remove::RemoveWorktree;
+use crate::vm::remove::{Notice, RemoveWorktree};
 use crate::vm::status_pace::StatusPacer;
 use crate::vm::upgrade::Upgrade;
 use crate::vm::usage::UsageStore;
@@ -207,6 +207,8 @@ pub enum Update {
         message: String,
     },
     ProjectAdded(String),
+    /// A note on the project just added (`copy.notice_drvfs`): the notice bar shows it.
+    ProjectNotice(Notice),
     ProjectAddFailed {
         path: String,
         message: String,

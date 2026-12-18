@@ -377,6 +377,17 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
   no working glyph on screen there is no animated sprite, so the spinner costs no frames
   (AC-STAT-05/06/15, AC-PERF-01–04).
 
+## Agent decisions (2026-12-18)
+
+- **A git project on a Windows drive in a WSL environment gets a notice** (M5.X3, agent): AC-GIT-21 and the roadmap row
+  "repo in WSL `/mnt/c` (warning shown)" expect a warning for it, but no copy or spec existed ("covered in
+  `docs/ui/`" pointed at nothing). `project.add` in a `wsl:<distro>` environment of a git project whose root is
+  `/mnt/<letter>` or below shows the notice `{name} is on a Windows drive, which is slow in WSL. Prefer the Windows
+  environment.` in the existing notice bar (`term.notice`, dismissable), added as `copy.notice_drvfs` in `ui-spec.toml`.
+  The project is added as usual and the distro's own git runs on it (D32). Folder projects are not warned about (no git
+  runs over them), and only the default automount root `/mnt/` is recognised (the add flow has no `wsl.conf` probe).
+  The core, the CLI envelope and the wire do not change.
+
 ## Scope review (user, 2026-12-14)
 
 The user reviewed every feature the planners added (`docs/research/_scope-audit.md`).

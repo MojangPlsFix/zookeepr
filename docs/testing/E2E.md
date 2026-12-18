@@ -87,6 +87,7 @@ crates/zookeepr-testkit/
 ├─ src/bin/
 │  ├─ zk-fake-harness.rs   # installed as claude, codex, pi, omp (+ .exe, .cmd shims on Windows)
 │  ├─ zk-test-block.rs     # blocking child workload (§2.9)
+│  ├─ zk-test-serve.rs     # the busy dev server of the Windows matrix (§2.9)
 │  ├─ zk-probe.rs          # raw-mode DA1/DSR/OSC 7501;? probe (from M0.S4)
 │  ├─ zk-emit.rs           # deterministic output generator (lines, split corpus, ANSI mix, hold points)
 │  └─ git-shim.rs          # the git recorder from projects-git.md conventions
@@ -273,6 +274,7 @@ Product timers (idle exit, debounce, reconnect backoff, resume backoff, usage ca
 ### 2.9 `zk-test-block` and the other helper programs
 
 - **`zk-test-block [--ignore-hup] [<pipe>]`** (contract in `acceptance/terminal-wsl.md` §Shared test fixtures). It blocks on a read of the pipe (EOF releases it) or until SIGTERM/SIGHUP; with `--ignore-hup` it ignores SIGHUP. On Windows it reads a named pipe and exits on `CTRL_CLOSE`/termination. `BlockHandle::new(&inst)` creates the pipe; dropping the handle releases the process. It replaces `sleep N` in every child workload.
+- **`zk-test-serve <port-file>`** (M5.X3): the busy dev server. It listens on `127.0.0.1` at an OS-chosen port, publishes the port in `<port-file>` and answers every connection with `200 ok` until killed. It keeps the working directory it was started in, so a terminal started in a worktree holds that directory as `npx http-server` does.
 - **`zk-probe`**: the raw-mode DA1 / DSR / `OSC 7501;?` probe (M0.S4, AC-VT-12/13, AC-PTY-02).
 - **`zk-emit`**: deterministic output generator:
   - `--lines N`;
@@ -596,7 +598,7 @@ Processes: **APP** `zookeepr-app` (AppDriver) · **BR** `zookeepr core connect` 
   5. **Branch handling.** Removing `wt-clean` keeps the branch and warns about the unpushed commit (AC-WTREE-22). `--delete-branch` uses a safe `-d` and keeps the default branch (AC-WTREE-23).
   6. **No automatic cleanup.** After all of this, the prunable entries and the leftover branches are still there (AC-WTREE-25).
   7. **Missing worktree on resume.** A worktree directory deleted outside zookeepr, followed by a crash: its terminals become `Stopped{worktree_missing}` and nothing spawns (AC-RESUME-12).
-- **Windows (nightly):** the same refusals with `git.exe`. The leftover-path case runs in INT-12 (`worktree_remove.rs`), and removal next to a busy dev server stays in the M5.X3 checklist.
+- **Windows (nightly):** the same refusals with `git.exe`. The leftover-path case runs in INT-12 (`worktree_remove.rs`), and removal next to a busy dev server runs in INT-12 and INT-16 (`worktree_matrix.rs`, M5.X3; results in `docs/windows-matrix.md`). Only the rows that need the Windows app, a real WSL distro or the desktop stay in the M5.X3 checklist.
 - **ACs:** AC-WTREE-19, AC-WTREE-20, AC-WTREE-21, AC-WTREE-22, AC-WTREE-23, AC-WTREE-25, AC-WTREE-27, AC-CLI-43, AC-RESUME-12.
 
 #### E2E-08 · Reuse an existing worktree
@@ -1037,11 +1039,11 @@ These hold the integration criteria that no journey and no named suite above cov
 | INT-09 | PTY and VT against real PTYs | `pty_unix.rs`, `probe_replies.rs`, `vt_events.rs`, `attach_e2e.rs`, `pty_probe.rs` | L | L |
 | INT-10 | Agent launch, status pipeline, Codex identity, resume rules with fake harnesses, notification delivery | `agent_launch.rs`, `fast_status_replay.rs`, `agent_status_e2e.rs`, `codex_session.rs`, `resume_e2e.rs`, `zookeepr-app/src/notify_sys/linux.rs` | L | L |
 | INT-11 | CLI contract: envelopes, exit codes, selectors, `terminal`/`agent` verbs, `status`/`notify`, `skill` text | `cli_contract.rs`, `cli_terminal.rs`, `cli_agent.rs`, `cli_status.rs`, `cli_skill.rs`, `security_socket.rs` | L, W | L, W |
-| INT-12 | Projects, metadata, order, git refresh, worktree flows not in a journey | `projects_folder.rs`, `projects_git.rs`, `project_metadata.rs`, `project_order.rs`, `git_status.rs`, `git_refresh_e2e.rs`, `no_fs_watchers.rs`, `worktree_create.rs`, `worktree_remove.rs`, `worktree_cli_e2e.rs`, `repo_inertness.rs` | L | L + git matrix |
+| INT-12 | Projects, metadata, order, git refresh, worktree flows not in a journey | `projects_folder.rs`, `projects_git.rs`, `project_metadata.rs`, `project_order.rs`, `git_status.rs`, `git_refresh_e2e.rs`, `no_fs_watchers.rs`, `worktree_create.rs`, `worktree_remove.rs`, `worktree_cli_e2e.rs`, `repo_inertness.rs`, `worktree_matrix.rs` | L | L + git matrix |
 | INT-13 | WSL deploy, bridge and keeper logic, simulated on Linux (deploy script under `sh` in a temp HOME; fake interop launcher). Real-WSL legs run in E2E-20/21 | `zookeepr-app/tests/wsl_deploy.rs`, `bridge.rs`, `wsl_keepalive.rs`, `env_probe.rs`, `wsl_paths_state.rs` | L | L + WSL |
 | INT-14 | Usage reporter, HTTP client parameters, isolated-mode network, credential routing | `usage_reporter.rs`, `usage_http.rs`, `security_network.rs`, `usage_e2e.rs` | L | L, W |
 | INT-15 | App-side integration with one real daemon: tray lifecycle and notifications on a private D-Bus, single instance, autostart registration, window identity, env snapshots | `zookeepr-app/tests/{tray_lifecycle,notify_dbus,single_instance,autostart,smoke_identity,env_snapshot,unc_routing}.rs` | L | L, W |
-| INT-16 | Windows platform: ConPTY details, ACLs, second user, elevation, `uds_windows`, Windows git, installer Pester tests | `pty_conpty.rs`, `windows_security.rs`, `uds_windows.rs`, `git_windows.rs`, `layout_fs.rs`, `ghostty-vt-sys/tests/smoke.rs`, `dist/tests/install_ps1.Tests.ps1` | W | W (`windows-session` group for the second-user tests) |
+| INT-16 | Windows platform: ConPTY details, ACLs, second user, elevation, `uds_windows`, Windows git, installer Pester tests | `pty_conpty.rs`, `windows_security.rs`, `uds_windows.rs`, `git_windows.rs`, `worktree_matrix.rs`, `layout_fs.rs`, `ghostty-vt-sys/tests/smoke.rs`, `dist/tests/install_ps1.Tests.ps1` | W | W (`windows-session` group for the second-user tests) |
 
 ---
 

@@ -9,6 +9,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Adding a git project that lives on a Windows drive inside WSL (`/mnt/c/…`) shows a notice above the terminal: it
+  works, but it is slow there, so prefer the Windows environment.
 - The terminal zoom level is shown. While it is not 100 %, a muted label (`120%`) at the right end of the tab strip
   shows it; hover for "Reset zoom  Ctrl+0", click (or `Enter`/`Space` when focused) to go back to 100 %. After every
   zoom change (chord, `Ctrl+wheel`, palette) a pill `Zoom 120%` shows at the top of the terminal area for 1.2 s. No
