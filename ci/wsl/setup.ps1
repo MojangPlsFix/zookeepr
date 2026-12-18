@@ -77,7 +77,8 @@ $who = (& $wsl --distribution $Name --exec /usr/bin/id -un | Out-String).Trim()
 if ($LASTEXITCODE -ne 0 -or $who -ne 'zk') { throw "$Name does not start as zk (got '$who')" }
 if ($systemd -eq 'true') {
     # `degraded` is the usual state of a WSL distro (a unit that needs hardware); the user manager works.
-    $wait = 'state=$(timeout 60 systemctl is-system-running --wait); echo "systemd: $state"; [ "$state" = running ] || [ "$state" = degraded ]'
+    # No double quotes: Windows PowerShell 5.1 drops them from a native command's arguments.
+    $wait = 'state=$(timeout 60 systemctl is-system-running --wait); echo systemd: $state; case $state in running|degraded) exit 0;; esac; exit 1'
     Invoke-Wsl @('--distribution', $Name, '--user', 'root', '--exec', '/bin/sh', '-c', $wait) "systemd in $Name"
 }
 & $wsl --distribution $Name --exec /usr/bin/git --version
