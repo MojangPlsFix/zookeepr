@@ -101,6 +101,15 @@ pub const PINNED_ENV: [&str; 4] = [
     "GPUI_DEVICE_ID",
 ];
 
+/// Set by `just ui-frames`: its frame times are taken on the adapter `GPUI_DEVICE_ID` names (WARP on Windows), not
+/// compared with goldens, so that one pinned variable may choose the adapter.
+static DEVICE_CHOICE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Lets `GPUI_DEVICE_ID` choose the adapter in this process ([`DEVICE_CHOICE`]).
+pub fn allow_device_choice() {
+    DEVICE_CHOICE.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// The embedded fonts alone; under [`super::text::with_system_fonts`] the production text system instead, with
 /// system font discovery on (as `gpui_platform_linux` builds it), for AC-TYPE-07.
 #[cfg(target_os = "linux")]
@@ -218,10 +227,11 @@ impl PlatformHeadlessRenderer for GlyphRecorder {
 /// the glyph recorder) and the app clock at [`fixture_now`].
 pub fn new_context(backend: Backend) -> (HeadlessAppContext, Rc<RefCell<Vec<String>>>) {
     logger::init();
+    let chosen = DEVICE_CHOICE.load(std::sync::atomic::Ordering::Relaxed);
     let set: Vec<&str> = PINNED_ENV
         .iter()
         .copied()
-        .filter(|key| std::env::var_os(key).is_some())
+        .filter(|key| std::env::var_os(key).is_some() && !(chosen && *key == "GPUI_DEVICE_ID"))
         .collect();
     assert!(
         set.is_empty(),

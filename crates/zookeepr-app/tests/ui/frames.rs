@@ -1,0 +1,235 @@
+//! `just ui-frames` (M5.U2): frame times on a software renderer, llvmpipe (lavapipe) on Linux and WARP on Windows,
+//! for the terminal, the panel and the tab strip, printed as the `docs/perf.md` table. A release `bench`, not a test:
+//! it measures wall time, which no suite test does (TEST-PLAN §3.7).
+//!
+//! A frame is what GPUI does for a change: the app's update and the window's draw (layout, prepaint, paint; GPUI
+//! draws the whole window for any change), then the renderer's raster of the scene, read back to the CPU (a present
+//! does not read back). The terminal row also parses one screen of output per frame.
+
+use std::time::{Duration, Instant};
+
+use gpui::{MouseMoveEvent, PlatformInput, Point, px};
+use zookeepr_app::vm::keymap::Keymap;
+
+use crate::harness::{
+    Backend, Scenario, logger,
+    render::{self, Driver},
+};
+use crate::term_view::Term;
+
+/// Frames drawn before the timed ones (the atlas and the shaping caches fill).
+const WARMUP: usize = 10;
+/// Timed frames per row.
+const FRAMES: usize = 120;
+
+/// One timed frame: the update with the app's draw, then the raster and readback.
+#[derive(Clone, Copy)]
+struct Frame {
+    update: Duration,
+    render: Duration,
+}
+
+/// Runs `step` (a change the app draws) `WARMUP + FRAMES` times on `subject`, reading each frame of its window
+/// (`driver`) back.
+fn time_frames<S>(
+    subject: &mut S,
+    driver: fn(&mut S) -> &mut Driver,
+    mut step: impl FnMut(&mut S, usize),
+) -> Vec<Frame> {
+    (0..WARMUP + FRAMES)
+        .map(|i| {
+            let started = Instant::now();
+            step(subject, i);
+            let drawn = Instant::now();
+            let driver = driver(subject);
+            driver
+                .cx
+                .update_window(driver.window, |_, window, _| window.render_to_image())
+                .expect("window open")
+                .unwrap_or_else(|e| panic!("render_to_image: {e:#}"));
+            Frame {
+                update: drawn - started,
+                render: drawn.elapsed(),
+            }
+        })
+        .skip(WARMUP)
+        .collect()
+}
+
+fn itself(driver: &mut Driver) -> &mut Driver {
+    driver
+}
+
+fn term_driver(term: &mut Term) -> &mut Driver {
+    &mut term.driver
+}
+
+/// The pointer moves to `at` (window coordinates); the app redraws what its hover changed.
+fn move_to(driver: &mut Driver, (x, y): (f32, f32)) {
+    let event = PlatformInput::MouseMove(MouseMoveEvent {
+        position: Point { x: px(x), y: px(y) },
+        ..Default::default()
+    });
+    driver
+        .cx
+        .update_window(driver.window, |_, window, cx| window.dispatch_event(event, cx))
+        .expect("window open");
+    driver.cx.run_until_parked();
+}
+
+/// c3-main with the pointer moving between the two first ids of `prefix` every frame: each move changes a hover.
+fn hover_row(prefix: &str) -> (Vec<Frame>, usize) {
+    let mut driver = Scenario::new("c3-main").open();
+    let shot = driver.capture();
+    let targets: Vec<(f32, f32)> = shot
+        .ids_matching(prefix)
+        .iter()
+        .filter(|b| b.visible && !b.id[prefix.len()..].contains(':'))
+        .take(2)
+        .map(|b| b.bounds.center())
+        .collect();
+    assert_eq!(targets.len(), 2, "c3-main: two {prefix} ids to hover");
+    driver.app_draws();
+    let frames = time_frames(&mut driver, itself, |d, i| {
+        move_to(d, targets[i % 2]);
+        assert_eq!(d.app_draws(), 1, "frame {i}: the hover change draws one frame");
+    });
+    (frames, driver.glyph_sprites().len())
+}
+
+/// One screen of 256-colour text, `cols` × `rows`, different in every frame `i` (every row reshaped).
+fn screen(i: usize, (cols, rows): (u16, u16)) -> String {
+    const GLYPHS: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_=+/.,:;()[]{}<>";
+    let mut out = String::from("\x1b[H");
+    for row in 0..rows as usize {
+        for col in 0..cols as usize {
+            if col % 8 == 0 {
+                out.push_str(&format!("\x1b[38;5;{}m", (row * 7 + col + i) % 256));
+            }
+            out.push(GLYPHS[(row * 31 + col + i) % GLYPHS.len()] as char);
+        }
+        if row + 1 < rows as usize {
+            out.push_str("\r\n");
+        }
+    }
+    out.push_str("\x1b[0m");
+    out
+}
+
+/// A terminal as large as c3-main's terminal area, one new screen per frame.
+fn terminal(area: (f32, f32)) -> (Vec<Frame>, usize, (u16, u16)) {
+    let mut t = Term::open(1.0, area, Keymap::defaults(), false);
+    let view = t.view.clone();
+    let grid = t.driver.cx.update(|cx| view.read(cx).grid());
+    let frames = time_frames(&mut t, term_driver, |t, i| {
+        let painted = t.driver.cx.update(|cx| view.read(cx).paints());
+        t.feed(&screen(i, grid));
+        let now = t.driver.cx.update(|cx| view.read(cx).paints());
+        assert_eq!(now, painted + 1, "frame {i}: one grid paint");
+    });
+    let sprites = t.driver.glyph_sprites().len();
+    (frames, sprites, grid)
+}
+
+/// The M0.S3 gate scene: a static 200 × 60 grid, redrawn whole every frame (AC-PERF-10's scene).
+fn gate_grid() -> (Vec<Frame>, usize) {
+    let mut driver = Scenario::new("s-gate-grid").open();
+    driver.capture();
+    let frames = time_frames(&mut driver, itself, |d, _| {
+        d.cx.update_window(d.window, |_, window, _| window.refresh())
+            .expect("window open");
+        d.cx.run_until_parked();
+    });
+    (frames, driver.glyph_sprites().len())
+}
+
+fn ms(d: Duration) -> f64 {
+    d.as_secs_f64() * 1000.0
+}
+
+/// The `q` quantile (nearest rank) of `values`, in ms.
+fn quantile(values: &mut [Duration], q: f64) -> f64 {
+    values.sort();
+    let rank = ((q * values.len() as f64).ceil() as usize).clamp(1, values.len());
+    ms(values[rank - 1])
+}
+
+fn row(name: &str, frames: &[Frame], sprites: usize) -> String {
+    let mut update: Vec<Duration> = frames.iter().map(|f| f.update).collect();
+    let mut render: Vec<Duration> = frames.iter().map(|f| f.render).collect();
+    let mut total: Vec<Duration> = frames.iter().map(|f| f.update + f.render).collect();
+    let (p50, p95, max) = (
+        quantile(&mut total, 0.5),
+        quantile(&mut total, 0.95),
+        quantile(&mut total, 1.0),
+    );
+    format!(
+        "| {name} | {p50:.1} / {p95:.1} / {max:.1} | {:.1} / {:.1} | {:.1} / {:.1} | {:.0} | {sprites} |",
+        quantile(&mut update, 0.5),
+        quantile(&mut update, 0.95),
+        quantile(&mut render, 0.5),
+        quantile(&mut render, 0.95),
+        1000.0 / p95,
+    )
+}
+
+#[test]
+#[ignore = "recipe entry point: just ui-frames"]
+fn ui_frames() {
+    render::allow_device_choice();
+    let backend = Backend::selected();
+    assert!(backend.has_pixels(), "ui-frames needs a renderer: run `just ui-frames`");
+    let (strip, strip_sprites) = hover_row("tabs.tab:");
+    let (panel, panel_sprites) = hover_row("panel.tree.row:");
+    let area = Scenario::new("c3-main")
+        .backend(Backend::NoGpu)
+        .render()
+        .bounds_of("term");
+    let (term, term_sprites, grid) = terminal((area.w, area.h));
+    let (gate, gate_sprites) = gate_grid();
+    let adapter = logger::adapter().unwrap_or_default();
+    println!(
+        "Adapter: {adapter}; {} backend; {FRAMES} frames per row after {WARMUP}",
+        backend.name()
+    );
+    println!();
+    println!(
+        "| Frame | total p50 / p95 / max (ms) | update + draw p50 / p95 (ms) | raster + readback p50 / p95 (ms) | fps at p95 | glyph sprites |"
+    );
+    println!("|---|---|---|---|---|---|");
+    println!(
+        "{}",
+        row(
+            "Tab strip: the hover moves to the next tab (c3-main, 1280 × 800)",
+            &strip,
+            strip_sprites
+        )
+    );
+    println!(
+        "{}",
+        row(
+            "Panel: the hover moves to the next tree row (c3-main, 1280 × 800)",
+            &panel,
+            panel_sprites
+        )
+    );
+    println!(
+        "{}",
+        row(
+            &format!(
+                "Terminal: a new {} × {} screen of 256-colour text, parsed and painted ({} × {} px)",
+                grid.0, grid.1, area.w, area.h
+            ),
+            &term,
+            term_sprites
+        )
+    );
+    println!(
+        "{}",
+        row(
+            "Gate grid: the static 200 × 60 grid redrawn (s-gate-grid)",
+            &gate,
+            gate_sprites
+        )
+    );
+}

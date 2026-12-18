@@ -15,6 +15,7 @@ mod env_chooser;
 mod env_snapshot;
 mod env_switch;
 mod filter;
+mod frames;
 mod grid;
 mod harness_selftest;
 mod hover;
