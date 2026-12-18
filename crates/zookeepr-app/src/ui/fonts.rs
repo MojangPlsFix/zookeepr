@@ -6,19 +6,27 @@
 
 use std::{borrow::Cow, sync::Arc};
 
-use gpui::{Font, FontFallbacks, FontFeatures, FontStyle, FontWeight, TextSystem, font};
+use gpui::{App, Font, FontFallbacks, FontFeatures, FontStyle, FontWeight, TextRenderingMode, font};
 
 use crate::font_files::{FontFile, HARNESS_GLYPHS, ICON_FAMILY, MONO_FAMILY, UI_FAMILY, pua_glyph};
+
+/// Glyph anti-aliasing for every window: grayscale, never subpixel (M5.U1, PLAN §Rendering pipeline 4). GPUI's
+/// platform default is subpixel wherever the window supports it: on Windows whenever ClearType is on, on X11 and
+/// Wayland with dual-source blending. Subpixel AA fringes light-on-black text with colour, and it assumes an RGB
+/// stripe that OLED panels (RWBG, triangular QD-OLED) do not have.
+pub const TEXT_RENDERING: TextRenderingMode = TextRenderingMode::Grayscale;
 
 /// The embedded files as GPUI font sources (borrowed, no copy).
 pub fn embedded() -> Vec<Cow<'static, [u8]>> {
     FontFile::ALL.iter().map(|file| Cow::Borrowed(file.bytes())).collect()
 }
 
-/// Registers every embedded file with `text`. Each Geist weight is its own static file whose OS/2 weight class is
-/// 400, 500 or 600; a view selects one with [`ui_font`] (family [`UI_FAMILY`] plus the weight), never by a
-/// legacy per-weight family name. Debug builds first assert that the harness glyphs exist.
-pub fn register(text: &TextSystem) -> gpui::Result<()> {
+/// Sets [`TEXT_RENDERING`] and registers every embedded file with the app's text system. Each Geist weight is its
+/// own static file whose OS/2 weight class is 400, 500 or 600; a view selects one with [`ui_font`] (family
+/// [`UI_FAMILY`] plus the weight), never by a legacy per-weight family name. Debug builds first assert that the
+/// harness glyphs exist.
+pub fn register(cx: &mut App) -> gpui::Result<()> {
+    cx.set_text_rendering_mode(TEXT_RENDERING);
     for (name, c) in HARNESS_GLYPHS {
         debug_assert!(
             pua_glyph(c).is_some(),
@@ -26,7 +34,7 @@ pub fn register(text: &TextSystem) -> gpui::Result<()> {
             c as u32
         );
     }
-    text.add_fonts(embedded())
+    cx.text_system().add_fonts(embedded())
 }
 
 /// Geist at `weight` (400, 500 or 600; `type.weights`, `type.weight_emphasis`) with the icon fallback.

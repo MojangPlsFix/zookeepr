@@ -104,7 +104,7 @@ pub const PINNED_ENV: [&str; 4] = [
 /// The embedded fonts alone; under [`super::text::with_system_fonts`] the production text system instead, with
 /// system font discovery on (as `gpui_platform_linux` builds it), for AC-TYPE-07.
 #[cfg(target_os = "linux")]
-fn platform_text_system() -> Arc<dyn gpui::PlatformTextSystem> {
+pub fn platform_text_system() -> Arc<dyn gpui::PlatformTextSystem> {
     if super::text::system_fonts() {
         return Arc::new(gpui_renderer_wgpu::CosmicTextSystem::new("IBM Plex Sans"));
     }
@@ -115,7 +115,7 @@ fn platform_text_system() -> Arc<dyn gpui::PlatformTextSystem> {
 /// embedded fonts alone instead (a `PATCHES.md` patch). Under [`super::text::with_system_fonts`], the production
 /// platform's DirectWrite with the system collection.
 #[cfg(windows)]
-fn platform_text_system() -> Arc<dyn gpui::PlatformTextSystem> {
+pub fn platform_text_system() -> Arc<dyn gpui::PlatformTextSystem> {
     if super::text::system_fonts() {
         return gpui_platform::current_platform(false).text_system();
     }
@@ -126,7 +126,7 @@ fn platform_text_system() -> Arc<dyn gpui::PlatformTextSystem> {
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]
-fn platform_text_system() -> Arc<dyn gpui::PlatformTextSystem> {
+pub fn platform_text_system() -> Arc<dyn gpui::PlatformTextSystem> {
     gpui_platform::current_platform(true).text_system()
 }
 

@@ -604,7 +604,7 @@ pub fn run(background: bool, discover: fn() -> Vec<Distro>) {
         crate::ui::icons::application().with_windowing(windowing)
     });
     application.run(move |cx: &mut App| {
-        if let Err(e) = fonts::register(cx.text_system()) {
+        if let Err(e) = fonts::register(cx) {
             eprintln!("zookeepr-app: ERROR embedded fonts: {e:#}");
         }
         if let Some(toasts) = toasts {

@@ -346,7 +346,7 @@ impl Driver {
         let recorded = toasts.clone();
         let real = real_toasts(&mailbox);
         let app = cx.update(move |cx: &mut App| {
-            if let Err(e) = fonts::register(cx.text_system()) {
+            if let Err(e) = fonts::register(cx) {
                 eprintln!("zookeepr-app: ERROR embedded fonts: {e:#}");
             }
             // The recorded platform has no registry: Windows toasts carry the image themselves.
