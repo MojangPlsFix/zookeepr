@@ -84,6 +84,11 @@ impl RootView {
         ]
     }
 
+    /// The Agents and Attention lists' model: its notifications redraw them (the UI suite counts the minute tick's).
+    pub fn agents_model(&self) -> &Entity<PanelAgents> {
+        &self.lists.model
+    }
+
     /// Runs the minute tick while the window is focused, and catches up on focus (M3.U1).
     fn follow_focus(&mut self, focused: bool, cx: &mut Context<Self>) {
         if !focused {
