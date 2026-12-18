@@ -32,7 +32,7 @@ mod imp {
     use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
     use serde_json::{Value, json};
-    use zookeepr_testkit::emit::ansi_mix;
+    use zookeepr_testkit::emit::AnsiMix;
     use zookeepr_testkit::fake_harness::{Mode, invocation, last_session, personality, session_line, version_line};
     use zookeepr_testkit::procs;
     use zookeepr_testkit::script::{Cmd, osc, parse_plan, parse_script, registration};
@@ -184,8 +184,8 @@ mod imp {
                 Cmd::Print(text) => self.out(format!("{text}\n").as_bytes())?,
                 Cmd::Lines(n) => self.out(&zookeepr_testkit::emit::lines(n))?,
                 Cmd::Flood { bytes, seed } => {
-                    for chunk in ansi_mix(bytes, seed).chunks(64 << 10) {
-                        self.out(chunk)?;
+                    for chunk in AnsiMix::new(bytes, seed) {
+                        self.out(&chunk)?;
                     }
                 }
                 Cmd::Probe => {

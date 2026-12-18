@@ -282,7 +282,7 @@ Product timers (idle exit, debounce, reconnect backoff, resume backoff, usage ca
 - **`zk-emit`**: deterministic output generator:
   - `--lines N`;
   - `--split-corpus` (the AC-PROTO-18 corpus, each sequence cut at every byte offset);
-  - `--ansi-mix SIZE --seed S` (the 100 MB fixture is generated, never committed);
+  - `--ansi-mix SIZE --seed S` (the 100 MB fixture is generated, never committed; it is made as it is written, 64 KiB per write as `cat` writes a file, so a hold point waits only for the bytes before it);
   - `--hold-at <offset>` (stops in the middle of a sequence until released on a pipe);
   - `--screen <file>` (writes a screen, writes it again after every terminal resize and runs until killed; the UI harness's FakeCore tabs, `docs/ui/TEST-PLAN.md` §2.3).
 - **`git-shim`**: the recorder from `acceptance/projects-git.md` §Conventions. Its log is collected as an artefact.
