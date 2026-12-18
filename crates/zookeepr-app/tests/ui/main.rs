@@ -95,6 +95,15 @@ fn ui_shots() {
 fn ui_golden_update() {
     let list = harness::env_var("ZOOKEEPR_TEST_UI_GOLDEN_UPDATE").expect("ZOOKEEPR_TEST_UI_GOLDEN_UPDATE=<ids|all>");
     for fixture in selected(&list) {
+        // A tray-only scene has no app frame to approve (`f3-tray-toast`: the OS draws its surfaces).
+        if !fixture.visible() {
+            println!("{}: skipped, no app window", fixture.id);
+            continue;
+        }
+        if let Some(why) = golden::not_approvable(&fixture.id) {
+            println!("{}: skipped, not approvable yet: {why}", fixture.id);
+            continue;
+        }
         for &scale in &fixture.scales {
             let shot = Scenario::new(&fixture.id).scale(scale).render();
             let outcome = shot.golden();

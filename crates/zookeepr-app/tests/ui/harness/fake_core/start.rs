@@ -92,7 +92,9 @@ impl Seeding<'_> {
         let (base_id, base) = (self.base_id, self.base);
         // One home per environment, pruned by the next run if this process dies before its reaper cleans up.
         let home = test_home(true);
-        let user_home = home.join("home");
+        // The fake `HOME` is the `ZOOKEEPR_HOME` itself, so the isolated core's skill stubs (`<ZOOKEEPR_HOME>/skills/…`)
+        // read `~/skills/…` on every machine instead of this checkout's temp path (the s4-skills frames).
+        let user_home = home.clone();
         // `~/…`, or the fixture user's Windows profile (`C:\Users\nokafor\…`), under the fake `HOME`.
         let expand = |p: &str| -> PathBuf {
             let rest = p

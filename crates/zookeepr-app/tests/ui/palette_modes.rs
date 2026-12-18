@@ -278,24 +278,21 @@ fn ac_pal_08_09_jump_rows_and_headings() {
             t.driver.type_text("work");
             let rows = t.rows();
             let wt = format!("wt:{LOGIN}");
-            let worktree_actions: Vec<String> = actions::ACTIONS
-                .iter()
-                .filter(|a| a.title.to_lowercase().contains("worktree"))
-                .map(|a| a.id.to_owned())
-                .collect();
-            assert_eq!(rows[..worktree_actions.len()], worktree_actions[..], "{rows:?}");
             assert_eq!(
-                &rows[..6],
+                rows,
                 [
                     "worktree.create",
                     "worktree.next",
                     "worktree.prev",
                     "worktree.rename",
                     "worktree.move",
-                    "worktree.remove"
-                ]
+                    "worktree.remove",
+                    "worktree.move_up",
+                    "worktree.move_down",
+                    wt.as_str(),
+                ],
+                "AC-PAL-09: the actions, then the jump row"
             );
-            assert_eq!(rows.last(), Some(&wt), "the jump row after the actions");
             let shot = t.driver.capture();
             // AC-PAL-08: both headings, the R9 heading height, above their groups.
             shot.assert_height("palette.group:actions", metric("group_heading_height"));
