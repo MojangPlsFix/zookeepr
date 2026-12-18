@@ -33,3 +33,6 @@ mod e2e_21;
 
 #[path = "wsl/e2e_23.rs"]
 mod e2e_23;
+
+#[path = "wsl/variants.rs"]
+mod variants;

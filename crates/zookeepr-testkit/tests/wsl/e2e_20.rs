@@ -54,6 +54,22 @@ zk_journey! {
             observe(&mut app, "the distro stays stopped", Duration::from_secs(10), || !distro.is_running());
         });
 
+        j.step("the skills page with the distro stopped: its section cannot install, and nothing boots it", &[
+            "AC-SKILL-19",
+        ], || {
+            app.action("skills.open");
+            let id = distro.env_id();
+            until(&mut app, "the distro's skills section", |s| {
+                s["skills"].as_array()?.iter().find(|sec| sec["env"] == id.as_str()).map(|_| ())
+            });
+            let state = app.query();
+            let section = state["skills"].as_array().must("skills").iter().find(|sec| sec["env"] == id.as_str()).cloned();
+            let rows = section.as_ref().and_then(|s| s["rows"].as_array().cloned()).unwrap_or_default();
+            assert!(rows.iter().all(|r| r["action"].is_null()), "no install for a stopped distro: {section:?}");
+            observe(&mut app, "the page boots nothing", Duration::from_secs(5), || !distro.is_running());
+            app.keys("escape");
+        });
+
         j.step("selected and started, the core is deployed into the fresh instance root and checked", &[
             "AC-WSL-01", "AC-WSL-31",
         ], || {
@@ -91,6 +107,19 @@ zk_journey! {
             });
             assert_ne!(new_bridge, old_bridge);
             app.wait_within(json!({"path": "$.phase", "eq": "connected"}), Duration::from_secs(60));
+        });
+
+        j.step("started, the skills page installs into the distro's home only", &["AC-SKILL-19"], || {
+            app.action("skills.open");
+            let action = format!("skills.row.action:{}:claude", distro.env_id());
+            until(&mut app, "the distro's Install", |s| shows(s, &action).then_some(()));
+            app.click(&action);
+            let stub = format!("{}/.claude/skills/zookeepr/SKILL.md", distro.home());
+            wait_for("the stub in the distro", PATIENCE, || {
+                distro.exec(&format!("test -f {}", sh_quote(&stub)), false).status.success().then_some(())
+            });
+            assert!(!inst.path("home/.claude/skills").exists(), "nothing written into the Windows home");
+            app.keys("escape");
         });
 
         let repo = distro_repo(&side, "lib");
