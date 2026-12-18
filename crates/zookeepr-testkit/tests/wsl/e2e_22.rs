@@ -75,6 +75,7 @@ zk_journey! {
         let (shell, agent) = shell_and_agent(&side, &repo);
         select_env(&mut app, "native");
         let id = distro.env_id();
+        let boot = distro.sh("cat /proc/sys/kernel/random/boot_id");
 
         j.step("terminate the unselected distro: its bridge ends, it is drawn stopped from its snapshot, and stays down", &[
             "AC-STATE-06", "AC-STATE-25", "AC-WSL-21",
@@ -96,7 +97,9 @@ zk_journey! {
             let state = app.query();
             assert!(distro.is_running() == false, "selecting asks before it boots: {state:#}");
             select_and_start(&mut app, &distro);
-            assert_eq!(side.ok(&["core", "status"])["start_class"], "crash");
+            // WSL1 gives every start of a distro a new kernel boot id; WSL2 keeps the VM's: the class follows it.
+            let want = if distro.sh("cat /proc/sys/kernel/random/boot_id") == boot { "crash" } else { "reboot" };
+            assert_eq!(side.ok(&["core", "status"])["start_class"], want);
             running_again(&side, &shell);
             running_again(&side, &agent);
             resumed(&side, &agent);

@@ -58,6 +58,7 @@ zk_journey! {
             "AC-WSL-01", "AC-WSL-31",
         ], || {
             select_and_start(&mut app, &distro);
+            zookeepr_testkit::journey::record("wsl", json!({"core_log": side.read("state/core.log")}));
             let core = deployed(&side);
             assert_eq!(sha256(&side, &core), sha256(&side, &bundle), "the deployed core is the bundle");
             let link = distro.sh(&format!("readlink -f {}", sh_quote(&side.path("bin/zookeepr"))));
@@ -133,7 +134,7 @@ zk_journey! {
             "AC-GIT-05", "AC-PROJ-31",
         ], || {
             let created = side.ok(&["worktree", "create", "feat", "--project", "lib"]);
-            let path = created["path"].as_str().must("worktree path").to_owned();
+            let path = created["worktree"]["path"].as_str().must("worktree path").to_owned();
             assert!(path.starts_with('/'), "a Linux path: {path}");
             let listed = side.distro().sh(&format!("git -C {} worktree list", sh_quote(&repo)));
             assert!(listed.contains(&path), "git knows it: {listed}");

@@ -37,16 +37,20 @@ zk_journey! {
             side2.ok(&["project", "add", &repo2]);
             side2.ok(&["terminal", "new", "--cwd", &repo2]);
             select_env(&mut app, "native");
-            let envs = inst.path("state/envs");
-            wait_for("both snapshots saved", PATIENCE, || {
-                let names: Vec<String> = std::fs::read_dir(&envs)
-                    .ok()?
+            // Quit (not a kill): the snapshots are saved on the way out.
+            app.tray("quit");
+            assert!(app.wait_exit(PATIENCE).is_some(), "Quit exits the app");
+            let snapshot = |env: &str| -> serde_json::Value {
+                std::fs::read_dir(inst.state().join("envs"))
+                    .into_iter()
                     .flatten()
-                    .filter_map(|e| std::fs::read_to_string(e.path()).ok())
-                    .collect();
-                (names.iter().filter(|t| t.contains("had_live_agents")).count() >= 2).then_some(())
-            });
-            app.kill();
+                    .flatten()
+                    .filter_map(|e| serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(e.path()).ok()?).ok())
+                    .find(|v| v["env"] == env)
+                    .unwrap_or_default()
+            };
+            assert_eq!(snapshot(&main.env_id())["had_live_agents"], true, "{}", snapshot(&main.env_id()));
+            assert_eq!(snapshot(&second.env_id())["had_live_agents"], false, "{}", snapshot(&second.env_id()));
         });
 
         j.step("login start after both stopped: only the distro with live agents boots, no window", &[
