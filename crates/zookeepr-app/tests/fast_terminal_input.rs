@@ -113,6 +113,8 @@ fn global_chords_stay_the_apps_and_copy_paste_are_the_terminals() {
     assert_eq!(route(&keymap, ctrl(stroke("tab"))), KeyRoute::App("tab.next"));
     assert_eq!(route(&keymap, ctrl(shift(stroke("c")))), KeyRoute::Copy);
     assert_eq!(route(&keymap, ctrl(shift(stroke("v")))), KeyRoute::Paste);
+    // Ctrl+V pastes like in Windows Terminal (D29 exception, user decision 2026-12-18).
+    assert_eq!(route(&keymap, ctrl(stroke("v"))), KeyRoute::Paste);
     // No chord (Super, or an unknown key name) still encodes.
     let sup = Stroke {
         super_key: true,
@@ -158,6 +160,18 @@ fn shift_insert_pastes_and_ctrl_insert_copies_while_the_actions_are_bound() {
     let (keymap, _) = Keymap::from_config(&keys, DEFAULT_KEYS.iter().map(|(id, _)| *id));
     assert!(matches!(route(&keymap, shift(stroke("insert"))), KeyRoute::Pty(_)));
     assert_eq!(route(&keymap, ctrl(stroke("insert"))), KeyRoute::Copy);
+}
+
+/// `"edit.paste" = "none"` gives Ctrl+V back to the program as `^V`; binding it to one chord keeps only that one.
+#[test]
+fn ac_key_04_unbound_or_moved_paste_gives_ctrl_v_to_the_program() {
+    for value in ["none", "Ctrl+Shift+V"] {
+        let keys: BTreeMap<String, String> = [("edit.paste".to_string(), value.to_string())].into();
+        let (keymap, warnings) = Keymap::from_config(&keys, DEFAULT_KEYS.iter().map(|(id, _)| *id));
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(matches!(route(&keymap, ctrl(stroke("v"))), KeyRoute::Pty(_)), "{value}");
+        assert_eq!(bytes("", ctrl(stroke("v"))), b"\x16", "{value}");
+    }
 }
 
 #[test]

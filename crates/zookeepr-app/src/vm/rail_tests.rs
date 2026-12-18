@@ -76,6 +76,7 @@ fn metrics_and_icons_equal_ui_spec() {
         ("group_gap", GROUP_GAP),
         ("badge_right", BADGE_RIGHT),
         ("badge_bottom", BADGE_BOTTOM),
+        ("done_dot", DONE_DOT),
     ] {
         assert_eq!(num(rail, key), ours, "metrics.rail.{key}");
     }
@@ -303,6 +304,44 @@ fn ac_rail_07_badge_is_the_blocked_count() {
     let mut input = c3();
     input.blocked.clear();
     assert!(RailModel::build(&input).envs.iter().all(|e| e.badge().is_none()));
+}
+
+/// DECISIONS 2026-12-18: done agents not seen yet show a dot and a tooltip line; blocked agents' badge wins; a
+/// stopped environment shows neither; the dot goes once every done agent is seen.
+#[test]
+fn ac_rail_07_done_dot_without_blocked_agents() {
+    let spec = spec();
+    let copy = table(&spec, "copy");
+    assert_eq!(copy["tooltip_env_done_one"].as_str(), Some(DONE_ONE_TOOLTIP));
+    assert_eq!(copy["tooltip_env_done"].as_str(), Some(DONE_TOOLTIP));
+    assert_eq!(done_text(0), None);
+    assert_eq!(done_text(1).as_deref(), Some("1 agent done"));
+    assert_eq!(done_text(3).as_deref(), Some("3 agents done"));
+
+    let mut input = c3();
+    input.done = BTreeMap::from([
+        ("native".to_string(), 1),
+        ("wsl:Ubuntu".to_string(), 2),
+        ("wsl:Arch".to_string(), 4),
+    ]);
+    input.notes.insert("wsl:Ubuntu".into(), "a note".into());
+    let model = RailModel::build(&input);
+    let dots: Vec<bool> = model.envs.iter().map(EnvButton::done_dot).collect();
+    // Native: the dot. Ubuntu: its blocked badge wins. Arch is stopped: nothing.
+    assert_eq!(dots, [true, false, false]);
+    assert_eq!(model.envs[1].badge().as_deref(), Some("1"));
+    assert_eq!(model.envs[2].done, 0);
+    let notes: Vec<Option<&str>> = model.envs.iter().map(|e| e.tooltip.note.as_deref()).collect();
+    assert_eq!(notes, [Some("1 agent done"), Some("2 agents done\na note"), None]);
+    // Ubuntu's blocked agent answered: its dot shows.
+    input.blocked.clear();
+    assert!(RailModel::build(&input).envs[1].done_dot());
+    // Every done agent seen: no dot, no line.
+    input.done.clear();
+    let model = RailModel::build(&input);
+    assert!(model.envs.iter().all(|e| !e.done_dot()));
+    assert_eq!(model.envs[0].tooltip.note, None);
+    assert_eq!(model.envs[1].tooltip.note.as_deref(), Some("a note"));
 }
 
 #[test]

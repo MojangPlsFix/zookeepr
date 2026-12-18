@@ -129,14 +129,15 @@ fn ac_key_02_defaults_follow_global_rules() {
             .collect()
     };
     let (global, forbidden) = (list("global_patterns"), list("forbidden_global"));
-    // The zoom chords: global by the D29 exception, although `Ctrl+<digit>` would forbid `Ctrl+0`.
+    // The zoom chords and Ctrl+V: global by the D29 exceptions, although `Ctrl+<digit>` and `Ctrl+<letter>` forbid
+    // `Ctrl+0` and `Ctrl+V`.
     let exceptions = list("global_exceptions");
-    assert_eq!(exceptions, ["Ctrl+=", "Ctrl++", "Ctrl+-", "Ctrl+0"]);
+    assert_eq!(exceptions, ["Ctrl+=", "Ctrl++", "Ctrl+-", "Ctrl+0", "Ctrl+V"]);
     let map = Keymap::defaults();
     assert!(map.bindings().count() > 0);
     for (chord, id) in map.bindings() {
         if exceptions.contains(&chord.to_string()) {
-            assert!(id.starts_with("zoom."), "{id} {chord}");
+            assert!(id.starts_with("zoom.") || id == "edit.paste", "{id} {chord}");
         } else {
             assert!(global.iter().any(|p| matches(p, chord)), "{id} {chord}");
             assert!(!forbidden.iter().any(|p| matches(p, chord)), "{id} {chord}");

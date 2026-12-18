@@ -555,7 +555,7 @@ Logo (D28a, chosen): **"On the terminal"** (`mockups/logo/zookeepr-mark.svg` wit
 
 ### Keybindings
 
-This table is the canonical keymap. Only `Ctrl+Shift+<key>`, `Ctrl+Tab`/`Ctrl+Shift+Tab` and the zoom chords (`Ctrl+=`/`Ctrl++`, `Ctrl+-`, `Ctrl+0`; D29 exception) are global; never other bare `Ctrl+<key>`, `Alt+<letter>`, `Esc`, `Shift+Tab`, F-keys or `Ctrl+Shift+-` (= `Ctrl+_` undo). Every chord is rebindable or disabled (`"none"`) under `[keys]` (D29).
+This table is the canonical keymap. Only `Ctrl+Shift+<key>`, `Ctrl+Tab`/`Ctrl+Shift+Tab`, the zoom chords (`Ctrl+=`/`Ctrl++`, `Ctrl+-`, `Ctrl+0`) and `Ctrl+V` (paste) are global (D29 exceptions); never other bare `Ctrl+<key>`, `Alt+<letter>`, `Esc`, `Shift+Tab`, F-keys or `Ctrl+Shift+-` (= `Ctrl+_` undo). Every chord is rebindable or disabled (`"none"`) under `[keys]` (D29).
 
 **Known harness collisions.** Pi on native Linux uses `Ctrl+Shift+P` and `Ctrl+Shift+O`, which are zookeepr's palette and Go to session shortcuts. Rebind the affected action under `[keys]`; that is the only fix. Claude's `Shift+Tab` and `Ctrl+_` undo, readline digit arguments and Codex/omp defaults are checked in M1/M3 manual tests. With legacy key encoding, `Ctrl+Shift+2` on US layouts is `Ctrl+@` (NUL, an Emacs set-mark key); quick launch takes it, so users who need it rebind `tab.new_claude`.
 
@@ -583,7 +583,7 @@ This table is the canonical keymap. Only `Ctrl+Shift+<key>`, `Ctrl+Tab`/`Ctrl+Sh
 | `sidebar.focus` / `agents.focus` | `Ctrl+Shift+E` / `Ctrl+Shift+A` | list keys: ↑↓ ←→ Enter Esc, `[`/`]` env, Delete remove |
 | `sidebar.toggle` | `Ctrl+Shift+B` | layout C |
 | `project.move_up` / `project.move_down`, `worktree.move_up` / `worktree.move_down` | `Ctrl+Shift+↑` / `Ctrl+Shift+↓` in a focused list | persisted user order (D26) |
-| `edit.copy` / `edit.paste` | `Ctrl+Shift+C` / `Ctrl+Shift+V` | no right-click copy/paste |
+| `edit.copy` / `edit.paste` | `Ctrl+Shift+C` / `Ctrl+Shift+V` (also `Ctrl+V`) | no right-click copy/paste; `Shift+Insert`/`Ctrl+Insert` follow the actions; `Ctrl+V` is a D29 exception (user, 2026-12-18) like Windows Terminal: `"edit.paste" = "none"` or `"Ctrl+Shift+V"` gives `^V` back to programs |
 | `zoom.in/out/reset` | `Ctrl+=` (also `Ctrl++`) / `Ctrl+-` / `Ctrl+0`; `Ctrl+wheel` over the terminal; palette | terminal font zoom, like Windows Terminal; D29 exception (user, 2026-12-14): global, rebindable, `"none"` gives `Ctrl+-` back to programs. Palette rows `Zoom: N %` (terminal) and `UI zoom: N %` (rail, panel and tab strip text) pick a step of 50–300 % (browser set); both levels persist in `ui.json` |
 
 ### Theme tokens

@@ -10,7 +10,9 @@
 //!   not in it follows, native first, then distros in discovery order (AC-RAIL-03).
 //! - Icon ink: selected `fg_strong`, others `muted`, stopped or starting `faint` even when selected (R11,
 //!   AC-RAIL-04/05, AC-STATE-06). Nothing animates (D27, AC-STATE-07).
-//! - The badge is the blocked count; absent at 0 and `9+` above nine (AC-RAIL-06/07).
+//! - The badge is the blocked count; absent at 0 and `9+` above nine (AC-RAIL-06/07). Without blocked agents, done
+//!   agents whose result is not seen yet show a dot in the badge's place and are named in the tooltip (AC-RAIL-07,
+//!   DECISIONS 2026-12-18). Only a connected environment shows either.
 //! - A usage button shows the most-constrained percentage: `muted` below 80 %, `blocked` from 80 %, `error`
 //!   from 90 % (D51, AC-RAIL-08). An errored provider shows its icon alone (AC-RAIL-11).
 //! - Keyboard: every button is a tab stop in visual order; ↑/↓ move between buttons without wrapping, Home and
@@ -46,6 +48,8 @@ pub const USAGE_GAP: f32 = 4.0;
 pub const GROUP_GAP: f32 = 4.0;
 pub const BADGE_RIGHT: f32 = 2.0;
 pub const BADGE_BOTTOM: f32 = 1.0;
+/// The done dot's diameter; it sits where the badge does (`BADGE_RIGHT`, `BADGE_BOTTOM`).
+pub const DONE_DOT: f32 = 6.0;
 
 /// Distance between two neighbouring groups at the bottom of the rail. layout-c3 puts its 4 px `.gap` spacer
 /// inside a flex column that already has a 4 px gap, so search, usage and settings are 12 px apart
@@ -212,6 +216,19 @@ impl Tooltip {
 pub const SEARCH_TOOLTIP: &str = "Go to session  Ctrl+Shift+O";
 /// `ui-spec [copy] tooltip_settings` (AC-RAIL-13).
 pub const SETTINGS_TOOLTIP: &str = "Settings";
+/// `ui-spec [copy] tooltip_env_done_one` (AC-RAIL-07).
+pub const DONE_ONE_TOOLTIP: &str = "1 agent done";
+/// `ui-spec [copy] tooltip_env_done`, `{n}` the count above one (AC-RAIL-07).
+pub const DONE_TOOLTIP: &str = "{n} agents done";
+
+/// The environment tooltip's line for `count` done agents not seen yet; `None` for 0.
+pub fn done_text(count: u32) -> Option<String> {
+    match count {
+        0 => None,
+        1 => Some(DONE_ONE_TOOLTIP.to_string()),
+        _ => Some(DONE_TOOLTIP.replace("{n}", &count.to_string())),
+    }
+}
 
 /// One environment button.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -223,8 +240,10 @@ pub struct EnvButton {
     pub icon: EnvIcon,
     pub state: EnvState,
     pub selected: bool,
-    /// Blocked agents in this environment (AC-RAIL-07).
+    /// Blocked agents in this environment (AC-RAIL-07); 0 unless connected.
     pub blocked: u32,
+    /// Done agents whose result is not seen yet (AC-RAIL-07); 0 unless connected.
+    pub done: u32,
     pub tooltip: Tooltip,
 }
 
@@ -241,6 +260,11 @@ impl EnvButton {
     /// The badge text, absent at 0 blocked agents.
     pub fn badge(&self) -> Option<String> {
         badge_text(self.blocked)
+    }
+
+    /// The done dot: done agents not seen yet and no blocked one (the badge takes precedence).
+    pub fn done_dot(&self) -> bool {
+        self.blocked == 0 && self.done > 0
     }
 }
 
@@ -340,6 +364,8 @@ pub struct RailInput {
     pub selected: Option<String>,
     /// Blocked agents per environment id (`status.blocked` display state, unseen errors included).
     pub blocked: BTreeMap<String, u32>,
+    /// Done agents whose result is not seen yet, per environment id.
+    pub done: BTreeMap<String, u32>,
     /// Extra tooltip line per environment id.
     pub notes: BTreeMap<String, String>,
     /// Readings for the selected environment only (D49); any order.
@@ -575,12 +601,23 @@ fn env_buttons(input: &RailInput) -> Vec<EnvButton> {
                 EnvState::Starting => " (starting)",
                 EnvState::Stopped => " (stopped)",
             };
+            // A stopped or starting environment's cached agents are of unknown state (DECISIONS 2026-12-16).
+            let count = |counts: &BTreeMap<String, u32>| match state {
+                EnvState::Connected => counts.get(&id).copied().unwrap_or(0),
+                EnvState::Starting | EnvState::Stopped => 0,
+            };
+            let done = count(&input.done);
+            let note = [done_text(done), input.notes.get(&id).cloned()]
+                .into_iter()
+                .flatten()
+                .reduce(|done, note| format!("{done}\n{note}"));
             EnvButton {
                 selected: input.selected.as_deref() == Some(id.as_str()),
-                blocked: input.blocked.get(&id).copied().unwrap_or(0),
+                blocked: count(&input.blocked),
+                done,
                 tooltip: Tooltip {
                     title: format!("{}{suffix}", env_label(&id, &name)),
-                    note: input.notes.get(&id).cloned(),
+                    note,
                 },
                 id,
                 name,
