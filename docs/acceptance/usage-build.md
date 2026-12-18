@@ -1324,7 +1324,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 
 ## BUD — system performance budgets (PLAN §Performance budgets, D25 gate, D5)
 
-The method, profiles (P1 potato, P2 software), fixtures, warm/cold definitions and statistics are those of PLAN's measurement-conditions table. Each run records CPU, RAM, compositor, GPU adapter and backend, and build id in `docs/perf.md`. Processes are measured separately and summed.
+The method, profiles (P1 potato, P2 software), fixtures, warm/cold definitions and statistics are those of PLAN's measurement-conditions table. Each run records CPU, RAM, compositor, GPU adapter and backend, and build id in its `docs/perf/` report (`just perf-budget`). Processes are measured separately and summed.
 
 #### AC-BUD-01 — No app-owned timers while idle
 - **Statement:** Each process exposes instrumented counters of armed timers, `recv_timeout` deadlines and animation frames. With 4 quiet terminals open (no output), once every event-coalescing deadline has drained, the counters read 0 for:
@@ -1504,8 +1504,8 @@ The method, profiles (P1 potato, P2 software), fixtures, warm/cold definitions a
 - **Milestone:** M0
 
 #### AC-BUD-22 — Budgets are recorded per release
-- **Statement:** For each release, `docs/perf.md` has one entry per row of PLAN's budget table. Each entry has the profile, CPU, RAM, compositor, adapter/backend, build id, sample count, p50/p95 or max as that row specifies, and PASS/FAIL. The M5 exit requires every row to PASS on the named profiles, including WARP and llvmpipe.
-- **Verify:** manual (release checklist review of `docs/perf.md`)
+- **Statement:** For each release, `docs/perf/<date>-<platform>.md` (written by `just perf-budget`, DECISIONS 2026-12-18) has one entry per row of PLAN's budget table. Each entry has the profile, CPU, RAM, compositor, adapter/backend, build id, sample count, p50/p95 or max as that row specifies, and PASS/FAIL. The M5 exit requires every row to PASS on the named profiles, including WARP and llvmpipe.
+- **Verify:** manual (release checklist review of the release's `docs/perf/` reports)
 - **Test:** `docs/checklists/release-evidence.md::perf-table`
 - **Source:** D5; PLAN §Performance budgets; RS-F13; M5.X5
 - **Milestone:** M5
@@ -1595,4 +1595,4 @@ The method, profiles (P1 potato, P2 software), fixtures, warm/cold definitions a
 | `dist/tests/install_sh.sh` (clean `ubuntu:22.04` container) | PKG-14, PKG-15, PKG-25 | M5.B2 |
 | `docs/checklists/release-evidence.md` (manual rows) | SEC-13, BUILD-11, BUILD-17, PKG-06, PKG-10, PKG-21, PKG-23, PKG-24, PKG-26, LIC-07, BUD-18, BUD-22 | M5.O2 (the single release and manual evidence file, created by M5); the BUILD-11 and BUILD-17 rows are performed in M0.B6/M0.B2 and carried into it |
 | `docs/spikes/a-ghostty.md`, `b-gpui.md`, `d-wsl.md` | BUD-13, BUD-20, BUD-21, BUD-19 | M0.S1, M0.S3, M0.S5 |
-| `docs/perf.md` | BUD-02 to BUD-22 (recorded results) | M1.X2, M5.X5 |
+| `docs/perf.md` (M1.X2), `docs/perf/<date>-<platform>.md` (`just perf-budget`) | BUD-02 to BUD-22 (recorded results) | M1.X2, M5.X5 |

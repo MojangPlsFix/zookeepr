@@ -1140,6 +1140,7 @@ The **one canonical recipe table**: every `just` recipe, what it does and the RO
 | `wslg-soft` | llvmpipe run: `LIBGL_ALWAYS_SOFTWARE=1 VK_LOADER_DRIVERS_DISABLE='*'` | M0.B4 |
 | `bindgen` | regenerate the committed `bindings_*.rs` (maintainer-only, needs libclang); the Linux file is committed by M0.B5a, the Windows file by M0.B5b | M0.B4 |
 | `perf`, `perf-win` | run the `#[ignore]` `perf_budgets` and `perf_parse` targets in release mode on Linux, and on the Windows side through the `win` sync; the spikes (S1, S3, S5), M1.X2 and M5.X5 add the measurements, results go to `docs/perf.md` or the spike docs | M0.B4 |
+| `perf-budget` | every row of the budget table on the release build with PLAN's statistics, the code-property rows first; writes the dated report `docs/perf/<date>-<platform>.md` (AC-BUD-22), fails on a failed row | M5.X5 |
 | `notices`, `notices-check`, `licenses-check` | regenerate `THIRD-PARTY-NOTICES`; fail when `Cargo.lock` changed without it; licence texts and hashes present and matching (LIC rules; M4.O1 adds the Orca rule, M5.B3 the final set) | M0.B7 |
 | `boundary-check` | the `cargo tree` rules (app ↛ `zookeepr`, proto has no I/O/ghostty/`ureq`, only `zookeepr-vt` uses `ghostty-vt-sys`); M1.X7 adds the testkit rule | M0.B6 |
 | `ci-lint` | workflow-shape lints for `ci.yml` and later workflows; rules added by M0.B10 (`mutants-pr-shape`), M1.B1 (the E2E jobs), M2.X2 (`mutants-nightly-shape`), M5.X6 (`release-mutation-gate`) | M0.B6 |

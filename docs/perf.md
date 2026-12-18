@@ -2,7 +2,11 @@
 
 PLAN §Performance budgets is the only budget matrix; this file records measurements against it. The M0 spikes keep
 their own numbers (`docs/spikes/a-ghostty.md`, `b-gpui.md`); M1.X2 adds the production rows below, and M5.X5
-re-checks every row on the PLAN profiles.
+re-checks every row on the PLAN profiles: `just perf-budget` writes one dated report per platform and release into
+[`docs/perf/`](perf/) (DECISIONS 2026-12-18), with the rows below plus armed timers read from
+`/proc/<pid>/task/*/syscall`, the cold first frame, the app with shown terminals, tray-only, an unfocused window with
+usage readings, the terminal's frame trace (`ZOOKEEPR_LOG=info,zookeepr::perf::frames=debug`), the CLI round trip
+and binary sizes.
 
 ## How the Linux rows are measured
 

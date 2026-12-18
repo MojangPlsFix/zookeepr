@@ -397,6 +397,15 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
   runs over them), and only the default automount root `/mnt/` is recognised (the add flow has no `wsl.conf` probe).
   The core, the CLI envelope and the wire do not change.
 
+- **Per-release budget reports are dated files in `docs/perf/`** **[M5.X5 assignment]** (amends AC-BUD-22's
+  "`docs/perf.md` has one entry per row"): `just perf-budget` writes `docs/perf/<YYYY-MM-DD>-<linux|windows>.md` with
+  a verdict for every row of PLAN's budget table (measured, code property, or `human-pending` with its reason; a row
+  nothing covers fails as "not measured"), and the file is committed with each release. `docs/perf.md` keeps the
+  methods and the M1.X2 blocks `just perf` writes. "No app-owned timers" (AC-BUD-01) on the release processes is
+  read from outside: a thread blocked in a system call with a deadline (a timed futex, `epoll_wait`/`poll` with a
+  timeout, a sleep) holds an armed timer (`/proc/<pid>/task/*/syscall`, Linux and the WSL distro); the app's own
+  timer counters stay the UI suite's fake-time tests, which the recipe runs first.
+
 ## Scope review (user, 2026-12-14)
 
 The user reviewed every feature the planners added (`docs/research/_scope-audit.md`).

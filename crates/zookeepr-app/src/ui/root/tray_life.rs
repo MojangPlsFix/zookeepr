@@ -80,7 +80,12 @@ impl RootView {
                     this.rail_action(action.clone(), window, cx)
                 }),
             );
-            subs.push(cx.observe_window_activation(window, |this, window, cx| this.push_views(window, cx)));
+            subs.push(cx.observe_window_activation(window, |this, window, cx| {
+                // The focus trace `just perf-budget` reads: the unfocused-window idle rows (AC-BUD-03) hold only
+                // while the last record says `active=false`.
+                tracing::info!(target: "zookeepr::perf", active = window.is_window_active(), "window activation");
+                this.push_views(window, cx)
+            }));
             // Minimized or hidden: the working glyph stops turning (AC-PERF-02).
             subs.push(cx.observe_window_visibility(window, |this, _, window, cx| this.sync_spinner(window, cx)));
         }
