@@ -9,6 +9,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `Ctrl+V` pastes in the terminal, like Windows Terminal (beside `Ctrl+Shift+V` and `Shift+Insert`), in
+  bracketed-paste markers when the program asked for them. Programs that need `Ctrl+V` get it back with
+  `"edit.paste" = "Ctrl+Shift+V"` (or `"none"`) under `[keys]`.
+- An environment whose agents finished while you looked elsewhere shows a small green dot on its rail icon until you
+  have seen them, and its tooltip says how many ("1 agent done"). A blocked count takes the dot's place, and a
+  disconnected or stopped environment shows neither.
 - Adding a git project that lives on a Windows drive inside WSL (`/mnt/c/…`) shows a notice above the terminal: it
   works, but it is slow there, so prefer the Windows environment.
 - The terminal zoom level is shown. While it is not 100 %, a muted label (`120%`) at the right end of the tab strip
@@ -92,6 +98,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- The palette's worktree rows show the worktree's agent glyph (a working spinner, a blocked `!`, …) before the name,
+  as the tree does.
+- On the tree's keyboard cursor row, the `+` and `⋯` actions now cover the row's git counters instead of drawing
+  over them.
 - A focused window no longer redraws every minute when no age on screen changes: the Agents ages' minute tick
   redraws only when one of them moves on (`3m`, or the hour of a `2h`), so a window of shells draws nothing while
   idle. Under software rendering each redraw woke every rasterizer thread.

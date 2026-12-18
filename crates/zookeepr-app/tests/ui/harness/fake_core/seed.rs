@@ -20,6 +20,8 @@ pub(super) struct Base {
     pub(super) clock: Clock,
     /// The environments, in the rail's discovery order (native first).
     pub(super) env: Vec<FixtureEnv>,
+    /// None in `base-empty`.
+    #[serde(default)]
     pub(super) project: Vec<Project>,
     #[serde(default)]
     pub(super) worktree: Vec<FixtureWorktree>,
@@ -158,6 +160,9 @@ pub(super) struct Tab {
     /// The last status change (RFC 3339); tabs report their statuses in this order.
     #[serde(default)]
     pub(super) since: Option<String>,
+    /// A tab without a status: its last activity (RFC 3339), what its session row's time reads (`t_zk_nvim`: `1d`).
+    #[serde(default)]
+    pub(super) last_active: Option<String>,
     #[serde(default)]
     pub(super) msg: Option<String>,
     /// `false`: a result not yet looked at; `true` marks a done or error result seen.

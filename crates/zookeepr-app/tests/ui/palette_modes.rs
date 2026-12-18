@@ -29,7 +29,8 @@ use zookeepr_app::{
         keymap::{Focus, Keymap, Route, dispatch},
         new_worktree::{Branch, Checkout, Command, Source},
         palette::{Mode, Outcome, Palette, Step},
-        tabs::{ChooserEntry, Harness},
+        status::TreeStatus,
+        tabs::{ChooserEntry, Harness, TabStatus},
     },
 };
 use zookeepr_proto::model::{EnvId, EnvPath, Project, ProjectKind, ProjectView, Worktree};
@@ -260,8 +261,13 @@ fn ac_pal_08_09_jump_rows_and_headings() {
                 worktree("w_00000001", ZOOKEEPR, "zookeepr", "main", true),
                 worktree(LOGIN, ZOOKEEPR, "Login rework", "feat/login", false),
             ];
+            // f3-palette's `[working] Login rework`: the tree's roll-up glyph leads the jump row.
+            let status = TreeStatus::new(
+                &worktrees,
+                [("/home/u/src/Login rework", Some(TabStatus::Working), None)],
+            );
             let mut items = actions::command_items(&Keymap::defaults(), &|_| true);
-            items.extend(jump::worktree_items(&projects, &worktrees));
+            items.extend(jump::worktree_items(&projects, &worktrees, &status));
             let mut t = open(Palette::open(Mode::Commands, items), false, no_paths);
             // One kind: no headings (AC-PAL-08).
             t.driver.type_text("previous");
@@ -272,24 +278,21 @@ fn ac_pal_08_09_jump_rows_and_headings() {
             t.driver.type_text("work");
             let rows = t.rows();
             let wt = format!("wt:{LOGIN}");
-            let worktree_actions: Vec<String> = actions::ACTIONS
-                .iter()
-                .filter(|a| a.title.to_lowercase().contains("worktree"))
-                .map(|a| a.id.to_owned())
-                .collect();
-            assert_eq!(rows[..worktree_actions.len()], worktree_actions[..], "{rows:?}");
             assert_eq!(
-                &rows[..6],
+                rows,
                 [
                     "worktree.create",
                     "worktree.next",
                     "worktree.prev",
                     "worktree.rename",
                     "worktree.move",
-                    "worktree.remove"
-                ]
+                    "worktree.remove",
+                    "worktree.move_up",
+                    "worktree.move_down",
+                    wt.as_str(),
+                ],
+                "AC-PAL-09: the actions, then the jump row"
             );
-            assert_eq!(rows.last(), Some(&wt), "the jump row after the actions");
             let shot = t.driver.capture();
             // AC-PAL-08: both headings, the R9 heading height, above their groups.
             shot.assert_height("palette.group:actions", metric("group_heading_height"));
@@ -306,8 +309,9 @@ fn ac_pal_08_09_jump_rows_and_headings() {
             let query = shot.bounds_of("palette.query");
             let gap = metric("list_padding_y") + metric("group_heading_margin_top");
             assert!((heading.y - query.bottom() - gap).abs() < 1.0, "{heading:?} {query:?}");
-            // The jump row: one line, the project as right-aligned end text.
+            // The jump row: one line after its status glyph, the project as right-aligned end text.
             shot.assert_height(&format!("palette.row:{wt}"), metric("row_height"));
+            shot.assert_inside(&format!("palette.row.status:{wt}"), &format!("palette.row:{wt}"));
             let row = shot.bounds_of(&format!("palette.row:{wt}"));
             let end = shot.bounds_of(&format!("palette.row.end:{wt}"));
             assert!(

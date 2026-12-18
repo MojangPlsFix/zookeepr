@@ -228,6 +228,29 @@ fn ac_pal_12_open_type_select_confirm() {
     );
 }
 
+/// Ctrl+V is `edit.paste`'s global chord (D29 exception), yet in the palette query it pastes into the query: the
+/// field's own binding runs before the root dispatcher sees the key, and the palette stays open.
+#[test]
+fn ctrl_v_in_the_palette_query_pastes_into_the_query() {
+    case(
+        "ctrl_v_in_the_palette_query_pastes_into_the_query",
+        Some("AC-KEY-05"),
+        "s-palette-empty",
+        "interact",
+        || {
+            let mut t = open(&[]);
+            t.driver.keys("ctrl-shift-p");
+            t.driver
+                .cx
+                .update(|cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string("tab".into())));
+            t.driver.keys("ctrl-v");
+            assert_eq!(t.palette().map(|p| p.query().to_string()), Some("tab".to_string()));
+            assert_eq!(t.read(|h, _| h.ran.clone()), ["palette.open"]);
+            assert!(t.read(|h, _| h.pty.is_empty()));
+        },
+    );
+}
+
 #[test]
 fn ac_key_05_dispatch_order_palette_global_terminal() {
     case(

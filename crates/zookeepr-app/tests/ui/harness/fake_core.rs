@@ -503,12 +503,14 @@ pub fn settle(driver: &mut Driver) {
         let shows_core = expect.is_none_or(|expect| {
             let listed =
                 (*projects, *worktrees, *with_status) == (expect.projects, expect.worktrees, expect.with_status);
-            // A tab the scenario opened itself has no fixture screen: any painted text will do.
+            // A tab the scenario opened itself has no fixture screen: any painted text will do. An environment
+            // without tabs (`base-empty`) shows none.
             let want = active.as_ref().and_then(|id| expect.screens.get(id));
-            let shown = screen.as_deref().is_some_and(|text| {
-                let lines: Vec<&str> = text.lines().map(str::trim_end).collect();
-                want.is_none_or(|want| want.iter().all(|line| lines.contains(&line.as_str())))
-            });
+            let shown = (active.is_none() && expect.tabs == 0)
+                || screen.as_deref().is_some_and(|text| {
+                    let lines: Vec<&str> = text.lines().map(str::trim_end).collect();
+                    want.is_none_or(|want| want.iter().all(|line| lines.contains(&line.as_str())))
+                });
             *phase == Some(Phase::Connected) && listed && (Some(*tabs), *agents) == (*want_tabs, expect.agents) && shown
         });
         let ready = shows_core && *others && !*branches && *skills;

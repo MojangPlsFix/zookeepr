@@ -148,7 +148,8 @@ impl RootView {
     /// Connects to `envs` (the native environment first) and from then on fills the slots from them. `settings`
     /// is pushed to every core (`core.settings`).
     pub fn connect(&mut self, envs: Vec<EnvSpec>, settings: Settings, window: &mut Window, cx: &mut Context<Self>) {
-        self.start_session(envs, settings, titlebar::chrome(window), cx);
+        let chrome = titlebar::chrome(window, cx);
+        self.start_session(envs, settings, chrome, cx);
         self.bind_window(window, cx);
         // A cached snapshot's tabs show before the core answers.
         self.refresh_tabs(window, cx);
@@ -683,6 +684,7 @@ impl RootView {
                 .filter_map(|e| Some((e.spec.id.clone(), e.state.note(now, &e.spec.name)?)))
                 .collect(),
             blocked: self.blocked_per_env(),
+            done: self.done_per_env(),
             usage: self.usage_inputs(),
             host: super::native_host(cx),
         };

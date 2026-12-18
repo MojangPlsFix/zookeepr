@@ -145,7 +145,8 @@ impl Fixture {
         let text = std::fs::read_to_string(&path)
             .unwrap_or_else(|_| panic!("unknown scenario {id:?}: no fixture at {}", path.display()));
         let mut table: toml::Table = toml::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        // `[[delta]]` edits are FakeCore's, read by `Fixture::own_deltas`. `s-notify`'s window state, status
+        // `[[delta]]` edits are FakeCore's, read by `Fixture::own_deltas`; `[window]`'s `titlebar` and `visible`
+        // are read by `Fixture::client_decorations` and `Fixture::visible`. `s-notify`'s window focus, status
         // `[[timeline]]` and `[expect]` totals (FIXTURES §7.11) are replayed against a daemon by
         // `tests/notify_timeline.rs` and replayed against the notifier by `src/vm/attention_tests.rs`, not by this
         // harness, and so are the `[app]` overrides of its variant `s-notify-no-toasts` and the `[[route]]` states
@@ -195,6 +196,46 @@ impl Fixture {
                 .collect(),
             Some(_) => panic!("{}: `delta` is not an array of tables", path.display()),
         }
+    }
+
+    /// A FIXTURES §1 `[window]` key, from this fixture's file or else the nearest scenario it extends; `None` when
+    /// none sets it (or the fixture is built in code, without a file).
+    fn window_key(&self, key: &str) -> Option<toml::Value> {
+        if !fixture_path(&self.id).is_file() {
+            return None;
+        }
+        if let Some(value) = Fixture::raw(&self.id).get("window").and_then(|w| w.get(key)) {
+            return Some(value.clone());
+        }
+        match self.base.as_deref() {
+            Some(base) if !ui_dir().join("fixtures").join(format!("{base}.toml")).is_file() => {
+                Fixture::load(base).window_key(key)
+            }
+            _ => None,
+        }
+    }
+
+    /// `[window] titlebar`: `custom` (the default: on Linux the compositor left the decorations to the client, so
+    /// the strip draws the caption buttons) or `ssd` (it drew its own).
+    pub fn client_decorations(&self) -> bool {
+        match self.window_key("titlebar") {
+            None => true,
+            Some(value) => match value.as_str() {
+                Some("custom") => true,
+                Some("ssd") => false,
+                _ => panic!("{}: [window] titlebar {value} is not custom or ssd", self.id),
+            },
+        }
+    }
+
+    /// `[window] visible`: false for a tray-only scene, which has no app frame (`f3-tray-toast`).
+    pub fn visible(&self) -> bool {
+        self.window_key("visible")
+            .map(|v| {
+                v.as_bool()
+                    .unwrap_or_else(|| panic!("{}: [window] visible is not a bool", self.id))
+            })
+            .unwrap_or(true)
     }
 
     /// The fixture file as a table, for the keys `Fixture` itself does not model (`[[skill]]`, `[expect]`).
@@ -303,6 +344,34 @@ impl Scenario {
         self
     }
 
+    /// [`Shot::variant`]: `~<w>x<h>` for a window size other than the fixture's, then `~<step labels>` slugged.
+    fn variant(&self) -> String {
+        let mut variant = String::new();
+        if let Some((w, h)) = self
+            .size
+            .filter(|&size| Some(size) != self.fixture.size.map(|[w, h]| (w, h)))
+        {
+            variant.push_str(&format!("~{w}x{h}"));
+        }
+        if !self.steps.is_empty() {
+            let labels: Vec<&str> = self.steps.iter().map(|(label, _)| label.as_str()).collect();
+            let slug: String = labels
+                .join("-")
+                .chars()
+                .map(|c| {
+                    if c.is_ascii_alphanumeric() {
+                        c.to_ascii_lowercase()
+                    } else {
+                        '-'
+                    }
+                })
+                .collect();
+            variant.push('~');
+            variant.push_str(&slug);
+        }
+        variant
+    }
+
     fn cache_key(&self) -> String {
         let labels: Vec<&str> = self.steps.iter().map(|(label, _)| label.as_str()).collect();
         format!(
@@ -360,7 +429,7 @@ impl Scenario {
         Some(shot)
     }
 
-    /// Renders (or reuses) the shot of this scenario.
+    /// Renders (or reuses) the shot of this scenario (a variant's under its own [`Shot::variant`] name).
     pub fn render(self) -> Arc<Shot> {
         let cell = SHOTS
             .lock()
@@ -368,9 +437,11 @@ impl Scenario {
             .entry(self.cache_key())
             .or_default()
             .clone();
+        let variant = self.variant();
         let render = || {
             let mut driver = self.open();
             let mut shot = driver.capture();
+            shot.variant = variant;
             shot.text = Some(Arc::new(driver.text_dump()));
             let shot = Arc::new(shot);
             super::report::shot_rendered(&shot);

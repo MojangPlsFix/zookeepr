@@ -604,6 +604,7 @@ impl Driver {
             adapter,
             backend: self.backend,
             text: None,
+            variant: String::new(),
         }
     }
 }
@@ -624,6 +625,9 @@ pub struct Shot {
     pub backend: Backend,
     /// The frame's painted text (`text` method, TEST-PLAN §3.8); `Scenario::render` records it.
     pub text: Option<Arc<super::text::TextDump>>,
+    /// Empty for the fixture's own frame; `~<size>`/`~<steps>` for a render at another window size or after
+    /// scripted steps, so its dump never takes the place of the frame the report compares with the mockup.
+    pub variant: String,
 }
 
 impl Shot {
@@ -638,9 +642,9 @@ impl Shot {
         })
     }
 
-    /// `<scenario>@<scale>.png`, the name goldens and shot dumps use.
+    /// `<scenario><variant>@<scale>.png`, the name goldens and shot dumps use.
     pub fn file_name(&self) -> String {
-        format!("{}@{}.png", self.scenario, scale_label(self.scale))
+        format!("{}{}@{}.png", self.scenario, self.variant, scale_label(self.scale))
     }
 
     /// Writes the image into `dir` and returns the path; `None` without pixels.

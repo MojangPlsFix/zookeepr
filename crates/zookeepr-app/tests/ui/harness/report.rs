@@ -242,7 +242,8 @@ const COMPARE_GAP: u32 = 16;
 fn build_comparisons(dir: &Path) {
     for fixture in Fixture::all() {
         let mockup = mockup_path(&fixture.id);
-        if !mockup.is_file() {
+        // A tray-only scene's mockup draws OS surfaces, not an app frame.
+        if !mockup.is_file() || !fixture.visible() {
             continue;
         }
         let shot_path = dir.join("shots").join(format!("{}@1.png", fixture.id));

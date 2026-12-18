@@ -168,6 +168,7 @@ usage_gap = 4               # c3:41 gap 4px (icon to value)
 group_gap = 4               # c3:52 .gap height 4px (between search, usage group, config)
 badge_right = 2             # c3:45 (f3:28 uses 0: CONFLICT)
 badge_bottom = 1            # c3:45
+done_dot = 6                # user 2026-12-18: done-unseen dot (status.done.color) at the badge offsets while no agent is blocked (AC-RAIL-07)
 popover_gap = 4             # c3:114 left 49 = rail 45 (incl. hairline) + 4
 
 [metrics.panel]
@@ -483,7 +484,7 @@ reduce_motion_sources = ["os", "ui.reduce_motion"]  # D27; PLAN §config [ui] re
 "agents.focus" = "Ctrl+Shift+A"
 "sidebar.toggle" = "Ctrl+Shift+B"
 "edit.copy" = "Ctrl+Shift+C"
-"edit.paste" = "Ctrl+Shift+V"
+"edit.paste" = ["Ctrl+Shift+V", "Ctrl+V"]   # Ctrl+V: D29 exception (user decision 2026-12-18), like Windows Terminal; "none" or one chord gives ^V back to programs
 "project.add" = "none"               # palette only
 "project.goto" = "none"              # palette only
 "tab.rename" = "none"                # palette only (AC-TABS-23)
@@ -514,7 +515,7 @@ confirm_default = "Cancel"           # R13 "Cancel (focused by default)"
 
 [keys.rules]
 global_patterns = ["Ctrl+Shift+*", "Ctrl+Tab", "Ctrl+Shift+Tab"]   # D29
-global_exceptions = ["Ctrl+=", "Ctrl++", "Ctrl+-", "Ctrl+0"]       # D29 zoom exception (user decision 2026-12-14): global although forbidden_global matches some
+global_exceptions = ["Ctrl+=", "Ctrl++", "Ctrl+-", "Ctrl+0", "Ctrl+V"]   # D29 zoom exception (user decision 2026-12-14) and Ctrl+V paste (user decision 2026-12-18): global although forbidden_global matches some
 forbidden_global = ["Ctrl+<letter>", "Ctrl+<digit>", "Alt+<letter>", "Alt+<digit>", "Escape", "Shift+Tab", "F1-F24", "Ctrl+Shift+-"]  # D29; PLAN §Keybindings
 known_collisions = { pi_linux = ["Ctrl+Shift+P", "Ctrl+Shift+O"], legacy_nul = ["Ctrl+Shift+2"] }  # D29, D30b; PLAN §Keybindings
 dispatch_order = ["palette", "global", "focused_list", "terminal"]  # PLAN §Palette and action registry
@@ -696,6 +697,8 @@ tooltip_show_panel = "Show panel  Ctrl+Shift+B"    # c3:395
 tooltip_go_to_session = "Go to session  Ctrl+Shift+O"  # c3:303
 tooltip_settings = "Settings"                  # accepted default (user, 2026-12-14): rail settings button (AC-RAIL-13); c3:309 drew "Open config" when the button ran that action directly
 rail_badge_overflow = "9+"                     # accepted default (user, 2026-12-14): rail attention badge above 9 (AC-RAIL-07)
+tooltip_env_done_one = "1 agent done"          # user 2026-12-18: environment tooltip line, done agents not seen yet (AC-RAIL-07)
+tooltip_env_done = "{n} agents done"           # user 2026-12-18: the same line above one agent (AC-RAIL-07)
 tooltip_close_tab = "Close tab  Ctrl+Shift+W"  # c3:393
 tooltip_new_tab = "New tab  Ctrl+Shift+T"      # f3:254 (c3:397 omits the chord)
 tooltip_refresh = "Refresh"                    # R12; c3:411

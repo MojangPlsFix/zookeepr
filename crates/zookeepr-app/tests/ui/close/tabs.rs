@@ -62,10 +62,6 @@ fn ac_tabs_20_working_and_blocked_agents_ask_first() {
             let mut t = open("f3-confirm", "t_login_codex");
             t.driver.keys("ctrl-shift-w");
             assert!(t.dialog_open());
-            // The f3-confirm render for the report's side-by-side (AC-MODAL-37).
-            let shot = t.driver.capture();
-            crate::harness::report::shot_rendered(&shot);
-            crate::harness::report::attach_shot(&shot);
             let (title, body, confirm) = t.read(|h, cx| {
                 let d = h.dialog.as_ref().map(|v| v.read(cx).dialog().clone());
                 d.map(|d| (d.title, d.body, d.confirm)).unwrap_or_default()

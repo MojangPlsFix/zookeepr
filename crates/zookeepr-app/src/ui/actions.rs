@@ -275,6 +275,7 @@ mod tests {
             order: Vec::new(),
             selected: None,
             blocked: Default::default(),
+            done: Default::default(),
             notes: Default::default(),
             usage: Vec::new(),
         })

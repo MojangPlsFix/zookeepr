@@ -40,6 +40,30 @@ fn ac_rail_13_tooltips_appear_on_hover() {
     );
 }
 
+/// DECISIONS 2026-12-18: an environment's tooltip names its done agents not seen yet ("1 agent done") on a second line.
+#[test]
+fn ac_rail_07_env_tooltip_names_the_done_count() {
+    case(
+        "ac_rail_07_env_tooltip_names_the_done_count",
+        Some("AC-RAIL-07"),
+        "c3-main",
+        "interact",
+        || {
+            let mut heights = Vec::new();
+            for done in [0, 1] {
+                let mut input = c3_main();
+                input.done.insert("native".into(), done);
+                let mut opened = open("c3-main", &input);
+                opened.driver.hover("rail.env:native");
+                opened.driver.advance(Duration::from_millis(600));
+                let shot = opened.driver.capture();
+                heights.push(shot.bounds_of("tooltip").h);
+            }
+            assert!(heights[1] > heights[0] * 1.5, "no done line: {heights:?}");
+        },
+    );
+}
+
 #[test]
 fn ac_rail_14_click_selects_the_environment() {
     case(

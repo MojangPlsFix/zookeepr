@@ -92,7 +92,7 @@ impl RootView {
     /// Before each frame: the panel gives way to the work column's minimum, narrowing down to its minimum width,
     /// then collapsing; the strip's label follows when that changes. A drag under it ends.
     pub(super) fn fit_panel(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let work_min = panel_vm::work_min_width(crate::ui::titlebar::chrome(window));
+        let work_min = panel_vm::work_min_width(crate::ui::titlebar::chrome(window, cx));
         let room = panel_vm::room(f32::from(window.viewport_size().width), work_min);
         if room.is_some() == self.panel_room.is_some() {
             self.panel_room = room;

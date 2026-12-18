@@ -29,9 +29,9 @@ use crate::{
     },
     vm::a11y::Name,
     vm::rail::{
-        BADGE_BOTTOM, BADGE_RIGHT, BUTTON, BUTTON_RADIUS, ENV_ICON, GAP, GROUP_SPACING, Nav, NavKey, PADDING_BOTTOM,
-        PADDING_TOP, RailModel, Stop, Tone, Tooltip, USAGE_BUTTON_HEIGHT, USAGE_BUTTON_WIDTH, USAGE_GAP, USAGE_ICON,
-        WIDTH,
+        BADGE_BOTTOM, BADGE_RIGHT, BUTTON, BUTTON_RADIUS, DONE_DOT, ENV_ICON, GAP, GROUP_SPACING, Nav, NavKey,
+        PADDING_BOTTOM, PADDING_TOP, RailModel, Stop, Tone, Tooltip, USAGE_BUTTON_HEIGHT, USAGE_BUTTON_WIDTH,
+        USAGE_GAP, USAGE_ICON, WIDTH,
     },
     vm::usage::{provider_icon, provider_id},
 };
@@ -237,6 +237,20 @@ impl Rail {
                         )
                         .into_any_element(),
                     );
+                } else if env.done_dot() {
+                    content.push(
+                        ui_id(
+                            div()
+                                .absolute()
+                                .right(px(BADGE_RIGHT))
+                                .bottom(px(BADGE_BOTTOM))
+                                .size(px(DONE_DOT))
+                                .rounded_full()
+                                .bg(theme::DONE.color),
+                            format!("rail.env.done:{}", env.id),
+                        )
+                        .into_any_element(),
+                    );
                 }
                 self.button(
                     Stop::Env(env.id.clone()),
@@ -387,8 +401,9 @@ impl Render for RailTooltip {
                 .children(
                     self.0
                         .note
-                        .clone()
-                        .map(|note| div().text_color(theme::MUTED).child(note)),
+                        .iter()
+                        .flat_map(|note| note.lines())
+                        .map(|line| div().text_color(theme::MUTED).child(line.to_string())),
                 )
                 .hairline_frame(theme::LINE_STRONG, window),
             "tooltip",

@@ -136,7 +136,7 @@ fn ac_tabs_27_a_caption_buttons_stay_inside_narrow_windows() {
 }
 
 fn chrome(d: &mut Driver) -> zookeepr_app::vm::tabs::Chrome {
-    d.cx.update_window(d.window, |_, window, _| zookeepr_app::ui::titlebar::chrome(window))
+    d.cx.update_window(d.window, |_, window, cx| zookeepr_app::ui::titlebar::chrome(window, cx))
         .expect("window open")
 }
 

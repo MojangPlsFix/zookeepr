@@ -276,7 +276,8 @@ impl Home {
 
     /// Installs the testkit's fake `claude` into `<root>/fakebin/` (before the core starts, which finds it on its
     /// `PATH`, on Unix the login shell's: the fake home's `.profile` puts it first): a launch prints `up` and exits
-    /// 1 once `exit 1` is typed; a resume prints `fresh` once `echo fresh` is typed, then stays.
+    /// 1 once `exit 1` is typed; a resume prints `resumed` when it starts and `fresh` once `echo fresh` is typed,
+    /// then stays.
     pub(crate) fn fake_claude(&self) {
         self.fake_claude_launch("print up\nwait input exit 1\nexit 1\n");
     }
@@ -300,7 +301,12 @@ impl Home {
         );
         // Typed text may reach the fake before it waits (the terminal in line mode then hands over `\n`, not `\r`).
         fake.script("up.zkfake", launch);
-        fake.script("fresh.zkfake", "wait input echo fresh\nprint fresh\nwait ctl\n");
+        // `resumed` tells the test the program is up: text typed before it reaches the terminal while it is still
+        // in line mode, which echoes part of it on the line `fresh` is then printed after.
+        fake.script(
+            "fresh.zkfake",
+            "print resumed\nwait input echo fresh\nprint fresh\nwait ctl\n",
+        );
     }
 
     pub(crate) fn spec(&self) -> EnvSpec {

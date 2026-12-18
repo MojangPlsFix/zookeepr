@@ -64,6 +64,8 @@ pub enum Lead {
     Icon(Icon),
     /// A `colors.muted` Symbols Nerd Font glyph the user picked for a group (D31).
     Glyph(char),
+    /// A worktree's roll-up status glyph in the status slot (f3-palette's Worktrees rows).
+    Status(TabStatus),
     /// A session (Go to session, AC-PAL-25): its status glyph slot (empty without a status), then its `colors.muted`
     /// harness icon.
     Agent { status: Option<TabStatus>, icon: Icon },

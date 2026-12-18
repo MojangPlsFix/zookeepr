@@ -3,8 +3,8 @@
 //! [`DEFAULT_KEYS`] is the canonical table from PLAN §Keybindings (mirrored in ui-spec.toml `[keys]`). `[keys]`
 //! in config.toml rebinds an action to another chord or disables it with `"none"`; rebinding is the only fix
 //! for harness collisions such as Pi's `Ctrl+Shift+P`/`Ctrl+Shift+O` on Linux. Only `Ctrl+Shift+<key>` and
-//! `Ctrl+Tab`/`Ctrl+Shift+Tab` may be global, plus the zoom chords [`ZOOM_CHORDS`] (the D29 exception); every
-//! other chord belongs to the terminal (D29).
+//! `Ctrl+Tab`/`Ctrl+Shift+Tab` may be global, plus the zoom chords and `Ctrl+V` ([`GLOBAL_EXCEPTIONS`], the D29
+//! exceptions); every other chord belongs to the terminal (D29).
 //!
 //! Layout rule (PLAN §Keybindings): letters are matched by character and so are the zoom chords, while
 //! `Ctrl+Shift+` a digit or punctuation key names the key at that place on a US keyboard, whatever the active layout
@@ -198,9 +198,9 @@ impl Chord {
     }
 
     /// D29: only `Ctrl+Shift+<key>` (never `Ctrl+Shift+-`, the `Ctrl+_` undo) and `Ctrl+Tab`/`Ctrl+Shift+Tab`,
-    /// plus the zoom chords (the D29 exception).
+    /// plus [`GLOBAL_EXCEPTIONS`].
     pub fn is_global(self) -> bool {
-        ZOOM_CHORDS.contains(&self)
+        GLOBAL_EXCEPTIONS.contains(&self)
             || self.ctrl && !self.alt && ((self.shift && self.key != Key::Char('-')) || self.key == Key::Tab)
     }
 }
@@ -220,15 +220,21 @@ impl fmt::Display for Chord {
     }
 }
 
-/// The zoom chords, app-global like in any app (D29 exception, user decision 2026-12-14): `Ctrl+=` and `Ctrl++`
-/// zoom in, `Ctrl+-` out and `Ctrl+0` reset. They are matched by character: GPUI reports the character a key types
-/// and drops Shift from a symbol, so `Ctrl++` is US `Ctrl+Shift+=`, the German `+` key and the keypad `+`, and German
-/// `Ctrl+=` is `Ctrl+Shift+0`. `[keys]` rebinds or unbinds them like any other chord.
-pub const ZOOM_CHORDS: [Chord; 4] = [
+/// The D29 exceptions, app-global like in any app although D29 leaves `Ctrl+<key>` to the program
+/// (ui-spec.toml `keys.rules.global_exceptions`). `[keys]` rebinds or unbinds them like any other chord.
+///
+/// The zoom chords (user decision 2026-12-14): `Ctrl+=` and `Ctrl++` zoom in, `Ctrl+-` out and `Ctrl+0` reset. They
+/// are matched by character: GPUI reports the character a key types and drops Shift from a symbol, so `Ctrl++` is US
+/// `Ctrl+Shift+=`, the German `+` key and the keypad `+`, and German `Ctrl+=` is `Ctrl+Shift+0`.
+///
+/// `Ctrl+V` pastes like in Windows Terminal (user decision 2026-12-18); binding `edit.paste` to `"none"` or to one
+/// chord gives it back to the program (`^V`).
+pub const GLOBAL_EXCEPTIONS: [Chord; 5] = [
     Chord::ctrl(Key::Char('=')),
     Chord::ctrl(Key::Char('+')),
     Chord::ctrl(Key::Char('-')),
     Chord::ctrl(Key::Char('0')),
+    Chord::ctrl(Key::Char('v')),
 ];
 
 /// The canonical default keymap (PLAN §Keybindings; ui-spec.toml `[keys]`): each action's chords, the first one
@@ -254,7 +260,7 @@ pub const DEFAULT_KEYS: [(&str, &[&str]); 30] = [
     ("agents.focus", &["Ctrl+Shift+A"]),
     ("sidebar.toggle", &["Ctrl+Shift+B"]),
     ("edit.copy", &["Ctrl+Shift+C"]),
-    ("edit.paste", &["Ctrl+Shift+V"]),
+    ("edit.paste", &["Ctrl+Shift+V", "Ctrl+V"]),
     ("project.add", &[]),
     ("project.goto", &[]),
     ("tab.rename", &[]),

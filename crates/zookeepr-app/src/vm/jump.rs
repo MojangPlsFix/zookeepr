@@ -1,8 +1,8 @@
 //! Palette jumps and choosers (M2.U2; PLAN §Palette `env › project › worktree › tab`, D30b; mockup f3-palette).
 //!
 //! - The command palette lists the current environment's worktrees after the actions (`wt:<id>`): the worktree's
-//!   name, its branch as mono detail and the project as end text, with an empty lead slot (no agent, no glyph:
-//!   D27; agent glyphs join with M3).
+//!   name, its branch as mono detail and the project as end text, after the worktree's roll-up status glyph as the
+//!   tree shows it (f3-palette's `[working] Login rework`), or an empty lead slot without an agent (D27).
 //! - Go to project (`project.goto`) lists every connected environment's projects as `<env> › <project>` with
 //!   the environment muted (`type.roles.ancestor`); Enter makes the project current in its environment.
 //! - The new-tab chooser lists Shell, then the programs on PATH, in `copy.harness_names` order, each with its
@@ -20,6 +20,7 @@ use zookeepr_proto::worktree::{BranchInfo, Branches};
 use crate::vm::keymap::Keymap;
 use crate::vm::new_worktree::{Branch, Checkout, Source, branch_end, tilde};
 use crate::vm::palette::{Group, Lead, PaletteItem};
+use crate::vm::status::TreeStatus;
 use crate::vm::tabs::{ChooserEntry, Harness};
 
 const WORKTREE: &str = "wt:";
@@ -33,14 +34,15 @@ pub fn project_name(project: &ProjectView) -> &str {
     project.project.alias.as_deref().unwrap_or(&project.project.name)
 }
 
-/// The command palette's worktree rows for `worktrees`, whose projects are in `projects`.
-pub fn worktree_items(projects: &[ProjectView], worktrees: &[Worktree]) -> Vec<PaletteItem> {
+/// The command palette's worktree rows for `worktrees`, whose projects are in `projects`, each led by its glyph
+/// in `status`.
+pub fn worktree_items(projects: &[ProjectView], worktrees: &[Worktree], status: &TreeStatus) -> Vec<PaletteItem> {
     worktrees
         .iter()
         .map(|w| {
             let item = PaletteItem::new(format!("{WORKTREE}{}", w.id.as_str()), w.name.clone())
                 .group(Group::Worktrees)
-                .lead(Lead::Blank);
+                .lead(status.glyph(w.id.as_str()).map_or(Lead::Blank, Lead::Status));
             let item = match &w.branch {
                 Some(branch) => item.detail(branch.clone()),
                 None => item,
@@ -244,6 +246,7 @@ mod tests {
     use zookeepr_proto::model::{EnvId, EnvPath, Project, ProjectKind};
 
     use super::*;
+    use crate::vm::tabs::TabStatus;
 
     fn project(id: &str, name: &str, alias: Option<&str>, default: Option<&str>) -> ProjectView {
         ProjectView {
@@ -298,7 +301,15 @@ mod tests {
             worktree("w_00000002", Q, "main", None, true),
             worktree("w_00000003", "p_00000009", "orphan", None, false),
         ];
-        let items = worktree_items(&projects, &worktrees);
+        let status = TreeStatus::new(
+            &worktrees,
+            [
+                ("/src/Login rework", Some(TabStatus::Idle), None),
+                ("/src/Login rework", Some(TabStatus::Working), None),
+                ("/src/main", None, None),
+            ],
+        );
+        let items = worktree_items(&projects, &worktrees, &status);
         let login = &items[0];
         assert_eq!(
             (
@@ -309,7 +320,12 @@ mod tests {
             ),
             ("wt:w_00000001", "Login rework", Some("feat/login"), Some("zookeepr"))
         );
-        assert_eq!((login.group, login.lead), (Group::Worktrees, Lead::Blank));
+        // The tree's roll-up glyph leads the row; a worktree without an agent keeps the slot empty (D27).
+        assert_eq!(
+            (login.group, login.lead),
+            (Group::Worktrees, Lead::Status(TabStatus::Working))
+        );
+        assert_eq!(items[1].lead, Lead::Blank);
         assert_eq!(
             (items[1].detail.as_deref(), items[1].end.as_deref()),
             (None, Some("Herdr app"))

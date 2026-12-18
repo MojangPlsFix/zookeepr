@@ -81,6 +81,7 @@ fn rail(selected: &str, arch: EnvState) -> Vec<EnvButton> {
         order: Vec::new(),
         selected: Some(selected.into()),
         blocked: Default::default(),
+        done: Default::default(),
         notes: Default::default(),
         usage: Vec::new(),
     })

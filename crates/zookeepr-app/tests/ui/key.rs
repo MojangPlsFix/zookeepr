@@ -100,6 +100,27 @@ fn ac_key_04_unbound_zoom_out_gives_ctrl_minus_to_the_terminal() {
     );
 }
 
+/// `"edit.paste" = "none"` gives `Ctrl+V` back to the program as `^V` (0x16) instead of a paste.
+#[test]
+fn ac_key_04_unbound_paste_gives_ctrl_v_to_the_terminal() {
+    case(
+        "ac_key_04_unbound_paste_gives_ctrl_v_to_the_terminal",
+        Some("AC-KEY-04"),
+        "c3-main",
+        "interact",
+        || {
+            let keys: BTreeMap<String, String> = [("edit.paste".to_string(), "none".to_string())].into();
+            let (keymap, warnings) = Keymap::from_config(&keys, DEFAULT_KEYS.iter().map(|(id, _)| *id));
+            assert!(warnings.is_empty(), "{warnings:?}");
+            let mut t = Term::open(1.0, SMALL, keymap, false);
+            t.set_clipboard("pasted");
+            t.driver.keys("ctrl-v");
+            assert_eq!(t.take_sent(), [b"\x16".to_vec()]);
+            assert!(t.take_propagated().is_empty());
+        },
+    );
+}
+
 #[test]
 fn ac_key_04_rebinding_to_none_gives_the_chord_to_the_terminal() {
     case(

@@ -324,7 +324,9 @@ fn ac_a11y_07_glyphs_differ_without_colour_and_hover_to_their_names() {
                 ("t_s_idle", "Idle"),
                 ("t_s_error", "Error"),
             ];
-            let mut d = Scenario::new("s-all-statuses").open();
+            // Wide enough that the eight tabs fit beside the caption buttons (the fixtures' custom titlebar): at
+            // 1280 px the strip overflows and scrolls (AC-TABS-22), which would hide some of the probed glyphs.
+            let mut d = Scenario::new("s-all-statuses").size(1600.0, 800.0).open();
             let shot = d.capture();
             let ids: Vec<String> = tabs
                 .iter()
