@@ -197,7 +197,7 @@ wsl_distros() {
 # `set NAME=value&&` for each ZOOKEEPR_TEST_WSL_* variable of this shell (cmd.exe does not see the WSL env).
 wsl_env() {
     local name
-    for name in ZOOKEEPR_TEST_WSL_DISTRO ZOOKEEPR_TEST_WSL_SECOND ZOOKEEPR_TEST_WSL_NOINTEROP; do
+    for name in ZOOKEEPR_TEST_WSL_DISTRO ZOOKEEPR_TEST_WSL_SECOND ZOOKEEPR_TEST_WSL_NOINTEROP ZOOKEEPR_TEST_UI_BACKEND; do
         [[ -z ${!name:-} ]] || printf 'set %s=%s&& ' "$name" "${!name}"
     done
 }

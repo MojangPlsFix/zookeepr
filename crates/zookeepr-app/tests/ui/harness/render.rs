@@ -600,6 +600,10 @@ impl Driver {
         }
         super::report::record_adapter(self.backend, &adapter);
         let ids = IdBox::from_records(&self.scenario, records);
+        let sprites = match image {
+            Some(_) => self.cx.update(|cx| cx.global::<GlyphLog>().0.borrow().clone()),
+            None => Vec::new(),
+        };
         Shot {
             scenario: self.scenario.clone(),
             scale: self.scale,
@@ -607,6 +611,7 @@ impl Driver {
             image,
             ids,
             icons: icons.into_iter().map(IconBox::from_record).collect(),
+            sprites,
             missing_glyphs: self.missing.borrow().clone(),
             adapter,
             backend: self.backend,
@@ -627,6 +632,8 @@ pub struct Shot {
     pub ids: Vec<IdBox>,
     /// The chrome icons painted in the frame (`ui_icon`), in paint order.
     pub icons: Vec<IconBox>,
+    /// The frame's glyph and icon sprites ([`GlyphSprite`]), where it painted text and icon ink; empty on `no-gpu`.
+    pub sprites: Vec<GlyphSprite>,
     pub missing_glyphs: Vec<String>,
     pub adapter: String,
     pub backend: Backend,

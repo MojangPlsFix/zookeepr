@@ -87,7 +87,9 @@ impl Shot {
         );
     }
 
-    /// The fill interior of `id`: centre plus four points inset 3 device px from its corners.
+    /// The fill interior of `id`: centre plus four points inset 3 device px from its corners, less those a glyph or
+    /// icon sprite covers: that ink is content, not `id`'s fill. A container's centre often lands on a label, and
+    /// whether the pixel falls between its strokes depends on the platform's glyph advances.
     pub fn probe_rect(&self, id: &str, token: Rgb) {
         let r = self.bounds_of(id);
         let inset = RECT_INSET / self.scale;
@@ -102,8 +104,26 @@ impl Shot {
             ),
         ];
         let tol = Spec::get().limits.probe_channel_tolerance;
-        for p in points {
-            let (x, y) = self.device_point(p);
+        let inked = |(x, y): (u32, u32)| {
+            let (x, y) = (x as f32, y as f32);
+            self.sprites.iter().any(|s| {
+                let (o, d) = (s.bounds.origin, s.bounds.size);
+                (o.x.0..o.x.0 + d.width.0).contains(&x) && (o.y.0..o.y.0 + d.height.0).contains(&y)
+            })
+        };
+        // Pixels first: `no-gpu` has no sprites and records skipped(backend) here.
+        self.pixels();
+        let flat: Vec<_> = points
+            .into_iter()
+            .map(|p| (p, self.device_point(p)))
+            .filter(|&(_, d)| !inked(d))
+            .collect();
+        assert!(
+            !flat.is_empty(),
+            "{}: glyphs cover every probe point of {id}",
+            self.scenario
+        );
+        for (p, (x, y)) in flat {
             let got = self.pixel(x, y);
             assert!(
                 got.max_channel_delta(token) <= tol,

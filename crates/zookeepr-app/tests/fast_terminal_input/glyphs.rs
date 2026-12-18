@@ -141,6 +141,16 @@ fn text_runs_split_around_graphemes_the_mono_font_lacks() {
 }
 
 #[test]
+fn variation_selectors_override_the_cells_default_presentation() {
+    // Narrow U+2714 defaults to text, wide U+1F600 to emoji.
+    assert!(text_presentation("\u{2714}", 1));
+    assert!(!text_presentation("\u{1F600}", 2));
+    // VS16 asks for emoji in a narrow cell, VS15 for text in a wide one.
+    assert!(!text_presentation("\u{2714}\u{FE0F}", 1));
+    assert!(text_presentation("\u{231A}\u{FE0E}", 2));
+}
+
+#[test]
 fn fallback_glyphs_shrink_to_their_cells_never_grow() {
     // An 8×17 cell with its baseline 13 px down (JetBrains Mono at 13 px).
     let cell = (8, 17);

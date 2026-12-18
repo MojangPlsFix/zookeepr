@@ -7,7 +7,7 @@ use zookeepr_app::vm::{status::shown, tabs::TabStatus};
 
 use super::{assert_glyph, focus, status, token};
 use crate::{
-    harness::{Scenario, case, fake_core::real_id, render::Driver},
+    harness::{Scenario, Spec, case, fake_core::real_id, render::Driver},
     tree::root_of,
 };
 
@@ -85,8 +85,17 @@ fn ac_stat_10_a_result_turns_idle_once_its_tab_is_visible_in_the_focused_window(
             wait(&mut d, "app.view to say focused", |_| {
                 extra.app_view() == (Some(id.clone()), true)
             });
+            // The core marks it seen at once, but the app shows a terminal's status at most
+            // `motion.status_coalesce_hz` times a second (AC-STAT-13): an idle record that lands inside the window
+            // its `done` opened is held until that window ends on the fake clock, which only the test moves.
+            let hz = Spec::get().raw["motion"]["status_coalesce_hz"]
+                .as_integer()
+                .expect("motion.status_coalesce_hz") as u64;
             wait(&mut d, "the result to turn idle", |d| {
-                glyph_of(d, &id) == Some(TabStatus::Idle)
+                glyph_of(d, &id) == Some(TabStatus::Idle) || {
+                    d.advance(Duration::from_millis(1000 / hz));
+                    false
+                }
             });
             assert_glyph(&d.capture(), &glyph, token("bg"), status("idle"));
         },
