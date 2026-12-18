@@ -183,8 +183,8 @@ fn ac_tabs_27_b_the_panel_collapses_and_comes_back() {
 }
 
 /// The window at its minimum size, at every `a11y.scales` value: the caption buttons (custom chrome) or the strip and
-/// `+` end inside the window, and the strip keeps the worktree label (the panel collapsed on its own) or the panel
-/// fits beside the work column's minimum.
+/// `+` end inside the window, and the work column keeps room for one tab, with the panel collapsed on its own (custom
+/// chrome; the worktree label has given way too) or fitted beside the work column's minimum.
 #[test]
 fn ac_tabs_27_d_the_minimum_window_at_every_scale() {
     case(
@@ -209,11 +209,13 @@ fn ac_tabs_27_d_the_minimum_window_at_every_scale() {
                         shot.bounds_of("tabs").w >= work - 0.5,
                         "{scale}: the work column's minimum"
                     ),
-                    None => {
-                        shot.assert_absent("panel");
-                        assert!(shot.has_id("tabs.worktree"), "{scale}: the worktree label shows");
-                    }
+                    None => shot.assert_absent("panel"),
                 }
+                let viewport = shot.bounds_of("tabs.viewport");
+                assert!(
+                    viewport.w >= zookeepr_app::vm::tabs::TAB_MIN_WIDTH - shot.layout_tolerance(),
+                    "{scale}: one tab: {viewport:?}"
+                );
             }
         },
     );

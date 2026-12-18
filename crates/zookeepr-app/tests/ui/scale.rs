@@ -147,7 +147,11 @@ fn assert_proportional(base: &Shot, scaled: &Shot) {
             .iter()
             .all(|(p, q)| (p - q).abs() <= tol)
     };
-    for id in ["rail", "panel", "tabs", "term"] {
+    // The panel is gone at the minimum window with custom chrome (AC-TABS-27).
+    for id in ["rail", "panel", "tabs", "term"]
+        .into_iter()
+        .filter(|id| base.has_id(id))
+    {
         let (a, b) = (base.bounds_of(id), scaled.bounds_of(id));
         assert!(near(a, b), "{what}: {id} is {b:?}, {a:?} at 100 %");
     }
