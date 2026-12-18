@@ -162,7 +162,7 @@ On WARP the raster is nearly the whole frame and grows with the glyph sprites: a
 150–290 ms for a full terminal's 5,000, and 270–360 ms for the gate grid's 12,000. So sprites dominate there, which is
 the case where the roadmap names the optional `tiny-skia` sprite atlas. The shipped Windows renderer is
 gpui_renderer_d3d11, not wgpu's D3D12, and these rows do not measure it: the D3D11-on-WARP frame time (and with it
-AC-PERF-10's ≥ 30 fps p5 on WARP) and the atlas decision are open, for the user. The Intel-iGPU (P1) run is
+AC-PERF-10's ≥ 30 fps p5 on WARP) is human-pending with M5.X5's WARP VM row, and the atlas question waits for it. The Intel-iGPU (P1) run is
 human-pending.
 
 ### Memory per hidden tab (M5.T1, 2026-12-17)
