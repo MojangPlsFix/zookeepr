@@ -143,11 +143,27 @@ these are upper bounds). The terminal row also parses one screen of output per f
 | Terminal: a new 122 × 43 screen of 256-colour text, parsed and painted (1015 × 768 px) | 6.5 / 7.3 / 7.7 | 7.0 / 7.8 / 10.4 | 1.4–1.5 | 5,247 |
 | Gate grid: the static 200 × 60 grid redrawn (`s-gate-grid`) | 6.5 / 7.0 / 7.6 | 8.7 / 12.9 / 18.0 | 1.1–1.6 | 12,012 |
 
-Every row stays far inside 33 ms (30 fps): the raster is 75–90 % of a frame and grows little with 13 × the glyph
-sprites (gate grid against the chrome), so sprites do not dominate and the optional `tiny-skia` sprite atlas is not
-needed. **WARP not measured yet:** with `GPUI_DEVICE_ID=008c` the harness's wgpu adapter list on the dev box still
-chose the RTX 5080 over Vulkan (the recipe's adapter check stops the run), so wgpu offers no WARP adapter there as
-asked. The Intel-iGPU (P1) run is human-pending.
+On llvmpipe every row stays far inside 33 ms (30 fps): the raster is 75–90 % of a frame and grows little with 13 × the
+glyph sprites (gate grid against the chrome).
+
+**WARP** (Windows 11, Ryzen 7 9800X3D, `Microsoft Basic Render Driver` through wgpu's D3D12, 2026-12-18).
+gpui_renderer_wgpu 0.3.0 creates its wgpu instance with Vulkan and GL only, so `GPUI_DEVICE_ID=008c` alone found no
+WARP adapter and the run took the RTX 5080. `just ui-frames` now builds against a throwaway copy with D3D12 added,
+the way `just perf` builds its WARP app.
+
+| Frame (WARP, wgpu D3D12) | total p50 / p95 / max (ms) | update + draw p50 / p95 (ms) | raster + readback p50 / p95 (ms) | fps at p95 | glyph sprites |
+|---|---|---|---|---|---|
+| Tab strip: the hover moves to the next tab | 31.7 / 34.4 / 35.6 | 1.2 / 1.6 | 30.4 / 32.8 | 29 | 991 |
+| Panel: the hover moves to the next tree row | 32.5 / 34.4 / 36.4 | 1.4 / 1.9 | 31.1 / 32.8 | 29 | 992 |
+| Terminal: a new 122 × 43 screen, parsed and painted | 152.7 / 286.5 / 401.4 | 3.3 / 6.7 | 147.3 / 283.2 | 3 | 5,247 |
+| Gate grid: the static 200 × 60 grid redrawn | 274.9 / 357.5 / 395.3 | 1.4 / 3.3 | 266.3 / 355.4 | 3 | 12,012 |
+
+On WARP the raster is nearly the whole frame and grows with the glyph sprites: about 30 ms for the chrome's 1,000,
+150–290 ms for a full terminal's 5,000, and 270–360 ms for the gate grid's 12,000. So sprites dominate there, which is
+the case where the roadmap names the optional `tiny-skia` sprite atlas. The shipped Windows renderer is
+gpui_renderer_d3d11, not wgpu's D3D12, and these rows do not measure it: the D3D11-on-WARP frame time (and with it
+AC-PERF-10's ≥ 30 fps p5 on WARP) and the atlas decision are open, for the user. The Intel-iGPU (P1) run is
+human-pending.
 
 ### Memory per hidden tab (M5.T1, 2026-12-17)
 
