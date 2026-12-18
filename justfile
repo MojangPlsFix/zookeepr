@@ -461,14 +461,14 @@ ui-test *args:
     exit "$status"
 
 # Frame times of the terminal, the panel and the tab strip on a software renderer (M5.U2), release build: llvmpipe
-# (lavapipe) on Linux, WARP (`GPUI_DEVICE_ID` 0x8c through wgpu's D3D12) on Windows. Prints the docs/perf.md table.
+# (lavapipe) on Linux, WARP (`GPUI_DEVICE_ID` 008c through wgpu's D3D12) on Windows. Prints the docs/perf.md table.
 [group('ui')]
 ui-frames:
     #!/usr/bin/env bash
     set -euo pipefail
     {{ UI_PREAMBLE }}
     if [[ ${OS:-} == Windows_NT ]]; then
-        export GPUI_DEVICE_ID=0x8c ZOOKEEPR_TEST_UI_ADAPTER='Basic Render' ZOOKEEPR_TEST_BIN_DIR=$(cygpath -w "$PWD/target/debug")
+        export GPUI_DEVICE_ID=008c ZOOKEEPR_TEST_UI_ADAPTER='Basic Render' ZOOKEEPR_TEST_BIN_DIR=$(cygpath -w "$PWD/target/debug")
     else
         icd=$(ls /usr/share/vulkan/icd.d/lvp_icd.*.json 2>/dev/null | head -n1)
         [[ -n $icd ]] || { echo "lavapipe ICD not found: install mesa-vulkan-drivers" >&2; exit 1; }
