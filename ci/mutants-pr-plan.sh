@@ -4,18 +4,18 @@
 #   ci/mutants-pr-plan.sh <diff-file>     count the mutants `cargo mutants --in-diff <diff-file>` would test
 #   ci/mutants-pr-plan.sh --count N       plan for N mutants (no cargo-mutants; the unit tests use it)
 #
-# shards = clamp(ceil(count / MUTANTS_PR_PER_SHARD), 1, MUTANTS_PR_MAX_SHARDS); defaults 150 and 8. A mutant costs about
+# shards = clamp(ceil(count / MUTANTS_PR_PER_SHARD), 1, MUTANTS_PR_MAX_SHARDS); defaults 150 and 16. A mutant costs about
 # 8-10 s of wall time at --jobs 2 (the build is the target-filtered incremental one of .cargo/mutants.toml and
 # ci/mutants-gate.sh; measured locally: 18 s → 8 s of build per mutant), so a shard of 150 finishes in about 15 min and a
-# capped one stays inside the 60 min timeout up to ~3 000 mutants. The cap of 8 keeps the run inside the 20 concurrent
-# jobs of the account: ci.yml starts 12 jobs, the shards fill the rest, so no shard queues behind another job. A
+# capped one stays inside the 60 min timeout up to ~6 000 mutants. The cap of 16 may queue a few shards behind the 20 concurrent
+# jobs of the account (ci.yml starts 12 jobs; the shards start once the checks job is done, when most have finished). A
 # larger diff makes the shards bigger (and slower) instead of failing the plan. Zero mutants (docs, tests, excluded
 # code) is one shard, which passes in a minute.
 # Prints `count=N`, `shards=S` and `matrix=[0,1,..]` lines; with GITHUB_OUTPUT set they are appended there too.
 set -euo pipefail
 
 per_shard=${MUTANTS_PR_PER_SHARD:-150}
-max_shards=${MUTANTS_PR_MAX_SHARDS:-8}
+max_shards=${MUTANTS_PR_MAX_SHARDS:-16}
 
 if [[ ${1:-} == --count ]]; then
     count=${2:?usage: $0 --count N}
