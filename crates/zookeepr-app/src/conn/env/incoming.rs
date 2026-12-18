@@ -375,6 +375,7 @@ impl EnvConn {
                         },
                     );
                     updates.push(Update::ProjectAdded(id));
+                    updates.extend(crate::vm::drvfs::warning(&view.env, &view.project).map(Update::ProjectNotice));
                     self.upsert_project(view);
                 }
                 updates

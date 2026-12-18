@@ -463,6 +463,12 @@ impl RootView {
                     self.projects.update(cx, |p, cx| p.select_project(&id, cx));
                 }
             }
+            Update::ProjectNotice(notice) => {
+                if selected {
+                    self.notice = Some(notice);
+                    cx.notify();
+                }
+            }
             Update::ProjectAddFailed { path, message } => self.add_project_failed(&path, &message, window, cx),
             Update::Branches { project, branches } => self.branches_arrived(env, &project, &branches, window, cx),
             Update::BranchesFailed { project, message } => {

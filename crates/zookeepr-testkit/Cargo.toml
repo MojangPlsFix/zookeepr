@@ -54,6 +54,10 @@ name = "zk-test-block"
 path = "src/bin/zk-test-block.rs"
 
 [[bin]]
+name = "zk-test-serve"
+path = "src/bin/zk-test-serve.rs"
+
+[[bin]]
 name = "zk-emit"
 path = "src/bin/zk-emit.rs"
 

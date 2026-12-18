@@ -187,15 +187,15 @@ test-int *args:
         [INT-09]='pty_unix|probe_replies|vt_events|attach_e2e|pty_probe|term_session|term_events'
         [INT-10]='agent_launch|fast_status_replay|agent_status_e2e|codex_session|resume_e2e|notify_timeline'
         [INT-11]='cli_contract|cli_terminal|cli_agent|cli_skill|cli_status|security_socket'
-        [INT-12]='projects_folder|projects_git|project_metadata|project_order|git_status|git_refresh_e2e|no_fs_watchers|worktree_create|worktree_remove|worktree_cli_e2e|worktree_agent|repo_inertness'
+        [INT-12]='projects_folder|projects_git|project_metadata|project_order|git_status|git_refresh_e2e|no_fs_watchers|worktree_create|worktree_remove|worktree_cli_e2e|worktree_agent|repo_inertness|worktree_matrix'
         [INT-13]='wsl_deploy|int_wsl_deploy|bridge|wsl_keepalive|env_probe|wsl_paths_state'
         [INT-14]='usage_reporter|usage_http|security_network|usage_e2e'
         [INT-15]='tray_lifecycle|notify_dbus|single_instance|autostart|autostart_windows|smoke_identity|env_snapshot|unc_routing'
-        [INT-16]='pty_conpty|windows_security|uds_windows|git_windows|layout_fs|smoke'
+        [INT-16]='pty_conpty|windows_security|uds_windows|git_windows|layout_fs|smoke|worktree_matrix'
         [core]='lifecycle_daemon|daemon_lifecycle|autostart|launch|launch_systemd|serve_lock|bridge|bridge_eof|detach_linux|bootstrap|upgrade|isolation|int_isolation|protocol|app_routing|idle_timers|persistence|persist_faults'
         [pty]='pty_unix|term_session|term_events|attach_e2e|attach_repaint|resize_owner|shell_integration|probe_replies|vt_events|pty_probe|input_admission|input_queue|backpressure'
         [cli]='cli_contract|cli_terminal|cli_agent|cli_skill|cli_status|concurrent_cli|security_socket'
-        [git]='projects_folder|projects_git|project_metadata|project_order|git_status|git_refresh_e2e|no_fs_watchers|worktree_create|worktree_remove|worktree_cli_e2e|worktree_agent|repo_inertness'
+        [git]='projects_folder|projects_git|project_metadata|project_order|git_status|git_refresh_e2e|no_fs_watchers|worktree_create|worktree_remove|worktree_cli_e2e|worktree_agent|repo_inertness|worktree_matrix'
         [agent]='agent_launch|fast_status_replay|agent_status_e2e|codex_session|resume_e2e|notify_timeline'
         [usage]='usage_reporter|usage_http|security_network|usage_e2e'
         [wsl]='wsl_deploy|int_wsl_deploy|bridge|wsl_keepalive|env_probe|wsl_paths_state'
@@ -311,7 +311,7 @@ test-affected base="":
     if ((windows)); then echo "affected: Windows-specific files changed: run the same natively (ci/win.sh)"; fi
 
 # Build the binaries under test into target/e2e/bin/: `zookeepr` with `test-hooks`, the app with its test features,
-# and the testkit helpers (zk-test-block, zk-emit, zk-fake-harness, git-shim).
+# and the testkit helpers (zk-test-block, zk-test-serve, zk-emit, zk-fake-harness, git-shim).
 [group('test')]
 e2e-build:
     #!/usr/bin/env bash
@@ -327,7 +327,7 @@ e2e-build:
     exe=""
     [[ ${OS:-} == Windows_NT ]] && exe=.exe
     mkdir -p "$out"
-    for bin in zookeepr zk-test-block zk-emit zk-fake-harness git-shim zookeepr-app; do
+    for bin in zookeepr zk-test-block zk-test-serve zk-emit zk-fake-harness git-shim zookeepr-app; do
         cp -f "$tgt/debug/$bin$exe" "$out/$bin$exe.tmp" && mv -f "$out/$bin$exe.tmp" "$out/$bin$exe"
     done
     # Windows: the daemon copies the sidecars the build put beside the binaries (ghostty-vt.dll, conpty\) into its

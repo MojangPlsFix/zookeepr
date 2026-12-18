@@ -451,7 +451,7 @@ jobs:
         git: [2.31.8, 2.36.6, distro, latest]
     env:
       ZOOKEEPR_QUARANTINE: ${{ needs.plan.outputs.quarantine }}
-      GIT_SUITES: binary(/^(git_status|git_refresh|git_refresh_e2e|worktree_create|worktree_remove|cli_worktree|projects_git|projects_folder|project_metadata|project_order|no_fs_watchers|repo_inertness)$/)
+      GIT_SUITES: binary(/^(git_status|git_refresh|git_refresh_e2e|worktree_create|worktree_remove|worktree_matrix|cli_worktree|projects_git|projects_folder|project_metadata|project_order|no_fs_watchers|repo_inertness)$/)
     steps:
       - name: bootstrap
         env:

@@ -45,7 +45,7 @@ mod create;
 pub const SENTINELS: [&str; 5] = [".claude", ".agents", ".codex", ".config", ".local"];
 
 /// The helper programs linked into `fakebin/` when `just e2e-build` built them.
-pub const HELPERS: [&str; 3] = ["zk-test-block", "zk-emit", "zk-fake-harness"];
+pub const HELPERS: [&str; 4] = ["zk-test-block", "zk-test-serve", "zk-emit", "zk-fake-harness"];
 
 /// PowerShell 7: on the test process's `PATH`, else in its standard install directory.
 #[cfg(windows)]
