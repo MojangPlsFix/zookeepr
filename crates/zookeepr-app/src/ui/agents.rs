@@ -573,11 +573,11 @@ impl AgentsView {
         s: &Session,
         selected_env: &str,
         (cursor, focused): (bool, bool),
-        zoom: ZoomStep,
         now: u64,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let zoom = UiZoom::get(cx);
         let id = format!("panel.agents.row:{}", s.tab);
         let open = PanelEvent::Open {
             env: s.env.clone(),
@@ -683,7 +683,7 @@ impl Render for AgentsView {
                     let s = &listed[i];
                     let on = |c: &Option<Cursor>| matches!(c, Some(Cursor::Agent(tab)) if *tab == s.tab);
                     let marks = (on(&cursor), on(&at));
-                    self.row(s, &selected_env, marks, zoom, now, window, cx)
+                    self.row(s, &selected_env, marks, now, window, cx)
                 }
                 AgentRow::Idle(n) => ui_focus_id(
                     div()

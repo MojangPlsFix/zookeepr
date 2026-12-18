@@ -440,7 +440,6 @@ impl ProjectsView {
     }
 
     fn rows(&mut self, range: Range<usize>, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let zoom = UiZoom::get(cx);
         let focused = self.focus.is_focused(window);
         let at = self.tree.cursor().filter(|_| focused).cloned();
         let cursor = at.clone().filter(|_| window.last_input_was_keyboard());
@@ -460,7 +459,7 @@ impl ProjectsView {
                     cursor: cursor.as_ref() == Some(&row.key),
                 };
                 let marks = this.tree.marks().get(start + i);
-                this.row(row, state, at.as_ref() == Some(&row.key), marks, zoom, window, cx)
+                this.row(row, state, at.as_ref() == Some(&row.key), marks, window, cx)
             })
             .collect()
     }
@@ -471,10 +470,10 @@ impl ProjectsView {
         state: RowState,
         focused: bool,
         marks: Option<&Marks>,
-        zoom: ZoomStep,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let zoom = UiZoom::get(cx);
         let ancestor = marks.is_some_and(|m| m.ancestor);
         let marks = marks.cloned().unwrap_or_default();
         let key = row.key.ui_key();
