@@ -1551,6 +1551,11 @@ impl IDWriteTextRenderer_Impl for TextRenderer_Impl {
                             .select_and_cache_font(context.components, &font)
                             .ok_or_else(|| Error::new(DWRITE_E_NOFONT, "Failed to create font"))?,
                     };
+                    // zookeepr patch: when the descriptor resolved this very face, its id names it.
+                    if let Some(&font_id) = context.text_system.font_info_cache.get(&font_face_key)
+                    {
+                        return windows::core::Result::Ok(font_id);
+                    }
                     // zookeepr patch: the run's font is the served face itself, held in `fonts`. A face only
                     // the layout held was freed with it, and a later face built at its address took its font
                     // id; and the descriptor round trip can resolve another file or simulation (a simulated
@@ -1835,11 +1840,12 @@ fn font_style_to_dwrite(style: FontStyle) -> DWRITE_FONT_STYLE {
     }
 }
 
+/// zookeepr patch (upstream gpui #729): by name; the numbers swapped italic (2) and oblique (1).
 fn font_style_from_dwrite(value: DWRITE_FONT_STYLE) -> FontStyle {
-    match value.0 {
-        0 => FontStyle::Normal,
-        1 => FontStyle::Italic,
-        2 => FontStyle::Oblique,
+    match value {
+        DWRITE_FONT_STYLE_NORMAL => FontStyle::Normal,
+        DWRITE_FONT_STYLE_ITALIC => FontStyle::Italic,
+        DWRITE_FONT_STYLE_OBLIQUE => FontStyle::Oblique,
         _ => unreachable!(),
     }
 }
@@ -2119,7 +2125,7 @@ mod tests {
     /// must name the face that drew it.
     #[test]
     fn glyph_runs_name_the_face_that_drew_them() -> Result<()> {
-        use gpui::FontStyle;
+        use gpui::{FontId, FontStyle};
         use windows::core::{IUnknown, Interface};
         let fonts = DirectWriteTextSystem::new()?;
         // Characters these families lack, each from another fallback family, one cmap glyph each.
@@ -2167,18 +2173,106 @@ mod tests {
                 }
             }
             let state = fonts.state.read();
+            let face_key = |font_id: &FontId| -> Result<usize> {
+                Ok(state.fonts[font_id.0]
+                    .font_face
+                    .cast::<IUnknown>()?
+                    .as_raw()
+                    .addr())
+            };
+            let described: Vec<usize> = state
+                .font_to_font_id
+                .values()
+                .map(face_key)
+                .collect::<Result<_>>()?;
             for (key, font_id) in &state.font_info_cache {
-                let face = &state.fonts[font_id.0].font_face;
                 assert_eq!(
-                    face.cast::<IUnknown>()?.as_raw().addr(),
+                    face_key(font_id)?,
                     *key,
                     "a cached face address outlives the face"
                 );
+                // A face some descriptor resolved names a descriptor's id, which text dumps
+                // recognise as the requested face rather than a fallback.
+                if !state.font_to_font_id.values().any(|id| id == font_id) {
+                    assert!(
+                        !described.contains(key),
+                        "round {round}: {font_id:?} duplicates a descriptor's face"
+                    );
+                }
             }
             font_counts.push(state.fonts.len());
         }
         // A held face is served again, so the fonts stop growing.
         assert_eq!(font_counts[1], font_counts[7], "{font_counts:?}");
+        Ok(())
+    }
+
+    /// A face DirectWrite serves is read back as a descriptor (`font_face_to_font`), which must
+    /// resolve a face of the same kind: an italic file itself, not an oblique simulation of the
+    /// regular file, and an oblique simulation, not the italic file.
+    #[test]
+    fn served_faces_read_back_as_their_own_style() -> Result<()> {
+        use anyhow::Context as _;
+        use gpui::FontStyle;
+        use windows::Win32::Graphics::DirectWrite::{
+            DWRITE_FONT_SIMULATIONS_NONE, DWRITE_FONT_SIMULATIONS_OBLIQUE,
+            DWRITE_FONT_STYLE_OBLIQUE,
+        };
+        let fonts = DirectWriteTextSystem::new()?;
+        for family in ["Segoe UI", "Consolas", "Times New Roman"] {
+            let [regular, italic] = [FontStyle::Normal, FontStyle::Italic].map(|style| {
+                let font_id = fonts
+                    .font_id(&Font {
+                        family: family.into(),
+                        style,
+                        ..Default::default()
+                    })
+                    .unwrap();
+                fonts.state.read().fonts[font_id.0].font_face.clone()
+            });
+            let oblique = unsafe {
+                let reference = regular.GetFontFaceReference()?;
+                fonts
+                    .components
+                    .factory
+                    .CreateFontFaceReference(
+                        &reference.GetFontFile()?,
+                        reference.GetFontFaceIndex(),
+                        DWRITE_FONT_SIMULATIONS_OBLIQUE,
+                    )?
+                    .CreateFontFace()?
+            };
+            assert_eq!(
+                unsafe { italic.GetSimulations() },
+                DWRITE_FONT_SIMULATIONS_NONE,
+                "{family} has an italic file"
+            );
+            for (face, style) in [(italic, FontStyle::Italic), (oblique, FontStyle::Oblique)] {
+                let font = super::font_face_to_font(&face, &fonts.components.locale)
+                    .context("no descriptor")?;
+                assert_eq!(font.style, style, "{family}");
+                let font_id = fonts.font_id(&font)?;
+                let state = fonts.state.read();
+                let resolved = &state.fonts[font_id.0].font_face;
+                unsafe {
+                    if style == FontStyle::Italic {
+                        assert!(
+                            resolved
+                                .GetFontFaceReference()?
+                                .Equals(&face.GetFontFaceReference()?)
+                                .as_bool(),
+                            "{family} italic resolved another face"
+                        );
+                    } else {
+                        assert_eq!(
+                            (resolved.GetStyle(), resolved.GetSimulations()),
+                            (DWRITE_FONT_STYLE_OBLIQUE, DWRITE_FONT_SIMULATIONS_OBLIQUE),
+                            "{family} oblique resolved another kind of face"
+                        );
+                    }
+                }
+            }
+        }
         Ok(())
     }
 
