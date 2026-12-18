@@ -17,6 +17,7 @@ use gpui::{
 
 use crate::icons::Icon;
 use crate::ui::motion::{OverlaySlide, Slides};
+use crate::ui::theme::Hairlines as _;
 use crate::ui::{
     fonts::{mono_font, ui_font},
     icon_picker, icons,
@@ -299,14 +300,14 @@ impl EditModal {
         });
         let field = div()
             .id("modal.name")
+            .relative()
             .h(px(FIELD_HEIGHT))
             .flex()
             .items_center()
             .gap(px(FIELD_GAP))
-            .border_b(px(theme::HAIRLINE))
-            .border_color(line)
             .children(icon)
             .child(div().flex_1().min_w_0().child(self.name.clone()))
+            .hairlines(theme::Sides::BOTTOM, line, window)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| this.field_clicked(Stop::Name, window, cx)),
@@ -377,17 +378,17 @@ impl EditModal {
             .id(id)
             .role(Role::Button)
             .aria_label(SharedString::from(label.to_string()))
+            .relative()
             .h(px(BUTTON_HEIGHT))
             .px(px(BUTTON_PADDING_X))
             .flex()
             .items_center()
-            .border(px(theme::HAIRLINE))
-            .border_color(border)
             .rounded(px(theme::RADIUS_MAX))
             .font(ui_font(if primary { 500 } else { 400 }))
             .text_color(color)
             .hover(|s| s.bg(theme::FILL_HOVER))
             .child(label)
+            .hairline_frame(border, window)
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.edit.set_focus(stop);
                 let outcome = this.edit.handle(ModalKey::Enter);
@@ -452,8 +453,6 @@ impl Render for EditModal {
             .w(px(WIDTH))
             .p(px(PADDING))
             .bg(theme::BG)
-            .border(px(theme::HAIRLINE))
-            .border_color(theme::LINE_STRONG)
             .rounded(px(theme::RADIUS_MAX))
             .font(ui_font(400))
             .text_size(px(TEXT_SIZE))
@@ -471,7 +470,8 @@ impl Render for EditModal {
             .children(self.error_line())
             .children(self.info_line())
             .children(pickers)
-            .child(buttons);
+            .child(buttons)
+            .hairline_frame(theme::LINE_STRONG, window);
         let modal = self.slides.place(modal, cx);
         let scrim = div()
             .id("modal.scrim")

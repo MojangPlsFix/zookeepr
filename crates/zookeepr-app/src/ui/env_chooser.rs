@@ -61,7 +61,7 @@ where
                             .top_0()
                             .left_0()
                             .size_full()
-                            .border(px(theme::FOCUS_OUTLINE))
+                            .border(theme::hairline(window))
                             .border_color(theme::MUTED),
                     )
                 })

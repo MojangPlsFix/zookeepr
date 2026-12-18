@@ -4,8 +4,8 @@
 use zookeepr_app::font_files::{FontFile, Metrics};
 use zookeepr_app::vm::metrics::{
     CellMetrics, LINE_HEIGHT_DEFAULT, LINE_HEIGHT_MAX, LINE_HEIGHT_MIN, LineMetrics, TERMINAL_FONT_PX, TerminalFont,
-    WheelZoom, ZoomAction, ZoomPick, ZoomState, ZoomStep, ZoomTarget, clamp_line_height, device_px, hairline_px,
-    line_metrics, snap,
+    WheelZoom, ZoomAction, ZoomPick, ZoomState, ZoomStep, ZoomTarget, clamp_line_height, device_px, hairline,
+    hairline_px, line_metrics, snap,
 };
 
 fn spec() -> toml::Table {
@@ -463,6 +463,23 @@ fn hairlines_are_round_scale_device_pixels() {
     assert_eq!(hairline_px(0.4), 1);
     assert_eq!(hairline_px(0.0), 1);
     assert_eq!(hairline_px(2.5), 3);
+}
+
+/// The logical width the chrome draws a stroke at: exactly [`hairline_px`] device px once scaled, so GPUI's stroke
+/// snapping (half toward zero) keeps it whole: 2 px at 150 %, not 1.
+#[test]
+fn a_stroke_scales_to_whole_hairline_pixels() {
+    for scale in scales().into_iter().chain([1.75, 2.5, 3.0]) {
+        let device = hairline(scale) * scale;
+        assert!(
+            (device - hairline_px(scale) as f32).abs() < 1e-4,
+            "{scale}: {device} device px"
+        );
+    }
+    assert_eq!(hairline(1.0), 1.0);
+    assert_eq!(hairline(1.25), 0.8);
+    assert_eq!(hairline(2.0), 1.0);
+    assert!((hairline(1.5) - 4.0 / 3.0).abs() < 1e-6);
 }
 
 // ---- zoom ----------------------------------------------------------------------------------------------------

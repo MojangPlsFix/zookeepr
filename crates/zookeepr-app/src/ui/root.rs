@@ -45,6 +45,7 @@ use zookeepr_proto::msg::TerminalInfo;
 
 use crate::conn::env::{EnvConn, Update};
 use crate::conn::{Inbox, Incoming, Wire};
+use crate::ui::theme::Hairlines as _;
 use crate::ui::{
     close_confirm::ConfirmView,
     palette::PaletteView,
@@ -593,9 +594,11 @@ fn to_u16(v: u32) -> u16 {
     u16::try_from(v).unwrap_or(u16::MAX)
 }
 
-/// A bar above the terminal (`metrics.strip.height`): the connection banner, the exited bar.
-fn bar() -> gpui::Div {
+/// A bar above the terminal (`metrics.strip.height`): the connection banner, the exited bar. Its children paint no
+/// fill, so its bottom hairline can come first.
+fn bar(window: &Window) -> gpui::Div {
     div()
+        .relative()
         .w_full()
         .h(px(BANNER_HEIGHT))
         .flex_none()
@@ -604,8 +607,7 @@ fn bar() -> gpui::Div {
         .items_center()
         .gap(px(8.0))
         .px(px(TERM_PADDING_X))
-        .border_b(px(theme::HAIRLINE))
-        .border_color(theme::LINE)
+        .hairlines(theme::Sides::BOTTOM, theme::LINE, window)
 }
 
 /// One text action of a [`bar`], with element and `ui_id` `id`, run by `on_click`.

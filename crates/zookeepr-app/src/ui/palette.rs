@@ -24,6 +24,7 @@ use gpui::{
 use crate::icons::Icon;
 use crate::ui::motion::{OverlaySlide, Slides};
 use crate::ui::scrollbar::scrollbar;
+use crate::ui::theme::Hairlines as _;
 use crate::ui::{
     fonts::{mono_font, ui_font},
     icons,
@@ -394,6 +395,7 @@ impl Render for PaletteView {
             )
         });
         let query = div()
+            .relative()
             .flex_none()
             .h(px(QUERY_HEIGHT))
             .px(px(QUERY_PADDING_X))
@@ -401,14 +403,17 @@ impl Render for PaletteView {
             .items_center()
             .text_size(px(QUERY_SIZE))
             .line_height(px(QUERY_LINE))
-            .border_b(px(theme::HAIRLINE))
-            .border_color(if focused { theme::FG } else { theme::BG })
             .children(path)
             .child(ui_focus_id(
                 div().flex_1().child(self.input.clone()),
                 "palette.query.input",
                 focused,
-            ));
+            ))
+            .hairlines(
+                theme::Sides::BOTTOM,
+                if focused { theme::FG } else { theme::BG },
+                window,
+            );
 
         let row_line = || {
             div()
@@ -496,8 +501,6 @@ impl Render for PaletteView {
             .max_h_full()
             .w(px(WIDTH))
             .bg(theme::BG)
-            .border(px(theme::HAIRLINE))
-            .border_color(theme::LINE_STRONG)
             .rounded(px(theme::RADIUS_MAX))
             .font(ui_font(400))
             .text_size(px(ROW_SIZE))
@@ -506,7 +509,8 @@ impl Render for PaletteView {
             .child(ui_id(query, "palette.query"))
             .children(error)
             .children(list)
-            .child(scrollbar("palette.scrollbar", &self.scroll));
+            .child(scrollbar("palette.scrollbar", &self.scroll))
+            .hairline_frame(theme::LINE_STRONG, window);
         let panel = self.slides.place(panel, cx);
 
         div()

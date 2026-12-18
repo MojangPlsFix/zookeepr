@@ -17,6 +17,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, StyledText, Window, div, prelude::FluentBuilder as _, px,
 };
 
+use crate::ui::theme::Hairlines as _;
 use crate::{
     icons::Icon,
     ui::{
@@ -175,7 +176,7 @@ impl Rail {
                         .left_0()
                         .size_full()
                         .rounded(px(BUTTON_RADIUS))
-                        .border_1()
+                        .border(theme::hairline(window))
                         .border_color(outline),
                 )
             })
@@ -328,6 +329,7 @@ impl Render for Rail {
         }
 
         div()
+            .relative()
             .flex()
             .flex_row()
             .flex_none()
@@ -350,7 +352,7 @@ impl Render for Rail {
                     .child(bottom),
                 "rail",
             ))
-            .child(div().flex_none().w(px(theme::HAIRLINE)).h_full().bg(theme::LINE))
+            .child(theme::right_hairline(window))
     }
 }
 
@@ -359,7 +361,7 @@ impl Render for Rail {
 pub(crate) struct RailTooltip(pub(crate) Tooltip);
 
 impl Render for RailTooltip {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let title = StyledText::new(self.0.title.clone()).with_highlights(self.0.chord().map(|range| {
             (
                 range,
@@ -375,9 +377,8 @@ impl Render for RailTooltip {
                 .flex_col()
                 .px(px(8.0))
                 .py(px(4.0))
+                .relative()
                 .bg(theme::BG)
-                .border_1()
-                .border_color(theme::LINE_STRONG)
                 .rounded(px(theme::RADIUS_MAX))
                 .font(ui_font(400))
                 .text_size(UiZoom::px(cx, TOOLTIP_SIZE))
@@ -388,7 +389,8 @@ impl Render for RailTooltip {
                         .note
                         .clone()
                         .map(|note| div().text_color(theme::MUTED).child(note)),
-                ),
+                )
+                .hairline_frame(theme::LINE_STRONG, window),
             "tooltip",
         )
     }

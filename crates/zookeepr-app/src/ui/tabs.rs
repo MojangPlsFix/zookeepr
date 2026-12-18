@@ -26,6 +26,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 
+use crate::ui::theme::Hairlines as _;
 use crate::{
     icons::Icon,
     ui::{
@@ -119,14 +120,14 @@ fn glyph(asset: Icon, size: f32, color: Color) -> gpui::Div {
 
 /// The ring of a focused strip button (`+`, the caption buttons): the R3 inset `muted` loop, ending above the
 /// strip's bottom hairline, which paints over the buttons (AC-A11Y-04).
-fn strip_ring() -> gpui::Div {
+fn strip_ring(window: &Window) -> gpui::Div {
     div()
         .absolute()
         .top_0()
         .left_0()
         .right_0()
-        .bottom(px(HAIRLINE))
-        .border(px(theme::FOCUS_OUTLINE))
+        .bottom(theme::hairline(window))
+        .border(theme::hairline(window))
         .border_color(theme::MUTED)
 }
 
@@ -365,8 +366,6 @@ impl Tabs {
             .flex_row()
             .items_center()
             .pl(px(TAB_PADDING_X))
-            .border_r_1()
-            .border_color(if ring { theme::MUTED } else { theme::LINE })
             .when(tab.active, |d| {
                 // The active tab is boxed: `bg` over the strip's bottom hairline and a left hairline over the
                 // previous tab's right one (the mockup's `margin-left: -1px`).
@@ -374,8 +373,8 @@ impl Tabs {
                     div()
                         .absolute()
                         .top_0()
-                        .left(px(-HAIRLINE))
-                        .w(px(HAIRLINE))
+                        .left(-theme::hairline(window))
+                        .w(theme::hairline(window))
                         .h_full()
                         .bg(theme::LINE),
                 )
@@ -408,22 +407,27 @@ impl Tabs {
                     .min_w(px(HOVER_PADDING_MIN))
                     .h_full(),
             )
-            // The ring's right side is the tab's own right hairline turned `muted` (borders paint over children),
-            // so the focused tab shows one loop and no hairline beside it (AC-A11Y-05).
+            // The ring's right side is the tab's own right hairline turned `muted`, so the focused tab shows one loop
+            // and no hairline beside it (AC-A11Y-05).
             .when(ring, |d| {
                 d.child(
                     div()
                         .absolute()
                         .top_0()
                         .left_0()
-                        .w(px(span.w - HAIRLINE))
+                        .w(px(span.w) - theme::hairline(window))
                         .h_full()
-                        .border_t(px(theme::FOCUS_OUTLINE))
-                        .border_l(px(theme::FOCUS_OUTLINE))
-                        .border_b(px(theme::FOCUS_OUTLINE))
+                        .border_t(theme::hairline(window))
+                        .border_l(theme::hairline(window))
+                        .border_b(theme::hairline(window))
                         .border_color(theme::MUTED),
                 )
             })
+            .hairlines(
+                theme::Sides::RIGHT,
+                if ring { theme::MUTED } else { theme::LINE },
+                window,
+            )
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                 this.tab_key(&key_id, event, window, cx);
             }))
@@ -461,7 +465,7 @@ impl Tabs {
         id: &'static str,
         name: Name<'_>,
         handle: &FocusHandle,
-        ring: fn() -> gpui::Div,
+        ring: fn(&Window) -> gpui::Div,
         window: &Window,
         press: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
@@ -475,7 +479,7 @@ impl Tabs {
             .when_some(name.chord, |d, chord| d.aria_keyshortcuts(chord.to_string()))
             .track_focus(handle)
             .relative()
-            .when(focused && window.last_input_was_keyboard(), |d| d.child(ring()))
+            .when(focused && window.last_input_was_keyboard(), |d| d.child(ring(window)))
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                 if activates(&event.keystroke.key, !event.keystroke.modifiers.modified()) {
                     cx.stop_propagation();
@@ -520,6 +524,7 @@ impl Tabs {
         });
         ui_id(
             div()
+                .relative()
                 .w_full()
                 .h(px(zoom.scaled(HEIGHT) - HAIRLINE))
                 .flex()
@@ -529,8 +534,6 @@ impl Tabs {
                 .pl(px(COLLAPSED_LABEL_PADDING_LEFT))
                 .pr(px(COLLAPSED_LABEL_PADDING_RIGHT))
                 .overflow_hidden()
-                .border_r_1()
-                .border_color(theme::LINE)
                 .children(show_panel)
                 .child(
                     div()
@@ -540,7 +543,8 @@ impl Tabs {
                         .text_size(px(zoom.scaled(TITLE_SIZE)))
                         .text_color(theme::MUTED)
                         .child(text.to_string()),
-                ),
+                )
+                .hairlines(theme::Sides::RIGHT, theme::LINE, window),
             "tabs.worktree",
         )
         .into_any_element()
@@ -639,7 +643,9 @@ impl Render for Tabs {
                 .aria_label(name)
                 .track_focus(&handle)
                 .relative()
-                .when(focused && window.last_input_was_keyboard(), |d| d.child(strip_ring()))
+                .when(focused && window.last_input_was_keyboard(), |d| {
+                    d.child(strip_ring(window))
+                })
                 // The keyboard presses the button as the pointer does (Windows hit-tests the pointer, so the
                 // element has no click of its own there).
                 .on_key_down(cx.listener(move |_, event: &KeyDownEvent, window, cx| {
@@ -669,6 +675,7 @@ impl Render for Tabs {
 
         let frame = self.frame.clone();
         let content = input.content;
+        let hairline = theme::hairline(window);
         let strip = container_query(move |size, _, _| {
             let mut frame = frame.borrow_mut();
             let layout = input.layout(f32::from(size.width), &mut frame.scroll);
@@ -721,7 +728,7 @@ impl Render for Tabs {
                         .left_0()
                         .bottom_0()
                         .w_full()
-                        .h(px(HAIRLINE))
+                        .h(hairline)
                         .bg(theme::LINE),
                 )
                 // The label (left of the tabs, clear of the hairline) before the tabs: Tab reaches its button
@@ -776,7 +783,7 @@ pub(crate) fn note_tooltip(tip: Tooltip, cx: &mut App) -> gpui::AnyView {
 struct StripTooltip(Tooltip);
 
 impl Render for StripTooltip {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let title = StyledText::new(self.0.title.clone()).with_highlights(self.0.chord().map(|range| {
             (
                 range,
@@ -792,9 +799,8 @@ impl Render for StripTooltip {
                 .flex_col()
                 .px(px(8.0))
                 .py(px(4.0))
+                .relative()
                 .bg(theme::BG)
-                .border_1()
-                .border_color(theme::LINE_STRONG)
                 .rounded(px(theme::RADIUS_MAX))
                 .font(ui_font(400))
                 .text_size(UiZoom::px(cx, TOOLTIP_SIZE))
@@ -805,7 +811,8 @@ impl Render for StripTooltip {
                         .note
                         .clone()
                         .map(|note| div().text_color(theme::MUTED).child(note)),
-                ),
+                )
+                .hairline_frame(theme::LINE_STRONG, window),
             "tooltip",
         )
     }

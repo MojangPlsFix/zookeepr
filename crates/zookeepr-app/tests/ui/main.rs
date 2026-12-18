@@ -35,6 +35,7 @@ mod projects;
 mod rail;
 mod resume;
 mod root_wiring;
+mod scale;
 mod scrollbars;
 mod skills;
 mod smoke;

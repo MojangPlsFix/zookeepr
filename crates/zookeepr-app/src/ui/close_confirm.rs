@@ -14,6 +14,7 @@ use gpui::{
 
 use crate::icons::Icon;
 use crate::ui::motion::{OverlaySlide, Slides};
+use crate::ui::theme::Hairlines as _;
 use crate::ui::{
     fonts::ui_font,
     icons::icon,
@@ -110,19 +111,19 @@ impl ConfirmView {
     fn option(&self, label: String, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.state.focus() == Button::Option;
         let mark = div()
+            .relative()
             .size(px(OPTION_BOX))
             .flex_none()
             .flex()
             .items_center()
             .justify_center()
-            .border(px(theme::HAIRLINE))
-            .border_color(if focused { theme::FG_STRONG } else { theme::LINE_STRONG })
             .rounded(px(theme::RADIUS_MAX))
             .children(
                 self.state
                     .checked()
                     .then(|| icon(Icon::Check, CHECK_SIZE, theme::FG_STRONG)),
-            );
+            )
+            .hairline_frame(if focused { theme::FG_STRONG } else { theme::LINE_STRONG }, window);
         ui_focus_id(
             div()
                 .id("dialog.option")
@@ -190,17 +191,17 @@ impl ConfirmView {
                 .id(id)
                 .role(Role::Button)
                 .aria_label(label.clone())
+                .relative()
                 .h(px(BUTTON_HEIGHT))
                 .px(px(BUTTON_PADDING_X))
                 .flex()
                 .items_center()
-                .border(px(theme::HAIRLINE))
-                .border_color(if focused { theme::FG_STRONG } else { theme::LINE_STRONG })
                 .rounded(px(theme::RADIUS_MAX))
                 .text_size(px(BUTTON_SIZE))
                 .text_color(ink)
                 .hover(|s| s.bg(theme::FILL_HOVER))
                 .child(label)
+                .hairline_frame(if focused { theme::FG_STRONG } else { theme::LINE_STRONG }, window)
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.activate(button, cx))),
             id,
             focused && self.focus.is_focused(window),
@@ -266,8 +267,6 @@ impl Render for ConfirmView {
             .w(px(WIDTH))
             .p(px(PADDING))
             .bg(theme::BG)
-            .border(px(theme::HAIRLINE))
-            .border_color(theme::LINE_STRONG)
             .rounded(px(theme::RADIUS_MAX))
             .font(ui_font(REGULAR))
             // A click inside the box is not a click on the scrim.
@@ -275,7 +274,8 @@ impl Render for ConfirmView {
             .child(title)
             .child(body)
             .children(option)
-            .child(buttons);
+            .child(buttons)
+            .hairline_frame(theme::LINE_STRONG, window);
         let dialog = self.slides.place(dialog, cx);
         div()
             .absolute()

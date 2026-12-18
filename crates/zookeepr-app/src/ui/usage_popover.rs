@@ -14,6 +14,7 @@ use gpui::{
 use zookeepr_proto::usage::Tone as Level;
 
 use crate::icons::Icon;
+use crate::ui::theme::Hairlines as _;
 use crate::ui::{
     fonts::{tabular_font, ui_font},
     icons::icon,
@@ -131,7 +132,7 @@ impl UsagePopover {
                         .left_0()
                         .size_full()
                         .rounded(px(theme::RADIUS_MAX))
-                        .border_1()
+                        .border(theme::hairline(window))
                         .border_color(outline),
                 )
             })
@@ -315,8 +316,6 @@ impl Render for UsagePopover {
             .flex_col()
             .gap(px(SECTION_GAP))
             .bg(theme::BG)
-            .border_1()
-            .border_color(theme::LINE_STRONG)
             .rounded(px(theme::RADIUS_MAX))
             .font(ui_font(400))
             .occlude()
@@ -329,7 +328,8 @@ impl Render for UsagePopover {
                 }
             }))
             .child(header)
-            .children(self.model.blocks.iter().map(block));
+            .children(self.model.blocks.iter().map(block))
+            .hairline_frame(theme::LINE_STRONG, window);
         ui_id(pop, "usage.popover")
     }
 }

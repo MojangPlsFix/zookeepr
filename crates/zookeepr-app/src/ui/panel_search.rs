@@ -12,6 +12,7 @@ use gpui::{
 };
 
 use crate::icons::Icon;
+use crate::ui::theme::Hairlines as _;
 use crate::ui::{
     fonts::ui_font,
     icons::icon,
@@ -106,6 +107,7 @@ impl Render for PanelSearch {
         let icon = ui_id(icon(Icon::Filter, ICON_BOX, theme::MUTED), "panel.filter.icon");
         let field = div()
             .id("panel.filter")
+            .relative()
             .h(px(zoom.scaled(HEIGHT)))
             .mt(px(MARGIN_TOP))
             .mx(px(MARGIN_X))
@@ -114,8 +116,6 @@ impl Render for PanelSearch {
             .flex()
             .items_center()
             .gap(px(GAP))
-            .border_b(px(theme::HAIRLINE))
-            .border_color(if focused { theme::FG } else { theme::LINE })
             .font(ui_font(400))
             .text_size(px(zoom.scaled(TEXT_SIZE)))
             .on_key_down(cx.listener(Self::key_down))
@@ -124,7 +124,12 @@ impl Render for PanelSearch {
                 div().flex_1().min_w_0().child(self.input.clone()),
                 "panel.filter.input",
                 focused,
-            ));
+            ))
+            .hairlines(
+                theme::Sides::BOTTOM,
+                if focused { theme::FG } else { theme::LINE },
+                window,
+            );
         let field = if focused {
             field
         } else {
