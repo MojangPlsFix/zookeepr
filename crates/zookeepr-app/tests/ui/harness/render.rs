@@ -146,7 +146,7 @@ pub fn platform_text_system() -> Arc<dyn gpui::PlatformTextSystem> {
 /// another reuses (TEST-PLAN §8 budgets): a fresh context would parse every font again and build a renderer's
 /// pipelines per window (tens of ms on lavapipe). An atlas keys its glyphs by the text system's font ids, so a
 /// kit's renderers and atlas serve only contexts on the kit's own text system; one context holds a kit at a time,
-/// so missing-glyph reports never reach another context. See [`Kit::reused`] for Windows.
+/// so missing-glyph reports never reach another context.
 struct Kit {
     text: Arc<dyn gpui::PlatformTextSystem>,
     /// Built under [`super::text::with_system_fonts`].
@@ -158,16 +158,6 @@ struct Kit {
     atlas: Arc<HeadlessAtlas>,
     /// Every descriptor the text system resolved to each font id, in any context.
     fonts: Mutex<HashMap<FontId, Vec<Font>>>,
-}
-
-impl Kit {
-    /// Whether the kit goes back to [`KITS`] after its context. DirectWrite names the font of a glyph run by the
-    /// address of the run's face object, so a text system that has served many contexts draws a face's glyphs from
-    /// ids no context of its own resolved (the `text` method takes them for icon glyphs): on Windows only the
-    /// system-font kit is reused, which few contexts take and whose platform takes long to build.
-    fn reused(&self) -> bool {
-        self.system_fonts || !cfg!(windows)
-    }
 }
 
 /// Kits no context holds.
@@ -226,7 +216,7 @@ impl std::ops::Deref for Lease {
 
 impl Drop for Lease {
     fn drop(&mut self) {
-        if let Some(kit) = self.0.take().filter(Kit::reused) {
+        if let Some(kit) = self.0.take() {
             lock(&KITS).push(kit);
         }
     }

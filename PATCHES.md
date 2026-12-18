@@ -61,13 +61,13 @@ Compared with Zed PR #67766, this patch parks after 1 tick without demand instea
 
 **Drop when.** A `gpui_platform_linux` release has a demand-driven X11 refresh loop (Zed #67766 or equivalent), and D25's exact pin moves to that release.
 
-## gpui_platform_windows 0.3.0: idle redraws, GPU device latency, bundled fallback fonts, embedded-fonts text system, glyph-run faces
+## gpui_platform_windows 0.3.0: idle redraws, GPU device latency, bundled fallback fonts, embedded-fonts text system, glyph-run faces, face styles
 
 | | |
 |---|---|
 | Upstream | `gpui_platform_windows` 0.3.0 (crates.io, checksum `95287a8a84146797f782a341fabb59650cb433cb24c5b02711406c3a5b30b700`), a dependency of the pinned `gpui_platform =0.3.0` |
-| Copy / diff | `vendor/gpui_platform_windows-0.3.0/` / `vendor/gpui_platform_windows-0.3.0.diff` (+528 / −79 in `src/{platform,vsync,window,events,direct_manipulation,direct_write,gpui_platform_windows}.rs` and `Cargo.toml`; five independent fixes, below) |
-| Upstream | No released fix for any of the five. (1) Same design as https://github.com/zed-industries/zed/pull/66796 (closed unmerged as a stale draft) and https://github.com/zed-industries/zed/pull/63182 (closed; "internal plans to refactor this"). (3) Same fix as https://github.com/zed-industries/zed/pull/66177 (open) and https://github.com/zed-industries/zed/pull/67787 (closed unmerged). (2) and (4) No upstream equivalent found. (5) None either: `zed-industries/gpui` main (checked 2026-12-18) still keys `DrawGlyphRun`'s faces by address; its #729 fixes the italic/oblique swap in `font_style_from_dwrite`, one cause of the lossy round trip below |
+| Copy / diff | `vendor/gpui_platform_windows-0.3.0/` / `vendor/gpui_platform_windows-0.3.0.diff` (+626 / −83 in `src/{platform,vsync,window,events,direct_manipulation,direct_write,gpui_platform_windows}.rs` and `Cargo.toml`; six independent fixes, below) |
+| Upstream | No released fix for any of the six. (1) Same design as https://github.com/zed-industries/zed/pull/66796 (closed unmerged as a stale draft) and https://github.com/zed-industries/zed/pull/63182 (closed; "internal plans to refactor this"). (3) Same fix as https://github.com/zed-industries/zed/pull/66177 (open) and https://github.com/zed-industries/zed/pull/67787 (closed unmerged). (2) and (4) No upstream equivalent found. (5) None either: `zed-industries/gpui` main (checked 2026-12-18) still keys `DrawGlyphRun`'s faces by address; its #729 fixes the italic/oblique swap in `font_style_from_dwrite`, one cause of the lossy round trip below. (6) Port of `zed-industries/gpui` #729 (commit `5dbca35046`, unreleased) |
 
 Measurements are in `docs/perf.md` §Windows, "Windows S3 fixes".
 
@@ -151,13 +151,23 @@ Measurements are in `docs/perf.md` §Windows, "Windows S3 fixes".
 The app hits both whenever bold or italic text falls back to another family, for example terminal SGR bold or italic text with CJK, symbols or arrows. Faces do not depend on size, so zoom and font-size changes add no faces of their own.
 
 **Diff.**
-- On a cache miss, `DrawGlyphRun` resolves the descriptor as before for a template. It then adds a font id whose `FontInfo` holds the served face itself, with the template's family, collection, features and fallbacks, and caches the face's address for that id.
+- On a cache miss, `DrawGlyphRun` resolves the descriptor as before for a template. When that resolution built this very face (DirectWrite serves a live face again), the run takes the template's id. Otherwise it adds a font id whose `FontInfo` holds the served face itself, with the template's family, collection, features and fallbacks, and caches the face's address for that id.
 - Every cached address is now that of a face held in `fonts`, so no other face can be built there. DirectWrite serves a live face again, so the fonts stop growing: the test sees no new font ids after its second round.
-- Test `glyph_runs_name_the_face_that_drew_them`: 20 fallback characters in Consolas, Bahnschrift and Segoe UI Symbol at regular, italic, bold, bold italic and oblique, 8 rounds, in one `new()` text system. Each drawn glyph must be the run's font's glyph for the character, every cached address must be its font's face, and the font count must be stable. Without the fix it fails in round 0 (`→` in Bahnschrift italic).
+- Test `glyph_runs_name_the_face_that_drew_them`: 20 fallback characters in Consolas, Bahnschrift and Segoe UI Symbol at regular, italic, bold, bold italic and oblique, 8 rounds, in one `new()` text system. Each drawn glyph must be the run's font's glyph for the character, every cached address must be its font's face, a face some descriptor resolved must be named by a descriptor's id, and the font count must be stable. Without the fix it fails in round 0 (`→` in Bahnschrift italic).
 
-**Effect.** The UI suite on Windows: 600 passed, 0 failed. With every kit reused on Windows (the harness's Windows restriction lifted for the run), also 600 passed, 0 failed.
+**Effect.** The UI suite on Windows: 600 passed, 0 failed. With every kit reused on Windows (the harness's Windows restriction lifted for the run), also 600 passed, 0 failed. The harness now reuses every kit on Windows too. The template-id case came with fix 6: once styles read back correctly, a template can be the served face itself, and a second id for that face, which no descriptor resolved, would make a text dump take the face's runs for fallback glyphs.
 
-**Drop when.** For each fix separately: a `gpui_platform_windows` release has a demand-driven Windows frame loop (1), bundled fallback families (3), an early or async device creation (2), a missing-glyph sink and a system-font-free text system (4), or glyph runs named by a held face or a stable face identity (5), and D25's exact pin moves to it.
+### 6. A face's style reads back unswapped (`direct_write.rs`)
+
+**Why.** `font_style_from_dwrite` matched raw numbers and swapped `DWRITE_FONT_STYLE_OBLIQUE` (1) and `DWRITE_FONT_STYLE_ITALIC` (2). `font_face_to_font`, which reads back the descriptor of a face DirectWrite served (the template in fix 5), resolved the wrong face. Checked natively for Segoe UI, Consolas, Arial and Times New Roman: the italic file read back as oblique and resolved the regular file with an oblique simulation, and the reverse. Since fix 5, glyph runs keep the face that drew them, so this changed only the template (family, collection, features, fallbacks) and added a needless font id per miss.
+
+**Diff.**
+- `font_style_from_dwrite` matches the named constants, as upstream #729 does.
+- Test `served_faces_read_back_as_their_own_style`: in Segoe UI, Consolas and Times New Roman, the italic file and an oblique simulation of the regular file each read back as their own style. The italic file resolves to an equal face reference (`IDWriteFontFaceReference::Equals`); the oblique simulation resolves to an oblique simulation, not the italic file. Without the fix, the italic file reads back as oblique.
+
+**Effect.** The UI suite on Windows, with every kit reused: 600 passed, 0 failed. While another slot's perf run shared the Windows host, 3–14 text-dump tests failed in any build, af60751 included, and each passed when rerun alone.
+
+**Drop when.** For each fix separately: a `gpui_platform_windows` release has a demand-driven Windows frame loop (1), bundled fallback families (3), an early or async device creation (2), a missing-glyph sink and a system-font-free text system (4), glyph runs named by a held face or a stable face identity (5), or upstream #729 (6), and D25's exact pin moves to it.
 
 ## gpui_platform_linux 0.3.0 and gpui_platform_windows 0.3.0: key equivalents for non-US layouts (M1.U11)
 
