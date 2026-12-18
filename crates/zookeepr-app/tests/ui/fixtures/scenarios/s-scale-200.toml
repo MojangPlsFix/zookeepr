@@ -1,0 +1,7 @@
+# docs/ui/FIXTURES.md `s-scale-200`: c3-main at scale 2.0 (image 2560×1600).
+id = "s-scale-200"
+available = "M1"
+base = "base-c3"
+scene = "app-root"
+size = [1280.0, 800.0]
+scales = [2.0]

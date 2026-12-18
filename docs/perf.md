@@ -127,6 +127,44 @@ The Linux rerun at 2026-12-15 05:23 UTC, checking the Windows idle-wakeup fix, m
 | App private memory, 4 terminals: 1 visible + LRU 2 + 1 detached (AC-BUD-07) | < 150 MB | same as AC-BUD-06 |
 | App idle timers (AC-BUD-01) | 0 | a code property checked by the UI `perf` area and the daemon idle-timer suite, not by this run |
 
+### UI frame times on a software renderer (M5.U2, 2026-12-18)
+
+`just ui-frames` (release, `tests/ui/frames.rs`, `#[ignore]`): the UI harness on `gpu-headless`, 120 timed frames per
+row after 10. A frame is the app's update with GPUI's draw of the window (layout, prepaint, paint: GPUI draws the
+whole window for any change), then the raster of the scene read back to the CPU (a present does not read back, so
+these are upper bounds). The terminal row also parses one screen of output per frame. Linux, P3 dev box (WSLg),
+`llvmpipe (LLVM 23.1.6, 256 bits)` through lavapipe; load average 0.9 for the 16-thread run, 5.3 for the
+`LP_NUM_THREADS=4` run (about P2's 4 vCPU).
+
+| Frame | llvmpipe, 16 threads: total p50 / p95 / max (ms) | llvmpipe, 4 threads: p50 / p95 / max (ms) | update + draw p95 (ms) | glyph sprites |
+|---|---|---|---|---|
+| Tab strip: the hover moves to the next tab (c3-main, 1280 × 800) | 5.9 / 7.2 / 8.2 | 5.6 / 6.1 / 6.9 | 0.9–1.0 | 903 |
+| Panel: the hover moves to the next tree row (c3-main, 1280 × 800) | 5.6 / 6.4 / 6.9 | 5.5 / 6.1 / 6.8 | 0.9–1.1 | 904 |
+| Terminal: a new 122 × 43 screen of 256-colour text, parsed and painted (1015 × 768 px) | 6.5 / 7.3 / 7.7 | 7.0 / 7.8 / 10.4 | 1.4–1.5 | 5,247 |
+| Gate grid: the static 200 × 60 grid redrawn (`s-gate-grid`) | 6.5 / 7.0 / 7.6 | 8.7 / 12.9 / 18.0 | 1.1–1.6 | 12,012 |
+
+On llvmpipe every row stays far inside 33 ms (30 fps): the raster is 75–90 % of a frame and grows little with 13 × the
+glyph sprites (gate grid against the chrome).
+
+**WARP** (Windows 11, Ryzen 7 9800X3D, `Microsoft Basic Render Driver` through wgpu's D3D12, 2026-12-18).
+gpui_renderer_wgpu 0.3.0 creates its wgpu instance with Vulkan and GL only, so `GPUI_DEVICE_ID=008c` alone found no
+WARP adapter and the run took the RTX 5080. `just ui-frames` now builds against a throwaway copy with D3D12 added,
+the way `just perf` builds its WARP app.
+
+| Frame (WARP, wgpu D3D12) | total p50 / p95 / max (ms) | update + draw p50 / p95 (ms) | raster + readback p50 / p95 (ms) | fps at p95 | glyph sprites |
+|---|---|---|---|---|---|
+| Tab strip: the hover moves to the next tab | 31.7 / 34.4 / 35.6 | 1.2 / 1.6 | 30.4 / 32.8 | 29 | 991 |
+| Panel: the hover moves to the next tree row | 32.5 / 34.4 / 36.4 | 1.4 / 1.9 | 31.1 / 32.8 | 29 | 992 |
+| Terminal: a new 122 × 43 screen, parsed and painted | 152.7 / 286.5 / 401.4 | 3.3 / 6.7 | 147.3 / 283.2 | 3 | 5,247 |
+| Gate grid: the static 200 × 60 grid redrawn | 274.9 / 357.5 / 395.3 | 1.4 / 3.3 | 266.3 / 355.4 | 3 | 12,012 |
+
+On WARP the raster is nearly the whole frame and grows with the glyph sprites: about 30 ms for the chrome's 1,000,
+150–290 ms for a full terminal's 5,000, and 270–360 ms for the gate grid's 12,000. So sprites dominate there, which is
+the case where the roadmap names the optional `tiny-skia` sprite atlas. The shipped Windows renderer is
+gpui_renderer_d3d11, not wgpu's D3D12, and these rows do not measure it: the D3D11-on-WARP frame time (and with it
+AC-PERF-10's ≥ 30 fps p5 on WARP) and the atlas decision are open, for the user. The Intel-iGPU (P1) run is
+human-pending.
+
 ### Memory per hidden tab (M5.T1, 2026-12-17)
 
 `term_view::memory::hidden_tab_memory_{within,after}_10_s` in the UI suite (`#[ignore]`, one test per process, run

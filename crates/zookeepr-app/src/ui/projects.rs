@@ -404,7 +404,7 @@ impl ProjectsView {
             .justify_center()
             .opacity(if focused || self.header_hovered { 1.0 } else { 0.0 })
             .child(icons::icon(Icon::Add, ICON_SMALL, theme::MUTED))
-            .when(focused, |d| d.child(outline(theme::MUTED)))
+            .when(focused, |d| d.child(outline(theme::MUTED, window)))
             .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(ProjectsEvent::AddRequested)))
             .on_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
                 let stroke = &event.keystroke;
@@ -440,7 +440,6 @@ impl ProjectsView {
     }
 
     fn rows(&mut self, range: Range<usize>, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let zoom = UiZoom::get(cx);
         let focused = self.focus.is_focused(window);
         let at = self.tree.cursor().filter(|_| focused).cloned();
         let cursor = at.clone().filter(|_| window.last_input_was_keyboard());
@@ -460,7 +459,7 @@ impl ProjectsView {
                     cursor: cursor.as_ref() == Some(&row.key),
                 };
                 let marks = this.tree.marks().get(start + i);
-                this.row(row, state, at.as_ref() == Some(&row.key), marks, zoom, cx)
+                this.row(row, state, at.as_ref() == Some(&row.key), marks, window, cx)
             })
             .collect()
     }
@@ -471,9 +470,10 @@ impl ProjectsView {
         state: RowState,
         focused: bool,
         marks: Option<&Marks>,
-        zoom: ZoomStep,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let zoom = UiZoom::get(cx);
         let ancestor = marks.is_some_and(|m| m.ancestor);
         let marks = marks.cloned().unwrap_or_default();
         let key = row.key.ui_key();
@@ -538,7 +538,7 @@ impl ProjectsView {
         let hover = row.key.clone();
         let body = body
             .child(self.actions(&key, &row.key, state, cx))
-            .when_some(state.outline(), |d, ink| d.child(outline(ink)))
+            .when_some(state.outline(), |d, ink| d.child(outline(ink, window)))
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.clicked(&click, window, cx)))
             // A right-click opens the `⋯` menu, as on any desktop list.
             .on_mouse_down(
@@ -645,7 +645,7 @@ impl ProjectsView {
             .text_color(theme::FG)
             .hover(|s| s.bg(theme::FILL_HOVER))
             .child(EMPTY_ACTION)
-            .when_some(state.outline(), |d, ink| d.child(outline(ink)))
+            .when_some(state.outline(), |d, ink| d.child(outline(ink, window)))
             .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(ProjectsEvent::AddRequested)))
             .on_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
                 let stroke = &event.keystroke;
@@ -663,13 +663,13 @@ impl ProjectsView {
 }
 
 /// The R3 keyboard cursor: a [`theme::FOCUS_OUTLINE`] px inset outline in `ink` over its parent (`relative`).
-fn outline(ink: Color) -> impl IntoElement {
+fn outline(ink: Color, window: &Window) -> impl IntoElement {
     div()
         .absolute()
         .top_0()
         .left_0()
         .size_full()
-        .border(px(theme::FOCUS_OUTLINE))
+        .border(theme::hairline(window))
         .border_color(ink)
 }
 

@@ -362,7 +362,7 @@ impl RootView {
 
     /// The notice bar under the connection banner (`term.notice`): the error glyph for a refusal, the text, then
     /// its actions.
-    pub(super) fn notice_row(&self, notice: &Notice, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn notice_row(&self, notice: &Notice, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let actions: Vec<AnyElement> = notice
             .actions(host())
             .into_iter()
@@ -374,7 +374,7 @@ impl RootView {
                 )
             })
             .collect();
-        let mut row = bar();
+        let mut row = bar(window);
         if notice.kind == NoticeKind::Error {
             row = row.child(banner_glyph());
         }

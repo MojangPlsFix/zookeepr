@@ -50,10 +50,12 @@ fn run(d: &mut Driver, action: &str) {
 }
 
 /// The caption buttons end at the window's right edge, side by side and inside it (with server-side decorations,
-/// which draw none, the strip and its `+` end inside it).
-fn assert_caption_inside(d: &mut Driver, width: f32) {
+/// which draw none, the strip and its `+` end inside it). At a fractional scale the window's edge is its width in
+/// whole device px, and GPUI's layout rounding may leave the buttons one device px short of it.
+fn assert_caption_inside(d: &mut Driver, logical_width: f32) {
     let shot = d.capture();
-    let tol = shot.layout_tolerance();
+    let tol = shot.layout_tolerance() + 1e-3;
+    let width = (logical_width * shot.scale).round() / shot.scale;
     if !chrome(d).caption_buttons() {
         assert!(
             (shot.bounds_of("tabs").right() - width).abs() <= tol,
@@ -178,6 +180,45 @@ fn ac_tabs_27_b_the_panel_collapses_and_comes_back() {
             assert_eq!(shot.bounds_of("panel").w, 220.0, "back at its width");
             shot.assert_absent("tabs.worktree");
             assert_eq!(saved_panel(&mut d), (true, 220));
+        },
+    );
+}
+
+/// The window at its minimum size, at every `a11y.scales` value: the caption buttons (custom chrome) or the strip and
+/// `+` end inside the window, and the work column keeps room for one tab, with the panel collapsed on its own (custom
+/// chrome; the worktree label has given way too) or fitted beside the work column's minimum.
+#[test]
+fn ac_tabs_27_d_the_minimum_window_at_every_scale() {
+    case(
+        "ac_tabs_27_d_the_minimum_window_at_every_scale",
+        Some("AC-TABS-27"),
+        "c3-main",
+        "layout",
+        || {
+            let min = zookeepr_app::ui::titlebar::min_size();
+            let (width, height) = (f32::from(min.width), f32::from(min.height));
+            for &scale in &crate::harness::Spec::get().a11y.scales {
+                let mut d = Scenario::new("c3-main")
+                    .size(width, height)
+                    .scale(scale)
+                    .backend(Backend::NoGpu)
+                    .open();
+                assert_caption_inside(&mut d, width);
+                let work = work_min(&mut d);
+                let shot = d.capture();
+                match zookeepr_app::vm::panel::room(width, work) {
+                    Some(_) => assert!(
+                        shot.bounds_of("tabs").w >= work - 0.5,
+                        "{scale}: the work column's minimum"
+                    ),
+                    None => shot.assert_absent("panel"),
+                }
+                let viewport = shot.bounds_of("tabs.viewport");
+                assert!(
+                    viewport.w >= zookeepr_app::vm::tabs::TAB_MIN_WIDTH - shot.layout_tolerance(),
+                    "{scale}: one tab: {viewport:?}"
+                );
+            }
         },
     );
 }

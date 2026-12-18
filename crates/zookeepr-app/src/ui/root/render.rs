@@ -17,6 +17,7 @@ use crate::ui::env_chooser::notice_row;
 use crate::ui::icons::icon;
 use crate::ui::motion::Leaving;
 use crate::ui::test_ids::{ui_focus_id, ui_id};
+use crate::ui::theme::Hairlines as _;
 use crate::ui::{fonts, panel, tabs, theme, titlebar};
 use crate::vm::a11y::{Name, activates};
 use crate::vm::conn_state::Banner;
@@ -28,7 +29,7 @@ use crate::vm::tabs::{TOOLTIP_HIDE_PANEL, TOOLTIP_NEW_TAB, TOOLTIP_SHOW_PANEL};
 
 impl RootView {
     /// The connection banner above the terminal (`term.banner:<key>`).
-    fn banner_row(&self, banner: &Banner, cx: &mut Context<Self>) -> impl IntoElement {
+    fn banner_row(&self, banner: &Banner, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let actions: Vec<AnyElement> = banner
             .actions()
             .into_iter()
@@ -43,7 +44,7 @@ impl RootView {
             })
             .collect();
         ui_id(
-            bar()
+            bar(window)
                 .child(banner_glyph())
                 .child(div().flex_1().text_color(theme::FG).child(banner.text()))
                 .children(actions),
@@ -53,7 +54,7 @@ impl RootView {
 
     /// The visible tab's bar: the exited bar (`term.exited`, AC-STATE-16) with its text and actions, or the
     /// resume-failed banner (`term.banner:resume_failed`, AC-STATE-15) in the connection banners' dress.
-    fn tab_bar(&self, id: &str, tab_bar: Bar, cx: &mut Context<Self>) -> impl IntoElement {
+    fn tab_bar(&self, id: &str, tab_bar: Bar, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (action_id, root_id) = match tab_bar.kind {
             BarKind::Exited => ("term.exited.action".to_owned(), "term.exited".to_owned()),
             BarKind::Banner(key) => ("term.banner.action".to_owned(), format!("term.banner:{key}")),
@@ -71,8 +72,8 @@ impl RootView {
             })
             .collect();
         let row = match tab_bar.kind {
-            BarKind::Exited => bar(),
-            BarKind::Banner(_) => bar().child(banner_glyph()),
+            BarKind::Exited => bar(window),
+            BarKind::Banner(_) => bar(window).child(banner_glyph()),
         };
         ui_id(
             row.child(div().flex_1().text_color(theme::FG).child(tab_bar.text))
@@ -83,13 +84,19 @@ impl RootView {
 
     /// The work column's terminal slot once connected: the connection banner, the exited bar of the visible tab
     /// when its program exited non-zero, then the tab's view (its last screen stays).
-    fn connected_term(&self, s: &Session, banner: Option<Banner>, cx: &mut Context<Self>) -> impl IntoElement {
+    fn connected_term(
+        &self,
+        s: &Session,
+        banner: Option<Banner>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let mut term = div().flex_1().min_h_0().w_full().flex().flex_col();
         if let Some(banner) = &banner {
-            term = term.child(self.banner_row(banner, cx));
+            term = term.child(self.banner_row(banner, window, cx));
         }
         if let Some(notice) = &self.notice {
-            term = term.child(self.notice_row(notice, cx));
+            term = term.child(self.notice_row(notice, window, cx));
         }
         let visible = s
             .active
@@ -98,7 +105,7 @@ impl RootView {
         if let Some(info) = visible
             && let Some(tab_bar) = resume::bar(info)
         {
-            term = term.child(self.tab_bar(info.id.as_str(), tab_bar, cx));
+            term = term.child(self.tab_bar(info.id.as_str(), tab_bar, window, cx));
         }
         // The terminal area, measured each frame: a new tab's terminal starts at the grid it will show.
         let area = s.area.clone();
@@ -121,7 +128,7 @@ impl RootView {
             Some(view) => body.child(view),
             None => body.py(px(TERM_PADDING_Y)).px(px(TERM_PADDING_X)),
         }
-        .children(self.zoom_pill(cx));
+        .children(self.zoom_pill(window, cx));
         // A current worktree without tabs (AC-STATE-05): one centred text action, its chord in the tooltip.
         let body = if s.active.is_none() && self.projects.read(cx).tree().selected_id().is_some() {
             body.flex()
@@ -185,7 +192,7 @@ impl RootView {
                 .hover(|s| s.bg(theme::FILL_HOVER))
                 .child(icon(Icon::PanelToggle, ICON_BOX, theme::MUTED))
                 .when(focused && window.last_input_was_keyboard(), |d| {
-                    d.child(theme::focus_ring())
+                    d.child(theme::focus_ring(window))
                 })
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                     if activates(&event.keystroke.key, !event.keystroke.modifiers.modified()) {
@@ -220,6 +227,7 @@ impl RootView {
             env,
             self.tool("panel.head.hide", PANEL_TOOL, TOOLTIP_HIDE_PANEL, window, cx),
             body,
+            window,
         )
     }
 
@@ -325,34 +333,33 @@ impl RootView {
 
     fn strip(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut strip = div()
+            .relative()
             .w_full()
             .h(UiZoom::px(cx, HEAD_HEIGHT))
             .flex_none()
-            .flex()
-            .border_b(px(theme::HAIRLINE))
-            .border_color(theme::LINE);
+            .flex();
         if !self.panel_shown() && !self.squeezed() {
             strip = strip.child(ui_id(
                 div()
+                    .relative()
                     .h_full()
                     .flex_none()
                     .flex()
                     .items_center()
                     .pl(px(COLLAPSED_LABEL_PADDING_LEFT))
                     .pr(px(COLLAPSED_LABEL_PADDING_RIGHT))
-                    .border_r(px(theme::HAIRLINE))
-                    .border_color(theme::LINE)
                     .child(self.tool(
                         "tabs.show_panel",
                         COLLAPSED_TOGGLE_WIDTH,
                         TOOLTIP_SHOW_PANEL,
                         window,
                         cx,
-                    )),
+                    ))
+                    .hairlines(theme::Sides::RIGHT, theme::LINE, window),
                 "tabs.worktree",
             ));
         }
-        ui_id(strip, "tabs")
+        ui_id(strip.hairlines(theme::Sides::BOTTOM, theme::LINE, window), "tabs")
     }
 }
 
@@ -394,7 +401,14 @@ impl RootView {
             .font(fonts::ui_font(400))
             .text_size(UiZoom::px(cx, UI_TEXT_SIZE))
             .child(ui_id(div().w(px(RAIL_WIDTH)).h_full().flex_none(), "rail"))
-            .child(div().w(px(theme::HAIRLINE)).h_full().flex_none().bg(theme::LINE));
+            .child(
+                div()
+                    .relative()
+                    .w(px(theme::HAIRLINE))
+                    .h_full()
+                    .flex_none()
+                    .child(theme::right_hairline(window)),
+            );
         let slide = self.panel_slide_now(cx);
         let mut closing = None;
         if self.panel_shown() || slide.is_some() {
@@ -421,7 +435,7 @@ impl RootView {
                     .w_full()
                     .py(px(TERM_PADDING_Y))
                     .px(px(TERM_PADDING_X))
-                    .children(self.zoom_pill(cx)),
+                    .children(self.zoom_pill(window, cx)),
                 "term",
             ));
         row = row.child(work).children(closing);
@@ -495,7 +509,7 @@ impl RootView {
             .w_full()
             .flex()
             .flex_col()
-            .child(self.connected_term(s, banner, cx));
+            .child(self.connected_term(s, banner, window, cx));
         let work = div()
             .flex_1()
             .min_w_0()

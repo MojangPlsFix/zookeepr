@@ -517,6 +517,35 @@ ui-test *args:
     echo "--- suite: ${elapsed} s (budget ${budget} s on Linux)"
     exit "$status"
 
+# Frame times of the terminal, the panel and the tab strip on a software renderer (M5.U2), release build: llvmpipe
+# (lavapipe) on Linux, WARP (`GPUI_DEVICE_ID` 008c through wgpu's D3D12) on Windows. Prints the docs/perf.md table.
+# gpui_renderer_wgpu 0.3.0 asks wgpu for Vulkan and GL only, so WARP (a D3D12 adapter) is never listed: on Windows the
+# run builds against a throwaway copy with D3D12 added (as `just perf`'s WARP app; nothing is vendored) and puts
+# Cargo.lock back afterwards.
+[group('ui')]
+ui-frames:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    {{ UI_PREAMBLE }}
+    if [[ ${OS:-} == Windows_NT ]]; then
+        export GPUI_DEVICE_ID=008c ZOOKEEPR_TEST_UI_ADAPTER='Basic Render' ZOOKEEPR_TEST_BIN_DIR=$(cygpath -w "$PWD/target/debug")
+        src=$(ls -d "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/gpui_renderer_wgpu-0.3.0 | head -n1)
+        warp=$(dirname "$PWD")/zk-warp-wgpu
+        rm -rf "$warp" && cp -r "$src" "$warp"
+        sed -i 's/backends: wgpu::Backends::VULKAN | wgpu::Backends::GL,/backends: wgpu::Backends::VULKAN | wgpu::Backends::GL | wgpu::Backends::DX12,/' "$warp/src/wgpu_context.rs"
+        grep -q 'Backends::GL | wgpu::Backends::DX12' "$warp/src/wgpu_context.rs" || { echo "ui-frames: the wgpu instance line moved" >&2; exit 1; }
+        trap 'git checkout -q -- Cargo.lock; rm -rf "$warp"' EXIT
+        ZOOKEEPR_TEST_UI_BACKEND=gpu-headless cargo test --release -p zookeepr-app --features ui-test --test ui \
+            --config "patch.crates-io.gpui_renderer_wgpu.path='$(cygpath -m "$warp")'" \
+            -- --ignored --exact frames::ui_frames --nocapture
+        exit
+    else
+        icd=$(ls /usr/share/vulkan/icd.d/lvp_icd.*.json 2>/dev/null | head -n1)
+        [[ -n $icd ]] || { echo "lavapipe ICD not found: install mesa-vulkan-drivers" >&2; exit 1; }
+        export VK_DRIVER_FILES=$icd ZOOKEEPR_TEST_UI_ADAPTER='llvmpipe,(vulkan)' ZOOKEEPR_TEST_BIN_DIR=$PWD/target/debug
+    fi
+    ZOOKEEPR_TEST_UI_BACKEND=gpu-headless "${ui_cargo[@]}" --release -- --ignored --exact frames::ui_frames --nocapture
+
 # Render UI scenarios (default: all) at every fixture scale to target/ui-shots/<platform>/ without asserting.
 [group('ui')]
 ui-shots *scenarios:

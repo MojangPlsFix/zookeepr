@@ -16,6 +16,7 @@ use zookeepr_proto::skill::{SkillState, SkillTarget};
 use crate::icons::Icon;
 use crate::ui::motion::{OverlaySlide, Slides};
 use crate::ui::scrollbar::scrollbar;
+use crate::ui::theme::Hairlines as _;
 use crate::ui::{
     fonts::{mono_font, ui_font},
     icons::icon,
@@ -177,7 +178,7 @@ impl SkillsView {
         )
     }
 
-    fn action(&self, env: &str, row: &Row, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn action(&self, env: &str, row: &Row, window: &Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let Some(action) = row.action() else {
             return div().w(px(ACTION_WIDTH)).flex_none().into_any_element();
         };
@@ -190,26 +191,26 @@ impl SkillsView {
         ui_id(
             div()
                 .id(SharedString::from(id.clone()))
+                .relative()
                 .w(px(ACTION_WIDTH))
                 .h(px(ACTION_HEIGHT))
                 .flex_none()
                 .flex()
                 .items_center()
                 .justify_center()
-                .border(px(theme::HAIRLINE))
-                .border_color(if focused { theme::FG_STRONG } else { theme::LINE_STRONG })
                 .rounded(px(theme::RADIUS_MAX))
                 .text_color(if focused { theme::FG_STRONG } else { theme::FG })
                 .when(row.busy, |d| d.text_color(theme::MUTED))
                 .hover(|s| s.bg(theme::FILL_HOVER))
                 .child(action.label())
+                .hairline_frame(if focused { theme::FG_STRONG } else { theme::LINE_STRONG }, window)
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.click(&stop, cx))),
             id,
         )
         .into_any_element()
     }
 
-    fn row(&self, env: &str, home: &str, row: &Row, cx: &mut Context<Self>) -> impl IntoElement {
+    fn row(&self, env: &str, home: &str, row: &Row, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let key = target_key(row.target);
         // A row without an action is itself the stop.
         let stop = Stop::Row {
@@ -260,7 +261,7 @@ impl SkillsView {
                 .child(Self::icons(row.target))
                 .child(names)
                 .child(Self::status(env, row))
-                .child(self.action(env, row, cx))
+                .child(self.action(env, row, window, cx))
                 .when(cursor, |d| {
                     d.child(
                         div()
@@ -268,7 +269,7 @@ impl SkillsView {
                             .top_0()
                             .left_0()
                             .size_full()
-                            .border(px(theme::FOCUS_OUTLINE))
+                            .border(theme::hairline(window))
                             .border_color(theme::MUTED),
                     )
                 })
@@ -281,7 +282,7 @@ impl SkillsView {
     }
 
     /// The line of a section that has no rows: loading, failed, starting, or the stopped distro's start line.
-    fn line(&self, section: &Section, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn line(&self, section: &Section, window: &Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let env = &section.env;
         match &section.body {
             Body::Rows(_) => div().into_any_element(),
@@ -310,7 +311,7 @@ impl SkillsView {
                                     .top_0()
                                     .left_0()
                                     .size_full()
-                                    .border(px(theme::FOCUS_OUTLINE))
+                                    .border(theme::hairline(window))
                                     .border_color(theme::MUTED),
                             )
                         })
@@ -336,13 +337,16 @@ impl SkillsView {
         .into_any_element()
     }
 
-    fn section(&self, section: &Section, cx: &mut Context<Self>) -> impl IntoElement {
+    fn section(&self, section: &Section, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rows: Vec<gpui::AnyElement> = match &section.body {
             Body::Rows(rows) => rows
                 .iter()
-                .map(|row| self.row(&section.env, &section.home, row, cx).into_any_element())
+                .map(|row| {
+                    self.row(&section.env, &section.home, row, window, cx)
+                        .into_any_element()
+                })
                 .collect(),
-            _ => vec![self.line(section, cx)],
+            _ => vec![self.line(section, window, cx)],
         };
         div()
             .flex()
@@ -402,7 +406,7 @@ impl Render for SkillsView {
             .page
             .sections()
             .iter()
-            .map(|s| self.section(s, cx).into_any_element())
+            .map(|s| self.section(s, window, cx).into_any_element())
             .collect();
         let room = f32::from(window.viewport_size().height) - TOP - BOTTOM_MARGIN - CHROME_HEIGHT;
         let body = div()
@@ -421,8 +425,6 @@ impl Render for SkillsView {
             .w(px(WIDTH))
             .p(px(PADDING))
             .bg(theme::BG)
-            .border(px(theme::HAIRLINE))
-            .border_color(theme::LINE_STRONG)
             .rounded(px(theme::RADIUS_MAX))
             .font(ui_font(400))
             .text_size(px(BODY_SIZE))
@@ -433,7 +435,8 @@ impl Render for SkillsView {
             .child(close)
             .child(about)
             .child(body)
-            .child(scrollbar("skills.scrollbar", &self.scroll));
+            .child(scrollbar("skills.scrollbar", &self.scroll))
+            .hairline_frame(theme::LINE_STRONG, window);
         let modal = self.slides.place(modal, cx);
         div()
             .absolute()

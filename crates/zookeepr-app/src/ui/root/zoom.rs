@@ -5,9 +5,10 @@
 
 use std::time::Duration;
 
-use gpui::{AnyElement, Context, IntoElement as _, ParentElement as _, Styled as _, Task, div, px};
+use gpui::{AnyElement, Context, IntoElement as _, ParentElement as _, Styled as _, Task, Window, div, px};
 
 use super::{RootView, UiZoom};
+use crate::ui::theme::Hairlines as _;
 use crate::ui::{
     fonts::ui_font,
     motion::{Slide, open_offset},
@@ -48,7 +49,7 @@ impl RootView {
     }
 
     /// The pill (`term.zoom_pill`) as a child of the terminal area, while it shows.
-    pub(super) fn zoom_pill(&self, cx: &Context<Self>) -> Option<AnyElement> {
+    pub(super) fn zoom_pill(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
         let pill = self.zoom_pill.as_ref()?;
         let top = PILL_TOP - open_offset(pill.slide.as_ref(), cx);
         Some(
@@ -61,17 +62,17 @@ impl RootView {
                 .justify_center()
                 .child(ui_id(
                     div()
+                        .relative()
                         .px(px(PILL_PADDING_X))
                         .py(px(PILL_PADDING_Y))
                         .bg(theme::BG)
-                        .border_1()
-                        .border_color(theme::LINE_STRONG)
                         .rounded(px(theme::RADIUS_MAX))
                         .whitespace_nowrap()
                         .font(ui_font(400))
                         .text_size(UiZoom::px(cx, TITLE_SIZE))
                         .text_color(theme::FG)
-                        .child(pill_text(pill.step)),
+                        .child(pill_text(pill.step))
+                        .hairline_frame(theme::LINE_STRONG, window),
                     "term.zoom_pill",
                 ))
                 .into_any_element(),

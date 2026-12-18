@@ -4,7 +4,7 @@
 //! The values equal `docs/ui/ui-spec.toml` (`[colors]`, `[colors.ansi]`, `[status]`, `[metrics]`) and
 //! `docs/mockups/shared/tokens.css`; the unit tests parse the spec and compare.
 
-use gpui::{Background, Div, Fill, Hsla, Rgba, Styled as _, div, px};
+use gpui::{Background, Div, Fill, Hsla, ParentElement, Pixels, Rgba, Styled, Window, div, px};
 
 use crate::icons::Icon;
 
@@ -96,11 +96,11 @@ pub const DISCONNECTED_DIM_OPACITY: f32 = 0.60;
 
 // Metrics that belong to the look rather than to one view (logical px at scale 1).
 
-/// D27 "1 px hairlines"; edges snap to `round(scale)` device px (AC-TOK-07).
+/// D27 "1 px hairlines"; edges snap to `round(scale)` device px (AC-TOK-07): draw them [`hairline`] wide.
 pub const HAIRLINE: f32 = 1.0;
 /// R12: no radius beyond 2 px.
 pub const RADIUS_MAX: f32 = 2.0;
-/// R3: the keyboard cursor / focus ring is a 1 px inset outline.
+/// R3: the keyboard cursor / focus ring is a 1 px inset outline, drawn [`hairline`] wide.
 pub const FOCUS_OUTLINE: f32 = 1.0;
 /// R5: the caret is a 1 px bar.
 pub const CARET_WIDTH: f32 = 1.0;
@@ -139,15 +139,121 @@ impl RowState {
     }
 }
 
+/// The width of every 1 px stroke in `window` (hairlines, focus rings, control edges): `round(scale)` whole device
+/// px (AC-TOK-07, `metrics.hairline_snap`).
+pub fn hairline(window: &Window) -> Pixels {
+    px(crate::vm::metrics::hairline(window.scale_factor()))
+}
+
+/// The sides of a box that carry a hairline ([`edge_lines`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Sides {
+    pub top: bool,
+    pub right: bool,
+    pub bottom: bool,
+    pub left: bool,
+}
+
+impl Sides {
+    pub const ALL: Sides = Sides {
+        top: true,
+        right: true,
+        bottom: true,
+        left: true,
+    };
+    pub const TOP: Sides = Sides {
+        top: true,
+        right: false,
+        bottom: false,
+        left: false,
+    };
+    pub const RIGHT: Sides = Sides {
+        top: false,
+        right: true,
+        bottom: false,
+        left: false,
+    };
+    pub const BOTTOM: Sides = Sides {
+        top: false,
+        right: false,
+        bottom: true,
+        left: false,
+    };
+}
+
+/// The hairlines of an in-flow box (a panel, the strip, a field, a dialog): its 1 px border on `sides` stays in the
+/// layout, uncoloured, and [`edge_lines`] draws the strokes over it, so a 2 px stroke at 150 % takes no room from the
+/// content and the layout is the same at every scale (AC-A11Y-10, AC-TOK-07). Call it after the box's last child: a
+/// child painted after the lines would cover their inner part. Rings and lines that are overlays already (absolute
+/// boxes) take [`hairline`] as their own border width instead.
+pub trait Hairlines: Styled + ParentElement + Sized {
+    fn hairlines(self, sides: Sides, color: Color, window: &Window) -> Self {
+        let mut el = self;
+        if sides.top {
+            el = el.border_t(px(HAIRLINE));
+        }
+        if sides.right {
+            el = el.border_r(px(HAIRLINE));
+        }
+        if sides.bottom {
+            el = el.border_b(px(HAIRLINE));
+        }
+        if sides.left {
+            el = el.border_l(px(HAIRLINE));
+        }
+        el.child(edge_lines(sides, color, window))
+    }
+
+    /// [`Hairlines::hairlines`] on all four sides of a box with [`RADIUS_MAX`] corners (dialogs, buttons, tooltips).
+    fn hairline_frame(self, color: Color, window: &Window) -> Self {
+        self.border(px(HAIRLINE))
+            .child(edge_lines(Sides::ALL, color, window).rounded(px(RADIUS_MAX)))
+    }
+}
+
+impl<E: Styled + ParentElement> Hairlines for E {}
+
+/// The strokes of [`Hairlines`]: an overlay of the `relative` parent on `sides`, [`hairline`] wide from the parent's
+/// outer edge inward (the parent's 1 px border on those sides is outside its padding box, where an absolute child
+/// starts).
+pub fn edge_lines(sides: Sides, color: Color, window: &Window) -> Div {
+    let width = hairline(window);
+    let inset = |on: bool| if on { px(-HAIRLINE) } else { px(0.0) };
+    let stroke = |on: bool| if on { width } else { px(0.0) };
+    div()
+        .absolute()
+        .top(inset(sides.top))
+        .right(inset(sides.right))
+        .bottom(inset(sides.bottom))
+        .left(inset(sides.left))
+        .border_t(stroke(sides.top))
+        .border_r(stroke(sides.right))
+        .border_b(stroke(sides.bottom))
+        .border_l(stroke(sides.left))
+        .border_color(color)
+}
+
+/// A vertical hairline along the right edge of its `relative` parent, [`hairline`] wide: a 1 px layout slot keeps
+/// its place, and the line covers whole device px whatever the slot's fractional position.
+pub fn right_hairline(window: &Window) -> Div {
+    div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .right_0()
+        .w(hairline(window))
+        .bg(LINE)
+}
+
 /// The R3 keyboard ring of a focused icon button, tab or row: a [`FOCUS_OUTLINE`] px inset `muted` outline over
 /// its (`relative`) parent, the one focus treatment (AC-A11Y-04, AC-A11Y-05).
-pub fn focus_ring() -> Div {
+pub fn focus_ring(window: &Window) -> Div {
     div()
         .absolute()
         .top_0()
         .left_0()
         .size_full()
-        .border(px(FOCUS_OUTLINE))
+        .border(hairline(window))
         .border_color(MUTED)
 }
 
