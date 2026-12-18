@@ -371,9 +371,17 @@ impl AppConfig {
         keymap
     }
 
-    /// Every registered distro (`docker-desktop*` removed, hidden ones included) with its state at start.
+    /// Every registered distro (`docker-desktop*` removed, hidden ones included) with its state at start, or as a
+    /// later running-state query found it ([`AppConfig::set_distro_state`]).
     pub fn distros(&self) -> &[Distro] {
         &self.distros
+    }
+
+    /// Records that distro `name` was found in `state` (its bridge ended and it no longer runs).
+    pub fn set_distro_state(&mut self, name: &str, state: crate::vm::rail::EnvState) {
+        if let Some(d) = self.distros.iter_mut().find(|d| d.name == name) {
+            d.state = state;
+        }
     }
 
     /// `[environments] hidden`: environment ids (`wsl:Arch`).
