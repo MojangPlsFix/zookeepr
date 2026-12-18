@@ -866,7 +866,9 @@ perf *args:
         exe=$(cargo test --release --locked -p zookeepr-testkit --test perf_m1 --no-run --message-format=json \
             | sed -n 's/.*"executable":"\([^"]*\)".*/\1/p' | tail -n1)
         [[ -n $exe ]] || { echo "perf: cargo reported no perf_m1 test binary" >&2; exit 1; }
-        ZOOKEEPR_TEST_BIN_DIR=$(cygpath -w "$PWD/$out") PATH="$PWD/target/release:$PATH" \
+        # Started from Git bash (`just perf-budget`), PWD arrives as `C:/…`, whose colon would split PATH.
+        root=$(cygpath -u "$PWD")
+        ZOOKEEPR_TEST_BIN_DIR=$(cygpath -w "$root/$out") PATH="$root/target/release:$PATH" \
             ZOOKEEPR_PERF_BUILD="release; x86_64-pc-windows-msvc, +crt-static; bundled ConPTY $CONPTY_VERSION" \
             "$(cygpath -u "${exe//\\\\/\\}")" --ignored --nocapture {{ args }}
     else
