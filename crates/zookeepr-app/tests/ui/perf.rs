@@ -157,6 +157,46 @@ fn perf_focused_idle_only_the_minute_tick_repaints() {
     );
 }
 
+/// AC-BUD-02 (the release run counts a focused idle window's wakeups; on llvmpipe one frame wakes every rasterizer
+/// thread): a minute tick that moves no drawn age draws nothing. Past 3 h every age in c3-main reads in hours, so
+/// of the next 60 ticks only those where an agent's hour turns draw: once for each of WSL · Ubuntu's 5 agents
+/// (their statuses changed at different minutes).
+#[test]
+fn perf_focused_minute_tick_draws_only_when_an_age_moves() {
+    use crate::harness::Backend;
+
+    case(
+        "perf_focused_minute_tick_draws_only_when_an_age_moves",
+        None,
+        "c3-main",
+        "perf",
+        || {
+            let mut d = Scenario::new("c3-main").backend(Backend::NoGpu).open();
+            crate::stat::focus(&mut d);
+            d.advance(Duration::from_secs(30));
+            d.app_draws();
+            let now = |d: &mut crate::harness::render::Driver| d.cx.update(|cx| cx.background_executor().now());
+            let (mut draws, mut fires) = (Vec::new(), vec![now(&mut d)]);
+            while draws.len() < 4 * 60 && d.advance_to_next_timer() {
+                draws.push(d.app_draws());
+                fires.push(now(&mut d));
+            }
+            assert_eq!(draws.len(), 4 * 60, "the minute tick runs while focused");
+            let gaps: Vec<Duration> = fires[1..].windows(2).map(|w| w[1] - w[0]).collect();
+            assert!(
+                gaps.iter().all(|&g| g == Duration::from_secs(60)),
+                "only the minute tick fires: {gaps:?}"
+            );
+            assert!(
+                draws[..3].iter().all(|&n| n == 1),
+                "minute ages move each tick: {draws:?}"
+            );
+            let last_hour: Vec<usize> = draws[3 * 60..].iter().copied().filter(|&n| n > 0).collect();
+            assert_eq!(last_hour, [1; 5], "one frame per agent whose hour turns: {draws:?}");
+        },
+    );
+}
+
 /// AC-PERF-08 (`s-hover-row`): pointer moves inside one tree row repaint nothing; crossing into the next row
 /// repaints once. A repaint is a notification of the tree view (or the root), which is what makes GPUI redraw.
 #[test]
