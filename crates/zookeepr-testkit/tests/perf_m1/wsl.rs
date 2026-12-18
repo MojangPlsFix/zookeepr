@@ -13,6 +13,7 @@ use std::time::Instant;
 use serde_json::json;
 use zookeepr_testkit::{Instance, Must, PATIENCE, TestApp, TestHome, bin_dir, emit, sys_windows, wait_for};
 
+use super::timers::{Allowed, Timers, look_script, parse_looks, timer_row};
 use super::windows::{CAT_LIMIT, GPUI_WINDOW, bridges_of, launch_app, mb, memory, sample, show_memory, stop_app};
 use super::*;
 
@@ -140,36 +141,11 @@ impl Distro {
             .collect()
     }
 
-    /// AC-BUD-01 for in-distro processes: per pid of `pids`, the threads caught in a timed wait over 10 samples
-    /// 100 ms apart (`/proc/<pid>/task/*/syscall`, see `budget::wait_of`) and how many threads it has.
-    fn timed(&self, pids: &[u32]) -> Vec<(Vec<String>, usize)> {
-        let list: Vec<String> = pids.iter().map(u32::to_string).collect();
-        let script = format!(
-            "for i in 1 2 3 4 5 6 7 8 9 10; do for p in {}; do for t in /proc/$p/task/*; do \
-             printf '%s %s\\t%s\\t%s\\n' \"$i\" \"$p\" \"$(cat $t/comm)\" \"$(cat $t/syscall)\"; done; done; \
-             sleep 0.1; done",
-            list.join(" ")
-        );
-        let out = self.sh(&script, None);
-        pids.iter()
-            .map(|pid| {
-                let mut samples: Vec<Vec<(String, String)>> = vec![Vec::new(); 10];
-                for line in out.lines() {
-                    let f: Vec<&str> = line.splitn(3, '\t').collect();
-                    let Some((i, p)) = f.first().and_then(|h| h.split_once(' ')) else {
-                        continue;
-                    };
-                    let (Ok(i), Some(name), Some(call)) = (i.parse::<usize>(), f.get(1), f.get(2)) else {
-                        continue;
-                    };
-                    if p == pid.to_string() && (1..=10).contains(&i) {
-                        samples[i - 1].push(((*name).to_owned(), (*call).to_owned()));
-                    }
-                }
-                let threads = samples.iter().map(Vec::len).max().unwrap_or(0);
-                (super::budget::timed_threads(&samples), threads)
-            })
-            .collect()
+    /// AC-BUD-01 for in-distro processes: per pid of `pids`, its timed waits and armed timerfds over 10 looks
+    /// 100 ms apart (`timers::look_script`).
+    fn timers(&self, pids: &[u32]) -> Vec<Timers> {
+        let out = self.sh(&look_script(pids, 10), None);
+        parse_looks(&out, pids, 10).iter().map(|l| Timers::of(l)).collect()
     }
 
     /// The one in-distro process of `role`.
@@ -384,12 +360,12 @@ fn idle(k: &Knobs, distro: &Distro) -> Vec<Row> {
         "In-distro `core connect`",
         "In-distro `core keepalive`",
     ];
-    for (label, (timed, threads)) in labels.into_iter().zip(distro.timed(&pids)) {
-        rows.push(super::budget::timed_row(
+    for (label, timers) in labels.into_iter().zip(distro.timers(&pids)) {
+        rows.push(timer_row(
             label,
-            &timed,
-            threads,
-            "WSL environment, 4 quiet terminals; `/proc/<pid>/task/*/syscall` through `wsl.exe`, 10 samples 100 ms apart after the idle windows",
+            &timers,
+            Allowed::Nothing,
+            "WSL environment, 4 quiet terminals; `/proc/<pid>/task/*/syscall` of every thread and `/proc/<pid>/fdinfo` of every timerfd through `wsl.exe`, 10 looks 100 ms apart after the idle windows",
         ));
     }
     for (role, metric, limit) in [

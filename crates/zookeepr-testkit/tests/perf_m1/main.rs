@@ -13,6 +13,7 @@ mod budget_rows;
 mod linux;
 #[cfg(target_os = "linux")]
 mod linux_budget;
+mod timers;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]

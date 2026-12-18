@@ -403,8 +403,11 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
   nothing covers fails as "not measured"), and the file is committed with each release. `docs/perf.md` keeps the
   methods and the M1.X2 blocks `just perf` writes. "No app-owned timers" (AC-BUD-01) on the release processes is
   read from outside: a thread blocked in a system call with a deadline (a timed futex, `epoll_wait`/`poll` with a
-  timeout, a sleep) holds an armed timer (`/proc/<pid>/task/*/syscall`, Linux and the WSL distro); the app's own
-  timer counters stay the UI suite's fake-time tests, which the recipe runs first.
+  timeout, a sleep) holds an armed timer (`/proc/<pid>/task/*/syscall`, Linux and the WSL distro), and so does an
+  armed `timerfd` (`it_value` non-zero in `/proc/<pid>/fdinfo/<fd>`; 2026-12-18 amendment: calloop and `polling`,
+  GPUI's timer thread among them, put deadlines on a timerfd and wait in `epoll_wait` without a timeout). A focused
+  window may hold the Agents minute tick (M5.U2), one one-shot deadline at most 60 s away; everything else reads 0.
+  The app's own timer counters stay the UI suite's fake-time tests, which the recipe runs first.
 
 ## Scope review (user, 2026-12-14)
 

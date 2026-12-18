@@ -13,35 +13,51 @@ use zookeepr_testkit::{BlockHandle, Instance, Must, PATIENCE, TestApp, TestHome,
 
 use super::budget::{
     MemRun, binary_rows, cli_rows, common_pending, focus_scene, fps_row, frame_rates, last_activation, memory_rows,
-    redraw_ui_json, seed_usage, timed_row, timed_threads, unfocused_rows,
+    redraw_ui_json, seed_usage, unfocused_rows,
 };
 use super::linux::{bridges_of, holds_open, launch_app, launch_app_without, memory, stop_app, switches};
+use super::timers::{Allowed, Look, Timers, timer_row, watched_link};
 use super::*;
 
 // ---- armed timers ------------------------------------------------------------------------------------------------
 
-/// `(thread name, syscall line)` of every thread of `pid`.
-fn thread_waits(pid: u32) -> Vec<(String, String)> {
+/// One [`Look`] at `pid`: every thread's `syscall` line, and the fdinfo of each timerfd and epoll instance it holds.
+fn look(pid: u32) -> Look {
     let tasks = fs::read_dir(format!("/proc/{pid}/task")).must(format!("list /proc/{pid}/task"));
-    tasks
+    let threads = tasks
         .flatten()
         .filter_map(|t| {
             let name = fs::read_to_string(t.path().join("comm")).ok()?;
             let line = fs::read_to_string(t.path().join("syscall")).ok()?;
             Some((name.trim().to_owned(), line.trim().to_owned()))
         })
-        .collect()
+        .collect();
+    let fds = fs::read_dir(format!("/proc/{pid}/fd"))
+        .must(format!("list /proc/{pid}/fd"))
+        .flatten()
+        .filter_map(|f| {
+            let link = fs::read_link(f.path()).ok()?;
+            if !watched_link(&link.to_string_lossy()) {
+                return None;
+            }
+            let fd: u64 = f.file_name().to_str()?.parse().ok()?;
+            Some((fd, fs::read_to_string(format!("/proc/{pid}/fdinfo/{fd}")).ok()?))
+        })
+        .collect();
+    Look { threads, fds }
 }
 
-/// AC-BUD-01's "once every event-coalescing deadline has drained": waits until no thread of `pids` has sat in a timed
-/// wait for 2 s, at most 6 min (the daemon's longest coalescing deadline, the `usage.json` save debounce, is 5 min).
-/// Returns the seconds it waited.
-pub(super) fn quiesce(pids: &[u32]) -> f64 {
+/// AC-BUD-01's "once every event-coalescing deadline has drained": waits until each of `procs` has held no more than
+/// it may (no timed wait, no armed timerfd but the focused window's minute tick) for 2 s, at most 6 min (the
+/// daemon's longest coalescing deadline, the `usage.json` save debounce, is 5 min). Returns the seconds it waited.
+pub(super) fn quiesce(procs: &[(u32, Allowed)]) -> f64 {
     let start = Instant::now();
     let mut quiet_since = Instant::now();
     while start.elapsed() < Duration::from_secs(360) {
-        let samples: Vec<Vec<(String, String)>> = pids.iter().map(|&p| thread_waits(p)).collect();
-        if !timed_threads(&samples).is_empty() {
+        if procs
+            .iter()
+            .any(|&(pid, allowed)| !Timers::of(&[look(pid)]).within(allowed))
+        {
             quiet_since = Instant::now();
         } else if quiet_since.elapsed() >= Duration::from_secs(2) {
             break;
@@ -51,26 +67,28 @@ pub(super) fn quiesce(pids: &[u32]) -> f64 {
     start.elapsed().as_secs_f64()
 }
 
-/// AC-BUD-01 on the release processes: 10 samples 100 ms apart of where each thread of each `(label, pid)` waits; a
-/// thread blocked with a deadline (a timed futex, `epoll_wait` with a timeout, a sleep) holds an armed timer.
-pub(super) fn timed_rows(procs: &[(&str, u32)], scene: &str) -> Vec<Row> {
-    let mut samples = vec![Vec::new(); procs.len()];
+/// AC-BUD-01 on the release processes: 10 looks 100 ms apart at each `(label, pid, allowed)`
+/// (`timers::Timers`: timed waits and armed timerfds).
+pub(super) fn timed_rows(procs: &[(&str, u32, Allowed)], scene: &str) -> Vec<Row> {
+    let mut looks = vec![Vec::new(); procs.len()];
     for _ in 0..10 {
-        for (i, &(_, pid)) in procs.iter().enumerate() {
-            samples[i].push(thread_waits(pid));
+        for (i, &(_, pid, _)) in procs.iter().enumerate() {
+            looks[i].push(look(pid));
         }
         window(Duration::from_millis(100));
     }
     procs
         .iter()
-        .zip(samples)
-        .map(|(&(label, _), s)| {
-            let threads = s.iter().map(Vec::len).max().unwrap_or(0);
-            timed_row(
+        .zip(looks)
+        .map(|(&(label, _, allowed), l)| {
+            timer_row(
                 label,
-                &timed_threads(&s),
-                threads,
-                &format!("`/proc/<pid>/task/*/syscall` of every thread, 10 samples 100 ms apart after the idle windows; {scene}"),
+                &Timers::of(&l),
+                allowed,
+                &format!(
+                    "`/proc/<pid>/task/*/syscall` of every thread and `/proc/<pid>/fdinfo` of every timerfd, 10 looks \
+                     100 ms apart after the idle windows; {scene}"
+                ),
             )
         })
         .collect()
@@ -258,7 +276,7 @@ fn unfocused_usage(k: &Knobs) -> Vec<Row> {
 
     window(k.settle);
     let pids = [daemon, bridge, pid];
-    let drained = quiesce(&pids);
+    let drained = quiesce(&pids.map(|p| (p, Allowed::Nothing)));
     settle_quiet(&pids, |ps| ps.iter().map(|&p| switches(p)).collect());
     let mut rates = vec![Vec::new(); pids.len()];
     for _ in 0..IDLE_WINDOWS {
@@ -271,14 +289,11 @@ fn unfocused_usage(k: &Knobs) -> Vec<Row> {
     let focus = last_activation(&inst);
     let mut rows = timed_rows(
         &[
-            ("Daemon", daemon),
-            ("Bridge `core connect`", bridge),
-            ("App, unfocused, usage readings (AC-BUD-03)", pid),
+            ("Daemon", daemon, Allowed::Nothing),
+            ("Bridge `core connect`", bridge, Allowed::Nothing),
+            ("App, unfocused, usage readings (AC-BUD-03)", pid, Allowed::Nothing),
         ],
-        &format!(
-            "{}; timed waits drained {drained:.0} s after the settle",
-            focus_scene(focus)
-        ),
+        &format!("{}; timers drained {drained:.0} s after the settle", focus_scene(focus)),
     );
     stop_app(&thief, other);
     stop_app(&inst, child);

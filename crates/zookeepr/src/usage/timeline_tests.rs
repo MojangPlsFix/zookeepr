@@ -259,7 +259,11 @@ impl Rig {
             assert_ne!(pair[0], pair[1], "a usage.changed without a change");
         }
         let held = serde_json::to_value(self.usage.readings()).unwrap();
-        assert_eq!(changed.last(), Some(&&held), "the last usage.changed carries the readings held");
+        assert_eq!(
+            changed.last(),
+            Some(&&held),
+            "the last usage.changed carries the readings held"
+        );
     }
 
     fn providers_read(&self) -> Vec<Provider> {

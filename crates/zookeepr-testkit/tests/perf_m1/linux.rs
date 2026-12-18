@@ -11,6 +11,7 @@ use zookeepr_testkit::{
     BlockHandle, Instance, Must, PATIENCE, TestApp, TestHome, bin_dir, emit, procs, sh_quote, wait_for,
 };
 
+use super::timers::Allowed;
 use super::*;
 
 const BEGIN: &str = "<!-- perf:linux:begin (written by `just perf`; edit outside the markers) -->";
@@ -394,7 +395,17 @@ fn app_rows(k: &Knobs) -> Vec<Row> {
     });
 
     window(k.settle);
-    let drained = super::linux_budget::quiesce(&[daemon, bridge, pid]);
+    // A focused window keeps the Agents minute tick (M5.U2); anything else holds no timer.
+    let app_allowed = |focus: Option<bool>| {
+        if focus == Some(true) {
+            Allowed::MinuteTick
+        } else {
+            Allowed::Nothing
+        }
+    };
+    let allowed = app_allowed(super::budget::last_activation(&inst));
+    let drained =
+        super::linux_budget::quiesce(&[(daemon, Allowed::Nothing), (bridge, Allowed::Nothing), (pid, allowed)]);
     settle_quiet(&[daemon, bridge, pid], |ps| ps.iter().map(|&p| switches(p)).collect());
     let pids = [daemon, bridge, pid];
     let mut rates = vec![Vec::new(); pids.len()];
@@ -407,9 +418,19 @@ fn app_rows(k: &Knobs) -> Vec<Row> {
         }
     }
     let app_mem = memory(pid);
+    let focus = super::budget::last_activation(&inst);
+    let scene = match focus {
+        Some(true) => "window focused as the compositor left it (its last activation record: active=true)",
+        Some(false) => "window unfocused as the compositor left it (its last activation record: active=false)",
+        None => "no activation record: the window was never focused or unfocused",
+    };
     let timed = super::linux_budget::timed_rows(
-        &[("Daemon", daemon), ("Bridge `core connect`", bridge), ("App", pid)],
-        &format!("window focus as the compositor left it; timed waits drained {drained:.0} s after the settle"),
+        &[
+            ("Daemon", daemon, Allowed::Nothing),
+            ("Bridge `core connect`", bridge, Allowed::Nothing),
+            ("App", pid, app_allowed(focus)),
+        ],
+        &format!("{scene}; timers drained {drained:.0} s after the settle"),
     );
     stop_app(&inst, child);
 
@@ -423,7 +444,7 @@ fn app_rows(k: &Knobs) -> Vec<Row> {
         &[("Daemon", 0.1), ("Bridge `core connect`", 0.1), ("App", 1.0)],
         &rates,
         k,
-        "voluntary + involuntary context switches over every thread; window focus as the compositor left it",
+        &format!("voluntary + involuntary context switches over every thread; {scene}"),
     ));
     rows.push(row(
         "App private memory, window open, 4 quiet terminals",
