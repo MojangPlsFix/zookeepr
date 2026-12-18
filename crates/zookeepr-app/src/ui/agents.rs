@@ -31,7 +31,7 @@ use crate::{
     vm::{
         a11y::{Rove, rove_to, roving_stop},
         agents::{
-            AgentRow, Cursor, Session, agent_rows, agents, attention, cursor_rows, cursor_step, first_idle,
+            AgentRow, Cursor, Session, agent_rows, agents, ages_move, attention, cursor_rows, cursor_step, first_idle,
             folded_count, idle_label, more_label,
         },
         metrics::ZoomStep,
@@ -121,9 +121,10 @@ impl PanelAgents {
         self.tick(now_ms, cx);
     }
 
-    /// The minute tick: ages move on.
+    /// The minute tick: ages move on. A tick that changes no drawn age redraws nothing (AC-BUD-02: a frame costs
+    /// every rasterizer thread a wakeup on llvmpipe).
     pub fn tick(&mut self, now_ms: u64, cx: &mut Context<Self>) {
-        if self.now_ms / 60_000 != now_ms / 60_000 {
+        if ages_move(&self.sessions, self.now_ms, now_ms) {
             cx.notify();
         }
         self.now_ms = now_ms;
