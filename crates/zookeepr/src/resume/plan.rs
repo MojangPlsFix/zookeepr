@@ -2,8 +2,10 @@
 //! in its last cwd (else its start cwd, else home); a command never runs again: a fresh login shell in its last cwd
 //! says so; an agent runs its harness's resume argv, built only from the harness table and the stored session id
 //! (never from a stored argv), in its start cwd; a Codex agent without a captured id runs `resume --last` in its
-//! worktree (D40), and at most one such guess per worktree runs at a time. Safe mode and `[resume] enabled =
-//! false` stop everything.
+//! worktree (D40), and at most one such guess per worktree runs at a time. A shell whose hand-typed agent ran with a
+//! known session ([`TerminalRec::typed_agent`]) is a login shell in its last cwd that then runs that harness's
+//! resume argv, queued like an agent; an unknown harness or an id that is not a canonical UUID leaves a plain shell.
+//! Safe mode and `[resume] enabled = false` stop everything.
 
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::{TermKind, TermState, TerminalRec};
@@ -34,6 +36,27 @@ pub enum Respawn {
         session: Option<String>,
         cwd: String,
     },
+    /// A login shell in `cwd` that then runs `harness`'s resume of `session`, the agent the user had typed into it.
+    Typed {
+        harness: Harness,
+        session: String,
+        cwd: String,
+    },
+}
+
+impl Respawn {
+    /// Whether it waits for an agent slot: an agent, in its own terminal or inside its shell.
+    pub fn is_agent(&self) -> bool {
+        matches!(self, Respawn::Agent { .. } | Respawn::Typed { .. })
+    }
+}
+
+/// The hand-typed agent `rec` comes back with: a harness of the table that has a session source, and a canonical
+/// session id; `None` otherwise.
+fn typed(rec: &TerminalRec) -> Option<(Harness, String)> {
+    let typed = rec.typed_agent.as_ref()?;
+    let harness = Harness::from_key(&typed.harness).filter(|h| h.session_source().is_some())?;
+    is_uuid(&typed.session_id).then(|| (harness, typed.session_id.clone()))
 }
 
 /// What a lost terminal does at start.
@@ -96,9 +119,13 @@ pub fn decide(rec: &TerminalRec, world: &dyn World) -> Decision {
     let last = rec.last_cwd.as_ref().map(|cwd| cwd.as_str());
     let start = Some(rec.start_cwd.as_str());
     Decision::Respawn(match &rec.kind {
-        TermKind::Shell => Respawn::Shell {
-            cwd: first_dir(world, &[last, start]),
-        },
+        TermKind::Shell => {
+            let cwd = first_dir(world, &[last, start]);
+            match typed(rec) {
+                Some((harness, session)) => Respawn::Typed { harness, session, cwd },
+                None => Respawn::Shell { cwd },
+            }
+        }
         TermKind::Command { argv } => Respawn::Command {
             cwd: first_dir(world, &[last, start]),
             command: argv.join(" "),
@@ -136,7 +163,7 @@ pub struct Plan {
     pub stops: Vec<(TerminalId, &'static str)>,
     /// Shells and commands, in record order.
     pub shells: Vec<TerminalId>,
-    /// Agents, most recently active first.
+    /// Agents, and shells with a hand-typed agent, most recently active first.
     pub agents: Vec<TerminalId>,
 }
 
@@ -224,7 +251,7 @@ pub fn plan(records: &[TerminalRec], gate: Gate, with_safe_mode: bool, world: &d
         };
         match decision {
             Decision::Stop(reason) => plan.stops.push((rec.id.clone(), reason)),
-            Decision::Respawn(Respawn::Agent { .. }) => agents.push(rec),
+            Decision::Respawn(respawn) if respawn.is_agent() => agents.push(rec),
             Decision::Respawn(_) => plan.shells.push(rec.id.clone()),
         }
     }

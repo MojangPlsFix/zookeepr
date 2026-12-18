@@ -1,6 +1,6 @@
 //! Auto-resume on Windows (M3.A8; D10, D41): the killed daemon's kill-on-close job ends the old terminal tree, so
-//! the next daemon's resume never runs beside a survivor (AC-RESUME-24). The fakes are `zk-fake-harness` copies;
-//! helpers come from `just e2e-build`.
+//! the next daemon's resume never runs beside a survivor (AC-RESUME-24), and a claude typed into PowerShell comes back
+//! inside it (AC-RESUME-27). The fakes are `zk-fake-harness` copies; helpers come from `just e2e-build`.
 #![cfg(all(feature = "test-hooks", windows))]
 
 use serde_json::Value;
@@ -59,4 +59,75 @@ fn no_duplicate_after_daemon_kill() {
     let new_start = procs::start_time(new).expect("the resumed claude.exe runs");
     assert!(procs::alive(new, new_start));
     assert_eq!(launches(&inst, &t).len(), 2, "exactly one resume");
+}
+
+/// Terminal `t`'s record in `workspace.json`.
+fn record(inst: &Instance, t: &str) -> Value {
+    inst.workspace_json().unwrap()["terminals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == t)
+        .cloned()
+        .unwrap()
+}
+
+fn running(inst: &Instance, t: &str) -> bool {
+    let list = inst.cli().args(["terminal", "list"]).run().assert_ok().clone();
+    list.as_array()
+        .unwrap()
+        .iter()
+        .any(|x| x["id"] == t && x["running"] == true)
+}
+
+#[test]
+fn hand_typed_claude_resumes_inside_pwsh() {
+    // AC-RESUME-27 on Windows: PowerShell runs the resume line (`& '…\claude.exe' '--resume' 'U'`).
+    const U: &str = "0150dfa9-cfda-469c-aca4-03b1d25b2a8f";
+    let inst = Instance::builder().fake_harnesses(&["claude"]).build();
+    inst.fake().plan(
+        "[default]\nscript = \"hold.zkfake\"\n[[launch]]\nharness = \"claude\"\nargv = []\nscript = \"typed.zkfake\"\n",
+    );
+    inst.fake().script("hold.zkfake", "print ready\nwait ctl\n");
+    inst.fake().script(
+        "typed.zkfake",
+        &format!("session report {U}\nemit 7501 state=working app=claude-code\nwait ctl\n"),
+    );
+    inst.start_daemon_direct();
+    let cwd = inst.path("src/w");
+    inst.add_folder(&cwd);
+    let cwd = cwd.to_string_lossy().into_owned();
+    let new = inst
+        .cli()
+        .args(["terminal", "new", "--cwd", &cwd])
+        .run()
+        .assert_ok()
+        .clone();
+    let t = new["id"].as_str().unwrap().to_owned();
+    let claude = inst.path("fakebin/claude.exe");
+    let typed_line = format!("& '{}'", claude.display());
+    inst.cli().args(["terminal", "send", &t, &typed_line]).run().assert_ok();
+    wait_for("the typed claude", PATIENCE, || launches(&inst, &t).first().cloned());
+    let typed = serde_json::json!({"harness": "claude", "session_id": U});
+    wait_for("the session on the record", PATIENCE, || {
+        (record(&inst, &t)["typed_agent"] == typed).then_some(())
+    });
+
+    inst.cli().args(["core", "restart"]).run().assert_ok();
+    let resumed = wait_for("the resume inside pwsh", PATIENCE, || {
+        launches(&inst, &t).get(1).cloned()
+    });
+    let args: Vec<String> = zookeepr_testkit::fake_harness::launch_argv(&resumed);
+    assert_eq!(
+        (resumed["name"].as_str(), args),
+        (Some("claude"), vec!["--resume".to_owned(), U.to_owned()])
+    );
+    assert_eq!(record(&inst, &t)["kind"]["type"], "shell");
+
+    // Quitting the agent returns to PowerShell, which forgets it.
+    inst.fake().ctl(resumed["pid"].as_u64().unwrap()).send("exit 0");
+    wait_for("the agent forgotten", PATIENCE, || {
+        record(&inst, &t).get("typed_agent").is_none().then_some(())
+    });
+    assert!(running(&inst, &t));
 }

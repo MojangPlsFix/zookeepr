@@ -469,3 +469,23 @@ fn launch_errors_map_to_wire_codes() {
             .contains("pi")
     );
 }
+
+#[test]
+fn typed_resume_is_the_table_argv_at_the_found_program_unwrapped() {
+    let unix = Target::Unix {
+        program: "/opt/bin/claude".to_owned(),
+        shell: Some("/bin/zsh".to_owned()),
+    };
+    assert_eq!(
+        typed_resume(Harness::Claude, U, &unix),
+        s(&["/opt/bin/claude", "--resume", U])
+    );
+    let node = Target::Windows(Resolved::Node {
+        node: r"C:\n\node.exe".to_owned(),
+        entry: r"C:\n\cli.js".to_owned(),
+    });
+    assert_eq!(
+        typed_resume(Harness::Claude, U, &node),
+        s(&[r"C:\n\node.exe", r"C:\n\cli.js", "--resume", U])
+    );
+}

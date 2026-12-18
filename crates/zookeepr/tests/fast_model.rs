@@ -98,6 +98,7 @@ fn term(id: u32, root: &str) -> TerminalRec {
         pid_start: None,
         retry: None,
         session_ambiguous: false,
+        typed_agent: None,
     }
 }
 

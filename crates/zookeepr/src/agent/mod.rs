@@ -7,4 +7,5 @@ pub mod probe;
 pub mod prompt;
 pub mod rows;
 pub mod sys;
+pub mod typed;
 pub mod wait;

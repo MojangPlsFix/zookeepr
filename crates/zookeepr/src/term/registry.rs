@@ -19,7 +19,7 @@ use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::frame::{Frame, Kind, Payload};
 use zookeepr_proto::handshake::Role;
 use zookeepr_proto::ids::TerminalId;
-use zookeepr_proto::model::{AgentStatus, Creator, EnvPath, StatusView, TermKind, TermState, TerminalRec};
+use zookeepr_proto::model::{AgentStatus, Creator, EnvPath, StatusView, TermKind, TermState, TerminalRec, TypedAgent};
 use zookeepr_proto::msg::{
     AttachResult, Display, EventBody, RecordKind, Settings, TerminalAttach, TerminalInfo, TerminalKind, TerminalNew,
     TerminalRead, TerminalText,
@@ -30,6 +30,7 @@ use super::attach::{Key, Outlet};
 use super::session::{Session, Sink, VtEvent};
 use super::spawn::{self, EnvFacts, Lookup, Os, Program, ShellFacts};
 use super::{Facts, Host, Records, Watch, owner};
+use crate::agent::harness::Harness;
 use crate::core::dispatch::TerminalUpdate;
 use crate::core::settings;
 use crate::env::shell_integration;
@@ -63,10 +64,12 @@ enum Origin {
     /// A new terminal created by `by`, recorded as `agent` when it is one.
     New { by: Creator, agent: Option<TermKind> },
     /// The record of an earlier run comes back (auto-resume, `terminal.resume`), first showing `note`; `rec` is the
-    /// record the resume was decided on, and carries the retry state and ambiguity label the record takes.
+    /// record the resume was decided on, and carries the retry state and ambiguity label the record takes. A shell
+    /// whose hand-typed agent comes back with it then runs `run`: that harness's resume argv.
     Resume {
         rec: Box<TerminalRec>,
         note: Option<String>,
+        run: Option<(Harness, Vec<String>)>,
     },
 }
 
@@ -116,6 +119,12 @@ struct Info {
     attention_ms: Option<u64>,
     /// The daemon's wall clock at the last PTY output, else at the start (`TerminalInfo::last_active_ms`).
     last_active_ms: u64,
+    /// A shell tab's hand-typed agent as its record holds it (D41).
+    typed: Option<TypedAgent>,
+    /// The resume line a resumed shell types for its hand-typed agent, until it is typed.
+    run: Option<Vec<u8>>,
+    /// Whether [`Info::run`] may be typed: the shell showed its first prompt, or sends no prompt marks.
+    run_ready: bool,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -182,12 +191,14 @@ impl Terminals {
         rec: TerminalRec,
         params: TerminalNew,
         note: Option<String>,
+        run: Option<(Harness, Vec<String>)>,
         settings: &Settings,
         display: Option<&Display>,
     ) -> Result<TerminalInfo, ErrorBody> {
         let origin = Origin::Resume {
             rec: Box::new(rec),
             note,
+            run,
         };
         self.start(params, origin, settings, display)
     }
@@ -298,6 +309,7 @@ impl Terminals {
         };
         let mut launch = spawn::launch_integrated(program, &shell, &Files, shell_dir, &mut env)
             .map_err(|err| spawn_failed(err.to_string()))?;
+        let typed = typed::start(&origin, agent.as_ref(), program, &launch.argv, shell_dir.is_some());
         let codex = codex::arm(agent.as_ref(), &mut env);
         let command = launch.argv.first().cloned().unwrap_or_default();
         let resolved = spawn::resolve(Os::HOST, &command, &env, &crate::pty::executable)
@@ -305,13 +317,12 @@ impl Terminals {
         if let Some(first) = launch.argv.first_mut() {
             *first = resolved.into_os_string();
         }
-        let harness = match &agent {
-            Some(TermKind::Agent { harness, .. }) => Some(harness.clone()),
-            _ => None,
-        };
         // An agent is named by its harness, never by the login shell that wraps it.
-        let program = harness.clone().unwrap_or_else(|| program_name(&launch.argv));
-        let fallback = match harness {
+        let program = match &agent {
+            Some(_) => typed.harness.clone().unwrap_or_default(),
+            None => program_name(&launch.argv),
+        };
+        let fallback = match agent {
             Some(_) => settings::AGENT_GRID,
             None => settings::DEFAULT_GRID,
         };
@@ -351,10 +362,11 @@ impl Terminals {
                     pid_start: None,
                     retry: None,
                     session_ambiguous: false,
+                    typed_agent: None,
                 })?;
                 (worktree, None, None)
             }
-            Origin::Resume { rec, note } => {
+            Origin::Resume { rec, note, .. } => {
                 if self.is_live(&id) {
                     return Err(ErrorBody::new(ErrorCode::Conflict, format!("terminal {id} is running")));
                 }
@@ -392,7 +404,7 @@ impl Terminals {
             cwd: cwd.to_string_lossy().into_owned(),
             worktree: worktree.0,
             kind,
-            harness,
+            harness: typed.harness,
             exit: None,
             state: None,
             removed: false,
@@ -400,6 +412,9 @@ impl Terminals {
             status: resumed.as_ref().map(|rec| rec.status.clone()).unwrap_or_default(),
             attention_ms: None,
             last_active_ms: self.host.wall_ms(),
+            typed: typed.typed,
+            run: typed.run,
+            run_ready: typed.run_ready,
         }));
         let key = {
             let mut inner = self.lock();
@@ -414,6 +429,7 @@ impl Terminals {
             running: Arc::clone(&self.running),
             facts: self.facts.clone(),
             watch: self.watch.get().cloned(),
+            handle: OnceLock::new(),
         });
         // Counted before the spawn: a program that exits at once is uncounted by its sink.
         self.running.fetch_add(1, Ordering::AcqRel);
@@ -425,7 +441,7 @@ impl Terminals {
             Some(watch) => watch.hooks(hooks, Arc::clone(&sink), id.clone()),
             None => hooks,
         };
-        let session = Session::spawn(id.clone(), &spec, settings.scrollback, hooks, sink).map_err(|err| {
+        let session = Session::spawn(id.clone(), &spec, settings.scrollback, hooks, Arc::clone(&sink) as Arc<dyn Sink>).map_err(|err| {
             self.running.fetch_sub(1, Ordering::AcqRel);
             let undone = match &before {
                 None => self.records.remove(&id),
@@ -443,6 +459,7 @@ impl Terminals {
         if let Some(watch) = &codex {
             watch.started(session.pid());
         }
+        sink.attached(session.handle());
         self.host.set_live(self.running.load(Ordering::Acquire));
         if let Some(note) = note {
             session.vt().write(note.as_bytes());
@@ -800,6 +817,9 @@ use report::{Report, status_changed};
 /// Codex panes' session ids (M3.A7).
 #[path = "registry_codex.rs"]
 mod codex;
+
+#[path = "registry_typed.rs"]
+mod typed;
 
 /// `terminal.send` and the guarded `terminal.close` (M3.C2).
 #[path = "registry_send.rs"]

@@ -88,6 +88,7 @@ fn rec(n: u32, state: TermState) -> TerminalRec {
         pid_start: None,
         retry: None,
         session_ambiguous: false,
+        typed_agent: None,
     }
 }
 
