@@ -12,7 +12,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::rc::Rc;
-use std::sync::{Mutex, MutexGuard, PoisonError, mpsc};
+use std::sync::{Condvar, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
 use gpui::{AppContext as _, Entity};
@@ -181,19 +181,48 @@ fn fixture(id: &str) -> Fixture {
 pub(crate) struct Home {
     pub(crate) root: PathBuf,
     pub(crate) pids: Vec<u32>,
-    /// The one-core turn; a second home of the same scenario ([`Home::beside`]) shares its first home's.
-    _one: Option<MutexGuard<'static, ()>>,
+    /// The core turn; a second home of the same scenario ([`Home::beside`]) shares its first home's.
+    _turn: Option<CoreTurn>,
 }
 
-/// One real core at a time: the scenarios share the machine with the pixel suite's timing budgets.
-static ONE_CORE: Mutex<()> = Mutex::new(());
+/// Real cores running at a time: the scenarios share the machine with the pixel suite's timing budgets, but they
+/// mostly wait on process start-up and shell output, so one at a time would leave the suite's threads idle behind
+/// them.
+const CORE_TURNS: usize = 2;
+
+/// Turns taken, and the wake-up of a case waiting for one.
+static TURNS: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
+
+/// One of the [`CORE_TURNS`]; given back on drop.
+struct CoreTurn;
+
+impl CoreTurn {
+    fn take() -> CoreTurn {
+        let (taken, freed) = &TURNS;
+        let mut taken = freed
+            .wait_while(taken.lock().unwrap_or_else(PoisonError::into_inner), |n| {
+                *n >= CORE_TURNS
+            })
+            .unwrap_or_else(PoisonError::into_inner);
+        *taken += 1;
+        CoreTurn
+    }
+}
+
+impl Drop for CoreTurn {
+    fn drop(&mut self) {
+        let (taken, freed) = &TURNS;
+        *taken.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
+        freed.notify_one();
+    }
+}
 
 impl Home {
     pub(crate) fn new() -> Home {
         // Waiting for another case's core is not this case's own work (TEST-PLAN §8).
-        let guard = untimed(|| ONE_CORE.lock().unwrap_or_else(PoisonError::into_inner));
+        let turn = untimed(CoreTurn::take);
         let mut home = Home::beside_turn();
-        home._one = Some(guard);
+        home._turn = Some(turn);
         home
     }
 
@@ -208,7 +237,7 @@ impl Home {
         Home {
             root,
             pids: Vec::new(),
-            _one: None,
+            _turn: None,
         }
     }
 

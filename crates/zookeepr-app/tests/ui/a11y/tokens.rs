@@ -88,18 +88,19 @@ const TEXT_IDS: &[&str] = &[
 /// against it), `None` when nothing but the background is painted there.
 fn ink_on_background(shot: &Shot, region: Rect) -> Option<(Rgb, Rgb)> {
     let (x0, y0, x1, y1) = shot.device_rect(region);
-    let pixels: Vec<Rgb> = (y0..y1)
-        .flat_map(|y| (x0..x1).map(move |x| (x, y)))
-        .map(|(x, y)| shot.pixel(x, y))
-        .collect();
     let mut counts: HashMap<Rgb, usize> = HashMap::new();
-    for p in &pixels {
-        *counts.entry(*p).or_default() += 1;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            *counts.entry(shot.pixel(x, y)).or_default() += 1;
+        }
     }
-    let bg = counts.into_iter().max_by_key(|(_, n)| *n)?.0;
-    let ink = pixels
-        .into_iter()
-        .max_by(|a, b| contrast_ratio(*a, bg).total_cmp(&contrast_ratio(*b, bg)))?;
+    let bg = *counts.iter().max_by_key(|(_, n)| **n)?.0;
+    // The peak over the distinct colours painted: each colour's contrast is computed once.
+    let ink = counts
+        .into_keys()
+        .map(|p| (contrast_ratio(p, bg), p))
+        .max_by(|a, b| a.0.total_cmp(&b.0))?
+        .1;
     (ink != bg).then_some((bg, ink))
 }
 

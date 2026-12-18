@@ -22,13 +22,13 @@
 //! environment order and selection, and the discovered distros. A scenario on `app-root` connects that root to every
 //! environment ([`connect`]): the connected ones to their cores, a stopped one to none. The fixture's folded projects
 //! and groups are restored, the fixture's current worktree is opened once listed, and [`settle`] waits until the app
-//! shows the seeded state; one app is connected at a time, so attaches and resizes never interleave. The usage
-//! readings, dated at the fixtures' clock, then arrive as the core's `usage.changed` ([`show_usage`]).
+//! shows the seeded state; one app per core is connected at a time, so attaches and resizes never interleave. The
+//! usage readings, dated at the fixtures' clock, then arrive as the core's `usage.changed` ([`show_usage`]).
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
-    sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError},
+    sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -232,8 +232,32 @@ pub struct FakeCore {
 static CORES: LazyLock<Mutex<HashMap<String, Arc<OnceLock<Started>>>>> = LazyLock::new(Mutex::default);
 /// A started core, or why it did not start.
 type Started = Result<Arc<FakeCore>, String>;
-/// One connected app at a time: attaches and resizes of two apps would fight over the same terminals.
-static APP: Mutex<()> = Mutex::new(());
+/// The FakeCores an app is connected to, and the wake-up of a case waiting for one: one app per core at a time,
+/// since attaches and resizes of two apps would fight over the core's terminals. Apps of different cores run side
+/// by side.
+static APPS: (Mutex<BTreeSet<String>>, Condvar) = (Mutex::new(BTreeSet::new()), Condvar::new());
+
+/// The turn of the one app connected to the FakeCore of a key; given back on drop.
+struct AppTurn(String);
+
+impl AppTurn {
+    fn take(key: &str) -> AppTurn {
+        let (busy, freed) = &APPS;
+        let mut busy = freed
+            .wait_while(lock(busy), |busy| busy.contains(key))
+            .unwrap_or_else(PoisonError::into_inner);
+        busy.insert(key.to_owned());
+        AppTurn(key.to_owned())
+    }
+}
+
+impl Drop for AppTurn {
+    fn drop(&mut self) {
+        let (busy, freed) = &APPS;
+        lock(busy).remove(&self.0);
+        freed.notify_all();
+    }
+}
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -292,18 +316,18 @@ pub fn try_real_id(base: &str, fixture: &str) -> Option<String> {
     FakeCore::get(base).ids.get(fixture).cloned()
 }
 
-/// A root connected to a FakeCore; dropping it lets the next scenario connect.
+/// A root connected to a FakeCore; dropping it lets the next scenario of that core connect.
 pub struct Connected {
     core: Arc<FakeCore>,
     root: Entity<RootView>,
-    _one: MutexGuard<'static, ()>,
+    _turn: AppTurn,
 }
 
 /// Connects the scenario's root view (the window's root) to the environments of `base` and waits for its state.
 pub fn connect(driver: &mut Driver, base: &str) {
-    // Seeded and started once per process for every case of the base; then queued behind the connected app.
+    // Seeded and started once per process for every case of the base; then queued behind the app connected to it.
     let core = super::report::untimed(|| FakeCore::get(base));
-    let one = super::report::untimed(|| lock(&APP));
+    let turn = super::report::untimed(|| AppTurn::take(base));
     let specs = core.specs();
     let root = driver
         .cx
@@ -343,7 +367,11 @@ pub fn connect(driver: &mut Driver, base: &str) {
             })
             .unwrap_or_else(|e| panic!("open {current}: {e:#}"));
     }
-    driver.core = Some(Connected { core, root, _one: one });
+    driver.core = Some(Connected {
+        core,
+        root,
+        _turn: turn,
+    });
     settle(driver);
     show_usage(driver);
 }

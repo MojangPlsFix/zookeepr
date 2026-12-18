@@ -1,6 +1,8 @@
 //! The `scan` method (TEST-PLAN §3.2): every pixel of a region is an allowed colour or a documented blend, plus
 //! detectors for forbidden patterns (accent bars, hues, gradients, shadows).
 
+use std::collections::HashMap;
+
 use image::RgbaImage;
 
 use super::{
@@ -56,6 +58,9 @@ pub fn scan(
 ) -> ScanFailures {
     let mut failures = ScanFailures::default();
     let (x0, y0, x1, y1) = rect;
+    // A frame paints few distinct colours (fills and the blends of anti-aliased edges): each is judged once.
+    let mut verdicts: HashMap<Rgb, bool> = HashMap::new();
+    let mut last: Option<(Rgb, bool)> = None;
     for y in y0..y1.min(image.height()) {
         for x in x0..x1.min(image.width()) {
             if exclude
@@ -65,7 +70,14 @@ pub fn scan(
                 continue;
             }
             let p = Rgb::from_pixel(image.get_pixel(x, y));
-            if !explained(p, allowed, tolerance, blend) {
+            let ok = match last {
+                Some((q, ok)) if q == p => ok,
+                _ => *verdicts
+                    .entry(p)
+                    .or_insert_with(|| explained(p, allowed, tolerance, blend)),
+            };
+            last = Some((p, ok));
+            if !ok {
                 failures.count += 1;
                 failures.all.push((x, y));
                 if failures.first.len() < 20 {

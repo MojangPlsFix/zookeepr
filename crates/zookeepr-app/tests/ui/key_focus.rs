@@ -332,16 +332,26 @@ fn is_chord(text: &str) -> bool {
 /// AC-KEY-14 on `scenario`: every painted string with a chord is the chord of a palette action row. Returns the
 /// painted strings.
 fn chords_only_on_palette_rows(scenario: &str) -> Vec<String> {
-    let mut d = Scenario::new(scenario).open();
-    let allowed: Vec<String> = palette(&mut d)
-        .map(|p| {
-            p.items()
-                .iter()
-                .filter_map(|i| i.chord.map(|c| c.to_string()))
-                .collect()
-        })
-        .unwrap_or_default();
-    let painted = d.text_dump().strings();
+    // A scene another case rendered without a palette allows no chord: its shot's text is read as is. Otherwise the
+    // allowed chords are the open palette's rows'.
+    let shared = Scenario::new(scenario)
+        .cached()
+        .filter(|shot| !shot.ids.iter().any(|b| b.id.starts_with("palette.")));
+    let (allowed, painted): (Vec<String>, _) = match shared {
+        Some(shot) => (Vec::new(), shot.text().strings()),
+        None => {
+            let mut d = Scenario::new(scenario).open();
+            let allowed = palette(&mut d)
+                .map(|p| {
+                    p.items()
+                        .iter()
+                        .filter_map(|i| i.chord.map(|c| c.to_string()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            (allowed, d.text_dump().strings())
+        }
+    };
     let stray: Vec<&String> = painted.iter().filter(|s| is_chord(s) && !allowed.contains(s)).collect();
     assert!(
         stray.is_empty(),
