@@ -181,6 +181,7 @@ fn fixture(recs: Vec<TerminalRec>, refuse: Option<ErrorBody>) -> Fixture {
         shell_dir: None,
         probe: None,
         persistence: zookeepr_proto::handshake::Persistence::Durable.into(),
+        claude_root: None,
     };
     let terms = Terminals::new(
         Arc::clone(&events) as Arc<dyn Host>,
@@ -497,7 +498,7 @@ fn sleeper() -> TerminalNew {
 
 #[cfg(target_os = "linux")]
 fn respawn(f: &Fixture, rec: TerminalRec) -> Result<TerminalInfo, ErrorBody> {
-    f.terms.respawn(rec, sleeper(), None, &Settings::default(), None)
+    f.terms.respawn(rec, sleeper(), None, None, &Settings::default(), None)
 }
 
 /// A resume decided on a record that a user stop (or a close) changed meanwhile never starts over it.
@@ -631,6 +632,7 @@ fn earlier(id: u32, kind: TermKind, argv: &[&str], state: TermState) -> Terminal
         pid_start: None,
         retry: None,
         session_ambiguous: false,
+        typed_agent: None,
     }
 }
 

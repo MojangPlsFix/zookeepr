@@ -15,6 +15,7 @@ use zookeepr_proto::error::ErrorBody;
 use zookeepr_proto::model::{AgentStatus, EnvId, EnvPath, Retry, TermId, TermState, TerminalRec};
 use zookeepr_proto::msg::EventBody;
 
+use crate::agent::harness::{Harness, SessionSource};
 use crate::core::keeper::Durability;
 use crate::env::Probe;
 
@@ -114,6 +115,22 @@ pub struct Facts {
     pub probe: Option<Arc<Probe>>,
     /// What the records report now (a WSL daemon is `durable` only while its keeper is connected).
     pub persistence: Durability,
+    /// Claude Code's config dir in this instance (`$CLAUDE_CONFIG_DIR`, `~/.claude`, or the isolated instance's
+    /// own), where a hand-typed Claude's per-process session file is read (D41); `None` reads none.
+    pub claude_root: Option<PathBuf>,
+}
+
+impl Facts {
+    /// Where `harness` keeps the per-process records of its sessions ([`SessionSource::PidFile`]), if it has one
+    /// here.
+    pub fn session_root(&self, harness: Harness) -> Option<&std::path::Path> {
+        match harness.session_source()? {
+            SessionSource::PidFile => match harness {
+                Harness::Claude => self.claude_root.as_deref(),
+                Harness::Codex | Harness::Omp | Harness::Pi => None,
+            },
+        }
+    }
 }
 
 /// How long [`registry::Terminals::discard`] waits for the killed programs.

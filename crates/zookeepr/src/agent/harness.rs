@@ -111,6 +111,24 @@ impl Harness {
     pub fn owns_session_id(self) -> bool {
         self != Harness::Codex
     }
+
+    /// Where the session of this harness typed by hand into a shell tab is read (D41), if anywhere.
+    pub fn session_source(self) -> Option<SessionSource> {
+        match self {
+            Harness::Claude => Some(SessionSource::PidFile),
+            // Codex registers its thread only with a pane token zookeepr hands to Codex agents; omp keys its
+            // terminal sessions by tty name, and Pi has no per-process record: none maps a process to its session.
+            Harness::Codex | Harness::Omp | Harness::Pi => None,
+        }
+    }
+}
+
+/// How a hand-typed agent's session id is found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionSource {
+    /// The harness's own per-process file `<config dir>/sessions/<pid>.json` (Claude Code: `pid`, `sessionId`,
+    /// `procStart`), read for the program in front of the shell.
+    PidFile,
 }
 
 /// A `major.minor.patch` version.

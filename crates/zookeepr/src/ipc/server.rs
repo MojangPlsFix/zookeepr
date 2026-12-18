@@ -173,8 +173,13 @@ pub(crate) struct Shared {
 }
 
 /// The facts the terminals of a daemon described by `info` and serving `socket` need; `core` is `core serve`'s
-/// shell-integration dir and start-time probe.
+/// shell-integration dir and start-time probe. Only `core serve` reads hand-typed agents' session files, in its
+/// instance's Claude config dir.
 fn term_facts(info: &DaemonInfo, socket: &Path, core: Option<(PathBuf, Arc<Probe>)>, hub: &Hub) -> Facts {
+    let claude_root = core
+        .as_ref()
+        .and_then(|_| crate::layout::resolve_current().ok())
+        .map(|layout| layout.providers.claude);
     let (shell_dir, probe) = core.unzip();
     let bin_dir = std::env::current_exe()
         .ok()
@@ -188,6 +193,7 @@ fn term_facts(info: &DaemonInfo, socket: &Path, core: Option<(PathBuf, Arc<Probe
         shell_dir,
         probe,
         persistence: info.durability(hub.keeper_flag()),
+        claude_root,
     }
 }
 

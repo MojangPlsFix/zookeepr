@@ -319,11 +319,13 @@ Retry rules (D41): only **spawn failures** and **unsuccessful early resume exits
 
 | Kind | Respawned as | cwd |
 |---|---|---|
-| `shell` | login shell with shell integration | `last_cwd` → start cwd → home |
+| `shell` | login shell with shell integration; a shell whose record holds a hand-typed agent (`typed_agent {harness, session_id}`, User decisions 2026-12-18) then runs that harness's table resume argv as a line typed at its first prompt, queued with the agents | `last_cwd` → start cwd → home |
 | `agent` | harness resume argv with stored session id, via login-shell wrapper; resume argv comes **only** from the built-in harness table (D41) | worktree path (Codex resume is cwd-scoped) |
 | `command` | fresh login shell with a `colors.muted` line "Previous command … ended; not re-run" (`copy.resumed_command_note`) | `last_cwd` |
 
-Order: all shells, then agents most-recently-active first, `max_parallel_agents = 2` at once; the next starts after the previous emits output or after 3 s. A missing worktree → `Stopped{worktree_missing}`. Only `Lost` terminals resume; `Exited` never auto-resume (D41). Agents spawned from the CLI while no app is attached use the last grid the app reported for that env (`core.json` `display.grid`), else 120×32 (M3.A10); other CLI terminals follow §Spawn size.
+**Hand-typed agents** (D41, User decisions 2026-12-18). A shell tab's record keeps `typed_agent` while an agent the user typed runs in it: set (durably) when a root 7501 report names a harness whose table entry has a session source and its session is read (Claude: `<config dir>/sessions/<pid>.json` of the program in front of the shell, `pid` and Linux `procStart` matching, a canonical UUID), cleared when the shell's prompt returns (OSC 133 A). Best effort: anything unreadable or invalid leaves a plain shell; Codex, omp and Pi have no per-process session source yet. On resume the line is quoted for the shell (POSIX, fish, PowerShell `& '…'`, cmd), runs the program the harness lookup finds, carries no statusline `--settings`, and the first prompt that types it does not clear the record.
+
+Order: all shells, then agents (and shells with a hand-typed agent) most-recently-active first, `max_parallel_agents = 2` at once; the next starts after the previous emits output or after 3 s. A missing worktree → `Stopped{worktree_missing}`. Only `Lost` terminals resume; `Exited` never auto-resume (D41). Agents spawned from the CLI while no app is attached use the last grid the app reported for that env (`core.json` `display.grid`), else 120×32 (M3.A10); other CLI terminals follow §Spawn size.
 
 ### Security
 
@@ -583,7 +585,7 @@ This table is the canonical keymap. Only `Ctrl+Shift+<key>`, `Ctrl+Tab`/`Ctrl+Sh
 | `sidebar.focus` / `agents.focus` | `Ctrl+Shift+E` / `Ctrl+Shift+A` | list keys: ↑↓ ←→ Enter Esc, `[`/`]` env, Delete remove |
 | `sidebar.toggle` | `Ctrl+Shift+B` | layout C |
 | `project.move_up` / `project.move_down`, `worktree.move_up` / `worktree.move_down` | `Ctrl+Shift+↑` / `Ctrl+Shift+↓` in a focused list | persisted user order (D26) |
-| `edit.copy` / `edit.paste` | `Ctrl+Shift+C` / `Ctrl+Shift+V` (also `Ctrl+V`) | no right-click copy/paste; `Shift+Insert`/`Ctrl+Insert` follow the actions; `Ctrl+V` is a D29 exception (user, 2026-12-18) like Windows Terminal: `"edit.paste" = "none"` or `"Ctrl+Shift+V"` gives `^V` back to programs |
+| `edit.copy` / `edit.paste` | `Ctrl+Shift+C` / `Ctrl+Shift+V` (also `Ctrl+V`) | no right-click copy/paste; `Shift+Insert`/`Ctrl+Insert` follow the actions; `Ctrl+V` is a D29 exception (user, 2026-12-18) like Windows Terminal: `"edit.paste" = "none"` or `"Ctrl+Shift+V"` gives `^V` back to programs; without text on the clipboard copied files paste their paths and an image-only clipboard sends the chord itself (`^V`), so agents read the image (DECISIONS 2026-12-18) |
 | `zoom.in/out/reset` | `Ctrl+=` (also `Ctrl++`) / `Ctrl+-` / `Ctrl+0`; `Ctrl+wheel` over the terminal; palette | terminal font zoom, like Windows Terminal; D29 exception (user, 2026-12-14): global, rebindable, `"none"` gives `Ctrl+-` back to programs. Palette rows `Zoom: N %` (terminal) and `UI zoom: N %` (rail, panel and tab strip text) pick a step of 50–300 % (browser set); both levels persist in `ui.json` |
 
 ### Theme tokens
@@ -760,7 +762,7 @@ flowchart LR
   E --> C["CLI agent wait and agent list"]
 ```
 
-- Source: **OSC 7501 only** (D38), parsed in the daemon; no hooks, no screen scraping, no process inspection. libghostty answers `OSC 7501;?` because the callback is registered (needed by Claude and pi).
+- Source: **OSC 7501 only** (D38), parsed in the daemon; no hooks, no screen scraping, no process inspection. (The one exception is not status: a hand-typed agent's session id for resume is read from its harness's per-process record, [Persistence](#persistence-and-auto-resume-d41).) libghostty answers `OSC 7501;?` because the callback is registered (needed by Claude and pi).
 - Record: `AgentStatus { word: Option<Word /*idle|working|done|blocked|error*/>, kind: Option<Kind /*permission|question|auth*/>, app: Option<SmolStr>, msg: Option<String /*≤ 2 KiB, bidi/invisible chars stripped*/>, seq: u64, completion_gen: u32, completion: Option<Completion /*done|error|idle_after_working*/>, seen_gen: u32, last_reason: Option<Reason>, since_ms: u64 }`.
   - `seq` advances on every accepted report (change sequence).
   - `completion_gen` advances **only on an actual result** (D38): `done`; `error`; or `idle` after `working` for harnesses that never report `done` (a per-harness flag in the harness table). It does **not** advance on `working → blocked`, `blocked → working`, a repeated identical report, or `working → idle` from a harness that does report `done` (that is an **interruption**).
@@ -780,7 +782,7 @@ The table is code (`agent/harness.rs`), not config. Session ids are generated by
 | Codex | `codex [--no-daemon] [-- <prompt>]` | captured from Codex's authenticated per-pane **OSC 7577** saved-chat registration (openai/codex#66383) where the installed version emits it | `codex [--no-daemon] resume <uuid>`; otherwise `codex [--no-daemon] resume --last` in the worktree cwd, labelled `session_ambiguous` | positional | `cod-openai` U+EC81 | 7501 without probe, no `kind`; whether it reports `done` or only `idle` after a turn is verified in M3 and sets the harness's no-done flag. `--no-daemon` if `codex --help` lists it (probed once per env). OSC 7577 arrives through libghostty's bounded unknown-OSC callback; the daemon authenticates it as coming from this pane's direct Codex process (per the upstream scheme; currently eligible Unix launches only), extracts **only** a validated UUID and never executes the reported argv or cwd; resume argv is rebuilt from this table. An in-session chat switch updates the id. No rollout-file scanning; two panes are never bound to the same guessed id (D40) |
 | omp | `omp --session-id <uuid> [-- <prompt>]` | ours | `omp --session-id <uuid>` (open-or-create) | positional | `md-pi_box` U+F0400 | 7501 without probe, kinds permission/question; emits OSC 133 marks (see lifetime). Reads `~/.agents/skills` only |
 | Pi | `pi --session-id <uuid> [-- <prompt>]` | ours | `pi --session-id <uuid>` (open-or-create) | positional | `md-pi` U+F03FF | ≥ 1.1.0, probe required; never force `PI_PROGRAM_STATUS` |
-| shell | login shell (pwsh 7 / Windows PowerShell / passwd shell) | — | login shell in `last_cwd` | — | `cod-terminal` U+EA85; pwsh U+EBC7; cmd U+EBC4 | shell integration (D21) |
+| shell | login shell (pwsh 7 / Windows PowerShell / passwd shell) | — | login shell in `last_cwd`, then the hand-typed agent's resume line if its record holds one (session source: Claude only, `<config dir>/sessions/<pid>.json`) | — | `cod-terminal` U+EA85; pwsh U+EBC7; cmd U+EBC4 | shell integration (D21) |
 
 - Wrapper (D40): Unix/WSL agents are the PTY's direct program via `$SHELL -lic 'PATH="$ZOOKEEPR_BIN_DIR:$PATH"; exec "$@"' zookeepr <argv…>` (fish: `exec $argv`; unknown shells: `/bin/sh -c 'exec "$@"'`). Agent exit = terminal exit = end of status.
 - Windows resolution (D40), in order: (1) a real `<harness>.exe` on PATH; (2) for npm-installed harnesses, the **node entry point** behind the shim (parse the npm `.cmd` shim for its `node_modules/…/<entry>.js` and run `node.exe <entry> …` directly); (3) only then the `.cmd` shim via `cmd.exe /d /s /c` with std's escaping.
@@ -789,7 +791,7 @@ The table is code (`agent/harness.rs`), not config. Session ids are generated by
 
 ### Auto-resume specifics
 
-Agents resume through the harness resume argv with the stored id (D41), with the statusline `--settings` re-applied. Only a resume that **fails** early (non-zero exit or signal within 10 s, no user stop) goes through backoff and ends `Stopped{resume_failed}` (session pruned, Codex ambiguity) instead of looping; a clean exit, a tab close or a user stop ends it immediately as `Exited`/removed, whenever it happens ([retry rules](#persistence-and-auto-resume-d41)). `agent resume <id>` (`terminal.resume`) and `agent resume --all` (`core.resume_all`) are the CLI forms of the Resume buttons. WSL after reboot: the app boots only distros whose cached snapshot had live agent terminals, plus the selected environment (D42).
+Agents resume through the harness resume argv with the stored id (D41), with the statusline `--settings` re-applied (a hand-typed agent's resume inside its shell carries none). Only a resume that **fails** early (non-zero exit or signal within 10 s, no user stop) goes through backoff and ends `Stopped{resume_failed}` (session pruned, Codex ambiguity) instead of looping; a clean exit, a tab close or a user stop ends it immediately as `Exited`/removed, whenever it happens ([retry rules](#persistence-and-auto-resume-d41)). `agent resume <id>` (`terminal.resume`) and `agent resume --all` (`core.resume_all`) are the CLI forms of the Resume buttons. WSL after reboot: the app boots only distros whose cached snapshot had live agent terminals, plus the selected environment (D42).
 
 ### Skill installation (D47)
 
@@ -1381,7 +1383,7 @@ This is the **one canonical budget matrix**; M0 measures the GPUI-dependent rows
 | Keypress → photon | p50 ≤ 1 frame, p95 ≤ 2 frames at 60 Hz | high-speed capture, 30 presses (manual) |
 | CLI round trip `zookeepr status` | p95 ≤ 5 ms Linux/WSL, ≤ 10 ms Windows | `hyperfine -N --runs 50` |
 | Full redraw 200×60 on P2 (WARP, llvmpipe) | **≥ 30 fps** p5 frame rate — a gate, not a record | spike benchmark |
-| Binaries | `zookeepr` musl ≤ 10 MB; `zookeepr-app` ≤ 25 MB incl. fonts | CI artifact size |
+| Binaries | `zookeepr` musl ≤ 10 MB; `zookeepr-app` ≤ 25 MB on Windows, ≤ 40 MB on Linux, incl. fonts (DECISIONS 2026-12-18) | CI artifact size |
 | Auto-resume of 6 agents on P1 | no UI frame > 100 ms; ≤ 2 agent spawns concurrent | trace |
 
 ---

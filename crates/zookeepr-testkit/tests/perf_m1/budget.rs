@@ -89,7 +89,7 @@ pub(super) const PLAN: [PlanRow; 17] = [
     ),
     plan(
         "Binaries",
-        "`zookeepr` musl ≤ 10 MB; `zookeepr-app` ≤ 25 MB incl. fonts",
+        "`zookeepr` musl ≤ 10 MB; `zookeepr-app` ≤ 25 MB on Windows, ≤ 40 MB on Linux, incl. fonts",
         &["AC-BUD-16"],
     ),
     plan(

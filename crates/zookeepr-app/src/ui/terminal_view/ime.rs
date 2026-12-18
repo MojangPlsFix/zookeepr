@@ -53,7 +53,7 @@ impl EntityInputHandler for TerminalView {
             }
             return;
         }
-        if let Some(text) = item.text() {
+        if let Some(text) = super::clipboard_text(&item) {
             self.paste_text(text, false, cx);
         }
     }

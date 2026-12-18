@@ -1,2 +1,146 @@
 # Approved golden baselines (ui/TEST-PLAN.md §5). Written only by `just ui-golden-approve` (user only).
 # [[approval]] scenario, platform, scale, sha256, approved_by = "user", date, decision
+
+[[approval]]
+scenario = "c3-collapsed"
+platform = "linux"
+scale = 1.0
+sha256 = "73d68379064e632b2c2f205b77452559e374b47f99b5e6492a132416af4e0bdb"
+approved_by = "user"
+date = "2026-12-18"
+decision = "initial"
+
+[[approval]]
+scenario = "c3-edit-custom-color"
+platform = "linux"
+scale = 1.0
+sha256 = "03434d2e738f476056d4a806ad03cab526786034780a73e726f49a8e865189e6"
+approved_by = "user"
+date = "2026-12-18"
+decision = "initial"
+
+[[approval]]
+scenario = "c3-edit-custom-icon"
+platform = "linux"
+scale = 1.0
+sha256 = "a01343f1bd71ab2977ea66bc541a833dff7e0b47d577a0f86e513075006c0ac3"
+approved_by = "user"
+date = "2026-12-18"
+decision = "initial"
+
+[[approval]]
+scenario = "c3-edit-project"
+platform = "linux"
+scale = 1.0
+sha256 = "f3005e2f7c404fe802f6f91450032616773c1c6bcddddf433e81356dee7dd6ec"
+approved_by = "user"
+date = "2026-12-18"
+decision = "initial"
+
+[[approval]]
+scenario = "c3-edit-worktree"
+platform = "linux"
+scale = 1.0
+sha256 = "cac99b7a2b2a0758d64ddadbfbeade8773860d25be499190f8289df86d8bd42d"
+approved_by = "user"
+date = "2026-12-18"
+decision = "initial"
+
+[[approval]]
+scenario = "c3-filter"
+platform = "linux"
+scale = 1.0
+sha256 = "a7827e6bef80b89502e5b21445bbeec2ae265a215d4c4e9427ce3127625885c5"
+approved_by = "user"
+date = "2026-12-18"
+decision = "initial"
+
+[[approval]]
+scenario = "c3-keyboard"
+platform = "linux"
+scale = 1.0
+sha256 = "dafc1ecb51b976f59b097c642a7b03b299e6a488805741971ab7dee44ec42512"
+approved_by = "user"
+date = "2026-12-18"
+decision = "initial"
+
+[[approval]]
+scenario = "c3-main"
+platform = "linux"
+scale = 1.0
+sha256 = "23c337f0a052d4c32f9f3a85faa1f3d4c5f5c8152c51bf85c0fab1a2481ba5c3"
+approved_by = "user"
+date = "2026-12-18"
+decision = "initial"
+
+[[approval]]
+scenario = "c3-rename"
+platform = "linux"
+scale = 1.0
+sha256 = "631acb2db13fa1400ea72dbba78b894d2d0b6439eaf669c3ad3b4a2de4fc5ec8"
+approved_by = "user"
+date = "2026-12-18"
+decision = "initial"
+
+[[approval]]
+scenario = "c3-usage"
+platform = "linux"
+scale = 1.0
+sha256 = "4c5d099d9e92194e2dcd1349a0fa4c6fafe618aa3f854c72b21ac725a0b6031f"
+approved_by = "user"
+date = "2026-12-18"
+decision = "initial"
+
+[[approval]]
+scenario = "f3-confirm"
+platform = "linux"
+scale = 1.0
+sha256 = "29fbf396b3d8b110b5a2b0529c0cad86fd833676b299850f3437c3bb3c3e2e04"
+approved_by = "user"
+date = "2026-12-18"
+decision = "initial"
+
+[[approval]]
+scenario = "f3-empty"
+platform = "linux"
+scale = 1.0
+sha256 = "ef1b95b1887ffa8d7a112eda08c6361a7bb099cdcfcd704a5c3f4ab863bd6cc9"
+approved_by = "user"
+date = "2026-12-18"
+decision = "initial"
+
+[[approval]]
+scenario = "f3-go-to-session"
+platform = "linux"
+scale = 1.0
+sha256 = "da39fe9e7d3a11095f4e94f25ff7f635903bb6b4526c225e0a59e9bb4b7d567b"
+approved_by = "user"
+date = "2026-12-18"
+decision = "initial"
+
+[[approval]]
+scenario = "f3-new-worktree"
+platform = "linux"
+scale = 1.0
+sha256 = "8a9535e7c20ddbb14f429e55d3714760a06b7fa9ba28c2f94d2571541f9c3385"
+approved_by = "user"
+date = "2026-12-18"
+decision = "initial"
+
+[[approval]]
+scenario = "f3-palette"
+platform = "linux"
+scale = 1.0
+sha256 = "bb9b9e3744a0e83c7a461b23523fca1ee5648c5212e60388c7cb761e44167279"
+approved_by = "user"
+date = "2026-12-18"
+decision = "initial"
+
+[[approval]]
+scenario = "f3-reuse"
+platform = "linux"
+scale = 1.0
+sha256 = "60fcd64f7c241b5301bd5a3ff600112711371998a096ca0969230ace16fd0aaf"
+approved_by = "user"
+date = "2026-12-18"
+decision = "initial"

@@ -37,7 +37,7 @@ use super::attach::{Key, OnWritten, Outlet, Streams};
 use super::coalesce::{self, Change, Coalescer};
 use super::queue::{Next, Queue};
 use super::{flow, owner};
-use crate::pty::{Exit, Kill, Pty, Size, Spawn};
+use crate::pty::{Exit, Front, Kill, Pty, Size, Spawn};
 
 /// Where a session reports what happens to it. Called from the session's PTY threads, from [`Session::input`]
 /// and from [`Session::flush`]. Calls from the reader thread ([`Sink::event`] other than from a flush, and
@@ -95,6 +95,27 @@ pub struct SystemClock;
 impl Clock for SystemClock {
     fn now(&self) -> Instant {
         Instant::now()
+    }
+}
+
+/// What a session's sink may do to its own session, also from the reader thread (it takes no session lock): type
+/// into it and read the program in front. It never keeps the session alive.
+pub struct Handle {
+    input: Weak<Input>,
+    front: Front,
+}
+
+impl Handle {
+    /// [`Session::send_then`]; `false` when the input was refused or the session is gone.
+    pub fn send_then(&self, bytes: Vec<u8>, tail: &[u8], delay: Duration) -> bool {
+        self.input
+            .upgrade()
+            .is_some_and(|input| input.admit_then(bytes, tail.to_vec(), delay).is_ok())
+    }
+
+    /// The process in front of the terminal's own program (a command its shell runs), if any.
+    pub fn front_pid(&self) -> Option<u32> {
+        self.front.pid()
     }
 }
 
@@ -274,6 +295,14 @@ impl Session {
     /// How the program ended; `None` while it runs.
     pub fn exit(&self) -> Option<Exit> {
         self.shared.exit.get().copied()
+    }
+
+    /// A [`Handle`] on this session for its sink.
+    pub fn handle(&self) -> Handle {
+        Handle {
+            input: Arc::downgrade(&self.shared.input),
+            front: self.pty.front(),
+        }
     }
 
     /// Logical input (`terminal.send`, `agent.send`): admitted whole, or refused with nothing written. The caller

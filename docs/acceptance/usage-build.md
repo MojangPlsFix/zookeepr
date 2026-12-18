@@ -1451,7 +1451,7 @@ The method, profiles (P1 potato, P2 software), fixtures, warm/cold definitions a
 - **Milestone:** M0, M5
 
 #### AC-BUD-16 — Binary sizes
-- **Statement:** The release `zookeepr` (musl) is ≤ 10 MB. `zookeepr-app` is ≤ 25 MB including fonts, on each target. CI fails when either limit is exceeded.
+- **Statement:** The release `zookeepr` (musl) is ≤ 10 MB. `zookeepr-app` is ≤ 25 MB on Windows and ≤ 40 MB on Linux, including fonts (DECISIONS 2026-12-18: GPUI's Linux platform links zbus, accesskit_unix, ashpd and both Wayland and X11 backends). CI fails when either limit is exceeded.
 - **Verify:** integration (CI artifact check)
 - **Test:** `.github/workflows/ci.yml::linux/binary-size`; `.github/workflows/release.yml::windows/binary-size`
 - **Source:** D13, D28; PLAN §Performance budgets

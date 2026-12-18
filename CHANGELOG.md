@@ -11,7 +11,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - `Ctrl+V` pastes in the terminal, like Windows Terminal (beside `Ctrl+Shift+V` and `Shift+Insert`), in
   bracketed-paste markers when the program asked for them. Programs that need `Ctrl+V` get it back with
-  `"edit.paste" = "Ctrl+Shift+V"` (or `"none"`) under `[keys]`.
+  `"edit.paste" = "Ctrl+Shift+V"` (or `"none"`) under `[keys]`. With only an image on the clipboard, `Ctrl+V` goes
+  to the program, so Claude Code and Codex paste the image; copied files paste their paths.
 - An environment whose agents finished while you looked elsewhere shows a small green dot on its rail icon until you
   have seen them, and its tooltip says how many ("1 agent done"). A blocked count takes the dot's place, and a
   disconnected or stopped environment shows neither.
