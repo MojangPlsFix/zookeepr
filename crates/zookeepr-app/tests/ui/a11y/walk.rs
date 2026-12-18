@@ -286,41 +286,102 @@ fn press(d: &mut Driver, key: &str) {
     }
 }
 
+/// Walks `s-keyboard-walk` through [`WALK`] and checks the steps `checked` (indices into it): after each of their
+/// keys the focused stop is the listed one with its one ring. The steps before them are only replayed (one frame
+/// per key, so each Tab moves through the stops of the last layout, no capture): one capture per checked key keeps
+/// each segment of the walk within `limits.max_test_ms`.
+fn walk(checked: std::ops::Range<usize>) {
+    let mut d = Scenario::new("s-keyboard-walk").backend(Backend::selected()).open();
+    let first = d.capture();
+    if checked.start == 0 {
+        assert_eq!(first.focus(), None, "the walk starts in the terminal");
+    }
+    // The caption buttons exist where the app draws its own caption (Windows, Linux CSD); with server
+    // decorations (the test platform on Linux) the cycle goes from `+` back to the rail.
+    let caption = first.has_id("tabs.ctl:min");
+    let drawn = |id: &str| caption || !id.starts_with("tabs.ctl:");
+    for (number, (keys, want)) in WALK.iter().enumerate().take(checked.end) {
+        let keys: Vec<&str> = keys.split(' ').collect();
+        assert_eq!(keys.len(), want.len(), "step {number}: one expected focus per key");
+        for (key, want) in keys.iter().zip(want.iter()).filter(|(_, want)| drawn(want)) {
+            press(&mut d, key);
+            if !checked.contains(&number) {
+                d.frame();
+                continue;
+            }
+            let shot = d.capture();
+            let focus = shot.focus().map(str::to_owned);
+            assert_eq!(focus, Some(real(want)), "step {number}: after {key:?} ({want})");
+            if shot.backend.has_pixels() {
+                assert_ring(&shot, want);
+            }
+        }
+    }
+}
+
+/// The walk's segments, by [`WALK`] index: the chrome cycle (steps 1–6, then 7–11), the overlays (usage popover,
+/// palette, Edit modal: steps 12–19) and the remove dialog with the tree (steps 20–24).
+const SEGMENTS: [std::ops::Range<usize>; 4] = [0..6, 6..11, 11..22, 22..WALK.len()];
+
+/// The segments check every step once, and the steps list every stop of `expect.focus_ids` (each checked step
+/// asserts its stop is focused, so together the segments visit them all).
 #[test]
-fn ac_a11y_04_05_keyboard_walk_visits_every_stop_with_one_ring() {
+fn ac_a11y_04_05_the_walk_covers_every_stop() {
     case(
-        "ac_a11y_04_05_keyboard_walk_visits_every_stop_with_one_ring",
+        "ac_a11y_04_05_the_walk_covers_every_stop",
+        Some("AC-A11Y-04"),
+        "s-keyboard-walk",
+        "unit",
+        || {
+            let checked: Vec<usize> = SEGMENTS.iter().flat_map(Clone::clone).collect();
+            assert_eq!(checked, (0..WALK.len()).collect::<Vec<_>>(), "each step in one segment");
+            let listed: BTreeSet<&str> = WALK.iter().flat_map(|(_, want)| want.iter().copied()).collect();
+            let missing: Vec<&&str> = FOCUS_IDS.iter().filter(|id| !listed.contains(**id)).collect();
+            assert!(missing.is_empty(), "the walk never focuses {missing:?}");
+        },
+    );
+}
+
+#[test]
+fn ac_a11y_04_05_a_walk_strip_and_lists() {
+    case(
+        "ac_a11y_04_05_a_walk_strip_and_lists",
         Some("AC-A11Y-04"),
         "s-keyboard-walk",
         "interact, probe, scan",
-        || {
-            let mut d = Scenario::new("s-keyboard-walk").backend(Backend::selected()).open();
-            let first = d.capture();
-            assert_eq!(first.focus(), None, "the walk starts in the terminal");
-            // The caption buttons exist where the app draws its own caption (Windows, Linux CSD); with server
-            // decorations (the test platform on Linux) the cycle goes from `+` back to the rail.
-            let caption = first.has_id("tabs.ctl:min");
-            let drawn = |id: &str| caption || !id.starts_with("tabs.ctl:");
-            let mut visited = BTreeSet::new();
-            for (number, (keys, want)) in WALK.iter().enumerate() {
-                let keys: Vec<&str> = keys.split(' ').collect();
-                assert_eq!(keys.len(), want.len(), "step {number}: one expected focus per key");
-                for (key, want) in keys.iter().zip(want.iter()).filter(|(_, want)| drawn(want)) {
-                    press(&mut d, key);
-                    let shot = d.capture();
-                    let focus = shot.focus().map(str::to_owned);
-                    assert_eq!(focus, Some(real(want)), "step {number}: after {key:?} ({want})");
-                    if shot.backend.has_pixels() {
-                        assert_ring(&shot, want);
-                    }
-                    visited.insert(want.to_string());
-                }
-            }
-            let missing: Vec<&&str> = FOCUS_IDS
-                .iter()
-                .filter(|id| drawn(id) && !visited.contains(**id))
-                .collect();
-            assert!(missing.is_empty(), "the walk never focused {missing:?}");
-        },
+        || walk(SEGMENTS[0].clone()),
+    );
+}
+
+#[test]
+fn ac_a11y_04_05_b_walk_rail_and_panel_cycle() {
+    case(
+        "ac_a11y_04_05_b_walk_rail_and_panel_cycle",
+        Some("AC-A11Y-04"),
+        "s-keyboard-walk",
+        "interact, probe, scan",
+        || walk(SEGMENTS[1].clone()),
+    );
+}
+
+#[test]
+fn ac_a11y_04_05_c_walk_popover_palette_and_modal() {
+    case(
+        "ac_a11y_04_05_c_walk_popover_palette_and_modal",
+        Some("AC-A11Y-04"),
+        "s-keyboard-walk",
+        "interact, probe, scan",
+        || walk(SEGMENTS[2].clone()),
+    );
+}
+
+#[test]
+fn ac_a11y_04_05_d_walk_remove_dialog_and_tree() {
+    case(
+        "ac_a11y_04_05_d_walk_remove_dialog_and_tree",
+        Some("AC-A11Y-04"),
+        "s-keyboard-walk",
+        "interact, probe, scan",
+        || walk(SEGMENTS[3].clone()),
     );
 }

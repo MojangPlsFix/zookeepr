@@ -5,15 +5,16 @@
 //! zk-emit --screen FILE
 //! ```
 //!
-//! Each chunk is one write + flush. With `--hold-at`, output stops after exactly `OFFSET` bytes; the program then
-//! opens `PIPE` for reading (that open is how the test sees the hold point) and goes on once a byte or EOF arrives.
+//! Each chunk is one write + flush; `--ansi-mix` is made as it is written, 64 KiB per write. With `--hold-at`, output
+//! stops after exactly `OFFSET` bytes; the program then opens `PIPE` for reading (that open is how the test sees the
+//! hold point) and goes on once a byte or EOF arrives.
 //!
 //! `--screen` plays a full-screen program: it writes `FILE` (a screen that starts with its own clear) in one write,
 //! writes it again after every resize of its terminal, and runs until it is killed (the UI harness's FakeCore tabs).
 
 use std::io::{Read, Write};
 
-use zookeepr_testkit::emit::{Step, ansi_mix, lines, plan, split_stream};
+use zookeepr_testkit::emit::{AnsiMix, Step, lines, plan, split_stream};
 use zookeepr_testkit::script::unescape;
 
 fn fail(msg: &str) -> ! {
@@ -83,15 +84,16 @@ fn main() {
             other => fail(&format!("unknown argument {other:?}")),
         }
     }
-    let mut chunks = chunks.unwrap_or_else(|| fail("no output mode"));
-    if let Some(size) = mix {
-        chunks = ansi_mix(size, seed).chunks(4096).map(<[u8]>::to_vec).collect();
-    }
+    let chunks = chunks.unwrap_or_else(|| fail("no output mode"));
     if hold_at.is_some() != release.is_some() {
         fail("--hold-at and --release go together");
     }
+    let writes: Box<dyn Iterator<Item = Vec<u8>>> = match mix {
+        Some(size) => Box::new(AnsiMix::new(size, seed)),
+        None => Box::new(chunks.into_iter()),
+    };
     let mut out = std::io::stdout().lock();
-    for step in plan(chunks, hold_at) {
+    for step in plan(writes, hold_at) {
         match step {
             Step::Write(bytes) => {
                 if out.write_all(&bytes).and_then(|()| out.flush()).is_err() {

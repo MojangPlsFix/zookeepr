@@ -60,11 +60,10 @@ jobs:
           shared-key: mutants-zig-${{ env.ZIG_VERSION }}-ghostty-${{ env.GHOSTTY_VT_VERSION }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # libghostty-vt for the scratch trees (ci/mutants-gate.sh builds it with Zig when missing: minutes per shard).
-      - name: restore libghostty-vt
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: ./.github/actions/vt-lib
         with:
-          path: target/ghostty-vt
-          key: ghostty-vt-x86_64-linux-gnu-${{ env.GHOSTTY_VT_VERSION }}-zig-${{ env.ZIG_VERSION }}-${{ hashFiles('ci/fetch.sh', 'justfile') }}
+          target: x86_64-linux-gnu
+          build: "false"
       - name: fetch
         run: just fetch
       - name: mutants shard ${{ matrix.k }}/8

@@ -47,6 +47,7 @@ A test reads its iteration counts only from `testkit::scale()`, never from liter
 
 Push to all required Linux checks green: **≤ 10 min wall clock** with a warm cache.
 - `linux` builds once: workspace (default features) plus the `test-hooks` binaries, the app with `ui-test,test-hooks`, the testkit helper binaries, and a nextest archive (`cargo nextest archive`). Target ≤ 4 min warm.
+- Warm includes `libghostty-vt.a`. Every Linux job restores it from the Actions cache (`.github/actions/vt-lib`, keyed on the source and deps pins, the `vt-lib` recipe, `ci/fetch.sh` and the Zig version) before it builds. rust-cache does not keep the ghostty-vt-sys build script's own Zig build, and that build takes 160 to 270 s per job, up to half of `linux`.
 - Then, in parallel, each reusing the archive: `int-e2e-linux` (the int suites, then the fast e2e tier), `ui-linux-*`, `mutants-pr`. Each ≤ 5 min.
 - Windows PR: ≤ 15 min wall clock (MSVC builds are slower), test time ≤ 6 min. It is required as well (D18b).
 
@@ -282,7 +283,7 @@ Product timers (idle exit, debounce, reconnect backoff, resume backoff, usage ca
 - **`zk-emit`**: deterministic output generator:
   - `--lines N`;
   - `--split-corpus` (the AC-PROTO-18 corpus, each sequence cut at every byte offset);
-  - `--ansi-mix SIZE --seed S` (the 100 MB fixture is generated, never committed);
+  - `--ansi-mix SIZE --seed S` (the 100 MB fixture is generated, never committed; it is made as it is written, 64 KiB per write as `cat` writes a file, so a hold point waits only for the bytes before it);
   - `--hold-at <offset>` (stops in the middle of a sequence until released on a pipe);
   - `--screen <file>` (writes a screen, writes it again after every terminal resize and runs until killed; the UI harness's FakeCore tabs, `docs/ui/TEST-PLAN.md` §2.3).
 - **`git-shim`**: the recorder from `acceptance/projects-git.md` §Conventions. Its log is collected as an artefact.
@@ -728,7 +729,7 @@ Runs on `windows-2025` with `ZOOKEEPR_ALLOW_ELEVATED=1`.
   5. After `cat` ends:
      - A's mirror equals `test.screen_dump` (AC-PROTO-17);
      - the scrollback is ≤ 10,000 lines, and daemon RSS stays within the per-terminal cap plus 15 MB (AC-VT-22);
-     - Ctrl+C during a second run stops it promptly.
+     - Ctrl+C during a second run stops it promptly (on Windows that run is typed into `cmd.exe`, DECISIONS 2026-12-18: PowerShell/PowerShell#28299).
 - **WSL:** steps 1, 4 and 5's screen check through a WSL bash tab (`e2e_14_wsl_flood_full`, 10 MB at `pr` scale; WSL1 in CI): the flood crosses the `wsl.exe` bridge.
 - **ACs:** AC-PROTO-05, AC-PROTO-17, AC-PROTO-21, AC-PROTO-22, AC-VT-22, AC-VT-27, AC-PERF-09, AC-BUD-12 (functional precheck; the budget numbers are recorded by `just perf`).
 
