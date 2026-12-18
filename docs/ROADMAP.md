@@ -410,7 +410,7 @@ first output of M5.B1 (`release.yml`) and M5.B2 (`install.ps1`/`install.sh`), pu
 
 ### Docs
 - [x] **M5.O1** `README.md` for users (S): install, environments, keyboard (incl. `[keys]` rebinding for harness collisions), quit semantics, auto-resume, `persistence:"degraded"`, SmartScreen note.
-- [ ] **M5.O2** `AGENTS.md` final for contributors (S): the M0 stub plus build/test recipes and the release checklist. [ar §12]
+- [x] **M5.O2** `AGENTS.md` final for contributors (S): the M0 stub plus build/test recipes and the release checklist. [ar §12] (Done: `AGENTS.md` has Getting started (toolchain, `just fetch`/`vt-lib`, `just dev`, test tiers, `ci/win.sh`, `ci/agent.sh` slots) and the Release checklist (tag flow, `release.yml` gates); `docs/checklists/release-evidence.md` is linked as the M5.X4 deliverable.)
 - [x] **M5.O3** `docs/security.md` (S): same-user trust boundary (socket access grants full terminal control; agents are not isolated from one another; client roles are not security), socket and state locations, what is persisted (records with argv, cwd, titles, status `msg`; never screen contents or scrollback), elevated refusal, token handling, OSC 52 writes disabled. [ar, cd, D23, RS-F18]
 
 ---
