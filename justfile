@@ -863,8 +863,9 @@ perf *args:
         if [[ -f target/stage/linux/zookeepr ]]; then mkdir -p "$out/linux" && put target/stage/linux/zookeepr linux/zookeepr; fi
         # cargo runs its children in a kill-on-close job that forbids breakaway, where a persistent core refuses to
         # start (D10, `breakaway_denied`): the test binary runs outside cargo, with the build's DLLs on PATH.
+        # The test's own artifact: the testkit's helper binaries built alongside report executables too.
         exe=$(cargo test --release --locked -p zookeepr-testkit --test perf_m1 --no-run --message-format=json \
-            | sed -n 's/.*"executable":"\([^"]*\)".*/\1/p' | tail -n1)
+            | grep -F '"kind":["test"]' | sed -n 's/.*"executable":"\([^"]*\)".*/\1/p' | tail -n1)
         [[ -n $exe ]] || { echo "perf: cargo reported no perf_m1 test binary" >&2; exit 1; }
         # Started from Git bash (`just perf-budget`), PWD arrives as `C:/…`, whose colon would split PATH.
         root=$(cygpath -u "$PWD")
