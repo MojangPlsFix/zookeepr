@@ -428,6 +428,19 @@ impl EnvConn {
         self.terminals = terminals;
     }
 
+    /// Whether a request sent on the current link is still unanswered.
+    #[cfg(feature = "ui-test")]
+    pub fn requests_pending(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
+    /// Sends `status`, a read: the core answers it after everything it queued for this link before, so once no
+    /// request is pending the app has read all of that (the UI harness's barrier).
+    #[cfg(feature = "ui-test")]
+    pub fn sync(&mut self) -> bool {
+        self.request(zookeepr_proto::msg::STATUS, json!({}), Pending::Fire)
+    }
+
     /// Whether a tab close waits for its `terminal.list` read ([`Self::check_close`]).
     pub fn close_checking(&self) -> bool {
         self.pending.values().any(|p| matches!(p, Pending::CloseCheck { .. }))

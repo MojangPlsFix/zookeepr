@@ -172,6 +172,25 @@ impl RootView {
         }
     }
 
+    /// Whether a request sent on any environment's link is still unanswered.
+    #[cfg(feature = "ui-test")]
+    pub fn requests_pending(&self) -> bool {
+        self.session
+            .as_ref()
+            .is_some_and(|s| s.envs.iter().any(EnvConn::requests_pending))
+    }
+
+    /// A read on every connected link ([`EnvConn::sync`]): once [`Self::requests_pending`] is false again, the app
+    /// has read everything its cores queued for it before.
+    #[cfg(feature = "ui-test")]
+    pub fn sync_links(&mut self) {
+        if let Some(s) = self.session.as_mut() {
+            for env in &mut s.envs {
+                env.sync();
+            }
+        }
+    }
+
     /// After a config reload: `core.settings` from `config` once to every connected core; the others get it
     /// with their next connect (AC-PROTO-41, AC-PROTO-46).
     pub fn push_settings(&mut self, config: &AppConfig) {

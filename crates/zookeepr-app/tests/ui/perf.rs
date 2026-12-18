@@ -136,6 +136,8 @@ fn perf_focused_idle_only_the_minute_tick_repaints() {
             // Longer than any one-shot of the scene: the slides, the pill, the `ui.json` save debounce.
             d.advance(Duration::from_secs(30));
             assert!(d.window_active(), "the window keeps focus");
+            // The focus and the selection made the cores refresh git; its frames are not the idle app's.
+            d.settle_cores();
 
             assert_eq!(d.frame_requests(), 0, "animation frames requested while idle");
             d.app_draws();
@@ -158,15 +160,12 @@ fn perf_focused_idle_only_the_minute_tick_repaints() {
 }
 
 /// AC-BUD-02 (the release run counts a focused idle window's wakeups; on llvmpipe one frame wakes every rasterizer
-/// thread): a minute tick that moves no drawn age redraws nothing. Past 3 h every age in c3-main reads in hours, so
-/// of the next 60 ticks only those where an agent's hour turns redraw: once for each of WSL · Ubuntu's 5 agents
-/// (their statuses changed at different minutes). A redraw is a notification of the lists' model, which is what
-/// makes GPUI draw the window; window frames would also count the FakeCore's git refresh after the focus, which
-/// lands at whatever fake time the test has reached.
+/// thread): a minute tick that moves no drawn age draws nothing. Past 3 h every age in c3-main reads in hours, so
+/// of the next 60 ticks only those where an agent's hour turns draw: once for each of WSL · Ubuntu's 5 agents
+/// (their statuses changed at different minutes).
 #[test]
 fn perf_focused_minute_tick_draws_only_when_an_age_moves() {
     use crate::harness::Backend;
-    use crate::tree::root_of;
 
     case(
         "perf_focused_minute_tick_draws_only_when_an_age_moves",
@@ -175,35 +174,28 @@ fn perf_focused_minute_tick_draws_only_when_an_age_moves() {
         "perf",
         || {
             let mut d = Scenario::new("c3-main").backend(Backend::NoGpu).open();
-            let model = {
-                let root = root_of(&mut d);
-                d.cx.update(|cx| root.read(cx).agents_model().clone())
-            };
-            let notified = Rc::new(Cell::new(0usize));
-            let count = notified.clone();
-            let _counting =
-                d.cx.update(|cx| cx.observe(&model, move |_, _| count.set(count.get() + 1)));
             crate::stat::focus(&mut d);
+            d.settle_cores();
             d.advance(Duration::from_secs(30));
+            d.app_draws();
             let now = |d: &mut crate::harness::render::Driver| d.cx.update(|cx| cx.background_executor().now());
-            let (mut redraws, mut fires) = (Vec::new(), vec![now(&mut d)]);
-            notified.set(0);
-            while redraws.len() < 4 * 60 && d.advance_to_next_timer() {
-                redraws.push(notified.replace(0));
+            let (mut draws, mut fires) = (Vec::new(), vec![now(&mut d)]);
+            while draws.len() < 4 * 60 && d.advance_to_next_timer() {
+                draws.push(d.app_draws());
                 fires.push(now(&mut d));
             }
-            assert_eq!(redraws.len(), 4 * 60, "the minute tick runs while focused");
+            assert_eq!(draws.len(), 4 * 60, "the minute tick runs while focused");
             let gaps: Vec<Duration> = fires[1..].windows(2).map(|w| w[1] - w[0]).collect();
             assert!(
                 gaps.iter().all(|&g| g == Duration::from_secs(60)),
                 "only the minute tick fires: {gaps:?}"
             );
             assert!(
-                redraws[..3].iter().all(|&n| n == 1),
-                "minute ages move each tick: {redraws:?}"
+                draws[..3].iter().all(|&n| n == 1),
+                "minute ages move each tick: {draws:?}"
             );
-            let last_hour: Vec<usize> = redraws[3 * 60..].iter().copied().filter(|&n| n > 0).collect();
-            assert_eq!(last_hour, [1; 5], "one redraw per agent whose hour turns: {redraws:?}");
+            let last_hour: Vec<usize> = draws[3 * 60..].iter().copied().filter(|&n| n > 0).collect();
+            assert_eq!(last_hour, [1; 5], "one frame per agent whose hour turns: {draws:?}");
         },
     );
 }
