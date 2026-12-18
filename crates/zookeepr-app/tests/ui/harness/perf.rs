@@ -5,6 +5,8 @@
 
 use std::time::Duration;
 
+use zookeepr_app::ui::test_ids::UiIds;
+
 use super::{render::Driver, spec::Spec};
 
 /// A snapshot of the counters.
@@ -31,6 +33,19 @@ impl Driver {
         self.cx
             .update_window(self.window, |_, window, cx| window.simulate_next_frame(cx))
             .unwrap_or(0)
+    }
+
+    /// Frames the app drew on its own since the last call or capture: the test platform draws a dirty window once
+    /// its effects settle, as a platform redraws an invalidated one, and every frame records `window.root` once.
+    pub fn app_draws(&mut self) -> usize {
+        self.cx.update(|cx| {
+            let frames = UiIds::take(cx)
+                .iter()
+                .filter(|r| r.id.as_ref() == "window.root")
+                .count();
+            UiIds::clear(cx);
+            frames
+        })
     }
 
     /// Whether the scenario window has OS focus.

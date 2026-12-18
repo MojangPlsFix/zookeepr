@@ -93,6 +93,70 @@ fn perf_tray_only_zero_windows_and_events_still_flow() {
     );
 }
 
+/// The idle repaint audit (M5.U2, TEST-PLAN §3.7 "focused ticks only"): a focused c3-main with working agents, once
+/// the palette slid in and out, the Zoom pill came and went, the panel slid shut and open, a list scrolled under
+/// its scrollbar and the pointer crossed rows and tabs, requests no frame (the spinner turns on the GPU), and only
+/// the Agents ages' minute tick fires, every 60 s, with one frame each (every age moves on a minute); nothing else
+/// draws.
+#[test]
+fn perf_focused_idle_only_the_minute_tick_repaints() {
+    use crate::harness::Backend;
+    use crate::tree::root_of;
+
+    case(
+        "perf_focused_idle_only_the_minute_tick_repaints",
+        None,
+        "c3-main",
+        "perf, interact",
+        || {
+            let mut d = Scenario::new("c3-main").backend(Backend::NoGpu).open();
+            crate::stat::focus(&mut d);
+            d.cx.update(|cx| zookeepr_app::ui::motion::set_test_slides(cx, true));
+            let run = |d: &mut crate::harness::render::Driver, action: &str| {
+                let root = root_of(d);
+                let ran =
+                    d.cx.update_window(d.window, |_, window, cx| {
+                        root.update(cx, |r, cx| r.run_action(action, window, cx))
+                    })
+                    .expect("window open");
+                assert!(ran, "{action} runs");
+                d.cx.run_until_parked();
+            };
+            run(&mut d, "palette.open");
+            d.advance(Duration::from_millis(100));
+            d.keys("escape");
+            d.keys("ctrl-=");
+            d.keys("ctrl-0");
+            run(&mut d, "sidebar.toggle");
+            d.advance(Duration::from_millis(50));
+            run(&mut d, "sidebar.toggle");
+            d.advance(Duration::from_secs(1));
+            d.wheel("panel.tree", -40.0);
+            d.hover("panel.tree").hover("panel.agents").hover("tabs").hover("term");
+            // Longer than any one-shot of the scene: the slides, the pill, the `ui.json` save debounce.
+            d.advance(Duration::from_secs(30));
+            assert!(d.window_active(), "the window keeps focus");
+
+            assert_eq!(d.frame_requests(), 0, "animation frames requested while idle");
+            d.app_draws();
+            let start = d.cx.update(|cx| cx.background_executor().now());
+            let mut fires = Vec::new();
+            while fires.len() < 4 && d.advance_to_next_timer() {
+                let at = d.cx.update(|cx| cx.background_executor().now()).duration_since(start);
+                let draws = d.app_draws();
+                assert_eq!(draws, 1, "frames at the timer at +{at:?}");
+                assert_eq!(d.frame_requests(), 0, "a frame requested at +{at:?}");
+                fires.push(at);
+            }
+            assert_eq!(fires.len(), 4, "the minute tick runs while focused: {fires:?}");
+            assert!(fires[0] <= Duration::from_secs(60), "first tick at {:?}", fires[0]);
+            for pair in fires.windows(2) {
+                assert_eq!(pair[1] - pair[0], Duration::from_secs(60), "timer fires at {fires:?}");
+            }
+        },
+    );
+}
+
 /// AC-PERF-08 (`s-hover-row`): pointer moves inside one tree row repaint nothing; crossing into the next row
 /// repaints once. A repaint is a notification of the tree view (or the root), which is what makes GPUI redraw.
 #[test]
