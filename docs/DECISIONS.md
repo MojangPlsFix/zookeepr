@@ -410,6 +410,12 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
   counting blocked agents only.
 
 ## Agent decisions (2026-12-18)
+- **`zookeepr-app` size budget: 25 MB on Windows, 40 MB on Linux** (Main, user delegated: "do what is best";
+  amends PLAN §Performance budgets "Binaries" and AC-BUD-16): the Linux release binary measured 36.3 MB with fat LTO,
+  one codegen unit, strip and no debug info; Windows measured 21.5 MB. No single crate dominates (`std` 2.9 MiB, `zbus`
+  2.1, `gpui` 1.5, `naga` 1.3, fonts 3.8 MB); GPUI's Linux platform hard-links zbus, accesskit_unix, ashpd and both
+  Wayland and X11 backends. Getting under 25 MB needs `panic = "abort"` (breaks PLAN's per-terminal panic isolation)
+  plus two vendored crates, which costs more than the bytes are worth. `zookeepr` musl stays ≤ 10 MB.
 
 - **A git project on a Windows drive in a WSL environment gets a notice** (M5.X3, agent): AC-GIT-21 and the roadmap row
   "repo in WSL `/mnt/c` (warning shown)" expect a warning for it, but no copy or spec existed ("covered in

@@ -278,17 +278,23 @@ pub(super) fn binary_rows(core: &[(&str, bool)]) -> Vec<Row> {
         });
     }
     let app = format!("zookeepr-app{}", std::env::consts::EXE_SUFFIX);
+    // DECISIONS 2026-12-18: GPUI's Linux platform links zbus, accesskit_unix, ashpd and both Wayland and X11.
+    let (limit, limit_text) = if cfg!(windows) {
+        (25.0, "≤ 25 MB")
+    } else {
+        (40.0, "≤ 40 MB")
+    };
     rows.push(match size(&app) {
         Ok(mb) => row(
             &format!("Binary size `{app}`, fonts embedded (AC-BUD-16)"),
-            "≤ 25 MB",
+            limit_text,
             format!("{mb:.2} MB"),
-            gate(mb <= 25.0),
+            gate(mb <= limit),
             "the staged release binary; the fonts are compiled in",
         ),
         Err(e) => row(
             &format!("Binary size `{app}` (AC-BUD-16)"),
-            "≤ 25 MB",
+            limit_text,
             format!("not staged: {e}"),
             Verdict::Fail,
             "the recipe stages it",
