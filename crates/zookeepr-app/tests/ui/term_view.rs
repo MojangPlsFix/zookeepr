@@ -6,14 +6,15 @@
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
+    path::PathBuf,
     rc::Rc,
 };
 
 use gpui::{
-    AppContext as _, ClipboardItem, Context, Entity, EntityInputHandler as _, FocusHandle, Focusable as _,
-    InteractiveElement as _, IntoElement, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement as _, Pixels, PlatformInput, Point, Render, ScrollDelta, ScrollEvent, Styled as _, Window, div,
-    point, px,
+    AppContext as _, ClipboardEntry, ClipboardItem, Context, Entity, EntityInputHandler as _, ExternalPaths,
+    FocusHandle, Focusable as _, Image, ImageFormat, InteractiveElement as _, IntoElement, Modifiers, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, PlatformInput, Point, Render,
+    ScrollDelta, ScrollEvent, Styled as _, Window, div, point, px,
 };
 use zookeepr_app::{
     ui::{
@@ -328,9 +329,11 @@ impl Term {
     }
 
     pub fn set_clipboard(&mut self, text: &str) {
-        self.driver
-            .cx
-            .update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(text.to_string())));
+        self.set_clipboard_item(ClipboardItem::new_string(text.to_string()));
+    }
+
+    pub fn set_clipboard_item(&mut self, item: ClipboardItem) {
+        self.driver.cx.update(|cx| cx.write_to_clipboard(item));
     }
 
     pub fn update<R>(&mut self, f: impl FnOnce(&mut TerminalView, &mut Context<TerminalView>) -> R) -> R {
@@ -614,6 +617,68 @@ fn ac_term_10_both_paste_chords_follow_the_programs_bracketed_paste_mode() {
                     "{chord}, bracketed paste on"
                 );
             }
+        },
+    );
+}
+
+/// Claude Code in WSL read nothing on Ctrl+V with a screenshot on the clipboard: the chord pasted the clipboard's
+/// text, and there was none. Without text, a paste chord goes to the program as its own key, so the agent reads the
+/// image itself (`^V` on Linux and WSL); Alt+V (its Windows image key) always does. Copied files paste their paths,
+/// as in Windows Terminal (user decision 2026-12-18).
+#[test]
+fn ac_term_10_ctrl_v_with_an_image_only_clipboard_reaches_the_program() {
+    case(
+        "ac_term_10_ctrl_v_with_an_image_only_clipboard_reaches_the_program",
+        Some("AC-TERM-10"),
+        "term-view",
+        "interact",
+        || {
+            let mut t = open();
+            t.feed("\x1b[?2004h");
+            t.set_clipboard_item(ClipboardItem::new_image(&Image::from_bytes(
+                ImageFormat::Png,
+                b"\x89PNG\r\n\x1a\n".to_vec(),
+            )));
+            t.driver.keys("ctrl-v");
+            assert_eq!(t.take_sent(), [b"\x16".to_vec()], "image: Ctrl+V is the program's");
+            t.driver.keys("alt-v");
+            assert_eq!(t.take_sent(), [b"\x1bv".to_vec()], "Alt+V is the program's");
+            t.driver.keys("shift-insert");
+            assert!(t.take_sent().is_empty(), "the Shift+Insert alias sends nothing");
+            assert!(t.take_propagated().is_empty(), "the keys are the terminal's");
+
+            t.set_clipboard("text");
+            t.driver.keys("ctrl-v");
+            assert_eq!(
+                t.take_sent(),
+                [b"\x1b[200~text\x1b[201~".to_vec()],
+                "text: Ctrl+V pastes"
+            );
+
+            t.set_clipboard_item(ClipboardItem {
+                entries: vec![ClipboardEntry::ExternalPaths(ExternalPaths(
+                    [r"C:\shots\a.png", r"C:\My Shots\b.png"].map(PathBuf::from).into(),
+                ))],
+            });
+            t.driver.keys("ctrl-v");
+            assert_eq!(
+                t.take_sent(),
+                [format!("\x1b[200~{}\x1b[201~", r#"C:\shots\a.png "C:\My Shots\b.png""#).into_bytes()],
+                "files: their paths"
+            );
+
+            // A program that asked for key releases (kitty flags 3) gets the release of the Ctrl+V it got, and none
+            // for a paste.
+            t.feed("\x1b[>3u");
+            t.set_clipboard_item(ClipboardItem::new_image(&Image::from_bytes(
+                ImageFormat::Png,
+                Vec::new(),
+            )));
+            t.driver.keys("ctrl-v");
+            assert_eq!(t.take_sent(), [b"\x1b[118;5u".to_vec(), b"\x1b[118;5:3u".to_vec()]);
+            t.set_clipboard("text");
+            t.driver.keys("ctrl-v");
+            assert_eq!(t.take_sent(), [b"\x1b[200~text\x1b[201~".to_vec()]);
         },
     );
 }
