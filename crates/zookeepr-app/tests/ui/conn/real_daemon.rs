@@ -39,8 +39,10 @@ fn real_daemon_relaunched_visible_tab_shows_the_fresh_program() {
     app.driver.type_text("exit 1").keys("enter");
     app.wait("the exit", |a| running(a, &id) == Some((false, Some(1))));
     home.cli(&["agent", "resume", &id], &[]);
+    // Type only once the relaunched program shows it is up (as `up` above for the first launch).
     app.wait("the program running again", |a| {
         running(a, &id).is_some_and(|(running, _)| running)
+            && a.screen().is_some_and(|s| s.lines().any(|l| l.trim() == "resumed"))
     });
     assert_eq!(
         app.read(|r, _| r.active_tab().map(str::to_owned)).as_deref(),

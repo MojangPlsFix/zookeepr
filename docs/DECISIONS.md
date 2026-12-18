@@ -409,6 +409,18 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
   window may hold the Agents minute tick (M5.U2), one one-shot deadline at most 60 s away; everything else reads 0.
   The app's own timer counters stay the UI suite's fake-time tests, which the recipe runs first.
 
+- **f3-palette lists Move worktree up/down** **[Main, 2026-12-18]** (consistency fix, amends AC-PAL-09): AC-TREE-24's
+  palette actions `worktree.move_up`/`worktree.move_down` (`Move worktree up`/`down`) match `work` too, so query `work`
+  lists them after `Remove worktree…` and before the `wt:w_login` jump row. AC-PAL-09 names them; FIXTURES' f3-palette
+  row list predates AC-TREE-24.
+- **s4 goldens wait for the skills mockup** **[Main, 2026-12-18]** (D47, AC-PANEL-40/41): until
+  `docs/mockups/skills-page.html` is final, `s4-skills` and `s4-skills-installed` are not approvable: their golden
+  reports advisory "not approvable" and `just ui-golden-update` writes no candidate for them, so
+  `just ui-golden-approve` has nothing to promote. Their frames stay machine-independent meanwhile: FakeCore's fake
+  `HOME` is the core's `ZOOKEEPR_HOME`, so the isolated core's stubs read `~/skills/claude/zookeepr/` (the real
+  `~/.claude/skills/zookeepr/` is never written by tests). `just ui-golden-update` also skips windowless scenes
+  (`f3-tray-toast`, drawn by the OS).
+
 ## Scope review (user, 2026-12-14)
 
 The user reviewed every feature the planners added (`docs/research/_scope-audit.md`).

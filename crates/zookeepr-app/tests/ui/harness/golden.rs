@@ -260,6 +260,22 @@ pub fn update_selected(scenario: &str) -> bool {
     })
 }
 
+/// Scenarios whose frames cannot be approved yet, with why (DECISIONS "s4 goldens wait for the skills mockup"): no
+/// pending candidate is written for them and their golden stays advisory, so `just ui-golden-approve` has nothing
+/// to promote.
+pub const NOT_APPROVABLE: [(&str, &str); 2] = [
+    ("s4-skills", "docs/mockups/skills-page.html is not final"),
+    ("s4-skills-installed", "docs/mockups/skills-page.html is not final"),
+];
+
+/// Why `scenario`'s golden cannot be approved yet, if it cannot.
+pub fn not_approvable(scenario: &str) -> Option<&'static str> {
+    NOT_APPROVABLE
+        .iter()
+        .find(|(id, _)| *id == scenario)
+        .map(|(_, why)| *why)
+}
+
 /// Gating backend for `linux` baselines: lavapipe (Vulkan). Other backends compare and report advisory.
 fn gating_backend(adapter: &str) -> bool {
     platform() != "linux" || adapter.to_lowercase().contains("(vulkan)")
@@ -270,6 +286,11 @@ impl Shot {
     pub fn golden(&self) -> GoldenOutcome {
         let image = self.pixels();
         let file = self.file_name();
+        if let Some(why) = not_approvable(&self.scenario) {
+            let message = format!("not approvable: {why}");
+            super::report::advisory(&message);
+            return GoldenOutcome::Advisory(message);
+        }
         if update_selected(&self.scenario) {
             let pending = golden_dir().join("pending").join(platform());
             std::fs::create_dir_all(&pending).unwrap_or_else(|e| panic!("create {}: {e}", pending.display()));
