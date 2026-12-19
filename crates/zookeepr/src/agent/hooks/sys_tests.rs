@@ -11,6 +11,18 @@ fn done(results: &[(Harness, Done)]) -> Vec<Done> {
     results.iter().map(|(_, done)| *done).collect()
 }
 
+/// The `trusted_hash` recorded in `config` for `key`.
+fn trusted(config: &str, key: &str) -> Option<String> {
+    let doc: toml_edit::DocumentMut = config.parse().unwrap();
+    let entry = doc.get("hooks")?.get("state")?.get(key)?;
+    entry.get("trusted_hash")?.as_str().map(str::to_owned)
+}
+
+/// The path of `hooks.json` in the Codex home `dir` as its trust keys name it when Codex canonicalizes it.
+fn canonical_hooks(dir: &Path) -> PathBuf {
+    plain(fs::canonicalize(dir).unwrap()).join("hooks.json")
+}
+
 #[test]
 fn nothing_is_made_for_a_harness_never_run() {
     let tmp = Scratch::new("hooks-absent");
@@ -41,13 +53,9 @@ fn every_harness_gets_its_hook_once_and_loses_only_ours() {
     let hooks = fs::read_to_string(roots.codex.join("hooks.json")).unwrap();
     assert!(hooks.contains("agent report-session codex"), "{hooks}");
     let config = fs::read_to_string(roots.codex.join("config.toml")).unwrap();
-    let canonical = fs::canonicalize(&roots.codex).unwrap().join("hooks.json");
-    let key = codex::key(&canonical, (0, 0));
+    let key = codex::key(&canonical_hooks(&roots.codex), (0, 0));
     let hash = codex::hash(&super::super::command(Harness::Codex, Os::Unix));
-    assert!(
-        config.contains(&format!("[hooks.state.\"{key}\"]\ntrusted_hash = \"{hash}\"")),
-        "{config}"
-    );
+    assert_eq!(trusted(&config, &key), Some(hash), "{config}");
     assert!(
         config.starts_with("model = \"o4\" # mine\n") && config.contains("hooks = true"),
         "{config}"
@@ -142,7 +150,7 @@ fn codex_trust_names_the_default_home_as_written() {
     assert_eq!(done(&sync(&roots, Os::Unix, true))[1], Done::Installed);
     let config = fs::read_to_string(roots.codex.join("config.toml")).unwrap();
     let key = codex::key(&home.join(".codex").join("hooks.json"), (0, 0));
-    assert!(config.contains(&format!("[hooks.state.\"{key}\"]")), "{config}");
+    assert!(trusted(&config, &key).is_some(), "{config}");
 }
 
 #[test]
@@ -216,19 +224,15 @@ fn the_users_codex_trust_follows_its_handler() {
         {"hooks": [{"type": "command", "command": theirs}]}
     ]}});
     fs::write(&hooks_path, text.to_string()).unwrap();
-    let canonical = fs::canonicalize(&roots.codex).unwrap().join("hooks.json");
+    let canonical = canonical_hooks(&roots.codex);
     let key = |at| codex::key(&canonical, at);
     let user_hash = "sha256:theirs";
     fs::write(
         roots.codex.join("config.toml"),
-        format!("[hooks.state.\"{}\"]\ntrusted_hash = \"{user_hash}\"\n", key((1, 0))),
+        format!("[hooks.state.'{}']\ntrusted_hash = \"{user_hash}\"\n", key((1, 0))),
     )
     .unwrap();
-    let trusted = |config: &str, at| {
-        let doc: toml_edit::DocumentMut = config.parse().unwrap();
-        let entry = doc.get("hooks")?.get("state")?.get(&key(at))?;
-        entry.get("trusted_hash")?.as_str().map(str::to_owned)
-    };
+    let trusted = |config: &str, at| trusted(config, &key(at));
 
     assert_eq!(done(&sync(&roots, Os::Unix, true))[1], Done::Installed);
     let config = fs::read_to_string(roots.codex.join("config.toml")).unwrap();
