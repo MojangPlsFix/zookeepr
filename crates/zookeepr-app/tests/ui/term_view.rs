@@ -555,11 +555,10 @@ fn ac_term_10_copy_and_paste_by_chord_never_by_right_click() {
             assert!(t.take_sent().is_empty(), "copy sends nothing");
             assert!(t.take_propagated().is_empty(), "copy is the terminal's");
 
-            // Right-click neither copies nor pastes.
+            // Right-click neither copies nor pastes (a middle click pastes: `term_view::paste`).
             t.set_clipboard("from clipboard");
             t.click(MouseButton::Right, 1, 0, 1);
-            t.click(MouseButton::Middle, 1, 0, 1);
-            assert!(t.take_sent().is_empty(), "right/middle click pasted");
+            assert!(t.take_sent().is_empty(), "right click pasted");
             assert_eq!(t.clipboard().as_deref(), Some("from clipboard"));
             t.driver.keys("ctrl-shift-v");
             assert_eq!(t.take_sent(), [b"from clipboard".to_vec()]);
