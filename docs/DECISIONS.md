@@ -497,6 +497,12 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
   interrupt path (app → core → ConPTY → the program), not pwsh, so on Windows the interrupted run is typed into
   `cmd.exe` started in the tab; the rest of E2E-14 stays on the default shell. Revisit once upstream fixes #28299.
 
+- **Windows goldens stay advisory for now** **[Main, 2026-12-19]** (the user delegated: "idc"): the Linux goldens
+  the user approved on 2026-12-18 are the approved baseline. The Windows side-by-side report is clean
+  (2026-12-18, gpu-headless) but CI's `ui-windows` renders on `no-gpu`, so Windows goldens approved from a local GPU
+  render could fail on CI for reasons unrelated to the UI. Windows UI scenes keep running against the mockups
+  (advisory) until goldens are generated on CI's backend and approved.
+
 ## Scope review (user, 2026-12-14)
 
 The user reviewed every feature the planners added (`docs/research/_scope-audit.md`).
