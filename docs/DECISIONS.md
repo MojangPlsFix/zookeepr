@@ -481,7 +481,8 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
   the user is in the shell as it would have started (shell integration on), and a failure prints one line and
   leaves the shell. Leftover launch files are swept at the daemon start. The argv comes only from the harness table:
   `claude --resume <id>`, `codex resume <id>`, `omp --resume=<session file or id>`, `pi --session <session file or
-  id>`; a reported session file that no longer exists (an agent quit before its first message) leaves a plain shell.
+  id>`; a reported session file that no longer exists (an agent quit before its first message) leaves a plain shell,
+  which forgets it (as does any record that cannot resume).
   A resumed agent lost again within 10 s of its launch drops its record (no relaunch loop); one session
   (harness, id, file, cwd) resumes in one shell only (the most recently active; the others come back as plain
   shells and forget it); agent launches are at least 250 ms apart (`SPACING_MS`), besides the `max_parallel_agents`

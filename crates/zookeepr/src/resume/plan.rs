@@ -6,7 +6,8 @@
 //! known session ([`TerminalRec::typed_agent`], reported by its hook) is a login shell in its last cwd that then
 //! runs that harness's resume argv, queued like an agent; a record that does not validate, whose session file is
 //! gone, that was lost again within its resume's early window, or whose session another shell of the plan resumes
-//! already, leaves a plain shell. Safe mode and `[resume] enabled = false` stop everything.
+//! already, leaves a plain shell, which forgets it (as its prompt's return would). Safe mode and
+//! `[resume] enabled = false` stop everything.
 
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::{TermKind, TermState, TerminalRec};
@@ -178,8 +179,8 @@ pub struct Plan {
     pub shells: Vec<TerminalId>,
     /// Agents, and shells with a hand-typed agent, most recently active first.
     pub agents: Vec<TerminalId>,
-    /// Shells whose hand-typed agent is dropped before they resume (they are among `shells`): it was lost again
-    /// within its resume's early window, or a more recently active shell resumes the same session.
+    /// Shells whose hand-typed agent is dropped before they resume (they are among `shells`): it does not resume
+    /// (see [`decide`]), or a more recently active shell resumes the same session.
     pub forget: Vec<TerminalId>,
 }
 
@@ -269,7 +270,7 @@ pub fn plan(records: &[TerminalRec], gate: Gate, with_safe_mode: bool, world: &d
             Decision::Stop(reason) => plan.stops.push((rec.id.clone(), reason)),
             Decision::Respawn(Respawn::Typed { cwd, .. }) => agents.push((rec, Some(cwd))),
             Decision::Respawn(respawn) if respawn.is_agent() => agents.push((rec, None)),
-            Decision::Respawn(Respawn::Shell { .. }) if rec.typed_agent.as_ref().is_some_and(|t| t.resumed) => {
+            Decision::Respawn(Respawn::Shell { .. }) if rec.typed_agent.is_some() => {
                 plan.shells.push(rec.id.clone());
                 plan.forget.push(rec.id.clone());
             }

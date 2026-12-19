@@ -498,7 +498,10 @@ fn hand_typed_agent_with_an_unknown_session_leaves_a_plain_shell() {
         );
     }
     let plan = plan(&[typed_shell(1, "vim", U, 0)], Gate::Resume, false, &world);
-    assert_eq!((plan.shells, plan.agents), (vec![id(1)], vec![]));
+    assert_eq!(
+        (plan.shells, plan.agents, plan.forget),
+        (vec![id(1)], vec![], vec![id(1)])
+    );
 }
 
 #[test]
@@ -514,6 +517,10 @@ fn a_session_whose_file_is_gone_leaves_a_plain_shell() {
         decide(&with_path(typed_shell(1, "omp", "a1", 0), "/gone.jsonl"), &world),
         plain
     );
+    // The shell comes back alone and forgets it, as its prompt's return would: nothing tries it again.
+    let gone = with_path(typed_shell(1, "claude", U, 0), "/gone.jsonl");
+    let plan = plan(&[gone], Gate::Resume, false, &world);
+    assert_eq!((plan.shells, plan.forget), (vec![id(1)], vec![id(1)]));
 }
 
 #[test]
