@@ -1,9 +1,12 @@
 //! The daemon side of the session hooks ([`crate::agent::hooks`], D41, User decisions 2026-12-19): `core serve`
 //! keeps them installed in its environment's harness config dirs while `[resume] harness_hooks` is on, removes
 //! its own entries when it is turned off, and shows the one-time notice to the first app that views it once they
-//! are in place. The file work runs on a thread of its own (it may wait for the login shell's environment).
+//! are in place. The file work runs on one thread of its own (it may wait for the login shell's environment),
+//! which applies the switches in the order they were set, skipping those a later one replaced, so an opt-out made
+//! while the startup install still waits always ends removed.
 
 use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
@@ -27,8 +30,6 @@ struct Place {
 
 #[derive(Default)]
 struct State {
-    /// The last switch applied.
-    applied: Option<bool>,
     /// The harnesses whose hooks are in place, and whether the notice still waits for an app.
     installed: Vec<Harness>,
     notice_due: bool,
@@ -36,13 +37,32 @@ struct State {
 
 /// The session hooks of one daemon.
 pub(crate) struct Hooks {
-    place: Option<Place>,
+    /// The notice's state dir; `None` for a server that keeps no hooks.
+    dir: Option<PathBuf>,
     hub: Arc<Hub>,
     state: Arc<Mutex<State>>,
+    /// The switches for the worker.
+    worker: Option<Sender<bool>>,
+}
+
+/// The worker's loop: applies each switch received through `apply`, except one a later switch already replaced
+/// or one equal to the last applied; returns when every sender is gone.
+fn reconcile(switches: &Receiver<bool>, mut apply: impl FnMut(bool)) {
+    let mut applied = None;
+    while let Ok(mut on) = switches.recv() {
+        while let Ok(later) = switches.try_recv() {
+            on = later;
+        }
+        if applied != Some(on) {
+            applied = Some(on);
+            apply(on);
+        }
+    }
 }
 
 impl Hooks {
-    /// The hooks of `core serve` (`probe` set) in the current instance; any other server keeps none.
+    /// The hooks of `core serve` (`probe` set) in the current instance, with their worker; any other server keeps
+    /// none.
     pub(crate) fn new(hub: Arc<Hub>, home: PathBuf, probe: Option<Arc<Probe>>) -> Hooks {
         let place = probe
             .as_ref()
@@ -53,70 +73,73 @@ impl Hooks {
                 state: layout.state,
                 probe,
             });
+        let state = Arc::<Mutex<State>>::default();
+        let dir = place.as_ref().map(|place| place.state.clone());
+        let worker = place.and_then(|place| {
+            let (tx, rx) = mpsc::channel();
+            let (state, hub) = (Arc::clone(&state), Arc::clone(&hub));
+            let spawned = thread::Builder::new()
+                .name("zk-hooks".to_owned())
+                .spawn(move || reconcile(&rx, |on| apply(&place, &state, &hub, on)));
+            match spawned {
+                Ok(_) => Some(tx),
+                Err(err) => {
+                    tracing::error!(%err, "cannot start the session hook sync");
+                    None
+                }
+            }
+        });
         Hooks {
-            place,
+            dir,
             hub,
-            state: Arc::default(),
+            state,
+            worker,
         }
     }
 
-    /// Installs (`on`) or removes the hooks, unless that was the last thing done.
+    /// Installs (`on`) or removes the hooks, after any switch set before, unless that was the last thing done.
     pub(crate) fn sync(&self, on: bool) {
-        let Some(place) = &self.place else {
-            return;
-        };
-        {
-            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-            if state.applied == Some(on) {
-                return;
-            }
-            state.applied = Some(on);
-        }
-        let (state, hub) = (Arc::clone(&self.state), Arc::clone(&self.hub));
-        let (isolated, home, dir, probe) = (
-            place.isolated.clone(),
-            place.home.clone(),
-            place.state.clone(),
-            place.probe.clone(),
-        );
-        let spawned = thread::Builder::new().name("zk-hooks".to_owned()).spawn(move || {
-            let var = |name: &str| {
-                probe
-                    .as_deref()
-                    .and_then(|p| p.login_var(name))
-                    .map(str::to_owned)
-                    .or_else(|| {
-                        crate::pty::base_env()
-                            .into_iter()
-                            .find(|(k, _)| k.to_str().is_some_and(|k| Os::HOST.is(k, name)))
-                            .and_then(|(_, v)| v.into_string().ok())
-                    })
-            };
-            let roots: Roots = hooks::roots(isolated.as_deref(), &home, &var);
-            let done = sys::sync(&roots, Os::HOST, on);
-            tracing::info!(on, ?done, "session hooks synced");
-            let installed: Vec<Harness> = done
-                .iter()
-                .filter(|(_, done)| matches!(done, sys::Done::Installed | sys::Done::Kept))
-                .map(|(harness, _)| *harness)
-                .collect();
-            let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
-            state.notice_due = on && !installed.is_empty() && !sys::noticed(&dir);
-            state.installed = installed;
-            show(&hub, &mut state, &dir);
-        });
-        if let Err(err) = spawned {
-            tracing::error!(%err, "cannot start the session hook sync");
+        if let Some(worker) = &self.worker {
+            let _ = worker.send(on);
         }
     }
 
     /// An app viewed this environment: the one-time notice goes to it if it is due.
     pub(crate) fn app_viewed(&self) {
-        if let Some(place) = &self.place {
+        if let Some(dir) = &self.dir {
             let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-            show(&self.hub, &mut state, &place.state);
+            show(&self.hub, &mut state, dir);
         }
     }
+}
+
+/// Installs (`on`) or removes the hooks of `place` and records what is in place, on the worker.
+fn apply(place: &Place, state: &Mutex<State>, hub: &Hub, on: bool) {
+    let var = |name: &str| {
+        place
+            .probe
+            .as_deref()
+            .and_then(|p| p.login_var(name))
+            .map(str::to_owned)
+            .or_else(|| {
+                crate::pty::base_env()
+                    .into_iter()
+                    .find(|(k, _)| k.to_str().is_some_and(|k| Os::HOST.is(k, name)))
+                    .and_then(|(_, v)| v.into_string().ok())
+            })
+    };
+    let roots: Roots = hooks::roots(place.isolated.as_deref(), &place.home, &var);
+    let done = sys::sync(&roots, Os::HOST, on);
+    tracing::info!(on, ?done, "session hooks synced");
+    let installed: Vec<Harness> = done
+        .iter()
+        .filter(|(_, done)| matches!(done, sys::Done::Installed | sys::Done::Kept))
+        .map(|(harness, _)| *harness)
+        .collect();
+    let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
+    state.notice_due = on && !installed.is_empty() && !sys::noticed(&place.state);
+    state.installed = installed;
+    show(hub, &mut state, &place.state);
 }
 
 /// Shows the due notice to the attached app; once shown it is recorded and never shown again.
@@ -135,5 +158,38 @@ fn show(hub: &Hub, state: &mut State, dir: &std::path::Path) {
     if shown {
         state.notice_due = false;
         sys::set_noticed(dir);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An opt-out set while the startup install runs (waiting on the login probe) is applied after it, never
+    /// before; switches a later one replaced and repeats are skipped.
+    #[test]
+    fn switches_apply_in_order_and_the_last_one_wins() {
+        let (tx, rx) = mpsc::channel();
+        tx.send(true).unwrap();
+        let mut during = Some(tx);
+        let mut applied = Vec::new();
+        reconcile(&rx, |on| {
+            applied.push(on);
+            if let Some(tx) = during.take() {
+                for later in [false, true, false] {
+                    tx.send(later).unwrap();
+                }
+            }
+        });
+        assert_eq!(applied, [true, false]);
+
+        let (tx, rx) = mpsc::channel();
+        for on in [true, true] {
+            tx.send(on).unwrap();
+        }
+        drop(tx);
+        let mut applied = Vec::new();
+        reconcile(&rx, |on| applied.push(on));
+        assert_eq!(applied, [true]);
     }
 }

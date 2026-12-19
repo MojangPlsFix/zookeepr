@@ -182,7 +182,7 @@ pub fn sys_peer_uid(_stream: &Stream) -> io::Result<u32> {
 }
 
 /// User-only DACLs (S6, `spikes/s6-uds/src/acl.rs`): built from SDDL with the user's SID, applied protected.
-mod acl {
+pub(super) mod acl {
     use std::ffi::{OsStr, OsString, c_void};
     use std::io;
     use std::os::windows::ffi::OsStringExt;
@@ -203,7 +203,7 @@ mod acl {
     use super::{Owned, wide};
 
     /// Frees a `LocalAlloc`ed pointer on drop.
-    struct Local(*mut c_void);
+    pub(in super::super) struct Local(pub(in super::super) *mut c_void);
 
     impl Drop for Local {
         fn drop(&mut self) {
@@ -213,7 +213,7 @@ mod acl {
     }
 
     /// `S-1-5-21-…` of this process's token user.
-    pub(super) fn current_user_sid() -> io::Result<String> {
+    pub(in super::super) fn current_user_sid() -> io::Result<String> {
         let mut token: HANDLE = null_mut();
         // SAFETY: `token` is writable; the handle is closed by `Owned`.
         if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw mut token) } == 0 {
@@ -245,7 +245,7 @@ mod acl {
 
     /// Replaces `path`'s DACL with a protected one holding one Allow ACE: full control for `sid` (inherited by
     /// files and subdirectories when `dir`).
-    pub(super) fn set_owner_only(path: &Path, sid: &str, dir: bool) -> io::Result<()> {
+    pub(in super::super) fn set_owner_only(path: &Path, sid: &str, dir: bool) -> io::Result<()> {
         let inherit = if dir { "OICI" } else { "" };
         let sddl = wide(OsStr::new(&format!("D:P(A;{inherit};FA;;;{sid})")));
         let mut descriptor = null_mut();

@@ -1,14 +1,17 @@
 //! IO of the session hooks ([`super`]): reads and rewrites the harness config files (through a temp file and a
 //! rename, so a harness starting meanwhile never reads half a file), only in config dirs that exist (a harness the
-//! user never ran gets nothing), and keeps the one-time notice's state. Every failure is logged and skips that
+//! user never ran gets nothing), and keeps the one-time notice's state. A file that is a symlink (a dotfile
+//! manager's) is rewritten where it points, so the link stays, and a rewritten file keeps its permissions (Unix
+//! mode and group, Windows ACL); the temp file is private until then. Every failure is logged and skips that
 //! harness; nothing here stops the daemon.
 
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use super::super::harness::Harness;
-use super::{Roots, codex, ext, group, install, jsonc, ours, uninstall};
+use super::{Roots, codex, ext, group, install, jsonc, others, ours, uninstall};
+use crate::ipc::platform;
 use crate::term::spawn::Os;
 
 /// What a sync did to one harness.
@@ -33,15 +36,37 @@ fn read(path: &Path) -> io::Result<Option<String>> {
     }
 }
 
-/// Replaces `path` with `text` through a temp file beside it.
+/// Replaces the file at `path` (where it points, when it is a symlink) with `text` through a private temp file
+/// beside it, which takes the replaced file's permissions; a new file is private.
 fn write(path: &Path, text: &str) -> io::Result<()> {
-    let mut tmp = path.as_os_str().to_owned();
+    let target = if fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        fs::canonicalize(path)?
+    } else {
+        path.to_path_buf()
+    };
+    let original = match fs::metadata(&target) {
+        Ok(meta) => Some(meta),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => None,
+        Err(err) => return Err(err),
+    };
+    let mut tmp = target.as_os_str().to_owned();
     tmp.push(format!(".zookeepr-{}", std::process::id()));
     let tmp = PathBuf::from(tmp);
-    fs::write(&tmp, text)?;
-    fs::rename(&tmp, path).inspect_err(|_| {
-        let _ = fs::remove_file(&tmp);
-    })
+    let _ = fs::remove_file(&tmp);
+    let mut file = platform::sys_create_private(&tmp)?;
+    let written = file
+        .write_all(text.as_bytes())
+        .and_then(|()| match &original {
+            Some(meta) => platform::sys_take_access(&file, meta),
+            None => Ok(()),
+        })
+        .and_then(|()| file.sync_all());
+    drop(file);
+    written
+        .and_then(|()| platform::sys_replace(&tmp, &target))
+        .inspect_err(|_| {
+            let _ = fs::remove_file(&tmp);
+        })
 }
 
 fn failed(harness: Harness, path: &Path, what: &str) -> Done {
@@ -128,7 +153,7 @@ fn codex(dir: &Path, by_canonical: bool, os: Os, on: bool) -> Done {
         .as_deref()
         .map(|text| codex_trust(&canonical, text))
         .unwrap_or_default();
-    if codex::trust(&config, &[], &[]).is_err() {
+    if codex::trust(&config, &[], &[], &[]).is_err() {
         return failed(
             Harness::Codex,
             &config_path,
@@ -150,12 +175,13 @@ fn codex(dir: &Path, by_canonical: bool, os: Os, on: bool) -> Done {
         return failed(Harness::Codex, &hooks_path, &err.to_string());
     }
     let now = new.as_deref().or(hooks.as_deref()).unwrap_or_default();
+    let moved = codex::moves(&canonical, &others(hooks.as_deref().unwrap_or_default()), &others(now));
     let trusted = if on { codex_trust(&canonical, now) } else { Vec::new() };
     let gone: Vec<String> = before.iter().map(|(key, _)| key.clone()).collect();
     let config = if on {
-        codex::trust(&config, &trusted, &gone)
+        codex::trust(&config, &trusted, &gone, &moved)
     } else {
-        codex::untrust(&config, &before)
+        codex::untrust(&config, &before, &moved)
     };
     match config {
         Ok(Some(text)) => {

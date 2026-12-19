@@ -75,13 +75,54 @@ fn appending_keeps_everything_else_byte_for_byte() {
 }
 
 #[test]
-fn appending_to_an_empty_container_replaces_its_inside() {
+fn appending_to_an_empty_container_keeps_its_comments() {
     let text = "{\n  \"hooks\": { /* none yet */ }\n}";
     let hooks = parse(text).unwrap().get("hooks").unwrap().value.clone();
     let out = append(text, &hooks, Some("SessionStart"), &json!([]));
-    assert_eq!(out, "{\n  \"hooks\": {\n    \"SessionStart\": []\n  }\n}");
-    let out = append("[]", &parse("[]").unwrap(), None, &json!("x"));
-    assert_eq!(out, "[\n  \"x\"\n]");
+    assert_eq!(
+        out,
+        "{\n  \"hooks\": { /* none yet */\n    \"SessionStart\": []\n  }\n}"
+    );
+    let text = "{\n  // later\n}\n";
+    let out = append(text, &parse(text).unwrap(), Some("a"), &json!(1));
+    assert_eq!(out, "{\n  // later\n  \"a\": 1\n}\n");
+    assert_eq!(
+        append("[ ]", &parse("[ ]").unwrap(), None, &json!("x")),
+        "[\n  \"x\"\n]"
+    );
+}
+
+#[test]
+fn removing_keeps_the_comments_around_the_entry() {
+    let only = "{\n  // later\n  \"a\": 1\n}\n";
+    assert_eq!(remove(only, &parse(only).unwrap(), 0), "{\n  // later\n}\n");
+    let last = "[\n  1,\n  // two\n  2\n]";
+    assert_eq!(remove(last, &parse(last).unwrap(), 1), "[\n  1\n  // two\n]");
+    let first = "[\n  1, // one\n  2\n]";
+    assert_eq!(remove(first, &parse(first).unwrap(), 0), "[\n  // one\n  2\n]");
+    let commented = "[1 /* c */, 2]";
+    assert_eq!(remove(commented, &parse(commented).unwrap(), 0), "[/* c */ 2]");
+    let inline = "{ // c\n \"a\": 1}";
+    let out = remove(inline, &parse(inline).unwrap(), 0);
+    assert_eq!(out, "{ // c\n }");
+    assert!(parse(&out).is_ok());
+    let trailing = "[1, 2,]";
+    assert_eq!(remove(trailing, &parse(trailing).unwrap(), 1), "[1, ]");
+    assert_eq!(remove("[ 1, ]", &parse("[ 1, ]").unwrap(), 0), "[]");
+    let crlf = "[\r\n  // c\r\n  1\r\n]";
+    assert_eq!(remove(crlf, &parse(crlf).unwrap(), 0), "[\r\n  // c\r\n]");
+}
+
+#[test]
+fn a_container_holds_only_an_entry_without_comments_or_company() {
+    let holds = |text: &str, index| holds_only(text, &parse(text).unwrap(), index);
+    assert!(holds("[ 1, ]", 0));
+    assert!(holds("{\"a\": 1}", 0));
+    assert!(!holds("[1, 2]", 0));
+    assert!(!holds("[1]", 1));
+    assert!(!holds("[/* c */ 1]", 0));
+    assert!(!holds("[1 // c\n]", 0));
+    assert!(!holds("1", 0));
 }
 
 #[test]

@@ -27,39 +27,12 @@ fn name(terminal: &str) -> io::Result<String> {
     Ok(format!("{terminal}-{nonce}.json"))
 }
 
-#[cfg(unix)]
-fn private_dir(dir: &Path) -> io::Result<()> {
-    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-    fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
-    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
-}
-
-#[cfg(not(unix))]
-fn private_dir(dir: &Path) -> io::Result<()> {
-    fs::create_dir_all(dir)
-}
-
-#[cfg(unix)]
-fn create_private(path: &Path) -> io::Result<fs::File> {
-    use std::os::unix::fs::OpenOptionsExt;
-    fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)
-}
-
-#[cfg(not(unix))]
-fn create_private(path: &Path) -> io::Result<fs::File> {
-    fs::OpenOptions::new().write(true).create_new(true).open(path)
-}
-
 /// Writes terminal `terminal`'s launch file `file` into `dir` (made private) and returns its path.
 pub fn write(dir: &Path, terminal: &str, file: &LaunchFile) -> io::Result<PathBuf> {
-    private_dir(dir)?;
+    platform::sys_private_dir(dir)?;
     let path = dir.join(name(terminal)?);
     let text = serde_json::to_vec(file).map_err(io::Error::other)?;
-    let mut out = create_private(&path)?;
+    let mut out = platform::sys_create_private(&path)?;
     if let Err(err) = out.write_all(&text).and_then(|()| out.sync_all()) {
         let _ = fs::remove_file(&path);
         return Err(err);
@@ -81,36 +54,32 @@ pub fn sweep(dir: &Path) {
     }
 }
 
-/// Whether `meta` is a private regular file of this user (Unix: one link, no group or other bits).
-#[cfg(unix)]
-fn private(meta: &fs::Metadata) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    meta.is_file() && meta.uid() == platform::sys_euid() && meta.mode() & 0o077 == 0 && meta.nlink() == 1
+/// `path` opened when it is private: this user's alone, not a link, one name for a file
+/// ([`platform::sys_owner_only`], checked on the handle that is read).
+fn open_private(path: &Path) -> Option<fs::File> {
+    let file = platform::sys_open_nofollow(path).ok()?;
+    platform::sys_owner_only(&file).ok()?.then_some(file)
 }
 
-#[cfg(not(unix))]
-fn private(meta: &fs::Metadata) -> bool {
-    meta.is_file()
-}
-
-/// Claims, reads and deletes the launch file at `path`: `None` when it is not there (claimed already), not private
-/// or not a runnable launch file.
+/// Claims, reads and deletes the launch file at `path`: `None` when it is not there (claimed already), not in a
+/// private dir, not a private regular file or not a runnable launch file. Every check is on the opened handle.
 fn claim(path: &Path) -> Option<LaunchFile> {
+    open_private(path.parent()?)?
+        .metadata()
+        .ok()
+        .filter(fs::Metadata::is_dir)?;
     let mut claimed = path.as_os_str().to_owned();
     claimed.push(".claim");
     let claimed = PathBuf::from(claimed);
     fs::rename(path, &claimed).ok()?;
     let read = || -> Option<LaunchFile> {
-        let meta = fs::symlink_metadata(&claimed).ok()?;
-        if !private(&meta) || meta.len() > MAX_FILE {
+        let file = open_private(&claimed)?;
+        let meta = file.metadata().ok()?;
+        if !meta.is_file() || meta.len() > MAX_FILE {
             return None;
         }
         let mut text = Vec::new();
-        fs::File::open(&claimed)
-            .ok()?
-            .take(MAX_FILE)
-            .read_to_end(&mut text)
-            .ok()?;
+        file.take(MAX_FILE).read_to_end(&mut text).ok()?;
         serde_json::from_slice::<LaunchFile>(&text)
             .ok()
             .filter(LaunchFile::runnable)
@@ -195,6 +164,54 @@ mod tests {
         let garbage = tmp.path().join("g.json");
         fs::write(&garbage, "{").unwrap();
         assert_eq!(claim(&garbage), None);
+        assert!(!garbage.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_launch_file_outside_a_private_dir_or_a_fifo_is_refused() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = super::super::scratch::Scratch::new("relaunch-dir");
+        let dir = dir(tmp.path());
+        let path = write(&dir, "t1", &launch()).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(claim(&path), None, "a dir others can enter");
+        assert!(path.exists(), "left unclaimed");
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+        let fifo = dir.join("t2-fifo.json");
+        rustix::fs::mknodat(
+            rustix::fs::CWD,
+            &fifo,
+            rustix::fs::FileType::Fifo,
+            rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
+            0,
+        )
+        .unwrap();
+        assert_eq!(claim(&fifo), None, "a FIFO neither blocks nor counts");
+        assert_eq!(claim(&path), Some(launch()));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_launch_file_others_may_read_is_refused() {
+        let tmp = super::super::scratch::Scratch::new("relaunch-acl");
+        let dir = dir(tmp.path());
+        let path = write(&dir, "t1", &launch()).unwrap();
+        let shared = |path: &Path| {
+            let status = Command::new("icacls")
+                .arg(path)
+                .args(["/grant", "*S-1-1-0:(R)"])
+                .stdout(std::process::Stdio::null())
+                .status()
+                .unwrap();
+            assert!(status.success());
+        };
+        shared(&path);
+        assert_eq!(claim(&path), None, "Everyone may read it");
+        let path = write(&dir, "t2", &launch()).unwrap();
+        shared(&dir);
+        assert_eq!(claim(&path), None, "Everyone may read the dir");
+        assert!(path.exists(), "left unclaimed");
     }
 
     #[cfg(unix)]

@@ -143,8 +143,8 @@ pub fn group(harness: Harness, os: Os) -> Value {
     json!({"matcher": MATCHER, "hooks": [handler]})
 }
 
-/// Where our handlers are in a hook file's `hooks.SessionStart`: (group, handler) indices.
-pub fn ours(root: &Node) -> Vec<(usize, usize)> {
+/// Every handler in a hook file's `hooks.SessionStart`: its (group, handler) indices and whether it is ours.
+fn handlers(root: &Node) -> Vec<((usize, usize), bool)> {
     let Some(groups) = root.get("hooks").and_then(|h| h.value.get("SessionStart")) else {
         return Vec::new();
     };
@@ -152,16 +152,35 @@ pub fn ours(root: &Node) -> Vec<(usize, usize)> {
     for (g, group) in groups.value.items().iter().enumerate() {
         let handlers = group.get("hooks").map(|h| h.value.items()).unwrap_or_default();
         for (h, handler) in handlers.iter().enumerate() {
-            if handler
+            let mine = handler
                 .get("command")
                 .and_then(|c| c.value.as_str())
-                .is_some_and(is_ours)
-            {
-                found.push((g, h));
-            }
+                .is_some_and(is_ours);
+            found.push(((g, h), mine));
         }
     }
     found
+}
+
+/// Where our handlers are in a hook file's `hooks.SessionStart`: (group, handler) indices.
+pub fn ours(root: &Node) -> Vec<(usize, usize)> {
+    handlers(root)
+        .into_iter()
+        .filter_map(|(at, mine)| mine.then_some(at))
+        .collect()
+}
+
+/// Where everyone else's handlers are in the `hooks.SessionStart` of hook file `text`, in order; none when it does
+/// not parse. Our edits keep their order, so the n-th one before an edit is the n-th one after it.
+pub fn others(text: &str) -> Vec<(usize, usize)> {
+    jsonc::parse(text)
+        .map(|root| {
+            handlers(&root)
+                .into_iter()
+                .filter_map(|(at, mine)| (!mine).then_some(at))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Whether `text` is empty but for whitespace and comments.
@@ -169,26 +188,28 @@ fn blank(text: &str) -> bool {
     jsonc::parse(&format!("{text}null")).is_ok_and(|node| matches!(node, Node::Other { .. }))
 }
 
-/// `text` without its first handler of ours, and without the group, `SessionStart` and `hooks` it leaves empty.
+/// `text` without its first handler of ours, and without the group, `SessionStart` and `hooks` it leaves empty (a
+/// container with a comment of the user's stays).
 fn remove_one(text: &str, root: &Node) -> Option<String> {
     let (g, h) = *ours(root).first()?;
+    let Node::Object { members, .. } = root else {
+        return None;
+    };
     let hooks = &root.get("hooks")?.value;
+    let Node::Object { members: events, .. } = hooks else {
+        return None;
+    };
     let session_start = &hooks.get("SessionStart")?.value;
     let group = &session_start.items()[g];
     let handlers = &group.get("hooks")?.value;
-    Some(if handlers.items().len() > 1 {
+    let event = events.iter().position(|m| m.key == "SessionStart")?;
+    Some(if !jsonc::holds_only(text, handlers, h) {
         jsonc::remove(text, handlers, h)
-    } else if session_start.items().len() > 1 {
+    } else if !jsonc::holds_only(text, session_start, g) {
         jsonc::remove(text, session_start, g)
-    } else if let Node::Object { members, .. } = hooks
-        && members.len() > 1
-    {
-        let at = members.iter().position(|m| m.key == "SessionStart")?;
-        jsonc::remove(text, hooks, at)
+    } else if !jsonc::holds_only(text, hooks, event) {
+        jsonc::remove(text, hooks, event)
     } else {
-        let Node::Object { members, .. } = root else {
-            return None;
-        };
         let at = members.iter().position(|m| m.key == "hooks")?;
         jsonc::remove(text, root, at)
     })
@@ -207,7 +228,8 @@ fn strip(text: &str) -> Result<String, Malformed> {
 }
 
 /// A hook file (`settings.json`, `hooks.json`; `None` when there is none) with our `group` in
-/// `hooks.SessionStart`: `Ok(None)` when it holds exactly that already, else the new text. A file that is not an
+/// `hooks.SessionStart`: `Ok(None)` when it holds exactly that already, else the new text, where a group of ours
+/// alone is replaced in place and anything else of ours gives way to one group at the end. A file that is not an
 /// object (or not JSON with comments) is refused and left alone.
 pub fn install(text: Option<&str>, group: &Value) -> Result<Option<String>, Malformed> {
     let Some(text) = text.filter(|text| !blank(text)) else {
@@ -223,11 +245,17 @@ pub fn install(text: Option<&str>, group: &Value) -> Result<Option<String>, Malf
     }
     let found = ours(&root);
     let session_start = root.get("hooks").and_then(|h| h.value.get("SessionStart"));
-    if let ([(g, 0)], Some(session_start)) = (found.as_slice(), session_start) {
-        let span = session_start.value.items()[*g].span();
-        if serde_json::from_str::<Value>(&text[span]).is_ok_and(|current| current == *group) {
+    // Our one group is updated where it is: Codex keys its hooks' trust by position.
+    if let ([(g, 0)], Some(session_start)) = (found.as_slice(), session_start)
+        && let current = &session_start.value.items()[*g]
+        && current.get("hooks").is_some_and(|h| h.value.items().len() == 1)
+    {
+        let span = current.span();
+        if serde_json::from_str::<Value>(&text[span.clone()]).is_ok_and(|current| current == *group) {
             return Ok(None);
         }
+        let indent = jsonc::indent_at(text, span.start);
+        return Ok(Some(jsonc::replace(text, span, &jsonc::indented(group, indent))));
     }
     let text = strip(text)?;
     let root = jsonc::parse(&text)?;

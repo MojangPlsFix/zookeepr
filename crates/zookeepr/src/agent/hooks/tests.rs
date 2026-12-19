@@ -221,3 +221,51 @@ fn the_notice_names_the_harnesses() {
     let (_, body) = notice(&[Harness::Codex, Harness::Pi]).unwrap();
     assert!(body.contains("to Codex and Pi so"), "{body}");
 }
+
+#[test]
+fn comments_in_empty_containers_survive_install_and_uninstall() {
+    for text in [
+        "{\n  // my settings, later\n}\n",
+        "{\n  \"hooks\": {\n    // my hooks, later\n  }\n}\n",
+        "{\n  \"hooks\": {\n    \"SessionStart\": [\n      // mine, later\n    ]\n  }\n}\n",
+        "{\n  \"hooks\": {\n    \"SessionStart\": [\n      /* mine */ {\"hooks\": [\n        // mine, later\n      ]}\n    ]\n  }\n}\n",
+    ] {
+        let installed = install(Some(text), &claude()).unwrap().unwrap();
+        for comment in [
+            "// my settings, later",
+            "// my hooks, later",
+            "// mine, later",
+            "/* mine */",
+        ] {
+            assert_eq!(installed.contains(comment), text.contains(comment), "{installed}");
+        }
+        assert_eq!(ours(&jsonc::parse(&installed).unwrap()).len(), 1, "{installed}");
+        assert_eq!(uninstall(&installed).unwrap().as_deref(), Some(text));
+    }
+}
+
+#[test]
+fn an_outdated_group_of_ours_is_updated_where_it_is() {
+    let old = json!({"matcher": "startup", "hooks": [
+        {"type": "command", "command": "/old/zookeepr agent report-session claude", "timeout": 5}
+    ]});
+    let user = json!({"hooks": [{"type": "command", "command": "~/bin/greet"}]});
+    let text = serde_json::to_string_pretty(&json!({"hooks": {"SessionStart": [old, user]}})).unwrap();
+    let out = install(Some(&text), &claude()).unwrap().unwrap();
+    let value: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(value, json!({"hooks": {"SessionStart": [claude(), user]}}));
+    assert_eq!(ours(&jsonc::parse(&out).unwrap()), [(0, 0)]);
+    assert_eq!(others(&out), [(1, 0)]);
+    assert_eq!(install(Some(&out), &claude()), Ok(None));
+    // One of ours beside a user's handler is not a group of ours: it moves to its own group at the end.
+    let mixed = json!({"hooks": {"SessionStart": [{"hooks": [
+        {"type": "command", "command": "/old/zookeepr agent report-session claude"},
+        {"type": "command", "command": "~/bin/greet"}
+    ]}]}})
+    .to_string();
+    let out = install(Some(&mixed), &claude()).unwrap().unwrap();
+    assert_eq!(ours(&jsonc::parse(&out).unwrap()), [(1, 0)]);
+    assert_eq!(others(&mixed), [(0, 1)]);
+    assert_eq!(others(&out), [(0, 0)]);
+    assert_eq!(others("{oops"), []);
+}

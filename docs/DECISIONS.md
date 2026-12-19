@@ -634,6 +634,41 @@ decision "Ctrl+V pastes in the terminal", AC-TERM-10 and PLAN §Keybindings.
 
   Without `terminal.put_file` on the core every row falls back to the program's own key (`^V`).
 
+## Agent decisions (2026-12-19): session hook and resume hardening
+
+From the wave20 review council; they refine the user decisions "Harness session hooks, installed automatically" and
+"Hand-typed agents resume from a launch file" without changing what the user sees.
+
+- **A symlinked harness config is rewritten where it points** (agent): `settings.json`, `hooks.json`,
+  `config.toml` or an extension file that is a symlink (stow, chezmoi, home-manager) is resolved and its target
+  rewritten through a temp file beside the target, so the link stays; a link to nothing, or a target that cannot be
+  written (a Nix store), fails that harness with a log line and changes nothing. Chosen over skipping symlinks with
+  a notice: the user made the link to keep that file as their config, writing through it is what their editor
+  does, and skipping would leave the hand-typed resume silently off for every dotfile-manager user. The temp file
+  is created private (Unix 0600, Windows a DACL for the user alone) and takes the replaced file's mode and, where
+  the user may, its group before the rename; on Windows `ReplaceFileW` keeps the replaced file's ACL and
+  attributes. A file zookeepr creates stays private.
+- **Codex trust follows the handler** (agent): Codex keys trust by position (`<hooks.json>:session_start:<g>:<h>`).
+  An outdated group of ours alone is replaced where it is; any other edit keeps the order of everyone else's
+  handlers, and each one an edit moved takes its `hooks.state` entry (all of it) to its new key, so the user's
+  hooks keep running after an install, update or removal of ours.
+- **Comments stay**: inserting into an empty object or array keeps the comments inside it, and a container ours
+  emptied but that holds a comment of the user's stays (empty but for the comment) instead of being removed.
+- **One worker applies `harness_hooks`** (agent): the daemon applies the switch on one thread in the order it was
+  set, skipping a value a later one replaced, so an opt-out made while the startup install waits for the login
+  environment always ends with the hooks removed.
+- **The launch file is checked on the handle that is read** (agent): `__resume` claims a file only in a private dir
+  (opened without following a link: this user's, Unix no group or other bits, Windows a DACL allowing no one but
+  the user, `SYSTEM` and the Administrators, and owned by the user), opens the claimed file without following a link
+  and without blocking on a FIFO, and checks that same handle: a regular file of this user, private, one name, at
+  most 64 KiB. Windows creates the resume dir with a protected DACL for the user alone, which its files inherit.
+- **report-session is not bound to its terminal; accepted risk** (agent): any process of the user that can reach
+  the owner-only socket may report a session for another of that user's shell tabs. A per-terminal token in the
+  environment (Herdr's `OSC7577_TOKEN`) would not make this a boundary: the same user reads any of their processes'
+  environments (`/proc/<pid>/environ`, the Windows PEB), and the token would have to survive core restarts in the
+  records. The report can only select a validated session id or a clean absolute path for the harness table's own
+  resume argv, so the worst case is the wrong conversation resuming in that tab.
+
 ## Scope review (user, 2026-12-14)
 
 The user reviewed every feature the planners added (`docs/research/_scope-audit.md`).

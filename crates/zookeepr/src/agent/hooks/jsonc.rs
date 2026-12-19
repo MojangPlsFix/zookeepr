@@ -221,7 +221,8 @@ pub fn indented(value: &serde_json::Value, indent: &str) -> String {
 }
 
 /// `text` with `value` added at the end of the container `node`, as member `key` of an object or as an item of an
-/// array (`key` `None`), indented one level (two spaces) deeper than the line the container starts on.
+/// array (`key` `None`), indented one level (two spaces) deeper than the line the container starts on. The comments
+/// inside an empty container stay, before the new entry.
 pub fn append(text: &str, node: &Node, key: Option<&str>, value: &serde_json::Value) -> String {
     let span = node.span();
     let indent = indent_at(text, span.start).to_owned();
@@ -236,12 +237,44 @@ pub fn append(text: &str, node: &Node, key: Option<&str>, value: &serde_json::Va
     };
     match last {
         Some(end) => format!("{},\n{indent}  {entry}{}", &text[..end], &text[end..]),
-        // An empty container's inside (whitespace or comments) is replaced.
+        // An empty container keeps its comments; whitespace after them gives way to the entry's own line.
         None => format!(
-            "{}\n{indent}  {entry}\n{indent}{}",
+            "{}{}\n{indent}  {entry}\n{indent}{}",
             &text[..=span.start],
+            text[span.start + 1..span.end - 1].trim_end(),
             &text[span.end - 1..]
         ),
+    }
+}
+
+/// The position of the comma after `at`, past whitespace and comments only.
+fn comma_after(text: &str, at: usize) -> Option<usize> {
+    let mut parser = Parser { text, at };
+    parser.skip().ok()?;
+    (parser.peek() == Some(b',')).then_some(parser.at)
+}
+
+/// The spans of a container's members or items; none for a scalar.
+fn entries(node: &Node) -> Vec<Range<usize>> {
+    match node {
+        Node::Object { members, .. } => members.iter().map(|m| m.span.clone()).collect(),
+        Node::Array { items, .. } => items.iter().map(Node::span).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The bytes to cut for an entry spanning `start..end` (its comma included): its whole line when nothing else is on
+/// it, else the entry and the blanks after it.
+fn entry_cut(text: &str, start: usize, end: usize) -> Range<usize> {
+    let after = end + text[end..].len() - text[end..].trim_start_matches([' ', '\t']).len();
+    let line = text[..start].trim_end_matches([' ', '\t']).len();
+    let break_len = [("\r\n", 2), ("\n", 1)]
+        .into_iter()
+        .find(|(nl, _)| text[after..].starts_with(nl))
+        .map(|(_, len)| len);
+    match break_len {
+        Some(len) if line == 0 || text[..line].ends_with('\n') => line..after + len,
+        _ => start..after,
     }
 }
 
@@ -250,25 +283,51 @@ pub fn replace(text: &str, span: Range<usize>, with: &str) -> String {
     format!("{}{with}{}", &text[..span.start], &text[span.end..])
 }
 
-/// `text` without entry `index` of the container `node` (a member or an item) and the comma that separated it.
+/// `text` without entry `index` of the container `node` (a member or an item) and the comma that separated it. The
+/// comments around it stay; a container left with nothing but whitespace becomes `{}` or `[]`.
 pub fn remove(text: &str, node: &Node, index: usize) -> String {
-    let spans: Vec<Range<usize>> = match node {
-        Node::Object { members, .. } => members.iter().map(|m| m.span.clone()).collect(),
-        Node::Array { items, .. } => items.iter().map(Node::span).collect(),
-        _ => return text.to_owned(),
-    };
+    let spans = entries(node);
     let Some(span) = spans.get(index) else {
         return text.to_owned();
     };
-    let cut = match (index.checked_sub(1).and_then(|p| spans.get(p)), spans.get(index + 1)) {
-        (_, Some(next)) => span.start..next.start,
-        (Some(prev), None) => prev.end..span.end,
-        (None, None) => {
-            let outer = node.span();
-            outer.start + 1..outer.end - 1
+    let outer = node.span();
+    let prev = index.checked_sub(1).and_then(|p| spans.get(p));
+    let own = comma_after(text, span.end);
+    let blank = |range: Range<usize>| text[range].trim().is_empty();
+    if spans.len() == 1 {
+        let rest = own.map_or(span.end, |comma| comma + 1);
+        if blank(outer.start + 1..span.start) && blank(rest..outer.end - 1) {
+            return replace(text, outer.start + 1..outer.end - 1, "");
         }
+    }
+    // The entry's own comma (the next one, or a trailing one) goes with it, else the one after the previous entry.
+    let (entry, comma) = match (own, prev) {
+        (Some(comma), _) if blank(span.end..comma) => (entry_cut(text, span.start, comma + 1), None),
+        (Some(comma), _) => (entry_cut(text, span.start, span.end), Some(comma..comma + 1)),
+        (None, Some(prev)) => match comma_after(text, prev.end) {
+            Some(comma) if blank(comma + 1..span.start) => (comma..span.end, None),
+            comma => (entry_cut(text, span.start, span.end), comma.map(|c| c..c + 1)),
+        },
+        (None, None) => (entry_cut(text, span.start, span.end), None),
     };
-    replace(text, cut, "")
+    let text = replace(text, entry.clone(), "");
+    match comma {
+        // A comma before the entry keeps its place; one after it moved back by the entry's length.
+        Some(comma) if comma.start < entry.start => replace(&text, comma, ""),
+        Some(comma) => replace(&text, comma.start - entry.len()..comma.end - entry.len(), ""),
+        None => text,
+    }
+}
+
+/// Whether the container `node` holds nothing but entry `index`: no other entry and no comment.
+pub fn holds_only(text: &str, node: &Node, index: usize) -> bool {
+    let spans = entries(node);
+    let (Some(span), 1) = (spans.get(index), spans.len()) else {
+        return false;
+    };
+    let outer = node.span();
+    let bare = |range: Range<usize>| text[range].chars().all(|c| c.is_whitespace() || c == ',');
+    bare(outer.start + 1..span.start) && bare(span.end..outer.end - 1)
 }
 
 #[cfg(test)]

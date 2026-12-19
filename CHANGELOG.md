@@ -13,7 +13,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   after zookeepr's core restarts, updates or the machine reboots. zookeepr adds a small session hook to each
   harness's own config (Claude Code and Codex `SessionStart` hooks, an omp and Pi extension) the first time its core
   starts, and says so once; `/clear` and forks are followed. Set `harness_hooks = false` under `[resume]` to remove
-  the hooks. The agent now starts from the shell's own startup files, and quitting it leaves you in that shell.
+  the hooks. Everything else in those files stays as it was: comments, symlinks, permissions and your own Codex
+  hooks' trust. The agent now starts from the shell's own startup files, and quitting it leaves you in that shell.
 - Image paste works with every paste chord and in every agent (Claude Code, Codex, omp, Pi), also in WSL: the
   screenshot is saved next to the terminal (on the WSL side for a WSL tab, removed with the tab) and its path pasted,
   which the agent attaches. "Sending image…" shows when it takes a moment.
