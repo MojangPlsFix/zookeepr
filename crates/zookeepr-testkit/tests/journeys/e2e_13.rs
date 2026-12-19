@@ -309,8 +309,15 @@ zk_journey! {
             "holder killed: every terminal tree goes with it",
             &["AC-CORE-33", "AC-PTY-24"],
             || {
+                // A tab of its own: the earlier steps closed theirs, and what a close leaves dying is no tree.
+                let id = wire.terminal(&strs(&pwsh_argv("'zk-tree'; Read-Host")), None);
+                wait_line(&mut wire, &id, "zk-tree");
                 let tree = descendants(holder_of(&inst));
-                assert!(!tree.is_empty(), "the holder has terminal processes");
+                assert!(
+                    tree.iter().any(|&p| image_path(p)
+                        .is_some_and(|i| i.file_name().is_some_and(|n| n.eq_ignore_ascii_case("pwsh.exe")))),
+                    "the holder runs the tab's pwsh: {tree:?}"
+                );
                 let tree: Vec<(u32, u64, String)> = tree
                     .into_iter()
                     .filter_map(|p| {
