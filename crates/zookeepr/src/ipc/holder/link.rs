@@ -75,6 +75,8 @@ pub struct Link {
     slots: Mutex<HashMap<u32, Slot>>,
     next: AtomicU32,
     waiting: Mutex<HashMap<u32, Sender<Result<u32, String>>>>,
+    /// Each held terminal's writer waits here for the holder's `written`.
+    acks: Mutex<HashMap<u32, Sender<()>>>,
     handover: Mutex<Handover>,
     changed: Condvar,
     dead: AtomicBool,
@@ -286,6 +288,7 @@ impl Holders {
                     .saturating_add(1),
             ),
             waiting: Mutex::default(),
+            acks: Mutex::default(),
             handover: Mutex::new(Handover::Open),
             changed: Condvar::new(),
             dead: AtomicBool::new(false),
@@ -468,6 +471,7 @@ fn read(link: &Link, mut stream: Stream, events: &OnceLock<Arc<dyn Events>>) {
     link.dead.store(true, Ordering::Release);
     let _ = platform::sys_shutdown(&link.reader);
     link.step(Step::Lost);
+    lock(&link.acks).clear();
     for (_, waiting) in lock(&link.waiting).drain() {
         let _ = waiting.send(Err("the PTY holder is gone".to_owned()));
     }
@@ -539,6 +543,11 @@ fn on_frame(link: &Link, frame: Frame) {
             link.step(Step::Bye);
         }
         proto::STORED => link.step(Step::Stored),
+        proto::WRITTEN => {
+            if let Some(ack) = lock(&link.acks).get(&frame.id) {
+                let _ = ack.send(());
+            }
+        }
         _ => {}
     }
 }
@@ -641,6 +650,8 @@ impl Remote {
         I: IntoIterator<Item = Vec<u8>> + Send + 'static,
     {
         let ended = Arc::new(AtomicBool::new(false));
+        let (ack, acked) = mpsc::channel();
+        lock(&link.acks).insert(id, ack);
         let (delivering, done) = (Arc::clone(&link), Arc::clone(&ended));
         spawn_thread(format!("pty-r-{pid}"), move || {
             for msg in rx {
@@ -651,6 +662,7 @@ impl Remote {
                     }
                     Msg::Exited(exit, lost) => {
                         done.store(true, Ordering::Release);
+                        lock(&delivering.acks).remove(&id);
                         exited(exit);
                         if !lost && !delivering.leaving() {
                             let _ = delivering.send(&proto::frame(proto::RELEASE, id, &[]));
@@ -662,8 +674,10 @@ impl Remote {
         })?;
         let writing = Arc::clone(&link);
         spawn_thread(format!("pty-w-{pid}"), move || {
+            // One item in flight: the next is taken from the queue once the holder wrote this one whole, so the
+            // queue's budget and a send's Enter delay count as with a local PTY.
             for item in input {
-                if writing.send(&proto::frame(proto::INPUT, id, &item)).is_err() {
+                if writing.send(&proto::frame(proto::INPUT, id, &item)).is_err() || acked.recv().is_err() {
                     break;
                 }
             }

@@ -57,6 +57,9 @@ pub const EXITED: u8 = 107;
 pub const BYE: u8 = 108;
 /// The handover's screens are kept for the next controller.
 pub const STORED: u8 = 109;
+/// Terminal `id`'s holder wrote the oldest unacknowledged `input` whole to its program: the core's writer sends the
+/// next one only then, so a program that stops reading fills the core's input queue (D46 admission).
+pub const WRITTEN: u8 = 110;
 
 /// One frame.
 #[derive(Clone, Debug, PartialEq, Eq)]

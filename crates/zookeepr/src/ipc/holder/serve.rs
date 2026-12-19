@@ -615,7 +615,12 @@ impl Holder {
             &pty_spec,
             move |bytes: &[u8]| out_h.output(id, bytes),
             move |exit| exit_h.exited(id, exit),
-            queued,
+            Acked {
+                holder: Arc::clone(self),
+                id,
+                queued,
+                written: false,
+            },
         );
         let mut st = self.lock();
         match started {
@@ -691,6 +696,31 @@ impl Holder {
             }
         }
         self.changed.notify_all();
+    }
+}
+
+/// Terminal `id`'s input as the PTY writer takes it: asking for the next item means the previous one was written
+/// whole, which the controller hears as `written`.
+struct Acked {
+    holder: Arc<Holder>,
+    id: u32,
+    queued: mpsc::Receiver<Vec<u8>>,
+    written: bool,
+}
+
+impl Iterator for Acked {
+    type Item = Vec<u8>;
+
+    fn next(&mut self) -> Option<Vec<u8>> {
+        if std::mem::take(&mut self.written)
+            && let Some(ctl) = &self.holder.lock().ctl
+        {
+            // Also while the controller leaves: its handover waits for its input to be written.
+            ctl.out.push(proto::frame(proto::WRITTEN, self.id, &[]));
+        }
+        let item = self.queued.recv().ok()?;
+        self.written = true;
+        Some(item)
     }
 }
 
