@@ -139,7 +139,7 @@ pub struct TerminalView {
     dead: bool,
     /// A paste chord went to the program as its own key (the clipboard held no text); its release follows it.
     paste_key_down: bool,
-    /// A `Ctrl+C` copied the selection ([`terminal_input::copy_key`]); its release is swallowed too.
+    /// A `Ctrl+C` copied the selection ([`terminal_input::copy_key`]); its repeats and its release are swallowed too.
     copy_key_down: bool,
     /// A turn of output is queued behind input and painting.
     pump_queued: bool,
@@ -586,6 +586,14 @@ impl TerminalView {
     /// Handles one key typed into this terminal; false when it is not the terminal's (a global chord, ignored).
     fn type_key(&mut self, k: &Keystroke, cx: &mut Context<Self>) -> bool {
         let stroke = stroke(k);
+        // The key that copied repeats while held (the copy cleared the selection): it stays the copy until released.
+        if self.copy_key_down
+            && stroke.ctrl
+            && !(stroke.shift || stroke.alt || stroke.super_key)
+            && stroke.key.eq_ignore_ascii_case("c")
+        {
+            return true;
+        }
         let selected = matches!(self.term.selection(), Ok(Some(_)));
         if terminal_input::copy_key(&self.keymap, stroke, selected) {
             self.copy(cx);

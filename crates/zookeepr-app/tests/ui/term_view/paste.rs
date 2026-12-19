@@ -38,6 +38,22 @@ impl Term {
         self.dispatch(PlatformInput::FileDrop(FileDropEvent::Submit { position }));
     }
 
+    /// The press of `keystroke` without its release; `is_held` marks the platform's auto-repeat of a held key.
+    fn key_down(&mut self, keystroke: &'static str, is_held: bool) {
+        let keystroke = gpui::Keystroke::parse(keystroke).expect("keystroke");
+        self.dispatch(PlatformInput::KeyDown(gpui::KeyDownEvent {
+            keystroke,
+            is_held,
+            prefer_character_input: false,
+        }));
+    }
+
+    /// The release of `keystroke`.
+    fn key_up(&mut self, keystroke: &'static str) {
+        let keystroke = gpui::Keystroke::parse(keystroke).expect("keystroke");
+        self.dispatch(PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }));
+    }
+
     fn take_events(&mut self) -> Vec<TerminalEvent> {
         std::mem::take(&mut *self.events.borrow_mut())
     }
@@ -116,10 +132,11 @@ fn ac_term_10_dropped_files_paste_their_paths_in_the_distro() {
                 2,
                 1,
             );
-            // Unbracketed: no line break, so no confirmation; a trailing space, no Enter.
+            // Unbracketed: no line break, so no confirmation; a trailing space, no Enter. Claude is in front: every
+            // path in the agent form.
             assert_eq!(
                 t.take_sent(),
-                [br"/mnt/c/Users/me/a\ b.png '/home/me/it'\''s.txt' ".to_vec()]
+                [br"/mnt/c/Users/me/a\ b.png /home/me/it\'s.txt ".to_vec()]
             );
             t.feed("\x1b[?2004h");
             t.drop_files(&[r"C:\x.txt"], 0, 0);
@@ -133,11 +150,21 @@ fn ac_term_10_dropped_files_paste_their_paths_in_the_distro() {
                     "Can't paste a file from Debian into a terminal in Ubuntu.".into()
                 )]
             );
-            // A native PowerShell terminal quotes its own way.
+            // A native PowerShell terminal's shell quotes its own way, images and `$( )` included.
             t.set_target(PasteTarget::new("native", "powershell.exe", true, None, None, true));
-            t.drop_files(&[r"C:\a b\c.txt"], 0, 0);
-            let quoted = "\x1b[200~'C:\\a b\\c.txt' \x1b[201~";
+            t.drop_files(&[r"C:\a b\c.txt", r"C:\$(x).png"], 0, 0);
+            let quoted = "\x1b[200~'C:\\a b\\c.txt' 'C:\\$(x).png' \x1b[201~";
             assert_eq!(t.take_sent(), [quoted.as_bytes().to_vec()]);
+            // cmd cannot be given `%VAR%` literally: refused with a notice.
+            t.set_target(PasteTarget::new("native", "cmd.exe", true, None, None, true));
+            t.drop_files(&[r"C:\%PATH%.txt"], 0, 0);
+            assert!(t.take_sent().is_empty());
+            assert_eq!(
+                t.take_events(),
+                [TerminalEvent::PasteNotice(
+                    r#"Can't paste C:\%PATH%.txt into cmd: it would change its % ! ^ or "."#.into()
+                )]
+            );
         },
     );
 }
@@ -186,10 +213,17 @@ fn ac_term_10_ctrl_c_copies_a_selection_else_interrupts() {
             assert_eq!(t.take_sent(), [b"\x03".to_vec()], "no selection: ^C");
             assert_eq!(t.clipboard().as_deref(), Some("before"));
             super::select(&mut t, (0, 0), (4, 0));
-            t.driver.keys("ctrl-c");
+            t.key_down("ctrl-c", false);
             assert!(t.take_sent().is_empty(), "a copy sends nothing");
             assert_eq!(t.clipboard().as_deref(), Some("hello"));
-            // The copy cleared the selection: the next Ctrl+C interrupts.
+            // Held, the key repeats (Windows and Wayland flag it held, X11 with detectable autorepeat does not):
+            // the copy cleared the selection, yet the repeats stay the copy until the key is released.
+            t.key_down("ctrl-c", true);
+            t.key_down("ctrl-c", false);
+            assert!(t.take_sent().is_empty(), "a held copy never interrupts");
+            t.key_up("ctrl-c");
+            assert!(t.take_sent().is_empty(), "its release is swallowed too");
+            // Released, the next Ctrl+C interrupts.
             t.driver.keys("ctrl-c");
             assert_eq!(t.take_sent(), [b"\x03".to_vec()]);
             super::select(&mut t, (6, 0), (10, 0));
