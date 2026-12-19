@@ -116,10 +116,12 @@ const HOOK_FILES: [&str; 5] = [
     "pi/agent/extensions/zookeepr-session.ts",
 ];
 
-/// Every path under `dir`, parents before their children.
+/// Every path under `dir` in name order, parents before their children.
 fn tree(dir: &Path) -> Vec<std::path::PathBuf> {
+    let mut entries: Vec<_> = std::fs::read_dir(dir).into_iter().flatten().flatten().collect();
+    entries.sort_by_key(std::fs::DirEntry::file_name);
     let mut out = Vec::new();
-    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+    for entry in entries {
         let path = entry.path();
         out.push(path.clone());
         if entry.file_type().is_ok_and(|t| t.is_dir()) {
@@ -127,6 +129,20 @@ fn tree(dir: &Path) -> Vec<std::path::PathBuf> {
         }
     }
     out
+}
+
+/// Every path under `dir` with its file's bytes (`None` for a dir). Not a [`zookeepr_testkit::instance::fingerprint`]:
+/// that counts a dir's size, which NTFS grows for a file added and never shrinks once it is gone.
+fn contents(dir: &Path) -> Vec<(std::path::PathBuf, Option<Vec<u8>>)> {
+    tree(dir)
+        .into_iter()
+        .map(|path| {
+            let bytes = path
+                .is_file()
+                .then(|| std::fs::read(&path).must("read a provider file"));
+            (path, bytes)
+        })
+        .collect()
 }
 
 /// Removes what appeared under `providers` since `before` (its [`tree`] then), after checking that it is only the
@@ -178,13 +194,12 @@ zk_journey! {
             || {
                 claude_credentials(&inst);
                 http_script(&inst, &json!({"claude": [claude_200(42.0, 18.0)]}));
-                let providers = zookeepr_testkit::instance::fingerprint(&inst.path("providers"));
-                let before = tree(&inst.path("providers"));
+                let providers = contents(&inst.path("providers"));
+                let before: Vec<std::path::PathBuf> = providers.iter().map(|(path, _)| path.clone()).collect();
                 product_run(&inst);
                 remove_hooks(&inst.path("providers"), &before);
-                assert_eq!(
-                    zookeepr_testkit::instance::fingerprint(&inst.path("providers")),
-                    providers,
+                assert!(
+                    contents(&inst.path("providers")) == providers,
                     "the harness homes under <h>/providers/ are unchanged but for the session hooks"
                 );
                 // An agent spawn resolves `$HOME` itself, never anything under it: the isolated harness lookup fences
