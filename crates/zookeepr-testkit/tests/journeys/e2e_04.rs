@@ -207,6 +207,22 @@ fn launches(inst: &zookeepr_testkit::Instance, t: &str) -> Vec<serde_json::Value
         .collect()
 }
 
+/// Waits until every terminal of `shells` and `agents` runs again after a resume, moving the virtual clock on by the
+/// 250 ms agent resumes keep between their launches (`resume::sched::SPACING_MS`, User decisions 2026-12-19).
+fn all_running(inst: &zookeepr_testkit::Instance, shells: &[&String], agents: &[&String]) {
+    for n in 1..agents.len() {
+        wait_for(&format!("{n} agents running"), PATIENCE, || {
+            (agents.iter().filter(|t| listed(inst, t)["running"] == true).count() >= n).then_some(())
+        });
+        inst.clock().advance(Duration::from_millis(250));
+    }
+    for t in shells.iter().chain(agents) {
+        wait_for(&format!("{t} running"), PATIENCE, || {
+            (listed(inst, t)["running"] == true).then_some(())
+        });
+    }
+}
+
 /// `test.release {point}` on the current daemon; whether the point was held.
 fn release(inst: &zookeepr_testkit::Instance, point: &str) -> bool {
     let reply = zookeepr_testkit::wire::RawConn::connect(inst.socket())
@@ -417,9 +433,7 @@ zk_journey! {
             "AC-RESUME-10", "AC-STATE-21", "AC-RESUME-06", "AC-RESUME-07",
         ], || {
             assert!(release(&inst, RESUME_SPAWN), "the resume launches were held");
-            for t in shells.iter().chain(agents.iter()) {
-                wait_for(&format!("{t} running"), PATIENCE, || (listed(&inst, t)["running"] == true).then_some(()));
-            }
+            all_running(&inst, &shells, &agents);
             let resumed = |t: &str| -> Vec<String> {
                 let l = wait_for(&format!("{t}'s resume launch"), PATIENCE, || launches(&inst, t).get(1).cloned());
                 let mut argv = vec![l["name"].as_str().expect("name").to_owned()];
@@ -522,9 +536,7 @@ zk_journey! {
             app.click(&format!("term.banner.action:{}", "Resume all"));
             wait_for("safe mode over", PATIENCE, || (cli_ok(&inst, &["status"])["core"]["safe_mode"] == false).then_some(()));
             assert!(release(&inst, RESUME_SPAWN), "the resumes wait at the hold");
-            for t in shells.iter().chain(agents.iter()) {
-                wait_for(&format!("{t} running"), PATIENCE, || (listed(&inst, t)["running"] == true).then_some(()));
-            }
+            all_running(&inst, &shells, &agents);
             wait_no_connection_banner(&mut app);
             let n = launches(&inst, &killed).len();
             let resumed = cli_ok(&inst, &["agent", "resume", &killed]);

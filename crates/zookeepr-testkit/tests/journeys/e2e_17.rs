@@ -1,6 +1,6 @@
 //! E2E-17 · Isolation of a full product run (M2.X4, M4.X1): the app, a project, a shell tab, an agent of each fake
 //! harness, a usage reload (the fixture transport, Claude credentials under `<h>/providers/`) and a statusline
-//! reporter post, `core restart` and app quit touch nothing outside `<h>` and write no harness configuration; every
+//! reporter post, `core restart` and app quit touch nothing outside `<h>` and write no harness configuration but the session hooks; every
 //! process agrees on the layout; two homes with one basename run side by side; a home with spaces and non-ASCII
 //! works end to end; the login registration lands under `<h>/autostart/` only.
 //!
@@ -106,6 +106,51 @@ fn product_run(inst: &Instance) {
     inst.cli().args(["core", "stop"]).run().assert_ok();
 }
 
+/// The files the daemon's session hooks add to the isolated provider homes (User decisions 2026-12-19,
+/// AC-RESUME-28), under `<h>/providers`.
+const HOOK_FILES: [&str; 5] = [
+    "claude/settings.json",
+    "codex/hooks.json",
+    "codex/config.toml",
+    "omp/agent/extensions/zookeepr-session.ts",
+    "pi/agent/extensions/zookeepr-session.ts",
+];
+
+/// Every path under `dir`, parents before their children.
+fn tree(dir: &Path) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        out.push(path.clone());
+        if entry.file_type().is_ok_and(|t| t.is_dir()) {
+            out.extend(tree(&path));
+        }
+    }
+    out
+}
+
+/// Removes what appeared under `providers` since `before` (its [`tree`] then), after checking that it is only the
+/// session hooks' files and the dirs holding them.
+fn remove_hooks(providers: &Path, before: &[std::path::PathBuf]) {
+    let hooks: Vec<std::path::PathBuf> = HOOK_FILES.iter().map(|f| providers.join(f)).collect();
+    let mut added: Vec<std::path::PathBuf> = tree(providers).into_iter().filter(|p| !before.contains(p)).collect();
+    for path in &added {
+        assert!(
+            hooks.iter().any(|hook| hook.starts_with(path)),
+            "{} is no session hook's",
+            path.display()
+        );
+    }
+    added.reverse();
+    for path in added {
+        if path.is_dir() {
+            std::fs::remove_dir(&path).must("remove a hook dir");
+        } else {
+            std::fs::remove_file(&path).must("remove a hook file");
+        }
+    }
+}
+
 /// The entries directly in `dir`.
 fn entries(dir: &Path) -> Vec<String> {
     let mut names: Vec<String> = std::fs::read_dir(dir)
@@ -127,18 +172,20 @@ zk_journey! {
         let audit = zookeepr_testkit::FsAudit::install(&inst);
 
         j.step(
-            "a full product run, usage and reporter included, touches nothing outside <h>; no harness configuration is \
-             written; the isolated flags keep their defaults",
+            "a full product run, usage and reporter included, touches nothing outside <h>; no harness configuration but \
+             the session hooks is written; the isolated flags keep their defaults",
             &["AC-ENV-11", "AC-ENV-12", "AC-ENV-19", "AC-AGENT-16"],
             || {
                 claude_credentials(&inst);
                 http_script(&inst, &json!({"claude": [claude_200(42.0, 18.0)]}));
                 let providers = zookeepr_testkit::instance::fingerprint(&inst.path("providers"));
+                let before = tree(&inst.path("providers"));
                 product_run(&inst);
+                remove_hooks(&inst.path("providers"), &before);
                 assert_eq!(
                     zookeepr_testkit::instance::fingerprint(&inst.path("providers")),
                     providers,
-                    "the harness homes under <h>/providers/ are unchanged"
+                    "the harness homes under <h>/providers/ are unchanged but for the session hooks"
                 );
                 // An agent spawn resolves `$HOME` itself, never anything under it: the isolated harness lookup fences
                 // the home off (`agent::sys::fence`).
