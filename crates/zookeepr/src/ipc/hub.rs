@@ -489,6 +489,11 @@ impl Hub {
         reg.broadcast(&event)
     }
 
+    /// Whether the daemon is in safe mode.
+    pub(crate) fn safe_mode(&self) -> bool {
+        self.lock().safe_mode
+    }
+
     /// Enters or leaves safe mode; every later `welcome`, `core.status` and `core` banner says so.
     pub(crate) fn set_safe_mode(&self, on: bool) {
         self.lock().safe_mode = on;

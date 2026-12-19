@@ -368,8 +368,11 @@ fn the_conpty_hook_forces_the_inbox_conpty() {
         thread::sleep(Duration::from_millis(20));
     }
     app.call("terminal.close", json!({"id":id}));
-    daemon.kill().unwrap();
-    daemon.wait().unwrap();
+    // A stop, not a kill: a core killed before the holder heard the release leaves it holding the ended terminal
+    // for a next core, which never comes to a deleted home.
+    let (stopped, code) = inbox.cli(&["core", "stop"]);
+    assert_eq!(code, 0, "{stopped}");
+    wait_exit(&mut daemon);
 }
 
 /// E2E.md §2.13's hook: `ZOOKEEPR_TEST_JOB=<name>` makes `core serve` join that named job, so closing the job ends

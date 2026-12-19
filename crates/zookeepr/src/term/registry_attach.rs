@@ -1,0 +1,100 @@
+//! The attach side of the registry (M1.T9, M1.T10): `terminal.attach` and the stream frames of every connection,
+//! routed to the terminal's session.
+
+use std::sync::Arc;
+
+use zookeepr_proto::error::{ErrorBody, ErrorCode};
+use zookeepr_proto::frame::{Frame, Kind, Payload};
+use zookeepr_proto::handshake::Role;
+use zookeepr_proto::msg::{AttachResult, TerminalAttach};
+
+use super::super::attach::{Key, Outlet};
+use super::super::owner;
+use super::{Entry, Terminals};
+use crate::pty::Size;
+
+impl Terminals {
+    /// `terminal.attach` from connection `conn`: `reply` gets the new stream id first, then the stream's frames
+    /// follow it. Only an app's `owner:true` sets the size.
+    pub fn attach(
+        &self,
+        conn: u64,
+        role: Option<Role>,
+        outlet: Arc<dyn Outlet>,
+        params: &TerminalAttach,
+        cell: (u32, u32),
+        reply: impl FnOnce(AttachResult) -> bool,
+    ) -> Result<(), ErrorBody> {
+        let entry = self.find(&params.id)?;
+        let key = {
+            let mut inner = self.lock();
+            let last = inner.last_stream.entry(conn).or_insert(0);
+            let stream = last
+                .checked_add(1)
+                .ok_or_else(|| ErrorBody::new(ErrorCode::Internal, "this connection used every stream id"))?;
+            *last = stream;
+            let key = Key { conn, stream };
+            inner.streams.insert(key, Arc::clone(&entry));
+            key
+        };
+        if reply(AttachResult { stream: key.stream }) {
+            let size = Size {
+                cols: params.cols,
+                rows: params.rows,
+            };
+            entry
+                .session
+                .attach(key, outlet, owner::is_owner(role, params.owner), size, cell);
+        }
+        Ok(())
+    }
+
+    /// A stream frame from connection `conn`. Frames on a stream that is not (or no longer) attached are dropped.
+    pub fn frame(&self, conn: u64, frame: Frame, cell: (u32, u32)) {
+        let key = Key {
+            conn,
+            stream: frame.stream(),
+        };
+        let Some(entry) = self.lock().streams.get(&key).cloned() else {
+            return;
+        };
+        let session = &entry.session;
+        if frame.kind() == Kind::Data {
+            if session.attached(key).is_some() {
+                // A refusal is reported by the session as `input_rejected`.
+                let _ = session.input(key.stream, frame.into_payload());
+            }
+            return;
+        }
+        match frame.parse_payload() {
+            Ok(Payload::Credit(n)) => session.credit(key, n),
+            Ok(Payload::Resize(size)) => {
+                session.resize(key, size, cell);
+            }
+            Ok(Payload::Focus(focused)) if session.attached(key).is_some() => session.focus(focused),
+            Ok(Payload::Close(_)) => {
+                session.detach(key);
+                self.lock().streams.remove(&key);
+            }
+            _ => {}
+        }
+    }
+
+    /// Connection `conn` is gone: its streams end.
+    pub fn disconnect(&self, conn: u64) {
+        let mut ended: Vec<Arc<Entry>> = Vec::new();
+        {
+            let mut inner = self.lock();
+            inner.last_stream.remove(&conn);
+            inner.streams.retain(|key, entry| {
+                if key.conn == conn && !ended.iter().any(|seen| Arc::ptr_eq(seen, entry)) {
+                    ended.push(Arc::clone(entry));
+                }
+                key.conn != conn
+            });
+        }
+        for entry in ended {
+            entry.session.detach_conn(conn);
+        }
+    }
+}

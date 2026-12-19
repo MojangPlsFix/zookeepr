@@ -63,7 +63,7 @@ fn pending_app(name: &str, scenario: &str, live_terminals: u32, pending: u32) ->
 }
 
 /// AC-STATE-12 (s-update-pending): exactly one guarded restart first; on `busy {7, 0}` the update banner with
-/// `Restart core (7 terminals; agents resume)`; no unguarded restart until the action, then exactly one.
+/// `Restart core (7 terminals keep running)`; no unguarded restart until the action, then exactly one.
 #[test]
 fn ac_state_12_update_pending_restarts_only_on_consent() {
     case(
@@ -94,7 +94,7 @@ fn ac_state_12_update_pending_restarts_only_on_consent() {
 }
 
 /// AC-STATE-12 (s-update-pending-work): 0 live terminals and a queued resume: `busy {0, 1}` shows the banner with
-/// `Restart core (0 terminals; agents resume)`, and nothing restarts without the action.
+/// `Restart core (0 terminals keep running)`, and nothing restarts without the action.
 #[test]
 fn ac_state_12_update_pending_with_work_never_restarts_silently() {
     case(

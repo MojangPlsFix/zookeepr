@@ -1,6 +1,7 @@
 //! The CLI side of the management envelope (D11, D43, PLAN §Command table): `zookeepr core status`, `core stop`
-//! and `core restart [--if-idle]`. None of them autostarts a daemon; `core restart` starts the CLI's own build
-//! once the old daemon has exited. Results are the stdout JSON envelope; exit codes 0 ok, 1 command error,
+//! and `core restart [--if-idle]`. None of them autostarts a daemon, except `core stop` while terminals run in a PTY
+//! holder whose core is gone (a core adopts and stops them); `core restart` starts the CLI's own build once the old
+//! daemon has exited. Results are the stdout JSON envelope; exit codes 0 ok, 1 command error,
 //! 3 transport error.
 
 use std::io;
@@ -15,9 +16,9 @@ use zookeepr_proto::layout::Layout;
 use zookeepr_proto::mgmt::{CORE_RESTART, CORE_STATUS, CORE_STOP};
 use zookeepr_proto::msg::{DaemonMsg, Reply, decode_daemon_msg};
 
-use super::launch;
 use super::platform::{self, Stream};
 use super::server::CoreLock;
+use super::{holder, launch};
 use crate::core::info::VERSION;
 
 /// How long `core stop`/`core restart` wait for the old daemon to exit and the new one to answer.
@@ -139,6 +140,15 @@ pub fn run(layout: &Layout, cmd: CoreCmd) -> i32 {
     let mut mgmt = match Mgmt::connect(&layout.socket) {
         Ok(mgmt) => mgmt,
         Err(_) if cmd == CoreCmd::Status => return print_ok(&json!({"running":false})),
+        // Terminals a PTY holder kept after its core died: a core adopts them first, so they stop like any other
+        // (their records say `stopped`, never resumed).
+        Err(_) if cmd == CoreCmd::Stop && holder::any_live(layout) => match start_own_build(layout)
+            .map_err(io::Error::other)
+            .and_then(|()| Mgmt::connect(&layout.socket))
+        {
+            Ok(mgmt) => mgmt,
+            Err(err) => return transport(format!("cannot start a core to stop the held terminals ({err})")),
+        },
         Err(err) => return transport(format!("no core is running ({err})")),
     };
     let (method, params) = match cmd {

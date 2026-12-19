@@ -268,6 +268,12 @@ impl Layout {
         format!("{UNIT_PREFIX}{}", self.instance8)
     }
 
+    /// `zookeepr-holder-<instance8>`: the PTY holders' units, outside [`Layout::unit_prefix`] so a running holder
+    /// never counts as a core.
+    pub fn holder_unit_prefix(&self) -> String {
+        format!("zookeepr-holder-{}", self.instance8)
+    }
+
     /// `zookeepr-core-<instance8>-<ver>-<hash8>` for a build string `<ver>+<hash8>` (`+` is invalid in unit names).
     pub fn unit_name(&self, build: &str) -> String {
         format!("{}-{}", self.unit_prefix(), build.replace('+', "-"))

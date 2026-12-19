@@ -1,6 +1,6 @@
 //! Auto-resume of an agent typed by hand into a shell tab, against real daemons (D41 amended 2026-12-18,
 //! AC-RESUME-27): the fake `claude` records its session the way Claude Code does
-//! (`<h>/providers/claude/sessions/<pid>.json`), and after `core restart` the resumed shell runs
+//! (`<h>/providers/claude/sessions/<pid>.json`), and after a loss (the core and its PTY holder killed) the resumed shell runs
 //! `claude --resume U`; once the agent has exited, the shell comes back alone. Helpers come from `just e2e-build`.
 #![cfg(all(feature = "test-hooks", target_os = "linux"))]
 
@@ -47,6 +47,14 @@ fn launches(inst: &Instance, t: &str) -> Vec<Value> {
         .collect()
 }
 
+/// A loss the terminals do not survive (the core and its PTY holder killed, as in a reboot), then a fresh core.
+fn lose(inst: &Instance) {
+    let mut daemon = inst.daemon();
+    daemon.kill9_with_holders();
+    daemon.wait_exit(PATIENCE);
+    inst.start_daemon_direct();
+}
+
 fn argv(launch: &Value) -> Vec<String> {
     let mut argv = vec![launch["name"].as_str().unwrap().to_owned()];
     argv.extend(zookeepr_testkit::fake_harness::launch_argv(launch));
@@ -81,7 +89,7 @@ fn hand_typed_claude_resumes_inside_its_shell() {
         (record(&inst, &t)["typed_agent"] == typed).then_some(())
     });
 
-    ok(&inst, &["core", "restart"]);
+    lose(&inst);
     let resumed = wait_for("the resume inside the shell", PATIENCE, || {
         launches(&inst, &t).get(1).cloned()
     });
@@ -102,7 +110,7 @@ fn hand_typed_claude_resumes_inside_its_shell() {
         record(&inst, &t).get("typed_agent").is_none().then_some(())
     });
     assert!(running(&inst, &t));
-    ok(&inst, &["core", "restart"]);
+    lose(&inst);
     wait_for("the shell back", PATIENCE, || running(&inst, &t).then_some(()));
     assert_eq!(listed(&inst, &t)["harness"], Value::Null);
     assert_eq!(launches(&inst, &t).len(), 2, "an exited agent is not resumed");

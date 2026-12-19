@@ -167,6 +167,23 @@ impl Resumer {
         }
     }
 
+    /// Terminals were lost with their PTY holder while the daemon runs (PLAN §PTY holder): they are planned like the
+    /// lost terminals of a start, under the gate in force (nothing in safe mode).
+    pub(crate) fn lost(&self, shared: &Shared) {
+        let (settings, _) = shared.prefs_now();
+        let gate = if self.hub.safe_mode() {
+            Gate::SafeMode
+        } else if settings.resume.enabled {
+            Gate::Resume
+        } else {
+            Gate::Disabled
+        };
+        match self.begin(shared, gate, false) {
+            Ok(queued) => tracing::info!(?gate, queued = queued.len(), "terminals lost with their holder planned"),
+            Err(err) => tracing::error!(error = %err.message, "cannot record the resume plan of a lost holder"),
+        }
+    }
+
     /// `core.resume_all`: leaves safe mode and resumes every `lost` and `stopped{safe_mode}` terminal now; returns
     /// the ones queued. When the plan cannot be recorded, nothing changes: the error, and still in safe mode.
     pub(crate) fn resume_all(&self, shared: &Shared) -> Result<Vec<TerminalId>, ErrorBody> {

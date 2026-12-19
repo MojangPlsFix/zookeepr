@@ -17,12 +17,29 @@ use std::time::{Duration, Instant};
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]
-pub use unix::{Front, Kill, Pty};
+pub use unix::{Front, Kill, Pty, foreground_of, front_of};
 pub mod win_plan;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub use windows::{Front, Kill, Pty, profile_dir};
+pub use windows::{Front, Kill, Pty, foreground_of, front_of, profile_dir};
+
+/// The bytes of an OS string for the PTY holder's wire: Unix, exactly its bytes; Windows, its UTF-8 (an unpaired
+/// surrogate becomes U+FFFD).
+pub fn os_bytes(text: &std::ffi::OsStr) -> Vec<u8> {
+    #[cfg(unix)]
+    return std::os::unix::ffi::OsStrExt::as_bytes(text).to_vec();
+    #[cfg(not(unix))]
+    text.to_string_lossy().into_owned().into_bytes()
+}
+
+/// The inverse of [`os_bytes`].
+pub fn os_string(bytes: Vec<u8>) -> OsString {
+    #[cfg(unix)]
+    return std::os::unix::ffi::OsStringExt::from_vec(bytes);
+    #[cfg(not(unix))]
+    OsString::from(String::from_utf8_lossy(&bytes).into_owned())
+}
 
 /// The base a new terminal's environment is built from: the daemon's own; on Windows refreshed from the registry
 /// first (user and system variables as a new logon would see them), so a `PATH` the user changed after the

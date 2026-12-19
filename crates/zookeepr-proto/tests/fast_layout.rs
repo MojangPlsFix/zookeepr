@@ -172,6 +172,11 @@ fn isolated_layout_table() {
     // Two homes never share a unit.
     let other = linux(&Env::new().with("ZOOKEEPR_HOME", "/tmp/zk/h2"), &Fake::default());
     assert_ne!(other.unit_prefix(), l.unit_prefix());
+    assert_eq!(
+        l.holder_unit_prefix(),
+        format!("zookeepr-holder-{}", hash8("/tmp/zk/h"))
+    );
+    assert!(!l.holder_unit_prefix().starts_with(&l.unit_prefix()));
 }
 
 #[test]

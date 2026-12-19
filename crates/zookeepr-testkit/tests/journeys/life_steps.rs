@@ -94,11 +94,12 @@ pub fn ctl(inst: &Instance, t: &str, line: &str) {
     inst.fake().ctl(last["pid"].as_u64().expect("pid")).send(line);
 }
 
-/// `kill -9` (Windows: `TerminateProcess`) of the current daemon, once gone.
+/// `kill -9` (Windows: `TerminateProcess`) of the current daemon and its PTY holder, once gone: a loss its terminals
+/// do not survive (a holder crash, a reboot), so the next daemon resumes them (D41).
 #[track_caller]
 pub fn kill9(inst: &Instance) -> DaemonHandle {
     let mut daemon = inst.daemon();
-    daemon.kill9();
+    daemon.kill9_with_holders();
     daemon.wait_exit(PATIENCE);
     daemon
 }

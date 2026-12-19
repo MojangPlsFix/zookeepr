@@ -70,9 +70,9 @@ pub fn daemon_env(layout: &Layout, env: &Env, extra: &[(String, String)]) -> Vec
     out
 }
 
-/// `systemd-run --user` for a transient service, never `--scope`, with the default control-group cleanup (no
-/// `KillMode`).
-pub fn systemd_argv(unit: &str, bin: &Path, env: &[(String, String)]) -> Vec<String> {
+/// `systemd-run --user` for a transient service running `bin args…` (`core serve`, or a PTY holder's `core holder
+/// <key>` in a unit of its own), never `--scope`, with the default control-group cleanup (no `KillMode`).
+pub fn systemd_argv(unit: &str, bin: &Path, env: &[(String, String)], args: &[&str]) -> Vec<String> {
     let mut argv: Vec<String> = ["systemd-run", "--user", "--collect", "--quiet", "--unit", unit]
         .iter()
         .map(|s| (*s).to_owned())
@@ -81,8 +81,7 @@ pub fn systemd_argv(unit: &str, bin: &Path, env: &[(String, String)]) -> Vec<Str
     argv.push("OOMPolicy=continue".to_owned());
     argv.extend(env.iter().map(|(k, v)| format!("--setenv={k}={v}")));
     argv.push(bin.to_string_lossy().into_owned());
-    argv.push("core".to_owned());
-    argv.push("serve".to_owned());
+    argv.extend(args.iter().map(|arg| (*arg).to_owned()));
     argv
 }
 

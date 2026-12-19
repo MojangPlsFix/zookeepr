@@ -124,12 +124,16 @@ fn trace_daemon(inst: &Instance) -> PathBuf {
 
 /// The program (`execve` path's file name) of every process the traced daemon created, from an `strace -f` log:
 /// its tasks are the first `execve`'s pid and the threads it starts (`CLONE_THREAD`); any other clone, fork or
-/// vfork of a task is a child, named by its first successful `execve` (`(none)` when it never ran one).
+/// vfork of a task is a child, named by its first successful `execve` (`(none)` when it never ran one). The daemon's
+/// PTY holder (`core holder`, started through a double fork) runs its terminals' programs, so its tasks count as the
+/// daemon's: a child that has not run another program yet is tracked, the holder and a fork that only started
+/// another process are not listed.
 #[cfg(target_os = "linux")]
 fn spawned(log: &str) -> Vec<String> {
     use std::collections::{BTreeMap, BTreeSet};
     let mut tasks = BTreeSet::new();
     let mut children = BTreeSet::new();
+    let (mut holders, mut forks) = (BTreeSet::new(), BTreeSet::new());
     // A vfork child's `execve` is logged before its parent's `clone3` returns, so names are matched at the end.
     let mut first_exec: BTreeMap<u32, String> = BTreeMap::new();
     let mut pending: BTreeMap<u32, String> = BTreeMap::new();
@@ -166,6 +170,11 @@ fn spawned(log: &str) -> Vec<String> {
                         .to_string_lossy()
                         .into_owned()
                 });
+                if call.contains("\"core\", \"holder\"") {
+                    holders.insert(pid);
+                } else if !holders.contains(&pid) {
+                    tasks.remove(&pid);
+                }
             }
             continue;
         }
@@ -180,11 +189,19 @@ fn spawned(log: &str) -> Vec<String> {
                 tasks.insert(new);
             } else {
                 children.insert(new);
+                if children.contains(&pid) {
+                    forks.insert(pid);
+                }
+                // Until it runs a program other than the holder, a child's own children are the daemon's too.
+                if holders.contains(&new) || !first_exec.contains_key(&new) {
+                    tasks.insert(new);
+                }
             }
         }
     }
     children
         .iter()
+        .filter(|pid| !holders.contains(pid) && !(forks.contains(pid) && !first_exec.contains_key(pid)))
         .map(|pid| first_exec.get(pid).cloned().unwrap_or_else(|| "(none)".to_owned()))
         .collect()
 }
@@ -208,6 +225,24 @@ fn spawned_reads_threads_children_and_split_calls() {
 10 clone(child_stack=NULL, flags=SIGCHLD) = 22
 ";
     assert_eq!(spawned(log), ["git", "sh", "(none)"]);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn spawned_counts_the_holders_programs_as_the_daemons() {
+    // The double fork of the holder: a middle fork (never runs a program), the holder, its thread, its shell.
+    let log = "\
+10 execve(\"/h/zookeepr.real\", [\"zookeepr\", \"core\", \"serve\"], 0x1) = 0
+10 clone(child_stack=NULL, flags=SIGCHLD) = 40
+40 clone(child_stack=NULL, flags=SIGCHLD) = 41
+41 execve(\"/h/zookeepr.real\", [\"zookeepr\", \"core\", \"holder\", \"0a1b2c\"], 0x1) = 0
+41 clone3({flags=CLONE_VM|CLONE_THREAD|CLONE_SIGHAND, exit_signal=0}, 88) = 42
+50 execve(\"/bin/zsh\", [\"zsh\", \"-l\"], 0x1) = 0
+42 clone3({flags=CLONE_VM|CLONE_VFORK, exit_signal=SIGCHLD}, 88) = 50
+50 clone3({flags=CLONE_VM|CLONE_VFORK, exit_signal=SIGCHLD}, 88) = 51
+51 execve(\"/repo/setup.sh\", [], 0x1) = 0
+";
+    assert_eq!(spawned(log), ["zsh"]);
 }
 
 #[test]

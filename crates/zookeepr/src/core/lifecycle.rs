@@ -3,8 +3,9 @@
 //! next daemon to resume; idle exit has no live terminal by definition.
 //!
 //! Every path drains in one order ([`drain`]): close admission (new requests get `busy`, nothing more is
-//! spawned), commit the final record states, hang up the PTYs, flush state, and only then write
-//! `clean_exit:true`. The final states are committed before the hang-up, so the exits the hang-up causes never
+//! spawned), hand the terminals over to their PTY holders (resumable shutdowns only: the programs keep running),
+//! commit the final record states, hang up the PTYs (`core.stop` ends the holders too), flush state, and only then
+//! write `clean_exit:true`. The final states are committed before the hang-up, so the exits the hang-up causes never
 //! overwrite them (the terminal layer ignores exits once admission is closed).
 
 use std::sync::{Mutex, PoisonError};
@@ -17,10 +18,13 @@ use super::dispatch::StopKind;
 /// The `stopped` reason of a user's `core.stop`.
 pub const STOPPED_BY_USER: &str = "user";
 
-/// The state a record takes when the daemon shuts down; `None` keeps it.
-pub fn final_state(kind: StopKind, state: &TermState) -> Option<TermState> {
+/// The state a record takes when the daemon shuts down; `None` keeps it. A running record whose program a PTY
+/// holder keeps (`held`: the holder still answered the handover) stays running through every resumable shutdown:
+/// the next core adopts it.
+pub fn final_state(kind: StopKind, state: &TermState, held: bool) -> Option<TermState> {
     let live = matches!(state, TermState::Running | TermState::Pending | TermState::Backoff);
     match kind {
+        StopKind::Restart | StopKind::Signal | StopKind::Idle if held && *state == TermState::Running => None,
         StopKind::Stop if live || *state == TermState::Lost => Some(TermState::Stopped {
             reason: STOPPED_BY_USER.to_owned(),
         }),
@@ -55,6 +59,8 @@ pub fn load_of(records: &[TerminalRec]) -> (u32, u32) {
 pub trait Drain {
     /// From now on every request is answered `busy` and nothing is spawned.
     fn close_admission(&mut self);
+    /// Hands every terminal over to its PTY holder (screens, pending input), so its program outlives this core.
+    fn hand_over(&mut self);
     /// Commits [`final_state`] for every record, synchronously.
     fn commit_records(&mut self, kind: StopKind) -> Result<(), String>;
     /// Hangs up every PTY (closes the kill-on-close jobs on Windows).
@@ -70,6 +76,9 @@ pub trait Drain {
 /// Returns the failures.
 pub fn drain(io: &mut impl Drain, kind: StopKind) -> Vec<String> {
     io.close_admission();
+    if kind != StopKind::Stop {
+        io.hand_over();
+    }
     let mut errors = Vec::new();
     errors.extend(io.commit_records(kind).err());
     io.hang_up();
@@ -200,8 +209,29 @@ mod tests {
         ];
         for (state, wants) in table {
             for (kind, want) in KINDS.into_iter().zip(wants) {
-                assert_eq!(final_state(kind, &state), want, "{kind:?} {state:?}");
+                assert_eq!(final_state(kind, &state, false), want, "{kind:?} {state:?}");
             }
+        }
+    }
+
+    #[test]
+    fn held_running_records_stay_running_unless_the_user_stops() {
+        assert_eq!(
+            final_state(StopKind::Stop, &TermState::Running, true),
+            Some(stopped(STOPPED_BY_USER))
+        );
+        for kind in [StopKind::Restart, StopKind::Signal, StopKind::Idle] {
+            assert_eq!(final_state(kind, &TermState::Running, true), None, "{kind:?}");
+            assert_eq!(
+                final_state(kind, &TermState::Pending, true),
+                Some(TermState::Lost),
+                "{kind:?}"
+            );
+            assert_eq!(
+                final_state(kind, &TermState::Backoff, true),
+                Some(TermState::Lost),
+                "{kind:?}"
+            );
         }
     }
 
@@ -275,6 +305,10 @@ mod tests {
             self.admitting = false;
             self.log.push("close admission".to_owned());
         }
+        fn hand_over(&mut self) {
+            let reply = self.request();
+            self.log.push(format!("hand over {} ({reply})", self.ptys.join(",")));
+        }
         fn commit_records(&mut self, kind: StopKind) -> Result<(), String> {
             let reply = self.request();
             self.log.push(format!("commit {kind:?} ({reply})"));
@@ -311,16 +345,17 @@ mod tests {
         for kind in KINDS {
             let mut io = Fake::new();
             assert!(drain(&mut io, kind).is_empty());
-            assert_eq!(
-                io.log,
-                vec![
-                    "close admission".to_owned(),
-                    format!("commit {kind:?} (busy)"),
-                    "hang up pty-1,pty-2 (busy)".to_owned(),
-                    "flush (ptys left 0)".to_owned(),
-                    "clean_exit (ptys left 0, busy)".to_owned(),
-                ]
-            );
+            let mut want = vec!["close admission".to_owned()];
+            if kind != StopKind::Stop {
+                want.push("hand over pty-1,pty-2 (busy)".to_owned());
+            }
+            want.extend([
+                format!("commit {kind:?} (busy)"),
+                "hang up pty-1,pty-2 (busy)".to_owned(),
+                "flush (ptys left 0)".to_owned(),
+                "clean_exit (ptys left 0, busy)".to_owned(),
+            ]);
+            assert_eq!(io.log, want);
         }
     }
 

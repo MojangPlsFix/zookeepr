@@ -123,7 +123,7 @@ fn ac_state_11_degraded_distro_banner_and_tooltip_text() {
 }
 
 /// AC-STATE-13: a refused handshake (`proto_mismatch`, N−2, 4 live terminals) shows `copy.update_pending_title`
-/// with `Restart core (4 terminals; agents resume)` from `refused.live_terminals`; the bridge's end keeps it
+/// with `Restart core (4 terminals keep running)` from `refused.live_terminals`; the bridge's end keeps it
 /// (no reconnect loop), and nothing is retried.
 #[test]
 fn ac_state_13_refused_core_shows_the_update_banner_with_the_live_count() {
@@ -142,7 +142,7 @@ fn ac_state_13_refused_core_shows_the_update_banner_with_the_live_count() {
     assert_eq!(b.text(), copy("update_pending_title"));
     let action = copy("restart_core_action").replace("{n}", "4");
     assert_eq!(b.actions(), [action.as_str()]);
-    assert_eq!(action, "Restart core (4 terminals; agents resume)");
+    assert_eq!(action, "Restart core (4 terminals keep running)");
     assert_eq!(c.state.retry_at(6), None, "a refusing core is not retried");
 }
 

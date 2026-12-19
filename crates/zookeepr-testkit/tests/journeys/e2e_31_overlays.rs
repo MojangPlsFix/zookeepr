@@ -434,6 +434,19 @@ zk_journey! {
             let state = no_overlay(&mut app);
             assert_eq!(state["facts"]["env"], "native", "{state:#}");
             untouched(&mut app);
+            // Input reaches the adopted terminal: Ctrl+C ends zk-test-block and the shell's prompt comes back. The
+            // probe of the invariants needs that prompt: a Windows console echoes keys only to a program reading
+            // them, and zk-test-block does not.
+            app.keys("ctrl-c");
+            until(&mut app, "the shell's prompt after Ctrl+C", |state| {
+                let line = state["screen"]
+                    .as_array()?
+                    .iter()
+                    .rev()
+                    .filter_map(Value::as_str)
+                    .find(|line| !line.trim().is_empty())?;
+                line.trim_end().ends_with(['>', '$', '%', '#']).then_some(())
+            });
             app.check_invariants();
         });
     }

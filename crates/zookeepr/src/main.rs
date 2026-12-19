@@ -22,6 +22,10 @@ fn main() -> ExitCode {
         Some([core, keepalive]) if core == "core" && keepalive == "keepalive" && args.len() == 3 => {
             exit(zookeepr::ipc::keepalive::run())
         }
+        // The PTY holder a core starts (PLAN §PTY holder): not part of the public grammar.
+        Some([core, holder]) if core == "core" && holder == "holder" && args.len() == 4 => {
+            exit(zookeepr::ipc::holder::serve::run(&args[3].to_string_lossy()))
+        }
         Some([core, connect]) if core == "core" && connect == "connect" => {
             let rest: Vec<String> = args[3..].iter().map(|a| a.to_string_lossy().into_owned()).collect();
             zookeepr::ipc::bridge::run(&rest)

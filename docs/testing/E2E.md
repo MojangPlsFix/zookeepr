@@ -567,7 +567,7 @@ Processes: **APP** `zookeepr-app` (AppDriver) · **BR** `zookeepr core connect` 
     - The new core runs from `<core>/<ver>-<hash8>/` (AC-UPG-01).
     - Its `started_ms` is ≥ the old pid's exit (AC-UPG-13).
   - (b) **Busy.** The old core has 2 live terminals.
-    - `restart_if_idle` returns `busy`, the banner reads "Restart core (2 terminals; agents resume)", and pids are unchanged (AC-STATE-12, AC-STATE-23).
+    - `restart_if_idle` returns `busy`, the banner reads "Restart core (2 terminals keep running)", and pids are unchanged (AC-STATE-12, AC-STATE-23).
     - `zookeepr core restart --if-idle` also exits 1 `busy` (AC-UPG-10).
     - Confirming sends `{if_idle:false}`: the old core's terminals are persisted `lost`, then the new core plans them `pending` and resumes them, so they end up running (D41; AC-CLI-41, AC-RESUME-08).
   - (c) **Pending work.** 0 live terminals but a held `worktree.create` (`ZOOKEEPR_TEST_HOLD`), or an agent in `Backoff`: `restart_if_idle` is `busy`. Release the hold and the next check restarts.
@@ -884,7 +884,7 @@ WSL1 is a CI vehicle, not a product platform (D3 supports WSL2): it has no WSL2 
   6. **Projects and git.** Add a project inside the distro and create a worktree: the shim log shows Linux git, never `git.exe` (AC-GIT-05). Selectors resolve only in their own environment (AC-PROJ-31).
   7. **Mixed environments.** One app has a native pwsh tab and a WSL bash tab. Both stay live across `window close`/`open`; the cross-environment parts of E2E-15 rerun here.
   8. **Skills per environment.** The skills page installs into the distro's home for `wsl:` and into the Windows home for `native`. A stopped distro shows its notice and is not booted (AC-SKILL-19, precheck).
-  9. **A newer app and an old core.** With no app attached, the distro's core is replaced by one that reports an older build (`ZOOKEEPR_TEST_BUILD`) and stays idle; the app then starts and selects the distro: the idle old core is replaced silently by the bundled build (`restart_if_idle`) and the new core's build is the app's. With a live terminal in the old core instead, the app keeps it and shows the update banner ("Restart core (N terminals; agents resume)") rather than reusing it silently (AC-WSL-26).
+  9. **A newer app and an old core.** With no app attached, the distro's core is replaced by one that reports an older build (`ZOOKEEPR_TEST_BUILD`) and stays idle; the app then starts and selects the distro: the idle old core is replaced silently by the bundled build (`restart_if_idle`) and the new core's build is the app's. With a live terminal in the old core instead, the app keeps it and shows the update banner ("Restart core (N terminals keep running)") rather than reusing it silently (AC-WSL-26).
 - **ACs:** AC-WSL-01, AC-WSL-04, AC-WSL-21, AC-WSL-26, AC-WSL-31, AC-WSL-33, AC-PROTO-09, AC-ENV-05, AC-ENV-10, AC-ENV-17, AC-PERSIST-22, AC-WSL-51, AC-SHELL-01, AC-SHELL-11, AC-SHELL-18, AC-CORE-25, AC-WSL-13, AC-PTY-13, AC-GIT-05, AC-PROJ-31, AC-SKILL-19, AC-VT-12.
 
 #### E2E-21 · Headless start and keepalive with every WSL window closed

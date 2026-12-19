@@ -194,7 +194,7 @@ fn degraded_and_refused_banners() {
     assert_eq!(banner.text(), "Core update pending");
     assert_eq!(
         banner.actions(),
-        vec!["Restart core (4 terminals; agents resume)".to_owned()]
+        vec!["Restart core (4 terminals keep running)".to_owned()]
     );
 }
 
@@ -439,7 +439,7 @@ fn update_pending_banner_until_confirmed() {
     assert_eq!(c.banner(0, "Linux"), Some(Banner::Update { live_terminals: 0 }));
     c.set_update(Some(7));
     let banner = c.banner(0, "Linux").expect("a banner");
-    assert_eq!(banner.actions(), ["Restart core (7 terminals; agents resume)"]);
+    assert_eq!(banner.actions(), ["Restart core (7 terminals keep running)"]);
     assert_eq!(
         c.note(0, "Linux"),
         Some(degraded_text("Linux")),

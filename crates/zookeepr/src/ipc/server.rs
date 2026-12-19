@@ -37,6 +37,7 @@ use crate::term::registry::Terminals;
 use crate::term::{Facts, Host, Records, Watch};
 
 mod git;
+mod holding;
 mod model;
 mod usage;
 
