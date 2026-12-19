@@ -35,10 +35,10 @@ pub fn clean(name: &str) -> String {
         .collect();
     let dots = out.bytes().take_while(|&b| b == b'.').count();
     out.replace_range(..dots, &"_".repeat(dots));
-    if out.len() > MAX_NAME {
-        let ext = out.rfind('.').map_or(0, |at| out.len() - at).min(MAX_NAME / 2);
-        out.replace_range(MAX_NAME - ext..out.len() - ext, "");
-    }
+    // The extension (at most half the cap) is kept whole; the stem is cut to what is left.
+    let ext_start = out.len() - (out.len() - out.rfind('.').unwrap_or(out.len())).min(MAX_NAME / 2);
+    let stem = ext_start.min(MAX_NAME - (out.len() - ext_start));
+    let out = format!("{}{}", &out[..stem], &out[ext_start..]);
     if out.is_empty() { FALLBACK.to_owned() } else { out }
 }
 
@@ -47,7 +47,8 @@ pub fn candidate(name: &str, n: usize) -> String {
     if n <= 1 {
         return name.to_owned();
     }
-    match name.rfind('.').filter(|&at| at > 0) {
+    // A clean name never starts with a dot, so a dot is always after the stem.
+    match name.rfind('.') {
         Some(at) => format!("{}-{n}{}", &name[..at], &name[at..]),
         None => format!("{name}-{n}"),
     }
@@ -85,12 +86,18 @@ pub fn put(root: &Path, id: &TerminalId, name: &str, bytes: &[u8]) -> io::Result
     ))
 }
 
-/// Removes terminal `id`'s files dir, if it has one.
-pub fn forget(root: &Path, id: &TerminalId) {
+/// Removes terminal `id`'s files dir; one that does not exist is no error.
+pub fn forget(root: &Path, id: &TerminalId) -> io::Result<()> {
     match fs::remove_dir_all(dir(root, id)) {
-        Ok(()) => {}
-        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
-        Err(err) => tracing::warn!(terminal = %id, %err, "cannot remove the terminal's files"),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        done => done,
+    }
+}
+
+/// [`forget`], logging a failure (the dir stays until the next start's [`sweep`]).
+pub fn forget_logged(root: &Path, id: &TerminalId) {
+    if let Err(err) = forget(root, id) {
+        tracing::warn!(terminal = %id, %err, "cannot remove the terminal's files");
     }
 }
 
@@ -107,7 +114,7 @@ pub fn sweep(root: &Path, keep: &[TerminalId]) {
             continue;
         };
         if !keep.contains(&id) && entry.file_type().is_ok_and(|t| t.is_dir()) {
-            forget(root, &id);
+            forget_logged(root, &id);
         }
     }
 }

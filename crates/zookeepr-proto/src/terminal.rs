@@ -125,6 +125,7 @@ mod tests {
             ("t_1", "image.png", "iVBO")
         );
         assert!(serde_json::from_value::<TerminalPutFile>(json!({"id":"t_1","name":"a"})).is_err());
+        assert_eq!(PUT_FILE_MAX, 8 * 1024 * 1024);
         let done = TerminalFilePut {
             path: "/s/files/t_1/image.png".into(),
         };

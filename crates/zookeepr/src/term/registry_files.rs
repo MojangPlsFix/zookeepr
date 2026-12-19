@@ -43,7 +43,7 @@ impl Terminals {
     /// Removes the files dir of `id`, which was just removed.
     pub(super) fn forget_files(&self, id: &TerminalId) {
         if let Some(root) = self.facts.files.as_deref() {
-            files::forget(root, id);
+            files::forget_logged(root, id);
         }
     }
 

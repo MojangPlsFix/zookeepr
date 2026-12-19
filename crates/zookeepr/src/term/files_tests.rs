@@ -52,7 +52,12 @@ fn names_are_cleaned_to_a_safe_set() {
     assert_eq!(cut.len(), MAX_NAME);
     assert!(cut.ends_with("x.png"), "{cut}");
     let long_ext = format!("a.{}", "y".repeat(200));
+    assert_eq!(clean(&long_ext), format!("a.{}", "y".repeat(MAX_NAME - 2)));
     assert_eq!(clean(&long_ext).len(), MAX_NAME);
+    assert!(clean(&long_ext).ends_with(&"y".repeat(48)));
+    let exact = format!("{}.png", "x".repeat(MAX_NAME - 4));
+    assert_eq!(clean(&exact), exact, "at the cap nothing is cut");
+    assert_eq!(clean("no_extension"), "no_extension");
 }
 
 #[test]
@@ -91,14 +96,42 @@ fn a_terminals_files_go_with_it_and_the_sweep_keeps_known_ones() {
     }
     fs::write(root.join("notes.txt"), b"not a terminal").expect("write");
     fs::create_dir_all(root.join("other")).expect("dir");
-    forget(&root, &id("t_1"));
+    forget(&root, &id("t_1")).expect("forgotten");
     assert!(!root.join("t_1").exists());
     // Forgetting a terminal without files is no error.
-    forget(&root, &id("t_9"));
+    forget(&root, &id("t_9")).expect("nothing to forget");
     sweep(&root, &[id("t_3")]);
     assert!(!root.join("t_2").exists());
     assert!(root.join("t_3").join("a.png").is_file());
     assert!(root.join("notes.txt").is_file() && root.join("other").is_dir());
     // A missing root sweeps nothing.
     sweep(&tmp.0.join("missing"), &[]);
+}
+
+/// An error other than a taken name ends the put at once, and a dir that cannot be removed is an error (a missing
+/// one is not).
+#[cfg(unix)]
+#[test]
+fn io_errors_are_reported_not_retried() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let tmp = TempDir::new();
+    let root = tmp.0.join("files");
+    let t = id("t_1");
+    put(&root, &t, "a.png", b"x").expect("put");
+    let locked = root.join("t_1");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).expect("chmod");
+    let denied = put(&root, &t, "b.png", b"y").expect_err("read-only dir");
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o555)).expect("chmod");
+    let stuck = forget(&root, &t).expect_err("read-only parent");
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).expect("chmod");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).expect("chmod");
+    // Root ignores permissions: the check then has nothing to prove.
+    if denied.kind() == io::ErrorKind::PermissionDenied {
+        assert_eq!(stuck.kind(), io::ErrorKind::PermissionDenied);
+    }
+    assert_ne!(
+        denied.kind(),
+        io::ErrorKind::AlreadyExists,
+        "not retried as a taken name"
+    );
 }
