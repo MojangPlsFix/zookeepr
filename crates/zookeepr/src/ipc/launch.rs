@@ -168,7 +168,7 @@ impl<'a> RealIo<'a> {
     }
 
     fn spawn_systemd(&self, copy: &copy::VersionedCopy, env: &[(String, String)]) -> Result<(), SpawnError> {
-        let argv = detach::systemd_argv(&self.layout.unit_name(&copy.key), &copy.bin, env);
+        let argv = detach::systemd_argv(&self.layout.unit_name(&copy.key), &copy.bin, env, &["core", "serve"]);
         let out = self.systemd_tool(&argv[0]).args(&argv[1..]).output()?;
         if out.status.success() {
             return Ok(());

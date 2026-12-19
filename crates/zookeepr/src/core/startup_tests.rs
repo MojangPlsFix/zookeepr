@@ -214,8 +214,25 @@ fn reconcile_persisted_states() {
         (TermState::Lost, None, None),
     ];
     for (state, retry, want) in table {
-        assert_eq!(reconcile_state(&rec(1, state.clone(), retry)), want, "{state:?}");
+        assert_eq!(reconcile_state(&rec(1, state.clone(), retry), false), want, "{state:?}");
     }
+}
+
+#[test]
+fn a_held_running_record_stays_running_and_nothing_else_changes() {
+    assert_eq!(reconcile_state(&rec(1, TermState::Running, None), true), None);
+    let exhausted = Some(Retry {
+        failures: 5,
+        next_at_ms: 0,
+        eligible: false,
+    });
+    assert_eq!(reconcile_state(&rec(1, TermState::Running, exhausted), true), None);
+    assert_eq!(
+        reconcile_state(&rec(1, TermState::Pending, None), true),
+        Some(TermState::Lost),
+        "only a running program is held"
+    );
+    assert_eq!(reconcile_state(&rec(1, TermState::Lost, None), true), None);
 }
 
 /// Recording start IO with a fake PTY spawner.

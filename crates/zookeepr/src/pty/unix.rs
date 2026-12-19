@@ -507,6 +507,34 @@ fn read_process(dir: &Path, pid: u32) -> io::Result<Foreground> {
     })
 }
 
+/// The foreground process group's leader of the terminal whose session leader is `leader` (a program a PTY holder
+/// runs: the core has no descriptor of its terminal), from the `tpgid` of `<proc>/<leader>/stat`.
+pub fn foreground_of(leader: u32, proc: &Path) -> io::Result<Foreground> {
+    let group = tpgid(proc, leader)?;
+    read_process(&proc.join(group.to_string()), group)
+}
+
+/// [`Front::pid`] of the terminal whose session leader is `leader`: its foreground group's leader while that is
+/// not `leader` itself.
+pub fn front_of(leader: u32) -> Option<u32> {
+    let group = tpgid(Path::new("/proc"), leader).ok()?;
+    (group != leader).then_some(group)
+}
+
+/// Field 8 of `<proc>/<pid>/stat`: the foreground group of the process's controlling terminal.
+fn tpgid(proc: &Path, pid: u32) -> io::Result<u32> {
+    let stat = fs::read_to_string(proc.join(pid.to_string()).join("stat"))?;
+    let invalid = || io::Error::new(io::ErrorKind::InvalidData, "no foreground process group");
+    let (_, fields) = stat.rsplit_once(')').ok_or_else(invalid)?;
+    // `fields` starts at field 3 (state): field 8 is its sixth.
+    let group: i64 = fields
+        .split_whitespace()
+        .nth(5)
+        .and_then(|field| field.parse().ok())
+        .ok_or_else(invalid)?;
+    u32::try_from(group).ok().filter(|group| *group > 0).ok_or_else(invalid)
+}
+
 /// `/proc/<pid>/cmdline`: NUL-terminated arguments, empty for a zombie or a process inside `exec`.
 fn split_cmdline(raw: &[u8]) -> Vec<String> {
     let raw = raw.strip_suffix(b"\0").unwrap_or(raw);

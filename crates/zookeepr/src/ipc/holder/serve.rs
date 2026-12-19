@@ -1,0 +1,708 @@
+//! `zookeepr core holder <key>`: the PTY holder process. It spawns, pumps, resizes, hangs up and reaps; it never
+//! parses output or decides policy. Every terminal's output lands in its tail ([`Tail`]), and while a controller is
+//! connected (and not leaving) also in that controller's outbox, whose writer thread is the only one to touch its
+//! socket: a core that stops reading only makes the readers wait once [`OUT_LIMIT`] bytes are queued, never anyone
+//! holding the state lock. Between controllers output goes to the tails alone.
+//!
+//! A `hello` with the token of the holder's record claims the controller role (the previous controller is cut
+//! off). A handover `goodbye` seals the controller's output with `bye`; the screens that follow are kept for the
+//! next controller once `done` came (`stored`). A shutdown `goodbye` hangs every program up, waits a moment for
+//! them, says `bye` and exits. The holder also exits when it holds no terminal and drains or has no controller
+//! ([`rules::exits`]), and when no controller came within [`FIRST_CONTROLLER`] of its start.
+//!
+//! Derived from herdr-core crates/herdr-core/src/holder.rs, Apache-2.0; modified: no core supervision (the clients
+//! autostart cores), a token, the terminal's name, screens kept in memory, the PTY layer of `crate::pty`.
+
+use std::collections::{HashMap, VecDeque};
+use std::io::{self, Write};
+use std::path::PathBuf;
+use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use super::super::daemon::{JOB_HOOK, hook};
+use super::super::platform::{self, Stream};
+use crate::core::holder::{self as rules, Tail};
+use crate::core::holder_proto::{self as proto, ExitMsg, Frame, Goodbye, Previous, Screen};
+use crate::pty::{self, Exit, Pty, Size, Spawn};
+
+/// Output queued for a controller before the readers wait for it to catch up.
+const OUT_LIMIT: usize = 4 << 20;
+/// How long a stopping holder waits for its programs after the hangup (their kill follows at `pty::KILL_GRACE`).
+const STOP_GRACE: Duration = Duration::from_millis(1500);
+/// How long a `bye` may take to reach a stopping holder's controller.
+const BYE_WAIT: Duration = Duration::from_secs(1);
+/// A holder whose core never connected exits after this.
+const FIRST_CONTROLLER: Duration = Duration::from_secs(30);
+/// Stack size of the per-connection and escalation threads.
+const THREAD_STACK: usize = 128 * 1024;
+
+struct Term {
+    name: String,
+    /// 0 while the program is being started.
+    pid: u32,
+    pty: Option<Pty>,
+    input: Option<Sender<Vec<u8>>>,
+    size: Size,
+    tail: Tail,
+    exit: Option<Exit>,
+    /// The handed-over screen, until the next welcome.
+    screen: Option<Screen>,
+    /// Output position the handed-over screen covers.
+    saved: u64,
+}
+
+/// The frames on their way to one controller.
+#[derive(Default)]
+struct Outbox {
+    state: Mutex<Out>,
+    changed: Condvar,
+}
+
+#[derive(Default)]
+struct Out {
+    frames: VecDeque<Vec<u8>>,
+    bytes: usize,
+    closed: bool,
+}
+
+impl Outbox {
+    fn lock(&self) -> MutexGuard<'_, Out> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Queues `frame` (never blocks); dropped once closed.
+    fn push(&self, frame: Vec<u8>) {
+        let mut out = self.lock();
+        if !out.closed {
+            out.bytes += frame.len();
+            out.frames.push_back(frame);
+            self.changed.notify_all();
+        }
+    }
+
+    /// The next frame to write; `None` once closed.
+    fn pop(&self) -> Option<Vec<u8>> {
+        let mut out = self.lock();
+        loop {
+            if out.closed {
+                return None;
+            }
+            if let Some(frame) = out.frames.pop_front() {
+                return Some(frame);
+            }
+            out = self.changed.wait(out).unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    /// A popped frame of `len` bytes was written.
+    fn written(&self, len: usize) {
+        let mut out = self.lock();
+        out.bytes = out.bytes.saturating_sub(len);
+        self.changed.notify_all();
+    }
+
+    /// Waits while more than `limit` bytes are queued (a slow controller holds its readers back).
+    fn wait_room(&self, limit: usize) {
+        let mut out = self.lock();
+        while !out.closed && out.bytes > limit {
+            out = self.changed.wait(out).unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    /// Waits until everything queued was written, at most until `deadline`; returns whether it was.
+    fn drained(&self, deadline: Instant) -> bool {
+        let mut out = self.lock();
+        while !out.closed && out.bytes > 0 {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            out = self
+                .changed
+                .wait_timeout(out, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+        out.bytes == 0
+    }
+
+    fn close(&self) {
+        self.lock().closed = true;
+        self.changed.notify_all();
+    }
+}
+
+/// The connected controller.
+struct Ctl {
+    generation: u64,
+    out: Arc<Outbox>,
+    stream: Stream,
+    /// It said a handover `goodbye`: its output ended with `bye`.
+    leaving: bool,
+    /// Its handover screens are kept.
+    stored: bool,
+}
+
+impl Ctl {
+    fn cut(&self) {
+        self.out.close();
+        let _ = platform::sys_shutdown(&self.stream);
+    }
+}
+
+#[derive(Default)]
+struct State {
+    terms: HashMap<u32, Term>,
+    ctl: Option<Ctl>,
+    previous: Previous,
+    draining: bool,
+    stopping: bool,
+    generation: u64,
+    /// A controller connected at least once.
+    seen: bool,
+}
+
+struct Holder {
+    state: Mutex<State>,
+    changed: Condvar,
+    token: String,
+    instance: String,
+    socket: PathBuf,
+    record: PathBuf,
+}
+
+/// Runs the holder `key` of this instance; returns the exit code of a failed start (a running holder exits from
+/// its threads).
+pub fn run(key: &str) -> i32 {
+    if let Some(name) = hook(JOB_HOOK)
+        && let Err(err) = platform::sys_join_job(&name)
+    {
+        eprintln!("zookeepr core holder: cannot join the test job {name}: {err}");
+        return 1;
+    }
+    // Windows: every program it starts is in its kill-on-close job; the holder's end ends them (never orphans).
+    let job = platform::sys_own_job();
+    if let Err(err) = &job {
+        eprintln!("zookeepr core holder: no job of its own, programs may outlive it: {err}");
+    }
+    let layout = match crate::layout::resolve_current() {
+        Ok(layout) => layout,
+        Err(err) => {
+            eprintln!("zookeepr core holder: {err}");
+            return 1;
+        }
+    };
+    let record = match super::read_record(&layout, key) {
+        Ok(record) => record,
+        Err(err) => {
+            eprintln!("zookeepr core holder {key}: no record: {err}");
+            return 1;
+        }
+    };
+    let socket = super::socket_path(&layout, key);
+    let listener = match platform::sys_bind_owner_only(&socket) {
+        Ok(listener) => listener,
+        Err(err) => {
+            eprintln!("zookeepr core holder {key}: {}: {err}", socket.display());
+            return 1;
+        }
+    };
+    let holder = Arc::new(Holder {
+        state: Mutex::default(),
+        changed: Condvar::new(),
+        token: record.token,
+        instance: super::random_hex(8).unwrap_or_default(),
+        socket,
+        record: super::record_path(&layout, key),
+    });
+    eprintln!("zookeepr core holder {key}: pid {} listening", std::process::id());
+    let watchdog = Arc::clone(&holder);
+    let _ = thread::Builder::new()
+        .name("zk-hold-watch".to_owned())
+        .stack_size(THREAD_STACK)
+        .spawn(move || watchdog.watch());
+    loop {
+        match platform::sys_accept(&listener) {
+            Ok(stream) => {
+                let holder = Arc::clone(&holder);
+                let spawned = thread::Builder::new()
+                    .name("zk-hold-conn".to_owned())
+                    .stack_size(THREAD_STACK)
+                    .spawn(move || {
+                        if let Err(err) = holder.serve(stream) {
+                            eprintln!("zookeepr core holder: controller connection: {err}");
+                        }
+                    });
+                if let Err(err) = spawned {
+                    eprintln!("zookeepr core holder: cannot serve a connection: {err}");
+                }
+            }
+            Err(err) => {
+                eprintln!("zookeepr core holder: accept failed: {err}");
+                thread::sleep(Duration::from_millis(25));
+            }
+        }
+    }
+}
+
+fn exit_msg(exit: Exit) -> ExitMsg {
+    ExitMsg {
+        code: exit.code,
+        signal: exit.signal,
+    }
+}
+
+/// Sends the kill of `kill` once its grace has passed (the hangup was sent already).
+fn escalate(mut kill: pty::Kill) {
+    let spawned = thread::Builder::new()
+        .name("zk-hold-kill".to_owned())
+        .stack_size(64 << 10)
+        .spawn(move || {
+            if let Some(wait) = kill.deadline().checked_duration_since(Instant::now()) {
+                thread::sleep(wait);
+            }
+            kill.poll(Instant::now());
+        });
+    if let Err(err) = spawned {
+        eprintln!("zookeepr core holder: cannot start a kill timer: {err}");
+    }
+}
+
+impl Holder {
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn exit(&self) -> ! {
+        let _ = std::fs::remove_file(&self.record);
+        let _ = std::fs::remove_file(&self.socket);
+        eprintln!("zookeepr core holder: exiting");
+        std::process::exit(0)
+    }
+
+    fn exit_if_done(&self, st: &State) {
+        if rules::exits(st.draining, st.ctl.is_some(), st.terms.len()) {
+            self.exit();
+        }
+    }
+
+    /// Exits when no controller came in time and nothing runs.
+    fn watch(&self) {
+        let deadline = Instant::now() + FIRST_CONTROLLER;
+        let mut st = self.lock();
+        while !st.seen {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                eprintln!("zookeepr core holder: no core connected");
+                self.exit_if_done(&st);
+                return;
+            }
+            st = self
+                .changed
+                .wait_timeout(st, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+    }
+
+    fn serve(self: &Arc<Self>, mut stream: Stream) -> io::Result<()> {
+        let Some(hello) = proto::read(&mut stream)? else {
+            return Ok(());
+        };
+        if hello.kind != proto::HELLO {
+            return Ok(());
+        }
+        let hello: proto::Hello = hello.parse()?;
+        if hello.version != proto::VERSION || !rules::token_matches(&hello.token, &self.token) {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "hello refused"));
+        }
+        let Some((generation, out)) = self.claim(&stream, &hello.build)? else {
+            return Ok(());
+        };
+        let writer = platform::sys_try_clone(&stream)?;
+        let (holder, out_w) = (Arc::clone(self), Arc::clone(&out));
+        thread::Builder::new()
+            .name("zk-hold-out".to_owned())
+            .stack_size(THREAD_STACK)
+            .spawn(move || holder.write_out(generation, writer, &out_w))?;
+        let result = self.commands(&mut stream, generation);
+        self.left(generation);
+        result
+    }
+
+    /// Makes the connection the controller: the previous one is cut off and remembered as crashed unless its
+    /// screens were stored. Its outbox starts with the welcome, the tails and the kept screens.
+    fn claim(&self, stream: &Stream, build: &str) -> io::Result<Option<(u64, Arc<Outbox>)>> {
+        let mut st = self.lock();
+        if st.stopping {
+            return Ok(None);
+        }
+        if let Some(old) = st.ctl.take() {
+            old.cut();
+            st.previous = rules::left(old.stored);
+        }
+        st.generation += 1;
+        st.seen = true;
+        self.changed.notify_all();
+        let mut ids: Vec<u32> = st.terms.iter().filter(|(_, t)| t.pid != 0).map(|(id, _)| *id).collect();
+        ids.sort_unstable();
+        let out = Arc::new(Outbox::default());
+        let held = ids
+            .iter()
+            .map(|id| {
+                let t = &st.terms[id];
+                proto::Held {
+                    id: *id,
+                    name: t.name.clone(),
+                    pid: t.pid,
+                    cols: t.size.cols,
+                    rows: t.size.rows,
+                    exit: t.exit.map(exit_msg),
+                    raw_offset: t.tail.start(),
+                    saved_offset: t.saved,
+                    screen: t.screen.is_some(),
+                }
+            })
+            .collect();
+        let welcome = proto::Welcome {
+            version: proto::VERSION,
+            build: crate::ipc::launch::own_build().to_owned(),
+            pid: std::process::id(),
+            instance: self.instance.clone(),
+            previous: st.previous,
+            draining: st.draining,
+            terminals: held,
+        };
+        out.push(proto::json(proto::WELCOME, 0, &welcome));
+        for id in &ids {
+            let Some(t) = st.terms.get_mut(id) else { continue };
+            out.push(proto::frame(proto::TAIL, *id, &t.tail.to_vec()));
+            if let Some(screen) = t.screen.take() {
+                out.push(proto::frame(proto::SCREEN, *id, &screen.encode()));
+            }
+        }
+        eprintln!(
+            "zookeepr core holder: controller {} ({build}) took over {} terminals",
+            st.generation,
+            ids.len()
+        );
+        let generation = st.generation;
+        st.ctl = Some(Ctl {
+            generation,
+            out: Arc::clone(&out),
+            stream: platform::sys_try_clone(stream)?,
+            leaving: false,
+            stored: false,
+        });
+        Ok(Some((generation, out)))
+    }
+
+    fn write_out(&self, generation: u64, mut stream: Stream, out: &Outbox) {
+        while let Some(frame) = out.pop() {
+            if stream.write_all(&frame).is_err() {
+                out.close();
+                let _ = platform::sys_shutdown(&stream);
+                self.left(generation);
+                return;
+            }
+            out.written(frame.len());
+        }
+    }
+
+    /// Controller `generation` is gone (if it still is the controller).
+    fn left(&self, generation: u64) {
+        let mut st = self.lock();
+        if st.ctl.as_ref().is_some_and(|ctl| ctl.generation == generation)
+            && let Some(ctl) = st.ctl.take()
+        {
+            ctl.cut();
+            st.previous = rules::left(ctl.stored);
+            eprintln!("zookeepr core holder: controller {generation} left ({:?})", st.previous);
+            self.exit_if_done(&st);
+        }
+    }
+
+    /// The controller's outbox, unless it is leaving or another one took over.
+    fn outbox(st: &State, generation: u64) -> Option<Arc<Outbox>> {
+        st.ctl
+            .as_ref()
+            .filter(|ctl| ctl.generation == generation)
+            .map(|ctl| Arc::clone(&ctl.out))
+    }
+
+    fn commands(self: &Arc<Self>, stream: &mut Stream, generation: u64) -> io::Result<()> {
+        let mut staged: HashMap<u32, Screen> = HashMap::new();
+        while let Some(frame) = proto::read(stream)? {
+            if Self::outbox(&self.lock(), generation).is_none() {
+                return Ok(());
+            }
+            match frame.kind {
+                proto::SPAWN => self.spawn(generation, &frame)?,
+                proto::INPUT => {
+                    if let Some(input) = self.lock().terms.get(&frame.id).and_then(|t| t.input.as_ref()) {
+                        let _ = input.send(frame.payload);
+                    }
+                }
+                proto::RESIZE => {
+                    let size: proto::Size = frame.parse()?;
+                    if let Some(t) = self.lock().terms.get_mut(&frame.id) {
+                        t.size = Size {
+                            cols: size.cols,
+                            rows: size.rows,
+                        };
+                        if let Some(pty) = t.pty.as_ref().filter(|_| t.exit.is_none()) {
+                            let _ = pty.resize(t.size);
+                        }
+                    }
+                }
+                proto::KILL => {
+                    let st = self.lock();
+                    if let Some(pty) = st
+                        .terms
+                        .get(&frame.id)
+                        .filter(|t| t.exit.is_none())
+                        .and_then(|t| t.pty.as_ref())
+                    {
+                        escalate(pty.kill(Instant::now()));
+                    }
+                }
+                proto::RELEASE => {
+                    let mut st = self.lock();
+                    // Dropping the PTY hangs up whatever still holds the terminal.
+                    st.terms.remove(&frame.id);
+                    self.exit_if_done(&st);
+                }
+                proto::DRAIN => {
+                    let mut st = self.lock();
+                    st.draining = true;
+                    self.exit_if_done(&st);
+                }
+                proto::GOODBYE => match frame.parse::<Goodbye>()? {
+                    Goodbye::Handover => self.goodbye_handover(generation),
+                    Goodbye::Shutdown => self.shutdown(generation),
+                },
+                proto::SCREEN => {
+                    if let Some(screen) = Screen::decode(&frame.payload) {
+                        staged.insert(frame.id, screen);
+                    }
+                }
+                proto::DONE => self.store(generation, &mut staged),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Seals the controller's output: what was read so far is what its screens cover.
+    fn goodbye_handover(&self, generation: u64) {
+        let mut st = self.lock();
+        let State { terms, ctl, .. } = &mut *st;
+        let Some(ctl) = ctl.as_mut().filter(|ctl| ctl.generation == generation) else {
+            return;
+        };
+        ctl.leaving = true;
+        for t in terms.values_mut() {
+            t.saved = t.tail.end();
+            t.screen = None;
+        }
+        ctl.out.push(proto::frame(proto::BYE, 0, &[]));
+    }
+
+    /// Keeps the handover's screens for the next controller.
+    fn store(&self, generation: u64, staged: &mut HashMap<u32, Screen>) {
+        let mut st = self.lock();
+        let State { terms, ctl, .. } = &mut *st;
+        let Some(ctl) = ctl.as_mut().filter(|ctl| ctl.generation == generation && ctl.leaving) else {
+            return;
+        };
+        for (id, screen) in staged.drain() {
+            if let Some(t) = terms.get_mut(&id) {
+                t.screen = Some(screen);
+            }
+        }
+        ctl.stored = true;
+        ctl.out.push(proto::frame(proto::STORED, 0, &[]));
+    }
+
+    /// `core stop`: every program is hung up (and killed after the grace), then the holder exits.
+    fn shutdown(&self, generation: u64) -> ! {
+        let mut st = self.lock();
+        st.stopping = true;
+        for t in st.terms.values().filter(|t| t.exit.is_none()) {
+            if let Some(pty) = &t.pty {
+                escalate(pty.kill(Instant::now()));
+            }
+        }
+        let deadline = Instant::now() + STOP_GRACE;
+        while st.terms.values().any(|t| t.exit.is_none() && t.pty.is_some()) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            st = self
+                .changed
+                .wait_timeout(st, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+        let out = Self::outbox(&st, generation);
+        drop(st);
+        if let Some(out) = out {
+            out.push(proto::frame(proto::BYE, 0, &[]));
+            out.drained(Instant::now() + BYE_WAIT);
+        }
+        self.exit()
+    }
+
+    fn spawn(self: &Arc<Self>, generation: u64, frame: &Frame) -> io::Result<()> {
+        let spec: proto::Spawn = frame.parse()?;
+        let id = frame.id;
+        let reply = |holder: &Holder, kind: u8, msg: &dyn erased::Msg| {
+            if let Some(out) = Self::outbox(&holder.lock(), generation) {
+                out.push(msg.frame(kind, id));
+            }
+        };
+        {
+            let mut st = self.lock();
+            if let Some(pid) = st.terms.get(&id).map(|t| t.pid) {
+                drop(st);
+                reply(self, proto::SPAWNED, &proto::Spawned { pid });
+                return Ok(());
+            }
+            if let Some(why) = rules::spawn_refusal(st.draining, st.stopping) {
+                drop(st);
+                reply(self, proto::SPAWN_FAILED, &proto::SpawnFailed { error: why.to_owned() });
+                return Ok(());
+            }
+            let size = Size {
+                cols: spec.cols,
+                rows: spec.rows,
+            };
+            // In place before the program starts: its first output and a quick exit find it.
+            st.terms.insert(
+                id,
+                Term {
+                    name: spec.name.clone(),
+                    pid: 0,
+                    pty: None,
+                    input: None,
+                    size,
+                    tail: Tail::default(),
+                    exit: None,
+                    screen: None,
+                    saved: 0,
+                },
+            );
+        }
+        let pty_spec = Spawn {
+            argv: spec.argv.into_iter().map(pty::os_string).collect(),
+            cwd: PathBuf::from(pty::os_string(spec.cwd)),
+            env: spec
+                .env
+                .into_iter()
+                .map(|(k, v)| (pty::os_string(k), pty::os_string(v)))
+                .collect(),
+            size: Size {
+                cols: spec.cols,
+                rows: spec.rows,
+            },
+        };
+        let (input, queued) = mpsc::channel::<Vec<u8>>();
+        let (out_h, exit_h) = (Arc::clone(self), Arc::clone(self));
+        let started = Pty::spawn(
+            &pty_spec,
+            move |bytes: &[u8]| out_h.output(id, bytes),
+            move |exit| exit_h.exited(id, exit),
+            queued,
+        );
+        let mut st = self.lock();
+        match started {
+            Ok(started) => {
+                let pid = started.pid();
+                let current = Self::outbox(&st, generation).is_some();
+                let Some(t) = st.terms.get_mut(&id) else {
+                    return Ok(());
+                };
+                t.pid = pid;
+                if t.exit.is_none() {
+                    t.input = Some(input);
+                }
+                if !current && t.exit.is_none() {
+                    // Its controller left while it started: nobody knows it.
+                    escalate(started.kill(Instant::now()));
+                }
+                t.pty = Some(started);
+                drop(st);
+                reply(self, proto::SPAWNED, &proto::Spawned { pid });
+            }
+            Err(err) => {
+                st.terms.remove(&id);
+                drop(st);
+                let name = pty_spec
+                    .argv
+                    .first()
+                    .map(|arg| arg.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                reply(
+                    self,
+                    proto::SPAWN_FAILED,
+                    &proto::SpawnFailed {
+                        error: format!("{name}: {err}"),
+                    },
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// A chunk of terminal `id`'s output (its PTY reader thread).
+    fn output(&self, id: u32, bytes: &[u8]) {
+        let out = {
+            let mut st = self.lock();
+            let State { terms, ctl, .. } = &mut *st;
+            let Some(t) = terms.get_mut(&id) else {
+                return;
+            };
+            t.tail.push(bytes);
+            match ctl.as_ref().filter(|ctl| !ctl.leaving) {
+                Some(ctl) if t.exit.is_none() => {
+                    ctl.out.push(proto::frame(proto::OUTPUT, id, bytes));
+                    Some(Arc::clone(&ctl.out))
+                }
+                _ => None,
+            }
+        };
+        if let Some(out) = out {
+            out.wait_room(OUT_LIMIT);
+        }
+    }
+
+    /// Terminal `id`'s program ended (its PTY waiter thread, after the last output).
+    fn exited(&self, id: u32, exit: Exit) {
+        let mut st = self.lock();
+        let State { terms, ctl, .. } = &mut *st;
+        if let Some(t) = terms.get_mut(&id) {
+            t.exit = Some(exit);
+            t.input = None;
+            if let Some(ctl) = ctl.as_ref().filter(|ctl| !ctl.leaving) {
+                ctl.out.push(proto::json(proto::EXITED, id, &exit_msg(exit)));
+            }
+        }
+        self.changed.notify_all();
+    }
+}
+
+/// JSON replies of different types through one closure.
+mod erased {
+    pub trait Msg {
+        fn frame(&self, kind: u8, id: u32) -> Vec<u8>;
+    }
+
+    impl<T: serde::Serialize> Msg for T {
+        fn frame(&self, kind: u8, id: u32) -> Vec<u8> {
+            crate::core::holder_proto::json(kind, id, self)
+        }
+    }
+}

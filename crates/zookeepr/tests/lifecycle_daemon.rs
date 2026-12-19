@@ -334,9 +334,9 @@ fn sigterm_while_the_daemon_comes_up_is_resumable_shutdown() {
 }
 
 #[test]
-fn core_restart_marks_lost_and_respawns() {
-    // AC-CORE-18 record form: the seeded shell is resumed (M3.A8), then restarted with the daemon; the CLI starts
-    // its own build once the old daemon is gone, which resumes the shell again.
+fn core_restart_keeps_terminals_running() {
+    // AC-CORE-18 record form: the seeded shell is resumed (M3.A8) into a PTY holder; `core restart` hands it over,
+    // the CLI starts its own build once the old daemon is gone, and the new daemon adopts the same shell process.
     let home = Home::new();
     home.seed_workspace(&[json!({"type":"running"})]);
     let mut old = home.serve();
@@ -345,6 +345,21 @@ fn core_restart_marks_lost_and_respawns() {
         assert!(start.elapsed() < DEADLINE, "not resumed: {:?}", home.states());
         thread::sleep(POLL);
     }
+    // Its process identity is recorded right after it went live.
+    let start = Instant::now();
+    let shell = loop {
+        let pid_start = home.json("workspace.json")["terminals"][0]["pid_start"].clone();
+        if !pid_start.is_null() {
+            break pid_start;
+        }
+        assert!(
+            start.elapsed() < DEADLINE,
+            "no process identity: {:?}",
+            home.json("workspace.json")
+        );
+        thread::sleep(POLL);
+    };
+    let shell_pid = shell[0].as_u64().expect("the shell's pid") as u32;
     let (v, code) = home.cli(&["core", "restart"]);
     assert_eq!(
         (code, v),
@@ -360,20 +375,28 @@ fn core_restart_marks_lost_and_respawns() {
         version.trim()
     );
     assert_eq!(status["start_class"], "clean");
-    // The record was committed `lost` before the old daemon exited: its drain changed it, and the new daemon (which
-    // rewrites workspace.json at once) found nothing left running to reconcile.
+    // The record stayed `running` through the old daemon's drain (its holder still ran it), and the new daemon
+    // adopted it instead of reconciling it lost.
     let log = std::fs::read_to_string(home.layout.core_log()).expect("core.log");
     let after = log
-        .split_once("committed final terminal states kind=Restart terminals=1")
-        .unwrap_or_else(|| panic!("the old daemon's final commit: {log}"))
+        .split_once("handed the terminals over to their holders terminals=1")
+        .unwrap_or_else(|| panic!("the old daemon's handover: {log}"))
         .1;
+    assert!(
+        after.contains("committed final terminal states kind=Restart terminals=0"),
+        "{log}"
+    );
     assert!(!after.contains("reconciled the previous run's terminals"), "{log}");
-    // The lost shell comes back in the new daemon (M3.A8), in home: its worktree `/w` does not exist.
-    let start = Instant::now();
-    while home.states() != vec![json!({"type":"running"})] {
-        assert!(start.elapsed() < DEADLINE, "not resumed: {:?}", home.states());
-        thread::sleep(POLL);
-    }
+    assert!(after.contains("adopted a held terminal"), "{log}");
+    assert_eq!(home.states(), vec![json!({"type":"running"})]);
+    assert_eq!(home.status()["live_terminals"], 1);
+    assert_eq!(
+        home.json("workspace.json")["terminals"][0]["pid_start"],
+        shell,
+        "the same shell process"
+    );
+    let stat = std::fs::read_to_string(format!("/proc/{shell_pid}/stat")).expect("the shell still runs");
+    assert!(!stat.contains(") Z "), "{stat}");
     let new_pid = status["pid"].as_u64().unwrap();
     let (v, code) = home.cli(&["core", "stop"]);
     assert_eq!((code, v["result"]["stopped"].clone()), (0, json!(true)));

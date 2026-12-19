@@ -210,19 +210,7 @@ impl Terminals {
     }
 }
 
-/// Starts killing `session`'s program; a helper thread sends `SIGKILL` once the grace has passed.
+/// Starts killing `session`'s program: the hangup now, the kill once the grace has passed.
 fn kill(session: &Session) {
-    let mut kill = session.kill(Instant::now());
-    let spawned = thread::Builder::new()
-        .name(format!("zk-kill-{}", session.pid()))
-        .stack_size(64 << 10)
-        .spawn(move || {
-            if let Some(wait) = kill.deadline().checked_duration_since(Instant::now()) {
-                thread::sleep(wait);
-            }
-            kill.poll(Instant::now());
-        });
-    if let Err(err) = spawned {
-        tracing::warn!(%err, "cannot start the kill timer; the program got only the hangup");
-    }
+    session.kill(Instant::now());
 }

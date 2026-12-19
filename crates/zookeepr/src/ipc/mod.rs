@@ -8,6 +8,8 @@
 //! `core status|stop|restart`;
 //! `core_file` is the running daemon's `core.json` (pushed settings and display facts, the clean-exit mark);
 //! `keeper` launches a WSL daemon's Windows-side keeper and `keepalive` is that keeper (`core keepalive`).
+//! `holder` is the PTY holder (`core holder`) that keeps every terminal running across core restarts, and the
+//! core's links to it.
 //! Platform syscalls (socket types, `SO_PEERCRED`, boot facts, SIGTERM) live in `platform`.
 
 pub(crate) mod agent_ops;
@@ -21,6 +23,7 @@ pub mod core_file;
 pub mod daemon;
 pub mod fs_list;
 pub mod hold;
+pub mod holder;
 mod hub;
 pub mod keepalive;
 pub mod keeper;

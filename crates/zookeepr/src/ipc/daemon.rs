@@ -3,6 +3,7 @@
 //! bound), serve until a stop reason arrives (`core.stop`, `core.restart`, SIGTERM, 60 s idle), then drain in the
 //! `core::lifecycle` order and exit.
 
+use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -15,6 +16,7 @@ use zookeepr_proto::model::EnvId;
 
 use super::clock::{CLOCK_HOOK, DaemonClock, parse_clock_file, real_wall_ms};
 use super::core_file::CoreFile;
+use super::holder::link::{Held, Holders};
 use super::keeper::{INTEROP_LAUNCHER_HOOK, Shell};
 use super::platform;
 use super::server::{Config, CoreLock, Lifecycle, Server, StopHandle};
@@ -297,6 +299,10 @@ struct RealStart {
     /// The WSL keeper, handed to the server at bind.
     keeper: Option<Shell>,
     clock: Arc<DaemonClock>,
+    /// The PTY holders every terminal runs in.
+    holders: Arc<Holders>,
+    /// What the holders still running hold, until the start adopts it.
+    held: Vec<Held>,
 }
 
 fn report(file: &Path, report: &store::LoadReport) {
@@ -343,8 +349,11 @@ impl StartIo for RealStart {
 
     fn reconcile(&mut self) -> Result<(), String> {
         let service = self.service.as_mut().ok_or("workspace.json was not read")?;
+        // Running terminals a holder still runs are adopted, not lost.
+        self.held = self.holders.connect_all();
+        let held: HashSet<&str> = self.held.iter().map(|held| held.name.as_str()).collect();
         let changed = service
-            .set_terminal_states(reconcile_state)
+            .set_terminal_states(|rec| reconcile_state(rec, held.contains(rec.id.as_str())))
             .map_err(|err| err.to_string())?;
         if !changed.is_empty() {
             tracing::info!(terminals = changed.len(), "reconciled the previous run's terminals");
@@ -375,7 +384,7 @@ impl StartIo for RealStart {
         self.core_file = Some(Arc::clone(&core_file));
         let shell_dir = self.shell_dir.clone();
         let keeper = self.keeper.take().unwrap_or_else(Shell::off);
-        Server::start_core(
+        let server = Server::start_core(
             lock,
             config,
             life,
@@ -384,10 +393,18 @@ impl StartIo for RealStart {
             service,
             keeper,
         )
-        .map_err(|err| format!("{}: {err}", self.socket.display()))
+        .map_err(|err| format!("{}: {err}", self.socket.display()))?;
+        server.terminals().set_holders(Arc::clone(&self.holders));
+        self.holders.set_events(server.holder_events());
+        Ok(server)
     }
 
     fn plan_resume(&mut self, server: &Server, safe_mode: bool) {
+        let (settings, display) = (server.settings(), server.display());
+        for held in std::mem::take(&mut self.held) {
+            server.terminals().adopt(held, &settings, display.as_ref(), safe_mode);
+        }
+        self.holders.finish_adoption();
         server.resume_start(safe_mode);
     }
 
@@ -404,6 +421,9 @@ struct RealDrain<'a> {
     service: Option<Projects>,
     core_writer: Arc<Writer>,
     core_file: Arc<CoreFile>,
+    holders: Arc<Holders>,
+    /// The terminals the holders keep running after the handover.
+    handed: HashSet<String>,
 }
 
 impl Drain for RealDrain<'_> {
@@ -411,13 +431,25 @@ impl Drain for RealDrain<'_> {
         self.server.close_admission();
     }
 
+    fn hand_over(&mut self) {
+        let terminals = self.server.terminals();
+        self.handed = self
+            .holders
+            .hand_over(&|| terminals.drain_input(), &|name| terminals.handover_screen(name));
+        tracing::info!(
+            terminals = self.handed.len(),
+            "handed the terminals over to their holders"
+        );
+    }
+
     fn commit_records(&mut self, kind: StopKind) -> Result<(), String> {
         self.service = self.server.take_projects();
         let Some(service) = self.service.as_mut() else {
             return Ok(());
         };
+        let handed = &self.handed;
         let changed = service
-            .set_terminal_states(|rec| final_state(kind, &rec.state))
+            .set_terminal_states(|rec| final_state(kind, &rec.state, handed.contains(rec.id.as_str())))
             .map_err(|err| err.to_string())?;
         tracing::info!(?kind, terminals = changed.len(), "committed final terminal states");
         Ok(())
@@ -425,6 +457,9 @@ impl Drain for RealDrain<'_> {
 
     fn hang_up(&mut self) {
         self.server.hang_up(self.kind);
+        if self.kind == StopKind::Stop {
+            self.holders.shutdown();
+        }
     }
 
     fn flush(&mut self) -> Result<(), String> {
@@ -540,6 +575,8 @@ pub fn run() -> i32 {
         probe,
         info,
         clock,
+        holders: Holders::new(layout.clone(), super::launch::own_build().to_owned()),
+        held: Vec::new(),
     };
     let started = match startup::start(&mut io, &facts) {
         Ok(started) => started,
@@ -575,6 +612,8 @@ pub fn run() -> i32 {
         service: None,
         core_writer,
         core_file,
+        holders: Arc::clone(&io.holders),
+        handed: HashSet::new(),
     };
     let errors = lifecycle::drain(&mut drain, kind);
     server.shutdown();

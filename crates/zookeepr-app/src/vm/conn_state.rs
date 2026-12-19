@@ -118,7 +118,7 @@ pub enum Banner {
     /// Terminals of this environment do not survive closing its WSL windows (D7), or, in an outer kill-on-close
     /// launcher job, closing that launcher (D10): `text` says which.
     Degraded { text: String },
-    /// "Core update pending" with "Restart core (n terminals; agents resume)".
+    /// "Core update pending" with "Restart core (n terminals keep running)".
     Update { live_terminals: u32 },
     /// "Core crashed repeatedly" with "Resume all": nothing was resumed (D41).
     SafeMode,
@@ -173,7 +173,7 @@ pub fn window_title(blocked: u32) -> String {
 
 /// `copy.restart_core_action`.
 pub fn restart_core_action(live_terminals: u32) -> String {
-    format!("Restart core ({live_terminals} terminals; agents resume)")
+    format!("Restart core ({live_terminals} terminals keep running)")
 }
 
 /// What the connection shows on this environment (`app.view`, connection-scoped).

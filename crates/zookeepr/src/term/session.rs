@@ -35,9 +35,13 @@ use zookeepr_vt::{Hooks, Mode, Notification, ProgramStatus, ReportedCwd, Semanti
 
 use super::attach::{Key, OnWritten, Outlet, Streams};
 use super::coalesce::{self, Change, Coalescer};
+use super::program::{Front, Program};
 use super::queue::{Next, Queue};
 use super::{flow, owner};
-use crate::pty::{Exit, Front, Kill, Pty, Size, Spawn};
+use crate::core::holder::Replay;
+use crate::core::holder_proto::Screen;
+use crate::ipc::holder::link::{Held, Holders, Remote};
+use crate::pty::{Exit, Pty, Size, Spawn};
 
 /// Where a session reports what happens to it. Called from the session's PTY threads, from [`Session::input`]
 /// and from [`Session::flush`]. Calls from the reader thread ([`Sink::event`] other than from a flush, and
@@ -119,11 +123,18 @@ impl Handle {
     }
 }
 
-/// A running (or exited) terminal. Dropping it ends the input queue and hangs up a program that still runs.
+/// A running (or exited) terminal. Dropping it ends the input queue and hangs up a program that still runs (a held
+/// one only while the core is not handing it over).
 pub struct Session {
     shared: Arc<Shared>,
     reporter: Arc<Reporter>,
-    pty: Pty,
+    program: Program,
+}
+
+/// A session before its program runs.
+struct Parts {
+    shared: Arc<Shared>,
+    reporter: Arc<Reporter>,
 }
 
 /// Turns VT reports into sink events. Owned by the VT's hooks and the session, never by [`Shared`] (whose VT owns
@@ -133,6 +144,9 @@ struct Reporter {
     sink: Arc<dyn Sink>,
     clock: Arc<dyn Clock>,
     state: Mutex<Reported>,
+    /// A replay of output that was answered long ago: query replies are dropped and only the title and cwd are
+    /// reported.
+    quiet: Arc<AtomicBool>,
 }
 
 #[derive(Default)]
@@ -202,20 +216,153 @@ impl Session {
         sink: Arc<dyn Sink>,
         clock: Arc<dyn Clock>,
     ) -> io::Result<Session> {
+        let parts = Parts::new(terminal, spec.size, scrollback, hooks, sink, clock, Arc::default())?;
+        let (output, exited, writer) = parts.callbacks();
+        let pty = Pty::spawn(spec, output, exited, writer)?;
+        Ok(parts.session(Program::Local(pty)))
+    }
+
+    /// [`Session::spawn`] in a PTY holder of `holders` (`core serve`): the program outlives this core.
+    pub fn spawn_held(
+        terminal: TerminalId,
+        spec: &Spawn,
+        scrollback: Scrollback,
+        hooks: Hooks,
+        sink: Arc<dyn Sink>,
+        holders: &Holders,
+    ) -> io::Result<Session> {
+        let name = terminal.to_string();
+        let parts = Parts::new(
+            terminal,
+            spec.size,
+            scrollback,
+            hooks,
+            sink,
+            Arc::new(SystemClock),
+            Arc::default(),
+        )?;
+        let (output, exited, writer) = parts.callbacks();
+        let remote = Remote::spawn(holders, &name, spec, output, exited, writer)?;
+        Ok(parts.session(Program::Held(remote)))
+    }
+
+    /// Takes over the program a PTY holder kept across a core restart (`held`): its screen rebuilt as
+    /// [`Held::replay`] says (the handed-over screen and the output after it; else the tail quietly, with `quiet`
+    /// set meanwhile, which the caller's status hook also honours; nothing in `safe_mode`), then its output, end and
+    /// input as for a spawned one. A screen not handed over gets a nudge so a full-screen program repaints it.
+    pub fn adopt(
+        terminal: TerminalId,
+        held: Held,
+        scrollback: Scrollback,
+        hooks: Hooks,
+        sink: Arc<dyn Sink>,
+        quiet: Arc<AtomicBool>,
+        safe_mode: bool,
+    ) -> io::Result<Session> {
+        let replay = held.replay(safe_mode);
+        let parts = Parts::new(
+            terminal,
+            held.size,
+            scrollback,
+            hooks,
+            sink,
+            Arc::new(SystemClock),
+            Arc::clone(&quiet),
+        )?;
+        let (mut output, exited, writer) = parts.callbacks();
+        quiet.store(true, Ordering::Release);
+        match replay {
+            Replay::Exact { from } => {
+                if let Some(screen) = &held.screen {
+                    parts.shared.vt().write(&screen.paint);
+                }
+                // Output after the handed-over screen was never parsed: its replies and reports are due now.
+                quiet.store(false, Ordering::Release);
+                output(held.tail.get(from..).unwrap_or_default());
+            }
+            Replay::Inexact => output(&held.tail),
+            Replay::Blank => {}
+        }
+        quiet.store(false, Ordering::Release);
+        let nudge = (!matches!(replay, Replay::Exact { .. }) && held.exit.is_none()).then_some(held.size);
+        let remote = Remote::adopt(held, output, exited, writer)?;
+        if let Some(size) = nudge {
+            remote.nudge(size);
+        }
+        Ok(parts.session(Program::Held(remote)))
+    }
+
+    pub fn terminal(&self) -> &TerminalId {
+        &self.reporter.terminal
+    }
+
+    /// Pid of the program, which is also its process-group and session id.
+    pub fn pid(&self) -> u32 {
+        self.program.pid()
+    }
+
+    /// The exact screen for a planned restart's handover: the repaint of the VT with its whole history; `None` once
+    /// the program ended.
+    pub fn handover_screen(&self) -> Option<Screen> {
+        if self.exit().is_some() {
+            return None;
+        }
+        let vt = self.vt();
+        let paint = vt.repaint_final(usize::MAX).ok()?;
+        Some(Screen {
+            cols: paint.cols,
+            rows: paint.rows,
+            paint: paint.bytes,
+        })
+    }
+
+    /// Waits until every queued input and reply was handed to the program (or `deadline` passes); returns whether
+    /// it was.
+    pub fn input_drained(&self, deadline: Instant) -> bool {
+        loop {
+            let queue = self.shared.input.lock();
+            if queue.input_bytes() + queue.reply_bytes() == 0 {
+                return true;
+            }
+            drop(queue);
+            if Instant::now() >= deadline {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
+impl Parts {
+    /// The VT, reporter and input queue of a new session of `size`.
+    fn new(
+        terminal: TerminalId,
+        size: Size,
+        scrollback: Scrollback,
+        hooks: Hooks,
+        sink: Arc<dyn Sink>,
+        clock: Arc<dyn Clock>,
+        quiet: Arc<AtomicBool>,
+    ) -> io::Result<Parts> {
         let input = Arc::new(Input::default());
         let reporter = Arc::new(Reporter {
             terminal,
             sink,
             clock,
             state: Mutex::default(),
+            quiet: Arc::clone(&quiet),
         });
         let hooks = reporter.hooks(hooks).on_write_pty({
             let input = Arc::clone(&input);
-            move |reply| input.reply(reply)
+            move |reply| {
+                if !quiet.load(Ordering::Acquire) {
+                    input.reply(reply);
+                }
+            }
         });
         let vt = Terminal::with_scrollback(
-            spec.size.cols,
-            spec.size.rows,
+            size.cols,
+            size.rows,
             hooks,
             usize::try_from(scrollback.lines).unwrap_or(usize::MAX),
             usize::try_from(scrollback.max_bytes).unwrap_or(usize::MAX),
@@ -237,9 +384,22 @@ impl Session {
                 killed: AtomicBool::new(false),
             }
         });
+        Ok(Parts { shared, reporter })
+    }
+
+    /// The program's output and exit callbacks and its input, as `Pty::spawn` takes them.
+    fn callbacks(
+        &self,
+    ) -> (
+        impl FnMut(&[u8]) + Send + 'static,
+        impl FnOnce(Exit) + Send + 'static,
+        Writer,
+    ) {
+        let shared = &self.shared;
+        let reporter = &self.reporter;
         let output = {
-            let shared = Arc::clone(&shared);
-            let reporter = Arc::clone(&reporter);
+            let shared = Arc::clone(shared);
+            let reporter = Arc::clone(reporter);
             move |bytes: &[u8]| {
                 let _lost = LostOnPanic(&shared.lost);
                 let mut vt = shared.vt();
@@ -250,8 +410,8 @@ impl Session {
             }
         };
         let exited = {
-            let shared = Arc::clone(&shared);
-            let reporter = Arc::clone(&reporter);
+            let shared = Arc::clone(shared);
+            let reporter = Arc::clone(reporter);
             move |exit: Exit| {
                 // Recorded before the queue closes, so whoever sees `not_running` also sees the exit.
                 let _ = shared.exit.set(exit);
@@ -267,19 +427,19 @@ impl Session {
                 shared.streams().ended(&vt, reason);
             }
         };
-        let pty = Pty::spawn(spec, output, exited, Writer(Arc::clone(&shared.input)))?;
-        Ok(Session { shared, reporter, pty })
+        (output, exited, Writer(Arc::clone(&self.shared.input)))
     }
 
-    pub fn terminal(&self) -> &TerminalId {
-        &self.reporter.terminal
+    fn session(self, program: Program) -> Session {
+        Session {
+            shared: self.shared,
+            reporter: self.reporter,
+            program,
+        }
     }
+}
 
-    /// Pid of the program, which is also its process-group and session id.
-    pub fn pid(&self) -> u32 {
-        self.pty.pid()
-    }
-
+impl Session {
     /// The VT, locked. Keep the guard short: the reader waits on it to parse the next output chunk.
     pub fn vt(&self) -> MutexGuard<'_, Terminal> {
         self.shared.vt()
@@ -301,7 +461,7 @@ impl Session {
     pub fn handle(&self) -> Handle {
         Handle {
             input: Arc::downgrade(&self.shared.input),
-            front: self.pty.front(),
+            front: self.program.front(),
         }
     }
 
@@ -352,7 +512,7 @@ impl Session {
         if let Some(cwd) = self.reporter.lock().cwd.clone() {
             return Some(cwd);
         }
-        let foreground = self.pty.foreground(proc).ok()?;
+        let foreground = self.program.foreground(proc).ok()?;
         Some(foreground.cwd.to_string_lossy().into_owned())
     }
 
@@ -362,15 +522,15 @@ impl Session {
         if self.exit().is_some() {
             return None;
         }
-        let front = self.pty.foreground(proc).ok()?;
+        let front = self.program.foreground(proc).ok()?;
         (front.pid != self.pid()).then_some(front.comm)
     }
 
     /// Starts killing the program: hangup now, `SIGKILL` after the grace unless it exits. Its attach streams close
     /// with `killed`.
-    pub fn kill(&self, now: Instant) -> Kill {
+    pub fn kill(&self, now: Instant) {
         self.shared.killed.store(true, Ordering::Release);
-        self.pty.kill(now)
+        self.program.kill(now);
     }
 
     /// Attaches stream `key`, whose frames go to `outlet`. A size owner ([`owner::is_owner`]) first sets the
@@ -404,7 +564,7 @@ impl Session {
 
     fn apply_size(&self, vt: &mut Terminal, size: SizeMsg, cell: (u32, u32)) -> bool {
         let applied = self
-            .pty
+            .program
             .resize(Size {
                 cols: size.cols,
                 rows: size.rows,
@@ -556,6 +716,9 @@ impl Reporter {
     }
 
     fn emit(&self, event: VtEvent) {
+        if self.quiet.load(Ordering::Acquire) && !matches!(event, VtEvent::Title(_) | VtEvent::Cwd(_)) {
+            return;
+        }
         self.sink.event(&self.terminal, event);
     }
 }

@@ -353,13 +353,6 @@ fn prompt_file_and_exclusive_flags() {
     assert_eq!(ids(&inst), before);
 }
 
-/// The daemon's pid.
-fn daemon_pid(inst: &Instance) -> u64 {
-    inst.cli().args(["core", "status"]).run().assert_ok()["pid"]
-        .as_u64()
-        .unwrap()
-}
-
 #[test]
 fn login_shell_wrapper_execs_harness() {
     let inst = Instance::builder().fake_harnesses(&["claude"]).build();
@@ -377,8 +370,17 @@ fn login_shell_wrapper_execs_harness() {
     let bin_dir = inst.zookeepr().parent().unwrap().to_string_lossy().into_owned();
     let path = launch["env"]["PATH"].as_str().unwrap();
     assert!(path.starts_with(&format!("{bin_dir}:")), "{path}");
-    // The wrapper `exec`s: the harness is the PTY's direct child, its parent the daemon.
-    assert_eq!(launch["ppid"].as_u64(), Some(daemon_pid(&inst)));
+    // The wrapper `exec`s: the harness is the PTY's direct child, its parent the daemon's PTY holder.
+    let holders: Vec<u64> = inst
+        .home()
+        .holder_processes()
+        .iter()
+        .map(|p| u64::from(p.pid))
+        .collect();
+    assert!(
+        launch["ppid"].as_u64().is_some_and(|ppid| holders.contains(&ppid)),
+        "{launch} {holders:?}"
+    );
 
     inst.fake().ctl(launch["pid"].as_u64().unwrap()).send("exit 7");
     wait_for("the agent's exit", PATIENCE, || {

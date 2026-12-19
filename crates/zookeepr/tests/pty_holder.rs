@@ -1,0 +1,248 @@
+//! The PTY holder against real daemons (PLAN §PTY holder; user decision "PTY holder now", 2026-12-19): a shell and a
+//! long-running program keep running, with the same process, across `core restart` and a `kill -9` of the core;
+//! what they print while no core runs reaches the screen, and input works afterwards (AC-CORE-55, AC-CORE-56). A
+//! holder that dies leaves its terminals lost, and auto-resume brings them back (D41, AC-CORE-57). `core stop`
+//! ends the held terminals even with the core gone (AC-CORE-58). Helpers come from `just e2e-build`.
+#![cfg(feature = "test-hooks")]
+
+use std::path::Path;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use zookeepr_testkit::{Instance, PATIENCE, wait_for};
+
+#[track_caller]
+fn ok(inst: &Instance, args: &[&str]) -> Value {
+    inst.cli().args(args.iter().copied()).run().assert_ok().clone()
+}
+
+fn s(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
+}
+
+/// A program that prints its pid, then a numbered tick every 100 ms, forever.
+fn ticker() -> Vec<&'static str> {
+    if cfg!(windows) {
+        vec![
+            "powershell.exe",
+            "-NoProfile",
+            "-Command",
+            "Write-Output \"PID=$PID\"; $i = 0; while ($true) { $i++; Write-Output \"tick $i\"; Start-Sleep -Milliseconds 100 }",
+        ]
+    } else {
+        vec![
+            "sh",
+            "-c",
+            "echo PID=$$; i=0; while :; do i=$((i+1)); echo tick $i; sleep 0.1; done",
+        ]
+    }
+}
+
+/// An instance with a started daemon and a folder project; returns the project dir.
+fn instance() -> (Instance, String) {
+    let inst = Instance::builder().build();
+    inst.start_daemon_direct();
+    let dir = inst.path("src/w");
+    inst.add_folder(&dir);
+    (inst, s(&dir))
+}
+
+fn new_terminal(inst: &Instance, cwd: &str, argv: &[&str]) -> String {
+    let mut args = vec!["terminal", "new", "--cwd", cwd];
+    if !argv.is_empty() {
+        args.push("--");
+        args.extend_from_slice(argv);
+    }
+    ok(inst, &args)["id"].as_str().unwrap().to_owned()
+}
+
+fn text(inst: &Instance, t: &str) -> String {
+    ok(inst, &["terminal", "read", t, "--lines", "2000"])["text"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+/// The pid the ticker printed.
+fn ticker_pid(screen: &str) -> u32 {
+    screen
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("PID="))
+        .and_then(|pid| pid.trim().parse().ok())
+        .unwrap_or_else(|| panic!("no PID line in {screen:?}"))
+}
+
+/// The tick numbers on the screen, in order.
+fn ticks(screen: &str) -> Vec<u64> {
+    screen
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("tick "))
+        .filter_map(|n| n.trim().parse().ok())
+        .collect()
+}
+
+/// Waits until the ticker printed past `n`; returns the screen.
+#[track_caller]
+fn wait_ticks(inst: &Instance, t: &str, n: u64) -> String {
+    wait_for(&format!("{t} past tick {n}"), PATIENCE, || {
+        let screen = text(inst, t);
+        (ticks(&screen).last().is_some_and(|last| *last > n)).then_some(screen)
+    })
+}
+
+/// Every tick from the first on the screen to the last, none missing or repeated.
+#[track_caller]
+fn assert_consecutive(screen: &str) {
+    let ticks = ticks(screen);
+    assert!(!ticks.is_empty(), "{screen:?}");
+    for pair in ticks.windows(2) {
+        assert_eq!(pair[1], pair[0] + 1, "a gap or a repeat in the output: {ticks:?}");
+    }
+}
+
+fn state(inst: &Instance, t: &str) -> Value {
+    ok(inst, &["terminal", "list"])
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == t)
+        .map(|x| match (&x["running"], &x["state"]["type"]) {
+            (Value::Bool(true), _) => json!("running"),
+            // Its record already says running while its program starts.
+            (_, state) if state == "running" => json!("starting"),
+            (_, state) => state.clone(),
+        })
+        .unwrap_or(Value::Null)
+}
+
+/// Types `line` into shell `t` and waits for its output.
+#[track_caller]
+fn echo_works(inst: &Instance, t: &str, word: &str) {
+    ok(inst, &["terminal", "send", t, &format!("echo {word}-$((6*7))")]);
+    let want = format!("{word}-42");
+    wait_for(&format!("{want} in {t}"), PATIENCE, || {
+        text(inst, t).lines().any(|line| line.trim() == want).then_some(())
+    });
+}
+
+#[test]
+fn a_planned_restart_keeps_every_program_and_its_exact_screen() {
+    // AC-CORE-55.
+    let (inst, cwd) = instance();
+    let ticker_t = new_terminal(&inst, &cwd, &ticker());
+    let shell = new_terminal(&inst, &cwd, &[]);
+    let before = wait_ticks(&inst, &ticker_t, 3);
+    let pid = ticker_pid(&before);
+    if cfg!(unix) {
+        echo_works(&inst, &shell, "before");
+    }
+    let mut old = inst.daemon();
+    let restarted = ok(&inst, &["core", "restart"]);
+    assert_eq!(restarted, json!({"restarted": true, "terminals": 2}));
+    old.wait_exit(PATIENCE);
+    let new = inst.daemon();
+    assert!(!new.same_process(&old));
+    assert_eq!(state(&inst, &ticker_t), "running");
+    assert_eq!(state(&inst, &shell), "running");
+    let last = *ticks(&before).last().unwrap();
+    let after = wait_ticks(&inst, &ticker_t, last + 5);
+    assert_eq!(ticker_pid(&after), pid, "the same program runs on");
+    assert_consecutive(&after);
+    assert_eq!(ticks(&after)[0], 1, "the whole screen came back");
+    if cfg!(unix) {
+        echo_works(&inst, &shell, "after");
+    }
+    assert!(
+        inst.home().core_log().contains("previous=Handover"),
+        "{}",
+        inst.home().core_log()
+    );
+}
+
+#[test]
+fn a_killed_core_leaves_the_programs_running_and_their_output_kept() {
+    // AC-CORE-56.
+    let (inst, cwd) = instance();
+    let ticker_t = new_terminal(&inst, &cwd, &ticker());
+    let shell = new_terminal(&inst, &cwd, &[]);
+    let before = wait_ticks(&inst, &ticker_t, 3);
+    let pid = ticker_pid(&before);
+    let mut daemon = inst.daemon();
+    daemon.kill9();
+    daemon.wait_exit(PATIENCE);
+    // Output while no core runs lands in the holder's tail.
+    std::thread::sleep(Duration::from_millis(100));
+    inst.start_daemon_direct();
+    let last = *ticks(&before).last().unwrap();
+    let after = wait_ticks(&inst, &ticker_t, last + 5);
+    assert_eq!(ticker_pid(&after), pid, "the same program runs on");
+    assert_consecutive(&after);
+    assert!(ticks(&after)[0] <= last, "the output before the crash is kept");
+    if cfg!(unix) {
+        echo_works(&inst, &shell, "after");
+    }
+    let log = inst.home().core_log();
+    assert!(log.contains("previous=Crash") && log.contains("class=Crash"), "{log}");
+}
+
+#[test]
+fn a_dead_holder_loses_its_terminals_and_they_resume() {
+    // AC-CORE-57: the holder dies under a running core.
+    let (inst, cwd) = instance();
+    let shell = new_terminal(&inst, &cwd, &[]);
+    wait_for("the shell's holder", PATIENCE, || {
+        (!inst.home().holder_processes().is_empty()).then_some(())
+    });
+    let old_holder: Vec<u32> = inst.home().holder_processes().iter().map(|p| p.pid).collect();
+    inst.home().kill_holders();
+    wait_for("the shell resumed in a new holder", PATIENCE, || {
+        let holders = inst.home().holder_processes();
+        (state(&inst, &shell) == "running" && holders.iter().any(|p| !old_holder.contains(&p.pid))).then_some(())
+    });
+    let log = inst.home().core_log();
+    assert!(
+        log.contains("PTY holder lost") && log.contains("terminals lost with their holder planned"),
+        "{log}"
+    );
+    if cfg!(unix) {
+        echo_works(&inst, &shell, "resumed");
+    }
+}
+
+#[test]
+fn a_reboot_like_loss_resumes_at_the_next_start() {
+    // AC-CORE-57: the core and its holder are both gone (a reboot, a crash of both).
+    let (inst, cwd) = instance();
+    let shell = new_terminal(&inst, &cwd, &[]);
+    let mut daemon = inst.daemon();
+    daemon.kill9_with_holders();
+    daemon.wait_exit(PATIENCE);
+    inst.start_daemon_direct();
+    wait_for("the shell resumed", PATIENCE, || {
+        (state(&inst, &shell) == "running").then_some(())
+    });
+    assert!(inst.home().core_log().contains("holder gone; forgetting its record"));
+}
+
+#[test]
+fn core_stop_ends_held_terminals_even_without_a_core() {
+    // AC-CORE-58.
+    let (inst, cwd) = instance();
+    let ticker_t = new_terminal(&inst, &cwd, &ticker());
+    let pid = ticker_pid(&wait_ticks(&inst, &ticker_t, 1));
+    let start = zookeepr_testkit::procs::start_time(pid).expect("the ticker runs");
+    let mut daemon = inst.daemon();
+    daemon.kill9();
+    daemon.wait_exit(PATIENCE);
+    let stopped = ok(&inst, &["core", "stop"]);
+    assert_eq!(stopped["stopped"], true);
+    wait_for("the holder gone", PATIENCE, || {
+        inst.home().holder_processes().is_empty().then_some(())
+    });
+    assert!(!inst.home().holder_records());
+    wait_for("the ticker gone", PATIENCE, || {
+        (!zookeepr_testkit::procs::alive(pid, start)).then_some(())
+    });
+    let rec = inst.workspace_json().unwrap()["terminals"][0]["state"].clone();
+    assert_eq!(rec, json!({"type":"stopped","reason":"user"}));
+}
