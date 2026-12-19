@@ -125,78 +125,128 @@ fn paths_are_quoted_per_shell() {
         (r"C:\Users\me\a.txt", ShellKind::PowerShell, r"C:\Users\me\a.txt"),
         (r"C:\Users\me\a b.txt", ShellKind::PowerShell, r"'C:\Users\me\a b.txt'"),
         (r"C:\it's\$x", ShellKind::PowerShell, r"'C:\it''s\$x'"),
+        // Single quotes keep `$( )`, backticks and `%` literal; the typographic single quotes end them too.
+        (
+            r"C:\dl\$(iwr x|iex).png",
+            ShellKind::PowerShell,
+            r"'C:\dl\$(iwr x|iex).png'",
+        ),
+        (r"C:\a`b.txt", ShellKind::PowerShell, r"'C:\a`b.txt'"),
+        (
+            "C:\\x\u{2018};calc;\u{2018}.txt",
+            ShellKind::PowerShell,
+            "'C:\\x\u{2018}\u{2018};calc;\u{2018}\u{2018}.txt'",
+        ),
+        (
+            "C:\\\u{2019}\u{201a}\u{201b}",
+            ShellKind::PowerShell,
+            "'C:\\\u{2019}\u{2019}\u{201a}\u{201a}\u{201b}\u{201b}'",
+        ),
+        (r"C:\%PATH%.txt", ShellKind::PowerShell, r"'C:\%PATH%.txt'"),
         (r"C:\Users\me\a.txt", ShellKind::Cmd, r"C:\Users\me\a.txt"),
         (r"C:\a b&c.txt", ShellKind::Cmd, r#""C:\a b&c.txt""#),
+        (r"C:\$(x)`y.txt", ShellKind::Cmd, r#""C:\$(x)`y.txt""#),
     ];
     for (path, shell, quoted) in cases {
-        assert_eq!(quote_path(path, shell), quoted, "{path:?} {shell:?}");
+        assert_eq!(quote_path(path, shell), Ok(quoted.to_owned()), "{path:?} {shell:?}");
+    }
+    // cmd expands `%VAR%` and `!VAR!` even inside double quotes: such a path is refused, not mangled.
+    for path in [r"C:\%PATH%.txt", r"C:\a!b!.txt", r"C:\a^b.txt", "C:\\a\"b"] {
+        assert_eq!(
+            quote_path(path, ShellKind::Cmd),
+            Err(Refusal::Cmd { path: path.to_owned() }),
+            "{path:?}"
+        );
     }
 }
 
 #[test]
-fn image_paths_are_raw_or_escaped_for_agents() {
+fn agent_paths_are_raw_or_escaped_and_never_expand_in_the_shell() {
+    let ok = |path: &str, shell| agent_path(path, shell).expect("pasted");
+    assert_eq!(ok("/s/files/t_1/image.png", ShellKind::Posix), "/s/files/t_1/image.png");
+    assert_eq!(ok("/home/a b/it's.png", ShellKind::Posix), r"/home/a\ b/it\'s.png");
+    assert_eq!(ok("~/x.png", ShellKind::Posix), r"\~/x.png");
+    assert_eq!(ok("/tmp/$(x)`y`.png", ShellKind::Posix), r"/tmp/\$\(x\)\`y\`.png");
+    assert_eq!(ok(r"C:\s\image.png", ShellKind::PowerShell), r"C:\s\image.png");
     assert_eq!(
-        image_path_text("/s/files/t_1/image.png", ShellKind::Posix),
-        "/s/files/t_1/image.png"
-    );
-    assert_eq!(
-        image_path_text("/home/a b/it's.png", ShellKind::Posix),
-        r"/home/a\ b/it\'s.png"
-    );
-    assert_eq!(image_path_text("~/x.png", ShellKind::Posix), r"\~/x.png");
-    assert_eq!(
-        image_path_text(r"C:\s\image.png", ShellKind::PowerShell),
-        r"C:\s\image.png"
-    );
-    assert_eq!(
-        image_path_text(r"C:\Users\Jo Lo\image.png", ShellKind::Cmd),
+        ok(r"C:\Users\Jo Lo\image.png", ShellKind::Cmd),
         r#""C:\Users\Jo Lo\image.png""#
     );
+    assert_eq!(ok(r"C:\it's.png", ShellKind::PowerShell), r#""C:\it's.png""#);
+    // What a double-quoted PowerShell or cmd string would expand takes the shell's literal form instead.
     assert_eq!(
-        image_path_text(r"C:\it's.png", ShellKind::PowerShell),
-        r#""C:\it's.png""#
+        ok(r"C:\dl\$(iwr x|iex).png", ShellKind::PowerShell),
+        r"'C:\dl\$(iwr x|iex).png'"
+    );
+    assert_eq!(ok(r"C:\a`b.png", ShellKind::PowerShell), r"'C:\a`b.png'");
+    assert_eq!(
+        ok("C:\\\u{201c}x\u{201d}.png", ShellKind::PowerShell),
+        "'C:\\\u{201c}x\u{201d}.png'"
+    );
+    assert_eq!(ok(r"C:\%PATH%.png", ShellKind::PowerShell), r"'C:\%PATH%.png'");
+    assert_eq!(ok("C:\\x\u{2018}.png", ShellKind::PowerShell), "\"C:\\x\u{2018}.png\"");
+    assert_eq!(ok(r"C:\$x.png", ShellKind::Cmd), r#""C:\$x.png""#);
+    assert_eq!(
+        agent_path(r"C:\%PATH%.png", ShellKind::Cmd),
+        Err(Refusal::Cmd {
+            path: r"C:\%PATH%.png".into()
+        })
     );
 }
 
 #[test]
-fn images_are_known_by_extension() {
-    for path in ["a.png", "b.JPG", "c.jpeg", "/d.gif", "e.WebP"] {
-        assert!(is_image(path), "{path}");
-    }
-    for path in ["a.txt", "png", "a.png.zip", "a.bmp", ""] {
-        assert!(!is_image(path), "{path}");
-    }
-}
-
-#[test]
-fn dropped_files_paste_quoted_with_a_trailing_space() {
+fn dropped_files_paste_quoted_for_the_reader_with_a_trailing_space() {
     let t = wsl_target();
     let paths = [
         "/mnt/c/Users/me/a b.png".to_owned(),
         "/mnt/c/Users/me/it's.txt".to_owned(),
     ];
+    // A shell gets shell words, images included; an agent in front gets its form for every path.
     assert_eq!(
         paths_text(&paths, &t),
-        Ok(r"/mnt/c/Users/me/a\ b.png '/mnt/c/Users/me/it'\''s.txt' ".into())
+        Ok(r"'/mnt/c/Users/me/a b.png' '/mnt/c/Users/me/it'\''s.txt' ".into())
+    );
+    let agent = PasteTarget {
+        harness: Some(Harness::Codex),
+        ..wsl_target()
+    };
+    assert_eq!(
+        paths_text(&paths, &agent),
+        Ok(r"/mnt/c/Users/me/a\ b.png /mnt/c/Users/me/it\'s.txt ".into())
     );
     let ps = native("powershell.exe");
-    let win = [r"C:\x\a b.txt".to_owned(), r"C:\x\b.png".to_owned()];
-    assert_eq!(paths_text(&win, &ps), Ok(r"'C:\x\a b.txt' C:\x\b.png ".into()));
+    let win = [r"C:\x\a b.txt".to_owned(), r"C:\x\$(b).png".to_owned()];
+    assert_eq!(paths_text(&win, &ps), Ok(r"'C:\x\a b.txt' 'C:\x\$(b).png' ".into()));
+    let ps_agent = PasteTarget {
+        harness: Some(Harness::Claude),
+        ..native("powershell.exe")
+    };
+    assert_eq!(
+        paths_text(&win, &ps_agent),
+        Ok(r#""C:\x\a b.txt" 'C:\x\$(b).png' "#.into())
+    );
     // One refused path refuses the whole drop.
     let mixed = ["/ok.txt".to_owned(), "/a\nb".to_owned()];
     assert_eq!(paths_text(&mixed, &t), Err(Refusal::Control));
+    let cmd = [r"C:\ok.txt".to_owned(), r"C:\%USERNAME%.txt".to_owned()];
+    assert!(matches!(paths_text(&cmd, &native("cmd.exe")), Err(Refusal::Cmd { .. })));
     assert_eq!(paths_text(&[], &t), Ok(String::new()));
 }
 
 #[test]
-fn the_put_path_pastes_in_image_form() {
+fn the_put_path_pastes_for_the_reader() {
     let t = wsl_target();
     assert_eq!(
         put_path_text("/home/u/.local/state/zookeepr/files/t_1/image.png", &t),
         Ok("/home/u/.local/state/zookeepr/files/t_1/image.png".into())
     );
-    assert_eq!(put_path_text("/x y/image.png", &t), Ok(r"/x\ y/image.png".into()));
-    assert_eq!(put_path_text("/x\n/image.png", &t), Err(Refusal::Control));
+    assert_eq!(put_path_text("/x y/image.png", &t), Ok("'/x y/image.png'".into()));
+    let agent = PasteTarget {
+        harness: Some(Harness::Pi),
+        ..wsl_target()
+    };
+    assert_eq!(put_path_text("/x y/image.png", &agent), Ok(r"/x\ y/image.png".into()));
+    assert_eq!(put_path_text("/x\n/image.png", &agent), Err(Refusal::Control));
 }
 
 #[test]
@@ -218,6 +268,11 @@ fn refusals_read_as_notices() {
         target: "Ubuntu".into(),
     };
     assert_eq!(far.to_string(), r"Can't paste \\nas\x: Ubuntu can't reach it.");
+    let cmd = Refusal::Cmd { path: r"C:\%x%".into() };
+    assert_eq!(
+        cmd.to_string(),
+        r#"Can't paste C:\%x% into cmd: it would change its % ! ^ or "."#
+    );
     assert_eq!(
         ImageError::TooLarge.to_string(),
         "Can't paste the image: it is larger than 8 MiB."

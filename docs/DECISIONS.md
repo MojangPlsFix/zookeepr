@@ -598,13 +598,18 @@ decision "Ctrl+V pastes in the terminal", AC-TERM-10 and PLAN §Keybindings.
   `welcome.features`); the core writes `<state>/files/<terminal>/<name>` on its own machine (a WSL core gives a Linux
   path) under a `[A-Za-z0-9._-]` name made unique (`image.png`, `image-2.png`), removes the directory with the
   terminal and, at each start, those of terminals it no longer has (Herdr's `put`). The app pastes the returned path,
-  bracketed when the program enabled mode 2004 and without Enter: raw when every character is literal, else
-  backslash-escaped (a Windows path double-quoted), Orca's rule, because Claude Code strips only one pair of quotes
-  and Codex shlex-splits a spaced path. "Sending image…" shows when the put takes over a second; a failure shows a
+  bracketed when the program enabled mode 2004 and without Enter, quoted for what reads it like a copied file's path
+  (below). "Sending image…" shows when the put takes over a second; a failure shows a
   notice and pastes nothing. A core without the request (an older build) leaves the image to the program: `Ctrl+V`
-  as `^V`, as before. **Copied files and drops** (GPUI's external-path drop) paste one way: each path quoted for the
-  terminal's shell (POSIX `'…'` with `'\''`, PowerShell `'…'` with `''`, cmd `"…"`; image files in the image form),
-  joined by spaces, a trailing space, bracketed when mode 2004 is on, never Enter. A WSL terminal gets its distro's
+  as `^V`, as before. **Copied files and drops** (GPUI's external-path drop) paste one way: each path quoted for what
+  reads it, joined by spaces, a trailing space, bracketed when mode 2004 is on, never Enter. A shell (no harness in
+  front) gets shell words: POSIX `'…'` with `'\''`; PowerShell `'…'` with every single quote doubled, ‘ ’ ‚ ‛ included
+  (never `"…"`, which expands `$`, `$( )` and backticks); cmd `"…"`, and a path holding `%` `!` `^` or `"`, which cmd
+  changes even in quotes, is refused with a notice (review council 2026-12-19). A harness in front gets the agent
+  form (Orca's rule, because Claude Code strips only one pair of quotes and Codex shlex-splits a spaced path): raw
+  when every character is literal, else backslash-escaped (also a POSIX word), a Windows path double-quoted unless a
+  double-quoted string would expand it, then the shell's form, so a stale harness (its reported app outlives it at
+  the prompt) never makes a shell expand a path. A WSL terminal gets its distro's
   Linux paths: `\\wsl.localhost\<distro>\x` and `\\wsl$\<distro>\x` of its distro become `/x`, drive paths go under
   the distro's real automount root (the WSL core reports it in `welcome.env.automount_root`; `/mnt/` from an older
   core), and another distro's or a network share's path is refused with a notice, as is any path with a control

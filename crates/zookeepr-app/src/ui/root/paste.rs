@@ -10,7 +10,7 @@ use zookeepr_proto::terminal::PUT_FILE_MAX;
 
 use super::{RootView, Session};
 use crate::ui::terminal_view::{ClipImage, TerminalEvent};
-use crate::vm::paste::{self, PasteTarget};
+use crate::vm::paste::{self, PasteTarget, uploads::Uploads};
 use crate::vm::remove::{Notice, NoticeKind};
 
 /// The notice an image paste shows while its put takes longer than [`SENDING_AFTER`].
@@ -18,12 +18,8 @@ pub(super) const SENDING: &str = "Sending image…";
 /// How long an image paste runs before [`SENDING`] shows (Herdr's toast delay).
 const SENDING_AFTER: Duration = Duration::from_secs(1);
 
-/// The image paste in flight: its tab, and the timer that shows [`SENDING`].
-#[derive(Default)]
-pub(super) struct ImagePaste {
-    tab: Option<String>,
-    _timer: Option<Task<()>>,
-}
+/// The image pastes in flight, each with the task that encodes, sends and shows [`SENDING`] for it.
+pub(super) type ImagePaste = Uploads<Task<()>>;
 
 /// Every listed terminal's paste target ([`PasteTarget::new`] over its core's `welcome` and the tab's harness).
 fn targets(s: &Session) -> HashMap<String, PasteTarget> {
@@ -76,63 +72,63 @@ impl RootView {
 
     /// Makes the PNG and its base64 off the UI thread, then sends `terminal.put_file` to the tab's core.
     fn put_image(&mut self, tab: &str, image: ClipImage, cx: &mut Context<Self>) {
-        let tab = tab.to_owned();
-        self.image_paste.tab = Some(tab.clone());
+        let id = self.image_paste.start(tab);
         let encode = cx.background_spawn(async move {
             paste::png_bytes(image.format, image.bytes, PUT_FILE_MAX).map(|png| zookeepr_proto::base64::encode(&png))
         });
-        let timer = cx.spawn(async move |this, cx| {
+        let task = cx.spawn(async move |this, cx| {
             let data = encode.await;
-            let sent = this.update(cx, |root, cx| root.send_image(&tab, data, cx));
+            let sent = this.update(cx, |root, cx| root.send_image(id, data, cx));
             if !matches!(sent, Ok(true)) {
                 return;
             }
             cx.background_executor().timer(SENDING_AFTER).await;
             let _ = this.update(cx, |root, cx| {
-                if root.image_paste.tab.as_deref() == Some(tab.as_str()) {
+                if root.image_paste.waiting(id) {
                     root.paste_notice(NoticeKind::Progress, SENDING.to_owned(), cx);
                 }
             });
         });
-        self.image_paste._timer = Some(timer);
+        self.image_paste.hold(id, task);
     }
 
-    /// Sends the encoded image of `tab` (or shows why not); true when the put went out.
-    fn send_image(&mut self, tab: &str, data: Result<String, paste::ImageError>, cx: &mut Context<Self>) -> bool {
-        if self.image_paste.tab.as_deref() != Some(tab) {
+    /// Sends the encoded image of upload `id` (or shows why not); true when the put went out.
+    fn send_image(&mut self, id: u64, data: Result<String, paste::ImageError>, cx: &mut Context<Self>) -> bool {
+        let Some(tab) = self.image_paste.tab(id).map(str::to_owned) else {
             return false;
-        }
-        let data = match data {
-            Ok(data) => data,
-            Err(err) => {
-                self.image_paste.tab = None;
-                self.paste_notice(NoticeKind::Error, err.to_string(), cx);
-                return false;
-            }
         };
-        let sent = self.session.as_mut().is_some_and(|s| {
-            s.envs
-                .iter_mut()
-                .find(|conn| conn.terminals.iter().any(|t| t.id.as_str() == tab))
-                .is_some_and(|conn| conn.put_file(tab, paste::IMAGE_NAME, data))
-        });
-        if !sent {
-            self.image_paste.tab = None;
-            let text = "Can't paste the image: the terminal's core is not connected.".to_owned();
-            self.paste_notice(NoticeKind::Error, text, cx);
+        let text = match data {
+            Ok(data) => {
+                let sent = self.session.as_mut().is_some_and(|s| {
+                    s.envs
+                        .iter_mut()
+                        .find(|conn| conn.terminals.iter().any(|t| t.id.as_str() == tab))
+                        .is_some_and(|conn| conn.put_file(&tab, paste::IMAGE_NAME, data))
+                });
+                if sent {
+                    self.image_paste.sent(id);
+                    return true;
+                }
+                "Can't paste the image: the terminal's core is not connected.".to_owned()
+            }
+            Err(err) => err.to_string(),
+        };
+        // This runs inside the upload's own task, which returns once told: it finishes rather than being dropped.
+        if let Some(task) = self.image_paste.failed(id) {
+            task.detach();
         }
-        sent
+        self.paste_notice(NoticeKind::Error, text, cx);
+        false
     }
 
     /// The core answered tab `terminal`'s image paste: its path is pasted, or the notice says why not.
     pub(super) fn file_put(&mut self, terminal: &str, result: Result<String, String>, cx: &mut Context<Self>) {
-        if self.image_paste.tab.as_deref() == Some(terminal) {
-            self.image_paste = ImagePaste::default();
-        }
-        if self
-            .notice
-            .as_ref()
-            .is_some_and(|n| n.kind == NoticeKind::Progress && n.text == SENDING)
+        self.image_paste.answered(terminal);
+        if !self.image_paste.any_waiting()
+            && self
+                .notice
+                .as_ref()
+                .is_some_and(|n| n.kind == NoticeKind::Progress && n.text == SENDING)
         {
             self.notice = None;
         }

@@ -85,7 +85,7 @@ mod tests {
         let paths = [r"C:\Users\me\a b.png".to_owned(), r"C:\Users\me\it's.txt".to_owned()];
         assert_eq!(
             paths_paste(&paths, &t),
-            Ok(r"/mnt/c/Users/me/a\ b.png '/mnt/c/Users/me/it'\''s.txt' ".into())
+            Ok(r"'/mnt/c/Users/me/a b.png' '/mnt/c/Users/me/it'\''s.txt' ".into())
         );
         let ps = native("powershell.exe");
         let win = [r"C:\x\a b.txt".to_owned(), r"C:\x\b.png".to_owned()];

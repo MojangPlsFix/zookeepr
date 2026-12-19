@@ -1,6 +1,7 @@
 //! Paste, image paste, copied files and drops (decisions; `ui/terminal_view.rs` reads the clipboard and sends):
-//! what a paste chord pastes, how pasted text is made safe, how paths are quoted for the terminal's shell and
-//! translated into a WSL distro, and which route a clipboard image takes for the program in the tab.
+//! what a paste chord pastes, how pasted text is made safe, how paths are quoted for what reads them (the
+//! terminal's shell, or the input box of the harness in front) and translated into a WSL distro, and which route a
+//! clipboard image takes for the program in the tab.
 //!
 //! Merged from Windows Terminal (`TrimPaste`, `FilterStringForPaste`), Herdr (herdr-app src/terminal.rs `paste`,
 //! src/terminal/drag_paths.rs `quote_paths`/`validate_paths`, Apache-2.0) and Orca (`sanitizeBracketedPasteText`,
@@ -24,9 +25,10 @@ pub const IMAGE_NAME: &str = "image.png";
 pub enum ShellKind {
     /// sh, bash, zsh, fish and every program in a Unix terminal: `'…'` with `'` as `'\''`.
     Posix,
-    /// PowerShell: `'…'` with `'` as `''`.
+    /// PowerShell: `'…'` with every single quote doubled, the typographic ones too (never `"…"`, which expands `$`,
+    /// `$( )` and backticks).
     PowerShell,
-    /// cmd.exe: `"…"` (a Windows path never holds `"`).
+    /// cmd.exe: `"…"`; a path holding a character cmd changes even there (`%`, `!`, `^`, `"`) is refused.
     Cmd,
 }
 
@@ -227,6 +229,9 @@ pub enum Refusal {
     OtherDistro { distro: String, target: String },
     /// A path the terminal's distro cannot reach (a network share, a relative path).
     Unreachable { path: String, target: String },
+    /// A path cmd cannot be given literally: it expands `%VAR%` and `!VAR!` even inside double quotes, where it has
+    /// no escape.
+    Cmd { path: String },
 }
 
 impl std::fmt::Display for Refusal {
@@ -237,6 +242,7 @@ impl std::fmt::Display for Refusal {
                 write!(f, "Can't paste a file from {distro} into a terminal in {target}.")
             }
             Refusal::Unreachable { path, target } => write!(f, "Can't paste {path}: {target} can't reach it."),
+            Refusal::Cmd { path } => write!(f, "Can't paste {path} into cmd: it would change its % ! ^ or \"."),
         }
     }
 }
@@ -258,21 +264,55 @@ fn all_safe(path: &str, safe: impl Fn(char, bool) -> bool) -> bool {
     !path.is_empty() && path.chars().enumerate().all(|(i, c)| safe(c, i == 0))
 }
 
-/// `path` as one argument for `shell`: bare when every character is literal there, else quoted.
-pub fn quote_path(path: &str, shell: ShellKind) -> String {
-    match shell {
+/// Characters cmd changes even inside double quotes, where it has no escape: `%VAR%`, `!VAR!` (delayed expansion,
+/// which also eats `^`) and the quote itself.
+fn cmd_unquotable(c: char) -> bool {
+    matches!(c, '%' | '!' | '^' | '"')
+}
+
+/// Characters a double-quoted string expands or ends at in PowerShell (`$`, the backtick escape, the typographic
+/// double quotes) or cmd ([`cmd_unquotable`]).
+fn expands_in_double_quotes(c: char) -> bool {
+    matches!(c, '$' | '`' | '\u{201c}' | '\u{201d}' | '\u{201e}') || cmd_unquotable(c)
+}
+
+/// `s` as one PowerShell single-quoted string: every single quote doubled, the typographic ones too, since
+/// PowerShell also ends a single-quoted string at ‘ ’ ‚ ‛ (the core's `agent::relaunch::pwsh_word`).
+fn pwsh_word(s: &str) -> String {
+    let mut quoted = String::with_capacity(s.len() + 2);
+    quoted.push('\'');
+    for c in s.chars() {
+        if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201a}' | '\u{201b}') {
+            quoted.push(c);
+        }
+        quoted.push(c);
+    }
+    quoted.push('\'');
+    quoted
+}
+
+/// `path` as one literal argument for `shell`: bare when every character is literal there, else quoted
+/// ([`ShellKind`]); refused for cmd when it holds a character cmd changes even in quotes.
+pub fn quote_path(path: &str, shell: ShellKind) -> Result<String, Refusal> {
+    Ok(match shell {
         ShellKind::Posix if all_safe(path, posix_safe) => path.to_owned(),
         ShellKind::Posix => format!("'{}'", path.replace('\'', r"'\''")),
         ShellKind::PowerShell | ShellKind::Cmd if all_safe(path, |c, _| windows_safe(c)) => path.to_owned(),
-        ShellKind::PowerShell => format!("'{}'", path.replace('\'', "''")),
+        ShellKind::PowerShell => pwsh_word(path),
+        ShellKind::Cmd if path.chars().any(cmd_unquotable) => {
+            return Err(Refusal::Cmd { path: path.to_owned() });
+        }
         ShellKind::Cmd => format!("\"{path}\""),
-    }
+    })
 }
 
-/// An image path as agents take it (Orca): raw when every character is literal, else (POSIX) each other
+/// A path as an agent's input box takes it (Orca): raw when every character is literal, else (POSIX) each other
 /// character backslash-escaped, since Claude Code strips only one pair of quotes and Codex shlex-splits a spaced
-/// raw path; a Windows path is double-quoted instead (backslashes are its separators).
-pub fn image_path_text(path: &str, shell: ShellKind) -> String {
+/// raw path; a Windows path is double-quoted instead (backslashes are its separators). The tab's harness can be
+/// stale (its reported app outlives it at the shell's prompt), so the text is also one literal argument for the
+/// shell: the backslash form is a POSIX word, and a Windows path that a double-quoted string would expand takes
+/// the shell's own form ([`quote_path`]).
+pub fn agent_path(path: &str, shell: ShellKind) -> Result<String, Refusal> {
     match shell {
         ShellKind::Posix => {
             let mut out = String::with_capacity(path.len());
@@ -282,47 +322,43 @@ pub fn image_path_text(path: &str, shell: ShellKind) -> String {
                 }
                 out.push(c);
             }
-            out
+            Ok(out)
         }
-        ShellKind::PowerShell | ShellKind::Cmd if all_safe(path, |c, _| windows_safe(c)) => path.to_owned(),
-        ShellKind::PowerShell | ShellKind::Cmd => format!("\"{path}\""),
+        ShellKind::PowerShell | ShellKind::Cmd if all_safe(path, |c, _| windows_safe(c)) => Ok(path.to_owned()),
+        ShellKind::PowerShell | ShellKind::Cmd if !path.chars().any(expands_in_double_quotes) => {
+            Ok(format!("\"{path}\""))
+        }
+        ShellKind::PowerShell | ShellKind::Cmd => quote_path(path, shell),
     }
 }
 
-/// Whether `path` names an image an agent attaches (by extension).
-pub fn is_image(path: &str) -> bool {
-    let ext = path.rsplit_once('.').map_or("", |(_, ext)| ext);
-    ["png", "jpg", "jpeg", "gif", "webp"]
-        .iter()
-        .any(|e| ext.eq_ignore_ascii_case(e))
+/// `path` for whatever reads the terminal's input: an agent's input box when a harness is in front
+/// ([`agent_path`]), else the shell ([`quote_path`]). Refused when it holds a control character.
+fn path_text(path: &str, target: &PasteTarget) -> Result<String, Refusal> {
+    if path.chars().any(char::is_control) {
+        return Err(Refusal::Control);
+    }
+    match target.harness {
+        Some(_) => agent_path(path, target.shell),
+        None => quote_path(path, target.shell),
+    }
 }
 
 /// The paste of dropped or copied files, given as the terminal's machine reads them (`conn::paste_path`
-/// translates them into a WSL distro): images as [`image_path_text`], others quoted for the shell, joined by
-/// spaces, with a trailing space and no Enter. Refused whole when any path holds a control character.
+/// translates them into a WSL distro): each [`path_text`], joined by spaces, with a trailing space and no Enter.
+/// Refused whole when any path is.
 pub fn paths_text(paths: &[String], target: &PasteTarget) -> Result<String, Refusal> {
     let mut out = String::new();
     for path in paths {
-        if path.chars().any(char::is_control) {
-            return Err(Refusal::Control);
-        }
-        let quoted = if is_image(path) {
-            image_path_text(path, target.shell)
-        } else {
-            quote_path(path, target.shell)
-        };
-        out.push_str(&quoted);
+        out.push_str(&path_text(path, target)?);
         out.push(' ');
     }
     Ok(out)
 }
 
-/// The paste of the path the core wrote a clipboard image to: the image form of it, no trailing space.
+/// The paste of the path the core wrote a clipboard image to: its [`path_text`], no trailing space.
 pub fn put_path_text(path: &str, target: &PasteTarget) -> Result<String, Refusal> {
-    if path.chars().any(char::is_control) {
-        return Err(Refusal::Control);
-    }
-    Ok(image_path_text(path, target.shell))
+    path_text(path, target)
 }
 
 /// A clipboard image's format, as the platform labelled it.
@@ -392,6 +428,8 @@ pub fn png_bytes(format: ImageFormat, bytes: Vec<u8>, max: usize) -> Result<Vec<
     }
     Ok(png)
 }
+
+pub mod uploads;
 
 #[cfg(test)]
 mod tests;
