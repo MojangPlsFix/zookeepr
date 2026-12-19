@@ -207,3 +207,20 @@ fn a_screen_carries_its_size_before_the_paint() {
         })
     );
 }
+
+/// A reader that fails with `kind` on its first call.
+struct Failing(io::ErrorKind);
+
+impl Read for Failing {
+    fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+        Err(self.0.into())
+    }
+}
+
+#[test]
+fn a_read_error_other_than_an_interruption_ends_the_read() {
+    assert_eq!(
+        read(&mut Failing(io::ErrorKind::ConnectionReset)).unwrap_err().kind(),
+        io::ErrorKind::ConnectionReset
+    );
+}

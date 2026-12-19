@@ -280,7 +280,7 @@ fn from_hex(text: &str) -> Option<Vec<u8>> {
     }
     pairs
         .iter()
-        .map(|[high, low]| Some(digit(*high)? << 4 | digit(*low)?))
+        .map(|[high, low]| Some((digit(*high)? << 4) + digit(*low)?))
         .collect()
 }
 
