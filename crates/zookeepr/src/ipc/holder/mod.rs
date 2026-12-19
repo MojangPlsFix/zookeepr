@@ -127,7 +127,7 @@ pub fn launch(layout: &Layout) -> io::Result<String> {
                 bin,
                 args: args.iter().map(|arg| (*arg).to_owned()).collect(),
                 env,
-                log: layout.state.join("holder.log"),
+                log: layout.holder_log(),
             })
         }
         other => other,

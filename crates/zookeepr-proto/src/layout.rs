@@ -250,6 +250,11 @@ impl Layout {
         self.state.join("core.log")
     }
 
+    /// The PTY holders' stderr (a holder started without systemd).
+    pub fn holder_log(&self) -> PathBuf {
+        self.state.join("holder.log")
+    }
+
     pub fn core_lock(&self) -> PathBuf {
         self.state.join("core.lock")
     }

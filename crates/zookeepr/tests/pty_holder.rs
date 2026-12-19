@@ -115,7 +115,7 @@ fn state(inst: &Instance, t: &str) -> Value {
         .unwrap_or(Value::Null)
 }
 
-/// Types `line` into shell `t` and waits for its output.
+/// Types a line into shell `t` (sh, or pwsh on Windows: both expand `$((6*7))`) and waits for its output.
 #[track_caller]
 fn echo_works(inst: &Instance, t: &str, word: &str) {
     ok(inst, &["terminal", "send", t, &format!("echo {word}-$((6*7))")]);
@@ -133,9 +133,7 @@ fn a_planned_restart_keeps_every_program_and_its_exact_screen() {
     let shell = new_terminal(&inst, &cwd, &[]);
     let before = wait_ticks(&inst, &ticker_t, 3);
     let pid = ticker_pid(&before);
-    if cfg!(unix) {
-        echo_works(&inst, &shell, "before");
-    }
+    echo_works(&inst, &shell, "before");
     let mut old = inst.daemon();
     let restarted = ok(&inst, &["core", "restart"]);
     assert_eq!(restarted, json!({"restarted": true, "terminals": 2}));
@@ -149,9 +147,7 @@ fn a_planned_restart_keeps_every_program_and_its_exact_screen() {
     assert_eq!(ticker_pid(&after), pid, "the same program runs on");
     assert_consecutive(&after);
     assert_eq!(ticks(&after)[0], 1, "the whole screen came back");
-    if cfg!(unix) {
-        echo_works(&inst, &shell, "after");
-    }
+    echo_works(&inst, &shell, "after");
     assert!(
         inst.home().core_log().contains("previous=Handover"),
         "{}",
@@ -178,11 +174,36 @@ fn a_killed_core_leaves_the_programs_running_and_their_output_kept() {
     assert_eq!(ticker_pid(&after), pid, "the same program runs on");
     assert_consecutive(&after);
     assert!(ticks(&after)[0] <= last, "the output before the crash is kept");
-    if cfg!(unix) {
-        echo_works(&inst, &shell, "after");
-    }
+    echo_works(&inst, &shell, "after");
     let log = inst.home().core_log();
     assert!(log.contains("previous=Crash") && log.contains("class=Crash"), "{log}");
+}
+
+#[test]
+fn a_holder_notices_its_killed_core() {
+    // AC-CORE-56: a holder whose controller is gone and that runs nothing exits, so the loss must reach it (the
+    // end of the connection when the core is killed) on every platform.
+    let (inst, cwd) = instance();
+    let shell = new_terminal(&inst, &cwd, &[]);
+    echo_works(&inst, &shell, "up");
+    assert_eq!(ok(&inst, &["terminal", "close", &shell]), json!({"closed": true}));
+    wait_for("the shell released", PATIENCE, || {
+        inst.home().holder_log().contains(" released").then_some(())
+    });
+    let holders = inst.home().holder_processes();
+    assert_eq!(holders.len(), 1, "its controller keeps the idle holder: {holders:?}");
+    let mut daemon = inst.daemon();
+    daemon.kill9();
+    daemon.wait_exit(PATIENCE);
+    wait_for("the holder gone", PATIENCE, || {
+        inst.home().holder_processes().is_empty().then_some(())
+    });
+    assert!(!inst.home().holder_records());
+    assert!(
+        inst.home().holder_log().contains("controller 1 left (Crash)"),
+        "{}",
+        inst.home().holder_log()
+    );
 }
 
 #[test]
@@ -204,9 +225,7 @@ fn a_dead_holder_loses_its_terminals_and_they_resume() {
         log.contains("PTY holder lost") && log.contains("terminals lost with their holder planned"),
         "{log}"
     );
-    if cfg!(unix) {
-        echo_works(&inst, &shell, "resumed");
-    }
+    echo_works(&inst, &shell, "resumed");
 }
 
 #[test]

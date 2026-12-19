@@ -472,6 +472,7 @@ impl Holder {
                     let mut st = self.lock();
                     // Dropping the PTY hangs up whatever still holds the terminal.
                     st.terms.remove(&frame.id);
+                    eprintln!("zookeepr core holder: terminal {} released", frame.id);
                     self.exit_if_done(&st);
                 }
                 proto::DRAIN => {

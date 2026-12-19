@@ -440,6 +440,11 @@ impl TestHome {
         fs::read_to_string(self.0.layout.core_log()).unwrap_or_default()
     }
 
+    /// `<state>/holder.log`: what the PTY holders of this home said.
+    pub fn holder_log(&self) -> String {
+        fs::read_to_string(self.0.layout.holder_log()).unwrap_or_default()
+    }
+
     /// Whether some process holds `<state>/core.lock` (a daemon runs or is exiting).
     pub fn daemon_lock_held(&self) -> bool {
         let Ok(file) = fs::OpenOptions::new()
