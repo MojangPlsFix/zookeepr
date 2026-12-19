@@ -106,6 +106,8 @@ fn removing_keeps_the_comments_around_the_entry() {
     let out = remove(inline, &parse(inline).unwrap(), 0);
     assert_eq!(out, "{ // c\n }");
     assert!(parse(&out).is_ok());
+    let shared = "[ /* c */ 1\n]";
+    assert_eq!(remove(shared, &parse(shared).unwrap(), 0), "[ /* c */ \n]");
     let trailing = "[1, 2,]";
     assert_eq!(remove(trailing, &parse(trailing).unwrap(), 1), "[1, ]");
     assert_eq!(remove("[ 1, ]", &parse("[ 1, ]").unwrap(), 0), "[]");

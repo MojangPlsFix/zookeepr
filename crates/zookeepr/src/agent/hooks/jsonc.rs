@@ -273,7 +273,7 @@ fn entry_cut(text: &str, start: usize, end: usize) -> Range<usize> {
         .find(|(nl, _)| text[after..].starts_with(nl))
         .map(|(_, len)| len);
     match break_len {
-        Some(len) if line == 0 || text[..line].ends_with('\n') => line..after + len,
+        Some(len) if text[..line].ends_with('\n') => line..after + len,
         _ => start..after,
     }
 }
@@ -300,23 +300,21 @@ pub fn remove(text: &str, node: &Node, index: usize) -> String {
             return replace(text, outer.start + 1..outer.end - 1, "");
         }
     }
-    // The entry's own comma (the next one, or a trailing one) goes with it, else the one after the previous entry.
-    let (entry, comma) = match (own, prev) {
-        (Some(comma), _) if blank(span.end..comma) => (entry_cut(text, span.start, comma + 1), None),
-        (Some(comma), _) => (entry_cut(text, span.start, span.end), Some(comma..comma + 1)),
+    // The entry's own comma (the next one, or a trailing one) goes with it, else the one after the previous entry;
+    // the cuts (a comma before the entry, the entry, a comma after it) go from the last, so none moves another.
+    let (before, entry, after) = match (own, prev) {
+        (Some(comma), _) if blank(span.end..comma) => (None, entry_cut(text, span.start, comma + 1), None),
+        (Some(comma), _) => (None, entry_cut(text, span.start, span.end), Some(comma..comma + 1)),
         (None, Some(prev)) => match comma_after(text, prev.end) {
-            Some(comma) if blank(comma + 1..span.start) => (comma..span.end, None),
-            comma => (entry_cut(text, span.start, span.end), comma.map(|c| c..c + 1)),
+            Some(comma) if blank(comma + 1..span.start) => (None, comma..span.end, None),
+            comma => (comma.map(|c| c..c + 1), entry_cut(text, span.start, span.end), None),
         },
-        (None, None) => (entry_cut(text, span.start, span.end), None),
+        (None, None) => (None, entry_cut(text, span.start, span.end), None),
     };
-    let text = replace(text, entry.clone(), "");
-    match comma {
-        // A comma before the entry keeps its place; one after it moved back by the entry's length.
-        Some(comma) if comma.start < entry.start => replace(&text, comma, ""),
-        Some(comma) => replace(&text, comma.start - entry.len()..comma.end - entry.len(), ""),
-        None => text,
-    }
+    [after, Some(entry), before]
+        .into_iter()
+        .flatten()
+        .fold(text.to_owned(), |text, cut| replace(&text, cut, ""))
 }
 
 /// Whether the container `node` holds nothing but entry `index`: no other entry and no comment.
