@@ -105,6 +105,10 @@ impl TerminalView {
                     self.drag = Some(drag);
                     self.apply(step)
                 }
+                PressRoute::Paste => {
+                    self.middle_paste(cx);
+                    Ok(())
+                }
                 PressRoute::Ignore => Ok(()),
             }
         });

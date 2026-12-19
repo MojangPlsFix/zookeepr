@@ -514,7 +514,13 @@ pub fn run() -> i32 {
         clock: Arc::clone(&clock) as Arc<dyn store::Clock>,
         pid: std::process::id(),
     };
-    let info = daemon_info(&layout, outer_job);
+    let mut info = daemon_info(&layout, outer_job);
+    // `core serve` keeps per-terminal files (`terminal.put_file`), and a WSL one says where the drives are mounted.
+    info.features
+        .push(zookeepr_proto::terminal::TERMINAL_PUT_FILE.to_owned());
+    if wsl_distro(&info.env).is_some() {
+        info.env.automount_root = Some(probe.automount_root.clone());
+    }
     let core_path = core_json(&layout);
     let core_writer = Writer::new(env.clone(), core_path.clone());
     let facts = Facts {

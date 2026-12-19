@@ -580,7 +580,8 @@ fn unknown_fields_ignored() {
             kind: EnvKind::Native,
             home: "/h".into(),
             shell: "/bin/sh".into(),
-            uid: Some(1)
+            uid: Some(1),
+            automount_root: None,
         }
     );
     let r = json!({"code":"already","have":1,"build":"b","live_terminals":0});

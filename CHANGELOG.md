@@ -9,6 +9,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Image paste works with every paste chord and in every agent (Claude Code, Codex, omp, Pi), also in WSL: the
+  screenshot is saved next to the terminal (on the WSL side for a WSL tab, removed with the tab) and its path pasted,
+  which the agent attaches. "Sending image…" shows when it takes a moment.
+- Files dragged onto a terminal paste their paths, quoted for the shell and translated for WSL (`C:\x` becomes
+  `/mnt/c/x`); copied files paste the same way. A file from another WSL distro is refused with a notice.
+- A middle click pastes (the primary selection on Linux) when the program does not use the mouse.
+- A multi-line paste into a program without bracketed paste asks before sending ("Paste N lines?").
+
+### Security
+
+- Pasted text can no longer smuggle escape sequences: ESC shows as `␛`, other control characters are dropped, and a
+  copied line with a trailing newline no longer runs by itself.
+
 - `Ctrl+V` pastes in the terminal, like Windows Terminal (beside `Ctrl+Shift+V` and `Shift+Insert`), in
   bracketed-paste markers when the program asked for them. Programs that need `Ctrl+V` get it back with
   `"edit.paste" = "Ctrl+Shift+V"` (or `"none"`) under `[keys]`. With only an image on the clipboard, `Ctrl+V` goes

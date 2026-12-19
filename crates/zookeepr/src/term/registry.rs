@@ -829,6 +829,9 @@ mod send;
 mod agent;
 pub use agent::AgentState;
 
+#[path = "registry_files.rs"]
+mod files_put;
+
 /// `terminal.kill`, `terminal.close`, discards and the hang-up.
 #[path = "registry_end.rs"]
 mod end;

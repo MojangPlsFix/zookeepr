@@ -497,6 +497,53 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
   interrupt path (app → core → ConPTY → the program), not pwsh, so on Windows the interrupted run is typed into
   `cmd.exe` started in the tab; the rest of E2E-14 stays on the default shell. Revisit once upstream fixes #28299.
 
+## Agent decisions (2026-12-19): paste, image paste and drops
+
+Accepted defaults under the delegation of standard UI/UX choices, from the clipboard research (Windows Terminal,
+Herdr, Orca); they amend the agent decision "`Ctrl+V` without text on the clipboard goes to the program", the user
+decision "Ctrl+V pastes in the terminal", AC-TERM-10 and PLAN §Keybindings.
+
+- **Paste, image paste and drops** (Main, accepted default): every paste chord (`Ctrl+V`, `Ctrl+Shift+V`,
+  `Shift+Insert`, a platform paste) pastes the clipboard's text, else its copied files, else its image; with nothing
+  pasteable `Ctrl+V` still goes to the program as `^V`. **Image:** the app re-encodes a non-PNG clipboard image
+  (Windows `CF_DIB` arrives as BMP, TIFF, JPEG, GIF, WebP) as PNG off the UI thread and sends it to the terminal's
+  core with the new `terminal.put_file {id, name, data}` (base64, at most 8 MiB decoded; the core lists the request in
+  `welcome.features`); the core writes `<state>/files/<terminal>/<name>` on its own machine (a WSL core gives a Linux
+  path) under a `[A-Za-z0-9._-]` name made unique (`image.png`, `image-2.png`), removes the directory with the
+  terminal and, at each start, those of terminals it no longer has (Herdr's `put`). The app pastes the returned path,
+  bracketed when the program enabled mode 2004 and without Enter: raw when every character is literal, else
+  backslash-escaped (a Windows path double-quoted), Orca's rule, because Claude Code strips only one pair of quotes
+  and Codex shlex-splits a spaced path. "Sending image…" shows when the put takes over a second; a failure shows a
+  notice and pastes nothing. A core without the request (an older build) leaves the image to the program: `Ctrl+V`
+  as `^V`, as before. **Copied files and drops** (GPUI's external-path drop) paste one way: each path quoted for the
+  terminal's shell (POSIX `'…'` with `'\''`, PowerShell `'…'` with `''`, cmd `"…"`; image files in the image form),
+  joined by spaces, a trailing space, bracketed when mode 2004 is on, never Enter. A WSL terminal gets its distro's
+  Linux paths: `\\wsl.localhost\<distro>\x` and `\\wsl$\<distro>\x` of its distro become `/x`, drive paths go under
+  the distro's real automount root (the WSL core reports it in `welcome.env.automount_root`; `/mnt/` from an older
+  core), and another distro's or a network share's path is refused with a notice, as is any path with a control
+  character (Herdr). **Text:** ESC becomes U+241B (Orca), so no pasted sequence, nested `ESC[20ESC[201~1~` included,
+  can end the bracketed paste; other C0/C1 controls but Tab and line breaks are dropped (Windows Terminal); CRLF
+  becomes LF, and unbracketed LF becomes CR; an unbracketed paste whose only line break is trailing whitespace is
+  trimmed (Windows Terminal's `TrimPaste`); an unbracketed multi-line paste still asks first ("Paste N lines?",
+  `Paste` sends it). **Middle click** pastes when the program does not take the mouse (or with Shift): Linux's
+  primary selection, else the clipboard (WSLg, Windows), as Herdr does. Right click still does nothing (scope
+  review). `Ctrl+C` stays the program's (`^C`); copy is `Ctrl+Shift+C`/`Ctrl+Insert`, unchanged. **OSC 52** stays
+  off in both directions (D44), stricter than every audit point (write-only, capped, non-empty UTF-8, no queries,
+  coalesced, ignored during replay), so no setting is added. The decisions are `vm::paste`.
+- **Image paste per harness** (Main, user requirement "image paste works in every harness"): the route is chosen from
+  the tab's harness (the agent tab's own, else its OSC 7501 `app`), and every supported harness takes the pasted path,
+  so the path is the route wherever the core can hold the file (`vm::paste::image_route`):
+
+  | Harness | A pasted image path | Its own clipboard read | Route |
+  |---|---|---|---|
+  | Claude Code | attaches it (its drag-and-drop, code.claude.com/docs/en/common-workflows "Work with images") | `Ctrl+V` (Linux, WSL), `Alt+V` (Windows, WSL); WSLg's BMP fails to convert (anthropics/claude-code#61609) | path |
+  | Codex | attaches a single image path, shlex-unquoted, Windows paths mapped in WSL (codex-rs/tui `paste_input.rs` `copy_pasted_image_path`, `clipboard_paste.rs` `normalize_pasted_path`) | arboard, PowerShell fallback in WSL (`clipboard_paste.rs`) | path |
+  | omp | attaches pasted image paths, quoted or backslash-escaped (#3506; `custom-editor.ts` `extractImagePastePathsFromText`) | `Ctrl+V` (+ `Alt+V` on Windows), PowerShell in WSL | path |
+  | Pi | inserts the path itself: its `Ctrl+V` saves the image and pastes the path, which the model reads with `read` (earendil-works/pi#11215, `clipboard-image.ts`) | wl-paste/xclip, PowerShell in WSL | path |
+  | a shell, anything else | a usable argument | — | path |
+
+  Without `terminal.put_file` on the core every row falls back to the program's own key (`^V`).
+
 ## Scope review (user, 2026-12-14)
 
 The user reviewed every feature the planners added (`docs/research/_scope-audit.md`).

@@ -142,6 +142,7 @@ impl RootView {
             lists,
             usage: None,
             zoom_pill: None,
+            image_paste: Default::default(),
         }
     }
 
@@ -415,6 +416,7 @@ impl RootView {
                 self.apply(incoming.env, update, window, cx);
             }
         }
+        self.refresh_paste_targets();
         self.flush_deferred_toasts(window.is_window_active(), cx);
         cx.notify();
     }
@@ -580,6 +582,7 @@ impl RootView {
             }
             Update::Skill { call, result } => self.skills_answer(env, call, result, cx),
             Update::Failed(message) => eprintln!("zookeepr-app: {message}"),
+            Update::FilePut { terminal, result } => self.file_put(&terminal, result, cx),
             // OS notifications (M3.U9); the attention badges follow the status records instead.
             update @ (Update::Notify(_) | Update::Attention(_)) => {
                 let focused = window.is_window_active();

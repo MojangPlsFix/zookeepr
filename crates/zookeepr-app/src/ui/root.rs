@@ -80,6 +80,7 @@ mod flows;
 mod keys;
 mod layout;
 mod overlays;
+mod paste;
 mod render;
 mod session;
 /// The Agent skills page (M3.U12).
@@ -462,6 +463,8 @@ pub struct RootView {
     usage: Option<usage::OpenUsage>,
     /// The terminal zoom pill while it shows.
     zoom_pill: Option<zoom::ZoomPill>,
+    /// The image paste in flight.
+    image_paste: paste::ImagePaste,
 }
 
 impl RootView {

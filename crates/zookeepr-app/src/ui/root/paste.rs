@@ -1,0 +1,149 @@
+//! The root's side of paste (`vm/paste.rs` decides): each terminal's paste target from its environment and tab,
+//! the image paste (PNG off the UI thread, `terminal.put_file` to the terminal's core, "Sending image…" after a
+//! second, the path pasted back), the refusal notices, and the multi-line paste confirmation.
+
+use std::collections::HashMap;
+use std::time::Duration;
+
+use gpui::{AppContext as _, Context, Task, Window};
+use zookeepr_proto::terminal::PUT_FILE_MAX;
+
+use super::{RootView, Session};
+use crate::ui::terminal_view::{ClipImage, TerminalEvent};
+use crate::vm::paste::{self, PasteTarget};
+use crate::vm::remove::{Notice, NoticeKind};
+
+/// The notice an image paste shows while its put takes longer than [`SENDING_AFTER`].
+pub(super) const SENDING: &str = "Sending image…";
+/// How long an image paste runs before [`SENDING`] shows (Herdr's toast delay).
+const SENDING_AFTER: Duration = Duration::from_secs(1);
+
+/// The image paste in flight: its tab, and the timer that shows [`SENDING`].
+#[derive(Default)]
+pub(super) struct ImagePaste {
+    tab: Option<String>,
+    _timer: Option<Task<()>>,
+}
+
+/// Every listed terminal's paste target ([`PasteTarget::new`] over its core's `welcome` and the tab's harness).
+fn targets(s: &Session) -> HashMap<String, PasteTarget> {
+    let mut out = HashMap::new();
+    for conn in &s.envs {
+        let welcome = conn.welcome.as_ref();
+        let shell = welcome.map_or("", |w| w.env.shell.as_str());
+        let root = welcome.and_then(|w| w.env.automount_root.as_deref());
+        let takes_files = conn.takes_files();
+        for t in &conn.terminals {
+            let app = t.status.as_ref().and_then(|s| s.status.app.as_deref());
+            let harness = paste::harness_of(t.harness.as_deref(), app);
+            let target = PasteTarget::new(&t.env, shell, cfg!(windows), root, harness, takes_files);
+            out.insert(t.id.as_str().to_owned(), target);
+        }
+    }
+    out
+}
+
+impl RootView {
+    /// The views' paste targets follow the cores' lists (called after each batch of link items).
+    pub(super) fn refresh_paste_targets(&self) {
+        if let Some(s) = &self.session {
+            s.mirrors.set_targets(targets(s));
+        }
+    }
+
+    fn paste_notice(&mut self, kind: NoticeKind, text: String, cx: &mut Context<Self>) {
+        self.notice = Some(Notice::new(kind, text));
+        cx.notify();
+    }
+
+    /// A paste event of tab `tab`'s view.
+    pub(super) fn terminal_event(
+        &mut self,
+        tab: &str,
+        event: &TerminalEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            TerminalEvent::Zoom(steps) => self.zoom_terminal_by(*steps, cx),
+            TerminalEvent::PasteRefused(text) => {
+                self.open_dialog(paste::confirm_dialog(tab, text.clone()), window, cx);
+            }
+            TerminalEvent::PasteNotice(text) => self.paste_notice(NoticeKind::Error, text.clone(), cx),
+            TerminalEvent::PasteImage(image) => self.put_image(tab, image.clone(), cx),
+        }
+    }
+
+    /// Makes the PNG and its base64 off the UI thread, then sends `terminal.put_file` to the tab's core.
+    fn put_image(&mut self, tab: &str, image: ClipImage, cx: &mut Context<Self>) {
+        let tab = tab.to_owned();
+        self.image_paste.tab = Some(tab.clone());
+        let encode = cx.background_spawn(async move {
+            paste::png_bytes(image.format, image.bytes, PUT_FILE_MAX).map(|png| zookeepr_proto::base64::encode(&png))
+        });
+        let timer = cx.spawn(async move |this, cx| {
+            let data = encode.await;
+            let sent = this.update(cx, |root, cx| root.send_image(&tab, data, cx));
+            if !matches!(sent, Ok(true)) {
+                return;
+            }
+            cx.background_executor().timer(SENDING_AFTER).await;
+            let _ = this.update(cx, |root, cx| {
+                if root.image_paste.tab.as_deref() == Some(tab.as_str()) {
+                    root.paste_notice(NoticeKind::Progress, SENDING.to_owned(), cx);
+                }
+            });
+        });
+        self.image_paste._timer = Some(timer);
+    }
+
+    /// Sends the encoded image of `tab` (or shows why not); true when the put went out.
+    fn send_image(&mut self, tab: &str, data: Result<String, paste::ImageError>, cx: &mut Context<Self>) -> bool {
+        if self.image_paste.tab.as_deref() != Some(tab) {
+            return false;
+        }
+        let data = match data {
+            Ok(data) => data,
+            Err(err) => {
+                self.image_paste.tab = None;
+                self.paste_notice(NoticeKind::Error, err.to_string(), cx);
+                return false;
+            }
+        };
+        let sent = self.session.as_mut().is_some_and(|s| {
+            s.envs
+                .iter_mut()
+                .find(|conn| conn.terminals.iter().any(|t| t.id.as_str() == tab))
+                .is_some_and(|conn| conn.put_file(tab, paste::IMAGE_NAME, data))
+        });
+        if !sent {
+            self.image_paste.tab = None;
+            let text = "Can't paste the image: the terminal's core is not connected.".to_owned();
+            self.paste_notice(NoticeKind::Error, text, cx);
+        }
+        sent
+    }
+
+    /// The core answered tab `terminal`'s image paste: its path is pasted, or the notice says why not.
+    pub(super) fn file_put(&mut self, terminal: &str, result: Result<String, String>, cx: &mut Context<Self>) {
+        if self.image_paste.tab.as_deref() == Some(terminal) {
+            self.image_paste = ImagePaste::default();
+        }
+        if self
+            .notice
+            .as_ref()
+            .is_some_and(|n| n.kind == NoticeKind::Progress && n.text == SENDING)
+        {
+            self.notice = None;
+        }
+        match result {
+            Ok(path) => {
+                if let Some(view) = self.session.as_ref().and_then(|s| s.mirrors.view(terminal)) {
+                    view.update(cx, |v, cx| v.paste_image_path(&path, cx));
+                }
+            }
+            Err(err) => self.paste_notice(NoticeKind::Error, format!("Can't paste the image: {err}"), cx),
+        }
+        cx.notify();
+    }
+}

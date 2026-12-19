@@ -8,10 +8,7 @@
 //! Option handling, win32 Enter/Escape records or links; keys route through the zookeepr keymap (D29); a fitted icon
 //! keeps a 1-device-pixel inset inside its cells (docs/spikes/b-gpui.md §9.5 `icon_ink_inside_cells`).
 
-use std::{
-    path::Path,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 use zookeepr_vt::{
     CellWidth, Mode,
@@ -52,9 +49,10 @@ pub enum KeyRoute<'a> {
     App(&'static str),
     /// `edit.copy`: the selection to the clipboard.
     Copy,
-    /// `edit.paste`: the clipboard into the terminal ([`clipboard_text`]). When the clipboard holds no text, the
-    /// key press goes to the program instead, so an agent that reads images from the clipboard on its own paste key
-    /// gets it (Claude Code and Codex on `Ctrl+V`); `None` for the `Shift+Insert` alias, which then sends nothing.
+    /// `edit.paste`: the clipboard into the terminal ([`crate::vm::paste::clip`]). When it holds nothing pasteable
+    /// (or only an image the terminal's core cannot take), the key press goes to the program instead, so an agent
+    /// that reads the clipboard on its own paste key gets it; `None` for the `Shift+Insert` alias, which then sends
+    /// nothing.
     Paste(Option<KeyPress<'a>>),
     /// Encoded and written to the PTY.
     Pty(KeyPress<'a>),
@@ -82,30 +80,6 @@ pub fn route_key<'a>(keymap: &Keymap, chord: Option<Chord>, stroke: Stroke<'a>) 
         Some((action, _)) => KeyRoute::App(action),
         None => key_press(stroke).map_or(KeyRoute::Ignore, KeyRoute::Pty),
     }
-}
-
-/// What a paste chord pastes from a clipboard whose text entries are `texts` and whose copied files are `files`
-/// (user decision 2026-12-18): the text; without text, the files' paths, as Windows Terminal pastes a copied file,
-/// separated by spaces and each in double quotes when it holds a space. `None` when the clipboard holds neither (an
-/// image only, or nothing): the chord then goes to the program as its own key ([`KeyRoute::Paste`]).
-pub fn clipboard_text<'a>(
-    texts: impl IntoIterator<Item = &'a str>,
-    files: impl IntoIterator<Item = &'a Path>,
-) -> Option<String> {
-    let text: String = texts.into_iter().collect();
-    if !text.is_empty() {
-        return Some(text);
-    }
-    let mut paths = String::new();
-    for file in files {
-        let file = file.to_string_lossy();
-        if !paths.is_empty() {
-            paths.push(' ');
-        }
-        let quote = if file.contains(' ') { "\"" } else { "" };
-        paths.extend([quote, &file, quote]);
-    }
-    (!paths.is_empty()).then_some(paths)
 }
 
 /// The action an Insert chord stands for: `Shift+Insert` is `edit.paste` and `Ctrl+Insert` is `edit.copy`, while
@@ -450,19 +424,22 @@ pub enum PressRoute {
     Program,
     /// Starts a selection.
     Select,
-    /// Nothing: right and middle clicks neither copy nor paste (D29 scope review).
+    /// A middle click pastes (the primary selection on Linux, else the clipboard; DECISIONS 2026-12-19).
+    Paste,
+    /// Nothing: a right click neither copies nor pastes (D29 scope review).
     Ignore,
 }
 
 /// A program that tracks the mouse gets every press unless Shift is held; Shift (or no tracking) keeps the left
-/// button for selecting.
+/// button for selecting and the middle one for pasting.
 pub fn press_route(tracking: bool, shift: bool, button: Button) -> PressRoute {
     if tracking && !shift {
-        PressRoute::Program
-    } else if button == Button::Left {
-        PressRoute::Select
-    } else {
-        PressRoute::Ignore
+        return PressRoute::Program;
+    }
+    match button {
+        Button::Left => PressRoute::Select,
+        Button::Middle => PressRoute::Paste,
+        Button::Right => PressRoute::Ignore,
     }
 }
 

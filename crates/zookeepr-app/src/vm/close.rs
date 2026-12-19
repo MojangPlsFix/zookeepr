@@ -53,6 +53,8 @@ pub enum Action {
     RemoveProject { id: String, name: String },
     /// `worktree.hide`: "Remove from list" (user 2026-12-15).
     HideWorktree(crate::vm::remove::HideWorktree),
+    /// A multi-line paste into a program without bracketed paste, sent once confirmed (`vm/paste.rs`).
+    Paste { terminal: String, text: String },
 }
 
 /// A second destructive action between `Cancel` and the red button (`Remove from list` beside `Delete worktree`).
@@ -97,7 +99,7 @@ impl Dialog {
     /// Cancel.
     pub fn subject(&self) -> Subject<'_> {
         match &self.action {
-            Action::CloseTab { id } => Subject::Tab(id),
+            Action::CloseTab { id } | Action::Paste { terminal: id, .. } => Subject::Tab(id),
             Action::RemoveWorktree(r) => Subject::Worktree(&r.id),
             Action::HideWorktree(h) => Subject::Worktree(&h.id),
             Action::RemoveProject { id, .. } => Subject::Project(id),
