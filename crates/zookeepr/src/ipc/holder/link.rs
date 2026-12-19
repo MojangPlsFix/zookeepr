@@ -52,8 +52,8 @@ pub trait Events: Send + Sync {
 /// What a terminal's delivery thread gets.
 enum Msg {
     Output(Vec<u8>),
-    /// The program ended; `lost`: with its holder (nothing to release).
-    Exited(Exit, bool),
+    /// The program ended. `Some` when lost with its holder (nothing to release): dropped once the session heard it.
+    Exited(Exit, Option<Sender<()>>),
     /// Everything before this was delivered.
     Barrier(Sender<()>),
 }
@@ -306,7 +306,7 @@ impl Holders {
                 let exit = t.exit.map(exit_of);
                 if let Some(exit) = exit {
                     // Delivered after the adoption's replay.
-                    let _ = tx.try_send(Msg::Exited(exit, false));
+                    let _ = tx.try_send(Msg::Exited(exit, None));
                 }
                 slots.insert(
                     t.id,
@@ -493,9 +493,16 @@ fn read(link: &Link, mut stream: Stream, events: &OnceLock<Arc<dyn Events>>) {
         code: None,
         signal: None,
     };
+    let (heard, ended) = mpsc::channel::<()>();
     for slot in slots {
-        let _ = slot.tx.send(Msg::Exited(lost, true));
+        let _ = slot
+            .tx
+            .send(Msg::Exited(lost, (!slot.unclaimed).then(|| heard.clone())));
     }
+    drop(heard);
+    // Every session ends before the resume plans it: a session still live is not launched again (it would stay
+    // pending). Each delivery thread drops its sender once its session heard the end.
+    let _ = ended.recv_timeout(BARRIER_WAIT);
     if let Some(events) = events {
         events.resume();
     }
@@ -512,7 +519,7 @@ fn on_frame(link: &Link, frame: Frame) {
         proto::EXITED => {
             let slot = lock(&link.slots).remove(&frame.id);
             if let (Some(slot), Ok(exit)) = (slot, frame.parse::<ExitMsg>()) {
-                let _ = slot.tx.send(Msg::Exited(exit_of(exit), false));
+                let _ = slot.tx.send(Msg::Exited(exit_of(exit), None));
             }
         }
         proto::SPAWNED | proto::SPAWN_FAILED => {
@@ -664,7 +671,7 @@ impl Remote {
                         done.store(true, Ordering::Release);
                         lock(&delivering.acks).remove(&id);
                         exited(exit);
-                        if !lost && !delivering.leaving() {
+                        if lost.is_none() && !delivering.leaving() {
                             let _ = delivering.send(&proto::frame(proto::RELEASE, id, &[]));
                         }
                         return;
@@ -731,3 +738,7 @@ impl Drop for Remote {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "link_tests.rs"]
+mod tests;
