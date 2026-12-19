@@ -1763,10 +1763,42 @@ async fn await_idle_sleep_prevention(
     }
 }
 
+// zookeepr patch: the `text/uri-list` of a clipboard offer as its files (a file manager's copy). Comment lines,
+// blank lines and URIs that name no local file are skipped; `None` when no file is left.
+pub(crate) fn clipboard_files(uri_list: &[u8]) -> Option<ClipboardItem> {
+    let paths: smallvec::SmallVec<[PathBuf; 2]> = String::from_utf8_lossy(uri_list)
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .filter_map(|line| url::Url::parse(line).ok()?.to_file_path().ok())
+        .collect();
+    (!paths.is_empty()).then(|| ClipboardItem {
+        entries: vec![gpui::ClipboardEntry::ExternalPaths(gpui::ExternalPaths(paths))],
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use gpui::{Point, px};
+
+    // zookeepr patch: a file manager's `text/uri-list` (CRLF lines, a comment, a remote URI) becomes its files.
+    #[test]
+    fn clipboard_uri_lists_become_files() {
+        let item = clipboard_files(
+            b"# copied\r\nfile:///home/u/a%20b.png\r\nhttps://example.com/x\r\nfile://localhost/tmp/c\r\n",
+        )
+        .expect("files");
+        let [gpui::ClipboardEntry::ExternalPaths(paths)] = item.entries.as_slice() else {
+            panic!("{item:?}");
+        };
+        assert_eq!(
+            paths.paths(),
+            [PathBuf::from("/home/u/a b.png"), PathBuf::from("/tmp/c")]
+        );
+        assert!(clipboard_files(b"https://example.com/x\r\n# only\r\n").is_none());
+        assert!(clipboard_files(b"").is_none());
+    }
 
     #[test]
     fn power_mode_callbacks_can_reenter_and_replace_themselves() -> anyhow::Result<()> {

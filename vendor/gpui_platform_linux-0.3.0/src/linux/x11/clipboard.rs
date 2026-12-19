@@ -56,6 +56,8 @@ type Result<T, E = Error> = std::result::Result<T, E>;
 static CLIPBOARD: Mutex<Option<GlobalClipboard>> = parking_lot::const_mutex(None);
 
 x11rb::atom_manager! {
+    // zookeepr patch: zeroed atoms for the read-order test.
+    #[cfg_attr(test, derive(Default))]
     pub Atoms: AtomCookies {
         CLIPBOARD,
         PRIMARY,
@@ -79,7 +81,8 @@ x11rb::atom_manager! {
         TEXT_MIME_UNKNOWN: b"text/plain",
 
         // HTML: b"text/html",
-        // URI_LIST: b"text/uri-list",
+        // zookeepr patch: a file manager's copy, read as files.
+        URI_LIST: b"text/uri-list",
 
         PNG__MIME: ImageFormat::mime_type(ImageFormat::Png ).as_bytes(),
         JPEG_MIME: ImageFormat::mime_type(ImageFormat::Jpeg).as_bytes(),
@@ -312,9 +315,8 @@ impl Inner {
                 Ok(ClipboardData { bytes, format }) => {
                     if format == self.atoms.ATOM {
                         let available_formats = Self::parse_formats(&bytes);
-                        formats
-                            .iter()
-                            .find(|format| available_formats.contains(format))
+                        // zookeepr patch: the choice is `first_offered`, unit-tested.
+                        first_offered(formats, &available_formats)
                     } else {
                         log::trace!(
                             "Unexpected clipboard TARGETS format {}",
@@ -1029,20 +1031,8 @@ impl Clipboard {
             .map(|format| (self.image_format_atom(format), format))
             .collect::<Vec<_>>();
 
-        let text_format_atoms: &[Atom] = &[
-            self.inner.atoms.UTF8_STRING,
-            self.inner.atoms.UTF8_MIME_0,
-            self.inner.atoms.UTF8_MIME_1,
-            self.inner.atoms.STRING,
-            self.inner.atoms.TEXT,
-            self.inner.atoms.TEXT_MIME_UNKNOWN,
-        ];
-
-        // image formats first, as they are more specific, and read will return the first
-        // format that the contents can be converted to
-        let mut format_atoms = Vec::with_capacity(image_entries.len() + text_format_atoms.len());
-        format_atoms.extend(image_entries.iter().map(|(atom, _)| *atom));
-        format_atoms.extend_from_slice(text_format_atoms);
+        // zookeepr patch: text, then files, then images (`read_order`), not images first.
+        let format_atoms = read_order(&self.inner.atoms, &image_entries);
 
         let result = self.inner.read(&format_atoms, selection)?;
 
@@ -1061,6 +1051,12 @@ impl Clipboard {
                     bytes,
                 }));
             }
+        }
+
+        // zookeepr patch: a file list becomes the files it names.
+        if result.format == self.inner.atoms.URI_LIST {
+            return crate::linux::platform::clipboard_files(&result.bytes)
+                .ok_or(Error::ContentNotAvailable);
         }
 
         let text = if result.format == self.inner.atoms.STRING {
@@ -1163,6 +1159,54 @@ fn shut_down(inner: Arc<Inner>, global_cb: GlobalClipboard) {
         } else {
             log::error!("The clipboard server thread panicked.");
         }
+    }
+}
+
+// zookeepr patch: the formats a clipboard read asks for, best first: text, then a file list (a file manager's copy),
+// then the images. Read takes the first one the owner offers, so text wins over an image offered beside it.
+fn read_order(atoms: &Atoms, images: &[(Atom, ImageFormat)]) -> Vec<Atom> {
+    let mut order = vec![
+        atoms.UTF8_STRING,
+        atoms.UTF8_MIME_0,
+        atoms.UTF8_MIME_1,
+        atoms.STRING,
+        atoms.TEXT,
+        atoms.TEXT_MIME_UNKNOWN,
+        atoms.URI_LIST,
+    ];
+    order.extend(images.iter().map(|(atom, _)| *atom));
+    order
+}
+
+// zookeepr patch: the first of `formats` the owner's TARGETS offer.
+fn first_offered<'a>(formats: &'a [Atom], available: &[Atom]) -> Option<&'a Atom> {
+    formats.iter().find(|format| available.contains(format))
+}
+
+// zookeepr patch: the read order against TARGETS shaped like real owners' offers.
+#[cfg(test)]
+mod read_order_tests {
+    use super::*;
+
+    #[test]
+    fn text_beats_files_beats_images() {
+        let atoms = Atoms {
+            UTF8_STRING: 1,
+            TEXT_MIME_UNKNOWN: 2,
+            URI_LIST: 3,
+            PNG__MIME: 4,
+            ..Atoms::default()
+        };
+        let images = [(atoms.PNG__MIME, ImageFormat::Png)];
+        let order = read_order(&atoms, &images);
+        let pick = |offered: &[Atom]| first_offered(&order, offered).copied();
+        // A browser's copied image with its alt text, a file manager's copy, a screenshot tool's image.
+        assert_eq!(pick(&[atoms.PNG__MIME, atoms.UTF8_STRING]), Some(atoms.UTF8_STRING));
+        assert_eq!(pick(&[atoms.PNG__MIME, atoms.TEXT_MIME_UNKNOWN]), Some(atoms.TEXT_MIME_UNKNOWN));
+        assert_eq!(pick(&[atoms.PNG__MIME, atoms.URI_LIST]), Some(atoms.URI_LIST));
+        assert_eq!(pick(&[atoms.URI_LIST, atoms.UTF8_STRING]), Some(atoms.UTF8_STRING));
+        assert_eq!(pick(&[atoms.PNG__MIME]), Some(atoms.PNG__MIME));
+        assert_eq!(pick(&[99]), None);
     }
 }
 
