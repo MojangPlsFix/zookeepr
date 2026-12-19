@@ -308,12 +308,14 @@ fn sigterm_is_resumable_shutdown() {
 
 /// AC-CORE-19 in the window between the socket answering and the server's stop taking SIGTERM (the hold point
 /// `serve.signals` keeps it open): the TERM is kept and drains the daemon once it can, the same planned, resumable
-/// shutdown, never the default action that kills it.
+/// shutdown, never the default action that kills it. The seeded shell's resume launch is held too: no holder runs
+/// it when the TERM lands, so its record ends `lost`.
 #[cfg(feature = "test-hooks")]
 #[test]
 fn sigterm_while_the_daemon_comes_up_is_resumable_shutdown() {
     let mut home = Home::new();
-    home.extra_env.push(("ZOOKEEPR_TEST_HOLD", "serve.signals".to_owned()));
+    home.extra_env
+        .push(("ZOOKEEPR_TEST_HOLD", "serve.signals,resume.spawn".to_owned()));
     home.seed_workspace(&[json!({"type":"running"}), json!({"type":"exited","code":3})]);
     let mut daemon = home.serve();
     let start = Instant::now();
