@@ -1,7 +1,7 @@
 //! A terminal's sink (the registry's `Report`): what the session reports becomes record updates and events.
 
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use zookeepr_proto::ids::TerminalId;
@@ -9,11 +9,10 @@ use zookeepr_proto::model::{AgentStatus, TermState};
 use zookeepr_proto::msg::{EventBody, InputRejected, TerminalInfo, TerminalKind};
 use zookeepr_proto::notify::Attention;
 
-use super::super::session::{Handle, Mark, Sink, VtEvent};
+use super::super::session::{Mark, Sink, VtEvent};
 use super::super::{Facts, Host, Records, Watch};
 use super::{Info, lock, record, upsert};
 use crate::agent::harness::Harness;
-use crate::agent::typed;
 use crate::pty::Exit;
 use crate::resume;
 use crate::status::{self, Event, attention};
@@ -29,8 +28,6 @@ pub(super) struct Report {
     pub(super) facts: Facts,
     /// The auto-resume engine, if connected.
     pub(super) watch: Option<Arc<dyn Watch>>,
-    /// Its session, once it started.
-    pub(super) handle: OnceLock<Handle>,
 }
 
 impl Report {
@@ -47,8 +44,8 @@ impl Report {
     /// and an attention it raises (M3.A11) goes to the attached app after the `status` event. Every known harness
     /// reports `done` (`research/agents.md` §Orca matrix). A shell tab's harness is the one its latest root
     /// report's `app` names (a hand-typed agent, AC-AGENT-21); its record's kind stays a shell's, and its record
-    /// keeps the agent's session while it runs (D41): read on a report that changed something, cleared once the
-    /// prompt returns. A resumed shell's first prompt types its agent's resume line instead, and ends nothing.
+    /// keeps the agent's session its hook reported ([`super::Terminals::typed_report`], D41) until the prompt
+    /// returns (OSC 133 A): the agent ended while the daemon watched.
     fn status(&self, terminal: &TerminalId, event: Event<'_>) {
         let now = self.host.wall_ms();
         let mut info = lock(&self.info);
@@ -71,25 +68,11 @@ impl Report {
         if info.kind != TerminalKind::Shell {
             return;
         }
-        if event == Event::PromptStart && info.run.is_some() {
-            info.run_ready = true;
-            self.type_run(&mut info);
-            return;
-        }
         let harness = shell_harness(event, info.status.app.as_deref(), info.harness.as_deref());
-        let agent = harness.as_deref().and_then(Harness::from_key);
-        let read = match (event, agent) {
-            (Event::Report(_), Some(agent)) if applied.changed || harness != info.harness => self.typed_session(agent),
-            _ => None,
-        };
-        let typed = typed::after(info.typed.as_ref(), agent, read);
-        if typed != info.typed {
-            match self
-                .records
-                .update(terminal, &mut |rec| rec.typed_agent.clone_from(&typed))
-            {
-                Ok(()) => info.typed = typed,
-                Err(err) => tracing::warn!(%terminal, error = %err.message, "cannot record the hand-typed agent"),
+        if event == Event::PromptStart && info.typed.is_some() {
+            match self.records.update(terminal, &mut |rec| rec.typed_agent = None) {
+                Ok(()) => info.typed = None,
+                Err(err) => tracing::warn!(%terminal, error = %err.message, "cannot forget the hand-typed agent"),
             }
         }
         if harness != info.harness {

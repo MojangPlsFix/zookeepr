@@ -91,6 +91,27 @@ fn argv_is_allowlisted() {
 }
 
 #[test]
+fn an_isolated_daemon_keeps_what_its_caller_allowed() {
+    let mut l = layout(Platform::Linux, Some("/h"));
+    l.real_home = true;
+    let env = daemon_env(&l, &Env::new(), &[]);
+    assert_eq!(env[1], ("ZOOKEEPR_ALLOW_REAL_HOME".to_owned(), "1".to_owned()));
+    assert!(!env.iter().any(|(k, _)| k == "ZOOKEEPR_ALLOW_NETWORK"));
+    l.network = true;
+    let env = daemon_env(&l, &Env::new(), &[]);
+    assert_eq!(env[2], ("ZOOKEEPR_ALLOW_NETWORK".to_owned(), "1".to_owned()));
+    // Outside isolation the real home is the instance's anyway: no flag.
+    let mut real = layout(Platform::Linux, None);
+    real.real_home = true;
+    real.network = true;
+    assert!(
+        !daemon_env(&real, &Env::new(), &[])
+            .iter()
+            .any(|(k, _)| k.contains("ALLOW"))
+    );
+}
+
+#[test]
 fn daemon_env_variants() {
     // No isolated home: no ZOOKEEPR_HOME; missing session facts are skipped, never empty.
     let l = layout(Platform::Linux, None);

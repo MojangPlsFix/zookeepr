@@ -215,7 +215,7 @@ impl Deploy {
             .iter()
             .cloned()
             .chain(
-                deploy::bridge_args(&outcome.root, &outcome.key, self.isolated)
+                deploy::bridge_args(&outcome.root, &outcome.key, self.isolated, &allowed_flags())
                     .into_iter()
                     .map(OsString::from),
             )
@@ -342,6 +342,14 @@ pub fn run(mut cmd: Command, input: Option<impl Read + Send + 'static>, timeout:
         stdout,
         stderr,
     })
+}
+
+/// The [`deploy::FORWARDED_FLAGS`] this app runs with set to `1`.
+fn allowed_flags() -> Vec<&'static str> {
+    deploy::FORWARDED_FLAGS
+        .into_iter()
+        .filter(|flag| std::env::var(flag).is_ok_and(|value| value == zookeepr_proto::layout::ALLOW_VALUE))
+        .collect()
 }
 
 #[cfg(test)]

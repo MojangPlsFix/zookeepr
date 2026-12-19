@@ -20,6 +20,25 @@ fn marker_output_ignores_motd_junk() {
 #[test]
 fn path_script_contains_marker() {
     assert!(probe::path_script().contains(MARKER));
+    assert!(probe::path_script().contains(probe::VARS_MARKER));
+}
+
+#[test]
+fn vars_are_read_between_their_markers() {
+    let m = probe::VARS_MARKER;
+    let out = format!(
+        "motd{MARKER}/bin{MARKER}{m}CLAUDE_CONFIG_DIR=/c\u{1f}CODEX_HOME=\u{1f}OTHER=x\u{1f}junk\u{1f}{m}PI_CONFIG_DIR=late"
+    );
+    assert_eq!(
+        probe::parse_vars(&out),
+        [("CLAUDE_CONFIG_DIR".to_owned(), "/c".to_owned())]
+    );
+    assert!(probe::parse_vars("no markers").is_empty());
+    let open = format!("{m}PI_CONFIG_DIR=.omp2\u{1f}");
+    assert_eq!(
+        probe::parse_vars(&open),
+        [("PI_CONFIG_DIR".to_owned(), ".omp2".to_owned())]
+    );
 }
 
 #[test]
@@ -56,17 +75,27 @@ fn login_path_parses_through_noisy_shell() {
     let dir = std::env::temp_dir().join(format!("zk-env-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let sh = dir.join("fakesh");
-    std::fs::write(&sh, "#!/bin/sh\necho motd\nshift; shift\neval \"$1\"\necho bye\n").unwrap();
+    let rc = "unset CLAUDE_CONFIG_DIR PI_CODING_AGENT_DIR PI_CONFIG_DIR\nexport CODEX_HOME='/x/co dex'\n";
+    std::fs::write(
+        &sh,
+        format!("#!/bin/sh\necho motd\n{rc}shift; shift\neval \"$1\"\necho bye\n"),
+    )
+    .unwrap();
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(&sh, std::fs::Permissions::from_mode(0o755)).unwrap();
     let queued = sys::login_shell(&sh, Duration::from_secs(5)).expect("queued");
-    let got = sys::login_path(queued);
-    assert!(got.is_some_and(|p| !p.is_empty()));
+    let out = sys::login_output(queued).expect("output");
+    assert!(probe::parse_marker_output(&out).is_some_and(|p| !p.is_empty()));
+    // The harness config dirs come from the same run (D41 session hooks); unset ones are absent.
+    assert_eq!(
+        probe::parse_vars(&out),
+        [("CODEX_HOME".to_owned(), "/x/co dex".to_owned())]
+    );
     let hang = dir.join("hangsh");
     std::fs::write(&hang, "#!/bin/sh\nsleep 5\n").unwrap();
     std::fs::set_permissions(&hang, std::fs::Permissions::from_mode(0o755)).unwrap();
     let queued = sys::login_shell(&hang, Duration::from_millis(100)).expect("queued");
-    assert_eq!(sys::login_path(queued), None);
+    assert_eq!(sys::login_output(queued), None);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

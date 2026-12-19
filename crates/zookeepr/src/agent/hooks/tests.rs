@@ -1,0 +1,218 @@
+use std::path::Path;
+
+use serde_json::json;
+
+use super::*;
+
+fn no_vars(_: &str) -> Option<String> {
+    None
+}
+
+#[test]
+fn an_isolated_instance_only_touches_its_own_provider_roots() {
+    let vars = |name: &str| Some(format!("/real/{name}"));
+    let roots = roots(Some(Path::new("/zk")), Path::new("/home/u"), &vars);
+    assert_eq!(
+        roots,
+        Roots {
+            claude: "/zk/providers/claude".into(),
+            codex: "/zk/providers/codex".into(),
+            omp: Some("/zk/providers/omp/agent/extensions".into()),
+            pi: "/zk/providers/pi/agent/extensions".into(),
+        }
+    );
+}
+
+#[test]
+fn the_real_roots_follow_the_login_environment_else_the_defaults() {
+    assert_eq!(
+        roots(None, Path::new("/home/u"), &no_vars),
+        Roots {
+            claude: "/home/u/.claude".into(),
+            codex: "/home/u/.codex".into(),
+            omp: Some("/home/u/.omp/agent/extensions".into()),
+            pi: "/home/u/.pi/agent/extensions".into(),
+        }
+    );
+    let vars = |name: &str| match name {
+        "CLAUDE_CONFIG_DIR" => Some("~/work/.claude".to_owned()),
+        "CODEX_HOME" => Some("/opt/codex".to_owned()),
+        "PI_CONFIG_DIR" => Some(".omp-dev".to_owned()),
+        "PI_CODING_AGENT_DIR" => Some(String::new()),
+        _ => None,
+    };
+    let custom = roots(None, Path::new("/home/u"), &vars);
+    assert_eq!(custom.claude, Path::new("/home/u/work/.claude"));
+    assert_eq!(custom.codex, Path::new("/opt/codex"));
+    assert_eq!(
+        custom.omp.as_deref(),
+        Some(Path::new("/home/u/.omp-dev/agent/extensions"))
+    );
+    // One agent dir for both: omp gets none, as the dir cannot tell the two apart.
+    let shared = |name: &str| (name == "PI_CODING_AGENT_DIR").then(|| "~".to_owned());
+    let shared = roots(None, Path::new("/home/u"), &shared);
+    assert_eq!((shared.omp, shared.pi), (None, "/home/u/extensions".into()));
+}
+
+#[test]
+fn hook_commands_use_the_terminals_own_zookeepr_and_stay_quiet_outside() {
+    assert_eq!(
+        command(Harness::Claude, Os::Unix),
+        r#"[ -z "$ZOOKEEPR_BIN_DIR" ] || "$ZOOKEEPR_BIN_DIR/zookeepr" agent report-session claude || true"#
+    );
+    assert_eq!(
+        command(Harness::Claude, Os::Windows),
+        "if ($env:ZOOKEEPR_BIN_DIR) { $input | & (Join-Path $env:ZOOKEEPR_BIN_DIR 'zookeepr.exe') agent \
+         report-session claude }"
+    );
+    let codex = command(Harness::Codex, Os::Windows);
+    assert!(
+        codex.starts_with("powershell -NoProfile -NonInteractive -EncodedCommand "),
+        "{codex}"
+    );
+    for harness in [Harness::Claude, Harness::Codex] {
+        for os in [Os::Unix, Os::Windows] {
+            assert!(is_ours(&command(harness, os)), "{harness:?} {os:?}");
+        }
+    }
+    for other in [
+        "echo hi",
+        "zookeepr status",
+        "agent report-session claude",
+        "powershell -EncodedCommand ZQBjAGgAbwA=",
+        "powershell -EncodedCommand !!",
+        // Encoded, naming the verb but not zookeepr.
+        "powershell -EncodedCommand eAAgAGEAZwBlAG4AdAAgAHIAZQBwAG8AcgB0AC0AcwBlAHMAcwBpAG8AbgA=",
+    ] {
+        assert!(!is_ours(other), "{other}");
+    }
+}
+
+#[test]
+fn the_group_runs_for_every_session_start() {
+    assert_eq!(
+        group(Harness::Claude, Os::Unix),
+        json!({"matcher": "^(startup|resume|clear|compact|fork)$", "hooks": [
+            {"type": "command", "command": command(Harness::Claude, Os::Unix), "timeout": 10}
+        ]})
+    );
+    assert_eq!(group(Harness::Claude, Os::Windows)["hooks"][0]["shell"], "powershell");
+    assert!(group(Harness::Codex, Os::Windows)["hooks"][0].get("shell").is_none());
+}
+
+/// A settings file with comments, a user hook beside ours and an unrelated setting.
+const USER: &str = r#"{
+  // my statusline
+  "statusLine": {"type": "command", "command": "~/bin/line"},
+  "hooks": {
+    "SessionStart": [
+      {"matcher": "startup", "hooks": [{"type": "command", "command": "~/bin/greet"}]}
+    ],
+    "Stop": [{"hooks": [{"type": "command", "command": "say done"}]}]
+  }
+}
+"#;
+
+fn claude() -> Value {
+    group(Harness::Claude, Os::Unix)
+}
+
+#[test]
+fn install_adds_one_group_and_keeps_the_users_file() {
+    let installed = install(Some(USER), &claude()).unwrap().unwrap();
+    assert!(installed.starts_with("{\n  // my statusline\n"), "{installed}");
+    assert!(installed.contains(r#"{"matcher": "startup", "hooks": [{"type": "command", "command": "~/bin/greet"}]}"#));
+    assert!(installed.contains(r#""Stop": [{"hooks": [{"type": "command", "command": "say done"}]}]"#));
+    let root = jsonc::parse(&installed).unwrap();
+    assert_eq!(ours(&root), [(1, 0)]);
+    // Idempotent: installing again changes nothing.
+    assert_eq!(install(Some(&installed), &claude()), Ok(None));
+    // Uninstall gives the user's file back.
+    assert_eq!(uninstall(&installed).unwrap().as_deref(), Some(USER));
+    assert_eq!(uninstall(USER), Ok(None));
+}
+
+#[test]
+fn install_creates_what_is_missing() {
+    let fresh = install(None, &claude()).unwrap().unwrap();
+    let value: Value = serde_json::from_str(&fresh).unwrap();
+    assert_eq!(value, json!({"hooks": {"SessionStart": [claude()]}}));
+    assert!(fresh.ends_with("}\n"));
+    assert_eq!(install(Some("  \n// nothing\n"), &claude()), Ok(Some(fresh)));
+    for (text, value) in [
+        (
+            "{\"model\": \"opus\"}",
+            json!({"model": "opus", "hooks": {"SessionStart": [claude()]}}),
+        ),
+        (
+            "{\"hooks\": {\"Stop\": []}}",
+            json!({"hooks": {"Stop": [], "SessionStart": [claude()]}}),
+        ),
+        (
+            "{\"hooks\": {\"SessionStart\": []}}",
+            json!({"hooks": {"SessionStart": [claude()]}}),
+        ),
+    ] {
+        let out = install(Some(text), &claude()).unwrap().unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&out).unwrap(), value, "{out}");
+        // Back to an equivalent of the start (empty containers ours made are gone).
+        let back = uninstall(&out).unwrap().unwrap();
+        assert!(!back.contains("report-session"), "{back}");
+    }
+    assert_eq!(uninstall("{\"model\": 1}"), Ok(None));
+    // Another event before ours: only `SessionStart` goes.
+    let text = json!({"hooks": {"Stop": [], "SessionStart": [claude()]}}).to_string();
+    let back: Value = serde_json::from_str(&uninstall(&text).unwrap().unwrap()).unwrap();
+    assert_eq!(back, json!({"hooks": {"Stop": []}}));
+    assert_eq!(uninstall(" "), Ok(None));
+}
+
+#[test]
+fn an_older_entry_of_ours_is_replaced_in_place_of_the_new_one() {
+    let old = json!({"matcher": "startup", "hooks": [
+        {"type": "command", "command": "/old/zookeepr agent report-session claude", "timeout": 5}
+    ]});
+    let text = serde_json::to_string_pretty(&json!({"hooks": {"SessionStart": [old, old]}})).unwrap();
+    let out = install(Some(&text), &claude()).unwrap().unwrap();
+    let value: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(value, json!({"hooks": {"SessionStart": [claude()]}}));
+}
+
+#[test]
+fn a_handler_of_ours_inside_a_users_group_leaves_the_users_handler() {
+    let text = json!({"hooks": {"SessionStart": [{"matcher": "", "hooks": [
+        {"type": "command", "command": "~/bin/greet"},
+        {"type": "command", "command": command(Harness::Claude, Os::Unix)}
+    ]}]}})
+    .to_string();
+    let out = uninstall(&text).unwrap().unwrap();
+    let value: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(
+        value,
+        json!({"hooks": {"SessionStart": [{"matcher": "", "hooks": [{"type": "command", "command": "~/bin/greet"}]}]}})
+    );
+}
+
+#[test]
+fn a_file_of_another_shape_is_left_alone() {
+    for text in ["[]", "{\"hooks\": []}", "{\"hooks\": {\"SessionStart\": {}}}", "{oops"] {
+        assert_eq!(install(Some(text), &claude()), Err(Malformed), "{text}");
+    }
+    assert_eq!(uninstall("{oops"), Err(Malformed));
+}
+
+#[test]
+fn the_notice_names_the_harnesses() {
+    assert_eq!(notice(&[]), None);
+    let (title, body) = notice(&[Harness::Claude]).unwrap();
+    assert_eq!(title, "Session hooks added");
+    assert!(
+        body.starts_with("zookeepr added a session hook to Claude Code so agents"),
+        "{body}"
+    );
+    assert!(body.contains("harness_hooks = false under [resume]"));
+    let (_, body) = notice(&[Harness::Claude, Harness::Codex, Harness::Omp, Harness::Pi]).unwrap();
+    assert!(body.contains("to Claude Code, Codex, omp and Pi so"), "{body}");
+    let (_, body) = notice(&[Harness::Codex, Harness::Pi]).unwrap();
+    assert!(body.contains("to Codex and Pi so"), "{body}");
+}

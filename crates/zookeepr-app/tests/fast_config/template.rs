@@ -94,6 +94,7 @@ fn defaults_match_plan_sketch() {
     assert!(c.environments.hidden.is_empty());
     assert!(c.resume.enabled);
     assert_eq!(c.resume.max_parallel_agents, 2);
+    assert!(c.resume.harness_hooks);
     assert_eq!(c.agents.codex_no_daemon, CodexNoDaemon::Auto);
     assert!(c.notify.os_toasts);
     assert!(!c.usage.show_remaining);

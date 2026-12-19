@@ -52,6 +52,15 @@ pub fn daemon_env(layout: &Layout, env: &Env, extra: &[(String, String)]) -> Vec
     let mut out = Vec::with_capacity(SESSION_KEYS.len() + WSL_KEYS.len() + 4 + extra.len());
     if let Some(home) = &layout.home {
         out.push(("ZOOKEEPR_HOME".to_owned(), path(home)));
+        // An isolated instance keeps what the caller allowed it (the dev launcher's real test install, D52).
+        for (flag, on) in [
+            ("ZOOKEEPR_ALLOW_REAL_HOME", layout.real_home),
+            ("ZOOKEEPR_ALLOW_NETWORK", layout.network),
+        ] {
+            if on {
+                out.push((flag.to_owned(), zookeepr_proto::layout::ALLOW_VALUE.to_owned()));
+            }
+        }
     }
     out.push(("ZOOKEEPR_STATE_DIR".to_owned(), path(&layout.state)));
     out.push(("ZOOKEEPR_SOCKET".to_owned(), path(&layout.socket)));

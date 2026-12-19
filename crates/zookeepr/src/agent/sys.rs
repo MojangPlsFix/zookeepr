@@ -128,11 +128,11 @@ impl Agents {
         harness::available(|h| self.find(h, &search).is_some())
     }
 
-    /// The resume argv a shell runs for `harness`'s hand-typed session `session` ([`launch::typed_resume`]), at
-    /// the program a typed command would find; `None` when the harness is not installed.
-    pub fn typed_resume(&self, harness: Harness, session: &str) -> Option<Vec<String>> {
+    /// The table resume `argv` of a hand-typed `harness` session ([`launch::typed_resume`]) at the program a typed
+    /// command would find; `None` when the harness is not installed.
+    pub fn typed_resume(&self, harness: Harness, argv: Vec<String>) -> Option<Vec<String>> {
         let target = self.find(harness, &self.search(true))?;
-        Some(launch::typed_resume(harness, session, &target))
+        Some(launch::typed_resume(argv, &target))
     }
 
     /// The launch of `req`, or why there is none (no terminal may be created then).

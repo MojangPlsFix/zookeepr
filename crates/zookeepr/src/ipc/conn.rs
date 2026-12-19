@@ -374,6 +374,7 @@ fn perform(
             }
             shared.git.view_changed(shared);
             shared.usage_view_changed();
+            shared.hooks.app_viewed();
             reply(queue, done(request))
         }
         Action::Activate { id: request, target } => {
@@ -441,6 +442,16 @@ fn perform(
             result(request, crate::skill::sys::perform(op))
         }),
         Action::Usage { id: request, op } => shared.usage_op(request, op, queue),
+        Action::SessionReport { id: request, report } => reply(
+            queue,
+            result(
+                request,
+                shared
+                    .terminals
+                    .typed_report(&report)
+                    .map(|()| Value::Object(Default::default())),
+            ),
+        ),
         Action::Close(reason) => {
             tracing::debug!(client = id, %reason, "closing client after a protocol error");
             false

@@ -31,6 +31,15 @@ fn main() -> ExitCode {
             let rest: Vec<String> = args[3..].iter().map(|a| a.to_string_lossy().into_owned()).collect();
             exit(zookeepr::usage::reporter_sys::run(&rest))
         }
+        // The harness session hooks and extensions (D41): hidden, silent, never autostarts a daemon.
+        Some([agent, report]) if agent == zookeepr::agent::report::NOUN && report == zookeepr::agent::report::VERB => {
+            let rest: Vec<String> = args[3..].iter().map(|a| a.to_string_lossy().into_owned()).collect();
+            exit(zookeepr::agent::report_sys::run(&rest))
+        }
+        // The resumed shell's helper (D41): runs its hand-typed agent's launch file.
+        _ if args.len() == 2 && args[1] == zookeepr::agent::relaunch::VERB => {
+            exit(zookeepr::agent::relaunch_sys::run())
+        }
         _ => exit(zookeepr::cli::run(args)),
     }
 }

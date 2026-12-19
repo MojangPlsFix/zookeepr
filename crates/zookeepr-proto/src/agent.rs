@@ -210,3 +210,27 @@ mod tests {
         assert_eq!(serde_json::to_value(PromptDelivery::None).unwrap(), json!("none"));
     }
 }
+
+/// `agent.report_session` [`SessionReport`] → `{}`: a harness's session hook or extension names the session of the
+/// agent the user typed into a shell tab (D41, User decisions 2026-12-19). Accepted only on a `reporter`
+/// connection.
+pub const AGENT_REPORT_SESSION: &str = "agent.report_session";
+
+/// `agent.report_session` params, as `zookeepr agent report-session` sends them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionReport {
+    /// The shell tab the agent runs in (its `ZOOKEEPR_TERMINAL_ID`).
+    pub terminal: TerminalId,
+    /// `claude`, `codex`, `omp` or `pi`.
+    pub harness: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    /// The session's transcript or session file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// How the session started (`startup`, `resume`, `clear`, `compact`, `fork`, …), as the harness says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    /// Increases with every report (the reporter's wall clock in ns): a lower one than the last accepted is stale.
+    pub seq: u64,
+}

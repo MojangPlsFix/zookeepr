@@ -181,7 +181,7 @@ fn fixture(recs: Vec<TerminalRec>, refuse: Option<ErrorBody>) -> Fixture {
         shell_dir: None,
         probe: None,
         persistence: zookeepr_proto::handshake::Persistence::Durable.into(),
-        claude_root: None,
+        resume: None,
     };
     let terms = Terminals::new(
         Arc::clone(&events) as Arc<dyn Host>,

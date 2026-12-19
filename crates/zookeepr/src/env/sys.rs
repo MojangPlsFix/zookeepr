@@ -44,13 +44,13 @@ pub fn login_shell(shell: &Path, timeout: Duration) -> Option<Pending> {
     Some(exec::submit(req))
 }
 
-/// The PATH the queued login shell printed; `None` when it failed, timed out or printed no marker.
-pub fn login_path(pending: Pending) -> Option<String> {
+/// What the queued login shell printed ([`probe::path_script`]); `None` when it failed or timed out.
+pub fn login_output(pending: Pending) -> Option<String> {
     let out = pending
         .wait()
         .inspect_err(|err| tracing::warn!(%err, "login-shell probe failed; terminals keep the daemon's PATH"))
         .ok()?;
-    probe::parse_marker_output(&out.stdout)
+    Some(out.stdout)
 }
 
 pub fn automount_root() -> String {

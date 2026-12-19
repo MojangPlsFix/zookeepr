@@ -34,9 +34,10 @@ use crate::core::settings::{self, Prefs, Push};
 use crate::core::timer::{self, Cmd, Inbox, Recv};
 use crate::env::Probe;
 use crate::term::registry::Terminals;
-use crate::term::{Facts, Host, Records, Watch};
+use crate::term::{Facts, Host, Records, Relaunch, Watch};
 
 mod git;
+mod hooks;
 mod model;
 mod usage;
 
@@ -170,19 +171,27 @@ pub(crate) struct Shared {
     pub(crate) resumer: Arc<Resumer>,
     /// The usage readings and their `usage.json` (M4.Q3, Q13).
     pub(crate) usage: Arc<Usage>,
+    /// The harness session hooks (D41).
+    pub(crate) hooks: hooks::Hooks,
 }
 
 /// The facts the terminals of a daemon described by `info` and serving `socket` need; `core` is `core serve`'s
-/// shell-integration dir and start-time probe. Only `core serve` reads hand-typed agents' session files, in its
-/// instance's Claude config dir.
+/// shell-integration dir and start-time probe. Only `core serve` brings hand-typed agents back inside their shells
+/// (D41): its launch files live in its instance's state dir, and the ones a previous daemon left are swept here,
+/// before anything resumes.
 fn term_facts(info: &DaemonInfo, socket: &Path, core: Option<(PathBuf, Arc<Probe>)>, hub: &Hub) -> Facts {
-    let claude_root = core
+    let exe = std::env::current_exe().ok();
+    let resume = core
         .as_ref()
         .and_then(|_| crate::layout::resolve_current().ok())
-        .map(|layout| layout.providers.claude);
+        .zip(exe.clone())
+        .map(|(layout, helper)| {
+            let dir = crate::agent::relaunch_sys::dir(&layout.state);
+            crate::agent::relaunch_sys::sweep(&dir);
+            Relaunch { dir, helper }
+        });
     let (shell_dir, probe) = core.unzip();
-    let bin_dir = std::env::current_exe()
-        .ok()
+    let bin_dir = exe
         .and_then(|exe| exe.parent().map(Path::to_path_buf))
         .unwrap_or_default();
     Facts {
@@ -193,7 +202,7 @@ fn term_facts(info: &DaemonInfo, socket: &Path, core: Option<(PathBuf, Arc<Probe
         shell_dir,
         probe,
         persistence: info.durability(hub.keeper_flag()),
-        claude_root,
+        resume,
     }
 }
 
@@ -207,6 +216,7 @@ impl Shared {
     ) -> Self {
         let hub = Arc::new(hub);
         let probe = terminals.as_ref().map(|(_, probe)| Arc::clone(probe));
+        let hooks = hooks::Hooks::new(Arc::clone(&hub), PathBuf::from(&config.info.env.home), probe.clone());
         let agents = Agents::new(probe, config.info.env.kind == zookeepr_proto::handshake::EnvKind::Wsl);
         let facts = term_facts(&config.info, &config.socket, terminals, &hub);
         let usage = Arc::new(usage::service(&facts.env, &hub, &clock));
@@ -240,6 +250,7 @@ impl Shared {
             agents,
             resumer,
             usage,
+            hooks,
         }
     }
 
@@ -250,6 +261,7 @@ impl Shared {
             return Ok(());
         }
         self.usage.switches(prefs.effective_settings().usage);
+        self.hooks.sync(prefs.effective_settings().resume.harness_hooks);
         match &self.core_file {
             Some(file) => file.update(|record| prefs.store(&mut record.rest)),
             None => Ok(()),
@@ -514,6 +526,7 @@ impl Server {
     /// pending work (`Lifecycle::pending`).
     pub fn resume_start(&self, safe_mode: bool) {
         self.shared.resumer.start(&self.shared, safe_mode);
+        self.shared.hooks.sync(self.shared.prefs_now().0.resume.harness_hooks);
     }
 
     /// A handle that requests a stop from another thread.

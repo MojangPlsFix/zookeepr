@@ -13,6 +13,10 @@ pub use unix::*;
 mod windows;
 #[cfg(windows)]
 pub use windows::*;
+#[cfg(windows)]
+mod windows_hand;
+#[cfg(windows)]
+pub use windows_hand::*;
 
 /// What exists at the socket path.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

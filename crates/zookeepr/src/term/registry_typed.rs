@@ -1,19 +1,21 @@
-//! A shell tab's hand-typed agent (D41, User decisions 2026-12-18), the registry's side: what a starting shell
-//! knows of it, its session read from the harness's own per-process record, and the resume line a resumed shell
-//! types at its first prompt. The decisions live in [`crate::agent::typed`].
+//! A shell tab's hand-typed agent (D41, User decisions 2026-12-19), the registry's side: the session its harness's
+//! hook or extension reports (`agent.report_session`), stored on the record at once, and the launch that brings it
+//! back inside a resumed shell ([`crate::agent::relaunch`]). The decisions live in [`crate::agent::typed`].
 
 use std::ffi::OsString;
+use std::path::Path;
 
+use zookeepr_proto::agent::SessionReport;
+use zookeepr_proto::error::{ErrorBody, ErrorCode};
+use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::{TermKind, TypedAgent};
+use zookeepr_proto::msg::TerminalKind;
 
-use super::super::control;
-use super::super::session::Handle;
-use super::super::spawn::{Os, Program};
-use super::report::Report;
-use super::{Info, Origin, lock};
-use crate::agent::harness::{Harness, SessionSource};
-use crate::agent::typed::{self, Syntax};
-use crate::env::shell_integration::{self, Kind};
+use super::super::Facts;
+use super::super::spawn::{Launch, Os, Program};
+use super::{Origin, Terminals, lock};
+use crate::agent::relaunch::{self, LaunchFile, Wrapped};
+use crate::agent::{relaunch_sys, typed};
 
 /// What a starting terminal knows of a hand-typed agent.
 pub(super) struct Start {
@@ -21,79 +23,127 @@ pub(super) struct Start {
     pub(super) harness: Option<String>,
     /// The agent its record holds (a resumed shell's).
     pub(super) typed: Option<TypedAgent>,
-    /// The resume line it types.
-    pub(super) run: Option<Vec<u8>>,
-    /// Whether the line may be typed at once: the shell sends no prompt marks to wait for.
-    pub(super) run_ready: bool,
 }
 
-/// The [`Start`] of a terminal from `origin`, recorded as `agent` when it is one, running `program` as `argv`
-/// (`integrated`: with the shell-integration scripts). A shell's line is quoted for its language and waits for its
-/// first prompt when it marks prompts (OSC 133 A).
+/// The shell a terminal starts: its launch (shell integration applied), its environment before shell integration
+/// changed it (kept only for a resume that brings an agent back) and after, and whether it is integrated.
+pub(super) struct Shell<'a> {
+    pub(super) launch: &'a mut Launch,
+    pub(super) plain_env: Option<Vec<(OsString, OsString)>>,
+    pub(super) env: &'a mut Vec<(OsString, OsString)>,
+    pub(super) integrated: bool,
+}
+
+/// The [`Start`] of terminal `id` from `origin` in `cwd`, recorded as `agent` when it is one, running `program`. A
+/// resumed shell whose hand-typed agent comes back gets its launch file and the argv that runs it ([`relaunch`]);
+/// when either fails, it starts as a plain shell.
 pub(super) fn start(
+    facts: &Facts,
     origin: &Origin,
     agent: Option<&TermKind>,
     program: Program<'_>,
-    argv: &[OsString],
-    integrated: bool,
+    shell: Shell<'_>,
+    (id, cwd): (&TerminalId, &Path),
 ) -> Start {
-    let shell: Option<Kind> = match program {
-        Program::Shell => argv
-            .first()
-            .and_then(|shell| shell_integration::kind_of(Os::HOST, shell)),
-        Program::Argv(_) => None,
-    };
     let (run, typed) = match (origin, program) {
         (Origin::Resume { run, rec, .. }, Program::Shell) => (run.as_ref(), rec.typed_agent.clone()),
         _ => (None, None),
     };
-    let harness = match (agent, run) {
+    let relaunched = run.zip(shell.plain_env).and_then(|((harness, argv), plain_env)| {
+        let wrapped = relaunch(
+            facts,
+            shell.launch,
+            plain_env,
+            shell.env,
+            shell.integrated,
+            (id, cwd),
+            argv,
+        )?;
+        shell.launch.argv = wrapped.argv;
+        *shell.env = wrapped.env;
+        Some(harness)
+    });
+    let harness = match (agent, relaunched) {
         (Some(TermKind::Agent { harness, .. }), _) => Some(harness.clone()),
-        (_, Some((resumed, _))) => Some(resumed.key().to_owned()),
+        (_, Some(resumed)) => Some(resumed.key().to_owned()),
         _ => None,
     };
-    Start {
-        harness,
-        typed,
-        run: run.map(|(_, argv)| typed::line(Syntax::of(shell, Os::HOST), argv).into_bytes()),
-        run_ready: !(integrated && shell.is_some_and(|kind| kind != Kind::Cmd)),
-    }
+    Start { harness, typed }
 }
 
-impl Report {
-    /// The session started as `handle`: a resume line that may already be typed is typed now.
-    pub(super) fn attached(&self, handle: Handle) {
-        // Set once, right after the spawn.
-        let _ = self.handle.set(handle);
-        let mut info = lock(&self.info);
-        if info.run_ready {
-            self.type_run(&mut info);
+/// Writes terminal `id`'s launch file for `argv` in `cwd` and wraps its shell around the helper; `None` (logged)
+/// when there is no launch dir (not `core serve`), the file cannot be written or the shell is unknown.
+fn relaunch(
+    facts: &Facts,
+    launch: &Launch,
+    plain_env: Vec<(OsString, OsString)>,
+    env: &[(OsString, OsString)],
+    integrated: bool,
+    (id, cwd): (&TerminalId, &Path),
+    argv: &[String],
+) -> Option<Wrapped> {
+    let resume = facts.resume.as_ref()?;
+    let file = LaunchFile {
+        argv: argv.to_vec(),
+        cwd: cwd.to_string_lossy().into_owned(),
+    };
+    let path = relaunch_sys::write(&resume.dir, id.as_str(), &file)
+        .inspect_err(
+            |err| tracing::warn!(terminal = %id, %err, "cannot write the launch file; the shell resumes alone"),
+        )
+        .ok()?;
+    let wrapped = relaunch::wrap(relaunch::Start {
+        os: Os::HOST,
+        launch: &launch.argv,
+        login: launch.login,
+        integrated,
+        plain_env,
+        env: env.to_vec(),
+        helper: &resume.helper.to_string_lossy(),
+        file: path.as_os_str(),
+    });
+    if wrapped.is_none() {
+        tracing::warn!(terminal = %id, "unknown shell; it resumes without its agent");
+        let _ = std::fs::remove_file(&path);
+    }
+    wrapped
+}
+
+impl Terminals {
+    /// `agent.report_session`: the session hook or extension of the agent typed into shell tab `report.terminal`
+    /// names its session. A valid report newer than the one held replaces the record's `typed_agent` (durably)
+    /// at once; a terminal that is not a running shell tab, or a report that does not validate, is refused.
+    pub fn typed_report(&self, report: &SessionReport) -> Result<(), ErrorBody> {
+        let new = typed::validate(report).map_err(|why| ErrorBody::bad_request(why.message()))?;
+        let entry = self.find(&report.terminal)?;
+        let mut info = lock(&entry.info);
+        if info.kind != TerminalKind::Shell || info.exit.is_some() || info.removed {
+            return Err(ErrorBody::new(
+                ErrorCode::NotRunning,
+                format!("terminal {} is not a running shell tab", report.terminal),
+            ));
         }
+        let kept = typed::accept(info.typed.as_ref(), new).map_err(|why| ErrorBody::bad_request(why.message()))?;
+        self.records
+            .update(&report.terminal, &mut |rec| rec.typed_agent = Some(kept.clone()))?;
+        info.typed = Some(kept);
+        Ok(())
     }
 
-    /// Types the pending resume line, Enter after it, once the session is there.
-    pub(super) fn type_run(&self, info: &mut Info) {
-        let Some(handle) = self.handle.get() else {
+    /// Terminal `id`'s resume outlived its early window: the hand-typed agent it brought back is no longer marked
+    /// as just relaunched, on its record and in what later reports are compared with.
+    pub fn typed_recovered(&self, id: &TerminalId) {
+        let Ok(entry) = self.find(id) else {
             return;
         };
-        if let Some(line) = info.run.take()
-            && !handle.send_then(line, control::ENTER, control::ENTER_DELAY)
-        {
-            tracing::warn!("the resumed shell refused its agent's resume line");
-        }
-    }
-
-    /// The session of hand-typed `harness` in front of the shell, read from the harness's own per-process record;
-    /// `None` when there is none to read or it does not name a canonical session.
-    pub(super) fn typed_session(&self, harness: Harness) -> Option<String> {
-        let root = self.facts.session_root(harness)?;
-        let pid = self.handle.get()?.front_pid()?;
-        let text = match harness.session_source()? {
-            SessionSource::PidFile => {
-                std::fs::read_to_string(root.join("sessions").join(format!("{pid}.json"))).ok()?
-            }
+        let mut info = lock(&entry.info);
+        let Some(typed) = info.typed.as_mut().filter(|typed| typed.resumed) else {
+            return;
         };
-        let start = crate::pty::sys_pid_start(pid).map(|(_, start)| start);
-        typed::pid_file_session(&text, pid, start)
+        typed.resumed = false;
+        let settled = info.typed.clone();
+        if let Err(err) = self.records.update(id, &mut |rec| rec.typed_agent.clone_from(&settled)) {
+            tracing::warn!(terminal = %id, error = %err.message, "cannot record a settled hand-typed agent");
+        }
     }
 }

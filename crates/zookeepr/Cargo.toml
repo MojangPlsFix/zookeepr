@@ -30,6 +30,9 @@ getrandom = "0.4"
 # Codex session ids (M3.A7, D40): the SHA-256 `mac` of its OSC 7577 registrations, which std lacks. Already in the
 # tree (app).
 sha2 = "0.11"
+# Codex session hook trust (D41, User decisions 2026-12-19): `[hooks.state."<key>"] trusted_hash` in the user's
+# Codex `config.toml`, edited in place without losing its comments or layout. Already in the tree (app's `toml`).
+toml_edit = "0.25"
 # Usage transport (M4.Q7, D50, D51): blocking HTTP, rustls with the ring provider (supplied below, not ureq's `rustls`
 # feature, which would also pull webpki-roots) and the platform certificate verifier; no gzip, no cookies, no json.
 ureq = { version = "3.5", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }

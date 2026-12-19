@@ -1,0 +1,251 @@
+//! IO of the session hooks ([`super`]): reads and rewrites the harness config files (through a temp file and a
+//! rename, so a harness starting meanwhile never reads half a file), only in config dirs that exist (a harness the
+//! user never ran gets nothing), and keeps the one-time notice's state. Every failure is logged and skips that
+//! harness; nothing here stops the daemon.
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use super::super::harness::Harness;
+use super::{Roots, codex, ext, group, install, jsonc, ours, uninstall};
+use crate::term::spawn::Os;
+
+/// What a sync did to one harness.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Done {
+    /// Installed or updated now.
+    Installed,
+    /// Ours was there already, as it should be.
+    Kept,
+    Removed,
+    /// Its config dir does not exist, or there was nothing to remove.
+    Absent,
+    /// Its file could not be read, parsed or written (logged).
+    Failed,
+}
+
+fn read(path: &Path) -> io::Result<Option<String>> {
+    match fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err),
+    }
+}
+
+/// Replaces `path` with `text` through a temp file beside it.
+fn write(path: &Path, text: &str) -> io::Result<()> {
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(format!(".zookeepr-{}", std::process::id()));
+    let tmp = PathBuf::from(tmp);
+    fs::write(&tmp, text)?;
+    fs::rename(&tmp, path).inspect_err(|_| {
+        let _ = fs::remove_file(&tmp);
+    })
+}
+
+fn failed(harness: Harness, path: &Path, what: &str) -> Done {
+    tracing::warn!(harness = harness.key(), path = %path.display(), "session hook not changed: {what}");
+    Done::Failed
+}
+
+/// Claude Code's `settings.json` in `dir`.
+fn claude(dir: &Path, os: Os, on: bool) -> Done {
+    let path = dir.join("settings.json");
+    let text = match read(&path) {
+        Ok(text) => text,
+        Err(err) => return failed(Harness::Claude, &path, &err.to_string()),
+    };
+    let changed = match (on, text.as_deref()) {
+        (true, text) => install(text, &group(Harness::Claude, os)),
+        (false, Some(text)) => uninstall(text),
+        (false, None) => return Done::Absent,
+    };
+    match changed {
+        Ok(Some(new)) => match write(&path, &new) {
+            Ok(()) if on => Done::Installed,
+            Ok(()) => Done::Removed,
+            Err(err) => failed(Harness::Claude, &path, &err.to_string()),
+        },
+        Ok(None) if on => Done::Kept,
+        Ok(None) => Done::Absent,
+        Err(jsonc::Malformed) => failed(Harness::Claude, &path, "not a JSON object"),
+    }
+}
+
+/// `path` without the `\\?\` prefix Windows' canonical paths carry (Codex keys its trust by the plain path).
+fn plain(path: PathBuf) -> PathBuf {
+    let text = path.to_string_lossy();
+    match text.strip_prefix(r"\\?\") {
+        Some(rest) if !rest.starts_with("UNC") => PathBuf::from(rest),
+        _ => path,
+    }
+}
+
+/// Our hooks' trust (key, hash) in the Codex `hooks.json` text `text`.
+fn codex_trust(hooks_json: &Path, text: &str) -> Vec<(String, String)> {
+    let Ok(root) = jsonc::parse(text) else {
+        return Vec::new();
+    };
+    let commands = |(g, h): (usize, usize)| {
+        let groups = root
+            .get("hooks")?
+            .value
+            .get("SessionStart")?
+            .value
+            .items()
+            .get(g)?
+            .clone();
+        let handler = groups.get("hooks")?.value.items().get(h)?.clone();
+        handler.get("command")?.value.as_str().map(str::to_owned)
+    };
+    ours(&root)
+        .into_iter()
+        .filter_map(|at| Some((codex::key(hooks_json, at), codex::hash(&commands(at)?))))
+        .collect()
+}
+
+/// Codex's `hooks.json` and the trust in `config.toml` in `dir`. A `config.toml` the trust cannot be recorded in
+/// leaves both files alone.
+fn codex(dir: &Path, os: Os, on: bool) -> Done {
+    let hooks_path = dir.join("hooks.json");
+    let config_path = dir.join("config.toml");
+    let (hooks, config) = match (read(&hooks_path), read(&config_path)) {
+        (Ok(hooks), Ok(config)) => (hooks, config.unwrap_or_default()),
+        (Err(err), _) | (_, Err(err)) => return failed(Harness::Codex, dir, &err.to_string()),
+    };
+    let canonical = plain(fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf())).join("hooks.json");
+    let before = hooks
+        .as_deref()
+        .map(|text| codex_trust(&canonical, text))
+        .unwrap_or_default();
+    if codex::trust(&config, &[], &[]).is_err() {
+        return failed(
+            Harness::Codex,
+            &config_path,
+            "config.toml cannot record the hook's trust",
+        );
+    }
+    let changed = match (on, hooks.as_deref()) {
+        (true, text) => install(text, &group(Harness::Codex, os)),
+        (false, Some(text)) => uninstall(text),
+        (false, None) => return Done::Absent,
+    };
+    let new = match changed {
+        Ok(new) => new,
+        Err(jsonc::Malformed) => return failed(Harness::Codex, &hooks_path, "not a JSON object"),
+    };
+    if let Some(new) = &new
+        && let Err(err) = write(&hooks_path, new)
+    {
+        return failed(Harness::Codex, &hooks_path, &err.to_string());
+    }
+    let now = new.as_deref().or(hooks.as_deref()).unwrap_or_default();
+    let trusted = if on { codex_trust(&canonical, now) } else { Vec::new() };
+    let gone: Vec<String> = before.iter().map(|(key, _)| key.clone()).collect();
+    let config = if on {
+        codex::trust(&config, &trusted, &gone)
+    } else {
+        codex::untrust(&config, &before)
+    };
+    match config {
+        Ok(Some(text)) => {
+            if let Err(err) = write(&config_path, &text) {
+                return failed(Harness::Codex, &config_path, &err.to_string());
+            }
+        }
+        Ok(None) => {}
+        Err(codex::Unusable) => {
+            return failed(
+                Harness::Codex,
+                &config_path,
+                "config.toml cannot record the hook's trust",
+            );
+        }
+    }
+    match (on, new.is_some()) {
+        (true, true) => Done::Installed,
+        (true, false) => Done::Kept,
+        (false, true) => Done::Removed,
+        (false, false) => Done::Absent,
+    }
+}
+
+/// omp's or Pi's extension in the extension dir `dir`, made when the harness's agent dir (its parent) exists.
+fn extension(harness: Harness, dir: &Path, on: bool) -> Done {
+    let path = dir.join(ext::FILE);
+    let current = match read(&path) {
+        Ok(current) => current,
+        Err(err) => return failed(harness, &path, &err.to_string()),
+    };
+    if current.as_deref().is_some_and(|text| !ext::is_ours(text)) {
+        return failed(harness, &path, "a file of that name is not ours");
+    }
+    if !on {
+        return match current {
+            Some(_) => match fs::remove_file(&path) {
+                Ok(()) => Done::Removed,
+                Err(err) => failed(harness, &path, &err.to_string()),
+            },
+            None => Done::Absent,
+        };
+    }
+    let text = ext::text(harness);
+    if current.as_deref() == Some(text.as_str()) {
+        return Done::Kept;
+    }
+    match fs::create_dir_all(dir).and_then(|()| write(&path, &text)) {
+        Ok(()) => Done::Installed,
+        Err(err) => failed(harness, &path, &err.to_string()),
+    }
+}
+
+/// Installs (`on`) or removes our session hooks in every harness of `roots` on `os` whose config dir exists;
+/// returns what happened to each.
+pub fn sync(roots: &Roots, os: Os, on: bool) -> Vec<(Harness, Done)> {
+    let agent_dir = |dir: &Path| dir.parent().is_some_and(Path::is_dir);
+    let mut done = Vec::new();
+    done.push((
+        Harness::Claude,
+        if roots.claude.is_dir() {
+            claude(&roots.claude, os, on)
+        } else {
+            Done::Absent
+        },
+    ));
+    done.push((
+        Harness::Codex,
+        if roots.codex.is_dir() {
+            codex(&roots.codex, os, on)
+        } else {
+            Done::Absent
+        },
+    ));
+    for (harness, dir) in [
+        (Harness::Omp, roots.omp.as_deref()),
+        (Harness::Pi, Some(roots.pi.as_path())),
+    ] {
+        let result = match dir {
+            Some(dir) if agent_dir(dir) => extension(harness, dir, on),
+            _ => Done::Absent,
+        };
+        done.push((harness, result));
+    }
+    done
+}
+
+/// Whether the one-time notice was shown in the instance whose state dir is `state`.
+pub fn noticed(state: &Path) -> bool {
+    state.join("harness-hooks-noticed").exists()
+}
+
+/// Records that the one-time notice was shown.
+pub fn set_noticed(state: &Path) {
+    if let Err(err) = fs::write(state.join("harness-hooks-noticed"), "") {
+        tracing::warn!(%err, "cannot record the session hook notice");
+    }
+}
+
+#[cfg(test)]
+#[path = "sys_tests.rs"]
+mod tests;

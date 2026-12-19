@@ -112,23 +112,36 @@ impl Harness {
         self != Harness::Codex
     }
 
-    /// Where the session of this harness typed by hand into a shell tab is read (D41), if anywhere.
-    pub fn session_source(self) -> Option<SessionSource> {
-        match self {
-            Harness::Claude => Some(SessionSource::PidFile),
-            // Codex registers its thread only with a pane token zookeepr hands to Codex agents; omp keys its
-            // terminal sessions by tty name, and Pi has no per-process record: none maps a process to its session.
-            Harness::Codex | Harness::Omp | Harness::Pi => None,
-        }
+    /// Whether a hand-typed session of this harness resumes from its session file (omp `--resume=<file>`, Pi
+    /// `--session <file>`) as well as from its id; Claude Code and Codex resume by id only.
+    pub fn resumes_by_path(self) -> bool {
+        matches!(self, Harness::Omp | Harness::Pi)
     }
 }
 
-/// How a hand-typed agent's session id is found.
+/// A hand-typed agent's session, as its hook or extension reported it (D41, User decisions 2026-12-19).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SessionSource {
-    /// The harness's own per-process file `<config dir>/sessions/<pid>.json` (Claude Code: `pid`, `sessionId`,
-    /// `procStart`), read for the program in front of the shell.
-    PidFile,
+pub enum SessionRef<'a> {
+    Id(&'a str),
+    /// The session file (omp, Pi).
+    Path(&'a str),
+}
+
+/// The argv (program first) that resumes hand-typed `harness`'s `session` (D41: the resume argv comes only from this
+/// table): `claude --resume <id>`, `codex resume <id>`, `omp --resume=<file or id>`, `pi --session <file or id>`.
+/// `None` for a path of a harness that resumes by id only.
+pub fn typed_argv(harness: Harness, session: SessionRef<'_>) -> Option<Vec<String>> {
+    let program = harness.program().to_owned();
+    Some(match (harness, session) {
+        (Harness::Claude, SessionRef::Id(id)) => vec![program, "--resume".to_owned(), id.to_owned()],
+        (Harness::Codex, SessionRef::Id(id)) => vec![program, "resume".to_owned(), id.to_owned()],
+        (Harness::Claude | Harness::Codex, SessionRef::Path(_)) => return None,
+        // omp's resume takes an id prefix or a file in one word; it has no `--session`.
+        (Harness::Omp, SessionRef::Id(value) | SessionRef::Path(value)) => vec![program, format!("--resume={value}")],
+        (Harness::Pi, SessionRef::Id(value) | SessionRef::Path(value)) => {
+            vec![program, "--session".to_owned(), value.to_owned()]
+        }
+    })
 }
 
 /// A `major.minor.patch` version.

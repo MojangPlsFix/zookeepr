@@ -18,7 +18,8 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use zookeepr_proto::agent::{
-    AGENT_LIST, AGENT_OUTPUT, AGENT_SEND, AGENT_SPAWN, AGENT_WAIT, AgentList, AgentSpawn, AgentWait,
+    AGENT_LIST, AGENT_OUTPUT, AGENT_REPORT_SESSION, AGENT_SEND, AGENT_SPAWN, AGENT_WAIT, AgentList, AgentSpawn,
+    AgentWait, SessionReport,
 };
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
 use zookeepr_proto::handshake::{Caller, ConnState, Handshake, HelloDecision, Role};
@@ -58,6 +59,7 @@ pub const TEST_CLOCK: &str = "test.clock";
 
 mod admission;
 mod replies;
+mod report;
 mod term_update;
 mod usage;
 mod workspace;
@@ -178,10 +180,11 @@ pub enum Method {
     UsageShow,
     UsageRefresh,
     UsageClaudeStatusline,
+    AgentReportSession,
 }
 
 /// The handler table: wire name → method. `test.clock` joins it in `test-hooks` builds only ([`Method::route`]).
-pub const METHODS: [(&str, Method); 50] = [
+pub const METHODS: [(&str, Method); 51] = [
     (CORE_STATUS, Method::CoreStatus),
     (CORE_STOP, Method::CoreStop),
     (CORE_RESTART, Method::CoreRestart),
@@ -232,6 +235,7 @@ pub const METHODS: [(&str, Method); 50] = [
     (USAGE_SHOW, Method::UsageShow),
     (USAGE_REFRESH, Method::UsageRefresh),
     (USAGE_CLAUDE_STATUSLINE, Method::UsageClaudeStatusline),
+    (AGENT_REPORT_SESSION, Method::AgentReportSession),
 ];
 
 /// Wire methods that exist only in `test-hooks` builds (never in a release binary, `just no-test-hooks`).
@@ -510,6 +514,11 @@ pub enum Action {
         id: u64,
         op: UsageOp,
     },
+    /// Hand the hand-typed agent's session `report` to the terminals and answer request `id`.
+    SessionReport {
+        id: u64,
+        report: SessionReport,
+    },
     /// A protocol error: close this connection only.
     Close(String),
 }
@@ -762,6 +771,7 @@ fn on_request(conn: &Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
         Method::UsageShow | Method::UsageRefresh | Method::UsageClaudeStatusline => {
             usage::on_request(method, conn.role(), req)
         }
+        Method::AgentReportSession => report::on_request(conn.role(), req),
         Method::SkillStatus => Action::Skill {
             id: req.id,
             op: SkillOp::Status,

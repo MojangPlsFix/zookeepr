@@ -463,13 +463,30 @@ pub enum Creator {
     },
 }
 
-/// The harness agent the user typed into a shell tab, while it runs (D41): a lost shell whose record carries one
-/// comes back as a login shell that runs this session's resume argv. Both strings are stored as read and validated
-/// again (harness table key, canonical UUID) before anything is launched.
+/// The harness agent the user typed into a shell tab, while it runs (D41, User decisions 2026-12-19): reported by
+/// the harness's own session hook or extension, a lost shell whose record carries one comes back as a login shell
+/// that runs this session's resume argv. Every field is validated again (harness table key, session id, path)
+/// before anything is launched.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TypedAgent {
     pub harness: String,
+    /// The harness's session id; empty when only a session file was reported (omp, Pi).
+    #[serde(default)]
     pub session_id: String,
+    /// The session's transcript or session file, when the harness reported one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// The report's sequence number: a report with a lower one is stale.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub seq: u64,
+    /// Set when a resume relaunched it and cleared once that launch outlived its early window: a record still set
+    /// at the next start was lost again within it and is dropped (no relaunch loop).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub resumed: bool,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 /// Resume retry bookkeeping (D41).
@@ -533,6 +550,26 @@ pub enum ProjectEvent {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_typed_agent_writes_only_what_it_has() {
+        let mut typed = super::TypedAgent {
+            harness: "claude".into(),
+            session_id: "s".into(),
+            path: None,
+            seq: 0,
+            resumed: false,
+        };
+        assert_eq!(
+            serde_json::to_value(&typed).unwrap(),
+            serde_json::json!({"harness": "claude", "session_id": "s"})
+        );
+        typed.seq = 7;
+        typed.resumed = true;
+        assert_eq!(
+            serde_json::to_value(&typed).unwrap(),
+            serde_json::json!({"harness": "claude", "session_id": "s", "seq": 7, "resumed": true})
+        );
+    }
     use serde_json::json;
 
     use super::*;

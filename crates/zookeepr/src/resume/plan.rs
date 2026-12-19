@@ -3,9 +3,10 @@
 //! says so; an agent runs its harness's resume argv, built only from the harness table and the stored session id
 //! (never from a stored argv), in its start cwd; a Codex agent without a captured id runs `resume --last` in its
 //! worktree (D40), and at most one such guess per worktree runs at a time. A shell whose hand-typed agent ran with a
-//! known session ([`TerminalRec::typed_agent`]) is a login shell in its last cwd that then runs that harness's
-//! resume argv, queued like an agent; an unknown harness or an id that is not a canonical UUID leaves a plain shell.
-//! Safe mode and `[resume] enabled = false` stop everything.
+//! known session ([`TerminalRec::typed_agent`], reported by its hook) is a login shell in its last cwd that then
+//! runs that harness's resume argv, queued like an agent; a record that does not validate, whose session file is
+//! gone, that was lost again within its resume's early window, or whose session another shell of the plan resumes
+//! already, leaves a plain shell. Safe mode and `[resume] enabled = false` stop everything.
 
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::{TermKind, TermState, TerminalRec};
@@ -36,10 +37,11 @@ pub enum Respawn {
         session: Option<String>,
         cwd: String,
     },
-    /// A login shell in `cwd` that then runs `harness`'s resume of `session`, the agent the user had typed into it.
+    /// A login shell in `cwd` that then runs `argv`, the table's resume of the agent of `harness` the user had
+    /// typed into it.
     Typed {
         harness: Harness,
-        session: String,
+        argv: Vec<String>,
         cwd: String,
     },
 }
@@ -51,12 +53,21 @@ impl Respawn {
     }
 }
 
-/// The hand-typed agent `rec` comes back with: a harness of the table that has a session source, and a canonical
-/// session id; `None` otherwise.
-fn typed(rec: &TerminalRec) -> Option<(Harness, String)> {
+/// The hand-typed agent `rec` comes back with ([`crate::agent::typed::resume_argv`]): its harness and the table's
+/// resume argv; `None` when the record does not validate, names a session file that is gone, or was relaunched and
+/// lost again within the early window.
+fn typed(rec: &TerminalRec, world: &dyn World) -> Option<(Harness, Vec<String>)> {
+    let typed = rec.typed_agent.as_ref().filter(|typed| !typed.resumed)?;
+    let (harness, argv, path) = crate::agent::typed::resume_argv(typed)?;
+    path.is_none_or(|path| world.exists(path)).then_some((harness, argv))
+}
+
+/// What makes two hand-typed agents one session: harness, id and file, and the cwd the shell comes back in.
+type TypedKey = (String, String, Option<String>, String);
+
+fn typed_key(rec: &TerminalRec, cwd: String) -> Option<TypedKey> {
     let typed = rec.typed_agent.as_ref()?;
-    let harness = Harness::from_key(&typed.harness).filter(|h| h.session_source().is_some())?;
-    is_uuid(&typed.session_id).then(|| (harness, typed.session_id.clone()))
+    Some((typed.harness.clone(), typed.session_id.clone(), typed.path.clone(), cwd))
 }
 
 /// What a lost terminal does at start.
@@ -79,6 +90,8 @@ pub enum Gate {
 /// The facts a decision reads from the system.
 pub trait World {
     fn is_dir(&self, path: &str) -> bool;
+    /// `path` exists (a hand-typed agent's session file).
+    fn exists(&self, path: &str) -> bool;
     /// `path` is a project worktree (a terminal whose worktree is gone belongs to nothing).
     fn is_worktree(&self, path: &str) -> bool;
     /// The process `pid` started at `start` still runs (Unix duplicate guard; always `false` elsewhere).
@@ -121,8 +134,8 @@ pub fn decide(rec: &TerminalRec, world: &dyn World) -> Decision {
     Decision::Respawn(match &rec.kind {
         TermKind::Shell => {
             let cwd = first_dir(world, &[last, start]);
-            match typed(rec) {
-                Some((harness, session)) => Respawn::Typed { harness, session, cwd },
+            match typed(rec, world) {
+                Some((harness, argv)) => Respawn::Typed { harness, argv, cwd },
                 None => Respawn::Shell { cwd },
             }
         }
@@ -165,6 +178,9 @@ pub struct Plan {
     pub shells: Vec<TerminalId>,
     /// Agents, and shells with a hand-typed agent, most recently active first.
     pub agents: Vec<TerminalId>,
+    /// Shells whose hand-typed agent is dropped before they resume (they are among `shells`): it was lost again
+    /// within its resume's early window, or a more recently active shell resumes the same session.
+    pub forget: Vec<TerminalId>,
 }
 
 impl Plan {
@@ -242,7 +258,7 @@ pub fn guess_taken(records: &[TerminalRec], rec: &TerminalRec) -> bool {
 /// a running or queued guess.
 pub fn plan(records: &[TerminalRec], gate: Gate, with_safe_mode: bool, world: &dyn World) -> Plan {
     let mut plan = Plan::default();
-    let mut agents: Vec<&TerminalRec> = Vec::new();
+    let mut agents: Vec<(&TerminalRec, Option<String>)> = Vec::new();
     for rec in records.iter().filter(|rec| resumable(rec, with_safe_mode)) {
         let decision = match gate {
             Gate::SafeMode => Decision::Stop(SAFE_MODE),
@@ -251,11 +267,31 @@ pub fn plan(records: &[TerminalRec], gate: Gate, with_safe_mode: bool, world: &d
         };
         match decision {
             Decision::Stop(reason) => plan.stops.push((rec.id.clone(), reason)),
-            Decision::Respawn(respawn) if respawn.is_agent() => agents.push(rec),
+            Decision::Respawn(Respawn::Typed { cwd, .. }) => agents.push((rec, Some(cwd))),
+            Decision::Respawn(respawn) if respawn.is_agent() => agents.push((rec, None)),
+            Decision::Respawn(Respawn::Shell { .. }) if rec.typed_agent.as_ref().is_some_and(|t| t.resumed) => {
+                plan.shells.push(rec.id.clone());
+                plan.forget.push(rec.id.clone());
+            }
             Decision::Respawn(_) => plan.shells.push(rec.id.clone()),
         }
     }
-    agents.sort_by_key(|rec| std::cmp::Reverse(rec.status.since_ms));
+    agents.sort_by_key(|(rec, _)| std::cmp::Reverse(rec.status.since_ms));
+    let mut sessions: Vec<TypedKey> = Vec::new();
+    let mut kept = Vec::new();
+    for (rec, cwd) in agents {
+        match cwd.and_then(|cwd| typed_key(rec, cwd)) {
+            Some(key) if sessions.contains(&key) => {
+                plan.shells.push(rec.id.clone());
+                plan.forget.push(rec.id.clone());
+            }
+            key => {
+                sessions.extend(key);
+                kept.push(rec);
+            }
+        }
+    }
+    let agents = kept;
     let mut guessed: Vec<&str> = records
         .iter()
         .filter(|rec| active(rec))

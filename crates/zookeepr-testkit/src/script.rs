@@ -141,9 +141,13 @@ pub enum Cmd {
     Probe,
     SessionCreate,
     SessionRequire,
-    /// `session report [<uuid>]`: Claude Code's per-process session file for this process, naming `<uuid>` (else
-    /// this launch's session).
-    SessionReport(Option<String>),
+    /// `session hook [<id>] [<source>]`: creates the session `<id>` (else this launch's), then runs the session hook
+    /// zookeepr installed for this harness the way the harness does (`SessionStart` with `source`, default
+    /// `startup`; omp and Pi: what the extension runs).
+    SessionHook {
+        id: Option<String>,
+        source: Option<String>,
+    },
     WaitCtl(Option<String>),
     WaitInput(Vec<u8>),
     WaitSignal(String),
@@ -223,7 +227,10 @@ pub fn parse_line(line: &str) -> Result<Option<Cmd>, String> {
         ("probe", None) => Cmd::Probe,
         ("session", Some("create")) => Cmd::SessionCreate,
         ("session", Some("require")) => Cmd::SessionRequire,
-        ("session", Some("report")) => Cmd::SessionReport(rest.get(1).cloned()),
+        ("session", Some("hook")) => Cmd::SessionHook {
+            id: rest.get(1).cloned(),
+            source: rest.get(2).cloned(),
+        },
         ("wait", Some("ctl")) => Cmd::WaitCtl(rest.get(1).cloned()),
         ("wait", Some("input")) => Cmd::WaitInput(unescape(&rest[1..].join(" "))?),
         ("wait", Some("signal")) => Cmd::WaitSignal(one(&rest[1..], "wait signal")?),
@@ -495,8 +502,14 @@ mod tests {
         assert_eq!(p("probe"), Cmd::Probe);
         assert_eq!(p("session create"), Cmd::SessionCreate);
         assert_eq!(p("session require"), Cmd::SessionRequire);
-        assert_eq!(p("session report"), Cmd::SessionReport(None));
-        assert_eq!(p("session report U"), Cmd::SessionReport(Some("U".into())));
+        assert_eq!(p("session hook"), Cmd::SessionHook { id: None, source: None });
+        assert_eq!(
+            p("session hook U clear"),
+            Cmd::SessionHook {
+                id: Some("U".into()),
+                source: Some("clear".into())
+            }
+        );
         assert_eq!(p("wait ctl"), Cmd::WaitCtl(None));
         assert_eq!(p("wait ctl turn-1"), Cmd::WaitCtl(Some("turn-1".to_owned())));
         assert_eq!(p(r"wait input y\r"), Cmd::WaitInput(b"y\r".to_vec()));

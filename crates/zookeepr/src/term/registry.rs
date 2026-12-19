@@ -121,10 +121,6 @@ struct Info {
     last_active_ms: u64,
     /// A shell tab's hand-typed agent as its record holds it (D41).
     typed: Option<TypedAgent>,
-    /// The resume line a resumed shell types for its hand-typed agent, until it is typed.
-    run: Option<Vec<u8>>,
-    /// Whether [`Info::run`] may be typed: the shell showed its first prompt, or sends no prompt marks.
-    run_ready: bool,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -307,9 +303,17 @@ impl Terminals {
         } else {
             None
         };
+        let plain_env = matches!(origin, Origin::Resume { run: Some(_), .. }).then(|| env.clone());
         let mut launch = spawn::launch_integrated(program, &shell, &Files, shell_dir, &mut env)
             .map_err(|err| spawn_failed(err.to_string()))?;
-        let typed = typed::start(&origin, agent.as_ref(), program, &launch.argv, shell_dir.is_some());
+        let integrated = shell_dir.is_some();
+        let shell = typed::Shell {
+            launch: &mut launch,
+            plain_env,
+            env: &mut env,
+            integrated,
+        };
+        let typed = typed::start(&self.facts, &origin, agent.as_ref(), program, shell, (&id, &cwd));
         let codex = codex::arm(agent.as_ref(), &mut env);
         let command = launch.argv.first().cloned().unwrap_or_default();
         let resolved = spawn::resolve(Os::HOST, &command, &env, &crate::pty::executable)
@@ -381,6 +385,7 @@ impl Terminals {
                     stored.pid_start = None;
                     stored.retry.clone_from(&rec.retry);
                     stored.session_ambiguous = rec.session_ambiguous;
+                    stored.typed_agent.clone_from(&rec.typed_agent);
                 })?;
                 if before.is_none() {
                     return Err(ErrorBody::new(
@@ -413,8 +418,6 @@ impl Terminals {
             attention_ms: None,
             last_active_ms: self.host.wall_ms(),
             typed: typed.typed,
-            run: typed.run,
-            run_ready: typed.run_ready,
         }));
         let key = {
             let mut inner = self.lock();
@@ -429,7 +432,6 @@ impl Terminals {
             running: Arc::clone(&self.running),
             facts: self.facts.clone(),
             watch: self.watch.get().cloned(),
-            handle: OnceLock::new(),
         });
         // Counted before the spawn: a program that exits at once is uncounted by its sink.
         self.running.fetch_add(1, Ordering::AcqRel);
@@ -459,7 +461,6 @@ impl Terminals {
         if let Some(watch) = &codex {
             watch.started(session.pid());
         }
-        sink.attached(session.handle());
         self.host.set_live(self.running.load(Ordering::Acquire));
         if let Some(note) = note {
             session.vt().write(note.as_bytes());

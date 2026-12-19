@@ -81,10 +81,11 @@ fn shells_first_then_two_agents_gated() {
             (0, 2),
             (0, 3),
             (0, 10),
-            (0, 11),
+            // Agents are spaced, so 11 holds its slot until 3.25 s.
+            (SPACING_MS, 11),
             (1_000, 12),
             (1_500, 13),
-            (3_000, 14)
+            (SPACING_MS + 3_000, 14)
         ]
     );
     assert!(sched.resuming().is_empty() && sched.wake().is_none());
@@ -103,7 +104,7 @@ fn slot_release_is_at_exactly_three_seconds() {
     let mut sched = Sched::new(1);
     sched.queue([], ids(&[1, 2]));
     assert_eq!(sched.due(100), ids(&[1]));
-    assert!(!sched.ready());
+    assert!(!sched.ready(100));
     assert_eq!(sched.wake(), Some(100 + RELEASE_MS));
     assert!(sched.due(100 + RELEASE_MS - 1).is_empty());
     assert_eq!(sched.due(100 + RELEASE_MS), ids(&[2]));
@@ -131,16 +132,19 @@ fn a_slot_and_the_early_window_count_from_the_actual_start() {
 #[test]
 fn ready_says_whether_a_launch_waits() {
     let mut sched = Sched::new(1);
-    assert!(!sched.ready());
+    assert!(!sched.ready(0));
     sched.queue(ids(&[1]), []);
-    assert!(sched.ready());
+    assert!(sched.ready(0));
     sched.due(0);
     sched.queue([], ids(&[2, 3]));
-    assert!(sched.ready());
+    assert!(sched.ready(0));
     sched.due(0);
-    assert!(!sched.ready());
-    sched.output(&id(2));
-    assert!(sched.ready());
+    assert!(!sched.ready(0));
+    assert!(sched.output(&id(2)));
+    assert!(!sched.output(&id(2)), "it holds no slot any more");
+    // The slot is free; the next agent waits out the spacing.
+    assert!(!sched.ready(SPACING_MS - 1));
+    assert!(sched.ready(SPACING_MS));
 }
 
 #[test]
@@ -288,9 +292,10 @@ fn close_stop_remove_cancel_backoff() {
         sched.due(0);
         sched.spawn_failed(&t);
         sched.retry(&t, &failed(None, WALL), Lane::Agent, 0, WALL);
+        assert_eq!(sched.wake(), Some(SPACING_MS), "50's turn");
+        sched.cancel(&id(50));
         assert_eq!(sched.wake(), Some(1_500));
         sched.cancel(&t);
-        sched.cancel(&id(50));
         assert_eq!(sched.wake(), None);
         assert!(sched.due(3_600_000).is_empty());
         assert!(sched.resuming().is_empty());
@@ -311,7 +316,7 @@ fn close_stop_remove_cancel_backoff() {
     sched.queue([], ids(&[5]));
     sched.cancel(&id(3));
     assert_eq!(sched.resuming(), ids(&[5, 4]));
-    assert_eq!(sched.due(0), ids(&[5]));
+    assert_eq!(sched.due(SPACING_MS), ids(&[5]));
     // Its early-exit window is gone too.
     sched.start(&id(5), Lane::Agent, 0);
     sched.cancel(&id(5));
@@ -322,7 +327,9 @@ fn close_stop_remove_cancel_backoff() {
 fn terminals_being_launched_are_still_resuming() {
     let mut sched = Sched::new(2);
     sched.queue(ids(&[1]), ids(&[2, 3]));
-    assert_eq!(sched.due(0), ids(&[1, 2, 3]));
+    assert_eq!(sched.due(0), ids(&[1, 2]));
+    assert_eq!(sched.due(SPACING_MS - 1), ids(&[]), "spaced");
+    assert_eq!(sched.due(SPACING_MS), ids(&[3]));
     assert_eq!(sched.resuming(), ids(&[1, 2, 3]));
     sched.start(&id(1), Lane::Shell, 0);
     sched.start(&id(2), Lane::Agent, 0);
@@ -416,8 +423,8 @@ fn spawn_failure_frees_the_slot_and_retry_replaces_the_old_timer() {
     sched.retry(&id(1), &first, Lane::Agent, 0, WALL);
     // A failed launch is no early exit.
     assert_eq!(sched.exited(&id(1), (Some(1), None), 1), None);
-    assert_eq!(sched.due(0), ids(&[2]));
-    launch(&mut sched, &id(2), 0);
+    assert_eq!(sched.due(SPACING_MS), ids(&[2]));
+    launch(&mut sched, &id(2), SPACING_MS);
     sched.output(&id(2));
     // A second failure before the first timer fired keeps a single timer.
     let again = failed(Some(&first), WALL + 100);
@@ -439,23 +446,23 @@ fn retried_agents_wait_for_a_slot_and_shells_do_not() {
     sched.queue([], ids(&[1, 2]));
     assert_eq!(sched.due(0), ids(&[1]));
     launch(&mut sched, &id(1), 0);
-    let failure = sched.exited(&id(1), (Some(1), None), 100).expect("an early failure");
+    let failure = sched.exited(&id(1), (Some(1), None), 300).expect("an early failure");
     sched.settle(
         &id(1),
         failure,
-        Some(&failed(None, WALL + 100)),
+        Some(&failed(None, WALL + 300)),
         Lane::Agent,
-        100,
-        WALL + 100,
+        300,
+        WALL + 300,
     );
-    // 1 exited: its slot is free, so 2 starts now; 2 holds it when 1's retry is due at 1.6 s.
-    assert_eq!(sched.due(100), ids(&[2]));
-    launch(&mut sched, &id(2), 100);
-    assert_eq!(sched.wake(), Some(1_600));
-    assert!(sched.due(1_600).is_empty());
+    // 1 exited: its slot is free, so 2 starts now (past the spacing); 2 holds it when 1's retry is due at 1.8 s.
+    assert_eq!(sched.due(300), ids(&[2]));
+    launch(&mut sched, &id(2), 300);
+    assert_eq!(sched.wake(), Some(1_800));
+    assert!(sched.due(1_800).is_empty());
     assert_eq!(sched.resuming(), ids(&[1]));
-    assert_eq!(sched.wake(), Some(100 + RELEASE_MS));
-    assert_eq!(sched.due(100 + RELEASE_MS), ids(&[1]));
+    assert_eq!(sched.wake(), Some(300 + RELEASE_MS));
+    assert_eq!(sched.due(300 + RELEASE_MS), ids(&[1]));
     // A shell's retry needs no slot.
     sched.retry(&id(3), &failed(None, WALL + 4_000), Lane::Shell, 4_000, WALL + 4_000);
     assert_eq!(sched.due(5_500), ids(&[3]));
@@ -468,7 +475,7 @@ fn deferred_terminals_join_their_queue_when_due() {
     sched.defer(id(1), 500, Lane::Agent);
     sched.defer(id(2), 700, Lane::Shell);
     assert_eq!(sched.resuming(), ids(&[1, 2]));
-    assert!(!sched.ready());
+    assert!(!sched.ready(0));
     assert_eq!(sched.wake(), Some(500));
     assert!(sched.due(499).is_empty());
     assert_eq!(sched.due(500), ids(&[1]));
@@ -487,7 +494,7 @@ fn wake_takes_the_earliest_of_release_retry_and_recovery() {
     late.retry(&id(7), &failed(Some(&retry(4)), WALL), Lane::Agent, 0, WALL);
     assert_eq!(late.wake(), Some(3_000));
     late.output(&id(1));
-    assert_eq!(late.due(1), ids(&[2]));
+    assert_eq!(late.due(SPACING_MS), ids(&[2]));
     assert_eq!(late.wake(), Some(12_000));
     launch(&mut late, &id(2), 1_000);
     assert_eq!(late.wake(), Some(1_000 + EARLY_MS));

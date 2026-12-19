@@ -211,3 +211,9 @@ pub fn sys_running_exes() -> Vec<std::path::PathBuf> {
 pub fn sys_running_exes() -> Vec<std::path::PathBuf> {
     Vec::new()
 }
+
+/// Hands this process over to `cmd` (`execvp`, the resume helper, D41): returns only when it could not run.
+pub fn sys_hand_over(cmd: &mut std::process::Command) -> io::Result<i32> {
+    use std::os::unix::process::CommandExt;
+    Err(cmd.exec())
+}

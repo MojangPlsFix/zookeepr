@@ -379,7 +379,7 @@ fn settings_persisted() {
     assert_eq!(core["settings"]["shell"], "/bin/fish");
     assert_eq!(
         core["settings"]["resume"],
-        json!({"enabled":false,"max_parallel_agents":2})
+        json!({"enabled":false,"max_parallel_agents":2,"harness_hooks":true})
     );
     assert_eq!(core["settings"]["usage"]["claude"]["poll"], false);
     assert_eq!(core["display"], display());

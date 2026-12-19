@@ -197,6 +197,8 @@ impl Environments {
 pub struct Resume {
     pub enabled: bool,
     pub max_parallel_agents: u32,
+    /// Keep the harnesses' session hooks installed (User decisions 2026-12-19); `false` removes them.
+    pub harness_hooks: bool,
 }
 
 impl Default for Resume {
@@ -204,6 +206,7 @@ impl Default for Resume {
         Self {
             enabled: true,
             max_parallel_agents: 2,
+            harness_hooks: true,
         }
     }
 }
@@ -428,6 +431,7 @@ impl Config {
             resume: ResumeSettings {
                 enabled: self.resume.enabled,
                 max_parallel_agents: self.resume.max_parallel_agents,
+                harness_hooks: self.resume.harness_hooks,
             },
             agents: AgentSettings {
                 codex_no_daemon: match self.agents.codex_no_daemon {

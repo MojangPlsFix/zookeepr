@@ -319,11 +319,11 @@ Retry rules (D41): only **spawn failures** and **unsuccessful early resume exits
 
 | Kind | Respawned as | cwd |
 |---|---|---|
-| `shell` | login shell with shell integration; a shell whose record holds a hand-typed agent (`typed_agent {harness, session_id}`, User decisions 2026-12-18) then runs that harness's table resume argv as a line typed at its first prompt, queued with the agents | `last_cwd` → start cwd → home |
+| `shell` | login shell with shell integration; a shell whose record holds a hand-typed agent (`typed_agent`, User decisions 2026-12-18, 2026-12-19) first runs that harness's table resume argv from a private launch file (`zookeepr __resume`), queued with the agents | `last_cwd` → start cwd → home |
 | `agent` | harness resume argv with stored session id, via login-shell wrapper; resume argv comes **only** from the built-in harness table (D41) | worktree path (Codex resume is cwd-scoped) |
 | `command` | fresh login shell with a `colors.muted` line "Previous command … ended; not re-run" (`copy.resumed_command_note`) | `last_cwd` |
 
-**Hand-typed agents** (D41, User decisions 2026-12-18). A shell tab's record keeps `typed_agent` while an agent the user typed runs in it: set (durably) when a root 7501 report names a harness whose table entry has a session source and its session is read (Claude: `<config dir>/sessions/<pid>.json` of the program in front of the shell, `pid` and Linux `procStart` matching, a canonical UUID), cleared when the shell's prompt returns (OSC 133 A). Best effort: anything unreadable or invalid leaves a plain shell; Codex, omp and Pi have no per-process session source yet. On resume the line is quoted for the shell (POSIX, fish, PowerShell `& '…'`, cmd), runs the program the harness lookup finds, carries no statusline `--settings`, and the first prompt that types it does not clear the record.
+**Hand-typed agents** (D41, User decisions 2026-12-18 and 2026-12-19). A shell tab's record keeps `typed_agent {harness, session_id, path, seq}` while an agent the user typed runs in it, as the harness's own session hook reported it: each environment's `core serve` keeps a `SessionStart` hook in Claude Code's `settings.json` and Codex's `hooks.json` (trusted in its `config.toml`), and an extension in omp's and Pi's `extensions/` dir, in the config dirs the user's login environment names (an isolated instance only under `<h>/providers/`); each runs `zookeepr agent report-session <harness>` from the terminal's `ZOOKEEPR_BIN_DIR`, which sends `agent.report_session` on a reporter connection. A valid report (canonical UUID for Claude Code and Codex, a plain word or a clean absolute session file for omp and Pi, a `seq` above the last) replaces the record at once (durably: `/clear` and forks follow); the prompt's return (OSC 133 A) clears it, a loss keeps it. `[resume] harness_hooks = false` removes the hooks; a one-time notification says they were added. On resume the shell runs `zookeepr __resume`, which claims the private launch file `{argv, cwd}` named by `ZOOKEEPR_RESUME` once and becomes the harness table's resume argv (`claude --resume <id>`, `codex resume <id>`, `omp --resume=<file>`, `pi --session <file>`); quitting the agent leaves the shell, integrated as usual. A record that no longer validates, whose session file is gone, that was relaunched and lost again within 10 s, or whose session another shell of the same start resumes, comes back as a plain shell.
 
 Order: all shells, then agents (and shells with a hand-typed agent) most-recently-active first, `max_parallel_agents = 2` at once; the next starts after the previous emits output or after 3 s. A missing worktree → `Stopped{worktree_missing}`. Only `Lost` terminals resume; `Exited` never auto-resume (D41). Agents spawned from the CLI while no app is attached use the last grid the app reported for that env (`core.json` `display.grid`), else 120×32 (M3.A10); other CLI terminals follow §Spawn size.
 
@@ -762,7 +762,7 @@ flowchart LR
   E --> C["CLI agent wait and agent list"]
 ```
 
-- Source: **OSC 7501 only** (D38), parsed in the daemon; no hooks, no screen scraping, no process inspection. (The one exception is not status: a hand-typed agent's session id for resume is read from its harness's per-process record, [Persistence](#persistence-and-auto-resume-d41).) libghostty answers `OSC 7501;?` because the callback is registered (needed by Claude and pi).
+- Source: **OSC 7501 only** (D38), parsed in the daemon; no hooks, no screen scraping, no process inspection. (The one exception is not status: a hand-typed agent's session for resume comes from a session hook the daemon installs, [Persistence](#persistence-and-auto-resume-d41).) libghostty answers `OSC 7501;?` because the callback is registered (needed by Claude and pi).
 - Record: `AgentStatus { word: Option<Word /*idle|working|done|blocked|error*/>, kind: Option<Kind /*permission|question|auth*/>, app: Option<SmolStr>, msg: Option<String /*≤ 2 KiB, bidi/invisible chars stripped*/>, seq: u64, completion_gen: u32, completion: Option<Completion /*done|error|idle_after_working*/>, seen_gen: u32, last_reason: Option<Reason>, since_ms: u64 }`.
   - `seq` advances on every accepted report (change sequence).
   - `completion_gen` advances **only on an actual result** (D38): `done`; `error`; or `idle` after `working` for harnesses that never report `done` (a per-harness flag in the harness table). It does **not** advance on `working → blocked`, `blocked → working`, a repeated identical report, or `working → idle` from a harness that does report `done` (that is an **interruption**).
@@ -1008,6 +1008,7 @@ hidden = []                        # env ids not shown; docker-desktop* always h
 [resume]
 enabled = true                     # D41
 max_parallel_agents = 2            # D41
+harness_hooks = true               # User decisions 2026-12-19: session hooks in Claude Code, Codex, omp, Pi
 
 [agents]
 codex_no_daemon = "auto"           # D40: "auto" probes `codex --help`; true | false

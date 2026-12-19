@@ -34,6 +34,7 @@ mod imp {
     use serde_json::{Value, json};
     use zookeepr_testkit::emit::AnsiMix;
     use zookeepr_testkit::fake_harness::{Mode, invocation, last_session, personality, session_line, version_line};
+    use zookeepr_testkit::fake_hooks as hooks;
     use zookeepr_testkit::procs;
     use zookeepr_testkit::script::{Cmd, osc, parse_plan, parse_script, registration};
 
@@ -207,18 +208,14 @@ mod imp {
                     }
                     create_session(&self.home, &self.name, &id)?;
                 }
-                Cmd::SessionReport(id) => {
+                Cmd::SessionHook { id, source } => {
                     let id = id
                         .or_else(|| self.session.clone())
                         .ok_or("this launch has no session")?;
                     // A running session is one `--resume` reopens.
                     create_session(&self.home, &self.name, &id)?;
-                    // Where Claude Code records its running sessions: the isolated instance's Claude config dir.
-                    let dir = self.home.join("providers").join("claude").join("sessions");
-                    fs::create_dir_all(&dir).map_err(err)?;
-                    let start = procs::start_time(self.pid).map(|t| t.to_string());
-                    let file = json!({"pid": self.pid, "sessionId": id, "cwd": cwd(), "procStart": start, "kind": "interactive"});
-                    fs::write(dir.join(format!("{}.json", self.pid)), file.to_string()).map_err(err)?;
+                    let source = source.unwrap_or_else(|| "startup".to_owned());
+                    hooks::run(&self.home, &self.name, &id, &source)?;
                 }
                 Cmd::WaitCtl(label) => loop {
                     let line = self.ctl.line()?;

@@ -9,6 +9,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Claude Code, Codex, omp and Pi sessions you start by hand in a terminal tab come back in the same conversation
+  after zookeepr's core restarts, updates or the machine reboots. zookeepr adds a small session hook to each
+  harness's own config (Claude Code and Codex `SessionStart` hooks, an omp and Pi extension) the first time its core
+  starts, and says so once; `/clear` and forks are followed. Set `harness_hooks = false` under `[resume]` to remove
+  the hooks. The agent now starts from the shell's own startup files, and quitting it leaves you in that shell.
 - `Ctrl+V` pastes in the terminal, like Windows Terminal (beside `Ctrl+Shift+V` and `Shift+Insert`), in
   bracketed-paste markers when the program asked for them. Programs that need `Ctrl+V` get it back with
   `"edit.paste" = "Ctrl+Shift+V"` (or `"none"`) under `[keys]`. With only an image on the clipboard, `Ctrl+V` goes
