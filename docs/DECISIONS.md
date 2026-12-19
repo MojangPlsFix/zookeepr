@@ -509,7 +509,13 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
   programs too, and with no core running starts one to do so. A WSL keeper bridges a core restart for up to 15 s
   while a holder runs, so the distro stays up for the next core. **Banner copy** (accepted default, agent): D11's
   "Restart core (N terminals; agents resume)" becomes **"Restart core (N terminals keep running)"**
-  (`copy.restart_core_action`). **Not done** (agent, recorded so nobody assumes it): the holder does not restart a
+  (`copy.restart_core_action`). **Pre-holder cores** (Main, accepted default, 2026-12-19, review council Sol-1): a
+  core older than the holder owns its PTYs, so restarting it ends its terminals. A daemon with the holder lists
+  `pty_holder` in the `features` of its `welcome` and `refused`; for a core without it the banner's action reads
+  **"Restart core (ends N terminals)"** (`copy.restart_core_ends_action`). A holder of another wire version
+  cannot be taken over: it answers `mismatch` with the names of its terminals and drains; the core shows those
+  records `stopped{old_holder}` and never auto-resumes them beside the running originals. **Not done** (agent,
+  recorded so nobody assumes it): the holder does not restart a
   crashed core (clients autostart cores, as before); a handover that the holder does not confirm within 5 s does not
   keep the old core running, since the programs run on either way and only the next screens are inexact (Orca's
   "old daemon keeps running" needs two cores at once, which `core.lock` forbids); no descriptor passing (Unix-only,

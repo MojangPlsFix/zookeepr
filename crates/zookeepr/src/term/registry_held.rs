@@ -3,6 +3,7 @@
 //! screen and pending input over.
 
 use std::ffi::OsString;
+use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -14,6 +15,7 @@ use zookeepr_vt::Hooks;
 
 use super::report::{self, Report};
 use super::{Entry, Info, Session, Sink, Terminals, VtEvent, colors, flush_due, lock, owned, program_name};
+use crate::agent::relaunch_sys;
 use crate::core::holder::{self as rules, Adopt};
 use crate::core::holder_proto::Screen;
 use crate::ipc::holder::link::Held;
@@ -24,14 +26,23 @@ const INPUT_DRAIN: Duration = Duration::from_secs(2);
 impl Terminals {
     /// Adopts `held` at the daemon start when its record is running (it shows again with the program it runs, its
     /// screen rebuilt as [`Held::replay`] says; `safe_mode` replays no tail); otherwise it is killed and released.
+    /// A resume launch it came from has recovered ([`rules::settle_adopted`]); a holder that died before the
+    /// adoption leaves it lost.
     pub fn adopt(&self, held: Held, settings: &Settings, display: Option<&Display>, safe_mode: bool) {
         let rec = held.name.parse::<TerminalId>().ok().and_then(|id| self.persisted(&id));
-        let Some(rec) = rec.filter(|rec| rules::adopt(Some(&rec.state)) == Adopt::Adopt) else {
+        let Some(mut rec) = rec.filter(|rec| rules::adopt(Some(&rec.state)) == Adopt::Adopt) else {
             tracing::info!(terminal = %held.name, "held terminal has no running record; ending it");
             held.discard();
             return;
         };
         let id = rec.id.clone();
+        if rules::settle_adopted(&mut rec)
+            && let Err(err) = self.records.update(&id, &mut |stored| {
+                rules::settle_adopted(stored);
+            })
+        {
+            tracing::warn!(terminal = %id, error = %err.message, "cannot record an adopted terminal's settled resume");
+        }
         let (program, harness) = match &rec.kind {
             TermKind::Agent { harness, .. } => (harness.clone(), Some(harness.clone())),
             _ => {
@@ -92,6 +103,10 @@ impl Terminals {
             Err(err) => {
                 self.running.fetch_sub(1, Ordering::AcqRel);
                 tracing::error!(terminal = %id, %err, "cannot adopt a held terminal");
+                if err.kind() == io::ErrorKind::NotConnected {
+                    // Its holder died first: lost, so the start's auto-resume plans it.
+                    self.mark_lost(&[id.as_str().to_owned()]);
+                }
                 return;
             }
         };
@@ -121,6 +136,15 @@ impl Terminals {
             if let Err(err) = marked {
                 tracing::error!(terminal = %id, error = %err.message, "cannot record a terminal lost with its holder");
             }
+        }
+    }
+
+    /// At the start, once the held terminals were adopted and before anything resumes: removes the launch files no
+    /// live terminal needs. An adopted shell whose rc file had not run its `__resume` yet keeps its own.
+    pub fn sweep_launches(&self) {
+        if let Some(resume) = &self.facts.resume {
+            let live: Vec<TerminalId> = self.lock().entries.iter().map(|entry| entry.id.clone()).collect();
+            relaunch_sys::sweep(&resume.dir, &|terminal| live.iter().any(|id| id.as_str() == terminal));
         }
     }
 

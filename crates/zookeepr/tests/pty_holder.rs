@@ -185,6 +185,28 @@ fn a_killed_core_leaves_the_programs_running_and_their_output_kept() {
 }
 
 #[test]
+fn a_restart_keeps_the_launch_file_an_adopted_shell_still_needs() {
+    // A resumed shell whose rc file has not run `zookeepr __resume` yet survives the restart with its program: its
+    // launch file stays, while one of a terminal nobody runs any more goes.
+    let (inst, cwd) = instance();
+    let shell = new_terminal(&inst, &cwd, &[]);
+    echo_works(&inst, &shell, "up");
+    let dir = inst.layout().state.join("resume");
+    std::fs::create_dir_all(&dir).unwrap();
+    let kept = dir.join(format!("{shell}-00aa.json"));
+    let stale = dir.join("t_gone-00bb.json");
+    std::fs::write(&kept, "{}").unwrap();
+    std::fs::write(&stale, "{}").unwrap();
+    let mut old = inst.daemon();
+    assert_eq!(ok(&inst, &["core", "restart"])["restarted"], true);
+    old.wait_exit(PATIENCE);
+    assert!(!inst.daemon().same_process(&old));
+    assert_eq!(state(&inst, &shell), "running");
+    assert!(kept.exists(), "the adopted shell's launch file was swept");
+    assert!(!stale.exists(), "an abandoned launch file was kept");
+}
+
+#[test]
 fn a_holder_notices_its_killed_core() {
     // AC-CORE-56: a holder whose controller is gone and that runs nothing exits, so the loss must reach it (the
     // end of the connection when the core is killed) on every platform.

@@ -165,6 +165,7 @@ fn welcome_round_trips_and_new_fields_default() {
             saved_offset: 20,
             screen: true,
         }],
+        next_id: 9,
     };
     let bytes = json(WELCOME, 0, &welcome);
     assert_eq!(
@@ -179,6 +180,25 @@ fn welcome_round_trips_and_new_fields_default() {
     let old = r#"{"version":1,"build":"b","pid":1,"instance":"x","previous":"crash","terminals":[],"later":5}"#;
     let parsed: Welcome = serde_json::from_str(old).unwrap();
     assert!(!parsed.draining);
+    assert_eq!(parsed.next_id, 0);
+    // The answer to a hello of another version is read by any version: only its kind and fields stay.
+    let mismatch = json(
+        MISMATCH,
+        0,
+        &Mismatch {
+            version: 1,
+            build: "b".to_owned(),
+            terminals: vec!["t_1".to_owned()],
+        },
+    );
+    assert_eq!(
+        mismatch[..HEADER],
+        [111, 0, 0, 0, 0, 45, 0, 0, 0],
+        "kind 111, a 45-byte payload"
+    );
+    assert_eq!(&mismatch[HEADER..], br#"{"version":1,"build":"b","terminals":["t_1"]}"#);
+    let future: Mismatch = serde_json::from_str(r#"{"version":7,"later":true}"#).unwrap();
+    assert_eq!((future.version, future.terminals.len()), (7, 0));
     assert_eq!(parsed.previous, Previous::Crash);
     assert_eq!(Previous::default(), Previous::None);
     let hello: Hello = serde_json::from_str(r#"{"version":1,"token":"t"}"#).unwrap();

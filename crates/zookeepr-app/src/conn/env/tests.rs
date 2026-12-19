@@ -459,6 +459,7 @@ fn only_hello_goes_out_before_the_core_answers() {
         have: PROTO + 1,
         build: "t".into(),
         live_terminals: 1,
+        features: Vec::new(),
     }));
     c.on_item(link, refused, 1);
     assert!(c.restart_core(), "a refused connection still takes management requests");

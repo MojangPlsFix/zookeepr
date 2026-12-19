@@ -25,7 +25,9 @@ struct Pair {
 
 impl Pair {
     fn new() -> Pair {
-        let dir = std::env::temp_dir().join(format!("zk-link-{}", std::process::id()));
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("zk-link-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
         let path = dir.join("h");
@@ -60,6 +62,102 @@ fn link(stream: &Stream) -> Link {
     }
 }
 
+/// The names the daemon heard lost.
+#[derive(Default)]
+struct Names(Arc<Mutex<Vec<String>>>);
+
+impl Events for Names {
+    fn lost(&self, names: &[String]) {
+        lock(&self.0).extend(names.iter().cloned());
+    }
+
+    fn resume(&self) {}
+}
+
+fn unclaimed(link: &Arc<Link>, id: u32, name: &str, ended: bool) -> Held {
+    let (tx, rx) = mpsc::sync_channel(CHANNEL);
+    lock(&link.slots).insert(
+        id,
+        Slot {
+            name: name.to_owned(),
+            tx,
+            unclaimed: true,
+            ended,
+        },
+    );
+    Held {
+        link: Arc::clone(link),
+        id,
+        name: name.to_owned(),
+        pid: 100 + id,
+        size: Size { cols: 80, rows: 24 },
+        exit: None,
+        tail: Vec::new(),
+        raw_offset: 0,
+        saved_offset: 0,
+        screen: None,
+        previous: Previous::Crash,
+        rx,
+    }
+}
+
+#[test]
+fn a_holder_that_dies_before_the_adoption_loses_its_unclaimed_terminals() {
+    let pair = Pair::new();
+    let link = Arc::new(link(&pair.core));
+    let waiting = unclaimed(&link, 1, "t_waiting", false);
+    let ended = unclaimed(&link, 2, "t_ended", true);
+    let names = Names::default();
+    let heard = Arc::clone(&names.0);
+    let events: OnceLock<Arc<dyn Events>> = OnceLock::new();
+    let _ = events.set(Arc::new(names));
+    let reader = platform::sys_try_clone(&pair.core).expect("clone");
+    let reading = Arc::clone(&link);
+    let read_thread = thread::spawn(move || read(&reading, reader, &events));
+    platform::sys_shutdown(&pair.holder).expect("shutdown");
+    read_thread.join().expect("reader");
+    // Its record becomes lost, not exited; the one whose end came first was not lost.
+    assert_eq!(*lock(&heard), ["t_waiting"]);
+    // Adopting it now fails as a loss instead of showing a terminal that then records an ordinary end.
+    let adopted = Remote::adopt(waiting, |_| {}, |_| {}, Vec::new());
+    assert_eq!(adopted.err().map(|err| err.kind()), Some(io::ErrorKind::NotConnected));
+    drop(ended);
+}
+
+#[test]
+fn an_end_that_came_before_the_adoption_is_delivered_once_adopted() {
+    let pair = Pair::new();
+    let link = Arc::new(link(&pair.core));
+    let held = unclaimed(&link, 3, "t_quick", false);
+    let exit = ExitMsg {
+        code: Some(3),
+        signal: None,
+    };
+    on_frame(&link, parse_frame(&proto::json(proto::EXITED, 3, &exit)));
+    assert!(
+        lock(&link.slots).get(&3).is_some_and(|slot| slot.ended),
+        "kept until adopted"
+    );
+    let (ended, got) = mpsc::channel();
+    let remote = Remote::adopt(
+        held,
+        |_| {},
+        move |exit| {
+            let _ = ended.send(exit);
+        },
+        Vec::new(),
+    )
+    .expect("adopted");
+    let exit = got.recv_timeout(Duration::from_secs(5)).expect("the end");
+    assert_eq!(exit.code, Some(3));
+    assert!(lock(&link.slots).get(&3).is_none(), "nothing more comes for it");
+    drop(remote);
+}
+
+fn parse_frame(bytes: &[u8]) -> Frame {
+    proto::read(&mut &bytes[..]).expect("a frame").expect("not empty")
+}
+
 #[test]
 fn a_lost_holders_sessions_end_before_the_resume_plans_them() {
     let pair = Pair::new();
@@ -71,6 +169,7 @@ fn a_lost_holders_sessions_end_before_the_resume_plans_them() {
             name: "t".to_owned(),
             tx,
             unclaimed: false,
+            ended: false,
         },
     );
     let recorder = Recorder::default();

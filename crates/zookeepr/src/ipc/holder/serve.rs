@@ -10,6 +10,12 @@
 //! them, says `bye` and exits. The holder also exits when it holds no terminal and drains or has no controller
 //! ([`rules::exits`]), and when no controller came within [`FIRST_CONTROLLER`] of its start.
 //!
+//! A `hello` of another wire version (with the token) is answered with `mismatch`, the names of what it runs: the
+//! holder drains, and while no controller of its own version took over it forgets each terminal once its program
+//! ended ([`rules::released_on_exit`]), so it exits after the last one. Terminal ids are never reused: a program
+//! that a controller asked for but that started only once that controller was gone is killed and forgotten, and
+//! the welcome's `next_id` keeps the next controller past it.
+//!
 //! Derived from herdr-core crates/herdr-core/src/holder.rs, Apache-2.0; modified: no core supervision (the clients
 //! autostart cores), a token, the terminal's name, screens kept in memory, the PTY layer of `crate::pty`.
 
@@ -51,6 +57,10 @@ struct Term {
     screen: Option<Screen>,
     /// Output position the handed-over screen covers.
     saved: u64,
+    /// The controller that asked for it.
+    generation: u64,
+    /// It started after its controller was gone: nobody knows it. Killed, and forgotten once it ended.
+    orphan: bool,
 }
 
 /// The frames on their way to one controller.
@@ -162,6 +172,10 @@ struct State {
     generation: u64,
     /// A controller connected at least once.
     seen: bool,
+    /// Past every terminal id ever started here.
+    next_id: u32,
+    /// A core of another wire version said `hello` since the last controller of this version took over.
+    foreign: bool,
 }
 
 struct Holder {
@@ -288,6 +302,13 @@ impl Holder {
         }
     }
 
+    /// Forgets every ended terminal that no controller will release.
+    fn release_ended(st: &mut State) {
+        if rules::released_on_exit(st.foreign, st.ctl.is_some()) {
+            st.terms.retain(|_, t| t.exit.is_none());
+        }
+    }
+
     /// Exits when no controller came in time and nothing runs.
     fn watch(&self) {
         let deadline = Instant::now() + FIRST_CONTROLLER;
@@ -315,8 +336,11 @@ impl Holder {
             return Ok(());
         }
         let hello: proto::Hello = hello.parse()?;
-        if hello.version != proto::VERSION || !rules::token_matches(&hello.token, &self.token) {
+        if !rules::token_matches(&hello.token, &self.token) {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, "hello refused"));
+        }
+        if hello.version != proto::VERSION {
+            return self.mismatch(&mut stream, &hello);
         }
         let Some((generation, out)) = self.claim(&stream, &hello.build)? else {
             return Ok(());
@@ -332,6 +356,43 @@ impl Holder {
         result
     }
 
+    /// A core of another wire version said `hello`: it cannot be this holder's controller. It hears the names of the
+    /// terminals here, which it keeps out of auto-resume, and the holder drains: it takes no new terminal, forgets
+    /// each one as it ends while no controller of its version is connected, and exits after the last.
+    fn mismatch(&self, stream: &mut Stream, hello: &proto::Hello) -> io::Result<()> {
+        let reply = {
+            let mut st = self.lock();
+            if st.stopping {
+                return Ok(());
+            }
+            st.draining = true;
+            st.foreign = true;
+            let mut names: Vec<String> = st
+                .terms
+                .values()
+                .filter(|t| t.pid != 0 && !t.orphan)
+                .map(|t| t.name.clone())
+                .collect();
+            names.sort_unstable();
+            Self::release_ended(&mut st);
+            eprintln!(
+                "zookeepr core holder: a core of wire version {} ({}) cannot take over; draining {} terminals",
+                hello.version,
+                hello.build,
+                names.len()
+            );
+            let mismatch = proto::Mismatch {
+                version: proto::VERSION,
+                build: crate::ipc::launch::own_build().to_owned(),
+                terminals: names,
+            };
+            proto::json(proto::MISMATCH, 0, &mismatch)
+        };
+        let written = stream.write_all(&reply);
+        self.exit_if_done(&self.lock());
+        written
+    }
+
     /// Makes the connection the controller: the previous one is cut off and remembered as crashed unless its
     /// screens were stored. Its outbox starts with the welcome, the tails and the kept screens.
     fn claim(&self, stream: &Stream, build: &str) -> io::Result<Option<(u64, Arc<Outbox>)>> {
@@ -345,8 +406,14 @@ impl Holder {
         }
         st.generation += 1;
         st.seen = true;
+        st.foreign = false;
         self.changed.notify_all();
-        let mut ids: Vec<u32> = st.terms.iter().filter(|(_, t)| t.pid != 0).map(|(id, _)| *id).collect();
+        let mut ids: Vec<u32> = st
+            .terms
+            .iter()
+            .filter(|(_, t)| t.pid != 0 && !t.orphan)
+            .map(|(id, _)| *id)
+            .collect();
         ids.sort_unstable();
         let out = Arc::new(Outbox::default());
         let held = ids
@@ -374,6 +441,7 @@ impl Holder {
             previous: st.previous,
             draining: st.draining,
             terminals: held,
+            next_id: st.next_id,
         };
         out.push(proto::json(proto::WELCOME, 0, &welcome));
         for id in &ids {
@@ -420,6 +488,7 @@ impl Holder {
             ctl.cut();
             st.previous = rules::left(ctl.stored);
             eprintln!("zookeepr core holder: controller {generation} left ({:?})", st.previous);
+            Self::release_ended(&mut st);
             self.exit_if_done(&st);
         }
     }
@@ -567,9 +636,19 @@ impl Holder {
         };
         {
             let mut st = self.lock();
-            if let Some(pid) = st.terms.get(&id).map(|t| t.pid) {
+            if let Some(t) = st.terms.get(&id) {
+                let again = rules::spawned_again(t.name == spec.name, t.generation == generation, t.pid);
                 drop(st);
-                reply(self, proto::SPAWNED, &proto::Spawned { pid });
+                match again {
+                    Some(pid) => reply(self, proto::SPAWNED, &proto::Spawned { pid }),
+                    None => reply(
+                        self,
+                        proto::SPAWN_FAILED,
+                        &proto::SpawnFailed {
+                            error: format!("terminal id {id} is in use in the PTY holder"),
+                        },
+                    ),
+                }
                 return Ok(());
             }
             if let Some(why) = rules::spawn_refusal(st.draining, st.stopping) {
@@ -582,6 +661,7 @@ impl Holder {
                 rows: spec.rows,
             };
             // In place before the program starts: its first output and a quick exit find it.
+            st.next_id = st.next_id.max(id.saturating_add(1));
             st.terms.insert(
                 id,
                 Term {
@@ -594,6 +674,8 @@ impl Holder {
                     exit: None,
                     screen: None,
                     saved: 0,
+                    generation,
+                    orphan: false,
                 },
             );
         }
@@ -632,16 +714,25 @@ impl Holder {
                     return Ok(());
                 };
                 t.pid = pid;
-                if t.exit.is_none() {
-                    t.input = Some(input);
-                }
-                if !current && t.exit.is_none() {
-                    // Its controller left while it started: nobody knows it.
+                if current {
+                    if t.exit.is_none() {
+                        t.input = Some(input);
+                    }
+                    t.pty = Some(started);
+                    drop(st);
+                    reply(self, proto::SPAWNED, &proto::Spawned { pid });
+                } else if t.exit.is_some() {
+                    // Its controller left while it started, and it ended already: nobody knows it.
+                    let gone = st.terms.remove(&id);
+                    self.exit_if_done(&st);
+                    drop(st);
+                    drop((gone, started));
+                } else {
+                    // Its controller left while it started: nobody knows it. Forgotten once it ended.
                     escalate(started.kill(Instant::now()));
+                    t.orphan = true;
+                    t.pty = Some(started);
                 }
-                t.pty = Some(started);
-                drop(st);
-                reply(self, proto::SPAWNED, &proto::Spawned { pid });
             }
             Err(err) => {
                 st.terms.remove(&id);
@@ -688,13 +779,25 @@ impl Holder {
     /// Terminal `id`'s program ended (its PTY waiter thread, after the last output).
     fn exited(&self, id: u32, exit: Exit) {
         let mut st = self.lock();
+        let released = rules::released_on_exit(st.foreign, st.ctl.is_some());
         let State { terms, ctl, .. } = &mut *st;
-        if let Some(t) = terms.get_mut(&id) {
-            t.exit = Some(exit);
-            t.input = None;
-            if let Some(ctl) = ctl.as_ref().filter(|ctl| !ctl.leaving) {
-                ctl.out.push(proto::json(proto::EXITED, id, &exit_msg(exit)));
-            }
+        let Some(t) = terms.get_mut(&id) else {
+            self.changed.notify_all();
+            return;
+        };
+        t.exit = Some(exit);
+        t.input = None;
+        if t.orphan || released {
+            // Nobody will release it: forgotten now (its PTY is dropped once the lock is free).
+            let gone = terms.remove(&id);
+            self.changed.notify_all();
+            self.exit_if_done(&st);
+            drop(st);
+            drop(gone);
+            return;
+        }
+        if let Some(ctl) = ctl.as_ref().filter(|ctl| !ctl.leaving) {
+            ctl.out.push(proto::json(proto::EXITED, id, &exit_msg(exit)));
         }
         self.changed.notify_all();
     }
@@ -724,6 +827,10 @@ impl Iterator for Acked {
         Some(item)
     }
 }
+
+#[cfg(test)]
+#[path = "serve_tests.rs"]
+mod tests;
 
 /// JSON replies of different types through one closure.
 mod erased {

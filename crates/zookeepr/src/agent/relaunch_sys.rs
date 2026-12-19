@@ -67,15 +67,24 @@ pub fn write(dir: &Path, terminal: &str, file: &LaunchFile) -> io::Result<PathBu
     Ok(path)
 }
 
-/// Removes the launch files a previous daemon left (shells that never claimed theirs). Run at the start, before
-/// anything resumes.
-pub fn sweep(dir: &Path) {
+/// Removes the launch files a previous daemon left (shells that never claimed theirs), except those of the terminals
+/// `keep` names (by terminal id): a shell a PTY holder kept running may still claim its own. Run at the start, once
+/// the held terminals were adopted, before anything resumes.
+pub fn sweep(dir: &Path, keep: &dyn Fn(&str) -> bool) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.extension().is_some_and(|ext| ext == "json" || ext == "claim") {
+        if !path.extension().is_some_and(|ext| ext == "json" || ext == "claim") {
+            continue;
+        }
+        let name = entry.file_name();
+        let terminal = name
+            .to_str()
+            .and_then(|name| name.split_once('-'))
+            .map(|(terminal, _)| terminal);
+        if !terminal.is_some_and(keep) {
             let _ = fs::remove_file(&path);
         }
     }
@@ -223,12 +232,30 @@ mod tests {
         write(tmp.path(), "t1", &launch()).unwrap();
         fs::write(tmp.path().join("x.json.claim"), "").unwrap();
         fs::write(tmp.path().join("keep.txt"), "").unwrap();
-        sweep(tmp.path());
+        sweep(tmp.path(), &|_| false);
         let left: Vec<_> = fs::read_dir(tmp.path())
             .unwrap()
             .map(|e| e.unwrap().file_name())
             .collect();
         assert_eq!(left, ["keep.txt"]);
-        sweep(&tmp.path().join("missing"));
+        sweep(&tmp.path().join("missing"), &|_| false);
+    }
+
+    #[test]
+    fn the_sweep_keeps_the_launch_files_of_live_terminals() {
+        let tmp = super::super::scratch::Scratch::new("relaunch-sweep-live");
+        let held = write(tmp.path(), "t_held", &launch()).unwrap();
+        let gone = write(tmp.path(), "t_gone", &launch()).unwrap();
+        fs::write(tmp.path().join("t_held-00.json.claim"), "").unwrap();
+        fs::write(tmp.path().join("t_gone-00.json.claim"), "").unwrap();
+        sweep(tmp.path(), &|terminal| terminal == "t_held");
+        let mut left: Vec<_> = fs::read_dir(tmp.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        let held_name = held.file_name().unwrap().to_str().unwrap().to_owned();
+        assert_eq!(left, ["t_held-00.json.claim".to_owned(), held_name]);
+        assert!(!gone.exists());
     }
 }
