@@ -15,6 +15,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Files dragged onto a terminal paste their paths, quoted for the shell and translated for WSL (`C:\x` becomes
   `/mnt/c/x`); copied files paste the same way. A file from another WSL distro is refused with a notice.
 - A middle click pastes (the primary selection on Linux) when the program does not use the mouse.
+- `Ctrl+C` copies the selection when there is one, like Windows Terminal; without a selection it interrupts as
+  before.
 - A multi-line paste into a program without bracketed paste asks before sending ("Paste N lines?").
 
 ### Security

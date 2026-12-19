@@ -168,3 +168,34 @@ fn ac_term_10_a_middle_click_pastes_unless_the_program_takes_the_mouse() {
         },
     );
 }
+
+/// `Ctrl+C` with a selection copies it and clears it (Windows Terminal); without one it is the program's `^C`, and
+/// `Ctrl+Shift+C` keeps copying (DECISIONS 2026-12-19).
+#[test]
+fn ac_term_10_ctrl_c_copies_a_selection_else_interrupts() {
+    case(
+        "ac_term_10_ctrl_c_copies_a_selection_else_interrupts",
+        Some("AC-TERM-10"),
+        "term-view",
+        "interact",
+        || {
+            let mut t = open();
+            t.feed("\x1b[?25lhello world");
+            t.set_clipboard("before");
+            t.driver.keys("ctrl-c");
+            assert_eq!(t.take_sent(), [b"\x03".to_vec()], "no selection: ^C");
+            assert_eq!(t.clipboard().as_deref(), Some("before"));
+            super::select(&mut t, (0, 0), (4, 0));
+            t.driver.keys("ctrl-c");
+            assert!(t.take_sent().is_empty(), "a copy sends nothing");
+            assert_eq!(t.clipboard().as_deref(), Some("hello"));
+            // The copy cleared the selection: the next Ctrl+C interrupts.
+            t.driver.keys("ctrl-c");
+            assert_eq!(t.take_sent(), [b"\x03".to_vec()]);
+            super::select(&mut t, (6, 0), (10, 0));
+            t.driver.keys("ctrl-shift-c");
+            assert_eq!(t.clipboard().as_deref(), Some("world"));
+            assert!(t.take_propagated().is_empty());
+        },
+    );
+}

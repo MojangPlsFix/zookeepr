@@ -651,3 +651,21 @@ fn key_release_encodes_a_record_only_in_win32_input_mode() {
     assert_eq!(up[3], "0", "the release is a key-up record: {up:?}");
     assert_eq!(down[0], up[0], "the same virtual key");
 }
+
+/// `Ctrl+C` copies only with a selection, and only while `edit.copy` has a chord; else it is the program's `^C`.
+#[test]
+fn ctrl_c_copies_a_selection_else_it_is_the_programs() {
+    let keymap = Keymap::defaults();
+    let c = ctrl(stroke("c"));
+    assert!(copy_key(&keymap, c, true));
+    assert!(copy_key(&keymap, ctrl(stroke("C")), true));
+    assert!(!copy_key(&keymap, c, false), "no selection: ^C");
+    assert!(!copy_key(&keymap, shift(c), true), "Ctrl+Shift+C is edit.copy itself");
+    assert!(!copy_key(&keymap, Stroke { alt: true, ..c }, true));
+    assert!(!copy_key(&keymap, Stroke { super_key: true, ..c }, true));
+    assert!(!copy_key(&keymap, stroke("c"), true), "a plain c types");
+    assert!(!copy_key(&keymap, ctrl(stroke("x")), true));
+    let keys: BTreeMap<String, String> = [("edit.copy".to_string(), "none".to_string())].into();
+    let unbound = Keymap::from_config(&keys, DEFAULT_KEYS.iter().map(|(id, _)| *id)).0;
+    assert!(!copy_key(&unbound, c, true), "edit.copy unbound: ^C always");
+}

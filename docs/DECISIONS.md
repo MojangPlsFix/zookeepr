@@ -527,7 +527,10 @@ decision "Ctrl+V pastes in the terminal", AC-TERM-10 and PLAN §Keybindings.
   trimmed (Windows Terminal's `TrimPaste`); an unbracketed multi-line paste still asks first ("Paste N lines?",
   `Paste` sends it). **Middle click** pastes when the program does not take the mouse (or with Shift): Linux's
   primary selection, else the clipboard (WSLg, Windows), as Herdr does. Right click still does nothing (scope
-  review). `Ctrl+C` stays the program's (`^C`); copy is `Ctrl+Shift+C`/`Ctrl+Insert`, unchanged. **OSC 52** stays
+  review). **`Ctrl+C` copies a selection** **[user, via Main: "copy/paste like Windows Terminal"]**: with text
+  selected it copies it and clears the selection (Windows Terminal, Orca, Herdr's `copy_key`), else it is the
+  program's `^C`; it follows `edit.copy` (unbound, `Ctrl+C` is always `^C`). `Ctrl+Shift+C` and `Ctrl+Insert` keep
+  copying without clearing. **OSC 52** stays
   off in both directions (D44), stricter than every audit point (write-only, capped, non-empty UTF-8, no queries,
   coalesced, ignored during replay), so no setting is added. The decisions are `vm::paste`.
 - **Image paste per harness** (Main, user requirement "image paste works in every harness"): the route is chosen from

@@ -139,6 +139,8 @@ pub struct TerminalView {
     dead: bool,
     /// A paste chord went to the program as its own key (the clipboard held no text); its release follows it.
     paste_key_down: bool,
+    /// A `Ctrl+C` copied the selection ([`terminal_input::copy_key`]); its release is swallowed too.
+    copy_key_down: bool,
     /// A turn of output is queued behind input and painting.
     pump_queued: bool,
     /// The render hold deadline a frame is scheduled for.
@@ -290,6 +292,7 @@ impl TerminalView {
             marked: None,
             dead: false,
             paste_key_down: false,
+            copy_key_down: false,
             pump_queued: false,
             hold: None,
             free_render: None,
@@ -558,6 +561,9 @@ impl TerminalView {
     /// key is not the terminal's. Held during a paint like its press, so the two stay in order.
     fn release_key(&mut self, k: &Keystroke) -> bool {
         let stroke = stroke(k);
+        if std::mem::take(&mut self.copy_key_down) && stroke.key.eq_ignore_ascii_case("c") {
+            return true;
+        }
         let press = match terminal_input::route_key(&self.keymap, actions::chord_from_keystroke(k), stroke) {
             KeyRoute::Pty(press) => press,
             KeyRoute::Paste(Some(press)) if std::mem::take(&mut self.paste_key_down) => press,
@@ -580,6 +586,14 @@ impl TerminalView {
     /// Handles one key typed into this terminal; false when it is not the terminal's (a global chord, ignored).
     fn type_key(&mut self, k: &Keystroke, cx: &mut Context<Self>) -> bool {
         let stroke = stroke(k);
+        let selected = matches!(self.term.selection(), Ok(Some(_)));
+        if terminal_input::copy_key(&self.keymap, stroke, selected) {
+            self.copy(cx);
+            report(self.term.clear_selection());
+            self.copy_key_down = true;
+            cx.notify();
+            return true;
+        }
         match terminal_input::route_key(&self.keymap, actions::chord_from_keystroke(k), stroke) {
             KeyRoute::App(_) | KeyRoute::Ignore => return false,
             KeyRoute::Copy => self.copy(cx),

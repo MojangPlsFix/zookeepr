@@ -82,6 +82,17 @@ pub fn route_key<'a>(keymap: &Keymap, chord: Option<Chord>, stroke: Stroke<'a>) 
     }
 }
 
+/// Whether a plain `Ctrl+C` copies instead of reaching the program: only with a selection to copy, and while
+/// `edit.copy` has a chord (Windows Terminal, Orca, Herdr's `copy_key`; DECISIONS 2026-12-19). Without a selection
+/// it is the program's `^C`.
+pub fn copy_key(keymap: &Keymap, stroke: Stroke<'_>, has_selection: bool) -> bool {
+    has_selection
+        && stroke.ctrl
+        && !(stroke.shift || stroke.alt || stroke.super_key)
+        && stroke.key.eq_ignore_ascii_case("c")
+        && keymap.chord_for(COPY).is_some()
+}
+
 /// The action an Insert chord stands for: `Shift+Insert` is `edit.paste` and `Ctrl+Insert` is `edit.copy`, while
 /// the keymap still has a chord for the action. It is then the very action its own chord runs.
 fn insert_alias(keymap: &Keymap, chord: Chord) -> Option<&'static str> {
