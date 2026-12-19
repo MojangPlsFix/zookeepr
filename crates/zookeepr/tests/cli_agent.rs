@@ -699,7 +699,8 @@ fn resume_all_that_cannot_record_stays_in_safe_mode() {
     let shell = ok(&inst, &["terminal", "new"])["id"].as_str().unwrap().to_owned();
     for _ in 0..3 {
         let mut daemon = inst.daemon();
-        daemon.kill9();
+        // The holder too: a crash loop that loses the terminal.
+        daemon.kill9_with_holders();
         daemon.wait_exit(PATIENCE);
         inst.start_daemon_direct();
     }

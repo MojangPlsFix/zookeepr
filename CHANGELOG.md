@@ -29,6 +29,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Pasted text can no longer smuggle escape sequences: ESC shows as `␛`, other control characters are dropped, and a
   copied line with a trailing newline no longer runs by itself.
 
+- Terminals keep running when the core restarts, is upgraded or crashes: a small PTY holder process now runs every
+  terminal's program. A planned restart keeps the exact screen; after a crash the screen is rebuilt from the last
+  1 MiB of output. Terminals are resumed only after a real loss (a reboot, a holder that died). The update banner
+  now reads "Restart core (N terminals keep running)".
 - `Ctrl+V` pastes in the terminal, like Windows Terminal (beside `Ctrl+Shift+V` and `Shift+Insert`), in
   bracketed-paste markers when the program asked for them. Programs that need `Ctrl+V` get it back with
   `"edit.paste" = "Ctrl+Shift+V"` (or `"none"`) under `[keys]`. With only an image on the clipboard, `Ctrl+V` goes

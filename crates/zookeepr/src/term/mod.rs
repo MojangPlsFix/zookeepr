@@ -24,6 +24,8 @@ pub mod control;
 pub mod files;
 pub mod flow;
 pub mod owner;
+#[cfg(any(target_os = "linux", windows))]
+pub mod program;
 pub mod queue;
 #[cfg(any(target_os = "linux", windows))]
 pub mod registry;

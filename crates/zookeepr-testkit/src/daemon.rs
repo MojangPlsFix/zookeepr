@@ -104,6 +104,14 @@ impl DaemonHandle {
         journey::record("kill9", serde_json::json!({"pid": self.pid}));
     }
 
+    /// SIGKILL of the core, then of every PTY holder of its home: the terminals are lost as in a reboot or a holder
+    /// crash, so the next core resumes them (D41). [`DaemonHandle::kill9`] alone leaves them running in the holder.
+    #[track_caller]
+    pub fn kill9_with_holders(&self) {
+        self.kill9();
+        self.home.kill_holders();
+    }
+
     /// SIGTERM (the resumable planned shutdown).
     #[cfg(target_os = "linux")]
     #[track_caller]

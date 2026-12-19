@@ -58,6 +58,7 @@ fn argv_is_allowlisted() {
         &l.unit_name("0.4.0+1a2b3c4d"),
         Path::new("/h/core/0.4.0-1a2b3c4d/zookeepr"),
         &env,
+        &["core", "serve"],
     );
     assert_eq!(
         argv,

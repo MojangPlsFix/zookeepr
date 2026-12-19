@@ -131,14 +131,14 @@ fn call(inst: &Instance, method: &str, params: Value) -> Reply {
     RawConn::connect(inst.socket()).unwrap().call(method, params).unwrap()
 }
 
-/// `kill -9` of the daemon, once it is gone.
+/// `kill -9` of the daemon and its PTY holder (the terminals are lost, as in a reboot), once it is gone.
 fn kill9(inst: &Instance) {
     let mut daemon = inst.daemon();
-    daemon.kill9();
+    daemon.kill9_with_holders();
     daemon.wait_exit(PATIENCE);
 }
 
-/// `kill -9` of the daemon, then a fresh one.
+/// [`kill9`], then a fresh daemon.
 fn crash(inst: &Instance) {
     kill9(inst);
     inst.start_daemon_direct();
@@ -343,40 +343,39 @@ fn stopped_and_killed_not_resumed() {
 
 #[test]
 fn restart_and_sigterm_resume() {
-    // AC-RESUME-08
+    // AC-RESUME-08: planned shutdowns hand every terminal over to its PTY holder: nothing is lost or relaunched,
+    // the next daemon adopts the same programs.
     let inst = instance();
     let cwd = project_dir(&inst);
     let shell = new_terminal(&inst, &cwd, &[]);
     let r = ok(&inst, &["agent", "spawn", "pi", "--cwd", &cwd]);
     let agent = r["terminal"]["id"].as_str().unwrap().to_owned();
-    let u = r["session_id"].as_str().unwrap().to_owned();
     wait_for("the agent", PATIENCE, || {
         (launches(&inst, &agent).len() == 1).then_some(())
     });
 
+    let pid = launches(&inst, &agent)[0]["pid"].clone();
     inst.daemon().sigterm();
     wait_for("the daemon to stop", PATIENCE, || {
         (!inst.daemon_lock_held()).then_some(())
     });
-    assert_eq!(state(&inst, &shell), json!({"type":"lost"}));
-    assert_eq!(state(&inst, &agent), json!({"type":"lost"}));
+    assert_eq!(state(&inst, &shell), json!({"type":"running"}));
+    assert_eq!(state(&inst, &agent), json!({"type":"running"}));
     inst.start_daemon_direct();
-    let resumed = wait_for("the agent's resume", PATIENCE, || {
-        launches(&inst, &agent).get(1).cloned()
-    });
-    assert_eq!(argv(&resumed), ["pi", "--session-id", &u]);
-    wait_for("both running", PATIENCE, || {
-        (running(&inst, &shell) && running(&inst, &agent)).then_some(())
-    });
+    assert!(running(&inst, &shell) && running(&inst, &agent));
 
     ok(&inst, &["core", "restart"]);
-    let again = wait_for("the resume after restart", PATIENCE, || {
-        launches(&inst, &agent).get(2).cloned()
-    });
-    assert_eq!(argv(&again), ["pi", "--session-id", &u]);
-    wait_for("both running again", PATIENCE, || {
+    wait_for("both adopted again", PATIENCE, || {
         (running(&inst, &shell) && running(&inst, &agent)).then_some(())
     });
+    let all = launches(&inst, &agent);
+    assert_eq!(all.len(), 1, "never relaunched: {all:?}");
+    assert_eq!(all[0]["pid"], pid);
+    assert_eq!(argv(&all[0])[0], "pi");
+    // The agent still answers: its program is the same one.
+    inst.fake().ctl(pid.as_u64().unwrap()).send("exit 0");
+    wait_for("the agent's exit", PATIENCE, || (!running(&inst, &agent)).then_some(()));
+    assert_eq!(state(&inst, &agent), json!({"type":"exited","code":0}));
 }
 
 #[test]

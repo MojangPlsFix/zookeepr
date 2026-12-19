@@ -1,8 +1,9 @@
 //! Auto-resume of an agent typed by hand into a shell tab, against real daemons (D41, User decisions 2026-12-19,
 //! AC-RESUME-27): the isolated daemon installs its session hook into the fake harness's config dir
-//! (`<h>/providers/<harness>`), the fake runs it the way the harness does (`session hook`), and after `core restart`
-//! the resumed shell runs the harness's table resume argv from its launch file; a `/clear` moves the record to the
-//! new session, and once the agent has exited, the shell comes back alone. Helpers come from `just e2e-build`.
+//! (`<h>/providers/<harness>`), the fake runs it the way the harness does (`session hook`), and after a loss (the core
+//! and its PTY holder killed) the resumed shell runs the harness's table resume argv from its launch file; a `/clear`
+//! moves the record to the new session, and once the agent has exited, the shell comes back alone. Helpers come from
+//! `just e2e-build`.
 #![cfg(all(feature = "test-hooks", target_os = "linux"))]
 
 use serde_json::Value;
@@ -47,6 +48,14 @@ fn launches(inst: &Instance, t: &str) -> Vec<Value> {
         .into_iter()
         .filter(|l| l["env"]["ZOOKEEPR_TERMINAL_ID"] == t && l["mode"] != "help")
         .collect()
+}
+
+/// A loss the terminals do not survive (the core and its PTY holder killed, as in a reboot), then a fresh core.
+fn lose(inst: &Instance) {
+    let mut daemon = inst.daemon();
+    daemon.kill9_with_holders();
+    daemon.wait_exit(PATIENCE);
+    inst.start_daemon_direct();
 }
 
 fn argv(launch: &Value) -> Vec<String> {
@@ -106,7 +115,7 @@ fn hand_typed_agent_resumes_inside_its_shell(harness: &str, app: &str, resumed: 
         (typed["harness"] == harness && typed["session_id"] == U && typed["path"] == file.as_str()).then_some(())
     });
 
-    ok(&inst, &["core", "restart"]);
+    lose(&inst);
     let launch = wait_for("the resume inside the shell", PATIENCE, || {
         launches(&inst, &t).get(1).cloned()
     });
@@ -131,7 +140,7 @@ fn hand_typed_agent_resumes_inside_its_shell(harness: &str, app: &str, resumed: 
         record(&inst, &t).get("typed_agent").is_none().then_some(())
     });
     assert!(running(&inst, &t));
-    ok(&inst, &["core", "restart"]);
+    lose(&inst);
     wait_for("the shell back", PATIENCE, || running(&inst, &t).then_some(()));
     assert_eq!(listed(&inst, &t)["harness"], Value::Null);
     assert_eq!(launches(&inst, &t).len(), 2, "an exited agent is not resumed");

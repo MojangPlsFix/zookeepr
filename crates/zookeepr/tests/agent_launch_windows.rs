@@ -39,10 +39,9 @@ fn args(launch: &Value) -> Vec<String> {
     zookeepr_testkit::fake_harness::launch_argv(launch)
 }
 
-fn daemon_pid(inst: &Instance) -> u64 {
-    inst.cli().args(["core", "status"]).run().assert_ok()["pid"]
-        .as_u64()
-        .unwrap()
+/// The PTY holder that runs the terminals' programs (PLAN §PTY holder): their parent.
+fn holder_pid(inst: &Instance) -> u64 {
+    u64::from(inst.home().holder_processes().first().expect("a PTY holder runs").pid)
 }
 
 fn cwd(inst: &Instance) -> String {
@@ -103,8 +102,8 @@ fn prefers_real_exe_over_shim() {
     let launch = launch_of(&inst, &r);
     assert_eq!(launch["name"], "claude");
     assert!(launch["node_entry"].is_null(), "{launch}");
-    // No `cmd.exe` between: the harness is the daemon's direct child.
-    assert_eq!(launch["ppid"].as_u64(), Some(daemon_pid(&inst)));
+    // No `cmd.exe` between: the harness is the PTY holder's direct child.
+    assert_eq!(launch["ppid"].as_u64(), Some(holder_pid(&inst)));
     let session = r["session_id"].as_str().unwrap();
     assert_eq!(args(&launch), ["--session-id", session, "--", "fix it"]);
 }
@@ -120,7 +119,7 @@ fn npm_shim_resolves_node_entry() {
     let launch = launch_of(&inst, &r);
     let entry = fake.npm_entry_path("claude").to_string_lossy().replace('/', "\\");
     assert_eq!(launch["node_entry"].as_str().map(|e| e.replace('/', "\\")), Some(entry));
-    assert_eq!(launch["ppid"].as_u64(), Some(daemon_pid(&inst)));
+    assert_eq!(launch["ppid"].as_u64(), Some(holder_pid(&inst)));
     let session = r["session_id"].as_str().unwrap();
     assert_eq!(args(&launch), ["--session-id", session, "--", "fix it"]);
 }
@@ -139,7 +138,7 @@ fn shim_prompt_limits_fail_closed() {
     let launch = launch_of(&inst, &r);
     assert_ne!(
         launch["ppid"].as_u64(),
-        Some(daemon_pid(&inst)),
+        Some(holder_pid(&inst)),
         "a shim runs through cmd.exe"
     );
     assert_eq!(args(&launch).last().map(String::as_str), Some("fix it"));

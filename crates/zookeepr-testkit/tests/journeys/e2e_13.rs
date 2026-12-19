@@ -36,6 +36,14 @@ fn descendants(root: u32) -> Vec<u32> {
     out
 }
 
+/// The pid of `inst`'s PTY holder, which owns the pseudo consoles and is every terminal program's parent (PLAN §PTY
+/// holder); waits for the first terminal to have started it.
+fn holder_of(inst: &zookeepr_testkit::Instance) -> u32 {
+    wait_for("the PTY holder", PATIENCE, || {
+        inst.home().holder_processes().first().map(|p| p.pid)
+    })
+}
+
 /// The direct children of `parent` whose image file name is `name` (lower case).
 fn children_named(parent: u32, name: &str) -> Vec<u32> {
     processes()
@@ -112,8 +120,8 @@ zk_journey! {
                 // A terminal makes the daemon load the bundled ConPTY, whose console host is the bundled one.
                 let id = wire.terminal(&strs(&pwsh_argv("'zk-topology'; Read-Host")), None);
                 wait_line(&mut wire, &id, "zk-topology");
-                assert!(modules(core.pid).iter().any(|m| m == "conpty.dll"), "conpty.dll is not loaded");
-                let hosts = children_named(core.pid, "openconsole.exe");
+                assert!(modules(holder_of(&inst)).iter().any(|m| m == "conpty.dll"), "conpty.dll is not loaded");
+                let hosts = children_named(holder_of(&inst), "openconsole.exe");
                 assert!(!hosts.is_empty(), "no bundled console host runs");
                 for host in hosts {
                     let image = image_path(host).expect("the console host's image");
@@ -216,7 +224,7 @@ zk_journey! {
                 let s = owner.attach(&id, 100, 30, true);
                 owner.until_painted(s);
                 let shell = wait_for("the integrated pwsh", PATIENCE, || {
-                    children_named(core.pid, "pwsh.exe").into_iter().find(|&p| {
+                    children_named(holder_of(&inst), "pwsh.exe").into_iter().find(|&p| {
                         command_line(p).is_some_and(|c| c.contains("-NoExit") && c.contains("-EncodedCommand"))
                     })
                 });
@@ -251,7 +259,7 @@ zk_journey! {
                 wait_line(&mut wire, &closing, "zk-closing");
                 wait_line(&mut wire, &other, "zk-other");
                 let grandchild = wait_for("the zk-test-block grandchild", PATIENCE, || {
-                    children_named(core.pid, "pwsh.exe")
+                    children_named(holder_of(&inst), "pwsh.exe")
                         .into_iter()
                         .flat_map(|p| children_named(p, "zk-test-block.exe"))
                         .next()
@@ -281,7 +289,7 @@ zk_journey! {
             owner.input(s, line.as_bytes());
             hold.wait_reached();
             let (shell, fg) = wait_for("zk-emit in the foreground", PATIENCE, || {
-                children_named(core.pid, "pwsh.exe")
+                children_named(holder_of(&inst), "pwsh.exe")
                     .into_iter()
                     .find_map(|p| children_named(p, "zk-emit.exe").first().map(|&c| (p, c)))
             });
@@ -298,11 +306,18 @@ zk_journey! {
         });
 
         j.step(
-            "daemon killed: every terminal tree goes with it",
+            "holder killed: every terminal tree goes with it",
             &["AC-CORE-33", "AC-PTY-24"],
             || {
-                let tree = descendants(core.pid);
-                assert!(!tree.is_empty(), "the daemon has terminal processes");
+                // A tab of its own: the earlier steps closed theirs, and what a close leaves dying is no tree.
+                let id = wire.terminal(&strs(&pwsh_argv("'zk-tree'; Read-Host")), None);
+                wait_line(&mut wire, &id, "zk-tree");
+                let tree = descendants(holder_of(&inst));
+                assert!(
+                    tree.iter().any(|&p| image_path(p)
+                        .is_some_and(|i| i.file_name().is_some_and(|n| n.eq_ignore_ascii_case("pwsh.exe")))),
+                    "the holder runs the tab's pwsh: {tree:?}"
+                );
                 let tree: Vec<(u32, u64, String)> = tree
                     .into_iter()
                     .filter_map(|p| {
@@ -312,10 +327,10 @@ zk_journey! {
                     .collect();
                 drop(wire);
                 let mut core = inst.daemon();
-                core.kill9();
+                core.kill9_with_holders();
                 core.wait_exit(PATIENCE);
                 for (pid, start, image) in tree {
-                    let what = format!("{pid} ({image}) dies with the daemon");
+                    let what = format!("{pid} ({image}) dies with its holder");
                     eventually(&what, PATIENCE, || !procs::alive(pid, start));
                 }
             },
@@ -340,8 +355,8 @@ zk_journey! {
                 assert!(warnings.as_array().is_some_and(|w| w.contains(&json!("conpty_inbox"))), "{warnings}");
                 let id = wire.terminal(&strs(&pwsh_argv("'zk-inbox'; Read-Host")), None);
                 wait_line(&mut wire, &id, "zk-inbox");
-                assert!(!modules(core.pid).iter().any(|m| m == "conpty.dll"), "the bundled ConPTY is loaded");
-                assert!(children_named(core.pid, "openconsole.exe").is_empty(), "the bundled console host runs");
+                assert!(!modules(holder_of(inst)).iter().any(|m| m == "conpty.dll"), "the bundled ConPTY is loaded");
+                assert!(children_named(holder_of(inst), "openconsole.exe").is_empty(), "the bundled console host runs");
                 wire.ok("terminal.close", json!({"id": id, "force": true}));
             },
         );
@@ -463,7 +478,6 @@ zk_journey! {
         app.wait(json!({"path": "$.phase", "eq": "connected"}));
         let dir = app.add_folder_project("app");
         let cwd = dir.to_str().expect("UTF-8").to_owned();
-        let core = u64::from(inst.daemon().pid);
         // Spawns through the CLI; the app shows the agent's tab. Returns the launch and the spawn result.
         let mut spawn = |inst: &zookeepr_testkit::Instance, args: &[&str]| -> (serde_json::Value, serde_json::Value) {
             let mut all = vec!["agent", "spawn"];
@@ -479,7 +493,7 @@ zk_journey! {
         j.step("a real .exe is preferred over the npm shim, started with no cmd.exe between", &["AC-AGENT-36"], || {
             let (l, r) = spawn(&inst, &["claude", "--cwd", &cwd, "--prompt", "fix it"]);
             assert_eq!((&l["name"], &l["node_entry"]), (&json!("claude"), &serde_json::Value::Null), "{l}");
-            assert_eq!(l["ppid"].as_u64(), Some(core), "the harness is the daemon's own child: {l}");
+            assert_eq!(l["ppid"].as_u64(), Some(u64::from(holder_of(&inst))), "the harness is the holder's own child: {l}");
             let session = r["session_id"].as_str().expect("session id");
             assert_eq!(argv(&l), ["--session-id", session, "--", "fix it"]);
         });
@@ -488,7 +502,7 @@ zk_journey! {
             let (l, r) = spawn(&inst, &["pi", "--cwd", &cwd, "--prompt", "fix it"]);
             let entry = inst.fake().npm_entry_path("pi").to_string_lossy().replace('/', "\\");
             assert_eq!(l["node_entry"].as_str().map(|e| e.replace('/', "\\")), Some(entry), "{l}");
-            assert_eq!(l["ppid"].as_u64(), Some(core), "no cmd.exe between: {l}");
+            assert_eq!(l["ppid"].as_u64(), Some(u64::from(holder_of(&inst))), "no cmd.exe between: {l}");
             let session = r["session_id"].as_str().expect("session id");
             assert_eq!(argv(&l), ["--session-id", session, "--", "fix it"]);
         });
@@ -514,7 +528,7 @@ zk_journey! {
             let r = ok(&shim, &["agent", "spawn", "claude", "--cwd", cwd, "--prompt", "fix it"]);
             let t = r["terminal"]["id"].as_str().expect("terminal id");
             let l = launch(&shim, t, 0);
-            assert_ne!(l["ppid"].as_u64(), Some(u64::from(shim.daemon().pid)), "a shim runs through cmd.exe: {l}");
+            assert_ne!(l["ppid"].as_u64(), Some(u64::from(holder_of(&shim))), "a shim runs through cmd.exe: {l}");
             assert_eq!(argv(&l).last().map(String::as_str), Some("fix it"));
             let terminals = || ok(&shim, &["terminal", "list"]).as_array().map_or(0, Vec::len);
             let (before, launches) = (terminals(), shim.fake().launches().len());

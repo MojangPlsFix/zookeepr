@@ -41,7 +41,7 @@ fn no_duplicate_after_daemon_kill() {
     let old_start = procs::start_time(old).expect("the first claude.exe runs");
 
     let mut daemon = inst.daemon();
-    daemon.kill9();
+    daemon.kill9_with_holders();
     daemon.wait_exit(PATIENCE);
     inst.start_daemon_direct();
     let resumed = wait_for("the resume launch", PATIENCE, || launches(&inst, &t).get(1).cloned());
@@ -123,7 +123,11 @@ fn hand_typed_claude_resumes_inside_pwsh() {
         (typed["harness"] == "claude" && typed["session_id"] == U).then_some(())
     });
 
-    inst.cli().args(["core", "restart"]).run().assert_ok();
+    // A loss the terminals do not survive (a `core restart` keeps them running in their PTY holder).
+    let mut daemon = inst.daemon();
+    daemon.kill9_with_holders();
+    daemon.wait_exit(PATIENCE);
+    inst.start_daemon_direct();
     let resumed = wait_for("the resume inside pwsh", PATIENCE, || {
         launches(&inst, &t).get(1).cloned()
     });

@@ -14,11 +14,14 @@
 //! - `app`: app routing (`app.view`, `app.activate`, `focus_requested`).
 //! - `keeper`: the WSL keeper's launch schedule and argv, and the persistence the daemon reports.
 //! - `ops`: long operations (op ids, pending/done state, results kept 10 min).
+//! - `holder`, `holder_proto`: the PTY holder's rules (tail, drain, versions, replay, handover) and its wire.
 
 pub mod app;
 pub mod boot;
 pub mod dispatch;
 pub mod fs_complete;
+pub mod holder;
+pub mod holder_proto;
 pub mod idle;
 pub mod info;
 pub mod keeper;

@@ -109,9 +109,11 @@ pub fn classify(prev: Option<&CoreRecord>, boot: &BootFacts, now_ms: u64) -> (St
 
 /// The state a persisted record takes at start (PLAN §Autostart 3.iv): what was running or about to run in the
 /// previous process is `lost`, unless its resume retries were already exhausted (`stopped{resume_failed}`).
-/// `exited`, `stopped` and `lost` stay as they are.
-pub fn reconcile_state(rec: &TerminalRec) -> Option<TermState> {
+/// `exited`, `stopped` and `lost` stay as they are. A running record whose program a PTY holder still runs (`held`)
+/// stays running: the new core adopts it.
+pub fn reconcile_state(rec: &TerminalRec, held: bool) -> Option<TermState> {
     match rec.state {
+        TermState::Running if held => None,
         TermState::Running | TermState::Pending | TermState::Backoff => {
             Some(if rec.retry.as_ref().is_some_and(|retry| !retry.eligible) {
                 TermState::Stopped {

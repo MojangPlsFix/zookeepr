@@ -308,7 +308,8 @@ zk_journey! {
             let shell = ok(&inst, &["terminal", "new", "--cwd", s(&busy_path)])["id"].as_str().must("id").to_owned();
             let launches = inst.fake().launches().len();
             let mut daemon = inst.daemon();
-            daemon.kill9();
+            // The holder too: the terminals are lost and come back through resume.
+            daemon.kill9_with_holders();
             daemon.wait_exit(PATIENCE);
             wait_for("wt-busy deleted outside zookeepr", PATIENCE, || std::fs::remove_dir_all(&busy_path).ok());
             inst.start_daemon_direct();
