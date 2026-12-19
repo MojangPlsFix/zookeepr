@@ -133,7 +133,11 @@ fn hand_typed_claude_resumes_inside_pwsh() {
         (Some("claude"), vec!["--resume".to_owned(), U.to_owned()])
     );
     assert_eq!(record(&inst, &t)["kind"]["type"], "shell");
-    assert_eq!(resumed["cwd"], cwd.as_str());
+    // The record keeps the worktree with Windows separators; `inst.path` joined `src/w`.
+    assert_eq!(
+        std::path::Path::new(resumed["cwd"].as_str().unwrap()),
+        std::path::Path::new(&cwd)
+    );
 
     // `/clear` moves the record to the new session.
     let pid = resumed["pid"].as_u64().unwrap();
