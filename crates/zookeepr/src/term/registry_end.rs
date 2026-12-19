@@ -186,7 +186,9 @@ impl Terminals {
         self.host.publish(&upsert(&record));
     }
 
+    /// The tab of `id` is gone: its pasted files go with it, and subscribers hear of the removal.
     fn publish_removed(&self, id: &TerminalId) {
+        self.forget_files(id);
         self.host.publish(&EventBody::Remove {
             kind: RecordKind::Terminal,
             id: id.to_string(),

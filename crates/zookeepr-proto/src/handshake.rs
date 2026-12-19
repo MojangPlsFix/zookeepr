@@ -69,6 +69,10 @@ pub struct EnvInfo {
     pub shell: String,
     /// `None` on Windows.
     pub uid: Option<u32>,
+    /// A WSL daemon's `[automount] root` (`/mnt/`, `/`-terminated): where the app maps a Windows drive path it
+    /// pastes or drops into one of its terminals. Absent elsewhere and from a daemon that predates the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automount_root: Option<String>,
 }
 
 /// Whether the daemon's terminals survive a WSL idle shutdown (D7).

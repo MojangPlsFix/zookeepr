@@ -182,6 +182,7 @@ fn fixture(recs: Vec<TerminalRec>, refuse: Option<ErrorBody>) -> Fixture {
         probe: None,
         persistence: zookeepr_proto::handshake::Persistence::Durable.into(),
         resume: None,
+        files: Some(files::files_root()),
     };
     let terms = Terminals::new(
         Arc::clone(&events) as Arc<dyn Host>,
@@ -819,3 +820,6 @@ fn discard_ends_once_released_and_exited() {
 #[cfg(target_os = "linux")]
 #[path = "registry_race_tests.rs"]
 mod races;
+
+#[path = "registry_files_tests.rs"]
+mod files;

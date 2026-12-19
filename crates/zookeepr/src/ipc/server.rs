@@ -177,19 +177,14 @@ pub(crate) struct Shared {
 
 /// The facts the terminals of a daemon described by `info` and serving `socket` need; `core` is `core serve`'s
 /// shell-integration dir and start-time probe. Only `core serve` brings hand-typed agents back inside their shells
-/// (D41): its launch files live in its instance's state dir, and the ones a previous daemon left are swept here,
-/// before anything resumes.
+/// (D41), with launch files in its instance's state dir, and keeps pasted files, in `<state>/files`.
 fn term_facts(info: &DaemonInfo, socket: &Path, core: Option<(PathBuf, Arc<Probe>)>, hub: &Hub) -> Facts {
     let exe = std::env::current_exe().ok();
-    let resume = core
-        .as_ref()
-        .and_then(|_| crate::layout::resolve_current().ok())
+    let layout = core.as_ref().and_then(|_| crate::layout::resolve_current().ok());
+    let files = layout.as_ref().map(|layout| layout.state.join("files"));
+    let resume = layout
         .zip(exe.clone())
-        .map(|(layout, helper)| {
-            let dir = crate::agent::relaunch_sys::dir(&layout.state);
-            crate::agent::relaunch_sys::sweep(&dir);
-            Relaunch { dir, helper }
-        });
+        .map(|(layout, helper)| Relaunch::sweep_at(&layout.state, helper));
     let (shell_dir, probe) = core.unzip();
     let bin_dir = exe
         .and_then(|exe| exe.parent().map(Path::to_path_buf))
@@ -203,6 +198,7 @@ fn term_facts(info: &DaemonInfo, socket: &Path, core: Option<(PathBuf, Arc<Probe
         probe,
         persistence: info.durability(hub.keeper_flag()),
         resume,
+        files,
     }
 }
 
@@ -523,8 +519,9 @@ impl Server {
 
     /// Auto-resume at the daemon start, once bound and before [`Server::open`] serves (PLAN §Autostart 3.v), so no
     /// request interleaves with the plan: nothing in `safe_mode`. Until it has planned, the lost terminals count as
-    /// pending work (`Lifecycle::pending`).
+    /// pending work (`Lifecycle::pending`). First the pasted files of terminals no record names any more go.
     pub fn resume_start(&self, safe_mode: bool) {
+        self.shared.terminals.sweep_files();
         self.shared.resumer.start(&self.shared, safe_mode);
         self.shared.hooks.sync(self.shared.prefs_now().0.resume.harness_hooks);
     }

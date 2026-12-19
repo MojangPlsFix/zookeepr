@@ -19,6 +19,7 @@
 pub mod env;
 pub mod instance;
 pub mod mirror;
+pub mod paste_path;
 #[cfg(test)]
 mod upgrade;
 

@@ -108,6 +108,7 @@ mod tests {
                 home: "/home/u".into(),
                 shell: "/bin/sh".into(),
                 uid: Some(1000),
+                automount_root: None,
             },
             ghostty: "1.1.0".into(),
             features: Vec::new(),

@@ -21,6 +21,7 @@ use crate::env::Probe;
 pub mod attach;
 pub mod coalesce;
 pub mod control;
+pub mod files;
 pub mod flow;
 pub mod owner;
 pub mod queue;
@@ -117,6 +118,9 @@ pub struct Facts {
     /// Where a resumed shell's hand-typed agent comes back from (D41); `None` (not `core serve`) resumes shells
     /// without their agents.
     pub resume: Option<Relaunch>,
+    /// `<state>/files`: the per-terminal files dirs of `terminal.put_file` ([`files`]); `None` keeps none and
+    /// refuses the request.
+    pub files: Option<PathBuf>,
 }
 
 /// The launch files' dir and the `zookeepr` whose `__resume` runs them ([`crate::agent::relaunch`]).
@@ -124,6 +128,16 @@ pub struct Facts {
 pub struct Relaunch {
     pub dir: PathBuf,
     pub helper: PathBuf,
+}
+
+impl Relaunch {
+    /// The instance whose state dir is `state` resumes through `helper`; the launch files a previous daemon left are
+    /// swept here, before anything resumes.
+    pub fn sweep_at(state: &std::path::Path, helper: PathBuf) -> Self {
+        let dir = crate::agent::relaunch_sys::dir(state);
+        crate::agent::relaunch_sys::sweep(&dir);
+        Self { dir, helper }
+    }
 }
 
 /// How long [`registry::Terminals::discard`] waits for the killed programs.
@@ -212,6 +226,13 @@ pub mod registry {
         pub fn send(&self, params: &TerminalSend) -> Result<usize, ErrorBody> {
             Err(not_found(&params.id))
         }
+        pub fn put_file(
+            &self,
+            params: &zookeepr_proto::terminal::TerminalPutFile,
+        ) -> Result<zookeepr_proto::terminal::TerminalFilePut, ErrorBody> {
+            Err(not_found(&params.id))
+        }
+        pub fn sweep_files(&self) {}
         pub fn close_guarded(&self, params: &TerminalClose) -> Result<TerminalClosed, ErrorBody> {
             Err(not_found(&params.id))
         }

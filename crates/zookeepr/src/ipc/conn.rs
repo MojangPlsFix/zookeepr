@@ -749,6 +749,10 @@ fn terminal(
         TermOp::Send(params) => offload((id, request), queue, shared, work, move |shared| {
             result(request, term_ops::send(shared, &params))
         }),
+        // Off the reader: up to 8 MiB decoded and written.
+        TermOp::PutFile(params) => offload((id, request), queue, shared, work, move |shared| {
+            result(request, shared.terminals.put_file(&params))
+        }),
         TermOp::Read(params) => reply(queue, result(request, terminals.read(&params))),
         TermOp::AgentList(params, caller) => reply(queue, result(request, agent_verbs::list(shared, &params, &caller))),
         TermOp::AgentSend(params) => offload((id, request), queue, shared, work, move |shared| {

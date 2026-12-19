@@ -5,8 +5,8 @@
 //! The handlers: the management envelope (`core.status`, `core.stop`, `core.restart`), the wire `status`
 //! request, `events.subscribe`, the app's `core.settings`, `display.set`, `app.view` and `app.activate` (D9) and,
 //! with the virtual test clock only, `test.clock`; the terminal methods
-//! (`terminal.new|list|read|kill|close|attach|update|send`, M1.T9, M1.D7, M3.C2) are decoded here and performed by
-//! the terminal registry; the project methods
+//! (`terminal.new|list|read|kill|close|attach|update|send|put_file`, M1.T9, M1.D7, M3.C2) are decoded here and
+//! performed by the terminal registry; the project methods
 //! (`project.add|list|remove|update`, M1.D11), worktree methods (`worktree.list|update|current`, M2.D1, M2.C1) and
 //! the metadata methods (`project.rename`, `worktree.rename|move`, `group.create|rename|remove`, M2.P8) are decoded
 //! here and performed by the workspace model; `worktree.branches` (M2.P9) is answered by the git service. The long
@@ -35,7 +35,9 @@ use zookeepr_proto::msg::{
 };
 use zookeepr_proto::notify::{NOTIFY, Notify};
 use zookeepr_proto::skill::{SKILL_INSTALL, SKILL_REMOVE, SKILL_STATUS, SkillParams, SkillTarget};
-use zookeepr_proto::terminal::{TERMINAL_SEND, TerminalClose, TerminalNewAt, TerminalScope, TerminalSend};
+use zookeepr_proto::terminal::{
+    TERMINAL_PUT_FILE, TERMINAL_SEND, TerminalClose, TerminalNewAt, TerminalPutFile, TerminalScope, TerminalSend,
+};
 use zookeepr_proto::usage::{USAGE_CLAUDE_STATUSLINE, USAGE_REFRESH, USAGE_SHOW};
 use zookeepr_proto::worktree::{
     WORKTREE_BRANCHES, WORKTREE_CREATE, WORKTREE_REMOVE, WorktreeBranches, WorktreeCreate, WorktreeRemove,
@@ -147,6 +149,7 @@ pub enum Method {
     TerminalAttach,
     TerminalUpdate,
     TerminalSend,
+    TerminalPutFile,
     ProjectAdd,
     ProjectList,
     ProjectRemove,
@@ -184,7 +187,7 @@ pub enum Method {
 }
 
 /// The handler table: wire name → method. `test.clock` joins it in `test-hooks` builds only ([`Method::route`]).
-pub const METHODS: [(&str, Method); 51] = [
+pub const METHODS: [(&str, Method); 52] = [
     (CORE_STATUS, Method::CoreStatus),
     (CORE_STOP, Method::CoreStop),
     (CORE_RESTART, Method::CoreRestart),
@@ -202,6 +205,7 @@ pub const METHODS: [(&str, Method); 51] = [
     (TERMINAL_ATTACH, Method::TerminalAttach),
     (TERMINAL_UPDATE, Method::TerminalUpdate),
     (TERMINAL_SEND, Method::TerminalSend),
+    (TERMINAL_PUT_FILE, Method::TerminalPutFile),
     (PROJECT_ADD, Method::ProjectAdd),
     (PROJECT_LIST, Method::ProjectList),
     (PROJECT_REMOVE, Method::ProjectRemove),
@@ -342,6 +346,7 @@ pub enum TermOp {
     Kill(TerminalTarget),
     Close(TerminalClose),
     Send(TerminalSend),
+    PutFile(TerminalPutFile),
     /// `agent.spawn` by `by`; selectors resolve against `caller`.
     Spawn {
         params: AgentSpawn,
@@ -686,6 +691,7 @@ fn on_request(conn: &Conn, req: &Request, ctx: &Ctx<'_>) -> Action {
             Err(err) => send(req.id, Err(err)),
         },
         Method::TerminalSend => terminal(req, TermOp::Send),
+        Method::TerminalPutFile => terminal(req, TermOp::PutFile),
         Method::AgentSpawn => match req.params::<AgentSpawn>() {
             Ok(params) => Action::Terminal {
                 id: req.id,
