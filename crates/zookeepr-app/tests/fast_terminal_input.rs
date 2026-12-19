@@ -186,34 +186,6 @@ fn ac_key_04_unbound_or_moved_paste_gives_ctrl_v_to_the_program() {
     }
 }
 
-/// A paste chord pastes the clipboard's text; without text, copied files' paths as Windows Terminal does; with
-/// neither (an image only), nothing, and the chord goes to the program (user decision 2026-12-18).
-#[test]
-fn ac_term_10_paste_takes_text_then_file_paths_and_leaves_an_image_to_the_program() {
-    let none: [&Path; 0] = [];
-    assert_eq!(clipboard_text(["a ", "b"], none), Some("a b".into()));
-    assert_eq!(
-        clipboard_text(["x"], [Path::new("/tmp/f.png")]),
-        Some("x".into()),
-        "text wins over files"
-    );
-    let files = [
-        Path::new(r"C:\Users\me\shot.png"),
-        Path::new(r"C:\Users\me\My Pictures\b.png"),
-    ];
-    assert_eq!(
-        clipboard_text([], files),
-        Some(r#"C:\Users\me\shot.png "C:\Users\me\My Pictures\b.png""#.into())
-    );
-    assert_eq!(
-        clipboard_text([""], files[..1].iter().copied()),
-        Some(r"C:\Users\me\shot.png".into())
-    );
-    // An image only (no text entry, no files), or an empty text: nothing to paste.
-    assert_eq!(clipboard_text([], none), None);
-    assert_eq!(clipboard_text([""], none), None);
-}
-
 #[test]
 fn keys_follow_the_mirror_modes() {
     // Kitty disambiguation and DECCKM come from what the program set in the mirror.
@@ -457,7 +429,7 @@ fn german_altgr_and_dead_keys_type_text() {
 }
 
 #[test]
-fn ac_term_10_presses_belong_to_the_program_or_the_selection_never_right_click_copy() {
+fn ac_term_10_presses_belong_to_the_program_the_selection_or_a_middle_click_paste() {
     use PressRoute::*;
     for (tracking, shift, button, want) in [
         (true, false, Button::Left, Program),
@@ -466,7 +438,9 @@ fn ac_term_10_presses_belong_to_the_program_or_the_selection_never_right_click_c
         (true, true, Button::Right, Ignore),
         (false, false, Button::Left, Select),
         (false, false, Button::Right, Ignore),
-        (false, false, Button::Middle, Ignore),
+        (false, false, Button::Middle, Paste),
+        (true, true, Button::Middle, Paste),
+        (true, false, Button::Middle, Program),
     ] {
         assert_eq!(
             press_route(tracking, shift, button),
@@ -676,4 +650,22 @@ fn key_release_encodes_a_record_only_in_win32_input_mode() {
     assert_eq!(down[3], "1", "the press is a key-down record: {down:?}");
     assert_eq!(up[3], "0", "the release is a key-up record: {up:?}");
     assert_eq!(down[0], up[0], "the same virtual key");
+}
+
+/// `Ctrl+C` copies only with a selection, and only while `edit.copy` has a chord; else it is the program's `^C`.
+#[test]
+fn ctrl_c_copies_a_selection_else_it_is_the_programs() {
+    let keymap = Keymap::defaults();
+    let c = ctrl(stroke("c"));
+    assert!(copy_key(&keymap, c, true));
+    assert!(copy_key(&keymap, ctrl(stroke("C")), true));
+    assert!(!copy_key(&keymap, c, false), "no selection: ^C");
+    assert!(!copy_key(&keymap, shift(c), true), "Ctrl+Shift+C is edit.copy itself");
+    assert!(!copy_key(&keymap, Stroke { alt: true, ..c }, true));
+    assert!(!copy_key(&keymap, Stroke { super_key: true, ..c }, true));
+    assert!(!copy_key(&keymap, stroke("c"), true), "a plain c types");
+    assert!(!copy_key(&keymap, ctrl(stroke("x")), true));
+    let keys: BTreeMap<String, String> = [("edit.copy".to_string(), "none".to_string())].into();
+    let unbound = Keymap::from_config(&keys, DEFAULT_KEYS.iter().map(|(id, _)| *id)).0;
+    assert!(!copy_key(&unbound, c, true), "edit.copy unbound: ^C always");
 }

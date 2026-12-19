@@ -10,6 +10,32 @@ use crate::msg::TerminalNew;
 /// (`input_overflow`); a bracketed paste when the program enabled mode 2004, then Enter after 50 ms.
 pub const TERMINAL_SEND: &str = "terminal.send";
 
+/// `terminal.put_file` [`TerminalPutFile`] → [`TerminalFilePut`]: the app's image paste puts the clipboard image on
+/// the terminal's own machine (a WSL daemon writes a Linux path), in `<state>/files/<terminal>/`, which goes with
+/// the terminal. Types nothing: the app pastes the returned path itself. Also the `welcome.features` entry of a
+/// daemon that takes it.
+pub const TERMINAL_PUT_FILE: &str = "terminal.put_file";
+
+/// The largest file `terminal.put_file` takes, decoded (Herdr's inline put cap); its base64 stays well under the
+/// 16 MiB frame.
+pub const PUT_FILE_MAX: usize = 8 << 20;
+
+/// `terminal.put_file` params: `name` is a suggestion the daemon sanitizes (`[A-Za-z0-9._-]`) and makes unique in
+/// the terminal's files dir; `data` is the file as padded base64 ([`crate::base64`]), at most [`PUT_FILE_MAX`]
+/// bytes decoded.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TerminalPutFile {
+    pub id: TerminalId,
+    pub name: String,
+    pub data: String,
+}
+
+/// `terminal.put_file` result: the absolute path of the written file on the daemon's machine.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TerminalFilePut {
+    pub path: String,
+}
+
 /// `terminal.new` params as a whole: [`TerminalNew`] plus `worktree`, a worktree selector (`id`,
 /// `<project>/<name>`, path, `current`) the terminal starts in instead of `cwd`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -88,6 +114,25 @@ mod tests {
         assert_eq!((new.params.argv, new.params.focus), (vec!["sh".to_owned()], true));
         let scope: TerminalScope = serde_json::from_value(json!({})).unwrap();
         assert_eq!(scope, TerminalScope::default());
+    }
+
+    #[test]
+    fn put_file_wire_shape() {
+        let put: TerminalPutFile =
+            serde_json::from_value(json!({"id":"t_1","name":"image.png","data":"iVBO"})).unwrap();
+        assert_eq!(
+            (put.id.as_str(), put.name.as_str(), put.data.as_str()),
+            ("t_1", "image.png", "iVBO")
+        );
+        assert!(serde_json::from_value::<TerminalPutFile>(json!({"id":"t_1","name":"a"})).is_err());
+        assert_eq!(PUT_FILE_MAX, 8 * 1024 * 1024);
+        let done = TerminalFilePut {
+            path: "/s/files/t_1/image.png".into(),
+        };
+        assert_eq!(
+            serde_json::to_value(done).unwrap(),
+            json!({"path":"/s/files/t_1/image.png"})
+        );
     }
 
     #[test]

@@ -34,6 +34,7 @@ use crate::harness::{
 mod glyphs;
 mod memory;
 mod output;
+mod paste;
 
 /// Output waiting for the mirror, shared with the test.
 #[derive(Clone, Default)]
@@ -554,11 +555,10 @@ fn ac_term_10_copy_and_paste_by_chord_never_by_right_click() {
             assert!(t.take_sent().is_empty(), "copy sends nothing");
             assert!(t.take_propagated().is_empty(), "copy is the terminal's");
 
-            // Right-click neither copies nor pastes.
+            // Right-click neither copies nor pastes (a middle click pastes: `term_view::paste`).
             t.set_clipboard("from clipboard");
             t.click(MouseButton::Right, 1, 0, 1);
-            t.click(MouseButton::Middle, 1, 0, 1);
-            assert!(t.take_sent().is_empty(), "right/middle click pasted");
+            assert!(t.take_sent().is_empty(), "right click pasted");
             assert_eq!(t.clipboard().as_deref(), Some("from clipboard"));
             t.driver.keys("ctrl-shift-v");
             assert_eq!(t.take_sent(), [b"from clipboard".to_vec()]);
@@ -622,9 +622,9 @@ fn ac_term_10_both_paste_chords_follow_the_programs_bracketed_paste_mode() {
 }
 
 /// Claude Code in WSL read nothing on Ctrl+V with a screenshot on the clipboard: the chord pasted the clipboard's
-/// text, and there was none. Without text, a paste chord goes to the program as its own key, so the agent reads the
-/// image itself (`^V` on Linux and WSL); Alt+V (its Windows image key) always does. Copied files paste their paths,
-/// as in Windows Terminal (user decision 2026-12-18).
+/// text, and there was none. Where the terminal's core cannot take the image (no paste target here: an older core),
+/// a paste chord goes to the program as its own key, so the agent reads the image itself (`^V` on Linux and WSL);
+/// Alt+V (its Windows image key) always does. Copied files paste their paths like a drop (DECISIONS 2026-12-19).
 #[test]
 fn ac_term_10_ctrl_v_with_an_image_only_clipboard_reaches_the_program() {
     case(
@@ -655,6 +655,7 @@ fn ac_term_10_ctrl_v_with_an_image_only_clipboard_reaches_the_program() {
                 "text: Ctrl+V pastes"
             );
 
+            t.set_target(paste::wsl(false));
             t.set_clipboard_item(ClipboardItem {
                 entries: vec![ClipboardEntry::ExternalPaths(ExternalPaths(
                     [r"C:\shots\a.png", r"C:\My Shots\b.png"].map(PathBuf::from).into(),
@@ -663,8 +664,8 @@ fn ac_term_10_ctrl_v_with_an_image_only_clipboard_reaches_the_program() {
             t.driver.keys("ctrl-v");
             assert_eq!(
                 t.take_sent(),
-                [format!("\x1b[200~{}\x1b[201~", r#"C:\shots\a.png "C:\My Shots\b.png""#).into_bytes()],
-                "files: their paths"
+                [format!("\x1b[200~{}\x1b[201~", r"/mnt/c/shots/a.png /mnt/c/My\ Shots/b.png ").into_bytes()],
+                "files: their paths in the distro"
             );
 
             // A program that asked for key releases (kitty flags 3) gets the release of the Ctrl+V it got, and none
@@ -738,22 +739,25 @@ fn term_view_bracketed_paste_and_the_safety_check() {
             assert!(t.take_sent().is_empty());
             assert_eq!(
                 *t.events.borrow(),
-                [TerminalEvent::PasteRefused("rm -rf x\necho".into())]
+                [TerminalEvent::PasteRefused("rm -rf x\recho".into())]
             );
             // Confirmed by the host, it goes as a paste with Enter as CR.
             t.update(|v, cx| v.paste_confirmed("rm -rf x\necho".into(), cx));
             assert_eq!(t.take_sent(), [b"rm -rf x\recho".to_vec()]);
-            // Bracketed: one input, wrapped; control bytes become spaces.
+            // Bracketed: one input, wrapped; ESC shows as U+241B and other control bytes go.
             t.feed("\x1b[?2004h");
-            t.set_clipboard("a\nb\x1bc");
+            t.set_clipboard("a\nb\x1bc\x07");
             t.driver.keys("ctrl-shift-v");
-            assert_eq!(t.take_sent(), [b"\x1b[200~a\nb c\x1b[201~".to_vec()]);
-            // The bracket terminator inside the text is refused even when bracketed.
+            assert_eq!(t.take_sent(), ["\x1b[200~a\nb\u{241B}c\x1b[201~".as_bytes().to_vec()]);
+            // The bracket terminator inside the text, nested or not, can no longer end the bracket.
             t.events.borrow_mut().clear();
-            t.set_clipboard("x\x1b[201~y");
+            t.set_clipboard("x\x1b[20\x1b[201~1~y");
             t.driver.keys("ctrl-shift-v");
-            assert!(t.take_sent().is_empty());
-            assert_eq!(t.events.borrow().len(), 1);
+            assert_eq!(
+                t.take_sent(),
+                ["\x1b[200~x\u{241B}[20\u{241B}[201~1~y\x1b[201~".as_bytes().to_vec()]
+            );
+            assert!(t.events.borrow().is_empty());
         },
     );
 }

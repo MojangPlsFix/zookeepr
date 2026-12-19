@@ -174,12 +174,11 @@ pub(crate) struct Shared {
 
 /// The facts the terminals of a daemon described by `info` and serving `socket` need; `core` is `core serve`'s
 /// shell-integration dir and start-time probe. Only `core serve` reads hand-typed agents' session files, in its
-/// instance's Claude config dir.
+/// instance's Claude config dir, and keeps pasted files, in `<state>/files`.
 fn term_facts(info: &DaemonInfo, socket: &Path, core: Option<(PathBuf, Arc<Probe>)>, hub: &Hub) -> Facts {
-    let claude_root = core
-        .as_ref()
-        .and_then(|_| crate::layout::resolve_current().ok())
-        .map(|layout| layout.providers.claude);
+    let layout = core.as_ref().and_then(|_| crate::layout::resolve_current().ok());
+    let files = layout.as_ref().map(|layout| layout.state.join("files"));
+    let claude_root = layout.map(|layout| layout.providers.claude);
     let (shell_dir, probe) = core.unzip();
     let bin_dir = std::env::current_exe()
         .ok()
@@ -194,6 +193,7 @@ fn term_facts(info: &DaemonInfo, socket: &Path, core: Option<(PathBuf, Arc<Probe
         probe,
         persistence: info.durability(hub.keeper_flag()),
         claude_root,
+        files,
     }
 }
 
@@ -511,8 +511,9 @@ impl Server {
 
     /// Auto-resume at the daemon start, once bound and before [`Server::open`] serves (PLAN §Autostart 3.v), so no
     /// request interleaves with the plan: nothing in `safe_mode`. Until it has planned, the lost terminals count as
-    /// pending work (`Lifecycle::pending`).
+    /// pending work (`Lifecycle::pending`). First the pasted files of terminals no record names any more go.
     pub fn resume_start(&self, safe_mode: bool) {
+        self.shared.terminals.sweep_files();
         self.shared.resumer.start(&self.shared, safe_mode);
     }
 

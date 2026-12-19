@@ -1,4 +1,6 @@
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use gpui::{AnyElement, AppContext as _, Context, Entity, Focusable as _, IntoElement as _, Subscription, Window};
 
@@ -9,17 +11,23 @@ use crate::ui::terminal_view::{InputOwner, TerminalEvent, TerminalView, Vt};
 use crate::vm::attach_plan::AttachPlan;
 use crate::vm::keymap::Keymap;
 use crate::vm::metrics::{TerminalFont, ZoomStep};
+use crate::vm::paste::PasteTarget;
 
 struct Mirror {
     port: Port,
     view: Entity<TerminalView>,
-    /// `Ctrl+wheel` over the view zooms the terminal.
-    _zoom: Subscription,
+    /// The tab id the view's events and paste target name (a pending tab's key, then its terminal's id).
+    tab: Rc<RefCell<String>>,
+    /// The view's events: `Ctrl+wheel` zoom and the paste ones.
+    _events: Subscription,
 }
 
-/// The mirrors by tab id, and which of their views owns text input (the focused tab's).
+/// What each terminal's paste needs to know, by tab id ([`Mirrors::set_targets`]); the views read it at each paste.
+type Targets = Rc<RefCell<HashMap<String, PasteTarget>>>;
+
+/// The mirrors by tab id, which of their views owns text input (the focused tab's), and the paste targets.
 #[derive(Default)]
-pub struct Mirrors(HashMap<String, Mirror>, InputOwner);
+pub struct Mirrors(HashMap<String, Mirror>, InputOwner, Targets);
 
 impl Mirrors {
     /// A mirror for `id` with `font` at terminal zoom `zoom`, created when missing (before its attach is sent);
@@ -54,17 +62,23 @@ impl Mirrors {
             view.set_input_owner(self.1.clone());
             view
         });
-        let zoom = cx.subscribe(&view, |root, _, event: &TerminalEvent, cx| {
-            if let TerminalEvent::Zoom(steps) = event {
-                root.zoom_terminal_by(*steps, cx);
-            }
+        let tab = Rc::new(RefCell::new(id.to_owned()));
+        let (targets, target_tab) = (Rc::clone(&self.2), Rc::clone(&tab));
+        view.update(cx, |v, _| {
+            v.set_paste_target(Rc::new(move || targets.borrow().get(&*target_tab.borrow()).cloned()));
+        });
+        let event_tab = Rc::clone(&tab);
+        let events = cx.subscribe_in(&view, window, move |root, _, event: &TerminalEvent, window, cx| {
+            let tab = event_tab.borrow().clone();
+            root.terminal_event(&tab, event, window, cx);
         });
         self.0.insert(
             id.to_owned(),
             Mirror {
                 port,
                 view,
-                _zoom: zoom,
+                tab,
+                _events: events,
             },
         );
     }
@@ -76,6 +90,11 @@ impl Mirrors {
         }
     }
 
+    /// The paste targets of the terminals, replacing the last ones.
+    pub fn set_targets(&self, targets: HashMap<String, PasteTarget>) {
+        *self.2.borrow_mut() = targets;
+    }
+
     pub fn drop_ids(&mut self, ids: &[String]) {
         for id in ids {
             self.0.remove(id);
@@ -85,6 +104,7 @@ impl Mirrors {
     /// A pending tab's mirror becomes its terminal's, with its view, focus and held input.
     pub fn rename(&mut self, from: &str, to: &str) {
         if let Some(m) = self.0.remove(from) {
+            *m.tab.borrow_mut() = to.to_owned();
             self.0.insert(to.to_owned(), m);
         }
     }

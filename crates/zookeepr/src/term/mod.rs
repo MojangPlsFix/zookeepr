@@ -22,6 +22,7 @@ use crate::env::Probe;
 pub mod attach;
 pub mod coalesce;
 pub mod control;
+pub mod files;
 pub mod flow;
 pub mod owner;
 pub mod queue;
@@ -118,6 +119,9 @@ pub struct Facts {
     /// Claude Code's config dir in this instance (`$CLAUDE_CONFIG_DIR`, `~/.claude`, or the isolated instance's
     /// own), where a hand-typed Claude's per-process session file is read (D41); `None` reads none.
     pub claude_root: Option<PathBuf>,
+    /// `<state>/files`: the per-terminal files dirs of `terminal.put_file` ([`files`]); `None` keeps none and
+    /// refuses the request.
+    pub files: Option<PathBuf>,
 }
 
 impl Facts {
@@ -219,6 +223,13 @@ pub mod registry {
         pub fn send(&self, params: &TerminalSend) -> Result<usize, ErrorBody> {
             Err(not_found(&params.id))
         }
+        pub fn put_file(
+            &self,
+            params: &zookeepr_proto::terminal::TerminalPutFile,
+        ) -> Result<zookeepr_proto::terminal::TerminalFilePut, ErrorBody> {
+            Err(not_found(&params.id))
+        }
+        pub fn sweep_files(&self) {}
         pub fn close_guarded(&self, params: &TerminalClose) -> Result<TerminalClosed, ErrorBody> {
             Err(not_found(&params.id))
         }

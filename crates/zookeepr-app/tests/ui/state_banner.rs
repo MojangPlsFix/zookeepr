@@ -104,6 +104,7 @@ pub(crate) fn welcome_with(persistence: Persistence, safe_mode: bool, harnesses:
             home: "/home/u".into(),
             shell: "/bin/sh".into(),
             uid: Some(1000),
+            automount_root: None,
         },
         ghostty: "1.1.0".into(),
         features: Vec::new(),

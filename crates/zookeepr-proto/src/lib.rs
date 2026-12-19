@@ -5,6 +5,7 @@
 
 pub mod agent;
 pub mod atomic;
+pub mod base64;
 pub mod error;
 pub mod frame;
 pub mod handshake;

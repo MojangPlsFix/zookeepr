@@ -1,0 +1,69 @@
+//! `terminal.put_file` and the per-terminal files dirs (`term::files`): the registry's side.
+
+use zookeepr_proto::error::{ErrorBody, ErrorCode};
+use zookeepr_proto::ids::TerminalId;
+use zookeepr_proto::terminal::{PUT_FILE_MAX, TerminalFilePut, TerminalPutFile};
+
+use super::{Terminals, not_found};
+use crate::term::files;
+
+/// Whether base64 text of `len` characters is longer than any encoding of [`PUT_FILE_MAX`] bytes, so it is refused
+/// before decoding.
+fn too_long(len: usize) -> bool {
+    len > PUT_FILE_MAX.div_ceil(3) * 4
+}
+
+impl Terminals {
+    /// `terminal.put_file`: writes the file in the terminal's files dir under a sanitized unique name and returns
+    /// its path. Refused for a terminal this daemon has no record of, data that is not base64 or larger than
+    /// [`PUT_FILE_MAX`], and on a daemon that keeps no files.
+    pub fn put_file(&self, params: &TerminalPutFile) -> Result<TerminalFilePut, ErrorBody> {
+        let Some(root) = self.facts.files.as_deref() else {
+            return Err(ErrorBody::new(ErrorCode::Unavailable, "this core keeps no files"));
+        };
+        if self.find(&params.id).is_err() && self.persisted(&params.id).is_none() {
+            return Err(not_found(&params.id));
+        }
+        let too_large = || ErrorBody::bad_request(format!("the file is larger than {} MiB", PUT_FILE_MAX >> 20));
+        if too_long(params.data.len()) {
+            return Err(too_large());
+        }
+        let bytes =
+            zookeepr_proto::base64::decode(&params.data).ok_or_else(|| ErrorBody::bad_request("data is not base64"))?;
+        if bytes.len() > PUT_FILE_MAX {
+            return Err(too_large());
+        }
+        let path = files::put(root, &params.id, &params.name, &bytes)
+            .map_err(|err| ErrorBody::new(ErrorCode::Internal, format!("cannot write the file: {err}")))?;
+        Ok(TerminalFilePut {
+            path: path.to_string_lossy().into_owned(),
+        })
+    }
+
+    /// Removes the files dir of `id`, which was just removed.
+    pub(super) fn forget_files(&self, id: &TerminalId) {
+        if let Some(root) = self.facts.files.as_deref() {
+            files::forget_logged(root, id);
+        }
+    }
+
+    /// At start: removes the files dirs of terminals this daemon has no record of.
+    pub fn sweep_files(&self) {
+        if let Some(root) = self.facts.files.as_deref() {
+            let keep: Vec<TerminalId> = self.list().into_iter().map(|t| t.id).collect();
+            files::sweep(root, &keep);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn oversized_base64_is_refused_before_decoding() {
+        let max = zookeepr_proto::base64::encode(&vec![0; PUT_FILE_MAX]).len();
+        assert!(!too_long(max));
+        assert!(too_long(max + 1));
+    }
+}
