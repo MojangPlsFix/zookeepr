@@ -93,6 +93,7 @@ fn names_are_cleaned_to_a_safe_set() {
         "COM10.png",
         "COMX",
         "LPT.txt",
+        "abc1.png",
         "nul_.png",
         "a.NUL",
     ] {

@@ -184,7 +184,12 @@ fn place(root: &Path, id: &TerminalId, name: &str, staged: &Path) -> Result<Path
 
 /// Removes terminal `id`'s files dir; one that does not exist is no error.
 pub fn forget(root: &Path, id: &TerminalId) -> io::Result<()> {
-    match fs::remove_dir_all(dir(root, id)) {
+    remove_dir(&dir(root, id))
+}
+
+/// Removes `dir` and everything in it; one that does not exist is no error.
+fn remove_dir(dir: &Path) -> io::Result<()> {
+    match fs::remove_dir_all(dir) {
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
         done => done,
     }
@@ -200,11 +205,8 @@ pub fn forget_logged(root: &Path, id: &TerminalId) {
 /// Removes every files dir under `root` whose name is not one of `keep` (a terminal that ended while no daemon
 /// ran), and the puts a stopped daemon left staged. Anything else is left alone.
 pub fn sweep(root: &Path, keep: &[TerminalId]) {
-    match fs::remove_dir_all(root.join(STAGING)) {
-        Err(err) if err.kind() != io::ErrorKind::NotFound => {
-            tracing::warn!(%err, "cannot remove the staged puts");
-        }
-        _ => {}
+    if let Err(err) = remove_dir(&root.join(STAGING)) {
+        tracing::warn!(%err, "cannot remove the staged puts");
     }
     let Ok(entries) = fs::read_dir(root) else { return };
     for entry in entries.flatten() {
