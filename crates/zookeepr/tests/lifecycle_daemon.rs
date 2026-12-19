@@ -273,16 +273,26 @@ fn reconcile_then_core_stop_marks_stopped_user() {
 
 #[test]
 fn sigterm_is_resumable_shutdown() {
-    // AC-CORE-19.
+    // AC-CORE-19: the seeded shell is resumed into a PTY holder first, so the TERM hands it over and its record
+    // stays `running` (a TERM before the resume launched it leaves it `lost`:
+    // sigterm_while_the_daemon_comes_up_is_resumable_shutdown).
     let home = Home::new();
     home.seed_workspace(&[json!({"type":"running"}), json!({"type":"exited","code":3})]);
     let mut daemon = home.serve();
+    let start = Instant::now();
+    while home.status()["live_terminals"] != 1 {
+        assert!(start.elapsed() < DEADLINE, "not resumed: {:?}", home.states());
+        thread::sleep(POLL);
+    }
     sigterm(&daemon);
     let status = wait_exit(&mut daemon);
     assert_eq!(status.code(), Some(0));
     assert_eq!(home.core()["clean_exit"], true);
     let states = home.states();
-    assert_eq!(states, vec![json!({"type":"lost"}), json!({"type":"exited","code":3})]);
+    assert_eq!(
+        states,
+        vec![json!({"type":"running"}), json!({"type":"exited","code":3})]
+    );
     assert!(
         !states.iter().any(|s| s["type"] == "stopped"),
         "SIGTERM is not core stop"
