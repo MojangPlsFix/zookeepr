@@ -2,9 +2,12 @@
 //! machine, in `<state>/files/<terminal>/<name>`, and pastes the path. The directory goes with the terminal (close,
 //! discard) and every start removes those of terminals it no longer has.
 //!
+//! A put is written to a staging dir first ([`stage`]) and moved into the terminal's dir under the registry's
+//! lifecycle lock ([`publish`]), so a terminal removed meanwhile never keeps a file.
+//!
 //! Derived from herdr-core crates/herdr-core/src/put.rs (`dir`, `clean`, `land`), Apache-2.0; modified: a name
-//! that starts with `.` loses it, names are capped, and the file is created with `create_new` so two puts never
-//! share a name.
+//! that starts with `.` loses it, a Windows device name is never used, names are capped, the name is claimed with
+//! `create_new` so two puts never share it, and a terminal's files are capped in total.
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write as _};
@@ -18,10 +21,27 @@ const MAX_NAME: usize = 96;
 const FALLBACK: &str = "file";
 /// Names tried before a put gives up (`a.png`, `a-2.png` … `a-1000.png`).
 const MAX_TRIES: usize = 1000;
+/// The most bytes one terminal's files hold (eight puts at the 8 MiB cap).
+pub const MAX_TOTAL: u64 = 64 << 20;
+/// The dir under the files root where puts are written before they are published (never a terminal id).
+const STAGING: &str = ".staging";
+/// File names Windows takes as devices whatever their extension (`NUL.png` is `NUL`), compared case-insensitively.
+const DEVICES: [&str; 4] = ["CON", "PRN", "AUX", "NUL"];
+/// Device names numbered 0–9 (`COM1`, `LPT0`).
+const NUMBERED_DEVICES: [&str; 2] = ["COM", "LPT"];
 
-/// `name` as a safe file name: every character outside `[A-Za-z0-9._-]` becomes `_`, leading dots become `_` (no
-/// hidden file, never `.` or `..`), and it is cut to [`MAX_NAME`] bytes keeping the extension; empty becomes
-/// `file`.
+/// Whether `stem` (a name up to its first dot) is a Windows device name.
+fn is_device(stem: &str) -> bool {
+    let upper = stem.to_ascii_uppercase();
+    let bytes = upper.as_bytes();
+    DEVICES.contains(&upper.as_str())
+        || bytes.len() == 4 && NUMBERED_DEVICES.iter().any(|d| d.as_bytes() == &bytes[..3]) && bytes[3].is_ascii_digit()
+}
+
+/// `name` as a safe file name on every platform: every character outside `[A-Za-z0-9._-]` becomes `_`, leading
+/// dots become `_` (no hidden file, never `.` or `..`), and so do trailing dots (Windows drops them); it is cut to
+/// [`MAX_NAME`] bytes keeping the extension; a Windows device name (`NUL.png`, `com1`) gets a leading `_`; empty
+/// becomes `file`.
 pub fn clean(name: &str) -> String {
     let mut out: String = name
         .chars()
@@ -35,11 +55,19 @@ pub fn clean(name: &str) -> String {
         .collect();
     let dots = out.bytes().take_while(|&b| b == b'.').count();
     out.replace_range(..dots, &"_".repeat(dots));
+    let trailing = out.bytes().rev().take_while(|&b| b == b'.').count();
+    out.replace_range(out.len() - trailing.., &"_".repeat(trailing));
     // The extension (at most half the cap) is kept whole; the stem is cut to what is left.
     let ext_start = out.len() - (out.len() - out.rfind('.').unwrap_or(out.len())).min(MAX_NAME / 2);
     let stem = ext_start.min(MAX_NAME - (out.len() - ext_start));
     let out = format!("{}{}", &out[..stem], &out[ext_start..]);
-    if out.is_empty() { FALLBACK.to_owned() } else { out }
+    if out.is_empty() {
+        FALLBACK.to_owned()
+    } else if is_device(out.split('.').next().unwrap_or_default()) {
+        format!("_{out}")
+    } else {
+        out
+    }
 }
 
 /// The `n`th name tried for clean name `name`: itself, then `stem-2.ext`, `stem-3.ext`, …
@@ -59,19 +87,18 @@ pub fn dir(root: &Path, id: &TerminalId) -> PathBuf {
     root.join(id.as_str())
 }
 
-/// Writes `bytes` as a new file in `id`'s files dir, under the first free [`candidate`] of [`clean`]`(name)`.
-/// Returns its path.
-pub fn put(root: &Path, id: &TerminalId, name: &str, bytes: &[u8]) -> io::Result<PathBuf> {
-    let dir = dir(root, id);
+/// Writes `bytes`, synced, as a new file in `root`'s staging dir, where no terminal's removal reaches it: the slow
+/// part of a put, done before the registry takes its lifecycle lock. Returns its path, for [`publish`].
+pub fn stage(root: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
+    let dir = root.join(STAGING);
     fs::create_dir_all(&dir)?;
-    let name = clean(name);
     for n in 1..=MAX_TRIES {
-        let path = dir.join(candidate(&name, n));
+        let path = dir.join(format!("put-{}-{n}", std::process::id()));
         match OpenOptions::new().write(true).create_new(true).open(&path) {
             Ok(mut file) => {
                 if let Err(err) = file.write_all(bytes).and_then(|()| file.sync_all()) {
                     drop(file);
-                    let _ = fs::remove_file(&path);
+                    unstage(&path);
                     return Err(err);
                 }
                 return Ok(path);
@@ -80,10 +107,79 @@ pub fn put(root: &Path, id: &TerminalId, name: &str, bytes: &[u8]) -> io::Result
             Err(err) => return Err(err),
         }
     }
-    Err(io::Error::new(
-        io::ErrorKind::AlreadyExists,
-        format!("no free name for {name}"),
-    ))
+    Err(io::Error::new(io::ErrorKind::AlreadyExists, "no free staging name"))
+}
+
+/// Removes a staged file a put will not publish (logged when it cannot; the next start's [`sweep`] removes it).
+pub fn unstage(staged: &Path) {
+    if let Err(err) = fs::remove_file(staged) {
+        tracing::warn!(path = %staged.display(), %err, "cannot remove a staged put");
+    }
+}
+
+/// Why a put was not published.
+#[derive(Debug)]
+pub enum PutError {
+    /// The terminal's files would pass [`MAX_TOTAL`].
+    Full,
+    Io(io::Error),
+}
+
+impl From<io::Error> for PutError {
+    fn from(err: io::Error) -> PutError {
+        PutError::Io(err)
+    }
+}
+
+/// The bytes of the files in `dir`.
+fn used(dir: &Path) -> io::Result<u64> {
+    let mut total = 0;
+    for entry in fs::read_dir(dir)? {
+        let meta = entry?.metadata()?;
+        if meta.is_file() {
+            total += meta.len();
+        }
+    }
+    Ok(total)
+}
+
+/// Moves `staged` ([`stage`]) into `id`'s files dir under the first free [`candidate`] of [`clean`]`(name)`: quick
+/// file system steps, run under the registry's lifecycle lock right after it checked the terminal, so a removal
+/// either comes first (and the put is refused) or removes the published file. Refused when the dir would hold
+/// more than [`MAX_TOTAL`] bytes. Returns its path; on any refusal the staged file is removed.
+pub fn publish(root: &Path, id: &TerminalId, name: &str, staged: &Path) -> Result<PathBuf, PutError> {
+    let published = place(root, id, name, staged);
+    if published.is_err() {
+        unstage(staged);
+    }
+    published
+}
+
+fn place(root: &Path, id: &TerminalId, name: &str, staged: &Path) -> Result<PathBuf, PutError> {
+    let len = fs::metadata(staged)?.len();
+    let dir = dir(root, id);
+    fs::create_dir_all(&dir)?;
+    if used(&dir)? + len > MAX_TOTAL {
+        return Err(PutError::Full);
+    }
+    let name = clean(name);
+    for n in 1..=MAX_TRIES {
+        let path = dir.join(candidate(&name, n));
+        // The name is claimed first, so the rename (which replaces) never takes another put's file.
+        match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(claim) => {
+                drop(claim);
+                if let Err(err) = fs::rename(staged, &path) {
+                    let _ = fs::remove_file(&path);
+                    return Err(err.into());
+                }
+                return Ok(path);
+            }
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(err) => return Err(err.into()),
+        }
+    }
+    Err(io::Error::new(io::ErrorKind::AlreadyExists, format!("no free name for {name}")).into())
 }
 
 /// Removes terminal `id`'s files dir; one that does not exist is no error.
@@ -102,8 +198,14 @@ pub fn forget_logged(root: &Path, id: &TerminalId) {
 }
 
 /// Removes every files dir under `root` whose name is not one of `keep` (a terminal that ended while no daemon
-/// ran, or whose removal raced its last put). Anything that is not a terminal's dir is left alone.
+/// ran), and the puts a stopped daemon left staged. Anything else is left alone.
 pub fn sweep(root: &Path, keep: &[TerminalId]) {
+    match fs::remove_dir_all(root.join(STAGING)) {
+        Err(err) if err.kind() != io::ErrorKind::NotFound => {
+            tracing::warn!(%err, "cannot remove the staged puts");
+        }
+        _ => {}
+    }
     let Ok(entries) = fs::read_dir(root) else { return };
     for entry in entries.flatten() {
         let Some(id) = entry

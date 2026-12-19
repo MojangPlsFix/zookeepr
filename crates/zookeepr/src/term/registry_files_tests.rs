@@ -84,3 +84,28 @@ fn put_file_needs_a_files_root() {
     );
     f.terms.sweep_files();
 }
+
+/// A close racing a put lands before the put's check (the put is refused and leaves nothing) or after its
+/// publication (the file goes with the terminal): here the close comes while the file is staged.
+#[test]
+fn a_close_while_a_put_is_staged_leaves_no_file() {
+    let one = earlier(1, TermKind::Shell, &["/bin/bash"], TermState::Lost);
+    let f = fixture(vec![one.clone()], None);
+    let root = f.terms.facts.files.clone().expect("files root");
+    let params = zookeepr_proto::terminal::TerminalPutFile {
+        id: one.id.clone(),
+        name: "image.png".to_owned(),
+        data: zookeepr_proto::base64::encode(b"png"),
+    };
+    let refused = f
+        .terms
+        .put_file_staged(&params, || {
+            f.terms.close(&target(&one.id)).expect("closed");
+        })
+        .expect_err("the terminal is gone");
+    assert_eq!(refused.code, ErrorCode::TerminalNotFound);
+    assert!(!root.join("t_00000001").exists(), "no files dir outlives the terminal");
+    let staged = std::fs::read_dir(root.join(".staging")).map_or(0, Iterator::count);
+    assert_eq!(staged, 0, "the refused put is unstaged");
+    let _ = std::fs::remove_dir_all(&root);
+}

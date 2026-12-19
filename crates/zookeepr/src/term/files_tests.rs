@@ -33,6 +33,20 @@ fn id(s: &str) -> TerminalId {
     TerminalId::try_from(s.to_owned()).expect("id")
 }
 
+/// A whole put: staged, then published.
+fn put(root: &Path, id: &TerminalId, name: &str, bytes: &[u8]) -> io::Result<PathBuf> {
+    let staged = stage(root, bytes)?;
+    match publish(root, id, name, &staged) {
+        Ok(path) => Ok(path),
+        Err(PutError::Io(err)) => Err(err),
+        Err(PutError::Full) => panic!("full"),
+    }
+}
+
+fn staged(root: &Path) -> usize {
+    fs::read_dir(root.join(STAGING)).map_or(0, Iterator::count)
+}
+
 #[test]
 fn names_are_cleaned_to_a_safe_set() {
     assert_eq!(clean("image.png"), "image.png");
@@ -58,6 +72,32 @@ fn names_are_cleaned_to_a_safe_set() {
     let exact = format!("{}.png", "x".repeat(MAX_NAME - 4));
     assert_eq!(clean(&exact), exact, "at the cap nothing is cut");
     assert_eq!(clean("no_extension"), "no_extension");
+    // Windows drops trailing dots, and takes a device name as the device whatever its extension or case.
+    assert_eq!(clean("image."), "image_");
+    assert_eq!(clean("a.png.."), "a.png__");
+    for device in [
+        "NUL.png",
+        "nul",
+        "Con.tar.gz",
+        "prn.txt",
+        "aux",
+        "COM1.png",
+        "lpt9",
+        "com0.x",
+    ] {
+        assert_eq!(clean(device), format!("_{device}"), "{device}");
+    }
+    for name in [
+        "NULL.png",
+        "CONSOLE",
+        "COM10.png",
+        "COMX",
+        "LPT.txt",
+        "nul_.png",
+        "a.NUL",
+    ] {
+        assert_eq!(clean(name), name, "{name}");
+    }
 }
 
 #[test]
@@ -85,6 +125,29 @@ fn puts_land_in_the_terminals_dir_under_unique_names() {
     // Another terminal's dir is its own.
     let other = put(&root, &id("t_2b"), "image.png", b"four").expect("put");
     assert_eq!(other, root.join("t_2b").join("image.png"));
+    assert_eq!(staged(&root), 0, "a published put leaves nothing staged");
+}
+
+/// A terminal's files hold at most `MAX_TOTAL` bytes: a put that would pass it is refused and unstaged.
+#[test]
+fn a_terminals_files_are_capped_in_total() {
+    let tmp = TempDir::new();
+    let root = tmp.0.join("files");
+    let t = id("t_1");
+    let first = put(&root, &t, "a.png", b"x").expect("put");
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&first)
+        .and_then(|f| f.set_len(MAX_TOTAL - 1))
+        .expect("grown");
+    let at_cap = put(&root, &t, "b.png", b"y").expect("exactly the cap");
+    assert_eq!(fs::read(&at_cap).expect("read"), b"y");
+    let over = stage(&root, b"z").expect("staged");
+    assert!(matches!(publish(&root, &t, "c.png", &over), Err(PutError::Full)));
+    assert!(!over.exists(), "a refused put is unstaged");
+    assert!(!root.join("t_1").join("c.png").exists());
+    // Another terminal has its own budget.
+    put(&root, &id("t_2"), "a.png", b"x").expect("put");
 }
 
 #[test]
@@ -95,6 +158,7 @@ fn a_terminals_files_go_with_it_and_the_sweep_keeps_known_ones() {
         put(&root, &id(t), "a.png", b"x").expect("put");
     }
     fs::write(root.join("notes.txt"), b"not a terminal").expect("write");
+    stage(&root, b"left by a stopped daemon").expect("staged");
     fs::create_dir_all(root.join("other")).expect("dir");
     forget(&root, &id("t_1")).expect("forgotten");
     assert!(!root.join("t_1").exists());
@@ -104,6 +168,7 @@ fn a_terminals_files_go_with_it_and_the_sweep_keeps_known_ones() {
     assert!(!root.join("t_2").exists());
     assert!(root.join("t_3").join("a.png").is_file());
     assert!(root.join("notes.txt").is_file() && root.join("other").is_dir());
+    assert!(!root.join(STAGING).exists(), "the sweep removes staged puts");
     // A missing root sweeps nothing.
     sweep(&tmp.0.join("missing"), &[]);
 }
