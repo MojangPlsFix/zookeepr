@@ -8,11 +8,13 @@
 
 use crate::vm::close::{Action, Dialog};
 use crate::vm::tabs::Harness;
-use crate::wsl::{self, PathError};
 
 /// What ESC becomes in pasted text: the visible SYMBOL FOR ESCAPE (Orca), so no pasted sequence (a nested
 /// `ESC[20ESC[201~1~` included) can end the bracketed paste early or drive the terminal.
 pub const ESC_SHOWN: char = '\u{241B}';
+
+/// A distro's automount root when its core does not report one (`/etc/wsl.conf` default).
+const DEFAULT_AUTOMOUNT_ROOT: &str = "/mnt/";
 
 /// The name an image paste suggests for its file; the daemon makes it unique in the terminal's files dir.
 pub const IMAGE_NAME: &str = "image.png";
@@ -59,10 +61,13 @@ impl PasteTarget {
         harness: Option<Harness>,
         takes_files: bool,
     ) -> PasteTarget {
-        let wsl = wsl::distro_of_env_id(env).map(|distro| WslTarget {
-            distro: distro.to_owned(),
-            automount_root: automount_root.unwrap_or(wsl::DEFAULT_AUTOMOUNT_ROOT).to_owned(),
-        });
+        let wsl = env
+            .strip_prefix("wsl:")
+            .filter(|d| !d.is_empty())
+            .map(|distro| WslTarget {
+                distro: distro.to_owned(),
+                automount_root: automount_root.unwrap_or(DEFAULT_AUTOMOUNT_ROOT).to_owned(),
+            });
         let shell = if wsl.is_some() || !host_windows {
             ShellKind::Posix
         } else {
@@ -292,38 +297,19 @@ pub fn is_image(path: &str) -> bool {
         .any(|e| ext.eq_ignore_ascii_case(e))
 }
 
-/// `path` as the terminal's machine reads it: a WSL distro gets the Linux path of a drive path or of its own UNC
-/// path (Windows Terminal's and Orca's rule, over the distro's real automount root); anything else stays.
-pub fn translate(path: &str, target: &PasteTarget) -> Result<String, Refusal> {
-    if path.chars().any(char::is_control) {
-        return Err(Refusal::Control);
-    }
-    let Some(wsl) = &target.wsl else {
-        return Ok(path.to_owned());
-    };
-    wsl::windows_to_linux(path, &wsl.distro, &wsl.automount_root).map_err(|err| match err {
-        PathError::ForeignDistro(distro) => Refusal::OtherDistro {
-            distro,
-            target: wsl.distro.clone(),
-        },
-        _ => Refusal::Unreachable {
-            path: path.to_owned(),
-            target: wsl.distro.clone(),
-        },
-    })
-}
-
-/// The paste of dropped or copied files: each path translated ([`translate`]), images as [`image_path_text`],
-/// others quoted for the shell, joined by spaces, with a trailing space and no Enter. Refused whole when any path
-/// is.
+/// The paste of dropped or copied files, given as the terminal's machine reads them (`conn::paste_path`
+/// translates them into a WSL distro): images as [`image_path_text`], others quoted for the shell, joined by
+/// spaces, with a trailing space and no Enter. Refused whole when any path holds a control character.
 pub fn paths_text(paths: &[String], target: &PasteTarget) -> Result<String, Refusal> {
     let mut out = String::new();
     for path in paths {
-        let path = translate(path, target)?;
-        let quoted = if is_image(&path) {
-            image_path_text(&path, target.shell)
+        if path.chars().any(char::is_control) {
+            return Err(Refusal::Control);
+        }
+        let quoted = if is_image(path) {
+            image_path_text(path, target.shell)
         } else {
-            quote_path(&path, target.shell)
+            quote_path(path, target.shell)
         };
         out.push_str(&quoted);
         out.push(' ');
@@ -408,5 +394,4 @@ pub fn png_bytes(format: ImageFormat, bytes: Vec<u8>, max: usize) -> Result<Vec<
 }
 
 #[cfg(test)]
-#[path = "paste_tests.rs"]
 mod tests;

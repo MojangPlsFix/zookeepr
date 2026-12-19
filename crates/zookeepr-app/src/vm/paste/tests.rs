@@ -169,41 +169,12 @@ fn images_are_known_by_extension() {
 }
 
 #[test]
-fn windows_paths_are_translated_into_the_distro() {
-    let t = wsl_target();
-    assert_eq!(translate(r"\\wsl.localhost\Ubuntu\home\x", &t), Ok("/home/x".into()));
-    assert_eq!(translate(r"\\wsl$\ubuntu\home\x", &t), Ok("/home/x".into()));
-    assert_eq!(
-        translate(r"C:\Users\me\a b.png", &t),
-        Ok("/mnt/c/Users/me/a b.png".into())
-    );
-    assert_eq!(translate("/already/linux", &t), Ok("/already/linux".into()));
-    assert_eq!(
-        translate(r"\\wsl$\Other\x", &t),
-        Err(Refusal::OtherDistro {
-            distro: "Other".into(),
-            target: "Ubuntu".into()
-        })
-    );
-    assert_eq!(
-        translate(r"\\server\share\x", &t),
-        Err(Refusal::Unreachable {
-            path: r"\\server\share\x".into(),
-            target: "Ubuntu".into()
-        })
-    );
-    let rooted = PasteTarget::new("wsl:Ubuntu", "/bin/sh", true, Some("/"), None, true);
-    assert_eq!(translate(r"D:\x", &rooted), Ok("/d/x".into()));
-    // The native environment keeps the path; a control character is refused everywhere.
-    assert_eq!(translate(r"C:\x", &native("pwsh.exe")), Ok(r"C:\x".into()));
-    assert_eq!(translate("/tmp/a\nb", &native("pwsh.exe")), Err(Refusal::Control));
-    assert_eq!(translate("C:\\a\x1bb", &t), Err(Refusal::Control));
-}
-
-#[test]
 fn dropped_files_paste_quoted_with_a_trailing_space() {
     let t = wsl_target();
-    let paths = [r"C:\Users\me\a b.png".to_owned(), r"C:\Users\me\it's.txt".to_owned()];
+    let paths = [
+        "/mnt/c/Users/me/a b.png".to_owned(),
+        "/mnt/c/Users/me/it's.txt".to_owned(),
+    ];
     assert_eq!(
         paths_text(&paths, &t),
         Ok(r"/mnt/c/Users/me/a\ b.png '/mnt/c/Users/me/it'\''s.txt' ".into())
@@ -212,8 +183,8 @@ fn dropped_files_paste_quoted_with_a_trailing_space() {
     let win = [r"C:\x\a b.txt".to_owned(), r"C:\x\b.png".to_owned()];
     assert_eq!(paths_text(&win, &ps), Ok(r"'C:\x\a b.txt' C:\x\b.png ".into()));
     // One refused path refuses the whole drop.
-    let mixed = [r"C:\ok.txt".to_owned(), r"\\wsl$\Other\x".to_owned()];
-    assert!(matches!(paths_text(&mixed, &t), Err(Refusal::OtherDistro { .. })));
+    let mixed = ["/ok.txt".to_owned(), "/a\nb".to_owned()];
+    assert_eq!(paths_text(&mixed, &t), Err(Refusal::Control));
     assert_eq!(paths_text(&[], &t), Ok(String::new()));
 }
 

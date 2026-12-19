@@ -143,7 +143,7 @@ impl TerminalView {
     }
 
     fn paste_paths(&mut self, paths: &[String], cx: &mut Context<Self>) {
-        match paste::paths_text(paths, &self.target()) {
+        match crate::conn::paste_path::paths_paste(paths, &self.target()) {
             Ok(text) => self.paste_text(text, PasteKind::Paths, false, cx),
             Err(refusal) => cx.emit(TerminalEvent::PasteNotice(refusal.to_string())),
         }
