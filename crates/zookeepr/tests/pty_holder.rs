@@ -100,6 +100,11 @@ fn assert_consecutive(screen: &str) {
     }
 }
 
+/// What the PTY holders of `inst` said (`<state>/holder.log`).
+fn holder_log(inst: &Instance) -> String {
+    std::fs::read_to_string(inst.layout().holder_log()).unwrap_or_default()
+}
+
 fn state(inst: &Instance, t: &str) -> Value {
     ok(inst, &["terminal", "list"])
         .as_array()
@@ -188,7 +193,7 @@ fn a_holder_notices_its_killed_core() {
     echo_works(&inst, &shell, "up");
     assert_eq!(ok(&inst, &["terminal", "close", &shell]), json!({"closed": true}));
     wait_for("the shell released", PATIENCE, || {
-        inst.home().holder_log().contains(" released").then_some(())
+        holder_log(&inst).contains(" released").then_some(())
     });
     let holders = inst.home().holder_processes();
     assert_eq!(holders.len(), 1, "its controller keeps the idle holder: {holders:?}");
@@ -200,9 +205,9 @@ fn a_holder_notices_its_killed_core() {
     });
     assert!(!inst.home().holder_records());
     assert!(
-        inst.home().holder_log().contains("controller 1 left (Crash)"),
+        holder_log(&inst).contains("controller 1 left (Crash)"),
         "{}",
-        inst.home().holder_log()
+        holder_log(&inst)
     );
 }
 
