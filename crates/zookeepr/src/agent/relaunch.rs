@@ -155,7 +155,8 @@ pub struct Start<'a> {
 }
 
 /// The argv and environment that run the helper inside the shell of `start` and then leave that shell, as it
-/// would have started, running; `None` when the shell is unknown (Windows), which then starts without its agent.
+/// would have started, running; `None` when the shell is unknown (Windows) or cannot name the helper (cmd), which
+/// then starts without its agent.
 ///
 /// - bash, zsh, sh, dash: `<shell> -lic '"$1" __resume; …; exec "$@"' <shell> <helper> <launch…>` in the shell's
 ///   integrated environment (zsh's integration hands `ZDOTDIR` back to the user's startup files, and keeps zsh's
@@ -164,7 +165,10 @@ pub struct Start<'a> {
 /// - fish: the same with `$argv`.
 /// - other Unix shells: `/bin/sh -c` without startup files.
 /// - PowerShell: `-NoExit` with the helper call after the integration script (or as `-Command`).
-/// - cmd: `cmd /K zookeepr __resume & set ZOOKEEPR_RESUME=` (`zookeepr` from `PATH`, which starts with its dir).
+/// - cmd: `cmd /K pushd <dir> && <helper> __resume & popd & set ZOOKEEPR_RESUME=`: cmd looks a program up in the
+///   current directory (the worktree) before `PATH`, and a quoted program cannot reach it (the command line's
+///   quoting escapes inner quotes), so the helper runs from its own dir, which `pushd` takes unquoted. A helper
+///   path holding a character cmd would read as syntax (`% & | < > ^ "`) resumes without its agent.
 pub fn wrap(start: Start<'_>) -> Option<Wrapped> {
     let shell = start.launch.first()?;
     let kind = Shell::of(start.os, shell)?;
@@ -228,10 +232,14 @@ pub fn wrap(start: Start<'_>) -> Option<Wrapped> {
             wrapped(argv, start.env)
         }
         Shell::Cmd => {
+            if start.helper.contains(['%', '&', '|', '<', '>', '^', '"']) {
+                return None;
+            }
+            let (dir, name) = start.helper.rsplit_once(['\\', '/'])?;
             let argv = vec![
                 shell.clone(),
                 "/K".into(),
-                format!("zookeepr {VERB} & set {ENV}=").into(),
+                format!("pushd {dir} && {name} {VERB} & popd & set {ENV}=").into(),
             ];
             wrapped(argv, start.env)
         }

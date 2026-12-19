@@ -127,6 +127,24 @@ fn the_notice_is_recorded_once() {
     set_noticed(&tmp.path().join("missing").join("dir"));
 }
 
+/// Codex canonicalizes only `CODEX_HOME`: a `~/.codex` reached through a symlinked home is trusted by the path as
+/// written, or Codex would never run the hook.
+#[cfg(unix)]
+#[test]
+fn codex_trust_names_the_default_home_as_written() {
+    let tmp = Scratch::new("hooks-codex-link");
+    let real = tmp.path().join("real");
+    fs::create_dir_all(real.join(".codex")).unwrap();
+    let home = tmp.path().join("home");
+    std::os::unix::fs::symlink(&real, &home).unwrap();
+    let roots = super::super::roots(None, &home, &|_| None);
+    assert!(!roots.codex_canonical);
+    assert_eq!(done(&sync(&roots, Os::Unix, true))[1], Done::Installed);
+    let config = fs::read_to_string(roots.codex.join("config.toml")).unwrap();
+    let key = codex::key(&home.join(".codex").join("hooks.json"), (0, 0));
+    assert!(config.contains(&format!("[hooks.state.\"{key}\"]")), "{config}");
+}
+
 #[test]
 fn windows_canonical_paths_lose_their_verbatim_prefix() {
     assert_eq!(
@@ -134,8 +152,8 @@ fn windows_canonical_paths_lose_their_verbatim_prefix() {
         PathBuf::from(r"C:\Users\u\.codex")
     );
     assert_eq!(
-        plain(PathBuf::from(r"\\?\UNC\srv\share")),
-        PathBuf::from(r"\\?\UNC\srv\share")
+        plain(PathBuf::from(r"\\?\UNC\srv\share\.codex")),
+        PathBuf::from(r"\\srv\share\.codex")
     );
     assert_eq!(plain(PathBuf::from("/h/.codex")), PathBuf::from("/h/.codex"));
 }

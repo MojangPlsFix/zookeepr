@@ -17,6 +17,7 @@ fn an_isolated_instance_only_touches_its_own_provider_roots() {
         Roots {
             claude: "/zk/providers/claude".into(),
             codex: "/zk/providers/codex".into(),
+            codex_canonical: true,
             omp: Some("/zk/providers/omp/agent/extensions".into()),
             pi: "/zk/providers/pi/agent/extensions".into(),
         }
@@ -30,6 +31,7 @@ fn the_real_roots_follow_the_login_environment_else_the_defaults() {
         Roots {
             claude: "/home/u/.claude".into(),
             codex: "/home/u/.codex".into(),
+            codex_canonical: false,
             omp: Some("/home/u/.omp/agent/extensions".into()),
             pi: "/home/u/.pi/agent/extensions".into(),
         }
@@ -43,7 +45,10 @@ fn the_real_roots_follow_the_login_environment_else_the_defaults() {
     };
     let custom = roots(None, Path::new("/home/u"), &vars);
     assert_eq!(custom.claude, Path::new("/home/u/work/.claude"));
-    assert_eq!(custom.codex, Path::new("/opt/codex"));
+    assert_eq!(
+        (custom.codex.as_path(), custom.codex_canonical),
+        (Path::new("/opt/codex"), true)
+    );
     assert_eq!(
         custom.omp.as_deref(),
         Some(Path::new("/home/u/.omp-dev/agent/extensions"))
@@ -62,8 +67,8 @@ fn hook_commands_use_the_terminals_own_zookeepr_and_stay_quiet_outside() {
     );
     assert_eq!(
         command(Harness::Claude, Os::Windows),
-        "if ($env:ZOOKEEPR_BIN_DIR) { $input | & (Join-Path $env:ZOOKEEPR_BIN_DIR 'zookeepr.exe') agent \
-         report-session claude }"
+        "if ($env:ZOOKEEPR_BIN_DIR) { & (Join-Path $env:ZOOKEEPR_BIN_DIR 'zookeepr.exe') agent report-session \
+         claude }"
     );
     let codex = command(Harness::Codex, Os::Windows);
     assert!(

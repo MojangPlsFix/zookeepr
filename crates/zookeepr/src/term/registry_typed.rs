@@ -103,7 +103,7 @@ fn relaunch(
         file: path.as_os_str(),
     });
     if wrapped.is_none() {
-        tracing::warn!(terminal = %id, "unknown shell; it resumes without its agent");
+        tracing::warn!(terminal = %id, "the shell cannot run the resume helper; it resumes without its agent");
         let _ = std::fs::remove_file(&path);
     }
     wrapped

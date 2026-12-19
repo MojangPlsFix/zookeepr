@@ -447,10 +447,12 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
   `settings.json` (matcher `^(startup|resume|clear|compact|fork)$`, timeout 10 s; `"shell": "powershell"` on
   Windows); Codex the same in `hooks.json`, recorded as trusted in `config.toml` (`[hooks.state."<hooks.json
   path>:session_start:<g>:<h>"] trusted_hash`, Codex's hash of the hook, verified against Codex 0.177.4; Codex runs
-  no untrusted user hook) with `[features] hooks = true` unless the user set it; omp and Pi an extension
+  no untrusted user hook; the path as Codex names it: `CODEX_HOME` canonicalized, `~/.codex` as written, Windows
+  without `\\?\`) with `[features] hooks = true` unless the user set it; omp and Pi an extension
   `zookeepr-session.ts` in their `extensions/` dir (omp: not when it shares Pi's dir). Every hook runs `zookeepr
   agent report-session <harness>` from the terminal's own `ZOOKEEPR_BIN_DIR` (outside a zookeepr terminal it does
-  nothing), so it never changes across upgrades and reaches the daemon of the tab it runs in. The command checks
+  nothing), so it never changes across upgrades and reaches the daemon of the tab it runs in; on Windows through
+  PowerShell, `zookeepr.exe` inheriting the hook's stdin (piping `$input` re-encodes it). The command checks
   `ZOOKEEPR_TERMINAL_ID` and `ZOOKEEPR_SOCKET` before reading stdin, reads at most 64 KiB until 0.5 s idle, skips
   subagents (Claude `agent_id`, a Codex inside another Codex, a nested omp, Pi outside its TUI), sends
   `agent.report_session {terminal, harness, session_id, path, source, seq}` on a reporter connection within 0.5 s
@@ -471,7 +473,9 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
 - **Hand-typed agents resume from a launch file** (accepted default, Main; like herdr-core `resume/launch.rs`;
   replaces the typed resume line of 2026-12-18): the lost shell starts as the user's shell so its startup files run
   (bash, zsh, sh, dash: `-lic`; fish: `-lic` with `$argv`; other Unix shells: `/bin/sh -c` without startup files;
-  PowerShell: `-NoExit` after its integration script; cmd: `/K`), which runs `zookeepr __resume`; the helper claims
+  PowerShell: `-NoExit` after its integration script; cmd: `/K pushd <helper dir> && zookeepr.exe __resume & popd`,
+  since cmd looks in the worktree before `PATH` and its command line cannot carry a quoted program; a helper path
+  with `% & | < > ^ "` resumes the shell alone), which runs `zookeepr __resume`; the helper claims
   the private launch file `<state>/resume/<terminal>-<nonce>.json` (`{argv, cwd}`, mode 0600 in a 0700 dir, named by
   `ZOOKEEPR_RESUME`) once, changes to its cwd and becomes the agent (Windows: runs it and waits); when the agent ends
   the user is in the shell as it would have started (shell integration on), and a failure prints one line and

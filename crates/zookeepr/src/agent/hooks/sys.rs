@@ -73,12 +73,16 @@ fn claude(dir: &Path, os: Os, on: bool) -> Done {
     }
 }
 
-/// `path` without the `\\?\` prefix Windows' canonical paths carry (Codex keys its trust by the plain path).
+/// `path` without the `\\?\` prefix Windows' canonical paths carry, `\\?\UNC\srv` as `\\srv`: Codex keys its trust
+/// by the plain path.
 fn plain(path: PathBuf) -> PathBuf {
     let text = path.to_string_lossy();
+    if let Some(unc) = text.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{unc}"));
+    }
     match text.strip_prefix(r"\\?\") {
-        Some(rest) if !rest.starts_with("UNC") => PathBuf::from(rest),
-        _ => path,
+        Some(rest) => PathBuf::from(rest),
+        None => path,
     }
 }
 
@@ -105,16 +109,21 @@ fn codex_trust(hooks_json: &Path, text: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Codex's `hooks.json` and the trust in `config.toml` in `dir`. A `config.toml` the trust cannot be recorded in
-/// leaves both files alone.
-fn codex(dir: &Path, os: Os, on: bool) -> Done {
+/// Codex's `hooks.json` and the trust in `config.toml` in `dir`, which Codex names by its canonical path when
+/// `by_canonical`. A `config.toml` the trust cannot be recorded in leaves both files alone.
+fn codex(dir: &Path, by_canonical: bool, os: Os, on: bool) -> Done {
     let hooks_path = dir.join("hooks.json");
     let config_path = dir.join("config.toml");
     let (hooks, config) = match (read(&hooks_path), read(&config_path)) {
         (Ok(hooks), Ok(config)) => (hooks, config.unwrap_or_default()),
         (Err(err), _) | (_, Err(err)) => return failed(Harness::Codex, dir, &err.to_string()),
     };
-    let canonical = plain(fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf())).join("hooks.json");
+    let named = if by_canonical {
+        plain(fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf()))
+    } else {
+        dir.to_path_buf()
+    };
+    let canonical = named.join("hooks.json");
     let before = hooks
         .as_deref()
         .map(|text| codex_trust(&canonical, text))
@@ -216,7 +225,7 @@ pub fn sync(roots: &Roots, os: Os, on: bool) -> Vec<(Harness, Done)> {
     done.push((
         Harness::Codex,
         if roots.codex.is_dir() {
-            codex(&roots.codex, os, on)
+            codex(&roots.codex, roots.codex_canonical, os, on)
         } else {
             Done::Absent
         },

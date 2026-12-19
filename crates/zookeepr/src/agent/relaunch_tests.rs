@@ -171,17 +171,26 @@ fn powershell_runs_the_helper_after_its_integration_and_stays() {
 }
 
 #[test]
-fn cmd_finds_the_helper_on_its_path() {
+fn cmd_runs_the_helper_from_its_own_dir() {
     let launch = os(&[r"C:\Windows\System32\cmd.exe"]);
-    let wrapped = wrap(start(Os::Windows, &launch, &[], &[("PROMPT", "$P$G")])).unwrap();
+    let mut s = start(Os::Windows, &launch, &[], &[("PROMPT", "$P$G")]);
+    s.helper = r"C:\Users\Jo Smith (x)\zk\zookeepr.exe";
+    let wrapped = wrap(s).unwrap();
+    // Never a `zookeepr` the worktree holds: cmd looks in the current directory first.
     assert_eq!(
         strings(&wrapped.argv),
         [
             r"C:\Windows\System32\cmd.exe",
             "/K",
-            "zookeepr __resume & set ZOOKEEPR_RESUME="
+            r"pushd C:\Users\Jo Smith (x)\zk && zookeepr.exe __resume & popd & set ZOOKEEPR_RESUME="
         ]
     );
+    // A dir cmd would parse resumes the shell alone.
+    for helper in [r"C:\R&D\zookeepr.exe", r"C:\100%\zookeepr.exe", r"C:\a^b\zookeepr.exe"] {
+        let mut s = start(Os::Windows, &launch, &[], &[]);
+        s.helper = helper;
+        assert_eq!(wrap(s), None, "{helper}");
+    }
     // A stale value (any case on Windows) is replaced, never doubled.
     let stale = [("Zookeepr_Resume", "old")];
     let wrapped = wrap(start(Os::Windows, &launch, &[], &stale)).unwrap();

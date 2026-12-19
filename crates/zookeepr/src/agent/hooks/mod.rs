@@ -32,6 +32,9 @@ const MARK: &str = "agent report-session";
 pub struct Roots {
     pub claude: PathBuf,
     pub codex: PathBuf,
+    /// Whether Codex names its home by the canonical path (it canonicalizes `CODEX_HOME`, never `~/.codex`), which
+    /// its hooks' trust keys carry.
+    pub codex_canonical: bool,
     /// omp's and Pi's extension dirs; `None` for omp when it shares Pi's (`PI_CODING_AGENT_DIR`): one dir cannot
     /// tell the two apart.
     pub omp: Option<PathBuf>,
@@ -48,6 +51,7 @@ pub fn roots(isolated: Option<&Path>, home: &Path, var: &dyn Fn(&str) -> Option<
         return Roots {
             claude: providers.join("claude"),
             codex: providers.join("codex"),
+            codex_canonical: true,
             omp: Some(providers.join("omp").join("agent").join("extensions")),
             pi: providers.join("pi").join("agent").join("extensions"),
         };
@@ -61,6 +65,7 @@ pub fn roots(isolated: Option<&Path>, home: &Path, var: &dyn Fn(&str) -> Option<
                 None => PathBuf::from(v),
             })
     };
+    let codex_home = dir("CODEX_HOME");
     let agent = dir("PI_CODING_AGENT_DIR");
     let pi = agent
         .clone()
@@ -74,7 +79,8 @@ pub fn roots(isolated: Option<&Path>, home: &Path, var: &dyn Fn(&str) -> Option<
         .join("extensions");
     Roots {
         claude: dir("CLAUDE_CONFIG_DIR").unwrap_or_else(|| home.join(".claude")),
-        codex: dir("CODEX_HOME").unwrap_or_else(|| home.join(".codex")),
+        codex: codex_home.clone().unwrap_or_else(|| home.join(".codex")),
+        codex_canonical: codex_home.is_some(),
         omp: (omp != pi).then_some(omp),
         pi,
     }
@@ -83,14 +89,15 @@ pub fn roots(isolated: Option<&Path>, home: &Path, var: &dyn Fn(&str) -> Option<
 /// The hook command of `harness` on `os`: the terminal's own `zookeepr` (`ZOOKEEPR_BIN_DIR`), so the hook stays
 /// the same across upgrades and always reaches the daemon of the terminal it runs in; outside a zookeepr terminal
 /// it does nothing and exits 0. Unix: POSIX sh. Windows: PowerShell (Claude Code runs it with `"shell":
-/// "powershell"`; Codex through an encoded `powershell` call any shell runs), the hook's stdin passed on.
+/// "powershell"`; Codex through an encoded `powershell` call any shell runs); `zookeepr.exe` inherits the hook's
+/// stdin as it is, since piping `$input` re-encodes it (a BOM, `?` for non-ASCII under Windows PowerShell).
 pub fn command(harness: Harness, os: Os) -> String {
     let key = harness.key();
     match os {
         Os::Unix => format!("[ -z \"$ZOOKEEPR_BIN_DIR\" ] || \"$ZOOKEEPR_BIN_DIR/zookeepr\" {MARK} {key} || true"),
         Os::Windows => {
             let script = format!(
-                "if ($env:ZOOKEEPR_BIN_DIR) {{ $input | & (Join-Path $env:ZOOKEEPR_BIN_DIR 'zookeepr.exe') {MARK} {key} }}"
+                "if ($env:ZOOKEEPR_BIN_DIR) {{ & (Join-Path $env:ZOOKEEPR_BIN_DIR 'zookeepr.exe') {MARK} {key} }}"
             );
             match harness {
                 Harness::Codex => {
