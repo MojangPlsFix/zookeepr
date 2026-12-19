@@ -102,7 +102,7 @@ fn assert_consecutive(screen: &str) {
 
 /// What the PTY holders of `inst` said (`<state>/holder.log`).
 fn holder_log(inst: &Instance) -> String {
-    std::fs::read_to_string(inst.layout().holder_log()).unwrap_or_default()
+    std::fs::read_to_string(inst.layout().state.join("holder.log")).unwrap_or_default()
 }
 
 fn state(inst: &Instance, t: &str) -> Value {
