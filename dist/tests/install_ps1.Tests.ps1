@@ -41,8 +41,12 @@ class Stub {
         string me = Process.GetCurrentProcess().MainModule.FileName;
         string name = Path.GetFileName(me);
         string log = Environment.GetEnvironmentVariable("ZK_STUB_LOG");
-        string socket = Environment.GetEnvironmentVariable("ZOOKEEPR_SOCKET");
-        string line = name + " " + string.Join(" ", a) + (string.IsNullOrEmpty(socket) ? "" : " ZOOKEEPR_SOCKET=" + socket);
+        string line = name + " " + string.Join(" ", a);
+        // The instance a native zookeepr process would reach.
+        foreach (string v in new[] { "ZOOKEEPR_SOCKET", "ZOOKEEPR_HOME", "ZOOKEEPR_STATE_DIR" }) {
+            string value = Environment.GetEnvironmentVariable(v);
+            if (name != "wsl.exe" && !string.IsNullOrEmpty(value)) line += " " + v + "=" + value;
+        }
         int code = 0;
         if (name == "wsl.exe") {
             // `wsl -l -q` answers in UTF-16; `-d <distro> --exec /bin/sh -s <mode> <root> <isolated>` reads its script.
@@ -71,8 +75,9 @@ class Stub {
         & $csc /nologo /target:exe "/out:$($ctx.Stub)" $src | Out-Null
         Assert-True ($LASTEXITCODE -eq 0) 'csc failed'
 
-        # A release folder + zip + SHA256SUMS in $Dir; $Label lands in VERSION.txt, $Extra is an extra file in the zip.
-        function New-Release([string]$Dir, [string]$Label = 'v1', [string]$Extra = $null) {
+        # A release folder + zip + SHA256SUMS in $Dir; $Label lands in VERSION.txt, $Extra is an extra file in the zip,
+        # $Script the install.ps1 it bundles.
+        function New-Release([string]$Dir, [string]$Label = 'v1', [string]$Extra = $null, [string]$Script = $ctx.Installer) {
             # The zip has one top-level folder named like the zip, with install.ps1 inside beside the payload.
             $tree = Join-Path $Dir 'zookeepr-0.0.1-windows-x86_64'
             foreach ($d in 'conpty\x64', 'linux', 'icons', 'licenses') { New-Item -ItemType Directory -Path (Join-Path $tree $d) -Force | Out-Null }
@@ -84,7 +89,7 @@ class Stub {
             }
             Set-Content -LiteralPath (Join-Path $tree 'VERSION.txt') -Value $Label -Encoding ASCII
             if ($Extra) { Set-Content -LiteralPath (Join-Path $tree $Extra) -Value 'extra' -Encoding ASCII }
-            Copy-Item $ctx.Installer (Join-Path $tree 'install.ps1')
+            Copy-Item $Script (Join-Path $tree 'install.ps1')
             $zip = Join-Path $Dir 'zookeepr-0.0.1-windows-x86_64.zip'
             Remove-Item $zip -ErrorAction SilentlyContinue
             [IO.Compression.ZipFile]::CreateFromDirectory($tree, $zip, [IO.Compression.CompressionLevel]::Optimal, $true)
@@ -143,6 +148,8 @@ class Stub {
                        TMP = (Join-Path $sb.Root 'Temp'); ZK_STUB_LOG = $sb.Log
                        # Never the network, never a real instance.
                        ZOOKEEPR_RELEASE_URL = (Join-Path $sb.Root 'no-release'); ZOOKEEPR_VERSION = $null; ZOOKEEPR_HOME = $null
+                       ZOOKEEPR_STATE_DIR = $null; ZOOKEEPR_SOCKET = $null; ZOOKEEPR_TERMINAL_ID = $null; ZOOKEEPR_ENV = $null
+                       ZOOKEEPR_BIN_DIR = $null
                        # A pwsh 7 host's module path would stop powershell.exe 5.1 from finding its own modules.
                        PSModulePath = $null }
             foreach ($k in $Override.Keys) { $vars[$k] = $Override[$k] }
@@ -455,22 +462,52 @@ Add-Type -TypeDefinition ([regex]::Match((Get-Content -Raw '$($ctx.Installer)'),
             $r = Invoke-Installer @('-Uninstall'); Assert-True ($r.Code -eq 0) "second uninstall failed: $($r.Out)"
             Assert-True ([bool](Get-ItemProperty -LiteralPath $runKey -Name zookeepr -ErrorAction SilentlyContinue)) 'a foreign Run value was removed'
             Remove-ItemProperty -LiteralPath $runKey -Name zookeepr
-            # -Purge: stops the core first, then removes the data too, and the state in the distro that had a core. An
-            # isolated ZOOKEEPR_HOME has its own WSL root, .zookeepr-home/<FNV-1a 32 of the normalized path> (D52). Run in a
-            # terminal of another zookeepr instance, the native steps never get its variables (dogfooding, AC-PKG-29).
+            # -Purge: stops the core first, then removes the data too, and the state in the distro that had a core. Run
+            # in a terminal of another zookeepr instance (a dev build's: its home, state dir and socket), every step
+            # targets the installed instance, never the terminal's (dogfooding, AC-PKG-29).
+            $dev = Join-Path $sb.Root 'dev'
+            foreach ($d in 'home', 'state') { New-Item -ItemType Directory (Join-Path $dev $d) -Force | Out-Null; Set-Content (Join-Path $dev "$d\keep") 'x' }
+            $terminal = @{ ZOOKEEPR_HOME = (Join-Path $dev 'home'); ZOOKEEPR_STATE_DIR = (Join-Path $dev 'state')
+                ZOOKEEPR_SOCKET = (Join-Path $dev 'home\run\core.sock'); ZOOKEEPR_TERMINAL_ID = 't_1'; ZOOKEEPR_ENV = 'native' }
             Prepare
             Remove-Item $sb.Log -ErrorAction SilentlyContinue
-            $r = Invoke-Installer @('-Uninstall', '-Purge') -Override @{ ZOOKEEPR_HOME = 'C:\zk-test\.\Home\'
-                ZOOKEEPR_SOCKET = (Join-Path $sb.Root 'hosting.sock'); ZOOKEEPR_TERMINAL_ID = 't_1'; ZOOKEEPR_ENV = 'native' }
+            $r = Invoke-Installer @('-Uninstall', '-Purge') -Override $terminal
             Assert-True ($r.Code -eq 0) "purge failed: $($r.Out)"
             $log = @(Get-Content $sb.Log)
             $want = @('zookeepr.exe core stop', 'zookeepr.exe agent hooks remove',
-                      'wsl.exe -d Ubuntu --exec /bin/sh -s stop .zookeepr-home/3e8afdb5 1 +script',
-                      'wsl.exe -d Debian --exec /bin/sh -s stop .zookeepr-home/3e8afdb5 1 +script',
-                      'wsl.exe -d Ubuntu --exec /bin/sh -s purge .zookeepr-home/3e8afdb5 1 +script')
+                      'wsl.exe -d Ubuntu --exec /bin/sh -s stop .local/share/zookeepr 0 +script',
+                      'wsl.exe -d Debian --exec /bin/sh -s stop .local/share/zookeepr 0 +script',
+                      'wsl.exe -d Ubuntu --exec /bin/sh -s purge .local/share/zookeepr 0 +script')
             Assert-True (-not (Compare-Object $want $log -SyncWindow 0)) "purge ran: $($log -join ' | ')"
             Assert-True (-not (Test-Path $sb.Data) -and -not (Test-Path $sb.LocalData)) 'purge left data'
+            Assert-True ((Test-Path (Join-Path $dev 'home\keep')) -and (Test-Path (Join-Path $dev 'state\keep'))) 'purge deleted the dev instance'
             Assert-True (-not (Test-Path $sb.Install) -and -not (Test-Path $sb.Lnk)) 'purge left the install'
+            # An isolated ZOOKEEPR_HOME in the user's environment (what the Start-menu shortcut starts with) is the
+            # installed instance: its own WSL root, .zookeepr-home/<FNV-1a 32 of the normalized path> (D52); the app the
+            # install starts runs in it too.
+            Set-ItemProperty -LiteralPath "$($sb.Reg)\Environment" -Name ZOOKEEPR_HOME -Value 'C:\zk-test\.\Home\'
+            $i = Invoke-Installer @('-Archive', $rel.Zip) -Override $terminal; Assert-True ($i.Code -eq 0) "install failed: $($i.Out)"
+            $app = 'zookeepr-app.exe  ZOOKEEPR_HOME=C:\zk-test\Home\'
+            for ($n = 0; $n -lt 100 -and -not ((Test-Path $sb.Log) -and @(Get-Content $sb.Log) -contains $app); $n++) { Start-Sleep -Milliseconds 100 }
+            Assert-True (@(Get-Content $sb.Log) -contains $app) "the app started as: $(Get-Content $sb.Log -Raw)"
+            Remove-Item $sb.Log
+            $r = Invoke-Installer @('-Uninstall') -Override $terminal; Assert-True ($r.Code -eq 0) "isolated uninstall failed: $($r.Out)"
+            $log = @(Get-Content $sb.Log)
+            $want = @('zookeepr.exe core stop ZOOKEEPR_HOME=C:\zk-test\Home\', 'zookeepr.exe agent hooks remove ZOOKEEPR_HOME=C:\zk-test\Home\',
+                      'wsl.exe -d Ubuntu --exec /bin/sh -s stop .zookeepr-home/3e8afdb5 1 +script',
+                      'wsl.exe -d Debian --exec /bin/sh -s stop .zookeepr-home/3e8afdb5 1 +script')
+            Assert-True (-not (Compare-Object $want $log -SyncWindow 0)) "isolated uninstall ran: $($log -join ' | ')"
+            # Its purge deletes that home, and leaves the default dirs (another instance's) alone.
+            $iso = Join-Path $sb.Root 'iso'
+            Set-ItemProperty -LiteralPath "$($sb.Reg)\Environment" -Name ZOOKEEPR_HOME -Value $iso
+            Prepare
+            New-Item -ItemType Directory (Join-Path $iso 'state') -Force | Out-Null
+            Remove-Item $sb.Log
+            $r = Invoke-Installer @('-Uninstall', '-Purge') -Override $terminal; Assert-True ($r.Code -eq 0) "isolated purge failed: $($r.Out)"
+            Assert-True (-not (Test-Path $iso)) 'the isolated purge left its home'
+            Assert-True ((Test-Path (Join-Path $sb.Data 'config.toml')) -and (Test-Path (Join-Path $sb.LocalData 'workspace.json'))) 'the isolated purge deleted the default data'
+            Assert-True ((Test-Path (Join-Path $dev 'home\keep')) -and (Test-Path (Join-Path $dev 'state\keep'))) 'the isolated purge deleted the dev instance'
+            Assert-True (@(Get-Content $sb.Log) -match '^wsl\.exe -d Ubuntu --exec /bin/sh -s purge \.zookeepr-home/[0-9a-f]{8} 1 \+script$') "isolated purge in WSL: $(Get-Content $sb.Log -Raw)"
             $r = Invoke-Installer @('-Purge'); Assert-True ($r.Code -ne 0) '-Purge without -Uninstall was accepted'
         }
     }
@@ -548,6 +585,15 @@ Add-Type -TypeDefinition ([regex]::Match((Get-Content -Raw '$($ctx.Installer)'),
             Assert-True ($r.Code -eq 0) "quiet uninstall failed: $($r.Out)"
             Assert-True (-not (Test-Path $sb.Install) -and -not (Test-Path $sb.Lnk) -and -not (Test-Path $sb.Uninstall)) 'the quiet uninstall left something'
             Assert-True ($r.Out -match 'kept your data') 'the quiet uninstall purged'
+            # A zip of an older release bundles an install.ps1 without -Quiet and without the entry: the entry runs this
+            # script instead, which knows both.
+            $old = Join-Path $sb.Root 'old-install.ps1'
+            Set-Content $old "[CmdletBinding()]`nparam([string]`$InstallDir, [string]`$StartMenuDir, [switch]`$Uninstall)`n'old install.ps1'" -Encoding ASCII
+            $older = New-Release (Join-Path $sb.Root 'older') 'v0' -Script $old
+            $r = Invoke-Installer @('-Archive', $older.Zip, '-NoLaunch'); Assert-True ($r.Code -eq 0) "older install failed: $($r.Out)"
+            Assert-True ((Get-Content -Raw $copy) -ceq (Get-Content -Raw $ctx.Installer)) 'the entry runs the older release''s install.ps1'
+            $r = Invoke-Installer @('-Uninstall', '-Quiet', '-InstallDir', $sb.Install, '-StartMenuDir', $menu) $copy
+            Assert-True ($r.Code -eq 0 -and -not (Test-Path $sb.Install) -and -not (Test-Path $sb.Uninstall)) "the older release's quiet uninstall: $($r.Out)"
         }
     }
 
@@ -569,6 +615,7 @@ Add-Type -TypeDefinition ([regex]::Match((Get-Content -Raw '$($ctx.Installer)'),
             $r = Invoke-Installer -Command $piped -Override @{ ZOOKEEPR_RELEASE_URL = $rel.Dir }
             Assert-True ($r.Code -eq 0 -and $r.Out -match 'SHA256 ok: zookeepr-0\.0\.1-windows-x86_64\.zip') "latest: $($r.Out)"
             Assert-True ((Test-Path (Join-Path $sb.Install 'install.ps1')) -and (Get-ItemProperty -LiteralPath $sb.Uninstall).DisplayVersion -ceq '0.0.1') 'latest not installed'
+            Assert-True ((Get-Content -Raw (Join-Path $sb.Install 'install.ps1')) -ceq (Get-Content -Raw $ctx.Installer)) 'the installed uninstaller is not the piped script'
             # ZOOKEEPR_VERSION picks the release; one that is not there is refused and changes nothing.
             $r = Invoke-Installer -Command $piped -Override @{ ZOOKEEPR_RELEASE_URL = $rel.Dir; ZOOKEEPR_VERSION = 'v0.0.1' }
             Assert-True ($r.Code -eq 0) "ZOOKEEPR_VERSION install: $($r.Out)"

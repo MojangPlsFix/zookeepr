@@ -873,6 +873,34 @@ Accepted defaults:
   (its core logs each accepted connection at debug, `zookeepr::ipc::conn`). CI runs it from the test bundles on Linux
   and native Windows.
 
+## Agent decisions (2026-12-21): installer review
+
+- **The Windows uninstall targets the installed instance** (agent; amends User decisions 2026-12-20, AC-PKG-13, 29):
+  the instance is what the installed Start-menu shortcut and login entry start: `ZOOKEEPR_HOME`,
+  `ZOOKEEPR_STATE_DIR`, `ZOOKEEPR_ALLOW_REAL_HOME` and `ZOOKEEPR_ALLOW_NETWORK` from the user's environment in the
+  registry (else the machine's), a relative path against the install dir, never `install.ps1`'s own process
+  environment, which in a zookeepr terminal names that terminal's (a dev build's) instance. The native `core stop`,
+  the hook removal, the WSL root (the WSL script also unsets what `WSLENV` may carry in), the app the install starts
+  and `-Purge` all use it. `-Purge` of an isolated instance deletes its `ZOOKEEPR_HOME` and leaves
+  `%APPDATA%\zookeepr` and `%LOCALAPPDATA%\zookeepr` (another instance's) alone; otherwise it deletes those and a
+  `ZOOKEEPR_STATE_DIR` of the instance's own. Read at uninstall, not recorded at install, so a home set after
+  installing is the one uninstalled, as it is the one the shortcut runs.
+- **`install.sh --uninstall --purge --force` finishes detached** (agent; amends Agent decisions 2026-12-20,
+  dogfooding): in a terminal of the install, stopping its core hangs that terminal up (SIGHUP, the kill grace's
+  SIGKILL, and with systemd the end of the PTY holder's unit and its control group). After removing the links,
+  the core stop and the removal run as one worker with `SIGHUP` ignored from before the fork: a transient
+  `systemd-run --user` unit where `$XDG_RUNTIME_DIR/systemd/private` exists (the cores' own test), else `setsid`;
+  its output goes to `$TMPDIR/zookeepr-uninstall.XXXXXX`, which the installer names before the terminal ends.
+- **The Installed apps entry runs the installing script** (agent; amends User decisions 2026-12-20, AC-PKG-27): the
+  install writes its own text (the file, the `irm | iex` input or the scriptblock's) as `install.ps1` in the install
+  dir, replacing the zip's copy, so an older zip (`-Version`, `-Archive`) never registers an uninstaller without
+  `-Quiet` or the entry removal.
+- **The one-line installs run the script before any check** (accepted risk; User decisions 2026-12-20, D55):
+  `irm | iex` and `curl | bash` execute the installer as downloaded; it verifies the archive against `SHA256SUMS`,
+  but nothing verifies the script itself. README documents a download, compare and run alternative; it guards
+  against a damaged or swapped download, not a compromised release, since `SHA256SUMS` comes from the same release.
+  A trusted digest or signature waits for signing (D55).
+
 ## Scope review (user, 2026-12-14)
 
 The user reviewed every feature the planners added (`docs/research/_scope-audit.md`).

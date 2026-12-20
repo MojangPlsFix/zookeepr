@@ -6,6 +6,7 @@
 #   Debian/Ubuntu: sudo apt install xvfb ffmpeg gifsicle xdotool webp mesa-vulkan-drivers
 #
 #   ci/site-assets.sh [shots|demo|fonts|all]     (default: all)
+#   ci/site-assets.sh repos                      the demo's git repos only, in $HOME/src (ci/tests/site_assets_repos.sh)
 #
 # shots  UI harness scenes (docs/ui/FIXTURES.md data) rendered at 2x by `just ui-shots`, copied to docs/assets/
 #        (PNG, for the README) and site/assets/ (WebP), plus crops of them for the feature list.
@@ -94,6 +95,23 @@ fonts() {
 # ---------------------------------------------------------------------------------------------------------------
 # demo
 # ---------------------------------------------------------------------------------------------------------------
+# The demo's repos under $HOME/src. Git, here and in the demo's shells, reads and writes the throwaway home's config,
+# never the one an inherited GIT_CONFIG_GLOBAL names (the developer's).
+demo_repos() {
+    unset GIT_CONFIG_GLOBAL
+    export GIT_AUTHOR_NAME="Ada Brandt" GIT_AUTHOR_EMAIL=ada@example.com
+    export GIT_COMMITTER_NAME="Ada Brandt" GIT_COMMITTER_EMAIL=ada@example.com
+    repo() { # repo <name> <commit subjects…>
+        local r=$HOME/src/$1 s
+        shift
+        mkdir -p "$r/src" && git -C "$r" init -q --initial-branch=main
+        echo "# ${r##*/}" >"$r/README.md"
+        for s in "$@"; do echo "// $s" >>"$r/src/main.rs"; git -C "$r" add -A; git -C "$r" commit -qm "$s"; done
+    }
+    repo zookeepr "Initial commit" "Add the PTY holder" "Resume agents after a reboot"
+    repo ledgerline "Initial commit" "Invoice list" "PDF export"
+}
+
 demo() {
     need Xvfb ffmpeg gifsicle xdotool cwebp python3
     cargo build --locked -p zookeepr -p zookeepr-app
@@ -136,22 +154,12 @@ demo() {
     printf 'export PATH="%s/bin:$PATH"\n' "$d" >"$d/home/.zshenv"
     printf "PROMPT='%%F{8}%%~%%f %%# '\nunset RPROMPT\n" >"$d/home/.zshrc"
     export HOME=$d/home ZOOKEEPR_HOME=$d/zk XDG_RUNTIME_DIR=$d/run DISPLAY=:$n GPUI_X11_SCALE_FACTOR=2 SHELL=/bin/bash
-    export PATH="$d/bin:$PATH" GIT_AUTHOR_NAME="Ada Brandt" GIT_AUTHOR_EMAIL=ada@example.com
-    export GIT_COMMITTER_NAME="Ada Brandt" GIT_COMMITTER_EMAIL=ada@example.com
+    export PATH="$d/bin:$PATH"
     unset WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS
     local icd
     icd=$(ls /usr/share/vulkan/icd.d/lvp_icd.*.json 2>/dev/null | head -n1)
     [[ -n $icd ]] && export VK_DRIVER_FILES=$icd
-    git config --global init.defaultBranch main
-    repo() { # repo <name> <commit subjects…>
-        local r=$HOME/src/$1 s
-        shift
-        mkdir -p "$r/src" && git -C "$r" init -q
-        echo "# ${r##*/}" >"$r/README.md"
-        for s in "$@"; do echo "// $s" >>"$r/src/main.rs"; git -C "$r" add -A; git -C "$r" commit -qm "$s"; done
-    }
-    repo zookeepr "Initial commit" "Add the PTY holder" "Resume agents after a reboot"
-    repo ledgerline "Initial commit" "Invoice list" "PDF export"
+    demo_repos
     mkdir -p "$HOME/dotfiles" && echo "set -o vi" >"$HOME/dotfiles/bashrc"
 
     zk() { "$bin/zookeepr" "$@" >/dev/null; }
@@ -255,5 +263,6 @@ case $what in
     demo) demo ;;
     fonts) fonts ;;
     all) fonts; shots; demo ;;
-    *) echo "usage: ci/site-assets.sh [shots|demo|fonts|all]" >&2; exit 2 ;;
+    repos) demo_repos ;;
+    *) echo "usage: ci/site-assets.sh [shots|demo|fonts|all|repos]" >&2; exit 2 ;;
 esac
