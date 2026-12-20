@@ -245,6 +245,34 @@ fn harness_and_status_of_a_session() {
     assert_eq!(by("t_plan").attention_tooltip(), "Open ui-mockups · Claude Code");
 }
 
+/// AC-AGENT-48 (panel): a shell tab whose agent is gone keeps a status record the daemon emptied (no word, `app`
+/// or `msg`); it lists as the shell it is, aged by its last activity. Any one reported field keeps it an agent.
+#[test]
+fn a_shell_whose_agent_is_gone_lists_as_a_shell() {
+    let gone = |edit: fn(&mut zookeepr_proto::model::AgentStatus)| {
+        let mut info = tab(UB, "t_gone", "/src/herdr-app", "zsh", None, Some(("idle", 3, "")));
+        info.last_active_ms = Some(NOW - MIN);
+        let status = &mut info.status.as_mut().unwrap().status;
+        (status.word, status.msg, status.seq) = (None, None, 9);
+        edit(status);
+        let lists = Env {
+            terminals: vec![info],
+            ..ubuntu()
+        };
+        sessions(&[lists.lists()]).remove(0)
+    };
+    let shell = gone(|_| {});
+    assert_eq!(
+        (shell.harness, shell.agent, shell.status),
+        (Harness::Shell, false, None)
+    );
+    assert_eq!((shell.since_ms, shell.msg), (Some(NOW - MIN), None));
+    let app = gone(|s| s.app = Some("claude-code".into()));
+    assert_eq!((app.harness, app.agent), (Harness::Claude, true));
+    assert!(gone(|s| s.word = Some(zookeepr_proto::model::Word::Idle)).agent);
+    assert!(gone(|s| s.msg = Some("left".into())).agent);
+}
+
 /// AC-PANEL-23 (lists): messages are sanitized once, for every list.
 #[test]
 fn ac_panel_23_session_messages_are_sanitized() {

@@ -1,8 +1,10 @@
-# Release (ROADMAP M5.B1, M5.B4, M5.B6, M5.X6; PLAN §Release artifacts; D16, D18, D18a, D18b, D55; AC-PKG-01 … 06,
-# AC-BUILD-10, AC-BUILD-16, AC-BUILD-19, AC-BUILD-25).
-# A `v*` tag builds, smoke-tests and publishes `zookeepr-<ver>-linux-x86_64.tar.gz`, `zookeepr-<ver>-windows-x86_64.zip`
-# and `SHA256SUMS` as a GitHub Release whose body is the tag's CHANGELOG.md section; a SemVer pre-release tag
-# (`v0.1.0-alpha.1`) makes a prerelease. `workflow_dispatch` on a branch is a dry run: everything but `publish`
+# Release (ROADMAP M5.B1, M5.B4, M5.B6, M5.B7, M5.X6; PLAN §Release artifacts; D16, D18, D18a, D18b, D55; AC-PKG-01 … 06,
+# AC-PKG-27, AC-PKG-28, AC-BUILD-10, AC-BUILD-16, AC-BUILD-19, AC-BUILD-25).
+# A `v*` tag builds, smoke-tests and publishes `zookeepr-<ver>-linux-x86_64.tar.gz`, `zookeepr-<ver>-windows-x86_64.zip`,
+# `install.ps1`, `install.sh` and `SHA256SUMS` as a GitHub Release whose body is the tag's CHANGELOG.md section, marked
+# latest, so the one-line installs (`irm …/releases/latest/download/install.ps1 | iex`, `curl … | bash`) find it; an
+# alpha is not marked prerelease, since /releases/latest/ never resolves to one (DECISIONS 2026-12-20, revisited at a
+# stable 1.0). `workflow_dispatch` on a branch is a dry run: everything but `publish`
 # (dispatched on a tag, it publishes that tag). Any failed check (versions, manifests, smoke, imports, hashes, test hooks,
 # the two test gates) fails its job, and `publish` needs every job, so no release is created.
 # The gates judge the nightly runs of the tagged commit (ci/release-gate.py; a run is dispatched when there is none and
@@ -11,7 +13,7 @@
 # the 8 shards of mutants-nightly.yml. `e2e-gate`: e2e-linux-full, e2e-windows-full and e2e-wsl (WSL1) are green, and a
 # stable tag's commit has a passing WSL2 record (the note refs/notes/e2e-wsl2 of `just win-e2e-wsl2`); a pre-release
 # without one publishes and its release notes say so (DECISIONS 2026-12-17). The e2e-report.md goes into the release
-# body, not into the assets (AC-PKG-06: three assets). Builds are clean (no Rust cache) with the
+# body, not into the assets (AC-PKG-06: five assets). Builds are clean (no Rust cache) with the
 # real release profile. The archives are built by `just dist` (ci/dist.sh, ci/dist-win.ps1); `just ci-lint` guards
 # this file's shape (rules `release-shape`, `ui-smoke`, ci/ci_lint_release.py).
 name: release
@@ -216,12 +218,37 @@ jobs:
           for exe in zookeepr zookeepr-app; do
             got=$("$dir/$exe.exe" --version | tr -d '\r')
             echo "$got"
-            [[ $got == "$exe $VERSION" ]]
+            # The CLI prints its build, `<ver>+<hash8>` of its bytes (AC-CLI-15, M5.D1); the app its version.
+            build=''; [[ $exe == zookeepr ]] && build='\+[0-9a-f]{8}'
+            [[ $got =~ ^"$exe $VERSION"$build$ ]]
           done
       - name: ui-smoke
         run: unpacked/"zookeepr-$VERSION-windows-x86_64"/zookeepr-app.exe --smoke
       - name: no-test-hooks
         run: just no-test-hooks "unpacked/zookeepr-$VERSION-windows-x86_64/zookeepr.exe" "unpacked/zookeepr-$VERSION-windows-x86_64/zookeepr-app.exe"
+      # AC-PKG-27, AC-PKG-28: the one-line install (`irm …/install.ps1 | iex`) in Windows PowerShell, fetching the zip
+      # just built (ZOOKEEPR_RELEASE_URL), then the quiet uninstall its Installed apps entry runs; it also stops the app
+      # the install started, with its core.
+      - name: one-line-install
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:ZOOKEEPR_RELEASE_URL = (Resolve-Path target/dist).Path
+          Get-Content -Raw dist/install.ps1 | Invoke-Expression
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\zookeepr'
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\zookeepr'
+          $lnk = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\zookeepr.lnk'
+          $entry = Get-ItemProperty -LiteralPath $key
+          if ($entry.DisplayVersion -ne $env:VERSION -or $entry.InstallLocation -ne $dir) { throw "Installed apps entry: $($entry | Out-String)" }
+          $got = (& (Join-Path $dir 'zookeepr.exe') --version | Out-String).Trim()
+          if ($got -cnotmatch ('^' + [regex]::Escape("zookeepr $env:VERSION") + '\+[0-9a-f]{8}$')) { throw "installed zookeepr --version printed '$got'" }
+          $p = Start-Process cmd.exe -ArgumentList '/d', '/c', "`"$($entry.QuietUninstallString)`"" -NoNewWindow -PassThru
+          $null = $p.Handle
+          $p.WaitForExit()
+          if ($p.ExitCode -ne 0) { throw "the quiet uninstall exited $($p.ExitCode)" }
+          foreach ($gone in $dir, $key, $lnk) { if (Test-Path -LiteralPath $gone) { throw "$gone is still there" } }
+          if (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name zookeepr -ErrorAction SilentlyContinue) { throw 'the Run value is still there' }
+          if (Get-Process zookeepr-app -ErrorAction SilentlyContinue) { throw 'zookeepr-app still runs' }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-windows
@@ -305,7 +332,8 @@ jobs:
           retention-days: 90
           if-no-files-found: ignore
 
-  # Tags only. The single job with write access; GITHUB_TOKEN is the only secret (unsigned, D55).
+  # Tags only. The single job with write access; GITHUB_TOKEN is the only secret (unsigned, D55). The installers come
+  # from the tagged checkout, the same files the archives carry.
   publish:
     needs: [version, linux, smoke-linux, windows, e2e-gate, mutation-gate]
     if: github.ref_type == 'tag'
@@ -315,7 +343,6 @@ jobs:
       contents: write
     env:
       VERSION: ${{ needs.version.outputs.version }}
-      PRERELEASE: ${{ needs.version.outputs.prerelease }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -326,7 +353,7 @@ jobs:
         with:
           name: release-windows
           path: assets
-      # Outside assets/: the release has exactly three assets; the report goes into the body (AC-PKG-06).
+      # Outside assets/: the release has exactly five assets; the report goes into the body (AC-PKG-06).
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: e2e-gate
@@ -334,17 +361,19 @@ jobs:
       - name: sha256sums
         run: |
           set -euo pipefail
+          cp dist/install.ps1 dist/install.sh assets/
           cd assets
-          sha256sum -- "zookeepr-$VERSION-linux-x86_64.tar.gz" "zookeepr-$VERSION-windows-x86_64.zip" >SHA256SUMS
+          sha256sum -- "zookeepr-$VERSION-linux-x86_64.tar.gz" "zookeepr-$VERSION-windows-x86_64.zip" install.ps1 install.sh >SHA256SUMS
           cat SHA256SUMS
       - name: sha256sums-verify
         run: |
           set -euo pipefail
           cd assets
-          # Exactly the three release assets, one SHA256SUMS line per archive (AC-PKG-05).
-          want=$(printf '%s\n' SHA256SUMS "zookeepr-$VERSION-linux-x86_64.tar.gz" "zookeepr-$VERSION-windows-x86_64.zip" | LC_ALL=C sort)
+          # Exactly the five release assets, one SHA256SUMS line per other asset (AC-PKG-05).
+          want=$(printf '%s\n' SHA256SUMS "zookeepr-$VERSION-linux-x86_64.tar.gz" "zookeepr-$VERSION-windows-x86_64.zip" \
+            install.ps1 install.sh | LC_ALL=C sort)
           [[ $(find . -mindepth 1 -maxdepth 1 -printf '%P\n' | LC_ALL=C sort) == "$want" ]]
-          [[ $(wc -l <SHA256SUMS) -eq 2 ]]
+          [[ $(wc -l <SHA256SUMS) -eq 4 ]]
           sha256sum -c SHA256SUMS
       - name: release
         env:
@@ -359,7 +388,7 @@ jobs:
           chars=$(wc -m <notes.md)
           echo "release notes: $chars characters"
           [[ $chars -le 124000 ]]
-          args=(--verify-tag --title "zookeepr $VERSION" --notes-file notes.md)
-          if [[ $PRERELEASE == true ]]; then args+=(--prerelease); fi
-          gh release create "$TAG" "${args[@]}" assets/SHA256SUMS \
-            "assets/zookeepr-$VERSION-linux-x86_64.tar.gz" "assets/zookeepr-$VERSION-windows-x86_64.zip"
+          # Marked latest, never a prerelease: /releases/latest/download/ is the one-line installs' URL (DECISIONS 2026-12-20).
+          gh release create "$TAG" --verify-tag --latest --title "zookeepr $VERSION" --notes-file notes.md assets/SHA256SUMS \
+            "assets/zookeepr-$VERSION-linux-x86_64.tar.gz" "assets/zookeepr-$VERSION-windows-x86_64.zip" \
+            assets/install.ps1 assets/install.sh

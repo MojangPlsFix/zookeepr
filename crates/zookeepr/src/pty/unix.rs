@@ -376,6 +376,21 @@ fn sys_session_leader(command: &mut Command) {
     }
 }
 
+/// Makes the child a session leader with no controlling terminal, so its process group is its pid and nothing it
+/// starts can open the daemon's terminal (`/dev/tty`): an interactive shell would otherwise stop on `SIGTTIN` taking
+/// it over (the daemon's runner, [`crate::exec`]).
+pub fn sys_new_session(command: &mut Command) {
+    // SAFETY: the closure runs in the forked child between `fork` and `exec`, where only async-signal-safe work is
+    // allowed. It makes one raw syscall (`setsid`), allocates nothing, takes no lock and touches no memory shared
+    // with the parent; an `Errno` converts to an `io::Error` without allocating.
+    unsafe {
+        command.pre_exec(|| {
+            rustix::process::setsid()?;
+            Ok(())
+        });
+    }
+}
+
 /// The reader thread.
 fn read(shared: Arc<Shared>, mut output: impl FnMut(&[u8])) {
     let mut done = ReaderDone { shared, eof: false };

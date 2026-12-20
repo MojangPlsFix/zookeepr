@@ -310,6 +310,38 @@ pub fn notice(installed: &[Harness]) -> Option<(String, String)> {
     ))
 }
 
+/// `zookeepr agent hooks remove`: what the installers' uninstall runs in each environment (D55, User decisions
+/// 2026-12-20) to take our hooks out as `harness_hooks = false` would. Hidden, like `report-session`.
+pub const REMOVE_ARGV: [&str; 3] = ["agent", "hooks", "remove"];
+
+/// What `zookeepr agent hooks remove` prints for `done` (the result of a removing [`sys::sync`]), and its exit
+/// code: 1 when a harness's file could not be changed, else 0.
+pub fn removal_report(done: &[(Harness, sys::Done)]) -> (String, i32) {
+    let mut out = String::new();
+    let mut code = 0;
+    for (harness, done) in done {
+        match done {
+            sys::Done::Removed => out.push_str(&format!("removed the {} session hook\n", display(*harness))),
+            sys::Done::Failed => {
+                code = 1;
+                out.push_str(&format!(
+                    "could not change the {} config; its zookeepr session hook is still there\n",
+                    display(*harness)
+                ));
+            }
+            sys::Done::Shared => out.push_str(&format!(
+                "left the {} session hook: another zookeepr instance still keeps it\n",
+                display(*harness)
+            )),
+            sys::Done::Installed | sys::Done::Kept | sys::Done::Absent => {}
+        }
+    }
+    if out.is_empty() {
+        out.push_str("no session hooks to remove\n");
+    }
+    (out, code)
+}
+
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;

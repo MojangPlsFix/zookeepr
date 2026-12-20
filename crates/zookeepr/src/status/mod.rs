@@ -7,6 +7,8 @@
 //!   `error`, or `idle` after a turn from a harness that never reports `done`. From a harness that does, that is
 //!   an interruption and shows idle.
 //! - Working and blocked end on exit or OSC 133 A; a result stays until it is seen (`seen_gen = completion_gen`).
+//! - A shell tab's agent that is gone leaves no status behind ([`forget_agent`]), nor does a program lost with the
+//!   terminal that a fresh one replaced ([`lost`]) (Agent decisions 2026-12-20). The counters never go back.
 
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::{AgentStatus, BlockKind, Completion, Reason, Shown, StatusView, Word};
@@ -131,6 +133,51 @@ fn end_turn(status: &mut AgentStatus, reason: Reason, now_ms: u64) -> bool {
     status.seq += 1;
     status.since_ms = now_ms;
     true
+}
+
+/// Whether a shell tab's agent is gone: its prompt returned (`prompt`, OSC 133 A), or the tab runs no harness
+/// (`runs_harness` false) while its status names one from the table (`names_harness`): an unseen result kept past
+/// the prompt's return, then seen, or a shell adopted without the hand-typed agent's session.
+pub fn agent_gone(prompt: bool, runs_harness: bool, names_harness: bool) -> bool {
+    prompt || (!runs_harness && names_harness)
+}
+
+/// A shell tab's agent is gone ([`agent_gone`]): the status it reported leaves the tab at `now_ms` (no word, app
+/// or msg; `last_reason="cleared"`), so its icon and the Agents panel drop it. A turn that still runs, or a result
+/// not yet seen (D39), stays. Returns whether `status` changed.
+pub fn forget_agent(status: &mut AgentStatus, now_ms: u64) -> bool {
+    if matches!(status.word, Some(Word::Working | Word::Blocked)) || unseen(status) || !reported(status) {
+        return false;
+    }
+    clear(status, now_ms);
+    true
+}
+
+/// A terminal comes back after a loss as a fresh program at `now_ms`: what the lost one reported goes, an unseen
+/// result too (its screen went with it), so the new program starts with no status. Returns whether `status`
+/// changed.
+pub fn lost(status: &mut AgentStatus, now_ms: u64) -> bool {
+    if !unseen(status) && !reported(status) {
+        return false;
+    }
+    status.seen_gen = status.completion_gen;
+    clear(status, now_ms);
+    true
+}
+
+/// Whether `status` still holds anything a program reported (a block kind comes only with `blocked`).
+fn reported(status: &AgentStatus) -> bool {
+    status.word.is_some() || status.app.is_some() || status.msg.is_some()
+}
+
+fn clear(status: &mut AgentStatus, now_ms: u64) {
+    status.word = None;
+    status.kind = None;
+    status.app = None;
+    status.msg = None;
+    status.last_reason = Some(Reason::Cleared);
+    status.seq += 1;
+    status.since_ms = now_ms;
 }
 
 /// Whether the latest result is unseen.

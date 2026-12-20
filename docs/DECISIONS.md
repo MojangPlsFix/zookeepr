@@ -82,7 +82,7 @@ Tags: **[user]** means the user decided it explicitly. **[default]** means a rec
 
 | # | Decision |
 |---|---|
-| D38 | Status comes from **OSC 7501 (Program Status Protocol) only**, parsed by libghostty-vt in the daemon, with the `OSC 7501;?` probe answered. No hooks are installed in v1 for status (**[user, 2026-12-19]** session hooks that only report a hand-typed agent's session for resume are installed; see User decisions 2026-12-19). Lifecycle follows the spec: working and blocked are cleared on process exit or OSC 133 A; done and error stay until seen. An omp-specific OSC 133 deviation is allowed only if M3 testing proves it necessary. Only root records are shown; child `id` records are ignored. The sanitized `msg` is kept for tooltips and attention rows. The daemon tracks a **completion generation**, which advances only on an actual result (`done`, `error`, or `idle` after `working` from harnesses that never report done). It does not advance on `working → blocked`. `agent wait --until turn-end` waits on that generation and returns the reason (`done`, `error`, `interrupted`, `blocked`, `exited`). |
+| D38 | Status comes from **OSC 7501 (Program Status Protocol) only**, parsed by libghostty-vt in the daemon, with the `OSC 7501;?` probe answered. No hooks are installed in v1 for status (**[user, 2026-12-19]** session hooks that only report a hand-typed agent's session for resume are installed; see User decisions 2026-12-19). Lifecycle follows the spec: working and blocked are cleared on process exit or OSC 133 A; done and error stay until seen (**[agent, 2026-12-20]** a shell tab's agent that ended, and a program lost with its terminal, take the rest of their status along; see Agent decisions 2026-12-20). An omp-specific OSC 133 deviation is allowed only if M3 testing proves it necessary. Only root records are shown; child `id` records are ignored. The sanitized `msg` is kept for tooltips and attention rows. The daemon tracks a **completion generation**, which advances only on an actual result (`done`, `error`, or `idle` after `working` from harnesses that never report done). It does not advance on `working → blocked`. `agent wait --until turn-end` waits on that generation and returns the reason (`done`, `error`, `interrupted`, `blocked`, `exited`). |
 | D39 | Display states are working, blocked (blocked, or error not yet seen), done (unseen), and idle. An interrupted run (`working → idle`) shows idle, never done. Seen `done` and `error` become idle. "Seen" is stored in the daemon. There is no "Clear status" action. |
 | D40 | Agents run as the PTY's direct program, through a login-shell wrapper on Unix/WSL so PATH and env match. On Windows, zookeepr resolves the real `.exe` (or the node entry point) instead of a `.cmd` shim. If only a shim exists and the prompt exceeds cmd.exe limits or can't be encoded, the spawn fails with `prompt_too_long` / `prompt_unencodable`. zookeepr generates session IDs: `claude --session-id <uuid>` / `--resume <uuid>`, and `pi`/`omp --session-id <id>` (open-or-create). For Codex, the thread id is taken from Codex's own per-pane OSC 7577 saved-chat registration where the installed version emits it (openai/codex#66383; verify in M3). Only the validated UUID is extracted; reported argv and cwd are never executed. Otherwise it resumes with `codex resume --last` in that worktree, labelled ambiguous, and two panes are never bound to the same guessed id. Codex gets `--no-daemon` if supported. The initial prompt is passed as argv, never typed into a terminal that may not be ready. |
 | D41 | **Auto-resume** happens on daemon start for terminals that were lost (reboot, a PTY holder that died; since 2026-12-19 a core crash, restart or upgrade keeps them running, see "PTY holder now"), never for ones that exited normally. Shells come back as a login shell in their last cwd. Agents come back with the harness resume argv and the stored id. **[user, 2026-12-18]** A shell whose foreground program was a harness agent the user typed, with a known session id, comes back as a login shell in its last cwd that then runs that harness's resume argv (`claude --resume <id>`); quitting the agent returns to the shell. **[user, 2026-12-19]** The session comes from the harness's own session hook or extension, installed automatically for Claude Code, Codex, omp and Pi; the resumed shell runs the agent from a private launch file, never a typed line (User decisions 2026-12-19). An agent that had exited before the loss is not resumed; see User decisions (2026-12-18). Other commands come back as a fresh shell and are never re-run. Shells start first, then agents 2 at a time. Backoff retries only spawn failures and unsuccessful early resume exits. A clean exit, an explicit close or a user stop ends retries at any elapsed time. **Safe mode**: 3 unclean starts within 5 min means nothing auto-resumes. The resume argv comes only from the built-in harness table. **[user: auto-resume]** |
@@ -119,7 +119,7 @@ Tags: **[user]** means the user decided it explicitly. **[default]** means a rec
 
 | # | Decision |
 |---|---|
-| D55 | v1 ships unsigned. Windows: a portable zip (`zookeepr-app.exe`, `zookeepr.exe`, `ghostty-vt.dll` (beside both exes; no VC++ redistributable needed), `conpty.dll` + `OpenConsole.exe`, `linux/zookeepr` static musl, `icons\` (app ICO, tray icons, `zookeepr-toast.png`), notices) plus `install.ps1`. Linux: a tarball plus `install.sh` and a `.desktop` file. winget, scoop, AppImage, .deb and signing come later. `zookeepr` goes on PATH only inside managed terminals unless the user asks for global install. |
+| D55 | v1 ships unsigned; the one-line installs, the Installed apps entry and the uninstall's cleanup are User decisions (2026-12-20). Windows: a portable zip (`zookeepr-app.exe`, `zookeepr.exe`, `ghostty-vt.dll` (beside both exes; no VC++ redistributable needed), `conpty.dll` + `OpenConsole.exe`, `linux/zookeepr` static musl, `icons\` (app ICO, tray icons, `zookeepr-toast.png`), notices) plus `install.ps1`. Linux: a tarball plus `install.sh` and a `.desktop` file. winget, scoop, AppImage, .deb and signing come later. `zookeepr` goes on PATH only inside managed terminals unless the user asks for global install. |
 
 ## Deferred past v1 (scope discipline)
 
@@ -522,6 +522,39 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
   Herdr TUI keeps it experimental). Codex panes adopted after a restart keep their recorded session id but get no new
   OSC 7577 registrations until they are relaunched (the token lives in the program's environment, set at spawn).
 
+## User decisions (2026-12-20)
+
+- **One-line install, Herdr style; Installed apps entry; purge prompt** **[user]** (amends D55; a per-user Inno
+  Setup `setup.exe` was considered and dropped for less new code and no new tool): Windows installs with
+  `irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1 | iex`. Piped (no script folder),
+  `install.ps1` downloads the release's `SHA256SUMS` and zip itself (the latest release, whose `SHA256SUMS` names the
+  zip, or `$env:ZOOKEEPR_VERSION`; `& ([scriptblock]::Create((irm …))) -Version <v>` takes parameters;
+  `$env:ZOOKEEPR_RELEASE_URL` points elsewhere, for tests and CI), verifies the hash and installs as before; it runs
+  in a scope of its own, so the caller's session keeps its preferences. Nothing PowerShell fetches carries a Mark of
+  the Web, so there is no SmartScreen prompt; run from an extracted zip it works as before. Linux gets the same with
+  `curl -fsSL …/releases/latest/download/install.sh | bash`. `install.ps1` and `install.sh` are release assets listed
+  in `SHA256SUMS` (AC-PKG-06: five assets). The install registers HKCU
+  `Software\Microsoft\Windows\CurrentVersion\Uninstall\zookeepr` (DisplayName, DisplayVersion, Publisher,
+  InstallLocation, DisplayIcon, EstimatedSize, NoModify, NoRepair, and UninstallString / QuietUninstallString running
+  the installed copy of `install.ps1 -Uninstall`, `-Quiet` for the quiet one), so zookeepr shows under "Installed
+  apps". Uninstall (the entry or `install.ps1 -Uninstall`): stops `zookeepr-app.exe` from the install dir (asking
+  first when someone can answer; an install still refuses while it runs, AC-PKG-11), runs `zookeepr core stop`
+  (cores and PTY holders) and `zookeepr agent hooks remove` natively, and in each WSL distro whose instance root
+  (`~/.local/share/zookeepr`, or `~/.zookeepr-home/<hash8>` for an isolated `ZOOKEEPR_HOME`, D52, D54) holds a
+  deployed `bin/zookeepr`, the same two through `wsl.exe -d <distro> --exec /bin/sh` (best effort, bounded); then
+  removes the install dir, the Start-menu shortcut, the Installed apps entry, the PATH entry, the HKCU Run value and
+  the toast registration. Then it asks **"Also delete settings and history? [y/N]"** (No by default; the quiet
+  uninstall and runs without a console never ask and keep the data unless `-Purge`): Yes deletes
+  `%APPDATA%\zookeepr`, `%LOCALAPPDATA%\zookeepr` and, in those distros, the isolated root or the core dir, state and
+  config dirs of the real one. `zookeepr agent hooks remove` (hidden, like `report-session`) removes the instance's
+  hooks from the dirs its `core serve` keeps them in, as `harness_hooks = false` does (D41, User decisions
+  2026-12-19); a running core with the setting on would put them back, hence the order. Signing stays deferred
+  (D55). AC-PKG-05, 06, 11, 13, 24, 27, 28.
+- **Releases are marked latest, not prerelease** (Main, accepted default): GitHub's `/releases/latest/` never resolves
+  to a prerelease, so every tag, alphas included, publishes with `gh release create --latest`; the version's `-`
+  suffix still makes it a pre-release for the e2e gate's WSL2 waiver (2026-12-17). Revisited once a stable 1.0 exists:
+  alphas and betas then go back to prerelease, and the one-line installs keep pointing at the newest stable.
+
 ## Agent decisions (2026-12-18)
 - **`Ctrl+V` without text on the clipboard goes to the program** **[Main, 2026-12-18]** (accepted default; user
   report: a screenshot pasted into Claude Code in a WSL tab sent nothing; amends the user decision "Ctrl+V pastes in
@@ -698,6 +731,60 @@ From the wave20 review council; they refine the user decisions "Harness session 
   whose test process is (a test killed before its cleanup), gets 3 s to end on its own; then it is listed, killed
   and the run fails. Holders left by older runs are listed as a warning only.
 
+## Agent decisions (2026-12-20): harness lookup environment
+
+- **The login probe reads the interactive startup files** (agent; amends D40's lookup environment and M1.W6's
+  login-shell PATH, adds AC-AGENT-47; from a WSL bug: Fedora with zsh, `claude`, `codex` and `omp` installed in
+  `~/.local/bin` and `~/.bun/bin`, which `~/.zshrc` adds to `PATH`, and the new-tab chooser offered only Shell). The
+  probe ran `<shell> -l -c`, and a non-interactive login zsh never reads `.zshrc` (nor bash a `.bashrc` behind the
+  usual "not interactive: return" guard), so the lookup found no harness and the chooser hid them all, while a
+  terminal, being interactive, found them. The probe now runs bash, zsh and fish as the launch wrapper starts them:
+  interactive and login, `<shell> -i -l -c <script>`, with stdin `/dev/null`, `ZOOKEEPR_RESOLVING_ENVIRONMENT=1` (an
+  rc can skip what only a person's terminal needs, like VS Code's `VSCODE_RESOLVING_ENVIRONMENT`) and the PATH read
+  between markers, so rc output is ignored; each run is killed after 10 s. When it times out or prints no marker (an
+  rc that hangs or `exec`s a multiplexer), one plain `-l -c` run answers; other shells get only that run. Every
+  child of the daemon's runner now leads a session of its own: an interactive shell that can reach a controlling
+  terminal stops on taking it over, so the probe has none (VS Code and Orca start theirs detached too). The login
+  PATH also becomes the terminals' starting PATH (D22), as before. Research: VS Code resolves the environment with
+  `-i -l -c`, a marker and a 10 s timeout; Orca probes `-ilc` (bash, zsh in WSL), detached, stdin ignored, with
+  markers; Herdr checks installed agents with `-lic` on macOS and WSL.
+- **Harness install folders after the login PATH** (agent; amends D40, AC-AGENT-47): a non-isolated instance's Unix
+  lookup also searches `~/.local/bin` (Claude Code's and Codex's installers), `~/.bun/bin` (omp and pi through bun),
+  `~/.npm-global/bin` and nvm's `~/.nvm/versions/node/*/bin` (newest version first) after the login `PATH`, so a
+  harness is still found when its startup file cannot be probed. They come last, so the user's own `PATH` order
+  wins; an isolated instance adds none (its fence keeps the home out anyway, D52). As Orca's lookup does (its WSL
+  agent detection appends these folders behind the login PATH); VS Code and Herdr add none. **Not done**: nvm's
+  default alias is not resolved (any installed version may answer, newest first), and Windows keeps its registry
+  PATH lookup unchanged.
+
+## Agent decisions (2026-12-20): status of an agent that is gone
+
+- **A shell tab's agent takes its status along when it ends** (accepted default, agent; amends D38's lifecycle
+  for shell tabs, which only cleared working and blocked; adds AC-AGENT-48; after the user saw Claude and omp
+  listed as idle "2d" agents in tabs that were plain shells). A hand-typed agent ends when its shell's prompt
+  returns (OSC 133 A), the same moment that already ended its harness on the record and its `typed_agent`: in a
+  shell tab, everything it reported then goes (`word`, `kind`, `app` and `msg`; `last_reason="cleared"`,
+  `since_ms` now; `seq`, `completion_gen` and `seen_gen` never go back, so `agent wait` and status ordering hold),
+  and the tab's icon and the Agents panel show the shell. A result not yet seen stays (D39: done and error stay
+  until seen); once it is seen, a shell tab that no longer runs the harness its status names drops it the same
+  way. Agent terminals (`agent spawn`, commands) keep D38 unchanged: their idle and seen records stay. Without
+  prompt marks (shell integration off, an unknown shell) the end is not seen, as for `typed_agent`: no process
+  inspection is added (D38). The app treats a status record with no word, `app` or `msg` as none: such a tab
+  lists as a shell, aged by its last activity.
+- **A terminal that comes back as a fresh program starts with no status** (accepted default, agent; amends D41;
+  adds AC-RESUME-30): a shell resumed after a loss, plain or running its hand-typed agent's resume launch, and a
+  command resumed as a shell, start with the status cleared as above; the relaunched harness reports again. An
+  unseen result is dropped too (marked seen): D39 keeps a result until the user can look at it, and after a loss
+  its program and screen are gone, so there is nothing left to see. A resumed agent terminal (`claude --resume`)
+  keeps its status as before, and an adopted terminal (PTY holder) keeps its program and so its status.
+- **Records left by older cores clear at the next core start** (accepted default, agent): a shell the next core
+  adopts with no hand-typed agent session on its record runs no harness, as the adoption already decides for its
+  harness, so a status naming a harness from the table goes then (unless a turn runs or a result is unseen; that
+  one goes when seen), with no user action. Chosen over waiting for the next prompt, which in an idle shell needs
+  the user to press Enter in each tab. The cost: an agent typed into a shell whose session hook did not report
+  (`[resume] harness_hooks = false`) and that sits idle across a core restart drops from the panel until it next
+  reports. Stale records of lost shells clear when they resume (the rule above).
+
 ## Agent decisions (2026-12-20): dogfooding
 
 zookeepr is developed inside zookeepr terminals of the released alpha (the daily driver; `docs/dogfooding.md`).
@@ -715,16 +802,17 @@ Accepted defaults:
   `--force` stops it. A hand-set `ZOOKEEPR_SOCKET` inside a terminal also needs `--force` (the CLI cannot tell it from
   the inherited one). `core restart` is never refused: the PTY holder keeps every terminal. No prompt: agents run
   without a TTY, and a refusal is the same for both. `install.sh --uninstall --purge` inside a terminal of that install
-  (`ZOOKEEPR_BIN_DIR` under its `core/`) is refused without `--force`; `install.ps1 -Uninstall` already refuses while
-  the app runs. Both run their `core stop` without the terminal's variables, so it stops the installed instance's core,
-  never the core of the terminal they run in.
+  (`ZOOKEEPR_BIN_DIR` under its `core/`) is refused without `--force`; `install.ps1 -Uninstall` stops the app first
+  (asking when interactive). Both run their `core stop` (and `install.ps1` its hook removal) without the terminal's
+  variables, so they reach the installed instance, never the instance of the terminal they run in.
 - **One shared session hook, kept while any instance wants it** (agent): the daily driver and a dev build run with
   `ZOOKEEPR_ALLOW_REAL_HOME=1` keep the same hook entry in the same harness config files; it runs the terminal's own
   `zookeepr` (`ZOOKEEPR_BIN_DIR`), whose report goes to the terminal's `ZOOKEEPR_SOCKET`, so each terminal reports to
   its own instance. Each instance using the real home records that it keeps the hook in the user's default state dir,
   `hooks/<instance8>.json` (`$XDG_STATE_HOME` or `~/.local/state`, `%LOCALAPPDATA%` on Windows, plus `zookeepr`),
-  naming its home and config dirs; it writes the record on every install and deletes it on opt-out. An opt-out removes
-  the entry only from config dirs no other record keeps; a record whose home is gone is stale. **Not done**: while
+  naming its home and config dirs; it writes the record on every install and deletes it on opt-out and on
+  `zookeepr agent hooks remove` (the uninstall's). Either removes the entry only from config dirs no other record
+  keeps; a record whose home is gone is stale. **Not done**: while
   another instance keeps the entry, the opted-out instance's terminals still run it and report to it; an instance from
   before this rule has no record, so another instance's opt-out may remove its entry until its next core start
   reinstalls it; purging the default instance's state deletes the records too.

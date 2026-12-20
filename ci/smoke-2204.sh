@@ -13,8 +13,11 @@ version() {
     local bin=$1 ver=${2:-} got
     got=$("$bin" --version)
     echo "$got"
-    if [[ -n $ver && $got != "$(basename "$bin") $ver" ]]; then
-        echo "smoke-2204: $bin --version printed '$got', expected '$(basename "$bin") $ver'" >&2
+    # The CLI prints its build, `<ver>+<hash8>` of its bytes (AC-CLI-15, M5.D1); the app its version.
+    local build=''
+    [[ $(basename "$bin") == zookeepr ]] && build='\+[0-9a-f]{8}'
+    if [[ -n $ver && ! $got =~ ^"$(basename "$bin") $ver"$build$ ]]; then
+        echo "smoke-2204: $bin --version printed '$got', expected '$(basename "$bin") $ver${build:++<hash8>}'" >&2
         exit 1
     fi
 }

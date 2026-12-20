@@ -1025,20 +1025,20 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 - **Milestone:** M5
 
 #### AC-PKG-05 — `SHA256SUMS`
-- **Statement:** `SHA256SUMS` has exactly one line per published archive, and `sha256sum -c SHA256SUMS` passes against the release assets.
+- **Statement:** `SHA256SUMS` has exactly one line per other published asset (the two archives, `install.ps1` and `install.sh`), and `sha256sum -c SHA256SUMS` passes against the release assets.
 - **Verify:** integration (release workflow)
 - **Test:** `.github/workflows/release.yml::publish/sha256sums-verify`
-- **Source:** D55; ROADMAP M5 exit criteria
+- **Source:** D55, User decisions 2026-12-20; ROADMAP M5 exit criteria
 - **Milestone:** M5
 
 #### AC-PKG-06 — Tag-driven release, gated by smoke tests
 - **Statement:**
-  - **Publishing.** Pushing tag `v0.1.0` publishes a GitHub Release with exactly `zookeepr-0.1.0-windows-x86_64.zip`, `zookeepr-0.1.0-linux-x86_64.tar.gz` and `SHA256SUMS`. The body is the `0.1.0` section of `CHANGELOG.md`.
-  - **Gating.** If any smoke step fails (`--version`, `--smoke`, the `vcruntime140` import check, AC-PKG-01/04 manifests), no release is created.
+  - **Publishing.** Pushing tag `v0.1.0` publishes a GitHub Release with exactly `zookeepr-0.1.0-windows-x86_64.zip`, `zookeepr-0.1.0-linux-x86_64.tar.gz`, `install.ps1`, `install.sh` and `SHA256SUMS`, marked latest (never prerelease, alphas included), so `…/releases/latest/download/<asset>` names it. The body is the `0.1.0` section of `CHANGELOG.md`.
+  - **Gating.** If any smoke step fails (`--version`: `zookeepr <ver>+<hash8>` (AC-CLI-15) and `zookeepr-app <ver>`, with `<ver>` the tag's version; `--smoke`, the `vcruntime140` import check, AC-PKG-01/04 manifests, the one-line install of AC-PKG-28), no release is created.
   - **Secrets.** The workflow uses no secret other than `GITHUB_TOKEN`, so v1 ships unsigned.
 - **Verify:** integration (release workflow on a throwaway tag `v0.0.0-rc.test` in a fork); manual (the first real tag)
 - **Test:** `.github/workflows/release.yml`; `docs/checklists/release-evidence.md::tag-release`
-- **Source:** D55, D18; ROADMAP M5 exit criteria
+- **Source:** D55, D18, User decisions 2026-12-20 (five assets, marked latest); ROADMAP M5 exit criteria
 - **Milestone:** M5
 
 #### AC-PKG-07 — `install.ps1` refuses a tampered archive
@@ -1081,11 +1081,11 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 
 #### AC-PKG-11 — Install refuses while the app runs, but not while a core runs
 - **Statement:**
-  - **App running.** While `zookeepr-app.exe` from the install dir is running, `install.ps1` (install or `-Uninstall`) exits non-zero with a message naming the running app and changes no file.
+  - **App running.** While `zookeepr-app.exe` from the install dir is running, an install exits non-zero with a message naming the running app and changes no file. `-Uninstall` stops the app instead (it asks first when someone can answer, and a No changes nothing; AC-PKG-13).
   - **Core running.** While only a native core runs from `%LOCALAPPDATA%\zookeepr\core\<ver>-<hash8>\` with live terminals, the install succeeds. The core's pid is unchanged afterwards and its terminals are still live.
 - **Verify:** windows (Pester)
 - **Test:** `dist/tests/install_ps1.Tests.ps1::refuses_while_app_running_tolerates_core`
-- **Source:** D55, D11; M5.B2; ROADMAP M5 exit criteria
+- **Source:** D55, D11, User decisions 2026-12-20 (uninstall stops the app); M5.B2; ROADMAP M5 exit criteria
 - **Milestone:** M5
 
 #### AC-PKG-12 — PATH is changed only on request (Windows)
@@ -1100,17 +1100,20 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 
 #### AC-PKG-13 — Uninstall and `-Purge`
 - **Statement:**
-  - **Uninstall.** `install.ps1 -Uninstall` removes:
+  - **Stop and clean up.** `install.ps1 -Uninstall` (what the Installed apps entry runs, AC-PKG-27) first stops `zookeepr-app.exe` from the install dir (AC-PKG-11), then runs `zookeepr.exe core stop` and `zookeepr.exe agent hooks remove`, then, in each WSL distro `wsl.exe -l -q` lists, a bounded `/bin/sh` script that runs the same two through the instance root's `bin/zookeepr` when it exists (root `.local/share/zookeepr`, or `.zookeepr-home/<hash8>` with `ZOOKEEPR_HOME` exported for an isolated `ZOOKEEPR_HOME`).
+  - **Uninstall.** It then removes:
     - the install dir;
     - the Start-menu shortcut;
+    - the Installed apps entry;
     - the `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` value `zookeepr`;
     - its own PATH entry.
     
     It keeps `%APPDATA%\zookeepr` and `%LOCALAPPDATA%\zookeepr`.
-  - **Purge.** `-Uninstall -Purge` first runs `zookeepr.exe core stop` if a native core is running, then removes both data directories as well.
-- **Verify:** windows (Pester)
-- **Test:** `dist/tests/install_ps1.Tests.ps1::uninstall_keeps_data_unless_purge`
-- **Source:** D55, D12; ROADMAP M5 exit criteria
+  - **Purge.** Interactive, it then asks "Also delete settings and history? [y/N]" (No by default; `-Quiet` and runs without a console never ask). Yes, or `-Purge`, removes both data directories as well, and runs the script's purge in each distro whose core it found.
+  - **Hooks command.** `zookeepr agent hooks remove` removes only our session hooks from the instance's harness config dirs (an isolated instance's `<h>/providers/<harness>`), keeps everything else in the files, says what it removed ("no session hooks to remove" when none) and starts no daemon; a file it cannot change makes it exit 1.
+- **Verify:** windows (Pester, a stub `wsl.exe`); unit; integration
+- **Test:** `dist/tests/install_ps1.Tests.ps1::uninstall_keeps_data_unless_purge`; `crates/zookeepr/src/agent/hooks/tests.rs::the_removal_report_names_what_was_removed_and_fails_on_a_file_it_could_not_change`; `crates/zookeepr/tests/fast_cli.rs::fast_cli_agent_hooks_remove_takes_out_only_ours`
+- **Source:** D55, D12, D41, User decisions 2026-12-20; ROADMAP M5 exit criteria
 - **Milestone:** M5
 
 #### AC-PKG-14 — `install.sh` layout and desktop entry
@@ -1206,10 +1209,10 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 - **Milestone:** M5
 
 #### AC-PKG-24 — The unsigned install path works as documented
-- **Statement:** On a clean Windows 11 VM, the zip is downloaded with Edge, so it carries Mark-of-the-Web, and the execution policy is the default. The README's documented install command installs and launches the app. The README documents the SmartScreen "More info → Run anyway" step that appears.
+- **Statement:** On a clean Windows 11 VM with the default execution policy, the README's one-line install command, pasted into PowerShell, installs and launches the app without a SmartScreen prompt. For the zip route, the zip is downloaded with Edge, so it carries Mark-of-the-Web; the README documents the SmartScreen "More info → Run anyway" step that appears.
 - **Verify:** manual (checklist: download via browser → follow README verbatim → app runs)
 - **Test:** `docs/checklists/release-evidence.md::unsigned-install`
-- **Source:** D55; PLAN §Release artifacts; M5.O1
+- **Source:** D55, User decisions 2026-12-20; PLAN §Release artifacts; M5.O1
 - **Milestone:** M5
 
 #### AC-PKG-25 — `zookeepr` is on PATH only inside managed terminals
@@ -1232,10 +1235,25 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 - **Source:** D3, D55; ROADMAP M5 exit criteria, M5.X4
 - **Milestone:** M5
 
-#### AC-PKG-27 — Uninstalling from inside zookeepr
+#### AC-PKG-27 — Installed apps entry (Windows)
+- **Statement:** After an install, `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\zookeepr` holds `DisplayName` `zookeepr`, `DisplayVersion` (the release's version), `Publisher`, `InstallLocation` (the install dir), `DisplayIcon` (`icons\zookeepr.ico` there), `EstimatedSize`, `NoModify` = 1, `NoRepair` = 1, `UninstallString` = `"<powershell.exe>" -NoProfile -ExecutionPolicy Bypass -File "<install dir>\install.ps1" -Uninstall -InstallDir "<install dir>" -StartMenuDir "<Start-menu dir>"` and `QuietUninstallString` = the same plus ` -Quiet`; `install.ps1` is in the install dir. An upgrade keeps one entry. The quiet uninstall it names removes the install dir, the shortcut and the entry, and keeps the data.
+- **Verify:** windows (Pester); integration (release workflow, the real build)
+- **Test:** `dist/tests/install_ps1.Tests.ps1::installed_apps_entry`; `.github/workflows/release.yml::windows/one-line-install`
+- **Source:** D55, User decisions 2026-12-20; M5.B7
+- **Milestone:** M5
+
+#### AC-PKG-28 — One-line install
+- **Statement:**
+  - **Windows.** `irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1 | iex` (no script folder) downloads `SHA256SUMS` and the one Windows zip it names (the zip of `$env:ZOOKEEPR_VERSION` when set), verifies the hash and installs as AC-PKG-08. `$env:ZOOKEEPR_RELEASE_URL` replaces the download location (a URL or a local directory). A tampered zip, a version that is not there or a failed download installs nothing and changes no installed file. The caller's session keeps its `$ErrorActionPreference` and gets none of the script's functions. `& ([scriptblock]::Create((irm …))) -Version V` passes parameters.
+  - **Linux.** `curl -fsSL https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.sh | bash` does the same with the Linux tarball (`ZOOKEEPR_VERSION`, `ZOOKEEPR_RELEASE_URL`) and installs as AC-PKG-14.
+  - **Release.** The release workflow pipes the tagged `install.ps1` into `Invoke-Expression` in Windows PowerShell against the zip it just built, checks that the installed `zookeepr --version` prints `zookeepr <ver>+<hash8>` and the Installed apps entry (AC-PKG-27), runs the entry's quiet uninstall and checks that the install dir, the shortcut, the entry and the Run value are gone and the app no longer runs.
+- **Verify:** windows (Pester); integration (container script; release workflow)
+- **Test:** `dist/tests/install_ps1.Tests.ps1::one_line_install`; `dist/tests/install_sh.sh::piped_one_line_install`; `.github/workflows/release.yml::windows/one-line-install`
+- **Source:** D55, User decisions 2026-12-20; M5.B7
+#### AC-PKG-29 — Uninstalling from inside zookeepr
 - **Statement:**
   - **Linux.** `install.sh --uninstall --purge` run in a terminal of that install (`ZOOKEEPR_TERMINAL_ID` set, `ZOOKEEPR_BIN_DIR` under its `core/`) exits non-zero naming `--force` and changes nothing; with `--force` it purges. Its `core stop` runs without `ZOOKEEPR_SOCKET`, `ZOOKEEPR_TERMINAL_ID`, `ZOOKEEPR_ENV`, `ZOOKEEPR_BIN_DIR`, `ZOOKEEPR_HOME` and `ZOOKEEPR_STATE_DIR`, so it stops this install's core; from a terminal of another instance the purge needs no `--force`.
-  - **Windows.** `install.ps1 -Uninstall -Purge` (refused anyway while the app runs) runs `zookeepr.exe core stop` without those variables.
+  - **Windows.** `install.ps1 -Uninstall` runs its native `zookeepr.exe core stop` and `zookeepr.exe agent hooks remove` without `ZOOKEEPR_SOCKET`, `ZOOKEEPR_TERMINAL_ID`, `ZOOKEEPR_ENV` and `ZOOKEEPR_BIN_DIR` (it stops the app first, asking when interactive).
 - **Verify:** integration
 - **Test:** `dist/tests/install_sh.sh::purge_inside_its_own_terminal`; `dist/tests/install_ps1.Tests.ps1::uninstall_keeps_data_unless_purge`
 - **Source:** Agent decisions 2026-12-20 (dogfooding), D55
@@ -1543,7 +1561,7 @@ The method, profiles (P1 potato, P2 software), fixtures, warm/cold definitions a
 | D49 | Per-environment daemon readings | AC-USE-21, AC-USE-22, AC-USE-44 | Showing only the selected environment is UI (USAGE area). Cross-environment substitution is deferred and gets no criteria. |
 | D50 | Polling and manual reload | AC-USE-25 to AC-USE-35, AC-USE-37, AC-USE-38, AC-USE-45, AC-BUD-03 | AC-USE-24 and AC-USE-36 are withdrawn (disclosure notice, `usage show`). No master switch or disclosure exists; the ↻ button and palette action use the wire `usage.refresh`. |
 | D51 | Token handling and display data | AC-USE-12, AC-USE-14, AC-USE-17, AC-USE-22, AC-USE-23, AC-USE-35, AC-USE-39, AC-USE-40, AC-USE-41, AC-USE-42, AC-USE-43, AC-SEC-11, AC-SEC-12, AC-BUILD-09, AC-BUILD-19 | The popover, icons and short text line are UI (USAGE area). "Errors hide the value" is tested at the data level (AC-USE-40). |
-| D55 | Packaging | AC-PKG-01 to AC-PKG-08, AC-PKG-11 to AC-PKG-16, AC-PKG-24, AC-PKG-25, AC-PKG-26, AC-BUILD-16 | The Windows zip `icons\` holds `zookeepr.ico`, `tray-dark.png`, `tray-light.png` and `zookeepr-toast.png` (AC-PKG-01). "Unsigned" is checked through the install path (AC-PKG-24) and the absence of signing secrets (AC-PKG-06), not through a signature check. |
+| D55 | Packaging | AC-PKG-01 to AC-PKG-08, AC-PKG-11 to AC-PKG-16, AC-PKG-24 to AC-PKG-28, AC-BUILD-16 | The Windows zip `icons\` holds `zookeepr.ico`, `tray-dark.png`, `tray-light.png` and `zookeepr-toast.png` (AC-PKG-01). "Unsigned" is checked through the install path (AC-PKG-24) and the absence of signing secrets (AC-PKG-06), not through a signature check. |
 | D44 (OSC 52 clause) | Security | AC-SEC-10 | — |
 
 ## Test files

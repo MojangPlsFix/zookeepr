@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use super::super::harness::Harness;
 use super::owners::{self, Record};
 use super::{Roots, codex, ext, group, install, jsonc, others, ours, uninstall};
+use crate::env::Probe;
 use crate::ipc::platform;
 use crate::term::spawn::Os;
 
@@ -293,6 +294,95 @@ pub fn set_record(registry: &Path, mine: &str, record: Option<&Record>) {
 /// The harnesses an opt-out of the instance `mine` (its `roots`) leaves alone: those another live instance keeps.
 pub fn shared(registry: &Path, mine: &str, roots: &Roots) -> Vec<Harness> {
     owners::shared(roots, &records(registry, mine), &|home| home.exists())
+}
+
+/// A harness variable from the login environment `probe` reports (waiting for it), else from this process's own.
+fn login_var(probe: Option<&Probe>, name: &str) -> Option<String> {
+    probe.and_then(|p| p.login_var(name)).map(str::to_owned).or_else(|| {
+        crate::pty::base_env()
+            .into_iter()
+            .find(|(k, _)| k.to_str().is_some_and(|k| Os::HOST.is(k, name)))
+            .and_then(|(_, v)| v.into_string().ok())
+    })
+}
+
+/// The hook dirs of an instance ([`super::roots`]; `isolated` its `ZOOKEEPR_HOME` when it may not touch the real
+/// home) for the user whose home is `home`: the harness variables from the login environment `probe` reports
+/// (waiting for it), else from this process's own environment.
+pub fn login_roots(isolated: Option<&Path>, home: &Path, probe: Option<&Probe>) -> Roots {
+    super::roots(isolated, home, &|name| login_var(probe, name))
+}
+
+/// The keepers' records of the user whose home is `home` ([`owners::registry`], from the same login environment).
+pub fn login_registry(home: &Path, probe: Option<&Probe>) -> PathBuf {
+    owners::registry(Os::HOST, home, &|name| login_var(probe, name))
+}
+
+/// [`sync`] for an instance (`instance` its home, `instance8` its hash): one with `registry` uses the real home and
+/// shares the hook there, so it records that it keeps it (`on`), or drops its record and leaves what another live
+/// instance keeps; an isolated one (`None`) keeps its own.
+pub fn sync_instance(
+    roots: &Roots,
+    registry: Option<&Path>,
+    (instance, instance8): (&Path, &str),
+    os: Os,
+    on: bool,
+) -> Vec<(Harness, Done)> {
+    let shared = match registry {
+        None => Vec::new(),
+        Some(registry) => {
+            let record = on.then(|| Record::new(instance, roots));
+            set_record(registry, instance8, record.as_ref());
+            if on {
+                Vec::new()
+            } else {
+                shared(registry, instance8, roots)
+            }
+        }
+    };
+    sync(roots, os, on, &shared)
+}
+
+/// Runs `zookeepr agent hooks remove` ([`super::REMOVE_ARGV`]): removes the current instance's session hooks from
+/// the dirs its `core serve` keeps them in (same login environment, same isolation), prints what it removed and
+/// returns the exit code of [`super::removal_report`]. A running core with `harness_hooks` on puts them back, so
+/// the uninstall stops the cores first.
+pub fn remove_now() -> i32 {
+    let layout = match crate::layout::resolve_current() {
+        Ok(layout) => layout,
+        Err(err) => {
+            eprintln!("zookeepr agent hooks remove: {err}");
+            return 1;
+        }
+    };
+    let isolated = layout.home.clone().filter(|_| !layout.real_home);
+    // The daemon's own choice of home (`daemon_info`).
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+        .filter(|home| home.is_absolute());
+    let home = match (home, &isolated) {
+        (Some(home), _) => home,
+        (None, Some(isolated)) => isolated.clone(),
+        (None, None) => {
+            eprintln!("zookeepr agent hooks remove: neither HOME nor USERPROFILE is an absolute path");
+            return 1;
+        }
+    };
+    // An isolated instance's dirs do not depend on the login environment.
+    let probe = isolated.is_none().then(Probe::detect);
+    let registry = isolated.is_none().then(|| login_registry(&home, probe.as_ref()));
+    let instance = layout.home.clone().unwrap_or_else(|| layout.state.clone());
+    let done = sync_instance(
+        &login_roots(isolated.as_deref(), &home, probe.as_ref()),
+        registry.as_deref(),
+        (&instance, &layout.instance8),
+        Os::HOST,
+        false,
+    );
+    let (text, code) = super::removal_report(&done);
+    print!("{text}");
+    code
 }
 
 /// Whether the one-time notice was shown in the instance whose state dir is `state`.

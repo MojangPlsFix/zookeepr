@@ -165,12 +165,10 @@ fn command(req: &ExecRequest) -> Command {
     })
     .stdout(Stdio::piped())
     .stderr(Stdio::piped());
+    // Own session, so its own process group (a timeout kills grandchildren too) and no controlling terminal (a
+    // shell started interactive, as the login-shell probe does, cannot stop on taking the daemon's terminal).
     #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        // Own process group so a timeout can kill grandchildren too.
-        cmd.process_group(0);
-    }
+    crate::pty::sys_new_session(&mut cmd);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

@@ -838,7 +838,7 @@ Authority: `docs/DECISIONS.md` wins over everything here. Contract names (wire m
 ### Environment probe and paths
 
 #### AC-WSL-46 · One environment probe per daemon start
-- **Statement:** A daemon start runs exactly 1 login-shell probe, which yields home, shell, login `PATH` and automount root. After 200 `core.status` calls, 5 `terminal.new` calls and 10 min of injected time, the spawn recorder still shows 1 login-shell probe.
+- **Statement:** A daemon start runs exactly 1 login-shell probe, which yields home, shell, login `PATH` and automount root (for bash, zsh and fish an interactive login run, plus one plain login run only when that one gives no `PATH`, AC-AGENT-47). After 200 `core.status` calls, 5 `terminal.new` calls and 10 min of injected time, the spawn recorder still shows 1 login-shell probe.
 - **Verify:** integration
 - **Test:** `crates/zookeepr/tests/env_probe.rs::single_probe_per_start`
 - **Source:** PLAN §Detaching per OS (no env capture on hot paths); ROADMAP M1.W6; OA-D13

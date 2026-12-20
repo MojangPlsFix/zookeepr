@@ -1,4 +1,4 @@
-//! One session hook, two instances (dogfooding, DECISIONS "Agent decisions (2026-12-20): dogfooding", AC-RESUME-30):
+//! One session hook, two instances (dogfooding, DECISIONS "Agent decisions (2026-12-20): dogfooding", AC-RESUME-31):
 //! the daily driver and a dev build run with `ZOOKEEPR_ALLOW_REAL_HOME=1` keep the same hook entry in the same
 //! Claude Code config. Each terminal's agent reports to its own instance, one instance's opt-out leaves the entry the
 //! other still keeps, and the last opt-out removes it. Real daemons; helpers from `just e2e-build`.
@@ -88,7 +88,7 @@ fn hooked(settings: &Path) -> bool {
 
 #[test]
 fn one_instances_opt_out_keeps_the_others_capture() {
-    // AC-RESUME-30
+    // AC-RESUME-31
     // The "real home" both instances share: a test root of its own, outside either instance.
     let shared = zookeepr_testkit::instance::unique_base(None);
     let alpha = instance(&shared, U);

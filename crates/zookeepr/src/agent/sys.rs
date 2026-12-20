@@ -68,8 +68,10 @@ impl Agents {
     }
 
     /// The `PATH` and `PATHEXT` harnesses are looked up on. Unix: the login shell's `PATH` (waiting for it when
-    /// `wait`), else the daemon's. Windows: the daemon's, then, unless the instance is isolated (the registry is
-    /// the real user's), the `PATH` and `PATHEXT` a new terminal gets ([`pty::base_env`]).
+    /// `wait`), else the daemon's, then the harness install folders of the home ([`launch::unix_search_path`])
+    /// unless the instance is isolated (its fence keeps them out anyway). Windows: the daemon's, then, unless the
+    /// instance is isolated (the registry is the real user's), the `PATH` and `PATHEXT` a new terminal gets
+    /// ([`pty::base_env`]).
     fn search(&self, wait: bool) -> (String, String) {
         let own = |key: &str| std::env::var(key).ok();
         let pathext = || own("PATHEXT").unwrap_or_else(|| win_plan::DEFAULT_PATHEXT.to_owned());
@@ -83,6 +85,15 @@ impl Agents {
                     }
                 });
                 let path = login.map_or_else(|| own("PATH").unwrap_or_default(), str::to_owned);
+                let home = self
+                    .probe
+                    .as_deref()
+                    .map_or_else(crate::env::sys::home, |probe| probe.home.clone())
+                    .filter(|home| self.fence.is_open() && home.is_absolute());
+                let path = match home.as_deref().and_then(Path::to_str) {
+                    Some(home) => launch::unix_search_path(&path, home, &nvm_versions(Path::new(home))),
+                    None => path,
+                };
                 (path, pathext())
             }
             Os::Windows if self.fence.is_open() => {
@@ -155,6 +166,16 @@ impl Agents {
         };
         launch::plan(req.harness, req.kind, session.as_deref(), &opts, &target)
     }
+}
+
+/// The folder names under nvm's `~/.nvm/versions/node` (none without nvm).
+fn nvm_versions(home: &Path) -> Vec<String> {
+    std::fs::read_dir(home.join(".nvm/versions/node"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .collect()
 }
 
 /// What a launch may do with `file`: an executable file there (links followed), judged by `fence` on its canonical

@@ -16,7 +16,7 @@ use zookeepr_proto::msg::EventBody;
 use zookeepr_proto::notify::Notify;
 
 use crate::agent::harness::Harness;
-use crate::agent::hooks::{self, Roots, owners, sys};
+use crate::agent::hooks::{self, sys};
 use crate::env::Probe;
 use crate::ipc::hub::Hub;
 use crate::term::spawn::Os;
@@ -122,35 +122,19 @@ impl Hooks {
 
 /// Installs (`on`) or removes the hooks of `place` and records what is in place, on the worker.
 fn apply(place: &Place, state: &Mutex<State>, hub: &Hub, on: bool) {
-    let var = |name: &str| {
-        place
-            .probe
-            .as_deref()
-            .and_then(|p| p.login_var(name))
-            .map(str::to_owned)
-            .or_else(|| {
-                crate::pty::base_env()
-                    .into_iter()
-                    .find(|(k, _)| k.to_str().is_some_and(|k| Os::HOST.is(k, name)))
-                    .and_then(|(_, v)| v.into_string().ok())
-            })
-    };
-    let roots: Roots = hooks::roots(place.isolated.as_deref(), &place.home, &var);
+    let roots = sys::login_roots(place.isolated.as_deref(), &place.home, place.probe.as_deref());
     // An isolated instance's hooks are its own; the real harness dirs are shared with every other instance there.
-    let shared = match place.isolated {
-        Some(_) => Vec::new(),
-        None => {
-            let registry = owners::registry(Os::HOST, &place.home, &var);
-            let record = on.then(|| owners::Record::new(&place.instance, &roots));
-            sys::set_record(&registry, &place.instance8, record.as_ref());
-            if on {
-                Vec::new()
-            } else {
-                sys::shared(&registry, &place.instance8, &roots)
-            }
-        }
-    };
-    let done = sys::sync(&roots, Os::HOST, on, &shared);
+    let registry = place
+        .isolated
+        .is_none()
+        .then(|| sys::login_registry(&place.home, place.probe.as_deref()));
+    let done = sys::sync_instance(
+        &roots,
+        registry.as_deref(),
+        (&place.instance, &place.instance8),
+        Os::HOST,
+        on,
+    );
     tracing::info!(on, ?done, "session hooks synced");
     let installed: Vec<Harness> = done
         .iter()

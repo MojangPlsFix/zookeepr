@@ -828,7 +828,7 @@ jobs:
       # Recipes run without a zookeepr terminal's instance variables (AC-ENV-22, docs/dogfooding.md).
       - name: dogfood env
         run: bash ci/tests/dogfood_env.sh
-      # dist/tests/install_sh.sh against a fake tarball (AC-PKG-14, AC-PKG-15, AC-PKG-25, AC-PKG-27).
+      # dist/tests/install_sh.sh against a fake tarball (AC-PKG-14, AC-PKG-15, AC-PKG-25, AC-PKG-29).
       - name: install.sh
         run: |
           sudo apt-get install -y --no-install-recommends desktop-file-utils
