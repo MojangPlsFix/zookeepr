@@ -278,9 +278,52 @@ case_purge_inside_its_own_terminal() {
     out=$(in_terminal "$dest/core/0.0.1-abcd1234" --uninstall --purge 2>&1) && bad "purge inside its own terminal was not refused"
     grep -q -- "--force" <<<"$out" || bad "the refusal does not name --force: $out"
     [[ -x $dest/bin/zookeepr && -d $home/.local/state/zookeepr && ! -e $home/stop.log ]] || bad "the refused purge changed something"
-    in_terminal "$dest/core/0.0.1-abcd1234" --uninstall --purge --force >/dev/null 2>&1 || bad "purge --force failed"
-    [[ ! -e $dest && ! -e $home/.local/state/zookeepr ]] || bad "purge --force left data"
+    # With --force, in a real terminal (a python pty.fork holds the pty, as the PTY holder does): the stub core stop hangs that
+    # terminal up as stopping the real core does, by ending its holder (SIGKILL, so the pty closes); the purge, detached
+    # first, still finishes.
+    printf '#!/bin/sh\n{ echo "$*"; env | grep ^ZOOKEEPR_ | sort; } >>"%s/stop.log"\n' "$home" >"$dest/bin/zookeepr"
+    printf 'for i in $(seq 100); do [ -s "%s/pty.pid" ] && break; sleep 0.05; done\nkill -KILL "$(cat "%s/pty.pid")" 2>/dev/null\n' \
+        "$home" "$home" >>"$dest/bin/zookeepr"
+    local holder='import os, pty, sys
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp(sys.argv[1], sys.argv[1:])
+while True:
+    try:
+        b = os.read(fd, 4096)
+    except OSError:
+        break
+    if not b:
+        break
+    os.write(1, b)
+os.waitpid(pid, 0)'
+    python3 -c "$holder" env -i HOME="$home" PATH="$home/bin-stub:/usr/bin:/bin" TMPDIR="$work" ZOOKEEPR_TERMINAL_ID=t_1 \
+        ZOOKEEPR_ENV=native ZOOKEEPR_SOCKET="$home/hosting.sock" ZOOKEEPR_BIN_DIR="$dest/core/0.0.1-abcd1234" \
+        bash "$rel/install.sh" --uninstall --purge --force </dev/null >"$home/pty.out" 2>&1 &
+    echo $! >"$home/pty.pid"
+    purged() { local _; for _ in $(seq 100); do [[ -e $dest ]] || return 0; sleep 0.05; done; return 1; }
+    purged || bad "purge --force in its own terminal left $dest: $(cat "$home/pty.out")"
+    wait "$(cat "$home/pty.pid")" || true
+    [[ ! -e $home/.local/state/zookeepr ]] || bad "purge --force left the state"
     [[ $(cat "$home/stop.log" 2>/dev/null) == "core stop" ]] || bad "core stop ran with the terminal's variables: $(cat "$home/stop.log" 2>/dev/null)"
+    grep -q 'purge finishes on its own (log: ' "$home/pty.out" || bad "no word of the detached purge: $(cat "$home/pty.out")"
+    # Where systemd runs the cores, the detached purge is a unit of its own (out of the holder's control group).
+    rm -f "$home/stop.log" "$home/pty.pid"
+    run "$rel/install.sh" >/dev/null 2>&1 || { bad "reinstall failed"; return; }
+    mkdir -p "$home/.local/state/zookeepr" "$dest/core/0.0.1-abcd1234" "$home/rt/systemd"
+    : >"$home/rt/systemd/private"
+    stub_core
+    printf '#!/bin/bash\nopts=()\nwhile [[ $1 == --* ]]; do opts+=("$1"); shift; done\necho "${opts[*]}" >>"%s/systemd-run.log"\nsetsid "$@" </dev/null >/dev/null 2>&1 &\n' \
+        "$home" >"$home/bin-stub/systemd-run"
+    chmod +x "$home/bin-stub/systemd-run"
+    env -i HOME="$home" PATH="$home/bin-stub:/usr/bin:/bin" TMPDIR="$work" XDG_RUNTIME_DIR="$home/rt" ZOOKEEPR_TERMINAL_ID=t_1 \
+        ZOOKEEPR_SOCKET="$home/hosting.sock" ZOOKEEPR_BIN_DIR="$dest/core/0.0.1-abcd1234" \
+        bash "$rel/install.sh" --uninstall --purge --force >/dev/null 2>&1 || bad "purge --force under systemd failed"
+    purged || bad "purge --force under systemd left $dest"
+    [[ $(cat "$home/systemd-run.log" 2>/dev/null) == "--user --collect --quiet --setenv=HOME=$home --setenv=PATH=$home/bin-stub:/usr/bin:/bin --setenv=XDG_RUNTIME_DIR=$home/rt" ]] ||
+        bad "systemd-run: $(cat "$home/systemd-run.log" 2>/dev/null)"
+    [[ $(cat "$home/stop.log" 2>/dev/null) == "core stop" ]] || bad "core stop under systemd: $(cat "$home/stop.log" 2>/dev/null)"
+    rm -rf "$home/rt" "$home/bin-stub/systemd-run"
     # A terminal of another instance (a dev build's) is not ended: no --force needed, and its core is left alone.
     rm -f "$home/stop.log"
     run "$rel/install.sh" >/dev/null 2>&1 || { bad "reinstall failed"; return; }

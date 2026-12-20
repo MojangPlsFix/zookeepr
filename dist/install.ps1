@@ -6,8 +6,9 @@
 .DESCRIPTION
     Verifies the release zip against SHA256SUMS, expands it to %LOCALAPPDATA%\Programs\zookeepr, adds a Start-menu
     shortcut with the toast AppUserModelID "zookeepr.app", registers zookeepr under "Installed apps" (HKCU; its
-    Uninstall runs the installed copy of this script) and starts zookeepr-app.exe. It refuses while zookeepr-app.exe
-    (or a zookeepr.exe) from the install directory runs; a native core runs from its own copy and is left alone.
+    Uninstall runs the installed copy of this script, the running script's own text whatever the zip bundles) and
+    starts zookeepr-app.exe. It refuses while zookeepr-app.exe (or a zookeepr.exe) from the install directory runs; a
+    native core runs from its own copy and is left alone.
 
     The one-line install (nothing it fetches carries a Mark of the Web):
       irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1 | iex
@@ -27,8 +28,9 @@
     hooks remove`), natively and in each WSL distro with this install's core (best effort); then the install directory,
     the shortcut, the Installed apps entry, the Run value `zookeepr`, the toast registration and the PATH entry. It asks
     "Also delete settings and history?" (No by default; never with -Quiet or without a console): Yes, or -Purge, deletes
-    %APPDATA%\zookeepr, %LOCALAPPDATA%\zookeepr and the zookeepr state in those distros too. The native `core stop` and hook removal run without the variables of a
-    zookeepr terminal it runs in, so they reach this install's instance, never that terminal's (a dev build's).
+    %APPDATA%\zookeepr, %LOCALAPPDATA%\zookeepr (an isolated ZOOKEEPR_HOME instead) and the zookeepr state in those
+    distros too. The instance is the installed one: the ZOOKEEPR_* variables its Start-menu shortcut gets (the user's
+    environment in the registry), never this process's, which in a zookeepr terminal name that terminal's instance.
 
 .PARAMETER InstallDir
     Default %LOCALAPPDATA%\Programs\zookeepr.
@@ -77,6 +79,12 @@ $RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run'
 $AumidKey = 'Software\Classes\AppUserModelId\' + $Aumid   # vm::attention::AUMID_KEY
 $UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\zookeepr'
 if (-not $Wsl) { $Wsl = Join-Path $env:SystemRoot 'System32\wsl.exe' }
+# A zookeepr terminal's variables: they name the core hosting it.
+$TerminalVars = 'ZOOKEEPR_SOCKET', 'ZOOKEEPR_TERMINAL_ID', 'ZOOKEEPR_ENV', 'ZOOKEEPR_BIN_DIR'
+# The variables that choose an instance (D52).
+$InstanceVars = 'ZOOKEEPR_HOME', 'ZOOKEEPR_STATE_DIR', 'ZOOKEEPR_ALLOW_REAL_HOME', 'ZOOKEEPR_ALLOW_NETWORK'
+# This script's text (from its file, `irm | iex` or a scriptblock): the installed uninstaller.
+$SelfText = {}.Ast.Extent.StartScriptPosition.GetFullScript()
 
 function Fail([string]$Message) { throw $Message }
 function Say([string]$Message) { Write-Host "install.ps1: $Message" }
@@ -234,6 +242,31 @@ function Set-RegRaw([string]$Sub, [string]$Name, $Value, $Kind) {
     Set-ItemProperty -LiteralPath $path -Name $Name -Value $Value -Type $Kind
 }
 
+# The installed instance's variables: those its Start-menu shortcut and login entry start with, from the user's
+# environment in the registry (else the machine's), relative paths against the install dir (the shortcut's working
+# directory); the terminal variables unset ($null).
+function Get-InstanceEnv([string]$Dir) {
+    $vars = @{}
+    foreach ($name in $TerminalVars) { $vars[$name] = $null }
+    foreach ($name in $InstanceVars) {
+        $raw = Get-RegRaw 'Environment' $name
+        $v = if ($raw -and $raw.Kind -eq 'ExpandString') { [Environment]::ExpandEnvironmentVariables($raw.Value) }
+            elseif ($raw) { $raw.Value }
+            elseif ($RegistryRoot -eq 'HKCU:') { [Environment]::GetEnvironmentVariable($name, 'Machine') }
+        if ($v -and $name -in 'ZOOKEEPR_HOME', 'ZOOKEEPR_STATE_DIR') { $v = [IO.Path]::GetFullPath([IO.Path]::Combine($Dir, $v)) }
+        $vars[$name] = if ($v) { $v } else { $null }
+    }
+    $vars
+}
+
+# Runs $Body with this process's environment set to $Vars (Get-InstanceEnv), restored after: what $Body starts runs
+# as the installed instance.
+function Invoke-AsInstance([hashtable]$Vars, [scriptblock]$Body) {
+    $saved = @{}
+    foreach ($k in $Vars.Keys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k, $Vars[$k]) }
+    try { & $Body } finally { foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) } }
+}
+
 function Notify-EnvironmentChange {
     # Only the real HKCU is watched by the shell.
     if ($RegistryRoot -eq 'HKCU:') { [Zookeepr.Install.Native]::BroadcastEnvironmentChange() }
@@ -348,9 +381,9 @@ function Invoke-Bounded([string]$File, [string[]]$Arguments, [int]$Ms, [string]$
 
 # The instance's root in a WSL distro (relative to $HOME) and whether it is isolated: an isolated ZOOKEEPR_HOME has
 # `.zookeepr-home/<FNV-1a 32 of its normalized full path>` (D52, D54; deploy::root).
-function Get-WslRoot {
-    if (-not $env:ZOOKEEPR_HOME) { return @('.local/share/zookeepr', '0') }
-    $path = [IO.Path]::GetFullPath($env:ZOOKEEPR_HOME)
+function Get-WslRoot([string]$ZkHome) {
+    if (-not $ZkHome) { return @('.local/share/zookeepr', '0') }
+    $path = [IO.Path]::GetFullPath($ZkHome)
     if ($path.Length -gt 3) { $path = $path.TrimEnd('\') }
     [uint64]$h = 2166136261
     foreach ($b in [Text.Encoding]::UTF8.GetBytes($path.ToLowerInvariant())) {
@@ -360,8 +393,9 @@ function Get-WslRoot {
 }
 
 # `sh -s <stop|purge> <root> <isolated>` in a distro: `stop` exits 3 after stopping this install's core and hooks
-# there (0: none); `purge` deletes the instance's files.
+# there (0: none); `purge` deletes the instance's files. WSLENV may carry the caller's instance in: never used.
 $WslScript = @'
+unset ZOOKEEPR_SOCKET ZOOKEEPR_TERMINAL_ID ZOOKEEPR_ENV ZOOKEEPR_BIN_DIR ZOOKEEPR_HOME ZOOKEEPR_STATE_DIR
 root=$HOME/$2
 bin=$root/bin/zookeepr
 case $1 in
@@ -390,30 +424,28 @@ function Get-Distros {
     @($r.Out -split "`r?`n" | ForEach-Object { $_.Trim([char]0, ' ', "`t") } | Where-Object { $_ -and $_ -notlike 'docker-desktop*' })
 }
 
-function Invoke-InDistro([string]$Distro, [string]$Mode) {
-    $root = Get-WslRoot
+function Invoke-InDistro([string]$Distro, [string]$Mode, $Inst) {
+    $root = Get-WslRoot $Inst.ZOOKEEPR_HOME
     $r = Invoke-Bounded $Wsl @('-d', $Distro, '--exec', '/bin/sh', '-s', $Mode, $root[0], $root[1]) 60000 $WslScript
     foreach ($line in @($r.Out -split "`r?`n" | Where-Object { $_ })) { Say "[$Distro] $line" }
     $r.Code
 }
 
-# Stops this install's cores and PTY holders and removes its hooks, natively and in each WSL distro with its core
-# (best effort, bounded); returns those distros.
-function Stop-Environments($Loc) {
+# Stops the installed instance's ($Inst, Get-InstanceEnv) cores and PTY holders and removes its hooks, natively and
+# in each WSL distro with its core (best effort, bounded); returns those distros.
+function Stop-Environments($Loc, $Inst) {
     $cli = Join-Path $Loc.Install 'zookeepr.exe'
     if (Test-Path -LiteralPath $cli -PathType Leaf) {
-        # This install's instance, never the one of the terminal this runs in (dogfooding: a dev instance's).
-        foreach ($name in 'ZOOKEEPR_SOCKET', 'ZOOKEEPR_TERMINAL_ID', 'ZOOKEEPR_ENV', 'ZOOKEEPR_BIN_DIR') {
-            Remove-Item "Env:$name" -ErrorAction SilentlyContinue
+        Invoke-AsInstance $Inst {
+            $r = Invoke-Bounded $cli @('core', 'stop') 30000
+            # 3: no core reachable
+            if ($r.Code -eq 3) { Say 'no zookeepr core was running' } elseif ($r.Code) { Write-Warning "zookeepr core stop: $($r.Out)" }
+            $r = Invoke-Bounded $cli @('agent', 'hooks', 'remove') 30000
+            if ($r.Out) { Say $r.Out }
+            if ($r.Code) { Write-Warning "zookeepr agent hooks remove exited $($r.Code)" }
         }
-        $r = Invoke-Bounded $cli @('core', 'stop') 30000
-        # 3: no core reachable
-        if ($r.Code -eq 3) { Say 'no zookeepr core was running' } elseif ($r.Code) { Write-Warning "zookeepr core stop: $($r.Out)" }
-        $r = Invoke-Bounded $cli @('agent', 'hooks', 'remove') 30000
-        if ($r.Out) { Say $r.Out }
-        if ($r.Code) { Write-Warning "zookeepr agent hooks remove exited $($r.Code)" }
     }
-    @(foreach ($d in Get-Distros) { if ((Invoke-InDistro $d 'stop') -eq 3) { $d } })
+    @(foreach ($d in Get-Distros) { if ((Invoke-InDistro $d 'stop' $Inst) -eq 3) { $d } })
 }
 
 # ---- release source --------------------------------------------------------------------------------------------------
@@ -546,6 +578,8 @@ function Invoke-Install($Loc) {
         } else {
             Move-Item -LiteralPath $payload -Destination $Loc.Staging
         }
+        # The entry's uninstaller is this script: an older zip's install.ps1 knows neither -Quiet nor the entry.
+        [IO.File]::WriteAllText((Join-Path $Loc.Staging 'install.ps1'), $SelfText, (New-Object Text.UTF8Encoding $true))
         # Swap in: the old tree is renamed aside first, and put back if the new one cannot take its place.
         $hadOld = Test-Path -LiteralPath $Loc.Install
         if ($hadOld) {
@@ -579,7 +613,7 @@ function Invoke-Install($Loc) {
     else { Say 'PATH is unchanged (zookeepr is on PATH inside its own terminals); -AddToPath puts it on yours' }
 
     if ($NoLaunch) { return }
-    Start-Process -FilePath $exe -WorkingDirectory $Loc.Install | Out-Null
+    Invoke-AsInstance (Get-InstanceEnv $Loc.Install) { Start-Process -FilePath $exe -WorkingDirectory $Loc.Install | Out-Null }
     Say 'started zookeepr-app.exe'
 }
 
@@ -596,8 +630,9 @@ function Invoke-Uninstall($Loc) {
     $tmp = [IO.Path]::GetTempPath()
     Set-Location -LiteralPath $tmp
     [IO.Directory]::SetCurrentDirectory($tmp)
+    $inst = Get-InstanceEnv $Loc.Install
     Stop-App $Loc.Install
-    $distros = @(Stop-Environments $Loc)
+    $distros = @(Stop-Environments $Loc $inst)
 
     # Everything but this script first, so a failed uninstall keeps its Installed apps entry and can run again.
     if (Test-Path -LiteralPath $Loc.Install) {
@@ -627,13 +662,15 @@ function Invoke-Uninstall($Loc) {
     }
     Remove-IfPresent $Loc.Install
 
+    # The instance's settings and state: an isolated home, else the default dirs and a state dir of its own.
+    $data = if ($inst.ZOOKEEPR_HOME) { @($inst.ZOOKEEPR_HOME) }
+        else { @(@($Loc.AppData, $Loc.LocalData, $inst.ZOOKEEPR_STATE_DIR) | Where-Object { $_ }) }
     $purge = $Purge -or ((Test-Interactive) -and (Ask 'Also delete settings and history?'))
     if ($purge) {
-        Remove-IfPresent $Loc.AppData
-        Remove-IfPresent $Loc.LocalData
-        foreach ($d in $distros) { $null = Invoke-InDistro $d 'purge'; Say "[$d] removed the zookeepr state" }
+        foreach ($dir in $data) { Remove-IfPresent $dir }
+        foreach ($d in $distros) { $null = Invoke-InDistro $d 'purge' $inst; Say "[$d] removed the zookeepr state" }
     } else {
-        Say "kept your data: $($Loc.AppData) (config) and $($Loc.LocalData) (state, cores); -Uninstall -Purge deletes them"
+        Say "kept your data: $($data -join ', '); -Uninstall -Purge deletes it"
     }
     Say 'zookeepr is uninstalled'
 }

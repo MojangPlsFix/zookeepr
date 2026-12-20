@@ -1100,6 +1100,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 
 #### AC-PKG-13 — Uninstall and `-Purge`
 - **Statement:**
+  - **Instance.** Every step targets the installed instance: `ZOOKEEPR_HOME`, `ZOOKEEPR_STATE_DIR`, `ZOOKEEPR_ALLOW_REAL_HOME` and `ZOOKEEPR_ALLOW_NETWORK` as the user's environment in the registry sets them (what the Start-menu shortcut starts with), never as `install.ps1`'s own environment does (Agent decisions 2026-12-21).
   - **Stop and clean up.** `install.ps1 -Uninstall` (what the Installed apps entry runs, AC-PKG-27) first stops `zookeepr-app.exe` from the install dir (AC-PKG-11), then runs `zookeepr.exe core stop` and `zookeepr.exe agent hooks remove`, then, in each WSL distro `wsl.exe -l -q` lists, a bounded `/bin/sh` script that runs the same two through the instance root's `bin/zookeepr` when it exists (root `.local/share/zookeepr`, or `.zookeepr-home/<hash8>` with `ZOOKEEPR_HOME` exported for an isolated `ZOOKEEPR_HOME`).
   - **Uninstall.** It then removes:
     - the install dir;
@@ -1109,7 +1110,7 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
     - its own PATH entry.
     
     It keeps `%APPDATA%\zookeepr` and `%LOCALAPPDATA%\zookeepr`.
-  - **Purge.** Interactive, it then asks "Also delete settings and history? [y/N]" (No by default; `-Quiet` and runs without a console never ask). Yes, or `-Purge`, removes both data directories as well, and runs the script's purge in each distro whose core it found.
+  - **Purge.** Interactive, it then asks "Also delete settings and history? [y/N]" (No by default; `-Quiet` and runs without a console never ask). Yes, or `-Purge`, removes both data directories as well (and the instance's `ZOOKEEPR_STATE_DIR`; for an isolated instance its `ZOOKEEPR_HOME` instead of both), and runs the script's purge in each distro whose core it found.
   - **Hooks command.** `zookeepr agent hooks remove` removes only our session hooks from the instance's harness config dirs (an isolated instance's `<h>/providers/<harness>`), keeps everything else in the files, says what it removed ("no session hooks to remove" when none) and starts no daemon; a file it cannot change makes it exit 1.
 - **Verify:** windows (Pester, a stub `wsl.exe`); unit; integration
 - **Test:** `dist/tests/install_ps1.Tests.ps1::uninstall_keeps_data_unless_purge`; `crates/zookeepr/src/agent/hooks/tests.rs::the_removal_report_names_what_was_removed_and_fails_on_a_file_it_could_not_change`; `crates/zookeepr/tests/fast_cli.rs::fast_cli_agent_hooks_remove_takes_out_only_ours`
@@ -1236,9 +1237,9 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 - **Milestone:** M5
 
 #### AC-PKG-27 — Installed apps entry (Windows)
-- **Statement:** After an install, `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\zookeepr` holds `DisplayName` `zookeepr`, `DisplayVersion` (the release's version), `Publisher`, `InstallLocation` (the install dir), `DisplayIcon` (`icons\zookeepr.ico` there), `EstimatedSize`, `NoModify` = 1, `NoRepair` = 1, `UninstallString` = `"<powershell.exe>" -NoProfile -ExecutionPolicy Bypass -File "<install dir>\install.ps1" -Uninstall -InstallDir "<install dir>" -StartMenuDir "<Start-menu dir>"` and `QuietUninstallString` = the same plus ` -Quiet`; `install.ps1` is in the install dir. An upgrade keeps one entry. The quiet uninstall it names removes the install dir, the shortcut and the entry, and keeps the data.
+- **Statement:** After an install, `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\zookeepr` holds `DisplayName` `zookeepr`, `DisplayVersion` (the release's version), `Publisher`, `InstallLocation` (the install dir), `DisplayIcon` (`icons\zookeepr.ico` there), `EstimatedSize`, `NoModify` = 1, `NoRepair` = 1, `UninstallString` = `"<powershell.exe>" -NoProfile -ExecutionPolicy Bypass -File "<install dir>\install.ps1" -Uninstall -InstallDir "<install dir>" -StartMenuDir "<Start-menu dir>"` and `QuietUninstallString` = the same plus ` -Quiet`; `install.ps1` is in the install dir, with the text of the script that installed (from a file, `irm | iex` or a scriptblock), whatever `install.ps1` the zip bundles. An upgrade keeps one entry. The quiet uninstall it names removes the install dir, the shortcut and the entry, and keeps the data.
 - **Verify:** windows (Pester); integration (release workflow, the real build)
-- **Test:** `dist/tests/install_ps1.Tests.ps1::installed_apps_entry`; `.github/workflows/release.yml::windows/one-line-install`
+- **Test:** `dist/tests/install_ps1.Tests.ps1::installed_apps_entry`; `dist/tests/install_ps1.Tests.ps1::one_line_install`; `.github/workflows/release.yml::windows/one-line-install`
 - **Source:** D55, User decisions 2026-12-20; M5.B7
 - **Milestone:** M5
 
@@ -1252,8 +1253,8 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 - **Source:** D55, User decisions 2026-12-20; M5.B7
 #### AC-PKG-29 — Uninstalling from inside zookeepr
 - **Statement:**
-  - **Linux.** `install.sh --uninstall --purge` run in a terminal of that install (`ZOOKEEPR_TERMINAL_ID` set, `ZOOKEEPR_BIN_DIR` under its `core/`) exits non-zero naming `--force` and changes nothing; with `--force` it purges. Its `core stop` runs without `ZOOKEEPR_SOCKET`, `ZOOKEEPR_TERMINAL_ID`, `ZOOKEEPR_ENV`, `ZOOKEEPR_BIN_DIR`, `ZOOKEEPR_HOME` and `ZOOKEEPR_STATE_DIR`, so it stops this install's core; from a terminal of another instance the purge needs no `--force`.
-  - **Windows.** `install.ps1 -Uninstall` runs its native `zookeepr.exe core stop` and `zookeepr.exe agent hooks remove` without `ZOOKEEPR_SOCKET`, `ZOOKEEPR_TERMINAL_ID`, `ZOOKEEPR_ENV` and `ZOOKEEPR_BIN_DIR` (it stops the app first, asking when interactive).
+  - **Linux.** `install.sh --uninstall --purge` run in a terminal of that install (`ZOOKEEPR_TERMINAL_ID` set, `ZOOKEEPR_BIN_DIR` under its `core/`) exits non-zero naming `--force` and changes nothing; with `--force` it purges. Its `core stop` runs without `ZOOKEEPR_SOCKET`, `ZOOKEEPR_TERMINAL_ID`, `ZOOKEEPR_ENV`, `ZOOKEEPR_BIN_DIR`, `ZOOKEEPR_HOME` and `ZOOKEEPR_STATE_DIR`, so it stops this install's core; from a terminal of another instance the purge needs no `--force`. With `--force`, in a real terminal of the install whose pty closes when the core stops, the installer names a log and the core stop and the purge still finish (detached: a `systemd-run --user` unit where systemd runs the cores, else a new session).
+  - **Windows.** `install.ps1 -Uninstall` runs its native `zookeepr.exe core stop` and `zookeepr.exe agent hooks remove` without `ZOOKEEPR_SOCKET`, `ZOOKEEPR_TERMINAL_ID`, `ZOOKEEPR_ENV` and `ZOOKEEPR_BIN_DIR`, and with the installed instance's `ZOOKEEPR_HOME` and `ZOOKEEPR_STATE_DIR` (AC-PKG-13), not the terminal's; `-Purge` there deletes the installed instance's data and leaves the terminal instance's home and state dir (it stops the app first, asking when interactive).
 - **Verify:** integration
 - **Test:** `dist/tests/install_sh.sh::purge_inside_its_own_terminal`; `dist/tests/install_ps1.Tests.ps1::uninstall_keeps_data_unless_purge`
 - **Source:** Agent decisions 2026-12-20 (dogfooding), D55

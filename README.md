@@ -110,6 +110,18 @@ It downloads the latest release and its `SHA256SUMS`, checks the zip against it,
 & ([scriptblock]::Create((irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1))) -Version 0.1.0-alpha.2 -AddToPath
 ```
 
+**Verify the installer first.** The one-liner runs `install.ps1` before anything checks it (the script then checks the zip). To check the script too, download it with `SHA256SUMS`, compare, then run it:
+
+```powershell
+$u = 'https://github.com/MojangPlsFix/zookeepr/releases/latest/download'
+irm "$u/install.ps1" -OutFile install.ps1; irm "$u/SHA256SUMS" -OutFile SHA256SUMS
+$want = (Select-String '^([0-9a-f]{64})\s+install\.ps1$' SHA256SUMS).Matches[0].Groups[1].Value
+if ((Get-FileHash install.ps1 -Algorithm SHA256).Hash -ne $want) { throw 'install.ps1 does not match SHA256SUMS' }
+powershell -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+On Linux: `u=https://github.com/MojangPlsFix/zookeepr/releases/latest/download; curl -fsSL -O "$u/install.sh" -O "$u/SHA256SUMS" && sha256sum --ignore-missing -c SHA256SUMS && bash install.sh`. `SHA256SUMS` comes from the same release, so this catches a damaged or swapped download, not a compromised release (releases are not signed yet).
+
 **From the zip.** Download `zookeepr-<version>-windows-x86_64.zip` and `SHA256SUMS` from the [Releases](../../releases) page, unzip, and run `install.ps1` from the unzipped folder (right-click › Run with PowerShell, or `powershell -ExecutionPolicy Bypass -File .\install.ps1`). It verifies the zip when the zip and `SHA256SUMS` sit beside the script or beside the unzipped folder; from a bare unzipped folder it installs without a check and says so. The unzipped folder also runs as it is: start `zookeepr-app.exe`, keeping the files of the zip together (`ghostty-vt.dll`, `conpty\`, `linux\`, `icons\` belong beside the executables).
 
 **SmartScreen (zip only).** Releases are not code-signed yet, so for files downloaded with a browser Windows may say "Windows protected your PC" when you start `zookeepr-app.exe` or `install.ps1`. Check the zip's hash against `SHA256SUMS` first, then choose **More info › Run anyway**. If the warning shows for every file, unblock the zip before unzipping (file Properties › Unblock, or `Unblock-File .\zookeepr-<version>-windows-x86_64.zip`). Antivirus tools may also look closely at the unsigned executables; that is the same cause.

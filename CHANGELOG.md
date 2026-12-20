@@ -40,8 +40,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A multi-line paste into a program without bracketed paste asks before sending ("Paste N lines?").
 - `zookeepr core stop --force`. Without `--force`, `core stop` typed in a zookeepr terminal of the core it would stop
   is refused, since it would end that terminal too; `core restart` keeps every terminal and is never refused.
-  `install.sh --uninstall --purge` asks for `--force` the same way, and its `core stop` (also `install.ps1`'s) stops
-  the installed instance's core, not the one of the terminal it runs in.
+  `install.sh --uninstall --purge` asks for `--force` the same way; with `--force` the purge finishes on its own after
+  the terminal closes (a log in `$TMPDIR` says how it went). Its `core stop` (also `install.ps1`'s, and the Windows
+  uninstall's hook removal and `-Purge`) reaches the installed instance, not the one of the terminal it runs in.
+- Windows: the Installed apps entry's Uninstall is always the `install.ps1` that installed, so installing an older
+  release with a newer `install.ps1` keeps a working Uninstall.
 - `docs/dogfooding.md`: using the released alpha as your daily terminal while developing zookeepr in it.
 
 ### Security
