@@ -750,7 +750,9 @@ From the wave20 review council; they refine the user decisions "Harness session 
   (opened without following a link: this user's, Unix no group or other bits, Windows a DACL allowing no one but
   the user, `SYSTEM` and the Administrators, and owned by the user), opens the claimed file without following a link
   and without blocking on a FIFO, and checks that same handle: a regular file of this user, private, one name, at
-  most 64 KiB. Windows creates the resume dir with a protected DACL for the user alone, which its files inherit.
+  most 64 KiB. Windows creates the resume dir with a protected DACL for the user alone, which its files inherit. An
+  elevated process also makes the user the owner of what it makes private (its token would give it to the
+  Administrators); a normal one keeps the owner as created, since setting it made non-elevated cores fail to bind.
 - **report-session is not bound to its terminal; accepted risk** (agent): any process of the user that can reach
   the owner-only socket may report a session for another of that user's shell tabs. A per-terminal token in the
   environment (Herdr's `OSC7577_TOKEN`) would not make this a boundary: the same user reads any of their processes'
@@ -797,7 +799,9 @@ From the wave20 review council; they refine the user decisions "Harness session 
   lookup also searches `~/.local/bin` (Claude Code's and Codex's installers), `~/.bun/bin` (omp and pi through bun),
   `~/.npm-global/bin` and nvm's `~/.nvm/versions/node/*/bin` (newest version first) after the login `PATH`, so a
   harness is still found when its startup file cannot be probed. They come last, so the user's own `PATH` order
-  wins; an isolated instance adds none (its fence keeps the home out anyway, D52). As Orca's lookup does (its WSL
+  wins; an isolated instance adds none (its fence keeps the home out anyway, D52). A harness found only there gets
+  them appended to its launch's `PATH` too, after the login shell's, so an nvm launcher's `#!/usr/bin/env node`
+  finds the node beside it. As Orca's lookup does (its WSL
   agent detection appends these folders behind the login PATH); VS Code and Herdr add none. **Not done**: nvm's
   default alias is not resolved (any installed version may answer, newest first), and Windows keeps its registry
   PATH lookup unchanged.
@@ -857,7 +861,9 @@ Accepted defaults:
   `hooks/<instance8>.json` (`$XDG_STATE_HOME` or `~/.local/state`, `%LOCALAPPDATA%` on Windows, plus `zookeepr`),
   naming its home and config dirs; it writes the record on every install and deletes it on opt-out and on
   `zookeepr agent hooks remove` (the uninstall's). Either removes the entry only from config dirs no other record
-  keeps; a record whose home is gone is stale. **Not done**: while
+  keeps; a record whose home is gone is stale. One file lock in that dir (`hooks/lock`) covers an instance's record
+  change, keeper check and hook edits, so an opt-out racing another instance's install never removes the entry that
+  instance keeps. **Not done**: while
   another instance keeps the entry, the opted-out instance's terminals still run it and report to it; an instance from
   before this rule has no record, so another instance's opt-out may remove its entry until its next core start
   reinstalls it; purging the default instance's state deletes the records too.
