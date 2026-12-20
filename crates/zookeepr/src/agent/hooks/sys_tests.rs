@@ -11,6 +11,18 @@ fn done(results: &[(Harness, Done)]) -> Vec<Done> {
     results.iter().map(|(_, done)| *done).collect()
 }
 
+/// The `trusted_hash` recorded in `config` for `key`.
+fn trusted(config: &str, key: &str) -> Option<String> {
+    let doc: toml_edit::DocumentMut = config.parse().unwrap();
+    let entry = doc.get("hooks")?.get("state")?.get(key)?;
+    entry.get("trusted_hash")?.as_str().map(str::to_owned)
+}
+
+/// The path of `hooks.json` in the Codex home `dir` as its trust keys name it when Codex canonicalizes it.
+fn canonical_hooks(dir: &Path) -> PathBuf {
+    plain(fs::canonicalize(dir).unwrap()).join("hooks.json")
+}
+
 #[test]
 fn nothing_is_made_for_a_harness_never_run() {
     let tmp = Scratch::new("hooks-absent");
@@ -41,13 +53,9 @@ fn every_harness_gets_its_hook_once_and_loses_only_ours() {
     let hooks = fs::read_to_string(roots.codex.join("hooks.json")).unwrap();
     assert!(hooks.contains("agent report-session codex"), "{hooks}");
     let config = fs::read_to_string(roots.codex.join("config.toml")).unwrap();
-    let canonical = fs::canonicalize(&roots.codex).unwrap().join("hooks.json");
-    let key = codex::key(&canonical, (0, 0));
+    let key = codex::key(&canonical_hooks(&roots.codex), (0, 0));
     let hash = codex::hash(&super::super::command(Harness::Codex, Os::Unix));
-    assert!(
-        config.contains(&format!("[hooks.state.\"{key}\"]\ntrusted_hash = \"{hash}\"")),
-        "{config}"
-    );
+    assert_eq!(trusted(&config, &key), Some(hash), "{config}");
     assert!(
         config.starts_with("model = \"o4\" # mine\n") && config.contains("hooks = true"),
         "{config}"
@@ -142,7 +150,7 @@ fn codex_trust_names_the_default_home_as_written() {
     assert_eq!(done(&sync(&roots, Os::Unix, true))[1], Done::Installed);
     let config = fs::read_to_string(roots.codex.join("config.toml")).unwrap();
     let key = codex::key(&home.join(".codex").join("hooks.json"), (0, 0));
-    assert!(config.contains(&format!("[hooks.state.\"{key}\"]")), "{config}");
+    assert!(trusted(&config, &key).is_some(), "{config}");
 }
 
 #[test]
@@ -156,4 +164,85 @@ fn windows_canonical_paths_lose_their_verbatim_prefix() {
         PathBuf::from(r"\\srv\share\.codex")
     );
     assert_eq!(plain(PathBuf::from("/h/.codex")), PathBuf::from("/h/.codex"));
+}
+
+/// A dotfile manager's symlinked `settings.json` stays a link to the rewritten file, and a private file stays
+/// private.
+#[cfg(unix)]
+#[test]
+fn a_rewrite_keeps_the_symlink_and_the_files_mode() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = Scratch::new("hooks-link-mode");
+    let roots = roots(tmp.path());
+    fs::create_dir_all(&roots.claude).unwrap();
+    fs::create_dir_all(&roots.codex).unwrap();
+    let dotfiles = tmp.path().join("dotfiles");
+    fs::create_dir_all(&dotfiles).unwrap();
+    let real = dotfiles.join("settings.json");
+    fs::write(&real, "{}\n").unwrap();
+    fs::set_permissions(&real, fs::Permissions::from_mode(0o600)).unwrap();
+    let link = roots.claude.join("settings.json");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let config = roots.codex.join("config.toml");
+    fs::write(&config, "model = \"o4\"\n").unwrap();
+    fs::set_permissions(&config, fs::Permissions::from_mode(0o640)).unwrap();
+    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+
+    assert_eq!(done(&sync(&roots, Os::Unix, true))[..2], [Done::Installed; 2]);
+    assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+    assert!(fs::read_to_string(&real).unwrap().contains("report-session"));
+    assert_eq!((mode(&real), mode(&config)), (0o600, 0o640));
+    assert_eq!(mode(&roots.codex.join("hooks.json")), 0o600, "a new file is private");
+    assert_eq!(done(&sync(&roots, Os::Unix, false))[..2], [Done::Removed; 2]);
+    assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+    assert_eq!(fs::read_to_string(&real).unwrap(), "{}\n");
+    assert_eq!(mode(&real), 0o600);
+    let names: Vec<_> = fs::read_dir(&dotfiles)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(names, ["settings.json"], "no temp file left");
+    fs::remove_file(&real).unwrap();
+    assert_eq!(
+        done(&sync(&roots, Os::Unix, true))[0],
+        Done::Failed,
+        "a link to nothing"
+    );
+}
+
+/// Codex keys trust by position: updating ours keeps the user's handler after it trusted, and removing ours moves
+/// the user's trust down with it.
+#[test]
+fn the_users_codex_trust_follows_its_handler() {
+    let tmp = Scratch::new("hooks-codex-shift");
+    let roots = roots(tmp.path());
+    fs::create_dir_all(&roots.codex).unwrap();
+    let hooks_path = roots.codex.join("hooks.json");
+    let theirs = "~/bin/greet";
+    let text = serde_json::json!({"hooks": {"SessionStart": [
+        {"matcher": "startup", "hooks": [{"type": "command", "command": "/old/zookeepr agent report-session codex"}]},
+        {"hooks": [{"type": "command", "command": theirs}]}
+    ]}});
+    fs::write(&hooks_path, text.to_string()).unwrap();
+    let canonical = canonical_hooks(&roots.codex);
+    let key = |at| codex::key(&canonical, at);
+    let user_hash = "sha256:theirs";
+    fs::write(
+        roots.codex.join("config.toml"),
+        format!("[hooks.state.'{}']\ntrusted_hash = \"{user_hash}\"\n", key((1, 0))),
+    )
+    .unwrap();
+    let trusted = |config: &str, at| trusted(config, &key(at));
+
+    assert_eq!(done(&sync(&roots, Os::Unix, true))[1], Done::Installed);
+    let config = fs::read_to_string(roots.codex.join("config.toml")).unwrap();
+    let ours = codex::hash(&super::super::command(Harness::Codex, Os::Unix));
+    assert_eq!(trusted(&config, (0, 0)), Some(ours), "{config}");
+    assert_eq!(trusted(&config, (1, 0)).as_deref(), Some(user_hash), "{config}");
+
+    assert_eq!(done(&sync(&roots, Os::Unix, false))[1], Done::Removed);
+    let config = fs::read_to_string(roots.codex.join("config.toml")).unwrap();
+    assert_eq!(trusted(&config, (0, 0)).as_deref(), Some(user_hash), "{config}");
+    assert_eq!(trusted(&config, (1, 0)), None, "{config}");
+    assert!(fs::read_to_string(&hooks_path).unwrap().contains(theirs));
 }

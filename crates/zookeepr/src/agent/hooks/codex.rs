@@ -3,12 +3,13 @@
 //! the SHA-256 of the hook's normalised definition (verified against `codex app-server` `hooks/list`, Codex
 //! 0.177.4; atuin does the same). The user asked for the hook by keeping `[resume] harness_hooks` on, so the daemon
 //! records its own hook as trusted, keeps `[features] hooks = true` (older Codex releases default it off) unless
-//! the user turned hooks off, and removes only its own trust on uninstall. Pure: `config.toml` text in, text out.
+//! the user turned hooks off, and removes only its own trust on uninstall. The key is a position, so where an edit
+//! moves the user's handlers their trust moves along. Pure: `config.toml` text in, text out.
 
 use std::path::Path;
 
 use sha2::{Digest, Sha256};
-use toml_edit::{DocumentMut, Item, Table, value};
+use toml_edit::{DocumentMut, Item, Table, TableLike, value};
 
 use super::{MATCHER, TIMEOUT_S};
 
@@ -34,6 +35,33 @@ pub fn key(hooks_json: &Path, (group, handler): (usize, usize)) -> String {
     format!("{}:{EVENT}:{group}:{handler}", hooks_json.display())
 }
 
+/// The trust keys (before, after) of the handlers an edit of `hooks_json` moved: `before` and `after` are where
+/// the same handlers were and are, in order ([`super::others`]).
+pub fn moves(hooks_json: &Path, before: &[(usize, usize)], after: &[(usize, usize)]) -> Vec<(String, String)> {
+    before
+        .iter()
+        .zip(after)
+        .filter(|(was, is)| was != is)
+        .map(|(was, is)| (key(hooks_json, *was), key(hooks_json, *is)))
+        .collect()
+}
+
+/// Moves the entries of `state` from each `moved` key (before, after) to its new key, all at once, so a chain of
+/// shifts never overwrites an entry still to move; a handler that had no entry leaves none where it went.
+fn rekey(state: &mut dyn TableLike, moved: &[(String, String)]) {
+    let taken: Vec<(&str, Option<Item>)> = moved.iter().map(|(was, is)| (is.as_str(), state.remove(was))).collect();
+    for (is, entry) in taken {
+        match entry {
+            Some(entry) => {
+                state.insert(is, entry);
+            }
+            None => {
+                state.remove(is);
+            }
+        }
+    }
+}
+
 /// A `config.toml` the trust cannot be recorded in: not TOML, or its `hooks` or `hooks.state` is no table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Unusable;
@@ -45,11 +73,16 @@ fn implicit() -> Item {
     Item::Table(table)
 }
 
-/// `config` (Codex's `config.toml`, empty when there is none) with `trusted` ((key, hash) pairs) recorded as
-/// trusted and the trust of `gone` keys removed, and `[features] hooks = true` unless `hooks` is set already;
-/// `Ok(None)` when nothing changes. A file that is not TOML, or whose `hooks` or `hooks.state` is no table, is
-/// refused and left alone.
-pub fn trust(config: &str, trusted: &[(String, String)], gone: &[String]) -> Result<Option<String>, Unusable> {
+/// `config` (Codex's `config.toml`, empty when there is none) with the trust of `gone` keys removed, the user's
+/// trust `moved` ((before, after) keys, [`moves`]), `trusted` ((key, hash) pairs) recorded as trusted, and
+/// `[features] hooks = true` unless `hooks` is set already; `Ok(None)` when nothing changes. A file that is not
+/// TOML, or whose `hooks` or `hooks.state` is no table, is refused and left alone.
+pub fn trust(
+    config: &str,
+    trusted: &[(String, String)],
+    gone: &[String],
+    moved: &[(String, String)],
+) -> Result<Option<String>, Unusable> {
     let mut doc: DocumentMut = config.parse().map_err(|_| Unusable)?;
     let features = doc
         .entry("features")
@@ -72,6 +105,7 @@ pub fn trust(config: &str, trusted: &[(String, String)], gone: &[String]) -> Res
     for key in gone.iter().filter(|key| !trusted.iter().any(|(k, _)| k == *key)) {
         state.remove(key);
     }
+    rekey(state, moved);
     for (key, hash) in trusted {
         let entry = state
             .entry(key)
@@ -87,9 +121,13 @@ pub fn trust(config: &str, trusted: &[(String, String)], gone: &[String]) -> Res
 }
 
 /// `config` without the trust of `ours` ((key, hash) of our hooks where they were before their removal), where
-/// the recorded hash is still that one; `Ok(None)` when nothing changes. The `[features] hooks` setting stays: it
-/// may be the user's.
-pub fn untrust(config: &str, ours: &[(String, String)]) -> Result<Option<String>, Unusable> {
+/// the recorded hash is still that one, and with the user's trust `moved` ((before, after) keys, [`moves`]);
+/// `Ok(None)` when nothing changes. The `[features] hooks` setting stays: it may be the user's.
+pub fn untrust(
+    config: &str,
+    ours: &[(String, String)],
+    moved: &[(String, String)],
+) -> Result<Option<String>, Unusable> {
     let mut doc: DocumentMut = config.parse().map_err(|_| Unusable)?;
     let Some(state) = doc
         .get_mut("hooks")
@@ -99,7 +137,6 @@ pub fn untrust(config: &str, ours: &[(String, String)]) -> Result<Option<String>
     else {
         return Ok(None);
     };
-    let mut changed = false;
     for (key, hash) in ours {
         let recorded = state
             .get(key)
@@ -109,10 +146,11 @@ pub fn untrust(config: &str, ours: &[(String, String)]) -> Result<Option<String>
             == Some(hash.as_str());
         if recorded {
             state.remove(key);
-            changed = true;
         }
     }
-    Ok(changed.then(|| doc.to_string()))
+    rekey(state, moved);
+    let out = doc.to_string();
+    Ok((out != config).then_some(out))
 }
 
 #[cfg(test)]
