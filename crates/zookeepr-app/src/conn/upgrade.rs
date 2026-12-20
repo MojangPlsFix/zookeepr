@@ -8,7 +8,7 @@ mod tests {
     use serde_json::{Value, json};
     use zookeepr_proto::error::{Busy, ErrorBody, ErrorCode};
     use zookeepr_proto::frame::{Decoder, Kind, Origin};
-    use zookeepr_proto::handshake::{EnvInfo, EnvKind, PROTO, Persistence, Refused, RefusedCode, Welcome};
+    use zookeepr_proto::handshake::{EnvInfo, EnvKind, PROTO, PTY_HOLDER, Persistence, Refused, RefusedCode, Welcome};
     use zookeepr_proto::msg::{ClientMsg, DaemonMsg, Reply, Request, Response, Settings, decode_client_msg};
 
     use crate::conn::env::{EnvConn, EnvSpec, display};
@@ -111,7 +111,7 @@ mod tests {
                 automount_root: None,
             },
             ghostty: "1.1.0".into(),
-            features: Vec::new(),
+            features: vec![PTY_HOLDER.into()],
             harnesses: Vec::new(),
             safe_mode: false,
             live_terminals,
@@ -163,7 +163,8 @@ mod tests {
             assert_eq!(
                 c.state.banner(2, "Linux"),
                 Some(Banner::Update {
-                    live_terminals: answer.live_terminals
+                    live_terminals: answer.live_terminals,
+                    holder: true
                 }),
                 "{what}"
             );
@@ -226,6 +227,7 @@ mod tests {
             have: PROTO - 1,
             build: OLD.into(),
             live_terminals: 2,
+            features: Vec::new(),
         }));
         c.on_item(link, refused, 1);
         assert_eq!(c.state.phase(), Phase::Refused { live_terminals: 2 });

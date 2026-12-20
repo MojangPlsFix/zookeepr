@@ -185,7 +185,7 @@ fn term_facts(info: &DaemonInfo, socket: &Path, core: Option<(PathBuf, Arc<Probe
     let files = layout.as_ref().map(|layout| layout.state.join("files"));
     let resume = layout
         .zip(exe.clone())
-        .map(|(layout, helper)| Relaunch::sweep_at(&layout.state, helper));
+        .map(|(layout, helper)| Relaunch::at(&layout.state, helper));
     let (shell_dir, probe) = core.unzip();
     let bin_dir = exe
         .and_then(|exe| exe.parent().map(Path::to_path_buf))

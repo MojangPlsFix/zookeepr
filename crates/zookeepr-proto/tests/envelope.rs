@@ -10,8 +10,8 @@ use serde_json::{Value, json};
 use zookeepr_proto::error::{Busy, ErrorBody, ErrorCode, PROTO_MISMATCH_HINT};
 use zookeepr_proto::frame::{CloseReason, PaintBegin, PaintEnd};
 use zookeepr_proto::handshake::{
-    Caller, ConnState, EnvInfo, EnvKind, Handshake, Hello, HelloDecision, PROTO, Persistence, Refused, RefusedCode,
-    Role, Welcome, decide_hello,
+    Caller, ConnState, EnvInfo, EnvKind, Handshake, Hello, HelloDecision, PROTO, PTY_HOLDER, Persistence, Refused,
+    RefusedCode, Role, Welcome, decide_hello,
 };
 use zookeepr_proto::ids::{IdError, OpId, ProjectId, TerminalId, WorktreeId};
 use zookeepr_proto::mgmt::{
@@ -277,11 +277,25 @@ fn negotiate_exact_match_only() {
         have: 4,
         build: "0.4.0+1a2b3c4d".into(),
         live_terminals: 5,
+        features: Vec::new(),
     });
     assert_eq!(
         to_json(&refused),
         json!({"refused":{"code":"proto_mismatch","have":4,"build":"0.4.0+1a2b3c4d","live_terminals":5}})
     );
+    // A daemon whose terminals survive its restart says so; one that predates `features` reads as saying nothing.
+    let held = Handshake::Refused(Refused {
+        code: RefusedCode::ProtoMismatch,
+        have: 4,
+        build: "b".into(),
+        live_terminals: 1,
+        features: vec![PTY_HOLDER.into()],
+    });
+    assert_eq!(
+        to_json(&held),
+        json!({"refused":{"code":"proto_mismatch","have":4,"build":"b","live_terminals":1,"features":["pty_holder"]}})
+    );
+    assert_eq!(serde_json::from_value::<Handshake>(to_json(&held)).ok(), Some(held));
     assert_eq!(
         to_json(&Handshake::Hello(hello(4, Role::Cli))),
         json!({"hello":{"proto":4,"client":"cli","build":"0.4.0+1a2b3c4d","features":[]}})

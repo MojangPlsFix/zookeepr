@@ -5,7 +5,7 @@
 
 use std::collections::VecDeque;
 
-use zookeepr_proto::model::TermState;
+use zookeepr_proto::model::{TermState, TerminalRec};
 
 use super::holder_proto::Previous;
 
@@ -73,6 +73,54 @@ pub fn exits(draining: bool, controller: bool, terminals: usize) -> bool {
     terminals == 0 && (draining || !controller)
 }
 
+/// The pid a holder answers a `spawn` of an id it already has with: only the same launch asked again (the same
+/// terminal from the same controller, its program started) gets it. Anything else, such as a new controller's first
+/// id that a dead controller's spawn still holds, is refused (`None`) and never handed another terminal's program.
+pub fn spawned_again(same_name: bool, same_controller: bool, pid: u32) -> Option<u32> {
+    (same_name && same_controller && pid != 0).then_some(pid)
+}
+
+/// The first terminal id a core gives out on a holder: past `next_id`, the holder's high-water mark (every id it
+/// ever started, including one still starting for a controller that died), and past every id it lists.
+pub fn first_id(next_id: u32, listed: impl IntoIterator<Item = u32>) -> u32 {
+    listed
+        .into_iter()
+        .map(|id| id.saturating_add(1))
+        .fold(next_id.max(1), u32::max)
+}
+
+/// Whether a holder forgets a terminal as soon as its program ends: only while no controller can release it, after
+/// a core of another wire version said `hello` (`foreign`) and none of its own version took over since. A holder
+/// that merely has no controller keeps the end for the next core, which records it.
+pub fn released_on_exit(foreign: bool, controller: bool) -> bool {
+    foreign && !controller
+}
+
+/// `stopped{reason}` of a terminal whose program runs on in a holder of another wire version: this core cannot show
+/// it, and auto-resume must not start it a second time while the old holder drains.
+pub const OLD_HOLDER: &str = "old_holder";
+
+/// What the start makes of a record whose terminal a holder of another wire version runs: a running one is stopped
+/// with [`OLD_HOLDER`], never lost (lost resumes).
+pub fn old_holder_state(rec: &TerminalRec) -> Option<TermState> {
+    (rec.state == TermState::Running).then(|| TermState::Stopped {
+        reason: OLD_HOLDER.to_owned(),
+    })
+}
+
+/// An adopted terminal's resume launch has recovered: its program outlived the core that started it, whose early
+/// window timer is gone. Clears the hand-typed agent's `resumed` mark and the retry state; returns whether `rec`
+/// changed.
+pub fn settle_adopted(rec: &mut TerminalRec) -> bool {
+    let typed = rec.typed_agent.as_mut().filter(|typed| typed.resumed);
+    let changed = typed.is_some() || rec.retry.is_some();
+    if let Some(typed) = typed {
+        typed.resumed = false;
+    }
+    rec.retry = None;
+    changed
+}
+
 /// Why a holder refuses a new terminal, if it does.
 pub fn spawn_refusal(draining: bool, stopping: bool) -> Option<&'static str> {
     if stopping {
@@ -132,8 +180,9 @@ pub enum Replay {
     Blank,
 }
 
-/// The replay of a held terminal: exact when the previous core handed over and its screen is here (from where the
-/// screen ends within the tail), else the tail, unless in `safe_mode`.
+/// The replay of a held terminal: exact when the previous core handed over, its screen is here and the tail still
+/// starts at or before where the screen ends (from there on), else the tail, unless in `safe_mode`. A tail that lost
+/// output after the screen (over [`TAIL_BYTES`] came since) cannot continue it: inexact.
 pub fn replay(
     previous: Previous,
     screen: bool,
@@ -142,7 +191,7 @@ pub fn replay(
     tail: usize,
     safe_mode: bool,
 ) -> Replay {
-    if previous == Previous::Handover && screen {
+    if previous == Previous::Handover && screen && raw_offset <= saved_offset {
         let from = usize::try_from(saved_offset.saturating_sub(raw_offset)).unwrap_or(usize::MAX);
         return Replay::Exact { from: from.min(tail) };
     }

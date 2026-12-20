@@ -133,12 +133,13 @@ pub struct Relaunch {
 }
 
 impl Relaunch {
-    /// The instance whose state dir is `state` resumes through `helper`; the launch files a previous daemon left are
-    /// swept here, before anything resumes.
-    pub fn sweep_at(state: &std::path::Path, helper: PathBuf) -> Self {
-        let dir = crate::agent::relaunch_sys::dir(state);
-        crate::agent::relaunch_sys::sweep(&dir);
-        Self { dir, helper }
+    /// The instance whose state dir is `state` resumes through `helper`. The launch files a previous daemon left are
+    /// swept once the held terminals were adopted ([`registry::Terminals::sweep_launches`]).
+    pub fn at(state: &std::path::Path, helper: PathBuf) -> Self {
+        Self {
+            dir: crate::agent::relaunch_sys::dir(state),
+            helper,
+        }
     }
 }
 
@@ -235,6 +236,7 @@ pub mod registry {
             Err(not_found(&params.id))
         }
         pub fn sweep_files(&self) {}
+        pub fn sweep_launches(&self) {}
         pub fn close_guarded(&self, params: &TerminalClose) -> Result<TerminalClosed, ErrorBody> {
             Err(not_found(&params.id))
         }

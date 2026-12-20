@@ -122,9 +122,10 @@ fn ac_state_11_degraded_distro_banner_and_tooltip_text() {
     assert_eq!(c.state.note(7, &c.spec.name).as_deref(), Some(want));
 }
 
-/// AC-STATE-13: a refused handshake (`proto_mismatch`, N−2, 4 live terminals) shows `copy.update_pending_title`
-/// with `Restart core (4 terminals keep running)` from `refused.live_terminals`; the bridge's end keeps it
-/// (no reconnect loop), and nothing is retried.
+/// AC-STATE-13: a refused handshake (`proto_mismatch`, N−2, 4 live terminals, no `pty_holder` feature: the core
+/// owns its PTYs) shows `copy.update_pending_title` with `Restart core (ends 4 terminals)` from
+/// `refused.live_terminals`; the bridge's end keeps it (no reconnect loop), and nothing is retried. A refusing core
+/// that advertises `pty_holder` offers `Restart core (4 terminals keep running)`.
 #[test]
 fn ac_state_13_refused_core_shows_the_update_banner_with_the_live_count() {
     let (mut c, link, _sent) = conn("wsl:Ubuntu", "Ubuntu");
@@ -133,6 +134,7 @@ fn ac_state_13_refused_core_shows_the_update_banner_with_the_live_count() {
         have: PROTO - 2,
         build: "old".into(),
         live_terminals: 4,
+        features: Vec::new(),
     };
     c.on_item(link, Item::Msg(DaemonMsg::Refused(refused)), 5);
     c.on_item(link, Item::Ended("EOF".into()), 6);
@@ -140,10 +142,23 @@ fn ac_state_13_refused_core_shows_the_update_banner_with_the_live_count() {
     let b = banner(&c, 60_000).expect("update banner");
     assert_eq!(b.key(), "update");
     assert_eq!(b.text(), copy("update_pending_title"));
-    let action = copy("restart_core_action").replace("{n}", "4");
+    let action = copy("restart_core_ends_action").replace("{n}", "4");
     assert_eq!(b.actions(), [action.as_str()]);
-    assert_eq!(action, "Restart core (4 terminals keep running)");
+    assert_eq!(action, "Restart core (ends 4 terminals)");
     assert_eq!(c.state.retry_at(6), None, "a refusing core is not retried");
+
+    let (mut c, link, _sent) = conn("wsl:Ubuntu", "Ubuntu");
+    let refused = Refused {
+        code: RefusedCode::ProtoMismatch,
+        have: PROTO + 1,
+        build: "new".into(),
+        live_terminals: 4,
+        features: vec![zookeepr_proto::handshake::PTY_HOLDER.into()],
+    };
+    c.on_item(link, Item::Msg(DaemonMsg::Refused(refused)), 5);
+    let action = copy("restart_core_action").replace("{n}", "4");
+    assert_eq!(banner(&c, 60_000).expect("update banner").actions(), [action.as_str()]);
+    assert_eq!(action, "Restart core (4 terminals keep running)");
 }
 
 /// AC-STATE-17: a native core on the inbox ConPTY (`warnings: ["conpty_inbox"]`, durable) adds the muted line

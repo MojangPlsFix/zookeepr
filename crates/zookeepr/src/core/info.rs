@@ -160,6 +160,7 @@ impl DaemonInfo {
             have: self.proto,
             build: self.build.clone(),
             live_terminals: live.live_terminals,
+            features: self.features.clone(),
         }
     }
 

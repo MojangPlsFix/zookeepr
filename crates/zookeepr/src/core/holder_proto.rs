@@ -1,7 +1,9 @@
 //! The core ↔ PTY holder wire (PLAN §PTY holder): `[kind u8][terminal u32 LE][len u32 LE][payload]` over the
 //! holder's private socket. Terminal bytes (input, output, tails, screens) are raw; control payloads are JSON. The
 //! holder is the rarely-changing half, so the wire only ever grows: new fields carry `#[serde(default)]`, and a core
-//! reads a holder of any build that speaks [`VERSION`].
+//! reads a holder of any build that speaks [`VERSION`]. Across versions three things never change: the frame header,
+//! a `hello` with its `version` and `token`, and the holder's answer to a `hello` of another version, [`MISMATCH`]:
+//! what it runs, so that core keeps those terminals out of auto-resume while the holder drains.
 //!
 //! Derived from herdr-core crates/herdr-core/src/holder_proto.rs, Apache-2.0; modified: a `token` in `hello`, the
 //! terminal's name in `spawn`, OS strings as hex, screens and the handover's `screen`/`done`/`stored` frames.
@@ -60,6 +62,8 @@ pub const STORED: u8 = 109;
 /// Terminal `id`'s holder wrote the oldest unacknowledged `input` whole to its program: the core's writer sends the
 /// next one only then, so a program that stops reading fills the core's input queue (D46 admission).
 pub const WRITTEN: u8 = 110;
+/// [`Mismatch`]: the answer to a `hello` of another [`VERSION`] (with the right token); the holder drains.
+pub const MISMATCH: u8 = 111;
 
 /// One frame.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -199,6 +203,22 @@ pub struct Welcome {
     #[serde(default)]
     pub draining: bool,
     pub terminals: Vec<Held>,
+    /// Past every id the holder ever started, including one still starting for a controller that died (not in
+    /// `terminals`): the core's ids start here ([`crate::core::holder::first_id`]).
+    #[serde(default)]
+    pub next_id: u32,
+}
+
+/// `mismatch`: a holder of another wire version that this core cannot control. Its terminals run on until they end
+/// (it drains, then exits); the core neither shows nor resumes them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Mismatch {
+    pub version: u32,
+    #[serde(default)]
+    pub build: String,
+    /// The names of the terminals it runs.
+    #[serde(default)]
+    pub terminals: Vec<String>,
 }
 
 /// One terminal a holder runs; its `TAIL` (and `SCREEN`) frames follow the welcome in this order.

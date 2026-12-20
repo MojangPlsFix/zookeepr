@@ -1,4 +1,106 @@
+use zookeepr_proto::ids::TerminalId;
+use zookeepr_proto::model::{Creator, EnvPath, Retry, TermKind, TypedAgent};
+
 use super::*;
+
+fn rec(state: TermState) -> TerminalRec {
+    TerminalRec {
+        id: TerminalId::from_u32(1),
+        worktree: EnvPath("/w".to_owned()),
+        kind: TermKind::Shell,
+        argv: Vec::new(),
+        start_cwd: EnvPath("/w".to_owned()),
+        last_cwd: None,
+        title_user: None,
+        size: (80, 24),
+        state,
+        status: Default::default(),
+        created_by: Creator::App,
+        pid_start: None,
+        retry: None,
+        session_ambiguous: false,
+        typed_agent: None,
+    }
+}
+
+fn typed(resumed: bool) -> TypedAgent {
+    TypedAgent {
+        harness: "claude".to_owned(),
+        session_id: "s".to_owned(),
+        path: None,
+        seq: 3,
+        resumed,
+    }
+}
+
+#[test]
+fn a_spawn_of_a_known_id_gets_the_pid_only_for_the_same_started_launch() {
+    assert_eq!(spawned_again(true, true, 42), Some(42));
+    // A dead controller's spawn still holds the id: a new controller never gets that program.
+    assert_eq!(spawned_again(true, false, 42), None);
+    assert_eq!(spawned_again(false, true, 42), None);
+    assert_eq!(spawned_again(false, false, 42), None);
+    // Still starting: no pid to give.
+    assert_eq!(spawned_again(true, true, 0), None);
+}
+
+#[test]
+fn the_first_id_passes_the_high_water_mark_and_every_listed_id() {
+    assert_eq!(first_id(0, []), 1);
+    assert_eq!(first_id(1, []), 1);
+    // An id still starting for a dead controller is not listed, but the mark covers it.
+    assert_eq!(first_id(8, [3, 5]), 8);
+    assert_eq!(first_id(2, [3, 5]), 6);
+    // A holder that predates the mark (0) is counted by what it lists.
+    assert_eq!(first_id(0, [7]), 8);
+    assert_eq!(first_id(0, [u32::MAX]), u32::MAX);
+}
+
+#[test]
+fn ends_are_released_by_the_holder_only_after_a_foreign_hello_without_a_controller() {
+    assert!(released_on_exit(true, false));
+    assert!(!released_on_exit(true, true));
+    assert!(!released_on_exit(false, false));
+    assert!(!released_on_exit(false, true));
+}
+
+#[test]
+fn an_old_holders_running_terminals_stop_instead_of_resuming() {
+    assert_eq!(
+        old_holder_state(&rec(TermState::Running)),
+        Some(TermState::Stopped {
+            reason: "old_holder".to_owned()
+        })
+    );
+    for state in [TermState::Lost, TermState::Pending, TermState::Exited { code: Some(0) }] {
+        assert_eq!(old_holder_state(&rec(state.clone())), None, "{state:?}");
+    }
+}
+
+#[test]
+fn adoption_settles_a_resume_whose_early_window_timer_died_with_its_core() {
+    let mut r = rec(TermState::Running);
+    r.typed_agent = Some(typed(true));
+    assert!(settle_adopted(&mut r));
+    assert_eq!(r.typed_agent, Some(typed(false)));
+
+    let mut r = rec(TermState::Running);
+    r.retry = Some(Retry {
+        failures: 1,
+        next_at_ms: 5,
+        eligible: true,
+    });
+    r.typed_agent = Some(typed(false));
+    assert!(settle_adopted(&mut r));
+    assert_eq!((r.retry, r.typed_agent), (None, Some(typed(false))));
+
+    let mut r = rec(TermState::Running);
+    r.typed_agent = Some(typed(false));
+    assert!(!settle_adopted(&mut r), "nothing to settle");
+    let mut r = rec(TermState::Running);
+    assert!(!settle_adopted(&mut r));
+    assert_eq!(r, rec(TermState::Running));
+}
 
 #[test]
 fn the_tail_keeps_the_newest_bytes_and_counts_the_dropped_ones() {
@@ -92,15 +194,19 @@ fn replay_is_exact_only_after_a_stored_handover() {
         replay(Previous::Handover, true, 100, 130, 50, true),
         Replay::Exact { from: 30 }
     );
-    // The screen covers more than the tail holds, or less than its start: clamped.
+    // The screen covers more than the tail holds: clamped.
     assert_eq!(
         replay(Previous::Handover, true, 100, 500, 50, false),
         Replay::Exact { from: 50 }
     );
+    // The tail starts right where the screen ends: still contiguous.
     assert_eq!(
-        replay(Previous::Handover, true, 100, 40, 50, false),
+        replay(Previous::Handover, true, 100, 100, 50, false),
         Replay::Exact { from: 0 }
     );
+    // Over a tail's worth of output came after the screen: the tail starts past it, a gap nothing can repaint.
+    assert_eq!(replay(Previous::Handover, true, 100, 40, 50, false), Replay::Inexact);
+    assert_eq!(replay(Previous::Handover, true, 100, 99, 50, true), Replay::Blank);
     assert_eq!(replay(Previous::Handover, false, 0, 0, 5, false), Replay::Inexact);
     assert_eq!(replay(Previous::Crash, true, 0, 0, 5, false), Replay::Inexact);
     assert_eq!(replay(Previous::None, false, 0, 0, 5, false), Replay::Inexact);
