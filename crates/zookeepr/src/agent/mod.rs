@@ -1,6 +1,5 @@
 //! Agents (M3): the harness table, launch plans, per-environment probes and prompt delivery.
 
-pub mod codex_id;
 pub mod harness;
 pub mod hooks;
 pub mod launch;

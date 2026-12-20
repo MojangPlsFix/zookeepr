@@ -96,8 +96,8 @@ impl Hooks {
         self
     }
 
-    /// Complete OSC sequences libghostty does not implement (Codex's OSC 7577, D40), with a numeric code and a
-    /// payload of at most [`UNKNOWN_OSC_MAX_PAYLOAD`] bytes.
+    /// Complete OSC sequences libghostty does not implement (OSC 7577, the Program Resume Protocol), with a numeric
+    /// code and a payload of at most [`UNKNOWN_OSC_MAX_PAYLOAD`] bytes.
     pub fn on_unknown_osc(mut self, f: impl for<'a> FnMut(UnknownOsc<'a>) + Send + 'static) -> Hooks {
         self.unknown_osc = Some(Box::new(f));
         self

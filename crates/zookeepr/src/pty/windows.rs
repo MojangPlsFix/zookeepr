@@ -69,6 +69,7 @@ mod adopt;
 mod conpty;
 mod env;
 mod foreground;
+pub(super) mod process;
 
 /// Stack size of the reader, writer, waiter and console-close threads.
 const THREAD_STACK: usize = 128 * 1024;

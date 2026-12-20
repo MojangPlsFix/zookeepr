@@ -46,7 +46,7 @@ pub(super) fn start(
     (id, cwd): (&TerminalId, &Path),
 ) -> Start {
     let (run, typed) = match (origin, program) {
-        (Origin::Resume { run, rec, .. }, Program::Shell) => (run.as_ref(), rec.typed_agent.clone()),
+        (Origin::Resume { run, rec, .. }, Program::Shell) => (run.inside.as_ref(), rec.typed_agent.clone()),
         _ => (None, None),
     };
     let relaunched = run.zip(shell.plain_env).and_then(|((harness, argv), plain_env)| {
@@ -61,11 +61,11 @@ pub(super) fn start(
         )?;
         shell.launch.argv = wrapped.argv;
         *shell.env = wrapped.env;
-        Some(harness)
+        Some(*harness)
     });
     let harness = match (agent, relaunched) {
         (Some(TermKind::Agent { harness, .. }), _) => Some(harness.clone()),
-        (_, Some(resumed)) => Some(resumed.key().to_owned()),
+        (_, Some(Some(resumed))) => Some(resumed.key().to_owned()),
         _ => None,
     };
     Start { harness, typed }
@@ -136,6 +136,9 @@ impl Terminals {
         let Ok(entry) = self.find(id) else {
             return;
         };
+        if let Some(program) = &entry.program {
+            program.settle();
+        }
         let mut info = lock(&entry.info);
         let Some(typed) = info.typed.as_mut().filter(|typed| typed.resumed) else {
             return;

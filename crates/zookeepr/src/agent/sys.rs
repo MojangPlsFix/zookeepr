@@ -139,6 +139,22 @@ impl Agents {
         harness::available(|h| self.find(h, &search).is_some())
     }
 
+    /// The PTY argv of an agent terminal that resumes the command `argv` its OSC 7577 record reported: on Unix
+    /// through the login shell, which `exec`s it (a bare name found on the login `PATH`, never parsed); on Windows
+    /// as it is (the spawn looks a bare name up on `PATH`).
+    pub fn reported(&self, argv: Vec<String>) -> Vec<String> {
+        match Os::HOST {
+            Os::Unix => {
+                let shell = self
+                    .probe
+                    .as_deref()
+                    .and_then(|p| p.shell.as_deref()?.to_str().map(str::to_owned));
+                launch::unix_wrap(shell.as_deref(), argv)
+            }
+            Os::Windows => argv,
+        }
+    }
+
     /// The table resume `argv` of a hand-typed `harness` session ([`launch::typed_resume`]) at the program a typed
     /// command would find; `None` when the harness is not installed.
     pub fn typed_resume(&self, harness: Harness, argv: Vec<String>) -> Option<Vec<String>> {
@@ -229,3 +245,18 @@ pub fn new_session_id() -> Result<String, LaunchError> {
 #[cfg(all(test, windows))]
 #[path = "sys_tests.rs"]
 mod tests;
+
+#[cfg(all(test, unix))]
+mod unix_tests {
+    use super::*;
+
+    #[test]
+    fn a_reported_command_runs_through_the_login_shell_which_execs_it() {
+        let agents = Agents::new(None, false);
+        let argv = agents.reported(vec!["omp".to_owned(), "--restore".to_owned()]);
+        assert_eq!(
+            argv,
+            ["/bin/sh", "-c", launch::POSIX_SCRIPT, "zookeepr", "omp", "--restore"]
+        );
+    }
+}

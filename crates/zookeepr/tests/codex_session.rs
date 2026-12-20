@@ -132,9 +132,13 @@ fn authenticated_7577_captures_uuid() {
         .find(|r| r["terminal"] == t.as_str())
         .unwrap();
     assert_eq!(row["session_id"], U1, "{row}");
-    // Other harnesses get no token.
+    // Every terminal gets a token of its own (DECISIONS 2026-12-20, OSC 7577 for every program).
     let c = spawn(&inst, "claude", &src(&inst));
-    assert_eq!(launch_of(&inst, &c)["env"].get("OSC7577_TOKEN"), None);
+    let other = launch_of(&inst, &c)["env"]["OSC7577_TOKEN"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(other.len() >= 22 && other != token, "{other}");
 }
 
 #[test]
@@ -181,7 +185,7 @@ fn forged_or_foreign_7577_ignored() {
         assert_eq!(session(&inst, &a), U1, "{name}");
     }
 
-    // The same bytes printed by a shell tab: no token, no hook, nothing changes.
+    // The same bytes printed by a command tab, whose token is its own: nothing changes.
     let printf = format!("printf '\\033]7577;{replay}\\033\\\\'; echo printed; sleep 30");
     let shell = inst
         .cli()

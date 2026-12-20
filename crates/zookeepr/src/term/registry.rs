@@ -65,13 +65,22 @@ enum Origin {
     /// A new terminal created by `by`, recorded as `agent` when it is one.
     New { by: Creator, agent: Option<TermKind> },
     /// The record of an earlier run comes back (auto-resume, `terminal.resume`), first showing `note`; `rec` is the
-    /// record the resume was decided on, and carries the retry state and ambiguity label the record takes. A shell
-    /// whose hand-typed agent comes back with it then runs `run`: that harness's resume argv.
+    /// record the resume was decided on, and carries the retry state and ambiguity label the record takes.
     Resume {
         rec: Box<TerminalRec>,
         note: Option<String>,
-        run: Option<(Harness, Vec<String>)>,
+        run: Resumed,
     },
+}
+
+/// What a resumed terminal runs besides its program.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Resumed {
+    /// A shell that then runs `argv` (program first): the table resume of its hand-typed agent, or the command an
+    /// OSC 7577 record reported; with the harness the tab shows, if known.
+    pub inside: Option<(Option<Harness>, Vec<String>)>,
+    /// The start resumes an OSC 7577 record: a loss before its early window ends resumes no 7577 record.
+    pub reported: bool,
 }
 
 #[derive(Default)]
@@ -91,6 +100,8 @@ struct Entry {
     id: TerminalId,
     session: Session,
     info: Arc<Mutex<Info>>,
+    /// Its OSC 7577 records, when it has a token.
+    program: Option<Arc<program::Watch>>,
 }
 
 struct Info {
@@ -183,6 +194,11 @@ impl Terminals {
         self.persisted(id)
     }
 
+    /// The OSC 7577 records saved for terminal `id`, if any.
+    pub fn program_records(&self, id: &TerminalId) -> Option<crate::resume::program::Programs> {
+        program::load(&self.facts, id)
+    }
+
     /// Starts the program `params.argv` (a shell when empty) under the record `rec` of an earlier run (or of an
     /// earlier program of this run, whose ended tab it replaces): the record keeps its id, tab and history and is
     /// `running` again (durably, with `rec`'s retry state and ambiguity label) before the program starts; `note`
@@ -194,7 +210,7 @@ impl Terminals {
         rec: TerminalRec,
         params: TerminalNew,
         note: Option<String>,
-        run: Option<(Harness, Vec<String>)>,
+        run: Resumed,
         settings: &Settings,
         display: Option<&Display>,
     ) -> Result<TerminalInfo, ErrorBody> {
@@ -310,7 +326,7 @@ impl Terminals {
         } else {
             None
         };
-        let plain_env = matches!(origin, Origin::Resume { run: Some(_), .. }).then(|| env.clone());
+        let plain_env = matches!(&origin, Origin::Resume { run, .. } if run.inside.is_some()).then(|| env.clone());
         let mut launch = spawn::launch_integrated(program, &shell, &Files, shell_dir, &mut env)
             .map_err(|err| spawn_failed(err.to_string()))?;
         let integrated = shell_dir.is_some();
@@ -321,7 +337,9 @@ impl Terminals {
             integrated,
         };
         let typed = typed::start(&self.facts, &origin, agent.as_ref(), program, shell, (&id, &cwd));
-        let codex = codex::arm(agent.as_ref(), &mut env);
+        let codex = matches!(&agent, Some(TermKind::Agent { harness, .. }) if harness == Harness::Codex.key());
+        let reported = matches!(&origin, Origin::Resume { run, .. } if run.reported);
+        let resume_watch = program::arm(&self.facts, &id, codex, reported, &mut env);
         let command = launch.argv.first().cloned().unwrap_or_default();
         let resolved = spawn::resolve(Os::HOST, &command, &env, &crate::pty::executable)
             .ok_or_else(|| spawn_failed(format!("{}: command not found", command.to_string_lossy())))?;
@@ -439,6 +457,7 @@ impl Terminals {
             running: Arc::clone(&self.running),
             facts: self.facts.clone(),
             watch: self.watch.get().cloned(),
+            program: resume_watch.clone(),
         });
         // Counted before the spawn: a program that exits at once is uncounted by its sink.
         self.running.fetch_add(1, Ordering::AcqRel);
@@ -446,8 +465,8 @@ impl Terminals {
             let (sink, id) = (Arc::clone(&sink), id.clone());
             move |status| sink.event(&id, VtEvent::Status(owned(status)))
         });
-        let hooks = match &codex {
-            Some(watch) => watch.hooks(hooks, Arc::clone(&sink), id.clone()),
+        let hooks = match &resume_watch {
+            Some(watch) => watch.hooks(hooks, Arc::clone(&sink), id.clone(), None),
             None => hooks,
         };
         let as_sink = Arc::clone(&sink) as Arc<dyn Sink>;
@@ -470,7 +489,7 @@ impl Terminals {
             }
             spawn_failed(format!("{}: {err}", command.to_string_lossy()))
         })?;
-        if let Some(watch) = &codex {
+        if let Some(watch) = &resume_watch {
             watch.started(session.pid());
         }
         self.host.set_live(self.running.load(Ordering::Acquire));
@@ -490,7 +509,13 @@ impl Terminals {
         {
             tracing::warn!(terminal = %id, %err, "cannot apply the display colours");
         }
-        let entry = Arc::new(Entry { key, id, session, info });
+        let entry = Arc::new(Entry {
+            key,
+            id,
+            session,
+            info,
+            program: resume_watch,
+        });
         let replaced = self.insert(Arc::clone(&entry));
         let record = report::publish(&*self.host, &entry.id, &lock(&entry.info), &self.facts);
         // A title whose window ended before the listing was left pending by the timer: it follows the record.
@@ -643,6 +668,10 @@ impl Terminals {
         let entry = self.lock().entries.iter().find(|entry| entry.key == key).cloned();
         if let Some(entry) = entry {
             flush_due(&entry, None);
+            if let Some(watch) = &entry.program {
+                let pending = lock(&entry.info).flush;
+                program::check(watch, &*self.host, key, pending);
+            }
         }
     }
 }
@@ -743,9 +772,9 @@ impl Lookup for Files {
 mod report;
 use report::{Report, status_changed};
 
-/// Codex panes' session ids (M3.A7).
-#[path = "registry_codex.rs"]
-mod codex;
+/// Every terminal's OSC 7577 records.
+#[path = "registry_program.rs"]
+mod program;
 
 #[path = "registry_typed.rs"]
 mod typed;

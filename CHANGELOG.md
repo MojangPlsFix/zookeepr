@@ -23,6 +23,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   starts, and says so once; `/clear` and forks are followed. Set `harness_hooks = false` under `[resume]` to remove
   the hooks. Everything else in those files stays as it was: comments, symlinks, permissions and your own Codex
   hooks' trust. The agent now starts from the shell's own startup files, and quitting it leaves you in that shell.
+- Programs that support the Program Resume Protocol (OSC 7577) come back after a reboot or a lost terminal with
+  the command they reported, in the folder they reported, in any tab: omp 19.4.1 and later, Pi 1.7.0 and later,
+  Codex 0.176.0 and later (Linux and WSL), and editors or tools that implement it. Each terminal gets a secret token
+  of its own; reports that do not carry it are ignored, and the records are kept in a file only you can read. Where a
+  program reports this way, its report is used instead of the session hook; the hooks stay for older versions and
+  for Claude Code.
 - Image paste works with every paste chord and in every agent (Claude Code, Codex, omp, Pi), also in WSL: the
   screenshot is saved next to the terminal (on the WSL side for a WSL tab, removed with the tab) and its path pasted,
   which the agent attaches. "Sending image…" shows when it takes a moment.
