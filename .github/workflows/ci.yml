@@ -210,6 +210,8 @@ jobs:
         run: just fetch-selftest
       - name: clippy
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: file-size
+        run: python3 ci/file-size-check.py
       - name: notices-check
         run: just notices-check
       # The image's clang provides libclang; rust-cache keeps the installed bindgen-cli in ~/.cargo/bin.
