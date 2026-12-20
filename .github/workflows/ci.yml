@@ -210,8 +210,11 @@ jobs:
         run: just fetch-selftest
       - name: clippy
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      # The container runs as root over a checkout the runner user owns: git refuses it without safe.directory.
       - name: file-size
-        run: python3 ci/file-size-check.py
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          python3 ci/file-size-check.py
       - name: notices-check
         run: just notices-check
       # The image's clang provides libclang; rust-cache keeps the installed bindgen-cli in ~/.cargo/bin.
