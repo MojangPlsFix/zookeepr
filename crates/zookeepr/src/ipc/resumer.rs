@@ -92,6 +92,7 @@ impl World for Real<'_> {
             return None;
         }
         Some(Reported {
+            owner: record.owner,
             argv: record.argv.clone(),
             cwd: record.reported_cwd.clone(),
             owner_cwd: record.owner_cwd.clone(),
@@ -336,11 +337,47 @@ impl Resumer {
                 return;
             }
         };
-        let lane = if respawn.is_agent() { Lane::Agent } else { Lane::Shell };
-        match self.spawn(shared, rec.clone(), respawn) {
+        let (started, lane) = self.launch(shared, &rec, respawn, &|_| Ok(()));
+        match started {
             Ok(_) => {}
             Err(err) if superseded(&err) => self.change(|sched| sched.cancel(id)),
             Err(err) => self.failed(shared, &rec, lane, &err),
+        }
+    }
+
+    /// Starts `rec` as `respawn`, once `vet` lets it. An agent terminal's reported program that cannot start (its
+    /// executable is gone) loses its OSC 7577 record, and `rec` is decided again without it (its harness's resume),
+    /// so a later attempt never picks it again. Returns the last attempt and its lane.
+    fn launch(
+        &self,
+        shared: &Shared,
+        rec: &TerminalRec,
+        mut respawn: Respawn,
+        vet: &dyn Fn(&Respawn) -> Result<(), ErrorBody>,
+    ) -> (Result<TerminalInfo, ErrorBody>, Lane) {
+        loop {
+            let lane = if respawn.is_agent() { Lane::Agent } else { Lane::Shell };
+            if let Err(err) = vet(&respawn) {
+                return (Err(err), lane);
+            }
+            let owner = match &respawn {
+                Respawn::Reported {
+                    owner, in_shell: false, ..
+                } => Some(*owner),
+                _ => None,
+            };
+            let started = self.spawn(shared, rec.clone(), respawn);
+            let (Err(err), Some(owner)) = (&started, owner) else {
+                return (started, lane);
+            };
+            if superseded(err) || !shared.terminals.invalidate_program(&rec.id, owner) {
+                return (started, lane);
+            }
+            tracing::warn!(terminal = %rec.id, error = %err.message, "the reported program cannot start; resuming without its record");
+            respawn = match plan::decide(rec, &Real::of(shared)) {
+                Decision::Respawn(respawn) => respawn,
+                Decision::Stop(_) => return (started, lane),
+            };
         }
     }
 
@@ -418,18 +455,22 @@ impl Resumer {
                 return Err(ErrorBody::bad_request(format!("{id} cannot be resumed: {reason}")));
             }
         };
-        if matches!(respawn, Respawn::Agent { session: None, .. }) && plan::guess_taken(&records, &rec) {
-            return Err(ErrorBody::new(
-                ErrorCode::Conflict,
-                format!(
-                    "another Codex terminal in {} already resumes its latest session",
-                    rec.worktree.as_str()
-                ),
-            ));
-        }
+        let taken = plan::guess_taken(&records, &rec).then(|| {
+            format!(
+                "another Codex terminal in {} already resumes its latest session",
+                rec.worktree.as_str()
+            )
+        });
+        let vet = |respawn: &Respawn| match &taken {
+            Some(why) if matches!(respawn, Respawn::Agent { session: None, .. }) => {
+                Err(ErrorBody::new(ErrorCode::Conflict, why.clone()))
+            }
+            _ => Ok(()),
+        };
+        vet(&respawn)?;
         self.change(|sched| sched.cancel(id));
         rec.retry = None;
-        let started = self.spawn(shared, rec.clone(), respawn);
+        let (started, _) = self.launch(shared, &rec, respawn, &vet);
         match &started {
             Ok(_) => {}
             Err(err) if superseded(err) => self.change(|sched| sched.cancel(id)),
@@ -469,6 +510,7 @@ impl Resumer {
                 argv,
                 cwd,
                 in_shell,
+                ..
             } => {
                 // Until its early window has passed (`recovered`), a loss resumes neither its new records nor the
                 // hand-typed agent the record may also hold.

@@ -583,9 +583,13 @@ fn hand_typed_agent_that_exited_is_not_resumed() {
     assert_eq!(plan(&[exited], Gate::Resume, false, &world), Plan::default());
 }
 
+/// The process every test record comes from.
+const OWNER: Identity = Identity { pid: 40, start: 4 };
+
 /// An OSC 7577 record of `argv` with the reported `cwd` and the owner's `owner_cwd`.
 fn reported(argv: &[&str], cwd: Option<&str>, owner_cwd: Option<&str>) -> Reported {
     Reported {
+        owner: OWNER,
         argv: typed_argv(argv),
         cwd: cwd.map(str::to_owned),
         owner_cwd: owner_cwd.map(str::to_owned),
@@ -606,6 +610,7 @@ fn a_reported_command_comes_back_inside_its_shell_before_a_hand_typed_agent() {
     assert_eq!(
         decide(&shell, &fake(omp)),
         Decision::Respawn(Respawn::Reported {
+            owner: OWNER,
             harness: Some(Harness::Omp),
             argv: typed_argv(&["/opt/bin/omp", "--restore", "/s"]),
             cwd: "/src/app".into(),
@@ -647,6 +652,7 @@ fn a_reported_command_comes_back_inside_its_shell_before_a_hand_typed_agent() {
             &with_record(Fake::new(&dirs), 2, reported(&["lazygit"], None, None))
         ),
         Decision::Respawn(Respawn::Reported {
+            owner: OWNER,
             harness: None,
             argv: typed_argv(&["lazygit"]),
             cwd: "/w".into(),
@@ -662,6 +668,7 @@ fn an_agent_resumes_its_reported_command_as_its_program() {
     assert_eq!(
         decide(&codex, &with_record(Fake::new(&["/w"]), 1, record())),
         Decision::Respawn(Respawn::Reported {
+            owner: OWNER,
             harness: Some(Harness::Codex),
             argv: typed_argv(&["/x/codex", "resume", U]),
             cwd: "/w".into(),
@@ -694,6 +701,7 @@ fn reported_commands_queue_as_agents_after_the_duplicate_and_worktree_guards() {
     assert_eq!((plan.shells, plan.agents), (vec![id(2)], vec![id(1)]));
     assert!(
         Respawn::Reported {
+            owner: OWNER,
             harness: None,
             argv: Vec::new(),
             cwd: String::new(),

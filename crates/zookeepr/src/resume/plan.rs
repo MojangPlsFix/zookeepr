@@ -15,6 +15,7 @@
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::{TermKind, TermState, TerminalRec};
 
+use super::program::Identity;
 use crate::agent::harness::Harness;
 
 /// `stopped` reasons of terminals that do not come back.
@@ -48,10 +49,11 @@ pub enum Respawn {
         argv: Vec<String>,
         cwd: String,
     },
-    /// The command `argv` an OSC 7577 record reported, in `cwd`: run by a login shell that stays when it ends
-    /// (`in_shell`: a shell or command terminal), else as the agent terminal's own program. `harness` is the one
-    /// the tab shows, when known.
+    /// The command `argv` an OSC 7577 record of `owner` reported, in `cwd`: run by a login shell that stays when it
+    /// ends (`in_shell`: a shell or command terminal), else as the agent terminal's own program. `harness` is the
+    /// one the tab shows, when known.
     Reported {
+        owner: Identity,
         harness: Option<Harness>,
         argv: Vec<String>,
         cwd: String,
@@ -74,6 +76,8 @@ impl Respawn {
 /// longer running and its user this daemon's.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reported {
+    /// The process that reported it.
+    pub owner: Identity,
     pub argv: Vec<String>,
     /// The report's `cwd`: required to exist.
     pub cwd: Option<String>,
@@ -96,6 +100,7 @@ fn reported(rec: &TerminalRec, world: &dyn World, fallback: &[Option<&str>], in_
     let name = reported.argv.first()?.rsplit(['/', '\\']).next().unwrap_or_default();
     let name = name.strip_suffix(".exe").unwrap_or(name);
     Some(Respawn::Reported {
+        owner: reported.owner,
         harness: Harness::from_key(name),
         argv: reported.argv,
         cwd,
