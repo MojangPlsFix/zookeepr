@@ -87,27 +87,44 @@ pub fn dir(root: &Path, id: &TerminalId) -> PathBuf {
     root.join(id.as_str())
 }
 
+/// Creates the first of `path(1)`, `path(2)` … `path(MAX_TRIES)` that `create` finds free (it fails with
+/// `AlreadyExists` on a taken one); any other error is returned at once, not retried under the next name.
+fn create_first<T>(
+    path: impl Fn(usize) -> PathBuf,
+    mut create: impl FnMut(&Path) -> io::Result<T>,
+) -> io::Result<(PathBuf, T)> {
+    for n in 1..=MAX_TRIES {
+        let path = path(n);
+        match create(&path) {
+            Ok(made) => return Ok((path, made)),
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(err) => return Err(err),
+        }
+    }
+    let first = path(1);
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        format!("no free name like {}", first.display()),
+    ))
+}
+
+/// Creates `path`, failing with `AlreadyExists` when it is there.
+fn create_new(path: &Path) -> io::Result<fs::File> {
+    OpenOptions::new().write(true).create_new(true).open(path)
+}
+
 /// Writes `bytes`, synced, as a new file in `root`'s staging dir, where no terminal's removal reaches it: the slow
 /// part of a put, done before the registry takes its lifecycle lock. Returns its path, for [`publish`].
 pub fn stage(root: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
     let dir = root.join(STAGING);
     fs::create_dir_all(&dir)?;
-    for n in 1..=MAX_TRIES {
-        let path = dir.join(format!("put-{}-{n}", std::process::id()));
-        match OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(mut file) => {
-                if let Err(err) = file.write_all(bytes).and_then(|()| file.sync_all()) {
-                    drop(file);
-                    unstage(&path);
-                    return Err(err);
-                }
-                return Ok(path);
-            }
-            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(err) => return Err(err),
-        }
+    let (path, mut file) = create_first(|n| dir.join(format!("put-{}-{n}", std::process::id())), create_new)?;
+    if let Err(err) = file.write_all(bytes).and_then(|()| file.sync_all()) {
+        drop(file);
+        unstage(&path);
+        return Err(err);
     }
-    Err(io::Error::new(io::ErrorKind::AlreadyExists, "no free staging name"))
+    Ok(path)
 }
 
 /// Removes a staged file a put will not publish (logged when it cannot; the next start's [`sweep`] removes it).
@@ -163,23 +180,14 @@ fn place(root: &Path, id: &TerminalId, name: &str, staged: &Path) -> Result<Path
         return Err(PutError::Full);
     }
     let name = clean(name);
-    for n in 1..=MAX_TRIES {
-        let path = dir.join(candidate(&name, n));
-        // The name is claimed first, so the rename (which replaces) never takes another put's file.
-        match OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(claim) => {
-                drop(claim);
-                if let Err(err) = fs::rename(staged, &path) {
-                    let _ = fs::remove_file(&path);
-                    return Err(err.into());
-                }
-                return Ok(path);
-            }
-            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(err) => return Err(err.into()),
-        }
+    // The name is claimed first, so the rename (which replaces) never takes another put's file.
+    let (path, claim) = create_first(|n| dir.join(candidate(&name, n)), create_new)?;
+    drop(claim);
+    if let Err(err) = fs::rename(staged, &path) {
+        let _ = fs::remove_file(&path);
+        return Err(err.into());
     }
-    Err(io::Error::new(io::ErrorKind::AlreadyExists, format!("no free name for {name}")).into())
+    Ok(path)
 }
 
 /// Removes terminal `id`'s files dir; one that does not exist is no error.

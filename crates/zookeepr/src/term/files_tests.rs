@@ -176,28 +176,58 @@ fn a_terminals_files_go_with_it_and_the_sweep_keeps_known_ones() {
 
 /// An error other than a taken name ends the put at once, and a dir that cannot be removed is an error (a missing
 /// one is not).
-#[cfg(unix)]
 #[test]
 fn io_errors_are_reported_not_retried() {
-    use std::os::unix::fs::PermissionsExt as _;
+    // A file where the terminal's dir belongs fails for every user, root and admin included.
     let tmp = TempDir::new();
     let root = tmp.0.join("files");
     let t = id("t_1");
-    put(&root, &t, "a.png", b"x").expect("put");
-    let locked = root.join("t_1");
-    fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).expect("chmod");
-    let denied = put(&root, &t, "b.png", b"y").expect_err("read-only dir");
-    fs::set_permissions(&root, fs::Permissions::from_mode(0o555)).expect("chmod");
-    let stuck = forget(&root, &t).expect_err("read-only parent");
-    fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).expect("chmod");
-    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).expect("chmod");
-    // Root ignores permissions: the check then has nothing to prove.
-    if denied.kind() == io::ErrorKind::PermissionDenied {
-        assert_eq!(stuck.kind(), io::ErrorKind::PermissionDenied);
-    }
-    assert_ne!(
-        denied.kind(),
-        io::ErrorKind::AlreadyExists,
-        "not retried as a taken name"
-    );
+    fs::create_dir_all(&root).expect("root");
+    fs::write(root.join("t_1"), b"in the way").expect("blocker");
+    put(&root, &t, "a.png", b"x").expect_err("no dir to publish into");
+    assert_eq!(staged(&root), 0, "a refused put removes its staged file");
+    let stuck = forget(&root, &t).expect_err("not a dir");
+    assert_ne!(stuck.kind(), io::ErrorKind::NotFound);
+    assert!(root.join("t_1").is_file());
+
+    // Only a taken name moves on to the next one; any other error ends the claim at once, as is.
+    let mut tries = 0;
+    let denied = create_first(
+        |n| PathBuf::from(format!("f-{n}")),
+        |_| -> io::Result<()> {
+            tries += 1;
+            Err(io::Error::from(io::ErrorKind::PermissionDenied))
+        },
+    )
+    .expect_err("denied");
+    assert_eq!((denied.kind(), tries), (io::ErrorKind::PermissionDenied, 1));
+    let (taken, ()) = create_first(
+        |n| PathBuf::from(format!("f-{n}")),
+        |path| match path.to_str() {
+            Some("f-1" | "f-2") => Err(io::Error::from(io::ErrorKind::AlreadyExists)),
+            _ => Ok(()),
+        },
+    )
+    .expect("free name");
+    assert_eq!(taken, PathBuf::from("f-3"));
+    let full = create_first(
+        |n| PathBuf::from(format!("f-{n}")),
+        |_| -> io::Result<()> { Err(io::Error::from(io::ErrorKind::AlreadyExists)) },
+    )
+    .expect_err("every name taken");
+    assert_eq!(full.kind(), io::ErrorKind::AlreadyExists);
+}
+
+/// A staged name another put (or a stopped daemon) left is skipped, never overwritten.
+#[test]
+fn a_taken_staging_name_is_skipped() {
+    let tmp = TempDir::new();
+    let root = tmp.0.join("files");
+    let first = root.join(STAGING).join(format!("put-{}-1", std::process::id()));
+    fs::create_dir_all(root.join(STAGING)).expect("staging");
+    fs::write(&first, b"older").expect("older put");
+    let path = stage(&root, b"new").expect("stage");
+    assert_ne!(path, first);
+    assert_eq!(fs::read(&first).expect("older put"), b"older");
+    assert_eq!(fs::read(&path).expect("staged"), b"new");
 }

@@ -195,8 +195,8 @@ pub(super) mod acl {
         SetNamedSecurityInfoW,
     };
     use windows_sys::Win32::Security::{
-        ACL, DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, GetTokenInformation,
-        PROTECTED_DACL_SECURITY_INFORMATION, TOKEN_QUERY, TOKEN_USER, TokenUser,
+        ACL, DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, GetSecurityDescriptorOwner, GetTokenInformation,
+        OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSID, TOKEN_QUERY, TOKEN_USER, TokenUser,
     };
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
@@ -243,11 +243,14 @@ pub(super) mod acl {
         Ok(OsString::from_wide(units).to_string_lossy().into_owned())
     }
 
-    /// Replaces `path`'s DACL with a protected one holding one Allow ACE: full control for `sid` (inherited by
-    /// files and subdirectories when `dir`).
+    /// Makes `sid` the owner of `path` and replaces its DACL with a protected one holding one Allow ACE: full
+    /// control for `sid` (inherited by files and subdirectories when `dir`). The owner is set because an elevated
+    /// token gives what it creates to its default owner, Administrators, not to its user; the owner check
+    /// ([`super::super::owner_only_sddl`]) wants the user, so an elevated and a plain process of one user accept
+    /// each other's files.
     pub(in super::super) fn set_owner_only(path: &Path, sid: &str, dir: bool) -> io::Result<()> {
         let inherit = if dir { "OICI" } else { "" };
-        let sddl = wide(OsStr::new(&format!("D:P(A;{inherit};FA;;;{sid})")));
+        let sddl = wide(OsStr::new(&format!("O:{sid}D:P(A;{inherit};FA;;;{sid})")));
         let mut descriptor = null_mut();
         // SAFETY: `sddl` is NUL-terminated; the descriptor is LocalAlloc'ed and freed by `Local`.
         if unsafe {
@@ -269,14 +272,20 @@ pub(super) mod acl {
         {
             return Err(io::Error::last_os_error());
         }
+        let mut owner: PSID = null_mut();
+        // SAFETY: a valid descriptor; the owner pointer points into it.
+        if unsafe { GetSecurityDescriptorOwner(descriptor.0, &raw mut owner, &raw mut defaulted) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
         let mut name = wide(path.as_os_str());
-        // SAFETY: `name` is NUL-terminated and `dacl` valid while `descriptor` lives.
+        // SAFETY: `name` is NUL-terminated; `owner` and `dacl` are valid while `descriptor` lives. A token may always
+        // make its own user the owner.
         let result = unsafe {
             SetNamedSecurityInfoW(
                 name.as_mut_ptr(),
                 SE_FILE_OBJECT,
-                DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
-                null_mut(),
+                OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                owner,
                 null_mut(),
                 dacl,
                 null(),
