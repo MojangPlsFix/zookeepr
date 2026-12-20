@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# dist/install.sh against a fake release tarball (AC-PKG-14, AC-PKG-15, AC-PKG-25): checksum refusal, layout, desktop
-# entry, no write outside the data directory, opt-in links, upgrade and uninstall. Every case runs under a throwaway
-# HOME. `desktop-file-validate` is used when installed (CI_REQUIRE_DESKTOP_VALIDATE=1 makes its absence an error).
+# dist/install.sh against a fake release tarball (AC-PKG-14, AC-PKG-15, AC-PKG-25, AC-PKG-28): checksum refusal, layout,
+# desktop entry, no write outside the data directory, opt-in links, upgrade, uninstall and the piped one-line install.
+# Every case runs under a throwaway HOME; downloads come from a local directory (ZOOKEEPR_RELEASE_URL, `zk_release`),
+# never the network. `desktop-file-validate` is used when installed (CI_REQUIRE_DESKTOP_VALIDATE=1 makes its absence an
+# error).
 # Run: dist/tests/install_sh.sh [case…]   (`just installers-check`)
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -45,8 +47,9 @@ new_home() {
     printf '#!/bin/sh\necho "$@" >>"%s/sudo.log"\nexit 1\n' "$home" >"$home/bin-stub/sudo"
     chmod +x "$home/bin-stub/sudo"
 }
-run() { # args… (HOME and XDG vars isolated)
-    env -i HOME="$home" PATH="$home/bin-stub:/usr/bin:/bin" TMPDIR="$work" bash "$@"
+run() { # args… (HOME and XDG vars isolated; $zk_release and $zk_version set the download variables)
+    env -i HOME="$home" PATH="$home/bin-stub:/usr/bin:/bin" TMPDIR="$work" \
+        ZOOKEEPR_RELEASE_URL="${zk_release:-file://$work/no-release}" ${zk_version:+ZOOKEEPR_VERSION="$zk_version"} bash "$@"
 }
 # snapshot of everything under HOME outside .local/share (paths, modes, content hashes)
 outside() {
@@ -220,6 +223,25 @@ case_sources_extracted_tree_and_download() {
     # Nothing to install from: usage error.
     mkdir "$work/empty-$case_name"; cp "$installer" "$work/empty-$case_name/"
     run "$work/empty-$case_name/install.sh" >/dev/null 2>&1 && bad "installed from nothing"
+}
+
+# `curl … | bash`: no script folder, so the latest release's SHA256SUMS names the tarball, which is verified and
+# installed; ZOOKEEPR_VERSION picks one; a tampered download installs nothing.
+case_piped_one_line_install() {
+    new_home; make_release "$work/rel-$case_name"
+    local rel=$work/rel-$case_name out
+    out=$(zk_release=file://$rel run -s <"$installer" 2>&1) || { bad "piped install failed: $out"; return; }
+    grep -q "SHA256 ok: zookeepr-$ver-linux-x86_64.tar.gz" <<<"$out" || bad "the latest tarball was not verified: $out"
+    [[ $("$home/$share/zookeepr/bin/zookeepr") == "zookeepr v1" ]] || bad "piped install did not install"
+    run "$rel/install.sh" --uninstall >/dev/null 2>&1
+    out=$(zk_release=file://$rel zk_version=9.9.9 run -s <"$installer" 2>&1) && bad "installed a missing version"
+    grep -q "zookeepr-9.9.9-linux-x86_64.tar.gz" <<<"$out" || bad "missing version message: $out"
+    out=$(zk_release=file://$rel zk_version=v$ver run -s <"$installer" 2>&1) || bad "ZOOKEEPR_VERSION install failed: $out"
+    run "$rel/install.sh" --uninstall >/dev/null 2>&1
+    tamper "$rel/zookeepr-$ver-linux-x86_64.tar.gz"
+    out=$(zk_release=file://$rel run -s <"$installer" 2>&1) && bad "installed a tampered latest tarball"
+    grep -q SHA256 <<<"$out" || bad "tampered latest tarball: $out"
+    [[ ! -e $home/$share/zookeepr/bin ]] || bad "tampered latest tarball installed"
 }
 
 case_purge_and_autostart() {

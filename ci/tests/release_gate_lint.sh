@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# ci-lint rules `e2e-gate` and `release-mutation-gate` (ROADMAP M5.B6, M5.X6): they pass on release.yml and name each
-# deliberate break of the two gate jobs (a scratch copy of ci/, .github/ and the justfile is linted, never the real tree).
+# ci-lint rules `e2e-gate` and `release-mutation-gate` (ROADMAP M5.B6, M5.X6) and the publish checks of `release-shape`
+# (M5.B7): they pass on release.yml and name each deliberate break of the two gate jobs and of `publish` (a scratch copy
+# of ci/, .github/ and the justfile is linted, never the real tree).
 # shellcheck disable=SC2016 # the rewrites are Python source in single quotes
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -46,8 +47,10 @@ break_it $wf $rule "wrong commit" 'ci/release-gate.py e2e --sha' 's = s.replace(
 break_it $wf $rule "no selftest" 'release-gate.py --selftest' 's = s.replace("        run: python3 ci/release-gate.py --selftest\n", "        run: true\n", 1)'
 break_it $wf $rule "no artifact" 'upload the .e2e-gate. artifact' 's = s.replace("          name: e2e-gate\n          path: |", "          name: gate\n          path: |", 1)'
 break_it $wf $rule "publish ignores the report" 'append gate/notes-e2e.md' 's = s.replace("          cat gate/notes-e2e.md >>notes.md\n", "", 1)'
-break_it $wf $rule "report becomes an asset" 'exactly three assets' 's = s.replace("          name: e2e-gate\n          path: gate\n", "          name: e2e-gate\n          path: assets\n", 1)'
+break_it $wf $rule "report becomes an asset" 'exactly five assets' 's = s.replace("          name: e2e-gate\n          path: gate\n", "          name: e2e-gate\n          path: assets\n", 1)'
 break_it $wf release-shape "publish skips the gate" 'must need every other job' 's = s.replace("windows, e2e-gate, mutation-gate]", "windows, mutation-gate]", 1)'
+break_it $wf release-shape "an alpha marked prerelease" 'never .--prerelease.' 's = s.replace("--verify-tag --latest", "--verify-tag --latest --prerelease", 1)'
+break_it $wf release-shape "the one-line install unsmoked" 'one-line-install' 's = s.replace("      - name: one-line-install\n", "      - name: one-line\n", 1)'
 break_it ci/release-gate.py $rule "wsl dropped from the requirements" 'REQUIRED_E2E must be' 's = s.replace("\"e2e-windows-full\", \"e2e-wsl\")\n", "\"e2e-windows-full\")\n", 1)'
 break_it ci/release-gate.py $rule "a waiver" 'no e2e group may be waived' 's = s.replace("WSL2_NOTES = ", "WAIVABLE_E2E = \"e2e-wsl\"\nWSL2_NOTES = ", 1)'
 break_it ci/release-gate.py $rule "no WSL2 record" 'WSL2_NOTES' 's = s.replace("WSL2_NOTES = \"refs/notes/e2e-wsl2\"", "WSL2_NOTES = \"refs/notes/other\"", 1)'

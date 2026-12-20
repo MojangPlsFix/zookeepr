@@ -41,7 +41,9 @@ app=target/release/zookeepr-app
 cli=target/x86_64-unknown-linux-musl/release/zookeepr
 for bin in "$app" "$cli"; do
     got=$("$bin" --version)
-    [[ $got == "$(basename "$bin") $ver" ]] || { echo "dist: $bin --version printed '$got', expected '$(basename "$bin") $ver'" >&2; exit 1; }
+    # The CLI prints its build, `<ver>+<hash8>` of its bytes (AC-CLI-15, M5.D1); the app its version.
+    build=''; [[ $bin == "$cli" ]] && build='\+[0-9a-f]{8}'
+    [[ $got =~ ^"$(basename "$bin") $ver"$build$ ]] || { echo "dist: $bin --version printed '$got', expected '$(basename "$bin") $ver${build:++<hash8>}'" >&2; exit 1; }
 done
 
 rm -rf "$out"

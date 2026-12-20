@@ -6,16 +6,18 @@ by ci/ci-lint.py with itself as `lint` (its err/load_yaml/steps_of/runs_on/needs
                   `publish`. `linux` runs in ci.yml's `linux` image and runs `just dist`, `just no-test-hooks` and the
                   steps `tarball-manifest` (ci/dist-manifest.py); `windows` on windows-2025 runs `just dist` and the steps
                   `zip-manifest`, `linux-binary-identical`, `conpty-hashes`, `vcruntime-import-check`
-                  (ci/dist-imports.ps1), `version-smoke`, `ui-smoke`, `no-test-hooks`; `publish` needs every other job,
-                  runs only on tags, is the only job with `contents: write`, verifies SHA256SUMS (`sha256sums-verify`)
-                  and creates the release with `gh release create`, a prerelease for a pre-release version. No secret
+                  (ci/dist-imports.ps1), `version-smoke`, `ui-smoke`, `no-test-hooks`, `one-line-install` (install.ps1
+                  piped into Invoke-Expression, AC-PKG-28); `publish` needs every other job, runs only on tags, is the
+                  only job with `contents: write`, verifies SHA256SUMS (`sha256sums-verify`) and creates the release
+                  with `gh release create --latest`, never `--prerelease` (the one-line installs' /releases/latest/
+                  URL never resolves to a prerelease, DECISIONS 2026-12-20). No secret
                   but GITHUB_TOKEN (AC-PKG-06), no build with `--features` (AC-BUILD-19)
   smoke-packages  every clean-22.04 smoke job (ci.yml `smoke-2204`, release.yml `smoke-linux`) runs `ci/smoke-2204.sh cli`
                   (the static CLI needs no package) before it installs ci/runtime-packages.txt, then `ci/smoke-2204.sh app`
   e2e-gate        (M5.B6) release.yml's `e2e-gate` runs ci/release-gate.py (selftest, then `e2e` with the tag's commit and the
                   version job's `prerelease`), has `actions: write` (it dispatches e2e-nightly.yml) and no `if`, uploads
                   the `e2e-gate` artifact that `publish` downloads and appends to the release body, outside the assets
-                  (AC-PKG-06: three assets). ci/release-gate.py requires `e2e-linux-full`, `e2e-windows-full` and `e2e-wsl`,
+                  (AC-PKG-06: five assets). ci/release-gate.py requires `e2e-linux-full`, `e2e-windows-full` and `e2e-wsl`,
                   waives none of them, and reads the local WSL2 record from `WSL2_NOTES = "refs/notes/e2e-wsl2"`;
                   e2e-nightly.yml defines the first two
   release-mutation-gate  (M5.X6) `mutation-gate` runs ci/check-mutants-skips.sh, ci/release-gate.py `mutants` and
@@ -112,7 +114,7 @@ def check_gates(lint, rel: str, jobs: dict) -> None:
             lint.err(E2E_GATE, f"{rel}: job `publish` must append gate/notes-e2e.md (the test report) to the release body")
         downloads = [s.get("with") or {} for s in lint.steps_of(pub) if isinstance(s, dict)]
         if any(w.get("name") == "e2e-gate" and w.get("path") == "assets" for w in downloads):
-            lint.err(E2E_GATE, f"{rel}: the e2e-gate artifact must not land in assets/ (the release has exactly three assets)")
+            lint.err(E2E_GATE, f"{rel}: the e2e-gate artifact must not land in assets/ (the release has exactly five assets)")
     # The required groups live in ci/release-gate.py; the nightly must define the ones that can run today.
     m = re.search(r"^REQUIRED_E2E = \((.*?)\)", gate_text, re.M)
     required = re.findall(r'"([^"]+)"', m.group(1)) if m else []
@@ -180,7 +182,8 @@ def check_release(lint, rel: str, text: str, doc, pins: dict, linux_image) -> No
     named = steps_named(lint, win)
     for step, needle in (("zip-manifest", "ci/dist-manifest.py"), ("linux-binary-identical", "sha256sum"),
                          ("conpty-hashes", "CONPTY_DLL_SHA256"), ("vcruntime-import-check", "ci/dist-imports.ps1"),
-                         ("version-smoke", "--version"), ("ui-smoke", "--smoke"), ("no-test-hooks", "just no-test-hooks")):
+                         ("version-smoke", "--version"), ("ui-smoke", "--smoke"), ("no-test-hooks", "just no-test-hooks"),
+                         ("one-line-install", "Get-Content -Raw dist/install.ps1 | Invoke-Expression")):
         if needle not in str(named.get(step, {}).get("run", "")):
             err(f"job `windows` needs a `{step}` step running `{needle}`")
     if win:
@@ -202,8 +205,9 @@ def check_release(lint, rel: str, text: str, doc, pins: dict, linux_image) -> No
     if "sha256sum -c SHA256SUMS" not in str(named.get("sha256sums-verify", {}).get("run", "")):
         err("job `publish` needs a `sha256sums-verify` step running `sha256sum -c SHA256SUMS` (AC-PKG-05)")
     pub_runs = lint.job_runs(pub)
-    if "gh release create" not in pub_runs or "--prerelease" not in pub_runs or "ci/release-notes.sh" not in pub_runs:
-        err("job `publish` must create the release with `gh release create`, the body from ci/release-notes.sh, `--prerelease` for a pre-release version")
+    if "gh release create" not in pub_runs or "--latest" not in pub_runs or "ci/release-notes.sh" not in pub_runs \
+            or re.search(r"--prerelease\b", pub_runs):
+        err("job `publish` must create the release with `gh release create --latest`, the body from ci/release-notes.sh, never `--prerelease`")
 
     for m in re.finditer(r"secrets\.([A-Za-z0-9_]+)", text):
         if m.group(1) != "GITHUB_TOKEN":

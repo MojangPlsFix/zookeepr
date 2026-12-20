@@ -223,6 +223,34 @@ fn the_notice_names_the_harnesses() {
 }
 
 #[test]
+fn the_removal_report_names_what_was_removed_and_fails_on_a_file_it_could_not_change() {
+    use sys::Done;
+    let (text, code) = removal_report(&[
+        (Harness::Claude, Done::Removed),
+        (Harness::Codex, Done::Absent),
+        (Harness::Omp, Done::Kept),
+        (Harness::Pi, Done::Removed),
+    ]);
+    assert_eq!(
+        text,
+        "removed the Claude Code session hook\nremoved the Pi session hook\n"
+    );
+    assert_eq!(code, 0);
+    let (text, code) = removal_report(&[(Harness::Codex, Done::Failed), (Harness::Claude, Done::Installed)]);
+    assert_eq!(
+        text,
+        "could not change the Codex config; its zookeepr session hook is still there\n"
+    );
+    assert_eq!(code, 1);
+    for done in [Done::Absent, Done::Kept, Done::Installed] {
+        assert_eq!(
+            removal_report(&[(Harness::Claude, done)]),
+            ("no session hooks to remove\n".to_owned(), 0)
+        );
+    }
+}
+
+#[test]
 fn comments_in_empty_containers_survive_install_and_uninstall() {
     for text in [
         "{\n  // my settings, later\n}\n",

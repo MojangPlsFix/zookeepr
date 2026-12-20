@@ -47,7 +47,11 @@ Copy-Item -Recurse 'licenses' (Join-Path $stage 'licenses')
 # The staged copies run: ghostty-vt.dll beside both exes is what loads.
 foreach ($exe in 'zookeepr-app', 'zookeepr') {
     $got = (& (Join-Path $stage "$exe.exe") --version | Out-String).Trim()
-    if ($LASTEXITCODE -ne 0 -or $got -ne "$exe $ver") { throw "dist: $exe.exe --version printed '$got' (exit $LASTEXITCODE), expected '$exe $ver'" }
+    # The CLI prints its build, `<ver>+<hash8>` of its bytes (AC-CLI-15, M5.D1); the app its version.
+    $build = if ($exe -eq 'zookeepr') { '\+[0-9a-f]{8}' } else { '' }
+    if ($LASTEXITCODE -ne 0 -or $got -cnotmatch ('^' + [regex]::Escape("$exe $ver") + $build + '$')) {
+        throw "dist: $exe.exe --version printed '$got' (exit $LASTEXITCODE), expected '$exe $ver$(if ($build) { '+<hash8>' })'"
+    }
 }
 & (Join-Path $PSScriptRoot 'dist-imports.ps1') $stage
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

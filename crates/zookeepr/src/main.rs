@@ -40,6 +40,15 @@ fn main() -> ExitCode {
             let rest: Vec<String> = args[3..].iter().map(|a| a.to_string_lossy().into_owned()).collect();
             exit(zookeepr::agent::report_sys::run(&rest))
         }
+        // The installers' uninstall (D55): takes this instance's session hooks out; hidden.
+        _ if args.get(1..).is_some_and(|rest| {
+            rest.iter()
+                .map(|a| a.to_str())
+                .eq(zookeepr::agent::hooks::REMOVE_ARGV.map(Some))
+        }) =>
+        {
+            exit(zookeepr::agent::hooks::sys::remove_now())
+        }
         // The resumed shell's helper (D41): runs its hand-typed agent's launch file.
         _ if args.len() == 2 && args[1] == zookeepr::agent::relaunch::VERB => {
             exit(zookeepr::agent::relaunch_sys::run())

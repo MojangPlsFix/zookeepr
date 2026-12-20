@@ -16,25 +16,35 @@ At 900 × 700 with the panel hidden (`Ctrl+Shift+B`):
 
 ## Install
 
-Download the archive for your system, and `SHA256SUMS`, from the [Releases](../../releases) page.
-
 ### Windows 10 22H2 / 11 (x64)
 
-1. Unzip `zookeepr-<version>-windows-x86_64.zip`.
-2. Run `install.ps1` from the unzipped folder (right-click › Run with PowerShell, or `powershell -ExecutionPolicy Bypass -File .\install.ps1`). It verifies the zip against `SHA256SUMS` when the zip and `SHA256SUMS` are beside the script or beside the unzipped folder (the folder named like the zip), or when you pass `-Version <version>` to download both. Run from a bare unzipped folder it installs without any check and warns that nothing was verified. It then copies the files to `%LOCALAPPDATA%\Programs\zookeepr` and adds a Start-menu shortcut. It stops if zookeepr is running. It does not touch `PATH` unless you pass `-AddToPath`.
-3. Start **zookeepr** from the Start menu.
+Paste this into PowerShell (no admin rights needed):
 
-Without the script, the unzipped folder also runs as it is: start `zookeepr-app.exe`. Keep the files of the zip together (`ghostty-vt.dll`, `conpty\`, `linux\`, `icons\` belong beside the executables).
+```powershell
+irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1 | iex
+```
 
-To remove it, run `install.ps1` again with `-Uninstall`; add `-Purge` to delete your settings and saved state too.
+It downloads the latest release and its `SHA256SUMS`, checks the zip against it, copies the files to `%LOCALAPPDATA%\Programs\zookeepr`, adds zookeepr to the Start menu and to Settings › Apps › Installed apps, and starts it. Nothing it downloads carries the browser's download mark, so Windows shows no SmartScreen prompt. It stops if zookeepr is running. It does not touch `PATH`. For a specific version, or to put zookeepr on your `PATH`:
 
-**SmartScreen.** Releases are not code-signed yet, so Windows may say "Windows protected your PC" when you start `zookeepr-app.exe` or `install.ps1`. Check the zip's hash against `SHA256SUMS` first, then choose **More info › Run anyway**. If a downloaded zip keeps showing the warning for every file, unblock it before unzipping (file Properties › Unblock, or `Unblock-File .\zookeepr-<version>-windows-x86_64.zip`). Antivirus tools may also look closely at the unsigned executables; that is the same cause.
+```powershell
+& ([scriptblock]::Create((irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1))) -Version 0.1.0-alpha.2 -AddToPath
+```
+
+**From the zip.** Download `zookeepr-<version>-windows-x86_64.zip` and `SHA256SUMS` from the [Releases](../../releases) page, unzip, and run `install.ps1` from the unzipped folder (right-click › Run with PowerShell, or `powershell -ExecutionPolicy Bypass -File .\install.ps1`). It verifies the zip when the zip and `SHA256SUMS` sit beside the script or beside the unzipped folder; from a bare unzipped folder it installs without a check and says so. The unzipped folder also runs as it is: start `zookeepr-app.exe`, keeping the files of the zip together (`ghostty-vt.dll`, `conpty\`, `linux\`, `icons\` belong beside the executables).
+
+**SmartScreen (zip only).** Releases are not code-signed yet, so for files downloaded with a browser Windows may say "Windows protected your PC" when you start `zookeepr-app.exe` or `install.ps1`. Check the zip's hash against `SHA256SUMS` first, then choose **More info › Run anyway**. If the warning shows for every file, unblock the zip before unzipping (file Properties › Unblock, or `Unblock-File .\zookeepr-<version>-windows-x86_64.zip`). Antivirus tools may also look closely at the unsigned executables; that is the same cause.
+
+**Uninstall** from Settings › Apps › Installed apps › zookeepr › Uninstall. It stops zookeepr and the terminals it keeps running, removes the session hooks it added to your agents' configs (also in WSL), the shortcut, the `PATH` entry and the start-at-login entry, and then asks "Also delete settings and history?" (No keeps them). The same from a terminal: `powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\zookeepr\install.ps1" -Uninstall` (add `-Purge` to delete your settings and saved state without asking).
 
 ### Linux (x86_64, glibc 2.35 or newer, X11 or Wayland)
 
-1. Unpack `zookeepr-<version>-linux-x86_64.tar.gz`.
-2. Run `./install.sh`. It verifies the tarball against `SHA256SUMS` when both are beside the script (or beside the unpacked folder, named like the tarball), or when you pass `--version <version>` to download them; from a bare unpacked folder it installs without any check and says so. It then copies the files to `~/.local/share/zookeepr`, and adds a `.desktop` entry and icons so the app shows in your launcher. It puts `zookeepr` and `zookeepr-app` into `~/.local/bin` only with `--global`.
-3. Start **zookeepr** from the launcher, or run `bin/zookeepr-app`.
+```sh
+curl -fsSL https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.sh | bash
+```
+
+It downloads the latest release and its `SHA256SUMS`, checks the tarball, copies the files to `~/.local/share/zookeepr`, and adds a `.desktop` entry and icons so the app shows in your launcher (`ZOOKEEPR_VERSION=<version>` before `bash` picks a version). Start **zookeepr** from the launcher.
+
+**From the tarball.** Download `zookeepr-<version>-linux-x86_64.tar.gz` and `SHA256SUMS`, unpack, and run `./install.sh`. It verifies the tarball when both are beside the script (or beside the unpacked folder, named like the tarball), or when you pass `--version <version>` to download them; from a bare unpacked folder it installs without any check and says so. It puts `zookeepr` and `zookeepr-app` into `~/.local/bin` only with `--global`. `./install.sh --uninstall` removes it (`--purge` also deletes your settings and saved state).
 
 The app needs a few system libraries. On Ubuntu and Debian:
 

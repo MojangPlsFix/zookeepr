@@ -4,6 +4,7 @@
 #
 #   install.sh [--archive FILE] [--checksums FILE] [--version V [--base-url URL]] [--global]
 #   install.sh --uninstall [--purge]
+#   curl -fsSL https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.sh | bash
 #
 # Where the release comes from, first match wins:
 #   --archive FILE   a zookeepr-<ver>-linux-x86_64.tar.gz, verified against SHA256SUMS (--checksums, default: the file
@@ -13,6 +14,8 @@
 #   the unpacked tarball this script sits in (bin/zookeepr-app beside it): when <folder name>.tar.gz and SHA256SUMS sit
 #                    beside the folder, that tarball is verified and installed; otherwise there is nothing to verify, and
 #                    it says so
+#   otherwise        (`curl … | bash`) downloads the release named by $ZOOKEEPR_VERSION, else the latest one (its
+#                    SHA256SUMS first, which names the tarball); $ZOOKEEPR_RELEASE_URL overrides where from
 #
 # Files go to ${XDG_DATA_HOME:-~/.local/share}/zookeepr/{bin,LICENSE,THIRD-PARTY-NOTICES,licenses} (its core/ directory,
 # where the daemon keeps its versioned copies, is never touched), ~/.local/share/applications/zookeepr.desktop and the
@@ -22,7 +25,7 @@
 set -euo pipefail
 umask 022
 
-REPO_URL=https://github.com/MojangPlsFix/zookeepr/releases/download
+RELEASES=https://github.com/MojangPlsFix/zookeepr/releases
 MANIFEST_NAME=.install-manifest
 
 die() { echo "install.sh: $*" >&2; exit 1; }
@@ -147,16 +150,28 @@ verify() {
     note "SHA256 ok: $name"
 }
 
+# download [V]: the SHA256SUMS and tarball of release V, or of the latest release, whose SHA256SUMS names its tarball.
+download() {
+    local v=$1 base name
+    base=${base_url:-${ZOOKEEPR_RELEASE_URL:-}}
+    if [[ -z $base && -n $v ]]; then base=$RELEASES/download/v$v; elif [[ -z $base ]]; then base=$RELEASES/latest/download; fi
+    if [[ -n $v ]]; then note "downloading zookeepr $v from $base"; else note "downloading the latest zookeepr from $base"; fi
+    fetch "${base%/}/SHA256SUMS" "$tmp/SHA256SUMS" || die "cannot download SHA256SUMS from $base"
+    name=zookeepr-$v-linux-x86_64.tar.gz
+    if [[ -z $v ]]; then
+        name=$(awk '{ f = $2; sub(/^\*/, "", f) } f ~ /^zookeepr-.+-linux-x86_64\.tar\.gz$/ { print f }' "$tmp/SHA256SUMS")
+        [[ -n $name && $name != *$'\n'* ]] || die "SHA256SUMS at $base does not name one Linux tarball"
+    fi
+    archive=$tmp/$name
+    fetch "${base%/}/$name" "$archive" || die "cannot download $name from $base"
+    checksums=$tmp/SHA256SUMS
+}
+
 payload=''
 if [[ -n $archive ]]; then
     [[ -f $archive ]] || die "archive $archive not found"
 elif [[ -n $version ]]; then
-    base=${base_url:-$REPO_URL/v$version}
-    archive=$tmp/zookeepr-$version-linux-x86_64.tar.gz
-    note "downloading $base/$(basename "$archive")"
-    fetch "${base%/}/$(basename "$archive")" "$archive" || die "cannot download the archive from $base"
-    fetch "${base%/}/SHA256SUMS" "$tmp/SHA256SUMS" || die "cannot download SHA256SUMS from $base"
-    checksums=$tmp/SHA256SUMS
+    download "$version"
 elif [[ -n $script_dir ]]; then
     shopt -s nullglob
     found=("$script_dir"/zookeepr-*-linux-x86_64.tar.gz)
@@ -175,7 +190,11 @@ elif [[ -n $script_dir ]]; then
         fi
     fi
 fi
-[[ -n $archive || -n $payload ]] || { usage >&2; die "no release to install: pass --archive FILE or --version V"; }
+# Nothing local (`curl … | bash` has no script folder): a download.
+if [[ -z $archive && -z $payload ]]; then
+    version=${ZOOKEEPR_VERSION:-}
+    download "${version#v}"
+fi
 
 if [[ -n $archive ]]; then
     verify "$archive" "${checksums:-$(dirname -- "$archive")/SHA256SUMS}"

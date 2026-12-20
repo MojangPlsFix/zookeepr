@@ -216,6 +216,32 @@ fn fast_cli_version_is_the_build_of_the_binary() {
     home.assert_untouched();
 }
 
+/// `zookeepr agent hooks remove` (the installers' uninstall, D55): takes our session hook out of the instance's
+/// harness config, keeps the user's own settings, says what it removed, starts no daemon; a second run finds none.
+#[test]
+fn fast_cli_agent_hooks_remove_takes_out_only_ours() {
+    use zookeepr::agent::harness::Harness;
+    use zookeepr::agent::hooks;
+    use zookeepr::term::spawn::Os;
+    let home = Home::new();
+    let dir = home.path("providers/claude");
+    fs::create_dir_all(&dir).unwrap();
+    let mine = "{\n  // mine\n  \"model\": \"opus\"\n}\n";
+    let with_ours = hooks::install(Some(mine), &hooks::group(Harness::Claude, Os::Unix))
+        .unwrap()
+        .unwrap();
+    fs::write(dir.join("settings.json"), &with_ours).unwrap();
+    let run = home.run(&["agent", "hooks", "remove"]);
+    assert_eq!(
+        (run.code, run.stdout.as_str(), run.stderr.as_str()),
+        (0, "removed the Claude Code session hook\n", "")
+    );
+    assert_eq!(fs::read_to_string(dir.join("settings.json")).unwrap(), mine);
+    let run = home.run(&["agent", "hooks", "remove"]);
+    assert_eq!((run.code, run.stdout.as_str()), (0, "no session hooks to remove\n"));
+    home.assert_untouched();
+}
+
 #[test]
 fn fast_cli_usage_error_touches_nothing() {
     let home = Home::new();

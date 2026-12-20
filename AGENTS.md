@@ -122,9 +122,11 @@ Rules for contributors and coding agents working on zookeepr.
 
 ## Release checklist
 
-Releases are cut by pushing a tag `v<semver>`; alpha builds are `v0.1.0-alpha.N` and become GitHub prereleases
-(any version with a `-` suffix is a prerelease). `release.yml` runs on the tag; `workflow_dispatch` on a branch is a
-dry run that does everything except `publish`. Before tagging:
+Releases are cut by pushing a tag `v<semver>`; alpha builds are `v0.1.0-alpha.N`. Every release, alphas included, is
+published as the latest GitHub release, never a prerelease, since the one-line installs use `/releases/latest/`
+(DECISIONS 2026-12-20; revisited at a stable 1.0); a version with a `-` suffix still counts as a pre-release for the
+e2e gate. `release.yml` runs on the tag; `workflow_dispatch` on a branch is a dry run that does everything except
+`publish`. Before tagging:
 
 1. `CHANGELOG.md` has the version's section (the release notes come from it, `ci/release-notes.sh`).
 2. The wave/milestone review council has finished and the ROADMAP items for the release are ticked.

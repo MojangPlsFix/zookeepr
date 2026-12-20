@@ -1,4 +1,4 @@
-# dist/install.ps1 against a fake release zip, natively on Windows (AC-PKG-07, 08, 09, 11, 12, 13, 25).
+# dist/install.ps1 against a fake release zip, natively on Windows (AC-PKG-07, 08, 09, 11, 12, 13, 25, 27, 28, 29).
 #
 # Pester 3.4 (Windows PowerShell 5.1) and Pester 5 (the windows-2025 runner): assertions are plain `throw`s, and
 # state lives in one hashtable, so the file runs the same under both. Run:
@@ -8,7 +8,9 @@
 # LOCALAPPDATA / APPDATA / TEMP below %TEMP%, with `-RegistryRoot` pointing at a scratch HKCU subkey: the real profile,
 # PATH and Run entries are never touched. The release is a zip of stub executables built with the .NET Framework
 # csc.exe. Everything is removed at the end, including the processes the tests started (found by their exact image
-# path inside the scratch directory).
+# path inside the scratch directory). Downloads point at a scratch directory (ZOOKEEPR_RELEASE_URL), and the uninstall's
+# wsl.exe is a stub (-Wsl) that lists the distros Ubuntu (a deployed core), docker-desktop (never asked) and Debian
+# (none), so no real distro is touched.
 #
 # `start_menu_shortcut_aumid` also checks `Get-StartApps` against the REAL Start menu (an install into a scratch
 # directory with the shortcut in the real folder, removed again) when ZK_INSTALL_TEST_REAL_START_MENU=1 (the CI
@@ -37,10 +39,24 @@ using System.Threading;
 class Stub {
     static int Main(string[] a) {
         string me = Process.GetCurrentProcess().MainModule.FileName;
+        string name = Path.GetFileName(me);
         string log = Environment.GetEnvironmentVariable("ZK_STUB_LOG");
-        if (!string.IsNullOrEmpty(log)) File.AppendAllText(log, Path.GetFileName(me) + " " + string.Join(" ", a) + "\n");
+        string line = name + " " + string.Join(" ", a);
+        int code = 0;
+        if (name == "wsl.exe") {
+            // `wsl -l -q` answers in UTF-16; `-d <distro> --exec /bin/sh -s <mode> <root> <isolated>` reads its script.
+            if (a.Length > 0 && a[0] == "-l") {
+                byte[] b = System.Text.Encoding.Unicode.GetBytes("Ubuntu\r\ndocker-desktop\r\nDebian\r\n");
+                Console.OpenStandardOutput().Write(b, 0, b.Length);
+                return 0;
+            }
+            if (Console.In.ReadToEnd().Contains("agent hooks remove")) line += " +script";
+            if (a.Length > 5 && a[1] == "Ubuntu" && a[5] == "stop") code = 3;
+        }
+        if (!string.IsNullOrEmpty(log)) File.AppendAllText(log, line + "\n");
+        if (name == "wsl.exe") return code;
         if (a.Length > 0 && a[0] == "--version") { Console.WriteLine("zookeepr 0.0.1"); return 0; }
-        if (a.Length > 0 && a[0] == "core") return 0;
+        if (a.Length > 0 && (a[0] == "core" || a[0] == "agent")) return 0;
         Thread.Sleep(120000);
         return 0;
     }
@@ -97,21 +113,38 @@ class Stub {
                 Lnk = Join-Path $s 'Roaming\Microsoft\Windows\Start Menu\Programs\zookeepr.lnk'
                 Data = Join-Path $s 'Roaming\zookeepr'; LocalData = Join-Path $s 'Local\zookeepr'
                 Log = Join-Path $s 'stub.log'
+                Wsl = Join-Path $s 'wsl\wsl.exe'           # absent unless a test puts the stub there
+                Uninstall = "$reg\Software\Microsoft\Windows\CurrentVersion\Uninstall\zookeepr"
             }
             $ctx.Sb
         }
 
+        function New-WslStub {
+            New-Item -ItemType Directory (Split-Path -Parent $ctx.Sb.Wsl) -Force | Out-Null
+            Copy-Item $ctx.Stub $ctx.Sb.Wsl
+        }
+
         # Runs the installer in a child shell under the sandbox's environment; returns Code and Out (stdout + stderr).
-        function Invoke-Installer([string[]]$Arguments, [string]$Script = $ctx.Installer) {
+        # -Command: $Script is PowerShell text run as is (the one-line install); $Override sets environment variables.
+        function Invoke-Installer([string[]]$Arguments, [string]$Script = $ctx.Installer, [hashtable]$Override = @{}, [string]$Command) {
             $sb = $ctx.Sb
             $out = Join-Path $sb.Root 'out.txt'; $err = Join-Path $sb.Root 'err.txt'
-            $argList = @('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $Script) + $Arguments + @('-RegistryRoot', $sb.Reg) |
-                ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }
+            $argList = if ($Command) {
+                $file = Join-Path $sb.Root 'command.ps1'
+                Set-Content -LiteralPath $file -Value $Command -Encoding ASCII
+                @('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $file)
+            } else {
+                @('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $Script) + $Arguments + @('-RegistryRoot', $sb.Reg, '-Wsl', $sb.Wsl)
+            }
+            $argList = $argList | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }
             $saved = @{}
             $vars = @{ LOCALAPPDATA = (Join-Path $sb.Root 'Local'); APPDATA = (Join-Path $sb.Root 'Roaming'); TEMP = (Join-Path $sb.Root 'Temp')
                        TMP = (Join-Path $sb.Root 'Temp'); ZK_STUB_LOG = $sb.Log
+                       # Never the network, never a real instance.
+                       ZOOKEEPR_RELEASE_URL = (Join-Path $sb.Root 'no-release'); ZOOKEEPR_VERSION = $null; ZOOKEEPR_HOME = $null
                        # A pwsh 7 host's module path would stop powershell.exe 5.1 from finding its own modules.
                        PSModulePath = $null }
+            foreach ($k in $Override.Keys) { $vars[$k] = $Override[$k] }
             foreach ($k in $vars.Keys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k, $vars[$k]) }
             try {
                 # No -Wait: it also waits for descendants, and the installer starts the (long-running) app.
@@ -260,8 +293,9 @@ class Stub {
             # Read it back in a fresh process: the shell link's target, icon, directory and AppUserModel.ID.
             $probe = Join-Path $sb.Root 'probe.ps1'
             @"
-param([string]`$RegistryRoot)
-. '$($ctx.Installer)' -RegistryRoot `$RegistryRoot
+param([string]`$RegistryRoot, [string]`$Wsl)
+# The installer's shell-link type, without running the installer.
+Add-Type -TypeDefinition ([regex]::Match((Get-Content -Raw '$($ctx.Installer)'), "(?s)@'\r?\n(.*?)\r?\n'@").Groups[1].Value)
 `$sh = New-Object -ComObject WScript.Shell
 `$l = `$sh.CreateShortcut('$($sb.Lnk)')
 "target=`$(`$l.TargetPath)"
@@ -326,14 +360,19 @@ param([string]`$RegistryRoot)
                 Assert-True ($r.Code -ne 0) 'installed over a running app'
                 Assert-True ($r.Out -match 'zookeepr-app\.exe is running') "message does not name the app: $($r.Out)"
                 Assert-True (Test-SameSnapshot $snap (Get-Snapshot $sb.Install)) 'a refused install changed files'
-                $r = Invoke-Installer @('-Uninstall')
-                Assert-True ($r.Code -ne 0 -and $r.Out -match 'zookeepr-app\.exe is running') 'uninstall was not refused'
-                Assert-True (Test-Path $sb.Install) 'a refused uninstall removed files'
                 $app.Kill(); $app.WaitForExit(5000) | Out-Null
                 $r = Invoke-Installer @('-Archive', $r2.Zip, '-NoLaunch')
                 Assert-True ($r.Code -eq 0) "install with only a core running failed: $($r.Out)"
                 Assert-True ((Get-Content (Join-Path $sb.Install 'VERSION.txt') -Raw).Trim() -eq 'v2') 'not upgraded'
                 Assert-True (-not $core.HasExited) 'the core was stopped'
+                # An uninstall stops the running app (it asks first only when someone can answer); the core process is
+                # left to `zookeepr core stop`.
+                $app = Start-Stub (Join-Path $sb.Install 'zookeepr-app.exe')
+                $r = Invoke-Installer @('-Uninstall')
+                Assert-True ($r.Code -eq 0 -and $r.Out -match 'stopped zookeepr') "uninstall with the app running: $($r.Out)"
+                Assert-True ($app.WaitForExit(5000)) 'the app still runs'
+                Assert-True (-not (Test-Path $sb.Install)) 'install dir left'
+                Assert-True (-not $core.HasExited) 'the core process was killed'
             } finally { foreach ($p in $core, $app) { try { if (-not $p.HasExited) { $p.Kill() } } catch {} } }
         }
     }
@@ -392,10 +431,20 @@ param([string]`$RegistryRoot)
                 New-Item $aumidKey -Force | Out-Null
                 Set-ItemProperty -LiteralPath $aumidKey -Name IconUri -Value (Join-Path $sb.Install 'icons\zookeepr-toast.png')
             }
+            New-WslStub
             Prepare
+            Remove-Item $sb.Log -ErrorAction SilentlyContinue
             $r = Invoke-Installer @('-Uninstall'); Assert-True ($r.Code -eq 0) "uninstall failed: $($r.Out)"
+            # Cores, PTY holders and session hooks: natively, then in each distro (the script carries the hook removal);
+            # nothing is purged without -Purge.
+            $log = @(Get-Content $sb.Log)
+            $want = @('zookeepr.exe core stop', 'zookeepr.exe agent hooks remove',
+                      'wsl.exe -d Ubuntu --exec /bin/sh -s stop .local/share/zookeepr 0 +script',
+                      'wsl.exe -d Debian --exec /bin/sh -s stop .local/share/zookeepr 0 +script')
+            Assert-True (-not (Compare-Object $want $log -SyncWindow 0)) "uninstall ran: $($log -join ' | ')"
             Assert-True (-not (Test-Path $sb.Install)) 'install dir left'
             Assert-True (-not (Test-Path $sb.Lnk)) 'shortcut left'
+            Assert-True (-not (Test-Path $sb.Uninstall)) 'Installed apps entry left'
             Assert-True (-not (Get-ItemProperty -LiteralPath $runKey -Name zookeepr -ErrorAction SilentlyContinue)) 'Run value left'
             Assert-True (-not (Test-Path $aumidKey)) 'toast registration left'
             $now = Get-RegPath; Assert-True ($now.Value -ceq $seedPath.Value) "PATH not restored: $($now.Value)"
@@ -405,11 +454,18 @@ param([string]`$RegistryRoot)
             $r = Invoke-Installer @('-Uninstall'); Assert-True ($r.Code -eq 0) "second uninstall failed: $($r.Out)"
             Assert-True ([bool](Get-ItemProperty -LiteralPath $runKey -Name zookeepr -ErrorAction SilentlyContinue)) 'a foreign Run value was removed'
             Remove-ItemProperty -LiteralPath $runKey -Name zookeepr
-            # -Purge: stops the core first, then removes the data too.
+            # -Purge: stops the core first, then removes the data too, and the state in the distro that had a core. An
+            # isolated ZOOKEEPR_HOME has its own WSL root, .zookeepr-home/<FNV-1a 32 of the normalized path> (D52).
             Prepare
             Remove-Item $sb.Log -ErrorAction SilentlyContinue
-            $r = Invoke-Installer @('-Uninstall', '-Purge'); Assert-True ($r.Code -eq 0) "purge failed: $($r.Out)"
-            Assert-True ((Test-Path $sb.Log) -and ((Get-Content $sb.Log -Raw) -match 'zookeepr\.exe core stop')) '-Purge did not run `zookeepr.exe core stop`'
+            $r = Invoke-Installer @('-Uninstall', '-Purge') -Override @{ ZOOKEEPR_HOME = 'C:\zk-test\.\Home\' }
+            Assert-True ($r.Code -eq 0) "purge failed: $($r.Out)"
+            $log = @(Get-Content $sb.Log)
+            $want = @('zookeepr.exe core stop', 'zookeepr.exe agent hooks remove',
+                      'wsl.exe -d Ubuntu --exec /bin/sh -s stop .zookeepr-home/3e8afdb5 1 +script',
+                      'wsl.exe -d Debian --exec /bin/sh -s stop .zookeepr-home/3e8afdb5 1 +script',
+                      'wsl.exe -d Ubuntu --exec /bin/sh -s purge .zookeepr-home/3e8afdb5 1 +script')
+            Assert-True (-not (Compare-Object $want $log -SyncWindow 0)) "purge ran: $($log -join ' | ')"
             Assert-True (-not (Test-Path $sb.Data) -and -not (Test-Path $sb.LocalData)) 'purge left data'
             Assert-True (-not (Test-Path $sb.Install) -and -not (Test-Path $sb.Lnk)) 'purge left the install'
             $r = Invoke-Installer @('-Purge'); Assert-True ($r.Code -ne 0) '-Purge without -Uninstall was accepted'
@@ -463,6 +519,63 @@ param([string]`$RegistryRoot)
             $empty = Join-Path $sb.Root 'empty'; New-Item -ItemType Directory $empty | Out-Null
             $r = Invoke-Installer @('-NoLaunch') (Copy-Item $ctx.Installer (Join-Path $empty 'install.ps1') -PassThru).FullName
             Assert-True ($r.Code -ne 0) 'installed from nothing'
+        }
+    }
+
+    # AC-PKG-27
+    It 'installed_apps_entry' {
+        Invoke-InShells 'entry' {
+            $sb = $ctx.Sb
+            $rel = New-Release (Join-Path $sb.Root 'rel') 'v1'
+            foreach ($i in 1, 2) {
+                $r = Invoke-Installer @('-Archive', $rel.Zip, '-NoLaunch'); Assert-True ($r.Code -eq 0) "install #$i failed: $($r.Out)"
+            }
+            $k = Get-ItemProperty -LiteralPath $sb.Uninstall
+            $copy = Join-Path $sb.Install 'install.ps1'
+            $menu = Split-Path -Parent $sb.Lnk
+            $shell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+            $cmd = "`"$shell`" -NoProfile -ExecutionPolicy Bypass -File `"$copy`" -Uninstall -InstallDir `"$($sb.Install)`" -StartMenuDir `"$menu`""
+            Assert-True ($k.DisplayName -ceq 'zookeepr' -and $k.DisplayVersion -ceq '0.0.1' -and $k.Publisher) "name, version, publisher: $($k.DisplayName) $($k.DisplayVersion) $($k.Publisher)"
+            Assert-True ($k.InstallLocation -eq $sb.Install -and $k.DisplayIcon -eq (Join-Path $sb.Install 'icons\zookeepr.ico')) "location $($k.InstallLocation), icon $($k.DisplayIcon)"
+            Assert-True ($k.UninstallString -ceq $cmd -and $k.QuietUninstallString -ceq "$cmd -Quiet") "uninstall: $($k.UninstallString) / $($k.QuietUninstallString)"
+            Assert-True ($k.NoModify -eq 1 -and $k.NoRepair -eq 1 -and $k.EstimatedSize -ge 1) 'NoModify, NoRepair or EstimatedSize'
+            Assert-True (Test-Path $copy -PathType Leaf) 'the entry runs an install.ps1 that is not there'
+            # What the entry runs, quietly: the installed copy removes everything, itself and the entry included.
+            $r = Invoke-Installer @('-Uninstall', '-Quiet', '-InstallDir', $sb.Install, '-StartMenuDir', $menu) $copy
+            Assert-True ($r.Code -eq 0) "quiet uninstall failed: $($r.Out)"
+            Assert-True (-not (Test-Path $sb.Install) -and -not (Test-Path $sb.Lnk) -and -not (Test-Path $sb.Uninstall)) 'the quiet uninstall left something'
+            Assert-True ($r.Out -match 'kept your data') 'the quiet uninstall purged'
+        }
+    }
+
+    # AC-PKG-28
+    It 'one_line_install' {
+        Invoke-InShells 'oneline' {
+            $sb = $ctx.Sb
+            $rel = New-Release (Join-Path $sb.Root 'rel') 'v1'
+            $text = "(Get-Content -Raw -LiteralPath '$($ctx.Installer)')"
+            # `irm | iex` with nothing to download fails having changed nothing, and leaves the caller's session as it
+            # was: no preference changed, no function defined.
+            $probe = "try { $text | Invoke-Expression } catch { 'failed: ' + `$_.Exception.Message }; " +
+                "'eap=' + `$ErrorActionPreference; 'fn=' + [bool](Get-Command Invoke-Install -ErrorAction SilentlyContinue)"
+            $r = Invoke-Installer -Command $probe
+            Assert-True ($r.Out -match 'failed: .*SHA256SUMS' -and $r.Out -match 'eap=Continue' -and $r.Out -match 'fn=False') "piped run: $($r.Out)"
+            Assert-True (-not (Test-Path $sb.Install) -and -not (Test-Path $sb.Uninstall)) 'a failed piped run installed something'
+            # The latest release: its SHA256SUMS names the zip, which is verified and installed.
+            $piped = "& ([scriptblock]::Create($text)) -NoLaunch -RegistryRoot '$($sb.Reg)' -Wsl '$($sb.Wsl)'"
+            $r = Invoke-Installer -Command $piped -Override @{ ZOOKEEPR_RELEASE_URL = $rel.Dir }
+            Assert-True ($r.Code -eq 0 -and $r.Out -match 'SHA256 ok: zookeepr-0\.0\.1-windows-x86_64\.zip') "latest: $($r.Out)"
+            Assert-True ((Test-Path (Join-Path $sb.Install 'install.ps1')) -and (Get-ItemProperty -LiteralPath $sb.Uninstall).DisplayVersion -ceq '0.0.1') 'latest not installed'
+            # ZOOKEEPR_VERSION picks the release; one that is not there is refused and changes nothing.
+            $r = Invoke-Installer -Command $piped -Override @{ ZOOKEEPR_RELEASE_URL = $rel.Dir; ZOOKEEPR_VERSION = 'v0.0.1' }
+            Assert-True ($r.Code -eq 0) "ZOOKEEPR_VERSION install: $($r.Out)"
+            $snap = Get-Snapshot $sb.Install
+            $r = Invoke-Installer -Command $piped -Override @{ ZOOKEEPR_RELEASE_URL = $rel.Dir; ZOOKEEPR_VERSION = '9.9.9' }
+            Assert-True ($r.Code -ne 0 -and $r.Out -match 'zookeepr-9\.9\.9-windows-x86_64\.zip') "a missing version: $($r.Out)"
+            Tamper $rel.Zip
+            $r = Invoke-Installer -Command $piped -Override @{ ZOOKEEPR_RELEASE_URL = $rel.Dir }
+            Assert-True ($r.Code -ne 0 -and $r.Out -match 'SHA256') "a tampered latest zip: $($r.Out)"
+            Assert-True (Test-SameSnapshot $snap (Get-Snapshot $sb.Install)) 'a refused download changed the install'
         }
     }
 }

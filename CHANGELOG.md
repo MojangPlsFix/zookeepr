@@ -9,6 +9,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- One-line install: `irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1 | iex` in
+  PowerShell, or `curl -fsSL https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.sh | bash` on
+  Linux, downloads the latest release, checks it against `SHA256SUMS` and installs it (`ZOOKEEPR_VERSION` picks
+  another release). On Windows there is no SmartScreen prompt this way.
+- Windows: zookeepr shows under Settings › Apps › Installed apps, with Uninstall. Uninstalling stops the app (it asks
+  first), stops zookeepr's cores and the terminals they keep, removes the session hooks from Claude Code, Codex, omp
+  and Pi, natively and in WSL, removes the shortcut, `PATH` entry and start-at-login entry, and then asks "Also delete
+  settings and history?" (No keeps them). `install.ps1 -Uninstall` does the same.
 - Claude Code, Codex, omp and Pi sessions you start by hand in a terminal tab come back in the same conversation
   after zookeepr's core restarts, updates or the machine reboots. zookeepr adds a small session hook to each
   harness's own config (Claude Code and Codex `SessionStart` hooks, an omp and Pi extension) the first time its core
@@ -98,9 +106,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   outbound call unless `ZOOKEEPR_ALLOW_NETWORK=1`.
 - Release downloads: each release publishes `zookeepr-<version>-windows-x86_64.zip` (both programs with
   `ghostty-vt.dll`, the bundled ConPTY, the Linux core for WSL, icons and licences),
-  `zookeepr-<version>-linux-x86_64.tar.gz` (the app, the static core, the desktop entry and icons) and `SHA256SUMS`;
-  alpha and other pre-release versions are marked as GitHub prereleases. The release notes list the Linux runtime
-  packages.
+  `zookeepr-<version>-linux-x86_64.tar.gz` (the app, the static core, the desktop entry and icons), `install.ps1`,
+  `install.sh` and `SHA256SUMS`; every release, alphas included, is marked as the latest one, so the one-line installs
+  find it. The release notes list the Linux runtime packages.
 - `zookeepr-app --smoke` opens the main window, draws one frame and exits 0 (1 when no window can be shown), without
   reading or writing any state or starting a core: a quick check that the app can render on this machine.
 

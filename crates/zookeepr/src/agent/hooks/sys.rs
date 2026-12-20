@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 use super::super::harness::Harness;
 use super::{Roots, codex, ext, group, install, jsonc, others, ours, uninstall};
+use crate::env::Probe;
 use crate::ipc::platform;
 use crate::term::spawn::Os;
 
@@ -267,6 +268,59 @@ pub fn sync(roots: &Roots, os: Os, on: bool) -> Vec<(Harness, Done)> {
         done.push((harness, result));
     }
     done
+}
+
+/// The hook dirs of an instance ([`super::roots`]; `isolated` its `ZOOKEEPR_HOME` when it may not touch the real
+/// home) for the user whose home is `home`: the harness variables from the login environment `probe` reports
+/// (waiting for it), else from this process's own environment.
+pub fn login_roots(isolated: Option<&Path>, home: &Path, probe: Option<&Probe>) -> Roots {
+    let var = |name: &str| {
+        probe.and_then(|p| p.login_var(name)).map(str::to_owned).or_else(|| {
+            crate::pty::base_env()
+                .into_iter()
+                .find(|(k, _)| k.to_str().is_some_and(|k| Os::HOST.is(k, name)))
+                .and_then(|(_, v)| v.into_string().ok())
+        })
+    };
+    super::roots(isolated, home, &var)
+}
+
+/// Runs `zookeepr agent hooks remove` ([`super::REMOVE_ARGV`]): removes the current instance's session hooks from
+/// the dirs its `core serve` keeps them in (same login environment, same isolation), prints what it removed and
+/// returns the exit code of [`super::removal_report`]. A running core with `harness_hooks` on puts them back, so
+/// the uninstall stops the cores first.
+pub fn remove_now() -> i32 {
+    let layout = match crate::layout::resolve_current() {
+        Ok(layout) => layout,
+        Err(err) => {
+            eprintln!("zookeepr agent hooks remove: {err}");
+            return 1;
+        }
+    };
+    let isolated = layout.home.clone().filter(|_| !layout.real_home);
+    // The daemon's own choice of home (`daemon_info`).
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+        .filter(|home| home.is_absolute());
+    let home = match (home, &isolated) {
+        (Some(home), _) => home,
+        (None, Some(isolated)) => isolated.clone(),
+        (None, None) => {
+            eprintln!("zookeepr agent hooks remove: neither HOME nor USERPROFILE is an absolute path");
+            return 1;
+        }
+    };
+    // An isolated instance's dirs do not depend on the login environment.
+    let probe = isolated.is_none().then(Probe::detect);
+    let done = sync(
+        &login_roots(isolated.as_deref(), &home, probe.as_ref()),
+        Os::HOST,
+        false,
+    );
+    let (text, code) = super::removal_report(&done);
+    print!("{text}");
+    code
 }
 
 /// Whether the one-time notice was shown in the instance whose state dir is `state`.

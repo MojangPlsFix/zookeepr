@@ -119,7 +119,7 @@ Tags: **[user]** means the user decided it explicitly. **[default]** means a rec
 
 | # | Decision |
 |---|---|
-| D55 | v1 ships unsigned. Windows: a portable zip (`zookeepr-app.exe`, `zookeepr.exe`, `ghostty-vt.dll` (beside both exes; no VC++ redistributable needed), `conpty.dll` + `OpenConsole.exe`, `linux/zookeepr` static musl, `icons\` (app ICO, tray icons, `zookeepr-toast.png`), notices) plus `install.ps1`. Linux: a tarball plus `install.sh` and a `.desktop` file. winget, scoop, AppImage, .deb and signing come later. `zookeepr` goes on PATH only inside managed terminals unless the user asks for global install. |
+| D55 | v1 ships unsigned; the one-line installs, the Installed apps entry and the uninstall's cleanup are User decisions (2026-12-20). Windows: a portable zip (`zookeepr-app.exe`, `zookeepr.exe`, `ghostty-vt.dll` (beside both exes; no VC++ redistributable needed), `conpty.dll` + `OpenConsole.exe`, `linux/zookeepr` static musl, `icons\` (app ICO, tray icons, `zookeepr-toast.png`), notices) plus `install.ps1`. Linux: a tarball plus `install.sh` and a `.desktop` file. winget, scoop, AppImage, .deb and signing come later. `zookeepr` goes on PATH only inside managed terminals unless the user asks for global install. |
 
 ## Deferred past v1 (scope discipline)
 
@@ -521,6 +521,39 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
   "old daemon keeps running" needs two cores at once, which `core.lock` forbids); no descriptor passing (Unix-only,
   Herdr TUI keeps it experimental). Codex panes adopted after a restart keep their recorded session id but get no new
   OSC 7577 registrations until they are relaunched (the token lives in the program's environment, set at spawn).
+
+## User decisions (2026-12-20)
+
+- **One-line install, Herdr style; Installed apps entry; purge prompt** **[user]** (amends D55; a per-user Inno
+  Setup `setup.exe` was considered and dropped for less new code and no new tool): Windows installs with
+  `irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1 | iex`. Piped (no script folder),
+  `install.ps1` downloads the release's `SHA256SUMS` and zip itself (the latest release, whose `SHA256SUMS` names the
+  zip, or `$env:ZOOKEEPR_VERSION`; `& ([scriptblock]::Create((irm …))) -Version <v>` takes parameters;
+  `$env:ZOOKEEPR_RELEASE_URL` points elsewhere, for tests and CI), verifies the hash and installs as before; it runs
+  in a scope of its own, so the caller's session keeps its preferences. Nothing PowerShell fetches carries a Mark of
+  the Web, so there is no SmartScreen prompt; run from an extracted zip it works as before. Linux gets the same with
+  `curl -fsSL …/releases/latest/download/install.sh | bash`. `install.ps1` and `install.sh` are release assets listed
+  in `SHA256SUMS` (AC-PKG-06: five assets). The install registers HKCU
+  `Software\Microsoft\Windows\CurrentVersion\Uninstall\zookeepr` (DisplayName, DisplayVersion, Publisher,
+  InstallLocation, DisplayIcon, EstimatedSize, NoModify, NoRepair, and UninstallString / QuietUninstallString running
+  the installed copy of `install.ps1 -Uninstall`, `-Quiet` for the quiet one), so zookeepr shows under "Installed
+  apps". Uninstall (the entry or `install.ps1 -Uninstall`): stops `zookeepr-app.exe` from the install dir (asking
+  first when someone can answer; an install still refuses while it runs, AC-PKG-11), runs `zookeepr core stop`
+  (cores and PTY holders) and `zookeepr agent hooks remove` natively, and in each WSL distro whose instance root
+  (`~/.local/share/zookeepr`, or `~/.zookeepr-home/<hash8>` for an isolated `ZOOKEEPR_HOME`, D52, D54) holds a
+  deployed `bin/zookeepr`, the same two through `wsl.exe -d <distro> --exec /bin/sh` (best effort, bounded); then
+  removes the install dir, the Start-menu shortcut, the Installed apps entry, the PATH entry, the HKCU Run value and
+  the toast registration. Then it asks **"Also delete settings and history? [y/N]"** (No by default; the quiet
+  uninstall and runs without a console never ask and keep the data unless `-Purge`): Yes deletes
+  `%APPDATA%\zookeepr`, `%LOCALAPPDATA%\zookeepr` and, in those distros, the isolated root or the core dir, state and
+  config dirs of the real one. `zookeepr agent hooks remove` (hidden, like `report-session`) removes the instance's
+  hooks from the dirs its `core serve` keeps them in, as `harness_hooks = false` does (D41, User decisions
+  2026-12-19); a running core with the setting on would put them back, hence the order. Signing stays deferred
+  (D55). AC-PKG-05, 06, 11, 13, 24, 27, 28.
+- **Releases are marked latest, not prerelease** (Main, accepted default): GitHub's `/releases/latest/` never resolves
+  to a prerelease, so every tag, alphas included, publishes with `gh release create --latest`; the version's `-`
+  suffix still makes it a pre-release for the e2e gate's WSL2 waiver (2026-12-17). Revisited once a stable 1.0 exists:
+  alphas and betas then go back to prerelease, and the one-line installs keep pointing at the newest stable.
 
 ## Agent decisions (2026-12-18)
 - **`Ctrl+V` without text on the clipboard goes to the program** **[Main, 2026-12-18]** (accepted default; user
