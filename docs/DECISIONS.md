@@ -84,8 +84,8 @@ Tags: **[user]** means the user decided it explicitly. **[default]** means a rec
 |---|---|
 | D38 | Status comes from **OSC 7501 (Program Status Protocol) only**, parsed by libghostty-vt in the daemon, with the `OSC 7501;?` probe answered. No hooks are installed in v1 for status (**[user, 2026-12-19]** session hooks that only report a hand-typed agent's session for resume are installed; see User decisions 2026-12-19). Lifecycle follows the spec: working and blocked are cleared on process exit or OSC 133 A; done and error stay until seen (**[agent, 2026-12-20]** a shell tab's agent that ended, and a program lost with its terminal, take the rest of their status along; see Agent decisions 2026-12-20). An omp-specific OSC 133 deviation is allowed only if M3 testing proves it necessary. Only root records are shown; child `id` records are ignored. The sanitized `msg` is kept for tooltips and attention rows. The daemon tracks a **completion generation**, which advances only on an actual result (`done`, `error`, or `idle` after `working` from harnesses that never report done). It does not advance on `working → blocked`. `agent wait --until turn-end` waits on that generation and returns the reason (`done`, `error`, `interrupted`, `blocked`, `exited`). |
 | D39 | Display states are working, blocked (blocked, or error not yet seen), done (unseen), and idle. An interrupted run (`working → idle`) shows idle, never done. Seen `done` and `error` become idle. "Seen" is stored in the daemon. There is no "Clear status" action. |
-| D40 | Agents run as the PTY's direct program, through a login-shell wrapper on Unix/WSL so PATH and env match. On Windows, zookeepr resolves the real `.exe` (or the node entry point) instead of a `.cmd` shim. If only a shim exists and the prompt exceeds cmd.exe limits or can't be encoded, the spawn fails with `prompt_too_long` / `prompt_unencodable`. zookeepr generates session IDs: `claude --session-id <uuid>` / `--resume <uuid>`, and `pi`/`omp --session-id <id>` (open-or-create). For Codex, the thread id is taken from Codex's own per-pane OSC 7577 saved-chat registration where the installed version emits it (openai/codex#66383; verify in M3). Only the validated UUID is extracted; reported argv and cwd are never executed. Otherwise it resumes with `codex resume --last` in that worktree, labelled ambiguous, and two panes are never bound to the same guessed id. Codex gets `--no-daemon` if supported. The initial prompt is passed as argv, never typed into a terminal that may not be ready. |
-| D41 | **Auto-resume** happens on daemon start for terminals that were lost (reboot, a PTY holder that died; since 2026-12-19 a core crash, restart or upgrade keeps them running, see "PTY holder now"), never for ones that exited normally. Shells come back as a login shell in their last cwd. Agents come back with the harness resume argv and the stored id. **[user, 2026-12-18]** A shell whose foreground program was a harness agent the user typed, with a known session id, comes back as a login shell in its last cwd that then runs that harness's resume argv (`claude --resume <id>`); quitting the agent returns to the shell. **[user, 2026-12-19]** The session comes from the harness's own session hook or extension, installed automatically for Claude Code, Codex, omp and Pi; the resumed shell runs the agent from a private launch file, never a typed line (User decisions 2026-12-19). An agent that had exited before the loss is not resumed; see User decisions (2026-12-18). Other commands come back as a fresh shell and are never re-run. Shells start first, then agents 2 at a time. Backoff retries only spawn failures and unsuccessful early resume exits. A clean exit, an explicit close or a user stop ends retries at any elapsed time. **Safe mode**: 3 unclean starts within 5 min means nothing auto-resumes. The resume argv comes only from the built-in harness table. **[user: auto-resume]** |
+| D40 | Agents run as the PTY's direct program, through a login-shell wrapper on Unix/WSL so PATH and env match. On Windows, zookeepr resolves the real `.exe` (or the node entry point) instead of a `.cmd` shim. If only a shim exists and the prompt exceeds cmd.exe limits or can't be encoded, the spawn fails with `prompt_too_long` / `prompt_unencodable`. zookeepr generates session IDs: `claude --session-id <uuid>` / `--resume <uuid>`, and `pi`/`omp --session-id <id>` (open-or-create). For Codex, the thread id is taken from Codex's own per-pane OSC 7577 saved-chat registration where the installed version emits it (openai/codex#66383; verify in M3). Only the validated UUID is extracted; reported argv and cwd are never executed (**[user, 2026-12-20]** amended: an authenticated OSC 7577 record of any program, Codex included, resumes its terminal with the reported argv and cwd, and the Codex id comes from that record's `codex resume <uuid>`; see User decisions 2026-12-20 "Programs resume through OSC 7577"). Otherwise it resumes with `codex resume --last` in that worktree, labelled ambiguous, and two panes are never bound to the same guessed id. Codex gets `--no-daemon` if supported. The initial prompt is passed as argv, never typed into a terminal that may not be ready. |
+| D41 | **Auto-resume** happens on daemon start for terminals that were lost (reboot, a PTY holder that died; since 2026-12-19 a core crash, restart or upgrade keeps them running, see "PTY holder now"), never for ones that exited normally. Shells come back as a login shell in their last cwd. Agents come back with the harness resume argv and the stored id. **[user, 2026-12-18]** A shell whose foreground program was a harness agent the user typed, with a known session id, comes back as a login shell in its last cwd that then runs that harness's resume argv (`claude --resume <id>`); quitting the agent returns to the shell. **[user, 2026-12-19]** The session comes from the harness's own session hook or extension, installed automatically for Claude Code, Codex, omp and Pi; the resumed shell runs the agent from a private launch file, never a typed line (User decisions 2026-12-19). An agent that had exited before the loss is not resumed; see User decisions (2026-12-18). Other commands come back as a fresh shell and are never re-run. Shells start first, then agents 2 at a time. Backoff retries only spawn failures and unsuccessful early resume exits. A clean exit, an explicit close or a user stop ends retries at any elapsed time. **Safe mode**: 3 unclean starts within 5 min means nothing auto-resumes. The resume argv comes only from the built-in harness table. **[user: auto-resume]** **[user, 2026-12-20]** A terminal whose program reported an authenticated OSC 7577 record resumes that command first, before the table and the hand-typed agent (User decisions 2026-12-20 "Programs resume through OSC 7577"). |
 | D42 | WSL after a reboot: when the app starts (normally at login, in the tray, per D12), it boots only the distros that had live agent terminals, plus the selected environment. The daemons themselves are never registered to autostart; the tray app starts them. **[default]** |
 
 ## Agent control (agents drive the app)
@@ -520,7 +520,9 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
   keep the old core running, since the programs run on either way and only the next screens are inexact (Orca's
   "old daemon keeps running" needs two cores at once, which `core.lock` forbids); no descriptor passing (Unix-only,
   Herdr TUI keeps it experimental). Codex panes adopted after a restart keep their recorded session id but get no new
-  OSC 7577 registrations until they are relaunched (the token lives in the program's environment, set at spawn).
+  OSC 7577 registrations until they are relaunched (the token lives in the program's environment, set at spawn;
+  superseded 2026-12-20: the token is saved privately with the terminal's records, so an adopted terminal keeps
+  taking its reports, see "Programs resume through OSC 7577").
 
 ## User decisions (2026-12-20)
 
@@ -554,6 +556,49 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
   to a prerelease, so every tag, alphas included, publishes with `gh release create --latest`; the version's `-`
   suffix still makes it a pre-release for the e2e gate's WSL2 waiver (2026-12-17). Revisited once a stable 1.0 exists:
   alphas and betas then go back to prerelease, and the one-line installs keep pointing at the newest stable.
+- **Programs resume through OSC 7577** **[user, 2026-12-20; refined by Main]** (the user: "restore for every
+  harness, as Herdr does"; amends D34's rule that resume argv never comes from terminal output (PLAN §Security), D38,
+  D40, D41, the user decisions of 2026-12-19 and "PTY holder now"; adds AC-RESUME-32, AC-RESUME-33): zookeepr
+  implements the Program Resume Protocol (OSC 7577, rev 0.6, superlogical.com/rex/docs/build/program-resume) for every
+  terminal, shells, commands and agents alike, as herdr-core does (`resume.rs`, `resume/protocol.rs`,
+  `platform/windows_resume.rs`, derived). **Token**: each start of a terminal's program gets a fresh random token
+  (128 bits, 32 hex digits) in `OSC7577_TOKEN` for its first process, never one from the daemon's environment; it is
+  saved only with the terminal's records (below), never logged, never in `workspace.json`, never on the wire. A core
+  running as root (Linux) or elevated (Windows) gives no token and takes no report. **Acceptance**: a report counts
+  only with the right `mac` and a `time` within 60 s of the daemon's clock (else it is ignored), not earlier than its
+  owner's last accepted one; it is parsed strictly (a malformed pair, a repeated key, an unknown `need`, bad base64,
+  a control character, more than 64 elements, a relative cwd, an `argv[0]` that is neither an absolute path nor a
+  bare name rejects it, which removes the owner's record); its owner (`pid`) must run as the core's user (Linux uid,
+  Windows SID) and descend from the terminal's first process, each parent started no later than its child (a reused
+  pid breaks the chain). A sequence over 8 KiB is ignored (the spec's minimums: 2048 bytes, 64 elements). **Records**:
+  per owner; an ancestor's record wins over its descendant's, else the newest; an owner seen gone (checked when the
+  prompt returns, and once more after the grace) keeps its record for 2 s, so a program that ends just before its
+  terminal still comes back; `clear` removes it; each change is saved at once to
+  `<state>/resume/programs/<terminal>.json` (0600 in a 0700 dir; Windows a DACL for the user alone) with the token
+  and the first process's identity, so a core that adopts the terminal from its PTY holder checks that identity and
+  keeps taking its reports (reports in old output replayed quietly after a crash are not taken twice). The file goes
+  when the terminal exits normally or is closed, and at the start for terminals without a record. **Resume**: a lost
+  terminal with a record runs its command before anything else: a shell or command tab as the login shell that runs
+  the reported argv through the launch file of 2026-12-19 (`zookeepr __resume`; quitting the program leaves the
+  shell, also when the shell itself had reported), an agent terminal as its own program through its login-shell
+  wrapper (Unix: `exec "$@"`) or directly (Windows); in the reported cwd, else the owner's cwd when the report was
+  accepted, else the usual cwd chain. A reported cwd that no longer exists means no 7577 resume: the terminal comes
+  back as it would without a record (a spawned agent through the table, a shell with its hand-typed agent or plain).
+  Resumes queue as agents (`max_parallel_agents`, spacing); a resume lost again within its early window (10 s)
+  resumes no 7577 record and drops its hand-typed agent; a failed start is retried without the record (the attempt
+  started with a fresh, empty one). Safe mode, `[resume] enabled = false`, the backoff and the duplicate guard are
+  unchanged. **Security** (amends D34 / PLAN §Security): resume argv still never comes from unauthenticated terminal
+  output; the token-authenticated 7577 record is the one exception: `argv[0]` an absolute path or a bare name looked
+  up on the resumed shell's `PATH` after its startup files (the helper `exec`s it: no alias, function, builtin or
+  shell parsing of any element), no control character anywhere, at most 64 elements, and a reported cwd that is gone
+  resumes nothing. **Sources**: OSC 7577 wherever the program emits it: omp ≥ 19.4.1, Pi ≥ 1.7.0, Codex ≥ 0.176.0
+  (openai/codex#66383; Unix launches only), and any other program. The session hooks and extension of 2026-12-19 stay
+  as the fallback for all four harnesses and nothing is removed: the supported minimums (omp 18.10.3, Pi 1.1.0, Codex
+  0.163.0) predate 7577, Codex on Windows and Claude Code (anthropics/claude-code#112408) emit none. With both a 7577
+  record and a hook-reported `typed_agent`, the 7577 record wins (the program's own words). A spawned Codex agent's
+  session id comes from its record's `codex resume <uuid>` (the generic parser replaces the Codex-only one). **Not
+  done**: a shell without prompt marks (no shell integration) drops a record only by the program's `clear`, its own
+  next report, or the terminal's end; records are not shown in the UI.
 
 ## Agent decisions (2026-12-18)
 - **`Ctrl+V` without text on the clipboard goes to the program** **[Main, 2026-12-18]** (accepted default; user

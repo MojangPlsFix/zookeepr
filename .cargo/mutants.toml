@@ -72,7 +72,7 @@ exclude_globs = [                      # out of scope (D18a); exclusion wins ove
   "crates/zookeepr/src/term/registry_agent.rs", # IO shell: one terminal's agent facts for `agent send|output|wait`; decisions in agent/wait.rs and agent/rows.rs
   "crates/zookeepr/src/term/registry_report.rs", # IO shell; the session sink, decisions in status/
   "crates/zookeepr/src/term/registry_records.rs", # part of the registry shell: wire records of its sessions
-  "crates/zookeepr/src/term/registry_codex.rs", # IO shell; Codex token, OSC 7577 hook and /proc reads, decisions in agent/codex_id.rs
+  "crates/zookeepr/src/term/registry_program.rs", # IO shell; OSC 7577 token, hook, records file and process reads, decisions in resume/osc7577.rs and resume/program.rs
   "crates/zookeepr/src/layout/sys.rs",     # platform syscalls
   "crates/zookeepr/src/agent/report_sys.rs",   # IO shell: env, bounded stdin, the reporter connection; decisions in agent/report.rs
   "crates/zookeepr/src/agent/relaunch_sys.rs", # IO shell: launch-file write/claim/sweep and the hand-over (covered by its own unit tests and resume_typed); decisions in agent/relaunch.rs

@@ -28,9 +28,11 @@ use super::server::Shared;
 use crate::agent::launch::Kind;
 use crate::agent::sys::Request;
 use crate::core::info::DaemonInfo;
-use crate::resume::plan::{self, Decision, Gate, Respawn, World};
+use crate::resume::plan::{self, Decision, Gate, Reported, Respawn, World};
+use crate::resume::program::Proc;
 use crate::resume::retry;
 use crate::resume::sched::{Lane, Sched};
+use crate::term::registry::{Resumed, Terminals};
 use crate::term::{Records, Watch};
 
 /// The resume engine of one daemon.
@@ -58,16 +60,18 @@ const EXIT_GRACE: Duration = Duration::from_secs(2);
 const EXIT_POLL: Duration = Duration::from_millis(50);
 
 /// The system facts of resume decisions.
-struct Real {
+struct Real<'a> {
+    terminals: &'a Terminals,
     worktrees: Vec<String>,
     home: String,
     /// The end of the duplicate guard's wait.
     grace: Instant,
 }
 
-impl Real {
-    fn of(shared: &Shared) -> Real {
+impl Real<'_> {
+    fn of(shared: &Shared) -> Real<'_> {
         Real {
+            terminals: &shared.terminals,
             worktrees: shared.projects.worktree_paths(),
             home: shared.info.env.home.clone(),
             grace: Instant::now() + EXIT_GRACE,
@@ -75,7 +79,24 @@ impl Real {
     }
 }
 
-impl World for Real {
+impl World for Real<'_> {
+    fn reported(&self, rec: &TerminalRec) -> Option<Reported> {
+        let programs = self.terminals.program_records(&rec.id)?;
+        if crate::pty::sys_resume_user().as_ref() != Some(&programs.user) {
+            return None;
+        }
+        let record = programs.resumable()?;
+        // Its owner still runs (a terminal no core adopted): it is not started twice.
+        if matches!(crate::pty::sys_process(record.owner.pid), Proc::Alive { identity, .. } if identity == record.owner)
+        {
+            return None;
+        }
+        Some(Reported {
+            argv: record.argv.clone(),
+            cwd: record.reported_cwd.clone(),
+            owner_cwd: record.owner_cwd.clone(),
+        })
+    }
     fn is_dir(&self, path: &str) -> bool {
         Path::new(path).is_dir()
     }
@@ -425,20 +446,42 @@ impl Resumer {
     fn spawn(&self, shared: &Shared, mut rec: TerminalRec, respawn: Respawn) -> Result<TerminalInfo, ErrorBody> {
         let (settings, display) = shared.prefs_now();
         let agent = respawn.is_agent();
-        let mut run = None;
+        let mut run = Resumed::default();
         let (cwd, argv, note) = match respawn {
             Respawn::Shell { cwd } => (cwd, Vec::new(), None),
             Respawn::Command { cwd, command } => (cwd, Vec::new(), Some(command_note(&command))),
             Respawn::Typed { harness, argv, cwd } => {
-                run = shared.agents.typed_resume(harness, argv).map(|argv| (harness, argv));
+                run.inside = shared
+                    .agents
+                    .typed_resume(harness, argv)
+                    .map(|argv| (Some(harness), argv));
                 match rec.typed_agent.as_mut() {
                     // Until its early window has passed (`recovered`): a loss before that drops it.
-                    Some(typed) if run.is_some() => typed.resumed = true,
+                    Some(typed) if run.inside.is_some() => typed.resumed = true,
                     _ => {
                         tracing::warn!(terminal = %rec.id, harness = harness.key(), "harness not found; the shell resumes without its agent")
                     }
                 }
                 (cwd, Vec::new(), None)
+            }
+            Respawn::Reported {
+                harness,
+                argv,
+                cwd,
+                in_shell,
+            } => {
+                // Until its early window has passed (`recovered`), a loss resumes neither its new records nor the
+                // hand-typed agent the record may also hold.
+                run.reported = true;
+                if let Some(typed) = rec.typed_agent.as_mut() {
+                    typed.resumed = true;
+                }
+                if in_shell {
+                    run.inside = Some((harness, argv));
+                    (cwd, Vec::new(), None)
+                } else {
+                    (cwd, shared.agents.reported(argv), None)
+                }
             }
             Respawn::Agent { harness, session, cwd } => {
                 let kind = session.as_deref().map_or(Kind::Continue, Kind::Resume);

@@ -3,7 +3,9 @@
 //! time, backoff retries) and how a resume attempt's end is classified ([`retry`]). Pure deciding code; the daemon
 //! side is `ipc::resumer`.
 
+pub mod osc7577;
 pub mod pid;
 pub mod plan;
+pub mod program;
 pub mod retry;
 pub mod sched;

@@ -499,7 +499,14 @@ fn sleeper() -> TerminalNew {
 
 #[cfg(target_os = "linux")]
 fn respawn(f: &Fixture, rec: TerminalRec) -> Result<TerminalInfo, ErrorBody> {
-    f.terms.respawn(rec, sleeper(), None, None, &Settings::default(), None)
+    f.terms.respawn(
+        rec,
+        sleeper(),
+        None,
+        super::Resumed::default(),
+        &Settings::default(),
+        None,
+    )
 }
 
 /// A resume decided on a record that a user stop (or a close) changed meanwhile never starts over it.

@@ -28,6 +28,8 @@ pub(super) struct Report {
     pub(super) facts: Facts,
     /// The auto-resume engine, if connected.
     pub(super) watch: Option<Arc<dyn Watch>>,
+    /// The terminal's OSC 7577 records, when it has a token.
+    pub(super) program: Option<Arc<super::program::Watch>>,
 }
 
 impl Report {
@@ -52,6 +54,12 @@ impl Report {
         let mut info = lock(&self.info);
         if info.removed {
             return;
+        }
+        // The prompt's return: a program that reported may have ended (its record goes after the exit grace).
+        if event == Event::PromptStart
+            && let Some(program) = &self.program
+        {
+            super::program::check(program, &*self.host, self.key, info.flush);
         }
         let shell = info.kind == TerminalKind::Shell;
         let Info {
@@ -190,6 +198,15 @@ impl Sink for Report {
         self.status(terminal, Event::Exited);
         // What the record holds now: this end, or the user stop that kept its own.
         let stored = self.records.terminals().into_iter().find(|rec| rec.id == *terminal);
+        // An ended or stopped terminal resumes nothing: its OSC 7577 records go. A lost one keeps them, and a newer
+        // start that took the record already has its own.
+        if let Some(program) = &self.program
+            && stored
+                .as_ref()
+                .is_none_or(|rec| matches!(rec.state, TermState::Exited { .. } | TermState::Stopped { .. }))
+        {
+            program.forget();
+        }
         {
             let mut info = lock(&self.info);
             info.exit = Some(exit);

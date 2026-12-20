@@ -74,6 +74,11 @@ Herdr-derived files:
 - crates/zookeepr/src/pty/windows/conpty.rs
 - crates/zookeepr/src/pty/windows/env.rs
 - crates/zookeepr/src/pty/windows/foreground.rs
+- crates/zookeepr/src/pty/windows/process.rs
+- crates/zookeepr/src/resume/osc7577.rs
+- crates/zookeepr/src/resume/osc7577_tests.rs
+- crates/zookeepr/src/resume/program.rs
+- crates/zookeepr/src/resume/program_tests.rs
 - crates/zookeepr/src/term/files.rs
 
 Overview:
