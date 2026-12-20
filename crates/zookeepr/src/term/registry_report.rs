@@ -45,18 +45,27 @@ impl Report {
     /// reports `done` (`research/agents.md` §Orca matrix). A shell tab's harness is the one its latest root
     /// report's `app` names (a hand-typed agent, AC-AGENT-21); its record's kind stays a shell's, and its record
     /// keeps the agent's session its hook reported ([`super::Terminals::typed_report`], D41) until the prompt
-    /// returns (OSC 133 A): the agent ended while the daemon watched.
+    /// returns (OSC 133 A): the agent ended while the daemon watched. A shell tab's agent that is gone takes its
+    /// status along ([`settle`]) in the same `status` event.
     fn status(&self, terminal: &TerminalId, event: Event<'_>) {
         let now = self.host.wall_ms();
         let mut info = lock(&self.info);
         if info.removed {
             return;
         }
+        let shell = info.kind == TerminalKind::Shell;
         let Info {
-            status, attention_ms, ..
+            status,
+            attention_ms,
+            harness,
+            ..
         } = &mut *info;
         let applied = attention::apply(status, event, true, || self.host.watched(terminal), attention_ms, now);
-        if applied.changed {
+        let harness = shell.then(|| shell_harness(event, status.app.as_deref(), harness.as_deref()));
+        let settled = harness
+            .as_ref()
+            .is_some_and(|harness| settle(status, event == Event::PromptStart, harness.as_deref(), now));
+        if applied.changed || settled {
             status_changed(terminal, status, &*self.host, &*self.records);
             if let Some(reason) = applied.attention {
                 self.host.to_app(&EventBody::Attention(Attention {
@@ -65,10 +74,9 @@ impl Report {
                 }));
             }
         }
-        if info.kind != TerminalKind::Shell {
+        let Some(harness) = harness else {
             return;
-        }
-        let harness = shell_harness(event, info.status.app.as_deref(), info.harness.as_deref());
+        };
         if event == Event::PromptStart && info.typed.is_some() {
             match self.records.update(terminal, &mut |rec| rec.typed_agent = None) {
                 Ok(()) => info.typed = None,
@@ -98,6 +106,23 @@ fn shell_harness(event: Event<'_>, app: Option<&str>, current: Option<&str>) -> 
         Event::PromptStart => None,
         Event::Exited | Event::Seen => current.map(str::to_owned),
     }
+}
+
+/// A shell tab's status after its prompt returned (`prompt`) or another change, the tab now running `harness`
+/// (Agent decisions 2026-12-20): once its agent is gone ([`status::agent_gone`]), what that agent reported leaves
+/// the tab ([`status::forget_agent`]). Returns whether `status` changed.
+pub(super) fn settle(status: &mut AgentStatus, prompt: bool, harness: Option<&str>, now_ms: u64) -> bool {
+    let names = status.app.as_deref().and_then(Harness::from_app).is_some();
+    status::agent_gone(prompt, harness.is_some(), names) && status::forget_agent(status, now_ms)
+}
+
+/// Terminal `id`'s latest result was looked at (D39) at `now_ms`; a shell tab whose agent is gone then drops its
+/// status ([`settle`]). Returns whether `info.status` changed.
+pub(super) fn seen(info: &mut Info, now_ms: u64) -> bool {
+    let seen = status::apply(&mut info.status, Event::Seen, true, now_ms);
+    let shell = info.kind == TerminalKind::Shell;
+    let settled = shell && settle(&mut info.status, false, info.harness.as_deref(), now_ms);
+    seen || settled
 }
 
 /// Publishes terminal `id`'s record read from `info`, whose lock the caller holds, and returns it: concurrent
@@ -230,5 +255,26 @@ mod tests {
             shell_harness(Event::Seen, Some("claude-code"), Some("claude")).as_deref(),
             Some("claude")
         );
+    }
+
+    #[test]
+    fn a_shell_tab_drops_the_status_of_an_agent_that_is_gone() {
+        // AC-AGENT-48: the prompt's return ends any program's status; otherwise only a table harness the tab no
+        // longer runs (a legacy record, an adopted shell without its session) is known to be gone.
+        let idle = |app: &str| AgentStatus {
+            word: Some(zookeepr_proto::model::Word::Idle),
+            app: Some(app.to_owned()),
+            seq: 4,
+            ..AgentStatus::default()
+        };
+        let mut aider = idle("aider");
+        assert!(settle(&mut aider, true, None, 70));
+        assert_eq!((aider.word, aider.app, aider.since_ms), (None, None, 70));
+        let mut aider = idle("aider");
+        assert!(!settle(&mut aider, false, None, 70));
+        let mut claude = idle("claude-code");
+        assert!(!settle(&mut claude, false, Some("claude"), 70), "it runs");
+        assert!(settle(&mut claude, false, None, 70));
+        assert_eq!(claude.app, None);
     }
 }

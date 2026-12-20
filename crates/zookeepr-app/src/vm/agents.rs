@@ -112,7 +112,7 @@ fn last_part(path: &str) -> &str {
 }
 
 fn session(env: &EnvLists<'_>, t: &TerminalInfo, place: Option<(&ProjectView, &Worktree)>) -> Session {
-    let view = t.status.as_ref();
+    let view = t.status.as_ref().filter(|view| status::reported(view));
     let harness = status::harness_of(t.harness.as_deref(), view.and_then(|v| v.status.app.as_deref()));
     let (project, project_name, worktree, worktree_name, label) = match place {
         Some((p, w)) => {
