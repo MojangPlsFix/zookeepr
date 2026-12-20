@@ -142,7 +142,11 @@ pub fn sys_file_sddl(file: &File) -> io::Result<String> {
     if status != 0 {
         return Err(io::Error::from_raw_os_error(status as i32));
     }
-    let descriptor = acl::Local(descriptor);
+    descriptor_sddl(&acl::Local(descriptor), info)
+}
+
+/// The `info` parts of `descriptor` as SDDL.
+fn descriptor_sddl(descriptor: &acl::Local, info: u32) -> io::Result<String> {
     let (mut text, mut len) = (null_mut(), 0u32);
     // SAFETY: a valid descriptor; `text` gets a LocalAlloc'ed string of `len` units with its NUL.
     if unsafe {
@@ -158,9 +162,21 @@ pub fn sys_file_sddl(file: &File) -> io::Result<String> {
         return Err(io::Error::last_os_error());
     }
     let _free = acl::Local(text.cast());
-    // SAFETY: the call wrote `len` units, the last one the NUL.
-    let units = unsafe { std::slice::from_raw_parts(text, (len as usize).saturating_sub(1)) };
+    // SAFETY: the call wrote `len` units. They may run past the string's NUL (seen on GitHub's runners), so the
+    // string ends at the first NUL.
+    let units = unsafe { std::slice::from_raw_parts(text, len as usize) };
+    let units = &units[..units.iter().position(|&u| u == 0).unwrap_or(units.len())];
     Ok(OsString::from_wide(units).to_string_lossy().into_owned())
+}
+
+/// `sid` (`S-1-…`) as SDDL writes it: an alias for a well-known SID (`SY`, `BA`, `LA` for this machine's built-in
+/// Administrator, the user of GitHub's Windows runners), else unchanged.
+fn sddl_sid(sid: &str) -> io::Result<String> {
+    let owner = acl::descriptor(&format!("O:{sid}"))?;
+    let sddl = descriptor_sddl(&owner, OWNER_SECURITY_INFORMATION)?;
+    sddl.strip_prefix("O:")
+        .map(str::to_owned)
+        .ok_or_else(|| io::Error::other(format!("unexpected owner SDDL {sddl}")))
 }
 
 /// Whether the open `file` belongs to this user and no one else may use it: no reparse point, one name for a file,
@@ -176,5 +192,31 @@ pub fn sys_owner_only(file: &File) -> io::Result<bool> {
     if info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 || (!dir && info.nNumberOfLinks != 1) {
         return Ok(false);
     }
-    Ok(super::owner_only_sddl(&sys_file_sddl(file)?, &acl::current_user_sid()?))
+    Ok(super::owner_only_sddl(
+        &sys_file_sddl(file)?,
+        &sddl_sid(&acl::current_user_sid()?)?,
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sids_compare_as_sddl_writes_them() {
+        assert_eq!(sddl_sid("S-1-5-18").unwrap(), "SY");
+        assert_eq!(sddl_sid("S-1-5-32-544").unwrap(), "BA");
+        assert_eq!(sddl_sid("S-1-5-21-1-2-3-1001").unwrap(), "S-1-5-21-1-2-3-1001");
+        let tmp = std::env::temp_dir().join(format!("zk-sddl-sid-{}", std::process::id()));
+        let _ = fs::remove_file(&tmp);
+        let file = sys_create_private(&tmp).unwrap();
+        drop(file);
+        let file = sys_open_nofollow(&tmp).unwrap();
+        let user = sddl_sid(&acl::current_user_sid().unwrap()).unwrap();
+        let sddl = sys_file_sddl(&file).unwrap();
+        drop(file);
+        let _ = fs::remove_file(&tmp);
+        assert!(sddl.starts_with(&format!("O:{user}D:")), "{sddl} owned by {user}");
+        assert!(!sddl.contains('\0'));
+    }
 }

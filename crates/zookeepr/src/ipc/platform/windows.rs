@@ -243,14 +243,9 @@ pub(super) mod acl {
         Ok(OsString::from_wide(units).to_string_lossy().into_owned())
     }
 
-    /// Makes `sid` the owner of `path` and replaces its DACL with a protected one holding one Allow ACE: full
-    /// control for `sid` (inherited by files and subdirectories when `dir`). The owner is set because an elevated
-    /// token gives what it creates to its default owner, Administrators, not to its user; the owner check
-    /// ([`super::super::owner_only_sddl`]) wants the user, so an elevated and a plain process of one user accept
-    /// each other's files.
-    pub(in super::super) fn set_owner_only(path: &Path, sid: &str, dir: bool) -> io::Result<()> {
-        let inherit = if dir { "OICI" } else { "" };
-        let sddl = wide(OsStr::new(&format!("O:{sid}D:P(A;{inherit};FA;;;{sid})")));
+    /// The security descriptor SDDL `sddl` describes.
+    pub(in super::super) fn descriptor(sddl: &str) -> io::Result<Local> {
+        let sddl = wide(OsStr::new(sddl));
         let mut descriptor = null_mut();
         // SAFETY: `sddl` is NUL-terminated; the descriptor is LocalAlloc'ed and freed by `Local`.
         if unsafe {
@@ -264,7 +259,17 @@ pub(super) mod acl {
         {
             return Err(io::Error::last_os_error());
         }
-        let descriptor = Local(descriptor);
+        Ok(Local(descriptor))
+    }
+
+    /// Makes `sid` the owner of `path` and replaces its DACL with a protected one holding one Allow ACE: full
+    /// control for `sid` (inherited by files and subdirectories when `dir`). The owner is set because an elevated
+    /// token gives what it creates to its default owner, Administrators, not to its user; the owner check
+    /// ([`super::super::owner_only_sddl`]) wants the user, so an elevated and a plain process of one user accept
+    /// each other's files.
+    pub(in super::super) fn set_owner_only(path: &Path, sid: &str, dir: bool) -> io::Result<()> {
+        let inherit = if dir { "OICI" } else { "" };
+        let descriptor = descriptor(&format!("O:{sid}D:P(A;{inherit};FA;;;{sid})"))?;
         let (mut present, mut defaulted) = (0, 0);
         let mut dacl: *mut ACL = null_mut();
         // SAFETY: a valid descriptor; the DACL pointer points into it.
