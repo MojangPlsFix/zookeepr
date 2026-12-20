@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use zookeepr_app::vm::upgrade::Upgrade;
 use zookeepr_proto::error::{Busy, ErrorBody, ErrorCode};
 use zookeepr_proto::frame::encode_msg;
-use zookeepr_proto::handshake::{Handshake, Persistence};
+use zookeepr_proto::handshake::{Handshake, PTY_HOLDER, Persistence};
 use zookeepr_proto::msg::{Reply, Response};
 
 use crate::harness::case;
@@ -25,6 +25,8 @@ fn script(live_terminals: u32, answer: Reply) -> Vec<u8> {
     };
     welcome.build = OLD.to_owned();
     welcome.live_terminals = live_terminals;
+    // A core of this protocol with the PTY holder: its terminals keep running across the restart.
+    welcome.features = vec![PTY_HOLDER.to_owned()];
     let mut bytes = Vec::new();
     encode_msg(&mut bytes, &Handshake::Welcome(welcome)).expect("encode the welcome");
     encode_msg(&mut bytes, &Response { id: 1, reply: answer }).expect("encode the answer");

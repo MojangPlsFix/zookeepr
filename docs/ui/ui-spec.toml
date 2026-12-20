@@ -778,6 +778,7 @@ window_title = "zookeepr"                      # D30
 window_title_attention = "({n}) zookeepr"      # D30
 window_title_reconnecting = "zookeepr — reconnecting"   # PLAN §States
 restart_core_action = "Restart core ({n} terminals keep running)"  # D11, amended by "PTY holder now" (2026-12-19; exact wording is a DECISIONS string); n may be 0 when only pending work makes the core busy
+restart_core_ends_action = "Restart core (ends {n} terminals)"  # "PTY holder now", pre-holder cores (Main, 2026-12-19; exact wording is a DECISIONS string): the action for a core without `pty_holder` in its features, whose restart ends its terminals
 update_pending_title = "Core update pending"   # PLAN §States (normalized copy approved by the user); pending and refused/mismatch banners (AC-STATE-12, AC-STATE-13)
 resumed_command_note = "Previous command {command} ended; not re-run"   # accepted default (scope review): PLAN §Persistence command row, normalized (AC-STATE-21)
 palette_command_placeholder = "Type a command" # accepted default (scope review): command-mode placeholder (AC-PAL-21); <= limits.placeholder_max_chars

@@ -7,8 +7,10 @@
 //! work or sink is slow never stalls another's parse beyond its channel's bound. Writes to the holder go through
 //! one mutex-guarded stream per link; the session's input queue keeps its own writer thread.
 //!
-//! A holder that dies takes its programs with it: unless the core is leaving, their records are marked lost, then
-//! their sessions end, then the auto-resume engine plans them (D41).
+//! A holder that dies takes its programs with it: unless the core is leaving, their records are marked lost (those
+//! a starting core has not adopted yet too: their adoption then fails), then their sessions end, then the
+//! auto-resume engine plans them (D41). A holder of another wire version cannot be taken over: it names what it
+//! runs ([`Found::old`]), and drains.
 
 use std::collections::{HashMap, HashSet};
 use std::io::{self, Write};
@@ -63,6 +65,8 @@ struct Slot {
     tx: SyncSender<Msg>,
     /// A starting core has not adopted it yet.
     unclaimed: bool,
+    /// Unclaimed, and its end is queued already: a holder that dies after that did not lose it.
+    ended: bool,
 }
 
 /// The core's connection to one holder.
@@ -144,6 +148,22 @@ pub struct Holders {
     leaving: Arc<AtomicBool>,
 }
 
+/// What a starting core found in the running holders.
+#[derive(Default)]
+pub struct Found {
+    /// The terminals of the holders it took over.
+    pub held: Vec<Held>,
+    /// The names of the terminals that holders of another wire version run: those drain, unseen and never resumed.
+    pub old: Vec<String>,
+}
+
+/// What a `hello` reached.
+enum Reached {
+    Taken(Vec<Held>),
+    /// A holder of another wire version.
+    Old(proto::Mismatch),
+}
+
 /// A terminal a holder runs, found by a starting core: adopt it or [`Held::discard`] it.
 pub struct Held {
     link: Arc<Link>,
@@ -212,12 +232,23 @@ impl Holders {
     }
 
     /// At the start: takes over every holder still running and returns what they hold. A holder of another build
-    /// (or a second one of this build) drains; a record whose holder is gone is forgotten.
-    pub fn connect_all(&self) -> Vec<Held> {
-        let mut held = Vec::new();
+    /// (or a second one of this build) drains, as does one of another wire version, which only names its
+    /// terminals; a record whose holder is gone is forgotten.
+    pub fn connect_all(&self) -> Found {
+        let mut found = Found::default();
         for key in super::keys(&self.layout) {
             match self.connect(&key) {
-                Ok(found) => held.extend(found),
+                Ok(Reached::Taken(held)) => found.held.extend(held),
+                Ok(Reached::Old(old)) => {
+                    tracing::warn!(
+                        holder = %key,
+                        version = old.version,
+                        build = %old.build,
+                        terminals = old.terminals.len(),
+                        "a holder of another wire version drains; its terminals are not shown or resumed"
+                    );
+                    found.old.extend(old.terminals);
+                }
                 Err(err) if matches!(err.kind(), io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound) => {
                     tracing::info!(holder = %key, "holder gone; forgetting its record");
                     super::forget(&self.layout, &key);
@@ -225,16 +256,16 @@ impl Holders {
                 Err(err) => tracing::warn!(holder = %key, %err, "cannot take over a holder"),
             }
         }
-        held
+        found
     }
 
-    fn connect(&self, key: &str) -> io::Result<Vec<Held>> {
+    fn connect(&self, key: &str) -> io::Result<Reached> {
         let record = super::read_record(&self.layout, key)?;
         let stream = platform::sys_connect(&super::socket_path(&self.layout, key))?;
         self.take_over(key, stream, &record.token)
     }
 
-    fn take_over(&self, key: &str, mut stream: Stream, token: &str) -> io::Result<Vec<Held>> {
+    fn take_over(&self, key: &str, mut stream: Stream, token: &str) -> io::Result<Reached> {
         let hello = proto::Hello {
             version: proto::VERSION,
             token: token.to_owned(),
@@ -244,6 +275,7 @@ impl Holders {
         let mut reader = platform::sys_try_clone(&stream)?;
         let welcome: proto::Welcome = match proto::read(&mut reader)? {
             Some(frame) if frame.kind == proto::WELCOME => frame.parse()?,
+            Some(frame) if frame.kind == proto::MISMATCH => return Ok(Reached::Old(frame.parse()?)),
             _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "the holder sent no welcome")),
         };
         let mut tails = HashMap::new();
@@ -278,15 +310,7 @@ impl Holders {
             writer: Mutex::new(stream),
             reader: platform::sys_try_clone(&reader)?,
             slots: Mutex::default(),
-            next: AtomicU32::new(
-                welcome
-                    .terminals
-                    .iter()
-                    .map(|t| t.id)
-                    .max()
-                    .unwrap_or(0)
-                    .saturating_add(1),
-            ),
+            next: AtomicU32::new(rules::first_id(welcome.next_id, welcome.terminals.iter().map(|t| t.id))),
             waiting: Mutex::default(),
             acks: Mutex::default(),
             handover: Mutex::new(Handover::Open),
@@ -314,6 +338,7 @@ impl Holders {
                         name: t.name.clone(),
                         tx,
                         unclaimed: true,
+                        ended: exit.is_some(),
                     },
                 );
                 held.push(Held {
@@ -348,7 +373,7 @@ impl Holders {
         let events = Arc::clone(&self.events);
         let reading = Arc::clone(&link);
         spawn_thread(format!("zk-hold-{key}"), move || read(&reading, reader, &events))?;
-        Ok(held)
+        Ok(Reached::Taken(held))
     }
 
     /// The start adopted what it could: every terminal left unclaimed is killed and released.
@@ -389,8 +414,13 @@ impl Holders {
                 Err(_) => thread::sleep(Duration::from_millis(10)),
             }
         };
-        let held = self.take_over(&key, stream, &record.token)?;
-        debug_assert!(held.is_empty());
+        if let Reached::Old(old) = self.take_over(&key, stream, &record.token)? {
+            return Err(io::Error::other(format!(
+                "the new PTY holder speaks wire version {}, not {}",
+                old.version,
+                proto::VERSION
+            )));
+        }
         lock(&self.links)
             .iter()
             .find(|link| link.key == key)
@@ -481,11 +511,11 @@ fn read(link: &Link, mut stream: Stream, events: &OnceLock<Arc<dyn Events>>) {
     }
     tracing::error!(holder = %link.key, build = %link.build, %ended, terminals = slots.len(), "PTY holder lost");
     let events = events.get();
-    let names: Vec<String> = slots
-        .iter()
-        .filter(|slot| !slot.unclaimed)
-        .map(|slot| slot.name.clone())
-        .collect();
+    // Unclaimed ones too, unless their end is queued already: a starting core that has not adopted them yet finds
+    // their records lost, and an adoption that comes after this finds no slot ([`Remote::adopt`]); neither records
+    // an ordinary end.
+    let slots: Vec<Slot> = slots.into_iter().filter(|slot| !slot.ended).collect();
+    let names: Vec<String> = slots.iter().map(|slot| slot.name.clone()).collect();
     if let Some(events) = events {
         events.lost(&names);
     }
@@ -517,9 +547,20 @@ fn on_frame(link: &Link, frame: Frame) {
             }
         }
         proto::EXITED => {
-            let slot = lock(&link.slots).remove(&frame.id);
-            if let (Some(slot), Ok(exit)) = (slot, frame.parse::<ExitMsg>()) {
-                let _ = slot.tx.send(Msg::Exited(exit_of(exit), None));
+            // An unclaimed one stays until its adoption (or discard) takes it, its end queued.
+            let tx = {
+                let mut slots = lock(&link.slots);
+                match slots.get_mut(&frame.id) {
+                    Some(slot) if slot.unclaimed => {
+                        slot.ended = true;
+                        Some(slot.tx.clone())
+                    }
+                    Some(_) => slots.remove(&frame.id).map(|slot| slot.tx),
+                    None => None,
+                }
+            };
+            if let (Some(tx), Ok(exit)) = (tx, frame.parse::<ExitMsg>()) {
+                let _ = tx.send(Msg::Exited(exit_of(exit), None));
             }
         }
         proto::SPAWNED | proto::SPAWN_FAILED => {
@@ -592,6 +633,7 @@ impl Remote {
                 name: name.to_owned(),
                 tx,
                 unclaimed: false,
+                ended: false,
             },
         );
         lock(&link.waiting).insert(id, answer);
@@ -629,15 +671,22 @@ impl Remote {
         Remote::start(link, id, pid, rx, output, exited, input)
     }
 
-    /// Takes over `held` (its replay is the caller's): its output and end from now on, input from `input`.
+    /// Takes over `held` (its replay is the caller's): its output and end from now on, input from `input`. Fails
+    /// with [`io::ErrorKind::NotConnected`] when its holder died before: the terminal was lost.
     pub fn adopt<O, E, I>(held: Held, output: O, exited: E, input: I) -> io::Result<Remote>
     where
         O: FnMut(&[u8]) + Send + 'static,
         E: FnOnce(Exit) + Send + 'static,
         I: IntoIterator<Item = Vec<u8>> + Send + 'static,
     {
-        if let Some(slot) = lock(&held.link.slots).get_mut(&held.id) {
-            slot.unclaimed = false;
+        {
+            let mut slots = lock(&held.link.slots);
+            match slots.get_mut(&held.id) {
+                // Its end is queued: nothing more comes for it.
+                Some(slot) if slot.ended => drop(slots.remove(&held.id)),
+                Some(slot) => slot.unclaimed = false,
+                None => return Err(io::Error::new(io::ErrorKind::NotConnected, "the PTY holder is gone")),
+            }
         }
         Remote::start(held.link, held.id, held.pid, held.rx, output, exited, input)
     }

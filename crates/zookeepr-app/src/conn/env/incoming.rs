@@ -125,6 +125,7 @@ impl EnvConn {
                 self.state.welcomed(welcome.persistence == Persistence::Degraded);
                 self.state.set_warnings(&welcome.warnings);
                 self.state.set_safe_mode(welcome.safe_mode);
+                self.state.set_features(&welcome.features);
                 let (upgrade, next) = Upgrade::welcome(&welcome.build, self.link_build.as_deref());
                 self.upgrade = upgrade;
                 self.welcome = Some(*welcome);
@@ -141,6 +142,7 @@ impl EnvConn {
                 self.watchdog = None;
                 self.answered = true;
                 self.upgrade = Upgrade::Mismatch;
+                self.state.set_features(&refused.features);
                 self.state.refused(refused.live_terminals);
                 vec![Update::Phase]
             }

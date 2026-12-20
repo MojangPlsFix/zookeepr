@@ -22,6 +22,7 @@ use super::platform;
 use super::server::{Config, CoreLock, Lifecycle, Server, StopHandle};
 use crate::core::boot::{BOOT_ID_HOOK, BootFacts, parse_hook};
 use crate::core::dispatch::StopKind;
+use crate::core::holder;
 use crate::core::info::{
     BUILD_HOOK, DaemonInfo, NO_INTEROP, OUTER_KILL_JOB, OUTER_KILL_JOB_NOTE, PROTO_HOOK, build_override, env_info,
     kills_on_close, layout_paths, proto_override, wsl_distro,
@@ -349,11 +350,20 @@ impl StartIo for RealStart {
 
     fn reconcile(&mut self) -> Result<(), String> {
         let service = self.service.as_mut().ok_or("workspace.json was not read")?;
-        // Running terminals a holder still runs are adopted, not lost.
-        self.held = self.holders.connect_all();
+        // Running terminals a holder still runs are adopted, not lost; those a holder of another wire version runs
+        // drain there, stopped here (never resumed beside the running originals).
+        let found = self.holders.connect_all();
+        self.held = found.held;
         let held: HashSet<&str> = self.held.iter().map(|held| held.name.as_str()).collect();
+        let old: HashSet<&str> = found.old.iter().map(String::as_str).collect();
         let changed = service
-            .set_terminal_states(|rec| reconcile_state(rec, held.contains(rec.id.as_str())))
+            .set_terminal_states(|rec| {
+                let id = rec.id.as_str();
+                old.contains(id)
+                    .then(|| holder::old_holder_state(rec))
+                    .flatten()
+                    .or_else(|| reconcile_state(rec, held.contains(id)))
+            })
             .map_err(|err| err.to_string())?;
         if !changed.is_empty() {
             tracing::info!(terminals = changed.len(), "reconciled the previous run's terminals");
@@ -405,6 +415,8 @@ impl StartIo for RealStart {
             server.terminals().adopt(held, &settings, display.as_ref(), safe_mode);
         }
         self.holders.finish_adoption();
+        // Before anything resumes: the launch files no adopted shell still needs go.
+        server.terminals().sweep_launches();
         server.resume_start(safe_mode);
     }
 
@@ -550,9 +562,11 @@ pub fn run() -> i32 {
         pid: std::process::id(),
     };
     let mut info = daemon_info(&layout, outer_job);
-    // `core serve` keeps per-terminal files (`terminal.put_file`), and a WSL one says where the drives are mounted.
+    // `core serve` keeps per-terminal files (`terminal.put_file`), runs its terminals in a PTY holder (they keep
+    // running across its restart), and a WSL one says where the drives are mounted.
     info.features
         .push(zookeepr_proto::terminal::TERMINAL_PUT_FILE.to_owned());
+    info.features.push(zookeepr_proto::handshake::PTY_HOLDER.to_owned());
     if wsl_distro(&info.env).is_some() {
         info.env.automount_root = Some(probe.automount_root.clone());
     }
