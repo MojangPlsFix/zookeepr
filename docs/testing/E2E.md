@@ -373,6 +373,8 @@ Cleanup never matches by program name (`pkill zookeepr` is forbidden). It matche
 
 **Run-level holder audit.** Suites with their own temp homes (the bridge, attach and serve suites) only remove them: a PTY holder whose run dir is gone ends its programs and exits by itself (AC-CORE-60). `just test-unit`, `just test-int` and `just e2e` end with `ci/holder-audit.sh` (`zk-holder-audit`): a PTY holder started during the run whose test home is gone or whose test root's owner process is dead (a test killed before its `Drop`) gets 3 s to end, then the audit lists it, kills it and fails the run. It attributes a holder by its executable and (Linux) `ZOOKEEPR_HOME` only: under a test root (`target/zk/<8 hex>`, `/tmp/zk/<8 hex>`, `C:\zkt\<8 hex>`), or under the checkout or the temp dir; a live test root of a concurrent run never counts.
 
+**Dogfooding canary** (`just dogfood-check`, `crates/zookeepr-testkit/tests/dogfood.rs`, AC-ENV-21, `docs/dogfooding.md`). zookeepr is developed inside zookeepr terminals, so the test runs themselves must not reach the instance hosting them. The check starts a canary instance with one shell terminal, then runs `just test-unit zookeepr`, `just test-int core`, `just e2e E2E-16`, a dev app launch and the holder audit with the developer's environment plus that terminal's `ZOOKEEPR_*` variables and bin dir on `PATH`. The canary must keep its core, holder and shell processes, its state and hook files, and see no connection (its core logs each accepted one at debug). It runs outside cargo and nextest from a copy of its binary; CI runs it from the test bundles in `dogfood-linux` and `dogfood-windows`.
+
 ### 2.14 App invariants
 
 The catalogue of what must hold in every settled state of the real app (decision audit, 2026-12-17). `zookeepr-testkit/src/app_invariants.rs` checks the rows marked **step** after every `AppDriver` step, on `query`'s `facts` (`zookeepr-app/src/ui/root/e2e_facts.rs`: the selected environment, rail selection, the environment's and the tree's projects and worktrees, the strip and its pending tabs, the visible tab's attachment and mirror, every environment's attachments and last `app.view`, the open dialog and palette with the environment their target lives in, and the environment selected when the open notice, dialog and palette first showed). The others are a journey's own assertions.
@@ -1257,10 +1259,10 @@ Size cap: 200 MB per job upload. PTY transcripts keep only their last 4 MiB, and
 
 | | Criteria |
 |---|---|
-| Criteria in `docs/acceptance/*.md` whose verify method names `e2e`, `integration`, `windows` or `wsl` | 502 |
+| Criteria in `docs/acceptance/*.md` whose verify method names `e2e`, `integration`, `windows` or `wsl` | 506 |
 | … exercised by at least one E2E journey (§7.2) | 221 |
 | … not in a journey but in a named INT suite INT-01 … INT-07 | 67 |
-| … in neither, assigned below (§7.3) | 214 |
+| … in neither, assigned below (§7.3) | 218 |
 
 UI criteria (`docs/ui/ACCEPTANCE.md`) cited in journeys keep their primary method in the UI suite. The journeys add evidence against real daemons; they do not replace the FakeCore tests.
 
@@ -1319,9 +1321,10 @@ Each of these runs in the test file its criterion names. The suite below owns it
 | INT-14 Usage and network security | AC-SEC-08, AC-SEC-11, AC-SEC-12, AC-SEC-14, AC-USE-04, AC-USE-07, AC-USE-08, AC-USE-09, AC-USE-21, AC-USE-42, AC-USE-43, AC-USE-46 |
 | INT-15 App-side integration | AC-PKG-16, AC-PKG-17, AC-PKG-18, AC-PROJ-32 |
 | INT-16 Windows platform | AC-ENV-09, AC-GIT-19, AC-GIT-20, AC-PKG-07, AC-PKG-08, AC-PKG-09, AC-PKG-10, AC-PKG-11, AC-PKG-12, AC-PKG-13, AC-PROJ-06, AC-PTY-26, AC-PTY-27, AC-SEC-04, AC-SEC-05, AC-SEC-06, AC-SEC-09, AC-VT-09, AC-WSL-15, AC-WSL-16, AC-WSL-17, AC-WSL-18, AC-WSL-52 |
-| † `linux`, `smoke-2204`, `windows`, `deny`, `test-policy`/`ci-lint` jobs | AC-BUD-16, AC-BUILD-01, AC-BUILD-02, AC-BUILD-03, AC-BUILD-04, AC-BUILD-05, AC-BUILD-06, AC-BUILD-07, AC-BUILD-08, AC-BUILD-09, AC-BUILD-10, AC-BUILD-12, AC-BUILD-13, AC-BUILD-14, AC-BUILD-15, AC-BUILD-16, AC-BUILD-18, AC-BUILD-20, AC-CORE-35, AC-LIC-01, AC-LIC-02, AC-LIC-04, AC-LIC-05, AC-LIC-06, AC-LIC-08, AC-LIC-09, AC-PTY-03, AC-VT-01, AC-VT-05, AC-VT-08, AC-VT-10, AC-VT-11 |
+| † `linux`, `smoke-2204`, `windows`, `deny`, `test-policy`/`ci-lint` jobs | AC-BUD-16, AC-BUILD-01, AC-BUILD-02, AC-BUILD-03, AC-BUILD-04, AC-BUILD-05, AC-BUILD-06, AC-BUILD-07, AC-BUILD-08, AC-BUILD-09, AC-BUILD-10, AC-BUILD-12, AC-BUILD-13, AC-BUILD-14, AC-BUILD-15, AC-BUILD-16, AC-BUILD-18, AC-BUILD-20, AC-CORE-35, AC-LIC-01, AC-LIC-02, AC-LIC-04, AC-LIC-05, AC-LIC-06, AC-LIC-08, AC-LIC-09, AC-PKG-27, AC-PTY-03, AC-VT-01, AC-VT-05, AC-VT-08, AC-VT-10, AC-VT-11 |
 | † `mutants-pr` and `mutants-canary` jobs, `mutants-nightly.yml` (D18a, §5.5) | AC-BUILD-21, AC-BUILD-22, AC-BUILD-23, AC-BUILD-24, AC-BUILD-25, AC-BUILD-26 |
 | † `release.yml` jobs | AC-BUILD-19, AC-LIC-03, AC-PKG-01, AC-PKG-02, AC-PKG-03, AC-PKG-04, AC-PKG-05, AC-PKG-06, AC-PKG-14, AC-PKG-15, AC-PKG-22 |
+| `dogfood-linux`, `dogfood-windows` jobs (`just dogfood-check`, `docs/dogfooding.md`) | AC-CLI-44, AC-ENV-21, AC-ENV-22 |
 | `just perf` / `just perf-win` (perf harness, `docs/perf.md`) | AC-BUD-09, AC-BUD-10, AC-BUD-11, AC-BUD-14, AC-BUD-19, AC-BUD-23, AC-WSL-07, AC-WSL-44 |
 | Manual checklists only (`human-pending`) | AC-BUILD-17 (`docs/checklists/release-evidence.md::win-from-wsl`), AC-GIT-21 (M5.X3), AC-LIC-07 (M0.B9 review), AC-WSL-57 (M5.X4) |
 

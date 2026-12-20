@@ -366,8 +366,11 @@ dogfood-check:
     [[ -n $bin ]] || { echo "dogfood-check: no dogfood test binary" >&2; exit 1; }
     [[ ${OS:-} == Windows_NT ]] && bin=$(cygpath -u "${bin//\\\\/\\}")
     # Outside cargo and nextest: the workflows run nextest themselves, and on Windows a persistent core cannot start in
-    # cargo's kill-on-close job. A copy, since the workflows' archive extraction rewrites target/debug.
+    # cargo's kill-on-close job. A copy, since the workflows' archive extraction rewrites target/debug; on Windows with
+    # the ghostty-vt.dll it loads.
     cp -f "$bin" "$out/dogfood$exe"
+    shopt -s nullglob
+    for dll in "${CARGO_TARGET_DIR:-target}"/debug/*.dll; do cp -f "$dll" "$out/"; done
     "$out/dogfood$exe" --ignored --exact dogfood_check --nocapture --test-threads=1
 
 # Build the binaries under test into target/e2e/bin/: `zookeepr` with `test-hooks`, the app with its test features,
