@@ -1232,6 +1232,15 @@ UI rendering of usage, tray, notifications and the working indicator is covered 
 - **Source:** D3, D55; ROADMAP M5 exit criteria, M5.X4
 - **Milestone:** M5
 
+#### AC-PKG-27 — Uninstalling from inside zookeepr
+- **Statement:**
+  - **Linux.** `install.sh --uninstall --purge` run in a terminal of that install (`ZOOKEEPR_TERMINAL_ID` set, `ZOOKEEPR_BIN_DIR` under its `core/`) exits non-zero naming `--force` and changes nothing; with `--force` it purges. Its `core stop` runs without `ZOOKEEPR_SOCKET`, `ZOOKEEPR_TERMINAL_ID`, `ZOOKEEPR_ENV`, `ZOOKEEPR_BIN_DIR`, `ZOOKEEPR_HOME` and `ZOOKEEPR_STATE_DIR`, so it stops this install's core; from a terminal of another instance the purge needs no `--force`.
+  - **Windows.** `install.ps1 -Uninstall -Purge` (refused anyway while the app runs) runs `zookeepr.exe core stop` without those variables.
+- **Verify:** integration
+- **Test:** `dist/tests/install_sh.sh::purge_inside_its_own_terminal`; `dist/tests/install_ps1.Tests.ps1::uninstall_keeps_data_unless_purge`
+- **Source:** Agent decisions 2026-12-20 (dogfooding), D55
+- **Milestone:** M5
+
 ---
 
 ## LIC — licensing and notices (D19, D28/D28a licensing)

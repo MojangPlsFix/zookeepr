@@ -30,6 +30,21 @@ UNIT_FILTER := "kind(lib) | kind(bin) | (kind(test) & binary(/^fast_/))"
 # cargo-mutants floor for its per-mutant test timeout, seconds (PLAN §Mutation testing).
 export CARGO_MUTANTS_MINIMUM_TEST_TIMEOUT := "10"
 
+# ---- dogfooding (docs/dogfooding.md) ------------------------------------------------------------------------------
+# Inside a zookeepr terminal (the daily-driver install) no recipe may reach the core hosting it: every recipe runs
+# without the terminal's variables, and its bin dir leaves PATH, so dev builds, tests and their cores only ever see
+# their own instance (DECISIONS, Agent decisions 2026-12-20: dogfooding). `just dogfood-check` proves it.
+unexport ZOOKEEPR_SOCKET
+unexport ZOOKEEPR_TERMINAL_ID
+unexport ZOOKEEPR_ENV
+unexport ZOOKEEPR_BIN_DIR
+_zk_bin := env('ZOOKEEPR_BIN_DIR', '')
+_path_sep := if os_family() == "windows" { ";" } else { ":" }
+_path_in := _path_sep + env('PATH', '') + _path_sep
+_bin_entry := _path_sep + _zk_bin + _path_sep
+# Twice: `replace` takes non-overlapping matches, so the second pass removes an entry the first one left adjacent.
+export PATH := if _zk_bin == "" { env('PATH', '') } else { trim_start_match(trim_end_match(replace(replace(_path_in, _bin_entry, _path_sep), _bin_entry, _path_sep), _path_sep), _path_sep) }
+
 # ---- Windows dev loop (D17): absolute paths, `appendWindowsPath` may be off ------------------------------------
 export WIN_CMD := "/mnt/c/Windows/System32/cmd.exe"
 export WIN_POWERSHELL := "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
@@ -109,17 +124,22 @@ build *args:
 build-musl *args:
     CC_x86_64_unknown_linux_musl="$PWD/ci/zig-cc-musl.sh" cargo build --release --locked --target x86_64-unknown-linux-musl -p zookeepr {{ args }}
 
-# Run zookeepr-app under WSLg with an isolated dev home (never your real one).
+# Run zookeepr-app under WSLg with an isolated dev home (never your real one): `.dev-home`, or ZK_DEV_HOME. The app
+# runs the `zookeepr` built beside it. ZK_DEV_APP runs that prebuilt app instead of building (`just dogfood-check`).
 [group('run')]
 dev *args:
-    mkdir -p .dev-home
-    ZOOKEEPR_HOME="$PWD/.dev-home" cargo run -p zookeepr-app -- {{ args }}
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export ZOOKEEPR_HOME=${ZK_DEV_HOME:-$PWD/.dev-home}
+    mkdir -p "$ZOOKEEPR_HOME"
+    if [[ -n ${ZK_DEV_APP:-} ]]; then exec "$ZK_DEV_APP" {{ args }}; fi
+    cargo build --locked -p zookeepr --bin zookeepr
+    exec cargo run --locked -p zookeepr-app -- {{ args }}
 
 # Same as `dev`, forced onto llvmpipe (software GL, no Vulkan): the "potato" run.
 [group('run')]
 wslg-soft *args:
-    mkdir -p .dev-home
-    ZOOKEEPR_HOME="$PWD/.dev-home" LIBGL_ALWAYS_SOFTWARE=1 VK_LOADER_DRIVERS_DISABLE='*' cargo run -p zookeepr-app -- {{ args }}
+    LIBGL_ALWAYS_SOFTWARE=1 VK_LOADER_DRIVERS_DISABLE='*' just dev {{ args }}
 
 # Whole workspace under nextest, plus doctests (nextest does not run them). Zero tests is not an error until M1 adds some.
 [group('test')]
@@ -190,7 +210,7 @@ test-int *args:
         [INT-07]='shell_integration|terminal_env'
         [INT-08]='daemon_lifecycle|lifecycle_daemon|pty_holder|autostart|launch|launch_systemd|serve_lock|detach_linux|bootstrap|upgrade|isolation|int_isolation|protocol|app_routing|layout_fs|security_socket|idle_timers'
         [INT-09]='pty_unix|probe_replies|vt_events|attach_e2e|pty_probe|term_session|term_events'
-        [INT-10]='agent_launch|fast_status_replay|agent_status_e2e|codex_session|resume_e2e|resume_typed|notify_timeline'
+        [INT-10]='agent_launch|fast_status_replay|agent_status_e2e|codex_session|resume_e2e|resume_typed|hooks_shared|notify_timeline'
         [INT-11]='cli_contract|cli_terminal|cli_agent|cli_skill|cli_status|security_socket'
         [INT-12]='projects_folder|projects_git|project_metadata|project_order|git_status|git_refresh_e2e|no_fs_watchers|worktree_create|worktree_remove|worktree_cli_e2e|worktree_agent|repo_inertness|worktree_matrix'
         [INT-13]='wsl_deploy|int_wsl_deploy|bridge|wsl_keepalive|env_probe|wsl_paths_state'
@@ -201,7 +221,7 @@ test-int *args:
         [pty]='pty_unix|term_session|term_events|attach_e2e|attach_repaint|resize_owner|shell_integration|probe_replies|vt_events|pty_probe|input_admission|input_queue|backpressure'
         [cli]='cli_contract|cli_terminal|cli_agent|cli_skill|cli_status|concurrent_cli|security_socket'
         [git]='projects_folder|projects_git|project_metadata|project_order|git_status|git_refresh_e2e|no_fs_watchers|worktree_create|worktree_remove|worktree_cli_e2e|worktree_agent|repo_inertness|worktree_matrix'
-        [agent]='agent_launch|fast_status_replay|agent_status_e2e|codex_session|resume_e2e|resume_typed|notify_timeline'
+        [agent]='agent_launch|fast_status_replay|agent_status_e2e|codex_session|resume_e2e|resume_typed|hooks_shared|notify_timeline'
         [usage]='usage_reporter|usage_http|security_network|usage_e2e'
         [wsl]='wsl_deploy|int_wsl_deploy|bridge|wsl_keepalive|env_probe|wsl_paths_state'
         [app]='tray_lifecycle|notify_dbus|single_instance|autostart|autostart_windows|smoke_identity|env_snapshot|unc_routing'
@@ -320,6 +340,35 @@ test-affected base="":
     if ((e2e)); then just e2e --tier fast; fi
     if ((ui)); then just ui-test; fi
     if ((windows)); then echo "affected: Windows-specific files changed: run the same natively (ci/win.sh)"; fi
+
+# Dogfooding proof (docs/dogfooding.md): a canary instance with one shell terminal, then `just test-unit zookeepr`,
+# `just test-int core`, `just e2e E2E-16`, a `just dev` launch (Windows: ci/dev-launch.ps1) and the holder audit with
+# that terminal's variables; afterwards the canary's core, holder, terminal, state and hook files are untouched and
+# it saw no connection. The dev launch needs a display (DISPLAY/WAYLAND_DISPLAY, else Xvfb). CI runs it from the test
+# bundle (`ci/run-archived.sh test-bins dogfood-check`).
+[group('test')]
+dogfood-check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    exe=""
+    [[ ${OS:-} == Windows_NT ]] && exe=.exe
+    out=${CARGO_TARGET_DIR:-target}/dogfood
+    mkdir -p "$out"
+    if [[ -n ${ZOOKEEPR_NEXTEST_ARCHIVE:-} ]]; then
+        cargo nextest list --archive-file "$ZOOKEEPR_NEXTEST_ARCHIVE" --extract-to . --extract-overwrite --workspace-remap . \
+            --run-ignored only -E 'binary(dogfood)' --message-format json > "$out/list.json"
+        bin=$({{ python }} -c 'import json, sys; s = json.load(open(sys.argv[1]))["rust-suites"]; print(next(v["binary-path"] for v in s.values() if v["binary-name"] == "dogfood"))' "$out/list.json")
+    else
+        just e2e-build
+        bin=$(cargo test --locked -p zookeepr-testkit --features zookeepr-testkit/test-hooks --test dogfood --no-run \
+            --message-format=json | grep -F '"kind":["test"]' | sed -n 's/.*"executable":"\([^"]*\)".*/\1/p' | tail -n1)
+    fi
+    [[ -n $bin ]] || { echo "dogfood-check: no dogfood test binary" >&2; exit 1; }
+    [[ ${OS:-} == Windows_NT ]] && bin=$(cygpath -u "${bin//\\\\/\\}")
+    # Outside cargo and nextest: the workflows run nextest themselves, and on Windows a persistent core cannot start in
+    # cargo's kill-on-close job. A copy, since the workflows' archive extraction rewrites target/debug.
+    cp -f "$bin" "$out/dogfood$exe"
+    "$out/dogfood$exe" --ignored --exact dogfood_check --nocapture --test-threads=1
 
 # Build the binaries under test into target/e2e/bin/: `zookeepr` with `test-hooks`, the app with its test features,
 # and the testkit helpers (zk-test-block, zk-test-serve, zk-emit, zk-fake-harness, git-shim).

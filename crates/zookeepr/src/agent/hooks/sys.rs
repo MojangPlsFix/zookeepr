@@ -3,13 +3,14 @@
 //! user never ran gets nothing), and keeps the one-time notice's state. A file that is a symlink (a dotfile
 //! manager's) is rewritten where it points, so the link stays, and a rewritten file keeps its permissions (Unix
 //! mode and group, Windows ACL); the temp file is private until then. Every failure is logged and skips that
-//! harness; nothing here stops the daemon.
+//! harness; nothing here stops the daemon. Also the records of the instances keeping the shared hook ([`owners`]).
 
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use super::super::harness::Harness;
+use super::owners::{self, Record};
 use super::{Roots, codex, ext, group, install, jsonc, others, ours, uninstall};
 use crate::ipc::platform;
 use crate::term::spawn::Os;
@@ -24,6 +25,8 @@ pub enum Done {
     Removed,
     /// Its config dir does not exist, or there was nothing to remove.
     Absent,
+    /// Left as it is: another instance keeps the hook there ([`owners`]).
+    Shared,
     /// Its file could not be read, parsed or written (logged).
     Failed,
 }
@@ -235,38 +238,61 @@ fn extension(harness: Harness, dir: &Path, on: bool) -> Done {
     }
 }
 
-/// Installs (`on`) or removes our session hooks in every harness of `roots` on `os` whose config dir exists;
-/// returns what happened to each.
-pub fn sync(roots: &Roots, os: Os, on: bool) -> Vec<(Harness, Done)> {
+/// Installs (`on`) or removes our session hooks in every harness of `roots` on `os` whose config dir exists, but
+/// those in `shared`, which stay as they are; returns what happened to each.
+pub fn sync(roots: &Roots, os: Os, on: bool, shared: &[Harness]) -> Vec<(Harness, Done)> {
     let agent_dir = |dir: &Path| dir.parent().is_some_and(Path::is_dir);
-    let mut done = Vec::new();
-    done.push((
-        Harness::Claude,
-        if roots.claude.is_dir() {
-            claude(&roots.claude, os, on)
-        } else {
-            Done::Absent
-        },
-    ));
-    done.push((
-        Harness::Codex,
-        if roots.codex.is_dir() {
-            codex(&roots.codex, roots.codex_canonical, os, on)
-        } else {
-            Done::Absent
-        },
-    ));
-    for (harness, dir) in [
-        (Harness::Omp, roots.omp.as_deref()),
-        (Harness::Pi, Some(roots.pi.as_path())),
-    ] {
-        let result = match dir {
+    let one = |harness: Harness| match harness {
+        _ if shared.contains(&harness) => Done::Shared,
+        Harness::Claude if roots.claude.is_dir() => claude(&roots.claude, os, on),
+        Harness::Codex if roots.codex.is_dir() => codex(&roots.codex, roots.codex_canonical, os, on),
+        Harness::Omp => match roots.omp.as_deref() {
             Some(dir) if agent_dir(dir) => extension(harness, dir, on),
             _ => Done::Absent,
-        };
-        done.push((harness, result));
+        },
+        Harness::Pi if agent_dir(&roots.pi) => extension(harness, &roots.pi, on),
+        _ => Done::Absent,
+    };
+    [Harness::Claude, Harness::Codex, Harness::Omp, Harness::Pi]
+        .into_iter()
+        .map(|harness| (harness, one(harness)))
+        .collect()
+}
+
+/// The records of the instances keeping the shared hook in `registry`, but `mine`'s (`<instance8>`); a record that
+/// cannot be read or parsed counts as none.
+pub fn records(registry: &Path, mine: &str) -> Vec<Record> {
+    fs::read_dir(registry)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| entry.path().file_stem().is_some_and(|stem| stem != mine))
+        .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "json"))
+        .filter_map(|entry| serde_json::from_slice(&fs::read(entry.path()).ok()?).ok())
+        .collect()
+}
+
+/// Records (`Some`) or forgets (`None`) that the instance `mine` keeps the shared hook. Failures are logged: the worst
+/// outcome is another instance's opt-out removing an entry this one still wants, until this one's next start.
+pub fn set_record(registry: &Path, mine: &str, record: Option<&Record>) {
+    let path = registry.join(format!("{mine}.json"));
+    let done = match record {
+        Some(record) => {
+            fs::create_dir_all(registry).and_then(|()| write(&path, &serde_json::to_string(record).unwrap_or_default()))
+        }
+        None => match fs::remove_file(&path) {
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+            other => other,
+        },
+    };
+    if let Err(err) = done {
+        tracing::warn!(path = %path.display(), %err, "session hook record not changed");
     }
-    done
+}
+
+/// The harnesses an opt-out of the instance `mine` (its `roots`) leaves alone: those another live instance keeps.
+pub fn shared(registry: &Path, mine: &str, roots: &Roots) -> Vec<Harness> {
+    owners::shared(roots, &records(registry, mine), &|home| home.exists())
 }
 
 /// Whether the one-time notice was shown in the instance whose state dir is `state`.

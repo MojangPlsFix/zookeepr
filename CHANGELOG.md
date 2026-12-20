@@ -24,6 +24,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `Ctrl+C` copies the selection when there is one, like Windows Terminal; without a selection it interrupts as
   before.
 - A multi-line paste into a program without bracketed paste asks before sending ("Paste N lines?").
+- `zookeepr core stop --force`. Without `--force`, `core stop` typed in a zookeepr terminal of the core it would stop
+  is refused, since it would end that terminal too; `core restart` keeps every terminal and is never refused.
+  `install.sh --uninstall --purge` asks for `--force` the same way, and its `core stop` (also `install.ps1`'s) stops
+  the installed instance's core, not the one of the terminal it runs in.
+- `docs/dogfooding.md`: using the released alpha as your daily terminal while developing zookeepr in it.
 
 ### Security
 
@@ -106,6 +111,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Turning `harness_hooks` off in one zookeepr instance (a dev build next to your installed one) leaves the session
+  hook in place while another instance on the machine still keeps it, so that instance's terminals keep reporting
+  their agents' sessions.
 - Chrome icons (rail environments, search and settings, harness icons, tree folders and chevrons, `+`, `⋯`, `×`,
   Hide/Show panel, caption buttons, usage providers, status glyphs) are drawn from SVG instead of the icon font, so
   they stay sharp and anti-aliased at 125 % and 150 % display scaling. Shapes and sizes are unchanged.

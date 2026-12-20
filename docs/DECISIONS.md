@@ -698,6 +698,42 @@ From the wave20 review council; they refine the user decisions "Harness session 
   whose test process is (a test killed before its cleanup), gets 3 s to end on its own; then it is listed, killed
   and the run fails. Holders left by older runs are listed as a warning only.
 
+## Agent decisions (2026-12-20): dogfooding
+
+zookeepr is developed inside zookeepr terminals of the released alpha (the daily driver; `docs/dogfooding.md`).
+Accepted defaults:
+
+- **Dev commands never inherit the hosting terminal's instance** (agent): every `just` recipe runs without
+  `ZOOKEEPR_SOCKET`, `ZOOKEEPR_TERMINAL_ID`, `ZOOKEEPR_ENV` and `ZOOKEEPR_BIN_DIR`, with every `PATH` entry equal to that
+  bin dir removed (`unexport` in the justfile); `ci/win.sh launch` starts the dev app through `ci/dev-launch.ps1`,
+  which does the same. Test helpers that start `zookeepr` or `zookeepr-app` without the testkit's cleared environment
+  drop them too (`zookeepr_testkit::outside_terminal`). The product keeps preferring an explicit `ZOOKEEPR_SOCKET`
+  over `ZOOKEEPR_HOME` (AC-ENV-04); the fix is in what dev tooling passes on. `just dev` builds the `zookeepr` the app
+  runs beside it first, and takes `ZK_DEV_HOME` (another dev home) and `ZK_DEV_APP` (a prebuilt app).
+- **`core stop` refuses to end the terminal it runs in** (agent): inside a terminal (`ZOOKEEPR_TERMINAL_ID` set) whose
+  socket the CLI took from `ZOOKEEPR_SOCKET`, `core stop` exits 1 with `caller_inside` and a hint naming `--force`;
+  `--force` stops it. A hand-set `ZOOKEEPR_SOCKET` inside a terminal also needs `--force` (the CLI cannot tell it from
+  the inherited one). `core restart` is never refused: the PTY holder keeps every terminal. No prompt: agents run
+  without a TTY, and a refusal is the same for both. `install.sh --uninstall --purge` inside a terminal of that install
+  (`ZOOKEEPR_BIN_DIR` under its `core/`) is refused without `--force`; `install.ps1 -Uninstall` already refuses while
+  the app runs. Both run their `core stop` without the terminal's variables, so it stops the installed instance's core,
+  never the core of the terminal they run in.
+- **One shared session hook, kept while any instance wants it** (agent): the daily driver and a dev build run with
+  `ZOOKEEPR_ALLOW_REAL_HOME=1` keep the same hook entry in the same harness config files; it runs the terminal's own
+  `zookeepr` (`ZOOKEEPR_BIN_DIR`), whose report goes to the terminal's `ZOOKEEPR_SOCKET`, so each terminal reports to
+  its own instance. Each instance using the real home records that it keeps the hook in the user's default state dir,
+  `hooks/<instance8>.json` (`$XDG_STATE_HOME` or `~/.local/state`, `%LOCALAPPDATA%` on Windows, plus `zookeepr`),
+  naming its home and config dirs; it writes the record on every install and deletes it on opt-out. An opt-out removes
+  the entry only from config dirs no other record keeps; a record whose home is gone is stale. **Not done**: while
+  another instance keeps the entry, the opted-out instance's terminals still run it and report to it; an instance from
+  before this rule has no record, so another instance's opt-out may remove its entry until its next core start
+  reinstalls it; purging the default instance's state deletes the records too.
+- **`just dogfood-check` is the proof** (agent): a canary instance (own home, core, PTY holder, one shell terminal),
+  then a unit slice, `just test-int core`, one journey, a dev app launch and the holder audit with the canary
+  terminal's variables; the canary must keep its processes, terminal, state and hook files and see no connection
+  (its core logs each accepted connection at debug, `zookeepr::ipc::conn`). CI runs it from the test bundles on Linux
+  and native Windows.
+
 ## Scope review (user, 2026-12-14)
 
 The user reviewed every feature the planners added (`docs/research/_scope-audit.md`).

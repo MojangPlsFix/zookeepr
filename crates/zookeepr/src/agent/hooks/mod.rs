@@ -9,6 +9,7 @@
 pub mod codex;
 pub mod ext;
 pub mod jsonc;
+pub mod owners;
 pub mod sys;
 
 use std::path::{Path, PathBuf};

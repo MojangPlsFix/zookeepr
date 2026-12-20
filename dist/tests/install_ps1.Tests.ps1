@@ -38,7 +38,9 @@ class Stub {
     static int Main(string[] a) {
         string me = Process.GetCurrentProcess().MainModule.FileName;
         string log = Environment.GetEnvironmentVariable("ZK_STUB_LOG");
-        if (!string.IsNullOrEmpty(log)) File.AppendAllText(log, Path.GetFileName(me) + " " + string.Join(" ", a) + "\n");
+        string socket = Environment.GetEnvironmentVariable("ZOOKEEPR_SOCKET");
+        string seen = string.IsNullOrEmpty(socket) ? "" : " ZOOKEEPR_SOCKET=" + socket;
+        if (!string.IsNullOrEmpty(log)) File.AppendAllText(log, Path.GetFileName(me) + " " + string.Join(" ", a) + seen + "\n");
         if (a.Length > 0 && a[0] == "--version") { Console.WriteLine("zookeepr 0.0.1"); return 0; }
         if (a.Length > 0 && a[0] == "core") return 0;
         Thread.Sleep(120000);
@@ -102,7 +104,7 @@ class Stub {
         }
 
         # Runs the installer in a child shell under the sandbox's environment; returns Code and Out (stdout + stderr).
-        function Invoke-Installer([string[]]$Arguments, [string]$Script = $ctx.Installer) {
+        function Invoke-Installer([string[]]$Arguments, [string]$Script = $ctx.Installer, [hashtable]$Extra = @{}) {
             $sb = $ctx.Sb
             $out = Join-Path $sb.Root 'out.txt'; $err = Join-Path $sb.Root 'err.txt'
             $argList = @('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $Script) + $Arguments + @('-RegistryRoot', $sb.Reg) |
@@ -112,6 +114,7 @@ class Stub {
                        TMP = (Join-Path $sb.Root 'Temp'); ZK_STUB_LOG = $sb.Log
                        # A pwsh 7 host's module path would stop powershell.exe 5.1 from finding its own modules.
                        PSModulePath = $null }
+            foreach ($k in $Extra.Keys) { $vars[$k] = $Extra[$k] }
             foreach ($k in $vars.Keys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k, $vars[$k]) }
             try {
                 # No -Wait: it also waits for descendants, and the installer starts the (long-running) app.
@@ -405,11 +408,15 @@ param([string]`$RegistryRoot)
             $r = Invoke-Installer @('-Uninstall'); Assert-True ($r.Code -eq 0) "second uninstall failed: $($r.Out)"
             Assert-True ([bool](Get-ItemProperty -LiteralPath $runKey -Name zookeepr -ErrorAction SilentlyContinue)) 'a foreign Run value was removed'
             Remove-ItemProperty -LiteralPath $runKey -Name zookeepr
-            # -Purge: stops the core first, then removes the data too.
+            # -Purge: stops the core first, then removes the data too. Run in a terminal of another zookeepr instance (a
+            # dev build's), it stops this install's core, never the terminal's own (dogfooding, DECISIONS 2026-12-20).
             Prepare
             Remove-Item $sb.Log -ErrorAction SilentlyContinue
-            $r = Invoke-Installer @('-Uninstall', '-Purge'); Assert-True ($r.Code -eq 0) "purge failed: $($r.Out)"
-            Assert-True ((Test-Path $sb.Log) -and ((Get-Content $sb.Log -Raw) -match 'zookeepr\.exe core stop')) '-Purge did not run `zookeepr.exe core stop`'
+            $terminal = @{ ZOOKEEPR_SOCKET = (Join-Path $sb.Root 'hosting.sock'); ZOOKEEPR_TERMINAL_ID = 't_1'; ZOOKEEPR_ENV = 'native' }
+            $r = Invoke-Installer @('-Uninstall', '-Purge') -Extra $terminal; Assert-True ($r.Code -eq 0) "purge failed: $($r.Out)"
+            $log = if (Test-Path $sb.Log) { Get-Content $sb.Log -Raw } else { '' }
+            Assert-True ($log -match 'zookeepr\.exe core stop') '-Purge did not run `zookeepr.exe core stop`'
+            Assert-True ($log -notmatch 'ZOOKEEPR_SOCKET=') "core stop ran with the terminal's socket: $log"
             Assert-True (-not (Test-Path $sb.Data) -and -not (Test-Path $sb.LocalData)) 'purge left data'
             Assert-True (-not (Test-Path $sb.Install) -and -not (Test-Path $sb.Lnk)) 'purge left the install'
             $r = Invoke-Installer @('-Purge'); Assert-True ($r.Code -ne 0) '-Purge without -Uninstall was accepted'

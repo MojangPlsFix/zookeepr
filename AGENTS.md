@@ -49,6 +49,19 @@ Rules for contributors and coding agents working on zookeepr.
 - Fix a failing journey at its cause, never with a longer deadline, a retry, a sleep over 100 ms, `#[ignore]` or a
   quarantine entry.
 
+## Dogfooding (`docs/dogfooding.md`)
+
+- You likely run inside a terminal of the user's daily-driver zookeepr. Never `zookeepr core stop` it (inside its
+  terminals it is refused; never add `--force`), never `install.sh --uninstall --purge` it, never kill its cores or
+  PTY holders. `core restart` keeps terminals, but restart only instances you started.
+- Dev commands run without the hosting terminal's variables: use the `just` recipes, which drop `ZOOKEEPR_SOCKET`,
+  `ZOOKEEPR_TERMINAL_ID`, `ZOOKEEPR_ENV` and `ZOOKEEPR_BIN_DIR` (and that bin dir from `PATH`). A dev binary run any
+  other way gets `env -u ZOOKEEPR_SOCKET -u ZOOKEEPR_TERMINAL_ID -u ZOOKEEPR_ENV -u ZOOKEEPR_BIN_DIR` first: an explicit
+  `ZOOKEEPR_SOCKET` wins over `ZOOKEEPR_HOME`.
+- A test that starts `zookeepr` or `zookeepr-app` without the testkit's cleared environment drops them with
+  `zookeepr_testkit::outside_terminal`.
+- Changes to recipes, launch scripts, test helpers or the CLI's management commands: run `just dogfood-check`.
+
 ## Disk
 
 - Build output is the disk cost; a Windows debug target of this workspace is tens of GB. Keep at most one Windows

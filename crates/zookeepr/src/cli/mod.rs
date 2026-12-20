@@ -85,6 +85,14 @@ where
             tracing::debug!(?cmd, socket = %layout.socket.display(), "core management command");
             client::run(&layout, cmd)
         }
+        Plan::Stop { force } => {
+            let caller = std::env::var("ZOOKEEPR_TERMINAL_ID").ok();
+            if let Some(refused) = terminal::stop_guard(force, layout.socket_source, caller.as_deref()) {
+                return print(&Err(refused));
+            }
+            tracing::debug!(socket = %layout.socket.display(), "core stop");
+            client::run(&layout, client::CoreCmd::Stop)
+        }
         Plan::Wire(mut call) => {
             tracing::debug!(method = call.method, socket = %layout.socket.display(), "request");
             let terminal = std::env::var("ZOOKEEPR_TERMINAL_ID").ok();

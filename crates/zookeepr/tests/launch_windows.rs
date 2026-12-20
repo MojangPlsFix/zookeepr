@@ -21,10 +21,9 @@ struct Home(PathBuf);
 
 impl Home {
     fn cli(&self, args: &[&str]) -> Value {
-        let out = Command::new(env!("CARGO_BIN_EXE_zookeepr"))
+        let out = zookeepr_testkit::outside_terminal(&mut Command::new(env!("CARGO_BIN_EXE_zookeepr")))
             .args(args)
             .env("ZOOKEEPR_HOME", &self.0)
-            .env_remove("ZOOKEEPR_SOCKET")
             .output()
             .expect("run the cli");
         let text = String::from_utf8_lossy(&out.stdout);
@@ -35,10 +34,9 @@ impl Home {
 impl Home {
     /// Starts `core serve` with this test's environment and waits until it answers `core status`.
     fn serve(&self) -> Child {
-        let child = Command::new(env!("CARGO_BIN_EXE_zookeepr"))
+        let child = zookeepr_testkit::outside_terminal(&mut Command::new(env!("CARGO_BIN_EXE_zookeepr")))
             .args(["core", "serve"])
             .env("ZOOKEEPR_HOME", &self.0)
-            .env_remove("ZOOKEEPR_SOCKET")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())

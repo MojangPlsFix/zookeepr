@@ -20,7 +20,8 @@
 
     PATH is changed only with -AddToPath (HKCU\Environment). -Uninstall removes the install directory, the shortcut,
     the HKCU Run value `zookeepr`, the toast registration and the PATH entry, and keeps %APPDATA%\zookeepr and
-    %LOCALAPPDATA%\zookeepr; with -Purge it first runs `zookeepr.exe core stop`, then deletes both as well.
+    %LOCALAPPDATA%\zookeepr; with -Purge it first runs `zookeepr.exe core stop` (this install's core, also when run in a
+    terminal of another zookeepr instance), then deletes both as well.
 
 .PARAMETER InstallDir
     Default %LOCALAPPDATA%\Programs\zookeepr.
@@ -418,6 +419,10 @@ function Invoke-Uninstall($Loc) {
         if (Test-Path -LiteralPath $cli -PathType Leaf) {
             # A core that is not running makes this fail harmlessly. 20 s is more than a stop needs.
             try {
+                # This install's core, never the one of the terminal this runs in (a dev instance's, for one).
+                foreach ($name in 'ZOOKEEPR_SOCKET', 'ZOOKEEPR_TERMINAL_ID', 'ZOOKEEPR_ENV', 'ZOOKEEPR_BIN_DIR', 'ZOOKEEPR_HOME', 'ZOOKEEPR_STATE_DIR') {
+                    Remove-Item "Env:$name" -ErrorAction SilentlyContinue
+                }
                 $p = Start-Process -FilePath $cli -ArgumentList 'core', 'stop' -WindowStyle Hidden -PassThru
                 if (-not $p.WaitForExit(20000)) { $p.Kill(); Write-Warning 'zookeepr core stop did not finish in 20 s' }
             } catch { Write-Warning "zookeepr core stop: $($_.Exception.Message)" }
