@@ -214,9 +214,29 @@ mod tests {
         let file = sys_open_nofollow(&tmp).unwrap();
         let user = sddl_sid(&acl::current_user_sid().unwrap()).unwrap();
         let sddl = sys_file_sddl(&file).unwrap();
+        let private = sys_owner_only(&file).unwrap();
         drop(file);
         let _ = fs::remove_file(&tmp);
         assert!(sddl.starts_with(&format!("O:{user}D:")), "{sddl} owned by {user}");
         assert!(!sddl.contains('\0'));
+        assert!(private, "{sddl}");
+    }
+
+    /// A private dir's files (the resume launch files) pass the owner check, elevated or not: an elevated token
+    /// would give them to Administrators without the owner [`acl::set_owner_only`] sets for it.
+    #[test]
+    fn a_private_dirs_new_file_is_this_users_alone() {
+        let dir = std::env::temp_dir().join(format!("zk-private-dir-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        sys_private_dir(&dir).unwrap();
+        let path = dir.join("launch");
+        drop(sys_create_private(&path).unwrap());
+        let file = sys_open_nofollow(&path).unwrap();
+        let (private, sddl) = (sys_owner_only(&file).unwrap(), sys_file_sddl(&file).unwrap());
+        drop(file);
+        let dir_private = sys_owner_only(&sys_open_nofollow(&dir).unwrap()).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+        assert!(private, "{sddl}");
+        assert!(dir_private);
     }
 }

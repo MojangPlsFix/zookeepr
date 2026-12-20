@@ -12,8 +12,8 @@ use windows_sys::Win32::Security::Authorization::{
     SetNamedSecurityInfoW,
 };
 use windows_sys::Win32::Security::{
-    ACL, DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, GetTokenInformation,
-    PROTECTED_DACL_SECURITY_INFORMATION, TOKEN_QUERY, TOKEN_USER, TokenUser,
+    ACL, DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, GetSecurityDescriptorOwner, GetTokenInformation,
+    OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSID, TOKEN_QUERY, TOKEN_USER, TokenUser,
 };
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
@@ -79,31 +79,33 @@ pub(in super::super) fn descriptor(sddl: &str) -> io::Result<Local> {
     Ok(Local(descriptor))
 }
 
-/// Replaces `path`'s DACL with a protected one holding one Allow ACE: full control for `sid` (inherited by files
-/// and subdirectories when `dir`). The owner is left as created: setting it too (e7f2f78) made every
-/// non-elevated core fail to bind its socket in the run dir ("Access is denied").
+/// Makes `path` private to `sid` ([`super::super::owner_only_descriptor`]): replaces its DACL with a protected one
+/// holding one Allow ACE, full control for `sid` (inherited by files and subdirectories when `dir`), and, for an
+/// elevated token only, makes `sid` its owner.
 pub(in super::super) fn set_owner_only(path: &Path, sid: &str, dir: bool) -> io::Result<()> {
-    let inherit = if dir { "OICI" } else { "" };
-    let descriptor = descriptor(&format!("D:P(A;{inherit};FA;;;{sid})"))?;
+    let elevated = super::sys_is_elevated()?;
+    let descriptor = descriptor(&super::super::owner_only_descriptor(sid, dir, elevated))?;
     let (mut present, mut defaulted) = (0, 0);
     let mut dacl: *mut ACL = null_mut();
     // SAFETY: a valid descriptor; the DACL pointer points into it.
     if unsafe { GetSecurityDescriptorDacl(descriptor.0, &raw mut present, &raw mut dacl, &raw mut defaulted) } == 0 {
         return Err(io::Error::last_os_error());
     }
+    // No owner in the descriptor: a null pointer, which the call below leaves alone.
+    let mut owner: PSID = null_mut();
+    // SAFETY: a valid descriptor; the owner pointer points into it.
+    if unsafe { GetSecurityDescriptorOwner(descriptor.0, &raw mut owner, &raw mut defaulted) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let mut info = DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION;
+    if !owner.is_null() {
+        info |= OWNER_SECURITY_INFORMATION;
+    }
     let mut name = wide(path.as_os_str());
-    // SAFETY: `name` is NUL-terminated and `dacl` valid while `descriptor` lives.
-    let result = unsafe {
-        SetNamedSecurityInfoW(
-            name.as_mut_ptr(),
-            SE_FILE_OBJECT,
-            DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
-            null_mut(),
-            null_mut(),
-            dacl,
-            null(),
-        )
-    };
+    // SAFETY: `name` is NUL-terminated; `owner` (when not null) and `dacl` are valid while `descriptor` lives. A
+    // token may always make its own user the owner.
+    let result =
+        unsafe { SetNamedSecurityInfoW(name.as_mut_ptr(), SE_FILE_OBJECT, info, owner, null_mut(), dacl, null()) };
     if result != 0 {
         return Err(io::Error::from_raw_os_error(result as i32));
     }
