@@ -55,6 +55,38 @@ pub fn unix_find(program: &str, path: &str, skip: Option<&str>, usable: impl Fn(
         .find(|file| usable(file))
 }
 
+/// Where harness installers put their programs, under the home: `~/.local/bin` (Claude Code's and Codex's
+/// installers), `~/.bun/bin` (omp and pi through bun) and `~/.npm-global/bin` (a common npm prefix); nvm's node
+/// versions follow them ([`unix_search_path`]).
+pub const INSTALL_DIRS: [&str; 3] = [".local/bin", ".bun/bin", ".npm-global/bin"];
+
+/// The Unix search path: `path` (the login shell's), then the harness install folders under `home`
+/// ([`INSTALL_DIRS`], then nvm's `nvm` versions newest first), so a harness is found even when the startup file
+/// that adds its folder could not be probed, as Orca's lookup does.
+pub fn unix_search_path(path: &str, home: &str, nvm: &[String]) -> String {
+    let home = home.trim_end_matches('/');
+    let mut versions: Vec<&String> = nvm.iter().collect();
+    versions.sort_by_cached_key(|name| std::cmp::Reverse(node_version(name)));
+    let installs = INSTALL_DIRS.iter().map(|dir| format!("{home}/{dir}"));
+    let nvm = versions
+        .iter()
+        .map(|version| format!("{home}/.nvm/versions/node/{version}/bin"));
+    let parts: Vec<String> = std::iter::once(path.to_owned())
+        .filter(|path| !path.is_empty())
+        .chain(installs)
+        .chain(nvm)
+        .collect();
+    parts.join(":")
+}
+
+/// The numbers of an nvm version folder name (`v26.15.0` → `[26, 15, 0]`); a part that is no number counts 0.
+fn node_version(name: &str) -> Vec<u64> {
+    name.trim_start_matches('v')
+        .split('.')
+        .map(|part| part.parse().unwrap_or(0))
+        .collect()
+}
+
 /// The Windows search path: the daemon's own `PATH`, then `fresh`, the `PATH` a new terminal gets from the
 /// registry (when consulted), so a harness installed after the daemon started is found.
 pub fn windows_path(own: &str, fresh: Option<&str>) -> String {

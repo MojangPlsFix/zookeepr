@@ -70,6 +70,38 @@ fn unix_find_walks_path_in_order_skipping_empty_relative_and_windows_dirs() {
     assert_eq!(unix_find("claude", "/x", None, is_file), None);
 }
 
+/// The install folders come after the login PATH, so its own order wins; nvm versions newest first by number,
+/// not by text (`v9` before `v10` lexically).
+#[test]
+fn the_unix_search_adds_install_folders_after_the_login_path() {
+    let installs = "/h/.local/bin:/h/.bun/bin:/h/.npm-global/bin";
+    assert_eq!(
+        unix_search_path("/usr/bin:/bin", "/h", &[]),
+        format!("/usr/bin:/bin:{installs}")
+    );
+    assert_eq!(unix_search_path("", "/h/", &[]), installs);
+    let nvm = s(&["v9.11.2", "v26.15.0", "v26.4.1", "v10.0.0", "system"]);
+    assert_eq!(
+        unix_search_path("/bin", "/h", &nvm),
+        format!(
+            "/bin:{installs}:/h/.nvm/versions/node/v26.15.0/bin:/h/.nvm/versions/node/v26.4.1/bin:\
+             /h/.nvm/versions/node/v10.0.0/bin:/h/.nvm/versions/node/v9.11.2/bin:/h/.nvm/versions/node/system/bin"
+        )
+    );
+    let files = [
+        "/h/.bun/bin/omp",
+        "/usr/bin/omp",
+        "/h/.nvm/versions/node/v26.15.0/bin/codex",
+    ];
+    let is_file = |f: &str| files.contains(&f);
+    let path = unix_search_path("/usr/bin", "/h", &nvm);
+    assert_eq!(unix_find("omp", &path, None, is_file).as_deref(), Some("/usr/bin/omp"));
+    assert_eq!(
+        unix_find("codex", &path, None, is_file).as_deref(),
+        Some("/h/.nvm/versions/node/v26.15.0/bin/codex")
+    );
+}
+
 #[test]
 fn the_windows_search_adds_the_fresh_path_after_the_daemons() {
     assert_eq!(windows_path(r"C:\a", Some(r"C:\b;C:\c")), r"C:\a;C:\b;C:\c");
