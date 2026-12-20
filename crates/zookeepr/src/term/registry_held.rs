@@ -83,6 +83,7 @@ impl Terminals {
             attention_ms: None,
             last_active_ms: self.host.wall_ms(),
             typed: rec.typed_agent.clone(),
+            prompt_back: false,
         }));
         let key = {
             let mut inner = self.lock();

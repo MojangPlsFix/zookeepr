@@ -133,6 +133,8 @@ struct Info {
     last_active_ms: u64,
     /// A shell tab's hand-typed agent as its record holds it (D41).
     typed: Option<TypedAgent>,
+    /// The prompt returned since the latest root report ([`report::returned`]).
+    prompt_back: bool,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -450,6 +452,7 @@ impl Terminals {
             attention_ms: None,
             last_active_ms: self.host.wall_ms(),
             typed: typed.typed,
+            prompt_back: false,
         }));
         let key = {
             let mut inner = self.lock();

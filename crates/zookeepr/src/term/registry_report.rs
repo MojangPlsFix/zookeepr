@@ -61,6 +61,7 @@ impl Report {
         {
             super::program::check(program, &*self.host, self.key, info.flush);
         }
+        info.prompt_back = returned(event, info.prompt_back);
         let shell = info.kind == TerminalKind::Shell;
         let Info {
             status,
@@ -116,6 +117,16 @@ fn shell_harness(event: Event<'_>, app: Option<&str>, current: Option<&str>) -> 
     }
 }
 
+/// Whether the prompt has returned since the latest root report, after `event` (`before`: until then): the program
+/// that reported has ended then, whatever its `app` (none, or one outside the harness table).
+fn returned(event: Event<'_>, before: bool) -> bool {
+    match event {
+        Event::PromptStart => true,
+        Event::Report(report) => before && !report.id.is_empty(),
+        Event::Exited | Event::Seen => before,
+    }
+}
+
 /// A shell tab's status after its prompt returned (`prompt`) or another change, the tab now running `harness`
 /// (Agent decisions 2026-12-20): once its agent is gone ([`status::agent_gone`]), what that agent reported leaves
 /// the tab ([`status::forget_agent`]). Returns whether `status` changed.
@@ -124,12 +135,13 @@ pub(super) fn settle(status: &mut AgentStatus, prompt: bool, harness: Option<&st
     status::agent_gone(prompt, harness.is_some(), names) && status::forget_agent(status, now_ms)
 }
 
-/// Terminal `id`'s latest result was looked at (D39) at `now_ms`; a shell tab whose agent is gone then drops its
-/// status ([`settle`]). Returns whether `info.status` changed.
+/// Terminal `id`'s latest result was looked at (D39) at `now_ms`; a shell tab whose agent is gone (its prompt
+/// returned since the report, [`returned`]) then drops its status ([`settle`]). Returns whether `info.status`
+/// changed.
 pub(super) fn seen(info: &mut Info, now_ms: u64) -> bool {
     let seen = status::apply(&mut info.status, Event::Seen, true, now_ms);
     let shell = info.kind == TerminalKind::Shell;
-    let settled = shell && settle(&mut info.status, false, info.harness.as_deref(), now_ms);
+    let settled = shell && settle(&mut info.status, info.prompt_back, info.harness.as_deref(), now_ms);
     seen || settled
 }
 
@@ -293,5 +305,72 @@ mod tests {
         assert!(!settle(&mut claude, false, Some("claude"), 70), "it runs");
         assert!(settle(&mut claude, false, None, 70));
         assert_eq!(claude.app, None);
+    }
+
+    fn shell(status: AgentStatus) -> Info {
+        Info {
+            user_title: None,
+            vt_title: String::new(),
+            program: "sh".to_owned(),
+            cwd: String::new(),
+            worktree: String::new(),
+            kind: TerminalKind::Shell,
+            harness: None,
+            exit: None,
+            state: None,
+            removed: false,
+            flush: None,
+            status,
+            attention_ms: None,
+            last_active_ms: 0,
+            typed: None,
+            prompt_back: false,
+        }
+    }
+
+    /// AC-AGENT-48: an OSC 7501 program with no `app`, or one outside the harness table, ended with an unseen
+    /// result; once the prompt returned, looking at the result clears it, as for a table harness. While the
+    /// prompt has not returned the program may still run, so its seen result stays.
+    #[test]
+    fn a_seen_result_of_an_unnamed_program_goes_once_the_prompt_returned() {
+        use zookeepr_proto::model::Word;
+        for app in [None, Some("aider")] {
+            let done = AgentStatus {
+                word: Some(Word::Done),
+                app: app.map(str::to_owned),
+                completion_gen: 1,
+                seq: 3,
+                ..AgentStatus::default()
+            };
+            let mut running = shell(done.clone());
+            assert!(seen(&mut running, 80));
+            assert_eq!((running.status.word, running.status.seen_gen), (Some(Word::Done), 1));
+            let mut ended = shell(done);
+            ended.prompt_back = returned(Event::PromptStart, false);
+            assert!(seen(&mut ended, 90));
+            let status = &ended.status;
+            assert_eq!((status.word, status.app.as_deref(), status.seen_gen), (None, None, 1));
+        }
+    }
+
+    #[test]
+    fn a_root_report_after_the_prompt_starts_a_program_again() {
+        let report = |id| {
+            Event::Report(status::Report {
+                word: None,
+                kind: None,
+                id,
+                app: "",
+                msg: "",
+            })
+        };
+        assert!(returned(Event::PromptStart, false));
+        assert!(!returned(report(""), true));
+        assert!(returned(report("sub"), true), "a child report");
+        assert!(!returned(report("sub"), false));
+        for event in [Event::Exited, Event::Seen] {
+            assert!(returned(event, true));
+            assert!(!returned(event, false));
+        }
     }
 }
