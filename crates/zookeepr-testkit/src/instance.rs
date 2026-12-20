@@ -211,7 +211,7 @@ fn parse_owner(text: &str) -> Option<(u32, u64)> {
 
 /// Whether the root `base` belongs to no live test process (a test killed before its `Drop` ran). A root without
 /// a readable record is someone's being created unless it is older than [`UNOWNED_GRACE`].
-fn abandoned(base: &Path) -> bool {
+pub fn abandoned(base: &Path) -> bool {
     match fs::read_to_string(base.join(OWNER))
         .ok()
         .as_deref()

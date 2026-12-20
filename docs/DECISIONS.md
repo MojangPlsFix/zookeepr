@@ -680,6 +680,24 @@ From the wave20 review council; they refine the user decisions "Harness session 
   records. The report can only select a validated session id or a clean absolute path for the harness table's own
   resume argv, so the worst case is the wrong conversation resuming in that tab.
 
+## Agent decisions (2026-12-20): PTY holder lifetime
+
+- **A holder no core can reach ends its terminals** (accepted default, agent; amends "PTY holder now", adds
+  AC-CORE-60): a holder runs on between cores by design, but one whose record (`<run>/h-<key>.json`) or socket
+  (`<run>/h-<key>`) is gone while no core is connected can never be found or reached by any core again: its run dir
+  or the whole instance home was removed (a deleted `ZOOKEEPR_HOME`, a cleaned runtime dir), or a core forgot it
+  after a failed connect and resumed its terminals elsewhere. It hangs every program up as `core stop` does (killed
+  after the kill grace) and exits, instead of keeping a process and a PTY per program forever. A connected core
+  keeps running it, and the check repeats when that core leaves. The holder notices through one watch of its own
+  private run dir (inotify on Linux, a change notification on Windows), which costs nothing while idle (D15) and
+  watches no project or worktree, so D36's "no fs watchers" (status refresh) is untouched; where the watch cannot
+  start, the holder runs as before. **Not done**: a reachable holder never times out (it waits for the next core,
+  however long), and a home moved elsewhere is not noticed.
+- **Test runs audit their PTY holders** (agent): `just test-unit`, `just test-int` and `just e2e` end with
+  `ci/holder-audit.sh` (`zk-holder-audit`, testkit). A holder started during the run whose test home is gone, or
+  whose test process is (a test killed before its cleanup), gets 3 s to end on its own; then it is listed, killed
+  and the run fails. Holders left by older runs are listed as a warning only.
+
 ## Scope review (user, 2026-12-14)
 
 The user reviewed every feature the planners added (`docs/research/_scope-audit.md`).

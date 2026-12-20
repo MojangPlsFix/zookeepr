@@ -371,6 +371,8 @@ Artefacts contain only fixture credentials (the sentinel token). A sentinel foun
 
 Cleanup never matches by program name (`pkill zookeepr` is forbidden). It matches only on `<h>`, the instance hash or the test's own process tree, so a developer's real zookeepr is never touched.
 
+**Run-level holder audit.** Suites with their own temp homes (the bridge, attach and serve suites) only remove them: a PTY holder whose run dir is gone ends its programs and exits by itself (AC-CORE-60). `just test-unit`, `just test-int` and `just e2e` end with `ci/holder-audit.sh` (`zk-holder-audit`): a PTY holder started during the run whose test home is gone or whose test root's owner process is dead (a test killed before its `Drop`) gets 3 s to end, then the audit lists it, kills it and fails the run. It attributes a holder by its executable and (Linux) `ZOOKEEPR_HOME` only: under a test root (`target/zk/<8 hex>`, `/tmp/zk/<8 hex>`, `C:\zkt\<8 hex>`), or under the checkout or the temp dir; a live test root of a concurrent run never counts.
+
 ### 2.14 App invariants
 
 The catalogue of what must hold in every settled state of the real app (decision audit, 2026-12-17). `zookeepr-testkit/src/app_invariants.rs` checks the rows marked **step** after every `AppDriver` step, on `query`'s `facts` (`zookeepr-app/src/ui/root/e2e_facts.rs`: the selected environment, rail selection, the environment's and the tree's projects and worktrees, the strip and its pending tabs, the visible tab's attachment and mirror, every environment's attachments and last `app.view`, the open dialog and palette with the environment their target lives in, and the environment selected when the open notice, dialog and palette first showed). The others are a journey's own assertions.

@@ -1,6 +1,6 @@
 //! Windows: private files and dirs of this user (the resume launch files, D41: a protected DACL with one Allow ACE
-//! for the user, inherited by a dir's files) and in-place rewrites of a user's config file that keep its ACL and
-//! attributes (`ReplaceFileW`, the session hooks).
+//! for the user, inherited by a dir's files), in-place rewrites of a user's config file that keep its ACL and
+//! attributes (`ReplaceFileW`, the session hooks) and the PTY holder's watch of its run dir (a change notification).
 #![allow(unsafe_code)]
 
 use std::ffi::OsString;
@@ -12,20 +12,64 @@ use std::os::windows::io::AsRawHandle;
 use std::path::Path;
 use std::ptr::{null, null_mut};
 
+use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0};
 use windows_sys::Win32::Security::Authorization::{
     ConvertSecurityDescriptorToStringSecurityDescriptorW, GetSecurityInfo, SDDL_REVISION_1, SE_FILE_OBJECT,
 };
 use windows_sys::Win32::Security::{DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION};
 use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
-    FILE_FLAG_OPEN_REPARSE_POINT, GetFileInformationByHandle, REPLACEFILE_IGNORE_ACL_ERRORS,
-    REPLACEFILE_IGNORE_MERGE_ERRORS, ReplaceFileW,
+    FILE_FLAG_OPEN_REPARSE_POINT, FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME,
+    FindCloseChangeNotification, FindFirstChangeNotificationW, FindNextChangeNotification, GetFileInformationByHandle,
+    REPLACEFILE_IGNORE_ACL_ERRORS, REPLACEFILE_IGNORE_MERGE_ERRORS, ReplaceFileW,
 };
+use windows_sys::Win32::System::Threading::{INFINITE, WaitForSingleObject};
 
 use super::windows::acl;
 
 fn wide(path: &Path) -> Vec<u16> {
     path.as_os_str().encode_wide().chain(Some(0)).collect()
+}
+
+/// Wakes its waiter whenever a name in a directory is created, removed or renamed, or the directory itself goes: a
+/// change notification handle, nothing done until then.
+pub struct DirWatch(HANDLE);
+
+pub fn sys_watch_dir(dir: &Path) -> io::Result<DirWatch> {
+    // SAFETY: the name is NUL-terminated; the handle is closed once, by `Drop`.
+    let handle = unsafe {
+        FindFirstChangeNotificationW(
+            wide(dir).as_ptr(),
+            0,
+            FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME,
+        )
+    };
+    if handle == INVALID_HANDLE_VALUE {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(DirWatch(handle))
+}
+
+impl DirWatch {
+    /// Blocks until the next such change.
+    pub fn wait(&self) -> io::Result<()> {
+        // SAFETY: `self.0` is a valid change notification handle until `Drop`.
+        if unsafe { WaitForSingleObject(self.0, INFINITE) } != WAIT_OBJECT_0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: as above; re-arms the notification for the next wait.
+        if unsafe { FindNextChangeNotification(self.0) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+}
+
+impl Drop for DirWatch {
+    fn drop(&mut self) {
+        // SAFETY: `self.0` is a valid change notification handle, closed only here.
+        unsafe { FindCloseChangeNotification(self.0) };
+    }
 }
 
 /// Creates `path`, which must not exist, with a protected DACL for this user alone.

@@ -125,6 +125,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- A PTY holder that no core can reach any more, because its runtime dir or the whole `ZOOKEEPR_HOME` was removed,
+  now ends its terminals and exits instead of keeping their programs running forever.
 - On Windows, symbols the terminal font lacks and that default to text presentation, such as the `✔` of Claude
   Code's ticked boxes, are drawn in the program's colour from Segoe UI Symbol, no longer as a small colour emoji.
   Emoji (wide, or asked for with `U+FE0F`) keep their colours.

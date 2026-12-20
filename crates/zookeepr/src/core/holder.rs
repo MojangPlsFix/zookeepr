@@ -73,6 +73,13 @@ pub fn exits(draining: bool, controller: bool, terminals: usize) -> bool {
     terminals == 0 && (draining || !controller)
 }
 
+/// Whether a holder ends its programs and exits because no core can ever reach it again: its record or socket is
+/// gone (its run dir or the whole instance home was removed, or a core forgot it) and no controller is connected.
+/// A connected controller still runs it, and its leave asks again.
+pub fn unreachable_ends(reachable: bool, controller: bool) -> bool {
+    !reachable && !controller
+}
+
 /// The pid a holder answers a `spawn` of an id it already has with: only the same launch asked again (the same
 /// terminal from the same controller, its program started) gets it. Anything else, such as a new controller's first
 /// id that a dead controller's spawn still holds, is refused (`None`) and never handed another terminal's program.

@@ -2,14 +2,16 @@
 //! long-running program keep running, with the same process, across `core restart` and a `kill -9` of the core;
 //! what they print while no core runs reaches the screen, and input works afterwards (AC-CORE-55, AC-CORE-56). A
 //! holder that dies leaves its terminals lost, and auto-resume brings them back (D41, AC-CORE-57). `core stop`
-//! ends the held terminals even with the core gone (AC-CORE-58). Helpers come from `just e2e-build`.
+//! ends the held terminals even with the core gone (AC-CORE-58), and so does removing the run dir, which leaves the
+//! holder unreachable (AC-CORE-60). Helpers come from `just e2e-build`.
 #![cfg(feature = "test-hooks")]
 
 use std::path::Path;
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use zookeepr_testkit::{Instance, PATIENCE, wait_for};
+use zookeepr_testkit::instance::remove_tree;
+use zookeepr_testkit::{Instance, PATIENCE, procs, wait_for};
 
 #[track_caller]
 fn ok(inst: &Instance, args: &[&str]) -> Value {
@@ -231,6 +233,57 @@ fn a_holder_notices_its_killed_core() {
         "{}",
         holder_log(&inst)
     );
+}
+
+/// A ticker in a new terminal of `inst`: its terminal, pid and start time.
+fn held_ticker(inst: &Instance, cwd: &str) -> (String, u32, u64) {
+    let t = new_terminal(inst, cwd, &ticker());
+    let pid = ticker_pid(&wait_ticks(inst, &t, 1));
+    let start = procs::start_time(pid).expect("the ticker runs");
+    (t, pid, start)
+}
+
+/// Waits until the holder of `inst` and the program `pid` (started at `start`) are gone.
+#[track_caller]
+fn assert_holder_ends(inst: &Instance, pid: u32, start: u64) {
+    wait_for("the holder gone", PATIENCE, || {
+        inst.home().holder_processes().is_empty().then_some(())
+    });
+    wait_for("the ticker gone", PATIENCE, || {
+        (!procs::alive(pid, start)).then_some(())
+    });
+    let log = holder_log(inst);
+    assert!(log.contains("its record or socket is gone"), "{log}");
+}
+
+#[test]
+fn a_holder_no_core_can_reach_ends_its_programs() {
+    // AC-CORE-60: the core was killed, then the run dir (as with the whole home) is removed.
+    let (inst, cwd) = instance();
+    let (_, pid, start) = held_ticker(&inst, &cwd);
+    let mut daemon = inst.daemon();
+    daemon.kill9();
+    daemon.wait_exit(PATIENCE);
+    assert_eq!(
+        inst.home().holder_processes().len(),
+        1,
+        "a reachable holder waits for the next core"
+    );
+    remove_tree(&inst.layout().run);
+    assert_holder_ends(&inst, pid, start);
+}
+
+#[test]
+fn a_holder_whose_run_dir_went_ends_when_its_core_leaves() {
+    // AC-CORE-60: a connected core still runs the holder after the run dir went; its leave ends it.
+    let (inst, cwd) = instance();
+    let (_, pid, start) = held_ticker(&inst, &cwd);
+    let mut daemon = inst.daemon();
+    remove_tree(&inst.layout().run);
+    assert_eq!(inst.home().holder_processes().len(), 1);
+    daemon.kill9();
+    daemon.wait_exit(PATIENCE);
+    assert_holder_ends(&inst, pid, start);
 }
 
 #[test]

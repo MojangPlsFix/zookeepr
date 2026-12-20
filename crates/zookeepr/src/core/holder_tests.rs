@@ -152,6 +152,17 @@ fn a_holder_exits_only_when_empty_and_draining_or_alone() {
 }
 
 #[test]
+fn a_holder_no_core_can_reach_ends_only_without_a_controller() {
+    assert!(unreachable_ends(false, false));
+    assert!(!unreachable_ends(false, true), "a connected core still runs it");
+    assert!(
+        !unreachable_ends(true, false),
+        "a reachable holder waits for the next core"
+    );
+    assert!(!unreachable_ends(true, true));
+}
+
+#[test]
 fn spawns_are_refused_while_stopping_or_draining() {
     assert_eq!(spawn_refusal(false, false), None);
     assert!(spawn_refusal(true, false).unwrap().contains("draining"));

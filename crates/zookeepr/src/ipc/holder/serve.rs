@@ -8,7 +8,9 @@
 //! off). A handover `goodbye` seals the controller's output with `bye`; the screens that follow are kept for the
 //! next controller once `done` came (`stored`). A shutdown `goodbye` hangs every program up, waits a moment for
 //! them, says `bye` and exits. The holder also exits when it holds no terminal and drains or has no controller
-//! ([`rules::exits`]), and when no controller came within [`FIRST_CONTROLLER`] of its start.
+//! ([`rules::exits`]), and when no controller came within [`FIRST_CONTROLLER`] of its start. One no core can reach
+//! any more (its record or socket left the run dir, which it watches, while no controller is connected) ends its
+//! programs the way a shutdown does and exits ([`rules::unreachable_ends`]).
 //!
 //! A `hello` of another wire version (with the token) is answered with `mismatch`, the names of what it runs: the
 //! holder drains, and while no controller of its own version took over it forgets each terminal once its program
@@ -32,6 +34,8 @@ use super::super::platform::{self, Stream};
 use crate::core::holder::{self as rules, Tail};
 use crate::core::holder_proto::{self as proto, ExitMsg, Frame, Goodbye, Previous, Screen};
 use crate::pty::{self, Exit, Pty, Size, Spawn};
+
+mod reach;
 
 /// Output queued for a controller before the readers wait for it to catch up.
 const OUT_LIMIT: usize = 4 << 20;
@@ -237,6 +241,12 @@ pub fn run(key: &str) -> i32 {
         .name("zk-hold-watch".to_owned())
         .stack_size(THREAD_STACK)
         .spawn(move || watchdog.watch());
+    let reach = Arc::clone(&holder);
+    let run_dir = layout.run;
+    let _ = thread::Builder::new()
+        .name("zk-hold-reach".to_owned())
+        .stack_size(THREAD_STACK)
+        .spawn(move || reach.watch_reach(&run_dir));
     loop {
         match platform::sys_accept(&listener) {
             Ok(stream) => {
@@ -490,6 +500,7 @@ impl Holder {
             eprintln!("zookeepr core holder: controller {generation} left ({:?})", st.previous);
             Self::release_ended(&mut st);
             self.exit_if_done(&st);
+            self.end_if_unreachable(st);
         }
     }
 
@@ -598,7 +609,12 @@ impl Holder {
 
     /// `core stop`: every program is hung up (and killed after the grace), then the holder exits.
     fn shutdown(&self, generation: u64) -> ! {
-        let mut st = self.lock();
+        self.stop(self.lock(), Some(generation))
+    }
+
+    /// Hangs every program up (killed after the grace), waits a moment for them, says `bye` to controller
+    /// `generation` (if it still is the controller) and exits.
+    fn stop(&self, mut st: MutexGuard<'_, State>, generation: Option<u64>) -> ! {
         st.stopping = true;
         for t in st.terms.values().filter(|t| t.exit.is_none()) {
             if let Some(pty) = &t.pty {
@@ -617,7 +633,7 @@ impl Holder {
                 .unwrap_or_else(PoisonError::into_inner)
                 .0;
         }
-        let out = Self::outbox(&st, generation);
+        let out = generation.and_then(|generation| Self::outbox(&st, generation));
         drop(st);
         if let Some(out) = out {
             out.push(proto::frame(proto::BYE, 0, &[]));

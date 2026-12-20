@@ -137,11 +137,16 @@ test-unit crate="":
     if [[ -n ${ZOOKEEPR_NEXTEST_ARCHIVE:-} ]]; then
         # CI (ci/run-archived.sh): the unit and `fast_*` binaries of the build job's archive (built with the `test-hooks`
         # features, a superset of the plain build); nothing is compiled.
+        mark=$(ci/holder-audit.sh mark)
+        trap 'rc=$?; ci/holder-audit.sh check "$mark" || rc=1; exit $rc' EXIT
         cargo nextest run --archive-file "$ZOOKEEPR_NEXTEST_ARCHIVE" --extract-to . --extract-overwrite --workspace-remap . \
             --profile default --no-tests=pass -E "$expr"
     else
         scope=(--workspace)
         if [[ -n '{{ crate }}' ]]; then scope=(-p '{{ crate }}'); fi
+        cargo build --locked -q -p zookeepr-testkit --bin zk-holder-audit
+        mark=$(ZOOKEEPR_TEST_BIN_DIR=${CARGO_TARGET_DIR:-target}/debug ci/holder-audit.sh mark)
+        trap 'rc=$?; ZOOKEEPR_TEST_BIN_DIR=${CARGO_TARGET_DIR:-target}/debug ci/holder-audit.sh check "$mark" || rc=1; exit $rc' EXIT
         cargo nextest run --locked --profile default --no-tests=pass -E "$expr" "${scope[@]}"
     fi
 
@@ -229,10 +234,14 @@ test-int *args:
     export ZOOKEEPR_TEST_SCALE=${ZOOKEEPR_TEST_SCALE:-pr}
     if [[ -n ${ZOOKEEPR_NEXTEST_ARCHIVE:-} ]]; then
         # CI (ci/run-archived.sh): the test binaries and target/e2e/bin/ come from the build job's archive, nothing is built.
+        mark=$(ci/holder-audit.sh mark)
+        trap 'rc=$?; ci/holder-audit.sh check "$mark" || rc=1; exit $rc' EXIT
         cargo nextest run --archive-file "$ZOOKEEPR_NEXTEST_ARCHIVE" --extract-to . --extract-overwrite --workspace-remap . --no-tests=pass -E "$expr" "${extra[@]}"
     else
         just e2e-build
         [[ -z ${CARGO_TARGET_DIR:-} ]] || export ZOOKEEPR_TEST_BIN_DIR=${ZOOKEEPR_TEST_BIN_DIR:-$(realpath "$CARGO_TARGET_DIR")/e2e/bin}
+        mark=$(ci/holder-audit.sh mark)
+        trap 'rc=$?; ci/holder-audit.sh check "$mark" || rc=1; exit $rc' EXIT
         cargo nextest run --locked --workspace --features zookeepr/test-hooks,zookeepr-testkit/test-hooks,zookeepr-app/int-tests \
             --no-tests=pass -E "$expr" "${extra[@]}"
     fi
@@ -283,6 +292,8 @@ e2e *args:
     (($(count "($expr) & !($solo)") == 0)) || batches+=("($expr) & !($solo)")
     (($(count "($expr) & ($solo)") == 0)) || batches+=("($expr) & ($solo)")
     ((${#batches[@]})) || { echo "e2e: no journey matches $expr" >&2; exit 1; }
+    mark=$(ci/holder-audit.sh mark)
+    trap 'rc=$?; ci/holder-audit.sh check "$mark" || rc=1; exit $rc' EXIT
     for ((run = 1; run <= repeat; run++)); do
         for batch in "${batches[@]}"; do
             "${nextest[@]}" --no-tests=fail -E "$batch" "${extra[@]}" \
@@ -327,7 +338,7 @@ e2e-build:
     exe=""
     [[ ${OS:-} == Windows_NT ]] && exe=.exe
     mkdir -p "$out"
-    for bin in zookeepr zk-test-block zk-test-serve zk-emit zk-fake-harness git-shim zookeepr-app; do
+    for bin in zookeepr zk-test-block zk-test-serve zk-emit zk-fake-harness zk-holder-audit git-shim zookeepr-app; do
         cp -f "$tgt/debug/$bin$exe" "$out/$bin$exe.tmp" && mv -f "$out/$bin$exe.tmp" "$out/$bin$exe"
     done
     # Windows: the daemon copies the sidecars the build put beside the binaries (ghostty-vt.dll, conpty\) into its
