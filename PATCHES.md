@@ -196,3 +196,38 @@ The app hits both whenever bold or italic text falls back to another family, for
 **Effect.** `zookeepr-app` asks the mapper how each `Ctrl+Shift+<US digit or punctuation>` arrives (`ui::actions::platform_key_layout`) and matches its keymap on those arrivals. It follows layout switches. Quick launch works from the digit row on US, German and French on both OSes.
 
 **Drop when.** A `gpui_platform_linux` release has a layout-aware keyboard mapper and a `gpui_platform_windows` release maps key equivalents by key position, and D25's exact pin moves to them.
+
+## gpui_platform_linux 0.3.0: clipboard reads honour text > files > image (review council 2026-12-19)
+
+| | |
+|---|---|
+| Upstream | The same crate and checksum as above |
+| Copy / diff | The same copy and diff file: `src/linux/x11/clipboard.rs`, `src/linux/wayland/clipboard.rs`, `src/linux/platform.rs` |
+| Upstream | No released fix. GPUI 0.3.0's X11 reader asks for images before text, and neither Linux reader reads `text/uri-list` from the clipboard |
+
+**Why.** A paste chord pastes the clipboard's text, else its copied files, else its image (DECISIONS "Paste, image paste and drops"). The Linux backends return one entry and decide which: X11 asked for every image format before any text format, so an owner offering both (a browser's copied image with its alt text) pasted the image; and a file manager's copy that offers only `text/uri-list` read as nothing on X11 and Wayland, so copied files never pasted.
+
+**Diff.**
+- `platform.rs`: `clipboard_files` turns a `text/uri-list` into an `ExternalPaths` entry (comments, blank lines and non-file URIs skipped; nothing when no file is left), with a unit test.
+- X11: the `URI_LIST` atom is interned. `read_order` asks for the text formats, then `text/uri-list`, then the images, and `first_offered` picks the first one TARGETS offers (unit-tested against owner-shaped TARGETS). A `text/uri-list` answer becomes the files.
+- Wayland: `read_files` reads `text/uri-list` between text and image, for the clipboard and the primary selection.
+
+**Effect.** On X11 an offer with text pastes the text, a file-only offer pastes the files' quoted paths, and an image-only offer pastes the image, as on Windows and macOS. Wayland pastes file-only offers too.
+
+**Drop when.** A `gpui_platform_linux` release reads clipboard text before images on X11 and reads `text/uri-list` as files on both backends.
+
+## gpui_platform_linux 0.3.0: X11 detectable autorepeat (review council 2026-12-19)
+
+| | |
+|---|---|
+| Upstream | The same crate and checksum as above |
+| Copy / diff | The same copy and diff file: `src/linux/x11/client.rs`, one XKB request at connection setup |
+| Upstream | No released fix. GPUI 0.3.0 never asks for XKB detectable autorepeat |
+
+**Why.** Without detectable autorepeat the X server sends a held key's repeats as release/press pairs, so a release can never mark the end of a press. `Ctrl+C` with a selection copies it and clears the selection; its repeats must stay the copy until the key is released, not reach the program as `^C` (`ui/terminal_view.rs` `copy_key_down`). Wayland and Windows already send repeats as presses alone.
+
+**Diff.** After selecting XKB events, the client sends `XkbPerClientFlags` with `DETECTABLE_AUTO_REPEAT` for the core keyboard. A server that refuses it logs a warning and keeps the old pairs.
+
+**Effect.** A held key on X11 arrives as one press, repeated presses and one release, as on Wayland and Windows. Repeats still type (each is a key down); the terminal's key-release reports (kitty protocol) no longer see a release per repeat.
+
+**Drop when.** A `gpui_platform_linux` release enables detectable autorepeat on X11.

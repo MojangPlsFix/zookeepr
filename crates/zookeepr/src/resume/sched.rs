@@ -1,6 +1,6 @@
 //! When resumes launch (D41, PLAN §Persistence and auto-resume order): every queued shell first, then agents in
 //! queue order with at most `max_parallel_agents` started but not yet released (released by their first output or
-//! [`RELEASE_MS`] after their start), and backoff retries once their delay has passed, back through the same
+//! [`RELEASE_MS`] after their start) and at least [`SPACING_MS`] apart, and backoff retries once their delay has passed, back through the same
 //! queues (a retried agent waits for a slot like any other). An agent resume launch that outlives the early window
 //! ([`retry::EARLY_MS`]) has recovered. Times are ms on the daemon's monotonic clock; each window starts when its
 //! launch actually started.
@@ -14,6 +14,10 @@ use super::retry;
 
 /// An agent that has not printed anything frees its slot this long after its start.
 pub const RELEASE_MS: u64 = 3_000;
+
+/// Two agent launches are at least this far apart, so agents (and their harnesses' session start) never race each
+/// other at the same instant (User decisions 2026-12-19).
+pub const SPACING_MS: u64 = 250;
 
 /// Which queue a terminal waits in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,6 +49,8 @@ pub struct Sched {
     failed: Vec<(TerminalId, u64)>,
     /// The number of the latest launch.
     launches: u64,
+    /// When [`Sched::due`] last handed out an agent.
+    last_agent: Option<u64>,
 }
 
 /// One agent resume launch inside its early window.
@@ -102,10 +108,11 @@ impl Sched {
             }
         }
         let mut out: Vec<TerminalId> = self.shells.drain(..).collect();
-        while self.gated.len() < self.max_agents
+        if self.agent_slot(now)
             && let Some(agent) = self.agents.pop_front()
         {
             self.gated.push((agent.clone(), now));
+            self.last_agent = Some(now);
             out.push(agent);
         }
         self.taken.extend(out.iter().cloned());
@@ -117,10 +124,17 @@ impl Sched {
     pub fn wake(&self) -> Option<u64> {
         let release = (!self.agents.is_empty())
             .then(|| {
-                self.gated
+                let spaced = self.last_agent.map(|at| at.saturating_add(SPACING_MS));
+                let freed = self
+                    .gated
                     .iter()
                     .map(|(_, started)| started.saturating_add(RELEASE_MS))
                     .min()
+                    .filter(|_| self.gated.len() >= self.max_agents);
+                match (freed, spaced) {
+                    (Some(freed), Some(spaced)) => Some(freed.max(spaced)),
+                    (freed, spaced) => freed.or(spaced),
+                }
             })
             .flatten();
         let retry = self.backoff.iter().map(|(_, at, _)| *at);
@@ -131,9 +145,14 @@ impl Sched {
         release.into_iter().chain(retry).chain(settle).min()
     }
 
-    /// Whether launches wait now (queued shells, or agents with a free slot).
-    pub fn ready(&self) -> bool {
-        !self.shells.is_empty() || (!self.agents.is_empty() && self.gated.len() < self.max_agents)
+    /// Whether launches wait now (queued shells, or agents with a free slot), at `now`.
+    pub fn ready(&self, now: u64) -> bool {
+        !self.shells.is_empty() || (!self.agents.is_empty() && self.agent_slot(now))
+    }
+
+    /// Whether an agent may be handed out at `now`: a slot is free and the last one is [`SPACING_MS`] old.
+    fn agent_slot(&self, now: u64) -> bool {
+        self.gated.len() < self.max_agents && self.last_agent.is_none_or(|at| now >= at.saturating_add(SPACING_MS))
     }
 
     /// `id`'s program (from its `lane`) starts at `now`, queued or asked for: it is resuming until
@@ -163,9 +182,9 @@ impl Sched {
         self.starting.retain(|other| other != id);
     }
 
-    /// `id` printed output: its slot is free.
-    pub fn output(&mut self, id: &TerminalId) {
-        drop_id(&mut self.gated, id);
+    /// `id` printed output: its slot is free. Returns whether it held one.
+    pub fn output(&mut self, id: &TerminalId) -> bool {
+        drop_id(&mut self.gated, id).is_some()
     }
 
     /// `id`'s program did not start: its slot is free; one handed out by [`Sched::due`] or being started is still

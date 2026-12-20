@@ -9,6 +9,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Claude Code, Codex, omp and Pi sessions you start by hand in a terminal tab come back in the same conversation
+  after zookeepr's core restarts, updates or the machine reboots. zookeepr adds a small session hook to each
+  harness's own config (Claude Code and Codex `SessionStart` hooks, an omp and Pi extension) the first time its core
+  starts, and says so once; `/clear` and forks are followed. Set `harness_hooks = false` under `[resume]` to remove
+  the hooks. Everything else in those files stays as it was: comments, symlinks, permissions and your own Codex
+  hooks' trust. The agent now starts from the shell's own startup files, and quitting it leaves you in that shell.
+- Image paste works with every paste chord and in every agent (Claude Code, Codex, omp, Pi), also in WSL: the
+  screenshot is saved next to the terminal (on the WSL side for a WSL tab, removed with the tab) and its path pasted,
+  which the agent attaches. "Sending image…" shows when it takes a moment.
+- Files dragged onto a terminal paste their paths, quoted for the shell and translated for WSL (`C:\x` becomes
+  `/mnt/c/x`); copied files paste the same way. A file from another WSL distro is refused with a notice.
+- A middle click pastes (the primary selection on Linux) when the program does not use the mouse.
+- `Ctrl+C` copies the selection when there is one, like Windows Terminal; without a selection it interrupts as
+  before.
+- A multi-line paste into a program without bracketed paste asks before sending ("Paste N lines?").
+
+### Security
+
+- Pasted text can no longer smuggle escape sequences: ESC shows as `␛`, other control characters are dropped, and a
+  copied line with a trailing newline no longer runs by itself.
+
+- Terminals keep running when the core restarts, is upgraded or crashes: a small PTY holder process now runs every
+  terminal's program. A planned restart keeps the exact screen; after a crash the screen is rebuilt from the last
+  1 MiB of output. Terminals are resumed only after a real loss (a reboot, a holder that died). The update banner
+  now reads "Restart core (N terminals keep running)", or "Restart core (ends N terminals)" for a core from before
+  this change, whose restart still ends its terminals.
 - `Ctrl+V` pastes in the terminal, like Windows Terminal (beside `Ctrl+Shift+V` and `Shift+Insert`), in
   bracketed-paste markers when the program asked for them. Programs that need `Ctrl+V` get it back with
   `"edit.paste" = "Ctrl+Shift+V"` (or `"none"`) under `[keys]`. With only an image on the clipboard, `Ctrl+V` goes
@@ -99,6 +125,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- A PTY holder that no core can reach any more, because its runtime dir or the whole `ZOOKEEPR_HOME` was removed,
+  now ends its terminals and exits instead of keeping their programs running forever.
 - On Windows, symbols the terminal font lacks and that default to text presentation, such as the `✔` of Claude
   Code's ticked boxes, are drawn in the program's colour from Segoe UI Symbol, no longer as a small colour emoji.
   Emoji (wide, or asked for with `U+FE0F`) keep their colours.

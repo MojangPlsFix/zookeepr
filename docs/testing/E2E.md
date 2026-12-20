@@ -190,7 +190,7 @@ script = "idle.zkfake"                # log, then block on ctl until EOF or a si
 | `flood <bytes> <seed>` | the deterministic ANSI mix that `zk-emit` produces |
 | `probe` | sends `OSC 7501;?`, blocks for exactly one reply, logs it (AC-AGENT-18) |
 | `session create` / `session require` | creates `<h>/fake/sessions/<id>`, or exits 1 with `no such session` if it is missing (so a wrong `--resume` id fails like the real harness) |
-| `session report [<id>]` | creates the session `<id>` (else this launch's), then writes Claude Code's per-process record `<h>/providers/claude/sessions/<pid>.json` (`pid`, `sessionId`, `procStart`) naming it: a hand-typed claude's session (AC-RESUME-27) |
+| `session hook [<id>] [<source>]` | creates the session `<id>` (else this launch's), then runs the session hook zookeepr installed for this harness the way the harness does: Claude Code's `settings.json` and Codex's `hooks.json` (`$CLAUDE_CONFIG_DIR`/`$CODEX_HOME`, else `<h>/providers/<harness>`; Codex only when `config.toml` trusts it) `SessionStart` handlers whose matcher takes `<source>` (default `startup`), with the hook JSON (`session_id`, `transcript_path` = `<h>/fake/sessions/<id>`, `source`) on stdin; omp and Pi: what the installed extension runs. Each run is logged to `<h>/fake/hooks.jsonl` (AC-RESUME-27) |
 | `wait ctl [label]` | blocks until the test sends `next` on the control channel |
 | `wait input <bytes>` | raw mode; blocks until these bytes arrive on stdin |
 | `wait signal <SIG>` | blocks until the signal arrives (Windows: the console event standing in for it, `INT` = Ctrl+C, `TERM`/`HUP` = console close) |
@@ -370,6 +370,8 @@ Artefacts contain only fixture credentials (the sentinel token). A sentinel foun
 6. **Remove `<h>`**, unless artefacts are being kept.
 
 Cleanup never matches by program name (`pkill zookeepr` is forbidden). It matches only on `<h>`, the instance hash or the test's own process tree, so a developer's real zookeepr is never touched.
+
+**Run-level holder audit.** Suites with their own temp homes (the bridge, attach and serve suites) only remove them: a PTY holder whose run dir is gone ends its programs and exits by itself (AC-CORE-60). `just test-unit`, `just test-int` and `just e2e` end with `ci/holder-audit.sh` (`zk-holder-audit`): a PTY holder started during the run whose test home is gone or whose test root's owner process is dead (a test killed before its `Drop`) gets 3 s to end, then the audit lists it, kills it and fails the run. It attributes a holder by its executable and (Linux) `ZOOKEEPR_HOME` only: under a test root (`target/zk/<8 hex>`, `/tmp/zk/<8 hex>`, `C:\zkt\<8 hex>`), or under the checkout or the temp dir; a live test root of a concurrent run never counts.
 
 ### 2.14 App invariants
 
@@ -567,7 +569,7 @@ Processes: **APP** `zookeepr-app` (AppDriver) · **BR** `zookeepr core connect` 
     - The new core runs from `<core>/<ver>-<hash8>/` (AC-UPG-01).
     - Its `started_ms` is ≥ the old pid's exit (AC-UPG-13).
   - (b) **Busy.** The old core has 2 live terminals.
-    - `restart_if_idle` returns `busy`, the banner reads "Restart core (2 terminals; agents resume)", and pids are unchanged (AC-STATE-12, AC-STATE-23).
+    - `restart_if_idle` returns `busy`, the banner reads "Restart core (2 terminals keep running)", and pids are unchanged (AC-STATE-12, AC-STATE-23).
     - `zookeepr core restart --if-idle` also exits 1 `busy` (AC-UPG-10).
     - Confirming sends `{if_idle:false}`: the old core's terminals are persisted `lost`, then the new core plans them `pending` and resumes them, so they end up running (D41; AC-CLI-41, AC-RESUME-08).
   - (c) **Pending work.** 0 live terminals but a held `worktree.create` (`ZOOKEEPR_TEST_HOLD`), or an agent in `Backoff`: `restart_if_idle` is `busy`. Release the hold and the next check restarts.
@@ -884,7 +886,7 @@ WSL1 is a CI vehicle, not a product platform (D3 supports WSL2): it has no WSL2 
   6. **Projects and git.** Add a project inside the distro and create a worktree: the shim log shows Linux git, never `git.exe` (AC-GIT-05). Selectors resolve only in their own environment (AC-PROJ-31).
   7. **Mixed environments.** One app has a native pwsh tab and a WSL bash tab. Both stay live across `window close`/`open`; the cross-environment parts of E2E-15 rerun here.
   8. **Skills per environment.** The skills page installs into the distro's home for `wsl:` and into the Windows home for `native`. A stopped distro shows its notice and is not booted (AC-SKILL-19, precheck).
-  9. **A newer app and an old core.** With no app attached, the distro's core is replaced by one that reports an older build (`ZOOKEEPR_TEST_BUILD`) and stays idle; the app then starts and selects the distro: the idle old core is replaced silently by the bundled build (`restart_if_idle`) and the new core's build is the app's. With a live terminal in the old core instead, the app keeps it and shows the update banner ("Restart core (N terminals; agents resume)") rather than reusing it silently (AC-WSL-26).
+  9. **A newer app and an old core.** With no app attached, the distro's core is replaced by one that reports an older build (`ZOOKEEPR_TEST_BUILD`) and stays idle; the app then starts and selects the distro: the idle old core is replaced silently by the bundled build (`restart_if_idle`) and the new core's build is the app's. With a live terminal in the old core instead, the app keeps it and shows the update banner ("Restart core (N terminals keep running)") rather than reusing it silently (AC-WSL-26).
 - **ACs:** AC-WSL-01, AC-WSL-04, AC-WSL-21, AC-WSL-26, AC-WSL-31, AC-WSL-33, AC-PROTO-09, AC-ENV-05, AC-ENV-10, AC-ENV-17, AC-PERSIST-22, AC-WSL-51, AC-SHELL-01, AC-SHELL-11, AC-SHELL-18, AC-CORE-25, AC-WSL-13, AC-PTY-13, AC-GIT-05, AC-PROJ-31, AC-SKILL-19, AC-VT-12.
 
 #### E2E-21 · Headless start and keepalive with every WSL window closed
@@ -1255,10 +1257,10 @@ Size cap: 200 MB per job upload. PTY transcripts keep only their last 4 MiB, and
 
 | | Criteria |
 |---|---|
-| Criteria in `docs/acceptance/*.md` whose verify method names `e2e`, `integration`, `windows` or `wsl` | 497 |
+| Criteria in `docs/acceptance/*.md` whose verify method names `e2e`, `integration`, `windows` or `wsl` | 502 |
 | … exercised by at least one E2E journey (§7.2) | 221 |
 | … not in a journey but in a named INT suite INT-01 … INT-07 | 67 |
-| … in neither, assigned below (§7.3) | 209 |
+| … in neither, assigned below (§7.3) | 214 |
 
 UI criteria (`docs/ui/ACCEPTANCE.md`) cited in journeys keep their primary method in the UI suite. The journeys add evidence against real daemons; they do not replace the FakeCore tests.
 
@@ -1308,7 +1310,7 @@ Each of these runs in the test file its criterion names. The suite below owns it
 
 | Assigned to | Criteria |
 |---|---|
-| INT-08 Daemon lifecycle and layout | AC-BUD-01, AC-CORE-05, AC-CORE-07, AC-CORE-18, AC-CORE-19, AC-CORE-21, AC-CORE-26, AC-CORE-27, AC-CORE-28, AC-CORE-37, AC-CORE-47, AC-CORE-48, AC-CORE-49, AC-ENV-07, AC-ENV-08, AC-PROTO-26, AC-PROTO-39, AC-SEC-01, AC-SEC-02 |
+| INT-08 Daemon lifecycle and layout | AC-BUD-01, AC-CORE-05, AC-CORE-07, AC-CORE-18, AC-CORE-19, AC-CORE-21, AC-CORE-26, AC-CORE-27, AC-CORE-28, AC-CORE-37, AC-CORE-47, AC-CORE-48, AC-CORE-49, AC-CORE-55, AC-CORE-56, AC-CORE-57, AC-CORE-58, AC-CORE-60, AC-ENV-07, AC-ENV-08, AC-PROTO-26, AC-PROTO-39, AC-SEC-01, AC-SEC-02 |
 | INT-09 PTY and VT | AC-PTY-04, AC-PTY-05, AC-PTY-07, AC-PTY-08, AC-PTY-10, AC-PTY-11, AC-PTY-12, AC-PTY-14, AC-PTY-16, AC-PTY-17, AC-PTY-18, AC-PTY-19, AC-SEC-10, AC-VT-15, AC-VT-29 |
 | INT-10 Agents and resume | AC-AGENT-15, AC-AGENT-17, AC-AGENT-18, AC-AGENT-21, AC-AGENT-25, AC-AGENT-27, AC-AGENT-29, AC-AGENT-30, AC-AGENT-31, AC-AGENT-32, AC-AGENT-41, AC-AGENT-43, AC-AGENT-44, AC-NOTIF-16, AC-NOTIF-17, AC-RESUME-05, AC-RESUME-14, AC-RESUME-27 |
 | INT-11 CLI contract | AC-CLI-01, AC-CLI-02, AC-CLI-03, AC-CLI-04, AC-CLI-10, AC-CLI-12, AC-CLI-13, AC-CLI-15, AC-CLI-16, AC-CLI-17, AC-CLI-19, AC-CLI-20, AC-CLI-21, AC-CLI-22, AC-CLI-23, AC-CLI-25, AC-CLI-29, AC-CLI-31, AC-CLI-34, AC-CLI-35, AC-CLI-37, AC-CLI-39, AC-CLI-42, AC-SEC-15, AC-SEC-16 |

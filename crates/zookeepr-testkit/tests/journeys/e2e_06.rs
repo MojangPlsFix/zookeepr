@@ -156,7 +156,7 @@ zk_journey! {
         );
 
         j.step(
-            "confirm: the old core commits its terminals lost and stops, the app's build autostarts and the app connects",
+            "confirm: the old core hands its terminals over and stops, the app's build autostarts, adopts them and the app connects",
             &["AC-UPG-11", "AC-UPG-10", "AC-UPG-01"],
             || {
                 app.click(&format!("term.banner.action:{restart_label}"));
@@ -164,16 +164,17 @@ zk_journey! {
                 let state = if connection_banners(&state).is_empty() { state } else { wait_no_connection_banner(&mut app) };
                 reap(child);
                 assert!(!old.is_alive());
-                // The old core committed both records `lost` before it exited (AC-CORE-18). The new core rewrites
-                // workspace.json at once (`pending`, then `running`), so the old core's final write is read from the
-                // log both share: its drain changed both records, and the new core found none left running to
-                // reconcile (which a missing commit would have left for it).
+                // The old core handed both terminals over to their PTY holder and left their records running
+                // (AC-CORE-18, user decision "PTY holder now"); the new core adopted them instead of reconciling them
+                // lost. Both cores write to the same log.
                 let log = inst.core_log();
                 let after = log
-                    .split_once("committed final terminal states kind=Restart terminals=2")
-                    .unwrap_or_else(|| panic!("the old core's final commit: {log}"))
+                    .split_once("handed the terminals over to their holders terminals=2")
+                    .unwrap_or_else(|| panic!("the old core's handover: {log}"))
                     .1;
+                assert!(after.contains("committed final terminal states kind=Restart terminals=0"), "{log}");
                 assert!(!after.contains("reconciled the previous run's terminals"), "{log}");
+                assert_eq!(after.matches("adopted a held terminal").count(), 2, "{log}");
                 let new = inst.daemon();
                 assert_eq!(new.proto, u64::from(PROTO), "the app's protocol");
                 assert_eq!(state["core_pid"], new.pid, "{state:#}");
@@ -186,9 +187,8 @@ zk_journey! {
                     new.build,
                     exe.display()
                 );
-                // D41 (AC-RESUME-08): the restart left the old core's terminals lost, the new core plans them `pending`
-                // and resumes them, so they run again.
-                eventually("the old core's terminals are resumed", PATIENCE, || {
+                // AC-RESUME-08: the restart kept the old core's terminals running in their holder.
+                eventually("the old core's terminals run on", PATIENCE, || {
                     let list = inst.cli().args(["terminal", "list"]).run().assert_ok().clone();
                     terminals.iter().all(|id| {
                         let record = list

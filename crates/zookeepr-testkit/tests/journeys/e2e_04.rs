@@ -37,7 +37,8 @@ zk_journey! {
             &["AC-PERSIST-14", "AC-PROTO-35"],
             || {
                 let id = app.terminal(&[inst.helper("zk-test-block").to_str().unwrap(), &block.arg()], None);
-                before.kill9();
+                // The holder too: the terminal is lost, not kept running.
+                before.kill9_with_holders();
                 // How fast SIGKILL takes effect is the OS's, not under test.
                 before.wait_exit(zookeepr_testkit::PATIENCE);
                 assert_eq!(app.wait_closed(ONE_SECOND), Some(0), "the bridge exits 0 at the daemon's EOF");
@@ -108,7 +109,7 @@ zk_journey! {
             &["AC-STATE-08", "AC-CORE-06"],
             || {
                 spawn_lock.lock().expect("hold spawn.lock");
-                before.kill9();
+                before.kill9_with_holders();
                 before.wait_exit(PATIENCE);
                 let state = app.wait(json!({"path": "$.banners", "contains": "disconnected"}));
                 assert_eq!(state["phase"], "disconnected", "{state:#}");
@@ -207,6 +208,22 @@ fn launches(inst: &zookeepr_testkit::Instance, t: &str) -> Vec<serde_json::Value
         .collect()
 }
 
+/// Waits until every terminal of `shells` and `agents` runs again after a resume, moving the virtual clock on by the
+/// 250 ms agent resumes keep between their launches (`resume::sched::SPACING_MS`, User decisions 2026-12-19).
+fn all_running(inst: &zookeepr_testkit::Instance, shells: &[&String], agents: &[&String]) {
+    for n in 1..agents.len() {
+        wait_for(&format!("{n} agents running"), PATIENCE, || {
+            (agents.iter().filter(|t| listed(inst, t)["running"] == true).count() >= n).then_some(())
+        });
+        inst.clock().advance(Duration::from_millis(250));
+    }
+    for t in shells.iter().chain(agents) {
+        wait_for(&format!("{t} running"), PATIENCE, || {
+            (listed(inst, t)["running"] == true).then_some(())
+        });
+    }
+}
+
 /// `test.release {point}` on the current daemon; whether the point was held.
 fn release(inst: &zookeepr_testkit::Instance, point: &str) -> bool {
     let reply = zookeepr_testkit::wire::RawConn::connect(inst.socket())
@@ -224,10 +241,10 @@ fn strip_status(state: &serde_json::Value, t: &str) -> serde_json::Value {
         .map_or(serde_json::Value::Null, |x| x["status"].clone())
 }
 
-/// `kill -9` of the current daemon, once gone.
+/// `kill -9` of the current daemon and its PTY holder (a loss the terminals do not survive), once gone.
 fn kill9(inst: &zookeepr_testkit::Instance) -> zookeepr_testkit::DaemonHandle {
     let mut daemon = inst.daemon();
-    daemon.kill9();
+    daemon.kill9_with_holders();
     daemon.wait_exit(PATIENCE);
     daemon
 }
@@ -417,9 +434,7 @@ zk_journey! {
             "AC-RESUME-10", "AC-STATE-21", "AC-RESUME-06", "AC-RESUME-07",
         ], || {
             assert!(release(&inst, RESUME_SPAWN), "the resume launches were held");
-            for t in shells.iter().chain(agents.iter()) {
-                wait_for(&format!("{t} running"), PATIENCE, || (listed(&inst, t)["running"] == true).then_some(()));
-            }
+            all_running(&inst, &shells, &agents);
             let resumed = |t: &str| -> Vec<String> {
                 let l = wait_for(&format!("{t}'s resume launch"), PATIENCE, || launches(&inst, t).get(1).cloned());
                 let mut argv = vec![l["name"].as_str().expect("name").to_owned()];
@@ -444,13 +459,14 @@ zk_journey! {
             assert_eq!(listed(&inst, &shell_b)["cwd"], json!(b0), "its last cwd is gone: the start cwd");
             #[cfg(target_os = "linux")]
             {
-                // Shells start before any agent (clock ticks: a tie is allowed).
-                let daemon = inst.daemon();
+                // Shells start before any agent (clock ticks: a tie is allowed). Programs are the PTY holder's
+                // children (PLAN §PTY holder).
+                let holders: Vec<u32> = inst.home().holder_processes().iter().map(|p| p.pid).collect();
                 let agent_pids: Vec<u64> = agents.iter().map(|t| launches(&inst, t)[1]["pid"].as_u64().expect("pid")).collect();
                 let first_agent = agents.iter().map(|t| launches(&inst, t)[1]["start_time"].as_u64().expect("start")).min();
                 let shells_started: Vec<u64> = procs::scan(inst.base(), false)
                     .into_iter()
-                    .filter(|p| p.stat.ppid == daemon.pid && !agent_pids.contains(&u64::from(p.pid)))
+                    .filter(|p| holders.contains(&p.stat.ppid) && !agent_pids.contains(&u64::from(p.pid)))
                     .map(|p| p.stat.start)
                     .collect();
                 assert_eq!(shells_started.len(), shells.len(), "the resumed shells");
@@ -522,9 +538,7 @@ zk_journey! {
             app.click(&format!("term.banner.action:{}", "Resume all"));
             wait_for("safe mode over", PATIENCE, || (cli_ok(&inst, &["status"])["core"]["safe_mode"] == false).then_some(()));
             assert!(release(&inst, RESUME_SPAWN), "the resumes wait at the hold");
-            for t in shells.iter().chain(agents.iter()) {
-                wait_for(&format!("{t} running"), PATIENCE, || (listed(&inst, t)["running"] == true).then_some(()));
-            }
+            all_running(&inst, &shells, &agents);
             wait_no_connection_banner(&mut app);
             let n = launches(&inst, &killed).len();
             let resumed = cli_ok(&inst, &["agent", "resume", &killed]);

@@ -166,6 +166,16 @@ pub fn invocation(harness: &str, argv: &[String]) -> Invocation {
                 inv.mode = Mode::Resume;
                 inv.session = args.next().cloned();
             }
+            // A hand-typed omp or Pi session resumes from its session file (D41): the fake's sessions are
+            // `<h>/fake/sessions/<id>`, so the file's name is the id.
+            ("omp", flag) if flag.starts_with("--resume=") => {
+                inv.mode = Mode::Resume;
+                inv.session = Some(file_session(&flag["--resume=".len()..]));
+            }
+            ("pi", "--session") => {
+                inv.mode = Mode::Resume;
+                inv.session = args.next().map(|value| file_session(value));
+            }
             (_, "--continue" | "-c") => inv.mode = Mode::Continue,
             // Claude takes `--settings <json|file>`: its value is not the prompt.
             ("claude", SETTINGS_FLAG) => {
@@ -177,6 +187,11 @@ pub fn invocation(harness: &str, argv: &[String]) -> Invocation {
     }
     inv.prompt = positional.into_iter().next();
     inv
+}
+
+/// The session a `--resume=`/`--session` value names: a path's last component, else the id itself.
+fn file_session(value: &str) -> String {
+    value.rsplit(['/', '\\']).next().unwrap_or(value).to_owned()
 }
 
 /// One line of `<h>/fake/sessions.jsonl`, the creation order of the fake's sessions.
@@ -262,6 +277,20 @@ mod tests {
         assert_eq!(personality(&s(&["node", "/x/other.js"])), None);
         assert_eq!(personality(&s(&["node"])), None);
         assert_eq!(personality(&[]), None);
+    }
+
+    #[test]
+    fn omp_and_pi_resume_from_a_session_file() {
+        assert_eq!(
+            inv("omp", &["--resume=/h/fake/sessions/U"]),
+            (Mode::Resume, some("U"), None)
+        );
+        assert_eq!(inv("omp", &["--resume=U"]), (Mode::Resume, some("U"), None));
+        assert_eq!(
+            inv("pi", &["--session", r"C:\h\fake\sessions\U"]),
+            (Mode::Resume, some("U"), None)
+        );
+        assert_eq!(inv("pi", &["--session"]), (Mode::Resume, None, None));
     }
 
     #[test]

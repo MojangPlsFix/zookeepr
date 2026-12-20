@@ -1,0 +1,314 @@
+//! The session hooks (D41, User decisions 2026-12-19; like Herdr TUI's `src/integration`): each environment's daemon
+//! keeps, in that environment's harness config dirs, a `SessionStart` hook (Claude Code `settings.json`, Codex
+//! `hooks.json` with its trust in `config.toml`) or an extension (omp, Pi) that runs `zookeepr agent
+//! report-session` from the terminal's own `ZOOKEEPR_BIN_DIR`, so a hand-typed agent's session reaches the daemon
+//! of the terminal it runs in. Installed idempotently: our entry is recognised by its command and replaced only
+//! when it differs; everything else in the file stays as it was. `[resume] harness_hooks = false` removes only our
+//! entries. Pure: [`sys`] reads and writes the files.
+
+pub mod codex;
+pub mod ext;
+pub mod jsonc;
+pub mod sys;
+
+use std::path::{Path, PathBuf};
+
+use serde_json::{Value, json};
+
+use super::harness::Harness;
+use crate::term::spawn::Os;
+use jsonc::{Malformed, Node};
+
+/// The `SessionStart` sources a hook runs for: every way a session begins, so `/clear`, compaction and forks move
+/// the record to the new session (Claude Code and Codex name them alike).
+pub const MATCHER: &str = "^(startup|resume|clear|compact|fork)$";
+/// The hook's timeout, s: the command bounds itself to about one second.
+pub const TIMEOUT_S: u64 = 10;
+/// What our hook commands contain, and no one else's.
+const MARK: &str = "agent report-session";
+
+/// The config dirs the hooks go to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Roots {
+    pub claude: PathBuf,
+    pub codex: PathBuf,
+    /// Whether Codex names its home by the canonical path (it canonicalizes `CODEX_HOME`, never `~/.codex`), which
+    /// its hooks' trust keys carry.
+    pub codex_canonical: bool,
+    /// omp's and Pi's extension dirs; `None` for omp when it shares Pi's (`PI_CODING_AGENT_DIR`): one dir cannot
+    /// tell the two apart.
+    pub omp: Option<PathBuf>,
+    pub pi: PathBuf,
+}
+
+/// Where the hooks of an instance go: an isolated instance (`ZOOKEEPR_HOME` without
+/// `ZOOKEEPR_ALLOW_REAL_HOME=1`, D52) only into its own `<h>/providers/<harness>`; otherwise the harnesses' own
+/// dirs, from the user's login environment (`var`): `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `PI_CODING_AGENT_DIR`
+/// (omp and Pi) and `PI_CONFIG_DIR` (omp's dir name), else their defaults under `home`.
+pub fn roots(isolated: Option<&Path>, home: &Path, var: &dyn Fn(&str) -> Option<String>) -> Roots {
+    if let Some(h) = isolated {
+        let providers = h.join("providers");
+        return Roots {
+            claude: providers.join("claude"),
+            codex: providers.join("codex"),
+            codex_canonical: true,
+            omp: Some(providers.join("omp").join("agent").join("extensions")),
+            pi: providers.join("pi").join("agent").join("extensions"),
+        };
+    }
+    let dir = |name: &str| {
+        var(name)
+            .filter(|v| !v.is_empty())
+            .map(|v| match v.strip_prefix("~/").or(v.strip_prefix(r"~\")) {
+                Some(rest) => home.join(rest),
+                None if v == "~" => home.to_path_buf(),
+                None => PathBuf::from(v),
+            })
+    };
+    let codex_home = dir("CODEX_HOME");
+    let agent = dir("PI_CODING_AGENT_DIR");
+    let pi = agent
+        .clone()
+        .unwrap_or_else(|| home.join(".pi").join("agent"))
+        .join("extensions");
+    let omp_name = var("PI_CONFIG_DIR")
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| ".omp".to_owned());
+    let omp = agent
+        .unwrap_or_else(|| home.join(omp_name).join("agent"))
+        .join("extensions");
+    Roots {
+        claude: dir("CLAUDE_CONFIG_DIR").unwrap_or_else(|| home.join(".claude")),
+        codex: codex_home.clone().unwrap_or_else(|| home.join(".codex")),
+        codex_canonical: codex_home.is_some(),
+        omp: (omp != pi).then_some(omp),
+        pi,
+    }
+}
+
+/// The hook command of `harness` on `os`: the terminal's own `zookeepr` (`ZOOKEEPR_BIN_DIR`), so the hook stays
+/// the same across upgrades and always reaches the daemon of the terminal it runs in; outside a zookeepr terminal
+/// it does nothing and exits 0. Unix: POSIX sh. Windows: PowerShell (Claude Code runs it with `"shell":
+/// "powershell"`; Codex through an encoded `powershell` call any shell runs); `zookeepr.exe` inherits the hook's
+/// stdin as it is, since piping `$input` re-encodes it (a BOM, `?` for non-ASCII under Windows PowerShell).
+pub fn command(harness: Harness, os: Os) -> String {
+    let key = harness.key();
+    match os {
+        Os::Unix => format!("[ -z \"$ZOOKEEPR_BIN_DIR\" ] || \"$ZOOKEEPR_BIN_DIR/zookeepr\" {MARK} {key} || true"),
+        Os::Windows => {
+            let script = format!(
+                "if ($env:ZOOKEEPR_BIN_DIR) {{ & (Join-Path $env:ZOOKEEPR_BIN_DIR 'zookeepr.exe') {MARK} {key} }}"
+            );
+            match harness {
+                Harness::Codex => {
+                    let utf16: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+                    format!(
+                        "powershell -NoProfile -NonInteractive -EncodedCommand {}",
+                        crate::usage::b64::encode(&utf16)
+                    )
+                }
+                _ => script,
+            }
+        }
+    }
+}
+
+/// Whether hook `command` is one of ours (also an encoded Windows one, and one of an earlier version).
+pub fn is_ours(command: &str) -> bool {
+    if command.contains(MARK) && command.contains("zookeepr") {
+        return true;
+    }
+    let Some(encoded) = command.split_once("-EncodedCommand ").map(|(_, e)| e.trim()) else {
+        return false;
+    };
+    let Some(bytes) = crate::usage::b64::decode(encoded) else {
+        return false;
+    };
+    let utf16: Vec<u16> = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| u16::from_le_bytes(*c))
+        .collect();
+    let script = String::from_utf16_lossy(&utf16);
+    script.contains(MARK) && script.contains("zookeepr")
+}
+
+/// The `SessionStart` matcher group of `harness` on `os`.
+pub fn group(harness: Harness, os: Os) -> Value {
+    let mut handler = json!({"type": "command", "command": command(harness, os), "timeout": TIMEOUT_S});
+    if harness == Harness::Claude && os == Os::Windows {
+        handler["shell"] = json!("powershell");
+    }
+    json!({"matcher": MATCHER, "hooks": [handler]})
+}
+
+/// Every handler in a hook file's `hooks.SessionStart`: its (group, handler) indices and whether it is ours.
+fn handlers(root: &Node) -> Vec<((usize, usize), bool)> {
+    let Some(groups) = root.get("hooks").and_then(|h| h.value.get("SessionStart")) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for (g, group) in groups.value.items().iter().enumerate() {
+        let handlers = group.get("hooks").map(|h| h.value.items()).unwrap_or_default();
+        for (h, handler) in handlers.iter().enumerate() {
+            let mine = handler
+                .get("command")
+                .and_then(|c| c.value.as_str())
+                .is_some_and(is_ours);
+            found.push(((g, h), mine));
+        }
+    }
+    found
+}
+
+/// Where our handlers are in a hook file's `hooks.SessionStart`: (group, handler) indices.
+pub fn ours(root: &Node) -> Vec<(usize, usize)> {
+    handlers(root)
+        .into_iter()
+        .filter_map(|(at, mine)| mine.then_some(at))
+        .collect()
+}
+
+/// Where everyone else's handlers are in the `hooks.SessionStart` of hook file `text`, in order; none when it does
+/// not parse. Our edits keep their order, so the n-th one before an edit is the n-th one after it.
+pub fn others(text: &str) -> Vec<(usize, usize)> {
+    jsonc::parse(text)
+        .map(|root| {
+            handlers(&root)
+                .into_iter()
+                .filter_map(|(at, mine)| (!mine).then_some(at))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Whether `text` is empty but for whitespace and comments.
+fn blank(text: &str) -> bool {
+    jsonc::parse(&format!("{text}null")).is_ok_and(|node| matches!(node, Node::Other { .. }))
+}
+
+/// `text` without its first handler of ours, and without the group, `SessionStart` and `hooks` it leaves empty (a
+/// container with a comment of the user's stays).
+fn remove_one(text: &str, root: &Node) -> Option<String> {
+    let (g, h) = *ours(root).first()?;
+    let Node::Object { members, .. } = root else {
+        return None;
+    };
+    let hooks = &root.get("hooks")?.value;
+    let Node::Object { members: events, .. } = hooks else {
+        return None;
+    };
+    let session_start = &hooks.get("SessionStart")?.value;
+    let group = &session_start.items()[g];
+    let handlers = &group.get("hooks")?.value;
+    let event = events.iter().position(|m| m.key == "SessionStart")?;
+    Some(if !jsonc::holds_only(text, handlers, h) {
+        jsonc::remove(text, handlers, h)
+    } else if !jsonc::holds_only(text, session_start, g) {
+        jsonc::remove(text, session_start, g)
+    } else if !jsonc::holds_only(text, hooks, event) {
+        jsonc::remove(text, hooks, event)
+    } else {
+        let at = members.iter().position(|m| m.key == "hooks")?;
+        jsonc::remove(text, root, at)
+    })
+}
+
+/// `text` without any handler of ours.
+fn strip(text: &str) -> Result<String, Malformed> {
+    let mut text = text.to_owned();
+    loop {
+        let root = jsonc::parse(&text)?;
+        match remove_one(&text, &root) {
+            Some(next) => text = next,
+            None => return Ok(text),
+        }
+    }
+}
+
+/// A hook file (`settings.json`, `hooks.json`; `None` when there is none) with our `group` in
+/// `hooks.SessionStart`: `Ok(None)` when it holds exactly that already, else the new text, where a group of ours
+/// alone is replaced in place and anything else of ours gives way to one group at the end. A file that is not an
+/// object (or not JSON with comments) is refused and left alone.
+pub fn install(text: Option<&str>, group: &Value) -> Result<Option<String>, Malformed> {
+    let Some(text) = text.filter(|text| !blank(text)) else {
+        let fresh = json!({"hooks": {"SessionStart": [group]}});
+        return Ok(Some(format!(
+            "{}\n",
+            serde_json::to_string_pretty(&fresh).unwrap_or_default()
+        )));
+    };
+    let root = jsonc::parse(text)?;
+    if !matches!(root, Node::Object { .. }) {
+        return Err(Malformed);
+    }
+    let found = ours(&root);
+    let session_start = root.get("hooks").and_then(|h| h.value.get("SessionStart"));
+    // Our one group is updated where it is: Codex keys its hooks' trust by position.
+    if let ([(g, 0)], Some(session_start)) = (found.as_slice(), session_start)
+        && let current = &session_start.value.items()[*g]
+        && current.get("hooks").is_some_and(|h| h.value.items().len() == 1)
+    {
+        let span = current.span();
+        if serde_json::from_str::<Value>(&text[span.clone()]).is_ok_and(|current| current == *group) {
+            return Ok(None);
+        }
+        let indent = jsonc::indent_at(text, span.start);
+        return Ok(Some(jsonc::replace(text, span, &jsonc::indented(group, indent))));
+    }
+    let text = strip(text)?;
+    let root = jsonc::parse(&text)?;
+    let out = match root.get("hooks").map(|h| &h.value) {
+        Some(hooks @ Node::Object { .. }) => match hooks.get("SessionStart").map(|s| &s.value) {
+            Some(list @ Node::Array { .. }) => jsonc::append(&text, list, None, group),
+            Some(_) => return Err(Malformed),
+            None => jsonc::append(&text, hooks, Some("SessionStart"), &json!([group])),
+        },
+        Some(_) => return Err(Malformed),
+        None => jsonc::append(&text, &root, Some("hooks"), &json!({"SessionStart": [group]})),
+    };
+    Ok(Some(out))
+}
+
+/// A hook file without our handlers: `Ok(None)` when it has none.
+pub fn uninstall(text: &str) -> Result<Option<String>, Malformed> {
+    if blank(text) {
+        return Ok(None);
+    }
+    let stripped = strip(text)?;
+    Ok((stripped != text).then_some(stripped))
+}
+
+/// The name a notice gives `harness`.
+fn display(harness: Harness) -> &'static str {
+    match harness {
+        Harness::Claude => "Claude Code",
+        Harness::Codex => "Codex",
+        Harness::Omp => "omp",
+        Harness::Pi => "Pi",
+    }
+}
+
+/// The one-time notice (title, body) once hooks are in place for `installed` (accepted default copy, User
+/// decisions 2026-12-19); `None` when there are none.
+pub fn notice(installed: &[Harness]) -> Option<(String, String)> {
+    let names: Vec<&str> = installed.iter().map(|h| display(*h)).collect();
+    let list = match names.as_slice() {
+        [] => return None,
+        [one] => (*one).to_owned(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    };
+    Some((
+        "Session hooks added".to_owned(),
+        format!(
+            "zookeepr added a session hook to {list} so agents you start in a terminal come back in the same \
+             conversation after a restart. To remove it, set harness_hooks = false under [resume] in zookeepr's \
+             config.toml."
+        ),
+    ))
+}
+
+#[cfg(test)]
+#[path = "tests.rs"]
+mod tests;

@@ -1,0 +1,168 @@
+//! Terminals a PTY holder keeps across core restarts (PLAN §PTY holder): a starting core adopts the ones whose
+//! record is running, a holder that dies leaves its terminals lost for auto-resume, and a planned restart hands every
+//! screen and pending input over.
+
+use std::ffi::OsString;
+use std::io;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use zookeepr_proto::ids::TerminalId;
+use zookeepr_proto::model::{TermKind, TermState};
+use zookeepr_proto::msg::{Display, Settings, TerminalKind};
+use zookeepr_vt::Hooks;
+
+use super::report::{self, Report};
+use super::{Entry, Info, Session, Sink, Terminals, VtEvent, colors, flush_due, lock, owned, program_name};
+use crate::agent::relaunch_sys;
+use crate::core::holder::{self as rules, Adopt};
+use crate::core::holder_proto::Screen;
+use crate::ipc::holder::link::Held;
+
+/// How long a handover waits for the sessions' queued input to reach the holder.
+const INPUT_DRAIN: Duration = Duration::from_secs(2);
+
+impl Terminals {
+    /// Adopts `held` at the daemon start when its record is running (it shows again with the program it runs, its
+    /// screen rebuilt as [`Held::replay`] says; `safe_mode` replays no tail); otherwise it is killed and released.
+    /// A resume launch it came from has recovered ([`rules::settle_adopted`]); a holder that died before the
+    /// adoption leaves it lost.
+    pub fn adopt(&self, held: Held, settings: &Settings, display: Option<&Display>, safe_mode: bool) {
+        let rec = held.name.parse::<TerminalId>().ok().and_then(|id| self.persisted(&id));
+        let Some(mut rec) = rec.filter(|rec| rules::adopt(Some(&rec.state)) == Adopt::Adopt) else {
+            tracing::info!(terminal = %held.name, "held terminal has no running record; ending it");
+            held.discard();
+            return;
+        };
+        let id = rec.id.clone();
+        if rules::settle_adopted(&mut rec)
+            && let Err(err) = self.records.update(&id, &mut |stored| {
+                rules::settle_adopted(stored);
+            })
+        {
+            tracing::warn!(terminal = %id, error = %err.message, "cannot record an adopted terminal's settled resume");
+        }
+        let (program, harness) = match &rec.kind {
+            TermKind::Agent { harness, .. } => (harness.clone(), Some(harness.clone())),
+            _ => {
+                let argv: Vec<OsString> = rec.argv.iter().map(OsString::from).collect();
+                (
+                    program_name(&argv),
+                    rec.typed_agent.as_ref().map(|typed| typed.harness.clone()),
+                )
+            }
+        };
+        let info = Arc::new(Mutex::new(Info {
+            user_title: rec.title_user.clone(),
+            vt_title: String::new(),
+            program,
+            cwd: rec.last_cwd.as_ref().unwrap_or(&rec.start_cwd).0.clone(),
+            worktree: rec.worktree.0.clone(),
+            kind: match rec.kind {
+                TermKind::Shell => TerminalKind::Shell,
+                TermKind::Agent { .. } | TermKind::Command { .. } => TerminalKind::Command,
+            },
+            harness,
+            exit: None,
+            state: None,
+            removed: false,
+            flush: None,
+            status: rec.status.clone(),
+            attention_ms: None,
+            last_active_ms: self.host.wall_ms(),
+            typed: rec.typed_agent.clone(),
+        }));
+        let key = {
+            let mut inner = self.lock();
+            inner.last_key += 1;
+            inner.last_key
+        };
+        let sink = Arc::new(Report {
+            key,
+            info: Arc::clone(&info),
+            host: Arc::clone(&self.host),
+            records: Arc::clone(&self.records),
+            running: Arc::clone(&self.running),
+            facts: self.facts.clone(),
+            watch: self.watch.get().cloned(),
+        });
+        self.running.fetch_add(1, Ordering::AcqRel);
+        let quiet = Arc::new(AtomicBool::new(false));
+        let hooks = Hooks::new().on_program_status({
+            let (sink, id, quiet) = (Arc::clone(&sink), id.clone(), Arc::clone(&quiet));
+            move |status| {
+                if !quiet.load(Ordering::Acquire) {
+                    sink.event(&id, VtEvent::Status(owned(status)));
+                }
+            }
+        });
+        let as_sink = Arc::clone(&sink) as Arc<dyn Sink>;
+        let session = match Session::adopt(id.clone(), held, settings.scrollback, hooks, as_sink, quiet, safe_mode) {
+            Ok(session) => session,
+            Err(err) => {
+                self.running.fetch_sub(1, Ordering::AcqRel);
+                tracing::error!(terminal = %id, %err, "cannot adopt a held terminal");
+                if err.kind() == io::ErrorKind::NotConnected {
+                    // Its holder died first: lost, so the start's auto-resume plans it.
+                    self.mark_lost(&[id.as_str().to_owned()]);
+                }
+                return;
+            }
+        };
+        self.host.set_live(self.running.load(Ordering::Acquire));
+        if let Some(display) = display
+            && let Err(err) = session.vt().set_colors(&colors(display))
+        {
+            tracing::warn!(terminal = %id, %err, "cannot apply the display colours");
+        }
+        tracing::info!(terminal = %id, pid = session.pid(), "adopted a held terminal");
+        let entry = Arc::new(Entry { key, id, session, info });
+        self.insert(Arc::clone(&entry));
+        report::publish(&*self.host, &entry.id, &lock(&entry.info), &self.facts);
+        flush_due(&entry, Some(Instant::now()));
+    }
+
+    /// Terminals `names` were lost with their PTY holder: their running records become `lost` (durably) before
+    /// their sessions end, so the end keeps that state and auto-resume plans them.
+    pub fn mark_lost(&self, names: &[String]) {
+        for name in names {
+            let Ok(id) = name.parse::<TerminalId>() else { continue };
+            let marked = self.records.update(&id, &mut |rec| {
+                if rec.state == TermState::Running {
+                    rec.state = TermState::Lost;
+                }
+            });
+            if let Err(err) = marked {
+                tracing::error!(terminal = %id, error = %err.message, "cannot record a terminal lost with its holder");
+            }
+        }
+    }
+
+    /// At the start, once the held terminals were adopted and before anything resumes: removes the launch files no
+    /// live terminal needs. An adopted shell whose rc file had not run its `__resume` yet keeps its own.
+    pub fn sweep_launches(&self) {
+        if let Some(resume) = &self.facts.resume {
+            let live: Vec<TerminalId> = self.lock().entries.iter().map(|entry| entry.id.clone()).collect();
+            relaunch_sys::sweep(&resume.dir, &|terminal| live.iter().any(|id| id.as_str() == terminal));
+        }
+    }
+
+    /// A planned restart's handover: every session's queued input and replies reach the holder first.
+    pub fn drain_input(&self) {
+        let deadline = Instant::now() + INPUT_DRAIN;
+        let entries = self.lock().entries.clone();
+        for entry in entries {
+            if !entry.session.input_drained(deadline) {
+                tracing::warn!(terminal = %entry.id, "input still queued at the handover");
+            }
+        }
+    }
+
+    /// The exact screen of live terminal `name` for the handover.
+    pub fn handover_screen(&self, name: &str) -> Option<Screen> {
+        let id = name.parse::<TerminalId>().ok()?;
+        let entry = self.find(&id).ok()?;
+        entry.session.handover_screen()
+    }
+}

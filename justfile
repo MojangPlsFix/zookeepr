@@ -137,11 +137,16 @@ test-unit crate="":
     if [[ -n ${ZOOKEEPR_NEXTEST_ARCHIVE:-} ]]; then
         # CI (ci/run-archived.sh): the unit and `fast_*` binaries of the build job's archive (built with the `test-hooks`
         # features, a superset of the plain build); nothing is compiled.
+        mark=$(ci/holder-audit.sh mark)
+        trap 'rc=$?; ci/holder-audit.sh check "$mark" || rc=1; exit $rc' EXIT
         cargo nextest run --archive-file "$ZOOKEEPR_NEXTEST_ARCHIVE" --extract-to . --extract-overwrite --workspace-remap . \
             --profile default --no-tests=pass -E "$expr"
     else
         scope=(--workspace)
         if [[ -n '{{ crate }}' ]]; then scope=(-p '{{ crate }}'); fi
+        cargo build --locked -q -p zookeepr-testkit --bin zk-holder-audit
+        mark=$(ZOOKEEPR_TEST_BIN_DIR=${CARGO_TARGET_DIR:-target}/debug ci/holder-audit.sh mark)
+        trap 'rc=$?; ZOOKEEPR_TEST_BIN_DIR=${CARGO_TARGET_DIR:-target}/debug ci/holder-audit.sh check "$mark" || rc=1; exit $rc' EXIT
         cargo nextest run --locked --profile default --no-tests=pass -E "$expr" "${scope[@]}"
     fi
 
@@ -183,7 +188,7 @@ test-int *args:
         [INT-05]='persist_faults|persistence|fast_store'
         [INT-06]='fast_git_porcelain|git_status|worktree_create|worktree_remove'
         [INT-07]='shell_integration|terminal_env'
-        [INT-08]='daemon_lifecycle|lifecycle_daemon|autostart|launch|launch_systemd|serve_lock|detach_linux|bootstrap|upgrade|isolation|int_isolation|protocol|app_routing|layout_fs|security_socket|idle_timers'
+        [INT-08]='daemon_lifecycle|lifecycle_daemon|pty_holder|autostart|launch|launch_systemd|serve_lock|detach_linux|bootstrap|upgrade|isolation|int_isolation|protocol|app_routing|layout_fs|security_socket|idle_timers'
         [INT-09]='pty_unix|probe_replies|vt_events|attach_e2e|pty_probe|term_session|term_events'
         [INT-10]='agent_launch|fast_status_replay|agent_status_e2e|codex_session|resume_e2e|resume_typed|notify_timeline'
         [INT-11]='cli_contract|cli_terminal|cli_agent|cli_skill|cli_status|security_socket'
@@ -192,7 +197,7 @@ test-int *args:
         [INT-14]='usage_reporter|usage_http|security_network|usage_e2e'
         [INT-15]='tray_lifecycle|notify_dbus|single_instance|autostart|autostart_windows|smoke_identity|env_snapshot|unc_routing'
         [INT-16]='pty_conpty|windows_security|uds_windows|git_windows|layout_fs|smoke|worktree_matrix'
-        [core]='lifecycle_daemon|daemon_lifecycle|autostart|launch|launch_systemd|serve_lock|bridge|bridge_eof|detach_linux|bootstrap|upgrade|isolation|int_isolation|protocol|app_routing|idle_timers|persistence|persist_faults'
+        [core]='lifecycle_daemon|daemon_lifecycle|pty_holder|autostart|launch|launch_systemd|serve_lock|bridge|bridge_eof|detach_linux|bootstrap|upgrade|isolation|int_isolation|protocol|app_routing|idle_timers|persistence|persist_faults'
         [pty]='pty_unix|term_session|term_events|attach_e2e|attach_repaint|resize_owner|shell_integration|probe_replies|vt_events|pty_probe|input_admission|input_queue|backpressure'
         [cli]='cli_contract|cli_terminal|cli_agent|cli_skill|cli_status|concurrent_cli|security_socket'
         [git]='projects_folder|projects_git|project_metadata|project_order|git_status|git_refresh_e2e|no_fs_watchers|worktree_create|worktree_remove|worktree_cli_e2e|worktree_agent|repo_inertness|worktree_matrix'
@@ -229,10 +234,14 @@ test-int *args:
     export ZOOKEEPR_TEST_SCALE=${ZOOKEEPR_TEST_SCALE:-pr}
     if [[ -n ${ZOOKEEPR_NEXTEST_ARCHIVE:-} ]]; then
         # CI (ci/run-archived.sh): the test binaries and target/e2e/bin/ come from the build job's archive, nothing is built.
+        mark=$(ci/holder-audit.sh mark)
+        trap 'rc=$?; ci/holder-audit.sh check "$mark" || rc=1; exit $rc' EXIT
         cargo nextest run --archive-file "$ZOOKEEPR_NEXTEST_ARCHIVE" --extract-to . --extract-overwrite --workspace-remap . --no-tests=pass -E "$expr" "${extra[@]}"
     else
         just e2e-build
         [[ -z ${CARGO_TARGET_DIR:-} ]] || export ZOOKEEPR_TEST_BIN_DIR=${ZOOKEEPR_TEST_BIN_DIR:-$(realpath "$CARGO_TARGET_DIR")/e2e/bin}
+        mark=$(ci/holder-audit.sh mark)
+        trap 'rc=$?; ci/holder-audit.sh check "$mark" || rc=1; exit $rc' EXIT
         cargo nextest run --locked --workspace --features zookeepr/test-hooks,zookeepr-testkit/test-hooks,zookeepr-app/int-tests \
             --no-tests=pass -E "$expr" "${extra[@]}"
     fi
@@ -283,6 +292,8 @@ e2e *args:
     (($(count "($expr) & !($solo)") == 0)) || batches+=("($expr) & !($solo)")
     (($(count "($expr) & ($solo)") == 0)) || batches+=("($expr) & ($solo)")
     ((${#batches[@]})) || { echo "e2e: no journey matches $expr" >&2; exit 1; }
+    mark=$(ci/holder-audit.sh mark)
+    trap 'rc=$?; ci/holder-audit.sh check "$mark" || rc=1; exit $rc' EXIT
     for ((run = 1; run <= repeat; run++)); do
         for batch in "${batches[@]}"; do
             "${nextest[@]}" --no-tests=fail -E "$batch" "${extra[@]}" \
@@ -327,7 +338,7 @@ e2e-build:
     exe=""
     [[ ${OS:-} == Windows_NT ]] && exe=.exe
     mkdir -p "$out"
-    for bin in zookeepr zk-test-block zk-test-serve zk-emit zk-fake-harness git-shim zookeepr-app; do
+    for bin in zookeepr zk-test-block zk-test-serve zk-emit zk-fake-harness zk-holder-audit git-shim zookeepr-app; do
         cp -f "$tgt/debug/$bin$exe" "$out/$bin$exe.tmp" && mv -f "$out/$bin$exe.tmp" "$out/$bin$exe"
     done
     # Windows: the daemon copies the sidecars the build put beside the binaries (ghostty-vt.dll, conpty\) into its

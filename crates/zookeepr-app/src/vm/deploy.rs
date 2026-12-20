@@ -90,14 +90,20 @@ pub fn binary(root: &str, key: &str) -> String {
     format!("{}/core/{key}/zookeepr", root.trim_end_matches('/'))
 }
 
+/// The app's `ZOOKEEPR_ALLOW_*` flags an isolated WSL instance inherits (D52): set to `1` in the app, they are set
+/// in the distro too (`ci/win.sh launch` runs the dev app as the user's real test install).
+pub const FORWARDED_FLAGS: [&str; 2] = ["ZOOKEEPR_ALLOW_REAL_HOME", "ZOOKEEPR_ALLOW_NETWORK"];
+
 /// What follows `wsl.exe -d <distro> --exec` for the bridge: `<root>/core/<key>/zookeepr core connect`, prefixed
 /// with `env ZOOKEEPR_HOME=<root>` for an isolated instance (D52), so deploy, bridge and (through the daemon) the
-/// keeper agree on one instance root.
-pub fn bridge_args(root: &str, key: &str, isolated: bool) -> Vec<String> {
+/// keeper agree on one instance root, and with `<flag>=1` for each of `flags` (the [`FORWARDED_FLAGS`] the app
+/// has on).
+pub fn bridge_args(root: &str, key: &str, isolated: bool, flags: &[&str]) -> Vec<String> {
     let mut args = Vec::new();
     if isolated {
         args.push("env".to_owned());
         args.push(format!("ZOOKEEPR_HOME={}", root.trim_end_matches('/')));
+        args.extend(flags.iter().map(|flag| format!("{flag}=1")));
     }
     args.extend([binary(root, key), "core".to_owned(), "connect".to_owned()]);
     args
@@ -250,7 +256,12 @@ mod tests {
     #[test]
     fn bridge_execs_the_versioned_binary_with_the_isolated_home() {
         assert_eq!(
-            bridge_args("/home/u/.local/share/zookeepr", "0.1.0-af6482d3", false),
+            bridge_args(
+                "/home/u/.local/share/zookeepr",
+                "0.1.0-af6482d3",
+                false,
+                &FORWARDED_FLAGS
+            ),
             [
                 "/home/u/.local/share/zookeepr/core/0.1.0-af6482d3/zookeepr",
                 "core",
@@ -258,11 +269,23 @@ mod tests {
             ]
         );
         assert_eq!(
-            bridge_args("/home/u/.zookeepr-home/1ff21a4b/", "0.1.0-af6482d3", true),
+            bridge_args("/home/u/.zookeepr-home/1ff21a4b/", "0.1.0-af6482d3", true, &[]),
             [
                 "env",
                 "ZOOKEEPR_HOME=/home/u/.zookeepr-home/1ff21a4b",
                 "/home/u/.zookeepr-home/1ff21a4b/core/0.1.0-af6482d3/zookeepr",
+                "core",
+                "connect"
+            ]
+        );
+        // The dev launcher's real test install: the isolated instance may use the real home (and network).
+        assert_eq!(
+            bridge_args("/h/i", "k", true, &FORWARDED_FLAGS[..1]),
+            [
+                "env",
+                "ZOOKEEPR_HOME=/h/i",
+                "ZOOKEEPR_ALLOW_REAL_HOME=1",
+                "/h/i/core/k/zookeepr",
                 "core",
                 "connect"
             ]

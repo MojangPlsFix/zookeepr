@@ -26,6 +26,7 @@ use zookeepr_proto::msg::{
 };
 use zookeepr_proto::notify::{Attention, Notify};
 use zookeepr_proto::skill::{SKILL_INSTALL, SKILL_REMOVE, SKILL_STATUS, SkillParams, SkillStatus, SkillTarget};
+use zookeepr_proto::terminal::TERMINAL_PUT_FILE;
 use zookeepr_proto::usage::USAGE_REFRESH;
 use zookeepr_proto::worktree::{Branches, WorktreeRemoved};
 
@@ -152,6 +153,10 @@ enum Pending {
     Skill(SkillCall),
     /// `usage.refresh {}` (a long operation), answered as [`Update::Usage`].
     UsageRefresh,
+    /// `terminal.put_file` of an image pasted into `terminal`, answered as [`Update::FilePut`].
+    PutFile {
+        terminal: String,
+    },
     /// The result is not used; an error is reported.
     Fire,
 }
@@ -293,6 +298,12 @@ pub enum Update {
     Skill {
         call: SkillCall,
         result: Result<SkillStatus, String>,
+    },
+    /// The image pasted into `terminal` was written on its machine (the path), or not (why); also when the link
+    /// ended before the answer.
+    FilePut {
+        terminal: String,
+        result: Result<String, String>,
     },
     /// A request failed; shown in the log only.
     Failed(String),
@@ -630,6 +641,23 @@ impl EnvConn {
             SkillCall::Remove(target) => (SKILL_REMOVE, skill_params(target)),
         };
         self.live_request(method, params, Pending::Skill(call))
+    }
+
+    /// Whether the core takes `terminal.put_file` (`welcome.features`): only then is a clipboard image put there.
+    pub fn takes_files(&self) -> bool {
+        self.welcome
+            .as_ref()
+            .is_some_and(|w| w.features.iter().any(|f| f == TERMINAL_PUT_FILE))
+    }
+
+    /// `terminal.put_file {id, name, data}` of an image pasted into `terminal` (`data` already base64); the answer
+    /// comes as [`Update::FilePut`]. False (nothing sent) without a live connection.
+    pub fn put_file(&mut self, terminal: &str, name: &str, data: String) -> bool {
+        let params = json!({ "id": terminal, "name": name, "data": data });
+        let pending = Pending::PutFile {
+            terminal: terminal.to_owned(),
+        };
+        self.live_request(TERMINAL_PUT_FILE, params, pending)
     }
 
     /// `usage.refresh {}` (↻, palette `Reload usage`): every provider; false without a live connection.

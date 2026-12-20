@@ -146,6 +146,32 @@ impl Home {
         serde_json::from_str::<Value>(&text).unwrap()["pid"].as_u64().unwrap()
     }
 
+    /// SIGKILLs every PTY holder of this home (`core holder` from its versioned copy): its terminals die with it,
+    /// as in a reboot.
+    pub fn kill_holders(&self) {
+        for pid in self.holders() {
+            let _ = std::process::Command::new("kill")
+                .args(["-9", &pid.to_string()])
+                .status();
+        }
+    }
+
+    /// The pids of this home's PTY holders.
+    pub fn holders(&self) -> Vec<u32> {
+        fs::read_dir("/proc")
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| {
+                let pid = entry.file_name().to_string_lossy().parse::<u32>().ok()?;
+                let exe = fs::read_link(entry.path().join("exe")).ok()?;
+                let cmdline = fs::read(entry.path().join("cmdline")).ok()?;
+                let holder = cmdline.windows(13).any(|w| w == b"\0core\0holder\0");
+                (exe.starts_with(&self.layout.core) && holder).then_some(pid)
+            })
+            .collect()
+    }
+
     /// Waits until no daemon holds `core.lock`.
     pub fn wait_gone(&self) {
         let start = Instant::now();
@@ -171,7 +197,8 @@ impl Home {
 
 impl Drop for Home {
     fn drop(&mut self) {
-        if self.daemon_running() {
+        // A PTY holder outlives a killed core: `core stop` starts a core that adopts and stops its terminals.
+        if self.daemon_running() || !self.holders().is_empty() {
             let _ = self.command(&["core", "stop"]).output();
             let start = Instant::now();
             while self.daemon_running() && start.elapsed() < DEADLINE {

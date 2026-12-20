@@ -53,9 +53,7 @@ impl EntityInputHandler for TerminalView {
             }
             return;
         }
-        if let Some(text) = super::clipboard_text(&item) {
-            self.paste_text(text, false, cx);
-        }
+        self.paste_item(&item, cx);
     }
 
     /// An IME commit (or a key's text the key handler left to the platform): typed into the program.

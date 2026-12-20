@@ -16,24 +16,22 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Instant;
 
 use zookeepr_proto::error::{ErrorBody, ErrorCode};
-use zookeepr_proto::frame::{Frame, Kind, Payload};
-use zookeepr_proto::handshake::Role;
 use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::{AgentStatus, Creator, EnvPath, StatusView, TermKind, TermState, TerminalRec, TypedAgent};
 use zookeepr_proto::msg::{
-    AttachResult, Display, EventBody, RecordKind, Settings, TerminalAttach, TerminalInfo, TerminalKind, TerminalNew,
-    TerminalRead, TerminalText,
+    Display, EventBody, RecordKind, Settings, TerminalInfo, TerminalKind, TerminalNew, TerminalRead, TerminalText,
 };
 use zookeepr_vt::{Colors, Hooks, ProgramStatus, Rgb};
 
-use super::attach::{Key, Outlet};
+use super::attach::Key;
 use super::session::{Session, Sink, VtEvent};
 use super::spawn::{self, EnvFacts, Lookup, Os, Program, ShellFacts};
-use super::{Facts, Host, Records, Watch, owner};
+use super::{Facts, Host, Records, Watch};
 use crate::agent::harness::Harness;
 use crate::core::dispatch::TerminalUpdate;
 use crate::core::settings;
 use crate::env::shell_integration;
+use crate::ipc::holder::link::Holders;
 use crate::model::random_ids;
 use crate::pty::{Exit, Size, Spawn};
 use crate::status::{self, Event};
@@ -53,6 +51,9 @@ pub struct Terminals {
     scripts: OnceLock<Option<PathBuf>>,
     /// The auto-resume engine, told about output, exits and user ends (set once, before any terminal starts).
     watch: OnceLock<Arc<dyn Watch>>,
+    /// The PTY holders programs run in (`core serve`; set once, before any terminal starts); without them programs
+    /// run on the daemon's own PTYs.
+    holders: OnceLock<Arc<Holders>>,
     /// Held from a start's record write until its entry is in place, and by every end (kill, close, discard,
     /// hang-up): an end sees either the record before the start (and the start then refuses) or the started entry.
     /// `true` once the drain closed starts ([`Terminals::close_starts`]).
@@ -121,10 +122,6 @@ struct Info {
     last_active_ms: u64,
     /// A shell tab's hand-typed agent as its record holds it (D41).
     typed: Option<TypedAgent>,
-    /// The resume line a resumed shell types for its hand-typed agent, until it is typed.
-    run: Option<Vec<u8>>,
-    /// Whether [`Info::run`] may be typed: the shell showed its first prompt, or sends no prompt marks.
-    run_ready: bool,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -149,8 +146,14 @@ impl Terminals {
             running: Arc::new(AtomicU32::new(0)),
             scripts: OnceLock::new(),
             watch: OnceLock::new(),
+            holders: OnceLock::new(),
             lifecycle: Mutex::default(),
         }
+    }
+
+    /// Runs every program from now on in a PTY holder of `holders`; only the first call counts.
+    pub fn set_holders(&self, holders: Arc<Holders>) {
+        let _ = self.holders.set(holders);
     }
 
     /// The drain: no program starts from now on (`busy`). Returns once a start under way has its entry in place,
@@ -307,9 +310,17 @@ impl Terminals {
         } else {
             None
         };
+        let plain_env = matches!(origin, Origin::Resume { run: Some(_), .. }).then(|| env.clone());
         let mut launch = spawn::launch_integrated(program, &shell, &Files, shell_dir, &mut env)
             .map_err(|err| spawn_failed(err.to_string()))?;
-        let typed = typed::start(&origin, agent.as_ref(), program, &launch.argv, shell_dir.is_some());
+        let integrated = shell_dir.is_some();
+        let shell = typed::Shell {
+            launch: &mut launch,
+            plain_env,
+            env: &mut env,
+            integrated,
+        };
+        let typed = typed::start(&self.facts, &origin, agent.as_ref(), program, shell, (&id, &cwd));
         let codex = codex::arm(agent.as_ref(), &mut env);
         let command = launch.argv.first().cloned().unwrap_or_default();
         let resolved = spawn::resolve(Os::HOST, &command, &env, &crate::pty::executable)
@@ -381,6 +392,7 @@ impl Terminals {
                     stored.pid_start = None;
                     stored.retry.clone_from(&rec.retry);
                     stored.session_ambiguous = rec.session_ambiguous;
+                    stored.typed_agent.clone_from(&rec.typed_agent);
                 })?;
                 if before.is_none() {
                     return Err(ErrorBody::new(
@@ -413,8 +425,6 @@ impl Terminals {
             attention_ms: None,
             last_active_ms: self.host.wall_ms(),
             typed: typed.typed,
-            run: typed.run,
-            run_ready: typed.run_ready,
         }));
         let key = {
             let mut inner = self.lock();
@@ -429,7 +439,6 @@ impl Terminals {
             running: Arc::clone(&self.running),
             facts: self.facts.clone(),
             watch: self.watch.get().cloned(),
-            handle: OnceLock::new(),
         });
         // Counted before the spawn: a program that exits at once is uncounted by its sink.
         self.running.fetch_add(1, Ordering::AcqRel);
@@ -441,7 +450,12 @@ impl Terminals {
             Some(watch) => watch.hooks(hooks, Arc::clone(&sink), id.clone()),
             None => hooks,
         };
-        let session = Session::spawn(id.clone(), &spec, settings.scrollback, hooks, Arc::clone(&sink) as Arc<dyn Sink>).map_err(|err| {
+        let as_sink = Arc::clone(&sink) as Arc<dyn Sink>;
+        let session = match self.holders.get() {
+            Some(holders) => Session::spawn_held(id.clone(), &spec, settings.scrollback, hooks, as_sink, holders),
+            None => Session::spawn(id.clone(), &spec, settings.scrollback, hooks, as_sink),
+        };
+        let session = session.map_err(|err| {
             self.running.fetch_sub(1, Ordering::AcqRel);
             let undone = match &before {
                 None => self.records.remove(&id),
@@ -459,7 +473,6 @@ impl Terminals {
         if let Some(watch) = &codex {
             watch.started(session.pid());
         }
-        sink.attached(session.handle());
         self.host.set_live(self.running.load(Ordering::Acquire));
         if let Some(note) = note {
             session.vt().write(note.as_bytes());
@@ -625,90 +638,6 @@ impl Terminals {
         }
     }
 
-    /// `terminal.attach` from connection `conn`: `reply` gets the new stream id first, then the stream's frames
-    /// follow it. Only an app's `owner:true` sets the size.
-    pub fn attach(
-        &self,
-        conn: u64,
-        role: Option<Role>,
-        outlet: Arc<dyn Outlet>,
-        params: &TerminalAttach,
-        cell: (u32, u32),
-        reply: impl FnOnce(AttachResult) -> bool,
-    ) -> Result<(), ErrorBody> {
-        let entry = self.find(&params.id)?;
-        let key = {
-            let mut inner = self.lock();
-            let last = inner.last_stream.entry(conn).or_insert(0);
-            let stream = last
-                .checked_add(1)
-                .ok_or_else(|| ErrorBody::new(ErrorCode::Internal, "this connection used every stream id"))?;
-            *last = stream;
-            let key = Key { conn, stream };
-            inner.streams.insert(key, Arc::clone(&entry));
-            key
-        };
-        if reply(AttachResult { stream: key.stream }) {
-            let size = Size {
-                cols: params.cols,
-                rows: params.rows,
-            };
-            entry
-                .session
-                .attach(key, outlet, owner::is_owner(role, params.owner), size, cell);
-        }
-        Ok(())
-    }
-
-    /// A stream frame from connection `conn`. Frames on a stream that is not (or no longer) attached are dropped.
-    pub fn frame(&self, conn: u64, frame: Frame, cell: (u32, u32)) {
-        let key = Key {
-            conn,
-            stream: frame.stream(),
-        };
-        let Some(entry) = self.lock().streams.get(&key).cloned() else {
-            return;
-        };
-        let session = &entry.session;
-        if frame.kind() == Kind::Data {
-            if session.attached(key).is_some() {
-                // A refusal is reported by the session as `input_rejected`.
-                let _ = session.input(key.stream, frame.into_payload());
-            }
-            return;
-        }
-        match frame.parse_payload() {
-            Ok(Payload::Credit(n)) => session.credit(key, n),
-            Ok(Payload::Resize(size)) => {
-                session.resize(key, size, cell);
-            }
-            Ok(Payload::Focus(focused)) if session.attached(key).is_some() => session.focus(focused),
-            Ok(Payload::Close(_)) => {
-                session.detach(key);
-                self.lock().streams.remove(&key);
-            }
-            _ => {}
-        }
-    }
-
-    /// Connection `conn` is gone: its streams end.
-    pub fn disconnect(&self, conn: u64) {
-        let mut ended: Vec<Arc<Entry>> = Vec::new();
-        {
-            let mut inner = self.lock();
-            inner.last_stream.remove(&conn);
-            inner.streams.retain(|key, entry| {
-                if key.conn == conn && !ended.iter().any(|seen| Arc::ptr_eq(seen, entry)) {
-                    ended.push(Arc::clone(entry));
-                }
-                key.conn != conn
-            });
-        }
-        for entry in ended {
-            entry.session.detach_conn(conn);
-        }
-    }
-
     /// The timer reached the coalescing deadline terminal `key` asked for: its reports due then go out.
     pub fn flush(&self, key: u64) {
         let entry = self.lock().entries.iter().find(|entry| entry.key == key).cloned();
@@ -829,9 +758,20 @@ mod send;
 mod agent;
 pub use agent::AgentState;
 
+#[path = "registry_files.rs"]
+mod files_put;
+
 /// `terminal.kill`, `terminal.close`, discards and the hang-up.
 #[path = "registry_end.rs"]
 mod end;
+
+/// `terminal.attach` and the stream frames.
+#[path = "registry_attach.rs"]
+mod attach_ops;
+
+/// Terminals a PTY holder kept across a core restart: adoption, holder loss, handover.
+#[path = "registry_held.rs"]
+mod held;
 
 #[cfg(test)]
 #[path = "registry_tests.rs"]

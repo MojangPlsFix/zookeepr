@@ -41,7 +41,7 @@ fn no_duplicate_after_daemon_kill() {
     let old_start = procs::start_time(old).expect("the first claude.exe runs");
 
     let mut daemon = inst.daemon();
-    daemon.kill9();
+    daemon.kill9_with_holders();
     daemon.wait_exit(PATIENCE);
     inst.start_daemon_direct();
     let resumed = wait_for("the resume launch", PATIENCE, || launches(&inst, &t).get(1).cloned());
@@ -82,18 +82,28 @@ fn running(inst: &Instance, t: &str) -> bool {
 
 #[test]
 fn hand_typed_claude_resumes_inside_pwsh() {
-    // AC-RESUME-27 on Windows: PowerShell runs the resume line (`& '…\claude.exe' '--resume' 'U'`).
+    // AC-RESUME-27 on Windows: the session hook runs through PowerShell (`"shell": "powershell"`), and the resumed
+    // PowerShell runs the helper that starts `claude --resume U` from its launch file, then stays.
     const U: &str = "0150dfa9-cfda-469c-aca4-03b1d25b2a8f";
+    const V: &str = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
     let inst = Instance::builder().fake_harnesses(&["claude"]).build();
+    std::fs::create_dir_all(inst.path("providers/claude")).unwrap();
     inst.fake().plan(
         "[default]\nscript = \"hold.zkfake\"\n[[launch]]\nharness = \"claude\"\nargv = []\nscript = \"typed.zkfake\"\n",
     );
-    inst.fake().script("hold.zkfake", "print ready\nwait ctl\n");
+    inst.fake()
+        .script("hold.zkfake", "session hook\nprint ready\nwait ctl\n");
     inst.fake().script(
         "typed.zkfake",
-        &format!("session report {U}\nemit 7501 state=working app=claude-code\nwait ctl\n"),
+        &format!("session hook {U}\nemit 7501 state=working app=claude-code\nwait ctl\n"),
     );
     inst.start_daemon_direct();
+    let settings = inst.path("providers/claude/settings.json");
+    wait_for("the session hook installed", PATIENCE, || {
+        std::fs::read_to_string(&settings)
+            .ok()
+            .filter(|text| text.contains("report-session"))
+    });
     let cwd = inst.path("src/w");
     inst.add_folder(&cwd);
     let cwd = cwd.to_string_lossy().into_owned();
@@ -108,12 +118,16 @@ fn hand_typed_claude_resumes_inside_pwsh() {
     let typed_line = format!("& '{}'", claude.display());
     inst.cli().args(["terminal", "send", &t, &typed_line]).run().assert_ok();
     wait_for("the typed claude", PATIENCE, || launches(&inst, &t).first().cloned());
-    let typed = serde_json::json!({"harness": "claude", "session_id": U});
     wait_for("the session on the record", PATIENCE, || {
-        (record(&inst, &t)["typed_agent"] == typed).then_some(())
+        let typed = record(&inst, &t)["typed_agent"].clone();
+        (typed["harness"] == "claude" && typed["session_id"] == U).then_some(())
     });
 
-    inst.cli().args(["core", "restart"]).run().assert_ok();
+    // A loss the terminals do not survive (a `core restart` keeps them running in their PTY holder).
+    let mut daemon = inst.daemon();
+    daemon.kill9_with_holders();
+    daemon.wait_exit(PATIENCE);
+    inst.start_daemon_direct();
     let resumed = wait_for("the resume inside pwsh", PATIENCE, || {
         launches(&inst, &t).get(1).cloned()
     });
@@ -123,9 +137,21 @@ fn hand_typed_claude_resumes_inside_pwsh() {
         (Some("claude"), vec!["--resume".to_owned(), U.to_owned()])
     );
     assert_eq!(record(&inst, &t)["kind"]["type"], "shell");
+    // The record keeps the worktree with Windows separators; `inst.path` joined `src/w`.
+    assert_eq!(
+        std::path::Path::new(resumed["cwd"].as_str().unwrap()),
+        std::path::Path::new(&cwd)
+    );
+
+    // `/clear` moves the record to the new session.
+    let pid = resumed["pid"].as_u64().unwrap();
+    inst.fake().ctl(pid).send(&format!("session hook {V} clear"));
+    wait_for("the cleared session on the record", PATIENCE, || {
+        (record(&inst, &t)["typed_agent"]["session_id"] == V).then_some(())
+    });
 
     // Quitting the agent returns to PowerShell, which forgets it.
-    inst.fake().ctl(resumed["pid"].as_u64().unwrap()).send("exit 0");
+    inst.fake().ctl(pid).send("exit 0");
     wait_for("the agent forgotten", PATIENCE, || {
         record(&inst, &t).get("typed_agent").is_none().then_some(())
     });

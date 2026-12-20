@@ -459,6 +459,23 @@ impl X11Connection {
             ),
         )?;
 
+        // zookeepr patch: detectable autorepeat, so a held key repeats as presses alone (as on Wayland and
+        // Windows), not as release/press pairs that read as separate presses. A server without it keeps the pairs.
+        let auto_repeat = xkb::PerClientFlag::DETECTABLE_AUTO_REPEAT;
+        if let Err(err) = get_reply(
+            || "Failed to set XKB detectable autorepeat",
+            xcb_connection.xkb_per_client_flags(
+                xkb::ID::USE_CORE_KBD.into(),
+                auto_repeat,
+                auto_repeat,
+                0u32.into(),
+                0u32.into(),
+                0u32.into(),
+            ),
+        ) {
+            log::warn!("{err:#}");
+        }
+
         let xkb_context = new_xkb_context()?;
         let xkb_device_id = xkbc::x11::get_core_keyboard_device_id(&xcb_connection);
         let xkb_state = {

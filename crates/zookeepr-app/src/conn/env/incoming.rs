@@ -10,6 +10,7 @@ use zookeepr_proto::model::{ProjectView, StatusView, TermState, Worktree};
 use zookeepr_proto::msg::{
     CORE_SETTINGS, CoreEvent, DISPLAY_SET, DaemonMsg, EventBody, RecordKind, Reply, TERMINAL_LIST, TerminalInfo,
 };
+use zookeepr_proto::terminal::TerminalFilePut;
 use zookeepr_proto::worktree::{WorktreeCreated, WorktreeRemoved};
 
 use super::{EVENTS_SUBSCRIBE, EnvConn, Item, PROJECT_LIST, Pending, StreamFrame, Update, WORKTREE_LIST, project_view};
@@ -71,6 +72,17 @@ impl EnvConn {
     /// The current link is over: every stream and request with it.
     fn end_link(&mut self, now: u64) -> Vec<Update> {
         let stopping = self.pending.values().any(|p| *p == Pending::Stop);
+        let puts: Vec<Update> = self
+            .pending
+            .values()
+            .filter_map(|p| match p {
+                Pending::PutFile { terminal } => Some(Update::FilePut {
+                    terminal: terminal.clone(),
+                    result: Err("the connection ended".to_owned()),
+                }),
+                _ => None,
+            })
+            .collect();
         self.watchdog = None;
         self.link = None;
         self.answered = false;
@@ -91,6 +103,7 @@ impl EnvConn {
         if stopping {
             updates.push(Update::Stopped(StopResult::Unreachable));
         }
+        updates.extend(puts);
         updates
     }
 
@@ -112,6 +125,7 @@ impl EnvConn {
                 self.state.welcomed(welcome.persistence == Persistence::Degraded);
                 self.state.set_warnings(&welcome.warnings);
                 self.state.set_safe_mode(welcome.safe_mode);
+                self.state.set_features(&welcome.features);
                 let (upgrade, next) = Upgrade::welcome(&welcome.build, self.link_build.as_deref());
                 self.upgrade = upgrade;
                 self.welcome = Some(*welcome);
@@ -128,6 +142,7 @@ impl EnvConn {
                 self.watchdog = None;
                 self.answered = true;
                 self.upgrade = Upgrade::Mismatch;
+                self.state.set_features(&refused.features);
                 self.state.refused(refused.live_terminals);
                 vec![Update::Phase]
             }
@@ -231,6 +246,10 @@ impl EnvConn {
                         call,
                         result: Err(err.message),
                     }],
+                    Pending::PutFile { terminal } => vec![Update::FilePut {
+                        terminal,
+                        result: Err(err.message),
+                    }],
                     Pending::UsageRefresh => {
                         self.usage.answered(None);
                         vec![Update::Usage, Update::Failed(format!("usage.refresh: {}", err.message))]
@@ -303,6 +322,13 @@ impl EnvConn {
             Pending::UsageRefresh => {
                 self.usage.answered(serde_json::from_value(value).ok());
                 vec![Update::Usage]
+            }
+            Pending::PutFile { terminal } => {
+                let put = serde_json::from_value::<TerminalFilePut>(value);
+                vec![Update::FilePut {
+                    terminal,
+                    result: put.map(|put| put.path).map_err(|err| err.to_string()),
+                }]
             }
             // The tree follows once the worktrees are listed too: projects without their worktrees have no current
             // worktree, so the strip would drop every tab (and the visible one) until the worktree list arrives.

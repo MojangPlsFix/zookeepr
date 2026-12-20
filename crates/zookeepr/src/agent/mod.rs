@@ -2,10 +2,17 @@
 
 pub mod codex_id;
 pub mod harness;
+pub mod hooks;
 pub mod launch;
 pub mod probe;
 pub mod prompt;
+pub mod relaunch;
+pub mod relaunch_sys;
+pub mod report;
+pub mod report_sys;
 pub mod rows;
+#[cfg(test)]
+mod scratch;
 pub mod sys;
 pub mod typed;
 pub mod wait;

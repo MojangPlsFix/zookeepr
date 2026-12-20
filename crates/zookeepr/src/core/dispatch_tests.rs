@@ -204,6 +204,7 @@ fn table_routes_exactly_the_skeleton_methods() {
     assert_eq!(Method::route("terminal.close"), Some(Method::TerminalClose));
     assert_eq!(Method::route("terminal.attach"), Some(Method::TerminalAttach));
     assert_eq!(Method::route("terminal.send"), Some(Method::TerminalSend));
+    assert_eq!(Method::route("terminal.put_file"), Some(Method::TerminalPutFile));
     assert_eq!(Method::route("project.add"), Some(Method::ProjectAdd));
     assert_eq!(Method::route("project.list"), Some(Method::ProjectList));
     assert_eq!(Method::route("project.remove"), Some(Method::ProjectRemove));
@@ -239,7 +240,8 @@ fn table_routes_exactly_the_skeleton_methods() {
         Method::route("usage.claude_statusline"),
         Some(Method::UsageClaudeStatusline)
     );
-    assert_eq!(METHODS.len(), 50);
+    assert_eq!(Method::route("agent.report_session"), Some(Method::AgentReportSession));
+    assert_eq!(METHODS.len(), 52);
 }
 
 #[test]

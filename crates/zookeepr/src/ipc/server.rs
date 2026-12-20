@@ -34,9 +34,11 @@ use crate::core::settings::{self, Prefs, Push};
 use crate::core::timer::{self, Cmd, Inbox, Recv};
 use crate::env::Probe;
 use crate::term::registry::Terminals;
-use crate::term::{Facts, Host, Records, Watch};
+use crate::term::{Facts, Host, Records, Relaunch, Watch};
 
 mod git;
+mod holding;
+mod hooks;
 mod model;
 mod usage;
 
@@ -170,19 +172,22 @@ pub(crate) struct Shared {
     pub(crate) resumer: Arc<Resumer>,
     /// The usage readings and their `usage.json` (M4.Q3, Q13).
     pub(crate) usage: Arc<Usage>,
+    /// The harness session hooks (D41).
+    pub(crate) hooks: hooks::Hooks,
 }
 
 /// The facts the terminals of a daemon described by `info` and serving `socket` need; `core` is `core serve`'s
-/// shell-integration dir and start-time probe. Only `core serve` reads hand-typed agents' session files, in its
-/// instance's Claude config dir.
+/// shell-integration dir and start-time probe. Only `core serve` brings hand-typed agents back inside their shells
+/// (D41), with launch files in its instance's state dir, and keeps pasted files, in `<state>/files`.
 fn term_facts(info: &DaemonInfo, socket: &Path, core: Option<(PathBuf, Arc<Probe>)>, hub: &Hub) -> Facts {
-    let claude_root = core
-        .as_ref()
-        .and_then(|_| crate::layout::resolve_current().ok())
-        .map(|layout| layout.providers.claude);
+    let exe = std::env::current_exe().ok();
+    let layout = core.as_ref().and_then(|_| crate::layout::resolve_current().ok());
+    let files = layout.as_ref().map(|layout| layout.state.join("files"));
+    let resume = layout
+        .zip(exe.clone())
+        .map(|(layout, helper)| Relaunch::at(&layout.state, helper));
     let (shell_dir, probe) = core.unzip();
-    let bin_dir = std::env::current_exe()
-        .ok()
+    let bin_dir = exe
         .and_then(|exe| exe.parent().map(Path::to_path_buf))
         .unwrap_or_default();
     Facts {
@@ -193,7 +198,8 @@ fn term_facts(info: &DaemonInfo, socket: &Path, core: Option<(PathBuf, Arc<Probe
         shell_dir,
         probe,
         persistence: info.durability(hub.keeper_flag()),
-        claude_root,
+        resume,
+        files,
     }
 }
 
@@ -207,6 +213,7 @@ impl Shared {
     ) -> Self {
         let hub = Arc::new(hub);
         let probe = terminals.as_ref().map(|(_, probe)| Arc::clone(probe));
+        let hooks = hooks::Hooks::new(Arc::clone(&hub), PathBuf::from(&config.info.env.home), probe.clone());
         let agents = Agents::new(probe, config.info.env.kind == zookeepr_proto::handshake::EnvKind::Wsl);
         let facts = term_facts(&config.info, &config.socket, terminals, &hub);
         let usage = Arc::new(usage::service(&facts.env, &hub, &clock));
@@ -240,6 +247,7 @@ impl Shared {
             agents,
             resumer,
             usage,
+            hooks,
         }
     }
 
@@ -250,6 +258,7 @@ impl Shared {
             return Ok(());
         }
         self.usage.switches(prefs.effective_settings().usage);
+        self.hooks.sync(prefs.effective_settings().resume.harness_hooks);
         match &self.core_file {
             Some(file) => file.update(|record| prefs.store(&mut record.rest)),
             None => Ok(()),
@@ -511,9 +520,11 @@ impl Server {
 
     /// Auto-resume at the daemon start, once bound and before [`Server::open`] serves (PLAN §Autostart 3.v), so no
     /// request interleaves with the plan: nothing in `safe_mode`. Until it has planned, the lost terminals count as
-    /// pending work (`Lifecycle::pending`).
+    /// pending work (`Lifecycle::pending`). First the pasted files of terminals no record names any more go.
     pub fn resume_start(&self, safe_mode: bool) {
+        self.shared.terminals.sweep_files();
         self.shared.resumer.start(&self.shared, safe_mode);
+        self.shared.hooks.sync(self.shared.prefs_now().0.resume.harness_hooks);
     }
 
     /// A handle that requests a stop from another thread.

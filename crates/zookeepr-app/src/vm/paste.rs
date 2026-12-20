@@ -1,0 +1,435 @@
+//! Paste, image paste, copied files and drops (decisions; `ui/terminal_view.rs` reads the clipboard and sends):
+//! what a paste chord pastes, how pasted text is made safe, how paths are quoted for what reads them (the
+//! terminal's shell, or the input box of the harness in front) and translated into a WSL distro, and which route a
+//! clipboard image takes for the program in the tab.
+//!
+//! Merged from Windows Terminal (`TrimPaste`, `FilterStringForPaste`), Herdr (herdr-app src/terminal.rs `paste`,
+//! src/terminal/drag_paths.rs `quote_paths`/`validate_paths`, Apache-2.0) and Orca (`sanitizeBracketedPasteText`,
+//! the image-path rule of `terminal-drop-path-writer.ts`); see DECISIONS "Paste, image paste and drops".
+
+use crate::vm::close::{Action, Dialog};
+use crate::vm::tabs::Harness;
+
+/// What ESC becomes in pasted text: the visible SYMBOL FOR ESCAPE (Orca), so no pasted sequence (a nested
+/// `ESC[20ESC[201~1~` included) can end the bracketed paste early or drive the terminal.
+pub const ESC_SHOWN: char = '\u{241B}';
+
+/// A distro's automount root when its core does not report one (`/etc/wsl.conf` default).
+const DEFAULT_AUTOMOUNT_ROOT: &str = "/mnt/";
+
+/// The name an image paste suggests for its file; the daemon makes it unique in the terminal's files dir.
+pub const IMAGE_NAME: &str = "image.png";
+
+/// How a terminal's shell reads a quoted path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShellKind {
+    /// sh, bash, zsh, fish and every program in a Unix terminal: `'…'` with `'` as `'\''`.
+    Posix,
+    /// PowerShell: `'…'` with every single quote doubled, the typographic ones too (never `"…"`, which expands `$`,
+    /// `$( )` and backticks).
+    PowerShell,
+    /// cmd.exe: `"…"`; a path holding a character cmd changes even there (`%`, `!`, `^`, `"`) is refused.
+    Cmd,
+}
+
+/// The WSL distro a terminal runs in, and where it mounts the Windows drives.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WslTarget {
+    pub distro: String,
+    pub automount_root: String,
+}
+
+/// What a paste into one terminal needs to know about it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PasteTarget {
+    pub shell: ShellKind,
+    /// Set for a terminal in a WSL distro: the app's Windows paths are translated into it.
+    pub wsl: Option<WslTarget>,
+    /// The harness in front ([`harness_of`]), for the image route.
+    pub harness: Option<Harness>,
+    /// The terminal's core takes `terminal.put_file`.
+    pub takes_files: bool,
+}
+
+impl PasteTarget {
+    /// The target of a terminal in environment `env` (`native`, `wsl:<distro>`) whose core reports default shell
+    /// `shell` and, for a distro, `automount_root` (default `/mnt/`). `host_windows`: the app runs on Windows, so the
+    /// native environment's shell is PowerShell or cmd.
+    pub fn new(
+        env: &str,
+        shell: &str,
+        host_windows: bool,
+        automount_root: Option<&str>,
+        harness: Option<Harness>,
+        takes_files: bool,
+    ) -> PasteTarget {
+        let wsl = env
+            .strip_prefix("wsl:")
+            .filter(|d| !d.is_empty())
+            .map(|distro| WslTarget {
+                distro: distro.to_owned(),
+                automount_root: automount_root.unwrap_or(DEFAULT_AUTOMOUNT_ROOT).to_owned(),
+            });
+        let shell = if wsl.is_some() || !host_windows {
+            ShellKind::Posix
+        } else {
+            windows_shell(shell)
+        };
+        PasteTarget {
+            shell,
+            wsl,
+            harness,
+            takes_files,
+        }
+    }
+}
+
+/// The quoting of a native Windows terminal whose shell is `shell`: cmd for `cmd.exe`, POSIX for a Unix shell
+/// (Git Bash, MSYS2), else PowerShell (the default shell).
+fn windows_shell(shell: &str) -> ShellKind {
+    let name = shell.rsplit(['\\', '/']).next().unwrap_or(shell).to_ascii_lowercase();
+    let name = name.strip_suffix(".exe").unwrap_or(&name);
+    match name {
+        "cmd" => ShellKind::Cmd,
+        "sh" | "bash" | "zsh" | "fish" => ShellKind::Posix,
+        _ => ShellKind::PowerShell,
+    }
+}
+
+/// The harness in front of a tab: the agent tab's own (`harness`, a wire key), else the program that reports
+/// OSC 7501 status (`app`: `claude-code`, `codex`, `omp`/`oh-my-pi`, `pi`). `None` for anything else.
+pub fn harness_of(harness: Option<&str>, app: Option<&str>) -> Option<Harness> {
+    let from_key = harness.and_then(Harness::from_id).filter(|h| *h != Harness::Shell);
+    from_key.or_else(|| match app? {
+        "claude-code" => Some(Harness::Claude),
+        "codex" => Some(Harness::Codex),
+        "omp" | "oh-my-pi" => Some(Harness::Omp),
+        "pi" => Some(Harness::Pi),
+        _ => None,
+    })
+}
+
+/// What a paste chord does with the clipboard.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Clip {
+    /// Its text, as a text paste.
+    Text(String),
+    /// Copied files (Explorer `Ctrl+C`, `CF_HDROP`), pasted like a drop of them.
+    Files(Vec<String>),
+    /// An image and nothing else: [`image_route`] decides.
+    Image,
+    /// Nothing pasteable: the chord goes to the program as its own key.
+    Nothing,
+}
+
+/// What a paste chord pastes from a clipboard of text entries `texts`, copied `files` and (`image`) an image:
+/// the text, else the files, else the image (DECISIONS 2026-12-18 and 2026-12-19).
+pub fn clip<'a>(texts: impl IntoIterator<Item = &'a str>, files: Vec<String>, image: bool) -> Clip {
+    let text: String = texts.into_iter().collect();
+    if !text.is_empty() {
+        Clip::Text(text)
+    } else if !files.is_empty() {
+        Clip::Files(files)
+    } else if image {
+        Clip::Image
+    } else {
+        Clip::Nothing
+    }
+}
+
+/// Where a clipboard image goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImageRoute {
+    /// Put on the terminal's machine (`terminal.put_file`), its path pasted.
+    PastePath,
+    /// The paste chord goes to the program as its own key (`Ctrl+V` as `^V`), which reads the clipboard itself.
+    ForwardKey,
+}
+
+/// The route of a clipboard image for `harness` in a terminal whose core does or does not take files. Every
+/// supported harness takes a pasted image path, so the path is the route wherever the core can hold the file;
+/// an older core leaves the image to the program's own clipboard key, as before (DECISIONS "Image paste per
+/// harness" has the table and its sources):
+/// - Claude Code attaches a pasted image path (its drag-and-drop) and reads the clipboard only on `Ctrl+V` (Linux,
+///   WSL) or `Alt+V` (Windows, WSL), where WSL's BMP clipboard image fails (anthropics/claude-code#61609).
+/// - Codex attaches a pasted single image path (`paste_input.rs` `copy_pasted_image_path`, shlex-unquoted).
+/// - omp attaches pasted image paths (#3506) and reads the clipboard on its own key too.
+/// - Pi's own image paste saves the image and inserts its path, which the model reads with its `read` tool: a
+///   pasted path is the same.
+/// - Anything else (a shell, an unknown program) gets the path too: a usable argument.
+pub fn image_route(harness: Option<Harness>, takes_files: bool) -> ImageRoute {
+    if !takes_files {
+        return ImageRoute::ForwardKey;
+    }
+    match harness {
+        Some(Harness::Claude | Harness::Codex | Harness::Omp | Harness::Pi | Harness::Shell) | None => {
+            ImageRoute::PastePath
+        }
+    }
+}
+
+/// How a paste is sent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PasteKind {
+    /// Clipboard text: sanitized and trimmed ([`sanitize_text`]).
+    Text,
+    /// Paths built here (already safe): sent as they are, in bracketed-paste markers when the program enabled them.
+    Paths,
+}
+
+/// Clipboard text made safe to paste: ESC becomes [`ESC_SHOWN`], every other control character but Tab and the
+/// line breaks is dropped, and CRLF becomes LF. Unbracketed, text whose only line break is trailing whitespace is
+/// trimmed (Windows Terminal's `TrimPaste`: a copied line never runs by itself) and LF becomes CR; a multi-line
+/// paste keeps its breaks for the safety check, which asks before sending it.
+pub fn sanitize_text(text: &str, bracketed: bool) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\r' if chars.peek() == Some(&'\n') => {}
+            '\x1b' => out.push(ESC_SHOWN),
+            '\t' | '\n' | '\r' => out.push(c),
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+    }
+    if bracketed {
+        return out;
+    }
+    let body = out.trim_end();
+    if !body.contains(['\n', '\r']) {
+        out.truncate(body.len());
+    }
+    out.replace('\n', "\r")
+}
+
+/// The confirmation of a paste the safety check refused (line breaks into a program without bracketed paste,
+/// which would run each line as it arrives): Windows Terminal's multi-line warning, sent as is once confirmed.
+pub fn confirm_dialog(terminal: &str, text: String) -> Dialog {
+    let lines = text.split(['\r', '\n']).filter(|line| !line.is_empty()).count().max(2);
+    Dialog {
+        title: format!("Paste {lines} lines?"),
+        body: "This program does not mark pasted text, so each line break runs like Enter.".to_owned(),
+        confirm: "Paste".to_owned(),
+        action: Action::Paste {
+            terminal: terminal.to_owned(),
+            text,
+        },
+        alternate: None,
+        option: None,
+    }
+}
+
+/// A path the paste refuses.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// A control character (a newline would be Enter in an unbracketed paste, even inside quotes).
+    Control,
+    /// A WSL UNC path of another distro than the terminal's.
+    OtherDistro { distro: String, target: String },
+    /// A path the terminal's distro cannot reach (a network share, a relative path).
+    Unreachable { path: String, target: String },
+    /// A path cmd cannot be given literally: it expands `%VAR%` and `!VAR!` even inside double quotes, where it has
+    /// no escape.
+    Cmd { path: String },
+}
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Refusal::Control => f.write_str("Can't paste a path that holds a control character."),
+            Refusal::OtherDistro { distro, target } => {
+                write!(f, "Can't paste a file from {distro} into a terminal in {target}.")
+            }
+            Refusal::Unreachable { path, target } => write!(f, "Can't paste {path}: {target} can't reach it."),
+            Refusal::Cmd { path } => write!(f, "Can't paste {path} into cmd: it would change its % ! ^ or \"."),
+        }
+    }
+}
+
+/// Characters a POSIX shell (and Codex's shlex) takes literally outside quotes. `~` and `=` only after the first
+/// character (tilde and zsh `=cmd` expansion).
+fn posix_safe(c: char, first: bool) -> bool {
+    c.is_alphanumeric()
+        || matches!(c, '/' | '.' | '_' | '-' | '+' | ':' | '@' | '%' | ',')
+        || (!first && matches!(c, '~' | '='))
+}
+
+/// Characters PowerShell and cmd take literally in an argument.
+fn windows_safe(c: char) -> bool {
+    c.is_alphanumeric() || matches!(c, '\\' | '/' | '.' | '_' | '-' | ':')
+}
+
+fn all_safe(path: &str, safe: impl Fn(char, bool) -> bool) -> bool {
+    !path.is_empty() && path.chars().enumerate().all(|(i, c)| safe(c, i == 0))
+}
+
+/// Characters cmd changes even inside double quotes, where it has no escape: `%VAR%`, `!VAR!` (delayed expansion,
+/// which also eats `^`) and the quote itself.
+fn cmd_unquotable(c: char) -> bool {
+    matches!(c, '%' | '!' | '^' | '"')
+}
+
+/// Characters a double-quoted string expands or ends at in PowerShell (`$`, the backtick escape, the typographic
+/// double quotes) or cmd ([`cmd_unquotable`]).
+fn expands_in_double_quotes(c: char) -> bool {
+    matches!(c, '$' | '`' | '\u{201c}' | '\u{201d}' | '\u{201e}') || cmd_unquotable(c)
+}
+
+/// `s` as one PowerShell single-quoted string: every single quote doubled, the typographic ones too, since
+/// PowerShell also ends a single-quoted string at ‘ ’ ‚ ‛ (the core's `agent::relaunch::pwsh_word`).
+fn pwsh_word(s: &str) -> String {
+    let mut quoted = String::with_capacity(s.len() + 2);
+    quoted.push('\'');
+    for c in s.chars() {
+        if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201a}' | '\u{201b}') {
+            quoted.push(c);
+        }
+        quoted.push(c);
+    }
+    quoted.push('\'');
+    quoted
+}
+
+/// `path` as one literal argument for `shell`: bare when every character is literal there, else quoted
+/// ([`ShellKind`]); refused for cmd when it holds a character cmd changes even in quotes.
+pub fn quote_path(path: &str, shell: ShellKind) -> Result<String, Refusal> {
+    Ok(match shell {
+        ShellKind::Posix if all_safe(path, posix_safe) => path.to_owned(),
+        ShellKind::Posix => format!("'{}'", path.replace('\'', r"'\''")),
+        ShellKind::PowerShell | ShellKind::Cmd if all_safe(path, |c, _| windows_safe(c)) => path.to_owned(),
+        ShellKind::PowerShell => pwsh_word(path),
+        ShellKind::Cmd if path.chars().any(cmd_unquotable) => {
+            return Err(Refusal::Cmd { path: path.to_owned() });
+        }
+        ShellKind::Cmd => format!("\"{path}\""),
+    })
+}
+
+/// A path as an agent's input box takes it (Orca): raw when every character is literal, else (POSIX) each other
+/// character backslash-escaped, since Claude Code strips only one pair of quotes and Codex shlex-splits a spaced
+/// raw path; a Windows path is double-quoted instead (backslashes are its separators). The tab's harness can be
+/// stale (its reported app outlives it at the shell's prompt), so the text is also one literal argument for the
+/// shell: the backslash form is a POSIX word, and a Windows path that a double-quoted string would expand takes
+/// the shell's own form ([`quote_path`]).
+pub fn agent_path(path: &str, shell: ShellKind) -> Result<String, Refusal> {
+    match shell {
+        ShellKind::Posix => {
+            let mut out = String::with_capacity(path.len());
+            for (i, c) in path.chars().enumerate() {
+                if !posix_safe(c, i == 0) {
+                    out.push('\\');
+                }
+                out.push(c);
+            }
+            Ok(out)
+        }
+        ShellKind::PowerShell | ShellKind::Cmd if all_safe(path, |c, _| windows_safe(c)) => Ok(path.to_owned()),
+        ShellKind::PowerShell | ShellKind::Cmd if !path.chars().any(expands_in_double_quotes) => {
+            Ok(format!("\"{path}\""))
+        }
+        ShellKind::PowerShell | ShellKind::Cmd => quote_path(path, shell),
+    }
+}
+
+/// `path` for whatever reads the terminal's input: an agent's input box when a harness is in front
+/// ([`agent_path`]), else the shell ([`quote_path`]). Refused when it holds a control character.
+fn path_text(path: &str, target: &PasteTarget) -> Result<String, Refusal> {
+    if path.chars().any(char::is_control) {
+        return Err(Refusal::Control);
+    }
+    match target.harness {
+        Some(_) => agent_path(path, target.shell),
+        None => quote_path(path, target.shell),
+    }
+}
+
+/// The paste of dropped or copied files, given as the terminal's machine reads them (`conn::paste_path`
+/// translates them into a WSL distro): each [`path_text`], joined by spaces, with a trailing space and no Enter.
+/// Refused whole when any path is.
+pub fn paths_text(paths: &[String], target: &PasteTarget) -> Result<String, Refusal> {
+    let mut out = String::new();
+    for path in paths {
+        out.push_str(&path_text(path, target)?);
+        out.push(' ');
+    }
+    Ok(out)
+}
+
+/// The paste of the path the core wrote a clipboard image to: its [`path_text`], no trailing space.
+pub fn put_path_text(path: &str, target: &PasteTarget) -> Result<String, Refusal> {
+    path_text(path, target)
+}
+
+/// A clipboard image's format, as the platform labelled it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImageFormat {
+    Png,
+    Jpeg,
+    Gif,
+    Webp,
+    Bmp,
+    Tiff,
+    /// SVG and anything else: not pasted.
+    Other,
+}
+
+/// Why a clipboard image is not pasted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ImageError {
+    /// A format that is not converted.
+    Unsupported,
+    /// The bytes do not decode.
+    Decode(String),
+    /// Larger than the core takes once PNG.
+    TooLarge,
+}
+
+impl std::fmt::Display for ImageError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ImageError::Unsupported => f.write_str("Can't paste this kind of image."),
+            ImageError::Decode(err) => write!(f, "Can't read the image on the clipboard: {err}"),
+            ImageError::TooLarge => write!(
+                f,
+                "Can't paste the image: it is larger than {} MiB.",
+                zookeepr_proto::terminal::PUT_FILE_MAX >> 20
+            ),
+        }
+    }
+}
+
+/// The PNG to put for a clipboard image: a PNG as it is, other bitmaps (Windows' `CF_DIB` arrives as BMP, macOS'
+/// as TIFF) re-encoded, at most `max` bytes.
+pub fn png_bytes(format: ImageFormat, bytes: Vec<u8>, max: usize) -> Result<Vec<u8>, ImageError> {
+    let decoded = match format {
+        ImageFormat::Png => None,
+        ImageFormat::Jpeg => Some(image::ImageFormat::Jpeg),
+        ImageFormat::Gif => Some(image::ImageFormat::Gif),
+        ImageFormat::Webp => Some(image::ImageFormat::WebP),
+        ImageFormat::Bmp => Some(image::ImageFormat::Bmp),
+        ImageFormat::Tiff => Some(image::ImageFormat::Tiff),
+        ImageFormat::Other => return Err(ImageError::Unsupported),
+    };
+    let png = match decoded {
+        None => bytes,
+        Some(format) => {
+            let image = image::load_from_memory_with_format(&bytes, format)
+                .map_err(|err| ImageError::Decode(err.to_string()))?;
+            let mut out = Vec::new();
+            image
+                .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+                .map_err(|err| ImageError::Decode(err.to_string()))?;
+            out
+        }
+    };
+    if png.len() > max {
+        return Err(ImageError::TooLarge);
+    }
+    Ok(png)
+}
+
+pub mod uploads;
+
+#[cfg(test)]
+mod tests;

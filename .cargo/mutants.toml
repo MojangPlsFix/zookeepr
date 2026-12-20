@@ -30,6 +30,7 @@ examine_globs = [                      # in scope: pure logic (deciding code, no
   "crates/zookeepr/src/term/spawn.rs",     # default shell choice, terminal env (set, strip, PATH prepend), login flag
   "crates/zookeepr/src/term/flow.rs",      # attach stream flow: paint phases, 1 MiB credit window, 4 MiB backlog, markers, CLOSE
   "crates/zookeepr/src/term/owner.rs",     # size ownership: owner role, valid geometry, supersede/demote
+  "crates/zookeepr/src/term/files.rs",     # per-terminal files: name sanitizing, unique candidates, removal and start sweep
   "crates/zookeepr/src/term/control.rs",   # terminal.send/close refusals, paste bytes, Enter delay
   "crates/zookeepr-app/src/wsl.rs",        # WSL path conversion and refusal rules (registry IO lives in wsl_sys.rs)
   "crates/zookeepr-app/src/vm/**/*.rs",    # view models: tree order, tabs, attention queue, palette ranking, usage text (no `gpui` import)
@@ -73,6 +74,9 @@ exclude_globs = [                      # out of scope (D18a); exclusion wins ove
   "crates/zookeepr/src/term/registry_records.rs", # part of the registry shell: wire records of its sessions
   "crates/zookeepr/src/term/registry_codex.rs", # IO shell; Codex token, OSC 7577 hook and /proc reads, decisions in agent/codex_id.rs
   "crates/zookeepr/src/layout/sys.rs",     # platform syscalls
+  "crates/zookeepr/src/agent/report_sys.rs",   # IO shell: env, bounded stdin, the reporter connection; decisions in agent/report.rs
+  "crates/zookeepr/src/agent/relaunch_sys.rs", # IO shell: launch-file write/claim/sweep and the hand-over (covered by its own unit tests and resume_typed); decisions in agent/relaunch.rs
+  "crates/zookeepr/src/agent/hooks/sys.rs",    # IO shell: harness config file reads and writes; decisions in agent/hooks/{mod,codex,ext,jsonc}.rs
   "crates/zookeepr/src/usage/http_sys.rs",   # IO shell: ureq + rustls transport; rules live in usage/http.rs
   "crates/zookeepr/src/usage/creds_sys.rs",  # IO shell: credential stat, OS randomness; rules live in usage/creds.rs
   "crates/zookeepr/src/usage/copilot_sys.rs",  # IO shell: file reads, `gh` spawn, env paths; rules live in usage/copilot.rs

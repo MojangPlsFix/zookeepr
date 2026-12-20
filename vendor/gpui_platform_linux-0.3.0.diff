@@ -1,6 +1,6 @@
 diff -r a/gpui_platform_linux-0.3.0/src/linux/display_connection.rs b/gpui_platform_linux-0.3.0/src/linux/display_connection.rs
---- a/gpui_platform_linux-0.3.0/src/linux/display_connection.rs	2006-07-24 03:21:28.000000000 +0200
-+++ b/gpui_platform_linux-0.3.0/src/linux/display_connection.rs	2026-12-15 13:37:20.611740560 +0100
+--- a/gpui_platform_linux-0.3.0/src/linux/display_connection.rs	2026-12-19 17:04:24.469325343 +0100
++++ b/gpui_platform_linux-0.3.0/src/linux/display_connection.rs	2026-12-19 17:04:24.497271683 +0100
 @@ -122,6 +122,15 @@
          )
      }
@@ -18,8 +18,8 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/display_connection.rs b/gpui_platf
          dispatch!(self, connection => connection.displays(), headless(connection) => connection.displays())
      }
 diff -r a/gpui_platform_linux-0.3.0/src/linux/keyboard.rs b/gpui_platform_linux-0.3.0/src/linux/keyboard.rs
---- a/gpui_platform_linux-0.3.0/src/linux/keyboard.rs	2006-07-24 03:21:28.000000000 +0200
-+++ b/gpui_platform_linux-0.3.0/src/linux/keyboard.rs	2026-12-15 13:39:54.879729964 +0100
+--- a/gpui_platform_linux-0.3.0/src/linux/keyboard.rs	2026-12-19 17:04:24.469568213 +0100
++++ b/gpui_platform_linux-0.3.0/src/linux/keyboard.rs	2026-12-19 17:04:24.497746231 +0100
 @@ -20,3 +20,170 @@
          Self { name }
      }
@@ -192,8 +192,8 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/keyboard.rs b/gpui_platform_linux-
 +    }
 +}
 diff -r a/gpui_platform_linux-0.3.0/src/linux/platform.rs b/gpui_platform_linux-0.3.0/src/linux/platform.rs
---- a/gpui_platform_linux-0.3.0/src/linux/platform.rs	2006-07-24 03:21:28.000000000 +0200
-+++ b/gpui_platform_linux-0.3.0/src/linux/platform.rs	2026-12-15 13:37:20.599740564 +0100
+--- a/gpui_platform_linux-0.3.0/src/linux/platform.rs	2026-12-19 17:04:24.469768452 +0100
++++ b/gpui_platform_linux-0.3.0/src/linux/platform.rs	2026-12-19 17:04:24.497915913 +0100
 @@ -590,7 +590,8 @@
      }
  
@@ -204,9 +204,54 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/platform.rs b/gpui_platform_linux-
      }
  
      fn on_keyboard_layout_change(&self, callback: Box<dyn FnMut()>) {
+@@ -1762,12 +1763,44 @@
+     }
+ }
+ 
++// zookeepr patch: the `text/uri-list` of a clipboard offer as its files (a file manager's copy). Comment lines,
++// blank lines and URIs that name no local file are skipped; `None` when no file is left.
++pub(crate) fn clipboard_files(uri_list: &[u8]) -> Option<ClipboardItem> {
++    let paths: smallvec::SmallVec<[PathBuf; 2]> = String::from_utf8_lossy(uri_list)
++        .lines()
++        .map(str::trim)
++        .filter(|line| !line.is_empty() && !line.starts_with('#'))
++        .filter_map(|line| url::Url::parse(line).ok()?.to_file_path().ok())
++        .collect();
++    (!paths.is_empty()).then(|| ClipboardItem {
++        entries: vec![gpui::ClipboardEntry::ExternalPaths(gpui::ExternalPaths(paths))],
++    })
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+     use gpui::{Point, px};
+ 
++    // zookeepr patch: a file manager's `text/uri-list` (CRLF lines, a comment, a remote URI) becomes its files.
+     #[test]
++    fn clipboard_uri_lists_become_files() {
++        let item = clipboard_files(
++            b"# copied\r\nfile:///home/u/a%20b.png\r\nhttps://example.com/x\r\nfile://localhost/tmp/c\r\n",
++        )
++        .expect("files");
++        let [gpui::ClipboardEntry::ExternalPaths(paths)] = item.entries.as_slice() else {
++            panic!("{item:?}");
++        };
++        assert_eq!(
++            paths.paths(),
++            [PathBuf::from("/home/u/a b.png"), PathBuf::from("/tmp/c")]
++        );
++        assert!(clipboard_files(b"https://example.com/x\r\n# only\r\n").is_none());
++        assert!(clipboard_files(b"").is_none());
++    }
++
++    #[test]
+     fn power_mode_callbacks_can_reenter_and_replace_themselves() -> anyhow::Result<()> {
+         let event_loop = EventLoop::<()>::try_new()?;
+         let (common, _, _) = LinuxCommon::new(event_loop.get_signal());
 diff -r a/gpui_platform_linux-0.3.0/src/linux/wayland/client.rs b/gpui_platform_linux-0.3.0/src/linux/wayland/client.rs
---- a/gpui_platform_linux-0.3.0/src/linux/wayland/client.rs	2006-07-24 03:21:28.000000000 +0200
-+++ b/gpui_platform_linux-0.3.0/src/linux/wayland/client.rs	2026-12-15 13:37:20.623740557 +0100
+--- a/gpui_platform_linux-0.3.0/src/linux/wayland/client.rs	2026-12-19 17:04:24.469006138 +0100
++++ b/gpui_platform_linux-0.3.0/src/linux/wayland/client.rs	2026-12-19 17:04:24.496968929 +0100
 @@ -1266,6 +1266,14 @@
          Box::new(self.0.borrow().keyboard_layout.clone())
      }
@@ -222,9 +267,49 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/wayland/client.rs b/gpui_platform_
      pub(crate) fn displays(&self) -> Vec<Rc<dyn PlatformDisplay>> {
          self.0
              .borrow()
+diff -r a/gpui_platform_linux-0.3.0/src/linux/wayland/clipboard.rs b/gpui_platform_linux-0.3.0/src/linux/wayland/clipboard.rs
+--- a/gpui_platform_linux-0.3.0/src/linux/wayland/clipboard.rs	2026-12-19 17:04:24.468354975 +0100
++++ b/gpui_platform_linux-0.3.0/src/linux/wayland/clipboard.rs	2026-12-19 17:04:24.496446380 +0100
+@@ -117,6 +117,14 @@
+         Some(ClipboardItem::new_string(result))
+     }
+ 
++    // zookeepr patch: a file manager's copy (`text/uri-list`) as its files.
++    fn read_files(&self, connection: &Connection) -> Option<ClipboardItem> {
++        if !self.has_mime_type(FILE_LIST_MIME_TYPE) {
++            return None;
++        }
++        crate::linux::platform::clipboard_files(&self.read_bytes(connection, FILE_LIST_MIME_TYPE)?)
++    }
++
+     fn read_image(&self, connection: &Connection) -> Option<ClipboardItem> {
+         for format in ImageFormat::iter() {
+             let mime_type = format.mime_type();
+@@ -200,8 +208,10 @@
+             return self.contents.clone();
+         }
+ 
++        // zookeepr patch: text, then files, then an image.
+         let item = offer
+             .read_text(&self.connection)
++            .or_else(|| offer.read_files(&self.connection))
+             .or_else(|| offer.read_image(&self.connection))?;
+ 
+         self.cached_read = Some(item.clone());
+@@ -218,8 +228,10 @@
+             return self.primary_contents.clone();
+         }
+ 
++        // zookeepr patch: text, then files, then an image.
+         let item = offer
+             .read_text(&self.connection)
++            .or_else(|| offer.read_files(&self.connection))
+             .or_else(|| offer.read_image(&self.connection))?;
+ 
+         self.cached_primary_read = Some(item.clone());
 diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs b/gpui_platform_linux-0.3.0/src/linux/x11/client.rs
---- a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs	2006-07-24 03:21:28.000000000 +0200
-+++ b/gpui_platform_linux-0.3.0/src/linux/x11/client.rs	2026-12-15 13:37:20.615740559 +0100
+--- a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs	2026-12-19 17:04:24.471798918 +0100
++++ b/gpui_platform_linux-0.3.0/src/linux/x11/client.rs	2026-12-19 17:04:24.500079209 +0100
 @@ -241,6 +241,7 @@
      pub(crate) clipboard: Clipboard,
      pub(crate) clipboard_item: Option<ClipboardItem>,
@@ -233,7 +318,31 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs b/gpui_platform_linu
  }
  
  #[derive(Clone)]
-@@ -491,6 +492,8 @@
+@@ -458,6 +459,23 @@
+             ),
+         )?;
+ 
++        // zookeepr patch: detectable autorepeat, so a held key repeats as presses alone (as on Wayland and
++        // Windows), not as release/press pairs that read as separate presses. A server without it keeps the pairs.
++        let auto_repeat = xkb::PerClientFlag::DETECTABLE_AUTO_REPEAT;
++        if let Err(err) = get_reply(
++            || "Failed to set XKB detectable autorepeat",
++            xcb_connection.xkb_per_client_flags(
++                xkb::ID::USE_CORE_KBD.into(),
++                auto_repeat,
++                auto_repeat,
++                0u32.into(),
++                0u32.into(),
++                0u32.into(),
++            ),
++        ) {
++            log::warn!("{err:#}");
++        }
++
+         let xkb_context = new_xkb_context()?;
+         let xkb_device_id = xkbc::x11::get_core_keyboard_device_id(&xcb_connection);
+         let xkb_state = {
+@@ -491,6 +509,8 @@
          let compositor_gpu = detect_compositor_gpu(&xcb_connection, screen);
  
          let xcb_connection = Rc::new(xcb_connection);
@@ -242,7 +351,7 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs b/gpui_platform_linu
  
          let ximc = X11rbClient::init(Rc::clone(&xcb_connection), x_root_index, None).ok();
          let xim_handler = if ximc.is_some() {
-@@ -556,10 +559,11 @@
+@@ -556,10 +576,11 @@
                  clipboard,
                  clipboard_item: None,
                  xdnd_state: Xdnd::default(),
@@ -255,7 +364,7 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs b/gpui_platform_linu
          let xcb_connection = connection.0.0.borrow().xcb_connection.clone();
          xcb_flush(&xcb_connection);
          Ok(connection)
-@@ -574,10 +578,34 @@
+@@ -574,10 +595,34 @@
          &self,
          handle: &LoopHandle<'static, ()>,
          background_executor: gpui::BackgroundExecutor,
@@ -290,7 +399,7 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs b/gpui_platform_linu
          // Safety: Safe if xcb::Connection always returns a valid fd
          let fd = unsafe { FdWrapper::new(Rc::clone(&xcb_connection)) };
          let token = handle
-@@ -1652,6 +1680,11 @@
+@@ -1652,6 +1697,11 @@
          Box::new(state.keyboard_layout.clone())
      }
  
@@ -302,7 +411,7 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs b/gpui_platform_linu
      pub(crate) fn displays(&self) -> Vec<Rc<dyn PlatformDisplay>> {
          let state = self.0.borrow();
          let setup = state.xcb_connection.setup();
-@@ -1736,6 +1769,7 @@
+@@ -1736,6 +1786,7 @@
              parent_window,
              supports_xinput_gestures,
              is_bgr,
@@ -310,7 +419,7 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs b/gpui_platform_linu
          )?;
          check_reply(
              || "Failed to set XdndAware property",
-@@ -2067,22 +2101,37 @@
+@@ -2067,22 +2118,37 @@
                      let Some(client) = this.get_client() else {
                          return calloop::timer::TimeoutAction::Drop;
                      };
@@ -348,9 +457,135 @@ diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/client.rs b/gpui_platform_linu
  
                      // Take into account that some frames have been skipped
                      let now = Instant::now();
+diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs b/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs
+--- a/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs	2026-12-19 17:04:24.471399020 +0100
++++ b/gpui_platform_linux-0.3.0/src/linux/x11/clipboard.rs	2026-12-19 17:04:24.499741199 +0100
+@@ -56,6 +56,8 @@
+ static CLIPBOARD: Mutex<Option<GlobalClipboard>> = parking_lot::const_mutex(None);
+ 
+ x11rb::atom_manager! {
++    // zookeepr patch: zeroed atoms for the read-order test.
++    #[cfg_attr(test, derive(Default))]
+     pub Atoms: AtomCookies {
+         CLIPBOARD,
+         PRIMARY,
+@@ -79,7 +81,8 @@
+         TEXT_MIME_UNKNOWN: b"text/plain",
+ 
+         // HTML: b"text/html",
+-        // URI_LIST: b"text/uri-list",
++        // zookeepr patch: a file manager's copy, read as files.
++        URI_LIST: b"text/uri-list",
+ 
+         PNG__MIME: ImageFormat::mime_type(ImageFormat::Png ).as_bytes(),
+         JPEG_MIME: ImageFormat::mime_type(ImageFormat::Jpeg).as_bytes(),
+@@ -312,9 +315,8 @@
+                 Ok(ClipboardData { bytes, format }) => {
+                     if format == self.atoms.ATOM {
+                         let available_formats = Self::parse_formats(&bytes);
+-                        formats
+-                            .iter()
+-                            .find(|format| available_formats.contains(format))
++                        // zookeepr patch: the choice is `first_offered`, unit-tested.
++                        first_offered(formats, &available_formats)
+                     } else {
+                         log::trace!(
+                             "Unexpected clipboard TARGETS format {}",
+@@ -1029,21 +1031,9 @@
+             .map(|format| (self.image_format_atom(format), format))
+             .collect::<Vec<_>>();
+ 
+-        let text_format_atoms: &[Atom] = &[
+-            self.inner.atoms.UTF8_STRING,
+-            self.inner.atoms.UTF8_MIME_0,
+-            self.inner.atoms.UTF8_MIME_1,
+-            self.inner.atoms.STRING,
+-            self.inner.atoms.TEXT,
+-            self.inner.atoms.TEXT_MIME_UNKNOWN,
+-        ];
++        // zookeepr patch: text, then files, then images (`read_order`), not images first.
++        let format_atoms = read_order(&self.inner.atoms, &image_entries);
+ 
+-        // image formats first, as they are more specific, and read will return the first
+-        // format that the contents can be converted to
+-        let mut format_atoms = Vec::with_capacity(image_entries.len() + text_format_atoms.len());
+-        format_atoms.extend(image_entries.iter().map(|(atom, _)| *atom));
+-        format_atoms.extend_from_slice(text_format_atoms);
+-
+         let result = self.inner.read(&format_atoms, selection)?;
+ 
+         log::trace!(
+@@ -1063,6 +1053,12 @@
+             }
+         }
+ 
++        // zookeepr patch: a file list becomes the files it names.
++        if result.format == self.inner.atoms.URI_LIST {
++            return crate::linux::platform::clipboard_files(&result.bytes)
++                .ok_or(Error::ContentNotAvailable);
++        }
++
+         let text = if result.format == self.inner.atoms.STRING {
+             // ISO Latin-1
+             // See: https://stackoverflow.com/questions/28169745/what-are-the-options-to-convert-iso-8859-1-latin-1-to-a-string-utf-8
+@@ -1166,6 +1162,54 @@
+     }
+ }
+ 
++// zookeepr patch: the formats a clipboard read asks for, best first: text, then a file list (a file manager's copy),
++// then the images. Read takes the first one the owner offers, so text wins over an image offered beside it.
++fn read_order(atoms: &Atoms, images: &[(Atom, ImageFormat)]) -> Vec<Atom> {
++    let mut order = vec![
++        atoms.UTF8_STRING,
++        atoms.UTF8_MIME_0,
++        atoms.UTF8_MIME_1,
++        atoms.STRING,
++        atoms.TEXT,
++        atoms.TEXT_MIME_UNKNOWN,
++        atoms.URI_LIST,
++    ];
++    order.extend(images.iter().map(|(atom, _)| *atom));
++    order
++}
++
++// zookeepr patch: the first of `formats` the owner's TARGETS offer.
++fn first_offered<'a>(formats: &'a [Atom], available: &[Atom]) -> Option<&'a Atom> {
++    formats.iter().find(|format| available.contains(format))
++}
++
++// zookeepr patch: the read order against TARGETS shaped like real owners' offers.
++#[cfg(test)]
++mod read_order_tests {
++    use super::*;
++
++    #[test]
++    fn text_beats_files_beats_images() {
++        let atoms = Atoms {
++            UTF8_STRING: 1,
++            TEXT_MIME_UNKNOWN: 2,
++            URI_LIST: 3,
++            PNG__MIME: 4,
++            ..Atoms::default()
++        };
++        let images = [(atoms.PNG__MIME, ImageFormat::Png)];
++        let order = read_order(&atoms, &images);
++        let pick = |offered: &[Atom]| first_offered(&order, offered).copied();
++        // A browser's copied image with its alt text, a file manager's copy, a screenshot tool's image.
++        assert_eq!(pick(&[atoms.PNG__MIME, atoms.UTF8_STRING]), Some(atoms.UTF8_STRING));
++        assert_eq!(pick(&[atoms.PNG__MIME, atoms.TEXT_MIME_UNKNOWN]), Some(atoms.TEXT_MIME_UNKNOWN));
++        assert_eq!(pick(&[atoms.PNG__MIME, atoms.URI_LIST]), Some(atoms.URI_LIST));
++        assert_eq!(pick(&[atoms.URI_LIST, atoms.UTF8_STRING]), Some(atoms.UTF8_STRING));
++        assert_eq!(pick(&[atoms.PNG__MIME]), Some(atoms.PNG__MIME));
++        assert_eq!(pick(&[99]), None);
++    }
++}
++
+ fn into_unknown<E: std::fmt::Display>(error: E) -> Error {
+     Error::Unknown {
+         description: error.to_string(),
 diff -r a/gpui_platform_linux-0.3.0/src/linux/x11/window.rs b/gpui_platform_linux-0.3.0/src/linux/x11/window.rs
---- a/gpui_platform_linux-0.3.0/src/linux/x11/window.rs	2006-07-24 03:21:28.000000000 +0200
-+++ b/gpui_platform_linux-0.3.0/src/linux/x11/window.rs	2026-12-14 03:24:09.616357532 +0100
+--- a/gpui_platform_linux-0.3.0/src/linux/x11/window.rs	2026-12-19 17:04:24.471632502 +0100
++++ b/gpui_platform_linux-0.3.0/src/linux/x11/window.rs	2026-12-19 17:04:24.499923154 +0100
 @@ -29,7 +29,7 @@
  };
  

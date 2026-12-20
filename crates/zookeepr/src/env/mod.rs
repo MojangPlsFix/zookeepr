@@ -34,6 +34,8 @@ pub struct Probe {
     login: Mutex<Option<Pending>>,
     /// PATH reported by the login shell; `None` if it failed or timed out.
     login_path: OnceLock<Option<String>>,
+    /// The harness config variables the login shell reported ([`probe::VARS`]), set with `login_path`.
+    login_vars: OnceLock<Vec<(String, String)>>,
     git: OnceLock<Option<GitFacts>>,
     git_loader: GitLoader,
 }
@@ -62,6 +64,7 @@ impl Probe {
             automount_root: sys::automount_root(),
             login: Mutex::new(login),
             login_path: OnceLock::new(),
+            login_vars: OnceLock::new(),
             git: OnceLock::new(),
             git_loader: Box::new(|lp| sys::git_facts(lp, GIT_TIMEOUT)),
         }
@@ -82,6 +85,7 @@ impl Probe {
             automount_root,
             login: Mutex::new(None),
             login_path: OnceLock::from(login_path),
+            login_vars: OnceLock::from(Vec::new()),
             git: OnceLock::new(),
             git_loader,
         }
@@ -92,9 +96,24 @@ impl Probe {
         self.login_path
             .get_or_init(|| {
                 let queued = self.login.lock().unwrap_or_else(PoisonError::into_inner).take();
-                queued.and_then(sys::login_path)
+                let out = queued.and_then(sys::login_output);
+                let _ = self
+                    .login_vars
+                    .set(out.as_deref().map(probe::parse_vars).unwrap_or_default());
+                out.as_deref().and_then(probe::parse_marker_output)
             })
             .as_deref()
+    }
+
+    /// The login environment's value of `name`, one of [`probe::VARS`] (waits for the login shell like
+    /// [`Probe::login_path`]); `None` when it is unset or the probe failed.
+    pub fn login_var(&self, name: &str) -> Option<&str> {
+        self.login_path();
+        self.login_vars
+            .get()?
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.as_str())
     }
 
     /// The login shell's PATH if it is known already; never waits for the queued run.
@@ -111,6 +130,18 @@ impl Probe {
 #[cfg(test)]
 mod tests {
     use super::Probe;
+
+    #[test]
+    fn login_vars_answer_by_name() {
+        let mut p = probe(Some("/bin"));
+        p.login_vars = std::sync::OnceLock::from(vec![
+            ("CODEX_HOME".to_owned(), "/c".to_owned()),
+            ("CLAUDE_CONFIG_DIR".to_owned(), "/cl".to_owned()),
+        ]);
+        assert_eq!(p.login_var("CLAUDE_CONFIG_DIR"), Some("/cl"));
+        assert_eq!(p.login_var("CODEX_HOME"), Some("/c"));
+        assert_eq!(p.login_var("PI_CONFIG_DIR"), None);
+    }
 
     fn probe(login_path: Option<&str>) -> Probe {
         Probe::from_parts(

@@ -339,6 +339,11 @@ impl RootView {
                     cx.quit();
                 }
             }
+            Action::Paste { terminal, text } => {
+                if let Some(view) = s.mirrors.view(&terminal) {
+                    view.update(cx, |v, cx| v.paste_confirmed(text, cx));
+                }
+            }
             Action::RemoveWorktree(_) | Action::RemoveProject { .. } | Action::HideWorktree(_) => {}
         }
     }

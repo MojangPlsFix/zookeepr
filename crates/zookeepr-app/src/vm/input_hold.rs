@@ -14,9 +14,10 @@ pub const MAX_HELD_BYTES: usize = 8 << 20;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HeldInput<K> {
     Key(K),
-    /// A paste; `confirmed` when the user already accepted an unsafe one.
+    /// A paste of `kind`; `confirmed` when the user already accepted an unsafe one.
     Paste {
         text: String,
+        kind: crate::vm::paste::PasteKind,
         confirmed: bool,
     },
     /// An IME commit: plain text, encoded the same in every mode.
@@ -117,6 +118,7 @@ mod hold_tests {
         assert_eq!(hold.admit(HeldInput::Text("é".into())), None);
         let paste = HeldInput::Paste {
             text: "a\nb".into(),
+            kind: crate::vm::paste::PasteKind::Text,
             confirmed: true,
         };
         assert_eq!(hold.admit(paste.clone()), None);

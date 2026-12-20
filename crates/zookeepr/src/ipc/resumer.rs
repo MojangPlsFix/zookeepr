@@ -80,6 +80,10 @@ impl World for Real {
         Path::new(path).is_dir()
     }
 
+    fn exists(&self, path: &str) -> bool {
+        Path::new(path).exists()
+    }
+
     fn is_worktree(&self, path: &str) -> bool {
         self.worktrees.iter().any(|worktree| worktree == path)
     }
@@ -128,7 +132,7 @@ impl Resumer {
     fn sync(&self, sched: &Sched, announce: bool) {
         let at = if self.closed.load(Ordering::Acquire) {
             None
-        } else if sched.ready() {
+        } else if sched.ready(self.clock.mono_ms()) {
             Some(self.clock.mono_ms())
         } else {
             sched.wake()
@@ -167,6 +171,23 @@ impl Resumer {
         }
     }
 
+    /// Terminals were lost with their PTY holder while the daemon runs (PLAN §PTY holder): they are planned like the
+    /// lost terminals of a start, under the gate in force (nothing in safe mode).
+    pub(crate) fn lost(&self, shared: &Shared) {
+        let (settings, _) = shared.prefs_now();
+        let gate = if self.hub.safe_mode() {
+            Gate::SafeMode
+        } else if settings.resume.enabled {
+            Gate::Resume
+        } else {
+            Gate::Disabled
+        };
+        match self.begin(shared, gate, false) {
+            Ok(queued) => tracing::info!(?gate, queued = queued.len(), "terminals lost with their holder planned"),
+            Err(err) => tracing::error!(error = %err.message, "cannot record the resume plan of a lost holder"),
+        }
+    }
+
     /// `core.resume_all`: leaves safe mode and resumes every `lost` and `stopped{safe_mode}` terminal now; returns
     /// the ones queued. When the plan cannot be recorded, nothing changes: the error, and still in safe mode.
     pub(crate) fn resume_all(&self, shared: &Shared) -> Result<Vec<TerminalId>, ErrorBody> {
@@ -182,6 +203,12 @@ impl Resumer {
         let _round = lock(&self.launching);
         let records = shared.projects.terminals();
         let plan = plan::plan(&records, gate, by_user, &Real::of(shared));
+        // Dropped before any of them is launched, so the launch round decides each as a plain shell.
+        for id in &plan.forget {
+            if let Err(err) = shared.projects.update(id, &mut |stored| stored.typed_agent = None) {
+                tracing::error!(terminal = %id, error = %err.message, "cannot drop a hand-typed agent");
+            }
+        }
         // One reading of both clocks: a deferred retry is due at its recorded time, however late it is scheduled.
         let (wall, mono) = (self.clock.wall_ms(), self.clock.mono_ms());
         let wait = |id: &TerminalId| {
@@ -402,13 +429,14 @@ impl Resumer {
         let (cwd, argv, note) = match respawn {
             Respawn::Shell { cwd } => (cwd, Vec::new(), None),
             Respawn::Command { cwd, command } => (cwd, Vec::new(), Some(command_note(&command))),
-            Respawn::Typed { harness, session, cwd } => {
-                run = shared
-                    .agents
-                    .typed_resume(harness, &session)
-                    .map(|argv| (harness, argv));
-                if run.is_none() {
-                    tracing::warn!(terminal = %rec.id, harness = harness.key(), "harness not found; the shell resumes without its agent");
+            Respawn::Typed { harness, argv, cwd } => {
+                run = shared.agents.typed_resume(harness, argv).map(|argv| (harness, argv));
+                match rec.typed_agent.as_mut() {
+                    // Until its early window has passed (`recovered`): a loss before that drops it.
+                    Some(typed) if run.is_some() => typed.resumed = true,
+                    _ => {
+                        tracing::warn!(terminal = %rec.id, harness = harness.key(), "harness not found; the shell resumes without its agent")
+                    }
                 }
                 (cwd, Vec::new(), None)
             }
@@ -458,8 +486,10 @@ impl Resumer {
     }
 }
 
-/// Agent `id`'s resume outlived its early window: its consecutive failures are over.
+/// Agent `id`'s resume outlived its early window: its consecutive failures are over, and a hand-typed agent it
+/// brought back is no longer one that was just relaunched.
 fn recovered(shared: &Shared, id: &TerminalId) {
+    shared.terminals.typed_recovered(id);
     let cleared = shared.projects.update(id, &mut |stored| {
         if stored.state == TermState::Running {
             stored.retry = None;
@@ -473,8 +503,7 @@ fn recovered(shared: &Shared, id: &TerminalId) {
 impl Watch for Resumer {
     fn output(&self, id: &TerminalId) {
         let mut sched = lock(&self.sched);
-        sched.output(id);
-        if sched.ready() {
+        if sched.output(id) {
             self.sync(&sched, false);
         }
     }

@@ -183,3 +183,55 @@ fn usage_follows_the_snapshot_and_events_and_reloads_are_answered() {
     );
     assert_eq!((c.usage.answers(), c.usage.throttled().len()), (2, 0));
 }
+
+/// An image paste's `terminal.put_file`: the path, the core's refusal, or the link's end comes back for its terminal;
+/// only a core that lists the feature takes it.
+#[test]
+fn put_file_answers_with_the_path_or_why_not() {
+    let (mut c, rx, link) = live();
+    assert!(!c.takes_files(), "a welcome without the feature");
+    if let Some(w) = c.welcome.as_mut() {
+        w.features.push(TERMINAL_PUT_FILE.to_owned());
+    }
+    assert!(c.takes_files());
+    assert!(c.put_file("t_00000001", "image.png", "aGk=".to_owned()));
+    let req = last_request(&rx);
+    assert_eq!(req.m, TERMINAL_PUT_FILE);
+    assert_eq!(req.p, json!({"id": "t_00000001", "name": "image.png", "data": "aGk="}));
+    assert_eq!(
+        c.on_item(link, ok(req.id, json!({"path": "/s/files/t_00000001/image.png"})), 2),
+        [Update::FilePut {
+            terminal: "t_00000001".into(),
+            result: Ok("/s/files/t_00000001/image.png".into()),
+        }]
+    );
+    assert!(c.put_file("t_00000001", "image.png", "aGk=".to_owned()));
+    let req = last_request(&rx);
+    let refused = Item::Msg(DaemonMsg::Response(Response {
+        id: req.id,
+        reply: Reply::Err(ErrorBody::bad_request("the file is larger than 8 MiB")),
+    }));
+    assert_eq!(
+        c.on_item(link, refused, 3),
+        [Update::FilePut {
+            terminal: "t_00000001".into(),
+            result: Err("the file is larger than 8 MiB".into()),
+        }]
+    );
+    assert!(c.put_file("t_00000002", "image.png", "aGk=".to_owned()));
+    let req = last_request(&rx);
+    assert!(matches!(
+        &c.on_item(link, ok(req.id, json!({"nope": 1})), 4)[..],
+        [Update::FilePut { result: Err(_), .. }]
+    ));
+    assert!(c.put_file("t_00000002", "image.png", "aGk=".to_owned()));
+    let updates = c.on_item(link, Item::Ended("gone".into()), 5);
+    assert!(
+        updates.contains(&Update::FilePut {
+            terminal: "t_00000002".into(),
+            result: Err("the connection ended".into()),
+        }),
+        "{updates:?}"
+    );
+    assert!(!c.put_file("t_00000002", "image.png", "aGk=".to_owned()), "no link");
+}

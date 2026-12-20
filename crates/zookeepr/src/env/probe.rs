@@ -6,10 +6,43 @@ pub const MARKER: &str = "__ZOOKEEPR_PATH_7f3a__";
 /// Default WSL automount root.
 pub const DEFAULT_AUTOMOUNT_ROOT: &str = "/mnt/";
 
-/// Shell command line (for `-c`) that prints `MARKER PATH MARKER`.
+/// Delimiter around the harness config variables in the login-shell output.
+pub const VARS_MARKER: &str = "__ZOOKEEPR_VARS_7f3a__";
+
+/// The login environment's variables the daemon reads besides PATH: where the harnesses keep their config (their
+/// session hooks go there, D41).
+pub const VARS: [&str; 4] = [
+    "CLAUDE_CONFIG_DIR",
+    "CODEX_HOME",
+    "PI_CODING_AGENT_DIR",
+    "PI_CONFIG_DIR",
+];
+
+/// Shell command line (for `-c`) that prints `MARKER PATH MARKER`, then `VARS_MARKER` and each of [`VARS`] as
+/// `NAME=value` ended by a unit separator (0x1f), then `VARS_MARKER`. POSIX sh and fish read it alike.
 #[must_use]
 pub fn path_script() -> String {
-    format!("printf '%s%s%s' '{MARKER}' \"$PATH\" '{MARKER}'")
+    let vars: String = VARS
+        .iter()
+        .map(|name| format!("; printf '{name}=%s\\037' \"${name}\""))
+        .collect();
+    format!("printf '%s%s%s' '{MARKER}' \"$PATH\" '{MARKER}'; printf '{VARS_MARKER}'{vars}; printf '{VARS_MARKER}'")
+}
+
+/// The non-empty [`VARS`] in the probe output `out`.
+#[must_use]
+pub fn parse_vars(out: &str) -> Vec<(String, String)> {
+    let Some(start) = out.find(VARS_MARKER).map(|at| at + VARS_MARKER.len()) else {
+        return Vec::new();
+    };
+    let rest = &out[start..];
+    let block = &rest[..rest.find(VARS_MARKER).unwrap_or(rest.len())];
+    block
+        .split('\u{1f}')
+        .filter_map(|pair| pair.split_once('='))
+        .filter(|(name, value)| VARS.contains(name) && !value.is_empty())
+        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        .collect()
 }
 
 /// Extract the text between the first two markers; `None` if absent or empty.

@@ -22,8 +22,8 @@ Tags: **[user]** means the user decided it explicitly. **[default]** means a rec
 | D7 | Environments are `native` (the Windows host or the Linux host) and `wsl:<distro>`, one daemon each. A WSL daemon runs **inside its distro** as a static-musl Linux binary. The app reaches it through `wsl.exe -d <distro> --exec <deployed>/zookeepr core connect`, a stdio⇄socket pump. A hidden, detached `zookeepr core keepalive` process per distro keeps the distro running exactly as long as its daemon. **The keepalive is the daemon's job, not the app's.** A WSL daemon started headless (by the CLI, with no app) launches its own Windows-side keeper through WSL interop (`wsl.exe -d <distro> --exec … core keepalive`, detached on the Windows side) before it reports a terminal as durable. If interop is unavailable, results carry `persistence: "degraded"` and the UI shows it. **[user, 2026-12-14, S5]** The keeper is launched through the distro init's interop server (`WSL_INTEROP=/run/WSL/1_interop`), never the daemon's inherited session `WSL_INTEROP`: a session socket is served by that session's `wsl.exe`, so the keeper would join the app's kill job and could not be relaunched once the session ends. `WSL_INTEROP` unset in the daemon's environment means interop is off (`degraded` at once); otherwise persistence is `degraded` until the keeper connects. See `docs/spikes/d-wsl.md` (P1, P2). |
 | D8 | The daemon owns: PTYs, the **authoritative libghostty-vt screen** for every terminal (it answers DA/DSR/OSC queries even with no GUI attached), the workspace model for its environment (projects, worktrees, terminal tabs), agent status, and usage readings for its environment. The app attaches only to terminals it shows (the visible tab plus an LRU of 2). On attach the daemon sends a VT repaint, then live bytes, and the app re-parses them for rendering. |
 | D9 | The app owns: the environment list and order, the selection, window geometry and UI prefs (`ui.json`), fonts, rendering, and `config.toml`. It also keeps a cached last snapshot per environment (`envs/native.json`, `envs/wsl-<hash8 of registration GUID, else of name>.json`; the logical id `wsl:<distro>` and its last-known name are stored inside the file, because `:` is not a valid Windows filename character), which it uses to draw stopped environments, the cross-environment AGENTS list, and the D42 boot rule. It pushes daemon-relevant settings, plus the known environment list, to each daemon on connect. Only one `zookeepr-app` instance runs at a time (`app.lock`). A second launch asks the running app, through the native core, to focus its window, then exits. |
-| D10 | Daemon lifecycle: any client autostarts the daemon detached (guarded by `spawn.lock`, then `core.lock`). It exits after **60 s with no live terminals and no clients**. Connections that identify as `keepalive` or `reporter` in the handshake don't count as clients; the roles exist for lifecycle accounting, not security. On Windows, terminal children run in a kill-on-close Job Object, so they never outlive the daemon as orphans. The app's own bridge job is `KILL_ON_JOB_CLOSE | BREAKAWAY_OK`. The daemon is always spawned detached with explicit breakaway, and its job membership is checked after launch. Falling back into the app's kill job is never accepted. On Linux, a `systemd-run --user` transient service gets an explicit, allowlisted bootstrap env (instance paths, env id) via `--setenv` and an instance-namespaced unit name. It keeps systemd's default cgroup cleanup; no `KillMode=process`. Crash-loop markers and lifecycle changes that affect resume eligibility are committed **synchronously, before any recovery spawn**; only cosmetic metadata is debounced. There are no holder processes and no live handover: a daemon crash or upgrade ends its terminals, and they are **auto-resumed**. **[user: auto-resume]** **[user, 2026-12-14, S5]** An outer launcher job that denies breakaway does not make the spawn fail: the daemon leaves the app's job and lands in the outer job. That is accepted; a daemon whose own job has `KILL_ON_JOB_CLOSE` reports `persistence: "degraded"` with the warning "terminals won't survive closing <launcher>". The app's own kill job is still never accepted (`breakaway_denied`), and neither is a launcher whose own job refuses breakaway. See `docs/spikes/d-wsl.md` (P4). |
-| D11 | Upgrades: the daemon runs from a versioned copy (`…/zookeepr/core/<ver>-<hash8>/`). The app requires an **exact protocol match** (no N−1 support in v1; scope review). On a mismatch it offers "Restart core". An outdated core with 0 live terminals restarts silently, through an atomic daemon-side `restart_if_idle`. That call stops admitting new work first, then returns `busy` if any terminal, pending recovery, pending launch or mutation exists. With live terminals the app shows "Restart core (N terminals; agents resume)" and never restarts silently. `hello`, `core status` and `core stop/restart` use a small **stable management envelope** that every protocol version accepts, so a client of any version can still stop or restart a mismatched core. |
+| D10 | Daemon lifecycle: any client autostarts the daemon detached (guarded by `spawn.lock`, then `core.lock`). It exits after **60 s with no live terminals and no clients**. Connections that identify as `keepalive` or `reporter` in the handshake don't count as clients; the roles exist for lifecycle accounting, not security. On Windows, terminal children run in a kill-on-close Job Object, so they never outlive their PTY holder (the daemon before 2026-12-19) as orphans. The app's own bridge job is `KILL_ON_JOB_CLOSE | BREAKAWAY_OK`. The daemon is always spawned detached with explicit breakaway, and its job membership is checked after launch. Falling back into the app's kill job is never accepted. On Linux, a `systemd-run --user` transient service gets an explicit, allowlisted bootstrap env (instance paths, env id) via `--setenv` and an instance-namespaced unit name. It keeps systemd's default cgroup cleanup; no `KillMode=process`. Crash-loop markers and lifecycle changes that affect resume eligibility are committed **synchronously, before any recovery spawn**; only cosmetic metadata is debounced. Terminals run in a PTY holder that outlives a core crash or upgrade (amended 2026-12-19, "PTY holder now"; was: no holder processes, no live handover); a terminal lost with its holder or a reboot is **auto-resumed**. **[user: auto-resume]** **[user, 2026-12-14, S5]** An outer launcher job that denies breakaway does not make the spawn fail: the daemon leaves the app's job and lands in the outer job. That is accepted; a daemon whose own job has `KILL_ON_JOB_CLOSE` reports `persistence: "degraded"` with the warning "terminals won't survive closing <launcher>". The app's own kill job is still never accepted (`breakaway_denied`), and neither is a launcher whose own job refuses breakaway. See `docs/spikes/d-wsl.md` (P4). |
+| D11 | Upgrades (terminals keep running across a restart since 2026-12-19, see "PTY holder now"): the daemon runs from a versioned copy (`…/zookeepr/core/<ver>-<hash8>/`). The app requires an **exact protocol match** (no N−1 support in v1; scope review). On a mismatch it offers "Restart core". An outdated core with 0 live terminals restarts silently, through an atomic daemon-side `restart_if_idle`. That call stops admitting new work first, then returns `busy` if any terminal, pending recovery, pending launch or mutation exists. With live terminals the app shows "Restart core (N terminals keep running)" (amended 2026-12-19, "PTY holder now"; was "…; agents resume") and never restarts silently. `hello`, `core status` and `core stop/restart` use a small **stable management envelope** that every protocol version accepts, so a client of any version can still stop or restart a mismatched core. |
 | D12 | **Runs in the background, like Spotify.** **[user]** Closing the window hides `zookeepr-app` to the **system tray** (Windows notification area; Linux StatusNotifierItem). The window and its GPU resources are destroyed, and the process stays as a small tray client that keeps receiving daemon events. The tray menu has Open, Quit (the app exits, the cores keep running) and "Quit and stop all terminals" (also a palette action). The app **starts at login in the background** by default (tray only, toggle `app.start_at_login`; a Windows `HKCU\…\Run` entry or Linux `~/.config/autostart/zookeepr.desktop`). After a reboot this resumes agents without opening the window (D41/D42). If no tray host exists (a bare Linux WM), closing the window quits the app as before, and the cores keep running. Closing a tab kills that terminal, after a confirmation if its agent is working or blocked. |
 
 ## Binaries, crates, toolchain
@@ -82,10 +82,10 @@ Tags: **[user]** means the user decided it explicitly. **[default]** means a rec
 
 | # | Decision |
 |---|---|
-| D38 | Status comes from **OSC 7501 (Program Status Protocol) only**, parsed by libghostty-vt in the daemon, with the `OSC 7501;?` probe answered. No hooks are installed in v1. Lifecycle follows the spec: working and blocked are cleared on process exit or OSC 133 A; done and error stay until seen. An omp-specific OSC 133 deviation is allowed only if M3 testing proves it necessary. Only root records are shown; child `id` records are ignored. The sanitized `msg` is kept for tooltips and attention rows. The daemon tracks a **completion generation**, which advances only on an actual result (`done`, `error`, or `idle` after `working` from harnesses that never report done). It does not advance on `working → blocked`. `agent wait --until turn-end` waits on that generation and returns the reason (`done`, `error`, `interrupted`, `blocked`, `exited`). |
+| D38 | Status comes from **OSC 7501 (Program Status Protocol) only**, parsed by libghostty-vt in the daemon, with the `OSC 7501;?` probe answered. No hooks are installed in v1 for status (**[user, 2026-12-19]** session hooks that only report a hand-typed agent's session for resume are installed; see User decisions 2026-12-19). Lifecycle follows the spec: working and blocked are cleared on process exit or OSC 133 A; done and error stay until seen. An omp-specific OSC 133 deviation is allowed only if M3 testing proves it necessary. Only root records are shown; child `id` records are ignored. The sanitized `msg` is kept for tooltips and attention rows. The daemon tracks a **completion generation**, which advances only on an actual result (`done`, `error`, or `idle` after `working` from harnesses that never report done). It does not advance on `working → blocked`. `agent wait --until turn-end` waits on that generation and returns the reason (`done`, `error`, `interrupted`, `blocked`, `exited`). |
 | D39 | Display states are working, blocked (blocked, or error not yet seen), done (unseen), and idle. An interrupted run (`working → idle`) shows idle, never done. Seen `done` and `error` become idle. "Seen" is stored in the daemon. There is no "Clear status" action. |
 | D40 | Agents run as the PTY's direct program, through a login-shell wrapper on Unix/WSL so PATH and env match. On Windows, zookeepr resolves the real `.exe` (or the node entry point) instead of a `.cmd` shim. If only a shim exists and the prompt exceeds cmd.exe limits or can't be encoded, the spawn fails with `prompt_too_long` / `prompt_unencodable`. zookeepr generates session IDs: `claude --session-id <uuid>` / `--resume <uuid>`, and `pi`/`omp --session-id <id>` (open-or-create). For Codex, the thread id is taken from Codex's own per-pane OSC 7577 saved-chat registration where the installed version emits it (openai/codex#66383; verify in M3). Only the validated UUID is extracted; reported argv and cwd are never executed. Otherwise it resumes with `codex resume --last` in that worktree, labelled ambiguous, and two panes are never bound to the same guessed id. Codex gets `--no-daemon` if supported. The initial prompt is passed as argv, never typed into a terminal that may not be ready. |
-| D41 | **Auto-resume** happens on daemon start for terminals that were lost (reboot, crash, upgrade), never for ones that exited normally. Shells come back as a login shell in their last cwd. Agents come back with the harness resume argv and the stored id. **[user, 2026-12-18]** A shell whose foreground program was a harness agent the user typed, with a known session id, comes back as a login shell in its last cwd that then runs that harness's resume argv (`claude --resume <id>`); quitting the agent returns to the shell. An agent that had exited before the loss is not resumed; see User decisions (2026-12-18). Other commands come back as a fresh shell and are never re-run. Shells start first, then agents 2 at a time. Backoff retries only spawn failures and unsuccessful early resume exits. A clean exit, an explicit close or a user stop ends retries at any elapsed time. **Safe mode**: 3 unclean starts within 5 min means nothing auto-resumes. The resume argv comes only from the built-in harness table. **[user: auto-resume]** |
+| D41 | **Auto-resume** happens on daemon start for terminals that were lost (reboot, a PTY holder that died; since 2026-12-19 a core crash, restart or upgrade keeps them running, see "PTY holder now"), never for ones that exited normally. Shells come back as a login shell in their last cwd. Agents come back with the harness resume argv and the stored id. **[user, 2026-12-18]** A shell whose foreground program was a harness agent the user typed, with a known session id, comes back as a login shell in its last cwd that then runs that harness's resume argv (`claude --resume <id>`); quitting the agent returns to the shell. **[user, 2026-12-19]** The session comes from the harness's own session hook or extension, installed automatically for Claude Code, Codex, omp and Pi; the resumed shell runs the agent from a private launch file, never a typed line (User decisions 2026-12-19). An agent that had exited before the loss is not resumed; see User decisions (2026-12-18). Other commands come back as a fresh shell and are never re-run. Shells start first, then agents 2 at a time. Backoff retries only spawn failures and unsuccessful early resume exits. A clean exit, an explicit close or a user stop ends retries at any elapsed time. **Safe mode**: 3 unclean starts within 5 min means nothing auto-resumes. The resume argv comes only from the built-in harness table. **[user: auto-resume]** |
 | D42 | WSL after a reboot: when the app starts (normally at login, in the tray, per D12), it boots only the distros that had live agent terminals, plus the selected environment. The daemons themselves are never registered to autostart; the tray app starts them. **[default]** |
 
 ## Agent control (agents drive the app)
@@ -435,6 +435,93 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
   per-process mapping yet: they come back as plain shells. Copy unchanged: the Restart core banner's "agents
   resume" now holds for hand-typed agents too.
 
+## User decisions (2026-12-19)
+
+- **Harness session hooks, installed automatically** **[user]** (after sessions typed into shell tabs kept coming back
+  as bare shells: the daemon read Claude Code's `sessions/<pid>.json` in the instance's config dir, which under the
+  dev launcher's isolated `ZOOKEEPR_HOME` was never Claude's; amends D38 "no hooks in v1", D41 and the 2026-12-18
+  hand-typed decision, whose session source and typed resume line it replaces; like Herdr TUI). Each environment's
+  `core serve` keeps one session hook per harness in that environment's config dirs, from the user's login
+  environment (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `PI_CODING_AGENT_DIR`, `PI_CONFIG_DIR`, else `~/.claude`,
+  `~/.codex`, `~/.omp/agent`, `~/.pi/agent`), only where the dir exists: Claude Code a `SessionStart` handler in
+  `settings.json` (matcher `^(startup|resume|clear|compact|fork)$`, timeout 10 s; `"shell": "powershell"` on
+  Windows); Codex the same in `hooks.json`, recorded as trusted in `config.toml` (`[hooks.state."<hooks.json
+  path>:session_start:<g>:<h>"] trusted_hash`, Codex's hash of the hook, verified against Codex 0.177.4; Codex runs
+  no untrusted user hook; the path as Codex names it: `CODEX_HOME` canonicalized, `~/.codex` as written, Windows
+  without `\\?\`) with `[features] hooks = true` unless the user set it; omp and Pi an extension
+  `zookeepr-session.ts` in their `extensions/` dir (omp: not when it shares Pi's dir). Every hook runs `zookeepr
+  agent report-session <harness>` from the terminal's own `ZOOKEEPR_BIN_DIR` (outside a zookeepr terminal it does
+  nothing), so it never changes across upgrades and reaches the daemon of the tab it runs in; on Windows through
+  PowerShell, `zookeepr.exe` inheriting the hook's stdin (piping `$input` re-encodes it). The command checks
+  `ZOOKEEPR_TERMINAL_ID` and `ZOOKEEPR_SOCKET` before reading stdin, reads at most 64 KiB until 0.5 s idle, skips
+  subagents (Claude `agent_id`, a Codex inside another Codex, a nested omp, Pi outside its TUI), sends
+  `agent.report_session {terminal, harness, session_id, path, source, seq}` on a reporter connection within 0.5 s
+  and always exits 0 silently. The daemon accepts it for a running shell tab when the id is valid for the harness
+  (Claude Code and Codex canonical UUIDs; omp and Pi a plain word), a path is clean and absolute, and `seq` is above
+  the last one: `typed_agent {harness, session_id, path, seq}` is stored at once (durably); a new session (`/clear`,
+  a fork, compaction) replaces it; the prompt's return (OSC 133 A) clears it; a loss keeps it. Edits keep the rest
+  of each file byte for byte (JSON with comments, TOML layout) and remove only our entries. Isolated instances
+  (`ZOOKEEPR_HOME` without `ZOOKEEPR_ALLOW_REAL_HOME=1`) install only into `<h>/providers/<harness>`; the app
+  forwards `ZOOKEEPR_ALLOW_REAL_HOME` and `ZOOKEEPR_ALLOW_NETWORK` to an isolated WSL instance's bridge and the
+  launcher keeps them for an isolated daemon; `ci/win.sh launch` sets `ZOOKEEPR_ALLOW_REAL_HOME=1` (the dev app is
+  the user's real test install). The `sessions/<pid>.json` read is removed: every harness has a hook or extension.
+  Accepted defaults (Main, awaiting user review): the opt-out is `[resume] harness_hooks = true` (`false` removes our
+  entries); the one-time notice per environment, shown as a notification to the first app that views the
+  environment once hooks are in place, is titled "Session hooks added" and says "zookeepr added a session hook to
+  {Claude Code, Codex, omp and Pi} so agents you start in a terminal come back in the same conversation after a
+  restart. To remove it, set harness_hooks = false under [resume] in zookeepr's config.toml." AC-RESUME-27, 28.
+- **Hand-typed agents resume from a launch file** (accepted default, Main; like herdr-core `resume/launch.rs`;
+  replaces the typed resume line of 2026-12-18): the lost shell starts as the user's shell so its startup files run
+  (bash, zsh, sh, dash: `-lic`; fish: `-lic` with `$argv`; other Unix shells: `/bin/sh -c` without startup files;
+  PowerShell: `-NoExit` after its integration script; cmd: `/K pushd <helper dir> && zookeepr.exe __resume & popd`,
+  since cmd looks in the worktree before `PATH` and its command line cannot carry a quoted program; a helper path
+  with `% & | < > ^ "` resumes the shell alone), which runs `zookeepr __resume`; the helper claims
+  the private launch file `<state>/resume/<terminal>-<nonce>.json` (`{argv, cwd}`, mode 0600 in a 0700 dir, named by
+  `ZOOKEEPR_RESUME`) once, changes to its cwd and becomes the agent (Windows: runs it and waits); when the agent ends
+  the user is in the shell as it would have started (shell integration on), and a failure prints one line and
+  leaves the shell. Leftover launch files are swept at the daemon start. The argv comes only from the harness table:
+  `claude --resume <id>`, `codex resume <id>`, `omp --resume=<session file or id>`, `pi --session <session file or
+  id>`; a reported session file that no longer exists (an agent quit before its first message) leaves a plain shell,
+  which forgets it (as does any record that cannot resume).
+  A resumed agent lost again within 10 s of its launch drops its record (no relaunch loop); one session
+  (harness, id, file, cwd) resumes in one shell only (the most recently active; the others come back as plain
+  shells and forget it); agent launches are at least 250 ms apart (`SPACING_MS`), besides the `max_parallel_agents`
+  gate. AC-RESUME-27, 29.
+- **PTY holder now** **[user]** (2026-12-19: "a separate PTY holder process keeps every terminal running across
+  core restarts/updates, done now, before the alpha"; amends D6, D8, D10, D11 and D41, PLAN §PTY holder, AC-CORE-18
+  to AC-CORE-20, AC-PERSIST-26, AC-RESUME-08 and AC-RESUME-27, adds AC-CORE-55 to AC-CORE-59): every terminal's
+  program runs in the environment's PTY holder, `zookeepr core holder <key>`, a small process `core serve` starts
+  from its versioned copy, detached like a core (its own `systemd-run --user` unit, else the double fork /
+  breakaway start). The holder owns the PTY masters (Windows: the pseudo consoles and the kill-on-close job, so
+  programs end with the holder, never orphaned), is every program's parent, reaps it and keeps the last 1 MiB of
+  each terminal's output; it parses nothing and decides nothing. It speaks a private wire (socket `<run>/h-<key>`,
+  owner-only, plus a random token from its record `<run>/h-<key>.json`) to exactly one controller, the newest core
+  that said `hello`. The core keeps the VTs, records and everything else (D8 otherwise unchanged). A planned restart
+  (`core.restart`, `restart_if_idle`, SIGTERM) hands over: the holder seals the core's output, the core parses it,
+  writes its pending input and VT replies, and sends every exact screen, which the holder keeps in memory (D23:
+  screens still never touch the disk) for the next core; the records stay `running`; the next core adopts the same
+  processes, rebuilds the screens and parses the output that came in the gap. After a core crash the next core
+  rebuilds each screen from the tail, quietly and marked inexact, then nudges the size so full-screen programs
+  repaint; in safe mode it replays no tail (a blank screen). A new build never ends an old holder: the old one
+  drains (no new terminals; it exits after its last one ends) and new terminals go to a holder of the new build.
+  D41's auto-resume now applies only to real losses (a reboot, a holder that died): a holder dying under a running
+  core makes its terminals `lost` and the core resumes them at once, as at a start. `core stop` ends the held
+  programs too, and with no core running starts one to do so. A WSL keeper bridges a core restart for up to 15 s
+  while a holder runs, so the distro stays up for the next core. **Banner copy** (accepted default, agent): D11's
+  "Restart core (N terminals; agents resume)" becomes **"Restart core (N terminals keep running)"**
+  (`copy.restart_core_action`). **Pre-holder cores** (Main, accepted default, 2026-12-19, review council Sol-1): a
+  core older than the holder owns its PTYs, so restarting it ends its terminals. A daemon with the holder lists
+  `pty_holder` in the `features` of its `welcome` and `refused`; for a core without it the banner's action reads
+  **"Restart core (ends N terminals)"** (`copy.restart_core_ends_action`). A holder of another wire version
+  cannot be taken over: it answers `mismatch` with the names of its terminals and drains; the core shows those
+  records `stopped{old_holder}` and never auto-resumes them beside the running originals. **Not done** (agent,
+  recorded so nobody assumes it): the holder does not restart a
+  crashed core (clients autostart cores, as before); a handover that the holder does not confirm within 5 s does not
+  keep the old core running, since the programs run on either way and only the next screens are inexact (Orca's
+  "old daemon keeps running" needs two cores at once, which `core.lock` forbids); no descriptor passing (Unix-only,
+  Herdr TUI keeps it experimental). Codex panes adopted after a restart keep their recorded session id but get no new
+  OSC 7577 registrations until they are relaunched (the token lives in the program's environment, set at spawn).
+
 ## Agent decisions (2026-12-18)
 - **`Ctrl+V` without text on the clipboard goes to the program** **[Main, 2026-12-18]** (accepted default; user
   report: a screenshot pasted into Claude Code in a WSL tab sent nothing; amends the user decision "Ctrl+V pastes in
@@ -496,6 +583,120 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
   `ConsoleHost.HandleBreak`); under CPU load E2E-14 hit it about once in 20 runs. The step tests the terminal's
   interrupt path (app → core → ConPTY → the program), not pwsh, so on Windows the interrupted run is typed into
   `cmd.exe` started in the tab; the rest of E2E-14 stays on the default shell. Revisit once upstream fixes #28299.
+
+- **Windows goldens stay advisory for now** **[Main, 2026-12-19]** (the user delegated: "idc"): the Linux goldens
+  the user approved on 2026-12-18 are the approved baseline. The Windows side-by-side report is clean
+  (2026-12-18, gpu-headless) but CI's `ui-windows` renders on `no-gpu`, so Windows goldens approved from a local GPU
+  render could fail on CI for reasons unrelated to the UI. Windows UI scenes keep running against the mockups
+  (advisory) until goldens are generated on CI's backend and approved.
+
+## Agent decisions (2026-12-19): paste, image paste and drops
+
+Accepted defaults under the delegation of standard UI/UX choices, from the clipboard research (Windows Terminal,
+Herdr, Orca); they amend the agent decision "`Ctrl+V` without text on the clipboard goes to the program", the user
+decision "Ctrl+V pastes in the terminal", AC-TERM-10 and PLAN §Keybindings.
+
+- **Paste, image paste and drops** (Main, accepted default): every paste chord (`Ctrl+V`, `Ctrl+Shift+V`,
+  `Shift+Insert`, a platform paste) pastes the clipboard's text, else its copied files, else its image; with nothing
+  pasteable `Ctrl+V` still goes to the program as `^V`. **Image:** the app re-encodes a non-PNG clipboard image
+  (Windows `CF_DIB` arrives as BMP, TIFF, JPEG, GIF, WebP) as PNG off the UI thread and sends it to the terminal's
+  core with the new `terminal.put_file {id, name, data}` (base64, at most 8 MiB decoded; the core lists the request in
+  `welcome.features`); the core writes `<state>/files/<terminal>/<name>` on its own machine (a WSL core gives a Linux
+  path) under a `[A-Za-z0-9._-]` name made unique (`image.png`, `image-2.png`), removes the directory with the
+  terminal and, at each start, those of terminals it no longer has (Herdr's `put`). The app pastes the returned path,
+  bracketed when the program enabled mode 2004 and without Enter, quoted for what reads it like a copied file's path
+  (below). "Sending image…" shows when the put takes over a second; a failure shows a
+  notice and pastes nothing. A core without the request (an older build) leaves the image to the program: `Ctrl+V`
+  as `^V`, as before. **Copied files and drops** (GPUI's external-path drop) paste one way: each path quoted for what
+  reads it, joined by spaces, a trailing space, bracketed when mode 2004 is on, never Enter. A shell (no harness in
+  front) gets shell words: POSIX `'…'` with `'\''`; PowerShell `'…'` with every single quote doubled, ‘ ’ ‚ ‛ included
+  (never `"…"`, which expands `$`, `$( )` and backticks); cmd `"…"`, and a path holding `%` `!` `^` or `"`, which cmd
+  changes even in quotes, is refused with a notice (review council 2026-12-19). A harness in front gets the agent
+  form (Orca's rule, because Claude Code strips only one pair of quotes and Codex shlex-splits a spaced path): raw
+  when every character is literal, else backslash-escaped (also a POSIX word), a Windows path double-quoted unless a
+  double-quoted string would expand it, then the shell's form, so a stale harness (its reported app outlives it at
+  the prompt) never makes a shell expand a path. A WSL terminal gets its distro's
+  Linux paths: `\\wsl.localhost\<distro>\x` and `\\wsl$\<distro>\x` of its distro become `/x`, drive paths go under
+  the distro's real automount root (the WSL core reports it in `welcome.env.automount_root`; `/mnt/` from an older
+  core), and another distro's or a network share's path is refused with a notice, as is any path with a control
+  character (Herdr). **Text:** ESC becomes U+241B (Orca), so no pasted sequence, nested `ESC[20ESC[201~1~` included,
+  can end the bracketed paste; other C0/C1 controls but Tab and line breaks are dropped (Windows Terminal); CRLF
+  becomes LF, and unbracketed LF becomes CR; an unbracketed paste whose only line break is trailing whitespace is
+  trimmed (Windows Terminal's `TrimPaste`); an unbracketed multi-line paste still asks first ("Paste N lines?",
+  `Paste` sends it). **Middle click** pastes when the program does not take the mouse (or with Shift): Linux's
+  primary selection, else the clipboard (WSLg, Windows), as Herdr does. Right click still does nothing (scope
+  review). **`Ctrl+C` copies a selection** **[user, via Main: "copy/paste like Windows Terminal"]**: with text
+  selected it copies it and clears the selection (Windows Terminal, Orca, Herdr's `copy_key`), else it is the
+  program's `^C`; it follows `edit.copy` (unbound, `Ctrl+C` is always `^C`). `Ctrl+Shift+C` and `Ctrl+Insert` keep
+  copying without clearing. **OSC 52** stays
+  off in both directions (D44), stricter than every audit point (write-only, capped, non-empty UTF-8, no queries,
+  coalesced, ignored during replay), so no setting is added. The decisions are `vm::paste`.
+- **Image paste per harness** (Main, user requirement "image paste works in every harness"): the route is chosen from
+  the tab's harness (the agent tab's own, else its OSC 7501 `app`), and every supported harness takes the pasted path,
+  so the path is the route wherever the core can hold the file (`vm::paste::image_route`):
+
+  | Harness | A pasted image path | Its own clipboard read | Route |
+  |---|---|---|---|
+  | Claude Code | attaches it (its drag-and-drop, code.claude.com/docs/en/common-workflows "Work with images") | `Ctrl+V` (Linux, WSL), `Alt+V` (Windows, WSL); WSLg's BMP fails to convert (anthropics/claude-code#61609) | path |
+  | Codex | attaches a single image path, shlex-unquoted, Windows paths mapped in WSL (codex-rs/tui `paste_input.rs` `copy_pasted_image_path`, `clipboard_paste.rs` `normalize_pasted_path`) | arboard, PowerShell fallback in WSL (`clipboard_paste.rs`) | path |
+  | omp | attaches pasted image paths, quoted or backslash-escaped (#3506; `custom-editor.ts` `extractImagePastePathsFromText`) | `Ctrl+V` (+ `Alt+V` on Windows), PowerShell in WSL | path |
+  | Pi | inserts the path itself: its `Ctrl+V` saves the image and pastes the path, which the model reads with `read` (earendil-works/pi#11215, `clipboard-image.ts`) | wl-paste/xclip, PowerShell in WSL | path |
+  | a shell, anything else | a usable argument | — | path |
+
+  Without `terminal.put_file` on the core every row falls back to the program's own key (`^V`).
+
+## Agent decisions (2026-12-19): session hook and resume hardening
+
+From the wave20 review council; they refine the user decisions "Harness session hooks, installed automatically" and
+"Hand-typed agents resume from a launch file" without changing what the user sees.
+
+- **A symlinked harness config is rewritten where it points** (agent): `settings.json`, `hooks.json`,
+  `config.toml` or an extension file that is a symlink (stow, chezmoi, home-manager) is resolved and its target
+  rewritten through a temp file beside the target, so the link stays; a link to nothing, or a target that cannot be
+  written (a Nix store), fails that harness with a log line and changes nothing. Chosen over skipping symlinks with
+  a notice: the user made the link to keep that file as their config, writing through it is what their editor
+  does, and skipping would leave the hand-typed resume silently off for every dotfile-manager user. The temp file
+  is created private (Unix 0600, Windows a DACL for the user alone) and takes the replaced file's mode and, where
+  the user may, its group before the rename; on Windows `ReplaceFileW` keeps the replaced file's ACL and
+  attributes. A file zookeepr creates stays private.
+- **Codex trust follows the handler** (agent): Codex keys trust by position (`<hooks.json>:session_start:<g>:<h>`).
+  An outdated group of ours alone is replaced where it is; any other edit keeps the order of everyone else's
+  handlers, and each one an edit moved takes its `hooks.state` entry (all of it) to its new key, so the user's
+  hooks keep running after an install, update or removal of ours.
+- **Comments stay**: inserting into an empty object or array keeps the comments inside it, and a container ours
+  emptied but that holds a comment of the user's stays (empty but for the comment) instead of being removed.
+- **One worker applies `harness_hooks`** (agent): the daemon applies the switch on one thread in the order it was
+  set, skipping a value a later one replaced, so an opt-out made while the startup install waits for the login
+  environment always ends with the hooks removed.
+- **The launch file is checked on the handle that is read** (agent): `__resume` claims a file only in a private dir
+  (opened without following a link: this user's, Unix no group or other bits, Windows a DACL allowing no one but
+  the user, `SYSTEM` and the Administrators, and owned by the user), opens the claimed file without following a link
+  and without blocking on a FIFO, and checks that same handle: a regular file of this user, private, one name, at
+  most 64 KiB. Windows creates the resume dir with a protected DACL for the user alone, which its files inherit.
+- **report-session is not bound to its terminal; accepted risk** (agent): any process of the user that can reach
+  the owner-only socket may report a session for another of that user's shell tabs. A per-terminal token in the
+  environment (Herdr's `OSC7577_TOKEN`) would not make this a boundary: the same user reads any of their processes'
+  environments (`/proc/<pid>/environ`, the Windows PEB), and the token would have to survive core restarts in the
+  records. The report can only select a validated session id or a clean absolute path for the harness table's own
+  resume argv, so the worst case is the wrong conversation resuming in that tab.
+
+## Agent decisions (2026-12-20): PTY holder lifetime
+
+- **A holder no core can reach ends its terminals** (accepted default, agent; amends "PTY holder now", adds
+  AC-CORE-60): a holder runs on between cores by design, but one whose record (`<run>/h-<key>.json`) or socket
+  (`<run>/h-<key>`) is gone while no core is connected can never be found or reached by any core again: its run dir
+  or the whole instance home was removed (a deleted `ZOOKEEPR_HOME`, a cleaned runtime dir), or a core forgot it
+  after a failed connect and resumed its terminals elsewhere. It hangs every program up as `core stop` does (killed
+  after the kill grace) and exits, instead of keeping a process and a PTY per program forever. A connected core
+  keeps running it, and the check repeats when that core leaves. The holder notices through one watch of its own
+  private run dir (inotify on Linux, a change notification on Windows), which costs nothing while idle (D15) and
+  watches no project or worktree, so D36's "no fs watchers" (status refresh) is untouched; where the watch cannot
+  start, the holder runs as before. **Not done**: a reachable holder never times out (it waits for the next core,
+  however long), and a home moved elsewhere is not noticed.
+- **Test runs audit their PTY holders** (agent): `just test-unit`, `just test-int` and `just e2e` end with
+  `ci/holder-audit.sh` (`zk-holder-audit`, testkit). A holder started during the run whose test home is gone, or
+  whose test process is (a test killed before its cleanup), gets 3 s to end on its own; then it is listed, killed
+  and the run fails. Holders left by older runs are listed as a warning only.
 
 ## Scope review (user, 2026-12-14)
 

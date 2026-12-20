@@ -211,7 +211,7 @@ fn parse_owner(text: &str) -> Option<(u32, u64)> {
 
 /// Whether the root `base` belongs to no live test process (a test killed before its `Drop` ran). A root without
 /// a readable record is someone's being created unless it is older than [`UNOWNED_GRACE`].
-fn abandoned(base: &Path) -> bool {
+pub fn abandoned(base: &Path) -> bool {
     match fs::read_to_string(base.join(OWNER))
         .ok()
         .as_deref()
@@ -452,6 +452,35 @@ impl TestHome {
         matches!(file.try_lock(), Err(fs::TryLockError::WouldBlock))
     }
 
+    /// The PTY holder processes of this home (`core holder <key>` running an executable under `<h>`).
+    pub fn holder_processes(&self) -> Vec<ProcInfo> {
+        procs::scan(&self.0.base, false)
+            .into_iter()
+            .filter(|p| p.why == "exe" && procs::alive(p.pid, p.stat.start) && p.cmdline.contains(" core holder "))
+            .collect()
+    }
+
+    /// Whether a PTY holder's record (`<run>/h-<key>.json`) is left: a holder may still run terminals.
+    pub fn holder_records(&self) -> bool {
+        fs::read_dir(&self.0.layout.run)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|entry| {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                name.starts_with("h-") && name.ends_with(".json")
+            })
+    }
+
+    /// SIGKILLs every PTY holder of this home: their terminals die with them (a holder crash, a reboot-like loss).
+    #[track_caller]
+    pub fn kill_holders(&self) {
+        for p in self.holder_processes() {
+            procs::kill9(p.pid, p.stat.start);
+            crate::journey::record("kill9_holder", serde_json::json!({"pid": p.pid}));
+        }
+    }
+
     /// The `core serve` processes of this home: the ones running an executable under `<h>`.
     pub fn serve_processes(&self) -> Vec<ProcInfo> {
         procs::scan(&self.0.base, false)
@@ -621,7 +650,8 @@ impl Instance {
 
     /// Graceful stop, then the leftovers: waits for them to exit, kills what remains. Returns what was killed.
     fn cleanup(&self) -> Vec<ProcInfo> {
-        if self.home.daemon_lock_held() {
+        // A PTY holder outlives a killed core: `core stop` starts a core that adopts and stops its terminals.
+        if self.home.daemon_lock_held() || self.home.holder_records() {
             let _ = self.cli().args(["core", "stop"]).deadline(STOP_DEADLINE).try_run();
             let start = Instant::now();
             while self.home.daemon_lock_held() && start.elapsed() < STOP_DEADLINE {

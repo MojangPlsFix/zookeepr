@@ -88,12 +88,17 @@ zk_journey! {
         let (mut app, _held, repo) = app_in_distro(&inst, &distro, &side);
         let (shell, agent) = shell_and_agent(&side, &repo);
 
-        j.step("kill -9 of the distro's core: the app's reconnect starts a new one, the shell and the agent resume", &[
+        j.step("kill -9 of the distro's core and its PTY holder (a loss, as a crash of both): the app's reconnect starts a new core, the shell and the agent resume", &[
             "AC-PERSIST-13", "AC-RESUME-01",
         ], || {
             let old = side.pids("core serve");
             assert_eq!(old.len(), 1, "{:?}", side.processes());
+            let holders = side.pids("core holder");
+            assert!(!holders.is_empty(), "a holder runs the terminals: {:?}", side.processes());
             side.kill9(old[0]);
+            for holder in holders {
+                side.kill9(holder);
+            }
             wait_for("a new core", PATIENCE * 3, || {
                 let now = side.pids("core serve");
                 (now.len() == 1 && now[0] != old[0]).then_some(())

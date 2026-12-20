@@ -178,13 +178,14 @@ fn terminal_verbs_autostart_variants() {
 
 #[test]
 fn cli_lifecycle_durable_before_reply() {
-    // AC-PERSIST-26: `kill -9` right after `terminal new` printed its result, 50 times; each run also closes a
-    // terminal first.
+    // AC-PERSIST-26: `kill -9` of the core and its PTY holder (a loss the terminals do not survive) right after
+    // `terminal new` printed its result, 50 times; each run also closes a terminal first.
     let home = Home::new();
     let project = home.add_project();
     let kill9 = || {
         let pid = home.daemon_pid().to_string();
         assert!(Command::new("kill").args(["-9", &pid]).status().unwrap().success());
+        home.kill_holders();
         home.wait_gone();
     };
     let new = || {

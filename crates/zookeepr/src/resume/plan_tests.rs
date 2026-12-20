@@ -8,6 +8,8 @@ const U: &str = "0b5e2c1a-3f4d-4e6b-8a7c-9d0e1f2a3b4c";
 
 struct Fake {
     dirs: HashSet<&'static str>,
+    /// Files that exist besides the dirs (hand-typed agents' session files).
+    files: HashSet<&'static str>,
     worktrees: HashSet<&'static str>,
     alive: Vec<(u32, u64)>,
 }
@@ -16,6 +18,7 @@ impl Fake {
     fn new(dirs: &[&'static str]) -> Fake {
         Fake {
             dirs: dirs.iter().copied().collect(),
+            files: HashSet::new(),
             worktrees: HashSet::from(["/w"]),
             alive: Vec::new(),
         }
@@ -25,6 +28,9 @@ impl Fake {
 impl World for Fake {
     fn is_dir(&self, path: &str) -> bool {
         self.dirs.contains(path)
+    }
+    fn exists(&self, path: &str) -> bool {
+        self.dirs.contains(path) || self.files.contains(path)
     }
     fn is_worktree(&self, path: &str) -> bool {
         self.worktrees.contains(path)
@@ -402,8 +408,22 @@ fn typed_shell(n: u32, harness: &str, session: &str, since_ms: u64) -> TerminalR
     shell.typed_agent = Some(zookeepr_proto::model::TypedAgent {
         harness: harness.into(),
         session_id: session.into(),
+        path: None,
+        seq: 1,
+        resumed: false,
     });
     shell
+}
+
+fn with_path(mut shell: TerminalRec, path: &str) -> TerminalRec {
+    if let Some(typed) = shell.typed_agent.as_mut() {
+        typed.path = Some(path.into());
+    }
+    shell
+}
+
+fn typed_argv(argv: &[&str]) -> Vec<String> {
+    argv.iter().map(|s| (*s).to_owned()).collect()
 }
 
 #[test]
@@ -412,7 +432,7 @@ fn hand_typed_agent_resumes_inside_its_shell_in_the_last_cwd() {
         decide(&typed_shell(1, "claude", U, 0), &Fake::new(&["/w", "/w/sub"])),
         Decision::Respawn(Respawn::Typed {
             harness: Harness::Claude,
-            session: U.into(),
+            argv: typed_argv(&["claude", "--resume", U]),
             cwd: "/w/sub".into()
         })
     );
@@ -421,13 +441,41 @@ fn hand_typed_agent_resumes_inside_its_shell_in_the_last_cwd() {
         typed_shell(1, "claude", U, 5),
         agent(2, "pi", U, 9),
         rec(3, TermKind::Shell),
-        typed_shell(4, "claude", U, 1),
+        typed_shell(4, "codex", U, 1),
     ];
     let plan = plan(&records, Gate::Resume, false, &Fake::new(&["/w", "/w/sub"]));
     assert_eq!((plan.shells, plan.agents), (vec![id(3)], vec![id(2), id(1), id(4)]));
+    assert!(plan.forget.is_empty());
     // Safe mode holds it back like any terminal.
     let held = super::plan(&records[..1], Gate::SafeMode, false, &Fake::new(&["/w", "/w/sub"]));
     assert_eq!(held.stops, vec![(id(1), SAFE_MODE)]);
+}
+
+#[test]
+fn every_harness_resumes_from_its_table_argv() {
+    let mut world = Fake::new(&["/w", "/w/sub"]);
+    world.files.insert("/h/s.jsonl");
+    let argv = |rec: TerminalRec| match decide(&rec, &world) {
+        Decision::Respawn(Respawn::Typed { argv, .. }) => argv,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(argv(typed_shell(1, "codex", U, 0)), typed_argv(&["codex", "resume", U]));
+    assert_eq!(
+        argv(with_path(typed_shell(1, "omp", "", 0), "/h/s.jsonl")),
+        typed_argv(&["omp", "--resume=/h/s.jsonl"])
+    );
+    assert_eq!(
+        argv(with_path(typed_shell(1, "pi", "a1", 0), "/h/s.jsonl")),
+        typed_argv(&["pi", "--session", "/h/s.jsonl"])
+    );
+    assert_eq!(
+        argv(typed_shell(1, "pi", "a1", 0)),
+        typed_argv(&["pi", "--session", "a1"])
+    );
+    assert_eq!(
+        argv(with_path(typed_shell(1, "claude", U, 0), "/h/s.jsonl")),
+        typed_argv(&["claude", "--resume", U])
+    );
 }
 
 #[test]
@@ -438,9 +486,9 @@ fn hand_typed_agent_with_an_unknown_session_leaves_a_plain_shell() {
         ("claude", "x; touch pwned"),
         ("claude", ""),
         ("claude", &U.to_uppercase()),
-        // A harness without a session source, or none of the table.
-        ("pi", U),
-        ("codex", U),
+        ("codex", "--last"),
+        ("pi", "-x"),
+        ("omp", ""),
         ("vim", U),
     ] {
         assert_eq!(
@@ -450,7 +498,64 @@ fn hand_typed_agent_with_an_unknown_session_leaves_a_plain_shell() {
         );
     }
     let plan = plan(&[typed_shell(1, "vim", U, 0)], Gate::Resume, false, &world);
-    assert_eq!((plan.shells, plan.agents), (vec![id(1)], vec![]));
+    assert_eq!(
+        (plan.shells, plan.agents, plan.forget),
+        (vec![id(1)], vec![], vec![id(1)])
+    );
+}
+
+#[test]
+fn a_session_whose_file_is_gone_leaves_a_plain_shell() {
+    // An agent quit (or cleared) before its first message wrote nothing to resume.
+    let world = Fake::new(&["/w", "/w/sub"]);
+    let plain = Decision::Respawn(Respawn::Shell { cwd: "/w/sub".into() });
+    assert_eq!(
+        decide(&with_path(typed_shell(1, "claude", U, 0), "/gone.jsonl"), &world),
+        plain
+    );
+    assert_eq!(
+        decide(&with_path(typed_shell(1, "omp", "a1", 0), "/gone.jsonl"), &world),
+        plain
+    );
+    // The shell comes back alone and forgets it, as its prompt's return would: nothing tries it again.
+    let gone = with_path(typed_shell(1, "claude", U, 0), "/gone.jsonl");
+    let plan = plan(&[gone], Gate::Resume, false, &world);
+    assert_eq!((plan.shells, plan.forget), (vec![id(1)], vec![id(1)]));
+}
+
+#[test]
+fn an_agent_lost_again_within_its_early_window_is_dropped() {
+    let world = Fake::new(&["/w", "/w/sub"]);
+    let mut relaunched = typed_shell(1, "claude", U, 0);
+    if let Some(typed) = relaunched.typed_agent.as_mut() {
+        typed.resumed = true;
+    }
+    assert_eq!(
+        decide(&relaunched, &world),
+        Decision::Respawn(Respawn::Shell { cwd: "/w/sub".into() })
+    );
+    let plan = plan(&[relaunched], Gate::Resume, false, &world);
+    assert_eq!(
+        (plan.shells, plan.agents, plan.forget),
+        (vec![id(1)], vec![], vec![id(1)])
+    );
+}
+
+#[test]
+fn one_session_resumes_once() {
+    let world = Fake::new(&["/w", "/w/sub", "/w/other"]);
+    let mut elsewhere = typed_shell(3, "claude", U, 1);
+    elsewhere.last_cwd = Some(EnvPath("/w/other".into()));
+    let records = [
+        typed_shell(1, "claude", U, 5),
+        typed_shell(2, "claude", U, 9),
+        elsewhere,
+        typed_shell(4, "codex", U, 2),
+    ];
+    let plan = plan(&records, Gate::Resume, false, &world);
+    // The most recently active shell keeps the session; the other comes back alone and forgets it.
+    assert_eq!(plan.agents, vec![id(2), id(4), id(3)]);
+    assert_eq!((plan.shells, plan.forget), (vec![id(1)], vec![id(1)]));
 }
 
 #[test]

@@ -185,6 +185,7 @@ fn degraded_and_refused_banners() {
     c.set_degraded(false);
     assert_eq!(c.banner(0, "Ubuntu"), None);
 
+    c.set_features(&[PTY_HOLDER.to_owned()]);
     c.refused(4);
     assert_eq!(c.retry_at(0), None);
     c.lost(3);
@@ -194,7 +195,41 @@ fn degraded_and_refused_banners() {
     assert_eq!(banner.text(), "Core update pending");
     assert_eq!(
         banner.actions(),
-        vec!["Restart core (4 terminals; agents resume)".to_owned()]
+        vec!["Restart core (4 terminals keep running)".to_owned()]
+    );
+}
+
+/// DECISIONS "PTY holder now" (amended 2026-12-19): a core that does not advertise `pty_holder` (older than the
+/// holder) owns its PTYs, so restarting it ends its terminals, and the update banner's action says so.
+#[test]
+fn a_core_without_the_holder_warns_that_its_restart_ends_the_terminals() {
+    let mut c = ConnState::new(true);
+    c.attempt(0);
+    c.welcomed(false);
+    c.set_features(&["terminal.put_file".to_owned()]);
+    c.set_update(Some(3));
+    let banner = c.banner(0, "Linux").expect("a banner");
+    assert_eq!(
+        banner,
+        Banner::Update {
+            live_terminals: 3,
+            holder: false
+        }
+    );
+    assert_eq!(banner.actions(), ["Restart core (ends 3 terminals)"]);
+    c.set_features(&["terminal.put_file".to_owned(), PTY_HOLDER.to_owned()]);
+    assert_eq!(
+        c.banner(0, "Linux").expect("a banner").actions(),
+        ["Restart core (3 terminals keep running)"]
+    );
+    // A refusing core says it in `refused`; the last word counts.
+    c.lost(1);
+    c.attempt(1);
+    c.set_features(&[]);
+    c.refused(2);
+    assert_eq!(
+        c.banner(1, "Linux").expect("a banner").actions(),
+        ["Restart core (ends 2 terminals)"]
     );
 }
 
@@ -435,11 +470,18 @@ fn update_pending_banner_until_confirmed() {
     let mut c = ConnState::new(true);
     c.attempt(0);
     c.welcomed(true);
+    c.set_features(&[PTY_HOLDER.to_owned()]);
     c.set_update(Some(0));
-    assert_eq!(c.banner(0, "Linux"), Some(Banner::Update { live_terminals: 0 }));
+    assert_eq!(
+        c.banner(0, "Linux"),
+        Some(Banner::Update {
+            live_terminals: 0,
+            holder: true
+        })
+    );
     c.set_update(Some(7));
     let banner = c.banner(0, "Linux").expect("a banner");
-    assert_eq!(banner.actions(), ["Restart core (7 terminals; agents resume)"]);
+    assert_eq!(banner.actions(), ["Restart core (7 terminals keep running)"]);
     assert_eq!(
         c.note(0, "Linux"),
         Some(degraded_text("Linux")),
@@ -463,6 +505,12 @@ fn update_pending_banner_until_confirmed() {
     c.lost(8);
     c.attempt(8);
     c.refused(4);
-    assert_eq!(c.banner(9, "Linux"), Some(Banner::Update { live_terminals: 4 }));
+    assert_eq!(
+        c.banner(9, "Linux"),
+        Some(Banner::Update {
+            live_terminals: 4,
+            holder: true
+        })
+    );
     assert_eq!(c.note(9, "Linux"), None);
 }

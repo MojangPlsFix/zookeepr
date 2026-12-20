@@ -58,6 +58,7 @@ fn argv_is_allowlisted() {
         &l.unit_name("0.4.0+1a2b3c4d"),
         Path::new("/h/core/0.4.0-1a2b3c4d/zookeepr"),
         &env,
+        &["core", "serve"],
     );
     assert_eq!(
         argv,
@@ -88,6 +89,27 @@ fn argv_is_allowlisted() {
     for absent in ["--scope", "KillMode", "CANARY", "PATH", "WSL_", "ALLOW"] {
         assert!(!joined.contains(absent), "{absent} in {joined}");
     }
+}
+
+#[test]
+fn an_isolated_daemon_keeps_what_its_caller_allowed() {
+    let mut l = layout(Platform::Linux, Some("/h"));
+    l.real_home = true;
+    let env = daemon_env(&l, &Env::new(), &[]);
+    assert_eq!(env[1], ("ZOOKEEPR_ALLOW_REAL_HOME".to_owned(), "1".to_owned()));
+    assert!(!env.iter().any(|(k, _)| k == "ZOOKEEPR_ALLOW_NETWORK"));
+    l.network = true;
+    let env = daemon_env(&l, &Env::new(), &[]);
+    assert_eq!(env[2], ("ZOOKEEPR_ALLOW_NETWORK".to_owned(), "1".to_owned()));
+    // Outside isolation the real home is the instance's anyway: no flag.
+    let mut real = layout(Platform::Linux, None);
+    real.real_home = true;
+    real.network = true;
+    assert!(
+        !daemon_env(&real, &Env::new(), &[])
+            .iter()
+            .any(|(k, _)| k.contains("ALLOW"))
+    );
 }
 
 #[test]

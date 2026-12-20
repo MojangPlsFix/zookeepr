@@ -65,13 +65,15 @@ tracing-subscriber = { version = "0.3.23", default-features = false, features = 
 # `wsl_deploy.rs` (M1.W2, D54): the SHA-256 the WSL deploy script verifies before publishing the bundled core; already
 # in the tree (the UI harness's golden approval hashes, TEST-PLAN §5).
 sha2 = "0.11"
+# `vm/paste.rs`: a clipboard image (Windows `CF_DIB` as BMP, TIFF, JPEG, GIF, WebP) re-encoded as PNG for the image
+# paste. Already in the tree through GPUI's `image` with these features, so nothing new is vendored. Also the UI
+# harness's PNG shots, goldens and diffs (the `RgbaImage` type GPUI's readback returns).
+image = { version = "0.25", default-features = false, features = ["png", "bmp", "tiff", "jpeg", "gif", "webp"] }
 
 [dev-dependencies]
 zookeepr-testkit.workspace = true
 # UI harness: target/ui-report/results.json (TEST-PLAN §6).
 serde_json = "1"
-# UI harness: PNG shots, goldens and diffs (the `RgbaImage` type GPUI's readback returns).
-image = { version = "0.25", default-features = false, features = ["png"] }
 # UI harness: captures the wgpu "Selected GPU adapter" log line for the report and the backend assert (TEST-PLAN §1.2 rule 8).
 log = { version = "0.4", features = ["std"] }
 # UI harness: cross-thread event channel for fake-daemon pumps (AppDriver pattern, docs/spikes/b-gpui.md §5).

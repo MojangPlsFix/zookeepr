@@ -52,6 +52,15 @@ pub fn daemon_env(layout: &Layout, env: &Env, extra: &[(String, String)]) -> Vec
     let mut out = Vec::with_capacity(SESSION_KEYS.len() + WSL_KEYS.len() + 4 + extra.len());
     if let Some(home) = &layout.home {
         out.push(("ZOOKEEPR_HOME".to_owned(), path(home)));
+        // An isolated instance keeps what the caller allowed it (the dev launcher's real test install, D52).
+        for (flag, on) in [
+            ("ZOOKEEPR_ALLOW_REAL_HOME", layout.real_home),
+            ("ZOOKEEPR_ALLOW_NETWORK", layout.network),
+        ] {
+            if on {
+                out.push((flag.to_owned(), zookeepr_proto::layout::ALLOW_VALUE.to_owned()));
+            }
+        }
     }
     out.push(("ZOOKEEPR_STATE_DIR".to_owned(), path(&layout.state)));
     out.push(("ZOOKEEPR_SOCKET".to_owned(), path(&layout.socket)));
@@ -70,9 +79,9 @@ pub fn daemon_env(layout: &Layout, env: &Env, extra: &[(String, String)]) -> Vec
     out
 }
 
-/// `systemd-run --user` for a transient service, never `--scope`, with the default control-group cleanup (no
-/// `KillMode`).
-pub fn systemd_argv(unit: &str, bin: &Path, env: &[(String, String)]) -> Vec<String> {
+/// `systemd-run --user` for a transient service running `bin args…` (`core serve`, or a PTY holder's `core holder
+/// <key>` in a unit of its own), never `--scope`, with the default control-group cleanup (no `KillMode`).
+pub fn systemd_argv(unit: &str, bin: &Path, env: &[(String, String)], args: &[&str]) -> Vec<String> {
     let mut argv: Vec<String> = ["systemd-run", "--user", "--collect", "--quiet", "--unit", unit]
         .iter()
         .map(|s| (*s).to_owned())
@@ -81,8 +90,7 @@ pub fn systemd_argv(unit: &str, bin: &Path, env: &[(String, String)]) -> Vec<Str
     argv.push("OOMPolicy=continue".to_owned());
     argv.extend(env.iter().map(|(k, v)| format!("--setenv={k}={v}")));
     argv.push(bin.to_string_lossy().into_owned());
-    argv.push("core".to_owned());
-    argv.push("serve".to_owned());
+    argv.extend(args.iter().map(|arg| (*arg).to_owned()));
     argv
 }
 

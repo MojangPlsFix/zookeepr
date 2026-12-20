@@ -1,118 +1,174 @@
 use super::*;
+use zookeepr_proto::ids::TerminalId;
 
 const U: &str = "0150dfa9-cfda-469c-aca4-03b1d25b2a8f";
+const V: &str = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
 
-fn file(pid: u32, session: &str, start: Option<&str>) -> String {
-    let mut doc = serde_json::json!({"pid": pid, "sessionId": session, "cwd": "/w", "kind": "interactive"});
-    if let Some(start) = start {
-        doc["procStart"] = start.into();
-    }
-    doc.to_string()
-}
-
-#[test]
-fn pid_file_gives_the_session_of_that_process_only() {
-    assert_eq!(
-        pid_file_session(&file(42, U, Some("958962")), 42, Some(958_962)).as_deref(),
-        Some(U)
-    );
-    // The daemon cannot tell the start (Windows), or Claude did not record it: the pid decides.
-    assert_eq!(
-        pid_file_session(&file(42, U, Some("958962")), 42, None).as_deref(),
-        Some(U)
-    );
-    assert_eq!(pid_file_session(&file(42, U, None), 42, Some(1)).as_deref(), Some(U));
-    assert_eq!(
-        pid_file_session(&file(42, U, Some("later")), 42, Some(1)).as_deref(),
-        Some(U)
-    );
-    // A file left by an earlier process whose pid was reused, or another process's file.
-    assert_eq!(pid_file_session(&file(42, U, Some("958962")), 42, Some(958_963)), None);
-    assert_eq!(pid_file_session(&file(43, U, None), 42, None), None);
-}
-
-#[test]
-fn pid_file_without_a_canonical_session_is_ignored() {
-    for bad in ["x; touch pwned", "../x", &U.to_uppercase(), &U[1..]] {
-        assert_eq!(pid_file_session(&file(42, bad, None), 42, None), None, "{bad}");
-    }
-    for text in [
-        "",
-        "{",
-        "[]",
-        r#"{"pid":42}"#,
-        &format!(r#"{{"pid":"42","sessionId":"{U}"}}"#),
-    ] {
-        assert_eq!(pid_file_session(text, 42, None), None, "{text}");
+fn report(harness: &str, id: Option<&str>, path: Option<&str>, seq: u64) -> SessionReport {
+    SessionReport {
+        terminal: TerminalId::from_u32(1),
+        harness: harness.to_owned(),
+        session_id: id.map(str::to_owned),
+        path: path.map(str::to_owned),
+        source: Some("startup".to_owned()),
+        seq,
     }
 }
 
-fn typed(harness: &str, session: &str) -> TypedAgent {
+fn typed(harness: &str, id: &str, path: Option<&str>, seq: u64) -> TypedAgent {
     TypedAgent {
         harness: harness.to_owned(),
-        session_id: session.to_owned(),
+        session_id: id.to_owned(),
+        path: path.map(str::to_owned),
+        seq,
+        resumed: false,
     }
 }
 
 #[test]
-fn record_keeps_the_running_agents_session() {
-    const V: &str = "11111111-2222-4333-8444-555555555555";
-    let claude = typed("claude", U);
+fn reports_validate_per_harness() {
+    let t = "/home/u/.claude/projects/w/s.jsonl";
     assert_eq!(
-        after(None, Some(Harness::Claude), Some(U.to_owned())),
-        Some(claude.clone())
+        validate(&report("claude", Some(U), Some(t), 5)),
+        Ok(typed("claude", U, Some(t), 5))
     );
-    // A newer session (after `/clear`) replaces the old one.
     assert_eq!(
-        after(Some(&claude), Some(Harness::Claude), Some(V.to_owned())),
-        Some(typed("claude", V))
+        validate(&report("codex", Some(U), None, 5)),
+        Ok(typed("codex", U, None, 5))
     );
-    // A failed read keeps what the same harness reported.
-    assert_eq!(after(Some(&claude), Some(Harness::Claude), None), Some(claude.clone()));
-    assert_eq!(after(None, Some(Harness::Claude), None), None);
-    // Another harness in front, or the agent ended: nothing.
-    assert_eq!(after(Some(&claude), Some(Harness::Codex), None), None);
-    assert_eq!(after(Some(&claude), None, Some(V.to_owned())), None);
+    // omp and Pi resume from a session file alone, or from a plain id.
+    let file = "/home/u/.omp/agent/sessions/w/s.jsonl";
+    assert_eq!(
+        validate(&report("omp", None, Some(file), 1)),
+        Ok(typed("omp", "", Some(file), 1))
+    );
+    assert_eq!(
+        validate(&report("pi", Some("a1b2c3"), None, 1)),
+        Ok(typed("pi", "a1b2c3", None, 1))
+    );
+    let refused = [
+        (report("vim", Some(U), None, 1), Refused::UnknownHarness),
+        (report("claude", Some("U"), None, 1), Refused::BadSession),
+        (report("claude", Some(&U.to_uppercase()), None, 1), Refused::BadSession),
+        // Claude Code and Codex resume by id only.
+        (report("claude", None, Some(t), 1), Refused::BadSession),
+        (report("codex", Some(""), None, 1), Refused::BadSession),
+        (report("omp", None, None, 1), Refused::BadSession),
+        (report("pi", Some("-rf"), None, 1), Refused::BadSession),
+        (report("pi", Some("a b"), None, 1), Refused::BadSession),
+        (report("pi", Some(&"a".repeat(129)), None, 1), Refused::BadSession),
+        (report("omp", None, Some("relative/s.jsonl"), 1), Refused::BadPath),
+        (report("omp", None, Some("/a/../etc/s.jsonl"), 1), Refused::BadPath),
+        (report("omp", None, Some("/a/s\n.jsonl"), 1), Refused::BadPath),
+        (
+            report("claude", Some(U), Some(&format!("/{}", "a".repeat(4096))), 1),
+            Refused::BadPath,
+        ),
+    ];
+    for (report, why) in refused {
+        assert_eq!(validate(&report), Err(why), "{report:?}");
+    }
+    assert!(validate(&report("pi", Some(&"a".repeat(128)), None, 1)).is_ok());
 }
 
 #[test]
-fn syntax_follows_the_shell() {
-    assert_eq!(Syntax::of(Some(Kind::Bash), Os::Unix), Syntax::Posix);
-    assert_eq!(Syntax::of(Some(Kind::Zsh), Os::Unix), Syntax::Posix);
-    assert_eq!(Syntax::of(None, Os::Unix), Syntax::Posix);
-    assert_eq!(Syntax::of(Some(Kind::Fish), Os::Unix), Syntax::Fish);
-    assert_eq!(Syntax::of(Some(Kind::Pwsh), Os::Unix), Syntax::Pwsh);
-    assert_eq!(Syntax::of(Some(Kind::Pwsh), Os::Windows), Syntax::Pwsh);
-    assert_eq!(Syntax::of(None, Os::Windows), Syntax::Pwsh);
-    assert_eq!(Syntax::of(Some(Kind::Cmd), Os::Windows), Syntax::Cmd);
-}
-
-fn argv(items: &[&str]) -> Vec<String> {
-    items.iter().map(|s| (*s).to_owned()).collect()
+fn windows_paths_are_absolute_too() {
+    for path in [
+        r"C:\Users\u\.claude\projects\s.jsonl",
+        "c:/u/s.jsonl",
+        r"\\srv\share\s.jsonl",
+    ] {
+        assert!(clean_path(path), "{path}");
+    }
+    for path in ["C:", "C:rel", r"C:\a\..\b", "", "1:/x"] {
+        assert!(!clean_path(path), "{path}");
+    }
 }
 
 #[test]
-fn resume_line_quotes_for_each_shell() {
-    let simple = argv(&["/home/u/.local/bin/claude", "--resume", U]);
+fn a_new_session_replaces_the_record_and_a_stale_one_is_refused() {
+    let current = typed("claude", U, None, 10);
+    // `/clear` or a fork: another session, newer.
     assert_eq!(
-        line(Syntax::Posix, &simple),
-        format!("/home/u/.local/bin/claude --resume {U}")
+        accept(Some(&current), typed("claude", V, None, 11)),
+        Ok(typed("claude", V, None, 11))
     );
     assert_eq!(
-        line(Syntax::Fish, &simple),
-        format!("/home/u/.local/bin/claude --resume {U}")
+        accept(Some(&current), typed("claude", V, None, 10)),
+        Err(Refused::Stale)
     );
-    let odd = argv(&["/h/it's a $dir/claude", "a\\b", ""]);
-    assert_eq!(line(Syntax::Posix, &odd), r"'/h/it'\''s a $dir/claude' 'a\b' ''");
-    assert_eq!(line(Syntax::Fish, &odd), r"'/h/it\'s a $dir/claude' 'a\\b' ''");
-    let win = argv(&[r"C:\Users\o'neil\bin\claude.exe", "--resume", U]);
+    assert_eq!(accept(Some(&current), typed("claude", V, None, 9)), Err(Refused::Stale));
+    assert_eq!(accept(None, typed("codex", V, None, 1)), Ok(typed("codex", V, None, 1)));
+}
+
+#[test]
+fn the_resumed_mark_survives_only_the_same_session() {
+    let resumed = TypedAgent {
+        resumed: true,
+        ..typed("claude", U, None, 10)
+    };
+    let again = accept(Some(&resumed), typed("claude", U, None, 11)).unwrap();
+    assert!(again.resumed, "the resumed agent reports its own session again");
+    assert!(!accept(Some(&resumed), typed("claude", V, None, 11)).unwrap().resumed);
+    assert!(!accept(Some(&resumed), typed("codex", U, None, 11)).unwrap().resumed);
+    assert!(
+        !accept(Some(&resumed), typed("claude", U, Some("/t.jsonl"), 11))
+            .unwrap()
+            .resumed
+    );
+    assert!(!accept(None, typed("claude", U, None, 1)).unwrap().resumed);
+}
+
+#[test]
+fn resume_argv_comes_from_the_table() {
+    let s = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    let t = "/t/s.jsonl";
     assert_eq!(
-        line(Syntax::Pwsh, &win),
-        format!(r"& 'C:\Users\o''neil\bin\claude.exe' '--resume' '{U}'")
+        resume_argv(&typed("claude", U, Some(t), 1)),
+        Some((Harness::Claude, s(&["claude", "--resume", U]), Some(t)))
     );
-    assert_eq!(line(Syntax::Pwsh, &argv(&["a\u{2019}b"])), "& 'a\u{2019}\u{2019}b'");
     assert_eq!(
-        line(Syntax::Cmd, &argv(&[r"C:\Program Files\claude.exe", "--resume", U])),
-        format!(r#""C:\Program Files\claude.exe" "--resume" "{U}""#)
+        resume_argv(&typed("codex", U, None, 1)),
+        Some((Harness::Codex, s(&["codex", "resume", U]), None))
     );
+    assert_eq!(
+        resume_argv(&typed("omp", "abc", Some(t), 1)),
+        Some((Harness::Omp, s(&["omp", "--resume=/t/s.jsonl"]), Some(t)))
+    );
+    assert_eq!(
+        resume_argv(&typed("omp", "abc", None, 1)),
+        Some((Harness::Omp, s(&["omp", "--resume=abc"]), None))
+    );
+    assert_eq!(
+        resume_argv(&typed("pi", "", Some(t), 1)),
+        Some((Harness::Pi, s(&["pi", "--session", t]), Some(t)))
+    );
+    // Validated again: a record edited on disk launches nothing.
+    for bad in [
+        typed("claude", "x", None, 1),
+        typed("claude", "", Some(t), 1),
+        typed("pi", "-x", None, 1),
+        typed("pi", "", Some("rel"), 1),
+        typed("vim", U, None, 1),
+    ] {
+        assert_eq!(resume_argv(&bad), None, "{bad:?}");
+    }
+    // An unclean path is ignored, the id still resumes.
+    assert_eq!(
+        resume_argv(&typed("claude", U, Some("rel"), 1)),
+        Some((Harness::Claude, s(&["claude", "--resume", U]), None))
+    );
+}
+
+#[test]
+fn refusals_say_why() {
+    let all = [
+        Refused::UnknownHarness,
+        Refused::BadSession,
+        Refused::BadPath,
+        Refused::Stale,
+    ];
+    let messages: std::collections::HashSet<_> = all.iter().map(|r| r.message()).collect();
+    assert_eq!(messages.len(), all.len());
+    assert!(Refused::Stale.message().contains("newer"));
 }

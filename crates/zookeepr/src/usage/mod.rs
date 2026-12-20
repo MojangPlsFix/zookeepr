@@ -8,7 +8,7 @@
 //! limits), [`creds`] (the credential watch and auth hold) and [`scheduler`] (what to fetch and when). IO: [`shell`],
 //! `scheduler_sys` (the scheduler thread), `http_sys`, `creds_sys`.
 
-mod b64;
+pub(crate) mod b64;
 pub mod claude;
 pub mod codex;
 pub mod copilot;

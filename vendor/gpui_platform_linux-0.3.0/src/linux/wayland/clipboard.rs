@@ -117,6 +117,14 @@ impl<T: ReceiveData> DataOffer<T> {
         Some(ClipboardItem::new_string(result))
     }
 
+    // zookeepr patch: a file manager's copy (`text/uri-list`) as its files.
+    fn read_files(&self, connection: &Connection) -> Option<ClipboardItem> {
+        if !self.has_mime_type(FILE_LIST_MIME_TYPE) {
+            return None;
+        }
+        crate::linux::platform::clipboard_files(&self.read_bytes(connection, FILE_LIST_MIME_TYPE)?)
+    }
+
     fn read_image(&self, connection: &Connection) -> Option<ClipboardItem> {
         for format in ImageFormat::iter() {
             let mime_type = format.mime_type();
@@ -200,8 +208,10 @@ impl Clipboard {
             return self.contents.clone();
         }
 
+        // zookeepr patch: text, then files, then an image.
         let item = offer
             .read_text(&self.connection)
+            .or_else(|| offer.read_files(&self.connection))
             .or_else(|| offer.read_image(&self.connection))?;
 
         self.cached_read = Some(item.clone());
@@ -218,8 +228,10 @@ impl Clipboard {
             return self.primary_contents.clone();
         }
 
+        // zookeepr patch: text, then files, then an image.
         let item = offer
             .read_text(&self.connection)
+            .or_else(|| offer.read_files(&self.connection))
             .or_else(|| offer.read_image(&self.connection))?;
 
         self.cached_primary_read = Some(item.clone());

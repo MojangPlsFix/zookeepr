@@ -346,6 +346,17 @@ impl Pty {
     }
 }
 
+/// [`Pty::foreground`] of the program `pid` a PTY holder runs.
+pub fn foreground_of(pid: u32, _proc: &Path) -> io::Result<Foreground> {
+    read_process(win_plan::in_front(pid, &family(pid)))
+}
+
+/// [`Front::pid`] of the program `pid` a PTY holder runs.
+pub fn front_of(pid: u32) -> Option<u32> {
+    let front = win_plan::in_front(pid, &family(pid));
+    (front != pid).then_some(front)
+}
+
 /// The program in front of a terminal's own program, read on demand.
 pub struct Front(Weak<Shared>);
 

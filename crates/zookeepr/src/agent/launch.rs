@@ -304,12 +304,11 @@ impl From<LaunchError> for ErrorBody {
     }
 }
 
-/// The resume argv of `harness`'s session `session` for a shell to run (D41: a hand-typed agent comes back inside
-/// its shell): the table's resume argv with the program the lookup found (Windows: what runs it), without the
+/// The table's resume `argv` of a hand-typed agent ([`harness::typed_argv`]) for its resumed shell to run (D41: it
+/// comes back inside its shell), with the program the lookup found (Windows: what runs it), without the
 /// login-shell wrapper, which the shell itself stands in for, and without the statusline `--settings` the user's
 /// own run never had.
-pub fn typed_resume(harness: Harness, session: &str, target: &Target) -> Vec<String> {
-    let argv = harness::argv(harness, Start::Resume(session), &Options::default());
+pub fn typed_resume(argv: Vec<String>, target: &Target) -> Vec<String> {
     match target {
         Target::Unix { program, .. } => std::iter::once(program.clone())
             .chain(argv.into_iter().skip(1))

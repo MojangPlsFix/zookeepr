@@ -586,7 +586,8 @@ fn terminals(temp: &Temp) -> Terminals {
             shell_dir: None,
             probe: None,
             persistence: Persistence::Durable.into(),
-            claude_root: None,
+            resume: None,
+            files: None,
         },
         Arc::new(Book::default()),
     )

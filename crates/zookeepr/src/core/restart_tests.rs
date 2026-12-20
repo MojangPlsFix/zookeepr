@@ -132,6 +132,7 @@ impl Drain for FakeCore {
     fn close_admission(&mut self) {
         self.gate.close();
     }
+    fn hand_over(&mut self) {}
     fn commit_records(&mut self, _: StopKind) -> Result<(), String> {
         Ok(())
     }

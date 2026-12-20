@@ -13,10 +13,14 @@
 //!   attempt reports [`Phase::Starting`].
 //! - **`app.view`** (AC-PROTO-38): `visible` is true only on the selected environment's connection while the
 //!   window is shown; a push is sent only when it differs from the last one on that connection.
+//! - **Update banner** (D11, DECISIONS "PTY holder now"): its action says the terminals keep running only when the
+//!   core advertised [`PTY_HOLDER`] in its `welcome` or `refused`; restarting a core without it ends them.
 //!
 //! Pure: times are milliseconds on a monotonic clock the caller reads.
 
 use std::collections::VecDeque;
+
+use zookeepr_proto::handshake::PTY_HOLDER;
 
 /// Nominal waits before the next attempt, by the number of failures in a row (the last repeats).
 pub const BACKOFF_MS: [u64; 6] = [0, 1_000, 2_000, 5_000, 10_000, 30_000];
@@ -118,8 +122,9 @@ pub enum Banner {
     /// Terminals of this environment do not survive closing its WSL windows (D7), or, in an outer kill-on-close
     /// launcher job, closing that launcher (D10): `text` says which.
     Degraded { text: String },
-    /// "Core update pending" with "Restart core (n terminals; agents resume)".
-    Update { live_terminals: u32 },
+    /// "Core update pending" with "Restart core (n terminals keep running)", or with "Restart core (ends n
+    /// terminals)" when the core runs no PTY holder (`holder` false: its restart ends them).
+    Update { live_terminals: u32, holder: bool },
     /// "Core crashed repeatedly" with "Resume all": nothing was resumed (D41).
     SafeMode,
 }
@@ -151,7 +156,14 @@ impl Banner {
         match self {
             Banner::Disconnected | Banner::Degraded { .. } => Vec::new(),
             Banner::NotRunning => vec![RESTART_CORE.to_owned(), OPEN_LOGS.to_owned()],
-            Banner::Update { live_terminals } => vec![restart_core_action(*live_terminals)],
+            Banner::Update {
+                live_terminals,
+                holder: true,
+            } => vec![restart_core_action(*live_terminals)],
+            Banner::Update {
+                live_terminals,
+                holder: false,
+            } => vec![restart_core_ends_action(*live_terminals)],
             Banner::SafeMode => vec![RESUME_ALL.to_owned()],
         }
     }
@@ -173,7 +185,12 @@ pub fn window_title(blocked: u32) -> String {
 
 /// `copy.restart_core_action`.
 pub fn restart_core_action(live_terminals: u32) -> String {
-    format!("Restart core ({live_terminals} terminals; agents resume)")
+    format!("Restart core ({live_terminals} terminals keep running)")
+}
+
+/// `copy.restart_core_ends_action`: the action for a core that owns its PTYs (no [`PTY_HOLDER`]).
+pub fn restart_core_ends_action(live_terminals: u32) -> String {
+    format!("Restart core (ends {live_terminals} terminals)")
 }
 
 /// What the connection shows on this environment (`app.view`, connection-scoped).
@@ -241,6 +258,9 @@ pub struct ConnState {
     /// Update pending (M5.D1): the welcomed core runs another build and refused the silent restart with this many
     /// live terminals; the update banner shows until the user confirms.
     update: Option<u32>,
+    /// The core's terminals run in a PTY holder ([`PTY_HOLDER`] in its last `welcome` or `refused`): they keep
+    /// running across its restart.
+    holder: bool,
 }
 
 impl ConnState {
@@ -256,6 +276,7 @@ impl ConnState {
             deadline: None,
             restart: Restart::None,
             update: None,
+            holder: false,
         }
     }
 
@@ -295,6 +316,11 @@ impl ConnState {
         self.deadline = None;
         self.phase = Phase::Refused { live_terminals };
         self.sent_view = None;
+    }
+
+    /// The core's `features` (`welcome`, `refused`): whether it runs a PTY holder.
+    pub fn set_features(&mut self, features: &[String]) {
+        self.holder = features.iter().any(|f| f == PTY_HOLDER);
     }
 
     /// The welcomed core refused the silent restart with `live_terminals` live (the update banner), or the update
@@ -379,10 +405,14 @@ impl ConnState {
         match self.phase {
             Phase::Disconnected { since } if now.saturating_sub(since) >= FALLBACK_MS => Some(Banner::NotRunning),
             Phase::Disconnected { .. } => Some(Banner::Disconnected),
-            Phase::Refused { live_terminals } => Some(Banner::Update { live_terminals }),
+            Phase::Refused { live_terminals } => Some(Banner::Update {
+                live_terminals,
+                holder: self.holder,
+            }),
             Phase::Connected if self.safe_mode => Some(Banner::SafeMode),
             Phase::Connected if self.update.is_some() => Some(Banner::Update {
                 live_terminals: self.update.unwrap_or_default(),
+                holder: self.holder,
             }),
             Phase::Connected if self.degraded => Some(Banner::Degraded {
                 text: self.degraded_line(env),

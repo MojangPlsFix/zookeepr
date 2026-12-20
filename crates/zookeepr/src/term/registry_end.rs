@@ -186,7 +186,9 @@ impl Terminals {
         self.host.publish(&upsert(&record));
     }
 
+    /// The tab of `id` is gone: its pasted files go with it, and subscribers hear of the removal.
     fn publish_removed(&self, id: &TerminalId) {
+        self.forget_files(id);
         self.host.publish(&EventBody::Remove {
             kind: RecordKind::Terminal,
             id: id.to_string(),
@@ -210,19 +212,7 @@ impl Terminals {
     }
 }
 
-/// Starts killing `session`'s program; a helper thread sends `SIGKILL` once the grace has passed.
+/// Starts killing `session`'s program: the hangup now, the kill once the grace has passed.
 fn kill(session: &Session) {
-    let mut kill = session.kill(Instant::now());
-    let spawned = thread::Builder::new()
-        .name(format!("zk-kill-{}", session.pid()))
-        .stack_size(64 << 10)
-        .spawn(move || {
-            if let Some(wait) = kill.deadline().checked_duration_since(Instant::now()) {
-                thread::sleep(wait);
-            }
-            kill.poll(Instant::now());
-        });
-    if let Err(err) = spawned {
-        tracing::warn!(%err, "cannot start the kill timer; the program got only the hangup");
-    }
+    session.kill(Instant::now());
 }

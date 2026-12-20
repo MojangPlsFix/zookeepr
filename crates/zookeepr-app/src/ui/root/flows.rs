@@ -166,7 +166,7 @@ impl RootView {
                 return;
             }
             Action::HideWorktree(request) => remove::remove_failed(&request.name, &not_connected(&conn.spec.name)),
-            Action::CloseTab { .. } | Action::QuitAndStop => return,
+            Action::CloseTab { .. } | Action::QuitAndStop | Action::Paste { .. } => return,
         };
         if selected {
             self.notice = Some(notice);

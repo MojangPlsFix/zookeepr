@@ -5670,6 +5670,7 @@ dependencies = [
  "indexmap",
  "toml_datetime 1.1.3+spec-1.1.0",
  "toml_parser",
+ "toml_writer",
  "winnow 1.0.5",
 ]
 
@@ -7403,6 +7404,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "signal-hook-registry",
+ "toml_edit 0.25.21+spec-1.1.0",
  "tracing",
  "tracing-subscriber",
  "uds_windows",

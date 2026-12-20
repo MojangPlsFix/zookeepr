@@ -122,7 +122,7 @@ fn a_killed_daemon_leaves_no_console_host_or_program_behind() {
     let (mut daemon, _app) = busy_daemon(&inst);
     let children = descendants(daemon.pid);
     assert!(count(&children, "openconsole.exe") >= TERMINALS, "{children:?}");
-    daemon.kill9();
+    daemon.kill9_with_holders();
     daemon.wait_exit(Duration::from_secs(20));
     none_left(&children, Duration::from_secs(5));
 }
@@ -197,7 +197,7 @@ fn what_a_packaged_shell_started_ends_with_its_tab_and_with_a_killed_daemon() {
         second.iter().all(|(pid, (st, _))| alive(*pid, *st)),
         "the other tab's ping ended too"
     );
-    daemon.kill9();
+    daemon.kill9_with_holders();
     daemon.wait_exit(Duration::from_secs(20));
     none_left(&second, Duration::from_secs(5));
 }

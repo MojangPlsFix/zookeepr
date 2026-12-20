@@ -63,6 +63,7 @@ fn welcome(persistence: Persistence) -> Item {
             home: "/home/u".into(),
             shell: "/bin/sh".into(),
             uid: Some(1000),
+            automount_root: None,
         },
         ghostty: "1.1.0".into(),
         features: Vec::new(),
@@ -458,6 +459,7 @@ fn only_hello_goes_out_before_the_core_answers() {
         have: PROTO + 1,
         build: "t".into(),
         live_terminals: 1,
+        features: Vec::new(),
     }));
     c.on_item(link, refused, 1);
     assert!(c.restart_core(), "a refused connection still takes management requests");

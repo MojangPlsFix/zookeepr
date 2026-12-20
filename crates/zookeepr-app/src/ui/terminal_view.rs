@@ -3,7 +3,8 @@
 //! Derived from herdr-app src/terminal.rs (`TerminalView`: `ingest`/`output_turn`, `key_down`, `mouse`, `scroll`,
 //! `select`, `copy`, `paste`, the `EntityInputHandler` impl), Apache-2.0; modified: the mirror is fed by a
 //! [`ByteSource`] and input goes to an [`InputSink`] (the daemon attach stream arrives with M1.U12); no links, search,
-//! drops, images, context menu or copy-on-select; every decision lives in `vm/terminal_input.rs`.
+//! inline images, context menu or copy-on-select; every decision lives in `vm/terminal_input.rs` and, for paste,
+//! image paste and dropped files (`terminal_view/paste.rs`), `vm/paste.rs`.
 //!
 //! The view owns a local `zookeepr_vt` mirror. Output is fed in turns of at most `motion.drain_pacing_ms` (6 ms),
 //! after which the view yields to input and painting. Keys go through the root keymap: global chords stay the app's,
@@ -25,13 +26,13 @@
 use std::{cell::RefCell, future::poll_fn, rc::Rc, task::Poll, time::Instant};
 
 use gpui::{
-    App, ClipboardEntry, ClipboardItem, Context, ElementInputHandler, Entity, EventEmitter, FocusHandle, Focusable,
+    App, Context, ElementInputHandler, Entity, EventEmitter, ExternalPaths, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton as GpuiButton,
     ParentElement as _, Pixels, Point, Render, Styled as _, Subscription, Task, WeakEntity, Window, canvas, div,
 };
 use zookeepr_vt::{
     Error, Hooks, Terminal,
-    input::{self, BRACKETED_PASTE, FOCUS_REPORTING, FocusEvent, KeyEncoder, KeyEvent, Mods, MouseEncoder, PasteError},
+    input::{self, FOCUS_REPORTING, FocusEvent, KeyEncoder, KeyEvent, Mods, MouseEncoder},
     render::RenderState,
     text::Scroll,
 };
@@ -61,6 +62,9 @@ enum HeldKey {
 mod ime;
 mod mouse;
 mod paint;
+mod paste;
+
+pub use paste::{ClipImage, TargetFn};
 
 /// Where the mirror's output comes from: the attach stream's DATA (M1.U12), or bytes a test feeds.
 pub trait ByteSource: 'static {
@@ -79,9 +83,14 @@ pub trait InputSink: 'static {
 /// What the view tells its host.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TerminalEvent {
-    /// A paste the safety check refused (line breaks without bracketed paste, or the bracket terminator); nothing
-    /// was sent. The host may confirm it with [`TerminalView::paste_confirmed`].
+    /// A paste the safety check refused (line breaks without bracketed paste); nothing was sent. The host may
+    /// confirm it with [`TerminalView::paste_confirmed`].
     PasteRefused(String),
+    /// A clipboard image to put on the terminal's machine; the host pastes the path it gets back with
+    /// [`TerminalView::paste_image_path`].
+    PasteImage(ClipImage),
+    /// A paste refused for a reason to show (a dropped file another distro holds).
+    PasteNotice(String),
     /// `Ctrl+wheel`: this many terminal zoom steps (positive zooms in); the host owns the level.
     Zoom(i32),
 }
@@ -130,6 +139,8 @@ pub struct TerminalView {
     dead: bool,
     /// A paste chord went to the program as its own key (the clipboard held no text); its release follows it.
     paste_key_down: bool,
+    /// A `Ctrl+C` copied the selection ([`terminal_input::copy_key`]); its repeats and its release are swallowed too.
+    copy_key_down: bool,
     /// A turn of output is queued behind input and painting.
     pump_queued: bool,
     /// The render hold deadline a frame is scheduled for.
@@ -140,6 +151,8 @@ pub struct TerminalView {
     input_hold: InputHold<HeldKey>,
     /// The terminal the host's text input belongs to, shared by the host's views ([`TerminalView::set_input_owner`]).
     owner: Option<InputOwner>,
+    /// What a paste needs to know about this terminal ([`TerminalView::set_paste_target`]).
+    paste_target: Option<TargetFn>,
     _focus_subscriptions: [Subscription; 2],
 }
 
@@ -183,19 +196,6 @@ fn stroke(k: &Keystroke) -> Stroke<'_> {
 
 fn hsla(c: zookeepr_vt::Rgb) -> gpui::Hsla {
     theme::Color::hex(u32::from(c.r) << 16 | u32::from(c.g) << 8 | u32::from(c.b)).into()
-}
-
-/// What a paste chord pastes from `item` ([`terminal_input::clipboard_text`]).
-fn clipboard_text(item: &ClipboardItem) -> Option<String> {
-    let texts = item.entries().iter().filter_map(|e| match e {
-        ClipboardEntry::String(s) => Some(s.text().as_str()),
-        _ => None,
-    });
-    let files = item.entries().iter().flat_map(|e| match e {
-        ClipboardEntry::ExternalPaths(p) => p.paths(),
-        _ => &[],
-    });
-    terminal_input::clipboard_text(texts, files.map(|p| p.as_path()))
 }
 
 fn report(result: Result<(), Error>) {
@@ -292,11 +292,13 @@ impl TerminalView {
             marked: None,
             dead: false,
             paste_key_down: false,
+            copy_key_down: false,
             pump_queued: false,
             hold: None,
             free_render: None,
             input_hold: InputHold::default(),
             owner: None,
+            paste_target: None,
             _focus_subscriptions: [gained, lost],
         }
     }
@@ -334,7 +336,7 @@ impl TerminalView {
                 HeldInput::Key(HeldKey::Release(keystroke)) => {
                     self.release_key(&keystroke);
                 }
-                HeldInput::Paste { text, confirmed } => self.paste_text(text, confirmed, cx),
+                HeldInput::Paste { text, kind, confirmed } => self.paste_text(text, kind, confirmed, cx),
                 HeldInput::Text(text) => report(self.send_typed(text.as_bytes())),
             }
         }
@@ -559,6 +561,9 @@ impl TerminalView {
     /// key is not the terminal's. Held during a paint like its press, so the two stay in order.
     fn release_key(&mut self, k: &Keystroke) -> bool {
         let stroke = stroke(k);
+        if std::mem::take(&mut self.copy_key_down) && stroke.key.eq_ignore_ascii_case("c") {
+            return true;
+        }
         let press = match terminal_input::route_key(&self.keymap, actions::chord_from_keystroke(k), stroke) {
             KeyRoute::Pty(press) => press,
             KeyRoute::Paste(Some(press)) if std::mem::take(&mut self.paste_key_down) => press,
@@ -581,6 +586,22 @@ impl TerminalView {
     /// Handles one key typed into this terminal; false when it is not the terminal's (a global chord, ignored).
     fn type_key(&mut self, k: &Keystroke, cx: &mut Context<Self>) -> bool {
         let stroke = stroke(k);
+        // The key that copied repeats while held (the copy cleared the selection): it stays the copy until released.
+        if self.copy_key_down
+            && stroke.ctrl
+            && !(stroke.shift || stroke.alt || stroke.super_key)
+            && stroke.key.eq_ignore_ascii_case("c")
+        {
+            return true;
+        }
+        let selected = matches!(self.term.selection(), Ok(Some(_)));
+        if terminal_input::copy_key(&self.keymap, stroke, selected) {
+            self.copy(cx);
+            report(self.term.clear_selection());
+            self.copy_key_down = true;
+            cx.notify();
+            return true;
+        }
         match terminal_input::route_key(&self.keymap, actions::chord_from_keystroke(k), stroke) {
             KeyRoute::App(_) | KeyRoute::Ignore => return false,
             KeyRoute::Copy => self.copy(cx),
@@ -615,56 +636,6 @@ impl TerminalView {
         }
         cx.notify();
     }
-
-    /// `edit.copy`: the selection's text to the clipboard (and, on Linux, the primary selection).
-    pub fn copy(&mut self, cx: &mut Context<Self>) {
-        match self.term.selection_format_alloc() {
-            Ok(Some(text)) => {
-                // GPUI has a primary selection on Linux only.
-                #[cfg(target_os = "linux")]
-                cx.write_to_primary(ClipboardItem::new_string(text.clone()));
-                cx.write_to_clipboard(ClipboardItem::new_string(text));
-            }
-            Ok(None) => {}
-            Err(e) => report(Err(e)),
-        }
-    }
-
-    /// `edit.paste`: the clipboard's text (or copied files' paths) as one paste; false when it holds neither.
-    pub fn paste(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(text) = cx.read_from_clipboard().as_ref().and_then(clipboard_text) else {
-            return false;
-        };
-        self.paste_text(text, false, cx);
-        true
-    }
-
-    /// Sends `text` the safety check refused, after the user confirmed it.
-    pub fn paste_confirmed(&mut self, text: String, cx: &mut Context<Self>) {
-        self.paste_text(text, true, cx);
-    }
-
-    fn paste_text(&mut self, text: String, allow_unsafe: bool, cx: &mut Context<Self>) {
-        let Some(HeldInput::Paste { text, confirmed }) = self.input_hold.admit(HeldInput::Paste {
-            text,
-            confirmed: allow_unsafe,
-        }) else {
-            return;
-        };
-        let allow_unsafe = confirmed;
-        let bracketed = match self.term.mode(BRACKETED_PASTE) {
-            Ok(on) => on,
-            Err(e) => return report(Err(e)),
-        };
-        let mut data = text.clone().into_bytes();
-        let mut out = Vec::new();
-        match input::encode_paste(&mut data, bracketed, allow_unsafe, &mut out) {
-            Ok(_) => report(self.send_typed(&out)),
-            Err(PasteError::Unsafe) => cx.emit(TerminalEvent::PasteRefused(text)),
-            Err(PasteError::Vt(e)) => report(Err(e)),
-        }
-        cx.notify();
-    }
 }
 
 impl Focusable for TerminalView {
@@ -693,6 +664,10 @@ impl Render for TerminalView {
             .on_mouse_up(GpuiButton::Middle, cx.listener(Self::mouse_up))
             .on_mouse_move(cx.listener(Self::mouse_move))
             .on_scroll(cx.listener(Self::scroll))
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+                window.focus(&this.focus, cx);
+                this.drop_paths(paths, cx);
+            }))
             .child(
                 canvas(
                     |_, _, _| {},

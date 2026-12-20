@@ -160,6 +160,7 @@ impl DaemonInfo {
             have: self.proto,
             build: self.build.clone(),
             live_terminals: live.live_terminals,
+            features: self.features.clone(),
         }
     }
 
@@ -212,6 +213,8 @@ pub fn env_info(platform: Platform, distro: Option<&str>, home: &str, shell: Opt
         home: home.to_owned(),
         shell: shell.filter(|s| !s.is_empty()).unwrap_or(default_shell).to_owned(),
         uid: (platform != Platform::Windows).then_some(uid),
+        // Filled in by `core serve` from its environment probe.
+        automount_root: None,
     }
 }
 

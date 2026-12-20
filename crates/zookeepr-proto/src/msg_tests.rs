@@ -33,7 +33,7 @@ fn settings_default_to_the_config_defaults() {
         serde_json::to_value(&s).unwrap(),
         json!({"shell":"auto","shell_integration":true,
                "scrollback":{"lines":10000,"max_bytes":8388608},
-               "resume":{"enabled":true,"max_parallel_agents":2},
+               "resume":{"enabled":true,"max_parallel_agents":2,"harness_hooks":true},
                "agents":{"codex_no_daemon":"auto"},
                "usage":{"claude":{"enabled":true,"poll":true,"statusline":true},
                         "codex":{"enabled":true},"copilot":{"enabled":true}}})
@@ -59,7 +59,8 @@ fn settings_keep_what_is_pushed() {
         s.resume,
         ResumeSettings {
             enabled: true,
-            max_parallel_agents: 4
+            max_parallel_agents: 4,
+            harness_hooks: true
         }
     );
     assert_eq!(s.agents.codex_no_daemon, AutoBool::Fixed(true));

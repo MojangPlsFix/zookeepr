@@ -108,7 +108,17 @@ pub fn ensure(dir: &Path) -> io::Result<()> {
 
 /// The `-EncodedCommand` payload of the pwsh integration: the script as base64 of UTF-16LE.
 pub fn pwsh_command() -> String {
-    let utf16: Vec<u8> = PWSH.content.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    encoded(PWSH.content)
+}
+
+/// [`pwsh_command`] with `then` run after the script, on a line of its own (a resumed shell's helper call, D41).
+pub fn pwsh_command_then(then: &str) -> String {
+    encoded(&format!("{}\n{then}", PWSH.content))
+}
+
+/// `script` as the base64 of its UTF-16LE, what `-EncodedCommand` takes.
+fn encoded(script: &str) -> String {
+    let utf16: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
     base64(&utf16)
 }
 
@@ -364,6 +374,14 @@ mod tests {
     }
 
     /// Decodes the command back: UTF-16LE of exactly the embedded script.
+    #[test]
+    fn pwsh_command_then_runs_after_the_script() {
+        // The same encoding as `pwsh_command`, with the extra line after the script.
+        assert_eq!(pwsh_command_then("& x"), encoded(&format!("{}\n& x", PWSH.content)));
+        assert_ne!(pwsh_command_then("& x"), pwsh_command());
+        assert!(pwsh_command_then("& x").len() > pwsh_command().len());
+    }
+
     #[test]
     fn pwsh_command_is_the_script_as_utf16le_base64() {
         let encoded = pwsh_command();

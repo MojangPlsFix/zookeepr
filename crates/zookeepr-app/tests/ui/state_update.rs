@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use zookeepr_app::vm::upgrade::Upgrade;
 use zookeepr_proto::error::{Busy, ErrorBody, ErrorCode};
 use zookeepr_proto::frame::encode_msg;
-use zookeepr_proto::handshake::{Handshake, Persistence};
+use zookeepr_proto::handshake::{Handshake, PTY_HOLDER, Persistence};
 use zookeepr_proto::msg::{Reply, Response};
 
 use crate::harness::case;
@@ -25,6 +25,8 @@ fn script(live_terminals: u32, answer: Reply) -> Vec<u8> {
     };
     welcome.build = OLD.to_owned();
     welcome.live_terminals = live_terminals;
+    // A core of this protocol with the PTY holder: its terminals keep running across the restart.
+    welcome.features = vec![PTY_HOLDER.to_owned()];
     let mut bytes = Vec::new();
     encode_msg(&mut bytes, &Handshake::Welcome(welcome)).expect("encode the welcome");
     encode_msg(&mut bytes, &Response { id: 1, reply: answer }).expect("encode the answer");
@@ -63,7 +65,7 @@ fn pending_app(name: &str, scenario: &str, live_terminals: u32, pending: u32) ->
 }
 
 /// AC-STATE-12 (s-update-pending): exactly one guarded restart first; on `busy {7, 0}` the update banner with
-/// `Restart core (7 terminals; agents resume)`; no unguarded restart until the action, then exactly one.
+/// `Restart core (7 terminals keep running)`; no unguarded restart until the action, then exactly one.
 #[test]
 fn ac_state_12_update_pending_restarts_only_on_consent() {
     case(
@@ -94,7 +96,7 @@ fn ac_state_12_update_pending_restarts_only_on_consent() {
 }
 
 /// AC-STATE-12 (s-update-pending-work): 0 live terminals and a queued resume: `busy {0, 1}` shows the banner with
-/// `Restart core (0 terminals; agents resume)`, and nothing restarts without the action.
+/// `Restart core (0 terminals keep running)`, and nothing restarts without the action.
 #[test]
 fn ac_state_12_update_pending_with_work_never_restarts_silently() {
     case(

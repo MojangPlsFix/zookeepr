@@ -247,6 +247,9 @@ impl Default for Scrollback {
 pub struct ResumeSettings {
     pub enabled: bool,
     pub max_parallel_agents: u32,
+    /// `[resume] harness_hooks` (User decisions 2026-12-19): the daemon keeps its session hooks installed in the
+    /// harnesses' config dirs; `false` removes them.
+    pub harness_hooks: bool,
 }
 
 impl Default for ResumeSettings {
@@ -254,6 +257,7 @@ impl Default for ResumeSettings {
         Self {
             enabled: true,
             max_parallel_agents: DEFAULT_MAX_PARALLEL_AGENTS,
+            harness_hooks: true,
         }
     }
 }

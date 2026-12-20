@@ -37,6 +37,7 @@ pub mod daemon;
 #[cfg(any(target_os = "linux", windows))]
 pub mod fake;
 pub mod fake_harness;
+pub mod fake_hooks;
 #[cfg(target_os = "linux")]
 pub mod fs_audit;
 #[cfg(any(target_os = "linux", windows))]

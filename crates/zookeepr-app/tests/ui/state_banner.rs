@@ -104,6 +104,7 @@ pub(crate) fn welcome_with(persistence: Persistence, safe_mode: bool, harnesses:
             home: "/home/u".into(),
             shell: "/bin/sh".into(),
             uid: Some(1000),
+            automount_root: None,
         },
         ghostty: "1.1.0".into(),
         features: Vec::new(),
@@ -125,6 +126,8 @@ fn refused() -> Handshake {
         have: PROTO - 2,
         build: "old".into(),
         live_terminals: 4,
+        // A core of N−2 predates the PTY holder: its restart ends its terminals.
+        features: Vec::new(),
     })
 }
 
@@ -266,7 +269,7 @@ fn ac_state_20_banners_span_the_work_column() {
             let mut app = banner_app("s-update-refused", &refused(), "update");
             let (dump, shot) = (app.driver.text_dump(), app.driver.capture());
             app.kill_bridge_trees();
-            let action = copy("restart_core_action").replace("{n}", "4");
+            let action = copy("restart_core_ends_action").replace("{n}", "4");
             assert_banner_layout(&shot, &dump, "update", &copy("update_pending_title"), &[action]);
         },
     );

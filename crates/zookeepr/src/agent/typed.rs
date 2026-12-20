@@ -1,118 +1,132 @@
-//! A harness agent the user typed into a shell tab (D41, PLAN §Persistence and auto-resume): which session it runs,
-//! read from the harness's own per-process record ([`super::harness::SessionSource`]), what the terminal's record
-//! keeps of it, and the resume line its shell runs when the lost terminal comes back. Best effort: a missing or
-//! unreadable record, an unknown format or a session id that is not a canonical UUID leaves a plain shell. Pure:
-//! the terminal registry reads the files and types the line.
+//! A harness agent the user typed into a shell tab (D41, User decisions 2026-12-19): the session its harness's own
+//! session hook or extension reports (`agent.report_session`), what the terminal's record keeps of it, and what a
+//! lost shell resumes. Best effort: a report that does not validate changes nothing, and a record that does not
+//! validate again at the next start leaves a plain shell. Pure: the terminal registry stores the record.
 
-use serde::Deserialize;
+use zookeepr_proto::agent::SessionReport;
 use zookeepr_proto::model::TypedAgent;
 
-use super::harness::Harness;
-use crate::env::shell_integration::Kind;
+use super::harness::{self, Harness, SessionRef};
 use crate::resume::plan::is_uuid;
-use crate::term::spawn::Os;
 
-/// The fields of Claude Code's `<config dir>/sessions/<pid>.json` that are read.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct PidFile {
-    pid: u32,
-    session_id: String,
-    /// The process start Claude recorded (Linux: clock ticks after boot, `/proc/<pid>/stat` field 22).
-    #[serde(default)]
-    proc_start: Option<String>,
-}
+/// The longest path a report may carry.
+const MAX_PATH: usize = 4096;
+/// The longest omp or Pi session id.
+const MAX_ID: usize = 128;
 
-/// The session id in the per-process file `text` of process `pid`, which started at `start` (when the daemon can
-/// tell): `None` unless the file is that process's (same pid and, when both are known, same start: a file left by
-/// an earlier process with a reused pid is not) and its id is a canonical UUID.
-pub fn pid_file_session(text: &str, pid: u32, start: Option<u64>) -> Option<String> {
-    let file: PidFile = serde_json::from_str(text).ok()?;
-    let recorded = file.proc_start.and_then(|s| s.parse::<u64>().ok());
-    let same_start = match (recorded, start) {
-        (Some(recorded), Some(start)) => recorded == start,
-        _ => true,
-    };
-    (file.pid == pid && same_start && is_uuid(&file.session_id)).then_some(file.session_id)
-}
-
-/// What a shell tab's record keeps after a report or prompt, given the one it holds (`current`), the hand-typed
-/// harness the tab shows now (`None` once the agent ended) and the session just read for it (`None` when none
-/// could be read): a read session is kept with its harness; a failed read keeps the session the same harness
-/// reported before; an ended agent, or another harness, keeps nothing.
-pub fn after(current: Option<&TypedAgent>, harness: Option<Harness>, read: Option<String>) -> Option<TypedAgent> {
-    let harness = harness?;
-    match read {
-        Some(session_id) => Some(TypedAgent {
-            harness: harness.key().to_owned(),
-            session_id,
-        }),
-        None => current.filter(|typed| typed.harness == harness.key()).cloned(),
-    }
-}
-
-/// The command language of a shell.
+/// Why a report was refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Syntax {
-    /// bash, zsh, sh and every other Unix shell.
-    Posix,
-    Fish,
-    /// PowerShell 7 and Windows PowerShell.
-    Pwsh,
-    Cmd,
+pub enum Refused {
+    UnknownHarness,
+    /// A Claude Code or Codex id that is not a canonical UUID, an omp or Pi id that is not a plain word, or no
+    /// session at all.
+    BadSession,
+    /// Not absolute, a `..` step, a control character, or too long.
+    BadPath,
+    /// Not above the last accepted report's sequence number.
+    Stale,
 }
 
-impl Syntax {
-    /// The language of a shell of integration kind `kind` (`None`: a shell without one) on `os`: an unknown shell
-    /// is taken for a POSIX one on Unix and for PowerShell, the default, on Windows.
-    pub fn of(kind: Option<Kind>, os: Os) -> Syntax {
-        match (kind, os) {
-            (Some(Kind::Bash | Kind::Zsh), _) | (None, Os::Unix) => Syntax::Posix,
-            (Some(Kind::Fish), _) => Syntax::Fish,
-            (Some(Kind::Pwsh), _) | (None, Os::Windows) => Syntax::Pwsh,
-            (Some(Kind::Cmd), _) => Syntax::Cmd,
+impl Refused {
+    pub fn message(self) -> &'static str {
+        match self {
+            Refused::UnknownHarness => "unknown harness",
+            Refused::BadSession => "the session id is not valid for this harness",
+            Refused::BadPath => "the session path is not a clean absolute path",
+            Refused::Stale => "a newer session report was accepted already",
         }
     }
 }
 
-/// Characters a POSIX or fish word may hold unquoted.
-fn plain(arg: &str) -> bool {
-    !arg.is_empty()
-        && arg.bytes().all(|b| {
-            b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'/' | b':' | b'=' | b'@' | b'+' | b',')
-        })
+/// An omp or Pi session id: a word that never reads as an option.
+fn plain_id(id: &str) -> bool {
+    id.len() <= MAX_ID
+        && id.bytes().next().is_some_and(|b| b.is_ascii_alphanumeric())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
 }
 
-/// `argv` as one command line in `syntax`, each argument quoted so the shell passes it unchanged (no expansion,
-/// no word splitting); PowerShell runs it with the call operator.
-pub fn line(syntax: Syntax, argv: &[String]) -> String {
-    let words: Vec<String> = argv
-        .iter()
-        .map(|arg| match syntax {
-            Syntax::Posix if plain(arg) => arg.clone(),
-            Syntax::Posix => format!("'{}'", arg.replace('\'', r"'\''")),
-            Syntax::Fish if plain(arg) => arg.clone(),
-            Syntax::Fish => format!("'{}'", arg.replace('\\', r"\\").replace('\'', r"\'")),
-            // PowerShell also closes a single-quoted string at the typographic single quotes.
-            Syntax::Pwsh => {
-                let mut quoted = String::from("'");
-                for c in arg.chars() {
-                    if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201a}' | '\u{201b}') {
-                        quoted.push(c);
-                    }
-                    quoted.push(c);
-                }
-                quoted.push('\'');
-                quoted
-            }
-            Syntax::Cmd => format!("\"{arg}\""),
-        })
-        .collect();
-    let line = words.join(" ");
-    match syntax {
-        Syntax::Pwsh => format!("& {line}"),
-        Syntax::Posix | Syntax::Fish | Syntax::Cmd => line,
+/// Whether `id` names a session of `harness`: Claude Code and Codex use canonical UUIDs.
+fn valid_id(harness: Harness, id: &str) -> bool {
+    if harness.resumes_by_path() {
+        plain_id(id)
+    } else {
+        is_uuid(id)
     }
+}
+
+/// Whether `path` is a clean absolute path, POSIX (`/…`) or Windows (`C:\…`, `\\server\…`): no `..` step, no
+/// control character, at most [`MAX_PATH`] bytes.
+pub fn clean_path(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    let absolute = bytes.first() == Some(&b'/')
+        || path.starts_with(r"\\")
+        || (bytes.len() > 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && matches!(bytes[2], b'\\' | b'/'));
+    absolute
+        && bytes.len() <= MAX_PATH
+        && !path.chars().any(char::is_control)
+        && !path.split(['/', '\\']).any(|step| step == "..")
+}
+
+/// The record a valid `report` stands for, or why it is refused (its terminal is checked by the caller).
+pub fn validate(report: &SessionReport) -> Result<TypedAgent, Refused> {
+    let harness = Harness::from_key(&report.harness).ok_or(Refused::UnknownHarness)?;
+    let id = report.session_id.as_deref().filter(|id| !id.is_empty());
+    if id.is_some_and(|id| !valid_id(harness, id)) {
+        return Err(Refused::BadSession);
+    }
+    let path = report.path.as_deref().filter(|path| !path.is_empty());
+    if path.is_some_and(|path| !clean_path(path)) {
+        return Err(Refused::BadPath);
+    }
+    // Claude Code and Codex resume by id; omp and Pi by either.
+    let resumable = id.is_some() || (path.is_some() && harness.resumes_by_path());
+    if !resumable {
+        return Err(Refused::BadSession);
+    }
+    Ok(TypedAgent {
+        harness: harness.key().to_owned(),
+        session_id: id.unwrap_or_default().to_owned(),
+        path: path.map(str::to_owned),
+        seq: report.seq,
+        resumed: false,
+    })
+}
+
+/// Whether `a` and `b` are one session of one harness.
+fn same_session(a: &TypedAgent, b: &TypedAgent) -> bool {
+    a.harness == b.harness && a.session_id == b.session_id && a.path == b.path
+}
+
+/// What the record keeps after the validated report `new`, given the one it holds (`current`): `new` replaces it
+/// (a `/clear` or a fork starts another session), unless it is not newer. The same session reported again (the
+/// resumed agent's own start) stays marked as resumed until its early window has passed.
+pub fn accept(current: Option<&TypedAgent>, new: TypedAgent) -> Result<TypedAgent, Refused> {
+    match current {
+        Some(current) if current.seq >= new.seq => Err(Refused::Stale),
+        Some(current) => Ok(TypedAgent {
+            resumed: current.resumed && same_session(current, &new),
+            ..new
+        }),
+        None => Ok(new),
+    }
+}
+
+/// The table resume argv of the record `typed` and the session file it needs, if any: a harness that resumes from
+/// its session file uses the file when one was reported (it must still exist then); a Claude Code or Codex
+/// transcript must exist too when one was reported (an agent quit before its first message has none, and its id
+/// resumes nothing). `None` when the record does not validate again.
+pub fn resume_argv(typed: &TypedAgent) -> Option<(Harness, Vec<String>, Option<&str>)> {
+    let harness = Harness::from_key(&typed.harness)?;
+    let path = typed.path.as_deref().filter(|path| clean_path(path));
+    let id = Some(typed.session_id.as_str()).filter(|id| valid_id(harness, id));
+    let session = match (path, id) {
+        (Some(path), _) if harness.resumes_by_path() => SessionRef::Path(path),
+        (_, Some(id)) => SessionRef::Id(id),
+        _ => return None,
+    };
+    Some((harness, harness::typed_argv(harness, session)?, path))
 }
 
 #[cfg(test)]

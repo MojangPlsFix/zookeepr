@@ -14,6 +14,11 @@ use crate::mgmt::is_management;
 /// `order`).
 pub const PROTO: u32 = 2;
 
+/// The `features` entry of a daemon whose terminals run in a PTY holder and keep running across its restart
+/// (DECISIONS "PTY holder now"). A daemon without it (older than 2026-12-19) owns its PTYs: restarting it ends its
+/// terminals.
+pub const PTY_HOLDER: &str = "pty_holder";
+
 /// The connecting client's role.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -69,6 +74,10 @@ pub struct EnvInfo {
     pub shell: String,
     /// `None` on Windows.
     pub uid: Option<u32>,
+    /// A WSL daemon's `[automount] root` (`/mnt/`, `/`-terminated): where the app maps a Windows drive path it
+    /// pastes or drops into one of its terminals. Absent elsewhere and from a daemon that predates the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automount_root: Option<String>,
 }
 
 /// Whether the daemon's terminals survive a WSL idle shutdown (D7).
@@ -121,6 +130,9 @@ pub struct Refused {
     pub have: u32,
     pub build: String,
     pub live_terminals: u32,
+    /// As in [`Welcome::features`] (e.g. [`PTY_HOLDER`]); absent from a daemon that predates the field.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub features: Vec<String>,
 }
 
 /// A handshake message as sent: `{"hello":{…}}`, `{"welcome":{…}}` or `{"refused":{…}}`.

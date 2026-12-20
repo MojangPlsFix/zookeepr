@@ -15,15 +15,17 @@ use zookeepr_proto::error::ErrorBody;
 use zookeepr_proto::model::{AgentStatus, EnvId, EnvPath, Retry, TermId, TermState, TerminalRec};
 use zookeepr_proto::msg::EventBody;
 
-use crate::agent::harness::{Harness, SessionSource};
 use crate::core::keeper::Durability;
 use crate::env::Probe;
 
 pub mod attach;
 pub mod coalesce;
 pub mod control;
+pub mod files;
 pub mod flow;
 pub mod owner;
+#[cfg(any(target_os = "linux", windows))]
+pub mod program;
 pub mod queue;
 #[cfg(any(target_os = "linux", windows))]
 pub mod registry;
@@ -115,20 +117,28 @@ pub struct Facts {
     pub probe: Option<Arc<Probe>>,
     /// What the records report now (a WSL daemon is `durable` only while its keeper is connected).
     pub persistence: Durability,
-    /// Claude Code's config dir in this instance (`$CLAUDE_CONFIG_DIR`, `~/.claude`, or the isolated instance's
-    /// own), where a hand-typed Claude's per-process session file is read (D41); `None` reads none.
-    pub claude_root: Option<PathBuf>,
+    /// Where a resumed shell's hand-typed agent comes back from (D41); `None` (not `core serve`) resumes shells
+    /// without their agents.
+    pub resume: Option<Relaunch>,
+    /// `<state>/files`: the per-terminal files dirs of `terminal.put_file` ([`files`]); `None` keeps none and
+    /// refuses the request.
+    pub files: Option<PathBuf>,
 }
 
-impl Facts {
-    /// Where `harness` keeps the per-process records of its sessions ([`SessionSource::PidFile`]), if it has one
-    /// here.
-    pub fn session_root(&self, harness: Harness) -> Option<&std::path::Path> {
-        match harness.session_source()? {
-            SessionSource::PidFile => match harness {
-                Harness::Claude => self.claude_root.as_deref(),
-                Harness::Codex | Harness::Omp | Harness::Pi => None,
-            },
+/// The launch files' dir and the `zookeepr` whose `__resume` runs them ([`crate::agent::relaunch`]).
+#[derive(Clone, Debug)]
+pub struct Relaunch {
+    pub dir: PathBuf,
+    pub helper: PathBuf,
+}
+
+impl Relaunch {
+    /// The instance whose state dir is `state` resumes through `helper`. The launch files a previous daemon left are
+    /// swept once the held terminals were adopted ([`registry::Terminals::sweep_launches`]).
+    pub fn at(state: &std::path::Path, helper: PathBuf) -> Self {
+        Self {
+            dir: crate::agent::relaunch_sys::dir(state),
+            helper,
         }
     }
 }
@@ -219,6 +229,14 @@ pub mod registry {
         pub fn send(&self, params: &TerminalSend) -> Result<usize, ErrorBody> {
             Err(not_found(&params.id))
         }
+        pub fn put_file(
+            &self,
+            params: &zookeepr_proto::terminal::TerminalPutFile,
+        ) -> Result<zookeepr_proto::terminal::TerminalFilePut, ErrorBody> {
+            Err(not_found(&params.id))
+        }
+        pub fn sweep_files(&self) {}
+        pub fn sweep_launches(&self) {}
         pub fn close_guarded(&self, params: &TerminalClose) -> Result<TerminalClosed, ErrorBody> {
             Err(not_found(&params.id))
         }

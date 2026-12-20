@@ -671,6 +671,7 @@ fn core_settings_follow_config() {
         [resume]
         enabled = false
         max_parallel_agents = 5
+        harness_hooks = false
         [agents]
         codex_no_daemon = true
         [usage.claude]
@@ -697,7 +698,8 @@ fn core_settings_follow_config() {
             },
             resume: ResumeSettings {
                 enabled: false,
-                max_parallel_agents: 5
+                max_parallel_agents: 5,
+                harness_hooks: false
             },
             agents: AgentSettings {
                 codex_no_daemon: AutoBool::Fixed(true)

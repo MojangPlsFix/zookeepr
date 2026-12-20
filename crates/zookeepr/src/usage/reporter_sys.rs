@@ -13,7 +13,7 @@ use serde_json::json;
 use zookeepr_proto::frame::{Kind, Origin, read_frame, write_frame};
 use zookeepr_proto::handshake::PROTO;
 use zookeepr_proto::msg::{DaemonMsg, decode_daemon_msg};
-use zookeepr_proto::usage::{Statusline, USAGE_CLAUDE_STATUSLINE};
+use zookeepr_proto::usage::USAGE_CLAUDE_STATUSLINE;
 
 use super::reporter;
 use crate::core::info::VERSION;
@@ -39,8 +39,9 @@ fn send(sock: &mut Stream, msg: &serde_json::Value) -> io::Result<()> {
     write_frame(sock, 0, Kind::Msg, msg.to_string().as_bytes()).map_err(|err| io::Error::other(err.to_string()))
 }
 
-/// One `usage.claude_statusline` request on a connection of role `reporter`, answered or not.
-fn deliver(socket: &Path, post: &Statusline) -> io::Result<()> {
+/// One `method` request with `params` on a connection of role `reporter` to the daemon at `socket`, answered or
+/// not (the statusline reporter, the session hook).
+pub(crate) fn request(socket: &Path, method: &str, params: &impl serde::Serialize) -> io::Result<()> {
     let mut sock = platform::sys_connect(socket)?;
     send(
         &mut sock,
@@ -49,7 +50,7 @@ fn deliver(socket: &Path, post: &Statusline) -> io::Result<()> {
     if !matches!(recv(&mut sock)?, Some(DaemonMsg::Welcome(_))) {
         return Ok(());
     }
-    send(&mut sock, &json!({"id":1,"m":USAGE_CLAUDE_STATUSLINE,"p":post}))?;
+    send(&mut sock, &json!({"id":1,"m":method,"p":params}))?;
     recv(&mut sock).map(drop)
 }
 
@@ -112,7 +113,7 @@ pub fn run(args: &[String]) -> i32 {
         .map(|(post, layout)| {
             let (tx, rx) = mpsc::channel();
             thread::spawn(move || {
-                let _ = tx.send(deliver(&layout.socket, &post));
+                let _ = tx.send(request(&layout.socket, USAGE_CLAUDE_STATUSLINE, &post));
             });
             (rx, Instant::now())
         });
