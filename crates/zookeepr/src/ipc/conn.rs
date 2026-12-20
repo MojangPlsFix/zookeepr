@@ -170,6 +170,8 @@ pub(crate) fn spawn(stream: Stream, shared: &Arc<Shared>) -> std::io::Result<()>
     let write_half = platform::sys_try_clone(&stream)?;
     let queue = Arc::new(ClientQueue::new(shared.cap, stream));
     let id = shared.hub.add(Arc::clone(&queue));
+    // `just dogfood-check` counts these: a canary core must see no connection while dev workflows run beside it.
+    tracing::debug!(client = id, "client connected");
     let started = start_threads(id, read_half, write_half, &queue, shared);
     if started.is_err() {
         queue.kill();

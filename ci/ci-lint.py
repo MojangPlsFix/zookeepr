@@ -42,6 +42,8 @@ Rules:
                          `mutants-canary` runs `just mutants-selftest` and `just mutants-canary`; the toolchain pins follow
                          the same rules as ci.yml (cache-key, zig-pin, tool-pins)
   boundary-and-lint      test-policy runs `just boundary-check`; deny runs `just ci-lint`
+  dogfood                dogfood-linux (linux's image, as `zk`) and dogfood-windows need their build job and run
+                         `ci/run-archived.sh test-bins dogfood-check` over its bundle; test-policy runs ci/tests/dogfood_env.sh
   e2e-pr-shape           (AC-BUILD-10, M1.B1) int-e2e-linux: ubuntu-24.04, linux's image, `needs: linux`, the `test-bins-linux`
                          bundle run through ci/run-archived.sh as user `zk` (ci/as-user.sh): `test-int`, then `e2e --tier fast`
                          under `if: ${{ !cancelled() }}`, `ci/budget.sh linux 600`; int-e2e-windows: windows-2025,
@@ -242,6 +244,8 @@ def check_ci_yml(rel: str, text: str, doc, pins: dict) -> None:
         "musl-linux": "ubuntu-24.04",
         "int-e2e-linux": "ubuntu-24.04",
         "int-e2e-windows": "windows-2025",
+        "dogfood-linux": "ubuntu-24.04",
+        "dogfood-windows": "windows-2025",
         "test-policy": "ubuntu-24.04",
         "ui-linux": "ubuntu-24.04",
         "ui-windows": "windows-2025",
@@ -255,7 +259,7 @@ def check_ci_yml(rel: str, text: str, doc, pins: dict) -> None:
     m = CI_IMAGE.match(linux_image) if isinstance(linux_image, str) else None
     if not m:
         err("ci-jobs", f"{rel}: job `linux` needs `container.image: ghcr.io/<owner>/<repo>/ci-linux@sha256:<64 hex>`, found {linux_image!r}")
-    for name in ("lint-linux", "release-linux", "musl-linux", "int-e2e-linux", "ui-linux"):
+    for name in ("lint-linux", "release-linux", "musl-linux", "int-e2e-linux", "dogfood-linux", "ui-linux"):
         if name in jobs and container_of(jobs[name]) != linux_image:
             err("ci-jobs", f"{rel}: job `{name}` must run in linux's image {linux_image!r}, found {container_of(jobs[name])!r}")
     smoke_image = container_of(jobs.get("smoke-2204", {}))
@@ -283,6 +287,7 @@ def check_ci_yml(rel: str, text: str, doc, pins: dict) -> None:
     check_m0_checks(rel, jobs)
 
     check_e2e_pr_shape(rel, jobs)
+    check_dogfood(rel, jobs)
 
     check_ui_suite(rel, jobs)
 
@@ -533,6 +538,29 @@ def job_artifacts(job: dict, action: str) -> list:
         for s in steps_of(job)
         if isinstance(s, dict) and str(s.get("uses", "")).startswith(f"actions/{action}-artifact@")
     ]
+
+
+def check_dogfood(rel: str, jobs: dict) -> None:
+    """dogfood: the canary of docs/dogfooding.md runs over each build job's bundle, and test-policy runs its env test."""
+    rule = "dogfood"
+    for name, build, bundle, as_user in (
+        ("dogfood-linux", "linux", "test-bins-linux", "ci/as-user.sh zk "),
+        ("dogfood-windows", "windows", "test-bins-windows", ""),
+    ):
+        job = jobs.get(name)
+        if job is None:
+            continue
+        needs = job.get("needs")
+        if build not in ([needs] if isinstance(needs, str) else list(needs or [])):
+            err(rule, f"{rel}: job `{name}` must `needs: {build}` (it runs that job's bundle)")
+        if bundle not in job_artifacts(job, "download"):
+            err(rule, f"{rel}: job `{name}` must download the `{bundle}` artifact")
+        want = f"{as_user}ci/run-archived.sh test-bins dogfood-check"
+        if not re.search(rf"^\s*{re.escape(want)}\s*$", job_runs(job), re.M):
+            err(rule, f"{rel}: job `{name}` must run `{want}`")
+    policy = jobs.get("test-policy")
+    if policy is not None and not re.search(r"^\s*bash ci/tests/dogfood_env\.sh\s*$", job_runs(policy), re.M):
+        err(rule, f"{rel}: job `test-policy` must run `bash ci/tests/dogfood_env.sh`")
 
 
 def check_e2e_pr_shape(rel: str, jobs: dict) -> None:

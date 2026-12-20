@@ -260,6 +260,36 @@ case_purge_and_autostart() {
     [[ -f $home/.config/autostart/zookeepr.desktop ]] || bad "purge removed the user's own autostart file"
 }
 
+# Dogfooding (DECISIONS, Agent decisions 2026-12-20): --purge inside a terminal of this install would end that terminal
+# with the core, so it needs --force there; its `core stop` always targets this install, never the terminal's own core.
+case_purge_inside_its_own_terminal() {
+    new_home; make_release "$work/rel-$case_name"
+    local rel=$work/rel-$case_name dest out
+    dest=$home/$share/zookeepr
+    in_terminal() { # BIN_DIR args…: install.sh in a zookeepr terminal whose core runs from BIN_DIR
+        local bin=$1; shift
+        env -i HOME="$home" PATH="$home/bin-stub:/usr/bin:/bin" TMPDIR="$work" ZOOKEEPR_TERMINAL_ID=t_1 ZOOKEEPR_ENV=native \
+            ZOOKEEPR_SOCKET="$home/hosting.sock" ZOOKEEPR_BIN_DIR="$bin" bash "$rel/install.sh" "$@"
+    }
+    stub_core() { printf '#!/bin/sh\n{ echo "$*"; env | grep ^ZOOKEEPR_ | sort; } >>"%s/stop.log"\n' "$home" >"$dest/bin/zookeepr"; }
+    run "$rel/install.sh" >/dev/null 2>&1 || { bad "install failed"; return; }
+    mkdir -p "$home/.local/state/zookeepr" "$dest/core/0.0.1-abcd1234"
+    stub_core
+    out=$(in_terminal "$dest/core/0.0.1-abcd1234" --uninstall --purge 2>&1) && bad "purge inside its own terminal was not refused"
+    grep -q -- "--force" <<<"$out" || bad "the refusal does not name --force: $out"
+    [[ -x $dest/bin/zookeepr && -d $home/.local/state/zookeepr && ! -e $home/stop.log ]] || bad "the refused purge changed something"
+    in_terminal "$dest/core/0.0.1-abcd1234" --uninstall --purge --force >/dev/null 2>&1 || bad "purge --force failed"
+    [[ ! -e $dest && ! -e $home/.local/state/zookeepr ]] || bad "purge --force left data"
+    [[ $(cat "$home/stop.log" 2>/dev/null) == "core stop" ]] || bad "core stop ran with the terminal's variables: $(cat "$home/stop.log" 2>/dev/null)"
+    # A terminal of another instance (a dev build's) is not ended: no --force needed, and its core is left alone.
+    rm -f "$home/stop.log"
+    run "$rel/install.sh" >/dev/null 2>&1 || { bad "reinstall failed"; return; }
+    stub_core
+    in_terminal "$home/dev/.dev-home/core/0.0.1-abcd1234" --uninstall --purge >/dev/null 2>&1 || bad "purge from another instance's terminal failed"
+    [[ $(cat "$home/stop.log" 2>/dev/null) == "core stop" ]] || bad "core stop reached the terminal's core: $(cat "$home/stop.log" 2>/dev/null)"
+    run "$rel/install.sh" --uninstall --force >/dev/null 2>&1 && bad "--force without --purge was accepted"
+}
+
 cases=("$@")
 ((${#cases[@]})) || mapfile -t cases < <(declare -F | sed -n 's/^declare -f case_//p')
 for c in "${cases[@]}"; do

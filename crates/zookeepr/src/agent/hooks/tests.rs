@@ -242,6 +242,14 @@ fn the_removal_report_names_what_was_removed_and_fails_on_a_file_it_could_not_ch
         "could not change the Codex config; its zookeepr session hook is still there\n"
     );
     assert_eq!(code, 1);
+    // Another instance keeps it (dogfooding, AC-RESUME-31): left in place, which is no failure.
+    assert_eq!(
+        removal_report(&[(Harness::Claude, Done::Shared)]),
+        (
+            "left the Claude Code session hook: another zookeepr instance still keeps it\n".to_owned(),
+            0
+        )
+    );
     for done in [Done::Absent, Done::Kept, Done::Installed] {
         assert_eq!(
             removal_report(&[(Harness::Claude, done)]),

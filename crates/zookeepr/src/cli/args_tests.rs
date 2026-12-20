@@ -149,7 +149,8 @@ fn status_notify_skill_and_core_map() {
     );
     assert_eq!(wired(&["skill", "remove"]), ("skill.remove", json!({})));
     assert_eq!(planned(&["core", "status"]), Plan::Core(CoreCmd::Status));
-    assert_eq!(planned(&["core", "stop"]), Plan::Core(CoreCmd::Stop));
+    assert_eq!(planned(&["core", "stop"]), Plan::Stop { force: false });
+    assert_eq!(planned(&["core", "stop", "--force"]), Plan::Stop { force: true });
     assert_eq!(
         planned(&["core", "restart"]),
         Plan::Core(CoreCmd::Restart { if_idle: false })

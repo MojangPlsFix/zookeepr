@@ -3,7 +3,7 @@
 # (~/.local/share), except the opt-in links in ~/.local/bin; sudo is never used.
 #
 #   install.sh [--archive FILE] [--checksums FILE] [--version V [--base-url URL]] [--global]
-#   install.sh --uninstall [--purge]
+#   install.sh --uninstall [--purge [--force]]
 #   curl -fsSL https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.sh | bash
 #
 # Where the release comes from, first match wins:
@@ -21,7 +21,8 @@
 # where the daemon keeps its versioned copies, is never touched), ~/.local/share/applications/zookeepr.desktop and the
 # hicolor icons. --global also links ~/.local/bin/zookeepr and zookeepr-app. Every installed path is listed in
 # <install dir>/.install-manifest, which --uninstall follows. --purge (with --uninstall) also stops the core and deletes
-# the install dir completely, the state (~/.local/state/zookeepr) and the config (~/.config/zookeepr).
+# the install dir completely, the state (~/.local/state/zookeepr) and the config (~/.config/zookeepr). Run inside a
+# terminal of this install, --purge would end that terminal with the core: it is refused there unless --force is given.
 set -euo pipefail
 umask 022
 
@@ -32,7 +33,7 @@ die() { echo "install.sh: $*" >&2; exit 1; }
 note() { echo "install.sh: $*"; }
 usage() { sed -n '2,/^set -euo/p' "${BASH_SOURCE[0]:-/dev/null}" | sed '$d; s/^# \{0,1\}//'; }
 
-archive='' checksums='' version='' base_url='' global=0 uninstall=0 purge=0
+archive='' checksums='' version='' base_url='' global=0 uninstall=0 purge=0 force=0
 while (($#)); do
     case $1 in
         --archive) (($# > 1)) || die "$1 needs a value"; archive=$2; shift 2 ;;
@@ -42,11 +43,13 @@ while (($#)); do
         --global) global=1; shift ;;
         --uninstall) uninstall=1; shift ;;
         --purge) purge=1; shift ;;
+        --force) force=1; shift ;;
         -h|--help) usage; exit 0 ;;
         *) usage >&2; die "unknown argument $1" ;;
     esac
 done
 ((!purge || uninstall)) || die "--purge goes with --uninstall"
+((!force || purge)) || die "--force goes with --purge"
 [[ -n ${HOME:-} && $HOME == /* ]] || die "HOME is not an absolute path"
 
 data=${XDG_DATA_HOME:-}
@@ -78,9 +81,15 @@ remove_links() {
 
 do_uninstall() {
     local rel
+    # A terminal of this install runs its versioned core copy (ZOOKEEPR_BIN_DIR) from $dest/core.
+    if ((purge && !force)) && [[ -n ${ZOOKEEPR_TERMINAL_ID:-} && ${ZOOKEEPR_BIN_DIR:-} == "$dest/core/"* ]]; then
+        die "--purge stops the core of this install, which ends the terminal it runs in ($ZOOKEEPR_TERMINAL_ID): run it outside zookeepr, or add --force"
+    fi
     remove_links
     if ((purge)) && [[ -x $dest/bin/zookeepr ]]; then
-        "$dest/bin/zookeepr" core stop >/dev/null 2>&1 || true
+        # This install's core, never the one of the terminal this runs in (a dev instance's, for one).
+        env -u ZOOKEEPR_SOCKET -u ZOOKEEPR_TERMINAL_ID -u ZOOKEEPR_ENV -u ZOOKEEPR_BIN_DIR -u ZOOKEEPR_HOME \
+            -u ZOOKEEPR_STATE_DIR "$dest/bin/zookeepr" core stop >/dev/null 2>&1 || true
     fi
     if [[ -f $manifest ]]; then
         while IFS= read -r rel; do

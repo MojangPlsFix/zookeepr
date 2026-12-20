@@ -27,7 +27,8 @@
     hooks remove`), natively and in each WSL distro with this install's core (best effort); then the install directory,
     the shortcut, the Installed apps entry, the Run value `zookeepr`, the toast registration and the PATH entry. It asks
     "Also delete settings and history?" (No by default; never with -Quiet or without a console): Yes, or -Purge, deletes
-    %APPDATA%\zookeepr, %LOCALAPPDATA%\zookeepr and the zookeepr state in those distros too.
+    %APPDATA%\zookeepr, %LOCALAPPDATA%\zookeepr and the zookeepr state in those distros too. The native `core stop` and hook removal run without the variables of a
+    zookeepr terminal it runs in, so they reach this install's instance, never that terminal's (a dev build's).
 
 .PARAMETER InstallDir
     Default %LOCALAPPDATA%\Programs\zookeepr.
@@ -401,6 +402,10 @@ function Invoke-InDistro([string]$Distro, [string]$Mode) {
 function Stop-Environments($Loc) {
     $cli = Join-Path $Loc.Install 'zookeepr.exe'
     if (Test-Path -LiteralPath $cli -PathType Leaf) {
+        # This install's instance, never the one of the terminal this runs in (dogfooding: a dev instance's).
+        foreach ($name in 'ZOOKEEPR_SOCKET', 'ZOOKEEPR_TERMINAL_ID', 'ZOOKEEPR_ENV', 'ZOOKEEPR_BIN_DIR') {
+            Remove-Item "Env:$name" -ErrorAction SilentlyContinue
+        }
         $r = Invoke-Bounded $cli @('core', 'stop') 30000
         # 3: no core reachable
         if ($r.Code -eq 3) { Say 'no zookeepr core was running' } elseif ($r.Code) { Write-Warning "zookeepr core stop: $($r.Out)" }

@@ -83,6 +83,24 @@ pub use repo::{Dirty, GitFixture, Repo, TreeDigest, tree_digest};
 #[cfg(any(target_os = "linux", windows))]
 pub use wire::{ShellRun, TestApp};
 
+/// What a zookeepr terminal gives its programs to name its instance (D22). A test run inside a zookeepr terminal (the
+/// daily driver, docs/dogfooding.md) inherits them; a process a test starts for an instance of its own must not, or
+/// it reaches the core hosting that terminal (an explicit `ZOOKEEPR_SOCKET` wins over `ZOOKEEPR_HOME`).
+pub const TERMINAL_VARS: [&str; 4] = [
+    "ZOOKEEPR_SOCKET",
+    "ZOOKEEPR_TERMINAL_ID",
+    "ZOOKEEPR_ENV",
+    "ZOOKEEPR_BIN_DIR",
+];
+
+/// `cmd` without the [`TERMINAL_VARS`] of the test process; for a command that otherwise inherits its environment.
+pub fn outside_terminal(cmd: &mut std::process::Command) -> &mut std::process::Command {
+    for var in TERMINAL_VARS {
+        cmd.env_remove(var);
+    }
+    cmd
+}
+
 /// Deadline of any wait whose timing is not under test. A limit, never a sleep (E2E.md §2.12 rule 2).
 pub const PATIENCE: Duration = Duration::from_secs(20);
 

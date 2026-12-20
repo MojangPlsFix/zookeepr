@@ -60,7 +60,7 @@ impl Home {
             layout,
             daemon: None,
         };
-        let mut child = Command::new(env!("CARGO_BIN_EXE_zookeepr"))
+        let mut child = zookeepr_testkit::outside_terminal(&mut Command::new(env!("CARGO_BIN_EXE_zookeepr")))
             .args(["core", "serve"])
             .env("ZOOKEEPR_HOME", &home.root)
             // Test daemons may run elevated (CI runners are; E2E.md §2.12 rule 10).
@@ -78,7 +78,7 @@ impl Home {
             thread::sleep(Duration::from_millis(10));
         }
         home.daemon = Some(child);
-        let added = Command::new(env!("CARGO_BIN_EXE_zookeepr"))
+        let added = zookeepr_testkit::outside_terminal(&mut Command::new(env!("CARGO_BIN_EXE_zookeepr")))
             .args(["project", "add", "--folder", home.work.to_str().unwrap()])
             .env("ZOOKEEPR_HOME", &home.root)
             .stdin(Stdio::null())
@@ -100,7 +100,7 @@ impl Home {
 impl Drop for Home {
     fn drop(&mut self) {
         if let Some(mut child) = self.daemon.take() {
-            let _ = Command::new(env!("CARGO_BIN_EXE_zookeepr"))
+            let _ = zookeepr_testkit::outside_terminal(&mut Command::new(env!("CARGO_BIN_EXE_zookeepr")))
                 .args(["core", "stop"])
                 .env("ZOOKEEPR_HOME", &self.root)
                 .stdin(Stdio::null())

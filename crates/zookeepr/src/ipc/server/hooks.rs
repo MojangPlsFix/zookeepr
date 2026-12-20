@@ -3,7 +3,9 @@
 //! its own entries when it is turned off, and shows the one-time notice to the first app that views it once they
 //! are in place. The file work runs on one thread of its own (it may wait for the login shell's environment),
 //! which applies the switches in the order they were set, skipping those a later one replaced, so an opt-out made
-//! while the startup install still waits always ends removed.
+//! while the startup install still waits always ends removed. An instance using the real home shares the entry with
+//! every other one there and records that it keeps it; its opt-out leaves what another one keeps
+//! ([`hooks::owners`]).
 
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -25,6 +27,9 @@ struct Place {
     isolated: Option<PathBuf>,
     home: PathBuf,
     state: PathBuf,
+    /// The instance's identity: its `ZOOKEEPR_HOME`, else its state dir, and the hash8 of that.
+    instance: PathBuf,
+    instance8: String,
     probe: Option<Arc<Probe>>,
 }
 
@@ -70,7 +75,9 @@ impl Hooks {
             .map(|layout| Place {
                 isolated: layout.home.clone().filter(|_| !layout.real_home),
                 home,
+                instance: layout.home.clone().unwrap_or_else(|| layout.state.clone()),
                 state: layout.state,
+                instance8: layout.instance8,
                 probe,
             });
         let state = Arc::<Mutex<State>>::default();
@@ -116,7 +123,18 @@ impl Hooks {
 /// Installs (`on`) or removes the hooks of `place` and records what is in place, on the worker.
 fn apply(place: &Place, state: &Mutex<State>, hub: &Hub, on: bool) {
     let roots = sys::login_roots(place.isolated.as_deref(), &place.home, place.probe.as_deref());
-    let done = sys::sync(&roots, Os::HOST, on);
+    // An isolated instance's hooks are its own; the real harness dirs are shared with every other instance there.
+    let registry = place
+        .isolated
+        .is_none()
+        .then(|| sys::login_registry(&place.home, place.probe.as_deref()));
+    let done = sys::sync_instance(
+        &roots,
+        registry.as_deref(),
+        (&place.instance, &place.instance8),
+        Os::HOST,
+        on,
+    );
     tracing::info!(on, ?done, "session hooks synced");
     let installed: Vec<Harness> = done
         .iter()

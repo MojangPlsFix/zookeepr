@@ -81,7 +81,7 @@ fn alive(pid: u32) -> bool {
 
 /// `zookeepr core status` in `home`: the running daemon's pid.
 fn daemon_pid(zookeepr: &Path, home: &Path) -> Option<u64> {
-    let out = Command::new(zookeepr)
+    let out = zookeepr_testkit::outside_terminal(&mut Command::new(zookeepr))
         .args(["core", "status"])
         .env("ZOOKEEPR_HOME", home)
         .output()
@@ -100,7 +100,7 @@ fn bridge_job_flags_and_daemon_survival() {
     let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(&home).expect("home");
 
-    let mut app = Command::new(std::env::current_exe().expect("exe"))
+    let mut app = zookeepr_testkit::outside_terminal(&mut Command::new(std::env::current_exe().expect("exe")))
         .args(["--exact", "app_probe", "--nocapture", "--test-threads=1"])
         .env(APP_VAR, &home)
         .env("ZOOKEEPR_HOME", &home)
@@ -135,7 +135,7 @@ fn bridge_job_flags_and_daemon_survival() {
         "the daemon survived with its pid"
     );
 
-    let _ = Command::new(&zookeepr)
+    let _ = zookeepr_testkit::outside_terminal(&mut Command::new(&zookeepr))
         .args(["core", "stop"])
         .env("ZOOKEEPR_HOME", &home)
         .output();

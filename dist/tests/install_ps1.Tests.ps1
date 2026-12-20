@@ -41,7 +41,8 @@ class Stub {
         string me = Process.GetCurrentProcess().MainModule.FileName;
         string name = Path.GetFileName(me);
         string log = Environment.GetEnvironmentVariable("ZK_STUB_LOG");
-        string line = name + " " + string.Join(" ", a);
+        string socket = Environment.GetEnvironmentVariable("ZOOKEEPR_SOCKET");
+        string line = name + " " + string.Join(" ", a) + (string.IsNullOrEmpty(socket) ? "" : " ZOOKEEPR_SOCKET=" + socket);
         int code = 0;
         if (name == "wsl.exe") {
             // `wsl -l -q` answers in UTF-16; `-d <distro> --exec /bin/sh -s <mode> <root> <isolated>` reads its script.
@@ -455,10 +456,12 @@ Add-Type -TypeDefinition ([regex]::Match((Get-Content -Raw '$($ctx.Installer)'),
             Assert-True ([bool](Get-ItemProperty -LiteralPath $runKey -Name zookeepr -ErrorAction SilentlyContinue)) 'a foreign Run value was removed'
             Remove-ItemProperty -LiteralPath $runKey -Name zookeepr
             # -Purge: stops the core first, then removes the data too, and the state in the distro that had a core. An
-            # isolated ZOOKEEPR_HOME has its own WSL root, .zookeepr-home/<FNV-1a 32 of the normalized path> (D52).
+            # isolated ZOOKEEPR_HOME has its own WSL root, .zookeepr-home/<FNV-1a 32 of the normalized path> (D52). Run in a
+            # terminal of another zookeepr instance, the native steps never get its variables (dogfooding, AC-PKG-29).
             Prepare
             Remove-Item $sb.Log -ErrorAction SilentlyContinue
-            $r = Invoke-Installer @('-Uninstall', '-Purge') -Override @{ ZOOKEEPR_HOME = 'C:\zk-test\.\Home\' }
+            $r = Invoke-Installer @('-Uninstall', '-Purge') -Override @{ ZOOKEEPR_HOME = 'C:\zk-test\.\Home\'
+                ZOOKEEPR_SOCKET = (Join-Path $sb.Root 'hosting.sock'); ZOOKEEPR_TERMINAL_ID = 't_1'; ZOOKEEPR_ENV = 'native' }
             Assert-True ($r.Code -eq 0) "purge failed: $($r.Out)"
             $log = @(Get-Content $sb.Log)
             $want = @('zookeepr.exe core stop', 'zookeepr.exe agent hooks remove',

@@ -9,6 +9,7 @@
 pub mod codex;
 pub mod ext;
 pub mod jsonc;
+pub mod owners;
 pub mod sys;
 
 use std::path::{Path, PathBuf};
@@ -328,6 +329,10 @@ pub fn removal_report(done: &[(Harness, sys::Done)]) -> (String, i32) {
                     display(*harness)
                 ));
             }
+            sys::Done::Shared => out.push_str(&format!(
+                "left the {} session hook: another zookeepr instance still keeps it\n",
+                display(*harness)
+            )),
             sys::Done::Installed | sys::Done::Kept | sys::Done::Absent => {}
         }
     }
