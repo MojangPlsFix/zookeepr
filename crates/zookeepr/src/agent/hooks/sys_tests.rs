@@ -285,3 +285,76 @@ fn an_opt_out_leaves_what_another_live_instance_keeps() {
     fs::remove_dir_all(&dev).unwrap();
     assert_eq!(shared(&registry, "aaaaaaaa", &roots), []);
 }
+
+/// AC-RESUME-31: an opt-out waits while another instance holds the records' lock to register and keep the entry,
+/// then sees its record and leaves the entry. Unserialized, it found no other keeper and removed the entry the other
+/// instance had just kept.
+#[test]
+fn an_opt_out_waits_for_a_registration_in_progress() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let tmp = Scratch::new("hooks-wait");
+    let roots = roots(&tmp.path().join("harnesses"));
+    fs::create_dir_all(&roots.claude).unwrap();
+    let registry = tmp.path().join("registry");
+    let (alpha, dev) = (tmp.path().join("alpha"), tmp.path().join("dev"));
+    fs::create_dir_all(&alpha).unwrap();
+    fs::create_dir_all(&dev).unwrap();
+    let dev_on = sync_instance(&roots, Some(&registry), (&dev, "dddddddd"), Os::Unix, true);
+    assert_eq!(done(&dev_on)[0], Done::Installed);
+
+    let held = lock(&registry).unwrap();
+    let (tx, rx) = mpsc::channel();
+    let opt_out = std::thread::spawn({
+        let (roots, registry) = (roots.clone(), registry.clone());
+        move || {
+            let done = sync_instance(&roots, Some(&registry), (&dev, "dddddddd"), Os::Unix, false);
+            let _ = tx.send(());
+            done
+        }
+    });
+    assert!(
+        rx.recv_timeout(Duration::from_millis(50)).is_err(),
+        "the opt-out waits for the lock"
+    );
+    set_record(&registry, "aaaaaaaa", Some(&Record::new(&alpha, &roots)));
+    assert_eq!(done(&sync(&roots, Os::Unix, true, &[]))[0], Done::Kept);
+    drop(held);
+    assert_eq!(done(&opt_out.join().unwrap())[0], Done::Shared);
+    let settings = fs::read_to_string(roots.claude.join("settings.json")).unwrap();
+    assert!(settings.contains("agent report-session claude"), "{settings}");
+}
+
+/// AC-RESUME-31: one instance registering while another opts out, at the same time: whichever goes first, the
+/// registered instance keeps its entry.
+#[test]
+fn a_concurrent_registration_and_opt_out_keep_the_entry() {
+    let tmp = Scratch::new("hooks-race");
+    let roots = roots(&tmp.path().join("harnesses"));
+    fs::create_dir_all(&roots.claude).unwrap();
+    let registry = tmp.path().join("registry");
+    let (alpha, dev) = (tmp.path().join("alpha"), tmp.path().join("dev"));
+    fs::create_dir_all(&alpha).unwrap();
+    fs::create_dir_all(&dev).unwrap();
+    for round in 0..16 {
+        set_record(&registry, "aaaaaaaa", None);
+        sync_instance(&roots, Some(&registry), (&dev, "dddddddd"), Os::Unix, true);
+        let barrier = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                barrier.wait();
+                sync_instance(&roots, Some(&registry), (&alpha, "aaaaaaaa"), Os::Unix, true)
+            });
+            scope.spawn(|| {
+                barrier.wait();
+                sync_instance(&roots, Some(&registry), (&dev, "dddddddd"), Os::Unix, false)
+            });
+        });
+        let settings = fs::read_to_string(roots.claude.join("settings.json")).unwrap();
+        assert!(
+            settings.contains("agent report-session claude"),
+            "round {round}: {settings}"
+        );
+    }
+}

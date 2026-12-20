@@ -318,9 +318,28 @@ pub fn login_registry(home: &Path, probe: Option<&Probe>) -> PathBuf {
     owners::registry(Os::HOST, home, &|name| login_var(probe, name))
 }
 
+/// Blocks until this process holds the lock of the keepers' records in `registry` (`<registry>/lock`, a file lock,
+/// so across processes), released when the returned file is dropped; `None` when it cannot be taken (logged).
+fn lock(registry: &Path) -> Option<fs::File> {
+    let path = registry.join("lock");
+    fs::create_dir_all(registry)
+        .and_then(|()| {
+            fs::OpenOptions::new()
+                .create(true)
+                .write(true)
+                .truncate(false)
+                .open(&path)
+        })
+        .and_then(|file| file.lock().map(|()| file))
+        .inspect_err(|err| tracing::warn!(path = %path.display(), %err, "cannot lock the session hook records"))
+        .ok()
+}
+
 /// [`sync`] for an instance (`instance` its home, `instance8` its hash): one with `registry` uses the real home and
 /// shares the hook there, so it records that it keeps it (`on`), or drops its record and leaves what another live
-/// instance keeps; an isolated one (`None`) keeps its own.
+/// instance keeps; an isolated one (`None`) keeps its own. A shared sync holds the registry's [`lock`] from its record
+/// change through its hook edits, so an opt-out never removes an entry another instance registered for and kept
+/// meanwhile.
 pub fn sync_instance(
     roots: &Roots,
     registry: Option<&Path>,
@@ -328,17 +347,16 @@ pub fn sync_instance(
     os: Os,
     on: bool,
 ) -> Vec<(Harness, Done)> {
-    let shared = match registry {
-        None => Vec::new(),
-        Some(registry) => {
-            let record = on.then(|| Record::new(instance, roots));
-            set_record(registry, instance8, record.as_ref());
-            if on {
-                Vec::new()
-            } else {
-                shared(registry, instance8, roots)
-            }
-        }
+    let Some(registry) = registry else {
+        return sync(roots, os, on, &[]);
+    };
+    let _held = lock(registry);
+    let record = on.then(|| Record::new(instance, roots));
+    set_record(registry, instance8, record.as_ref());
+    let shared = if on {
+        Vec::new()
+    } else {
+        shared(registry, instance8, roots)
     };
     sync(roots, os, on, &shared)
 }
