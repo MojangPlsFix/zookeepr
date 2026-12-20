@@ -79,8 +79,10 @@ fn selected(list: &str) -> Vec<Fixture> {
 #[ignore = "recipe entry point: just ui-shots"]
 fn ui_shots() {
     let list = harness::env_var("ZOOKEEPR_TEST_UI_SHOTS").unwrap_or_else(|| "all".into());
-    let only: Option<f32> = harness::env_var("ZOOKEEPR_TEST_UI_SHOTS_SCALE")
-        .map(|s| s.parse().unwrap_or_else(|e| panic!("ZOOKEEPR_TEST_UI_SHOTS_SCALE={s}: {e}")));
+    let only: Option<f32> = harness::env_var("ZOOKEEPR_TEST_UI_SHOTS_SCALE").map(|s| {
+        s.parse()
+            .unwrap_or_else(|e| panic!("ZOOKEEPR_TEST_UI_SHOTS_SCALE={s}: {e}"))
+    });
     for fixture in selected(&list) {
         let scales = only.map_or_else(|| fixture.scales.clone(), |s| vec![s]);
         for &scale in &scales {
