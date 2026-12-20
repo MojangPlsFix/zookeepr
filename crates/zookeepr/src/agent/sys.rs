@@ -32,6 +32,14 @@ pub struct Agents {
     codex: CodexProbe,
 }
 
+/// Where harnesses are looked up.
+struct Search {
+    path: String,
+    pathext: String,
+    /// Unix: the harness install folders appended to the user's `PATH` ([`launch::unix_install_dirs`]).
+    installs: Vec<String>,
+}
+
 /// One agent launch request.
 #[derive(Clone, Copy, Debug)]
 pub struct Request<'a> {
@@ -72,7 +80,7 @@ impl Agents {
     /// unless the instance is isolated (its fence keeps them out anyway). Windows: the daemon's, then, unless the
     /// instance is isolated (the registry is the real user's), the `PATH` and `PATHEXT` a new terminal gets
     /// ([`pty::base_env`]).
-    fn search(&self, wait: bool) -> (String, String) {
+    fn search(&self, wait: bool) -> Search {
         let own = |key: &str| std::env::var(key).ok();
         let pathext = || own("PATHEXT").unwrap_or_else(|| win_plan::DEFAULT_PATHEXT.to_owned());
         match Os::HOST {
@@ -90,11 +98,16 @@ impl Agents {
                     .as_deref()
                     .map_or_else(crate::env::sys::home, |probe| probe.home.clone())
                     .filter(|home| self.fence.is_open() && home.is_absolute());
-                let path = match home.as_deref().and_then(Path::to_str) {
-                    Some(home) => launch::unix_search_path(&path, home, &nvm_versions(Path::new(home))),
-                    None => path,
-                };
-                (path, pathext())
+                let installs = home
+                    .as_deref()
+                    .and_then(Path::to_str)
+                    .map(|home| launch::unix_install_dirs(home, &nvm_versions(Path::new(home))))
+                    .unwrap_or_default();
+                Search {
+                    path: launch::unix_search_path(&path, &installs),
+                    pathext: pathext(),
+                    installs,
+                }
             }
             Os::Windows if self.fence.is_open() => {
                 let fresh = pty::base_env();
@@ -104,19 +117,27 @@ impl Agents {
                         .find(|(name, _)| name.eq_ignore_ascii_case(key))
                         .and_then(|(_, value)| value.to_str())
                 };
-                let path = launch::windows_path(&own("PATH").unwrap_or_default(), var("PATH"));
-                (path, var("PATHEXT").map_or_else(pathext, str::to_owned))
+                Search {
+                    path: launch::windows_path(&own("PATH").unwrap_or_default(), var("PATH")),
+                    pathext: var("PATHEXT").map_or_else(pathext, str::to_owned),
+                    installs: Vec::new(),
+                }
             }
-            Os::Windows => (own("PATH").unwrap_or_default(), pathext()),
+            Os::Windows => Search {
+                path: own("PATH").unwrap_or_default(),
+                pathext: pathext(),
+                installs: Vec::new(),
+            },
         }
     }
 
     /// Where `harness` is installed, if anywhere: an executable file the fence allows, found where a typed
-    /// command would be.
-    fn find(&self, harness: Harness, (path, pathext): &(String, String)) -> Option<Target> {
+    /// command would be. A Unix one found in an install folder appends those folders to its launch's `PATH`
+    /// ([`launch::unix_tail`]).
+    fn find(&self, harness: Harness, search: &Search) -> Option<Target> {
         let access = |file: &str| access(&self.fence, file);
         match Os::HOST {
-            Os::Unix => launch::unix_find(harness.program(), path, self.skip.as_deref(), |file| {
+            Os::Unix => launch::unix_find(harness.program(), &search.path, self.skip.as_deref(), |file| {
                 access(file) == Access::Usable
             })
             .map(|program| {
@@ -124,11 +145,13 @@ impl Agents {
                     .probe
                     .as_deref()
                     .and_then(|p| p.shell.as_deref()?.to_str().map(str::to_owned));
-                Target::Unix { program, shell }
+                let tail = launch::unix_tail(&program, &search.installs);
+                Target::Unix { program, shell, tail }
             }),
             Os::Windows => {
                 let read = |file: &str| std::fs::read_to_string(file).ok();
-                launch::windows_find(harness.program(), path, pathext, &access, &read).map(Target::Windows)
+                launch::windows_find(harness.program(), &search.path, &search.pathext, &access, &read)
+                    .map(Target::Windows)
             }
         }
     }
@@ -149,7 +172,7 @@ impl Agents {
                     .probe
                     .as_deref()
                     .and_then(|p| p.shell.as_deref()?.to_str().map(str::to_owned));
-                launch::unix_wrap(shell.as_deref(), argv)
+                launch::unix_wrap(shell.as_deref(), "", argv)
             }
             Os::Windows => argv,
         }
@@ -165,7 +188,7 @@ impl Agents {
     /// The launch of `req`, or why there is none (no terminal may be created then).
     pub fn plan(&self, req: &Request<'_>) -> Result<Plan, LaunchError> {
         let search = self.search(true);
-        let path = &search.0;
+        let path = &search.path;
         let target = self
             .find(req.harness, &search)
             .ok_or(LaunchError::NotFound(req.harness))?;
@@ -258,5 +281,51 @@ mod unix_tests {
             argv,
             ["/bin/sh", "-c", launch::POSIX_SCRIPT, "zookeepr", "omp", "--restore"]
         );
+    }
+
+    /// A harness found only in an nvm version's `bin` (nvm absent from the login `PATH`) runs: its
+    /// `#!/usr/bin/env <node>` launcher finds the node beside it on the launch's `PATH`, after the user's entries.
+    #[test]
+    fn a_launcher_found_in_nvm_finds_its_node() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = crate::agent::scratch::Scratch::new("nvm-launch");
+        let home = tmp.path().to_str().unwrap();
+        let bin = tmp.path().join(".nvm/versions/node/v22.1.0/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        // A node of its own name: the machine's real node must not stand in for it.
+        for (name, text) in [
+            ("zk-fake-node", "#!/bin/sh\necho \"node ran $PATH\"\n"),
+            ("pi", "#!/usr/bin/env zk-fake-node\n"),
+        ] {
+            std::fs::write(bin.join(name), text).unwrap();
+            std::fs::set_permissions(bin.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let installs = launch::unix_install_dirs(home, &nvm_versions(tmp.path()));
+        let path = launch::unix_search_path("/usr/bin:/bin", &installs);
+        let pi = launch::unix_find("pi", &path, None, |file| Path::new(file).is_file()).unwrap();
+        let tail = launch::unix_tail(&pi, &installs);
+        let run = |argv: &[String]| {
+            let out = std::process::Command::new(&argv[0])
+                .args(&argv[1..])
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin")
+                .env("ZOOKEEPR_BIN_DIR", "/zk/bin")
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&out.stdout).into_owned()
+        };
+        let want = format!("node ran /zk/bin:/usr/bin:/bin:{tail}\n");
+        assert_eq!(run(&launch::unix_wrap(None, &tail, vec![pi.clone()])), want);
+        // fish, when installed, without the user's config.
+        let fish = launch::unix_wrap(Some("fish"), &tail, vec![pi]);
+        if std::process::Command::new("fish").arg("--version").output().is_ok() {
+            let argv: Vec<String> = ["fish", "--no-config", "-c"]
+                .iter()
+                .map(|s| (*s).to_owned())
+                .chain(fish.into_iter().skip(2))
+                .collect();
+            assert_eq!(run(&argv), want);
+        }
     }
 }
