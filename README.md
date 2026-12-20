@@ -1,18 +1,98 @@
-# zookeepr
+<p align="center"><img src="assets/icons/zookeepr-readme.png" width="96" height="96" alt="zookeepr logo"></p>
 
-A minimal, OLED-black terminal multiplexer for coding agents (Claude Code, Codex, omp, Pi). It runs on Windows (with WSL) and Linux. Projects and git worktrees are grouped per environment, every worktree has tabs, and the panel shows which agents are working, blocked or done.
+<h1 align="center">zookeepr</h1>
 
-- **Terminals outlive the window.** Closing the window leaves zookeepr in the tray with your terminals running. After a crash, a restart or a reboot, shells and agents come back (see [Auto-resume](#auto-resume)).
-- **Agents can drive it.** The `zookeepr` command inside a terminal lists projects, starts agents in new worktrees, sends them input and waits for them to finish a turn.
-- **Private by default.** Only your own user can reach your terminals, and what is saved to disk is settings and the list of terminals, never screen contents (see [`docs/security.md`](docs/security.md)).
+<p align="center"><b>A terminal multiplexer for coding agents.</b><br>Claude Code, Codex, omp and Pi in real terminals, grouped by project and git worktree, with a status for every agent.<br>Windows with WSL, and Linux.</p>
 
-![zookeepr at 1280 × 800: the environment rail, the panel with Attention, Projects and Agents, the tab strip and an agent's terminal](docs/screenshots/zookeepr-1280.png)
+<p align="center">
+  <a href="https://github.com/MojangPlsFix/zookeepr/actions/workflows/ci.yml"><img src="https://github.com/MojangPlsFix/zookeepr/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/MojangPlsFix/zookeepr/releases"><img src="https://img.shields.io/github/v/release/MojangPlsFix/zookeepr?include_prereleases&label=release&color=000000" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-000000" alt="License: Apache-2.0"></a>
+</p>
+
+<p align="center"><a href="https://mojangplsfix.github.io/zookeepr/">Website</a> · <a href="#install">Install</a> · <a href="https://github.com/MojangPlsFix/zookeepr/releases">Releases</a> · <a href="CHANGELOG.md">Changelog</a></p>
+
+![zookeepr on Linux: an agent asks for permission and is answered, another finishes, then every process is killed like a power loss and the app starts again with both agents back in their sessions](docs/assets/demo.gif)
+
+<sub>The real app on Linux, recorded at 2x by `just site-assets`. The agents in it are scripted stand-ins that speak the same status protocol (OSC 7501) as the real ones.</sub>
+
+```powershell
+# Windows 10 22H2 / 11, in PowerShell
+irm https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.ps1 | iex
+```
+
+```sh
+# Linux x86_64 (glibc 2.35+)
+curl -fsSL https://github.com/MojangPlsFix/zookeepr/releases/latest/download/install.sh | bash
+```
+
+Both download the latest release and check it against its `SHA256SUMS`; details and the zip/tarball route are under [Install](#install).
+
+## Features
+
+<table>
+<tr><td width="52%">
+
+**Windows and WSL, side by side.** Windows itself and every WSL distro sit in the rail, each with its own projects, terminals and agents. Nothing to install inside WSL: the first connection copies zookeepr's small Linux core in.
+
+</td><td><img src="docs/assets/env-wsl.png" width="200" alt="WSL Ubuntu selected in the rail"> <img src="docs/assets/env-windows.png" width="200" alt="Windows selected in the rail"></td></tr>
+<tr><td>
+
+**Agents survive restarts and reboots.** Every terminal runs in a small PTY holder process, so closing the window, updating or a core crash leaves the programs running. After a reboot, agents come back in the same conversation (`claude --resume`, `codex resume`, `omp`/`pi --session-id`), including ones you started by hand (see [Auto-resume](#auto-resume)).
+
+</td><td><img src="docs/assets/resuming-crop.png" width="400" alt="A Codex tab marked resuming, back in its session"></td></tr>
+<tr><td>
+
+**Attention and notifications.** A blocked agent goes to the top of the panel with its question, a finished one stays until you look, and the rail counts them. Agents you are not looking at notify you when they block, fail or finish.
+
+</td><td><img src="docs/assets/attention.png" width="200" alt="The Attention section"> <img src="docs/assets/agents-list.png" width="200" alt="The Agents list with every status"></td></tr>
+<tr><td>
+
+**Usage meters.** Claude, Codex and Copilot limits in the rail, read from the credentials those tools already have, never stored, sent only to the provider.
+
+</td><td><img src="docs/assets/usage-popover.png" width="300" alt="The usage popover"></td></tr>
+<tr><td>
+
+**Keyboard first.** Only `Ctrl+Shift` chords, `Ctrl+Tab` and the zoom keys are zookeepr's; everything else reaches the program, and every chord can be rebound. `Ctrl+Shift+P` lists every action with its key.
+
+</td><td><img src="docs/assets/palette-crop.png" width="400" alt="The command palette"></td></tr>
+<tr><td colspan="2">
+
+**Image paste and drag-drop.** Paste a screenshot into any agent: zookeepr saves it next to the terminal (on the WSL side for a WSL tab) and pastes the path, which Claude Code, Codex, omp and Pi attach. Dropped files paste as paths, quoted for the shell or agent in front.
+
+**Tiny and fast.** Rust, [libghostty-vt](https://github.com/ghostty-org/ghostty) and [GPUI](https://www.gpui.rs/); no Electron. Measured on Linux ([`docs/perf.md`](docs/perf.md)): 0.00 wakeups/s for core, bridge and app with 4 quiet terminals; core private memory 0.2 MB with no terminal and 34 MB with 4 full scrollbacks; first frame 122 ms (warm, p50); the static `zookeepr` core is 8.4 MB.
+
+**Agents can drive it.** The `zookeepr` command inside a terminal lists projects, starts agents in new worktrees, sends them input and waits for them to finish a turn. **Private by default:** only your own user can reach your terminals, and nothing on disk holds screen contents ([`docs/security.md`](docs/security.md)).
+
+</td></tr>
+</table>
+
+Screenshots come from the UI test harness at 2x, with its fixture data (`just site-assets`).
+
+## Works with
+
+| | New tab | Comes back with |
+|---|---|---|
+| Claude Code | `Ctrl+Shift+2` | `claude --resume <id>` |
+| Codex | `Ctrl+Shift+3` | `codex resume <id>` |
+| omp | `Ctrl+Shift+4` | `omp --session-id <id>` |
+| Pi | `Ctrl+Shift+5` | `pi --session-id <id>` |
+
+Status comes from OSC 7501, the open status protocol these agents speak; any program that prints it gets a status, and anything else runs as a plain terminal. Coming from another tool: [Orca](https://github.com/stablyai/orca) is a full agent IDE (chat, diffs, browser, bots, mobile) where zookeepr is only terminals, worktrees and status; [Herdr](https://github.com/herdrdev/herdr-app), zookeepr's closest relative and the source of some of its code, also runs on macOS and remote machines, while zookeepr focuses on Windows with WSL and Linux and resumes agents after a reboot; tmux works everywhere over SSH but has no idea what an agent is doing.
+
+## Status and roadmap
+
+**Alpha.** Expect rough edges and breaking changes between releases. Terminal emulation is [libghostty-vt](https://github.com/ghostty-org/ghostty); the interface is [GPUI](https://www.gpui.rs/). Inspired by [Herdr](https://github.com/herdrdev/herdr-app) and [Orca](https://github.com/stablyai/orca).
+
+- Windows 10 22H2 / 11 x64 and Linux x86_64 only; no macOS build and no arm64 yet.
+- Releases are not code-signed yet (the one-line installs avoid SmartScreen's prompt; see [Install](#install)).
+- The Linux app needs a Vulkan driver and `libxkbcommon-x11`, also on Wayland.
+- Screen contents are not saved: a resumed agent redraws its own history.
+- Not planned for v1 ([D2](docs/DECISIONS.md)): split panes, remote machines, a chat view, diff review. Deferred past v1: scrollback search, clickable plain URLs, saved screens ([`docs/ROADMAP.md`](docs/ROADMAP.md)).
 
 At 900 × 700 with the panel hidden (`Ctrl+Shift+B`):
 
 ![zookeepr at 900 × 700 with the panel hidden: the rail, the worktree label in the tab strip and the terminal](docs/screenshots/zookeepr-900.png)
-
-**Status: alpha.** Expect rough edges and breaking changes between releases. Terminal emulation is [libghostty-vt](https://github.com/ghostty-org/ghostty); the interface is [GPUI](https://www.gpui.rs/). Inspired by [Herdr](https://github.com/herdrdev/herdr-app) and [Orca](https://github.com/stablyai/orca).
 
 ## Install
 
@@ -97,7 +177,7 @@ Without a mouse: in a list, arrows move, Enter opens, Esc leaves, `[`/`]` switch
 
 ### Changing keys with `[keys]`
 
-Some programs use the same chords. Pi on Linux uses `Ctrl+Shift+P` and `Ctrl+Shift+O`, which are zookeepr's palette and Go to session; programs that use `Ctrl+-`, `Ctrl+0` or `Ctrl+=` collide with zoom, and programs that read `Ctrl+V` (Vim's block selection, a literal-next key) get a paste. With only an image on the clipboard, `Ctrl+V` reaches the program, so Claude Code and Codex paste the image (in Claude Code on Windows, `Alt+V`). Rebind the zookeepr side in `config.toml` (palette › `Open config`; `Reload config` or refocusing the window applies it):
+Some programs use the same chords. Pi on Linux uses `Ctrl+Shift+P` and `Ctrl+Shift+O`, which are zookeepr's palette and Go to session; programs that use `Ctrl+-`, `Ctrl+0` or `Ctrl+=` collide with zoom, and programs that read `Ctrl+V` (Vim's block selection, a literal-next key) get a paste. With an image on the clipboard, a paste saves it next to the terminal and pastes its path, which Claude Code, Codex, omp and Pi attach; with nothing pasteable, `Ctrl+V` reaches the program as `^V`. Rebind the zookeepr side in `config.toml` (palette › `Open config`; `Reload config` or refocusing the window applies it):
 
 ```toml
 [keys]
@@ -123,10 +203,10 @@ Programs that end by themselves are never restarted. Closing a *tab* ends its te
 
 ## Auto-resume
 
-After a crash, a core restart, an upgrade, or a reboot, zookeepr brings back what was running:
+Terminals keep running when the core restarts, is upgraded or crashes: a small PTY holder process runs every terminal's program (a planned restart keeps the exact screen; after a crash the screen is rebuilt from the last 1 MiB of output). After a real loss, a reboot or a holder that died, zookeepr brings back what was running:
 
 - **Shells** start again in the directory they were last in.
-- **Agents** start again with the agent's own resume command and the session it had (`claude --resume`, `codex resume`, `omp`/`pi --session-id`, in the worktree). Shells start first, then agents two at a time, most recently active first. Only agents started by zookeepr resume; the resume command is never taken from a terminal or a repository.
+- **Agents** start again with the agent's own resume command and the session it had (`claude --resume`, `codex resume`, `omp`/`pi --session-id`, in the worktree). Shells start first, then agents two at a time, most recently active first. Agents you started by hand in a tab come back too: the first time its core starts, zookeepr adds a small session hook to each harness's own config (Claude Code and Codex `SessionStart` hooks, an omp and Pi extension) and says so once; `harness_hooks = false` under `[resume]` removes them. The resume command always comes from zookeepr's built-in table, never from a terminal or a repository.
 - **Other commands** come back as a fresh shell that says the command ended; they are not run again.
 - Programs that exited, tabs you closed, and everything after **Quit and stop all terminals** do not resume.
 

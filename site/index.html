@@ -358,7 +358,7 @@
         <h3>Known limits</h3>
         <ul>
           <li><strong>Windows 10 22H2 / 11 x64 and Linux x86_64 only.</strong> No macOS build, no arm64 yet.</li>
-          <li><strong>Not code-signed yet.</strong> SmartScreen asks before the first start; check the download against <code>SHA256SUMS</code>.</li>
+          <li><strong>Not code-signed yet.</strong> The one-line install skips SmartScreen's prompt; a zip downloaded in a browser gets it. Check zips against <code>SHA256SUMS</code>.</li>
           <li><strong>Linux needs a Vulkan driver</strong> and <code>libxkbcommon-x11</code>, also on Wayland.</li>
           <li><strong>Screens are not saved.</strong> A resumed agent redraws its own history; a crash keeps the last 1 MiB of output.</li>
           <li><strong>Not planned for v1:</strong> split panes, remote machines, a chat view, diff review. <strong>Later:</strong> scrollback search, clickable plain URLs.</li>
