@@ -953,6 +953,14 @@ icons-check:
 chrome-icons:
     ZOOKEEPR_WRITE_ICONS=1 cargo test --locked -q -p zookeepr-app --no-default-features --lib icons::tests::assets_are_the_spec_glyph_outlines
 
+# Regenerate the README and landing-page assets from the real app: 2x UI harness screenshots, the demo recording (real
+# app and core under a private Xvfb, scripted stand-in agents) and the site's WOFF2 fonts. Asset generation only;
+# needs Xvfb, ffmpeg, gifsicle, xdotool and cwebp (ci/site-assets.sh lists the packages). `part`: shots, demo, fonts.
+[group('site')]
+[unix]
+site-assets part="all":
+    ci/site-assets.sh {{ part }}
+
 # Workflow shape: actions pinned by SHA, no continue-on-error, the ci.yml job set, pins and caches.
 [group('check')]
 ci-lint:

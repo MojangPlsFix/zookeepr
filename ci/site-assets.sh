@@ -1,0 +1,259 @@
+#!/usr/bin/env bash
+# `just site-assets`: regenerates the README and landing-page assets from the real app. Asset generation only; the
+# build and the tests never need any of this. Needs Xvfb, ffmpeg (libvpx-vp9, libwebp), gifsicle, python3, a Vulkan
+# driver (lavapipe) and the repo's build setup (GHOSTTY_VT_LIB_DIR):
+#   Fedora: sudo dnf install xorg-x11-server-Xvfb ffmpeg-free gifsicle xdotool libwebp-tools mesa-vulkan-drivers
+#   Debian/Ubuntu: sudo apt install xvfb ffmpeg gifsicle xdotool webp mesa-vulkan-drivers
+#
+#   ci/site-assets.sh [shots|demo|fonts|all]     (default: all)
+#
+# shots  UI harness scenes (docs/ui/FIXTURES.md data) rendered at 2x by `just ui-shots`, copied to docs/assets/
+#        (PNG, for the README) and site/assets/ (WebP), plus crops of them for the feature list.
+# demo   the real zookeepr-app and core under a private Xvfb at 2x, in a throwaway HOME and ZOOKEEPR_HOME with demo
+#        git repos and scripted stand-in agents (ci/site-demo/agent, speaking OSC 7501 like the real harnesses).
+#        The journey: an agent works, needs input, is answered, finishes; another finishes; then every process of
+#        the instance is killed (a simulated reboot) and the app is started again, which resumes the agents.
+#        Recorded with ffmpeg x11grab: docs/assets/demo.gif, site/assets/demo.webm (+ poster).
+# fonts  the site's WOFF2 files from the release archives pinned in licenses/fonts.toml (hash-checked).
+#
+# Never touches the user's own display, home or sessions: the display is a fresh Xvfb on an abstract socket, and
+# only processes whose command line or HOME names the throwaway directory are stopped.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+root=$PWD
+what=${1:-all}
+docs=$root/docs/assets
+site=$root/site/assets
+mkdir -p "$docs" "$site"
+
+need() { for t in "$@"; do command -v "$t" >/dev/null || { echo "site-assets: $t is not installed" >&2; exit 1; }; done; }
+
+# ---------------------------------------------------------------------------------------------------------------
+# shots
+# ---------------------------------------------------------------------------------------------------------------
+# Scenes rendered; FULL ones are copied whole (`scene:name`), CROPS are `name:scene:w:h:x:y` in device pixels of the
+# 2x render (2560×1600).
+SCENES=(c3-main c3-usage f3-palette s-resuming s-env-native s-all-statuses)
+FULL=(c3-main:app)
+CROPS=(
+    env-wsl:c3-main:528:620:0:0
+    env-windows:s-env-native:528:620:0:0
+    attention:c3-main:438:260:90:140
+    agents-list:s-all-statuses:438:580:90:1010
+    usage-popover:c3-usage:740:600:0:724
+    palette-crop:f3-palette:1120:720:720:120
+    resuming-crop:s-resuming:1072:580:528:0
+)
+
+shots() {
+    need ffmpeg cwebp
+    local out=target/ui-shots/linux s
+    rm -f "$out"/*@2.png
+    # The harness test binary can crash while tearing down after its last render; the PNGs are what counts.
+    ZOOKEEPR_TEST_UI_SHOTS_SCALE=2 just ui-shots "${SCENES[@]}" || true
+    for s in "${SCENES[@]}"; do
+        [[ -s $out/$s@2.png ]] || { echo "site-assets: $out/$s@2.png was not rendered" >&2; exit 1; }
+    done
+    for s in "${FULL[@]}"; do
+        cp "$out/${s%%:*}@2.png" "$docs/${s#*:}.png"
+        cwebp -quiet -lossless -z 9 "$out/${s%%:*}@2.png" -o "$site/${s#*:}.webp"
+    done
+    local c
+    for c in "${CROPS[@]}"; do
+        IFS=: read -r name scene w h x y <<<"$c"
+        ffmpeg -loglevel error -y -i "$out/$scene@2.png" -vf "crop=$w:$h:$x:$y" "$docs/$name.png"
+        cwebp -quiet -lossless -z 9 "$docs/$name.png" -o "$site/$name.webp"
+    done
+}
+
+# ---------------------------------------------------------------------------------------------------------------
+# fonts
+# ---------------------------------------------------------------------------------------------------------------
+fonts() {
+    need curl unzip sha256sum
+    local tmp fonts=$root/site/fonts
+    tmp=$(mktemp -d)
+    mkdir -p "$fonts"
+    fetch() { # fetch <url> <sha256> <member> <dest>
+        local zip=$tmp/${2:0:12}.zip
+        [[ -s $zip ]] || curl -fsSLo "$zip" "$1"
+        echo "$2  $zip" | sha256sum --check --quiet
+        unzip -p "$zip" "$3" >"$fonts/$4"
+    }
+    fetch https://github.com/vercel/geist-font/releases/download/v1.10.0/geist-font-v1.10.0.zip \
+        d1d0044f445342e257e83689207d38c0ebb027906b37f353d31ffb773af13232 \
+        'geist-font/Geist/webfonts/Geist[[]wght].woff2' Geist-Variable.woff2
+    fetch https://github.com/JetBrains/JetBrainsMono/releases/download/v2.304/JetBrainsMono-2.304.zip \
+        6f6376c6ed2960ea8a963cd7387ec9d76e3f629125bc33d1fdcd7eb7012f7bbf \
+        fonts/webfonts/JetBrainsMono-Regular.woff2 JetBrainsMono-Regular.woff2
+    cp licenses/Geist-OFL-1.1.txt licenses/JetBrainsMono-OFL-1.1.txt "$fonts/"
+    (cd "$fonts" && sha256sum Geist-Variable.woff2 JetBrainsMono-Regular.woff2 >SHA256SUMS)
+    rm -rf "$tmp"
+}
+
+# ---------------------------------------------------------------------------------------------------------------
+# demo
+# ---------------------------------------------------------------------------------------------------------------
+demo() {
+    need Xvfb ffmpeg gifsicle xdotool cwebp python3
+    cargo build --locked -p zookeepr -p zookeepr-app
+    local bin=$root/target/debug
+    # Globals: the EXIT trap runs after this function returns.
+    d=$(mktemp -d "${TMPDIR:-/tmp}/zk-site-demo.XXXXXX") xpid='' rec=''
+    stop_instance() { # kill -9 every process of the demo instance (a simulated power loss), not this script or the recorder
+        local p pid mine=()
+        for p in /proc/[0-9]*; do
+            pid=${p#/proc/}
+            [[ $pid == "$$" || $pid == "$BASHPID" || $pid == "$rec" ]] && continue
+            if tr '\0' ' ' 2>/dev/null <"$p/cmdline" | grep -qF "$d/" || grep -qzsx "HOME=$d/home" "$p/environ"; then
+                mine+=("$pid")
+            fi
+        done
+        ((${#mine[@]} == 0)) || kill -9 "${mine[@]}" 2>/dev/null || true
+    }
+    cleanup() {
+        [[ -n $rec ]] && kill -INT "$rec" 2>/dev/null && wait "$rec" 2>/dev/null
+        stop_instance
+        [[ -n $xpid ]] && kill "$xpid" 2>/dev/null
+        rm -rf "$d"
+    }
+    trap cleanup EXIT
+
+    # A display nobody else uses: abstract socket only (no file under /tmp/.X11-unix, which WSLg owns).
+    local n=90
+    while grep -q "@/tmp/.X11-unix/X$n\$" /proc/net/unix || [[ -e /tmp/.X11-unix/X$n ]]; do n=$((n + 1)); done
+    Xvfb ":$n" -screen 0 2560x1600x24 -br -nolisten tcp -nolisten unix >"$d/xvfb.log" 2>&1 &
+    xpid=$!
+    for _ in $(seq 100); do grep -q "@/tmp/.X11-unix/X$n\$" /proc/net/unix && break; sleep 0.1; done
+
+    # The throwaway home: demo repos, a login profile that puts the stand-in agents first on PATH.
+    mkdir -p "$d/home/src" "$d/bin" "$d/run" "$d/zk"
+    chmod 700 "$d/run"
+    for a in claude codex pi; do ln -s "$root/ci/site-demo/agent" "$d/bin/$a"; done
+    printf 'export PATH="%s/bin:$PATH"\nPS1='"'"'\\[\\e[90m\\]\\w\\[\\e[0m\\] $ '"'"'\n' "$d" >"$d/home/.bash_profile"
+    cp "$d/home/.bash_profile" "$d/home/.bashrc"
+    # The core starts the login shell; whichever it is (zsh on many systems), it gets a plain prompt.
+    printf 'export PATH="%s/bin:$PATH"\n' "$d" >"$d/home/.zshenv"
+    printf "PROMPT='%%F{8}%%~%%f %%# '\nunset RPROMPT\n" >"$d/home/.zshrc"
+    export HOME=$d/home ZOOKEEPR_HOME=$d/zk XDG_RUNTIME_DIR=$d/run DISPLAY=:$n GPUI_X11_SCALE_FACTOR=2 SHELL=/bin/bash
+    export PATH="$d/bin:$PATH" GIT_AUTHOR_NAME="Ada Brandt" GIT_AUTHOR_EMAIL=ada@example.com
+    export GIT_COMMITTER_NAME="Ada Brandt" GIT_COMMITTER_EMAIL=ada@example.com
+    unset WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS
+    local icd
+    icd=$(ls /usr/share/vulkan/icd.d/lvp_icd.*.json 2>/dev/null | head -n1)
+    [[ -n $icd ]] && export VK_DRIVER_FILES=$icd
+    git config --global init.defaultBranch main
+    repo() { # repo <name> <commit subjects…>
+        local r=$HOME/src/$1 s
+        shift
+        mkdir -p "$r/src" && git -C "$r" init -q
+        echo "# ${r##*/}" >"$r/README.md"
+        for s in "$@"; do echo "// $s" >>"$r/src/main.rs"; git -C "$r" add -A; git -C "$r" commit -qm "$s"; done
+    }
+    repo zookeepr "Initial commit" "Add the PTY holder" "Resume agents after a reboot"
+    repo ledgerline "Initial commit" "Invoice list" "PDF export"
+    mkdir -p "$HOME/dotfiles" && echo "set -o vi" >"$HOME/dotfiles/bashrc"
+
+    zk() { "$bin/zookeepr" "$@" >/dev/null; }
+    agent_list() { "$bin/zookeepr" agent list 2>/dev/null || echo '{"result":[]}'; }
+    agents() { agent_list | python3 -c 'import json,sys; print(" ".join(f"{a["harness"]}:{a["state"]}" for a in json.load(sys.stdin)["result"]))'; }
+    term_of() { agent_list | python3 -c 'import json,sys; print(next(a["terminal"] for a in json.load(sys.stdin)["result"] if a["harness"] == sys.argv[1]))' "$1"; }
+    until_agent() { # until_agent <harness:state> [deadline s]
+        local i
+        for ((i = 0; i < ${2:-30} * 10; i++)); do [[ " $(agents) " == *" $1 "* ]] && return 0; sleep 0.1; done
+        ffmpeg -loglevel error -y -f x11grab -draw_mouse 0 -video_size 2560x1600 -i "$DISPLAY" -frames:v 1 \
+            "$root/target/site-demo-failed.png" || true
+        echo "site-assets: $1 did not happen (agents: $(agents)); screen: target/site-demo-failed.png" >&2
+        return 1
+    }
+    until_text() { # until_text <terminal id> <text on its screen>
+        local i
+        for ((i = 0; i < 300; i++)); do "$bin/zookeepr" terminal read "$1" | grep -qF -- "$2" && return 0; sleep 0.1; done
+        echo "site-assets: \"$2\" never showed in $1" >&2; return 1
+    }
+    new_shell() { # new_shell <cwd>: prints the terminal id
+        "$bin/zookeepr" terminal new --cwd "$1" |
+            python3 -c 'import json,sys; r=json.load(sys.stdin)["result"]; print(r.get("terminal", r)["id"])'
+    }
+    app() { setsid "$bin/zookeepr-app" >>"$d/app.log" 2>&1 & }
+    # Real key events (XTEST), as typed on a keyboard, to the focused app window. Focus is given once per launch:
+    # moving it again would close the app's popups (they close on focus loss).
+    focus_app() {
+        local w=''
+        for _ in $(seq 100); do w=$(xdotool search --class zookeepr | head -n1) && [[ -n $w ]] && break; sleep 0.2; done
+        xdotool windowfocus --sync "$w"
+    }
+    keys() { xdotool "$@"; }
+
+    app
+    focus_app
+    for _ in $(seq 100); do "$bin/zookeepr" status >/dev/null 2>&1 && break; sleep 0.2; done
+    zk project add "$HOME/src/zookeepr" --focus
+    zk project add "$HOME/src/ledgerline"
+    zk project add --folder "$HOME/dotfiles"
+    zk project rename zookeepr --icon md-owl --color clay
+    zk project rename ledgerline --icon md-turtle --color sage
+    zk worktree create landing-page --project zookeepr
+    zk worktree create fix-resize --project zookeepr
+    zk worktree create invoice-export --project ledgerline
+    echo "// wip" >>"$HOME/src/zookeepr.worktrees/fix-resize/src/main.rs"
+    zk agent spawn pi --cwd "$HOME/dotfiles"
+    new_shell "$HOME/src/zookeepr.worktrees/fix-resize" >/dev/null
+    local shell
+    shell=$(new_shell "$HOME/src/zookeepr.worktrees/landing-page")
+    until_text "$shell" "zookeepr.worktrees/landing-page"
+    until_agent pi:idle
+    # Open zookeepr/landing-page (its shell tab) with a click on its tree row: the third row under Projects
+    # (device px at 2x), then the pointer leaves the window's lists.
+    keys mousemove 266 312 click 1 mousemove 2540 1580
+    sleep 1
+
+    # Record at 2x; scaled down once at the end.
+    ffmpeg -loglevel error -y -f x11grab -draw_mouse 0 -framerate 15 -video_size 2560x1600 -i ":$n" \
+        -c:v utvideo "$d/raw.mkv" &
+    rec=$!
+    sleep 0.8
+    zk agent spawn claude --cwd "$HOME/src/zookeepr.worktrees/landing-page" --title "Landing page" --focus
+    zk agent spawn codex --cwd "$HOME/src/ledgerline.worktrees/invoice-export" --prompt "Add CSV export to the invoice list"
+    until_agent claude:blocked
+    until_agent codex:done
+    sleep 2
+    zk agent send --force "$(term_of claude)" 1
+    sleep 0.6
+    # Look away (the shell tab to its left), so its result arrives as an unseen `done`.
+    keys key ctrl+shift+Tab
+    sleep 0.4
+    keys type --delay 45 "git log --oneline -3"
+    keys key Return
+    until_agent claude:done
+    sleep 2.5
+    stop_instance # a simulated power loss: the core, the PTY holder, every shell and agent, the app
+    sleep 1.2
+    app
+    focus_app
+    until_agent claude:idle 60
+    sleep 1
+    keys key ctrl+Tab
+    sleep 3.5
+    kill -INT "$rec"; wait "$rec" || true
+    rec=''
+
+    ffmpeg -loglevel error -y -i "$d/raw.mkv" -vf "scale=1280:800:flags=lanczos" -c:v libvpx-vp9 -b:v 0 -crf 34 \
+        -row-mt 1 -an "$site/demo.webm"
+    ffmpeg -loglevel error -y -i "$d/raw.mkv" -vf "select=eq(n\,150),scale=1280:800:flags=lanczos" -frames:v 1 \
+        "$d/poster.png"
+    cwebp -quiet -q 90 "$d/poster.png" -o "$site/demo-poster.webp"
+    ffmpeg -loglevel error -y -i "$d/raw.mkv" \
+        -vf "fps=10,scale=1280:800:flags=lanczos,split[a][b];[a]palettegen=max_colors=128[p];[b][p]paletteuse=dither=none" \
+        "$d/demo.gif"
+    gifsicle -O3 "$d/demo.gif" -o "$docs/demo.gif"
+    ls -l "$site/demo.webm" "$docs/demo.gif"
+}
+
+case $what in
+    shots) shots ;;
+    demo) demo ;;
+    fonts) fonts ;;
+    all) fonts; shots; demo ;;
+    *) echo "usage: ci/site-assets.sh [shots|demo|fonts|all]" >&2; exit 2 ;;
+esac
