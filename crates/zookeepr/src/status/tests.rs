@@ -2,7 +2,7 @@ use zookeepr_proto::ids::TerminalId;
 use zookeepr_proto::model::{AgentStatus, BlockKind, Completion, Reason, Shown, Word};
 use zookeepr_proto::msg::AppView;
 
-use super::{Event, MSG_MAX, Report, apply, sanitize, shown, view, watched};
+use super::{Event, MSG_MAX, Report, agent_gone, apply, forget_agent, lost, sanitize, shown, view, watched};
 
 fn report(word: Option<Word>) -> Report<'static> {
     Report {
@@ -400,4 +400,93 @@ fn vt_reports_map_to_words() {
             }
         );
     }
+}
+
+#[test]
+fn a_shell_tab_agent_is_gone_at_the_prompt_or_when_its_named_harness_no_longer_runs() {
+    // AC-AGENT-47
+    for (runs, names) in [(true, true), (false, false), (true, false), (false, true)] {
+        assert!(agent_gone(true, runs, names), "{runs} {names}");
+    }
+    assert!(agent_gone(false, false, true));
+    assert!(!agent_gone(false, true, true), "the harness runs again");
+    assert!(
+        !agent_gone(false, false, false),
+        "an unknown program is gone only at the prompt"
+    );
+    assert!(!agent_gone(false, true, false));
+}
+
+#[test]
+fn a_gone_agent_leaves_no_status_unless_a_turn_runs_or_a_result_is_unseen() {
+    // AC-AGENT-47: idle, or a seen result, goes with every field a program reported; the counters stay.
+    let mut idle = run(&[Word::Working, Word::Done], true);
+    idle.app = Some("claude-code".into());
+    idle.msg = Some("ready".into());
+    seen(&mut idle);
+    let before = idle.clone();
+    assert!(forget_agent(&mut idle, 40));
+    assert_eq!(
+        (idle.word, idle.app.as_deref(), idle.msg.as_deref()),
+        (None, None, None)
+    );
+    assert_eq!(
+        (idle.last_reason, idle.since_ms, idle.seq),
+        (Some(Reason::Cleared), 40, before.seq + 1)
+    );
+    assert_eq!(
+        (idle.completion_gen, idle.seen_gen),
+        (before.completion_gen, before.seen_gen)
+    );
+    assert_eq!(shown(&idle), None);
+    // An app left from a cleared root goes too.
+    let mut app_only = AgentStatus {
+        app: Some("omp".into()),
+        seq: 3,
+        ..AgentStatus::default()
+    };
+    assert!(forget_agent(&mut app_only, 41));
+    assert_eq!((app_only.app, app_only.seq), (None, 4));
+    // Nothing reported: nothing changes (no status event per prompt).
+    let mut empty = AgentStatus::default();
+    assert!(!forget_agent(&mut empty, 42));
+    assert_eq!(empty, AgentStatus::default());
+    // A running turn and an unseen result stay (D39).
+    for words in [
+        &[Word::Working][..],
+        &[Word::Blocked],
+        &[Word::Working, Word::Done],
+        &[Word::Error],
+    ] {
+        let mut status = run(words, true);
+        let before = status.clone();
+        assert!(!forget_agent(&mut status, 43), "{words:?}");
+        assert_eq!(status, before);
+    }
+}
+
+#[test]
+fn a_program_lost_with_its_terminal_leaves_no_status_even_unseen() {
+    // AC-RESUME-30: the fresh program starts with nothing to show; the counters stay monotonic.
+    let mut done = run(&[Word::Working, Word::Done], true);
+    done.app = Some("claude-code".into());
+    let before = done.clone();
+    assert!(lost(&mut done, 50));
+    assert_eq!((done.word, done.app.as_deref(), done.since_ms), (None, None, 50));
+    assert_eq!((done.seq, done.completion_gen, done.seen_gen), (before.seq + 1, 1, 1));
+    assert_eq!(view(&done).state, None);
+    assert!(view(&done).seen);
+    // A seen idle record goes as well.
+    let mut idle = run(&[Word::Idle], true);
+    assert!(lost(&mut idle, 51));
+    assert_eq!(idle.word, None);
+    // An unseen result whose root was cleared since is seen now.
+    let mut cleared = run(&[Word::Done], true);
+    feed(&mut cleared, None);
+    assert!(lost(&mut cleared, 52));
+    assert_eq!((cleared.seen_gen, cleared.since_ms), (1, 52));
+    // Nothing reported, nothing unseen: unchanged.
+    let mut empty = AgentStatus::default();
+    assert!(!lost(&mut empty, 53));
+    assert_eq!(empty, AgentStatus::default());
 }

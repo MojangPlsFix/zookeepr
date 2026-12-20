@@ -2,12 +2,13 @@
 //! AC-RESUME-27): the isolated daemon installs its session hook into the fake harness's config dir
 //! (`<h>/providers/<harness>`), the fake runs it the way the harness does (`session hook`), and after a loss (the core
 //! and its PTY holder killed) the resumed shell runs the harness's table resume argv from its launch file; a `/clear`
-//! moves the record to the new session, and once the agent has exited, the shell comes back alone. Helpers come from
-//! `just e2e-build`.
+//! moves the record to the new session, and once the agent has exited, the shell comes back alone. An agent that quit
+//! or was lost, or a record an older core left, leaves a plain shell without its status (AC-AGENT-47,
+//! AC-RESUME-30). Helpers come from `just e2e-build`.
 #![cfg(all(feature = "test-hooks", target_os = "linux"))]
 
-use serde_json::Value;
-use zookeepr_testkit::{Instance, PATIENCE, wait_for};
+use serde_json::{Value, json};
+use zookeepr_testkit::{Instance, PATIENCE, TestApp, wait_for};
 
 const U: &str = "0150dfa9-cfda-469c-aca4-03b1d25b2a8f";
 const V: &str = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
@@ -164,4 +165,101 @@ fn hand_typed_omp_resumes_inside_its_shell() {
 #[test]
 fn hand_typed_pi_resumes_inside_its_shell() {
     hand_typed_agent_resumes_inside_its_shell("pi", "pi", &["--session", "{file}"]);
+}
+
+/// What terminal `t`'s listing names as its agent: its harness and its status's `app` and word.
+fn agent_of(inst: &Instance, t: &str) -> (Value, Value, Value) {
+    let tab = listed(inst, t);
+    (
+        tab["harness"].clone(),
+        tab["status"]["app"].clone(),
+        tab["status"]["word"].clone(),
+    )
+}
+
+/// Runs the fake `claude` (reporting a turn, then idle, without a session hook) in shell tab `t`; waits until the
+/// listing names it.
+fn run_claude(inst: &Instance, t: &str) -> u64 {
+    let runs = launches(inst, t).len();
+    let program = inst.path("fakebin/claude");
+    ok(inst, &["terminal", "send", t, program.to_str().unwrap()]);
+    let launch = wait_for("the typed agent", PATIENCE, || launches(inst, t).get(runs).cloned());
+    wait_for("the agent listed", PATIENCE, || {
+        let named = (json!("claude"), json!("claude-code"), json!("idle"));
+        (agent_of(inst, t) == named).then_some(())
+    });
+    launch["pid"].as_u64().unwrap()
+}
+
+#[test]
+fn an_agent_that_quit_or_was_lost_leaves_a_plain_shell() {
+    // AC-AGENT-47, AC-RESUME-30 (Agent decisions 2026-12-20)
+    let inst = Instance::builder().fake_harnesses(&["claude"]).build();
+    inst.fake().plan(
+        "[default]\nscript = \"hold.zkfake\"\n[[launch]]\nharness = \"claude\"\nargv = []\nscript = \"typed.zkfake\"\n",
+    );
+    inst.fake().script("hold.zkfake", "print ready\nwait ctl\n");
+    inst.fake().script(
+        "typed.zkfake",
+        "emit 7501 state=working app=claude-code\nemit 7501 state=idle app=claude-code\nwait ctl\n",
+    );
+    inst.start_daemon_direct();
+    let dir = inst.path("src/w");
+    inst.add_folder(&dir);
+    let t = ok(&inst, &["terminal", "new", "--cwd", dir.to_str().unwrap()])["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let plain = (Value::Null, Value::Null, Value::Null);
+
+    // Quitting the agent returns to the prompt: the tab is a shell again.
+    let pid = run_claude(&inst, &t);
+    inst.fake().ctl(pid).send("exit 0");
+    wait_for("the agent dropped", PATIENCE, || {
+        (agent_of(&inst, &t) == plain).then_some(())
+    });
+    stored_plain(&inst, &t);
+
+    // A loss brings the shell back as a fresh one, without what the lost agent reported.
+    run_claude(&inst, &t);
+    lose(&inst);
+    wait_for("the shell back", PATIENCE, || running(&inst, &t).then_some(()));
+    assert_eq!(agent_of(&inst, &t), plain);
+    stored_plain(&inst, &t);
+
+    // A record left by an older core (its agent gone, its status kept) clears when the next core adopts the shell.
+    // Its shell has no prompt marks, so no prompt it repaints after the restart clears it instead.
+    TestApp::connect(&inst).ok("core.settings", json!({"shell_integration": false}));
+    let bare = ok(&inst, &["terminal", "new", "--cwd", dir.to_str().unwrap()])["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    wait_for("the shell recorded", PATIENCE, || {
+        record(&inst, &bare)["state"].is_object().then_some(())
+    });
+    let mut daemon = inst.daemon();
+    daemon.sigterm();
+    daemon.wait_exit(PATIENCE);
+    let path = inst.state().join("workspace.json");
+    let mut doc: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let rec = doc["terminals"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|r| r["id"] == bare.as_str())
+        .unwrap();
+    rec["status"] = json!({"word": "idle", "app": "claude-code", "seq": 40, "since_ms": 1});
+    std::fs::write(&path, serde_json::to_vec(&doc).unwrap()).unwrap();
+    inst.start_daemon_direct();
+    wait_for("the shell adopted", PATIENCE, || running(&inst, &bare).then_some(()));
+    assert_eq!(agent_of(&inst, &bare), plain);
+    stored_plain(&inst, &bare);
+}
+
+/// Waits until terminal `t`'s stored record holds no agent status either.
+fn stored_plain(inst: &Instance, t: &str) {
+    wait_for("the stored status cleared", PATIENCE, || {
+        let status = record(inst, t)["status"].clone();
+        (status["app"].is_null() && status["word"].is_null()).then_some(())
+    });
 }

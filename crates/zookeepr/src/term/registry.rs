@@ -350,7 +350,10 @@ impl Terminals {
         }
         // What the record held before a resume took it, restored when the program does not start.
         let mut before = None;
-        let (worktree, resumed, note) = match origin {
+        // A resume's status: an agent's harness reports again; a fresh shell's program starts with none.
+        let mut status = AgentStatus::default();
+        let now = self.host.wall_ms();
+        let (worktree, note) = match origin {
             Origin::New { by, .. } => {
                 let worktree = self.records.add(TerminalRec {
                     id: id.clone(),
@@ -375,7 +378,7 @@ impl Terminals {
                     session_ambiguous: false,
                     typed_agent: None,
                 })?;
-                (worktree, None, None)
+                (worktree, None)
             }
             Origin::Resume { rec, note, .. } => {
                 if self.is_live(&id) {
@@ -393,6 +396,10 @@ impl Terminals {
                     stored.retry.clone_from(&rec.retry);
                     stored.session_ambiguous = rec.session_ambiguous;
                     stored.typed_agent.clone_from(&rec.typed_agent);
+                    if agent.is_none() {
+                        status::lost(&mut stored.status, now);
+                    }
+                    status.clone_from(&stored.status);
                 })?;
                 if before.is_none() {
                     return Err(ErrorBody::new(
@@ -400,7 +407,7 @@ impl Terminals {
                         format!("terminal {id} was stopped while it was being resumed"),
                     ));
                 }
-                (rec.worktree.clone(), Some(rec), note)
+                (rec.worktree, note)
             }
         };
         let spec = Spawn {
@@ -421,7 +428,7 @@ impl Terminals {
             state: None,
             removed: false,
             flush: None,
-            status: resumed.as_ref().map(|rec| rec.status.clone()).unwrap_or_default(),
+            status,
             attention_ms: None,
             last_active_ms: self.host.wall_ms(),
             typed: typed.typed,
@@ -628,7 +635,7 @@ impl Terminals {
     pub fn seen(&self, id: &TerminalId) {
         if let Ok(entry) = self.find(id) {
             let mut info = lock(&entry.info);
-            if !info.removed && status::apply(&mut info.status, Event::Seen, true, 0) {
+            if !info.removed && report::seen(&mut info, self.host.wall_ms()) {
                 status_changed(id, &info.status, &*self.host, &*self.records);
             }
         } else if let Some(mut rec) = self.persisted(id)

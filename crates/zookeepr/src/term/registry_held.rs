@@ -53,6 +53,16 @@ impl Terminals {
                 )
             }
         };
+        // A shell adopted without its hand-typed agent's session runs no harness its status may still name (a
+        // record from before the prompt's return cleared it): that status goes (Agent decisions 2026-12-20).
+        if rec.kind == TermKind::Shell
+            && report::settle(&mut rec.status, false, harness.as_deref(), self.host.wall_ms())
+            && let Err(err) = self
+                .records
+                .update(&id, &mut |stored| stored.status.clone_from(&rec.status))
+        {
+            tracing::warn!(terminal = %id, error = %err.message, "cannot clear an adopted shell's stale status");
+        }
         let info = Arc::new(Mutex::new(Info {
             user_title: rec.title_user.clone(),
             vt_title: String::new(),
