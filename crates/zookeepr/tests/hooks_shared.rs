@@ -99,7 +99,12 @@ fn one_instances_opt_out_keeps_the_others_capture() {
     alpha.start_daemon_direct();
     dev.start_daemon_direct();
     wait_for("both instances keep the hook", PATIENCE, || {
-        let records = std::fs::read_dir(&registry).map(|d| d.count()).unwrap_or(0);
+        // The records, not the lock file beside them.
+        let records = std::fs::read_dir(&registry).map_or(0, |dir| {
+            dir.flatten()
+                .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "json"))
+                .count()
+        });
         (hooked(&settings) && records == 2).then_some(())
     });
 
