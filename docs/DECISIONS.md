@@ -558,7 +558,7 @@ UI conflicts answered by the user (`docs/ui/ACCEPTANCE.md` §Conflicts and gaps)
   alphas and betas then go back to prerelease, and the one-line installs keep pointing at the newest stable.
 - **Programs resume through OSC 7577** **[user, 2026-12-20; refined by Main]** (the user: "restore for every
   harness, as Herdr does"; amends D34's rule that resume argv never comes from terminal output (PLAN §Security), D38,
-  D40, D41, the user decisions of 2026-12-19 and "PTY holder now"; adds AC-RESUME-30, AC-RESUME-31): zookeepr
+  D40, D41, the user decisions of 2026-12-19 and "PTY holder now"; adds AC-RESUME-32, AC-RESUME-33): zookeepr
   implements the Program Resume Protocol (OSC 7577, rev 0.6, superlogical.com/rex/docs/build/program-resume) for every
   terminal, shells, commands and agents alike, as herdr-core does (`resume.rs`, `resume/protocol.rs`,
   `platform/windows_resume.rs`, derived). **Token**: each start of a terminal's program gets a fresh random token

@@ -1,5 +1,5 @@
 //! Programs that resume themselves through OSC 7577 (the Program Resume Protocol), against real daemons
-//! (DECISIONS 2026-12-20 "Programs resume through OSC 7577", AC-RESUME-30, AC-RESUME-31): a program in a shell tab
+//! (DECISIONS 2026-12-20 "Programs resume through OSC 7577", AC-RESUME-32, AC-RESUME-33): a program in a shell tab
 //! reports its command with the tab's own token, the record is saved privately at once, and after a loss (the core
 //! and its PTY holder killed) the fresh core relaunches exactly that argv in the reported cwd inside the shell; a
 //! spawned agent comes back as its reported command. Forged reports (a bad mac, another token, a stale time, an
@@ -86,7 +86,7 @@ fn new_shell(inst: &Instance, cwd: &str) -> String {
 
 #[test]
 fn a_reported_program_comes_back_and_forged_reports_change_nothing() {
-    // AC-RESUME-30, AC-RESUME-31
+    // AC-RESUME-32, AC-RESUME-33
     let inst = Instance::builder().fake_harnesses(&["pi", "codex"]).build();
     let (shell_dir, reported_dir) = (inst.path("src/w"), inst.path("src/elsewhere"));
     std::fs::create_dir_all(&reported_dir).unwrap();
@@ -205,7 +205,7 @@ fn a_reported_program_comes_back_and_forged_reports_change_nothing() {
 
 #[test]
 fn a_program_that_clears_or_whose_cwd_is_gone_is_not_resumed() {
-    // AC-RESUME-30
+    // AC-RESUME-32
     let inst = Instance::builder().fake_harnesses(&["pi"]).build();
     let shell_dir = inst.path("src/w");
     let gone = inst.path("src/gone");
