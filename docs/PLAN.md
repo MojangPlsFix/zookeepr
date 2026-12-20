@@ -244,7 +244,7 @@ stateDiagram-v2
 
   The env is an explicit **allowlist** resolved by the launcher (instance paths, env id, and the session facts the daemon needs: `HOME`, `USER`, `SHELL`, `XDG_RUNTIME_DIR`, `LANG`, `WSL_DISTRO_NAME`, `WSL_INTEROP`); the caller's environment is never copied wholesale. Test builds only (`test-hooks` cargo feature) also pass through an explicit bootstrap file `<h>/test/bootstrap.toml`; release builds ignore it, and a release-build test proves the allowlist. `<instance8>` is a hash of the resolved instance root, so two isolated `ZOOKEEPR_HOME`s of the same build get different units. No `KillMode=process`: the default control-group cleanup ends every descendant when the service stops, and the launcher waits for an old unit to be inactive before a replacement recovers. The daemon verifies on start that the socket path it was given equals the one it resolves; a mismatch exits with an error rather than serving the wrong instance.
 - **Linux / WSL without systemd:** double-fork + `setsid`, stdio → `/dev/null` + `core.log`, same allowlisted env. Weaker cleanup guarantee (see [Architecture](#processes)).
-- No env capture on Unix: shells are login shells and agents run through a login-shell wrapper (D40). Linger is documented, never enabled by us.
+- No env capture on Unix: shells are login shells and agents run through a login-shell wrapper (D40). Linger is documented, never enabled by us. The daemon's one environment probe (M1.W6) runs the user's shell once at start: bash, zsh and fish interactive and login (`-i -l -c`, as the wrapper's `-lic`, so `.bashrc`/`.zshrc` PATH additions count), in a session of its own with stdin `/dev/null` and `ZOOKEEPR_RESOLVING_ENVIRONMENT=1`, the PATH read between markers, 10 s bound; a plain `-l -c` run only when that gives no PATH (Agent decisions 2026-12-20).
 
 ### WSL deploy, connect, keepalive
 
@@ -384,7 +384,7 @@ Crate `zookeepr-proto`; one protocol for the app, the CLI, the keepalive and the
 ```
 
 - **Stable management envelope (D11).** `hello`, `welcome`, `refused` and the three management requests `core.status`, `core.stop {}` and `core.restart {if_idle}` have a frozen shape: they are accepted by every daemon regardless of negotiated `proto`, even after `refused`. Only fields are ever added. This is how a client of any version stops or restarts a mismatched core.
-- `harnesses` (also in `core.status`) lists the harness kinds the daemon's launch lookup (D40, M3.A4) finds in its environment; the app offers only these, plus the shell (§Tab strip). The daemon re-resolves on each `core.status`, which the app sends when the new-tab chooser opens.
+- `harnesses` (also in `core.status`) lists the harness kinds the daemon's launch lookup (D40, M3.A4) finds in its environment (Unix: the login probe's `PATH`, then the harness install folders `~/.local/bin`, `~/.bun/bin`, `~/.npm-global/bin`, nvm's versions; AC-AGENT-47); the app offers only these, plus the shell (§Tab strip). The daemon re-resolves on each `core.status`, which the app sends when the new-tab chooser opens.
 - A daemon speaks exactly one `proto`. Every client sends its single `"proto": N` and requires an exact match (D11), with no range; in-terminal CLIs always match, a global install may not — then exit 3 with hint "run `zookeepr core restart`". Only the management envelope works across a mismatch.
 - Within a `proto`, changes are additive: `#[serde(default)]`, unknown fields ignored, optional behaviour behind `features`. Breaking change → bump `proto`. There is no N−1 support and no compat CI job in v1: a mismatch shows "Restart core", and only the management envelope works across it.
 
@@ -527,7 +527,7 @@ One global switch (`shell_integration.enabled`) turns it off; there is no per-en
 
 ### Terminal environment (D22, D24)
 
-Set: `TERM=xterm-256color`, `COLORTERM=truecolor`, `TERM_PROGRAM=zookeepr`, `TERM_PROGRAM_VERSION`, `ZOOKEEPR_TERMINAL_ID`, `ZOOKEEPR_ENV` (`native` \| `wsl:<distro>`), `ZOOKEEPR_SOCKET`, `ZOOKEEPR_BIN_DIR` (prepended to PATH); no worktree path variables (`zookeepr worktree current` answers that, D22). Stripped: `TERM_PROGRAM*`, `TMUX*`, `WT_SESSION`, `WT_PROFILE_ID`, `VTE_VERSION`, `KITTY_*`, `GHOSTTY_*`, `OSC7577_TOKEN` (a Unix Codex agent gets a fresh token of its own, D40). Default shell: Windows pwsh 7 if found, else Windows PowerShell; Unix login shell from passwd. Non-terminal vars: `ZOOKEEPR_HOME` (isolation, D52), `ZOOKEEPR_LOG` (filter), `ZOOKEEPR_ALLOW_ELEVATED`.
+Set: `TERM=xterm-256color`, `COLORTERM=truecolor`, `TERM_PROGRAM=zookeepr`, `TERM_PROGRAM_VERSION`, `ZOOKEEPR_TERMINAL_ID`, `ZOOKEEPR_ENV` (`native` \| `wsl:<distro>`), `ZOOKEEPR_SOCKET`, `ZOOKEEPR_BIN_DIR` (prepended to PATH); no worktree path variables (`zookeepr worktree current` answers that, D22). Stripped: `TERM_PROGRAM*`, `TMUX*`, `WT_SESSION`, `WT_PROFILE_ID`, `VTE_VERSION`, `KITTY_*`, `GHOSTTY_*`, `OSC7577_TOKEN` (a Unix Codex agent gets a fresh token of its own, D40). Default shell: Windows pwsh 7 if found, else Windows PowerShell; Unix login shell from passwd. Non-terminal vars: `ZOOKEEPR_HOME` (isolation, D52), `ZOOKEEPR_LOG` (filter), `ZOOKEEPR_ALLOW_ELEVATED`; `ZOOKEEPR_RESOLVING_ENVIRONMENT=1` is set only in the login-shell probe's environment, for rc files.
 
 ### Rendering pipeline (app)
 

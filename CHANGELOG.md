@@ -125,6 +125,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Coding agents that your shell's interactive startup file puts on `PATH` (`~/.zshrc`, `~/.bashrc`, `config.fish`)
+  are offered in the new-tab chooser, also in WSL; before, only Shell was offered when, say, `~/.zshrc` added
+  `~/.local/bin`. zookeepr also looks in `~/.local/bin`, `~/.bun/bin`, `~/.npm-global/bin` and nvm's node versions.
+  Your startup file can check `ZOOKEEPR_RESOLVING_ENVIRONMENT=1` to skip what only a terminal needs.
 - A PTY holder that no core can reach any more, because its runtime dir or the whole `ZOOKEEPR_HOME` was removed,
   now ends its terminals and exits instead of keeping their programs running forever.
 - On Windows, symbols the terminal font lacks and that default to text presentation, such as the `✔` of Claude

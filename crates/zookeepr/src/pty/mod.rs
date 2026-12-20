@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]
-pub use unix::{Front, Kill, Pty, foreground_of, front_of};
+pub use unix::{Front, Kill, Pty, foreground_of, front_of, sys_new_session};
 pub mod win_plan;
 #[cfg(windows)]
 mod windows;

@@ -1,7 +1,40 @@
-//! Pure parsing for the environment probe (M1.W6): marker output, wsl.conf, passwd, git version.
+//! Pure parsing for the environment probe (M1.W6): login-shell runs and their marker output, wsl.conf, passwd,
+//! git version.
 
 /// Delimiter around the PATH in the login-shell output; rc files may print anything else.
 pub const MARKER: &str = "__ZOOKEEPR_PATH_7f3a__";
+
+/// Set to `1` in the login-shell probe's environment, so an rc file can skip what only a person's terminal needs
+/// (a multiplexer, a greeting), as with VS Code's `VSCODE_RESOLVING_ENVIRONMENT`.
+pub const RESOLVING_VAR: &str = "ZOOKEEPR_RESOLVING_ENVIRONMENT";
+
+/// Flags of an interactive login run (`<shell> -i -l -c <script>`).
+pub const INTERACTIVE_LOGIN: &[&str] = &["-i", "-l", "-c"];
+/// Flags of a plain (non-interactive) login run.
+pub const LOGIN: &[&str] = &["-l", "-c"];
+
+/// The login-shell runs of the probe for `shell` (a path), in order; the first whose output holds the PATH marker
+/// answers ([`first_answer`]). bash, zsh and fish run interactive first, as the launch wrapper starts them (`-lic`,
+/// D40): `.bashrc`, `.zshrc` and the interactive part of `config.fish`, where most people extend `PATH`, are read
+/// only then. Their plain login run follows only when that one fails (an rc that hangs, `exec`s another program or
+/// prints no marker). Other shells get the plain login run alone.
+#[must_use]
+pub fn login_runs(shell: &str) -> &'static [&'static [&'static str]] {
+    match shell.rsplit('/').next() {
+        Some("bash" | "zsh" | "fish") => &[INTERACTIVE_LOGIN, LOGIN],
+        _ => &[LOGIN],
+    }
+}
+
+/// The output the probe keeps: the first of `outputs` (each run's stdout in [`login_runs`] order; `None` when it
+/// failed or timed out) that holds a PATH between the markers. Pulls no output past that one, so a lazy iterator
+/// starts the next run only when the previous gave no answer.
+pub fn first_answer(outputs: impl IntoIterator<Item = Option<String>>) -> Option<String> {
+    outputs
+        .into_iter()
+        .flatten()
+        .find(|out| parse_marker_output(out).is_some())
+}
 
 /// Default WSL automount root.
 pub const DEFAULT_AUTOMOUNT_ROOT: &str = "/mnt/";

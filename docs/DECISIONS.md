@@ -698,6 +698,32 @@ From the wave20 review council; they refine the user decisions "Harness session 
   whose test process is (a test killed before its cleanup), gets 3 s to end on its own; then it is listed, killed
   and the run fails. Holders left by older runs are listed as a warning only.
 
+## Agent decisions (2026-12-20): harness lookup environment
+
+- **The login probe reads the interactive startup files** (agent; amends D40's lookup environment and M1.W6's
+  login-shell PATH, adds AC-AGENT-47; from a WSL bug: Fedora with zsh, `claude`, `codex` and `omp` installed in
+  `~/.local/bin` and `~/.bun/bin`, which `~/.zshrc` adds to `PATH`, and the new-tab chooser offered only Shell). The
+  probe ran `<shell> -l -c`, and a non-interactive login zsh never reads `.zshrc` (nor bash a `.bashrc` behind the
+  usual "not interactive: return" guard), so the lookup found no harness and the chooser hid them all, while a
+  terminal, being interactive, found them. The probe now runs bash, zsh and fish as the launch wrapper starts them:
+  interactive and login, `<shell> -i -l -c <script>`, with stdin `/dev/null`, `ZOOKEEPR_RESOLVING_ENVIRONMENT=1` (an
+  rc can skip what only a person's terminal needs, like VS Code's `VSCODE_RESOLVING_ENVIRONMENT`) and the PATH read
+  between markers, so rc output is ignored; each run is killed after 10 s. When it times out or prints no marker (an
+  rc that hangs or `exec`s a multiplexer), one plain `-l -c` run answers; other shells get only that run. Every
+  child of the daemon's runner now leads a session of its own: an interactive shell that can reach a controlling
+  terminal stops on taking it over, so the probe has none (VS Code and Orca start theirs detached too). The login
+  PATH also becomes the terminals' starting PATH (D22), as before. Research: VS Code resolves the environment with
+  `-i -l -c`, a marker and a 10 s timeout; Orca probes `-ilc` (bash, zsh in WSL), detached, stdin ignored, with
+  markers; Herdr checks installed agents with `-lic` on macOS and WSL.
+- **Harness install folders after the login PATH** (agent; amends D40, AC-AGENT-47): a non-isolated instance's Unix
+  lookup also searches `~/.local/bin` (Claude Code's and Codex's installers), `~/.bun/bin` (omp and pi through bun),
+  `~/.npm-global/bin` and nvm's `~/.nvm/versions/node/*/bin` (newest version first) after the login `PATH`, so a
+  harness is still found when its startup file cannot be probed. They come last, so the user's own `PATH` order
+  wins; an isolated instance adds none (its fence keeps the home out anyway, D52). As Orca's lookup does (its WSL
+  agent detection appends these folders behind the login PATH); VS Code and Herdr add none. **Not done**: nvm's
+  default alias is not resolved (any installed version may answer, newest first), and Windows keeps its registry
+  PATH lookup unchanged.
+
 ## Scope review (user, 2026-12-14)
 
 The user reviewed every feature the planners added (`docs/research/_scope-audit.md`).
