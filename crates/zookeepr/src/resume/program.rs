@@ -27,6 +27,10 @@ const MAX_OWNERS: usize = 256;
 const MAX_DEPTH: usize = 128;
 /// At most this many reports wait for the root's pid.
 const MAX_EARLY: usize = 16;
+/// The largest serialized state: what is saved ([`Programs::fit`]) and what is read back.
+pub const MAX_BYTES: usize = 256 * 1024;
+/// The serialized size of a [`Record`] beyond the `null` that stands in its place once it is dropped.
+const NULL: usize = "null".len();
 
 /// A process: its pid and when it started (Linux clock ticks after boot, Windows FILETIME ticks).
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -265,6 +269,57 @@ impl Programs {
             _ => return false,
         }
         true
+    }
+
+    /// The record of `owner` could not be launched: it no longer resumes, and its owner's word stays a removal (its
+    /// older reports are still refused). Returns whether it was there.
+    pub fn invalidate(&mut self, owner: Identity) -> bool {
+        let word = self.words.get_mut(&owner.pid);
+        let Some(word) = word.filter(|word| word.record.as_ref().is_some_and(|record| record.owner == owner)) else {
+            return false;
+        };
+        word.record = None;
+        true
+    }
+
+    /// The state serialized within `budget` bytes, for its file: while it is larger, records lose their command
+    /// (each owner's word stays a removal), the least likely to be resumed first: those below another record's
+    /// owner (never chosen while it is there), then the others oldest first, the [`Programs::choice`] last. Dropping
+    /// in that order leaves the choice what it was while it is kept.
+    pub fn fit(&mut self, budget: usize) -> serde_json::Result<Vec<u8>> {
+        let text = serde_json::to_vec(self)?;
+        if text.len() <= budget {
+            return Ok(text);
+        }
+        let mut over = text.len() - budget;
+        let owners = self.owners();
+        let chosen = self.choice().map(|record| record.owner);
+        let mut order: Vec<(u8, u64, u32)> = self
+            .words
+            .iter()
+            .filter_map(|(pid, word)| {
+                let record = word.record.as_ref()?;
+                let rank = if Some(record.owner) == chosen {
+                    2
+                } else if record.ancestors.iter().any(|ancestor| owners.contains(ancestor)) {
+                    0
+                } else {
+                    1
+                };
+                Some((rank, word.seq, *pid))
+            })
+            .collect();
+        order.sort_unstable();
+        for (_, _, pid) in order {
+            let Some(record) = self.words.get_mut(&pid).and_then(|word| word.record.take()) else {
+                continue;
+            };
+            over = over.saturating_sub(serde_json::to_vec(&record)?.len().saturating_sub(NULL));
+            if over == 0 {
+                break;
+            }
+        }
+        serde_json::to_vec(self)
     }
 
     /// When the next exit check is due (wall ms): the end of the earliest grace still running.

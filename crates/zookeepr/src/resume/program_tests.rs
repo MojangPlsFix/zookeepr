@@ -261,3 +261,47 @@ fn codex_threads_come_from_its_resume_command() {
     assert_eq!(codex_thread(&argv(&["codex", "fork", u])), None);
     assert_eq!(codex_thread(&argv(&["codex", "resume"])), None);
 }
+
+/// Records of an older unrelated owner `A`, its descendant `B` (the newest report) and the newest unrelated `O`, the
+/// choice.
+fn three() -> (Programs, [Identity; 3]) {
+    let mut s = state();
+    let (a, b, o) = (id(1, 1), id(2, 2), id(3, 3));
+    set(&mut s, 60, a, &[]);
+    set(&mut s, 60, o, &[]);
+    set(&mut s, 60, b, &[a]);
+    assert_eq!(s.choice().unwrap().owner, o);
+    (s, [a, b, o])
+}
+
+#[test]
+fn a_state_over_its_budget_drops_descendants_then_the_oldest_and_keeps_the_choice() {
+    let (mut s, [a, b, o]) = three();
+    let full = serde_json::to_vec(&s).unwrap();
+    assert_eq!(s.fit(full.len()).unwrap(), full, "a state at its budget is kept whole");
+    assert_eq!(s.owners().len(), 3);
+    // One byte over: the newest record goes first, being below `a` (dropping `a` would make it the choice).
+    let text = s.fit(full.len() - 1).unwrap();
+    assert!(text.len() < full.len(), "{}", text.len());
+    assert_eq!(s.owners(), [a, o]);
+    assert_eq!(s.choice().unwrap().owner, o);
+    let text = s.fit(text.len() - 1).unwrap();
+    assert_eq!(s.owners(), [o], "then the oldest");
+    assert_eq!(serde_json::to_vec(&s).unwrap(), text);
+    let text = s.fit(0).unwrap();
+    assert!(s.owners().is_empty() && !text.is_empty(), "the choice last");
+    // Each owner's word stays: its older reports are still refused.
+    assert!(!set(&mut s, 59, b, &[a]));
+    assert!(set(&mut s, 60, b, &[a]));
+}
+
+#[test]
+fn an_invalidated_record_no_longer_resumes_and_its_older_reports_stay_refused() {
+    let (mut s, [a, b, o]) = three();
+    assert!(!s.invalidate(id(3, 9)), "another process on its pid");
+    assert!(s.invalidate(o));
+    assert!(!s.invalidate(o), "once");
+    assert_eq!(s.choice().unwrap().owner, a);
+    assert_eq!(s.owners(), [a, b]);
+    assert!(!set(&mut s, 59, o, &[]));
+}
