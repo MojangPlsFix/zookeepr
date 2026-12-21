@@ -1,5 +1,5 @@
 //! The core's side of the PTY holders: one [`Link`] per holder it controls, the [`Remote`] that stands in for a
-//! `Pty` in a session whose program a holder runs, the [`Held`] terminals a starting core adopts, and the planned
+//! `Pty` in a session whose program a holder runs (`remote`), the [`Held`] terminals a starting core adopts, and the planned
 //! restart's handover.
 //!
 //! Each link has one reader thread. It hands every terminal's output and end to that terminal's channel, which the
@@ -15,8 +15,8 @@
 use std::collections::{HashMap, HashSet};
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
+use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -25,12 +25,14 @@ use zookeepr_proto::layout::Layout;
 use super::super::platform::{self, Stream};
 use crate::core::holder::{self as rules, Handover, Replay, Step, Use};
 use crate::core::holder_proto::{self as proto, ExitMsg, Frame, Goodbye, Previous, Screen};
-use crate::pty::{self, Exit, Size, Spawn};
+use crate::pty::{Exit, Size};
+
+mod remote;
+
+pub use remote::Remote;
 
 /// Chunks queued for one terminal's delivery thread before its holder's reader waits.
 const CHANNEL: usize = 256;
-/// How long a spawn waits for the holder's answer.
-const SPAWN_WAIT: Duration = Duration::from_secs(15);
 /// How long a new holder may take to listen.
 const START_WAIT: Duration = Duration::from_secs(10);
 /// How long each handover step may take per holder.
@@ -207,6 +209,8 @@ fn exit_of(msg: ExitMsg) -> Exit {
 }
 
 fn spawn_thread(name: String, run: impl FnOnce() + Send + 'static) -> io::Result<()> {
+    #[cfg(test)]
+    tests::thread_start(&name)?;
     thread::Builder::new()
         .name(name)
         .stack_size(THREAD_STACK)
@@ -597,194 +601,6 @@ fn on_frame(link: &Link, frame: Frame) {
             }
         }
         _ => {}
-    }
-}
-
-/// The stand-in for a `Pty` in a session whose program a holder runs.
-pub struct Remote {
-    link: Arc<Link>,
-    id: u32,
-    pid: u32,
-    ended: Arc<AtomicBool>,
-}
-
-impl Remote {
-    /// Starts `spec` as terminal `name` in the current holder (a new one when there is none); like `Pty::spawn`.
-    pub fn spawn<O, E, I>(
-        holders: &Holders,
-        name: &str,
-        spec: &Spawn,
-        output: O,
-        exited: E,
-        input: I,
-    ) -> io::Result<Remote>
-    where
-        O: FnMut(&[u8]) + Send + 'static,
-        E: FnOnce(Exit) + Send + 'static,
-        I: IntoIterator<Item = Vec<u8>> + Send + 'static,
-    {
-        let link = holders.current()?;
-        let id = link.next.fetch_add(1, Ordering::AcqRel);
-        let (tx, rx) = mpsc::sync_channel(CHANNEL);
-        let (answer, answered) = mpsc::channel();
-        lock(&link.slots).insert(
-            id,
-            Slot {
-                name: name.to_owned(),
-                tx,
-                unclaimed: false,
-                ended: false,
-            },
-        );
-        lock(&link.waiting).insert(id, answer);
-        let msg = proto::Spawn {
-            name: name.to_owned(),
-            argv: spec.argv.iter().map(|arg| pty::os_bytes(arg)).collect(),
-            cwd: pty::os_bytes(spec.cwd.as_os_str()),
-            env: spec
-                .env
-                .iter()
-                .map(|(k, v)| (pty::os_bytes(k), pty::os_bytes(v)))
-                .collect(),
-            cols: spec.size.cols,
-            rows: spec.size.rows,
-        };
-        let sent = link.send(&proto::json(proto::SPAWN, id, &msg));
-        let pid = match sent.map(|()| answered.recv_timeout(SPAWN_WAIT)) {
-            Ok(Ok(Ok(pid))) => pid,
-            failed => {
-                lock(&link.waiting).remove(&id);
-                let err = match failed {
-                    Ok(Ok(Err(err))) => io::Error::other(err),
-                    Ok(Err(RecvTimeoutError::Timeout)) => {
-                        link.discard(id);
-                        io::Error::new(io::ErrorKind::TimedOut, "the PTY holder did not answer")
-                    }
-                    Ok(Err(RecvTimeoutError::Disconnected)) => io::Error::other("the PTY holder is gone"),
-                    Err(err) => err,
-                    Ok(Ok(Ok(_))) => io::Error::other("unreachable"),
-                };
-                lock(&link.slots).remove(&id);
-                return Err(err);
-            }
-        };
-        Remote::start(link, id, pid, rx, output, exited, input)
-    }
-
-    /// Takes over `held` (its replay is the caller's): its output and end from now on, input from `input`. Fails
-    /// with [`io::ErrorKind::NotConnected`] when its holder died before: the terminal was lost.
-    pub fn adopt<O, E, I>(held: Held, output: O, exited: E, input: I) -> io::Result<Remote>
-    where
-        O: FnMut(&[u8]) + Send + 'static,
-        E: FnOnce(Exit) + Send + 'static,
-        I: IntoIterator<Item = Vec<u8>> + Send + 'static,
-    {
-        {
-            let mut slots = lock(&held.link.slots);
-            match slots.get_mut(&held.id) {
-                // Its end is queued: nothing more comes for it.
-                Some(slot) if slot.ended => drop(slots.remove(&held.id)),
-                Some(slot) => slot.unclaimed = false,
-                None => return Err(io::Error::new(io::ErrorKind::NotConnected, "the PTY holder is gone")),
-            }
-        }
-        Remote::start(held.link, held.id, held.pid, held.rx, output, exited, input)
-    }
-
-    fn start<O, E, I>(
-        link: Arc<Link>,
-        id: u32,
-        pid: u32,
-        rx: Receiver<Msg>,
-        mut output: O,
-        exited: E,
-        input: I,
-    ) -> io::Result<Remote>
-    where
-        O: FnMut(&[u8]) + Send + 'static,
-        E: FnOnce(Exit) + Send + 'static,
-        I: IntoIterator<Item = Vec<u8>> + Send + 'static,
-    {
-        let ended = Arc::new(AtomicBool::new(false));
-        let (ack, acked) = mpsc::channel();
-        lock(&link.acks).insert(id, ack);
-        let (delivering, done) = (Arc::clone(&link), Arc::clone(&ended));
-        spawn_thread(format!("pty-r-{pid}"), move || {
-            for msg in rx {
-                match msg {
-                    Msg::Output(bytes) => output(&bytes),
-                    Msg::Barrier(ack) => {
-                        let _ = ack.send(());
-                    }
-                    Msg::Exited(exit, lost) => {
-                        done.store(true, Ordering::Release);
-                        lock(&delivering.acks).remove(&id);
-                        exited(exit);
-                        if lost.is_none() && !delivering.leaving() {
-                            let _ = delivering.send(&proto::frame(proto::RELEASE, id, &[]));
-                        }
-                        return;
-                    }
-                }
-            }
-        })?;
-        let writing = Arc::clone(&link);
-        spawn_thread(format!("pty-w-{pid}"), move || {
-            // One item in flight: the next is taken from the queue once the holder wrote this one whole, so the
-            // queue's budget and a send's Enter delay count as with a local PTY.
-            for item in input {
-                if writing.send(&proto::frame(proto::INPUT, id, &item)).is_err() || acked.recv().is_err() {
-                    break;
-                }
-            }
-        })?;
-        Ok(Remote { link, id, pid, ended })
-    }
-
-    pub fn pid(&self) -> u32 {
-        self.pid
-    }
-
-    pub fn resize(&self, size: Size) -> io::Result<()> {
-        let msg = proto::Size {
-            cols: size.cols,
-            rows: size.rows,
-        };
-        self.link.send(&proto::json(proto::RESIZE, self.id, &msg))
-    }
-
-    /// Hangs the program up now; the holder kills it after the grace.
-    pub fn kill(&self) {
-        let _ = self.link.send(&proto::frame(proto::KILL, self.id, &[]));
-    }
-
-    /// Whether its end was delivered (a weak handle for the program in front).
-    pub fn alive(&self) -> Weak<AtomicBool> {
-        Arc::downgrade(&self.ended)
-    }
-
-    /// Resizes down a row and back, a moment apart, so a full-screen program repaints a screen rebuilt from its
-    /// tail.
-    pub fn nudge(&self, size: Size) {
-        let (link, id) = (Arc::clone(&self.link), self.id);
-        let _ = spawn_thread(format!("zk-nudge-{}", self.pid), move || {
-            let send = |rows: u16| {
-                let msg = proto::Size { cols: size.cols, rows };
-                let _ = link.send(&proto::json(proto::RESIZE, id, &msg));
-            };
-            send(size.rows.saturating_sub(1).max(1));
-            thread::sleep(Duration::from_millis(50));
-            send(size.rows);
-        });
-    }
-}
-
-impl Drop for Remote {
-    /// A dropped session hangs its program up, unless the core is leaving: then the holder keeps it.
-    fn drop(&mut self) {
-        if !self.link.leaving() && !self.ended.load(Ordering::Acquire) {
-            self.kill();
-        }
     }
 }
 

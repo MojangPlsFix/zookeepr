@@ -435,7 +435,7 @@ Then one review of the merged result, the release checks on the new commit, and 
 - [ ] **Restore the full record on failed spawn** (`term/registry.rs`). Keep one record-local transition and undo
   for local and held startup. On failure, restore all fields the attempted start changed without overwriting a
   newer stop or close. Test that a failed typed-agent launch leaves the session eligible for valid recovery.
-- [ ] **Give holder startup one cleanup owner** (`ipc/holder/link.rs`). A provisional owner cleans up until both
+- [x] **Give holder startup one cleanup owner** (`ipc/holder/link.rs`). A provisional owner cleans up until both
   I/O threads start; after that, the live attachment owns cleanup. Inject failure at both starts for spawn and
   adoption. Verify no orphan, duplicate exit callback or wrong live count.
 - [ ] **Two intermittent failures of the 2026-12-21 nightly** (run 50908339399), fixed at their cause with the items they
