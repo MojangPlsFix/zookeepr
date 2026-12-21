@@ -9,7 +9,7 @@ staged=$(git diff --cached --name-only --diff-filter=ACMRT)
 # Byte-exact files (`-text` in .gitattributes: licence texts, fixtures, THIRD-PARTY-NOTICES) keep their CRs: a tool
 # that rewrote one with LF endings leaves none where HEAD had some (wave21's stale notices, docs/RULES.md).
 while IFS= read -r path; do
-    [[ -n $path && $(git check-attr text -- "$path") == *": text: unset" ]] || continue
+    [[ -n $path && $(git check-attr --cached text -- "$path") == *": text: unset" ]] || continue
     before=$({ git cat-file blob "HEAD:$path" 2>/dev/null || true; } | tr -cd '\r' | wc -c)
     after=$(git cat-file blob ":$path" | tr -cd '\r' | wc -c)
     if ((before > 0 && after == 0)); then
